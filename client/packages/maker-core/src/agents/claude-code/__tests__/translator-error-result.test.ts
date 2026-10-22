@@ -453,6 +453,32 @@ describe('Claude Code translator is_error result guard', () => {
     expect(events.some((e) => e.type === 'done')).toBe(true);
   });
 
+  it('surfaces the CLI errors[] of an error_during_execution result instead of turn-failed', async () => {
+    const queue = createAsyncQueue<AgentEvent>();
+    const ctx = createCtx(new UsageTracker());
+
+    translateSdkMessage(
+      {
+        type: 'result',
+        subtype: 'error_during_execution',
+        is_error: true,
+        stop_reason: null,
+        total_cost_usd: 0,
+        usage: { input_tokens: 0, output_tokens: 0 },
+        errors: ['No message found with message.uuid of: 5a2b2e73-7b74-46c3-87d1-1462682dc514'],
+      },
+      queue,
+      ctx,
+    );
+
+    const err = (await drain(queue)).find((e) => e.type === 'error');
+    expect(err?.data).toMatchObject({
+      message: 'No message found with message.uuid of: 5a2b2e73-7b74-46c3-87d1-1462682dc514',
+      isTerminal: true,
+    });
+    expect(err?.data).not.toHaveProperty('reason', 'turn-failed');
+  });
+
   it('discards a provisional API-error envelope when the SDK retry later succeeds', async () => {
     const tracker = new UsageTracker();
     const queue = createAsyncQueue<AgentEvent>();

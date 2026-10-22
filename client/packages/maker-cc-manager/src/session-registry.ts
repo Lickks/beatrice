@@ -32,11 +32,12 @@ import {
   OPAQUE_WRITE_EVENT,
 } from './protocol.js';
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, resolve as resolvePath } from 'node:path';
+import { isAbsolute, join as joinPath, resolve as resolvePath } from 'node:path';
 
 import { isReadOnlyBashCommand } from '@cindy/maker-shared/read-only-bash';
 
 import { createAsyncQueue, type AsyncQueue } from './async-queue.js';
+import { rebaseForkOntoAnchor, type ForkResumeOptions } from './fork-anchor.js';
 
 /* ============================== SDK-shaped types ============================== */
 
@@ -722,6 +723,7 @@ export class SessionRegistry {
     );
 
     const mcpServers = this.withHelperCallbackEnv(opts.sessionId, opts.mcpServers);
+    const { resume, extraOptions } = this.rebaseForkResume(opts);
 
     const sdkOpts: SdkQueryFactoryOptions = {
       inputStream: inputQueue,
@@ -735,8 +737,8 @@ export class SessionRegistry {
       ...(opts.allowedTools ? { allowedTools: opts.allowedTools } : {}),
       ...(opts.disallowedTools ? { disallowedTools: opts.disallowedTools } : {}),
       ...(opts.tools !== undefined ? { tools: opts.tools } : {}),
-      ...(opts.resumeSdkSessionId ? { resume: opts.resumeSdkSessionId } : {}),
-      ...(opts.extraOptions ? { extraOptions: opts.extraOptions } : {}),
+      ...(resume ? { resume } : {}),
+      ...(extraOptions ? { extraOptions } : {}),
       ...(hooks ? { hooks } : {}),
       ...(canUseTool ? { canUseTool } : {}),
       ...(getOAuthToken ? { getOAuthToken } : {}),
@@ -1139,6 +1141,30 @@ export class SessionRegistry {
   }
 
   /* ============================== private ============================== */
+
+  /** 分叉锚点落在宿主最近一次压缩之前时改 resume 截好的转录(见 fork-anchor.ts)。失败就原样交给 CLI。 */
+  private rebaseForkResume(opts: CreateSessionOptions): ForkResumeOptions {
+    const original = { resume: opts.resumeSdkSessionId, extraOptions: opts.extraOptions };
+    const configDir = opts.env.CLAUDE_CONFIG_DIR;
+    if (!configDir) return original;
+    try {
+      const rebased = rebaseForkOntoAnchor(joinPath(configDir, 'projects'), opts.cwd, original);
+      if (rebased.resume !== original.resume) {
+        this.logger.info('fork anchor predates host compaction — resuming sliced transcript', {
+          sessionId: opts.sessionId,
+          hostSdkSessionId: original.resume,
+          forkedSdkSessionId: rebased.resume,
+        });
+      }
+      return rebased;
+    } catch (err) {
+      this.logger.warn('fork anchor rebase failed — leaving fork to the CLI', {
+        sessionId: opts.sessionId,
+        error: (err as Error).message,
+      });
+      return original;
+    }
+  }
 
   private startConsumeLoop(session: SessionState): void {
     session.consumeLoopDone = (async (): Promise<void> => {

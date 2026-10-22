@@ -2011,6 +2011,8 @@ function handleResult(
     };
     modelUsage?: Record<string, { inputTokens?: number; outputTokens?: number; costUSD?: number; contextWindow?: number }>;
     result?: string;
+    /** error_* result 不带 result 文本,CLI 的失败原因(如 resume 锚点找不到)在这里。 */
+    errors?: unknown;
   },
   queue: EventQueue,
   ctx: TranslateContext,
@@ -2487,7 +2489,13 @@ function handleResult(
   let modelAccessMessage: string | undefined;
   if (msg.is_error && !ctx.turn.interruptRequested) {
     const pendingApiError = ctx.turn.pendingApiError;
-    const rawResult = typeof msg.result === 'string' ? msg.result.trim() : '';
+    const rawResult = (
+      typeof msg.result === 'string'
+        ? msg.result
+        : Array.isArray(msg.errors)
+          ? msg.errors.filter((e): e is string => typeof e === 'string').join('\n')
+          : ''
+    ).trim();
     const resultSignals = extractNonSecretErrorSignals(rawResult);
     const errDetail = redactSensitiveText(rawResult);
     const errorStatus = resultSignals.errorStatus ?? pendingApiError?.errorStatus;
