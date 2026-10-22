@@ -55,6 +55,22 @@ describe('Playwright interaction proxy navigation policy', () => {
     vi.clearAllMocks();
   });
 
+  it.each(['() => false', 'false', 'async () => false'])('does not mistake a function/Promise for a satisfied wait: %s', async (fn) => {
+    const waitForFunction = vi.fn(async (predicate: () => unknown, _arg: unknown, options: { timeout: number }) => {
+      expect(options.timeout).toBe(500); // existing minimum wait timeout
+      expect(typeof predicate).toBe('function');
+      const result = predicate();
+      if (!result) throw new Error('Timeout 500ms exceeded');
+    });
+    const page = { url: () => 'https://example.com/', on: vi.fn(), off: vi.fn(), waitForFunction };
+    mocks.getPageForTargetId.mockResolvedValue(page);
+    await expect(executeActViaPlaywright({ cdpUrl: 'http://127.0.0.1:18800', targetId: 'page-1', evaluateEnabled: true,
+      action: { kind: 'wait', fn, timeoutMs: 200 } })).rejects.toThrow(
+      fn.startsWith('async') ? /synchronous predicate/ : /Timeout/,
+    );
+    expect(waitForFunction).toHaveBeenCalledTimes(1);
+  });
+
   it('carries explicit proxy mode into main-frame and subframe checks', async () => {
     let currentUrl = 'https://start.example/';
     let navigationListener: ((frame: { url(): string }) => void) | undefined;

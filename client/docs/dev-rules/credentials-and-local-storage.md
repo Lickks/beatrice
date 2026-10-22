@@ -46,6 +46,7 @@
 | 数据性质 | 正确位置 |
 |---|---|
 | Cindy 管理的持久数据 | Desktop 使用 `app.getPath('userData')`，共享 package 由宿主注入等价根目录 |
+| 浏览器用户配方 | `userData/browser-recipes/<site>/recipes/<id 的 SHA-256>.json`，每站多个流程，原子替换；兼容旧 `recipe.json`，新文件优先。只保存配方定义及 active/suspended 状态，不保存试跑的 inputs/页面返回值；禁止写入凭据，业务变动值用 inputs。试跑凭证与单轮修复预算只在 MCP 会话内存中，暂停状态跨重启保留。 |
 | 可丢弃的临时数据 | `app.getPath('temp')` 或 `os.tmpdir()` 下的任务专属目录 |
 | 测试生成物 | `os.tmpdir()` 下通过 `mkdtemp` 创建的独立目录，并在测试结束时清理 |
 | 用户明确导出的文件 | 用户选择或任务明确指定的目标路径 |
