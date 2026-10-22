@@ -612,7 +612,7 @@ export function SubagentModelSection() {
                   >
                     {t('settings.subagentModels.smartRouting.label')}
                   </p>
-                  <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+                  <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">
                     {smartRouting
                       ? t('settings.subagentModels.smartRouting.enabledHint')
                       : t('settings.subagentModels.smartRouting.nativeHint')}
@@ -717,7 +717,7 @@ export function SubagentModelSection() {
             />
           </div>
         </div>
-        <p className="-mt-3 px-4 pb-3 text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+        <p className="-mt-3 px-4 pb-3 text-12 leading-[1.4] text-[var(--text-secondary)]">
           {t('settings.subagentModels.guardrails.enableHint')}
         </p>
 
@@ -733,7 +733,7 @@ export function SubagentModelSection() {
             >
               {t('settings.subagentModels.guardrails.cindyPolicyLabel')}
             </p>
-            <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+            <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">
               {t('settings.subagentModels.guardrails.cindyPolicyHint')}
             </p>
           </div>
@@ -759,7 +759,7 @@ export function SubagentModelSection() {
               <p className="text-13 font-medium text-[var(--settings-section-sublabel)]" style={{ letterSpacing: '0.12px' }}>
                 {t('settings.subagentModels.guardrails.concurrencyLabel')}
               </p>
-              <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+              <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">
                 {concurrencyCustomized
                   ? t('settings.subagentModels.guardrails.concurrencyHint')
                   : t('settings.subagentModels.guardrails.concurrencyFollowDefault')}
@@ -817,7 +817,7 @@ export function SubagentModelSection() {
             <p className="text-13 font-medium text-[var(--settings-section-sublabel)]" style={{ letterSpacing: '0.12px' }}>
               {t('settings.subagentModels.guardrails.nestedLabel')}
             </p>
-            <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+            <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">
               {t('settings.subagentModels.guardrails.nestedHint')}
             </p>
           </div>

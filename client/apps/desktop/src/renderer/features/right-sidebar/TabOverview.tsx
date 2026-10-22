@@ -164,7 +164,7 @@ export function SidebarTabOverview({ items }: Props) {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t('rightSidebar.tabs.overview.searchPlaceholder')}
-                className="min-w-0 flex-1 bg-transparent text-12 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-tertiary)]"
+                className="min-w-0 flex-1 bg-transparent text-12 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-placeholder)]"
               />
             </div>
             <div className="px-2.5 pt-2 pb-1 text-10 font-medium text-[var(--text-tertiary)]">

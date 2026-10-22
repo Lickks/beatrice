@@ -250,7 +250,7 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
             </p>
             {/* 2px gap 与同栏 userNameContainer 保持一致。 */}
             <p
-              className="truncate text-10 leading-[1.3] text-[var(--sidebar-user-card-text)] opacity-80"
+              className="truncate text-10 leading-[1.3] text-[var(--sidebar-user-card-text)]"
               title={appVersionLabelDetail}
             >
               {appVersionLabel}

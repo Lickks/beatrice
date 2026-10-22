@@ -5013,7 +5013,7 @@ export function CCAgentSessionView({
                     <Spinner size={12} className="text-[var(--workingdir-icon)]" />
                     <span className="block min-w-0 truncate text-12 font-medium leading-none text-[var(--workingdir-text)]">
                       {t('ccAgent.layout.worktreeCreating', '正在创建 worktree')}{' '}
-                      <code className="font-mono text-11 opacity-80">{worktreeCreation.name}</code>…
+                      <code className="font-mono text-11 text-[var(--text-tertiary)]">{worktreeCreation.name}</code>…
                     </span>
                   </div>
                 ) : worktreeCreation?.status === 'failed' ? (

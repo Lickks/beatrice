@@ -211,7 +211,7 @@ export function StorageManagementCard() {
             className={cn(
               'truncate text-13 font-medium',
               stats && !stats.success
-                ? 'text-[var(--settings-section-sublabel)] opacity-70'
+                ? 'text-[var(--text-secondary)]'
                 : 'text-[var(--settings-section-title)]',
             )}
           >
@@ -235,7 +235,7 @@ export function StorageManagementCard() {
           <span className="text-13 text-[var(--settings-section-sublabel)]">
             {t('settings.about.storage.legacyImagesLabel')}
           </span>
-          <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+          <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">
             {t('settings.about.storage.legacyImagesDescription')}
           </p>
         </div>
@@ -256,7 +256,7 @@ export function StorageManagementCard() {
           <span className="text-13 text-[var(--settings-section-sublabel)]">
             {t('settings.about.storage.chatAttachmentsLabel')}
           </span>
-          <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+          <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">
             {t('settings.about.storage.chatAttachmentsDescription')}
           </p>
         </div>
@@ -283,7 +283,7 @@ export function StorageManagementCard() {
             <span id="settings-search-settings-about-storage-cleanupLabel" className="text-13 text-[var(--settings-section-sublabel)]">
               {t('settings.about.storage.cleanupLabel')}
             </span>
-            <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+            <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">
               {t('settings.about.storage.cleanupDescription')}
             </p>
           </div>
@@ -378,7 +378,7 @@ export function StorageManagementCard() {
             <span id="settings-search-settings-about-storage-reconcileLabel" className="text-13 text-[var(--settings-section-sublabel)]">
               {t('settings.about.storage.reconcileLabel')}
             </span>
-            <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+            <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">
               {t('settings.about.storage.reconcileDescription')}
             </p>
           </div>
@@ -570,7 +570,7 @@ function DatabaseSlimmingSection() {
           <span className="text-13 text-[var(--settings-section-sublabel)]">
             {t('settings.about.storage.dbSlimmingLabel')}
           </span>
-          <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+          <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">
             {t('settings.about.storage.dbSlimmingDescription')}
           </p>
         </div>
@@ -662,7 +662,7 @@ function DatabaseSlimmingSection() {
           <span className="text-12 text-[var(--settings-section-sublabel)]">
             {t('settings.about.storage.dbSlimmingBackupLabel')}
           </span>
-          <span className="truncate text-11 text-[var(--settings-section-sublabel)] opacity-70">
+          <span className="truncate text-11 text-[var(--text-secondary)]">
             {backupDirectory.selected && backupDirectory.displayPath
               ? backupDirectory.displayPath
               : t('settings.about.storage.dbSlimmingBackupDefaultLocation')}
@@ -849,7 +849,7 @@ function DatabaseCleanupDialog({
                         {t('settings.about.storage.dbSlimmingInsufficientSpace')}
                       </p>
                     )}
-                    <p className="mt-2 text-12 leading-[1.5] text-[var(--settings-section-sublabel)] opacity-70">
+                    <p className="mt-2 text-12 leading-[1.5] text-[var(--text-secondary)]">
                       {backupEnabled
                         ? t('settings.about.storage.dbSlimmingConfirmDescriptionWithBackup')
                         : t('settings.about.storage.dbSlimmingConfirmDescriptionWithoutBackup')}

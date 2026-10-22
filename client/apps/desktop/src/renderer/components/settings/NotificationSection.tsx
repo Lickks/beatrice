@@ -46,7 +46,7 @@ export function NotificationSection() {
                   key={id}
                   aria-hidden={!shown || undefined}
                   className={cn(
-                    'col-start-1 row-start-1 text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70',
+                    'col-start-1 row-start-1 text-12 leading-[1.4] text-[var(--text-secondary)]',
                     !shown && 'invisible',
                   )}
                 >

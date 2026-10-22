@@ -41,7 +41,7 @@ const CARD_CLASS = cn(
 );
 const ROW_CLASS = 'cindy-segmented-row px-4 py-4';
 const ROW_LABEL_CLASS = 'text-13 font-medium text-[var(--settings-section-sublabel)]';
-const ROW_HINT_CLASS = 'text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70';
+const ROW_HINT_CLASS = 'text-12 leading-[1.4] text-[var(--text-secondary)]';
 const DIVIDER_CLASS = 'mx-4 h-px bg-[var(--settings-theme-card-border)]';
 
 function LinkOpenPreferenceRow({ kind }: { kind: LinkOpenKind }) {

@@ -41,12 +41,12 @@ export function ImageMissingPlaceholder({
       )}
       style={{ maxWidth, minHeight: 140 }}
     >
-      <ImageOff className="h-8 w-8 opacity-60" aria-hidden="true" />
+      <ImageOff className="h-8 w-8 text-[var(--text-tertiary)]" aria-hidden="true" />
       <div className="text-xs font-medium">{t('chat.imageMissing.title')}</div>
       {/* v5: 原生 title 替换为 Radix Tooltip(mono) — 文件名走 mono 风格。 */}
       <Tooltip.Root>
         <Tooltip.Trigger asChild>
-          <div className="max-w-full truncate text-11 opacity-75">
+          <div className="max-w-full truncate text-11 text-[var(--text-tertiary)]">
             {filename}
           </div>
         </Tooltip.Trigger>

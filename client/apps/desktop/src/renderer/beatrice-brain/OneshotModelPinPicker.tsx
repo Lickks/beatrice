@@ -141,7 +141,7 @@ export function OneshotModelPinPicker({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t('settings.ghosts.detail.cindyPrefs.searchPlaceholder')}
               aria-label={t('settings.ghosts.detail.cindyPrefs.searchPlaceholder')}
-              className="min-w-0 flex-1 bg-transparent text-14 text-[var(--model-item-text)] outline-none placeholder:text-[var(--text-tertiary)]"
+              className="min-w-0 flex-1 bg-transparent text-14 text-[var(--model-item-text)] outline-none placeholder:text-[var(--text-placeholder)]"
             />
           </div>
 

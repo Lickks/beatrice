@@ -77,7 +77,7 @@ function BehaviorCard({
         >
           {label}
         </p>
-        <p className="whitespace-pre-line text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+        <p className="whitespace-pre-line text-12 leading-[1.4] text-[var(--text-secondary)]">
           {hint}
         </p>
         {note}
@@ -190,7 +190,7 @@ export function WindowBehaviorSection() {
             >
               {t('settings.windowBehavior.closeBehavior.label')}
             </p>
-            <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+            <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">
               {t('settings.windowBehavior.closeBehavior.hint')}
             </p>
           </div>
@@ -214,7 +214,7 @@ export function WindowBehaviorSection() {
           hint={t('settings.windowBehavior.swallowActivationClickHint')}
           note={
             isMac ? (
-              <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+              <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">
                 {t('settings.windowBehavior.macRestartNote')}
               </p>
             ) : undefined

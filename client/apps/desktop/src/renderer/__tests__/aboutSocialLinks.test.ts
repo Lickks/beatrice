@@ -49,7 +49,7 @@ describe('Settings About social links', () => {
     expect(aboutSource).toContain('active:scale-[0.98]');
     expect(aboutSource).toContain('active:bg-[var(--settings-social-card-pressed-bg)]');
     expect(aboutSource).toContain(
-      'transition-opacity duration-[var(--motion-fast,150ms)] group-hover:opacity-100',
+      'transition-colors duration-[var(--motion-fast,150ms)] group-hover:text-[var(--settings-section-sublabel)]',
     );
     expect(themeColorsSource).toContain("'settings-social-card-pressed-bg'");
     expect(themeColorsSource).toContain(
