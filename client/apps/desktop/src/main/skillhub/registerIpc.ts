@@ -298,9 +298,14 @@ export function registerSkillhubIpc(options: RegisterSkillhubIpcOptions): void {
       ensureScanGrantCleanup(event);
       const scanGeneration = (scanGenerationBySender.get(event.sender.id) ?? 0) + 1;
       scanGenerationBySender.set(event.sender.id, scanGeneration);
-      // A new scan attempt supersedes the previous snapshot immediately. If
-      // discovery fails, stale paths must not remain authorized.
-      scannedSkillRootsBySender.delete(event.sender.id);
+      // 重扫期间沿用上一次的授权：切回窗口就会重扫，远程扫描要走一趟 Server，
+      // 这段时间里展开文件夹不能被拒。扫描成功换成新快照，失败才撤销授权；
+      // 已被更新一轮扫描取代的旧请求失败时不动新快照。
+      const revokeOnFailure = () => {
+        if (scanGenerationBySender.get(event.sender.id) === scanGeneration) {
+          scannedSkillRootsBySender.delete(event.sender.id);
+        }
+      };
       try {
         const scanOwnerId = getCurrentDataOwnerId();
         if (!scanOwnerId || isAppSessionBoundaryPending()) {
@@ -324,6 +329,7 @@ export function registerSkillhubIpc(options: RegisterSkillhubIpcOptions): void {
         try {
           requireAwbRemoteSkillTarget();
         } catch (err) {
+          revokeOnFailure();
           return { success: false, error: err instanceof Error ? err.message : String(err) };
         }
         const result = await scanAllSkills({ projects }, options.getMaker());
@@ -336,6 +342,7 @@ export function registerSkillhubIpc(options: RegisterSkillhubIpcOptions): void {
         }
         return { success: true, ...result };
       } catch (err) {
+        revokeOnFailure();
         const message = err instanceof Error ? err.message : String(err);
         log.error('[skillhub:scan] failed:', err);
         return { success: false, error: message };

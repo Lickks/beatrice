@@ -87,6 +87,13 @@ vi.mock('../usageIndexer', () => ({
   setTranscriptProviderResolver,
 }));
 
+// 本文件测本机扫描那一路；不 mock 的话会去读真实的 AWB 登录态（app.getPath）而抛错。
+vi.mock('../awbRemoteInstall.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../awbRemoteInstall.js')>()),
+  isAwbRemoteSkillTarget: () => false,
+  requireAwbRemoteSkillTarget: () => {},
+}));
+
 vi.mock('../installService', () => installServiceMocks);
 vi.mock('../importLocalSkill', () => importLocalSkillMocks);
 
@@ -274,6 +281,33 @@ describe('registerSkillhubIpc usage handlers', () => {
       { sender },
       { filePath: '/old/.pi/skills/old-skill/SKILL.md' },
     )).resolves.toMatchObject({ success: false });
+  });
+
+  it('keeps the previous grant while a rescan is in flight; a superseded failure does not revoke it', async () => {
+    const sender = { id: 35, once: vi.fn() };
+    const skills = [{ absolutePath: '/physical/demo', discoveredPath: '/repo/.pi/skills/authorized/demo' }];
+    const filePath = '/repo/.pi/skills/authorized/demo/SKILL.md';
+    readSkillRawFile.mockResolvedValue({ success: true, content: 'raw' });
+    const scan = handlers.get('skillhub:scan');
+    scanAllSkills.mockResolvedValueOnce({ skills, sources: [] });
+    await scan?.({ sender }, { projects: [] });
+
+    let rejectOlder!: (err: Error) => void;
+    let resolveNewer!: (value: unknown) => void;
+    scanAllSkills
+      .mockReturnValueOnce(new Promise((_, reject) => { rejectOlder = reject; }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveNewer = resolve; }));
+    const olderRequest = scan?.({ sender }, { projects: [] });
+    await expect(handlers.get('skillhub:read-raw')?.({ sender }, { filePath }))
+      .resolves.toMatchObject({ success: true });
+
+    const newerRequest = scan?.({ sender }, { projects: [] });
+    resolveNewer({ skills, sources: [] });
+    await newerRequest;
+    rejectOlder(new Error('older scan failed'));
+    await olderRequest;
+    await expect(handlers.get('skillhub:read-raw')?.({ sender }, { filePath }))
+      .resolves.toMatchObject({ success: true });
   });
 
   it('revokes a sender scan grant when the active data owner changes', async () => {
