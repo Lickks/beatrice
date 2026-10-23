@@ -133,13 +133,18 @@ Beatrice 没有这个概念。Multica 的运行时是「哪台电脑在执行」
 
 照 Multica：项目把相关任务组织在一个目标下，描述会进入执行上下文。
 
-项目资源有两种，替代 Multica 的「GitHub 仓库 / 本地目录」：
+项目资源和 Beatrice 的两种项目一致，替代 Multica 的「GitHub 仓库 / 本地目录」：
 
-- **Git 仓库** —— 数字员工 clone 到自己的工位，照 Multica 的 worktree 模式：每个任务
-  一条 `agent/<数字员工>/<任务>` 分支、一个独立 worktree，同一仓库上的运行可以并发
+- **AWB 项目**（`awb://`）—— 数字员工工位里的一个项目目录，可以从 Git 仓库 clone、
+  从本机文件夹上传，或者建一个空的。是 Git 仓库时照 Multica 的 worktree 模式：每个
+  任务一条 `agent/<数字员工>/<任务>` 分支、一个独立 worktree，同一项目上的运行可以
+  并发；不是 Git 仓库时照 `in_place` 模式，同一时间只跑一次运行，后到的排队
 - **SSH 项目**（`ssh://host/dir`）—— 在 scratch 工位里干活，用 `beatrice_ssh` 操作
   那台远程机器。照 Multica 本地目录的 `in_place` 模式：同一个 SSH 项目同一时间只跑
   一次运行，后到的排队
+
+AWB 项目永远在数字员工自己的工位里。别人自己的 AWB 项目它够不到，要用就走 Git
+或上传一份（ADR-0006：数字员工以自己的身份执行）。
 
 **评论、@、回复路由**
 
