@@ -43,7 +43,7 @@ core.*
 /.task-worktrees/
 
 # Buzz 参照源码（频道能力的设计蓝本，独立 clone，勿提交）
-/.buzz-upstream/
+/.multica-upstream/
 
 # Claude Code 本地设置(含机器相关 PATH),不入库
 .claude/settings.local.json
