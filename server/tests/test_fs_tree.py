@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import tempfile
 import unittest
@@ -142,6 +143,31 @@ class FsTreeTests(unittest.TestCase):
                 {(i["type"], i["name"], i["relPath"]) for i in items},
                 {("dir", "src", "pkg/src"), ("file", "a.py", "pkg/src/a.py")},
             )
+
+    @_needs_fd
+    def test_byte_budget_truncates_deep_entries_first(self) -> None:
+        """长中文路径的项目一万多条就超过旧桌面的 2 MiB 响应上限，整份清单拿不到。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            deep = root / "顶层目录" / ("很长的中文子目录名" * 6)
+            deep.mkdir(parents=True)
+            (root / "浅层文件.md").write_text("x", encoding="utf-8")
+            for i in range(400):
+                (deep / f"需求说明文档-{i:04d}.md").write_text("x", encoding="utf-8")
+
+            full = fsmod.fs_tree(root)
+            self.assertFalse(full["truncated"])
+            self.assertEqual(len(full["items"]), 403)
+
+            budget = 20_000
+            cut = fsmod.fs_tree(root, max_bytes=budget)
+            self.assertTrue(cut["truncated"])
+            self.assertLess(len(cut["items"]), 403)
+            encoded = json.dumps(cut["items"], ensure_ascii=False, separators=(",", ":")).encode()
+            self.assertLessEqual(len(encoded), budget)
+            paths = {i["relPath"] for i in cut["items"]}
+            self.assertIn("浅层文件.md", paths)
+            self.assertIn("顶层目录", paths)
 
     def test_missing_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -752,6 +752,12 @@ FS_TREE_VISIBLE_DOT_DIRS = frozenset({".claude", ".codex", ".agents"})
 
 FS_TREE_MAX_ITEMS = 20000
 FS_TREE_MAX_DEPTH = 12
+#: 调用方不传 ``max_bytes`` 时的 ``items`` 字节预算。1.4.0 及更早的桌面对任何
+#: RPC 响应都按 2 MiB 硬上限断开，这里留出信封余量；长路径 / 中文路径多的
+#: 项目一两万条就会超过 2 MiB，超了整个清单拿不到，不如截断。
+FS_TREE_DEFAULT_MAX_BYTES = 1_900_000
+#: 调用方可请求的字节预算上限。
+FS_TREE_MAX_BYTES = 16 * 1024 * 1024
 
 
 def _fd_bin() -> str:
@@ -820,6 +826,7 @@ def fs_tree(
     personal_root: Path | str | None = None,
     uid: int | None = None,
     gid: int | None = None,
+    max_bytes: int | None = None,
 ) -> dict[str, Any]:
     """One-shot workspace walk for desktop @ / RSB, backed by `fd`.
 
@@ -833,6 +840,10 @@ def fs_tree(
     descends into them), unlike the previous single-threaded `os.scandir` BFS.
     Results are sorted shallowest-first before truncation so a large workspace
     loses deep entries first, matching the old BFS truncation order.
+
+    ``items`` is also cut once its JSON (as the RPC layer encodes it) would
+    exceed ``max_bytes`` (default :data:`FS_TREE_DEFAULT_MAX_BYTES`), so the
+    response always fits what the caller can read.
     """
     start = resolve_under(root, rel or "")
     if personal_root is not None:
@@ -911,6 +922,14 @@ def fs_tree(
     truncated = len(items) > max_items
     if truncated:
         items = items[:max_items]
+    budget = max(0, min(int(max_bytes or FS_TREE_DEFAULT_MAX_BYTES), FS_TREE_MAX_BYTES))
+    used = 0
+    for index, item in enumerate(items):
+        # Same encoding as FastAPI's JSONResponse; +1 for the separating comma.
+        used += len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode()) + 1
+        if used > budget:
+            items, truncated = items[:index], True
+            break
     return {"path": rel or "", "items": items, "truncated": truncated}
 
 

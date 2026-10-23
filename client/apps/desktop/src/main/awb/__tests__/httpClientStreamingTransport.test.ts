@@ -68,6 +68,22 @@ describe('E2a bounded JSON collector', () => {
     expect((err as AwbHttpError).code).toBe('response_too_large');
   });
 
+  it('lets one rpc call raise its own ceiling (fs_tree file lists exceed 2 MiB)', async () => {
+    const payload = 'z'.repeat(MAX_JSON_RESPONSE_BYTES + 64 * 1024);
+    const started = await listen((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ result: { payload } }));
+    });
+    server = started.server;
+    const client = new AwbHttpClient(started.baseUrl, 'token');
+    const res = await client.rpc<{ payload: string }>(
+      'fs_tree',
+      {},
+      { maxResponseBytes: MAX_JSON_RESPONSE_BYTES * 2 },
+    );
+    expect(res.payload.length).toBe(payload.length);
+  });
+
   it('stops pulling the socket once the ceiling is exceeded (server sees destroy)', async () => {
     let sawClientClose = false;
     const started = await listen((_req, res) => {

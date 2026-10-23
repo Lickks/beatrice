@@ -671,6 +671,11 @@ const AWB_SCAN_VISIBLE_DOT_DIRS = new Set(['.claude', '.codex', '.agents']);
 
 const AWB_SCAN_MAX_ITEMS = 20_000;
 const AWB_SCAN_MAX_DEPTH = 12;
+/**
+ * `fs_tree` 的响应上限:2 万条长路径能到十几 MB,默认 2 MiB 装不下。同一个值
+ * 作为 `max_bytes` 发给 Server,让它超了就截断而不是发一个读不完的响应。
+ */
+const AWB_SCAN_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 /** Parallel fs_list per BFS wave — sequential ~120ms/dir makes empty-@ feel multi-second. */
 const AWB_SCAN_LIST_CONCURRENCY = 8;
 /** Snapshot age after which the next read triggers a background re-walk. */
@@ -937,12 +942,18 @@ async function awbScanWorkspaceResourcesViaTree(
     const res = await client.rpc<{
       items?: Array<{ type?: string; name?: string; relPath?: string }>;
       truncated?: boolean;
-    }>('fs_tree', {
-      workspace: scope.workspace,
-      path: scope.rel,
-      cap,
-      max_depth: AWB_SCAN_MAX_DEPTH,
-    });
+    }>(
+      'fs_tree',
+      {
+        workspace: scope.workspace,
+        path: scope.rel,
+        cap,
+        max_depth: AWB_SCAN_MAX_DEPTH,
+        // Server 按 JSON 编码后的 items 计数,信封要再留余量。
+        max_bytes: AWB_SCAN_MAX_RESPONSE_BYTES - 64 * 1024,
+      },
+      { maxResponseBytes: AWB_SCAN_MAX_RESPONSE_BYTES },
+    );
     const raw = Array.isArray(res.items) ? res.items : [];
     const items: AwbScanResourceItem[] = [];
     for (const row of raw) {

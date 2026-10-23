@@ -914,6 +914,7 @@ class RpcRouter:
         rel = str(params.get("path") or "")
         cap = params.get("cap")
         max_depth = params.get("max_depth")
+        max_bytes = params.get("max_bytes")
         uid, gid = self._owner_ids(ctx)
         try:
             return fsmod.fs_tree(
@@ -926,11 +927,12 @@ class RpcRouter:
                 personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
                 uid=uid,
                 gid=gid,
+                max_bytes=int(max_bytes) if max_bytes is not None else None,
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
         except (TypeError, ValueError) as e:
-            raise RpcError("invalid cap/max_depth", "bad_params") from e
+            raise RpcError("invalid cap/max_depth/max_bytes", "bad_params") from e
 
     def fs_grep(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """Workspace-wide content search for the desktop search panel."""

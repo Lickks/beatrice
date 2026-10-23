@@ -383,7 +383,7 @@ export class AwbHttpClient {
   async rpc<T>(
     method: string,
     params: Record<string, unknown> = {},
-    opts: { timeoutMs?: number } = {},
+    opts: { timeoutMs?: number; maxResponseBytes?: number } = {},
   ): Promise<T> {
     const timeoutMs = opts.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
     return this.withNodeRefresh(async () => {
@@ -404,6 +404,7 @@ export class AwbHttpClient {
             headers: this.authHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({ method, params }),
             signal: controller.signal,
+            maxResponseBytes: opts.maxResponseBytes,
           },
         );
         if (!r.json || typeof r.json !== 'object') {
