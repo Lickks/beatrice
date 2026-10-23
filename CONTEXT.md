@@ -42,6 +42,17 @@ Multica 怎么做的，照着做；有充分理由偏离时，把理由记进 AD
 `.multica-upstream/` 内的 `CLAUDE.md` / `AGENTS.md` 是 Multica 自己的工程规矩，**不适用于本仓**。
 不要在该目录内改文件，也不要在里面执行构建。
 
+## 两种模式
+
+**Solo / Team**
+
+Beatrice 桌面分两种模式，中文界面对应「个人」「团队」，代码标识 `solo` / `team`：
+
+- **Solo** —— 现有的个人会话，你自己在干活，保持现状
+- **Team** —— 团队协作，照 Multica：里面是一个个团队空间，人和数字员工围绕任务干活
+
+不用 Personal：代码里 Personal Root 已指用户的隔离目录。
+
 ## 团队
 
 **团队空间（Team Space）**
