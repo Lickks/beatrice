@@ -139,6 +139,14 @@ Claude Code 在原有 per-sidechain 回调里检测所有模型；Pi / Codex 在
   Auto，也不得用固定 wait 提示覆盖原请求的能力选择或审查意图。
   Claude wake continuation 与 Codex yield continuation 先分账，不抽公共模块。
 
+Browser 的 `action=recipe` 调用复用现有逐次会话审批，不继承整个第一方 server 的静默放行；
+Full Access、Auto、Ask 的含义保持不变。不以配方自报的 read/write 分类免审，用户覆盖层
+也可能改变其实际动作。渐进参数（含 JSON 字符串）、直接工具调用及省略工具名共用
+`maker-host/mcp-tool-approval-policy.ts`，发现和普通浏览器操作沿用原策略；
+不新增配方确认 token 或独立授权状态。回归见 `mcpToolApprovalPolicy.test.ts`。
+Claude 会话的 `mcp__beatrice_browser__call_tool` 在 `getDesktopClaudeMcpSkipApprovalTools` 里，
+cc-mgr 直接放行、不回连这条策略，配方逐次审批目前只对 Codex 生效。
+
 ## 3. 守住四项核心数据指标
 
 `maker-core` 的每一行改动都可能拖垮线上指标，而这类回退**不会被 typecheck／lint／单测

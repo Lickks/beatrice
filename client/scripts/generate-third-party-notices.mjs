@@ -783,6 +783,19 @@ function buildDesktopCommonEntries(apacheText, sharpPackageName) {
     }),
   );
 
+  // Workspace packages are skipped by npm closure discovery; the adapted
+  // OpenCLI recipes are bundled into Desktop main.
+  const opencli = readJson(path.join(REPO_ROOT, "packages/opencli-vendor/UPSTREAM.json"));
+  entries.push(
+    bundledComponent({
+      name: "OpenCLI browser recipes (adapted)",
+      version: opencli.revision,
+      license: "Apache-2.0",
+      url: `${opencli.repository}/tree/${opencli.revision}`,
+      licenseText: readBundledLicense("packages/opencli-vendor/LICENSE"),
+    }),
+  );
+
   // Tencent's public iLink client is the pinned protocol reference for the
   // Cindy-owned, host-agnostic implementation under packages/wechat-ilink.
   entries.push(
