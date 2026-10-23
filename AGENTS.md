@@ -42,7 +42,7 @@
 | 桌面起停 | [`开发手册-本地启动`](docs/guides/开发手册-本地启动.md) |
 | lab / Server 起停 | [`开发手册-远程测试机`](docs/guides/开发手册-远程测试机.md) |
 | 测试账号 | [`测试环境数据`](docs/guides/测试环境数据.md)，不要去管理端重置密码 |
-| 数字员工、团队任务协作 | [`CONTEXT.md`](CONTEXT.md)。行为以 Multica 为准，偏离要记 ADR。讨论或回答设计问题前先读 Multica 中文文档（<https://multica.ai/docs/zh>，本地 `.multica-upstream/apps/docs/content/docs/*.zh.mdx`），文档没写清再起 Explore 子 agent 去 `.multica-upstream/` 源码查证，要文件路径 + 行号 + 关键代码；能照抄就照抄，只拿和 Multica 不一样的地方问用户 |
+| 数字员工、团队任务协作 | [`CONTEXT.md`](CONTEXT.md)。行为以 Multica 为准，偏离要记 ADR。讨论或回答设计问题前先读 Multica 中文文档（<https://multica.ai/docs/zh>，本地 `.multica-upstream/apps/docs/content/docs/*.zh.mdx`），文档没写清再起 Explore 子 agent 去 `.multica-upstream/` 源码查证，要文件路径 + 行号 + 关键代码；能照抄就照抄，拿不准要不要做的功能 Multica 有就做，只拿和 Multica 不一样的地方问用户 |
 
 ## 硬约束
 
