@@ -1,1 +1,84 @@
-{}
+{
+  "pr": {
+    "title": "Pull requests",
+    "empty": "No merge requests linked yet.",
+    "link": "Link merge request",
+    "linkPlaceholder": "Paste a GitLab merge request URL",
+    "linkHint": "Merge requests whose title or branch contains {{identifier}} link automatically.",
+    "linkSubmit": "Link",
+    "linkNotFound": "Beatrice hasn't received this merge request yet. Make sure its project's webhook is set up as described in Settings · Code.",
+    "linkFailed": "Failed to link the merge request.",
+    "rowMenu": "Merge request actions",
+    "sectionMenu": "Merge request automation",
+    "source": {
+      "manual": "Linked manually",
+      "title": "Linked by {{identifier}} in the title",
+      "branch": "Linked by branch name",
+      "auto": "Linked automatically"
+    },
+    "unlink": "Remove link",
+    "unlinkFailed": "Failed to remove the link.",
+    "disable": "Keep this issue's status on merge",
+    "enable": "Change status on merge again",
+    "settings": "Merge settings",
+    "updateFailed": "Failed to update merge settings.",
+    "waiting": "Moves to {{status}} once {{prs}} merges",
+    "notMerged": "{{prs}} closed without merging",
+    "allMerged": "All merge requests are merged. The next merge moves the issue to {{status}}.",
+    "issueDisabled": "This issue keeps its status when its merge requests merge",
+    "issueDisabledAction": "Undo",
+    "state": {
+      "open": "Open",
+      "draft": "Draft",
+      "merged": "Merged",
+      "closed": "Closed"
+    },
+    "ci": {
+      "passed": "CI passed",
+      "failed": "CI failed",
+      "pending": "CI running"
+    }
+  },
+  "code": {
+    "hostingTitle": "Code hosting",
+    "hostingDesc": "Connect the company GitLab to mirror merge requests onto issues: merge requests whose title or branch contains an issue identifier, or whose description says \"Closes <identifier>\", link automatically; merging moves the issue, and pipeline results show on the card.",
+    "readOnly": "Only team space owners and admins can change these settings.",
+    "connectedAs": "Connected as {{login}}",
+    "copyUrl": "Copy webhook URL",
+    "copied": "Copied to clipboard",
+    "copyFailed": "Copy failed",
+    "rotate": "Regenerate secret",
+    "rotateTitle": "Regenerate the webhook secret?",
+    "rotateDesc": "The current secret stops working right away. Deliveries from GitLab are rejected until you put the new secret in the GitLab webhook settings.",
+    "rotateFailed": "Failed to regenerate the webhook secret",
+    "disconnect": "Disconnect",
+    "disconnectTitle": "Disconnect this GitLab?",
+    "disconnectDesc": "The merge requests it mirrored and their issue links are removed. This can't be undone.",
+    "disconnectFailed": "Failed to disconnect",
+    "setupTitle": "Finish the setup in GitLab",
+    "setupDesc": "In the GitLab project (or group) open Settings → Webhooks and add a webhook: URL is the address below, Secret token is the secret below, and enable Merge request events and Pipeline events.",
+    "webhookUrl": "Webhook URL",
+    "webhookSecret": "Webhook secret",
+    "copy": "Copy",
+    "secretWarning": "Copy the secret now. It is shown only once and can't be viewed again; regenerate it if you lose it.",
+    "connectAnother": "Connect another GitLab",
+    "connectTitle": "Connect GitLab",
+    "instanceUrl": "Instance URL",
+    "token": "Access token",
+    "tokenHint": "A personal (or group / project) access token with the read_api scope. Beatrice checks it against GitLab before saving and never shows it again.",
+    "connect": "Connect",
+    "connectFailed": "Couldn't connect to GitLab",
+    "agentCredentials": "Digital employees push branches and open merge requests with their own GitLab account: set GITLAB_URL (the GitLab address) and GITLAB_TOKEN (its access token) under Environment variables on the digital employee; the token is only sent when cloning repositories on that GitLab.",
+    "linkingTitle": "Merge requests and issues",
+    "autoLink": "Link merge requests automatically",
+    "autoLinkDesc": "Merge requests whose branch or title contains an issue identifier, or whose description names it after a closing keyword, link to that issue.",
+    "mergeStatus": "When merge requests merge, move the issue to",
+    "mergeStatusDesc": "Applies once every linked merge request is merged, and only to merges from now on.",
+    "mergeNone": "Don't change",
+    "category": {
+      "started": "Started",
+      "done": "Done"
+    },
+    "saveFailed": "Failed to save"
+  }
+}

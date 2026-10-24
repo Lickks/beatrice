@@ -1,0 +1,194 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
+const space = vi.hoisted(() => ({ role: 'owner', settings: {} as Record<string, unknown>, refresh: vi.fn() }));
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k),
+    i18n: { language: 'zh-CN' },
+  }),
+}));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm: async () => true }) }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
+vi.mock('../spaces/useSpace', () => ({
+  useSpace: () => ({ space: { id: 's1', role: space.role, settings: space.settings }, members: [], refresh: space.refresh }),
+}));
+vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
+
+import { TeamApiError } from '../api';
+import { CodeSettings, mergeStatusValue } from '../pages/settings/CodeSettings';
+import type { IssuePullRequests } from '../vcs/types';
+import { PullRequestsSection } from '../vcs/PullRequestsSection';
+
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+function openMenu(trigger: HTMLElement) {
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(trigger, { key: 'Enter' });
+}
+
+const PRS: IssuePullRequests = {
+  pull_requests: [
+    {
+      id: 'pr1', provider: 'gitlab', repo: 'grp/app', repo_owner: 'grp', repo_name: 'app', number: 12, title: 'Fix login',
+      state: 'open', html_url: 'http://g/grp/app/-/merge_requests/12', branch: 'acm-1', author_login: 'root',
+      ci_state: 'failed', ci_url: 'http://g/p/1', merged_at: null, linked_by_type: 'system', link_source: 'title',
+    },
+    {
+      id: 'pr2', provider: 'gitlab', repo: 'grp/app', repo_owner: 'grp', repo_name: 'app', number: 13, title: 'Docs',
+      state: 'merged', html_url: '', branch: '', author_login: '', ci_state: 'passed', ci_url: '', merged_at: 'x',
+    },
+  ],
+  auto_complete: {
+    state: 'waiting', pull_request_ids: ['pr1'], pull_requests: '!12', issue_disabled: false, workspace_enabled: true,
+    target_status: 'done', target_status_name: 'Done',
+  },
+};
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+  Object.assign(window, { electronAPI: { openExternal: vi.fn() } });
+  for (const fn of Object.values(api)) fn.mockReset();
+  space.role = 'owner';
+  space.settings = {};
+});
+afterEach(cleanup);
+
+describe('PullRequestsSection', () => {
+  const renderSection = () =>
+    render(
+      <MemoryRouter>
+        <PullRequestsSection issueId="i1" identifier="ACM-1" />
+      </MemoryRouter>,
+    );
+
+  it('列出 MR、状态徽标、CI 条和合并说明', async () => {
+    api.get.mockResolvedValue(PRS);
+    renderSection();
+    await screen.findByText('Fix login');
+    expect(api.get).toHaveBeenCalledWith('/team/v1/issues/i1/pull-requests');
+    const rows = screen.getAllByTestId('pr-row');
+    expect(within(rows[0]).getByText('!12')).toBeTruthy();
+    expect(within(rows[0]).getByText('pr.state.open')).toBeTruthy();
+    expect(within(rows[0]).getByText('pr.ci.failed')).toBeTruthy();
+    // 合并后的 MR 不再显示 CI
+    expect(within(rows[1]).getByText('pr.state.merged')).toBeTruthy();
+    expect(within(rows[1]).queryByTestId('pr-ci')).toBeNull();
+    expect(screen.getByTestId('pr-auto-complete-line').textContent).toBe(
+      'pr.waiting:{"prs":"!12","status":"Done"}',
+    );
+    fireEvent.click(within(rows[0]).getByText('Fix login'));
+    expect(window.electronAPI.openExternal).toHaveBeenCalledWith('http://g/grp/app/-/merge_requests/12');
+  });
+
+  it('⋯ 移除关联走 DELETE 并用返回结果刷新', async () => {
+    api.get.mockResolvedValue(PRS);
+    api.del.mockResolvedValue({ ...PRS, pull_requests: [PRS.pull_requests[1]] });
+    renderSection();
+    await screen.findByText('Fix login');
+    openMenu(screen.getAllByRole('button', { name: 'pr.rowMenu' })[0]);
+    fireEvent.click(await screen.findByText('pr.unlink'));
+    await waitFor(() => expect(screen.queryByText('Fix login')).toBeNull());
+    expect(api.del).toHaveBeenCalledWith('/team/v1/issues/i1/pull-requests/pr1');
+  });
+
+  it('粘贴链接关联；没镜像到时提示', async () => {
+    api.get.mockResolvedValue({ ...PRS, pull_requests: [] });
+    api.post.mockRejectedValueOnce(new TeamApiError('nf', 'team_vcs_pr_not_found', 404));
+    renderSection();
+    await screen.findByText('pr.empty');
+    fireEvent.click(screen.getByRole('button', { name: 'pr.link' }));
+    const input = await screen.findByPlaceholderText('pr.linkPlaceholder');
+    fireEvent.change(input, { target: { value: 'http://g/grp/app/-/merge_requests/12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'pr.linkSubmit' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('pr.linkNotFound');
+    api.post.mockResolvedValueOnce(PRS);
+    fireEvent.click(screen.getByRole('button', { name: 'pr.linkSubmit' }));
+    await screen.findByText('Fix login');
+    expect(api.post).toHaveBeenLastCalledWith('/team/v1/issues/i1/pull-requests', {
+      url: 'http://g/grp/app/-/merge_requests/12',
+    });
+  });
+
+  it('此任务合并后不改状态', async () => {
+    api.get.mockResolvedValue(PRS);
+    api.put.mockResolvedValue({ ...PRS, auto_complete: { ...PRS.auto_complete, state: 'issue_disabled', issue_disabled: true } });
+    renderSection();
+    await screen.findByText('Fix login');
+    openMenu(screen.getByRole('button', { name: 'pr.sectionMenu' }));
+    fireEvent.click(await screen.findByText('pr.disable'));
+    await waitFor(() => expect(screen.getByTestId('pr-auto-complete-line').textContent).toContain('pr.issueDisabled'));
+    expect(api.put).toHaveBeenCalledWith('/team/v1/issues/i1/pr-auto-complete', { disabled: true });
+  });
+});
+
+describe('CodeSettings', () => {
+  const STATUSES = [
+    { id: '1', key: 'in_progress', name: 'In Progress', category: 'started', archived_at: null },
+    { id: '2', key: 'in_review', name: 'In Review', category: 'started', archived_at: null },
+    { id: '3', key: 'blocked', name: 'Blocked', category: 'started', archived_at: null },
+    { id: '4', key: 'qa', name: '待回归', category: 'started', archived_at: null },
+    { id: '5', key: 'done', name: 'Done', category: 'done', archived_at: null },
+  ];
+  const routeGet = (connections: unknown[]) =>
+    api.get.mockImplementation((path: string) =>
+      Promise.resolve(path.endsWith('/vcs/connections') ? connections : STATUSES),
+    );
+
+  it('连接后显示一次 Webhook 地址和密钥', async () => {
+    routeGet([]);
+    api.post.mockResolvedValue({
+      id: 'c1', provider: 'gitlab', instance_url: 'https://g', account_login: 'bot',
+      webhook_url: 'http://cp/team/hooks/vcs/c1', webhook_secret: 'glwh_secret', created_at: '',
+    });
+    render(<CodeSettings />);
+    fireEvent.change(await screen.findByLabelText('code.instanceUrl'), { target: { value: 'https://g' } });
+    fireEvent.change(screen.getByLabelText('code.token'), { target: { value: 'glpat-x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'code.connect' }));
+    expect((await screen.findByTestId('vcs-webhookSecret')).textContent).toBe('glwh_secret');
+    expect(screen.getByTestId('vcs-webhookUrl').textContent).toBe('http://cp/team/hooks/vcs/c1');
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/vcs/connections', {
+      instance_url: 'https://g', access_token: 'glpat-x',
+    });
+  });
+
+  it('合并后状态：选项不含 blocked，改值写空间设置；自动关联开关', async () => {
+    routeGet([{ id: 'c1', provider: 'gitlab', instance_url: 'https://g', account_login: 'bot', webhook_url: 'u', created_at: '' }]);
+    api.patch.mockResolvedValue({});
+    render(<CodeSettings />);
+    await screen.findByText('GitLab · https://g');
+    const select = (await screen.findByLabelText('code.mergeStatus')) as HTMLSelectElement;
+    await waitFor(() => expect(select.querySelector('option[value="qa"]')).toBeTruthy());
+    expect(select.value).toBe('done');
+    expect(select.querySelector('option[value="blocked"]')).toBeNull();
+    fireEvent.change(select, { target: { value: 'qa' } });
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { pr_merge_status: 'qa' } }));
+    fireEvent.click(screen.getByRole('switch', { name: 'code.autoLink' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { vcs_auto_link: false } }));
+  });
+
+  it('成员只读：没有连接表单', async () => {
+    space.role = 'member';
+    routeGet([]);
+    render(<CodeSettings />);
+    await screen.findByText('code.readOnly');
+    expect(screen.queryByRole('button', { name: 'code.connect' })).toBeNull();
+  });
+
+  it('mergeStatusValue 缺省 done，读不懂当 none', () => {
+    expect(mergeStatusValue({})).toBe('done');
+    expect(mergeStatusValue({ pr_merge_status: 'NONE' })).toBe('none');
+    expect(mergeStatusValue({ pr_merge_status: 3 })).toBe('none');
+    expect(mergeStatusValue({ pr_merge_status: 'in_review' })).toBe('in_review');
+  });
+});

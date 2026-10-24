@@ -32,11 +32,11 @@
   "access": {
     "private": "仅自己",
     "members": "指定成員",
-    "space": "整個团隊空間",
-    "privateHint": "只有所有者能讓它干活。团隊空間 owner / admin 看得见、能管理，但不能讓它干活。",
+    "space": "整個團隊空間",
+    "privateHint": "只有所有者能讓它干活。團隊空間 owner / admin 看得见、能管理，但不能讓它干活。",
     "membersHint": "所有者和下面選中的成員能讓它干活。",
-    "spaceHint": "团隊空間里所有成員都能讓它干活。",
-    "noMembers": "团隊空間里還沒有其他成員。",
+    "spaceHint": "團隊空間里所有成員都能讓它干活。",
+    "noMembers": "團隊空間里還沒有其他成員。",
     "ownerOnly": "Access 只有所有者能改。"
   },
   "actions": {
@@ -67,13 +67,13 @@
   },
   "form": {
     "name": "名稱",
-    "namePlaceholder": "团隊空間內唯一",
+    "namePlaceholder": "團隊空間內唯一",
     "avatar": "頭像",
     "avatarUpload": "上傳",
     "avatarNotImage": "请選擇圖片文件。",
     "avatarTooLarge": "圖片不能超過 256 KB。",
     "description": "描述",
-    "descriptionHint": "只給团隊成員看，不会發給模型。",
+    "descriptionHint": "只給團隊成員看，不会發給模型。",
     "instructions": "指令",
     "instructionsHint": "每次執行都会带上：負责什麼、不負责什麼，收到工作先检查什麼，允许改什麼，怎麼交付，什麼時候找人确認。",
     "instructionsPlaceholder": "你負责審查前端合並请求……",
@@ -107,7 +107,7 @@
     "description": "描述",
     "none": "無",
     "noStarters": "沒有對話開场建议。",
-    "runtime": "引擎与模型",
+    "runtime": "引擎與模型",
     "recentRuns": "最近運行",
     "noRuns": "還沒有運行。",
     "noInstructions": "還沒有指令。",
@@ -133,7 +133,7 @@
     "quick_create": "快速創建"
   },
   "env": {
-    "hint": "它執行時注入。放發給這名數字員工自己的憑據，例如它自己的 GITLAB_TOKEN。只有所有者和团隊空間 owner / admin 能查看和修改。",
+    "hint": "它執行時注入。放發給這名數字員工自己的憑據。要讓它用自己的 GitLab 帳號克隆、推分支、開 MR，配 GITLAB_URL（GitLab 地址，如 http://gitlab.example.com）和 GITLAB_TOKEN（它的訪問令牌）：克隆時只有 Git 地址的主機與 GITLAB_URL（或平台設置的 GitLab 地址）一致才會帶上令牌。只有所有者和團隊空間 owner / admin 能查看和修改。",
     "key": "名稱",
     "value": "值",
     "show": "顯示值",
@@ -148,14 +148,14 @@
     "memoryHint": "在同一項目的多次運行之間記住學到的東西。",
     "concurrencyHint": "超出上限的運行排隊等待（1–50）。",
     "mcp": "MCP 配置",
-    "mcpHint": "額外 MCP server 的 JSON 對象。可能含令牌，只有所有者和团隊空間 owner / admin 能看到。",
-    "mcpRedacted": "已配置（仅所有者和团隊空間 owner / admin 可见）。",
+    "mcpHint": "額外 MCP server 的 JSON 對象。可能含令牌，只有所有者和團隊空間 owner / admin 能看到。",
+    "mcpRedacted": "已配置（仅所有者和團隊空間 owner / admin 可见）。",
     "mcpInvalid": "MCP 配置必須是 JSON 對象。"
   },
   "transfer": {
     "title": "轉交 {{name}}",
     "to": "新所有者",
-    "pick": "選擇团隊空間成員",
+    "pick": "選擇團隊空間成員",
     "body": "只改所有者。它的工位、記憶、額度、環境變量（如 GitLab 令牌）、SSH 主機和 Access 都保持不變。",
     "confirm": "确認轉交",
     "done": "已轉交所有者"

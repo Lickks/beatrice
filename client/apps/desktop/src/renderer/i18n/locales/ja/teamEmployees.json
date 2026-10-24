@@ -133,7 +133,7 @@
     "quick_create": "Quick create"
   },
   "env": {
-    "hint": "Injected when it runs. Put credentials issued to this digital employee here, such as its own GITLAB_TOKEN. Only the owner and team space owners/admins can read or change them.",
+    "hint": "Injected when it runs. Put credentials issued to this digital employee here. To let it clone, push branches and open merge requests with its own GitLab account, set GITLAB_URL (the GitLab address, e.g. http://gitlab.example.com) and GITLAB_TOKEN (its access token): the token is only sent when the Git URL's host matches GITLAB_URL (or the GitLab address in platform settings). Only the owner and team space owners/admins can read or change them.",
     "key": "Name",
     "value": "Value",
     "show": "Show value",
