@@ -258,12 +258,17 @@ def validate_assignee(
             raise TeamForbidden("you do not have permission to assign work to this digital employee",
                                 "team_invoke_forbidden")
     elif assignee_type == ACTOR_SQUAD:
-        # leader 的 Access 由第 14 项补
         squad = session.get(tm.TeamSquad, assignee_id)
         if squad is None or squad.space_id != space_id:
             raise _bad("assignee_id does not refer to a squad in this team space")
         if squad.archived_at:
             raise _bad("cannot assign to an archived squad")
+        leader = session.get(tm.TeamEmployee, squad.leader_id)
+        if leader is None or leader.archived_at:
+            raise _bad("squad leader is archived; cannot assign to this squad")
+        if not can_invoke_employee(session, leader, actor_type=actor_type, actor_id=actor_id,
+                                   originator_user_id=_run_originator(session, run_id)):
+            raise TeamForbidden("you do not have permission to assign work to this squad", "team_invoke_forbidden")
     else:
         raise _bad("assignee_type must be 'member', 'employee', or 'squad'")
 

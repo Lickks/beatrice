@@ -1,1 +1,134 @@
-{}
+{
+  "page": {
+    "title": "小队",
+    "new": "新建小队",
+    "scope": "范围",
+    "empty": "暂无小队。",
+    "rowMenu": "{{name}} 的操作"
+  },
+  "scope": {
+    "mine": "我的",
+    "all": "全部"
+  },
+  "table": {
+    "name": "小队",
+    "leader": "队长",
+    "members": "成员",
+    "creator": "创建者",
+    "created": "创建时间"
+  },
+  "archive": {
+    "action": "归档",
+    "title": "归档这个小队？",
+    "description": "“{{name}}” 将被归档，该小队当前承接的任务会转交给小队负责人。此操作无法撤销，如需恢复路由请新建小队。",
+    "confirm": "归档",
+    "success": "已归档小队"
+  },
+  "create": {
+    "title": "创建小队",
+    "description": "创建一个由队长数字员工协调团队的协作小队。",
+    "avatar": "选择头像",
+    "name": "名称",
+    "namePlaceholder": "例如：前端团队",
+    "descriptionLabel": "描述",
+    "descriptionPlaceholder": "描述这个小队负责什么…",
+    "leader": "队长",
+    "leaderHint": "队长接收分配给此小队的所有任务并协调团队。",
+    "leaderPlaceholder": "选择一个队长数字员工",
+    "noEmployees": "没有可用的数字员工。请先创建一个数字员工。",
+    "myEmployees": "我的数字员工",
+    "spaceEmployees": "团队空间数字员工",
+    "submit": "创建小队",
+    "created": "小队已创建"
+  },
+  "common": {
+    "cancel": "取消",
+    "save": "保存"
+  },
+  "addMember": {
+    "title": "添加成员",
+    "description": "可选择团队空间成员或数字员工。",
+    "search": "搜索成员或数字员工…",
+    "members": "成员",
+    "employees": "数字员工",
+    "empty": "未找到结果",
+    "role": "角色（可选）",
+    "rolePlaceholder": "角色（可选），例如：审查者、前端负责人",
+    "add": "添加"
+  },
+  "members": {
+    "title": "成员",
+    "count_other": "该小队有 {{count}} 名成员",
+    "add": "添加成员",
+    "leader": "队长",
+    "roleEmpty": "添加角色…",
+    "rolePlaceholder": "角色（例如：审查者）",
+    "roleLabel": "{{name}} 的角色",
+    "moreIssues": "还有 {{count}} 个",
+    "lastActive": "最近活跃 {{time}}",
+    "makeLeader": "设为小队负责人",
+    "makeLeaderOf": "把 {{name}} 设为小队负责人",
+    "remove": "从小队移除",
+    "removeOf": "把 {{name}} 从小队移除"
+  },
+  "memberType": {
+    "employee": "数字员工",
+    "member": "成员"
+  },
+  "status": {
+    "working": "工作中",
+    "idle": "空闲",
+    "archived": "已归档"
+  },
+  "detail": {
+    "notFound": "小队不存在，或你没有权限查看。",
+    "rename": "重命名小队",
+    "saved": "已保存",
+    "archived": "已归档",
+    "details": "详情",
+    "leader": "队长",
+    "members": "成员",
+    "creator": "创建者",
+    "created": "创建时间",
+    "updated": "更新时间",
+    "description": "描述",
+    "descriptionEmpty": "添加描述",
+    "descriptionPlaceholder": "这个小队负责什么？"
+  },
+  "tabs": {
+    "members": "成员",
+    "instructions": "指引"
+  },
+  "instructions": {
+    "description": "队长每次处理分配给此小队的任务时，都会读取这些指引。",
+    "placeholder": "例如：始终先编写失败测试。提交应保持小而独立。",
+    "unsaved": "有未保存的修改"
+  },
+  "toasts": {
+    "memberAdded": "已添加成员",
+    "memberRemoved": "已移除成员",
+    "roleUpdated": "角色已更新",
+    "leaderUpdated": "队长已更新",
+    "instructionsSaved": "指引已保存"
+  },
+  "discard": {
+    "title": "放弃未保存的修改？",
+    "description": "当前标签页有未保存的修改，切换标签会丢弃这些修改。",
+    "confirm": "放弃",
+    "keep": "继续编辑"
+  },
+  "errors": {
+    "generic": "出错了，请重试。",
+    "avatar": "无法读取这张图片。",
+    "team_squad_name_required": "名称不能为空。",
+    "team_squad_leader_required": "请选择队长。",
+    "team_squad_employee_invalid": "这个数字员工不可用（已归档或不在本团队空间）。",
+    "team_squad_employee_forbidden": "只能选择你有权调用的数字员工。",
+    "team_squad_manage_forbidden": "只有小队创建者或团队空间所有者 / 管理员可以管理它。",
+    "team_squad_archived": "这个小队已归档。",
+    "team_squad_member_exists": "已经在小队里了。",
+    "team_squad_member_invalid": "这个成员不在本团队空间。",
+    "team_squad_remove_leader": "不能移除队长，请先把别人设为队长。",
+    "team_squad_not_found": "小队不存在。"
+  }
+}
