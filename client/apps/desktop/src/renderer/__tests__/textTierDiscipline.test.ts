@@ -11,7 +11,7 @@
  * 就算中性文字档,不维护手写名单。
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
@@ -35,6 +35,18 @@ const NAMED: Record<string, string> = {
   'titlebar-icon': 'titlebar-icon',
   'welcome-text': 'welcome-text',
 };
+
+/**
+ * Beatrice 产品模式不渲染的设置分区(见 docs/guides/AWB-隐藏清单.md),上游改动按接入闸门不接,
+ * 这里不检查;哪天在产品模式露出,先把它们的文字收回档位再从本表删除。
+ */
+const PRODUCT_HIDDEN_PREFIXES = [
+  'components/settings/AgentResourceSection.tsx',
+  'components/settings/CollaborationSection.tsx',
+  'components/settings/ExperimentalSection.tsx',
+  'components/settings/GitSafetySection.tsx',
+  'components/settings/contacts/',
+];
 
 /** 已登记的例外:按文件 + 精确 class 片段匹配,写明理由。 */
 const OPACITY_EXCEPTIONS = [
@@ -80,7 +92,9 @@ interface ClassLiteral {
 function classLiterals(): ClassLiteral[] {
   const out: ClassLiteral[] = [];
   for (const file of sourceFiles(RENDERER)) {
-    const rel = relative(RENDERER, file);
+    // 豁免表和诊断使用 `/` 分隔的仓库逻辑路径;实际文件读取仍保留宿主路径。
+    const rel = relative(RENDERER, file).split(sep).join('/');
+    if (PRODUCT_HIDDEN_PREFIXES.some((prefix) => rel.startsWith(prefix))) continue;
     readFileSync(file, 'utf8')
       .split('\n')
       .forEach((text, index) => {
