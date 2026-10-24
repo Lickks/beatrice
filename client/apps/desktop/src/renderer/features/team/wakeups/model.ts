@@ -129,6 +129,7 @@ export const EVENT_TYPES = [
   'issue.project_changed',
   'issue.labels_changed',
   'issue.properties_changed',
+  'issue.metadata_changed',
   'comment.created',
   'comment.updated',
   'comment.deleted',

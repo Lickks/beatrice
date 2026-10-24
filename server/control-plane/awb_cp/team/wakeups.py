@@ -74,7 +74,7 @@ RUN_EVENTS = {
 EVENT_TYPES = (
     *RUN_EVENTS.values(),
     "issue.updated", "issue.status_changed", "issue.assignee_changed", "issue.parent_changed",
-    "issue.project_changed", "issue.labels_changed", "issue.properties_changed",
+    "issue.project_changed", "issue.labels_changed", "issue.properties_changed", "issue.metadata_changed",
     "comment.created", "comment.updated", "comment.deleted", "comment.resolved", "comment.unresolved",
     "reaction.added", "reaction.removed",
     "attachment.attached", "attachment.detached",
@@ -849,7 +849,7 @@ class WakeupService:
                       actor_type: str, actor_id: str, run_id: str | None) -> None:
         if not issue or _closed(session, issue):
             return
-        meaningful = sorted({"properties" if c == "properties_json" else c for c in changes - {"position", "attachments"}})
+        meaningful = sorted({c.removesuffix("_json") for c in changes - {"position", "attachments"}})
         handed_to = None
         if changes & {"assignee_type", "assignee_id"}:
             if issue.assignee_type == ACTOR_EMPLOYEE:
@@ -868,10 +868,11 @@ class WakeupService:
                 self.capture(session, issue, etype, key=f"{base}:{etype}", **kw)
         if changes & {"assignee_type", "assignee_id"}:
             self.capture(session, issue, "issue.assignee_changed", key=f"{base}:assignee", **kw)
-        if "properties_json" in changes:
-            before, after = prev.get("properties_json") or {}, issue.properties_json or {}
-            keys = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
-            self.capture(session, issue, "issue.properties_changed", key=f"{base}:properties", changed_keys=keys, **kw)
+        for bag in ("properties", "metadata"):  # 只带改了哪些键，不带值（Multica capture_issue_collaboration_wakeup）
+            if f"{bag}_json" in changes:
+                before, after = prev.get(f"{bag}_json") or {}, getattr(issue, f"{bag}_json") or {}
+                keys = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+                self.capture(session, issue, f"issue.{bag}_changed", key=f"{base}:{bag}", changed_keys=keys, **kw)
         if "attachments" in changes:
             self.capture(session, issue, "attachment.attached", key=f"{base}:attachments", target_type="issue", **kw)
 

@@ -65,6 +65,7 @@
     "issue_project_changed": "When this issue's project changes",
     "issue_labels_changed": "When this issue's labels change",
     "issue_properties_changed": "When this issue's properties change",
+    "issue_metadata_changed": "When this issue's metadata changes",
     "comment_created": "When someone comments on this issue",
     "comment_updated": "When a comment is edited",
     "comment_deleted": "When a comment is deleted",

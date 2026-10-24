@@ -65,6 +65,7 @@
     "issue_project_changed": "当此任务所属项目变化时",
     "issue_labels_changed": "当此任务的标签变化时",
     "issue_properties_changed": "当此任务的属性变化时",
+    "issue_metadata_changed": "当此任务的元数据变化时",
     "comment_created": "当此任务有新评论时",
     "comment_updated": "当评论被编辑时",
     "comment_deleted": "当评论被删除时",

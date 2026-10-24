@@ -459,6 +459,7 @@ CREATE TABLE IF NOT EXISTS team_issues (
 	start_date VARCHAR(10), 
 	due_date VARCHAR(10), 
 	properties_json JSON NOT NULL, 
+	metadata_json JSON NOT NULL, 
 	origin_type VARCHAR(16), 
 	origin_id VARCHAR(64), 
 	revision BIGINT NOT NULL DEFAULT 1, 

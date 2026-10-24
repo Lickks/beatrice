@@ -500,6 +500,38 @@ def test_resolution_reaction_removed_and_detached_events_are_captured() -> None:
     assert set(events) <= set(e.tool(e.run_token(i)[0], "issue_wakeup_events", {}).json()["result"]["event_types"])
 
 
+def test_metadata_set_and_delete_capture_metadata_changed() -> None:
+    """Multica issue_metadata.go：单键写，值没变不算一次改动；事件只带改了哪些键。"""
+    e = Env()
+    i = e.issue()["id"]
+    w = e.wake(i, event_types=["issue.updated", "issue.metadata_changed"], mode="continuous")
+    got = e.req("PUT", f"/issues/{i}/metadata/pr_number", e.bob, json={"value": 42})
+    assert got["metadata"] == {"pr_number": 42} and got["issue_revision"] == 2
+    assert e.req("PUT", f"/issues/{i}/metadata/pr_number", e.bob, json={"value": 42})["issue_revision"] == 2
+    got = {r.event_type: r.payload_json for r in e.receipts(w["id"])}
+    assert got["issue.metadata_changed"]["changed_keys"] == ["pr_number"]
+    assert got["issue.updated"]["changed_fields"] == ["metadata"]
+    assert 42 not in got["issue.metadata_changed"].values()  # 不带值
+    assert e.req("GET", f"/issues/{i}")["metadata"] == {"pr_number": 42}
+    assert e.req("DELETE", f"/issues/{i}/metadata/pr_number", e.bob) == {"metadata": {}, "issue_revision": 3}
+    assert e.req("DELETE", f"/issues/{i}/metadata/pr_number", e.bob)["issue_revision"] == 3
+    for path, body in ((f"/issues/{i}/metadata/9bad", {"value": 1}), (f"/issues/{i}/metadata/k", {"value": None}),
+                       (f"/issues/{i}/metadata/k", {"value": [1]})):
+        r = e.call("PUT", path, e.bob, json=body)
+        assert r.status_code == 400 and r.json()["code"] == "team_issue_metadata_invalid", r.text
+    for n in range(50):
+        e.req("PUT", f"/issues/{i}/metadata/k{n}", json={"value": True})
+    assert e.call("PUT", f"/issues/{i}/metadata/k50", json={"value": True}).status_code == 400
+    # 数字员工经工具写
+    i = e.issue()["id"]
+    token, _ = e.run_token(e.issue()["id"])
+    out = e.tool(token, "issue_metadata_set", {"issue_id": i, "key": "waiting_on", "value": "ci"}).json()["result"]
+    assert out["metadata"]["waiting_on"] == "ci"
+    out = e.tool(token, "issue_metadata_delete", {"issue_id": i, "key": "waiting_on"}).json()["result"]
+    assert "waiting_on" not in e.tool(token, "issue_metadata_list", {"issue_id": i}).json()["result"]["metadata"]
+    assert "issue.metadata_changed" in e.tool(token, "issue_wakeup_events", {}).json()["result"]["event_types"]
+
+
 def test_employee_update_from_registering_run_is_skipped() -> None:
     e = Env()
     i = e.issue()["id"]
