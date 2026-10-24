@@ -511,3 +511,64 @@ def test_downstream_error_records_failed_run_and_rolls_back(monkeypatch: pytest.
     assert (run["status"], run["failure_reason"], run["run_id"]) == ("failed", "issue store down", None)
     with e.h.ctx.session() as s:  # 先排的运行随保存点一起回滚
         assert list(s.scalars(select(tm.TeamRun))) == []
+
+
+# ---------------------------------------------------------------------------
+# 投递重放、限流、规则版本
+# ---------------------------------------------------------------------------
+
+
+def test_replay_delivery_bypasses_dedupe_and_refuses_rejected_or_queued() -> None:
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only")
+    trig = e.webhook(ap["id"], signing_secret="s3cret-s3cret-s3cret")
+    body = json.dumps({"event": "ping", "eventPayload": {"n": 1}}).encode()
+    sig = "sha256=" + hmac.new(b"s3cret-s3cret-s3cret", body, hashlib.sha256).hexdigest()
+    rejected = e.hook(trig["webhook_path"], raw=body).json()["delivery_id"]
+    first = e.hook(trig["webhook_path"], raw=body, headers={"X-Hub-Signature-256": sig, "Idempotency-Key": "k"}).json()
+    base = f"/autopilots/{ap['id']}/runs"
+    assert e.raw("POST", f"{base}/{rejected}/replay").json()["code"] == "team_autopilot_replay_rejected"
+    assert e.raw("POST", f"{base}/{first['delivery_id']}/replay").json()["code"] == "team_autopilot_replay_queued"
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, e.runs(ap["id"])[0]["run_id"]).status = "completed"
+    assert e.raw("POST", f"{base}/{first['delivery_id']}/replay", e.bob).status_code == 403
+    replayed = e.call("POST", f"{base}/{first['delivery_id']}/replay")
+    assert replayed["replayed_from"] == first["delivery_id"] and replayed["status"] == "running"
+    assert replayed["dedupe_key"] is None and replayed["trigger_payload"]["eventPayload"] == {"n": 1}
+    assert replayed["run_id"] != e.runs(ap["id"])[1]["run_id"]
+    manual = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    assert e.raw("POST", f"{base}/{manual['id']}/replay").status_code == 404  # 只有 webhook 投递能重放
+    e.call("PATCH", f"/autopilots/{ap['id']}/triggers/{trig['id']}", json={"enabled": False})
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, replayed["run_id"]).status = "completed"
+    assert e.raw("POST", f"{base}/{replayed['id']}/replay").json()["code"] == "team_autopilot_trigger_disabled"
+
+
+def test_webhook_rate_limit_per_token_and_ip() -> None:
+    e = Env()
+    svc = e.h.ctx.services["autopilots"]
+    assert all(svc.rate_limited("k", now=100.0 + i * 0.1) == 0 for i in range(60))
+    assert svc.rate_limited("k", now=106.5) == 54
+    assert svc.rate_limited("other", now=106.5) == 0
+    assert svc.rate_limited("k", now=160.05) == 0  # 最早那次滑出窗口
+    ap = e.autopilot(execution_mode="run_only")
+    path = e.webhook(ap["id"])["webhook_path"]
+    svc._hits.clear()  # noqa: SLF001
+    for _ in range(60):
+        svc.rate_limited(f"{sha256_hex(path.rsplit('/', 1)[1])}:testclient")
+    r = e.hook(path, {"a": 1})
+    assert r.status_code == 429 and int(r.headers["Retry-After"]) >= 1
+
+
+def test_rule_versions_record_config_changes() -> None:
+    e = Env()
+    ap = e.autopilot()
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"title": "Renamed"})  # 标题不算规则
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"description": "New runbook", "execution_mode": "run_only"})
+    versions = e.call("GET", f"/autopilots/{ap['id']}")["rule_versions"]
+    assert [v["changed"] for v in versions] == [["description", "execution_mode"],
+                                               ["assignee_type", "assignee_id", "description", "execution_mode",
+                                                "project_id"]]
+    summary = versions[0]["config_summary"]
+    assert summary["execution_mode"] == "run_only" and summary["runbook_chars"] == len("New runbook")
+    assert summary["assignee_name"] == "Bot" and versions[0]["actor_name"]
