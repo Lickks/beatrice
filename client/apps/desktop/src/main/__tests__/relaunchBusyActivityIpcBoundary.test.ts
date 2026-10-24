@@ -51,6 +51,7 @@ vi.mock('../security/trustedAppRenderer', () => ({
 
 import {
   RELAUNCH_BLOCKING_ACTIVITY_CHANNEL,
+  RELAUNCH_BLOCKING_SUMMARY_CHANNEL,
   registerRelaunchBusyActivityIpc,
 } from '../relaunchBusyActivityIpc.js';
 
@@ -130,6 +131,81 @@ describe('registerRelaunchBusyActivityIpc', () => {
     const handler = h.handlers.get(RELAUNCH_BLOCKING_ACTIVITY_CHANNEL)!;
     await expect(handler(fakeEvent)).rejects.toThrow('PERMISSION_DENIED');
     // 断言在读取之前 —— 拒绝路径下不该碰到任何全局跟踪器。
+    expect(h.reads).toBe(0);
+  });
+});
+
+// 更新重启确认的脱敏摘要:列出全部能读出的类别;任一来源读不出类别(含探针失败)就整份作废,
+// 界面保留通用警告;布尔通道不变;不可信 sender 一个来源都不读。
+describe('relaunch blocking summary', () => {
+  function sources(overrides: Record<string, unknown> = {}) {
+    return () => ({
+      anySessionInTurn: (): boolean => false,
+      listClaudeBackgroundSessions: (): readonly string[] => [],
+      anyGhostSessionBusy: (): boolean => false,
+      anyBackgroundBashRunning: (): boolean => false,
+      anyCindySlotJobRunning: (): boolean => false,
+      anySchedulerRunRunning: async (): Promise<boolean> => false,
+      ...overrides,
+    });
+  }
+
+  it('lists every readable category without leaking session ids', async () => {
+    registerRelaunchBusyActivityIpc(sources({
+      anySessionInTurn: () => true,
+      anyBackgroundBashRunning: () => true,
+      anyCindySlotJobRunning: () => true,
+      listClaudeBackgroundSessions: () => ['claude-session'],
+    }));
+    const result = await h.handlers.get(RELAUNCH_BLOCKING_SUMMARY_CHANNEL)!(fakeEvent);
+    expect(result).toEqual({
+      busy: true,
+      categories: ['conversation', 'background-command', 'generation', 'subtask'],
+    });
+    expect(JSON.stringify(result)).not.toContain('claude-session');
+  });
+
+  it('reports a scheduled run when that is the activity', async () => {
+    registerRelaunchBusyActivityIpc(sources({ anySchedulerRunRunning: async () => true }));
+    await expect(h.handlers.get(RELAUNCH_BLOCKING_SUMMARY_CHANNEL)!(fakeEvent)).resolves.toEqual({
+      busy: true,
+      categories: ['scheduled-task'],
+    });
+  });
+
+  it('keeps the generic summary when any source cannot be classified', async () => {
+    registerRelaunchBusyActivityIpc(sources({
+      anyGhostSessionBusy: () => true,
+      anyBackgroundBashRunning: () => true,
+    }));
+    await expect(h.handlers.get(RELAUNCH_BLOCKING_SUMMARY_CHANNEL)!(fakeEvent)).resolves.toEqual({
+      busy: true,
+      categories: [],
+    });
+    registerRelaunchBusyActivityIpc(sources({
+      anySessionInTurn: () => { throw new Error('probe down'); },
+      anyBackgroundBashRunning: () => true,
+    }));
+    await expect(h.handlers.get(RELAUNCH_BLOCKING_SUMMARY_CHANNEL)!(fakeEvent)).resolves.toEqual({
+      busy: true,
+      categories: [],
+    });
+    await expect(h.handlers.get(RELAUNCH_BLOCKING_ACTIVITY_CHANNEL)!(fakeEvent)).resolves.toBe(true);
+  });
+
+  it('keeps the boolean channel a real boolean when nothing is running', async () => {
+    registerRelaunchBusyActivityIpc(sources());
+    await expect(h.handlers.get(RELAUNCH_BLOCKING_ACTIVITY_CHANNEL)!(fakeEvent)).resolves.toBe(false);
+    await expect(h.handlers.get(RELAUNCH_BLOCKING_SUMMARY_CHANNEL)!(fakeEvent)).resolves.toEqual({
+      busy: false,
+      categories: [],
+    });
+  });
+
+  it('does not read activity for an untrusted sender', async () => {
+    h.trusted = false;
+    registerRelaunchBusyActivityIpc(countingSources(true));
+    await expect(h.handlers.get(RELAUNCH_BLOCKING_SUMMARY_CHANNEL)!(fakeEvent)).rejects.toThrow('PERMISSION_DENIED');
     expect(h.reads).toBe(0);
   });
 });

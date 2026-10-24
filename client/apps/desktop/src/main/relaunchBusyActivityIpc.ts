@@ -13,11 +13,14 @@
 
 import { ipcMain } from 'electron';
 
+import { summarizeRelaunchActivity } from '../shared/relaunchActivitySummary.js';
 import { createLogger } from './logger.js';
 import { evaluateRelaunchBusyActivity, type RelaunchBusyActivitySources } from './relaunchBusyActivity.js';
 import { assertTrustedAppRendererEvent } from './security/trustedAppRenderer.js';
 
 export const RELAUNCH_BLOCKING_ACTIVITY_CHANNEL = 'update-relaunch:blocking-activity';
+/** 同一条判定的脱敏摘要;blocking-activity 继续只回布尔,旧调用方不受影响。 */
+export const RELAUNCH_BLOCKING_SUMMARY_CHANNEL = 'update-relaunch:blocking-summary';
 
 const log = createLogger('relaunch-activity');
 
@@ -55,5 +58,15 @@ export function registerRelaunchBusyActivityIpc(
       log.info('manual relaunch has live activity', { reasons: result.reasons });
     }
     return result.busy;
+  });
+
+  ipcMain.removeHandler(RELAUNCH_BLOCKING_SUMMARY_CHANNEL);
+  ipcMain.handle(RELAUNCH_BLOCKING_SUMMARY_CHANNEL, async (event) => {
+    assertTrustedAppRendererEvent(event);
+    const result = await evaluateRelaunchBusyActivity(resolveSources());
+    if (result.busy) {
+      log.info('manual relaunch has live activity', { reasons: result.reasons });
+    }
+    return { busy: result.busy, categories: summarizeRelaunchActivity(result.reasons).categories };
   });
 }

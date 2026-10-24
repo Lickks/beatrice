@@ -38,7 +38,23 @@ const {
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, vars?: Record<string, unknown>) => {
+      const templates: Record<string, string> = {
+        'update.banner.confirmBusyActivities': 'Restarting will interrupt {{activities}}.',
+        'update.banner.activityJoiner': ', ',
+        'update.banner.activityJoinerPair': ' and ',
+        'update.banner.activityJoinerLast': ', and ',
+        'update.banner.activity.conversation': 'a chat in progress',
+        'update.banner.activity.backgroundCommand': 'a background command',
+        'update.banner.activity.scheduledTask': 'a scheduled task',
+        'update.banner.activity.generation': 'a generation',
+        'update.banner.activity.subtask': 'a subtask',
+      };
+      const template = templates[key];
+      if (!template) return key;
+      if (!vars) return template;
+      return template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(vars[name] ?? ''));
+    },
   }),
 }));
 
@@ -75,6 +91,7 @@ vi.mock('@/components/ui/tooltip', () => ({
 }));
 
 import { UpdateBanner } from '@/components/sidebar/UpdateBanner';
+import { formatRelaunchActivityHint } from '../../shared/relaunchActivitySummary';
 
 /** 返回一个手动 settle 的探针,用于把「点击后、resolve 前」这段窗口撑开。 */
 function deferredProbe(): (busy: boolean) => void {
@@ -308,5 +325,129 @@ describe('UpdateBanner relaunch entry', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(relaunchToUpdate).not.toHaveBeenCalled();
+  });
+});
+
+
+// 「立即重启」有活动时确认句写出全部类别并可取消;读不出类别、形状不对、探针失败都退回通用警告;
+// 没有活动时直接重启;迟到的摘要不触发重启。
+describe('UpdateBanner relaunch activity summary', () => {
+  function withDescribe(impl: () => Promise<unknown>) {
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        anyActivityBlockingRelaunch,
+        describeRelaunchBlockingActivity: impl,
+        relaunchToUpdate,
+        openExternal,
+        clientEndpoints: { websiteUrl: 'https://example.invalid' },
+      },
+    });
+  }
+
+  function deferredDescribe(): (value: unknown) => void {
+    let settle!: (value: unknown) => void;
+    withDescribe(() => new Promise((resolve) => { settle = resolve; }));
+    return (value) => settle(value);
+  }
+
+  const hint = 'Restarting will interrupt a chat in progress and a background command.';
+
+  it('names every interrupting activity and can still be cancelled', async () => {
+    withDescribe(async () => ({ busy: true, categories: ['background-command', 'conversation'] }));
+    render(<UpdateBanner isCollapsed={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'update.banner.ariaExpanded' }));
+    expect(await screen.findByText(hint)).toBeTruthy();
+    expect(screen.queryByText('update.banner.confirmBusyHint')).toBeNull();
+    expect(anyActivityBlockingRelaunch).not.toHaveBeenCalled();
+    expect(relaunchToUpdate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'update.banner.cancelAria' }));
+    expect(relaunchToUpdate).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'update.banner.ariaExpanded' })).toBeTruthy();
+    expect(screen.queryByText(hint)).toBeNull();
+  });
+
+  it('keeps the generic warning when the summary has no category', async () => {
+    withDescribe(async () => ({ busy: true, categories: [] }));
+    render(<UpdateBanner isCollapsed={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'update.banner.ariaExpanded' }));
+    expect(await screen.findByText('update.banner.confirmBusyHint')).toBeTruthy();
+    expect(relaunchToUpdate).not.toHaveBeenCalled();
+  });
+
+  it('relaunches immediately when the summary says nothing is running', async () => {
+    withDescribe(async () => ({ busy: false, categories: ['conversation'] }));
+    render(<UpdateBanner isCollapsed={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'update.banner.ariaExpanded' }));
+    await waitFor(() => expect(relaunchToUpdate).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('button', { name: 'update.banner.confirmAria' })).toBeNull();
+  });
+
+  it('fails closed to the generic warning when the summary shape is unusable', async () => {
+    withDescribe(async () => ({ categories: ['conversation'] }));
+    render(<UpdateBanner isCollapsed={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'update.banner.ariaExpanded' }));
+    expect(await screen.findByText('update.banner.confirmBusyHint')).toBeTruthy();
+    expect(relaunchToUpdate).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the summary probe rejects', async () => {
+    withDescribe(() => Promise.reject(new Error('ipc channel closed')));
+    render(<UpdateBanner isCollapsed={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'update.banner.ariaExpanded' }));
+    expect(await screen.findByText('update.banner.confirmBusyHint')).toBeTruthy();
+    expect(relaunchToUpdate).not.toHaveBeenCalled();
+  });
+
+  it('discards a late summary after the user dismisses the banner', async () => {
+    const settle = deferredDescribe();
+    const { rerender } = render(<UpdateBanner isCollapsed={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'update.banner.ariaExpanded' }));
+    fireEvent.click(screen.getByRole('button', { name: 'update.banner.dismissAria' }));
+    rerender(<UpdateBanner isCollapsed={false} />);
+    settle({ busy: false, categories: [] });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(relaunchToUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('formatRelaunchActivityHint builds a complete sentence', () => {
+  function translate(dict: Record<string, string>) {
+    return (key: string, vars?: Record<string, string>) => {
+      const template = dict[key] ?? key;
+      if (!vars) return template;
+      return template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => vars[name] ?? '');
+    };
+  }
+
+  it('joins English categories into one sentence', () => {
+    const t = translate({
+      'update.banner.activityJoiner': ', ',
+      'update.banner.activityJoinerPair': ' and ',
+      'update.banner.activityJoinerLast': ', and ',
+      'update.banner.confirmBusyActivities': 'Restarting will interrupt {{activities}}.',
+      'update.banner.activity.backgroundCommand': 'a background command',
+      'update.banner.activity.conversation': 'a chat in progress',
+      'update.banner.activity.scheduledTask': 'a scheduled task',
+    });
+    expect(formatRelaunchActivityHint(t, { categories: ['background-command'] }))
+      .toBe('Restarting will interrupt a background command.');
+    expect(formatRelaunchActivityHint(t, { categories: ['conversation', 'background-command', 'scheduled-task'] }))
+      .toBe('Restarting will interrupt a chat in progress, a background command, and a scheduled task.');
+    expect(formatRelaunchActivityHint(t, { categories: [] })).toBeNull();
+  });
+
+  it('keeps the Chinese warning readable', () => {
+    const t = translate({
+      'update.banner.confirmBusyActivities': '重启会中断{{activities}}。',
+      'update.banner.activityJoiner': '、',
+      'update.banner.activityJoinerPair': '、',
+      'update.banner.activityJoinerLast': '、',
+      'update.banner.activity.conversation': '正在进行的对话',
+      'update.banner.activity.backgroundCommand': '后台命令',
+    });
+    expect(formatRelaunchActivityHint(t, { categories: ['conversation', 'background-command'] }))
+      .toBe('重启会中断正在进行的对话、后台命令。');
   });
 });

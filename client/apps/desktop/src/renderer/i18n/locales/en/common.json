@@ -5395,6 +5395,17 @@
       "preparingAria": "Preparing newer version, please wait",
       "confirmTitle": "A task is still running",
       "confirmBusyHint": "Restarting will interrupt it",
+      "confirmBusyActivities": "Restarting will interrupt {{activities}}.",
+      "activityJoiner": ", ",
+      "activityJoinerPair": " and ",
+      "activityJoinerLast": ", and ",
+      "activity": {
+        "conversation": "a chat in progress",
+        "backgroundCommand": "a background command",
+        "scheduledTask": "a scheduled task",
+        "generation": "a generation",
+        "subtask": "a subtask"
+      },
       "confirmButton": "Restart App Anyway",
       "cancel": "Cancel",
       "confirmTooltip": "A task is still running — restarting will interrupt it",
