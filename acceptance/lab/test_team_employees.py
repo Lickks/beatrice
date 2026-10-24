@@ -1,0 +1,182 @@
+"""Team · 数字员工：W-05 ~ W-09。只经控制面 /team/v1、管理端 RPC；节点上的结果 docker exec 进节点容器独立核对。
+
+W-05、W-08 要 docker exec，只在测试机上跑。
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+import pytest
+
+from lab import CP_URL, Cp, Node, Resp, acc_name, delete_operator, http
+
+TARGET_HOST = "beatrice-sshd-lab"
+TARGET_USER = "sshtest"
+TARGET_PASSWORD = "sshtest123"
+
+
+def team(method: str, path: str, node: Node, body: Any = None, timeout: float = 120) -> Resp:
+    return http(method, f"{CP_URL}/team/v1{path}", json_body=body, token=node.token, timeout=timeout)
+
+
+def must(r: Resp, what: str) -> Any:
+    assert r.ok, f"{what}失败: {r.status} {r.body!r:.400}"
+    return r.result
+
+
+@contextmanager
+def space_with_employees(cp: Cp, owner: Node) -> Iterator[tuple[str, list[dict[str, Any]]]]:
+    """建团队空间；用例往返回的列表里记下建出来的数字员工，收尾删空间、删它们的 AI 账号和节点数据。"""
+    slug = acc_name("team")
+    sid = must(team("POST", "/spaces", owner, {"name": slug, "slug": slug}), "建团队空间")["id"]
+    made: list[dict[str, Any]] = []
+    try:
+        yield sid, made
+    finally:
+        must(team("DELETE", f"/spaces/{sid}", owner), "删团队空间")
+        for emp in made:
+            delete_operator(cp, emp["username"])
+            assert not [u for u in cp.must("admin_operator_list") if u["id"] == emp["id"]], "数字员工的 AI 账号没删掉"
+
+
+def new_employee(owner: Node, sid: str, made: list[dict[str, Any]], **body: Any) -> dict[str, Any]:
+    emp = must(team("POST", f"/spaces/{sid}/employees", owner,
+                    {"name": acc_name("emp"), "engine": "claude", **body}), "建数字员工")
+    made.append(emp)
+    return emp
+
+
+def add_member(owner: Node, sid: str, user_id: str, role: str = "member") -> None:
+    must(team("POST", f"/spaces/{sid}/members", owner, {"user_id": user_id, "role": role}), "加成员")
+
+
+def view(node: Node, emp: dict[str, Any]) -> Resp:
+    return team("GET", f"/employees/{emp['id']}", node)
+
+
+def on_node(node_id: str, script: str, user: str = "root") -> str:
+    container = f"beatrice-{node_id.replace('_', '-')}"
+    p = subprocess.run(["docker", "exec", "-u", user, container, "sh", "-c", script],
+                       capture_output=True, text=True, timeout=60)
+    return (p.stdout + p.stderr).strip()
+
+
+def need_docker() -> None:
+    if shutil.which("docker") is None:
+        pytest.skip("需要 docker exec 进节点容器核对，只在测试机上跑")
+
+
+def wait_owner(node_id: str, path: str, timeout: float = 60) -> str:
+    """等节点 provision 完：返回 path 的属主用户名。"""
+    deadline, last = time.time() + timeout, ""
+    while time.time() < deadline:
+        last = on_node(node_id, f"stat -c %U {path} 2>/dev/null || echo missing")
+        if last not in ("missing", "root", ""):
+            return last
+        time.sleep(2)
+    raise AssertionError(f"{path} 在 {timeout:.0f}s 内没有归给数字员工: {last}")
+
+
+@pytest.mark.case("W-05")
+def test_new_employee_is_its_own_linux_user_and_cannot_login(cp: Cp, me: Node) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made)
+        assert emp["owner_id"] == me.login["user"]["id"]
+        root = f"/data/operators/{emp['username']}"
+        owner = wait_owner(node_id, f"{root}/home")
+        assert owner == on_node(node_id, f"stat -c %U {root}"), "个人目录和 HOME 属主不一致"
+        assert owner != on_node(node_id, f"stat -c %U /data/operators/{me.login['user']['username']}"), \
+            "数字员工复用了创建者的 Linux 用户"
+        assert on_node(node_id, f"id -u {owner}").isdigit() and on_node(node_id, f"id -u {owner}") != "0"
+        for password in ("x", "acc-whatever-password"):
+            assert cp.login_raw(emp["username"], password).status != 200, "数字员工能用账号密码登录"
+
+
+@pytest.mark.case("W-06")
+def test_access_tiers_decide_who_can_invoke(cp: Cp, me: Node, tmp_account) -> None:
+    admin_acct, member_acct = tmp_account(), tmp_account()
+    admin, member = admin_acct.login(), member_acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, admin_acct.user_id, "admin")
+        add_member(me, sid, member_acct.user_id)
+        emp = new_employee(me, sid, made)
+        assert emp["access"] == "private" and emp["can_invoke"] is True
+        got = must(view(admin, emp), "admin 读详情")
+        assert (got["can_manage"], got["can_invoke"]) == (True, False)
+        assert view(member, emp).status == 404
+        assert emp["id"] not in [e["id"] for e in must(team("GET", f"/spaces/{sid}/employees", member), "列表")]
+
+        r = team("PATCH", f"/employees/{emp['id']}", admin, {"access": "space"})
+        assert (r.status, r.code) == (403, "team_employee_access_owner_only")
+
+        must(team("PATCH", f"/employees/{emp['id']}", me,
+                  {"access": "members", "access_members": [member_acct.user_id]}), "改为指定成员")
+        assert must(view(member, emp), "名单成员读详情")["can_invoke"] is True
+        assert must(view(admin, emp), "admin 读详情")["can_invoke"] is False
+
+        must(team("PATCH", f"/employees/{emp['id']}", me, {"access": "space"}), "改为整个团队空间")
+        assert must(view(admin, emp), "admin 读详情")["can_invoke"] is True
+        assert must(view(member, emp), "成员读详情")["can_invoke"] is True
+
+
+@pytest.mark.case("W-07")
+def test_transfer_only_changes_owner(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        emp = new_employee(me, sid, made, custom_env={"GITLAB_TOKEN": "acc-token"})
+        node_before = next(u["home_node_id"] for u in cp.must("admin_operator_list") if u["id"] == emp["id"])
+        after = must(team("POST", f"/employees/{emp['id']}/transfer", me, {"owner_id": acct.user_id}), "转交")
+        assert after["owner_id"] == acct.user_id
+        assert (after["access"], after["access_members"], after["custom_env_count"]) == ("private", [], 1)
+        assert next(u["home_node_id"] for u in cp.must("admin_operator_list") if u["id"] == emp["id"]) == node_before
+        assert must(view(other, emp), "新所有者读详情")["can_invoke"] is True
+        assert must(view(me, emp), "原所有者读详情")["can_invoke"] is False
+        assert must(team("GET", f"/employees/{emp['id']}/env", other), "新所有者读环境变量") == \
+            {"env": {"GITLAB_TOKEN": "acc-token"}}
+        events = must(team("GET", "/events/poll?after=0", me), "取事件")["events"]
+        trail = [e["payload"]["entry"]["details"] for e in events
+                 if e["type"] == "activity:created" and e["payload"]["entry"]["action"] == "employee_owner_transferred"]
+        assert {"employee_id": emp["id"], "from_owner_id": me.login["user"]["id"], "to_owner_id": acct.user_id} in trail
+
+
+@pytest.mark.case("W-08")
+def test_employee_ssh_host_lands_in_its_own_home(cp: Cp, me: Node) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    host_id = acc_name("sshhost")
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made)
+        ssh = f"/data/operators/{emp['username']}/home/.ssh"
+        owner = wait_owner(node_id, f"/data/operators/{emp['username']}/home")
+        base = f"/employees/{emp['id']}/ssh-hosts"
+        must(team("POST", base, me, {"id": host_id, "host": TARGET_HOST, "port": 22, "user": TARGET_USER,
+                                     "auth": "password", "secret": TARGET_PASSWORD}), "登记 SSH 主机")
+        try:
+            assert host_id in [h["id"] for h in must(team("GET", base, me), "列主机")["hosts"]]
+            assert on_node(node_id, f"stat -c '%U %a' {ssh}") == f"{owner} 700"
+            assert on_node(node_id, f"stat -c '%U %a' {ssh}/hosts.json") == f"{owner} 600"
+            assert host_id in on_node(node_id, f"cat {ssh}/hosts.json", user=owner), "以数字员工身份读不到主机清单"
+            assert TARGET_PASSWORD not in on_node(node_id, f"cat {ssh}/hosts.json")
+            assert host_id not in [h["id"] for h in me.must("ssh_host_list")["hosts"]], "主机落进了所有者自己的清单"
+        finally:
+            must(team("DELETE", f"{base}/{host_id}", me), "删 SSH 主机")
+        assert host_id not in [h["id"] for h in must(team("GET", base, me), "列主机")["hosts"]]
+
+
+@pytest.mark.case("W-09")
+def test_admin_operator_list_marks_ai_users(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made)
+        kinds = {u["id"]: u.get("kind") for u in cp.must("admin_operator_list")}
+        assert kinds[emp["id"]] == "ai"
+        assert kinds[me.login["user"]["id"]] == "human"

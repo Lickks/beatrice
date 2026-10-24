@@ -60,6 +60,12 @@ function sessionCountTotal(rows: OperatorRow[]): string {
   return String(counts.reduce((sum: number, value) => sum + (value ?? 0), 0));
 }
 
+type KindFilter = "all" | "human" | "ai";
+
+function isAi(row: OperatorRow): boolean {
+  return row.kind === "ai";
+}
+
 function lifecycleOf(row: OperatorRow): string {
   return row.lifecycle || (row.active ? "active" : "suspended");
 }
@@ -81,6 +87,8 @@ export default function OperatorsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
   const [createdPassword, setCreatedPassword] = useState<{ operator: string; password: string } | null>(null);
+  const [kindFilter, setKindFilter] = useState<KindFilter>("all");
+  const shown = rows.filter((row) => kindFilter === "all" || (kindFilter === "ai") === isAi(row));
 
   const load = async () => {
     if (!token) return;
@@ -139,6 +147,7 @@ export default function OperatorsPage() {
 
       <div className="stats">
         <div className="stat-chip"><span className="stat-n">{rows.length}</span><span className="stat-l">账号</span></div>
+        <div className="stat-chip"><span className="stat-n">{rows.filter(isAi).length}</span><span className="stat-l">数字员工</span></div>
         <div className="stat-chip"><span className="stat-n">{rows.filter((row) => lifecycleOf(row) === "active").length}</span><span className="stat-l">启用</span></div>
         <div className="stat-chip"><span className="stat-n">{rows.filter((row) => !row.home_node_id).length}</span><span className="stat-l">未分配节点</span></div>
         <div className="stat-chip"><span className="stat-n">{rows.reduce((sum, row) => sum + count(row, "workspaces", "workspace_count"), 0)}</span><span className="stat-l">工作区</span></div>
@@ -147,23 +156,29 @@ export default function OperatorsPage() {
 
       <div className="row" style={{ margin: ".9rem 0" }}>
         <button onClick={() => setCreateOpen(true)}><IconPlus />新建账号</button>
+        <select aria-label="账号类型" value={kindFilter} onChange={(event) => setKindFilter(event.target.value as KindFilter)}>
+          <option value="all">全部类型</option>
+          <option value="human">真人</option>
+          <option value="ai">数字员工</option>
+        </select>
       </div>
 
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>账号</th><th>状态</th><th>归属节点</th><th>模型分组</th><th>Unix 身份</th><th>工作区</th>
+              <th>账号</th><th>类型</th><th>状态</th><th>归属节点</th><th>模型分组</th><th>Unix 身份</th><th>工作区</th>
               <th>会话</th><th>最近登录</th><th>创建时间</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((operator) => {
+            {shown.map((operator) => {
               const node = nodes.find((item) => item.id === operator.home_node_id);
               const lifecycle = lifecycleOf(operator);
               return (
                 <tr key={operator.id}>
                   <td><Link className="link" to={`/operators/${encodeURIComponent(operator.id)}`}>{operator.username}</Link></td>
+                  <td>{isAi(operator) ? <span className="badge neutral">数字员工</span> : "真人"}</td>
                   <td><span className={`badge ${lifecycle === "active" ? "ok" : lifecycle === "archived" ? "warn" : "neutral"}`}>{lifecycleLabel(operator)}</span></td>
                   <td>
                     {operator.home_node_id ? (
@@ -183,7 +198,7 @@ export default function OperatorsPage() {
                 </tr>
               );
             })}
-            {!rows.length && <tr><td colSpan={9}><div className="empty">暂无账号。</div></td></tr>}
+            {!shown.length && <tr><td colSpan={10}><div className="empty">暂无账号。</div></td></tr>}
           </tbody>
         </table>
       </div>
