@@ -543,6 +543,13 @@ def _record_changes(session: Session, issue: tm.TeamIssue, prev: dict[str, Any],
 # ---------------------------------------------------------------------------
 
 
+def _workflow_hook(session: Session, ctx: TeamContext, issue: tm.TeamIssue, f: dict[str, Any], **kw: Any) -> None:
+    """第 15 项工作流：写入前校验状态、可能改写 ``f`` 的状态与负责人（交接）；抛错即整笔不写。"""
+    workflows = ctx.services.get("workflows")
+    if workflows is not None:
+        workflows.prepare_issue_write(session, issue, f, **kw)
+
+
 def create_issue(
     session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str, fields: dict[str, Any],
     run_id: str | None = None, suppress_run: bool = False, outcomes: list[Any] | None = None,
@@ -566,6 +573,7 @@ def create_issue(
         creator_type=actor_type, creator_id=actor_id, properties_json={}, position=0.0, revision=1,
         pr_auto_complete_disabled=False, last_activity_at=now, created_at=now, updated_at=now,
     )
+    _workflow_hook(session, ctx, issue, f, is_create=True, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
     labels, attachments = f.pop("label_ids", None), f.pop("attachment_ids", None)
     _apply_fields(session, issue, f, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
     if f.get("position") is None:
@@ -591,15 +599,18 @@ def create_issue(
 def update_issue(
     session: Session, ctx: TeamContext, issue_id: str, *, actor_type: str, actor_id: str, fields: dict[str, Any],
     suppress_run: bool = False, run_id: str | None = None, outcomes: list[Any] | None = None,
-    expected_revision: int | None = None,
+    expected_revision: int | None = None, stop_previous_assignee_runs: bool = False,
 ) -> tm.TeamIssue:
     """改任务：只动 ``fields`` 里给出的字段，``None`` 清空可空字段；``properties`` 是合并补丁（值 ``None`` 删除）、
-    ``label_ids`` 是整组替换、``attachment_ids`` 是追加。没有实际变化时不写库、不发事件。"""
+    ``label_ids`` 是整组替换、``attachment_ids`` 是追加。没有实际变化时不写库、不发事件。
+    ``stop_previous_assignee_runs``：这次改状态触发工作流交接时，停掉上一位负责人的运行（第 15 项）。"""
     issue = get_issue(session, issue_id)
     if expected_revision is not None and int(expected_revision) != int(issue.revision):
         raise TeamConflict("issue was changed by someone else; reload and retry", "team_issue_revision_conflict",
                            data={"issue": issue_view(session, issue)})
     f = dict(fields)
+    _workflow_hook(session, ctx, issue, f, is_create=False, actor_type=actor_type, actor_id=actor_id, run_id=run_id,
+                   stop_previous_assignee_runs=stop_previous_assignee_runs)
     labels, attachments = f.pop("label_ids", None), f.pop("attachment_ids", None)
     prev = _snapshot(session, issue)
     changes = _apply_fields(session, issue, f, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
@@ -899,7 +910,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             load_issue_for_user(session, issue_id, user["id"])
             issue = update_issue(session, ctx, issue_id, actor_type=ACTOR_MEMBER, actor_id=user["id"],
                                  fields=_issue_body(body), suppress_run=bool(body.get("suppress_run")),
-                                 outcomes=outcomes, expected_revision=body.get("expected_revision"))
+                                 outcomes=outcomes, expected_revision=body.get("expected_revision"),
+                                 stop_previous_assignee_runs=bool(body.get("stop_previous_assignee_runs")))
             return ok({**issue_detail(session, issue), "trigger_outcomes": outcomes})
 
     @router.delete("/v1/issues/{issue_id}")

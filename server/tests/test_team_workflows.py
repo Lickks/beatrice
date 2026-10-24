@@ -1,0 +1,347 @@
+"""第 15 项：工作流与自定义状态。经真实 HTTP 接口驱动，断言状态库、工作流、交接、运行与说明。"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from sqlalchemy import select
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import iso
+from awb_cp.team.workflows import derive_key
+from team_harness import TeamHarness
+
+
+class Env:
+    def __init__(self) -> None:
+        self.h = h = TeamHarness()
+        self.alice, self.bob, self.carol = h.add_user("alice"), h.add_user("bob"), h.add_user("carol")
+        self.space = self.req("POST", "/spaces", json={"name": "Acme", "slug": "acme"})["id"]
+        for user in (self.bob, self.carol):
+            self.req("POST", f"/spaces/{self.space}/members", json={"user_id": user["id"], "role": "member"})
+
+    def call(self, method: str, path: str, user: dict | None = None, **kw: Any) -> Any:
+        return self.h.client.request(method, f"/team/v1{path}", headers=(user or self.alice)["headers"], **kw)
+
+    def req(self, method: str, path: str, user: dict | None = None, **kw: Any) -> Any:
+        r = self.call(method, path, user, **kw)
+        assert r.status_code == 200, r.text
+        return r.json()["result"]
+
+    def employee(self, name: str = "Bot") -> str:
+        ai = self.h.store.create_user(username=f"emp_{uuid.uuid4().hex[:8]}", password="x", kind="ai")
+        with self.h.ctx.session() as s:
+            s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=self.alice["id"], name=name,
+                                  avatar="", engine="claude", access="space", access_members_json=[],
+                                  starters_json=[], custom_env_json={}, custom_args_json=[], mcp_config_json={},
+                                  created_at=iso(), updated_at=iso()))
+        return ai["id"]
+
+    def project(self, **body: Any) -> str:
+        return self.req("POST", f"/spaces/{self.space}/projects", json={"title": "Proj", **body})["id"]
+
+    def workflow(self, steps: list[dict], name: str = "Flow") -> dict:
+        return self.req("POST", f"/spaces/{self.space}/workflows", json={"name": name, "steps": steps})
+
+    def use(self, project_id: str, workflow_id: str | None, **body: Any) -> dict:
+        return self.req("POST", f"/projects/{project_id}/workflow", json={"workflow_id": workflow_id, **body})
+
+    def issue(self, **body: Any) -> dict:
+        return self.req("POST", f"/spaces/{self.space}/issues", json={"title": "T", **body})
+
+    def patch(self, issue_id: str, user: dict | None = None, **body: Any) -> dict:
+        return self.req("PATCH", f"/issues/{issue_id}", user, json=body)
+
+    def runs_of(self, issue_id: str) -> list[tm.TeamRun]:
+        with self.h.ctx.session() as s:
+            rows = list(s.scalars(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id)
+                                  .order_by(tm.TeamRun.created_at)))
+            s.expunge_all()
+            return rows
+
+    def events(self, kind: str) -> list[dict]:
+        with self.h.ctx.session() as s:
+            return [e.payload_json for e in s.scalars(select(tm.TeamEvent).where(tm.TeamEvent.type == kind))]
+
+    def emp_status(self, issue_id: str, emp: str, run_id: str, status: str) -> Any:
+        with self.h.ctx.session() as s:
+            return self.h.ctx.services["issues"].update_issue(
+                s, self.h.ctx, issue_id, actor_type="employee", actor_id=emp, fields={"status": status}, run_id=run_id)
+
+
+def test_derive_key() -> None:
+    assert derive_key("Code Review!", "started", set()) == "code_review"
+    assert derive_key("Code Review", "started", {"code_review"}) == "code_review_2"
+    assert derive_key("待审核", "started", set()) == "started_2"
+    assert derive_key("待验收", "started", {"started_2"}) == "started_3"
+
+
+def test_status_library() -> None:
+    e = Env()
+    base = f"/spaces/{e.space}/statuses"
+    qa = e.req("POST", base, json={"name": "QA", "category": "started", "color": "#AABBCC"})
+    assert (qa["key"], qa["color"], qa["is_system"]) == ("qa", "#aabbcc", False)
+    zh = e.req("POST", base, json={"name": "待验收", "category": "done", "color": "#22c55e"})
+    assert zh["key"] == "done_2"
+    # 看板顺序：分类分组保持（qa 排在 blocked 之后、done 之前）
+    keys = [s["key"] for s in e.req("GET", base)]
+    assert keys.index("blocked") < keys.index("qa") < keys.index("done") < keys.index("done_2") < keys.index("cancelled")
+    assert e.call("POST", base, json={"name": "qa", "category": "started", "color": "#000000"}).status_code == 409
+    assert e.call("POST", base, json={"name": "X", "category": "bogus", "color": "#000000"}).status_code == 400
+    assert e.call("POST", base, json={"name": "X", "category": "started", "color": "#000000"},
+                  user=e.bob).status_code == 403
+    outsider = e.h.add_user("zed")
+    assert e.call("POST", base, json={"name": "X", "category": "started", "color": "#000000"},
+                  user=outsider).status_code == 404
+    # 改名改色；内置不能改；分类不能改（字段被忽略）
+    renamed = e.req("PATCH", f"/statuses/{qa['id']}", json={"name": "QA Check", "color": "#112233",
+                                                              "category": "done"})
+    assert (renamed["name"], renamed["color"], renamed["category"], renamed["key"]) == \
+        ("QA Check", "#112233", "started", "qa")
+    todo = next(s for s in e.req("GET", base) if s["key"] == "todo")
+    assert e.call("PATCH", f"/statuses/{todo['id']}", json={"name": "Nope"}).status_code == 403
+    # 重排：分类内给全
+    started = [s for s in e.req("GET", base) if s["category"] == "started"]
+    ids = [s["id"] for s in started]
+    assert e.call("PATCH", f"{base}/reorder", json={"category": "started", "ids": ids[:1]}).status_code == 409
+    reordered = e.req("PATCH", f"{base}/reorder", json={"category": "started", "ids": ids[::-1],
+                                                         "include_system": True})
+    assert [s["id"] for s in reordered if s["category"] == "started"] == ids[::-1]
+    assert e.events("status:changed")
+    # 归档：有任务在用拒绝；内置拒绝；空了才行，归档后不能再用
+    issue = e.issue(status="qa")
+    r = e.call("DELETE", f"/statuses/{qa['id']}")
+    assert r.status_code == 409 and r.json()["code"] == "issue_status_in_use"
+    assert e.call("DELETE", f"/statuses/{todo['id']}").status_code == 403
+    e.patch(issue["id"], status="todo")
+    assert e.req("DELETE", f"/statuses/{qa['id']}")["archived_at"]
+    assert e.call("PATCH", f"/issues/{issue['id']}", json={"status": "qa"}).status_code == 400
+    assert "qa" not in [s["key"] for s in e.req("GET", base)]
+
+
+def test_workflow_crud_and_default() -> None:
+    e = Env()
+    listed = e.req("GET", f"/spaces/{e.space}/workflows")
+    (default,) = listed["workflows"]
+    assert default["is_default"] and default["name"] == "Default"
+    assert [s["status_key"] for s in default["steps"]] == \
+        ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"]
+    emp = e.employee("Sentinel")
+    wf = e.workflow([
+        {"status_key": "in_progress"},
+        {"status_key": "in_review", "handler": {"type": "employee", "id": emp}, "instructions": "Review it",
+         "back_status_key": "in_progress"},
+        {"new_status": {"name": "QA"}},
+    ], name="Delivery")
+    # 固定首尾补齐；新状态建好（started、默认色）
+    assert [s["status_key"] for s in wf["steps"]] == ["todo", "in_progress", "in_review", "qa", "done", "cancelled"]
+    qa = next(s for s in e.req("GET", f"/spaces/{e.space}/statuses") if s["key"] == "qa")
+    assert (qa["category"], qa["color"]) == ("started", "#3b82f6")
+    review = next(s for s in wf["steps"] if s["status_key"] == "in_review")
+    assert review["handler"] == {"type": "employee", "id": emp} and review["back_status_key"] == "in_progress"
+    # 同名模板再用一次复用状态
+    again = e.workflow([{"new_status": {"name": "qa"}}], name="Again")
+    assert "qa" in [s["status_key"] for s in again["steps"]]
+    # Default 快照不含命名工作流新建的状态
+    assert "qa" not in [s["status_key"] for s in e.req("GET", f"/workflows/{default['id']}")["steps"]]
+    # 校验
+    bad = [
+        ({"name": "Default", "steps": []}, "invalid_workflow"),
+        ({"name": "Delivery", "steps": []}, "workflow_name_taken"),
+        ({"name": "X", "steps": [{"status_key": "backlog", "handler": {"type": "member", "id": e.bob["id"]}}]},
+         "invalid_workflow"),
+        ({"name": "X", "steps": [{"status_key": "in_review", "handler": {"type": "squad", "id": "x"}}]},
+         "invalid_workflow"),
+        ({"name": "X", "steps": [{"status_key": "in_review", "handler": {"type": "employee"}}]}, "invalid_workflow"),
+        ({"name": "X", "steps": [{"status_key": "nope"}]}, "invalid_workflow"),
+        ({"name": "X", "steps": [{"status_key": "in_review", "next_status_key": "in_progress"}]}, "invalid_workflow"),
+        ({"name": "X", "steps": [{"status_key": "in_review", "handler": {"type": "member", "id": "ghost"}}]},
+         "invalid_handoff"),
+    ]
+    for body, code in bad:
+        r = e.call("POST", f"/spaces/{e.space}/workflows", json=body)
+        assert r.json().get("code") == code, (body, r.text)
+    assert e.call("POST", f"/spaces/{e.space}/workflows", json={"name": "Y", "steps": []},
+                  user=e.bob).status_code == 403
+    # 改名、删除；Default 不能删、不能改名
+    upd = e.req("PATCH", f"/workflows/{again['id']}", json={"name": "Renamed"})
+    assert upd["name"] == "Renamed"
+    assert e.req("PATCH", f"/workflows/{default['id']}", json={"name": "Mine"})["name"] == "Default"
+    assert e.call("DELETE", f"/workflows/{default['id']}").json()["code"] == "workflow_is_default"
+    project = e.project()
+    e.use(project, wf["id"])
+    r = e.call("DELETE", f"/workflows/{wf['id']}")
+    assert r.status_code == 409 and r.json()["code"] == "workflow_in_use"
+    assert e.req("DELETE", f"/workflows/{again['id']}") == {"deleted": True}
+    assert e.events("workflow:changed")
+    # 被命名工作流列着的状态不能归档
+    r = e.call("DELETE", f"/statuses/{qa['id']}")
+    assert r.status_code == 409 and r.json()["code"] == "issue_status_in_workflow"
+    # 列表带 project_ids
+    flows = {w["name"]: w for w in e.req("GET", f"/spaces/{e.space}/workflows")["workflows"]}
+    assert flows["Delivery"]["project_ids"] == [project]
+
+
+def test_project_switch_mapping_and_edit_mapping() -> None:
+    e = Env()
+    wf = e.workflow([{"status_key": "in_progress"}], name="Lean")
+    project = e.project()
+    on_review = e.issue(project_id=project, status="in_review")
+    e.issue(project_id=project, status="todo")
+    plan = e.use(project, wf["id"], dry_run=True)["plan"]
+    assert plan["required"] == [{"status_key": "in_review", "issue_count": 1, "suggested_status_key": "in_progress"}]
+    assert plan["unchanged"] == [{"status_key": "todo", "issue_count": 1}] and plan["total_issues"] == 2
+    with e.h.ctx.session() as s:
+        assert s.get(tm.TeamProject, project).workflow_id is None  # 预演不落库
+    r = e.call("POST", f"/projects/{project}/workflow", json={"workflow_id": wf["id"]})
+    assert r.status_code == 409 and r.json()["code"] == "workflow_status_mapping_required"
+    assert r.json()["data"]["plan"]["required"][0]["status_key"] == "in_review"
+    # 普通成员不能切；项目负责人（成员）可以
+    assert e.call("POST", f"/projects/{project}/workflow", json={"workflow_id": None}, user=e.bob).status_code == 403
+    out = e.use(project, wf["id"], status_mapping={"in_review": "in_progress"})
+    assert out["updated_issues"] == 1 and out["project"]["workflow_id"] == wf["id"]
+    assert e.req("GET", f"/issues/{on_review['id']}")["status"] == "in_progress"
+    assert e.runs_of(on_review["id"]) == []
+    # 命名工作流拒绝它没列的状态（同一事务内，任务不变）
+    r = e.call("PATCH", f"/issues/{on_review['id']}", json={"status": "in_review"})
+    assert r.status_code == 400 and r.json()["code"] == "status_not_in_workflow"
+    assert r.json()["data"]["allowed_statuses"] == ["todo", "in_progress", "done", "cancelled"]
+    assert e.req("GET", f"/issues/{on_review['id']}")["status"] == "in_progress"
+    assert e.call("POST", f"/spaces/{e.space}/issues",
+                  json={"title": "x", "project_id": project, "status": "in_review"}).status_code == 400
+    # 移进项目：状态不在工作流里换成同分类第一列
+    loose = e.issue(status="in_review")
+    assert e.patch(loose["id"], project_id=project)["status"] == "in_progress"
+    # 编辑工作流去掉一列：要映射；dry_run 不落库
+    lead_project = e.project(lead_type="member", lead_id=e.bob["id"])
+    assert e.req("POST", f"/projects/{lead_project}/workflow", user=e.bob,
+                 json={"workflow_id": wf["id"]})["project"]["workflow_id"] == wf["id"]
+    edit = {"steps": [{"status_key": "todo"}]}
+    plan = e.req("PATCH", f"/workflows/{wf['id']}", json={**edit, "dry_run": True})["plan"]
+    assert plan["required"][0]["status_key"] == "in_progress" and plan["required"][0]["issue_count"] == 2
+    r = e.call("PATCH", f"/workflows/{wf['id']}", json=edit)
+    assert r.json()["code"] == "workflow_status_mapping_required"
+    saved = e.req("PATCH", f"/workflows/{wf['id']}", json={**edit, "status_mapping": {"in_progress": "todo"}})
+    assert [s["status_key"] for s in saved["steps"]] == ["todo", "done", "cancelled"]
+    assert e.req("GET", f"/issues/{on_review['id']}")["status"] == "todo"
+    # 切回 Default：都收
+    assert e.use(project, None)["updated_issues"] == 0
+
+
+def test_handoff_assigns_and_runs() -> None:
+    e = Env()
+    builder, reviewer = e.employee("Builder"), e.employee("Sentinel")
+    wf = e.workflow([
+        {"status_key": "todo", "handler": {"type": "employee", "id": builder}, "instructions": "Build it"},
+        {"status_key": "in_review", "handler": {"type": "employee", "id": reviewer}, "instructions": "Review it",
+         "next_status_key": "done", "back_status_key": "todo"},
+        {"status_key": "blocked", "handler": {"type": "project_lead"}},
+    ], name="Delivery")
+    project = e.project(lead_type="member", lead_id=e.bob["id"])
+    e.use(project, wf["id"])
+    # 新建、无负责人、初始列有交接：立即交给处理人并入队
+    created = e.issue(project_id=project)
+    assert (created["assignee_type"], created["assignee_id"]) == ("employee", builder)
+    assert created["trigger_outcomes"][0]["status"] == "queued"
+    (run,) = e.runs_of(created["id"])
+    assert (run.employee_id, run.workflow_step) == (builder, "todo")
+    # 给了负责人就照用户的
+    manual = e.issue(project_id=project, assignee_type="member", assignee_id=e.carol["id"])
+    assert manual["assignee_id"] == e.carol["id"]
+    # 交接预览
+    preview = e.req("GET", f"/issues/{created['id']}/workflow-handoff?status=in_review")
+    assert preview["handoff"] and (preview["handler_type"], preview["handler_id"]) == ("employee", reviewer)
+    assert [r["run_id"] for r in preview["previous_runs"]] == [run.id]
+    assert 'You are handling the "In Review" step' in preview["brief"] and "> Review it" in preview["brief"]
+    assert e.req("GET", f"/issues/{created['id']}/workflow-handoff?status=done")["handoff"] is False
+    # 触发预览也按交接算
+    trig = e.req("POST", f"/spaces/{e.space}/issues/trigger-preview",
+                 json={"issue_ids": [created["id"]], "status": "in_review"})
+    assert trig["triggers"] == [{"issue_id": created["id"], "employee_id": reviewer, "source": "assign"}]
+    # 进入有交接的步骤：改负责人、入队、停上一位
+    moved = e.patch(created["id"], status="in_review", stop_previous_assignee_runs=True)
+    assert (moved["assignee_type"], moved["assignee_id"]) == ("employee", reviewer)
+    runs = {r.employee_id: r for r in e.runs_of(created["id"])}
+    assert runs[builder].status == "cancelled"
+    assert (runs[reviewer].status, runs[reviewer].trigger_source, runs[reviewer].workflow_step) == \
+        ("queued", "assign", "in_review")
+    with e.h.ctx.session() as s:
+        acts = [a.details_json for a in s.scalars(select(tm.TeamActivity).where(
+            tm.TeamActivity.issue_id == created["id"], tm.TeamActivity.action == "workflow_handoff"))]
+    assert acts == [{"workflow": "Delivery", "status": "in_review", "to_type": "employee", "to_id": reviewer,
+                     "run": True}]
+    # 项目负责人是成员：只改负责人，不起运行
+    blocked = e.patch(created["id"], status="blocked")
+    assert (blocked["assignee_type"], blocked["assignee_id"]) == ("member", e.bob["id"])
+    assert len(e.runs_of(created["id"])) == 2
+    # 显式给负责人的写入不交接
+    kept = e.patch(created["id"], status="in_review", assignee_type="member", assignee_id=e.carol["id"])
+    assert kept["assignee_id"] == e.carol["id"]
+    # 处理人已是负责人再次进入该步骤也起运行（交接算新分配）
+    e.patch(created["id"], status="todo", assignee_type="employee", assignee_id=reviewer)
+    with e.h.ctx.session() as s:
+        e.h.ctx.services["runs"].cancel_for(s, issue_id=created["id"])
+    again = e.patch(created["id"], status="in_review")
+    assert again["assignee_id"] == reviewer and again["trigger_outcomes"][0]["status"] == "queued"
+    assert e.runs_of(created["id"])[-1].status == "queued"
+
+
+def test_employee_run_step_moved_and_turn_block() -> None:
+    e = Env()
+    builder, reviewer = e.employee("Builder"), e.employee("Sentinel")
+    wf = e.workflow([
+        {"status_key": "in_progress", "handler": {"type": "employee", "id": builder}, "instructions": "Build it"},
+        {"status_key": "in_review", "handler": {"type": "employee", "id": reviewer}, "back_status_key": "in_progress"},
+    ], name="Delivery")
+    project = e.project()
+    e.use(project, wf["id"])
+    issue = e.issue(project_id=project, assignee_type="employee", assignee_id=builder)
+    (run,) = e.runs_of(issue["id"])
+    assert run.workflow_step == "todo"
+    # 每轮说明：负责人版
+    with e.h.ctx.session() as s:
+        prompt = e.h.ctx.services["prompts"].build(s, s.get(tm.TeamRun, run.id))["prompt"]
+    assert "[Project workflow]\nThis project's workflow — Delivery (Proj)" in prompt
+    assert 'You are handling the "Todo" step' in prompt and "never `in_review`" not in prompt
+    assert 'call_tool(name=\\"issue_status\\"' in prompt or 'call_tool(name="issue_status"' in prompt
+    assert "Can't proceed  → this workflow has no blocked status" in prompt
+    # 运行自己推进：步骤跟着走，之后还能继续改
+    e.emp_status(issue["id"], builder, run.id, "in_progress")
+    with e.h.ctx.session() as s:
+        assert s.get(tm.TeamRun, run.id).workflow_step == "in_progress"
+    # 别人移走后，这次运行再改状态 → 409，任务不变
+    e.patch(issue["id"], status="todo", assignee_type="employee", assignee_id=builder)
+    try:
+        e.emp_status(issue["id"], builder, run.id, "in_review")
+        raise AssertionError("expected workflow_step_moved")
+    except Exception as error:  # noqa: BLE001
+        assert getattr(error, "code", "") == "workflow_step_moved", error
+        assert "Alice moved it to" in str(error) and error.data == {"step": "in_progress", "current_status": "todo"}
+    assert e.req("GET", f"/issues/{issue['id']}")["status"] == "todo"
+    # 旁观者版（不是负责人的运行）
+    with e.h.ctx.session() as s:
+        other = e.h.ctx.services["runs"].enqueue(s, employee_id=reviewer, trigger_source="mention",
+                                                 issue_id=issue["id"])
+    with e.h.ctx.session() as s:
+        prompt = e.h.ctx.services["prompts"].build(s, s.get(tm.TeamRun, other["run_id"]))["prompt"]
+    assert "is assigned to Builder. You are not its assignee" in prompt
+    # 不在项目里 / Default 无交接：不追加
+    loose = e.issue(assignee_type="employee", assignee_id=builder)
+    (loose_run,) = e.runs_of(loose["id"])
+    with e.h.ctx.session() as s:
+        assert "[Project workflow]" not in e.h.ctx.services["prompts"].build(s, s.get(tm.TeamRun, loose_run.id))["prompt"]
+
+
+def test_brief_preview() -> None:
+    e = Env()
+    emp = e.employee("Sentinel")
+    wf = e.workflow([{"status_key": "in_review"}], name="Flow")
+    project = e.project()
+    out = e.req("POST", f"/workflows/{wf['id']}/brief", json={
+        "status_key": "in_review", "handler": {"type": "employee", "id": emp}, "instructions": "Check\nthe tests",
+        "project_id": project})
+    text = out["brief"]
+    assert text.startswith("This project's workflow — Flow (Proj)\n")
+    assert "> Check\n> the tests\n" in text and "- `in_review` In Review — hands off to Sentinel   ← current" in text
+    assert e.call("POST", f"/workflows/{wf['id']}/brief", json={"status_key": "qa"}).status_code == 400
