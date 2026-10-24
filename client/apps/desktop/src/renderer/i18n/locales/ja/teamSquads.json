@@ -1,1 +1,134 @@
-{}
+{
+  "page": {
+    "title": "Squads",
+    "new": "New Squad",
+    "scope": "Scope",
+    "empty": "No squads yet.",
+    "rowMenu": "Actions for {{name}}"
+  },
+  "scope": {
+    "mine": "Mine",
+    "all": "All"
+  },
+  "table": {
+    "name": "Squad",
+    "leader": "Leader",
+    "members": "Members",
+    "creator": "Created by",
+    "created": "Created"
+  },
+  "archive": {
+    "action": "Archive",
+    "title": "Archive this squad?",
+    "description": "\"{{name}}\" will be archived. Issues currently assigned to this squad will be transferred to its leader. This can't be undone — create a new squad if you need the routing back.",
+    "confirm": "Archive",
+    "success": "Squad archived"
+  },
+  "create": {
+    "title": "Create Squad",
+    "description": "Create a collaborative squad with a leader digital employee who coordinates the team.",
+    "avatar": "Choose avatar",
+    "name": "Name",
+    "namePlaceholder": "e.g. Frontend Team",
+    "descriptionLabel": "Description",
+    "descriptionPlaceholder": "Describe what this squad is responsible for…",
+    "leader": "Leader",
+    "leaderHint": "The leader receives all issues assigned to this squad and coordinates the team.",
+    "leaderPlaceholder": "Select a leader digital employee",
+    "noEmployees": "No digital employees available. Create one first.",
+    "myEmployees": "My digital employees",
+    "spaceEmployees": "Team space digital employees",
+    "submit": "Create Squad",
+    "created": "Squad created"
+  },
+  "common": {
+    "cancel": "Cancel",
+    "save": "Save"
+  },
+  "addMember": {
+    "title": "Add Member",
+    "description": "Choose team space members or digital employees.",
+    "search": "Search members or digital employees…",
+    "members": "Members",
+    "employees": "Digital employees",
+    "empty": "No results",
+    "role": "Role (optional)",
+    "rolePlaceholder": "Role (optional), e.g. Reviewer, Frontend Lead",
+    "add": "Add"
+  },
+  "members": {
+    "title": "Members",
+    "count_other": "{{count}} members in this squad",
+    "add": "Add Member",
+    "leader": "Leader",
+    "roleEmpty": "Add role…",
+    "rolePlaceholder": "Role (e.g. Reviewer)",
+    "roleLabel": "Role of {{name}}",
+    "moreIssues": "and {{count}} more",
+    "lastActive": "last active {{time}}",
+    "makeLeader": "Make squad leader",
+    "makeLeaderOf": "Make {{name}} the squad leader",
+    "remove": "Remove from squad",
+    "removeOf": "Remove {{name}} from squad"
+  },
+  "memberType": {
+    "employee": "Digital employee",
+    "member": "Member"
+  },
+  "status": {
+    "working": "Working",
+    "idle": "Idle",
+    "archived": "Archived"
+  },
+  "detail": {
+    "notFound": "This squad doesn't exist or you can't see it.",
+    "rename": "Rename squad",
+    "saved": "Saved",
+    "archived": "Archived",
+    "details": "Details",
+    "leader": "Leader",
+    "members": "Members",
+    "creator": "Created by",
+    "created": "Created",
+    "updated": "Updated",
+    "description": "Description",
+    "descriptionEmpty": "Add a description",
+    "descriptionPlaceholder": "What is this squad responsible for?"
+  },
+  "tabs": {
+    "members": "Members",
+    "instructions": "Instructions"
+  },
+  "instructions": {
+    "description": "The leader reads these instructions whenever it works on an issue assigned to this squad.",
+    "placeholder": "e.g. Always start by writing a failing test. Prefer small, atomic commits.",
+    "unsaved": "Unsaved changes"
+  },
+  "toasts": {
+    "memberAdded": "Member added",
+    "memberRemoved": "Member removed",
+    "roleUpdated": "Role updated",
+    "leaderUpdated": "Leader updated",
+    "instructionsSaved": "Instructions saved"
+  },
+  "discard": {
+    "title": "Discard unsaved changes?",
+    "description": "You have unsaved changes on this tab. Switching tabs will discard them.",
+    "confirm": "Discard",
+    "keep": "Keep editing"
+  },
+  "errors": {
+    "generic": "Something went wrong. Please try again.",
+    "avatar": "Couldn't read that image.",
+    "team_squad_name_required": "Name is required.",
+    "team_squad_leader_required": "Choose a leader.",
+    "team_squad_employee_invalid": "That digital employee is unavailable (archived or not in this team space).",
+    "team_squad_employee_forbidden": "You can only add digital employees you have access to.",
+    "team_squad_manage_forbidden": "Only the squad's creator or a team space owner / admin can manage it.",
+    "team_squad_archived": "This squad is archived.",
+    "team_squad_member_exists": "Already in this squad.",
+    "team_squad_member_invalid": "That member isn't in this team space.",
+    "team_squad_remove_leader": "The leader can't be removed. Make someone else the leader first.",
+    "team_squad_not_found": "Squad not found."
+  }
+}
