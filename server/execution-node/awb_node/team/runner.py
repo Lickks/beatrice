@@ -444,10 +444,15 @@ class TeamRunner:
     def apply_disabled_skills(self, op: Any, disabled: list[str]) -> None:
         """把工位里自带的 skill 开关对齐到这个数字员工的停用名单（两个引擎一起）。复用桌面技能开关
         ``fsmod.set_skill_enabled``：Claude 写 ``settings.json`` 的 ``skillOverrides``，Codex 写 ``config.toml`` 的
-        ``[[skills.config]] enabled=false``。HOME 只归这个数字员工，名单外的一律打开；``team-*`` 是团队空间 Skills，不管。"""
+        ``[[skills.config]] enabled=false``。HOME 只归这个数字员工，名单外的一律打开；``team-*`` 是团队空间 Skills，不管。
+
+        Claude 另照 Multica ``prepareClaudeSkillSettings``（``execenv/runtime_skill_policy.go``）给每个停用名加
+        ``permissions.deny`` 的 ``Skill(name)`` / ``Skill(name *)``，模型硬调也被拒。Codex 没有按 skill 的权限规则，
+        Multica 也只写 ``[[skills.config]]``。"""
         from awb_node.workspace import fs as fsmod
 
-        off = {str(n) for n in disabled}
+        off = {str(n) for n in disabled if not str(n).startswith("team-")}
+        self._sync_claude_skill_deny(fsmod, op, off)
         kw = {"home_dir": Path(op.home_dir), "owner_uid": op.unix_uid, "owner_gid": op.unix_gid}
         changed = False
         for agent in ("claude-code", "codex"):
@@ -464,6 +469,28 @@ class TeamRunner:
                     self.codex.apply_plugin_config(op)
             except Exception:  # noqa: BLE001 - 下一次起 codex 会读到同一份配置
                 log.exception("codex skill config reload failed")
+
+    @staticmethod
+    def _sync_claude_skill_deny(fsmod: Any, op: Any, off: set[str]) -> None:
+        """``Skill(...)`` 拒绝规则只由这里写，整份按停用名单重建；别的 deny 规则原样保留。"""
+        from awb_common.ownership import chown_path_to_operator
+
+        path = fsmod._claude_settings_json_path(Path(op.home_dir))
+        data = fsmod._load_json_object(path) or {}
+        perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
+        current = [r for r in perms.get("deny") or [] if isinstance(r, str)]
+        kept = [r for r in current if not r.startswith("Skill(")]
+        wanted = kept + [rule for n in sorted(off) for rule in (f"Skill({n})", f"Skill({n} *)")]
+        if wanted == current:
+            return
+        perms = {**perms, "deny": wanted} if wanted else {k: v for k, v in perms.items() if k != "deny"}
+        if perms:
+            data["permissions"] = perms
+        else:
+            data.pop("permissions", None)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        chown_path_to_operator(path, uid=op.unix_uid, gid=op.unix_gid, mode=0o644)
 
     def create_session(self, op: Any, workspace: Any, payload: dict[str, Any]) -> str:
         title = f"[team] {payload.get('kind')} {payload.get('issue_id') or payload.get('chat_id') or payload['run_id']}"

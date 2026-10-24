@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -114,10 +115,21 @@ def test_disabled_runtime_skills_follow_employee_list(tmp_path: Path) -> None:
         items = fsmod.list_agent_skills(agent=agent, home_dir=home, scopes=["user"])["skills"]
         return {i["name"]: i["enabled"] for i in items if i.get("kind") == "skill"}
 
+    settings = fsmod._claude_settings_json_path(home)
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(json.dumps({"permissions": {"deny": ["Bash(rm *)"]}}))
+
+    def deny() -> list[str]:
+        return json.loads(settings.read_text()).get("permissions", {}).get("deny", [])
+
     runner.apply_disabled_skills(op, ["foo", "bar", "team-x"])
     assert state("claude-code") == {"bar": False, "foo": False, "team-x": True}
     assert state("codex") == state("claude-code")
+    # Multica prepareClaudeSkillSettings：每个停用名都进 permissions.deny，团队空间 Skills 不进
+    assert deny() == ["Bash(rm *)", "Skill(bar)", "Skill(bar *)", "Skill(foo)", "Skill(foo *)"]
     runner.apply_disabled_skills(op, ["bar"])
     assert state("claude-code") == {"bar": False, "foo": True, "team-x": True}
+    assert deny() == ["Bash(rm *)", "Skill(bar)", "Skill(bar *)"]
     runner.apply_disabled_skills(op, [])
     assert all(state("claude-code").values()) and all(state("codex").values())
+    assert deny() == ["Bash(rm *)"]
