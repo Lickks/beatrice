@@ -140,6 +140,7 @@ let onDeviceLinkStatusChanged: ((data: unknown) => void) | undefined;
 let onPresenceChanged: ((data: unknown) => void) | undefined;
 let onRemotePush: ((data: unknown, ownerStamp?: unknown) => void) | undefined;
 let onDbMessageCreated: ((data: unknown) => void) | undefined;
+let onDbMessageDeleted: ((data: unknown) => void) | undefined;
 let onInputProjection: ((data: unknown) => void) | undefined;
 let onInteractionRequest: ((data: unknown) => void) | undefined;
 let onInteractionDismissed: ((data: unknown) => void) | undefined;
@@ -212,6 +213,7 @@ function installElectronBridge(): void {
   onDeviceLinkStatusChanged = undefined;
   onPresenceChanged = undefined;
   onRemotePush = undefined;
+  onDbMessageDeleted = undefined;
   onDbMessageCreated = undefined;
   onInputProjection = undefined;
   onInteractionRequest = undefined;
@@ -273,6 +275,10 @@ function installElectronBridge(): void {
       safeStorageRead: vi.fn(async () => 'local-key'),
       localDb: {
         messages: {
+          onDeleted: (cb: (data: unknown) => void) => {
+            onDbMessageDeleted = cb;
+            return vi.fn();
+          },
           onCreated: (cb: (data: unknown) => void) => {
             onDbMessageCreated = cb;
             return vi.fn();
@@ -5624,6 +5630,32 @@ describe('makerChatStore text delta batching', () => {
 
   // #6351: the row update must change the live reply and survive history reload;
   // translator/persistence tests cannot observe this renderer projection.
+  it('preserves newer queued text when an older item is retracted', () => {
+    const text = (persistId: string, value: string) => onEvent?.({
+      sessionId: SESSION_ID, persistId,
+      event: { type: 'text', source: 'codex', data: { text: value, isFinal: false } },
+    });
+    text('old-a', 'Withdrawn');
+    vi.advanceTimersByTime(32);
+    onEvent?.({
+      sessionId: SESSION_ID, persistId: 'tool-a',
+      event: { type: 'tool_use', source: 'codex', data: { toolUseId: 'cmd-a', toolName: 'exec', input: {} } },
+    });
+    text('new-b', 'Next');
+    vi.advanceTimersByTime(32);
+    text('new-b', ' pending');
+    onDbMessageDeleted?.({ sessionId: SESSION_ID, clientId: 'old-a', clientIds: ['old-a'] });
+    vi.advanceTimersByTime(32);
+    expect(makerChatStore.getSnapshot(SESSION_ID).messages.filter(m => m.role === 'assistant')).toEqual([
+      expect.objectContaining({ clientId: 'new-b', content: 'Next pending', isStreaming: true }),
+    ]);
+    // Deleting the actual batch owner must still discard it without resurrection.
+    text('new-b', ' discarded');
+    onDbMessageDeleted?.({ sessionId: SESSION_ID, clientId: 'new-b', clientIds: ['new-b'] });
+    vi.advanceTimersByTime(32);
+    expect(makerChatStore.getSnapshot(SESSION_ID).messages.filter(m => m.role === 'assistant')).toHaveLength(0);
+  });
+
   it('projects failed sampling metadata into live text and reloaded history', async () => {
     emitTextDelta('Opening from a failed attempt');
     vi.advanceTimersByTime(32);
