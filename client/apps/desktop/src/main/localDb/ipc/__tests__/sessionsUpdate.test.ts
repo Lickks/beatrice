@@ -107,6 +107,11 @@ vi.mock('../../../beatrice-brain/index.js', () => ({
 }));
 
 import { persistSessionFields, registerSessionIpc } from '../sessions';
+import {
+  clearAllSessionAttention,
+  getAttentionCount,
+  markSessionNeedsAttention,
+} from '../../../appBadgeService';
 import { setSessionRouteLockImplementation } from '../../sessionRouteLock';
 import { assertTrustedAppRendererEvent } from '../../../security/trustedAppRenderer.js';
 
@@ -221,6 +226,7 @@ async function invokeUpdate(id: string, patch: Record<string, unknown>): Promise
 }
 
 beforeEach(() => {
+  clearAllSessionAttention();
   vi.clearAllMocks();
   h.relocate.mockImplementation(async () => ({ persistedSdkSessionId: null }));
   h.routeLock.mockImplementation(async (_sessionId, task) => task());
@@ -287,6 +293,31 @@ describe('local-db:sessions:update handler wiring', () => {
       .get('pi-local') as { b: string | null };
     if (expected === null) expect(row.b).toBeNull();
     else expect(JSON.parse(row.b!)).toMatchObject(expected);
+  });
+
+  it('clears only the deleted task from app attention', async () => {
+    markSessionNeedsAttention('cc-local');
+    markSessionNeedsAttention('codex-local');
+    expect(getAttentionCount()).toBe(2);
+
+    await invokeUpdate('cc-local', { status: 'deleted' });
+    expect(getAttentionCount()).toBe(1);
+    await invokeUpdate('codex-local', { status: 'archived' });
+    expect(getAttentionCount()).toBe(1);
+    await invokeUpdate('codex-local', { status: 'deleted' });
+    expect(getAttentionCount()).toBe(0);
+  });
+
+  it('retains attention when deletion fails or the task is missing', async () => {
+    markSessionNeedsAttention('cc-local');
+    markSessionNeedsAttention('missing');
+    h.sqlite!.exec(`CREATE TRIGGER reject_delete BEFORE UPDATE OF status ON sessions
+      WHEN NEW.status = 'deleted' BEGIN SELECT RAISE(ABORT, 'write failed'); END`);
+    await expect(invokeUpdate('cc-local', { status: 'deleted' })).rejects.toThrow();
+    expect(h.sqlite!.prepare('SELECT status FROM sessions WHERE id = ?').get('cc-local'))
+      .toEqual({ status: 'active' });
+    await expect(invokeUpdate('missing', { status: 'deleted' })).rejects.toThrow();
+    expect(getAttentionCount()).toBe(2);
   });
 
   it('rejects setting drift for retained Review tasks while preserving metadata edits', async () => {

@@ -17,6 +17,7 @@ import { normalizeTaskTags } from '@cindy/maker-shared/task-tags';
 import { getDbClient } from '../client/current';
 import * as currentDb from '../client/current';
 import type { DbClient } from '../client/DbClient';
+import { clearSessionAttention } from '../../appBadgeService';
 import { sessions, messages } from '../schema';
 import {
   LIST_PREVIEW_EXTRACT_SQL,
@@ -1692,6 +1693,10 @@ export function registerSessionIpc(
       row.summary = null;
     }
     const updated = sessionToCamel(row);
+    // 删掉的任务不再占「需关注」:Windows 任务栏不会为它继续闪烁 / 显示角标。
+    if (updated.status === 'deleted' && isOwnerScopeCurrent(ownerScope)) {
+      clearSessionAttention(sid, 'explicit');
+    }
     const projectTargetChanged = p.workingDir !== undefined;
     const settingsChanged = Object.keys(p).some((key) => REMOTE_PERSIST_FIELDS.has(key));
     const titleChanged = p.title !== undefined;
@@ -1812,6 +1817,7 @@ export function registerSessionIpc(
       if (deletedSessionIds.length === 0) return { deletedSessionIds };
       if (!isOwnerScopeCurrent(ownerScope)) return { deletedSessionIds };
       for (const sessionId of deletedSessionIds) {
+        clearSessionAttention(sessionId, 'explicit');
         notifyAgentIslandSessionPatch(sessionId, { status: 'deleted' });
         broadcastSessionPatched(sessionId, { status: 'deleted' }, ownerScope);
         scheduleWorktreeRecycleForStatusChange(sessionId, 'deleted', {
@@ -1910,6 +1916,9 @@ export async function patchSessionMetaInDb(
     }
     return sessionToCamel(row);
   });
+  if (updated.status === 'deleted' && isOwnerScopeCurrent(ownerScope)) {
+    clearSessionAttention(sessionId, 'explicit');
+  }
   notifyAgentIslandSessionPatch(updated.id, {
     status: updated.status,
     title: updated.title,
