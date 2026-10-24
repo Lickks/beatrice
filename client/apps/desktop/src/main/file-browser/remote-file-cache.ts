@@ -26,6 +26,7 @@ import { app } from 'electron';
 
 import { dataOwnerStorageKey } from '../appSessionState.js';
 import { createLogger } from '../logger.js';
+import { renameFile } from '../utils/renameFile.js';
 
 const log = createLogger('file-browser/remote-cache');
 
@@ -240,7 +241,7 @@ export async function putCachedContent(id: RemoteFileIdentity, content: string):
     await fs.mkdir(path.dirname(dest), { recursive: true });
     const tmp = `${dest}.part`;
     await fs.writeFile(tmp, content, 'utf8');
-    await fs.rename(tmp, dest);
+    await renameFile(tmp, dest);
   } catch (err) {
     log.debug('cache write-through failed', { relPath: id.relPath, error: String(err) });
   }
@@ -316,7 +317,7 @@ export async function fetchRemoteFileToCache(
         // 远端文件在取回途中变化(size 对不上)——废弃,让 caller 报错重试。
         throw new Error(`fetched size mismatch: got ${got.size}, expect ${id.size}`);
       }
-      await fs.rename(tmp, dest);
+      await renameFile(tmp, dest);
     } finally {
       await fs.rm(tmp, { force: true }).catch(() => undefined);
     }
@@ -364,7 +365,7 @@ export async function stageLocalFileToCache(params: {
         `staged size mismatch: got ${got.size.toString()}, expect ${params.expectedSize.toString()}`,
       );
     }
-    await fs.rename(tmp, dest);
+    await renameFile(tmp, dest);
     return dest;
   } finally {
     await fs.rm(tmp, { force: true }).catch(() => undefined);

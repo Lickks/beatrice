@@ -2,6 +2,7 @@ import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import JSZip from 'jszip';
+import { renameFile } from '../utils/renameFile.js';
 
 export const DEFAULT_DOWNLOAD_MAX_FILES = 5_000;
 export const HARD_DOWNLOAD_MAX_FILES = 20_000;
@@ -110,7 +111,7 @@ export async function atomicWrite(
   const partPath = `${destination}.${process.pid}.${Math.random().toString(36).slice(2)}.part`;
   try {
     await writer(partPath);
-    await fs.rename(partPath, destination);
+    await renameFile(partPath, destination);
   } catch (error) {
     await fs.rm(partPath, { force: true }).catch(() => undefined);
     throw error;

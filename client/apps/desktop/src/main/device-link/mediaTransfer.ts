@@ -25,7 +25,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { readFile, rename, rm, stat } from 'node:fs/promises';
+import { readFile, rm, stat } from 'node:fs/promises';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
@@ -36,6 +36,7 @@ import { serverApiFetch } from '../serverApiClient.js';
 import { requireAppCapability } from '../appCapabilities.js';
 import { deviceLinkApiBase } from './index.js';
 import { describeErrorChain } from '../utils/errorChain.js';
+import { renameFile } from '../utils/renameFile.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('device-link:mediaTransfer');
@@ -611,7 +612,7 @@ export async function downloadToFile(
         '附件完整性校验失败:下载内容与发送端不一致,请重新上传。',
       );
     }
-    await rename(partPath, destPath);
+    await renameFile(partPath, destPath);
   } catch (error) {
     await rm(partPath, { force: true }).catch(() => undefined);
     throw error;
