@@ -26,6 +26,7 @@ MODULES = (
     "comments",
     "events",
     "runs",
+    "prompts",
     "tools",
     "triggers",
     "skills",
