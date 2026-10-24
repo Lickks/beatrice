@@ -1,0 +1,311 @@
+"""第 4 项（控制面）：任务、标签、自定义属性、状态库只读。"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from sqlalchemy import select
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import ACTOR_EMPLOYEE, iso
+from team_harness import TeamHarness
+
+
+class Env:
+    def __init__(self) -> None:
+        self.h = h = TeamHarness()
+        self.alice, self.bob, self.carol = h.add_user("alice"), h.add_user("bob"), h.add_user("carol")
+        r = h.client.post("/team/v1/spaces", json={"name": "Acme", "slug": "acme", "issue_prefix": "ACM"},
+                          headers=self.alice["headers"])
+        self.space = r.json()["result"]["id"]
+        h.client.post(f"/team/v1/spaces/{self.space}/members", json={"user_id": self.bob["id"], "role": "member"},
+                      headers=self.alice["headers"])
+        self.bus: list[tuple[str, dict[str, Any]]] = []
+        for name in ("issue.created", "issue.updated", "issue.deleted"):
+            h.ctx.bus.on(name, lambda session, _n=name, **kw: self.bus.append((_n, kw)))
+
+    def req(self, method: str, path: str, user: dict | None = None, **kw: Any) -> Any:
+        return self.h.client.request(method, f"/team/v1{path}", headers=(user or self.alice)["headers"], **kw)
+
+    def create(self, user: dict | None = None, **body: Any) -> dict:
+        r = self.req("POST", f"/spaces/{self.space}/issues", user, json={"title": "T", **body})
+        assert r.status_code == 200, r.text
+        return r.json()["result"]
+
+    def patch(self, issue_id: str, user: dict | None = None, **body: Any) -> Any:
+        return self.req("PATCH", f"/issues/{issue_id}", user, json=body)
+
+    def list(self, query: str = "", path: str = "issues") -> dict:
+        r = self.req("GET", f"/spaces/{self.space}/{path}?{query}")
+        assert r.status_code == 200, r.text
+        return r.json()["result"]
+
+    def employee(self, owner: dict, *, access: str = "private", archived: bool = False) -> str:
+        ai = self.h.store.create_user(username=f"emp_{uuid.uuid4().hex[:8]}", password="x", kind="ai")
+        with self.h.ctx.session() as s:
+            s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=owner["id"], name="Bot",
+                                  engine="claude", access=access, access_members_json=[], starters_json=[],
+                                  custom_env_json={}, custom_args_json=[], mcp_config_json={},
+                                  archived_at=iso() if archived else None, created_at=iso(), updated_at=iso()))
+        return ai["id"]
+
+    def events(self, user: dict | None = None) -> list[dict]:
+        return self.req("GET", "/events/poll?after=0", user).json()["result"]["events"]
+
+
+def test_numbering_prefix_defaults_and_status_validation() -> None:
+    e = Env()
+    a, b = e.create(title="first"), e.create(title="second", status="backlog", priority="high")
+    assert (a["identifier"], b["identifier"]) == ("ACM-1", "ACM-2")
+    assert a["status"] == "todo" and a["status_category"] == "unstarted" and a["priority"] == "none"
+    assert a["creator_type"] == "member" and a["creator_id"] == e.alice["id"] and a["revision"] == 1
+    assert e.req("POST", f"/spaces/{e.space}/issues", json={"title": " "}).json()["code"] == "team_issue_invalid"
+    assert e.req("POST", f"/spaces/{e.space}/issues", json={"title": "x", "status": "nope"}).json()["code"] \
+        == "team_status_invalid"
+    with e.h.ctx.session() as s:
+        for key, archived in (("qa", None), ("old", iso())):
+            s.add(tm.TeamStatus(id=f"tst_{key}", space_id=e.space, key=key, name=key.upper(), category="started",
+                                color="#000000", position=10.0, archived_at=archived, created_at=iso(),
+                                updated_at=iso()))
+    assert e.patch(a["id"], status="old").status_code == 400
+    custom = e.patch(b["id"], status="qa").json()["result"]
+    assert (custom["status_category"], custom["status_name"]) == ("started", "QA")
+    statuses = e.req("GET", f"/spaces/{e.space}/statuses").json()["result"]
+    assert [s["key"] for s in statuses] == ["backlog", "todo", "in_progress", "in_review", "blocked", "done",
+                                            "cancelled", "qa"]
+    # 新任务排在同状态列最前
+    c = e.create(title="third")
+    assert c["position"] < a["position"]
+
+
+def test_filters_sort_pagination_and_my_issues() -> None:
+    e = Env()
+    with e.h.ctx.session() as s:
+        s.add(tm.TeamProject(id="tprj_1", space_id=e.space, title="P", created_by=e.alice["id"],
+                             created_at=iso(), updated_at=iso()))
+    label = e.req("POST", f"/spaces/{e.space}/labels", json={"name": "bug", "color": "#FF0000"}).json()["result"]
+    assert label["color"] == "#ff0000"
+    emp = e.employee(e.alice, access="space")
+    i1 = e.create(title="Fix login bug", priority="urgent", assignee_type="member", assignee_id=e.bob["id"],
+                  label_ids=[label["id"]], due_date="2026-11-02")
+    i2 = e.create(title="Write docs", priority="low", project_id="tprj_1", due_date="2026-11-01")
+    i3 = e.create(e.bob, title="Login page polish", status="in_progress", assignee_type="employee", assignee_id=emp)
+
+    def ids(query: str, path: str = "issues") -> list[str]:
+        return [i["identifier"] for i in e.list(query, path)["issues"]]
+
+    assert ids("priority=urgent,low&sort=priority") == ["ACM-1", "ACM-2"]
+    assert ids("assignee=none") == ["ACM-2"]
+    assert set(ids(f"assignee=member:{e.bob['id']},none")) == {"ACM-1", "ACM-2"}
+    assert ids("assignee_types=employee") == ["ACM-3"]
+    assert ids(f"creator=member:{e.bob['id']}") == ["ACM-3"]
+    assert ids("project=tprj_1") == ["ACM-2"] and set(ids("project=none")) == {"ACM-1", "ACM-3"}
+    assert ids(f"label={label['id']}") == ["ACM-1"]
+    assert ids("status_category=started") == ["ACM-3"] and ids("status=in_progress") == ["ACM-3"]
+    assert set(ids("q=LOGIN")) == {"ACM-1", "ACM-3"} and ids("q=login bug") == ["ACM-1"]
+    assert ids("q=ACM-2") == ["ACM-2"] and ids("q=%232") == ["ACM-2"]
+    assert ids("sort=title&direction=desc") == ["ACM-2", "ACM-3", "ACM-1"]
+    assert ids("sort=due_date") == ["ACM-2", "ACM-1", "ACM-3"]  # 没截止日期的排最后
+    assert ids("sort=due_date&direction=desc") == ["ACM-1", "ACM-2", "ACM-3"]
+    page = e.list("sort=created_at&limit=2&offset=1")
+    assert page["total"] == 3 and [i["identifier"] for i in page["issues"]] == ["ACM-2", "ACM-3"]
+    assert next(i for i in e.list()["issues"] if i["id"] == i1["id"])["labels"][0]["name"] == "bug"
+    assert e.req("GET", f"/spaces/{e.space}/issues?sort=bogus").status_code == 400
+    # 我的任务：alice 创建了 1、2；数字员工是 alice 的 → 3 是 alice「参与的」；bob 被分配了 1
+    assert set(ids("scope=created", "my-issues")) == {"ACM-1", "ACM-2"}
+    assert ids("scope=involved", "my-issues") == ["ACM-3"]
+    assert ids("scope=assigned", "my-issues") == []
+    bob_assigned = e.req("GET", f"/spaces/{e.space}/my-issues?scope=assigned", e.bob).json()["result"]["issues"]
+    assert [i["id"] for i in bob_assigned] == [i1["id"]]
+    assert i2 and i3
+
+
+def test_parent_cycle_stage_and_children_groups() -> None:
+    e = Env()
+    with e.h.ctx.session() as s:
+        s.add(tm.TeamProject(id="tprj_1", space_id=e.space, title="P", created_by=e.alice["id"],
+                             created_at=iso(), updated_at=iso()))
+    parent = e.create(title="parent", project_id="tprj_1")
+    c1 = e.create(title="c1", parent_id=parent["id"], stage=1)
+    c2 = e.create(title="c2", parent_id=parent["id"], stage=2)
+    c3 = e.create(title="c3", parent_id=parent["id"])
+    assert c1["project_id"] == "tprj_1"  # 子任务继承父任务的项目
+    assert e.patch(parent["id"], parent_id=parent["id"]).json()["error"] == "an issue cannot be its own parent"
+    grand = e.create(title="g", parent_id=c1["id"])
+    r = e.patch(parent["id"], parent_id=grand["id"])
+    assert r.status_code == 400 and r.json()["code"] == "team_issue_parent_cycle"
+    assert e.req("POST", f"/spaces/{e.space}/issues", json={"title": "x", "stage": 1}).status_code == 400
+    assert e.patch(c3["id"], stage=0).status_code == 400
+    assert e.patch(c1["id"], status="done").status_code == 200
+    kids = e.req("GET", f"/issues/{parent['id']}/children").json()["result"]
+    assert [g["stage"] for g in kids["groups"]] == [1, 2, None]
+    assert kids["groups"][0] == {"stage": 1, "issue_ids": [c1["id"]], "total": 1, "closed": 1}
+    assert [i["id"] for i in kids["issues"]] == [c1["id"], c2["id"], c3["id"]]
+    # 脱离父任务后阶段一并清掉
+    detached = e.patch(c2["id"], parent_id=None).json()["result"]
+    assert detached["parent_id"] is None and detached["stage"] is None
+    other = Env()
+    foreign = other.create(title="foreign")
+    assert e.patch(c3["id"], parent_id=foreign["id"]).status_code == 400
+
+
+def test_labels_and_properties_validation() -> None:
+    e = Env()
+    other = Env()
+    foreign_label = other.req("POST", f"/spaces/{other.space}/labels",
+                              json={"name": "x", "color": "#000000"}).json()["result"]
+    label = e.req("POST", f"/spaces/{e.space}/labels", e.bob, json={"name": "bug", "color": "#00ff00"})
+    assert label.status_code == 200  # 标签任何成员都能管
+    assert e.req("POST", f"/spaces/{e.space}/labels", json={"name": "BUG", "color": "#00ff00"}).status_code == 409
+    assert e.req("POST", f"/spaces/{e.space}/labels", json={"name": "y", "color": "red"}).status_code == 400
+    issue = e.create()
+    r = e.patch(issue["id"], label_ids=[foreign_label["id"]])
+    assert r.status_code == 400 and r.json()["code"] == "team_label_not_found"
+    lid = label.json()["result"]["id"]
+    assert e.req("POST", f"/issues/{issue['id']}/labels", json={"label_id": lid}).json()["result"]["labels"][0]["id"] == lid
+    kinds = [ev["type"] for ev in e.events()]
+    assert "issue_labels:changed" in kinds and "label:created" in kinds
+    assert e.req("DELETE", f"/issues/{issue['id']}/labels/{lid}").json()["result"]["labels"] == []
+
+    # 属性定义：只有 owner/admin
+    body = {"name": "Severity", "type": "select",
+            "config": {"options": [{"name": "S1", "color": "#ff0000"}, {"name": "S2", "color": "#00ff00"}]}}
+    assert e.req("POST", f"/spaces/{e.space}/properties", e.bob, json=body).status_code == 403
+    sev = e.req("POST", f"/spaces/{e.space}/properties", json=body).json()["result"]
+    s1, s2 = (o["id"] for o in sev["config"]["options"])
+    pts = e.req("POST", f"/spaces/{e.space}/properties", json={"name": "Points", "type": "number"}).json()["result"]
+    owner = e.req("POST", f"/spaces/{e.space}/properties", json={"name": "Owner", "type": "actor"}).json()["result"]
+    tags = e.req("POST", f"/spaces/{e.space}/properties",
+                 json={"name": "Tags", "type": "multi_select", "config": body["config"]}).json()["result"]
+    t1, t2 = (o["id"] for o in tags["config"]["options"])
+    assert e.req("POST", f"/spaces/{e.space}/properties", json={"name": "Bad", "type": "nope"}).status_code == 400
+    assert e.req("POST", f"/spaces/{e.space}/properties", json={"name": "Bad", "type": "select"}).status_code == 400
+
+    def code(props: dict) -> int:
+        return e.patch(issue["id"], properties=props).status_code
+
+    assert code({sev["id"]: "nope"}) == 400
+    assert code({pts["id"]: "3"}) == 400 and code({pts["id"]: True}) == 400
+    assert code({owner["id"]: f"member:{e.carol['id']}"}) == 400  # 不是成员
+    assert code({"tprop_missing": 1}) == 400
+    r = e.patch(issue["id"], properties={sev["id"]: s1, pts["id"]: 3, owner["id"]: f"member:{e.bob['id']}",
+                                         tags["id"]: [t2, t1, t2]})
+    assert r.status_code == 200, r.text
+    props = r.json()["result"]["properties"]
+    assert props == {sev["id"]: s1, pts["id"]: 3, owner["id"]: f"member:{e.bob['id']}", tags["id"]: [t1, t2]}
+    # null 删除单个值；在用的选项不能删
+    assert e.req("PATCH", f"/properties/{sev['id']}", json={"config": {"options": [
+        {"id": s2, "name": "S2", "color": "#00ff00"}]}}).status_code == 409
+    assert pts["id"] not in e.patch(issue["id"], properties={pts["id"]: None}).json()["result"]["properties"]
+    e.req("PATCH", f"/properties/{pts['id']}", json={"archived": True})
+    assert code({pts["id"]: 1}) == 400
+    assert [p["name"] for p in e.req("GET", f"/spaces/{e.space}/properties").json()["result"]] \
+        == ["Severity", "Owner", "Tags"]
+
+
+def test_revision_bus_events_activity_and_outcomes() -> None:
+    e = Env()
+
+    def fake_trigger(session, outcomes, **kw):  # 第 9 项的订阅方会这样填触发结果
+        outcomes.append({"target_type": "employee", "target_id": "x", "status": "queued", "reason_code": "queued"})
+
+    e.h.ctx.bus.on("issue.updated", fake_trigger)
+    issue = e.create(suppress_run=True)
+    name, kw = e.bus[-1]
+    assert name == "issue.created" and kw["suppress_run"] is True and kw["actor_type"] == "member"
+    assert kw["issue"].id == issue["id"] and kw["run_id"] is None
+    r = e.patch(issue["id"], title="T2", status="in_progress", assignee_type="member", assignee_id=e.bob["id"],
+                description="hello", due_date="2026-12-01")
+    res = r.json()["result"]
+    assert res["revision"] == 2 and res["trigger_outcomes"][0]["status"] == "queued"
+    name, kw = e.bus[-1]
+    assert name == "issue.updated" and kw["suppress_run"] is False
+    assert {"title", "status", "assignee_type", "assignee_id", "description", "due_date"} <= kw["changes"]
+    assert kw["prev"]["status"] == "todo" and kw["prev"]["title"] == "T" and kw["prev"]["assignee_id"] is None
+    # 没有变化：不写库、不发事件
+    n = len(e.bus)
+    assert e.patch(issue["id"], title="T2").json()["result"]["revision"] == 2 and len(e.bus) == n
+    conflict = e.patch(issue["id"], title="T3", expected_revision=1)
+    assert conflict.status_code == 409 and conflict.json()["data"]["issue"]["revision"] == 2
+    actions = [a["action"] for a in e.req("GET", f"/issues/{issue['id']}/timeline").json()["result"]["entries"]]
+    assert actions[0] == "created"
+    assert {"title_changed", "status_changed", "assignee_changed", "description_updated", "due_date_changed"} \
+        <= set(actions)
+    upd = [ev for ev in e.events() if ev["type"] == "issue:updated"][-1]
+    assert upd["payload"]["issue_revision"] == 2 and upd["payload"]["issue"]["title"] == "T2"
+    # 数字员工经服务函数写入
+    emp = e.employee(e.alice, access="space")
+    with e.h.ctx.session() as s:
+        svc = e.h.ctx.services["issues"]
+        row = svc.create_issue(s, e.h.ctx, space_id=e.space, actor_type=ACTOR_EMPLOYEE, actor_id=emp,
+                               fields={"title": "by bot", "parent_id": issue["id"]}, run_id="trun_x")
+        assert svc.identifier(s, row) == "ACM-2" and svc.issue_view(s, row)["creator_type"] == "employee"
+        svc.update_issue(s, e.h.ctx, row.id, actor_type="system", actor_id="", fields={"status": "in_progress"},
+                         suppress_run=True, run_id="trun_x")
+    assert [(n, kw["run_id"]) for n, kw in e.bus[-2:]] == [("issue.created", "trun_x"), ("issue.updated", "trun_x")]
+    assert e.bus[-1][1]["suppress_run"] is True
+
+
+def test_assignee_validation_and_access() -> None:
+    e = Env()
+    private = e.employee(e.alice)
+    archived = e.employee(e.alice, access="space", archived=True)
+    issue = e.create()
+    assert e.patch(issue["id"], e.bob, assignee_type="employee", assignee_id=private).status_code == 403
+    assert e.patch(issue["id"], assignee_type="employee", assignee_id=private).status_code == 200
+    assert e.patch(issue["id"], assignee_type="employee", assignee_id=archived).status_code == 400
+    assert e.patch(issue["id"], assignee_type="member", assignee_id=e.carol["id"]).status_code == 400
+    assert e.patch(issue["id"], assignee_type="member", assignee_id=None).status_code == 400
+    assert e.patch(issue["id"], assignee_type="robot", assignee_id="x").status_code == 400
+    with e.h.ctx.session() as s:
+        s.add(tm.TeamSquad(id="tsq_1", space_id=e.space, name="Sq", leader_id=private, creator_id=e.alice["id"],
+                           created_at=iso(), updated_at=iso()))
+    assert e.patch(issue["id"], assignee_type="squad", assignee_id="tsq_1").status_code == 200
+    cleared = e.patch(issue["id"], assignee_type=None, assignee_id=None).json()["result"]
+    assert cleared["assignee_type"] is None
+
+
+def test_delete_cascades_and_detaches_children() -> None:
+    e = Env()
+    parent, other = e.create(title="p"), e.create(title="other")
+    child = e.create(title="c", parent_id=parent["id"], stage=1)
+    blob = e.h.client.post(f"/team/v1/spaces/{e.space}/blobs", content=b"x",
+                           headers={**e.alice["headers"], "X-Filename": "a.txt"}).json()["result"]
+    c = e.req("POST", f"/issues/{parent['id']}/comments", json={"content": "hi", "attachment_ids": [blob["id"]]})
+    e.req("POST", f"/comments/{c.json()['result']['id']}/reactions", json={"emoji": "👍"})
+    e.req("POST", f"/issues/{parent['id']}/reactions", json={"emoji": "🎉"})
+    assert e.req("DELETE", f"/issues/{parent['id']}", e.bob).status_code == 200  # 任何成员都能删
+    assert e.bus[-1][0] == "issue.deleted" and e.bus[-1][1]["issue"].id == parent["id"]
+    assert e.req("GET", f"/issues/{parent['id']}").status_code == 404
+    kid = e.req("GET", f"/issues/{child['id']}").json()["result"]
+    assert kid["parent_id"] is None and kid["stage"] is None
+    with e.h.ctx.session() as s:
+        for model in (tm.TeamComment, tm.TeamAttachment, tm.TeamActivity):
+            assert s.scalars(select(model).where(model.issue_id == parent["id"])).all() == []
+        assert s.scalars(select(tm.TeamReaction)).all() == []
+    assert any(ev["type"] == "issue:deleted" and ev["payload"]["issue_id"] == parent["id"] for ev in e.events())
+    assert other
+
+
+def test_outsider_gets_404_everywhere() -> None:
+    e = Env()
+    issue = e.create()
+    label = e.req("POST", f"/spaces/{e.space}/labels", json={"name": "l", "color": "#000000"}).json()["result"]
+    c = e.carol
+    for method, path, body in (
+        ("GET", f"/spaces/{e.space}/issues", None),
+        ("GET", f"/spaces/{e.space}/my-issues", None),
+        ("POST", f"/spaces/{e.space}/issues", {"title": "x"}),
+        ("GET", f"/issues/{issue['id']}", None),
+        ("PATCH", f"/issues/{issue['id']}", {"title": "x"}),
+        ("DELETE", f"/issues/{issue['id']}", None),
+        ("GET", f"/issues/{issue['id']}/children", None),
+        ("GET", f"/spaces/{e.space}/labels", None),
+        ("PATCH", f"/labels/{label['id']}", {"name": "z"}),
+        ("GET", f"/spaces/{e.space}/properties", None),
+        ("GET", f"/spaces/{e.space}/statuses", None),
+        ("GET", "/issues/tiss_missing", None),
+    ):
+        assert e.req(method, path, c, json=body).status_code == 404, (method, path)
+    assert e.req("GET", f"/issues/{issue['id']}").json()["result"]["title"] == "T"
