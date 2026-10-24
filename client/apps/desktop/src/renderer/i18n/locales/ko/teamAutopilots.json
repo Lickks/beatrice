@@ -1,1 +1,265 @@
-{}
+{
+  "page": {
+    "title": "Autopilots",
+    "new": "New autopilot",
+    "tabs": "Autopilots or wakeups",
+    "tabAutopilots": "Autopilots",
+    "tabWakeups": "Wakeups",
+    "wakeupsSoon": "Issue wakeups will show up here.",
+    "emptyTitle": "No autopilots yet",
+    "emptyHint": "Schedule recurring work for your digital employees. Pick a template or start from scratch.",
+    "startBlank": "Start from scratch",
+    "noTrigger": "No trigger",
+    "squadTag": "(squad)"
+  },
+  "table": {
+    "name": "Name",
+    "assignee": "Executor",
+    "trigger": "Trigger",
+    "mode": "Mode",
+    "status": "Status",
+    "lastRun": "Last run",
+    "nextRun": "Next run",
+    "creator": "Created by",
+    "created": "Created"
+  },
+  "templates": {
+    "daily_news": {
+      "title": "Daily news digest",
+      "summary": "Search and summarise today's news for the team",
+      "prompt": "1. Search the web for news and announcements published today only (strictly today's date)\n2. Filter for topics relevant to our team and industry\n3. For each item, write a short summary including: title, source, key takeaways\n4. Compile everything into a single digest post\n5. Post the digest as a comment on this issue and @mention all workspace members"
+    },
+    "pr_review": {
+      "title": "PR review reminder",
+      "summary": "Flag stale pull requests that need review",
+      "prompt": "1. List all open pull requests in the repository\n2. Identify PRs that have been open for more than 24 hours without a review\n3. For each stale PR, note the author, age, and a one-line summary of the change\n4. Post a comment on this issue listing all stale PRs with links\n5. @mention the team to remind them to review"
+    },
+    "bug_triage": {
+      "title": "Bug triage",
+      "summary": "Assess and prioritise newly filed bugs",
+      "prompt": "1. List all backlog issues that have not been prioritized\n2. For each issue, read the description and any attached logs or screenshots\n3. Assess severity (critical / high / medium / low) based on user impact and scope\n4. Set the priority field on the issue accordingly\n5. Add a comment explaining your assessment and suggested next steps"
+    },
+    "weekly_progress": {
+      "title": "Weekly progress report",
+      "summary": "Summarise the team's progress this week",
+      "prompt": "1. Gather all issues completed (status \"done\") in the past 7 days\n2. Gather all issues currently in progress\n3. Identify any blocked issues and their blockers\n4. Calculate key metrics: issues closed, issues opened, net change\n5. Write a structured weekly report with sections: Completed, In Progress, Blocked, Metrics\n6. Post the report as a comment on this issue"
+    },
+    "dependency_audit": {
+      "title": "Dependency audit",
+      "summary": "Scan for vulnerable and outdated dependencies",
+      "prompt": "1. Run dependency audit tools on the project (npm audit, go vuln check, etc.)\n2. Identify any packages with known security vulnerabilities\n3. List outdated packages that are more than 2 major versions behind\n4. For each finding, note the severity, affected package, and recommended fix\n5. Post a summary report as a comment with actionable items"
+    },
+    "documentation_check": {
+      "title": "Documentation check",
+      "summary": "Check whether recent changes are missing docs",
+      "prompt": "1. List all code changes merged in the past 7 days (via git log)\n2. For each significant change, check if related documentation was updated\n3. Identify any new APIs, config options, or features missing documentation\n4. Create a list of documentation gaps with file paths and suggested content\n5. Post the findings as a comment on this issue"
+    }
+  },
+  "triggerKind": {
+    "schedule": "Schedule",
+    "webhook": "Webhook"
+  },
+  "mode": {
+    "create_issue": "Create issue",
+    "run_only": "Run only"
+  },
+  "status": {
+    "active": "Active",
+    "paused": "Paused",
+    "archived": "Archived"
+  },
+  "dialog": {
+    "createTitle": "New autopilot",
+    "editTitle": "Edit autopilot",
+    "subtitle": "Recurring AI work",
+    "name": "Name",
+    "namePlaceholder": "Autopilot name",
+    "runbook": "Runbook",
+    "runbookHint": "Read by the executor on every run",
+    "runbookPlaceholder": "# Goal\nWhat should the employee get done?\n\n# Context\nWho is it for? Any constraints?\n\n# Steps\n1. ...\n2. ...",
+    "assignee": "Executor",
+    "assigneePlaceholder": "Pick a digital employee or squad",
+    "employees": "Digital employees",
+    "squads": "Squads",
+    "project": "Project",
+    "noProject": "No project",
+    "outputMode": "Output mode",
+    "modeHint": {
+      "create_issue": "Each trigger creates an issue assigned to the executor; discussion and runs stay on the issue.",
+      "run_only": "Runs directly without an issue; results only appear in the run history. Failed runs are not retried."
+    },
+    "titleTemplate": "Issue title template",
+    "titleTemplateHint": "Leave empty to use the name. Only {{date}} is supported.",
+    "titleTemplatePlaceholder": "Daily digest {{date}}",
+    "subscribers": "Subscribers",
+    "subscribersHint": "Members subscribed to every issue this autopilot creates",
+    "trigger": "Trigger",
+    "webhookHint": "After saving, a webhook URL is generated. POST any JSON to it to run this autopilot. The full URL is shown only once.",
+    "autoRunHint": "Runs automatically after saving until paused.",
+    "create": "Create autopilot",
+    "created": "Autopilot created",
+    "updated": "Autopilot updated"
+  },
+  "common": {
+    "cancel": "Cancel",
+    "save": "Save"
+  },
+  "errors": {
+    "generic": "Something went wrong",
+    "team_invoke_forbidden": "You don't have access to this digital employee",
+    "team_autopilot_write_forbidden": "Only the creator, collaborators or a team space owner / admin can do this",
+    "team_autopilot_cron_invalid": "Invalid cron expression or timezone",
+    "team_autopilot_not_active": "The autopilot is not active",
+    "team_autopilot_access_forbidden": "Only the creator or a team space owner / admin can manage access"
+  },
+  "schedule": {
+    "repeat": "Repeat",
+    "weekday": "Day of week",
+    "monthDay": "Day of month",
+    "monthDayOption": "Day {{day}}",
+    "time": "Time",
+    "minute": "Minute",
+    "minuteOption": "at :{{minute}}",
+    "cron": "Cron",
+    "timezone": "Timezone",
+    "cronHint": "Standard 5-field cron (minute hour day month weekday), IANA timezone such as Asia/Shanghai.",
+    "next": "Next runs",
+    "noPreview": "No upcoming runs",
+    "invalid": "Invalid cron expression or timezone.",
+    "modes": {
+      "daily": "Every day",
+      "weekdays": "Weekdays",
+      "weekly": "Every week",
+      "monthly": "Every month",
+      "hourly": "Every hour",
+      "custom": "Custom cron"
+    },
+    "days": {
+      "0": "Sunday",
+      "1": "Monday",
+      "2": "Tuesday",
+      "3": "Wednesday",
+      "4": "Thursday",
+      "5": "Friday",
+      "6": "Saturday"
+    },
+    "describe": {
+      "daily": "Every day at {{time}}",
+      "weekdays": "Weekdays at {{time}}",
+      "weekly": "Every {{day}} at {{time}}",
+      "monthly": "Day {{day}} of every month at {{time}}",
+      "hourly": "Every hour at :{{minute}}"
+    }
+  },
+  "webhook": {
+    "url": "Webhook URL",
+    "show": "Show URL",
+    "hide": "Hide URL",
+    "copy": "Copy URL",
+    "copied": "Webhook URL copied",
+    "copyFailed": "Copy failed",
+    "rotate": "Regenerate URL",
+    "onlyOnce": "The full URL is shown only right after it is created or regenerated. Regenerate it if you need it again.",
+    "filters": "Event filters",
+    "filtersHint": "Each row is an event name with optional actions; any row matching runs the autopilot. Leave empty to accept all events.",
+    "filterEvent": "Event name",
+    "filterActions": "Actions (comma separated)",
+    "removeFilter": "Remove filter",
+    "addFilter": "Add filter",
+    "filtersSaved": "Event filters saved",
+    "secret": "Signing secret",
+    "secretSet": "Configured (ends with {{hint}}). Requests must carry X-Hub-Signature-256.",
+    "secretNone": "Not configured: the URL alone authorises requests.",
+    "secretPlaceholder": "At least 16 characters",
+    "secretClear": "Remove",
+    "secretSaved": "Signing secret updated",
+    "rotateTitle": "Regenerate webhook URL",
+    "rotateDescription": "The current URL stops working immediately. Every external system calling it must be updated. Continue?",
+    "rotateConfirm": "Regenerate",
+    "rotated": "Webhook URL regenerated"
+  },
+  "triggers": {
+    "scheduleDialog": "Schedule",
+    "deleteTitle": "Delete trigger",
+    "deleteDescription": "This trigger will be removed. This cannot be undone.",
+    "deleteConfirm": "Delete",
+    "deleted": "Trigger deleted",
+    "addSchedule": "Add schedule",
+    "addWebhook": "Add webhook",
+    "webhookAdded": "Webhook trigger added",
+    "empty": "No triggers. Add a schedule to run it automatically.",
+    "disabled": "Disabled",
+    "enabled": "Enabled",
+    "edit": "Edit",
+    "delete": "Delete trigger",
+    "next": "Next: {{date}}",
+    "saved": "Schedule saved"
+  },
+  "detail": {
+    "triggers": "Triggers",
+    "notFound": "Autopilot not found",
+    "runSkipped": "Not run: {{reason}}",
+    "triggered": "Autopilot triggered",
+    "deleteTitle": "Delete autopilot",
+    "deleteDescription": "\"{{title}}\" will stop running. Its run history is kept.",
+    "deleteConfirm": "Delete",
+    "deleted": "Autopilot deleted",
+    "paused": "Autopilot paused",
+    "resumed": "Autopilot resumed",
+    "pause": "Pause",
+    "resume": "Resume",
+    "edit": "Edit",
+    "runNow": "Run now",
+    "autoPaused": "Paused automatically because most recent runs failed. Fix the cause, then resume.",
+    "properties": "Properties",
+    "assignee": "Executor",
+    "creator": "Created by",
+    "outputMode": "Output mode",
+    "titleTemplate": "Title template",
+    "project": "Project",
+    "subscribers": "Subscribers",
+    "none": "None",
+    "runbook": "Runbook",
+    "history": "Run history",
+    "noRuns": "No runs yet. Click \"Run now\" to trigger one.",
+    "deliveries": "Webhook deliveries",
+    "noDeliveries": "No deliveries yet. POST to the webhook URL and it will show up here.",
+    "dedupeKey": "Dedupe key {{key}}",
+    "danger": "Danger zone",
+    "deleteHint": "Stops all future triggers. Run history is kept.",
+    "delete": "Delete autopilot"
+  },
+  "runs": {
+    "source": "Source",
+    "time": "Time",
+    "status": "Status",
+    "target": "Issue / run",
+    "reason": "Reason",
+    "run": "Run ({{status}})"
+  },
+  "source": {
+    "schedule": "Schedule",
+    "manual": "Manual",
+    "webhook": "Webhook"
+  },
+  "runStatus": {
+    "issue_created": "Issue created",
+    "running": "Running",
+    "completed": "Completed",
+    "failed": "Failed",
+    "skipped": "Skipped",
+    "ignored": "Ignored",
+    "rejected": "Rejected"
+  },
+  "access": {
+    "title": "Collaborators",
+    "description": "Members you add can edit, run and manage this autopilot's triggers and webhooks.",
+    "empty": "Nobody added yet.",
+    "remove": "Remove {{name}}",
+    "revoked": "Access removed",
+    "add": "Add member",
+    "pick": "Pick a member",
+    "granted": "Access granted",
+    "ownerNote": "The creator and team space owners / admins always have access."
+  }
+}

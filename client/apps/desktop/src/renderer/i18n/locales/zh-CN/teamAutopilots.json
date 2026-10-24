@@ -1,1 +1,265 @@
-{}
+{
+  "page": {
+    "title": "自动化",
+    "new": "新建自动化",
+    "tabs": "自动化或唤醒",
+    "tabAutopilots": "自动化",
+    "tabWakeups": "唤醒",
+    "wakeupsSoon": "任务唤醒会显示在这里。",
+    "emptyTitle": "还没有自动化",
+    "emptyHint": "为数字员工安排周期性工作。从模板选一个，或从空白开始。",
+    "startBlank": "从空白开始",
+    "noTrigger": "无触发器",
+    "squadTag": "（小队）"
+  },
+  "table": {
+    "name": "名称",
+    "assignee": "执行者",
+    "trigger": "触发器",
+    "mode": "模式",
+    "status": "状态",
+    "lastRun": "上次运行",
+    "nextRun": "下次运行",
+    "creator": "创建者",
+    "created": "创建时间"
+  },
+  "templates": {
+    "daily_news": {
+      "title": "每日新闻摘要",
+      "summary": "搜索并汇总今天的新闻给团队",
+      "prompt": "1. 在网上搜索今天发布的新闻和公告（严格限定今天）\n2. 筛选与团队和行业相关的话题\n3. 每条写一段简短摘要：标题、来源、要点\n4. 汇总成一篇摘要\n5. 把摘要作为评论发到这条任务下，并 @ 团队空间全体成员"
+    },
+    "pr_review": {
+      "title": "PR review 提醒",
+      "summary": "标记需要 review 的滞留合并请求",
+      "prompt": "1. 列出仓库里所有打开的合并请求\n2. 找出打开超过 24 小时仍没人 review 的\n3. 每个滞留的合并请求记下作者、已打开时长和一句话改动摘要\n4. 在这条任务下发评论，列出全部滞留的合并请求和链接\n5. @ 团队提醒大家 review"
+    },
+    "bug_triage": {
+      "title": "Bug 分诊",
+      "summary": "评估并安排新提交的 bug",
+      "prompt": "1. 列出所有还没定优先级的待办任务\n2. 逐条阅读描述和附带的日志、截图\n3. 按用户影响和范围评估严重程度（紧急 / 高 / 中 / 低）\n4. 相应设置任务的优先级\n5. 发评论说明评估理由和建议的下一步"
+    },
+    "weekly_progress": {
+      "title": "每周进度报告",
+      "summary": "汇总团队本周进展",
+      "prompt": "1. 收集过去 7 天完成（状态 done）的任务\n2. 收集当前进行中的任务\n3. 找出被阻塞的任务及其原因\n4. 计算关键指标：关闭数、新建数、净变化\n5. 写一份结构化周报：已完成、进行中、受阻、指标\n6. 把周报作为评论发到这条任务下"
+    },
+    "dependency_audit": {
+      "title": "依赖审计",
+      "summary": "扫描安全漏洞和过时的依赖包",
+      "prompt": "1. 对项目运行依赖审计工具（npm audit、go vuln check 等）\n2. 找出有已知安全漏洞的依赖包\n3. 列出落后两个大版本以上的过时依赖\n4. 每个发现记下严重程度、受影响的包和建议的修复\n5. 把汇总报告和可执行事项作为评论发出"
+    },
+    "documentation_check": {
+      "title": "文档检查",
+      "summary": "检查近期改动是否缺失文档",
+      "prompt": "1. 用 git log 列出过去 7 天合入的代码改动\n2. 逐个检查重要改动的相关文档有没有更新\n3. 找出缺少文档的新接口、配置项或功能\n4. 列出文档缺口，附文件路径和建议内容\n5. 把结果作为评论发到这条任务下"
+    }
+  },
+  "triggerKind": {
+    "schedule": "时间表",
+    "webhook": "Webhook"
+  },
+  "mode": {
+    "create_issue": "创建任务",
+    "run_only": "仅运行"
+  },
+  "status": {
+    "active": "启用",
+    "paused": "已暂停",
+    "archived": "已归档"
+  },
+  "dialog": {
+    "createTitle": "新建自动化",
+    "editTitle": "编辑自动化",
+    "subtitle": "周期性的 AI 工作",
+    "name": "名称",
+    "namePlaceholder": "自动化名称",
+    "runbook": "Runbook",
+    "runbookHint": "执行者每次运行时读取",
+    "runbookPlaceholder": "# 目标\n你希望数字员工完成什么？\n\n# 上下文\n这是给谁的？有什么约束？\n\n# 步骤\n1. ...\n2. ...",
+    "assignee": "执行者",
+    "assigneePlaceholder": "选择数字员工或小队",
+    "employees": "数字员工",
+    "squads": "小队",
+    "project": "关联项目",
+    "noProject": "不关联项目",
+    "outputMode": "输出模式",
+    "modeHint": {
+      "create_issue": "每次触发先创建一条任务再分配给执行者，讨论、状态和执行记录都留在任务里。",
+      "run_only": "直接运行，不产生任务，结果只在运行历史里看；失败不自动重试。"
+    },
+    "titleTemplate": "任务标题模板",
+    "titleTemplateHint": "留空用名称；只支持 {{date}}。",
+    "titleTemplatePlaceholder": "日报 {{date}}",
+    "subscribers": "订阅者",
+    "subscribersHint": "每次跑出来的任务默认订阅",
+    "trigger": "触发方式",
+    "webhookHint": "保存后会生成一个 Webhook URL，向它 POST 任意 JSON 即可触发。完整地址只显示一次。",
+    "autoRunHint": "保存后会自动运行，直到暂停。",
+    "create": "创建自动化",
+    "created": "已创建自动化",
+    "updated": "已更新自动化"
+  },
+  "common": {
+    "cancel": "取消",
+    "save": "保存"
+  },
+  "errors": {
+    "generic": "操作失败",
+    "team_invoke_forbidden": "你没有这个数字员工的使用权限",
+    "team_autopilot_write_forbidden": "只有创建者、协作者或团队空间 owner / admin 可以这样做",
+    "team_autopilot_cron_invalid": "cron 表达式或时区无效",
+    "team_autopilot_not_active": "自动化未启用",
+    "team_autopilot_access_forbidden": "只有创建者或团队空间 owner / admin 可以管理访问"
+  },
+  "schedule": {
+    "repeat": "重复",
+    "weekday": "星期",
+    "monthDay": "日期",
+    "monthDayOption": "{{day}} 日",
+    "time": "时间",
+    "minute": "分钟",
+    "minuteOption": "第 {{minute}} 分",
+    "cron": "Cron",
+    "timezone": "时区",
+    "cronHint": "标准 5 字段 cron（分 时 日 月 星期），时区用 Asia/Shanghai 这样的 IANA 名称。",
+    "next": "接下来",
+    "noPreview": "没有即将到来的运行",
+    "invalid": "cron 表达式或时区无效。",
+    "modes": {
+      "daily": "每天",
+      "weekdays": "工作日",
+      "weekly": "每周",
+      "monthly": "每月",
+      "hourly": "每小时",
+      "custom": "自定义 cron"
+    },
+    "days": {
+      "0": "周日",
+      "1": "周一",
+      "2": "周二",
+      "3": "周三",
+      "4": "周四",
+      "5": "周五",
+      "6": "周六"
+    },
+    "describe": {
+      "daily": "每天 {{time}}",
+      "weekdays": "工作日 {{time}}",
+      "weekly": "每{{day}} {{time}}",
+      "monthly": "每月 {{day}} 日 {{time}}",
+      "hourly": "每小时的第 {{minute}} 分"
+    }
+  },
+  "webhook": {
+    "url": "Webhook URL",
+    "show": "显示 URL",
+    "hide": "隐藏 URL",
+    "copy": "复制 URL",
+    "copied": "已复制 Webhook URL",
+    "copyFailed": "复制失败",
+    "rotate": "重新生成 URL",
+    "onlyOnce": "完整地址只在刚创建或重新生成后显示；需要时请重新生成。",
+    "filters": "事件过滤",
+    "filtersHint": "每行一个事件名和可选的 action；任意一行命中即运行，全部留空则接收所有事件。",
+    "filterEvent": "事件名",
+    "filterActions": "Actions（逗号分隔）",
+    "removeFilter": "删除这一行",
+    "addFilter": "添加过滤",
+    "filtersSaved": "已保存事件过滤",
+    "secret": "签名密钥",
+    "secretSet": "已配置（末尾 {{hint}}），请求必须带 X-Hub-Signature-256。",
+    "secretNone": "未配置：只凭 URL 鉴权。",
+    "secretPlaceholder": "至少 16 个字符",
+    "secretClear": "移除",
+    "secretSaved": "已更新签名密钥",
+    "rotateTitle": "重新生成 Webhook URL",
+    "rotateDescription": "当前 URL 将立即失效。所有调用它的外部系统都需要更新为新 URL。继续吗？",
+    "rotateConfirm": "重新生成",
+    "rotated": "Webhook URL 已重新生成"
+  },
+  "triggers": {
+    "scheduleDialog": "时间表",
+    "deleteTitle": "删除触发器",
+    "deleteDescription": "将移除该触发器。此操作不可撤销。",
+    "deleteConfirm": "删除",
+    "deleted": "已删除触发器",
+    "addSchedule": "添加时间表",
+    "addWebhook": "添加 Webhook",
+    "webhookAdded": "已添加 Webhook 触发器",
+    "empty": "未配置触发器。添加一个时间表让它自动运行。",
+    "disabled": "已禁用",
+    "enabled": "启用",
+    "edit": "编辑",
+    "delete": "删除触发器",
+    "next": "下次：{{date}}",
+    "saved": "已保存时间表"
+  },
+  "detail": {
+    "triggers": "触发器",
+    "notFound": "未找到该自动化",
+    "runSkipped": "未运行：{{reason}}",
+    "triggered": "已触发自动化",
+    "deleteTitle": "删除自动化",
+    "deleteDescription": "「{{title}}」将停止后续触发，运行历史会保留。",
+    "deleteConfirm": "删除",
+    "deleted": "已删除自动化",
+    "paused": "已暂停自动化",
+    "resumed": "已启用自动化",
+    "pause": "暂停",
+    "resume": "启用",
+    "edit": "编辑",
+    "runNow": "立即运行",
+    "autoPaused": "最近的运行大多失败，系统已自动暂停。修复原因后可重新启用。",
+    "properties": "属性",
+    "assignee": "执行者",
+    "creator": "创建者",
+    "outputMode": "输出模式",
+    "titleTemplate": "标题模板",
+    "project": "关联项目",
+    "subscribers": "订阅者",
+    "none": "无",
+    "runbook": "Runbook",
+    "history": "运行历史",
+    "noRuns": "暂无运行记录。点击「立即运行」手动触发。",
+    "deliveries": "Webhook 投递",
+    "noDeliveries": "暂无 Webhook 投递记录。向 Webhook URL 发送一次 POST 后会显示在这里。",
+    "dedupeKey": "去重 Key {{key}}",
+    "danger": "危险操作",
+    "deleteHint": "停止后续所有触发，运行历史保留。",
+    "delete": "删除自动化"
+  },
+  "runs": {
+    "source": "来源",
+    "time": "时间",
+    "status": "状态",
+    "target": "任务 / 运行",
+    "reason": "原因",
+    "run": "运行（{{status}}）"
+  },
+  "source": {
+    "schedule": "时间表",
+    "manual": "手动",
+    "webhook": "Webhook"
+  },
+  "runStatus": {
+    "issue_created": "已创建任务",
+    "running": "运行中",
+    "completed": "已完成",
+    "failed": "失败",
+    "skipped": "已跳过",
+    "ignored": "已忽略",
+    "rejected": "已拒绝"
+  },
+  "access": {
+    "title": "协作者",
+    "description": "你添加的成员可以编辑、运行并管理这个自动化的触发器和 Webhook。",
+    "empty": "还没有授权任何人。",
+    "remove": "移除 {{name}}",
+    "revoked": "已移除访问权限",
+    "add": "添加成员",
+    "pick": "选择成员",
+    "granted": "已授予访问权限",
+    "ownerNote": "创建者和团队空间 owner / admin 始终拥有访问权限。"
+  }
+}
