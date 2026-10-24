@@ -674,7 +674,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         host = request.client.host if request.client else ""
         return host in {"127.0.0.1", "::1", "localhost", "testclient"}
 
-    @app.post("/internal/team/{action}")
+    @app.post("/internal/team/{action:path}")
     async def team_tool_proxy(action: str, request: Request, payload: dict = Body(default_factory=dict)) -> Any:
         """数字员工沙箱里的 MCP（awb-team-mcp.py）经回环转发工具调用到控制面。
 
