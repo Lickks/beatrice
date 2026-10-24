@@ -186,3 +186,66 @@ describe('remote file cache shared progress', () => {
     expect(progress).toHaveBeenLastCalledWith(3, 3);
   });
 });
+
+describe('remote file cache cancellation', () => {
+  it('cancels one waiter without stopping the transfer for another', async () => {
+    const id = { ...baseId, relPath: 'cancel-one.txt' };
+    const started = barrier();
+    const release = barrier();
+    let transferSignal: AbortSignal | undefined;
+    const executor = vi.fn(
+      async (
+        dest: string,
+        _report: import('../remote-file-cache').FetchProgressFn,
+        signal: AbortSignal,
+      ) => {
+        transferSignal = signal;
+        started.resolve();
+        await release.promise;
+        await fs.writeFile(dest, 'new');
+      },
+    );
+    const abort = new AbortController();
+    const cancelled = fetchRemoteFileToCache(id, executor, vi.fn(), abort.signal);
+    await started.promise;
+    const kept = fetchRemoteFileToCache(id, executor, vi.fn());
+    abort.abort();
+    await expect(cancelled).rejects.toThrow('FETCH_CANCELLED');
+    expect(transferSignal?.aborted).toBe(false);
+    release.resolve();
+    await expect(kept).resolves.toBe(__cacheTesting.cachePathFor(id));
+    expect(executor).toHaveBeenCalledOnce();
+  });
+
+  it('aborts the transfer and publishes nothing once the last waiter cancels', async () => {
+    const id = { ...baseId, relPath: 'cancel-all.txt' };
+    const started = barrier();
+    const release = barrier();
+    let transferSignal: AbortSignal | undefined;
+    const executor = async (
+      dest: string,
+      _report: import('../remote-file-cache').FetchProgressFn,
+      signal: AbortSignal,
+    ) => {
+      transferSignal = signal;
+      started.resolve();
+      await release.promise;
+      await fs.writeFile(dest, 'new');
+    };
+    const abort = new AbortController();
+    const pending = fetchRemoteFileToCache(id, executor, vi.fn(), abort.signal);
+    await started.promise;
+    abort.abort();
+    await expect(pending).rejects.toThrow('FETCH_CANCELLED');
+    expect(transferSignal?.aborted).toBe(true);
+    release.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await expect(fs.stat(__cacheTesting.cachePathFor(id))).rejects.toThrow();
+    // A later reader starts a fresh transfer instead of joining the abandoned one.
+    const retry = vi.fn(async (dest: string) => fs.writeFile(dest, 'new'));
+    await expect(fetchRemoteFileToCache(id, retry, vi.fn())).resolves.toBe(
+      __cacheTesting.cachePathFor(id),
+    );
+    expect(retry).toHaveBeenCalledOnce();
+  });
+});

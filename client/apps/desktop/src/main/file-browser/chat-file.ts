@@ -30,7 +30,7 @@
 
 import { toWorkdirRel } from '../../shared/workdirPath.js';
 import type { FetchProgressFn, RemoteFileIdentity } from './remote-file-cache.js';
-import { fetchRemoteFileToCache, findStaleCached } from './remote-file-cache.js';
+import { fetchRemoteFileToCache, findStaleCached, isFetchCancelled } from './remote-file-cache.js';
 
 // abs→rel 换算已抽到 shared/workdirPath(renderer 目录 chip 定位共用),
 // re-export 维持既有引用面(单测 / index.ts)。
@@ -83,6 +83,7 @@ export interface ChatFileDeps {
       deviceId?: string | null;
     },
     onProgress: FetchProgressFn,
+    signal?: AbortSignal,
   ): Promise<string>;
   /**
    * ssh workdir 外:按绝对路径 stat。
@@ -96,6 +97,7 @@ export interface ChatFileDeps {
   fetchOutside(
     args: { origin: ChatFileOrigin; workdir: string; absPath: string; size: number; mtimeMs: number },
     onProgress: FetchProgressFn,
+    signal?: AbortSignal,
   ): Promise<string>;
   /** device workdir 外:被控端 media:fetch(任意绝对路径上 OSS)。 */
   deviceMediaFetch(deviceId: string, url: string): Promise<{ ossKey: string; size: number }>;
@@ -105,6 +107,7 @@ export interface ChatFileDeps {
     destPath: string,
     expected?: undefined,
     onProgress?: (downloadedBytes: number) => void,
+    signal?: AbortSignal,
   ): Promise<void>;
   /** 用后删 OSS 对象(best-effort)。 */
   removeRemote(key: string): void;
@@ -179,6 +182,8 @@ async function staleFallback(
   id: Pick<RemoteFileIdentity, 'transport' | 'endpointId' | 'workdir' | 'relPath'>,
   err: unknown,
 ): Promise<ChatFileFetchResult> {
+  // 用户取消 / 发起窗口关闭:不拿历史副本顶上,调用方也不会再用它。
+  if (isFetchCancelled(err)) return { ok: false, code: 'FETCH_FAILED', message: String(err) };
   const stalePath = await deps.findStale(id).catch(() => null);
   if (stalePath) return { ok: true, cachePath: stalePath, stale: true, size: -1 };
   return { ok: false, code: 'FETCH_FAILED', message: String(err) };
@@ -195,6 +200,7 @@ async function fetchOutsideWorkdir(
   endpointId: string,
   onProgress: FetchProgressFn,
   deps: ChatFileDeps,
+  signal?: AbortSignal,
 ): Promise<ChatFileFetchResult> {
   const { origin, workdir, absPath } = args;
   const cacheRel = absPath.replace(/\\/g, '/');
@@ -214,6 +220,7 @@ async function fetchOutsideWorkdir(
     const cachePath = await deps.fetchOutside(
       { origin, workdir, absPath, size: stat.size, mtimeMs: stat.mtimeMs },
       onProgress,
+      signal,
     );
     return { ok: true, cachePath, stale: false, size: stat.size };
   } catch (err) {
@@ -229,6 +236,8 @@ export async function fetchChatFile(
   args: ChatFileFetchArgs,
   onProgress: FetchProgressFn,
   deps: ChatFileDeps,
+  /** 调用方放弃(用户取消 / 发起窗口关闭)时中止取回;取消不走历史副本兜底。 */
+  signal?: AbortSignal,
 ): Promise<ChatFileFetchResult> {
   const { origin, workdir, absPath } = args ?? ({} as ChatFileFetchArgs);
   if (
@@ -246,7 +255,7 @@ export async function fetchChatFile(
   const endpointId = deps.cacheEndpointId(origin);
 
   if (origin.kind === 'ssh') {
-    if (!relPath) return fetchOutsideWorkdir(args, endpointId, onProgress, deps);
+    if (!relPath) return fetchOutsideWorkdir(args, endpointId, onProgress, deps, signal);
     let stat: ChatFileStat;
     try {
       stat = await deps.sshStat(origin.remoteHostId, workdir, relPath);
@@ -267,6 +276,7 @@ export async function fetchChatFile(
       const cachePath = await deps.fetchBigFile(
         { workdir, relPath, size: stat.size, mtimeMs: stat.mtimeMs, remoteHostId: origin.remoteHostId },
         onProgress,
+        signal,
       );
       return { ok: true, cachePath, stale: false, size: stat.size };
     } catch (err) {
@@ -295,6 +305,7 @@ export async function fetchChatFile(
       const cachePath = await deps.fetchBigFile(
         { workdir, relPath, size: stat.size, mtimeMs: stat.mtimeMs, deviceId: origin.deviceId },
         onProgress,
+        signal,
       );
       return { ok: true, cachePath, stale: false, size: stat.size };
     } catch (err) {
@@ -326,19 +337,26 @@ export async function fetchChatFile(
     uploadedKey = fetched.ossKey;
     const cachePath = await deps.fetchToCache(
       { ...identity, size: fetched.size },
-      async (dest, progress) => {
+      async (dest, progress, transferSignal) => {
         consumed = true;
         progress(0, fetched.size);
         try {
-          await deps.downloadToFile(fetched.ossKey, dest, undefined, (downloaded) => {
-            progress(Math.min(downloaded, fetched.size), fetched.size);
-          });
+          await deps.downloadToFile(
+            fetched.ossKey,
+            dest,
+            undefined,
+            (downloaded) => {
+              progress(Math.min(downloaded, fetched.size), fetched.size);
+            },
+            transferSignal,
+          );
           progress(fetched.size, fetched.size);
         } finally {
           deps.removeRemote(fetched.ossKey);
         }
       },
       onProgress,
+      signal,
     );
     if (!consumed) deps.removeRemote(fetched.ossKey);
     return { ok: true, cachePath, stale: false, size: fetched.size };

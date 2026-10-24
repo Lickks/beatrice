@@ -46,6 +46,7 @@ import { getRipgrepBinaryPath } from '../maker-host/runtime-configs.js';
 import { remoteInvoke } from '../device-link/index.js';
 import { downloadToFile, removeRemote } from '../device-link/mediaTransfer.js';
 import {
+  FETCH_CANCELLED,
   fetchRemoteFileToCache,
   findStaleCached,
   isInsideCacheDir,
@@ -318,6 +319,8 @@ async function fetchRemoteBigFile(
     deviceId?: string | null;
   },
   onProgress: (received: number, total: number, phase?: 'upload' | 'download') => void,
+  /** 调用方放弃时本调用立刻失败;所有等待者都放弃才停掉底层取回(见 fetchRemoteFileToCache)。 */
+  signal?: AbortSignal,
 ): Promise<string> {
   if (!args.workdir || !args.relPath || !Number.isFinite(args.size)) {
     throw new Error('bad fetch-remote args');
@@ -333,7 +336,7 @@ async function fetchRemoteBigFile(
         size: args.size,
         mtimeMs: args.mtimeMs,
       },
-      async (destPath, progress) => {
+      async (destPath, progress, transferSignal) => {
         // 两段式:Start 立即回 transferId(上传在被控端后台跑,2GB 分钟级,
         // 单次 invoke 的 30s 超时罩不住),轮询 Status 到终态再下载。
         progress(0, args.size);
@@ -352,6 +355,7 @@ async function fetchRemoteBigFile(
         let transientFails = 0;
         for (;;) {
           await new Promise((r) => setTimeout(r, 1500));
+          if (transferSignal.aborted) throw new Error(FETCH_CANCELLED);
           if (Date.now() > deadline) throw new Error('remote upload timed out (30min)');
           let st: {
             ok: boolean;
@@ -405,6 +409,7 @@ async function fetchRemoteBigFile(
         }
       },
       onProgress,
+      signal,
     );
   }
   const sshProjectDir = sshProjectWorkdir(args.workdir, args.remoteHostId);
@@ -421,11 +426,13 @@ async function fetchRemoteBigFile(
         size: args.size,
         mtimeMs: args.mtimeMs,
       },
-      async (destPath, progress) => {
+      async (destPath, progress, transferSignal) => {
         const handle = await fsPromises.open(destPath, 'wx');
         let received = 0;
         try {
           await sshDownloadFile(sshProjectDir, args.relPath, async (chunk) => {
+            // 分片循环没有连接可断:每片落盘前看一眼,放弃后不再向 Server 要下一片。
+            if (transferSignal.aborted) throw new Error(FETCH_CANCELLED);
             await handle.write(chunk);
             received += chunk.byteLength;
             progress(Math.min(received, args.size || received), args.size || received, 'download');
@@ -436,6 +443,7 @@ async function fetchRemoteBigFile(
         }
       },
       onProgress,
+      signal,
     );
   }
   if (args.remoteHostId && isAwbRemoteHostId(args.remoteHostId)) {
@@ -449,21 +457,29 @@ async function fetchRemoteBigFile(
         size: args.size,
         mtimeMs: args.mtimeMs,
       },
-      async (destPath, progress) => {
+      async (destPath, progress, transferSignal) => {
         const handle = await fsPromises.open(destPath, 'wx');
         let received = 0;
         try {
-          await awbDownloadFileWithContext(context, args.workdir, args.relPath, async (chunk) => {
-            await handle.write(chunk);
-            received += chunk.byteLength;
-            progress(Math.min(received, args.size || received), args.size || received, 'download');
-          });
+          await awbDownloadFileWithContext(
+            context,
+            args.workdir,
+            args.relPath,
+            async (chunk) => {
+              if (transferSignal.aborted) throw new Error(FETCH_CANCELLED);
+              await handle.write(chunk);
+              received += chunk.byteLength;
+              progress(Math.min(received, args.size || received), args.size || received, 'download');
+            },
+            transferSignal,
+          );
           progress(args.size || received, args.size || received, 'download');
         } finally {
           await handle.close();
         }
       },
       onProgress,
+      signal,
     );
   }
   if (args.remoteHostId) {
@@ -486,6 +502,7 @@ async function fetchRemoteBigFile(
         args.relPath,
       ),
       onProgress,
+      signal,
     );
   }
   throw new Error('fetch-remote requires remoteHostId or deviceId');
@@ -527,6 +544,7 @@ async function fetchOutsideWorkdirFile(
     mtimeMs: number;
   },
   onProgress: (received: number, total: number, phase?: 'upload' | 'download') => void,
+  signal?: AbortSignal,
 ): Promise<string> {
   const { origin, workdir, absPath, size, mtimeMs } = args;
   if (origin.kind !== 'ssh') throw new Error('fetch-outside requires an ssh origin');
@@ -544,16 +562,17 @@ async function fetchOutsideWorkdirFile(
       size,
       mtimeMs,
     },
-    async (destPath, progress) => {
+    async (destPath, progress, transferSignal) => {
       const handle = await fsPromises.open(destPath, 'wx');
       let received = 0;
       const write = async (chunk: Uint8Array) => {
+        if (transferSignal.aborted) throw new Error(FETCH_CANCELLED);
         await handle.write(chunk);
         received += chunk.byteLength;
         progress(Math.min(received, size || received), size || received, 'download');
       };
       try {
-        if (context) await awbPersonalDownloadWithContext(context, absPath, write);
+        if (context) await awbPersonalDownloadWithContext(context, absPath, write, transferSignal);
         else await sshDownloadFileAbs(sshProjectDir!, absPath, write);
         progress(size || received, size || received, 'download');
       } finally {
@@ -561,6 +580,7 @@ async function fetchOutsideWorkdirFile(
       }
     },
     onProgress,
+    signal,
   );
 }
 
@@ -685,7 +705,15 @@ export function registerFileBrowserIpc(): void {
         if (!wc.isDestroyed()) wc.send(FILE_BROWSER_PUSH.TRANSFER, progress);
       },
     );
-    const result = await fetchChatFile(args, onProgress, chatFileDeps);
+    // 发起窗口关闭或渲染进程崩溃时中止:停止向远端要数据,不再落盘。
+    const abort = new AbortController();
+    const onGone = () => abort.abort();
+    wc.once('destroyed', onGone);
+    wc.once('render-process-gone', onGone);
+    const result = await fetchChatFile(args, onProgress, chatFileDeps, abort.signal).finally(() => {
+      wc.removeListener('destroyed', onGone);
+      wc.removeListener('render-process-gone', onGone);
+    });
     if (!result.ok) {
       log.warn('chat-file fetch failed', {
         code: result.code,

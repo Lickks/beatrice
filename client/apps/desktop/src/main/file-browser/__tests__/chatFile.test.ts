@@ -154,6 +154,7 @@ describe('statChatFile / fetchChatFile — AWB workdir (ssh origin + awb://)', (
         remoteHostId: 'awb',
       }),
       noop,
+      undefined,
     );
   });
 
@@ -234,6 +235,7 @@ describe('fetchChatFile — ssh 来源', () => {
     expect(deps.fetchBigFile).toHaveBeenCalledWith(
       expect.objectContaining({ relPath: 'a.txt', remoteHostId: 'h1' }),
       noop,
+      undefined,
     );
   });
 
@@ -245,6 +247,7 @@ describe('fetchChatFile — ssh 来源', () => {
     expect(deps.fetchOutside).toHaveBeenCalledWith(
       { origin, workdir: '/w', absPath: '/etc/nginx/a.conf', size: 7, mtimeMs: 2000 },
       noop,
+      undefined,
     );
     // workdir 相对的那条链路一步都不该走
     expect(deps.sshStat).not.toHaveBeenCalled();
@@ -339,6 +342,7 @@ describe('fetchChatFile — device 来源', () => {
     expect(deps.fetchBigFile).toHaveBeenCalledWith(
       expect.objectContaining({ relPath: 'x/b.png', deviceId: 'd1' }),
       noop,
+      undefined,
     );
     expect(deps.deviceMediaFetch).not.toHaveBeenCalled();
   });
@@ -363,6 +367,7 @@ describe('fetchChatFile — device 来源', () => {
       '/cache/tmp.part',
       undefined,
       expect.any(Function),
+      undefined,
     );
     // 用后删 OSS 对象
     expect(deps.removeRemote).toHaveBeenCalledWith('k1');
@@ -510,5 +515,27 @@ describe('fetchChatFile — 参数校验', () => {
         deps,
       ),
     ).toEqual({ ok: false, code: 'BAD_ARGS' });
+  });
+});
+
+describe('fetchChatFile — 取消', () => {
+  it('signal 传到 AWB / SSH 项目的 workdir 内外取回,取消后不拿历史副本顶上', async () => {
+    const cancelled = vi.fn().mockRejectedValue(new Error('FETCH_CANCELLED'));
+    const findStale = vi.fn().mockResolvedValue('/cache/old.bin');
+    const abort = new AbortController();
+    for (const [workdir, inside, outside] of [
+      ['awb://default', '/data/operators/alice/workspaces/default/a.bin', '/data/operators/alice/home/x.bin'],
+      ['ssh://web-1/srv/app', '/srv/app/a.bin', '/etc/x.bin'],
+    ] as const) {
+      const remoteHostId = workdir.startsWith('awb://') ? 'awb' : 'web-1';
+      const deps = makeDeps({ fetchBigFile: cancelled, fetchOutside: cancelled, findStale });
+      const origin = { kind: 'ssh' as const, remoteHostId };
+      for (const absPath of [inside, outside]) {
+        const res = await fetchChatFile({ origin, workdir, absPath }, noop, deps, abort.signal);
+        expect(res).toMatchObject({ ok: false, code: 'FETCH_FAILED' });
+      }
+      expect(cancelled.mock.calls.every((call) => call[2] === abort.signal)).toBe(true);
+    }
+    expect(findStale).not.toHaveBeenCalled();
   });
 });

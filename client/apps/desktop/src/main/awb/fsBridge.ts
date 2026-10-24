@@ -182,11 +182,13 @@ export async function awbDownloadFileWithContext(
   workdir: string,
   relPath: string,
   onChunk: (chunk: Uint8Array) => Promise<void>,
+  /** 中止时断开下载连接(用户取消取回 / 发起窗口关闭)。 */
+  signal?: AbortSignal,
 ): Promise<void> {
   assertBoundAwbFsContextCurrent(context);
   const scope = awbWorkdirScope(workdir);
   const path = awbRpcPath(scope, relPath);
-  const response = await context.client.fsDownload(scope.workspace, path);
+  const response = await context.client.fsDownload(scope.workspace, path, null, signal);
   assertBoundAwbFsContextCurrent(context);
   const reader = response.body!.getReader();
   try {
@@ -254,9 +256,10 @@ export async function awbPersonalDownloadWithContext(
   context: BoundAwbFsContext,
   absPath: string,
   onChunk: (chunk: Uint8Array) => Promise<void>,
+  signal?: AbortSignal,
 ): Promise<void> {
   assertBoundAwbFsContextCurrent(context);
-  const response = await context.client.fsDownload(null, absPath);
+  const response = await context.client.fsDownload(null, absPath, null, signal);
   assertBoundAwbFsContextCurrent(context);
   const reader = response.body!.getReader();
   try {

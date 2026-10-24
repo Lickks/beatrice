@@ -27,7 +27,12 @@ import { Readable } from 'node:stream';
 import { createLogger } from '../logger.js';
 import { parseRangeHeader } from '../localFileProtocol.js';
 import { extractMediaPathQuery } from '../../shared/remoteMediaUrl.js';
-import { fetchRemoteFileToCache, type FetchExecutor, type FetchProgressFn } from './remote-file-cache.js';
+import {
+  FETCH_CANCELLED,
+  fetchRemoteFileToCache,
+  type FetchExecutor,
+  type FetchProgressFn,
+} from './remote-file-cache.js';
 import { getRemoteFileBrowser } from './remote-deps.js';
 
 const log = createLogger('file-browser/ssh-media');
@@ -82,11 +87,12 @@ export function makeSshChunkExecutor(
   workdir: string,
   relPath: string,
 ): FetchExecutor {
-  return async (destPath, progress) => {
+  return async (destPath, progress, signal) => {
     const handle = await fsPromises.open(destPath, 'w');
     try {
       let offset = 0;
       for (;;) {
+        if (signal?.aborted) throw new Error(FETCH_CANCELLED);
         const chunk = await request<{ dataBase64: string; eof: boolean; size: number; mtimeMs: number }>(
           hostId,
           'readFileChunk',

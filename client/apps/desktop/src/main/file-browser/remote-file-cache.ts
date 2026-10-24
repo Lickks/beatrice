@@ -47,8 +47,22 @@ export interface RemoteFileIdentity {
 
 export type FetchProgressFn = (received: number, total: number, phase?: 'upload' | 'download') => void;
 
-/** 取回执行体:把远端文件完整写到 destPath(临时路径),完成返回。 */
-export type FetchExecutor = (destPath: string, onProgress: FetchProgressFn) => Promise<void>;
+/**
+ * 取回执行体:把远端文件完整写到 destPath(临时路径),完成返回。`signal` 在所有等待者
+ * 都放弃后触发,执行体应尽快停止读远端、不再写盘。
+ */
+export type FetchExecutor = (
+  destPath: string,
+  onProgress: FetchProgressFn,
+  signal: AbortSignal,
+) => Promise<void>;
+
+/** 调用方放弃取回(用户取消 / 发起窗口关闭)时抛出的错误消息。 */
+export const FETCH_CANCELLED = 'FETCH_CANCELLED';
+
+export function isFetchCancelled(err: unknown): boolean {
+  return err instanceof Error && err.message === FETCH_CANCELLED;
+}
 
 function cacheDir(): string {
   return path.join(app.getPath('userData'), CACHE_DIR_NAME);
@@ -249,6 +263,8 @@ export async function putCachedContent(id: RemoteFileIdentity, content: string):
 
 type InflightRead = {
   promise: Promise<string>;
+  /** 最后一个等待者离开时中止共享取回。 */
+  controller: AbortController;
   /** 每个等待者各自的进度回调：同一份取回的进度分发给所有等待者，而不只是发起方。 */
   consumers: Set<FetchProgressFn>;
   lastProgress?: Parameters<FetchProgressFn>;
@@ -256,8 +272,9 @@ type InflightRead = {
 const inflight = new Map<string, InflightRead>();
 
 /** 一个已关掉的界面不能让共享取回对其他等待者失败。 */
-function safeProgress(onProgress: FetchProgressFn): FetchProgressFn {
+function safeProgress(onProgress: FetchProgressFn, signal?: AbortSignal): FetchProgressFn {
   return (...args) => {
+    if (signal?.aborted) return;
     try {
       onProgress(...args);
     } catch {
@@ -269,28 +286,38 @@ function safeProgress(onProgress: FetchProgressFn): FetchProgressFn {
 /**
  * 取回远程文件到本地缓存,返回缓存绝对路径。命中(size 一致)直接复用并
  * touch;未命中经 executor 写临时文件后原子 rename,再做 LRU 逐出。
+ *
+ * `signal` 只代表本调用方:它放弃时本调用立刻以 FETCH_CANCELLED 失败;同一文件
+ * 的其它等待者照常收完,全部等待者都放弃才中止底层取回。
  */
 export async function fetchRemoteFileToCache(
   id: RemoteFileIdentity,
   executor: FetchExecutor,
   onProgress: FetchProgressFn,
+  signal?: AbortSignal,
 ): Promise<string> {
+  if (signal?.aborted) throw new Error(FETCH_CANCELLED);
   const dest = cachePathFor(id);
-  const consumer = safeProgress(onProgress);
+  const consumer = safeProgress(onProgress, signal);
   const existing = inflight.get(dest);
-  if (existing) {
+  if (existing && !existing.controller.signal.aborted) {
     // 后到的等待者先补上最近一次进度，之后随发起方一起收到后续进度。
     existing.consumers.add(consumer);
     if (existing.lastProgress) consumer(...existing.lastProgress);
     try {
-      return await existing.promise;
+      return await raceWithAbort(existing.promise, signal);
     } finally {
-      existing.consumers.delete(consumer);
+      releaseInflightConsumer(existing, consumer);
     }
   }
 
-  const owner: Omit<InflightRead, 'promise'> = { consumers: new Set([consumer]) };
+  const controller = new AbortController();
+  const owner: Omit<InflightRead, 'promise'> = { controller, consumers: new Set([consumer]) };
+  const assertActive = () => {
+    if (controller.signal.aborted) throw new Error(FETCH_CANCELLED);
+  };
   const report: FetchProgressFn = (...args) => {
+    if (controller.signal.aborted) return;
     owner.lastProgress = args;
     for (const progress of owner.consumers) progress(...args);
   };
@@ -304,19 +331,25 @@ export async function fetchRemoteFileToCache(
         report(id.size, id.size);
         return dest;
       }
+      assertActive();
       await fs.rm(dest, { force: true });
-    } catch {
+    } catch (err) {
+      if (isFetchCancelled(err)) throw err;
       // miss
     }
+    assertActive();
     await fs.mkdir(path.dirname(dest), { recursive: true });
-    const tmp = `${dest}.part`;
+    // 被放弃的执行体可能还在收尾时,下一次取回已经开始:临时文件各用各的。
+    const tmp = path.join(path.dirname(dest), `${randomUUID()}.part`);
     try {
-      await executor(tmp, report);
+      await executor(tmp, report, controller.signal);
+      assertActive();
       const got = await fs.stat(tmp);
       if (got.size !== id.size) {
         // 远端文件在取回途中变化(size 对不上)——废弃,让 caller 报错重试。
         throw new Error(`fetched size mismatch: got ${got.size}, expect ${id.size}`);
       }
+      assertActive();
       await renameFile(tmp, dest);
     } finally {
       await fs.rm(tmp, { force: true }).catch(() => undefined);
@@ -330,12 +363,32 @@ export async function fetchRemoteFileToCache(
     return dest;
   })();
 
-  inflight.set(dest, Object.assign(owner, { promise: run }));
+  const entry: InflightRead = Object.assign(owner, { promise: run });
+  inflight.set(dest, entry);
+  const settle = () => {
+    if (inflight.get(dest) === entry) inflight.delete(dest);
+  };
+  void run.then(settle, settle);
   try {
-    return await run;
+    return await raceWithAbort(run, signal);
   } finally {
-    inflight.delete(dest);
+    releaseInflightConsumer(entry, consumer);
   }
+}
+
+function releaseInflightConsumer(owner: InflightRead, consumer: FetchProgressFn): void {
+  owner.consumers.delete(consumer);
+  if (owner.consumers.size === 0 && !owner.controller.signal.aborted) owner.controller.abort();
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new Error(FETCH_CANCELLED));
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(new Error(FETCH_CANCELLED));
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
 }
 
 /**

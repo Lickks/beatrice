@@ -667,8 +667,13 @@ export class AwbHttpClient {
    * whether it is in scope and answers `fs_path_escape` when it is not.
    */
   /** `range` 原样转给节点(`bytes=a-b`),节点回 206 + Content-Range:播放视频按需分段取。 */
-  fsDownload(workspace: string | null, path: string, range?: string | null): Promise<Response> {
-    return this.downloadFrom('/fs/download', workspace, path, undefined, range);
+  fsDownload(
+    workspace: string | null,
+    path: string,
+    range?: string | null,
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    return this.downloadFrom('/fs/download', workspace, path, signal, range);
   }
 
   /**
