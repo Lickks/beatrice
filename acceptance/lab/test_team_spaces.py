@@ -16,9 +16,17 @@ def team(method: str, path: str, node: Node, body: Any = None) -> Resp:
 
 
 def events(node: Node) -> list[dict[str, Any]]:
-    r = team("GET", "/events/poll?after=0", node)
-    assert r.ok, r.body
-    return r.result["events"]
+    """这个人收得到的全部事件：翻完所有页（事件留 3 天，lab 上第一页装不下最近的）。"""
+    out: list[dict[str, Any]] = []
+    after = 0
+    while True:
+        r = team("GET", f"/events/poll?after={after}", node)
+        assert r.ok, r.body
+        page = r.result["events"]
+        if not page:
+            return out
+        out += page
+        after = page[-1]["seq"]
 
 
 @contextmanager

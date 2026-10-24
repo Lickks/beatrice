@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from lab import CP_URL, Cp, Node, Resp, acc_name, delete_operator, http
+from test_team_spaces import events
 
 
 def operators(cp: Cp) -> list[dict[str, Any]]:
@@ -162,8 +163,7 @@ def test_transfer_only_changes_owner(cp: Cp, me: Node, tmp_account) -> None:
         assert must(view(me, emp), "原所有者读详情")["can_invoke"] is False
         assert must(team("GET", f"/employees/{emp['id']}/env", other), "新所有者读环境变量") == \
             {"env": {"GITLAB_TOKEN": "acc-token"}}
-        events = must(team("GET", "/events/poll?after=0", me), "取事件")["events"]
-        trail = [e["payload"]["entry"]["details"] for e in events
+        trail = [e["payload"]["entry"]["details"] for e in events(me)
                  if e["type"] == "activity:created" and e["payload"]["entry"]["action"] == "employee_owner_transferred"]
         assert {"employee_id": emp["id"], "from_owner_id": me.login["user"]["id"], "to_owner_id": acct.user_id} in trail
 
