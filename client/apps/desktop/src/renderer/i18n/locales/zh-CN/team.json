@@ -1,1 +1,40 @@
-{}
+{
+  "switcher": {
+    "label": "切换模式",
+    "solo": "个人",
+    "team": "团队",
+    "spaces": "团队空间",
+    "createSpace": "新建团队空间"
+  },
+  "nav": {
+    "ariaLabel": "团队导航",
+    "inbox": "收件箱",
+    "myIssues": "我的任务",
+    "chat": "对话",
+    "issues": "任务",
+    "projects": "项目",
+    "autopilots": "自动化",
+    "employees": "数字员工",
+    "squads": "小队",
+    "skills": "Skills",
+    "usage": "用量",
+    "settings": "设置",
+    "groups": {
+      "work": "工作",
+      "aiTeam": "AI 团队",
+      "pinned": "置顶"
+    }
+  },
+  "settings": {
+    "general": "通用",
+    "members": "成员",
+    "labels": "标签",
+    "properties": "属性",
+    "workflows": "状态与工作流",
+    "quick-actions": "快捷操作",
+    "wakeups": "唤醒",
+    "notifications": "通知",
+    "code": "代码"
+  },
+  "placeholder": "这个页面还在建设中。"
+}

@@ -39,6 +39,7 @@ import { useDeviceLinkRemoteProjects } from '@/features/device-link/useDeviceLin
 import { pluginScheduleNavigationState } from '@/features/scheduler/lib/pluginScheduleCreateIntent';
 import { ScheduleSessionIndexOwner } from '@/features/scheduler/components/ScheduleSessionIndexOwner';
 import { FeatureSidebarSlotProvider } from '@/features/feature-context';
+import { SoloModeSwitcher } from '@/features/team/ModeSwitcher';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
 import { isAppInteractionLocked } from '@/lib/appInteractionLock';
 import { useCloseShortcutShellOwner } from '@/hooks/useCloseWindowShortcut';
@@ -1419,6 +1420,7 @@ export function MainLayout() {
               onOpenVersionNotice={openVersionNotice}
               peekState={sidebarPeek.isPeekVisible ? sidebarPeek.peekState : null}
               peekDrawerProps={sidebarPeek.drawerProps}
+              topSlot={isSecondaryWindow() ? undefined : <SoloModeSwitcher />}
             />
           </div>
         )}

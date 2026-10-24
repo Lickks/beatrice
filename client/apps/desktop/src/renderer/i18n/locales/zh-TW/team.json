@@ -1,1 +1,40 @@
-{}
+{
+  "switcher": {
+    "label": "切換模式",
+    "solo": "個人",
+    "team": "團隊",
+    "spaces": "團隊空間",
+    "createSpace": "新建團隊空間"
+  },
+  "nav": {
+    "ariaLabel": "團隊導覽",
+    "inbox": "收件匣",
+    "myIssues": "我的任務",
+    "chat": "對話",
+    "issues": "任務",
+    "projects": "專案",
+    "autopilots": "自動化",
+    "employees": "數位員工",
+    "squads": "小隊",
+    "skills": "Skills",
+    "usage": "用量",
+    "settings": "設定",
+    "groups": {
+      "work": "工作",
+      "aiTeam": "AI 團隊",
+      "pinned": "置頂"
+    }
+  },
+  "settings": {
+    "general": "一般",
+    "members": "成員",
+    "labels": "標籤",
+    "properties": "屬性",
+    "workflows": "狀態與工作流程",
+    "quick-actions": "快捷操作",
+    "wakeups": "喚醒",
+    "notifications": "通知",
+    "code": "程式碼"
+  },
+  "placeholder": "這個頁面還在建設中。"
+}

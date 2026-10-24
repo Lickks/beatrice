@@ -67,6 +67,8 @@ interface SidebarProps {
   peekState?: SidebarPeekState | null;
   /** peek 期挂在 aside 上的 mouse enter/leave + data 标记(useSidebarPeek)。 */
   peekDrawerProps?: SidebarPeekDrawerProps;
+  /** 顶行按钮簇右侧的内容(Solo/Team 模式切换器),rail 态不渲染。 */
+  topSlot?: React.ReactNode;
 }
 
 export function Sidebar({
@@ -81,6 +83,7 @@ export function Sidebar({
   onOpenVersionNotice,
   peekState = null,
   peekDrawerProps,
+  topSlot,
 }: SidebarProps) {
   const upperContent = useFeatureSidebarUpper();
   // 当前 Feature 是否自行渲染顶部导航的可滚动段(见 feature-context)。
@@ -208,6 +211,14 @@ export function Sidebar({
               } as React.CSSProperties
             }
           />
+          {topSlot && !isRail && (
+            <div
+              className="ml-1 mr-2 flex min-w-0 items-center"
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            >
+              {topSlot}
+            </div>
+          )}
         </div>
 
         {/* ConversationSearchProvider:在顶部导航行(SidebarTopNav 的「搜索」行)与功能槽

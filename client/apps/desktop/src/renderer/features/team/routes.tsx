@@ -1,0 +1,65 @@
+/**
+ * Team 路由表：`#/team/:spaceId/<页面>`，挂在 router 里与 MainLayout 平级。
+ * 页面文件都在 `pages/`，各项只改自己的页面文件。
+ */
+import { Navigate, type RouteObject } from 'react-router-dom';
+
+import { RouteErrorFallback } from '@/components/error/RouteErrorFallback';
+import { useAuth } from '@/contexts/AuthContext';
+
+import { loadMode, modeHomePath } from './modeStore';
+import { AutopilotDetailPage } from './pages/AutopilotDetailPage';
+import { AutopilotsPage } from './pages/AutopilotsPage';
+import { ChatPage } from './pages/ChatPage';
+import { EmployeeDetailPage } from './pages/EmployeeDetailPage';
+import { EmployeesPage } from './pages/EmployeesPage';
+import { InboxPage } from './pages/InboxPage';
+import { IssueDetailPage } from './pages/IssueDetailPage';
+import { IssuesPage } from './pages/IssuesPage';
+import { MyIssuesPage } from './pages/MyIssuesPage';
+import { ProjectDetailPage } from './pages/ProjectDetailPage';
+import { ProjectsPage } from './pages/ProjectsPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { SkillDetailPage } from './pages/SkillDetailPage';
+import { SkillsPage } from './pages/SkillsPage';
+import { SquadDetailPage } from './pages/SquadDetailPage';
+import { SquadsPage } from './pages/SquadsPage';
+import { UsagePage } from './pages/UsagePage';
+import { TeamLayout } from './TeamLayout';
+
+export const teamRoute: RouteObject = {
+  path: 'team/:spaceId',
+  element: <TeamLayout />,
+  children: [
+    {
+      // 页面崩溃只占中间区域，左侧导航还能用
+      errorElement: <RouteErrorFallback variant="section" />,
+      children: [
+        { index: true, element: <Navigate to="inbox" replace /> },
+        { path: 'inbox', element: <InboxPage /> },
+        { path: 'my-issues', element: <MyIssuesPage /> },
+        { path: 'chat', element: <ChatPage /> },
+        { path: 'issues', element: <IssuesPage /> },
+        { path: 'issues/:issueId', element: <IssueDetailPage /> },
+        { path: 'projects', element: <ProjectsPage /> },
+        { path: 'projects/:projectId', element: <ProjectDetailPage /> },
+        { path: 'autopilots', element: <AutopilotsPage /> },
+        { path: 'autopilots/:autopilotId', element: <AutopilotDetailPage /> },
+        { path: 'employees', element: <EmployeesPage /> },
+        { path: 'employees/:employeeId', element: <EmployeeDetailPage /> },
+        { path: 'squads', element: <SquadsPage /> },
+        { path: 'squads/:squadId', element: <SquadDetailPage /> },
+        { path: 'skills', element: <SkillsPage /> },
+        { path: 'skills/:skillId', element: <SkillDetailPage /> },
+        { path: 'usage', element: <UsagePage /> },
+        { path: 'settings', element: <SettingsPage /> },
+      ],
+    },
+  ],
+};
+
+/** `/`：回到上次所在的模式（打开桌面、退出全局设置都走这里）。 */
+export function ModeIndexRedirect() {
+  const { dataOwnerId } = useAuth();
+  return <Navigate to={modeHomePath(loadMode(dataOwnerId))} replace />;
+}
