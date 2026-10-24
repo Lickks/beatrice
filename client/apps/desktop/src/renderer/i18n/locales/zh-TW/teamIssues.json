@@ -199,17 +199,7 @@
     "duplicateUnmarkedTo": "{{who}} 取消了這個任務對 {{identifier}} 的重複標記，並移至「{{status}}」",
     "duplicateUnmarkedDeleted": "移除了重複標記，{{identifier}} 已被刪除",
     "duplicateAdded": "{{who}} 把 {{identifier}} 標記為這個任務的重複",
-    "duplicateRemoved": "{{who}} 取消了 {{identifier}} 對這個任務的重複標記",
-    "dependencyAdded": {
-      "blocks": "{{who}} 標記這個任務阻塞 {{identifier}}",
-      "blocked_by": "{{who}} 標記這個任務被 {{identifier}} 阻塞",
-      "related": "{{who}} 關聯了 {{identifier}}"
-    },
-    "dependencyRemoved": {
-      "blocks": "{{who}} 移除了對 {{identifier}} 的阻塞關係",
-      "blocked_by": "{{who}} 移除了被 {{identifier}} 阻塞的關係",
-      "related": "{{who}} 取消了與 {{identifier}} 的關聯"
-    }
+    "duplicateRemoved": "{{who}} 取消了 {{identifier}} 對這個任務的重複標記"
   },
   "comment": {
     "placeholder": "寫評論…（@ 提及，Ctrl+Enter 發送）",
@@ -270,23 +260,13 @@
     "label": "快捷操作"
   },
   "relations": {
-    "dependencies": "依賴",
-    "addDependency": "新增依賴",
-    "type": "關係",
-    "blocks": "阻塞",
-    "blocked_by": "被阻塞",
-    "related": "相關",
     "search": "按編號或標題搜尋任務",
-    "remove": "移除與 {{identifier}} 的關係",
-    "noDependencies": "沒有依賴",
-    "exists": "這兩個任務之間已經有關係了，先移除原來的",
-    "failed": "操作失敗，請重試",
     "duplicates": "重複",
     "markDuplicate": "標為重複",
     "markDuplicateHint": "選擇原任務：本任務會被取消並記為它的重複",
     "duplicateOf": "重複於",
     "unmark": "不是重複",
-    "noDuplicates": "沒有重複項"
+    "changeOriginal": "更改原任務"
   },
   "deliverables": {
     "title": "交付物",

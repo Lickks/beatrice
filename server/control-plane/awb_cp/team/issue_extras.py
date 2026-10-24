@@ -1,134 +1,34 @@
-"""任务依赖、重复关系、交付物、全局搜索、当前用户。
+"""任务重复关系、交付物、全局搜索、当前用户。
 
-- ``GET    /team/v1/issues/{id}/dependencies``           → ``[{id, type, issue, created_by_type, created_by_id, created_at}]``，
-  ``type`` 是从本任务看的关系：blocks（本任务阻塞对方）/ blocked_by / related
-- ``POST   /team/v1/issues/{id}/dependencies`` ``{depends_on_issue_id, type}`` → 同上一条
-- ``DELETE /team/v1/issues/{id}/dependencies/{dep_id}``
 - ``GET    /team/v1/issues/{id}/duplicates``             → ``{duplicate_of, duplicates}``（照 Multica ListIssueDuplicates）
 - ``GET    /team/v1/issues/{id}/deliverables``           → ``{files:[{key, latest, versions}], branches:[...]}``
-- ``GET    /team/v1/spaces/{id}/search?q=&limit=``       → ``{issues, projects, employees, squads, skills, comments}``
+- ``GET    /team/v1/spaces/{id}/search?q=&limit=``       → ``{issues, projects}``（见 :func:`search`）
 - ``GET    /team/v1/me``                                 → ``{id, username, display_name}``
-
-一对任务之间只存一条依赖（``A blocks B`` 与 ``B blocked_by A`` 是同一条）；两边各记一条动态
-``dependency_added`` / ``dependency_removed``，并各发一次 ``issue:updated``（``changes: ["dependencies"]``）。
 """
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Request
-from sqlalchemy import func, or_, select
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
-from awb_cp.team.core import (
-    ACTOR_MEMBER,
-    TeamConflict,
-    TeamContext,
-    TeamError,
-    TeamNotFound,
-    can_view_employee,
-    iso,
-    new_id,
-    ok,
-    publish,
-    record_activity,
-    require_member,
-    user_dependency,
-)
+from awb_cp.team.core import TeamContext, TeamError, ok, require_member, user_dependency
 from awb_cp.team.issues import (
     attachment_view,
-    get_issue,
-    identifier,
     issue_view,
     issue_views,
     live_duplicate_of,
     load_issue_for_user,
-    query_issues,
+    status_map,
 )
-from awb_cp.team.statuses import CATEGORY_CLOSED, CATEGORY_DONE
+from awb_cp.team.statuses import CATEGORY_CLOSED, CATEGORY_DONE, CATEGORY_STARTED, CATEGORY_UNSTARTED
 
-DEPENDENCY_TYPES = ("blocks", "blocked_by", "related")
-INVERSE = {"blocks": "blocked_by", "blocked_by": "blocks", "related": "related"}
-SEARCH_LIMIT = 8
-SNIPPET = 60
-
-
-# ---------------------------------------------------------------------------
-# 依赖
-# ---------------------------------------------------------------------------
-
-
-def dependency_views(session: Session, issue: tm.TeamIssue) -> list[dict[str, Any]]:
-    D = tm.TeamIssueDependency
-    rows = list(session.scalars(select(D).where(or_(D.issue_id == issue.id, D.depends_on_issue_id == issue.id))
-                                .order_by(D.created_at)))
-    others = {r.depends_on_issue_id if r.issue_id == issue.id else r.issue_id for r in rows}
-    views = {v["id"]: v for v in issue_views(session, list(session.scalars(
-        select(tm.TeamIssue).where(tm.TeamIssue.id.in_(others)))))}
-    out = []
-    for r in rows:
-        mine = r.issue_id == issue.id
-        other = views.get(r.depends_on_issue_id if mine else r.issue_id)
-        if other is not None:
-            out.append({"id": r.id, "type": r.type if mine else INVERSE[r.type], "issue": other,
-                        "created_by_type": r.created_by_type, "created_by_id": r.created_by_id,
-                        "created_at": r.created_at})
-    return out
-
-
-def _touch(session: Session, issue: tm.TeamIssue, actor_type: str, actor_id: str, action: str,
-           details: dict[str, Any]) -> None:
-    issue.revision = int(issue.revision) + 1
-    record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
-                    action=action, details=details)
-    publish(session, "issue:updated", {"issue": issue_view(session, issue), "issue_revision": int(issue.revision),
-                                       "changes": ["dependencies"]},
-            space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
-
-
-def _record_both(session: Session, a: tm.TeamIssue, b: tm.TeamIssue, dep_type: str, action: str,
-                 actor_type: str, actor_id: str) -> None:
-    """a 视角的关系是 dep_type；两边各记一条，details 写对方编号（对方删了也读得懂）。"""
-    _touch(session, a, actor_type, actor_id, action,
-           {"type": dep_type, "issue_id": b.id, "identifier": identifier(session, b)})
-    _touch(session, b, actor_type, actor_id, action,
-           {"type": INVERSE[dep_type], "issue_id": a.id, "identifier": identifier(session, a)})
-
-
-def add_dependency(session: Session, ctx: TeamContext, issue_id: str, *, depends_on_issue_id: Any, dep_type: Any,
-                   actor_type: str, actor_id: str) -> tm.TeamIssueDependency:
-    issue = get_issue(session, issue_id)
-    if dep_type not in DEPENDENCY_TYPES:
-        raise TeamError(f"type must be one of {', '.join(DEPENDENCY_TYPES)}", "team_dependency_invalid")
-    if not depends_on_issue_id or depends_on_issue_id == issue.id:
-        raise TeamError("an issue cannot depend on itself", "team_dependency_invalid")
-    other = session.get(tm.TeamIssue, str(depends_on_issue_id))
-    if other is None or other.space_id != issue.space_id:
-        raise TeamError("issue not found in this team space", "team_dependency_invalid")
-    D = tm.TeamIssueDependency
-    if session.scalar(select(D.id).where(or_((D.issue_id == issue.id) & (D.depends_on_issue_id == other.id),
-                                             (D.issue_id == other.id) & (D.depends_on_issue_id == issue.id)))):
-        raise TeamConflict("these issues are already linked; remove the existing link first",
-                           "team_dependency_exists")
-    row = D(id=new_id("tdep"), space_id=issue.space_id, issue_id=issue.id, depends_on_issue_id=other.id,
-            type=dep_type, created_by_type=actor_type, created_by_id=actor_id, created_at=iso())
-    session.add(row)
-    _record_both(session, issue, other, dep_type, "dependency_added", actor_type, actor_id)
-    return row
-
-
-def remove_dependency(session: Session, ctx: TeamContext, issue_id: str, dep_id: str, *, actor_type: str,
-                      actor_id: str) -> None:
-    row = session.get(tm.TeamIssueDependency, dep_id)
-    if row is None or issue_id not in (row.issue_id, row.depends_on_issue_id):
-        raise TeamNotFound("dependency not found", "team_dependency_not_found")
-    a, b = session.get(tm.TeamIssue, row.issue_id), session.get(tm.TeamIssue, row.depends_on_issue_id)
-    session.delete(row)
-    if a is not None and b is not None:
-        _record_both(session, a, b, row.type, "dependency_removed", actor_type, actor_id)
+SEARCH_LIMIT = 20
 
 
 # ---------------------------------------------------------------------------
@@ -172,55 +72,104 @@ def deliverables(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# 搜索
+# 搜索（照 Multica SearchIssues / SearchProjects，供 Cmd-K 命令面板用）
 # ---------------------------------------------------------------------------
+
+_NUMBER = re.compile(r"(?:[A-Za-z][A-Za-z0-9]*-|#)?(\d+)")
+#: 照 Multica statusRank：进行中 → 未开始 → 已完成 → 已取消（按状态分类）
+_STATUS_RANK = {CATEGORY_STARTED: 0, CATEGORY_UNSTARTED: 1, CATEGORY_DONE: 2, CATEGORY_CLOSED: 3}
 
 
 def _like(col: Any, q: str) -> Any:
-    return func.lower(col).contains(q.lower(), autoescape=True)
+    return func.lower(col).contains(q, autoescape=True)
 
 
-def _snippet(text: str, q: str) -> str:
-    at = text.lower().find(q.lower())
-    start = max(0, at - SNIPPET // 2)
-    body = " ".join(text[start:start + SNIPPET + len(q)].split())
-    return ("…" if start else "") + body + ("…" if start + SNIPPET + len(q) < len(text) else "")
+def _has_all(col: Any, terms: list[str]) -> Any:
+    return and_(*[_like(col, t) for t in terms])
 
 
-def search(session: Session, space_id: str, user_id: str, q: str, limit: int = SEARCH_LIMIT) -> dict[str, Any]:
-    """Cmd-K：任务（编号或标题；已完成 / 已取消排在后面）、项目、数字员工（看得见的）、小队、Skills、评论片段。"""
-    q = q.strip()
-    empty: dict[str, Any] = {"issues": [], "projects": [], "employees": [], "squads": [], "skills": [], "comments": []}
-    if not q:
-        return empty
-    found = query_issues(session, space_id, {"q": q, "sort": "updated_at", "direction": "desc", "limit": 50})["issues"]
-    closed = (CATEGORY_DONE, CATEGORY_CLOSED)
-    issues = sorted(found, key=lambda i: i["status_category"] in closed)[:limit]
-    keys = ("id", "identifier", "title", "status", "status_category", "status_name", "priority")
-    out = {**empty, "issues": [{k: i[k] for k in keys} for i in issues]}
-    out["projects"] = [{"id": p.id, "title": p.title, "icon": p.icon, "status": p.status} for p in session.scalars(
-        select(tm.TeamProject).where(tm.TeamProject.space_id == space_id, _like(tm.TeamProject.title, q))
-        .order_by(tm.TeamProject.updated_at.desc()).limit(limit))]
-    emps = session.scalars(select(tm.TeamEmployee).where(
-        tm.TeamEmployee.space_id == space_id, tm.TeamEmployee.archived_at.is_(None), _like(tm.TeamEmployee.name, q))
-        .order_by(tm.TeamEmployee.name))
-    out["employees"] = [{"id": e.user_id, "name": e.name, "avatar": e.avatar}
-                        for e in emps if can_view_employee(session, e, user_id)][:limit]
-    out["squads"] = [{"id": s.id, "name": s.name, "avatar": s.avatar} for s in session.scalars(
-        select(tm.TeamSquad).where(tm.TeamSquad.space_id == space_id, tm.TeamSquad.archived_at.is_(None),
-                                   _like(tm.TeamSquad.name, q)).order_by(tm.TeamSquad.name).limit(limit))]
-    out["skills"] = [{"id": s.id, "name": s.name, "description": s.description} for s in session.scalars(
-        select(tm.TeamSkill).where(tm.TeamSkill.space_id == space_id, or_(
-            _like(tm.TeamSkill.name, q), _like(tm.TeamSkill.description, q))).order_by(tm.TeamSkill.name).limit(limit))]
-    rows = session.execute(
-        select(tm.TeamComment, tm.TeamIssue).join(tm.TeamIssue, tm.TeamIssue.id == tm.TeamComment.issue_id)
-        .where(tm.TeamComment.space_id == space_id, tm.TeamComment.deleted_at.is_(None),
-               _like(tm.TeamComment.content, q))
-        .order_by(tm.TeamComment.created_at.desc()).limit(limit))
-    out["comments"] = [{"id": c.id, "issue_id": i.id, "issue_identifier": identifier(session, i),
-                        "issue_title": i.title, "author_type": c.author_type, "author_id": c.author_id,
-                        "snippet": _snippet(c.content, q), "created_at": c.created_at} for c, i in rows]
-    return out
+def _contains_all(text: str, terms: list[str]) -> bool:
+    low = text.lower()
+    return all(t in low for t in terms)
+
+
+def _snippet(text: str, phrase: str, terms: list[str]) -> str:
+    """照 Multica extractSnippet：命中处前 40、后 80 个字符；短语找不到时取最早命中的词；都没有取开头 120 字。"""
+    low = text.lower()
+    at, size = low.find(phrase), len(phrase)
+    if at < 0:
+        hits = [(low.find(t), len(t)) for t in terms if low.find(t) >= 0]
+        at, size = min(hits) if hits else (-1, 0)
+    if at < 0:
+        return text[:120] + ("..." if len(text) > 120 else "")
+    start, end = max(0, at - 40), min(len(text), at + size + 80)
+    return ("..." if start else "") + text[start:end] + ("..." if end < len(text) else "")
+
+
+def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT) -> dict[str, Any]:
+    """任务按编号、标题、描述、评论匹配，项目按标题、描述匹配；含已关闭的。排序照 Multica：已取消的（编号或标题
+    完全命中的除外）排最后，其次按命中位置（编号 > 标题全等 > 标题开头 > 标题包含 > 描述 > 评论），再按状态、更新时间。
+
+    ponytail: 候选在 Python 里排序，一个团队空间几千条任务内够用；更大时改成 SQL 排序 + 分页。
+    """
+    phrase = " ".join(q.lower().split())
+    terms = phrase.split()
+    if not terms:
+        return {"issues": [], "projects": []}
+    I, C = tm.TeamIssue, tm.TeamComment
+    comments: dict[str, str] = {}  # 任务 → 最近一条命中的评论
+    for issue_id, content in session.execute(
+            select(C.issue_id, C.content)
+            .where(C.space_id == space_id, C.deleted_at.is_(None), _has_all(C.content, terms))
+            .order_by(C.created_at.desc())):
+        comments.setdefault(issue_id, content)
+    m = _NUMBER.fullmatch(q.strip())
+    number = int(m.group(1)) if m else None
+    matches = [_has_all(I.title, terms), _has_all(I.description, terms), I.id.in_(list(comments) or [""])]
+    if number is not None:
+        matches.append(I.number == number)
+    # 先按更新时间倒序，再按 rank 稳定排序，rank 相同的新改的在前
+    rows = list(session.scalars(select(I).where(I.space_id == space_id, or_(*matches)).order_by(I.updated_at.desc())))
+    statuses = status_map(session, space_id)
+
+    def rank(issue: tm.TeamIssue) -> tuple[Any, ...]:
+        title, desc = issue.title.lower(), (issue.description or "").lower()
+        direct = issue.number == number or title == phrase
+        relevance = next(r for r, hit in enumerate((
+            issue.number == number, title == phrase, title.startswith(phrase), phrase in title,
+            _contains_all(title, terms), phrase in desc, _contains_all(desc, terms),
+            phrase in comments.get(issue.id, "").lower(), True)) if hit)
+        category = statuses[issue.status].category if issue.status in statuses else None
+        return (category == CATEGORY_CLOSED and not direct, relevance, _STATUS_RANK.get(category, 4))
+
+    rows = sorted(rows, key=rank)[:limit]
+    issues = []
+    for view, issue in zip(issue_views(session, rows), rows):
+        hit = {k: view[k] for k in ("id", "identifier", "number", "title", "status", "status_category", "priority",
+                                    "assignee_type", "assignee_id")}
+        if _contains_all(issue.description or "", terms):
+            hit["matched_description_snippet"] = _snippet(issue.description, phrase, terms)
+        if issue.id in comments:
+            hit["matched_comment_snippet"] = _snippet(comments[issue.id], phrase, terms)
+        issues.append(hit)
+
+    P = tm.TeamProject
+    projects = list(session.scalars(select(P).where(P.space_id == space_id, or_(
+        _has_all(P.title, terms), _has_all(P.description, terms))).order_by(P.updated_at.desc())))
+
+    def project_rank(p: tm.TeamProject) -> tuple[Any, ...]:
+        title = p.title.lower()
+        relevance = next(r for r, hit in enumerate((
+            title == phrase, title.startswith(phrase), phrase in title, _contains_all(title, terms), True)) if hit)
+        return (p.status == "cancelled" and title != phrase, relevance)
+
+    out_projects = []
+    for p in sorted(projects, key=project_rank)[:limit]:
+        hit = {"id": p.id, "title": p.title, "icon": p.icon, "status": p.status}
+        if not _contains_all(p.title, terms):
+            hit["matched_snippet"] = _snippet(p.description, phrase, terms)
+        out_projects.append(hit)
+    return {"issues": issues, "projects": out_projects}
 
 
 # ---------------------------------------------------------------------------
@@ -235,29 +184,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def me(user: dict = Depends(current_user)):
         return ok({"id": user["id"], "username": user["username"],
                    "display_name": user.get("display_name") or user["username"]})
-
-    @router.get("/v1/issues/{issue_id}/dependencies")
-    def list_dependencies(issue_id: str, user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            issue, _ = load_issue_for_user(session, issue_id, user["id"])
-            return ok(dependency_views(session, issue))
-
-    @router.post("/v1/issues/{issue_id}/dependencies")
-    def create_dependency(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
-                          user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            issue, _ = load_issue_for_user(session, issue_id, user["id"])
-            row = add_dependency(session, ctx, issue.id, depends_on_issue_id=body.get("depends_on_issue_id"),
-                                 dep_type=body.get("type"), actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            session.flush()
-            return ok(next(d for d in dependency_views(session, issue) if d["id"] == row.id))
-
-    @router.delete("/v1/issues/{issue_id}/dependencies/{dep_id}")
-    def delete_dependency(issue_id: str, dep_id: str, user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            load_issue_for_user(session, issue_id, user["id"])
-            remove_dependency(session, ctx, issue_id, dep_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            return ok({"deleted": True})
 
     @router.get("/v1/issues/{issue_id}/duplicates")
     def list_duplicates(issue_id: str, user: dict = Depends(current_user)):
@@ -279,4 +205,4 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 limit = max(1, min(int(request.query_params.get("limit") or SEARCH_LIMIT), 50))
             except ValueError as error:
                 raise TeamError("limit must be an integer", "team_search_invalid") from error
-            return ok(search(session, space_id, user["id"], request.query_params.get("q") or "", limit))
+            return ok(search(session, space_id, request.query_params.get("q") or "", limit))

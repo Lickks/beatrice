@@ -2,7 +2,7 @@
  * 任务属性的选择器：状态、优先级、负责人、标签（可新建）、项目、日期、阶段、自定义属性。
  * 都是「按钮 + 弹出列表」，值由调用方持有；字典从 useIssueCatalog() 取。
  */
-import { Check, CircleUser, CornerDownRight, FolderKanban, Plus, Tag, Users, X } from 'lucide-react';
+import { Check, CircleUser, Copy, CornerDownRight, FolderKanban, Plus, Tag, Users, X } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -215,12 +215,18 @@ export function StatusPicker({
   trigger,
   projectId,
   issue,
+  onMarkDuplicate,
+  isDuplicate,
 }: {
   value: string;
   onChange: (key: string, handoff?: HandoffChoice) => void;
   trigger?: ReactNode;
   projectId?: string | null;
   issue?: { id: string; identifier: string };
+  /** 给了就在列表底部放「标为重复…」（照 Multica StatusPicker：它是动作，不是一个状态） */
+  onMarkDuplicate?: () => void;
+  /** 已是重复时入口改叫「更改原任务…」 */
+  isDuplicate?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
@@ -267,6 +273,22 @@ export function StatusPicker({
         }}
         trigger={
           trigger ?? <PropertyButton icon={<StatusIcon status={current} />} label={label(current, value)} />
+        }
+        footer={
+          onMarkDuplicate &&
+          ((_q, close) => (
+            <button
+              type="button"
+              className="mt-1 flex w-full items-center gap-2 rounded-md border-t border-[var(--border-default)] px-2 py-1.5 text-left text-sm hover:bg-[var(--surface-hover)]"
+              onClick={() => {
+                close();
+                onMarkDuplicate();
+              }}
+            >
+              <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
+              {t(isDuplicate ? 'relations.changeOriginal' : 'relations.markDuplicate')}
+            </button>
+          ))
         }
       />
       {issue && (

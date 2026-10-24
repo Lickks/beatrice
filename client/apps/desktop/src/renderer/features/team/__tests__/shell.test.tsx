@@ -11,6 +11,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ dataOwnerId: 'u1' }) }));
 vi.mock('@/components/title-bar/MenuButton', () => ({ MenuButton: () => null }));
 vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => null }));
+vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'system', setTheme: () => {} }) }));
 vi.mock('../api', () => ({ teamApi: { get } }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 

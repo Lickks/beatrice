@@ -39,16 +39,27 @@
   "placeholder": "This page is under construction.",
   "search": {
     "trigger": "Search",
-    "placeholder": "Search issues, projects, digital employees, squads, skills, comments…",
+    "placeholder": "Type a command or search…",
     "empty": "No results",
+    "typeToSearch": "Type to search issues and projects",
     "groups": {
-      "issues": "Issues",
-      "closed": "Done / cancelled issues",
+      "pages": "Pages",
+      "commands": "Commands",
+      "spaces": "Team spaces",
       "projects": "Projects",
-      "employees": "Digital employees",
-      "squads": "Squads",
-      "skills": "Skills",
-      "comments": "Comments"
-    }
+      "issues": "Issues",
+      "cancelled": "Cancelled",
+      "recent": "Recent"
+    },
+    "commands": {
+      "newIssue": "New issue",
+      "newProject": "New project",
+      "copyIdentifier": "Copy identifier ({{identifier}})",
+      "light": "Switch to light theme",
+      "dark": "Switch to dark theme",
+      "system": "Use system theme",
+      "currentTheme": "Current theme"
+    },
+    "copied": "Copied {{identifier}}"
   }
 }

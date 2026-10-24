@@ -1,5 +1,5 @@
 /** 任务详情右侧「属性」区：状态、负责人、优先级、项目、阶段、日期、标签、自定义属性、父任务。 */
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -18,6 +18,7 @@ import {
   StatusPicker,
 } from '../pickers';
 import type { TeamIssue } from '../types';
+import { MarkDuplicateDialog } from './DuplicatesSection';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -42,6 +43,7 @@ export function IssueProperties({
   const catalog = useIssueCatalog();
   const navigate = useNavigate();
   const properties = catalog.properties.filter((p) => !p.archived_at);
+  const [markingDuplicate, setMarkingDuplicate] = useState(false);
   return (
     <section className="flex flex-col gap-0.5 px-4 py-3" aria-label={t('detail.properties')}>
       <h2 className="mb-1 text-xs font-medium text-[var(--text-secondary)]">{t('detail.properties')}</h2>
@@ -51,6 +53,14 @@ export function IssueProperties({
           projectId={issue.project_id}
           issue={issue}
           onChange={(status, handoff) => onChange({ status }, handoff)}
+          onMarkDuplicate={() => setMarkingDuplicate(true)}
+          isDuplicate={Boolean(issue.duplicate_of)}
+        />
+        <MarkDuplicateDialog
+          issue={issue}
+          open={markingDuplicate}
+          onOpenChange={setMarkingDuplicate}
+          onPick={(original) => onChange({ duplicate_of_issue_id: original.id })}
         />
       </Row>
       <Row label={t('field.assignee')}>

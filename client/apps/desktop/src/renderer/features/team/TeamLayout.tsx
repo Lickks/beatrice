@@ -169,7 +169,12 @@ export function TeamLayout() {
         </div>
 
         <div className="shrink-0 px-2 pb-2">
-          <TeamSearch spaceId={spaceId} />
+          <TeamSearch
+            spaceId={spaceId}
+            pages={[...TEAM_NAV.flatMap((g) => g.items), ...TEAM_NAV_FOOTER]}
+            spaces={spaces.spaces}
+            unread={spaces.unread}
+          />
         </div>
 
         <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-2">

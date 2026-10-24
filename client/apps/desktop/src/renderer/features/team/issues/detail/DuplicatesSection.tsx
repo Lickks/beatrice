@@ -2,18 +2,16 @@
  * 任务侧栏「重复」区（照 Multica IssueDuplicateBanner / IssueDuplicatesSection）：
  * - 本任务是谁的重复：原任务一行（带原任务自己的状态），「不是重复」把状态改回 todo（服务端随之清掉标记）
  * - 哪些任务是本任务的重复：每行带提出人
- * - 两样都没有时只留「标为重复…」：搜任务选原任务，PATCH duplicate_of_issue_id（状态同时改成 cancelled）
- * 已被别人标为重复的任务不能再标（服务端拦），这时不显示入口。
+ * 两样都没有时整区不显示。「标为重复…」入口在状态选择器底部（照 Multica StatusPicker），打开 {@link MarkDuplicateDialog}。
  */
-import { Copy } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { toast } from '@/lib/toast';
+import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 
-import { decodeTeamError, teamApi } from '../../api';
+import { teamApi } from '../../api';
 import { useTeamEvents } from '../../events';
 import { teamPath } from '../../nav';
 import { useIssueCatalog } from '../catalog';
@@ -39,7 +37,6 @@ export function DuplicatesSection({
   const navigate = useNavigate();
   const catalog = useIssueCatalog();
   const [data, setData] = useState<Duplicates>({ duplicate_of: null, duplicates: [] });
-  const [open, setOpen] = useState(false);
   const base = `/team/v1/issues/${encodeURIComponent(issue.id)}/duplicates`;
 
   const load = useCallback(() => {
@@ -75,41 +72,14 @@ export function DuplicatesSection({
     </button>
   );
 
-  const mark = async (original: TeamIssue) => {
-    setOpen(false);
-    try {
-      await onChange({ duplicate_of_issue_id: original.id });
-    } catch (e) {
-      toast.error(decodeTeamError(e).message);
-    }
-  };
-
   const { duplicate_of: original, duplicates } = data;
+  if (!original && duplicates.length === 0) return null;
   return (
     <section className="border-t border-[var(--border-default)] px-4 py-3" aria-label={t('relations.duplicates')}>
-      <div className="mb-1 flex items-center gap-1">
-        <h2 className="flex-1 text-xs font-medium text-[var(--text-secondary)]">
-          {t('relations.duplicates')}
-          {duplicates.length > 0 && <span className="ml-1 text-[var(--text-tertiary)]">{duplicates.length}</span>}
-        </h2>
-        {!original && duplicates.length === 0 && (
-          <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                className="flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-tertiary)] hover:bg-sidebar-item-hover hover:text-[var(--text-primary)]"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                {t('relations.markDuplicate')}
-              </button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="z-[10001] w-72 p-1">
-              <p className="px-2 pb-1 pt-0.5 text-xs text-[var(--text-tertiary)]">{t('relations.markDuplicateHint')}</p>
-              <IssueSearchList spaceId={issue.space_id} excludeIds={[issue.id]} onPick={(o) => void mark(o)} />
-            </PopoverContent>
-          </Popover>
-        )}
-      </div>
+      <h2 className="mb-1 text-xs font-medium text-[var(--text-secondary)]">
+        {t('relations.duplicates')}
+        {duplicates.length > 0 && <span className="ml-1 text-[var(--text-tertiary)]">{duplicates.length}</span>}
+      </h2>
       {original && (
         <div className="flex items-center gap-1" data-testid="duplicate-of">
           <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{t('relations.duplicateOf')}</span>
@@ -128,9 +98,47 @@ export function DuplicatesSection({
       {duplicates.map((d) =>
         row(d, <ActorAvatar name={catalog.actorName(d.creator_type, d.creator_id) || '?'} type={d.creator_type} />),
       )}
-      {!original && duplicates.length === 0 && (
-        <p className="text-xs text-[var(--text-tertiary)]">{t('relations.noDuplicates')}</p>
-      )}
     </section>
+  );
+}
+
+/** 照 Multica MarkDuplicateIssueModal：搜原任务，选中后 PATCH duplicate_of_issue_id（服务端同时改成 cancelled）。 */
+export function MarkDuplicateDialog({
+  issue,
+  open,
+  onOpenChange,
+  onPick,
+}: {
+  issue: TeamIssue;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onPick: (original: TeamIssue) => void;
+}) {
+  const { t } = useTranslation('teamIssues');
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
+        <Dialog.Content
+          className="modal-panel fixed inset-x-0 top-[15vh] z-[10000] mx-auto h-fit w-[480px] max-w-[calc(100vw-32px)] p-3"
+          style={WINDOW_NO_DRAG_STYLE}
+        >
+          <Dialog.Title className="text-sm font-medium">{t('relations.markDuplicate')}</Dialog.Title>
+          <Dialog.Description className="mb-2 text-xs text-[var(--text-tertiary)]">
+            {t('relations.markDuplicateHint')}
+          </Dialog.Description>
+          {open && (
+            <IssueSearchList
+              spaceId={issue.space_id}
+              excludeIds={[issue.id]}
+              onPick={(o) => {
+                onOpenChange(false);
+                onPick(o);
+              }}
+            />
+          )}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

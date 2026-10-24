@@ -39,16 +39,27 @@
   "placeholder": "这个页面还在建设中。",
   "search": {
     "trigger": "搜索",
-    "placeholder": "搜索任务、项目、数字员工、小队、Skills、评论…",
+    "placeholder": "输入命令或关键词搜索…",
     "empty": "没有找到结果",
+    "typeToSearch": "输入关键词搜索任务和项目",
     "groups": {
-      "issues": "任务",
-      "closed": "已完成 / 已取消的任务",
+      "pages": "页面",
+      "commands": "命令",
+      "spaces": "团队空间",
       "projects": "项目",
-      "employees": "数字员工",
-      "squads": "小队",
-      "skills": "Skills",
-      "comments": "评论"
-    }
+      "issues": "任务",
+      "cancelled": "已取消",
+      "recent": "最近"
+    },
+    "commands": {
+      "newIssue": "新建任务",
+      "newProject": "新建项目",
+      "copyIdentifier": "复制编号（{{identifier}}）",
+      "light": "切换到浅色主题",
+      "dark": "切换到深色主题",
+      "system": "跟随系统主题",
+      "currentTheme": "当前主题"
+    },
+    "copied": "已复制 {{identifier}}"
   }
 }

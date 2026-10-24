@@ -26,8 +26,7 @@ vi.mock('../catalog', async (orig) => ({
 }));
 
 import { DeliverablesSection } from '../detail/DeliverablesSection';
-import { DependenciesSection } from '../detail/DependenciesSection';
-import { DuplicatesSection } from '../detail/DuplicatesSection';
+import { DuplicatesSection, MarkDuplicateDialog } from '../detail/DuplicatesSection';
 import type { TeamIssue } from '../types';
 
 const issue = (id: string, n: number, title: string, over: Partial<TeamIssue> = {}) =>
@@ -49,42 +48,6 @@ afterEach(cleanup);
 
 const wrap = (ui: React.ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>);
 
-describe('DependenciesSection', () => {
-  it('groups by relation, adds via search with the chosen type, removes, and navigates', async () => {
-    const dep = (id: string, type: string, other: TeamIssue) => ({ id, type, issue: other, created_by_type: 'member', created_by_id: 'u1', created_at: '' });
-    api.get.mockImplementation(async (path: string) => {
-      if (path === '/team/v1/issues/i1/dependencies') return [dep('d1', 'blocks', issue('i2', 2, 'Two')), dep('d2', 'related', issue('i3', 3, 'Three'))];
-      if (path.startsWith('/team/v1/spaces/s1/issues?')) return { issues: [ME, issue('i2', 2, 'Two'), issue('i4', 4, 'Four')] };
-      throw new Error(path);
-    });
-    api.post.mockResolvedValue(dep('d3', 'blocked_by', issue('i4', 4, 'Four')));
-    api.del.mockResolvedValue({ deleted: true });
-    wrap(<DependenciesSection issue={ME} />);
-
-    const blocks = await screen.findByTestId('deps-blocks');
-    expect(within(blocks).getByText('Two')).toBeTruthy();
-    expect(within(screen.getByTestId('deps-related')).getByText('Three')).toBeTruthy();
-    fireEvent.click(within(blocks).getByText('Two'));
-    expect(nav).toHaveBeenCalledWith('/team/s1/issues/i2');
-
-    fireEvent.click(screen.getByRole('button', { name: 'relations.addDependency' }));
-    fireEvent.click(screen.getByRole('radio', { name: 'relations.blocked_by' }));
-    // 自己和已关联的不出现在候选里
-    const option = await screen.findByRole('option', { name: /Four/ });
-    expect(screen.queryByRole('option', { name: /Two/ })).toBeNull();
-    expect(screen.queryByRole('option', { name: /Me/ })).toBeNull();
-    fireEvent.click(option);
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/dependencies', { depends_on_issue_id: 'i4', type: 'blocked_by' }),
-    );
-    expect(within(await screen.findByTestId('deps-blocked_by')).getByText('Four')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'relations.remove|ACM-3' }));
-    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/issues/i1/dependencies/d2'));
-    await waitFor(() => expect(screen.queryByTestId('deps-related')).toBeNull());
-  });
-});
-
 describe('DuplicatesSection', () => {
   it('shows the original with an unmark action', async () => {
     api.get.mockResolvedValue({ duplicate_of: issue('i9', 9, 'Original', { status: 'done', status_category: 'done' }), duplicates: [] });
@@ -105,15 +68,28 @@ describe('DuplicatesSection', () => {
     expect(screen.queryByText('relations.markDuplicate')).toBeNull();
   });
 
-  it('marks as a duplicate of a searched issue', async () => {
-    api.get.mockImplementation(async (path: string) =>
-      path.endsWith('/duplicates') ? { duplicate_of: null, duplicates: [] } : { issues: [ME, issue('i7', 7, 'Seven')] },
-    );
-    const onChange = vi.fn();
-    wrap(<DuplicatesSection issue={ME} onChange={onChange} />);
-    fireEvent.click(await screen.findByText('relations.markDuplicate'));
-    fireEvent.click(await screen.findByRole('option', { name: /Seven/ }));
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ duplicate_of_issue_id: 'i7' }));
+  it('renders nothing when the issue is neither a duplicate nor has duplicates', async () => {
+    api.get.mockResolvedValue({ duplicate_of: null, duplicates: [] });
+    const { container } = wrap(<DuplicatesSection issue={ME} onChange={vi.fn()} />);
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    expect(container.querySelector('section')).toBeNull();
+  });
+});
+
+describe('MarkDuplicateDialog', () => {
+  it('picks the original from search, leaving out this issue and issues that are duplicates themselves', async () => {
+    api.get.mockResolvedValue({
+      issues: [ME, issue('i7', 7, 'Seven'), issue('i8', 8, 'Eight', { status: 'cancelled', duplicate_of: { id: 'i7', identifier: 'ACM-7', title: 'Seven', status: 'todo' } })],
+    });
+    const onPick = vi.fn();
+    const onOpenChange = vi.fn();
+    wrap(<MarkDuplicateDialog issue={ME} open onOpenChange={onOpenChange} onPick={onPick} />);
+    const option = await screen.findByRole('option', { name: /Seven/ });
+    expect(screen.queryByRole('option', { name: /Eight/ })).toBeNull();
+    expect(screen.queryByRole('option', { name: /Me/ })).toBeNull();
+    fireEvent.click(option);
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ id: 'i7' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
 

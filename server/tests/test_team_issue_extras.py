@@ -1,4 +1,4 @@
-"""任务依赖、标为重复、交付物、全局搜索、当前用户。"""
+"""标为重复、交付物、全局搜索、当前用户。"""
 
 from __future__ import annotations
 
@@ -57,44 +57,6 @@ def test_me() -> None:
     e = Env()
     assert e.ok("GET", "/me", e.bob) == {"id": e.bob["id"], "username": "bob", "display_name": "Bob"}
     assert e.h.client.get("/team/v1/me").status_code == 401
-
-
-def test_dependencies_pair_views_validation_and_activity() -> None:
-    e = Env()
-    a, b, c = e.issue(title="A"), e.issue(title="B"), e.issue(title="C")
-    dep = e.ok("POST", f"/issues/{a['id']}/dependencies", json={"depends_on_issue_id": b["id"], "type": "blocks"})
-    assert dep["type"] == "blocks" and dep["issue"]["identifier"] == "ACM-2"
-    # 对方看到的是反向关系
-    (seen,) = e.ok("GET", f"/issues/{b['id']}/dependencies")
-    assert (seen["id"], seen["type"], seen["issue"]["id"]) == (dep["id"], "blocked_by", a["id"])
-    e.ok("POST", f"/issues/{c['id']}/dependencies", json={"depends_on_issue_id": a["id"], "type": "related"})
-    assert sorted(d["type"] for d in e.ok("GET", f"/issues/{a['id']}/dependencies")) == ["blocks", "related"]
-
-    def code(issue_id: str, **body: Any) -> str:
-        return e.req("POST", f"/issues/{issue_id}/dependencies", json=body).json()["code"]
-
-    assert code(a["id"], depends_on_issue_id=a["id"], type="blocks") == "team_dependency_invalid"
-    assert code(a["id"], depends_on_issue_id=b["id"], type="nope") == "team_dependency_invalid"
-    # 同一对任务只能有一条（反方向写也算）
-    assert code(b["id"], depends_on_issue_id=a["id"], type="blocked_by") == "team_dependency_exists"
-    other = e.issue(space=e.new_space("Other", "other", "OTH"))
-    assert code(a["id"], depends_on_issue_id=other["id"], type="blocks") == "team_dependency_invalid"
-    # 外人 404
-    assert e.req("GET", f"/issues/{a['id']}/dependencies", e.carol).status_code == 404
-
-    assert ("dependency_added", {"type": "blocks", "issue_id": b["id"], "identifier": "ACM-2"}) in e.actions(a["id"])
-    assert ("dependency_added", {"type": "blocked_by", "issue_id": a["id"], "identifier": "ACM-1"}) in e.actions(b["id"])
-    updated = [ev for ev in e.events() if ev["type"] == "issue:updated" and ev["payload"]["changes"] == ["dependencies"]]
-    assert {ev["payload"]["issue"]["id"] for ev in updated} == {a["id"], b["id"], c["id"]}
-
-    # 删除：从哪一边删都行，必须属于这个任务
-    assert e.req("DELETE", f"/issues/{c['id']}/dependencies/{dep['id']}").status_code == 404
-    e.ok("DELETE", f"/issues/{b['id']}/dependencies/{dep['id']}", e.bob)
-    assert e.ok("GET", f"/issues/{b['id']}/dependencies") == []
-    assert ("dependency_removed", {"type": "blocks", "issue_id": b["id"], "identifier": "ACM-2"}) in e.actions(a["id"])
-    # 删任务时依赖一并删
-    e.ok("DELETE", f"/issues/{c['id']}")
-    assert e.ok("GET", f"/issues/{a['id']}/dependencies") == []
 
 
 def test_duplicate_mark_unmark_and_rules() -> None:
@@ -192,24 +154,31 @@ def test_deliverables_files_versions_and_branches() -> None:
     assert e.req("GET", f"/issues/{issue['id']}/deliverables", e.carol).status_code == 404
 
 
-def test_search_groups_and_closed_last() -> None:
+def test_search_issues_and_projects_ranked_like_multica() -> None:
     e = Env()
     done = e.issue(title="login bug old", status="done")
     open_ = e.issue(title="login bug new")
     e.ok("POST", f"/issues/{open_['id']}/comments", json={"content": "the LOGIN page throws 500 after submit"})
+    by_desc = e.issue(title="Auth", description="users cannot login with SSO")
+    by_comment = e.issue(title="Misc")
+    e.ok("POST", f"/issues/{by_comment['id']}/comments", json={"content": "same login thing here"})
+    cancelled = e.issue(title="login old dup", status="cancelled")
     e.ok("POST", f"/spaces/{e.space}/projects", json={"title": "Login revamp"})
-    e.employee("LoginBot")
+    e.ok("POST", f"/spaces/{e.space}/projects", json={"title": "Q3", "description": "move login to SSO"})
     other = e.new_space("Other", "other", "OTH")
     e.issue(space=other, title="login elsewhere")
 
     got = e.ok("GET", f"/spaces/{e.space}/search?q=login")
-    assert [i["id"] for i in got["issues"]] == [open_["id"], done["id"]]
-    assert got["issues"][0]["identifier"] == "ACM-2"
-    assert [p["title"] for p in got["projects"]] == ["Login revamp"]
-    assert [x["name"] for x in got["employees"]] == ["LoginBot"]
-    (c,) = got["comments"]
-    assert c["issue_identifier"] == "ACM-2" and "LOGIN page" in c["snippet"]
-    # 编号也能搜
-    assert [i["identifier"] for i in e.ok("GET", f"/spaces/{e.space}/search?q=ACM-1")["issues"]] == ["ACM-1"]
+    assert set(got) == {"issues", "projects"}
+    # 标题命中 > 描述 > 评论；同档未完成在已完成前；已取消的垫底
+    assert [i["id"] for i in got["issues"]] == [open_["id"], done["id"], by_desc["id"], by_comment["id"],
+                                                 cancelled["id"]]
+    assert "LOGIN page" in got["issues"][0]["matched_comment_snippet"]
+    assert got["issues"][2]["matched_description_snippet"] == "users cannot login with SSO"
+    assert [p["title"] for p in got["projects"]] == ["Login revamp", "Q3"]
+    assert "matched_snippet" not in got["projects"][0] and got["projects"][1]["matched_snippet"] == "move login to SSO"
+    # 编号、标题完全命中时已取消的不垫底
+    assert e.ok("GET", f"/spaces/{e.space}/search?q=login old dup")["issues"][0]["id"] == cancelled["id"]
+    assert [i["identifier"] for i in e.ok("GET", f"/spaces/{e.space}/search?q=ACM-1")["issues"]][:1] == ["ACM-1"]
     assert e.ok("GET", f"/spaces/{e.space}/search?q=")["issues"] == []
     assert e.req("GET", f"/spaces/{e.space}/search?q=login", e.carol).status_code == 404

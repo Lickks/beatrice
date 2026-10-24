@@ -13,60 +13,93 @@ vi.mock('react-i18next', () => ({
 vi.mock('react-router-dom', async (orig) => ({ ...(await orig<typeof import('react-router-dom')>()), useNavigate: () => nav }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => auth }));
+const theme = vi.hoisted(() => ({ theme: 'light', setTheme: vi.fn() }));
+vi.mock('@/hooks/useTheme', () => ({ useTheme: () => theme }));
 
-import { flattenResults, TeamSearch } from '../search/TeamSearch';
+import { Settings } from 'lucide-react';
+
+import { rememberIssue } from '../search/recentIssues';
+import { matchesRow, partitionResults, TeamSearch } from '../search/TeamSearch';
 import { useTeamMe } from '../useTeamMe';
 
 const RESULT = {
   issues: [
-    { id: 'i1', identifier: 'ACM-1', title: 'login old', status_category: 'done', status_name: 'Done' },
-    { id: 'i2', identifier: 'ACM-2', title: 'login new', status_category: 'started', status_name: 'In progress' },
+    { id: 'i2', identifier: 'ACM-2', title: 'login new', status_category: 'started', matched_comment_snippet: 'the login page' },
+    { id: 'i1', identifier: 'ACM-1', title: 'login old', status_category: 'done' },
+    { id: 'i3', identifier: 'ACM-3', title: 'login dup', status_category: 'closed' },
   ],
-  projects: [{ id: 'p1', title: 'Login revamp' }],
-  employees: [{ id: 'e1', name: 'LoginBot' }],
-  squads: [],
-  skills: [],
-  comments: [{ id: 'c1', issue_id: 'i2', issue_identifier: 'ACM-2', issue_title: 'login new', snippet: 'the login page' }],
+  projects: [
+    { id: 'p1', title: 'Login revamp', status: 'planned' },
+    { id: 'p2', title: 'Login v0', status: 'cancelled' },
+  ],
 };
+const PAGES = [{ page: 'settings', label: 'settings', icon: Settings }];
 
 beforeEach(() => {
   api.get.mockReset();
   nav.mockReset();
+  theme.setTheme.mockReset();
+  localStorage.clear();
 });
 afterEach(cleanup);
 
+const open = async () => {
+  render(<MemoryRouter><TeamSearch spaceId="s1" pages={PAGES} /></MemoryRouter>);
+  act(() => {
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+  });
+  return screen.findByRole('combobox');
+};
+const options = () => screen.getAllByRole('option').map((o) => o.textContent);
+
 describe('TeamSearch', () => {
-  it('orders groups with closed issues last', () => {
-    expect(flattenResults(RESULT).map((i) => `${i.group}:${i.page}`)).toEqual([
-      'issues:issues/i2', 'projects:projects/p1', 'employees:employees/e1', 'comments:issues/i2', 'closed:issues/i1',
-    ]);
+  it('matches page / command labels anywhere but aliases only by prefix', () => {
+    expect(matchesRow('Settings', ['config'], 'tin')).toBe(true);
+    expect(matchesRow('Inbox', ['notifications'], 'not')).toBe(true);
+    expect(matchesRow('Inbox', ['notifications'], 'tif')).toBe(false);
   });
 
-  it('opens with Ctrl+K, moves with arrows and jumps on Enter', async () => {
+  it('puts live projects, then live issues, then one cancelled group; exact hits stay live', () => {
+    const parts = partitionResults(RESULT, 'login');
+    expect(parts.projects.map((p) => p.id)).toEqual(['p1']);
+    expect(parts.issues.map((i) => i.id)).toEqual(['i2', 'i1']);
+    expect([...parts.cancelledProjects, ...parts.cancelledIssues].map((x) => x.id)).toEqual(['p2', 'i3']);
+    expect(partitionResults(RESULT, 'ACM-3').issues.map((i) => i.id)).toContain('i3');
+  });
+
+  it('opens with Ctrl+K, lists results in Multica order, moves with arrows and jumps on Enter', async () => {
     api.get.mockResolvedValue(RESULT);
-    render(<MemoryRouter><TeamSearch spaceId="s1" /></MemoryRouter>);
-    act(() => {
-      fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    });
-    const input = await screen.findByRole('combobox');
+    const input = await open();
     fireEvent.change(input, { target: { value: 'login' } });
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/search?q=login'));
     await screen.findByText('Login revamp');
-    expect(screen.getByText('search.groups.closed')).toBeTruthy();
+    expect(options()).toEqual(['Login revamp', 'ACM-2login newthe login page', 'ACM-1login old', 'Login v0', 'ACM-3login dup']);
+    expect(screen.getByText('search.groups.cancelled')).toBeTruthy();
     expect(screen.getAllByRole('option')[0].getAttribute('aria-selected')).toBe('true');
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(nav).toHaveBeenCalledWith('/team/s1/projects/p1');
+    expect(nav).toHaveBeenCalledWith('/team/s1/issues/i2');
     await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull());
   });
 
-  it('clicking a comment snippet opens its issue', async () => {
-    api.get.mockResolvedValue(RESULT);
-    render(<MemoryRouter><TeamSearch spaceId="s1" /></MemoryRouter>);
-    fireEvent.click(screen.getByRole('button', { name: /search.trigger/ }));
-    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'page' } });
-    fireEvent.click(await screen.findByText('the login page'));
-    expect(nav).toHaveBeenCalledWith('/team/s1/issues/i2');
+  it('jumps to a page and runs commands without asking the server', async () => {
+    const input = await open();
+    fireEvent.change(input, { target: { value: 'sett' } });
+    fireEvent.click(await screen.findByText('nav.settings'));
+    expect(nav).toHaveBeenCalledWith('/team/s1/settings');
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'dark' } });
+    fireEvent.click(await screen.findByText('search.commands.dark'));
+    expect(theme.setTheme).toHaveBeenCalledWith('dark');
+  });
+
+  it('with an empty query offers New issue and the recently viewed issues', async () => {
+    rememberIssue('s1', { id: 'i9', identifier: 'ACM-9', title: 'Seen before', status_category: 'started' });
+    await open();
+    expect(options()).toEqual(['search.commands.newIssue', 'ACM-9Seen before']);
+    fireEvent.click(screen.getByText('Seen before'));
+    expect(nav).toHaveBeenCalledWith('/team/s1/issues/i9');
+    expect(api.get).not.toHaveBeenCalled();
   });
 });
 
