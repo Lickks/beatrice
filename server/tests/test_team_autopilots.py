@@ -1,0 +1,513 @@
+"""第 18 项：自动化（cron、CRUD 与权限、两种输出模式、时间表幂等、webhook、状态同步、自动暂停、工具）。"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import iso, iso_after, new_token, sha256_hex
+from awb_cp.team.cron import CronError, parse
+from team_harness import TeamHarness
+
+UTC = timezone.utc
+
+
+def dt(text: str) -> datetime:
+    return datetime.fromisoformat(text).replace(tzinfo=UTC)
+
+
+# ---------------------------------------------------------------------------
+# cron
+# ---------------------------------------------------------------------------
+
+
+def test_cron_fields_and_next_times() -> None:
+    after = dt("2026-10-23T00:00:00")  # 周五
+    assert [t.isoformat() for t in parse("0 9 * * 1-5").next_times("UTC", after, 3)] == [
+        "2026-10-23T09:00:00+00:00", "2026-10-26T09:00:00+00:00", "2026-10-27T09:00:00+00:00"]
+    assert parse("*/30 * * * *").next_times("UTC", after, 2)[1] == dt("2026-10-23T01:00:00")
+    # 时区：上海 9:00 = UTC 1:00
+    assert parse("0 9 * * *").next_times("Asia/Shanghai", after, 1)[0] == dt("2026-10-23T01:00:00")
+    # 名字、带步长的单个值跑到上限（9/5 → 9,14,19）
+    assert parse("0 9/5 * JAN-DEC MON").hours == [9, 14, 19]
+    assert parse("0 0 * * SUN").next_times("UTC", after, 1)[0] == dt("2026-10-25T00:00:00")
+    # 日与星期都限定时取并集（robfig），任一为 * 时取交集
+    assert parse("0 0 1 * 1").next_times("UTC", after, 2) == [dt("2026-10-26T00:00:00"), dt("2026-11-01T00:00:00")]
+    assert parse("0 0 1 * *").next_times("UTC", after, 1) == [dt("2026-11-01T00:00:00")]
+    # 闰日；between 半开区间
+    assert parse("0 0 29 2 *").next_times("UTC", after, 1) == [dt("2028-02-29T00:00:00")]
+    assert parse("0 * * * *").between("UTC", dt("2026-10-23T01:00:00"), dt("2026-10-23T03:00:00")) == [
+        dt("2026-10-23T02:00:00"), dt("2026-10-23T03:00:00")]
+
+
+def test_cron_dst_gap_is_skipped() -> None:
+    # 纽约 2027-03-14 02:30 不存在
+    hits = parse("30 2 * * *").next_times("America/New_York", dt("2027-03-13T12:00:00"), 2)
+    assert hits == [dt("2027-03-15T06:30:00"), dt("2027-03-16T06:30:00")]
+
+
+@pytest.mark.parametrize("expr", ["", "* * * *", "60 * * * *", "* 24 * * *", "* * 0 * *", "* * * 13 *",
+                                  "* * * * 7", "5-1 * * * *", "*/0 * * * *", "a * * * *", "1/2/3 * * * *"])
+def test_cron_rejects_bad_expressions(expr: str) -> None:
+    with pytest.raises(CronError):
+        parse(expr)
+
+
+# ---------------------------------------------------------------------------
+# 环境
+# ---------------------------------------------------------------------------
+
+
+class Env:
+    def __init__(self) -> None:
+        self.h = h = TeamHarness()
+        self.alice, self.bob, self.carol = h.add_user("alice"), h.add_user("bob"), h.add_user("carol")
+        self.outsider = h.add_user("dave")
+        self.space = self.call("POST", "/spaces", json={"name": "Acme", "slug": "acme", "issue_prefix": "ACM"})["id"]
+        for user in (self.bob, self.carol):
+            self.call("POST", f"/spaces/{self.space}/members", json={"user_id": user["id"], "role": "member"})
+        self.emp = self.employee()
+
+    def raw(self, method: str, path: str, user: dict | None = None, **kw: Any) -> Any:
+        return self.h.client.request(method, f"/team/v1{path}", headers=(user or self.alice)["headers"], **kw)
+
+    def call(self, method: str, path: str, user: dict | None = None, **kw: Any) -> Any:
+        r = self.raw(method, path, user, **kw)
+        assert r.status_code == 200, r.text
+        return r.json()["result"]
+
+    def employee(self, owner: dict | None = None, *, name: str = "Bot", access: str = "space") -> str:
+        ai = self.h.store.create_user(username=f"emp_{uuid.uuid4().hex[:8]}", password="x", kind="ai")
+        with self.h.ctx.session() as s:
+            s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=(owner or self.alice)["id"],
+                                  name=name, avatar="", engine="claude", access=access, access_members_json=[],
+                                  starters_json=[], custom_env_json={}, custom_args_json=[], mcp_config_json={},
+                                  created_at=iso(), updated_at=iso()))
+        return ai["id"]
+
+    def autopilot(self, user: dict | None = None, **body: Any) -> dict:
+        return self.call("POST", f"/spaces/{self.space}/autopilots", user, json={
+            "title": "Daily digest", "description": "Summarise yesterday.", "assignee_type": "employee",
+            "assignee_id": self.emp, "execution_mode": "create_issue", **body})
+
+    def webhook(self, ap_id: str, **body: Any) -> dict:
+        return self.call("POST", f"/autopilots/{ap_id}/triggers", json={"kind": "webhook", **body})
+
+    def hook(self, path: str, payload: Any = None, *, raw: bytes | None = None, headers: dict | None = None) -> Any:
+        data = raw if raw is not None else json.dumps(payload).encode()
+        return self.h.client.post(path, content=data, headers={"Content-Type": "application/json", **(headers or {})})
+
+    def runs(self, ap_id: str) -> list[dict]:
+        return self.call("GET", f"/autopilots/{ap_id}/runs")
+
+    def task(self, run_id: str) -> tm.TeamRun:
+        with self.h.ctx.session() as s:
+            row = s.get(tm.TeamRun, run_id)
+            s.expunge(row)
+            return row
+
+    def tool(self, token: str, name: str, args: dict) -> Any:
+        return self.h.client.post("/team/node/v1/tool", json={"token": token, "name": name, "args": args},
+                                  headers=self.h.default_node["headers"])
+
+    def token(self) -> str:
+        run_id = f"trun_{uuid.uuid4().hex}"
+        token = new_token("trt")
+        with self.h.ctx.session() as s:
+            s.add(tm.TeamRun(id=run_id, space_id=self.space, employee_id=self.emp, kind="chat", status="running",
+                             trigger_source="chat", coalesced_comment_ids_json=[], delivered_comment_ids_json=[],
+                             context_json={}, issue_snapshot_json={}, engine="claude",
+                             originator_user_id=self.alice["id"], created_at=iso()))
+            s.add(tm.TeamRunToken(token_hash=sha256_hex(token), run_id=run_id, employee_id=self.emp,
+                                  space_id=self.space, expires_at=iso_after(3600), created_at=iso()))
+        return token
+
+
+# ---------------------------------------------------------------------------
+# CRUD 与权限
+# ---------------------------------------------------------------------------
+
+
+def test_crud_and_permissions() -> None:
+    e = Env()
+    ap = e.autopilot(e.bob, subscriber_ids=[e.carol["id"]], issue_title_template="Digest {{date}}")
+    assert ap["created_by"] == e.bob["id"] and ap["status"] == "active" and ap["can_write"]
+    assert [s["user_id"] for s in ap["subscribers"]] == [e.carol["id"]]
+    # 外人看不到；别的成员看得到但改不了、跑不了
+    assert e.raw("GET", f"/autopilots/{ap['id']}", e.outsider).status_code == 404
+    assert e.call("GET", f"/autopilots/{ap['id']}", e.carol)["can_write"] is False
+    assert e.raw("PATCH", f"/autopilots/{ap['id']}", e.carol, json={"title": "x"}).status_code == 403
+    assert e.raw("POST", f"/autopilots/{ap['id']}/trigger", e.carol).status_code == 403
+    # 协作者可改，但不能再授权；owner 可改
+    assert e.raw("POST", f"/autopilots/{ap['id']}/collaborators", e.carol, json={"user_id": e.carol["id"]}).status_code == 403
+    e.call("POST", f"/autopilots/{ap['id']}/collaborators", e.bob, json={"user_id": e.carol["id"]})
+    assert e.call("PATCH", f"/autopilots/{ap['id']}", e.carol, json={"title": "New"})["title"] == "New"
+    assert e.raw("POST", f"/autopilots/{ap['id']}/collaborators", e.carol, json={"user_id": e.alice["id"]}).status_code == 403
+    e.call("PATCH", f"/autopilots/{ap['id']}", e.alice, json={"status": "paused"})
+    # 校验
+    assert e.raw("POST", f"/spaces/{e.space}/autopilots", json={"title": "x", "assignee_id": e.emp,
+                                                                  "execution_mode": "nope"}).status_code == 400
+    bad = e.raw("POST", f"/spaces/{e.space}/autopilots", json={"title": "x", "assignee_id": e.emp,
+                                                                 "execution_mode": "run_only",
+                                                                 "issue_title_template": "{{title}}"})
+    assert bad.status_code == 400 and "unknown template variable" in bad.json()["error"]
+    private = e.employee(e.alice, access="private")
+    assert e.raw("POST", f"/spaces/{e.space}/autopilots", e.bob, json={
+        "title": "x", "assignee_id": private, "execution_mode": "run_only"}).status_code == 403
+    # 删除 = 归档，列表里不再出现，历史可读
+    e.call("DELETE", f"/autopilots/{ap['id']}", e.bob)
+    assert e.call("GET", f"/spaces/{e.space}/autopilots") == []
+    assert e.call("GET", f"/autopilots/{ap['id']}")["status"] == "archived"
+    assert len(e.call("GET", f"/spaces/{e.space}/autopilots?status=archived")) == 1
+
+
+# ---------------------------------------------------------------------------
+# 输出模式
+# ---------------------------------------------------------------------------
+
+
+def test_create_issue_mode_builds_issue_and_enqueues() -> None:
+    e = Env()
+    ap = e.autopilot(subscriber_ids=[e.carol["id"]], issue_title_template="Digest {{ date }}")
+    run = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    assert run["status"] == "issue_created" and run["source"] == "manual" and run["issue_identifier"] == "ACM-1"
+    with e.h.ctx.session() as s:
+        issue = s.get(tm.TeamIssue, run["issue_id"])
+        today = datetime.now(UTC).astimezone(__import__("zoneinfo").ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d")
+        assert issue.title == f"Digest {today}"
+        assert issue.description.startswith("Summarise yesterday.\n\n---\n*Autopilot run triggered at ")
+        assert issue.description.endswith(" Asia/Shanghai. After starting work, rename this issue to accurately "
+                                          "reflect what you are doing.*")
+        assert (issue.status, issue.priority, issue.assignee_type, issue.assignee_id) == ("todo", "none", "employee", e.emp)
+        assert (issue.creator_type, issue.creator_id, issue.origin_type, issue.origin_id) == (
+            "employee", e.emp, "autopilot", ap["id"])
+        sub = s.get(tm.TeamSubscriber, (issue.id, e.carol["id"]))
+        assert sub is not None and sub.reason == "autopilot"
+        assert s.scalar(select(tm.TeamInboxItem).where(tm.TeamInboxItem.recipient_id == e.carol["id"],
+                                                       tm.TeamInboxItem.type == "issue_subscribed")) is not None
+        tasks = list(s.scalars(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue.id)))
+        assert len(tasks) == 1 and tasks[0].id == run["run_id"]
+        assert (tasks[0].kind, tasks[0].originator_user_id, tasks[0].max_attempts) == ("issue", e.alice["id"], 2)
+    # 60 秒内同标题：跳过
+    again = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    assert again["status"] == "skipped" and again["failure_reason"].startswith("recent duplicate autopilot issue")
+
+
+def test_create_issue_for_private_employee_and_squad() -> None:
+    e = Env()
+    private = e.employee(e.alice, access="private")
+    ap = e.autopilot(assignee_id=private)
+    run = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    assert run["status"] == "issue_created" and e.task(run["run_id"]).employee_id == private
+    # 小队：任务负责人留在小队，运行落到 leader
+    squad = e.call("POST", f"/spaces/{e.space}/squads", json={"name": "Core", "leader_id": e.emp})["id"]
+    ap2 = e.autopilot(assignee_type="squad", assignee_id=squad, title="Squad job")
+    run2 = e.call("POST", f"/autopilots/{ap2['id']}/trigger")
+    task = e.task(run2["run_id"])
+    assert (task.employee_id, task.is_leader, task.squad_id) == (e.emp, True, squad)
+    with e.h.ctx.session() as s:
+        assert s.get(tm.TeamIssue, run2["issue_id"]).assignee_type == "squad"
+
+
+def test_run_only_mode_and_sync_from_task() -> None:
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only")
+    run = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    assert run["status"] == "running" and run["issue_id"] is None
+    task = e.task(run["run_id"])
+    assert (task.kind, task.autopilot_run_id, task.max_attempts, task.trigger_source) == (
+        "autopilot", run["id"], 1, "autopilot")
+    runs = e.h.ctx.services["runs"]
+    with e.h.ctx.session() as s:  # 可重试的原因也不重试
+        assert runs.fail(s, s.get(tm.TeamRun, task.id), "timeout", "boom") is None
+    assert e.runs(ap["id"])[0]["status"] == "failed" and e.runs(ap["id"])[0]["failure_reason"] == "boom"
+    second = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    with e.h.ctx.session() as s:
+        runs._set_status(s, s.get(tm.TeamRun, second["run_id"]), "completed", result_output="all good")
+    latest = e.runs(ap["id"])[0]
+    assert latest["status"] == "completed" and latest["result"] == "all good"
+
+
+def test_unavailable_executor_is_skipped() -> None:
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only")
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, e.emp).archived_at = iso()
+    run = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    assert run["status"] == "skipped" and run["failure_reason"] == "assignee employee is archived"
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "paused"})
+    assert e.raw("POST", f"/autopilots/{ap['id']}/trigger").status_code == 400
+
+
+def test_create_issue_run_follows_issue_and_task() -> None:
+    e = Env()
+    ap = e.autopilot()
+    first = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    e.call("PATCH", f"/issues/{first['issue_id']}", json={"status": "in_review"})
+    assert e.runs(ap["id"])[0]["status"] == "completed"
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"issue_title_template": "Second"})
+    second = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    e.call("PATCH", f"/issues/{second['issue_id']}", json={"status": "blocked"})
+    assert e.runs(ap["id"])[0]["status"] == "failed" and e.runs(ap["id"])[0]["failure_reason"] == "issue blocked"
+    # 任务运行失败：会自动重试时不动，最后一次失败才判失败
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"issue_title_template": "Third"})
+    third = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    runs = e.h.ctx.services["runs"]
+    with e.h.ctx.session() as s:
+        retry = runs.fail(s, s.get(tm.TeamRun, third["run_id"]), "timeout", "")
+        assert retry is not None
+        retry_id = retry.id
+    assert e.runs(ap["id"])[0]["status"] == "issue_created"
+    with e.h.ctx.session() as s:
+        runs.fail(s, s.get(tm.TeamRun, retry_id), "agent_error.unknown", "crashed")
+    assert e.runs(ap["id"])[0]["status"] == "failed" and e.runs(ap["id"])[0]["failure_reason"] == "crashed"
+
+
+# ---------------------------------------------------------------------------
+# 时间表
+# ---------------------------------------------------------------------------
+
+
+def _schedule(e: Env, ap_id: str, cron: str, *, created_ago: timedelta, last_planned: datetime | None = None) -> str:
+    trig = e.call("POST", f"/autopilots/{ap_id}/triggers", json={"kind": "schedule", "cron_expression": cron,
+                                                                  "timezone": "UTC"})
+    with e.h.ctx.session() as s:
+        row = s.get(tm.TeamAutopilotTrigger, trig["id"])
+        row.created_at = iso(datetime.now(UTC) - created_ago)
+        row.last_planned_at = iso(last_planned) if last_planned else None
+    return trig["id"]
+
+
+def test_schedule_dispatch_is_idempotent_and_collapses_missed_fires() -> None:
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only")
+    now = datetime.now(UTC).replace(second=30, microsecond=0)
+    trig = _schedule(e, ap["id"], "* * * * *", created_ago=timedelta(hours=2), last_planned=now - timedelta(hours=1))
+    svc = e.h.ctx.services["autopilots"]
+    assert svc.schedule_tick(now) == 1
+    assert svc.schedule_tick(now) == 0  # 同一计划时刻不重复派发
+    runs = e.runs(ap["id"])
+    assert len(runs) == 1 and runs[0]["source"] == "schedule"
+    assert runs[0]["planned_at"] == iso(now.replace(second=0)) and runs[0]["trigger_id"] == trig
+    # 下一分钟又派一次
+    assert svc.schedule_tick(now + timedelta(minutes=1)) == 1
+    # 即使 last_planned_at 被回拨，(trigger, planned_at) 也挡住重复
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamAutopilotTrigger, trig).last_planned_at = None
+    assert svc.schedule_tick(now + timedelta(minutes=1)) == 0
+    assert len(e.runs(ap["id"])) == 2
+
+
+def test_schedule_lateness_window_and_pause() -> None:
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only")
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    late = now - timedelta(minutes=10)
+    _schedule(e, ap["id"], f"{late.minute} {late.hour} * * *", created_ago=timedelta(days=1))
+    svc = e.h.ctx.services["autopilots"]
+    assert svc.schedule_tick(now) == 0  # 错过超过 5 分钟不补
+    ontime = now - timedelta(minutes=3)
+    _schedule(e, ap["id"], f"{ontime.minute} {ontime.hour} * * *", created_ago=timedelta(days=1))
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "paused"})
+    assert svc.schedule_tick(now) == 0
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "active"})
+    assert svc.schedule_tick(now) == 1
+
+
+def test_cron_preview_and_trigger_validation() -> None:
+    e = Env()
+    out = e.call("POST", f"/spaces/{e.space}/autopilots/cron-preview",
+                 json={"cron_expression": "0 9 * * 1-5", "timezone": "Asia/Shanghai", "count": 3})
+    assert len(out["next_runs"]) == 3 and all(t.endswith("T01:00:00Z") for t in out["next_runs"])
+    assert e.raw("POST", f"/spaces/{e.space}/autopilots/cron-preview",
+                 json={"cron_expression": "0 9 * *", "timezone": "UTC"}).status_code == 400
+    ap = e.autopilot()
+    assert e.raw("POST", f"/autopilots/{ap['id']}/triggers", json={"kind": "schedule", "cron_expression": "0 9 * * *",
+                                                                    "timezone": "Mars/Base"}).status_code == 400
+    trig = e.call("POST", f"/autopilots/{ap['id']}/triggers", json={"kind": "schedule", "cron_expression": "0 9 * * *"})
+    assert trig["timezone"] == "Asia/Shanghai" and trig["next_run_at"]
+    assert e.call("GET", f"/autopilots/{ap['id']}")["next_run_at"] == trig["next_run_at"]
+
+
+# ---------------------------------------------------------------------------
+# Webhook
+# ---------------------------------------------------------------------------
+
+
+def test_webhook_token_is_shown_once_and_rotates() -> None:
+    e = Env()
+    ap = e.autopilot()
+    trig = e.webhook(ap["id"])
+    token = trig["webhook_token"]
+    assert token.startswith("awt_") and len(token) == 47 and trig["webhook_path"] == f"/team/hooks/autopilots/{token}"
+    detail = e.call("GET", f"/autopilots/{ap['id']}")["triggers"][0]
+    assert "webhook_token" not in detail and detail["has_webhook_token"] and detail["webhook_token_hint"] == token[-4:]
+    with e.h.ctx.session() as s:
+        stored = s.get(tm.TeamAutopilotTrigger, trig["id"])
+        assert stored.webhook_token_hash == sha256_hex(token) and token not in json.dumps(
+            {c.name: getattr(stored, c.name) for c in stored.__table__.columns}, default=str)
+    rotated = e.call("POST", f"/autopilots/{ap['id']}/triggers/{trig['id']}/rotate-webhook-token")
+    assert e.hook(trig["webhook_path"], {"a": 1}).status_code == 404
+    assert e.hook(rotated["webhook_path"], {"a": 1}).json()["status"] == "accepted"
+    assert e.hook("/team/hooks/autopilots/awt_nope", {"a": 1}).status_code == 404
+
+
+def test_webhook_dedupe_payload_and_bindings() -> None:
+    e = Env()
+    other = e.employee(name="Other")
+    project = e.call("POST", f"/spaces/{e.space}/projects", json={"title": "P"})["id"]
+    ap = e.autopilot(project_id=project)
+    path = e.webhook(ap["id"])["webhook_path"]
+    # 请求里塞执行方 / Runbook / 项目也改不了它们
+    body = {"event": "build.completed", "eventPayload": {"status": "success"}, "assignee_id": other,
+            "description": "rm -rf /", "project_id": None, "execution_mode": "run_only"}
+    r = e.hook(path, body, headers={"Idempotency-Key": "demo-001"})
+    assert r.status_code == 200 and r.json()["status"] == "accepted", r.text
+    dup = e.hook(path, body, headers={"Idempotency-Key": "demo-001"})
+    assert dup.json() == {"status": "duplicate", "delivery_id": r.json()["delivery_id"], "run_id": r.json()["run_id"]}
+    runs = e.runs(ap["id"])
+    assert len(runs) == 1 and runs[0]["event"] == "build.completed" and runs[0]["dedupe_key"] == "demo-001"
+    assert runs[0]["trigger_payload"]["eventPayload"] == {"status": "success"}
+    with e.h.ctx.session() as s:
+        issue = s.get(tm.TeamIssue, runs[0]["issue_id"])
+        assert (issue.assignee_id, issue.project_id) == (e.emp, project)
+        assert issue.description.startswith("Summarise yesterday.")
+        assert issue.description.endswith('\n\nWebhook event: build.completed\n\nWebhook payload:\n```json\n'
+                                          '{\n  "status": "success"\n}\n```')
+        assert e.task(runs[0]["run_id"]).employee_id == e.emp
+
+
+def test_webhook_event_inference_filters_and_ignored() -> None:
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only")
+    trig = e.webhook(ap["id"], event_filters=[{"event": "workflow_run", "actions": ["completed", "failed"]}])
+    path = trig["webhook_path"]
+    gh = {"X-GitHub-Event": "workflow_run"}
+    r = e.hook(path, {"action": "requested"}, headers=gh)
+    assert r.json() == {"status": "ignored", "delivery_id": r.json()["delivery_id"], "reason": "event_filtered",
+                        "event": "github.workflow_run.requested"}
+    assert e.hook(path, {"action": "completed"}, headers=gh).json()["status"] == "accepted"
+    assert e.hook(path, {"conclusion": "failed"}, headers=gh).json()["status"] == "accepted"
+    assert e.hook(path, {"type": "workflow_run.failed"}).json()["status"] == "accepted"
+    assert e.hook(path, {"type": "push"}).json()["status"] == "ignored"
+    # 停用触发器 / 暂停 / 归档 → 200 ignored，不建运行
+    e.call("PATCH", f"/autopilots/{ap['id']}/triggers/{trig['id']}", json={"enabled": False})
+    assert e.hook(path, {"action": "completed"}, headers=gh).json()["reason"] == "trigger_disabled"
+    e.call("PATCH", f"/autopilots/{ap['id']}/triggers/{trig['id']}", json={"enabled": True})
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "paused"})
+    assert e.hook(path, {"action": "completed"}, headers=gh).json()["reason"] == "autopilot_paused"
+    e.call("DELETE", f"/autopilots/{ap['id']}")
+    r = e.hook(path, {"action": "completed"}, headers=gh)
+    assert r.status_code == 200 and r.json()["reason"] == "autopilot_archived"
+    statuses = [x["status"] for x in e.runs(ap["id"])]
+    assert statuses.count("running") == 3 and statuses.count("ignored") == 5
+    with e.h.ctx.session() as s:
+        assert s.scalar(select(tm.TeamRun).where(tm.TeamRun.kind == "autopilot").limit(1)) is not None
+        assert len(list(s.scalars(select(tm.TeamRun)))) == 3
+
+
+def test_webhook_signature_body_rules_and_size() -> None:
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only")
+    assert e.raw("POST", f"/autopilots/{ap['id']}/triggers", json={"kind": "webhook", "signing_secret": "short"}).status_code == 400
+    path = e.webhook(ap["id"], signing_secret="s3cret-s3cret-s3cret")["webhook_path"]
+    body = json.dumps({"event": "ping"}).encode()
+    good = "sha256=" + hmac.new(b"s3cret-s3cret-s3cret", body, hashlib.sha256).hexdigest()
+    missing = e.hook(path, raw=body, headers={"Idempotency-Key": "k1"})
+    assert missing.status_code == 401 and missing.json()["reason"] == "missing_signature"
+    bad = e.hook(path, raw=body, headers={"X-Hub-Signature-256": "sha256=00", "Idempotency-Key": "k1"})
+    assert bad.status_code == 401 and bad.json()["status"] == "rejected"
+    # 拒收的不占去重键
+    ok_ = e.hook(path, raw=body, headers={"X-Hub-Signature-256": good, "Idempotency-Key": "k1"})
+    assert ok_.status_code == 200 and ok_.json()["status"] == "accepted"
+    plain = e.webhook(ap["id"])["webhook_path"]
+    assert e.hook(plain, raw=b"").status_code == 400
+    assert e.hook(plain, raw=b"{nope").status_code == 400
+    assert e.hook(plain, raw=b'"hello"').status_code == 400
+    assert e.hook(plain, raw=b"\xef\xbb\xbf[1,2]").json()["status"] == "accepted"
+    big = json.dumps({"x": "a" * (256 * 1024)}).encode()
+    assert e.hook(plain, raw=big).status_code == 413
+
+
+# ---------------------------------------------------------------------------
+# 失败自动暂停
+# ---------------------------------------------------------------------------
+
+
+def _seed_runs(e: Env, ap_id: str, failed: int, completed: int) -> None:
+    with e.h.ctx.session() as s:
+        for i in range(failed + completed):
+            s.add(tm.TeamAutopilotRun(id=f"tapr_{uuid.uuid4().hex}", autopilot_id=ap_id, source="schedule",
+                                      status="failed" if i < failed else "completed", triggered_at=iso(),
+                                      created_at=iso()))
+
+
+def test_failure_monitor_pauses_and_notifies_creator() -> None:
+    e = Env()
+    noisy = e.autopilot(e.bob, execution_mode="run_only", title="Noisy")
+    fine = e.autopilot(e.bob, execution_mode="run_only", title="Few")
+    _seed_runs(e, noisy["id"], failed=45, completed=5)
+    _seed_runs(e, fine["id"], failed=49, completed=0)
+    assert e.h.ctx.services["autopilots"].failure_monitor() == [noisy["id"]]
+    got = e.call("GET", f"/autopilots/{noisy['id']}")
+    assert (got["status"], got["pause_reason"]) == ("paused", "auto_paused_high_failure_rate")
+    assert e.call("GET", f"/autopilots/{fine['id']}")["status"] == "active"
+    with e.h.ctx.session() as s:
+        item = s.scalar(select(tm.TeamInboxItem).where(tm.TeamInboxItem.recipient_id == e.bob["id"],
+                                                       tm.TeamInboxItem.type == "autopilot_paused"))
+        assert item.title == "Autopilot paused: Noisy"
+        assert item.body == ("Auto-paused after 45 of 50 runs failed (90.0%) in the last 7 days. Investigate the "
+                             "failures, fix the root cause, then re-enable from the autopilot page.")
+    # 恢复后清掉暂停原因
+    assert e.call("PATCH", f"/autopilots/{noisy['id']}", e.bob, json={"status": "active"})["pause_reason"] is None
+
+
+# ---------------------------------------------------------------------------
+# 工具
+# ---------------------------------------------------------------------------
+
+
+def test_autopilot_tools() -> None:
+    e = Env()
+    token = e.token()
+
+    def call(name: str, args: dict) -> Any:
+        r = e.tool(token, name, args)
+        assert r.status_code == 200, r.text
+        return r.json()["result"]
+
+    created = call("autopilot_create", {"title": "Audit", "employee": "Bot", "mode": "run_only",
+                                        "subscriber": ["bob"]})
+    assert created["created_by"] == e.alice["id"] and created["subscribers"][0]["user_id"] == e.bob["id"]
+    secret = e.webhook(created["id"])["webhook_token"]
+    got = call("autopilot_get", {"autopilot_id": created["id"]})
+    assert secret not in json.dumps(got) and "webhook_token" not in got["triggers"][0] and got["triggers"][0]["has_webhook_token"] is True
+    assert [a["title"] for a in call("autopilot_list", {})["autopilots"]] == ["Audit"]
+    assert call("autopilot_update", {"autopilot_id": created["id"], "title": "Audit 2"})["title"] == "Audit 2"
+    run = call("autopilot_trigger", {"autopilot_id": created["id"]})
+    assert run["status"] == "running"
+    assert [r["id"] for r in call("autopilot_runs", {"autopilot_id": created["id"]})["runs"]] == [run["id"]]
+    assert e.tool(token, "autopilot_get", {"autopilot_id": "tap_missing"}).status_code == 404
+
+
+def test_downstream_error_records_failed_run_and_rolls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    e = Env()
+    ap = e.autopilot()
+    issues = e.h.ctx.services["issues"]
+
+    def boom(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("issue store down")
+
+    monkeypatch.setattr(issues, "create_issue", boom)
+    run = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    assert (run["status"], run["failure_reason"], run["run_id"]) == ("failed", "issue store down", None)
+    with e.h.ctx.session() as s:  # 先排的运行随保存点一起回滚
+        assert list(s.scalars(select(tm.TeamRun))) == []
