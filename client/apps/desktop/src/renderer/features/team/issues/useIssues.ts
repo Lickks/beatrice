@@ -1,0 +1,119 @@
+/**
+ * 任务列表数据：`useIssues(spaceId, filters)`，收到 `issue:*` / `issue_labels:changed` / `reset` 时重取。
+ * `scope` 给了就走「我的任务」接口（assigned / created / involved）。
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { qs, teamApi } from '../api';
+import { useTeamEvents } from '../events';
+import type { TeamIssue } from './types';
+
+export interface IssueFilters {
+  status?: string[];
+  status_category?: string[];
+  priority?: string[];
+  /** `member:<id>` / `employee:<id>` / `squad:<id>` / `none` */
+  assignee?: string[];
+  assignee_types?: string[];
+  creator?: string[];
+  /** 项目 id，可含 `none` */
+  project?: string[];
+  label?: string[];
+  /** 父任务 id；`none` 只要顶层 */
+  parent_id?: string;
+  q?: string;
+  sort?: 'position' | 'priority' | 'created_at' | 'updated_at' | 'due_date' | 'start_date' | 'title' | 'status';
+  direction?: 'asc' | 'desc';
+  limit?: number;
+  offset?: number;
+}
+
+export type MyIssuesScope = 'assigned' | 'created' | 'involved';
+
+export function issueQuery(filters: IssueFilters, scope?: MyIssuesScope): string {
+  const join = (v?: string[]) => (v && v.length ? v.join(',') : undefined);
+  return qs({
+    scope,
+    status: join(filters.status),
+    status_category: join(filters.status_category),
+    priority: join(filters.priority),
+    assignee: join(filters.assignee),
+    assignee_types: join(filters.assignee_types),
+    creator: join(filters.creator),
+    project: join(filters.project),
+    label: join(filters.label),
+    parent_id: filters.parent_id,
+    q: filters.q?.trim() || undefined,
+    sort: filters.sort,
+    direction: filters.direction,
+    limit: filters.limit ?? 500,
+    offset: filters.offset,
+  });
+}
+
+const REFRESH = (type: string) => type === 'reset' || type.startsWith('issue:') || type === 'issue_labels:changed';
+
+export function useIssues(
+  spaceId: string,
+  filters: IssueFilters,
+  options: { scope?: MyIssuesScope; enabled?: boolean } = {},
+): {
+  issues: TeamIssue[];
+  total: number;
+  loading: boolean;
+  error: string | null;
+  refresh: () => void;
+  /** 乐观更新：先改本地，服务端结果回来再以重取为准 */
+  patchLocal: (id: string, patch: Partial<TeamIssue>) => void;
+} {
+  const { scope, enabled = true } = options;
+  const query = issueQuery(filters, scope);
+  const path = `/team/v1/spaces/${spaceId}/${scope ? 'my-issues' : 'issues'}${query}`;
+  const [issues, setIssues] = useState<TeamIssue[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const seq = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const refresh = useCallback(() => {
+    if (!spaceId || !enabled) return;
+    const mine = ++seq.current;
+    teamApi
+      .get<{ issues: TeamIssue[]; total: number }>(path)
+      .then((res) => {
+        if (mine !== seq.current) return;
+        setIssues(res.issues ?? []);
+        setTotal(res.total ?? 0);
+        setError(null);
+      })
+      .catch((e: unknown) => {
+        if (mine === seq.current) setError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (mine === seq.current) setLoading(false);
+      });
+  }, [path, spaceId, enabled]);
+
+  useEffect(() => {
+    setLoading(true);
+    refresh();
+  }, [refresh]);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+
+  useTeamEvents((e) => {
+    if (e.space_id && e.space_id !== spaceId) return;
+    if (!REFRESH(e.type)) return;
+    // 同一批写入会连发好几条事件，合并成一次重取
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(refresh, 150);
+  });
+
+  const patchLocal = useCallback((id: string, patch: Partial<TeamIssue>) => {
+    setIssues((list) => list.map((i) => (i.id === id ? { ...i, ...patch } : i)));
+  }, []);
+
+  return { issues, total, loading, error, refresh, patchLocal };
+}

@@ -1,1 +1,83 @@
-{}
+{
+  "picker": {
+    "search": "Search…",
+    "empty": "No matches"
+  },
+  "statusName": {
+    "backlog": "Backlog",
+    "todo": "Todo",
+    "in_progress": "In Progress",
+    "in_review": "In Review",
+    "blocked": "Blocked",
+    "done": "Done",
+    "cancelled": "Cancelled"
+  },
+  "category": {
+    "unstarted": "Not started",
+    "started": "Started",
+    "done": "Completed",
+    "closed": "Closed"
+  },
+  "field": {
+    "status": "Status",
+    "priority": "Priority",
+    "assignee": "Assignee",
+    "labels": "Labels",
+    "project": "Project",
+    "stage": "Stage",
+    "startDate": "Start date",
+    "dueDate": "Due date",
+    "parent": "Parent issue",
+    "creator": "Creator",
+    "createdAt": "Created",
+    "updatedAt": "Updated",
+    "title": "Title",
+    "description": "Description",
+    "attachments": "Attachments"
+  },
+  "priority": {
+    "urgent": "Urgent",
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low",
+    "none": "No priority"
+  },
+  "assignee": {
+    "none": "No assignee",
+    "members": "Members",
+    "employees": "Digital employees",
+    "squads": "Squads",
+    "noAccess": "No access"
+  },
+  "label": {
+    "create": "Create label “{{name}}”",
+    "none": "No labels"
+  },
+  "project": {
+    "none": "No project"
+  },
+  "stage": {
+    "none": "None",
+    "label": "Stage {{n}}",
+    "unstaged": "No stage"
+  },
+  "property": {
+    "empty": "Empty"
+  },
+  "action": {
+    "clear": "Clear",
+    "cancel": "Cancel",
+    "save": "Save",
+    "edit": "Edit",
+    "delete": "Delete",
+    "create": "Create",
+    "retry": "Retry",
+    "close": "Close"
+  },
+  "runConfirm": {
+    "title": "Start work now?",
+    "description": "{{name}} will start working on this issue right away. Choose “Not now” to keep the assignment without starting a run.",
+    "start": "Start",
+    "suppress": "Not now"
+  }
+}

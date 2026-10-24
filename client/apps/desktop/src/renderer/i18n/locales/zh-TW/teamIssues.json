@@ -1,1 +1,83 @@
-{}
+{
+  "picker": {
+    "search": "搜索…",
+    "empty": "沒有匹配項"
+  },
+  "statusName": {
+    "backlog": "待規劃",
+    "todo": "待辦",
+    "in_progress": "進行中",
+    "in_review": "待驗收",
+    "blocked": "受阻",
+    "done": "已完成",
+    "cancelled": "已取消"
+  },
+  "category": {
+    "unstarted": "未開始",
+    "started": "進行中",
+    "done": "已完成",
+    "closed": "已關閉"
+  },
+  "field": {
+    "status": "狀態",
+    "priority": "優先級",
+    "assignee": "負責人",
+    "labels": "標籤",
+    "project": "項目",
+    "stage": "階段",
+    "startDate": "開始日期",
+    "dueDate": "截止日期",
+    "parent": "父任務",
+    "creator": "創建者",
+    "createdAt": "創建時間",
+    "updatedAt": "更新時間",
+    "title": "標題",
+    "description": "描述",
+    "attachments": "附件"
+  },
+  "priority": {
+    "urgent": "緊急",
+    "high": "高",
+    "medium": "中",
+    "low": "低",
+    "none": "無優先級"
+  },
+  "assignee": {
+    "none": "無負責人",
+    "members": "成員",
+    "employees": "數字員工",
+    "squads": "小隊",
+    "noAccess": "無權調用"
+  },
+  "label": {
+    "create": "新建標籤「{{name}}」",
+    "none": "無標籤"
+  },
+  "project": {
+    "none": "無項目"
+  },
+  "stage": {
+    "none": "無",
+    "label": "階段 {{n}}",
+    "unstaged": "未分階段"
+  },
+  "property": {
+    "empty": "未填寫"
+  },
+  "action": {
+    "clear": "清除",
+    "cancel": "取消",
+    "save": "保存",
+    "edit": "編輯",
+    "delete": "刪除",
+    "create": "創建",
+    "retry": "重試",
+    "close": "關閉"
+  },
+  "runConfirm": {
+    "title": "現在開始執行？",
+    "description": "{{name}} 會立即開始處理這個任務。選「暫不開始」只保存負責人，不啟動這次運行。",
+    "start": "開始",
+    "suppress": "暫不開始"
+  }
+}

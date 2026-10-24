@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o?.name ? `${k}:${o.name}` : k) }),
+}));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post: vi.fn() } }));
+vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../catalog', async (orig) => {
+  const real = (await orig()) as Record<string, unknown>;
+  return {
+    ...real,
+    useIssueCatalog: () => ({
+      spaceId: 's1',
+      statuses: [],
+      labels: [],
+      properties: [],
+      members: [{ user_id: 'u1', role: 'owner', username: 'alice', display_name: 'Alice' }],
+      employees: [
+        { id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true },
+        { id: 'e2', name: 'Private Bot', avatar: '', owner_id: 'u2', archived_at: null, can_invoke: false },
+      ],
+      squads: [],
+      projects: [],
+      loaded: true,
+      refresh: () => {},
+      status: () => undefined,
+      actorName: (t: string, id: string) => (({ 'employee:e1': 'Eve', 'member:u1': 'Alice' }) as Record<string, string>)[`${t}:${id}`] ?? '',
+    }),
+  };
+});
+
+import { AssigneePicker } from '../pickers';
+import { needsRunConfirm } from '../runConfirm';
+import { issueQuery } from '../useIssues';
+
+afterEach(cleanup);
+
+describe('needsRunConfirm', () => {
+  const cat = (k: string) => (({ done: 'done', cancelled: 'closed', backlog: 'unstarted', todo: 'unstarted' }) as const)[k as 'done'];
+  const base = { status: 'todo', assignee_type: null, assignee_id: null };
+
+  it('asks when assigning to an employee or squad outside backlog', () => {
+    expect(needsRunConfirm(base, { ...base, assignee_type: 'employee', assignee_id: 'e1' }, cat)).toBe(true);
+    expect(needsRunConfirm(base, { ...base, assignee_type: 'squad', assignee_id: 's1' }, cat)).toBe(true);
+    expect(needsRunConfirm(null, { status: 'done', assignee_type: 'employee', assignee_id: 'e1' }, cat)).toBe(true);
+  });
+
+  it('does not ask for members, backlog, or unchanged assignee', () => {
+    expect(needsRunConfirm(base, { ...base, assignee_type: 'member', assignee_id: 'u1' }, cat)).toBe(false);
+    expect(needsRunConfirm(base, { status: 'backlog', assignee_type: 'employee', assignee_id: 'e1' }, cat)).toBe(false);
+    const assigned = { status: 'todo', assignee_type: 'employee', assignee_id: 'e1' };
+    expect(needsRunConfirm(assigned, { ...assigned, status: 'in_progress' }, cat)).toBe(false);
+  });
+
+  it('asks when leaving backlog to a non-terminal status with an agent assignee', () => {
+    const parked = { status: 'backlog', assignee_type: 'employee', assignee_id: 'e1' };
+    expect(needsRunConfirm(parked, { ...parked, status: 'todo' }, cat)).toBe(true);
+    expect(needsRunConfirm(parked, { ...parked, status: 'done' }, cat)).toBe(false);
+    expect(needsRunConfirm(parked, { ...parked, status: 'cancelled' }, cat)).toBe(false);
+  });
+});
+
+describe('issueQuery', () => {
+  it('joins lists and skips empties', () => {
+    expect(issueQuery({ status: ['todo', 'done'], assignee: ['none'], q: '  ', sort: 'priority' }, 'created')).toBe(
+      '?scope=created&status=todo%2Cdone&assignee=none&sort=priority&limit=500',
+    );
+  });
+});
+
+describe('AssigneePicker', () => {
+  it('lists members and employees and disables employees the viewer cannot invoke', () => {
+    const onChange = vi.fn();
+    render(<AssigneePicker type={null} id={null} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: 'field.assignee' }));
+    const blocked = screen.getByRole('option', { name: /Private Bot/ });
+    expect(blocked).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('option', { name: /Eve/ }));
+    expect(onChange).toHaveBeenCalledWith('employee', 'e1');
+  });
+});
