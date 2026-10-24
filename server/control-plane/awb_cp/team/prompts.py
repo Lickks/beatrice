@@ -250,6 +250,11 @@ def _available_commands(f: _Facts) -> str:
     )
     out += _issue_status_command(f)
     out += (
+        "- `issue_status {issue_id, status: \"cancelled\", duplicate_of: <original>}` — cancel an issue that "
+        "duplicates another and record the mark, so the original lists it; a plain cancel plus a comment leaves no "
+        "link.\n"
+    )
+    out += (
         "- `issue_wakeup_create` / `issue_wakeup_list` / `issue_wakeup_get` / `issue_wakeup_update` / "
         "`issue_wakeup_disable` / `issue_wakeup_trigger` / `issue_wakeup_delete` / `issue_wakeup_runs` / "
         "`issue_wakeup_events` — persist an event, condition or time wakeup on this issue, then finish the current run. "

@@ -9,7 +9,8 @@
 - ``GET    /team/v1/spaces/{id}/my-issues?scope=assigned|created|involved`` 同上，限定「我的」
 - ``POST   /team/v1/spaces/{id}/issues``         新建 → issue 视图 + ``trigger_outcomes``
 - ``GET    /team/v1/issues/{id}``                详情（多 ``attachments``、``reactions``）
-- ``PATCH  /team/v1/issues/{id}``                改（只改给出的字段，``null`` 清空）→ issue 视图 + ``trigger_outcomes``
+- ``PATCH  /team/v1/issues/{id}``                改（只改给出的字段，``null`` 清空）→ issue 视图 + ``trigger_outcomes``；
+  ``duplicate_of_issue_id`` 标为重复（状态同时改 cancelled，见 :func:`_prepare_duplicate_mark`）
 - ``DELETE /team/v1/issues/{id}``                删（任何成员）
 - ``GET    /team/v1/issues/{id}/children``       子任务 ``{issues, groups:[{stage, issue_ids, total, closed}]}``
 - ``POST   /team/v1/issues/{id}/labels`` ``{label_id}`` / ``DELETE /team/v1/issues/{id}/labels/{label_id}``
@@ -66,7 +67,7 @@ INTERNAL_FIELDS = ("origin_type", "origin_id")
 #: issue.updated 的 prev 快照里的列（外加 labels）
 TRACKED = (
     "title", "description", "status", "priority", "assignee_type", "assignee_id", "parent_id", "stage",
-    "project_id", "start_date", "due_date", "position", "properties_json",
+    "project_id", "start_date", "due_date", "position", "properties_json", "duplicate_of_issue_id",
 )
 PROPERTY_TYPES = ("text", "number", "select", "multi_select", "date", "checkbox", "url", "actor", "multi_actor")
 MAX_ACTIVE_PROPERTIES = 20
@@ -133,6 +134,8 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
     )
     for issue_id, label in rows:
         labels[issue_id].append(label_view(label))
+    originals = {o.id: o for o in session.scalars(select(tm.TeamIssue).where(
+        tm.TeamIssue.id.in_({live_duplicate_of(i) for i in issues} - {None})))}
     spaces: dict[str, tuple[str, dict[str, tm.TeamStatus]]] = {}
     out = []
     for issue in issues:
@@ -141,6 +144,7 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
             spaces[issue.space_id] = (space.issue_prefix if space else "", status_map(session, issue.space_id))
         prefix, statuses = spaces[issue.space_id]
         st = statuses.get(issue.status)
+        original = originals.get(live_duplicate_of(issue) or "")
         out.append({
             "id": issue.id,
             "space_id": issue.space_id,
@@ -168,12 +172,20 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
             "origin_id": issue.origin_id,
             "revision": int(issue.revision),
             "pr_auto_complete_disabled": bool(issue.pr_auto_complete_disabled),
+            "duplicate_of_issue_id": original.id if original else None,
+            "duplicate_of": {"id": original.id, "identifier": f"{prefix}-{original.number}", "title": original.title,
+                             "status": original.status} if original else None,
             "first_executed_at": issue.first_executed_at,
             "last_activity_at": issue.last_activity_at,
             "created_at": issue.created_at,
             "updated_at": issue.updated_at,
         })
     return out
+
+
+def live_duplicate_of(issue: tm.TeamIssue) -> str | None:
+    """重复标记只在任务是 cancelled 时算数（照 Multica duplicateOfPointer）。"""
+    return issue.duplicate_of_issue_id if issue.status == "cancelled" else None
 
 
 def issue_view(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
@@ -471,6 +483,10 @@ def _apply_fields(
     if "status" in changes and "position" not in f:
         issue.position = _top_position(session, issue.space_id, issue.status)
         changes.add("position")
+    # 离开 cancelled 就不再是重复（照 Multica UpdateIssue）
+    if issue.status != "cancelled" and issue.duplicate_of_issue_id:
+        issue.duplicate_of_issue_id = None
+        changes.add("duplicate_of_issue_id")
     return changes
 
 
@@ -530,6 +546,8 @@ def _record_changes(session: Session, issue: tm.TeamIssue, prev: dict[str, Any],
         record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type,
                         actor_id=actor_id, action=action, details=details)
 
+    if "duplicate_of_issue_id" in changes and _record_duplicate_mark(session, issue, prev, actor_type, actor_id):
+        changes = changes - {"status"}  # 重复动态已经说了状态去向，不再记 status_changed
     simple = (("status", "status_changed"), ("priority", "priority_changed"), ("title", "title_changed"),
               ("start_date", "start_date_changed"), ("due_date", "due_date_changed"),
               ("project_id", "project_changed"), ("parent_id", "parent_changed"))
@@ -541,6 +559,59 @@ def _record_changes(session: Session, issue: tm.TeamIssue, prev: dict[str, Any],
                                  "to_type": issue.assignee_type, "to_id": issue.assignee_id})
     if "description" in changes:
         rec("description_updated", {})
+
+
+def _record_duplicate_mark(session: Session, issue: tm.TeamIssue, prev: dict[str, Any], actor_type: str,
+                           actor_id: str) -> bool:
+    """照 Multica recordDuplicateMarkActivities：本任务记 duplicate_marked / duplicate_unmarked，原任务记
+    duplicate_added / duplicate_removed。返回本任务上是否写了一条。"""
+    def rec(issue_id: str, action: str, details: dict[str, Any]) -> None:
+        record_activity(session, space_id=issue.space_id, issue_id=issue_id, actor_type=actor_type,
+                        actor_id=actor_id, action=action, details=details)
+
+    me = {"duplicate_id": issue.id, "duplicate_identifier": identifier(session, issue)}
+    wrote = False
+    old = session.get(tm.TeamIssue, prev["duplicate_of_issue_id"]) if prev["duplicate_of_issue_id"] else None
+    if old is not None:
+        details = {"original_id": old.id, "original_identifier": identifier(session, old)}
+        if issue.status != prev["status"]:
+            details["to"] = issue.status
+        rec(issue.id, "duplicate_unmarked", details)
+        rec(old.id, "duplicate_removed", me)
+        wrote = True
+    new = session.get(tm.TeamIssue, issue.duplicate_of_issue_id) if issue.duplicate_of_issue_id else None
+    if new is not None:
+        rec(issue.id, "duplicate_marked", {"original_id": new.id, "original_identifier": identifier(session, new)})
+        rec(new.id, "duplicate_added", me)
+        wrote = True
+    return wrote
+
+
+def _prepare_duplicate_mark(session: Session, issue: tm.TeamIssue, f: dict[str, Any]) -> str | None:
+    """照 Multica parseDuplicateMark / lockAndCheckDuplicateMark：``duplicate_of_issue_id`` 把这次写入变成改状态为
+    cancelled 并记下原任务。只有一层：原任务自己不能是重复，已被别人标为重复的任务也不能再标。
+    取消标记就是把状态改离 cancelled。返回要记下的原任务 id。"""
+    if "duplicate_of_issue_id" not in f:
+        return None
+    target_id = f.pop("duplicate_of_issue_id")
+    if not target_id:
+        raise _bad("duplicate_of_issue_id cannot be null; change the status to remove a duplicate mark")
+    if target_id == issue.id:
+        raise _bad("an issue cannot be a duplicate of itself")
+    if f.get("status") not in (None, "cancelled"):
+        raise _bad("a duplicate is cancelled; status must be cancelled or omitted")
+    target = session.get(tm.TeamIssue, str(target_id))
+    if target is None or target.space_id != issue.space_id:
+        raise _bad("duplicate target not found in this team space", "team_issue_duplicate_target_not_found")
+    if live_duplicate_of(target):
+        raise TeamConflict("the target issue is itself a duplicate; mark this issue as a duplicate of its original "
+                           "instead", "team_issue_duplicate_target_is_duplicate")
+    if session.scalar(select(tm.TeamIssue.id).where(tm.TeamIssue.duplicate_of_issue_id == issue.id,
+                                                    tm.TeamIssue.status == "cancelled").limit(1)):
+        raise TeamConflict("other issues are marked as duplicates of this issue; remove those marks first",
+                           "team_issue_has_duplicates")
+    f["status"] = "cancelled"
+    return target.id
 
 
 # ---------------------------------------------------------------------------
@@ -607,18 +678,22 @@ def update_issue(
     expected_revision: int | None = None, stop_previous_assignee_runs: bool = False,
 ) -> tm.TeamIssue:
     """改任务：只动 ``fields`` 里给出的字段，``None`` 清空可空字段；``properties`` 是合并补丁（值 ``None`` 删除）、
-    ``label_ids`` 是整组替换、``attachment_ids`` 是追加。没有实际变化时不写库、不发事件。
+    ``label_ids`` 是整组替换、``attachment_ids`` 是追加、``duplicate_of_issue_id`` 标为重复。没有实际变化时不写库、不发事件。
     ``stop_previous_assignee_runs``：这次改状态触发工作流交接时，停掉上一位负责人的运行（第 15 项）。"""
     issue = get_issue(session, issue_id)
     if expected_revision is not None and int(expected_revision) != int(issue.revision):
         raise TeamConflict("issue was changed by someone else; reload and retry", "team_issue_revision_conflict",
                            data={"issue": issue_view(session, issue)})
     f = dict(fields)
+    duplicate_of = _prepare_duplicate_mark(session, issue, f)
     _workflow_hook(session, ctx, issue, f, is_create=False, actor_type=actor_type, actor_id=actor_id, run_id=run_id,
                    stop_previous_assignee_runs=stop_previous_assignee_runs)
     labels, attachments = f.pop("label_ids", None), f.pop("attachment_ids", None)
     prev = _snapshot(session, issue)
     changes = _apply_fields(session, issue, f, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
+    if duplicate_of and issue.status == "cancelled" and issue.duplicate_of_issue_id != duplicate_of:
+        issue.duplicate_of_issue_id = duplicate_of
+        changes.add("duplicate_of_issue_id")
     if labels is not None and _set_labels(session, issue, labels):
         changes.add("labels")
     if link_attachments(session, space_id=issue.space_id, issue_id=issue.id, comment_id=None, blob_ids=attachments,
@@ -659,7 +734,21 @@ def delete_issue(session: Session, ctx: TeamContext, issue_id: str, *, actor_typ
     session.execute(delete(tm.TeamActivity).where(tm.TeamActivity.issue_id == issue.id))
     session.execute(delete(tm.TeamSubscriber).where(tm.TeamSubscriber.issue_id == issue.id))
     session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "issue", tm.TeamPin.item_id == issue.id))
+    session.execute(delete(tm.TeamIssueDependency).where(or_(tm.TeamIssueDependency.issue_id == issue.id,
+                                                             tm.TeamIssueDependency.depends_on_issue_id == issue.id)))
     now = iso()
+    gone = {"original_id": issue.id, "original_identifier": identifier(session, issue), "reason": "original_deleted"}
+    for dup in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.duplicate_of_issue_id == issue.id)):
+        was_live = live_duplicate_of(dup)
+        dup.duplicate_of_issue_id = None
+        dup.revision = int(dup.revision) + 1
+        dup.updated_at = now
+        if was_live:
+            record_activity(session, space_id=dup.space_id, issue_id=dup.id, actor_type=actor_type, actor_id=actor_id,
+                            action="duplicate_unmarked", details=gone)
+        publish(session, "issue:updated", {"issue": issue_view(session, dup), "issue_revision": int(dup.revision),
+                                           "changes": ["duplicate_of_issue_id"]},
+                space_id=dup.space_id, actor_type=actor_type, actor_id=actor_id)
     for child in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.parent_id == issue.id)):
         child.parent_id, child.stage = None, None
         child.revision = int(child.revision) + 1
@@ -962,8 +1051,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         outcomes: list[Any] = []
         with ctx.session() as session:
             load_issue_for_user(session, issue_id, user["id"])
+            fields = _issue_body(body)
+            if "duplicate_of_issue_id" in body:
+                fields["duplicate_of_issue_id"] = body["duplicate_of_issue_id"]
             issue = update_issue(session, ctx, issue_id, actor_type=ACTOR_MEMBER, actor_id=user["id"],
-                                 fields=_issue_body(body), suppress_run=bool(body.get("suppress_run")),
+                                 fields=fields, suppress_run=bool(body.get("suppress_run")),
                                  outcomes=outcomes, expected_revision=body.get("expected_revision"),
                                  stop_previous_assignee_runs=bool(body.get("stop_previous_assignee_runs")))
             return ok({**issue_detail(session, issue), "trigger_outcomes": outcomes})
