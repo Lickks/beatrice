@@ -2668,6 +2668,33 @@ export class ClaudeCodeAgent extends BaseAgent {
     /** 当前分片的起始壁钟时刻;片尾据此识别系统挂起。 */
     let upstreamResponseIdleSliceStartedAt = 0;
     const pendingToolIds: Set<string> = new Set();
+    async function withRemoteApprovalIdleGuard(
+      rawParams: unknown,
+      approve: () => Promise<unknown>,
+    ): Promise<unknown> {
+      // 远端 daemon 的 canUseTool 不经本地回调；requestId 就是 SDK 的 toolUseID，
+      // 完整 assistant 消息到达前工具参数已经可执行。
+      const toolUseId = (rawParams as { requestId?: unknown } | null)?.requestId;
+      const generation = turnState.generation;
+      const tracked = !closed && turnInFlight && typeof toolUseId === 'string' && toolUseId.length > 0;
+      if (tracked) {
+        pendingToolIds.add(toolUseId);
+        clearUpstreamResponseIdle();
+      }
+      let awaitingToolResult = false;
+      try {
+        const result = await approve();
+        const decision = result as { kind?: string; behavior?: string } | null;
+        awaitingToolResult = decision?.behavior === 'allow' || decision?.kind === 'ask_user_question';
+        return result;
+      } finally {
+        // 放行的工具等 tool_result 再恢复计时；拒绝 / 失败可能永远等不到 tool_result，
+        // 这里恢复。已清掉的 id 不再补回，旧审批也不能动下一轮的 pending 工具。
+        if (!awaitingToolResult && tracked && turnState.generation === generation && pendingToolIds.delete(toolUseId)) {
+          armUpstreamResponseIdle();
+        }
+      }
+    }
     function clearUpstreamResponseIdle(): void {
       if (upstreamResponseIdleTimer) {
         clearTimeout(upstreamResponseIdleTimer);
@@ -3179,7 +3206,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           // daemon session 并等它退出,再走 start,不得复用旧 query。
           // 首次 build 不带 → host 保持 attach(app 重启后接回活着的会话)。
           ...(extra?.forceFreshQuery ? { forceFreshQuery: true } : {}),
-          onApprovalRequest: async (rawParams: unknown) => {
+          onApprovalRequest: (rawParams: unknown) => withRemoteApprovalIdleGuard(rawParams, async () => {
             // 必须赶在 daemon 的 30 分钟 server-request 超时之前回应:桌面赢下这个
             // 竞态,才能给出结构化的 deny 并清掉卡片;反过来(桌面等得比 daemon 久)
             // 用户手上会留一张已经没人接的死卡。29 / 30 分钟留一分钟余量。
@@ -3438,7 +3465,7 @@ export class ClaudeCodeAgent extends BaseAgent {
                 ? formatPermissionDenial(isSystemPermissionDenialReason(decision.reason) ? 'system' : 'user', decision.reason)
                 : decision.reason,
             };
-          },
+          }),
           onSubagentModelAccessRequest: async (rawParams: unknown) => {
             const params = typeof rawParams === 'object' && rawParams !== null
               ? rawParams as Record<string, unknown>
@@ -4866,9 +4893,19 @@ export class ClaudeCodeAgent extends BaseAgent {
                 }
                 completeTranslatedTurnEnd();
               },
-              onToolUseStart: (id: string) => {
-                pendingToolIds.add(id);
-                clearUpstreamResponseIdle();
+              onToolUseStart: (
+                id: string,
+                _toolName?: unknown,
+                _input?: unknown,
+                _parentToolUseId?: string,
+                inputStreaming?: boolean,
+              ) => {
+                // content_block_start 早于 input_json_delta：完整参数交付前上游仍在
+                // 生成，不能停表。审批等待由 withRemoteApprovalIdleGuard 单独暂停。
+                if (!inputStreaming) {
+                  pendingToolIds.add(id);
+                  clearUpstreamResponseIdle();
+                }
               },
               onToolResultDone: (id: string) => {
                 pendingToolIds.delete(id);
