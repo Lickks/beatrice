@@ -53,6 +53,8 @@ def space_with_employees(cp: Cp, owner: Node) -> Iterator[tuple[str, list[dict[s
 def lab_model(owner: Node, sid: str, engine: str) -> str:
     """和 bridge.pick_cheap_model 同口径：lab 网关上 deepseek 常 500，优先 glm / flash。"""
     ids = [m["id"] for m in must(team("GET", f"/spaces/{sid}/models?engine={engine}", owner), "列模型")["models"]]
+    if not ids:  # marcus 的模型分组可能没绑这个引擎在当前认证模式下的模型；网关两引擎同一份清单
+        ids = [m["id"] for m in must(team("GET", f"/spaces/{sid}/models?engine=claude", owner), "列模型")["models"]]
     for hint in ("glm", "flash", "mini", "haiku"):
         for mid in ids:
             if hint in mid.lower():
