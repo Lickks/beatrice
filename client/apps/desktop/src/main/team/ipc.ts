@@ -3,6 +3,7 @@
  *
  * - `team:request`(method, path, body)  → 服务端 `result`
  * - `team:upload`(spaceId, {filePath} | {filename, contentType, base64}) → blob 视图
+ * - `team:uploadFolder`(spaceId, folderPath) → 本机文件夹打成 zip（同「导入本机文件夹」的跳过规则）传成 blob
  * - `team:openBlob`(blobId, filename)   → 下载到临时目录并用系统程序打开
  * - `team:events:start`()               → 开实时流，之后收 `team:event`
  */
@@ -12,6 +13,13 @@ import path from 'node:path';
 
 import { ipcMain, shell } from 'electron';
 
+import {
+  cleanupPackedFolderArchive,
+  FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
+  isFolderZipTooLargeError,
+  packLocalFolderToZip,
+} from '../awb/folderZip.js';
+import { describeTooLarge } from '../awb/importLocalFolder.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { teamEventStream } from './teamEvents.js';
 import {
@@ -25,6 +33,33 @@ import {
 } from './teamHttp.js';
 
 let registered = false;
+
+/** 空文件夹也要传一个合法的 zip（只有 end-of-central-directory 记录）。 */
+const EMPTY_ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]);
+
+/** 把本机文件夹打成 zip 传成团队空间的 blob（项目资源「从本机文件夹上传」）。 */
+export async function uploadFolderAsBlob(spaceId: string, folderPath: string): Promise<unknown> {
+  if (!spaceId) throw new TeamHttpError('spaceId required', 'invalid_params', 400);
+  const st = await fs.stat(folderPath).catch(() => null);
+  if (!st?.isDirectory()) throw new TeamHttpError('folder not found', 'invalid_params', 400);
+  let packed;
+  try {
+    packed = await packLocalFolderToZip(folderPath, { skipDirNames: FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES });
+  } catch (error) {
+    if (isFolderZipTooLargeError(error)) throw new TeamHttpError(describeTooLarge(error, '上传'), 'fs_too_large', 413);
+    throw error;
+  }
+  try {
+    const data = packed.archivePath ? await fs.readFile(packed.archivePath) : EMPTY_ZIP;
+    return await teamUploadBlob(spaceId, {
+      filename: `${path.basename(folderPath) || 'folder'}.zip`,
+      contentType: 'application/zip',
+      data,
+    });
+  } finally {
+    await cleanupPackedFolderArchive(packed.archivePath);
+  }
+}
 
 /** IPC 错误带 code/status 回到渲染进程（Electron 只透传 message，这里编码进去）。 */
 function rethrow(error: unknown): never {
@@ -69,6 +104,18 @@ export function registerTeamIpc(): void {
         contentType: file.contentType,
         data: Buffer.from(file.base64, 'base64'),
       });
+    } catch (error) {
+      rethrow(error);
+    }
+  });
+
+  ipcMain.handle('team:uploadFolder', async (event, spaceIdRaw: unknown, folderRaw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    try {
+      return await uploadFolderAsBlob(
+        typeof spaceIdRaw === 'string' ? spaceIdRaw : '',
+        typeof folderRaw === 'string' ? folderRaw : '',
+      );
     } catch (error) {
       rethrow(error);
     }

@@ -1,1 +1,102 @@
-{}
+{
+  "page": {
+    "title": "Projects",
+    "new": "New project",
+    "search": "Search projects",
+    "empty": "No projects yet. A project groups related issues under one goal.",
+    "noMatch": "No matching projects",
+    "rowMenu": "Project actions"
+  },
+  "field": {
+    "title": "Name",
+    "icon": "Icon",
+    "description": "Description",
+    "status": "Status",
+    "priority": "Priority",
+    "lead": "Lead",
+    "startDate": "Start date",
+    "dueDate": "Due date",
+    "progress": "Progress",
+    "issues": "Issues",
+    "createdAt": "Created"
+  },
+  "status": {
+    "planned": "Planned",
+    "in_progress": "In progress",
+    "paused": "Paused",
+    "completed": "Completed",
+    "cancelled": "Cancelled"
+  },
+  "priority": {
+    "urgent": "Urgent",
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low",
+    "none": "No priority"
+  },
+  "lead": {
+    "none": "No lead",
+    "members": "Members",
+    "employees": "Digital employees"
+  },
+  "action": {
+    "cancel": "Cancel",
+    "save": "Save",
+    "create": "Create",
+    "remove": "Remove",
+    "delete": "Delete",
+    "deleteTitle": "Delete project \"{{name}}\"?",
+    "deleteHint": "Its issues stay in the team space and are no longer linked to a project. The description, status and resources are deleted permanently.",
+    "pin": "Pin to sidebar",
+    "unpin": "Unpin",
+    "edit": "Edit"
+  },
+  "detail": {
+    "properties": "Properties",
+    "descriptionHint": "Provided to digital employees as project context on every run in this project.",
+    "noDescription": "No description",
+    "notFound": "This project does not exist or was deleted.",
+    "issues": "Issues",
+    "newIssue": "New issue",
+    "newIssuePlaceholder": "Issue title",
+    "noIssues": "No issues in this project yet"
+  },
+  "resource": {
+    "title": "Resources",
+    "add": "Add resource",
+    "edit": "Edit resource",
+    "remove": "Remove resource",
+    "none": "No resources. Add a Git repository, a folder or an SSH project so digital employees know where to work.",
+    "choice": {
+      "git": "Git repository",
+      "upload": "Local folder",
+      "empty": "Empty folder",
+      "ssh": "SSH project"
+    },
+    "gitUrl": "Git URL",
+    "gitHint": "Cloned into the digital employee's own workspace with its own credentials (GITLAB_TOKEN or ~/.ssh). Do not put tokens in the URL.",
+    "gitRef": "Branch, tag or commit (optional)",
+    "folder": "Folder",
+    "uploadHint": "The folder is zipped (node_modules, build output etc. skipped) and uploaded; each digital employee gets its own copy.",
+    "pickFolder": "Choose folder…",
+    "emptyHint": "An empty folder in the digital employee's workspace.",
+    "host": "SSH host",
+    "hostHint": "Hosts are registered per digital employee — register SSH hosts on the digital employee's settings page.",
+    "dir": "Directory",
+    "dirHint": "Absolute path on the remote machine.",
+    "label": "Label (optional)",
+    "kind": {
+      "git": "AWB · Git",
+      "upload": "AWB · Upload",
+      "empty": "AWB · Empty",
+      "ssh": "SSH"
+    },
+    "type": "Resource type"
+  },
+  "mode": {
+    "worktree": "Parallel",
+    "in_place": "In place",
+    "worktreeHint": "Each issue gets its own worktree on branch agent/<digital employee>/<issue>; runs can go in parallel.",
+    "in_placeHint": "Runs work directly in the folder; only one run at a time, later runs wait."
+  }
+}

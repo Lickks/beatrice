@@ -1,0 +1,243 @@
+/**
+ * 添加 / 编辑项目资源（Multica project-resources-section + github-ref-dialog 的 Beatrice 版）：
+ *
+ * - AWB 项目：从 Git 仓库（地址 + 可选 ref）/ 从本机文件夹上传（main 打 zip 传 blob）/ 空目录
+ * - SSH 项目：主机 id + 绝对目录；主机是数字员工自己 ~/.ssh 里登记的，候选取自能看到的员工
+ */
+import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+
+import { teamApi } from '../api';
+import { Field, ProjectDialog } from './controls';
+import { type ResourceInput, type TeamProjectResource, resourceMode } from './model';
+
+type Choice = 'git' | 'upload' | 'empty' | 'ssh';
+
+interface HostCandidate {
+  id: string;
+  label: string;
+}
+
+function initialChoice(res?: ResourceInput): Choice {
+  if (!res) return 'git';
+  if (res.kind === 'ssh') return 'ssh';
+  return 'source' in res.ref ? res.ref.source : 'git';
+}
+
+function str(ref: unknown, key: string): string {
+  const value = (ref as Record<string, unknown> | undefined)?.[key];
+  return typeof value === 'string' ? value : '';
+}
+
+async function loadHostCandidates(spaceId: string): Promise<HostCandidate[]> {
+  const employees = await teamApi.get<Array<{ id: string; name: string }>>(`/team/v1/spaces/${spaceId}/employees`).catch(() => []);
+  const lists = await Promise.all(
+    employees.map((e) =>
+      teamApi
+        .get<Array<{ id: string; host: string; user?: string; port?: number }>>(`/team/v1/employees/${e.id}/ssh-hosts`)
+        .then((hosts) => (Array.isArray(hosts) ? hosts : []).map((h) => ({ id: h.id, label: `${e.name} · ${h.user ? `${h.user}@` : ''}${h.host}` })))
+        .catch(() => [] as HostCandidate[]),
+    ),
+  );
+  const seen = new Set<string>();
+  return lists.flat().filter((h) => (seen.has(h.id) ? false : (seen.add(h.id), true)));
+}
+
+export function ResourceDialog({
+  open,
+  onOpenChange,
+  spaceId,
+  initial,
+  onSubmit,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  spaceId: string;
+  /** 编辑时传入；类型（AWB / SSH）不能改 */
+  initial?: TeamProjectResource;
+  onSubmit: (input: ResourceInput) => Promise<void>;
+}) {
+  const { t } = useTranslation('teamProjects');
+  const [choice, setChoice] = useState<Choice>(initialChoice(initial));
+  const [gitUrl, setGitUrl] = useState('');
+  const [gitRef, setGitRef] = useState('');
+  const [blob, setBlob] = useState<{ id: string; name: string } | null>(null);
+  const [hostId, setHostId] = useState('');
+  const [dir, setDir] = useState('');
+  const [label, setLabel] = useState('');
+  const [hosts, setHosts] = useState<HostCandidate[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const ref = initial?.ref;
+    setChoice(initialChoice(initial));
+    setGitUrl(str(ref, 'git_url'));
+    setGitRef(str(ref, 'ref'));
+    setBlob(str(ref, 'blob_id') ? { id: str(ref, 'blob_id'), name: initial?.label ?? '' } : null);
+    setHostId(str(ref, 'host_id'));
+    setDir(str(ref, 'dir'));
+    setLabel(initial?.label ?? '');
+    setError('');
+  }, [open, initial]);
+
+  useEffect(() => {
+    if (open && choice === 'ssh') void loadHostCandidates(spaceId).then(setHosts);
+  }, [open, choice, spaceId]);
+
+  const pickFolder = async () => {
+    setError('');
+    const picked = await window.electronAPI.showOpenDirectoryDialog();
+    if (picked.canceled || !picked.path) return;
+    setBusy(true);
+    try {
+      const uploaded = (await window.electronAPI.team.uploadFolder(spaceId, picked.path)) as { id: string; filename: string };
+      const name = picked.path.split(/[\\/]/).filter(Boolean).pop() ?? uploaded.filename;
+      setBlob({ id: uploaded.id, name });
+      if (!label) setLabel(name);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const build = (): ResourceInput | null => {
+    const base = { label: label.trim() || undefined };
+    if (choice === 'git') return gitUrl.trim() ? { ...base, kind: 'awb', ref: { source: 'git', git_url: gitUrl.trim(), ...(gitRef.trim() ? { ref: gitRef.trim() } : {}) } } : null;
+    if (choice === 'upload') return blob ? { ...base, kind: 'awb', ref: { source: 'upload', blob_id: blob.id } } : null;
+    if (choice === 'empty') return { ...base, kind: 'awb', ref: { source: 'empty' } };
+    const host = hosts.find((h) => h.id === hostId.trim());
+    return hostId.trim() && dir.trim()
+      ? { ...base, kind: 'ssh', ref: { host_id: hostId.trim(), dir: dir.trim(), ...(host ? { host_label: host.label } : {}) } }
+      : null;
+  };
+  const input = build();
+
+  const submit = async () => {
+    if (!input) return;
+    setBusy(true);
+    setError('');
+    try {
+      await onSubmit(input);
+      onOpenChange(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const choices: Choice[] = initial ? (initial.kind === 'ssh' ? ['ssh'] : ['git', 'upload', 'empty']) : ['git', 'upload', 'empty', 'ssh'];
+
+  return (
+    <ProjectDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={initial ? t('resource.edit') : t('resource.add')}
+      footer={
+        <>
+          <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
+            {t('action.cancel')}
+          </Button>
+          <Button variant="primary" size="sm" disabled={!input || busy} loading={busy} onClick={() => void submit()}>
+            {t('action.save')}
+          </Button>
+        </>
+      }
+    >
+      {choices.length > 1 && (
+        <div className="mb-3">
+          <SegmentedControl<Choice>
+            value={choice}
+            onValueChange={setChoice}
+            options={choices.map((c) => ({ value: c, label: t(`resource.choice.${c}`) }))}
+            fullWidth
+            aria-label={t('resource.type')}
+          />
+        </div>
+      )}
+
+      {choice === 'git' && (
+        <>
+          <Field label={t('resource.gitUrl')} hint={t('resource.gitHint')}>
+            <Input value={gitUrl} onChange={setGitUrl} size="md" placeholder="https://gitlab.example.com/team/app.git" ariaLabel={t('resource.gitUrl')} />
+          </Field>
+          <Field label={t('resource.gitRef')}>
+            <Input value={gitRef} onChange={setGitRef} size="md" placeholder="main" ariaLabel={t('resource.gitRef')} />
+          </Field>
+        </>
+      )}
+
+      {choice === 'upload' && (
+        <Field label={t('resource.folder')} hint={t('resource.uploadHint')}>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" loading={busy} onClick={() => void pickFolder()}>
+              {t('resource.pickFolder')}
+            </Button>
+            {blob && <span className="truncate text-sm">{blob.name || blob.id}</span>}
+          </div>
+        </Field>
+      )}
+
+      {choice === 'empty' && <p className="mb-3 text-sm text-muted-foreground">{t('resource.emptyHint')}</p>}
+
+      {choice === 'ssh' && (
+        <>
+          <Field label={t('resource.host')} hint={t('resource.hostHint')}>
+            <Input value={hostId} onChange={setHostId} size="md" mono ariaLabel={t('resource.host')} list="team-project-ssh-hosts" />
+            <datalist id="team-project-ssh-hosts">
+              {hosts.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.label}
+                </option>
+              ))}
+            </datalist>
+          </Field>
+          <Field label={t('resource.dir')} hint={t('resource.dirHint')}>
+            <Input value={dir} onChange={setDir} size="md" mono placeholder="/data/project" ariaLabel={t('resource.dir')} />
+          </Field>
+        </>
+      )}
+
+      <Field label={t('resource.label')}>
+        <Input value={label} onChange={setLabel} size="md" ariaLabel={t('resource.label')} />
+      </Field>
+
+      {input && <ModeBadge input={input} withHint />}
+      {error && <p className="mt-2 text-sm text-[var(--error-fg)]">{error}</p>}
+    </ProjectDialog>
+  );
+}
+
+/** 模式徽标：Git = 并行，其余 = 原地。 */
+export function ModeBadge({ input, withHint = false }: { input: ResourceInput; withHint?: boolean }) {
+  const { t } = useTranslation('teamProjects');
+  const mode = resourceMode(input);
+  return (
+    <div className="mt-1">
+      <span
+        className="inline-flex items-center rounded-full border border-[var(--border-default)] px-2 py-0.5 text-[11px] text-muted-foreground"
+        title={t(`mode.${mode}Hint`)}
+        data-testid="resource-mode"
+      >
+        {t(`mode.${mode}`)}
+      </span>
+      {withHint && <p className="mt-1 text-xs text-muted-foreground">{t(`mode.${mode}Hint`)}</p>}
+    </div>
+  );
+}
+
+/** 资源一行的主文案：AWB·Git 地址+ref、AWB·上传、AWB·空目录、SSH·主机+目录。 */
+export function resourceSummary(res: ResourceInput, t: (key: string) => string): { kind: string; detail: string } {
+  const ref = res.ref as Record<string, string>;
+  if (res.kind === 'ssh') return { kind: t('resource.kind.ssh'), detail: `${ref.host_label || ref.host_id}:${ref.dir}` };
+  if (ref.source === 'git') return { kind: t('resource.kind.git'), detail: ref.ref ? `${ref.git_url} @ ${ref.ref}` : ref.git_url };
+  if (ref.source === 'upload') return { kind: t('resource.kind.upload'), detail: res.label || ref.blob_id };
+  return { kind: t('resource.kind.empty'), detail: res.label || '' };
+}

@@ -196,3 +196,36 @@ def test_issue_branch_is_a_safe_git_ref() -> None:
     assert issue_branch("Eve Zhang!", "chat-ab12") == "agent/eve-zhang/chat-ab12"
     assert issue_branch("数字员工", "") == "agent/agent/task"
     assert len(issue_branch("x" * 80, "y" * 80)) == len("agent/") + 30 + 1 + 30
+
+
+def test_service_functions_for_tools_use_employee_owner_role() -> None:
+    import pytest
+
+    from awb_cp.team.core import TeamForbidden
+
+    x = setup()
+    svc = x.h.ctx.services["projects"]
+    with x.h.ctx.session() as s:
+        row = svc.create_project(s, x.h.ctx, space_id="tsp", actor_type="employee", actor_id=x.emp,
+                                 fields={"title": "By AI", "resources": [{"kind": "awb", "ref": {"source": "empty"}}]})
+        res = svc.add_resource(s, x.h.ctx, row.id, actor_type="employee", actor_id=x.emp,
+                               fields={"kind": "ssh", "ref": {"host_id": "h", "dir": "/d"}})
+        svc.update_resource(s, x.h.ctx, res.id, actor_type="employee", actor_id=x.emp, fields={"label": "eda"})
+        svc.update_project(s, x.h.ctx, row.id, actor_type="employee", actor_id=x.emp, fields={"status": "paused"})
+        svc.remove_resource(s, x.h.ctx, res.id, actor_type="employee", actor_id=x.emp)
+        project_id = row.id
+        assert row.created_by == x.emp and row.status == "paused"
+    # 员工的所有者是 alice（owner）→ 能删；换成 bob 当所有者（member）→ 403
+    with x.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).owner_id = x.bob["id"]
+    with pytest.raises(TeamForbidden):
+        with x.h.ctx.session() as s:
+            svc.delete_project(s, x.h.ctx, project_id, actor_type="employee", actor_id=x.emp)
+    with x.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).owner_id = x.alice["id"]
+    with x.h.ctx.session() as s:
+        svc.delete_project(s, x.h.ctx, project_id, actor_type="employee", actor_id=x.emp)
+    evs = x.h.client.get("/team/v1/events/poll?after=0", headers=x.alice["headers"]).json()["result"]["events"]
+    proj = [e for e in evs if e["type"].startswith("project")]
+    assert {e["actor_type"] for e in proj} == {"employee"}
+    assert [e["type"] for e in proj][-1] == "project:deleted"

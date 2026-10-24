@@ -1161,6 +1161,8 @@ interface ElectronAPI {
         | { filePath: string; filename?: string; contentType?: string }
         | { filename: string; contentType?: string; base64: string },
     ) => Promise<unknown>;
+    /** 本机文件夹打成 zip 传成 blob（项目资源「从本机文件夹上传」），返回 blob 视图 */
+    uploadFolder: (spaceId: string, folderPath: string) => Promise<unknown>;
     openBlob: (blobId: string, filename: string) => Promise<{ path: string }>;
     startEvents: () => Promise<boolean>;
     onEvent: (callback: (frame: unknown) => void) => () => void;
