@@ -123,6 +123,8 @@ export type ControlPlaneOperator = {
   username: string;
   display_name?: string | null;
   active: boolean;
+  /** human = 真人；ai = 数字员工（不能登录，由团队空间成员创建） */
+  kind?: "human" | "ai";
   home_node_id?: string | null;
   home_node_name?: string | null;
   unix_user?: string | null;
