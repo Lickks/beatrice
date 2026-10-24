@@ -390,7 +390,8 @@ class TeamRunner:
         claude_dir.mkdir(parents=True, exist_ok=True)
         wanted: set[str] = set()
         for skill in skills:
-            slug = "team-" + skill_slug(str(skill.get("name") or ""))
+            # 控制面给的 slug 已去重（中文名、撞名）；老控制面没给就按名字算
+            slug = "team-" + skill_slug(str(skill.get("slug") or skill.get("name") or ""))
             wanted.add(slug)
             target = agents_dir / slug
             if target.exists() and not target.is_symlink():

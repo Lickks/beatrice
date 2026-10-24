@@ -1,0 +1,99 @@
+"""节点侧 Skills：从数字员工工位复制（awb_node/team/skills_ops.py）与落地（runner.materialize_skills）。"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from awb_common.node_ops import NodeOpsError
+from awb_node.team import ADMIN_MODULES, install_admin_handlers, skills_ops
+from awb_node.team.runner import TeamRunner
+
+
+def _setup(tmp_path: Path) -> tuple[dict[str, Any], Path]:
+    home = tmp_path / "operators" / "emp" / "home"
+    home.mkdir(parents=True)
+    op = SimpleNamespace(home_dir=str(home), personal_root=str(home.parent), unix_uid=os.getuid(),
+                         unix_gid=os.getgid())
+
+    def resolve(params: dict[str, Any]) -> Any:
+        if params["user_id"] != "user_emp":
+            raise NodeOpsError("user not found", "not_found")
+        return op
+
+    node_ops = SimpleNamespace(_operator=resolve, extra_handlers={})
+    return skills_ops.admin_handlers(node_ops), home
+
+
+def _skill(base: Path, name: str, body: str = "---\ndescription: D\n---\nbody") -> Path:
+    d = base / name
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text(body)
+    return d
+
+
+def test_installed_into_node_admin_handlers() -> None:
+    assert "skills_ops" in ADMIN_MODULES
+    node_ops = SimpleNamespace(_operator=None, extra_handlers={}, store=None, ccmgr=None, codex=None, settings=None)
+    install_admin_handlers(node_ops)
+    assert {"team_skill_list_local", "team_skill_read_local"} <= set(node_ops.extra_handlers)
+
+
+def test_list_local_skips_team_skills_and_symlinked_duplicates(tmp_path: Path) -> None:
+    h, home = _setup(tmp_path)
+    notes = _skill(home / ".agents" / "skills", "notes")
+    _skill(home / ".agents" / "skills", "team-review")
+    _skill(home / ".codex" / "skills", "codex-only")
+    (home / ".claude" / "skills").mkdir(parents=True)
+    (home / ".claude" / "skills" / "notes").symlink_to(notes)
+    _skill(home / ".claude" / "skills", "cc-only")
+    listed = h["team_skill_list_local"]({"user_id": "user_emp"})["skills"]
+    assert [(s["name"], s["provider"], s["path"], s["description"]) for s in listed] == [
+        ("cc-only", "claude", ".claude/skills/cc-only", "D"),
+        ("notes", "claude", ".claude/skills/notes", "D"),
+        ("codex-only", "codex", ".codex/skills/codex-only", "D"),
+    ]
+    with pytest.raises(NodeOpsError):
+        h["team_skill_list_local"]({"user_id": "someone"})
+
+
+def test_read_local_snapshots_text_files_inside_home_only(tmp_path: Path) -> None:
+    h, home = _setup(tmp_path)
+    d = _skill(home / ".agents" / "skills", "notes", "Take notes.")
+    (d / "templates").mkdir()
+    (d / "templates" / "a.md").write_text("A")
+    (d / ".hidden").write_text("x")
+    (d / "logo.bin").write_bytes(b"\xff\xfe\x00")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("root only")
+    (d / "leak.md").symlink_to(secret)
+    got = h["team_skill_read_local"]({"user_id": "user_emp", "path": ".agents/skills/notes"})
+    assert (got["name"], got["provider"], got["path"], got["content"]) == (
+        "notes", "agents", ".agents/skills/notes", "Take notes.")
+    assert got["files"] == [{"path": "templates/a.md", "content": "A"}]
+    for bad in ("../../secret.txt", ".ssh", "/etc"):
+        with pytest.raises(NodeOpsError):
+            h["team_skill_read_local"]({"user_id": "user_emp", "path": bad})
+    (home / ".agents" / "skills" / "empty").mkdir()
+    with pytest.raises(NodeOpsError):
+        h["team_skill_read_local"]({"user_id": "user_emp", "path": ".agents/skills/empty"})
+
+
+def test_materialize_uses_control_plane_slug(tmp_path: Path) -> None:
+    _h, home = _setup(tmp_path)
+    op = SimpleNamespace(home_dir=str(home), unix_uid=os.getuid(), unix_gid=os.getgid())
+    runner = object.__new__(TeamRunner)
+    _skill(home / ".agents" / "skills", "team-stale")
+    runner.materialize_skills(op, [
+        {"name": "代码审查", "slug": "skill-abc12345", "content": "A", "files": [{"path": "t/x.md", "content": "X"}]},
+        {"name": "代码规范", "slug": "skill-def67890", "content": "B", "files": []},
+    ])
+    agents = home / ".agents" / "skills"
+    assert sorted(p.name for p in agents.iterdir()) == ["team-skill-abc12345", "team-skill-def67890"]
+    assert (agents / "team-skill-abc12345" / "t" / "x.md").read_text() == "X"
+    link = home / ".claude" / "skills" / "team-skill-def67890"
+    assert link.is_symlink() and (link / "SKILL.md").read_text() == "B"

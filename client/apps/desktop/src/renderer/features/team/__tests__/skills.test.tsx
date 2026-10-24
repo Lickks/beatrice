@@ -1,0 +1,228 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn(), upload: vi.fn() }));
+const confirm = vi.hoisted(() => vi.fn(async () => true));
+const navigate = vi.hoisted(() => vi.fn());
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
+}));
+vi.mock('react-router-dom', async (orig) => ({
+  ...(await orig<typeof import('react-router-dom')>()),
+  useNavigate: () => navigate,
+}));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:alice' } }) }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
+vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
+vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
+
+import { TeamApiError } from '../api';
+import { SkillDetailPage } from '../pages/SkillDetailPage';
+import { SkillsPage } from '../pages/SkillsPage';
+import { CreateSkillDialog } from '../skills/CreateSkillDialog';
+import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
+
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+const SKILL = {
+  id: 'sk1', space_id: 's1', name: 'review', description: 'Review code', origin: null, created_by: 'u-alice',
+  created_by_name: 'Alice', created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-02T00:00:00Z',
+  employee_count: 2, can_manage: true,
+};
+const DETAIL = {
+  ...SKILL, origin: { type: 'github', source_url: 'https://github.com/a/b' }, content: '# Review',
+  files: [{ id: 'f1', path: 'refs/a.md', content: 'A', size: 1 }],
+  employees: [{ id: 'e1', name: 'Eve', avatar: '', enabled: true, can_manage: true }],
+};
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+  Element.prototype.scrollIntoView ??= () => {};
+  for (const fn of Object.values(api)) fn.mockReset();
+  confirm.mockClear();
+  navigate.mockClear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe('SkillsPage', () => {
+  it('lists skills with source and attached count, filters, and opens a row', async () => {
+    api.get.mockResolvedValue([SKILL, { ...SKILL, id: 'sk2', name: 'lint', description: '', employee_count: 0,
+      origin: { type: 'runtime_local' } }]);
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    expect(await screen.findByText('review')).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/skills');
+    expect(screen.getByText('origin.manual')).toBeTruthy();
+    expect(screen.getByText('origin.runtime_local')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('search'), { target: { value: 'lin' } });
+    expect(screen.queryByText('review')).toBeNull();
+    fireEvent.click(screen.getByText('lint'));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/skills/sk2');
+  });
+
+  it('shows the empty state with a create button', async () => {
+    api.get.mockResolvedValue([]);
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    expect(await screen.findByText('empty.title')).toBeTruthy();
+  });
+});
+
+describe('CreateSkillDialog', () => {
+  it('creates a skill by hand', async () => {
+    const onCreated = vi.fn();
+    api.post.mockResolvedValue(DETAIL);
+    render(<CreateSkillDialog open onOpenChange={() => {}} spaceId="s1" onCreated={onCreated} />);
+    fireEvent.click(screen.getByText('create.manual.title'));
+    fireEvent.change(screen.getByLabelText('fields.name'), { target: { value: ' review ' } });
+    fireEvent.change(screen.getByLabelText('fields.content'), { target: { value: '# Do it' } });
+    fireEvent.click(screen.getByText('create.manual.submit'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(DETAIL));
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/skills', { name: 'review', description: '', content: '# Do it' });
+  });
+
+  it('offers overwrite / rename / skip on a name conflict and retries with the choice', async () => {
+    const onCreated = vi.fn();
+    api.post
+      .mockRejectedValueOnce(new TeamApiError('taken', 'team_skill_name_taken', 409,
+        { existing_skill: { id: 'sk1', name: 'review', can_overwrite: false } }))
+      .mockResolvedValueOnce({ status: 'created', skill: { ...DETAIL, name: 'review-2' } });
+    render(<CreateSkillDialog open onOpenChange={() => {}} spaceId="s1" onCreated={onCreated} />);
+    fireEvent.click(screen.getByText('create.url.title'));
+    fireEvent.change(screen.getByLabelText('create.url.label'), { target: { value: 'https://skills.sh/a/b/review' } });
+    fireEvent.click(screen.getByText('create.url.submit'));
+    expect(await screen.findByText('import.conflict')).toBeTruthy();
+    expect(screen.queryByText('import.overwrite')).toBeNull();  // 不是创建者不给覆盖
+    fireEvent.click(screen.getByText('import.rename'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(api.post).toHaveBeenLastCalledWith('/team/v1/spaces/s1/skills/import',
+      { url: 'https://skills.sh/a/b/review', on_conflict: 'rename' });
+  });
+
+  it('imports a local folder zipped by main', async () => {
+    const onCreated = vi.fn();
+    const uploadFolder = vi.fn(async () => ({ id: 'tblob_1', filename: 'my-skill.zip' }));
+    vi.stubGlobal('electronAPI', {
+      showOpenDirectoryDialog: vi.fn(async () => ({ canceled: false, path: 'C:\\work\\my-skill' })),
+      team: { uploadFolder },
+    });
+    api.post.mockResolvedValue({ status: 'created', skill: DETAIL });
+    render(<CreateSkillDialog open onOpenChange={() => {}} spaceId="s1" onCreated={onCreated} />);
+    fireEvent.click(screen.getByText('create.local.title'));
+    fireEvent.click(screen.getByText('create.local.chooseFolder'));
+    expect(await screen.findByText('my-skill')).toBeTruthy();
+    expect(uploadFolder).toHaveBeenCalledWith('s1', 'C:\\work\\my-skill');
+    fireEvent.click(screen.getByText('create.local.submit'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/skills/import', { blob_id: 'tblob_1', on_conflict: 'fail' });
+  });
+
+  it('copies from a workspace of an employee I own', async () => {
+    const onCreated = vi.fn();
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1') return { id: 's1', role: 'member' };
+      if (path === '/team/v1/spaces/s1/members') return [{ user_id: 'u-alice', username: 'alice' }];
+      if (path === '/team/v1/spaces/s1/employees') return [
+        { id: 'e1', name: 'Mine', owner_id: 'u-alice' }, { id: 'e2', name: 'Theirs', owner_id: 'u-bob' }];
+      if (path === '/team/v1/employees/e1/local-skills') return [
+        { name: 'notes', description: 'N', provider: 'claude', path: '.claude/skills/notes' }];
+      throw new Error(`unexpected ${path}`);
+    });
+    api.post.mockResolvedValue({ status: 'created', skill: DETAIL });
+    render(<CreateSkillDialog open onOpenChange={() => {}} spaceId="s1" onCreated={onCreated} />);
+    fireEvent.click(screen.getByText('create.employee.title'));
+    const select = await screen.findByLabelText('create.employee.employee');
+    await waitFor(() => expect(screen.getByText('Mine')).toBeTruthy());
+    expect(screen.queryByText('Theirs')).toBeNull();
+    fireEvent.change(select, { target: { value: 'e1' } });
+    await screen.findByText('notes');
+    fireEvent.click(screen.getByRole('radio'));
+    fireEvent.click(screen.getByText('create.employee.submit'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/skills/import-local',
+      { employee_id: 'e1', path: '.claude/skills/notes', on_conflict: 'fail' });
+  });
+});
+
+describe('SkillDetailPage', () => {
+  function renderDetail() {
+    return render(
+      <MemoryRouter initialEntries={['/team/s1/skills/sk1']}>
+        <Routes><Route path="/team/:spaceId/skills/:skillId" element={<SkillDetailPage />} /></Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  it('edits SKILL.md and a supporting file, and toggles an attached employee', async () => {
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1' ? DETAIL : []));
+    api.put.mockResolvedValue({ ...DETAIL, content: '# v2' });
+    renderDetail();
+    const editor = await screen.findByLabelText('SKILL.md');
+    fireEvent.change(editor, { target: { value: '# v2' } });
+    fireEvent.click(screen.getAllByText('detail.save')[0]);
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/skills/sk1', { content: '# v2' }));
+
+    fireEvent.click(screen.getByText('refs/a.md', { selector: 'span' }));
+    fireEvent.change(await screen.findByLabelText('refs/a.md'), { target: { value: 'B' } });
+    fireEvent.click(screen.getAllByText('detail.save')[0]);
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/skills/sk1/files', { path: 'refs/a.md', content: 'B' }));
+
+    fireEvent.click(screen.getByRole('switch', { name: 'detail.enabledFor' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/employees/e1/skills/sk1/enabled', { enabled: false }));
+    expect(screen.getByText('detail.refresh')).toBeTruthy();  // GitHub 来源可从来源更新
+  });
+
+  it('is read-only for members who cannot manage it', async () => {
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1'
+      ? { ...DETAIL, can_manage: false, origin: null } : []));
+    renderDetail();
+    expect(await screen.findByText('# Review')).toBeTruthy();
+    expect(screen.queryByText('detail.save')).toBeNull();
+    expect(screen.queryByText('detail.delete')).toBeNull();
+    expect(screen.queryByText('detail.refresh')).toBeNull();
+  });
+});
+
+describe('EmployeeSkillsTab', () => {
+  it('lists attached skills, toggles, detaches and adds', async () => {
+    const attached = [{ id: 'sk1', name: 'review', description: 'Review code', enabled: true, origin: null }];
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/employees/e1/skills'
+      ? attached : [SKILL, { ...SKILL, id: 'sk2', name: 'lint' }]));
+    api.put.mockResolvedValue([{ ...attached[0], enabled: false }]);
+    api.post.mockResolvedValue([...attached, { id: 'sk2', name: 'lint', description: '', enabled: true, origin: null }]);
+    api.del.mockResolvedValue([]);
+    render(<MemoryRouter><EmployeeSkillsTab spaceId="s1" employeeId="e1" canManage /></MemoryRouter>);
+    expect(await screen.findByText('review')).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch', { name: 'employeeTab.enabled' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/employees/e1/skills/sk1/enabled', { enabled: false }));
+
+    fireEvent.click(screen.getByText('employeeTab.add'));
+    await screen.findByText('lint');
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByText('employeeTab.addSubmit'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e1/skills/add', { skill_ids: ['sk2'] }));
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'employeeTab.remove' })[0]);
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/employees/e1/skills/sk1'));
+  });
+
+  it('hides edit controls without manage rights', async () => {
+    api.get.mockResolvedValue([{ id: 'sk1', name: 'review', description: '', enabled: true, origin: null }]);
+    render(<MemoryRouter><EmployeeSkillsTab spaceId="s1" employeeId="e1" canManage={false} /></MemoryRouter>);
+    expect(await screen.findByText('review')).toBeTruthy();
+    expect(screen.queryByText('employeeTab.add')).toBeNull();
+    expect((screen.getByRole('switch') as HTMLButtonElement).disabled).toBe(true);
+  });
+});

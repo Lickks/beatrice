@@ -1,1 +1,142 @@
-{}
+{
+  "title": "Skills",
+  "new": "New skill",
+  "intro": "Reusable working methods for digital employees: a SKILL.md plus optional scripts, templates and references. Attach a skill to several digital employees and maintain it in one place.",
+  "search": "Search skills",
+  "noMatch": "No skills match your search.",
+  "empty": {
+    "title": "No skills yet",
+    "body": "Write one by hand, import a .zip / .skill package or a GitHub link, or copy one from a digital employee's workspace."
+  },
+  "table": {
+    "name": "Name",
+    "usedBy": "Digital employees",
+    "source": "Source",
+    "createdBy": "Created by",
+    "updated": "Updated"
+  },
+  "origin": {
+    "manual": "Created in Beatrice",
+    "github": "GitHub",
+    "skills_sh": "Skills.sh",
+    "clawhub": "ClawHub",
+    "runtime_local": "Copied from a workspace"
+  },
+  "provider": {
+    "claude": "Claude Code",
+    "codex": "Codex",
+    "agents": "Shared (.agents)"
+  },
+  "fields": {
+    "name": "Name",
+    "description": "Description",
+    "content": "SKILL.md"
+  },
+  "common": {
+    "cancel": "Cancel"
+  },
+  "create": {
+    "title": "New skill",
+    "back": "Back",
+    "manual": {
+      "title": "Create manually",
+      "hint": "Start from a blank SKILL.md.",
+      "nameHint": "Unique in this team space.",
+      "contentPlaceholder": "When to use this skill, what to check first, the steps, how to deliver results…",
+      "submit": "Create",
+      "created": "Skill created"
+    },
+    "local": {
+      "title": "Import from this computer",
+      "hint": "A folder with a SKILL.md, or a .skill / .zip package.",
+      "body": "Choose a folder that contains a SKILL.md, or a .skill / .zip package. The folder holding the shallowest SKILL.md becomes the skill; binary assets are skipped.",
+      "chooseFolder": "Choose folder…",
+      "choose": "Choose .zip / .skill…",
+      "uploading": "Uploading…",
+      "none": "No file chosen",
+      "submit": "Import"
+    },
+    "url": {
+      "title": "Import from URL",
+      "hint": "A skill published on GitHub, Skills.sh or ClawHub.",
+      "label": "URL",
+      "supported": "Supported: github.com (a skill folder), skills.sh, clawhub.ai. The control plane needs internet access.",
+      "submit": "Import",
+      "importing": "Importing…"
+    },
+    "employee": {
+      "title": "Copy from a digital employee",
+      "hint": "Snapshot a skill that already exists in a digital employee's workspace.",
+      "body": "Lists the skills under ~/.claude/skills, ~/.codex/skills and ~/.agents/skills of a digital employee you own. The copy is a snapshot; later changes in the workspace are not synced.",
+      "employee": "Digital employee",
+      "pick": "Choose a digital employee",
+      "noneOwned": "Only digital employees you own can be copied from.",
+      "empty": "No skills found in this workspace.",
+      "submit": "Copy"
+    }
+  },
+  "import": {
+    "created": "Imported {{name}}",
+    "updated": "Overwrote {{name}}",
+    "skipped": "Skipped: a skill with this name already exists",
+    "conflict": "A skill named \"{{name}}\" already exists in this team space.",
+    "overwrite": "Overwrite it",
+    "rename": "Save as a new name",
+    "skip": "Skip",
+    "overwriteHint": "Only its creator can overwrite it by importing."
+  },
+  "detail": {
+    "files": "Files",
+    "newFile": "New file",
+    "save": "Save",
+    "saved": "Saved",
+    "delete": "Delete",
+    "deleteFile": "Delete file",
+    "deleteFileTitle": "Delete {{path}}?",
+    "deleteFileDesc": "The file is removed from the skill; digital employees get the change from their next run.",
+    "deleteTitle": "Delete skill \"{{name}}\"?",
+    "deleteDesc": "This is permanent and removes it from {{count}} digital employee(s).",
+    "deleted": "Skill deleted",
+    "refresh": "Update from source",
+    "refreshTitle": "Update from source?",
+    "refreshDesc": "Downloads the latest version and replaces the name, description, SKILL.md and every file. Local edits are overwritten; attached digital employees stay attached.",
+    "refreshed": "Updated from source",
+    "noDescription": "No description",
+    "source": "Source",
+    "createdBy": "Created by {{name}} on {{date}}",
+    "employees": "Digital employees ({{count}})",
+    "attach": "Attach",
+    "noEmployees": "Not attached to any digital employee yet.",
+    "enabledFor": "Enabled for {{name}}",
+    "detach": "Detach from {{name}}",
+    "nextRun": "Changes take effect from the next run."
+  },
+  "employeeTab": {
+    "intro": "Team space skills this digital employee uses. Disable one to pause it without detaching.",
+    "add": "Add skill",
+    "addTitle": "Add skills",
+    "addSubmit": "Add ({{count}})",
+    "noneLeft": "Every skill in this team space is already attached.",
+    "empty": "No skills attached.",
+    "enabled": "{{name}} enabled",
+    "remove": "Detach {{name}}"
+  },
+  "errors": {
+    "generic": "Something went wrong. Try again.",
+    "team_skill_name_taken": "A skill with this name already exists in this team space.",
+    "team_skill_manage_forbidden": "Only the skill's creator or a team space owner/admin can change it.",
+    "team_skill_overwrite_forbidden": "Only the skill's creator can overwrite it by importing.",
+    "team_skill_local_forbidden": "Only the digital employee's owner can copy skills from its workspace.",
+    "team_skill_archive_invalid": "This is not a valid skill package: it needs a SKILL.md inside a .zip or .skill file.",
+    "team_skill_too_large": "The skill is too large (1 MiB per file, 8 MiB and 256 files in total).",
+    "team_skill_import_unsupported": "Only github.com, skills.sh and clawhub.ai links are supported.",
+    "team_skill_import_unavailable": "The control plane could not download this skill (it may have no internet access). Download it and import the .zip instead.",
+    "team_skill_import_not_found": "Nothing was found at that link.",
+    "team_skill_import_invalid": "That link does not point to a single skill.",
+    "team_skill_not_refreshable": "Only skills imported from GitHub, Skills.sh or ClawHub can be updated from source.",
+    "team_skill_file_reserved": "SKILL.md is reserved; edit the SKILL.md entry instead.",
+    "team_skill_file_path_invalid": "Invalid file path.",
+    "team_employee_manage_forbidden": "Only the digital employee's owner or a team space owner/admin can change its skills.",
+    "team_node_error": "The digital employee's execution node did not respond."
+  }
+}
