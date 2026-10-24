@@ -1,0 +1,649 @@
+/**
+ * 工作流编辑器（照 Multica workflow-editor-page + handoff-form）：名称、描述；左边步骤列表——todo、done、cancelled
+ * 固定，backlog、blocked 可关，中间列拖拽排序、可加库里的状态或新建状态（保存时建）；右边选中列的交接：
+ * 不交接 / 交给数字员工（步骤说明、完成后进入、需要修改时退回、预览说明）/ 交给成员（含项目负责人）。
+ * 保存时去掉了在用的状态，服务端给出映射计划，弹映射对话框。
+ */
+import { ChevronRight, Copy, CornerDownRight, GripVertical, Plus, Trash2, UserRound } from 'lucide-react';
+import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Input, Textarea } from '@/components/ui/input';
+import { Spinner } from '@/components/ui/spinner';
+import { Switch } from '@/components/ui/switch';
+import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
+
+import { decodeTeamError, teamApi } from '../api';
+import {
+  NEVER_HANDS_OFF,
+  WORKFLOW_TEMPLATES,
+  handsOff,
+  isFixed,
+  nextStatus,
+  type MappingPlan,
+  type StepHandler,
+  type TemplateId,
+  type Workflow,
+  type WorkflowStep,
+} from './model';
+import { Modal, Picker, StatusDot, StatusLabel, errorText } from './parts';
+import type { WorkflowData } from './useWorkflowData';
+import { WorkflowMappingDialog } from './WorkflowMappingDialog';
+
+type Column = { id: string; status_key: string } | { id: string; new_name: string; category?: 'unstarted' | 'started' };
+type Handoff = Pick<WorkflowStep, 'handler' | 'instructions' | 'next_status_key' | 'back_status_key'>;
+
+const NO_HANDOFF: Handoff = { handler: { type: 'none' }, instructions: '' };
+const NEW_WORKFLOW_MIDDLE = ['in_progress', 'in_review'];
+
+interface Draft {
+  name: string;
+  description: string;
+  backlog: boolean;
+  blocked: boolean;
+  middle: Column[];
+  handoffs: Record<string, Handoff>;
+}
+
+function hasHandoff(h: Handoff | undefined): h is Handoff {
+  return !!h && (h.handler.type !== 'none' || !!h.next_status_key || !!h.back_status_key);
+}
+
+/** 交给数字员工时才有步骤说明和下一步 / 退回（它们只进数字员工的说明）。 */
+function savedHandoff(h: Handoff): Handoff {
+  if (h.handler.type === 'employee') return h;
+  return { handler: h.handler, instructions: '', next_status_key: undefined, back_status_key: undefined };
+}
+
+export function draftFrom(workflow: Pick<Workflow, 'name' | 'description' | 'steps'>): Draft {
+  const keys = workflow.steps.map((s) => s.status_key);
+  const handoffs: Record<string, Handoff> = {};
+  for (const s of workflow.steps) {
+    const h = { handler: s.handler, instructions: s.instructions, next_status_key: s.next_status_key,
+      back_status_key: s.back_status_key };
+    if (hasHandoff(h)) handoffs[s.status_key] = h;
+  }
+  return {
+    name: workflow.name,
+    description: workflow.description,
+    backlog: keys.includes('backlog'),
+    blocked: keys.includes('blocked'),
+    middle: keys.filter((k) => !isFixed(k)).map((k) => ({ id: k, status_key: k })),
+    handoffs,
+  };
+}
+
+function columnsOf(d: Draft): Column[] {
+  const fixed = (k: string): Column => ({ id: k, status_key: k });
+  return [
+    ...(d.backlog ? [fixed('backlog')] : []), fixed('todo'), ...d.middle,
+    ...(d.blocked ? [fixed('blocked')] : []), fixed('done'), fixed('cancelled'),
+  ];
+}
+
+/** 提交给服务端的步骤（新状态用 new_status，保存时建）。 */
+export function stepsBody(d: Draft): Record<string, unknown>[] {
+  const cols = columnsOf(d);
+  const listed = new Set(cols.flatMap((c) => ('status_key' in c ? [c.status_key] : [])));
+  return cols.map((c) => {
+    const raw = d.handoffs[c.id];
+    const h = raw ? savedHandoff(raw) : undefined;
+    const handoff = hasHandoff(h) ? {
+      ...(h.handler.type !== 'none' ? { handler: h.handler, instructions: h.instructions } : {}),
+      ...(h.next_status_key && listed.has(h.next_status_key) ? { next_status_key: h.next_status_key } : {}),
+      ...(h.back_status_key && listed.has(h.back_status_key) ? { back_status_key: h.back_status_key } : {}),
+    } : {};
+    return 'status_key' in c
+      ? { status_key: c.status_key, ...handoff }
+      : { new_status: { name: c.new_name, ...(c.category ? { category: c.category } : {}) }, ...handoff };
+  });
+}
+
+export function WorkflowEditor({
+  spaceId,
+  data,
+  workflowId,
+  seed,
+  template,
+  canEdit,
+  onBack,
+  onOpen,
+}: {
+  spaceId: string;
+  data: WorkflowData;
+  /** null = 新建 */
+  workflowId: string | null;
+  /** 复制时的来源 */
+  seed: Workflow | null;
+  template: TemplateId | null;
+  canEdit: boolean;
+  onBack: () => void;
+  onOpen: (target: { id: string } | { duplicateOf: string }) => void;
+}) {
+  const { t } = useTranslation('teamWorkflows');
+  const { statusOf, statuses, workflows, projects } = data;
+  const saved = workflowId ? workflows.find((w) => w.id === workflowId) ?? null : null;
+  const isDefault = !!saved?.is_default;
+
+  const baseline = useMemo<Draft>(() => {
+    if (saved) return draftFrom(saved);
+    if (seed) return { ...draftFrom(seed), name: t('editor.copyName', { name: seed.name }) };
+    const tpl = template ? WORKFLOW_TEMPLATES.find((x) => x.id === template) : undefined;
+    if (tpl) {
+      return {
+        name: t(`templates.${tpl.id}.name`),
+        description: t(`templates.${tpl.id}.summary`),
+        backlog: true,
+        blocked: true,
+        handoffs: {},
+        middle: tpl.columns.map((col): Column => {
+          if ('status' in col) return { id: col.status, status_key: col.status };
+          const name = t(`templates.${tpl.id}.statuses.${col.name}`);
+          const existing = statuses.find((s) => s.name.toLowerCase() === name.toLowerCase());
+          return existing ? { id: existing.key, status_key: existing.key } : { id: `new:${name}`, new_name: name, category: col.category };
+        }),
+      };
+    }
+    return { name: '', description: '', backlog: true, blocked: true, handoffs: {},
+      middle: NEW_WORKFLOW_MIDDLE.map((k) => ({ id: k, status_key: k })) };
+    // 只在目标变了或保存的行刷新时重置草稿
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved?.updated_at, workflowId, seed?.id, template, statuses.length]);
+
+  const [draft, setDraft] = useState<Draft>(baseline);
+  const [baseKey, setBaseKey] = useState(baseline);
+  if (baseKey !== baseline) {
+    setBaseKey(baseline);
+    setDraft(baseline);
+  }
+  const [selected, setSelected] = useState('todo');
+  const [newName, setNewName] = useState<string | null>(null);
+  const [plan, setPlan] = useState<MappingPlan | null>(null);
+  const [pending, setPending] = useState(false);
+  const [preview, setPreview] = useState<WorkflowStep | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+
+  const dirty = !workflowId || JSON.stringify(draft) !== JSON.stringify(baseline);
+  const columns = columnsOf(draft);
+  const targetKeys = columns.flatMap((c) => ('status_key' in c ? [c.status_key] : []));
+  const middleKeys = draft.middle.flatMap((c) => ('status_key' in c ? [c.status_key] : []));
+  const addable = statuses.map((s) => s.key).filter((k) => !isFixed(k) && !middleKeys.includes(k));
+  const usedBy = saved ? projects.filter((p) => saved.project_ids.includes(p.id)) : [];
+  const listed: Column[] = [
+    { id: 'backlog', status_key: 'backlog' }, { id: 'todo', status_key: 'todo' }, ...draft.middle,
+    { id: 'blocked', status_key: 'blocked' }, { id: 'done', status_key: 'done' }, { id: 'cancelled', status_key: 'cancelled' },
+  ];
+  const current = listed.find((c) => c.id === selected) ?? listed[1]!;
+  const isOff = (c: Column) => 'status_key' in c && ((c.status_key === 'backlog' && !draft.backlog) ||
+    (c.status_key === 'blocked' && !draft.blocked));
+  const flow = targetKeys.map((k) => ({ status_key: k, next_status_key: undefined as string | undefined }));
+  const labelOf = (c: Column) => ('status_key' in c ? statusOf.get(c.status_key)?.name ?? c.status_key : c.new_name);
+  const patchHandoff = (id: string, patch: Partial<Handoff>) =>
+    setDraft((d) => ({ ...d, handoffs: { ...d.handoffs, [id]: { ...(d.handoffs[id] ?? NO_HANDOFF), ...patch } } }));
+
+  const save = async (mapping?: Record<string, string>) => {
+    const body = {
+      ...(isDefault ? {} : { name: draft.name.trim() }),
+      description: draft.description.trim(),
+      steps: stepsBody(draft),
+      ...(mapping ? { status_mapping: mapping } : {}),
+    };
+    setPending(true);
+    try {
+      if (workflowId) {
+        await teamApi.patch(`/team/v1/workflows/${encodeURIComponent(workflowId)}`, body);
+        toast.success(t('editor.saved'));
+        data.reload();
+      } else {
+        const created = await teamApi.post<Workflow>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/workflows`, body);
+        toast.success(t('editor.created'));
+        data.reload();
+        onOpen({ id: created.id });
+      }
+      setPlan(null);
+    } catch (err) {
+      const e = decodeTeamError(err);
+      const needed = e.code === 'workflow_status_mapping_required' ? (e.data as { plan?: MappingPlan })?.plan : null;
+      if (needed) setPlan(needed);
+      else toast.error(errorText(t, err));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!workflowId) return;
+    try {
+      await teamApi.del(`/team/v1/workflows/${encodeURIComponent(workflowId)}`);
+      toast.success(t('settings.deleted'));
+      onBack();
+    } catch (err) {
+      toast.error(errorText(t, err));
+    }
+  };
+
+  const onDrop = (overId: string) => {
+    if (!dragId || dragId === overId) return;
+    setDraft((d) => {
+      const ids = d.middle.map((c) => c.id);
+      const next = [...d.middle];
+      const [moved] = next.splice(ids.indexOf(dragId), 1);
+      next.splice(ids.indexOf(overId), 0, moved!);
+      return { ...d, middle: next };
+    });
+    setDragId(null);
+  };
+
+  const addNew = () => {
+    const name = newName?.trim();
+    if (!name) return;
+    setDraft((d) => ({ ...d, middle: [...d.middle, { id: `new:${name}:${Date.now()}`, new_name: name }] }));
+    setNewName(null);
+  };
+
+  if (workflowId && data.loaded && !saved) {
+    return <p className="p-6 text-13 text-muted-foreground">{t('editor.notFound')}</p>;
+  }
+
+  const middleIds = new Set(draft.middle.map((c) => c.id));
+  const card = (c: Column) => {
+    const key = 'status_key' in c ? c.status_key : null;
+    const off = isOff(c);
+    const h = off ? undefined : draft.handoffs[c.id];
+    const step = h && key ? { status_key: key, ...h } : undefined;
+    const draggable = canEdit && middleIds.has(c.id);
+    const who = step && handsOff(step)
+      ? (step.handler.type === 'project_lead' ? t('handler.projectLead') : data.actorName(step.handler.type, step.handler.id))
+      : '';
+    const next = key && !off ? (h?.next_status_key ?? nextStatus(flow, key)) : '';
+    return (
+      <li
+        key={c.id}
+        onDragOver={draggable ? (e: DragEvent) => e.preventDefault() : undefined}
+        onDrop={draggable ? () => onDrop(c.id) : undefined}
+        className={cn(
+          'flex items-start gap-1 rounded-lg border px-2 py-2.5 transition-colors',
+          current.id === c.id ? 'border-[var(--text-secondary)] bg-[var(--surface-hover)]' : 'border-[var(--border-default)] hover:bg-[var(--surface-hover)]',
+          off && current.id !== c.id && 'border-dashed',
+          dragId === c.id && 'opacity-50',
+        )}
+      >
+        {draggable ? (
+          <span
+            draggable
+            onDragStart={() => setDragId(c.id)}
+            onDragEnd={() => setDragId(null)}
+            aria-label={t('editor.reorder', { name: labelOf(c) })}
+            className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center text-muted-foreground"
+          >
+            <GripVertical size={14} />
+          </span>
+        ) : <span className="h-5 w-4 shrink-0" />}
+        <button type="button" onClick={() => setSelected(c.id)} aria-pressed={current.id === c.id}
+          className={cn('min-w-0 flex-1 text-left', off && 'opacity-60')}>
+          <span className="flex h-5 items-center gap-2">
+            {key ? <StatusDot status={statusOf.get(key)} /> : <Plus aria-hidden size={14} className="text-muted-foreground" />}
+            <span className="min-w-0 truncate text-13 font-medium">{labelOf(c)}</span>
+            {key === 'todo' && <Badge>{t('editor.start')}</Badge>}
+            {!key && <Badge>{t('editor.newBadge')}</Badge>}
+          </span>
+          <span className="mt-1 flex min-w-0 items-center gap-1 text-12 text-muted-foreground">
+            {off ? t('editor.stepOffShort') : who ? (
+              <>
+                <CornerDownRight aria-hidden size={12} className="shrink-0" />
+                <span className="shrink-0">{t('editor.cardHandTo')}</span>
+                <span className="min-w-0 truncate text-[var(--text-primary)]">{who}</span>
+                {step?.handler.type === 'employee' && next && (
+                  <span className="shrink-0 truncate">· {t('editor.cardThen', { status: statusOf.get(next)?.name ?? next })}</span>
+                )}
+              </>
+            ) : (
+              <>
+                <UserRound aria-hidden size={12} className="shrink-0" />
+                {t('handler.none')}
+              </>
+            )}
+          </span>
+        </button>
+        {(key === 'backlog' || key === 'blocked') && (
+          <Switch checked={!off} disabled={!canEdit} aria-label={t('editor.includeStatus', { status: labelOf(c) })}
+            onCheckedChange={(on) => setDraft((d) => ({ ...d, [key]: on }))} />
+        )}
+      </li>
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-6 p-6">
+      <nav className="flex items-center gap-1.5 text-12 text-muted-foreground">
+        <button type="button" onClick={onBack} className="transition-colors hover:text-[var(--text-primary)]">
+          {t('settings.title')}
+        </button>
+        <ChevronRight aria-hidden size={12} />
+        <span className="truncate text-[var(--text-primary)]">{draft.name.trim() || t('editor.createTitle')}</span>
+      </nav>
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <Input ariaLabel={t('editor.name')} value={draft.name} maxLength={64} disabled={!canEdit || isDefault}
+            placeholder={t('editor.namePlaceholder')} onChange={(name) => setDraft((d) => ({ ...d, name }))} />
+          <Input ariaLabel={t('editor.description')} value={draft.description} maxLength={256} disabled={!canEdit}
+            size="md" placeholder={canEdit ? t('editor.descriptionPlaceholder') : ''}
+            onChange={(description) => setDraft((d) => ({ ...d, description }))} />
+          <p className="text-12 text-muted-foreground">
+            {isDefault ? t('editor.defaultNote') : usedBy.length
+              ? t('editor.usedByNote', { count: usedBy.length, names: usedBy.map((p) => p.title).join(t('listSeparator')) })
+              : t('editor.unusedNote')}
+          </p>
+        </div>
+        {canEdit && (
+          <div className="flex shrink-0 items-center gap-2">
+            {dirty && workflowId && <span className="text-12 text-muted-foreground">{t('editor.unsaved')}</span>}
+            {workflowId && (
+              <Button variant="secondary" size="sm" onClick={() => onOpen({ duplicateOf: workflowId })}>
+                <Copy size={14} className="mr-1" />
+                {t('editor.duplicate')}
+              </Button>
+            )}
+            {workflowId && !isDefault && (
+              <Button variant="secondary" size="sm" tone="danger" disabled={usedBy.length > 0}
+                title={usedBy.length > 0 ? t('settings.deleteInUse') : undefined} onClick={() => void remove()}>
+                <Trash2 size={14} className="mr-1" />
+                {t('settings.delete')}
+              </Button>
+            )}
+            <Button variant="primary" size="sm" loading={pending} onClick={() => void save()}
+              disabled={!dirty || pending || (!isDefault && !draft.name.trim())}>
+              {workflowId ? t('common.save') : t('editor.create')}
+            </Button>
+          </div>
+        )}
+      </div>
+
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
+        <div className="min-w-0">
+          <ol className="flex flex-col gap-2">{listed.map(card)}</ol>
+          {canEdit && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="secondary" size="sm">
+                    <Plus size={14} className="mr-1" />
+                    {t('editor.addStep')}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="max-h-80 overflow-y-auto">
+                  {addable.map((k) => (
+                    <DropdownMenuItem key={k} onSelect={() => {
+                      setDraft((d) => ({ ...d, middle: [...d.middle, { id: k, status_key: k }] }));
+                      setSelected(k);
+                    }}>
+                      <StatusLabel statusKey={k} statusOf={statusOf} />
+                    </DropdownMenuItem>
+                  ))}
+                  {addable.length > 0 && <DropdownMenuSeparator />}
+                  <DropdownMenuItem onSelect={() => setNewName('')}>
+                    <Plus size={14} className="mr-2" />
+                    {t('editor.newStatus')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              {newName !== null && (
+                <div className="flex items-center gap-1.5">
+                  <Input autoFocus size="sm" className="w-44" maxLength={64} value={newName}
+                    ariaLabel={t('editor.newStatusPlaceholder')} placeholder={t('editor.newStatusPlaceholder')}
+                    onChange={setNewName}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') addNew();
+                      if (e.key === 'Escape') setNewName(null);
+                    }} />
+                  <Button size="sm" variant="secondary" disabled={!newName.trim()} onClick={addNew}>{t('editor.add')}</Button>
+                </div>
+              )}
+            </div>
+          )}
+          <p className="mt-2.5 text-12 text-muted-foreground">{t('editor.stepsHint')}</p>
+        </div>
+
+        <StepDetail
+          key={current.id}
+          column={current}
+          off={isOff(current)}
+          handoff={draft.handoffs[current.id]}
+          targetKeys={targetKeys}
+          data={data}
+          canEdit={canEdit}
+          onRemove={canEdit && middleIds.has(current.id) ? () => {
+            setDraft((d) => ({ ...d, middle: d.middle.filter((c) => c.id !== current.id) }));
+            setSelected('todo');
+          } : undefined}
+          onPatch={(patch) => patchHandoff(current.id, patch)}
+          onPreview={saved && 'status_key' in current && saved.steps.some((s) => s.status_key === current.status_key)
+            ? () => setPreview({ status_key: (current as { status_key: string }).status_key,
+              ...(draft.handoffs[current.id] ?? NO_HANDOFF) })
+            : undefined}
+        />
+      </div>
+
+      {saved && preview && <BriefDialog workflowId={saved.id} step={preview} statusOf={statusOf} onClose={() => setPreview(null)} />}
+      <WorkflowMappingDialog
+        plan={plan}
+        variant={{ kind: 'edit', workflowName: draft.name.trim() }}
+        targetKeys={targetKeys}
+        statusOf={statusOf}
+        pending={pending}
+        onCancel={() => setPlan(null)}
+        onConfirm={(mapping) => void save(mapping)}
+      />
+    </div>
+  );
+}
+
+function Badge({ children }: { children: ReactNode }) {
+  return <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1.5 text-11 text-muted-foreground">{children}</span>;
+}
+
+type Mode = 'none' | 'employee' | 'member';
+
+function modeOf(h: StepHandler): Mode {
+  if (h.type === 'employee') return 'employee';
+  if (h.type === 'member' || h.type === 'project_lead') return 'member';
+  return 'none';
+}
+
+const NOT_SET = '__not_set__';
+
+/** 选中列：状态与它的交接。 */
+function StepDetail({
+  column,
+  off,
+  handoff,
+  targetKeys,
+  data,
+  canEdit,
+  onRemove,
+  onPatch,
+  onPreview,
+}: {
+  column: Column;
+  off: boolean;
+  handoff: Handoff | undefined;
+  targetKeys: string[];
+  data: WorkflowData;
+  canEdit: boolean;
+  onRemove?: () => void;
+  onPatch: (patch: Partial<Handoff>) => void;
+  onPreview?: () => void;
+}) {
+  const { t } = useTranslation('teamWorkflows');
+  const { statusOf } = data;
+  const key = 'status_key' in column ? column.status_key : null;
+  const label = key ? statusOf.get(key)?.name ?? key : 'new_name' in column ? column.new_name : '';
+  const h = handoff ?? NO_HANDOFF;
+  const mode = modeOf(h.handler);
+  const others = targetKeys.filter((k) => k !== key);
+  const nextDefault = key ? nextStatus(targetKeys.map((k) => ({ status_key: k })), key) : '';
+  const choose = (m: Mode) => m !== mode && onPatch({ handler: m === 'none' ? { type: 'none' } : { type: m } });
+  const statusOption = (k: string) => ({ value: k, label: <StatusLabel statusKey={k} statusOf={statusOf} /> });
+
+  const handlerOptions = mode === 'employee'
+    ? data.employees.filter((e) => !e.archived_at).map((e) => ({ value: `employee:${e.id}`, label: e.name }))
+    : [{ value: 'project_lead:', label: t('handler.projectLead') },
+      ...data.members.map((m) => ({ value: `member:${m.user_id}`, label: m.display_name || m.username }))];
+  const handlerValue = h.handler.type === 'project_lead' ? 'project_lead:' : h.handler.id ? `${h.handler.type}:${h.handler.id}` : '';
+
+  return (
+    <section className="min-w-0 rounded-xl border border-[var(--border-default)]">
+      <header className="flex items-center gap-2 border-b border-[var(--border-default)] px-5 py-3.5">
+        {key ? <StatusDot status={statusOf.get(key)} /> : <Plus aria-hidden size={14} className="text-muted-foreground" />}
+        <h3 className="min-w-0 truncate text-13 font-medium">{label}</h3>
+        {key ? <code className="truncate text-12 text-muted-foreground">{key}</code> : <Badge>{t('editor.newBadge')}</Badge>}
+        {onRemove && (
+          <Button size="xs" variant="secondary" tone="quiet" compact className="ml-auto" aria-label={t('editor.remove')}
+            onClick={onRemove}>
+            <Trash2 size={14} />
+          </Button>
+        )}
+      </header>
+      <div className="flex flex-col gap-5 p-5">
+        <p className="text-12 text-muted-foreground">{key ? t('editor.statusHint') : t('editor.statusNewHint')}</p>
+        <div className="flex flex-col gap-2">
+          <p className="text-12 font-medium">{t('editor.onEnter')}</p>
+          {off ? (
+            <p className="text-12 text-muted-foreground">{t('editor.stepOff')}</p>
+          ) : !key ? (
+            <p className="text-12 text-muted-foreground">{t('editor.newStepHandoff')}</p>
+          ) : NEVER_HANDS_OFF.includes(key) ? (
+            <p className="text-12 text-muted-foreground">{t('editor.noHandoffStep')}</p>
+          ) : (
+            <>
+              <div role="radiogroup" aria-label={t('handoff.to')} className="flex flex-col gap-1.5">
+                {(['none', 'employee', 'member'] as Mode[]).map((m) => (
+                  <div key={m} className={cn('rounded-lg border', m === mode ? 'border-[var(--text-secondary)]' : 'border-[var(--border-default)]')}>
+                    <button type="button" role="radio" aria-checked={m === mode} disabled={!canEdit} onClick={() => choose(m)}
+                      className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left disabled:cursor-default">
+                      <span aria-hidden className={cn('mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border',
+                        m === mode ? 'border-[var(--text-primary)]' : 'border-[var(--border-default)]')}>
+                        {m === mode && <span className="size-2 rounded-full bg-[var(--text-primary)]" />}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-13 font-medium">{t(`handoff.mode.${m}`)}</span>
+                        <span className="block text-12 text-muted-foreground">{t(`handoff.modeHint.${m}`)}</span>
+                      </span>
+                    </button>
+                    {m === mode && m !== 'none' && (
+                      <div className="px-3 pb-3 pl-9">
+                        <Picker
+                          ariaLabel={m === 'employee' ? t('handoff.pickEmployee') : t('handoff.pickMember')}
+                          placeholder={m === 'employee' ? t('handoff.pickEmployee') : t('handoff.pickMember')}
+                          value={handlerValue}
+                          disabled={!canEdit}
+                          options={handlerOptions}
+                          onChange={(v) => {
+                            const [type, id] = v.split(':');
+                            onPatch({ handler: id ? { type: type as StepHandler['type'], id } : { type: type as StepHandler['type'] } });
+                          }}
+                        />
+                        {h.handler.type === 'project_lead' && (
+                          <p className="mt-1.5 text-12 text-muted-foreground">{t('handoff.projectLeadHint')}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {mode === 'employee' && (
+                <>
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-12 font-medium">{t('handoff.instructions')}</span>
+                    <Textarea rows={4} maxLength={8000} disabled={!canEdit} value={h.instructions}
+                      placeholder={t('handoff.instructionsPlaceholder')} onChange={(instructions) => onPatch({ instructions })} />
+                    <span className="text-12 text-muted-foreground">{t('handoff.instructionsHint')}</span>
+                  </label>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {(['next', 'back'] as const).map((kind) => {
+                      const field = kind === 'next' ? 'next_status_key' : 'back_status_key';
+                      const unset = kind === 'next' && nextDefault
+                        ? t('handoff.nextDefault', { status: statusOf.get(nextDefault)?.name ?? nextDefault })
+                        : t('handoff.notSet');
+                      return (
+                        <div key={kind} className="flex min-w-0 flex-col gap-1.5">
+                          <span className="text-12 font-medium">{t(`handoff.${kind}`)}</span>
+                          <Picker ariaLabel={t(`handoff.${kind}`)} disabled={!canEdit} value={h[field] ?? NOT_SET}
+                            options={[{ value: NOT_SET, label: unset }, ...others.map(statusOption)]}
+                            onChange={(v) => onPatch({ [field]: v === NOT_SET ? undefined : v })} />
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="text-12 text-muted-foreground">
+                    {t('handoff.nextHint')}
+                    {onPreview && (
+                      <button type="button" onClick={onPreview} className="ml-1 underline-offset-2 hover:underline">
+                        {t('handoff.previewBrief')}
+                      </button>
+                    )}
+                  </p>
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** 某一步处理人收到的说明（服务端按未保存的交接拼出）。 */
+function BriefDialog({
+  workflowId,
+  step,
+  statusOf,
+  onClose,
+}: {
+  workflowId: string;
+  step: WorkflowStep;
+  statusOf: WorkflowData['statusOf'];
+  onClose: () => void;
+}) {
+  const { t } = useTranslation('teamWorkflows');
+  const [brief, setBrief] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    teamApi
+      .post<{ brief: string }>(`/team/v1/workflows/${encodeURIComponent(workflowId)}/brief`, step)
+      .then((r) => live && setBrief(r.brief))
+      .catch((err) => live && setBrief(errorText(t, err)));
+    return () => {
+      live = false;
+    };
+  }, [workflowId, step, t]);
+  return (
+    <Modal open onOpenChange={(open) => !open && onClose()} width={640}
+      title={t('handoff.previewTitle', { status: statusOf.get(step.status_key)?.name ?? step.status_key })}
+      description={t('handoff.previewDescription')}>
+      <BriefBlock brief={brief} />
+      <div className="flex justify-end">
+        <Button variant="secondary" onClick={onClose}>{t('common.close')}</Button>
+      </div>
+    </Modal>
+  );
+}
+
+export function BriefBlock({ brief }: { brief: string | null | undefined }) {
+  return (
+    <div className="max-h-[50vh] overflow-auto rounded-lg border border-[var(--border-default)] bg-[var(--surface-chip)] p-4">
+      {brief == null ? <Spinner /> : (
+        <pre className="whitespace-pre-wrap break-words font-mono text-12 leading-5">{brief}</pre>
+      )}
+    </div>
+  );
+}
