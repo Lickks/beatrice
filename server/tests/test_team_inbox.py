@@ -135,6 +135,11 @@ def test_preferences_mute_groups_but_not_ungrouped() -> None:
           json={"preferences": {"assignments": "muted", "comments": "muted"}})
     e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.bob, status=400,
           json={"preferences": {"bogus": "muted"}})
+    # 系统横幅开关只存着给桌面读，不影响收件箱
+    e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.bob,
+          json={"preferences": {"assignments": "muted", "comments": "muted", "system_notifications": "muted"}})
+    assert e.req("GET", f"/spaces/{e.space}/notification-preferences", e.bob)["preferences"][
+        "system_notifications"] == "muted"
     issue = e.issue(assignee_type="member", assignee_id=e.bob["id"])
     e.comment(issue["id"], f"hey {m('member', e.bob['id'])}")
     e.req("POST", f"/issues/{issue['id']}/reactions", user=e.carol, json={"emoji": "x"})
