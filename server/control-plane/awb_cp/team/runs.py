@@ -1,11 +1,1164 @@
-"""占位：由对应建设项实现（见 docs/plans/数字员工协作-契约.md）。"""
+"""第 6 项（控制面侧）：运行队列。状态机、合并、自动重试、超时照抄 Multica agent_task_queue。
+
+deferred → queued → dispatched → (waiting_local_directory) → running → completed / failed / cancelled
+
+- 入队 :meth:`RunService.enqueue`：同一任务同一数字员工同一线程只留一个 queued，新触发合并进去
+- 领取：节点长轮询 ``/team/node/v1/poll``，按数字员工归属节点领；同一员工同一任务（对话）同时只跑一个，
+  受员工并发上限和 in_place 资源串行锁约束
+- 完成：任务运行一条评论都没发就用最终输出补一条；失败按原因自动重试，用完重试且该任务没有别的活动
+  运行时 ``in_progress`` 退回 ``todo``；运行本身不改任务状态（状态靠说明让数字员工自己改）
+- 停止：团队空间任何成员都能停，动态里公开留痕（ADR-0007）
+- 插话：运行中的人类评论织进当前这一轮，有送达回执
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import json
+import logging
+import threading
+import time
+from typing import Any
 
-from awb_cp.team.core import TeamContext
+from fastapi import APIRouter, Depends, Header, Query, Request
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from awb_cp import models as cm
+from awb_cp.team import models as tm
+from awb_cp.team.core import (
+    ACTOR_EMPLOYEE,
+    ACTOR_MEMBER,
+    ACTOR_SYSTEM,
+    RunIdentity,
+    TeamContext,
+    TeamError,
+    TeamForbidden,
+    TeamNotFound,
+    authenticate_node,
+    can_invoke_employee,
+    display_name,
+    iso,
+    iso_after,
+    new_id,
+    new_token,
+    now_dt,
+    ok,
+    parse_iso,
+    publish,
+    record_activity,
+    require_member,
+    sha256_hex,
+    user_dependency,
+)
+from awb_cp.team.statuses import PRIORITY_INT, effective_status
+
+log = logging.getLogger("awb.cp.team.runs")
+
+PENDING = ("queued", "deferred")
+ACTIVE = ("dispatched", "running", "waiting_local_directory")
+TERMINAL = ("completed", "failed", "cancelled")
+
+#: 可自动重试的失败原因（Multica retryableReasons）
+RETRYABLE = {
+    "runtime_offline",
+    "runtime_recovery",
+    "timeout",
+    "codex_semantic_inactivity",
+    "agent_error.provider_network",
+    "skill_bundle_unavailable",
+}
+#: 会污染会话、不能再续接的失败（Multica ResumeUnsafeFailure）
+RESUME_UNSAFE = {
+    "iteration_limit",
+    "agent_fallback_message",
+    "api_invalid_request",
+    "codex_semantic_inactivity",
+    "agent_error.context_overflow",
+    "codex_resume_oversized",
+}
+
+DISPATCH_TIMEOUT_SEC = 300
+NODE_STALE_SEC = 150
+RECONNECT_GRACE_SEC = 3 * 3600
+SUPPLEMENT_ACK_TIMEOUT_SEC = 120
+RUN_TOKEN_TTL_SEC = 24 * 3600
+FALLBACK_COMMENT_MAX = 8000
+TRIVIAL_DONE = {"done", "готово", "готова", "сделано", "完成", "完了"}
+#: 刚领出去、节点还没来得及在下一次长轮询里报上来的宽限
+CLAIM_REPORT_GRACE_SEC = 60
+
+
+def retry_ceiling(reason: str, max_attempts: int) -> int:
+    if max_attempts <= 1:
+        return max_attempts
+    if reason == "agent_error.provider_network" and max_attempts < 3:
+        return 3
+    return max_attempts
+
+
+def retry_delay(reason: str, failed_attempt: int) -> float:
+    if reason == "runtime_offline":
+        return 1.0
+    if reason == "agent_error.provider_network" and failed_attempt >= 2:
+        return 5.0
+    return 0.0
+
+
+def is_trivial_done(text: str) -> bool:
+    return text.strip().lower().strip(".!！。… ") in TRIVIAL_DONE
+
+
+def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
+    employee = session.get(tm.TeamEmployee, run.employee_id)
+    return {
+        "id": run.id,
+        "space_id": run.space_id,
+        "employee_id": run.employee_id,
+        "employee_name": employee.name if employee else "",
+        "kind": run.kind,
+        "issue_id": run.issue_id,
+        "chat_id": run.chat_id,
+        "autopilot_run_id": run.autopilot_run_id,
+        "status": run.status,
+        "trigger_source": run.trigger_source,
+        "trigger_comment_id": run.trigger_comment_id,
+        "trigger_summary": run.trigger_summary,
+        "is_leader": bool(run.is_leader),
+        "squad_id": run.squad_id,
+        "attempt": run.attempt,
+        "max_attempts": run.max_attempts,
+        "retry_of_run_id": run.retry_of_run_id,
+        "rerun_of_run_id": run.rerun_of_run_id,
+        "engine": run.engine,
+        "model": run.model,
+        "branch_name": run.branch_name,
+        "wait_reason": run.wait_reason,
+        "failure_reason": run.failure_reason,
+        "error": run.error,
+        "cancelled_by_type": run.cancelled_by_type,
+        "cancelled_by_id": run.cancelled_by_id,
+        "cancelled_by_name": display_name(session, run.cancelled_by_id) if run.cancelled_by_type == ACTOR_MEMBER else "",
+        "usage": {
+            "input_tokens": int(run.input_tokens or 0),
+            "output_tokens": int(run.output_tokens or 0),
+            "cache_read_tokens": int(run.cache_read_tokens or 0),
+            "cache_creation_tokens": int(run.cache_creation_tokens or 0),
+            "cost_usd": float(run.cost_usd or 0),
+        },
+        "fire_at": run.fire_at,
+        "created_at": run.created_at,
+        "dispatched_at": run.dispatched_at,
+        "started_at": run.started_at,
+        "completed_at": run.completed_at,
+    }
+
+
+def message_view(row: tm.TeamRunMessage) -> dict[str, Any]:
+    return {
+        "run_id": row.run_id,
+        "seq": row.seq,
+        "type": row.type,
+        "tool": row.tool,
+        "call_id": row.call_id,
+        "content": row.content,
+        "input": row.input_json,
+        "output": row.output,
+        "created_at": row.created_at,
+    }
+
+
+def supplement_view(row: tm.TeamRunSupplement) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "run_id": row.run_id,
+        "comment_id": row.comment_id,
+        "status": row.status,
+        "failure_reason": row.failure_reason,
+        "delivered_at": row.delivered_at,
+    }
+
+
+def format_supplement(author_name: str, content: str) -> str:
+    """Multica formatTaskSupplementInstruction，原文照抄。"""
+    author = json.dumps(author_name or "a user", ensure_ascii=False)
+    return (
+        f'[ADDITIONAL GUIDANCE] Human {author} added guidance while you were working.\n\n'
+        "Treat this as additional guidance for the same active task, not as a replacement:\n"
+        "- Preserve and complete the original objective.\n"
+        "- Incorporate this guidance into the work and the turn's single final response.\n"
+        "- Do not send a separate acknowledgement.\n"
+        "- Replace or cancel the original objective only if the human explicitly asks for replacement or cancellation.\n\n"
+        f"Human message:\n{content}"
+    )
+
+
+class RunService:
+    def __init__(self, ctx: TeamContext) -> None:
+        self.ctx = ctx
+        # ponytail: 控制面单进程，领取用一把全局锁防重复领；多实例时改成行锁
+        self._claim_lock = threading.Lock()
+        #: node_id -> 最近一次长轮询的 monotonic 时间（运行存活判定）
+        self.node_seen: dict[str, float] = {}
+        self._booted = time.monotonic()
+
+    # ------------------------------------------------------------------
+    # 入队
+    # ------------------------------------------------------------------
+
+    def enqueue(
+        self,
+        session: Session,
+        *,
+        employee_id: str,
+        trigger_source: str,
+        kind: str = "issue",
+        issue_id: str | None = None,
+        chat_id: str | None = None,
+        autopilot_run_id: str | None = None,
+        trigger_comment_id: str | None = None,
+        handoff_note: str = "",
+        context: dict[str, Any] | None = None,
+        is_leader: bool = False,
+        squad_id: str | None = None,
+        originator_user_id: str | None = None,
+        force_fresh_session: bool = False,
+        workflow_step: str | None = None,
+        max_attempts: int | None = None,
+        rerun_of_run_id: str | None = None,
+        fire_at: str | None = None,
+        priority: int | None = None,
+    ) -> dict[str, Any]:
+        employee = session.get(tm.TeamEmployee, employee_id)
+        if employee is None or employee.archived_at:
+            return {"status": "blocked", "run_id": None, "reason": "target_unavailable"}
+        context = dict(context or {})
+        thread_id = ""
+        summary = ""
+        if trigger_comment_id:
+            comment = session.get(tm.TeamComment, trigger_comment_id)
+            if comment is not None:
+                thread_id = comment.thread_root_id or comment.id
+                summary = (comment.content or "")[:200]
+        if context.get("wakeup_id"):
+            thread_id = str(context["wakeup_id"])
+        issue = session.get(tm.TeamIssue, issue_id) if issue_id else None
+        if priority is None:
+            priority = PRIORITY_INT.get(issue.priority, 0) if issue else (2 if kind == "chat" else 0)
+
+        if issue_id and not rerun_of_run_id:
+            pending = session.scalars(
+                select(tm.TeamRun)
+                .where(
+                    tm.TeamRun.issue_id == issue_id,
+                    tm.TeamRun.employee_id == employee_id,
+                    tm.TeamRun.comment_thread_id == thread_id,
+                    tm.TeamRun.status == "queued",
+                )
+                .order_by(tm.TeamRun.created_at.desc())
+            ).first()
+            if pending is not None:
+                if trigger_comment_id and trigger_comment_id != pending.trigger_comment_id:
+                    coalesced = [c for c in (pending.coalesced_comment_ids_json or []) if c != trigger_comment_id]
+                    if pending.trigger_comment_id:
+                        coalesced.append(pending.trigger_comment_id)
+                    pending.coalesced_comment_ids_json = coalesced
+                    pending.trigger_comment_id = trigger_comment_id
+                    pending.trigger_summary = summary
+                    if originator_user_id:
+                        pending.originator_user_id = originator_user_id
+                if handoff_note and handoff_note not in (pending.handoff_note or ""):
+                    pending.handoff_note = "\n\n".join(x for x in (pending.handoff_note, handoff_note) if x)
+                publish(session, "run:queued", run_view(session, pending), space_id=pending.space_id)
+                return {"status": "coalesced", "run_id": pending.id, "reason": "coalesced"}
+
+        status = "deferred" if fire_at else "queued"
+        run = tm.TeamRun(
+            id=new_id("trn"),
+            space_id=employee.space_id,
+            employee_id=employee_id,
+            kind=kind,
+            issue_id=issue_id,
+            chat_id=chat_id,
+            autopilot_run_id=autopilot_run_id,
+            status=status,
+            priority=int(priority),
+            trigger_source=trigger_source,
+            trigger_comment_id=trigger_comment_id,
+            coalesced_comment_ids_json=[],
+            delivered_comment_ids_json=[],
+            comment_thread_id=thread_id,
+            trigger_summary=summary or (context.get("trigger_summary") or "")[:200],
+            handoff_note=handoff_note or "",
+            context_json=context,
+            is_leader=bool(is_leader),
+            squad_id=squad_id,
+            originator_user_id=originator_user_id,
+            attempt=1,
+            max_attempts=int(max_attempts if max_attempts is not None else (1 if kind == "autopilot" else 2)),
+            rerun_of_run_id=rerun_of_run_id,
+            force_fresh_session=bool(force_fresh_session),
+            engine=employee.engine,
+            model=employee.model or "",
+            workflow_step=workflow_step,
+            issue_snapshot_json={},
+            result_output="",
+            fire_at=fire_at,
+            created_at=iso(),
+        )
+        session.add(run)
+        session.flush()
+        publish(session, "run:queued", run_view(session, run), space_id=run.space_id)
+        self.ctx.bus.emit(session, "run.status_changed", run=run, prev_status=None)
+        return {"status": "queued", "run_id": run.id, "reason": "queued"}
+
+    # ------------------------------------------------------------------
+    # 查询
+    # ------------------------------------------------------------------
+
+    def active_runs(
+        self, session: Session, *, issue_id: str | None = None, employee_id: str | None = None,
+        include_pending: bool = True,
+    ) -> list[tm.TeamRun]:
+        statuses = ACTIVE + (PENDING if include_pending else ())
+        q = select(tm.TeamRun).where(tm.TeamRun.status.in_(statuses))
+        if issue_id:
+            q = q.where(tm.TeamRun.issue_id == issue_id)
+        if employee_id:
+            q = q.where(tm.TeamRun.employee_id == employee_id)
+        return list(session.scalars(q.order_by(tm.TeamRun.created_at)))
+
+    # ------------------------------------------------------------------
+    # 状态迁移
+    # ------------------------------------------------------------------
+
+    def _set_status(self, session: Session, run: tm.TeamRun, status: str, **fields: Any) -> None:
+        prev = run.status
+        run.status = status
+        for key, value in fields.items():
+            setattr(run, key, value)
+        event = {
+            "queued": "run:queued", "dispatched": "run:dispatched", "running": "run:running",
+            "waiting_local_directory": "run:waiting", "completed": "run:completed",
+            "failed": "run:failed", "cancelled": "run:cancelled",
+        }.get(status, "run:queued")
+        publish(session, event, run_view(session, run), space_id=run.space_id)
+        if status in TERMINAL:
+            self._revoke_tokens(session, run.id)
+            for sup in session.scalars(
+                select(tm.TeamRunSupplement).where(
+                    tm.TeamRunSupplement.run_id == run.id,
+                    tm.TeamRunSupplement.status.in_(("pending", "delivering")),
+                )
+            ):
+                sup.status, sup.failure_reason, sup.updated_at = "failed", "turn_ended", iso()
+                publish(session, "supplement:updated", supplement_view(sup), space_id=run.space_id)
+        self.ctx.bus.emit(session, "run.status_changed", run=run, prev_status=prev)
+
+    def _revoke_tokens(self, session: Session, run_id: str) -> None:
+        now = iso()
+        for row in session.scalars(
+            select(tm.TeamRunToken).where(tm.TeamRunToken.run_id == run_id, tm.TeamRunToken.revoked_at.is_(None))
+        ):
+            row.revoked_at = now
+
+    def cancel(self, session: Session, run_id: str, *, actor_type: str, actor_id: str) -> bool:
+        """停止。排队中的直接取消；已领出去的标取消，节点下一次长轮询收到 cancel 命令。"""
+        run = session.get(tm.TeamRun, run_id)
+        if run is None or run.status in TERMINAL:
+            return False
+        self._set_status(
+            session, run, "cancelled",
+            failure_reason="cancelled", completed_at=iso(),
+            cancelled_by_type=actor_type, cancelled_by_id=actor_id,
+        )
+        if run.issue_id:
+            record_activity(
+                session, space_id=run.space_id, issue_id=run.issue_id, actor_type=actor_type, actor_id=actor_id,
+                action="run_cancelled", details={"run_id": run.id, "employee_id": run.employee_id},
+            )
+        return True
+
+    def cancel_for(self, session: Session, *, issue_id: str | None = None, employee_id: str | None = None,
+                   trigger_comment_id: str | None = None, actor_type: str = ACTOR_SYSTEM, actor_id: str = "") -> int:
+        q = select(tm.TeamRun).where(tm.TeamRun.status.in_(PENDING + ACTIVE))
+        if issue_id:
+            q = q.where(tm.TeamRun.issue_id == issue_id)
+        if employee_id:
+            q = q.where(tm.TeamRun.employee_id == employee_id)
+        if trigger_comment_id:
+            q = q.where(tm.TeamRun.trigger_comment_id == trigger_comment_id, tm.TeamRun.status.in_(PENDING))
+        count = 0
+        for run in list(session.scalars(q)):
+            self._set_status(session, run, "cancelled", failure_reason="cancelled", completed_at=iso(),
+                             cancelled_by_type=actor_type, cancelled_by_id=actor_id or None)
+            count += 1
+        return count
+
+    def steer(self, session: Session, run: tm.TeamRun, comment: tm.TeamComment, author_id: str) -> tm.TeamRunSupplement | None:
+        """把人类评论绑成运行中这一轮的插话；运行不在跑就返回 None（调用方走普通触发）。"""
+        if run.status != "running":
+            return None
+        row = tm.TeamRunSupplement(
+            id=new_id("tsup"),
+            run_id=run.id,
+            comment_id=comment.id,
+            author_id=author_id,
+            author_name=display_name(session, author_id),
+            content=comment.content,
+            status="pending",
+            attempt_count=0,
+            created_at=iso(),
+            updated_at=iso(),
+        )
+        session.add(row)
+        delivered = list(run.delivered_comment_ids_json or [])
+        if comment.id not in delivered:
+            run.delivered_comment_ids_json = delivered + [comment.id]
+        publish(session, "supplement:updated", supplement_view(row), space_id=run.space_id)
+        return row
+
+    # ------------------------------------------------------------------
+    # 节点侧：领取
+    # ------------------------------------------------------------------
+
+    def _node_employee_ids(self, session: Session, node_id: str) -> list[str]:
+        return list(
+            session.scalars(
+                select(tm.TeamEmployee.user_id)
+                .join(cm.UserNodeAssignment, cm.UserNodeAssignment.user_id == tm.TeamEmployee.user_id)
+                .where(cm.UserNodeAssignment.node_id == node_id, tm.TeamEmployee.archived_at.is_(None))
+            )
+        )
+
+    def _claimable(self, session: Session, run: tm.TeamRun, lock_key: str | None) -> str | None:
+        """返回不能领的原因；None 表示可领。"""
+        employee = session.get(tm.TeamEmployee, run.employee_id)
+        if employee is None or employee.archived_at:
+            return "archived"
+        active = list(
+            session.scalars(
+                select(tm.TeamRun).where(tm.TeamRun.employee_id == run.employee_id, tm.TeamRun.status.in_(ACTIVE))
+            )
+        )
+        if len(active) >= max(1, int(employee.max_concurrent or 1)):
+            return "capacity"
+        for other in active:
+            if run.issue_id and other.issue_id == run.issue_id:
+                return "same_issue"
+            if run.chat_id and other.chat_id == run.chat_id:
+                return "same_chat"
+        if lock_key:
+            busy = session.scalar(
+                select(func.count()).select_from(tm.TeamRun).where(
+                    tm.TeamRun.lock_key == lock_key, tm.TeamRun.status.in_(("dispatched", "running"))
+                )
+            )
+            if busy:
+                return "lock"
+        return None
+
+    def claim_for_node(self, node_id: str) -> list[dict[str, Any]]:
+        with self._claim_lock, self.ctx.session() as session:
+            employees = self._node_employee_ids(session, node_id)
+            if not employees:
+                return []
+            candidates = list(
+                session.scalars(
+                    select(tm.TeamRun)
+                    .where(tm.TeamRun.status.in_(("queued", "waiting_local_directory")),
+                           tm.TeamRun.employee_id.in_(employees))
+                    .order_by(tm.TeamRun.priority.desc(), tm.TeamRun.created_at, tm.TeamRun.id)
+                    .limit(50)
+                )
+            )
+            claimed: list[dict[str, Any]] = []
+            for run in candidates:
+                spec = self._workspace_spec(session, run)
+                why = self._claimable(session, run, spec.get("lock"))
+                if why == "lock":
+                    if run.status != "waiting_local_directory":
+                        self._set_status(session, run, "waiting_local_directory",
+                                         wait_reason="another run is using this project directory")
+                    continue
+                if why:
+                    continue
+                payload = self._dispatch(session, run, node_id, spec)
+                claimed.append(payload)
+            return claimed
+
+    def _dispatch(self, session: Session, run: tm.TeamRun, node_id: str, spec: dict[str, Any]) -> dict[str, Any]:
+        employee = session.get(tm.TeamEmployee, run.employee_id)
+        user = session.get(cm.User, run.employee_id)
+        assert employee is not None and user is not None
+        token = new_token("trt")
+        session.add(tm.TeamRunToken(
+            token_hash=sha256_hex(token), run_id=run.id, employee_id=run.employee_id, space_id=run.space_id,
+            expires_at=iso_after(RUN_TOKEN_TTL_SEC), created_at=iso(),
+        ))
+        resume = None if run.force_fresh_session else self._prior_session(session, run)
+        if run.issue_id:
+            issue = session.get(tm.TeamIssue, run.issue_id)
+            if issue is not None:
+                run.issue_snapshot_json = {
+                    "title": issue.title, "status": issue.status, "priority": issue.priority,
+                    "assignee_type": issue.assignee_type, "assignee_id": issue.assignee_id,
+                    "revision": int(issue.revision or 1),
+                }
+                if not issue.first_executed_at:
+                    issue.first_executed_at = iso()
+        prompts = self.ctx.services.get("prompts")
+        built = prompts.build(session, run, resume=resume) if prompts is not None else self._default_prompt(session, run)
+        delivered = [c for c in [run.trigger_comment_id, *(run.coalesced_comment_ids_json or [])] if c]
+        run.delivered_comment_ids_json = list(dict.fromkeys([*(run.delivered_comment_ids_json or []), *delivered]))
+        run.lock_key = spec.get("lock")
+        if spec.get("branch"):
+            run.branch_name = spec["branch"]
+        self._set_status(session, run, "dispatched", node_id=node_id, dispatched_at=iso(), last_seen_at=iso(),
+                         wait_reason=None)
+        skills = self.ctx.services.get("skills")
+        return {
+            "run_id": run.id,
+            "space_id": run.space_id,
+            "kind": run.kind,
+            "issue_id": run.issue_id,
+            "chat_id": run.chat_id,
+            "employee": {"user_id": employee.user_id, "username": user.username, "name": employee.name},
+            "engine": run.engine,
+            "model": run.model,
+            "effort": employee.effort or "",
+            "workspace": spec,
+            "resume": resume,
+            "brief": built.get("brief", ""),
+            "prompt": built.get("prompt", ""),
+            "env": dict(employee.custom_env_json or {}),
+            "run_token": token,
+            "skills": skills.employee_skills_payload(session, employee.user_id) if skills is not None else [],
+            "memory": {"enabled": bool(employee.memory_enabled), "scope_key": spec.get("memory_scope", "")},
+            "mcp_servers": dict(employee.mcp_config_json or {}),
+        }
+
+    def _prior_session(self, session: Session, run: tm.TeamRun) -> dict[str, Any] | None:
+        """续接键：同一数字员工同一任务（或对话）最近一次有会话 id 的结束运行（Multica GetLastTaskSession）。"""
+        if run.rerun_of_run_id:
+            src = session.get(tm.TeamRun, run.rerun_of_run_id)
+            if src is None:
+                return None
+            sid = None if (src.failure_reason in RESUME_UNSAFE) else src.session_id
+            return {"session_id": sid, "work_dir": src.work_dir} if (sid or src.work_dir) else None
+        if run.retry_of_run_id:
+            parent = session.get(tm.TeamRun, run.retry_of_run_id)
+            if parent is not None and (parent.session_id or parent.work_dir):
+                sid = None if parent.failure_reason in RESUME_UNSAFE else parent.session_id
+                return {"session_id": sid, "work_dir": parent.work_dir}
+        q = select(tm.TeamRun).where(
+            tm.TeamRun.employee_id == run.employee_id,
+            tm.TeamRun.status.in_(TERMINAL),
+            tm.TeamRun.session_id.is_not(None),
+            tm.TeamRun.id != run.id,
+        )
+        if run.issue_id:
+            q = q.where(tm.TeamRun.issue_id == run.issue_id)
+        elif run.chat_id:
+            q = q.where(tm.TeamRun.chat_id == run.chat_id)
+        else:
+            return None
+        for prior in session.scalars(q.order_by(tm.TeamRun.completed_at.desc()).limit(10)):
+            if prior.failure_reason in RESUME_UNSAFE or prior.retired_session_id == prior.session_id:
+                continue
+            return {"session_id": prior.session_id, "work_dir": prior.work_dir}
+        return None
+
+    def _workspace_spec(self, session: Session, run: tm.TeamRun) -> dict[str, Any]:
+        """决定工位：挂项目的走项目资源（第 3 项规则），否则一任务 / 一对话一个工作区。"""
+        user = session.get(cm.User, run.employee_id)
+        username = user.username if user else run.employee_id
+        project_id = None
+        identifier = None
+        if run.issue_id:
+            issue = session.get(tm.TeamIssue, run.issue_id)
+            if issue is not None:
+                project_id = issue.project_id
+                space = session.get(tm.TeamSpace, issue.space_id)
+                identifier = f"{space.issue_prefix}-{issue.number}" if space else str(issue.number)
+        elif run.chat_id:
+            chat = session.get(tm.TeamChat, run.chat_id)
+            project_id = chat.project_id if chat else None
+        projects = self.ctx.services.get("projects")
+        if project_id and projects is not None:
+            resources = projects.project_resources(session, project_id)
+            primary = next((r for r in resources if r.kind == "awb"), None) or next(
+                (r for r in resources if r.kind == "ssh"), None
+            )
+            if primary is not None:
+                exe = projects.resource_execution(primary, employee_id=run.employee_id)
+                ref = dict(primary.ref_json or {})
+                spec: dict[str, Any] = {
+                    "type": exe["type"], "mode": exe["mode"], "lock": exe.get("lock"),
+                    "workspace": exe["workspace"], "resource_id": primary.id, "project_id": project_id,
+                }
+                if exe["type"] == "git":
+                    spec.update(git_url=ref.get("git_url"), ref=ref.get("ref") or "")
+                    tail = identifier or (f"chat-{run.chat_id[-8:]}" if run.chat_id else run.id[-8:])
+                    spec["branch"] = projects.issue_branch(username, tail)
+                elif primary.kind == "awb":
+                    spec["source"] = ref.get("source")
+                    spec["blob_id"] = ref.get("blob_id")
+                if primary.kind == "ssh":
+                    spec["ssh"] = {"host_id": ref.get("host_id"), "dir": ref.get("dir")}
+                spec["memory_scope"] = f"ssh:awb:awb://{exe['workspace']}"
+                return spec
+        if run.issue_id and identifier:
+            ws = f"team-{identifier.lower()}"
+        elif run.chat_id:
+            ws = f"team-chat-{run.chat_id[-12:]}"
+        else:
+            ws = f"team-run-{run.id[-12:]}"
+        # 不挂项目的进数字员工自己的一个记忆分区（ADR-0008）
+        return {"type": "scratch", "mode": "in_place", "lock": None, "workspace": ws,
+                "memory_scope": "ssh:awb:awb://team-scratch"}
+
+    def _default_prompt(self, session: Session, run: tm.TeamRun) -> dict[str, str]:
+        employee = session.get(tm.TeamEmployee, run.employee_id)
+        brief = employee.instructions if employee else ""
+        if run.issue_id:
+            prompt = f"Your assigned issue ID is: {run.issue_id}\n\n{run.handoff_note}".strip()
+        else:
+            prompt = run.handoff_note or run.trigger_summary
+        return {"brief": brief, "prompt": prompt}
+
+    # ------------------------------------------------------------------
+    # 节点侧：回报
+    # ------------------------------------------------------------------
+
+    def _node_run(self, session: Session, node_id: str, run_id: str) -> tm.TeamRun:
+        run = session.get(tm.TeamRun, run_id)
+        if run is None or run.node_id != node_id:
+            raise TeamNotFound("run not found", "team_run_not_found")
+        return run
+
+    def report_start(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        with self.ctx.session() as session:
+            run = self._node_run(session, node_id, run_id)
+            if run.status in TERMINAL:
+                return {"status": run.status, "cancel": run.status == "cancelled"}
+            run.node_session_id = body.get("node_session_id") or run.node_session_id
+            run.work_dir = body.get("work_dir") or run.work_dir
+            if body.get("branch_name"):
+                run.branch_name = body["branch_name"]
+            if body.get("session_id"):
+                run.session_id = body["session_id"]
+            self._set_status(session, run, "running", started_at=iso(), last_seen_at=iso())
+            return {"status": run.status, "cancel": False}
+
+    def report_messages(self, node_id: str, run_id: str, messages: list[dict[str, Any]]) -> dict[str, Any]:
+        with self.ctx.session() as session:
+            run = self._node_run(session, node_id, run_id)
+            run.last_seen_at = iso()
+            existing = set(session.scalars(select(tm.TeamRunMessage.seq).where(tm.TeamRunMessage.run_id == run_id)))
+            for msg in messages:
+                seq = int(msg.get("seq") or 0)
+                if seq in existing:
+                    continue
+                row = tm.TeamRunMessage(
+                    run_id=run_id, seq=seq, type=str(msg.get("type") or "text")[:32],
+                    tool=str(msg.get("tool") or "")[:256], call_id=str(msg.get("call_id") or "")[:256],
+                    content=str(msg.get("content") or ""), input_json=msg.get("input"),
+                    output=str(msg.get("output") or ""), created_at=msg.get("created_at") or iso(),
+                )
+                session.add(row)
+                publish(session, "run:message", {**message_view(row), "issue_id": run.issue_id, "chat_id": run.chat_id},
+                        space_id=run.space_id)
+            return {"status": run.status, "cancel": run.status == "cancelled"}
+
+    def report_session(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        with self.ctx.session() as session:
+            run = self._node_run(session, node_id, run_id)
+            if body.get("session_id"):
+                run.session_id = str(body["session_id"])
+            if body.get("work_dir"):
+                run.work_dir = str(body["work_dir"])
+            run.last_seen_at = iso()
+            return {"status": run.status, "cancel": run.status == "cancelled"}
+
+    @staticmethod
+    def _apply_usage(run: tm.TeamRun, usage: dict[str, Any] | None) -> None:
+        if not usage:
+            return
+        run.input_tokens = int(usage.get("input_tokens") or 0)
+        run.output_tokens = int(usage.get("output_tokens") or 0)
+        run.cache_read_tokens = int(usage.get("cache_read_tokens") or 0)
+        run.cache_creation_tokens = int(usage.get("cache_creation_tokens") or 0)
+        run.cost_usd = float(usage.get("cost_usd") or 0)
+
+    def report_complete(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        with self.ctx.session() as session:
+            run = self._node_run(session, node_id, run_id)
+            self._apply_usage(run, body.get("usage"))
+            if body.get("session_id"):
+                run.session_id = str(body["session_id"])
+            if body.get("work_dir"):
+                run.work_dir = str(body["work_dir"])
+            if body.get("branch_name") is not None:
+                run.branch_name = body.get("branch_name") or None
+            if run.status in TERMINAL:  # 已被停止：只记用量和会话，不再改状态
+                return {"status": run.status}
+            output = str(body.get("output") or "")
+            self._set_status(session, run, "completed", result_output=output, completed_at=iso())
+            self._fallback_comment(session, run, output)
+            self._replay_planned_comments(session, run)
+            return {"status": run.status}
+
+    def report_fail(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        with self.ctx.session() as session:
+            run = self._node_run(session, node_id, run_id)
+            self._apply_usage(run, body.get("usage"))
+            if body.get("session_id"):
+                run.session_id = str(body["session_id"])
+            if run.status in TERMINAL:
+                return {"status": run.status}
+            self.fail(session, run, str(body.get("failure_reason") or "agent_error.unknown"), str(body.get("error") or ""))
+            return {"status": run.status}
+
+    def fail(self, session: Session, run: tm.TeamRun, reason: str, error: str) -> tm.TeamRun | None:
+        """失败 → 按原因自动重试；不重试时在任务里留一条报错，并把 in_progress 退回 todo。"""
+        retry: tm.TeamRun | None = None
+        want_retry = (
+            reason in RETRYABLE
+            and run.attempt < retry_ceiling(reason, run.max_attempts)
+            and run.kind != "autopilot"
+            and (run.issue_id or run.chat_id or run.kind == "quick_create")
+        )
+        has_successor = bool(
+            run.issue_id
+            and session.scalar(
+                select(func.count()).select_from(tm.TeamRun).where(
+                    tm.TeamRun.issue_id == run.issue_id, tm.TeamRun.employee_id == run.employee_id,
+                    tm.TeamRun.status.in_(PENDING), tm.TeamRun.id != run.id,
+                )
+            )
+        )
+        self._set_status(session, run, "failed", failure_reason=reason, error=error[:20000] or None,
+                         completed_at=iso())
+        if want_retry and not has_successor:
+            delay = retry_delay(reason, run.attempt)
+            retry = tm.TeamRun(
+                id=new_id("trn"), space_id=run.space_id, employee_id=run.employee_id, kind=run.kind,
+                issue_id=run.issue_id, chat_id=run.chat_id, autopilot_run_id=run.autopilot_run_id,
+                status="deferred" if delay else "queued", priority=run.priority, trigger_source=run.trigger_source,
+                trigger_comment_id=run.trigger_comment_id,
+                coalesced_comment_ids_json=list(run.coalesced_comment_ids_json or []),
+                delivered_comment_ids_json=[], comment_thread_id=run.comment_thread_id,
+                trigger_summary=run.trigger_summary, handoff_note=run.handoff_note,
+                context_json=dict(run.context_json or {}), is_leader=run.is_leader, squad_id=run.squad_id,
+                originator_user_id=run.originator_user_id, attempt=run.attempt + 1,
+                max_attempts=retry_ceiling(reason, run.max_attempts), parent_run_id=run.id, retry_of_run_id=run.id,
+                force_fresh_session=reason == "codex_semantic_inactivity", engine=run.engine, model=run.model,
+                workflow_step=run.workflow_step, issue_snapshot_json={}, result_output="",
+                work_dir=run.work_dir, fire_at=iso_after(delay) if delay else None, created_at=iso(),
+            )
+            session.add(retry)
+            session.flush()
+            publish(session, "run:queued", run_view(session, retry), space_id=retry.space_id)
+            self.ctx.bus.emit(session, "run.status_changed", run=retry, prev_status=None)
+            return retry
+        if run.issue_id and error:
+            self._post_employee_comment(session, run, error[:FALLBACK_COMMENT_MAX], ctype="system")
+        self._reset_in_progress(session, run)
+        return None
+
+    def _reset_in_progress(self, session: Session, run: tm.TeamRun) -> None:
+        if not run.issue_id:
+            return
+        issue = session.get(tm.TeamIssue, run.issue_id)
+        if issue is None or effective_status(session, issue.space_id, issue.status) != "in_progress":
+            return
+        others = session.scalar(
+            select(func.count()).select_from(tm.TeamRun).where(
+                tm.TeamRun.issue_id == run.issue_id, tm.TeamRun.status.in_(PENDING + ACTIVE)
+            )
+        )
+        if others:
+            return
+        issues = self.ctx.services.get("issues")
+        if issues is not None:
+            issues.update_issue(session, self.ctx, issue.id, actor_type=ACTOR_SYSTEM, actor_id="",
+                                fields={"status": "todo"}, suppress_run=True, run_id=run.id)
+        else:
+            issue.status = "todo"
+            issue.revision = int(issue.revision or 1) + 1
+            issue.updated_at = iso()
+
+    def _employee_commented_since(self, session: Session, run: tm.TeamRun) -> bool:
+        since = run.started_at or run.dispatched_at or run.created_at
+        return bool(
+            session.scalar(
+                select(func.count()).select_from(tm.TeamComment).where(
+                    tm.TeamComment.issue_id == run.issue_id,
+                    tm.TeamComment.author_type == ACTOR_EMPLOYEE,
+                    tm.TeamComment.author_id == run.employee_id,
+                    tm.TeamComment.created_at >= since,
+                )
+            )
+        )
+
+    def _fallback_comment(self, session: Session, run: tm.TeamRun, output: str) -> None:
+        """不变量：每次完成的任务运行至少在任务里留一条数字员工的评论。"""
+        if not run.issue_id or not output.strip():
+            return
+        if (run.context_json or {}).get("wakeup_checkin") or (run.context_json or {}).get("squad_no_action"):
+            return
+        if self._employee_commented_since(session, run):
+            return
+        if run.trigger_comment_id and is_trivial_done(output):
+            return
+        body = output
+        if len(body) > FALLBACK_COMMENT_MAX:
+            body = body[:FALLBACK_COMMENT_MAX]
+        self._post_employee_comment(session, run, body, ctype="comment")
+
+    def _post_employee_comment(self, session: Session, run: tm.TeamRun, content: str, *, ctype: str) -> None:
+        comments = self.ctx.services.get("comments")
+        if comments is None or not run.issue_id:
+            return
+        comments.create_comment(
+            session, self.ctx, issue_id=run.issue_id, actor_type=ACTOR_EMPLOYEE, actor_id=run.employee_id,
+            content=content, type=ctype, parent_id=run.trigger_comment_id, run_id=run.id,
+        )
+
+    def _replay_planned_comments(self, session: Session, run: tm.TeamRun) -> None:
+        """运行期间合并进来、但没织进这一轮的评论 → 结束后合成一次跟进运行（Multica completion reconcile）。"""
+        if not run.issue_id:
+            return
+        planned = [c for c in (run.coalesced_comment_ids_json or []) if c not in (run.delivered_comment_ids_json or [])]
+        if not planned:
+            return
+        for comment_id in planned:
+            self.enqueue(session, employee_id=run.employee_id, trigger_source="conversation_continuation",
+                         issue_id=run.issue_id, trigger_comment_id=comment_id,
+                         originator_user_id=run.originator_user_id, is_leader=run.is_leader, squad_id=run.squad_id)
+
+    def ack_supplement(self, node_id: str, supplement_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        with self.ctx.session() as session:
+            sup = session.get(tm.TeamRunSupplement, supplement_id)
+            if sup is None:
+                raise TeamNotFound("supplement not found", "team_supplement_not_found")
+            run = self._node_run(session, node_id, sup.run_id)
+            if sup.status in ("delivered", "failed"):
+                return supplement_view(sup)
+            if body.get("delivered"):
+                sup.status, sup.delivered_at = "delivered", iso()
+            else:
+                sup.status = "failed"
+                sup.failure_reason = str(body.get("error") or "provider_rejected")[:64]
+            sup.updated_at = iso()
+            publish(session, "supplement:updated", supplement_view(sup), space_id=run.space_id)
+            return supplement_view(sup)
+
+    # ------------------------------------------------------------------
+    # 节点长轮询
+    # ------------------------------------------------------------------
+
+    def _commands(self, node_id: str, reported: dict[str, str]) -> list[dict[str, Any]]:
+        commands: list[dict[str, Any]] = []
+        with self.ctx.session() as session:
+            now = iso()
+            # 节点在跑、但这里已结束（被停止）→ 让节点停
+            for run_id in reported:
+                run = session.get(tm.TeamRun, run_id)
+                if run is None or run.status in TERMINAL:
+                    commands.append({"type": "cancel", "run_id": run_id})
+                elif run.node_id == node_id:
+                    run.last_seen_at = now
+            # 这里以为在跑、节点却没报 → 节点重启丢了，按 runtime_recovery 失败（可重试）
+            mine = session.scalars(
+                select(tm.TeamRun).where(tm.TeamRun.node_id == node_id, tm.TeamRun.status.in_(("dispatched", "running")))
+            ).all()
+            for run in mine:
+                if run.id in reported:
+                    continue
+                dispatched = parse_iso(run.dispatched_at)
+                if dispatched and (now_dt() - dispatched).total_seconds() > CLAIM_REPORT_GRACE_SEC:
+                    self.fail(session, run, "runtime_recovery", "execution node restarted while the run was active")
+            # 插话：待送达的发下去
+            for sup in session.scalars(
+                select(tm.TeamRunSupplement)
+                .join(tm.TeamRun, tm.TeamRun.id == tm.TeamRunSupplement.run_id)
+                .where(tm.TeamRun.node_id == node_id, tm.TeamRun.status == "running",
+                       tm.TeamRunSupplement.status == "pending")
+                .order_by(tm.TeamRunSupplement.created_at)
+            ):
+                if sup.run_id not in reported:
+                    continue
+                sup.status = "delivering"
+                sup.attempt_count = int(sup.attempt_count or 0) + 1
+                sup.updated_at = now
+                commands.append({
+                    "type": "steer", "run_id": sup.run_id, "supplement_id": sup.id,
+                    "author_name": sup.author_name, "content": sup.content,
+                    "text": format_supplement(sup.author_name, sup.content),
+                })
+        for payload in self.claim_for_node(node_id):
+            commands.append({"type": "run", "run": payload})
+        return commands
+
+    def poll(self, node_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        self.node_seen[node_id] = time.monotonic()
+        reported = {str(r.get("run_id")): str(r.get("status") or "") for r in body.get("runs") or [] if r.get("run_id")}
+        wait = max(0.0, min(float(body.get("wait_sec") or 0), 30.0))
+        deadline = time.monotonic() + wait
+        version = self.ctx.hub.version
+        while True:
+            commands = self._commands(node_id, reported)
+            if commands or time.monotonic() >= deadline:
+                self.node_seen[node_id] = time.monotonic()
+                return {"commands": commands}
+            version = self.ctx.hub.wait(version, max(0.1, deadline - time.monotonic()))
+
+    # ------------------------------------------------------------------
+    # 后台扫描：deferred 到点、超时、节点失联
+    # ------------------------------------------------------------------
+
+    def _node_stale(self, node_id: str | None, threshold: float) -> bool:
+        if not node_id:
+            return False
+        seen = self.node_seen.get(node_id)
+        reference = seen if seen is not None else self._booted
+        return time.monotonic() - reference > threshold
+
+    def sweep(self) -> None:
+        with self.ctx.session() as session:
+            now = now_dt()
+            for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.status == "deferred")).all():
+                fire = parse_iso(run.fire_at)
+                if fire is None or fire <= now:
+                    self._set_status(session, run, "queued")
+            for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.status.in_(("dispatched", "running")))).all():
+                if self._node_stale(run.node_id, NODE_STALE_SEC):
+                    self.fail(session, run, "runtime_offline", "execution node stopped responding")
+                    continue
+                if run.status == "dispatched":
+                    dispatched = parse_iso(run.dispatched_at)
+                    if dispatched and (now - dispatched).total_seconds() > DISPATCH_TIMEOUT_SEC:
+                        self.fail(session, run, "timeout", "run did not start within 5 minutes")
+            for sup in session.scalars(
+                select(tm.TeamRunSupplement).where(tm.TeamRunSupplement.status == "delivering")
+            ).all():
+                updated = parse_iso(sup.updated_at)
+                if updated and (now - updated).total_seconds() > SUPPLEMENT_ACK_TIMEOUT_SEC:
+                    sup.status, sup.failure_reason, sup.updated_at = "failed", "timeout", iso()
+                    run = session.get(tm.TeamRun, sup.run_id)
+                    if run is not None:
+                        publish(session, "supplement:updated", supplement_view(sup), space_id=run.space_id)
+            # 排队过期：节点失联超过重连宽限、且自己也排了这么久（不重试）
+            for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.status == "queued")).all():
+                created = parse_iso(run.created_at)
+                if created is None or (now - created).total_seconds() < RECONNECT_GRACE_SEC:
+                    continue
+                assignment = session.get(cm.UserNodeAssignment, run.employee_id)
+                if assignment and self._node_stale(assignment.node_id, RECONNECT_GRACE_SEC):
+                    self._set_status(session, run, "failed", failure_reason="queued_expired",
+                                     error="execution node offline for too long", completed_at=iso())
+
+    # ------------------------------------------------------------------
+    # 令牌 → 身份（第 7 项工具调用）
+    # ------------------------------------------------------------------
+
+    def resolve_token(self, session: Session, token: str) -> RunIdentity:
+        row = session.get(tm.TeamRunToken, sha256_hex(token or ""))
+        if row is None or row.revoked_at:
+            raise TeamForbidden("run token is not valid", "team_run_token_invalid")
+        expires = parse_iso(row.expires_at)
+        if expires and expires < now_dt():
+            raise TeamForbidden("run token expired", "team_run_token_invalid")
+        run = session.get(tm.TeamRun, row.run_id)
+        if run is None or run.status in TERMINAL:
+            raise TeamForbidden("run has ended", "team_run_token_invalid")
+        return RunIdentity(
+            run_id=run.id, employee_id=run.employee_id, space_id=run.space_id, issue_id=run.issue_id,
+            chat_id=run.chat_id, originator_user_id=run.originator_user_id,
+        )
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
-    return None
+    service = RunService(ctx)
+    ctx.services["runs"] = service
+    current_user = user_dependency(ctx)
+    ctx.jobs.add("team-runs-sweep", 30.0, service.sweep)
+
+    def on_issue_deleted(session: Session, issue: Any, actor_type: str, actor_id: str, **_: Any) -> None:
+        service.cancel_for(session, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id)
+
+    def on_employee_archived(session: Session, employee: Any, actor_id: str = "", **_: Any) -> None:
+        service.cancel_for(session, employee_id=employee.user_id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
+
+    def on_comment_deleted(session: Session, comment: Any, actor_type: str = ACTOR_SYSTEM, actor_id: str = "", **_: Any) -> None:
+        service.cancel_for(session, trigger_comment_id=comment.id, actor_type=actor_type, actor_id=actor_id)
+
+    ctx.bus.on("issue.deleted", on_issue_deleted)
+    ctx.bus.on("employee.archived", on_employee_archived)
+    ctx.bus.on("comment.deleted", on_comment_deleted)
+
+    # ---------------- 桌面 ----------------
+
+    @router.get("/v1/issues/{issue_id}/runs")
+    def list_issue_runs(issue_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            issue = session.get(tm.TeamIssue, issue_id)
+            if issue is None:
+                raise TeamNotFound("issue not found", "team_issue_not_found")
+            require_member(session, issue.space_id, user["id"])
+            rows = session.scalars(
+                select(tm.TeamRun).where(tm.TeamRun.issue_id == issue_id).order_by(tm.TeamRun.created_at.desc())
+            ).all()
+            return ok([run_view(session, r) for r in rows])
+
+    @router.get("/v1/spaces/{space_id}/runs")
+    def list_space_runs(
+        space_id: str,
+        employee_id: str | None = Query(default=None),
+        status: str | None = Query(default=None),
+        limit: int = Query(default=100, le=500),
+        user: dict = Depends(current_user),
+    ) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            q = select(tm.TeamRun).where(tm.TeamRun.space_id == space_id, tm.TeamRun.chat_id.is_(None))
+            if employee_id:
+                q = q.where(tm.TeamRun.employee_id == employee_id)
+            if status == "active":
+                q = q.where(tm.TeamRun.status.in_(PENDING + ACTIVE))
+            elif status:
+                q = q.where(tm.TeamRun.status == status)
+            rows = session.scalars(q.order_by(tm.TeamRun.created_at.desc()).limit(limit)).all()
+            return ok([run_view(session, r) for r in rows])
+
+    def _visible_run(session: Session, run_id: str, user_id: str) -> tm.TeamRun:
+        run = session.get(tm.TeamRun, run_id)
+        if run is None:
+            raise TeamNotFound("run not found", "team_run_not_found")
+        require_member(session, run.space_id, user_id)
+        if run.chat_id:
+            chat = session.get(tm.TeamChat, run.chat_id)
+            if chat is None or chat.user_id != user_id:
+                raise TeamNotFound("run not found", "team_run_not_found")
+        return run
+
+    @router.get("/v1/runs/{run_id}")
+    def get_run(run_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            run = _visible_run(session, run_id, user["id"])
+            view = run_view(session, run)
+            view["supplements"] = [
+                supplement_view(s)
+                for s in session.scalars(select(tm.TeamRunSupplement).where(tm.TeamRunSupplement.run_id == run_id))
+            ]
+            view["result_output"] = run.result_output
+            return ok(view)
+
+    @router.get("/v1/runs/{run_id}/messages")
+    def get_run_messages(run_id: str, after: int = Query(default=0), user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            _visible_run(session, run_id, user["id"])
+            rows = session.scalars(
+                select(tm.TeamRunMessage)
+                .where(tm.TeamRunMessage.run_id == run_id, tm.TeamRunMessage.seq > after)
+                .order_by(tm.TeamRunMessage.seq)
+                .limit(2000)
+            ).all()
+            return ok([message_view(r) for r in rows])
+
+    @router.post("/v1/runs/{run_id}/cancel")
+    def cancel_run(run_id: str, user: dict = Depends(current_user)) -> Any:
+        """停止：团队空间任何成员都能按，公开留痕（ADR-0007），不看 Access。"""
+        with ctx.session() as session:
+            run = _visible_run(session, run_id, user["id"])
+            service.cancel(session, run.id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(run_view(session, run))
+
+    @router.post("/v1/runs/{run_id}/retry")
+    def retry_run(run_id: str, user: dict = Depends(current_user)) -> Any:
+        """手动重试：再次调用当时负责这次运行的数字员工（不是现任负责人），要有 Access。"""
+        with ctx.session() as session:
+            run = _visible_run(session, run_id, user["id"])
+            if run.status not in ("failed", "cancelled"):
+                raise TeamError("only failed or cancelled runs can be retried", "team_run_not_retryable")
+            employee = session.get(tm.TeamEmployee, run.employee_id)
+            if employee is None or not can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user["id"]):
+                raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
+            result = service.enqueue(
+                session, employee_id=run.employee_id, trigger_source="rerun", kind=run.kind, issue_id=run.issue_id,
+                chat_id=run.chat_id, trigger_comment_id=run.trigger_comment_id, handoff_note=run.handoff_note,
+                context=dict(run.context_json or {}), is_leader=run.is_leader, squad_id=run.squad_id,
+                originator_user_id=user["id"], rerun_of_run_id=run.id, workflow_step=run.workflow_step,
+            )
+            return ok(result)
+
+    # ---------------- 节点 ----------------
+
+    def _node(request: Request, authorization: str | None) -> str:
+        return authenticate_node(ctx, request, authorization)
+
+    @router.post("/node/v1/poll")
+    def node_poll(request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
+        node_id = _node(request, authorization)
+        return ok(service.poll(node_id, body or {}))
+
+    @router.post("/node/v1/runs/{run_id}/start")
+    def node_start(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
+        return ok(service.report_start(_node(request, authorization), run_id, body or {}))
+
+    @router.post("/node/v1/runs/{run_id}/messages")
+    def node_messages(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
+        return ok(service.report_messages(_node(request, authorization), run_id, list((body or {}).get("messages") or [])))
+
+    @router.post("/node/v1/runs/{run_id}/session")
+    def node_session(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
+        return ok(service.report_session(_node(request, authorization), run_id, body or {}))
+
+    @router.post("/node/v1/runs/{run_id}/complete")
+    def node_complete(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
+        return ok(service.report_complete(_node(request, authorization), run_id, body or {}))
+
+    @router.post("/node/v1/runs/{run_id}/fail")
+    def node_fail(run_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
+        return ok(service.report_fail(_node(request, authorization), run_id, body or {}))
+
+    @router.post("/node/v1/supplements/{supplement_id}/ack")
+    def node_ack(supplement_id: str, request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
+        return ok(service.ack_supplement(_node(request, authorization), supplement_id, body or {}))
+
+    @router.post("/node/v1/tool")
+    def node_tool(request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
+        """MCP 工具调用。身份只认运行令牌，不认调用方声明的任何 id。"""
+        _node(request, authorization)
+        name = str((body or {}).get("name") or "")
+        args = (body or {}).get("args") or {}
+        if not isinstance(args, dict):
+            raise TeamError("args must be an object", "INVALID_ARGS")
+        with ctx.session() as session:
+            ident = service.resolve_token(session, str((body or {}).get("token") or ""))
+            spec = ctx.tools.get(name)
+            if spec is None:
+                raise TeamNotFound(f"unknown tool: {name}", "UNKNOWN_TOOL",
+                                   data={"available": [t.name for t in ctx.tools.all()]})
+            return ok(spec.handler(session, ctx, ident, args))
+
+    @router.post("/node/v1/tools/list")
+    def node_tools_list(request: Request, body: dict, authorization: str | None = Header(default=None)) -> Any:
+        _node(request, authorization)
+        category = (body or {}).get("category")
+        with ctx.session() as session:
+            service.resolve_token(session, str((body or {}).get("token") or ""))
+        tools = ctx.tools.all()
+        if not category:
+            counts: dict[str, int] = {}
+            for tool in tools:
+                counts[tool.category] = counts.get(tool.category, 0) + 1
+            return ok({"categories": [{"name": k, "tool_count": v} for k, v in sorted(counts.items())]})
+        return ok({
+            "category": category,
+            "tools": [
+                {"name": t.name, "description": t.description, "input_schema": t.input_schema}
+                for t in tools if t.category == category
+            ],
+        })

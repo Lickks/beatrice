@@ -1,0 +1,551 @@
+"""Team 模式的公共地基：上下文、会话、鉴权、错误、事件发布、后台任务。
+
+每个领域模块（spaces / employees / issues / runs ……）只依赖这里和 models，
+通过 ``register(router, ctx)`` 挂路由、``ctx.jobs.add`` 挂后台任务、
+``ctx.tools.register`` 挂数字员工可用的 MCP 工具。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import secrets
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Iterator
+
+from fastapi import Header, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from awb_cp import models as cm
+from awb_cp.team import models as tm
+
+log = logging.getLogger("awb.cp.team")
+
+ACTOR_MEMBER = "member"
+ACTOR_EMPLOYEE = "employee"
+ACTOR_SQUAD = "squad"
+ACTOR_SYSTEM = "system"
+
+ROLE_OWNER = "owner"
+ROLE_ADMIN = "admin"
+ROLE_MEMBER = "member"
+ROLES = (ROLE_OWNER, ROLE_ADMIN, ROLE_MEMBER)
+
+USER_KIND_HUMAN = "human"
+USER_KIND_AI = "ai"
+
+
+# ---------------------------------------------------------------------------
+# 时间、id
+# ---------------------------------------------------------------------------
+
+
+def now_dt() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def iso(value: datetime | None = None) -> str:
+    return (value or now_dt()).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def parse_iso(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def iso_after(seconds: float) -> str:
+    return iso(now_dt() + timedelta(seconds=seconds))
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex}"
+
+
+def new_token(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_urlsafe(32)}"
+
+
+def sha256_hex(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# 错误：路由统一转成 {"error", "code"} + HTTP 状态
+# ---------------------------------------------------------------------------
+
+
+class TeamError(Exception):
+    status = 400
+
+    def __init__(self, message: str, code: str = "team_invalid", *, status: int | None = None, data: Any = None):
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        if status is not None:
+            self.status = status
+        self.data = data
+
+
+class TeamAuthError(TeamError):
+    status = 401
+
+
+class TeamForbidden(TeamError):
+    status = 403
+
+
+class TeamNotFound(TeamError):
+    status = 404
+
+
+class TeamConflict(TeamError):
+    status = 409
+
+
+def error_response(error: TeamError) -> JSONResponse:
+    body: dict[str, Any] = {"error": error.message, "code": error.code}
+    if error.data is not None:
+        body["data"] = error.data
+    return JSONResponse(status_code=error.status, content=body)
+
+
+def ok(value: Any) -> dict[str, Any]:
+    return {"result": value}
+
+
+# ---------------------------------------------------------------------------
+# 实时事件中枢（单进程 uvicorn：进程内唤醒即可）
+# ---------------------------------------------------------------------------
+
+
+class EventHub:
+    """``team_events`` 写入提交后唤醒所有等待者；等待者自己按 seq 去库里取。
+
+    同步线程（节点长轮询）用 :meth:`wait`；SSE 协程用 :meth:`wait_async`，不占线程池。
+    """
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._version = 0
+        self._async_waiters: set[tuple[Any, Any]] = set()
+
+    def notify(self) -> None:
+        with self._cond:
+            self._version += 1
+            self._cond.notify_all()
+            waiters = list(self._async_waiters)
+        for loop, event in waiters:
+            try:
+                loop.call_soon_threadsafe(event.set)
+            except RuntimeError:  # loop 已关
+                pass
+
+    async def wait_async(self, seen_version: int, timeout: float) -> int:
+        import asyncio
+
+        if self._version != seen_version:
+            return self._version
+        event = asyncio.Event()
+        key = (asyncio.get_running_loop(), event)
+        with self._cond:
+            self._async_waiters.add(key)
+        try:
+            if self._version == seen_version:
+                try:
+                    await asyncio.wait_for(event.wait(), timeout)
+                except asyncio.TimeoutError:
+                    pass
+        finally:
+            with self._cond:
+                self._async_waiters.discard(key)
+        return self._version
+
+    @property
+    def version(self) -> int:
+        return self._version
+
+    def wait(self, seen_version: int, timeout: float) -> int:
+        with self._cond:
+            if self._version == seen_version:
+                self._cond.wait(timeout)
+            return self._version
+
+
+# ---------------------------------------------------------------------------
+# 后台任务（扫超时、自动化排程、唤醒、事件清理……）
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class _Job:
+    name: str
+    interval: float
+    fn: Callable[[], Any]
+    next_at: float = 0.0
+
+
+class JobRunner:
+    def __init__(self) -> None:
+        self._jobs: list[_Job] = []
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def add(self, name: str, interval: float, fn: Callable[[], Any]) -> None:
+        self._jobs.append(_Job(name, interval, fn, time.monotonic() + min(interval, 5.0)))
+
+    def run_due(self, force: bool = False) -> None:
+        """跑一轮到点的任务（测试里 force=True 全跑一遍）。"""
+        now = time.monotonic()
+        for job in self._jobs:
+            if not force and job.next_at > now:
+                continue
+            job.next_at = now + job.interval
+            try:
+                job.fn()
+            except Exception:  # noqa: BLE001 - 一个任务出错不能拖垮其它任务
+                log.exception("team job %s failed", job.name)
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+
+        def loop() -> None:
+            while not self._stop.wait(1.0):
+                self.run_due()
+
+        self._thread = threading.Thread(target=loop, name="team-jobs", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+# ---------------------------------------------------------------------------
+# 数字员工 MCP 工具注册表（第 7 项；各领域往里挂自己的工具）
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class RunIdentity:
+    """一次工具调用的身份，由 Server 依运行令牌认定，不由调用方声明。"""
+
+    run_id: str
+    employee_id: str
+    space_id: str
+    issue_id: str | None
+    chat_id: str | None
+    originator_user_id: str | None
+
+
+@dataclass
+class ToolSpec:
+    name: str
+    category: str
+    description: str
+    #: JSON Schema（object）
+    input_schema: dict[str, Any]
+    handler: Callable[[Session, "TeamContext", RunIdentity, dict[str, Any]], Any]
+
+
+class ToolRegistry:
+    def __init__(self) -> None:
+        self._tools: dict[str, ToolSpec] = {}
+
+    def register(
+        self,
+        name: str,
+        *,
+        category: str,
+        description: str,
+        input_schema: dict[str, Any] | None = None,
+    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        def deco(fn: Callable[..., Any]) -> Callable[..., Any]:
+            if name in self._tools:
+                raise RuntimeError(f"duplicate team tool: {name}")
+            self._tools[name] = ToolSpec(
+                name, category, description, input_schema or {"type": "object", "properties": {}}, fn
+            )
+            return fn
+
+        return deco
+
+    def get(self, name: str) -> ToolSpec | None:
+        return self._tools.get(name)
+
+    def all(self) -> list[ToolSpec]:
+        return sorted(self._tools.values(), key=lambda t: (t.category, t.name))
+
+
+# ---------------------------------------------------------------------------
+# 领域事件总线（同步、同一事务内）：各项之间靠它解耦
+# ---------------------------------------------------------------------------
+
+
+class DomainBus:
+    """``ctx.bus.on("issue.updated", fn)`` 订阅；``ctx.bus.emit(session, "issue.updated", **kw)`` 发出。
+
+    订阅者在发出方的事务里同步执行（抛错即整笔回滚），所以只做落库类的事；
+    要调节点、发外部请求的放后台任务。事件名与参数见 docs/plans/数字员工协作-契约.md「领域事件」。
+    """
+
+    def __init__(self) -> None:
+        self._subs: dict[str, list[Callable[..., Any]]] = {}
+
+    def on(self, name: str, fn: Callable[..., Any]) -> None:
+        self._subs.setdefault(name, []).append(fn)
+
+    def emit(self, session: Session, name: str, **payload: Any) -> None:
+        for fn in list(self._subs.get(name, ())):
+            fn(session, **payload)
+
+
+# ---------------------------------------------------------------------------
+# 上下文
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class TeamContext:
+    store: Any  # awb_cp.control_store.ControlStore
+    settings: Any
+    signer: Any  # awb_common.node_tokens.NodeTokenSigner
+    service: Any  # awb_cp.service.ControlPlaneService
+    #: (node_id, method, params, timeout) -> result；CP 调节点 /internal/admin
+    node_call: Callable[..., Any]
+    #: (user dict) -> None；把用户投影推给归属节点
+    push_projection: Callable[[dict[str, Any]], Any] | None = None
+    hub: EventHub = field(default_factory=EventHub)
+    jobs: JobRunner = field(default_factory=JobRunner)
+    tools: ToolRegistry = field(default_factory=ToolRegistry)
+    bus: DomainBus = field(default_factory=DomainBus)
+    #: 各模块互相调用的服务对象（如 ctx.services["runs"].enqueue_issue_run）
+    services: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def data_dir(self) -> Any:
+        return self.settings.data_dir
+
+    @contextmanager
+    def session(self) -> Iterator[Session]:
+        """开一个事务；期间 publish 过事件，提交后唤醒实时推送。"""
+        with self.store._session() as session:  # noqa: SLF001 - 同包内共用会话工厂
+            session.info["team_events"] = 0
+            yield session
+            published = session.info.get("team_events", 0)
+        if published:
+            self.hub.notify()
+
+
+def publish(
+    session: Session,
+    event_type: str,
+    payload: dict[str, Any],
+    *,
+    space_id: str | None,
+    user_id: str | None = None,
+    actor_type: str = ACTOR_SYSTEM,
+    actor_id: str = "",
+) -> None:
+    """记一条实时事件。``space_id`` 给团队空间全体成员；``user_id`` 只给那一个人。"""
+    session.add(
+        tm.TeamEvent(
+            space_id=space_id,
+            user_id=user_id,
+            type=event_type,
+            payload_json=payload,
+            actor_type=actor_type,
+            actor_id=actor_id or "",
+            created_at=iso(),
+        )
+    )
+    session.info["team_events"] = session.info.get("team_events", 0) + 1
+
+
+def record_activity(
+    session: Session,
+    *,
+    space_id: str,
+    issue_id: str | None,
+    actor_type: str,
+    actor_id: str,
+    action: str,
+    details: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    row = tm.TeamActivity(
+        id=new_id("tact"),
+        space_id=space_id,
+        issue_id=issue_id,
+        actor_type=actor_type,
+        actor_id=actor_id,
+        action=action,
+        details_json=details or {},
+        created_at=iso(),
+    )
+    session.add(row)
+    entry = {
+        "type": "activity",
+        "id": row.id,
+        "issue_id": issue_id,
+        "actor_type": actor_type,
+        "actor_id": actor_id,
+        "action": action,
+        "details": row.details_json,
+        "created_at": row.created_at,
+    }
+    publish(session, "activity:created", {"issue_id": issue_id, "entry": entry}, space_id=space_id,
+            actor_type=actor_type, actor_id=actor_id)
+    return entry
+
+
+# ---------------------------------------------------------------------------
+# 鉴权：桌面用户（节点票 Bearer）
+# ---------------------------------------------------------------------------
+
+
+def _bearer(authorization: str | None) -> str:
+    if not authorization:
+        return ""
+    parts = authorization.split(None, 1)
+    return parts[1].strip() if len(parts) == 2 and parts[0].lower() == "bearer" else ""
+
+
+def authenticate_user(ctx: TeamContext, authorization: str | None) -> dict[str, Any]:
+    """桌面带节点票来访：验签名、有效期、会话代数、启用状态；数字员工不能登录。"""
+    from awb_common.node_tokens import NodeTokenError
+
+    token = _bearer(authorization)
+    if not token:
+        raise TeamAuthError("authorization required", "auth_required")
+    try:
+        claims = ctx.signer.verifier.verify_user_token(token)
+    except NodeTokenError as error:
+        raise TeamAuthError(str(error), "auth_invalid") from error
+    user = ctx.store.get_user(str(claims["sub"]))
+    if user is None or not user.get("active"):
+        raise TeamAuthError("session user is inactive", "auth_user_disabled")
+    if int(user.get("session_epoch") or 1) != int(claims["session_epoch"]):
+        raise TeamAuthError("session was revoked", "auth_session_revoked")
+    if user.get("kind") == USER_KIND_AI:
+        raise TeamAuthError("digital employees cannot sign in", "auth_invalid")
+    return user
+
+
+def user_dependency(ctx: TeamContext) -> Callable[..., dict[str, Any]]:
+    """FastAPI 依赖：``user = Depends(ctx_user)``。"""
+
+    def dep(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        return authenticate_user(ctx, authorization)
+
+    return dep
+
+
+def authenticate_node(ctx: TeamContext, request: Request, authorization: str | None) -> str:
+    """节点来访：``Authorization: Bearer <节点凭证>`` + ``X-Node-Id``。返回 node_id。"""
+    node_id = (request.headers.get("x-node-id") or "").strip()
+    credential = _bearer(authorization)
+    if not node_id or not credential or not ctx.store.authenticate_node_credential(node_id, credential):
+        raise TeamAuthError("invalid node credential", "auth_node_invalid")
+    return node_id
+
+
+# ---------------------------------------------------------------------------
+# 成员资格与角色
+# ---------------------------------------------------------------------------
+
+
+def member_role(session: Session, space_id: str, user_id: str) -> str | None:
+    row = session.get(tm.TeamMember, (space_id, user_id))
+    return row.role if row else None
+
+
+def require_member(session: Session, space_id: str, user_id: str) -> str:
+    """不是成员一律 404：团队空间外的人什么都看不到，也看不出它存在。"""
+    role = member_role(session, space_id, user_id)
+    if role is None or session.get(tm.TeamSpace, space_id) is None:
+        raise TeamNotFound("team space not found", "team_space_not_found")
+    return role
+
+
+def require_admin(session: Session, space_id: str, user_id: str) -> str:
+    role = require_member(session, space_id, user_id)
+    if role not in (ROLE_OWNER, ROLE_ADMIN):
+        raise TeamForbidden("owner or admin required", "team_admin_required")
+    return role
+
+
+def space_member_ids(session: Session, space_id: str) -> list[str]:
+    return list(session.scalars(select(tm.TeamMember.user_id).where(tm.TeamMember.space_id == space_id)))
+
+
+def user_space_ids(session: Session, user_id: str) -> list[str]:
+    return list(session.scalars(select(tm.TeamMember.space_id).where(tm.TeamMember.user_id == user_id)))
+
+
+def display_name(session: Session, user_id: str | None) -> str:
+    if not user_id:
+        return ""
+    row = session.get(cm.User, user_id)
+    return (row.display_name or row.username) if row else ""
+
+
+# ---------------------------------------------------------------------------
+# 数字员工 Access（建设清单第 2、9 项共用）
+# ---------------------------------------------------------------------------
+
+
+def can_invoke_employee(
+    session: Session,
+    employee: tm.TeamEmployee,
+    *,
+    actor_type: str,
+    actor_id: str,
+    originator_user_id: str | None = None,
+) -> bool:
+    """谁能让它干活（分配、@、对话、放进小队、插话、重跑）。照 Multica invokeAgentDecision：
+
+    - 人来调用就按这个人；数字员工 / 系统来调用，只认整条链最上游的那个人
+    - 所有者永远可以；``private`` 只有所有者，团队空间 owner/admin 也不能绕过
+    - ``space``：团队空间成员；没有上游人的系统 / 数字员工调用也放行（Multica workspaceBroad）
+    - ``members``：所有者 + 名单
+    - 所有者账号停用（未转交）的数字员工不接受唤醒（ADR-0006 不变量）
+    """
+    if employee.archived_at:
+        return False
+    owner = session.get(cm.User, employee.owner_id)
+    if owner is None or not owner.active:
+        return False
+    effective = actor_id if actor_type == ACTOR_MEMBER else (originator_user_id or "")
+    if effective and effective == employee.owner_id:
+        return True
+    if employee.access == "space":
+        if actor_type in (ACTOR_EMPLOYEE, ACTOR_SYSTEM) and not effective:
+            return True
+        return bool(effective) and member_role(session, employee.space_id, effective) is not None
+    if employee.access == "members":
+        return bool(effective) and effective in (employee.access_members_json or [])
+    return False
+
+
+def can_view_employee(session: Session, employee: tm.TeamEmployee, user_id: str) -> bool:
+    role = member_role(session, employee.space_id, user_id)
+    if role is None:
+        return False
+    if role in (ROLE_OWNER, ROLE_ADMIN) or employee.owner_id == user_id:
+        return True
+    if employee.access == "space":
+        return True
+    return employee.access == "members" and user_id in (employee.access_members_json or [])
+
+
+def can_manage_employee(session: Session, employee: tm.TeamEmployee, user_id: str) -> bool:
+    if employee.owner_id == user_id:
+        return True
+    return member_role(session, employee.space_id, user_id) in (ROLE_OWNER, ROLE_ADMIN)

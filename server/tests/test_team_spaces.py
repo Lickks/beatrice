@@ -1,0 +1,248 @@
+"""第 1 项：团队空间、成员与角色、置顶。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import func, select
+
+from awb_cp.team import models as tm
+from team_harness import TeamHarness
+
+
+def _new(h: TeamHarness, owner: dict, slug: str = "acme", **extra: Any) -> dict:
+    r = h.client.post("/team/v1/spaces", json={"name": "Acme", "slug": slug, **extra}, headers=owner["headers"])
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def _add(h: TeamHarness, actor: dict, space: str, user: dict, role: str = "member") -> Any:
+    return h.client.post(f"/team/v1/spaces/{space}/members", json={"user_id": user["id"], "role": role},
+                         headers=actor["headers"])
+
+
+def _role(h: TeamHarness, actor: dict, space: str, user: dict, role: str) -> Any:
+    return h.client.patch(f"/team/v1/spaces/{space}/members/{user['id']}", json={"role": role},
+                          headers=actor["headers"])
+
+
+def _events(h: TeamHarness, user: dict) -> list[dict]:
+    return h.client.get("/team/v1/events/poll?after=0", headers=user["headers"]).json()["result"]["events"]
+
+
+def test_create_space_owner_statuses_and_validation() -> None:
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    space = _new(h, alice, "front-end")
+    assert space["role"] == "owner" and space["issue_prefix"] == "FRON" and space["slug"] == "front-end"
+    with h.ctx.session() as session:
+        keys = session.scalars(select(tm.TeamStatus.key).where(tm.TeamStatus.space_id == space["id"])).all()
+    assert len(keys) == 7 and "backlog" in keys
+
+    def code(**body: Any) -> tuple[int, str]:
+        r = h.client.post("/team/v1/spaces", json={"name": "X", **body}, headers=alice["headers"])
+        return r.status_code, r.json().get("code", "")
+
+    assert code(slug="front-end") == (409, "team_slug_taken")
+    assert code(slug="Bad_Slug") == (400, "team_slug_invalid")
+    assert code(slug="-a") == (400, "team_slug_invalid")
+    assert code(slug="settings") == (400, "team_slug_reserved")
+    assert code(slug="ok", issue_prefix="toolongprefix") == (400, "team_prefix_invalid")
+    assert code(slug="ok", issue_prefix="a-b") == (400, "team_prefix_invalid")
+    assert code(slug="ok", name=" ") == (400, "team_name_required")
+    assert _new(h, alice, "ok2", issue_prefix=" mul ")["issue_prefix"] == "MUL"
+
+
+def test_update_settings_admin_only_and_slug_immutable() -> None:
+    h = TeamHarness()
+    alice, bob, carol = h.add_user("alice"), h.add_user("bob"), h.add_user("carol")
+    sid = _new(h, alice)["id"]
+    _add(h, alice, sid, bob, "admin")
+    _add(h, alice, sid, carol, "member")
+    url = f"/team/v1/spaces/{sid}"
+    assert h.client.patch(url, json={"name": "N"}, headers=carol["headers"]).status_code == 403
+    r = h.client.patch(url, json={"name": "New", "issue_prefix": "new", "slug": "zzz", "context": "ctx",
+                                  "settings": {"system_wakeup_child_done": True}}, headers=bob["headers"])
+    got = r.json()["result"]
+    assert got["name"] == "New" and got["issue_prefix"] == "NEW" and got["slug"] == "acme"
+    assert got["context"] == "ctx" and got["settings"] == {"system_wakeup_child_done": True}
+    got = h.client.patch(url, json={"settings": {"vcs_auto_link": False}}, headers=bob["headers"]).json()["result"]
+    assert got["settings"] == {"system_wakeup_child_done": True, "vcs_auto_link": False}
+    assert h.client.patch(url, json={"issue_prefix": "x!"}, headers=bob["headers"]).status_code == 400
+    assert "space:updated" in [e["type"] for e in _events(h, carol)]
+
+
+def test_outsider_gets_404_everywhere() -> None:
+    h = TeamHarness()
+    alice, eve = h.add_user("alice"), h.add_user("eve")
+    sid = _new(h, alice)["id"]
+    hd = eve["headers"]
+    for method, path in [
+        ("get", f"/team/v1/spaces/{sid}"),
+        ("patch", f"/team/v1/spaces/{sid}"),
+        ("delete", f"/team/v1/spaces/{sid}"),
+        ("post", f"/team/v1/spaces/{sid}/leave"),
+        ("get", f"/team/v1/spaces/{sid}/members"),
+        ("get", f"/team/v1/spaces/{sid}/candidates"),
+        ("get", f"/team/v1/spaces/{sid}/pins"),
+        ("get", "/team/v1/spaces/tsp_nope"),
+    ]:
+        r = getattr(h.client, method)(path, headers=hd) if method in ("get", "delete") else \
+            getattr(h.client, method)(path, json={}, headers=hd)
+        assert r.status_code == 404, (method, path, r.text)
+    assert _add(h, eve, sid, eve).status_code == 404
+    assert h.client.get("/team/v1/spaces", headers=hd).json()["result"] == []
+
+
+def test_added_member_sees_space_and_gets_event() -> None:
+    h = TeamHarness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    sid = _new(h, alice)["id"]
+    cands = h.client.get(f"/team/v1/spaces/{sid}/candidates?q=BO", headers=alice["headers"]).json()["result"]
+    assert [c["username"] for c in cands] == ["bob"]
+    r = _add(h, alice, sid, bob)
+    assert r.json()["result"]["role"] == "member"
+    assert _add(h, alice, sid, bob).status_code == 409
+    spaces = h.client.get("/team/v1/spaces", headers=bob["headers"]).json()["result"]
+    assert [(s["id"], s["role"]) for s in spaces] == [(sid, "member")]
+    personal = [e for e in _events(h, bob) if e["type"] == "member:added" and e["user_id"] == bob["id"]]
+    assert personal and personal[0]["payload"]["space"]["id"] == sid
+    members = h.client.get(f"/team/v1/spaces/{sid}/members", headers=bob["headers"]).json()["result"]
+    assert {(m["username"], m["role"], m["kind"]) for m in members} == {("alice", "owner", "human"),
+                                                                        ("bob", "member", "human")}
+    assert h.client.get(f"/team/v1/spaces/{sid}/candidates", headers=alice["headers"]).json()["result"] == []
+
+
+def test_candidates_and_add_exclude_ai_and_inactive() -> None:
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    sid = _new(h, alice)["id"]
+    ai = h.store.create_user(username="robot", password="x", kind="ai")
+    off = h.store.create_user(username="offline", password="x", active=False)
+    names = [c["username"] for c in
+             h.client.get(f"/team/v1/spaces/{sid}/candidates", headers=alice["headers"]).json()["result"]]
+    assert "robot" not in names and "offline" not in names
+    assert _add(h, alice, sid, ai).status_code == 404
+    assert _add(h, alice, sid, off).status_code == 404
+    assert _add(h, alice, sid, {"id": "nobody"}).status_code == 404
+
+
+def test_role_matrix() -> None:
+    h = TeamHarness()
+    owner, admin, member, x, y = (h.add_user(n) for n in ("owner", "admin", "member", "x", "y"))
+    sid = _new(h, owner)["id"]
+    assert _add(h, owner, sid, admin, "admin").status_code == 200
+    assert _add(h, owner, sid, member).status_code == 200
+    # 加成员：member 不行；不能直接加 owner
+    assert _add(h, member, sid, x).status_code == 403
+    assert _add(h, admin, sid, x, "owner").status_code == 400
+    assert _add(h, admin, sid, x, "admin").status_code == 200
+    assert _add(h, admin, sid, y).status_code == 200
+    # admin 在 admin/member 间调整
+    assert _role(h, admin, sid, x, "member").status_code == 200
+    assert _role(h, admin, sid, x, "admin").status_code == 200
+    assert _role(h, member, sid, y, "admin").status_code == 403
+    # 涉及 owner 的只有 owner
+    assert _role(h, admin, sid, y, "owner").status_code == 403
+    assert _role(h, admin, sid, owner, "member").status_code == 403
+    assert h.client.delete(f"/team/v1/spaces/{sid}/members/{owner['id']}", headers=admin["headers"]).status_code == 403
+    assert _role(h, owner, sid, y, "owner").status_code == 200
+    assert _role(h, owner, sid, y, "member").status_code == 200
+    assert _role(h, owner, sid, y, "boss").status_code == 400
+    # 移除：admin 能移除 member，member 不能移除别人
+    assert h.client.delete(f"/team/v1/spaces/{sid}/members/{x['id']}", headers=member["headers"]).status_code == 403
+    assert h.client.delete(f"/team/v1/spaces/{sid}/members/{y['id']}", headers=admin["headers"]).status_code == 200
+    assert h.client.delete(f"/team/v1/spaces/{sid}/members/{y['id']}", headers=admin["headers"]).status_code == 404
+    # 删空间只有 owner
+    assert h.client.delete(f"/team/v1/spaces/{sid}", headers=admin["headers"]).status_code == 403
+
+
+def test_last_owner_protection() -> None:
+    h = TeamHarness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    sid = _new(h, alice)["id"]
+    _add(h, alice, sid, bob)
+    assert _role(h, alice, sid, alice, "admin").json()["code"] == "team_last_owner"
+    assert h.client.post(f"/team/v1/spaces/{sid}/leave", headers=alice["headers"]).json()["code"] == "team_last_owner"
+    r = h.client.delete(f"/team/v1/spaces/{sid}/members/{alice['id']}", headers=alice["headers"])
+    assert r.json()["code"] == "team_last_owner"
+    assert _role(h, alice, sid, bob, "owner").status_code == 200
+    assert h.client.post(f"/team/v1/spaces/{sid}/leave", headers=alice["headers"]).status_code == 200
+    assert h.client.get(f"/team/v1/spaces/{sid}", headers=alice["headers"]).status_code == 404
+    assert h.client.post(f"/team/v1/spaces/{sid}/leave", headers=bob["headers"]).json()["code"] == "team_last_owner"
+
+
+def test_remove_member_emits_bus_and_events() -> None:
+    h = TeamHarness()
+    alice, bob, carol = h.add_user("alice"), h.add_user("bob"), h.add_user("carol")
+    sid = _new(h, alice)["id"]
+    _add(h, alice, sid, bob)
+    _add(h, alice, sid, carol)
+    seen: list[dict] = []
+    h.ctx.bus.on("member.removed", lambda session, **kw: seen.append(kw))
+    assert h.client.delete(f"/team/v1/spaces/{sid}/members/{bob['id']}", headers=alice["headers"]).status_code == 200
+    h.client.post(f"/team/v1/spaces/{sid}/leave", headers=carol["headers"])
+    assert seen == [{"space_id": sid, "user_id": bob["id"], "actor_id": alice["id"]},
+                    {"space_id": sid, "user_id": carol["id"], "actor_id": carol["id"]}]
+    assert h.client.get(f"/team/v1/spaces/{sid}", headers=bob["headers"]).status_code == 404
+    removed = [e for e in _events(h, bob) if e["type"] == "member:removed"]
+    assert removed and removed[0]["payload"]["user_id"] == bob["id"]
+    assert [e["payload"]["user_id"] for e in _events(h, alice) if e["type"] == "member:removed"] == \
+        [bob["id"], carol["id"]]
+
+
+def test_delete_space_removes_rows_and_notifies() -> None:
+    h = TeamHarness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    sid = _new(h, alice)["id"]
+    keep = _new(h, alice, "keep")["id"]
+    _add(h, alice, sid, bob)
+    blob = h.client.post(f"/team/v1/spaces/{sid}/blobs", content=b"x",
+                         headers={**alice["headers"], "X-Filename": "a.txt"}).json()["result"]
+    with h.ctx.session() as session:
+        session.add(tm.TeamSkill(id="tsk_1", space_id=sid, name="s", description="", content="", config_json={},
+                                 created_by=alice["id"], created_at="t", updated_at="t"))
+        session.add(tm.TeamSkillFile(id="tsf_1", skill_id="tsk_1", path="a", content="", created_at="t",
+                                     updated_at="t"))
+    assert h.client.delete(f"/team/v1/spaces/{sid}", headers=alice["headers"]).status_code == 200
+    with h.ctx.session() as session:
+        for model in (tm.TeamMember, tm.TeamStatus, tm.TeamBlob, tm.TeamSkill):
+            assert session.scalar(select(func.count()).select_from(model).where(model.space_id == sid)) == 0
+        assert session.get(tm.TeamSkillFile, "tsf_1") is None
+        assert session.get(tm.TeamSpace, sid) is None
+        assert session.scalar(select(func.count()).select_from(tm.TeamStatus)
+                              .where(tm.TeamStatus.space_id == keep)) == 7
+    assert not (h.data_dir / "team-blobs" / blob["id"]).exists()
+    assert "space:deleted" in [e["type"] for e in _events(h, bob)]
+    assert h.client.get("/team/v1/spaces", headers=bob["headers"]).json()["result"] == []
+
+
+def test_pins_personal() -> None:
+    h = TeamHarness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    sid = _new(h, alice)["id"]
+    _add(h, alice, sid, bob)
+    with h.ctx.session() as session:
+        for n in (1, 2):
+            session.add(tm.TeamIssue(id=f"tis_{n}", space_id=sid, number=n, title=f"i{n}", status="todo",
+                                     priority="none", creator_type="member", creator_id=alice["id"], last_activity_at="t",
+                                     created_at="t", updated_at="t"))
+    url = f"/team/v1/spaces/{sid}/pins"
+    p1 = h.client.post(url, json={"item_type": "issue", "item_id": "tis_1"}, headers=alice["headers"]).json()["result"]
+    p2 = h.client.post(url, json={"item_type": "issue", "item_id": "tis_2"}, headers=alice["headers"]).json()["result"]
+    assert p2["position"] > p1["position"]
+    assert h.client.post(url, json={"item_type": "issue", "item_id": "tis_1"},
+                         headers=alice["headers"]).status_code == 409
+    assert h.client.post(url, json={"item_type": "issue", "item_id": "nope"},
+                         headers=alice["headers"]).status_code == 404
+    assert h.client.post(url, json={"item_type": "view", "item_id": "tis_1"},
+                         headers=alice["headers"]).status_code == 400
+    h.client.put(f"{url}/reorder", json={"items": [{"id": p1["id"], "position": 5}]}, headers=alice["headers"])
+    assert [p["item_id"] for p in h.client.get(url, headers=alice["headers"]).json()["result"]] == ["tis_2", "tis_1"]
+    assert h.client.get(url, headers=bob["headers"]).json()["result"] == []
+    assert h.client.delete(f"/team/v1/pins/{p1['id']}", headers=bob["headers"]).status_code == 404
+    assert h.client.delete(f"/team/v1/pins/{p1['id']}", headers=alice["headers"]).status_code == 200
+    assert [p["id"] for p in h.client.get(url, headers=alice["headers"]).json()["result"]] == [p2["id"]]
+    assert not [e for e in _events(h, bob) if e["type"].startswith("pin:")]
+    assert {e["type"] for e in _events(h, alice) if e["type"].startswith("pin:")} == \
+        {"pin:created", "pin:reordered", "pin:deleted"}
