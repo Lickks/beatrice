@@ -4777,6 +4777,8 @@ export function CCAgentSessionView({
                 ) : pendingAskUser ? (
                   <AskUserQuestionPrompt
                     sessionId={sessionId}
+                    workingDir={session?.workingDir ?? ''}
+                    remoteHostId={session?.remoteHostId}
                     pending={pendingAskUser}
                     onAnswer={answerUserQuestion}
                     viewerState={askUserViewerState}
