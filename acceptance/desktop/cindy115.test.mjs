@@ -5,7 +5,7 @@
 // 结果核对：文件经 Server 对外接口读，模型目录经 agent_capabilities 读，其余看界面。
 import assert from 'node:assert/strict';
 import {
-  USER, acc, accName, admin, after, app, automationCell, before, chooseEngine, chooseModel, choosePermission, closeMenus,
+  USER, acc, accName, admin, after, afterEach, app, automationCell, before, chooseEngine, chooseModel, choosePermission, closeMenus,
   currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, go, newSession, node,
   openNewDraftForProject, openRightPanel, press, sendChatMessage, serveHtml, sessionRow, sidebarStatus, test, waitSessionIdle,
 } from './desktop.mjs';
@@ -46,6 +46,12 @@ after(async () => {
   } finally {
     await detach();
   }
+});
+
+// 每条用例跑完就删掉它开的会话：活着的会话各占着本机为它起的本机命令型 MCP 子进程（dev 实例里配的
+// filesystem MCP，每个会话约 170 MB），攒到整个文件跑完再删，会把本机的提交内存耗尽、渲染进程 OOM。
+afterEach(async () => {
+  for (const id of sessions.splice(0)) await deleteSession(page, id);
 });
 
 const stream = () => page.locator('.msg-stream-items');
@@ -256,10 +262,13 @@ for (const engine of ['Claude', 'Codex']) {
     try {
       await withEmbeddedBrowser(async () => {
         const id = await startSession(engine,
-          '请用 beatrice_browser 的 browser 工具：先 action=open 打开下面这个网址，再 action=screenshot 截图。'
+          '请用 beatrice_browser 的 browser 工具：先 action=open 打开下面这个网址，再用 action=focus 把这个页签切到前台，'
+          + '然后 action=screenshot（targetId 用 open 返回的那个）截图。'
           + '页面上画着一串 6 位数字，只能看截图来读，不要用 snapshot、evaluate、extract，也不要分析网址或页面源码。'
           + `读出后只回复这 6 位数字。网址：${site.url}`,
           { model: engine === 'Claude' ? CLAUDE_OTHER_MODEL : undefined });
+        // 内置浏览器的页签画在右栏里：右栏收起时 webview 是 0×0，截到的是空图。
+        await expandRightPanel(page);
         await waitTurnDone(id, 240_000);
         const reply = (await lastItem().innerText()).trim();
         // 改前截图只以本机路径或 base64 文字交给模型，Server 上的模型看不到图。

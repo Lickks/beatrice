@@ -33,6 +33,7 @@ export const test = (name, opts, fn) => (typeof opts === 'function'
   : nodeTest.test(name, { timeout: CASE_TIMEOUT, ...opts }, fn));
 export const before = (fn) => nodeTest.before(fn, { timeout: HOOK_TIMEOUT });
 export const after = (fn) => nodeTest.after(fn, { timeout: HOOK_TIMEOUT });
+export const afterEach = (fn) => nodeTest.afterEach(fn, { timeout: HOOK_TIMEOUT });
 
 // 每条用例从干净的界面起步：上一条失败时留下的菜单、弹窗、表单先关掉。
 nodeTest.beforeEach(async () => {

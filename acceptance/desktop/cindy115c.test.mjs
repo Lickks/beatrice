@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  APP_CHECKOUT, acc, accName, after, app, automationCell, before, chooseEngine, chooseModel, choosePermission,
+  APP_CHECKOUT, acc, accName, after, afterEach, app, automationCell, before, chooseEngine, chooseModel, choosePermission,
   closeMenus, currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fileRow, go, newSession,
   node, openNewDraftForProject, openRightPanel, press, sendChatMessage, serveHtml, sessionRow, sidebarStatus, test,
   waitSessionIdle,
@@ -48,6 +48,12 @@ after(async () => {
   } finally {
     await detach();
   }
+});
+
+// 每条用例跑完就删掉它开的会话：活着的会话各占着本机为它起的本机命令型 MCP 子进程（dev 实例里配的
+// filesystem MCP，每个会话约 170 MB），攒到整个文件跑完再删，会把本机的提交内存耗尽、渲染进程 OOM。
+afterEach(async () => {
+  for (const id of sessions.splice(0)) await deleteSession(page, id);
 });
 
 const stream = () => page.locator('.msg-stream-items');
@@ -329,7 +335,7 @@ test(acc.case('D-123', '侧栏「对话」分组右键 → 有组内搜索、全
 
 // ── D-124 右栏页签单独弹成窗口 ───────────────────────────────────────────────
 
-test(acc.case('D-124', '右栏文件浏览器页签右键「在独立窗口中打开」→ 新窗口里面板正常；「合并回侧边栏」→ 窗口关闭、页签回到侧栏'), async () => {
+test(acc.case('D-124', '右栏文件浏览器页签右键「在独立窗口中打开」→ 新窗口里面板正常；「合并回侧边栏」→ 窗口关闭、页签回到侧栏'), slow, async () => {
   const file = `${accName('popout')}.txt`;
   files.push(file);
   await n.must('fs_write', { workspace: WS, path: file, content: 'acc popout\n' });
@@ -341,17 +347,39 @@ test(acc.case('D-124', '右栏文件浏览器页签右键「在独立窗口中�
   const bar = page.getByTestId('right-sidebar-tab-bar');
   const tab = bar.getByText(/^文件浏览器/).filter({ visible: true }).first();
   await tab.waitFor();
-  await tab.click({ button: 'right' });
-  await press(page.getByRole('menuitem', { name: '在独立窗口中打开' }).first());
-
-  let popup;
-  for (const deadline = Date.now() + 20_000; !popup && Date.now() < deadline;) {
-    popup = browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('sidebarTabWindow=1'));
-    if (!popup) await page.waitForTimeout(500);
+  const popOut = async () => {
+    await tab.click({ button: 'right' });
+    await press(page.getByRole('menuitem', { name: '在独立窗口中打开' }).first());
+  };
+  // 页签窗口和后台预热的备用窗口地址一样（都带 sidebarTabWindow=1）。
+  const tabWindows = () => browser.contexts().flatMap((c) => c.pages()).filter((x) => x.url().includes('sidebarTabWindow=1'));
+  const findPopup = async (timeoutMs) => {
+    for (const deadline = Date.now() + timeoutMs; Date.now() < deadline; await page.waitForTimeout(500)) {
+      for (const p of tabWindows()) {
+        if (await p.getByTestId('sidebar-tab-window-merge-back').isVisible().catch(() => false)) return p;
+      }
+    }
+    return undefined;
+  };
+  // 备用窗口渲染层挂好、还没承载页签时显示「侧边栏标签 / 正在加载…」。
+  const spareReady = async () => {
+    for (const p of tabWindows()) if (await p.getByText('侧边栏标签', { exact: true }).count().catch(() => 0)) return true;
+    return false;
+  };
+  // 准备：dev 实例里冷建的页签窗口要从 Vite 现编整个渲染层，常超过产品给窗口的 15 秒就绪时限，页签被退回右栏；
+  // 产品在第一次弹出之后才后台预热备用窗口。还没有备用窗口时先弹一次（成败不论）把它热起来，再验。
+  if (!(await spareReady())) {
+    await popOut();
+    const warm = await findPopup(30_000);
+    if (warm) await warm.getByTestId('sidebar-tab-window-merge-back').click();
+    await tab.waitFor({ timeout: 30_000 });
+    for (const deadline = Date.now() + 60_000; !(await spareReady()) && Date.now() < deadline;) await page.waitForTimeout(1000);
   }
+
+  await popOut();
+  const popup = await findPopup(30_000);
   assert.ok(popup, '应出现一个单独的页签窗口');
   const mergeBack = popup.getByTestId('sidebar-tab-window-merge-back');
-  await mergeBack.waitFor({ timeout: 20_000 });
   await fileRow(popup, file).waitFor({ timeout: 30_000 });
   assert.equal(await popup.getByText('面板加载失败').count(), 0, '弹出窗口里的面板不应加载失败');
 
@@ -369,8 +397,10 @@ for (const engine of ['Claude', 'Codex']) {
     try {
       await withEmbeddedBrowser(async () => {
         const id = await startSession(engine,
-          `请用 beatrice_browser 的 browser 工具：先 action=open 打开网址 ${site.url}，`
-          + '再 action=screenshot 截一张图。截完只回复 DONE。');
+          `请用 beatrice_browser 的 browser 工具：先 action=open 打开网址 ${site.url}，再用 action=focus 把这个页签切到前台，`
+          + '然后 action=screenshot（targetId 用 open 返回的那个）截一张图。截完只回复 DONE。');
+        // 内置浏览器的页签画在右栏里：右栏收起时 webview 是 0×0，截到的是空图。
+        await expandRightPanel(page);
         await waitTurnDone(id, 240_000);
         // 这一轮跑完后工具步骤收进「已工作」折叠，点开看工作详情。
         await press(stream().getByRole('button', { name: /^已工作/ }).last());
