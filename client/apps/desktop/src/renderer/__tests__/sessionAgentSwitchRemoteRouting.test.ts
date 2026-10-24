@@ -890,6 +890,8 @@ describe('ChatInput 的入口门控与调用路由', () => {
     expect(body).toContain("co.effort = (row.effort ?? undefined) as CreateOpts['effort'];");
     expect(body).toContain('co.fastMode = !!row.fastMode;');
     expect(body).toContain('co.permissionMode = permissionModeOrAsk(row.permissionMode);');
+    expect(body).toContain('planModeEnabled: sessions.planModeEnabled,');
+    expect(body).toContain('co.planMode = row.planModeEnabled === true;');
   });
 
   it('Orca 与角色未加载会话都 fail-closed:只有完整元数据确认非协同后开放入口', () => {

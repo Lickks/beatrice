@@ -8800,6 +8800,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           effort: sessions.effort,
           fastMode: sessions.fastMode,
           permissionMode: sessions.permissionMode,
+          planModeEnabled: sessions.planModeEnabled,
           remoteHostId: sessions.remoteHostId,
           // AWB-backed 判据要用它:createOpts 里的 workingDir 是调用方快照,
           // 可能为空;为空时按 host id 判会把 ssh:// 项目漏成本机会话。
@@ -8838,6 +8839,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       co.effort = (row.effort ?? undefined) as CreateOpts['effort'];
       co.fastMode = !!row.fastMode;
       co.permissionMode = permissionModeOrAsk(row.permissionMode);
+      // 新建会话的计划模式按落库状态起档:排队项的 createOpts.planMode 是那一条消息的
+      // 计划意图(Host 输入恒为 false),本轮意图仍由发送事务按原快照传给 send,这里只
+      // 校正冷启动的会话状态,不改本轮是否以计划执行。AWB 没有 live 进程时切计划模式
+      // 只落库,同样靠这里在下次冷启动生效。
+      co.planMode = row.planModeEnabled === true;
       // AWB durable identity is remoteHostId='awb'. Older rows / renderer snapshots
       // may omit providerId='awb-server'; without both, resolveRemoteClaudeRoute used
       // to fall through to the desktop XD-gateway path and throw
@@ -10073,6 +10079,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           permissionMode: resumeWithStoredPermissionMode
             ? permissionModeOrAsk(dbRow.permissionMode)
             : 'bypassPermissions',
+          // 计划模式同理按落库状态起档,运行态才与库内一致(心跳等权限边界读取方要求两者
+          // 相同)。下方 send 带 planMode:false,本轮仍是普通执行、不消耗武装态。
+          ...(resumeWithStoredPermissionMode ? { planMode: dbRow.planModeEnabled === true } : {}),
         });
         await synthesizeOrcaVendorOptionsFromDb(targetSessionId, createOpts);
         if (createOpts.extraDirs === undefined) {
