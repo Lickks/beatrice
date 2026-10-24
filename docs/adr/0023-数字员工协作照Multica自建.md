@@ -28,7 +28,7 @@ Multica 的**设计**照抄，**代码**不引入。照抄的范围与偏离点�
 **隔离。** Multica 的 daemon 直接起 AI 工具的 CLI：Claude 用 `bypassPermissions`，
 Codex 用 `danger-full-access`，安全边界就是跑 daemon 的那个系统用户
 （`.multica-upstream/apps/docs/content/docs/security-model.zh.mdx`）。它绕过了 cc-mgr、
-额度闸、Server 模型目录、出口代理和审批，按[隔离不变量](../guides/隔离不变量.md)算 P0。
+额度闸、Server 模型目录和出口代理，按[隔离不变量](../guides/隔离不变量.md)算 P0。
 
 **身份。** Multica 的智能体借用运行时主人的身份执行。Beatrice 的数字员工是独立用户
 （ADR-0006），有自己的 Linux 用户、工位和额度，这套机制已经绑在 User 上，自建可以
