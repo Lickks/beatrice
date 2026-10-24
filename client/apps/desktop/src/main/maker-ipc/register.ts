@@ -48,12 +48,15 @@ import {
   CONTROLLER_CAPABILITY_SET_MODEL_EXPLICIT_PROVIDER_NULL_V1,
   DL_SESSION_REFERENCE_CAPABILITY_CHANNEL,
 } from '@cindy/device-link';
-import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import {
   applyScheduledModelSelection,
+  createScheduledModelScope,
   type ScheduledModelSelection,
   type ScheduledModelSelectionLease,
 } from './scheduledModelSelection.js';
+import { parseScheduledModelBaseline } from '../../shared/scheduledModelBaseline.js';
+import { recordTurnModelChange, type TurnModelIdentity } from './turnModelChange.js';
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import {
   getActiveAppSession,
@@ -877,6 +880,7 @@ import { ProductTurnUsageTargetTracker, ProductTurnWallClockTracker } from './tu
 import { resolveClearSessionBoundary } from './clearSessionBoundary.js';
 import {
   captureDataOwnerBroadcastScope,
+  isDataOwnerBroadcastScopeCurrent,
   tapWindowBroadcast,
 } from '../device-link/broadcast-tap.js';
 import { emitSessionCreated } from '../localDb/ipc/sessionCreatedBroadcast.js';
@@ -2856,8 +2860,20 @@ function settlePendingCredentialSwitch(sessionId: string, source: string): void 
 let refreshRemoteCodexMcpOnTurnSettledHolder: ((sessionId: string) => void) | null = null;
 let deferredCodexRestartHolder: DeferredCodexRestartService | null = null;
 let pendingAgentSwitchApplyHolder:
-  ((sessionId: string, signal?: AbortSignal, selection?: ScheduledModelSelection) => Promise<{ release: () => void; selection?: ScheduledModelSelection }>) | null = null;
+  ((sessionId: string, signal?: AbortSignal, selection?: ScheduledModelSelection) => Promise<{ release: () => void; selection?: ScheduledModelSelection; restore?: () => Promise<void> }>) | null = null;
 let cancelPendingAgentSwitchHolder: ((sessionId: string) => void) | null = null;
+let preserveScheduledModelPreferencesHolder: ((sessionId: string) => Promise<() => Promise<void>>) | null = null;
+let recordDispatchedModelHolder: ((sessionId: string, clientId: string) => void) | null = null;
+
+export function recordDispatchedModel(sessionId: string, clientId: string): void {
+  recordDispatchedModelHolder?.(sessionId, clientId);
+}
+
+/** Scheduler caller already owns the send lock; cleanup reacquires it after the run. */
+export async function preserveScheduledModelPreferencesUnderLock(sessionId: string) {
+  if (!preserveScheduledModelPreferencesHolder) throw new Error('Scheduled model selection is not initialized');
+  return preserveScheduledModelPreferencesHolder(sessionId);
+}
 let gitSnapshotCoordinator: GitSnapshotCoordinator | null = null;
 const sessionTurnActivityTracker = new SessionTurnActivityTracker();
 const reviewRunOwner: ReviewRunOwner = { instanceId: randomUUID(), processId: process.pid };
@@ -3042,7 +3058,7 @@ export async function acquirePendingAgentSwitchForDirectSend(
     lease?.release();
     throw new Error('Scheduled model selection was not resolved');
   }
-  return { release: lease.release, selection: lease.selection };
+  return { release: lease.release, selection: lease.selection, restore: lease.restore };
 }
 
 /** Later successful model/provider picks supersede an earlier cross-engine intent. */
@@ -9125,15 +9141,96 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     withCloseSuppressed: withRehydrateCloseSuppressed,
     log,
   });
+  // 自动任务的单次模型选择:跑之前把用户自己的选择存进 sessions.scheduled_model_baseline,
+  // 跑完或下一次发送前写回。AWB / ssh:// 会话同引擎只写回表(切模型的 AWB 口径),
+  // Server 上的进程不动,下一次派发由 sessionModelStale 对账软关、按表里模型 resume 重建;
+  // 跨引擎走普通交接。Claude / Codex 同一套。
+  const scheduledModelScope = createScheduledModelScope({
+    createId,
+    ownerEpoch: () => captureDataOwnerBroadcastScope().ownerScopeKey,
+    read: async (sessionId) => {
+      const [row] = await getDbClient().drizzle.select({
+        agentKind: sessions.agentKind, model: sessions.model, providerId: sessions.providerId,
+        effort: sessions.effort, fastMode: sessions.fastMode, baseline: sessions.scheduledModelBaseline,
+        status: sessions.status,
+      }).from(sessions).where(eq(sessions.id, sessionId)).limit(1);
+      return row?.status === 'active' ? { baseline: row.baseline, profile: {
+        agentKind: dbToMakerAgentKind(row.agentKind), model: row.model, providerId: row.providerId,
+        effort: row.effort as ScheduledModelSelection['effort'] | '', fastMode: row.fastMode,
+      } } : null;
+    },
+    write: async (sessionId, baseline) => {
+      const owner = captureDataOwnerBroadcastScope();
+      const db = getDbClient().drizzle;
+      const [row] = baseline ? [] : await db.select({ baseline: sessions.scheduledModelBaseline })
+        .from(sessions).where(eq(sessions.id, sessionId)).limit(1);
+      const saved = parseScheduledModelBaseline(row?.baseline);
+      if (!isDataOwnerBroadcastScopeCurrent(owner)) throw new Error('Account changed during scheduled model selection');
+      const restored = saved ? {
+        agentKind: makerToDbAgentKind(saved.agentKind), model: saved.model,
+        providerId: saved.providerId, ...(saved.effort ? { effort: saved.effort } : {}), fastMode: saved.fastMode,
+      } : {};
+      await db.update(sessions)
+        .set({ scheduledModelBaseline: baseline ? JSON.stringify(baseline) : null, ...restored })
+        .where(eq(sessions.id, sessionId));
+      if (saved) {
+        setSessionProvider(sessionId, saved.providerId);
+        broadcastSessionPatched(sessionId, restored);
+      }
+    },
+    // A pending cross-engine pick also defers: the user's newer choice wins (see restore below).
+    isBusy: (sessionId) => isSessionInTurn(sessionId) || !!maker.getSession(sessionId)?.isTurnRunning(),
+    apply: async (sessionId, profile) => {
+      const row = await agentSwitchDeps.getSessionRow(sessionId);
+      if (!row) return;
+      if (dbToMakerAgentKind(row.agentKind) !== profile.agentKind) {
+        const result = await performSessionAgentSwitch({
+          ...agentSwitchDeps, pendingSwitches: undefined, onPendingSwitchChanged: undefined,
+        }, {
+          sessionId, targetAgentKind: profile.agentKind, model: profile.model,
+          providerId: profile.providerId, effort: profile.effort ?? undefined, fastMode: profile.fastMode,
+          applyNow: true,
+        });
+        if (!result.engineReady || result.retryPending) throw new Error('Scheduled model restore did not become ready');
+        return;
+      }
+      // AWB / ssh://: writing the row back is the whole switch (see write above).
+      if (isAwbBackedSession(row.workingDir, row.remoteHostId)) return;
+      const live = maker.getSession(sessionId);
+      if (live && live.model !== profile.model) await live.setModel(profile.model);
+      if (live && profile.effort) await live.setEffort(profile.effort);
+    },
+  });
+  const dropScheduledModelBaseline = async (sessionId: string) => {
+    await getDbClient().drizzle.update(sessions).set({ scheduledModelBaseline: null })
+      .where(eq(sessions.id, sessionId));
+  };
+  const restoreScheduledModelPreferences = async (sessionId: string, scopeId?: string) => {
+    // A cross-engine pick registered after the automation started is the owner's newer choice.
+    if (agentSwitchPending.get(sessionId)) {
+      await dropScheduledModelBaseline(sessionId);
+      return;
+    }
+    await scheduledModelScope.restore(sessionId, scopeId);
+  };
+  preserveScheduledModelPreferencesHolder = async (sessionId) => {
+    const scopeId = await scheduledModelScope.begin(sessionId);
+    return scopeId
+      ? () => withSendToSessionLock(sessionId, () => restoreScheduledModelPreferences(sessionId, scopeId))
+      : async () => {};
+  };
   pendingAgentSwitchApplyHolder = async (sessionId, signal, selection) => {
     const release = await acquireSendToSessionLock(sessionId);
     try {
+      await restoreScheduledModelPreferences(sessionId);
       await applyPendingAgentSwitchIfIdle(agentSwitchDeps, sessionId, {
         bootstrapAfterSwitch: true,
         signal,
       });
       let resolvedSelection: ScheduledModelSelection | undefined;
+      let scheduledScopeId: string | undefined;
       if (selection) {
+        scheduledScopeId = await scheduledModelScope.begin(sessionId);
         resolvedSelection = await applyScheduledModelSelection(selection, {
           getTarget: async () => {
             const row = await agentSwitchDeps.getSessionRow(sessionId);
@@ -9164,7 +9261,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           }),
         });
       }
-      return { release, selection: resolvedSelection };
+      return { release, selection: resolvedSelection,
+        ...(scheduledScopeId ? { restore: () => withSendToSessionLock(sessionId,
+          () => restoreScheduledModelPreferences(sessionId, scheduledScopeId)) } : {}),
+      };
     } catch (err) {
       release();
       throw err;
@@ -11739,8 +11839,52 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // 未知一律 false)。必须在这里现取,不能提前求值缓存——同一个装配好的事务会服务
     // 后续所有 send,来源是逐次调用的属性。
     isMobileClientInvoke: () => isMobileControllerInvoke(),
-    applyPendingAgentSwitch: (sessionId) =>
-      applyPendingAgentSwitchIfIdle(agentSwitchDeps, sessionId),
+    applyPendingAgentSwitch: async (sessionId, options) => {
+      if (!options?.scheduled) await restoreScheduledModelPreferences(sessionId);
+      await applyPendingAgentSwitchIfIdle(agentSwitchDeps, sessionId);
+    },
+    onModelDispatched: recordDispatchedModelHolder = (sessionId, clientId) => {
+      const live = maker.getSession(sessionId);
+      if (!live) return;
+      const current: TurnModelIdentity = {
+        agentKind: live.agentKind, model: live.model, providerId: getSessionProvider(sessionId) ?? null,
+      };
+      const owner = captureDataOwnerBroadcastScope();
+      const db = getDbClient().drizzle;
+      const createdAt = Date.now();
+      void enqueueDurableWrite(`turn-model:${sessionId}:${clientId}`, async () => {
+        if (!isDataOwnerBroadcastScopeCurrent(owner)) return;
+        const [input] = await db.select({ content: messages.content }).from(messages)
+          .where(and(eq(messages.sessionId, sessionId), eq(messages.clientId, clientId),
+            eq(messages.role, 'user'), isNull(messages.rewindAt))).limit(1);
+        // Hidden coordination/routine inputs must not leak a visible model boundary.
+        if (!input || input.content.startsWith(UI_ACTION_TRIGGER_PREFIX)) return;
+        await recordTurnModelChange(current, {
+          readPrevious: async () => {
+            const [previous] = await db.select({ meta: messages.agentMeta }).from(messages)
+              .innerJoin(sessions, eq(sessions.id, messages.sessionId))
+              .where(and(
+                eq(messages.sessionId, sessionId), eq(messages.role, 'user'),
+                sql`${messages.clientId} <> ${clientId}`, isNull(messages.rewindAt),
+                or(isNull(sessions.clearedAt), sql`${messages.createdAt} > ${sessions.clearedAt}`),
+                sql`CASE WHEN json_valid(${messages.agentMeta}) THEN json_extract(${messages.agentMeta}, '$.executionModel') END IS NOT NULL`,
+              )).orderBy(desc(messages.createdAt), desc(sql`${messages}.rowid`)).limit(1);
+            return previous?.meta
+              ? (JSON.parse(previous.meta) as { executionModel?: TurnModelIdentity }).executionModel ?? null
+              : null;
+          },
+          record: async (executionModel) => isDataOwnerBroadcastScopeCurrent(owner) &&
+            await patchMessageAgentMeta(sessionId, clientId, { executionModel }),
+          publish: async (modelChange) => {
+            if (!isDataOwnerBroadcastScopeCurrent(owner)) return;
+            await createDbMessage(sessionId, {
+              clientId: `model-change:${clientId}`, role: 'assistant', content: '',
+              agentMeta: { modelChange }, agentKind: makerToDbAgentKind(current.agentKind), createdAt,
+            });
+          },
+        });
+      }).catch((error) => log.warn('turn model attribution failed', { sessionId, error }));
+    },
     log,
   });
 

@@ -101,6 +101,27 @@ function createDeps(overrides: Partial<MakerSendTransactionDeps> = {}) {
 }
 
 describe('maker SEND transaction', () => {
+  it.each([false, true])('records the actual model only at dispatch (scheduled=%s)', async (scheduled) => {
+    const applyPendingAgentSwitch = vi.fn(async () => {});
+    const onModelDispatched = vi.fn();
+    const { deps, session } = createDeps({ applyPendingAgentSwitch, onModelDispatched });
+    vi.mocked(session.send).mockImplementation(async (_message, opts) => {
+      await opts?.onAccepted?.();
+      expect(onModelDispatched).not.toHaveBeenCalled();
+      opts?.onDispatching?.();
+      return { accepted: true };
+    });
+    await createMakerSendTransaction(deps).sendToAgentAccepted('session-1', 'continue', undefined, {
+      persistUserMessage: {
+        clientId: 'model-input', content: 'continue',
+        ...(scheduled ? { origin: { kind: 'scheduler' as const, scheduleId: 'schedule', runId: 'run' } } : {}),
+      },
+    });
+    expect(applyPendingAgentSwitch).toHaveBeenCalledWith('session-1',
+      scheduled ? { scheduled: true } : undefined);
+    expect(onModelDispatched).toHaveBeenCalledExactlyOnceWith('session-1', 'model-input');
+  });
+
   it('rejects invalid sessionId before touching transaction dependencies', async () => {
     const { deps } = createDeps();
     const transaction = createMakerSendTransaction(deps);

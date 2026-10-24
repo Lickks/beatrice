@@ -133,6 +133,7 @@ function createDb(): void {
       title TEXT NOT NULL DEFAULT 'New CCS',
       working_dir TEXT,
       model TEXT NOT NULL DEFAULT 'claude-sonnet-4-6',
+      scheduled_model_baseline TEXT,
       effort TEXT NOT NULL DEFAULT 'high',
       permission_mode TEXT NOT NULL DEFAULT 'ask',
       status TEXT NOT NULL DEFAULT 'active',
@@ -270,6 +271,22 @@ describe('local-db:sessions:update handler wiring', () => {
       effort: 'high',
       fast_mode: 0,
     });
+  });
+
+  // An automation saved the owner's choice: a picker route change replaces it, effort / Fast merge into it.
+  it.each([
+    [{ model: 'user-picked', providerId: 'awb-server' }, null],
+    [{ effort: 'low', fastMode: false }, { model: 'owner-model', effort: 'low', fastMode: false }],
+  ])('reconciles the saved automation baseline with picker write %o', async (patch, expected) => {
+    const baseline = { scopeId: 'run', agentKind: 'codex', model: 'owner-model',
+      providerId: 'awb-server', effort: 'high', fastMode: true };
+    h.sqlite!.prepare('UPDATE sessions SET scheduled_model_baseline = ? WHERE id = ?')
+      .run(JSON.stringify(baseline), 'pi-local');
+    await invokeUpdate('pi-local', patch);
+    const row = h.sqlite!.prepare('SELECT scheduled_model_baseline AS b FROM sessions WHERE id = ?')
+      .get('pi-local') as { b: string | null };
+    if (expected === null) expect(row.b).toBeNull();
+    else expect(JSON.parse(row.b!)).toMatchObject(expected);
   });
 
   it('rejects setting drift for retained Review tasks while preserving metadata edits', async () => {

@@ -1029,7 +1029,10 @@ function AgentSwitchCard({ data }: { data?: Record<string, unknown> }) {
   const toLabel = engineLabel(data?.toAgentKind);
   const toModel = typeof data?.toModel === 'string' ? data.toModel : '';
   const handoff = typeof data?.handoff === 'string' ? data.handoff : '';
-  const label = t('chat.systemCard.agentSwitch.label', { from: fromLabel, to: toLabel });
+  const modelOnly = data?.modelOnly === true;
+  const label = modelOnly
+    ? `${typeof data?.fromModel === 'string' ? data.fromModel : ''} → ${toModel}`
+    : t('chat.systemCard.agentSwitch.label', { from: fromLabel, to: toLabel });
 
   return (
     <div className="w-full select-none py-2" role="separator" aria-label={label}>
@@ -1049,8 +1052,8 @@ function AgentSwitchCard({ data }: { data?: Record<string, unknown> }) {
           title={handoff ? t('chat.systemCard.agentSwitch.toggleHint') : undefined}
         >
           <ArrowLeftRight size={12} className="shrink-0" />
-          <span>{label}</span>
-          {toModel && (
+          <span className="min-w-0 truncate" title={label}>{label}</span>
+          {toModel && !modelOnly && (
             <>
               <span className="opacity-50">·</span>
               <span title={toModel} className="min-w-0 truncate font-mono">{toModel}</span>
@@ -1234,7 +1237,8 @@ export function SystemCard({
     case 'agent-switch':
       // 引擎没变的边界行是旧版产品模式导入写的交接载体,不是切换,不显示(原版导入
       // 也没有这条分隔)。真正的切换在 sessionAgentSwitchHandler 里同引擎直接 no-op。
-      if (data?.fromAgentKind === data?.toAgentKind) return null;
+      // 只换模型的分隔(modelOnly)不带引擎字段,照常显示。
+      if (data?.modelOnly !== true && data?.fromAgentKind === data?.toAgentKind) return null;
       return <AgentSwitchCard data={data} />;
     case 'learn':
       return <LearnStatusCard data={data} contextSessionId={sessionId} />;

@@ -74,6 +74,7 @@ import { quiesceSessionBeforeWorktreeRecycle } from './sessionRemovalOperations.
 import { withSessionRouteLock, withSessionRouteLocks } from '../sessionRouteLock.js';
 import { broadcastSubagentRunsInvalidated } from './subagentRuns.js';
 import { compactSessionToolResultsBestEffort } from '../toolResultCompaction.js';
+import { parseScheduledModelBaseline } from '../../../shared/scheduledModelBaseline.js';
 
 const log = createLogger('sessions');
 const REMOTE_EDITABLE_META = new Set(['status', 'title', 'pinnedAt']);
@@ -144,6 +145,35 @@ async function withStatusWriteLock<T>(
 ): Promise<T> {
   if (status === undefined) return task();
   return withSessionRouteLock(sessionId, task);
+}
+
+/**
+ * 自动任务暂时换了模型(scheduled_model_baseline 有值)期间,用户在选择器里的改动:
+ * 换模型 / 来源 = 用户的新选择,丢掉保存的旧选择;只改档位 / Fast = 并进保存的选择,
+ * 收尾写回时不会被改回去。
+ */
+async function scheduledBaselinePatch(
+  db: DbClient['drizzle'],
+  sessionId: string,
+  p: Record<string, unknown>,
+): Promise<{ scheduledModelBaseline?: string | null }> {
+  const route = p.model !== undefined || p.providerId !== undefined;
+  if (!route && p.effort === undefined && p.fastMode === undefined) return {};
+  const [row] = await db
+    .select({ baseline: sessions.scheduledModelBaseline })
+    .from(sessions)
+    .where(eq(sessions.id, sessionId))
+    .limit(1);
+  const baseline = parseScheduledModelBaseline(row?.baseline);
+  if (!baseline) return {};
+  if (route) return { scheduledModelBaseline: null };
+  return {
+    scheduledModelBaseline: JSON.stringify({
+      ...baseline,
+      ...(p.effort !== undefined ? { effort: p.effort || null } : {}),
+      ...(typeof p.fastMode === 'boolean' ? { fastMode: p.fastMode } : {}),
+    }),
+  };
 }
 
 async function writeSessionPatch(
@@ -1616,6 +1646,7 @@ export function registerSessionIpc(
     // 先记号后写库,代价只是写库失败时该会话本进程内不再自动起名 —— 用户毕竟确实
     // 按下过保存,这个方向的偏差是安全的。
     if (typeof p.title === 'string') noteUserTitleWritten(sid);
+    Object.assign(setObj, await scheduledBaselinePatch(db, sid, p));
     await withStatusWriteLock(sid, p.status, () => writeSessionPatch(db, sid, setObj, p.status));
     // session-git-pr-context:/clear 经此处写 clearedAt——边界之前的消息对用户
     // 不可见,PR 引用同步重算(fire-and-forget,内部按 clearedAt/rewindAt 过滤)。

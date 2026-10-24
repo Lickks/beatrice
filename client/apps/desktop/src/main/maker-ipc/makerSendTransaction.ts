@@ -258,9 +258,12 @@ export interface MakerSendTransactionDeps {
    * session-agent-switch:turn 运行中登记的切换意图在**发送时刻**执行(先于
    * getSession——apply 会 close 旧引擎,随后本事务按 DB 新值 lazy-create 新引擎,
    * 交接注入走下面的 pending handoff 通道)。apply 内部自查 turn 空闲,仍在跑则
-   * 保留意图本次不动。undefined = 不启用(测试最小 harness)。
+   * 保留意图本次不动。undefined = 不启用(测试最小 harness)。`scheduled` = 本次是
+   * 自动任务的排队派发:不先恢复用户被自动任务暂时换掉的模型。
    */
-  applyPendingAgentSwitch?(sessionId: string): Promise<void>;
+  applyPendingAgentSwitch?(sessionId: string, options?: { scheduled?: boolean }): Promise<void>;
+  /** 用户输入真正派发给引擎的那一刻:记下实际模型,只在模型变了时插一条分隔。 */
+  onModelDispatched?(sessionId: string, clientId: string): void;
   /**
    * session-agent-switch:pending 交接读取(agentHandoff 注册表)。命中时把交接
    * 文本前置进 wire payload(不影响 persistUserMessage 落库显示内容),并在
@@ -683,7 +686,10 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       // session-agent-switch:pending 切换在发送时刻生效(用户语义:「消息真正发出
       // 去时才切」)。必须在 getSession 之前——apply 会 close 旧引擎的 live session,
       // 让下方走 lazy-create 按 DB 新值 spawn 新引擎。
-      await deps.applyPendingAgentSwitch?.(sessionId);
+      const requestedOpts = (sendOpts ?? {}) as MakerSendOptions;
+      const scheduled = (requestedOpts.persistUserMessage?.origin as { kind?: unknown } | undefined)?.kind === 'scheduler' ||
+        requestedOpts.origin?.kind === 'scheduler';
+      await deps.applyPendingAgentSwitch?.(sessionId, scheduled ? { scheduled: true } : undefined);
       let sess = deps.getSession(sessionId);
       // Maker keeps a failed Session registered until its real handle cleanup
       // succeeds. It is not a reusable send target: route it through the
@@ -1282,6 +1288,9 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
               );
             }
             deps.assertBeforeVendorDispatch?.(sessionId, finalFenceSendOpts);
+            if (persistUserMessage?.clientId) {
+              deps.onModelDispatched?.(sessionId, persistUserMessage.clientId);
+            }
             if (userPromptPreviewSessionId) {
               deps.dispatchUserPromptPreview?.(
                 userPromptPreviewSessionId,

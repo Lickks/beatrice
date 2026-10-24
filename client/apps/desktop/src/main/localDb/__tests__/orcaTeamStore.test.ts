@@ -289,6 +289,7 @@ describe('orcaTeamStore', () => {
         title TEXT NOT NULL DEFAULT 'New Maker',
         working_dir TEXT,
         model TEXT NOT NULL DEFAULT 'gpt-5.4',
+        scheduled_model_baseline TEXT,
         effort TEXT NOT NULL DEFAULT 'high',
         permission_mode TEXT NOT NULL DEFAULT 'ask',
         status TEXT NOT NULL DEFAULT 'active',

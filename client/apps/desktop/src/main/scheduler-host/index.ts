@@ -38,6 +38,8 @@ import { getAgentIslandService } from '../agent-island/service.js';
 import { shouldDispatchDesktopSessionEvent } from '../notificationService.js';
 import {
   acquirePendingAgentSwitchForDirectSend,
+  preserveScheduledModelPreferencesUnderLock,
+  recordDispatchedModel,
   broadcastSessionCreated,
   cancelSchedulerAutoResume,
   enqueueSchedulerPrompt,
@@ -119,6 +121,8 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
     beforeDispatchUserTurn: deps.beforeDispatchUserTurn,
     onUndispatchedUserTurn: deps.onUndispatchedUserTurn,
     acquirePendingAgentSwitch: acquirePendingAgentSwitchForDirectSend,
+    preserveModelPreferences: preserveScheduledModelPreferencesUnderLock,
+    onModelDispatched: recordDispatchedModel,
     resolveModelSelection: resolveScheduledModelSelectionLive,
     onSessionCreated: broadcastSessionCreated,
     // 停用轴裁决:每次 fire 前判保存路由是否已被用户停用(见 runner deps 注释)。

@@ -179,6 +179,11 @@ export const QUEUED_DISPATCH_SUSPEND_GAP_MS = 30_000;
 /** terminal error 后紧随的同轮 done 配对窗口；自动续跑的最短退避远大于它。 */
 const INTERRUPTED_ERROR_DONE_FALLBACK_MS = 250;
 
+function hasScheduledModelOverride(schedule: Schedule): boolean {
+  return !!(schedule.model?.trim() || schedule.providerId?.trim() || schedule.effort ||
+    schedule.fastMode !== undefined);
+}
+
 /**
  * 调度场景的 model / permissionMode 兜底默认 —— schedule 表单允许"留空走默认"，
  * runner 必须把空值翻成具体合法值，否则落库就是空字符串 / 'ask'，主区右下角
@@ -263,6 +268,13 @@ export interface MakerScheduleRunnerDeps {
    * runner 在 Session.send 返回后 release。
    */
   acquirePendingAgentSwitch?: (sessionId: string, signal?: AbortSignal, selection?: ScheduledModelSelection) => Promise<(() => void) | ScheduledModelSelectionLease>;
+  /**
+   * 绑定任务的自动任务带了自己的模型 / 来源 / 档位 / Fast:先存下用户自己的选择,
+   * 返回的函数在本次运行收尾时把它写回。
+   */
+  preserveModelPreferences?: (sessionId: string) => Promise<() => Promise<void>>;
+  /** 本次输入真正派发时记下实际模型(只在模型变了时插分隔)。 */
+  onModelDispatched?: (sessionId: string, clientId: string) => void;
   /**
    * Resolve the same provider-specific snapshot for fresh explicit choices. `awbBacked`
    * (`awb://` workspace or `ssh://` project) resolves against the Server catalog.
@@ -572,6 +584,12 @@ export class MakerScheduleRunner implements ScheduleRunner {
     } finally {
       holder.releaseAgentSwitchLock?.();
       holder.releaseAgentSwitchLock = undefined;
+      try {
+        await holder.restoreModelPreferences?.();
+      } catch (error) {
+        // The durable baseline remains authoritative; the next input retries before sending.
+        this.deps.logger.warn?.('[runner] scheduled model restoration deferred', error);
+      }
       await this.clearSchedulerRunContext(holder);
       holder.headlessGhostSetupTurn?.close();
       if (
@@ -771,6 +789,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
           ? this.deps.acquirePendingAgentSwitch?.(sessionId, ctx.signal, selection)
           : this.deps.acquirePendingAgentSwitch?.(sessionId, ctx.signal));
         holder.releaseAgentSwitchLock = typeof lease === 'function' ? lease : lease?.release;
+        if (typeof lease !== 'function') holder.restoreModelPreferences = lease?.restore;
         if (selection) {
           if (!lease || typeof lease === 'function') throw new Error('Scheduled model selection was not resolved');
           resolvedSelection = lease.selection;
@@ -870,6 +889,9 @@ export class MakerScheduleRunner implements ScheduleRunner {
             fastMode: meta?.fastMode,
             providerId: row?.providerId ?? null,
           });
+        }
+        if (!holder.restoreModelPreferences && hasScheduledModelOverride(schedule)) {
+          holder.restoreModelPreferences = await this.deps.preserveModelPreferences?.(sessionId);
         }
         resumeSessionId = meta?.sdkSessionId;
         heartbeatWorkingDir = meta?.workDir;
@@ -1609,9 +1631,10 @@ export class MakerScheduleRunner implements ScheduleRunner {
           // 不会走到这里,因此不会覆盖/带走仍在执行的活跃 run 的映射(scheduler.ts P2)。
           ctx.onTurnActive?.(session.id);
           noteSilentStopUserSend(session.id);
+          const userClientId = randomUUID();
           try {
             await createMessage(session.id, {
-              clientId: randomUUID(),
+              clientId: userClientId,
               role: 'user',
               // 自动运行保留完整聊天过程：静默只关完成通知，任务里照常展示用户指令。
               content: schedule.prompt,
@@ -1620,6 +1643,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
           } catch (err) {
             throw new SchedulerOnAcceptedError(err);
           }
+          this.deps.onModelDispatched?.(session.id, userClientId);
           // 非 heartbeat 的每次 fire 都创建一条用户可见会话。必须在 source 回填和首条
           // user message 都 durable 后广播,让本机其它窗口与 device-link 控制端立即重拉；
           // heartbeat 只是在既有会话上续跑,不重复发 created。
@@ -2070,6 +2094,9 @@ export class MakerScheduleRunner implements ScheduleRunner {
         // the item is merely queued would let an unrelated interactive turn
         // observe this scheduler run id.
         await this.bindSchedulerRunContext(live, ctx.runId, holder);
+        if (!holder.restoreModelPreferences && hasScheduledModelOverride(schedule)) {
+          holder.restoreModelPreferences = await this.deps.preserveModelPreferences?.(sessionId);
+        }
         // 任务编辑器里选的 model/effort/来源在排队派发时刻热同步到会话(此回调
         // 运行于 vendor dispatch 之前,setModel 对本 turn 生效)—— 对齐直发路径
         // 的 4.4.1/4.4.2 语义,不让"任务改了模型且每轮都撞忙"的用户被静默忽略
@@ -3096,6 +3123,8 @@ interface EphemeralSessionHolder {
   keepAlive?: boolean;
   /** heartbeat direct-send route lock; released immediately after Session.send settles. */
   releaseAgentSwitchLock?: () => void;
+  /** Writes the owner's model preferences back after an automation override. */
+  restoreModelPreferences?: () => Promise<void>;
   /** unique ownership generation for the session-level scheduler run context. */
   schedulerRunContextOwner?: SchedulerRunContextOwner;
 }

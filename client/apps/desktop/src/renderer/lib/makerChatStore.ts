@@ -16601,6 +16601,13 @@ function mapServerMessages(serverMsgs: Message[]): ChatMessage[] {
         ...(c.dismissed === true ? { errorDismissed: true } : {}),
       };
     }
+    // 同引擎换了模型:派发时宿主记下的分隔行,与引擎切换同一张卡片、只显示模型。
+    if (m.role === 'assistant' && m.agentMeta?.modelChange) {
+      return {
+        clientId: m.clientId, role: 'assistant' as const, content: '', isStreaming: false,
+        systemCardType: 'agent-switch' as const, systemCardData: { ...m.agentMeta.modelChange },
+      };
+    }
     // session-agent-switch:引擎切换边界行 → 'agent-switch' system card(与
     // compact 分隔同视觉语言)。role 投影成 'assistant' 走 SystemCard 渲染管线
     // (工作组分组守卫天然排除 systemCardType 消息,无需改 MessageStream);

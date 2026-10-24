@@ -508,7 +508,7 @@ describe('sendToSession ordering', () => {
     expectOrder(
       directSendSwitchBlock,
       'applyPendingAgentSwitchIfIdle(',
-      'return { release, selection: resolvedSelection };',
+      'return { release, selection: resolvedSelection,',
     );
   });
 

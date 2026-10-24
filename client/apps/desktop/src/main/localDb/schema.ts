@@ -29,6 +29,8 @@ export const sessions = sqliteTable(
     title: text('title').notNull().default('New Maker'),
     workingDir: text('working_dir'),
     model: text('model').notNull().default('claude-sonnet-4-6'),
+    /** Owner's model selection while an automation temporarily runs this task on another model. */
+    scheduledModelBaseline: text('scheduled_model_baseline'),
     effort: text('effort', {
       enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     })
