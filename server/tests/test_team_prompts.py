@@ -1,0 +1,360 @@
+"""第 8 项：执行时的说明（brief）与每轮 prompt。关键句对照 Multica prompt.go / runtime_config_sections.go 原文。"""
+
+from __future__ import annotations
+
+import hashlib
+from types import SimpleNamespace
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import iso, new_id
+from team_harness import TeamHarness
+
+T0 = "2026-10-01T00:00:00Z"
+T1 = "2026-10-02T00:00:00Z"
+
+
+def setup(h: TeamHarness, *, context: str = "", project: bool = False, resources: bool = True) -> SimpleNamespace:
+    alice = h.add_user("alice")
+    emp = h.store.create_user(username="emp-a", password="x", kind="ai")
+    emp2 = h.store.create_user(username="emp-b", password="x", kind="ai")
+    for u in (emp, emp2):
+        h.store.assign_user(u["id"], h.default_node["id"])
+    with h.ctx.session() as s:
+        s.add(tm.TeamSpace(id="tsp", name="S", slug="s", issue_prefix="S", context=context, settings_json={},
+                           created_by=alice["id"], created_at=iso(), updated_at=iso()))
+        s.add(tm.TeamMember(space_id="tsp", user_id=alice["id"], role="owner", created_at=iso()))
+        for uid, name in ((emp["id"], "Eve"), (emp2["id"], "Max")):
+            s.add(tm.TeamEmployee(user_id=uid, space_id="tsp", owner_id=alice["id"], name=name, engine="claude",
+                                  instructions="Write tests first.", starters_json=[], access_members_json=[],
+                                  custom_env_json={}, custom_args_json=[], mcp_config_json={}, created_at=iso(),
+                                  updated_at=iso()))
+        if project:
+            s.add(tm.TeamProject(id="tpj", space_id="tsp", title="Chip", description="Tapeout in Q4.",
+                                 created_by=alice["id"], created_at=iso(), updated_at=iso()))
+            if resources:
+                s.add(tm.TeamProjectResource(id="tpr1", project_id="tpj", space_id="tsp", kind="awb", position=0,
+                                             ref_json={"source": "git", "git_url": "https://git.example/chip.git",
+                                                       "ref": "dev"}, created_by=alice["id"], created_at=iso()))
+                s.add(tm.TeamProjectResource(id="tpr2", project_id="tpj", space_id="tsp", kind="ssh", position=1,
+                                             ref_json={"host_id": "eda01", "dir": "/proj/chip"}, label="EDA",
+                                             created_by=alice["id"], created_at=iso()))
+        s.add(tm.TeamIssue(id="tis", space_id="tsp", number=1, title="T", description="body", status="todo",
+                           priority="high", creator_type="member", creator_id=alice["id"], properties_json={},
+                           project_id="tpj" if project else None, last_activity_at=iso(), created_at=iso(),
+                           updated_at=iso(), assignee_type="employee", assignee_id=emp["id"]))
+    return SimpleNamespace(alice=alice, emp=emp["id"], emp2=emp2["id"], prompts=h.ctx.services["prompts"])
+
+
+def add_run(h, x, **kw) -> str:
+    rid = kw.pop("id", None) or new_id("trn")
+    fields = dict(space_id="tsp", employee_id=x.emp, kind="issue", issue_id="tis", status="queued",
+                  trigger_source="assign", coalesced_comment_ids_json=[], delivered_comment_ids_json=[],
+                  context_json={}, issue_snapshot_json={}, engine="claude", created_at=iso())
+    fields.update(kw)
+    with h.ctx.session() as s:
+        s.add(tm.TeamRun(id=rid, **fields))
+    return rid
+
+
+def add_comment(h, author, content="hi", root=None, *, author_type="member", created_at=None) -> str:
+    cid = new_id("tcm")
+    with h.ctx.session() as s:
+        s.add(tm.TeamComment(id=cid, issue_id="tis", space_id="tsp", author_type=author_type, author_id=author,
+                             content=content, parent_id=root, thread_root_id=root or cid,
+                             suppressed_employee_ids_json=[], created_at=created_at or iso(), updated_at=iso()))
+    return cid
+
+
+def build(h, x, run_id, resume=None) -> dict:
+    with h.ctx.session() as s:
+        return x.prompts.build(s, s.get(tm.TeamRun, run_id), resume=resume)
+
+
+def assert_in_order(text: str, *parts: str) -> None:
+    """标题按整行匹配（正文里会以 `## Comment Formatting` 形式引用段落名）。"""
+    positions = [text.index(f"\n{p}\n") if p.startswith("#") else text.index(p) for p in parts]
+    assert positions == sorted(positions), parts
+
+
+def assert_no_multica(*texts: str) -> None:
+    for t in texts:
+        assert "multica" not in t.lower()
+
+
+# ---------------------------------------------------------------------------
+# brief
+# ---------------------------------------------------------------------------
+
+
+def test_issue_brief_sections_in_multica_order_and_status_rules() -> None:
+    h = TeamHarness()
+    x = setup(h, context="We ship RTL.", project=True)
+    with h.ctx.session() as s:
+        s.add(tm.TeamSkill(id="tsk", space_id="tsp", name="verilog-lint", created_by=x.alice["id"], created_at=iso(),
+                           updated_at=iso()))
+        s.add(tm.TeamEmployeeSkill(employee_id=x.emp, skill_id="tsk", created_at=iso()))
+    brief = build(h, x, add_run(h, x))["brief"]
+    assert_in_order(
+        "\n" + brief, "# Beatrice Agent Runtime", "## Background Task Safety", "## Agent Identity", "## Workspace Context",
+        "## Available Commands", "## Issue Body Formatting", "## Comment Formatting", "## Project Context",
+        "## Instruction Precedence", "### Workflow", "## Sub-issue Creation", "## Skills", "## Mentions",
+        "## Attachments", "## Important: Always Use the `beatrice_team` MCP", "## Output",
+    )
+    assert f"**You are: Eve** (ID: `{x.emp}`)\n\nWrite tests first." in brief
+    assert "## Workspace Context\n\nWe ship RTL." in brief
+    assert "The active project for this task is **Chip**." in brief and "Tapeout in Q4." in brief
+    assert "**AWB project (Git)**: https://git.example/chip.git (checkout ref: `dev`)" in brief
+    assert "**SSH project**: host `eda01`, directory `/proj/chip` — EDA" in brief
+    assert "- **verilog-lint**" in brief
+    # 状态规则逐条照抄
+    assert "set `in_progress` FIRST" in brief
+    assert "awaits acceptance → `in_review`" in brief and "`done` stays human." in brief
+    assert "you dispatched sub-issues, or delivered one part with more underway → `in_progress`" in brief
+    assert "Catch up on the comment history — this is mandatory, not optional" in brief
+    assert "Never background-and-yield" in brief
+    assert "Post exactly ONE comment per run" in brief
+    # 工具名替换
+    assert "`issue_get {issue_id}`" in brief and "`issue_comment_add {issue_id, content, [parent], [attachment]}`" in brief
+    assert "`[@Name](mention://employee/<employee-id>)`" in brief and "mention://agent/" not in brief
+    assert "`[S-123](mention://issue/<issue-id>)`" in brief
+    assert "(todo / in_progress / in_review / done / blocked / backlog / cancelled)" in brief
+    assert "### Squad maintenance" not in brief
+    assert_no_multica(brief)
+
+
+def test_brief_is_stable_across_runs_of_one_session() -> None:
+    h = TeamHarness()
+    x = setup(h, project=True)
+    c = add_comment(h, x.alice["id"], "please fix")
+    first = build(h, x, add_run(h, x))["brief"]
+    second = build(h, x, add_run(h, x, trigger_source="mention", trigger_comment_id=c, handoff_note="x",
+                                 originator_user_id=x.alice["id"]), resume={"session_id": "s1", "work_dir": "/w"})["brief"]
+    assert first == second
+
+
+def test_brief_gating_without_context_or_project_and_per_kind() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    brief = build(h, x, add_run(h, x))["brief"]
+    assert "## Workspace Context" not in brief and "## Project Context" not in brief
+
+    with h.ctx.session() as s:
+        s.add(tm.TeamChat(id="tch", space_id="tsp", employee_id=x.emp, user_id=x.alice["id"], created_at=iso(),
+                          updated_at=iso()))
+    chat = build(h, x, add_run(h, x, kind="chat", issue_id=None, chat_id="tch", trigger_source="chat"))["brief"]
+    assert "**You are in chat mode.**" in chat
+    for absent in ("## Comment Formatting", "## Instruction Precedence", "## Mentions", "## Sub-issue Creation"):
+        assert f"\n{absent}\n" not in chat
+    assert "This is a chat session. Your reply is delivered directly to the chat window" in chat
+
+    qc = build(h, x, add_run(h, x, kind="quick_create", issue_id=None, context_json={"quick_create_prompt": "x"}))["brief"]
+    assert "**This task was triggered by quick-create.** There is NO existing Beatrice issue." in qc
+    assert "Call `issue_create` exactly once, then exit." in qc and "issue_wakeup_list" not in qc
+
+    ap = build(h, x, add_run(h, x, kind="autopilot", issue_id=None, autopilot_run_id="tar"))["brief"]
+    assert "**This task was triggered by an Autopilot in run-only mode.**" in ap
+    assert "Do not call `issue_get`, `issue_comment_add`, or `issue_status` for this run unless" in ap
+    assert_no_multica(chat, qc, ap)
+
+
+def test_project_without_resources_and_custom_status_catalog_and_leader() -> None:
+    h = TeamHarness()
+    x = setup(h, project=True, resources=False)
+    with h.ctx.session() as s:
+        s.add(tm.TeamStatus(id="tst1", space_id="tsp", key="qa_review", name="QA Review", description="Waiting on QA",
+                            category="started", color="#000", is_system=False, created_at=iso(), updated_at=iso()))
+        s.add(tm.TeamStatus(id="tst0", space_id="tsp", key="todo", name="Todo", category="unstarted", color="#000",
+                            is_system=True, created_at=iso(), updated_at=iso()))
+    brief = build(h, x, add_run(h, x, is_leader=True))["brief"]
+    assert "This project has no resources attached yet." in brief
+    assert ("  - started category: `in_progress`, `in_review`, `blocked` (built-in), `qa_review` (QA Review — Waiting on QA)"
+            in brief)
+    assert "  - unstarted category: `backlog`, `todo` (built-in)\n" in brief
+    assert "Custom statuses share lifecycle semantics only" in brief
+    assert "### Squad maintenance" in brief and "`squad_member_set_role {" in brief
+    assert "Squad leader: dispatching members is not delivery" in brief
+
+
+# ---------------------------------------------------------------------------
+# 每轮 prompt
+# ---------------------------------------------------------------------------
+
+
+def test_assignment_prompt() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    prompt = build(h, x, add_run(h, x, handoff_note="Only touch the parser."))["prompt"]
+    assert prompt.startswith("You are running as a coding agent for a Beatrice team space.\n\nYour assigned issue ID is: S-1\n\n")
+    assert "You were handed this issue with a handoff note." in prompt and "> Only touch the parser.\n" in prompt
+    assert 'Start by running `call_tool(name="issue_get", args={"issue_id": "S-1"})` to understand your task, then complete it.' in prompt
+    assert '`call_tool(name="issue_comment_list", args={"issue_id": "S-1", "roots_only": true, "summary": true, "compact": true})`' in prompt
+    assert "## Session Continuity Notice" not in prompt
+    assert_no_multica(prompt)
+
+
+def test_comment_prompt_cold_single_thread() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    c = add_comment(h, x.emp2, "line one\nline two", author_type="employee")
+    prompt = build(h, x, add_run(h, x, trigger_source="mention", trigger_comment_id=c))["prompt"]
+    assert ("[NEW COMMENT] Another agent (Max) just left a new comment. Focus on THIS comment — do not confuse it with "
+            "previous ones:\n\n> line one\n> line two\n\n") in prompt
+    assert 'Start by running `call_tool(name="issue_get", args={"issue_id": "S-1"})` to understand your task, then decide how to proceed.' in prompt
+    assert f'Triggering thread: `call_tool(name="issue_comment_list", args={{"issue_id": "S-1", "thread": "{c}", "tail": 30, "compact": true}})`' in prompt
+    assert "Post your reply as a comment — always use the trigger comment ID below, do NOT reuse parent values" in prompt
+    assert f'"parent": "{c}"' in prompt
+    assert "DISTINCT threads" not in prompt
+    assert_no_multica(prompt)
+
+
+def test_coalesced_comments_fan_out_across_threads() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    a = add_comment(h, x.alice["id"], "question A")
+    b = add_comment(h, x.alice["id"], "question B")
+    a2 = add_comment(h, x.alice["id"], "follow-up in A", root=a)
+    prompt = build(h, x, add_run(h, x, trigger_source="mention", trigger_comment_id=a2,
+                                 coalesced_comment_ids_json=[a, b]))["prompt"]
+    assert "[NEW COMMENT] A user just left a new comment." in prompt
+    assert "This run also covers 2 earlier comment(s) posted before it started" in prompt
+    assert f"- comment {a} (Alice, " in prompt and f"[thread {b}]:\n  > question B" in prompt
+    assert "This run coalesced comments from 2 DISTINCT threads. Post ONE reply per thread — 2 in total." in prompt
+    # 同线程回最新那条，最老的线程先回
+    assert f'1. thread {a} → reply with `parent: "{a2}"`\n2. thread {b} → reply with `parent: "{b}"`\n' in prompt
+    assert "Post your reply as a comment" not in prompt
+
+    same = build(h, x, add_run(h, x, trigger_source="mention", trigger_comment_id=a2, coalesced_comment_ids_json=[a]))["prompt"]
+    assert "DISTINCT threads" not in same and f'"parent": "{a2}"' in same
+
+
+def test_resumed_comment_prompt_uses_issue_and_comment_deltas() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    snap = {"title": "T", "description_sha256": hashlib.sha256(b"body").hexdigest()}
+    add_run(h, x, status="completed", session_id="s1", started_at=T0, completed_at=T1, issue_snapshot_json=snap)
+    resume = {"session_id": "s1", "work_dir": "/w"}
+    add_comment(h, x.emp, "my own earlier reply", author_type="employee", created_at=T1)
+    trig = add_comment(h, x.alice["id"], "next step?", created_at=T1)
+    prompt = build(h, x, add_run(h, x, trigger_source="mention", trigger_comment_id=trig), resume)["prompt"]
+    assert "The issue is unchanged since your last run — the server compared title and description" in prompt
+    assert "No other new comments on this issue since your last run" in prompt
+
+    add_comment(h, x.alice["id"], "another thread", created_at=T1)
+    with h.ctx.session() as s:
+        s.get(tm.TeamIssue, "tis").description = "body v2"
+    prompt = build(h, x, add_run(h, x, trigger_source="mention", trigger_comment_id=trig), resume)["prompt"]
+    assert "Since your last run the issue changed: description (status: todo; assignee: employee" in prompt
+    assert "1 new comment(s) on this issue since your last run, across all threads" in prompt
+    assert f'"since": "{T0}"' in prompt
+
+
+def test_build_records_description_hash_in_snapshot() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    rid = add_run(h, x)
+    build(h, x, rid)
+    with h.ctx.session() as s:
+        snap = s.get(tm.TeamRun, rid).issue_snapshot_json
+    assert snap["title"] == "T" and snap["description_sha256"] == hashlib.sha256(b"body").hexdigest()
+
+
+def test_wakeup_prompt() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        s.add(tm.TeamWakeup(id="twk", space_id="tsp", issue_id="tis", employee_id=x.emp, instruction="check sim",
+                            kind="every", mode="continuous", event_types_json=[], created_at=iso(), updated_at=iso()))
+    prompt = build(h, x, add_run(h, x, trigger_source="wakeup", context_json={"wakeup_id": "twk"},
+                                 handoff_note="Simulation job 42 finished."))["prompt"]
+    assert "Your assigned issue ID is: S-1\n\n[WAKEUP]\nSimulation job 42 finished.\n\n" in prompt
+    assert "Decide whether the instruction's goal is met; the trigger reports a fact, not business completion." in prompt
+    assert '`call_tool(name="issue_wakeup_disable", args={"issue_id": "S-1", "wakeup_id": "twk"})`' in prompt
+    with h.ctx.session() as s:
+        s.get(tm.TeamWakeup, "twk").system_rule = "child_done"
+    prompt = build(h, x, add_run(h, x, trigger_source="wakeup", context_json={"wakeup_id": "twk"}))["prompt"]
+    assert "This wakeup is the platform's sub-issue rule for this issue. Do not try to change or disable it" in prompt
+    assert_no_multica(prompt)
+
+
+def test_session_continuity_notice_and_on_behalf_of() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    run = add_run(h, x, originator_user_id=x.alice["id"])
+    prompt = build(h, x, run)["prompt"]
+    assert "## Session Continuity Notice" not in prompt
+    assert prompt.endswith("## On Behalf Of\n\nYou are acting on behalf of **Alice**. Apply any person-specific privacy "
+                           "or access rules in your instructions to this person. Your Beatrice credentials and access "
+                           "remain scoped to you as this digital employee; do not assume this person can access "
+                           "everything you can.\n\n")
+    add_run(h, x, status="failed", started_at=T0, completed_at=T1)
+    prompt = build(h, x, run)["prompt"]
+    assert "## Session Continuity Notice\n\nThis run was meant to continue an earlier conversation" in prompt
+    assert "The issue and its full comment history are unaffected" in prompt
+    assert "## Session Continuity Notice" not in build(h, x, run, {"session_id": "s1", "work_dir": "/w"})["prompt"]
+
+
+def test_extension_points() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    x.prompts.register_brief_extension(lambda s, run: "## Squad Operating Protocol\n\nDelegate." if run.is_leader else None)
+    x.prompts.register_turn_extension(lambda s, run: "[Project workflow]\nStep: review")
+    leader = build(h, x, add_run(h, x, is_leader=True))
+    assert_in_order(leader["brief"], "**You are: Eve**", "Write tests first.", "## Squad Operating Protocol\n\nDelegate.",
+                    "## Available Commands")
+    assert leader["prompt"].endswith("[Project workflow]\nStep: review\n\n")
+    plain = build(h, x, add_run(h, x))
+    assert "Squad Operating Protocol" not in plain["brief"]
+
+
+def test_chat_prompt_with_attachment_and_continuity() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        s.add(tm.TeamChat(id="tch", space_id="tsp", employee_id=x.emp, user_id=x.alice["id"], created_at=iso(),
+                          updated_at=iso()))
+        s.add(tm.TeamChatMessage(id="tcm1", chat_id="tch", role="user", content="old", created_at=T0))
+        s.add(tm.TeamChatMessage(id="tcm2", chat_id="tch", role="user", content="What is S-1 about?", created_at=T1))
+        s.add(tm.TeamAttachment(id="tat", space_id="tsp", blob_id="tbl", chat_message_id="tcm2", uploader_type="member",
+                                uploader_id=x.alice["id"], filename="spec.pdf", content_type="application/pdf",
+                                size_bytes=1, created_at=iso()))
+    add_run(h, x, kind="chat", issue_id=None, chat_id="tch", status="completed", started_at=T0)
+    prompt = build(h, x, add_run(h, x, kind="chat", issue_id=None, chat_id="tch", trigger_source="chat"))["prompt"]
+    assert prompt.startswith("You are running as a chat assistant for a Beatrice team space.\nAudience: direct room.\n\n")
+    assert "User message:\nWhat is S-1 about?\n" in prompt
+    assert '- id=tat filename="spec.pdf" content_type=application/pdf' in prompt
+    assert "The conversation itself is unaffected — Beatrice stored it" in prompt
+    assert_no_multica(prompt)
+
+
+def test_autopilot_and_quick_create_prompts() -> None:
+    h = TeamHarness()
+    x = setup(h, project=True)
+    with h.ctx.session() as s:
+        s.add(tm.TeamAutopilot(id="tap", space_id="tsp", title="Nightly", description="Run regression.",
+                               assignee_id=x.emp, execution_mode="run_only", created_by=x.alice["id"], created_at=iso(),
+                               updated_at=iso()))
+        s.add(tm.TeamAutopilotRun(id="tar", autopilot_id="tap", source="webhook", status="running",
+                                  trigger_payload_json={"ref": "main"}, triggered_at=iso(), created_at=iso()))
+    ap = build(h, x, add_run(h, x, kind="autopilot", issue_id=None, autopilot_run_id="tar"))["prompt"]
+    assert "This task was triggered by an Autopilot in run-only mode. There is no assigned Beatrice issue for this run." in ap
+    assert "Autopilot run ID: tar\nAutopilot ID: tap\nAutopilot title: Nightly\nTrigger source: webhook\n" in ap
+    assert '"ref": "main"' in ap and "Autopilot instructions:\nRun regression.\n" in ap
+
+    qc = build(h, x, add_run(h, x, kind="quick_create", issue_id=None, context_json={
+        "quick_create_prompt": "让 @Max 修 lint", "project_id": "tpj", "parent_issue_id": "tis", "priority": "high"}))["prompt"]
+    assert "User input:\n> 让 @Max 修 lint\n\n" in qc
+    assert f'default to YOURSELF: pass `assignee_id: "{x.emp}"`' in qc
+    assert 'Pass `project: "tpj"` so the new issue lands in project "Chip"' in qc
+    assert "sub-issue of S-1" in qc and 'Pass `priority: "high"`' in qc
+    assert_no_multica(ap, qc)
+
+
+def test_registered_and_used_by_run_dispatch() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        h.ctx.services["runs"].enqueue(s, employee_id=x.emp, trigger_source="assign", issue_id="tis")
+    r = h.client.post("/team/node/v1/poll", json={"runs": [], "wait_sec": 0}, headers=h.default_node["headers"])
+    run = r.json()["result"]["commands"][0]["run"]
+    assert run["brief"].startswith("# Beatrice Agent Runtime\n\n")
+    assert "Your assigned issue ID is: S-1" in run["prompt"]
