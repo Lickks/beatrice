@@ -157,8 +157,8 @@ def on_node(node_id: str, script: str) -> str:
 
 
 def run_token(node_id: str, username: str, timeout: float = 240) -> str:
-    """数字员工这次运行的 MCP 进程环境里的 BEATRICE_TEAM_TOKEN。"""
-    script = (f"for p in $(pgrep -u {username} -f awb-team-mcp.py); do "
+    """数字员工这次运行的 MCP 进程环境里的 BEATRICE_TEAM_TOKEN。进程属主是它 home 目录的 Linux 用户。"""
+    script = (f"u=$(stat -c %U /data/operators/{username}/home) && for p in $(pgrep -u \"$u\" -f awb-team-mcp.py); do "
               "tr '\\0' '\\n' < /proc/$p/environ | sed -n 's/^BEATRICE_TEAM_TOKEN=//p'; done | head -n1")
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -204,3 +204,31 @@ def test_run_token_is_space_bound_and_dies_with_the_run(cp: Cp, me: Node, engine
         wait_run(me, issue["id"])
         status, body = tool_via_node(node_id, token, "space_get", {})
         assert status == 403, f"运行结束后令牌还能用: {status} {body!r:.300}"
+
+
+@pytest.mark.case("W-84")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_deleting_employee_mid_run_leaves_no_home_behind(cp: Cp, me: Node, engine: str) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    slug = acc_name("tools")
+    sid = must(team("POST", "/spaces", me, {"name": slug, "slug": slug}), "建团队空间")["id"]
+    try:
+        emp = must(team("POST", f"/spaces/{sid}/employees", me,
+                        {"name": acc_name("emp"), "engine": engine, "access": "space",
+                         "model": lab_model(me, sid, engine)}), "建数字员工")
+        root = f"/data/operators/{emp['username']}"
+        new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
+            "First call the beatrice_team list_tools tool once. Then run the shell command `sleep 60` and wait "
+            "for it to finish. Then stop; do nothing else."))
+        run_token(node_id, emp["username"])  # 运行已在节点上跑起来
+        unix_user = on_node(node_id, f"stat -c %U {root}/home")
+        delete_operator(cp, emp["username"])
+        time.sleep(10)
+        assert on_node(node_id, f"test -e {root} && echo left || echo gone") == "gone", \
+            f"删号后个人目录还在: {on_node(node_id, f'ls -la {root}')}"
+        assert on_node(node_id, f"id -u {unix_user} >/dev/null 2>&1 && echo left || echo gone") == "gone"
+    finally:
+        must(team("DELETE", f"/spaces/{sid}", me), "删团队空间")
