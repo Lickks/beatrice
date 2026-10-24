@@ -195,7 +195,12 @@ import { compareDialogueSessions, type DialogueSortBy } from './sidebar/sections
 import { DialogueStatusMenu } from './sidebar/sections/DialogueStatusMenu';
 import type { FilterStatus } from './hooks/useSidebarFilter';
 import { useTaskTagFilter } from '@/features/task-tags/useTaskTagFilter';
-import { holdSidebarViewedPriority, ProjectsSection } from './sidebar/sections/ProjectsSection';
+import {
+  holdSidebarViewedPriority,
+  ProjectsSection,
+  viewedPriorityHold,
+} from './sidebar/sections/ProjectsSection';
+import { advanceViewedPriorityHold } from './lib/mainListModel';
 import { isAutomationGeneratedSession } from './lib/scheduledSessionGrouping';
 import { sidebarPriorityContext } from './lib/sidebarPriorityContext';
 import { toStoredSessionTitle } from './lib/sessionDisplayTitle';
@@ -1713,6 +1718,57 @@ function ExpandedView({
     selectedMachineId,
   ]);
 
+  const projectPriorityProjection = useMemo(() => {
+    const waiting = new Set<string>(urgentSet);
+    for (const [sessionId, kind] of attentionKinds) {
+      if (kind === 'awaiting' || kind === 'error') waiting.add(sessionId);
+    }
+    const natural = sidebarPriorityContext(
+      {
+        runningSessionIds: displayRunningSessionIds,
+        attentionSessionIds: sidebarNotifications,
+        waitingSessionIds: waiting,
+      },
+      [
+        ...visibleProjects.flatMap((project) => project.sessions),
+        ...visibleDialogues,
+        ...visibleUnclassified,
+      ],
+      (session) => getRemoteSessionActivity(session.id)?.phase,
+    );
+    const hold = advanceViewedPriorityHold(
+      {
+        prevViewedId: viewedPriorityHold.prevViewedId,
+        heldPriorityRanks: new Map(viewedPriorityHold.heldPriorityRanks),
+        recentlyViewedAtMs: new Map(viewedPriorityHold.recentlyViewedAtMs),
+      },
+      viewedSessionId ?? activeSessionId,
+      natural,
+      Date.now(),
+    );
+    return {
+      context: {
+        ...natural,
+        heldPriorityRanks: hold.heldPriorityRanks,
+        recentlyViewedAtMs: hold.recentlyViewedAtMs,
+      },
+      hold,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision 代表 getRemoteSessionActivity 读到的整表内容
+  }, [
+    activeSessionId,
+    attentionKinds,
+    displayRunningSessionIds,
+    remoteActivityRevision,
+    sidebarNotifications,
+    urgentSet,
+    viewedSessionId,
+    visibleDialogues,
+    visibleProjects,
+    visibleUnclassified,
+  ]);
+  const projectPriorityContext = projectPriorityProjection.context;
+
   const visibleProjectsWithVendor = useMemo(() => {
     const unpinnedProjects = visibleProjects.filter(
       (project) => !pinnedProjectKeys.has(project.projectKey),
@@ -1737,8 +1793,9 @@ function ExpandedView({
       hostProjectSort.sortBy,
       hostProjectSort.order,
       hostProjectSort.projectOrder,
+      projectPriorityContext,
     );
-  }, [visibleProjects, pinnedProjectKeys, vendorPredicate, hostProjectSort]);
+  }, [visibleProjects, pinnedProjectKeys, vendorPredicate, hostProjectSort, projectPriorityContext]);
 
   // 折叠 rail 没有独立的 Pinned 项目瓷砖，因此项目面板必须保留置顶项目，
   // 否则侧栏折叠后这些项目及其取消置顶入口都会完全不可达。
@@ -1763,8 +1820,9 @@ function ExpandedView({
       hostProjectSort.sortBy,
       hostProjectSort.order,
       hostProjectSort.projectOrder,
+      projectPriorityContext,
     );
-  }, [visibleProjects, vendorPredicate, hostProjectSort]);
+  }, [visibleProjects, vendorPredicate, hostProjectSort, projectPriorityContext]);
 
   /**
    * Pinned 拖拽落定回调。SortableList 给的是当前 visible（含 vendor / projectsFilter
@@ -3731,6 +3789,8 @@ function ExpandedView({
                 isAllCollapsed={collapse.isAllCollapsed}
                 activeSessionId={activeSessionId}
                 viewedSessionId={viewedSessionId}
+                priorityContext={projectPriorityContext}
+                priorityHold={projectPriorityProjection.hold}
                 runningSessionIds={displayRunningSessionIds}
                 attachedSessionIds={attachedSessionIds}
                 notifications={sidebarNotifications}

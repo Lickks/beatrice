@@ -22,7 +22,7 @@
  *   manualProjectOrder。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -67,6 +67,7 @@ import {
   getMainListEntrySessions,
   holdViewedPriorityRank,
   type MainListEntry,
+  type MainListPriorityContext,
   type ViewedPriorityHoldState,
 } from '../../lib/mainListModel';
 import { sidebarPriorityContext } from '../../lib/sidebarPriorityContext';
@@ -168,6 +169,13 @@ export interface ProjectsSectionProps {
    * 优先级排序用它钉住打开时的档位;只有从完成未读切走才置顶。
    */
   viewedSessionId?: string;
+  /**
+   * 折叠侧栏已经用同一次时钟投影好的优先级上下文。传入后展开列表直接使用，
+   * 不再自己调用 Date.now() 做第二次 held / recently viewed 投影。
+   */
+  priorityContext?: MainListPriorityContext;
+  /** 与 priorityContext 同一次投影的 hold，由展开列表在 layout 提交回模块状态。 */
+  priorityHold?: ViewedPriorityHoldState;
   runningSessionIds: ReadonlySet<string>;
   /** /ctr 接管中的 sessionIds — SessionItem 用来切换左侧 icon */
   attachedSessionIds: ReadonlySet<string>;
@@ -222,6 +230,8 @@ export function ProjectsSection({
   isAllCollapsed,
   activeSessionId,
   viewedSessionId,
+  priorityContext: suppliedPriorityContext,
+  priorityHold,
   runningSessionIds,
   attachedSessionIds,
   notifications,
@@ -344,8 +354,14 @@ export function ProjectsSection({
     unclassified,
     remoteActivityRevision,
   ]);
-  const hold = useViewedPriorityHold(viewedPriorityHold, viewedIdForSort, naturalPriorityContext);
-  const priorityContext = useMemo(
+  const hasPairedPriority = suppliedPriorityContext != null && priorityHold != null;
+  const hold = useViewedPriorityHold(
+    viewedPriorityHold,
+    viewedIdForSort,
+    naturalPriorityContext,
+    { project: !hasPairedPriority },
+  );
+  const derivedPriorityContext = useMemo(
     () => ({
       ...naturalPriorityContext,
       heldPriorityRanks: hold.heldPriorityRanks,
@@ -353,6 +369,13 @@ export function ProjectsSection({
     }),
     [naturalPriorityContext, hold],
   );
+  const priorityContext = hasPairedPriority ? suppliedPriorityContext : derivedPriorityContext;
+  useLayoutEffect(() => {
+    if (!hasPairedPriority || !priorityHold) return;
+    viewedPriorityHold.prevViewedId = priorityHold.prevViewedId;
+    viewedPriorityHold.heldPriorityRanks = priorityHold.heldPriorityRanks;
+    viewedPriorityHold.recentlyViewedAtMs = priorityHold.recentlyViewedAtMs;
+  }, [hasPairedPriority, priorityHold]);
 
   // 混排模型(D 期):项目行 / 散排对话 / 对话组统一为顶层条目并按同一口径排序。
   // 这有意推翻旧「Dialogue 固定段在 Projects 之后」的裁决(mainListModel.ts 文件头)。
