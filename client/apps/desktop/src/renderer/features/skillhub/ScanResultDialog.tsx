@@ -1,3 +1,4 @@
+import { ErrorNotice } from '@/components/ui/error-notice';
 /**
  * ScanResultDialog — hub 安全扫描完成后弹出的独立结果弹窗。
  * 通过时简洁提示;未通过时展示原因 + 具体 issues。
@@ -7,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import * as Dialog from '@radix-ui/react-dialog';
-import { ShieldAlert, ShieldCheck, AlertTriangle, Check, Copy } from 'lucide-react';
+import { ShieldAlert, ShieldCheck, Check, Copy } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
@@ -215,24 +216,24 @@ export function ScanResultDialog({ open, onClose, result }: ScanResultDialogProp
               {failedGates.length > 0 && (
                 <div className="flex flex-col gap-2">
                   {failedGates.map((gate) => (
-                    <div
+                    <ErrorNotice
                       key={gate.name}
-                      className="rounded-lg border border-[var(--error-border)] bg-[var(--error-bg)] p-3"
+                      message={
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium text-[var(--msg-assistant-text)]">
+                            {scanGateLabel(gate, t)}
+                          </span>
+                          <span
+                            className={cn(
+                              'ml-auto shrink-0 rounded-full border px-2 py-0.5',
+                              'border-[var(--error-border)] text-xs font-medium leading-none text-[var(--error-fg)]',
+                            )}
+                          >
+                            {scanStatusLabel(gate.status, t)}
+                          </span>
+                        </div>
+                      }
                     >
-                      <div className="flex items-center gap-2">
-                        <AlertTriangle size={14} className="shrink-0 text-[var(--error-fg-strong)]" />
-                        <span className="text-sm font-medium text-[var(--msg-assistant-text)]">
-                          {scanGateLabel(gate, t)}
-                        </span>
-                        <span
-                          className={cn(
-                            'ml-auto shrink-0 rounded-full border px-2 py-0.5',
-                            'border-[var(--error-border)] text-xs font-medium leading-none text-[var(--error-fg)]',
-                          )}
-                        >
-                          {scanStatusLabel(gate.status, t)}
-                        </span>
-                      </div>
                       {visibleScanIssues(gate).length > 0 && (
                         <div className="mt-2 flex flex-col gap-1.5 pl-5">
                           {visibleScanIssues(gate).map((issue, i) => (
@@ -251,7 +252,7 @@ export function ScanResultDialog({ open, onClose, result }: ScanResultDialogProp
                           ))}
                         </div>
                       )}
-                    </div>
+                    </ErrorNotice>
                   ))}
                 </div>
               )}

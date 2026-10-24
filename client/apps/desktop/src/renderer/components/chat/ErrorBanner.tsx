@@ -14,18 +14,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { isCodexResumeNotReadyProjectionError } from '@cindy/maker-shared/agent-input-projection';
-import { parseAgentErrorCode, parseQuotaRejection, redactSensitiveText } from '@cindy/maker-shared/error-redaction';
-import {
-  AlertCircle,
-  Check,
-  GitFork,
-  Play,
-  RotateCcw,
-  RefreshCw,
-  Timer,
-  Wallet,
-  X,
-} from 'lucide-react';
+import { parseAgentErrorCode, parseQuotaRejection } from '@cindy/maker-shared/error-redaction';
+import { AlertCircle, Check, Split, Play, RotateCcw, RefreshCw, Timer, Wallet } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { ErrorNotice } from '@/components/ui/error-notice';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@/lib/toast';
 import { Spinner } from '@/components/ui/spinner';
@@ -373,10 +365,8 @@ export function ErrorBanner({
     openAiReconnectRequired ||
     isCodexLocalOAuthAuthMissing;
   const safeRetryText = !hideRetry && retryText ? retryText : null;
-  const [showRawNetworkError, setShowRawNetworkError] = useState(false);
   const [switchingClaudeSubscription, setSwitchingClaudeSubscription] = useState(false);
   useEffect(() => {
-    setShowRawNetworkError(false);
     setSwitchingClaudeSubscription(false);
   }, [error]);
 
@@ -512,6 +502,17 @@ export function ErrorBanner({
     hasSpecialGuidance = false;
   }
   const showUnwrappedRaw = !hasSpecialGuidance;
+  // 网络类与过载类的原始错误折叠可查:友好文案替换了原文,但排障(端口/URL/
+  // errno/上游原话)仍需要原文,由 ErrorNotice 的「错误详情」展开。
+  const canShowErrorDetails =
+    isNetworkishError ||
+    isOverloadError ||
+    isStreamInterrupted ||
+    showUnwrappedRaw ||
+    isCodexUsageLimitError ||
+    Boolean(terminalRateLimitRetryProgress) ||
+    isClaudeGatewayOpusPlanMismatch ||
+    isClaudeSubscriptionOpusPlanMismatch;
 
   const handleSwitchToClaudeSubscription = async (): Promise<void> => {
     if (!onSwitchToClaudeSubscription || switchingClaudeSubscription) return;
@@ -591,236 +592,158 @@ export function ErrorBanner({
   // (本地没 sync 入口, 用户去 codex login 再来; retry 立刻撞同样 401 没意义)。
   // **API mode 不在 hide 列表里** — gateway key 自动 refresh, retry 大概率成功。
   return (
-    <div
+    <ErrorNotice
       ref={bannerRef}
-      className={cn(
-        'mx-auto flex items-start gap-2 border px-3 py-2',
-        isOpenAiConnectionExpired
-          ? 'rounded-xl bg-[var(--surface-elevated)] border-[var(--border-default)]'
-          : 'rounded-lg bg-[var(--error-bg)] border-[var(--error-border)]',
-        className,
-      )}
+      className={cn('mx-auto', className)}
       style={style}
-    >
-      {openAiConnectionRecoveredSinceError ? (
-        <Check size={14} className="mt-[2px] shrink-0 text-[var(--text-secondary)]" />
-      ) : (
-        <AlertCircle
-          size={14}
-          className={cn(
-            'mt-[2px] shrink-0',
-            isOpenAiConnectionExpired
-              ? 'text-[var(--settings-integration-warning)]'
-              : 'text-[var(--error-fg)]',
-          )}
-        />
-      )}
-      <div className="flex-1 min-w-0">
-        <span
-          className={cn(
-            'block break-all text-xs',
-            isOpenAiConnectionExpired
-              ? 'text-[var(--text-secondary)]'
-              : 'text-[var(--error-fg)]',
-          )}
-        >
-          {displayError}
-        </span>
-        {(isNetworkishError ||
-          isOverloadError ||
-          isStreamInterrupted ||
-          showUnwrappedRaw ||
-          isCodexUsageLimitError ||
-          terminalRateLimitRetryProgress ||
-          isClaudeGatewayOpusPlanMismatch ||
-          isClaudeSubscriptionOpusPlanMismatch) && (
-          // 网络类与过载类的原始错误折叠可查:友好文案替换了原文,但排障(端口/URL/
-          // errno/上游原话)仍需要原文,点击展开。新增控件走 --error-fg token(规则 16;
-          // 普通错误表面同样消费 error 语义色)。
-          <>
-            <button
-              type="button"
-              onClick={() => setShowRawNetworkError((v) => !v)}
-              className="mt-0.5 block text-xs underline opacity-70 hover:opacity-50 transition-opacity text-[var(--error-fg)]"
-            >
-              {showRawNetworkError
-                ? t('chat.errorBanner.networkHideRaw')
-                : t('chat.errorBanner.networkShowRaw')}
-            </button>
-            {showRawNetworkError && (
-              <span className="mt-0.5 block text-xs break-all opacity-70 text-[var(--error-fg)]">
-                {redactSensitiveText(error)}
-              </span>
+      message={displayError}
+      description={
+        showInvalidEncryptedContentRecovery && onForkStripEncrypted
+          ? t('chat.errorBanner.readableHistoryRecoveryDescription')
+          : undefined
+      }
+      details={canShowErrorDetails ? error : undefined}
+      onDismiss={onCancel}
+      icon={
+        openAiConnectionRecoveredSinceError ? (
+          <Check size={16} className="text-[var(--text-secondary)]" />
+        ) : (
+          <AlertCircle
+            size={16}
+            className={cn(
+              isOpenAiConnectionExpired
+                ? 'text-[var(--settings-integration-warning)]'
+                : 'text-[var(--error-fg)]',
             )}
-          </>
-        )}
-      </div>
-      {openAiReconnectRequired && (
-        // 所有凭证来源都由 Cindy 启动可产生新 Codex 凭据的登录流程；登录候选出现后
-        // 先走账号级服务端探测，探测成功前继续隐藏请求 Retry。
-        <button
-          type="button"
-          onClick={() => void handleOpenAiRecovery()}
-          disabled={openAiRecoveryBusy}
-          className={cn(
-            'shrink-0 flex select-none items-center gap-1 text-xs font-medium',
-            'text-[var(--text-primary)]',
-            'hover:opacity-70 transition-opacity',
-            'disabled:cursor-not-allowed disabled:opacity-50',
+          />
+        )
+      }
+      actions={
+        <>
+          {openAiReconnectRequired && (
+            // 所有凭证来源都由 Beatrice 启动可产生新 Codex 凭据的登录流程；登录候选出现后
+            // 先走账号级服务端探测，探测成功前继续隐藏请求 Retry。
+            <Button
+              size="sm"
+              compact
+              type="button"
+              onClick={() => void handleOpenAiRecovery()}
+              disabled={openAiRecoveryBusy}
+              title={t(
+                openAiRecoveryCheck === 'failed'
+                  ? 'chatgptAuthRecovery.recheck'
+                  : openAiRecoveryBusy
+                    ? 'chatgptAuthRecovery.checking'
+                    : 'chatgptAuthRecovery.relogin',
+              )}
+            >
+              <Spinner icon={RefreshCw} size={12} spinning={openAiRecoveryBusy} />
+              {t(
+                openAiRecoveryBusy
+                  ? 'chatgptAuthRecovery.checking'
+                  : openAiRecoveryCheck === 'failed'
+                    ? 'chatgptAuthRecovery.recheck'
+                    : 'chatgptAuthRecovery.relogin',
+              )}
+            </Button>
           )}
-          title={t(
-            openAiRecoveryCheck === 'failed'
-              ? 'chatgptAuthRecovery.recheck'
-              : openAiRecoveryBusy
-                ? 'chatgptAuthRecovery.checking'
-                : 'chatgptAuthRecovery.relogin',
+          {isClaudeGatewayOpusPlanMismatch && onSwitchToClaudeSubscription && (
+            <Button
+              size="sm"
+              compact
+              type="button"
+              onClick={() => void handleSwitchToClaudeSubscription()}
+              disabled={switchingClaudeSubscription}
+              title={t('chat.errorBanner.switchClaudeSubscriptionTitle')}
+            >
+              <Spinner icon={RefreshCw} size={12} spinning={switchingClaudeSubscription} />
+              {switchingClaudeSubscription
+                ? t('chat.errorBanner.switchingClaudeSubscription')
+                : t('chat.errorBanner.switchClaudeSubscription')}
+            </Button>
           )}
-        >
-          <Spinner icon={RefreshCw} size={12} spinning={openAiRecoveryBusy} />
-          {t(
-            openAiRecoveryBusy
-              ? 'chatgptAuthRecovery.checking'
-              : openAiRecoveryCheck === 'failed'
-                ? 'chatgptAuthRecovery.recheck'
-                : 'chatgptAuthRecovery.relogin',
+          {isGatewayQuotaExhausted && onViewBalance && (
+            // 与「切换到 Claude.ai 并重试」同一档低打扰内联恢复动作:不弹窗、不抢焦点。
+            <Button
+              size="sm"
+              compact
+              type="button"
+              data-split-pane-route-action=""
+              onClick={onViewBalance}
+              title={t('chat.errorBanner.viewBalanceTitle')}
+            >
+              <Wallet size={12} />
+              {t('chat.errorBanner.viewBalance')}
+            </Button>
           )}
-        </button>
-      )}
-      {isClaudeGatewayOpusPlanMismatch && onSwitchToClaudeSubscription && (
-        <button
-          type="button"
-          onClick={() => void handleSwitchToClaudeSubscription()}
-          disabled={switchingClaudeSubscription}
-          className={cn(
-            'shrink-0 flex select-none items-center gap-1 text-xs font-medium',
-            'text-[var(--error-fg-strong)]',
-            'hover:opacity-70 transition-opacity',
-            'disabled:cursor-not-allowed disabled:opacity-50',
+          {isCodexRemoteAuthMissing && !syncedSinceError && (
+            <Button
+              size="sm"
+              compact
+              type="button"
+              onClick={handleSyncAuth}
+              disabled={syncing}
+              title={t('chat.errorBanner.syncAuthTitle')}
+            >
+              <Spinner icon={RefreshCw} size={12} spinning={syncing} />
+              {syncing ? t('chat.errorBanner.syncAuthSyncing') : t('chat.errorBanner.syncAuth')}
+            </Button>
           )}
-          title={t('chat.errorBanner.switchClaudeSubscriptionTitle')}
-        >
-          <Spinner icon={RefreshCw} size={12} spinning={switchingClaudeSubscription} />
-          {switchingClaudeSubscription
-            ? t('chat.errorBanner.switchingClaudeSubscription')
-            : t('chat.errorBanner.switchClaudeSubscription')}
-        </button>
-      )}
-      {isGatewayQuotaExhausted && onViewBalance && (
-        // 与「切换到 Claude.ai 并重试」同一档低打扰内联恢复动作:不弹窗、不抢焦点。
-        <button
-          type="button"
-          data-split-pane-route-action=""
-          onClick={onViewBalance}
-          className={cn(
-            'shrink-0 flex select-none items-center gap-1 text-xs font-medium',
-            'text-[var(--error-fg-strong)]',
-            'hover:opacity-70 transition-opacity',
+          {isSilentStopExhausted && onSilentStopContinue && (
+            <Button
+              size="sm"
+              compact
+              type="button"
+              onClick={onSilentStopContinue}
+              title={t('chat.errorBanner.silentStopContinueTitle')}
+            >
+              <Play size={12} />
+              {t('chat.errorBanner.silentStopContinue')}
+            </Button>
           )}
-          title={t('chat.errorBanner.viewBalanceTitle')}
-        >
-          <Wallet size={12} />
-          {t('chat.errorBanner.viewBalance')}
-        </button>
-      )}
-      {isCodexRemoteAuthMissing && !syncedSinceError && (
-        <button
-          type="button"
-          onClick={handleSyncAuth}
-          disabled={syncing}
-          className={cn(
-            'shrink-0 flex items-center gap-1 text-xs font-medium',
-            'text-[var(--error-fg)]',
-            'hover:opacity-70 transition-opacity',
-            'disabled:opacity-50 disabled:cursor-not-allowed',
+          {canContinueAfterUsageReset && onContinueAfterUsageReset && (
+            <Button
+              size="sm"
+              compact
+              type="button"
+              data-split-pane-route-action=""
+              onClick={onContinueAfterUsageReset}
+              title={t('chat.errorBanner.continueAfterResetTitle')}
+            >
+              <Timer size={12} />
+              {t('chat.errorBanner.continueAfterReset')}
+            </Button>
           )}
-          title={t('chat.errorBanner.syncAuthTitle')}
-        >
-          <Spinner icon={RefreshCw} size={12} spinning={syncing} />
-          {syncing ? t('chat.errorBanner.syncAuthSyncing') : t('chat.errorBanner.syncAuth')}
-        </button>
-      )}
-      {isSilentStopExhausted && onSilentStopContinue && (
-        <button
-          type="button"
-          onClick={onSilentStopContinue}
-          className={cn(
-            'shrink-0 flex items-center gap-1 text-xs font-medium',
-            'text-[var(--error-fg)]',
-            'hover:opacity-70 transition-opacity',
+          {safeRetryText && (
+            <Button
+              size="sm"
+              compact
+              type="button"
+              disabled={forkStripEncryptedRunning}
+              onClick={() => onRetry(safeRetryText)}
+              title={t('chat.errorBanner.retryTitle')}
+            >
+              <RotateCcw size={12} />
+              {t('chat.errorBanner.retry')}
+            </Button>
           )}
-          title={t('chat.errorBanner.silentStopContinueTitle')}
-        >
-          <Play size={12} />
-          {t('chat.errorBanner.silentStopContinue')}
-        </button>
-      )}
-      {canContinueAfterUsageReset && onContinueAfterUsageReset && (
-        <button
-          type="button"
-          data-split-pane-route-action=""
-          onClick={onContinueAfterUsageReset}
-          className={cn(
-            'shrink-0 flex items-center gap-1 text-xs font-medium',
-            'text-[var(--error-fg)]',
-            'hover:opacity-70 transition-opacity',
+          {showInvalidEncryptedContentRecovery && onForkStripEncrypted && (
+            <Button
+              size="sm"
+              compact
+              variant="secondary"
+              type="button"
+              data-split-pane-route-action=""
+              onClick={() => void onForkStripEncrypted()}
+              loading={forkStripEncryptedRunning}
+              title={t('chat.errorBanner.forkStripEncryptedTitle')}
+            >
+              <Split size={14} strokeWidth={2} />
+              {t('chat.errorBanner.forkStripEncrypted')}
+            </Button>
           )}
-          title={t('chat.errorBanner.continueAfterResetTitle')}
-        >
-          <Timer size={12} />
-          {t('chat.errorBanner.continueAfterReset')}
-        </button>
-      )}
-      {safeRetryText && (
-        <button
-          type="button"
-          onClick={() => onRetry(safeRetryText)}
-          className={cn(
-            'shrink-0 flex items-center gap-1 text-xs font-medium',
-            isOpenAiConnectionExpired
-              ? 'text-[var(--text-primary)]'
-              : 'text-[var(--error-fg)]',
-            'hover:opacity-70 transition-opacity',
-          )}
-          title={t('chat.errorBanner.retryTitle')}
-        >
-          <RotateCcw size={12} />
-          {t('chat.errorBanner.retry')}
-        </button>
-      )}
-      {showInvalidEncryptedContentRecovery && onForkStripEncrypted && (
-        <button
-          type="button"
-          data-split-pane-route-action=""
-          onClick={() => void onForkStripEncrypted()}
-          disabled={forkStripEncryptedRunning}
-          className={cn(
-            'shrink-0 flex items-center gap-1 text-xs font-medium',
-            'text-[var(--error-fg)]',
-            'hover:opacity-70 transition-opacity',
-            'disabled:opacity-50 disabled:cursor-not-allowed',
-          )}
-          title={t('chat.errorBanner.forkStripEncryptedTitle')}
-        >
-          <GitFork size={12} />
-          {forkStripEncryptedRunning
-            ? t('chat.errorBanner.forkStripEncryptedRunning')
-            : t('chat.errorBanner.forkStripEncrypted')}
-        </button>
-      )}
-      {/* 关闭:纯 X 图标,与 InterruptedTurnBanner / WorktreeRestoreBanner / UpgradeBanner
-          的关闭按钮统一(2026-07 统一:输入框上方所有提示条的关闭一律是一个 X,不带
-          文字标签)。配色走 --error-fg token,不用本文件存量的硬编码 red(规则 16,
-          见上方 349 行注释)。语义由 title 承载,供 hover 与读屏。 */}
-      {onCancel && (
-        <button
-          type="button"
-          onClick={onCancel}
-          className="shrink-0 text-[var(--error-fg)] opacity-60 hover:opacity-100 transition-opacity"
-          title={t('chat.errorBanner.cancelTitle')}
-        >
-          <X size={14} />
-        </button>
-      )}
-    </div>
+        </>
+      }
+    />
   );
 }

@@ -1,6 +1,8 @@
+import { Button } from '@/components/ui/button';
+import { ErrorNotice } from '@/components/ui/error-notice';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CircleAlert, Copy, FolderOpen } from 'lucide-react';
+import { Copy, FolderOpen } from 'lucide-react';
 import type { ContextMenuEvent, WebviewTag } from 'electron';
 
 import {
@@ -47,27 +49,28 @@ export function GhostPanelError({
   const reload = onReload ?? (() => void window.electronAPI.ghosts.reload(manifest.id).catch(() => {}));
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-4">
-      <CircleAlert size={22} className="text-[var(--error-fg)]" />
-      <p className="text-center text-12 leading-relaxed text-[var(--text-secondary)]">
-        {t(state === 'fused' ? 'settings.ghosts.panelError.fused' : 'settings.ghosts.panelError.crashed')}
-      </p>
-      <div className="flex items-center gap-2">
-        <button
+      <ErrorNotice className="w-full" message={t(
+          state === 'fused'
+            ? 'settings.ghosts.panelError.fused'
+            : 'settings.ghosts.panelError.crashed',
+        )} actions={<>
+        <Button variant="secondary" size="sm" compact
           type="button"
           onClick={reload}
-          className="rounded-full border border-[var(--border-default)] px-3.5 py-1.5 text-12 font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-chip)]"
         >
           {t('settings.ghosts.panelError.reload')}
-        </button>
+        </Button>
         {/* 关闭 = 转沉睡,可逆动作,按 docs/design-rules/cindy-design-system.md 红色纪律走灰度次按钮(红只留错误图标)。 */}
-        <button
+        <Button
+          variant="secondary"
+          size="sm"
+          compact
           type="button"
           onClick={() => void window.electronAPI.ghosts.setEnabled(manifest.id, false).catch(() => {})}
-          className="rounded-full border border-[var(--border-default)] px-3.5 py-1.5 text-12 font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-chip)]"
         >
           {t('settings.ghosts.panelError.close')}
-        </button>
-      </div>
+        </Button>
+      </>} />
     </div>
   );
 }

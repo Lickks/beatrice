@@ -4591,7 +4591,6 @@ export function CCAgentSessionView({
                   onContinue={handleErrorTailContinue}
                   onDismiss={handleErrorTailDismiss}
                   style={{ width: inputWidth }}
-                  className="py-1"
                 />
               ) : (
                 <ErrorTailErrorBanner
@@ -4616,7 +4615,6 @@ export function CCAgentSessionView({
                   onForkStripEncrypted={canNavigateSession ? handleForkStripEncrypted : undefined}
                   forkStripEncryptedRunning={forkStripEncryptedRunning}
                   style={{ width: inputWidth }}
-                  className="py-1"
                 />
               ))}
 
@@ -4634,7 +4632,6 @@ export function CCAgentSessionView({
                   onContinue={handleSessionInterruptContinue}
                   onDismiss={handleSessionInterruptDismiss}
                   style={{ width: inputWidth }}
-                  className="py-1"
                 />
               )}
 
@@ -4694,7 +4691,6 @@ export function CCAgentSessionView({
                 onForkStripEncrypted={canNavigateSession ? handleForkStripEncrypted : undefined}
                 forkStripEncryptedRunning={forkStripEncryptedRunning}
                 style={{ width: inputWidth }}
-                className="py-1"
               />
             )}
 
@@ -4705,7 +4701,6 @@ export function CCAgentSessionView({
               <WorktreeRestoreBanner
                 sessionId={sessionId}
                 style={{ width: inputWidth }}
-                className="py-1"
               />
             )}
 
