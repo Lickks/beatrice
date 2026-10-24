@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from lab import CP_URL, Cp, Node, Resp, acc_name, delete_operator, http
+from test_team_employees import lab_model
 
 ENGINES = ["claude", "codex"]
 RUN_TIMEOUT = 480
@@ -53,7 +54,8 @@ def space(cp: Cp, owner: Node) -> Iterator[tuple[str, list[dict[str, Any]]]]:
 
 def new_employee(owner: Node, sid: str, made: list[dict[str, Any]], engine: str = "claude") -> dict[str, Any]:
     emp = must(team("POST", f"/spaces/{sid}/employees", owner,
-                    {"name": acc_name("emp"), "engine": engine, "access": "space"}), "建数字员工")
+                    {"name": acc_name("emp"), "engine": engine, "access": "space",
+                     "model": lab_model(owner, sid, engine)}), "建数字员工")
     made.append(emp)
     return emp
 

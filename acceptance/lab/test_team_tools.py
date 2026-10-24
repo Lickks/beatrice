@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from lab import CP_URL, Cp, Node, Resp, acc_name, delete_operator, http
+from test_team_employees import lab_model
 
 ENGINES = ["claude", "codex"]
 RUN_TIMEOUT = 480
@@ -42,7 +43,8 @@ def team_space(cp: Cp, owner: Node, engine: str) -> Iterator[tuple[str, dict[str
     emp: dict[str, Any] | None = None
     try:
         emp = must(team("POST", f"/spaces/{sid}/employees", owner,
-                        {"name": acc_name("emp"), "engine": engine, "access": "space"}), "建数字员工")
+                        {"name": acc_name("emp"), "engine": engine, "access": "space",
+                         "model": lab_model(owner, sid, engine)}), "建数字员工")
         yield sid, emp
     finally:
         must(team("DELETE", f"/spaces/{sid}", owner), "删团队空间")

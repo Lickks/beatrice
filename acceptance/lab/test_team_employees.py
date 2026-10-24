@@ -50,9 +50,21 @@ def space_with_employees(cp: Cp, owner: Node) -> Iterator[tuple[str, list[dict[s
             assert not [u for u in operators(cp) if u["id"] == emp["id"]], "数字员工的 AI 账号没删掉"
 
 
+def lab_model(owner: Node, sid: str, engine: str) -> str:
+    """和 bridge.pick_cheap_model 同口径：lab 网关上 deepseek 常 500，优先 glm / flash。"""
+    ids = [m["id"] for m in must(team("GET", f"/spaces/{sid}/models?engine={engine}", owner), "列模型")["models"]]
+    for hint in ("glm", "flash", "mini", "haiku"):
+        for mid in ids:
+            if hint in mid.lower():
+                return mid
+    return ids[0] if ids else ""
+
+
 def new_employee(owner: Node, sid: str, made: list[dict[str, Any]], **body: Any) -> dict[str, Any]:
+    engine = body.pop("engine", "claude")
+    body.setdefault("model", lab_model(owner, sid, engine))
     emp = must(team("POST", f"/spaces/{sid}/employees", owner,
-                    {"name": acc_name("emp"), "engine": "claude", **body}), "建数字员工")
+                    {"name": acc_name("emp"), "engine": engine, **body}), "建数字员工")
     made.append(emp)
     return emp
 
