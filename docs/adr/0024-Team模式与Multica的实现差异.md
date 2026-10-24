@@ -1,6 +1,6 @@
 # ADR-0024：Team 模式与 Multica 的实现差异
 
-- 状态：Proposed（待用户逐条拍板）
+- 状态：Accepted（2026-10-24 用户拍板）
 - 日期：2026-10-24
 - 相关：ADR-0006（身份）、ADR-0007（交互）、ADR-0008（记忆）、ADR-0009（外部事件）、ADR-0023（照 Multica 自建）
 
@@ -8,7 +8,7 @@
 
 Team 模式按 ADR-0023 照 Multica 的设计在 AWB 内自建。建设过程中有一批地方没有照抄，原因分三类：
 Beatrice 的形态不同（没有运行时、没有网页、数字员工是独立用户）、安全边界更严、或者照抄要的代价
-不值。这份 ADR 逐条列出，每条写清「Multica 怎么做 / 我们怎么做 / 为什么」，由用户拍板保留还是改回。
+不值。这份 ADR 逐条列出，每条写清「Multica 怎么做 / 我们怎么做 / 为什么」。
 
 已经由更早的 ADR 或建设清单定下的差异（数字员工是不可登录的用户、所有者可转交、没有运行时、
 项目资源换成 AWB / SSH 项目、工具走 MCP 不装 CLI、默认挂 Beatrice 记忆、停止任何成员可按）不再重复。
@@ -39,8 +39,8 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
 
 7. **自动化 Webhook 的 token 只存哈希**，完整地址只在创建 / 重新生成时显示一次。Multica 随时可看
    明文。原因：URL 就是凭证，ADR-0009 要求它泄露的后果可控。
-8. **GitLab 连接的 webhook secret 只存哈希；访问令牌明文存库**（Multica 加密存储）。待定：
-   要不要给控制面加一把加密密钥（运维要多管一份密钥）。
+8. **GitLab 连接的 webhook secret 只存哈希；访问令牌明文存库**（Multica 加密存储）。原因：加密要给
+   控制面配一把密钥，运维多管一份；用户拍板不加密。
 9. **数字员工环境变量拒绝保留名**（`PATH`、`HOME`、`ANTHROPIC_*`、`CLAUDE_*`、`OPENAI_*`、`CODEX_*`、
    `AWB_*`、`BEATRICE_*` 等）。Multica 不拦。原因：这些能把平台凭证或执行环境改走。
 10. **数字员工经工具改自己的配置时不能动 Access 和 MCP 配置**。Multica 允许 agent 以所有者身份改。
@@ -74,18 +74,22 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
 18. **评论**：
     - 评论框是 Tiptap 富文本编辑器，但只有段落、换行和提及 chip；Multica 另有加粗、列表、代码块、表格、图片等格式和 Markdown 快捷输入（客户端没装 StarterKit / `@tiptap/markdown`），这些格式照旧手写 Markdown，发出后渲染。
     - 系统通知横幅只在 Team 模式下弹。
-19. **Skills**：停用工位自带的 skill 时，不额外往 Claude 的 `permissions.deny` 里加（Multica 只对插件 skill 这么做）。
+19. **Skills**：停用工位自带的 skill 和 Multica 一致（Claude 写 `skillOverrides` 加两条 `Skill(...)` 拒绝规则，Codex 写 `skills.config enabled=false`）。Multica 另对插件 skill 按插件 key 加拒绝规则，我们可停用的 skill 只来自用户级 skills 目录，没有插件 skill。
 20. **自动化**：
     - 投递记录就是自动化运行表里 `source='webhook'` 的行（Multica 单独一张投递表、由后台 worker 派发）；重放接口不按 `Idempotency-Key` 去重。
     - 同一触发器每分钟派发超过 60 次直接回 429（Multica 先收下投递、推迟派发）。限流计数在进程内：Multica 配了 Redis 才跨实例共享，控制面单进程、不带 Redis。
     - 规则版本记在动态里（Multica 单独一张表），只给详情页列最近 20 条、带改动字段；不给运行记 `rule_version_id`、不做责任人归属。
-21. **事件唤醒**：事件目录里 `task.*` 改名 `run.*`；`issue.metadata_changed` 不发（任务没有 metadata 字段）；任务头部的唤醒 chip 不含 `child_done` 系统规则。
+21. **事件唤醒**：事件名（`task.*`）、任务 metadata 键值与 `issue.metadata_changed`、头部 chip 含 `child_done` 系统规则都和 Multica 一致。剩下的差别：
+    - metadata / 属性事件里改动键的列表叫 `changed_keys`（Multica 叫 `changed_fields`）。
+    - metadata 改动推的实时事件是 `issue:updated`（Multica 是 `issue_metadata:changed`）。
+    - 没做任务详情里只读的「Metadata · N」弹窗和按 metadata 筛任务列表。
 22. **代码托管只接 GitLab**（公司在用），不接 GitHub App / Forgejo / Gitea。
 23. **用量**：费用照 Multica 按模型价目表估算（表抄自 Multica，在 `awb_cp/team/pricing.py`，Multica 上游改价要手动同步），但在服务端算好下发（Multica 在客户端算）。没搬「自定义价格」（Multica 存在浏览器本地、入口在运行时页）、Cursor 专用价目和 Gemini 显示名归一。网关目录里价目表没有的模型照 Multica 费用记 0、tokens 照计，只在任务用量里提示「没有维护价格」。
 
 ## 后果
 
-- 第 1–6 条是形态差异，建议保留。
-- 第 7–12 条比 Multica 严，建议保留；第 8 条要不要加密存令牌请拍板。
-- 第 13 条依 ADR-0006，建议保留。
-- 第 16–23 条是细节差异，多数是 Multica 本身没有或做法不同；拍板哪些要改回或补齐。
+用户 2026-10-24 拍板：
+
+- 第 1–15 条保留（形态差异、比 Multica 严的安全口径、ADR-0006）。第 8 条不加密存令牌。
+- 第 16–21、23 条按 Multica 对齐，上文只写对齐后还剩的差别。
+- 第 22 条保留，只接 GitLab。
