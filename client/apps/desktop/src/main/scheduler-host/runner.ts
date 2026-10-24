@@ -6,12 +6,11 @@
  * 一次 fire 的工作流：
  *   1. effort 白名单校验 — 防止 user-input 把非法 effort 透传给 maker.createSession
  *      （Phase 2 mapper 没有运行时校验，runner 是最后一道关卡）。
- *   2. heartbeat 模式（schedule.targetSessionId 存在）：并行查
- *        a) maker.getSessionMeta → 拿 sdkSessionId 做 SDK resume
- *        b) desktop sessions 表的 status 列 → 判断是否 archived/deleted
- *      命中兜底 → scheduler.pause(scheduleId) + notify failure + throw
+ *   2. heartbeat 模式（schedule.targetSessionId 存在）：绑定的普通任务已归档时，先像
+ *      用户发消息一样恢复原任务，沿用原 sdkSessionId 接着跑；已删除 / 丢失的目标与
+ *      Review / Orca worker 这类托管任务仍按原规则退役（持续任务换绑新任务）。
  *      （maker-core SessionMeta 已删 status 字段——archived 是 desktop 产品语义，
- *       存在 sessions.status enum，必须直查；详见 plan 文件 §「关键事实 #3」）
+ *       存在 sessions.status enum，必须直查）
  *   3. workingDir：useWorktree=true 走 workdir-resolver 建 ephemeral worktree
  *      （绝不手动注册清理，maker-host:116-122 onClose 会自动清）
  *   4. maker.createSession（heartbeat 模式不传 title，让现有 row 标题保留）
@@ -61,7 +60,12 @@ import {
   SCHEDULED_CONTINUATION_RECEIPT,
   type AutoReviewHistoryMessage,
 } from '../maker-ipc/autoReviewUserIntent.js';
-import { getSessionRowSnapshot, touchUserSendInDb } from '../localDb/ipc/sessions.js';
+import {
+  getSessionRowSnapshot,
+  restoreArchivedSessionForSend,
+  touchUserSendInDb,
+} from '../localDb/ipc/sessions.js';
+import { isManagedScheduledTarget } from './restore-target';
 import {
   captureDataOwnerBroadcastScope,
   isDataOwnerBroadcastScopeCurrent,
@@ -647,11 +651,17 @@ export class MakerScheduleRunner implements ScheduleRunner {
       throw new Error(errMsg);
     }
 
-    // 1.2 心跳目标会话已归档/删除:提前收口,免得白跑一次前置检查脚本。
-    // persistentSession 仍走 2. 的自我续命分支(自动换新 session),不在此拦。
-    if (schedule.targetSessionId && !schedule.persistentSession) {
+    // 1.2 绑定的普通任务已归档:像用户发消息一样先恢复原任务再跑(持续任务也一样),
+    // 放在前置检查脚本之前。非持续任务的目标已删除、或已归档的是 Review / Orca worker
+    // 这类托管任务时,提前体面退役;持续任务的目标删除后走 2. 的自我续命分支。
+    if (schedule.targetSessionId) {
       const target = await getSessionRowSnapshot(schedule.targetSessionId);
-      if (target?.status === 'archived' || target?.status === 'deleted') {
+      if (target?.status === 'archived' && !isManagedScheduledTarget(target)) {
+        await restoreArchivedSessionForSend(schedule.targetSessionId);
+      } else if (
+        !schedule.persistentSession &&
+        (target?.status === 'archived' || target?.status === 'deleted')
+      ) {
         return this.retireHeartbeat(schedule, ctx, target.status);
       }
     }
@@ -820,12 +830,21 @@ export class MakerScheduleRunner implements ScheduleRunner {
       if (archived) {
         holder.releaseAgentSwitchLock?.();
         holder.releaseAgentSwitchLock = undefined;
-        // persistentSession=true：自我续命。清空死的 targetSessionId,本次 fire 走新建分支,
-        // session 创建成功后 4.7.1 会重新绑定到新 sessionId。这样用户即便手动归档/删除
-        // 了之前持续会话的 session,自动化也不会卡死,而是无感开新的继续跑。
+        // 1.2 已恢复过原任务,这里还是 archived 说明用户在准备期间又归档了:本次跳过,
+        // 不撤销用户这次操作,也不暂停自动化,下次运行再恢复。
+        if (row?.status === 'archived' && !isManagedScheduledTarget(row)) {
+          return {
+            sessionId,
+            skipped: true,
+            resultText: 'Scheduled target archived during preparation',
+          };
+        }
+        // persistentSession=true：目标已删除 / 丢失(或是托管任务)时自我续命。清空死的
+        // targetSessionId,本次 fire 走新建分支,session 创建成功后 4.7.1 会重新绑定到新
+        // sessionId,自动化不会卡死,而是无感开新的继续跑。
         if (schedule.persistentSession && this.scheduler) {
           this.deps.logger.info?.(
-            `[runner] persistent session ${sessionId} archived; auto-rebinding`,
+            `[runner] persistent session ${sessionId} unavailable; auto-rebinding`,
           );
           try {
             await this.scheduler.update(schedule.id, { targetSessionId: undefined });

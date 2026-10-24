@@ -747,6 +747,8 @@ export interface SessionRowSnapshot {
   model?: string | null;
   /** Authoritative `/clear` visibility boundary (unix ms). */
   clearedAt?: number | null;
+  /** Review 任务由来源任务管理生命周期,定时输入不恢复它。 */
+  source?: string | null;
 }
 
 async function selectSessionRowSnapshot(id: string): Promise<SessionRowSnapshot | null> {
@@ -767,6 +769,7 @@ async function selectSessionRowSnapshot(id: string): Promise<SessionRowSnapshot 
       orcaRole: sessions.orcaRole,
       agentKind: sessions.agentKind,
       model: sessions.model,
+      source: sessions.source,
     })
     .from(sessions)
     .where(eq(sessions.id, id))
@@ -1873,6 +1876,21 @@ export function registerSessionIpc(
       m.setPinnedSectionCardMode(enabled);
     },
   );
+}
+
+/**
+ * 往一个普通的已归档任务里继续输入(定时跟进等),先把它恢复成 active。走常规状态写口,
+ * 侧栏与其它窗口都会收到广播。已是 active 时什么都不做。
+ */
+export async function restoreArchivedSessionForSend(sessionId: string): Promise<void> {
+  const row = await selectSessionRowSnapshot(sessionId);
+  if (!row || row.status === 'deleted') throwIpcError('NOT_FOUND', 'Session does not exist');
+  if (row.status !== 'archived') return;
+  // Review 任务和 Orca worker 的归档由各自流程管理,不替用户恢复。
+  if (row.source === 'review' || row.orcaRole === 'worker') {
+    throwIpcError('PRECONDITION_FAILED', 'Restore the managed task before continuing');
+  }
+  await patchSessionMetaInDb(sessionId, { status: 'active' });
 }
 
 export async function patchSessionMetaInDb(

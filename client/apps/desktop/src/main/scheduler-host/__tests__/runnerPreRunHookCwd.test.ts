@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   buildSkipResultText: vi.fn(() => 'skipped'),
   createMessage: vi.fn(),
   getSessionRowSnapshot: vi.fn(),
+  restoreArchivedSessionForSend: vi.fn(),
   ensureDialogueWorkspaceDir: vi.fn(),
   wireSessionToIpc: vi.fn(),
   resolveWorkingDir: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock('../../localDb/ipc/messages.js', () => ({
 }));
 vi.mock('../../localDb/ipc/sessions.js', () => ({
   getSessionRowSnapshot: mocks.getSessionRowSnapshot,
+  restoreArchivedSessionForSend: mocks.restoreArchivedSessionForSend,
   touchUserSendInDb: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../../localDb/dialogueWorkspace', () => ({
@@ -108,7 +110,7 @@ function createRunner(getSessionMeta: Maker['getSessionMeta']) {
 }
 
 describe('MakerScheduleRunner pre-run hook cwd 解析', () => {
-  it.each(['archived', 'deleted'])('stops a %s heartbeat before running any hook', async (status) => {
+  it.each(['deleted'])('stops a %s heartbeat before running any hook', async (status) => {
     mocks.getSessionRowSnapshot.mockResolvedValueOnce({ status });
     const { runner, notifier } = createRunner(vi.fn() as never);
     const pause = vi.fn(async () => undefined);
@@ -122,6 +124,8 @@ describe('MakerScheduleRunner pre-run hook cwd 解析', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.getSessionRowSnapshot.mockReset();
+    mocks.restoreArchivedSessionForSend.mockReset();
     // hook 判 skip → fire 在 hook 分支内早退,不进 session 创建,测试聚焦 cwd 传参
     mocks.executePreRunHook.mockResolvedValue({
       status: 'skipped',
@@ -137,6 +141,41 @@ describe('MakerScheduleRunner pre-run hook cwd 解析', () => {
       aborted: false,
     });
     mocks.buildSkipResultText.mockReturnValue('skipped');
+  });
+
+  // 定时输入像用户发消息一样恢复已归档的原任务,恢复排在前置检查脚本之前。
+  it.each([false, true])('restores the same archived task before the hook (persistent=%s)', async (persistentSession) => {
+    const target = { status: 'archived', workingDir: 'awb://default/repo' };
+    mocks.getSessionRowSnapshot.mockImplementation(async () => ({ ...target }));
+    mocks.restoreArchivedSessionForSend.mockImplementation(async () => { target.status = 'active'; });
+    mocks.executePreRunHook.mockImplementation(async () => {
+      expect(target.status).toBe('active');
+      return { decision: 'skip', exitCode: 2 };
+    });
+    const { runner, maker } = createRunner(vi.fn(async () => ({ workDir: target.workingDir })) as never);
+    const pause = vi.fn();
+    const update = vi.fn();
+    runner.attachScheduler({ pause, update } as never);
+    await expect(runner.fire(baseSchedule({ targetSessionId: 'owner', persistentSession }), createFireContext()))
+      .resolves.toMatchObject({ skipped: true });
+    expect(mocks.restoreArchivedSessionForSend).toHaveBeenCalledWith('owner');
+    expect(pause).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(maker.createSession).not.toHaveBeenCalled();
+  });
+
+  // Review 任务和 Orca worker 的归档由各自流程管理:不恢复,仍在前置检查前退役。
+  it.each([{ orcaRole: 'worker' }, { source: 'review' }])('retires an archived managed target before hooks: %j', async (managed) => {
+    mocks.getSessionRowSnapshot.mockResolvedValue({ status: 'archived', ...managed });
+    const { runner, maker } = createRunner(vi.fn() as never);
+    const pause = vi.fn(async () => undefined);
+    runner.attachScheduler({ pause } as never);
+    await expect(runner.fire(baseSchedule({ targetSessionId: 'owner' }), createFireContext()))
+      .resolves.toMatchObject({ skipped: true });
+    expect(pause).toHaveBeenCalledWith('schedule-1', { exemptRunId: 'run-1' });
+    expect(mocks.restoreArchivedSessionForSend).not.toHaveBeenCalled();
+    expect(mocks.executePreRunHook).not.toHaveBeenCalled();
+    expect(maker.createSession).not.toHaveBeenCalled();
   });
 
   it('no change starts no model and emits no chat or completion notification', async () => {
