@@ -1152,6 +1152,19 @@ interface ElectronAPI {
       callback: (snap: import('../shared/awbProfile').AwbPublicSnapshot) => void,
     ) => () => void;
   };
+  /** Team 模式：控制面 /team/v1/... 通道与实时事件（见 main/team/ipc.ts）。 */
+  team: {
+    request: (method: string, path: string, body?: unknown) => Promise<unknown>;
+    upload: (
+      spaceId: string,
+      file:
+        | { filePath: string; filename?: string; contentType?: string }
+        | { filename: string; contentType?: string; base64: string },
+    ) => Promise<unknown>;
+    openBlob: (blobId: string, filename: string) => Promise<{ path: string }>;
+    startEvents: () => Promise<boolean>;
+    onEvent: (callback: (frame: unknown) => void) => () => void;
+  };
   onApplicationMenuCommand: (callback: (command: ApplicationMenuCommand) => void) => () => void;
   setApplicationMenuLocale: (locale: ApplicationMenuLocale) => Promise<{ ok: true }>;
   billing: import('../shared/billing').BillingRendererApi;

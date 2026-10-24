@@ -1,0 +1,79 @@
+/**
+ * Team 模式的控制面接口（渲染进程侧）。所有请求经 main 的 `team:request`，路径以 `/team/v1/` 开头。
+ *
+ *   const issues = await teamApi.get<TeamIssue[]>(`/team/v1/spaces/${spaceId}/issues`);
+ *   await teamApi.post(`/team/v1/issues/${id}/comments`, { content });
+ */
+
+export class TeamApiError extends Error {
+  readonly code: string;
+  readonly status: number;
+  readonly data: unknown;
+
+  constructor(message: string, code: string, status: number, data?: unknown) {
+    super(message);
+    this.name = 'TeamApiError';
+    this.code = code;
+    this.status = status;
+    this.data = data;
+  }
+}
+
+/** main 把服务端错误编码成 JSON 塞进 message（Electron 只透传 message）。 */
+export function decodeTeamError(error: unknown): TeamApiError {
+  if (error instanceof TeamApiError) return error;
+  const raw = error instanceof Error ? error.message : String(error);
+  const start = raw.indexOf('{"team":true');
+  if (start >= 0) {
+    try {
+      const parsed = JSON.parse(raw.slice(start)) as { message: string; code: string; status: number; data?: unknown };
+      return new TeamApiError(parsed.message, parsed.code, parsed.status, parsed.data);
+    } catch {
+      // fallthrough
+    }
+  }
+  return new TeamApiError(raw, 'unknown', 0);
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  try {
+    return (await window.electronAPI.team.request(method, path, body)) as T;
+  } catch (error) {
+    throw decodeTeamError(error);
+  }
+}
+
+export const teamApi = {
+  get: <T>(path: string) => call<T>('GET', path),
+  post: <T>(path: string, body?: unknown) => call<T>('POST', path, body ?? {}),
+  put: <T>(path: string, body?: unknown) => call<T>('PUT', path, body ?? {}),
+  patch: <T>(path: string, body?: unknown) => call<T>('PATCH', path, body ?? {}),
+  del: <T>(path: string, body?: unknown) => call<T>('DELETE', path, body),
+  upload: async <T>(
+    spaceId: string,
+    file:
+      | { filePath: string; filename?: string; contentType?: string }
+      | { filename: string; contentType?: string; base64: string },
+  ): Promise<T> => {
+    try {
+      return (await window.electronAPI.team.upload(spaceId, file)) as T;
+    } catch (error) {
+      throw decodeTeamError(error);
+    }
+  },
+  openBlob: async (blobId: string, filename: string): Promise<void> => {
+    try {
+      await window.electronAPI.team.openBlob(blobId, filename);
+    } catch (error) {
+      throw decodeTeamError(error);
+    }
+  },
+};
+
+/** 拼查询串，跳过空值。 */
+export function qs(params: Record<string, string | number | boolean | null | undefined>): string {
+  const parts = Object.entries(params)
+    .filter(([, v]) => v !== undefined && v !== null && v !== '')
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
+  return parts.length ? `?${parts.join('&')}` : '';
+}

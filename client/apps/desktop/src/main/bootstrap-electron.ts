@@ -419,6 +419,7 @@ import {
 } from './remote-ssh';
 // AWB (Beatrice Server) — Token+HTTP remote; product path, not SSH.
 import { registerAwbIpc, runPendingAwbGhostTerminalTabsCleanup } from './awb';
+import { registerTeamIpc } from './team/ipc';
 import {
   registerHookControlIpc,
   startHookControlAccount,
@@ -1769,6 +1770,7 @@ registerLoginItemIpc();
 // Register early so Settings can import profiles before splash finishes provisioning.
 // registerMakerIpcsAfterSplash() still calls registerAwbIpc() again — it is idempotent.
 registerAwbIpc();
+registerTeamIpc();
 
 // ── 资源用量面板 IPC ─────────────────────────────────────────────────
 // 订阅驱动采样(面板不开不采样),interval 已 unref 不拖退出;terminate 只认
