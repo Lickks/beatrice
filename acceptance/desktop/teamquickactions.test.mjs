@@ -55,6 +55,13 @@ async function until(pred, label, timeoutMs = 15_000) {
   assert.fail(label);
 }
 
+
+/** 评论框的提及 / 快捷操作弹层在 mousedown 时就选中并关闭（保住输入框焦点），只发这一个事件。 */
+async function pick(option) {
+  await option.waitFor();
+  await option.dispatchEvent('mousedown', { bubbles: true, button: 0 });
+}
+
 before(async () => {
   ({ page } = await app());
   me = await login(USER, PASSWORD);
@@ -136,7 +143,7 @@ test(acc.case('D-229', '任务侧栏点快捷操作：提示已开始、时间�
   const composer = page.getByRole('textbox', { name: /^写评论/ });
   await composer.fill('');
   await composer.pressSequentially(`/${qa.name.slice(0, 8)}`);
-  await press(page.getByRole('option', { name: new RegExp(qa.name) }));
+  await pick(page.getByRole('option', { name: new RegExp(qa.name) }));
   await until(async () => {
     const value = await composer.inputValue();
     return value.includes(`@${emp.name}`) && value.includes(prompt);

@@ -72,6 +72,13 @@ async function dragSelect(locator) {
   await page.mouse.up();
 }
 
+
+/** 评论框的提及 / 快捷操作弹层在 mousedown 时就选中并关闭（保住输入框焦点），只发这一个事件。 */
+async function pick(option) {
+  await option.waitFor();
+  await option.dispatchEvent('mousedown', { bubbles: true, button: 0 });
+}
+
 before(async () => {
   ({ page } = await app());
   me = await login(USER, PASSWORD);
@@ -166,7 +173,7 @@ test(acc.case('D-244', '提及 chip 可点开员工 / 任务；时间线滚到�
   // 评论框里的提及也是 chip：框里是 @名字，底下有 chip 底色
   const composer = page.getByRole('textbox', { name: /^写评论/ });
   await composer.pressSequentially(`@${emp.name.slice(0, 6)}`);
-  await press(page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) }));
+  await pick(page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) }));
   assert.equal((await composer.inputValue()).trim(), `@${emp.name}`, '评论框里没显示成 @名字');
   await page.locator('[data-comment-draft] [data-mention="employee"]').first().waitFor();
   await composer.fill('');

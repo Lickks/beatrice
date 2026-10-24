@@ -64,6 +64,13 @@ async function openIssue(space, issue) {
 
 const composer = () => page.getByRole('textbox', { name: /^写评论/ });
 
+
+/** 评论框的提及 / 快捷操作弹层在 mousedown 时就选中并关闭（保住输入框焦点），只发这一个事件。 */
+async function pick(option) {
+  await option.waitFor();
+  await option.dispatchEvent('mousedown', { bubbles: true, button: 0 });
+}
+
 before(async () => {
   ({ page } = await app());
   me = await login(USER, PASSWORD);
@@ -138,7 +145,7 @@ test(acc.case('D-216', '评论里 @数字员工：插入结构化提及、显示
 
   await composer().fill('');
   await composer().pressSequentially(`请看看 @${emp.name.slice(0, 6)}`);
-  await press(page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) }));
+  await pick(page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) }));
   assert.ok((await composer().inputValue()).includes(`@${emp.name}`), '评论框里没有 @名字');
   await press(page.getByRole('button', { name: '发送', exact: true }).last());
   await page.getByRole('list', { name: '触发结果' }).getByText(/已排队|已合并/).waitFor();
@@ -219,7 +226,7 @@ test(acc.case('D-219', '插话：数字员工运行中时 @它的评论默认织
   await page.getByRole('region', { name: '执行日志' }).locator('[data-run-status="running"]').waitFor({ timeout: 120_000 });
 
   await composer().pressSequentially(`补充一句 @${emp.name.slice(0, 6)}`);
-  await press(page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) }));
+  await pick(page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) }));
   const steer = page.getByRole('checkbox', { name: `织进 ${emp.name} 当前这一轮` });
   await steer.waitFor();
   assert.ok(await steer.isChecked(), '「织进当前这一轮」应默认勾选');
