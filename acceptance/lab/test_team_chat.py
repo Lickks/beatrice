@@ -1,0 +1,148 @@
+"""Team · 对话：W-58 ~ W-60。只经控制面 /team/v1 对外接口；W-60 等数字员工在节点上真跑完（[双]）。"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import pytest
+
+from lab import Cp, Node, acc_name
+from test_team_employees import add_member, must, new_employee, space_with_employees, team
+from test_team_spaces import events
+from test_team_tools import ENGINES, RUN_TIMEOUT, TERMINAL, team_space
+
+
+def new_chat(node: Node, sid: str, emp: dict[str, Any], **body: Any) -> dict[str, Any]:
+    return must(team("POST", f"/spaces/{sid}/chats", node, {"employee_id": emp["id"], **body}), "建对话")
+
+
+def send(node: Node, chat_id: str, content: str) -> dict[str, Any]:
+    return must(team("POST", f"/chats/{chat_id}/messages", node, {"content": content}), "发消息")
+
+
+def messages(node: Node, chat_id: str) -> list[dict[str, Any]]:
+    return must(team("GET", f"/chats/{chat_id}/messages?limit=200", node), "读消息")["messages"]
+
+
+def head(node: Node) -> int:
+    return int(must(team("GET", "/events/poll?after=0", node), "取事件序号")["head"])
+
+
+def events_after(node: Node, after: int) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    while True:
+        page = must(team("GET", f"/events/poll?after={after}", node), "取事件")["events"]
+        if not page:
+            return out
+        out += page
+        after = page[-1]["seq"]
+
+
+def wait_reply(node: Node, chat_id: str, count: int, timeout: float = RUN_TIMEOUT) -> dict[str, Any]:
+    """等对话里出现第 count 条数字员工回复。"""
+    deadline, replies = time.time() + timeout, []
+    while time.time() < deadline:
+        replies = [m for m in messages(node, chat_id) if m["role"] == "assistant"]
+        if len(replies) >= count:
+            return replies[count - 1]
+        time.sleep(3)
+    raise AssertionError(f"{timeout:.0f}s 内没等到第 {count} 条回复: {replies!r:.400}")
+
+
+@pytest.mark.case("W-58")
+def test_chat_is_private_and_manageable(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space")
+        private = new_employee(me, sid, made, access="private")
+        add_member(me, sid, acct.user_id, role="admin")
+        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")
+        chat = new_chat(me, sid, emp)
+        cid = chat["id"]
+        assert [c["id"] for c in must(team("GET", f"/spaces/{sid}/chats", me), "列对话")] == [cid]
+        # 管理员也看不见别人的对话
+        assert must(team("GET", f"/spaces/{sid}/chats?status=all", other), "临时号列对话") == []
+        for method, path in (("GET", f"/chats/{cid}"), ("GET", f"/chats/{cid}/messages"), ("DELETE", f"/chats/{cid}")):
+            assert team(method, path, other).status == 404, f"临时号 {method} {path} 应 404"
+        assert not [e for e in events(other) if e["type"].startswith("chat:")], "临时号收到了别人的对话事件"
+
+        assert must(team("PATCH", f"/chats/{cid}", me, {"title": "acc-改名"}), "改名")["title"] == "acc-改名"
+        assert must(team("PATCH", f"/chats/{cid}", me, {"project_id": project["id"]}), "挂项目")["project_id"] == project["id"]
+        assert must(team("PATCH", f"/chats/{cid}", me, {"project_id": None}), "取消项目")["project_id"] is None
+        assert must(team("PATCH", f"/chats/{cid}/pin", me, {"pinned": True}), "置顶")["pinned"] is True
+        must(team("PATCH", f"/chats/{cid}/archive", me, {"archived": True}), "归档")
+        assert team("POST", f"/chats/{cid}/messages", me, {"content": "acc 归档后"}).status == 409
+        assert cid not in [c["id"] for c in must(team("GET", f"/spaces/{sid}/chats", me), "列对话")]
+        must(team("PATCH", f"/chats/{cid}/archive", me, {"archived": False}), "取消归档")
+        send(me, cid, "acc 取消归档后")
+        must(team("DELETE", f"/chats/{cid}", me), "删对话")
+        assert team("GET", f"/chats/{cid}", me).status == 404
+
+        r = team("POST", f"/spaces/{sid}/chats", other, {"employee_id": private["id"]})
+        assert r.status == 403 and r.body.get("code") == "invocation_not_allowed", f"{r.status} {r.body!r:.300}"
+        assert must(team("GET", f"/spaces/{sid}/chats?status=all", other), "临时号列对话") == []
+
+
+@pytest.mark.case("W-59")
+def test_queue_clear_and_stop_restores_draft(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space")
+        cid = new_chat(me, sid, emp)["id"]
+        first = send(me, cid, "acc 先运行 `sleep 60`，结束后只回复 OK")
+        second = send(me, cid, "acc 第二条")
+        third = send(me, cid, "acc 第三条")
+        assert (first["queued"], second["queued"], third["queued"]) == (False, True, True)
+        pending = must(team("GET", f"/chats/{cid}/pending", me), "读排队")
+        assert pending["run_id"] == first["run_id"]
+        assert [(q["run_id"], q["content"]) for q in pending["queued"]] == [
+            (second["run_id"], "acc 第二条"), (third["run_id"], "acc 第三条")]
+
+        out = must(team("DELETE", f"/chats/{cid}/queued?run_id={second['run_id']}", me), "取消第二条")["cancelled"]
+        assert [o["content"] for o in out] == ["acc 第二条"]
+        assert "acc 第二条" not in [m["content"] for m in messages(me, cid)]
+        out = must(team("DELETE", f"/chats/{cid}/queued", me), "清空排队")["cancelled"]
+        assert [o["content"] for o in out] == ["acc 第三条"]
+        assert must(team("GET", f"/chats/{cid}/pending", me), "读排队")["queued"] == []
+
+        run_id = first["run_id"]
+        seq = head(me)
+        stopped = must(team("POST", f"/runs/{run_id}/cancel", me), "停止")
+        assert stopped["status"] == "cancelled"
+        texts = [(m["role"], m["content"]) for m in messages(me, cid)]
+        done = [e["payload"] for e in events_after(me, seq)
+                if e["type"] == "chat:done" and e["payload"].get("run_id") == run_id]
+        assert done, "停止后没有 chat:done 事件"
+        if ("user", first["message"]["content"]) in texts:
+            # 这一轮已经有执行记录：保留消息，写一条 Stopped.
+            assert texts[-1] == ("assistant", "Stopped."), texts
+            assert must(team("GET", f"/runs/{run_id}/messages", me), "执行记录"), "没有执行记录却没把消息还给输入框"
+        else:
+            # 还没有执行记录：消息删掉，内容随 chat:done 带回给输入框
+            assert [r["content"] for r in done[-1]["restored"]] == [first["message"]["content"]]
+
+
+@pytest.mark.case("W-60")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_reply_resume_and_history_tool(cp: Cp, me: Node, engine: str) -> None:
+    code = acc_name("code")
+    with team_space(cp, me, engine) as (sid, emp):
+        cid = new_chat(me, sid, emp)["id"]
+        send(me, cid, f"请记住这个暗号：{code}。这一条只回复 OK。")
+        first = wait_reply(me, cid, 1)
+        assert not first["failure_reason"], first
+        view = must(team("GET", f"/chats/{cid}", me), "读对话")
+        assert view["title"] and view["unread_count"] == 1
+        assert must(team("POST", f"/chats/{cid}/read", me), "标已读")["unread_count"] == 0
+
+        send(me, cid, "刚才的暗号是什么？只回复暗号本身。")
+        assert code in wait_reply(me, cid, 2)["content"]
+
+        send(me, cid, "用 chat_history 工具读这个对话，数一数我（user）一共发过几条消息，只回复阿拉伯数字。")
+        assert wait_reply(me, cid, 3)["content"].strip().strip(".。") == "3"
+        runs = [m["run_id"] for m in messages(me, cid) if m["role"] == "assistant"]
+        for run_id in runs:
+            assert must(team("GET", f"/runs/{run_id}", me), "读运行")["status"] in TERMINAL

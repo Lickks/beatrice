@@ -1,11 +1,691 @@
-"""占位：由对应建设项实现（见 docs/plans/数字员工协作-契约.md）。"""
+"""第 17 项：与数字员工的私人对话（照 Multica handler/chat.go + service/task.go SendDirectChatMessage）。
+
+对话只有发起人看得见（团队空间 owner/admin 也看不见），事件一律按 ``user_id`` 个人推送。
+数字员工用自己的身份、在自己的工位里干活：每条用户消息入队一次 ``kind="chat"`` 运行，
+领取、续接、工位由第 6 项 runs 负责；运行结束由本模块订阅 ``run.status_changed`` 写回复。
+
+- ``POST   /team/v1/spaces/{id}/chats``                 ``{employee_id, title?, project_id?}`` 新建（要能调用该员工）
+- ``GET    /team/v1/spaces/{id}/chats?status=all``      我的对话（默认只列未归档；看不见的员工的对话不列）
+- ``GET    /team/v1/spaces/{id}/chats/pending``         我有运行在跑 / 排队的对话 ``[{run_id, status, chat_id}]``
+- ``GET    /team/v1/chats/{id}``                        对话视图
+- ``PATCH  /team/v1/chats/{id}``                        ``{title}`` 或 ``{project_id}``（二选一，project_id 可为 null）
+- ``DELETE /team/v1/chats/{id}``                        永久删除，取消未结束的运行
+- ``PATCH  /team/v1/chats/{id}/pin``                    ``{pinned}``
+- ``PATCH  /team/v1/chats/{id}/archive``                ``{archived}``（归档后只读）
+- ``POST   /team/v1/chats/{id}/messages``               ``{content, attachment_ids?}`` → ``{message, run_id, queued}``
+- ``GET    /team/v1/chats/{id}/messages?before&limit``  分页（旧→新），``{messages, has_more, next_cursor}``
+- ``POST   /team/v1/chats/{id}/read``                   标已读
+- ``GET    /team/v1/chats/{id}/pending``                当前一轮 + 排在后面的消息
+- ``DELETE /team/v1/chats/{id}/queued?run_id=``         取消排在后面的消息（不给 run_id 就全部），返回被取消的消息内容
+
+停止走 ``POST /team/v1/runs/{id}/cancel``：发起人停掉一轮还没产出任何执行记录的运行时，那条用户消息
+删掉、内容由桌面放回输入框（Multica draft restore）；已经产出过内容的写一条「Stopped.」回复。
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import logging
+import threading
+from typing import Any
 
-from awb_cp.team.core import TeamContext
+from fastapi import APIRouter, Body, Depends, Query
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import (
+    ACTOR_MEMBER,
+    RunIdentity,
+    TeamConflict,
+    TeamContext,
+    TeamError,
+    TeamForbidden,
+    TeamNotFound,
+    can_invoke_employee,
+    can_view_employee,
+    iso,
+    new_id,
+    ok,
+    parse_iso,
+    publish,
+    require_member,
+    user_dependency,
+)
+from awb_cp.team.issues import attachment_view
+
+log = logging.getLogger("awb.cp.team.chat")
+
+PENDING = ("queued", "deferred")
+ACTIVE = ("dispatched", "running", "waiting_local_directory")
+TERMINAL = ("completed", "failed", "cancelled")
+
+TITLE_MAX = 256
+TITLE_FALLBACK_LEN = 30
+MAX_CONTENT = 100_000
+PAGE_DEFAULT = 50
+PAGE_MAX = 200
+STOPPED = "Stopped."
+
+#: Multica chatTitleSystemPrompt 原文
+TITLE_PROMPT = """You write a very short title that summarizes the topic of a chat conversation, given the user's opening message.
+
+Rules:
+- Output ONLY the title text — nothing else, no explanation.
+- Keep it short: a few words, ideally under 8, never a full sentence.
+- Write the title in the SAME language as the user's message, and in no other.
+- Do NOT wrap the title in quotes or brackets.
+- Do NOT prefix it with a label such as "Title:", in any language.
+- Do NOT end with a period or any trailing punctuation.
+
+User's opening message:
+"""
+
+_TITLE_PREFIXES = ("title:", "title：", "标题:", "标题：", "题目:", "题目：", "主题:", "主题：")
+_QUOTE_PAIRS = {'"': '"', "'": "'", "“": "”", "‘": "’", "「": "」", "『": "』", "《": "》", "(": ")", "（": "）",
+                "[": "]", "【": "】", "`": "`"}
+
+
+def sanitize_title(raw: str) -> str:
+    """Multica sanitizeChatTitle：压空白、去「Title:」前缀、去成对引号括号、去句末标点，迭代到不变。"""
+    s = " ".join((raw or "").split())
+    while s:
+        before = s
+        low = s.lower()
+        for prefix in _TITLE_PREFIXES:
+            if low.startswith(prefix):
+                s = s[len(prefix):].strip()
+                break
+        if len(s) >= 2 and _QUOTE_PAIRS.get(s[0]) == s[-1]:
+            s = s[1:-1].strip()
+        s = s.rstrip(".。!！?？,，;；:：、 ").strip()
+        if s == before:
+            break
+    return s[:TITLE_MAX].strip()
+
+
+def fallback_title(content: str) -> str:
+    return " ".join(content.split())[:TITLE_FALLBACK_LEN]
+
+
+# ---------------------------------------------------------------------------
+# 视图
+# ---------------------------------------------------------------------------
+
+
+def _attachments(session: Session, message_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {}
+    if not message_ids:
+        return out
+    for row in session.scalars(select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id.in_(message_ids))
+                               .order_by(tm.TeamAttachment.created_at)):
+        out.setdefault(row.chat_message_id or "", []).append(attachment_view(row))
+    return out
+
+
+def message_views(session: Session, rows: list[tm.TeamChatMessage]) -> list[dict[str, Any]]:
+    atts = _attachments(session, [r.id for r in rows])
+    return [{
+        "id": r.id, "chat_id": r.chat_id, "role": r.role, "content": r.content, "run_id": r.run_id,
+        "failure_reason": r.failure_reason, "elapsed_ms": r.elapsed_ms, "created_at": r.created_at,
+        "attachments": atts.get(r.id, []),
+    } for r in rows]
+
+
+def chat_view(session: Session, chat: tm.TeamChat) -> dict[str, Any]:
+    employee = session.get(tm.TeamEmployee, chat.employee_id)
+    last = session.scalars(select(tm.TeamChatMessage).where(tm.TeamChatMessage.chat_id == chat.id)
+                           .order_by(tm.TeamChatMessage.created_at.desc(), tm.TeamChatMessage.id.desc())).first()
+    unread_q = select(func.count()).select_from(tm.TeamChatMessage).where(
+        tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.role == "assistant")
+    if chat.last_read_at:
+        unread_q = unread_q.where(tm.TeamChatMessage.created_at > chat.last_read_at)
+    unread = int(session.scalar(unread_q) or 0)
+    return {
+        "id": chat.id,
+        "space_id": chat.space_id,
+        "employee_id": chat.employee_id,
+        "employee_name": employee.name if employee else "",
+        "employee_avatar": employee.avatar if employee else "",
+        "employee_archived": bool(employee is None or employee.archived_at),
+        "can_invoke": bool(employee) and can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER,
+                                                             actor_id=chat.user_id),
+        "user_id": chat.user_id,
+        "title": chat.title,
+        "project_id": chat.project_id,
+        "status": chat.status,
+        "pinned": bool(chat.pinned_at),
+        "pinned_at": chat.pinned_at,
+        "has_unread": unread > 0,
+        "unread_count": unread,
+        "last_message": {"role": last.role, "content": last.content[:200], "failure_reason": last.failure_reason,
+                         "created_at": last.created_at} if last else None,
+        "last_read_at": chat.last_read_at,
+        "created_at": chat.created_at,
+        "updated_at": chat.updated_at,
+    }
+
+
+def _publish_chat(session: Session, chat: tm.TeamChat, event_type: str, payload: dict[str, Any] | None = None) -> None:
+    publish(session, event_type, payload if payload is not None else {"chat_id": chat.id, "chat": chat_view(session, chat)},
+            space_id=None, user_id=chat.user_id, actor_type=ACTOR_MEMBER, actor_id=chat.user_id)
+
+
+def _touch(chat: tm.TeamChat) -> None:
+    chat.updated_at = iso()
+
+
+# ---------------------------------------------------------------------------
+# 读取与权限
+# ---------------------------------------------------------------------------
+
+
+def own_chat(session: Session, chat_id: str, user_id: str) -> tm.TeamChat:
+    """别人的对话一律 404（管理员也看不见）；对员工失去查看权限时 403（Multica gateChatSessionForUser）。"""
+    chat = session.get(tm.TeamChat, chat_id)
+    if chat is None or chat.user_id != user_id:
+        raise TeamNotFound("chat not found", "team_chat_not_found")
+    require_member(session, chat.space_id, user_id)
+    employee = session.get(tm.TeamEmployee, chat.employee_id)
+    if employee is None or not can_view_employee(session, employee, user_id):
+        raise TeamForbidden("you no longer have access to this digital employee", "team_chat_access_revoked")
+    return chat
+
+
+def chat_runs(session: Session, chat_id: str, statuses: tuple[str, ...]) -> list[tm.TeamRun]:
+    return list(session.scalars(select(tm.TeamRun).where(tm.TeamRun.chat_id == chat_id, tm.TeamRun.status.in_(statuses))
+                                .order_by(tm.TeamRun.created_at, tm.TeamRun.id)))
+
+
+def _user_messages_of(session: Session, run_id: str) -> list[tm.TeamChatMessage]:
+    return list(session.scalars(select(tm.TeamChatMessage).where(
+        tm.TeamChatMessage.run_id == run_id, tm.TeamChatMessage.role == "user").order_by(tm.TeamChatMessage.created_at)))
+
+
+def pending_view(session: Session, chat: tm.TeamChat) -> dict[str, Any]:
+    """Multica GetPendingChatTask：最早一条未结束的是当前一轮，后面排队的带上各自的用户消息。"""
+    runs = chat_runs(session, chat.id, PENDING + ACTIVE)
+    if not runs:
+        return {"run_id": None, "status": None, "queued": []}
+    head = runs[0]
+    queued = []
+    for run in runs[1:]:
+        msgs = _user_messages_of(session, run.id)
+        queued.append({"run_id": run.id, "status": run.status, "created_at": run.created_at,
+                       "message_id": msgs[0].id if msgs else None, "content": "\n\n".join(m.content for m in msgs)})
+    return {"run_id": head.id, "status": head.status, "created_at": head.created_at,
+            "started_at": head.started_at, "wait_reason": head.wait_reason, "queued": queued}
+
+
+def history_page(session: Session, chat_id: str, *, before: str | None, limit: int) -> dict[str, Any]:
+    limit = max(1, min(int(limit or PAGE_DEFAULT), PAGE_MAX))
+    q = select(tm.TeamChatMessage).where(tm.TeamChatMessage.chat_id == chat_id)
+    if before:
+        anchor = session.get(tm.TeamChatMessage, before)
+        if anchor is None or anchor.chat_id != chat_id:
+            raise TeamError("before must be a message id of this chat", "team_chat_bad_cursor")
+        q = q.where((tm.TeamChatMessage.created_at < anchor.created_at)
+                    | ((tm.TeamChatMessage.created_at == anchor.created_at) & (tm.TeamChatMessage.id < anchor.id)))
+    rows = list(session.scalars(q.order_by(tm.TeamChatMessage.created_at.desc(), tm.TeamChatMessage.id.desc())
+                                .limit(limit + 1)))
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    rows.reverse()
+    return {"messages": message_views(session, rows), "has_more": has_more,
+            "next_cursor": rows[0].id if has_more and rows else None}
+
+
+def _will_retry(run: tm.TeamRun) -> bool:
+    """和 runs.fail 的自动重试条件一致（对话运行没有「后继」判断）。"""
+    from awb_cp.team.runs import RETRYABLE, retry_ceiling
+
+    reason = run.failure_reason or ""
+    return reason in RETRYABLE and run.attempt < retry_ceiling(reason, run.max_attempts)
+
+
+def _str(value: Any, field: str, max_len: int, *, required: bool = False) -> str:
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        raise TeamError(f"{field} must be a string", "team_invalid")
+    value = value.strip()
+    if required and not value:
+        raise TeamError(f"{field} is required", "team_invalid")
+    if len(value) > max_len:
+        raise TeamError(f"{field} is too long", "team_invalid")
+    return value
+
+
+def _project_id(session: Session, space_id: str, value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise TeamError("project_id must be a string or null", "team_invalid")
+    project = session.get(tm.TeamProject, value)
+    if project is None or project.space_id != space_id:
+        raise TeamNotFound("project not found", "team_project_not_found")
+    return project.id
+
+
+def _bind_attachments(session: Session, chat: tm.TeamChat, message: tm.TeamChatMessage, blob_ids: Any, *,
+                      uploader_type: str, uploader_id: str, run_id: str | None = None) -> None:
+    if not blob_ids:
+        return
+    if not isinstance(blob_ids, list):
+        raise TeamError("attachment_ids must be an array of blob ids", "team_invalid")
+    for blob_id in dict.fromkeys(map(str, blob_ids)):
+        blob = session.get(tm.TeamBlob, blob_id)
+        if blob is None or blob.space_id != chat.space_id:
+            raise TeamError(f"attachment {blob_id} not found in this team space", "team_attachment_not_found")
+        session.add(tm.TeamAttachment(
+            id=new_id("tatt"), space_id=chat.space_id, blob_id=blob.id, chat_message_id=message.id, run_id=run_id,
+            uploader_type=uploader_type, uploader_id=uploader_id, filename=blob.filename,
+            content_type=blob.content_type, size_bytes=blob.size_bytes, created_at=iso(),
+        ))
+
+
+# ---------------------------------------------------------------------------
+# 服务
+# ---------------------------------------------------------------------------
+
+
+class ChatService:
+    def __init__(self, ctx: TeamContext) -> None:
+        self.ctx = ctx
+
+    def send(self, session: Session, chat: tm.TeamChat, user_id: str, content: str,
+             attachment_ids: Any = None) -> dict[str, Any]:
+        """Multica SendDirectChatMessage：同一事务里复核、判断是否排在前一轮后面、入队、写用户消息。"""
+        if chat.status != "active":
+            raise TeamConflict("chat is archived", "team_chat_archived")
+        employee = session.get(tm.TeamEmployee, chat.employee_id)
+        if employee is None or employee.archived_at:
+            raise TeamConflict("this digital employee is archived", "team_chat_employee_archived")
+        if not can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user_id):
+            raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
+        runs = self.ctx.services.get("runs")
+        if runs is None:
+            raise TeamError("runs are not available", "team_runs_unavailable", status=503)
+        queued = bool(chat_runs(session, chat.id, PENDING + ACTIVE))
+        had_user_message = bool(session.scalar(select(func.count()).select_from(tm.TeamChatMessage).where(
+            tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.role == "user")))
+        message = tm.TeamChatMessage(id=new_id("tcmsg"), chat_id=chat.id, role="user", content=content, created_at=iso())
+        session.add(message)
+        _bind_attachments(session, chat, message, attachment_ids, uploader_type=ACTOR_MEMBER, uploader_id=user_id)
+        session.flush()
+        result = runs.enqueue(session, employee_id=chat.employee_id, kind="chat", chat_id=chat.id,
+                              trigger_source="chat", originator_user_id=user_id)
+        if not result.get("run_id"):
+            raise TeamConflict("this digital employee cannot take the message right now",
+                               result.get("reason") or "team_chat_blocked")
+        message.run_id = result["run_id"]
+        title_seed = None
+        if not had_user_message and not chat.title:
+            chat.title = fallback_title(content)
+            title_seed = chat.title
+        _touch(chat)
+        view = message_views(session, [message])[0]
+        _publish_chat(session, chat, "chat:message", {"chat_id": chat.id, "message": view})
+        _publish_chat(session, chat, "chat:session_updated")
+        return {"message": view, "run_id": result["run_id"], "queued": queued,
+                "title_seed": (title_seed, employee.user_id, employee.engine) if title_seed else None}
+
+    # ---------------- 标题 ----------------
+
+    def generate_title(self, chat_id: str, employee_id: str, engine: str, expected_title: str, text: str) -> bool:
+        """用平台辅助模型起标题（数字员工归属节点的 team_oneshot）；失败保留前 30 字。CAS：期间被改名就不覆盖。"""
+        assignment = self.ctx.store.get_user_assignment(employee_id)
+        if assignment is None:
+            return False
+        try:
+            result = self.ctx.node_call(str(assignment["node_id"]), "team_oneshot",
+                                        {"engine": engine, "prompt": TITLE_PROMPT + text[:4000], "user_id": employee_id},
+                                        timeout=60)
+        except Exception as error:  # noqa: BLE001 - 起标题是锦上添花，失败就留原标题
+            log.info("chat title generation failed for %s: %s", chat_id, error)
+            return False
+        title = sanitize_title(str((result or {}).get("text") or ""))
+        if not title:
+            return False
+        with self.ctx.session() as session:
+            chat = session.get(tm.TeamChat, chat_id)
+            if chat is None or chat.title != expected_title:
+                return False
+            chat.title = title
+            _touch(chat)
+            _publish_chat(session, chat, "chat:session_updated")
+        return True
+
+    def generate_title_async(self, chat_id: str, employee_id: str, engine: str, expected_title: str,
+                             text: str) -> threading.Thread:
+        thread = threading.Thread(target=self.generate_title, args=(chat_id, employee_id, engine, expected_title, text),
+                                  name="team-chat-title", daemon=True)
+        thread.start()
+        return thread
+
+    # ---------------- 运行结束 → 回复 ----------------
+
+    def on_run_status_changed(self, session: Session, run: tm.TeamRun, prev_status: str | None, **_: Any) -> None:
+        if not run.chat_id:
+            return
+        chat = session.get(tm.TeamChat, run.chat_id)
+        if chat is None:
+            return
+        if prev_status is None:
+            if run.retry_of_run_id:  # 自动重试：这一轮的输入挪给重试那次（每轮说明读自己那几条用户消息）
+                for msg in _user_messages_of(session, run.retry_of_run_id):
+                    msg.run_id = run.id
+            return
+        if run.status not in TERMINAL or prev_status in TERMINAL:
+            return
+        if run.status == "failed" and _will_retry(run):
+            return  # 失败不是最终结果，等重试那次的结局
+        if run.session_id:
+            chat.session_id = run.session_id
+        if run.work_dir:
+            chat.work_dir = run.work_dir
+        restored: list[dict[str, Any]] = []
+        reply: tm.TeamChatMessage | None = None
+        elapsed = self._elapsed_ms(run)
+        if run.status == "completed":
+            reply = tm.TeamChatMessage(id=new_id("tcmsg"), chat_id=chat.id, role="assistant",
+                                       content=run.result_output or "", run_id=run.id, elapsed_ms=elapsed,
+                                       created_at=iso())
+        elif run.status == "failed":
+            reply = tm.TeamChatMessage(id=new_id("tcmsg"), chat_id=chat.id, role="assistant",
+                                       content=run.error or "", run_id=run.id,
+                                       failure_reason=(run.failure_reason or "agent_error.unknown")[:64],
+                                       elapsed_ms=elapsed, created_at=iso())
+        elif self._restorable(session, run, chat):
+            # 发起人停掉一轮还没产出内容的：输入还给输入框（Multica draft restore）
+            for msg in _user_messages_of(session, run.id):
+                restored.append({"message_id": msg.id, "content": msg.content})
+                for att in session.scalars(select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == msg.id)):
+                    session.delete(att)
+                session.delete(msg)
+        else:
+            reply = tm.TeamChatMessage(id=new_id("tcmsg"), chat_id=chat.id, role="assistant", content=STOPPED,
+                                       run_id=run.id, elapsed_ms=elapsed, created_at=iso())
+        view = None
+        if reply is not None:
+            session.add(reply)
+            if run.status == "completed":
+                self._bind_reply_files(session, chat, run, reply)
+            session.flush()
+            view = message_views(session, [reply])[0]
+            _publish_chat(session, chat, "chat:message", {"chat_id": chat.id, "message": view})
+        _touch(chat)
+        _publish_chat(session, chat, "chat:done", {"chat_id": chat.id, "run_id": run.id, "status": run.status,
+                                                    "message": view, "restored": restored})
+        _publish_chat(session, chat, "chat:session_updated")
+
+    @staticmethod
+    def _elapsed_ms(run: tm.TeamRun) -> int | None:
+        start, end = parse_iso(run.started_at or run.created_at), parse_iso(run.completed_at or iso())
+        return max(0, int((end - start).total_seconds() * 1000)) if start and end else None
+
+    @staticmethod
+    def _restorable(session: Session, run: tm.TeamRun, chat: tm.TeamChat) -> bool:
+        if run.cancelled_by_type != ACTOR_MEMBER or run.cancelled_by_id != chat.user_id:
+            return False
+        if not run.started_at:
+            return True
+        return not session.scalar(select(func.count()).select_from(tm.TeamRunMessage)
+                                  .where(tm.TeamRunMessage.run_id == run.id))
+
+    @staticmethod
+    def _bind_reply_files(session: Session, chat: tm.TeamChat, run: tm.TeamRun, reply: tm.TeamChatMessage) -> None:
+        """对话里 ``attachment_upload`` 上传的文件挂到这条回复上：本次运行期间该员工上传、还没挂到任何地方的。"""
+        since = run.dispatched_at or run.created_at
+        attached = select(tm.TeamAttachment.blob_id)
+        # ponytail: 按时间窗认领；员工并发跑别的任务时可能认领到那边还没挂上的文件，要精确就给 blob 记 run_id
+        blobs = session.scalars(select(tm.TeamBlob).where(
+            tm.TeamBlob.space_id == chat.space_id, tm.TeamBlob.created_by_type == "employee",
+            tm.TeamBlob.created_by_id == run.employee_id, tm.TeamBlob.created_at >= since,
+            tm.TeamBlob.id.not_in(attached)))
+        _bind_attachments(session, chat, reply, [b.id for b in blobs], uploader_type="employee",
+                          uploader_id=run.employee_id, run_id=run.id)
+
+    # ---------------- 删除 / 取消排队 ----------------
+
+    def cancel_queued(self, session: Session, chat: tm.TeamChat, user_id: str, run_id: str | None) -> list[dict[str, Any]]:
+        runs = self.ctx.services.get("runs")
+        pending = chat_runs(session, chat.id, PENDING + ACTIVE)[1:]
+        targets = [r for r in pending if r.status in PENDING and (not run_id or r.id == run_id)]
+        if run_id and not targets:
+            raise TeamConflict("that message is no longer queued", "team_chat_not_queued")
+        out = []
+        for run in targets:
+            msgs = _user_messages_of(session, run.id)
+            item = {"run_id": run.id, "message_id": msgs[0].id if msgs else None,
+                    "content": "\n\n".join(m.content for m in msgs)}
+            if runs is not None and runs.cancel(session, run.id, actor_type=ACTOR_MEMBER, actor_id=user_id):
+                out.append(item)
+        return out
+
+    def delete(self, session: Session, chat: tm.TeamChat, user_id: str) -> None:
+        runs = self.ctx.services.get("runs")
+        alive = chat_runs(session, chat.id, PENDING + ACTIVE)
+        user = chat.user_id
+        message_ids = list(session.scalars(select(tm.TeamChatMessage.id).where(tm.TeamChatMessage.chat_id == chat.id)))
+        if message_ids:
+            for att in session.scalars(select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id.in_(message_ids))):
+                session.delete(att)
+            for msg in session.scalars(select(tm.TeamChatMessage).where(tm.TeamChatMessage.chat_id == chat.id)):
+                session.delete(msg)
+        chat_id = chat.id
+        session.delete(chat)
+        session.flush()  # 先删对话：取消运行时的回调找不到对话就不再写回复
+        for run in alive:
+            if runs is not None:
+                runs.cancel(session, run.id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+        publish(session, "chat:session_deleted", {"chat_id": chat_id}, space_id=None, user_id=user,
+                actor_type=ACTOR_MEMBER, actor_id=user_id)
+
+
+# ---------------------------------------------------------------------------
+# 数字员工工具（契约第 8 节：multica chat history / thread）
+# ---------------------------------------------------------------------------
+
+
+def _current_chat(session: Session, ident: RunIdentity) -> tm.TeamChat:
+    if not ident.chat_id:
+        raise TeamError("this run is not serving a chat; chat tools only read the conversation you are running for",
+                        "NOT_IN_CHAT")
+    chat = session.get(tm.TeamChat, ident.chat_id)
+    if chat is None:
+        raise TeamNotFound("chat not found", "team_chat_not_found")
+    return chat
+
+
+def _tool_page(session: Session, chat: tm.TeamChat, args: dict[str, Any]) -> dict[str, Any]:
+    limit = args.get("limit") or PAGE_DEFAULT
+    if not isinstance(limit, int) or isinstance(limit, bool):
+        raise TeamError("limit must be an integer", "INVALID_ARGS")
+    page = history_page(session, chat.id, before=args.get("before") or None, limit=limit)
+    messages = [{k: m[k] for k in ("id", "role", "content", "failure_reason", "created_at")}
+                | {"attachments": [{"id": a["id"], "blob_id": a["blob_id"], "filename": a["filename"]}
+                                   for a in m["attachments"]]}
+                for m in page["messages"]]
+    return {"chat_id": chat.id, "title": chat.title, "messages": messages, "has_more": page["has_more"],
+            "next_cursor": page["next_cursor"]}
+
+
+_PAGE_SCHEMA = {
+    "limit": {"type": "integer", "description": f"Maximum number of messages (1-{PAGE_MAX}, default {PAGE_DEFAULT})"},
+    "before": {"type": "string", "description": "next_cursor from a prior page, to read older messages"},
+}
+
+
+def _register_tools(ctx: TeamContext) -> None:
+    @ctx.tools.register(
+        "chat_history", category="chat",
+        description="Messages of the chat conversation you are running for, newest page first in chronological order "
+                    "(multica chat history). Reads only the current conversation.",
+        input_schema={"type": "object", "properties": dict(_PAGE_SCHEMA)})
+    def chat_history(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        return _tool_page(session, _current_chat(session, ident), args)
+
+    @ctx.tools.register(
+        "chat_thread", category="chat",
+        description="Read one thread of the chat you are running for (multica chat thread). A direct chat has a "
+                    "single thread: omit id, or pass the current chat id; any other conversation is refused.",
+        input_schema={"type": "object", "properties": {
+            "id": {"type": "string", "description": "Thread id; defaults to the current conversation"},
+            **_PAGE_SCHEMA}})
+    def chat_thread(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        chat = _current_chat(session, ident)
+        if args.get("id") and args["id"] != chat.id:
+            raise TeamForbidden("you can only read the conversation you are running for", "FORBIDDEN")
+        return _tool_page(session, chat, args)
+
+
+# ---------------------------------------------------------------------------
+# 路由
+# ---------------------------------------------------------------------------
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
-    return None
+    service = ChatService(ctx)
+    ctx.services["chat"] = service
+    ctx.bus.on("run.status_changed", service.on_run_status_changed)
+    _register_tools(ctx)
+    current_user = user_dependency(ctx)
+
+    @router.post("/v1/spaces/{space_id}/chats")
+    def create_chat(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                    user: dict = Depends(current_user)) -> Any:
+        employee_id = _str(body.get("employee_id"), "employee_id", 64, required=True)
+        title = _str(body.get("title"), "title", TITLE_MAX)
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            employee = session.get(tm.TeamEmployee, employee_id)
+            if employee is None or employee.space_id != space_id or not can_view_employee(session, employee, user["id"]):
+                raise TeamNotFound("digital employee not found", "team_employee_not_found")
+            if employee.archived_at:
+                raise TeamError("this digital employee is archived", "team_chat_employee_archived")
+            if not can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user["id"]):
+                raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
+            now = iso()
+            chat = tm.TeamChat(id=new_id("tch"), space_id=space_id, employee_id=employee.user_id, user_id=user["id"],
+                               title=title, project_id=_project_id(session, space_id, body.get("project_id")),
+                               status="active", created_at=now, updated_at=now)
+            session.add(chat)
+            session.flush()
+            _publish_chat(session, chat, "chat:session_created")
+            return ok(chat_view(session, chat))
+
+    @router.get("/v1/spaces/{space_id}/chats")
+    def list_chats(space_id: str, status: str = Query(default=""), user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            q = select(tm.TeamChat).where(tm.TeamChat.space_id == space_id, tm.TeamChat.user_id == user["id"])
+            if status == "archived":
+                q = q.where(tm.TeamChat.status == "archived")
+            elif status != "all":
+                q = q.where(tm.TeamChat.status == "active")
+            out = []
+            for chat in session.scalars(q.order_by(tm.TeamChat.updated_at.desc())):
+                employee = session.get(tm.TeamEmployee, chat.employee_id)
+                if employee is not None and can_view_employee(session, employee, user["id"]):
+                    out.append(chat_view(session, chat))
+            return ok(out)
+
+    @router.get("/v1/spaces/{space_id}/chats/pending")
+    def list_pending(space_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            rows = session.execute(
+                select(tm.TeamRun.id, tm.TeamRun.status, tm.TeamRun.chat_id)
+                .join(tm.TeamChat, tm.TeamChat.id == tm.TeamRun.chat_id)
+                .where(tm.TeamChat.space_id == space_id, tm.TeamChat.user_id == user["id"],
+                       tm.TeamRun.status.in_(PENDING + ACTIVE))
+                .order_by(tm.TeamRun.created_at))
+            return ok([{"run_id": r.id, "status": r.status, "chat_id": r.chat_id} for r in rows])
+
+    @router.get("/v1/chats/{chat_id}")
+    def get_chat(chat_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            return ok(chat_view(session, own_chat(session, chat_id, user["id"])))
+
+    @router.patch("/v1/chats/{chat_id}")
+    def update_chat(chat_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                    user: dict = Depends(current_user)) -> Any:
+        if ("title" in body) == ("project_id" in body):
+            raise TeamError("exactly one of title or project_id is required", "team_invalid")
+        with ctx.session() as session:
+            chat = own_chat(session, chat_id, user["id"])
+            if "title" in body:
+                chat.title = _str(body["title"], "title", TITLE_MAX, required=True)
+            else:
+                chat.project_id = _project_id(session, chat.space_id, body["project_id"])
+            _touch(chat)
+            _publish_chat(session, chat, "chat:session_updated")
+            return ok(chat_view(session, chat))
+
+    @router.patch("/v1/chats/{chat_id}/pin")
+    def pin_chat(chat_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                 user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            chat = own_chat(session, chat_id, user["id"])
+            chat.pinned_at = (chat.pinned_at or iso()) if body.get("pinned") else None
+            _publish_chat(session, chat, "chat:session_updated")
+            return ok(chat_view(session, chat))
+
+    @router.patch("/v1/chats/{chat_id}/archive")
+    def archive_chat(chat_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            chat = own_chat(session, chat_id, user["id"])
+            chat.status = "archived" if body.get("archived") else "active"
+            _touch(chat)
+            _publish_chat(session, chat, "chat:session_updated")
+            return ok(chat_view(session, chat))
+
+    @router.delete("/v1/chats/{chat_id}")
+    def delete_chat(chat_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            chat = session.get(tm.TeamChat, chat_id)
+            if chat is None or chat.user_id != user["id"]:
+                raise TeamNotFound("chat not found", "team_chat_not_found")
+            require_member(session, chat.space_id, user["id"])  # 失去员工权限也能删自己的对话
+            service.delete(session, chat, user["id"])
+            return ok({"deleted": chat_id})
+
+    @router.post("/v1/chats/{chat_id}/messages")
+    def send_message(chat_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)) -> Any:
+        content = _str(body.get("content"), "content", MAX_CONTENT, required=True)
+        with ctx.session() as session:
+            chat = own_chat(session, chat_id, user["id"])
+            result = service.send(session, chat, user["id"], content, body.get("attachment_ids"))
+        seed = result.pop("title_seed")
+        if seed:
+            title, employee_id, engine = seed
+            service.generate_title_async(chat_id, employee_id, engine, title, content)
+        return ok(result)
+
+    @router.get("/v1/chats/{chat_id}/messages")
+    def list_messages(chat_id: str, before: str = Query(default=""), limit: int = Query(default=PAGE_DEFAULT),
+                      user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            own_chat(session, chat_id, user["id"])
+            return ok(history_page(session, chat_id, before=before or None, limit=limit))
+
+    @router.post("/v1/chats/{chat_id}/read")
+    def mark_read(chat_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            chat = own_chat(session, chat_id, user["id"])
+            chat.last_read_at = iso()
+            _publish_chat(session, chat, "chat:session_updated")
+            return ok(chat_view(session, chat))
+
+    @router.get("/v1/chats/{chat_id}/pending")
+    def get_pending(chat_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            return ok(pending_view(session, own_chat(session, chat_id, user["id"])))
+
+    @router.delete("/v1/chats/{chat_id}/queued")
+    def clear_queued(chat_id: str, run_id: str = Query(default=""), user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            chat = own_chat(session, chat_id, user["id"])
+            return ok({"cancelled": service.cancel_queued(session, chat, user["id"], run_id or None)})

@@ -1,1 +1,102 @@
-{}
+{
+  "untitled": "New chat",
+  "list": {
+    "title": "Chats",
+    "new": "New chat",
+    "pinned": "Pinned",
+    "unread": "Unread",
+    "menu": "More actions for {{title}}",
+    "archived": "Archived",
+    "pinnedGroup": "Pinned",
+    "recent": "Recent",
+    "empty": "No chats yet. Start one with a digital employee."
+  },
+  "menu": {
+    "rename": "Rename",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "archive": "Archive",
+    "unarchive": "Unarchive",
+    "delete": "Delete",
+    "viewEmployee": "View digital employee"
+  },
+  "delete": {
+    "title": "Delete this chat?",
+    "description": "\"{{title}}\" and all its messages will be permanently deleted, and any unfinished run is stopped. This cannot be undone.",
+    "confirm": "Delete"
+  },
+  "failure": {
+    "generic": "This turn failed"
+  },
+  "message": {
+    "stopped": "Stopped.",
+    "elapsed": "{{seconds}}s"
+  },
+  "status": {
+    "label": "Run status",
+    "details": "View details"
+  },
+  "stage": {
+    "retrying": "Retrying",
+    "queued": "Queued",
+    "waiting": "Waiting for the working directory",
+    "starting": "Starting up",
+    "thinking": "Thinking",
+    "typing": "Writing a reply"
+  },
+  "tool": {
+    "command": "Running a command",
+    "reading": "Reading files",
+    "searching": "Searching code",
+    "editing": "Making edits",
+    "web": "Searching the web",
+    "tool": "Using {{name}}"
+  },
+  "window": {
+    "newChat": "New chat",
+    "menu": "Chat actions",
+    "messages": "Messages",
+    "loadOlder": "Load earlier messages",
+    "emptyTitle": "Chat privately with {{name}}. Only you can see this conversation.",
+    "notFound": "This chat does not exist or is not yours.",
+    "pick": "Pick a chat on the left, or start a new one."
+  },
+  "project": {
+    "label": "Project context",
+    "none": "No project"
+  },
+  "starters": {
+    "title": "Conversation starters",
+    "capabilities": {
+      "label": "What can you help with?",
+      "prompt": "What are you best at helping with? Give me a concise overview."
+    },
+    "firstTask": {
+      "label": "Suggest a first issue",
+      "prompt": "Suggest three useful issues I could assign to you."
+    },
+    "recommend": {
+      "label": "Recommend an action",
+      "prompt": "Review what you know about my team space and recommend a useful first action."
+    }
+  },
+  "banner": {
+    "archived": "This chat is archived and read-only. Unarchive it to keep chatting.",
+    "employeeArchived": "{{name}} has been archived and can no longer take messages.",
+    "noAccess": "You no longer have permission to work with {{name}}.",
+    "noEmployee": "This digital employee is not available."
+  },
+  "queue": {
+    "title": "Queued messages",
+    "clear": "Clear all",
+    "edit": "Edit (move back to the input)",
+    "remove": "Remove"
+  },
+  "input": {
+    "label": "Message",
+    "placeholder": "Message {{name}}… (Enter to send, Shift+Enter for a new line)",
+    "disabled": "Sending is not available",
+    "stop": "Stop",
+    "send": "Send"
+  }
+}

@@ -1,0 +1,139 @@
+/** 对话（第 17 项）的接口形状与纯逻辑。接口见 server/control-plane/awb_cp/team/chat.py。 */
+import { qs, teamApi } from '../api';
+import type { TeamAttachment, TeamRun, TeamRunMessage } from '../issues/types';
+
+export interface TeamChat {
+  id: string;
+  space_id: string;
+  employee_id: string;
+  employee_name: string;
+  employee_avatar: string;
+  employee_archived: boolean;
+  can_invoke: boolean;
+  user_id: string;
+  title: string;
+  project_id: string | null;
+  status: 'active' | 'archived';
+  pinned: boolean;
+  pinned_at: string | null;
+  has_unread: boolean;
+  unread_count: number;
+  last_message: { role: string; content: string; failure_reason: string | null; created_at: string } | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  chat_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  run_id: string | null;
+  failure_reason: string | null;
+  elapsed_ms: number | null;
+  created_at: string;
+  attachments: TeamAttachment[];
+}
+
+export interface ChatQueued {
+  run_id: string;
+  status: string;
+  created_at: string;
+  message_id: string | null;
+  content: string;
+}
+
+export interface ChatPending {
+  run_id: string | null;
+  status: string | null;
+  created_at?: string;
+  started_at?: string | null;
+  wait_reason?: string | null;
+  queued: ChatQueued[];
+}
+
+export interface MessagesPage {
+  messages: ChatMessage[];
+  has_more: boolean;
+  next_cursor: string | null;
+}
+
+export const chatApi = {
+  list: (spaceId: string) => teamApi.get<TeamChat[]>(`/team/v1/spaces/${spaceId}/chats?status=all`),
+  create: (spaceId: string, body: { employee_id: string; title?: string; project_id?: string | null }) =>
+    teamApi.post<TeamChat>(`/team/v1/spaces/${spaceId}/chats`, body),
+  get: (id: string) => teamApi.get<TeamChat>(`/team/v1/chats/${id}`),
+  update: (id: string, body: { title: string } | { project_id: string | null }) =>
+    teamApi.patch<TeamChat>(`/team/v1/chats/${id}`, body),
+  pin: (id: string, pinned: boolean) => teamApi.patch<TeamChat>(`/team/v1/chats/${id}/pin`, { pinned }),
+  archive: (id: string, archived: boolean) => teamApi.patch<TeamChat>(`/team/v1/chats/${id}/archive`, { archived }),
+  remove: (id: string) => teamApi.del(`/team/v1/chats/${id}`),
+  messages: (id: string, before?: string) =>
+    teamApi.get<MessagesPage>(`/team/v1/chats/${id}/messages${qs({ before, limit: 50 })}`),
+  send: (id: string, content: string, attachmentIds: string[]) =>
+    teamApi.post<{ message: ChatMessage; run_id: string; queued: boolean }>(`/team/v1/chats/${id}/messages`, {
+      content,
+      attachment_ids: attachmentIds,
+    }),
+  read: (id: string) => teamApi.post<TeamChat>(`/team/v1/chats/${id}/read`),
+  pending: (id: string) => teamApi.get<ChatPending>(`/team/v1/chats/${id}/pending`),
+  cancelQueued: (id: string, runId?: string) =>
+    teamApi.del<{ cancelled: { run_id: string; content: string }[] }>(`/team/v1/chats/${id}/queued${qs({ run_id: runId })}`),
+  stop: (runId: string) => teamApi.post<TeamRun>(`/team/v1/runs/${runId}/cancel`),
+  runMessages: (runId: string) => teamApi.get<TeamRunMessage[]>(`/team/v1/runs/${runId}/messages?after=0`),
+};
+
+/** Multica chat-thread-list：置顶在前、再按最近；已归档单独一组。 */
+export function groupChats(chats: TeamChat[]): { pinned: TeamChat[]; recent: TeamChat[]; archived: TeamChat[] } {
+  const byRecent = (a: TeamChat, b: TeamChat) => b.updated_at.localeCompare(a.updated_at);
+  const active = chats.filter((c) => c.status !== 'archived');
+  return {
+    pinned: active.filter((c) => c.pinned).sort((a, b) => (b.pinned_at ?? '').localeCompare(a.pinned_at ?? '')),
+    recent: active.filter((c) => !c.pinned).sort(byRecent),
+    archived: chats.filter((c) => c.status === 'archived').sort(byRecent),
+  };
+}
+
+export type Stage = 'retrying' | 'queued' | 'waiting' | 'starting' | 'thinking' | 'typing';
+export type ToolActivity = 'command' | 'reading' | 'searching' | 'editing' | 'web' | 'tool';
+
+const TOOL_BY_SLUG: Record<string, ToolActivity> = {
+  bash: 'command',
+  exec: 'command',
+  shell: 'command',
+  read: 'reading',
+  glob: 'reading',
+  grep: 'searching',
+  write: 'editing',
+  edit: 'editing',
+  multiedit: 'editing',
+  multi_edit: 'editing',
+  apply_patch: 'editing',
+  web_search: 'web',
+  websearch: 'web',
+  webfetch: 'web',
+};
+
+/** 照 Multica task-status-pill pickStageKeys：排队状态看运行状态，跑起来后看最近一条执行记录。 */
+export function pickStage(
+  status: string | null | undefined,
+  messages: readonly TeamRunMessage[],
+): { stage: Stage; tool?: ToolActivity; toolName?: string } {
+  if (status === 'deferred') return { stage: 'retrying' };
+  if (status === 'waiting_local_directory') return { stage: 'waiting' };
+  if (status === 'queued') return { stage: 'queued' };
+  if (status === 'dispatched' && !messages.length) return { stage: 'starting' };
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.type === 'error' || m.type === 'tool_result') continue;
+    if (m.type === 'text') return { stage: 'typing' };
+    if (m.type === 'tool_use') {
+      const name = m.tool ?? '';
+      return { stage: 'thinking', tool: TOOL_BY_SLUG[name.toLowerCase()] ?? 'tool', toolName: name };
+    }
+    return { stage: 'thinking' };
+  }
+  return { stage: 'thinking' };
+}
+
+export const FALLBACK_STARTERS = ['capabilities', 'firstTask', 'recommend'] as const;
