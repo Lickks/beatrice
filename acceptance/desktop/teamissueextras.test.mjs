@@ -1,4 +1,4 @@
-// Team · 任务重复与搜索：D-241 任务侧栏重复区；D-242 Ctrl+K 全局搜索。
+// Team · 任务重复与搜索：D-241 状态选择器「标为重复」与侧栏重复区；D-242 Ctrl+K 全局搜索。
 // 团队空间和任务经控制面对外接口准备，收尾经接口删空间。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -54,7 +54,7 @@ async function until(pred, label, timeoutMs = 10_000) {
   assert.fail(label);
 }
 
-test(acc.case('D-241', '任务侧栏：标为重复后显示原任务，「不是重复」恢复'), async () => {
+test(acc.case('D-241', '状态选择器底部「标为重复」：选原任务后侧栏出现重复区，「不是重复」恢复'), async () => {
   const token = await login();
   const space = await newSpace(token);
   const mk = (title) => api('POST', `/team/v1/spaces/${space.id}/issues`, { token, body: { title } });
@@ -62,15 +62,23 @@ test(acc.case('D-241', '任务侧栏：标为重复后显示原任务，「不�
   const original = await mk(accName('original'));
 
   await go(page, `#/team/${space.id}/issues/${me.id}`);
+  const props = page.getByRole('region', { name: '属性', exact: true });
+  await props.waitFor();
   const dups = page.getByRole('region', { name: '重复', exact: true });
-  await press(dups.getByRole('button', { name: '标为重复', exact: true }));
-  await page.getByRole('textbox', { name: '按编号或标题搜索任务' }).fill(original.identifier);
-  await press(page.getByRole('option', { name: new RegExp(original.title) }));
+  assert.equal(await dups.count(), 0, '没有重复关系时侧栏不该有「重复」区');
+  await press(props.getByRole('button', { name: '状态', exact: true }));
+  await press(page.getByRole('button', { name: '标为重复', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '标为重复' });
+  await dialog.getByRole('textbox', { name: '按编号或标题搜索任务' }).fill(original.identifier);
+  await press(dialog.getByRole('option', { name: new RegExp(original.title) }));
   const row = dups.getByTestId('duplicate-of');
   await row.getByText(original.title).waitFor();
   await until(async () => (await api('GET', `/team/v1/issues/${me.id}`, { token })).status === 'cancelled', '标为重复后任务没变成 cancelled');
+  await press(props.getByRole('button', { name: '状态', exact: true }));
+  await page.getByRole('button', { name: '更改原任务', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
   await press(row.getByRole('button', { name: '不是重复', exact: true }));
-  await row.waitFor({ state: 'detached' });
+  await dups.waitFor({ state: 'detached' });
   const back = await api('GET', `/team/v1/issues/${me.id}`, { token });
   assert.equal(back.status, 'todo');
   assert.equal(back.duplicate_of, null);

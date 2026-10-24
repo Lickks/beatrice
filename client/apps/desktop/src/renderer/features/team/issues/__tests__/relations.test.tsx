@@ -26,7 +26,7 @@ vi.mock('../catalog', async (orig) => ({
 }));
 
 import { DeliverablesSection } from '../detail/DeliverablesSection';
-import { DuplicatesSection } from '../detail/DuplicatesSection';
+import { DuplicatesSection, MarkDuplicateDialog } from '../detail/DuplicatesSection';
 import type { TeamIssue } from '../types';
 
 const issue = (id: string, n: number, title: string, over: Partial<TeamIssue> = {}) =>
@@ -68,15 +68,28 @@ describe('DuplicatesSection', () => {
     expect(screen.queryByText('relations.markDuplicate')).toBeNull();
   });
 
-  it('marks as a duplicate of a searched issue', async () => {
-    api.get.mockImplementation(async (path: string) =>
-      path.endsWith('/duplicates') ? { duplicate_of: null, duplicates: [] } : { issues: [ME, issue('i7', 7, 'Seven')] },
-    );
-    const onChange = vi.fn();
-    wrap(<DuplicatesSection issue={ME} onChange={onChange} />);
-    fireEvent.click(await screen.findByText('relations.markDuplicate'));
-    fireEvent.click(await screen.findByRole('option', { name: /Seven/ }));
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ duplicate_of_issue_id: 'i7' }));
+  it('renders nothing when the issue is neither a duplicate nor has duplicates', async () => {
+    api.get.mockResolvedValue({ duplicate_of: null, duplicates: [] });
+    const { container } = wrap(<DuplicatesSection issue={ME} onChange={vi.fn()} />);
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    expect(container.querySelector('section')).toBeNull();
+  });
+});
+
+describe('MarkDuplicateDialog', () => {
+  it('picks the original from search, leaving out this issue and issues that are duplicates themselves', async () => {
+    api.get.mockResolvedValue({
+      issues: [ME, issue('i7', 7, 'Seven'), issue('i8', 8, 'Eight', { status: 'cancelled', duplicate_of: { id: 'i7', identifier: 'ACM-7', title: 'Seven', status: 'todo' } })],
+    });
+    const onPick = vi.fn();
+    const onOpenChange = vi.fn();
+    wrap(<MarkDuplicateDialog issue={ME} open onOpenChange={onOpenChange} onPick={onPick} />);
+    const option = await screen.findByRole('option', { name: /Seven/ });
+    expect(screen.queryByRole('option', { name: /Eight/ })).toBeNull();
+    expect(screen.queryByRole('option', { name: /Me/ })).toBeNull();
+    fireEvent.click(option);
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ id: 'i7' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
 

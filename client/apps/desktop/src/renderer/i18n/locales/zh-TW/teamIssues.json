@@ -266,7 +266,7 @@
     "markDuplicateHint": "選擇原任務：本任務會被取消並記為它的重複",
     "duplicateOf": "重複於",
     "unmark": "不是重複",
-    "noDuplicates": "沒有重複項"
+    "changeOriginal": "更改原任務"
   },
   "deliverables": {
     "title": "交付物",

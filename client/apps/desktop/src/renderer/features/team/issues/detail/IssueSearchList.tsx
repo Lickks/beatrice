@@ -1,4 +1,4 @@
-/** 按编号或标题搜本空间的任务，点一条交给调用方（标为重复用）。 */
+/** 「标为重复」选原任务：按编号或标题搜本空间的任务；本身是重复的任务不能当原任务，不列出（照 Multica）。 */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -37,7 +37,7 @@ export function IssueSearchList({
     };
   }, [spaceId, query]);
 
-  const shown = issues.filter((i) => !excludeIds.includes(i.id));
+  const shown = issues.filter((i) => !excludeIds.includes(i.id) && !i.duplicate_of);
   return (
     <div>
       <input

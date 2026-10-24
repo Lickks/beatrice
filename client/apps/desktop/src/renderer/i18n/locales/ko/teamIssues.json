@@ -266,7 +266,7 @@
     "markDuplicateHint": "Pick the original: this issue is cancelled and recorded as its duplicate",
     "duplicateOf": "Duplicate of",
     "unmark": "Not a duplicate",
-    "noDuplicates": "No duplicates"
+    "changeOriginal": "Change original"
   },
   "deliverables": {
     "title": "Deliverables",
