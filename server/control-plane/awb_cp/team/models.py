@@ -259,6 +259,8 @@ class TeamIssue(ControlBase):
     due_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     #: {property_id: value}
     properties_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    #: 数字员工记流水线状态的扁平键值（Multica issue.metadata）；只能按单个键改，见 issues.set_metadata
+    metadata_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     #: autopilot / quick_create
     origin_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
     origin_id: Mapped[str | None] = _id(nullable=True)

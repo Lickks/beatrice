@@ -1,4 +1,4 @@
-// Team · 事件唤醒：D-236 任务侧栏「唤醒」区新建、关闭、历史；设置·唤醒的默认开关。
+// Team · 事件唤醒：D-236 任务侧栏「唤醒」区新建、关闭、历史；设置·唤醒的默认开关。D-258 标题旁 chip 显示子任务完成的系统规则。
 // 团队空间、数字员工、任务经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -99,4 +99,37 @@ test(acc.case('D-236', '任务侧栏「唤醒」：新建 1 小时后唤醒、�
   await until(async () => (await toggle.getAttribute('aria-checked')) === 'false', '默认开关没关掉');
   const detail = await api('GET', `/team/v1/spaces/${space.id}`, { token: me.token });
   assert.equal(detail.settings.system_wakeup_child_done, false);
+});
+
+test(acc.case('D-258', '父任务标题旁写着负责人在等第几阶段完成；在任务上关掉系统规则后不再显示'), async () => {
+  const me = await login(USER, PASSWORD);
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { token: me.token, body: { name, slug: name } });
+  const emps = [];
+  cleanups.push(async () => {
+    await api('DELETE', `/team/v1/spaces/${space.id}`, { token: me.token });
+    for (const e of emps) {
+      await admin('admin_operator_node_data_cleanup', { name: e.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+      await admin('admin_operator_delete', { name: e.username });
+    }
+  });
+  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    token: me.token, body: { name: accName('emp'), engine: 'claude', access: 'space' },
+  });
+  emps.push(emp);
+  const issues = `/team/v1/spaces/${space.id}/issues`;
+  const parent = await api('POST', issues, {
+    token: me.token, body: { title: accName('parent'), assignee_type: 'employee', assignee_id: emp.id, suppress_run: true },
+  });
+  for (const stage of [1, 2]) {
+    await api('POST', issues, { token: me.token, body: { title: accName(`child-${stage}`), parent_id: parent.id, stage } });
+  }
+
+  await go(page, `#/team/${space.id}/issues/${parent.id}`);
+  const chip = page.getByTestId('wakeup-header-chip');
+  await chip.waitFor();
+  await until(async () => (await chip.innerText()).includes(`${emp.name} 在等第 1 阶段完成`), '标题旁没写「在等第 1 阶段完成」');
+
+  await api('PUT', `/team/v1/issues/${parent.id}/system-wakeups/child_done`, { token: me.token, body: { enabled: false } });
+  await until(async () => (await chip.count()) === 0, '关掉系统规则后标题旁的 chip 还在');
 });

@@ -1,4 +1,4 @@
-"""Team · 事件唤醒：W-65 ~ W-67。只经控制面 /team/v1 对外接口；调度器每 30 秒一轮，等触发最多两分钟。
+"""Team · 事件唤醒：W-65 ~ W-67、W-94。只经控制面 /team/v1 对外接口；调度器每 30 秒一轮，等触发最多两分钟。
 
 唤醒起的运行会被 lab 节点领走真跑；快档用例断言完立刻停掉。
 """
@@ -151,3 +151,35 @@ def test_validation_access_inventory_and_system_rule(cp: Cp, me: Node, tmp_accou
         finally:
             stop_all(me, parent)
             stop_all(me, child)
+
+
+@pytest.mark.case("W-94")
+def test_metadata_and_task_events_wake_like_multica(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space")["id"]
+        iid = new_issue(me, sid)["id"]
+        try:
+            # 运行事件照 Multica 叫 task.*
+            assert team("POST", f"/issues/{iid}/wakeups", me,
+                        {"employee_id": emp, "instruction": "acc", "event_types": ["run.completed"]}).status == 400
+            ends = ["task.completed", "task.failed", "task.cancelled"]
+            ended = wake(me, iid, emp, event_types=ends)
+            meta = wake(me, iid, emp, event_types=["issue.metadata_changed"])
+            got = must(team("PUT", f"/issues/{iid}/metadata/acc_pr", me, {"value": 7}), "写 metadata")
+            assert got["metadata"] == {"acc_pr": 7}
+            again = must(team("PUT", f"/issues/{iid}/metadata/acc_pr", me, {"value": 7}), "再写同一个值")
+            assert again["issue_revision"] == got["issue_revision"]  # 值没变不算一次改动
+            assert must(team("GET", f"/issues/{iid}", me), "读任务")["metadata"] == {"acc_pr": 7}
+            assert team("PUT", f"/issues/{iid}/metadata/acc_pr", me, {"value": {"x": 1}}).status == 400
+            (run,) = until(lambda: wakeup_runs(me, iid), "metadata 变了起一次唤醒运行")
+            history = must(team("GET", f"/issues/{iid}/wakeups/{meta['id']}/runs", me), "metadata 规则的触发记录")
+            assert history[0]["id"] == run["id"] and "issue.metadata_changed" in history[0]["triggers"]
+            stop_all(me, iid)
+            # 那次运行结束（被停掉或跑完）→ 订阅 task.* 的规则再起一次
+            until(lambda: len(wakeup_runs(me, iid)) >= 2, "运行结束后订阅 task.* 的规则起运行")
+            history = must(team("GET", f"/issues/{iid}/wakeups/{ended['id']}/runs", me), "task.* 规则的触发记录")
+            assert history and set(history[0]["triggers"]) <= set(ends), history
+            must(team("DELETE", f"/issues/{iid}/metadata/acc_pr", me), "删 metadata")
+            assert must(team("GET", f"/issues/{iid}/metadata", me), "读 metadata")["metadata"] == {}
+        finally:
+            stop_all(me, iid)

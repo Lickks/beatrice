@@ -127,7 +127,7 @@ def test_validation_rules() -> None:
         {"kind": "cron", "cron_expression": "61 * * * *"},
         {"kind": "event", "event_types": ["issue.created"]},
         {"kind": "event", "event_types": ["nope"]},
-        {"kind": "event", "event_types": ["run.completed"], "filter_actor_type": "member",
+        {"kind": "event", "event_types": ["task.completed"], "filter_actor_type": "member",
          "filter_actor_id": e.bob["id"]},
         {"kind": "event", "event_types": ["comment.created"], "after_seconds": 5},
         {"kind": "event", "event_types": ["comment.created"], "max_fires": 3},
@@ -349,11 +349,11 @@ def test_runaway_protection_max_fires_and_rate() -> None:
 def test_loop_detection_pauses_third_pass() -> None:
     e = Env()
     i = e.issue()["id"]
-    w = e.wake(i, event_types=["run.completed"], mode="continuous")
+    w = e.wake(i, event_types=["task.completed"], mode="continuous")
     token, run_id = e.run_token(i, context={"wakeup_id": "other", "wakeup_chain": [w["id"], "x", w["id"]]})
     e.set_run(run_id, status="completed")
     with e.h.ctx.session() as s:
-        e.svc.capture(s, s.get(tm.TeamIssue, i), "run.completed", key=f"{run_id}:completed", run_id=run_id,
+        e.svc.capture(s, s.get(tm.TeamIssue, i), "task.completed", key=f"{run_id}:completed", run_id=run_id,
                       employee_id=e.emp, actor_type="employee", actor_id=e.emp)
     e.tick()
     rule = e.rule(w["id"])
@@ -441,6 +441,14 @@ def test_system_child_done_override() -> None:
     kid = e.issue(parent_id=parent)["id"]
     got = e.req("GET", f"/issues/{parent}/system-wakeups/child_done")
     assert (got["id"], got["enabled"], got["space_enabled"], got["customized"]) == (None, True, True, False)
+    assert got["blocked"] == ""
+    # Multica blocked：没有负责人 / 成员负责人 / 在 backlog 时不会起运行
+    for body, why in (({"assignee_type": None, "assignee_id": None}, "no_assignee"),
+                      ({"assignee_type": "member", "assignee_id": e.bob["id"]}, "member_assignee"),
+                      ({"status": "backlog"}, "backlog")):
+        other = e.issue(**{"assignee_type": "employee", "assignee_id": e.emp, "status": "in_progress", **body})["id"]
+        e.issue(parent_id=other)
+        assert e.req("GET", f"/issues/{other}/system-wakeups/child_done")["blocked"] == why
     put = e.req("PUT", f"/issues/{parent}/system-wakeups/child_done", json={"enabled": False, "instruction": "merge"})
     assert (put["enabled"], put["instruction"], put["customized"]) == (False, "merge", True)
     for run in e.runs(parent):
@@ -470,7 +478,7 @@ def test_tools_conditions_and_listing() -> None:
     r = e.tool(token, "issue_wakeup_create", {"issue_id": i, "every": "1h", "kind": "every", "instruction": "poll"})
     assert r.json()["result"]["interval_seconds"] == 3600
     assert len(e.tool(token, "issue_wakeup_list", {"issue_id": i}).json()["result"]) == 2
-    assert "run.completed" in e.tool(token, "issue_wakeup_events", {}).json()["result"]["event_types"]
+    assert "task.completed" in e.tool(token, "issue_wakeup_events", {}).json()["result"]["event_types"]
     bad = e.tool(token, "issue_wakeup_create", {"issue_id": i, "until_status": "done", "until_pr": "merged",
                                                 "instruction": "x"})
     assert bad.status_code == 400
@@ -498,6 +506,38 @@ def test_resolution_reaction_removed_and_detached_events_are_captured() -> None:
     assert got["reaction.removed"]["emoji"] == "👍"
     assert got["attachment.detached"]["attachment_id"] == att["id"]
     assert set(events) <= set(e.tool(e.run_token(i)[0], "issue_wakeup_events", {}).json()["result"]["event_types"])
+
+
+def test_metadata_set_and_delete_capture_metadata_changed() -> None:
+    """Multica issue_metadata.go：单键写，值没变不算一次改动；事件只带改了哪些键。"""
+    e = Env()
+    i = e.issue()["id"]
+    w = e.wake(i, event_types=["issue.updated", "issue.metadata_changed"], mode="continuous")
+    got = e.req("PUT", f"/issues/{i}/metadata/pr_number", e.bob, json={"value": 42})
+    assert got["metadata"] == {"pr_number": 42} and got["issue_revision"] == 2
+    assert e.req("PUT", f"/issues/{i}/metadata/pr_number", e.bob, json={"value": 42})["issue_revision"] == 2
+    got = {r.event_type: r.payload_json for r in e.receipts(w["id"])}
+    assert got["issue.metadata_changed"]["changed_keys"] == ["pr_number"]
+    assert got["issue.updated"]["changed_fields"] == ["metadata"]
+    assert 42 not in got["issue.metadata_changed"].values()  # 不带值
+    assert e.req("GET", f"/issues/{i}")["metadata"] == {"pr_number": 42}
+    assert e.req("DELETE", f"/issues/{i}/metadata/pr_number", e.bob) == {"metadata": {}, "issue_revision": 3}
+    assert e.req("DELETE", f"/issues/{i}/metadata/pr_number", e.bob)["issue_revision"] == 3
+    for path, body in ((f"/issues/{i}/metadata/9bad", {"value": 1}), (f"/issues/{i}/metadata/k", {"value": None}),
+                       (f"/issues/{i}/metadata/k", {"value": [1]})):
+        r = e.call("PUT", path, e.bob, json=body)
+        assert r.status_code == 400 and r.json()["code"] == "team_issue_metadata_invalid", r.text
+    for n in range(50):
+        e.req("PUT", f"/issues/{i}/metadata/k{n}", json={"value": True})
+    assert e.call("PUT", f"/issues/{i}/metadata/k50", json={"value": True}).status_code == 400
+    # 数字员工经工具写
+    i = e.issue()["id"]
+    token, _ = e.run_token(e.issue()["id"])
+    out = e.tool(token, "issue_metadata_set", {"issue_id": i, "key": "waiting_on", "value": "ci"}).json()["result"]
+    assert out["metadata"]["waiting_on"] == "ci"
+    out = e.tool(token, "issue_metadata_delete", {"issue_id": i, "key": "waiting_on"}).json()["result"]
+    assert "waiting_on" not in e.tool(token, "issue_metadata_list", {"issue_id": i}).json()["result"]["metadata"]
+    assert "issue.metadata_changed" in e.tool(token, "issue_wakeup_events", {}).json()["result"]["event_types"]
 
 
 def test_employee_update_from_registering_run_is_skipped() -> None:

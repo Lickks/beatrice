@@ -65,6 +65,7 @@
     "issue_project_changed": "當此任務所屬專案變化時",
     "issue_labels_changed": "當此任務的標籤變化時",
     "issue_properties_changed": "當此任務的屬性變化時",
+    "issue_metadata_changed": "當此任務的中繼資料變化時",
     "comment_created": "當此任務有新評論時",
     "comment_updated": "當評論被編輯時",
     "comment_deleted": "當評論被刪除時",

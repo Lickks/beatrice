@@ -16,6 +16,8 @@
 - ``DELETE /team/v1/issues/{id}``                删（任何成员）
 - ``GET    /team/v1/issues/{id}/children``       子任务 ``{issues, groups:[{stage, issue_ids, total, closed}]}``
 - ``POST   /team/v1/issues/{id}/labels`` ``{label_id}`` / ``DELETE /team/v1/issues/{id}/labels/{label_id}``
+- ``GET    /team/v1/issues/{id}/metadata``；``PUT|DELETE /team/v1/issues/{id}/metadata/{key}`` ``{value}``
+  单键改扁平键值（照 Multica issue_metadata.go，见 :func:`set_metadata`）→ ``{metadata, issue_revision}``
 
 标签（任何成员，照 Multica）、自定义属性（真人 owner/admin，只归档不删除）、状态库（只读；增改归第 15 项）：
 
@@ -27,6 +29,8 @@
 
 from __future__ import annotations
 
+import json
+import math
 import re
 import sys
 from collections import defaultdict
@@ -72,7 +76,7 @@ INTERNAL_FIELDS = ("origin_type", "origin_id")
 #: issue.updated 的 prev 快照里的列（外加 labels）
 TRACKED = (
     "title", "description", "status", "priority", "assignee_type", "assignee_id", "parent_id", "stage",
-    "project_id", "start_date", "due_date", "position", "properties_json", "duplicate_of_issue_id",
+    "project_id", "start_date", "due_date", "position", "properties_json", "metadata_json", "duplicate_of_issue_id",
 )
 PROPERTY_TYPES = ("text", "number", "select", "multi_select", "date", "checkbox", "url", "actor", "multi_actor")
 MAX_ACTIVE_PROPERTIES = 20
@@ -84,6 +88,10 @@ PROPERTY_OPS = ("contains", "gt", "gte", "lt", "lte", "before", "after")
 #: 自定义属性筛选里表示「没填」的值（照 Multica NO_PROPERTY_VALUE）
 NO_PROPERTY_VALUE = "__none__"
 MAX_BATCH = 500
+#: 任务 metadata 的约束（Multica issue_metadata.go）
+METADATA_KEY_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$")
+MAX_METADATA_KEYS = 50
+MAX_METADATA_BYTES = 8192
 
 
 # ---------------------------------------------------------------------------
@@ -181,6 +189,7 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
             "start_date": issue.start_date,
             "due_date": issue.due_date,
             "properties": issue.properties_json or {},
+            "metadata": issue.metadata_json or {},
             "labels": labels.get(issue.id, []),
             "origin_type": issue.origin_type,
             "origin_id": issue.origin_id,
@@ -414,6 +423,7 @@ def _top_position(session: Session, space_id: str, status: str) -> float:
 def _snapshot(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
     snap = {name: getattr(issue, name) for name in TRACKED}
     snap["properties_json"] = dict(snap["properties_json"] or {})
+    snap["metadata_json"] = dict(snap["metadata_json"] or {})
     snap["labels"] = sorted(session.scalars(
         select(tm.TeamIssueLabel.label_id).where(tm.TeamIssueLabel.issue_id == issue.id)))
     return snap
@@ -750,6 +760,46 @@ def update_issue(
     ctx.bus.emit(session, "issue.updated", issue=issue, prev=prev, changes=changes, actor_type=actor_type,
                  actor_id=actor_id, suppress_run=suppress_run, run_id=run_id,
                  outcomes=outcomes if outcomes is not None else [])
+    return issue
+
+
+def set_metadata(session: Session, ctx: TeamContext, issue_id: str, key: str, value: Any = None, *, delete: bool = False,
+                 actor_type: str, actor_id: str, run_id: str | None = None) -> tm.TeamIssue:
+    """照 Multica SetIssueMetadataKey / DeleteIssueMetadataKey：一次只改一个键，值只能是字符串 / 数字 / 布尔，
+    最多 50 个键、8KB。值没变（删不存在的键）不写库、不发事件；变了 revision +1，发 ``issue.updated``
+    （``changes={"metadata_json"}``，事件唤醒据此出 ``issue.updated`` 与 ``issue.metadata_changed``）。"""
+    if not isinstance(key, str) or not METADATA_KEY_RE.match(key):
+        raise _bad("key must match ^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$", "team_issue_metadata_invalid")
+    if not delete:
+        if value is None:
+            raise _bad("value cannot be null (use DELETE to remove a key)", "team_issue_metadata_invalid")
+        if not isinstance(value, (str, int, float)) or (isinstance(value, float) and not math.isfinite(value)):
+            raise _bad("value must be a primitive: string, number, or bool", "team_issue_metadata_invalid")
+    issue = get_issue(session, issue_id)
+    session.refresh(issue, with_for_update=True)  # 读改写一个 JSON 列，锁行防并发丢键
+    current = dict(issue.metadata_json or {})
+    if delete:
+        if key not in current:
+            return issue
+        del current[key]
+    else:
+        if key in current and type(current[key]) is type(value) and current[key] == value:
+            return issue
+        if key not in current and len(current) >= MAX_METADATA_KEYS:
+            raise _bad(f"metadata cannot exceed {MAX_METADATA_KEYS} keys", "team_issue_metadata_invalid")
+        current[key] = value
+        if len(json.dumps(current, ensure_ascii=False).encode("utf-8")) > MAX_METADATA_BYTES:
+            raise _bad("metadata exceeds the 8KB size limit", "team_issue_metadata_invalid")
+    prev = _snapshot(session, issue)
+    issue.metadata_json = current
+    issue.revision = int(issue.revision) + 1
+    issue.updated_at = issue.last_activity_at = iso()
+    changes = {"metadata_json"}
+    publish(session, "issue:updated", {"issue": issue_view(session, issue), "issue_revision": int(issue.revision),
+                                       "changes": sorted(changes), "prev": prev},
+            space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
+    ctx.bus.emit(session, "issue.updated", issue=issue, prev=prev, changes=changes, actor_type=actor_type,
+                 actor_id=actor_id, suppress_run=True, run_id=run_id, outcomes=[])
     return issue
 
 
@@ -1325,6 +1375,30 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             load_issue_for_user(session, issue_id, user["id"])
             delete_issue(session, ctx, issue_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok({"deleted": True})
+
+    def _metadata_result(issue: tm.TeamIssue) -> dict[str, Any]:
+        return {"metadata": issue.metadata_json or {}, "issue_revision": int(issue.revision)}
+
+    @router.get("/v1/issues/{issue_id}/metadata")
+    def get_metadata(issue_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            issue, _ = load_issue_for_user(session, issue_id, user["id"])
+            return ok(_metadata_result(issue))
+
+    @router.put("/v1/issues/{issue_id}/metadata/{key}")
+    def put_metadata(issue_id: str, key: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            load_issue_for_user(session, issue_id, user["id"])
+            return ok(_metadata_result(set_metadata(session, ctx, issue_id, key, body.get("value"),
+                                                    actor_type=ACTOR_MEMBER, actor_id=user["id"])))
+
+    @router.delete("/v1/issues/{issue_id}/metadata/{key}")
+    def delete_metadata(issue_id: str, key: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            load_issue_for_user(session, issue_id, user["id"])
+            return ok(_metadata_result(set_metadata(session, ctx, issue_id, key, delete=True,
+                                                    actor_type=ACTOR_MEMBER, actor_id=user["id"])))
 
     @router.get("/v1/issues/{issue_id}/children")
     def list_children(issue_id: str, user: dict = Depends(current_user)):

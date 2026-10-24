@@ -769,6 +769,37 @@ def issue_label_remove(session: Session, ctx: TeamContext, ident: RunIdentity, a
     return _relabel(session, ctx, ident, args, False)
 
 
+_METADATA_KEY = _p("string", "Metadata key, ^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$")
+
+
+def _metadata(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any], **kw: Any) -> Any:
+    issue = _issue(session, ctx, ident, args["issue_id"])
+    if kw:
+        _svc(ctx, "issues", "set_metadata")(session, ctx, issue.id, args["key"], args.get("value"), run_id=ident.run_id,
+                                            **kw, **_actor(ident))
+    return {"issue_id": issue.id, "metadata": issue.metadata_json or {}, "issue_revision": int(issue.revision)}
+
+
+@_tool("issue_metadata_list", "issue", "Per-issue metadata: a flat key/value map for pipeline state such as a PR "
+       "number or waiting_on (multica issue metadata list).", {"issue_id": _ISSUE_REF}, required=("issue_id",))
+def issue_metadata_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _metadata(session, ctx, ident, args)
+
+
+@_tool("issue_metadata_set", "issue", "Set one metadata key (multica issue metadata set). Values are a string, "
+       "number or boolean; at most 50 keys and 8KB per issue.", {
+           "issue_id": _ISSUE_REF, "key": _METADATA_KEY,
+           "value": _p(["string", "number", "boolean"], "Value to store")}, required=("issue_id", "key", "value"))
+def issue_metadata_set(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _metadata(session, ctx, ident, args, delete=False)
+
+
+@_tool("issue_metadata_delete", "issue", "Delete one metadata key (multica issue metadata delete).",
+       {"issue_id": _ISSUE_REF, "key": _METADATA_KEY}, required=("issue_id", "key"))
+def issue_metadata_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    return _metadata(session, ctx, ident, args, delete=True)
+
+
 @_tool("property_list", "property", "Custom property definitions of this team space (multica property list). "
        "Creating or changing definitions is left to human owners / admins.",
        {"include_archived": _p("boolean", "Include archived properties")})

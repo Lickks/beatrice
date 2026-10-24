@@ -100,8 +100,17 @@ export interface SystemChildDone {
   default_instruction: string;
   customized: boolean;
   paused_reason: string | null;
-  observed: { total: number; closed: number; stage?: number; next_stage?: number; all?: boolean };
+  observed: {
+    total: number;
+    closed: number;
+    stage?: number;
+    next_stage?: number;
+    all?: boolean;
+    stages?: { stage: number; total: number; closed: number }[];
+  };
   target: { type: string; id: string; name: string } | null;
+  /** 为什么现在不会起运行（Multica blocked）；空串表示会唤醒 */
+  blocked: '' | 'no_assignee' | 'member_assignee' | 'backlog';
   issue_closed: boolean;
 }
 
@@ -111,17 +120,17 @@ export const childDonePath = (issueId: string) =>
   `/team/v1/issues/${encodeURIComponent(issueId)}/system-wakeups/child_done`;
 
 export const ACTIVE_RUN = ['queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory'];
-export const RUN_END_EVENTS = ['run.completed', 'run.failed', 'run.cancelled'];
+export const RUN_END_EVENTS = ['task.completed', 'task.failed', 'task.cancelled'];
 /** 服务端能捕获的事件（与 wakeups.py EVENT_TYPES 同序） */
 export const EVENT_TYPES = [
-  'run.queued',
-  'run.dispatched',
-  'run.started',
-  'run.deferred',
-  'run.waiting_local_directory',
-  'run.completed',
-  'run.failed',
-  'run.cancelled',
+  'task.queued',
+  'task.dispatched',
+  'task.started',
+  'task.deferred',
+  'task.waiting_local_directory',
+  'task.completed',
+  'task.failed',
+  'task.cancelled',
   'issue.updated',
   'issue.status_changed',
   'issue.assignee_changed',
@@ -129,6 +138,7 @@ export const EVENT_TYPES = [
   'issue.project_changed',
   'issue.labels_changed',
   'issue.properties_changed',
+  'issue.metadata_changed',
   'comment.created',
   'comment.updated',
   'comment.deleted',
@@ -278,7 +288,8 @@ export function wakeupHeadline(t: TFunction, w: Wakeup, names: Names = () => '')
 }
 
 export function eventLabel(t: TFunction, event: string, agent?: string): string {
-  const key = `conditions.${event.replace('.', '_')}`;
+  // 文案键照 Multica wakeup-presentation：task.* 用 run_* 的文案
+  const key = `conditions.${event.replace(/^task\./, 'run.').replace('.', '_')}`;
   const text = t(key, { agent: agent || t('agent_subject') });
   return text === key ? t('unknown_event', { event }) : text;
 }
