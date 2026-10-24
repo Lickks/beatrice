@@ -158,9 +158,8 @@ describe('buildAwbCodexMcpServersConfig', () => {
     for (const name of ALL_CALLBACK_SERVERS) {
       expect(out[`mcp_servers.${name}.env`]).toEqual(CALLBACK_ENV);
     }
-    // beatrice_ssh / beatrice_memory 在节点上自食其力, 不需要回连坐标, 也不带任何 env。
+    // beatrice_ssh 在节点上自食其力, 不需要回连坐标, 也不带任何 env。
     expect(out['mcp_servers.beatrice_ssh.env']).toBeUndefined();
-    expect(out['mcp_servers.beatrice_memory.env']).toBeUndefined();
   });
 
   it('bundle 路径与 --server 参数按能力分开, 不是同一个壳', async () => {
@@ -229,6 +228,15 @@ describe('buildAwbCodexMcpServersConfig', () => {
       '--scope',
       'ssh:awb:awb://ws',
     ]);
+    // 记忆读写不靠回连;带上坐标是给 session_search 回桌面搜本机聊天记录
+    expect(out['mcp_servers.beatrice_memory.env']).toEqual(CALLBACK_ENV);
+  });
+
+  it('拿不到回连 env 时 beatrice_memory 不带 env, 记忆照常读写', async () => {
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: null });
+    expect(out['mcp_servers.beatrice_memory.args']).toBeDefined();
+    expect(out['mcp_servers.beatrice_memory.env']).toBeUndefined();
   });
 
   it('Maker Memory 关着时不下发 beatrice_memory, 其余能力照旧', async () => {

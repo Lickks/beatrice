@@ -709,10 +709,13 @@ export const BEATRICE_HOST_MCP_SERVER = 'beatrice_host';
 
 /**
  * Beatrice 记忆的 MCP server 名。与本机会话逐字同名。AWB 会话的记忆存在 Server 上
- * (operator 的 state/maker-memory), 由节点上的 beatrice-memory bundle 直接读写,
- * 不走回连。
+ * (operator 的 state/maker-memory), 由节点上的 beatrice-memory bundle 直接读写;
+ * 只有 session_search 搜的是桌面本机的聊天记录, 经回连交给桌面执行。
  */
 export const BEATRICE_MEMORY_MCP_SERVER = 'beatrice_memory';
+
+/** 节点记忆 bundle 的部署路径(`deploy/docker/Dockerfile*` COPY 到这里)。 */
+export const BEATRICE_MEMORY_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-memory.cjs';
 
 /**
  * 自动化任务的 MCP server 名。任务数据与触发时钟都在桌面 SQLite, 节点上没有
@@ -807,6 +810,17 @@ export function isProxyBundleInvocation(cfg: unknown): boolean {
   if (!Array.isArray(c.args)) return false;
   const bundlePath = c.args[0];
   return bundlePath === BEATRICE_PROXY_BUNDLE_PATH || bundlePath === BEATRICE_HELPER_BUNDLE_PATH;
+}
+
+/**
+ * 是不是一次节点记忆 bundle 调用。它自己读写 Server 上的记忆, 回连坐标只给
+ * session_search 用 —— 拿不到坐标时照常保留, 只是少了 session_search, 所以不并进
+ * {@link isProxyBundleInvocation}(那边拿不到坐标会整条摘掉)。
+ */
+export function isMemoryBundleInvocation(cfg: unknown): boolean {
+  if (!cfg || typeof cfg !== 'object') return false;
+  const c = cfg as { command?: unknown; args?: unknown };
+  return c.command === 'node' && Array.isArray(c.args) && c.args.includes(BEATRICE_MEMORY_BUNDLE_PATH);
 }
 
 /** MCP 透传支持的两种操作 —— 就是 MCP 自身的 tools/list 与 tools/call。 */

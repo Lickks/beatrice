@@ -28,6 +28,7 @@ import {
   BEATRICE_HELPER_SESSION_ENV,
   BEATRICE_HELPER_SOCK_ENV,
   FILE_PREIMAGE_EVENT,
+  isMemoryBundleInvocation,
   isProxyBundleInvocation,
   OPAQUE_WRITE_EVENT,
 } from './protocol.js';
@@ -462,7 +463,11 @@ export class SessionRegistry {
     const present = Object.keys(mcpServers).filter((name) =>
       isProxyBundleInvocation(mcpServers[name]),
     );
-    if (present.length === 0) return mcpServers;
+    // 记忆 bundle 只拿坐标去回连 session_search, 拿不到也照常保留。
+    const memory = Object.keys(mcpServers).filter((name) =>
+      isMemoryBundleInvocation(mcpServers[name]),
+    );
+    if (present.length === 0 && memory.length === 0) return mcpServers;
     const callbackEnv = this.buildCallbackEnv(sessionId);
     if (!callbackEnv) {
       // 没有 socket 路径就注入不了回连坐标 —— bundle 起来也只会返回
@@ -475,7 +480,7 @@ export class SessionRegistry {
       return rest;
     }
     const next = { ...mcpServers };
-    for (const name of present) {
+    for (const name of [...present, ...memory]) {
       const cfg = next[name] as { env?: Record<string, string> };
       next[name] = {
         ...cfg,

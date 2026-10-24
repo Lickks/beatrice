@@ -27,6 +27,7 @@ import {
   BEATRICE_ISSUE_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
   BEATRICE_MCP_MANAGEMENT_MCP_SERVER,
+  BEATRICE_MEMORY_BUNDLE_PATH,
   BEATRICE_MEMORY_MCP_SERVER,
   BEATRICE_PROXY_BUNDLE_PATH,
   BEATRICE_SCHEDULER_MCP_SERVER,
@@ -92,11 +93,10 @@ export const BEATRICE_SSH_NODE_BIN = 'node';
 /**
  * beatrice_memory MCP: 与 beatrice_ssh 同样在节点上以 operator 身份干活, 记忆就存在
  * 那个 operator 的 `state/maker-memory/` 里, 不回连桌面 —— 桌面关着也能读写。
- * `--scope` 是提示词侧拼 MEMORY.md 索引时用的同一个分区键。
+ * 只有 session_search 搜桌面本机的聊天记录, daemon 认出这个 bundle 会给它补回连坐标。
+ * `--scope` 是提示词侧拼 MEMORY.md 索引时用的同一个分区键;`--no-warnings` 压掉
+ * node:sqlite 的实验特性提示。
  */
-export const BEATRICE_MEMORY_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-memory.cjs';
-
-/** 节点记忆 bundle 的 stdio 调用参数。`--no-warnings` 压掉 node:sqlite 的实验特性提示。 */
 export function beatriceMemoryMcpArgs(scopeKey: string): string[] {
   return ['--no-warnings', BEATRICE_MEMORY_BUNDLE_PATH, '--scope', scopeKey];
 }

@@ -1304,6 +1304,43 @@ describe('回连型 bundle 的坐标注入', () => {
   });
 });
 
+describe('节点记忆 bundle 的坐标注入', () => {
+  const memoryCfg = {
+    beatrice_memory: {
+      type: 'stdio',
+      command: 'node',
+      args: ['--no-warnings', '/opt/awb/cc-mgr/beatrice-memory.cjs', '--scope', 'ssh:awb:awb://ws'],
+    },
+  };
+
+  function create(ccMgrSocketPath?: string): Record<string, { env?: Record<string, string> }> {
+    const seen: SdkQueryFactoryOptions[] = [];
+    const { factory: inner } = buildFakeFactory();
+    const registry = new SessionRegistry({
+      sdkQueryFactory: (opts) => {
+        seen.push(opts);
+        return inner(opts);
+      },
+      ...(ccMgrSocketPath ? { ccMgrSocketPath } : {}),
+    });
+    registry.create({ sessionId: 's1', cwd: '/x', model: 'm', env: {}, mcpServers: { ...memoryCfg } });
+    return seen[0]?.mcpServers as Record<string, { env?: Record<string, string> }>;
+  }
+
+  it('有 socket 时注入回连坐标,session_search 才回得到桌面', () => {
+    const injected = create('/run/awb/op-7.sock');
+    expect(injected.beatrice_memory.env).toMatchObject({
+      CC_MGR_SOCK: '/run/awb/op-7.sock',
+      CC_MGR_SESSION_ID: 's1',
+      HOME: process.env.HOME,
+    });
+  });
+
+  it('没有 socket 时照常保留,记忆读写不依赖回连', () => {
+    expect(create().beatrice_memory).toEqual(memoryCfg.beatrice_memory);
+  });
+});
+
 /* ============================== helpers ============================== */
 
 async function waitFor(

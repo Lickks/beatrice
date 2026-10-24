@@ -7,14 +7,17 @@
  *   beatrice-memory.cjs --version
  *
  * --scope 是桌面按 resolveMemoryScopeKey 算好的分区键,和拼进系统提示词的
- * MEMORY.md 索引同源同值。
+ * MEMORY.md 索引同源同值。cc-mgr 注入了回连坐标时多挂一个 session_search,
+ * 回桌面搜本机聊天记录;没有坐标就不挂。
  */
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { createBeatriceMemoryMcpServer } from '@cindy/mcps/memory-server';
+import { BEATRICE_HELPER_SESSION_ENV, BEATRICE_HELPER_SOCK_ENV } from '@cindy/maker-cc-manager';
 
 import { runCli } from '../cli.js';
 import { createNodeMemoryManager, createStderrLogger, operatorStateDir } from '../manager.js';
+import { createDesktopSessionSearch } from '../session-search.js';
 
 export const MEMORY_BUNDLE_VERSION = '1';
 
@@ -53,7 +56,15 @@ async function main(): Promise<void> {
     console.error('[beatrice_memory] fatal: --scope <key> required');
     process.exit(1);
   }
-  const server = createBeatriceMemoryMcpServer({ getManager: () => manager, workdir: scope });
+  const sockPath = (process.env[BEATRICE_HELPER_SOCK_ENV] ?? '').trim();
+  const sessionId = (process.env[BEATRICE_HELPER_SESSION_ENV] ?? '').trim();
+  const server = createBeatriceMemoryMcpServer({
+    getManager: () => manager,
+    workdir: scope,
+    ...(sockPath && sessionId
+      ? { searchSessions: createDesktopSessionSearch({ sockPath, sessionId }) }
+      : {}),
+  });
   await server.connect(new StdioServerTransport());
 }
 

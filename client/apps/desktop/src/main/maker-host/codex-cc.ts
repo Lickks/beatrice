@@ -104,7 +104,8 @@ export async function resolveAwbCodexProxyActive(): Promise<boolean> {
  * - `beatrice_ssh` 就在节点上以 operator 身份干活, 读该 operator 自己的
  *   `$HOME/.ssh`, 不回连桌面。`--session <sessionId>` 让 bundle 读到本会话已绑定
  *   的 SSH 目标(见 `bindSshSessionTarget`), ssh_* 工具才能默认本项目的主机与目录。
- * - `beatrice_memory` 同样在节点上以 operator 身份干活, 记忆就存在 Server 上。
+ * - `beatrice_memory` 同样在节点上以 operator 身份干活, 记忆就存在 Server 上;
+ *   有回连 env 时也带上, 只给 session_search 回桌面搜本机聊天记录用。
  * - `beatrice_issue` 与七个桌面能力代理是**回连型 bundle**: 起来后按 env 里的
  *   `CC_MGR_SOCK` + `CC_MGR_SESSION_ID` 连回 cc-mgr daemon, 由 daemon reverse-RPC
  *   到桌面执行(确认卡、浏览器、屏幕、自动化任务都只存在于用户那台电脑上)。
@@ -117,7 +118,8 @@ export async function resolveAwbCodexProxyActive(): Promise<boolean> {
  * `[mcp_servers.<name>.env]`)。
  *
  * 拿不到回连 env 时(daemon 太老 / 没配 socket 路径)只下发节点本地的 beatrice_ssh /
- * beatrice_memory —— 口径与 cc-mgr 的 `withHelperCallbackEnv` 一致: 不留必失败的工具。
+ * beatrice_memory(不带 session_search)—— 口径与 cc-mgr 的 `withHelperCallbackEnv`
+ * 一致: 不留必失败的工具。
  */
 /**
  * codex 单次 MCP 工具调用默认只等 60s,远短于 host_exec / ssh_exec / 传文件的
@@ -155,6 +157,10 @@ export function buildAwbCodexMcpServersConfig(opts: {
   }
   const { callbackEnv } = opts;
   if (!callbackEnv) return config;
+  // 记忆读写不靠回连;带上坐标只为 session_search 回桌面搜本机聊天记录。
+  if (opts.memoryScopeKey !== null) {
+    config[`mcp_servers.${BEATRICE_MEMORY_MCP_SERVER}.env`] = { ...callbackEnv };
+  }
   const addCallbackServer = (name: string, command: string, args: string[]): void => {
     config[`mcp_servers.${name}.command`] = command;
     config[`mcp_servers.${name}.args`] = args;

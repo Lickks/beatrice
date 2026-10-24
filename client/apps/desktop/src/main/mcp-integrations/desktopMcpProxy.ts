@@ -40,10 +40,9 @@ const log = createLogger('mcp/desktopMcpProxy');
  * 允许被节点透传调用的 server 名单。白名单而不是黑名单:名单外的 server
  * (协同、意识总机)要么已有自己的远端通道,要么根本不该由节点驱动。
  *
- * beatrice_memory 在这里的理由与能力型 MCP 相同:记忆库是桌面 userData 下按
- * workdir 分区的 SQLite + markdown, 节点上没有那些文件。SSH 远端会话走的是
- * codexHttpBridge + remote-forward, AWB 的 Server 在容器里够不到桌面的
- * 127.0.0.1, 只能走这条透传。
+ * beatrice_memory 在这里只为 session_search:AWB 会话的记忆读写由节点上的记忆
+ * bundle 自己做, 但聊天记录只在桌面本机的 SQLite 里, 那个 bundle 搜的时候回连到
+ * 这里。
  */
 const PROXYABLE_SERVERS: ReadonlySet<string> = new Set([
   BEATRICE_BROWSER_MCP_SERVER,
