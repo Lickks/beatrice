@@ -1,0 +1,441 @@
+/**
+ * 保存的视图（照 Multica view-bar / save-view-dialog / manage-views-dialog）：
+ * 视图条（全部任务 + 个人视图 + 团队视图）、保存 / 另存为、管理（改名、共享、置顶、删除）。
+ * 个人视图只有自己看得见；共享视图成员都看得见，创建者或 owner/admin 能改。收到 `issue_view:*` / `pin:*` 重取。
+ */
+import * as Dialog from '@radix-ui/react-dialog';
+import { Pin, PinOff, Settings2, Trash2, Users } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { Button } from '@/components/ui/button';
+import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { cn } from '@/lib/utils';
+
+import { decodeTeamError, teamApi } from '../api';
+import { useTeamEvents } from '../events';
+import { useIssueCatalog } from '../issues/catalog';
+import type { ViewConfig } from './viewConfig';
+
+export interface SavedView {
+  id: string;
+  space_id: string;
+  user_id: string;
+  name: string;
+  shared: boolean;
+  config: Partial<ViewConfig> & { scope?: string };
+  position: number;
+}
+
+interface PinRow {
+  id: string;
+  item_type: string;
+  item_id: string;
+}
+
+/** 保存的视图所属的页面：任务页的视图 config.scope = 'issues'。 */
+export const ISSUES_SCOPE = 'issues';
+
+export function useSavedViews(spaceId: string) {
+  const [views, setViews] = useState<SavedView[]>([]);
+  const [pins, setPins] = useState<PinRow[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const refresh = useCallback(() => {
+    if (!spaceId) return;
+    void Promise.all([
+      teamApi
+        .get<SavedView[]>(`/team/v1/spaces/${spaceId}/issue-views`)
+        .catch(() => [] as SavedView[]),
+      teamApi.get<PinRow[]>(`/team/v1/spaces/${spaceId}/pins`).catch(() => [] as PinRow[]),
+    ]).then(([v, p]) => {
+      setViews(
+        (Array.isArray(v) ? v : []).filter(
+          (x) => (x.config?.scope ?? ISSUES_SCOPE) === ISSUES_SCOPE,
+        ),
+      );
+      setPins(Array.isArray(p) ? p : []);
+      setLoaded(true);
+    });
+  }, [spaceId]);
+  useEffect(refresh, [refresh]);
+  useTeamEvents((e) => {
+    if (e.type === 'reset' || e.type.startsWith('issue_view:') || e.type.startsWith('pin:'))
+      refresh();
+  });
+  const pinOf = (viewId: string) =>
+    pins.find((p) => p.item_type === 'view' && p.item_id === viewId);
+  return { views, loaded, refresh, pinOf };
+}
+
+export function useCanManageView(): (view: SavedView) => boolean {
+  const me = useIssueCatalog().me;
+  return (view) =>
+    !!me &&
+    (view.user_id === me.user_id || (view.shared && (me.role === 'owner' || me.role === 'admin')));
+}
+
+// ---------------------------------------------------------------------------
+// 视图条
+// ---------------------------------------------------------------------------
+
+export function ViewBar({
+  spaceId,
+  views,
+  activeId,
+  dirty,
+  config,
+  onSelect,
+  onSaved,
+  onManage,
+}: {
+  spaceId: string;
+  views: SavedView[];
+  activeId: string | null;
+  dirty: boolean;
+  config: ViewConfig;
+  onSelect: (id: string | null) => void;
+  onSaved: (view: SavedView) => void;
+  onManage: () => void;
+}) {
+  const { t } = useTranslation('teamIssueViews');
+  const canManage = useCanManageView();
+  const me = useIssueCatalog().me;
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const active = views.find((v) => v.id === activeId) ?? null;
+  const personal = views.filter((v) => !v.shared && v.user_id === me?.user_id);
+  const team = views.filter((v) => v.shared);
+
+  const update = async () => {
+    if (!active) return;
+    try {
+      onSaved(
+        await teamApi.patch<SavedView>(`/team/v1/issue-views/${active.id}`, {
+          config: { ...config, scope: ISSUES_SCOPE },
+        }),
+      );
+      setError(null);
+    } catch (e) {
+      setError(decodeTeamError(e).message);
+    }
+  };
+
+  const tab = (id: string | null, label: string, shared = false) => (
+    <button
+      key={id ?? 'all'}
+      type="button"
+      role="tab"
+      aria-selected={activeId === id}
+      className={cn(
+        'flex h-7 max-w-48 shrink-0 items-center gap-1 rounded-md px-2 text-xs',
+        activeId === id
+          ? 'bg-[var(--surface-chip)] font-medium'
+          : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
+      )}
+      onClick={() => onSelect(id)}
+    >
+      {shared && <Users className="h-3 w-3 shrink-0" aria-label={t('shared')} />}
+      <span className="truncate">{label}</span>
+    </button>
+  );
+
+  return (
+    <div
+      className="flex items-center gap-1 overflow-x-auto border-b border-[var(--border-default)] px-4 py-1.5"
+      role="tablist"
+      aria-label={t('bar')}
+    >
+      {tab(null, t('all'))}
+      {personal.length > 0 && (
+        <span className="ml-2 shrink-0 text-xs text-[var(--text-tertiary)]">{t('personal')}</span>
+      )}
+      {personal.map((v) => tab(v.id, v.name))}
+      {team.length > 0 && (
+        <span className="ml-2 shrink-0 text-xs text-[var(--text-tertiary)]">{t('team')}</span>
+      )}
+      {team.map((v) => tab(v.id, v.name, true))}
+      <span className="flex-1" />
+      {error && <span className="shrink-0 text-xs text-[var(--error-fg)]">{error}</span>}
+      {active && dirty && canManage(active) && (
+        <Button variant="secondary" size="xs" onClick={() => void update()}>
+          {t('save')}
+        </Button>
+      )}
+      {(!active || dirty) && (
+        <Button variant="secondary" size="xs" onClick={() => setSaving(true)}>
+          {active ? t('saveAs') : t('saveView')}
+        </Button>
+      )}
+      {views.length > 0 && (
+        <button
+          type="button"
+          aria-label={t('manage')}
+          title={t('manage')}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]"
+          onClick={onManage}
+        >
+          <Settings2 className="h-3.5 w-3.5" />
+        </button>
+      )}
+      <SaveViewDialog
+        spaceId={spaceId}
+        open={saving}
+        onOpenChange={setSaving}
+        config={config}
+        onSaved={onSaved}
+      />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 保存
+// ---------------------------------------------------------------------------
+
+function Modal({
+  open,
+  onOpenChange,
+  title,
+  children,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay
+          className="modal-scrim fixed inset-0 z-[10000]"
+          style={WINDOW_NO_DRAG_STYLE}
+        />
+        <Dialog.Content
+          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[85vh] w-[480px] max-w-[calc(100vw-32px)] flex-col gap-3 p-4"
+          style={WINDOW_NO_DRAG_STYLE}
+          aria-describedby={undefined}
+        >
+          <Dialog.Title className="text-sm font-medium">{title}</Dialog.Title>
+          {children}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+export function SaveViewDialog({
+  spaceId,
+  open,
+  onOpenChange,
+  config,
+  onSaved,
+}: {
+  spaceId: string;
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  config: ViewConfig;
+  onSaved: (view: SavedView) => void;
+}) {
+  const { t } = useTranslation('teamIssueViews');
+  const [name, setName] = useState('');
+  const [shared, setShared] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (open) {
+      setName('');
+      setShared(false);
+      setError(null);
+    }
+  }, [open]);
+  const submit = async () => {
+    if (!name.trim()) return;
+    setBusy(true);
+    try {
+      const view = await teamApi.post<SavedView>(`/team/v1/spaces/${spaceId}/issue-views`, {
+        name: name.trim(),
+        shared,
+        config: { ...config, scope: ISSUES_SCOPE },
+      });
+      onSaved(view);
+      onOpenChange(false);
+    } catch (e) {
+      setError(decodeTeamError(e).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal open={open} onOpenChange={onOpenChange} title={t('saveTitle')}>
+      <input
+        autoFocus
+        aria-label={t('name')}
+        placeholder={t('namePlaceholder')}
+        maxLength={80}
+        className="h-8 rounded-md border border-[var(--border-default)] bg-transparent px-2 text-sm outline-none"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') void submit();
+        }}
+      />
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />
+        {t('shareWithTeam')}
+      </label>
+      <p className="text-xs text-[var(--text-tertiary)]">{t('saveHint')}</p>
+      <div className="flex items-center justify-end gap-2">
+        {error && <span className="mr-auto text-xs text-[var(--error-fg)]">{error}</span>}
+        <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
+          {t('cancel')}
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={!name.trim()}
+          loading={busy}
+          onClick={() => void submit()}
+        >
+          {t('saveSubmit')}
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 管理
+// ---------------------------------------------------------------------------
+
+export function ManageViewsDialog({
+  spaceId,
+  open,
+  onOpenChange,
+  views,
+  pinOf,
+  onDeleted,
+}: {
+  spaceId: string;
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  views: SavedView[];
+  pinOf: (viewId: string) => PinRow | undefined;
+  onDeleted: (id: string) => void;
+}) {
+  const { t } = useTranslation('teamIssueViews');
+  const canManage = useCanManageView();
+  const dialog = useOptionalConfirmDialog();
+  const [error, setError] = useState<string | null>(null);
+  const run = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      setError(null);
+    } catch (e) {
+      setError(decodeTeamError(e).message);
+    }
+  };
+  return (
+    <Modal open={open} onOpenChange={onOpenChange} title={t('manageTitle')}>
+      <div className="flex max-h-[60vh] flex-col gap-1 overflow-auto" role="list">
+        {views.map((v) => {
+          const editable = canManage(v);
+          const pin = pinOf(v.id);
+          return (
+            <div
+              key={v.id}
+              role="listitem"
+              data-view-id={v.id}
+              className="flex items-center gap-2 rounded-md px-1 py-1 hover:bg-[var(--surface-hover)]"
+            >
+              <input
+                aria-label={t('name')}
+                defaultValue={v.name}
+                disabled={!editable}
+                maxLength={80}
+                className="h-7 min-w-0 flex-1 rounded-md bg-transparent px-1.5 text-sm outline-none focus:ring-1 focus:ring-[var(--border-default)]"
+                onBlur={(e) => {
+                  const name = e.target.value.trim();
+                  if (name && name !== v.name)
+                    void run(() => teamApi.patch(`/team/v1/issue-views/${v.id}`, { name }));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                }}
+              />
+              <label
+                className={cn(
+                  'flex shrink-0 items-center gap-1 text-xs',
+                  !editable && 'opacity-50',
+                )}
+              >
+                <input
+                  type="checkbox"
+                  aria-label={t('shareWithTeam')}
+                  checked={v.shared}
+                  disabled={!editable}
+                  onChange={(e) =>
+                    void run(() =>
+                      teamApi.patch(`/team/v1/issue-views/${v.id}`, { shared: e.target.checked }),
+                    )
+                  }
+                />
+                {t('shared')}
+              </label>
+              <button
+                type="button"
+                aria-label={pin ? t('unpin') : t('pin')}
+                title={pin ? t('unpin') : t('pin')}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-chip)]"
+                onClick={() =>
+                  void run(() =>
+                    pin
+                      ? teamApi.del(`/team/v1/pins/${pin.id}`)
+                      : teamApi.post(`/team/v1/spaces/${spaceId}/pins`, {
+                          item_type: 'view',
+                          item_id: v.id,
+                        }),
+                  )
+                }
+              >
+                {pin ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+              </button>
+              <button
+                type="button"
+                aria-label={t('delete')}
+                title={t('delete')}
+                disabled={!editable}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--error-fg)] hover:bg-[var(--surface-chip)] disabled:opacity-40"
+                onClick={async () => {
+                  const okToDelete = dialog
+                    ? await dialog.confirm({
+                        title: t('deleteTitle'),
+                        description: t('deleteDescription', { name: v.name }),
+                        confirmText: t('delete'),
+                        cancelText: t('cancel'),
+                        confirmVariant: 'destructive',
+                      })
+                    : true;
+                  if (!okToDelete) return;
+                  await run(async () => {
+                    await teamApi.del(`/team/v1/issue-views/${v.id}`);
+                    onDeleted(v.id);
+                  });
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          );
+        })}
+        {views.length === 0 && <p className="text-sm text-[var(--text-tertiary)]">{t('empty')}</p>}
+      </div>
+      <div className="flex items-center justify-end gap-2">
+        {error && <span className="mr-auto text-xs text-[var(--error-fg)]">{error}</span>}
+        <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
+          {t('close')}
+        </Button>
+      </div>
+    </Modal>
+  );
+}

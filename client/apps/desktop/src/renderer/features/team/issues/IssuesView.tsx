@@ -1,37 +1,49 @@
 /**
- * 任务页主体：范围页签、筛选、排序、列表 / 看板切换 + 视图本身。
- * 任务页、我的任务、项目详情共用（项目详情传 fixed={{ project: [id] }}）。
+ * 任务页主体：视图条（保存的视图）、范围页签、筛选（含自定义属性 / 日期 / 在工作）、筛选条、排序、显示设置、
+ * 列表 / 看板 / 表格 / 泳道 / 甘特切换 + 视图本身 + 多选批量操作。
+ * 任务页、我的任务、项目详情共用（项目详情传 fixed={{ project: [id] }}；只有任务页传 savedViews 开视图条）。
+ * 显示配置见 issue-views/viewConfig.ts，存 localStorage；选中保存的视图时以视图的配置为准、改了可再保存。
  */
-import { ArrowDownUp, Filter, KanbanSquare, List, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ArrowDownUp, ChartGantt, Filter, KanbanSquare, List, Rows3, Search, Table2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { BatchToolbar } from '../issue-views/BatchToolbar';
+import { DisplayMenu } from '../issue-views/DisplayMenu';
+import { DateFilterMenu, FilterChipsBar, PropertyFilterMenu, WorkingToggle } from '../issue-views/FilterExtras';
+import { IssueGanttView } from '../issue-views/IssueGanttView';
+import { IssueSwimlaneView } from '../issue-views/IssueSwimlaneView';
+import { IssueTableView } from '../issue-views/IssueTableView';
+import { ManageViewsDialog, type SavedView, useSavedViews, ViewBar } from '../issue-views/SavedViews';
+import {
+  activeDimensions,
+  configToFilters,
+  loadConfig,
+  normalizeConfig,
+  sameConfig,
+  saveConfig,
+  type ScopeTab,
+  type ViewConfig,
+  type ViewFilters,
+  type ViewMode,
+} from '../issue-views/viewConfig';
 import { teamPath } from '../nav';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { useIssueCatalog } from './catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { IssueBoardView, IssueListView } from './IssueViews';
-import { ActorAvatar, LabelDot, OptionsPicker, PRIORITIES, type PickerOption, useStatusLabel } from './pickers';
+import { ActorAvatar, type HandoffChoice, LabelDot, OptionsPicker, PRIORITIES, type PickerOption, useStatusLabel } from './pickers';
 import { useIssueWriter } from './runConfirm';
 import type { TeamIssue } from './types';
-import { type IssueFilters, type MyIssuesScope, useIssues } from './useIssues';
+import { type IssueFilters, type IssueSort, type MyIssuesScope, useIssues } from './useIssues';
 
-type ViewMode = 'list' | 'board';
-type ScopeTab = 'all' | 'members' | 'employees';
-const SORTS: NonNullable<IssueFilters['sort']>[] = ['position', 'priority', 'status', 'created_at', 'updated_at', 'due_date', 'start_date', 'title'];
-
-function loadView(key: string): ViewMode {
-  try {
-    return localStorage.getItem(key) === 'board' ? 'board' : 'list';
-  } catch {
-    return 'list';
-  }
-}
+const SORTS: IssueSort[] = ['position', 'priority', 'status', 'created_at', 'updated_at', 'due_date', 'start_date', 'title'];
+const MODE_ICONS: Record<ViewMode, typeof List> = { list: List, board: KanbanSquare, table: Table2, swimlane: Rows3, gantt: ChartGantt };
 
 function FilterChip({ label, count, onClear }: { label: string; count: number; onClear?: () => void }) {
   return (
@@ -89,71 +101,121 @@ export function IssuesView({
   scope,
   fixed,
   toolbarExtra,
+  savedViews = false,
 }: {
   spaceId: string;
   scope?: MyIssuesScope;
   fixed?: Partial<IssueFilters>;
   toolbarExtra?: ReactNode;
+  /** 开视图条（保存的视图）；选中的视图 id 在地址的 `?view=` 上（侧栏置顶的视图也走它） */
+  savedViews?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
+  const tv = useTranslation('teamIssueViews').t;
   const navigate = useNavigate();
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
   const write = useIssueWriter();
   const viewKey = `team.issues.view.${spaceId}${scope ? `.${scope}` : ''}`;
-  const [view, setView] = useState<ViewMode>(() => loadView(viewKey));
-  const [tab, setTab] = useState<ScopeTab>('all');
-  const [filters, setFilters] = useState<IssueFilters>({ sort: 'position', direction: 'asc' });
+  const [config, setConfig] = useState<ViewConfig>(() => loadConfig(viewKey));
   const [search, setSearch] = useState('');
+  const [q, setQ] = useState('');
+  const [working, setWorking] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
+  const [managing, setManaging] = useState(false);
   const [pendingMove, setPendingMove] = useState<{ issue: TeamIssue; status: string; position: number | undefined } | null>(null);
   // 列跟随工作流：限定在一个项目时用它的工作流，否则 Default
   const flow = useIssueStatuses(spaceId, fixed?.project?.length === 1 ? fixed.project[0] : null);
   const ordered = flow.loaded && flow.statuses.length ? flow.statuses : undefined;
 
+  // ---- 保存的视图 ----
+  const [params, setParams] = useSearchParams();
+  const activeId = savedViews ? params.get('view') : null;
+  const saved = useSavedViews(savedViews ? spaceId : '');
+  const activeView = saved.views.find((v) => v.id === activeId) ?? null;
+  const applied = useRef<string | null>(null);
   useEffect(() => {
-    const h = setTimeout(() => setFilters((f) => (f.q === search ? f : { ...f, q: search })), 250);
+    if (!savedViews) return;
+    if (activeId && !activeView) {
+      // 视图被删 / 取消共享了：回到「全部任务」
+      if (saved.loaded) setParams((p) => (p.delete('view'), p), { replace: true });
+      return;
+    }
+    const id = activeView?.id ?? null;
+    if (applied.current === id) return;
+    const wasView = applied.current !== null;
+    applied.current = id;
+    if (activeView) setConfig(normalizeConfig(activeView.config));
+    else if (wasView) setConfig(loadConfig(viewKey));
+  }, [savedViews, activeId, activeView, saved.loaded, setParams, viewKey]);
+  const selectView = (id: string | null) =>
+    setParams((p) => {
+      if (id) p.set('view', id);
+      else p.delete('view');
+      return p;
+    });
+  const onSaved = (view: SavedView) => {
+    applied.current = view.id;
+    saved.refresh();
+    selectView(view.id);
+  };
+  const dirty = !!activeView && !sameConfig(config, normalizeConfig(activeView.config));
+
+  useEffect(() => {
+    const h = setTimeout(() => setQ(search), 250);
     return () => clearTimeout(h);
   }, [search]);
   useEffect(() => {
-    try {
-      localStorage.setItem(viewKey, view);
-    } catch {
-      // 记不住视图不要紧
-    }
-  }, [view, viewKey]);
+    if (!activeId) saveConfig(viewKey, config);
+  }, [config, viewKey, activeId]);
 
   const effective = useMemo<IssueFilters>(
-    () => ({
-      ...filters,
-      assignee_types: tab === 'members' ? ['member'] : tab === 'employees' ? ['employee', 'squad'] : undefined,
-      ...fixed,
-    }),
-    [filters, tab, fixed],
+    () => ({ ...configToFilters(config), q, working: working || undefined, ...fixed }),
+    [config, q, working, fixed],
   );
   const { issues, total, loading, refresh, patchLocal } = useIssues(spaceId, effective, { scope });
 
-  const set = <K extends keyof IssueFilters>(key: K, value: IssueFilters[K]) => setFilters((f) => ({ ...f, [key]: value }));
+  // 列表变了就丢掉已不在里面的勾选
+  useEffect(() => {
+    setSelected((s) => {
+      const ids = new Set(issues.map((i) => i.id));
+      const next = new Set([...s].filter((id) => ids.has(id)));
+      return next.size === s.size ? s : next;
+    });
+  }, [issues]);
+
+  const patch = (p: Partial<ViewConfig>) => setConfig((c) => ({ ...c, ...p }));
+  const setFilters = (f: ViewFilters) => setConfig((c) => ({ ...c, filters: f }));
+  const setFilter = <K extends keyof ViewFilters>(key: K, value: ViewFilters[K]) =>
+    setConfig((c) => ({ ...c, filters: { ...c.filters, [key]: value } }));
   const open = (issue: TeamIssue) => navigate(teamPath(spaceId, `issues/${issue.id}`));
+  const onSelect = (ids: string[], on: boolean) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      for (const id of ids) {
+        if (on) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
 
   /** 拖到会交接的列：先弹交接确认（照 Multica board-view），确认后带 handoff 再写 */
-  const move = async (
-    issue: TeamIssue,
-    status: string,
-    position: number | undefined,
-    handoff?: { stopPreviousRuns: boolean },
-  ) => {
+  const move = async (issue: TeamIssue, status: string, position: number | undefined, handoff?: HandoffChoice) => {
     if (!handoff && status !== issue.status && flow.handlerLabelFor(issue.project_id, status)) {
       setPendingMove({ issue, status, position });
       return;
     }
-    const patch: Record<string, unknown> = {};
-    if (status !== issue.status) patch.status = status;
-    if (position !== undefined) patch.position = position;
-    patchLocal(issue.id, patch as Partial<TeamIssue>);
+    const p: Record<string, unknown> = {};
+    if (status !== issue.status) p.status = status;
+    if (position !== undefined) p.position = position;
+    await edit(issue, p, handoff);
+  };
+  const edit = async (issue: TeamIssue, p: Record<string, unknown>, handoff?: HandoffChoice) => {
+    patchLocal(issue.id, p as Partial<TeamIssue>);
     try {
-      const saved = await write(issue, patch, handoff);
-      if (!saved) refresh();
+      const savedIssue = await write(issue, p, handoff);
+      if (!savedIssue) refresh();
       setError(null);
     } catch (e) {
       setError(decodeTeamError(e).message);
@@ -185,13 +247,79 @@ export function IssuesView({
       : []),
   ];
 
-  const hasFilters = Boolean(
-    filters.status?.length || filters.priority?.length || filters.assignee?.length || filters.creator?.length ||
-      filters.project?.length || filters.label?.length || filters.q,
-  );
+  const filters = config.filters;
+  const hasFilters = activeDimensions(filters).length > 0 || !!q || working;
+  // 看板 / 列表 / 泳道的状态列：工作流的列（没有就按状态库分类），去掉隐藏的列及其任务
+  const allColumns = ordered ?? groupStatuses(catalog.statuses).flatMap((g) => g.statuses);
+  const hidden = new Set(config.hidden_statuses);
+  const shownColumns = allColumns.filter((s) => !hidden.has(s.key));
+  const shownIssues = issues.filter((i) => !hidden.has(i.status));
+  const display = { card: config.card, propertyIds: config.card_property_ids };
+  const sortLabel = (s: string) =>
+    s.startsWith('property:') ? (catalog.properties.find((p) => `property:${p.id}` === s)?.name ?? s) : t(`sort.${s}`);
+  const manual = config.sort === 'position';
+
+  const renderView = () => {
+    switch (config.mode) {
+      case 'board':
+        return (
+          <IssueBoardView issues={shownIssues} onOpen={open} onMove={(i, st, pos) => void move(i, st, pos)} reorderable={manual} ordered={shownColumns} display={display} />
+        );
+      case 'table':
+        return (
+          <IssueTableView
+            issues={issues}
+            config={config}
+            onConfig={patch}
+            onOpen={open}
+            onEdit={(i, p, h) => void edit(i, p, h)}
+            selected={selected}
+            onSelect={onSelect}
+          />
+        );
+      case 'swimlane':
+        return (
+          <IssueSwimlaneView
+            issues={shownIssues}
+            allIssues={issues}
+            by={config.swimlane}
+            onOpen={open}
+            onMove={(i, st, pos) => void move(i, st, pos)}
+            ordered={shownColumns}
+            display={display}
+          />
+        );
+      case 'gantt':
+        return <IssueGanttView issues={issues} zoom={config.gantt_zoom} onZoom={(gantt_zoom) => patch({ gantt_zoom })} onOpen={open} />;
+      default:
+        return (
+          <IssueListView
+            issues={shownIssues}
+            onOpen={open}
+            grouped={manual || config.sort === 'status'}
+            ordered={shownColumns}
+            display={display}
+            selected={selected}
+            onSelect={onSelect}
+          />
+        );
+    }
+  };
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
+      {savedViews && (
+        <ViewBar
+          spaceId={spaceId}
+          views={saved.views}
+          activeId={activeView?.id ?? null}
+          dirty={dirty}
+          config={config}
+          onSelect={selectView}
+          onSaved={onSaved}
+          onManage={() => setManaging(true)}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-default)] px-4 py-2">
         {!scope && (
           <div role="tablist" className="mr-2 flex items-center gap-1">
@@ -200,12 +328,12 @@ export function IssuesView({
                 key={s}
                 type="button"
                 role="tab"
-                aria-selected={tab === s}
+                aria-selected={config.tab === s}
                 className={cn(
                   'h-7 rounded-md px-2 text-xs',
-                  tab === s ? 'bg-[var(--surface-chip)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
+                  config.tab === s ? 'bg-[var(--surface-chip)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
                 )}
-                onClick={() => setTab(s)}
+                onClick={() => patch({ tab: s })}
               >
                 {t(`scope.${s}`)}
               </button>
@@ -216,7 +344,7 @@ export function IssuesView({
         <MultiFilter
           label={t('field.status')}
           value={filters.status ?? []}
-          onChange={(v) => set('status', v)}
+          onChange={(v) => setFilter('status', v)}
           options={groupStatuses(catalog.statuses).flatMap((g) =>
             g.statuses.map((s) => ({ value: s.key, label: statusLabel(s), icon: <StatusIcon status={s} />, group: t(`category.${g.category}`) })),
           )}
@@ -224,29 +352,32 @@ export function IssuesView({
         <MultiFilter
           label={t('field.priority')}
           value={filters.priority ?? []}
-          onChange={(v) => set('priority', v)}
+          onChange={(v) => setFilter('priority', v)}
           options={PRIORITIES.map((p) => ({ value: p, label: t(`priority.${p}`), icon: <PriorityIcon priority={p} /> }))}
         />
         {scope !== 'assigned' && (
-          <MultiFilter label={t('field.assignee')} value={filters.assignee ?? []} onChange={(v) => set('assignee', v)} options={actorOptions(true)} />
+          <MultiFilter label={t('field.assignee')} value={filters.assignee ?? []} onChange={(v) => setFilter('assignee', v)} options={actorOptions(true)} />
         )}
         {scope !== 'created' && (
-          <MultiFilter label={t('field.creator')} value={filters.creator ?? []} onChange={(v) => set('creator', v)} options={actorOptions(false)} />
+          <MultiFilter label={t('field.creator')} value={filters.creator ?? []} onChange={(v) => setFilter('creator', v)} options={actorOptions(false)} />
         )}
         {!fixed?.project && (
           <MultiFilter
             label={t('field.project')}
             value={filters.project ?? []}
-            onChange={(v) => set('project', v)}
+            onChange={(v) => setFilter('project', v)}
             options={[{ value: 'none', label: t('project.none') }, ...catalog.projects.map((p) => ({ value: p.id, label: p.title }))]}
           />
         )}
         <MultiFilter
           label={t('field.labels')}
           value={filters.label ?? []}
-          onChange={(v) => set('label', v)}
+          onChange={(v) => setFilter('label', v)}
           options={catalog.labels.map((l) => ({ value: l.id, label: l.name, icon: <LabelDot color={l.color} /> }))}
         />
+        <PropertyFilterMenu value={filters.property} onChange={(v) => setFilter('property', v)} />
+        <DateFilterMenu value={filters.date} onChange={(v) => setFilter('date', v)} />
+        <WorkingToggle on={working} onChange={setWorking} />
         <label className="flex h-7 items-center gap-1 rounded-md border border-[var(--border-default)] px-2">
           <Search className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
           <input
@@ -263,7 +394,8 @@ export function IssuesView({
             className="h-7 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
             onClick={() => {
               setSearch('');
-              setFilters({ sort: filters.sort, direction: filters.direction });
+              setWorking(false);
+              setFilters({});
             }}
           >
             {t('filter.reset')}
@@ -276,63 +408,73 @@ export function IssuesView({
           searchable={false}
           align="end"
           ariaLabel={t('sort.label')}
-          options={SORTS.map((s) => ({ value: s, label: t(`sort.${s}`) }))}
-          selected={[filters.sort ?? 'position']}
-          onSelect={(v) => set('sort', v as IssueFilters['sort'])}
+          options={[
+            ...SORTS.map((s) => ({ value: s, label: t(`sort.${s}`) })),
+            ...catalog.properties.map((p) => ({ value: `property:${p.id}`, label: p.name, group: tv('sort.properties') })),
+          ]}
+          selected={[config.sort]}
+          onSelect={(v) => patch({ sort: v as IssueSort })}
           trigger={
             <button type="button" className="flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]">
               <ArrowDownUp className="h-3.5 w-3.5" />
-              {t(`sort.${filters.sort ?? 'position'}`)}
+              {sortLabel(config.sort)}
             </button>
           }
         />
-        {filters.sort && filters.sort !== 'position' && (
+        {!manual && (
           <button
             type="button"
             aria-label={t('sort.direction')}
             className="h-7 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]"
-            onClick={() => set('direction', filters.direction === 'desc' ? 'asc' : 'desc')}
+            onClick={() => patch({ direction: config.direction === 'desc' ? 'asc' : 'desc' })}
           >
-            {t(`sort.${filters.direction ?? 'asc'}`)}
+            {t(`sort.${config.direction}`)}
           </button>
         )}
+        <DisplayMenu config={config} onConfig={patch} columns={allColumns} />
         <div role="radiogroup" aria-label={t('view.label')} className="flex items-center rounded-md border border-[var(--border-default)]">
-          {(['list', 'board'] as ViewMode[]).map((v) => (
-            <button
-              key={v}
-              type="button"
-              role="radio"
-              aria-checked={view === v}
-              aria-label={t(`view.${v}`)}
-              className={cn('flex h-7 w-7 items-center justify-center', view === v && 'bg-[var(--surface-chip)]')}
-              onClick={() => setView(v)}
-            >
-              {v === 'list' ? <List className="h-3.5 w-3.5" /> : <KanbanSquare className="h-3.5 w-3.5" />}
-            </button>
-          ))}
+          {(Object.keys(MODE_ICONS) as ViewMode[]).map((v) => {
+            const Icon = MODE_ICONS[v];
+            const label = v === 'list' || v === 'board' ? t(`view.${v}`) : tv(`mode.${v}`);
+            return (
+              <button
+                key={v}
+                type="button"
+                role="radio"
+                aria-checked={config.mode === v}
+                aria-label={label}
+                title={label}
+                className={cn('flex h-7 w-7 items-center justify-center', config.mode === v && 'bg-[var(--surface-chip)]')}
+                onClick={() => patch({ mode: v })}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </button>
+            );
+          })}
         </div>
       </div>
+      <FilterChipsBar filters={filters} onChange={setFilters} working={working} onWorking={setWorking} />
       {error && <p className="px-4 py-1 text-xs text-[var(--error-fg)]">{error}</p>}
       <div className="min-h-0 flex-1 overflow-auto">
         {!loading && issues.length === 0 ? (
           <p className="p-6 text-sm text-[var(--text-tertiary)]">{hasFilters ? t('list.noMatch') : t('list.empty')}</p>
-        ) : view === 'board' ? (
-          <IssueBoardView
-            issues={issues}
-            onOpen={open}
-            onMove={(issue, status, position) => void move(issue, status, position)}
-            reorderable={(filters.sort ?? 'position') === 'position'}
-            ordered={ordered}
-          />
         ) : (
-          <IssueListView
-            issues={issues}
-            onOpen={open}
-            grouped={(filters.sort ?? 'position') === 'position' || filters.sort === 'status'}
-            ordered={ordered}
-          />
+          renderView()
         )}
       </div>
+      <BatchToolbar spaceId={spaceId} selected={[...selected]} onClear={() => setSelected(new Set())} onDone={refresh} />
+      {savedViews && (
+        <ManageViewsDialog
+          spaceId={spaceId}
+          open={managing}
+          onOpenChange={setManaging}
+          views={saved.views}
+          pinOf={saved.pinOf}
+          onDeleted={(id) => {
+            if (id === activeId) selectView(null);
+          }}
+        />
+      )}
       <WorkflowHandoffConfirm
         spaceId={spaceId}
         issue={pendingMove?.issue ?? null}

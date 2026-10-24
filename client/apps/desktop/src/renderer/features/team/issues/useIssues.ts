@@ -22,17 +22,40 @@ export interface IssueFilters {
   /** 父任务 id；`none` 只要顶层 */
   parent_id?: string;
   q?: string;
-  sort?: 'position' | 'priority' | 'created_at' | 'updated_at' | 'due_date' | 'start_date' | 'title' | 'status';
+  /** 自定义属性：属性 id → 值（同一属性 OR，不同属性 AND；`__none__` = 没填） */
+  property?: Record<string, string[]>;
+  /** `YYYY-MM-DD`，含两端 */
+  created_from?: string;
+  created_to?: string;
+  updated_from?: string;
+  updated_to?: string;
+  /** 只要有数字员工正在处理的 */
+  working?: boolean;
+  sort?: IssueSort;
   direction?: 'asc' | 'desc';
   limit?: number;
   offset?: number;
 }
 
+export type IssueSort =
+  | 'position'
+  | 'priority'
+  | 'created_at'
+  | 'updated_at'
+  | 'due_date'
+  | 'start_date'
+  | 'title'
+  | 'status'
+  | `property:${string}`;
+
 export type MyIssuesScope = 'assigned' | 'created' | 'involved';
 
 export function issueQuery(filters: IssueFilters, scope?: MyIssuesScope): string {
   const join = (v?: string[]) => (v && v.length ? v.join(',') : undefined);
-  return qs({
+  const props = Object.entries(filters.property ?? {}).flatMap(([id, values]) =>
+    values.map((v) => `&property=${encodeURIComponent(`${id}:${v}`)}`),
+  );
+  const base = qs({
     scope,
     status: join(filters.status),
     status_category: join(filters.status_category),
@@ -44,11 +67,17 @@ export function issueQuery(filters: IssueFilters, scope?: MyIssuesScope): string
     label: join(filters.label),
     parent_id: filters.parent_id,
     q: filters.q?.trim() || undefined,
+    created_from: filters.created_from,
+    created_to: filters.created_to,
+    updated_from: filters.updated_from,
+    updated_to: filters.updated_to,
+    working: filters.working || undefined,
     sort: filters.sort,
     direction: filters.direction,
     limit: filters.limit ?? 500,
     offset: filters.offset,
   });
+  return base + props.join('');
 }
 
 const REFRESH = (type: string) => type === 'reset' || type.startsWith('issue:') || type === 'issue_labels:changed';

@@ -1,0 +1,127 @@
+{
+  "bar": "保存的视图",
+  "all": "全部任务",
+  "personal": "个人",
+  "team": "团队",
+  "shared": "共享",
+  "save": "保存",
+  "saveAs": "另存为新视图",
+  "saveView": "保存视图",
+  "manage": "管理视图",
+  "saveTitle": "保存视图",
+  "name": "视图名称",
+  "namePlaceholder": "例如：紧急缺陷",
+  "shareWithTeam": "共享给团队",
+  "saveHint": "保存当前的筛选、排序、分组、视图模式和显示设置。",
+  "cancel": "取消",
+  "saveSubmit": "保存",
+  "manageTitle": "管理视图",
+  "pin": "置顶到侧栏",
+  "unpin": "取消置顶",
+  "delete": "删除",
+  "deleteTitle": "删除视图？",
+  "deleteDescription": "「{{name}}」会对所有能看到它的人删除。",
+  "empty": "还没有保存的视图。",
+  "close": "关闭",
+  "selectAll": "全选",
+  "selectIssue": "选中 {{id}}",
+  "mode": {
+    "table": "表格",
+    "swimlane": "泳道",
+    "gantt": "甘特"
+  },
+  "column": {
+    "title": "标题",
+    "identifier": "编号",
+    "status": "状态",
+    "priority": "优先级",
+    "assignee": "负责人",
+    "labels": "标签",
+    "project": "项目",
+    "start_date": "开始日期",
+    "due_date": "截止日期",
+    "created_at": "创建时间",
+    "updated_at": "更新时间",
+    "child_progress": "子任务",
+    "creator": "创建者"
+  },
+  "display": {
+    "label": "显示",
+    "swimlane": "泳道分组",
+    "showSubIssues": "显示子任务",
+    "columns": "列",
+    "cardProperties": "卡片属性",
+    "hiddenColumns": "显示的列"
+  },
+  "card": {
+    "priority": "优先级",
+    "description": "描述",
+    "assignee": "负责人",
+    "startDate": "开始日期",
+    "dueDate": "截止日期",
+    "project": "项目",
+    "labels": "标签",
+    "childProgress": "子任务进度"
+  },
+  "swimlane": {
+    "by": {
+      "assignee": "负责人",
+      "project": "项目",
+      "parent": "父任务"
+    },
+    "none": {
+      "assignee": "无负责人",
+      "project": "无项目",
+      "parent": "无父任务"
+    },
+    "parentUnknown": "父任务不在当前列表里"
+  },
+  "gantt": {
+    "zoom": "缩放",
+    "day": "日",
+    "week": "周",
+    "month": "月",
+    "issue": "任务",
+    "undated": "没有日期"
+  },
+  "filter": {
+    "property": "属性",
+    "propertyValue": "{{name}} 的值",
+    "propertyValuePlaceholder": "输入值，回车添加",
+    "noValue": "无值",
+    "date": "日期",
+    "dateField": {
+      "created": "创建时间",
+      "updated": "更新时间"
+    },
+    "from": "从",
+    "to": "到",
+    "clear": "清除",
+    "working": "有数字员工在工作",
+    "clearOne": "清除「{{name}}」筛选",
+    "active": "生效的筛选"
+  },
+  "batch": {
+    "label": "批量操作",
+    "selected": "已选 {{count}} 条",
+    "clear": "取消选择",
+    "status": "状态",
+    "priority": "优先级",
+    "assignee": "负责人",
+    "project": "项目",
+    "addLabel": "加标签",
+    "removeLabel": "去标签",
+    "dueDate": "截止日期",
+    "clearDue": "清空",
+    "apply": "应用",
+    "delete": "删除",
+    "deleteTitle": "删除 {{count}} 条任务？",
+    "deleteDescription": "选中的 {{count}} 条任务及其评论会被删除，无法恢复。",
+    "updated": "已更新 {{count}} 条任务",
+    "deleted": "已删除 {{count}} 条任务",
+    "partial": "{{failed}} 条没改成：{{error}}"
+  },
+  "sort": {
+    "properties": "属性"
+  }
+}

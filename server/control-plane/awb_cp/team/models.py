@@ -476,7 +476,7 @@ class TeamPin(ControlBase):
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
     user_id: Mapped[str] = _id()
-    #: issue / project
+    #: issue / project / view（保存的任务视图）
     item_type: Mapped[str] = mapped_column(String(16), nullable=False)
     item_id: Mapped[str] = _id()
     position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))

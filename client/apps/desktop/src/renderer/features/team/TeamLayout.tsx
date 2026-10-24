@@ -75,7 +75,7 @@ export const TEAM_NAV_FOOTER: NavItem[] = [
 
 interface TeamPinItem {
   id: string;
-  item_type: 'issue' | 'project';
+  item_type: 'issue' | 'project' | 'view';
   item_id: string;
   title?: string;
 }
@@ -95,6 +95,13 @@ function NavRow({ to, icon: Icon, label, count }: { to: string; icon: LucideIcon
   );
 }
 
+/** 置顶项的页面：任务 / 项目详情；保存的视图打开任务页并选中它。 */
+function pinPath(pin: TeamPinItem): string {
+  const id = encodeURIComponent(pin.item_id);
+  if (pin.item_type === 'view') return `issues?view=${id}`;
+  return `${pin.item_type === 'project' ? 'projects' : 'issues'}/${id}`;
+}
+
 function useTeamPins(spaceId: string): TeamPinItem[] {
   const [pins, setPins] = useState<TeamPinItem[]>([]);
   const refresh = useCallback(() => {
@@ -105,7 +112,8 @@ function useTeamPins(spaceId: string): TeamPinItem[] {
   }, [spaceId]);
   useEffect(refresh, [refresh]);
   useTeamEvents((e) => {
-    if (e.type === 'reset' || (e.type.startsWith('pin:') && (!e.space_id || e.space_id === spaceId))) refresh();
+    // 保存的视图改名 / 删除也会改置顶的标题或把它摘掉
+    if (e.type === 'reset' || ((e.type.startsWith('pin:') || e.type.startsWith('issue_view:')) && (!e.space_id || e.space_id === spaceId))) refresh();
   });
   return pins;
 }
@@ -170,7 +178,7 @@ export function TeamLayout() {
                     {pins.map((pin) => (
                       <NavRow
                         key={pin.id}
-                        to={teamPath(spaceId, `${pin.item_type === 'project' ? 'projects' : 'issues'}/${encodeURIComponent(pin.item_id)}`)}
+                        to={teamPath(spaceId, pinPath(pin))}
                         icon={Pin}
                         label={pin.title || pin.item_id}
                       />

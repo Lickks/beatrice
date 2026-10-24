@@ -19,7 +19,7 @@
 
 置顶（个人）：
 
-- ``GET    /team/v1/spaces/{id}/pins`` / ``POST`` ``{item_type: issue|project, item_id}``
+- ``GET    /team/v1/spaces/{id}/pins`` / ``POST`` ``{item_type: issue|project|view, item_id}``（view = 保存的任务视图）
 - ``PUT    /team/v1/spaces/{id}/pins/reorder``   ``{items: [{id, position}]}``
 - ``DELETE /team/v1/pins/{pin_id}``
 
@@ -69,7 +69,7 @@ MAX_SLUG = 64
 MAX_NAME = 128
 MAX_ICON = 256
 CANDIDATE_LIMIT = 20
-PIN_TYPES = ("issue", "project")
+PIN_TYPES = ("issue", "project", "view")
 
 #: Multica server/internal/handler/reserved_slugs.json，品牌名换成 beatrice
 RESERVED_SLUGS = frozenset(
@@ -162,9 +162,10 @@ def member_view(member: tm.TeamMember, user: cm.User | None) -> dict[str, Any]:
 
 
 def pin_views(session: Session, rows: list[tm.TeamPin]) -> list[dict[str, Any]]:
-    """置顶视图带 ``title``：任务是「前缀-编号 标题」，项目是项目名；对象已删时为空串。"""
+    """置顶视图带 ``title``：任务是「前缀-编号 标题」，项目是项目名，保存的视图是视图名；对象已删时为空串。"""
     issue_ids = [r.item_id for r in rows if r.item_type == "issue"]
     project_ids = [r.item_id for r in rows if r.item_type == "project"]
+    view_ids = [r.item_id for r in rows if r.item_type == "view"]
     titles: dict[str, str] = {}
     if issue_ids:
         for issue_id, number, title, prefix in session.execute(
@@ -176,6 +177,10 @@ def pin_views(session: Session, rows: list[tm.TeamPin]) -> list[dict[str, Any]]:
     if project_ids:
         titles.update(session.execute(
             select(tm.TeamProject.id, tm.TeamProject.title).where(tm.TeamProject.id.in_(project_ids))
+        ).tuples().all())
+    if view_ids:
+        titles.update(session.execute(
+            select(tm.TeamIssueView.id, tm.TeamIssueView.name).where(tm.TeamIssueView.id.in_(view_ids))
         ).tuples().all())
     return [{**_pin_view(r), "title": titles.get(r.item_id, "")} for r in rows]
 
@@ -446,10 +451,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             if item_type not in PIN_TYPES:
-                raise TeamError("item_type must be 'issue' or 'project'", "team_pin_item_invalid")
-            model = tm.TeamIssue if item_type == "issue" else tm.TeamProject
+                raise TeamError("item_type must be 'issue', 'project' or 'view'", "team_pin_item_invalid")
+            model = {"issue": tm.TeamIssue, "project": tm.TeamProject, "view": tm.TeamIssueView}[item_type]
             item = session.get(model, item_id) if item_id else None
-            if item is None or item.space_id != space_id:
+            if item is None or item.space_id != space_id or (
+                    item_type == "view" and not (item.shared or item.user_id == user["id"])):
                 raise TeamNotFound(f"{item_type} not found", f"team_{item_type}_not_found")
             exists = session.scalar(select(tm.TeamPin.id).where(
                 tm.TeamPin.space_id == space_id, tm.TeamPin.user_id == user["id"],

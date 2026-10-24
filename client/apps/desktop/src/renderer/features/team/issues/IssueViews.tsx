@@ -2,12 +2,13 @@
  * 任务的列表视图（按状态分组）与看板视图（按状态分列，拖拽改状态、列内拖拽改 position）。
  * 看板用原生拖放：SortableList 只支持单列重排，跨列移动用不上。
  */
-import { CalendarDays } from 'lucide-react';
+import { CalendarDays, CalendarPlus, FolderKanban } from 'lucide-react';
 import { useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
+import { ChildProgress, PropertyValue } from '../issue-views/display';
 import { useIssueCatalog } from './catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { ActorAvatar, LabelChips, useStatusLabel } from './pickers';
@@ -24,13 +25,55 @@ function AssigneeBadge({ issue }: { issue: TeamIssue }) {
   );
 }
 
-function DueDate({ value }: { value: string | null }) {
+function DueDate({ value, start = false }: { value: string | null; start?: boolean }) {
   if (!value) return null;
+  const Icon = start ? CalendarPlus : CalendarDays;
   return (
     <span className="inline-flex shrink-0 items-center gap-1 text-xs text-[var(--text-tertiary)]">
-      <CalendarDays className="h-3 w-3" />
+      <Icon className="h-3 w-3" />
       {value}
     </span>
+  );
+}
+
+/** 卡片 / 行上显示哪些属性（照 Multica CardProperties）；不给按默认。 */
+export interface CardDisplay {
+  card: Partial<Record<'priority' | 'description' | 'assignee' | 'startDate' | 'dueDate' | 'project' | 'labels' | 'childProgress', boolean>>;
+  /** 显示值的自定义属性 */
+  propertyIds?: string[];
+}
+
+const DEFAULT_DISPLAY: CardDisplay = { card: { priority: true, assignee: true, dueDate: true, labels: true } };
+
+function ProjectBadge({ id }: { id: string | null }) {
+  const project = useIssueCatalog().projects.find((p) => p.id === id);
+  if (!project) return null;
+  return (
+    <span className="inline-flex min-w-0 shrink items-center gap-1 text-xs text-[var(--text-tertiary)]">
+      {project.icon ? <span>{project.icon}</span> : <FolderKanban className="h-3 w-3" />}
+      <span className="truncate">{project.title}</span>
+    </span>
+  );
+}
+
+function CardProperties({ issue, display }: { issue: TeamIssue; display: CardDisplay }) {
+  const catalog = useIssueCatalog();
+  const props = (display.propertyIds ?? [])
+    .map((id) => catalog.properties.find((p) => p.id === id))
+    .filter((p): p is NonNullable<typeof p> => !!p && issue.properties?.[p.id] !== undefined);
+  return (
+    <>
+      {display.card.project && <ProjectBadge id={issue.project_id} />}
+      {display.card.labels && issue.labels.length > 0 && <LabelChips labels={issue.labels} />}
+      {display.card.childProgress && <ChildProgress issue={issue} />}
+      {display.card.startDate && <DueDate value={issue.start_date} start />}
+      {display.card.dueDate && <DueDate value={issue.due_date} />}
+      {props.map((p) => (
+        <span key={p.id} className="inline-flex max-w-40 items-center gap-1 text-xs text-[var(--text-tertiary)]" title={p.name}>
+          <PropertyValue property={p} issue={issue} />
+        </span>
+      ))}
+    </>
   );
 }
 
@@ -69,12 +112,19 @@ export function IssueListView({
   onOpen,
   grouped = true,
   ordered,
+  display,
+  selected,
+  onSelect,
 }: {
   issues: TeamIssue[];
   onOpen: (issue: TeamIssue) => void;
   grouped?: boolean;
   /** 分组顺序（工作流的列）；没给按状态库分类 */
   ordered?: TeamStatus[];
+  display?: CardDisplay;
+  /** 给了就在行首显示勾选框（批量操作） */
+  selected?: Set<string>;
+  onSelect?: (ids: string[], on: boolean) => void;
 }) {
   const catalog = useIssueCatalog();
   const label = useStatusLabel();
@@ -95,7 +145,14 @@ export function IssueListView({
             </header>
           )}
           {g.issues.map((issue) => (
-            <IssueRow key={issue.id} issue={issue} onOpen={onOpen} />
+            <IssueRow
+              key={issue.id}
+              issue={issue}
+              onOpen={onOpen}
+              display={display}
+              selected={selected?.has(issue.id)}
+              onSelect={onSelect && ((on) => onSelect([issue.id], on))}
+            />
           ))}
         </section>
       ))}
@@ -103,28 +160,54 @@ export function IssueListView({
   );
 }
 
-export function IssueRow({ issue, onOpen }: { issue: TeamIssue; onOpen: (issue: TeamIssue) => void }) {
+export function IssueRow({
+  issue,
+  onOpen,
+  display = DEFAULT_DISPLAY,
+  selected,
+  onSelect,
+}: {
+  issue: TeamIssue;
+  onOpen: (issue: TeamIssue) => void;
+  display?: CardDisplay;
+  selected?: boolean;
+  onSelect?: (on: boolean) => void;
+}) {
+  const { t } = useTranslation('teamIssueViews');
   const catalog = useIssueCatalog();
   return (
-    <button
-      type="button"
+    <div
       role="listitem"
       data-issue-id={issue.id}
-      className="flex h-9 w-full items-center gap-2 border-b border-[var(--border-default)] px-4 text-left text-sm hover:bg-[var(--surface-hover)]"
-      onClick={() => onOpen(issue)}
-    >
-      <PriorityIcon priority={issue.priority} />
-      <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
-      <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
-      <span className="min-w-0 flex-1 truncate">{issue.title}</span>
-      {issue.labels.length > 0 && (
-        <span className="hidden shrink-0 md:flex">
-          <LabelChips labels={issue.labels} />
-        </span>
+      className={cn(
+        'group flex h-9 w-full items-center border-b border-[var(--border-default)] text-sm hover:bg-[var(--surface-hover)]',
+        selected && 'bg-[var(--surface-hover-soft)]',
       )}
-      <DueDate value={issue.due_date} />
-      <AssigneeBadge issue={issue} />
-    </button>
+    >
+      {onSelect && (
+        <input
+          type="checkbox"
+          aria-label={t('selectIssue', { id: issue.identifier })}
+          className={cn('ml-3 shrink-0', !selected && 'opacity-0 group-hover:opacity-100 focus:opacity-100')}
+          checked={!!selected}
+          onChange={(e) => onSelect(e.target.checked)}
+        />
+      )}
+      <button
+        type="button"
+        className={cn('flex h-full min-w-0 flex-1 items-center gap-2 pr-4 text-left', onSelect ? 'pl-2' : 'pl-4')}
+        onClick={() => onOpen(issue)}
+      >
+        {display.card.priority && <PriorityIcon priority={issue.priority} />}
+        <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
+        <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
+        <span className="min-w-0 flex-1 truncate">{issue.title}</span>
+        <span className="hidden min-w-0 shrink items-center gap-2 md:flex">
+          <CardProperties issue={issue} display={display} />
+        </span>
+        {display.card.assignee && <AssigneeBadge issue={issue} />}
+      </button>
+    </div>
   );
 }
 
@@ -148,9 +231,11 @@ export function IssueBoardView({
   onMove,
   reorderable,
   ordered,
+  display,
 }: {
   issues: TeamIssue[];
   onOpen: (issue: TeamIssue) => void;
+  display?: CardDisplay;
   /** 拖到某列某处：status 变了就是改状态；reorderable 时带 position */
   onMove: (issue: TeamIssue, status: string, position: number | undefined) => void;
   /** 列内能否拖拽排序（只在「手动排序」时） */
@@ -216,6 +301,7 @@ export function IssueBoardView({
                   )}
                   <IssueCard
                     issue={issue}
+                    display={display}
                     dragging={dragId === issue.id}
                     onOpen={onOpen}
                     onDragStart={() => setDragId(issue.id)}
@@ -239,12 +325,14 @@ export function IssueBoardView({
 
 function IssueCard({
   issue,
+  display = DEFAULT_DISPLAY,
   dragging,
   onOpen,
   onDragStart,
   onDragEnd,
 }: {
   issue: TeamIssue;
+  display?: CardDisplay;
   dragging: boolean;
   onOpen: (issue: TeamIssue) => void;
   onDragStart: () => void;
@@ -268,18 +356,18 @@ function IssueCard({
       )}
     >
       <span className="flex items-center gap-1.5 text-xs text-[var(--text-tertiary)]">
-        <PriorityIcon priority={issue.priority} />
+        {display.card.priority && <PriorityIcon priority={issue.priority} />}
         {issue.identifier}
         <span className="flex-1" />
-        <AssigneeBadge issue={issue} />
+        {display.card.assignee && <AssigneeBadge issue={issue} />}
       </span>
       <span className="line-clamp-2">{issue.title}</span>
-      {(issue.labels.length > 0 || issue.due_date) && (
-        <span className="flex flex-wrap items-center gap-1.5">
-          <LabelChips labels={issue.labels} />
-          <DueDate value={issue.due_date} />
-        </span>
+      {display.card.description && issue.description && (
+        <span className="line-clamp-2 text-xs text-[var(--text-tertiary)]">{issue.description}</span>
       )}
+      <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
+        <CardProperties issue={issue} display={display} />
+      </span>
     </button>
   );
 }

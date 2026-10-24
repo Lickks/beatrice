@@ -1,0 +1,127 @@
+{
+  "bar": "Saved views",
+  "all": "All issues",
+  "personal": "Personal",
+  "team": "Team",
+  "shared": "Shared",
+  "save": "Save",
+  "saveAs": "Save as new view",
+  "saveView": "Save view",
+  "manage": "Manage views",
+  "saveTitle": "Save view",
+  "name": "View name",
+  "namePlaceholder": "e.g. Urgent bugs",
+  "shareWithTeam": "Share with the team",
+  "saveHint": "Saves the current filters, sort, grouping, layout and display settings.",
+  "cancel": "Cancel",
+  "saveSubmit": "Save",
+  "manageTitle": "Manage views",
+  "pin": "Pin to sidebar",
+  "unpin": "Unpin",
+  "delete": "Delete",
+  "deleteTitle": "Delete view?",
+  "deleteDescription": "\"{{name}}\" will be deleted for everyone who can see it.",
+  "empty": "No saved views yet.",
+  "close": "Close",
+  "selectAll": "Select all",
+  "selectIssue": "Select {{id}}",
+  "mode": {
+    "table": "Table",
+    "swimlane": "Swimlanes",
+    "gantt": "Gantt"
+  },
+  "column": {
+    "title": "Title",
+    "identifier": "ID",
+    "status": "Status",
+    "priority": "Priority",
+    "assignee": "Assignee",
+    "labels": "Labels",
+    "project": "Project",
+    "start_date": "Start date",
+    "due_date": "Due date",
+    "created_at": "Created",
+    "updated_at": "Updated",
+    "child_progress": "Sub-issues",
+    "creator": "Creator"
+  },
+  "display": {
+    "label": "Display",
+    "swimlane": "Swimlanes by",
+    "showSubIssues": "Show sub-issues",
+    "columns": "Columns",
+    "cardProperties": "Card properties",
+    "hiddenColumns": "Visible columns"
+  },
+  "card": {
+    "priority": "Priority",
+    "description": "Description",
+    "assignee": "Assignee",
+    "startDate": "Start date",
+    "dueDate": "Due date",
+    "project": "Project",
+    "labels": "Labels",
+    "childProgress": "Sub-issue progress"
+  },
+  "swimlane": {
+    "by": {
+      "assignee": "Assignee",
+      "project": "Project",
+      "parent": "Parent"
+    },
+    "none": {
+      "assignee": "No assignee",
+      "project": "No project",
+      "parent": "No parent issue"
+    },
+    "parentUnknown": "Parent issue not in this list"
+  },
+  "gantt": {
+    "zoom": "Zoom",
+    "day": "Day",
+    "week": "Week",
+    "month": "Month",
+    "issue": "Issue",
+    "undated": "No dates"
+  },
+  "filter": {
+    "property": "Properties",
+    "propertyValue": "Value of {{name}}",
+    "propertyValuePlaceholder": "Type a value, Enter to add",
+    "noValue": "No value",
+    "date": "Date",
+    "dateField": {
+      "created": "Created",
+      "updated": "Updated"
+    },
+    "from": "From",
+    "to": "To",
+    "clear": "Clear",
+    "working": "Agents working",
+    "clearOne": "Clear {{name}} filter",
+    "active": "Active filters"
+  },
+  "batch": {
+    "label": "Bulk actions",
+    "selected": "{{count}} selected",
+    "clear": "Clear selection",
+    "status": "Status",
+    "priority": "Priority",
+    "assignee": "Assignee",
+    "project": "Project",
+    "addLabel": "Add label",
+    "removeLabel": "Remove label",
+    "dueDate": "Due date",
+    "clearDue": "Clear",
+    "apply": "Apply",
+    "delete": "Delete",
+    "deleteTitle": "Delete {{count}} issues?",
+    "deleteDescription": "The {{count}} selected issues and their comments will be deleted. This cannot be undone.",
+    "updated": "Updated {{count}} issues",
+    "deleted": "Deleted {{count}} issues",
+    "partial": "{{failed}} could not be changed: {{error}}"
+  },
+  "sort": {
+    "properties": "Properties"
+  }
+}

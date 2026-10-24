@@ -8,6 +8,8 @@
 - ``GET    /team/v1/spaces/{id}/issues``         列表（筛选、排序、分页，见 :func:`query_issues`）→ ``{issues, total}``
 - ``GET    /team/v1/spaces/{id}/my-issues?scope=assigned|created|involved`` 同上，限定「我的」
 - ``POST   /team/v1/spaces/{id}/issues``         新建 → issue 视图 + ``trigger_outcomes``
+- ``POST   /team/v1/spaces/{id}/issues/batch``   批量改 ``{issue_ids, fields, suppress_run}`` → ``{results, updated}``
+- ``POST   /team/v1/spaces/{id}/issues/batch-delete`` ``{issue_ids}`` → ``{results, deleted}``
 - ``GET    /team/v1/issues/{id}``                详情（多 ``attachments``、``reactions``）
 - ``PATCH  /team/v1/issues/{id}``                改（只改给出的字段，``null`` 清空）→ issue 视图 + ``trigger_outcomes``；
   ``duplicate_of_issue_id`` 标为重复（状态同时改 cancelled，见 :func:`_prepare_duplicate_mark`）
@@ -74,6 +76,11 @@ MAX_ACTIVE_PROPERTIES = 20
 MAX_LIST_VALUES = 20
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 SORTS = ("position", "priority", "created_at", "updated_at", "due_date", "start_date", "title", "status")
+#: 「有数字员工在工作」：任务上有这些状态的运行（不含 deferred）
+WORKING_RUN_STATUSES = ("queued", "dispatched", "running", "waiting_local_directory")
+#: 自定义属性筛选里表示「没填」的值（照 Multica NO_PROPERTY_VALUE）
+NO_PROPERTY_VALUE = "__none__"
+MAX_BATCH = 500
 
 
 # ---------------------------------------------------------------------------
@@ -805,9 +812,14 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     - ``project``：项目 id 列表，含 ``none``；``label``：标签 id 列表（有任一即算）
     - ``parent_id``：父任务 id，``none`` = 只要顶层
     - ``q``：标题（各词都包含）或编号（``12`` / ``#12`` / ``ABC-12``）
+    - ``property``：可重复，``<属性 id>:<值>``；同一属性多值 OR、不同属性 AND；值 ``__none__`` = 没填
+      （照 Multica：select 比 option id，multi_select 含任一即算，checkbox 比 ``true``/``false``，数字按数值比）
+    - ``created_from`` / ``created_to`` / ``updated_from`` / ``updated_to``：``YYYY-MM-DD``（UTC 日期，含两端）
+    - ``working=true``：只要有数字员工正在处理的（有排队 / 已派发 / 运行中 / 等本地目录的运行）
 
-    排序 ``sort`` = position（默认，升序）| priority | created_at | updated_at | due_date | start_date | title | status，
-    ``direction`` = asc|desc；分页 ``limit``（默认 100，最大 500）、``offset``。返回 ``{issues, total}``。
+    排序 ``sort`` = position（默认，升序）| priority | created_at | updated_at | due_date | start_date | title | status
+    | ``property:<属性 id>``（没填的排最后；select 按选项顺序），``direction`` = asc|desc；
+    分页 ``limit``（默认 100，最大 500）、``offset``。返回 ``{issues, total}``，每条多带 ``child_progress {total, done}``。
     """
     I = tm.TeamIssue
     conds: list[Any] = [I.space_id == space_id]
@@ -862,15 +874,29 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
         if m:
             ors.append(I.number == int(m.group(1)))
         conds.append(or_(*ors))
+    if prop_filters := _property_filters(params):
+        conds.append(I.id.in_(_property_matches(session, space_id, prop_filters) or [""]))
+    for field in ("created", "updated"):
+        col = getattr(I, f"{field}_at")
+        if v := _date(params.get(f"{field}_from"), f"{field}_from"):
+            conds.append(col >= v)
+        if v := _date(params.get(f"{field}_to"), f"{field}_to"):
+            conds.append(col < f"{v}T99")  # 当天任何时刻都 < "YYYY-MM-DDT99"
+    if str(params.get("working") or "").lower() in ("1", "true"):
+        conds.append(I.id.in_(select(tm.TeamRun.issue_id).where(
+            tm.TeamRun.space_id == space_id, tm.TeamRun.status.in_(WORKING_RUN_STATUSES))))
 
     sort = params.get("sort") or "position"
-    if sort not in SORTS:
-        raise _bad(f"sort must be one of {', '.join(SORTS)}")
+    prop_sort = _sort_property(session, space_id, sort)
+    if sort not in SORTS and prop_sort is None:
+        raise _bad(f"sort must be one of {', '.join(SORTS)} or property:<id>")
     direction = (params.get("direction") or "asc").lower()
     if direction not in ("asc", "desc"):
         raise _bad("direction must be asc or desc")
-    if sort == "priority":
-        key: Any = case(PRIORITY_INT, value=I.priority, else_=0)
+    if prop_sort is not None:
+        key: Any = _property_sort_key(prop_sort)
+    elif sort == "priority":
+        key = case(PRIORITY_INT, value=I.priority, else_=0)
         direction = {"asc": "desc", "desc": "asc"}[direction]  # 升序 = 最紧急在前
     elif sort == "status":
         order = {k: s.position for k, s in statuses.items()}
@@ -880,7 +906,7 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     if sort == "position":
         direction = "asc"
     order_by: list[Any] = []
-    if sort in ("due_date", "start_date"):
+    if sort in ("due_date", "start_date") or prop_sort is not None:
         order_by.append(key.is_(None))  # 空值永远在最后
     order_by += [key.asc() if direction == "asc" else key.desc(), I.created_at.desc(), I.id.desc()]
     try:
@@ -890,7 +916,90 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
         raise _bad("limit and offset must be integers") from error
     total = session.scalar(select(func.count()).select_from(I).where(*conds)) or 0
     rows = list(session.scalars(select(I).where(*conds).order_by(*order_by).limit(limit).offset(offset)))
-    return {"issues": issue_views(session, rows), "total": int(total)}
+    views = issue_views(session, rows)
+    progress = _child_progress(session, rows)
+    for view in views:
+        view["child_progress"] = progress.get(view["id"], {"total": 0, "done": 0})
+    return {"issues": views, "total": int(total)}
+
+
+def _property_filters(params: Any) -> dict[str, list[str]]:
+    raw = params.getlist("property") if hasattr(params, "getlist") else params.get("property")
+    if isinstance(raw, str):
+        raw = [raw]
+    out: dict[str, list[str]] = defaultdict(list)
+    for item in raw or []:
+        prop_id, sep, value = str(item).partition(":")
+        if not sep or not prop_id:
+            raise _bad("property filters must look like <property id>:<value>")
+        out[prop_id].append(value)
+    return out
+
+
+def property_value_matches(value: Any, wanted: str) -> bool:
+    """一个已填的属性值是否命中筛选值（照 Multica issueMatchesPropertyFilters 的等值部分）。"""
+    if wanted == NO_PROPERTY_VALUE:
+        return False
+    if isinstance(value, bool):
+        return wanted == str(value).lower()
+    if isinstance(value, (int, float)):
+        try:
+            return float(wanted) == value
+        except ValueError:
+            return False
+    if isinstance(value, list):
+        return wanted in value
+    return wanted == value
+
+
+def _property_matches(session: Session, space_id: str, filters: dict[str, list[str]]) -> list[str]:
+    """命中全部属性筛选的任务 id。
+    ponytail: 在 Python 里扫一遍团队空间的任务属性；任务量到数万再换成 JSON 索引查询。"""
+    out = []
+    for issue_id, props in session.execute(
+            select(tm.TeamIssue.id, tm.TeamIssue.properties_json).where(tm.TeamIssue.space_id == space_id)):
+        props = props or {}
+        if all((NO_PROPERTY_VALUE in wanted) if pid not in props
+               else any(property_value_matches(props[pid], w) for w in wanted)
+               for pid, wanted in filters.items()):
+            out.append(issue_id)
+    return out
+
+
+def _sort_property(session: Session, space_id: str, sort: str) -> tm.TeamProperty | None:
+    if not sort.startswith("property:"):
+        return None
+    prop = session.get(tm.TeamProperty, sort.removeprefix("property:"))
+    if prop is None or prop.space_id != space_id:
+        raise _bad("sort property not found in this team space", "team_property_not_found")
+    return prop
+
+
+def _property_sort_key(prop: tm.TeamProperty) -> Any:
+    value = tm.TeamIssue.properties_json[prop.id]
+    if prop.type == "number":
+        return value.as_float()
+    if prop.type == "checkbox":
+        return value.as_boolean()
+    if prop.type == "select":
+        options = [o["id"] for o in (prop.config_json or {}).get("options", [])]
+        return case({oid: i for i, oid in enumerate(options)}, value=value.as_string(), else_=None) \
+            if options else value.as_string()
+    return value.as_string()
+
+
+def _child_progress(session: Session, issues: list[tm.TeamIssue]) -> dict[str, dict[str, int]]:
+    """子任务进度：total、done（到达 done 类或 closed 类状态）。"""
+    if not issues:
+        return {}
+    closed = [k for k, s in status_map(session, issues[0].space_id).items()
+              if s.category in (CATEGORY_DONE, CATEGORY_CLOSED)]
+    closed += [k for k, c in BUILTIN_CATEGORY.items() if c in (CATEGORY_DONE, CATEGORY_CLOSED) and k not in closed]
+    C = tm.TeamIssue
+    rows = session.execute(
+        select(C.parent_id, func.count(), func.sum(case((C.status.in_(closed), 1), else_=0)))
+        .where(C.parent_id.in_([i.id for i in issues])).group_by(C.parent_id))
+    return {pid: {"total": int(total), "done": int(done or 0)} for pid, total, done in rows}
 
 
 def children(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
@@ -908,6 +1017,74 @@ def children(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
         if (st.category if st else BUILTIN_CATEGORY.get(child.status)) in (CATEGORY_DONE, CATEGORY_CLOSED):
             g["closed"] += 1
     return {"issues": issue_views(session, rows), "groups": list(groups.values())}
+
+
+# ---------------------------------------------------------------------------
+# 批量
+# ---------------------------------------------------------------------------
+
+#: 批量改能给的字段（照 Multica batch-action-toolbar）；标签用增减而不是整组替换
+BATCH_FIELDS = ("status", "priority", "assignee_type", "assignee_id", "project_id", "start_date", "due_date")
+
+
+def _batch_ids(issue_ids: Any) -> list[str]:
+    if not isinstance(issue_ids, list) or not issue_ids:
+        raise _bad("issue_ids must be a non-empty array")
+    if len(issue_ids) > MAX_BATCH:
+        raise _bad(f"at most {MAX_BATCH} issues per batch")
+    return list(dict.fromkeys(map(str, issue_ids)))
+
+
+def _batch_each(session: Session, space_id: str, issue_ids: list[str], fn: Any) -> list[dict[str, Any]]:
+    """逐条执行，每条一个保存点：一条失败只回滚它自己（连同它的动态、事件），结果逐条返回。"""
+    results = []
+    for issue_id in issue_ids:
+        try:
+            with session.begin_nested():
+                get_issue(session, issue_id, space_id)
+                results.append({"issue_id": issue_id, "ok": True, **(fn(issue_id) or {})})
+        except TeamError as error:
+            results.append({"issue_id": issue_id, "ok": False, "error": str(error), "code": error.code})
+    return results
+
+
+def batch_update(
+    session: Session, ctx: TeamContext, space_id: str, issue_ids: Any, fields: Any, *, actor_type: str,
+    actor_id: str, suppress_run: bool = False, run_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """批量改：``fields`` 取 :data:`BATCH_FIELDS` 外加 ``add_label_ids`` / ``remove_label_ids``；
+    每条照常走 :func:`update_issue`（动态、事件、触发都在），返回 ``[{issue_id, ok, issue|error, code, trigger_outcomes}]``。"""
+    ids = _batch_ids(issue_ids)
+    if not isinstance(fields, dict):
+        raise _bad("fields must be an object")
+    unknown = set(fields) - set(BATCH_FIELDS) - {"add_label_ids", "remove_label_ids"}
+    if unknown:
+        raise _bad(f"unknown batch fields: {', '.join(sorted(unknown))}")
+    add, remove = fields.get("add_label_ids") or [], fields.get("remove_label_ids") or []
+    if not isinstance(add, list) or not isinstance(remove, list):
+        raise _bad("add_label_ids / remove_label_ids must be arrays")
+    plain = {k: fields[k] for k in BATCH_FIELDS if k in fields}
+    if not plain and not add and not remove:
+        raise _bad("nothing to change")
+
+    def one(issue_id: str) -> dict[str, Any]:
+        f = dict(plain)
+        if add or remove:
+            current = _snapshot(session, get_issue(session, issue_id))["labels"]
+            f["label_ids"] = [x for x in dict.fromkeys([*current, *map(str, add)]) if x not in set(map(str, remove))]
+        outcomes: list[Any] = []
+        issue = update_issue(session, ctx, issue_id, actor_type=actor_type, actor_id=actor_id, fields=f,
+                             suppress_run=suppress_run, run_id=run_id, outcomes=outcomes)
+        return {"issue": issue_view(session, issue), "trigger_outcomes": outcomes}
+
+    return _batch_each(session, space_id, ids, one)
+
+
+def batch_delete(session: Session, ctx: TeamContext, space_id: str, issue_ids: Any, *, actor_type: str,
+                 actor_id: str) -> list[dict[str, Any]]:
+    ids = _batch_ids(issue_ids)
+    return _batch_each(session, space_id, ids,
+                       lambda issue_id: delete_issue(session, ctx, issue_id, actor_type=actor_type, actor_id=actor_id))
 
 
 # ---------------------------------------------------------------------------
@@ -1038,6 +1215,25 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                                  fields=_issue_body(body), suppress_run=bool(body.get("suppress_run")),
                                  outcomes=outcomes)
             return ok({**issue_detail(session, issue), "trigger_outcomes": outcomes})
+
+    @router.post("/v1/spaces/{space_id}/issues/batch")
+    def batch_update_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                           user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            results = batch_update(session, ctx, space_id, body.get("issue_ids"), body.get("fields"),
+                                   actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                                   suppress_run=bool(body.get("suppress_run")))
+            return ok({"results": results, "updated": sum(1 for r in results if r["ok"])})
+
+    @router.post("/v1/spaces/{space_id}/issues/batch-delete")
+    def batch_delete_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                           user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            results = batch_delete(session, ctx, space_id, body.get("issue_ids"), actor_type=ACTOR_MEMBER,
+                                   actor_id=user["id"])
+            return ok({"results": results, "deleted": sum(1 for r in results if r["ok"])})
 
     @router.get("/v1/issues/{issue_id}")
     def get_issue_route(issue_id: str, user: dict = Depends(current_user)):
