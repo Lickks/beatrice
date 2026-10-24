@@ -1,0 +1,184 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
+const confirm = vi.hoisted(() => vi.fn(async () => true));
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (k: string, o?: Record<string, unknown>) => (o ? `${k}(${Object.values(o).join(',')})` : k),
+    i18n: { language: 'en' },
+  }),
+}));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
+vi.mock('../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1', teamPath: (s: string, p = '') => `/team/${s}/${p}` }));
+vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
+vi.mock('../spaces/useSpace', () => ({
+  useSpace: () => ({ space: { id: 's1', role: 'owner', settings: {} }, refresh: vi.fn() }),
+}));
+vi.mock('../issues/catalog', () => ({
+  useIssueCatalog: () => ({
+    employees: [{ id: 'e1', name: 'Emacs', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true }],
+    members: [{ user_id: 'u-bob', username: 'bob', display_name: 'Bob', role: 'member' }],
+    actorName: () => '',
+  }),
+}));
+
+import { buildWakeupInput, controlKind, describeTrigger, emptyDraft, wakeupState, type Wakeup } from '../wakeups/model';
+import { WakeupsSection } from '../wakeups/WakeupsSection';
+import { WorkspaceWakeups } from '../wakeups/WorkspaceWakeups';
+import { WakeupsSettings } from '../pages/settings/WakeupsSettings';
+
+const t = ((k: string, o?: Record<string, unknown>) => (o ? `${k}(${Object.values(o).join(',')})` : k)) as never;
+
+const rule = (over: Partial<Wakeup> = {}): Wakeup => ({
+  id: 'w1', space_id: 's1', issue_id: 'i1', employee_id: 'e1', employee_name: 'Emacs', created_by: 'u1',
+  created_by_name: 'Alice', created_by_employee: false, source_employee_name: '', source: 'member', kind: 'event',
+  mode: 'once', event_types: ['comment.created'], filter_actor_type: null, filter_actor_id: null, filter_actor_name: '',
+  filter_employee_id: null, filter_employee_name: '', filter_run_id: null, interval_seconds: null, cron_expression: null,
+  timezone: 'UTC', next_fire_at: null, condition: null, enabled: true, disabled_at: null, expires_at: null,
+  expiry_seconds: null, on_timeout: null, timed_out_at: null, system_rule: null, max_fires: null, fire_count: 0,
+  paused_reason: null, revision: 1, last_run_id: null, last_run_status: null, last_error: null, last_checkin_note: null,
+  created_at: '2026-10-24T10:00:00Z', updated_at: '2026-10-24T10:00:00Z', instruction: 'check it', ...over,
+});
+
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+  for (const fn of Object.values(api)) fn.mockReset();
+  api.post.mockResolvedValue({});
+  api.put.mockResolvedValue({});
+  api.patch.mockResolvedValue({});
+  confirm.mockClear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe('wakeup model', () => {
+  const now = new Date('2026-10-24T10:00:00');
+
+  it('maps the create form onto the wakeup API', () => {
+    const base = { ...emptyDraft('e1', 'Asia/Shanghai', now), instruction: ' go ' };
+    expect(buildWakeupInput({ ...base, condition: null }, now)).toEqual({ error: 'missing_condition' });
+    expect(buildWakeupInput({ ...base, condition: 'at', instruction: ' ' }, now)).toEqual({ error: 'instruction_invalid' });
+    expect(buildWakeupInput({ ...base, condition: 'at', atPreset: '10m' }, now)).toEqual({
+      input: { employee_id: 'e1', instruction: 'go', kind: 'at', mode: 'once', at: new Date(now.getTime() + 600_000).toISOString() },
+    });
+    const weekly = buildWakeupInput({ ...base, condition: 'recurring', recurrence: 'weekdays' }, now);
+    expect(weekly).toMatchObject({ input: { kind: 'cron', cron_expression: '0 9 * * 1-5', timezone: 'Asia/Shanghai', mode: 'continuous' } });
+    expect(buildWakeupInput({ ...base, condition: 'reply', replyActor: { type: 'member', id: 'u-bob' } }, now)).toEqual({
+      input: {
+        employee_id: 'e1', instruction: 'go', kind: 'event', mode: 'once', expires_in_seconds: 7 * 86400, on_timeout: 'wake',
+        event_types: ['comment.created'], filter_actor_type: 'member', filter_actor_id: 'u-bob',
+      },
+    });
+    expect(buildWakeupInput({ ...base, condition: 'run_end', runEmployeeId: 'e2', mode: 'continuous', maxFires: 5 }, now)).toMatchObject({
+      input: { event_types: ['run.completed', 'run.failed', 'run.cancelled'], filter_employee_id: 'e2', max_fires: 5 },
+    });
+    expect(buildWakeupInput({ ...base, condition: 'custom' }, now)).toEqual({ error: 'missing_events' });
+  });
+
+  it('describes triggers and rule states', () => {
+    expect(describeTrigger(t, rule())).toBe('conditions.comment_created(agent_subject)');
+    expect(describeTrigger(t, rule({ kind: 'every', interval_seconds: 3600 }))).toBe('hourly');
+    expect(describeTrigger(t, rule({ kind: 'cron', cron_expression: '0 9 * * *' }))).toBe('daily');
+    expect(describeTrigger(t, rule({ event_types: ['run.completed', 'run.failed', 'run.cancelled'], filter_employee_name: 'Bot' })))
+      .toBe('conditions.run_end(Bot)');
+    expect(describeTrigger(t, rule({ condition: { type: 'children_done', stage: 2 } }))).toBe('cond.children_stage(2)');
+    expect(wakeupState(rule())).toBe('waiting');
+    expect(wakeupState(rule({ enabled: false, last_run_id: 'r1' }))).toBe('triggered');
+    expect(wakeupState(rule({ enabled: false, paused_reason: 'rate' }))).toBe('paused');
+    expect(wakeupState(rule(), true)).toBe('issue_closed');
+    expect(controlKind(rule(), false)).toBe('switch');
+    expect(controlKind(rule({ enabled: false, last_run_id: 'r1', last_run_status: 'queued' }), false)).toBe('withdraw');
+    expect(controlKind(rule({ enabled: false, last_run_id: 'r1', last_run_status: 'completed' }), false)).toBe('resubscribe');
+    expect(controlKind(rule({ kind: 'at', enabled: false, last_run_id: 'r1', last_run_status: 'completed' }), false)).toBe('reschedule');
+  });
+});
+
+describe('WakeupsSection', () => {
+  it('lists current rules, folds history, toggles and runs the system rule', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/system-wakeups/child_done'))
+        return { id: null, revision: 0, enabled: true, space_enabled: true, instruction: '', default_instruction: 'merge',
+          customized: false, paused_reason: null, observed: { total: 2, closed: 1 }, target: { type: 'employee', id: 'e1', name: 'Emacs' },
+          issue_closed: false };
+      if (path.endsWith('/runs')) return [];
+      return [rule(), rule({ id: 'w2', enabled: false, disabled_at: '2026-10-24T11:00:00Z' })];
+    });
+    render(<WakeupsSection issueId="i1" />);
+    await waitFor(() => expect(screen.getAllByTestId('wakeup-row')).toHaveLength(1));
+    expect(screen.getByTestId('wakeup-system-row')).toBeTruthy();
+    fireEvent.click(screen.getByText('ended(1)'));
+    expect(screen.getAllByTestId('wakeup-row')).toHaveLength(2);
+    fireEvent.click(screen.getAllByRole('switch', { name: 'toggle(Emacs)' })[0]);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups/w1/disable'));
+    fireEvent.click(screen.getByRole('switch', { name: 'system.toggle' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/issues/i1/system-wakeups/child_done', { enabled: false }));
+  });
+
+  it('creates a reply wakeup from the form', async () => {
+    api.get.mockImplementation(async (path: string) => (path.endsWith('child_done') ? Promise.reject(new Error('x')) : []));
+    render(<WakeupsSection issueId="i1" defaultEmployeeId="e1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'create.open' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('create.when'), { target: { value: 'reply' } });
+    fireEvent.change(within(dialog).getByLabelText('create.from'), { target: { value: 'member:u-bob' } });
+    fireEvent.change(within(dialog).getByLabelText('instruction_title'), { target: { value: 'answer Bob' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'create.submit' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups', expect.objectContaining({
+        employee_id: 'e1', instruction: 'answer Bob', kind: 'event', event_types: ['comment.created'],
+        filter_actor_type: 'member', filter_actor_id: 'u-bob',
+      })),
+    );
+  });
+});
+
+describe('WorkspaceWakeups', () => {
+  it('shows scope counts and batch-disables selected rules', async () => {
+    const row = (id: string) => ({ ...rule({ id }), issue_identifier: 'S-1', issue_title: 'Sim', issue_status: 'todo',
+      issue_open: true, group: 'active', run_status: null, run_id: null, runs_7d: 3 });
+    api.get.mockResolvedValue({ wakeups: [row('w1'), row('w2')], total: 2, counts: { active: 2, paused: 1, ended: 0 }, offset: 0, limit: 50 });
+    render(
+      <MemoryRouter>
+        <WorkspaceWakeups />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getAllByTestId('wakeup-inventory-row')).toHaveLength(2));
+    expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/wakeups?scope=active&offset=0&limit=50');
+    fireEvent.click(screen.getByLabelText('inventory.select_page'));
+    fireEvent.click(screen.getByRole('button', { name: 'inventory.disable_selected' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups/w2/disable');
+    fireEvent.click(screen.getByRole('tab', { name: /inventory.scopes.paused/ }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/wakeups?scope=paused&offset=0&limit=50'));
+  });
+});
+
+describe('WakeupsSettings', () => {
+  it('turns the child_done default off and saves the default instruction', async () => {
+    render(<WakeupsSettings />);
+    fireEvent.click(screen.getByRole('switch', { name: 'settings.child_done' }));
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { system_wakeup_child_done: false } }),
+    );
+    fireEvent.change(screen.getByLabelText('settings.instruction'), { target: { value: 'wrap up' } });
+    fireEvent.click(screen.getByRole('button', { name: 'settings.save' }));
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { system_wakeup_child_done_instruction: 'wrap up' } }),
+    );
+  });
+});

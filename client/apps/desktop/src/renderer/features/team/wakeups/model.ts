@@ -1,0 +1,348 @@
+/**
+ * 事件唤醒（第 19 项）的接口形状、文案拼装与新建表单的映射。接口见 server/control-plane/awb_cp/team/wakeups.py。
+ * 行为照 Multica issues/components/wakeup-presentation.ts、wakeup-draft.ts。
+ */
+import type { TFunction } from 'i18next';
+
+export type WakeupKind = 'event' | 'at' | 'every' | 'cron';
+export type WakeupSource = 'member' | 'employee' | 'system';
+
+export type WakeupCondition =
+  | { type: 'issue_field'; field: 'status'; value: string }
+  | { type: 'issue_field'; field: 'assignee'; assignee_type: string; assignee_id: string }
+  | { type: 'issue_field'; field: 'label'; label_id: string }
+  | { type: 'issue_field'; field: 'property'; property_id: string; value: unknown }
+  | { type: 'children_done'; stage?: number; each_stage?: boolean }
+  | { type: 'pull_request'; event: 'checks_finished' | 'merged' }
+  | { type: 'other_issue'; issue_id: string; state: 'done' | 'ended' | 'in_review'; identifier?: string };
+
+export interface Wakeup {
+  id: string;
+  space_id: string;
+  issue_id: string;
+  employee_id: string | null;
+  employee_name: string;
+  created_by: string | null;
+  created_by_name: string;
+  created_by_employee: boolean;
+  source_employee_name: string;
+  source: WakeupSource;
+  kind: WakeupKind;
+  mode: 'once' | 'continuous';
+  event_types: string[];
+  filter_actor_type: string | null;
+  filter_actor_id: string | null;
+  filter_actor_name: string;
+  filter_employee_id: string | null;
+  filter_employee_name: string;
+  filter_run_id: string | null;
+  interval_seconds: number | null;
+  cron_expression: string | null;
+  timezone: string;
+  next_fire_at: string | null;
+  condition: WakeupCondition | null;
+  enabled: boolean;
+  disabled_at: string | null;
+  expires_at: string | null;
+  expiry_seconds: number | null;
+  on_timeout: 'end' | 'wake' | null;
+  timed_out_at: string | null;
+  system_rule: string | null;
+  max_fires: number | null;
+  fire_count: number;
+  paused_reason: 'max_fires' | 'loop' | 'rate' | null;
+  revision: number;
+  last_run_id: string | null;
+  last_run_status: string | null;
+  last_error: string | null;
+  last_checkin_note: string | null;
+  created_at: string;
+  updated_at: string;
+  instruction?: string;
+}
+
+export interface WakeupRunRow {
+  id: string;
+  status: string;
+  created_at: string;
+  checkin_note: string;
+  triggers: string[];
+  commented: boolean;
+}
+
+export interface InventoryRow extends Wakeup {
+  issue_identifier: string;
+  issue_title: string;
+  issue_status: string;
+  issue_open: boolean;
+  group: WakeupScope;
+  run_status: string | null;
+  run_id: string | null;
+  runs_7d: number;
+}
+
+export type WakeupScope = 'active' | 'paused' | 'ended';
+
+export interface Inventory {
+  wakeups: InventoryRow[];
+  total: number;
+  counts: Record<WakeupScope, number>;
+  offset: number;
+  limit: number;
+}
+
+export interface SystemChildDone {
+  id: string | null;
+  revision: number;
+  enabled: boolean;
+  space_enabled: boolean;
+  instruction: string;
+  default_instruction: string;
+  customized: boolean;
+  paused_reason: string | null;
+  observed: { total: number; closed: number; stage?: number; next_stage?: number; all?: boolean };
+  target: { type: string; id: string; name: string } | null;
+  issue_closed: boolean;
+}
+
+export const wakeupsPath = (issueId: string) => `/team/v1/issues/${encodeURIComponent(issueId)}/wakeups`;
+export const wakeupPath = (issueId: string, id: string) => `${wakeupsPath(issueId)}/${encodeURIComponent(id)}`;
+export const childDonePath = (issueId: string) =>
+  `/team/v1/issues/${encodeURIComponent(issueId)}/system-wakeups/child_done`;
+
+export const ACTIVE_RUN = ['queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory'];
+export const RUN_END_EVENTS = ['run.completed', 'run.failed', 'run.cancelled'];
+/** 服务端能捕获的事件（与 wakeups.py EVENT_TYPES 同序） */
+export const EVENT_TYPES = [
+  'run.queued',
+  'run.dispatched',
+  'run.started',
+  'run.deferred',
+  'run.waiting_local_directory',
+  'run.completed',
+  'run.failed',
+  'run.cancelled',
+  'issue.updated',
+  'issue.status_changed',
+  'issue.assignee_changed',
+  'issue.parent_changed',
+  'issue.project_changed',
+  'issue.labels_changed',
+  'issue.properties_changed',
+  'comment.created',
+  'comment.updated',
+  'comment.deleted',
+  'reaction.added',
+  'attachment.attached',
+] as const;
+
+export const isActiveRun = (status?: string | null) => !!status && ACTIVE_RUN.includes(status);
+
+/** 当前组：开着的，或它起的运行还没结束（Multica isCurrentWakeup）。 */
+export const isCurrentWakeup = (w: Wakeup) => w.enabled || isActiveRun(w.last_run_status);
+
+export type RuleState =
+  | 'issue_closed'
+  | 'waiting'
+  | 'scheduled'
+  | 'paused'
+  | 'timed_out'
+  | 'disabled'
+  | 'triggered'
+  | 'expired'
+  | 'inactive';
+
+export function wakeupState(w: Wakeup, closed = false, now = Date.now()): RuleState {
+  if (closed) return 'issue_closed';
+  if (w.enabled) return w.kind === 'event' ? 'waiting' : 'scheduled';
+  if (w.paused_reason) return 'paused';
+  if (w.timed_out_at) return 'timed_out';
+  if (w.disabled_at) return 'disabled';
+  if (w.last_run_id) return 'triggered';
+  if (w.kind === 'at' && w.next_fire_at && Date.parse(w.next_fire_at) <= now) return 'expired';
+  return 'inactive';
+}
+
+/** 开关区该显示什么（Multica WakeupControl）。 */
+export function controlKind(w: Wakeup, closed: boolean): 'switch' | 'withdraw' | 'reschedule' | 'resubscribe' {
+  const status = w.last_run_status ?? '';
+  const canDisable = !w.disabled_at && (w.enabled || ['queued', 'deferred'].includes(status));
+  const consumed = !w.enabled && w.mode === 'once' && (!w.disabled_at || !!w.last_run_id);
+  const expired = w.kind === 'at' && (!w.next_fire_at || Date.parse(w.next_fire_at) <= Date.now());
+  const needsRearm = !w.enabled && (consumed || expired);
+  if (w.enabled || (!needsRearm && !canDisable) || closed) return 'switch';
+  if (canDisable) return 'withdraw';
+  return w.kind === 'at' ? 'reschedule' : 'resubscribe';
+}
+
+export function formatTime(value: string, locale?: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return value;
+  const now = new Date();
+  const sameDay = date.toDateString() === now.toDateString();
+  return new Intl.DateTimeFormat(locale, {
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(sameDay ? {} : { month: 'short', day: 'numeric' }),
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+  }).format(date);
+}
+
+type Names = (type: string | null | undefined, id: string | null | undefined) => string;
+
+/** 规则的触发条件读成一句话（「当……时」）。 */
+export function describeTrigger(t: TFunction, w: Wakeup, names: Names = () => ''): string {
+  const c = w.condition;
+  if (c) {
+    switch (c.type) {
+      case 'issue_field':
+        if (c.field === 'status') return t('cond.status', { status: c.value });
+        if (c.field === 'assignee')
+          return t('cond.assignee', { name: names(c.assignee_type, c.assignee_id) || c.assignee_id });
+        if (c.field === 'label') return t('cond.label', { label: c.label_id });
+        return t('cond.property', { property: c.property_id, value: String(c.value) });
+      case 'children_done':
+        return c.stage ? t('cond.children_stage', { stage: c.stage }) : t('cond.children_all');
+      case 'pull_request':
+        return t(c.event === 'merged' ? 'cond.pr_merged' : 'cond.pr_checks');
+      case 'other_issue':
+        return t(`cond.other_${c.state}`, { issue: c.identifier || t('cond.another_issue') });
+    }
+  }
+  if (w.kind === 'every') {
+    const s = w.interval_seconds ?? 0;
+    if (s === 3600) return t('hourly');
+    if (s % 3600 === 0) return t('every_hours', { hours: s / 3600 });
+    return t('every_minutes', { minutes: Math.round(s / 60) });
+  }
+  if (w.kind === 'cron') {
+    if (w.cron_expression === '0 9 * * *') return t('daily');
+    if (w.cron_expression === '0 9 * * 1-5') return t('weekdays');
+    return `${w.cron_expression} · ${w.timezone}`;
+  }
+  if (w.kind === 'at') return w.next_fire_at ? t('at_time', { time: formatTime(w.next_fire_at) }) : t('scheduled_time');
+  const events = w.event_types ?? [];
+  const runAgent = w.filter_employee_name || t('agent_subject');
+  if (events.length === RUN_END_EVENTS.length && RUN_END_EVENTS.every((e) => events.includes(e)))
+    return t('conditions.run_end', { agent: runAgent });
+  const first = events[0] ? eventLabel(t, events[0], runAgent) : '';
+  const label = events.length > 1 ? `${first} ${t('more_events', { count: events.length - 1 })}` : first;
+  return w.filter_actor_type ? t('by_actor', { condition: label, agent: w.filter_actor_name || w.filter_actor_id }) : label;
+}
+
+export function eventLabel(t: TFunction, event: string, agent?: string): string {
+  const key = `conditions.${event.replace('.', '_')}`;
+  const text = t(key, { agent: agent || t('agent_subject') });
+  return text === key ? t('unknown_event', { event }) : text;
+}
+
+// ---------------------------------------------------------------------------
+// 新建表单（Multica wakeup-draft.ts 的子集：时间 / 定期检查 / 有人回复 / 运行结束 / 自定义事件）
+// ---------------------------------------------------------------------------
+
+export type DraftCondition = 'at' | 'recurring' | 'reply' | 'run_end' | 'custom';
+export const WAIT_DAYS = [1, 3, 7, 30] as const;
+export const MAX_FIRES = [5, 10, 20, 50] as const;
+
+export interface WakeupDraft {
+  condition: DraftCondition | null;
+  atPreset: '10m' | '1h' | 'tomorrow' | 'custom';
+  /** datetime-local，按本机时区读 */
+  atCustom: string;
+  recurrence: 'hourly' | 'daily' | 'weekdays';
+  /** date，规则在那一天本地 23:59:59 结束 */
+  until: string;
+  /** null = 任何人 */
+  replyActor: { type: 'member' | 'employee'; id: string } | null;
+  /** '' = 任意数字员工 */
+  runEmployeeId: string;
+  events: string[];
+  employeeId: string;
+  instruction: string;
+  mode: 'once' | 'continuous';
+  maxFires: number;
+  waitDays: number;
+  onTimeout: 'wake' | 'end';
+  timezone: string;
+}
+
+export type DraftError = 'missing_condition' | 'missing_agent' | 'missing_events' | 'instruction_invalid' | 'future_time' | 'until_future';
+
+const pad = (n: number) => String(n).padStart(2, '0');
+export const localDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+export function emptyDraft(employeeId: string, timezone: string, now = new Date()): WakeupDraft {
+  const until = new Date(now);
+  until.setDate(until.getDate() + 7);
+  return {
+    condition: null,
+    atPreset: '1h',
+    atCustom: '',
+    recurrence: 'daily',
+    until: localDate(until),
+    replyActor: null,
+    runEmployeeId: '',
+    events: [],
+    employeeId,
+    instruction: '',
+    mode: 'once',
+    maxFires: 20,
+    waitDays: 7,
+    onTimeout: 'wake',
+    timezone,
+  };
+}
+
+export const isEventCondition = (c: DraftCondition | null) => !!c && c !== 'at' && c !== 'recurring';
+
+/** 把表单选择映射成创建接口的请求体；服务端会再校验一遍。 */
+export function buildWakeupInput(d: WakeupDraft, now = new Date()): { input: Record<string, unknown> } | { error: DraftError } {
+  if (!d.condition) return { error: 'missing_condition' };
+  if (!d.employeeId) return { error: 'missing_agent' };
+  const instruction = d.instruction.trim();
+  if (!instruction || new TextEncoder().encode(instruction).length > 12000) return { error: 'instruction_invalid' };
+  const base = { employee_id: d.employeeId, instruction };
+  if (d.condition === 'at') {
+    let at: Date;
+    if (d.atPreset === '10m') at = new Date(now.getTime() + 10 * 60_000);
+    else if (d.atPreset === '1h') at = new Date(now.getTime() + 60 * 60_000);
+    else if (d.atPreset === 'tomorrow') {
+      at = new Date(now);
+      at.setDate(at.getDate() + 1);
+      at.setHours(9, 0, 0, 0);
+    } else at = new Date(d.atCustom);
+    if (!Number.isFinite(at.getTime()) || at.getTime() <= now.getTime()) return { error: 'future_time' };
+    return { input: { ...base, kind: 'at', mode: 'once', at: at.toISOString() } };
+  }
+  if (d.condition === 'recurring') {
+    const end = new Date(`${d.until}T23:59:59`);
+    if (!Number.isFinite(end.getTime()) || end.getTime() <= now.getTime()) return { error: 'until_future' };
+    const schedule =
+      d.recurrence === 'hourly'
+        ? { kind: 'every', interval_seconds: 3600 }
+        : { kind: 'cron', cron_expression: d.recurrence === 'daily' ? '0 9 * * *' : '0 9 * * 1-5', timezone: d.timezone };
+    return { input: { ...base, ...schedule, mode: 'continuous', expires_at: end.toISOString() } };
+  }
+  const input: Record<string, unknown> = {
+    ...base,
+    kind: 'event',
+    mode: d.mode,
+    expires_in_seconds: d.waitDays * 86400,
+    on_timeout: d.onTimeout,
+  };
+  if (d.mode === 'continuous') input.max_fires = d.maxFires;
+  if (d.condition === 'reply') {
+    input.event_types = ['comment.created'];
+    if (d.replyActor) {
+      input.filter_actor_type = d.replyActor.type;
+      input.filter_actor_id = d.replyActor.id;
+    }
+  } else if (d.condition === 'run_end') {
+    input.event_types = RUN_END_EVENTS;
+    if (d.runEmployeeId) input.filter_employee_id = d.runEmployeeId;
+  } else {
+    if (d.events.length === 0) return { error: 'missing_events' };
+    input.event_types = d.events;
+  }
+  return { input };
+}
