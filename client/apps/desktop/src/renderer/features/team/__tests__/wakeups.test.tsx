@@ -88,7 +88,7 @@ describe('wakeup model', () => {
       },
     });
     expect(buildWakeupInput({ ...base, condition: 'run_end', runEmployeeId: 'e2', mode: 'continuous', maxFires: 5 }, now)).toMatchObject({
-      input: { event_types: ['run.completed', 'run.failed', 'run.cancelled'], filter_employee_id: 'e2', max_fires: 5 },
+      input: { event_types: ['task.completed', 'task.failed', 'task.cancelled'], filter_employee_id: 'e2', max_fires: 5 },
     });
     expect(buildWakeupInput({ ...base, condition: 'custom' }, now)).toEqual({ error: 'missing_events' });
   });
@@ -97,8 +97,10 @@ describe('wakeup model', () => {
     expect(describeTrigger(t, rule())).toBe('conditions.comment_created(agent_subject)');
     expect(describeTrigger(t, rule({ kind: 'every', interval_seconds: 3600 }))).toBe('hourly');
     expect(describeTrigger(t, rule({ kind: 'cron', cron_expression: '0 9 * * *' }))).toBe('daily');
-    expect(describeTrigger(t, rule({ event_types: ['run.completed', 'run.failed', 'run.cancelled'], filter_employee_name: 'Bot' })))
+    expect(describeTrigger(t, rule({ event_types: ['task.completed', 'task.failed', 'task.cancelled'], filter_employee_name: 'Bot' })))
       .toBe('conditions.run_end(Bot)');
+    expect(describeTrigger(t, rule({ event_types: ['task.failed'], filter_employee_name: 'Bot' })))
+      .toBe('conditions.run_failed(Bot)');
     expect(describeTrigger(t, rule({ condition: { type: 'children_done', stage: 2 } }))).toBe('cond.children_stage(2)');
     expect(wakeupState(rule())).toBe('waiting');
     expect(wakeupState(rule({ enabled: false, last_run_id: 'r1' }))).toBe('triggered');
@@ -190,7 +192,7 @@ describe('wakeup visibility', () => {
   it('says what an issue waits for', () => {
     expect(waitingText(t, rule())).toBe('wait.reply_any');
     expect(waitingText(t, rule({ filter_actor_type: 'member', filter_actor_name: 'Bob' }))).toBe('wait.reply_from(Bob)');
-    expect(waitingText(t, rule({ event_types: ['run.completed', 'run.failed', 'run.cancelled'] }))).toBe('wait.run_end_any');
+    expect(waitingText(t, rule({ event_types: ['task.completed', 'task.failed', 'task.cancelled'] }))).toBe('wait.run_end_any');
     expect(waitingText(t, rule({ condition: { type: 'pull_request', event: 'merged' } }))).toBe('wait.pr_merged');
     expect(waitingText(t, rule({ event_types: ['comment.resolved'] }))).toBe('wait.event');
     expect(wakeupHeadline(t, rule())).toBe('wait.header(Emacs,wait.reply_any)');

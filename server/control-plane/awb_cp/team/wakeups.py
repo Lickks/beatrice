@@ -66,11 +66,11 @@ from awb_cp.team.statuses import BUILTIN_CATEGORY, effective_status
 log = logging.getLogger("awb.cp.team.wakeups")
 
 RUN_EVENTS = {
-    "queued": "run.queued", "dispatched": "run.dispatched", "running": "run.started", "deferred": "run.deferred",
-    "waiting_local_directory": "run.waiting_local_directory", "completed": "run.completed",
-    "failed": "run.failed", "cancelled": "run.cancelled",
+    "queued": "task.queued", "dispatched": "task.dispatched", "running": "task.started", "deferred": "task.deferred",
+    "waiting_local_directory": "task.waiting_local_directory", "completed": "task.completed",
+    "failed": "task.failed", "cancelled": "task.cancelled",
 }
-#: 能订阅的事件（Multica eventcontract.WakeupTypes 里 Beatrice 有的；task.* 改名 run.*）
+#: 能订阅的事件（Multica eventcontract.WakeupTypes，命名照抄）
 EVENT_TYPES = (
     *RUN_EVENTS.values(),
     "issue.updated", "issue.status_changed", "issue.assignee_changed", "issue.parent_changed",
@@ -320,7 +320,7 @@ class WakeupService:
                 raise _bad("actor filter requires an event, member or employee type, and actor ID")
             if filter_emp or filter_run:
                 raise _bad("choose an actor filter or employee/run filters")
-            if any(e.startswith("run.") for e in events):
+            if any(e.startswith("task.") for e in events):
                 raise _bad("actor filters apply to issue, comment, reaction and attachment changes; "
                            "use employee/run filters for run events")
         if max_fires and (max_fires < 1 or max_fires > 1000 or mode != "continuous"):
@@ -347,9 +347,9 @@ class WakeupService:
                     if e not in EVENT_TYPES:
                         raise _bad(f"unsupported event: {e}")
                 events = list(dict.fromkeys(events))
-                if filter_run and not all(e.startswith("run.") for e in events):
+                if filter_run and not all(e.startswith("task.") for e in events):
                     raise _bad("run filter requires run events")
-                if filter_emp and not filter_run and not any(e.startswith("run.") for e in events):
+                if filter_emp and not filter_run and not any(e.startswith("task.") for e in events):
                     actor_type, actor_id, filter_emp = ACTOR_EMPLOYEE, filter_emp, None  # 旧写法：等价于 actor=employee
         elif kind == "at":
             if mode != "once":
@@ -1339,7 +1339,7 @@ class WakeupService:
                 if not own_rule or not p.get("source_run_ids"):
                     return False
                 causes.update(p["source_run_ids"])
-            elif r.event_type.startswith("run.") or r.event_type in (TIME_DUE, MANUAL, TIMEOUT):
+            elif r.event_type.startswith("task.") or r.event_type in (TIME_DUE, MANUAL, TIMEOUT):
                 return False
             else:
                 if w.filter_actor_type == ACTOR_EMPLOYEE and w.filter_actor_id == employee_id:

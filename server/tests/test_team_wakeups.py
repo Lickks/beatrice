@@ -127,7 +127,7 @@ def test_validation_rules() -> None:
         {"kind": "cron", "cron_expression": "61 * * * *"},
         {"kind": "event", "event_types": ["issue.created"]},
         {"kind": "event", "event_types": ["nope"]},
-        {"kind": "event", "event_types": ["run.completed"], "filter_actor_type": "member",
+        {"kind": "event", "event_types": ["task.completed"], "filter_actor_type": "member",
          "filter_actor_id": e.bob["id"]},
         {"kind": "event", "event_types": ["comment.created"], "after_seconds": 5},
         {"kind": "event", "event_types": ["comment.created"], "max_fires": 3},
@@ -349,11 +349,11 @@ def test_runaway_protection_max_fires_and_rate() -> None:
 def test_loop_detection_pauses_third_pass() -> None:
     e = Env()
     i = e.issue()["id"]
-    w = e.wake(i, event_types=["run.completed"], mode="continuous")
+    w = e.wake(i, event_types=["task.completed"], mode="continuous")
     token, run_id = e.run_token(i, context={"wakeup_id": "other", "wakeup_chain": [w["id"], "x", w["id"]]})
     e.set_run(run_id, status="completed")
     with e.h.ctx.session() as s:
-        e.svc.capture(s, s.get(tm.TeamIssue, i), "run.completed", key=f"{run_id}:completed", run_id=run_id,
+        e.svc.capture(s, s.get(tm.TeamIssue, i), "task.completed", key=f"{run_id}:completed", run_id=run_id,
                       employee_id=e.emp, actor_type="employee", actor_id=e.emp)
     e.tick()
     rule = e.rule(w["id"])
@@ -470,7 +470,7 @@ def test_tools_conditions_and_listing() -> None:
     r = e.tool(token, "issue_wakeup_create", {"issue_id": i, "every": "1h", "kind": "every", "instruction": "poll"})
     assert r.json()["result"]["interval_seconds"] == 3600
     assert len(e.tool(token, "issue_wakeup_list", {"issue_id": i}).json()["result"]) == 2
-    assert "run.completed" in e.tool(token, "issue_wakeup_events", {}).json()["result"]["event_types"]
+    assert "task.completed" in e.tool(token, "issue_wakeup_events", {}).json()["result"]["event_types"]
     bad = e.tool(token, "issue_wakeup_create", {"issue_id": i, "until_status": "done", "until_pr": "merged",
                                                 "instruction": "x"})
     assert bad.status_code == 400
