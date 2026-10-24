@@ -240,8 +240,11 @@ class RunExecution(threading.Thread):
 
 
 class TeamRunner:
-    def __init__(self, *, settings: Any, store: Any, ccmgr: Any, codex: Any, credential: str) -> None:
+    def __init__(self, *, settings: Any, store: Any, ccmgr: Any, codex: Any, credential: str,
+                 provision: Any = None) -> None:
         self.settings = settings
+        #: (user_id) -> 结果；数字员工刚建好、投影推送时的供给还没完成就被派了活时补一次
+        self.provision = provision
         self.store = store
         self.ccmgr = ccmgr
         self.codex = codex
@@ -312,8 +315,23 @@ class TeamRunner:
         op = self.store.get_operator(user_id) or self.store.get_operator_by_name(user_id)
         if op is None or not op.active:
             raise EngineError("digital employee is not provisioned on this node", "environment_prepare_failed")
+        if not self._unix_user_exists(op) and self.provision is not None:
+            result = self.provision(user_id)
+            if isinstance(result, dict) and result.get("ok") is False:
+                raise EngineError(f"provision failed: {result.get('error')}", "environment_prepare_failed")
+            op = self.store.get_operator_by_name(user_id) or op
         ensure_os_tree(op, self.settings)
         return op
+
+    @staticmethod
+    def _unix_user_exists(op: Any) -> bool:
+        import pwd
+
+        try:
+            pwd.getpwnam(str(op.unix_user or ""))
+            return True
+        except KeyError:
+            return False
 
     def _workspace(self, op: Any, name: str) -> Any:
         ws = self.store.get_workspace(op, name)

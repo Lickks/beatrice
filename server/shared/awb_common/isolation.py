@@ -1516,7 +1516,7 @@ def _link_claude_home_customizations(root: Path, uid: int, gid: int) -> list[str
                 if leftover.exists():
                     shutil.rmtree(leftover, ignore_errors=True)
                 link.rename(leftover)
-        os.symlink(target_body, link)
+        _symlink_idempotent(target_body, link)
         _lchown(link, uid, gid)
     return moved
 
@@ -1595,8 +1595,21 @@ def _ensure_relative_link(link: Path, target_body: str, uid: int, gid: int) -> N
             f"codex-home link path is not managed: {link}",
             "isolation_path_symlink",
         )
-    os.symlink(target_body, link)
+    _symlink_idempotent(target_body, link)
     _lchown(link, uid, gid)
+
+
+def _symlink_idempotent(target_body: str, link: Path) -> None:
+    """建链接；同一 operator 的两次供给并发（建号推送与心跳对账撞上）时，另一方刚建好的同一条链接不算错。"""
+    try:
+        os.symlink(target_body, link)
+    except FileExistsError:
+        try:
+            if os.readlink(link) == target_body:
+                return
+        except OSError:
+            pass
+        raise
 
 
 def codex_home_links(root: Path) -> tuple[tuple[Path, str], ...]:

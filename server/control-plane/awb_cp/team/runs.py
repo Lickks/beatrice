@@ -22,6 +22,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from awb_cp import models as cm
 from awb_cp.team import models as tm
@@ -917,7 +918,11 @@ class RunService:
         deadline = time.monotonic() + wait
         version = self.ctx.hub.version
         while True:
-            commands = self._commands(node_id, reported)
+            try:
+                commands = self._commands(node_id, reported)
+            except StaleDataError:
+                # 运行行在这一轮中途被删（任务 / 团队空间被删）：这一轮作废，下一轮重来
+                commands = []
             if commands or time.monotonic() >= deadline:
                 self.node_seen[node_id] = time.monotonic()
                 return {"commands": commands}
