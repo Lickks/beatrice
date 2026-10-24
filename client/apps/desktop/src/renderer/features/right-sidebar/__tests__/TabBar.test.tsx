@@ -505,3 +505,59 @@ describe('TabStrip 未知 kind 前向兼容(2026-07-09 React #130 事故回归)'
     expect(onClose).toHaveBeenCalledWith('tab-future');
   });
 });
+
+// 测试价值
+// - 生产入口与可观察结果:TabStrip 页签右键菜单;可观察的是传了 onDetachTab 时出现「在独立窗口中
+//   打开」与每扇同任务弹出窗口的「移到窗口：…」,点击把被点的页签(与目标窗口)交给回调;页签
+//   独立窗口里传 onMergeBackTab 时出现「合并回侧边栏」。不传回调 = 不出现对应项。
+// - Bug / 规则依据:右栏页签可单独弹成独立窗口(接入上游 #6468 的弹出部分)。
+// - 现有覆盖缺口:原用例不覆盖右键菜单。
+// - 最小失败输入:右键 tab-file,选「移到窗口」w1。
+// - tier:unit(jsdom)。
+describe('TabStrip 右键菜单:独立窗口', () => {
+  afterEach(() => cleanup());
+
+  it('pops a tab out or moves it into an existing window', () => {
+    const onDetachTab = vi.fn();
+    render(
+      <TabStrip
+        tabs={TABS}
+        activeTabId="tab-file"
+        onActivate={vi.fn()}
+        onClose={vi.fn()}
+        onReorder={vi.fn()}
+        onAdd={vi.fn()}
+        onDetachTab={onDetachTab}
+        popoutWindows={[{ windowId: 'w1', label: 'window-one' }]}
+      />,
+    );
+    fireEvent.contextMenu(pillFor(LABEL_FILE));
+    fireEvent.click(screen.getByText('rightSidebar.tabs.contextMenu.openInWindow'));
+    expect(onDetachTab).toHaveBeenLastCalledWith('tab-file');
+
+    fireEvent.contextMenu(pillFor(LABEL_WEB));
+    expect(screen.getByText('window-one')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('right-sidebar-tab-move-window-w1'));
+    expect(onDetachTab).toHaveBeenLastCalledWith('tab-web', 'w1');
+    expect(screen.queryByTestId('right-sidebar-tab-merge-back')).toBeNull();
+  });
+
+  it('offers merge-back instead of pop-out inside a tab window', () => {
+    const onMergeBackTab = vi.fn();
+    render(
+      <TabStrip
+        tabs={TABS}
+        activeTabId="tab-file"
+        onActivate={vi.fn()}
+        onClose={vi.fn()}
+        onReorder={vi.fn()}
+        onAdd={vi.fn()}
+        onMergeBackTab={onMergeBackTab}
+      />,
+    );
+    fireEvent.contextMenu(pillFor(LABEL_ORCA));
+    expect(screen.queryByText('rightSidebar.tabs.contextMenu.openInWindow')).toBeNull();
+    fireEvent.click(screen.getByTestId('right-sidebar-tab-merge-back'));
+    expect(onMergeBackTab).toHaveBeenCalledWith('tab-orca');
+  });
+});

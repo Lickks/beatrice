@@ -48,8 +48,12 @@ import {
   ensureHydrated,
   getBucket,
   getTabSnapshot,
+  importReturnedTabState,
   importTabSnapshot,
+  refreshSessionFromDb,
+  removeTabLocally,
   resetCachesForHostTransition,
+  setActiveTab,
 } from '@/features/right-sidebar/store';
 import { browserWebviewPool } from '@/features/right-sidebar/lib/browserWebviewPool';
 import { markAllPtyDetached } from '@/features/workspace-terminal/lib/xtermPool';
@@ -324,6 +328,8 @@ export function MainLayout() {
     remoteHostId: string | null;
     deviceLinkDeviceId?: string | null;
   }>({ workdir: '', remoteHostId: null, deviceLinkDeviceId: undefined });
+  const rightSidebarWorkdirInfoRef = useRef(rightSidebarWorkdirInfo);
+  rightSidebarWorkdirInfoRef.current = rightSidebarWorkdirInfo;
   const { bucket: terminalBucket } = useWorkspaceTerminalBucket(rightSidebarWorkdirInfo.workdir);
   /** 终端面板在当前停靠位置上是否真的显示（开关按钮的选中态与 aria 都用它）。 */
   const terminalPanelVisible =
@@ -1013,6 +1019,80 @@ export function MainLayout() {
       .catch(() => undefined);
   }, [rightSidebarSessionId]);
 
+  // 5) 页签右键菜单「在独立窗口中打开 / 移到窗口：…」:只把这一个页签弹出到自己的窗口,
+  //    侧边栏继续留在主窗显示其余页签。窗口真的建出来之后才释放本窗对该页签的浏览器
+  //    webview(弹出窗口会重新物化并向 main 重新登记);开窗失败时页面原样留在侧栏。
+  //    不可持久化会话附整桶内存快照。
+  const handleDetachRightSidebarTab = useCallback((tabId: string, targetWindowId?: string) => {
+    if (isSecondaryWindow()) return;
+    const sessionId = rightSidebarSessionIdRef.current;
+    if (!sessionId) return;
+    const tab = getBucket(sessionId).tabs.find((candidate) => candidate.id === tabId);
+    if (!tab) return;
+    const info = rightSidebarWorkdirInfoRef.current;
+    void window.electronAPI.sidebarTabWindow
+      .open({
+        tabId,
+        sessionId,
+        context: {
+          workdir: info.workdir || null,
+          remoteHostId: info.remoteHostId,
+          deviceLinkDeviceId: info.deviceLinkDeviceId,
+        },
+        handoff: getTabSnapshot(sessionId),
+        ...(targetWindowId ? { targetWindowId } : {}),
+      })
+      .then(() => {
+        if (tab.kind === 'web-browser') browserWebviewPool.release(tabId);
+      })
+      .catch((err) => {
+        applicationMenuLog.warn('pop out sidebar tab failed', { sessionId, tabId, err });
+      });
+  }, []);
+
+  // 6) 页签从弹出窗口回到侧边栏(合并 / 关窗前未挂上 / 崩溃):刷新它的数据副本并选中。
+  //    可持久化会话按 SQLite 强制刷新该页签(弹出期间的改动都在 DB);不可持久化会话用
+  //    交回的内存态覆盖。侧边栏若因「最后一个页签被弹出」而收起,接回时展开。
+  //    页签在弹出窗口里被关掉(closed)不是交回:丢掉本窗缓存里的副本,免得窗口归属一清它又出现。
+  const isRightSidebarCollapsedRef = useRef(isRightSidebarCollapsed);
+  isRightSidebarCollapsedRef.current = isRightSidebarCollapsed;
+  const rsbDetachedRef = useRef(rsbDetached);
+  rsbDetachedRef.current = rsbDetached;
+  useEffect(() => {
+    if (isSecondaryWindow()) return;
+    return window.electronAPI.sidebarTabWindow.onTabReturned(
+      ({ sessionId, tabId, snapshot, reason }) => {
+        if (sessionId === null) return;
+        if (reason === 'closed') {
+          removeTabLocally(sessionId, tabId);
+          return;
+        }
+        const refreshed = snapshot
+          ? Promise.resolve(importReturnedTabState(snapshot))
+          : refreshSessionFromDb(sessionId, { forceTabIds: [tabId] });
+        void refreshed
+          .catch((err) => {
+            applicationMenuLog.warn('refresh returned sidebar tab failed', { sessionId, tabId, err });
+          })
+          .then(() => {
+            // 侧栏整栏分离在子窗口里时由子窗口承载它(数据库广播会让那边刷新出来),主窗不动。
+            if (rsbDetachedRef.current || rightSidebarSessionIdRef.current !== sessionId) return;
+            void setActiveTab(sessionId, tabId).catch((err) => {
+              applicationMenuLog.warn('activate returned sidebar tab failed', {
+                sessionId,
+                tabId,
+                err,
+              });
+            });
+            if (isRightSidebarCollapsedRef.current) {
+              writeCollapsedFor(sessionId, false);
+              setIsRightSidebarCollapsed(false);
+            }
+          });
+      },
+    );
+  }, []);
+
   const handlePageZoomIn = useCallback(() => {
     void window.electronAPI.pageZoomIn();
   }, []);
@@ -1454,6 +1534,7 @@ export function MainLayout() {
                   remoteHostId={rightSidebarWorkdirInfo.remoteHostId}
                   deviceLinkDeviceId={rightSidebarWorkdirInfo.deviceLinkDeviceId}
                   onDetach={isSecondaryWindow() ? undefined : handleDetachRightSidebar}
+                  onDetachTab={isSecondaryWindow() ? undefined : handleDetachRightSidebarTab}
                   // M2:面板贴左时 detach / maximize 由 Shell 顶栏右端自渲染
                   // (面板自属控件跟面板走);折叠 toggle 恒在窗口右上浮层,不下沉。
                   panelSide={rightSidebarSide}

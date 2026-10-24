@@ -19,7 +19,7 @@
  *   - workdir 为空串 = remote session 或还没解析,plugin 自行降级渲染占位。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { createLogger } from '@/lib/logger';
@@ -29,7 +29,14 @@ import { useAppShortcut } from '@/hooks/useAppShortcut';
 import { RightSidebarDetach } from '@/components/layout/RightSidebarDetach';
 import { RightSidebarMaximize } from '@/components/layout/RightSidebarMaximize';
 import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeometry';
-import { TabBar, TabStrip, iconForTabKind, labelKeyForTabKind } from './TabBar';
+import {
+  TabBar,
+  TabStrip,
+  TabTitleLabel,
+  iconForTabKind,
+  labelKeyForTabKind,
+  type PopoutWindowOption,
+} from './TabBar';
 import { EmptyState } from './EmptyState';
 import { getTabKind, hydrateTabState } from './registry';
 import {
@@ -66,8 +73,37 @@ import {
 import { useTerminalDock } from '@/features/workspace-terminal/useTerminalDock';
 import { Terminal as TerminalIcon } from 'lucide-react';
 import { SidebarTabOverview, type TabOverviewItem } from './TabOverview';
+import {
+  summarizeSidebarTabWindows,
+  useSidebarTabWindowsState,
+} from '@/lib/sidebarTabWindowState';
 
 const log = createLogger('rightSidebar.shell');
+/** 页签独立窗口不承载工作区终端:终端归工作区,留在主窗侧栏 / 底部横条里。 */
+const SOLO_HIDDEN_ADD_KINDS: ReadonlySet<TabKindId> = new Set<TabKindId>(['terminal']);
+
+/**
+ * 只重排可见页签:隐藏的(已弹出到独立窗口 / 不归本窗口承载的)页签当作原位不动的槽位。
+ * orderedVisibleIds 与可见集合对不上时原样返回(放弃这次重排)。
+ */
+function mergeVisibleTabOrder(
+  allTabs: readonly TabState[],
+  orderedVisibleIds: readonly string[],
+  hidden: ReadonlySet<string> | null,
+): string[] {
+  if (!hidden) return [...orderedVisibleIds];
+  const visibleIds = allTabs.filter((tab) => !hidden.has(tab.id)).map((tab) => tab.id);
+  const expected = new Set(visibleIds);
+  if (
+    orderedVisibleIds.length !== visibleIds.length ||
+    new Set(orderedVisibleIds).size !== orderedVisibleIds.length ||
+    orderedVisibleIds.some((id) => !expected.has(id))
+  ) {
+    return allTabs.map((tab) => tab.id);
+  }
+  let index = 0;
+  return allTabs.map((tab) => (hidden.has(tab.id) ? tab.id : (orderedVisibleIds[index++] ?? tab.id)));
+}
 /**
  * Mac 合并顶栏右端 spacer 宽度,对应 MainLayout 浮层按钮簇(MainLayout.tsx
  * `isMac && rightSidebarAvailable` 那块 `absolute right-0 top-0 z-50` 浮层)
@@ -140,6 +176,24 @@ interface RightSidebarShellProps {
    * 右栏处理（而不是什么都不显示），并由本窗口的页签行给出切回入口。
    */
   hostsBottomDock?: boolean;
+  /**
+   * 页签右键菜单「在独立窗口中打开 / 移到窗口：…」:只把该页签弹出到自己的窗口,侧栏
+   * 继续显示其余页签;带 targetWindowId = 搬进已有的弹出窗口。只有主窗口内嵌侧栏传
+   * (整栏子窗口、页签独立窗口与会话副窗不传)。
+   */
+  onDetachTab?: (tabId: string, targetWindowId?: string) => void;
+  /**
+   * 页签独立窗口形态:Shell 只投影并挂载 main 指派给本窗口的这些页签,激活位只在
+   * 本窗口内存里(不写任务桶),不向 main 上报「活跃侧栏会话」,不挂工作区终端。
+   * 页签全部从桶里消失后 Shell 渲染为空,由 SidebarTabWindowLayout 关窗。
+   */
+  hostedTabIds?: ReadonlySet<string>;
+  /** 页签独立窗口形态:右键菜单「合并回侧边栏」作用于被点的页签。 */
+  onMergeBackTab?: (tabId: string) => void;
+  /** 页签独立窗口形态:本窗口里经「+」新建的页签(乐观插入那一刻回调),宿主拿去收编。 */
+  onTabCreated?: (tabId: string) => void;
+  /** 当前激活页签变化(页签独立窗口的 ⌘W / 合并按钮要知道作用于谁)。 */
+  onActiveTabChange?: (tabId: string | null) => void;
 }
 
 export function RightSidebarShell({
@@ -160,7 +214,16 @@ export function RightSidebarShell({
   reserveLeftChromeActions = false,
   railChromeActionsHitHole = false,
   hostsBottomDock = true,
+  onDetachTab,
+  hostedTabIds,
+  onMergeBackTab,
+  onTabCreated,
+  onActiveTabChange,
 }: RightSidebarShellProps) {
+  const soloMode = hostedTabIds !== undefined;
+  // 已弹出到独立窗口的页签:数据留在桶里,但本 Shell 不投影、不挂 body。
+  // 页签独立窗口自身(soloMode)反过来只投影 main 指派给它承载的那几个。
+  const poppedOutTabs = useSidebarTabWindowsState();
   const chromeActionsLeft = isMac
     ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft
     : CHROME_ACTIONS_GEOMETRY.defaultLeft;
@@ -216,19 +279,65 @@ export function RightSidebarShell({
     // Phase 5: 推送当前焦点 RSB sessionId 给 main,让 RsbWebviewBackend 拿到。
     // null 也推(切到非 RSB 路由时),让 main 端清掉 active session — 否则
     // 之前的 sessionId 会成 stale 引用。setActiveSession 失败容错(preload 未就绪)。
-    void window.electronAPI?.rsbBrowserBridge
-      ?.setActiveSession({ sessionId })
-      .catch(() => undefined);
+    // 页签独立窗口不是侧栏宿主,不上报(主窗 / 整栏子窗口仍是「活跃侧栏会话」权威)。
+    if (!soloMode) {
+      void window.electronAPI?.rsbBrowserBridge
+        ?.setActiveSession({ sessionId })
+        .catch(() => undefined);
+    }
     if (!sessionId) return;
     // 首次访问该 sessionId 时触发 IPC list 拉取;命中 cache 直接 noop。
     // 完成后 setBucket → notify → subscribeBucket 唤醒 useSyncExternalStore 重渲染。
     void ensureHydrated(sessionId).catch((err) => {
       log.error('ensureHydrated failed', { sessionId, err });
     });
-  }, [sessionId]);
+  }, [sessionId, soloMode]);
 
-  const tabs = bucket.tabs;
-  const activeTabId = bucket.activeTabId;
+  const hiddenTabIds = useMemo<ReadonlySet<string> | null>(() => {
+    if (hostedTabIds) {
+      return new Set(bucket.tabs.map((tab) => tab.id).filter((id) => !hostedTabIds.has(id)));
+    }
+    const ids = Object.keys(poppedOutTabs);
+    return ids.length > 0 ? new Set(ids) : null;
+  }, [bucket.tabs, hostedTabIds, poppedOutTabs]);
+  const tabs = useMemo(
+    () => (hiddenTabIds ? bucket.tabs.filter((tab) => !hiddenTabIds.has(tab.id)) : bucket.tabs),
+    [bucket.tabs, hiddenTabIds],
+  );
+  // 页签独立窗口:激活位只在本窗口内存里(不写任务桶)。
+  const [hostedActiveTabId, setHostedActiveTabId] = useState<string | null>(null);
+  const activeTabId = soloMode
+    ? hostedActiveTabId && tabs.some((tab) => tab.id === hostedActiveTabId)
+      ? hostedActiveTabId
+      : (tabs.at(-1)?.id ?? null)
+    : tabs.some((tab) => tab.id === bucket.activeTabId)
+      ? bucket.activeTabId
+      : (tabs[0]?.id ?? null);
+
+  useEffect(() => {
+    onActiveTabChange?.(activeTabId);
+  }, [activeTabId, onActiveTabChange]);
+
+  // 页签独立窗口:本窗口里对任务激活位的写入(agent 的 focus tab-op、本窗口新建并激活)
+  // 落在本地桶上,跟着切过去;只认激活位**变化**,不让桶的其它更新冲掉用户在窗口里的选择。
+  const lastBucketActiveRef = useRef(bucket.activeTabId);
+  useEffect(() => {
+    if (lastBucketActiveRef.current === bucket.activeTabId) return;
+    lastBucketActiveRef.current = bucket.activeTabId;
+    if (!soloMode || !bucket.activeTabId || hiddenTabIds?.has(bucket.activeTabId)) return;
+    setHostedActiveTabId(bucket.activeTabId);
+  }, [bucket.activeTabId, hiddenTabIds, soloMode]);
+
+  // 激活页签被弹出到独立窗口后,把任务的激活位落到侧栏里看得见的页签上:否则 ⌘W /
+  // 切页签快捷键这些读任务激活位的路径会作用到已经不在侧栏里的那个页签。
+  useEffect(() => {
+    if (soloMode || !sessionId || !bucket.hydrated) return;
+    if (!bucket.activeTabId || !hiddenTabIds?.has(bucket.activeTabId)) return;
+    if (activeTabId === bucket.activeTabId) return;
+    void setActiveTab(sessionId, activeTabId).catch((err) => {
+      log.error('popped-out active-tab reconciliation failed', { sessionId, activeTabId, err });
+    });
+  }, [activeTabId, bucket.activeTabId, bucket.hydrated, hiddenTabIds, sessionId, soloMode]);
 
   const prevTabCountRef = useRef<number | null>(null);
   useEffect(() => {
@@ -239,7 +348,7 @@ export function RightSidebarShell({
   // `ghost:*` tab 是旧形态残留,发现即静默关闭 —— 这些 kind 已无渲染方,
   // 留着只会落到 PlaceholderBody 变成"敬请期待"的死页签。
   useEffect(() => {
-    if (!bucket.hydrated || !sessionId) return;
+    if (soloMode || !bucket.hydrated || !sessionId) return;
     const legacyGhostTabs = bucket.tabs.filter((tab) => tab.kind.startsWith('ghost:'));
     if (legacyGhostTabs.length === 0) return;
     void (async () => {
@@ -251,7 +360,7 @@ export function RightSidebarShell({
         }
       }
     })();
-  }, [bucket.hydrated, bucket.tabs, sessionId]);
+  }, [bucket.hydrated, bucket.tabs, sessionId, soloMode]);
 
   // 关掉最后一个 tab → 通知 host 自动收起侧栏。只在 tab 数「从 >0 变 0」的转变时
   // 触发,不是"等于 0"就触发:
@@ -284,7 +393,8 @@ export function RightSidebarShell({
   } = useTerminalDock();
   const { workspaceKey: terminalWorkspaceKey, bucket: terminalBucket } =
     useWorkspaceTerminalBucket(workdir);
-  const effectiveTerminalDock = hostsBottomDock ? terminalDock : 'sidebar';
+  // 页签独立窗口不挂工作区终端(终端归工作区,留在主窗侧栏 / 底部横条)。
+  const effectiveTerminalDock = soloMode ? null : hostsBottomDock ? terminalDock : 'sidebar';
   /**
    * 内容区当前归终端（而不是归某个 RSB 页签）。
    *
@@ -381,6 +491,7 @@ export function RightSidebarShell({
       // 条：工作区已有终端时点它没有任何变化。纯"打开终端"（看到已有的那条）由
       // handleOpenTerminal 与快捷键负责。
       if (kind === 'terminal') {
+        if (soloMode) return;
         if (!terminalWorkspaceKey) {
           log.warn('handleAdd ignored: no terminal workspace', { workdir });
           return;
@@ -399,9 +510,26 @@ export function RightSidebarShell({
       // 单例 kind(当前仅 review)走 addOrFocusSingletonTab:已存在则切到现有,
       // 否则正常 addTab。menu meta 的 singleton 字段是数据来源,目前只有 review。
       const isSingleton = plugin?.menu?.singleton === true;
+      // 页签独立窗口:本窗口已承载该单例页签时直接切过去(窗口的激活位只在本地,走任务桶的
+      // 聚焦路径不会更新它);新建的页签在乐观插入那一刻交给宿主收编(登记为本窗口承载)。
+      if (soloMode && isSingleton) {
+        const existing = tabs.find((tab) => tab.kind === kind);
+        if (existing) {
+          setHostedActiveTabId(existing.id);
+          return;
+        }
+      }
+      const addOpts = soloMode
+        ? {
+            onOptimisticAdd: (tabId: string) => {
+              setHostedActiveTabId(tabId);
+              onTabCreated?.(tabId);
+            },
+          }
+        : undefined;
       const action = isSingleton
-        ? addOrFocusSingletonTab(sessionId, kind, initialState)
-        : addTab(sessionId, kind, initialState);
+        ? addOrFocusSingletonTab(sessionId, kind, initialState, addOpts)
+        : addTab(sessionId, kind, initialState, addOpts);
       void action.catch((err) => {
         // 按错误码 toast:专属文案挂在全局 ipcError 命名空间(RIGHT_SIDEBAR_*),其余错误落通用 addFailed 兜底。
         toast.error(
@@ -414,7 +542,7 @@ export function RightSidebarShell({
         log.error('handleAdd failed', { sessionId, kind, err });
       });
     },
-    [sessionId, t, terminalShow, terminalWorkspaceKey, workdir],
+    [onTabCreated, sessionId, soloMode, t, tabs, terminalShow, terminalWorkspaceKey, workdir],
   );
 
   const handleClose = useCallback(
@@ -429,6 +557,10 @@ export function RightSidebarShell({
 
   const handleActivate = useCallback(
     (tabId: string) => {
+      if (soloMode) {
+        setHostedActiveTabId(tabId);
+        return;
+      }
       if (!sessionId) return;
       // 点 RSB 页签 = 内容区改归 RSB。不还回去的话，终端会一直压在 RSB 内容上面
       // （用户点了 Subagent，看到的还是终端）。
@@ -437,18 +569,39 @@ export function RightSidebarShell({
         log.error('handleActivate failed', { sessionId, tabId, err });
       });
     },
-    [sessionId, terminalHide],
+    [sessionId, soloMode, terminalHide],
   );
 
   const handleReorder = useCallback(
     (orderedIds: string[]) => {
       if (!sessionId) return;
-      void reorderTabs(sessionId, orderedIds).catch((err) => {
+      // 只重排本 Shell 看得见的页签:已弹出 / 不归本窗口承载的页签原位保留。
+      const fullOrder = mergeVisibleTabOrder(bucket.tabs, orderedIds, hiddenTabIds);
+      void reorderTabs(sessionId, fullOrder).catch((err) => {
         log.error('handleReorder failed', { sessionId, orderedIds, err });
       });
     },
-    [sessionId],
+    [bucket.tabs, hiddenTabIds, sessionId],
   );
+
+  // 主窗:同任务已弹出的页签窗口,右键菜单「移到窗口：…」的目标。标签用窗口里第一个
+  // 页签的标题(插件的 TabPillTitle 组件,不是字符串)。
+  const popoutWindows = useMemo<PopoutWindowOption[] | undefined>(() => {
+    if (soloMode || !onDetachTab) return undefined;
+    const options: PopoutWindowOption[] = [];
+    for (const summary of summarizeSidebarTabWindows(poppedOutTabs)) {
+      if (summary.sessionId !== sessionId) continue;
+      const firstTab = bucket.tabs.find((tab) => summary.tabIds.includes(tab.id));
+      if (!firstTab) continue;
+      options.push({
+        windowId: summary.windowId,
+        label: <TabTitleLabel tab={firstTab} sessionId={sessionId} />,
+      });
+    }
+    return options.length > 0 ? options : undefined;
+  }, [bucket.tabs, onDetachTab, poppedOutTabs, sessionId, soloMode]);
+  const detachTab = soloMode ? undefined : onDetachTab;
+  const hiddenAddKinds = soloMode ? SOLO_HIDDEN_ADD_KINDS : undefined;
   /**
    * 页签总览的条目 —— **RSB 页签 + 终端页签**，顺序与行上一致（先 RSB 后终端）。
    *
@@ -536,12 +689,16 @@ export function RightSidebarShell({
           : (activeIndex + (direction === 'next' ? 1 : -1) + tabs.length) % tabs.length;
       const nextTabId = tabs[nextIndex]?.id;
       if (!nextTabId || nextTabId === activeTabId) return false;
+      if (soloMode) {
+        setHostedActiveTabId(nextTabId);
+        return true;
+      }
       void setActiveTab(sessionId, nextTabId).catch((err) => {
         log.error('cycle right sidebar tab failed', { sessionId, direction, nextTabId, err });
       });
       return true;
     },
-    [activeTabId, sessionId, shellVisible, tabs],
+    [activeTabId, sessionId, shellVisible, soloMode, tabs],
   );
 
   useAppShortcut('right-tab-prev', () => handleCycleTab('prev'), {
@@ -681,6 +838,10 @@ export function RightSidebarShell({
             onAdd={handleAdd}
             onCloseOthers={handleCloseOthers}
             onCloseAll={handleCloseAll}
+            onDetachTab={detachTab}
+            popoutWindows={popoutWindows}
+            onMergeBackTab={onMergeBackTab}
+            hiddenAddKinds={hiddenAddKinds}
             pillVariant="chip"
             addButtonWrapperClassName="h-[30px]"
             extraTabs={extraTerminalTabs}
@@ -732,6 +893,10 @@ export function RightSidebarShell({
           onDetach={onDetach}
           onCloseOthers={handleCloseOthers}
           onCloseAll={handleCloseAll}
+          onDetachTab={detachTab}
+          popoutWindows={popoutWindows}
+          onMergeBackTab={onMergeBackTab}
+          hiddenAddKinds={hiddenAddKinds}
           chromeWindowDrag={chromeWindowDrag}
           extraTabs={extraTerminalTabs}
         overview={overview}
@@ -748,7 +913,7 @@ export function RightSidebarShell({
           {/* 首次切到某 session 时 cache 尚未 hydrate(等 IPC list 回包),保留 panel
               背景而非闪 EmptyState —— EmptyState 是"真的没 tab"的 Welcome 内容。
               sessionId 为 null 也走这条:Shell 不显示任何内容(无激活会话)。 */}
-          {!bucket.hydrated ? null : tabs.length === 0 ? (
+          {!bucket.hydrated || soloMode ? null : tabs.length === 0 ? (
             // tab 列表为空时永远渲染 EmptyState。审查页签只通过「+」dropdown 或
             // EmptyState 的"打开审查"入口由用户主动创建。
             <EmptyState

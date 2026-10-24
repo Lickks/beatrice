@@ -75,6 +75,9 @@ interface RightSidebarProps {
   /** 「在新窗口中打开侧边栏」:开偏好 + 弹出子窗口。Win 端 TabBar 内渲染按钮
    *  (Mac 走 MainLayout 浮层,不经此 prop)。 */
   onDetach?: () => void;
+  /** 页签右键菜单「在独立窗口中打开 / 移到窗口：…」:只把该页签弹出到自己的窗口,
+   *  侧栏继续显示其余页签。透传给 Shell。 */
+  onDetachTab?: (tabId: string, targetWindowId?: string) => void;
   /** M2(mac 交换态):面板当前贴哪条边。透传给 Shell —— 'left' 时 Shell 顶栏
    *  右端渲染 detach / maximize 真按钮(折叠 toggle 恒在 MainLayout 窗口右上浮层)。 */
   panelSide?: 'left' | 'right';
@@ -97,6 +100,7 @@ export const RightSidebar = forwardRef<RightSidebarHandle, RightSidebarProps>(fu
     remoteHostId,
     deviceLinkDeviceId,
     onDetach,
+    onDetachTab,
     panelSide,
     onAllTabsClosed,
   },
@@ -267,6 +271,7 @@ export const RightSidebar = forwardRef<RightSidebarHandle, RightSidebarProps>(fu
           reserveLeftChromeActions={reserveLeftChromeActions}
           railChromeActionsHitHole={railChromeActionsHitHole}
           onDetach={onDetach}
+          onDetachTab={onDetachTab}
           // B3:主窗口内嵌形态 Tab 条空白处 = 拖面板手势面(窗口拖动走左栏顶行)。
           chromeWindowDrag={false}
           panelSide={panelSide}

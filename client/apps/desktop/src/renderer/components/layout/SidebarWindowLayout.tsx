@@ -52,10 +52,20 @@ import {
   ensureGhostPanelsRegistered,
   useGhostPanelsSync,
 } from '@/beatrice-brain/ghostPanels';
+import { isSidebarTabWindow } from '@/lib/sidebarTabWindow';
+import { SidebarTabWindowLayout } from './SidebarTabWindowLayout';
 
 const log = createLogger('SidebarWindowLayout');
 
+/**
+ * `/sidebar-window` 路由的入口:整栏子窗口与页签独立窗口(另带 `?sidebarTabWindow=1`)
+ * 共用同一路由与入口,按启动参数分流(参数在窗口生命周期内不变)。
+ */
 export function SidebarWindowLayout() {
+  return isSidebarTabWindow() ? <SidebarTabWindowLayout /> : <WholeSidebarWindowLayout />;
+}
+
+function WholeSidebarWindowLayout() {
   const { t } = useTranslation();
   useDeviceLinkRemoteProjects();
   // 意识面板注册:子窗口没有 LayoutRoot,必须自行初始化 ghost 面板注册表

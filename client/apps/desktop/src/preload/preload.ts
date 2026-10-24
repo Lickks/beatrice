@@ -150,6 +150,25 @@ import type {
   RsbWindowTabHandoff,
 } from '../shared/rightSidebarWindow';
 import { RSB_WINDOW_TAB_HANDOFF_CHANNEL } from '../shared/rightSidebarWindow';
+import type {
+  RightSidebarTabsChangedPayload,
+  SidebarTabReturnedPayload,
+  SidebarTabWindowAdoptRequest,
+  SidebarTabWindowAssignmentPayload,
+  SidebarTabWindowMergeBackRequest,
+  SidebarTabWindowOpenRequest,
+  SidebarTabWindowsState,
+} from '../shared/sidebarTabWindow';
+import {
+  SIDEBAR_TAB_WINDOW_ADOPT_TAB_CHANNEL,
+  SIDEBAR_TAB_WINDOW_ASSIGNED_CHANNEL,
+  SIDEBAR_TAB_WINDOW_CLOSE_REQUESTED_CHANNEL,
+  SIDEBAR_TAB_WINDOW_GET_ASSIGNMENT_CHANNEL,
+  SIDEBAR_TAB_WINDOW_MERGE_BACK_CHANNEL,
+  SIDEBAR_TAB_WINDOW_PRESENTATION_READY_CHANNEL,
+  SIDEBAR_TAB_WINDOW_RENDERER_READY_CHANNEL,
+  SIDEBAR_TAB_WINDOW_VISIBILITY_CHANGED_CHANNEL,
+} from '../shared/sidebarTabWindow';
 import {
   RSB_NATIVE_POPUP_CLAIM_CHANNEL,
   RSB_NATIVE_POPUP_CLOSE_CHANNEL,
@@ -401,6 +420,20 @@ const fanOutRsbWindowTabHandoff = createIpcFanOut(RSB_WINDOW_TAB_HANDOFF_CHANNEL
 const fanOutGhostPanelWindowStateChanged = createIpcFanOut(
   'maker:ghost-panel-window:state-changed',
 );
+// 右侧栏单页签独立窗口(sidebar tab window)状态 / 页签交回 / 指派 / 原生关窗 / 显隐,
+// 以及右侧栏页签持久化变更(弹出窗口 ↔ 主窗)推送
+const fanOutSidebarTabWindowStateChanged = createIpcFanOut(
+  'maker:sidebar-tab-window:state-changed',
+);
+const fanOutSidebarTabWindowTabReturned = createIpcFanOut('maker:sidebar-tab-window:tab-returned');
+const fanOutSidebarTabWindowAssigned = createIpcFanOut(SIDEBAR_TAB_WINDOW_ASSIGNED_CHANNEL);
+const fanOutSidebarTabWindowCloseRequested = createIpcFanOut(
+  SIDEBAR_TAB_WINDOW_CLOSE_REQUESTED_CHANNEL,
+);
+const fanOutSidebarTabWindowVisibilityChanged = createIpcFanOut(
+  SIDEBAR_TAB_WINDOW_VISIBILITY_CHANGED_CHANNEL,
+);
+const fanOutRightSidebarTabsChanged = createIpcFanOut('maker:right-sidebar-tabs:changed');
 const fanOutBinaryDownloadProgress = createIpcFanOut('binary-download-progress');
 // Settings →「电脑使用」cua-driver 更新的下载进度(main 侧采样后广播)
 const fanOutComputerDriverUpdateProgress = createIpcFanOut('computer-driver-update-progress');
@@ -1742,6 +1775,46 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ): Promise<Record<string, { detached: boolean; lastOpen: boolean; open: boolean }>> =>
       ipcRenderer.invoke('maker:ghost-panel-window:set-detached', ghostId, detached),
     onStateChanged: fanOutGhostPanelWindowStateChanged,
+  },
+
+  // ── 右侧栏单页签独立窗口(sidebar tab window)──────────────────────────
+  // 一扇窗承载同一任务的若干页签。状态机在 main(sidebar-tab-window/controller.ts)。
+  // 主窗用 open / focus / closeForTab / onStateChanged / onTabReturned;弹出窗口与
+  // 主窗共用这份主 preload(侧栏面板要的 IPC 一个不少),另用取指派、双阶段就绪握手、
+  // 合并回侧边栏、收编新建页签、原生关窗与显隐这几项;main 逐项校验真实 sender。
+  sidebarTabWindow: {
+    getState: (): Promise<SidebarTabWindowsState> =>
+      ipcRenderer.invoke('maker:sidebar-tab-window:get-state'),
+    /** 把页签弹出到独立窗口;已弹出则聚焦;带 targetWindowId = 搬进已有窗口。 */
+    open: (request: SidebarTabWindowOpenRequest): Promise<void> =>
+      ipcRenderer.invoke('maker:sidebar-tab-window:open', request),
+    focus: (tabId: string): Promise<void> =>
+      ipcRenderer.invoke('maker:sidebar-tab-window:focus', tabId),
+    /** 页签已在宿主里关闭:从它的弹出窗口里摘掉,不交回。 */
+    closeForTab: (tabId: string): Promise<void> =>
+      ipcRenderer.invoke('maker:sidebar-tab-window:close-for-tab', tabId),
+    onStateChanged: (cb: (state: SidebarTabWindowsState) => void): (() => void) =>
+      fanOutSidebarTabWindowStateChanged((data) => cb(data as SidebarTabWindowsState)),
+    onTabReturned: (cb: (payload: SidebarTabReturnedPayload) => void): (() => void) =>
+      fanOutSidebarTabWindowTabReturned((data) => cb(data as SidebarTabReturnedPayload)),
+    getAssignment: (): Promise<SidebarTabWindowAssignmentPayload | null> =>
+      ipcRenderer.invoke(SIDEBAR_TAB_WINDOW_GET_ASSIGNMENT_CHANNEL),
+    onAssigned: (cb: (assignment: SidebarTabWindowAssignmentPayload) => void): (() => void) =>
+      fanOutSidebarTabWindowAssigned((data) => cb(data as SidebarTabWindowAssignmentPayload)),
+    rendererReady: (): Promise<void> =>
+      ipcRenderer.invoke(SIDEBAR_TAB_WINDOW_RENDERER_READY_CHANNEL),
+    presentationReady: (): Promise<void> =>
+      ipcRenderer.invoke(SIDEBAR_TAB_WINDOW_PRESENTATION_READY_CHANNEL),
+    /** 把本窗口里的某个页签合并回侧边栏(窗口清空后 main 关窗)。 */
+    mergeBack: (request: SidebarTabWindowMergeBackRequest): Promise<void> =>
+      ipcRenderer.invoke(SIDEBAR_TAB_WINDOW_MERGE_BACK_CHANNEL, request),
+    /** 本窗口里新建的页签归本窗口承载。 */
+    adoptTab: (request: SidebarTabWindowAdoptRequest): Promise<void> =>
+      ipcRenderer.invoke(SIDEBAR_TAB_WINDOW_ADOPT_TAB_CHANNEL, request),
+    onCloseRequested: (cb: () => void): (() => void) =>
+      fanOutSidebarTabWindowCloseRequested(() => cb()),
+    onVisibilityChanged: (cb: (payload: { visible: boolean }) => void): (() => void) =>
+      fanOutSidebarTabWindowVisibilityChanged((data) => cb(data as { visible: boolean })),
   },
 
   // ── 资源用量独立子窗口 ──────────────────────────────────────────────
@@ -4979,6 +5052,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         kind: string;
         position: number;
         state?: unknown;
+        forceHostRefresh?: boolean;
       }): Promise<unknown> => ipcRenderer.invoke('local-db:right-sidebar-tabs:upsert', input),
       /** 删除单个 tab(不删 active flag,setActive 负责切换激活态)。 */
       close: (input: { id: string }): Promise<unknown> =>
@@ -4989,6 +5063,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       /** 一次性重写 session 内 tab position(orderedIds 数组下标 = 新 position)。 */
       reorder: (input: { sessionId: string; orderedIds: string[] }): Promise<unknown> =>
         ipcRenderer.invoke('local-db:right-sidebar-tabs:reorder', input),
+      /** 其它 renderer(主窗 ↔ 弹出的单页签窗口)改动了某会话的页签持久化数据。 */
+      onChanged: (cb: (payload: RightSidebarTabsChangedPayload) => void): (() => void) =>
+        fanOutRightSidebarTabsChanged((data) => cb(data as RightSidebarTabsChangedPayload)),
     },
     workspaceTerminalTabs: {
       /** 按 workspaceKey 拉终端列表 + activeTabId。 */

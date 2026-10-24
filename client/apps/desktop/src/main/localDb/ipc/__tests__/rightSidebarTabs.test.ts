@@ -35,7 +35,10 @@ vi.mock('../../client/current.js', () => ({
   getDbClient: () => ({ drizzle: h.db }),
 }));
 
-import { registerRightSidebarTabsIpc } from '../rightSidebarTabs.js';
+import {
+  registerRightSidebarTabsIpc,
+  setRightSidebarTabsChangeBroadcaster,
+} from '../rightSidebarTabs.js';
 import { assertTrustedAppRendererEvent } from '../../../security/trustedAppRenderer.js';
 
 function createDb(): Database.Database {
@@ -77,10 +80,10 @@ interface ListResp {
   persistable?: boolean;
 }
 
-async function invoke<T>(channel: string, payload: unknown): Promise<T> {
+async function invoke<T>(channel: string, payload: unknown, event: unknown = {}): Promise<T> {
   const handler = h.handlers.get(channel);
   if (!handler) throw new Error(`handler not registered: ${channel}`);
-  return (await handler({}, payload)) as T;
+  return (await handler(event, payload)) as T;
 }
 
 describe('rightSidebarTabs IPC', () => {
@@ -468,6 +471,52 @@ describe('rightSidebarTabs IPC', () => {
       expect(r2.tabs).toHaveLength(1);
       expect(r2.tabs[0].id).toBe('s2-a');
       expect(r2.tabs[0].position).toBe(0);
+    });
+  });
+
+  // 测试价值
+  // - 生产入口与可观察结果:upsert / close / setActive / reorder handler 落库后经广播器通知其它
+  //   renderer;可观察的是广播的会话、排除的发起方 webContents id,以及 forceHostRefresh 写入
+  //   带出的 forceTabIds(承载方据此按数据库取这个页签)。
+  // - Bug / 规则依据:页签弹出到独立窗口后,主窗与弹出窗口各有一份页签缓存;主窗给已弹出页签
+  //   写定位请求(聊天里「在侧栏打开」)时,弹出窗口平时以本地为准,不带标记就收不到。
+  // - 现有覆盖缺口:原用例只验落库结果,不经过广播。
+  // - 最小失败输入:同一会话一次普通 upsert、一次带 forceHostRefresh 的 upsert。
+  // - tier:unit(in-memory sqlite)。
+  describe('change broadcast', () => {
+    it('notifies other renderers and carries forced tab ids for cross-renderer writes', async () => {
+      const calls: Array<[string, number, string[] | undefined]> = [];
+      setRightSidebarTabsChangeBroadcaster((sessionId, senderId, forceTabIds) => {
+        calls.push([sessionId, senderId, forceTabIds]);
+      });
+      try {
+        const event = { sender: { id: 7 } };
+        await invoke(
+          'local-db:right-sidebar-tabs:upsert',
+          { id: 't1', sessionId: 's1', kind: 'file-browser', position: 0, state: {} },
+          event,
+        );
+        await invoke(
+          'local-db:right-sidebar-tabs:upsert',
+          {
+            id: 't1',
+            sessionId: 's1',
+            kind: 'file-browser',
+            position: 0,
+            state: { revealFilePath: 'a.ts' },
+            forceHostRefresh: true,
+          },
+          event,
+        );
+        await invoke('local-db:right-sidebar-tabs:close', { id: 't1' }, event);
+        expect(calls).toEqual([
+          ['s1', 7, undefined],
+          ['s1', 7, ['t1']],
+          ['s1', 7, undefined],
+        ]);
+      } finally {
+        setRightSidebarTabsChangeBroadcaster(null);
+      }
     });
   });
 });

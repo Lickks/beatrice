@@ -117,9 +117,23 @@ Renderer 可以负责组件渲染、交互状态、表单状态、展示数据�
 注释和测试中写明冲突点；例外只豁免冲突项，其余预热、就绪握手、安全配置、状态清理与故障
 隔离要求仍然适用。
 
-`webviewTag` 默认关闭；受控例外目前有三处——主界面与右侧栏子窗口（内置浏览器需要），
-以及插件面板独立窗口（`main/ghost-panel-window/window.ts`，仅承载 ghost 分区面板
-webview）——所有例外都必须继续由 `webview-security.ts` 在 `will-attach-webview` 阶段
+右侧栏页签弹出窗口（一扇窗承载同一任务的若干页签，`main/sidebar-tab-window/controller.ts`）
+对上述基线有三处写明的例外：
+- 第 3 条「隐藏复用」：内容是页签，页签关掉或合并回侧边栏后窗口没有可复用的内容，随即销毁；
+  关窗 = 经 renderer 走与侧边栏相同的 closeTab 流程关闭窗内页签。「准备成本移出点击路径」由
+  一扇未指派的 spare 窗口承担：第一次弹出冷建，之后每次指派后延迟补一扇，下次弹出只做
+  指派 → 首份内容 → `show()`。崩溃不重建 renderer，而是把页签交回侧边栏（侧边栏本身就是
+  安全态），恢复同样有界。
+- 第 1、5 条「启动期预热 / 轻量入口与收窄 preload」：页签窗口承载侧栏里同一套面板插件，与
+  右侧栏整栏子窗口一样进入完整 `App`（路由 `/sidebar-window` 按 `?sidebarTabWindow=1` 分流）、
+  用主窗口 preload。面板依赖的 IPC 面太宽，收窄 preload 会让面板一调就 undefined（2026-08-29
+  接入上游窄 preload 后整批回滚）；完整 App 启动重，所以不在启动期预热，开窗超时放宽到 15s。
+
+`webviewTag` 默认关闭；受控例外目前有三处——主界面与右侧栏子窗口（内置浏览器需要；
+右侧栏整栏子窗口与页签弹出窗口共用 `main/right-sidebar-window/window.ts` 的
+`createSidebarHostWindow` 工厂，`main/sidebar-tab-window/window.ts` 只改启动参数、尺寸、
+位置记忆与展示时机），以及插件面板独立窗口（`main/ghost-panel-window/window.ts`，仅承载
+ghost 分区面板 webview）——所有例外都必须继续由 `webview-security.ts` 在 `will-attach-webview` 阶段
 覆盖 Renderer 传入的全部安全选项（hardener 挂在 `web-contents-created`，对所有窗口
 全局生效，ghost 附加闸只认分区与地址、不认宿主窗口）。
 

@@ -1888,6 +1888,44 @@ interface ElectronAPI {
     ) => () => void;
   };
 
+  /**
+   * 右侧栏单页签独立窗口(一扇窗承载同一任务的若干页签;状态机在 main)。
+   * 主窗用 open / focus / closeForTab / onStateChanged / onTabReturned;
+   * 弹出窗口自身另用 getAssignment / 握手 / mergeBack / adoptTab / 原生关窗与显隐。
+   */
+  sidebarTabWindow: {
+    getState: () => Promise<import('../shared/sidebarTabWindow').SidebarTabWindowsState>;
+    open: (
+      request: import('../shared/sidebarTabWindow').SidebarTabWindowOpenRequest,
+    ) => Promise<void>;
+    focus: (tabId: string) => Promise<void>;
+    closeForTab: (tabId: string) => Promise<void>;
+    onStateChanged: (
+      cb: (state: import('../shared/sidebarTabWindow').SidebarTabWindowsState) => void,
+    ) => () => void;
+    onTabReturned: (
+      cb: (payload: import('../shared/sidebarTabWindow').SidebarTabReturnedPayload) => void,
+    ) => () => void;
+    getAssignment: () => Promise<
+      import('../shared/sidebarTabWindow').SidebarTabWindowAssignmentPayload | null
+    >;
+    onAssigned: (
+      cb: (
+        assignment: import('../shared/sidebarTabWindow').SidebarTabWindowAssignmentPayload,
+      ) => void,
+    ) => () => void;
+    rendererReady: () => Promise<void>;
+    presentationReady: () => Promise<void>;
+    mergeBack: (
+      request: import('../shared/sidebarTabWindow').SidebarTabWindowMergeBackRequest,
+    ) => Promise<void>;
+    adoptTab: (
+      request: import('../shared/sidebarTabWindow').SidebarTabWindowAdoptRequest,
+    ) => Promise<void>;
+    onCloseRequested: (cb: () => void) => () => void;
+    onVisibilityChanged: (cb: (payload: { visible: boolean }) => void) => () => void;
+  };
+
   agentIsland: {
     setVisibleSession: (sessionId: string | string[] | null) => Promise<{ ok: true }>;
     setEnabled: (enabled: boolean) => Promise<{ ok: true }>;
@@ -4421,10 +4459,16 @@ interface ElectronAPI {
         kind: string;
         position: number;
         state?: unknown;
+        /** 写的是别的 renderer 承载的页签:让承载方这一次按数据库取它。 */
+        forceHostRefresh?: boolean;
       }) => Promise<{ ok: true }>;
       close: (input: { id: string }) => Promise<{ ok: true }>;
       setActive: (input: { sessionId: string; id: string | null }) => Promise<{ ok: true }>;
       reorder: (input: { sessionId: string; orderedIds: string[] }) => Promise<{ ok: true }>;
+      /** 其它 renderer(主窗 ↔ 弹出的单页签窗口)改动了某会话的页签持久化数据。 */
+      onChanged?: (
+        cb: (payload: import('../shared/sidebarTabWindow').RightSidebarTabsChangedPayload) => void,
+      ) => () => void;
     };
     subagentRuns: {
       list: (

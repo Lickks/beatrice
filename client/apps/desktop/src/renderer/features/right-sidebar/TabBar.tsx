@@ -18,7 +18,7 @@
  * i18n key 用 record 映射;Phase 2+ 改为从 plugin registry 取。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
   Bot,
@@ -54,7 +54,25 @@ import { AddTabDropdown } from './AddTabDropdown';
 import { getTabKind, hydrateTabState } from './registry';
 import type { BuiltinTabKindId, TabKindId, TabState } from './types';
 
-interface TabBarProps {
+/** 右键菜单里一扇可搬入的弹出窗口:标签是它第一个页签的标题(React 节点)。 */
+export interface PopoutWindowOption {
+  windowId: string;
+  label: ReactNode;
+}
+
+/** 页签右键菜单里与独立窗口相关的几项;不传对应回调 = 不显示该项。 */
+interface TabWindowMenuProps {
+  /** 「在独立窗口中打开」:作用于被点的页签;带 windowId = 搬进已有的弹出窗口。 */
+  onDetachTab?: (tabId: string, targetWindowId?: string) => void;
+  /** 已弹出的页签窗口(「移到窗口：…」的目标);不传 / 空 = 不显示。 */
+  popoutWindows?: PopoutWindowOption[];
+  /** 页签独立窗口形态:「合并回侧边栏」。 */
+  onMergeBackTab?: (tabId: string) => void;
+  /** 「+」菜单里不提供的 kind(页签独立窗口不承载工作区终端)。 */
+  hiddenAddKinds?: ReadonlySet<TabKindId>;
+}
+
+interface TabBarProps extends TabWindowMenuProps {
   tabs: TabState[];
   activeTabId: string | null;
   sessionId?: string | null;
@@ -94,7 +112,7 @@ interface TabBarProps {
   overview?: React.ReactNode;
 }
 
-interface TabStripProps {
+interface TabStripProps extends TabWindowMenuProps {
   tabs: TabState[];
   activeTabId: string | null;
   sessionId?: string | null;
@@ -236,6 +254,10 @@ export function TabBar({
   onCloseOthers,
   onCloseAll,
   onDetach,
+  onDetachTab,
+  popoutWindows,
+  onMergeBackTab,
+  hiddenAddKinds,
   chromeWindowDrag = true,
   extraTabs,
   overview,
@@ -261,6 +283,10 @@ export function TabBar({
         onAdd={onAdd}
         onCloseOthers={onCloseOthers}
         onCloseAll={onCloseAll}
+        onDetachTab={onDetachTab}
+        popoutWindows={popoutWindows}
+        onMergeBackTab={onMergeBackTab}
+        hiddenAddKinds={hiddenAddKinds}
         addButtonWrapperClassName="h-[36px]"
         addButtonClassName="mt-[3px]"
         extraTabs={extraTabs}
@@ -320,6 +346,10 @@ export function TabStrip({
   onAdd,
   onCloseOthers,
   onCloseAll,
+  onDetachTab,
+  popoutWindows,
+  onMergeBackTab,
+  hiddenAddKinds,
   className,
   pillVariant = 'flush',
   addButtonWrapperClassName,
@@ -521,6 +551,7 @@ export function TabStrip({
                 onClose={closeDropdown}
                 onSelect={onAdd}
                 existingKinds={existingKinds}
+                hiddenKinds={hiddenAddKinds}
               />
             </DropdownMenu>
           </div>
@@ -583,11 +614,70 @@ export function TabStrip({
               >
                 {t('rightSidebar.tabs.contextMenu.closeAll')}
               </DropdownMenuItem>
+              {onDetachTab && (
+                <DropdownMenuItem
+                  data-testid="right-sidebar-tab-open-in-window"
+                  onClick={() => {
+                    const id = contextMenu.tabId;
+                    closeContextMenu();
+                    onDetachTab(id);
+                  }}
+                >
+                  {t('rightSidebar.tabs.contextMenu.openInWindow')}
+                </DropdownMenuItem>
+              )}
+              {onDetachTab &&
+                popoutWindows?.map((option) => (
+                  <DropdownMenuItem
+                    key={option.windowId}
+                    data-testid={`right-sidebar-tab-move-window-${option.windowId}`}
+                    onClick={() => {
+                      const id = contextMenu.tabId;
+                      closeContextMenu();
+                      onDetachTab(id, option.windowId);
+                    }}
+                  >
+                    <span className="flex min-w-0 items-center gap-1">
+                      <span className="shrink-0">
+                        {t('rightSidebar.tabs.contextMenu.moveToWindow')}
+                      </span>
+                      <span className="truncate">{option.label}</span>
+                    </span>
+                  </DropdownMenuItem>
+                ))}
+              {onMergeBackTab && (
+                <DropdownMenuItem
+                  data-testid="right-sidebar-tab-merge-back"
+                  onClick={() => {
+                    const id = contextMenu.tabId;
+                    closeContextMenu();
+                    onMergeBackTab(id);
+                  }}
+                >
+                  {t('rightSidebar.tabWindow.mergeBack')}
+                </DropdownMenuItem>
+              )}
             </>
           )}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
+  );
+}
+
+/**
+ * 页签标题(复用插件的 TabPillTitle;未注册 kind 落到固定文案)。右键菜单「移到窗口：…」
+ * 与页签独立窗口的标题栏用它:窗口里第一个 / 当前页签叫什么,窗口就叫什么。
+ */
+export function TabTitleLabel({ tab, sessionId }: { tab: TabState; sessionId: string | null }) {
+  const { t } = useTranslation();
+  const plugin = getTabKind(tab.kind);
+  const TitleNode = plugin?.TabPillTitle;
+  const hydratedState = hydrateTabState(plugin, tab.state);
+  return TitleNode ? (
+    <TitleNode state={hydratedState} sessionId={sessionId} active={false} t={t} />
+  ) : (
+    <>{t(labelKeyForTabKind(tab.kind))}</>
   );
 }
 

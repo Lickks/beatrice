@@ -43,6 +43,8 @@ interface AddTabDropdownProps {
    * dropdown 改 trailing 文案为"已打开"并维持 enabled(点击 = host 切到现有)。
    */
   existingKinds?: ReadonlySet<TabKindId>;
+  /** 本宿主不提供的 kind(页签独立窗口不承载工作区终端),整项不显示。 */
+  hiddenKinds?: ReadonlySet<TabKindId>;
 }
 
 // Phase 1 硬编码。Phase 2 之后由 plugin registry 自动汇总。
@@ -107,6 +109,7 @@ export function AddTabDropdown({
   onClose,
   onSelect,
   existingKinds,
+  hiddenKinds,
 }: AddTabDropdownProps) {
   const { t } = useTranslation();
   // 跟随:Radix Popper 负责摆位与视口碰撞。打开期间用 rAF 轮询 anchor —— 从布局中
@@ -136,7 +139,9 @@ export function AddTabDropdown({
     return () => cancelAnimationFrame(raf);
   }, [open, anchorRef, onClose]);
 
-  const enabled = MENU_ITEMS.filter((m) => m.enabled).sort((a, b) => a.order - b.order);
+  const enabled = MENU_ITEMS.filter((m) => m.enabled && !hiddenKinds?.has(m.kind)).sort(
+    (a, b) => a.order - b.order,
+  );
   const coming = MENU_ITEMS.filter((m) => !m.enabled).sort((a, b) => a.order - b.order);
 
   return (

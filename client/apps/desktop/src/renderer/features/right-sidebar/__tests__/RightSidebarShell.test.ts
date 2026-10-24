@@ -1399,3 +1399,113 @@ describe('RightSidebarShell add-tab failure toast', () => {
     }
   });
 });
+
+// 测试价值
+// - 生产入口与可观察结果:RightSidebarShell 读 sidebarTabWindowState 镜像 / hostedTabIds;可观察的是
+//   主窗侧栏不画已弹出的页签、任务激活位从被弹出的页签落到侧栏里看得见的页签;页签独立窗口
+//   形态只画指派给它的页签、点页签不写任务激活位、「+」菜单不提供工作区终端。
+// - Bug / 规则依据:右栏页签可单独弹成独立窗口(接入上游 #6468 的弹出部分);激活位留在被弹出的
+//   页签上会让主窗 ⌘W / 切页签快捷键作用到已经不在侧栏里的页签。
+// - 现有覆盖缺口:原用例只有单宿主(整栏内嵌 / 整栏子窗口)。
+// - 最小失败输入:两页签会话,激活的那个已弹出。
+// - tier:unit(jsdom)。
+describe('RightSidebarShell popped-out tabs', () => {
+  let tabsIpc: RightSidebarTabsIpcStub;
+  let popped: typeof import('@/lib/sidebarTabWindowState');
+
+  beforeEach(async () => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+      configurable: true,
+      value: vi.fn(),
+    });
+    _resetStore();
+    _resetRsbBrowserBridgeForTests();
+    _resetPopupRouterForTests();
+    _resetNativePopupTabsForTests();
+    rsbBrowserCommandListeners = [];
+    tabsIpc = makeRightSidebarTabsIpc();
+    installElectronApi(tabsIpc);
+    popped = await import('@/lib/sidebarTabWindowState');
+    popped.__resetSidebarTabWindowsStateForTest();
+  });
+
+  afterEach(() => {
+    _resetStore();
+    _resetRsbBrowserBridgeForTests();
+    _resetPopupRouterForTests();
+    _resetNativePopupTabsForTests();
+    popped.__resetSidebarTabWindowsStateForTest();
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
+  });
+
+  it('hides popped-out tabs in the sidebar and moves the task marker to a visible tab', async () => {
+    tabsIpc.list.mockResolvedValueOnce({
+      tabs: [
+        { id: 'tab-file', kind: 'file-browser', state: null },
+        { id: 'tab-review', kind: 'review', state: null },
+      ],
+      activeTabId: 'tab-review',
+    });
+    popped.__setSidebarTabWindowsStateForTest({
+      'tab-review': { windowId: 'w1', sessionId: 's1', open: true },
+    });
+    const onDetachTab = vi.fn();
+    render(
+      createElement(RightSidebarShell, {
+        sessionId: 's1',
+        workdir: '/tmp/repo',
+        remoteHostId: null,
+        isMac: true,
+        unifiedTopbar: true,
+        onDetachTab,
+      }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText('rightSidebar.tabs.kinds.fileBrowser')).toBeTruthy(),
+    );
+    expect(screen.queryByText('rightSidebar.tabs.kinds.review')).toBeNull();
+    await waitFor(() =>
+      expect(tabsIpc.setActive).toHaveBeenCalledWith({ sessionId: 's1', id: 'tab-file' }),
+    );
+
+    // 右键看得见的页签:可以弹出,也可以搬进那扇已弹出的窗口(同任务)。
+    fireEvent.contextMenu(screen.getByText('rightSidebar.tabs.kinds.fileBrowser'));
+    fireEvent.click(screen.getByTestId('right-sidebar-tab-move-window-w1'));
+    expect(onDetachTab).toHaveBeenCalledWith('tab-file', 'w1');
+  });
+
+  it('renders only the hosted tabs in a tab window and keeps activation local', async () => {
+    tabsIpc.list.mockResolvedValueOnce({
+      tabs: [
+        { id: 'tab-file', kind: 'file-browser', state: null },
+        { id: 'tab-review', kind: 'review', state: null },
+        { id: 'tab-web', kind: 'web-browser', state: null },
+      ],
+      activeTabId: 'tab-file',
+    });
+    const onActiveTabChange = vi.fn();
+    render(
+      createElement(RightSidebarShell, {
+        sessionId: 's1',
+        workdir: '/tmp/repo',
+        remoteHostId: null,
+        isMac: true,
+        hostsBottomDock: false,
+        hostedTabIds: new Set(['tab-review', 'tab-web']),
+        onActiveTabChange,
+      }),
+    );
+
+    await waitFor(() => expect(screen.getByText('rightSidebar.tabs.kinds.review')).toBeTruthy());
+    expect(screen.getByText('rightSidebar.tabs.kinds.browser')).toBeTruthy();
+    expect(screen.queryByText('rightSidebar.tabs.kinds.fileBrowser')).toBeNull();
+    // 激活位只在窗口本地:缺省落到最后一个承载的页签,点页签不写任务桶。
+    await waitFor(() => expect(onActiveTabChange).toHaveBeenLastCalledWith('tab-web'));
+    fireEvent.click(screen.getByText('rightSidebar.tabs.kinds.review'));
+    await waitFor(() => expect(onActiveTabChange).toHaveBeenLastCalledWith('tab-review'));
+    expect(tabsIpc.setActive).not.toHaveBeenCalled();
+    // 页签独立窗口没有空页签引导。
+    expect(screen.queryByText('rightSidebar.tabs.empty.title')).toBeNull();
+  });
+});

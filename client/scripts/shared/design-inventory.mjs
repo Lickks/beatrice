@@ -656,13 +656,21 @@ export function catalogSurfaces() {
       // 本仓不像上游那样为独立窗口拆单独的 renderer 模块图入口——sidebar-window
       // 是 main-entry.tsx 里的普通 hash 路由，与主窗口共用同一份模块图。
       productionEntry: 'main BrowserWindow → renderer/index.tsx → main-entry.tsx；hash `/sidebar-window`',
-      reachableComponents: ['SidebarWindowLayout', 'RightSidebar', 'RightSidebarShell'],
+      reachableComponents: [
+        'SidebarWindowLayout',
+        'SidebarTabWindowLayout',
+        'RightSidebar',
+        'RightSidebarShell',
+      ],
       styleRoots: [
         'apps/desktop/src/renderer/components/layout/SidebarWindowLayout.tsx',
+        // 页签独立窗口(?sidebarTabWindow=1)走同一路由,由 SidebarWindowLayout 分流进来。
+        'apps/desktop/src/renderer/components/layout/SidebarTabWindowLayout.tsx',
         // SidebarWindowLayout 同样渲染 RightSidebarShell(features/right-sidebar),
         // 该目录含 TabBar/下拉/插件体与 FileBrowserBody.css 等样式事实。
         'apps/desktop/src/renderer/features/right-sidebar',
         'apps/desktop/src/main/right-sidebar-window',
+        'apps/desktop/src/main/sidebar-tab-window',
         // main-entry.tsx 无条件导入 globals.css，body/#root 基础样式与窗口专用规则
         // 在该窗口实际生效——独立窗口与主窗口共享同一全局样式源。
         'apps/desktop/src/renderer/styles/globals.css',
