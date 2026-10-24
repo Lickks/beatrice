@@ -178,3 +178,26 @@ describe('AutopilotDetailPage', () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/team/s1/autopilots'));
   });
 });
+
+describe('AutopilotDetailPage deliveries', () => {
+  it('replays a webhook delivery but not a rejected or still-queued one', async () => {
+    const hook = trigger({ id: 'tr2', kind: 'webhook', cron_expression: null, timezone: null, has_webhook_token: true,
+      webhook_token_hint: 'WXYZ' });
+    const delivery = (over: Record<string, unknown>) => ({ source: 'webhook', event: 'ping', run_id: null,
+      run_status: null, triggered_at: '2026-10-24T00:00:00Z', issue_id: null, failure_reason: null, dedupe_key: null, ...over });
+    serve({
+      '/team/v1/autopilots/a1': autopilot({ triggers: [hook] }),
+      '/team/v1/autopilots/a1/runs': [
+        delivery({ id: 'd1', status: 'completed', run_id: 'x', run_status: 'completed' }),
+        delivery({ id: 'd2', status: 'rejected', failure_reason: 'invalid_signature' }),
+        delivery({ id: 'd3', status: 'running', run_id: 'y', run_status: 'queued' }),
+      ],
+    });
+    api.post.mockImplementation(async () => ({ id: 'd4', status: 'running' }));
+    renderDetail();
+    const buttons = await screen.findAllByRole('button', { name: 'detail.replay' });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/autopilots/a1/runs/d1/replay'));
+  });
+});

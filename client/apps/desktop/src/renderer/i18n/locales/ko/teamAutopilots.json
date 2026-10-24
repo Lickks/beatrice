@@ -226,7 +226,10 @@
     "dedupeKey": "Dedupe key {{key}}",
     "danger": "Danger zone",
     "deleteHint": "Stops all future triggers. Run history is kept.",
-    "delete": "Delete autopilot"
+    "delete": "Delete autopilot",
+    "replay": "Replay",
+    "replayed": "Delivery replayed",
+    "versions": "Rule versions"
   },
   "runs": {
     "source": "Source",

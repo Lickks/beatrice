@@ -226,7 +226,10 @@
     "dedupeKey": "去重 Key {{key}}",
     "danger": "危险操作",
     "deleteHint": "停止後续所有觸發，運行歷史保留。",
-    "delete": "刪除自動化"
+    "delete": "刪除自動化",
+    "replay": "重放",
+    "replayed": "已重放這次投遞",
+    "versions": "規則版本"
   },
   "runs": {
     "source": "來源",

@@ -68,6 +68,15 @@ export interface Autopilot {
   updated_at: string;
   can_write?: boolean;
   can_manage_access?: boolean;
+  /** 详情接口才带：最近的规则版本（改执行方 / Runbook / 模式 / 项目） */
+  rule_versions?: RuleVersion[];
+}
+
+export interface RuleVersion {
+  id: string;
+  created_at: string;
+  actor_name: string;
+  changed: string[];
 }
 
 export interface AutopilotRun {
@@ -93,6 +102,10 @@ export interface AutopilotRun {
 export const autopilotsPath = (spaceId: string) => `/team/v1/spaces/${encodeURIComponent(spaceId)}/autopilots`;
 export const autopilotPath = (id: string) => `/team/v1/autopilots/${encodeURIComponent(id)}`;
 export const cronPreviewPath = (spaceId: string) => `${autopilotsPath(spaceId)}/cron-preview`;
+
+/** 投递能不能重放：签名失败的、它的运行还在排队的不行（Multica ReplayAutopilotDelivery） */
+export const canReplay = (d: AutopilotRun) =>
+  d.source === 'webhook' && d.status !== 'rejected' && !['queued', 'deferred'].includes(d.run_status ?? '');
 
 /** 投递记录里不算「运行」的两种 */
 export const DELIVERY_ONLY = new Set(['ignored', 'rejected']);
