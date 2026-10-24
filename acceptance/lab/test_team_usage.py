@@ -1,0 +1,93 @@
+"""Team · 用量：W-71、W-72。只经控制面 /team/v1 对外接口。
+
+W-71 用一次马上停掉的运行（已结束、不花钱）看接口口径与可见性；W-72 要数字员工在节点上真跑完（[双]）。
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import pytest
+
+from lab import Cp, Node, acc_name
+from test_team_employees import add_member, must, new_employee, space_with_employees, team
+from test_team_squads import runs, stop_all
+
+RESTRICTED = "__restricted__"
+TERMINAL = ("completed", "failed", "cancelled")
+RUN_TIMEOUT = 480
+
+
+def usage(node: Node, path: str) -> Any:
+    return must(team("GET", path, node), f"读用量 {path}")
+
+
+def wait_ended(node: Node, issue_id: str, timeout: float = RUN_TIMEOUT) -> dict[str, Any]:
+    deadline, seen = time.time() + timeout, []
+    while time.time() < deadline:
+        seen = runs(node, issue_id)
+        if seen and seen[0]["status"] in TERMINAL:
+            return seen[0]
+        time.sleep(3)
+    raise AssertionError(f"运行 {timeout:.0f}s 内没结束: {seen[:1]!r:.400}")
+
+
+@pytest.mark.case("W-71")
+def test_usage_counts_ended_runs_and_folds_hidden_employees(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    member, outsider = acct.login(), tmp_account().login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        secret = new_employee(me, sid, made, access="private")
+        issue = must(team("POST", f"/spaces/{sid}/issues", me, {"title": acc_name("usage"), "assignee_type": "employee",
+                                                                "assignee_id": secret["id"]}), "建任务")
+        stop_all(me, issue["id"])
+        wait_ended(me, issue["id"], timeout=60)
+        got = usage(me, f"/issues/{issue['id']}/usage")
+        assert [(r["employee_id"], r["status"]) for r in got["runs"]] == [(secret["id"], "cancelled")]
+        assert (got["totals"]["run_count"], got["totals"]["cancelled_count"]) == (1, 1)
+        daily = usage(me, f"/spaces/{sid}/usage/daily")
+        assert daily and daily[-1]["run_count"] >= 1
+        outcomes = usage(me, f"/spaces/{sid}/usage/failures/daily")
+        assert any(r["status"] == "cancelled" for r in outcomes), outcomes
+        mine = usage(me, f"/spaces/{sid}/usage/by-employee")
+        assert [(r["employee_id"], r["name"]) for r in mine] == [(secret["id"], secret["name"])]
+        theirs = usage(member, f"/spaces/{sid}/usage/by-employee")
+        assert [r["employee_id"] for r in theirs] == [RESTRICTED] and theirs[0]["run_count"] == 1
+        fails = usage(member, f"/spaces/{sid}/usage/failures/by-employee")
+        assert {r["employee_id"] for r in fails} == {RESTRICTED}
+        assert team("GET", f"/employees/{secret['id']}/usage", member).status == 404
+        assert team("GET", f"/spaces/{sid}/usage/daily", outsider).status == 404
+        for days in (0, 366):
+            assert team("GET", f"/spaces/{sid}/usage/daily?days={days}", me).status == 400
+
+
+@pytest.mark.case("W-72")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_finished_run_shows_up_consistently(cp: Cp, me: Node, engine: str) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space", engine=engine)
+        issue = must(team("POST", f"/spaces/{sid}/issues", me, {
+            "title": acc_name("usage"), "assignee_type": "employee", "assignee_id": emp["id"],
+            "description": "Reply with a one-line comment saying OK on this issue, then stop."}), "建任务")
+        try:
+            run = wait_ended(me, issue["id"])
+        finally:
+            stop_all(me, issue["id"])
+        assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+        got = usage(me, f"/issues/{issue['id']}/usage")
+        row = next(r for r in got["runs"] if r["id"] == run["id"])
+        tokens = row["input_tokens"] + row["output_tokens"] + row["cache_read_tokens"] + row["cache_creation_tokens"]
+        assert tokens > 0 and row["duration_seconds"] > 0, row
+        t = got["totals"]
+        emp_usage = usage(me, f"/employees/{emp['id']}/usage")["totals"]
+        daily = usage(me, f"/spaces/{sid}/usage/daily")
+        board = usage(me, f"/spaces/{sid}/usage/by-employee")
+        day_cost = round(sum(d["cost_usd"] for d in daily), 6)
+        day_input = sum(d["input_tokens"] for d in daily)
+        (mine,) = [r for r in board if r["employee_id"] == emp["id"]]
+        assert emp_usage["cost_usd"] == day_cost == mine["cost_usd"] == t["cost_usd"]
+        assert emp_usage["input_tokens"] == day_input == mine["input_tokens"] == t["input_tokens"]
