@@ -111,7 +111,8 @@ test(acc.case('D-232', '收件箱按任务合并一行；点开标已读、右�
 });
 
 test(acc.case('D-233', '设置·通知关掉「评论」后不再收到评论通知，打开后恢复'), async () => {
-  const { other, space, issue } = await setup();
+  const { me, other, space, issue } = await setup();
+  const commentsPref = async () => (await api('GET', `/team/v1/spaces/${space.id}/notification-preferences`, { token: me.token })).preferences?.comments;
   await go(page, `#/team/${space.id}/settings?tab=notifications`);
   const toggle = page.getByRole('switch', { name: '评论', exact: true });
   await until(async () => (await toggle.getAttribute('aria-checked')) === 'true' && (await toggle.isEnabled()), '「评论」开关没就绪');
@@ -131,6 +132,8 @@ test(acc.case('D-233', '设置·通知关掉「评论」后不再收到评论通
   await until(async () => (await toggle.isEnabled()), '「评论」开关没就绪');
   await press(toggle);
   await until(async () => (await toggle.getAttribute('aria-checked')) === 'true', '「评论」没打开');
+  // 开关是乐观更新：等服务端存好再发评论，否则评论可能赶在偏好落库前到达、仍按静音处理
+  await until(async () => (await commentsPref()) !== 'muted', '打开「评论」没存到服务端');
   await commentAs(other, issue, 'acc-恢复后的评论');
   await go(page, `#/team/${space.id}/inbox`);
   await until(async () => (await rows().first().innerText()).includes('acc-恢复后的评论'), '打开「评论」后没收到评论通知');
