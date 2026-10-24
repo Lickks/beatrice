@@ -229,7 +229,9 @@
     "delete": "Delete autopilot",
     "replay": "Replay",
     "replayed": "Delivery replayed",
-    "versions": "Rule versions"
+    "versions": "Rule versions",
+    "ruleStatus": "ステータス",
+    "systemActor": "システム"
   },
   "runs": {
     "source": "Source",

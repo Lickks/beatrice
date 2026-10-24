@@ -51,6 +51,7 @@ from awb_cp.team.core import (
     sha256_hex,
     user_dependency,
 )
+from awb_cp.team.pricing import run_cost
 from awb_cp.team.statuses import PRIORITY_INT, effective_status
 
 log = logging.getLogger("awb.cp.team.runs")
@@ -144,7 +145,7 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
             "output_tokens": int(run.output_tokens or 0),
             "cache_read_tokens": int(run.cache_read_tokens or 0),
             "cache_creation_tokens": int(run.cache_creation_tokens or 0),
-            "cost_usd": float(run.cost_usd or 0),
+            "cost_usd": round(run_cost(run), 6),
         },
         "fire_at": run.fire_at,
         "created_at": run.created_at,
@@ -714,7 +715,6 @@ class RunService:
         run.output_tokens = int(usage.get("output_tokens") or 0)
         run.cache_read_tokens = int(usage.get("cache_read_tokens") or 0)
         run.cache_creation_tokens = int(usage.get("cache_creation_tokens") or 0)
-        run.cost_usd = float(usage.get("cost_usd") or 0)
 
     def report_complete(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
         with self.ctx.session() as session:

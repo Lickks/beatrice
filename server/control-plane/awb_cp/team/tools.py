@@ -42,6 +42,7 @@ from awb_cp.team.core import (
     display_name,
     member_role,
 )
+from awb_cp.team.pricing import run_cost
 
 #: 附件经工具上下行的上限（MCP → 节点回环 → 控制面都是一个 JSON 请求）
 MAX_TOOL_BYTES = 20 * 1024 * 1024
@@ -478,13 +479,10 @@ def issue_run_messages(session: Session, ctx: TeamContext, ident: RunIdentity, a
        {"issue_id": _ISSUE_REF}, required=("issue_id",))
 def issue_usage(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     issue = _issue(session, ctx, ident, args["issue_id"])
-    R = tm.TeamRun
-    row = session.execute(select(func.count(), func.sum(R.input_tokens), func.sum(R.output_tokens),
-                                 func.sum(R.cache_read_tokens), func.sum(R.cache_creation_tokens),
-                                 func.sum(R.cost_usd)).where(R.issue_id == issue.id)).one()
-    return {"run_count": int(row[0] or 0), "input_tokens": int(row[1] or 0), "output_tokens": int(row[2] or 0),
-            "cache_read_tokens": int(row[3] or 0), "cache_creation_tokens": int(row[4] or 0),
-            "cost_usd": float(row[5] or 0)}
+    runs = list(session.scalars(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue.id)))
+    fields = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+    return {"run_count": len(runs), **{f: sum(int(getattr(r, f) or 0) for r in runs) for f in fields},
+            "cost_usd": round(sum(run_cost(r) for r in runs), 6)}
 
 
 @_tool("issue_rerun", "issue", "Queue a fresh run for the issue's current digital-employee assignee "

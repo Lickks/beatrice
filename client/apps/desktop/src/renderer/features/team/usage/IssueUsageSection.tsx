@@ -53,6 +53,9 @@ export function IssueUsageSection({ issueId }: { issueId: string }) {
           time: fmtDuration(t, totals.total_seconds),
         })}
       </div>
+      {usage.unpriced_models.length > 0 && (
+        <p className="mt-1 text-xs text-[var(--text-tertiary)]">{t('issue.unpriced', { models: usage.unpriced_models.join(', ') })}</p>
+      )}
       {open && (
         <ol className="mt-2 flex flex-col gap-1.5" aria-label={t('issue.runs')}>
           {ended.map((r, i) => {

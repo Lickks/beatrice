@@ -6,10 +6,21 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
+import pytest
+
 from awb_cp.team import models as tm
+from awb_cp.team import pricing
 from awb_cp.team.core import iso, new_id, now_dt
 from awb_cp.team.usage import RESTRICTED
 from team_harness import TeamHarness
+
+#: 测试用价目：只有输出计价，每个输出 token 0.25 美元，用例里的费用就是输出 tokens × 0.25
+TEST_MODEL = "test-quarter"
+
+
+@pytest.fixture(autouse=True)
+def _test_price(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(pricing.MODEL_PRICING, TEST_MODEL, (0, 250_000, 0, 0))
 
 
 class Env:
@@ -44,17 +55,18 @@ class Env:
         return self.call("POST", f"/spaces/{self.space}/issues", json={"title": "T", "project_id": project_id})["id"]
 
     def run(self, emp: str, issue_id: str | None, *, status: str = "completed", cost: float = 1.0,
-            tokens: tuple[int, int, int, int] = (100, 50, 10, 5), seconds: int = 60, ago: timedelta = timedelta(0),
-            reason: str | None = None) -> str:
+            tokens: tuple[int, int, int] = (100, 10, 5), seconds: int = 60, ago: timedelta = timedelta(0),
+            reason: str | None = None, model: str = TEST_MODEL, output: int | None = None) -> str:
+        """``cost`` 换算成测试价目下的输出 tokens；``tokens`` 是输入 / 缓存读 / 缓存写。"""
         end = now_dt() - ago
         rid = new_id("trun")
         with self.h.ctx.session() as s:
             s.add(tm.TeamRun(
                 id=rid, space_id=self.space, employee_id=emp, kind="issue" if issue_id else "chat", issue_id=issue_id,
                 status=status, trigger_source="assign", coalesced_comment_ids_json=[], delivered_comment_ids_json=[],
-                context_json={}, issue_snapshot_json={}, engine="claude", failure_reason=reason,
-                input_tokens=tokens[0], output_tokens=tokens[1], cache_read_tokens=tokens[2],
-                cache_creation_tokens=tokens[3], cost_usd=cost,
+                context_json={}, issue_snapshot_json={}, engine="claude", model=model, failure_reason=reason,
+                input_tokens=tokens[0], output_tokens=int(cost * 4) if output is None else output,
+                cache_read_tokens=tokens[1], cache_creation_tokens=tokens[2],
                 started_at=iso(end - timedelta(seconds=seconds)) if status != "queued" else None,
                 completed_at=iso(end) if status in ("completed", "failed", "cancelled") else None,
                 created_at=iso(end - timedelta(seconds=seconds + 5))))
@@ -155,3 +167,27 @@ def test_employee_usage_visibility() -> None:
     assert e.raw("GET", f"/employees/{secret}/usage", e.bob).status_code == 404
     assert e.raw("GET", f"/employees/{emp}/usage", e.outsider).status_code == 404
     assert e.call("GET", f"/employees/{secret}/usage")["totals"]["run_count"] == 0
+
+
+def test_cost_is_estimated_from_the_price_table_and_unpriced_models_are_listed() -> None:
+    """照 Multica estimateCost：tokens × 价目；表里没有的模型费用记 0、tokens 照计，任务用量列出它。"""
+    e = Env()
+    emp = e.employee()
+    issue = e.issue()
+    e.run(emp, issue, model="claude-sonnet-4-5-20250929", tokens=(1_000_000, 1_000_000, 1_000_000), output=1_000_000)
+    e.run(emp, issue, model="gateway/acme-large", tokens=(500, 0, 0), output=500)
+    e.run(emp, issue, model="acme-idle", tokens=(0, 0, 0), output=0, status="cancelled")  # 没 tokens 不提示
+    out = e.call("GET", f"/issues/{issue}/usage")
+    assert [r["cost_usd"] for r in out["runs"]] == [22.05, 0.0, 0.0]  # 3 + 15 + 0.3 + 3.75
+    assert out["totals"]["cost_usd"] == 22.05 and out["totals"]["input_tokens"] == 1_000_500
+    assert out["unpriced_models"] == ["gateway/acme-large"]
+
+
+def test_price_lookup_tolerances_follow_multica() -> None:
+    opus = pricing.MODEL_PRICING["claude-opus-4-7"]
+    for model in ("claude-opus-4-7", "claude-opus-4.7", "anthropic/claude-opus-4.7", "custom:anthropic/claude-opus-4.7",
+                  "claude-opus-4-7[1m]", "claude-opus-4-7-20260101", "claude-opus-4-7-latest"):
+        assert pricing.price(model) == opus, model
+    assert pricing.price("kimi/k3") == pricing.MODEL_PRICING["kimi/k3"]
+    for model in ("gpt-5.5-mini", "gpt-5-4", "claude-opus", "", None):  # 不做前缀匹配；OpenAI 的点不换
+        assert pricing.price(model) is None, model

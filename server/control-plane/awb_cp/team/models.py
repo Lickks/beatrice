@@ -590,7 +590,6 @@ class TeamRun(ControlBase):
     output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     cache_creation_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
-    cost_usd: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
     fire_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     dispatched_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     started_at: Mapped[str | None] = mapped_column(TS, nullable=True)
@@ -913,6 +912,8 @@ class TeamAutopilotRun(ControlBase):
     event: Mapped[str] = mapped_column(String(256), nullable=False, default="")
     trigger_payload_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    #: 重放出来的投递指向原投递（Multica webhook_delivery.replayed_from_delivery_id）
+    replayed_from_id: Mapped[str | None] = _id(nullable=True)
     triggered_at: Mapped[str] = mapped_column(TS, nullable=False)
     completed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)

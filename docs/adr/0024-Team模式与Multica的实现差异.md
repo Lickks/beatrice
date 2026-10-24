@@ -78,12 +78,12 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - 草稿退出登录、删团队空间时不清，靠 30 天过期；提及 chip 显示发评论那一刻的名字。
 19. **Skills**：停用工位自带的 skill 时，不额外往 Claude 的 `permissions.deny` 里加（Multica 只对插件 skill 这么做）。
 20. **自动化**：
-    - 重放不在库里关联原投递，只在响应里带 `replayed_from`。
-    - 限流按「令牌 + 来源 IP」每分钟 60 次，进程内计数（多个控制面实例各算各的）；Multica 另有一档独立的 IP 限流。
-    - 规则版本记在动态里，Runbook 只存哈希和长度，不存全文。
+    - 投递记录就是自动化运行表里 `source='webhook'` 的行（Multica 单独一张投递表、由后台 worker 派发）；重放接口不按 `Idempotency-Key` 去重。
+    - 同一触发器每分钟派发超过 60 次直接回 429（Multica 先收下投递、推迟派发）。限流计数在进程内：Multica 配了 Redis 才跨实例共享，控制面单进程、不带 Redis。
+    - 规则版本记在动态里（Multica 单独一张表），只给详情页列最近 20 条、带改动字段；不给运行记 `rule_version_id`、不做责任人归属。
 21. **事件唤醒**：事件目录里 `task.*` 改名 `run.*`；`issue.metadata_changed` 不发（任务没有 metadata 字段）；任务头部的唤醒 chip 不含 `child_done` 系统规则。
 22. **代码托管只接 GitLab**（公司在用），不接 GitHub App / Forgejo / Gitea。
-23. **用量**：费用直接汇总节点回报的 `cost_usd`，不按模型价目表估算。
+23. **用量**：费用照 Multica 按模型价目表估算（表抄自 Multica，在 `awb_cp/team/pricing.py`，Multica 上游改价要手动同步），但在服务端算好下发（Multica 在客户端算）。没搬「自定义价格」（Multica 存在浏览器本地、入口在运行时页）、Cursor 专用价目和 Gemini 显示名归一。网关目录里价目表没有的模型照 Multica 费用记 0、tokens 照计，只在任务用量里提示「没有维护价格」。
 
 ## 后果
 

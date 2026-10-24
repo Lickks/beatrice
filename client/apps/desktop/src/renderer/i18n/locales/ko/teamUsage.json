@@ -72,7 +72,8 @@
     "summary": "{{runs}} runs · {{tokens}} tokens · {{time}}",
     "runs": "Runs on this issue",
     "cumulative": "total {{cost}}",
-    "inFlight": "{{count}} run(s) still in progress"
+    "inFlight": "{{count}} run(s) still in progress",
+    "unpriced": "{{models}}의 가격 정보가 없어 토큰은 집계되지만 비용은 포함되지 않습니다."
   },
   "employee": {
     "title": "Usage",

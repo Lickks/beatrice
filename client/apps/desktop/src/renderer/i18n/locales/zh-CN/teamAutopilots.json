@@ -229,7 +229,9 @@
     "delete": "删除自动化",
     "replay": "重放",
     "replayed": "已重放这次投递",
-    "versions": "规则版本"
+    "versions": "规则版本",
+    "ruleStatus": "启用状态",
+    "systemActor": "系统"
   },
   "runs": {
     "source": "来源",

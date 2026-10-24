@@ -1,4 +1,4 @@
-"""Team · 补齐：W-80 ~ W-81。只经控制面 /team/v1 和公开 webhook 入口 /team/hooks/autopilots/<token>。
+"""Team · 补齐：W-80 ~ W-81、W-97。只经控制面 /team/v1 和公开 webhook 入口 /team/hooks/autopilots/<token>。
 
 唤醒、自动化起的运行断言完立刻停掉，不让数字员工在节点上真跑。
 """
@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -47,7 +48,7 @@ def test_wakeup_summaries_and_resolved_event(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("W-81")
-def test_skill_labels_delivery_replay_rate_limit_and_rule_versions(cp: Cp, me: Node) -> None:
+def test_skill_labels_delivery_replay_and_rule_versions(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, access="space")["id"]
         # Skill 标签和任务标签分开
@@ -75,7 +76,8 @@ def test_skill_labels_delivery_replay_rate_limit_and_rule_versions(cp: Cp, me: N
             replayed = must(team("POST", f"/autopilots/{ap['id']}/runs/{ignored.body['delivery_id']}/replay", me), "重放")
             assert replayed["replayed_from"] == ignored.body["delivery_id"] and replayed["status"] == "running"
             assert replayed["dedupe_key"] is None and replayed["trigger_payload"]["eventPayload"] == {"n": 1}
-            assert replayed["id"] in [x["id"] for x in ap_runs(me, ap["id"])]
+            listed = {x["id"]: x for x in ap_runs(me, ap["id"])}  # 关联落库：运行历史里也指向原投递
+            assert listed[replayed["id"]]["replayed_from"] == ignored.body["delivery_id"], listed[replayed["id"]]
             # 签名失败的投递不能重放
             must(team("PUT", f"/autopilots/{ap['id']}/triggers/{trig['id']}/signing-secret", me,
                       {"signing_secret": "acc-signing-secret-0001"}), "设签名密钥")
@@ -83,16 +85,43 @@ def test_skill_labels_delivery_replay_rate_limit_and_rule_versions(cp: Cp, me: N
             assert rejected.status == 401
             r = team("POST", f"/autopilots/{ap['id']}/runs/{rejected.body['delivery_id']}/replay", me)
             assert r.body.get("code") == "team_autopilot_replay_rejected", r.body
-            # 改 Runbook → 规则版本多一条
+            # 规则版本照 Multica：建、加触发器、暂停、启用、改 Runbook 各一条，换签名密钥不算；摘要不存 Runbook
             must(team("PATCH", f"/autopilots/{ap['id']}", me, {"description": "acc：新的 Runbook。"}), "改 Runbook")
             versions = must(team("GET", f"/autopilots/{ap['id']}", me), "读自动化")["rule_versions"]
-            assert versions[0]["changed"] == ["description"] and len(versions) == 2
+            assert [v["changed"] for v in versions][:4] == [["description"], ["status"], ["status"], ["triggers"]]
+            assert len(versions) == 5, versions
+            assert set(versions[0]["config_summary"]) == {"assignee_type", "assignee_id", "status", "execution_mode"}
         finally:
             stop_runs(me, ap["id"])
 
-    # 同一 token 同一来源每分钟 60 次，超了 429 + Retry-After（随便一个不存在的 token 也算）
-    bogus = f"/team/hooks/autopilots/awt_acc{uuid.uuid4().hex}"
-    statuses = [hook(bogus, {"a": 1}).status for _ in range(61)]
-    assert statuses[:60] == [404] * 60 and statuses[60] == 429, statuses
-    last = hook(bogus, {"a": 1})
-    assert last.status == 429 and int({k.lower(): v for k, v in last.headers.items()}["retry-after"]) >= 1
+
+def retry_after(resp: Any) -> int:
+    return int({k.lower(): v for k, v in resp.headers.items()}["retry-after"])
+
+
+@pytest.mark.case("W-97")
+@pytest.mark.slow(180)
+def test_webhook_bad_credentials_block_the_source_ip(cp: Cp, me: Node) -> None:
+    """排在最后跑：打满后这个来源 IP 一分钟内所有 webhook 都 429，收尾等它放开。"""
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space")["id"]
+        ap = new_autopilot(me, sid, emp)
+        try:
+            must(team("PATCH", f"/autopilots/{ap['id']}", me, {"status": "paused"}), "暂停")  # 投递只记成忽略
+            good = must(team("POST", f"/autopilots/{ap['id']}/triggers", me, {"kind": "webhook"}), "加 webhook")
+            assert hook(good["webhook_path"], {"a": 1}).body["status"] == "ignored"
+            # 每次换一个不存在的 token：额度按来源 IP 算，不按 token；本轮前面用例的坏凭证也算在里面
+            statuses = []
+            for _ in range(31):
+                statuses.append(hook(f"/team/hooks/autopilots/awt_acc{uuid.uuid4().hex}", {"a": 1}).status)
+                if statuses[-1] != 404:
+                    break
+            assert statuses[-1] == 429 and set(statuses[:-1]) <= {404}, statuses
+            blocked = hook(good["webhook_path"], {"a": 1})
+            assert blocked.status == 429 and blocked.body == {"error": "rate limit exceeded"}, blocked.body
+            wait = retry_after(blocked)
+            assert 1 <= wait <= 60, wait
+            time.sleep(wait + 1)
+            assert hook(good["webhook_path"], {"a": 1}).body["status"] == "ignored"  # 窗口滑过去就放开
+        finally:
+            stop_runs(me, ap["id"])

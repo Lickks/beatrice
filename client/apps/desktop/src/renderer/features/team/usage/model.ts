@@ -1,6 +1,6 @@
 /**
  * 用量统计（第 21 项）的接口形状、格式化与聚合。接口见 server/control-plane/awb_cp/team/usage.py：
- * 只统计已结束的运行，按结束时间落到查看者时区（请求带 `tz`）的自然日。
+ * 只统计已结束的运行，按结束时间落到查看者时区（请求带 `tz`）的自然日；费用是服务端按模型价目表估算的。
  */
 import type { TFunction } from 'i18next';
 
@@ -67,6 +67,8 @@ export interface IssueUsage {
   issue_id: string;
   totals: UsageTotals & { all_run_count: number };
   runs: RunUsage[];
+  /** 有 tokens 但价目表里没有的模型：费用按 0 计（照 Multica） */
+  unpriced_models: string[];
 }
 
 export interface EmployeeUsageDetail {

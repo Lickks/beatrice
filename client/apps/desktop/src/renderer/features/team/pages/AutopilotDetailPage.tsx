@@ -50,8 +50,8 @@ function Prop({ label, children }: { label: string; children: ReactNode }) {
 
 /** 规则版本里改动的字段 → 属性区的文案 key */
 const VERSION_FIELD: Record<string, string> = {
-  assignee_type: 'assignee', assignee_id: 'assignee', description: 'runbook', execution_mode: 'outputMode',
-  project_id: 'project',
+  assignee_type: 'assignee', assignee_id: 'assignee', status: 'ruleStatus', description: 'runbook',
+  execution_mode: 'outputMode', issue_title_template: 'titleTemplate', triggers: 'triggers',
 };
 
 const STATUS_TONE: Record<string, string> = {
@@ -267,7 +267,7 @@ export function AutopilotDetailPage() {
               {(ap.rule_versions ?? []).map((v) => (
                 <li key={v.id} className="flex flex-wrap gap-x-3">
                   <span className="whitespace-nowrap text-muted-foreground">{formatDateTime(v.created_at, i18n.language)}</span>
-                  <span>{v.actor_name}</span>
+                  <span>{v.actor_type === 'system' ? t('detail.systemActor') : v.actor_name}</span>
                   <span className="text-muted-foreground">
                     {[...new Set(v.changed.map((f) => t(`detail.${VERSION_FIELD[f] ?? 'properties'}`)))].join('、')}
                   </span>
