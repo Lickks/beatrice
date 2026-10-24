@@ -163,6 +163,9 @@ test(acc.case('D-244', '提及 chip 可点开员工 / 任务；时间线一次�
   const issue = await createIssue(space, {});
   await postComment(issue, `/note acc-提及 [@${emp.name}](mention://employee/${emp.id}) 和 [${other.identifier}](mention://issue/${other.id})`);
   for (let i = 1; i <= 55; i++) await postComment(issue, `/note acc-分页 ${i}`);
+  // 评论发出后再改被提到的任务的标题：任务 chip 显示现在的标题（照 Multica），人名 chip 仍是写评论时的名字
+  const renamed = accName('renamed');
+  await api('PATCH', `/team/v1/issues/${other.id}`, { body: { title: renamed } });
   await openIssue(space, issue);
 
   // 不分页：最新的和最早的都在，没有「加载更早的动态」
@@ -172,10 +175,13 @@ test(acc.case('D-244', '提及 chip 可点开员工 / 任务；时间线一次�
 
   // 已发评论里的提及是 chip：员工 → 员工详情，任务 → 任务详情
   const mentionCard = page.locator('[data-comment-content]').filter({ hasText: 'acc-提及' });
+  const issueChip = () => page.locator('[data-comment-content]').filter({ hasText: 'acc-提及' }).locator('[data-mention="issue"]');
+  await until(async () => (await issueChip().innerText()).includes(renamed), '任务 chip 没显示改过的标题');
+  assert.ok((await issueChip().innerText()).includes(other.identifier), '任务 chip 没显示编号');
   await press(mentionCard.getByRole('link', { name: `@${emp.name}`, exact: true }));
   await until(async () => page.url().includes(`/employees/${emp.id}`), '点员工 chip 没进员工详情');
   await openIssue(space, issue);
-  await press(page.locator('[data-comment-content]').filter({ hasText: 'acc-提及' }).getByRole('link', { name: other.identifier, exact: true }));
+  await press(issueChip());
   await until(async () => page.url().includes(`/issues/${other.id}`), '点任务 chip 没进任务详情');
 
   // 评论框里的提及也是 chip：框里是 @名字，底下有 chip 底色

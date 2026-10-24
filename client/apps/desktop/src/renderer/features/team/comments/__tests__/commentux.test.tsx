@@ -53,7 +53,7 @@ import type { TeamComment, TeamIssue, TimelineEntry } from '../../issues/types';
 import { useInboxBanner } from '../../inbox/useInboxBanner';
 import { NotificationsSettings } from '../../pages/settings/NotificationsSettings';
 import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../drafts';
-import { MentionChip } from '../MentionChip';
+import { MentionChip, resetIssueChipCacheForTest } from '../MentionChip';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
 
@@ -197,6 +197,21 @@ describe('mention chips', () => {
     expect(screen.queryByRole('link', { name: '@Alice' })).toBeNull();
     fireEvent.click(screen.getByRole('link', { name: '@Eve' }));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/employees/e1');
+  });
+
+  it('keeps the written name for people but shows the live identifier and title for issues', async () => {
+    resetIssueChipCacheForTest();
+    get.mockImplementation(async (path: string) =>
+      path === '/team/v1/issues/i2' ? { id: 'i2', identifier: 'ACM-9', title: 'Renamed', status: 'todo', status_category: 'unstarted' } : [],
+    );
+    render(
+      <>
+        <MentionChip kind="employee" id="e1" label="@Old name" />
+        <MentionChip kind="issue" id="i2" label="ACM-2" />
+      </>,
+    );
+    expect(document.querySelector('[data-mention="employee"]')?.textContent).toBe('@Old name');
+    await waitFor(() => expect(document.querySelector('[data-mention="issue"]')?.textContent).toBe('ACM-9Renamed'));
   });
 });
 
