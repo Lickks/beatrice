@@ -35,19 +35,22 @@ def test_duplicates(me: Node) -> None:
 def test_search_me_and_deliverables(me: Node, tmp_account) -> None:
     other = tmp_account().login()
     with new_space(me) as space:
-        sid, prefix = space["id"], space["issue_prefix"]
+        sid = space["id"]
         who = must(team("GET", "/me", me))
         assert who["id"] and who["username"]
         assert must(team("GET", "/me", other))["id"] != who["id"]
 
         done = new_issue(me, sid, title="acc-findme old", status="done")
         live = new_issue(me, sid, title="acc-findme new")
-        comment(me, live["id"], content="the acc-findme page throws 500")
+        gone = new_issue(me, sid, title="acc-findme gone", status="cancelled")
+        talked = new_issue(me, sid, title="acc-other")
+        comment(me, talked["id"], content="the acc-findme page throws 500")
         must(team("POST", f"/spaces/{sid}/projects", me, {"title": "acc-findme project"}))
         got = must(team("GET", f"/spaces/{sid}/search?q=acc-findme", me))
-        assert [i["id"] for i in got["issues"]] == [live["id"], done["id"]]
+        assert set(got) == {"issues", "projects"}
+        assert [i["id"] for i in got["issues"]] == [live["id"], done["id"], talked["id"], gone["id"]]
+        assert "acc-findme page" in got["issues"][2]["matched_comment_snippet"]
         assert [p["title"] for p in got["projects"]] == ["acc-findme project"]
-        assert [x["issue_identifier"] for x in got["comments"]] == [f"{prefix}-2"]
         assert team("GET", f"/spaces/{sid}/search?q=acc-findme", other).status == 404
 
         def upload(data: bytes) -> str:

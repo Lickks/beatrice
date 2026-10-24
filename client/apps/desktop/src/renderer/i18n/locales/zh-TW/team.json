@@ -39,16 +39,27 @@
   "placeholder": "這個頁面還在建設中。",
   "search": {
     "trigger": "搜尋",
-    "placeholder": "搜尋任務、專案、數位員工、小隊、Skills、留言…",
+    "placeholder": "輸入命令或關鍵字搜尋…",
     "empty": "沒有找到結果",
+    "typeToSearch": "輸入關鍵字搜尋任務和專案",
     "groups": {
-      "issues": "任務",
-      "closed": "已完成 / 已取消的任務",
+      "pages": "頁面",
+      "commands": "命令",
+      "spaces": "團隊空間",
       "projects": "專案",
-      "employees": "數位員工",
-      "squads": "小隊",
-      "skills": "Skills",
-      "comments": "留言"
-    }
+      "issues": "任務",
+      "cancelled": "已取消",
+      "recent": "最近"
+    },
+    "commands": {
+      "newIssue": "新增任務",
+      "newProject": "新增專案",
+      "copyIdentifier": "複製編號（{{identifier}}）",
+      "light": "切換到淺色主題",
+      "dark": "切換到深色主題",
+      "system": "跟隨系統主題",
+      "currentTheme": "目前主題"
+    },
+    "copied": "已複製 {{identifier}}"
   }
 }

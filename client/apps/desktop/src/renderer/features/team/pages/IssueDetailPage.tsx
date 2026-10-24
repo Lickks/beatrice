@@ -29,6 +29,7 @@ import { useIssueWriter } from '../issues/runConfirm';
 import type { TeamIssue } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { QuickActionsSection } from '../quick-actions/QuickActionsSection';
+import { rememberIssue } from '../search/recentIssues';
 import { IssueUsageSection } from '../usage/IssueUsageSection';
 import { PullRequestsSection } from '../vcs/PullRequestsSection';
 import { WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
@@ -78,6 +79,9 @@ function DetailBody({ issueId, extraActions }: { issueId: string; extraActions?:
   useEffect(() => {
     if (issue) setTitle(issue.title);
   }, [issue?.title, issue?.revision]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (issue) rememberIssue(spaceId, issue);
+  }, [spaceId, issue?.id, issue?.title, issue?.status_category]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!issue?.parent_id) return setParent(null);
     teamApi.get<TeamIssue>(`/team/v1/issues/${issue.parent_id}`).then(setParent).catch(() => setParent(null));

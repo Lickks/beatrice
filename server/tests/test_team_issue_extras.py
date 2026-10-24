@@ -154,24 +154,31 @@ def test_deliverables_files_versions_and_branches() -> None:
     assert e.req("GET", f"/issues/{issue['id']}/deliverables", e.carol).status_code == 404
 
 
-def test_search_groups_and_closed_last() -> None:
+def test_search_issues_and_projects_ranked_like_multica() -> None:
     e = Env()
     done = e.issue(title="login bug old", status="done")
     open_ = e.issue(title="login bug new")
     e.ok("POST", f"/issues/{open_['id']}/comments", json={"content": "the LOGIN page throws 500 after submit"})
+    by_desc = e.issue(title="Auth", description="users cannot login with SSO")
+    by_comment = e.issue(title="Misc")
+    e.ok("POST", f"/issues/{by_comment['id']}/comments", json={"content": "same login thing here"})
+    cancelled = e.issue(title="login old dup", status="cancelled")
     e.ok("POST", f"/spaces/{e.space}/projects", json={"title": "Login revamp"})
-    e.employee("LoginBot")
+    e.ok("POST", f"/spaces/{e.space}/projects", json={"title": "Q3", "description": "move login to SSO"})
     other = e.new_space("Other", "other", "OTH")
     e.issue(space=other, title="login elsewhere")
 
     got = e.ok("GET", f"/spaces/{e.space}/search?q=login")
-    assert [i["id"] for i in got["issues"]] == [open_["id"], done["id"]]
-    assert got["issues"][0]["identifier"] == "ACM-2"
-    assert [p["title"] for p in got["projects"]] == ["Login revamp"]
-    assert [x["name"] for x in got["employees"]] == ["LoginBot"]
-    (c,) = got["comments"]
-    assert c["issue_identifier"] == "ACM-2" and "LOGIN page" in c["snippet"]
-    # 编号也能搜
-    assert [i["identifier"] for i in e.ok("GET", f"/spaces/{e.space}/search?q=ACM-1")["issues"]] == ["ACM-1"]
+    assert set(got) == {"issues", "projects"}
+    # 标题命中 > 描述 > 评论；同档未完成在已完成前；已取消的垫底
+    assert [i["id"] for i in got["issues"]] == [open_["id"], done["id"], by_desc["id"], by_comment["id"],
+                                                 cancelled["id"]]
+    assert "LOGIN page" in got["issues"][0]["matched_comment_snippet"]
+    assert got["issues"][2]["matched_description_snippet"] == "users cannot login with SSO"
+    assert [p["title"] for p in got["projects"]] == ["Login revamp", "Q3"]
+    assert "matched_snippet" not in got["projects"][0] and got["projects"][1]["matched_snippet"] == "move login to SSO"
+    # 编号、标题完全命中时已取消的不垫底
+    assert e.ok("GET", f"/spaces/{e.space}/search?q=login old dup")["issues"][0]["id"] == cancelled["id"]
+    assert [i["identifier"] for i in e.ok("GET", f"/spaces/{e.space}/search?q=ACM-1")["issues"]][:1] == ["ACM-1"]
     assert e.ok("GET", f"/spaces/{e.space}/search?q=")["issues"] == []
     assert e.req("GET", f"/spaces/{e.space}/search?q=login", e.carol).status_code == 404

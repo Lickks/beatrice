@@ -1,4 +1,4 @@
-// Team · 任务重复与搜索：D-241 状态选择器「标为重复」与侧栏重复区；D-242 Ctrl+K 全局搜索。
+// Team · 任务重复与搜索：D-241 状态选择器「标为重复」与侧栏重复区；D-242 Ctrl+K 搜索结果；D-250 命令面板的命令、页面和最近。
 // 团队空间和任务经控制面对外接口准备，收尾经接口删空间。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -84,28 +84,61 @@ test(acc.case('D-241', '状态选择器底部「标为重复」：选原任务�
   assert.equal(back.duplicate_of, null);
 });
 
-test(acc.case('D-242', 'Ctrl+K 搜索：任务、项目分组列出，已完成的排在后面，回车跳到选中的任务'), async () => {
+test(acc.case('D-242', 'Ctrl+K 搜索：项目、任务、已取消依次列出，已完成的留在任务组里，回车跳到选中的任务'), async () => {
   const token = await login();
   const space = await newSpace(token);
   const word = accName('find');
-  const done = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token, body: { title: `${word} old`, status: 'done' } });
-  const live = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token, body: { title: `${word} new` } });
+  const mk = (title, status) => api('POST', `/team/v1/spaces/${space.id}/issues`, { token, body: { title, status } });
+  const live = await mk(`${word} new`);
+  const done = await mk(`${word} old`, 'done');
+  const gone = await mk(`${word} gone`, 'cancelled');
   await api('POST', `/team/v1/spaces/${space.id}/projects`, { token, body: { title: `${word} project` } });
 
   await go(page, `#/team/${space.id}/issues`);
   await page.getByRole('button', { name: /^搜索/ }).waitFor();
   await page.keyboard.press('Control+K');
-  const input = page.getByRole('combobox', { name: /搜索任务/ });
+  const input = page.getByRole('combobox', { name: '输入命令或关键词搜索…' });
   await input.fill(word);
   const options = page.getByRole('option');
-  await until(async () => (await options.count()) === 3, '搜索结果不是 2 个任务 + 1 个项目');
+  await until(async () => (await options.count()) === 4, '搜索结果不是 1 个项目 + 3 个任务');
   const texts = await options.allInnerTexts();
-  assert.ok(texts[0].includes(live.identifier), `第一条不是未完成的任务：${texts}`);
-  assert.ok(texts[1].includes(`${word} project`), `第二条不是项目：${texts}`);
-  assert.ok(texts[2].includes(done.identifier), `已完成的任务没排在最后：${texts}`);
-  await page.getByText('已完成 / 已取消的任务').waitFor();
+  assert.ok(texts[0].includes(`${word} project`), `第一条不是项目：${texts}`);
+  assert.ok(texts[1].includes(live.identifier), `第二条不是未完成的任务：${texts}`);
+  assert.ok(texts[2].includes(done.identifier), `已完成的任务没排在未完成后面：${texts}`);
+  assert.ok(texts[3].includes(gone.identifier), `已取消的任务没排在最后：${texts}`);
+  await page.getByRole('dialog').getByText('已取消', { exact: true }).waitFor();
   await input.press('ArrowUp');
   await input.press('Enter');
-  await until(async () => page.url().includes(`/issues/${done.id}`), '回车后没跳到选中的任务');
+  await until(async () => page.url().includes(`/issues/${gone.id}`), '回车后没跳到选中的任务');
   await input.waitFor({ state: 'detached' });
+});
+
+test(acc.case('D-250', 'Ctrl+K 命令面板：空查询列出新建任务和最近看过的任务，输入页面名回车跳页面，「新建任务」打开新建窗口'), async () => {
+  const token = await login();
+  const space = await newSpace(token);
+  const seen = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token, body: { title: accName('seen') } });
+
+  await go(page, `#/team/${space.id}/issues/${seen.id}`);
+  await page.getByText(seen.title).first().waitFor();
+  await page.keyboard.press('Control+K');
+  const input = page.getByRole('combobox', { name: '输入命令或关键词搜索…' });
+  await input.waitFor();
+  const options = page.getByRole('option');
+  await until(async () => (await options.count()) >= 2, '空查询时没有命令和最近看过的任务');
+  const texts = await options.allInnerTexts();
+  assert.equal(texts[0], '新建任务', `空查询第一条不是「新建任务」：${texts}`);
+  assert.ok(texts[1].includes(seen.identifier), `「最近」第一条不是刚看过的任务：${texts}`);
+  await page.getByRole('dialog').getByText('最近', { exact: true }).waitFor();
+
+  await input.fill('设置');
+  await page.getByRole('dialog').getByText('页面', { exact: true }).waitFor();
+  await input.press('Enter');
+  await until(async () => page.url().endsWith(`/team/${space.id}/settings`), '回车后没跳到设置页');
+  await input.waitFor({ state: 'detached' });
+
+  await page.keyboard.press('Control+K');
+  await input.fill('新建任务');
+  await press(page.getByRole('option', { name: '新建任务' }));
+  await page.getByRole('dialog').getByRole('button', { name: '创建任务' }).waitFor();
+  await page.keyboard.press('Escape');
 });
