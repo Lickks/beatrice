@@ -72,6 +72,7 @@ import { PlanViewerCard } from '@/components/new-chat/PlanViewerCard';
 import { PlanActionCard } from '@/components/new-chat/PlanActionCard';
 import { InteractionPromptHost } from '@/components/interaction-portal';
 import { MessageStream, type InlinePlanVisibility } from '@/components/chat/MessageStream';
+import { SessionQuickSendProvider, type SessionQuickSend } from '@/components/chat/SessionQuickSendContext';
 import {
   readSendFollowCancelGeneration,
   tryRequestFollowLatest,
@@ -3172,6 +3173,10 @@ export function CCAgentSessionView({
       mentions?: MentionedResource[],
       opts?: {
         deliveryMode?: MessageDeliveryMode;
+        /** 原文照发:不当导航 / 上下文用量 / 斜杠命令解释(富答案按钮发出的句子)。 */
+        literalText?: boolean;
+        /** 消息级控件发起、不依赖输入框状态的独立提交;调用方等结果决定按钮回执。 */
+        independent?: boolean;
         quotesEncoded?: boolean;
         agentReferences?: AgentInputReference[];
         pastedTextRanges?: PastedTextRange[];
@@ -3188,11 +3193,11 @@ export function CCAgentSessionView({
       }
       const deliveryMode = opts?.deliveryMode ?? 'queue';
       const navigationRequestVersion =
-        deliveryMode !== 'steer' && matchNavigationCommandName(message)
+        !opts?.literalText && deliveryMode !== 'steer' && matchNavigationCommandName(message)
           ? ++sessionNavigationVersionRef.current
           : null;
       if (
-        deliveryMode !== 'steer' &&
+        !opts?.literalText && deliveryMode !== 'steer' &&
         (await tryHandleNavigationCommand(message, {
           navigate,
           t,
@@ -3207,7 +3212,7 @@ export function CCAgentSessionView({
         return;
       }
 
-      if (deliveryMode !== 'steer' && (await maybeShowContextUsage(message))) {
+      if (!opts?.literalText && deliveryMode !== 'steer' && (await maybeShowContextUsage(message))) {
         return;
       }
 
@@ -3219,8 +3224,9 @@ export function CCAgentSessionView({
       //   - agent-builtin / agent-skill / 没命中任何已知命令 → 走默认 send,
       //     原文(含前导 `/`)直接送 agent, 由 SDK 自己识别 (/compact 等)。
       const originalMessage = message;
-      const slashDispatch =
-        deliveryMode === 'steer'
+      const slashDispatch = opts?.literalText
+        ? { handled: false, accepted: false, message }
+        : deliveryMode === 'steer'
           ? await maybeDispatchDesktopSlashCommand(message, files, {
               allowDesktopDispatch: false,
               piRuntimeRetryDelaysMs: PI_RUNTIME_SKILL_RETRY_DELAYS_MS,
@@ -3304,6 +3310,9 @@ export function CCAgentSessionView({
           : undefined;
 
       // ② Working directory check
+      // ponytail: 消息级独立提交不挂到选目录的延迟发送上,直接报未提交(按钮留着可重试);
+      // AWB / ssh:// 会话恒有工作目录,要支持无目录草稿再接上游的 resolveSubmission。
+      if (!session?.workingDir && opts?.independent) return false;
       if (!session?.workingDir) {
         pendingSendRef.current = {
           deliveryMode,
@@ -4194,6 +4203,19 @@ export function CCAgentSessionView({
     />
   );
 
+  // 富答案里的按钮 / 表单把拼好的句子当作用户消息,走本会话自己的发送通道(排队、权限照常)。
+  // 只读会话不提供,按钮显示为不可用。
+  const quickSendDisabled = session?.source === 'review' || awbWorkspaceForeign;
+  const quickSend = useMemo<SessionQuickSend>(() => ({
+    send: async (text, options) => {
+      if (!session) return false;
+      return (await handleSend(text, session.model, session.effort as Effort, session.permissionMode as PermissionMode, undefined, undefined, { ...options, ...(options?.literalText ? { slashCommandRanges: [] } : {}) })) !== false;
+    },
+  }), [handleSend, session]);
+  const messageStreamWithQuickSend = (
+    <SessionQuickSendProvider value={quickSendDisabled ? null : quickSend}>{messageStreamEl}</SessionQuickSendProvider>
+  );
+
   // 上下文占用结算一次，圆环与占用提示共用 —— 两处共用同一份窗口口径，避免
   // 「圆环变黄但提示不出现」这类对不上的现象。
   const contextUsage = resolveSessionContextUsage({
@@ -4410,10 +4432,10 @@ export function CCAgentSessionView({
             生产直接渲染 el(见上方 messageStreamEl),不引入多余 Profiler fiber。 */}
           {import.meta.env.DEV ? (
             <Profiler id="message-stream" onRender={onStreamProfile}>
-              {messageStreamEl}
+              {messageStreamWithQuickSend}
             </Profiler>
           ) : (
-            messageStreamEl
+            messageStreamWithQuickSend
           )}
         </div>
 
