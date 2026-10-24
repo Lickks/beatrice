@@ -1,0 +1,180 @@
+"""第 6 项控制面：运行队列状态机、合并、领取、重试、停止、插话、令牌。"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import iso, new_id
+from team_harness import TeamHarness
+
+
+def setup(h: TeamHarness, *, access: str = "space") -> SimpleNamespace:
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    emp_user = h.store.create_user(username="emp-a", password="x", kind="ai")
+    h.store.assign_user(emp_user["id"], h.default_node["id"])
+    with h.ctx.session() as s:
+        s.add(tm.TeamSpace(id="tsp", name="S", slug="s", issue_prefix="S", settings_json={}, created_by=alice["id"],
+                           created_at=iso(), updated_at=iso()))
+        for u, role in ((alice, "owner"), (bob, "member")):
+            s.add(tm.TeamMember(space_id="tsp", user_id=u["id"], role=role, created_at=iso()))
+        s.add(tm.TeamEmployee(user_id=emp_user["id"], space_id="tsp", owner_id=alice["id"], name="Eve", engine="claude",
+                              model="m", access=access, starters_json=[], access_members_json=[], custom_env_json={"K": "v"},
+                              custom_args_json=[], mcp_config_json={}, created_at=iso(), updated_at=iso()))
+        s.add(tm.TeamIssue(id="tis", space_id="tsp", number=1, title="T", status="in_progress", priority="high",
+                           creator_type="member", creator_id=alice["id"], properties_json={}, last_activity_at=iso(),
+                           created_at=iso(), updated_at=iso(), assignee_type="employee", assignee_id=emp_user["id"]))
+    return SimpleNamespace(alice=alice, bob=bob, emp=emp_user["id"], runs=h.ctx.services["runs"])
+
+
+def add_comment(h: TeamHarness, author: str, content: str = "hi", root: str | None = None) -> str:
+    cid = new_id("tcm")
+    with h.ctx.session() as s:
+        s.add(tm.TeamComment(id=cid, issue_id="tis", space_id="tsp", author_type="member", author_id=author,
+                             content=content, parent_id=root, thread_root_id=root or cid,
+                             suppressed_employee_ids_json=[], created_at=iso(), updated_at=iso()))
+    return cid
+
+
+def enqueue(h, x, **kw):
+    with h.ctx.session() as s:
+        return x.runs.enqueue(s, employee_id=x.emp, trigger_source=kw.pop("trigger_source", "assign"), issue_id="tis", **kw)
+
+
+def poll(h, runs=(), wait=0):
+    r = h.client.post("/team/node/v1/poll", json={"runs": [{"run_id": i, "status": "running"} for i in runs], "wait_sec": wait},
+                      headers=h.default_node["headers"])
+    assert r.status_code == 200, r.text
+    return r.json()["result"]["commands"]
+
+
+def node(h, path, body):
+    r = h.client.post(f"/team/node/v1/{path}", json=body, headers=h.default_node["headers"])
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_comment_triggers_coalesce_into_one_queued_run() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    c1 = add_comment(h, x.alice["id"])
+    c2 = add_comment(h, x.alice["id"], root=c1)  # 同一线程里的连续评论合并（Multica 按线程根去重）
+    a = enqueue(h, x, trigger_source="mention", trigger_comment_id=c1)
+    b = enqueue(h, x, trigger_source="mention", trigger_comment_id=c2)
+    assert a["status"] == "queued" and b == {"status": "coalesced", "run_id": a["run_id"], "reason": "coalesced"}
+    with h.ctx.session() as s:
+        run = s.get(tm.TeamRun, a["run_id"])
+        assert run.trigger_comment_id == c2 and run.coalesced_comment_ids_json == [c1]
+
+
+def test_claim_dispatch_payload_and_same_issue_serialized() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    first = enqueue(h, x)["run_id"]
+    cmds = poll(h)
+    assert [c["type"] for c in cmds] == ["run"]
+    payload = cmds[0]["run"]
+    assert payload["run_id"] == first and payload["engine"] == "claude" and payload["env"] == {"K": "v"}
+    assert payload["run_token"].startswith("trt_") and payload["workspace"]["workspace"] == "team-s-1"
+    # 同一员工同一任务正在跑：新入队的等着
+    c = add_comment(h, x.alice["id"])
+    second = enqueue(h, x, trigger_source="mention", trigger_comment_id=c)["run_id"]
+    assert poll(h, runs=[first]) == []
+    node(h, f"runs/{first}/start", {"node_session_id": "sess_1", "work_dir": "/w"})
+    node(h, f"runs/{first}/complete", {"output": "did it", "session_id": "sdk-1", "usage": {"input_tokens": 5}})
+    cmds = poll(h)
+    assert cmds[0]["run"]["run_id"] == second
+    assert cmds[0]["run"]["resume"] == {"session_id": "sdk-1", "work_dir": "/w"}
+
+
+def test_fallback_comment_posted_when_employee_silent() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    posted = []
+    h.ctx.services["comments"] = SimpleNamespace(create_comment=lambda s, ctx, **kw: posted.append(kw))
+    run_id = enqueue(h, x)["run_id"]
+    poll(h)
+    node(h, f"runs/{run_id}/start", {})
+    node(h, f"runs/{run_id}/complete", {"output": "final answer"})
+    assert posted and posted[0]["content"] == "final answer" and posted[0]["actor_type"] == "employee"
+
+
+def test_retryable_failure_creates_retry_and_terminal_failure_resets_status() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    run_id = enqueue(h, x)["run_id"]
+    poll(h)
+    node(h, f"runs/{run_id}/start", {})
+    node(h, f"runs/{run_id}/fail", {"failure_reason": "timeout", "error": "slow"})
+    with h.ctx.session() as s:
+        retry = s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == run_id).one()
+        assert retry.status == "queued" and retry.attempt == 2
+        retry_id = retry.id
+    poll(h)
+    node(h, f"runs/{retry_id}/start", {})
+    node(h, f"runs/{retry_id}/fail", {"failure_reason": "timeout", "error": "slow again"})
+    with h.ctx.session() as s:
+        assert s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == retry_id).count() == 0
+        assert s.get(tm.TeamIssue, "tis").status == "todo"
+
+
+def test_any_member_can_stop_and_node_gets_cancel() -> None:
+    h = TeamHarness()
+    x = setup(h, access="private")
+    run_id = enqueue(h, x)["run_id"]
+    poll(h)
+    r = h.client.post(f"/team/v1/runs/{run_id}/cancel", headers=x.bob["headers"])
+    assert r.status_code == 200 and r.json()["result"]["status"] == "cancelled"
+    assert r.json()["result"]["cancelled_by_id"] == x.bob["id"]
+    assert poll(h, runs=[run_id]) == [{"type": "cancel", "run_id": run_id}]
+    with h.ctx.session() as s:
+        assert s.query(tm.TeamActivity).filter(tm.TeamActivity.action == "run_cancelled").count() == 1
+
+
+def test_steer_delivered_through_poll_and_acked() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    run_id = enqueue(h, x)["run_id"]
+    poll(h)
+    node(h, f"runs/{run_id}/start", {})
+    cid = add_comment(h, x.bob["id"], "also do X")
+    with h.ctx.session() as s:
+        sup = x.runs.steer(s, s.get(tm.TeamRun, run_id), s.get(tm.TeamComment, cid), x.bob["id"])
+        sup_id = sup.id
+    cmds = poll(h, runs=[run_id])
+    assert cmds[0]["type"] == "steer" and "also do X" in cmds[0]["text"] and "[ADDITIONAL GUIDANCE]" in cmds[0]["text"]
+    assert node(h, f"supplements/{sup_id}/ack", {"delivered": True})["status"] == "delivered"
+
+
+def test_node_restart_recovers_and_dispatch_timeout() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    run_id = enqueue(h, x)["run_id"]
+    poll(h)
+    with h.ctx.session() as s:
+        s.get(tm.TeamRun, run_id).dispatched_at = "2000-01-01T00:00:00Z"
+    poll(h, runs=[])  # 节点没报这个运行 → runtime_recovery，可重试
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, run_id).failure_reason == "runtime_recovery"
+        assert s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == run_id).count() == 1
+
+
+def test_tool_call_identity_from_token() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    seen = []
+
+    @h.ctx.tools.register("whoami_test", category="test", description="d")
+    def _whoami(session, ctx, ident, args):
+        seen.append(ident)
+        return {"employee": ident.employee_id, "args": args}
+
+    enqueue(h, x)
+    token = poll(h)[0]["run"]["run_token"]
+    r = node(h, "tool", {"token": token, "name": "whoami_test", "args": {"a": 1}})
+    assert r == {"employee": x.emp, "args": {"a": 1}} and seen[0].issue_id == "tis"
+    bad = h.client.post("/team/node/v1/tool", json={"token": "nope", "name": "whoami_test", "args": {}},
+                        headers=h.default_node["headers"])
+    assert bad.status_code == 403
+    cats = node(h, "tools/list", {"token": token})
+    assert {"name": "test", "tool_count": 1} in cats["categories"]
