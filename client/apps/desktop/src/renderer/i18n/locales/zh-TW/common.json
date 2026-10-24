@@ -6665,7 +6665,8 @@
       "staleBadge": "歷史副本",
       "revealLocalCopy": "下載並定位本地副本",
       "revealInSidebarBrowser": "在檔案瀏覽器中開啟",
-      "dangerousSaveOnly": "「{{name}}」是腳本或安裝程式，直接開啟會在你的電腦上執行，已改為只另存不開啟"
+      "dangerousSaveOnly": "「{{name}}」是腳本或安裝程式，直接開啟會在你的電腦上執行，已改為只另存不開啟",
+      "dangerousRevealOnly": "「{{name}}」是腳本或安裝程式，直接開啟會在你的電腦上執行，已改為在資料夾中顯示"
     },
     "mivoAction": {
       "promptPlaceholder": "輸入提示詞，按 Enter 傳送",

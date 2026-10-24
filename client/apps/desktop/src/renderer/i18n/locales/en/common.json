@@ -6668,7 +6668,8 @@
       "staleBadge": "Cached copy",
       "revealLocalCopy": "Download and reveal local copy",
       "revealInSidebarBrowser": "Reveal in file browser",
-      "dangerousSaveOnly": "\"{{name}}\" is a script or installer. Opening it would run it on your computer, so it will only be saved."
+      "dangerousSaveOnly": "\"{{name}}\" is a script or installer. Opening it would run it on your computer, so it will only be saved.",
+      "dangerousRevealOnly": "\"{{name}}\" is a script or installer. Opening it would run it on your computer, so it is shown in its folder instead."
     },
     "mivoAction": {
       "promptPlaceholder": "Type a prompt, press Enter to send",

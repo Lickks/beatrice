@@ -6639,7 +6639,8 @@
       "staleBadge": "캐시 복사본",
       "revealLocalCopy": "로컬 복사본 다운로드 후 위치 표시",
       "revealInSidebarBrowser": "파일 브라우저에서 열기",
-      "dangerousSaveOnly": "\"{{name}}\"은(는) 스크립트 또는 설치 파일입니다. 열면 이 컴퓨터에서 실행되므로 저장만 합니다."
+      "dangerousSaveOnly": "\"{{name}}\"은(는) 스크립트 또는 설치 파일입니다. 열면 이 컴퓨터에서 실행되므로 저장만 합니다.",
+      "dangerousRevealOnly": "\"{{name}}\"은(는) 스크립트 또는 설치 파일입니다. 열면 이 컴퓨터에서 실행되므로 폴더에서 표시합니다."
     },
     "mivoAction": {
       "promptPlaceholder": "프롬프트를 입력하고 Enter로 전송",

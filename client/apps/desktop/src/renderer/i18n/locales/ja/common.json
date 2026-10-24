@@ -6639,7 +6639,8 @@
       "staleBadge": "キャッシュ済み",
       "revealLocalCopy": "ローカルコピーをダウンロードして表示",
       "revealInSidebarBrowser": "ファイルブラウザーで表示",
-      "dangerousSaveOnly": "「{{name}}」はスクリプトまたはインストーラーです。開くとこのコンピューターで実行されるため、保存のみ行います。"
+      "dangerousSaveOnly": "「{{name}}」はスクリプトまたはインストーラーです。開くとこのコンピューターで実行されるため、保存のみ行います。",
+      "dangerousRevealOnly": "「{{name}}」はスクリプトまたはインストーラーです。開くとこのコンピューターで実行されるため、フォルダーで表示します。"
     },
     "mivoAction": {
       "promptPlaceholder": "プロンプトを入力し、Enter で送信",
