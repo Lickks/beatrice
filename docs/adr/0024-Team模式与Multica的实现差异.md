@@ -82,7 +82,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - 规则版本记在动态里（Multica 单独一张表），只给详情页列最近 20 条、带改动字段；不给运行记 `rule_version_id`、不做责任人归属。
 21. **事件唤醒**：事件目录里 `task.*` 改名 `run.*`；`issue.metadata_changed` 不发（任务没有 metadata 字段）；任务头部的唤醒 chip 不含 `child_done` 系统规则。
 22. **代码托管只接 GitLab**（公司在用），不接 GitHub App / Forgejo / Gitea。
-23. **用量**：费用直接汇总节点回报的 `cost_usd`，不按模型价目表估算。
+23. **用量**：费用照 Multica 按模型价目表估算（表抄自 Multica，在 `awb_cp/team/pricing.py`，Multica 上游改价要手动同步），但在服务端算好下发（Multica 在客户端算）。没搬「自定义价格」（Multica 存在浏览器本地、入口在运行时页）、Cursor 专用价目和 Gemini 显示名归一。网关目录里价目表没有的模型照 Multica 费用记 0、tokens 照计，只在任务用量里提示「没有维护价格」。
 
 ## 后果
 

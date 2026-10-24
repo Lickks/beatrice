@@ -72,7 +72,8 @@
     "summary": "{{runs}} runs · {{tokens}} tokens · {{time}}",
     "runs": "Runs on this issue",
     "cumulative": "total {{cost}}",
-    "inFlight": "{{count}} run(s) still in progress"
+    "inFlight": "{{count}} run(s) still in progress",
+    "unpriced": "{{models}} は価格が未登録です。トークンは集計されますが費用は含まれません。"
   },
   "employee": {
     "title": "Usage",

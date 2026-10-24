@@ -72,7 +72,8 @@
     "summary": "{{runs}} 次運行 · {{tokens}} tokens · {{time}}",
     "runs": "這個任務上的運行",
     "cumulative": "累計 {{cost}}",
-    "inFlight": "還有 {{count}} 次運行未結束"
+    "inFlight": "還有 {{count}} 次運行未結束",
+    "unpriced": "{{models}} 沒有維護價格，token 已計入，費用未計入。"
   },
   "employee": {
     "title": "用量",

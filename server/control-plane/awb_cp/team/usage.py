@@ -1,10 +1,11 @@
 """第 21 项：用量统计（照 Multica ``handler/dashboard.go`` 与任务 / 数字员工的用量）。
 
-数据源是 ``team_runs`` 上节点回报的 tokens 与 ``cost_usd``（引擎自报的美元费用，服务端直接汇总，
-不像 Multica 那样在客户端按价目表估算）。只统计已结束的运行（completed / failed / cancelled），
-按结束时间落到查看者时区（``tz``，IANA 名，默认 UTC）的自然日。
+数据源是 ``team_runs`` 上节点回报的 tokens；费用照 Multica 按模型价目表估算（:mod:`awb_cp.team.pricing`，
+Multica 在客户端算，我们在服务端算好下发），表里没有的模型费用记 0、tokens 照计。只统计已结束的运行
+（completed / failed / cancelled），按结束时间落到查看者时区（``tz``，IANA 名，默认 UTC）的自然日。
 
-- ``GET /team/v1/issues/{id}/usage``                      总计 + 每次运行（时间正序，含进行中的）
+- ``GET /team/v1/issues/{id}/usage``                      总计 + 每次运行（时间正序，含进行中的）+
+  ``unpriced_models``（有 tokens 但价目表里没有的模型，照 Multica 执行记录里的「没有维护价格」提示）
 - ``GET /team/v1/employees/{id}/usage?days=&tz=``          总计 + 按天
 - ``GET /team/v1/spaces/{id}/usage/daily?days=&project_id=&tz=``      按天：费用、tokens、运行时长、运行数、
   任务数、失败数
@@ -40,6 +41,7 @@ from awb_cp.team.core import (
     require_member,
     user_dependency,
 )
+from awb_cp.team.pricing import price, run_cost
 
 RESTRICTED = "__restricted__"
 TERMINAL = ("completed", "failed", "cancelled")
@@ -93,7 +95,7 @@ def _empty() -> dict[str, Any]:
 
 
 def _add(acc: dict[str, Any], run: tm.TeamRun) -> None:
-    acc["cost_usd"] += float(run.cost_usd or 0)
+    acc["cost_usd"] += run_cost(run)
     for f in TOKEN_FIELDS:
         acc[f] += int(getattr(run, f) or 0)
     acc["total_seconds"] += _seconds(run)
@@ -200,6 +202,11 @@ def failures_by_employee(session: Session, runs: list[tm.TeamRun], space_id: str
     return rows
 
 
+def unpriced_models(runs: Iterable[tm.TeamRun]) -> list[str]:
+    return sorted({r.model for r in runs if r.model and price(r.model) is None
+                   and any(getattr(r, f) for f in TOKEN_FIELDS)})
+
+
 def run_usage_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
     emp = session.get(tm.TeamEmployee, run.employee_id)
     return {
@@ -207,7 +214,7 @@ def run_usage_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
         "status": run.status, "trigger_source": run.trigger_source, "failure_reason": run.failure_reason,
         "engine": run.engine, "model": run.model, "created_at": run.created_at, "started_at": run.started_at,
         "completed_at": run.completed_at, "duration_seconds": _seconds(run),
-        "cost_usd": round(float(run.cost_usd or 0), 6), **{f: int(getattr(run, f) or 0) for f in TOKEN_FIELDS},
+        "cost_usd": round(run_cost(run), 6), **{f: int(getattr(run, f) or 0) for f in TOKEN_FIELDS},
     }
 
 
@@ -227,7 +234,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                                         .order_by(tm.TeamRun.created_at, tm.TeamRun.id)))
             total = totals(r for r in runs if r.status in TERMINAL)
             return ok({"issue_id": issue.id, "totals": {**total, "all_run_count": len(runs)},
-                       "runs": [run_usage_view(session, r) for r in runs]})
+                       "runs": [run_usage_view(session, r) for r in runs], "unpriced_models": unpriced_models(runs)})
 
     @router.get("/v1/employees/{employee_id}/usage")
     def employee_usage_route(employee_id: str, days: int | None = None, tz: str | None = None,

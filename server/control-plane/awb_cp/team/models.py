@@ -586,7 +586,6 @@ class TeamRun(ControlBase):
     output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     cache_creation_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
-    cost_usd: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
     fire_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     dispatched_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     started_at: Mapped[str | None] = mapped_column(TS, nullable=True)

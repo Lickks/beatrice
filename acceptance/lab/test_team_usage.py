@@ -1,12 +1,13 @@
-"""Team · 用量：W-71、W-72。只经控制面 /team/v1 对外接口。
+"""Team · 用量：W-71、W-72、W-98。只经控制面 /team/v1 对外接口。
 
-W-71 用一次马上停掉的运行（已结束、不花钱）看接口口径与可见性；W-72 要数字员工在节点上真跑完（[双]）。
+W-71 用一次马上停掉的运行（已结束、不花钱）看接口口径与可见性；W-72、W-98 要数字员工在节点上真跑完（[双]）。
 """
 
 from __future__ import annotations
 
 import time
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 import pytest
 
@@ -63,11 +64,9 @@ def test_usage_counts_ended_runs_and_folds_hidden_employees(cp: Cp, me: Node, tm
             assert team("GET", f"/spaces/{sid}/usage/daily?days={days}", me).status == 400
 
 
-@pytest.mark.case("W-72")
-@pytest.mark.weekly
-@pytest.mark.slow(600)
-@pytest.mark.parametrize("engine", ["claude", "codex"])
-def test_finished_run_shows_up_consistently(cp: Cp, me: Node, engine: str) -> None:
+@contextmanager
+def finished_run(cp: Cp, me: Node, engine: str) -> Iterator[tuple[str, dict[str, Any], str, dict[str, Any]]]:
+    """数字员工真跑完一个任务：(空间 id, 数字员工, 任务 id, 这次运行)。"""
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made, access="space", engine=engine)
         issue = must(team("POST", f"/spaces/{sid}/issues", me, {
@@ -78,7 +77,16 @@ def test_finished_run_shows_up_consistently(cp: Cp, me: Node, engine: str) -> No
         finally:
             stop_all(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
-        got = usage(me, f"/issues/{issue['id']}/usage")
+        yield sid, emp, issue["id"], run
+
+
+@pytest.mark.case("W-72")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_finished_run_shows_up_consistently(cp: Cp, me: Node, engine: str) -> None:
+    with finished_run(cp, me, engine) as (sid, emp, issue_id, run):
+        got = usage(me, f"/issues/{issue_id}/usage")
         row = next(r for r in got["runs"] if r["id"] == run["id"])
         tokens = row["input_tokens"] + row["output_tokens"] + row["cache_read_tokens"] + row["cache_creation_tokens"]
         assert tokens > 0 and row["duration_seconds"] > 0, row
@@ -91,3 +99,19 @@ def test_finished_run_shows_up_consistently(cp: Cp, me: Node, engine: str) -> No
         (mine,) = [r for r in board if r["employee_id"] == emp["id"]]
         assert emp_usage["cost_usd"] == day_cost == mine["cost_usd"] == t["cost_usd"]
         assert emp_usage["input_tokens"] == day_input == mine["input_tokens"] == t["input_tokens"]
+
+
+@pytest.mark.case("W-98")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_cost_is_priced_by_model_or_flagged_unpriced(cp: Cp, me: Node, engine: str) -> None:
+    """费用照 Multica 按模型价目表估算：价目表里有的模型费用 > 0；没有的费用 0、tokens 照计，任务用量列出它。"""
+    with finished_run(cp, me, engine) as (_sid, _emp, issue_id, run):
+        got = usage(me, f"/issues/{issue_id}/usage")
+        row = next(r for r in got["runs"] if r["id"] == run["id"])
+        assert row["model"] and row["input_tokens"] + row["output_tokens"] > 0, row
+        if row["model"] in got["unpriced_models"]:
+            assert row["cost_usd"] == 0 and got["unpriced_models"] == [row["model"]], got
+        else:
+            assert row["cost_usd"] > 0 and got["unpriced_models"] == [], got

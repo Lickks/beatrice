@@ -589,7 +589,6 @@ CREATE TABLE IF NOT EXISTS team_runs (
 	output_tokens BIGINT NOT NULL DEFAULT 0, 
 	cache_read_tokens BIGINT NOT NULL DEFAULT 0, 
 	cache_creation_tokens BIGINT NOT NULL DEFAULT 0, 
-	cost_usd FLOAT NOT NULL DEFAULT 0, 
 	fire_at VARCHAR(40), 
 	dispatched_at VARCHAR(40), 
 	started_at VARCHAR(40), 

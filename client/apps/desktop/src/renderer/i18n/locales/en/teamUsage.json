@@ -72,7 +72,8 @@
     "summary": "{{runs}} runs · {{tokens}} tokens · {{time}}",
     "runs": "Runs on this issue",
     "cumulative": "total {{cost}}",
-    "inFlight": "{{count}} run(s) still in progress"
+    "inFlight": "{{count}} run(s) still in progress",
+    "unpriced": "No price on file for {{models}}; their tokens are counted but their cost is not."
   },
   "employee": {
     "title": "Usage",
