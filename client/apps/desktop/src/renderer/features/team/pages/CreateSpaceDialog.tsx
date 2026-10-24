@@ -1,34 +1,163 @@
 /**
- * 新建团队空间（占位，第 1 项实现）。切换器里点「新建团队空间」打开；建好后调 onCreated，
+ * 新建团队空间（照 Multica 新建工作区）：名称、URL slug（按名称生成、可改、建后不可改）、
+ * 任务前缀（按 slug 推导、可改）。切换器里点「新建团队空间」打开；建好后调 onCreated，
  * 切换器负责刷新列表并切到新空间。
  */
 import * as Dialog from '@radix-ui/react-dialog';
+import { useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { Button } from '@/components/ui/button';
+import { FormField } from '@/components/ui/form-field';
+import { Input } from '@/components/ui/input';
 
+import { teamApi, decodeTeamError } from '../api';
+import { MAX_SLUG, SLUG_RE, nameToSlug, normalizePrefix, prefixFromSlug, spaceErrorText } from '../spaces/spaceForm';
 import type { TeamSpace } from '../useTeamSpaces';
 
 export function CreateSpaceDialog({
   open,
   onOpenChange,
+  onCreated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: (space: TeamSpace) => void;
 }) {
-  const { t } = useTranslation('team');
+  const { t } = useTranslation('teamSpaces');
+  const [name, setName] = useState('');
+  const [slug, setSlug] = useState('');
+  const [prefix, setPrefix] = useState('');
+  const slugTouched = useRef(false);
+  const prefixTouched = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [slugServerError, setSlugServerError] = useState('');
+  const [prefixServerError, setPrefixServerError] = useState('');
+  const [formError, setFormError] = useState('');
+
+  const reset = () => {
+    setName('');
+    setSlug('');
+    setPrefix('');
+    slugTouched.current = false;
+    prefixTouched.current = false;
+    setSlugServerError('');
+    setPrefixServerError('');
+    setFormError('');
+  };
+
+  const applySlug = (value: string) => {
+    setSlug(value);
+    setSlugServerError('');
+    if (!prefixTouched.current) setPrefix(prefixFromSlug(value));
+  };
+
+  const slugError = slug && !SLUG_RE.test(slug) ? t('errors.team_slug_invalid') : slugServerError;
+  const canSubmit = !busy && name.trim() !== '' && slug !== '' && !slugError && prefix !== '';
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!canSubmit) return;
+    setBusy(true);
+    setFormError('');
+    try {
+      const space = await teamApi.post<TeamSpace>('/team/v1/spaces', {
+        name: name.trim(),
+        slug,
+        issue_prefix: prefix,
+      });
+      reset();
+      onOpenChange(false);
+      onCreated(space);
+    } catch (error) {
+      const code = decodeTeamError(error).code;
+      const text = spaceErrorText(t, error);
+      if (code.startsWith('team_slug_')) setSlugServerError(text);
+      else if (code === 'team_prefix_invalid') setPrefixServerError(text);
+      else setFormError(text);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) reset();
+        onOpenChange(next);
+      }}
+    >
       <Dialog.Portal>
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
         <Dialog.Content
-          className="modal-panel fixed inset-0 z-[10000] m-auto h-fit w-[420px] max-w-[calc(100vw-32px)] p-4"
+          className="modal-panel fixed inset-0 z-[10000] m-auto h-fit w-[440px] max-w-[calc(100vw-32px)] p-5"
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
         >
-          <Dialog.Title className="text-lg font-medium">{t('switcher.createSpace')}</Dialog.Title>
-          <p className="mt-3 text-sm text-muted-foreground">{t('placeholder')}</p>
+          <Dialog.Title className="text-lg font-medium">{t('create.title')}</Dialog.Title>
+          <form className="mt-4 flex flex-col gap-4" onSubmit={submit}>
+            <FormField label={t('create.name')}>
+              {(control) => (
+                <Input
+                  {...control}
+                  autoFocus
+                  value={name}
+                  maxLength={128}
+                  placeholder={t('create.namePlaceholder')}
+                  onChange={(value) => {
+                    setName(value);
+                    if (!slugTouched.current) applySlug(nameToSlug(value));
+                  }}
+                />
+              )}
+            </FormField>
+            <FormField label={t('create.slug')} hint={t('create.slugHint')} error={slugError || undefined}>
+              {(control) => (
+                <Input
+                  {...control}
+                  mono
+                  value={slug}
+                  maxLength={MAX_SLUG}
+                  placeholder="my-team"
+                  onChange={(value) => {
+                    slugTouched.current = true;
+                    applySlug(value.trim().toLowerCase());
+                  }}
+                />
+              )}
+            </FormField>
+            <FormField
+              label={t('create.prefix')}
+              hint={prefix ? t('create.prefixHint', { prefix }) : t('create.prefixRule')}
+              error={prefixServerError || undefined}
+            >
+              {(control) => (
+                <Input
+                  {...control}
+                  mono
+                  className="w-40"
+                  value={prefix}
+                  placeholder="ACME"
+                  onChange={(value) => {
+                    prefixTouched.current = true;
+                    setPrefixServerError('');
+                    setPrefix(normalizePrefix(value));
+                  }}
+                />
+              )}
+            </FormField>
+            {formError && <p className="text-13 text-[var(--error-fg)]" role="alert">{formError}</p>}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+                {t('common.cancel')}
+              </Button>
+              <Button type="submit" variant="primary" disabled={!canSubmit} loading={busy}>
+                {t('create.submit')}
+              </Button>
+            </div>
+          </form>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
