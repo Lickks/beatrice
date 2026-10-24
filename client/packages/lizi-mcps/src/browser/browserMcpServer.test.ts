@@ -1009,4 +1009,32 @@ describe('createBrowserMcpServer', () => {
     expect(parsed.truncated).toBe(true);
     await h.cleanup();
   });
+
+  it('pauses page-state reads on a page where the owner just typed a secret', async () => {
+    let restricted = true;
+    const asked: unknown[] = [];
+    const h = await makeHarness({
+      pageReadsRestricted: async (target) => { asked.push(target); return restricted; },
+    });
+    const call = async (args: Record<string, unknown>) => JSON.parse(((await h.client.callTool({
+      name: 'call_tool', arguments: { name: 'browser', args },
+    })).content as Array<{ text: string }>)[0].text) as { ok: boolean; data?: { reason?: string } };
+    try {
+      for (const args of [
+        { action: 'act', targetId: 't1', request: { kind: 'evaluate', fn: '() => 1' } },
+        { action: 'requests', targetId: 't1' },
+        { action: 'console', targetId: 't1' },
+      ]) {
+        expect(await call(args)).toMatchObject({ ok: false, data: { reason: 'secret_entered' } });
+      }
+      expect(asked[0]).toEqual({ targetId: 't1' });
+      expect(h.calls).toEqual([]);
+      // Reading the page's structure and clicking stay available.
+      expect(await call({ action: 'act', targetId: 't1', request: { kind: 'click', ref: 'e1' } })).toMatchObject({ ok: true });
+      restricted = false;
+      expect(await call({ action: 'console', targetId: 't1' })).toMatchObject({ ok: true });
+    } finally {
+      await h.cleanup();
+    }
+  });
 });

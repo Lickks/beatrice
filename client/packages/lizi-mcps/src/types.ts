@@ -582,6 +582,12 @@ export interface BrowserMcpDeps {
   supportsResourceDownloads?(): boolean;
   /** Whether the active backend accepts semantic element queries. */
   supportsSemanticQueries?(): boolean;
+  /**
+   * true while the target tab still shows a page where the owner just typed a
+   * secret. Page-state reads (evaluate, requests, response bodies, console)
+   * are then refused.
+   */
+  pageReadsRestricted?(target: { profile?: string; targetId?: string }): Promise<boolean>;
   logger?: LiziMcpLogger;
   /**
    * Optional L2 (user-local) recipe layer. The host scans userData, parses with

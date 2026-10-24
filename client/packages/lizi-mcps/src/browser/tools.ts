@@ -113,8 +113,36 @@ const ACT_KINDS = [
   'close',
 ] as const;
 
+/** Tools that read page script state, network traffic or console output. */
+function readsPageState(request: BrowserControlRequest): boolean {
+  if (request.action === 'console' || request.action === 'requests' || request.action === 'responseBody') return true;
+  const act = request.request as { kind?: unknown; fn?: unknown } | undefined;
+  return request.action === 'act' && (act?.kind === 'evaluate' || (act?.kind === 'wait' && act.fn !== undefined));
+}
+
 function getRuntime(deps: BrowserMcpDeps): BrowserControlRuntime {
-  return deps.getRuntime();
+  const runtime = deps.getRuntime();
+  const restricted = deps.pageReadsRestricted;
+  if (!restricted) return runtime;
+  // Every path (tool actions, extract, recipes, hints) goes through this check.
+  return {
+    call: async (request) => {
+      if (readsPageState(request)
+        && await restricted({
+          ...(request.profile ? { profile: request.profile } : {}),
+          ...(request.targetId ? { targetId: request.targetId } : {}),
+        }).catch(() => true)) {
+        return {
+          ok: false,
+          action: request.action,
+          errorCode: 'BROWSER_RUNTIME_INVALID_REQUEST',
+          message: 'The owner just entered a password on this page through Beatrice. Script evaluation, network and console reads are paused here until the tab leaves this page. Use snapshot or screenshot, or navigate on.',
+          data: { reason: 'secret_entered' },
+        };
+      }
+      return runtime.call(request);
+    },
+  };
 }
 
 function actKindSchema(deps: BrowserMcpDeps) {
