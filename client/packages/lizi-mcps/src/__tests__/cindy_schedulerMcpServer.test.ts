@@ -796,6 +796,21 @@ describe('schedule_create / schedule_update — 模型必须在该引擎的可�
     expect(updated?.model).toBeUndefined();
     await h.cleanup();
   });
+
+  it('heartbeat 任务留空 model 照常创建；传了 model 也按引擎目录校验', async () => {
+    const h = await makeHarness({ checkModel });
+    const heartbeat = { ...baseCreate, targetSessionId: 'sess-heartbeat-1' };
+    const created = await call(h, 'schedule_create', heartbeat);
+    if (!created.ok) throw new Error(created.message);
+    const id = (created.data as Schedule).id;
+    const badCreate = await call(h, 'schedule_create', { ...heartbeat, model: 'gpt-5.6-terra' });
+    expect(badCreate).toMatchObject({ ok: false, code: 'INVALID_PARAMS' });
+    const badUpdate = await call(h, 'schedule_update', { id, model: 'gpt-5.6-terra' });
+    expect(badUpdate).toMatchObject({ ok: false, code: 'INVALID_PARAMS' });
+    expect(await call(h, 'schedule_update', { id, model: 'glm-5.3-flash' })).toMatchObject({ ok: true });
+    expect(await h.scheduler.list()).toHaveLength(1);
+    await h.cleanup();
+  });
 });
 
 describe('beatrice_scheduler MCP server — SCHEDULER_NOT_READY', () => {

@@ -40,7 +40,7 @@ export function registerScheduleCreateTool(
       '约束：(1) cronExpr 是 5 字段 cron（minute hour day-of-month month day-of-week）；' +
       '(2) timezone 必须是 IANA id（如 "Asia/Shanghai"）；' +
       '(3) 一次性任务用 recurring=false（触发后 status 会自动置 expired）；' +
-      '(4) heartbeat 模式（注入到已存 session）：**要跟进当前这条对话就传 bindToCurrentSession=true**（代码自动绑定本会话,无需也不要自己去查 / 传 session id）；只有要绑到另一条已知 session 时才显式传 targetSessionId。heartbeat 模式不传 workingDir / model / effort（runner 会从 session 取）；' +
+      '(4) heartbeat 模式（注入到已存 session）：**要跟进当前这条对话就传 bindToCurrentSession=true**（代码自动绑定本会话,无需也不要自己去查 / 传 session id）；只有要绑到另一条已知 session 时才显式传 targetSessionId。heartbeat 模式不传 workingDir；model / providerId / effort 留空沿用绑定会话，传入则改用；' +
       '(5) 默认 useWorktree=false / notify={desktop:true, feishu:false}；' +
       '(6) 删除前模型自己用 schedule_get / schedule_list 跟用户确认，不要静默删；' +
       '(7) 用户说"静默运行 / 没事别打扰我 / 只记录不用每次提醒"之类 → silentWhenIdle=true；确定是"无变化不用打扰"的检查类任务才这样设，提醒/定时投递类任务保持 false（省略此字段按 false 处理，避免旧调用方的提醒被静默吞掉）。如果用户定义了提醒条件，把条件保留在 prompt 里（如 CI 失败/新评论时提醒），有结果时用 schedule_notify_current_run 主动上报；' +
@@ -101,7 +101,7 @@ export function registerScheduleCreateTool(
       model: z
         .string()
         .optional()
-        .describe('agent model，例 "claude-sonnet-4-6" / "gpt-5"。heartbeat 模式忽略此字段'),
+        .describe('agent model，例 "claude-sonnet-4-6" / "gpt-5"。heartbeat 模式留空沿用绑定会话'),
       providerId: z
         .string()
         .optional()
@@ -113,7 +113,7 @@ export function registerScheduleCreateTool(
       effort: z
         .enum(EFFORT)
         .optional()
-        .describe('codex effort 档位；非白名单值会被 INVALID_ARGS 拦下。heartbeat 模式忽略'),
+        .describe('codex effort 档位；非白名单值会被 INVALID_ARGS 拦下。heartbeat 模式留空沿用绑定会话'),
       workingDir: z
         .string()
         .optional()
@@ -214,8 +214,8 @@ export function registerScheduleCreateTool(
           }
           input = { ...input, targetSessionId: sessionId };
         }
-        // heartbeat(绑定会话)模式忽略 model,不校验。
-        if (!input.targetSessionId) await assertModelAvailable(deps, input.agentKind, input.model);
+        // heartbeat 模式留空 model 沿用绑定会话(no-op);传了就和普通任务一样按引擎目录校验。
+        await assertModelAvailable(deps, input.agentKind, input.model);
         if (input.preRunHook?.command?.trim()) {
           if (!deps.hookScript?.stabilizeCommand) {
             throw new Error(

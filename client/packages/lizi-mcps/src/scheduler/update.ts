@@ -168,15 +168,11 @@ export function registerScheduleUpdateTool(
           // Codex 模型的任务切回 Claude Code 时,会被这里挡在 engine 清空之前
           // (校验落空 = undefined,assertModelAvailable 对 undefined 是 no-op)。
           const switchingAgentKind = input.agentKind !== undefined && input.agentKind !== existing.agentKind;
+          // heartbeat 任务显式钉了 model 时 runner 也优先用它,所以同样要校验。
           if (input.model !== undefined || input.agentKind !== undefined) {
-            const nextTarget = Object.prototype.hasOwnProperty.call(input, 'targetSessionId')
-              ? input.targetSessionId
-              : existing.targetSessionId;
-            if (!nextTarget) {
-              const nextModel =
-                input.model !== undefined ? input.model : switchingAgentKind ? undefined : existing.model;
-              await assertModelAvailable(deps, input.agentKind ?? existing.agentKind, nextModel);
-            }
+            const nextModel =
+              input.model !== undefined ? input.model : switchingAgentKind ? undefined : existing.model;
+            await assertModelAvailable(deps, input.agentKind ?? existing.agentKind, nextModel);
           }
           // worktree 模式以 workingDir 为基仓(workdir-resolver 会拒绝无目录的 worktree
           // 任务,每次 fire 都失败)。清目录时若任务仍开着 useWorktree 且本次没关,
