@@ -478,6 +478,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     )
     node_ops.engine_updates = engine_updates
     node_ops.explicit_engine_binaries = explicit_engine_binaries
+    from awb_node.team import install_admin_handlers
+
+    install_admin_handlers(node_ops)
     verifier = _node_token_verifier(settings)
     node_id = str(getattr(settings, "node_id", "") or "")
 

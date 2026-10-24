@@ -397,6 +397,8 @@ class NodeOperations:
         self.explicit_engine_binaries: set[str] = set()
         self._engine_progress: dict[str, dict[str, Any]] = {}
         self._provision_retry: set[str] = set()
+        #: 角色专属的管理操作（如执行节点的 team_*），由节点启动时挂进来
+        self.extra_handlers: dict[str, Any] = {}
 
     def dispatch(self, method: str, params: dict[str, Any] | None) -> Any:
         values = params or {}
@@ -458,7 +460,7 @@ class NodeOperations:
             "user_data_commit": self.user_data_commit,
             "user_data_staging_clear": self.user_data_staging_clear,
         }
-        handler = handlers.get(method)
+        handler = handlers.get(method) or self.extra_handlers.get(method)
         if handler is None:
             raise NodeOpsError(f"unknown node operation {method}", "unknown_method")
         try:
