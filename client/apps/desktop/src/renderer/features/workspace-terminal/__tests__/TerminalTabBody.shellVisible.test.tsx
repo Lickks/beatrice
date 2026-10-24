@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TerminalTabBody } from '../TerminalTabBody';
 import type { TabKindHostContext } from '../../right-sidebar/types';
+
+// jsdom 没有布局：给终端槽位一个可测量的尺寸，fit 才会照常执行。
+Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 800 });
+Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 480 });
+
 
 /**
  * 右栏折叠时创建的终端，展开后必须重新 fit + 把新列数推给 pty。
@@ -53,6 +58,7 @@ const EXPANDED_SIZE = { cols: 120, rows: 40 };
 function fakeEntry() {
   const terminal = {
     element: document.createElement('div'),
+    options: { fontFamily: '"SF Mono", Menlo, Monaco, "Cascadia Code", "Courier New", monospace', fontSize: 13 },
     open: vi.fn(),
     write: vi.fn(),
     focus: vi.fn(),
@@ -120,7 +126,7 @@ afterEach(() => {
 });
 
 describe('TerminalTabBody shellVisible → fit', () => {
-  it('re-fits and pushes the new size once the collapsed sidebar becomes visible', () => {
+  it('re-fits and pushes the new size once the collapsed sidebar becomes visible', async () => {
     const entry = fakeEntry();
     getOrCreateXterm.mockImplementation(() => entry);
     const resizeSpy = window.electronAPI.terminal.resize as ReturnType<typeof vi.fn>;
@@ -150,7 +156,10 @@ describe('TerminalTabBody shellVisible → fit', () => {
     // cols/rows 停在折叠时的 floor 值，也不会有新的 resize IPC。
     expect(entry.terminal.cols).toBe(EXPANDED_SIZE.cols);
     expect(entry.terminal.rows).toBe(EXPANDED_SIZE.rows);
-    expect(resizeSpy).toHaveBeenCalledWith('wst_1', EXPANDED_SIZE.cols, EXPANDED_SIZE.rows);
+    // PTY 仍在 re-attach 时，新尺寸由 create 回执后补推（不在无 owner 时推 resize）。
+    await waitFor(() =>
+      expect(resizeSpy).toHaveBeenCalledWith('wst_1', EXPANDED_SIZE.cols, EXPANDED_SIZE.rows),
+    );
   });
 
   it('does not steal focus merely because the sidebar expanded (only an active-tab switch should)', () => {

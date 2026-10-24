@@ -6,6 +6,11 @@ import { TerminalTabBody } from '../TerminalTabBody';
 import type { TabKindHostContext } from '../../right-sidebar/types';
 import type { TerminalExitInfo } from '../../../../shared/terminal-bridge';
 
+// jsdom 没有布局：给终端槽位一个可测量的尺寸，fit 才会照常执行。
+Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 800 });
+Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 480 });
+
+
 /**
  * 终端退出后的页签处置：**失败才留**（用户口径）。
  *
@@ -62,6 +67,7 @@ function fireExitFor(id: string, exit: TerminalExitInfo): void {
 function fakeEntry() {
   return {
     terminal: {
+      options: { fontFamily: '"SF Mono", Menlo, Monaco, "Cascadia Code", "Courier New", monospace', fontSize: 13 },
       element: document.createElement('div'),
       open: vi.fn(),
       write: vi.fn(),

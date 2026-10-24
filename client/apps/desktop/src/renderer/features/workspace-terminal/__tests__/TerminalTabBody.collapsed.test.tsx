@@ -13,6 +13,7 @@ const fit = vi.fn();
 const resize = vi.fn(async () => undefined);
 const entry = {
   terminal: {
+    options: { fontFamily: '"SF Mono", Menlo, Monaco, "Cascadia Code", "Courier New", monospace', fontSize: 13 },
     cols: 80,
     rows: 24,
     element: undefined,
@@ -35,6 +36,11 @@ vi.mock('../lib/xtermPool', () => ({
 }));
 
 import { TerminalTabBody } from '../TerminalTabBody';
+
+// jsdom 没有布局：给终端槽位一个可测量的尺寸，fit 才会照常执行。
+Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 800 });
+Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 480 });
+
 
 class TestResizeObserver {
   static callback: ResizeObserverCallback | null = null;

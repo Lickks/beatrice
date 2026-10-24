@@ -6,6 +6,11 @@ import { TerminalTabBody } from '../TerminalTabBody';
 import type { TabKindHostContext } from '../../right-sidebar/types';
 import type { TerminalDataEvent } from '../../../../shared/terminal-bridge';
 
+// jsdom 没有布局：给终端槽位一个可测量的尺寸，fit 才会照常执行。
+Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 800 });
+Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 480 });
+
+
 /**
  * E7 —— PTY 帧按 terminal id 唯一路由（preload keyed router 的 renderer 半边）。
  *
@@ -72,6 +77,7 @@ function installKeyedTerminalApi() {
 function fakeEntry() {
   return {
     terminal: {
+      options: { fontFamily: '"SF Mono", Menlo, Monaco, "Cascadia Code", "Courier New", monospace', fontSize: 13 },
       element: document.createElement('div'),
       open: vi.fn(),
       write: vi.fn(),
