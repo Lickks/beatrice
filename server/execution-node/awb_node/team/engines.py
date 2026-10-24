@@ -50,6 +50,8 @@ class TurnRequest:
     mcp_servers: dict[str, dict[str, Any]]
     resume_id: str | None = None
     effort: str = ""
+    #: Claude 的 SDK 额外选项（如 pathToClaudeCodeExecutable）
+    extra_options: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -348,6 +350,7 @@ class ClaudeTurn:
                 # 原生记忆照旧关（ADR-0008），记忆走 beatrice_memory
                 "settings": {"autoMemoryEnabled": False, "autoDreamEnabled": False},
                 **({"effort": self.req.effort} if self.req.effort else {}),
+                **self.req.extra_options,
             },
         }
         if self.req.resume_id:

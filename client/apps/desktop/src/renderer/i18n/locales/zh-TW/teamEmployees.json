@@ -1,1 +1,171 @@
-{}
+{
+  "title": "數字員工",
+  "new": "新建數字員工",
+  "search": "搜索數字員工",
+  "archived": "已歸檔",
+  "empty": "還沒有數字員工。新建一個，就能給它分配任務、在评論里 @它，或直接和它對話。",
+  "noMatches": "沒有符合当前篩選的數字員工。",
+  "scope": {
+    "label": "范围",
+    "mine": "我的",
+    "all": "全部",
+    "archived": "已歸檔"
+  },
+  "filter": {
+    "engine": "引擎",
+    "anyEngine": "全部引擎",
+    "access": "Access",
+    "anyAccess": "全部 Access"
+  },
+  "columns": {
+    "employee": "數字員工",
+    "workload": "工作負載",
+    "owner": "所有者",
+    "engine": "引擎 / 模型",
+    "access": "Access"
+  },
+  "workload": {
+    "working": "處理中（{{n}}）",
+    "queued": "排隊中（{{n}}）",
+    "idle": "空閒"
+  },
+  "access": {
+    "private": "仅自己",
+    "members": "指定成員",
+    "space": "整個团隊空間",
+    "privateHint": "只有所有者能讓它干活。团隊空間 owner / admin 看得见、能管理，但不能讓它干活。",
+    "membersHint": "所有者和下面選中的成員能讓它干活。",
+    "spaceHint": "团隊空間里所有成員都能讓它干活。",
+    "noMembers": "团隊空間里還沒有其他成員。",
+    "ownerOnly": "Access 只有所有者能改。"
+  },
+  "actions": {
+    "more": "更多操作",
+    "edit": "編輯",
+    "copy": "復制",
+    "transfer": "轉交所有者",
+    "archive": "歸檔",
+    "restore": "恢復",
+    "copied": "已復制",
+    "archived": "已歸檔",
+    "restored": "已恢復",
+    "archiveConfirmTitle": "歸檔 {{name}}？",
+    "archiveConfirmBody": "歸檔後不能再被分配或 @，排隊中和進行中的運行都会取消。歷史記錄保留，之後可以恢復。"
+  },
+  "create": {
+    "title": "新建數字員工",
+    "editTitle": "編輯數字員工",
+    "blank": "从空白開始",
+    "blankHint": "已经清楚它的职责，想自己填寫每一項。",
+    "ai": "讓 AI 起草",
+    "aiHint": "用一句話描述，AI 起草名稱、描述、指令和開场建议，你检查修改後再保存。",
+    "aiDescribe": "這名數字員工要做什麼？",
+    "aiPlaceholder": "例如：審查前端合並请求，只看 React 正确性和可访问性，只在评論里給結論，不改代碼。",
+    "generate": "生成草稿",
+    "back": "上一步",
+    "submit": "創建"
+  },
+  "form": {
+    "name": "名稱",
+    "namePlaceholder": "团隊空間內唯一",
+    "avatar": "頭像",
+    "avatarUpload": "上傳",
+    "avatarNotImage": "请選擇圖片文件。",
+    "avatarTooLarge": "圖片不能超過 256 KB。",
+    "description": "描述",
+    "descriptionHint": "只給团隊成員看，不会發給模型。",
+    "instructions": "指令",
+    "instructionsHint": "每次執行都会带上：負责什麼、不負责什麼，收到工作先检查什麼，允许改什麼，怎麼交付，什麼時候找人确認。",
+    "instructionsPlaceholder": "你負责審查前端合並请求……",
+    "starters": "對話開场建议",
+    "startersHint": "最多 3 条，别人和它開始新對話時顯示在輸入框上方；點選只填入輸入框，不会發送。",
+    "starterLabel": "簡短标題",
+    "starterPrompt": "完整提示詞",
+    "starterAdd": "添加開场建议",
+    "starterRemove": "刪除開场建议",
+    "engine": "引擎",
+    "model": "模型",
+    "modelDefault": "引擎默認",
+    "effort": "思考強度",
+    "effortDefault": "默認",
+    "access": "Access",
+    "memory": "記憶",
+    "concurrency": "並發上限"
+  },
+  "tabs": {
+    "overview": "概覽",
+    "instructions": "指令",
+    "skills": "Skills",
+    "env": "環境變量",
+    "ssh": "SSH 主機",
+    "settings": "設置"
+  },
+  "detail": {
+    "back": "返回數字員工",
+    "notFound": "這名數字員工不存在，或你看不到它。",
+    "ownedBy": "所有者：{{name}}",
+    "description": "描述",
+    "none": "無",
+    "noStarters": "沒有對話開场建议。",
+    "runtime": "引擎与模型",
+    "recentRuns": "最近運行",
+    "noRuns": "還沒有運行。",
+    "noInstructions": "還沒有指令。",
+    "noSkills": "還沒有挂 Skill。",
+    "skillEnabled": "{{name}} 已启用",
+    "account": "帳號",
+    "created": "創建時間"
+  },
+  "runStatus": {
+    "queued": "排隊中",
+    "deferred": "已推遲",
+    "dispatched": "已領取",
+    "running": "進行中",
+    "waiting_local_directory": "等待中",
+    "completed": "已完成",
+    "failed": "失敗",
+    "cancelled": "已取消"
+  },
+  "runKind": {
+    "issue": "任務",
+    "chat": "對話",
+    "autopilot": "自動化",
+    "quick_create": "快速創建"
+  },
+  "env": {
+    "hint": "它執行時注入。放發給這名數字員工自己的憑據，例如它自己的 GITLAB_TOKEN。只有所有者和团隊空間 owner / admin 能查看和修改。",
+    "key": "名稱",
+    "value": "值",
+    "show": "顯示值",
+    "hide": "隱藏值",
+    "remove": "刪除變量",
+    "add": "添加變量"
+  },
+  "ssh": {
+    "hint": "它做 SSH 項目時能連的主機，存在 Server 上它自己的 ~/.ssh 里。帳號用那台機器給它開的，不要用你自己的。"
+  },
+  "settings": {
+    "memoryHint": "在同一項目的多次運行之間記住學到的東西。",
+    "concurrencyHint": "超出上限的運行排隊等待（1–50）。",
+    "mcp": "MCP 配置",
+    "mcpHint": "額外 MCP server 的 JSON 對象。可能含令牌，只有所有者和团隊空間 owner / admin 能看到。",
+    "mcpRedacted": "已配置（仅所有者和团隊空間 owner / admin 可见）。",
+    "mcpInvalid": "MCP 配置必須是 JSON 對象。"
+  },
+  "transfer": {
+    "title": "轉交 {{name}}",
+    "to": "新所有者",
+    "pick": "選擇团隊空間成員",
+    "body": "只改所有者。它的工位、記憶、額度、環境變量（如 GitLab 令牌）、SSH 主機和 Access 都保持不變。",
+    "confirm": "确認轉交",
+    "done": "已轉交所有者"
+  },
+  "common": {
+    "cancel": "取消",
+    "save": "保存",
+    "saved": "已保存",
+    "loading": "加載中…",
+    "on": "開",
+    "off": "關"
+  }
+}

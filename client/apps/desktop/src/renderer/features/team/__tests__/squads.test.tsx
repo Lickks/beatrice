@@ -1,0 +1,200 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
+const confirm = vi.hoisted(() => vi.fn(async () => true));
+const navigate = vi.hoisted(() => vi.fn());
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
+}));
+vi.mock('react-router-dom', async (orig) => ({
+  ...(await orig<typeof import('react-router-dom')>()),
+  useNavigate: () => navigate,
+}));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:bob' } }) }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
+vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
+
+import { CreateSquadDialog } from '../squads/CreateSquadDialog';
+import { SquadDetailPage } from '../pages/SquadDetailPage';
+import { SquadsPage } from '../pages/SquadsPage';
+
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+const member = (username: string, role: string) => ({
+  space_id: 's1', user_id: `u-${username}`, username, display_name: username.toUpperCase(), role, kind: 'human',
+  created_at: '2026-10-01T00:00:00Z',
+});
+const emp = (id: string, name: string, owner: string, canInvoke = true) => ({
+  id, name, avatar: '', owner_id: owner, can_invoke: canInvoke, archived_at: null,
+});
+const squad = (id: string, name: string, creator: string, extra: Record<string, unknown> = {}) => ({
+  id, space_id: 's1', name, description: '', instructions: '', avatar: '', leader_id: 'e-lead', leader_name: 'Lead',
+  leader_avatar: '', creator_id: creator, creator_name: creator, created_at: '2026-10-01T00:00:00Z',
+  updated_at: '2026-10-01T00:00:00Z', archived_at: null, member_count: 1, member_preview: [], ...extra,
+});
+const sm = (type: string, id: string, name: string, role = '') => ({
+  squad_id: 'q1', member_type: type, member_id: id, role, name, avatar: '', created_at: '',
+});
+
+function serve(role: string, routes: Record<string, unknown>) {
+  api.get.mockImplementation(async (path: string) => {
+    if (path === '/team/v1/spaces/s1') return { id: 's1', name: 'Chip', role };
+    if (path === '/team/v1/spaces/s1/members') return [member('alice', 'owner'), member('bob', role)];
+    if (path in routes) return routes[path];
+    throw new Error(`unexpected ${path}`);
+  });
+}
+
+function openMenu(name: string) {
+  const trigger = screen.getByRole('button', { name });
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(trigger, { key: 'Enter' });
+}
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+  Element.prototype.scrollIntoView ??= () => {};
+  for (const fn of [...Object.values(api), navigate]) fn.mockReset();
+  confirm.mockClear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe('SquadsPage', () => {
+  it('lists squads, filters mine, and lets the creator archive after confirming', async () => {
+    serve('member', {
+      '/team/v1/spaces/s1/squads': [squad('q1', 'Mine', 'u-bob'), squad('q2', 'Theirs', 'u-alice')],
+      '/team/v1/spaces/s1/employees': [],
+    });
+    api.del.mockResolvedValue({});
+    render(<MemoryRouter><SquadsPage /></MemoryRouter>);
+    expect(await screen.findByText('Theirs')).toBeTruthy();
+    // 只有自己建的那行有菜单（普通成员）
+    expect(screen.getAllByRole('button', { name: 'page.rowMenu' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('radio', { name: /scope.mine/ }));
+    await waitFor(() => expect(screen.queryByText('Theirs')).toBeNull());
+    openMenu('page.rowMenu');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'archive.action' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/squads/q1'));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ description: 'archive.description' }));
+    fireEvent.click(screen.getByText('Mine'));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/squads/q1');
+  });
+});
+
+describe('CreateSquadDialog', () => {
+  it('offers only invokable leaders grouped by owner and creates the squad', async () => {
+    api.post.mockResolvedValue(squad('q9', 'Core', 'u-bob'));
+    const onCreated = vi.fn();
+    render(<CreateSquadDialog open onOpenChange={() => {}} spaceId="s1" myId="u-bob" onCreated={onCreated}
+      leaders={[emp('e1', 'Mine', 'u-bob'), emp('e2', 'Shared', 'u-alice')]} />);
+    const select = screen.getByLabelText('create.leader');
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(
+      ['create.leaderPlaceholder', 'Mine', 'Shared']);
+    expect(screen.getByRole('button', { name: 'create.submit' })).toHaveProperty('disabled', true);
+    fireEvent.change(screen.getByLabelText('create.name'), { target: { value: ' Core ' } });
+    fireEvent.change(select, { target: { value: 'e2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/squads',
+      { name: 'Core', description: '', leader_id: 'e2', avatar: '' });
+  });
+});
+
+describe('SquadDetailPage', () => {
+  const routes = (extra: Record<string, unknown> = {}) => ({
+    '/team/v1/squads/q1': squad('q1', 'Core', 'u-bob', { can_manage: true, instructions: 'old', member_count: 2 }),
+    '/team/v1/squads/q1/members': [sm('employee', 'e-lead', 'Lead', 'leader'), sm('employee', 'e-w', 'Worker', 'fe')],
+    '/team/v1/squads/q1/members/status': [
+      { member_type: 'employee', member_id: 'e-lead', status: 'idle', active_issues: [], last_active_at: null },
+      { member_type: 'employee', member_id: 'e-w', status: 'working', last_active_at: null,
+        active_issues: [{ issue_id: 'i1', identifier: 'CHIP-3', title: 'Fix', issue_status: 'in_progress' }] },
+    ],
+    '/team/v1/spaces/s1/employees': [emp('e-lead', 'Lead', 'u-bob'), emp('e-w', 'Worker', 'u-bob'),
+      emp('e-new', 'Newbie', 'u-bob'), emp('e-priv', 'Private', 'u-alice', false)],
+    ...extra,
+  });
+  const renderIt = () => render(
+    <MemoryRouter initialEntries={['/team/s1/squads/q1']}>
+      <Routes><Route path="/team/:spaceId/squads/:squadId" element={<SquadDetailPage />} /></Routes>
+    </MemoryRouter>,
+  );
+
+  it('shows leader chip, live status and edits members', async () => {
+    serve('member', routes());
+    api.patch.mockResolvedValue({});
+    api.post.mockResolvedValue({});
+    api.del.mockResolvedValue({});
+    renderIt();
+    const leader = await screen.findByRole('listitem', { name: 'Lead' });
+    expect(within(leader).getByText('members.leader')).toBeTruthy();
+    expect(within(leader).queryByRole('button', { name: 'members.removeOf' })).toBeNull();
+    const worker = screen.getByRole('listitem', { name: 'Worker' });
+    expect(within(worker).getByText('status.working')).toBeTruthy();
+    expect(within(worker).getByText('CHIP-3 Fix')).toBeTruthy();
+
+    fireEvent.click(within(worker).getByRole('button', { name: 'members.roleLabel' }));
+    const input = within(worker).getByRole('textbox', { name: 'members.roleLabel' });
+    fireEvent.change(input, { target: { value: 'backend' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/squads/q1/members/employee/e-w',
+      { role: 'backend' }));
+
+    fireEvent.click(within(worker).getByRole('button', { name: 'members.makeLeaderOf' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/squads/q1', { leader_id: 'e-w' }));
+    fireEvent.click(within(worker).getByRole('button', { name: 'members.removeOf' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/squads/q1/members/employee/e-w'));
+
+    // 添加成员：已在队里的不出现，调用不了的私有员工不出现（普通成员）
+    fireEvent.click(screen.getByRole('button', { name: 'members.add' }));
+    const dialog = await screen.findByRole('dialog');
+    const bots = within(dialog).getByRole('listbox', { name: 'addMember.employees' });
+    expect(within(bots).getAllByRole('option').map((o) => o.getAttribute('aria-label'))).toEqual(['Newbie']);
+    fireEvent.click(within(bots).getByRole('option', { name: 'Newbie' }));
+    fireEvent.change(within(dialog).getByLabelText('addMember.role'), { target: { value: 'qa' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'addMember.add' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/squads/q1/members',
+      { member_type: 'employee', member_id: 'e-new', role: 'qa' }));
+  });
+
+  it('saves instructions and guards unsaved changes when switching tabs', async () => {
+    serve('member', routes());
+    api.patch.mockResolvedValue({});
+    renderIt();
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.instructions' }));
+    expect(screen.getByText('instructions.description')).toBeTruthy();
+    const box = screen.getByLabelText('tabs.instructions');
+    expect(box).toHaveProperty('value', 'old');
+    fireEvent.change(box, { target: { value: 'DB → Worker' } });
+    confirm.mockResolvedValueOnce(false);
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.members' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'discard.title' })));
+    expect(screen.getByLabelText('tabs.instructions')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/squads/q1', { instructions: 'DB → Worker' }));
+  });
+
+  it('archived squad is read-only', async () => {
+    serve('member', routes({
+      '/team/v1/squads/q1': squad('q1', 'Core', 'u-bob', { can_manage: true, archived_at: '2026-10-02T00:00:00Z' }),
+    }));
+    renderIt();
+    expect(await screen.findByText('detail.archived')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'members.add' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'archive.action' })).toBeNull();
+  });
+});

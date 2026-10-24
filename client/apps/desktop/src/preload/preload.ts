@@ -1096,6 +1096,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       spaceId: string,
       file: { filePath: string; filename?: string; contentType?: string } | { filename: string; contentType?: string; base64: string },
     ): Promise<unknown> => ipcRenderer.invoke('team:upload', spaceId, file),
+    uploadFolder: (spaceId: string, folderPath: string): Promise<unknown> =>
+      ipcRenderer.invoke('team:uploadFolder', spaceId, folderPath),
     openBlob: (blobId: string, filename: string): Promise<{ path: string }> =>
       ipcRenderer.invoke('team:openBlob', blobId, filename),
     startEvents: (): Promise<boolean> => ipcRenderer.invoke('team:events:start'),

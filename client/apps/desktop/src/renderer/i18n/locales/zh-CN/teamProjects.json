@@ -1,1 +1,102 @@
-{}
+{
+  "page": {
+    "title": "项目",
+    "new": "新建项目",
+    "search": "搜索项目",
+    "empty": "还没有项目。项目把相关任务组织在一个目标下。",
+    "noMatch": "没有匹配的项目",
+    "rowMenu": "项目操作"
+  },
+  "field": {
+    "title": "名称",
+    "icon": "图标",
+    "description": "描述",
+    "status": "状态",
+    "priority": "优先级",
+    "lead": "负责人",
+    "startDate": "开始日期",
+    "dueDate": "截止日期",
+    "progress": "进度",
+    "issues": "任务数",
+    "createdAt": "创建时间"
+  },
+  "status": {
+    "planned": "计划中",
+    "in_progress": "进行中",
+    "paused": "已暂停",
+    "completed": "已完成",
+    "cancelled": "已取消"
+  },
+  "priority": {
+    "urgent": "紧急",
+    "high": "高",
+    "medium": "中",
+    "low": "低",
+    "none": "无优先级"
+  },
+  "lead": {
+    "none": "无负责人",
+    "members": "成员",
+    "employees": "数字员工"
+  },
+  "action": {
+    "cancel": "取消",
+    "save": "保存",
+    "create": "创建",
+    "remove": "移除",
+    "delete": "删除",
+    "deleteTitle": "删除项目「{{name}}」？",
+    "deleteHint": "其中的任务会保留在团队空间里，只是不再属于这个项目；项目的描述、状态和资源会被永久删除。",
+    "pin": "固定到侧边栏",
+    "unpin": "取消固定",
+    "edit": "编辑"
+  },
+  "detail": {
+    "properties": "属性",
+    "descriptionHint": "会作为项目上下文提供给数字员工，项目内的每次执行都会带上。",
+    "noDescription": "暂无描述",
+    "notFound": "项目不存在或已被删除。",
+    "issues": "任务",
+    "newIssue": "新建任务",
+    "newIssuePlaceholder": "任务标题",
+    "noIssues": "项目里还没有任务"
+  },
+  "resource": {
+    "title": "资源",
+    "add": "添加资源",
+    "edit": "编辑资源",
+    "remove": "移除资源",
+    "none": "还没有资源。添加 Git 仓库、文件夹或 SSH 项目，数字员工才知道在哪干活。",
+    "choice": {
+      "git": "Git 仓库",
+      "upload": "本机文件夹",
+      "empty": "空目录",
+      "ssh": "SSH 项目"
+    },
+    "gitUrl": "Git 地址",
+    "gitHint": "clone 到数字员工自己的工位，用它自己的凭据（GITLAB_TOKEN 或 ~/.ssh）。不要把令牌写进地址。",
+    "gitRef": "分支、tag 或 commit（可选）",
+    "folder": "文件夹",
+    "uploadHint": "文件夹会打成 zip 上传（跳过 node_modules、构建产物等），每个数字员工拿到各自的一份。",
+    "pickFolder": "选择文件夹…",
+    "emptyHint": "在数字员工工位里建一个空目录。",
+    "host": "SSH 主机",
+    "hostHint": "主机按数字员工分别登记，到数字员工配置页登记 SSH 主机。",
+    "dir": "目录",
+    "dirHint": "远程机器上的绝对路径。",
+    "label": "名称（可选）",
+    "kind": {
+      "git": "AWB · Git",
+      "upload": "AWB · 上传",
+      "empty": "AWB · 空目录",
+      "ssh": "SSH"
+    },
+    "type": "资源类型"
+  },
+  "mode": {
+    "worktree": "并行",
+    "in_place": "原地",
+    "worktreeHint": "每个任务一个 worktree，分支 agent/<数字员工>/<任务>，多个运行可以同时进行。",
+    "in_placeHint": "直接在目录里干活，同一时间只跑一次，后到的排队。"
+  }
+}

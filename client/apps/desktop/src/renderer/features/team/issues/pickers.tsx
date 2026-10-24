@@ -1,0 +1,586 @@
+/**
+ * 任务属性的选择器：状态、优先级、负责人、标签（可新建）、项目、日期、阶段、自定义属性。
+ * 都是「按钮 + 弹出列表」，值由调用方持有；字典从 useIssueCatalog() 取。
+ */
+import { Check, CircleUser, FolderKanban, Plus, Tag, Users, X } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
+
+import { teamApi } from '../api';
+import { useIssueCatalog } from './catalog';
+import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
+import type { ActorType, IssuePriority, TeamLabel, TeamProperty, TeamStatus } from './types';
+
+export const PRIORITIES: IssuePriority[] = ['urgent', 'high', 'medium', 'low', 'none'];
+/** 新建标签时轮流取的颜色（存进标签数据，不是界面样式） */
+const LABEL_COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#8b5cf6', '#ec4899', '#14b8a6', '#6b7280'];
+
+// ---------------------------------------------------------------------------
+// 通用弹出列表
+// ---------------------------------------------------------------------------
+
+export interface PickerOption {
+  value: string;
+  label: string;
+  icon?: ReactNode;
+  group?: string;
+  disabled?: boolean;
+  hint?: string;
+}
+
+export function OptionsPicker({
+  trigger,
+  options,
+  selected,
+  onSelect,
+  multiple = false,
+  searchable = true,
+  ariaLabel,
+  footer,
+  onSearchChange,
+  align = 'start',
+}: {
+  trigger: ReactNode;
+  options: PickerOption[];
+  selected: string[];
+  onSelect: (value: string) => void;
+  multiple?: boolean;
+  searchable?: boolean;
+  ariaLabel?: string;
+  /** 列表下方的附加区（如「新建标签」），拿到当前搜索词 */
+  footer?: (query: string, close: () => void) => ReactNode;
+  onSearchChange?: (q: string) => void;
+  align?: 'start' | 'end' | 'center';
+}) {
+  const { t } = useTranslation('teamIssues');
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
+  }, [options, query]);
+  const close = () => {
+    setOpen(false);
+    setQuery('');
+  };
+  let lastGroup: string | undefined;
+  return (
+    <Popover open={open} onOpenChange={(v) => (v ? setOpen(true) : close())}>
+      <PopoverTrigger asChild aria-label={ariaLabel}>
+        {trigger}
+      </PopoverTrigger>
+      <PopoverContent align={align} className="z-[10001] w-64 p-1" onClick={(e) => e.stopPropagation()}>
+        {searchable && (
+          <input
+            autoFocus
+            className="mb-1 w-full rounded-md border border-[var(--border-default)] bg-transparent px-2 py-1 text-sm outline-none"
+            placeholder={t('picker.search')}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              onSearchChange?.(e.target.value);
+            }}
+          />
+        )}
+        <div role="listbox" aria-label={ariaLabel} className="max-h-72 overflow-auto">
+          {shown.map((o) => {
+            const header = o.group && o.group !== lastGroup ? o.group : null;
+            lastGroup = o.group;
+            const isOn = selected.includes(o.value);
+            return (
+              <div key={`${o.group ?? ''}:${o.value}`}>
+                {header && (
+                  <div className="px-2 pb-0.5 pt-1.5 text-xs text-[var(--text-tertiary)]">{header}</div>
+                )}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={isOn}
+                  disabled={o.disabled}
+                  title={o.hint}
+                  className={cn(
+                    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm',
+                    o.disabled ? 'cursor-not-allowed opacity-50' : 'hover:bg-[var(--surface-hover)]',
+                  )}
+                  onClick={() => {
+                    onSelect(o.value);
+                    if (!multiple) close();
+                  }}
+                >
+                  {o.icon}
+                  <span className="min-w-0 flex-1 truncate">{o.label}</span>
+                  {o.hint && o.disabled && (
+                    <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{o.hint}</span>
+                  )}
+                  {isOn && <Check className="h-3.5 w-3.5 shrink-0" />}
+                </button>
+              </div>
+            );
+          })}
+          {shown.length === 0 && (
+            <div className="px-2 py-1.5 text-sm text-[var(--text-tertiary)]">{t('picker.empty')}</div>
+          )}
+        </div>
+        {footer?.(query, close)}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** 属性栏里的「值按钮」：图标 + 文字，空值显示占位。 */
+export function PropertyButton({
+  icon,
+  label,
+  placeholder,
+  className,
+  ...rest
+}: {
+  icon?: ReactNode;
+  label?: ReactNode;
+  placeholder?: string;
+  className?: string;
+} & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      type="button"
+      className={cn(
+        'flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-1.5 text-sm hover:bg-[var(--surface-hover)]',
+        className,
+      )}
+      {...rest}
+    >
+      {icon}
+      {label ? (
+        <span className="min-w-0 truncate">{label}</span>
+      ) : (
+        <span className="truncate text-[var(--text-tertiary)]">{placeholder}</span>
+      )}
+    </button>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 名字
+// ---------------------------------------------------------------------------
+
+export function useStatusLabel(): (status: TeamStatus | undefined, key?: string) => string {
+  const { t } = useTranslation('teamIssues');
+  return (status, key) => {
+    const k = status?.key ?? key ?? '';
+    if (status && !status.is_system) return status.name;
+    return t(`statusName.${k}`, { defaultValue: status?.name ?? k });
+  };
+}
+
+export function ActorAvatar({ name, type, className }: { name: string; type?: string | null; className?: string }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex h-4 w-4 shrink-0 items-center justify-center text-[10px] font-medium',
+        type === 'employee' || type === 'squad' ? 'rounded-md' : 'rounded-full',
+        'bg-[var(--surface-chip)] text-[var(--text-secondary)]',
+        className,
+      )}
+      aria-hidden
+    >
+      {type === 'squad' ? <Users className="h-2.5 w-2.5" /> : (name || '?').slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 状态、优先级
+// ---------------------------------------------------------------------------
+
+export function StatusPicker({
+  value,
+  onChange,
+  trigger,
+}: {
+  value: string;
+  onChange: (key: string) => void;
+  trigger?: ReactNode;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const label = useStatusLabel();
+  const options = groupStatuses(catalog.statuses).flatMap((g) =>
+    g.statuses.map((s) => ({
+      value: s.key,
+      label: label(s),
+      icon: <StatusIcon status={s} />,
+      group: t(`category.${g.category}`),
+    })),
+  );
+  const current = catalog.status(value);
+  return (
+    <OptionsPicker
+      ariaLabel={t('field.status')}
+      options={options}
+      selected={[value]}
+      onSelect={onChange}
+      trigger={
+        trigger ?? <PropertyButton icon={<StatusIcon status={current} />} label={label(current, value)} />
+      }
+    />
+  );
+}
+
+export function PriorityPicker({
+  value,
+  onChange,
+  trigger,
+}: {
+  value: IssuePriority;
+  onChange: (p: IssuePriority) => void;
+  trigger?: ReactNode;
+}) {
+  const { t } = useTranslation('teamIssues');
+  return (
+    <OptionsPicker
+      ariaLabel={t('field.priority')}
+      searchable={false}
+      options={PRIORITIES.map((p) => ({ value: p, label: t(`priority.${p}`), icon: <PriorityIcon priority={p} /> }))}
+      selected={[value]}
+      onSelect={(v) => onChange(v as IssuePriority)}
+      trigger={trigger ?? <PropertyButton icon={<PriorityIcon priority={value} />} label={t(`priority.${value}`)} />}
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 负责人
+// ---------------------------------------------------------------------------
+
+export function AssigneePicker({
+  type,
+  id,
+  onChange,
+  trigger,
+  allowNone = true,
+}: {
+  type: ActorType | null;
+  id: string | null;
+  onChange: (type: ActorType | null, id: string | null) => void;
+  trigger?: ReactNode;
+  allowNone?: boolean;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const options: PickerOption[] = [];
+  if (allowNone) options.push({ value: 'none', label: t('assignee.none'), icon: <CircleUser className="h-4 w-4" /> });
+  for (const m of catalog.members) {
+    const name = m.display_name || m.username;
+    options.push({ value: `member:${m.user_id}`, label: name, group: t('assignee.members'), icon: <ActorAvatar name={name} /> });
+  }
+  for (const e of catalog.employees.filter((x) => !x.archived_at)) {
+    options.push({
+      value: `employee:${e.id}`,
+      label: e.name,
+      group: t('assignee.employees'),
+      icon: <ActorAvatar name={e.name} type="employee" />,
+      disabled: e.can_invoke === false,
+      hint: e.can_invoke === false ? t('assignee.noAccess') : undefined,
+    });
+  }
+  for (const s of catalog.squads) {
+    options.push({ value: `squad:${s.id}`, label: s.name, group: t('assignee.squads'), icon: <ActorAvatar name={s.name} type="squad" /> });
+  }
+  const name = catalog.actorName(type, id);
+  return (
+    <OptionsPicker
+      ariaLabel={t('field.assignee')}
+      options={options}
+      selected={[type && id ? `${type}:${id}` : 'none']}
+      onSelect={(v) => {
+        if (v === 'none') return onChange(null, null);
+        const [kind, ...rest] = v.split(':');
+        onChange(kind as ActorType, rest.join(':'));
+      }}
+      trigger={
+        trigger ?? (
+          <PropertyButton
+            icon={type ? <ActorAvatar name={name} type={type} /> : <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" />}
+            label={name}
+            placeholder={t('assignee.none')}
+          />
+        )
+      }
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 标签
+// ---------------------------------------------------------------------------
+
+export function LabelDot({ color }: { color: string }) {
+  return <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />;
+}
+
+export function LabelChips({ labels }: { labels: TeamLabel[] }) {
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-1">
+      {labels.map((l) => (
+        <span
+          key={l.id}
+          className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] px-1.5 text-xs"
+        >
+          <LabelDot color={l.color} />
+          {l.name}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+export function LabelPicker({
+  value,
+  onChange,
+  trigger,
+}: {
+  value: string[];
+  onChange: (ids: string[]) => void;
+  trigger?: ReactNode;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const chosen = catalog.labels.filter((l) => value.includes(l.id));
+  const toggle = (id: string) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
+  return (
+    <OptionsPicker
+      multiple
+      ariaLabel={t('field.labels')}
+      options={catalog.labels.map((l) => ({ value: l.id, label: l.name, icon: <LabelDot color={l.color} /> }))}
+      selected={value}
+      onSelect={toggle}
+      footer={(query) => {
+        const name = query.trim();
+        if (!name || catalog.labels.some((l) => l.name.toLowerCase() === name.toLowerCase())) return null;
+        return (
+          <button
+            type="button"
+            className="mt-1 flex w-full items-center gap-2 rounded-md border-t border-[var(--border-default)] px-2 py-1.5 text-left text-sm hover:bg-[var(--surface-hover)]"
+            onClick={async () => {
+              const label = await teamApi.post<TeamLabel>(`/team/v1/spaces/${catalog.spaceId}/labels`, {
+                name,
+                color: LABEL_COLORS[catalog.labels.length % LABEL_COLORS.length],
+              });
+              catalog.refresh();
+              onChange([...value, label.id]);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t('label.create', { name })}
+          </button>
+        );
+      }}
+      trigger={
+        trigger ?? (
+          <PropertyButton
+            icon={chosen.length ? undefined : <Tag className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />}
+            label={chosen.length ? <LabelChips labels={chosen} /> : undefined}
+            placeholder={t('label.none')}
+          />
+        )
+      }
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 项目
+// ---------------------------------------------------------------------------
+
+export function ProjectPicker({
+  value,
+  onChange,
+  trigger,
+}: {
+  value: string | null;
+  onChange: (id: string | null) => void;
+  trigger?: ReactNode;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const current = catalog.projects.find((p) => p.id === value);
+  const icon = <FolderKanban className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />;
+  return (
+    <OptionsPicker
+      ariaLabel={t('field.project')}
+      options={[
+        { value: 'none', label: t('project.none'), icon },
+        ...catalog.projects.map((p) => ({ value: p.id, label: p.title, icon: p.icon ? <span>{p.icon}</span> : icon })),
+      ]}
+      selected={[value ?? 'none']}
+      onSelect={(v) => onChange(v === 'none' ? null : v)}
+      trigger={trigger ?? <PropertyButton icon={icon} label={current?.title} placeholder={t('project.none')} />}
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 日期、阶段（原生控件）
+// ---------------------------------------------------------------------------
+
+export function DateField({
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  value: string | null;
+  onChange: (v: string | null) => void;
+  ariaLabel: string;
+}) {
+  const { t } = useTranslation('teamIssues');
+  return (
+    <span className="flex items-center gap-1">
+      <input
+        type="date"
+        aria-label={ariaLabel}
+        className="h-7 rounded-md bg-transparent px-1.5 text-sm hover:bg-[var(--surface-hover)]"
+        value={value ?? ''}
+        onChange={(e) => onChange(e.target.value || null)}
+      />
+      {value && (
+        <button type="button" aria-label={t('action.clear')} onClick={() => onChange(null)}>
+          <X className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
+        </button>
+      )}
+    </span>
+  );
+}
+
+export function StageField({ value, onChange }: { value: number | null; onChange: (v: number | null) => void }) {
+  const { t } = useTranslation('teamIssues');
+  return (
+    <input
+      type="number"
+      min={1}
+      aria-label={t('field.stage')}
+      placeholder={t('stage.none')}
+      className="h-7 w-20 rounded-md bg-transparent px-1.5 text-sm hover:bg-[var(--surface-hover)]"
+      value={value ?? ''}
+      onChange={(e) => {
+        const n = Number.parseInt(e.target.value, 10);
+        onChange(Number.isFinite(n) && n >= 1 ? n : null);
+      }}
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 自定义属性
+// ---------------------------------------------------------------------------
+
+/** 按属性类型渲染编辑控件；onChange(null) 表示清除这个值。 */
+export function PropertyEditor({
+  property,
+  value,
+  onChange,
+}: {
+  property: TeamProperty;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const [draft, setDraft] = useState<string | null>(null);
+  const options = property.config.options ?? [];
+  const textCommit = (raw: string) => {
+    setDraft(null);
+    if (property.type === 'number') {
+      const n = Number(raw);
+      onChange(raw.trim() === '' ? null : Number.isFinite(n) ? n : value);
+    } else {
+      onChange(raw.trim() === '' ? null : raw);
+    }
+  };
+
+  switch (property.type) {
+    case 'checkbox':
+      return (
+        <input
+          type="checkbox"
+          aria-label={property.name}
+          checked={value === true}
+          onChange={(e) => onChange(e.target.checked ? true : null)}
+        />
+      );
+    case 'date':
+      return <DateField ariaLabel={property.name} value={(value as string) ?? null} onChange={onChange} />;
+    case 'select':
+    case 'multi_select': {
+      const multi = property.type === 'multi_select';
+      const sel = multi ? ((value as string[]) ?? []) : value ? [value as string] : [];
+      const names = options.filter((o) => sel.includes(o.id));
+      return (
+        <OptionsPicker
+          multiple={multi}
+          ariaLabel={property.name}
+          options={options.map((o) => ({ value: o.id, label: o.name, icon: <LabelDot color={o.color} /> }))}
+          selected={sel}
+          onSelect={(id) => {
+            if (!multi) return onChange(sel.includes(id) ? null : id);
+            const next = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id];
+            onChange(next.length ? next : null);
+          }}
+          trigger={
+            <PropertyButton
+              label={names.length ? names.map((o) => o.name).join(', ') : undefined}
+              placeholder={t('property.empty')}
+            />
+          }
+        />
+      );
+    }
+    case 'actor':
+    case 'multi_actor': {
+      const multi = property.type === 'multi_actor';
+      const sel = multi ? ((value as string[]) ?? []) : value ? [value as string] : [];
+      return (
+        <OptionsPicker
+          multiple={multi}
+          ariaLabel={property.name}
+          options={catalog.members.map((m) => ({
+            value: `member:${m.user_id}`,
+            label: m.display_name || m.username,
+            icon: <ActorAvatar name={m.display_name || m.username} />,
+          }))}
+          selected={sel}
+          onSelect={(ref) => {
+            if (!multi) return onChange(sel.includes(ref) ? null : ref);
+            const next = sel.includes(ref) ? sel.filter((x) => x !== ref) : [...sel, ref];
+            onChange(next.length ? next : null);
+          }}
+          trigger={
+            <PropertyButton
+              label={sel.length ? sel.map((r) => catalog.actorName('member', r.split(':')[1])).join(', ') : undefined}
+              placeholder={t('property.empty')}
+            />
+          }
+        />
+      );
+    }
+    default: {
+      const shown = draft ?? (value == null ? '' : String(value));
+      return (
+        <input
+          type={property.type === 'number' ? 'number' : property.type === 'url' ? 'url' : 'text'}
+          aria-label={property.name}
+          placeholder={t('property.empty')}
+          className="h-7 w-full min-w-0 rounded-md bg-transparent px-1.5 text-sm hover:bg-[var(--surface-hover)]"
+          value={shown}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => draft !== null && textCommit(draft)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+          }}
+        />
+      );
+    }
+  }
+}

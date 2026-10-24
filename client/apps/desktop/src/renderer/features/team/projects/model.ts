@@ -1,0 +1,129 @@
+/**
+ * 项目与项目资源：类型、常量、共用数据钩子（接口见 server/control-plane/awb_cp/team/projects.py）。
+ */
+import { useCallback, useEffect, useState } from 'react';
+
+import { teamApi } from '../api';
+import { useTeamEvents } from '../events';
+
+export const PROJECT_STATUSES = ['planned', 'in_progress', 'paused', 'completed', 'cancelled'] as const;
+export const PROJECT_PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'] as const;
+export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
+export type ProjectPriority = (typeof PROJECT_PRIORITIES)[number];
+
+export interface TeamProject {
+  id: string;
+  space_id: string;
+  title: string;
+  description: string;
+  icon: string;
+  status: ProjectStatus;
+  priority: ProjectPriority;
+  lead_type: 'member' | 'employee' | null;
+  lead_id: string | null;
+  start_date: string | null;
+  due_date: string | null;
+  created_at: string;
+  issue_count: number;
+  done_count: number;
+  resource_count: number;
+}
+
+export type ResourceRef =
+  | { source: 'git'; git_url: string; ref?: string; default_branch_hint?: string }
+  | { source: 'upload'; blob_id: string }
+  | { source: 'empty' }
+  | { host_id: string; host_label?: string; dir: string };
+
+export interface ResourceInput {
+  kind: 'awb' | 'ssh';
+  ref: ResourceRef;
+  label?: string;
+}
+
+export interface TeamProjectResource extends ResourceInput {
+  id: string;
+  project_id: string;
+  position: number;
+}
+
+/** Git = 并行（每个任务一个 worktree），其余 = 原地（同一时间只跑一次）——与服务端 resource_execution 一致。 */
+export function resourceMode(res: ResourceInput): 'worktree' | 'in_place' {
+  return res.kind === 'awb' && 'source' in res.ref && res.ref.source === 'git' ? 'worktree' : 'in_place';
+}
+
+export interface Actor {
+  type: 'member' | 'employee';
+  id: string;
+  name: string;
+}
+
+/** `member:<id>` / `employee:<id>` ↔ lead 字段。 */
+export function leadKey(type: string | null, id: string | null): string {
+  return type && id ? `${type}:${id}` : '';
+}
+
+export function parseLeadKey(key: string): { lead_type: string | null; lead_id: string | null } {
+  const at = key.indexOf(':');
+  return at > 0 ? { lead_type: key.slice(0, at), lead_id: key.slice(at + 1) } : { lead_type: null, lead_id: null };
+}
+
+/** 团队空间成员 + 数字员工（负责人候选、名字显示）+ 我的角色。 */
+export function useSpaceActors(spaceId: string): { actors: Actor[]; role: string; refresh: () => void } {
+  const [actors, setActors] = useState<Actor[]>([]);
+  const [role, setRole] = useState('');
+  const refresh = useCallback(() => {
+    if (!spaceId) return;
+    void Promise.all([
+      teamApi.get<Array<{ user_id: string; display_name: string; kind?: string }>>(`/team/v1/spaces/${spaceId}/members`).catch(() => []),
+      teamApi.get<Array<{ id: string; name: string }>>(`/team/v1/spaces/${spaceId}/employees`).catch(() => []),
+    ]).then(([members, employees]) => {
+      setActors([
+        ...members.filter((m) => m.kind !== 'ai').map((m) => ({ type: 'member' as const, id: m.user_id, name: m.display_name })),
+        ...employees.map((e) => ({ type: 'employee' as const, id: e.id, name: e.name })),
+      ]);
+    });
+    teamApi
+      .get<{ role?: string }>(`/team/v1/spaces/${spaceId}`)
+      .then((s) => setRole(s?.role ?? ''))
+      .catch(() => setRole(''));
+  }, [spaceId]);
+  useEffect(refresh, [refresh]);
+  useTeamEvents((e) => {
+    if (e.type === 'reset' || e.type.startsWith('member:') || e.type.startsWith('employee:')) refresh();
+  });
+  return { actors, role, refresh };
+}
+
+export function actorName(actors: Actor[], type: string | null, id: string | null): string {
+  if (!type || !id) return '';
+  return actors.find((a) => a.type === type && a.id === id)?.name ?? '';
+}
+
+export const canDeleteProject = (role: string) => role === 'owner' || role === 'admin';
+
+/** 置顶 / 取消置顶（个人偏好，接口在第 1 项 spaces）。 */
+export function usePinnedProjects(spaceId: string): { pinned: Map<string, string>; toggle: (projectId: string) => Promise<void> } {
+  const [pinned, setPinned] = useState<Map<string, string>>(new Map());
+  const refresh = useCallback(() => {
+    if (!spaceId) return;
+    teamApi
+      .get<Array<{ id: string; item_type: string; item_id: string }>>(`/team/v1/spaces/${spaceId}/pins`)
+      .then((pins) => setPinned(new Map(pins.filter((p) => p.item_type === 'project').map((p) => [p.item_id, p.id]))))
+      .catch(() => setPinned(new Map()));
+  }, [spaceId]);
+  useEffect(refresh, [refresh]);
+  useTeamEvents((e) => {
+    if (e.type === 'reset' || e.type.startsWith('pin:')) refresh();
+  });
+  const toggle = useCallback(
+    async (projectId: string) => {
+      const pinId = pinned.get(projectId);
+      if (pinId) await teamApi.del(`/team/v1/pins/${pinId}`);
+      else await teamApi.post(`/team/v1/spaces/${spaceId}/pins`, { item_type: 'project', item_id: projectId });
+      refresh();
+    },
+    [pinned, refresh, spaceId],
+  );
+  return { pinned, toggle };
+}

@@ -1,1 +1,154 @@
-{}
+{
+  "page": {
+    "title": "收件箱"
+  },
+  "menu": {
+    "more": "收件箱操作",
+    "mark_all_read": "全部標為已讀",
+    "archive_all": "歸檔全部",
+    "archive_all_read": "歸檔全部已讀",
+    "archive_completed": "歸檔已完成任務的通知"
+  },
+  "filters": {
+    "tooltip": "篩選收件箱",
+    "unread_only": "只看未讀",
+    "status": "狀態",
+    "priority": "優先級",
+    "from": "來自",
+    "clear": "清除篩選",
+    "empty": "沒有符合篩選條件的通知"
+  },
+  "context_menu": {
+    "mark_read": "標為已讀",
+    "mark_unread": "標為未讀",
+    "archive": "歸檔",
+    "unarchive": "取消歸檔"
+  },
+  "list": {
+    "empty": "暫無通知",
+    "archived_title": "已歸檔",
+    "archived_empty": "暫無已歸檔通知",
+    "archive_tooltip": "歸檔",
+    "unarchive_tooltip": "取消歸檔",
+    "actions_aria": "通知操作",
+    "system": "系統",
+    "time": {
+      "just_now": "剛剛",
+      "minutes": "{{count}} 分鐘",
+      "hours": "{{count}} 小時",
+      "days": "{{count}} 天"
+    }
+  },
+  "detail": {
+    "select_prompt": "選擇一條通知查看詳情",
+    "empty": "收件箱為空",
+    "open_issue": "在任務頁打開"
+  },
+  "types": {
+    "issue_assigned": "已分配",
+    "issue_subscribed": "已訂閱",
+    "unassigned": "已取消分配",
+    "assignee_changed": "負責人已更改",
+    "status_changed": "狀態已更改",
+    "priority_changed": "優先級已更改",
+    "start_date_changed": "開始日期已更改",
+    "due_date_changed": "截止日期已更改",
+    "new_comment": "新評論",
+    "mentioned": "提及了你",
+    "review_requested": "請求審閱",
+    "task_completed": "運行已完成",
+    "task_failed": "運行失敗",
+    "agent_blocked": "數位員工被卡住",
+    "agent_completed": "數位員工已完成",
+    "reaction_added": "添加了表情回應",
+    "quick_create_done": "通過數位員工創建",
+    "quick_create_failed": "通過數位員工創建失敗",
+    "quick_create_unconfirmed": "創建結果未確認",
+    "autopilot_paused": "自動化已暫停",
+    "autopilot_quota_exceeded": "自動化執行次數已用完",
+    "children_done": "子任務已全部結束"
+  },
+  "labels": {
+    "set_status_to": "狀態設為",
+    "set_priority_to": "優先級設為",
+    "assigned_to": "分配給 {{name}}",
+    "removed_assignee": "移除了負責人",
+    "set_start_date_to": "開始日期設為 {{date}}",
+    "removed_start_date": "移除了開始日期",
+    "set_due_date_to": "截止日期設為 {{date}}",
+    "removed_due_date": "移除了截止日期",
+    "reacted_to_comment": "用 {{emoji}} 回應了你的評論",
+    "reacted_to_issue": "用 {{emoji}} 回應了你的任務",
+    "children_done_stage": "第 {{stage}} 階段的子任務已全部結束"
+  },
+  "statuses": {
+    "backlog": "待規劃",
+    "todo": "待辦",
+    "in_progress": "進行中",
+    "in_review": "待審閱",
+    "blocked": "受阻",
+    "done": "已完成",
+    "cancelled": "已取消"
+  },
+  "priorities": {
+    "urgent": "緊急",
+    "high": "高",
+    "medium": "中",
+    "low": "低",
+    "none": "無優先級"
+  },
+  "errors": {
+    "mark_read_failed": "標為已讀失敗",
+    "mark_unread_failed": "標為未讀失敗",
+    "archive_failed": "歸檔失敗",
+    "unarchive_failed": "取消歸檔失敗",
+    "mark_all_read_failed": "全部標為已讀失敗",
+    "archive_all_failed": "歸檔全部失敗",
+    "archive_all_read_failed": "歸檔已讀失敗",
+    "archive_completed_failed": "歸檔已完成失敗"
+  },
+  "subscribe": {
+    "subscribe": "訂閱",
+    "unsubscribe": "取消訂閱",
+    "unsubscribe_this": "取消訂閱此任務",
+    "unsubscribe_subtree": "取消訂閱此任務及其子任務",
+    "unsubscribe_subtree_succeeded": "已取消訂閱此任務及其子任務。",
+    "failed": "更新訂閱失敗",
+    "subscribers": "訂閱者",
+    "add_placeholder": "更改訂閱者…",
+    "no_results": "未找到結果",
+    "members_group": "成員",
+    "employees_group": "數位員工"
+  },
+  "settings": {
+    "title": "收件箱通知",
+    "description": "關閉某類通知後，相關變化仍保存在任務中，只是不再進收件箱。",
+    "failed": "更新通知設置失敗",
+    "groups": {
+      "assignments": {
+        "label": "分配",
+        "description": "你被分配或取消分配某個任務時"
+      },
+      "status_changes": {
+        "label": "狀態變更",
+        "description": "你訂閱的任務狀態變化時（例如待辦、進行中、已完成）"
+      },
+      "comments": {
+        "label": "評論",
+        "description": "你訂閱的任務有新評論時"
+      },
+      "mentions": {
+        "label": "提及",
+        "description": "有人 @ 你時，包括 @all 和 @小隊"
+      },
+      "updates": {
+        "label": "優先級與日期",
+        "description": "你訂閱的任務優先級、開始日期或截止日期變更時"
+      },
+      "agent_activity": {
+        "label": "數位員工活動",
+        "description": "數位員工運行失敗時"
+      }
+    }
+  }
+}

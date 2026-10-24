@@ -1,0 +1,211 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
+const events = vi.hoisted(() => ({ handler: null as null | ((e: { type: string; space_id?: string; payload?: unknown }) => void) }));
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o?.name ? `${k}:${o.name}` : k), i18n: { language: 'en' } }),
+}));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:alice' } }) }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('../events', () => ({
+  useTeamEvents: (h: (e: { type: string }) => void) => {
+    events.handler = h;
+  },
+}));
+vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1', teamPath: (s: string, p = 'inbox') => `/team/${s}/${p}` }));
+vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
+vi.mock('../pages/IssueDetailPage', () => ({
+  IssueDetailPage: () => {
+    const { issueId, spaceId } = useParams();
+    return <div data-testid="issue-detail">{`${spaceId}/${issueId}`}</div>;
+  },
+}));
+
+import { groupByIssue, filterItems, EMPTY_FILTERS, type InboxItem } from '../inbox/inboxModel';
+import { SubscribeButton } from '../inbox/SubscribeButton';
+import { InboxPage, detailLabel } from '../pages/InboxPage';
+import { NotificationsSettings } from '../pages/settings/NotificationsSettings';
+
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+const item = (over: Partial<InboxItem>): InboxItem => ({
+  id: 'n1', space_id: 's1', recipient_id: 'u-alice', type: 'new_comment', severity: 'info', issue_id: 'i1', title: 'Fix it',
+  body: '', read: false, archived: false, created_at: '2026-10-24T10:00:00Z', actor_type: 'member', actor_id: 'u-bob',
+  actor_name: 'Bob', details: {}, issue_identifier: 'S-1', issue_title: 'Fix it', issue_status: 'todo',
+  issue_status_category: 'unstarted', issue_priority: 'high', ...over,
+});
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+  Element.prototype.scrollIntoView ??= () => {};
+  for (const fn of Object.values(api)) fn.mockReset();
+  api.post.mockResolvedValue({});
+  api.put.mockResolvedValue({});
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function openMenu(trigger: HTMLElement) {
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(trigger, { key: 'Enter' });
+}
+
+describe('inbox model', () => {
+  it('keeps the newest item per issue and borrows a comment id', () => {
+    const rows = groupByIssue([
+      item({ id: 'a', created_at: '2026-10-24T09:00:00Z', details: { comment_id: 'c1' } }),
+      item({ id: 'b', type: 'status_changed', created_at: '2026-10-24T11:00:00Z' }),
+      item({ id: 'c', issue_id: 'i2', created_at: '2026-10-24T10:00:00Z' }),
+    ]);
+    expect(rows.map((r) => r.id)).toEqual(['b', 'c']);
+    expect(rows[0].details.comment_id).toBe('c1');
+    expect(filterItems(rows, { ...EMPTY_FILTERS, statuses: ['done'] })).toEqual([]);
+    expect(filterItems([{ ...rows[0], read: true }, rows[1]], { ...EMPTY_FILTERS, unreadOnly: true })).toHaveLength(1);
+  });
+
+  it('describes each notification type', () => {
+    const t = (k: string, o?: Record<string, unknown>) =>
+      o ? `${k}(${Object.values(o).join(',')})` : k === 'statuses.done' ? 'Done' : k;
+    expect(detailLabel(t, item({ type: 'status_changed', details: { to: 'done' } }))).toBe('labels.set_status_to Done');
+    expect(detailLabel(t, item({ type: 'status_changed', details: { to: 'custom_x' } }))).toBe('labels.set_status_to custom_x');
+    expect(detailLabel(t, item({ type: 'assignee_changed', details: { new_assignee_name: 'Bob' } }))).toBe('labels.assigned_to(Bob)');
+    expect(detailLabel(t, item({ type: 'new_comment', body: 'hello\nworld' }))).toBe('hello world');
+    expect(detailLabel(t, item({ type: 'reaction_added', details: { emoji: '👍', comment_id: 'c' } }))).toBe('labels.reacted_to_comment(👍)');
+    expect(detailLabel(t, item({ type: 'task_failed' }))).toBe('task_failed'); // 没译文时退回类型名
+  });
+});
+
+describe('InboxPage', () => {
+  const renderPage = () =>
+    render(
+      <MemoryRouter initialEntries={['/team/s1/inbox']}>
+        <Routes>
+          <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+  it('groups by issue, marks read on select and embeds the issue detail', async () => {
+    const read = new Set<string>();
+    api.post.mockImplementation(async (path: string) => {
+      read.add(path.split('/')[4]);
+      return {};
+    });
+    api.get.mockImplementation(async () =>
+      [
+        item({ id: 'n2', type: 'status_changed', created_at: '2026-10-24T11:00:00Z', details: { to: 'in_review' } }),
+        item({ id: 'n1' }),
+        item({ id: 'n3', issue_id: 'i2', issue_title: 'Other', read: true }),
+      ].map((i) => (read.has(i.id) ? { ...i, read: true } : i)),
+    );
+    renderPage();
+    const rows = await screen.findAllByTestId('inbox-row');
+    expect(rows).toHaveLength(2);
+    expect(screen.getAllByTestId('inbox-unread-dot')).toHaveLength(1);
+    fireEvent.click(rows[0]);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/n2/read'));
+    expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i1');
+    expect(screen.queryAllByTestId('inbox-unread-dot')).toHaveLength(0);
+    // 已读的那条再选不再请求
+    api.post.mockClear();
+    fireEvent.click(rows[1]);
+    expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2');
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('right-click menu marks unread and archives; header menu runs bulk actions', async () => {
+    api.get.mockResolvedValue([item({ id: 'n1', read: true })]);
+    renderPage();
+    const row = await screen.findByTestId('inbox-row');
+    fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+    fireEvent.click(await screen.findByText('context_menu.mark_unread'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/n1/unread'));
+    fireEvent.click(screen.getByRole('button', { name: 'list.archive_tooltip' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/n1/archive'));
+    openMenu(screen.getByRole('button', { name: 'menu.more' }));
+    fireEvent.click(await screen.findByText('menu.archive_completed'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/inbox/archive-completed'));
+  });
+
+  it('archived view lists archived items and unarchives; inbox events refetch', async () => {
+    api.get.mockImplementation(async (path: string) =>
+      path.endsWith('/archived') ? [item({ id: 'old', archived: true, read: false })] : [],
+    );
+    renderPage();
+    fireEvent.click(await screen.findByText('list.archived_title'));
+    const row = await screen.findByTestId('inbox-row');
+    expect(within(row).queryByTestId('inbox-unread-dot')).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: 'list.unarchive_tooltip' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/old/unarchive'));
+    const calls = api.get.mock.calls.length;
+    events.handler?.({ type: 'inbox:new', space_id: 's1' });
+    events.handler?.({ type: 'inbox:new', space_id: 'other' });
+    await waitFor(() => expect(api.get.mock.calls.length).toBe(calls + 1));
+  });
+});
+
+describe('NotificationsSettings', () => {
+  it('toggles a group to muted and back', async () => {
+    api.get.mockResolvedValue({ space_id: 's1', preferences: { comments: 'muted' } });
+    render(<NotificationsSettings />);
+    const comments = await screen.findByRole('switch', { name: 'settings.groups.comments.label' });
+    await waitFor(() => expect(comments.getAttribute('aria-checked')).toBe('false'));
+    fireEvent.click(screen.getByRole('switch', { name: 'settings.groups.assignments.label' }));
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/team/v1/spaces/s1/notification-preferences', {
+        preferences: { comments: 'muted', assignments: 'muted' },
+      }),
+    );
+    fireEvent.click(comments);
+    await waitFor(() =>
+      expect(api.put).toHaveBeenLastCalledWith('/team/v1/spaces/s1/notification-preferences', {
+        preferences: { assignments: 'muted' },
+      }),
+    );
+  });
+});
+
+describe('SubscribeButton', () => {
+  const serve = (subs: unknown[], children: unknown[] = []) =>
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1') return { id: 's1', role: 'member' };
+      if (path === '/team/v1/spaces/s1/members')
+        return [{ user_id: 'u-alice', username: 'alice', display_name: 'Alice', kind: 'human', role: 'member' },
+                { user_id: 'u-bob', username: 'bob', display_name: 'Bob', kind: 'human', role: 'member' }];
+      if (path === '/team/v1/spaces/s1/employees') return [{ id: 'e1', name: 'Bot' }];
+      if (path.endsWith('/subscribers')) return subs;
+      if (path.endsWith('/children')) return { issues: children };
+      throw new Error(`unexpected ${path}`);
+    });
+
+  it('subscribes me, and adds another member from the popover', async () => {
+    serve([]);
+    render(<SubscribeButton issueId="i1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'subscribe.subscribe' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/subscribe', {}));
+    fireEvent.click(screen.getByRole('button', { name: 'subscribe.subscribers' }));
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /Bot/ }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/subscribe', { user_id: 'e1' }));
+  });
+
+  it('offers unsubscribing the subtree when the issue has children', async () => {
+    serve([{ issue_id: 'i1', user_id: 'u-alice', user_type: 'member', name: 'Alice', reason: 'creator', created_at: '' }], [{}]);
+    render(<SubscribeButton issueId="i1" />);
+    const trigger = await screen.findByRole('button', { name: 'subscribe.unsubscribe' });
+    await waitFor(() => expect(trigger.hasAttribute('disabled')).toBe(false));
+    openMenu(trigger);
+    fireEvent.click(await screen.findByText('subscribe.unsubscribe_subtree'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/unsubscribe/subtree', {}));
+  });
+});

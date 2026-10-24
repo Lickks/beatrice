@@ -1,1 +1,171 @@
-{}
+{
+  "title": "数字员工",
+  "new": "新建数字员工",
+  "search": "搜索数字员工",
+  "archived": "已归档",
+  "empty": "还没有数字员工。新建一个，就能给它分配任务、在评论里 @它，或直接和它对话。",
+  "noMatches": "没有符合当前筛选的数字员工。",
+  "scope": {
+    "label": "范围",
+    "mine": "我的",
+    "all": "全部",
+    "archived": "已归档"
+  },
+  "filter": {
+    "engine": "引擎",
+    "anyEngine": "全部引擎",
+    "access": "Access",
+    "anyAccess": "全部 Access"
+  },
+  "columns": {
+    "employee": "数字员工",
+    "workload": "工作负载",
+    "owner": "所有者",
+    "engine": "引擎 / 模型",
+    "access": "Access"
+  },
+  "workload": {
+    "working": "处理中（{{n}}）",
+    "queued": "排队中（{{n}}）",
+    "idle": "空闲"
+  },
+  "access": {
+    "private": "仅自己",
+    "members": "指定成员",
+    "space": "整个团队空间",
+    "privateHint": "只有所有者能让它干活。团队空间 owner / admin 看得见、能管理，但不能让它干活。",
+    "membersHint": "所有者和下面选中的成员能让它干活。",
+    "spaceHint": "团队空间里所有成员都能让它干活。",
+    "noMembers": "团队空间里还没有其他成员。",
+    "ownerOnly": "Access 只有所有者能改。"
+  },
+  "actions": {
+    "more": "更多操作",
+    "edit": "编辑",
+    "copy": "复制",
+    "transfer": "转交所有者",
+    "archive": "归档",
+    "restore": "恢复",
+    "copied": "已复制",
+    "archived": "已归档",
+    "restored": "已恢复",
+    "archiveConfirmTitle": "归档 {{name}}？",
+    "archiveConfirmBody": "归档后不能再被分配或 @，排队中和进行中的运行都会取消。历史记录保留，之后可以恢复。"
+  },
+  "create": {
+    "title": "新建数字员工",
+    "editTitle": "编辑数字员工",
+    "blank": "从空白开始",
+    "blankHint": "已经清楚它的职责，想自己填写每一项。",
+    "ai": "让 AI 起草",
+    "aiHint": "用一句话描述，AI 起草名称、描述、指令和开场建议，你检查修改后再保存。",
+    "aiDescribe": "这名数字员工要做什么？",
+    "aiPlaceholder": "例如：审查前端合并请求，只看 React 正确性和可访问性，只在评论里给结论，不改代码。",
+    "generate": "生成草稿",
+    "back": "上一步",
+    "submit": "创建"
+  },
+  "form": {
+    "name": "名称",
+    "namePlaceholder": "团队空间内唯一",
+    "avatar": "头像",
+    "avatarUpload": "上传",
+    "avatarNotImage": "请选择图片文件。",
+    "avatarTooLarge": "图片不能超过 256 KB。",
+    "description": "描述",
+    "descriptionHint": "只给团队成员看，不会发给模型。",
+    "instructions": "指令",
+    "instructionsHint": "每次执行都会带上：负责什么、不负责什么，收到工作先检查什么，允许改什么，怎么交付，什么时候找人确认。",
+    "instructionsPlaceholder": "你负责审查前端合并请求……",
+    "starters": "对话开场建议",
+    "startersHint": "最多 3 条，别人和它开始新对话时显示在输入框上方；点选只填入输入框，不会发送。",
+    "starterLabel": "简短标题",
+    "starterPrompt": "完整提示词",
+    "starterAdd": "添加开场建议",
+    "starterRemove": "删除开场建议",
+    "engine": "引擎",
+    "model": "模型",
+    "modelDefault": "引擎默认",
+    "effort": "思考强度",
+    "effortDefault": "默认",
+    "access": "Access",
+    "memory": "记忆",
+    "concurrency": "并发上限"
+  },
+  "tabs": {
+    "overview": "概览",
+    "instructions": "指令",
+    "skills": "Skills",
+    "env": "环境变量",
+    "ssh": "SSH 主机",
+    "settings": "设置"
+  },
+  "detail": {
+    "back": "返回数字员工",
+    "notFound": "这名数字员工不存在，或你看不到它。",
+    "ownedBy": "所有者：{{name}}",
+    "description": "描述",
+    "none": "无",
+    "noStarters": "没有对话开场建议。",
+    "runtime": "引擎与模型",
+    "recentRuns": "最近运行",
+    "noRuns": "还没有运行。",
+    "noInstructions": "还没有指令。",
+    "noSkills": "还没有挂 Skill。",
+    "skillEnabled": "{{name}} 已启用",
+    "account": "账号",
+    "created": "创建时间"
+  },
+  "runStatus": {
+    "queued": "排队中",
+    "deferred": "已推迟",
+    "dispatched": "已领取",
+    "running": "进行中",
+    "waiting_local_directory": "等待中",
+    "completed": "已完成",
+    "failed": "失败",
+    "cancelled": "已取消"
+  },
+  "runKind": {
+    "issue": "任务",
+    "chat": "对话",
+    "autopilot": "自动化",
+    "quick_create": "快速创建"
+  },
+  "env": {
+    "hint": "它执行时注入。放发给这名数字员工自己的凭据，例如它自己的 GITLAB_TOKEN。只有所有者和团队空间 owner / admin 能查看和修改。",
+    "key": "名称",
+    "value": "值",
+    "show": "显示值",
+    "hide": "隐藏值",
+    "remove": "删除变量",
+    "add": "添加变量"
+  },
+  "ssh": {
+    "hint": "它做 SSH 项目时能连的主机，存在 Server 上它自己的 ~/.ssh 里。账号用那台机器给它开的，不要用你自己的。"
+  },
+  "settings": {
+    "memoryHint": "在同一项目的多次运行之间记住学到的东西。",
+    "concurrencyHint": "超出上限的运行排队等待（1–50）。",
+    "mcp": "MCP 配置",
+    "mcpHint": "额外 MCP server 的 JSON 对象。可能含令牌，只有所有者和团队空间 owner / admin 能看到。",
+    "mcpRedacted": "已配置（仅所有者和团队空间 owner / admin 可见）。",
+    "mcpInvalid": "MCP 配置必须是 JSON 对象。"
+  },
+  "transfer": {
+    "title": "转交 {{name}}",
+    "to": "新所有者",
+    "pick": "选择团队空间成员",
+    "body": "只改所有者。它的工位、记忆、额度、环境变量（如 GitLab 令牌）、SSH 主机和 Access 都保持不变。",
+    "confirm": "确认转交",
+    "done": "已转交所有者"
+  },
+  "common": {
+    "cancel": "取消",
+    "save": "保存",
+    "saved": "已保存",
+    "loading": "加载中…",
+    "on": "开",
+    "off": "关"
+  }
+}

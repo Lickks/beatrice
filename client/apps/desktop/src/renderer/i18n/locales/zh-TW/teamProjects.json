@@ -1,1 +1,102 @@
-{}
+{
+  "page": {
+    "title": "專案",
+    "new": "新建專案",
+    "search": "搜尋專案",
+    "empty": "還沒有專案。專案把相關任務組織在一個目標下。",
+    "noMatch": "沒有符合的專案",
+    "rowMenu": "專案操作"
+  },
+  "field": {
+    "title": "名稱",
+    "icon": "圖示",
+    "description": "描述",
+    "status": "狀態",
+    "priority": "優先級",
+    "lead": "負責人",
+    "startDate": "開始日期",
+    "dueDate": "截止日期",
+    "progress": "進度",
+    "issues": "任務數",
+    "createdAt": "建立時間"
+  },
+  "status": {
+    "planned": "計畫中",
+    "in_progress": "進行中",
+    "paused": "已暫停",
+    "completed": "已完成",
+    "cancelled": "已取消"
+  },
+  "priority": {
+    "urgent": "緊急",
+    "high": "高",
+    "medium": "中",
+    "low": "低",
+    "none": "無優先級"
+  },
+  "lead": {
+    "none": "無負責人",
+    "members": "成員",
+    "employees": "數位員工"
+  },
+  "action": {
+    "cancel": "取消",
+    "save": "儲存",
+    "create": "建立",
+    "remove": "移除",
+    "delete": "刪除",
+    "deleteTitle": "刪除專案「{{name}}」？",
+    "deleteHint": "其中的任務會保留在團隊空間裡，只是不再屬於這個專案；專案的描述、狀態和資源會被永久刪除。",
+    "pin": "固定到側邊欄",
+    "unpin": "取消固定",
+    "edit": "編輯"
+  },
+  "detail": {
+    "properties": "屬性",
+    "descriptionHint": "會作為專案上下文提供給數位員工，專案內的每次執行都會帶上。",
+    "noDescription": "暫無描述",
+    "notFound": "專案不存在或已被刪除。",
+    "issues": "任務",
+    "newIssue": "新建任務",
+    "newIssuePlaceholder": "任務標題",
+    "noIssues": "專案裡還沒有任務"
+  },
+  "resource": {
+    "title": "資源",
+    "add": "新增資源",
+    "edit": "編輯資源",
+    "remove": "移除資源",
+    "none": "還沒有資源。新增 Git 倉庫、資料夾或 SSH 專案，數位員工才知道在哪工作。",
+    "choice": {
+      "git": "Git 倉庫",
+      "upload": "本機資料夾",
+      "empty": "空目錄",
+      "ssh": "SSH 專案"
+    },
+    "gitUrl": "Git 位址",
+    "gitHint": "clone 到數位員工自己的工位，用它自己的憑證（GITLAB_TOKEN 或 ~/.ssh）。不要把權杖寫進位址。",
+    "gitRef": "分支、tag 或 commit（選填）",
+    "folder": "資料夾",
+    "uploadHint": "資料夾會打包成 zip 上傳（略過 node_modules、建置產物等），每個數位員工拿到各自的一份。",
+    "pickFolder": "選擇資料夾…",
+    "emptyHint": "在數位員工工位裡建一個空目錄。",
+    "host": "SSH 主機",
+    "hostHint": "主機按數位員工分別登記，到數位員工設定頁登記 SSH 主機。",
+    "dir": "目錄",
+    "dirHint": "遠端機器上的絕對路徑。",
+    "label": "名稱（選填）",
+    "kind": {
+      "git": "AWB · Git",
+      "upload": "AWB · 上傳",
+      "empty": "AWB · 空目錄",
+      "ssh": "SSH"
+    },
+    "type": "資源類型"
+  },
+  "mode": {
+    "worktree": "並行",
+    "in_place": "原地",
+    "worktreeHint": "每個任務一個 worktree，分支 agent/<數位員工>/<任務>，多個執行可以同時進行。",
+    "in_placeHint": "直接在目錄裡工作，同一時間只跑一次，後到的排隊。"
+  }
+}

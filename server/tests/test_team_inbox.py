@@ -1,0 +1,293 @@
+"""第 20 项：收件箱与订阅。经真实的 issues / comments / inbox HTTP 接口驱动。"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from sqlalchemy import select
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import RunIdentity, iso
+from team_harness import TeamHarness
+
+
+class Env:
+    def __init__(self) -> None:
+        self.h = h = TeamHarness()
+        self.alice, self.bob, self.carol = h.add_user("alice"), h.add_user("bob"), h.add_user("carol")
+        self.space = h.client.post("/team/v1/spaces", json={"name": "Acme", "slug": "acme"},
+                                   headers=self.alice["headers"]).json()["result"]["id"]
+        for user in (self.bob, self.carol):
+            h.client.post(f"/team/v1/spaces/{self.space}/members", json={"user_id": user["id"], "role": "member"},
+                          headers=self.alice["headers"])
+
+    def req(self, method: str, path: str, user: dict | None = None, status: int = 200, **kw: Any) -> Any:
+        r = self.h.client.request(method, f"/team/v1{path}", headers=(user or self.alice)["headers"], **kw)
+        assert r.status_code == status, r.text
+        return r.json().get("result") if status == 200 else r.json()
+
+    def employee(self) -> str:
+        ai = self.h.store.create_user(username=f"emp_{uuid.uuid4().hex[:8]}", password="x", kind="ai")
+        with self.h.ctx.session() as s:
+            s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=self.alice["id"], name="Bot",
+                                  avatar="", engine="claude", access="space", access_members_json=[],
+                                  starters_json=[], custom_env_json={}, custom_args_json=[], mcp_config_json={},
+                                  created_at=iso(), updated_at=iso()))
+        return ai["id"]
+
+    def issue(self, user: dict | None = None, **body: Any) -> dict:
+        return self.req("POST", f"/spaces/{self.space}/issues", user, json={"title": "T", **body})
+
+    def patch(self, issue_id: str, user: dict | None = None, **body: Any) -> dict:
+        return self.req("PATCH", f"/issues/{issue_id}", user, json=body)
+
+    def comment(self, issue_id: str, content: str, user: dict | None = None) -> dict:
+        return self.req("POST", f"/issues/{issue_id}/comments", user, json={"content": content})
+
+    def inbox(self, user: dict) -> list[dict]:
+        return self.req("GET", f"/spaces/{self.space}/inbox", user)
+
+    def types(self, user: dict) -> list[str]:
+        return sorted(i["type"] for i in self.inbox(user))
+
+    def subs(self, issue_id: str) -> dict[str, str]:
+        return {s["user_id"]: s["reason"] for s in self.req("GET", f"/issues/{issue_id}/subscribers")}
+
+    def events(self, user_id: str, prefix: str = "inbox:") -> list[tm.TeamEvent]:
+        with self.h.ctx.session() as s:
+            rows = list(s.scalars(select(tm.TeamEvent).where(tm.TeamEvent.user_id == user_id,
+                                                             tm.TeamEvent.type.like(prefix + "%"))))
+            s.expunge_all()
+            return rows
+
+
+def m(kind: str, ident: str) -> str:
+    return f"[@x](mention://{kind}/{ident})"
+
+
+def test_create_assign_and_mentions_subscribe_and_notify() -> None:
+    e = Env()
+    emp = e.employee()
+    issue = e.issue(assignee_type="member", assignee_id=e.bob["id"], description=f"hi {m('member', e.carol['id'])}")
+    assert e.subs(issue["id"]) == {e.alice["id"]: "creator", e.bob["id"]: "assignee", e.carol["id"]: "mentioned"}
+    (assigned,) = e.inbox(e.bob)
+    assert (assigned["type"], assigned["severity"], assigned["actor_id"], assigned["actor_name"]) == \
+        ("issue_assigned", "action_required", e.alice["id"], "Alice")
+    assert assigned["issue_identifier"].endswith("-1") and assigned["issue_status"] == "todo"
+    assert e.types(e.carol) == ["mentioned"]
+    assert e.inbox(e.alice) == []  # 自己的动作不通知自己
+    assert [ev.type for ev in e.events(e.bob["id"])] == ["inbox:new"]
+
+    # 换人：新负责人 issue_assigned、旧负责人 unassigned、其余订阅者 assignee_changed；数字员工不收
+    e.patch(issue["id"], assignee_type="member", assignee_id=e.carol["id"])
+    assert e.types(e.bob) == ["issue_assigned", "unassigned"]
+    assert e.types(e.carol) == ["issue_assigned", "mentioned"]
+    e.patch(issue["id"], user=e.carol, assignee_type="employee", assignee_id=emp)
+    assert "assignee_changed" in e.types(e.alice) and e.subs(issue["id"])[emp] == "assignee"
+    with e.h.ctx.session() as s:
+        assert not list(s.scalars(select(tm.TeamInboxItem).where(tm.TeamInboxItem.recipient_id == emp)))
+
+    # 描述里新增的 @ 才通知并订阅
+    e.req("POST", f"/spaces/{e.space}/members", json={"user_id": e.h.add_user("dave")["id"], "role": "member"})
+    dave = e.req("GET", f"/spaces/{e.space}/members")
+    dave_id = next(x["user_id"] for x in dave if x["username"] == "dave")
+    e.patch(issue["id"], description=f"hi {m('member', e.carol['id'])} {m('member', dave_id)}")
+    assert e.subs(issue["id"])[dave_id] == "mentioned"
+    assert e.types(e.carol).count("mentioned") == 1
+
+
+def test_status_priority_dates_comments_reactions() -> None:
+    e = Env()
+    parent = e.issue(user=e.bob)
+    child = e.issue(parent_id=parent["id"])
+    e.req("POST", f"/issues/{child['id']}/subscribe", user=e.carol)
+    e.patch(child["id"], status="in_progress", priority="high", due_date="2026-11-01")
+    carol = {i["type"]: i for i in e.inbox(e.carol)}
+    assert carol["status_changed"]["details"] == {"from": "todo", "to": "in_progress"}
+    assert carol["priority_changed"]["details"] == {"from": "none", "to": "high"}
+    assert carol["due_date_changed"]["details"] == {"from": "", "to": "2026-11-01"}
+    # 只有状态冒泡给父任务订阅者，通知指向子任务
+    (bubbled,) = e.inbox(e.bob)
+    assert (bubbled["type"], bubbled["issue_id"]) == ("status_changed", child["id"])
+
+    # 评论：评论者订阅；订阅者 new_comment（带 comment_id）；@all 通知全体成员
+    c = e.comment(child["id"], f"look {m('all', 'all')}", user=e.carol)
+    assert e.subs(child["id"])[e.carol["id"]] == "manual"  # 已有订阅不改原因
+    alice = [i for i in e.inbox(e.alice) if i["type"] in ("new_comment", "mentioned")]
+    assert sorted(i["type"] for i in alice) == ["mentioned", "new_comment"]
+    assert all(i["details"]["comment_id"] == c["id"] for i in alice)
+    assert "mentioned" in e.types(e.bob) and "new_comment" not in e.types(e.bob)
+
+    # 表情：给评论作者 / 任务创建者
+    e.req("POST", f"/comments/{c['id']}/reactions", user=e.bob, json={"emoji": "👍"})
+    (reacted,) = [i for i in e.inbox(e.carol) if i["type"] == "reaction_added"]
+    assert reacted["details"] == {"emoji": "👍", "comment_id": c["id"]}
+    e.req("POST", f"/issues/{parent['id']}/reactions", json={"emoji": "🎉"})
+    assert "reaction_added" in e.types(e.bob)
+
+
+def test_preferences_mute_groups_but_not_ungrouped() -> None:
+    e = Env()
+    assert e.req("GET", f"/spaces/{e.space}/notification-preferences", e.bob) == \
+        {"space_id": e.space, "preferences": {}}
+    e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.bob,
+          json={"preferences": {"assignments": "muted", "comments": "muted"}})
+    e.req("PUT", f"/spaces/{e.space}/notification-preferences", e.bob, status=400,
+          json={"preferences": {"bogus": "muted"}})
+    issue = e.issue(assignee_type="member", assignee_id=e.bob["id"])
+    e.comment(issue["id"], f"hey {m('member', e.bob['id'])}")
+    e.req("POST", f"/issues/{issue['id']}/reactions", user=e.carol, json={"emoji": "x"})
+    # 分配、评论静音；提及照常；表情不受偏好控制（创建者是 alice，bob 不收）
+    assert e.types(e.bob) == ["mentioned"]
+    with e.h.ctx.session() as s:
+        e.h.ctx.services["inbox"].notify(s, space_id=e.space, recipient_id=e.bob["id"], type="children_done",
+                                         issue_id=issue["id"], title="T")
+    assert e.types(e.bob) == ["children_done", "mentioned"]
+
+
+def test_unsubscribe_tombstone_and_subtree() -> None:
+    e = Env()
+    root = e.issue(user=e.bob)
+    child = e.issue(user=e.bob, parent_id=root["id"])
+    e.req("POST", f"/issues/{root['id']}/unsubscribe", e.bob)
+    assert e.bob["id"] not in e.subs(root["id"])
+    # 墓碑不被自动订阅复活（评论者），也不再收普通更新
+    e.comment(root["id"], "x", user=e.bob)
+    assert e.bob["id"] not in e.subs(root["id"])
+    e.comment(root["id"], "y")
+    assert "new_comment" not in e.types(e.bob)
+    # 直接 @ 仍通知
+    e.comment(root["id"], m("member", e.bob["id"]))
+    assert "mentioned" in e.types(e.bob)
+    # 显式订阅清墓碑
+    e.req("POST", f"/issues/{root['id']}/subscribe", e.bob)
+    assert e.subs(root["id"])[e.bob["id"]] == "manual"
+    # 子树退订：子任务也退订；可替别人订阅（成员或数字员工），外人 403
+    res = e.req("POST", f"/issues/{root['id']}/unsubscribe/subtree", e.bob)
+    assert set(res["issue_ids"]) == {root["id"], child["id"]}
+    assert e.bob["id"] not in e.subs(child["id"])
+    emp = e.employee()
+    e.req("POST", f"/issues/{root['id']}/subscribe", json={"user_id": emp})
+    assert e.req("GET", f"/issues/{root['id']}/subscribers")[-1]["user_type"] == "employee"
+    outsider = e.h.add_user("zed")
+    e.req("POST", f"/issues/{root['id']}/subscribe", json={"user_id": outsider["id"]}, status=403)
+    e.req("GET", f"/issues/{root['id']}/subscribers", outsider, status=404)
+
+
+def test_delegated_subscriber_narrow_tier_and_subtree_optout() -> None:
+    e = Env()
+    emp = e.employee()
+    runs = e.h.ctx.services["runs"]
+    issues = e.h.ctx.services["issues"]
+    base = e.issue(assignee_type="employee", assignee_id=emp, user=e.bob)
+    with e.h.ctx.session() as s:
+        run_id = runs.enqueue(s, employee_id=emp, trigger_source="assign", issue_id=base["id"],
+                              originator_user_id=e.bob["id"])["run_id"]
+        made = issues.create_issue(s, e.h.ctx, space_id=e.space, actor_type="employee", actor_id=emp,
+                                   fields={"title": "sub", "parent_id": base["id"]}, run_id=run_id)
+        made_id = made.id
+    assert e.subs(made_id) == {emp: "creator", e.bob["id"]: "delegated"}
+    before = len(e.inbox(e.bob))
+    e.patch(made_id, priority="high")
+    e.comment(made_id, "noise", user=e.carol)
+    e.patch(made_id, status="in_progress")  # 非交接状态：代理人不收，也不经父任务漏进来
+    assert len(e.inbox(e.bob)) == before
+    e.patch(made_id, status="in_review")
+    assert e.inbox(e.bob)[0]["type"] == "status_changed"
+    # 被直接 @ 后升级成直接订阅
+    e.comment(made_id, m("member", e.bob["id"]), user=e.carol)
+    e.patch(made_id, description=m("member", e.bob["id"]))
+    assert e.subs(made_id)[e.bob["id"]] == "mentioned"
+    # 子树退订后，数字员工再建子任务不会把人订回来
+    e.req("POST", f"/issues/{base['id']}/unsubscribe/subtree", e.bob)
+    with e.h.ctx.session() as s:
+        again = issues.create_issue(s, e.h.ctx, space_id=e.space, actor_type="employee", actor_id=emp,
+                                    fields={"title": "sub2", "parent_id": made_id}, run_id=run_id).id
+    assert e.bob["id"] not in e.subs(again)
+
+
+def test_run_failed_notifies_and_handoff_auto_archives() -> None:
+    e = Env()
+    emp = e.employee()
+    issue = e.issue(assignee_type="employee", assignee_id=emp)
+    runs = e.h.ctx.services["runs"]
+    with e.h.ctx.session() as s:
+        run = s.scalar(select(tm.TeamRun).where(tm.TeamRun.issue_id == issue["id"]))
+        runs.fail(s, run, "agent_error.unknown", "boom")
+    failed = [i for i in e.inbox(e.alice) if i["type"] == "task_failed"]
+    assert len(failed) == 1 and failed[0]["severity"] == "action_required" and failed[0]["actor_id"] == emp
+    e.patch(issue["id"], status="blocked")
+    assert any(i["type"] == "task_failed" for i in e.inbox(e.alice))
+    e.patch(issue["id"], status="in_review")
+    assert not any(i["type"] == "task_failed" for i in e.inbox(e.alice))
+    assert any(ev.payload_json.get("reason") == "issue_status_terminal" for ev in e.events(e.alice["id"], "inbox:batch"))
+
+
+def test_read_archive_bulk_and_unread_summary() -> None:
+    e = Env()
+    a = e.issue(user=e.bob, title="A")
+    b = e.issue(user=e.bob, title="B")
+    c = e.issue(user=e.bob, title="C")
+    for issue in (a, b, c):
+        e.comment(issue["id"], "1")
+        e.comment(issue["id"], "2")
+    assert e.req("GET", "/inbox/unread-summary", e.bob) == {e.space: 3}
+    assert e.req("GET", f"/spaces/{e.space}/inbox/unread-count", e.bob) == {"count": 3}
+    rows = e.inbox(e.bob)
+    newest_a = next(i for i in rows if i["issue_id"] == a["id"])
+    assert e.req("POST", f"/inbox/{newest_a['id']}/read", e.bob)["read"] is True
+    assert e.req("GET", "/inbox/unread-summary", e.bob) == {e.space: 2}  # 只看每组最新一条
+    e.req("POST", f"/inbox/{newest_a['id']}/unread", e.bob)
+    e.req("POST", f"/inbox/{newest_a['id']}/read", e.bob)
+    # 归档已读：A 整组归档
+    assert e.req("POST", f"/spaces/{e.space}/inbox/archive-all-read", e.bob)["count"] == 2
+    assert {i["issue_id"] for i in e.inbox(e.bob)} == {b["id"], c["id"]}
+    archived = e.req("GET", f"/spaces/{e.space}/inbox/archived", e.bob)
+    assert {i["issue_id"] for i in archived} == {a["id"]}
+    # 恢复整组
+    e.req("POST", f"/inbox/{archived[0]['id']}/unarchive", e.bob)
+    assert len([i for i in e.inbox(e.bob) if i["issue_id"] == a["id"]]) == 2
+    # 归档单条 = 整组
+    one = next(i for i in e.inbox(e.bob) if i["issue_id"] == b["id"])
+    e.req("POST", f"/inbox/{one['id']}/archive", e.bob)
+    assert not any(i["issue_id"] == b["id"] for i in e.inbox(e.bob))
+    # 归档已完成任务
+    e.patch(c["id"], status="done")
+    assert e.req("POST", f"/spaces/{e.space}/inbox/archive-completed", e.bob)["count"] >= 2
+    assert not any(i["issue_id"] == c["id"] for i in e.inbox(e.bob))
+    assert e.req("POST", f"/spaces/{e.space}/inbox/mark-all-read", e.bob)["count"] >= 1
+    assert e.req("GET", "/inbox/unread-summary", e.bob) == {}
+    e.req("POST", f"/spaces/{e.space}/inbox/archive-all", e.bob)
+    assert e.inbox(e.bob) == []
+    # 别人的通知 404
+    e.req("POST", f"/inbox/{one['id']}/read", e.carol, status=404)
+    types = {ev.type for ev in e.events(e.bob["id"])}
+    assert {"inbox:new", "inbox:read", "inbox:unread", "inbox:archived", "inbox:batch"} <= types
+
+
+def test_issue_delete_and_member_removed_cleanup() -> None:
+    e = Env()
+    issue = e.issue(assignee_type="member", assignee_id=e.bob["id"])
+    e.req("DELETE", f"/issues/{issue['id']}")
+    assert e.inbox(e.bob) == []
+    other = e.issue(assignee_type="member", assignee_id=e.carol["id"])
+    e.req("DELETE", f"/spaces/{e.space}/members/{e.carol['id']}")
+    with e.h.ctx.session() as s:
+        assert s.get(tm.TeamSubscriber, (other["id"], e.carol["id"])) is None
+
+
+def test_subscriber_tools() -> None:
+    e = Env()
+    emp = e.employee()
+    issue = e.issue()
+    ident = RunIdentity(run_id="r", employee_id=emp, space_id=e.space, issue_id=issue["id"], chat_id=None,
+                        originator_user_id=e.alice["id"])
+    with e.h.ctx.session() as s:
+        e.h.ctx.tools.get("issue_subscriber_add").handler(s, e.h.ctx, ident, {"issue_id": issue["identifier"]})
+        e.h.ctx.tools.get("issue_subscriber_add").handler(s, e.h.ctx, ident, {"issue_id": issue["id"],
+                                                                               "user": "carol"})
+        listed = e.h.ctx.tools.get("issue_subscriber_list").handler(s, e.h.ctx, ident, {"issue_id": issue["id"]})
+        e.h.ctx.tools.get("issue_subscriber_remove").handler(s, e.h.ctx, ident, {"issue_id": issue["id"]})
+    assert {x["user_id"] for x in listed} == {e.alice["id"], emp, e.carol["id"]}
+    assert emp not in e.subs(issue["id"])

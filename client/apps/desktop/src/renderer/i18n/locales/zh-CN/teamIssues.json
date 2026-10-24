@@ -1,1 +1,230 @@
-{}
+{
+  "picker": {
+    "search": "搜索…",
+    "empty": "没有匹配项"
+  },
+  "statusName": {
+    "backlog": "待规划",
+    "todo": "待办",
+    "in_progress": "进行中",
+    "in_review": "待验收",
+    "blocked": "受阻",
+    "done": "已完成",
+    "cancelled": "已取消"
+  },
+  "category": {
+    "unstarted": "未开始",
+    "started": "进行中",
+    "done": "已完成",
+    "closed": "已关闭"
+  },
+  "field": {
+    "status": "状态",
+    "priority": "优先级",
+    "assignee": "负责人",
+    "labels": "标签",
+    "project": "项目",
+    "stage": "阶段",
+    "startDate": "开始日期",
+    "dueDate": "截止日期",
+    "parent": "父任务",
+    "creator": "创建者",
+    "createdAt": "创建时间",
+    "updatedAt": "更新时间",
+    "title": "标题",
+    "description": "描述",
+    "attachments": "附件"
+  },
+  "priority": {
+    "urgent": "紧急",
+    "high": "高",
+    "medium": "中",
+    "low": "低",
+    "none": "无优先级"
+  },
+  "assignee": {
+    "none": "无负责人",
+    "members": "成员",
+    "employees": "数字员工",
+    "squads": "小队",
+    "noAccess": "无权调用"
+  },
+  "label": {
+    "create": "新建标签「{{name}}」",
+    "none": "无标签"
+  },
+  "project": {
+    "none": "无项目"
+  },
+  "stage": {
+    "none": "无",
+    "label": "阶段 {{n}}",
+    "unstaged": "未分阶段"
+  },
+  "property": {
+    "empty": "未填写"
+  },
+  "action": {
+    "clear": "清除",
+    "cancel": "取消",
+    "save": "保存",
+    "edit": "编辑",
+    "delete": "删除",
+    "create": "创建",
+    "retry": "重试",
+    "close": "关闭"
+  },
+  "runConfirm": {
+    "title": "现在开始执行？",
+    "description": "{{name}} 会立即开始处理这个任务。选「暂不开始」只保存负责人，不启动这次运行。",
+    "start": "开始",
+    "suppress": "暂不开始"
+  },
+  "page": {
+    "issues": "任务",
+    "myIssues": "我的任务"
+  },
+  "my": {
+    "assigned": "分配给我",
+    "created": "我创建的",
+    "involved": "我参与的"
+  },
+  "scope": {
+    "all": "全部",
+    "members": "成员",
+    "employees": "数字员工"
+  },
+  "filter": {
+    "search": "搜索标题或编号",
+    "reset": "清除筛选"
+  },
+  "list": {
+    "total": "共 {{count}} 个任务",
+    "empty": "还没有任务，新建一个开始吧。",
+    "noMatch": "没有符合筛选条件的任务。"
+  },
+  "sort": {
+    "label": "排序",
+    "direction": "排序方向",
+    "asc": "升序",
+    "desc": "降序",
+    "position": "手动",
+    "priority": "优先级",
+    "status": "状态",
+    "created_at": "创建时间",
+    "updated_at": "更新时间",
+    "due_date": "截止日期",
+    "start_date": "开始日期",
+    "title": "标题"
+  },
+  "view": {
+    "label": "视图",
+    "list": "列表",
+    "board": "看板"
+  },
+  "create": {
+    "button": "新建任务",
+    "title": "新建任务",
+    "titlePlaceholder": "任务标题",
+    "descriptionPlaceholder": "添加描述（支持 Markdown）…",
+    "submit": "创建任务"
+  },
+  "parent": {
+    "none": "无父任务"
+  },
+  "attachment": {
+    "add": "添加附件",
+    "uploading": "上传中…"
+  },
+  "detail": {
+    "properties": "属性",
+    "subIssues": "子任务",
+    "progress": "已完成 {{closed}}/{{total}}",
+    "addSubIssue": "新建子任务",
+    "notFound": "任务不存在或已被删除。",
+    "conflict": "任务已被他人修改，已加载最新版本，请核对后再改。",
+    "pin": "置顶",
+    "unpin": "取消置顶",
+    "delete": "删除任务",
+    "deleteTitle": "删除这个任务？",
+    "deleteDescription": "任务及其评论、附件和关联记录会被永久删除，未结束的运行会被取消。只是不再继续的话，把状态改成「已取消」即可保留记录。",
+    "working": "{{names}} 在工作",
+    "queued": "{{names}} 排队中",
+    "editDescription": "编辑描述",
+    "activity": "动态"
+  },
+  "activity": {
+    "system": "系统",
+    "someone": "某人",
+    "empty": "空",
+    "created": "{{who}} 创建了任务",
+    "status": "{{who}} 把状态从「{{from}}」改为「{{to}}」",
+    "priority": "{{who}} 把优先级从「{{from}}」改为「{{to}}」",
+    "assignee": "{{who}} 把负责人改为 {{to}}",
+    "unassigned": "{{who}} 移除了负责人",
+    "title": "{{who}} 把标题改为「{{to}}」",
+    "description": "{{who}} 更新了描述",
+    "startDate": "{{who}} 把开始日期改为 {{to}}",
+    "dueDate": "{{who}} 把截止日期改为 {{to}}",
+    "project": "{{who}} 把项目改为 {{to}}",
+    "parent": "{{who}} 修改了父任务",
+    "parentRemoved": "{{who}} 移除了父任务",
+    "runCancelled": "{{who}} 停止了 {{employee}} 的运行",
+    "other": "{{who}}：{{action}}"
+  },
+  "comment": {
+    "placeholder": "写评论…（@ 提及，Ctrl+Enter 发送）",
+    "replyPlaceholder": "回复…",
+    "send": "发送",
+    "noteHint": "/note：不会触发任何数字员工",
+    "deleted": "评论已删除",
+    "progress": "进展",
+    "conclusion": "结论",
+    "edited": "（已编辑）",
+    "reply": "回复",
+    "react": "添加表情",
+    "more": "更多",
+    "resolve": "解决讨论",
+    "reopen": "重新打开讨论",
+    "markConclusion": "设为结论",
+    "deleteTitle": "删除这条评论？",
+    "deleteDescription": "删除后无法恢复。有回复时回复会保留，这里显示「评论已删除」。",
+    "resolvedBy": "{{who}} 已解决",
+    "showReplies": "展开其余 {{count}} 条回复",
+    "collapse": "收起"
+  },
+  "mention": {
+    "label": "提及",
+    "all": "通知所有成员"
+  },
+  "preview": {
+    "label": "触发预览",
+    "willStart": "将开始工作："
+  },
+  "outcome": {
+    "label": "触发结果",
+    "status": {
+      "queued": "已排队",
+      "coalesced": "已合并进排队中的运行",
+      "deferred": "已延后",
+      "steered": "已织进当前这一轮",
+      "blocked": "未触发"
+    },
+    "reason": {
+      "already_active": "已在处理",
+      "invocation_not_allowed": "你无权调用这个数字员工",
+      "target_unavailable": "不可用（已归档或所有者停用）",
+      "self_trigger_suppressed": "不会触发自己",
+      "iteration_limit": "连续运行次数过多"
+    }
+  },
+  "steer": {
+    "option": "织进 {{name}} 当前这一轮",
+    "status": {
+      "pending": "插话：等待送达",
+      "delivering": "插话：送达中…",
+      "delivered": "插话：已送达",
+      "failed": "插话：未送达"
+    }
+  }
+}

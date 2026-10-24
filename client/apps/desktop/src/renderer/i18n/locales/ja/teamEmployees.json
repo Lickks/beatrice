@@ -1,1 +1,171 @@
-{}
+{
+  "title": "Digital employees",
+  "new": "New digital employee",
+  "search": "Search digital employees",
+  "archived": "Archived",
+  "empty": "No digital employees yet. Create one to assign it tasks, @mention it, or chat with it.",
+  "noMatches": "No digital employees match the current filters.",
+  "scope": {
+    "label": "Scope",
+    "mine": "Mine",
+    "all": "All",
+    "archived": "Archived"
+  },
+  "filter": {
+    "engine": "Engine",
+    "anyEngine": "Any engine",
+    "access": "Access",
+    "anyAccess": "Any access"
+  },
+  "columns": {
+    "employee": "Digital employee",
+    "workload": "Workload",
+    "owner": "Owner",
+    "engine": "Engine / model",
+    "access": "Access"
+  },
+  "workload": {
+    "working": "Working ({{n}})",
+    "queued": "Queued ({{n}})",
+    "idle": "Idle"
+  },
+  "access": {
+    "private": "Only me",
+    "members": "Specific people",
+    "space": "Entire team space",
+    "privateHint": "Only the owner can run it. Team space owners and admins can see and manage it, but not run it.",
+    "membersHint": "The owner and the people selected below can run it.",
+    "spaceHint": "Every member of this team space can run it.",
+    "noMembers": "No other members in this team space yet.",
+    "ownerOnly": "Only the owner can change Access."
+  },
+  "actions": {
+    "more": "More actions",
+    "edit": "Edit",
+    "copy": "Duplicate",
+    "transfer": "Transfer ownership",
+    "archive": "Archive",
+    "restore": "Restore",
+    "copied": "Duplicated",
+    "archived": "Archived",
+    "restored": "Restored",
+    "archiveConfirmTitle": "Archive {{name}}?",
+    "archiveConfirmBody": "It can no longer be assigned or @mentioned, and its queued and running runs are cancelled. History is kept and you can restore it later."
+  },
+  "create": {
+    "title": "New digital employee",
+    "editTitle": "Edit digital employee",
+    "blank": "Start blank",
+    "blankHint": "You already know what it should do and want to fill in every field yourself.",
+    "ai": "Draft with AI",
+    "aiHint": "Describe it in a sentence; AI drafts the name, description, instructions and starters for you to review.",
+    "aiDescribe": "What should this digital employee do?",
+    "aiPlaceholder": "e.g. Review front-end merge requests for React and accessibility issues, comment only, never push code.",
+    "generate": "Generate draft",
+    "back": "Back",
+    "submit": "Create"
+  },
+  "form": {
+    "name": "Name",
+    "namePlaceholder": "Unique within this team space",
+    "avatar": "Avatar",
+    "avatarUpload": "Upload",
+    "avatarNotImage": "Choose an image file.",
+    "avatarTooLarge": "Image must be 256 KB or smaller.",
+    "description": "Description",
+    "descriptionHint": "Shown to teammates only; not sent to the model.",
+    "instructions": "Instructions",
+    "instructionsHint": "Given to it on every run: what it owns and doesn't, what to check first, what it may change, how to deliver, when to ask.",
+    "instructionsPlaceholder": "You review front-end merge requests…",
+    "starters": "Conversation starters",
+    "startersHint": "Up to 3 examples shown when someone starts a chat with it. Picking one only fills the input.",
+    "starterLabel": "Short title",
+    "starterPrompt": "Full prompt",
+    "starterAdd": "Add starter",
+    "starterRemove": "Remove starter",
+    "engine": "Engine",
+    "model": "Model",
+    "modelDefault": "Engine default",
+    "effort": "Thinking effort",
+    "effortDefault": "Default",
+    "access": "Access",
+    "memory": "Memory",
+    "concurrency": "Max concurrent runs"
+  },
+  "tabs": {
+    "overview": "Overview",
+    "instructions": "Instructions",
+    "skills": "Skills",
+    "env": "Environment",
+    "ssh": "SSH hosts",
+    "settings": "Settings"
+  },
+  "detail": {
+    "back": "Back to digital employees",
+    "notFound": "This digital employee doesn't exist or you can't see it.",
+    "ownedBy": "Owner: {{name}}",
+    "description": "Description",
+    "none": "None",
+    "noStarters": "No conversation starters.",
+    "runtime": "Engine and model",
+    "recentRuns": "Recent runs",
+    "noRuns": "No runs yet.",
+    "noInstructions": "No instructions yet.",
+    "noSkills": "No skills attached.",
+    "skillEnabled": "{{name}} enabled",
+    "account": "Account",
+    "created": "Created"
+  },
+  "runStatus": {
+    "queued": "Queued",
+    "deferred": "Deferred",
+    "dispatched": "Dispatched",
+    "running": "Running",
+    "waiting_local_directory": "Waiting",
+    "completed": "Completed",
+    "failed": "Failed",
+    "cancelled": "Cancelled"
+  },
+  "runKind": {
+    "issue": "Task",
+    "chat": "Chat",
+    "autopilot": "Autopilot",
+    "quick_create": "Quick create"
+  },
+  "env": {
+    "hint": "Injected when it runs. Put credentials issued to this digital employee here, such as its own GITLAB_TOKEN. Only the owner and team space owners/admins can read or change them.",
+    "key": "Name",
+    "value": "Value",
+    "show": "Show value",
+    "hide": "Hide value",
+    "remove": "Remove variable",
+    "add": "Add variable"
+  },
+  "ssh": {
+    "hint": "Hosts it can reach for SSH projects, stored in its own ~/.ssh on the server. Use the account that machine created for it, not your own."
+  },
+  "settings": {
+    "memoryHint": "Remember what it learns across runs in the same project.",
+    "concurrencyHint": "Runs beyond this limit wait in the queue (1–50).",
+    "mcp": "MCP configuration",
+    "mcpHint": "JSON object of extra MCP servers. May contain tokens; only the owner and team space owners/admins can see it.",
+    "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
+    "mcpInvalid": "MCP configuration must be a JSON object."
+  },
+  "transfer": {
+    "title": "Transfer {{name}}",
+    "to": "New owner",
+    "pick": "Choose a team space member",
+    "body": "Only the owner changes. Its workspace, memory, quota, environment variables (such as its GitLab token), SSH hosts and Access stay exactly as they are.",
+    "confirm": "Transfer",
+    "done": "Ownership transferred"
+  },
+  "common": {
+    "cancel": "Cancel",
+    "save": "Save",
+    "saved": "Saved",
+    "loading": "Loading…",
+    "on": "On",
+    "off": "Off"
+  }
+}

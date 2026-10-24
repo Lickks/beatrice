@@ -1,0 +1,212 @@
+/**
+ * 任务详情头部的订阅控件（照 Multica issue-detail 订阅区）：订阅 / 取消订阅（有子任务时可选「连同子任务」），
+ * 订阅者头像组，点开可勾选成员与数字员工的订阅。订阅者列表没取到之前不显示按钮，免得点出反效果。
+ *
+ *   <SubscribeButton issueId={issue.id} />
+ */
+import { Check, Users } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
+
+import { teamApi } from '../api';
+import { useTeamEvents } from '../events';
+import { useTeamSpaceId } from '../nav';
+import { useSpace } from '../spaces/useSpace';
+import { ActorAvatar } from './ActorAvatar';
+
+export interface IssueSubscriber {
+  issue_id: string;
+  user_id: string;
+  user_type: 'member' | 'employee';
+  name: string;
+  reason: string;
+  created_at: string;
+}
+
+interface EmployeeLite {
+  id: string;
+  name: string;
+  archived_at?: string | null;
+}
+
+const ACTION_CLASS =
+  'h-6 rounded-md border border-[var(--border-default)] px-2 text-12 text-muted-foreground transition-colors hover:bg-sidebar-item-hover hover:text-foreground disabled:opacity-50';
+
+export function SubscribeButton({ issueId }: { issueId: string }) {
+  const { t } = useTranslation('teamInbox');
+  const spaceId = useTeamSpaceId();
+  const { members, myUsername } = useSpace(spaceId);
+  const [subscribers, setSubscribers] = useState<IssueSubscriber[] | null>(null);
+  const [employees, setEmployees] = useState<EmployeeLite[]>([]);
+  const [hasChildren, setHasChildren] = useState<boolean | null>(null);
+  const [pending, setPending] = useState(false);
+  const [search, setSearch] = useState('');
+
+  const issuePath = `/team/v1/issues/${encodeURIComponent(issueId)}`;
+  const refresh = useCallback(() => {
+    teamApi
+      .get<IssueSubscriber[]>(`${issuePath}/subscribers`)
+      .then((list) => setSubscribers(Array.isArray(list) ? list : []))
+      .catch(() => setSubscribers(null));
+    teamApi
+      .get<{ issues?: unknown[] }>(`${issuePath}/children`)
+      .then((res) => setHasChildren((res?.issues?.length ?? 0) > 0))
+      .catch(() => setHasChildren(null));
+  }, [issuePath]);
+  useEffect(refresh, [refresh]);
+  useEffect(() => {
+    teamApi
+      .get<EmployeeLite[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/employees`)
+      .then((list) => setEmployees(Array.isArray(list) ? list.filter((e) => !e.archived_at) : []))
+      .catch(() => setEmployees([]));
+  }, [spaceId]);
+  useTeamEvents((e) => {
+    const payload = e.payload as { issue_id?: string; issue?: { parent_id?: string } } | undefined;
+    if (e.type === 'reset') refresh();
+    else if (e.type.startsWith('subscriber:') && payload?.issue_id === issueId) refresh();
+    else if (e.type === 'issue:created' && payload?.issue?.parent_id === issueId) refresh();
+  });
+
+  const myId = members.find((m) => m.username === myUsername)?.user_id ?? null;
+  const isSubscribed = !!myId && !!subscribers?.some((s) => s.user_id === myId);
+
+  const call = async (action: 'subscribe' | 'unsubscribe' | 'unsubscribe/subtree', userId?: string) => {
+    setPending(true);
+    try {
+      await teamApi.post(`${issuePath}/${action}`, userId ? { user_id: userId } : {});
+      if (action === 'unsubscribe/subtree') toast.success(t('subscribe.unsubscribe_subtree_succeeded'));
+    } catch {
+      toast.error(t('subscribe.failed'));
+    } finally {
+      setPending(false);
+      refresh();
+    }
+  };
+
+  const q = search.trim().toLowerCase();
+  const humans = members.filter((m) => m.kind !== 'ai' && (m.display_name || m.username).toLowerCase().includes(q));
+  const bots = employees.filter((e) => e.name.toLowerCase().includes(q));
+  const subbed = (id: string) => !!subscribers?.some((s) => s.user_id === id);
+
+  const row = (id: string, type: 'member' | 'employee', name: string) => {
+    const on = subbed(id);
+    return (
+      <button
+        key={`${type}-${id}`}
+        type="button"
+        role="menuitemcheckbox"
+        aria-checked={on}
+        disabled={pending || subscribers === null}
+        onClick={() => void call(on ? 'unsubscribe' : 'subscribe', id)}
+        className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-13 hover:bg-sidebar-item-hover disabled:opacity-50"
+      >
+        <span
+          className={cn(
+            'flex size-4 shrink-0 items-center justify-center rounded border border-[var(--border-default)]',
+            on && 'border-primary bg-primary text-primary-foreground',
+          )}
+        >
+          {on && <Check size={11} strokeWidth={3} />}
+        </span>
+        <ActorAvatar type={type} name={name} size="sm" />
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+      </button>
+    );
+  };
+
+  return (
+    <div className="flex items-center gap-2">
+      {subscribers !== null &&
+        (!isSubscribed || hasChildren === false ? (
+          <button
+            type="button"
+            className={ACTION_CLASS}
+            disabled={pending || !myId}
+            onClick={() => void call(isSubscribed ? 'unsubscribe' : 'subscribe')}
+          >
+            {isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
+          </button>
+        ) : (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className={ACTION_CLASS} disabled={pending || !myId}>
+                {t('subscribe.unsubscribe')}
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => void call('unsubscribe')}>{t('subscribe.unsubscribe_this')}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void call('unsubscribe/subtree')}>
+                {t('subscribe.unsubscribe_subtree')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ))}
+      <Popover onOpenChange={(open) => !open && setSearch('')}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={t('subscribe.subscribers')}
+            title={t('subscribe.subscribers')}
+            className="flex items-center transition-opacity hover:opacity-80"
+          >
+            {subscribers && subscribers.length > 0 ? (
+              <span className="flex -space-x-1.5">
+                {subscribers.slice(0, 4).map((s) => (
+                  <ActorAvatar
+                    key={s.user_id}
+                    type={s.user_type}
+                    name={s.name}
+                    className="ring-2 ring-[var(--surface-elevated,var(--background))]"
+                  />
+                ))}
+                {subscribers.length > 4 && (
+                  <span className="flex size-6 items-center justify-center rounded-full bg-sidebar-item-hover text-10 text-muted-foreground">
+                    +{subscribers.length - 4}
+                  </span>
+                )}
+              </span>
+            ) : (
+              <span className="flex size-6 items-center justify-center rounded-full border border-dashed border-muted-foreground/40 text-muted-foreground">
+                <Users size={12} />
+              </span>
+            )}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-64 p-2">
+          <Input
+            value={search}
+            onChange={setSearch}
+            size="sm"
+            placeholder={t('subscribe.add_placeholder')}
+            ariaLabel={t('subscribe.add_placeholder')}
+          />
+          <div className="mt-2 max-h-64 overflow-y-auto">
+            {humans.length === 0 && bots.length === 0 && (
+              <p className="px-2 py-3 text-center text-12 text-muted-foreground">{t('subscribe.no_results')}</p>
+            )}
+            {humans.length > 0 && (
+              <>
+                <div className="px-2 pb-1 pt-1.5 text-11 font-medium text-muted-foreground">{t('subscribe.members_group')}</div>
+                {humans.map((m) => row(m.user_id, 'member', m.display_name || m.username))}
+              </>
+            )}
+            {bots.length > 0 && (
+              <>
+                <div className="px-2 pb-1 pt-1.5 text-11 font-medium text-muted-foreground">
+                  {t('subscribe.employees_group')}
+                </div>
+                {bots.map((e) => row(e.id, 'employee', e.name))}
+              </>
+            )}
+          </div>
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+}

@@ -1,0 +1,81 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const { upload } = vi.hoisted(() => ({ upload: vi.fn() }));
+
+vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() }, shell: {} }));
+vi.mock('../../security/trustedAppRenderer.js', () => ({ assertTrustedAppRendererEvent: vi.fn() }));
+vi.mock('../teamEvents.js', () => ({ teamEventStream: { start: vi.fn() } }));
+vi.mock('../../awb/fsBridge.js', () => ({ getAwbUploadMaxBytes: async () => 1024 * 1024 * 1024 }));
+vi.mock('../../awb/importLocalFolder.js', () => ({ describeTooLarge: () => 'too large' }));
+vi.mock('../../logger.js', () => ({
+  createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
+}));
+vi.mock('../teamHttp.js', () => {
+  class TeamHttpError extends Error {
+    constructor(
+      message: string,
+      readonly code: string,
+      readonly status: number,
+    ) {
+      super(message);
+    }
+  }
+  return {
+    TEAM_METHODS: ['GET'],
+    TeamHttpError,
+    assertTeamPath: (p: string) => p,
+    teamDownloadBlob: vi.fn(),
+    teamRequest: vi.fn(),
+    teamUploadBlob: upload,
+  };
+});
+
+import { uploadFolderAsBlob } from '../ipc';
+
+const dirs: string[] = [];
+async function tmpDir(): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'team-upload-'));
+  dirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  upload.mockReset();
+  await Promise.all(dirs.splice(0).map((d) => fs.rm(d, { recursive: true, force: true })));
+});
+
+describe('uploadFolderAsBlob', () => {
+  it('zips the folder without node_modules and uploads it as <name>.zip', async () => {
+    const root = path.join(await tmpDir(), 'chip-proj');
+    await fs.mkdir(path.join(root, 'src'), { recursive: true });
+    await fs.mkdir(path.join(root, 'node_modules', 'dep'), { recursive: true });
+    await fs.writeFile(path.join(root, 'src', 'top.v'), 'module top; endmodule\n');
+    await fs.writeFile(path.join(root, 'node_modules', 'dep', 'index.js'), 'x');
+    upload.mockResolvedValue({ id: 'tblob_1' });
+
+    expect(await uploadFolderAsBlob('tsp', root)).toEqual({ id: 'tblob_1' });
+    const [spaceId, file] = upload.mock.calls[0] as [string, { filename: string; contentType: string; data: Buffer }];
+    expect(spaceId).toBe('tsp');
+    expect(file.filename).toBe('chip-proj.zip');
+    expect(file.contentType).toBe('application/zip');
+    expect(file.data.subarray(0, 2).toString()).toBe('PK');
+    expect(file.data.includes(Buffer.from('src/top.v'))).toBe(true);
+    expect(file.data.includes(Buffer.from('node_modules'))).toBe(false);
+  });
+
+  it('uploads a valid empty zip for an empty folder and rejects a missing one', async () => {
+    const root = await tmpDir();
+    upload.mockResolvedValue({ id: 'tblob_2' });
+    await uploadFolderAsBlob('tsp', root);
+    const file = upload.mock.calls[0][1] as { data: Buffer };
+    expect(file.data.length).toBe(22);
+    expect(file.data.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+
+    await expect(uploadFolderAsBlob('tsp', path.join(root, 'nope'))).rejects.toThrow('folder not found');
+    await expect(uploadFolderAsBlob('', root)).rejects.toThrow('spaceId required');
+  });
+});

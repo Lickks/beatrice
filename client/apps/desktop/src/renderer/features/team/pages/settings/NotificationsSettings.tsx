@@ -1,5 +1,77 @@
-import { TeamPlaceholder } from '../../components/TeamPage';
+/**
+ * 设置·通知（照 Multica notifications-tab）：6 个收件箱通知组的开关，按团队空间、按人保存。
+ * 关掉的组仍记在任务动态里，只是不进收件箱；表情、子任务全部结束等少数类型始终投递。
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { Switch } from '@/components/ui/switch';
+import { toast } from '@/lib/toast';
+
+import { teamApi } from '../../api';
+import { useTeamSpaceId } from '../../nav';
+
+export const NOTIFICATION_GROUPS = [
+  'assignments',
+  'status_changes',
+  'comments',
+  'mentions',
+  'updates',
+  'agent_activity',
+] as const;
+
+type Prefs = Partial<Record<(typeof NOTIFICATION_GROUPS)[number], 'all' | 'muted'>>;
 
 export function NotificationsSettings() {
-  return <TeamPlaceholder />;
+  const { t } = useTranslation('teamInbox');
+  const spaceId = useTeamSpaceId();
+  const path = `/team/v1/spaces/${encodeURIComponent(spaceId)}/notification-preferences`;
+  const [prefs, setPrefs] = useState<Prefs | null>(null);
+
+  const load = useCallback(() => {
+    teamApi
+      .get<{ preferences?: Prefs }>(path)
+      .then((res) => setPrefs(res?.preferences ?? {}))
+      .catch(() => setPrefs({}));
+  }, [path]);
+  useEffect(load, [load]);
+
+  const toggle = async (key: (typeof NOTIFICATION_GROUPS)[number], enabled: boolean) => {
+    if (!prefs) return;
+    const next: Prefs = { ...prefs };
+    if (enabled) delete next[key];
+    else next[key] = 'muted';
+    setPrefs(next);
+    try {
+      await teamApi.put(path, { preferences: next });
+    } catch {
+      toast.error(t('settings.failed'));
+      load();
+    }
+  };
+
+  return (
+    <div className="mx-auto flex max-w-2xl flex-col gap-4 p-6">
+      <div>
+        <h2 className="text-sm font-medium">{t('settings.title')}</h2>
+        <p className="mt-1 text-13 text-muted-foreground">{t('settings.description')}</p>
+      </div>
+      <div className="divide-y divide-[var(--border-default)] rounded-xl border border-[var(--border-default)]">
+        {NOTIFICATION_GROUPS.map((key) => (
+          <div key={key} className="flex items-center gap-4 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-13 font-medium">{t(`settings.groups.${key}.label`)}</div>
+              <div className="mt-0.5 text-12 text-muted-foreground">{t(`settings.groups.${key}.description`)}</div>
+            </div>
+            <Switch
+              checked={prefs ? prefs[key] !== 'muted' : true}
+              disabled={!prefs}
+              aria-label={t(`settings.groups.${key}.label`)}
+              onCheckedChange={(checked) => void toggle(key, checked)}
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }

@@ -1,0 +1,243 @@
+/** 任务、评论、运行的接口形状（与控制面 awb_cp/team/issues.py、comments.py、runs.py 一致）。 */
+
+export type ActorType = 'member' | 'employee' | 'squad' | 'system';
+export type IssuePriority = 'urgent' | 'high' | 'medium' | 'low' | 'none';
+export type StatusCategory = 'unstarted' | 'started' | 'done' | 'closed';
+
+export interface TeamLabel {
+  id: string;
+  space_id: string;
+  name: string;
+  color: string;
+  description: string;
+}
+
+export interface TeamStatus {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  category: StatusCategory;
+  color: string;
+  icon: string;
+  is_system: boolean;
+  position: number;
+  archived_at: string | null;
+}
+
+export type PropertyType =
+  | 'text'
+  | 'number'
+  | 'select'
+  | 'multi_select'
+  | 'date'
+  | 'checkbox'
+  | 'url'
+  | 'actor'
+  | 'multi_actor';
+
+export interface PropertyOption {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface TeamProperty {
+  id: string;
+  space_id: string;
+  name: string;
+  type: PropertyType;
+  description: string;
+  config: { options?: PropertyOption[] };
+  position: number;
+  archived_at: string | null;
+}
+
+export interface TeamAttachment {
+  id: string;
+  blob_id: string;
+  issue_id: string | null;
+  comment_id: string | null;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  uploader_type: string;
+  uploader_id: string;
+  created_at: string;
+}
+
+export interface TeamReaction {
+  id: string;
+  target_type: 'comment' | 'issue';
+  target_id: string;
+  actor_type: string;
+  actor_id: string;
+  emoji: string;
+  created_at: string;
+}
+
+export interface TeamIssue {
+  id: string;
+  space_id: string;
+  number: number;
+  identifier: string;
+  title: string;
+  description: string;
+  status: string;
+  status_category: StatusCategory | null;
+  status_name: string;
+  priority: IssuePriority;
+  assignee_type: ActorType | null;
+  assignee_id: string | null;
+  creator_type: ActorType;
+  creator_id: string;
+  parent_id: string | null;
+  stage: number | null;
+  project_id: string | null;
+  position: number;
+  start_date: string | null;
+  due_date: string | null;
+  properties: Record<string, unknown>;
+  labels: TeamLabel[];
+  revision: number;
+  last_activity_at: string;
+  created_at: string;
+  updated_at: string;
+  attachments?: TeamAttachment[];
+  reactions?: TeamReaction[];
+}
+
+export interface TriggerOutcome {
+  target_type: string;
+  target_id: string;
+  status: 'queued' | 'coalesced' | 'deferred' | 'steered' | 'blocked';
+  reason_code: string;
+}
+
+export interface TeamComment {
+  id: string;
+  issue_id: string;
+  space_id: string;
+  author_type: ActorType;
+  author_id: string;
+  content: string;
+  type: 'comment' | 'progress_update' | 'status_change' | 'system';
+  parent_id: string | null;
+  thread_root_id: string;
+  resolved_at: string | null;
+  resolved_by_type: string | null;
+  resolved_by_id: string | null;
+  conclusion_comment_id: string | null;
+  source_run_id: string | null;
+  revision: number;
+  deleted_at: string | null;
+  created_at: string;
+  updated_at: string;
+  reactions: TeamReaction[];
+  attachments: TeamAttachment[];
+  trigger_outcomes?: TriggerOutcome[];
+}
+
+export interface ActivityEntry {
+  type: 'activity';
+  id: string;
+  issue_id: string;
+  actor_type: ActorType;
+  actor_id: string;
+  action: string;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export type TimelineEntry = ActivityEntry | (TeamComment & { comment_type: TeamComment['type']; type: 'comment' });
+
+export interface TeamMember {
+  user_id: string;
+  role: 'owner' | 'admin' | 'member';
+  username: string;
+  display_name: string;
+}
+
+export interface TeamEmployeeLite {
+  id: string;
+  name: string;
+  avatar: string;
+  owner_id: string;
+  archived_at: string | null;
+  can_invoke?: boolean;
+}
+
+export interface TeamSquadLite {
+  id: string;
+  name: string;
+  archived_at?: string | null;
+}
+
+export interface TeamProjectLite {
+  id: string;
+  title: string;
+  icon: string;
+}
+
+export type RunStatus =
+  | 'deferred'
+  | 'queued'
+  | 'dispatched'
+  | 'waiting_local_directory'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export interface TeamRun {
+  id: string;
+  space_id: string;
+  employee_id: string;
+  employee_name: string;
+  kind: string;
+  issue_id: string | null;
+  status: RunStatus;
+  trigger_source: string;
+  trigger_comment_id: string | null;
+  trigger_summary: string | null;
+  attempt: number;
+  failure_reason: string | null;
+  error: string | null;
+  cancelled_by_type: string | null;
+  cancelled_by_id: string | null;
+  cancelled_by_name: string;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  supplements?: TeamSupplement[];
+  result_output?: string | null;
+}
+
+export interface TeamSupplement {
+  id: string;
+  run_id: string;
+  comment_id: string;
+  status: 'pending' | 'delivering' | 'delivered' | 'failed';
+  failure_reason: string | null;
+  delivered_at: string | null;
+}
+
+export interface TeamRunMessage {
+  run_id: string;
+  seq: number;
+  type: string;
+  tool: string | null;
+  call_id: string | null;
+  content: string | null;
+  input: unknown;
+  output: string | null;
+  created_at?: string;
+}
+
+export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = [
+  'deferred',
+  'queued',
+  'dispatched',
+  'waiting_local_directory',
+  'running',
+];

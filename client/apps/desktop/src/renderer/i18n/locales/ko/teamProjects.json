@@ -1,1 +1,102 @@
-{}
+{
+  "page": {
+    "title": "프로젝트",
+    "new": "새 프로젝트",
+    "search": "프로젝트 검색",
+    "empty": "아직 프로젝트가 없습니다. 프로젝트는 관련 작업을 하나의 목표로 묶습니다.",
+    "noMatch": "일치하는 프로젝트가 없습니다",
+    "rowMenu": "프로젝트 작업"
+  },
+  "field": {
+    "title": "이름",
+    "icon": "아이콘",
+    "description": "설명",
+    "status": "상태",
+    "priority": "우선순위",
+    "lead": "리드",
+    "startDate": "시작일",
+    "dueDate": "마감일",
+    "progress": "진행률",
+    "issues": "작업 수",
+    "createdAt": "생성일"
+  },
+  "status": {
+    "planned": "계획됨",
+    "in_progress": "진행 중",
+    "paused": "일시 중지",
+    "completed": "완료",
+    "cancelled": "취소됨"
+  },
+  "priority": {
+    "urgent": "긴급",
+    "high": "높음",
+    "medium": "보통",
+    "low": "낮음",
+    "none": "우선순위 없음"
+  },
+  "lead": {
+    "none": "리드 없음",
+    "members": "멤버",
+    "employees": "디지털 직원"
+  },
+  "action": {
+    "cancel": "취소",
+    "save": "저장",
+    "create": "만들기",
+    "remove": "제거",
+    "delete": "삭제",
+    "deleteTitle": "프로젝트 \"{{name}}\"을(를) 삭제할까요?",
+    "deleteHint": "작업은 팀 스페이스에 남고 프로젝트와의 연결만 해제됩니다. 설명, 상태, 리소스는 영구 삭제됩니다.",
+    "pin": "사이드바에 고정",
+    "unpin": "고정 해제",
+    "edit": "편집"
+  },
+  "detail": {
+    "properties": "속성",
+    "descriptionHint": "프로젝트 컨텍스트로서 이 프로젝트의 모든 실행에서 디지털 직원에게 전달됩니다.",
+    "noDescription": "설명 없음",
+    "notFound": "프로젝트가 없거나 삭제되었습니다.",
+    "issues": "작업",
+    "newIssue": "새 작업",
+    "newIssuePlaceholder": "작업 제목",
+    "noIssues": "이 프로젝트에는 아직 작업이 없습니다"
+  },
+  "resource": {
+    "title": "리소스",
+    "add": "리소스 추가",
+    "edit": "리소스 편집",
+    "remove": "리소스 제거",
+    "none": "리소스가 없습니다. Git 저장소, 폴더 또는 SSH 프로젝트를 추가해야 디지털 직원이 어디서 일할지 압니다.",
+    "choice": {
+      "git": "Git 저장소",
+      "upload": "로컬 폴더",
+      "empty": "빈 폴더",
+      "ssh": "SSH 프로젝트"
+    },
+    "gitUrl": "Git URL",
+    "gitHint": "디지털 직원 자신의 워크스페이스에 그 직원의 자격 증명(GITLAB_TOKEN 또는 ~/.ssh)으로 clone 합니다. URL에 토큰을 넣지 마세요.",
+    "gitRef": "브랜치, 태그 또는 커밋 (선택)",
+    "folder": "폴더",
+    "uploadHint": "폴더를 zip으로 묶어 업로드합니다(node_modules, 빌드 결과물 등 제외). 디지털 직원마다 각자의 사본을 받습니다.",
+    "pickFolder": "폴더 선택…",
+    "emptyHint": "디지털 직원의 워크스페이스에 빈 폴더를 만듭니다.",
+    "host": "SSH 호스트",
+    "hostHint": "호스트는 디지털 직원별로 등록합니다. 디지털 직원 설정 페이지에서 SSH 호스트를 등록하세요.",
+    "dir": "디렉터리",
+    "dirHint": "원격 머신의 절대 경로.",
+    "label": "이름 (선택)",
+    "kind": {
+      "git": "AWB · Git",
+      "upload": "AWB · 업로드",
+      "empty": "AWB · 빈 폴더",
+      "ssh": "SSH"
+    },
+    "type": "리소스 유형"
+  },
+  "mode": {
+    "worktree": "병렬",
+    "in_place": "제자리",
+    "worktreeHint": "작업마다 브랜치 agent/<디지털 직원>/<작업>의 worktree를 만들어 여러 실행을 동시에 진행할 수 있습니다.",
+    "in_placeHint": "폴더에서 직접 작업합니다. 한 번에 하나만 실행되고 나중 실행은 대기합니다."
+  }
+}
