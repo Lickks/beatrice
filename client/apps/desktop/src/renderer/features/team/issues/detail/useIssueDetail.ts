@@ -1,20 +1,16 @@
 /**
  * 任务详情页的数据：任务本身、时间线（评论 + 动态）、运行、子任务、插话回执。
  * 收到和这个任务相关的实时事件就重取对应部分。
- * 时间线分页：先取最近 50 个单元（一条动态或一整条讨论），loadMoreTimeline 用 next_before 往前翻；
- * 实时重取时按已加载的单元数整段重取，翻过的页不会丢。
+ * 时间线照 Multica 不分页，一次全取（服务端评论、动态各留最新 2000 条）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { decodeTeamError, qs, teamApi } from '../../api';
+import { decodeTeamError, teamApi } from '../../api';
 import { useTeamEvents } from '../../events';
 import type { TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
 
-const TIMELINE_PAGE = 50;
-
-interface TimelinePage {
+interface TimelineResult {
   entries: TimelineEntry[];
-  next_before?: string | null;
 }
 
 export interface ChildrenResult {
@@ -26,10 +22,6 @@ export function useIssueDetail(issueId: string) {
   const [issue, setIssue] = useState<TeamIssue | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [entries, setEntries] = useState<TimelineEntry[]>([]);
-  const [nextBefore, setNextBefore] = useState<string | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
-  /** 已加载的单元数（重取时整段取回） */
-  const loaded = useRef(TIMELINE_PAGE);
   const [runs, setRuns] = useState<TeamRun[]>([]);
   const [children, setChildren] = useState<ChildrenResult>({ issues: [], groups: [] });
   /** comment_id → 插话回执（supplement:updated 实时更新） */
@@ -49,26 +41,10 @@ export function useIssueDetail(issueId: string) {
   }, [issueId]);
   const loadTimeline = useCallback(() => {
     teamApi
-      .get<TimelinePage>(`/team/v1/issues/${issueId}/timeline${qs({ limit: loaded.current })}`)
-      .then((v) => {
-        setEntries(v.entries ?? []);
-        setNextBefore(v.next_before ?? null);
-      })
+      .get<TimelineResult>(`/team/v1/issues/${issueId}/timeline`)
+      .then((v) => setEntries(v.entries ?? []))
       .catch(() => {});
   }, [issueId]);
-  const loadMoreTimeline = useCallback(() => {
-    if (!nextBefore || loadingMore) return;
-    setLoadingMore(true);
-    teamApi
-      .get<TimelinePage>(`/team/v1/issues/${issueId}/timeline${qs({ limit: TIMELINE_PAGE, before: nextBefore })}`)
-      .then((v) => {
-        loaded.current += TIMELINE_PAGE;
-        setEntries((cur) => [...(v.entries ?? []), ...cur.filter((e) => !(v.entries ?? []).some((x) => x.id === e.id))]);
-        setNextBefore(v.next_before ?? null);
-      })
-      .catch(() => {})
-      .finally(() => setLoadingMore(false));
-  }, [issueId, nextBefore, loadingMore]);
   const loadRuns = useCallback(() => {
     teamApi
       .get<TeamRun[]>(`/team/v1/issues/${issueId}/runs`)
@@ -108,8 +84,6 @@ export function useIssueDetail(issueId: string) {
   useEffect(() => {
     setIssue(null);
     setEntries([]);
-    setNextBefore(null);
-    loaded.current = TIMELINE_PAGE;
     setRuns([]);
     setSupplements({});
     refresh();
@@ -167,8 +141,5 @@ export function useIssueDetail(issueId: string) {
     loadIssue,
     loadTimeline,
     loadRuns,
-    hasMoreTimeline: Boolean(nextBefore),
-    loadingMoreTimeline: loadingMore,
-    loadMoreTimeline,
   };
 }

@@ -311,9 +311,5 @@
     "sourceChanged": "The source changed or is unavailable. Your saved quote is kept.",
     "targetDeleted": "The reply target was deleted. Remove all annotations in this draft, then annotate a remaining comment to start a new reply.",
     "selectionFailed": "Could not capture the selection. Select text within one comment or description and try again."
-  },
-  "timeline": {
-    "loadMore": "Load earlier activity",
-    "loading": "Loading…"
   }
 }

@@ -140,13 +140,6 @@ describe('selection annotations on comments', () => {
     expect(screen.getByText('annotation.targetDeleted')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(true);
   });
-
-  it('loads earlier timeline pages from the top button', () => {
-    const more = vi.fn();
-    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} hasMore onLoadMore={more} />);
-    fireEvent.click(screen.getByRole('button', { name: 'timeline.loadMore' }));
-    expect(more).toHaveBeenCalled();
-  });
 });
 
 describe('comment draft', () => {
@@ -191,22 +184,17 @@ describe('mention chips', () => {
   });
 });
 
-describe('timeline pagination', () => {
-  it('fetches the latest page, then older pages with next_before, and refetches everything loaded', async () => {
+describe('timeline', () => {
+  it('fetches the whole timeline in one request, without paging', async () => {
     get.mockImplementation(async (path: string) => {
-      if (path.includes('/timeline') && path.includes('before=')) return { entries: [comment({ id: 'old', thread_root_id: 'old' })], next_before: null };
-      if (path.includes('/timeline')) return { entries: [comment({})], next_before: 'cursor|x' };
+      if (path.includes('/timeline')) return { entries: [comment({ id: 'old', thread_root_id: 'old' }), comment({})], truncated: null };
       return path.endsWith('/runs') ? [] : { id: 'i1' };
     });
     const { result } = renderHook(() => useIssueDetail('i1'));
-    await waitFor(() => expect(result.current.hasMoreTimeline).toBe(true));
-    expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline?limit=50');
-    await act(async () => result.current.loadMoreTimeline());
-    expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline?limit=50&before=cursor%7Cx');
     await waitFor(() => expect(result.current.entries.map((e) => e.id)).toEqual(['old', 'c1']));
-    expect(result.current.hasMoreTimeline).toBe(false);
+    expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline');
     act(() => result.current.loadTimeline());
-    expect(get).toHaveBeenLastCalledWith('/team/v1/issues/i1/timeline?limit=100');
+    expect(get).toHaveBeenLastCalledWith('/team/v1/issues/i1/timeline');
   });
 });
 

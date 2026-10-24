@@ -7,7 +7,7 @@
  * 时间线分页：滚到顶（或点「加载更早的动态」）往前翻一页。
  */
 import { CheckCircle2, ChevronDown, ChevronRight, MessageSquareReply, MoreHorizontal, SmilePlus, Star } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -546,58 +546,18 @@ function Thread({
   );
 }
 
-/** 时间线顶部：用户往上滚到这里就加载更早的一页；没有 IntersectionObserver（测试）时只有按钮。 */
-function LoadEarlier({ loading, onLoad }: { loading?: boolean; onLoad: () => void }) {
-  const { t } = useTranslation('teamIssues');
-  const ref = useRef<HTMLButtonElement>(null);
-  const load = useRef(onLoad);
-  load.current = onLoad;
-  useEffect(() => {
-    if (!ref.current || typeof IntersectionObserver === 'undefined') return;
-    // 开始观察时会先报一次当前状态：打开任务时它本来就在视口里不算，否则一打开就把更早的全翻出来
-    let initial = true;
-    const io = new IntersectionObserver((list) => {
-      if (initial) {
-        initial = false;
-        return;
-      }
-      if (list.some((x) => x.isIntersecting)) load.current();
-    });
-    io.observe(ref.current);
-    return () => io.disconnect();
-  }, []);
-  return (
-    <button
-      ref={ref}
-      type="button"
-      disabled={loading}
-      className="w-full py-1 text-center text-xs text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
-      onClick={onLoad}
-    >
-      {loading ? t('timeline.loading') : t('timeline.loadMore')}
-    </button>
-  );
-}
-
 export function Timeline({
   issue,
   entries,
   runs,
   supplements,
   onChanged,
-  hasMore,
-  loadingMore,
-  onLoadMore,
 }: {
   issue: TeamIssue;
   entries: TimelineEntry[];
   runs: TeamRun[];
   supplements: Record<string, TeamSupplement>;
   onChanged: () => void;
-  /** 还有更早的（服务端 next_before 非空） */
-  hasMore?: boolean;
-  loadingMore?: boolean;
-  onLoadMore?: () => void;
 }) {
   const comments = entries.filter((e): e is CommentEntry => e.type === 'comment');
   const replies = new Map<string, TeamComment[]>();
@@ -606,7 +566,6 @@ export function Timeline({
   }
   return (
     <div role="feed">
-      {hasMore && onLoadMore && <LoadEarlier loading={loadingMore} onLoad={onLoadMore} />}
       {mergeHandoffs(entries).map((e) => {
         if (e.type === 'activity') return <ActivityLine key={e.id} entry={e} />;
         if (e.id !== e.thread_root_id) return null;

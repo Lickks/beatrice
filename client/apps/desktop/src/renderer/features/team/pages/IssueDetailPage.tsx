@@ -303,9 +303,6 @@ function DetailBody({ issueId, extraActions }: { issueId: string; extraActions?:
             runs={detail.runs}
             supplements={detail.supplements}
             onChanged={detail.loadTimeline}
-            hasMore={detail.hasMoreTimeline}
-            loadingMore={detail.loadingMoreTimeline}
-            onLoadMore={detail.loadMoreTimeline}
           />
           <div className="mt-3">
             <CommentComposer issue={issue} runs={detail.runs} onSent={detail.loadTimeline} />

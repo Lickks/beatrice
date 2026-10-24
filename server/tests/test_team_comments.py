@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import quote
 
 from sqlalchemy import select
 
@@ -212,20 +211,32 @@ def test_timeline_merges_comments_and_activity() -> None:
     assert entries[2]["details"] == {"from": "todo", "to": "in_progress"}
 
 
-def test_timeline_cursor_pages_keep_threads_whole() -> None:
+def test_timeline_returns_everything_and_caps_each_kind_keeping_threads_whole(monkeypatch) -> None:
+    from awb_cp.team import comments as team_comments
+
     e = Env()
-    roots = [e.post(content=f"c{i}") for i in range(4)]
-    e.post(content="late reply", parent_id=roots[0]["id"])
     path = f"/issues/{e.issue['id']}/timeline"
-    # 单元按时间：created（动态）、c0（连同回复）、c1、c2、c3
-    page = e.req("GET", f"{path}?limit=2").json()["result"]
-    assert [x.get("content") for x in page["entries"]] == ["c2", "c3"]
-    page = e.req("GET", f"{path}?limit=2&before={quote(page['next_before'])}").json()["result"]
-    assert [x.get("content") for x in page["entries"]] == ["c0", "c1", "late reply"]
-    page = e.req("GET", f"{path}?limit=2&before={quote(page['next_before'])}").json()["result"]
-    assert [x.get("action") for x in page["entries"]] == ["created"] and page["next_before"] is None
-    full = e.req("GET", path).json()["result"]
-    assert len(full["entries"]) == 6 and full["next_before"] is None
+    roots = [e.post(content=f"c{i}") for i in range(3)]
+    e.post(content="late reply", parent_id=roots[0]["id"])
+    full = e.req("GET", f"{path}?limit=1&before=x").json()["result"]  # 旧的分页参数不再起作用
+    assert [x.get("content") or x.get("action") for x in full["entries"]] == ["created", "c0", "c1", "c2", "late reply"]
+    assert full["truncated"] is None
+
+    # 上限 3：评论留最新 3 条（c1、c2、late reply），late reply 的根 c0 被截掉 → 预算够就补回来
+    monkeypatch.setattr(team_comments, "TIMELINE_HARD_CAP", 3)
+    capped = e.req("GET", path).json()["result"]
+    assert [x.get("content") for x in capped["entries"] if x["type"] == "comment"] == ["c0", "c1", "c2", "late reply"]
+    assert capped["truncated"] == "comment"
+    # 预算不够补全 → 这条讨论整条不给
+    monkeypatch.setattr(team_comments, "THREAD_CONTEXT_BUDGET", 0)
+    capped = e.req("GET", path).json()["result"]
+    assert [x.get("content") for x in capped["entries"] if x["type"] == "comment"] == ["c1", "c2"]
+    # 动态单独计数
+    for status in ("in_progress", "done", "todo"):
+        e.req("PATCH", f"/issues/{e.issue['id']}", json={"status": status})
+    capped = e.req("GET", path).json()["result"]
+    assert [x["action"] for x in capped["entries"] if x["type"] == "activity"] == ["status_changed"] * 3
+    assert capped["truncated"] == "activity,comment"
 
 
 def test_quoted_mentions_escaped_by_client_do_not_parse() -> None:
