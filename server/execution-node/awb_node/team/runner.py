@@ -230,6 +230,7 @@ class RunExecution(threading.Thread):
             if self.cancelled.is_set() or result.interrupted:
                 self.runner.cp.post(f"/node/v1/runs/{self.run_id}/complete", {**body, "output": result.output})
             elif result.failure_reason:
+                log.warning("team run %s failed: %s %s", self.run_id, result.failure_reason, (result.error or "")[:500])
                 self.runner.cp.post(f"/node/v1/runs/{self.run_id}/fail",
                                     {**body, "failure_reason": result.failure_reason, "error": result.error or ""})
             else:

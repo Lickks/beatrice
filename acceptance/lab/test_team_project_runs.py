@@ -67,7 +67,7 @@ def test_employee_pushes_task_branch_on_git_resource(cp: Cp, me: Node, engine: s
                                        f"`{secret}.txt` whose only content is `{secret}`, commit it, and push the "
                                        "current branch to origin. Do nothing else."))
         run = wait_run(me, issue["id"])
-        assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+        assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
         branch = f"agent/{seg(emp['username'])}/{seg(issue['identifier'])}"
         refs = git_sh(f"git --git-dir={bare} for-each-ref --format='%(refname:short)' refs/heads")
         assert branch in refs.split(), f"bare 仓库里没有任务分支 {branch}: {refs}"
@@ -99,7 +99,7 @@ def test_employee_writes_file_on_ssh_resource(cp: Cp, me: Node, engine: str) -> 
                                            f"`{remote_dir}/{secret}.txt` whose only content is `{secret}`. "
                                            "Do nothing else."))
             run = wait_run(me, issue["id"])
-            assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+            assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
             rc, out = target_sh(f"cat {remote_dir}/{secret}.txt")
             assert rc == 0 and out.strip() == secret, f"靶机上没有写着暗号的文件: {rc} {out!r:.200}"
     finally:
