@@ -30,6 +30,9 @@ vi.mock('../issues/catalog', () => ({
 
 import { buildWakeupInput, controlKind, describeTrigger, emptyDraft, wakeupState, type Wakeup } from '../wakeups/model';
 import { WakeupsSection } from '../wakeups/WakeupsSection';
+import { WakeupCardCue } from '../wakeups/WakeupCardCue';
+import { primaryWakeup, WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
+import { waitingText, wakeupHeadline } from '../wakeups/model';
 import { WorkspaceWakeups } from '../wakeups/WorkspaceWakeups';
 import { WakeupsSettings } from '../pages/settings/WakeupsSettings';
 
@@ -180,5 +183,60 @@ describe('WakeupsSettings', () => {
     await waitFor(() =>
       expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { system_wakeup_child_done_instruction: 'wrap up' } }),
     );
+  });
+});
+
+describe('wakeup visibility', () => {
+  it('says what an issue waits for', () => {
+    expect(waitingText(t, rule())).toBe('wait.reply_any');
+    expect(waitingText(t, rule({ filter_actor_type: 'member', filter_actor_name: 'Bob' }))).toBe('wait.reply_from(Bob)');
+    expect(waitingText(t, rule({ event_types: ['run.completed', 'run.failed', 'run.cancelled'] }))).toBe('wait.run_end_any');
+    expect(waitingText(t, rule({ condition: { type: 'pull_request', event: 'merged' } }))).toBe('wait.pr_merged');
+    expect(waitingText(t, rule({ event_types: ['comment.resolved'] }))).toBe('wait.event');
+    expect(wakeupHeadline(t, rule())).toBe('wait.header(Emacs,wait.reply_any)');
+  });
+
+  it('picks event rules first, then the soonest schedule, then a paused rule', () => {
+    const later = rule({ id: 'a', kind: 'at', next_fire_at: '2026-10-25T10:00:00Z' });
+    const sooner = rule({ id: 'b', kind: 'at', next_fire_at: '2026-10-24T12:00:00Z' });
+    expect(primaryWakeup([later, sooner])?.rule.id).toBe('b');
+    expect(primaryWakeup([later, rule({ id: 'e' })])?.rule.id).toBe('e');
+    const paused = primaryWakeup([rule({ id: 'p', enabled: false, paused_reason: 'loop' })]);
+    expect(paused?.paused).toBe(true);
+    expect(primaryWakeup([rule({ enabled: false })])).toBeNull();
+  });
+
+  it('header chip shows the primary rule with a count and opens the section', async () => {
+    api.get.mockResolvedValue([rule(), rule({ id: 'w2', kind: 'at', next_fire_at: '2026-10-25T10:00:00Z' })]);
+    const onOpen = vi.fn();
+    render(<WakeupHeaderChip issueId="i1" onOpen={onOpen} />);
+    const chip = await screen.findByTestId('wakeup-header-chip');
+    expect(chip.textContent).toContain('wait.header(Emacs,wait.reply_any)');
+    expect(chip.textContent).toContain('+1');
+    fireEvent.click(chip);
+    expect(onOpen).toHaveBeenCalled();
+    expect(api.get).toHaveBeenCalledWith('/team/v1/issues/i1/wakeups');
+  });
+
+  it('card cue shows the first preview and the paused warning from the shared space summaries', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s9/wakeup-summaries')
+        return { i1: { active_count: 3, event_count: 1, previews: [rule()] } };
+      if (path === '/team/v1/spaces/s9/wakeups/paused') return [{ issue_id: 'i2', id: 'w9', paused_reason: 'rate' }];
+      return [];
+    });
+    render(
+      <>
+        <WakeupCardCue issue={{ id: 'i1', space_id: 's9' }} />
+        <WakeupCardCue issue={{ id: 'i2', space_id: 's9' }} />
+        <WakeupCardCue issue={{ id: 'i3', space_id: 's9' }} />
+      </>,
+    );
+    await waitFor(() => expect(screen.getAllByTestId('wakeup-cue')).toHaveLength(2));
+    const [first, second] = screen.getAllByTestId('wakeup-cue');
+    expect(first.textContent).toBe('wait.reply_any+2');
+    expect(second.textContent).toBe('wait.paused');
+    // 三张卡只取一次
+    expect(api.get.mock.calls.filter((c) => String(c[0]).endsWith('/wakeup-summaries'))).toHaveLength(1);
   });
 });

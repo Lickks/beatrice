@@ -132,8 +132,12 @@ export const EVENT_TYPES = [
   'comment.created',
   'comment.updated',
   'comment.deleted',
+  'comment.resolved',
+  'comment.unresolved',
   'reaction.added',
+  'reaction.removed',
   'attachment.attached',
+  'attachment.detached',
 ] as const;
 
 export const isActiveRun = (status?: string | null) => !!status && ACTIVE_RUN.includes(status);
@@ -228,6 +232,49 @@ export function describeTrigger(t: TFunction, w: Wakeup, names: Names = () => ''
   const first = events[0] ? eventLabel(t, events[0], runAgent) : '';
   const label = events.length > 1 ? `${first} ${t('more_events', { count: events.length - 1 })}` : first;
   return w.filter_actor_type ? t('by_actor', { condition: label, agent: w.filter_actor_name || w.filter_actor_id }) : label;
+}
+
+/** 一句话说任务在等什么（卡片小标、标题 chip；Multica wakeup-presentation 的 waiting）。 */
+export function waitingText(t: TFunction, w: Wakeup, names: Names = () => ''): string {
+  const c = w.condition;
+  if (c) {
+    switch (c.type) {
+      case 'issue_field':
+        if (c.field === 'status') return t('wait.status', { status: c.value });
+        if (c.field === 'assignee')
+          return t('wait.assignee', { name: names(c.assignee_type, c.assignee_id) || c.assignee_id });
+        if (c.field === 'label') return t('wait.label', { label: c.label_id });
+        return t('wait.property', { property: c.property_id, value: String(c.value) });
+      case 'children_done':
+        return c.stage ? t('wait.children_stage', { stage: c.stage }) : t('wait.children_all');
+      case 'pull_request':
+        return t(c.event === 'merged' ? 'wait.pr_merged' : 'wait.pr_checks');
+      case 'other_issue':
+        return t(`wait.other_${c.state}`, { issue: c.identifier || t('cond.another_issue') });
+    }
+  }
+  if (w.kind !== 'event') {
+    return w.next_fire_at
+      ? t('wait.time', { time: formatTime(w.next_fire_at), agent: w.employee_name })
+      : describeTrigger(t, w, names);
+  }
+  const events = w.event_types ?? [];
+  if (events.length === 1 && events[0] === 'comment.created') {
+    return w.filter_actor_type
+      ? t('wait.reply_from', { name: w.filter_actor_name || names(w.filter_actor_type, w.filter_actor_id) })
+      : t('wait.reply_any');
+  }
+  if (events.length > 0 && events.every((e) => RUN_END_EVENTS.includes(e))) {
+    return w.filter_employee_name ? t('wait.run_end', { agent: w.filter_employee_name }) : t('wait.run_end_any');
+  }
+  return t('wait.event');
+}
+
+/** 标题里的整句：「<数字员工> 在等……」；定时规则本身已带名字。 */
+export function wakeupHeadline(t: TFunction, w: Wakeup, names: Names = () => ''): string {
+  return w.kind !== 'event' && w.next_fire_at
+    ? waitingText(t, w, names)
+    : t('wait.header', { agent: w.employee_name, what: waitingText(t, w, names) });
 }
 
 export function eventLabel(t: TFunction, event: string, agent?: string): string {

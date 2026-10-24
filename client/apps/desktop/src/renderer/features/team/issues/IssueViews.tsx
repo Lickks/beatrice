@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
+import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { useIssueCatalog } from './catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { ActorAvatar, LabelChips, useStatusLabel } from './pickers';
@@ -117,6 +118,7 @@ export function IssueRow({ issue, onOpen }: { issue: TeamIssue; onOpen: (issue: 
       <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
       <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
       <span className="min-w-0 flex-1 truncate">{issue.title}</span>
+      <WakeupCardCue issue={issue} />
       {issue.labels.length > 0 && (
         <span className="hidden shrink-0 md:flex">
           <LabelChips labels={issue.labels} />
@@ -280,6 +282,7 @@ function IssueCard({
           <DueDate value={issue.due_date} />
         </span>
       )}
+      <WakeupCardCue issue={issue} />
     </button>
   );
 }

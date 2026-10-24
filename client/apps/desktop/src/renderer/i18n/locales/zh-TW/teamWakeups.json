@@ -68,8 +68,12 @@
     "comment_created": "當此任務有新評論時",
     "comment_updated": "當評論被編輯時",
     "comment_deleted": "當評論被刪除時",
+    "comment_resolved": "當討論被標為已解決時",
+    "comment_unresolved": "當討論被重新開啟時",
     "reaction_added": "當新增表態時",
-    "attachment_attached": "當此任務關聯新附件時"
+    "reaction_removed": "當表態被撤銷時",
+    "attachment_attached": "當此任務關聯新附件時",
+    "attachment_detached": "當附件被移除時"
   },
   "rule_states": {
     "waiting": "等待觸發",
@@ -250,5 +254,28 @@
     "instruction_placeholder": "留空則使用內建指令",
     "save": "儲存",
     "save_error": "無法儲存喚醒設定。"
+  },
+  "wait": {
+    "reply_from": "等 {{name}} 回覆",
+    "reply_any": "等回覆",
+    "run_end": "等 {{agent}} 的執行結束",
+    "run_end_any": "等執行結束",
+    "status": "等狀態變為{{status}}",
+    "assignee": "等負責人變為 {{name}}",
+    "label": "等標籤 {{label}}",
+    "property": "等 {{property}} 變為 {{value}}",
+    "children_all": "等子任務完成",
+    "children_stage": "等第 {{stage}} 階段完成",
+    "pr_checks": "等 CI 結束",
+    "pr_merged": "等 PR 合併",
+    "other_done": "等 {{issue}} 完成",
+    "other_ended": "等 {{issue}} 結束",
+    "other_in_review": "等 {{issue}} 進入審核",
+    "event": "等事件發生",
+    "time": "{{time}} 喚醒 {{agent}}",
+    "header": "{{agent}} 在{{what}}",
+    "paused": "喚醒已自動暫停",
+    "open": "查看喚醒",
+    "upcoming": "已開啟 {{count}} 條喚醒規則"
   }
 }

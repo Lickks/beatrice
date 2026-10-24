@@ -461,6 +461,9 @@ function SystemRow({ issueId, rule, onChanged }: { issueId: string; rule: System
   );
 }
 
+/** 标题 chip 点了滚到这里 */
+export const WAKEUPS_SECTION_ID = 'team-issue-wakeups';
+
 export function WakeupsSection({
   issueId,
   closed = false,
@@ -504,7 +507,7 @@ export function WakeupsSection({
   const showSystem = !closed && system && system.observed.total > 0;
 
   return (
-    <section className="border-t border-[var(--border-default)] px-2 py-2" aria-label={t('title')}>
+    <section id={WAKEUPS_SECTION_ID} className="border-t border-[var(--border-default)] px-2 py-2" aria-label={t('title')}>
       <div className="flex items-center gap-1">
         <button
           type="button"

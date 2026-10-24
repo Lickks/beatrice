@@ -68,8 +68,12 @@
     "comment_created": "When someone comments on this issue",
     "comment_updated": "When a comment is edited",
     "comment_deleted": "When a comment is deleted",
+    "comment_resolved": "When a discussion is resolved",
+    "comment_unresolved": "When a discussion is reopened",
     "reaction_added": "When a reaction is added",
-    "attachment_attached": "When a file is attached"
+    "reaction_removed": "When a reaction is removed",
+    "attachment_attached": "When a file is attached",
+    "attachment_detached": "When an attachment is removed"
   },
   "rule_states": {
     "waiting": "Waiting",
@@ -250,5 +254,28 @@
     "instruction_placeholder": "Leave empty to use the built-in instruction",
     "save": "Save",
     "save_error": "Couldn't save the wakeup settings."
+  },
+  "wait": {
+    "reply_from": "waiting for {{name}} to reply",
+    "reply_any": "waiting for a reply",
+    "run_end": "waiting for {{agent}}'s run to end",
+    "run_end_any": "waiting for a run to end",
+    "status": "waiting for status {{status}}",
+    "assignee": "waiting for {{name}} to be assigned",
+    "label": "waiting for label {{label}}",
+    "property": "waiting for {{property}} to be {{value}}",
+    "children_all": "waiting for sub-issues to finish",
+    "children_stage": "waiting for stage {{stage}} to finish",
+    "pr_checks": "waiting for CI to finish",
+    "pr_merged": "waiting for the PR to merge",
+    "other_done": "waiting for {{issue}} to be done",
+    "other_ended": "waiting for {{issue}} to end",
+    "other_in_review": "waiting for {{issue}} to reach review",
+    "event": "waiting for an event",
+    "time": "Wake {{agent}} at {{time}}",
+    "header": "{{agent}} is {{what}}",
+    "paused": "Wakeup paused automatically",
+    "open": "View wakeups",
+    "upcoming": "{{count}} enabled wakeup rules"
   }
 }
