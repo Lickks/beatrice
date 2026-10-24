@@ -5,6 +5,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import * as nodeTest from 'node:test';
 
 export const APP_CHECKOUT = process.env.ACC_APP_CHECKOUT ?? 'D:/Document/项目管理系统/beatrice';
@@ -32,6 +33,7 @@ export const test = (name, opts, fn) => (typeof opts === 'function'
   : nodeTest.test(name, { timeout: CASE_TIMEOUT, ...opts }, fn));
 export const before = (fn) => nodeTest.before(fn, { timeout: HOOK_TIMEOUT });
 export const after = (fn) => nodeTest.after(fn, { timeout: HOOK_TIMEOUT });
+export const afterEach = (fn) => nodeTest.afterEach(fn, { timeout: HOOK_TIMEOUT });
 
 // 每条用例从干净的界面起步：上一条失败时留下的菜单、弹窗、表单先关掉。
 nodeTest.beforeEach(async () => {
@@ -575,6 +577,20 @@ export function presetOpenDialog(filePaths) {
 /** 预设下一次原生「另存为」框选中的保存路径（同上，一次性）。 */
 export function presetSaveDialog(filePath) {
   writeFileSync(`${USER_DATA}/acc-dialog-response.json`, JSON.stringify({ filePath }));
+}
+
+/** 在本机起一个只回这一页 html 的 http 服务，给 agent 用浏览器工具打开（browser 工具只放行 http(s)，不收 data: 网址；
+ * dev 实例和用例在同一台机器上，内置浏览器打得开 127.0.0.1）。用完调 close()。 */
+export async function serveHtml(html) {
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(html);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    url: `http://127.0.0.1:${server.address().port}/acc`,
+    close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }),
+  };
 }
 
 // ── lab 对外接口：准备数据、独立核对 ─────────────────────────────────────────
