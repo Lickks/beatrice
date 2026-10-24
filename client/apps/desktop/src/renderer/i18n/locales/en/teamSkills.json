@@ -13,7 +13,9 @@
     "usedBy": "Digital employees",
     "source": "Source",
     "createdBy": "Created by",
-    "updated": "Updated"
+    "updated": "Updated",
+    "select": "Select {{name}}",
+    "selectAll": "Select all"
   },
   "origin": {
     "manual": "Created in Beatrice",
@@ -119,7 +121,11 @@
     "noneLeft": "Every skill in this team space is already attached.",
     "empty": "No skills attached.",
     "enabled": "{{name}} enabled",
-    "remove": "Detach {{name}}"
+    "remove": "Detach {{name}}",
+    "localTitle": "Skills in its workspace",
+    "localIntro": "Skills that already sit in this digital employee's workspace (~/.claude/skills, ~/.codex/skills, ~/.agents/skills). Turn one off to hide it from this employee from the next run.",
+    "localEmpty": "No skills in its workspace",
+    "localEnabled": "Enable {{name}}"
   },
   "errors": {
     "generic": "Something went wrong. Try again.",
@@ -138,5 +144,23 @@
     "team_skill_file_path_invalid": "Invalid file path.",
     "team_employee_manage_forbidden": "Only the digital employee's owner or a team space owner/admin can change its skills.",
     "team_node_error": "The digital employee's execution node did not respond."
+  },
+  "labels": {
+    "title": "Labels",
+    "add": "Add label",
+    "create": "Create label \"{{name}}\"",
+    "remove": "Remove label {{name}}",
+    "none": "No labels yet"
+  },
+  "batch": {
+    "selected": "{{count}} selected",
+    "clear": "Clear selection",
+    "update": "Update from source",
+    "updateNone": "None of the selected skills came from GitHub, Skills.sh or ClawHub, or you can't manage them",
+    "updateTitle": "Update {{count}} skills from source",
+    "updateDesc": "Their SKILL.md and all files are downloaded again and replaced; digital employees keep them attached.",
+    "updateSkipped": "{{count}} can't be updated (created by hand, copied from a workspace, or no permission) and will be skipped.",
+    "updated": "Updated {{count}} skills",
+    "partial": "Updated {{count}}, {{failed}} failed"
   }
 }

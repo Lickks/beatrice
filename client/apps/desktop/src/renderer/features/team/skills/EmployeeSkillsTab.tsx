@@ -1,6 +1,7 @@
 /**
  * 数字员工详情的 Skills 页签（照 Multica agents/components/tabs/skills-tab + skill-add-dialog）：
  * 已挂的团队空间 skill 与启用开关、卸载；「添加 Skill」从团队空间里挑没挂的。
+ * 下面是它工位里自带的 skill（~/.claude/skills、~/.codex/skills、~/.agents/skills），可以对这个数字员工停用。
  * 能不能改看 `canManage`（数字员工所有者、空间 owner/admin，即员工视图的 can_manage）；改动从下一次运行生效。
  *
  *   <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={employee.can_manage} />
@@ -24,6 +25,7 @@ import {
   skillErrorText,
   useTeamResource,
   type EmployeeSkill,
+  type LocalSkill,
   type TeamSkill,
 } from './skills';
 
@@ -86,11 +88,54 @@ export function EmployeeSkillsTab({ spaceId, employeeId, canManage }: {
         ))}
       </ul>
       {skills.length > 0 && <p className="text-12 text-muted-foreground">{t('detail.nextRun')}</p>}
+      <LocalSkills employeeId={employeeId} canManage={canManage} />
       {adding && (
         <AddSkillsDialog spaceId={spaceId} attached={new Set(skills.map((s) => s.id))} onClose={() => setAdding(false)}
           onAdd={(ids) => call(() => teamApi.post<EmployeeSkill[]>(`${base}/add`, { skill_ids: ids }))} />
       )}
     </div>
+  );
+}
+
+/** Multica agent skills-tab 的 runtime local skills：停用名单存在数字员工上，从下一次运行生效。 */
+function LocalSkills({ employeeId, canManage }: { employeeId: string; canManage: boolean }) {
+  const { t } = useTranslation('teamSkills');
+  const id = encodeURIComponent(employeeId);
+  const { data, error, loading, refresh, setData } = useTeamResource<LocalSkill[]>(
+    `/team/v1/employees/${id}/local-skills`, [], () => false);
+  const rows = Array.isArray(data) ? data : [];
+  const setEnabled = async (skill: LocalSkill, enabled: boolean) => {
+    setData(rows.map((r) => (r.name === skill.name ? { ...r, disabled: !enabled } : r)));
+    try {
+      await teamApi.put(`/team/v1/employees/${id}/runtime-skills/enabled`, { name: skill.name, enabled });
+    } catch (e) {
+      toast.error(skillErrorText(t, e));
+      refresh();
+    }
+  };
+  return (
+    <section className="mt-3 flex flex-col gap-2" aria-label={t('employeeTab.localTitle')}>
+      <h3 className="text-13 font-medium">{t('employeeTab.localTitle')}</h3>
+      <p className="text-12 text-muted-foreground">{t('employeeTab.localIntro')}</p>
+      {error ? (
+        <p className="text-12 text-[var(--error-fg)]" role="alert">{skillErrorText(t, error)}</p>
+      ) : !loading && rows.length === 0 ? (
+        <p className="text-12 text-muted-foreground">{t('employeeTab.localEmpty')}</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-[var(--border-default)]">
+          {rows.map((s) => (
+            <li key={s.path} className="flex items-center gap-3 py-2">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-13 font-medium">{s.name}</div>
+                <div className="truncate font-mono text-11 text-muted-foreground">{s.path}</div>
+              </div>
+              <Switch checked={!s.disabled} disabled={!canManage} aria-label={t('employeeTab.localEnabled', { name: s.name })}
+                onCheckedChange={(enabled) => void setEnabled(s, enabled)} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
