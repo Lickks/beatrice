@@ -189,3 +189,25 @@ def workspace(me: Node) -> Iterator[str]:
     me.must("workspace_create", {"name": name})
     yield name
     me.rpc("workspace_delete", {"name": name, "confirm_name": name})
+
+
+@pytest.fixture(autouse=True)
+def _team_codex_on_gateway(request: pytest.FixtureRequest, cp: Cp):
+    """Team 用例里真跑 Codex 的数字员工走网关：lab 的 Codex 订阅账号额度会用尽，用例不该受它左右。
+    跑完把 Codex 认证模式放回原值（全局设置按原值放回）。"""
+    nodeid = request.node.nodeid
+    if "test_team_" not in nodeid or "codex" not in nodeid:
+        yield
+        return
+    from test_codex_subscription import _codex_mode, _wait_settings_applied
+
+    before = _codex_mode(cp)
+    if before != "gateway":
+        cp.must("admin_platform_settings_set", {"codex_auth_mode": "gateway"})
+        _wait_settings_applied(cp)
+    try:
+        yield
+    finally:
+        if before != "gateway":
+            cp.must("admin_platform_settings_set", {"codex_auth_mode": before})
+            _wait_settings_applied(cp)
