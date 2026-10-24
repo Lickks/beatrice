@@ -71,20 +71,35 @@ export function observeFileTransferProgressText(onProgress: (text: string) => vo
 
 /**
  * 打开 / 定位 / 复制远程文件共用的进度提示:取回超过 600ms 才弹(缓存命中秒回时零打扰),
- * 显示百分比与速度,完成即撤。
+ * 显示百分比与速度,完成即撤。提示上的「取消」中止以 `requestId` 发起的 chatFetch;
+ * 调用方看 `cancelled` 跳过后续动作和失败提示。
  */
 export function createFileTransferToast() {
   let id: string | null = null;
+  let cancelled = false;
   let text = i18n.t('chat.remoteFile.fetching');
   const progress = observeFileTransferProgressText((next) => {
     text = next;
     if (id) toast.update(id, text);
   });
   const delayed = setTimeout(() => {
-    id = toast.loading(text);
+    id = toast.loading(text, {
+      action: {
+        label: i18n.t('chat.remoteFile.cancelTransfer'),
+        onClick: () => {
+          // 点完提示自己会关。
+          cancelled = true;
+          id = null;
+          void window.electronAPI.fileBrowser.chatCancel(progress.requestId).catch(() => {});
+        },
+      },
+    });
   }, 600);
   return {
     requestId: progress.requestId,
+    get cancelled() {
+      return cancelled;
+    },
     dispose() {
       clearTimeout(delayed);
       progress.dispose();

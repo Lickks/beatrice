@@ -19,7 +19,7 @@
  * watcherManager;远程 watch 桥接见 remote-watch.ts。
  */
 
-import { ipcMain, BrowserWindow } from 'electron';
+import { ipcMain, BrowserWindow, type WebContents } from 'electron';
 import {
   createFile,
   createFolder,
@@ -41,6 +41,7 @@ import path from 'node:path';
 import { DL_MEDIA_FETCH_CHANNEL, FILE_BROWSER_REMOTE_OP_CHANNEL } from '@cindy/device-link';
 
 import { createLogger } from '../logger.js';
+import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { showSaveDialog } from '../openDialog.js';
 import { getRipgrepBinaryPath } from '../maker-host/runtime-configs.js';
 import { remoteInvoke } from '../device-link/index.js';
@@ -53,7 +54,7 @@ import {
   putCachedContent,
   sweepCacheOnStartup,
 } from './remote-file-cache.js';
-import { createFileTransferProgressReporter } from './transfer-progress.js';
+import { createFileTransferProgressReporter, fileTransferRequestId } from './transfer-progress.js';
 import {
   fetchChatFile,
   statChatFile,
@@ -202,6 +203,8 @@ export const FILE_BROWSER_INVOKE = {
   CHAT_FILE_FETCH: 'maker:chat-file:fetch',
   /** 聊天流文件 chip 点亮预检(远端精确 stat,见 chat-file.ts statChatFile)。 */
   CHAT_FILE_STAT: 'maker:chat-file:stat',
+  /** 取消进行中的聊天文件取回(按发起时的 requestId)。 */
+  CHAT_FILE_CANCEL: 'maker:chat-file:cancel',
 } as const;
 
 export const FILE_BROWSER_PUSH = {
@@ -584,6 +587,33 @@ async function fetchOutsideWorkdirFile(
   );
 }
 
+/** 进行中的聊天文件取回:发起窗口 + requestId → 中止器(供提示条上的「取消」)。 */
+const chatTransfers = new Map<string, AbortController>();
+
+/** requestId 与进度事件同一判据(非空且 ≤64 字符),不合格时不登记、不可取消。 */
+function chatTransferKey(wc: WebContents, requestId: unknown): string | null {
+  const id = fileTransferRequestId(requestId);
+  return id ? `${wc.id}:${id}` : null;
+}
+
+/** 用户取消、发起窗口关闭或渲染进程崩溃时中止:停止向远端要数据,不再落盘。 */
+function beginChatTransfer(wc: WebContents, requestId: unknown) {
+  const abort = new AbortController();
+  const key = chatTransferKey(wc, requestId);
+  if (key) chatTransfers.set(key, abort);
+  const onGone = () => abort.abort();
+  wc.once('destroyed', onGone);
+  wc.once('render-process-gone', onGone);
+  return {
+    signal: abort.signal,
+    end: () => {
+      if (key && chatTransfers.get(key) === abort) chatTransfers.delete(key);
+      wc.removeListener('destroyed', onGone);
+      wc.removeListener('render-process-gone', onGone);
+    },
+  };
+}
+
 /**
  * Register all file-browser IPC handlers. Idempotent — safe to call once
  * during bootstrap. The handlers themselves are stateless beyond the
@@ -705,15 +735,10 @@ export function registerFileBrowserIpc(): void {
         if (!wc.isDestroyed()) wc.send(FILE_BROWSER_PUSH.TRANSFER, progress);
       },
     );
-    // 发起窗口关闭或渲染进程崩溃时中止:停止向远端要数据,不再落盘。
-    const abort = new AbortController();
-    const onGone = () => abort.abort();
-    wc.once('destroyed', onGone);
-    wc.once('render-process-gone', onGone);
-    const result = await fetchChatFile(args, onProgress, chatFileDeps, abort.signal).finally(() => {
-      wc.removeListener('destroyed', onGone);
-      wc.removeListener('render-process-gone', onGone);
-    });
+    const transfer = beginChatTransfer(wc, args?.requestId);
+    const result = await fetchChatFile(args, onProgress, chatFileDeps, transfer.signal).finally(
+      transfer.end,
+    );
     if (!result.ok) {
       log.warn('chat-file fetch failed', {
         code: result.code,
@@ -722,6 +747,13 @@ export function registerFileBrowserIpc(): void {
       });
     }
     return result;
+  });
+
+  ipcMain.handle(FILE_BROWSER_INVOKE.CHAT_FILE_CANCEL, (event, requestId: unknown) => {
+    // 会中止主进程里的传输:只接受 Beatrice 自有页面发起。
+    assertTrustedAppRendererEvent(event);
+    const key = chatTransferKey(event.sender, requestId);
+    if (key) chatTransfers.get(key)?.abort();
   });
 
   // chip 点亮预检:远端精确 stat,verdict 见 statChatFile 注释。查询型接口,

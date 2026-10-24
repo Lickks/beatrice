@@ -26,6 +26,7 @@ const workdir = 'awb://default';
 const absPath = '/data/operators/alice/workspaces/default/file.zip';
 const listeners = new Set<(e: Progress) => void>();
 const chatFetch = vi.fn();
+const chatCancel = vi.fn();
 const success = { ok: true as const, cachePath: '/cache/file.zip', stale: false, size: 4096 };
 
 function deferred<T>() {
@@ -49,10 +50,12 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
   chatFetch.mockReset();
+  chatCancel.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal('window', {
     electronAPI: {
       fileBrowser: {
         chatFetch,
+        chatCancel,
         onTransferProgress: (listener: (e: Progress) => void) => {
           listeners.add(listener);
           return () => listeners.delete(listener);
@@ -179,5 +182,20 @@ describe('remote file transfer toasts', () => {
       variant: 'warning',
       message: messages.chat.remoteFile.staleCopy,
     });
+  });
+
+  it('cancels a fetch from the progress toast without a failure toast or follow-up action', async () => {
+    const result = deferred<{ ok: false; code: 'FETCH_FAILED' }>();
+    chatFetch.mockReturnValue(result.promise);
+    const pending = fetchChatFileWithToasts(origin, workdir, absPath);
+    const { requestId } = chatFetch.mock.calls[0][0];
+    await vi.advanceTimersByTimeAsync(600);
+    expect(active()[0].action?.label).toBe(messages.chat.remoteFile.cancelTransfer);
+    active()[0].action!.onClick();
+    expect(chatCancel).toHaveBeenCalledWith(requestId);
+    result.resolve({ ok: false, code: 'FETCH_FAILED' });
+    await expect(pending).resolves.toBeNull();
+    expect(active().filter((item) => item.variant === 'error')).toEqual([]);
+    expect(listeners.size).toBe(0);
   });
 });

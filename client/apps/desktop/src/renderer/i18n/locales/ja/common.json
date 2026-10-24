@@ -6676,6 +6676,7 @@
       "closeHint": "または背景をクリックして閉じる"
     },
     "remoteFile": {
+      "cancelTransfer": "キャンセル",
       "downloadProgress": "ダウンロード中…{{percent}}% · {{speed}}",
       "downloadProgressUnknown": "ダウンロード中…{{received}} · {{speed}}",
       "uploadProgress": "リモート側でアップロード中…{{percent}}% · {{speed}}",

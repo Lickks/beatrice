@@ -6702,6 +6702,7 @@
       "closeHint": "或點選背景關閉"
     },
     "remoteFile": {
+      "cancelTransfer": "取消",
       "downloadProgress": "正在下載…{{percent}}% · {{speed}}",
       "downloadProgressUnknown": "正在下載…{{received}} · {{speed}}",
       "uploadProgress": "遠端正在上傳…{{percent}}% · {{speed}}",
