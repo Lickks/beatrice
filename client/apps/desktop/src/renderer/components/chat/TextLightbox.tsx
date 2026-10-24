@@ -1,4 +1,5 @@
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
+import { isDangerousAttachmentName } from '../../../shared/attachmentSafety';
 import { shouldShowOpenPathError } from '../../../shared/openPathResult';
 /**
  * TextLightbox
@@ -359,6 +360,12 @@ export function TextLightbox({ filePath, fileName, initialLine, triggerRef, onCl
   async function openInSystem() {
     const target = remoteOrigin ? remoteCopy?.cachePath : filePath;
     if (!target) return;
+    // 脚本 / 安装包(.ps1 / .bat 等能当文本预览)交给系统打开就是在本机执行,只定位不打开。
+    if (isDangerousAttachmentName(filePath) || isDangerousAttachmentName(target)) {
+      toast.info(t('chat.remoteFile.dangerousRevealOnly', { name: basename(filePath) }));
+      await window.electronAPI.showItemInFolder({ filePath: target });
+      return;
+    }
     const res = await window.electronAPI.openPath(target);
     if (shouldShowOpenPathError(res)) {
       toast.error(res.error || t('chat.textLightbox.openSystemFailed'));
