@@ -23,6 +23,7 @@ MODULES = (
     "employees",
     "projects",
     "issues",
+    "issue_views",
     "comments",
     "events",
     "runs",

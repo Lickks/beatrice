@@ -244,8 +244,11 @@ def test_pins_personal() -> None:
                          headers=alice["headers"]).status_code == 409
     assert h.client.post(url, json={"item_type": "issue", "item_id": "nope"},
                          headers=alice["headers"]).status_code == 404
-    assert h.client.post(url, json={"item_type": "view", "item_id": "tis_1"},
+    assert h.client.post(url, json={"item_type": "bogus", "item_id": "tis_1"},
                          headers=alice["headers"]).status_code == 400
+    # view = 保存的任务视图（test_team_issue_views 覆盖），id 不是视图 → 404
+    assert h.client.post(url, json={"item_type": "view", "item_id": "tis_1"},
+                         headers=alice["headers"]).status_code == 404
     h.client.put(f"{url}/reorder", json={"items": [{"id": p1["id"], "position": 5}]}, headers=alice["headers"])
     listed = h.client.get(url, headers=alice["headers"]).json()["result"]
     assert [(p["item_id"], p["title"]) for p in listed] == [("tis_2", "ACME-2 i2"), ("tis_1", "ACME-1 i1")]
