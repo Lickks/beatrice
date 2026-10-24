@@ -2041,7 +2041,7 @@ export function onAssistantTextEvent(
   agentMeta: AgentMeta | null,
   turnScope?: 'turn' | 'background',
 ): string | undefined {
-  const persistId = assembleAssistantTextEvent(sessionId, data, agentMeta);
+  const persistId = assembleAssistantTextEvent(sessionId, data, agentMeta, turnScope);
   if (persistId && typeof data.agentMessageId === 'string' && turnScope !== 'background') {
     let links = assistantItemPersistIds.get(sessionId);
     if (!links) {
@@ -2057,6 +2057,7 @@ function assembleAssistantTextEvent(
   sessionId: string,
   data: { text?: unknown; isFinal?: unknown; isFullText?: unknown; agentMessageId?: unknown },
   agentMeta: AgentMeta | null,
+  turnScope: 'turn' | 'background' | undefined,
 ): string | undefined {
   const text = typeof data.text === 'string' ? data.text : '';
   const isFinal = data.isFinal === true;
@@ -2066,10 +2067,35 @@ function assembleAssistantTextEvent(
       ? data.agentMessageId
       : undefined;
 
+  const activeBlockForIdentity = assistantBlocks.get(sessionId);
+  const linkedPersistId = agentMessageId && turnScope !== 'background'
+    ? assistantItemPersistIds.get(sessionId)?.get(agentMessageId)
+    : undefined;
+  // Codex can finish an item after tool events already flushed its text, or
+  // after a newer item started streaming. Calibrate that exact durable row
+  // before the item-boundary logic can flush the newer stream. Text equality
+  // cannot identify an item: separate messages may legitimately say the same thing.
+  if (isFinal && isFullText && linkedPersistId && activeBlockForIdentity?.persistId !== linkedPersistId) {
+    const clearBoundary = clearBoundaryBySession.get(sessionId);
+    const isCurrentBoundary = () => clearBoundaryBySession.get(sessionId) === clearBoundary;
+    enqueueWrite(sessionId, `assistant_item_final:${sessionId}:${linkedPersistId}`, async (ownerScope) => {
+      if (!isCurrentBoundary()) return;
+      const updated = await updateDbMessageContent(sessionId, linkedPersistId, text);
+      if (!isCurrentBoundary() || !isOwnerScopeCurrent(ownerScope)) return;
+      if (updated) broadcastMessageRow(sessionId, updated, ownerScope);
+      if (agentMeta) {
+        const patched = await patchMessageAgentMetaWithResult(sessionId, linkedPersistId, { ...agentMeta });
+        if (patched && isCurrentBoundary()) {
+          await broadcastMessageAgentMetaUpdate(sessionId, linkedPersistId, ownerScope);
+        }
+      }
+    });
+    // Preserve the newer stream and the turn's existing completion/cost target.
+    return linkedPersistId;
+  }
   // provider item 身份变了:在飞 block 属于上一条 assistant 消息,必须先按原身份
   // flush,不能把新消息的文本累加进旧 block(#2617,同一 turn 内容相同的两条消息
   // 会被误合成一条)。
-  const activeBlockForIdentity = assistantBlocks.get(sessionId);
   if (
     activeBlockForIdentity?.agentMessageId &&
     agentMessageId &&
@@ -2262,7 +2288,15 @@ function flushAssistantBlockInternal(
   const block = assistantBlocks.get(sessionId);
   if (!block) return undefined;
   assistantBlocks.delete(sessionId);
-  if (!block.text) return undefined;
+  if (!block.text) {
+    // No row was queued for this block, so a later full snapshot must create
+    // one rather than treating the discarded item as an already durable row.
+    if (block.agentMessageId) {
+      const links = assistantItemPersistIds.get(sessionId);
+      if (links?.get(block.agentMessageId) === block.persistId) links.delete(block.agentMessageId);
+    }
+    return undefined;
+  }
   // 三级兜底,对齐 renderer 老逻辑:本 block 自带 meta → 边界事件 meta(tool_use/done
   // 同属或携带这条 assistant 的 meta)→ 会话最近一次非空 meta(interaction 边界靠这级)。
   const meta = block.agentMeta ?? agentMetaFallback ?? lastAgentMetaBySession.get(sessionId) ?? null;
