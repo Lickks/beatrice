@@ -51,6 +51,9 @@ def test_create_space_owner_statuses_and_validation() -> None:
     assert code(slug="ok", issue_prefix="a-b") == (400, "team_prefix_invalid")
     assert code(slug="ok", name=" ") == (400, "team_name_required")
     assert _new(h, alice, "ok2", issue_prefix=" mul ")["issue_prefix"] == "MUL"
+    created = [e for e in _events(h, alice) if e["type"] == "space:created"]
+    assert [e["payload"]["space"]["slug"] for e in created] == ["front-end", "ok2"]
+    assert all(e["user_id"] == alice["id"] for e in created)
 
 
 def test_update_settings_admin_only_and_slug_immutable() -> None:
@@ -227,10 +230,16 @@ def test_pins_personal() -> None:
             session.add(tm.TeamIssue(id=f"tis_{n}", space_id=sid, number=n, title=f"i{n}", status="todo",
                                      priority="none", creator_type="member", creator_id=alice["id"], last_activity_at="t",
                                      created_at="t", updated_at="t"))
+        session.add(tm.TeamProject(id="tpj_1", space_id=sid, title="Website", created_by=alice["id"],
+                                   created_at="t", updated_at="t"))
     url = f"/team/v1/spaces/{sid}/pins"
     p1 = h.client.post(url, json={"item_type": "issue", "item_id": "tis_1"}, headers=alice["headers"]).json()["result"]
     p2 = h.client.post(url, json={"item_type": "issue", "item_id": "tis_2"}, headers=alice["headers"]).json()["result"]
     assert p2["position"] > p1["position"]
+    assert p1["title"] == "ACME-1 i1"
+    proj = h.client.post(url, json={"item_type": "project", "item_id": "tpj_1"}, headers=alice["headers"])
+    assert proj.json()["result"]["title"] == "Website"
+    h.client.delete(f"/team/v1/pins/{proj.json()['result']['id']}", headers=alice["headers"])
     assert h.client.post(url, json={"item_type": "issue", "item_id": "tis_1"},
                          headers=alice["headers"]).status_code == 409
     assert h.client.post(url, json={"item_type": "issue", "item_id": "nope"},
@@ -238,7 +247,8 @@ def test_pins_personal() -> None:
     assert h.client.post(url, json={"item_type": "view", "item_id": "tis_1"},
                          headers=alice["headers"]).status_code == 400
     h.client.put(f"{url}/reorder", json={"items": [{"id": p1["id"], "position": 5}]}, headers=alice["headers"])
-    assert [p["item_id"] for p in h.client.get(url, headers=alice["headers"]).json()["result"]] == ["tis_2", "tis_1"]
+    listed = h.client.get(url, headers=alice["headers"]).json()["result"]
+    assert [(p["item_id"], p["title"]) for p in listed] == [("tis_2", "ACME-2 i2"), ("tis_1", "ACME-1 i1")]
     assert h.client.get(url, headers=bob["headers"]).json()["result"] == []
     assert h.client.delete(f"/team/v1/pins/{p1['id']}", headers=bob["headers"]).status_code == 404
     assert h.client.delete(f"/team/v1/pins/{p1['id']}", headers=alice["headers"]).status_code == 200

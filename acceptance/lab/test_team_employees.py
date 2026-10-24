@@ -16,6 +16,11 @@ import pytest
 
 from lab import CP_URL, Cp, Node, Resp, acc_name, delete_operator, http
 
+
+def operators(cp: Cp) -> list[dict[str, Any]]:
+    res = cp.must("admin_operator_list")
+    return res.get("operators", []) if isinstance(res, dict) else res
+
 TARGET_HOST = "beatrice-sshd-lab"
 TARGET_USER = "sshtest"
 TARGET_PASSWORD = "sshtest123"
@@ -42,7 +47,7 @@ def space_with_employees(cp: Cp, owner: Node) -> Iterator[tuple[str, list[dict[s
         must(team("DELETE", f"/spaces/{sid}", owner), "删团队空间")
         for emp in made:
             delete_operator(cp, emp["username"])
-            assert not [u for u in cp.must("admin_operator_list") if u["id"] == emp["id"]], "数字员工的 AI 账号没删掉"
+            assert not [u for u in operators(cp) if u["id"] == emp["id"]], "数字员工的 AI 账号没删掉"
 
 
 def new_employee(owner: Node, sid: str, made: list[dict[str, Any]], **body: Any) -> dict[str, Any]:
@@ -134,11 +139,11 @@ def test_transfer_only_changes_owner(cp: Cp, me: Node, tmp_account) -> None:
     with space_with_employees(cp, me) as (sid, made):
         add_member(me, sid, acct.user_id)
         emp = new_employee(me, sid, made, custom_env={"GITLAB_TOKEN": "acc-token"})
-        node_before = next(u["home_node_id"] for u in cp.must("admin_operator_list") if u["id"] == emp["id"])
+        node_before = next(u["home_node_id"] for u in operators(cp) if u["id"] == emp["id"])
         after = must(team("POST", f"/employees/{emp['id']}/transfer", me, {"owner_id": acct.user_id}), "转交")
         assert after["owner_id"] == acct.user_id
         assert (after["access"], after["access_members"], after["custom_env_count"]) == ("private", [], 1)
-        assert next(u["home_node_id"] for u in cp.must("admin_operator_list") if u["id"] == emp["id"]) == node_before
+        assert next(u["home_node_id"] for u in operators(cp) if u["id"] == emp["id"]) == node_before
         assert must(view(other, emp), "新所有者读详情")["can_invoke"] is True
         assert must(view(me, emp), "原所有者读详情")["can_invoke"] is False
         assert must(team("GET", f"/employees/{emp['id']}/env", other), "新所有者读环境变量") == \
@@ -177,6 +182,6 @@ def test_employee_ssh_host_lands_in_its_own_home(cp: Cp, me: Node) -> None:
 def test_admin_operator_list_marks_ai_users(cp: Cp, me: Node) -> None:
     with space_with_employees(cp, me) as (sid, made):
         emp = new_employee(me, sid, made)
-        kinds = {u["id"]: u.get("kind") for u in cp.must("admin_operator_list")}
+        kinds = {u["id"]: u.get("kind") for u in operators(cp)}
         assert kinds[emp["id"]] == "ai"
         assert kinds[me.login["user"]["id"]] == "human"

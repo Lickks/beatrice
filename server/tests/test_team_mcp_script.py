@@ -1,0 +1,132 @@
+"""第 7 项：awb-team-mcp.py（stdio MCP）对着一个假的节点回环跑。"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+SCRIPT = Path(__file__).resolve().parents[1] / "shared" / "awb_common" / "libexec" / "awb-team-mcp.py"
+TOKEN = "trt_secret-token-value"
+
+
+class FakeNode:
+    """``/internal/team/tool`` 与 ``/internal/team/tools/list``：记下请求，按工具名回固定结果。"""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, dict]] = []
+        node = self
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                node.requests.append((self.path, body))
+                status, payload = node.answer(self.path, body)
+                data = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_: Any) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/internal/team"
+
+    def answer(self, path: str, body: dict) -> tuple[int, dict]:
+        if body.get("token") != TOKEN:
+            return 403, {"error": "run token is not valid", "code": "team_run_token_invalid"}
+        if path.endswith("/tools/list"):
+            if body.get("category"):
+                return 200, {"result": {"category": body["category"], "tools": [{"name": "issue_get"}]}}
+            return 200, {"result": {"categories": [{"name": "issue", "tool_count": 3}]}}
+        name, args = body["name"], body["args"]
+        if name == "nope":
+            return 404, {"error": "unknown tool: nope", "code": "UNKNOWN_TOOL", "data": {"available": ["issue_get"]}}
+        if name == "issue_create" and "title" not in args:
+            return 400, {"error": "invalid arguments", "code": "INVALID_ARGS", "data": {"schema": {"type": "object"}}}
+        if name == "attachment_download":
+            return 200, {"result": {"filename": "../evil/report.txt", "blob_id": "b1",
+                                    "content_base64": base64.b64encode(b"file body").decode()}}
+        return 200, {"result": {"echo": name, "args": args}}
+
+
+def run_session(messages: list[dict], env: dict[str, str], cwd: Path) -> tuple[dict[Any, dict], str, str]:
+    proc = subprocess.run([sys.executable, str(SCRIPT)], input="".join(json.dumps(m) + "\n" for m in messages),
+                          capture_output=True, text=True, env={**os.environ, **env}, cwd=cwd, timeout=60)
+    by_id = {}
+    for line in proc.stdout.splitlines():
+        msg = json.loads(line)
+        by_id[msg.get("id")] = msg
+    return by_id, proc.stdout, proc.stderr
+
+
+def call(i: int, name: str, args: Any) -> dict:
+    return {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": "call_tool",
+                                                                          "arguments": {"name": name, "args": args}}}
+
+
+def payload(msg: dict) -> dict:
+    return json.loads(msg["result"]["content"][0]["text"])
+
+
+def test_mcp_protocol_and_tool_forwarding(tmp_path: Path) -> None:
+    node = FakeNode()
+    (tmp_path / "shot.png").write_bytes(b"\x89PNG")
+    messages = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+         "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_tools", "arguments": {}}},
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+         "params": {"name": "list_tools", "arguments": {"category": "issue"}}},
+        call(5, "issue_get", {"issue_id": "S-1"}),
+        call(6, "issue_get", json.dumps({"issue_id": "S-2"})),  # 被客户端 stringify 的 args
+        call(7, "issue_create", {}),
+        call(8, "nope", None),
+        call(9, "attachment_upload", {"path": "shot.png"}),
+        call(10, "attachment_download", {"attachment_id": "a1", "output_dir": "dl"}),
+        {"jsonrpc": "2.0", "id": 11, "method": "ping"},
+        {"jsonrpc": "2.0", "id": 12, "method": "resources/list"},
+    ]
+    out, stdout, stderr = run_session(messages, {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": TOKEN}, tmp_path)
+    init = out[1]["result"]
+    assert init["protocolVersion"] == "2025-03-26" and init["serverInfo"]["name"] == "beatrice_team"
+    assert [t["name"] for t in out[2]["result"]["tools"]] == ["list_tools", "call_tool"]
+    assert payload(out[3])["categories"] == [{"name": "issue", "tool_count": 3}]
+    assert payload(out[4])["tools"] == [{"name": "issue_get"}] and "hint" in payload(out[4])
+    assert payload(out[5]) == {"echo": "issue_get", "args": {"issue_id": "S-1"}}
+    assert payload(out[6])["args"] == {"issue_id": "S-2"}
+    err = payload(out[7])
+    assert out[7]["result"]["isError"] and err["code"] == "INVALID_ARGS" and err["data"]["schema"]
+    assert payload(out[8])["code"] == "UNKNOWN_TOOL" and payload(out[8])["data"]["available"] == ["issue_get"]
+    upload_args = payload(out[9])["args"]
+    assert "path" not in upload_args and upload_args["filename"] == "shot.png"
+    assert base64.b64decode(upload_args["content_base64"]) == b"\x89PNG"
+    saved = payload(out[10])
+    assert "content_base64" not in saved and saved["path"] == str(tmp_path / "dl" / "report.txt")
+    assert (tmp_path / "dl" / "report.txt").read_bytes() == b"file body"
+    assert out[11]["result"] == {} and out[12]["error"]["code"] == -32601
+    assert None not in out  # 通知不回
+    assert TOKEN not in stdout and TOKEN not in stderr
+    sent = [b for _, b in node.requests]
+    assert all(b["token"] == TOKEN for b in sent)
+
+
+def test_bad_token_and_missing_config(tmp_path: Path) -> None:
+    node = FakeNode()
+    out, stdout, _ = run_session([call(1, "issue_get", {})],
+                                 {"BEATRICE_TEAM_URL": node.url, "BEATRICE_TEAM_TOKEN": "trt_wrong"}, tmp_path)
+    assert payload(out[1])["code"] == "team_run_token_invalid" and "trt_wrong" not in stdout
+    out, _, _ = run_session([call(1, "issue_get", {})], {"BEATRICE_TEAM_URL": "", "BEATRICE_TEAM_TOKEN": ""}, tmp_path)
+    assert payload(out[1])["code"] == "UNAVAILABLE"

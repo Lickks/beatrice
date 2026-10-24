@@ -11,7 +11,7 @@ from __future__ import annotations
 import subprocess
 import sys
 
-from lab import SSHD_CONTAINER, Cp, Node, delete_operator
+from lab import CP_URL, SSHD_CONTAINER, Cp, Node, delete_operator, http
 
 #: 桌面用例长期共用的 AWB 项目、SSH 项目（远端目录名），及 SSH 项目在 Server 上的 scratch 工作区。
 FIXTURES = {"acc-desktop", "acc-desktop-ssh", "ssh-sshwalk-target-home-sshtest-acc-desktop-ssh"}
@@ -62,6 +62,18 @@ def sweep(cp: Cp, me: Node) -> list[str]:
             cp.must("admin_node_update", {"node_id": node["id"], "status": "disabled"})
             cp.must("admin_node_delete", {"node_id": node["id"]})
             removed.append(f"节点 {node['id']}")
+    # Team：用例建的 acc- 团队空间（删空间会归档其数字员工、停用 AI 账号），再删掉这些 AI 账号本身
+    spaces = http("GET", f"{CP_URL}/team/v1/spaces", token=me.token)
+    for space in (spaces.result or []) if spaces.status == 200 else []:
+        if _acc(str(space.get("slug") or "")) or _acc(str(space.get("name") or "")):
+            r = http("DELETE", f"{CP_URL}/team/v1/spaces/{space['id']}", token=me.token)
+            if r.status == 200:
+                removed.append(f"团队空间 {space.get('slug')}")
+    for op in ops.get("operators", ops) if isinstance(ops, dict) else ops:
+        name = str(op.get("username") or op.get("name") or "")
+        if op.get("kind") == "ai" and "-acc-" in f"-{name}-":
+            delete_operator(cp, name)
+            removed.append(f"数字员工账号 {name}")
     for container, dirs in CONTAINER_DIRS.items():
         removed += _container_leftovers(container, dirs)
     return removed

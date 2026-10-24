@@ -309,6 +309,15 @@ class RunService:
         session.flush()
         publish(session, "run:queued", run_view(session, run), space_id=run.space_id)
         self.ctx.bus.emit(session, "run.status_changed", run=run, prev_status=None)
+        # 同员工同任务正在跑：这条排在它后面，等它结束再跑（Multica 的 deferred 结果）
+        busy = issue_id and session.scalar(
+            select(func.count()).select_from(tm.TeamRun).where(
+                tm.TeamRun.issue_id == issue_id, tm.TeamRun.employee_id == employee_id,
+                tm.TeamRun.status.in_(ACTIVE),
+            )
+        )
+        if busy:
+            return {"status": "deferred", "run_id": run.id, "reason": "already_active"}
         return {"status": "queued", "run_id": run.id, "reason": "queued"}
 
     # ------------------------------------------------------------------
