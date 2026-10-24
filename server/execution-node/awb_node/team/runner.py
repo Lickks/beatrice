@@ -185,6 +185,7 @@ class RunExecution(threading.Thread):
         cwd: str | None = None
         branch: str | None = None
         op = None
+        prepared: dict[str, Any] = {}
         try:
             op = self.runner.operator_for(self.payload)
             prepared = self.runner.prepare_workspace(op, self.payload)
@@ -222,7 +223,8 @@ class RunExecution(threading.Thread):
         if op is not None and node_session_id:
             self.runner.record_usage(op, node_session_id, self.payload, result)
         if branch and cwd and op is not None:
-            self.runner.commit_leftovers(op, cwd, self.payload)
+            self.runner.commit_leftovers(op, cwd, self.payload, repo=prepared.get("repo"), branch=branch,
+                                         base_ref=prepared.get("base_ref"))
         body = {"session_id": result.session_id, "work_dir": cwd, "usage": result.usage, "branch_name": branch}
         try:
             if self.cancelled.is_set() or result.interrupted:
@@ -333,8 +335,9 @@ class TeamRunner:
             cwd = str(info["path"])
             if branch and info.get("is_git"):
                 cwd = str(repos.ensure_issue_worktree(self.settings, op, info["path"], branch,
-                                                      base_ref=spec.get("ref") or None))
-            return {"cwd": cwd, "workspace": self._workspace(op, name), "branch": branch}
+                                                      base_ref=info.get("base_ref")))
+            return {"cwd": cwd, "workspace": self._workspace(op, name), "branch": branch,
+                    "repo": str(info["path"]), "base_ref": info.get("base_ref")}
         if kind == "dir":
             from awb_node.team import repos
 
@@ -513,15 +516,24 @@ class TeamRunner:
         except Exception:  # noqa: BLE001 - 记账失败不影响回报
             log.exception("team run %s: usage record failed", payload.get("run_id"))
 
-    def commit_leftovers(self, op: Any, cwd: str, payload: dict[str, Any]) -> None:
-        """照 Multica：worktree 移除前把数字员工没提交的改动提交到它的分支上，不静默丢东西。"""
+    def commit_leftovers(self, op: Any, cwd: str, payload: dict[str, Any], *, repo: str | None, branch: str,
+                         base_ref: str | None) -> None:
+        """照 Multica：数字员工没提交的改动提交到它的任务分支上，不静默丢东西；
+        没产生任何改动的运行不留分支。"""
         try:
             from awb_node.team import repos
 
-            commit = getattr(repos, "commit_leftovers", None)
-            if commit is not None:
-                commit(self.settings, op, cwd, message=f"Beatrice: uncommitted changes from run {payload['run_id']}")
-        except Exception:  # noqa: BLE001
+            name = str((payload.get("employee") or {}).get("name") or "Beatrice")
+            username = str((payload.get("employee") or {}).get("username") or "employee")
+            identity = [("user.name", name), ("user.email", f"{username}@beatrice.invalid")]
+            _, status = repos._git(self.settings, op, Path(cwd), "status", "--porcelain", check=False)  # noqa: SLF001
+            if status.strip():
+                repos._git(self.settings, op, Path(cwd), "add", "-A")  # noqa: SLF001
+                repos._git(self.settings, op, Path(cwd), "commit", "-m",  # noqa: SLF001
+                           f"Beatrice: uncommitted changes from run {payload['run_id']}", config=identity)
+            elif repo:
+                repos.drop_empty_issue_branch(self.settings, op, repo, branch, base_ref=base_ref)
+        except Exception:  # noqa: BLE001 - 提交不了就保留 worktree，下一轮还能看到
             log.exception("team run %s: commit leftovers failed", payload.get("run_id"))
 
     # -- 回环工具代理（MCP → 节点 → CP） --

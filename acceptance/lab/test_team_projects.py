@@ -1,0 +1,143 @@
+"""Team · 项目与资源：W-10 ~ W-13。只经控制面 /team/v1 对外接口。"""
+
+from __future__ import annotations
+
+from typing import Any, Iterator
+
+import pytest
+
+from lab import CP_URL, Node, Resp, acc_name, http
+
+
+def team(node: Node, method: str, path: str, body: Any = None, **kw: Any) -> Resp:
+    return http(method, f"{CP_URL}/team/v1{path}", json_body=body, token=node.token, **kw)
+
+
+def must(node: Node, method: str, path: str, body: Any = None, **kw: Any) -> Any:
+    r = team(node, method, path, body, **kw)
+    assert r.ok, f"{method} {path} 失败: {r.status} {r.body!r:.500}"
+    return r.result
+
+
+def _new_space(me: Node) -> str:
+    slug = acc_name("space")
+    return must(me, "POST", "/spaces", {"name": slug, "slug": slug})["id"]
+
+
+def _drop_space(me: Node, space_id: str) -> None:
+    r = team(me, "DELETE", f"/spaces/{space_id}")
+    assert r.ok, f"清理团队空间失败: {r.status} {r.body!r:.300}"
+
+
+@pytest.fixture
+def space(me: Node) -> Iterator[str]:
+    space_id = _new_space(me)
+    yield space_id
+    _drop_space(me, space_id)
+
+
+@pytest.fixture
+def project(me: Node, space: str) -> str:
+    return must(me, "POST", f"/spaces/{space}/projects", {"title": acc_name("proj")})["id"]
+
+
+@pytest.mark.case("W-10")
+def test_project_fields_roundtrip_and_hidden_from_outsiders(me: Node, space: str, tmp_account) -> None:
+    lead = must(me, "GET", f"/spaces/{space}/members")[0]["user_id"]  # 建空间的人，唯一成员
+    fields = {
+        "title": acc_name("proj"), "icon": "🚀", "description": "目标与约定", "status": "in_progress",
+        "priority": "high", "lead_type": "member", "lead_id": lead, "start_date": "2026-10-01", "due_date": "2026-12-31",
+    }
+    created = must(me, "POST", f"/spaces/{space}/projects", fields)
+    for key, value in fields.items():
+        assert created[key] == value, key
+    assert (created["issue_count"], created["done_count"]) == (0, 0)
+    listed = {p["id"]: p for p in must(me, "GET", f"/spaces/{space}/projects")}
+    assert {k: listed[created["id"]][k] for k in fields} == fields
+    assert {k: must(me, "GET", f"/projects/{created['id']}")[k] for k in fields} == fields
+
+    must(me, "PATCH", f"/projects/{created['id']}", {"status": "paused", "due_date": None})
+    got = must(me, "GET", f"/projects/{created['id']}")
+    assert got["status"] == "paused" and got["due_date"] is None and got["title"] == fields["title"]
+
+    outsider = tmp_account().login()
+    assert team(outsider, "GET", f"/projects/{created['id']}").status == 404
+    assert team(outsider, "GET", f"/spaces/{space}/projects").status == 404
+    assert team(outsider, "PATCH", f"/projects/{created['id']}", {"title": "hacked"}).status == 404
+    assert must(me, "GET", f"/projects/{created['id']}")["title"] == fields["title"]
+
+
+def _upload(me: Node, space_id: str, name: str) -> str:
+    blob = b"PK\x05\x06" + b"\0" * 18  # 空 zip
+    r = http("POST", f"{CP_URL}/team/v1/spaces/{space_id}/blobs", data=blob, token=me.token,
+             headers={"X-Filename": name, "Content-Type": "application/zip"})
+    assert r.ok, f"上传失败: {r.status} {r.body!r:.300}"
+    return r.result["id"]
+
+
+@pytest.mark.case("W-11")
+def test_awb_resources_three_sources_and_rejections(me: Node, space: str, project: str) -> None:
+    path = f"/projects/{project}/resources"
+    blob = _upload(me, space, f"{acc_name('zip')}.zip")
+    added = [
+        must(me, "POST", path, {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.example/acc/app.git",
+                                                       "ref": "main"}}),
+        must(me, "POST", path, {"kind": "awb", "ref": {"source": "upload", "blob_id": blob}}),
+        must(me, "POST", path, {"kind": "awb", "ref": {"source": "empty"}}),
+    ]
+    assert [r["ref"]["source"] for r in added] == ["git", "upload", "empty"]
+    assert [r["id"] for r in must(me, "GET", path)] == [r["id"] for r in added]
+    assert must(me, "GET", f"/projects/{project}")["resource_count"] == 3
+
+    other = _new_space(me)
+    try:
+        foreign = _upload(me, other, f"{acc_name('zip')}.zip")
+        for body in (
+            {"kind": "awb", "ref": {"source": "git", "git_url": "not a url"}},
+            {"kind": "awb", "ref": {"source": "git", "git_url": "https://u:secret@gitlab.example/acc/app.git"}},
+            {"kind": "awb", "ref": {"source": "upload", "blob_id": foreign}},
+        ):
+            r = team(me, "POST", path, body)
+            assert r.status == 400, f"应被拒: {body} → {r.status} {r.body!r:.200}"
+        dup = team(me, "POST", path, {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.example/acc/app.git",
+                                                             "ref": "main"}})
+        assert dup.status == 409, f"重复挂同一资源应被拒: {dup.status}"
+    finally:
+        _drop_space(me, other)
+    assert [r["id"] for r in must(me, "GET", path)] == [r["id"] for r in added]
+
+
+@pytest.mark.case("W-12")
+def test_ssh_resource_lifecycle(me: Node, project: str) -> None:
+    path = f"/projects/{project}/resources"
+    bad = team(me, "POST", path, {"kind": "ssh", "ref": {"host_id": "acc-host", "dir": "relative/dir"}})
+    assert bad.status == 400
+    res = must(me, "POST", path, {"kind": "ssh", "ref": {"host_id": "acc-host", "dir": "/data/acc-proj"}})
+    assert [r["id"] for r in must(me, "GET", path)] == [res["id"]]
+    moved = must(me, "PATCH", f"/project-resources/{res['id']}", {"ref": {"host_id": "acc-host", "dir": "/data/acc-other"}})
+    assert moved["ref"]["dir"] == "/data/acc-other"
+    assert must(me, "GET", path)[0]["ref"]["dir"] == "/data/acc-other"
+    must(me, "DELETE", f"/project-resources/{res['id']}")
+    assert must(me, "GET", path) == []
+
+
+@pytest.mark.case("W-13")
+def test_progress_and_delete_keeps_issues(me: Node, space: str, project: str, tmp_account) -> None:
+    issues = [must(me, "POST", f"/spaces/{space}/issues", {"title": acc_name("issue"), "project_id": project,
+                                                            "suppress_run": True})["id"] for _ in range(3)]
+    must(me, "PATCH", f"/issues/{issues[0]}", {"status": "done"})
+    must(me, "PATCH", f"/issues/{issues[1]}", {"status": "cancelled"})
+    got = must(me, "GET", f"/projects/{project}")
+    assert (got["done_count"], got["issue_count"]) == (2, 3)
+    must(me, "POST", f"/projects/{project}/resources", {"kind": "awb", "ref": {"source": "empty"}})
+
+    acct = tmp_account()
+    member = acct.login()
+    must(me, "POST", f"/spaces/{space}/members", {"user_id": acct.user_id, "role": "member"})
+    assert team(member, "DELETE", f"/projects/{project}").status == 403
+
+    must(me, "DELETE", f"/projects/{project}")
+    assert team(me, "GET", f"/projects/{project}").status == 404
+    assert team(me, "GET", f"/projects/{project}/resources").status == 404
+    for issue_id in issues:
+        assert must(me, "GET", f"/issues/{issue_id}")["project_id"] is None

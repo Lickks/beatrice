@@ -1,0 +1,198 @@
+"""第 3 项控制面：项目 CRUD、权限、进度、资源校验、resource_execution 规则。"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import iso
+from awb_cp.team.projects import issue_branch, resource_execution
+from team_harness import TeamHarness
+
+
+def setup() -> SimpleNamespace:
+    h = TeamHarness()
+    alice, bob, carol = h.add_user("alice"), h.add_user("bob"), h.add_user("carol")
+    emp = h.store.create_user(username="emp-a", password="x", kind="ai")
+    with h.ctx.session() as s:
+        for sid in ("tsp", "tsp2"):
+            s.add(tm.TeamSpace(id=sid, name=sid, slug=sid, issue_prefix="S", settings_json={}, created_by=alice["id"],
+                               created_at=iso(), updated_at=iso()))
+        s.add(tm.TeamMember(space_id="tsp", user_id=alice["id"], role="owner", created_at=iso()))
+        s.add(tm.TeamMember(space_id="tsp", user_id=bob["id"], role="member", created_at=iso()))
+        s.add(tm.TeamMember(space_id="tsp2", user_id=carol["id"], role="owner", created_at=iso()))
+        s.add(tm.TeamEmployee(user_id=emp["id"], space_id="tsp", owner_id=alice["id"], name="Eve", engine="codex",
+                              starters_json=[], access_members_json=[], custom_env_json={}, custom_args_json=[],
+                              mcp_config_json={}, created_at=iso(), updated_at=iso()))
+    return SimpleNamespace(h=h, alice=alice, bob=bob, carol=carol, emp=emp["id"])
+
+
+def call(x, method, path, user, body=None, status=200):
+    r = x.h.client.request(method, f"/team/v1{path}", json=body, headers=user["headers"])
+    assert r.status_code == status, r.text
+    return r.json().get("result") if status == 200 else r.json()
+
+
+def events(x, user) -> list[str]:
+    return [e["type"] for e in x.h.client.get("/team/v1/events/poll?after=0", headers=user["headers"]).json()["result"]["events"]]
+
+
+def add_issue(x, number: int, status: str, project_id: str | None) -> None:
+    with x.h.ctx.session() as s:
+        s.add(tm.TeamIssue(id=f"tis{number}", space_id="tsp", number=number, title="T", status=status,
+                           creator_type="member", creator_id=x.alice["id"], properties_json={}, project_id=project_id,
+                           last_activity_at=iso(), created_at=iso(), updated_at=iso()))
+
+
+def test_project_crud_and_events() -> None:
+    x = setup()
+    p = call(x, "POST", "/spaces/tsp/projects", x.bob, {
+        "title": "Launch", "icon": "🚀", "description": "goal", "priority": "high",
+        "lead_type": "employee", "lead_id": x.emp, "start_date": "2026-10-01", "due_date": "2026-12-31",
+    })
+    assert p["status"] == "planned" and p["priority"] == "high" and p["lead_id"] == x.emp
+    assert (p["issue_count"], p["done_count"], p["resource_count"]) == (0, 0, 0)
+    assert [q["id"] for q in call(x, "GET", "/spaces/tsp/projects", x.alice)] == [p["id"]]
+
+    upd = call(x, "PUT", f"/projects/{p['id']}", x.bob, {"status": "in_progress", "due_date": None, "lead_type": None,
+                                                          "lead_id": None})
+    assert upd["status"] == "in_progress" and upd["due_date"] is None and upd["lead_id"] is None
+    assert upd["title"] == "Launch" and upd["start_date"] == "2026-10-01"
+    assert call(x, "GET", f"/projects/{p['id']}", x.alice)["status"] == "in_progress"
+    assert call(x, "GET", "/spaces/tsp/projects?status=planned", x.alice) == []
+    assert len(call(x, "GET", "/spaces/tsp/projects?q=laun", x.alice)) == 1
+    assert events(x, x.alice)[:2] == ["project:created", "project:updated"]
+
+
+def test_project_validation() -> None:
+    x = setup()
+    for body in ({"title": ""}, {"title": "a", "status": "active"}, {"title": "a", "priority": "p0"},
+                 {"title": "a", "start_date": "2026/10/01"}, {"title": "a", "lead_type": "member", "lead_id": x.carol["id"]},
+                 {"title": "a", "lead_type": "squad", "lead_id": "x"}, {"title": "a", "lead_id": x.emp}):
+        assert call(x, "POST", "/spaces/tsp/projects", x.alice, body, status=400)["code"] == "team_invalid", body
+
+
+def test_outsiders_see_nothing_and_only_admin_deletes() -> None:
+    x = setup()
+    p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P"})
+    call(x, "GET", f"/projects/{p['id']}", x.carol, status=404)
+    call(x, "GET", "/spaces/tsp/projects", x.carol, status=404)
+    call(x, "PUT", f"/projects/{p['id']}", x.carol, {"title": "hack"}, status=404)
+    call(x, "GET", f"/projects/{p['id']}/resources", x.carol, status=404)
+    call(x, "DELETE", f"/projects/{p['id']}", x.bob, status=403)
+
+    add_issue(x, 1, "todo", p["id"])
+    r = call(x, "POST", f"/projects/{p['id']}/resources", x.alice, {"kind": "awb", "ref": {"source": "empty"}})
+    call(x, "DELETE", f"/projects/{p['id']}", x.alice)
+    call(x, "GET", f"/projects/{p['id']}", x.alice, status=404)
+    with x.h.ctx.session() as s:
+        assert s.get(tm.TeamIssue, "tis1").project_id is None
+        assert s.get(tm.TeamProjectResource, r["id"]) is None
+    assert "project:deleted" in events(x, x.alice)
+
+
+def test_progress_counts_done_and_cancelled_including_custom_terminal_status() -> None:
+    x = setup()
+    p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P"})
+    with x.h.ctx.session() as s:
+        s.add(tm.TeamStatus(id="tst_x", space_id="tsp", key="shipped", name="Shipped", category="done", color="#000",
+                            created_at=iso(), updated_at=iso()))
+    for n, status in enumerate(("todo", "in_progress", "done", "cancelled", "shipped"), start=1):
+        add_issue(x, n, status, p["id"])
+    add_issue(x, 9, "done", None)
+    got = call(x, "GET", f"/projects/{p['id']}", x.alice)
+    assert (got["issue_count"], got["done_count"]) == (5, 3)
+    listed = call(x, "GET", "/spaces/tsp/projects", x.alice)[0]
+    assert (listed["issue_count"], listed["done_count"]) == (5, 3)
+
+
+def _blob(x, user, space: str, name: str) -> str:
+    r = x.h.client.post(f"/team/v1/spaces/{space}/blobs", content=b"PK\x05\x06" + b"\0" * 18,
+                        headers={**user["headers"], "X-Filename": name, "Content-Type": "application/zip"})
+    return r.json()["result"]["id"]
+
+
+def test_resource_validation() -> None:
+    x = setup()
+    p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P"})
+    path = f"/projects/{p['id']}/resources"
+    zip_ok, txt, foreign = _blob(x, x.alice, "tsp", "a.zip"), _blob(x, x.alice, "tsp", "a.txt"), _blob(x, x.carol, "tsp2", "b.zip")
+    bad = [
+        {"kind": "github_repo", "ref": {"url": "https://x/y.git"}},
+        {"kind": "awb", "ref": {"source": "git", "git_url": "not a url"}},
+        {"kind": "awb", "ref": {"source": "git", "git_url": "file:///etc/passwd"}},
+        {"kind": "awb", "ref": {"source": "git", "git_url": "https://u:secret@gitlab.x/a/b.git"}},
+        {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/a/b.git", "ref": "bad..ref"}},
+        {"kind": "awb", "ref": {"source": "upload", "blob_id": foreign}},
+        {"kind": "awb", "ref": {"source": "upload", "blob_id": txt}},
+        {"kind": "awb", "ref": {"source": "upload"}},
+        {"kind": "awb", "ref": {"source": "local"}},
+        {"kind": "ssh", "ref": {"host_id": "h1", "dir": "relative/dir"}},
+        {"kind": "ssh", "ref": {"dir": "/abs"}},
+    ]
+    for body in bad:
+        assert call(x, "POST", path, x.bob, body, status=400)["code"] == "team_invalid", body
+
+    git = call(x, "POST", path, x.bob, {"kind": "awb", "label": "repo", "ref": {
+        "source": "git", "git_url": "git@gitlab.x:team/app.git", "ref": "release/1.0", "default_branch_hint": "main",
+        "extra": "dropped"}})
+    assert git["ref"] == {"source": "git", "git_url": "git@gitlab.x:team/app.git", "ref": "release/1.0",
+                          "default_branch_hint": "main"}
+    up = call(x, "POST", path, x.bob, {"kind": "awb", "ref": {"source": "upload", "blob_id": zip_ok}})
+    empty = call(x, "POST", path, x.bob, {"kind": "awb", "ref": {"source": "empty", "git_url": "ignored"}})
+    ssh = call(x, "POST", path, x.bob, {"kind": "ssh", "ref": {"host_id": "h1", "host_label": "eda", "dir": "/data/proj/"}})
+    assert empty["ref"] == {"source": "empty"} and ssh["ref"] == {"host_id": "h1", "host_label": "eda", "dir": "/data/proj"}
+    call(x, "POST", path, x.bob, {"kind": "ssh", "ref": {"host_id": "h1", "dir": "/data/proj"}}, status=409)
+    assert [r["id"] for r in call(x, "GET", path, x.alice)] == [git["id"], up["id"], empty["id"], ssh["id"]]
+    assert call(x, "GET", f"/projects/{p['id']}", x.alice)["resource_count"] == 4
+
+    moved = call(x, "PUT", f"/project-resources/{ssh['id']}", x.bob, {"ref": {"host_id": "h1", "dir": "/data/other"}, "label": "B"})
+    assert moved["ref"]["dir"] == "/data/other" and moved["label"] == "B" and moved["kind"] == "ssh"
+    call(x, "PUT", f"/project-resources/{ssh['id']}", x.bob, {"ref": {"host_id": "h1", "dir": "rel"}}, status=400)
+    call(x, "PUT", f"/project-resources/{ssh['id']}", x.carol, {"label": "x"}, status=404)
+    call(x, "DELETE", f"/project-resources/{ssh['id']}", x.carol, status=404)
+    call(x, "DELETE", f"/project-resources/{ssh['id']}", x.bob)
+    assert len(call(x, "GET", path, x.alice)) == 3
+    kinds = [e for e in events(x, x.alice) if e.startswith("project_resource:")]
+    assert kinds == ["project_resource:created"] * 4 + ["project_resource:updated", "project_resource:deleted"]
+
+
+def test_create_project_with_resources_is_atomic() -> None:
+    x = setup()
+    bad = {"title": "P", "resources": [{"kind": "awb", "ref": {"source": "empty"}},
+                                       {"kind": "ssh", "ref": {"host_id": "h", "dir": "x"}}]}
+    call(x, "POST", "/spaces/tsp/projects", x.alice, bad, status=400)
+    assert call(x, "GET", "/spaces/tsp/projects", x.alice) == []
+    p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P", "resources": [
+        {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/a/b.git"}}]})
+    assert p["resource_count"] == 1 and p["resources"][0]["position"] == 0
+
+
+def test_resource_execution_rules_and_service() -> None:
+    x = setup()
+    p = call(x, "POST", "/spaces/tsp/projects", x.alice, {"title": "P", "resources": [
+        {"kind": "awb", "ref": {"source": "git", "git_url": "https://gitlab.x/a/b.git"}},
+        {"kind": "awb", "ref": {"source": "empty"}},
+        {"kind": "ssh", "ref": {"host_id": "h", "dir": "/d"}},
+    ]})
+    svc = x.h.ctx.services["projects"]
+    with x.h.ctx.session() as s:
+        git, empty, ssh = svc.project_resources(s, p["id"])
+        assert svc.project_view(s, s.get(tm.TeamProject, p["id"]))["resource_count"] == 3
+        g = resource_execution(git, employee_id="u_emp")
+        assert (g["type"], g["mode"], g["lock"]) == ("git", "worktree", None)
+        e1, e2 = resource_execution(empty, employee_id="u_emp"), resource_execution(empty, employee_id="u_other")
+        assert (e1["type"], e1["mode"]) == ("dir", "in_place") and e1["lock"] == f"awb:u_emp:{empty.id}" != e2["lock"]
+        sh = resource_execution(ssh, employee_id="u_emp")
+        assert (sh["type"], sh["mode"], sh["lock"]) == ("ssh", "in_place", f"ssh:{ssh.id}")
+        assert sh["lock"] == resource_execution(ssh, employee_id="u_other")["lock"]
+        names = {resource_execution(r, employee_id="u")["workspace"] for r in (git, empty, ssh)}
+        assert len(names) == 3 and all(n.startswith("tp-") and n.replace("-", "").isalnum() for n in names)
+        assert resource_execution(git, employee_id="u")["workspace"] == g["workspace"]
+
+
+def test_issue_branch_is_a_safe_git_ref() -> None:
+    assert issue_branch("emp-alice", "ENG-12") == "agent/emp-alice/eng-12"
+    assert issue_branch("Eve Zhang!", "chat-ab12") == "agent/eve-zhang/chat-ab12"
+    assert issue_branch("数字员工", "") == "agent/agent/task"
+    assert len(issue_branch("x" * 80, "y" * 80)) == len("agent/") + 30 + 1 + 30
