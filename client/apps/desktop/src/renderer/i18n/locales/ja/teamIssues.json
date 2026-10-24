@@ -79,5 +79,61 @@
     "description": "{{name}} will start working on this issue right away. Choose “Not now” to keep the assignment without starting a run.",
     "start": "Start",
     "suppress": "Not now"
+  },
+  "page": {
+    "issues": "Issues",
+    "myIssues": "My issues"
+  },
+  "my": {
+    "assigned": "Assigned to me",
+    "created": "Created by me",
+    "involved": "Involving me"
+  },
+  "scope": {
+    "all": "All",
+    "members": "Members",
+    "employees": "Digital employees"
+  },
+  "filter": {
+    "search": "Search title or ID",
+    "reset": "Clear filters"
+  },
+  "list": {
+    "total": "{{count}} issues",
+    "empty": "No issues yet. Create one to get started.",
+    "noMatch": "No issues match the current filters."
+  },
+  "sort": {
+    "label": "Sort",
+    "direction": "Sort direction",
+    "asc": "Ascending",
+    "desc": "Descending",
+    "position": "Manual",
+    "priority": "Priority",
+    "status": "Status",
+    "created_at": "Created",
+    "updated_at": "Updated",
+    "due_date": "Due date",
+    "start_date": "Start date",
+    "title": "Title"
+  },
+  "view": {
+    "label": "View",
+    "list": "List",
+    "board": "Board"
+  },
+  "create": {
+    "button": "New issue",
+    "title": "New issue",
+    "titlePlaceholder": "Issue title",
+    "descriptionPlaceholder": "Add a description (Markdown)…",
+    "submit": "Create issue"
+  },
+  "parent": {
+    "none": "No parent"
+  },
+  "attachment": {
+    "add": "Attach files",
+    "uploading": "Uploading…"
   }
 }
