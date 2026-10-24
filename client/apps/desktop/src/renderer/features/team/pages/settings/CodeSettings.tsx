@@ -1,5 +1,283 @@
-import { TeamPlaceholder } from '../../components/TeamPage';
+/**
+ * 设置·代码（照 Multica code-tab：code-vcs + pr-merge-status-row），只做 GitLab：
+ * - 代码托管：连接表单（实例地址 + 需要 read_api 的令牌）、连接列表、Webhook 地址与只显示一次的密钥、轮换、断开
+ * - PR 与任务联动：自动关联开关（vcs_auto_link）、「PR 合并后，任务状态改为」（pr_merge_status）
+ * owner/admin 可改，成员只读。数字员工推分支、开 MR 用它自己的 GitLab 账号（员工环境变量 GITLAB_URL + GITLAB_TOKEN）。
+ */
+import { Copy, KeyRound, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { Button } from '@/components/ui/button';
+import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { FormField } from '@/components/ui/form-field';
+import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
+import { toast } from '@/lib/toast';
+
+import { TeamApiError, teamApi } from '../../api';
+import { useTeamEvents } from '../../events';
+import type { TeamStatus } from '../../issues/types';
+import { useTeamSpaceId } from '../../nav';
+import { NativeSelect } from '../../projects/controls';
+import { useSpace } from '../../spaces/useSpace';
+import type { VcsConnection } from '../../vcs/types';
+
+/** 合并能改到的分类与其内置状态；blocked 不算（合并不会把任务阻塞）。 */
+const TARGET_CATEGORIES = [
+  { category: 'started', builtIns: ['in_progress', 'in_review'] },
+  { category: 'done', builtIns: ['done'] },
+] as const;
+
+export function mergeStatusValue(settings: Record<string, unknown> | undefined): string {
+  const raw = settings?.pr_merge_status;
+  if (raw === undefined || raw === null) return 'done';
+  return typeof raw === 'string' && raw.trim() ? raw.trim().toLowerCase() : 'none';
+}
+
+function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
+  return (
+    <section className="flex flex-col gap-3">
+      <div>
+        <h2 className="text-sm font-medium">{title}</h2>
+        {description && <p className="mt-1 text-13 text-muted-foreground">{description}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+async function copy(text: string, ok: string, failed: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast.success(ok);
+  } catch {
+    toast.error(failed);
+  }
+}
 
 export function CodeSettings() {
-  return <TeamPlaceholder />;
+  const { t } = useTranslation('teamVcs');
+  const { confirm } = useConfirmDialog();
+  const spaceId = useTeamSpaceId();
+  const { space, refresh } = useSpace(spaceId);
+  const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
+  const [connections, setConnections] = useState<VcsConnection[]>([]);
+  const [statuses, setStatuses] = useState<TeamStatus[]>([]);
+  const [revealed, setRevealed] = useState<VcsConnection | null>(null);
+  const [form, setForm] = useState({ instance_url: '', access_token: '' });
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    teamApi
+      .get<VcsConnection[]>(`${base}/vcs/connections`)
+      .then((list) => setConnections(Array.isArray(list) ? list : []))
+      .catch(() => setConnections([]));
+    teamApi
+      .get<TeamStatus[]>(`${base}/statuses`)
+      .then((list) => setStatuses(Array.isArray(list) ? list : []))
+      .catch(() => setStatuses([]));
+  }, [base]);
+  useEffect(load, [load]);
+  useTeamEvents((e) => {
+    if (e.type === 'reset' || (e.space_id === spaceId && (e.type.startsWith('pull_request:') || e.type.startsWith('status:')))) load();
+  });
+
+  if (!space) return null;
+  const canManage = space.role === 'owner' || space.role === 'admin';
+  const settings = space.settings ?? {};
+
+  const saveSettings = async (patch: Record<string, unknown>) => {
+    setBusy('settings');
+    try {
+      await teamApi.patch(base, { settings: patch });
+      refresh();
+    } catch (error) {
+      toast.error(error instanceof TeamApiError ? error.message : t('code.saveFailed'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const connect = async () => {
+    setBusy('connect');
+    try {
+      const created = await teamApi.post<VcsConnection>(`${base}/vcs/connections`, {
+        instance_url: form.instance_url.trim(),
+        access_token: form.access_token.trim(),
+      });
+      setRevealed(created);
+      setForm({ instance_url: '', access_token: '' });
+      load();
+    } catch (error) {
+      toast.error(error instanceof TeamApiError ? `${t('code.connectFailed')}：${error.message}` : t('code.connectFailed'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const rotate = async (conn: VcsConnection) => {
+    const ok = await confirm({
+      title: t('code.rotateTitle'),
+      description: t('code.rotateDesc'),
+      confirmText: t('code.rotate'),
+    });
+    if (!ok) return;
+    try {
+      setRevealed(await teamApi.post<VcsConnection>(`/team/v1/vcs/connections/${encodeURIComponent(conn.id)}/rotate-webhook`));
+    } catch {
+      toast.error(t('code.rotateFailed'));
+    }
+  };
+
+  const disconnect = async (conn: VcsConnection) => {
+    const ok = await confirm({
+      title: t('code.disconnectTitle'),
+      description: t('code.disconnectDesc'),
+      confirmText: t('code.disconnect'),
+      confirmVariant: 'destructive',
+    });
+    if (!ok) return;
+    try {
+      await teamApi.del(`/team/v1/vcs/connections/${encodeURIComponent(conn.id)}`);
+      if (revealed?.id === conn.id) setRevealed(null);
+      load();
+    } catch {
+      toast.error(t('code.disconnectFailed'));
+    }
+  };
+
+  // 状态库没取到时也给内置状态：服务端认内置 key
+  const groups = TARGET_CATEGORIES.map(({ category, builtIns }) => {
+    const listed = statuses
+      .filter((s) => s.category === category && !s.archived_at && s.key !== 'blocked')
+      .map((s) => ({ key: s.key, name: s.name }));
+    const missing = builtIns.filter((k) => !listed.some((s) => s.key === k)).map((k) => ({ key: k, name: k }));
+    return { category, options: [...missing, ...listed] };
+  });
+  const stored = mergeStatusValue(settings);
+  const offered = groups.some((g) => g.options.some((o) => o.key === stored));
+  const mergeValue = offered || statuses.length === 0 ? stored : 'none';
+
+  return (
+    <div className="mx-auto flex max-w-2xl flex-col gap-8 p-6">
+      <Section title={t('code.hostingTitle')} description={t('code.hostingDesc')}>
+        {!canManage && <p className="text-13 text-muted-foreground">{t('code.readOnly')}</p>}
+        {connections.length > 0 && (
+          <ul className="divide-y divide-[var(--border-default)] rounded-xl border border-[var(--border-default)]">
+            {connections.map((conn) => (
+              <li key={conn.id} className="flex items-center gap-3 px-4 py-3" data-testid="vcs-connection">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-13 font-medium">GitLab · {conn.instance_url}</div>
+                  <div className="mt-0.5 text-12 text-muted-foreground">{t('code.connectedAs', { login: conn.account_login })}</div>
+                  <div className="mt-1 flex items-center gap-1 text-12 text-muted-foreground">
+                    <span className="min-w-0 truncate font-mono">{conn.webhook_url}</span>
+                    <button type="button" aria-label={t('code.copyUrl')} className="shrink-0 hover:text-[var(--text-primary)]"
+                      onClick={() => void copy(conn.webhook_url, t('code.copied'), t('code.copyFailed'))}>
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                {canManage && (
+                  <>
+                    <Button size="sm" variant="secondary" compact onClick={() => void rotate(conn)}>
+                      <KeyRound className="mr-1 h-3.5 w-3.5" />
+                      {t('code.rotate')}
+                    </Button>
+                    <Button size="sm" variant="secondary" tone="danger" compact aria-label={t('code.disconnect')} onClick={() => void disconnect(conn)}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {revealed?.webhook_secret && (
+          <div className="flex flex-col gap-2 rounded-xl border border-[var(--warning-fg)] bg-[var(--warning-bg-soft)] p-4" data-testid="vcs-reveal">
+            <div className="text-13 font-medium">{t('code.setupTitle')}</div>
+            <p className="text-12 text-[var(--text-secondary)]">{t('code.setupDesc')}</p>
+            {([['webhookUrl', revealed.webhook_url], ['webhookSecret', revealed.webhook_secret]] as const).map(([key, value]) => (
+              <div key={key} className="flex items-center gap-2">
+                <span className="w-28 shrink-0 text-12 text-muted-foreground">{t(`code.${key}`)}</span>
+                <code className="min-w-0 flex-1 truncate rounded bg-[var(--surface-elevated)] px-2 py-1 font-mono text-12" data-testid={`vcs-${key}`}>
+                  {value}
+                </code>
+                <Button size="sm" variant="secondary" compact onClick={() => void copy(value, t('code.copied'), t('code.copyFailed'))}>
+                  {t('code.copy')}
+                </Button>
+              </div>
+            ))}
+            <p className="text-12 font-medium text-[var(--warning-fg)]">{t('code.secretWarning')}</p>
+          </div>
+        )}
+        {canManage && (
+          <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-default)] p-4">
+            <div className="text-13 font-medium">{connections.length ? t('code.connectAnother') : t('code.connectTitle')}</div>
+            <FormField label={t('code.instanceUrl')}>
+              {(control) => (
+                <Input {...control} value={form.instance_url} placeholder="https://gitlab.example.com"
+                  onChange={(instance_url) => setForm({ ...form, instance_url })} />
+              )}
+            </FormField>
+            <FormField label={t('code.token')} hint={t('code.tokenHint')}>
+              {(control) => (
+                <Input {...control} secret mono value={form.access_token}
+                  onChange={(access_token) => setForm({ ...form, access_token })} />
+              )}
+            </FormField>
+            <div className="flex justify-end">
+              <Button size="sm" loading={busy === 'connect'}
+                disabled={!form.instance_url.trim() || !form.access_token.trim() || busy !== null}
+                onClick={() => void connect()}>
+                {t('code.connect')}
+              </Button>
+            </div>
+          </div>
+        )}
+        <p className="text-12 text-muted-foreground">{t('code.agentCredentials')}</p>
+      </Section>
+
+      <Section title={t('code.linkingTitle')}>
+        <div className="divide-y divide-[var(--border-default)] rounded-xl border border-[var(--border-default)]">
+          <div className="flex items-center gap-4 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-13 font-medium">{t('code.autoLink')}</div>
+              <div className="mt-0.5 text-12 text-muted-foreground">{t('code.autoLinkDesc')}</div>
+            </div>
+            <Switch
+              checked={settings.vcs_auto_link !== false}
+              disabled={!canManage || busy !== null}
+              aria-label={t('code.autoLink')}
+              onCheckedChange={(checked) => void saveSettings({ vcs_auto_link: checked })}
+            />
+          </div>
+          <div className="flex items-center gap-4 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-13 font-medium">{t('code.mergeStatus')}</div>
+              <div className="mt-0.5 text-12 text-muted-foreground">{t('code.mergeStatusDesc')}</div>
+            </div>
+            <NativeSelect
+              className="w-44"
+              aria-label={t('code.mergeStatus')}
+              value={mergeValue}
+              disabled={!canManage || busy !== null}
+              onChange={(e) => e.target.value !== mergeValue && void saveSettings({ pr_merge_status: e.target.value })}
+            >
+              <option value="none">{t('code.mergeNone')}</option>
+              {groups.map((g) => (
+                <optgroup key={g.category} label={t(`code.category.${g.category}`)}>
+                  {g.options.map((o) => (
+                    <option key={o.key} value={o.key}>
+                      {o.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </NativeSelect>
+          </div>
+        </div>
+      </Section>
+    </div>
+  );
 }

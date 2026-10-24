@@ -1,1 +1,84 @@
-{}
+{
+  "pr": {
+    "title": "Pull requests",
+    "empty": "還沒有關聯的合併請求。",
+    "link": "關聯 MR",
+    "linkPlaceholder": "貼上 GitLab MR 鏈接",
+    "linkHint": "標題或分支名含 {{identifier}} 的 MR 會自動關聯。",
+    "linkSubmit": "關聯",
+    "linkNotFound": "Beatrice 還沒有收到這個 MR。請確認它所在項目的 Webhook 已按「設置 · 代碼」配好。",
+    "linkFailed": "關聯 MR 失敗。",
+    "rowMenu": "MR 操作",
+    "sectionMenu": "MR 自動化",
+    "source": {
+      "manual": "手動關聯",
+      "title": "通過標題中的 {{identifier}} 關聯",
+      "branch": "通過分支名關聯",
+      "auto": "自動關聯"
+    },
+    "unlink": "移除關聯",
+    "unlinkFailed": "移除關聯失敗。",
+    "disable": "此任務合併後不改狀態",
+    "enable": "恢復合併後改狀態",
+    "settings": "MR 合併設置",
+    "updateFailed": "更新 MR 合併設置失敗。",
+    "waiting": "等待 {{prs}} 合併後改為 {{status}}",
+    "notMerged": "{{prs}} 已關閉，未合併",
+    "allMerged": "MR 均已合併。之後有新 MR 合併時會改為 {{status}}。",
+    "issueDisabled": "此任務合併後不改狀態",
+    "issueDisabledAction": "恢復",
+    "state": {
+      "open": "Open",
+      "draft": "Draft",
+      "merged": "Merged",
+      "closed": "Closed"
+    },
+    "ci": {
+      "passed": "CI 通過",
+      "failed": "CI 失敗",
+      "pending": "CI 進行中"
+    }
+  },
+  "code": {
+    "hostingTitle": "代碼託管",
+    "hostingDesc": "連接公司 GitLab，把合併請求（MR）鏡像到任務上：標題或分支名帶任務編號、或描述裡寫了「Closes 編號」的 MR 自動關聯，MR 合併後改任務狀態，並顯示流水線結果。",
+    "readOnly": "只有團隊空間 owner 和 admin 能修改這些設置。",
+    "connectedAs": "已以 {{login}} 身份連接",
+    "copyUrl": "復製 Webhook 地址",
+    "copied": "已復製到剪貼板",
+    "copyFailed": "復製失敗",
+    "rotate": "重新生成密鑰",
+    "rotateTitle": "重新生成 Webhook 密鑰？",
+    "rotateDesc": "當前密鑰立即失效。在 GitLab 的 Webhook 設置裡換成新密鑰之前，來自 GitLab 的推送都會被拒絕。",
+    "rotateFailed": "重新生成 Webhook 密鑰失敗",
+    "disconnect": "斷開",
+    "disconnectTitle": "斷開這個 GitLab 連接？",
+    "disconnectDesc": "它鏡像的合併請求及其任務關聯會被移除，無法撤銷。",
+    "disconnectFailed": "斷開連接失敗",
+    "setupTitle": "在 GitLab 中完成設置",
+    "setupDesc": "在 GitLab 項目（或群組）的 Settings → Webhooks 裡新增一個 Webhook：URL 填下方地址，Secret token 填下方密鑰，觸發器勾選 Merge request events 和 Pipeline events。",
+    "webhookUrl": "Webhook 地址",
+    "webhookSecret": "Webhook 密鑰",
+    "copy": "復製",
+    "secretWarning": "請現在復製密鑰。它只顯示這一次，之後無法再查看；忘了就重新生成。",
+    "connectAnother": "再連接一個 GitLab",
+    "connectTitle": "連接 GitLab",
+    "instanceUrl": "實例地址",
+    "token": "訪問令牌",
+    "tokenHint": "需要 read_api 權限的個人（或群組 / 項目）訪問令牌。Beatrice 先用它訪問 GitLab 校驗，再保存，之後不再顯示。",
+    "connect": "連接",
+    "connectFailed": "無法連接 GitLab",
+    "agentCredentials": "數字員工推分支、開 MR 用它自己的 GitLab 帳號：在數字員工詳情的「環境變量」裡配 GITLAB_URL（GitLab 地址）和 GITLAB_TOKEN（它的訪問令牌），克隆這個 GitLab 上的倉庫時才會帶上令牌。",
+    "linkingTitle": "MR 與任務聯動",
+    "autoLink": "自動關聯 MR",
+    "autoLinkDesc": "分支名或標題含任務編號、或描述裡關閉語句後寫了任務編號的 MR，會關聯到對應任務。",
+    "mergeStatus": "MR 合併後，任務狀態改為",
+    "mergeStatusDesc": "關聯的 MR 全部合併後生效，只影響之後合併的 MR。",
+    "mergeNone": "不改變",
+    "category": {
+      "started": "已開始",
+      "done": "已完成"
+    },
+    "saveFailed": "保存失敗"
+  }
+}

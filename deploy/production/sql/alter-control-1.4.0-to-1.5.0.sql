@@ -424,6 +424,8 @@ CREATE TABLE IF NOT EXISTS team_pull_requests (
 	author_login VARCHAR(256) NOT NULL, 
 	ci_state VARCHAR(16) NOT NULL, 
 	ci_url VARCHAR(2048) NOT NULL, 
+	ci_sha VARCHAR(64) NOT NULL, 
+	ci_updated_at VARCHAR(40), 
 	merged_at VARCHAR(40), 
 	pr_updated_at VARCHAR(40), 
 	created_at VARCHAR(40) NOT NULL, 

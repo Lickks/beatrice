@@ -133,7 +133,7 @@
     "quick_create": "快速创建"
   },
   "env": {
-    "hint": "它执行时注入。放发给这名数字员工自己的凭据，例如它自己的 GITLAB_TOKEN。只有所有者和团队空间 owner / admin 能查看和修改。",
+    "hint": "它执行时注入。放发给这名数字员工自己的凭据。要让它用自己的 GitLab 账号克隆、推分支、开 MR，配 GITLAB_URL（GitLab 地址，如 http://gitlab.example.com）和 GITLAB_TOKEN（它的访问令牌）：克隆时只有 Git 地址的主机与 GITLAB_URL（或平台设置的 GitLab 地址）一致才会带上令牌。只有所有者和团队空间 owner / admin 能查看和修改。",
     "key": "名称",
     "value": "值",
     "show": "显示值",

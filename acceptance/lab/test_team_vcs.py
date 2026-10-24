@@ -1,0 +1,171 @@
+"""Team · GitLab 集成：W-73 ~ W-75。只经控制面对外接口（/team/v1 与公开入口 /team/hooks/vcs）。
+
+不依赖真实 GitLab：连接校验打的 ``/api/v4/user`` 由 SSH 靶机容器里临时起的一个 node 小服务应答
+（靶机与控制面在同一 docker 网络），MR / 流水线事件用 GitLab 官方 webhook 样例构造后直接投给公开入口。
+"""
+
+from __future__ import annotations
+
+import secrets
+import time
+from contextlib import contextmanager
+from typing import Any, Iterator
+
+import pytest
+
+from lab import CP_URL, SSHD_CONTAINER, Cp, Node, Resp, http, target_sh
+from test_team_employees import must, space_with_employees, team
+from test_team_triggers import new_issue, runs
+
+FAKE_TOKEN = "acc-glpat-" + secrets.token_hex(4)
+
+
+@contextmanager
+def fake_gitlab() -> Iterator[str]:
+    """靶机里起一个只认 FAKE_TOKEN 的 /api/v4/user，返回实例地址；收尾停掉。"""
+    port = 18000 + secrets.randbelow(1000)
+    js = ("require('http').createServer((q,s)=>{const ok=q.headers['private-token']===process.argv[1];"
+          "s.writeHead(ok?200:401,{'content-type':'application/json'});"
+          "s.end(ok?JSON.stringify({username:'acc-bot'}):'{}')}).listen(+process.argv[2])")
+    pidfile = f"/tmp/acc-fake-gitlab-{port}.pid"
+    rc, out = target_sh(f"setsid nohup node -e \"{js}\" {FAKE_TOKEN} {port} >/dev/null 2>&1 & echo $! > {pidfile}")
+    assert rc == 0, f"起假 GitLab 失败: {out}"
+    try:
+        for _ in range(50):
+            if target_sh(f"node -e \"require('http').get('http://127.0.0.1:{port}/',()=>process.exit(0))"
+                         f".on('error',()=>process.exit(1))\"")[0] == 0:
+                break
+            time.sleep(0.2)
+        yield f"http://{SSHD_CONTAINER}:{port}"
+    finally:
+        rc, out = target_sh(f"kill $(cat {pidfile}) && rm -f {pidfile}")
+        assert rc == 0, f"停假 GitLab 失败: {out}"
+
+
+def hook(conn_id: str, event: str, body: dict[str, Any], token: str) -> Resp:
+    return http("POST", f"{CP_URL}/team/hooks/vcs/{conn_id}", json_body=body,
+                headers={"X-Gitlab-Event": event, "X-Gitlab-Token": token})
+
+
+def mr(iid: int, title: str, *, state: str = "opened", description: str = "", sha: str = "a" * 40,
+       updated_at: str = "2026-01-01 10:00:00 UTC") -> dict[str, Any]:
+    project = "acc-group/sub/acc-repo"
+    return {
+        "object_kind": "merge_request",
+        "user": {"username": "acc-dev"},
+        "project": {"path_with_namespace": project, "web_url": f"http://gitlab.acc/{project}"},
+        "object_attributes": {
+            "iid": iid, "title": title, "description": description, "state": state, "source_branch": "acc-branch",
+            "url": f"http://gitlab.acc/{project}/-/merge_requests/{iid}", "draft": False,
+            "created_at": "2026-01-01 09:00:00 UTC", "updated_at": updated_at, "last_commit": {"id": sha},
+        },
+    }
+
+
+def pipeline(sha: str, status: str, finished_at: str) -> dict[str, Any]:
+    project = "acc-group/sub/acc-repo"
+    return {
+        "object_kind": "pipeline",
+        "object_attributes": {"id": 7, "sha": sha, "ref": "acc-branch", "tag": False, "status": status,
+                              "created_at": "2026-01-01 10:00:00 UTC", "finished_at": finished_at,
+                              "url": f"http://gitlab.acc/{project}/-/pipelines/7"},
+        "project": {"path_with_namespace": project, "web_url": f"http://gitlab.acc/{project}"},
+    }
+
+
+@contextmanager
+def connected(cp: Cp, me: Node) -> Iterator[tuple[str, str, str, str]]:
+    """团队空间 + GitLab 连接 → (空间 id, 任务前缀, 连接 id, webhook 密钥)。"""
+    with fake_gitlab() as instance, space_with_employees(cp, me) as (sid, _made):
+        prefix = must(team("GET", f"/spaces/{sid}", me), "读团队空间")["issue_prefix"]
+        conn = must(team("POST", f"/spaces/{sid}/vcs/connections", me,
+                         {"instance_url": instance, "access_token": FAKE_TOKEN}), "连 GitLab")
+        yield sid, prefix, conn["id"], conn["webhook_secret"]
+
+
+def prs(me: Node, issue_id: str) -> dict[str, Any]:
+    return must(team("GET", f"/issues/{issue_id}/pull-requests", me), "列关联 MR")
+
+
+@pytest.mark.case("W-73")
+def test_connection_and_webhook_auth(cp: Cp, me: Node) -> None:
+    with fake_gitlab() as instance, space_with_employees(cp, me) as (sid, _made):
+        bad = team("POST", f"/spaces/{sid}/vcs/connections", me, {"instance_url": instance, "access_token": "nope"})
+        assert bad.status == 400 and bad.code == "team_vcs_unauthorized"
+        conn = must(team("POST", f"/spaces/{sid}/vcs/connections", me,
+                         {"instance_url": instance, "access_token": FAKE_TOKEN}), "连 GitLab")
+        assert conn["account_login"] == "acc-bot" and conn["webhook_secret"]
+        assert conn["webhook_url"].endswith(f"/team/hooks/vcs/{conn['id']}")
+        [listed] = must(team("GET", f"/spaces/{sid}/vcs/connections", me), "列连接")
+        assert "webhook_secret" not in listed and "access_token" not in listed
+        body = mr(1, "acc no identifier")
+        assert hook(conn["id"], "Merge Request Hook", body, "wrong").status == 401
+        assert hook(conn["id"], "Merge Request Hook", body, conn["webhook_secret"]).status == 202
+        rotated = must(team("POST", f"/vcs/connections/{conn['id']}/rotate-webhook", me), "轮换密钥")
+        assert hook(conn["id"], "Merge Request Hook", body, conn["webhook_secret"]).status == 401
+        assert hook(conn["id"], "Merge Request Hook", body, rotated["webhook_secret"]).status == 202
+        must(team("DELETE", f"/vcs/connections/{conn['id']}", me), "断开")
+        assert hook(conn["id"], "Merge Request Hook", body, rotated["webhook_secret"]).status == 404
+        assert must(team("GET", f"/spaces/{sid}/vcs/connections", me), "列连接") == []
+
+
+@pytest.mark.case("W-74")
+def test_auto_link_and_merge_moves_issue(cp: Cp, me: Node) -> None:
+    with connected(cp, me) as (sid, prefix, conn, secret):
+        issue = new_issue(me, sid, status="in_progress")
+        other = new_issue(me, sid)
+        ident, other_ident = f"{prefix}-{issue['number']}", f"{prefix}-{other['number']}"
+        assert hook(conn, "Merge Request Hook", mr(11, f"{ident} acc fix"), secret).status == 202
+        assert hook(conn, "Merge Request Hook", mr(12, "acc docs", description=f"Related to {other_ident}"),
+                    secret).status == 202
+        assert hook(conn, "Merge Request Hook", mr(13, f"OTHER-{other['number']} elsewhere"),
+                    secret).status == 202
+        data = prs(me, issue["id"])
+        assert [(p["number"], p["state"], p["repo_owner"], p["repo_name"]) for p in data["pull_requests"]] == \
+            [(11, "open", "acc-group/sub", "acc-repo")]
+        assert data["auto_complete"]["state"] == "waiting" and data["auto_complete"]["pull_requests"] == "!11"
+        assert prs(me, other["id"])["pull_requests"] == []
+        # 移除后再来事件也不关联回来
+        pr_id = data["pull_requests"][0]["id"]
+        must(team("DELETE", f"/issues/{issue['id']}/pull-requests/{pr_id}", me), "移除关联")
+        hook(conn, "Merge Request Hook", mr(11, f"{ident} acc fix v2", updated_at="2026-01-01 11:00:00 UTC"), secret)
+        assert prs(me, issue["id"])["pull_requests"] == []
+        # 手动粘贴 URL 关联回来，合并后任务改为 done，不起运行
+        url = "http://gitlab.acc/acc-group/sub/acc-repo/-/merge_requests/11/diffs"
+        must(team("POST", f"/issues/{issue['id']}/pull-requests", me, {"url": url}), "手动关联")
+        hook(conn, "Merge Request Hook", mr(11, f"{ident} acc fix v2", state="merged",
+                                            updated_at="2026-01-01 12:00:00 UTC"), secret)
+        assert must(team("GET", f"/issues/{issue['id']}", me), "读任务")["status"] == "done"
+        entries = must(team("GET", f"/issues/{issue['id']}/timeline", me), "读时间线")["entries"]
+        assert any(e.get("action") == "pr_auto_completed" and e.get("actor_type") == "system" for e in entries)
+        assert runs(me, issue["id"]) == []
+
+
+@pytest.mark.case("W-75")
+def test_ci_and_merge_settings(cp: Cp, me: Node) -> None:
+    with connected(cp, me) as (sid, prefix, conn, secret):
+        kept = new_issue(me, sid, status="in_progress")
+        ident = f"{prefix}-{kept['number']}"
+        hook(conn, "Merge Request Hook", mr(21, f"{ident} acc ci", sha="b" * 40), secret)
+        hook(conn, "Pipeline Hook", pipeline("b" * 40, "running", ""), secret)
+        assert prs(me, kept["id"])["pull_requests"][0]["ci_state"] == "pending"
+        hook(conn, "Pipeline Hook", pipeline("b" * 40, "failed", "2026-01-01 10:05:00 UTC"), secret)
+        pr = prs(me, kept["id"])["pull_requests"][0]
+        assert pr["ci_state"] == "failed" and pr["ci_url"].endswith("/-/pipelines/7")
+        hook(conn, "Pipeline Hook", pipeline("b" * 40, "success", "2026-01-01 10:09:00 UTC"), secret)
+        assert prs(me, kept["id"])["pull_requests"][0]["ci_state"] == "passed"
+        # 此任务合并后不改状态
+        must(team("PUT", f"/issues/{kept['id']}/pr-auto-complete", me, {"disabled": True}), "此任务不改状态")
+        hook(conn, "Merge Request Hook", mr(21, f"{ident} acc ci", sha="b" * 40, state="merged",
+                                            updated_at="2026-01-01 12:00:00 UTC"), secret)
+        assert must(team("GET", f"/issues/{kept['id']}", me), "读任务")["status"] == "in_progress"
+        assert prs(me, kept["id"])["auto_complete"]["state"] == "issue_disabled"
+        # 空间设置「不改变」
+        must(team("PATCH", f"/spaces/{sid}", me, {"settings": {"pr_merge_status": "none"}}), "改合并设置")
+        other = new_issue(me, sid, status="in_progress")
+        oid = f"{prefix}-{other['number']}"
+        hook(conn, "Merge Request Hook", mr(22, f"{oid} acc"), secret)
+        hook(conn, "Merge Request Hook", mr(22, f"{oid} acc", state="merged", updated_at="2026-01-01 12:00:00 UTC"),
+             secret)
+        assert must(team("GET", f"/issues/{other['id']}", me), "读任务")["status"] == "in_progress"
+        assert prs(me, other["id"])["auto_complete"]["state"] == "workspace_disabled"

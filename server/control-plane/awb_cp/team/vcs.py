@@ -1,11 +1,768 @@
-"""占位：由对应建设项实现（见 docs/plans/数字员工协作-契约.md）。"""
+"""第 22 项：GitLab 代码托管集成。行为照 Multica（integrations/vcs/gitlab.go、handler/vcs_webhook.go、
+handler/pr_auto_complete.go、handler/github.go 的标识识别与 reconcileAutoLinks），只做 GitLab。
+
+连接（owner/admin 写，成员可看）：
+
+- ``GET    /team/v1/spaces/{id}/vcs/connections``          列表（不回显令牌）
+- ``POST   /team/v1/spaces/{id}/vcs/connections`` ``{instance_url, access_token}``
+  先用 ``GET <实例>/api/v4/user``（PRIVATE-TOKEN）校验再保存；同一实例再连一次＝换令牌并轮换密钥。
+  → 连接视图 + ``webhook_secret``（明文只在这里和轮换时出现一次，库里只存哈希）
+- ``POST   /team/v1/vcs/connections/{id}/rotate-webhook``   → 同上
+- ``DELETE /team/v1/vcs/connections/{id}``                  连同它镜像的 MR 与任务关联
+
+Webhook（公开入口，``X-Gitlab-Token`` 鉴权）：``POST /team/hooks/vcs/{connection_id}`` → 202
+
+- ``Merge Request Hook``：镜像 MR（按 pr_updated_at 防乱序）→ 按标题 / 分支里的任务编号、正文里紧跟
+  close/fix/resolve 的编号自动关联（只认本空间前缀；移除过的不再关联；MR 合并 / 关闭后不再删自动关联）
+  → 转为 merged 时对全部关联任务判一次「合并后改状态」
+- ``Pipeline Hook``：更新对应 MR 的 CI（success/skipped → passed，failed/canceled → failed，其余 pending）
+
+任务（成员）：
+
+- ``GET    /team/v1/issues/{id}/pull-requests``  → ``{pull_requests, auto_complete}``
+- ``POST   /team/v1/issues/{id}/pull-requests`` ``{url}|{pull_request_id}`` 手动关联已镜像的 MR
+- ``DELETE /team/v1/issues/{id}/pull-requests/{pr_id}``  移除并排除（之后不再自动关联）
+- ``PUT    /team/v1/issues/{id}/pr-auto-complete`` ``{disabled}``  此任务合并后不改状态
+
+空间设置（spaces 的 settings）：``pr_merge_status``（缺省 ``done`` | 状态 key | ``none``）、``vcs_auto_link``
+（缺省开）。实时事件 ``pull_request:updated|deleted``。数字员工工具 ``issue_pull_requests``。
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import asyncio
+import hmac
+import json
+import logging
+import re
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urlparse
 
-from awb_cp.team.core import TeamContext
+from fastapi import APIRouter, Body, Depends, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import (
+    ACTOR_MEMBER,
+    ACTOR_SYSTEM,
+    RunIdentity,
+    TeamAuthError,
+    TeamContext,
+    TeamError,
+    TeamNotFound,
+    iso,
+    new_id,
+    new_token,
+    ok,
+    publish,
+    record_activity,
+    require_admin,
+    require_member,
+    sha256_hex,
+    user_dependency,
+)
+from awb_cp.team.statuses import BUILTIN_STATUSES, CATEGORY_DONE, CATEGORY_STARTED, effective_status
+
+log = logging.getLogger("awb.cp.team.vcs")
+
+MAX_WEBHOOK_BYTES = 10 << 20
+PROBE_TIMEOUT = 15
+
+# 照 Multica handler/github.go：标题 + 分支里的编号；正文只认紧跟关闭关键字的编号（"Fix MUL-1" 认，
+# "Fix login MUL-1" 不认）。re.ASCII 让 \b 与 Go RE2 一致（中文紧挨编号也算词边界）。
+IDENTIFIER_RE = re.compile(r"\b([a-z][a-z0-9]{0,9})-(\d+)\b", re.IGNORECASE | re.ASCII)
+CLOSING_IDENTIFIER_RE = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[:\s]+([a-z][a-z0-9]{0,9})-(\d+)\b", re.IGNORECASE | re.ASCII)
+# scheme://host/owner/repo/(pull|pulls|-/merge_requests)/N，丢掉后面的 /diffs、?query、#fragment
+PR_URL_RE = re.compile(r"^(https?://[^/?#]+/.+?/(?:pull|pulls|merge_requests)/(\d+))(?:[/?#].*)?$")
+
+OPEN_STATES = ("open", "draft")
+BUILTIN_NAMES = {s[0]: s[1] for s in BUILTIN_STATUSES}
+
+
+# ---------------------------------------------------------------------------
+# GitLab 适配（gitlab.go）
+# ---------------------------------------------------------------------------
+
+
+def gitlab_user(instance_url: str, token: str) -> str:
+    """用令牌访问 ``/api/v4/user``，返回用户名。测试里替换这个函数。"""
+    req = urllib.request.Request(instance_url + "/api/v4/user",
+                                 headers={"PRIVATE-TOKEN": token, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=PROBE_TIMEOUT) as resp:  # noqa: S310 - 只允许 http(s)
+            data = json.load(resp)
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):
+            raise TeamError("GitLab rejected the access token (it needs the read_api scope)",
+                            "team_vcs_unauthorized") from error
+        raise TeamError(f"GitLab returned HTTP {error.code} for /api/v4/user", "team_vcs_unreachable",
+                        status=502) from error
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        reason = getattr(error, "reason", error)
+        raise TeamError(f"cannot reach GitLab at {instance_url}: {reason}", "team_vcs_unreachable",
+                        status=502) from error
+    username = str((data or {}).get("username") or "") if isinstance(data, dict) else ""
+    if not username:
+        raise TeamError("GitLab /api/v4/user response has no username", "team_vcs_unreachable", status=502)
+    return username
+
+
+def normalize_instance_url(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if text and "://" not in text:
+        text = "https://" + text
+    parsed = urlparse(text)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise TeamError("instance_url must be an http(s) URL such as https://gitlab.example.com",
+                        "team_vcs_instance_invalid")
+    return f"{parsed.scheme}://{parsed.netloc.lower()}{parsed.path.rstrip('/')}"
+
+
+def gitlab_time(raw: Any) -> datetime | None:
+    """GitLab webhook 时间（``2017-09-20 08:31:45 UTC`` / ``... +0800`` / RFC3339）→ UTC；认不出给 None。"""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if text.endswith(" UTC"):
+        text = text[:-4] + "+00:00"
+    try:
+        value = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            value = datetime.strptime(text, "%Y-%m-%d %H:%M:%S %z")
+        except ValueError:
+            return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _parse(value: str | None) -> datetime | None:
+    return gitlab_time(value) if value else None
+
+
+def mr_state(state: str, draft: bool) -> str:
+    """opened / locked → open（草稿 draft），closed，merged。"""
+    if state in ("merged", "closed"):
+        return state
+    return "draft" if draft else "open"
+
+
+def pipeline_state(status: str) -> str:
+    if status in ("success", "skipped"):
+        return "passed"
+    if status in ("failed", "canceled"):
+        return "failed"
+    return "pending"
+
+
+def claimed_identifiers(title: str, body: str, branch: str) -> tuple[list[str], set[str]]:
+    """PR 认领的编号（``PREFIX-N`` 大写、去重保序），以及其中由关闭关键字认领的那些。"""
+    out: list[str] = []
+    for src in (title, branch):
+        for m in IDENTIFIER_RE.finditer(src or ""):
+            ident = f"{m.group(1).upper()}-{m.group(2)}"
+            if ident not in out:
+                out.append(ident)
+    closing: set[str] = set()
+    for src in (title, body):
+        for m in CLOSING_IDENTIFIER_RE.finditer(src or ""):
+            ident = f"{m.group(1).upper()}-{m.group(2)}"
+            closing.add(ident)
+            if ident not in out:
+                out.append(ident)
+    return out, closing
+
+
+def normalize_pr_url(raw: Any) -> tuple[str, int] | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if "://" not in text:
+        text = "https://" + text
+    parsed = urlparse(text)
+    if not parsed.netloc:
+        return None
+    m = PR_URL_RE.match(f"{parsed.scheme}://{parsed.netloc}{parsed.path}")
+    if not m:
+        return None
+    return m.group(1).rstrip("/").lower(), int(m.group(2))
+
+
+# ---------------------------------------------------------------------------
+# 视图
+# ---------------------------------------------------------------------------
+
+
+def webhook_url(base_url: str, connection_id: str) -> str:
+    return f"{base_url.rstrip('/')}/team/hooks/vcs/{connection_id}"
+
+
+def connection_view(row: tm.TeamVcsConnection, base_url: str) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "space_id": row.space_id,
+        "provider": row.provider,
+        "instance_url": row.instance_url,
+        "account_login": row.account_login,
+        "connected_by": row.connected_by,
+        "webhook_url": webhook_url(base_url, row.id),
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    }
+
+
+def _ci_current(pr: tm.TeamPullRequest) -> bool:
+    """CI 只在属于当前 head commit 时展示；推了新 commit 还没跑流水线就不显示。"""
+    return bool(pr.ci_sha) and (not pr.head_sha or pr.ci_sha == pr.head_sha)
+
+
+def pr_view(pr: tm.TeamPullRequest, link: tm.TeamIssuePullRequest | None = None,
+            identifier: str = "") -> dict[str, Any]:
+    owner, _, name = pr.repo.rpartition("/")
+    current = _ci_current(pr)
+    view: dict[str, Any] = {
+        "id": pr.id,
+        "provider": "gitlab",
+        "connection_id": pr.connection_id,
+        "repo": pr.repo,
+        "repo_owner": owner,
+        "repo_name": name,
+        "number": pr.number,
+        "title": pr.title,
+        "state": pr.state,
+        "html_url": pr.html_url,
+        "branch": pr.branch,
+        "head_sha": pr.head_sha,
+        "author_login": pr.author_login,
+        "ci_state": pr.ci_state if current else "",
+        "ci_url": pr.ci_url if current else "",
+        "merged_at": pr.merged_at,
+        "pr_updated_at": pr.pr_updated_at,
+        "created_at": pr.created_at,
+        "updated_at": pr.updated_at,
+    }
+    if link is not None:
+        view["linked_by_type"] = link.linked_by_type
+        view["linked_at"] = link.linked_at
+        view["link_source"] = _link_source(link, pr, identifier)
+    return view
+
+
+def _link_source(link: tm.TeamIssuePullRequest, pr: tm.TeamPullRequest, identifier: str) -> str:
+    """manual / title / branch / auto（正文关闭关键字，或文字改过）。照 Multica prLinkSource。"""
+    if link.linked_by_type == ACTOR_MEMBER:
+        return "manual"
+    for field, text in (("title", pr.title), ("branch", pr.branch)):
+        if identifier and identifier.upper() in claimed_identifiers(text, "", "")[0]:
+            return field
+    return "auto"
+
+
+def _label(pr: tm.TeamPullRequest) -> str:
+    return f"!{pr.number}"
+
+
+# ---------------------------------------------------------------------------
+# 合并后改状态（pr_auto_complete.go）
+# ---------------------------------------------------------------------------
+
+
+def merge_status_setting(settings: Any) -> str:
+    """空间设置 pr_merge_status：缺省 done；读不懂的值当 none（它授权一次状态写入，不能偏向放行）。"""
+    if not isinstance(settings, dict) or settings.get("pr_merge_status") is None:
+        return "done"
+    raw = settings["pr_merge_status"]
+    if not isinstance(raw, str):
+        return "none"
+    return raw.strip().lower() or "none"
+
+
+def auto_link_enabled(settings: Any) -> bool:
+    return not (isinstance(settings, dict) and settings.get("vcs_auto_link") is False)
+
+
+def resolve_target(session: Session, space: tm.TeamSpace) -> tuple[str, str]:
+    """合并后改成的状态 (key, 名称)；不改给 ("", "")。必须是仍有效的 started / done 类状态，不能是 blocked。"""
+    key = merge_status_setting(space.settings_json)
+    if key in ("none", "blocked"):
+        return "", ""
+    row = session.scalar(select(tm.TeamStatus).where(tm.TeamStatus.space_id == space.id, tm.TeamStatus.key == key))
+    if row is not None:
+        if row.archived_at or row.category not in (CATEGORY_STARTED, CATEGORY_DONE):
+            return "", ""
+        return key, row.name
+    builtin = {s[0]: s[2] for s in BUILTIN_STATUSES}.get(key)
+    return (key, BUILTIN_NAMES[key]) if builtin in (CATEGORY_STARTED, CATEGORY_DONE) else ("", "")
+
+
+def _linked(session: Session, issue_id: str) -> list[tuple[tm.TeamIssuePullRequest, tm.TeamPullRequest]]:
+    rows = session.execute(
+        select(tm.TeamIssuePullRequest, tm.TeamPullRequest)
+        .join(tm.TeamPullRequest, tm.TeamPullRequest.id == tm.TeamIssuePullRequest.pull_request_id)
+        .where(tm.TeamIssuePullRequest.issue_id == issue_id, tm.TeamIssuePullRequest.excluded.is_(False))
+        .order_by(tm.TeamIssuePullRequest.linked_at))
+    return [(link, pr) for link, pr in rows]
+
+
+def decide(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
+    """照 decidePRAutoComplete：none / terminal / workspace_disabled / issue_disabled / at_target /
+    waiting（还有 open/draft）/ not_merged（有关闭未合并）/ all_merged。"""
+    space = session.get(tm.TeamSpace, issue.space_id)
+    target, target_name = resolve_target(session, space) if space else ("", "")
+    prs = [pr for _, pr in _linked(session, issue.id)]
+    disabled = bool(issue.pr_auto_complete_disabled)
+    named: list[tm.TeamPullRequest] = []
+    if not prs:
+        state = "none"
+    elif effective_status(session, issue.space_id, issue.status) in ("done", "cancelled"):
+        state = "terminal"
+    elif not target:
+        state = "workspace_disabled"
+    elif disabled:
+        state = "issue_disabled"
+    elif issue.status == target:
+        state = "at_target"
+    else:
+        open_ = [pr for pr in prs if pr.state in OPEN_STATES]
+        closed = [pr for pr in prs if pr.state == "closed"]
+        if open_:
+            state, named = "waiting", open_
+        elif closed:
+            state, named = "not_merged", closed
+        else:
+            state, named = "all_merged", prs
+    labels = ", ".join(_label(pr) for pr in named)
+    summary = {
+        "waiting": f"Waiting for {labels} to merge, then the issue moves to {target_name}",
+        "not_merged": f"{labels} closed without merging; remove it from the issue or reopen it",
+        "all_merged": f"All merge requests are merged; the next merge moves the issue to {target_name}",
+        "issue_disabled": "This issue keeps its status when its merge requests merge",
+    }.get(state, "")
+    return {
+        "state": state,
+        "pull_request_ids": [pr.id for pr in named],
+        "pull_requests": labels,
+        "issue_disabled": disabled,
+        "workspace_enabled": bool(target),
+        "target_status": target or "none",
+        "target_status_name": target_name,
+        "summary": summary,
+    }
+
+
+def maybe_auto_complete(session: Session, ctx: TeamContext, issue_id: str) -> bool:
+    """PR 事件后判一次；全部关联 MR 合并就改到目标状态（系统操作，不起运行）。"""
+    issue = session.get(tm.TeamIssue, issue_id)
+    issues_svc = ctx.services.get("issues")
+    if issue is None or issues_svc is None:
+        return False
+    d = decide(session, issue)
+    if d["state"] != "all_merged":
+        return False
+    prev = issue.status
+    issues_svc.update_issue(session, ctx, issue.id, actor_type=ACTOR_SYSTEM, actor_id="",
+                            fields={"status": d["target_status"]}, suppress_run=True)
+    record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=ACTOR_SYSTEM, actor_id="",
+                    action="pr_auto_completed",
+                    details={"from": prev, "to": d["target_status"], "pull_requests": d["pull_requests"]})
+    return True
+
+
+def issue_pull_requests(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
+    space = session.get(tm.TeamSpace, issue.space_id)
+    ident = f"{space.issue_prefix}-{issue.number}" if space else ""
+    return {
+        "pull_requests": [pr_view(pr, link, ident) for link, pr in _linked(session, issue.id)],
+        "auto_complete": decide(session, issue),
+    }
+
+
+def _issue_changed(session: Session, issue: tm.TeamIssue) -> None:
+    publish(session, "pull_request:updated", {"issue_id": issue.id, "linked_issue_ids": [issue.id]},
+            space_id=issue.space_id)
+
+
+# ---------------------------------------------------------------------------
+# Webhook 镜像（vcs_webhook.go）
+# ---------------------------------------------------------------------------
+
+
+def _issue_by_identifier(session: Session, space: tm.TeamSpace, ident: str) -> tm.TeamIssue | None:
+    prefix, _, number = ident.rpartition("-")
+    if prefix.upper() != space.issue_prefix.upper() or not number.isdigit():
+        return None
+    return session.scalar(select(tm.TeamIssue).where(tm.TeamIssue.space_id == space.id,
+                                                     tm.TeamIssue.number == int(number)))
+
+
+def reconcile_auto_links(session: Session, space: tm.TeamSpace, pr: tm.TeamPullRequest, body: str
+                         ) -> tuple[list[str], set[str]]:
+    """让自动关联与 PR 的认领一致。返回（关联后的任务 id，关联集合变了的任务 id）。手动关联不动。"""
+    idents, closing = claimed_identifiers(pr.title, body, pr.branch)
+    linked: list[str] = []
+    touched: set[str] = set()
+    claimed: set[str] = set()
+    now = iso()
+    for ident in idents:
+        issue = _issue_by_identifier(session, space, ident)
+        if issue is None:
+            continue
+        link = session.get(tm.TeamIssuePullRequest, (issue.id, pr.id))
+        if link is not None and link.excluded:
+            continue
+        claimed.add(issue.id)
+        linked.append(issue.id)
+        if link is None:
+            session.add(tm.TeamIssuePullRequest(issue_id=issue.id, pull_request_id=pr.id, linked_by_type=ACTOR_SYSTEM,
+                                                linked_by_id="", close_intent=ident in closing, excluded=False,
+                                                linked_at=now))
+            touched.add(issue.id)
+    # 不再认领的自动关联：只在 MR 还开着时删；合并 / 关闭后保留，改标题不能把交付过的工作摘掉
+    if pr.state in OPEN_STATES:
+        for link in session.scalars(select(tm.TeamIssuePullRequest).where(
+                tm.TeamIssuePullRequest.pull_request_id == pr.id, tm.TeamIssuePullRequest.excluded.is_(False),
+                tm.TeamIssuePullRequest.linked_by_type == ACTOR_SYSTEM)):
+            if link.issue_id not in claimed:
+                session.delete(link)
+                touched.add(link.issue_id)
+    session.flush()
+    return linked, touched
+
+
+def mirror_merge_request(session: Session, ctx: TeamContext, conn: tm.TeamVcsConnection,
+                         payload: dict[str, Any]) -> None:
+    attrs = payload.get("object_attributes") or {}
+    repo = str((payload.get("project") or {}).get("path_with_namespace") or "").strip("/")
+    number = attrs.get("iid")
+    if not repo or not isinstance(number, int) or number <= 0:
+        log.warning("vcs: merge request hook without project/iid (connection %s)", conn.id)
+        return
+    title = str(attrs.get("title") or "")
+    body = str(attrs.get("description") or "")
+    draft = bool(attrs.get("draft") or attrs.get("work_in_progress")) or title.lower().startswith("draft:")
+    state = mr_state(str(attrs.get("state") or ""), draft)
+    updated = gitlab_time(attrs.get("updated_at"))
+    pr = session.scalar(select(tm.TeamPullRequest).where(
+        tm.TeamPullRequest.connection_id == conn.id, tm.TeamPullRequest.repo == repo,
+        tm.TeamPullRequest.number == number))
+    # 乱序保护：库里的比这次事件新，就是重投的旧事件，新事件已经关联、发布过了
+    stored = _parse(pr.pr_updated_at) if pr else None
+    if stored and updated and stored > updated:
+        return
+    now = iso()
+    prev_state = pr.state if pr else ""
+    if pr is None:
+        pr = tm.TeamPullRequest(id=new_id("tpr"), space_id=conn.space_id, connection_id=conn.id, repo=repo,
+                                number=number, ci_state="", ci_url="", ci_sha="", created_at=now)
+        session.add(pr)
+    pr.title = title[:1024]
+    pr.body = body
+    pr.state = state
+    pr.html_url = str(attrs.get("url") or "")[:2048]
+    pr.branch = str(attrs.get("source_branch") or "")[:512]
+    pr.head_sha = str((attrs.get("last_commit") or {}).get("id") or pr.head_sha or "")[:64]
+    pr.author_login = str((payload.get("user") or {}).get("username") or pr.author_login or "")[:256]
+    pr.pr_updated_at = iso(updated or None)
+    if state == "merged" and not pr.merged_at:
+        pr.merged_at = iso(gitlab_time(attrs.get("merged_at")) or updated or None)
+    pr.updated_at = now
+    session.flush()
+
+    space = session.get(tm.TeamSpace, conn.space_id)
+    linked: list[str] = []
+    touched: set[str] = set()
+    if space is not None and auto_link_enabled(space.settings_json):
+        linked, touched = reconcile_auto_links(session, space, pr, body)
+    if state == "merged" and prev_state != "merged":
+        touched |= {link.issue_id for link in session.scalars(select(tm.TeamIssuePullRequest).where(
+            tm.TeamIssuePullRequest.pull_request_id == pr.id, tm.TeamIssuePullRequest.excluded.is_(False)))}
+    for issue_id in sorted(touched):
+        maybe_auto_complete(session, ctx, issue_id)
+    publish(session, "pull_request:updated",
+            {"pull_request": pr_view(pr), "linked_issue_ids": sorted(set(linked) | touched)}, space_id=conn.space_id)
+
+
+def mirror_pipeline(session: Session, conn: tm.TeamVcsConnection, payload: dict[str, Any]) -> None:
+    """GitLab 一个 commit 只记一条 CI（Multica 的 gitlab/pipeline 单一检查）。对上 MR 的方式：head commit、
+    流水线带的 merge_request.iid、或源分支（MR 事件还没到时）。"""
+    attrs = payload.get("object_attributes") or {}
+    project = payload.get("project") or {}
+    repo = str(project.get("path_with_namespace") or "").strip("/")
+    sha = str(attrs.get("sha") or "")
+    if not repo or not sha:
+        return
+    state = pipeline_state(str(attrs.get("status") or ""))
+    url = str(attrs.get("url") or "")
+    if not url and attrs.get("id") and project.get("web_url"):
+        url = f"{str(project['web_url']).rstrip('/')}/-/pipelines/{attrs['id']}"
+    when = gitlab_time(attrs.get("finished_at")) or gitlab_time(attrs.get("created_at"))
+    mr_iid = (payload.get("merge_request") or {}).get("iid")
+    ref = "" if attrs.get("tag") else str(attrs.get("ref") or "")
+    for pr in session.scalars(select(tm.TeamPullRequest).where(
+            tm.TeamPullRequest.connection_id == conn.id, tm.TeamPullRequest.repo == repo)):
+        hit = pr.head_sha == sha or (isinstance(mr_iid, int) and pr.number == mr_iid) \
+            or (ref and pr.branch == ref and pr.state in OPEN_STATES)
+        if not hit:
+            continue
+        stored = _parse(pr.ci_updated_at)
+        # 乱序保护：同一 commit 的旧事件重投不回退；非 head 的 commit（新 commit 的流水线先于 MR 事件到，
+        # 或旧 commit 的流水线晚到）只认比已记的更新的
+        if stored and when and stored > when and (pr.ci_sha == sha or pr.head_sha != sha):
+            continue
+        pr.ci_sha, pr.ci_state, pr.ci_url = sha[:64], state, url[:2048]
+        pr.ci_updated_at = iso(when or None)
+        pr.updated_at = iso()
+        linked = list(session.scalars(select(tm.TeamIssuePullRequest.issue_id).where(
+            tm.TeamIssuePullRequest.pull_request_id == pr.id, tm.TeamIssuePullRequest.excluded.is_(False))))
+        publish(session, "pull_request:updated", {"pull_request": pr_view(pr), "linked_issue_ids": linked},
+                space_id=conn.space_id)
+
+
+def handle_webhook(ctx: TeamContext, connection_id: str, token: str, event: str, body: bytes) -> None:
+    with ctx.session() as session:
+        conn = session.get(tm.TeamVcsConnection, connection_id)
+        if conn is None:
+            raise TeamNotFound("unknown connection", "team_vcs_connection_not_found")
+        # 只存哈希，比的是两边的 sha256：常量时间，空密钥永不通过
+        if not token or not conn.webhook_secret_hash or not hmac.compare_digest(
+                sha256_hex(token), conn.webhook_secret_hash):
+            raise TeamAuthError("invalid X-Gitlab-Token", "team_vcs_invalid_token")
+        try:
+            payload = json.loads(body or b"{}")
+        except ValueError:
+            log.warning("vcs: bad %s payload (connection %s)", event, conn.id)
+            return
+        if not isinstance(payload, dict):
+            return
+        if event == "Merge Request Hook":
+            mirror_merge_request(session, ctx, conn, payload)
+        elif event == "Pipeline Hook":
+            mirror_pipeline(session, conn, payload)
+        # 其它事件照收，免得 GitLab 把 hook 标成失败
+
+
+# ---------------------------------------------------------------------------
+# 任务侧关联
+# ---------------------------------------------------------------------------
+
+
+def find_pull_request(session: Session, space_id: str, body: dict[str, Any]) -> tm.TeamPullRequest:
+    pr_id = str(body.get("pull_request_id") or "")
+    if pr_id:
+        pr = session.get(tm.TeamPullRequest, pr_id)
+        if pr is not None and pr.space_id == space_id:
+            return pr
+    else:
+        if not str(body.get("url") or "").strip():
+            raise TeamError("url is required", "team_vcs_url_required")
+        norm = normalize_pr_url(body.get("url"))
+        if norm is not None:
+            for pr in session.scalars(select(tm.TeamPullRequest).where(
+                    tm.TeamPullRequest.space_id == space_id, tm.TeamPullRequest.number == norm[1])):
+                if (normalize_pr_url(pr.html_url) or ("", 0))[0] == norm[0]:
+                    return pr
+    raise TeamNotFound("merge request not found; it shows up here once its project's webhook is set up and the "
+                       "merge request has been synced", "team_vcs_pr_not_found")
+
+
+def link_pull_request(session: Session, ctx: TeamContext, issue: tm.TeamIssue, pr: tm.TeamPullRequest,
+                      actor_id: str) -> None:
+    link = session.get(tm.TeamIssuePullRequest, (issue.id, pr.id))
+    added = link is None or link.excluded
+    if link is None:
+        session.add(tm.TeamIssuePullRequest(issue_id=issue.id, pull_request_id=pr.id, linked_by_type=ACTOR_MEMBER,
+                                            linked_by_id=actor_id, close_intent=False, excluded=False,
+                                            linked_at=iso()))
+    elif link.excluded:
+        link.excluded, link.linked_by_type, link.linked_by_id, link.linked_at = False, ACTOR_MEMBER, actor_id, iso()
+    session.flush()
+    if added:
+        maybe_auto_complete(session, ctx, issue.id)
+    _issue_changed(session, issue)
+
+
+def unlink_pull_request(session: Session, ctx: TeamContext, issue: tm.TeamIssue, pr: tm.TeamPullRequest,
+                        actor_type: str, actor_id: str) -> None:
+    """移除并记住：之后的 webhook 不会再按标题 / 分支把它关联回来。"""
+    link = session.get(tm.TeamIssuePullRequest, (issue.id, pr.id))
+    removed = link is not None and not link.excluded
+    if link is None:
+        session.add(tm.TeamIssuePullRequest(issue_id=issue.id, pull_request_id=pr.id, linked_by_type=actor_type,
+                                            linked_by_id=actor_id, close_intent=False, excluded=True,
+                                            linked_at=iso()))
+    else:
+        link.excluded = True
+    session.flush()
+    if removed:  # 移除最后一个未合并的 MR，剩下的可能全合并了
+        maybe_auto_complete(session, ctx, issue.id)
+    _issue_changed(session, issue)
+
+
+def _drop_connection(session: Session, connection_id: str) -> None:
+    pr_ids = select(tm.TeamPullRequest.id).where(tm.TeamPullRequest.connection_id == connection_id)
+    session.execute(delete(tm.TeamIssuePullRequest).where(tm.TeamIssuePullRequest.pull_request_id.in_(pr_ids)))
+    session.execute(delete(tm.TeamPullRequest).where(tm.TeamPullRequest.connection_id == connection_id))
+    session.execute(delete(tm.TeamVcsConnection).where(tm.TeamVcsConnection.id == connection_id))
+
+
+# ---------------------------------------------------------------------------
+# 路由
+# ---------------------------------------------------------------------------
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
-    return None
+    current_user = user_dependency(ctx)
+
+    def base(request: Request) -> str:
+        return str(request.base_url)
+
+    def load_conn(session: Session, connection_id: str, user_id: str) -> tm.TeamVcsConnection:
+        conn = session.get(tm.TeamVcsConnection, connection_id)
+        if conn is None:
+            raise TeamNotFound("connection not found", "team_vcs_connection_not_found")
+        require_admin(session, conn.space_id, user_id)
+        return conn
+
+    def load_issue(session: Session, issue_id: str, user_id: str) -> tm.TeamIssue:
+        issue = session.get(tm.TeamIssue, issue_id)
+        if issue is None:
+            raise TeamNotFound("issue not found", "team_issue_not_found")
+        require_member(session, issue.space_id, user_id)
+        return issue
+
+    def rotated(conn: tm.TeamVcsConnection, request: Request) -> dict[str, Any]:
+        secret = new_token("glwh")
+        conn.webhook_secret_hash = sha256_hex(secret)
+        conn.updated_at = iso()
+        return {**connection_view(conn, base(request)), "webhook_secret": secret}
+
+    @router.get("/v1/spaces/{space_id}/vcs/connections")
+    def list_connections(space_id: str, request: Request, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            rows = session.scalars(select(tm.TeamVcsConnection).where(tm.TeamVcsConnection.space_id == space_id)
+                                   .order_by(tm.TeamVcsConnection.created_at))
+            return ok([connection_view(row, base(request)) for row in rows])
+
+    @router.post("/v1/spaces/{space_id}/vcs/connections")
+    def create_connection(space_id: str, request: Request, body: dict[str, Any] = Body(default_factory=dict),
+                          user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_admin(session, space_id, user["id"])
+        instance = normalize_instance_url(body.get("instance_url"))
+        token = str(body.get("access_token") or "").strip()
+        if not token:
+            raise TeamError("access_token is required", "team_vcs_token_required")
+        login = gitlab_user(instance, token)  # 不占库事务
+        with ctx.session() as session:
+            require_admin(session, space_id, user["id"])
+            conn = session.scalar(select(tm.TeamVcsConnection).where(
+                tm.TeamVcsConnection.space_id == space_id, tm.TeamVcsConnection.instance_url == instance))
+            if conn is None:
+                conn = tm.TeamVcsConnection(id=new_id("tvcs"), space_id=space_id, provider="gitlab",
+                                            instance_url=instance, connected_by=user["id"], created_at=iso())
+                session.add(conn)
+            conn.access_token, conn.account_login, conn.connected_by = token, login, user["id"]
+            view = rotated(conn, request)
+            publish(session, "pull_request:connected", {"connection": connection_view(conn, base(request))},
+                    space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(view)
+
+    @router.post("/v1/vcs/connections/{connection_id}/rotate-webhook")
+    def rotate_webhook(connection_id: str, request: Request, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            return ok(rotated(load_conn(session, connection_id, user["id"]), request))
+
+    @router.delete("/v1/vcs/connections/{connection_id}")
+    def delete_connection(connection_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            conn = load_conn(session, connection_id, user["id"])
+            space_id = conn.space_id
+            _drop_connection(session, connection_id)
+            publish(session, "pull_request:deleted", {"connection_id": connection_id}, space_id=space_id,
+                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok({"deleted": True})
+
+    @router.post("/hooks/vcs/{connection_id}")
+    async def vcs_webhook(connection_id: str, request: Request):
+        chunks: list[bytes] = []
+        size = 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > MAX_WEBHOOK_BYTES:
+                raise TeamError("payload too large", "team_vcs_payload_too_large", status=413)
+            chunks.append(chunk)
+        await asyncio.to_thread(handle_webhook, ctx, connection_id, request.headers.get("x-gitlab-token") or "",
+                                request.headers.get("x-gitlab-event") or "", b"".join(chunks))
+        return JSONResponse(status_code=202, content={"result": {"accepted": True}})
+
+    @router.get("/v1/issues/{issue_id}/pull-requests")
+    def list_issue_prs(issue_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            return ok(issue_pull_requests(session, load_issue(session, issue_id, user["id"])))
+
+    @router.post("/v1/issues/{issue_id}/pull-requests")
+    def link_issue_pr(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                      user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            issue = load_issue(session, issue_id, user["id"])
+            link_pull_request(session, ctx, issue, find_pull_request(session, issue.space_id, body), user["id"])
+            return ok(issue_pull_requests(session, issue))
+
+    @router.delete("/v1/issues/{issue_id}/pull-requests/{pr_id}")
+    def unlink_issue_pr(issue_id: str, pr_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            issue = load_issue(session, issue_id, user["id"])
+            pr = session.get(tm.TeamPullRequest, pr_id)
+            if pr is None or pr.space_id != issue.space_id:
+                raise TeamNotFound("pull request not found", "team_vcs_pr_not_found")
+            unlink_pull_request(session, ctx, issue, pr, ACTOR_MEMBER, user["id"])
+            return ok(issue_pull_requests(session, issue))
+
+    @router.put("/v1/issues/{issue_id}/pr-auto-complete")
+    def set_auto_complete(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                          user: dict = Depends(current_user)):
+        if not isinstance(body.get("disabled"), bool):
+            raise TeamError("disabled is required", "team_vcs_disabled_required")
+        with ctx.session() as session:
+            issue = load_issue(session, issue_id, user["id"])
+            if bool(issue.pr_auto_complete_disabled) != body["disabled"]:
+                issue.pr_auto_complete_disabled = body["disabled"]
+                issue.updated_at = iso()
+                record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=ACTOR_MEMBER,
+                                actor_id=user["id"], action="pr_auto_complete_changed",
+                                details={"disabled": body["disabled"]})
+            _issue_changed(session, issue)
+            return ok(issue_pull_requests(session, issue))
+
+    # 任务 / 团队空间删除时清掉关联行（team_issue_pull_requests 没有 space_id，spaces 的通用清理够不到）
+    def on_issue_deleted(session: Session, *, issue: tm.TeamIssue, **_kw: Any) -> None:
+        session.execute(delete(tm.TeamIssuePullRequest).where(tm.TeamIssuePullRequest.issue_id == issue.id))
+
+    def on_space_deleted(session: Session, *, space_id: str, **_kw: Any) -> None:
+        pr_ids = select(tm.TeamPullRequest.id).where(tm.TeamPullRequest.space_id == space_id)
+        session.execute(delete(tm.TeamIssuePullRequest).where(tm.TeamIssuePullRequest.pull_request_id.in_(pr_ids)))
+
+    ctx.bus.on("issue.deleted", on_issue_deleted)
+    ctx.bus.on("space.deleted", on_space_deleted)
+
+    from awb_cp.team.tools import _checked, _issue, _p
+
+    schema = {"type": "object", "additionalProperties": False, "required": ["issue_id"],
+              "properties": {"issue_id": _p("string", "Issue identifier like S-12 (or the internal issue id)")}}
+
+    def tool_issue_prs(session: Session, tctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        return issue_pull_requests(session, _issue(session, tctx, ident, args["issue_id"]))
+
+    ctx.tools.register(
+        "issue_pull_requests", category="issue", input_schema=schema,
+        description="GitLab merge requests linked to an issue, with state (open/draft/merged/closed), CI "
+                    "(passed/failed/pending) and what merging them will do to the issue status (auto_complete). "
+                    "A merge request links itself when its title or source branch contains the issue identifier, "
+                    "or its description says 'Closes S-12'.",
+    )(_checked(schema, tool_issue_prs))
