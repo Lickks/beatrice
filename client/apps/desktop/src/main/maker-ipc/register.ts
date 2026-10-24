@@ -10,6 +10,7 @@
  * 老的 cc-agent:* / codex:* IPC handler 完全不动，新链路与老链路并行。
  */
 
+import type { NativeToolMedia } from '@cindy/maker-shared/tool-process-media';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -456,6 +457,7 @@ import {
   onAgentTaskUpdateEvent,
   onAssistantTextEvent,
   onAssistantAttemptFailure,
+  persistToolProcessMedia,
   onInteractionMessage,
   onInteractionResolved,
   clearCodexPlanRowsForSession,
@@ -4488,6 +4490,14 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         );
         persistId = r?.persistId;
         resolvedContent = r?.content;
+        // 工具结果里的原生图片 / 视频(MCP 截图、Codex view_image)落媒体库,挂回这一条工具结果。
+        const processMedia = (event.data as { processMedia?: NativeToolMedia[] }).processMedia;
+        if (r && Array.isArray(processMedia) && processMedia.length) {
+          void persistToolProcessMedia(session.id, r.persistId, r.content, processMedia, {
+            workdir: typeof session.workDir === 'string' ? session.workDir : '',
+            remoteHostId: session.remoteHostId ?? null,
+          }, event.turnScope === 'background' ? 'background' : 'turn');
+        }
       } else if (event.type === 'thinking') {
         // thinking final/redacted 落库收口 main;clientId=blockId(renderer 同源),无需
         // persistId 回传。start/delta 不落库。
@@ -16089,6 +16099,10 @@ function redactEventForRenderer(event: AgentEvent): AgentEvent {
   const data = event.data as Record<string, unknown>;
   const safeData = { ...data };
   let changed = false;
+  if ('processMedia' in safeData) {
+    delete safeData.processMedia;
+    changed = true;
+  }
   if (
     typeof safeData.toolName === 'string' &&
     Object.prototype.hasOwnProperty.call(safeData, 'input')

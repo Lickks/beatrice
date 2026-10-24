@@ -43,6 +43,7 @@
     "./message-search": "./src/messageSearch.ts",
     "./message-window": "./src/messageWindow.ts",
     "./mobile-home": "./src/mobileHome.ts",
+    "./tool-process-media": "./src/toolProcessMedia.ts",
     "./payload-summary": "./src/payloadSummary.ts",
     "./project-order-sync": "./src/projectOrderSync.ts",
     "./path-text": "./src/pathText.ts",

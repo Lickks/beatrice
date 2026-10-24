@@ -1,3 +1,4 @@
+import { collectNativeToolMedia, type NativeToolMedia } from '@cindy/maker-shared/tool-process-media';
 /**
  * Claude Code SDKMessage → maker-core 语义 AgentEvent 翻译器。
  *
@@ -476,14 +477,20 @@ export function extractAssistantMeta(rawMsg: unknown): Record<string, unknown> {
 // TaskOutput 读取的是任务/agent 输出，不等同于终端工具结果。
 const TERMINAL_OUTPUT_TOOL_NAMES = new Set(['Bash', 'PowerShell']);
 
+interface ToolResultPair {
+  processMedia: NativeToolMedia[];
+  toolUseId: string;
+  fullText: string;
+}
+
 function normalizeToolResultFullText(
-  pair: { toolUseId: string; fullText: string },
+  pair: ToolResultPair,
   rt: RuntimeState,
-): { toolUseId: string; fullText: string } {
+): ToolResultPair {
   const toolName = rt.toolUseIdToName.get(pair.toolUseId);
   if (!toolName || !TERMINAL_OUTPUT_TOOL_NAMES.has(toolName)) return pair;
   return {
-    toolUseId: pair.toolUseId,
+    ...pair,
     fullText: stripTerminalControlSequences(pair.fullText),
   };
 }
@@ -491,21 +498,21 @@ function normalizeToolResultFullText(
 function extractToolResultFullText(
   message: { content?: unknown } | undefined,
   rt: RuntimeState,
-): Array<{ toolUseId: string; fullText: string }> {
+): ToolResultPair[] {
   if (!message?.content || typeof message.content === 'string') return [];
   if (!Array.isArray(message.content)) return [];
-  const out: Array<{ toolUseId: string; fullText: string }> = [];
+  const out: ToolResultPair[] = [];
   for (const block of message.content as unknown[]) {
     const pair = readToolResultFullText(block);
     if (pair) {
       const normalized = normalizeToolResultFullText(pair, rt);
-      if (normalized.fullText.length > 0) out.push(normalized);
+      if (normalized.fullText.length > 0 || normalized.processMedia.length > 0) out.push(normalized);
     }
   }
   return out;
 }
 
-function readToolResultFullText(blockRaw: unknown): { toolUseId: string; fullText: string } | null {
+function readToolResultFullText(blockRaw: unknown): ToolResultPair | null {
   if (!blockRaw || typeof blockRaw !== 'object') return null;
   const b = blockRaw as { type?: unknown; tool_use_id?: unknown; content?: unknown };
   if (b.type !== 'tool_result') return null;
@@ -524,7 +531,7 @@ function readToolResultFullText(blockRaw: unknown): { toolUseId: string; fullTex
     }
     fullText = parts.join('\n');
   }
-  return { toolUseId: b.tool_use_id, fullText };
+  return { toolUseId: b.tool_use_id, fullText, processMedia: collectNativeToolMedia(inner) };
 }
 
 /**
@@ -812,7 +819,7 @@ export function translateSdkMessage(
       for (const pair of fullPairs) {
         queue.push({
           type: 'tool_result_full',
-          data: { toolUseId: pair.toolUseId, fullText: pair.fullText },
+          data: { toolUseId: pair.toolUseId, fullText: pair.fullText, ...(pair.processMedia.length ? { processMedia: pair.processMedia } : {}) },
           source: 'claude-code',
           ...(parentToolUseId ? { agentMeta: { parentUuid: parentToolUseId } } : {}),
         });
