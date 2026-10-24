@@ -48,9 +48,11 @@
     },
     "local": {
       "title": "从本机导入",
-      "hint": "包含 SKILL.md 的 .skill 或 .zip 压缩包。",
-      "body": "选择一个 .skill 或 .zip 压缩包。以最浅一层 SKILL.md 所在的文件夹为 skill，二进制资源会被跳过。",
-      "choose": "选择文件…",
+      "hint": "包含 SKILL.md 的文件夹，或 .skill / .zip 压缩包。",
+      "body": "选择包含 SKILL.md 的文件夹，或一个 .skill / .zip 压缩包。以最浅一层 SKILL.md 所在的文件夹为 skill，二进制资源会被跳过。",
+      "chooseFolder": "选择文件夹…",
+      "choose": "选择 .zip / .skill…",
+      "uploading": "上传中…",
       "none": "未选择文件",
       "submit": "导入"
     },

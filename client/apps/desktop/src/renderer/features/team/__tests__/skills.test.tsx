@@ -111,6 +111,24 @@ describe('CreateSkillDialog', () => {
       { url: 'https://skills.sh/a/b/review', on_conflict: 'rename' });
   });
 
+  it('imports a local folder zipped by main', async () => {
+    const onCreated = vi.fn();
+    const uploadFolder = vi.fn(async () => ({ id: 'tblob_1', filename: 'my-skill.zip' }));
+    vi.stubGlobal('electronAPI', {
+      showOpenDirectoryDialog: vi.fn(async () => ({ canceled: false, path: 'C:\\work\\my-skill' })),
+      team: { uploadFolder },
+    });
+    api.post.mockResolvedValue({ status: 'created', skill: DETAIL });
+    render(<CreateSkillDialog open onOpenChange={() => {}} spaceId="s1" onCreated={onCreated} />);
+    fireEvent.click(screen.getByText('create.local.title'));
+    fireEvent.click(screen.getByText('create.local.chooseFolder'));
+    expect(await screen.findByText('my-skill')).toBeTruthy();
+    expect(uploadFolder).toHaveBeenCalledWith('s1', 'C:\\work\\my-skill');
+    fireEvent.click(screen.getByText('create.local.submit'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/skills/import', { blob_id: 'tblob_1', on_conflict: 'fail' });
+  });
+
   it('copies from a workspace of an employee I own', async () => {
     const onCreated = vi.fn();
     api.get.mockImplementation(async (path: string) => {

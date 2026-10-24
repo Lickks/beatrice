@@ -1,5 +1,5 @@
 /**
- * 新建 Skill（照 Multica create-skill-dialog）：先选方式——手动创建 / 从本机导入（.zip / .skill）/
+ * 新建 Skill（照 Multica create-skill-dialog）：先选方式——手动创建 / 从本机导入（文件夹或 .zip / .skill）/
  * 从 URL 导入（GitHub、Skills.sh、ClawHub）/ 从数字员工工位复制。导入撞名时就地给出
  * 覆盖（仅创建者）/ 另存为新名称 / 跳过。
  */
@@ -14,7 +14,7 @@ import { FormField } from '@/components/ui/form-field';
 import { Input, Textarea } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
 
-import { teamApi } from '../api';
+import { decodeTeamError, teamApi } from '../api';
 import { useSpace } from '../spaces/useSpace';
 import {
   conflictOf,
@@ -243,40 +243,56 @@ function useImport(spaceId: string, onDone: FormProps['onDone']) {
 function LocalForm({ spaceId, onDone, onCancel }: FormProps) {
   const { t } = useTranslation('teamSkills');
   const input = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
+  const [picked, setPicked] = useState('');
   const [blobId, setBlobId] = useState('');
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const imp = useImport(spaceId, onDone);
 
-  const pick = async (f: File | undefined) => {
-    if (!f) return;
-    setFile(f);
+  const upload = async (label: string, send: () => Promise<{ id: string }>) => {
+    setPicked(label);
     setBlobId('');
     setUploadError('');
     setUploading(true);
     try {
-      const blob = await teamApi.upload<{ id: string }>(spaceId, {
-        filename: f.name, contentType: 'application/zip', base64: await readFileBase64(f),
-      });
-      setBlobId(blob.id);
+      setBlobId((await send()).id);
     } catch (e) {
       setUploadError(skillErrorText(t, e));
     } finally {
       setUploading(false);
     }
   };
+  const pickArchive = (f: File | undefined) => f && void upload(f.name, async () =>
+    teamApi.upload<{ id: string }>(spaceId, { filename: f.name, contentType: 'application/zip', base64: await readFileBase64(f) }));
+  // 文件夹由 main 打成 zip 再传（同项目资源「本机文件夹」）
+  const pickFolder = async () => {
+    const { canceled, path: folder } = await window.electronAPI.showOpenDirectoryDialog();
+    if (canceled || !folder) return;
+    const name = folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
+    await upload(name, async () => {
+      try {
+        return (await window.electronAPI.team.uploadFolder(spaceId, folder)) as { id: string };
+      } catch (e) {
+        throw decodeTeamError(e);
+      }
+    });
+  };
 
   return (
     <>
       <p className="text-13 text-muted-foreground">{t('create.local.body')}</p>
       <input ref={input} type="file" accept=".zip,.skill" className="hidden" data-testid="skill-archive-input"
-        onChange={(e) => void pick(e.target.files?.[0])} />
-      <div className="mt-3 flex items-center gap-2">
-        <Button variant="secondary" size="sm" loading={uploading} onClick={() => input.current?.click()}>
+        onChange={(e) => pickArchive(e.target.files?.[0])} />
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button variant="secondary" size="sm" disabled={uploading} onClick={() => void pickFolder()}>
+          {t('create.local.chooseFolder')}
+        </Button>
+        <Button variant="secondary" size="sm" disabled={uploading} onClick={() => input.current?.click()}>
           {t('create.local.choose')}
         </Button>
-        <span className="min-w-0 flex-1 truncate text-13">{file?.name ?? t('create.local.none')}</span>
+        <span className="min-w-0 flex-1 truncate text-13">
+          {uploading ? t('create.local.uploading') : picked || t('create.local.none')}
+        </span>
       </div>
       <ErrorLine text={uploadError || imp.error} />
       {imp.panel}

@@ -48,9 +48,11 @@
     },
     "local": {
       "title": "Import from this computer",
-      "hint": "A .skill or .zip package that contains a SKILL.md.",
-      "body": "Choose a .skill or .zip package. The folder holding the shallowest SKILL.md becomes the skill; binary assets are skipped.",
-      "choose": "Choose file…",
+      "hint": "A folder with a SKILL.md, or a .skill / .zip package.",
+      "body": "Choose a folder that contains a SKILL.md, or a .skill / .zip package. The folder holding the shallowest SKILL.md becomes the skill; binary assets are skipped.",
+      "chooseFolder": "Choose folder…",
+      "choose": "Choose .zip / .skill…",
+      "uploading": "Uploading…",
       "none": "No file chosen",
       "submit": "Import"
     },
