@@ -24,6 +24,7 @@ import {
   configToFilters,
   loadConfig,
   normalizeConfig,
+  normalizeSort,
   sameConfig,
   saveConfig,
   type ScopeTab,
@@ -189,7 +190,11 @@ export function IssuesView({
     });
   }, [issues]);
 
-  const patch = (p: Partial<ViewConfig>) => setConfig((c) => ({ ...c, ...p }));
+  const patch = (p: Partial<ViewConfig>) =>
+    setConfig((c) => {
+      const next = { ...c, ...p };
+      return { ...next, ...normalizeSort(next.grouping, next.sort, next.direction) };
+    });
   const setFilters = (f: ViewFilters) => setConfig((c) => ({ ...c, filters: f }));
   const setFilter = <K extends keyof ViewFilters>(key: K, value: ViewFilters[K]) =>
     setConfig((c) => ({ ...c, filters: { ...c.filters, [key]: value } }));
@@ -216,7 +221,9 @@ export function IssuesView({
     await edit(issue, p, handoff);
   };
   const edit = async (issue: TeamIssue, p: Record<string, unknown>, handoff?: HandoffChoice) => {
-    patchLocal(issue.id, p as Partial<TeamIssue>);
+    // properties 是合并补丁：本地也合并，别把其它属性冲掉
+    const local = p.properties ? { ...p, properties: { ...issue.properties, ...(p.properties as object) } } : p;
+    patchLocal(issue.id, local as Partial<TeamIssue>);
     try {
       const savedIssue = await write(issue, p, handoff);
       if (!savedIssue) refresh();
@@ -267,7 +274,16 @@ export function IssuesView({
     switch (config.mode) {
       case 'board':
         return (
-          <IssueBoardView issues={shownIssues} onOpen={open} onMove={(i, st, pos) => void move(i, st, pos)} reorderable={manual} ordered={shownColumns} display={display} />
+          <IssueBoardView
+            issues={shownIssues}
+            onOpen={open}
+            onMove={(i, st, pos) => void move(i, st, pos)}
+            onPatch={(i, p) => void edit(i, p)}
+            grouping={config.grouping}
+            reorderable={manual}
+            ordered={shownColumns}
+            display={display}
+          />
         );
       case 'table':
         return (
@@ -300,7 +316,6 @@ export function IssuesView({
           <IssueListView
             issues={shownIssues}
             onOpen={open}
-            grouped={manual || config.sort === 'status'}
             ordered={shownColumns}
             display={display}
             selected={selected}
@@ -413,7 +428,8 @@ export function IssuesView({
           align="end"
           ariaLabel={t('sort.label')}
           options={[
-            ...SORTS.map((s) => ({ value: s, label: t(`sort.${s}`) })),
+            // 手动排序只在按状态分列时有（照 Multica sortOptionsForView）
+            ...SORTS.filter((s) => s !== 'position' || config.grouping === 'status').map((s) => ({ value: s, label: t(`sort.${s}`) })),
             ...catalog.properties.map((p) => ({ value: `property:${p.id}`, label: p.name, group: tv('sort.properties') })),
           ]}
           selected={[config.sort]}

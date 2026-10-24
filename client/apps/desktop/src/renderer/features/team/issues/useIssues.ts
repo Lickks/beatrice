@@ -8,6 +8,11 @@ import { qs, teamApi } from '../api';
 import { useTeamEvents } from '../events';
 import type { TeamIssue } from './types';
 
+/** 属性筛选的运算符（照 Multica PropertyFilterOp）：contains 比文本 / 链接，gt…lte 比数字，before / after 比日期 */
+export type PropertyFilterOp = 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'before' | 'after';
+/** 属性筛选的一个候选：字符串是等值（`__none__` = 没填），对象是运算符 */
+export type PropertyFilterValue = string | { op: PropertyFilterOp; value: string };
+
 export interface IssueFilters {
   status?: string[];
   status_category?: string[];
@@ -22,8 +27,8 @@ export interface IssueFilters {
   /** 父任务 id；`none` 只要顶层 */
   parent_id?: string;
   q?: string;
-  /** 自定义属性：属性 id → 值（同一属性 OR，不同属性 AND；`__none__` = 没填） */
-  property?: Record<string, string[]>;
+  /** 自定义属性：属性 id → 候选（同一属性 OR，不同属性 AND） */
+  property?: Record<string, PropertyFilterValue[]>;
   /** `YYYY-MM-DD`，含两端 */
   created_from?: string;
   created_to?: string;
@@ -53,7 +58,11 @@ export type MyIssuesScope = 'assigned' | 'created' | 'involved';
 export function issueQuery(filters: IssueFilters, scope?: MyIssuesScope): string {
   const join = (v?: string[]) => (v && v.length ? v.join(',') : undefined);
   const props = Object.entries(filters.property ?? {}).flatMap(([id, values]) =>
-    values.map((v) => `&property=${encodeURIComponent(`${id}:${v}`)}`),
+    values.map((v) =>
+      typeof v === 'string'
+        ? `&property=${encodeURIComponent(`${id}:${v}`)}`
+        : `&property_op=${encodeURIComponent(`${id}:${v.op}:${v.value}`)}`,
+    ),
   );
   const base = qs({
     scope,

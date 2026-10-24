@@ -2,6 +2,7 @@
  * 保存的视图（照 Multica view-bar / save-view-dialog / manage-views-dialog）：
  * 视图条（全部任务 + 个人视图 + 团队视图）、保存 / 另存为、管理（改名、共享、置顶、删除）。
  * 个人视图只有自己看得见；共享视图成员都看得见，创建者或 owner/admin 能改。收到 `issue_view:*` / `pin:*` 重取。
+ * 改视图带上读到的 `revision`（照 Multica）：别人先改了服务端回 409，提示重新打开再改。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { Pin, PinOff, Settings2, Trash2, Users } from 'lucide-react';
@@ -26,6 +27,7 @@ export interface SavedView {
   shared: boolean;
   config: Partial<ViewConfig> & { scope?: string };
   position: number;
+  revision: number;
 }
 
 interface PinRow {
@@ -68,6 +70,22 @@ export function useSavedViews(spaceId: string) {
   return { views, loaded, refresh, pinOf };
 }
 
+/** 改一个保存的视图（带版本号）；409 换成「已被他人修改」的提示。 */
+async function patchView(view: SavedView, body: Record<string, unknown>): Promise<SavedView> {
+  return teamApi.patch<SavedView>(`/team/v1/issue-views/${view.id}`, {
+    ...body,
+    expected_revision: view.revision,
+  });
+}
+
+function useViewError(): (e: unknown) => string {
+  const { t } = useTranslation('teamIssueViews');
+  return (e) => {
+    const err = decodeTeamError(e);
+    return err.status === 409 ? t('conflict') : err.message;
+  };
+}
+
 export function useCanManageView(): (view: SavedView) => boolean {
   const me = useIssueCatalog().me;
   return (view) =>
@@ -103,6 +121,7 @@ export function ViewBar({
   const me = useIssueCatalog().me;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const viewError = useViewError();
   const active = views.find((v) => v.id === activeId) ?? null;
   const personal = views.filter((v) => !v.shared && v.user_id === me?.user_id);
   const team = views.filter((v) => v.shared);
@@ -110,14 +129,10 @@ export function ViewBar({
   const update = async () => {
     if (!active) return;
     try {
-      onSaved(
-        await teamApi.patch<SavedView>(`/team/v1/issue-views/${active.id}`, {
-          config: { ...config, scope: ISSUES_SCOPE },
-        }),
-      );
+      onSaved(await patchView(active, { config: { ...config, scope: ISSUES_SCOPE } }));
       setError(null);
     } catch (e) {
-      setError(decodeTeamError(e).message);
+      setError(viewError(e));
     }
   };
 
@@ -327,12 +342,13 @@ export function ManageViewsDialog({
   const canManage = useCanManageView();
   const dialog = useOptionalConfirmDialog();
   const [error, setError] = useState<string | null>(null);
+  const viewError = useViewError();
   const run = async (fn: () => Promise<unknown>) => {
     try {
       await fn();
       setError(null);
     } catch (e) {
-      setError(decodeTeamError(e).message);
+      setError(viewError(e));
     }
   };
   return (
@@ -357,7 +373,7 @@ export function ManageViewsDialog({
                 onBlur={(e) => {
                   const name = e.target.value.trim();
                   if (name && name !== v.name)
-                    void run(() => teamApi.patch(`/team/v1/issue-views/${v.id}`, { name }));
+                    void run(() => patchView(v, { name }));
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
@@ -375,9 +391,7 @@ export function ManageViewsDialog({
                   checked={v.shared}
                   disabled={!editable}
                   onChange={(e) =>
-                    void run(() =>
-                      teamApi.patch(`/team/v1/issue-views/${v.id}`, { shared: e.target.checked }),
-                    )
+                    void run(() => patchView(v, { shared: e.target.checked }))
                   }
                 />
                 {t('shared')}

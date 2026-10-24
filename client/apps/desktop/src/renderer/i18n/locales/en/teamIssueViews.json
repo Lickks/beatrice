@@ -51,7 +51,17 @@
     "showSubIssues": "Show sub-issues",
     "columns": "Columns",
     "cardProperties": "Card properties",
-    "hiddenColumns": "Visible columns"
+    "hiddenColumns": "Visible columns",
+    "grouping": "Grouping",
+    "tableGrouping": "Grouping",
+    "group": {
+      "none": "None",
+      "status": "Status",
+      "assignee": "Assignee",
+      "project": "Project"
+    },
+    "hierarchy": "Hierarchy",
+    "hierarchyHint": "Show sub-issues indented under their parent"
   },
   "card": {
     "priority": "Priority",
@@ -87,7 +97,7 @@
   "filter": {
     "property": "Properties",
     "propertyValue": "Value of {{name}}",
-    "propertyValuePlaceholder": "Type a value, Enter to add",
+    "propertyValuePlaceholder": "Type a value, press Enter",
     "noValue": "No value",
     "date": "Date",
     "dateField": {
@@ -99,7 +109,19 @@
     "clear": "Clear",
     "working": "Agents working",
     "clearOne": "Clear {{name}} filter",
-    "active": "Active filters"
+    "active": "Active filters",
+    "operator": "Match",
+    "op": {
+      "is": "is",
+      "contains": "contains",
+      "before": "before",
+      "after": "after"
+    },
+    "chip": {
+      "contains": "contains {{value}}",
+      "before": "before {{value}}",
+      "after": "after {{value}}"
+    }
   },
   "batch": {
     "label": "Bulk actions",
@@ -108,20 +130,19 @@
     "status": "Status",
     "priority": "Priority",
     "assignee": "Assignee",
-    "project": "Project",
-    "addLabel": "Add label",
-    "removeLabel": "Remove label",
-    "dueDate": "Due date",
-    "clearDue": "Clear",
-    "apply": "Apply",
     "delete": "Delete",
     "deleteTitle": "Delete {{count}} issues?",
     "deleteDescription": "The {{count}} selected issues and their comments will be deleted. This cannot be undone.",
     "updated": "Updated {{count}} issues",
     "deleted": "Deleted {{count}} issues",
-    "partial": "{{failed}} could not be changed: {{error}}"
+    "partial": "Updated {{updated}} of {{count}} issues"
   },
   "sort": {
     "properties": "Properties"
+  },
+  "conflict": "Someone else edited this view — reopen it and try again",
+  "table": {
+    "toggleChildren": "Toggle sub-issues",
+    "resize": "Resize the {{column}} column"
   }
 }

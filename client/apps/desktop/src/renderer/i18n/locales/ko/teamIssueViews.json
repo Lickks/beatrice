@@ -51,7 +51,17 @@
     "showSubIssues": "Show sub-issues",
     "columns": "Columns",
     "cardProperties": "Card properties",
-    "hiddenColumns": "Visible columns"
+    "hiddenColumns": "Visible columns",
+    "grouping": "그룹",
+    "tableGrouping": "그룹",
+    "group": {
+      "none": "없음",
+      "status": "상태",
+      "assignee": "담당자",
+      "project": "프로젝트"
+    },
+    "hierarchy": "계층",
+    "hierarchyHint": "하위 작업을 상위 작업 아래에 들여쓰기"
   },
   "card": {
     "priority": "Priority",
@@ -87,7 +97,7 @@
   "filter": {
     "property": "Properties",
     "propertyValue": "Value of {{name}}",
-    "propertyValuePlaceholder": "Type a value, Enter to add",
+    "propertyValuePlaceholder": "값 입력 후 Enter",
     "noValue": "No value",
     "date": "Date",
     "dateField": {
@@ -99,7 +109,19 @@
     "clear": "Clear",
     "working": "Agents working",
     "clearOne": "Clear {{name}} filter",
-    "active": "Active filters"
+    "active": "Active filters",
+    "operator": "일치 방식",
+    "op": {
+      "is": "같음",
+      "contains": "포함",
+      "before": "이전",
+      "after": "이후"
+    },
+    "chip": {
+      "contains": "{{value}} 포함",
+      "before": "{{value}} 이전",
+      "after": "{{value}} 이후"
+    }
   },
   "batch": {
     "label": "Bulk actions",
@@ -108,20 +130,19 @@
     "status": "Status",
     "priority": "Priority",
     "assignee": "Assignee",
-    "project": "Project",
-    "addLabel": "Add label",
-    "removeLabel": "Remove label",
-    "dueDate": "Due date",
-    "clearDue": "Clear",
-    "apply": "Apply",
     "delete": "Delete",
     "deleteTitle": "Delete {{count}} issues?",
     "deleteDescription": "The {{count}} selected issues and their comments will be deleted. This cannot be undone.",
     "updated": "Updated {{count}} issues",
     "deleted": "Deleted {{count}} issues",
-    "partial": "{{failed}} could not be changed: {{error}}"
+    "partial": "{{count}}개 중 {{updated}}개 업데이트됨"
   },
   "sort": {
     "properties": "Properties"
+  },
+  "conflict": "다른 사람이 이 보기를 수정했습니다. 다시 연 후 시도하세요",
+  "table": {
+    "toggleChildren": "하위 작업 펼치기 / 접기",
+    "resize": "「{{column}}」 열 너비 조정"
   }
 }

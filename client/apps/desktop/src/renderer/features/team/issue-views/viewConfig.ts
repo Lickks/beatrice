@@ -1,9 +1,10 @@
 /**
- * 任务视图的显示配置（照 Multica view-store）：视图模式、范围页签、筛选、排序、泳道分组、表格列、卡片属性、
- * 子任务开关、隐藏的状态列、甘特缩放。整份存进 localStorage，也整份存成「保存的视图」的 config。
+ * 任务视图的显示配置（照 Multica view-store）：视图模式、范围页签、筛选、排序、看板分组、泳道分组、
+ * 表格的列 / 列宽 / 分组 / 层级、卡片属性、子任务开关、隐藏的状态列、甘特缩放。整份存进 localStorage，也整份存成「保存的视图」的 config。
  * 「有数字员工在工作」和搜索词是临时的，不在这里（Multica 同样不持久化 agentRunningFilter）。
  */
-import type { IssueFilters, IssueSort } from '../issues/useIssues';
+import type { BoardGrouping } from '../issues/IssueViews';
+import type { IssueFilters, IssueSort, PropertyFilterValue } from '../issues/useIssues';
 
 export type ViewMode = 'list' | 'board' | 'table' | 'swimlane' | 'gantt';
 export type ScopeTab = 'all' | 'members' | 'employees';
@@ -33,6 +34,8 @@ export type SystemColumn =
   | 'child_progress'
   | 'creator';
 export type TableColumn = SystemColumn | `property:${string}`;
+/** 表格分组（照 Multica TableGrouping）：属性只能是单选或勾选 */
+export type TableGrouping = 'none' | 'status' | 'assignee' | 'project' | `property:${string}`;
 
 export const VIEW_MODES: ViewMode[] = ['list', 'board', 'table', 'swimlane', 'gantt'];
 export const SWIMLANE_GROUPINGS: SwimlaneGrouping[] = ['assignee', 'project', 'parent'];
@@ -86,7 +89,7 @@ export interface ViewFilters {
   creator?: string[];
   project?: string[];
   label?: string[];
-  property?: Record<string, string[]>;
+  property?: Record<string, PropertyFilterValue[]>;
   date?: DateFilter | null;
 }
 
@@ -96,8 +99,15 @@ export interface ViewConfig {
   filters: ViewFilters;
   sort: IssueSort;
   direction: 'asc' | 'desc';
+  /** 看板分列（列表始终按状态分组，照 Multica） */
+  grouping: BoardGrouping;
   swimlane: SwimlaneGrouping;
   columns: TableColumn[];
+  /** 拖过宽度的表格列（px）；没拖过的用默认宽度 */
+  column_widths: Record<string, number>;
+  table_grouping: TableGrouping;
+  /** 表格里子任务缩进在父任务下面（父任务也在结果里时） */
+  table_hierarchy: boolean;
   card: Record<CardProp, boolean>;
   /** 卡片上显示值的自定义属性 */
   card_property_ids: string[];
@@ -113,8 +123,12 @@ export const DEFAULT_CONFIG: ViewConfig = {
   filters: {},
   sort: 'position',
   direction: 'asc',
+  grouping: 'status',
   swimlane: 'assignee',
   columns: ['title', 'status', 'priority', 'assignee', 'due_date', 'labels'],
+  column_widths: {},
+  table_grouping: 'none',
+  table_hierarchy: true,
   card: {
     priority: true,
     description: false,
@@ -132,6 +146,24 @@ export const DEFAULT_CONFIG: ViewConfig = {
   gantt_zoom: 'week',
 };
 
+const GROUPINGS = ['status', 'assignee', 'project'];
+const TABLE_GROUPINGS = ['none', 'status', 'assignee', 'project'];
+const keyed = <T extends string>(v: unknown, plain: string[], d: T): T =>
+  typeof v === 'string' && (plain.includes(v) || v.startsWith('property:')) ? (v as T) : d;
+
+/**
+ * 手动排序只对按状态分列有意义：换成别的分组时改按创建时间倒序（照 Multica normalizeSortForGrouping）。
+ */
+export function normalizeSort(
+  grouping: BoardGrouping,
+  sort: IssueSort,
+  direction: 'asc' | 'desc',
+): Pick<ViewConfig, 'sort' | 'direction'> {
+  return grouping !== 'status' && sort === 'position'
+    ? { sort: 'created_at', direction: 'desc' }
+    : { sort, direction };
+}
+
 /** 存储 / 保存的视图里的配置可能缺字段或来自旧版本：逐项补默认值。 */
 export function normalizeConfig(raw: unknown): ViewConfig {
   const c = (raw && typeof raw === 'object' ? raw : {}) as Partial<ViewConfig>;
@@ -140,15 +172,26 @@ export function normalizeConfig(raw: unknown): ViewConfig {
   const columns = Array.isArray(c.columns)
     ? c.columns.filter((x): x is TableColumn => typeof x === 'string')
     : [];
+  const grouping = keyed<BoardGrouping>(c.grouping, GROUPINGS, 'status');
+  const widths = c.column_widths && typeof c.column_widths === 'object' ? c.column_widths : {};
   return {
     mode: pick(c.mode, VIEW_MODES, DEFAULT_CONFIG.mode),
     tab: pick(c.tab, ['all', 'members', 'employees'] as ScopeTab[], 'all'),
     filters: c.filters && typeof c.filters === 'object' ? c.filters : {},
-    sort: typeof c.sort === 'string' ? c.sort : DEFAULT_CONFIG.sort,
-    direction: c.direction === 'desc' ? 'desc' : 'asc',
+    ...normalizeSort(
+      grouping,
+      typeof c.sort === 'string' ? c.sort : DEFAULT_CONFIG.sort,
+      c.direction === 'desc' ? 'desc' : 'asc',
+    ),
+    grouping,
     swimlane: pick(c.swimlane, SWIMLANE_GROUPINGS, DEFAULT_CONFIG.swimlane),
     // 标题列必有、在最前
     columns: ['title', ...columns.filter((x) => x !== 'title')] as TableColumn[],
+    column_widths: Object.fromEntries(
+      Object.entries(widths).filter(([, w]) => typeof w === 'number' && Number.isFinite(w)),
+    ),
+    table_grouping: keyed<TableGrouping>(c.table_grouping, TABLE_GROUPINGS, 'none'),
+    table_hierarchy: c.table_hierarchy !== false,
     card: { ...DEFAULT_CONFIG.card, ...(c.card ?? {}) },
     card_property_ids: Array.isArray(c.card_property_ids) ? c.card_property_ids : [],
     show_sub_issues: c.show_sub_issues !== false,

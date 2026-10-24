@@ -1,4 +1,4 @@
-// Team · 任务视图（桌面）：D-239 ~ D-240。
+// Team · 任务视图（桌面）：D-239 ~ D-240、D-246 ~ D-248。
 // 团队空间、任务经控制面对外接口准备；收尾删团队空间（视图、置顶随空间一起删）。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -180,4 +180,108 @@ test(acc.case('D-240', '保存视图：保存、切回、改了再保存、改�
   await press(manage.getByRole('button', { name: '关闭', exact: true }));
   await page.getByRole('tab', { name: renamed, exact: true }).waitFor({ state: 'detached' });
   await pinned.waitFor({ state: 'detached' });
+});
+
+/** 附着 CDP 时 dragTo 触发不了原生 HTML5 拖放：按拖放事件派发（共用一个 DataTransfer），同 D-214 */
+async function dragDrop(source, target) {
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await source.dispatchEvent('dragstart', { dataTransfer });
+  await target.dispatchEvent('dragover', { dataTransfer });
+  await target.dispatchEvent('drop', { dataTransfer });
+  await source.dispatchEvent('dragend', { dataTransfer });
+}
+
+async function chooseInDisplay(group, option) {
+  await press(page.getByRole('button', { name: '显示', exact: true }));
+  await press(page.getByRole('radiogroup', { name: group, exact: true }).getByRole('radio', { name: option, exact: true }));
+  await page.keyboard.press('Escape');
+}
+
+test(acc.case('D-246', '看板按负责人 / 单选属性分列，拖到别的列即改负责人 / 属性'), async () => {
+  const space = await createSpace();
+  const prop = await api('POST', `/team/v1/spaces/${space.id}/properties`, {
+    body: { name: accName('env'), type: 'select', config: { options: [{ name: 'prod', color: '#ff0000' }, { name: 'dev', color: '#00ff00' }] } },
+  });
+  const [prod] = prop.config.options;
+  const mine = await createIssue(space, { assignee_type: 'member', assignee_id: me.userId });
+  const loose = await createIssue(space, {});
+  await go(page, `#/team/${space.id}/issues`);
+  await press(modeRadio('看板'));
+  await chooseInDisplay('分组', '负责人');
+  const myColumn = page.locator(`[data-group="member:${me.userId}"]`);
+  await myColumn.locator(`[data-issue-id="${mine.id}"]`).waitFor();
+  await page.getByRole('region', { name: '无负责人', exact: true }).locator(`[data-issue-id="${loose.id}"]`).waitFor();
+  await dragDrop(page.locator(`[data-issue-id="${loose.id}"]`), myColumn);
+  await until(async () => (await getIssue(loose)).assignee_id === me.userId, '拖到我的列后负责人没变成我');
+  await myColumn.locator(`[data-issue-id="${loose.id}"]`).waitFor();
+
+  await chooseInDisplay('分组', prop.name);
+  const prodColumn = page.getByRole('region', { name: 'prod', exact: true });
+  await page.getByRole('region', { name: 'dev', exact: true }).waitFor();
+  await page.getByRole('region', { name: '无值', exact: true }).locator(`[data-issue-id="${mine.id}"]`).waitFor();
+  await dragDrop(page.locator(`[data-issue-id="${mine.id}"]`), prodColumn);
+  await until(async () => (await getIssue(mine)).properties?.[prop.id] === prod.id, '拖到 prod 列后属性没变成 prod');
+  await prodColumn.locator(`[data-issue-id="${mine.id}"]`).waitFor();
+  await chooseInDisplay('分组', '状态');
+  await press(modeRadio('列表'));
+});
+
+test(acc.case('D-247', '表格：拖表头改列宽、拖表头换列序、子任务缩进可折叠、按状态分组可折叠'), async () => {
+  const space = await createSpace();
+  const parent = await createIssue(space, { title: 'acc-parent' });
+  const kid = await createIssue(space, { title: 'acc-kid', parent_id: parent.id });
+  const busy = await createIssue(space, { title: 'acc-busy', status: 'in_progress' });
+  await go(page, `#/team/${space.id}/issues`);
+  await press(modeRadio('表格'));
+  const table = page.getByRole('table', { name: '表格' });
+  await table.waitFor();
+
+  const status = table.locator('th[data-column="status"]');
+  const before = (await status.boundingBox()).width;
+  const edge = (await status.getByRole('separator').boundingBox());
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(edge.x + 80, edge.y + edge.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await until(async () => (await status.boundingBox()).width > before + 40, '拖表头右缘后「状态」列没变宽');
+
+  const order = () => table.locator('thead th[data-column]').evaluateAll((ths) => ths.map((th) => th.dataset.column));
+  assert.deepEqual((await order()).slice(0, 3), ['title', 'status', 'priority']);
+  await dragDrop(table.locator('th[data-column="priority"]'), status);
+  await until(async () => (await order()).slice(0, 3).join() === 'title,priority,status', '拖「优先级」表头到「状态」上后列序没变');
+
+  const kidRow = table.locator(`[data-issue-id="${kid.id}"]`);
+  assert.equal(await kidRow.getAttribute('data-depth'), '1', '子任务没有缩进在父任务下面');
+  await press(table.locator(`[data-issue-id="${parent.id}"]`).getByRole('button', { name: '展开 / 收起子任务' }));
+  await kidRow.waitFor({ state: 'detached' });
+
+  await press(page.getByRole('button', { name: '显示', exact: true }));
+  await press(page.getByRole('radiogroup', { name: '分组', exact: true }).getByRole('radio', { name: '状态', exact: true }));
+  await page.keyboard.press('Escape');
+  const started = table.locator('[data-group="in_progress"]');
+  await started.waitFor();
+  await table.locator(`[data-issue-id="${busy.id}"]`).waitFor();
+  await press(started.getByRole('button'));
+  await table.locator(`[data-issue-id="${busy.id}"]`).waitFor({ state: 'detached' });
+  await press(modeRadio('列表'));
+});
+
+test(acc.case('D-248', '属性筛选：数字属性选「>」填 3 回车 → 只剩大于 3 的，筛选条显示「> 3」'), async () => {
+  const space = await createSpace();
+  const prop = await api('POST', `/team/v1/spaces/${space.id}/properties`, { body: { name: accName('points'), type: 'number' } });
+  const big = await createIssue(space, { properties: { [prop.id]: 5 } });
+  const small = await createIssue(space, { properties: { [prop.id]: 1 } });
+  await go(page, `#/team/${space.id}/issues`);
+  await page.locator(`[data-issue-id="${small.id}"]`).waitFor();
+  await press(page.getByRole('button', { name: '属性', exact: true }));
+  await press(page.getByRole('radiogroup', { name: '匹配方式' }).getByRole('radio', { name: '>', exact: true }));
+  const input = page.getByRole('spinbutton', { name: `${prop.name} 的值` });
+  await input.fill('3');
+  await input.press('Enter');
+  await page.keyboard.press('Escape');
+  await page.locator(`[data-issue-id="${small.id}"]`).waitFor({ state: 'detached' });
+  await page.locator(`[data-issue-id="${big.id}"]`).waitFor();
+  await page.locator(`[data-filter-chip="property:${prop.id}"]`).getByText('> 3').waitFor();
+  await press(page.locator(`[data-filter-chip="property:${prop.id}"]`).getByRole('button'));
+  await page.locator(`[data-issue-id="${small.id}"]`).waitFor();
 });

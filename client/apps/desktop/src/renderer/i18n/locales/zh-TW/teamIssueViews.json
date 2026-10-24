@@ -51,7 +51,17 @@
     "showSubIssues": "顯示子任務",
     "columns": "欄",
     "cardProperties": "卡片屬性",
-    "hiddenColumns": "顯示的欄"
+    "hiddenColumns": "顯示的欄",
+    "grouping": "分組",
+    "tableGrouping": "分組",
+    "group": {
+      "none": "不分組",
+      "status": "狀態",
+      "assignee": "負責人",
+      "project": "專案"
+    },
+    "hierarchy": "層級",
+    "hierarchyHint": "子任務縮排顯示在父任務下面"
   },
   "card": {
     "priority": "優先級",
@@ -87,7 +97,7 @@
   "filter": {
     "property": "屬性",
     "propertyValue": "{{name}} 的值",
-    "propertyValuePlaceholder": "輸入值，Enter 新增",
+    "propertyValuePlaceholder": "輸入值，Enter 生效",
     "noValue": "無值",
     "date": "日期",
     "dateField": {
@@ -99,7 +109,19 @@
     "clear": "清除",
     "working": "有數字員工在工作",
     "clearOne": "清除「{{name}}」篩選",
-    "active": "生效的篩選"
+    "active": "生效的篩選",
+    "operator": "比對方式",
+    "op": {
+      "is": "是",
+      "contains": "包含",
+      "before": "早於",
+      "after": "晚於"
+    },
+    "chip": {
+      "contains": "包含 {{value}}",
+      "before": "早於 {{value}}",
+      "after": "晚於 {{value}}"
+    }
   },
   "batch": {
     "label": "批次操作",
@@ -108,20 +130,19 @@
     "status": "狀態",
     "priority": "優先級",
     "assignee": "負責人",
-    "project": "項目",
-    "addLabel": "加標籤",
-    "removeLabel": "去標籤",
-    "dueDate": "截止日期",
-    "clearDue": "清空",
-    "apply": "套用",
     "delete": "刪除",
     "deleteTitle": "刪除 {{count}} 條任務？",
     "deleteDescription": "選中的 {{count}} 條任務及其評論會被刪除，無法復原。",
     "updated": "已更新 {{count}} 條任務",
     "deleted": "已刪除 {{count}} 條任務",
-    "partial": "{{failed}} 條沒改成：{{error}}"
+    "partial": "已更新 {{updated}}/{{count}} 條任務"
   },
   "sort": {
     "properties": "屬性"
+  },
+  "conflict": "檢視已被他人修改，請重新開啟後再試",
+  "table": {
+    "toggleChildren": "展開 / 收合子任務",
+    "resize": "調整「{{column}}」欄寬"
   }
 }

@@ -1,13 +1,16 @@
 /**
- * 表格视图（照 Multica table-view）：列可选、表头点按排序、行首勾选、状态 / 优先级 / 负责人列内直接改。
+ * 表格视图（照 Multica table-view）：列可选、表头点按排序、拖表头换列序（标题列固定在最前）、拖表头右缘改列宽、
+ * 行首勾选、状态 / 优先级 / 负责人列内直接改；可按状态 / 负责人 / 项目 / 单选或勾选属性分组（组可折叠），
+ * 开「层级」时子任务缩进在父任务下面（父任务也在结果里才算，照 Multica 的 membership 规则），父任务可折叠。
  */
-import { ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from 'lucide-react';
+import { useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../issues/catalog';
-import { PriorityIcon, StatusIcon } from '../issues/icons';
+import { groupStatuses, PriorityIcon, StatusIcon } from '../issues/icons';
 import {
   ActorAvatar,
   AssigneePicker,
@@ -18,9 +21,9 @@ import {
   type HandoffChoice,
   useStatusLabel,
 } from '../issues/pickers';
-import type { ActorType, TeamIssue } from '../issues/types';
+import type { ActorType, TeamIssue, TeamProperty, TeamStatus } from '../issues/types';
 import { ChildProgress, PropertyValue } from './display';
-import { sortForColumn, type TableColumn, type ViewConfig } from './viewConfig';
+import { sortForColumn, type TableColumn, type TableGrouping, type ViewConfig } from './viewConfig';
 
 export type IssueEdit = (
   issue: TeamIssue,
@@ -28,17 +31,127 @@ export type IssueEdit = (
   handoff?: HandoffChoice,
 ) => void;
 
-const WIDTH: Partial<Record<string, string>> = {
-  title: 'min-w-[280px]',
-  identifier: 'w-24',
-  status: 'w-40',
-  priority: 'w-32',
-  assignee: 'w-44',
-  labels: 'w-52',
-  project: 'w-40',
-  child_progress: 'w-28',
-  creator: 'w-36',
+/** 默认列宽（照 Multica DEFAULT_TABLE_COLUMNS，其余列 150）与拖动范围（标题 260 起，其余 96 起，最宽 640） */
+const DEFAULT_WIDTH: Partial<Record<string, number>> = {
+  title: 360,
+  status: 150,
+  priority: 130,
+  assignee: 180,
+  due_date: 140,
+  labels: 220,
 };
+export const columnWidth = (c: ViewConfig, col: TableColumn) =>
+  c.column_widths[col] ?? DEFAULT_WIDTH[col] ?? 150;
+export const clampWidth = (col: TableColumn, w: number) =>
+  Math.round(Math.min(640, Math.max(col === 'title' ? 260 : 96, w)));
+
+/** 把 from 列挪到 to 列的位置（照 Multica reorderTableColumn；标题列不动） */
+export function moveColumn(cols: TableColumn[], from: TableColumn, to: TableColumn): TableColumn[] {
+  if (from === 'title' || to === 'title' || from === to) return cols;
+  const i = cols.indexOf(from);
+  const j = cols.indexOf(to);
+  if (i < 0 || j < 0) return cols;
+  const next = [...cols];
+  next.splice(i, 1);
+  next.splice(j, 0, from);
+  return next;
+}
+
+export interface TableGroup {
+  key: string;
+  label: string;
+  issues: TeamIssue[];
+}
+
+const ASSIGNEE_ORDER: Record<string, number> = { member: 0, employee: 1, squad: 2 };
+
+/**
+ * 表格分组（照 Multica issue_table_group 的组序）：状态按状态列顺序；负责人成员、数字员工、小队、无负责人依次，同类按名字；
+ * 项目「无项目」在前、其余按名字；单选属性按选项顺序、最后「无值」；勾选属性 否、是、无值。只出有任务的组。
+ */
+export function tableGroups(
+  issues: TeamIssue[],
+  grouping: Exclude<TableGrouping, 'none'>,
+  ctx: {
+    statuses: TeamStatus[];
+    statusLabel: (key: string) => string;
+    actorName: (type: string, id: string) => string;
+    projectTitle: (id: string) => string | undefined;
+    property: TeamProperty | undefined;
+    labels: { noAssignee: string; noProject: string; noValue: string };
+  },
+): TableGroup[] {
+  const buckets = new Map<string, TeamIssue[]>();
+  const rank = new Map<string, [number, string]>();
+  const add = (key: string, order: number, label: string, issue: TeamIssue) => {
+    if (!buckets.has(key)) {
+      buckets.set(key, []);
+      rank.set(key, [order, label]);
+    }
+    buckets.get(key)?.push(issue);
+  };
+  const statusOrder = new Map(ctx.statuses.map((st, i) => [st.key, i]));
+  const prop = ctx.property;
+  const options = prop?.config.options ?? [];
+  for (const i of issues) {
+    if (grouping === 'status') {
+      add(i.status, statusOrder.get(i.status) ?? 999, ctx.statusLabel(i.status), i);
+    } else if (grouping === 'assignee') {
+      if (i.assignee_type && i.assignee_id)
+        add(`${i.assignee_type}:${i.assignee_id}`, ASSIGNEE_ORDER[i.assignee_type] ?? 3,
+          ctx.actorName(i.assignee_type, i.assignee_id), i);
+      else add('none', 3, ctx.labels.noAssignee, i);
+    } else if (grouping === 'project') {
+      if (i.project_id) add(i.project_id, 1, ctx.projectTitle(i.project_id) ?? i.project_id, i);
+      else add('none', 0, ctx.labels.noProject, i);
+    } else if (prop) {
+      const v = i.properties?.[prop.id];
+      if (prop.type === 'checkbox') {
+        if (typeof v === 'boolean') add(String(v), v ? 1 : 0, v ? '✓' : '✗', i);
+        else add('none', 2, ctx.labels.noValue, i);
+      } else {
+        const at = options.findIndex((o) => o.id === v);
+        if (at >= 0) add(options[at].id, at, options[at].name, i);
+        else add('none', options.length, ctx.labels.noValue, i);
+      }
+    }
+  }
+  return [...buckets.entries()]
+    .map(([key, list]) => ({ key, label: rank.get(key)?.[1] ?? key, issues: list }))
+    .sort((a, b) => {
+      const [ra, la] = rank.get(a.key) ?? [0, ''];
+      const [rb, lb] = rank.get(b.key) ?? [0, ''];
+      return ra - rb || (grouping === 'status' ? 0 : la.localeCompare(lb));
+    });
+}
+
+export interface TableRow {
+  issue: TeamIssue;
+  depth: number;
+  hasChildren: boolean;
+}
+
+/**
+ * 层级行（照 Multica table hierarchy）：父任务不在这批里的算顶层，子任务排在父任务下面、深一层；折叠的父任务不展开。
+ * 同层保持传入的排序。
+ */
+export function hierarchyRows(issues: TeamIssue[], collapsed: ReadonlySet<string>): TableRow[] {
+  const ids = new Set(issues.map((i) => i.id));
+  const kids = new Map<string, TeamIssue[]>();
+  for (const i of issues)
+    if (i.parent_id && ids.has(i.parent_id)) kids.set(i.parent_id, [...(kids.get(i.parent_id) ?? []), i]);
+  const out: TableRow[] = [];
+  const seen = new Set<string>();
+  const walk = (issue: TeamIssue, depth: number) => {
+    if (seen.has(issue.id)) return;
+    seen.add(issue.id);
+    const children = kids.get(issue.id) ?? [];
+    out.push({ issue, depth, hasChildren: children.length > 0 });
+    if (!collapsed.has(issue.id)) for (const c of children) walk(c, depth + 1);
+  };
+  for (const i of issues) if (!i.parent_id || !ids.has(i.parent_id)) walk(i, 0);
+  return out;
+}
 
 export function useColumnLabel(): (col: TableColumn) => string {
   const { t } = useTranslation('teamIssueViews');
@@ -77,18 +190,99 @@ export function IssueTableView({
     (c) => !c.startsWith('property:') || props.has(c.slice('property:'.length)),
   );
   const allOn = issues.length > 0 && issues.every((i) => selected.has(i.id));
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+  const [collapsedParents, setCollapsedParents] = useState<Set<string>>(new Set());
+  const [live, setLive] = useState<{ col: TableColumn; width: number } | null>(null);
+  const [dragCol, setDragCol] = useState<TableColumn | null>(null);
+  const flip = (set: Set<string>, key: string) => {
+    const next = new Set(set);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  };
+  const widthOf = (col: TableColumn) => (live?.col === col ? live.width : columnWidth(config, col));
 
-  const cell = (issue: TeamIssue, col: TableColumn) => {
+  /** 拖表头右缘：拖动中只改本地宽度，松手才写进配置 */
+  const startResize = (col: TableColumn) => (e: ReactPointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const x0 = e.clientX;
+    const w0 = widthOf(col);
+    let width = w0;
+    const move = (ev: PointerEvent) => {
+      width = clampWidth(col, w0 + ev.clientX - x0);
+      setLive({ col, width });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setLive(null);
+      if (width !== w0) onConfig({ column_widths: { ...config.column_widths, [col]: width } });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  // 分组属性没了（归档 / 删除）或类型不对就不分组（照 Multica）
+  const groupProp = config.table_grouping.startsWith('property:')
+    ? props.get(config.table_grouping.slice('property:'.length))
+    : undefined;
+  const grouping: TableGrouping =
+    config.table_grouping.startsWith('property:') &&
+    !(groupProp && (groupProp.type === 'select' || groupProp.type === 'checkbox'))
+      ? 'none'
+      : config.table_grouping;
+  const groups: (TableGroup | null)[] =
+    grouping === 'none'
+      ? [null]
+      : tableGroups(issues, grouping, {
+          statuses: groupStatuses(catalog.statuses).flatMap((g) => g.statuses),
+          statusLabel: (k) => statusLabel(catalog.status(k), k),
+          actorName: catalog.actorName,
+          projectTitle: (id) => catalog.projects.find((p) => p.id === id)?.title,
+          property: groupProp,
+          labels: {
+            noAssignee: ti('assignee.none'),
+            noProject: ti('project.none'),
+            noValue: t('filter.noValue'),
+          },
+        });
+  const rowsOf = (list: TeamIssue[]): TableRow[] =>
+    config.table_hierarchy
+      ? hierarchyRows(list, collapsedParents)
+      : list.map((issue) => ({ issue, depth: 0, hasChildren: false }));
+
+  const cell = (row: TableRow, col: TableColumn) => {
+    const issue = row.issue;
     switch (col) {
       case 'title':
         return (
-          <button
-            type="button"
-            className="w-full truncate text-left hover:underline"
-            onClick={() => onOpen(issue)}
-          >
-            {issue.title}
-          </button>
+          <span className="flex min-w-0 flex-1 items-center gap-1" style={{ paddingLeft: row.depth * 16 }}>
+            {row.hasChildren ? (
+              <button
+                type="button"
+                aria-label={t('table.toggleChildren')}
+                aria-expanded={!collapsedParents.has(issue.id)}
+                className="shrink-0 rounded p-0.5 hover:bg-[var(--surface-chip)]"
+                onClick={() => setCollapsedParents((c) => flip(c, issue.id))}
+              >
+                {collapsedParents.has(issue.id) ? (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </button>
+            ) : (
+              row.depth > 0 && <span className="w-[18px] shrink-0" />
+            )}
+            <button
+              type="button"
+              className="min-w-0 flex-1 truncate text-left hover:underline"
+              onClick={() => onOpen(issue)}
+            >
+              {issue.title}
+            </button>
+          </span>
         );
       case 'identifier':
         return <span className="text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>;
@@ -168,7 +362,17 @@ export function IssueTableView({
 
   return (
     <div className="h-full overflow-auto">
-      <table className="w-full border-collapse text-sm" aria-label={t('mode.table')}>
+      <table
+        className="table-fixed border-collapse text-sm"
+        style={{ width: 32 + columns.reduce((sum, c) => sum + widthOf(c), 0) }}
+        aria-label={t('mode.table')}
+      >
+        <colgroup>
+          <col style={{ width: 32 }} />
+          {columns.map((col) => (
+            <col key={col} style={{ width: widthOf(col) }} />
+          ))}
+        </colgroup>
         <thead className="sticky top-0 z-[1] bg-[var(--surface)]">
           <tr className="border-b border-[var(--border-default)] text-left text-xs text-[var(--text-secondary)]">
             <th className="w-8 px-2">
@@ -187,10 +391,31 @@ export function IssueTableView({
             {columns.map((col) => {
               const next = sortForColumn(config, col);
               const active = next && config.sort === next.sort;
+              const movable = col !== 'title';
               return (
                 <th
                   key={col}
-                  className={cn('whitespace-nowrap px-2 py-1.5 font-medium', WIDTH[col] ?? 'w-36')}
+                  data-column={col}
+                  draggable={movable}
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', col);
+                    setDragCol(col);
+                  }}
+                  onDragEnd={() => setDragCol(null)}
+                  onDragOver={(e) => {
+                    if (dragCol && movable) e.preventDefault();
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragCol) onConfig({ columns: moveColumn(config.columns, dragCol, col) });
+                    setDragCol(null);
+                  }}
+                  className={cn(
+                    'relative overflow-hidden whitespace-nowrap px-2 py-1.5 font-medium',
+                    movable && 'cursor-grab',
+                    dragCol === col && 'opacity-50',
+                  )}
                 >
                   {next ? (
                     <button
@@ -216,36 +441,71 @@ export function IssueTableView({
                   ) : (
                     columnLabel(col)
                   )}
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={t('table.resize', { column: columnLabel(col) })}
+                    className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize hover:bg-[var(--border-default)]"
+                    draggable={false}
+                    onDragStart={(e) => e.preventDefault()}
+                    onPointerDown={startResize(col)}
+                  />
                 </th>
               );
             })}
           </tr>
         </thead>
         <tbody>
-          {issues.map((issue) => (
-            <tr
-              key={issue.id}
-              data-issue-id={issue.id}
-              className={cn(
-                'h-9 border-b border-[var(--border-default)] hover:bg-[var(--surface-hover)]',
-                selected.has(issue.id) && 'bg-[var(--surface-hover-soft)]',
-              )}
-            >
-              <td className="px-2">
-                <input
-                  type="checkbox"
-                  aria-label={t('selectIssue', { id: issue.identifier })}
-                  checked={selected.has(issue.id)}
-                  onChange={(e) => onSelect([issue.id], e.target.checked)}
-                />
-              </td>
-              {columns.map((col) => (
-                <td key={col} className={cn('max-w-0 px-2', WIDTH[col] ?? 'w-36')}>
-                  <div className="flex min-w-0 items-center">{cell(issue, col)}</div>
-                </td>
-              ))}
-            </tr>
-          ))}
+          {groups.flatMap((group) => {
+            const folded = !!group && collapsedGroups.has(group.key);
+            return [
+              group && (
+                <tr
+                  key={`group:${group.key}`}
+                  data-group={group.key}
+                  className="h-8 border-b border-[var(--border-default)] bg-[var(--surface-hover-soft)]"
+                >
+                  <td colSpan={columns.length + 1} className="px-2">
+                    <button
+                      type="button"
+                      aria-expanded={!folded}
+                      className="flex items-center gap-1.5 text-xs font-medium"
+                      onClick={() => setCollapsedGroups((c) => flip(c, group.key))}
+                    >
+                      {folded ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                      {group.label}
+                      <span className="font-normal text-[var(--text-tertiary)]">{group.issues.length}</span>
+                    </button>
+                  </td>
+                </tr>
+              ),
+              ...(folded ? [] : rowsOf(group ? group.issues : issues)).map((row) => (
+                <tr
+                  key={row.issue.id}
+                  data-issue-id={row.issue.id}
+                  data-depth={row.depth}
+                  className={cn(
+                    'h-9 border-b border-[var(--border-default)] hover:bg-[var(--surface-hover)]',
+                    selected.has(row.issue.id) && 'bg-[var(--surface-hover-soft)]',
+                  )}
+                >
+                  <td className="px-2">
+                    <input
+                      type="checkbox"
+                      aria-label={t('selectIssue', { id: row.issue.identifier })}
+                      checked={selected.has(row.issue.id)}
+                      onChange={(e) => onSelect([row.issue.id], e.target.checked)}
+                    />
+                  </td>
+                  {columns.map((col) => (
+                    <td key={col} className="max-w-0 overflow-hidden px-2">
+                      <div className="flex min-w-0 items-center">{cell(row, col)}</div>
+                    </td>
+                  ))}
+                </tr>
+              )),
+            ];
+          })}
         </tbody>
       </table>
     </div>

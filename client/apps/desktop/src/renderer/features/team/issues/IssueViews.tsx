@@ -1,9 +1,10 @@
 /**
- * 任务的列表视图（按状态分组）与看板视图（按状态分列，拖拽改状态、列内拖拽改 position）。
- * 看板用原生拖放：SortableList 只支持单列重排，跨列移动用不上。
+ * 任务的列表视图（照 Multica list-view：始终按状态分组，空的状态也占一组）与看板视图。
+ * 看板照 Multica board-view：按状态（拖拽改状态、手动排序时列内拖拽改 position）、负责人、项目或单选属性分列，
+ * 拖到别的列就把这一项改成那一列的值。看板用原生拖放：SortableList 只支持单列重排，跨列移动用不上。
  */
 import { CalendarDays, CalendarPlus, FolderKanban } from 'lucide-react';
-import { useState, type DragEvent } from 'react';
+import { useState, type DragEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -12,8 +13,8 @@ import { ChildProgress, PropertyValue } from '../issue-views/display';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { useIssueCatalog } from './catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
-import { ActorAvatar, LabelChips, useStatusLabel } from './pickers';
-import type { TeamIssue, TeamStatus } from './types';
+import { ActorAvatar, LabelChips, LabelDot, useStatusLabel } from './pickers';
+import type { TeamIssue, TeamProperty, TeamStatus } from './types';
 
 function AssigneeBadge({ issue }: { issue: TeamIssue }) {
   const catalog = useIssueCatalog();
@@ -111,7 +112,6 @@ function columnsFor(statuses: TeamStatus[], issues: TeamIssue[], ordered?: TeamS
 export function IssueListView({
   issues,
   onOpen,
-  grouped = true,
   ordered,
   display,
   selected,
@@ -119,7 +119,6 @@ export function IssueListView({
 }: {
   issues: TeamIssue[];
   onOpen: (issue: TeamIssue) => void;
-  grouped?: boolean;
   /** 分组顺序（工作流的列）；没给按状态库分类 */
   ordered?: TeamStatus[];
   display?: CardDisplay;
@@ -129,22 +128,19 @@ export function IssueListView({
 }) {
   const catalog = useIssueCatalog();
   const label = useStatusLabel();
-  const groups = grouped
-    ? columnsFor(catalog.statuses, issues, ordered)
-        .map((s) => ({ status: s, issues: issues.filter((i) => i.status === s.key) }))
-        .filter((g) => g.issues.length > 0)
-    : [{ status: undefined, issues }];
+  const groups = columnsFor(catalog.statuses, issues, ordered).map((s) => ({
+    status: s,
+    issues: issues.filter((i) => i.status === s.key),
+  }));
   return (
     <div role="list" className="pb-6">
       {groups.map((g) => (
-        <section key={g.status?.key ?? 'all'}>
-          {g.status && (
-            <header className="sticky top-0 z-[1] flex items-center gap-2 bg-[var(--surface)] px-4 py-1.5 text-xs font-medium text-[var(--text-secondary)]">
-              <StatusIcon status={g.status} />
-              {label(g.status)}
-              <span className="text-[var(--text-tertiary)]">{g.issues.length}</span>
-            </header>
-          )}
+        <section key={g.status.key} data-status={g.status.key}>
+          <header className="sticky top-0 z-[1] flex items-center gap-2 bg-[var(--surface)] px-4 py-1.5 text-xs font-medium text-[var(--text-secondary)]">
+            <StatusIcon status={g.status} />
+            {label(g.status)}
+            <span className="text-[var(--text-tertiary)]">{g.issues.length}</span>
+          </header>
           {g.issues.map((issue) => (
             <IssueRow
               key={issue.id}
@@ -227,10 +223,117 @@ export function positionAt(column: TeamIssue[], index: number): number {
   return (before.position + after.position) / 2;
 }
 
+/** 看板分列方式（照 Multica IssueGrouping）：状态、负责人、项目，或某个单选属性 `property:<id>` */
+export type BoardGrouping = 'status' | 'assignee' | 'project' | `property:${string}`;
+
+interface BoardColumn {
+  key: string;
+  name: string;
+  header: ReactNode;
+  /** 状态列：拖进来改状态（可列内排序）；其它列：拖进来按 patch 改 */
+  status?: string;
+  patch?: Record<string, unknown>;
+  has: (issue: TeamIssue) => boolean;
+}
+
+const ASSIGNEE_ORDER: Record<string, number> = { member: 0, employee: 1, squad: 2 };
+
+/**
+ * 非状态分组的列（照 Multica board-view buildGroups）：
+ * 负责人按已加载的任务出列，成员、数字员工、小队、无负责人依次、同类按名字；项目「无项目」固定在最前、其余按名字；
+ * 单选属性每个选项一列（定义顺序，空列也留着当拖放目标）+ 最后的「无值」，值不在选项里的算无值。
+ */
+export function groupColumns(
+  issues: TeamIssue[],
+  grouping: Exclude<BoardGrouping, 'status'>,
+  ctx: {
+    actorName: (type: string, id: string) => string;
+    projectTitle: (id: string) => string | undefined;
+    property: TeamProperty | undefined;
+    labels: { noAssignee: string; noProject: string; noValue: string };
+  },
+): BoardColumn[] {
+  if (grouping === 'assignee') {
+    const seen = new Map<string, BoardColumn & { order: number }>();
+    for (const i of issues) {
+      const type = i.assignee_id ? i.assignee_type : null;
+      const key = type ? `${type}:${i.assignee_id}` : 'none';
+      if (seen.has(key)) continue;
+      const name = type ? ctx.actorName(type, i.assignee_id ?? '') : ctx.labels.noAssignee;
+      seen.set(key, {
+        key,
+        name,
+        order: type ? (ASSIGNEE_ORDER[type] ?? 3) : 3,
+        header: (
+          <>
+            {type && <ActorAvatar name={name} type={type} className="h-4 w-4 text-[10px]" />}
+            {name}
+          </>
+        ),
+        patch: { assignee_type: type, assignee_id: type ? i.assignee_id : null },
+        has: (x) => (x.assignee_id ? `${x.assignee_type}:${x.assignee_id}` : 'none') === key,
+      });
+    }
+    return [...seen.values()].sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+  }
+  if (grouping === 'project') {
+    const ids = [...new Set(issues.map((i) => i.project_id).filter((x): x is string => !!x))];
+    const title = (id: string) => ctx.projectTitle(id) ?? id;
+    return [
+      { key: 'none', name: ctx.labels.noProject, header: ctx.labels.noProject, patch: { project_id: null }, has: (x) => !x.project_id },
+      ...ids
+        .sort((a, b) => title(a).localeCompare(title(b)))
+        .map((id) => ({
+          key: id,
+          name: title(id),
+          header: (
+            <>
+              <FolderKanban className="h-3.5 w-3.5" />
+              {title(id)}
+            </>
+          ),
+          patch: { project_id: id },
+          has: (x: TeamIssue) => x.project_id === id,
+        })),
+    ];
+  }
+  const prop = ctx.property;
+  if (!prop) return [];
+  const options = prop.config.options ?? [];
+  const known = new Set(options.map((o) => o.id));
+  const valueOf = (x: TeamIssue) => {
+    const v = x.properties?.[prop.id];
+    return typeof v === 'string' && known.has(v) ? v : null;
+  };
+  return [
+    ...options.map((o) => ({
+      key: o.id,
+      name: o.name,
+      header: (
+        <>
+          <LabelDot color={o.color} />
+          {o.name}
+        </>
+      ),
+      patch: { properties: { [prop.id]: o.id } },
+      has: (x: TeamIssue) => valueOf(x) === o.id,
+    })),
+    {
+      key: 'none',
+      name: ctx.labels.noValue,
+      header: ctx.labels.noValue,
+      patch: { properties: { [prop.id]: null } },
+      has: (x: TeamIssue) => valueOf(x) === null,
+    },
+  ];
+}
+
 export function IssueBoardView({
   issues,
   onOpen,
   onMove,
+  onPatch,
+  grouping = 'status',
   reorderable,
   ordered,
   display,
@@ -240,23 +343,60 @@ export function IssueBoardView({
   display?: CardDisplay;
   /** 拖到某列某处：status 变了就是改状态；reorderable 时带 position */
   onMove: (issue: TeamIssue, status: string, position: number | undefined) => void;
-  /** 列内能否拖拽排序（只在「手动排序」时） */
+  /** 非状态分组时拖到别的列：按那一列的值改（负责人 / 项目 / 属性） */
+  onPatch?: (issue: TeamIssue, patch: Record<string, unknown>) => void;
+  grouping?: BoardGrouping;
+  /** 列内能否拖拽排序（只在「手动排序」且按状态分列时） */
   reorderable: boolean;
   /** 列（工作流的列）；没给按状态库分类 */
   ordered?: TeamStatus[];
 }) {
   const { t } = useTranslation('teamIssues');
+  const tv = useTranslation('teamIssueViews').t;
   const catalog = useIssueCatalog();
   const label = useStatusLabel();
   const [dragId, setDragId] = useState<string | null>(null);
   const [hover, setHover] = useState<{ status: string; index: number } | null>(null);
-  const columns = columnsFor(catalog.statuses, issues, ordered);
+  const property = grouping.startsWith('property:')
+    ? catalog.properties.find((p) => `property:${p.id}` === grouping && p.type === 'select')
+    : undefined;
+  // 属性分组指向的属性没了（归档 / 删除 / 不是单选）就退回按状态（照 Multica）
+  const effective: BoardGrouping = grouping.startsWith('property:') && !property ? 'status' : grouping;
+  const columns: BoardColumn[] =
+    effective === 'status'
+      ? columnsFor(catalog.statuses, issues, ordered).map((s) => ({
+          key: s.key,
+          name: label(s),
+          status: s.key,
+          header: (
+            <>
+              <StatusIcon status={s} />
+              {label(s)}
+            </>
+          ),
+          has: (x) => x.status === s.key,
+        }))
+      : groupColumns(issues, effective, {
+          actorName: catalog.actorName,
+          projectTitle: (id) => catalog.projects.find((p) => p.id === id)?.title,
+          property,
+          labels: {
+            noAssignee: t('assignee.none'),
+            noProject: t('project.none'),
+            noValue: tv('filter.noValue'),
+          },
+        });
 
-  const drop = (status: string, column: TeamIssue[], index: number) => {
+  const drop = (col: BoardColumn, column: TeamIssue[], index: number) => {
     const issue = issues.find((i) => i.id === dragId);
     setDragId(null);
     setHover(null);
     if (!issue) return;
+    if (col.status === undefined) {
+      if (!col.has(issue) && col.patch) onPatch?.(issue, col.patch);
+      return;
+    }
+    const status = col.status;
     const rest = column.filter((i) => i.id !== issue.id);
     const at = Math.min(index - (column.slice(0, index).some((i) => i.id === issue.id) ? 1 : 0), rest.length);
     if (status === issue.status && !reorderable) return;
@@ -267,38 +407,40 @@ export function IssueBoardView({
 
   return (
     <div className="flex h-full gap-3 overflow-x-auto p-3" aria-label={t('view.board')}>
-      {columns.map((status) => {
-        const column = issues.filter((i) => i.status === status.key).sort((a, b) => a.position - b.position);
+      {columns.map((col) => {
+        const column = issues.filter(col.has);
+        if (col.status !== undefined) column.sort((a, b) => a.position - b.position);
+        const key = col.key;
         const over = (index: number) => (e: DragEvent) => {
           if (!dragId) return;
           e.preventDefault();
           e.stopPropagation();
-          if (hover?.status !== status.key || hover.index !== index) setHover({ status: status.key, index });
+          if (hover?.status !== key || hover.index !== index) setHover({ status: key, index });
         };
         return (
           <section
-            key={status.key}
-            data-status={status.key}
-            aria-label={label(status)}
+            key={key}
+            data-status={col.status}
+            data-group={col.status === undefined ? key : undefined}
+            aria-label={col.name}
             className={cn(
               'flex w-72 shrink-0 flex-col rounded-lg bg-[var(--surface-hover-soft)]',
-              hover?.status === status.key && 'ring-1 ring-[var(--border-default)]',
+              hover?.status === key && 'ring-1 ring-[var(--border-default)]',
             )}
             onDragOver={over(column.length)}
             onDrop={(e) => {
               e.preventDefault();
-              drop(status.key, column, hover?.status === status.key ? hover.index : column.length);
+              drop(col, column, hover?.status === key ? hover.index : column.length);
             }}
           >
             <header className="flex items-center gap-2 px-3 py-2 text-xs font-medium text-[var(--text-secondary)]">
-              <StatusIcon status={status} />
-              {label(status)}
+              {col.header}
               <span className="text-[var(--text-tertiary)]">{column.length}</span>
             </header>
             <div className="flex min-h-[60px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
               {column.map((issue, index) => (
                 <div key={issue.id} onDragOver={over(index)}>
-                  {hover?.status === status.key && hover.index === index && dragId !== issue.id && (
+                  {hover?.status === key && hover.index === index && dragId !== issue.id && col.status !== undefined && (
                     <div className="mb-2 h-0.5 rounded bg-[var(--accent-cta-bg)]" />
                   )}
                   <IssueCard
@@ -314,7 +456,7 @@ export function IssueBoardView({
                   />
                 </div>
               ))}
-              {hover?.status === status.key && hover.index === column.length && (
+              {hover?.status === key && hover.index === column.length && col.status !== undefined && (
                 <div className="h-0.5 rounded bg-[var(--accent-cta-bg)]" />
               )}
             </div>

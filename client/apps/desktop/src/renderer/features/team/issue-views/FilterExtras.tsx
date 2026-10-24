@@ -1,6 +1,7 @@
 /**
  * 任务筛选的补充（照 Multica issues-header / filter-chips-bar）：自定义属性筛选、日期筛选、「有数字员工在工作」快捷开关，
  * 以及把生效的筛选逐维显示成 chip、可单独清除的筛选条。
+ * 文本 / 链接 / 数字 / 日期属性照 Multica：选运算符（是、包含、> ≥ < ≤、早于 / 晚于）填一个值，回车或离开输入框生效，「无值」另算一个候选。
  */
 import { Bot, CalendarRange, Check, SlidersHorizontal, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
@@ -11,7 +12,8 @@ import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../issues/catalog';
 import { useStatusLabel } from '../issues/pickers';
-import type { TeamProperty } from '../issues/types';
+import type { PropertyType, TeamProperty } from '../issues/types';
+import type { PropertyFilterOp, PropertyFilterValue } from '../issues/useIssues';
 import { propertyText } from './display';
 import {
   activeDimensions,
@@ -23,6 +25,22 @@ import {
 } from './viewConfig';
 
 export const NO_VALUE = '__none__';
+
+/** 每种标量属性能选的运算符（照 Multica PROPERTY_FILTER_OPS_BY_TYPE）；「是」是等值，总在最前 */
+const OPS_BY_TYPE: Partial<Record<PropertyType, PropertyFilterOp[]>> = {
+  text: ['contains'],
+  url: ['contains'],
+  number: ['gt', 'gte', 'lt', 'lte'],
+  date: ['before', 'after'],
+};
+const OP_SYMBOLS: Partial<Record<PropertyFilterOp, string>> = { gt: '>', gte: '≥', lt: '<', lte: '≤' };
+
+/** 一个运算符候选在 chip 上怎么显示 */
+function useOperatorText(): (v: { op: PropertyFilterOp; value: string }) => string {
+  const { t } = useTranslation('teamIssueViews');
+  return (v) =>
+    OP_SYMBOLS[v.op] ? `${OP_SYMBOLS[v.op]} ${v.value}` : t(`filter.chip.${v.op}`, { value: v.value });
+}
 
 function chipClass(on: boolean) {
   return cn(
@@ -55,7 +73,11 @@ function propertyChoices(
 ) {
   if (p.type === 'select' || p.type === 'multi_select')
     return (p.config.options ?? []).map((o) => ({ value: o.id, label: o.name }));
-  if (p.type === 'checkbox') return [{ value: 'true', label: '✓' }];
+  if (p.type === 'checkbox')
+    return [
+      { value: 'true', label: '✓' },
+      { value: 'false', label: '✗' },
+    ];
   if (p.type === 'actor' || p.type === 'multi_actor')
     return members.map((m) => ({
       value: `member:${m.user_id}`,
@@ -64,16 +86,83 @@ function propertyChoices(
   return [];
 }
 
+/** 标量属性：运算符 + 一个值（照 Multica issues-header 的 scalar 分支）。提交时只换掉值那一项，「无值」保留。 */
+function ScalarFilter({
+  property,
+  selected,
+  onSet,
+}: {
+  property: TeamProperty;
+  selected: PropertyFilterValue[];
+  onSet: (v: PropertyFilterValue[]) => void;
+}) {
+  const { t } = useTranslation('teamIssueViews');
+  const committed = selected.find((v) => v !== NO_VALUE);
+  const [op, setOp] = useState<PropertyFilterOp | 'is'>(
+    typeof committed === 'object' ? committed.op : 'is',
+  );
+  const [draft, setDraft] = useState(
+    committed === undefined ? '' : typeof committed === 'string' ? committed : committed.value,
+  );
+  const hasNone = selected.includes(NO_VALUE);
+  const commit = (raw: string, o: PropertyFilterOp | 'is' = op) => {
+    const v = raw.trim();
+    if (v === NO_VALUE) return;
+    const member: PropertyFilterValue[] = v ? [o === 'is' ? v : { op: o, value: v }] : [];
+    onSet([...member, ...(hasNone ? [NO_VALUE] : [])]);
+  };
+  const ops: (PropertyFilterOp | 'is')[] = ['is', ...(OPS_BY_TYPE[property.type] ?? [])];
+  return (
+    <>
+      <div role="radiogroup" aria-label={t('filter.operator')} className="flex flex-wrap gap-1 px-2 pt-0.5">
+        {ops.map((o) => (
+          <button
+            key={o}
+            type="button"
+            role="radio"
+            aria-checked={op === o}
+            className={cn(
+              'h-6 rounded-md px-1.5 text-xs',
+              op === o ? 'bg-[var(--surface-chip)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
+            )}
+            onClick={() => {
+              setOp(o);
+              commit(draft, o);
+            }}
+          >
+            {o === 'is' ? (property.type === 'number' ? '=' : t('filter.op.is')) : (OP_SYMBOLS[o] ?? t(`filter.op.${o}`))}
+          </button>
+        ))}
+      </div>
+      <input
+        aria-label={t('filter.propertyValue', { name: property.name })}
+        placeholder={t('filter.propertyValuePlaceholder')}
+        type={property.type === 'number' ? 'number' : property.type === 'date' ? 'date' : 'text'}
+        className="mx-2 my-0.5 h-7 w-[calc(100%-16px)] rounded-md border border-[var(--border-default)] bg-transparent px-2 text-sm outline-none"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={(e) => {
+          // 点「无值」会先让输入框失焦：交给那一行自己处理，免得这里先提交把勾选状态改掉
+          if (!(e.relatedTarget instanceof HTMLElement && e.relatedTarget.closest('[role="menuitemcheckbox"]')))
+            commit(draft);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit(draft);
+        }}
+      />
+    </>
+  );
+}
+
 export function PropertyFilterMenu({
   value,
   onChange,
 }: {
   value: ViewFilters['property'];
-  onChange: (v: Record<string, string[]>) => void;
+  onChange: (v: Record<string, PropertyFilterValue[]>) => void;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const catalog = useIssueCatalog();
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const current = value ?? {};
   const count = Object.values(current).filter((v) => v.length).length;
   if (catalog.properties.length === 0) return null;
@@ -99,7 +188,6 @@ export function PropertyFilterMenu({
         {catalog.properties.map((p) => {
           const sel = current[p.id] ?? [];
           const choices = propertyChoices(p, catalog.members);
-          const freeText = choices.length === 0;
           return (
             <div key={p.id} className="pb-1">
               <div className="px-2 pb-0.5 pt-1.5 text-xs text-[var(--text-tertiary)]">{p.name}</div>
@@ -108,29 +196,11 @@ export function PropertyFilterMenu({
                   {c.label}
                 </Row>
               ))}
-              {freeText &&
-                sel
-                  .filter((v) => v !== NO_VALUE)
-                  .map((v) => (
-                    <Row key={v} on onClick={() => toggle(p.id, v)}>
-                      {v}
-                    </Row>
-                  ))}
-              {freeText && (
-                <input
-                  aria-label={t('filter.propertyValue', { name: p.name })}
-                  placeholder={t('filter.propertyValuePlaceholder')}
-                  type={p.type === 'number' ? 'number' : p.type === 'date' ? 'date' : 'text'}
-                  className="mx-2 my-0.5 h-7 w-[calc(100%-16px)] rounded-md border border-[var(--border-default)] bg-transparent px-2 text-sm outline-none"
-                  value={drafts[p.id] ?? ''}
-                  onChange={(e) => setDrafts((d) => ({ ...d, [p.id]: e.target.value }))}
-                  onKeyDown={(e) => {
-                    const v = (drafts[p.id] ?? '').trim();
-                    if (e.key === 'Enter' && v) {
-                      if (!sel.includes(v)) toggle(p.id, v);
-                      setDrafts((d) => ({ ...d, [p.id]: '' }));
-                    }
-                  }}
+              {choices.length === 0 && (
+                <ScalarFilter
+                  property={p}
+                  selected={sel}
+                  onSet={(v) => onChange({ ...current, [p.id]: v })}
                 />
               )}
               <Row on={sel.includes(NO_VALUE)} onClick={() => toggle(p.id, NO_VALUE)}>
@@ -242,6 +312,7 @@ export function FilterChipsBar({
   const ti = useTranslation('teamIssues').t;
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
+  const operatorText = useOperatorText();
   const dims = activeDimensions(filters);
   if (!dims.length && !working) return null;
 
@@ -255,11 +326,13 @@ export function FilterChipsBar({
       const prop = catalog.properties.find((p) => p.id === dim.slice('property:'.length));
       const values = filters.property?.[dim.slice('property:'.length)] ?? [];
       const text = values.map((v) =>
-        v === NO_VALUE
-          ? t('filter.noValue')
-          : prop
-            ? propertyText(prop, v, catalog.actorName) || v
-            : v,
+        typeof v === 'object'
+          ? operatorText(v)
+          : v === NO_VALUE
+            ? t('filter.noValue')
+            : prop
+              ? propertyText(prop, v, catalog.actorName) || v
+              : v,
       );
       return [prop?.name ?? dim, text.join(', ')];
     }

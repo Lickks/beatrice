@@ -51,7 +51,17 @@
     "showSubIssues": "显示子任务",
     "columns": "列",
     "cardProperties": "卡片属性",
-    "hiddenColumns": "显示的列"
+    "hiddenColumns": "显示的列",
+    "grouping": "分组",
+    "tableGrouping": "分组",
+    "group": {
+      "none": "不分组",
+      "status": "状态",
+      "assignee": "负责人",
+      "project": "项目"
+    },
+    "hierarchy": "层级",
+    "hierarchyHint": "子任务缩进显示在父任务下面"
   },
   "card": {
     "priority": "优先级",
@@ -87,7 +97,7 @@
   "filter": {
     "property": "属性",
     "propertyValue": "{{name}} 的值",
-    "propertyValuePlaceholder": "输入值，回车添加",
+    "propertyValuePlaceholder": "输入值，回车生效",
     "noValue": "无值",
     "date": "日期",
     "dateField": {
@@ -99,7 +109,19 @@
     "clear": "清除",
     "working": "有数字员工在工作",
     "clearOne": "清除「{{name}}」筛选",
-    "active": "生效的筛选"
+    "active": "生效的筛选",
+    "operator": "匹配方式",
+    "op": {
+      "is": "是",
+      "contains": "包含",
+      "before": "早于",
+      "after": "晚于"
+    },
+    "chip": {
+      "contains": "包含 {{value}}",
+      "before": "早于 {{value}}",
+      "after": "晚于 {{value}}"
+    }
   },
   "batch": {
     "label": "批量操作",
@@ -108,20 +130,19 @@
     "status": "状态",
     "priority": "优先级",
     "assignee": "负责人",
-    "project": "项目",
-    "addLabel": "加标签",
-    "removeLabel": "去标签",
-    "dueDate": "截止日期",
-    "clearDue": "清空",
-    "apply": "应用",
     "delete": "删除",
     "deleteTitle": "删除 {{count}} 条任务？",
     "deleteDescription": "选中的 {{count}} 条任务及其评论会被删除，无法恢复。",
     "updated": "已更新 {{count}} 条任务",
     "deleted": "已删除 {{count}} 条任务",
-    "partial": "{{failed}} 条没改成：{{error}}"
+    "partial": "已更新 {{updated}}/{{count}} 条任务"
   },
   "sort": {
     "properties": "属性"
+  },
+  "conflict": "视图已被他人修改，请重新打开后再试",
+  "table": {
+    "toggleChildren": "展开 / 收起子任务",
+    "resize": "调整「{{column}}」列宽"
   }
 }

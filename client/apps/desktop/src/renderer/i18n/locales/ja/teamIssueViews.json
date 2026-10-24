@@ -51,7 +51,17 @@
     "showSubIssues": "Show sub-issues",
     "columns": "Columns",
     "cardProperties": "Card properties",
-    "hiddenColumns": "Visible columns"
+    "hiddenColumns": "Visible columns",
+    "grouping": "グループ",
+    "tableGrouping": "グループ",
+    "group": {
+      "none": "なし",
+      "status": "ステータス",
+      "assignee": "担当者",
+      "project": "プロジェクト"
+    },
+    "hierarchy": "階層",
+    "hierarchyHint": "サブタスクを親タスクの下にインデント表示"
   },
   "card": {
     "priority": "Priority",
@@ -87,7 +97,7 @@
   "filter": {
     "property": "Properties",
     "propertyValue": "Value of {{name}}",
-    "propertyValuePlaceholder": "Type a value, Enter to add",
+    "propertyValuePlaceholder": "値を入力して Enter",
     "noValue": "No value",
     "date": "Date",
     "dateField": {
@@ -99,7 +109,19 @@
     "clear": "Clear",
     "working": "Agents working",
     "clearOne": "Clear {{name}} filter",
-    "active": "Active filters"
+    "active": "Active filters",
+    "operator": "一致条件",
+    "op": {
+      "is": "等しい",
+      "contains": "含む",
+      "before": "より前",
+      "after": "より後"
+    },
+    "chip": {
+      "contains": "{{value}} を含む",
+      "before": "{{value}} より前",
+      "after": "{{value}} より後"
+    }
   },
   "batch": {
     "label": "Bulk actions",
@@ -108,20 +130,19 @@
     "status": "Status",
     "priority": "Priority",
     "assignee": "Assignee",
-    "project": "Project",
-    "addLabel": "Add label",
-    "removeLabel": "Remove label",
-    "dueDate": "Due date",
-    "clearDue": "Clear",
-    "apply": "Apply",
     "delete": "Delete",
     "deleteTitle": "Delete {{count}} issues?",
     "deleteDescription": "The {{count}} selected issues and their comments will be deleted. This cannot be undone.",
     "updated": "Updated {{count}} issues",
     "deleted": "Deleted {{count}} issues",
-    "partial": "{{failed}} could not be changed: {{error}}"
+    "partial": "{{count}} 件中 {{updated}} 件を更新しました"
   },
   "sort": {
     "properties": "Properties"
+  },
+  "conflict": "このビューは他の人が編集しました。開き直してから再試行してください",
+  "table": {
+    "toggleChildren": "サブタスクを開閉",
+    "resize": "「{{column}}」列の幅を変更"
   }
 }

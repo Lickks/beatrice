@@ -101,7 +101,8 @@ import { BatchToolbar } from '../BatchToolbar';
 import { FilterChipsBar } from '../FilterExtras';
 import { ganttBars, ticks, dayNumber } from '../IssueGanttView';
 import { buildLanes } from '../IssueSwimlaneView';
-import { IssueTableView } from '../IssueTableView';
+import { groupColumns, IssueBoardView } from '../../issues/IssueViews';
+import { hierarchyRows, IssueTableView, moveColumn, tableGroups } from '../IssueTableView';
 import {
   activeDimensions,
   clearDimension,
@@ -216,6 +217,108 @@ describe('viewConfig', () => {
     expect(q).toContain('created_from=2026-01-01');
     expect(q).toContain('working=true');
   });
+
+  it('issueQuery sends operator members as property_op', () => {
+    const q = issueQuery({ property: { p2: [{ op: 'gt', value: '3' }, '__none__'] } });
+    expect(q).toContain('property_op=p2%3Agt%3A3');
+    expect(q).toContain('property=p2%3A__none__');
+  });
+
+  it('drops manual order when the board is grouped by something other than status (Multica)', () => {
+    expect(normalizeConfig({ grouping: 'assignee', sort: 'position' })).toMatchObject({
+      grouping: 'assignee',
+      sort: 'created_at',
+      direction: 'desc',
+    });
+    expect(normalizeConfig({ grouping: 'bogus' }).grouping).toBe('status');
+    expect(normalizeConfig({ grouping: 'property:p1' }).grouping).toBe('property:p1');
+    expect(normalizeConfig({}).table_hierarchy).toBe(true);
+    expect(normalizeConfig({ column_widths: { title: 400, status: 'x' } }).column_widths).toEqual({
+      title: 400,
+    });
+  });
+});
+
+describe('grouping helpers', () => {
+  const ctx = {
+    actorName: (t: string, id: string) => ({ 'member:u1': 'Alice', 'employee:e1': 'Bot', 'member:u2': 'Ann' })[`${t}:${id}`] ?? '',
+    projectTitle: (id: string) => ({ pr1: 'Zeta', pr2: 'Apollo' })[id],
+    labels: { noAssignee: 'none-a', noProject: 'none-p', noValue: 'none-v' },
+  };
+  const mixed = [
+    issue('a', { assignee_type: 'employee', assignee_id: 'e1', project_id: 'pr1', properties: { p1: 'o1' } }),
+    issue('b'),
+    issue('c', { assignee_type: 'member', assignee_id: 'u1', project_id: 'pr2', properties: { p1: 'gone' } }),
+    issue('d', { assignee_type: 'member', assignee_id: 'u2' }),
+  ];
+
+  it('board columns: members, employees, then no assignee; no-project first; select options + no value', () => {
+    expect(groupColumns(mixed, 'assignee', { ...ctx, property: undefined }).map((c) => c.name)).toEqual([
+      'Alice',
+      'Ann',
+      'Bot',
+      'none-a',
+    ]);
+    expect(groupColumns(mixed, 'project', { ...ctx, property: undefined }).map((c) => c.name)).toEqual([
+      'none-p',
+      'Apollo',
+      'Zeta',
+    ]);
+    const cols = groupColumns(mixed, 'property:p1', { ...ctx, property: PROPS[0] as never });
+    expect(cols.map((c) => [c.name, mixed.filter(c.has).map((i) => i.id)])).toEqual([
+      ['prod', ['a']],
+      ['none-v', ['b', 'c', 'd']],
+    ]);
+    expect(cols[1].patch).toEqual({ properties: { p1: null } });
+  });
+
+  it('table groups only list groups that have issues, in Multica order', () => {
+    const groups = tableGroups(mixed, 'assignee', {
+      ...ctx,
+      statuses: STATUSES as never,
+      statusLabel: (k: string) => k,
+      property: undefined,
+    });
+    expect(groups.map((g) => [g.label, g.issues.length])).toEqual([
+      ['Alice', 1],
+      ['Ann', 1],
+      ['Bot', 1],
+      ['none-a', 1],
+    ]);
+    const byStatus = tableGroups([issue('x', { status: 'in_progress' }), issue('y')], 'status', {
+      ...ctx,
+      statuses: STATUSES as never,
+      statusLabel: (k: string) => k,
+      property: undefined,
+    });
+    expect(byStatus.map((g) => g.key)).toEqual(['todo', 'in_progress']);
+  });
+
+  it('nests children under a parent that is in the result, and collapses', () => {
+    const list = [
+      issue('kid', { parent_id: 'p' }),
+      issue('p'),
+      issue('orphan', { parent_id: 'elsewhere' }),
+      issue('grand', { parent_id: 'kid' }),
+    ];
+    expect(hierarchyRows(list, new Set()).map((r) => [r.issue.id, r.depth, r.hasChildren])).toEqual([
+      ['p', 0, true],
+      ['kid', 1, true],
+      ['grand', 2, false],
+      ['orphan', 0, false],
+    ]);
+    expect(hierarchyRows(list, new Set(['p'])).map((r) => r.issue.id)).toEqual(['p', 'orphan']);
+  });
+
+  it('moves a column to another column slot but never moves the title', () => {
+    expect(moveColumn(['title', 'status', 'priority', 'labels'], 'labels', 'status')).toEqual([
+      'title',
+      'labels',
+      'status',
+      'priority',
+    ]);
+    expect(moveColumn(['title', 'status'], 'status', 'title')).toEqual(['title', 'status']);
+  });
 });
 
 describe('gantt and swimlanes', () => {
@@ -249,6 +352,30 @@ describe('gantt and swimlanes', () => {
   });
 });
 
+describe('IssueBoardView grouped by assignee', () => {
+  it('dropping a card on another assignee column patches the assignee', () => {
+    const onPatch = vi.fn();
+    const a = issue('a');
+    render(
+      <IssueBoardView
+        issues={[a, issue('b', { assignee_type: 'member', assignee_id: 'u1' })]}
+        grouping="assignee"
+        onOpen={() => {}}
+        onMove={() => {}}
+        onPatch={onPatch}
+        reorderable={false}
+      />,
+    );
+    const card = document.querySelector('[data-issue-id="a"]') as HTMLElement;
+    const target = document.querySelector('[data-group="member:u1"]') as HTMLElement;
+    const dataTransfer = { setData: () => {}, effectAllowed: '' };
+    fireEvent.dragStart(card, { dataTransfer });
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+    expect(onPatch).toHaveBeenCalledWith(a, { assignee_type: 'member', assignee_id: 'u1' });
+  });
+});
+
 describe('IssueTableView', () => {
   it('sorts from the header, selects rows, and renders custom property values', () => {
     const onConfig = vi.fn();
@@ -274,6 +401,55 @@ describe('IssueTableView', () => {
     fireEvent.click(screen.getByLabelText('selectIssue'));
     expect(onSelect).toHaveBeenCalledWith(['a'], true);
   });
+
+  it('drags a header edge to resize and a header onto another to reorder', () => {
+    const onConfig = vi.fn();
+    render(
+      <IssueTableView
+        issues={[issue('a')]}
+        config={{ ...DEFAULT_CONFIG, columns: ['title', 'status', 'priority'] }}
+        onConfig={onConfig}
+        onOpen={() => {}}
+        onEdit={() => {}}
+        selected={new Set()}
+        onSelect={() => {}}
+      />,
+    );
+    const handle = screen.getAllByRole('separator')[1];
+    fireEvent.pointerDown(handle, { clientX: 100 });
+    fireEvent.pointerMove(window, { clientX: 140 });
+    fireEvent.pointerUp(window);
+    expect(onConfig).toHaveBeenCalledWith({ column_widths: { status: 190 } });
+    const dataTransfer = { setData: () => {}, effectAllowed: '' };
+    const priority = document.querySelector('[data-column="priority"]') as HTMLElement;
+    const status = document.querySelector('[data-column="status"]') as HTMLElement;
+    fireEvent.dragStart(priority, { dataTransfer });
+    fireEvent.dragOver(status, { dataTransfer });
+    fireEvent.drop(status, { dataTransfer });
+    expect(onConfig).toHaveBeenCalledWith({ columns: ['title', 'priority', 'status'] });
+  });
+
+  it('groups rows and indents sub-issues, both collapsible', () => {
+    render(
+      <IssueTableView
+        issues={[issue('p'), issue('kid', { parent_id: 'p' }), issue('x', { status: 'in_progress' })]}
+        config={{ ...DEFAULT_CONFIG, table_grouping: 'status' }}
+        onConfig={() => {}}
+        onOpen={() => {}}
+        onEdit={() => {}}
+        selected={new Set()}
+        onSelect={() => {}}
+      />,
+    );
+    const rows = () => [...document.querySelectorAll('tbody tr')].map((r) =>
+      r.getAttribute('data-group') ? `group:${r.getAttribute('data-group')}` : `${r.getAttribute('data-issue-id')}@${r.getAttribute('data-depth')}`,
+    );
+    expect(rows()).toEqual(['group:todo', 'p@0', 'kid@1', 'group:in_progress', 'x@0']);
+    fireEvent.click(screen.getByLabelText('table.toggleChildren'));
+    expect(rows()).toEqual(['group:todo', 'p@0', 'group:in_progress', 'x@0']);
+    fireEvent.click(document.querySelector('[data-group="todo"] button') as HTMLElement);
+    expect(rows()).toEqual(['group:todo', 'group:in_progress', 'x@0']);
+  });
 });
 
 describe('FilterChipsBar', () => {
@@ -291,6 +467,25 @@ describe('FilterChipsBar', () => {
       'prod, filter.noValue',
     );
     expect(document.querySelector('[data-filter-chip="working"]')).toBeTruthy();
+    cleanup();
+    render(
+      <FilterChipsBar
+        filters={{ property: { p1: [{ op: 'gt', value: '3' }] } }}
+        onChange={() => {}}
+        working={false}
+        onWorking={() => {}}
+      />,
+    );
+    expect(document.querySelector('[data-filter-chip="property:p1"]')?.textContent).toContain('> 3');
+    cleanup();
+    render(
+      <FilterChipsBar
+        filters={{ status: ['todo'], property: { p1: ['o1', '__none__'] } }}
+        onChange={onChange}
+        working
+        onWorking={() => {}}
+      />,
+    );
     const clear = document.querySelector('[data-filter-chip="status"] button') as HTMLElement;
     fireEvent.click(clear);
     expect(onChange).toHaveBeenCalledWith({ status: [], property: { p1: ['o1', '__none__'] } });
@@ -300,12 +495,7 @@ describe('FilterChipsBar', () => {
 describe('BatchToolbar', () => {
   it('confirms before deleting and sends one batch-delete', async () => {
     confirm.mockResolvedValue(true);
-    post.mockResolvedValue({
-      results: [
-        { issue_id: 'a', ok: true },
-        { issue_id: 'b', ok: true },
-      ],
-    });
+    post.mockResolvedValue({ deleted: 2 });
     const onDone = vi.fn();
     const onClear = vi.fn();
     render(<BatchToolbar spaceId="s1" selected={['a', 'b']} onClear={onClear} onDone={onDone} />);
@@ -320,14 +510,20 @@ describe('BatchToolbar', () => {
     expect(onDone).toHaveBeenCalled();
   });
 
-  it('does nothing when the delete is not confirmed, and reports partial failures', async () => {
+  it('offers only status / priority / assignee / delete (Multica)', () => {
+    render(<BatchToolbar spaceId="s1" selected={['a']} onClear={() => {}} onDone={() => {}} />);
+    const labels = [...screen.getByRole('toolbar').querySelectorAll('button')].map((b) => b.textContent);
+    expect(labels.filter(Boolean)).toEqual(['batch.status', 'batch.priority', 'batch.assignee', 'batch.delete']);
+  });
+
+  it('does nothing when the delete is not confirmed, and reports partial updates', async () => {
     confirm.mockResolvedValue(false);
     render(<BatchToolbar spaceId="s1" selected={['a']} onClear={() => {}} onDone={() => {}} />);
     fireEvent.click(screen.getByText('batch.delete'));
     await waitFor(() => expect(confirm).toHaveBeenCalled());
     expect(post).not.toHaveBeenCalled();
 
-    post.mockResolvedValue({ results: [{ issue_id: 'a', ok: false, error: 'nope' }] });
+    post.mockResolvedValue({ updated: 0 });
     fireEvent.click(screen.getByText('batch.priority'));
     fireEvent.click(await screen.findByText('priority.high'));
     await waitFor(() =>
@@ -352,6 +548,7 @@ describe('IssuesView with saved views', () => {
             name: 'Mine',
             shared: false,
             position: 1,
+            revision: 3,
             config: { scope: 'issues', mode: 'table', filters: { priority: ['high'] } },
           },
         ];
@@ -389,5 +586,6 @@ describe('IssuesView with saved views', () => {
       scope: 'issues',
       filters: { priority: ['high'] },
     });
+    expect(patch.mock.calls[0][1].expected_revision).toBe(3);
   });
 });
