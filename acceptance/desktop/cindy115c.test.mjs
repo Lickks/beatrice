@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import {
   APP_CHECKOUT, acc, accName, after, app, automationCell, before, chooseEngine, chooseModel, choosePermission,
   closeMenus, currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fileRow, go, newSession,
-  node, openNewDraftForProject, openRightPanel, press, sendChatMessage, sessionRow, sidebarStatus, test,
+  node, openNewDraftForProject, openRightPanel, press, sendChatMessage, serveHtml, sessionRow, sidebarStatus, test,
   waitSessionIdle,
 } from './desktop.mjs';
 
@@ -52,6 +52,15 @@ after(async () => {
 
 const stream = () => page.locator('.msg-stream-items');
 const currentId = () => page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+
+/** 等这一轮跑完。侧栏行上的「运行中」比输入框上方的状态行晚亮，刚发出消息就等它消失会立刻返回：
+ * 先等状态行出现（这一轮已经跑完的话等不到，不算错），再等状态行和「运行中」都消失。 */
+async function waitTurnDone(id, timeout = 180_000) {
+  const status = page.locator('[data-running-status-meta="true"]').first();
+  await status.waitFor({ state: 'attached', timeout: 15_000 }).catch(() => {});
+  await status.waitFor({ state: 'detached', timeout });
+  await waitSessionIdle(page, id, timeout);
+}
 
 async function startSession(engine, text, { permission = '完全访问' } = {}) {
   await openNewDraftForProject(page, WS);
@@ -106,7 +115,7 @@ for (const engine of ['Claude', 'Codex']) {
     const id = await startSession(engine,
       '请用 Beatrice 的回答呈现协议回答（cindy-ui 组件围栏，围栏的开头行和结尾行都要写）：只放一个 button 组件，'
       + `label 是 acc-ok，send 是字符串「${send}」。除了这个组件块不要输出任何其他内容，也不要调用工具。`);
-    await waitSessionIdle(page, id);
+    await waitTurnDone(id);
     const rich = stream().locator('[data-rich-answer]').last();
     const button = rich.getByRole('button', { name: 'acc-ok', exact: true });
     await button.waitFor({ timeout: 30_000 });
@@ -122,7 +131,7 @@ for (const engine of ['Claude', 'Codex']) {
     }
     assert.ok((await stream().getByText(send, { exact: true }).count()) > before, '点按钮后应多出一条用户消息');
     await stream().getByText(String(a + b), { exact: true }).first().waitFor({ timeout: 120_000 });
-    await waitSessionIdle(page, id);
+    await waitTurnDone(id);
   });
 }
 
@@ -167,7 +176,7 @@ test(acc.case('D-118', '加一个返回 ui:// 资源的本机命令型 MCP，让
     await card.locator('iframe').first().waitFor({ state: 'attached', timeout: 30_000 });
     await page.waitForTimeout(5000);
     assert.equal(await card.getByRole('alert').count(), 0, `MCP App 卡片不应加载失败：${await card.innerText()}`);
-    await waitSessionIdle(page, id);
+    await waitTurnDone(id);
   } finally {
     await closeMenus(page);
     await go(page, TOOLS);
@@ -214,7 +223,7 @@ test(acc.case('D-121', '聊天里点开工作区一个大文件 → 出现带进
 
   const id = await startSession('Claude',
     `请把冒号后面这段原样作为你的完整回复，不要改动、不要加任何其他内容，也不要调用工具：文件 \`${file}\``);
-  await waitSessionIdle(page, id);
+  await waitTurnDone(id);
   const chip = stream().locator('code[role="button"]').filter({ hasText: file }).last();
   await chip.waitFor({ timeout: 30_000 });
   await chip.click();
@@ -241,7 +250,7 @@ test(acc.case('D-122', '归档绑了自动化的任务先弹确认、说明下�
   const id = await startSession('Claude',
     `请调用 beatrice_scheduler 的 schedule_create 工具建一个自动化任务，参数原样用这个 JSON：${JSON.stringify(args)}。`
     + '不要加 model、providerId、effort、workingDir、targetSessionId。建好后只回复 DONE，不要做别的。');
-  await waitSessionIdle(page, id);
+  await waitTurnDone(id);
 
   await closeMenus(page);
   const row = sessionRow(page, id);
@@ -292,7 +301,7 @@ test(acc.case('D-123', '侧栏「对话」分组右键 → 有组内搜索、全
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
   const id = currentId();
   sessions.push(id);
-  await waitSessionIdle(page, id);
+  await waitTurnDone(id);
 
   try {
     await dialogueHeader().waitFor({ timeout: 15_000 });
@@ -326,7 +335,7 @@ test(acc.case('D-124', '右栏文件浏览器页签右键「在独立窗口中�
   await n.must('fs_write', { workspace: WS, path: file, content: 'acc popout\n' });
   const id = await newSession(page, WS);
   sessions.push(id);
-  await waitSessionIdle(page, id);
+  await waitTurnDone(id);
   await expandRightPanel(page);
   await openRightPanel(page, '文件浏览器');
   const bar = page.getByTestId('right-sidebar-tab-bar');
@@ -356,17 +365,22 @@ test(acc.case('D-124', '右栏文件浏览器页签右键「在独立窗口中�
 
 for (const engine of ['Claude', 'Codex']) {
   test(acc.case('D-125', `agent 用浏览器截一张图 → 工作详情里直接显示这张图片（${engine}）`), slow, async () => {
-    await withEmbeddedBrowser(async () => {
-      const id = await startSession(engine,
-        '请用 beatrice_browser 的 browser 工具：先 action=open 打开网址 data:text/html,<h1>acc-shot</h1>，'
-        + '再 action=screenshot 截一张图。截完只回复 DONE。');
-      await waitSessionIdle(page, id, 240_000);
-      // 这一轮跑完后工具步骤收进「已工作」折叠，点开看工作详情。
-      await press(stream().getByRole('button', { name: /^已工作/ }).last());
-      const image = stream().locator('[data-tool-process-media="true"] img').first();
-      await image.waitFor({ timeout: 30_000 });
-      // 改前工作详情里只有工具返回的文字，没有图。
-      await page.waitForFunction((el) => el.complete && el.naturalWidth > 0, await image.elementHandle(), { timeout: 30_000 });
-    });
+    const site = await serveHtml('<h1>acc-shot</h1>');
+    try {
+      await withEmbeddedBrowser(async () => {
+        const id = await startSession(engine,
+          `请用 beatrice_browser 的 browser 工具：先 action=open 打开网址 ${site.url}，`
+          + '再 action=screenshot 截一张图。截完只回复 DONE。');
+        await waitTurnDone(id, 240_000);
+        // 这一轮跑完后工具步骤收进「已工作」折叠，点开看工作详情。
+        await press(stream().getByRole('button', { name: /^已工作/ }).last());
+        const image = stream().locator('[data-tool-process-media="true"] img').first();
+        await image.waitFor({ timeout: 30_000 });
+        // 改前工作详情里只有工具返回的文字，没有图。
+        await page.waitForFunction((el) => el.complete && el.naturalWidth > 0, await image.elementHandle(), { timeout: 30_000 });
+      });
+    } finally {
+      await site.close();
+    }
   });
 }

@@ -5,9 +5,9 @@
 // 结果核对：文件经 Server 对外接口读，模型目录经 agent_capabilities 读，其余看界面。
 import assert from 'node:assert/strict';
 import {
-  acc, accName, after, app, automationCell, before, chooseEngine, chooseModel, choosePermission, closeMenus,
+  USER, acc, accName, admin, after, app, automationCell, before, chooseEngine, chooseModel, choosePermission, closeMenus,
   currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, go, newSession, node,
-  openNewDraftForProject, openRightPanel, press, sendChatMessage, sessionRow, sidebarStatus, test, waitSessionIdle,
+  openNewDraftForProject, openRightPanel, press, sendChatMessage, serveHtml, sessionRow, sidebarStatus, test, waitSessionIdle,
 } from './desktop.mjs';
 
 const FAST_MODEL = 'glm-5.3-flash';
@@ -51,6 +51,17 @@ after(async () => {
 const stream = () => page.locator('.msg-stream-items');
 const currentId = () => page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
 const finishedTurns = () => stream().getByText(/^已工作/);
+/** 消息流最后一条。消息流是虚拟列表，视口外的条目只留一个空的占位 div，要跳过。 */
+const lastItem = () => stream().locator(':scope > :not([data-message-placeholder])').last();
+
+/** 等这一轮跑完。侧栏行上的「运行中」比输入框上方的状态行晚亮，刚发出消息就等它消失会立刻返回：
+ * 先等状态行出现（这一轮已经跑完的话等不到，不算错），再等状态行和「运行中」都消失。 */
+async function waitTurnDone(id, timeout = 180_000) {
+  const status = page.locator('[data-running-status-meta="true"]').first();
+  await status.waitFor({ state: 'attached', timeout: 15_000 }).catch(() => {});
+  await status.waitFor({ state: 'detached', timeout });
+  await waitSessionIdle(page, id, timeout);
+}
 
 /** 在 acc-desktop 下开一个会话：选引擎、模型（不给就用该引擎默认）、权限档，发第一条消息，返回会话 id。 */
 async function startSession(engine, text, { model, pickModel, permission = '完全访问' } = {}) {
@@ -146,9 +157,12 @@ test(acc.case('D-107', 'Claude 只用一条 Bash 写长 heredoc，回复过程�
 });
 
 test(acc.case('D-107', 'Codex 回答一道需要推理的题，回复过程中状态行显示 token 速度'), slow, async () => {
+  // Codex 的速度在每次模型调用结束、收到用量时才更新：只调用一次模型的回答在运行中显示不出速度，
+  // 让它推理一步就跑一条命令，一轮里分成多次模型调用。
   const id = await startSession('Codex',
     '一个三位数，各位数字之和是 15，百位比个位大 3，十位是百位和个位的平均数，把三个数字倒过来后比原数小 297。'
-    + '请一步一步推理并写出每一步，最后单独一行写出这个数。不要调用工具。');
+    + '请分 4 步推理，每一步先写出这一步的推理，再单独调用一次命令行执行 `sleep 2 && echo step<N>`（N 是第几步），'
+    + '看到输出后再写下一步；不要把多条命令合并成一次调用。最后单独一行写出这个数。');
   const rates = await sampleRates(id);
   assert.ok(rates.length >= 3, `回复过程中状态行应多次显示 tok/s，实际只读到 ${rates.length} 次`);
   assert.ok(Math.max(...rates) > 0, `读到的速度都是 0：${rates.join(', ')}`);
@@ -156,72 +170,104 @@ test(acc.case('D-107', 'Codex 回答一道需要推理的题，回复过程中�
 
 // ── D-108 定时任务跑完模型改回原值 ─────────────────────────────────────────────
 
+/** lab Codex 订阅目录里的模型；账号所在模型分组只放行一个 Codex 模型时，临时把这些也放进去。 */
+const CODEX_EXTRA_MODELS = ['gpt-6-sol', 'gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'];
+
+const capabilityModels = async (agent) => (await n.must('agent_capabilities', { agent })).availableModels ?? [];
+
+/** 账号所在模型分组里这个引擎放行的模型不足两个时，临时补上 extra 跑完 fn，再按原清单放回。 */
+async function withTwoModels(agent, extra, fn) {
+  const groupId = (await admin('admin_operator_get', { name: USER })).model_group_id;
+  if (!groupId || (await capabilityModels(agent)).length >= 2) return fn();
+  const engineKey = agent === 'codex' ? 'codex' : 'claude';
+  const original = (await admin('admin_model_group_list')).groups.find((g) => g.id === groupId).model_ids;
+  const current = original[engineKey] ?? [];
+  await admin('admin_model_group_update', {
+    group_id: groupId, models: { ...original, [engineKey]: [...current, ...extra.filter((m) => !current.includes(m))] },
+  });
+  try {
+    for (const deadline = Date.now() + 60_000; (await capabilityModels(agent)).length < 2 && Date.now() < deadline;) {
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    return await fn();
+  } finally {
+    await admin('admin_model_group_update', { group_id: groupId, models: original });
+  }
+}
+
 for (const engine of ['Claude', 'Codex']) {
   test(acc.case('D-108', `会话模型 X，绑定它的自动化指定另一模型 Y，立即运行跑完后选择器仍是 X（${engine}）`), slow, async () => {
     const agent = engine === 'Claude' ? 'claude-code' : 'codex';
-    const models = (await n.must('agent_capabilities', { agent })).availableModels ?? [];
-    const find = (name) => models.find((m) => m.id === name || m.displayName === name);
-    const x = find(FAST_MODEL) ?? models[0];
-    const y = (engine === 'Claude' && find(CLAUDE_OTHER_MODEL)) || models.find((m) => m.id !== x?.id);
-    assert.ok(x && y, `Server 上 ${agent} 的模型目录不足两个：${models.map((m) => m.id).join(', ')}`);
+    // X 取补模型之前就放行的，桌面模型列表里一定有；Y 只交给 Server 上的自动化用。
+    const before = await capabilityModels(agent);
+    const x = before.find((m) => m.id === FAST_MODEL) ?? before[0];
+    await withTwoModels(agent, engine === 'Codex' ? CODEX_EXTRA_MODELS : [], async () => {
+      const models = await capabilityModels(agent);
+      const find = (name) => models.find((m) => m.id === name || m.displayName === name);
+      const y = (engine === 'Claude' && find(CLAUDE_OTHER_MODEL)) || models.find((m) => m.id !== x?.id);
+      assert.ok(x && y, `Server 上 ${agent} 的模型目录不足两个：${models.map((m) => m.id).join(', ')}`);
 
-    const name = accName('auto');
-    automations.push(name);
-    const args = {
-      name, prompt: 'acc：请只回复 OK', kind: 'cron', cronExpr: '0 3 1 1 *', timezone: 'Asia/Shanghai', recurring: true,
-      agentKind: agent, model: y.id, bindToCurrentSession: true, useWorktree: false, silentWhenIdle: true,
-      notify: { desktop: false, feishu: false },
-    };
-    const id = await startSession(engine,
-      `请调用 beatrice_scheduler 的 schedule_create 工具建一个自动化任务，参数原样用这个 JSON：${JSON.stringify(args)}。`
-      + '不要加 providerId、effort、workingDir、targetSessionId。建好后只回复 DONE，不要做别的。',
-      { model: x.displayName });
-    await waitSessionIdle(page, id);
+      const name = accName('auto');
+      automations.push(name);
+      const args = {
+        name, prompt: 'acc：请只回复 OK', kind: 'cron', cronExpr: '0 3 1 1 *', timezone: 'Asia/Shanghai', recurring: true,
+        agentKind: agent, model: y.id, bindToCurrentSession: true, useWorktree: false, silentWhenIdle: true,
+        notify: { desktop: false, feishu: false },
+      };
+      const id = await startSession(engine,
+        `请调用 beatrice_scheduler 的 schedule_create 工具建一个自动化任务，参数原样用这个 JSON：${JSON.stringify(args)}。`
+        + '不要加 providerId、effort、workingDir、targetSessionId。建好后只回复 DONE，不要做别的。',
+        { model: x.displayName });
+      await waitTurnDone(id);
 
-    await closeMenus(page);
-    await go(page, '#/cc-agent/scheduled');
-    const cell = automationCell(page, name);
-    await cell.waitFor({ timeout: 30_000 });
-    await press(cell.getByRole('button', { name: '立即运行' }));
-    await go(page, `#/cc-agent/${id}`);
-    await stream().getByText(`由自动化「${name}」发送`).first().waitFor({ timeout: 60_000 });
-    await waitSessionIdle(page, id, 240_000);
+      await closeMenus(page);
+      await go(page, '#/cc-agent/scheduled');
+      const cell = automationCell(page, name);
+      await cell.waitFor({ timeout: 30_000 });
+      await press(cell.getByRole('button', { name: '立即运行' }));
+      await go(page, `#/cc-agent/${id}`);
+      await stream().getByText(`由自动化「${name}」发送`).first().waitFor({ timeout: 60_000 });
+      await waitTurnDone(id, 240_000);
 
-    // 改前跑完这一次，会话模型被永久改成 Y。
-    const label = await page.getByRole('button', { name: /^选择模型。当前：/ }).first().getAttribute('aria-label');
-    assert.ok(label.includes(x.displayName) && !label.includes(y.displayName),
-      `自动化跑完后选择器应仍是 ${x.displayName}，实际：${label}`);
+      // 改前跑完这一次，会话模型被永久改成 Y。
+      const label = await page.getByRole('button', { name: /^选择模型。当前：/ }).first().getAttribute('aria-label');
+      assert.ok(label.includes(x.displayName) && !label.includes(y.displayName),
+        `自动化跑完后选择器应仍是 ${x.displayName}，实际：${label}`);
+    });
   });
 }
 
 // ── D-109 浏览器截图交给模型 ─────────────────────────────────────────────────
 
-/** 只把 6 位数字用七段笔画画在 canvas 上：页面文字和 DOM 里都没有这串数字，只有截图里看得到。
- * ponytail: 页面源码里有每位的笔画掩码，模型硬解码掩码也能读出来；够挡住「看不到图就瞎猜」，挡不住刻意解码。 */
-function canvasCodePage(code) {
-  const masks = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f];
-  const html = `<body style=margin:0;background:white><canvas id=c width=560 height=200></canvas><script>`
-    + `var m=[${[...code].map((d) => masks[Number(d)]).join(',')}],g=c.getContext('2d'),`
-    + 'S=[[8,0,40,8],[48,8,8,40],[48,56,8,40],[8,96,40,8],[0,56,8,40],[0,8,8,40],[8,48,40,8]];'
-    + 'g.fillStyle="black";m.forEach(function(v,i){S.forEach(function(r,k){if(v>>k&1)g.fillRect(30+i*85+r[0],48+r[1],r[2],r[3])})})'
+/** 只把 6 位数字画在 canvas 上：页面文字和 DOM 里都没有这串数字，只有截图里看得到。用大号等宽字（七段笔画模型会把 0 认成 2）。
+ * ponytail: 页面源码里有偏移过的字符码，模型硬解码源码也能读出来；够挡住「看不到图就瞎猜」，挡不住刻意解码。 */
+function canvasCodeHtml(code) {
+  const shifted = [...code].map((d) => d.charCodeAt(0) + 7).join(',');
+  return '<body style=margin:0;background:white><canvas id=c width=640 height=200></canvas><script>'
+    + "var g=c.getContext('2d');g.fillStyle='black';g.font='bold 120px monospace';"
+    + `g.fillText([${shifted}].map(function(x){return String.fromCharCode(x-7)}).join(''),30,150)`
     + '</script></body>';
-  return `data:text/html,${html.replace(/ /g, '%20')}`;
 }
 
 for (const engine of ['Claude', 'Codex']) {
   test(acc.case('D-109', `agent 用内置浏览器打开只把暗号画在 canvas 上的页面并截图，说出的暗号正确（${engine}）`), slow, async () => {
     const code = String(100000 + Math.floor(Math.random() * 900000));
-    await withEmbeddedBrowser(async () => {
-      const id = await startSession(engine,
-        '请用 beatrice_browser 的 browser 工具：先 action=open 打开下面这个网址，再 action=screenshot 截图。'
-        + '页面上画着一串 6 位数字，只能看截图来读，不要用 snapshot、evaluate、extract，也不要分析网址或页面源码。'
-        + `读出后只回复这 6 位数字。网址：${canvasCodePage(code)}`,
-        { model: engine === 'Claude' ? CLAUDE_OTHER_MODEL : undefined });
-      await waitSessionIdle(page, id, 240_000);
-      const reply = (await stream().locator(':scope > *').last().innerText()).trim();
-      // 改前截图只以本机路径或 base64 文字交给模型，Server 上的模型看不到图。
-      assert.ok(reply.includes(code), `agent 应从截图里读出 ${code}，实际回复：${reply.slice(0, 200)}`);
-    });
+    const site = await serveHtml(canvasCodeHtml(code));
+    try {
+      await withEmbeddedBrowser(async () => {
+        const id = await startSession(engine,
+          '请用 beatrice_browser 的 browser 工具：先 action=open 打开下面这个网址，再 action=screenshot 截图。'
+          + '页面上画着一串 6 位数字，只能看截图来读，不要用 snapshot、evaluate、extract，也不要分析网址或页面源码。'
+          + `读出后只回复这 6 位数字。网址：${site.url}`,
+          { model: engine === 'Claude' ? CLAUDE_OTHER_MODEL : undefined });
+        await waitTurnDone(id, 240_000);
+        const reply = (await lastItem().innerText()).trim();
+        // 改前截图只以本机路径或 base64 文字交给模型，Server 上的模型看不到图。
+        assert.ok(reply.includes(code), `agent 应从截图里读出 ${code}，实际回复：${reply.slice(0, 200)}`);
+      });
+    } finally {
+      await site.close();
+    }
   });
 }
 
@@ -260,7 +306,7 @@ test(acc.case('D-110', 'AskUserQuestion 问一个两行问题带工作区文件�
   // 收尾：答掉这道题让这一轮结束（Esc 若连带跳过了提问，就没有选项可点了）。
   const yes = card.getByRole('button', { name: /ACC-YES/ });
   if (await yes.count()) await press(yes.first());
-  await waitSessionIdle(page, id);
+  await waitTurnDone(id);
 });
 
 // ── D-111 异步提问卡保留作答 ─────────────────────────────────────────────────
@@ -307,7 +353,7 @@ for (const { engine, tool, pickModel } of ASYNC) {
     for (const deadline = Date.now() + 180_000; (await finishedTurns().count()) < 2 && Date.now() < deadline;) {
       await page.waitForTimeout(1000);
     }
-    const reply = (await stream().locator(':scope > *').last().innerText()).trim();
+    const reply = (await lastItem().innerText()).trim();
     assert.ok(reply.includes(pick), `agent 应用上补发的答案回复 ${pick}，实际：${reply.slice(0, 200)}`);
   });
 }
@@ -345,7 +391,7 @@ test(acc.case('D-113', '任务 A 的右栏浏览器打开页面，切到任务 B
   sessions.push(a);
   const b = await newSession(page, WS);
   sessions.push(b);
-  await waitSessionIdle(page, b);
+  await waitTurnDone(b);
   await sessionRow(page, a).click();
   await waitSessionIdle(page, a);
 
@@ -433,5 +479,5 @@ test(acc.case('D-115', 'agent 回复中排队一条，清空输入框按 Ctrl+En
   await stream().getByText(queued).first().waitFor({ timeout: 10_000 });
   assert.equal(await finishedTurns().count(), 0, '排队消息应在这一轮还在跑时作为插话发出');
   await stream().getByText(steer, { exact: true }).first().waitFor({ timeout: 180_000 });
-  await waitSessionIdle(page, id);
+  await waitTurnDone(id);
 });
