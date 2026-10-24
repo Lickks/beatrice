@@ -84,7 +84,7 @@ def test_v5_to_v8_migrates_overrides_drops_registry() -> None:
         group_cols = {r[1] for r in c.execute(text("PRAGMA table_info(model_group_models)"))}
         override_cols = {r[1] for r in c.execute(text("PRAGMA table_info(model_overrides)"))}
 
-    assert version == SCHEMA_VERSION == 13
+    assert version == SCHEMA_VERSION == 14
     # v8：登记表整个删掉
     assert "models" not in _table_names(engine)
     # 分组绑定保留 engine 维度

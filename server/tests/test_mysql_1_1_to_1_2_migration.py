@@ -367,6 +367,7 @@ def test_control_v5_to_current_preserves_existing_data(tmp_path: Path) -> None:
         for alter in (
             _SQL_DIR / "alter-control-1.1.0-to-1.2.0.sql",
             _SQL_DIR / "alter-control-1.3.0-to-1.4.0.sql",
+            _SQL_DIR / "alter-control-1.4.0-to-1.5.0.sql",
         ):
             _run_sql_file(config, alter)
             _run_sql_file(config, alter)
@@ -376,7 +377,8 @@ def test_control_v5_to_current_preserves_existing_data(tmp_path: Path) -> None:
                 config,
                 "SELECT version FROM schema_meta WHERE component='control-plane'",
             )["version"] == CONTROL_SCHEMA_VERSION
-            assert _table_names(config) == {
+            # team_* 是 1.5.0 的 Team 模式新表，由 test_team_schema_sql 对账；这里只核对原有的表
+            assert {t for t in _table_names(config) if not t.startswith("team_")} == {
                 "schema_meta",
                 "nodes",
                 "model_overrides",
