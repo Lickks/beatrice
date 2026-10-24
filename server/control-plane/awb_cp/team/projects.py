@@ -1,11 +1,539 @@
-"""占位：由对应建设项实现（见 docs/plans/数字员工协作-契约.md）。"""
+"""第 3 项：项目与项目资源（照 Multica projects / project-resources）。
+
+- 项目：名称、图标、描述（进执行上下文）、状态、优先级、负责人（成员 / 数字员工）、起止日期；
+  进度 = 已完成或取消的任务数 / 任务总数。成员可建可改，只有 owner / admin 能删，
+  删除时任务解除关联后保留
+- 资源替代 Multica 的 GitHub 仓库 / 本地目录：``awb``（数字员工工位里的项目目录，
+  来源 git / upload / empty）与 ``ssh``（远程机器上的目录）。一个项目可挂多个
+- 第 6 项经 ``ctx.services["projects"]`` 调 :func:`resource_execution` / :func:`issue_branch`
+  决定工位、分支和串行锁
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import hashlib
+import posixpath
+import re
+from datetime import date
+from typing import Any
+from urllib.parse import urlsplit
 
-from awb_cp.team.core import TeamContext
+from fastapi import APIRouter, Body, Depends
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm import Session
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import (
+    ACTOR_EMPLOYEE,
+    ACTOR_MEMBER,
+    TeamConflict,
+    TeamContext,
+    TeamError,
+    TeamNotFound,
+    iso,
+    member_role,
+    new_id,
+    ok,
+    publish,
+    require_admin,
+    require_member,
+    user_dependency,
+)
+from awb_cp.team.statuses import PRIORITIES, is_terminal
+
+PROJECT_STATUSES = ("planned", "in_progress", "paused", "completed", "cancelled")
+AWB_SOURCES = ("git", "upload", "empty")
+GIT_REF_MAX = 255
+
+
+# ---------------------------------------------------------------------------
+# 视图
+# ---------------------------------------------------------------------------
+
+
+def _issue_stats(session: Session, space_id: str, project_ids: list[str]) -> dict[str, tuple[int, int]]:
+    """{project_id: (任务总数, 已完成或取消数)}；自定义状态按分类算终态（Multica terminalIssueStatusKeys）。"""
+    if not project_ids:
+        return {}
+    rows = session.execute(
+        select(tm.TeamIssue.project_id, tm.TeamIssue.status, func.count())
+        .where(tm.TeamIssue.space_id == space_id, tm.TeamIssue.project_id.in_(project_ids))
+        .group_by(tm.TeamIssue.project_id, tm.TeamIssue.status)
+    ).all()
+    terminal: dict[str, bool] = {}
+    out: dict[str, tuple[int, int]] = {}
+    for project_id, status, count in rows:
+        if status not in terminal:
+            terminal[status] = is_terminal(session, space_id, status)
+        total, done = out.get(project_id, (0, 0))
+        out[project_id] = (total + count, done + (count if terminal[status] else 0))
+    return out
+
+
+def _resource_counts(session: Session, project_ids: list[str]) -> dict[str, int]:
+    if not project_ids:
+        return {}
+    rows = session.execute(
+        select(tm.TeamProjectResource.project_id, func.count())
+        .where(tm.TeamProjectResource.project_id.in_(project_ids))
+        .group_by(tm.TeamProjectResource.project_id)
+    ).all()
+    return {project_id: count for project_id, count in rows}
+
+
+def _view(row: tm.TeamProject, stats: tuple[int, int], resource_count: int) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "space_id": row.space_id,
+        "title": row.title,
+        "description": row.description,
+        "icon": row.icon,
+        "status": row.status,
+        "priority": row.priority,
+        "lead_type": row.lead_type,
+        "lead_id": row.lead_id,
+        "start_date": row.start_date,
+        "due_date": row.due_date,
+        "workflow_id": row.workflow_id,
+        "created_by": row.created_by,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+        "issue_count": stats[0],
+        "done_count": stats[1],
+        "resource_count": resource_count,
+    }
+
+
+def project_view(session: Session, project: tm.TeamProject) -> dict[str, Any]:
+    stats = _issue_stats(session, project.space_id, [project.id]).get(project.id, (0, 0))
+    return _view(project, stats, _resource_counts(session, [project.id]).get(project.id, 0))
+
+
+def resource_view(row: tm.TeamProjectResource) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "project_id": row.project_id,
+        "space_id": row.space_id,
+        "kind": row.kind,
+        "ref": row.ref_json or {},
+        "label": row.label,
+        "position": int(row.position),
+        "created_by": row.created_by,
+        "created_at": row.created_at,
+    }
+
+
+def project_resources(session: Session, project_id: str) -> list[tm.TeamProjectResource]:
+    return list(
+        session.scalars(
+            select(tm.TeamProjectResource)
+            .where(tm.TeamProjectResource.project_id == project_id)
+            .order_by(tm.TeamProjectResource.position, tm.TeamProjectResource.created_at)
+        )
+    )
+
+
+# ---------------------------------------------------------------------------
+# 第 6 项用：资源怎么执行、分支名
+# ---------------------------------------------------------------------------
+
+
+def _short(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:10]
+
+
+def resource_workspace(resource: tm.TeamProjectResource) -> str:
+    """资源在数字员工工位里的工作区名：稳定、只含 [a-z0-9-]（节点工作区名不能含 / \\ ..）。"""
+    return f"tp-{_short(resource.project_id)}-{_short(resource.id)}"
+
+
+def resource_execution(resource: tm.TeamProjectResource, *, employee_id: str) -> dict[str, Any]:
+    """照 Multica 两种执行模式：
+
+    - awb + git → ``worktree``：每个任务一条 ``agent/<员工>/<任务>`` 分支、独立 worktree，可并发
+    - awb + upload / empty → ``in_place``：同一员工在同一资源上同时只一次运行
+      （目录在各员工自己的工位里，员工之间互不相干，锁 key 带 employee）
+    - ssh → ``in_place``：同一 SSH 项目同时只一次运行，不分员工（远程目录是共享的）
+    """
+    workspace = resource_workspace(resource)
+    if resource.kind == "ssh":
+        return {"type": "ssh", "mode": "in_place", "lock": f"ssh:{resource.id}", "workspace": workspace}
+    if (resource.ref_json or {}).get("source") == "git":
+        return {"type": "git", "mode": "worktree", "lock": None, "workspace": workspace}
+    return {"type": "dir", "mode": "in_place", "lock": f"awb:{employee_id}:{resource.id}", "workspace": workspace}
+
+
+def _branch_segment(value: str, fallback: str) -> str:
+    """Multica sanitizeName：小写、非字母数字换成 -、去首尾 -、最长 30。"""
+    s = re.sub(r"[^a-z0-9]+", "-", (value or "").strip().lower()).strip("-")
+    s = s[:30].rstrip("-")
+    return s or fallback
+
+
+def issue_branch(employee_username: str, identifier: str) -> str:
+    """``agent/<数字员工>/<任务编号>``，如 ``agent/emp-alice/eng-12``。"""
+    return f"agent/{_branch_segment(employee_username, 'agent')}/{_branch_segment(identifier, 'task')}"
+
+
+# ---------------------------------------------------------------------------
+# 校验
+# ---------------------------------------------------------------------------
+
+
+def _str(body: dict[str, Any], key: str) -> str:
+    value = body.get(key)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise TeamError(f"{key} must be a string", "team_invalid")
+    return value.strip()
+
+
+def _enum(value: str, field: str, allowed: tuple[str, ...]) -> str:
+    if value not in allowed:
+        raise TeamError(f"invalid {field} {value!r}; valid values: {', '.join(allowed)}", "team_invalid")
+    return value
+
+
+def _date(body: dict[str, Any], key: str) -> str | None:
+    value = _str(body, key)
+    if not value:
+        return None
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise TeamError(f"invalid {key} format, expected YYYY-MM-DD", "team_invalid") from None
+    if len(value) != 10:
+        raise TeamError(f"invalid {key} format, expected YYYY-MM-DD", "team_invalid")
+    return value
+
+
+def _lead(session: Session, space_id: str, lead_type: str | None, lead_id: str | None) -> tuple[str | None, str | None]:
+    if not lead_type and not lead_id:
+        return None, None
+    if not lead_type or not lead_id:
+        raise TeamError("lead_type and lead_id go together", "team_invalid")
+    if lead_type == ACTOR_MEMBER:
+        if member_role(session, space_id, lead_id) is None:
+            raise TeamError("lead is not a member of this team space", "team_invalid")
+    elif lead_type == ACTOR_EMPLOYEE:
+        emp = session.get(tm.TeamEmployee, lead_id)
+        if emp is None or emp.space_id != space_id or emp.archived_at:
+            raise TeamError("lead is not a digital employee of this team space", "team_invalid")
+    else:
+        raise TeamError("lead_type must be member or employee", "team_invalid")
+    return lead_type, lead_id
+
+
+def valid_git_url(url: str) -> bool:
+    """Multica isValidGitRepoURL：http(s) / ssh / git URL，或 scp 形式 ``user@host:path``。"""
+    parts = urlsplit(url)
+    if parts.netloc:
+        return parts.scheme in ("http", "https", "ssh", "git") and bool(parts.hostname)
+    if " " in url or "://" in url or url.startswith("-"):
+        return False
+    colon = url.find(":")
+    if colon <= 0 or colon == len(url) - 1:
+        return False
+    at = url.find("@")
+    if at >= colon:
+        return False
+    return bool(url[at + 1 : colon]) and bool(url[colon + 1 :])
+
+
+def valid_git_ref(ref: str) -> bool:
+    """Multica validateGitRef：分支、tag 或 commit。"""
+    if not ref:
+        return True
+    if len(ref) > GIT_REF_MAX or any(c <= " " or c == "\x7f" or c in "~^:?*[\\" for c in ref):
+        return False
+    if ".." in ref or "@{" in ref or ref == "@" or ref.startswith("/") or ref.endswith("/") or "//" in ref:
+        return False
+    if ref.endswith("."):
+        return False
+    return not any(seg.startswith(".") or seg.endswith(".lock") for seg in ref.split("/"))
+
+
+def normalize_resource_ref(session: Session, space_id: str, kind: str, ref: Any) -> dict[str, Any]:
+    if not isinstance(ref, dict):
+        raise TeamError("ref must be an object", "team_invalid")
+    if kind == "ssh":
+        host_id = _str(ref, "host_id")
+        if not host_id:
+            raise TeamError("ssh: host_id is required", "team_invalid")
+        # 与节点 add_ssh_project 同口径：去尾部 /，必须是绝对路径
+        directory = _str(ref, "dir").rstrip("/") or "/"
+        if not directory.startswith("/"):
+            raise TeamError("ssh: dir must be an absolute path", "team_invalid")
+        out: dict[str, Any] = {"host_id": host_id, "dir": posixpath.normpath(directory)}
+        if _str(ref, "host_label"):
+            out["host_label"] = _str(ref, "host_label")
+        return out
+    if kind != "awb":
+        raise TeamError(f"unknown kind {kind!r}; valid values: awb, ssh", "team_invalid")
+    source = _enum(_str(ref, "source"), "source", AWB_SOURCES)
+    if source == "empty":
+        return {"source": "empty"}
+    if source == "upload":
+        blob_id = _str(ref, "blob_id")
+        blob = session.get(tm.TeamBlob, blob_id) if blob_id else None
+        if blob is None or blob.space_id != space_id:
+            raise TeamError("upload: blob_id must be a file uploaded to this team space", "team_invalid")
+        if not blob.filename.lower().endswith(".zip"):
+            raise TeamError("upload: the uploaded file must be a .zip archive", "team_invalid")
+        return {"source": "upload", "blob_id": blob_id}
+    git_url = _str(ref, "git_url")
+    if not git_url or not valid_git_url(git_url):
+        raise TeamError("git: git_url must be a valid http(s) or ssh git URL", "team_invalid")
+    if urlsplit(git_url).password:
+        # 资源表全团队可见；凭据用数字员工自己的（环境变量 GITLAB_TOKEN / ~/.ssh），不写进 URL
+        raise TeamError("git: git_url must not embed a password or token", "team_invalid")
+    git_ref = _str(ref, "ref")
+    if not valid_git_ref(git_ref):
+        raise TeamError("git: ref is not a valid branch, tag, or commit", "team_invalid")
+    out = {"source": "git", "git_url": git_url}
+    if git_ref:
+        out["ref"] = git_ref
+    if _str(ref, "default_branch_hint"):
+        out["default_branch_hint"] = _str(ref, "default_branch_hint")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 读取 + 权限
+# ---------------------------------------------------------------------------
+
+
+def _identity(kind: str, ref: dict[str, Any]) -> tuple[Any, ...]:
+    """判重口径：SSH 看主机 + 目录，AWB 看来源参数（显示用的 host_label / default_branch_hint 不算）。"""
+    skip = ("host_label", "default_branch_hint")
+    return (kind, tuple(sorted((k, v) for k, v in ref.items() if k not in skip)))
+
+
+def _check_duplicate(session: Session, project_id: str, kind: str, ref: dict[str, Any], exclude_id: str = "") -> None:
+    for other in project_resources(session, project_id):
+        if other.id != exclude_id and _identity(other.kind, other.ref_json or {}) == _identity(kind, ref):
+            raise TeamConflict("this resource is already attached to the project", "team_resource_duplicate")
+
+
+def _load_project(session: Session, project_id: str, user_id: str) -> tm.TeamProject:
+    row = session.get(tm.TeamProject, project_id)
+    if row is None:
+        raise TeamNotFound("project not found", "team_project_not_found")
+    require_member(session, row.space_id, user_id)
+    return row
+
+
+def _load_resource(session: Session, resource_id: str, user_id: str) -> tm.TeamProjectResource:
+    row = session.get(tm.TeamProjectResource, resource_id)
+    if row is None:
+        raise TeamNotFound("project resource not found", "team_project_resource_not_found")
+    require_member(session, row.space_id, user_id)
+    return row
+
+
+def _add_resource(
+    session: Session, project: tm.TeamProject, body: Any, user_id: str, position: int
+) -> tm.TeamProjectResource:
+    if not isinstance(body, dict):
+        raise TeamError("resource must be an object", "team_invalid")
+    kind = _str(body, "kind")
+    ref = normalize_resource_ref(session, project.space_id, kind, body.get("ref"))
+    _check_duplicate(session, project.id, kind, ref)
+    if isinstance(body.get("position"), int):
+        position = body["position"]
+    row = tm.TeamProjectResource(
+        id=new_id("tpr"),
+        project_id=project.id,
+        space_id=project.space_id,
+        kind=kind,
+        ref_json=ref,
+        label=_str(body, "label")[:256],
+        position=position,
+        created_by=user_id,
+        created_at=iso(),
+    )
+    session.add(row)
+    session.flush()
+    return row
+
+
+def _publish(session: Session, event: str, payload: dict[str, Any], space_id: str, user_id: str) -> None:
+    publish(session, event, payload, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+
+
+# ---------------------------------------------------------------------------
+# 路由
+# ---------------------------------------------------------------------------
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
-    return None
+    import sys
+
+    ctx.services["projects"] = sys.modules[__name__]
+    current_user = user_dependency(ctx)
+
+    @router.get("/v1/spaces/{space_id}/projects")
+    def list_projects(
+        space_id: str,
+        status: str | None = None,
+        priority: str | None = None,
+        q: str | None = None,
+        user: dict[str, Any] = Depends(current_user),
+    ) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            stmt = select(tm.TeamProject).where(tm.TeamProject.space_id == space_id)
+            if status:
+                stmt = stmt.where(tm.TeamProject.status == status)
+            if priority:
+                stmt = stmt.where(tm.TeamProject.priority == priority)
+            if q:
+                stmt = stmt.where(func.lower(tm.TeamProject.title).contains(q.strip().lower()))
+            rows = list(session.scalars(stmt.order_by(tm.TeamProject.created_at.desc())))
+            ids = [r.id for r in rows]
+            stats, counts = _issue_stats(session, space_id, ids), _resource_counts(session, ids)
+            return ok([_view(r, stats.get(r.id, (0, 0)), counts.get(r.id, 0)) for r in rows])
+
+    @router.post("/v1/spaces/{space_id}/projects")
+    def create_project(
+        space_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict[str, Any] = Depends(current_user)
+    ) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            title = _str(body, "title")
+            if not title:
+                raise TeamError("title is required", "team_invalid")
+            lead_type, lead_id = _lead(session, space_id, body.get("lead_type"), body.get("lead_id"))
+            now = iso()
+            row = tm.TeamProject(
+                id=new_id("tpj"),
+                space_id=space_id,
+                title=title[:256],
+                description=_str(body, "description"),
+                icon=_str(body, "icon")[:256],
+                status=_enum(_str(body, "status") or "planned", "status", PROJECT_STATUSES),
+                priority=_enum(_str(body, "priority") or "none", "priority", PRIORITIES),
+                lead_type=lead_type,
+                lead_id=lead_id,
+                start_date=_date(body, "start_date"),
+                due_date=_date(body, "due_date"),
+                created_by=user["id"],
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(row)
+            session.flush()
+            resources = body.get("resources") or []
+            if not isinstance(resources, list):
+                raise TeamError("resources must be an array", "team_invalid")
+            added = [_add_resource(session, row, res, user["id"], i) for i, res in enumerate(resources)]
+            view = project_view(session, row)
+            _publish(session, "project:created", {"project": view}, space_id, user["id"])
+            for res in added:
+                _publish(session, "project_resource:created",
+                         {"project_id": row.id, "resource": resource_view(res)}, space_id, user["id"])
+            if added:
+                view = {**view, "resources": [resource_view(r) for r in added]}
+            return ok(view)
+
+    @router.get("/v1/projects/{project_id}")
+    def get_project(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            return ok(project_view(session, _load_project(session, project_id, user["id"])))
+
+    @router.api_route("/v1/projects/{project_id}", methods=["PUT", "PATCH"])
+    def update_project(
+        project_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict[str, Any] = Depends(current_user)
+    ) -> Any:
+        with ctx.session() as session:
+            row = _load_project(session, project_id, user["id"])
+            if "title" in body:
+                title = _str(body, "title")
+                if not title:
+                    raise TeamError("title must not be empty", "team_invalid")
+                row.title = title[:256]
+            if "description" in body:
+                row.description = _str(body, "description")
+            if "icon" in body:
+                row.icon = _str(body, "icon")[:256]
+            if "status" in body:
+                row.status = _enum(_str(body, "status"), "status", PROJECT_STATUSES)
+            if "priority" in body:
+                row.priority = _enum(_str(body, "priority"), "priority", PRIORITIES)
+            if "lead_type" in body or "lead_id" in body:
+                row.lead_type, row.lead_id = _lead(
+                    session, row.space_id, body.get("lead_type", row.lead_type), body.get("lead_id", row.lead_id)
+                )
+            if "start_date" in body:
+                row.start_date = _date(body, "start_date")
+            if "due_date" in body:
+                row.due_date = _date(body, "due_date")
+            row.updated_at = iso()
+            session.flush()
+            view = project_view(session, row)
+            _publish(session, "project:updated", {"project": view}, row.space_id, user["id"])
+            return ok(view)
+
+    @router.delete("/v1/projects/{project_id}")
+    def delete_project(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            row = _load_project(session, project_id, user["id"])
+            require_admin(session, row.space_id, user["id"])
+            # 任务、对话、自动化解除关联后保留；资源、置顶随项目删除（Multica DeleteProject）
+            for model in (tm.TeamIssue, tm.TeamChat, tm.TeamAutopilot):
+                session.execute(update(model).where(model.project_id == row.id).values(project_id=None))
+            session.execute(delete(tm.TeamProjectResource).where(tm.TeamProjectResource.project_id == row.id))
+            session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "project", tm.TeamPin.item_id == row.id))
+            space_id = row.space_id
+            session.delete(row)
+            _publish(session, "project:deleted", {"project_id": project_id}, space_id, user["id"])
+            return ok({"id": project_id, "deleted": True})
+
+    @router.get("/v1/projects/{project_id}/resources")
+    def list_resources(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            row = _load_project(session, project_id, user["id"])
+            return ok([resource_view(r) for r in project_resources(session, row.id)])
+
+    @router.post("/v1/projects/{project_id}/resources")
+    def create_resource(
+        project_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict[str, Any] = Depends(current_user)
+    ) -> Any:
+        with ctx.session() as session:
+            project = _load_project(session, project_id, user["id"])
+            res = _add_resource(session, project, body, user["id"], len(project_resources(session, project.id)))
+            view = resource_view(res)
+            _publish(session, "project_resource:created", {"project_id": project.id, "resource": view},
+                     project.space_id, user["id"])
+            return ok(view)
+
+    @router.api_route("/v1/project-resources/{resource_id}", methods=["PUT", "PATCH"])
+    def update_resource(
+        resource_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict[str, Any] = Depends(current_user)
+    ) -> Any:
+        with ctx.session() as session:
+            row = _load_resource(session, resource_id, user["id"])
+            if "ref" in body:
+                ref = normalize_resource_ref(session, row.space_id, row.kind, body["ref"])
+                _check_duplicate(session, row.project_id, row.kind, ref, exclude_id=row.id)
+                row.ref_json = ref
+            if "label" in body:
+                row.label = _str(body, "label")[:256]
+            if isinstance(body.get("position"), int):
+                row.position = body["position"]
+            session.flush()
+            view = resource_view(row)
+            _publish(session, "project_resource:updated", {"project_id": row.project_id, "resource": view},
+                     row.space_id, user["id"])
+            return ok(view)
+
+    @router.delete("/v1/project-resources/{resource_id}")
+    def delete_resource(resource_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            row = _load_resource(session, resource_id, user["id"])
+            project_id, space_id = row.project_id, row.space_id
+            session.delete(row)
+            _publish(session, "project_resource:deleted", {"project_id": project_id, "resource_id": resource_id},
+                     space_id, user["id"])
+            return ok({"id": resource_id, "deleted": True})
