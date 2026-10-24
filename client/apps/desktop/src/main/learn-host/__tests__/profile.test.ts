@@ -13,6 +13,10 @@ vi.mock('../../appSessionState', () => ({
 vi.mock('../../logger', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
+const exportAll = vi.fn(async () => [] as unknown[]);
+vi.mock('../../maker-host/server-memory', () => ({
+  getServerMemoryBackend: () => ({ exportAll }),
+}));
 vi.mock('../../maker-host/memory-settings-store', () => ({
   readMemorySettings: vi.fn(() => ({ maker: true, claudeCode: true, codex: true, pi: true })),
 }));
@@ -37,6 +41,8 @@ const shard = (over: Partial<ProfileShard> = {}): ProfileShard => ({
 
 beforeEach(async () => {
   await fs.promises.rm(TEST_ROOT, { recursive: true, force: true });
+  exportAll.mockReset();
+  exportAll.mockResolvedValue([]);
   vi.mocked(readMemorySettings).mockReturnValue({ maker: true, claudeCode: true, codex: true, pi: true });
 });
 
@@ -107,5 +113,56 @@ describe('collectUserProfile', () => {
     expect(profile.block).not.toContain('alice@example.com');
     expect(profile.block).toContain('[REDACTED:email]');
     expect(profile.block).toContain('Prefers short replies.');
+  });
+
+  it('reads Server-side memory: user shards from every partition, project rules only from the session project', async () => {
+    const rec = (filename: string, title: string, body: string, updatedAt = '2026-05-01T00:00:00.000Z') => ({
+      filename,
+      frontmatter: { title, description: 'd', type: filename.split('_')[0]!, updatedAt },
+      body,
+    });
+    exportAll.mockResolvedValue([
+      {
+        scope: 'ssh:awb:awb://chip-a',
+        records: [rec('user_role.md', '芯片验证工程师', 'works on DV'), rec('project_clock.md', 'A 时钟', '500MHz')],
+      },
+      {
+        scope: 'ssh:box:ssh://box/srv/chip-b',
+        records: [rec('project_ip.md', 'B 客户限制', '不能用某 IP')],
+      },
+    ]);
+
+    const profile = await collectUserProfile('awb://chip-a');
+
+    expect(profile.block).toContain('芯片验证工程师');
+    expect(profile.block).toContain('--- A 时钟 (project, project: chip-a) ---');
+    // 别的项目的项目事实不串进来
+    expect(profile.block).not.toContain('B 客户限制');
+  });
+
+  it('matches ssh:// projects by the workdir inside the scope key', async () => {
+    exportAll.mockResolvedValue([
+      {
+        scope: 'ssh:box:ssh://box/srv/chip-b',
+        records: [
+          {
+            filename: 'feedback_sim.md',
+            frontmatter: { title: '先看 license', description: 'd', type: 'feedback', updatedAt: '2026-05-01T00:00:00.000Z' },
+            body: '跑仿真前先看 license',
+          },
+        ],
+      },
+    ]);
+    const profile = await collectUserProfile('ssh://box/srv/chip-b');
+    expect(profile.block).toContain('跑仿真前先看 license');
+  });
+
+  it('continues with local memory when the Server is unreachable', async () => {
+    exportAll.mockRejectedValue(new Error('offline'));
+    const dir = path.join(TEST_ROOT, 'userData', 'owners', 'test-owner', 'maker-memory', 'workdir');
+    await fs.promises.mkdir(dir, { recursive: true });
+    await fs.promises.writeFile(path.join(dir, 'user_x.md'), '---\ntitle: local\n---\nlocal body\n', 'utf8');
+    const profile = await collectUserProfile(null);
+    expect(profile.block).toContain('local body');
   });
 });

@@ -202,6 +202,41 @@ describe('openAwbCcQueryFactory', () => {
     }
   });
 
+  it('记忆开着时两种前缀都注入节点上的 beatrice_memory, --scope 是提示词侧同一个分区键', async () => {
+    for (const [cwd, path, remoteHostId, scope] of [
+      ['awb://myws', '/data/operators/marcus/workspaces/myws', 'awb', 'ssh:awb:awb://myws'],
+      [
+        'ssh://web-1/srv/app',
+        '/data/operators/marcus/workspaces/ssh-web-1-srv-app',
+        'web-1',
+        'ssh:web-1:ssh://web-1/srv/app',
+      ],
+    ] as const) {
+      rpc.mockImplementation(rpcRouter(path));
+      openAwbCcManagerSession.mockResolvedValue({ remoteQuery: {}, dispose: vi.fn(async () => {}) });
+      const { openAwbCcQueryFactory } = await import('../awb-cc.js');
+      await openAwbCcQueryFactory({
+        sessionId: 'sess-mem',
+        remoteHostId,
+        makerMemoryEnabled: true,
+        startParams: { cwd, model: 'claude-opus-4-6' },
+      });
+      const servers = (openAwbCcManagerSession.mock.calls.at(-1)?.[0]?.startParams as StartParams)
+        .mcpServers ?? {};
+      // 不是回连桌面的代理壳 —— 桌面关着也能读写
+      expect(servers.beatrice_memory).toEqual({
+        type: 'stdio',
+        command: 'node',
+        args: ['--no-warnings', '/opt/awb/cc-mgr/beatrice-memory.cjs', '--scope', scope],
+      });
+    }
+  });
+
+  it('记忆关着时不注入 beatrice_memory', async () => {
+    const startParams = await openSession('awb://myws', '/data/operators/marcus/workspaces/myws');
+    expect(Object.keys(startParams.mcpServers ?? {})).not.toContain('beatrice_memory');
+  });
+
   it('用户自定义本机 MCP(stdio)被改写成代理 bundle 调用,不是原始命令直接交给执行节点', async () => {
     const { setAwbCustomStdioMcpIds } = await import('../awb-cc.js');
     setAwbCustomStdioMcpIds(() => ['blender']);

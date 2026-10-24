@@ -5,6 +5,7 @@
  *  - sqliteFactory: better-sqlite3 实例化 (native module, 不能放 maker-core)
  *  - basePath: app.getPath('userData') (Electron API, 不能放 maker-core);
  *    manager 内部自己拼 'maker-memory' 子目录, 这里直传 userData 根
+ *  - serverBackend: AWB / ssh:// 项目的记忆存在 Server (server-memory.ts)
  *  - logger: LoggerAdapter 的 child scope
  *
  * 跟 createDesktopMcpProviders 的关系:
@@ -29,6 +30,7 @@ import {
 } from '@cindy/maker-core';
 
 import { desktopMakerLogger } from './logger-adapter.js';
+import { createServerMemoryBackend, installServerMemoryBackend } from './server-memory.js';
 import { isAgentOneShotRouteDisabled } from './model-route-guard-live.js';
 import { readMemorySettings } from './memory-settings-store.js';
 import { createBetterSqliteDatabase } from '../localDb/betterSqliteFactory.js';
@@ -88,6 +90,9 @@ export function createDesktopMakerMemoryManager(): MakerMemoryManager {
   };
   // 构造时快照仅用于 initialEnabled 读取与日志; 运行期以 resolveBasePath 为准。
   const basePath = resolveBasePath();
+  const serverMemoryBackend = installServerMemoryBackend(
+    createServerMemoryBackend({ resolveOwnerRoot: resolveBasePath }),
+  );
   return new MakerMemoryManager({
     basePath: basePath ?? app.getPath('userData'),
     resolveBasePath,
@@ -107,6 +112,8 @@ export function createDesktopMakerMemoryManager(): MakerMemoryManager {
     // 停用轴:review 的 oneShot 是新的付费调用,默认 one-shot 路由被停用时不派发
     // (PR #744 review 第十六轮)。
     isOneShotRouteDisabled: (agent) => isAgentOneShotRouteDisabled(agent),
+    // AWB / ssh:// 项目的记忆在 Server: 索引向 Server 取, 重置连 Server 一起清。
+    serverBackend: serverMemoryBackend,
   });
 }
 

@@ -25,6 +25,7 @@ import {
   BEATRICE_SSH_MCP_SERVER,
   BEATRICE_SSH_NODE_BIN,
   PROXIED_DESKTOP_CAPABILITIES,
+  beatriceMemoryMcpArgs,
   listAwbCustomStdioMcpIds,
   requireAwbClient,
 } from './awb-cc.js';
@@ -32,6 +33,7 @@ import {
   BEATRICE_ISSUE_MCP_SERVER,
   BEATRICE_MEMORY_MCP_SERVER,
 } from '@cindy/maker-cc-manager';
+import { resolveMemoryScopeKey } from '@cindy/maker-core';
 import { parseSshProjectWorkingDir } from '../../shared/awbProfile.js';
 import { openAwbCcCallbackBridge } from '../awb/ccBridge.js';
 import {
@@ -102,9 +104,10 @@ export async function resolveAwbCodexProxyActive(): Promise<boolean> {
  * - `beatrice_ssh` 就在节点上以 operator 身份干活, 读该 operator 自己的
  *   `$HOME/.ssh`, 不回连桌面。`--session <sessionId>` 让 bundle 读到本会话已绑定
  *   的 SSH 目标(见 `bindSshSessionTarget`), ssh_* 工具才能默认本项目的主机与目录。
+ * - `beatrice_memory` 同样在节点上以 operator 身份干活, 记忆就存在 Server 上。
  * - `beatrice_issue` 与七个桌面能力代理是**回连型 bundle**: 起来后按 env 里的
  *   `CC_MGR_SOCK` + `CC_MGR_SESSION_ID` 连回 cc-mgr daemon, 由 daemon reverse-RPC
- *   到桌面执行(确认卡、浏览器、屏幕、记忆、自动化任务都只存在于用户那台电脑上)。
+ *   到桌面执行(确认卡、浏览器、屏幕、自动化任务都只存在于用户那台电脑上)。
  *
  * codex 与 Claude 的差别只在**回连 env 由谁注入**: Claude 的 query/start 经过
  * cc-mgr, daemon 自己就把 env 塞进子进程; codex 走官方 app-server, 链路里没有
@@ -113,8 +116,8 @@ export async function resolveAwbCodexProxyActive(): Promise<boolean> {
  * `mcp_servers.<name>.env` 是 codex 原生支持的配置项(见 config.toml 的
  * `[mcp_servers.<name>.env]`)。
  *
- * 拿不到回连 env 时(daemon 太老 / 没配 socket 路径)只下发 beatrice_ssh —— 口径与
- * cc-mgr 的 `withHelperCallbackEnv` 一致: 不留必失败的工具。
+ * 拿不到回连 env 时(daemon 太老 / 没配 socket 路径)只下发节点本地的 beatrice_ssh /
+ * beatrice_memory —— 口径与 cc-mgr 的 `withHelperCallbackEnv` 一致: 不留必失败的工具。
  */
 /**
  * codex 单次 MCP 工具调用默认只等 60s,远短于 host_exec / ssh_exec / 传文件的
@@ -131,9 +134,10 @@ export function buildAwbCodexMcpServersConfig(opts: {
    * DesktopMcpSessionIdentity。
    */
   remoteHostId: string | undefined;
-  /** cc-mgr 侧算好的回连 env;null = 回连不可用,只下发 beatrice_ssh。 */
+  /** cc-mgr 侧算好的回连 env;null = 回连不可用,只下发节点本地的 bundle。 */
   callbackEnv: Record<string, string> | null;
-  makerMemoryEnabled: boolean;
+  /** 记忆分区键;null = 本会话不开记忆。与提示词侧拼 MEMORY.md 索引用的是同一个键。 */
+  memoryScopeKey: string | null;
 }): Record<string, unknown> {
   const config: Record<string, unknown> = {
     [`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.command`]: BEATRICE_SSH_NODE_BIN,
@@ -144,6 +148,11 @@ export function buildAwbCodexMcpServersConfig(opts: {
     ],
     [`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.tool_timeout_sec`]: AWB_CODEX_MCP_TOOL_TIMEOUT_SEC,
   };
+  if (opts.memoryScopeKey !== null) {
+    config[`mcp_servers.${BEATRICE_MEMORY_MCP_SERVER}.command`] = BEATRICE_SSH_NODE_BIN;
+    config[`mcp_servers.${BEATRICE_MEMORY_MCP_SERVER}.args`] = beatriceMemoryMcpArgs(opts.memoryScopeKey);
+    config[`mcp_servers.${BEATRICE_MEMORY_MCP_SERVER}.tool_timeout_sec`] = AWB_CODEX_MCP_TOOL_TIMEOUT_SEC;
+  }
   const { callbackEnv } = opts;
   if (!callbackEnv) return config;
   const addCallbackServer = (name: string, command: string, args: string[]): void => {
@@ -159,9 +168,6 @@ export function buildAwbCodexMcpServersConfig(opts: {
   // 桌面能力:只在用户开着对应开关时下发。关着时整个不出现 —— 让模型看见一个
   // 只会回 CAPABILITY_DISABLED 的工具面毫无意义。判据与 Claude 逐字同源。
   for (const capability of PROXIED_DESKTOP_CAPABILITIES) {
-    // beatrice_memory 多一道 per-session 闸门:提示词侧按 maker-core 归一后的
-    // 这个值决定注不注 rules + MEMORY.md 索引, 工具面必须同源同值。
-    if (capability === BEATRICE_MEMORY_MCP_SERVER && !opts.makerMemoryEnabled) continue;
     if (!isDesktopMcpProxyEnabled(capability, {
       sessionId: opts.sessionId,
       workingDir: opts.workingDir,
@@ -300,14 +306,18 @@ export async function openAwbCodexSession(opts: {
     workingDir: opts.workingDir,
     remoteHostId: opts.remoteHostId,
     callbackEnv,
-    makerMemoryEnabled: opts.makerMemoryEnabled,
+    // 提示词侧按 maker-core 归一后的 makerMemoryEnabled 决定注不注 rules + MEMORY.md
+    // 索引, 工具面必须同源同值。
+    memoryScopeKey: opts.makerMemoryEnabled
+      ? await resolveMemoryScopeKey(opts.workingDir, opts.remoteHostId)
+      : null,
   });
   // Codex 子代理在 AWB 下由 Server 侧「智能调配」统一负责(扩展目录 + 模型清单提示,
   // 见 awb_node/session/codex_host.py),桌面不再注入任何 `agents.*` 或 multi-agent
   // 提示 —— 桌面注入的 `multi_agent_mode_hint_text` 会盖掉 Server 那份模型清单提示。
   const developerInstructionsAppend = sshProjectNote(opts.workingDir);
-  // 报「工具面上真有没有」而不是「该不该有」:回连桥失败、或桌面能力开关关着,
-  // beatrice_memory 都不会进 config。maker-core 据此同步撤回提示词里的记忆规则。
+  // 报「工具面上真有没有」而不是「该不该有」。maker-core 据此同步撤回提示词里的
+  // 记忆规则。
   const makerMemoryAvailable = Object.prototype.hasOwnProperty.call(
     config,
     `mcp_servers.${BEATRICE_MEMORY_MCP_SERVER}.command`,

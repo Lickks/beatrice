@@ -155,9 +155,9 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     title: '记忆系统',
     oneLiner: `两层记忆:跨会话共享的 ${BRAND_NAME} 记忆 + 引擎自带的原生记忆,均可通过 MCP 工具读写。`,
     detail: [
-      `两层并行:(1)${BRAND_NAME} 记忆(Maker Memory),App 级共享库,跨 session 跨引擎全局共享,可启用 / 禁用 / 重置;(2)引擎原生记忆,Claude 走 SDK 内置 Auto Memory、Codex 走 app-server 自己那套。设置里也只有这两行。开着 ${BRAND_NAME} 记忆时两个引擎的原生记忆都会被关掉 —— 两套记忆同时写会互相打架。`,
+      `两层并行:(1)${BRAND_NAME} 记忆(Maker Memory),按项目分区、跨 session 跨引擎共享,可启用 / 禁用 / 重置;AWB 项目与 SSH 项目的记忆存在 Server 上,换电脑、桌面关着时 agent 照样读写;(2)引擎原生记忆,Claude 走 SDK 内置 Auto Memory、Codex 走 app-server 自己那套。设置里也只有这两行。开着 ${BRAND_NAME} 记忆时两个引擎的原生记忆都会被关掉 —— 两套记忆同时写会互相打架。`,
       'Maker Memory 用 frontmatter + body 的 markdown 分片格式,自动维护 MEMORY.md 索引,超大时有 size 告警。',
-      'agent 通过 MCP 工具操作:memory_list / read / search / write / delete,以及 memory_consolidate(瘦身)、memory_review(归纳)、session_search(跨历史 session 全文搜索)。',
+      'agent 通过 MCP 工具操作:memory_list / read / search / write / delete,以及 memory_consolidate(瘦身)、memory_review(归纳)、session_search(跨历史 session 全文搜索,只在本机会话里有:聊天记录存在桌面)。',
       '系统提示自动注入记忆使用规则,模型主动决定何时存何时取。',
     ].join(' '),
   },

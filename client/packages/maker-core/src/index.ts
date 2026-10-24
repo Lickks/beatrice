@@ -47,38 +47,7 @@ export * from './maker.js';
 export * from './types/context-usage.js';
 
 // maker memory (cross-agent shared workdir-scoped memory)
-export * from './memory/types.js';
-export {
-  MemoryStorage,
-  sanitizeWorkdir,
-  buildMemoryScopeKey,
-  memoryScopeDirName,
-  buildFilename,
-  parseFilename,
-  validateSlug,
-  SSH_SCOPE_KEY_PREFIX,
-  type MemoryStorageMeta,
-} from './memory/storage.js';
-export {
-  resolveMemoryScopeKey,
-  __clearMemoryScopeKeyCacheForTests,
-  type GitProbe,
-  type ResolveMemoryScopeKeyDeps,
-} from './memory/scope-resolver.js';
-export { MemoryFts } from './memory/fts.js';
-export {
-  MakerMemoryStore,
-  type MakerMemoryStoreDeps,
-  type ConsolidateOptions,
-  type ConsolidateResult,
-} from './memory/store.js';
-export {
-  MakerMemoryManager,
-  type MakerMemoryManagerDeps,
-  type MakerMemoryState,
-  type SetEnabledResult,
-  type SqliteFactory,
-} from './memory/manager.js';
+export * from './memory/index.js';
 export {
   MemoryFlushController,
   DEFAULT_FLUSH_THRESHOLDS,

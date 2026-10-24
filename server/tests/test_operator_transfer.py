@@ -414,13 +414,16 @@ def test_migration_keeps_venv_symlinks_exec_bits_and_mtimes(tmp_path: Path) -> N
 
 
 def test_migration_carries_state_user_settings_and_drops_stale_state(tmp_path: Path) -> None:
-    """``state`` 里的用户设置（Codex 智能子代理开关）跟着搬；目标节点上次留下的旧绑定被替换掉。"""
+    """``state`` 里的用户数据（Codex 智能子代理开关、Beatrice 记忆）跟着搬；目标节点上次留下的旧绑定被替换掉。"""
 
     def seed(root: Path) -> None:
         _seed_tree(root)
         (root / "state" / "codex").mkdir(parents=True, exist_ok=True)
         (root / "state" / "codex" / "smart-subagent.json").write_text('{"enabled": true}', encoding="utf-8")
         (root / "state" / "codex" / "op.sock").write_text("runtime", encoding="utf-8")
+        memory = root / "state" / "maker-memory" / "ssh-awb-0123456789abcdef"
+        memory.mkdir(parents=True)
+        (memory / "feedback_x.md").write_text("---\ntitle: t\n---\nbody\n", encoding="utf-8")
 
     src, source, dst, target = _pair(tmp_path, seed=seed)
     stale = Path(target.personal_root) / "state" / "ssh" / "targets"
@@ -433,6 +436,9 @@ def test_migration_carries_state_user_settings_and_drops_stale_state(tmp_path: P
     assert not (troot / "state" / "codex" / "op.sock").exists()
     assert (troot / "state" / "ssh" / "targets" / "sess-1.json").is_file()
     assert not (troot / "state" / "ssh" / "targets" / "old-sess.json").exists()
+    assert (troot / "state" / "maker-memory" / "ssh-awb-0123456789abcdef" / "feedback_x.md").read_text(
+        encoding="utf-8"
+    ) == "---\ntitle: t\n---\nbody\n"
 
 
 def test_commit_refuses_without_a_final_round(tmp_path: Path) -> None:

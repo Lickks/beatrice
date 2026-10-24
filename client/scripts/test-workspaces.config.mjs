@@ -222,6 +222,7 @@ export default {
     requiredUnitWorkspace('@cindy/mcps', 'packages/lizi-mcps'),
     requiredUnitWorkspace('@cindy/maker-beatrice-mcp-proxy', 'packages/maker-beatrice-mcp-proxy'),
     requiredUnitWorkspace('@cindy/maker-beatrice-helper', 'packages/maker-beatrice-helper'),
+    requiredUnitWorkspace('@cindy/maker-beatrice-memory', 'packages/maker-beatrice-memory'),
     requiredUnitWorkspace('@cindy/maker-beatrice-ssh', 'packages/maker-beatrice-ssh'),
     requiredUnitWorkspace('@cindy/maker-cc-manager', 'packages/maker-cc-manager'),
     // Stays on forks: palette-scanner's tests stub HOME and the scanner resolves

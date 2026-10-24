@@ -31595,9 +31595,7 @@ describe('CodexAgent compaction storm escalation', () => {
         {
           logger: spyLogger,
           makerMemory: {
-            async getStore() {
-              return { async getIndex() { return ''; } };
-            },
+            async getIndex() { return ''; },
           },
         } as never,
       ),
@@ -31722,7 +31720,7 @@ describe('CodexAgent AWB-backed sessions', () => {
     it(`AWB-backed 会话(${label})照常加载 Maker Memory,并把同一个 flag 交给 host`, async () => {
       const agent = new CodexAgent(createDeps({ makerMemoryEnabled: true }, {
         auth: unauthenticatedAuth(),
-        makerMemory: { async getStore() { return { async getIndex() { return 'MEMORY-INDEX'; } }; } },
+        makerMemory: { async getIndex() { return 'MEMORY-INDEX'; } },
         ...remoteTransportDeps(),
       } as never));
 
@@ -31745,7 +31743,7 @@ describe('CodexAgent AWB-backed sessions', () => {
     it(`AWB-backed 会话(${label})关掉 Maker Memory 时提示词与工具面一起关`, async () => {
       const agent = new CodexAgent(createDeps({ makerMemoryEnabled: false }, {
         auth: unauthenticatedAuth(),
-        makerMemory: { async getStore() { return { async getIndex() { return 'MEMORY-INDEX'; } }; } },
+        makerMemory: { async getIndex() { return 'MEMORY-INDEX'; } },
         ...remoteTransportDeps(),
       } as never));
 
@@ -31837,7 +31835,7 @@ describe('CodexAgent AWB-backed sessions', () => {
   it('回连桥失败导致 memory 工具面缺失时,提示词里的记忆规则与索引一起撤回', async () => {
     const agent = new CodexAgent(createDeps({ makerMemoryEnabled: true }, {
       auth: unauthenticatedAuth(),
-      makerMemory: { async getStore() { return { async getIndex() { return 'MEMORY-INDEX'; } }; } },
+      makerMemory: { async getIndex() { return 'MEMORY-INDEX'; } },
       getRemoteCodexTransport: vi.fn(() => {
         const transport = new MockCodexTransport();
         createdTransports.push(transport);

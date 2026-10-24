@@ -9,6 +9,7 @@
  *   - user_* 分片:person 级事实,取自**所有** workdir 的 memory 目录
  *   - feedback_* / project_* 分片:项目域规则,只取**触发会话所在 workdir**
  *     的 memory 目录,且格式化时标注来源,prompt 里禁止跨项目移植
+ *   - AWB / ssh:// 项目的分区在 Server 上(server-memory.ts),同一套规则
  *
  * 规则 9:取哪些分片、多少、什么顺序、怎么截断全部代码钉死;每条过 redact。
  */
@@ -17,10 +18,11 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import matter from 'gray-matter';
 
-import { sanitizeWorkdir } from '@cindy/maker-core';
+import { memoryScopeWorkdir, sanitizeWorkdir } from '@cindy/maker-core';
 
 import { ownerScopedUserDataPath } from '../appSessionState';
 import { createLogger } from '../logger';
+import { getServerMemoryBackend } from '../maker-host/server-memory';
 import { readMemorySettings } from '../maker-host/memory-settings-store';
 import { redactSensitive } from './redaction';
 
@@ -59,52 +61,102 @@ function redactProfileLabel(value: string): string {
   return redactSensitive(value).text.trim();
 }
 
-/** 读一个分片文件 → ProfileShard(解析失败返 null,画像是尽力而为)。 */
-async function readShard(filePath: string, type: string, sourceLabel: string): Promise<ProfileShard | null> {
-  try {
-    const raw = await fs.readFile(filePath, 'utf8');
-    const parsed = matter(raw);
-    const title =
-      String((parsed.data as Record<string, unknown>).title ?? '').trim() ||
-      path.basename(filePath, '.md').replace(/^[a-z]+_/, '');
-    const clipped =
-      parsed.content.trim().length > PROFILE_PER_SHARD_CHAR_CAP
-        ? `${parsed.content.trim().slice(0, PROFILE_PER_SHARD_CHAR_CAP)}\n[...truncated]`
-        : parsed.content.trim();
-    const { text } = redactSensitive(clipped);
-    if (!text) return null;
-    return {
-      type,
-      title: redactProfileLabel(title),
-      body: text,
-      sourceLabel: redactProfileLabel(sourceLabel),
-    };
-  } catch {
-    return null;
-  }
+/** 一条候选分片:本机文件或 Server 上的记录,统一按 at(新→旧)排序挑选。 */
+interface ShardCandidate {
+  type: 'user' | 'feedback' | 'project';
+  title: string;
+  body: string;
+  at: number;
+  sourceLabel: string;
 }
 
-/** 列出某 memory 目录下指定前缀的分片路径(mtime 新→旧)。 */
-async function listShardFiles(dir: string, prefixes: string[]): Promise<Array<{ file: string; mtime: number }>> {
+/** 截断 + redact → ProfileShard(正文为空返 null,画像是尽力而为)。 */
+function toProfileShard(c: ShardCandidate): ProfileShard | null {
+  const body = c.body.trim();
+  const clipped =
+    body.length > PROFILE_PER_SHARD_CHAR_CAP
+      ? `${body.slice(0, PROFILE_PER_SHARD_CHAR_CAP)}\n[...truncated]`
+      : body;
+  const { text } = redactSensitive(clipped);
+  if (!text) return null;
+  return {
+    type: c.type,
+    title: redactProfileLabel(c.title),
+    body: text,
+    sourceLabel: redactProfileLabel(c.sourceLabel),
+  };
+}
+
+const PROFILE_TYPES = ['user', 'feedback', 'project'] as const;
+
+function profileTypeOf(filename: string): ShardCandidate['type'] | null {
+  return PROFILE_TYPES.find((t) => filename.startsWith(`${t}_`)) ?? null;
+}
+
+/** 某 memory 目录下指定类型的分片(解析失败的跳过)。 */
+async function readLocalShards(
+  dir: string,
+  types: ReadonlyArray<ShardCandidate['type']>,
+  sourceLabel: string,
+): Promise<ShardCandidate[]> {
   let entries: string[];
   try {
     entries = await fs.readdir(dir);
   } catch {
     return [];
   }
-  const out: Array<{ file: string; mtime: number }> = [];
+  const out: ShardCandidate[] = [];
   for (const name of entries) {
     if (!name.endsWith('.md') || name === 'MEMORY.md') continue;
-    if (!prefixes.some((p) => name.startsWith(`${p}_`))) continue;
+    const type = profileTypeOf(name);
+    if (!type || !types.includes(type)) continue;
     const full = path.join(dir, name);
     try {
-      const stat = await fs.stat(full);
-      out.push({ file: full, mtime: stat.mtimeMs });
+      const [raw, stat] = await Promise.all([fs.readFile(full, 'utf8'), fs.stat(full)]);
+      const parsed = matter(raw);
+      const title =
+        String((parsed.data as Record<string, unknown>).title ?? '').trim() ||
+        path.basename(name, '.md').replace(/^[a-z]+_/, '');
+      out.push({ type, title, body: parsed.content, at: stat.mtimeMs, sourceLabel });
     } catch {
       /* skip */
     }
   }
-  return out.sort((a, b) => b.mtime - a.mtime);
+  return out;
+}
+
+/**
+ * AWB / ssh:// 项目的记忆在 Server 上:user 分片来自全部分区,feedback / project 只来自
+ * 触发会话所在的那个分区(按分区键里的工作目录对上)。
+ */
+async function readServerShards(originWorkdir: string | null): Promise<ShardCandidate[]> {
+  const backend = getServerMemoryBackend();
+  if (!backend) return [];
+  let partitions;
+  try {
+    partitions = await backend.exportAll();
+  } catch {
+    return [];
+  }
+  const label = originWorkdir ? path.basename(originWorkdir) : '';
+  const out: ShardCandidate[] = [];
+  for (const partition of partitions) {
+    for (const rec of partition.records) {
+      const type = profileTypeOf(rec.filename);
+      if (!type) continue;
+      if (type !== 'user' && (!originWorkdir || memoryScopeWorkdir(partition.scope) !== originWorkdir)) {
+        continue;
+      }
+      out.push({
+        type,
+        title: rec.frontmatter.title || rec.filename.replace(/\.md$/, '').replace(/^[a-z]+_/, ''),
+        body: rec.body,
+        at: Date.parse(rec.frontmatter.updatedAt) || 0,
+        sourceLabel: type === 'user' ? '' : label,
+      });
+    }
+  }
+  return out;
 }
 
 /** 纯格式化:分片 → prompt 画像块(供单测;空分片返回空串)。 */
@@ -133,41 +185,40 @@ export async function collectUserProfile(originWorkdir: string | null): Promise<
     if (!readMemorySettings().maker) return { block: '', used: false };
 
     const root = memoryRoot();
-    let dirs: string[];
+    let dirs: string[] = [];
     try {
       dirs = (await fs.readdir(root, { withFileTypes: true }))
         .filter((e) => e.isDirectory())
         .map((e) => path.join(root, e.name));
     } catch {
-      return { block: '', used: false };
+      /* 本机没有记忆目录 */
     }
 
-    // user_* 来自所有 workdir(person 级);组内 mtime 新→旧
-    const userFiles: Array<{ file: string; mtime: number }> = [];
-    for (const dir of dirs) {
-      userFiles.push(...(await listShardFiles(dir, ['user'])));
-    }
-    userFiles.sort((a, b) => b.mtime - a.mtime);
-
+    const candidates: ShardCandidate[] = [];
+    // user_* 来自所有 workdir(person 级)
+    for (const dir of dirs) candidates.push(...(await readLocalShards(dir, ['user'], '')));
     // feedback_* / project_* 只来自触发 workdir 的 memory 目录
-    const scopedFiles: Array<{ file: string; mtime: number }> = [];
-    let scopedLabel = '';
     if (originWorkdir) {
-      const scopedDir = path.join(root, sanitizeWorkdir(originWorkdir));
-      scopedLabel = path.basename(originWorkdir);
-      scopedFiles.push(...(await listShardFiles(scopedDir, ['feedback', 'project'])));
+      candidates.push(
+        ...(await readLocalShards(
+          path.join(root, sanitizeWorkdir(originWorkdir)),
+          ['feedback', 'project'],
+          path.basename(originWorkdir),
+        )),
+      );
     }
+    candidates.push(...(await readServerShards(originWorkdir)));
 
+    // user 优先,其次 feedback / project;组内新→旧
+    const byRecency = (a: ShardCandidate, b: ShardCandidate) => b.at - a.at;
+    const ordered = [
+      ...candidates.filter((c) => c.type === 'user').sort(byRecency),
+      ...candidates.filter((c) => c.type !== 'user').sort(byRecency),
+    ];
     const shards: ProfileShard[] = [];
-    for (const { file } of userFiles) {
+    for (const candidate of ordered) {
       if (shards.length >= PROFILE_MAX_SHARDS) break;
-      const shard = await readShard(file, 'user', '');
-      if (shard) shards.push(shard);
-    }
-    for (const { file } of scopedFiles) {
-      if (shards.length >= PROFILE_MAX_SHARDS) break;
-      const type = path.basename(file).startsWith('feedback_') ? 'feedback' : 'project';
-      const shard = await readShard(file, type, scopedLabel);
+      const shard = toProfileShard(candidate);
       if (shard) shards.push(shard);
     }
 

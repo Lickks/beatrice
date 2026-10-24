@@ -40,6 +40,7 @@ COPY client/packages/maker-beatrice-ssh/dist/beatrice-ssh.cjs /opt/awb/cc-mgr/be
 COPY client/packages/maker-beatrice-ssh/dist/file-service.mjs /opt/awb/cc-mgr/file-service.mjs
 COPY client/packages/maker-beatrice-helper/dist/beatrice-helper.cjs /opt/awb/cc-mgr/beatrice-helper.cjs
 COPY client/packages/maker-beatrice-mcp-proxy/dist/beatrice-mcp-proxy.cjs /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs
+COPY client/packages/maker-beatrice-memory/dist/beatrice-memory.cjs /opt/awb/cc-mgr/beatrice-memory.cjs
 # 同 Dockerfile：COPY 会带进构建机的 mode，而这批 bundle 由 operator 身份读取
 # （非属主、不在 awb 组），0640 会让 cc-mgr daemon 启动即 EACCES。构建期归一化，
 # 不依赖构建机的文件权限。
@@ -50,6 +51,7 @@ RUN chmod 0755 /opt/awb/cc-mgr \
     && node /opt/awb/cc-mgr/file-service.mjs --version \
     && node /opt/awb/cc-mgr/beatrice-helper.cjs --version \
     && node /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs --version \
+    && node --no-warnings /opt/awb/cc-mgr/beatrice-memory.cjs --version \
     && chown -R awb:awb /opt/awb/cc-mgr
 EXPOSE 8788
 USER root

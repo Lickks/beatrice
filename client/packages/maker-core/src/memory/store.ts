@@ -131,6 +131,12 @@ export class MakerMemoryStore {
     this.initialized = true;
   }
 
+  /** 分片文件被直接改过 (迁移导入) 后重建 MEMORY.md 与全文索引。 */
+  async reload(): Promise<void> {
+    this.initialized = false;
+    await this.init();
+  }
+
   // ── 直通 storage 的方法 (read 类) ────────────────────────────────────────
 
   async list(): Promise<MemoryRecord[]> {

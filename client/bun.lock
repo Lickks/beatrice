@@ -416,6 +416,22 @@
         "vitest": "^3.2.4",
       },
     },
+    "packages/maker-beatrice-memory": {
+      "name": "@cindy/maker-beatrice-memory",
+      "version": "0.0.0",
+      "dependencies": {
+        "@cindy/maker-core": "workspace:*",
+        "@cindy/mcps": "workspace:*",
+        "@modelcontextprotocol/sdk": "^1.29.0",
+        "gray-matter": "^4.0.3",
+      },
+      "devDependencies": {
+        "@types/node": "*",
+        "esbuild": "^0.28.1",
+        "typescript": "^5.7.0",
+        "vitest": "^3.2.4",
+      },
+    },
     "packages/maker-beatrice-ssh": {
       "name": "@cindy/maker-beatrice-ssh",
       "version": "0.0.0",
@@ -658,9 +674,9 @@
     "@parcel/watcher",
   ],
   "patchedDependencies": {
+    "rollup@4.63.3": "dependency-patches/rollup@4.63.3.patch",
     "harmonyos-sans-sc-webfont-splitted@1.1.0": "dependency-patches/harmonyos-sans-sc-webfont-splitted.patch",
     "@electron/packager@18.4.4": "dependency-patches/@electron-packager-win32-extract.patch",
-    "rollup@4.63.3": "dependency-patches/rollup@4.63.3.patch",
   },
   "overrides": {
     "@anthropic-ai/sdk": "0.91.1",
@@ -769,6 +785,8 @@
     "@cindy/maker-beatrice-helper": ["@cindy/maker-beatrice-helper@workspace:packages/maker-beatrice-helper"],
 
     "@cindy/maker-beatrice-mcp-proxy": ["@cindy/maker-beatrice-mcp-proxy@workspace:packages/maker-beatrice-mcp-proxy"],
+
+    "@cindy/maker-beatrice-memory": ["@cindy/maker-beatrice-memory@workspace:packages/maker-beatrice-memory"],
 
     "@cindy/maker-beatrice-ssh": ["@cindy/maker-beatrice-ssh@workspace:packages/maker-beatrice-ssh"],
 
@@ -2640,7 +2658,7 @@
 
     "inherits": ["inherits@2.0.4", "http://10.0.9.226:4873/inherits/-/inherits-2.0.4.tgz", {}, "sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ=="],
 
-    "ini": ["ini@1.3.8", "http://10.0.9.226:4873/ini/-/ini-1.3.8.tgz", {}, "sha512-JV/yugV2uzW5iMRSiZAyDtQd+nxtUnjeLt0acNdw98kKLrvuRVyB80tsREOE7yvGVgalhZ6RNXCmEHkUKBKxew=="],
+    "ini": ["ini@2.0.0", "http://10.0.9.226:4873/ini/-/ini-2.0.0.tgz", {}, "sha512-7PnF4oN3CvZF23ADhA5wRaYEQpJ8qygSkbtTXWBeXWXmEVRXK+1ITciHWwHhsjv1TmW0MgacIv6hEi5pX5NQdA=="],
 
     "inline-style-parser": ["inline-style-parser@0.2.7", "http://10.0.9.226:4873/inline-style-parser/-/inline-style-parser-0.2.7.tgz", {}, "sha512-Nb2ctOyNR8DqQoR0OwRG95uNWIC0C1lCgf5Naz5H6Ji72KZ8OcFZLz2P5sNgwlyoJ8Yif11oMuYs5pBQa86csA=="],
 
@@ -4082,8 +4100,6 @@
 
     "glob/minimatch": ["minimatch@9.0.9", "http://10.0.9.226:4873/minimatch/-/minimatch-9.0.9.tgz", { "dependencies": { "brace-expansion": "^2.0.2" } }, "sha512-OBwBN9AL4dqmETlpS2zasx+vTeWclWzkblfZk7KTA5j3jeOONz/tRCnZomUyvNg83wL5Zv9Ss6HMJXAgL8R2Yg=="],
 
-    "global-dirs/ini": ["ini@2.0.0", "http://10.0.9.226:4873/ini/-/ini-2.0.0.tgz", {}, "sha512-7PnF4oN3CvZF23ADhA5wRaYEQpJ8qygSkbtTXWBeXWXmEVRXK+1ITciHWwHhsjv1TmW0MgacIv6hEi5pX5NQdA=="],
-
     "googleapis-common/gaxios": ["gaxios@7.1.3", "http://10.0.9.226:4873/gaxios/-/gaxios-7.1.3.tgz", { "dependencies": { "extend": "^3.0.2", "https-proxy-agent": "^7.0.1", "node-fetch": "^3.3.2", "rimraf": "^5.0.1" } }, "sha512-YGGyuEdVIjqxkxVH1pUTMY/XtmmsApXrCVv5EU25iX6inEPbV+VakJfLealkBtJN69AQmh1eGOdCl9Sm1UP6XQ=="],
 
     "googleapis-common/google-auth-library": ["google-auth-library@10.5.0", "http://10.0.9.226:4873/google-auth-library/-/google-auth-library-10.5.0.tgz", { "dependencies": { "base64-js": "^1.3.0", "ecdsa-sig-formatter": "^1.0.11", "gaxios": "^7.0.0", "gcp-metadata": "^8.0.0", "google-logging-utils": "^1.0.0", "gtoken": "^8.0.0", "jws": "^4.0.0" } }, "sha512-7ABviyMOlX5hIVD60YOfHw4/CxOfBhyduaYB+wbFWCWoni4N7SLcV46hrVRktuBbZjFC9ONyqamZITN7q3n32w=="],
@@ -4169,6 +4185,8 @@
     "promise-worker-transferable/is-promise": ["is-promise@2.2.2", "http://10.0.9.226:4873/is-promise/-/is-promise-2.2.2.tgz", {}, "sha512-+lP4/6lKUBfQjZ2pdxThZvLUAafmZb8OAxFb8XXtiQmS35INgr85hdOGoEs124ez1FCnZJt6jau/T+alh58QFQ=="],
 
     "proxy-addr/ipaddr.js": ["ipaddr.js@1.9.1", "http://10.0.9.226:4873/ipaddr.js/-/ipaddr.js-1.9.1.tgz", {}, "sha512-0KI/607xoxSToH7GjN1FfSbLoU0+btTicjsQSWQlh/hZykN8KpmMf7uYwPW3R+akZ6R/w18ZlXSHBYXiYUPO3g=="],
+
+    "rc/ini": ["ini@1.3.8", "http://10.0.9.226:4873/ini/-/ini-1.3.8.tgz", {}, "sha512-JV/yugV2uzW5iMRSiZAyDtQd+nxtUnjeLt0acNdw98kKLrvuRVyB80tsREOE7yvGVgalhZ6RNXCmEHkUKBKxew=="],
 
     "rc/strip-json-comments": ["strip-json-comments@2.0.1", "http://10.0.9.226:4873/strip-json-comments/-/strip-json-comments-2.0.1.tgz", {}, "sha512-4gB8na07fecVVkOI6Rs4e7T6NOTki5EmL7TUduTs6bu3EdnSycntVJ4re8kgZA+wx9IueI2Y11bfbgwtzuE0KQ=="],
 

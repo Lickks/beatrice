@@ -67,9 +67,10 @@ describe('protocol constants', () => {
       'beatrice_host',
       'beatrice_issue',
       'beatrice_mcp',
-      'beatrice_memory',
       'beatrice_scheduler',
     ]);
+    // 记忆在节点上由 beatrice-memory bundle 直接读写, 不回连桌面
+    expect(CALLBACK_MCP_SERVERS).not.toContain('beatrice_memory');
   });
 
   it('listTools 回连短超时,callTool 仍给长超时,且 bundle 略长于 daemon', () => {

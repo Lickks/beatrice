@@ -17,7 +17,7 @@ import {
   resolveMemoryScopeKey,
   type MakerMemoryManager,
   type MakerMemoryStore,
-} from '@cindy/maker-core';
+} from '@cindy/maker-core/memory';
 
 import type { MemoryToolResult } from '../beatrice_memoryToolRegistry.js';
 import type { MemoryMcpDeps } from '../types.js';

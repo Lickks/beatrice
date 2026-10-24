@@ -53,11 +53,16 @@ vi.mock('../awb-cc.js', () => ({
     'beatrice_browser',
     'beatrice_computer',
     'beatrice_host',
-    'beatrice_memory',
     'beatrice_scheduler',
     'beatrice_helper',
     'beatrice_docs',
     'beatrice_mcp',
+  ],
+  beatriceMemoryMcpArgs: (scopeKey: string) => [
+    '--no-warnings',
+    '/opt/awb/cc-mgr/beatrice-memory.cjs',
+    '--scope',
+    scopeKey,
   ],
   listAwbCustomStdioMcpIds: listCustomStdioMcpIdsMock,
   requireAwbClient: () => ({ rpc: rpcMock }),
@@ -112,7 +117,6 @@ const ALL_CALLBACK_SERVERS = [
   'beatrice_browser',
   'beatrice_computer',
   'beatrice_host',
-  'beatrice_memory',
   'beatrice_scheduler',
   'beatrice_helper',
   'beatrice_docs',
@@ -124,7 +128,7 @@ describe('buildAwbCodexMcpServersConfig', () => {
     sessionId: 's1',
     workingDir: 'awb://ws',
     remoteHostId: 'awb',
-    makerMemoryEnabled: true,
+    memoryScopeKey: 'ssh:awb:awb://ws' as string | null,
   };
 
   it('产出 codex 扁平点号键, beatrice_ssh 必须带 --session <sessionId>', async () => {
@@ -140,7 +144,7 @@ describe('buildAwbCodexMcpServersConfig', () => {
     ]);
   });
 
-  it('回连可用时把 beatrice_issue 与八个桌面能力代理一起下发', async () => {
+  it('回连可用时把 beatrice_issue 与七个桌面能力代理一起下发', async () => {
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
     const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: CALLBACK_ENV });
     const servers = serversOf(out);
@@ -154,8 +158,9 @@ describe('buildAwbCodexMcpServersConfig', () => {
     for (const name of ALL_CALLBACK_SERVERS) {
       expect(out[`mcp_servers.${name}.env`]).toEqual(CALLBACK_ENV);
     }
-    // beatrice_ssh 在节点上自食其力, 不需要回连坐标, 也不带任何 env。
+    // beatrice_ssh / beatrice_memory 在节点上自食其力, 不需要回连坐标, 也不带任何 env。
     expect(out['mcp_servers.beatrice_ssh.env']).toBeUndefined();
+    expect(out['mcp_servers.beatrice_memory.env']).toBeUndefined();
   });
 
   it('bundle 路径与 --server 参数按能力分开, 不是同一个壳', async () => {
@@ -208,17 +213,29 @@ describe('buildAwbCodexMcpServersConfig', () => {
     expect(serversOf(out)).not.toContain('blender');
   });
 
-  it('拿不到回连 env 时只剩 beatrice_ssh —— 不留必失败的工具', async () => {
+  it('拿不到回连 env 时只剩节点本地的 beatrice_ssh / beatrice_memory —— 不留必失败的工具', async () => {
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
     const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: null });
-    expect(serversOf(out)).toEqual(['beatrice_ssh']);
+    expect(serversOf(out)).toEqual(['beatrice_ssh', 'beatrice_memory']);
+  });
+
+  it('beatrice_memory 是节点上的记忆 bundle, --scope 跟提示词侧同一个分区键', async () => {
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: CALLBACK_ENV });
+    expect(out['mcp_servers.beatrice_memory.command']).toBe('node');
+    expect(out['mcp_servers.beatrice_memory.args']).toEqual([
+      '--no-warnings',
+      '/opt/awb/cc-mgr/beatrice-memory.cjs',
+      '--scope',
+      'ssh:awb:awb://ws',
+    ]);
   });
 
   it('Maker Memory 关着时不下发 beatrice_memory, 其余能力照旧', async () => {
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
     const out = buildAwbCodexMcpServersConfig({
       ...base,
-      makerMemoryEnabled: false,
+      memoryScopeKey: null,
       callbackEnv: CALLBACK_ENV,
     });
     const servers = serversOf(out);
@@ -285,20 +302,22 @@ describe('openAwbCodexSession', () => {
       '--session',
       's1',
     ]);
-    expect(out.config['mcp_servers.beatrice_memory.env']).toEqual(CALLBACK_ENV);
+    expect(out.config['mcp_servers.beatrice_memory.args']).toEqual([
+      '--no-warnings',
+      '/opt/awb/cc-mgr/beatrice-memory.cjs',
+      '--scope',
+      'ssh:awb:awb://myws',
+    ]);
     expect(out.developerInstructionsAppend).toBe('');
     expect(rpcMock).not.toHaveBeenCalled();
   });
 
-  it('回连桥起不来时会话照常起, 只是不下发桌面能力', async () => {
+  it('回连桥起不来时会话照常起, 只是不下发桌面能力; 记忆不靠桌面, 照常可用', async () => {
     openCallbackBridgeMock.mockRejectedValueOnce(new Error('daemon too old'));
     const { openAwbCodexSession } = await import('../codex-cc.js');
     const out = await openAwbCodexSession({ ...base, sessionId: 's9', workingDir: 'awb://myws' });
-    expect(serversOf(out.config)).toEqual(['beatrice_ssh']);
-    // 报的是「工具面上真有没有」而不是「该不该有」:入参 makerMemoryEnabled 是 true,
-    // 但桥挂了 beatrice_memory 根本没下发。maker-core 据此撤回提示词里的记忆规则 ——
-    // 少了这个字段,模型会被告知有记忆、去调一个不存在的工具,而且不报任何错。
-    expect(out.makerMemoryAvailable).toBe(false);
+    expect(serversOf(out.config)).toEqual(['beatrice_ssh', 'beatrice_memory']);
+    expect(out.makerMemoryAvailable).toBe(true);
   });
 
   it('回连可用且 Maker Memory 开着时如实报告工具面已有 beatrice_memory', async () => {
@@ -384,6 +403,13 @@ describe('openAwbCodexSession', () => {
     });
     const servers = serversOf(out.config);
     for (const name of ALL_CALLBACK_SERVERS) expect(servers).toContain(name);
+    // SSH 项目的记忆分区键带 ssh 主机 id, 与提示词侧 resolveMemoryScopeKey 同一个值。
+    expect(out.config['mcp_servers.beatrice_memory.args']).toEqual([
+      '--no-warnings',
+      '/opt/awb/cc-mgr/beatrice-memory.cjs',
+      '--scope',
+      'ssh:box:ssh://box/srv/app',
+    ]);
     // 会话身份要原样递到闸门:remoteHostId 被压成 'awb' 时,按 workdir 分区的工具
     // (beatrice_memory)算出的 scope key 会与提示词侧分叉,记忆读写落两个库。
     // 这里钉的是「传下去了没有」;两侧 key 是否真的一致由

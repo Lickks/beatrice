@@ -13,7 +13,7 @@
  *  Maker 持有 makerMemory 字段 (可选), host 通过 MakerDeps.makerMemory 注入。
  *  agent 端 (claude-code/index.ts, codex/index.ts) 在 startSession 拼 prompt 时
  *  通过 deps.runtimeConfig.makerMemoryEnabled 判断是否注入 memory 段;
- *  通过 host 传入的 makerMemory.getStore(workdir).getIndex() 拿当前索引内容拼。
+ *  通过 host 传入的 makerMemory.getIndex(scopeKey) 拿当前索引内容拼 (Server 分区向 Server 取)。
  *
  * 不管:
  *  - sqliteFactory / userDataPath 的具体值 (host 在 desktop 一侧处理 better-sqlite3 +
@@ -26,15 +26,27 @@ import * as path from 'node:path';
 import type Database from 'better-sqlite3';
 
 import { MakerMemoryStore, memoryScopeDirName, parseFilename } from './store.js';
+import { isServerMemoryScopeKey } from './storage.js';
 import {
   MemoryError,
   type MemoryConfig,
+  type MemoryRecord,
   type WriteOptions,
 } from './types.js';
 import type { BaseAgent } from '../agents/base-agent.js';
 import { NotSupportedError } from '../types/capabilities.js';
 import type { AgentKind } from '../types/common.js';
 import type { Logger } from '../interfaces/logger.js';
+
+/**
+ * 存在 Beatrice Server 上的那部分记忆 (isServerMemoryScopeKey 判定的分区)。
+ * agent 的读写由执行节点上的记忆 bundle 直接完成, 桌面只需要会话启动时的
+ * MEMORY.md 索引和设置页的「重置」。
+ */
+export interface ServerMemoryBackend {
+  getIndex(scopeKey: string): Promise<string>;
+  resetAll(): Promise<{ removedCount: number }>;
+}
 
 /** 工厂函数: 给一个绝对文件路径, 返回 better-sqlite3 Database 实例。host 注入。 */
 export type SqliteFactory = (filePath: string) => Database.Database;
@@ -83,6 +95,8 @@ export interface MakerMemoryManagerDeps {
   logger: Logger;
   /** 配置覆盖 */
   config?: Partial<MemoryConfig>;
+  /** 缺席 = 所有分区都在本机 (未登录 Server 的宿主 / 测试)。 */
+  serverBackend?: ServerMemoryBackend;
   /**
    * 启动时初值. 来自 settings (host 透传 runtimeConfig.makerMemoryEnabled).
    * 默认 false — host 必须明确开启，避免未接入设置系统的宿主意外改变行为。
@@ -108,6 +122,22 @@ interface PooledEntry {
   db: Database.Database;
   /** 入池时的池世代 — resetAll 后 +1, getStore 命中旧世代时惰性关闭重建 */
   generation: number;
+}
+
+/** memory_review 的审查提示词: 桌面发给审查模型, 执行节点直接交给调用方 agent 自审。 */
+export function buildMemoryReviewPrompt(records: readonly MemoryRecord[]): string {
+  const summary = records
+    .map((r) => `### ${r.filename}\n- title: ${r.frontmatter.title}\n- description: ${r.frontmatter.description}\n- updatedAt: ${r.frontmatter.updatedAt}\n\n${r.body}`)
+    .join('\n\n---\n\n');
+  return [
+    'You are reviewing a memory store for consistency.',
+    'For each potential issue, classify as: contradiction / outdated / duplicate / fine.',
+    'Output a concise plan (<= 200 words) listing which files to delete or merge and why.',
+    '',
+    `Memory dump (${records.length} entries):`,
+    '',
+    summary,
+  ].join('\n');
 }
 
 const MEMORY_SUBDIR = 'maker-memory';
@@ -427,6 +457,11 @@ export class MakerMemoryManager {
     if (!absWorkdir || absWorkdir.length === 0) {
       throw new Error('MakerMemoryManager.getStore: absWorkdir required');
     }
+    // Server 分区不在本机开库: 本机建出的空分区会让 agent 读写和 Server 上的
+    // 那份分叉。
+    if (this.deps.serverBackend && isServerMemoryScopeKey(absWorkdir)) {
+      throw new MemoryError('not-ready', 'this memory scope is stored on the Beatrice Server');
+    }
     // owner 作用域守卫: 缺 owner 直接拒绝 (不建临时库), scope 变化则换根。
     this.ensureOwnerScope();
     // 打开 store 路径的 disabled 检查 (review #2388 Codex 5th P1): 调用方
@@ -589,6 +624,26 @@ export class MakerMemoryManager {
     return store;
   }
 
+  /**
+   * 某分区的 MEMORY.md 索引 (agent 启动时拼进系统提示词)。Server 分区向
+   * Server 取, 其余读本机 store。
+   */
+  async getIndex(scopeKey: string): Promise<string> {
+    const backend = this.deps.serverBackend;
+    if (!backend || !isServerMemoryScopeKey(scopeKey)) {
+      return (await this.getStore(scopeKey)).getIndex();
+    }
+    this.ensureOwnerScope();
+    if (this.deps.reloadEnabled && !this.enabled) {
+      throw new MemoryError('not-ready', 'maker memory disabled for current owner scope');
+    }
+    const scopeAtEntry = this.deps.ownerScopeKey?.() ?? null;
+    const index = await backend.getIndex(scopeKey);
+    // 请求在途时切了账号: 不得把旧账号的索引拼进新会话。
+    this.assertScopeUnchanged(scopeAtEntry);
+    return index;
+  }
+
   /** 当前是否已 open 过某 workdir 的 store (manager.getState 也能看, 这里给热路径用) */
   hasStore(absWorkdir: string): boolean {
     return this.stores.has(absWorkdir);
@@ -704,13 +759,12 @@ export class MakerMemoryManager {
         entries = await fs.readdir(memoryRoot);
       } catch {
         // 空根/ENOENT 分支 (review #2388 Codex 21st P1): 也视为一次完成的 reset
-        // 尝试 — 必须 bump generation, 否则 init 中暂停的 getStore 恢复后通过
-        // generation 检查, 在用户可见的 reset 完成后写入新 memory。
+        // 尝试 — 照常走到下面 bump generation, 否则 init 中暂停的 getStore 恢复后
+        // 通过 generation 检查, 在用户可见的 reset 完成后写入新 memory。本机
+        // 没有记忆时 Server 上的那份照样要清。
         // 先复核 scope (review #2388 Greptile 23rd P1): readdir await 期间边界
         // 可能发生 — 不得把跨边界的 reset 误判为成功。
         this.assertScopeUnchanged(scopeAtEntry);
-        this.poolGeneration += 1;
-        return { removedCount: 0 };
       }
       for (const entry of entries) {
         const dir = path.join(memoryRoot, entry);
@@ -743,6 +797,10 @@ export class MakerMemoryManager {
       // 池世代兜底失效 (review #2388 Greptile 13th/16th): 即使有漏网旧条目,
       // getStore 命中旧世代也会 close + 重建, 不残留指向已删目录的条目。
       this.poolGeneration += 1;
+      if (this.deps.serverBackend) {
+        total += (await this.deps.serverBackend.resetAll()).removedCount;
+        this.assertScopeUnchanged(scopeAtEntry);
+      }
       return { removedCount: total };
     } finally {
       this.resetInFlight -= 1;
@@ -781,20 +839,10 @@ export class MakerMemoryManager {
     // 发送前复核: 边界已切换则丢弃旧 owner 的 records, fail-closed。
     this.assertScopeUnchanged(scopeAtEntry);
 
-    const summary = records
-      .map((r) => `### ${r.filename}\n- title: ${r.frontmatter.title}\n- description: ${r.frontmatter.description}\n- updatedAt: ${r.frontmatter.updatedAt}\n\n${r.body}`)
-      .join('\n\n---\n\n');
-    const prompt = [
-      'You are reviewing a memory store for consistency.',
-      'For each potential issue, classify as: contradiction / outdated / duplicate / fine.',
-      'Output a concise plan (<= 200 words) listing which files to delete or merge and why.',
-      '',
-      `Memory dump (${records.length} entries):`,
-      '',
-      summary,
-    ].join('\n');
-
-    const suggestions = await agent.oneShot(prompt, { maxTokens: 800, timeoutMs: 60_000 });
+    const suggestions = await agent.oneShot(buildMemoryReviewPrompt(records), {
+      maxTokens: 800,
+      timeoutMs: 60_000,
+    });
     // oneShot await 后、返回前复核 (review #2388 Codex 21st P1): 边界在 LLM
     // 调用期间发生则建议文本基于旧 owner 数据 — 不得向当前 session 报 ok。
     this.assertScopeUnchanged(scopeAtEntry);

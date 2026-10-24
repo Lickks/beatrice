@@ -82,12 +82,14 @@ _HOME_EXCLUDES = frozenset(
     }
 )
 
-#: ``state`` 下要搬的用户数据：会话到 SSH 主机的绑定、Codex 智能子代理开关。cc-mgr /
+#: ``state`` 下要搬的用户数据：会话到 SSH 主机的绑定、Codex 智能子代理开关、Beatrice
+#: 记忆（``maker-memory`` 里的全文索引 fts.db 也跟着搬，到了目标节点打开时会重建）。cc-mgr /
 #: codex / tmux 的运行态 socket、日志都不搬——目标节点重建即可。落盘时逐项整体替换，
 #: 迁回曾经待过的节点也不会残留上次的旧绑定。
 _STATE_KEEP = (
     "state/ssh/targets",
     "state/codex/smart-subagent.json",
+    "state/maker-memory",
 )
 
 _CHUNK = 1024 * 1024

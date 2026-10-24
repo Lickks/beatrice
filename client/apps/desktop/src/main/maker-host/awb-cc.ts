@@ -41,6 +41,8 @@ import {
   type QueryStartParams,
 } from '@cindy/maker-cc-manager';
 
+import { resolveMemoryScopeKey } from '@cindy/maker-core';
+
 import { createLogger } from '../logger.js';
 import { openAwbCcManagerSession } from '../awb/ccBridge.js';
 import { AwbHttpClient, AwbHttpError } from '../awb/httpClient.js';
@@ -88,6 +90,18 @@ export const BEATRICE_SSH_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-ssh.cjs';
 export const BEATRICE_SSH_NODE_BIN = 'node';
 
 /**
+ * beatrice_memory MCP: 与 beatrice_ssh 同样在节点上以 operator 身份干活, 记忆就存在
+ * 那个 operator 的 `state/maker-memory/` 里, 不回连桌面 —— 桌面关着也能读写。
+ * `--scope` 是提示词侧拼 MEMORY.md 索引时用的同一个分区键。
+ */
+export const BEATRICE_MEMORY_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-memory.cjs';
+
+/** 节点记忆 bundle 的 stdio 调用参数。`--no-warnings` 压掉 node:sqlite 的实验特性提示。 */
+export function beatriceMemoryMcpArgs(scopeKey: string): string[] {
+  return ['--no-warnings', BEATRICE_MEMORY_BUNDLE_PATH, '--scope', scopeKey];
+}
+
+/**
  * beatrice_issue MCP bundle:与 beatrice_ssh 同侧投递(镜像内 /opt/awb/cc-mgr/)。
  * server 名从 @cindy/maker-cc-manager 取 —— daemon 按同一个常量给它注入回连坐标,
  * 两边必须同名。
@@ -114,7 +128,6 @@ export const PROXIED_DESKTOP_CAPABILITIES: readonly string[] = [
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
-  BEATRICE_MEMORY_MCP_SERVER,
   BEATRICE_SCHEDULER_MCP_SERVER,
   BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_DOCS_MCP_SERVER,
@@ -513,16 +526,23 @@ export async function openAwbCcQueryFactory(opts: {
     command: BEATRICE_HELPER_NODE_BIN,
     args: [BEATRICE_HELPER_BUNDLE_PATH],
   });
-  // 桌面能力(浏览器/电脑/本机命令/记忆/Scheduler/Helper/文档工具/自定义 MCP
-  // 管理):只在用户开着对应开关时注入。关着时整个不出现 —— 让模型看见一个只会回
+  // beatrice_memory:提示词侧按 maker-core 归一后的 makerMemoryEnabled 决定注不注
+  // rules + MEMORY.md 索引, 工具面必须同源同值。
+  if (opts.makerMemoryEnabled === true) {
+    const memoryArgs = beatriceMemoryMcpArgs(await resolveMemoryScopeKey(cwd ?? '', opts.remoteHostId));
+    incomingMcp[BEATRICE_MEMORY_MCP_SERVER] = {
+      type: 'stdio',
+      command: BEATRICE_SSH_NODE_BIN,
+      args: memoryArgs,
+    };
+    log.info('awb beatrice_memory MCP injected', { sessionId, args: memoryArgs });
+  }
+  // 桌面能力(浏览器/电脑/本机命令/Scheduler/Helper/文档工具/自定义 MCP 管理):
+  // 只在用户开着对应开关时注入。关着时整个不出现 —— 让模型看见一个只会回
   // CAPABILITY_DISABLED 的工具面毫无意义。电脑自动化默认就是关的,所以多数
-  // 会话不会看到全部八个。
+  // 会话不会看到全部七个。
   const injectedCapabilities: string[] = [];
   for (const capability of PROXIED_DESKTOP_CAPABILITIES) {
-    // beatrice_memory 多一道 per-session 闸门:提示词侧按 maker-core 归一后的
-    // 这个值决定注不注 rules + MEMORY.md 索引, 工具面必须同源同值。其余能力
-    // 没有 per-session 语义, 只看设置开关。
-    if (capability === BEATRICE_MEMORY_MCP_SERVER && opts.makerMemoryEnabled !== true) continue;
     if (
       !isDesktopMcpProxyEnabled(capability, {
         sessionId,
@@ -551,7 +571,7 @@ export async function openAwbCcQueryFactory(opts: {
   // 已经把它们的原始配置(真实 command/args/env)写进了 incomingMcp——那条配置
   // 假设"运行在跟目标应用同一台机器上",原样交给执行节点会在容器里 spawn 一个
   // 连不到用户任何东西的空进程。这里按 id 覆写成回连型代理 bundle 调用,和内置
-  // 八个能力走同一条通道,只是"配了就生效",不需要额外开关。
+  // 七个能力走同一条通道,只是"配了就生效",不需要额外开关。
   for (const id of getAwbCustomStdioMcpIds()) {
     incomingMcp[id] = {
       type: 'stdio',

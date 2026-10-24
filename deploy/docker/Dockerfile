@@ -24,8 +24,8 @@ COPY server/control-plane/frontend/ ./
 RUN bun run build -- --outDir /opt/awb/admin-ui/dist --emptyOutDir \
     && test -f /opt/awb/admin-ui/dist/index.html
 
-# 执行节点的五个 Node bundle（cc-mgr、beatrice-ssh + file-service、beatrice-helper、
-# beatrice-mcp-proxy）源码在 client/ 的 bun workspace 里，在镜像里按 bun.lock 装依赖
+# 执行节点的 Node bundle（cc-mgr、beatrice-ssh + file-service、beatrice-helper、
+# beatrice-mcp-proxy、beatrice-memory）源码在 client/ 的 bun workspace 里，在镜像里按 bun.lock 装依赖
 # 并编译，构建机不用装 client 依赖、也不用事先备好 dist。
 #
 # 先只取 workspace 清单（bun --frozen-lockfile 要全部 package.json 才能校验
@@ -41,19 +41,21 @@ RUN find packages -type f ! -name package.json -delete
 FROM bun-base AS maker-bundles-build
 WORKDIR /opt/awb/client
 COPY --from=maker-manifests /src ./
-# 装全量而不是 --filter 这四个包：--filter 会改变依赖的嵌套布局（如 sdk 自带的 ajv
+# 装全量而不是 --filter 这几个包：--filter 会改变依赖的嵌套布局（如 sdk 自带的 ajv
 # 被换成根目录那份），编出的 bundle 与开发机不一致。--ignore-scripts 跳过 Electron
 # 等原生包的下载 / 编译，bundle 用不到它们。
 RUN bun install --frozen-lockfile --ignore-scripts
-# 四个包加上它们源码级引用的 workspace 包。
+# 这几个包加上它们源码级引用的 workspace 包。
 COPY client/packages/maker-shared ./packages/maker-shared
 COPY client/packages/file-browser-core ./packages/file-browser-core
 COPY client/packages/lizi-mcps ./packages/lizi-mcps
+COPY client/packages/maker-core ./packages/maker-core
 COPY client/packages/maker-cc-manager ./packages/maker-cc-manager
 COPY client/packages/maker-beatrice-ssh ./packages/maker-beatrice-ssh
 COPY client/packages/maker-beatrice-helper ./packages/maker-beatrice-helper
 COPY client/packages/maker-beatrice-mcp-proxy ./packages/maker-beatrice-mcp-proxy
-RUN for p in maker-cc-manager maker-beatrice-ssh maker-beatrice-helper maker-beatrice-mcp-proxy; do \
+COPY client/packages/maker-beatrice-memory ./packages/maker-beatrice-memory
+RUN for p in maker-cc-manager maker-beatrice-ssh maker-beatrice-helper maker-beatrice-mcp-proxy maker-beatrice-memory; do \
       (cd packages/$p && node build.mjs) || exit 1; \
     done
 
@@ -184,6 +186,7 @@ COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-ssh/dist
 COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-ssh/dist/file-service.mjs /opt/awb/cc-mgr/file-service.mjs
 COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-helper/dist/beatrice-helper.cjs /opt/awb/cc-mgr/beatrice-helper.cjs
 COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-mcp-proxy/dist/beatrice-mcp-proxy.cjs /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs
+COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-memory/dist/beatrice-memory.cjs /opt/awb/cc-mgr/beatrice-memory.cjs
 COPY server/execution-node/awb_node /opt/awb/server/execution-node/awb_node
 # 这批 bundle 是以 operator 身份（awb_marcus 这类，既非属主也不在 awb 组）用
 # `node <file>` 读的，读不到就 EACCES 退出、Claude/SSH 会话全都起不来。下面的自检
@@ -195,6 +198,7 @@ RUN chmod 0755 /opt/awb/cc-mgr \
     && node /opt/awb/cc-mgr/file-service.mjs --version \
     && node /opt/awb/cc-mgr/beatrice-helper.cjs --version \
     && node /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs --version \
+    && node --no-warnings /opt/awb/cc-mgr/beatrice-memory.cjs --version \
     && chown -R awb:awb /opt/awb
 
 ARG AWB_SERVER_VERSION=dev

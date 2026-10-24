@@ -67,8 +67,9 @@ export function sanitizeWorkdir(absPath: string): string {
  * (两台机器各有 /home/me/proj 时记忆互串)。host 段经 encodeURIComponent 编码:
  * 编码后不含 `:`,前缀后的首个 `:` 即边界,(hostId, workdir) → key 是单射 —
  * 裸拼接时 ('/x:/repo','prod') 与 ('/repo','prod:/x') 会撞成同一个 key
- * (review R5 P2);常规 alias 编码前后相同,键仍可读。数据仍存控制端本机,
- * 目录名经 memoryScopeDirName 派生。所有 getStore 调用方 (agent 启动注入 /
+ * (review R5 P2);常规 alias 编码前后相同,键仍可读。本机目录与真 SSH 远端的
+ * 数据存控制端本机, AWB / ssh:// 项目存 Server (isServerMemoryScopeKey), 两边
+ * 目录名都经 memoryScopeDirName 派生。所有 getStore 调用方 (agent 启动注入 /
  * MCP withStore) 必须统一取键,不得各自拼接——**统一入口是 async 的
  * resolveMemoryScopeKey (scope-resolver.ts)**: 它在本地会话上额外做 git
  * linked-worktree 归一化 (#2379), 本函数保持同步原契约不变。
@@ -79,6 +80,27 @@ export function buildMemoryScopeKey(workingDir: string, remoteHostId?: string | 
 
 /** buildMemoryScopeKey 的远端键前缀。本地键恒为绝对路径, 不会以它开头。 */
 export const SSH_SCOPE_KEY_PREFIX = 'ssh:';
+
+/**
+ * scope key 里的工作目录部分: `ssh:<编码后的 host>:<workdir>` 取 workdir (host 段
+ * 编码后不含 `:`), 其余键本身就是 workdir。
+ */
+export function memoryScopeWorkdir(scopeKey: string): string {
+  if (!scopeKey.startsWith(SSH_SCOPE_KEY_PREFIX) || scopeKey.startsWith('ssh://')) return scopeKey;
+  const sep = scopeKey.indexOf(':', SSH_SCOPE_KEY_PREFIX.length);
+  return sep < 0 ? scopeKey : scopeKey.slice(sep + 1);
+}
+
+/**
+ * 这个分区的记忆是否存在 Beatrice Server 上 (operator 自己的
+ * `state/maker-memory/`): AWB 项目 (`awb://`) 与 SSH 项目 (`ssh://`) 的 agent 都跑在
+ * Server。SSH 项目的键是 `ssh:<ssh 主机 id>:ssh://...`, remoteHostId 也可能缺省,
+ * 所以按工作目录判。桌面直连的真 SSH 远端 (`ssh:<主机>:/路径`) 与本机目录仍存控制端。
+ */
+export function isServerMemoryScopeKey(scopeKey: string): boolean {
+  const workdir = memoryScopeWorkdir(scopeKey);
+  return workdir.startsWith('awb://') || workdir.startsWith('ssh://');
+}
 
 /**
  * scope key → 落盘目录名。本地键沿用 sanitizeWorkdir(既有目录不迁移);远端

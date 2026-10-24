@@ -160,6 +160,7 @@ class RpcRouter:
             "ssh_project_remove": self.ssh_project_remove,
             "ssh_target_get": self.ssh_target_get,
             "ssh_target_set": self.ssh_target_set,
+            "memory": self.memory,
             "ssh_fs_list": self.ssh_fs_list,
             "ssh_fs_tree": self.ssh_fs_tree,
             "ssh_fs_stat": self.ssh_fs_stat,
@@ -2175,6 +2176,19 @@ class RpcRouter:
         fsmod.chown_path_to_operator(target_path.parent, uid=owner["uid"], gid=owner["gid"])
         fsmod.chown_path_to_operator(target_path, uid=owner["uid"], gid=owner["gid"])
         return {"target": target}
+
+    # ── Beatrice 记忆 ─────────────────────────────────────────────────────────
+
+    def memory(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """读写本人在 Server 上的记忆：index / export / import / delete / reset。"""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from awb_node.tools.memory import MemoryCliError, run_memory_cli
+
+        try:
+            return run_memory_cli(self.settings, ctx.operator, _params(params))
+        except MemoryCliError as e:
+            raise RpcError(e.message, e.code) from e
 
     def _ssh_uninstall_fileservice(self, ctx: AuthContext, host_id: str) -> None:
         """Stop a remote file-service daemon and remove ``~/.beatrice-fs``.

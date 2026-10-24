@@ -708,8 +708,9 @@ export const BEATRICE_COMPUTER_MCP_SERVER = 'beatrice_computer';
 export const BEATRICE_HOST_MCP_SERVER = 'beatrice_host';
 
 /**
- * Beatrice 记忆的 MCP server 名。同样必须与本机会话逐字同名 —— 记忆库在桌面的
- * userData 下(按 workdir 分区), 节点上根本没有那些文件, 只能透传回桌面执行。
+ * Beatrice 记忆的 MCP server 名。与本机会话逐字同名。AWB 会话的记忆存在 Server 上
+ * (operator 的 state/maker-memory), 由节点上的 beatrice-memory bundle 直接读写,
+ * 不走回连。
  */
 export const BEATRICE_MEMORY_MCP_SERVER = 'beatrice_memory';
 
@@ -747,7 +748,6 @@ export const CALLBACK_MCP_SERVERS: readonly string[] = [
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
-  BEATRICE_MEMORY_MCP_SERVER,
   BEATRICE_SCHEDULER_MCP_SERVER,
   BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_DOCS_MCP_SERVER,
