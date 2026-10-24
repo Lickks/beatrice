@@ -169,6 +169,42 @@ describe('CommentComposer', () => {
   });
 });
 
+describe('CommentComposer steer', () => {
+  it('offers "weave into the current turn" when the comment routes to a running employee and sends steer_run_ids', async () => {
+    post.mockImplementation(async (path: string) => {
+      if (path.endsWith('/trigger-preview')) return { employees: [{ id: 'e1', name: 'Eve', source: 'mention', reason: '' }], blocked: [] };
+      return { id: 'c10', trigger_outcomes: [{ target_type: 'employee', target_id: 'e1', status: 'steered', reason_code: 'steered' }] };
+    });
+    render(<CommentComposer issue={ISSUE} runs={[run({ id: 'live', status: 'running' })]} />);
+    fireEvent.change(screen.getByLabelText('comment.placeholder'), {
+      target: { value: '[@Eve](mention://employee/e1) also check X', selectionStart: 5 },
+    });
+    const steer = await screen.findByLabelText('steer.option|Eve', {}, { timeout: 2000 });
+    expect((steer as HTMLInputElement).checked).toBe(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
+    });
+    await waitFor(() => expect(document.querySelector('[data-outcome="steered"]')).toBeTruthy());
+    const send = post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments');
+    expect(send?.[1]).toMatchObject({ steer_run_ids: ['live'] });
+  });
+
+  it('does not steer when the employee is not running or was unticked', async () => {
+    post.mockImplementation(async (path: string) =>
+      path.endsWith('/trigger-preview') ? { employees: [{ id: 'e1', name: 'Eve', source: 'mention', reason: '' }], blocked: [] } : { id: 'c11' },
+    );
+    render(<CommentComposer issue={ISSUE} runs={[run({ id: 'q', status: 'queued' })]} />);
+    fireEvent.change(screen.getByLabelText('comment.placeholder'), { target: { value: 'go [@Eve](mention://employee/e1)' } });
+    await screen.findByText('preview.willStart', {}, { timeout: 2000 });
+    expect(screen.queryByLabelText('steer.option|Eve')).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
+    });
+    const send = post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments');
+    expect(send?.[1]).toMatchObject({ steer_run_ids: [] });
+  });
+});
+
 describe('ExecutionLog', () => {
   it('lists active runs first with a stop button, folds history, and offers retry on failed runs', async () => {
     post.mockResolvedValue({});

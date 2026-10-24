@@ -43,7 +43,23 @@ export function useIssueDetail(issueId: string) {
   const loadRuns = useCallback(() => {
     teamApi
       .get<TeamRun[]>(`/team/v1/issues/${issueId}/runs`)
-      .then((v) => setRuns(Array.isArray(v) ? v : []))
+      .then((v) => {
+        const list = Array.isArray(v) ? v : [];
+        setRuns(list);
+        // 进行中的运行带回插话回执（刷新页面后也能看到送达状态）
+        for (const r of list.filter((x) => x.status === 'running')) {
+          teamApi
+            .get<TeamRun>(`/team/v1/runs/${r.id}`)
+            .then((d) =>
+              setSupplements((m) => {
+                const next = { ...m };
+                for (const sup of d.supplements ?? []) next[sup.comment_id] ??= sup;
+                return next;
+              }),
+            )
+            .catch(() => {});
+        }
+      })
       .catch(() => setRuns([]));
   }, [issueId]);
   const loadChildren = useCallback(() => {

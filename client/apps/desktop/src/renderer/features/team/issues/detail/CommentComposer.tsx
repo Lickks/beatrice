@@ -1,6 +1,7 @@
 /**
  * 评论框：Markdown、@ 提及弹层（成员 / 数字员工 / 小队 / 任务 / @all，插入结构化提及）、附件、
  * `/note` 开头不触发；输入框下方是触发预览（哪些数字员工会开始工作，可取消勾选 → suppress_employee_ids），
+ * 有数字员工正在这个任务上运行、且这条评论会路由给它时，提供「织进当前这一轮」（steer_run_ids）。
  * 发送后显示每个目标的触发结果（trigger_outcomes）。
  */
 import { AtSign, Send } from 'lucide-react';
@@ -91,6 +92,7 @@ export function CommentComposer({
   const [preview, setPreview] = useState<Preview | null>(null);
   const [previewOff, setPreviewOff] = useState(false);
   const [suppressed, setSuppressed] = useState<Set<string>>(new Set());
+  const [steer, setSteer] = useState(true);
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
   const [active, setActive] = useState(0);
   const [issueHits, setIssueHits] = useState<TeamIssue[]>([]);
@@ -168,6 +170,12 @@ export function CommentComposer({
     setActive(0);
   };
 
+  const triggered = (preview?.employees ?? []).filter((e) => !suppressed.has(e.id));
+  /** 正在这个任务上 running、且这条评论会路由给它的运行 → 可以插话 */
+  const steerRun = files.length
+    ? undefined
+    : runs.find((r) => r.status === 'running' && triggered.some((e) => e.id === r.employee_id));
+
   const send = async () => {
     if (!content.trim() || busy) return;
     setBusy(true);
@@ -178,6 +186,7 @@ export function CommentComposer({
         parent_id: parentId ?? null,
         attachment_ids: files.map((f) => f.id),
         suppress_employee_ids: [...suppressed],
+        steer_run_ids: steerRun && steer ? [steerRun.id] : [],
       });
       setContent('');
       setFiles([]);
@@ -280,6 +289,12 @@ export function CommentComposer({
             </span>
           ))}
         </div>
+      )}
+      {steerRun && (
+        <label className="flex items-center gap-1.5 border-t border-[var(--border-default)] px-3 py-1.5 text-xs">
+          <input type="checkbox" checked={steer} onChange={(e) => setSteer(e.target.checked)} />
+          {t('steer.option', { name: steerRun.employee_name || catalog.actorName('employee', steerRun.employee_id) })}
+        </label>
       )}
       <div className="flex items-center gap-2 border-t border-[var(--border-default)] px-2 py-1.5">
         <AttachmentDraft spaceId={issue.space_id} value={files} onChange={setFiles} />
