@@ -1,0 +1,182 @@
+"""Team · 任务与评论：W-14 ~ W-19。只经控制面 /team/v1 对外接口。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from lab import CP_URL, Node, Resp, http
+from test_team_spaces import events, new_space, team
+
+
+def must(r: Resp) -> Any:
+    assert r.ok, f"{r.status} {r.body!r:.300}"
+    return r.result
+
+
+def owner_id(me: Node, sid: str) -> str:
+    return next(m["user_id"] for m in must(team("GET", f"/spaces/{sid}/members", me)) if m["role"] == "owner")
+
+
+def new_issue(node: Node, sid: str, **body: Any) -> dict[str, Any]:
+    return must(team("POST", f"/spaces/{sid}/issues", node, {"title": "acc-issue", **body}))
+
+
+def comment(node: Node, issue_id: str, **body: Any) -> dict[str, Any]:
+    return must(team("POST", f"/issues/{issue_id}/comments", node, {"content": "acc-comment", **body}))
+
+
+def comments(node: Node, issue_id: str) -> dict[str, dict[str, Any]]:
+    return {c["id"]: c for c in must(team("GET", f"/issues/{issue_id}/comments", node))}
+
+
+@pytest.mark.case("W-14")
+def test_issue_numbering_revision_and_activity(me: Node) -> None:
+    with new_space(me) as space:
+        sid, prefix = space["id"], space["issue_prefix"]
+        a, b = new_issue(me, sid), new_issue(me, sid)
+        assert (a["identifier"], b["identifier"]) == (f"{prefix}-1", f"{prefix}-2")
+        assert a["status"] == "todo" and a["revision"] == 1
+        steps = ({"title": "acc-renamed"}, {"status": "in_progress"}, {"priority": "high"},
+                 {"assignee_type": "member", "assignee_id": owner_id(me, sid)})
+        for n, body in enumerate(steps, start=2):
+            assert must(team("PATCH", f"/issues/{a['id']}", me, body))["revision"] == n
+        bad = team("PATCH", f"/issues/{a['id']}", me, {"status": "acc-no-such-status"})
+        assert bad.status == 400
+        detail = must(team("GET", f"/issues/{a['id']}", me))
+        assert detail["status"] == "in_progress" and detail["revision"] == 5
+        entries = must(team("GET", f"/issues/{a['id']}/timeline", me))["entries"]
+        assert [x["action"] for x in entries if x["type"] == "activity"] == [
+            "created", "title_changed", "status_changed", "priority_changed", "assignee_changed"]
+
+
+@pytest.mark.case("W-15")
+def test_sub_issues_stages_and_cycle(me: Node) -> None:
+    with new_space(me) as space:
+        sid = space["id"]
+        parent = new_issue(me, sid, title="acc-parent")
+        s1 = new_issue(me, sid, title="acc-s1", parent_id=parent["id"], stage=1)
+        s2 = new_issue(me, sid, title="acc-s2", parent_id=parent["id"], stage=2)
+        must(team("PATCH", f"/issues/{s1['id']}", me, {"status": "done"}))
+        kids = must(team("GET", f"/issues/{parent['id']}/children", me))
+        assert [(g["stage"], g["issue_ids"], g["closed"], g["total"]) for g in kids["groups"]] == [
+            (1, [s1["id"]], 1, 1), (2, [s2["id"]], 0, 1)]
+        assert team("PATCH", f"/issues/{parent['id']}", me, {"parent_id": s1["id"]}).status == 400
+        assert team("POST", f"/spaces/{sid}/issues", me, {"title": "acc-x", "stage": 1}).status == 400
+        detached = must(team("PATCH", f"/issues/{s2['id']}", me, {"parent_id": None}))
+        assert detached["parent_id"] is None and detached["stage"] is None
+
+
+@pytest.mark.case("W-16")
+def test_issue_filters_sort_and_my_issues(me: Node) -> None:
+    with new_space(me) as space:
+        sid, prefix = space["id"], space["issue_prefix"]
+        label = must(team("POST", f"/spaces/{sid}/labels", me, {"name": "acc-bug", "color": "#ff0000"}))
+        mine = owner_id(me, sid)
+        i1 = new_issue(me, sid, title="acc login crash", priority="urgent", label_ids=[label["id"]],
+                       assignee_type="member", assignee_id=mine)
+        i2 = new_issue(me, sid, title="acc docs", priority="low", status="backlog")
+        i3 = new_issue(me, sid, title="acc login polish", priority="medium", status="in_progress")
+
+        def ids(query: str, path: str = "issues") -> list[str]:
+            return [i["id"] for i in must(team("GET", f"/spaces/{sid}/{path}?{query}", me))["issues"]]
+
+        assert ids("status=backlog") == [i2["id"]]
+        assert ids("priority=urgent") == [i1["id"]]
+        assert set(ids("assignee=none")) == {i2["id"], i3["id"]}
+        assert ids(f"label={label['id']}") == [i1["id"]]
+        assert set(ids("q=login")) == {i1["id"], i3["id"]}
+        assert ids(f"q={prefix}-2") == [i2["id"]]
+        assert ids("sort=priority") == [i1["id"], i3["id"], i2["id"]]
+        page = must(team("GET", f"/spaces/{sid}/issues?sort=created_at&limit=2", me))
+        assert page["total"] == 3 and len(page["issues"]) == 2
+        assert set(ids("scope=created", "my-issues")) == {i1["id"], i2["id"], i3["id"]}
+        assert ids("scope=assigned", "my-issues") == [i1["id"]]
+
+
+@pytest.mark.case("W-17")
+def test_labels_and_custom_properties(me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with new_space(me) as space:
+        sid = space["id"]
+        must(team("POST", f"/spaces/{sid}/members", me, {"user_id": acct.user_id, "role": "member"}))
+        issue = new_issue(me, sid)
+        label = must(team("POST", f"/spaces/{sid}/labels", other, {"name": "acc-label", "color": "#00ff00"}))
+        tagged = must(team("POST", f"/issues/{issue['id']}/labels", other, {"label_id": label["id"]}))
+        assert [x["id"] for x in tagged["labels"]] == [label["id"]]
+        changed = [e for e in events(me) if e["type"] == "issue_labels:changed"]
+        assert changed and changed[-1]["payload"]["issue_id"] == issue["id"]
+        body = {"name": "acc-sev", "type": "select", "config": {"options": [{"name": "S1", "color": "#ff0000"}]}}
+        assert team("POST", f"/spaces/{sid}/properties", other, body).status == 403
+        prop = must(team("POST", f"/spaces/{sid}/properties", me, body))
+        option = prop["config"]["options"][0]["id"]
+        bad = team("PATCH", f"/issues/{issue['id']}", other, {"properties": {prop["id"]: "acc-not-an-option"}})
+        assert bad.status == 400
+        must(team("PATCH", f"/issues/{issue['id']}", other, {"properties": {prop["id"]: option}}))
+        assert must(team("GET", f"/issues/{issue['id']}", me))["properties"] == {prop["id"]: option}
+
+
+@pytest.mark.case("W-18")
+def test_comment_threads_resolve_reactions_attachments_tombstone(me: Node) -> None:
+    with new_space(me) as space:
+        sid = space["id"]
+        issue = new_issue(me, sid)
+        iid = issue["id"]
+        root = comment(me, iid, content="acc root")
+        reply = comment(me, iid, content="acc reply", parent_id=root["id"])
+        nested = comment(me, iid, content="acc nested", parent_id=reply["id"])
+        assert {root["thread_root_id"], reply["thread_root_id"], nested["thread_root_id"]} == {root["id"]}
+        resolved = must(team("POST", f"/comments/{reply['id']}/resolve", me))
+        assert resolved["id"] == root["id"] and resolved["resolved_at"]
+        assert resolved["conclusion_comment_id"] == reply["id"]
+        comment(me, iid, content="acc reopen", parent_id=nested["id"])
+        assert comments(me, iid)[root["id"]]["resolved_at"] is None
+        for _ in range(2):
+            must(team("POST", f"/comments/{root['id']}/reactions", me, {"emoji": "👍"}))
+        assert len(comments(me, iid)[root["id"]]["reactions"]) == 1
+        blob = http("POST", f"{CP_URL}/team/v1/spaces/{sid}/blobs", data=b"acc-attachment", token=me.token,
+                    headers={"X-Filename": "acc-file.txt", "Content-Type": "text/plain"})
+        blob_id = must(blob)["id"]
+        with_file = comment(me, iid, content="acc see file", attachment_ids=[blob_id])
+        assert [a["blob_id"] for a in with_file["attachments"]] == [blob_id]
+        assert http("GET", f"{CP_URL}/team/v1/blobs/{blob_id}", token=me.token).body == b"acc-attachment"
+        # 线程首条有回复 → 墓碑；回复全删掉后墓碑也消失
+        must(team("DELETE", f"/comments/{root['id']}", me))
+        stone = comments(me, iid)[root["id"]]
+        assert stone["deleted_at"] and stone["content"] == ""
+        for cid in reversed([c["id"] for c in comments(me, iid).values() if c["thread_root_id"] == root["id"]
+                             and c["id"] != root["id"]]):
+            must(team("DELETE", f"/comments/{cid}", me))
+        assert root["id"] not in comments(me, iid)
+
+
+@pytest.mark.case("W-19")
+def test_outsider_404_and_comment_edit_permissions(me: Node, tmp_account) -> None:
+    outsider = tmp_account().login()
+    member_acct = tmp_account()
+    member = member_acct.login()
+    with new_space(me) as space:
+        sid = space["id"]
+        must(team("POST", f"/spaces/{sid}/members", me, {"user_id": member_acct.user_id, "role": "member"}))
+        issue = new_issue(me, sid)
+        mine = comment(me, issue["id"], content="acc owner says")
+        for method, path, body in (
+            ("GET", f"/spaces/{sid}/issues", None),
+            ("POST", f"/spaces/{sid}/issues", {"title": "acc-x"}),
+            ("GET", f"/issues/{issue['id']}", None),
+            ("PATCH", f"/issues/{issue['id']}", {"title": "acc-x"}),
+            ("DELETE", f"/issues/{issue['id']}", None),
+            ("GET", f"/issues/{issue['id']}/comments", None),
+            ("POST", f"/issues/{issue['id']}/comments", {"content": "acc-x"}),
+            ("GET", f"/issues/{issue['id']}/timeline", None),
+            ("GET", f"/spaces/{sid}/labels", None),
+            ("PATCH", f"/comments/{mine['id']}", {"content": "acc-x"}),
+        ):
+            assert team(method, path, outsider, body).status == 404, (method, path)
+        assert team("PATCH", f"/comments/{mine['id']}", member, {"content": "acc-x"}).status == 403
+        theirs = comment(member, issue["id"], content="acc member says")
+        assert must(team("PATCH", f"/comments/{theirs['id']}", me, {"content": "acc edited by owner"}))["content"] \
+            == "acc edited by owner"
+        assert must(team("GET", f"/issues/{issue['id']}", me))["title"] == "acc-issue"

@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from collections import defaultdict
 from datetime import date
 from typing import Any
@@ -38,8 +39,6 @@ from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SQUAD,
-    ROLE_ADMIN,
-    ROLE_OWNER,
     TeamConflict,
     TeamContext,
     TeamError,
@@ -56,7 +55,7 @@ from awb_cp.team.core import (
     require_member,
     user_dependency,
 )
-from awb_cp.team.statuses import CATEGORY_CLOSED, CATEGORY_DONE, PRIORITIES, PRIORITY_INT
+from awb_cp.team.statuses import BUILTIN_CATEGORY, CATEGORY_CLOSED, CATEGORY_DONE, PRIORITIES, PRIORITY_INT
 
 #: 写任务时能给的字段（``origin_*`` 只给内部调用方：自动化、快速创建）
 ISSUE_FIELDS = (
@@ -150,7 +149,7 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
             "title": issue.title,
             "description": issue.description,
             "status": issue.status,
-            "status_category": st.category if st else None,
+            "status_category": st.category if st else BUILTIN_CATEGORY.get(issue.status),
             "status_name": st.name if st else issue.status,
             "priority": issue.priority,
             "assignee_type": issue.assignee_type,
@@ -406,10 +405,12 @@ def _apply_fields(
     if "description" in f:
         new["description"] = str(f["description"] or "")
     if "status" in f:
-        st = status_map(session, issue.space_id).get(str(f["status"] or ""))
-        if st is None or st.archived_at:
+        key = str(f["status"] or "")
+        st = status_map(session, issue.space_id).get(key)
+        # 内置状态不能归档，状态库没种也认
+        if (st.archived_at if st else key not in BUILTIN_CATEGORY):
             raise _bad(f"unknown status {f['status']!r}", "team_status_invalid")
-        new["status"] = st.key
+        new["status"] = key
     if "priority" in f:
         if f["priority"] not in PRIORITIES:
             raise _bad(f"priority must be one of {', '.join(PRIORITIES)}")
@@ -799,7 +800,7 @@ def children(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
         g["issue_ids"].append(child.id)
         g["total"] += 1
         st = statuses.get(child.status)
-        if st is not None and st.category in (CATEGORY_DONE, CATEGORY_CLOSED):
+        if (st.category if st else BUILTIN_CATEGORY.get(child.status)) in (CATEGORY_DONE, CATEGORY_CLOSED):
             g["closed"] += 1
     return {"issues": issue_views(session, rows), "groups": list(groups.values())}
 
@@ -845,10 +846,6 @@ def _property_config(prop_type: str, config: Any) -> dict[str, Any]:
     return {"options": out}
 
 
-def _require_property_admin(session: Session, space_id: str, user_id: str) -> None:
-    require_admin(session, space_id, user_id)
-
-
 # ---------------------------------------------------------------------------
 # 路由
 # ---------------------------------------------------------------------------
@@ -859,8 +856,6 @@ def _issue_body(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
-    import sys
-
     ctx.services["issues"] = sys.modules[__name__]
     current_user = user_dependency(ctx)
 
@@ -1028,7 +1023,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def create_property(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
                         user: dict = Depends(current_user)):
         with ctx.session() as session:
-            _require_property_admin(session, space_id, user["id"])
+            require_admin(session, space_id, user["id"])
             prop_type = str(body.get("type") or "")
             if prop_type not in PROPERTY_TYPES:
                 raise _bad(f"type must be one of {', '.join(PROPERTY_TYPES)}", "team_property_invalid")
@@ -1058,7 +1053,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             row = session.get(tm.TeamProperty, property_id)
             if row is None:
                 raise TeamNotFound("property not found", "team_property_not_found")
-            _require_property_admin(session, row.space_id, user["id"])
+            require_admin(session, row.space_id, user["id"])
             if "name" in body:
                 row.name = _label_name(body["name"])[:32]
             if "description" in body:
