@@ -1,0 +1,659 @@
+"""第 6 项（节点侧）：引擎中立的无人值守一轮执行。
+
+Claude 走 cc-mgr（每 operator 一个 daemon，NDJSON over unix socket），Codex 走 app-server
+（每 operator 一个 daemon，WebSocket over unix socket）。两者对外一个形状：
+
+    turn = make_turn(engine, ...); result = turn.run()   # 阻塞到这一轮结束
+    turn.steer(text) -> bool                              # 插话织进当前这一轮
+    turn.interrupt()                                      # 停止
+
+节点直连 socket（不经桌面那条 WS 桥），所以桥上的几道闸在这里自己做：PATH 注入、
+Codex 订阅 token 续期代答、审批代答（数字员工不审批，照 Multica 一律放行）。
+额度闸与记账由调用方（runner）做。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import socket
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+log = logging.getLogger("awb.team.engines")
+
+CCMGR_PROTOCOL_VERSION = 6
+_CODEX_WS_MAX_SIZE = 64 * 1024 * 1024
+#: 一轮里发过插话后，result 之后再等这么久看有没有接着跑的事件（插话被排成下一轮时要接着收）
+STEER_TAIL_GRACE_SEC = 4.0
+TOOL_OUTPUT_MAX = 20000
+
+
+class TurnSink(Protocol):
+    def message(self, type: str, *, tool: str = "", call_id: str = "", content: str = "",
+                input: Any = None, output: str = "") -> None: ...
+
+    def session(self, session_id: str) -> None: ...
+
+
+@dataclass
+class TurnRequest:
+    session_key: str
+    cwd: str
+    model: str
+    prompt: str
+    brief: str
+    env: dict[str, str]
+    #: name -> {"command", "args", "env"}
+    mcp_servers: dict[str, dict[str, Any]]
+    resume_id: str | None = None
+    effort: str = ""
+
+
+@dataclass
+class TurnResult:
+    output: str = ""
+    session_id: str | None = None
+    usage: dict[str, Any] = field(default_factory=dict)
+    failure_reason: str | None = None
+    error: str | None = None
+    interrupted: bool = False
+
+
+class EngineError(RuntimeError):
+    def __init__(self, message: str, reason: str = "agent_error.process_failure") -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+def classify_error(text: str) -> str:
+    """把引擎报错归到 Multica 的 agent_error.* 原因码（决定能不能自动重试）。"""
+    low = (text or "").lower()
+    if any(k in low for k in ("401", "403", "authentication", "unauthorized", "forbidden", "oauth")):
+        return "agent_error.provider_auth_or_access"
+    if any(k in low for k in ("quota", "402", "insufficient", "credit")):
+        return "agent_error.provider_quota_limit"
+    if any(k in low for k in ("429", "529", "overloaded", "rate limit", "rate_limit", "capacity")):
+        return "agent_error.provider_capacity_or_rate_limit"
+    if any(k in low for k in ("context window", "context_length", "prompt is too long", "context length")):
+        return "agent_error.context_overflow"
+    if any(k in low for k in ("model not found", "model_not_found", "does not exist", "unknown model")):
+        return "agent_error.model_not_found_or_unavailable"
+    if any(k in low for k in ("econnreset", "etimedout", "network", "socket hang up", "connection reset", "fetch failed")):
+        return "agent_error.provider_network"
+    if any(k in low for k in ("500", "502", "503", "internal server error", "bad gateway")):
+        return "agent_error.provider_server_error"
+    return "agent_error.unknown"
+
+
+def _clip(text: Any, limit: int = TOOL_OUTPUT_MAX) -> str:
+    if not isinstance(text, str):
+        try:
+            text = json.dumps(text, ensure_ascii=False)
+        except (TypeError, ValueError):
+            text = str(text)
+    return text if len(text) <= limit else text[:limit] + "\n…(truncated)"
+
+
+def _tool_result_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                parts.append(str(block.get("text") or ""))
+            elif isinstance(block, dict):
+                parts.append(f"[{block.get('type')}]")
+        return "\n".join(parts)
+    return _clip(content)
+
+
+# ---------------------------------------------------------------------------
+# Claude（cc-mgr）
+# ---------------------------------------------------------------------------
+
+
+class ClaudeTurn:
+    def __init__(self, *, ccmgr: Any, operator: Any, req: TurnRequest, sink: TurnSink) -> None:
+        self.ccmgr = ccmgr
+        self.operator = operator
+        self.req = req
+        self.sink = sink
+        self._conn: socket.socket | None = None
+        self._send_lock = threading.Lock()
+        self._next_id = 0
+        self._pending: dict[int, tuple[threading.Event, dict[str, Any]]] = {}
+        self._done = threading.Event()
+        self._result = TurnResult(session_id=req.resume_id)
+        self._last_text = ""
+        self._usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
+                       "cache_creation_tokens": 0, "cost_usd": 0.0}
+        self._steered_at: float | None = None
+        self._last_event_at = time.monotonic()
+        self._result_seen_at: float | None = None
+        self._turn_active = False
+
+    # -- wire --
+
+    def _send(self, payload: dict[str, Any]) -> None:
+        data = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n"
+        with self._send_lock:
+            assert self._conn is not None
+            self._conn.sendall(data)
+
+    def _call(self, method: str, params: dict[str, Any], timeout: float = 60.0) -> Any:
+        with self._send_lock:
+            self._next_id += 1
+            req_id = self._next_id
+        event = threading.Event()
+        box: dict[str, Any] = {}
+        self._pending[req_id] = (event, box)
+        self._send({"type": "request", "id": req_id, "method": method, "params": params})
+        if not event.wait(timeout):
+            self._pending.pop(req_id, None)
+            raise EngineError(f"cc-mgr {method} timed out", "timeout")
+        error = box.get("error")
+        if error:
+            raise EngineError(str(error.get("message") or method), str(error.get("code") or "agent_error.process_failure"))
+        return box.get("result")
+
+    def _reader(self) -> None:
+        assert self._conn is not None
+        buf = b""
+        try:
+            while True:
+                chunk = self._conn.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    if line.strip():
+                        try:
+                            self._on_message(json.loads(line))
+                        except Exception:  # noqa: BLE001 - 一帧坏了不拖垮整轮
+                            log.exception("cc-mgr frame handling failed")
+        except OSError:
+            pass
+        if not self._done.is_set():
+            self._fail("cc-mgr connection closed", "runtime_recovery")
+
+    def _on_message(self, msg: dict[str, Any]) -> None:
+        kind = msg.get("type")
+        if kind == "response":
+            entry = self._pending.pop(int(msg.get("id") or 0), None)
+            if entry is not None:
+                entry[1].update(msg)
+                entry[0].set()
+            return
+        if kind == "request":
+            self._answer_reverse(msg)
+            return
+        if kind != "notification":
+            return
+        method = msg.get("method")
+        params = msg.get("params") or {}
+        if params.get("sessionId") not in (None, self.req.session_key):
+            return
+        if method == "query/event":
+            self._last_event_at = time.monotonic()
+            self._handle_sdk(params.get("message") or {})
+        elif method == "session/closed" and not self._done.is_set():
+            reason = str(params.get("reason") or "")
+            if self._result_seen_at is not None:
+                self._finish()
+            else:
+                self._fail(f"session closed: {reason} {params.get('detail') or ''}".strip(), "agent_error.process_failure")
+        elif method == "client/replaced" and not self._done.is_set():
+            self._fail("another client attached to this session", "runtime_recovery")
+
+    def _answer_reverse(self, msg: dict[str, Any]) -> None:
+        method = msg.get("method")
+        params = msg.get("params") or {}
+        result: Any
+        if method == "approval/request":
+            kind = params.get("kind") or "permission"
+            if kind == "ask_user_question":
+                result = {"kind": kind, "behavior": "deny",
+                          "reason": "No human is available during this unattended run. Decide yourself and continue; "
+                                    "if a human decision is required, say so in your issue comment."}
+            else:
+                result = {"kind": kind, "behavior": "allow"}
+        elif method == "subagent/model-access":
+            result = {"status": "unknown"}
+        else:
+            self._send({"type": "response", "id": msg.get("id"),
+                        "error": {"code": "HOST_NOT_READY", "message": "no desktop attached to unattended run"}})
+            return
+        self._send({"type": "response", "id": msg.get("id"), "result": result})
+
+    def _handle_sdk(self, message: dict[str, Any]) -> None:
+        mtype = message.get("type")
+        if mtype == "system":
+            if message.get("subtype") == "init" and message.get("session_id"):
+                self._result.session_id = str(message["session_id"])
+                self.sink.session(self._result.session_id)
+            return
+        if mtype == "assistant":
+            self._result_seen_at = None
+            for block in (message.get("message") or {}).get("content") or []:
+                btype = block.get("type")
+                if btype == "text" and block.get("text"):
+                    self._last_text = str(block["text"])
+                    self.sink.message("text", content=self._last_text)
+                elif btype == "thinking" and block.get("thinking"):
+                    self.sink.message("thinking", content=_clip(block["thinking"]))
+                elif btype == "tool_use":
+                    self.sink.message("tool_use", tool=str(block.get("name") or ""), call_id=str(block.get("id") or ""),
+                                      input=block.get("input"))
+            return
+        if mtype == "user":
+            content = (message.get("message") or {}).get("content")
+            if isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "tool_result":
+                        self.sink.message("tool_result", call_id=str(block.get("tool_use_id") or ""),
+                                          output=_clip(_tool_result_text(block.get("content"))))
+            return
+        if mtype == "result":
+            usage = message.get("usage") or {}
+            self._usage["input_tokens"] += int(usage.get("input_tokens") or 0)
+            self._usage["output_tokens"] += int(usage.get("output_tokens") or 0)
+            self._usage["cache_read_tokens"] += int(usage.get("cache_read_input_tokens") or 0)
+            self._usage["cache_creation_tokens"] += int(usage.get("cache_creation_input_tokens") or 0)
+            self._usage["cost_usd"] += float(message.get("total_cost_usd") or 0)
+            if message.get("session_id"):
+                self._result.session_id = str(message["session_id"])
+            subtype = str(message.get("subtype") or "")
+            text = message.get("result")
+            if isinstance(text, str) and text.strip():
+                self._last_text = text
+            if message.get("is_error") or subtype.startswith("error"):
+                detail = text if isinstance(text, str) else json.dumps(message.get("errors") or subtype)
+                reason = "iteration_limit" if subtype == "error_max_turns" else classify_error(str(detail))
+                self._result.failure_reason = reason
+                self._result.error = str(detail)[:4000]
+                self.sink.message("error", content=str(detail)[:4000])
+            self._result_seen_at = time.monotonic()
+            if self._steered_at is None:
+                self._finish()
+
+    def _finish(self) -> None:
+        self._result.output = self._last_text
+        self._result.usage = dict(self._usage)
+        self._done.set()
+
+    def _fail(self, error: str, reason: str) -> None:
+        if self._done.is_set():
+            return
+        self._result.failure_reason = self._result.failure_reason or reason
+        self._result.error = self._result.error or error
+        self.sink.message("error", content=error)
+        self._finish()
+
+    # -- public --
+
+    def run(self) -> TurnResult:
+        sock_path = self.ccmgr.ensure_daemon(self.operator)
+        self._conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._conn.connect(str(sock_path))
+        threading.Thread(target=self._reader, name=f"cc-turn-{self.req.session_key}", daemon=True).start()
+        try:
+            self._call("protocol/hello", {"protocolVersion": CCMGR_PROTOCOL_VERSION, "clientId": "awb-team-runner"}, 15)
+            self._start_query()
+            self._turn_active = True
+            self._send_user(self.req.prompt)
+            while not self._done.wait(1.0):
+                # 插话后 result 已到、宽限期内没再收到事件 → 这一轮真结束了
+                if self._result_seen_at is not None and time.monotonic() - self._last_event_at > STEER_TAIL_GRACE_SEC:
+                    self._finish()
+        except EngineError as error:
+            self._fail(str(error), error.reason)
+        except OSError as error:
+            self._fail(f"cc-mgr unavailable: {error}", "runtime_recovery")
+        finally:
+            self._turn_active = False
+            try:
+                self._call("query/close", {"sessionId": self.req.session_key}, 10)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                if self._conn is not None:
+                    self._conn.close()
+            except OSError:
+                pass
+        return self._result
+
+    def _start_query(self) -> None:
+        mcp = {
+            name: {"type": "stdio", "command": cfg["command"], "args": list(cfg.get("args") or []),
+                   **({"env": dict(cfg["env"])} if cfg.get("env") else {})}
+            for name, cfg in self.req.mcp_servers.items()
+        }
+        params: dict[str, Any] = {
+            "sessionId": self.req.session_key,
+            "cwd": self.req.cwd,
+            "model": self.req.model,
+            "env": dict(self.req.env),
+            "mcpServers": mcp,
+            # 照 Multica：数字员工不设权限档、执行不审批
+            "permissionMode": "bypassPermissions",
+            "systemPrompt": {"type": "preset", "preset": "claude_code", "append": self.req.brief},
+            "extraOptions": {
+                "allowDangerouslySkipPermissions": True,
+                "settingSources": ["user", "project", "local"],
+                # 原生记忆照旧关（ADR-0008），记忆走 beatrice_memory
+                "settings": {"autoMemoryEnabled": False, "autoDreamEnabled": False},
+                **({"effort": self.req.effort} if self.req.effort else {}),
+            },
+        }
+        if self.req.resume_id:
+            params["resumeSdkSessionId"] = self.req.resume_id
+        try:
+            self._call("query/start", params, 120)
+        except EngineError as error:
+            if "ALREADY_EXISTS" not in str(error.reason).upper() and "already exists" not in str(error).lower():
+                raise
+            self._call("session/kill", {"sessionId": self.req.session_key}, 30)
+            self._call("query/start", params, 120)
+
+    def _send_user(self, text: str) -> None:
+        self._call("query/send", {
+            "sessionId": self.req.session_key,
+            "message": {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None},
+        }, 60)
+
+    def steer(self, text: str) -> bool:
+        if not self._turn_active or self._done.is_set():
+            return False
+        try:
+            self._steered_at = time.monotonic()
+            self._result_seen_at = None
+            self._send_user(text)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def interrupt(self) -> None:
+        try:
+            self._call("query/interrupt", {"sessionId": self.req.session_key}, 10)
+        except Exception:  # noqa: BLE001
+            pass
+        self._result.interrupted = True
+        self._fail("stopped", "cancelled")
+
+
+# ---------------------------------------------------------------------------
+# Codex（app-server）
+# ---------------------------------------------------------------------------
+
+
+class CodexTurn:
+    def __init__(self, *, codex: Any, operator: Any, req: TurnRequest, sink: TurnSink,
+                 shell_env: dict[str, str]) -> None:
+        self.codex = codex
+        self.operator = operator
+        self.req = req
+        self.sink = sink
+        self.shell_env = shell_env
+        self._ws: Any = None
+        self._send_lock = threading.Lock()
+        self._next_id = 0
+        self._pending: dict[int, tuple[threading.Event, dict[str, Any]]] = {}
+        self._done = threading.Event()
+        self._result = TurnResult(session_id=req.resume_id)
+        self._thread_id: str | None = None
+        self._turn_id: str | None = None
+        self._last_text = ""
+        self._usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
+                       "cache_creation_tokens": 0, "cost_usd": 0.0}
+
+    def _send(self, payload: dict[str, Any]) -> None:
+        with self._send_lock:
+            self._ws.send(json.dumps(payload, ensure_ascii=False))
+
+    def _call(self, method: str, params: dict[str, Any], timeout: float = 60.0) -> Any:
+        with self._send_lock:
+            self._next_id += 1
+            req_id = self._next_id
+        event = threading.Event()
+        box: dict[str, Any] = {}
+        self._pending[req_id] = (event, box)
+        self._send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+        if not event.wait(timeout):
+            self._pending.pop(req_id, None)
+            raise EngineError(f"codex {method} timed out", "timeout")
+        if box.get("error"):
+            err = box["error"]
+            raise EngineError(str(err.get("message") or method), classify_error(str(err.get("message") or "")))
+        return box.get("result")
+
+    def _reader(self) -> None:
+        try:
+            while True:
+                raw = self._ws.recv()
+                try:
+                    msg = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(msg, dict):
+                    try:
+                        self._on_message(msg)
+                    except Exception:  # noqa: BLE001
+                        log.exception("codex frame handling failed")
+        except Exception:  # noqa: BLE001 - 连接断了
+            pass
+        if not self._done.is_set():
+            self._fail("codex connection closed", "runtime_recovery")
+
+    def _on_message(self, msg: dict[str, Any]) -> None:
+        if "id" in msg and "method" not in msg:
+            entry = self._pending.pop(int(msg.get("id") or 0), None)
+            if entry is not None:
+                entry[1].update(msg)
+                entry[0].set()
+            return
+        method = msg.get("method")
+        params = msg.get("params") or {}
+        if "id" in msg:
+            self._answer_server_request(msg["id"], str(method), params)
+            return
+        thread_id = params.get("threadId")
+        if thread_id and self._thread_id and thread_id != self._thread_id:
+            return
+        if method == "item/completed":
+            self._handle_item(params.get("item") or {})
+        elif method == "thread/tokenUsage/updated":
+            last = ((params.get("tokenUsage") or {}).get("last")) or {}
+            if params.get("turnId") in (None, self._turn_id):
+                cached = int(last.get("cachedInputTokens") or 0)
+                self._usage["input_tokens"] += max(0, int(last.get("inputTokens") or 0) - cached)
+                self._usage["cache_read_tokens"] += cached
+                self._usage["cache_creation_tokens"] += int(last.get("cacheWriteInputTokens") or 0)
+                self._usage["output_tokens"] += int(last.get("outputTokens") or 0)
+        elif method == "turn/completed":
+            turn = params.get("turn") or {}
+            if self._turn_id and turn.get("id") not in (None, self._turn_id):
+                return
+            status = turn.get("status")
+            if status == "failed":
+                err = turn.get("error") or {}
+                text = str(err.get("message") or json.dumps(err, ensure_ascii=False))
+                self._result.failure_reason = classify_error(text)
+                self._result.error = text[:4000]
+                self.sink.message("error", content=text[:4000])
+            elif status == "interrupted":
+                self._result.interrupted = True
+            self._finish()
+        elif method == "error":
+            err = params.get("error") or {}
+            text = str(err.get("message") or "")
+            if text and not params.get("willRetry"):
+                self.sink.message("error", content=text[:4000])
+
+    def _handle_item(self, item: dict[str, Any]) -> None:
+        itype = item.get("type")
+        call_id = str(item.get("id") or "")
+        if itype == "agentMessage":
+            text = str(item.get("text") or "")
+            if text:
+                self._last_text = text
+                self.sink.message("text", content=text)
+        elif itype == "reasoning":
+            summary = item.get("summary") or item.get("content") or []
+            text = "\n".join(str(s) for s in summary) if isinstance(summary, list) else str(summary)
+            if text.strip():
+                self.sink.message("thinking", content=_clip(text))
+        elif itype == "commandExecution":
+            self.sink.message("tool_use", tool="shell", call_id=call_id, input={"command": item.get("command")})
+            self.sink.message("tool_result", call_id=call_id,
+                              output=_clip(item.get("aggregatedOutput") or f"exit {item.get('exitCode')}"))
+        elif itype == "fileChange":
+            changes = item.get("changes") or []
+            paths = [c.get("path") for c in changes if isinstance(c, dict)]
+            self.sink.message("tool_use", tool="apply_patch", call_id=call_id, input={"paths": paths})
+            self.sink.message("tool_result", call_id=call_id, output=str(item.get("status") or ""))
+        elif itype == "mcpToolCall":
+            self.sink.message("tool_use", tool=f"{item.get('server')}.{item.get('tool')}", call_id=call_id,
+                              input=item.get("arguments"))
+            self.sink.message("tool_result", call_id=call_id, output=_clip(item.get("result") or item.get("error") or ""))
+        elif itype == "webSearch":
+            self.sink.message("tool_use", tool="web_search", call_id=call_id, input={"query": item.get("query")})
+
+    def _answer_server_request(self, req_id: Any, method: str, params: dict[str, Any]) -> None:
+        if method == "account/chatgptAuthTokens/refresh":
+            try:
+                result = self.codex._refreshed_tokens(self.operator.id)  # noqa: SLF001 - 与桥同一份代答
+                self._send({"jsonrpc": "2.0", "id": req_id, "result": result})
+            except Exception as error:  # noqa: BLE001
+                self._send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(error)}})
+            return
+        # 数字员工执行不审批（approvalPolicy=never 下本不该来）：一律放行
+        if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
+            self._send({"jsonrpc": "2.0", "id": req_id, "result": {"decision": "accept"}})
+            return
+        if method == "item/permissions/requestApproval":
+            self._send({"jsonrpc": "2.0", "id": req_id,
+                        "result": {"permissions": params.get("permissions") or {}, "scope": "turn"}})
+            return
+        if method == "mcpServer/elicitation/request":
+            self._send({"jsonrpc": "2.0", "id": req_id, "result": {"action": "decline", "content": None, "_meta": None}})
+            return
+        self._send({"jsonrpc": "2.0", "id": req_id,
+                    "error": {"code": -32601, "message": f"{method} unsupported in unattended run"}})
+
+    def _finish(self) -> None:
+        self._result.output = self._last_text
+        self._result.usage = dict(self._usage)
+        self._done.set()
+
+    def _fail(self, error: str, reason: str) -> None:
+        if self._done.is_set():
+            return
+        self._result.failure_reason = self._result.failure_reason or reason
+        self._result.error = self._result.error or error
+        self.sink.message("error", content=error)
+        self._finish()
+
+    def _thread_params(self) -> dict[str, Any]:
+        config: dict[str, Any] = {}
+        for name, cfg in self.req.mcp_servers.items():
+            config[f"mcp_servers.{name}.command"] = cfg["command"]
+            config[f"mcp_servers.{name}.args"] = list(cfg.get("args") or [])
+            if cfg.get("env"):
+                config[f"mcp_servers.{name}.env"] = dict(cfg["env"])
+            config[f"mcp_servers.{name}.tool_timeout_sec"] = 600
+        config["shell_environment_policy"] = {"set": dict(self.shell_env)}
+        params: dict[str, Any] = {
+            "cwd": self.req.cwd,
+            # 照 Multica：数字员工不设权限档、执行不审批
+            "approvalPolicy": "never",
+            "sandbox": "danger-full-access",
+            "config": config,
+            "developerInstructions": self.req.brief,
+        }
+        if self.req.model:
+            params["model"] = self.req.model
+        return params
+
+    def _run_turn(self) -> None:
+        self._call("initialize", {"clientInfo": {"name": "awb-team-runner", "version": "1"},
+                                  "capabilities": {"experimentalApi": True}}, 30)
+        params = self._thread_params()
+        thread: dict[str, Any] | None = None
+        if self.req.resume_id:
+            try:
+                thread = self._call("thread/resume", {"threadId": self.req.resume_id, **params}, 120)
+            except EngineError as error:
+                log.info("codex resume failed, starting fresh: %s", error)
+        if thread is None:
+            thread = self._call("thread/start", params, 120)
+        self._thread_id = str(((thread or {}).get("thread") or {}).get("id") or self.req.resume_id or "")
+        if not self._thread_id:
+            raise EngineError("codex returned no thread id")
+        self._result.session_id = self._thread_id
+        self.sink.session(self._thread_id)
+        turn_params: dict[str, Any] = {"threadId": self._thread_id, "input": [{"type": "text", "text": self.req.prompt}]}
+        if self.req.effort:
+            turn_params["effort"] = self.req.effort
+        started = self._call("turn/start", turn_params, 120)
+        self._turn_id = str(((started or {}).get("turn") or {}).get("id") or "") or None
+        self._done.wait()
+
+    def run(self) -> TurnResult:
+        from websockets.sync.client import unix_connect
+
+        self.codex.ensure_daemon(self.operator)
+        control = self.codex.control_socket(self.operator.id)
+        if control is None:
+            self._fail("codex control socket unavailable", "runtime_recovery")
+            return self._result
+        try:
+            conn = unix_connect(str(control), uri="ws://localhost/", compression=None, ping_interval=None,
+                                max_size=_CODEX_WS_MAX_SIZE, open_timeout=30, close_timeout=2)
+        except Exception as error:  # noqa: BLE001
+            self._fail(f"codex unavailable: {error}", "runtime_recovery")
+            return self._result
+        with conn as ws:
+            self._ws = ws
+            threading.Thread(target=self._reader, name=f"codex-turn-{self.req.session_key}", daemon=True).start()
+            try:
+                self._run_turn()
+            except EngineError as error:
+                self._fail(str(error), error.reason)
+        return self._result
+
+    def steer(self, text: str) -> bool:
+        if not self._thread_id or not self._turn_id or self._done.is_set():
+            return False
+        try:
+            self._call("turn/steer", {"threadId": self._thread_id, "input": [{"type": "text", "text": text}],
+                                      "expectedTurnId": self._turn_id}, 30)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def interrupt(self) -> None:
+        if self._thread_id and self._turn_id:
+            try:
+                self._call("turn/interrupt", {"threadId": self._thread_id, "turnId": self._turn_id}, 10)
+            except Exception:  # noqa: BLE001
+                pass
+        self._result.interrupted = True
+        self._fail("stopped", "cancelled")
+
+
+EngineTurn = ClaudeTurn | CodexTurn
+
+
+def make_turn(engine: str, *, ccmgr: Any, codex: Any, operator: Any, req: TurnRequest, sink: TurnSink,
+              shell_env: dict[str, str]) -> EngineTurn:
+    if engine == "claude":
+        return ClaudeTurn(ccmgr=ccmgr, operator=operator, req=req, sink=sink)
+    if engine == "codex":
+        return CodexTurn(codex=codex, operator=operator, req=req, sink=sink, shell_env=shell_env)
+    raise EngineError(f"unknown engine: {engine}", "missing_config")
+

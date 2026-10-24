@@ -1,0 +1,533 @@
+"""第 6 项（节点侧）：无人值守运行驱动。
+
+长轮询控制面 ``/team/node/v1/poll`` 领运行（及插话、停止命令）→ 以数字员工的 operator 身份
+准备工位 → 起 / 续会话跑一轮（engines.py）→ 回报执行日志、会话 id、用量、结果。
+桌面不在线也照样跑完。额度闸、隔离（spawn_as_operator / 每 operator 的 daemon）、空闲回收沿用现有的。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import shutil
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from awb_node.team.engines import EngineError, TurnRequest, TurnResult, make_turn
+
+log = logging.getLogger("awb.team.runner")
+
+POLL_WAIT_SEC = 25
+MESSAGE_FLUSH_SEC = 0.5
+MCP_TEAM_SCRIPT = "/opt/awb/libexec/awb-team-mcp.py"
+MCP_SSH_BUNDLE = "/opt/awb/cc-mgr/beatrice-ssh.cjs"
+MCP_MEMORY_BUNDLE = "/opt/awb/cc-mgr/beatrice-memory.cjs"
+#: 自定义环境变量不得覆盖的键（凭证由平台注入，PATH/HOME 由隔离层定）
+_ENV_DENY_PREFIX = ("ANTHROPIC_", "CLAUDE_", "CODEX_", "OPENAI_", "AWB_", "XDT_")
+_ENV_DENY = {"PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "SHELL"}
+_SLUG_RE = re.compile(r"[^a-z0-9-]+")
+
+
+def _memory_rules() -> str:
+    try:
+        return (Path(__file__).with_name("memory_prompt.md")).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def filter_custom_env(env: dict[str, Any]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for key, value in (env or {}).items():
+        k = str(key)
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k) or k in _ENV_DENY or k.startswith(_ENV_DENY_PREFIX):
+            continue
+        out[k] = str(value)
+    return out
+
+
+def skill_slug(name: str) -> str:
+    slug = _SLUG_RE.sub("-", (name or "skill").lower()).strip("-")
+    return slug or "skill"
+
+
+class CPClient:
+    def __init__(self, settings: Any, credential: str) -> None:
+        self.base = str(getattr(settings, "control_plane_url", "") or "").rstrip("/")
+        self.node_id = str(getattr(settings, "node_id", "") or "")
+        self.credential = credential
+
+    def _headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.credential}", "X-Node-Id": self.node_id,
+                "Content-Type": "application/json"}
+
+    def post(self, path: str, body: dict[str, Any], *, timeout: float = 30.0) -> Any:
+        request = urllib.request.Request(
+            f"{self.base}/team{path}", data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers=self._headers(), method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                payload = json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as error:
+            try:
+                payload = json.loads(error.read() or b"{}")
+            except ValueError:
+                payload = {}
+            raise CPError(str(payload.get("error") or f"HTTP {error.code}"), str(payload.get("code") or ""),
+                          error.code, payload.get("data")) from error
+        return payload.get("result") if isinstance(payload, dict) else payload
+
+    def download(self, path: str, target: Path, *, timeout: float = 300.0) -> None:
+        request = urllib.request.Request(f"{self.base}/team{path}", headers=self._headers(), method="GET")
+        with urllib.request.urlopen(request, timeout=timeout) as response, target.open("wb") as fh:
+            shutil.copyfileobj(response, fh)
+
+
+class CPError(RuntimeError):
+    def __init__(self, message: str, code: str = "", status: int = 0, data: Any = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status = status
+        self.data = data
+
+
+class MessageSink:
+    """执行日志批量回报（约每 0.5 秒一批）；会话 id 一拿到就回报（停在半路也能续接）。"""
+
+    def __init__(self, cp: CPClient, run_id: str) -> None:
+        self.cp = cp
+        self.run_id = run_id
+        self._buf: list[dict[str, Any]] = []
+        self._lock = threading.Lock()
+        self._seq = 0
+        self._stop = threading.Event()
+        self.session_id: str | None = None
+        self.work_dir: str | None = None
+        self._thread = threading.Thread(target=self._loop, name=f"team-msgs-{run_id[-8:]}", daemon=True)
+        self._thread.start()
+
+    def message(self, type: str, *, tool: str = "", call_id: str = "", content: str = "",
+                input: Any = None, output: str = "") -> None:
+        with self._lock:
+            self._seq += 1
+            self._buf.append({"seq": self._seq, "type": type, "tool": tool, "call_id": call_id,
+                              "content": content, "input": input, "output": output})
+
+    def session(self, session_id: str) -> None:
+        self.session_id = session_id
+        try:
+            self.cp.post(f"/node/v1/runs/{self.run_id}/session", {"session_id": session_id, "work_dir": self.work_dir})
+        except Exception:  # noqa: BLE001 - 结束时还会再报一次
+            log.warning("team run %s: session report failed", self.run_id)
+
+    def flush(self) -> None:
+        with self._lock:
+            batch, self._buf = self._buf, []
+        if not batch:
+            return
+        try:
+            self.cp.post(f"/node/v1/runs/{self.run_id}/messages", {"messages": batch})
+        except Exception:  # noqa: BLE001 - 放回去下次再发
+            with self._lock:
+                self._buf = batch + self._buf
+
+    def _loop(self) -> None:
+        while not self._stop.wait(MESSAGE_FLUSH_SEC):
+            self.flush()
+
+    def close(self) -> None:
+        self._stop.set()
+        self.flush()
+
+
+class RunExecution(threading.Thread):
+    def __init__(self, runner: "TeamRunner", payload: dict[str, Any]) -> None:
+        super().__init__(name=f"team-run-{str(payload.get('run_id'))[-8:]}", daemon=True)
+        self.runner = runner
+        self.payload = payload
+        self.run_id = str(payload["run_id"])
+        self.status = "dispatched"
+        self.turn: Any = None
+        self.cancelled = threading.Event()
+        self._pending_steers: list[tuple[str, str]] = []
+
+    # -- 外部命令 --
+
+    def cancel(self) -> None:
+        self.cancelled.set()
+        if self.turn is not None:
+            self.turn.interrupt()
+
+    def steer(self, supplement_id: str, text: str) -> None:
+        if self.turn is None:
+            self._pending_steers.append((supplement_id, text))
+            return
+        delivered = bool(self.turn.steer(text))
+        self._ack(supplement_id, delivered, None if delivered else "turn_not_started")
+
+    def _ack(self, supplement_id: str, delivered: bool, error: str | None) -> None:
+        try:
+            self.runner.cp.post(f"/node/v1/supplements/{supplement_id}/ack", {"delivered": delivered, "error": error})
+        except Exception:  # noqa: BLE001
+            log.warning("team supplement ack failed: %s", supplement_id)
+
+    # -- 执行 --
+
+    def run(self) -> None:
+        sink = MessageSink(self.runner.cp, self.run_id)
+        result: TurnResult | None = None
+        node_session_id: str | None = None
+        cwd: str | None = None
+        branch: str | None = None
+        op = None
+        try:
+            op = self.runner.operator_for(self.payload)
+            prepared = self.runner.prepare_workspace(op, self.payload)
+            cwd, branch = prepared["cwd"], prepared.get("branch")
+            sink.work_dir = cwd
+            node_session_id = self.runner.create_session(op, prepared["workspace"], self.payload)
+            self.runner.ensure_quota(op)
+            if self.cancelled.is_set():
+                raise EngineError("stopped", "cancelled")
+            self.runner.cp.post(f"/node/v1/runs/{self.run_id}/start",
+                                {"node_session_id": node_session_id, "work_dir": cwd, "branch_name": branch})
+            self.status = "running"
+            req = self.runner.build_turn_request(op, self.payload, cwd=cwd, node_session_id=node_session_id,
+                                                 ssh=prepared.get("ssh"))
+            self.turn = make_turn(
+                self.payload["engine"], ccmgr=self.runner.ccmgr, codex=self.runner.codex, operator=op, req=req,
+                sink=sink, shell_env={**req.env},
+            )
+            for sup_id, text in self._pending_steers:
+                threading.Timer(2.0, lambda s=sup_id, t=text: self.steer(s, t)).start()
+            self._pending_steers.clear()
+            result = self.turn.run()
+        except EngineError as error:
+            result = TurnResult(failure_reason=error.reason, error=str(error))
+        except CPError as error:
+            result = TurnResult(failure_reason="runtime_recovery", error=f"control plane: {error}")
+        except Exception as error:  # noqa: BLE001 - 一次运行出错不能拖垮节点
+            log.exception("team run %s crashed", self.run_id)
+            result = TurnResult(failure_reason="environment_prepare_failed", error=str(error))
+        finally:
+            sink.close()
+        assert result is not None
+        if result.session_id is None:
+            result.session_id = sink.session_id
+        if op is not None and node_session_id:
+            self.runner.record_usage(op, node_session_id, self.payload, result)
+        if branch and cwd and op is not None:
+            self.runner.commit_leftovers(op, cwd, self.payload)
+        body = {"session_id": result.session_id, "work_dir": cwd, "usage": result.usage, "branch_name": branch}
+        try:
+            if self.cancelled.is_set() or result.interrupted:
+                self.runner.cp.post(f"/node/v1/runs/{self.run_id}/complete", {**body, "output": result.output})
+            elif result.failure_reason:
+                self.runner.cp.post(f"/node/v1/runs/{self.run_id}/fail",
+                                    {**body, "failure_reason": result.failure_reason, "error": result.error or ""})
+            else:
+                self.runner.cp.post(f"/node/v1/runs/{self.run_id}/complete", {**body, "output": result.output})
+        except Exception:  # noqa: BLE001 - 报不上去：CP 会按节点没报判 runtime_recovery 重试
+            log.exception("team run %s: final report failed", self.run_id)
+        self.status = "finished"
+
+
+class TeamRunner:
+    def __init__(self, *, settings: Any, store: Any, ccmgr: Any, codex: Any, credential: str) -> None:
+        self.settings = settings
+        self.store = store
+        self.ccmgr = ccmgr
+        self.codex = codex
+        self.cp = CPClient(settings, credential)
+        self.executions: dict[str, RunExecution] = {}
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    # -- 轮询 --
+
+    def start(self) -> None:
+        if self._thread is not None or not self.cp.base or not self.cp.node_id:
+            return
+        self._thread = threading.Thread(target=self._loop, name="team-runner", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _active(self) -> list[dict[str, str]]:
+        with self._lock:
+            for run_id in [r for r, e in self.executions.items() if e.status == "finished"]:
+                self.executions.pop(run_id, None)
+            return [{"run_id": r, "status": e.status} for r, e in self.executions.items()]
+
+    def _loop(self) -> None:
+        backoff = 1.0
+        while not self._stop.is_set():
+            try:
+                result = self.cp.post("/node/v1/poll", {"runs": self._active(), "wait_sec": POLL_WAIT_SEC},
+                                      timeout=POLL_WAIT_SEC + 15)
+                backoff = 1.0
+                for command in (result or {}).get("commands") or []:
+                    self.handle(command)
+            except Exception as error:  # noqa: BLE001
+                log.warning("team poll failed: %s", error)
+                self._stop.wait(backoff)
+                backoff = min(backoff * 2, 30.0)
+
+    def handle(self, command: dict[str, Any]) -> None:
+        kind = command.get("type")
+        if kind == "run":
+            payload = command.get("run") or {}
+            execution = RunExecution(self, payload)
+            with self._lock:
+                self.executions[execution.run_id] = execution
+            execution.start()
+        elif kind == "cancel":
+            with self._lock:
+                execution = self.executions.get(str(command.get("run_id")))
+            if execution is not None:
+                execution.cancel()
+        elif kind == "steer":
+            with self._lock:
+                execution = self.executions.get(str(command.get("run_id")))
+            if execution is None:
+                return
+            execution.steer(str(command.get("supplement_id")), str(command.get("text") or command.get("content") or ""))
+
+    # -- 准备 --
+
+    def operator_for(self, payload: dict[str, Any]) -> Any:
+        from awb_common.isolation import ensure_os_tree
+
+        user_id = str((payload.get("employee") or {}).get("user_id") or "")
+        op = self.store.get_operator(user_id)
+        if op is None or not op.active:
+            raise EngineError("digital employee is not provisioned on this node", "environment_prepare_failed")
+        ensure_os_tree(op, self.settings)
+        return op
+
+    def _workspace(self, op: Any, name: str) -> Any:
+        ws = self.store.get_workspace(op, name)
+        return ws if ws is not None else self.store.create_workspace(op, name)
+
+    def prepare_workspace(self, op: Any, payload: dict[str, Any]) -> dict[str, Any]:
+        spec = payload.get("workspace") or {}
+        kind = spec.get("type") or "scratch"
+        name = str(spec.get("workspace") or f"team-run-{payload['run_id'][-12:]}")
+        self.materialize_skills(op, payload.get("skills") or [])
+        if kind == "git":
+            from awb_node.team import repos
+
+            info = repos.prepare_project_workspace(
+                self.settings, self.store, op, workspace=name, source="git",
+                git_url=spec.get("git_url"), ref=spec.get("ref") or None,
+                env=filter_custom_env(payload.get("env") or {}),
+            )
+            branch = spec.get("branch")
+            cwd = str(info["path"])
+            if branch and info.get("is_git"):
+                cwd = str(repos.ensure_issue_worktree(self.settings, op, info["path"], branch,
+                                                      base_ref=spec.get("ref") or None))
+            return {"cwd": cwd, "workspace": self._workspace(op, name), "branch": branch}
+        if kind == "dir":
+            from awb_node.team import repos
+
+            blob_path = None
+            source = spec.get("source") or "empty"
+            if source == "upload" and spec.get("blob_id"):
+                tmp = Path(op.home_dir) / "tmp" / f"team-{payload['run_id'][-12:]}.zip"
+                tmp.parent.mkdir(parents=True, exist_ok=True)
+                self.cp.download(f"/node/v1/blobs/{spec['blob_id']}", tmp)
+                blob_path = tmp
+            info = repos.prepare_project_workspace(self.settings, self.store, op, workspace=name, source=source,
+                                                   blob_path=blob_path)
+            if blob_path is not None:
+                blob_path.unlink(missing_ok=True)
+            return {"cwd": str(info["path"]), "workspace": self._workspace(op, name)}
+        ws = self._workspace(op, name)
+        out: dict[str, Any] = {"cwd": str(ws.path), "workspace": ws}
+        if kind == "ssh":
+            out["ssh"] = spec.get("ssh") or {}
+        return out
+
+    def materialize_skills(self, op: Any, skills: list[dict[str, Any]]) -> None:
+        """团队空间 Skills 落到数字员工 user scope 的原生目录：~/.agents/skills/team-<slug>（Codex 经
+        codex-home 链接可见）+ ~/.claude/skills/team-<slug> 链接（Claude）。不在本次清单的 team-* 清掉。"""
+        from awb_common.ownership import chown_path_to_operator
+
+        home = Path(op.home_dir)
+        agents_dir = home / ".agents" / "skills"
+        claude_dir = home / ".claude" / "skills"
+        agents_dir.mkdir(parents=True, exist_ok=True)
+        claude_dir.mkdir(parents=True, exist_ok=True)
+        wanted: set[str] = set()
+        for skill in skills:
+            slug = "team-" + skill_slug(str(skill.get("name") or ""))
+            wanted.add(slug)
+            target = agents_dir / slug
+            if target.exists() and not target.is_symlink():
+                shutil.rmtree(target)
+            target.mkdir(parents=True, exist_ok=True)
+            files = {"SKILL.md": str(skill.get("content") or "")}
+            for f in skill.get("files") or []:
+                rel = str(f.get("path") or "").lstrip("/")
+                if rel and rel != "SKILL.md" and ".." not in Path(rel).parts:
+                    files[rel] = str(f.get("content") or "")
+            for rel, content in files.items():
+                path = target / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            link = claude_dir / slug
+            if link.is_symlink() or link.exists():
+                if link.is_symlink() or link.is_file():
+                    link.unlink()
+                else:
+                    shutil.rmtree(link)
+            link.symlink_to(target)
+            for path in [target, *target.rglob("*")]:
+                chown_path_to_operator(path, uid=op.unix_uid, gid=op.unix_gid,
+                                       mode=0o755 if path.is_dir() else 0o644)
+            chown_path_to_operator(link, uid=op.unix_uid, gid=op.unix_gid)
+        for base in (agents_dir, claude_dir):
+            for entry in base.iterdir():
+                if entry.name.startswith("team-") and entry.name not in wanted:
+                    if entry.is_symlink() or entry.is_file():
+                        entry.unlink()
+                    else:
+                        shutil.rmtree(entry, ignore_errors=True)
+
+    def create_session(self, op: Any, workspace: Any, payload: dict[str, Any]) -> str:
+        title = f"[team] {payload.get('kind')} {payload.get('issue_id') or payload.get('chat_id') or payload['run_id']}"
+        row = self.store.create_session(op, workspace, title=title[:200], engine=payload["engine"])
+        return str(row["id"])
+
+    def ensure_quota(self, op: Any) -> None:
+        from awb_common.quota.token import TokenQuotaError, ensure_can_send
+
+        try:
+            ensure_can_send(op, self.store)
+        except TokenQuotaError as error:
+            raise EngineError(str(error), "agent_error.provider_quota_limit") from error
+
+    def build_turn_request(self, op: Any, payload: dict[str, Any], *, cwd: str, node_session_id: str,
+                           ssh: dict[str, Any] | None) -> TurnRequest:
+        from awb_common.isolation import _host_bin
+        from awb_node.session.operator_path import resolve_operator_path
+
+        engine = payload["engine"]
+        env = filter_custom_env(payload.get("env") or {})
+        env["PATH"] = resolve_operator_path(self.settings, op, engine=engine)
+        python = str(_host_bin("python3") or _host_bin("python") or "python3")
+        port = int(getattr(self.settings, "port", 8788) or 8788)
+        mcp: dict[str, dict[str, Any]] = {
+            "beatrice_team": {
+                "command": python,
+                "args": [MCP_TEAM_SCRIPT],
+                "env": {"BEATRICE_TEAM_URL": f"http://127.0.0.1:{port}/internal/team",
+                        "BEATRICE_TEAM_TOKEN": str(payload.get("run_token") or "")},
+            },
+            "beatrice_ssh": {"command": "node", "args": [MCP_SSH_BUNDLE, "--session", node_session_id]},
+        }
+        brief_parts = [str(payload.get("brief") or "")]
+        memory = payload.get("memory") or {}
+        if memory.get("enabled") and memory.get("scope_key"):
+            mcp["beatrice_memory"] = {"command": "node",
+                                      "args": ["--no-warnings", MCP_MEMORY_BUNDLE, "--scope", str(memory["scope_key"])]}
+            rules = _memory_rules()
+            if rules:
+                brief_parts.append(rules)
+            index = self._memory_index(op, str(memory["scope_key"]))
+            if index:
+                brief_parts.append(index)
+        for name, cfg in (payload.get("mcp_servers") or {}).items():
+            if isinstance(cfg, dict) and cfg.get("command") and name not in mcp:
+                mcp[str(name)] = {"command": str(cfg["command"]), "args": [str(a) for a in cfg.get("args") or []],
+                                  "env": {str(k): str(v) for k, v in (cfg.get("env") or {}).items()}}
+        if ssh and ssh.get("host_id"):
+            self._bind_ssh_target(op, node_session_id, str(ssh["host_id"]), str(ssh.get("dir") or ""))
+            brief_parts.append(
+                "## SSH Project\n\n"
+                f"This project lives on the remote machine `{ssh['host_id']}` in `{ssh.get('dir') or '~'}`. "
+                "Your local working directory is only a scratch area: read, edit and run things on the remote "
+                "machine through the `beatrice_ssh` MCP tools (its default target is already set to this host and "
+                "directory)."
+            )
+        resume = payload.get("resume") or {}
+        return TurnRequest(
+            session_key=f"team-{payload['run_id']}",
+            cwd=cwd,
+            model=str(payload.get("model") or ""),
+            prompt=str(payload.get("prompt") or ""),
+            brief="\n\n".join(p for p in brief_parts if p.strip()),
+            env=env,
+            mcp_servers=mcp,
+            resume_id=resume.get("session_id") or None,
+            effort=str(payload.get("effort") or ""),
+        )
+
+    def _memory_index(self, op: Any, scope: str) -> str:
+        try:
+            from awb_node.tools.memory import run_memory_cli
+
+            result = run_memory_cli(self.settings, op, {"op": "index", "scope": scope})
+        except Exception:  # noqa: BLE001 - 记忆读不到不挡执行
+            return ""
+        if isinstance(result, dict):
+            return str(result.get("index") or result.get("content") or "")
+        return str(result or "")
+
+    def _bind_ssh_target(self, op: Any, session_id: str, host: str, cwd: str) -> None:
+        from awb_common.ownership import chown_path_to_operator
+
+        target = Path(op.home_dir).parent / "state" / "ssh" / "targets" / f"{session_id}.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps({"host": host, **({"cwd": cwd} if cwd.startswith("/") else {})}), encoding="utf-8")
+        target.parent.chmod(0o700)
+        target.chmod(0o600)
+        chown_path_to_operator(target.parent, uid=op.unix_uid, gid=op.unix_gid)
+        chown_path_to_operator(target, uid=op.unix_uid, gid=op.unix_gid)
+
+    def record_usage(self, op: Any, node_session_id: str, payload: dict[str, Any], result: TurnResult) -> None:
+        usage = result.usage or {}
+        tokens = sum(int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_tokens",
+                                                       "cache_creation_tokens"))
+        if not tokens:
+            return
+        try:
+            self.store.record_usage(
+                op, input_tokens=int(usage.get("input_tokens") or 0), output_tokens=int(usage.get("output_tokens") or 0),
+                cache_read_tokens=int(usage.get("cache_read_tokens") or 0),
+                cache_creation_tokens=int(usage.get("cache_creation_tokens") or 0),
+                total_cost_usd=float(usage.get("cost_usd") or 0) or None, model=str(payload.get("model") or "") or None,
+                session_id=node_session_id, resume_id=result.session_id,
+            )
+            from awb_common.quota.token import current_window, record
+
+            record(op, self.store, tokens=tokens, window_start=current_window()[0])
+        except Exception:  # noqa: BLE001 - 记账失败不影响回报
+            log.exception("team run %s: usage record failed", payload.get("run_id"))
+
+    def commit_leftovers(self, op: Any, cwd: str, payload: dict[str, Any]) -> None:
+        """照 Multica：worktree 移除前把数字员工没提交的改动提交到它的分支上，不静默丢东西。"""
+        try:
+            from awb_node.team import repos
+
+            commit = getattr(repos, "commit_leftovers", None)
+            if commit is not None:
+                commit(self.settings, op, cwd, message=f"Beatrice: uncommitted changes from run {payload['run_id']}")
+        except Exception:  # noqa: BLE001
+            log.exception("team run %s: commit leftovers failed", payload.get("run_id"))
+
+    # -- 回环工具代理（MCP → 节点 → CP） --
+
+    def proxy_tool(self, body: dict[str, Any]) -> Any:
+        if body.get("list"):
+            return self.cp.post("/node/v1/tools/list", {"token": body.get("token"), "category": body.get("category")})
+        return self.cp.post("/node/v1/tool", {"token": body.get("token"), "name": body.get("name"),
+                                              "args": body.get("args") or {}}, timeout=120)

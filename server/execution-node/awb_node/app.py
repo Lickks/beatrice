@@ -641,6 +641,16 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         asyncio.create_task(codex_login_renew_loop())
         if str(getattr(settings, "control_plane_url", "") or ""):
             await node_agent.start()
+            if os.environ.get("AWB_TEAM_RUNNER", "1") != "0":
+                from awb_node.node_credential import resolve_credential
+                from awb_node.team.runner import TeamRunner
+
+                team_runner = TeamRunner(
+                    settings=settings, store=store, ccmgr=ccmgr, codex=codex_host,
+                    credential=await asyncio.to_thread(resolve_credential, settings),
+                )
+                app.state.team_runner = team_runner
+                team_runner.start()
 
     @app.on_event("shutdown")
     async def shutdown() -> None:
@@ -663,6 +673,30 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     def _loopback_client(request: Request) -> bool:
         host = request.client.host if request.client else ""
         return host in {"127.0.0.1", "::1", "localhost", "testclient"}
+
+    @app.post("/internal/team/{action}")
+    async def team_tool_proxy(action: str, request: Request, payload: dict = Body(default_factory=dict)) -> Any:
+        """数字员工沙箱里的 MCP（awb-team-mcp.py）经回环转发工具调用到控制面。
+
+        只收本机回环；身份由控制面按运行令牌认定，这里不做也不信任任何身份声明。
+        """
+        if not _loopback_client(request):
+            raise HTTPException(status_code=403, detail={"error": "loopback only", "code": "team_proxy_forbidden"})
+        runner = getattr(app.state, "team_runner", None)
+        if runner is None:
+            return JSONResponse(status_code=503, content={"error": "team runner not started", "code": "team_unavailable"})
+        from awb_node.team.runner import CPError
+
+        body = dict(payload or {})
+        if action == "tools/list" or action == "list":
+            body["list"] = True
+        elif action != "tool":
+            raise HTTPException(status_code=404, detail={"error": "unknown action", "code": "not_found"})
+        try:
+            return {"result": await asyncio.to_thread(runner.proxy_tool, body)}
+        except CPError as error:
+            return JSONResponse(status_code=error.status or 502,
+                                content={"error": str(error), "code": error.code, "data": error.data})
 
     @app.post("/internal/claude/oauth/refresh")
     async def claude_oauth_refresh(
