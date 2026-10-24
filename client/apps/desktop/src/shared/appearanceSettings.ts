@@ -72,11 +72,32 @@ export const APPEARANCE_LIMITS = {
   wallpaperBlur: { min: 0, max: 20, step: 1 },
 } as const;
 
+/** Picker order: Beatrice scenes first, then offline stills bundled with the app. */
 export const WALLPAPER_IDS = [
   'none',
   'cindy-window',
   'cindy-studio',
   'cindy-dream',
+  'wheatfield-watch',
+  'teacup-cat',
+  'moon-solitude',
+  'night-launch',
+  'stardust-vortex',
+  'silent-orbits',
+  'dune-dawn',
+  'planet-dawn',
+  'neon-valley',
+  'silent-circuit',
+  'indigo-folds',
+  'cloud-roaming',
+  'dune-sphere',
+  'ocean-clouds',
+  'blush-leaves',
+  'white-wilderness',
+  'rose-quartz',
+  'silver-veins',
+  'dawn-arc',
+  'tidal-lines',
   'custom',
 ] as const;
 export type WallpaperId = (typeof WALLPAPER_IDS)[number];
