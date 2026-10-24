@@ -382,7 +382,7 @@ class RunService:
 
     def cancel(self, session: Session, run_id: str, *, actor_type: str, actor_id: str) -> bool:
         """停止。排队中的直接取消；已领出去的标取消，节点下一次长轮询收到 cancel 命令。"""
-        run = session.get(tm.TeamRun, run_id)
+        run = session.get(tm.TeamRun, run_id, with_for_update=True, populate_existing=True)
         if run is None or run.status in TERMINAL:
             return False
         self._set_status(
@@ -492,6 +492,10 @@ class RunService:
             )
             claimed: list[dict[str, Any]] = []
             for run in candidates:
+                # 行锁后再看一眼状态：候选是事务开头读的，期间可能已被停止
+                run = session.get(tm.TeamRun, run.id, with_for_update=True, populate_existing=True)
+                if run is None or run.status not in ("queued", "waiting_local_directory"):
+                    continue
                 spec = self._workspace_spec(session, run)
                 why = self._claimable(session, run, spec.get("lock"))
                 if why == "lock":
@@ -650,7 +654,8 @@ class RunService:
     # ------------------------------------------------------------------
 
     def _node_run(self, session: Session, node_id: str, run_id: str) -> tm.TeamRun:
-        run = session.get(tm.TeamRun, run_id)
+        # 行锁：和「停止」并发时不能拿旧状态覆盖掉 cancelled
+        run = session.get(tm.TeamRun, run_id, with_for_update=True, populate_existing=True)
         if run is None or run.node_id != node_id:
             raise TeamNotFound("run not found", "team_run_not_found")
         return run

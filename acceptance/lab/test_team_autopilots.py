@@ -143,7 +143,10 @@ def test_webhook_trigger(cp: Cp, me: Node) -> None:
             unsigned = hook(path, raw=raw)
             assert unsigned.status == 401 and unsigned.body["status"] == "rejected"
             sig = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
-            assert hook(path, raw=raw, headers={"X-Hub-Signature-256": sig}).body["status"] == "accepted"
+            signed = hook(path, raw=raw, headers={"X-Hub-Signature-256": sig}).body
+            # 签名通过即可；60 秒内同标题的任务会按 Multica 的近期去重记成 skipped
+            assert signed["status"] == "accepted" or (
+                signed["status"] == "skipped" and "recent duplicate" in signed.get("reason", "")), signed
             must(team("PUT", f"/autopilots/{ap['id']}/triggers/{trig['id']}/signing-secret", me,
                       {"signing_secret": ""}), "清签名密钥")
             must(team("PATCH", f"/autopilots/{ap['id']}/triggers/{trig['id']}", me,
