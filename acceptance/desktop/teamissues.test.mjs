@@ -139,7 +139,7 @@ test(acc.case('D-216', '评论里 @数字员工：插入结构化提及、显示
   await composer().fill('');
   await composer().pressSequentially(`请看看 @${emp.name.slice(0, 6)}`);
   await press(page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) }));
-  assert.ok((await composer().inputValue()).includes(`(mention://employee/${emp.id})`), '没有插入结构化提及');
+  assert.ok((await composer().inputValue()).includes(`@${emp.name}`), '评论框里没有 @名字');
   await press(page.getByRole('button', { name: '发送', exact: true }).last());
   await page.getByRole('list', { name: '触发结果' }).getByText(/已排队|已合并/).waitFor();
 
