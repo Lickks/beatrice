@@ -241,8 +241,8 @@ describe('viewConfig', () => {
 
 describe('grouping helpers', () => {
   const ctx = {
-    actorName: (t: string, id: string) => ({ 'member:u1': 'Alice', 'employee:e1': 'Bot', 'member:u2': 'Ann' })[`${t}:${id}`] ?? '',
-    projectTitle: (id: string) => ({ pr1: 'Zeta', pr2: 'Apollo' })[id],
+    actorName: (t: string, id: string) => ({ 'member:u1': 'Alice', 'employee:e1': 'Bot', 'member:u2': 'Ann' } as Record<string, string>)[`${t}:${id}`] ?? '',
+    projectTitle: (id: string) => ({ pr1: 'Zeta', pr2: 'Apollo' } as Record<string, string>)[id],
     labels: { noAssignee: 'none-a', noProject: 'none-p', noValue: 'none-v' },
   };
   const mixed = [
