@@ -1,0 +1,107 @@
+"""Team · 数字员工在项目资源上真跑：W-82（Git 资源）、W-83（SSH 资源）（[双]：Claude、Codex 各跑）。
+
+只经控制面 /team/v1 建项目、挂资源、派任务；Git 源是节点容器里临时起的 ``git daemon`` bare 仓库，
+SSH 资源指向 lab 靶机。要 docker exec 起 git daemon、核对靶机文件，只在测试机上跑。
+"""
+
+from __future__ import annotations
+
+import re
+import secrets
+import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+import pytest
+
+from lab import Cp, Node, acc_name, target_sh
+from test_team_employees import TARGET_HOST, TARGET_PASSWORD, TARGET_USER
+from test_team_tools import ENGINES, must, need_docker, new_issue, team, team_space, wait_run
+
+GIT_CONTAINER = "beatrice-node-a"
+
+
+def git_sh(script: str) -> str:
+    p = subprocess.run(["docker", "exec", GIT_CONTAINER, "sh", "-c", script], capture_output=True, text=True,
+                       timeout=60)
+    assert p.returncode == 0, f"{script!r} 失败: {p.stdout}{p.stderr}"
+    return p.stdout.strip()
+
+
+def seg(value: str) -> str:
+    """分支名一段：小写、非字母数字换成 -、最长 30（照 Multica）。"""
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")[:30].rstrip("-")
+
+
+@contextmanager
+def git_daemon() -> Iterator[tuple[str, str]]:
+    """节点容器里起一个可推送的 git daemon，仓库带一个 main 上的初始提交；返回 (git URL, bare 目录)。"""
+    port = 19000 + secrets.randbelow(1000)
+    base = f"/tmp/{acc_name('git')}"
+    bare = f"{base}/repo.git"
+    git_sh(f"set -e; mkdir -p {base}/seed && cd {base}/seed && git init -q -b main"
+           " && git -c user.name=acc -c user.email=acc@example.invalid commit -q --allow-empty -m init"
+           f" && git clone -q --bare {base}/seed {bare}")
+    git_sh(f"git daemon --reuseaddr --base-path={base} --export-all --enable=receive-pack --port={port}"
+           f" --detach --pid-file={base}/daemon.pid {base}")
+    try:
+        yield f"git://{GIT_CONTAINER}:{port}/repo.git", bare
+    finally:
+        git_sh(f"kill $(cat {base}/daemon.pid) 2>/dev/null; rm -rf {base}")
+
+
+@pytest.mark.case("W-82")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_pushes_task_branch_on_git_resource(cp: Cp, me: Node, engine: str) -> None:
+    need_docker()
+    secret = acc_name("w82")
+    with git_daemon() as (url, bare), team_space(cp, me, engine) as (sid, emp):
+        main_before = git_sh(f"git --git-dir={bare} rev-parse main")
+        project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
+        must(team("POST", f"/projects/{project}/resources", me,
+                  {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
+        issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
+                          description=(f"In your working directory (the project's Git checkout), create a file named "
+                                       f"`{secret}.txt` whose only content is `{secret}`, commit it, and push the "
+                                       "current branch to origin. Do nothing else."))
+        run = wait_run(me, issue["id"])
+        assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+        branch = f"agent/{seg(emp['username'])}/{seg(issue['identifier'])}"
+        refs = git_sh(f"git --git-dir={bare} for-each-ref --format='%(refname:short)' refs/heads")
+        assert branch in refs.split(), f"bare 仓库里没有任务分支 {branch}: {refs}"
+        content = git_sh(f"git --git-dir={bare} show {branch}:{secret}.txt")
+        assert content.strip() == secret
+        assert git_sh(f"git --git-dir={bare} rev-parse main") == main_before, "main 被改了"
+
+
+@pytest.mark.case("W-83")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_writes_file_on_ssh_resource(cp: Cp, me: Node, engine: str) -> None:
+    need_docker()
+    secret = acc_name("w83")
+    host_id = acc_name("sshhost")
+    remote_dir = f"/home/{TARGET_USER}/{secret}"
+    assert target_sh(f"mkdir -p {remote_dir}")[0] == 0
+    try:
+        with team_space(cp, me, engine) as (sid, emp):
+            must(team("POST", f"/employees/{emp['id']}/ssh-hosts", me,
+                      {"id": host_id, "host": TARGET_HOST, "port": 22, "user": TARGET_USER, "auth": "password",
+                       "secret": TARGET_PASSWORD}), "登记 SSH 主机")
+            project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
+            must(team("POST", f"/projects/{project}/resources", me,
+                      {"kind": "ssh", "ref": {"host_id": host_id, "dir": remote_dir}}), "挂 SSH 资源")
+            issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
+                              description=(f"Using your SSH tools, on host `{host_id}` write a file "
+                                           f"`{remote_dir}/{secret}.txt` whose only content is `{secret}`. "
+                                           "Do nothing else."))
+            run = wait_run(me, issue["id"])
+            assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+            rc, out = target_sh(f"cat {remote_dir}/{secret}.txt")
+            assert rc == 0 and out.strip() == secret, f"靶机上没有写着暗号的文件: {rc} {out!r:.200}"
+    finally:
+        rc, out = target_sh(f"rm -rf {remote_dir}")
+        assert rc == 0, f"清理靶机目录失败: {out}"
