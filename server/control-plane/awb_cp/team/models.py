@@ -1018,6 +1018,9 @@ class TeamPullRequest(ControlBase):
     #: passed / failed / pending / ''
     ci_state: Mapped[str] = mapped_column(String(16), nullable=False, default="")
     ci_url: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
+    #: ci_state 属于哪个 commit（只在等于 head_sha 时展示）与流水线时间（乱序保护）
+    ci_sha: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    ci_updated_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     merged_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     pr_updated_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
