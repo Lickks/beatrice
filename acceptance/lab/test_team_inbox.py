@@ -44,7 +44,7 @@ def test_assign_mention_comment_notify_and_mute(me: Node, tmp_account) -> None:
         add_member(me, sid, acct.user_id)
         issue = new_issue(me, sid, assignee_type="member", assignee_id=acct.user_id,
                           description=f"acc {m('member', acct.user_id)}")
-        assert kinds(other, sid) == ["issue_assigned", "mentioned"]
+        assert kinds(other, sid) == ["issue_assigned"], "负责人同时被 @ 只收「已分配」一条（照 Multica）"
         assigned = next(i for i in inbox(other, sid) if i["type"] == "issue_assigned")
         assert assigned["issue_identifier"] == issue["identifier"] and assigned["actor_id"] == my_id(me, sid)
         assert inbox(me, sid) == [], "自己的操作不该通知自己"
@@ -59,7 +59,7 @@ def test_assign_mention_comment_notify_and_mute(me: Node, tmp_account) -> None:
         comment(me, issue["id"], "acc 普通评论")
         assert "new_comment" not in kinds(other, sid)
         comment(me, issue["id"], f"acc {m('member', acct.user_id)}")
-        assert kinds(other, sid).count("mentioned") == 2
+        assert kinds(other, sid).count("mentioned") == 1
         # 退订后普通更新不再来，但直接 @ 还来；自己发评论也不会把订阅复活
         must(team("POST", f"/issues/{issue['id']}/unsubscribe", other), "退订")
         must(team("PUT", f"/spaces/{sid}/notification-preferences", other, {"preferences": {}}), "恢复通知偏好")
