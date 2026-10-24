@@ -111,8 +111,6 @@
     "recentRuns": "Recent runs",
     "noRuns": "No runs yet.",
     "noInstructions": "No instructions yet.",
-    "noSkills": "No skills attached.",
-    "skillEnabled": "{{name}} enabled",
     "account": "Account",
     "created": "Created"
   },

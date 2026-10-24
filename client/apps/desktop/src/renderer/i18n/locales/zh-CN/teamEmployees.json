@@ -111,8 +111,6 @@
     "recentRuns": "最近运行",
     "noRuns": "还没有运行。",
     "noInstructions": "还没有指令。",
-    "noSkills": "还没有挂 Skill。",
-    "skillEnabled": "{{name}} 已启用",
     "account": "账号",
     "created": "创建时间"
   },

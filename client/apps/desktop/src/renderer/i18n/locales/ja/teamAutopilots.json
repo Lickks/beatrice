@@ -5,7 +5,6 @@
     "tabs": "Autopilots or wakeups",
     "tabAutopilots": "Autopilots",
     "tabWakeups": "Wakeups",
-    "wakeupsSoon": "Issue wakeups will show up here.",
     "emptyTitle": "No autopilots yet",
     "emptyHint": "Schedule recurring work for your digital employees. Pick a template or start from scratch.",
     "startBlank": "Start from scratch",

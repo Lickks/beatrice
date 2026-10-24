@@ -25,13 +25,14 @@ import {
   InstructionsTab,
   OverviewTab,
   SettingsTab,
-  SkillsTab,
   SshTab,
   type DetailTab,
 } from '../employees/EmployeeTabs';
 import { ENGINE_LABEL, employeeApi, workloadOf, type EmployeeRun, type SpaceMember, type TeamEmployee } from '../employees/types';
 import { isEmployeeEvent, useSpaceMembers } from '../employees/useEmployees';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
+import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
 
 export function EmployeeDetailPage() {
   const { t } = useTranslation('teamEmployees');
@@ -167,10 +168,13 @@ export function EmployeeDetailPage() {
       </nav>
       <div className="px-6 py-5">
         {tab === 'overview' && (
-          <OverviewTab employee={employee} spaceId={spaceId} activeRuns={activeRuns} members={members} />
+          <div className="flex flex-col gap-6">
+            <OverviewTab employee={employee} spaceId={spaceId} activeRuns={activeRuns} members={members} />
+            <EmployeeUsageCard employeeId={employee.id} />
+          </div>
         )}
         {tab === 'instructions' && <InstructionsTab employee={employee} onSaved={setEmployee} />}
-        {tab === 'skills' && <SkillsTab employee={employee} />}
+        {tab === 'skills' && <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={manage} />}
         {tab === 'env' && manage && <EnvTab employee={employee} />}
         {tab === 'ssh' && manage && <SshTab employee={employee} />}
         {tab === 'settings' && <SettingsTab employee={employee} members={members} onSaved={setEmployee} />}

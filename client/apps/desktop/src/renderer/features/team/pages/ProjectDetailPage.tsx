@@ -1,6 +1,6 @@
 /**
- * 项目详情（照 Multica project-detail）：头部（图标、名称、置顶、删除）；主栏是项目内任务（按状态分组），
- * 可就地新建任务；右栏是属性、进度、描述（进执行上下文）与资源。
+ * 项目详情（照 Multica project-detail）：头部（图标、名称、置顶、删除）；主栏是项目内任务（按项目工作流的列分组），
+ * 可就地新建任务；右栏是属性（含工作流）、进度、描述（进执行上下文）与资源。
  */
 import { Pin, PinOff, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -28,6 +28,8 @@ import {
   useSpaceActors,
 } from '../projects/model';
 import { ResourcesSection } from '../projects/ResourcesSection';
+import { ProjectWorkflowRow } from '../workflows/ProjectWorkflowRow';
+import { useIssueStatuses } from '../workflows/useIssueStatuses';
 
 interface ProjectIssue {
   id: string;
@@ -40,9 +42,6 @@ interface ProjectIssue {
   assignee_id: string | null;
 }
 
-/** 看板默认列序（内置状态），自定义状态排在后面。 */
-const STATUS_ORDER = ['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled'];
-
 export function ProjectDetailPage() {
   const { t } = useTranslation('teamProjects');
   const spaceId = useTeamSpaceId();
@@ -51,6 +50,7 @@ export function ProjectDetailPage() {
   const confirm = useOptionalConfirmDialog();
   const { actors, role } = useSpaceActors(spaceId);
   const { pinned, toggle } = usePinnedProjects(spaceId);
+  const { statuses } = useIssueStatuses(spaceId, projectId);
   const [project, setProject] = useState<TeamProject | null>(null);
   const [resources, setResources] = useState<TeamProjectResource[]>([]);
   const [issues, setIssues] = useState<ProjectIssue[]>([]);
@@ -125,12 +125,14 @@ export function ProjectDetailPage() {
     [projectId],
   );
 
+  /** 按工作流的列排；不在列里的状态（切换工作流前留下的）排在后面 */
   const grouped = useMemo(() => {
     const groups = new Map<string, ProjectIssue[]>();
     for (const issue of issues) groups.set(issue.status, [...(groups.get(issue.status) ?? []), issue]);
-    const rank = (s: string) => (STATUS_ORDER.includes(s) ? STATUS_ORDER.indexOf(s) : STATUS_ORDER.length);
+    const order = statuses.map((s) => s.key);
+    const rank = (s: string) => (order.includes(s) ? order.indexOf(s) : order.length);
     return [...groups.entries()].sort(([a], [b]) => rank(a) - rank(b));
-  }, [issues]);
+  }, [issues, statuses]);
 
   const createIssue = async () => {
     if (!newIssue.trim()) return;
@@ -186,6 +188,18 @@ export function ProjectDetailPage() {
         <Field label={t('field.lead')}>
           <LeadSelect actors={actors} value={leadKey(project.lead_type, project.lead_id)} onChange={(k) => void update(parseLeadKey(k))} />
         </Field>
+        <div className="mb-3">
+          <ProjectWorkflowRow
+            spaceId={spaceId}
+            project={{
+              id: project.id,
+              title: project.title,
+              lead_type: project.lead_type,
+              lead_id: project.lead_id,
+              workflow_id: project.workflow_id ?? null,
+            }}
+          />
+        </div>
         <div className="grid grid-cols-2 gap-x-2">
           <Field label={t('field.startDate')}>
             <DateInput value={project.start_date} onChange={(v) => void update({ start_date: v })} ariaLabel={t('field.startDate')} />

@@ -34,9 +34,11 @@ function DueDate({ value }: { value: string | null }) {
   );
 }
 
-/** 视图里要显示的状态列：状态库的未归档状态 + 任务实际在用、但库里没有的（防止任务凭空消失）。 */
-function columnsFor(statuses: TeamStatus[], issues: TeamIssue[]): TeamStatus[] {
-  const cols = groupStatuses(statuses).flatMap((g) => g.statuses);
+/**
+ * 视图里要显示的状态列：工作流的列（`ordered`，没给就按状态库分类）+ 任务实际在用、但不在列里的（防止任务凭空消失）。
+ */
+function columnsFor(statuses: TeamStatus[], issues: TeamIssue[], ordered?: TeamStatus[]): TeamStatus[] {
+  const cols = ordered ? [...ordered] : groupStatuses(statuses).flatMap((g) => g.statuses);
   const known = new Set(cols.map((s) => s.key));
   for (const i of issues) {
     if (!known.has(i.status)) {
@@ -66,15 +68,18 @@ export function IssueListView({
   issues,
   onOpen,
   grouped = true,
+  ordered,
 }: {
   issues: TeamIssue[];
   onOpen: (issue: TeamIssue) => void;
   grouped?: boolean;
+  /** 分组顺序（工作流的列）；没给按状态库分类 */
+  ordered?: TeamStatus[];
 }) {
   const catalog = useIssueCatalog();
   const label = useStatusLabel();
   const groups = grouped
-    ? columnsFor(catalog.statuses, issues)
+    ? columnsFor(catalog.statuses, issues, ordered)
         .map((s) => ({ status: s, issues: issues.filter((i) => i.status === s.key) }))
         .filter((g) => g.issues.length > 0)
     : [{ status: undefined, issues }];
@@ -142,6 +147,7 @@ export function IssueBoardView({
   onOpen,
   onMove,
   reorderable,
+  ordered,
 }: {
   issues: TeamIssue[];
   onOpen: (issue: TeamIssue) => void;
@@ -149,13 +155,15 @@ export function IssueBoardView({
   onMove: (issue: TeamIssue, status: string, position: number | undefined) => void;
   /** 列内能否拖拽排序（只在「手动排序」时） */
   reorderable: boolean;
+  /** 列（工作流的列）；没给按状态库分类 */
+  ordered?: TeamStatus[];
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const label = useStatusLabel();
   const [dragId, setDragId] = useState<string | null>(null);
   const [hover, setHover] = useState<{ status: string; index: number } | null>(null);
-  const columns = columnsFor(catalog.statuses, issues);
+  const columns = columnsFor(catalog.statuses, issues, ordered);
 
   const drop = (status: string, column: TeamIssue[], index: number) => {
     const issue = issues.find((i) => i.id === dragId);

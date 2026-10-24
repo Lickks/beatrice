@@ -1,7 +1,8 @@
 /**
  * 任务时间线：动态（一句话）与评论线程按时间排列。
  * 线程：回复、解决 / 重开、把回复设为结论（一条讨论一个结论）、表情、编辑删除、墓碑「评论已删除」、附件卡片。
- * 已解决的线程折叠成「首条 + 结论」，可展开。
+ * 已解决的线程折叠成「首条 + 结论」，可展开。快捷操作发出的评论折叠成一行卡片。
+ * 工作流交接和同一次写入里的改状态 / 改负责人合成一句「状态改为 X，交给 Y」。
  */
 import { CheckCircle2, ChevronDown, ChevronRight, MessageSquareReply, MoreHorizontal, SmilePlus, Star } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
@@ -18,6 +19,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
+import { QuickActionCommentCard } from '../../quick-actions/QuickActionCommentCard';
+import { describeTrigger, type Wakeup } from '../../wakeups/model';
 import { AttachmentCards } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import { TeamMarkdown } from '../mentions';
@@ -38,24 +41,47 @@ function timeLabel(iso: string, locale?: string): string {
 // 动态
 // ---------------------------------------------------------------------------
 
+/** 交接动态和它前后几秒内同一人的改状态 / 改负责人是同一次写入。 */
+const HANDOFF_WINDOW_MS = 10_000;
+
+/** 去掉被工作流交接覆盖的 status_changed / assignee_changed（交接那句已经说了改成什么、交给谁）。 */
+export function mergeHandoffs(entries: TimelineEntry[]): TimelineEntry[] {
+  const handoffs = entries.filter((e): e is ActivityEntry => e.type === 'activity' && e.action === 'workflow_handoff');
+  if (!handoffs.length) return entries;
+  const covered = (e: ActivityEntry) =>
+    handoffs.some((h) => {
+      if (h.actor_type !== e.actor_type || h.actor_id !== e.actor_id) return false;
+      if (Math.abs(Date.parse(h.created_at) - Date.parse(e.created_at)) > HANDOFF_WINDOW_MS) return false;
+      if (e.action === 'status_changed') return e.details.to === h.details.status;
+      return e.action === 'assignee_changed' && e.details.to_id === h.details.to_id;
+    });
+  return entries.filter((e) => e.type !== 'activity' || !covered(e));
+}
+
 export function useActivitySentence(): (entry: ActivityEntry) => string {
   const { t } = useTranslation('teamIssues');
+  const { t: tw } = useTranslation('teamWakeups');
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
   const actor = (type: string, id: string) => (type === 'system' ? t('activity.system') : catalog.actorName(type, id) || t('activity.someone'));
+  const status = (key: string | null | undefined) => statusLabel(catalog.status(key ?? ''), key ?? '');
   return (e) => {
     const d = e.details as Record<string, string | null | undefined>;
     const who = actor(e.actor_type, e.actor_id);
     const val = (v: string | null | undefined) => v || t('activity.empty');
+    const wakeup = () => {
+      const w = e.details.wakeup as Wakeup | undefined;
+      return w ? describeTrigger(tw, w, catalog.actorName) : '';
+    };
     switch (e.action) {
       case 'created':
         return t('activity.created', { who });
       case 'status_changed':
-        return t('activity.status', {
-          who,
-          from: statusLabel(catalog.status(d.from ?? ''), d.from ?? ''),
-          to: statusLabel(catalog.status(d.to ?? ''), d.to ?? ''),
-        });
+        return t('activity.status', { who, from: status(d.from), to: status(d.to) });
+      case 'workflow_handoff':
+        return d.to_id
+          ? t('activity.workflowHandoff', { who, status: status(d.status), to: catalog.actorName(d.to_type, d.to_id) || t('activity.someone') })
+          : t('activity.workflowStatus', { who, status: status(d.status) });
       case 'priority_changed':
         return t('activity.priority', { who, from: t(`priority.${d.from}`), to: t(`priority.${d.to}`) });
       case 'assignee_changed':
@@ -76,6 +102,36 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
         return d.to ? t('activity.parent', { who }) : t('activity.parentRemoved', { who });
       case 'run_cancelled':
         return t('activity.runCancelled', { who, employee: catalog.actorName('employee', d.employee_id) || t('activity.someone') });
+      case 'pr_auto_completed':
+        return t('activity.prAutoCompleted', { prs: d.pull_requests || 'MR', to: status(d.to) });
+      case 'pr_auto_complete_changed':
+        return t(e.details.disabled ? 'activity.prAutoCompleteOff' : 'activity.prAutoCompleteOn', { who });
+      case 'wakeup_created':
+        return t('activity.wakeupCreated', { who, trigger: wakeup() });
+      case 'wakeup_triggered':
+        return t('activity.wakeupTriggered', { trigger: wakeup() });
+      case 'wakeup_timed_out':
+        return t('activity.wakeupTimedOut', { trigger: wakeup() });
+      case 'wakeup_paused':
+        return t(`activity.wakeupPaused.${d.reason === 'max_fires' ? 'max_fires' : d.reason === 'loop' ? 'loop' : 'rate'}`, {
+          trigger: wakeup(),
+          limit: e.details.limit as number,
+        });
+      case 'wakeup_checkin':
+        return d.note ? t('activity.wakeupCheckinNote', { who, note: d.note }) : t('activity.wakeupCheckin', { who });
+      case 'squad_leader_evaluated': {
+        const outcome = t(`activity.evalOutcome.${d.outcome === 'no_action' || d.outcome === 'failed' ? d.outcome : 'action'}`);
+        const squad = catalog.actorName('squad', d.squad_id) || t('activity.someone');
+        return d.reason
+          ? t('activity.squadEvaluatedReason', { who, squad, outcome, reason: d.reason })
+          : t('activity.squadEvaluated', { who, squad, outcome });
+      }
+      case 'employee_owner_transferred':
+        return t('activity.ownerTransferred', {
+          who,
+          employee: catalog.actorName('employee', d.employee_id) || t('activity.someone'),
+          to: catalog.actorName('member', d.to_owner_id) || t('activity.someone'),
+        });
       default:
         return t('activity.other', { who, action: e.action });
     }
@@ -374,19 +430,29 @@ function Thread({
   const conclusion = replies.find((r) => r.id === root.conclusion_comment_id);
   const shown = resolved && !expanded ? (conclusion ? [conclusion] : []) : replies;
   const hidden = replies.length - shown.length;
-  const card = (c: TeamComment) => (
-    <CommentCard
-      key={c.id}
-      comment={c}
-      root={root}
-      supplement={supplements[c.id]}
-      onReply={() => setReplying(true)}
-      onChanged={onChanged}
-    />
-  );
+  const card = (c: TeamComment) =>
+    c.quick_action_id && !c.deleted_at ? (
+      <div key={c.id} className="py-1.5" data-comment-id={c.id} data-quick-action={c.quick_action_id}>
+        <QuickActionCommentCard comment={c} authorName={catalog.actorName(c.author_type, c.author_id) || t('activity.someone')} />
+      </div>
+    ) : (
+      <CommentCard
+        key={c.id}
+        comment={c}
+        root={root}
+        supplement={supplements[c.id]}
+        onReply={() => setReplying(true)}
+        onChanged={onChanged}
+      />
+    );
   return (
     <article
-      className={cn('my-2 rounded-lg border border-[var(--border-default)] px-3 py-1', resolved && 'bg-[var(--surface-hover-soft)]')}
+      className={cn(
+        'my-2',
+        // 快捷操作卡片自带边框
+        !root.quick_action_id && 'rounded-lg border border-[var(--border-default)] px-3 py-1',
+        resolved && 'bg-[var(--surface-hover-soft)]',
+      )}
       data-thread={root.id}
       data-resolved={resolved || undefined}
     >
@@ -463,7 +529,7 @@ export function Timeline({
   }
   return (
     <div role="feed">
-      {entries.map((e) => {
+      {mergeHandoffs(entries).map((e) => {
         if (e.type === 'activity') return <ActivityLine key={e.id} entry={e} />;
         if (e.id !== e.thread_root_id) return null;
         return (

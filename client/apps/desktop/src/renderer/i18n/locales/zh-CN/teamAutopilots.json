@@ -5,7 +5,6 @@
     "tabs": "自动化或唤醒",
     "tabAutopilots": "自动化",
     "tabWakeups": "唤醒",
-    "wakeupsSoon": "任务唤醒会显示在这里。",
     "emptyTitle": "还没有自动化",
     "emptyHint": "为数字员工安排周期性工作。从模板选一个，或从空白开始。",
     "startBlank": "从空白开始",

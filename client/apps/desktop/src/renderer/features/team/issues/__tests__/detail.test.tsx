@@ -37,7 +37,7 @@ vi.mock('../catalog', async (orig) => ({
 import { TeamApiError } from '../../api';
 import { CommentComposer, linkIssueRefs, mentionQueryAt } from '../detail/CommentComposer';
 import { ExecutionLog } from '../detail/ExecutionLog';
-import { Timeline } from '../detail/Timeline';
+import { mergeHandoffs, Timeline } from '../detail/Timeline';
 import { displayMentions, parseMentions } from '../mentions';
 import type { TeamComment, TeamIssue, TeamRun, TimelineEntry } from '../types';
 
@@ -98,6 +98,7 @@ function run(over: Partial<TeamRun>): TeamRun {
 beforeEach(() => {
   post.mockReset();
   get.mockReset();
+  get.mockResolvedValue([]);
   del.mockReset();
 });
 afterEach(cleanup);
@@ -149,6 +150,57 @@ describe('Timeline', () => {
   });
 });
 
+describe('Timeline workflow & quick actions', () => {
+  const activity = (id: string, action: string, details: Record<string, unknown>, at = '2026-10-24T09:00:00Z'): TimelineEntry => ({
+    type: 'activity', id, issue_id: 'i1', actor_type: 'member', actor_id: 'u1', action, details, created_at: at,
+  });
+
+  it('folds the status / assignee change of a workflow handoff into one sentence', () => {
+    const entries = [
+      activity('s', 'status_changed', { from: 'todo', to: 'in_review' }),
+      activity('a', 'assignee_changed', { to_type: 'employee', to_id: 'e1' }, '2026-10-24T09:00:01Z'),
+      activity('h', 'workflow_handoff', { workflow: 'Delivery', status: 'in_review', to_type: 'employee', to_id: 'e1', run: true }, '2026-10-24T09:00:01Z'),
+      activity('later', 'status_changed', { from: 'in_review', to: 'done' }, '2026-10-24T10:00:00Z'),
+    ];
+    expect(mergeHandoffs(entries).map((e) => e.id)).toEqual(['h', 'later']);
+    render(<Timeline issue={ISSUE} entries={entries} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(screen.getByText('activity.workflowHandoff|Alice|statusName.in_review|in_review|Eve')).toBeTruthy();
+    expect(document.querySelectorAll('[data-activity]').length).toBe(2);
+  });
+
+  it('describes merge-request auto completion and squad leader evaluations', () => {
+    render(
+      <Timeline
+        issue={ISSUE}
+        entries={[
+          { ...activity('p', 'pr_auto_completed', { from: 'in_review', to: 'done', pull_requests: '!12' }), actor_type: 'system', actor_id: '' },
+          { ...activity('q', 'squad_leader_evaluated', { squad_id: 'sq', outcome: 'no_action', reason: 'already done' }), actor_type: 'employee', actor_id: 'e1' },
+        ]}
+        runs={[]}
+        supplements={{}}
+        onChanged={() => {}}
+      />,
+    );
+    expect(screen.getByText('activity.prAutoCompleted|!12|statusName.done|done')).toBeTruthy();
+    expect(screen.getByText('activity.squadEvaluatedReason|Eve|activity.someone|activity.evalOutcome.no_action|already done')).toBeTruthy();
+  });
+
+  it('renders quick-action comments as a collapsed card', () => {
+    render(
+      <Timeline
+        issue={ISSUE}
+        entries={[comment({ id: 'qa', thread_root_id: 'qa', quick_action_id: 'act1', content: '[@Eve](mention://employee/e1)\n\nReview this' })]}
+        runs={[]}
+        supplements={{}}
+        onChanged={() => {}}
+      />,
+    );
+    const card = document.querySelector('[data-quick-action="act1"]')!;
+    expect(card.textContent).toContain('card.usedFor|Eve');
+    expect(card.querySelector('[aria-expanded="false"]')).toBeTruthy();
+  });
+});
+
 describe('CommentComposer', () => {
   it('inserts a structured mention from the @ popover and shows trigger outcomes after sending', async () => {
     post.mockImplementation(async (path: string) => {
@@ -166,6 +218,31 @@ describe('CommentComposer', () => {
     await waitFor(() => expect(document.querySelector('[data-outcome="queued"]')).toBeTruthy());
     const send = post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments');
     expect(send?.[1]).toMatchObject({ content: 'hey [@Eve](mention://employee/e1) ', suppress_employee_ids: [] });
+  });
+});
+
+describe('CommentComposer quick actions', () => {
+  it('lists quick actions after "/" and puts the rendered request into the draft', async () => {
+    get.mockImplementation(async (path: string) =>
+      path.includes('/quick-actions')
+        ? [{ id: 'qa1', name: 'Review', description: '', status: 'active', target_name: 'Eve' }]
+        : { issues: [] },
+    );
+    post.mockImplementation(async (path: string) => {
+      if (path.endsWith('/trigger-preview')) throw new TeamApiError('nf', 'not_found', 404);
+      if (path.endsWith('/quick-actions/qa1/render')) return { content: '[@Eve](mention://employee/e1) please review' };
+      return {};
+    });
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    const box = screen.getByLabelText('comment.placeholder') as HTMLTextAreaElement;
+    await waitFor(() => expect(get).toHaveBeenCalledWith(expect.stringContaining('/quick-actions')));
+    fireEvent.change(box, { target: { value: 'note /rev', selectionStart: 9 } });
+    const option = await screen.findByRole('option', { name: /Review/ });
+    await act(async () => {
+      fireEvent.mouseDown(option);
+    });
+    await waitFor(() => expect(box.value).toBe('note [@Eve](mention://employee/e1) please review'));
+    expect(post).not.toHaveBeenCalledWith('/team/v1/issues/i1/comments', expect.anything());
   });
 });
 

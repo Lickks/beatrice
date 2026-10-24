@@ -3,18 +3,20 @@
  * `/note` 开头不触发；输入框下方是触发预览（哪些数字员工会开始工作，可取消勾选 → suppress_employee_ids），
  * 有数字员工正在这个任务上运行、且这条评论会路由给它时，提供「织进当前这一轮」（steer_run_ids）。
  * 发送后显示每个目标的触发结果（trigger_outcomes）。
+ * `/` 菜单列出快捷操作，选中把渲染好的请求放进草稿（不直接发出）。
  */
-import { AtSign, Send } from 'lucide-react';
+import { AtSign, Send, Zap } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
+import { useQuickActionSlash, type SlashMatch } from '../../quick-actions/useQuickActionSlash';
 import { AttachmentDraft, type UploadedBlob } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import { isNote, mentionMarkdown, type MentionKind } from '../mentions';
-import { ActorAvatar } from '../pickers';
+import { ActorAvatar, squadBlocked } from '../pickers';
 import type { TeamComment, TeamIssue, TeamRun, TriggerOutcome } from '../types';
 
 interface PreviewEmployee {
@@ -96,6 +98,9 @@ export function CommentComposer({
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
   const [active, setActive] = useState(0);
   const [issueHits, setIssueHits] = useState<TeamIssue[]>([]);
+  const quick = useQuickActionSlash(issue.space_id, issue.id);
+  const [slashAt, setSlashAt] = useState<SlashMatch | null>(null);
+  const slashItems = slashAt ? quick.candidates(slashAt.query) : [];
   const prefix = issue.identifier.split('-')[0] ?? '';
 
   // 触发预览（第 9 项；接口没上线时整块不显示）
@@ -139,7 +144,12 @@ export function CommentComposer({
       ...catalog.employees
         .filter((e) => !e.archived_at)
         .map((e) => ({ kind: 'employee' as const, id: e.id, label: e.name, hint: e.can_invoke === false ? t('assignee.noAccess') : undefined })),
-      ...catalog.squads.map((s) => ({ kind: 'squad' as const, id: s.id, label: s.name })),
+      ...catalog.squads.map((s) => ({
+        kind: 'squad' as const,
+        id: s.id,
+        label: s.name,
+        hint: squadBlocked(catalog.employees, s) ? t('assignee.noAccess') : undefined,
+      })),
       { kind: 'all' as const, id: 'all', label: 'all', hint: t('mention.all') },
     ].filter((o) => o.label.toLowerCase().includes(q));
     const issues = issueHits
@@ -167,7 +177,22 @@ export function CommentComposer({
     setOutcomes(null);
     const q = mentionQueryAt(value, caret);
     setMention(q ? { start: q[0], query: q[1] } : null);
+    setSlashAt(q ? null : quick.detect(value, caret));
     setActive(0);
+  };
+
+  const pickQuickAction = async (index: number) => {
+    const match = slashAt;
+    const action = slashItems[index];
+    if (!match || !action) return;
+    setSlashAt(null);
+    const next = await quick.pick(action, content, match);
+    if (!next) return;
+    setContent(next.text);
+    requestAnimationFrame(() => {
+      box.current?.focus();
+      box.current?.setSelectionRange(next.caret, next.caret);
+    });
   };
 
   const triggered = (preview?.employees ?? []).filter((e) => !suppressed.has(e.id));
@@ -189,6 +214,7 @@ export function CommentComposer({
         steer_run_ids: steerRun && steer ? [steerRun.id] : [],
       });
       setContent('');
+      setSlashAt(null);
       setFiles([]);
       setPreview(null);
       setSuppressed(new Set());
@@ -233,6 +259,23 @@ export function CommentComposer({
               return;
             }
           }
+          if (slashAt && slashItems.length) {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : slashItems.length - 1)) % slashItems.length);
+              return;
+            }
+            if ((e.key === 'Enter' && !e.metaKey && !e.ctrlKey) || e.key === 'Tab') {
+              e.preventDefault();
+              void pickQuickAction(active);
+              return;
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setSlashAt(null);
+              return;
+            }
+          }
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
             void send();
@@ -257,6 +300,27 @@ export function CommentComposer({
               {o.kind === 'all' ? <AtSign className="h-4 w-4" /> : o.kind === 'issue' ? null : <ActorAvatar name={o.label} type={o.kind} />}
               <span className="truncate">{o.kind === 'issue' ? o.label : `@${o.label}`}</span>
               {o.hint && <span className="ml-auto truncate text-xs text-[var(--text-tertiary)]">{o.hint}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      {slashAt && slashItems.length > 0 && (
+        <div role="listbox" aria-label={t('quickAction.label')} className="absolute bottom-full left-2 z-[10001] mb-1 w-72 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
+          {slashItems.map((a, i) => (
+            <button
+              key={a.id}
+              type="button"
+              role="option"
+              aria-selected={i === active}
+              className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm', i === active && 'bg-[var(--surface-hover)]')}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                void pickQuickAction(i);
+              }}
+            >
+              <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
+              <span className="truncate">{a.name}</span>
+              {a.target_name && <span className="ml-auto truncate text-xs text-[var(--text-tertiary)]">{a.target_name}</span>}
             </button>
           ))}
         </div>

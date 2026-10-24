@@ -170,6 +170,29 @@
     "parent": "{{who}} 修改了父任務",
     "parentRemoved": "{{who}} 移除了父任務",
     "runCancelled": "{{who}} 停止了 {{employee}} 的運行",
+    "workflowHandoff": "{{who}} 把狀態改為「{{status}}」，交給 {{to}}",
+    "workflowStatus": "{{who}} 把狀態改為「{{status}}」",
+    "prAutoCompleted": "{{prs}} 合併後自動改為「{{to}}」",
+    "prAutoCompleteOff": "{{who}} 關閉了此任務合併後自動改狀態",
+    "prAutoCompleteOn": "{{who}} 恢復了此任務合併後自動改狀態",
+    "wakeupCreated": "{{who}} 設定了喚醒：{{trigger}}",
+    "wakeupTriggered": "喚醒已觸發：{{trigger}}",
+    "wakeupTimedOut": "喚醒已到截止時間：{{trigger}}",
+    "wakeupPaused": {
+      "max_fires": "喚醒已觸發 {{limit}} 次，已暫停：{{trigger}}",
+      "loop": "喚醒在反覆喚醒自己，已暫停：{{trigger}}",
+      "rate": "喚醒一小時內觸發了 {{limit}} 次，已暫停：{{trigger}}"
+    },
+    "wakeupCheckin": "{{who}} 完成了一次定期檢查",
+    "wakeupCheckinNote": "{{who}} 完成了一次定期檢查：{{note}}",
+    "evalOutcome": {
+      "action": "已處理",
+      "no_action": "無需處理",
+      "failed": "評估失敗"
+    },
+    "squadEvaluated": "{{who}}（{{squad}} 隊長）評估：{{outcome}}",
+    "squadEvaluatedReason": "{{who}}（{{squad}} 隊長）評估：{{outcome}}——{{reason}}",
+    "ownerTransferred": "{{who}} 把 {{employee}} 的擁有者轉給了 {{to}}",
     "other": "{{who}}：{{action}}"
   },
   "comment": {
@@ -226,5 +249,8 @@
       "delivered": "插話：已送達",
       "failed": "插話：未送達"
     }
+  },
+  "quickAction": {
+    "label": "快捷操作"
   }
 }

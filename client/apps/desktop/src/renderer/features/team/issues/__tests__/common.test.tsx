@@ -22,7 +22,10 @@ vi.mock('../catalog', async (orig) => {
         { id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true },
         { id: 'e2', name: 'Private Bot', avatar: '', owner_id: 'u2', archived_at: null, can_invoke: false },
       ],
-      squads: [],
+      squads: [
+        { id: 'sq1', name: 'Core', leader_id: 'e1' },
+        { id: 'sq2', name: 'Locked', leader_id: 'e2' },
+      ],
       projects: [],
       loaded: true,
       refresh: () => {},
@@ -72,12 +75,15 @@ describe('issueQuery', () => {
 });
 
 describe('AssigneePicker', () => {
-  it('lists members and employees and disables employees the viewer cannot invoke', () => {
+  it('lists members, employees and squads and disables what the viewer cannot invoke', () => {
     const onChange = vi.fn();
     render(<AssigneePicker type={null} id={null} onChange={onChange} />);
     fireEvent.click(screen.getByRole('button', { name: 'field.assignee' }));
     const blocked = screen.getByRole('option', { name: /Private Bot/ });
     expect(blocked).toHaveProperty('disabled', true);
+    // 小队按 leader 的调用权限
+    expect(screen.getByRole('option', { name: /Locked/ })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('option', { name: /Core/ })).toHaveProperty('disabled', false);
     fireEvent.click(screen.getByRole('option', { name: /Eve/ }));
     expect(onChange).toHaveBeenCalledWith('employee', 'e1');
   });
