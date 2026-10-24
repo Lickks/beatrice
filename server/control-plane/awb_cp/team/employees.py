@@ -272,6 +272,7 @@ def employee_view(
     if viewer_id is not None:
         view["can_manage"] = secrets_ok
         view["can_invoke"] = can_invoke_employee(session, row, actor_type=ACTOR_MEMBER, actor_id=viewer_id)
+        view["is_owner"] = row.owner_id == viewer_id
     return view
 
 

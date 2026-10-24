@@ -1,0 +1,237 @@
+// Team · 数字员工：D-207 手动新建 + 登记 SSH 主机；D-208 AI 起草后修改保存；D-209 Access 指定成员；D-210 转交所有者。
+// 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
+import assert from 'node:assert/strict';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+
+let page;
+const cleanups = [];
+const aiUsers = [];
+
+const TARGET = { host: 'beatrice-sshd-lab', user: 'sshtest', password: 'sshtest123' };
+
+async function api(method, path, { token, body } = {}) {
+  const res = await fetch(`${CP_URL}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => ({}));
+  return { status: res.status, ok: res.ok && !json.error, result: json.result, body: json };
+}
+
+async function must(method, path, opts) {
+  const r = await api(method, path, opts);
+  if (!r.ok) throw new Error(`${method} ${path} 失败: ${r.status} ${JSON.stringify(r.body).slice(0, 300)}`);
+  return r.result;
+}
+
+async function login(username, password) {
+  const r = await must('POST', '/auth/login', { body: { username, password } });
+  return { token: String(r.node_token), userId: String(r.user.id), nodeUrl: String(r.node.url) };
+}
+
+async function tmpAccount() {
+  const username = accName('tmp').replace(/-/g, '_');
+  const created = await admin('admin_operator_create', { username, display_name: username, node_id: 'node_a' });
+  cleanups.push(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: username });
+  });
+  return { username, ...(await login(username, String(created.initial_password))) };
+}
+
+async function createSpace(token) {
+  const name = accName('team');
+  const space = await must('POST', '/team/v1/spaces', { token, body: { name, slug: name } });
+  cleanups.push(() => must('DELETE', `/team/v1/spaces/${space.id}`, { token }));
+  return space;
+}
+
+async function addMember(token, spaceId, userId) {
+  await must('POST', `/team/v1/spaces/${spaceId}/members`, { token, body: { user_id: userId, role: 'member' } });
+}
+
+/** 经接口建一个数字员工（D-209、D-210 的前置），记下 AI 账号收尾删。 */
+async function createEmployee(token, spaceId, body = {}) {
+  const emp = await must('POST', `/team/v1/spaces/${spaceId}/employees`, {
+    token, body: { name: accName('emp'), engine: 'claude', ...body },
+  });
+  aiUsers.push(emp.username);
+  return emp;
+}
+
+before(async () => {
+  ({ page } = await app());
+});
+after(async () => {
+  const errors = [];
+  for (const fn of cleanups.reverse()) {
+    try { await fn(); } catch (error) { errors.push(error); }
+  }
+  // 团队空间删掉后再删数字员工的 AI 账号和它在节点上的数据
+  for (const username of aiUsers) {
+    try {
+      await admin('admin_operator_node_data_cleanup', { name: username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+      await admin('admin_operator_delete', { name: username });
+    } catch (error) { errors.push(error); }
+  }
+  try {
+    if (page) await go(page, '#/cc-agent');
+  } finally {
+    await detach();
+  }
+  if (errors.length) throw new AggregateError(errors, '收尾失败');
+});
+
+const heading = () => page.locator('header h1');
+const hash = () => page.evaluate(() => location.hash);
+
+async function waitFor(pred, label, timeout = 15_000) {
+  const deadline = Date.now() + timeout;
+  let last;
+  while (Date.now() < deadline) {
+    last = await pred();
+    if (last) return last;
+    await page.waitForTimeout(300);
+  }
+  assert.fail(label);
+}
+
+async function openEmployees(space) {
+  await go(page, `#/team/${space.id}/employees`);
+  await page.getByRole('button', { name: '新建数字员工', exact: true }).waitFor();
+}
+
+async function openDetail(space, emp) {
+  await go(page, `#/team/${space.id}/employees/${emp.id}`);
+  await page.getByRole('tab', { name: '概览', exact: true }).waitFor();
+}
+
+/** 列表「我的」范围里的数字员工名称。 */
+async function mineNames() {
+  await press(page.getByRole('tab', { name: /^我的/ }));
+  await page.waitForTimeout(500);
+  return page.getByRole('row').allInnerTexts();
+}
+
+async function employeeIdFromHash(space) {
+  const h = await waitFor(async () => {
+    const value = await hash();
+    return value.startsWith(`#/team/${space.id}/employees/`) ? value : null;
+  }, '创建后没有进到详情页');
+  return decodeURIComponent(h.split('/').pop());
+}
+
+test(acc.case('D-207', '手动新建数字员工，并在它的配置页登记 SSH 主机'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const name = accName('emp');
+  const hostId = accName('sshhost');
+
+  await openEmployees(space);
+  await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  await press(page.getByText('从空白开始', { exact: true }));
+  await page.getByLabel('名称', { exact: true }).fill(name);
+  await press(page.getByRole('radio', { name: 'Claude Code', exact: true }));
+  await press(page.getByRole('button', { name: '创建', exact: true }));
+  const id = await employeeIdFromHash(space);
+  const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
+  aiUsers.push(emp.username);
+  await waitFor(async () => (await heading().innerText()).includes(name), '详情页标题不是新建的名称');
+
+  await openEmployees(space);
+  assert.ok((await mineNames()).some((t) => t.includes(name)), '列表「我的」里没有刚建的数字员工');
+
+  await openDetail(space, emp);
+  await press(page.getByRole('tab', { name: 'SSH 主机', exact: true }));
+  await press(page.getByRole('button', { name: '添加', exact: true }));
+  await page.getByLabel('别名', { exact: true }).fill(hostId);
+  await page.getByLabel('主机名', { exact: true }).fill(TARGET.host);
+  await page.getByLabel('用户', { exact: true }).fill(TARGET.user);
+  await press(page.getByRole('button', { name: '密码', exact: true }));
+  await page.locator('input[type="password"]').fill(TARGET.password);
+  await press(page.getByRole('button', { name: '添加机器', exact: true }));
+  await page.getByText(hostId, { exact: true }).waitFor({ timeout: 60_000 });
+
+  const hosts = await must('GET', `/team/v1/employees/${id}/ssh-hosts`, { token: me.token });
+  assert.ok(hosts.hosts.some((h) => h.id === hostId), '数字员工的主机清单里没有刚登记的主机');
+  const mine = await fetch(`${me.nodeUrl}/rpc`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${me.token}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ssh_host_list', params: {} }),
+  }).then((r) => r.json());
+  assert.ok(!(mine.result?.hosts ?? []).some((h) => h.id === hostId), '主机落进了我自己的远程主机列表');
+  await must('DELETE', `/team/v1/employees/${id}/ssh-hosts/${encodeURIComponent(hostId)}`, { token: me.token });
+});
+
+test(acc.case('D-208', '让 AI 起草数字员工配置，改完再保存'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const name = accName('emp');
+
+  await openEmployees(space);
+  await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  await press(page.getByText('让 AI 起草', { exact: true }));
+  await page.getByLabel('这名数字员工要做什么？', { exact: true }).fill('审查前端合并请求，只在评论里给结论，不改代码');
+  await press(page.getByRole('radio', { name: 'Codex', exact: true }));
+  await press(page.getByRole('button', { name: '生成草稿', exact: true }));
+  const nameInput = page.getByLabel('名称', { exact: true });
+  await nameInput.waitFor({ timeout: 120_000 });
+  assert.ok((await nameInput.inputValue()).trim(), 'AI 草稿没有填名称');
+  assert.ok((await page.getByLabel('描述', { exact: true }).inputValue()).trim(), 'AI 草稿没有填描述');
+  assert.ok((await page.getByLabel('指令', { exact: true }).inputValue()).trim(), 'AI 草稿没有填指令');
+  await nameInput.fill(name);
+  await press(page.getByRole('button', { name: '创建', exact: true }));
+  const id = await employeeIdFromHash(space);
+  const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
+  aiUsers.push(emp.username);
+  assert.equal(emp.name, name);
+  assert.equal(emp.engine, 'codex');
+  await waitFor(async () => (await heading().innerText()).includes(name), '详情页没有显示改过的名称');
+  assert.ok(await page.getByRole('complementary').getByText('Codex', { exact: true }).isVisible(), '属性栏引擎不是 Codex');
+});
+
+test(acc.case('D-209', 'Access 设为指定成员后，名单里的成员能看到并调用'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const listed = await tmpAccount();
+  const other = await tmpAccount();
+  await addMember(me.token, space.id, listed.userId);
+  await addMember(me.token, space.id, other.userId);
+  const emp = await createEmployee(me.token, space.id);
+  assert.equal((await api('GET', `/team/v1/employees/${emp.id}`, { token: listed.token })).status, 404);
+
+  await openDetail(space, emp);
+  await press(page.getByRole('tab', { name: '设置', exact: true }));
+  await press(page.getByRole('radio', { name: '指定成员', exact: true }));
+  await page.getByRole('checkbox', { name: new RegExp(listed.username) }).check();
+  await press(page.getByRole('button', { name: '保存', exact: true }));
+
+  const seen = await waitFor(async () => {
+    const r = await api('GET', `/team/v1/employees/${emp.id}`, { token: listed.token });
+    return r.ok ? r.result : null;
+  }, '名单里的成员保存后还是看不到它');
+  assert.equal(seen.can_invoke, true, '名单里的成员不能调用它');
+  assert.equal((await api('GET', `/team/v1/employees/${emp.id}`, { token: other.token })).status, 404, '没被勾选的成员也看得到它');
+});
+
+test(acc.case('D-210', '转交所有者只改所有者'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const next = await tmpAccount();
+  await addMember(me.token, space.id, next.userId);
+  const emp = await createEmployee(me.token, space.id, { custom_env: { GITLAB_TOKEN: 'acc-token' } });
+
+  await openDetail(space, emp);
+  await press(page.getByRole('button', { name: '转交所有者', exact: true }));
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('新所有者', { exact: true }).selectOption(next.userId);
+  await press(dialog.getByRole('button', { name: '确认转交', exact: true }));
+  await page.getByText(`所有者：${next.username}`, { exact: true }).waitFor();
+
+  await openEmployees(space);
+  assert.ok(!(await mineNames()).some((t) => t.includes(emp.name)), '转交后「我的」里还有它');
+  const moved = await must('GET', `/team/v1/employees/${emp.id}`, { token: next.token });
+  assert.equal(moved.owner_id, next.userId);
+  assert.equal(moved.custom_env_count, 1, '转交后环境变量个数变了');
+});

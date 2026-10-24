@@ -115,6 +115,8 @@ def test_view_manage_invoke_matrix() -> None:
 
     # private：所有者看得见能用；空间 owner/admin 看得见能管不能用；普通成员看不见
     assert flags(creator) == (True, True)
+    assert h.client.get(f"/team/v1/employees/{emp['id']}", headers=creator["headers"]).json()["result"]["is_owner"]
+    assert not h.client.get(f"/team/v1/employees/{emp['id']}", headers=owner["headers"]).json()["result"]["is_owner"]
     assert flags(owner) == (True, False) and flags(admin) == (True, False)
     assert not visible(member) and not visible(listed)
 
