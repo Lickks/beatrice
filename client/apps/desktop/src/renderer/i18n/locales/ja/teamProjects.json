@@ -1,1 +1,102 @@
-{}
+{
+  "page": {
+    "title": "プロジェクト",
+    "new": "新規プロジェクト",
+    "search": "プロジェクトを検索",
+    "empty": "プロジェクトはまだありません。プロジェクトは関連するタスクを一つの目標にまとめます。",
+    "noMatch": "一致するプロジェクトはありません",
+    "rowMenu": "プロジェクトの操作"
+  },
+  "field": {
+    "title": "名前",
+    "icon": "アイコン",
+    "description": "説明",
+    "status": "ステータス",
+    "priority": "優先度",
+    "lead": "リード",
+    "startDate": "開始日",
+    "dueDate": "期限",
+    "progress": "進捗",
+    "issues": "タスク数",
+    "createdAt": "作成日"
+  },
+  "status": {
+    "planned": "計画中",
+    "in_progress": "進行中",
+    "paused": "一時停止",
+    "completed": "完了",
+    "cancelled": "キャンセル"
+  },
+  "priority": {
+    "urgent": "緊急",
+    "high": "高",
+    "medium": "中",
+    "low": "低",
+    "none": "優先度なし"
+  },
+  "lead": {
+    "none": "リードなし",
+    "members": "メンバー",
+    "employees": "デジタル社員"
+  },
+  "action": {
+    "cancel": "キャンセル",
+    "save": "保存",
+    "create": "作成",
+    "remove": "外す",
+    "delete": "削除",
+    "deleteTitle": "プロジェクト「{{name}}」を削除しますか？",
+    "deleteHint": "タスクはチームスペースに残り、プロジェクトとの関連だけが外れます。説明・ステータス・リソースは完全に削除されます。",
+    "pin": "サイドバーに固定",
+    "unpin": "固定を解除",
+    "edit": "編集"
+  },
+  "detail": {
+    "properties": "プロパティ",
+    "descriptionHint": "プロジェクトのコンテキストとして、このプロジェクト内のすべての実行でデジタル社員に渡されます。",
+    "noDescription": "説明はありません",
+    "notFound": "プロジェクトが存在しないか、削除されました。",
+    "issues": "タスク",
+    "newIssue": "新規タスク",
+    "newIssuePlaceholder": "タスクのタイトル",
+    "noIssues": "このプロジェクトにはまだタスクがありません"
+  },
+  "resource": {
+    "title": "リソース",
+    "add": "リソースを追加",
+    "edit": "リソースを編集",
+    "remove": "リソースを外す",
+    "none": "リソースがありません。Git リポジトリ、フォルダ、SSH プロジェクトを追加すると、デジタル社員が作業場所を把握できます。",
+    "choice": {
+      "git": "Git リポジトリ",
+      "upload": "ローカルフォルダ",
+      "empty": "空のフォルダ",
+      "ssh": "SSH プロジェクト"
+    },
+    "gitUrl": "Git URL",
+    "gitHint": "デジタル社員自身のワークスペースに、その社員自身の認証情報（GITLAB_TOKEN または ~/.ssh）で clone します。URL にトークンを含めないでください。",
+    "gitRef": "ブランチ・タグ・コミット（任意）",
+    "folder": "フォルダ",
+    "uploadHint": "フォルダは zip にしてアップロードされます（node_modules やビルド成果物などは除外）。デジタル社員ごとに個別のコピーになります。",
+    "pickFolder": "フォルダを選択…",
+    "emptyHint": "デジタル社員のワークスペースに空のフォルダを作ります。",
+    "host": "SSH ホスト",
+    "hostHint": "ホストはデジタル社員ごとに登録します。デジタル社員の設定ページで SSH ホストを登録してください。",
+    "dir": "ディレクトリ",
+    "dirHint": "リモートマシン上の絶対パス。",
+    "label": "名前（任意）",
+    "kind": {
+      "git": "AWB · Git",
+      "upload": "AWB · アップロード",
+      "empty": "AWB · 空",
+      "ssh": "SSH"
+    },
+    "type": "リソースの種類"
+  },
+  "mode": {
+    "worktree": "並列",
+    "in_place": "直接",
+    "worktreeHint": "タスクごとにブランチ agent/<デジタル社員>/<タスク> の worktree を作るので、複数の実行を同時に進められます。",
+    "in_placeHint": "フォルダ内で直接作業します。同時に実行できるのは一つだけで、後の実行は待機します。"
+  }
+}
