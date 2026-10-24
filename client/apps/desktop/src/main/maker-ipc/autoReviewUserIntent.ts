@@ -6,7 +6,7 @@ import {
 } from '@cindy/maker-core';
 import type { AutoReviewUserIntent } from '@cindy/maker-core';
 import { joinChatQuoteTextSegments, parseChatQuoteSegments } from '@cindy/maker-shared/chat-quotes';
-import { projectPersistedAgentFacingUserText } from '@cindy/maker-shared/agent-input-projection';
+import { projectPersistedAgentFacingUserText, readAgentInputReferences } from '@cindy/maker-shared/agent-input-projection';
 
 import type { AgentInputQueuedMessage } from '../../shared/agentInputQueue.js';
 
@@ -92,22 +92,38 @@ export function readAutoReviewUserText(content: unknown): string | null {
 }
 
 /**
- * 带资源的消息：只有落库正文投影与真正发给 agent 的文本一致时才认用户写的那段字；
- * 粘贴内容与附带的会话转录是证据而不是指令，一律不认。
+ * 带资源的消息：只有落库正文（或它的 agent 投影）与真正发给 agent 的文本一致时才认用户写的
+ * 那段字。@ 引用与引用块去掉引用片段、保留用户自己写的话；粘贴内容是证据而不是指令，一律不认；
+ * 附带的会话转录本来就不在 text 里。
  */
 export function currentAutoReviewResourceIntent(content: unknown, wireText: string): string {
   const value = parseContent(content);
   if (!value || typeof value === 'string' || typeof value.text !== 'string') return '';
-  if (projectPersistedAgentFacingUserText(value) !== wireText) return '';
-  if (
-    ['pastedTextRanges', 'sessionReferences', 'agentReferences'].some(
-      (key) => Array.isArray(value[key]) && (value[key] as unknown[]).length > 0,
-    )
-  )
-    return '';
-  return value.quotesEncoded === true
-    ? joinChatQuoteTextSegments(parseChatQuoteSegments(value.text))
-    : value.text;
+  const text = value.text;
+  // Queue admission carries Composer text; direct consumers may already carry
+  // its agent-facing projection. Both must match this same persisted envelope.
+  if (text !== wireText && projectPersistedAgentFacingUserText(value) !== wireText) return '';
+  // Pasted text still lacks a verified authored projection. Structured references,
+  // however, have validated spans: discard those spans, not the owner's adjacent request.
+  if (Array.isArray(value.pastedTextRanges) && value.pastedTextRanges.length > 0) return '';
+  const references = readAgentInputReferences(value.agentReferences, text);
+  if (Array.isArray(value.agentReferences) && references.length !== value.agentReferences.length) return '';
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const reference of references) {
+    parts.push(text.slice(cursor, reference.start));
+    cursor = reference.end;
+  }
+  parts.push(text.slice(cursor));
+  const textOutsideReferences = parts.join('');
+  const segments = value.quotesEncoded === true ? parseChatQuoteSegments(textOutsideReferences) : undefined;
+  const authoredText = segments ? joinChatQuoteTextSegments(segments) : textOutsideReferences;
+  // Composer serializes list structure outside reference/quote spans. A list
+  // containing only those resources leaves markers, not a new owner request.
+  // Keep all text verbatim if any line still contains actual authored content.
+  if ((references.length > 0 || segments?.some((segment) => segment.kind === 'quote')) &&
+      authoredText.split(/\r?\n/).every((line) => /^[ \t]*(?:[-+*•]|[1-9]\d*[.)、])?[ \t]*$/.test(line))) return '';
+  return authoredText;
 }
 
 /**
