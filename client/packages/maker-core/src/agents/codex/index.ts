@@ -146,6 +146,7 @@ import {
   beginCodexGenerationTurn,
   codexGenerationDurationMs,
   finalizeCodexGenerationTurn,
+  finishCodexSamplingTurn,
   pauseCodexGeneration,
   resetCodexGenerationTiming,
   resumeCodexGeneration,
@@ -5638,6 +5639,7 @@ export class CodexAgent extends BaseAgent {
       if (closed) return;
       closed = true;
       cancelInteractionContinuation(reason);
+      translatorRt.samplingSegments.clear();
       resetCodexGenerationTiming(translatorRt);
       resetUpstreamIdleForTurnEnd();
       unregisterCodexMcpContext(threadId);
@@ -7531,6 +7533,7 @@ export class CodexAgent extends BaseAgent {
 
       resetCodexGenerationTiming(translatorRt);
       turnDiffSnapshots.clear();
+      translatorRt.samplingSegments.clear();
       proposedPlanText = null;
       translatorRt.lastAuthErrorKey = null;
       translatorRt.networkRetryNotice = null;
@@ -10102,6 +10105,9 @@ export class CodexAgent extends BaseAgent {
       // 到这里 = 这个 turn 的终态**要出 UI**, 逻辑 send 就此收口。墓碑压掉的那条路在上面
       // 已经 return, 所以退避中的正常重投(死 turn 恒有墓碑)不会被误撤。
       revokeOverloadRetryOnTerminalSettle(`turn_${turn.status}`);
+      const assistantAttemptFailure = finishCodexSamplingTurn(
+        translatorRt, params.threadId, turn.id, turn.status, turn.error,
+      );
 
       const approvalPolicyDenialReason = approvalPolicyDeniedTurnReasons.get(turn.id)?.reason;
       const policyDenialReason =
@@ -10128,7 +10134,11 @@ export class CodexAgent extends BaseAgent {
         } else if (turn.error?.message) {
           eventQueue.push({
             type: 'error',
-            data: { message: turn.error.message, isTerminal: true },
+            data: {
+              message: turn.error.message,
+              ...(assistantAttemptFailure ? { assistantAttemptFailure } : {}),
+              isTerminal: true,
+            },
             source: 'codex',
           });
         } else if (turn.status === 'failed') {
@@ -10143,6 +10153,7 @@ export class CodexAgent extends BaseAgent {
               message: '任务执行失败（模型未返回错误详情）。',
               isTerminal: true,
               reason: 'turn-failed',
+              ...(assistantAttemptFailure ? { assistantAttemptFailure } : {}),
             },
             source: 'codex',
           });
@@ -10152,6 +10163,7 @@ export class CodexAgent extends BaseAgent {
           data: {
             type: 'codex/event/task_complete',
             cancelled: turn.status === 'interrupted',
+            ...(assistantAttemptFailure ? { assistantAttemptFailure } : {}),
             usage: codexDoneUsage,
             descendantUsage: subagentLiveCards.drainUsage(),
             raw: turn,
@@ -12041,6 +12053,7 @@ export class CodexAgent extends BaseAgent {
         translateErrorNotification(effectiveParams, eventQueue, {
           rt: translatorRt,
           log,
+          onSamplingAttemptFailed: () => assistantReplyByTurn.delete(effectiveParams.turnId),
           tryTakeOverOverload: () => {
             // 只接管 app-server 本来就不重试的容量拒绝(原始 willRetry !== true)。
             // TurnRetryTracker 把持续 retry 升级成终态的那条路径不接管：那说明
@@ -12141,6 +12154,7 @@ export class CodexAgent extends BaseAgent {
       if (closed) return;
       closed = true;
       cancelInteractionContinuation('session_closed', true);
+      translatorRt.samplingSegments.clear();
       resetCodexGenerationTiming(translatorRt);
       clearReconnectStall();
       resetUpstreamIdleForTurnEnd();

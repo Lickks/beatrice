@@ -455,6 +455,7 @@ import {
   noteTurnStarted,
   onAgentTaskUpdateEvent,
   onAssistantTextEvent,
+  onAssistantAttemptFailure,
   onInteractionMessage,
   onInteractionResolved,
   clearCodexPlanRowsForSession,
@@ -4435,6 +4436,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           autoResumeBookkeeping.settleOutcome(session.id, progressAttemptToken, 'succeeded');
         }
       }
+      if (event.source === 'codex' && event.turnScope !== 'background' &&
+        (event.type === 'error' || event.type === 'done')) {
+        onAssistantAttemptFailure(session.id, event.data);
+      }
       if (event.type === 'text') {
         const td = event.data as { text?: unknown; isFinal?: unknown } | null;
         if (typeof td?.text === 'string') {
@@ -4451,6 +4456,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             agentMessageId?: unknown;
           },
           eventAgentMeta,
+          event.turnScope === 'background' ? 'background' : 'turn',
         );
       } else if (event.type === 'tool_use') {
         // tool_use 边界:先 flush 在飞 assistant(保证 assistant 行先于其 tool_use 入队
