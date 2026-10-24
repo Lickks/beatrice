@@ -56,7 +56,11 @@ vi.mock('../../client/current', () => ({
   getDbClient: () => h.client,
 }));
 
-import { createMessage, rewindPersistedUserMessageAfterClear } from '../messages';
+import {
+  createMessage,
+  retractPersistedAssistantMessage,
+  rewindPersistedUserMessageAfterClear,
+} from '../messages';
 
 function createDb(): Database.Database {
   const sqlite = new Database(':memory:');
@@ -158,6 +162,29 @@ describe('message persistence clear boundary', () => {
     h.broadcast.mockClear();
     await rewindPersistedUserMessageAfterClear('s1', 'client-1');
     expect(h.broadcast).not.toHaveBeenCalled();
+  });
+
+  it('retracts only the exact assistant row and never a user row with the same id', async () => {
+    const insert = sqlite.prepare(
+      `INSERT INTO messages
+        (id, client_id, session_id, role, content, created_at, rewind_at)
+       VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+    );
+    insert.run('row-a', 'draft', 's1', 'assistant', 'Withdrawn draft', 100);
+    insert.run('row-u', 'user-1', 's1', 'user', 'hello', 90);
+
+    await expect(retractPersistedAssistantMessage('s1', 'user-1')).resolves.toBe(false);
+    await expect(retractPersistedAssistantMessage('s1', 'draft')).resolves.toBe(true);
+
+    const rewound = (clientId: string) => (sqlite
+      .prepare('SELECT rewind_at AS rewindAt FROM messages WHERE session_id = ? AND client_id = ?')
+      .get('s1', clientId) as { rewindAt: number | null }).rewindAt;
+    expect(rewound('draft')).toEqual(expect.any(Number));
+    expect(rewound('user-1')).toBeNull();
+    expect(h.broadcast).toHaveBeenCalledWith('local-db:messages:deleted', {
+      sessionId: 's1', clientId: 'draft', clientIds: ['draft'],
+    });
+    await expect(retractPersistedAssistantMessage('s1', 'draft')).resolves.toBe(false);
   });
 
   it('reconciles session attachment refs for a rewound user row', async () => {

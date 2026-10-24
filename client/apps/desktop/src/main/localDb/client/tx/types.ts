@@ -28,7 +28,7 @@ export type DbTxName =
   | 'message.insert'
   | 'message.updateContent'
   | 'message.leaseMutate'
-  | 'message.rewindUserAfterClear'
+  | 'message.rewindRow'
   | 'message.delete'
   | 'im.deleteBindings'
   | 'im.replaceBinding'
@@ -385,9 +385,11 @@ export interface MessageLeaseMutateArgs {
   createdAt?: number;
 }
 
-export interface MessageRewindUserAfterClearArgs {
+/** 把一条可见行改成 rewind 墓碑（列表 / 搜索 / 导出不可见，同 clientId 不会被重新导入）。 */
+export interface MessageRewindRowArgs {
   sessionId: string;
   clientId: string;
+  role: 'user' | 'assistant';
   rewoundAt: number;
 }
 
@@ -862,7 +864,7 @@ export type DbTxArgsByName = {
   'message.insert': MessageInsertArgs;
   'message.updateContent': MessageUpdateContentArgs;
   'message.leaseMutate': MessageLeaseMutateArgs;
-  'message.rewindUserAfterClear': MessageRewindUserAfterClearArgs;
+  'message.rewindRow': MessageRewindRowArgs;
   'message.delete': MessageDeleteArgs;
   'im.deleteBindings': ImDeleteBindingsArgs;
   'im.replaceBinding': ImReplaceBindingArgs;
@@ -914,7 +916,7 @@ export type DbTxResultByName = {
   'message.insert': { changes: number };
   'message.updateContent': { changes: number };
   'message.leaseMutate': { changes: number };
-  'message.rewindUserAfterClear': { changes: number };
+  'message.rewindRow': { changes: number };
   'message.delete': MessageDeleteResult;
   'im.deleteBindings': undefined;
   'im.replaceBinding': undefined;

@@ -73,6 +73,7 @@ vi.mock('../localDb/ipc/messages.js', () => ({
     next: patch,
   })),
   updateMessageContent: vi.fn(async () => ({}) as unknown),
+  retractPersistedAssistantMessage: vi.fn(async () => true),
 }));
 vi.mock('../localDb/subagentRuns.js', () => ({
   getSubagentRunDetail: vi.fn(async () => null),
@@ -111,6 +112,7 @@ import {
   findVisibleToolUseMessageByAliases,
   patchMessageAgentMetaWithResult,
   updateMessageContent,
+  retractPersistedAssistantMessage,
 } from '../localDb/ipc/messages.js';
 import { getSubagentRunDetail } from '../localDb/subagentRuns.js';
 import {
@@ -2561,6 +2563,37 @@ describe('streamed assistant final calibration', () => {
     expect(onAssistantTextEvent(SESSION, final, null)).toBe(persistId);
     await flushWrites();
     expect(vi.mocked(createMessage).mock.calls.filter(([, message]) => message.role === 'assistant')).toHaveLength(1);
+  });
+
+  it('retracts a persisted item on an empty authoritative final without disturbing the newer stream', async () => {
+    const firstId = onAssistantTextEvent(SESSION,
+      { text: 'Withdrawn draft', agentMessageId: 'msg-a' }, null);
+    flushAssistantBlock(SESSION);
+    onToolUseEvent(SESSION, { toolUseId: 'cmd-a', toolName: 'exec', input: {} }, null);
+    const nextId = onAssistantTextEvent(SESSION, { text: 'Next step', agentMessageId: 'msg-b' }, null);
+    onAssistantTextEvent(SESSION,
+      { text: '', isFinal: true, isFullText: true, agentMessageId: 'msg-a' }, null);
+    await flushWrites();
+    expect(updateMessageContent).not.toHaveBeenCalledWith(SESSION, firstId, '');
+    expect(retractPersistedAssistantMessage).toHaveBeenCalledWith(SESSION, firstId);
+    // A later snapshot of the retracted item must not rewrite the tombstoned row.
+    onAssistantTextEvent(SESSION,
+      { text: 'Too late', isFinal: true, isFullText: true, agentMessageId: 'msg-a' }, null);
+    flushAssistantBlock(SESSION);
+    await flushWrites();
+    expect(updateMessageContent).not.toHaveBeenCalledWith(SESSION, firstId, 'Too late');
+    expect(vi.mocked(createMessage).mock.calls.filter(([, message]) => message.role === 'assistant')
+      .map(([, message]) => message.clientId)).toContain(nextId);
+  });
+
+  it('does not leave a retracted item as the completion or cost target', async () => {
+    onAssistantTextEvent(SESSION, { text: 'Withdrawn', agentMessageId: 'msg-a' }, null);
+    flushAssistantBlock(SESSION);
+    onAssistantTextEvent(SESSION,
+      { text: '', isFinal: true, isFullText: true, agentMessageId: 'msg-a' }, null);
+    expect(consumeLastAssistantPersistId(SESSION)).toBeUndefined();
+    expect(consumeLastTopLevelAssistantPersistId(SESSION)).toBeUndefined();
+    await flushWrites();
   });
 
   it('calibrates an older item without flushing or replacing the newer stream', async () => {

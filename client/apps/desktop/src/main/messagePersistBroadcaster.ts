@@ -39,6 +39,7 @@ import {
   findVisibleToolUseMessageByAliases,
   patchMessageAgentMetaWithResult,
   updateMessageContent as updateDbMessageContent,
+  retractPersistedAssistantMessage,
 } from './localDb/ipc/messages.js';
 import { getDbClient } from './localDb/client/current.js';
 import {
@@ -2042,7 +2043,9 @@ export function onAssistantTextEvent(
   turnScope?: 'turn' | 'background',
 ): string | undefined {
   const persistId = assembleAssistantTextEvent(sessionId, data, agentMeta, turnScope);
-  if (persistId && typeof data.agentMessageId === 'string' && turnScope !== 'background') {
+  // 空全文的 item 已撤回(见 assembleAssistantTextEvent),不能再挂回链接让后续快照改写墓碑行。
+  const retracted = data.isFinal === true && data.isFullText === true && !data.text;
+  if (persistId && typeof data.agentMessageId === 'string' && turnScope !== 'background' && !retracted) {
     let links = assistantItemPersistIds.get(sessionId);
     if (!links) {
       links = new Map();
@@ -2080,6 +2083,11 @@ function assembleAssistantTextEvent(
     const isCurrentBoundary = () => clearBoundaryBySession.get(sessionId) === clearBoundary;
     enqueueWrite(sessionId, `assistant_item_final:${sessionId}:${linkedPersistId}`, async (ownerScope) => {
       if (!isCurrentBoundary()) return;
+      if (!text) {
+        // Codex 以空全文收口这个 item：已落库的草稿行撤回，不留一条空 / 过期的进度消息。
+        await retractPersistedAssistantMessage(sessionId, linkedPersistId);
+        return;
+      }
       const updated = await updateDbMessageContent(sessionId, linkedPersistId, text);
       if (!isCurrentBoundary() || !isOwnerScopeCurrent(ownerScope)) return;
       if (updated) broadcastMessageRow(sessionId, updated, ownerScope);
@@ -2090,7 +2098,14 @@ function assembleAssistantTextEvent(
         }
       }
     });
-    // Preserve the newer stream and the turn's existing completion/cost target.
+    if (!text) assistantItemPersistIds.get(sessionId)?.delete(agentMessageId);
+    if (!text && lastTopLevelAssistantPersistIdBySession.get(sessionId) === linkedPersistId) {
+      lastTopLevelAssistantPersistIdBySession.delete(sessionId);
+    }
+    if (!text && lastAssistantPersistIdBySession.get(sessionId) === linkedPersistId) {
+      lastAssistantPersistIdBySession.delete(sessionId);
+    }
+    // Preserve the newer stream and its completion/cost target.
     return linkedPersistId;
   }
   // provider item 身份变了:在飞 block 属于上一条 assistant 消息,必须先按原身份

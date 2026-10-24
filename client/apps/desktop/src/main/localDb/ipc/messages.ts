@@ -1059,8 +1059,28 @@ export async function rewindPersistedUserMessageAfterClear(
   sessionId: string,
   clientId: string,
 ): Promise<void> {
+  await rewindPersistedMessageRow(sessionId, clientId, 'user');
+}
+
+/**
+ * Retract an assistant draft rejected by its authoritative empty final
+ * (Codex item completed with no text). Same narrow tombstone as the clear-race
+ * user cleanup: the row disappears from history, nothing else in the turn moves.
+ */
+export async function retractPersistedAssistantMessage(
+  sessionId: string,
+  clientId: string,
+): Promise<boolean> {
+  return rewindPersistedMessageRow(sessionId, clientId, 'assistant');
+}
+
+async function rewindPersistedMessageRow(
+  sessionId: string,
+  clientId: string,
+  role: 'user' | 'assistant',
+): Promise<boolean> {
   const ownerScope = captureOwnerBroadcastScope();
-  if (!isOwnerBroadcastScopeCurrent(ownerScope)) return;
+  if (!isOwnerBroadcastScopeCurrent(ownerScope)) return false;
   const dbClient = getDbClient();
   const db = dbClient.drizzle;
   const [row] = await db
@@ -1070,22 +1090,23 @@ export async function rewindPersistedUserMessageAfterClear(
       and(
         eq(messages.sessionId, sessionId),
         eq(messages.clientId, clientId),
-        eq(messages.role, 'user'),
+        eq(messages.role, role),
         isNull(messages.rewindAt),
       ),
     )
     .limit(1);
-  if (!isOwnerBroadcastScopeCurrent(ownerScope)) return;
-  if (!row) return;
+  if (!isOwnerBroadcastScopeCurrent(ownerScope)) return false;
+  if (!row) return false;
 
   const rewoundAt = Date.now();
-  const updated = await dbClient.tx('message.rewindUserAfterClear', {
+  const updated = await dbClient.tx('message.rewindRow', {
     sessionId,
     clientId,
+    role,
     rewoundAt,
   });
-  if (!isOwnerBroadcastScopeCurrent(ownerScope)) return;
-  if (updated.changes === 0) return;
+  if (!isOwnerBroadcastScopeCurrent(ownerScope)) return false;
+  if (updated.changes === 0) return false;
 
   const mediaCleanup = await Promise.allSettled(
     [...new Set([row.id, row.clientId])].map((refId) =>
@@ -1094,7 +1115,7 @@ export async function rewindPersistedUserMessageAfterClear(
   );
   for (const [index, cleanup] of mediaCleanup.entries()) {
     if (cleanup.status === 'fulfilled') continue;
-    log.warn('clear-race user media ref cleanup failed', {
+    log.warn('rewound message media ref cleanup failed', {
       sessionId,
       clientId,
       refId: [row.id, row.clientId][index],
@@ -1109,7 +1130,7 @@ export async function rewindPersistedUserMessageAfterClear(
   );
   for (const [index, cleanup] of mediaHashCleanup.entries()) {
     if (cleanup.status === 'fulfilled') continue;
-    log.warn('clear-race session media ref reconcile failed', {
+    log.warn('rewound message session media ref reconcile failed', {
       sessionId,
       clientId,
       hash: mediaHashes[index],
@@ -1118,6 +1139,7 @@ export async function rewindPersistedUserMessageAfterClear(
   }
   broadcastMessageDeleted({ sessionId, clientId, clientIds: [clientId] }, ownerScope);
   void recomputePrRefsForSession(sessionId).catch(() => undefined);
+  return true;
 }
 
 export async function dismissErrorMessage(

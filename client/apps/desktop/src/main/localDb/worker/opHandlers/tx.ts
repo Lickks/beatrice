@@ -91,8 +91,8 @@ export function tx(db: Database.Database, args: unknown): unknown {
       return messageUpdateContent(db, txArgs);
     case 'message.leaseMutate':
       return messageLeaseMutate(db, txArgs);
-    case 'message.rewindUserAfterClear':
-      return messageRewindUserAfterClear(db, txArgs);
+    case 'message.rewindRow':
+      return messageRewindRow(db, txArgs);
     case 'message.delete':
       return messageDelete(db, txArgs);
     case 'im.deleteBindings':
@@ -373,13 +373,15 @@ function messageLeaseMutate(db: Database.Database, args: unknown): { changes: nu
   return transaction();
 }
 
-function messageRewindUserAfterClear(
+function messageRewindRow(
   db: Database.Database,
   args: unknown,
 ): { changes: number } {
-  const payload = asRecord(args, 'message.rewindUserAfterClear args');
+  const payload = asRecord(args, 'message.rewindRow args');
   const sessionId = expectString(payload.sessionId, 'sessionId');
   const clientId = expectString(payload.clientId, 'clientId');
+  const role = expectString(payload.role, 'role');
+  if (role !== 'user' && role !== 'assistant') throw new Error(`message.rewindRow: unsupported role ${role}`);
   const rewoundAt = expectNumber(payload.rewoundAt, 'rewoundAt');
   const transaction = db.transaction(() => {
     const changes = db
@@ -388,10 +390,10 @@ function messageRewindUserAfterClear(
             SET rewind_at = ?
           WHERE session_id = ?
             AND client_id = ?
-            AND role = 'user'
+            AND role = ?
             AND rewind_at IS NULL`,
       )
-      .run(rewoundAt, sessionId, clientId).changes;
+      .run(rewoundAt, sessionId, clientId, role).changes;
     if (changes > 0) {
       db.prepare(
         'UPDATE sessions SET list_preview = NULL, list_preview_role = NULL WHERE id = ?',
