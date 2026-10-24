@@ -9,6 +9,8 @@
 
 只为检查界面改动（样式、布局、文案、深浅色、多语言）时不必启动 Desktop，先用下文
 「单页 UI 快速验证」；需要真实 IPC、登录、数据库或 AWB 会话行为时再按本节启动。
+需要完整主界面但不想登录或碰真实数据时，加 `--mock --isolated=ui-mock` 用免登录的模拟数据启动，见
+[UI 模拟数据](ui-mock-data.md)。
 
 Agent 启动 Desktop 只使用仓库根的安全包装命令，并显式选择目标区域：
 
@@ -46,6 +48,9 @@ userData 被其他 checkout 占用而中止，应把提示交给用户。
   若指向 CN / Global / Dev 任一正式目录（不限当前构建区域），启动器与主进程都 fail closed。isolated 会换独立 deviceId，
   正式目录里的 refresh token 属于正式版设备，叠在一起必然 `DEVICE_MISMATCH`，再删盘会
   把正式版踢下线（2026-08-16）。
+- `--mock`：免登录的 UI 模拟数据，必须带一个自己的命名沙箱（`--isolated=ui-mock`）；裸
+  `--isolated`、`--isolated=dev`（日常 Beatrice-dev）和 `--preserve-running` 直接拒绝。首次启动
+  直接进入「未登录」模式并写入模拟任务，细节见 [UI 模拟数据](ui-mock-data.md)。
 - `--passive`：定时任务被动模式，本实例不自动触发 schedule。多开导致定时任务重复、
   需要让位给 primary 时用。它可以和 `--isolated` 组合（隔离沙箱只看 UI、不跑定时任务
   是合法的）。**共库只读契约不是这个旗标本身**，而是解析后的正式 profile + passive
@@ -180,6 +185,8 @@ bun run ui:check:selftest
   [单页验证说明](../../apps/desktop/scripts/ui-page/README.md)。
 - `ui:check` 只说明列出的场景在真实组件上渲染正确；main、preload、IPC、登录、发送、AWB 会话、
   窗口生命周期不在覆盖范围，交互走查仍按 ADR-0017 用 Playwright `connectOverCDP` 附着 dev 实例。
+- 任务列表、任务页、侧栏这类要完整主界面的检查，用 `--mock --isolated=ui-mock` 起免登录模拟数据（见
+  [UI 模拟数据](ui-mock-data.md)）。
 
 ## Windows 安装目录与授权
 

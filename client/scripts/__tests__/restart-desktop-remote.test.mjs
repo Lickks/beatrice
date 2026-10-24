@@ -27,6 +27,7 @@ import {
 	parseWorktreePaths,
 	osascriptLaunchDarwinTerminalArgs,
 	waitForDesktopStartup,
+	uiMockArgvConflictMessage,
 } from "../restart-desktop-remote.mjs";
 import {
 	desktopWorktreesFromRepository,
@@ -165,6 +166,20 @@ test("hasIsolationIntent sees argv and ambient XDT_ISOLATED=1", () => {
 	assert.equal(hasIsolationIntent(["--isolated=review"]), true);
 	assert.equal(hasIsolationIntent([], { XDT_ISOLATED: "1" }), true);
 	assert.equal(hasIsolationIntent([], { XDT_ISOLATED: "0" }), false);
+});
+
+// --mock writes demo tasks: only into a named sandbox, never shared or the daily dev profile.
+test("--mock needs its own named sandbox", () => {
+	assert.equal(uiMockArgvConflictMessage(["--wait-ready"]), null);
+	assert.equal(uiMockArgvConflictMessage(["--mock", "--isolated=ui-mock"]), null);
+	for (const argv of [
+		["--mock"],
+		["--mock", "--isolated"],
+		["--mock", "--isolated=dev"],
+		["--mock", "--isolated=ui-mock", "--preserve-running"],
+	]) {
+		assert.match(uiMockArgvConflictMessage(argv), /--mock .* own sandbox/);
+	}
 });
 
 test("isOfficialProductionUserDataDir matches every official region profile", () => {

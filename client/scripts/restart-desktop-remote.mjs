@@ -454,6 +454,21 @@ export function hasIsolationIntent(argv = [], env = process.env) {
     || env.XDT_ISOLATED === '1';
 }
 
+/**
+ * `--mock` seeds demo tasks (docs/dev-rules/ui-mock-data.md), so it only runs in a named
+ * sandbox of its own: never the shared profile, and never the daily Beatrice-dev profile
+ * (`--isolated` / `--isolated=dev`) that acceptance runs use.
+ */
+export function uiMockArgvConflictMessage(argv = []) {
+  if (!argv.includes('--mock')) return null;
+  const isolatedArg = argv.find((arg) => arg === '--isolated' || arg.startsWith('--isolated='));
+  const name = isolatedArg?.includes('=') ? isolatedArg.slice('--isolated='.length) : '';
+  if (argv.includes('--preserve-running') || !name || name === 'dev') {
+    return '--mock writes demo tasks and needs its own sandbox: add --isolated=ui-mock (not --isolated / --isolated=dev, not --preserve-running)';
+  }
+  return null;
+}
+
 export function officialProductionUserDataDirs() {
   return DESKTOP_DEV_REGIONS.map((region) => productionUserDataDir(region));
 }
@@ -681,6 +696,8 @@ export function devEnvPrefix(env = process.env, platform = process.platform) {
     ['XDT_SCHEDULER_PASSIVE', env.XDT_SCHEDULER_PASSIVE],
     ['XDT_ISOLATED', env.XDT_ISOLATED],
     ['XDT_ISOLATED_NAME', env.XDT_ISOLATED_NAME],
+    // --mock 的 UI 模拟数据开关(main/index.ts 只在非日常的隔离沙箱里认)。
+    ['XDT_UI_MOCK', env.XDT_UI_MOCK],
     // 沙箱凭证隔离(--isolated-auth):不与 ~/.codex 共享 auth 硬链,auth-adapters 消费。
     ['XDT_ISOLATED_AUTH', env.XDT_ISOLATED_AUTH],
     // CDP 端口覆写(bootstrap-electron 消费): 并行多开沙箱时给后起实例换端口。
@@ -858,6 +875,11 @@ export function applyDesktopStartupConfigForPhase(options) {
 
 async function main() {
   const argv = process.argv.slice(2);
+  const uiMockConflict = uiMockArgvConflictMessage(argv);
+  if (uiMockConflict) throw new Error(uiMockConflict);
+  // Only the flag turns UI mock data on, never a stale shell env.
+  if (argv.includes('--mock')) process.env.XDT_UI_MOCK = '1';
+  else delete process.env.XDT_UI_MOCK;
   const killOnly = argv.includes('--kill-only');
   const waitReady = argv.includes('--wait-ready');
   const preserveRunning = argv.includes('--preserve-running');

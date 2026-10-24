@@ -27,6 +27,7 @@
   `cindy-media://` 协议、引用生命周期与历史兼容边界。
 - [`database-and-migrations.md`](database-and-migrations.md)：Desktop SQLite schema、
   append-only migration、companion script、隔离运行与异步数据库访问规则。
+- [`ui-mock-data.md`](ui-mock-data.md)：Desktop 免登录 UI 模拟数据，`--mock` 启动方式、数据正本与写入边界。
 - [`orca-team-architecture.md`](orca-team-architecture.md)：Orca 多 Agent 协同架构与运行时约束。
 - [`maker-core-and-agent-behavior.md`](maker-core-and-agent-behavior.md)：`packages/maker-core`
   的 Agent 能力归属、代码优先确定性、缓存率／性能／准确性指标不可回退，以及 system
