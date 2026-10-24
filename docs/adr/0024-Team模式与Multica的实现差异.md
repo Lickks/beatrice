@@ -71,7 +71,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
     - 交付物不放 MR（照 Multica，MR 在自己的区块），多列本任务运行推出的分支。
     - 全局搜索走服务端，只覆盖任务、项目、数字员工、小队、Skills、评论六类，没有命令和页面跳转（Multica 是本地索引的命令面板）。
 18. **评论**：
-    - 评论框是文本框加 chip 底色，不是富文本编辑器；框里和已选提及同名的 `@名字` 发送时都转成提及。
+    - 评论框是 Tiptap 富文本编辑器，但只有段落、换行和提及 chip；Multica 另有加粗、列表、代码块、表格、图片等格式和 Markdown 快捷输入（客户端没装 StarterKit / `@tiptap/markdown`），这些格式照旧手写 Markdown，发出后渲染。
     - 系统通知横幅只在 Team 模式下弹。
 19. **Skills**：停用工位自带的 skill 时，不额外往 Claude 的 `permissions.deny` 里加（Multica 只对插件 skill 这么做）。
 20. **自动化**：

@@ -154,16 +154,13 @@ test(acc.case('D-254', '收件箱地址带 ?issue=<任务> 时选中这一行、
   await page.getByText(issue.identifier, { exact: true }).first().waitFor();
 });
 
-/** 评论框的文字（富文本编辑器） */
-const composerText = (box) => box.evaluate((el) => ('value' in el ? el.value : el.innerText));
-
 test(acc.case('D-255', '离开团队空间后，那里没发出去的评论草稿被清掉'), async () => {
   const { me, other, space, issue } = await setup();
   await go(page, `#/team/${space.id}/issues/${issue.id}`);
   const composer = page.getByRole('textbox', { name: /^写评论/ });
   await composer.fill('acc-没发的草稿');
   await page.reload();
-  await until(async () => (await composerText(composer).catch(() => '')).includes('acc-没发的草稿'), '刷新后草稿没了，看不出离开时清了');
+  await until(async () => (await composer.innerText().catch(() => '')).includes('acc-没发的草稿'), '刷新后草稿没了，看不出离开时清了');
 
   await go(page, `#/team/${space.id}/settings?tab=general`);
   await press(page.getByRole('button', { name: '离开', exact: true }));
@@ -174,5 +171,5 @@ test(acc.case('D-255', '离开团队空间后，那里没发出去的评论草�
   await go(page, `#/team/${space.id}/issues/${issue.id}`);
   await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
   await composer.waitFor();
-  assert.equal((await composerText(composer)).trim(), '', '离开团队空间后草稿还在');
+  assert.equal((await composer.innerText()).trim(), '', '离开团队空间后草稿还在');
 });

@@ -184,13 +184,17 @@ test(acc.case('D-244', '提及 chip 可点开员工 / 任务；时间线一次�
   await press(issueChip());
   await until(async () => page.url().includes(`/issues/${other.id}`), '点任务 chip 没进任务详情');
 
-  // 评论框里的提及也是 chip：框里是 @名字，底下有 chip 底色
+  // 评论框是富文本编辑器：选中的提及是整块的 @名字 chip，退格一下整块删掉
   const composer = page.getByRole('textbox', { name: /^写评论/ });
   await composer.pressSequentially(`@${emp.name.slice(0, 6)}`);
   await pick(page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) }));
-  assert.equal((await composer.inputValue()).trim(), `@${emp.name}`, '评论框里没显示成 @名字');
-  await page.locator('[data-comment-draft] [data-mention="employee"]').first().waitFor();
-  await composer.fill('');
+  assert.equal((await composer.innerText()).trim(), `@${emp.name}`, '评论框里没显示成 @名字');
+  await composer.locator('[data-mention="employee"]').first().waitFor();
+  await composer.press('End');
+  await composer.press('Backspace'); // 删掉 chip 后面的空格
+  await composer.press('Backspace');
+  await until(async () => (await composer.locator('[data-mention]').count()) === 0, '退格没把 chip 整块删掉');
+  assert.equal((await composer.innerText()).trim(), '', `退格后评论框里还剩：${await composer.innerText()}`);
 
   // 设置·通知：关掉「显示系统通知」→ 刷新仍关，服务端偏好记成 muted
   await go(page, `#/team/${space.id}/settings?tab=notifications`);

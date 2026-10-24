@@ -124,7 +124,8 @@ describe('selection annotations on comments', () => {
     expect(await screen.findByText('annotation.count|1')).toBeTruthy();
     expect(document.querySelector('[data-annotation-marker="1"]')).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText('comment.replyPlaceholder'), { target: { value: 'overall' } });
+    const reply = screen.getByLabelText('comment.replyPlaceholder') as HTMLElement & { editor: { commands: { focus: (at: 'end') => void; insertContent: (t: string) => void } } };
+    act(() => reply.editor.commands.insertContent('overall'));
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
     });
@@ -143,14 +144,22 @@ describe('selection annotations on comments', () => {
 });
 
 describe('comment draft', () => {
-  it('restores the unsent comment after a remount (refresh)', () => {
+  it('restores the unsent comment after a remount (refresh)', async () => {
+    commentDrafts.setContent(draftKeys.new('s1', 'i1'), 'half written [@Eve](mention://employee/e1)');
+    resetCommentDraftsForTest();
     const first = render(<CommentComposer issue={ISSUE} runs={[]} />);
-    fireEvent.change(screen.getByLabelText('comment.placeholder'), { target: { value: 'half written [@Eve](mention://employee/e1)' } });
+    const box = screen.getByLabelText('comment.placeholder') as HTMLElement & { editor: { commands: { focus: (at: 'end') => void; insertContent: (t: string) => void } } };
+    await waitFor(() => expect(box.textContent).toBe('half written @Eve'));
+    expect(box.querySelector('[data-mention="employee"]')).toBeTruthy();
+    act(() => {
+      box.editor.commands.focus('end');
+      box.editor.commands.insertContent(' more');
+    });
     first.unmount();
     resetCommentDraftsForTest();
     render(<CommentComposer issue={ISSUE} runs={[]} />);
-    expect((screen.getByLabelText('comment.placeholder') as HTMLTextAreaElement).value).toBe('half written @Eve');
-    expect(commentDrafts.get(draftKeys.new('s1', 'i1')).content).toBe('half written [@Eve](mention://employee/e1)');
+    await waitFor(() => expect(screen.getByLabelText('comment.placeholder').textContent).toBe('half written @Eve more'));
+    expect(commentDrafts.get(draftKeys.new('s1', 'i1')).content).toBe('half written [@Eve](mention://employee/e1) more');
   });
 });
 
