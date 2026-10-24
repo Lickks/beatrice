@@ -174,9 +174,9 @@ def create_comment(
     session: Session, ctx: TeamContext, *, issue_id: str, actor_type: str, actor_id: str, content: str,
     type: str = "comment", parent_id: str | None = None, attachment_ids: list[str] | None = None,
     suppress_employee_ids: list[str] | None = None, steer_run_ids: list[str] | None = None,
-    run_id: str | None = None, outcomes: list[Any] | None = None,
+    run_id: str | None = None, outcomes: list[Any] | None = None, quick_action_id: str | None = None,
 ) -> tm.TeamComment:
-    """发评论或回复。``parent_id`` 必须同任务；在已解决的讨论里回复会自动重开。
+    """发评论或回复。``quick_action_id`` 只给快捷操作（第 16 项）服务端内部用，客户端不能设。``parent_id`` 必须同任务；在已解决的讨论里回复会自动重开。
     ``attachment_ids`` 是先上传好的 blob id；带附件时不插话（运行中的一轮只收文字，照 Multica）。"""
     issue = get_issue(session, issue_id)
     text = _content(content)
@@ -191,7 +191,7 @@ def create_comment(
     now = iso()
     comment = tm.TeamComment(
         id=new_id("tcmt"), issue_id=issue.id, space_id=issue.space_id, author_type=actor_type, author_id=actor_id,
-        content=text, type=type, parent_id=parent_id or None, source_run_id=run_id,
+        content=text, type=type, parent_id=parent_id or None, source_run_id=run_id, quick_action_id=quick_action_id,
         suppressed_employee_ids_json=list(suppress_employee_ids or []), revision=1, created_at=now, updated_at=now,
     )
     comment.thread_root_id = root.id if root is not None else comment.id
