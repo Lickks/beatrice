@@ -2150,7 +2150,7 @@ function assembleAssistantTextEvent(
         }
       }
     });
-    if (!text) assistantItemPersistIds.get(sessionId)?.delete(agentMessageId);
+    if (!text && agentMessageId) assistantItemPersistIds.get(sessionId)?.delete(agentMessageId);
     if (!text && lastTopLevelAssistantPersistIdBySession.get(sessionId) === linkedPersistId) {
       lastTopLevelAssistantPersistIdBySession.delete(sessionId);
     }
