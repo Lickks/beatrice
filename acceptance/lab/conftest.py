@@ -68,6 +68,10 @@ def _take_lab_lock() -> None:
     等满 ACC_LOCK_WAIT 秒（默认 1800）仍拿不到就以 75 退出：这是「没跑」，不是失败。
     """
     global _lab_lock
+    # 外层脚本已经整段持有 lab 锁（例如「切到开发分支 → 重建 → 跑用例 → 切回 Beatrice 重建」一气呵成），
+    # 这里再抢会和自己死锁；由外层声明 ACC_LOCK_HELD=1。
+    if os.environ.get("ACC_LOCK_HELD") == "1":
+        return
     locks = Path.home() / ".beatrice-locks"
     locks.mkdir(exist_ok=True)
     owner = locks / "lab.owner"
