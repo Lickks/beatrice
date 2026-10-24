@@ -36,13 +36,21 @@ vi.mock('../catalog', async (orig) => ({
 
 import { TeamApiError } from '../../api';
 import { resetCommentDraftsForTest } from '../../comments/drafts';
-import { CommentComposer, linkIssueRefs, mentionQueryAt } from '../detail/CommentComposer';
+import { mentionQueryAt } from '../../comments/CommentEditor';
+import { CommentComposer, linkIssueRefs } from '../detail/CommentComposer';
 import { ExecutionLog } from '../detail/ExecutionLog';
 import { mergeHandoffs, Timeline } from '../detail/Timeline';
 import { displayMentions, parseMentions } from '../mentions';
 import type { TeamComment, TeamIssue, TeamRun, TimelineEntry } from '../types';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
+
+/** 往评论框（Tiptap）里打字：光标在末尾 */
+function typeInto(label: string, text: string): HTMLElement {
+  const el = screen.getByLabelText(label) as HTMLElement & { editor: { commands: { insertContent: (t: string) => void } } };
+  act(() => el.editor.commands.insertContent(text));
+  return el;
+}
 
 function comment(over: Partial<TeamComment>): TimelineEntry {
   const base: TeamComment = {
@@ -213,12 +221,11 @@ describe('CommentComposer', () => {
       return { id: 'c9', trigger_outcomes: [{ target_type: 'employee', target_id: 'e1', status: 'queued', reason_code: 'queued' }] };
     });
     render(<CommentComposer issue={ISSUE} runs={[]} />);
-    const box = screen.getByLabelText('comment.placeholder') as HTMLTextAreaElement;
-    fireEvent.change(box, { target: { value: 'hey @Ev', selectionStart: 7 } });
+    const box = typeInto('comment.placeholder', 'hey @Ev');
     fireEvent.mouseDown(screen.getByRole('option', { name: /@Eve/ }));
-    // 框里显示 chip 文字，发出去是结构化提及
-    expect(box.value).toBe('hey @Eve ');
-    expect(document.querySelector('[data-mention="employee"]')?.textContent).toBe('@Eve');
+    // 框里是整块的 chip，发出去是结构化提及
+    await waitFor(() => expect(box.textContent).toBe('hey @Eve '));
+    expect(box.querySelector('[data-mention="employee"]')?.textContent).toBe('@Eve');
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
     });
@@ -241,14 +248,14 @@ describe('CommentComposer quick actions', () => {
       return {};
     });
     render(<CommentComposer issue={ISSUE} runs={[]} />);
-    const box = screen.getByLabelText('comment.placeholder') as HTMLTextAreaElement;
     await waitFor(() => expect(get).toHaveBeenCalledWith(expect.stringContaining('/quick-actions')));
-    fireEvent.change(box, { target: { value: 'note /rev', selectionStart: 9 } });
+    const box = typeInto('comment.placeholder', 'note /rev');
     const option = await screen.findByRole('option', { name: /Review/ });
     await act(async () => {
       fireEvent.mouseDown(option);
     });
-    await waitFor(() => expect(box.value).toBe('note @Eve please review'));
+    await waitFor(() => expect(box.textContent).toBe('note @Eve please review'));
+    expect(box.querySelector('[data-mention="employee"]')).toBeTruthy();
     expect(post).not.toHaveBeenCalledWith('/team/v1/issues/i1/comments', expect.anything());
   });
 });
@@ -260,9 +267,7 @@ describe('CommentComposer steer', () => {
       return { id: 'c10', trigger_outcomes: [{ target_type: 'employee', target_id: 'e1', status: 'steered', reason_code: 'steered' }] };
     });
     render(<CommentComposer issue={ISSUE} runs={[run({ id: 'live', status: 'running' })]} />);
-    fireEvent.change(screen.getByLabelText('comment.placeholder'), {
-      target: { value: '[@Eve](mention://employee/e1) also check X', selectionStart: 5 },
-    });
+    typeInto('comment.placeholder', '[@Eve](mention://employee/e1) also check X');
     const steer = await screen.findByLabelText('steer.option|Eve', {}, { timeout: 2000 });
     expect((steer as HTMLInputElement).checked).toBe(true);
     await act(async () => {
@@ -278,7 +283,7 @@ describe('CommentComposer steer', () => {
       path.endsWith('/trigger-preview') ? { employees: [{ id: 'e1', name: 'Eve', source: 'mention', reason: '' }], blocked: [] } : { id: 'c11' },
     );
     render(<CommentComposer issue={ISSUE} runs={[run({ id: 'q', status: 'queued' })]} />);
-    fireEvent.change(screen.getByLabelText('comment.placeholder'), { target: { value: 'go [@Eve](mention://employee/e1)' } });
+    typeInto('comment.placeholder', 'go [@Eve](mention://employee/e1)');
     await screen.findByText('preview.willStart', {}, { timeout: 2000 });
     expect(screen.queryByLabelText('steer.option|Eve')).toBeNull();
     await act(async () => {

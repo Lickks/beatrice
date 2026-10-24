@@ -1,5 +1,5 @@
 // Team · 评论体验与系统通知（桌面）：D-243 选区批注（评论「加入回复」、描述「加入评论」、草稿刷新可恢复、合并发送）；
-// D-244 提及 chip、时间线往前翻页、设置·通知「系统通知」开关。团队空间、数字员工、任务、评论经控制面对外接口准备，收尾删掉。
+// D-244 提及 chip、时间线一次全取、设置·通知「系统通知」开关。团队空间、数字员工、任务、评论经控制面对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
 
@@ -156,39 +156,45 @@ test(acc.case('D-243', '选区批注：评论「加入回复」、描述「加�
   assert.ok(fresh.content.startsWith('> ') && fresh.content.includes('描述原文'), `描述批注没拼成引用：${fresh.content}`);
 });
 
-test(acc.case('D-244', '提及 chip 可点开员工 / 任务；时间线滚到顶加载更早；设置·通知有「系统通知」开关'), async () => {
+test(acc.case('D-244', '提及 chip 可点开员工 / 任务；时间线一次全显示；设置·通知有「系统通知」开关'), async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
   const other = await createIssue(space, {});
   const issue = await createIssue(space, {});
   await postComment(issue, `/note acc-提及 [@${emp.name}](mention://employee/${emp.id}) 和 [${other.identifier}](mention://issue/${other.id})`);
   for (let i = 1; i <= 55; i++) await postComment(issue, `/note acc-分页 ${i}`);
+  // 评论发出后再改被提到的任务的标题：任务 chip 显示现在的标题（照 Multica），人名 chip 仍是写评论时的名字
+  const renamed = accName('renamed');
+  await api('PATCH', `/team/v1/issues/${other.id}`, { body: { title: renamed } });
   await openIssue(space, issue);
 
-  // 只显示最近 50 条，顶上「加载更早的动态」翻出更早的
+  // 不分页：最新的和最早的都在，没有「加载更早的动态」
   await page.getByText(/acc-分页 55$/).first().waitFor(); // 内容带 /note 前缀，按结尾匹配
-  assert.equal(await page.getByText(/acc-分页 3$/).count(), 0, '一次把更早的也全取回来了');
-  const more = page.getByRole('button', { name: '加载更早的动态', exact: true });
-  await more.scrollIntoViewIfNeeded();
-  await press(more).catch(() => {}); // 进入视口时可能已自动加载
-  await page.getByText(/acc-分页 3$/).first().waitFor();
+  await page.getByText(/acc-分页 1$/).first().waitFor();
+  assert.equal(await page.getByRole('button', { name: '加载更早的动态', exact: true }).count(), 0, '还在分页');
 
   // 已发评论里的提及是 chip：员工 → 员工详情，任务 → 任务详情
   const mentionCard = page.locator('[data-comment-content]').filter({ hasText: 'acc-提及' });
+  const issueChip = () => page.locator('[data-comment-content]').filter({ hasText: 'acc-提及' }).locator('[data-mention="issue"]');
+  await until(async () => (await issueChip().innerText()).includes(renamed), '任务 chip 没显示改过的标题');
+  assert.ok((await issueChip().innerText()).includes(other.identifier), '任务 chip 没显示编号');
   await press(mentionCard.getByRole('link', { name: `@${emp.name}`, exact: true }));
   await until(async () => page.url().includes(`/employees/${emp.id}`), '点员工 chip 没进员工详情');
   await openIssue(space, issue);
-  await press(more).catch(() => {});
-  await press(page.locator('[data-comment-content]').filter({ hasText: 'acc-提及' }).getByRole('link', { name: other.identifier, exact: true }));
+  await press(issueChip());
   await until(async () => page.url().includes(`/issues/${other.id}`), '点任务 chip 没进任务详情');
 
-  // 评论框里的提及也是 chip：框里是 @名字，底下有 chip 底色
+  // 评论框是富文本编辑器：选中的提及是整块的 @名字 chip，退格一下整块删掉
   const composer = page.getByRole('textbox', { name: /^写评论/ });
   await composer.pressSequentially(`@${emp.name.slice(0, 6)}`);
   await pick(page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) }));
-  assert.equal((await composer.inputValue()).trim(), `@${emp.name}`, '评论框里没显示成 @名字');
-  await page.locator('[data-comment-draft] [data-mention="employee"]').first().waitFor();
-  await composer.fill('');
+  assert.equal((await composer.innerText()).trim(), `@${emp.name}`, '评论框里没显示成 @名字');
+  await composer.locator('[data-mention="employee"]').first().waitFor();
+  await composer.press('End');
+  await composer.press('Backspace'); // 删掉 chip 后面的空格
+  await composer.press('Backspace');
+  await until(async () => (await composer.locator('[data-mention]').count()) === 0, '退格没把 chip 整块删掉');
+  assert.equal((await composer.innerText()).trim(), '', `退格后评论框里还剩：${await composer.innerText()}`);
 
   // 设置·通知：关掉「显示系统通知」→ 刷新仍关，服务端偏好记成 muted
   await go(page, `#/team/${space.id}/settings?tab=notifications`);

@@ -1,7 +1,7 @@
 /**
  * 收件箱系统横幅（照 Multica use-realtime-sync 的 inbox:new）：桌面不在前台时，新通知弹系统横幅；
  * 按通知所属团队空间的「系统通知」偏好（system_notifications: muted）决定弹不弹；
- * 点击横幅把窗口拉到前台、打开对应任务并标为已读。挂在 TeamLayout。
+ * 点击横幅把窗口拉到前台、打开收件箱并选中这一项（`inbox?issue=<任务 id，没有任务时是通知 id>`），标为已读。挂在 TeamLayout。
  */
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -33,7 +33,7 @@ export function useInboxBanner(): void {
       .catch(() => null) // 取不到偏好按默认（开）
       .then((res) => {
         if (res?.preferences?.system_notifications === 'muted') return;
-        const route = teamPath(spaceId, item.issue_id ? `issues/${encodeURIComponent(item.issue_id)}` : 'inbox');
+        const route = teamPath(spaceId, `inbox?issue=${encodeURIComponent(item.issue_id || item.id)}`);
         pending.current.set(route, item.id);
         return window.electronAPI.team.notify({ title: item.title || 'Beatrice', body: item.body || '', route });
       });

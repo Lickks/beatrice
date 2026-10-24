@@ -13,6 +13,7 @@ import { Input, Textarea } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
 
 import { teamApi } from '../../api';
+import { commentDrafts } from '../../comments/drafts';
 import { useTeamSpaceId } from '../../nav';
 import { normalizePrefix, spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace, type SpaceDetail } from '../../spaces/useSpace';
@@ -85,6 +86,7 @@ export function GeneralSettings() {
     setBusy('leave');
     try {
       await teamApi.post(`/team/v1/spaces/${encodeURIComponent(spaceId)}/leave`);
+      commentDrafts.clearSpace(spaceId);
       navigate('/cc-agent', { replace: true });
     } catch (error) {
       toast.error(spaceErrorText(t, error));
@@ -104,6 +106,7 @@ export function GeneralSettings() {
     setBusy('delete');
     try {
       await teamApi.del(`/team/v1/spaces/${encodeURIComponent(spaceId)}`);
+      commentDrafts.clearSpace(spaceId);
       navigate('/cc-agent', { replace: true });
     } catch (error) {
       toast.error(spaceErrorText(t, error));

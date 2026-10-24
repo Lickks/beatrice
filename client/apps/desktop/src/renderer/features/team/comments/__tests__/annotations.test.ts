@@ -11,7 +11,13 @@ import {
   type ReplyAnnotation,
 } from '../annotations';
 import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../drafts';
-import { fromMarkdown, splitMentions, toMarkdown } from '../mentionText';
+import { getSchema } from '@tiptap/core';
+import Document from '@tiptap/extension-document';
+import HardBreak from '@tiptap/extension-hard-break';
+import Paragraph from '@tiptap/extension-paragraph';
+import Text from '@tiptap/extension-text';
+
+import { fragmentToMarkdown, markdownToDoc, TeamMention } from '../CommentEditor';
 
 const ann = (over: Partial<ReplyAnnotation>): ReplyAnnotation => ({
   id: 'a',
@@ -84,12 +90,16 @@ describe('comment drafts', () => {
 });
 
 describe('composer mention chips', () => {
-  it('round-trips structured mentions and leaves plain @text alone', () => {
-    const md = 'hi [@Eve Bot](mention://employee/e1), see [ACM-2](mention://issue/i2) @Evelyn';
-    const { text, tokens } = fromMarkdown(md);
-    expect(text).toBe('hi @Eve Bot, see ACM-2 @Evelyn');
-    expect(toMarkdown(text, tokens)).toBe(md);
-    expect(toMarkdown('hello @Bob', tokens)).toBe('hello @Bob');
-    expect(splitMentions(text, tokens).filter((s) => s.token).map((s) => s.text)).toEqual(['@Eve Bot', 'ACM-2']);
+  it('editor document round-trips Markdown: one paragraph per line, structured mentions as chip nodes', () => {
+    const schema = getSchema([Document, Paragraph, Text, HardBreak, TeamMention]);
+    const md = 'hi [@Eve Bot](mention://employee/e1), see [ACM-2](mention://issue/i2) @Evelyn\n\nline 3';
+    const doc = schema.nodeFromJSON(markdownToDoc(md));
+    expect(doc.childCount).toBe(3);
+    const chips: string[] = [];
+    doc.descendants((n) => {
+      if (n.type.name === 'teamMention') chips.push(`${n.attrs.kind}:${n.attrs.label}`);
+    });
+    expect(chips).toEqual(['employee:Eve Bot', 'issue:ACM-2']); // 纯文本 @Evelyn 不是提及
+    expect(fragmentToMarkdown(doc.content)).toBe(md);
   });
 });

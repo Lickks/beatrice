@@ -145,7 +145,7 @@ test(acc.case('D-229', '任务侧栏点快捷操作：提示已开始、时间�
   await composer.pressSequentially(`/${qa.name.slice(0, 8)}`);
   await pick(page.getByRole('option', { name: new RegExp(qa.name) }));
   await until(async () => {
-    const value = await composer.inputValue();
+    const value = await composer.innerText();
     return value.includes(`@${emp.name}`) && value.includes(prompt);
   }, '选中快捷操作后评论框里不是「@数字员工 + 提示词」');
   await page.waitForTimeout(1000);

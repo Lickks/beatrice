@@ -2,6 +2,7 @@
  * 收件箱（照 Multica inbox-page）：左侧通知列表（同一任务合并成一行、演员头像、类型文案、未读点、筛选、
  * 右键 / 行菜单），右侧嵌所选任务的详情。选中即标已读；「标为未读」后即使开着也保持未读。
  * 底部进「已归档」视图（恢复）。实时收 `inbox:*` / `issue:*` 重取。
+ * `?issue=<任务 id 或通知 id>` 选中那一项（系统通知横幅点开时带上）。
  */
 import {
   Archive,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useLocation, useSearchParams } from 'react-router-dom';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import {
@@ -384,6 +386,14 @@ export function InboxPage() {
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
   const isMac = window.electronAPI?.platform === 'darwin';
+  const urlIssue = useSearchParams()[0].get('issue') ?? '';
+  const navKey = useLocation().key;
+  // 每次带 ?issue= 进来都选中（同一项再点一次横幅也算）
+  useEffect(() => {
+    if (!urlIssue) return;
+    setView('inbox');
+    setSelectedKey(urlIssue);
+  }, [urlIssue, navKey]);
 
   const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/inbox`;
   const refresh = useCallback(() => {

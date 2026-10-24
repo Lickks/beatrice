@@ -53,7 +53,7 @@ import type { TeamComment, TeamIssue, TimelineEntry } from '../../issues/types';
 import { useInboxBanner } from '../../inbox/useInboxBanner';
 import { NotificationsSettings } from '../../pages/settings/NotificationsSettings';
 import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../drafts';
-import { MentionChip } from '../MentionChip';
+import { MentionChip, resetIssueChipCacheForTest } from '../MentionChip';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
 
@@ -124,7 +124,8 @@ describe('selection annotations on comments', () => {
     expect(await screen.findByText('annotation.count|1')).toBeTruthy();
     expect(document.querySelector('[data-annotation-marker="1"]')).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText('comment.replyPlaceholder'), { target: { value: 'overall' } });
+    const reply = screen.getByLabelText('comment.replyPlaceholder') as HTMLElement & { editor: { commands: { focus: (at: 'end') => void; insertContent: (t: string) => void } } };
+    act(() => reply.editor.commands.insertContent('overall'));
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
     });
@@ -140,24 +141,41 @@ describe('selection annotations on comments', () => {
     expect(screen.getByText('annotation.targetDeleted')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(true);
   });
-
-  it('loads earlier timeline pages from the top button', () => {
-    const more = vi.fn();
-    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} hasMore onLoadMore={more} />);
-    fireEvent.click(screen.getByRole('button', { name: 'timeline.loadMore' }));
-    expect(more).toHaveBeenCalled();
-  });
 });
 
 describe('comment draft', () => {
-  it('restores the unsent comment after a remount (refresh)', () => {
+  it('restores the unsent comment after a remount (refresh)', async () => {
+    commentDrafts.setContent(draftKeys.new('s1', 'i1'), 'half written [@Eve](mention://employee/e1)');
+    resetCommentDraftsForTest();
     const first = render(<CommentComposer issue={ISSUE} runs={[]} />);
-    fireEvent.change(screen.getByLabelText('comment.placeholder'), { target: { value: 'half written [@Eve](mention://employee/e1)' } });
+    const box = screen.getByLabelText('comment.placeholder') as HTMLElement & { editor: { commands: { focus: (at: 'end') => void; insertContent: (t: string) => void } } };
+    await waitFor(() => expect(box.textContent).toBe('half written @Eve'));
+    expect(box.querySelector('[data-mention="employee"]')).toBeTruthy();
+    act(() => {
+      box.editor.commands.focus('end');
+      box.editor.commands.insertContent(' more');
+    });
     first.unmount();
     resetCommentDraftsForTest();
     render(<CommentComposer issue={ISSUE} runs={[]} />);
-    expect((screen.getByLabelText('comment.placeholder') as HTMLTextAreaElement).value).toBe('half written @Eve');
-    expect(commentDrafts.get(draftKeys.new('s1', 'i1')).content).toBe('half written [@Eve](mention://employee/e1)');
+    await waitFor(() => expect(screen.getByLabelText('comment.placeholder').textContent).toBe('half written @Eve more'));
+    expect(commentDrafts.get(draftKeys.new('s1', 'i1')).content).toBe('half written [@Eve](mention://employee/e1) more');
+  });
+});
+
+describe('comment draft cleanup', () => {
+  it('drops one space on space delete / removal and everything on logout', () => {
+    commentDrafts.setContent(draftKeys.new('s1', 'i1'), 'a');
+    commentDrafts.setContent(draftKeys.reply('s1', 'i1', 'c1'), 'b');
+    commentDrafts.setContent(draftKeys.new('s2', 'i2'), 'c');
+    commentDrafts.clearSpace('s1');
+    resetCommentDraftsForTest();
+    expect(commentDrafts.get(draftKeys.new('s1', 'i1')).content).toBe('');
+    expect(commentDrafts.get(draftKeys.reply('s1', 'i1', 'c1')).content).toBe('');
+    expect(commentDrafts.get(draftKeys.new('s2', 'i2')).content).toBe('c');
+    commentDrafts.clearAll();
+    resetCommentDraftsForTest();
+    expect(commentDrafts.get(draftKeys.new('s2', 'i2')).content).toBe('');
   });
 });
 
@@ -189,24 +207,34 @@ describe('mention chips', () => {
     fireEvent.click(screen.getByRole('link', { name: '@Eve' }));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/employees/e1');
   });
+
+  it('keeps the written name for people but shows the live identifier and title for issues', async () => {
+    resetIssueChipCacheForTest();
+    get.mockImplementation(async (path: string) =>
+      path === '/team/v1/issues/i2' ? { id: 'i2', identifier: 'ACM-9', title: 'Renamed', status: 'todo', status_category: 'unstarted' } : [],
+    );
+    render(
+      <>
+        <MentionChip kind="employee" id="e1" label="@Old name" />
+        <MentionChip kind="issue" id="i2" label="ACM-2" />
+      </>,
+    );
+    expect(document.querySelector('[data-mention="employee"]')?.textContent).toBe('@Old name');
+    await waitFor(() => expect(document.querySelector('[data-mention="issue"]')?.textContent).toBe('ACM-9Renamed'));
+  });
 });
 
-describe('timeline pagination', () => {
-  it('fetches the latest page, then older pages with next_before, and refetches everything loaded', async () => {
+describe('timeline', () => {
+  it('fetches the whole timeline in one request, without paging', async () => {
     get.mockImplementation(async (path: string) => {
-      if (path.includes('/timeline') && path.includes('before=')) return { entries: [comment({ id: 'old', thread_root_id: 'old' })], next_before: null };
-      if (path.includes('/timeline')) return { entries: [comment({})], next_before: 'cursor|x' };
+      if (path.includes('/timeline')) return { entries: [comment({ id: 'old', thread_root_id: 'old' }), comment({})], truncated: null };
       return path.endsWith('/runs') ? [] : { id: 'i1' };
     });
     const { result } = renderHook(() => useIssueDetail('i1'));
-    await waitFor(() => expect(result.current.hasMoreTimeline).toBe(true));
-    expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline?limit=50');
-    await act(async () => result.current.loadMoreTimeline());
-    expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline?limit=50&before=cursor%7Cx');
     await waitFor(() => expect(result.current.entries.map((e) => e.id)).toEqual(['old', 'c1']));
-    expect(result.current.hasMoreTimeline).toBe(false);
+    expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline');
     act(() => result.current.loadTimeline());
-    expect(get).toHaveBeenLastCalledWith('/team/v1/issues/i1/timeline?limit=100');
+    expect(get).toHaveBeenLastCalledWith('/team/v1/issues/i1/timeline');
   });
 });
 
@@ -228,11 +256,12 @@ describe('system notification banner', () => {
   });
   function Host() {
     useInboxBanner();
-    return <span data-testid="where">{useLocation().pathname}</span>;
+    const loc = useLocation();
+    return <span data-testid="where">{loc.pathname + loc.search}</span>;
   }
   const item = { id: 'n1', space_id: 's2', issue_id: 'i9', title: 'Eve mentioned you', body: 'look' };
 
-  it('shows a banner for new inbox items while unfocused, routes to the issue on click and marks it read', async () => {
+  it('shows a banner for new inbox items while unfocused, opens that inbox row on click and marks it read', async () => {
     get.mockResolvedValue({ preferences: {} });
     render(
       <MemoryRouter initialEntries={['/team/s1/inbox']}>
@@ -240,10 +269,10 @@ describe('system notification banner', () => {
       </MemoryRouter>,
     );
     act(() => events.handler?.({ type: 'inbox:new', space_id: 's2', payload: { item } }));
-    await waitFor(() => expect(notify).toHaveBeenCalledWith({ title: 'Eve mentioned you', body: 'look', route: '/team/s2/issues/i9' }));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith({ title: 'Eve mentioned you', body: 'look', route: '/team/s2/inbox?issue=i9' }));
     expect(get).toHaveBeenCalledWith('/team/v1/spaces/s2/notification-preferences');
-    act(() => navigateCb?.('/team/s2/issues/i9'));
-    expect(screen.getByTestId('where').textContent).toBe('/team/s2/issues/i9');
+    act(() => navigateCb?.('/team/s2/inbox?issue=i9'));
+    expect(screen.getByTestId('where').textContent).toBe('/team/s2/inbox?issue=i9');
     expect(post).toHaveBeenCalledWith('/team/v1/inbox/n1/read');
   });
 

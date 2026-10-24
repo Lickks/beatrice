@@ -1,4 +1,4 @@
-"""Team · 任务与评论：W-14 ~ W-19。只经控制面 /team/v1 对外接口。"""
+"""Team · 任务与评论：W-14 ~ W-19、W-91。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 
@@ -180,3 +180,18 @@ def test_outsider_404_and_comment_edit_permissions(me: Node, tmp_account) -> Non
         assert must(team("PATCH", f"/comments/{theirs['id']}", me, {"content": "acc edited by owner"}))["content"] \
             == "acc edited by owner"
         assert must(team("GET", f"/issues/{issue['id']}", me))["title"] == "acc-issue"
+
+
+@pytest.mark.case("W-91")
+def test_timeline_returns_everything_in_one_request(me: Node) -> None:
+    with new_space(me) as space:
+        issue = new_issue(me, space["id"])
+        root = comment(me, issue["id"], content="/note acc-root")
+        for i in range(60):
+            comment(me, issue["id"], content=f"/note acc-{i}")
+        comment(me, issue["id"], content="/note acc-reply", parent_id=root["id"])
+        for query in ("", "?limit=2", "?limit=2&before=x"):
+            got = must(team("GET", f"/issues/{issue['id']}/timeline{query}", me))
+            texts = [x["content"] for x in got["entries"] if x["type"] == "comment"]
+            assert texts == ["/note acc-root", *[f"/note acc-{i}" for i in range(60)], "/note acc-reply"], query
+            assert got["truncated"] is None and "next_before" not in got

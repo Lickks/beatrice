@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { clearWorkersCache } from '@/features/cc-agent/hooks/useWorkers';
+import { commentDrafts } from '@/features/team/comments/drafts';
 import { setSelectedMachineOwner } from '@/features/device-link/selectedMachineStore';
 import { createLogger } from '@/lib/logger';
 import { toast } from '@/lib/toast';
@@ -433,6 +434,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         activeUserIdRef.current = null;
         sessionsStore.reset();
         clearWorkersCache();
+        commentDrafts.clearAll();
         setUser(null);
         setMode('signed-out');
         setDataOwnerId(null);
@@ -471,6 +473,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await runDataOwnerBoundary(() => authServiceRef.current!.logout());
     sessionsStore.reset();
     clearWorkersCache();
+    commentDrafts.clearAll();
   }, [runDataOwnerBoundary]);
 
   const enterLocalMode = useCallback(async () => {

@@ -10,8 +10,8 @@
 - ``POST   /team/v1/comments/{id}/resolve``      线程根 → 整条讨论已解决；回复 → 设为结论并解决
 - ``DELETE /team/v1/comments/{id}/resolve``      重开该评论所在的讨论
 - ``POST|DELETE /team/v1/comments/{id}/reactions`` ``{emoji}``；任务本身的表情 ``POST|DELETE /team/v1/issues/{id}/reactions``
-- ``GET    /team/v1/issues/{id}/timeline``       评论与动态按时间合并 ``{entries, next_before}``；``?limit=``（默认 50，最多 200）
-  按「一条动态 / 一整条讨论」计数取最近的，``?before=<next_before>`` 往前翻；讨论不会被拆到两页
+- ``GET    /team/v1/issues/{id}/timeline``       评论与动态按时间合并、一次全取 ``{entries, truncated}``（照 Multica 不分页）；
+  评论、动态各自只留最新 2000 条，``truncated`` 写被截的是哪类（``activity`` / ``comment`` / ``activity,comment``，没截为 null）
 
 线程状态都记在线程根上：``resolved_at`` / ``resolved_by_*`` / ``conclusion_comment_id``。
 批注照 Multica 由客户端拼成 Markdown 引用，服务端不建表。
@@ -114,40 +114,45 @@ def list_comments(session: Session, issue_id: str) -> list[tm.TeamComment]:
                                 .order_by(tm.TeamComment.created_at, tm.TeamComment.id)))
 
 
-def timeline(session: Session, issue: tm.TeamIssue) -> list[dict[str, Any]]:
-    """评论（``type: "comment"``，评论自己的类型在 ``comment_type``）与动态（``type: "activity"``）按时间合并。"""
+#: 照 Multica（activity.go timelineHardCap、comment.go commentThreadContextBudget）：评论、动态各自只留最新 2000 条；
+#: 被截断切开的讨论在 2000 条的预算内补全，补不全就整条不给，不出半截讨论
+TIMELINE_HARD_CAP = 2000
+THREAD_CONTEXT_BUDGET = 2000
+
+
+def _newest_comments(comments: list[tm.TeamComment]) -> list[tm.TeamComment]:
+    """``comments`` 时间正序；超过上限时留最新的，根被截掉的讨论补全或整条去掉。"""
+    if len(comments) <= TIMELINE_HARD_CAP:
+        return comments
+    window = comments[-TIMELINE_HARD_CAP:]
+    kept = {c.id for c in window}
+    cut_roots = {c.thread_root_id for c in window if c.thread_root_id not in kept}
+    missing = [c for c in comments[:-TIMELINE_HARD_CAP] if c.thread_root_id in cut_roots]
+    if len(missing) <= THREAD_CONTEXT_BUDGET:
+        window = missing + window
+    else:
+        window = [c for c in window if c.thread_root_id not in cut_roots]
+    return sorted(window, key=lambda c: (c.created_at, c.id))
+
+
+def timeline(session: Session, issue: tm.TeamIssue) -> tuple[list[dict[str, Any]], str | None]:
+    """评论（``type: "comment"``，评论自己的类型在 ``comment_type``）与动态（``type: "activity"``）按时间合并。
+    返回 ``(entries, truncated)``。"""
+    # ponytail: 整条时间线读进内存再截，单任务上万条后改成 SQL 带 limit 读
+    all_comments = list_comments(session, issue.id)
+    comments = _newest_comments(all_comments)
+    activities = list(session.scalars(select(tm.TeamActivity).where(tm.TeamActivity.issue_id == issue.id)
+                                      .order_by(tm.TeamActivity.created_at, tm.TeamActivity.id)))
+    cut = [kind for kind, n in (("activity", len(activities)), ("comment", len(all_comments))) if n > TIMELINE_HARD_CAP]
     entries = []
-    for view in comment_views(session, list_comments(session, issue.id)):
+    for view in comment_views(session, comments):
         entries.append({**view, "type": "comment", "comment_type": view["type"]})
-    for a in session.scalars(select(tm.TeamActivity).where(tm.TeamActivity.issue_id == issue.id)):
+    for a in activities[-TIMELINE_HARD_CAP:]:
         entries.append({"type": "activity", "id": a.id, "issue_id": a.issue_id, "actor_type": a.actor_type,
                         "actor_id": a.actor_id, "action": a.action, "details": a.details_json or {},
                         "created_at": a.created_at})
     entries.sort(key=lambda e: (e["created_at"], e["id"]))
-    return entries
-
-
-TIMELINE_PAGE = 50
-TIMELINE_PAGE_MAX = 200
-
-
-def timeline_page(session: Session, issue: tm.TeamIssue, *, before: str | None = None,
-                  limit: int = TIMELINE_PAGE) -> tuple[list[dict[str, Any]], str | None]:
-    """最近 ``limit`` 个单元（动态，或线程根连同全部回复），只取游标 ``before``（``created_at|id``）之前的。
-    返回 ``(entries, next_before)``，没有更早的时 ``next_before`` 为 None。"""
-    # ponytail: 整条时间线读进内存再切，单任务上千条后改成 SQL 分页
-    units: dict[str, list[dict[str, Any]]] = {}
-    for entry in timeline(session, issue):
-        units.setdefault(entry["thread_root_id"] if entry["type"] == "comment" else entry["id"], []).append(entry)
-    keyed = sorted(((min((e["created_at"], e["id"]) for e in group), group) for group in units.values()),
-                   key=lambda u: u[0])
-    if before:
-        created_at, _, ident = before.partition("|")
-        keyed = [u for u in keyed if u[0] < (created_at, ident)]
-    page = keyed[-max(1, min(int(limit), TIMELINE_PAGE_MAX)):]
-    entries = sorted((e for _, group in page for e in group), key=lambda e: (e["created_at"], e["id"]))
-    next_before = "|".join(page[0][0]) if page and len(page) < len(keyed) else None
-    return entries, next_before
+    return entries, ",".join(cut) or None
 
 
 # ---------------------------------------------------------------------------
@@ -524,9 +529,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     reaction_routes("issue", load_issue_for_user)
 
     @router.get("/v1/issues/{issue_id}/timeline")
-    def timeline_route(issue_id: str, before: str | None = None, limit: int = TIMELINE_PAGE,
-                       user: dict = Depends(current_user)):
+    def timeline_route(issue_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             issue, _ = load_issue_for_user(session, issue_id, user["id"])
-            entries, next_before = timeline_page(session, issue, before=before, limit=limit)
-            return ok({"entries": entries, "next_before": next_before})
+            entries, truncated = timeline(session, issue)
+            return ok({"entries": entries, "truncated": truncated})
