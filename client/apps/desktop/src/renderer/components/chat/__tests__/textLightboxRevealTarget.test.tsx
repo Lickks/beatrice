@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
+vi.mock('@/i18n', () => ({ i18n: { t: (key: string) => key } }));
 
 vi.mock('@/components/ui/tooltip', () => ({
   Tooltip: {

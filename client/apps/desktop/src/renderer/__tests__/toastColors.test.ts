@@ -29,7 +29,9 @@ describe('E5D Toast 四色定稿(2026-07-17,豁免解除)', () => {
     });
   }
 
-  it('Toast 四变体齐全(info/success/warning/error),无遗漏', () => {
-    expect(Object.keys(VARIANT_MAP).sort()).toEqual(['error', 'info', 'success', 'warning']);
+  it('Toast 四色变体齐全(info/success/warning/error),另有中性 loading 进度态', () => {
+    expect(Object.keys(VARIANT_MAP).sort()).toEqual(['error', 'info', 'loading', 'success', 'warning']);
+    // loading 不是状态色:用中性文字色,不新增色值。
+    expect(VARIANT_MAP.loading.color).toBe('var(--text-secondary)');
   });
 });
