@@ -3,8 +3,11 @@
 # 定时任务（每周日 22:00）：lab 重建 + 全量。
 # 防雪崩：单条用例有时限（快档 3 分钟、每周档 10 分钟，个别长等待用例单独给），超时判失败接着跑下一条；
 # 环境不可用时整轮立即停；job 有总时限。用例前后各清一次 acc- 遗留，跑完还清出东西就判红。
+# 只有 Beatrice 分支的 push 自动起流水线；其他分支（如 Team 开发分支）push 不跑，要验就手动在 GitLab 上触发。
 workflow:
   rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH != "Beatrice"
+      when: never
     - if: $CI_PIPELINE_SOURCE =~ /^(push|schedule|web)$/
 
 stages: [guard, deploy, test]
