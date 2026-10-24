@@ -1,4 +1,4 @@
-"""Team · 任务视图：W-76 ~ W-77。只经控制面 /team/v1 对外接口。"""
+"""Team · 任务视图：W-76 ~ W-77、W-85 ~ W-86。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 
@@ -40,25 +40,23 @@ def test_view_filters_property_sort_and_batch(me: Node) -> None:
         row = next(i for i in must(team("GET", f"/spaces/{sid}/issues", me))["issues"] if i["id"] == c["id"])
         assert row["child_progress"] == {"total": 2, "done": 1}
 
-        label = must(team("POST", f"/spaces/{sid}/labels", me, {"name": "acc-bulk", "color": "#123456"}))
         foreign = new_issue(me, other["id"], title="acc-foreign")
         res = must(team("POST", f"/spaces/{sid}/issues/batch", me, {
             "issue_ids": [a["id"], b["id"], foreign["id"]],
-            "fields": {"status": "in_progress", "priority": "high", "add_label_ids": [label["id"]]}}))
-        assert [r["ok"] for r in res["results"]] == [True, True, False]
-        assert res["results"][2]["code"] == "team_issue_not_found"
+            "fields": {"status": "in_progress", "priority": "high", "due_date": "2030-01-01"}}))
+        assert res == {"updated": 2}
         for issue_id in (a["id"], b["id"]):
             got = must(team("GET", f"/issues/{issue_id}", me))
-            assert (got["status"], got["priority"]) == ("in_progress", "high")
-            assert [lb["id"] for lb in got["labels"]] == [label["id"]]
+            assert (got["status"], got["priority"], got["due_date"]) == ("in_progress", "high", None)
             entries = must(team("GET", f"/issues/{issue_id}/timeline", me))["entries"]
             assert "status_changed" in [x.get("action") for x in entries]
-        bad = must(team("POST", f"/spaces/{sid}/issues/batch", me,
-                        {"issue_ids": [a["id"]], "fields": {"status": "acc-no-such-status"}}))
-        assert bad["results"][0]["ok"] is False
+        assert must(team("GET", f"/issues/{foreign['id']}", me))["status"] != "in_progress"
+        bad = team("POST", f"/spaces/{sid}/issues/batch", me,
+                   {"issue_ids": [a["id"]], "fields": {"status": "acc-no-such-status"}})
+        assert bad.status == 400
         assert must(team("GET", f"/issues/{a['id']}", me))["status"] == "in_progress"
         gone = must(team("POST", f"/spaces/{sid}/issues/batch-delete", me, {"issue_ids": [a["id"], b["id"]]}))
-        assert gone["deleted"] == 2
+        assert gone == {"deleted": 2}
         assert a["id"] not in ids(me, sid, "") and b["id"] not in ids(me, sid, "")
 
 
@@ -76,18 +74,59 @@ def test_saved_views_visibility_and_pins(me: Node, tmp_account) -> None:
         my_scope = must(team("POST", base, me, {"name": "acc-my", "shared": True, "config": {"scope": "my"}}))
         assert my_scope["shared"] is False
         assert [v["id"] for v in must(team("GET", base, other))] == [shared["id"]]
-        assert team("PATCH", f"/issue-views/{shared['id']}", other, {"name": "x"}).status == 403
-        assert team("PATCH", f"/issue-views/{mine['id']}", other, {"name": "x"}).status == 404
+        assert team("PATCH", f"/issue-views/{shared['id']}", other, {"name": "x", "expected_revision": 1}).status == 403
+        assert team("PATCH", f"/issue-views/{mine['id']}", other, {"name": "x", "expected_revision": 1}).status == 404
         assert not any(e["type"] == "issue_view:created" and e["payload"]["view"]["id"] == mine["id"]
                        for e in events(other))
 
         pin = must(team("POST", f"/spaces/{sid}/pins", me, {"item_type": "view", "item_id": shared["id"]}))
         assert pin["title"] == "acc-shared"
         assert team("POST", f"/spaces/{sid}/pins", other, {"item_type": "view", "item_id": shared["id"]}).ok
-        must(team("PATCH", f"/issue-views/{shared['id']}", me, {"shared": False}))
+        must(team("PATCH", f"/issue-views/{shared['id']}", me, {"shared": False, "expected_revision": 1}))
         assert must(team("GET", f"/spaces/{sid}/pins", other)) == []
         assert must(team("GET", base, other)) == []
         assert must(team("DELETE", f"/issue-views/{shared['id']}", me)) == {"deleted": True}
         assert all(p["item_id"] != shared["id"] for p in must(team("GET", f"/spaces/{sid}/pins", me)))
         for v in (mine, my_scope):
             must(team("DELETE", f"/issue-views/{v['id']}", me))
+
+
+@pytest.mark.case("W-85")
+def test_property_operator_filters(me: Node) -> None:
+    with new_space(me) as space:
+        sid = space["id"]
+        num = must(team("POST", f"/spaces/{sid}/properties", me, {"name": "acc-points", "type": "number"}))
+        txt = must(team("POST", f"/spaces/{sid}/properties", me, {"name": "acc-note", "type": "text"}))
+        day = must(team("POST", f"/spaces/{sid}/properties", me, {"name": "acc-when", "type": "date"}))
+        n, t, d = num["id"], txt["id"], day["id"]
+        a = new_issue(me, sid, title="acc-a", properties={n: 5, t: "Hello World", d: "2026-03-01"})
+        b = new_issue(me, sid, title="acc-b", properties={n: 1, t: "bye"})
+        c = new_issue(me, sid, title="acc-c")
+        assert ids(me, sid, f"property_op={n}:gt:3") == [a["id"]]
+        assert set(ids(me, sid, f"property_op={n}:lte:5")) == {a["id"], b["id"]}
+        assert ids(me, sid, f"property_op={t}:contains:world") == [a["id"]]
+        assert ids(me, sid, f"property_op={d}:before:2026-04-01") == [a["id"]]
+        assert set(ids(me, sid, f"property_op={n}:gt:3&property={n}:__none__")) == {a["id"], c["id"]}
+        assert ids(me, sid, f"property_op={n}:gt:0&property_op={t}:contains:bye") == [b["id"]]
+        assert team("GET", f"/spaces/{sid}/issues?property_op={n}:gt:abc", me).status == 400
+        assert team("GET", f"/spaces/{sid}/issues?property_op={n}:nope:1", me).status == 400
+
+
+@pytest.mark.case("W-86")
+def test_saved_view_revision_conflict(me: Node) -> None:
+    with new_space(me) as space:
+        sid = space["id"]
+        view = must(team("POST", f"/spaces/{sid}/issue-views", me,
+                         {"name": "acc-rev", "config": {"scope": "issues", "mode": "list"}}))
+        try:
+            assert view["revision"] == 1
+            assert team("PATCH", f"/issue-views/{view['id']}", me, {"name": "acc-x"}).status == 400
+            renamed = must(team("PATCH", f"/issue-views/{view['id']}", me,
+                                {"name": "acc-rev2", "expected_revision": 1}))
+            assert renamed["revision"] == 2
+            stale = team("PATCH", f"/issue-views/{view['id']}", me, {"name": "acc-stale", "expected_revision": 1})
+            assert stale.status == 409
+            listed = must(team("GET", f"/spaces/{sid}/issue-views", me))
+            assert [(v["name"], v["revision"]) for v in listed if v["id"] == view["id"]] == [("acc-rev2", 2)]
+        finally:
+            must(team("DELETE", f"/issue-views/{view['id']}", me))

@@ -333,6 +333,8 @@ class TeamIssueView(ControlBase):
     #: {mode, filters, sort, direction, group_by, card_props, show_sub_issues, hidden_columns, project_id?}
     config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    #: 每改一次 +1；改视图要带上读到的版本，对不上 409（照 Multica issue_view.revision）
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 

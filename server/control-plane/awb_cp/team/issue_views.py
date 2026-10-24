@@ -2,7 +2,8 @@
 
 - ``GET    /team/v1/spaces/{id}/issue-views``   我能看到的：自己的 + 团队共享的
 - ``POST   /team/v1/spaces/{id}/issue-views``   ``{name, shared?, config}``（任何成员；``config.scope == "my"`` 恒为个人）
-- ``PATCH  /team/v1/issue-views/{id}``          ``{name?, shared?, config?, position?}``
+- ``PATCH  /team/v1/issue-views/{id}``          ``{expected_revision, name?, shared?, config?, position?}``；
+  ``expected_revision`` 必填，和库里的 ``revision`` 对不上 → 409（照 Multica：别人先改了，重新打开再改）
 - ``DELETE /team/v1/issue-views/{id}``          连同所有人对它的置顶
 
 个人视图只有创建者看得见、改得了（别人一律 404）；共享视图成员都看得见，创建者或 owner/admin 能改能删。
@@ -16,7 +17,7 @@ import json
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
@@ -24,6 +25,7 @@ from awb_cp.team.core import (
     ACTOR_MEMBER,
     ROLE_ADMIN,
     ROLE_OWNER,
+    TeamConflict,
     TeamContext,
     TeamError,
     TeamForbidden,
@@ -44,7 +46,7 @@ VIEWS_PER_OWNER_MAX = 100
 def view_view(row: tm.TeamIssueView) -> dict[str, Any]:
     return {"id": row.id, "space_id": row.space_id, "user_id": row.user_id, "name": row.name,
             "shared": bool(row.shared), "config": row.config_json or {}, "position": row.position,
-            "created_at": row.created_at, "updated_at": row.updated_at}
+            "revision": row.revision, "created_at": row.created_at, "updated_at": row.updated_at}
 
 
 def visible_to(row: tm.TeamIssueView, user_id: str) -> bool:
@@ -111,7 +113,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 id=new_id("tiv"), space_id=space_id, user_id=user["id"], name=_name(body.get("name")),
                 # 「我的任务」是个人视角，共享没有意义（照 Multica）
                 shared=bool(body.get("shared")) and config.get("scope") != "my",
-                config_json=config, position=float(top or 0) + 1, created_at=now, updated_at=now,
+                config_json=config, position=float(top or 0) + 1, revision=1, created_at=now, updated_at=now,
             )
             session.add(row)
             view = view_view(row)
@@ -126,6 +128,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if not can_manage(row, user["id"], role):
                 raise TeamForbidden("only the creator or a team space owner/admin can change this view",
                                     "team_issue_view_forbidden")
+            expected = body.get("expected_revision")
+            if isinstance(expected, bool) or not isinstance(expected, int) or expected <= 0:
+                raise TeamError("expected_revision is required", "team_issue_view_invalid")
+            # 条件更新占住这一版：两个人同时拿同一版来改，只有一个成功（照 Multica UpdateIssueView 的 WHERE revision）
+            claimed = session.execute(update(tm.TeamIssueView).where(
+                tm.TeamIssueView.id == row.id, tm.TeamIssueView.revision == expected).values(revision=expected + 1))
+            if claimed.rowcount != 1:
+                raise TeamConflict("view was modified by someone else", "team_issue_view_conflict")
+            row.revision = expected + 1
             was_shared = bool(row.shared)
             if "name" in body:
                 row.name = _name(body["name"])

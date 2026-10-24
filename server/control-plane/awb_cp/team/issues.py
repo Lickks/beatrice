@@ -8,8 +8,8 @@
 - ``GET    /team/v1/spaces/{id}/issues``         列表（筛选、排序、分页，见 :func:`query_issues`）→ ``{issues, total}``
 - ``GET    /team/v1/spaces/{id}/my-issues?scope=assigned|created|involved`` 同上，限定「我的」
 - ``POST   /team/v1/spaces/{id}/issues``         新建 → issue 视图 + ``trigger_outcomes``
-- ``POST   /team/v1/spaces/{id}/issues/batch``   批量改 ``{issue_ids, fields, suppress_run}`` → ``{results, updated}``
-- ``POST   /team/v1/spaces/{id}/issues/batch-delete`` ``{issue_ids}`` → ``{results, deleted}``
+- ``POST   /team/v1/spaces/{id}/issues/batch``   批量改 ``{issue_ids, fields, suppress_run}`` → ``{updated}``
+- ``POST   /team/v1/spaces/{id}/issues/batch-delete`` ``{issue_ids}`` → ``{deleted}``
 - ``GET    /team/v1/issues/{id}``                详情（多 ``attachments``、``reactions``）
 - ``PATCH  /team/v1/issues/{id}``                改（只改给出的字段，``null`` 清空）→ issue 视图 + ``trigger_outcomes``；
   ``duplicate_of_issue_id`` 标为重复（状态同时改 cancelled，见 :func:`_prepare_duplicate_mark`）
@@ -79,8 +79,8 @@ MAX_ACTIVE_PROPERTIES = 20
 MAX_LIST_VALUES = 20
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 SORTS = ("position", "priority", "created_at", "updated_at", "due_date", "start_date", "title", "status")
-#: 「有数字员工在工作」：任务上有这些状态的运行（不含 deferred）
-WORKING_RUN_STATUSES = ("queued", "dispatched", "running", "waiting_local_directory")
+#: 属性筛选的运算符（照 Multica PropertyFilterOp）：contains 比文本 / 链接，gt…lte 比数字，before / after 比日期
+PROPERTY_OPS = ("contains", "gt", "gte", "lt", "lte", "before", "after")
 #: 自定义属性筛选里表示「没填」的值（照 Multica NO_PROPERTY_VALUE）
 NO_PROPERTY_VALUE = "__none__"
 MAX_BATCH = 500
@@ -419,6 +419,21 @@ def _snapshot(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
     return snap
 
 
+def _status_key(session: Session, space_id: str, value: Any) -> str:
+    key = str(value or "")
+    st = status_map(session, space_id).get(key)
+    # 内置状态不能归档，状态库没种也认
+    if (st.archived_at if st else key not in BUILTIN_CATEGORY):
+        raise _bad(f"unknown status {value!r}", "team_status_invalid")
+    return key
+
+
+def _priority(value: Any) -> str:
+    if value not in PRIORITIES:
+        raise _bad(f"priority must be one of {', '.join(PRIORITIES)}")
+    return value
+
+
 def _apply_fields(
     session: Session, issue: tm.TeamIssue, f: dict[str, Any], *, actor_type: str, actor_id: str,
     run_id: str | None,
@@ -436,16 +451,9 @@ def _apply_fields(
     if "description" in f:
         new["description"] = str(f["description"] or "")
     if "status" in f:
-        key = str(f["status"] or "")
-        st = status_map(session, issue.space_id).get(key)
-        # 内置状态不能归档，状态库没种也认
-        if (st.archived_at if st else key not in BUILTIN_CATEGORY):
-            raise _bad(f"unknown status {f['status']!r}", "team_status_invalid")
-        new["status"] = key
+        new["status"] = _status_key(session, issue.space_id, f["status"])
     if "priority" in f:
-        if f["priority"] not in PRIORITIES:
-            raise _bad(f"priority must be one of {', '.join(PRIORITIES)}")
-        new["priority"] = f["priority"]
+        new["priority"] = _priority(f["priority"])
     if "assignee_type" in f or "assignee_id" in f:
         a_type = f.get("assignee_type", issue.assignee_type) or None
         a_id = f.get("assignee_id", issue.assignee_id) or None
@@ -833,8 +841,9 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     - ``q``：标题（各词都包含）或编号（``12`` / ``#12`` / ``ABC-12``）
     - ``property``：可重复，``<属性 id>:<值>``；同一属性多值 OR、不同属性 AND；值 ``__none__`` = 没填
       （照 Multica：select 比 option id，multi_select 含任一即算，checkbox 比 ``true``/``false``，数字按数值比）
+    - ``property_op``：可重复，``<属性 id>:<运算符>:<值>``，和同一属性的 ``property`` 一起 OR（见 :data:`PROPERTY_OPS`）
     - ``created_from`` / ``created_to`` / ``updated_from`` / ``updated_to``：``YYYY-MM-DD``（UTC 日期，含两端）
-    - ``working=true``：只要有数字员工正在处理的（有排队 / 已派发 / 运行中 / 等本地目录的运行）
+    - ``working=true``：只要有数字员工正在运行的（照 Multica：只算 running，排队 / 已派发不算）
 
     排序 ``sort`` = position（默认，升序）| priority | created_at | updated_at | due_date | start_date | title | status
     | ``property:<属性 id>``（没填的排最后；select 按选项顺序），``direction`` = asc|desc；
@@ -903,7 +912,7 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
             conds.append(col < f"{v}T99")  # 当天任何时刻都 < "YYYY-MM-DDT99"
     if str(params.get("working") or "").lower() in ("1", "true"):
         conds.append(I.id.in_(select(tm.TeamRun.issue_id).where(
-            tm.TeamRun.space_id == space_id, tm.TeamRun.status.in_(WORKING_RUN_STATUSES))))
+            tm.TeamRun.space_id == space_id, tm.TeamRun.status == "running")))
 
     sort = params.get("sort") or "position"
     prop_sort = _sort_property(session, space_id, sort)
@@ -942,21 +951,60 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     return {"issues": views, "total": int(total)}
 
 
-def _property_filters(params: Any) -> dict[str, list[str]]:
-    raw = params.getlist("property") if hasattr(params, "getlist") else params.get("property")
-    if isinstance(raw, str):
-        raw = [raw]
-    out: dict[str, list[str]] = defaultdict(list)
-    for item in raw or []:
-        prop_id, sep, value = str(item).partition(":")
+def _param_list(params: Any, name: str) -> list[str]:
+    raw = params.getlist(name) if hasattr(params, "getlist") else params.get(name)
+    return [raw] if isinstance(raw, str) else [str(x) for x in raw or []]
+
+
+def _property_filters(params: Any) -> dict[str, list[Any]]:
+    out: dict[str, list[Any]] = defaultdict(list)
+    for item in _param_list(params, "property"):
+        prop_id, sep, value = item.partition(":")
         if not sep or not prop_id:
             raise _bad("property filters must look like <property id>:<value>")
         out[prop_id].append(value)
+    for item in _param_list(params, "property_op"):
+        parts = item.split(":", 2)
+        if len(parts) != 3 or not parts[0]:
+            raise _bad("property_op filters must look like <property id>:<op>:<value>")
+        out[parts[0]].append(_property_op(parts[1], parts[2]))
     return out
 
 
-def property_value_matches(value: Any, wanted: str) -> bool:
-    """一个已填的属性值是否命中筛选值（照 Multica issueMatchesPropertyFilters 的等值部分）。"""
+def _property_op(op: str, value: str) -> dict[str, Any]:
+    """校验一个运算符筛选（照 Multica validatePropertyFilterOperator）。"""
+    if op not in PROPERTY_OPS:
+        raise _bad(f"property filter op {op!r} is not supported")
+    if not value:
+        raise _bad("property filter operator values cannot be empty")
+    if op in ("gt", "gte", "lt", "lte"):
+        try:
+            bound = float(value)
+        except ValueError:
+            bound = float("nan")
+        if bound != bound or bound in (float("inf"), float("-inf")):
+            raise _bad(f"property filter op {op!r} requires a finite number")
+        return {"op": op, "value": bound}
+    if op in ("before", "after"):
+        _date(value, "property filter")
+    return {"op": op, "value": value}
+
+
+def _operator_matches(value: Any, op: str, bound: Any) -> bool:
+    """照 Multica issueValueMatchesOperator：contains 只比字符串（不分大小写），比大小只比数字，before / after 按字符串比日期。"""
+    if op == "contains":
+        return isinstance(value, str) and bound.lower() in value.lower()
+    if op in ("gt", "gte", "lt", "lte"):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        return {"gt": value > bound, "gte": value >= bound, "lt": value < bound, "lte": value <= bound}[op]
+    return isinstance(value, str) and (value < bound if op == "before" else value > bound)
+
+
+def property_value_matches(value: Any, wanted: Any) -> bool:
+    """一个已填的属性值是否命中筛选值（照 Multica issueMatchesPropertyFilters）：字符串是等值，``{op, value}`` 是运算符。"""
+    if isinstance(wanted, dict):
+        return _operator_matches(value, wanted["op"], wanted["value"])
     if wanted == NO_PROPERTY_VALUE:
         return False
     if isinstance(value, bool):
@@ -971,7 +1019,7 @@ def property_value_matches(value: Any, wanted: str) -> bool:
     return wanted == value
 
 
-def _property_matches(session: Session, space_id: str, filters: dict[str, list[str]]) -> list[str]:
+def _property_matches(session: Session, space_id: str, filters: dict[str, list[Any]]) -> list[str]:
     """命中全部属性筛选的任务 id。
     ponytail: 在 Python 里扫一遍团队空间的任务属性；任务量到数万再换成 JSON 索引查询。"""
     out = []
@@ -1042,8 +1090,8 @@ def children(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
 # 批量
 # ---------------------------------------------------------------------------
 
-#: 批量改能给的字段（照 Multica batch-action-toolbar）；标签用增减而不是整组替换
-BATCH_FIELDS = ("status", "priority", "assignee_type", "assignee_id", "project_id", "start_date", "due_date")
+#: 批量改能给的字段（照 Multica batch-action-toolbar：状态 / 优先级 / 负责人）
+BATCH_FIELDS = ("status", "priority", "assignee_type", "assignee_id")
 
 
 def _batch_ids(issue_ids: Any) -> list[str]:
@@ -1054,53 +1102,43 @@ def _batch_ids(issue_ids: Any) -> list[str]:
     return list(dict.fromkeys(map(str, issue_ids)))
 
 
-def _batch_each(session: Session, space_id: str, issue_ids: list[str], fn: Any) -> list[dict[str, Any]]:
-    """逐条执行，每条一个保存点：一条失败只回滚它自己（连同它的动态、事件），结果逐条返回。"""
-    results = []
+def _batch_each(session: Session, space_id: str, issue_ids: list[str], fn: Any) -> int:
+    """逐条执行，每条一个保存点：一条失败只回滚它自己（连同它的动态、事件）、静默跳过（照 Multica），返回成功条数。"""
+    done = 0
     for issue_id in issue_ids:
         try:
             with session.begin_nested():
                 get_issue(session, issue_id, space_id)
-                results.append({"issue_id": issue_id, "ok": True, **(fn(issue_id) or {})})
-        except TeamError as error:
-            results.append({"issue_id": issue_id, "ok": False, "error": str(error), "code": error.code})
-    return results
+                fn(issue_id)
+            done += 1
+        except TeamError:
+            continue
+    return done
 
 
 def batch_update(
     session: Session, ctx: TeamContext, space_id: str, issue_ids: Any, fields: Any, *, actor_type: str,
     actor_id: str, suppress_run: bool = False, run_id: str | None = None,
-) -> list[dict[str, Any]]:
-    """批量改：``fields`` 取 :data:`BATCH_FIELDS` 外加 ``add_label_ids`` / ``remove_label_ids``；
-    每条照常走 :func:`update_issue`（动态、事件、触发都在），返回 ``[{issue_id, ok, issue|error, code, trigger_outcomes}]``。"""
+) -> int:
+    """批量改（照 Multica BatchUpdateIssues）：``fields`` 只认 :data:`BATCH_FIELDS`，别的键不算改动；
+    状态、优先级不合法整批 400；每条照常走 :func:`update_issue`（动态、事件、触发都在），改不了的静默跳过。返回改成的条数。"""
     ids = _batch_ids(issue_ids)
     if not isinstance(fields, dict):
         raise _bad("fields must be an object")
-    unknown = set(fields) - set(BATCH_FIELDS) - {"add_label_ids", "remove_label_ids"}
-    if unknown:
-        raise _bad(f"unknown batch fields: {', '.join(sorted(unknown))}")
-    add, remove = fields.get("add_label_ids") or [], fields.get("remove_label_ids") or []
-    if not isinstance(add, list) or not isinstance(remove, list):
-        raise _bad("add_label_ids / remove_label_ids must be arrays")
     plain = {k: fields[k] for k in BATCH_FIELDS if k in fields}
-    if not plain and not add and not remove:
-        raise _bad("nothing to change")
-
-    def one(issue_id: str) -> dict[str, Any]:
-        f = dict(plain)
-        if add or remove:
-            current = _snapshot(session, get_issue(session, issue_id))["labels"]
-            f["label_ids"] = [x for x in dict.fromkeys([*current, *map(str, add)]) if x not in set(map(str, remove))]
-        outcomes: list[Any] = []
-        issue = update_issue(session, ctx, issue_id, actor_type=actor_type, actor_id=actor_id, fields=f,
-                             suppress_run=suppress_run, run_id=run_id, outcomes=outcomes)
-        return {"issue": issue_view(session, issue), "trigger_outcomes": outcomes}
-
-    return _batch_each(session, space_id, ids, one)
+    if not plain:
+        return 0
+    if "status" in plain:
+        plain["status"] = _status_key(session, space_id, plain["status"])
+    if "priority" in plain:
+        _priority(plain["priority"])
+    return _batch_each(session, space_id, ids, lambda issue_id: update_issue(
+        session, ctx, issue_id, actor_type=actor_type, actor_id=actor_id, fields=dict(plain),
+        suppress_run=suppress_run, run_id=run_id))
 
 
 def batch_delete(session: Session, ctx: TeamContext, space_id: str, issue_ids: Any, *, actor_type: str,
-                 actor_id: str) -> list[dict[str, Any]]:
+                 actor_id: str) -> int:
     ids = _batch_ids(issue_ids)
     return _batch_each(session, space_id, ids,
                        lambda issue_id: delete_issue(session, ctx, issue_id, actor_type=actor_type, actor_id=actor_id))
@@ -1248,19 +1286,17 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                            user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            results = batch_update(session, ctx, space_id, body.get("issue_ids"), body.get("fields"),
-                                   actor_type=ACTOR_MEMBER, actor_id=user["id"],
-                                   suppress_run=bool(body.get("suppress_run")))
-            return ok({"results": results, "updated": sum(1 for r in results if r["ok"])})
+            return ok({"updated": batch_update(session, ctx, space_id, body.get("issue_ids"), body.get("fields"),
+                                               actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                                               suppress_run=bool(body.get("suppress_run")))})
 
     @router.post("/v1/spaces/{space_id}/issues/batch-delete")
     def batch_delete_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
                            user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            results = batch_delete(session, ctx, space_id, body.get("issue_ids"), actor_type=ACTOR_MEMBER,
-                                   actor_id=user["id"])
-            return ok({"results": results, "deleted": sum(1 for r in results if r["ok"])})
+            return ok({"deleted": batch_delete(session, ctx, space_id, body.get("issue_ids"), actor_type=ACTOR_MEMBER,
+                                               actor_id=user["id"])})
 
     @router.get("/v1/issues/{issue_id}")
     def get_issue_route(issue_id: str, user: dict = Depends(current_user)):

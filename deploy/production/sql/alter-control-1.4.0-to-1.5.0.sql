@@ -309,6 +309,7 @@ CREATE TABLE IF NOT EXISTS team_issue_views (
 	shared BOOL NOT NULL DEFAULT 0, 
 	config_json JSON NOT NULL, 
 	position FLOAT NOT NULL DEFAULT 0, 
+	revision INTEGER NOT NULL DEFAULT 1, 
 	created_at VARCHAR(40) NOT NULL, 
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 

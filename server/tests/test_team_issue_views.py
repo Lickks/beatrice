@@ -46,10 +46,10 @@ def test_property_date_working_filters_property_sort_and_child_progress() -> Non
     assert set(_ids(e, "created_from=2026-01-01&created_to=2026-01-10")) == {"ACM-1", "ACM-2"}
     assert _ids(e, "created_to=2026-01-09") == ["ACM-1"]
     assert e.req("GET", f"/spaces/{e.space}/issues?updated_from=bad").status_code == 400
-    # 有数字员工在工作：排队 / 运行中算，deferred 与已结束不算
+    # 有数字员工在工作：只算 running（照 Multica），排队 / 已派发 / 已结束都不算
     emp = e.employee(e.alice, access="space")
     with e.h.ctx.session() as s:
-        for issue_id, status in ((a["id"], "running"), (b["id"], "deferred"), (c["id"], "completed")):
+        for issue_id, status in ((a["id"], "running"), (b["id"], "queued"), (c["id"], "dispatched")):
             s.add(tm.TeamRun(id=f"trun_{status}", space_id=e.space, employee_id=emp, kind="issue", issue_id=issue_id,
                              status=status, trigger_source="assign", engine="claude", created_at=iso()))
     assert _ids(e, "working=true") == ["ACM-1"]
@@ -62,7 +62,30 @@ def test_property_date_working_filters_property_sort_and_child_progress() -> Non
     assert len(_ids(e, "parent_id=none")) == 3  # 只看顶层
 
 
-def test_batch_update_and_delete_per_item_results() -> None:
+def test_property_operator_filters() -> None:
+    e = Env()
+    num = _prop(e, name="Points", type="number")
+    txt = _prop(e, name="Note", type="text")
+    day = _prop(e, name="When", type="date")
+    e.create(title="a", properties={num["id"]: 5, txt["id"]: "Hello World", day["id"]: "2026-03-01"})
+    e.create(title="b", properties={num["id"]: 1, txt["id"]: "bye"})
+    e.create(title="c")
+    n, t, d = num["id"], txt["id"], day["id"]
+    assert _ids(e, f"property_op={n}:gt:3") == ["ACM-1"]
+    assert set(_ids(e, f"property_op={n}:lte:5")) == {"ACM-1", "ACM-2"}
+    assert _ids(e, f"property_op={n}:lt:1") == []
+    assert _ids(e, f"property_op={t}:contains:WORLD") == ["ACM-1"]  # 不分大小写
+    assert _ids(e, f"property_op={n}:contains:5") == []  # contains 只比文本
+    assert _ids(e, f"property_op={d}:before:2026-04-01") == ["ACM-1"]
+    assert _ids(e, f"property_op={d}:after:2026-04-01") == []
+    # 和同一属性的等值 / 无值 OR，不同属性 AND
+    assert set(_ids(e, f"property_op={n}:gt:3&property={n}:__none__")) == {"ACM-1", "ACM-3"}
+    assert _ids(e, f"property_op={n}:gt:0&property_op={t}:contains:bye") == ["ACM-2"]
+    for bad in (f"{n}:nope:1", f"{n}:gt:abc", f"{n}:gt:", f"{d}:before:03-01", "noparts"):
+        assert e.req("GET", f"/spaces/{e.space}/issues?property_op={bad}").status_code == 400, bad
+
+
+def test_batch_update_and_delete_count_and_skip_silently() -> None:
     e = Env()
     bug = e.req("POST", f"/spaces/{e.space}/labels", json={"name": "bug", "color": "#ff0000"}).json()["result"]
     ui = e.req("POST", f"/spaces/{e.space}/labels", json={"name": "ui", "color": "#00ff00"}).json()["result"]
@@ -72,33 +95,33 @@ def test_batch_update_and_delete_per_item_results() -> None:
     foreign = e.req("POST", f"/spaces/{outsider_space.json()['result']['id']}/issues", e.bob,
                     json={"title": "x"}).json()["result"]
     url = f"/spaces/{e.space}/issues/batch"
+    # 照 Multica：只回 updated；别的团队空间的任务静默跳过；只认状态 / 优先级 / 负责人，别的字段不动
     r = e.req("POST", url, json={"issue_ids": [a["id"], b["id"], foreign["id"]],
                                  "fields": {"status": "in_progress", "priority": "high", "due_date": "2026-12-01",
-                                            "add_label_ids": [ui["id"]], "remove_label_ids": [bug["id"]]}})
+                                            "add_label_ids": [ui["id"]]}})
     assert r.status_code == 200, r.text
-    res = r.json()["result"]
-    assert res["updated"] == 2
-    assert [x["ok"] for x in res["results"]] == [True, True, False]
-    assert res["results"][2]["code"] == "team_issue_not_found"  # 别的团队空间的任务当不存在
-    for x in res["results"][:2]:
-        assert x["issue"]["status"] == "in_progress" and x["issue"]["priority"] == "high"
-        assert x["issue"]["due_date"] == "2026-12-01" and [lb["name"] for lb in x["issue"]["labels"]] == ["ui"]
+    assert r.json()["result"] == {"updated": 2}
+    for issue_id in (a["id"], b["id"]):
+        got = e.req("GET", f"/issues/{issue_id}").json()["result"]
+        assert got["status"] == "in_progress" and got["priority"] == "high" and got["due_date"] is None
+    assert [lb["name"] for lb in e.req("GET", f"/issues/{a['id']}").json()["result"]["labels"]] == ["bug"]
     # 每条照常留动态、发事件
     with e.h.ctx.session() as s:
         actions = s.scalars(select(tm.TeamActivity.action).where(tm.TeamActivity.issue_id == a["id"])).all()
     assert "status_changed" in actions and "priority_changed" in actions
     assert sum(1 for n, _ in e.bus if n == "issue.updated") == 2
-    # 一条失败只回滚它自己
-    r = e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {"status": "nope"}})
-    assert r.json()["result"]["results"][0]["code"] == "team_status_invalid"
+    # 状态、优先级不合法整批 400；没有能改的字段回 0
+    assert e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {"status": "nope"}}).status_code == 400
+    assert e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {"priority": "nope"}}).status_code == 400
     assert e.req("POST", url, json={"issue_ids": [], "fields": {"priority": "low"}}).status_code == 400
-    assert e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {"title": "x"}}).status_code == 400
-    assert e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {}}).status_code == 400
+    assert e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {"title": "x"}}).json()["result"] == {"updated": 0}
+    # 某条改不了（负责人不存在）只跳过它，不影响别的
+    assert e.req("POST", url, json={"issue_ids": [a["id"]], "fields": {
+        "assignee_type": "member", "assignee_id": "nobody"}}).json()["result"] == {"updated": 0}
     # 外人 404
     assert e.req("POST", url, e.carol, json={"issue_ids": [a["id"]], "fields": {"priority": "low"}}).status_code == 404
     r = e.req("POST", f"/spaces/{e.space}/issues/batch-delete", json={"issue_ids": [a["id"], "tiss_missing"]})
-    res = r.json()["result"]
-    assert res["deleted"] == 1 and [x["ok"] for x in res["results"]] == [True, False]
+    assert r.json()["result"] == {"deleted": 1}
     assert [i["id"] for i in e.list()["issues"]] == [b["id"]]
 
 
@@ -115,13 +138,23 @@ def test_saved_views_visibility_management_events_and_pins() -> None:
     assert {v["id"] for v in e.req("GET", base, e.bob).json()["result"]} == {mine["id"], shared["id"], my_scope["id"]}
     assert [v["id"] for v in e.req("GET", base).json()["result"]] == [shared["id"]]
     assert e.req("GET", base, e.carol).status_code == 404
-    assert e.req("PATCH", f"/issue-views/{mine['id']}", json={"name": "hack"}).status_code == 404
+    assert e.req("PATCH", f"/issue-views/{mine['id']}", json={"name": "hack", "expected_revision": 1}).status_code \
+        == 404
     # 共享视图：alice 是 owner 能改；普通成员不能改别人的
-    assert e.req("PATCH", f"/issue-views/{shared['id']}", json={"name": "Team 2"}).json()["result"]["name"] == "Team 2"
+    assert shared["revision"] == 1
+    renamed = e.req("PATCH", f"/issue-views/{shared['id']}", json={"name": "Team 2", "expected_revision": 1})
+    assert renamed.json()["result"]["name"] == "Team 2" and renamed.json()["result"]["revision"] == 2
+    # 照 Multica：expected_revision 必填；拿旧版本来改 → 409，视图不变
+    assert e.req("PATCH", f"/issue-views/{shared['id']}", json={"name": "x"}).status_code == 400
+    stale = e.req("PATCH", f"/issue-views/{shared['id']}", e.bob, json={"name": "stale", "expected_revision": 1})
+    assert stale.status_code == 409 and stale.json()["code"] == "team_issue_view_conflict"
+    assert next(v for v in e.req("GET", base).json()["result"] if v["id"] == shared["id"])["name"] == "Team 2"
     dave = e.h.add_user("dave")
     e.req("POST", f"/spaces/{e.space}/members", json={"user_id": dave["id"], "role": "member"})
-    assert e.req("PATCH", f"/issue-views/{shared['id']}", dave, json={"name": "x"}).status_code == 403
-    assert e.req("PATCH", f"/issue-views/{my_scope['id']}", e.bob, json={"shared": True}).status_code == 400
+    assert e.req("PATCH", f"/issue-views/{shared['id']}", dave, json={"name": "x", "expected_revision": 2}).status_code \
+        == 403
+    assert e.req("PATCH", f"/issue-views/{my_scope['id']}", e.bob,
+                 json={"shared": True, "expected_revision": 1}).status_code == 400
     # 事件：个人视图只推给本人
     alice_types = [ev["type"] for ev in e.events()]
     bob_types = [ev["type"] for ev in e.events(e.bob)]
@@ -132,7 +165,8 @@ def test_saved_views_visibility_management_events_and_pins() -> None:
     assert e.req("POST", f"/spaces/{e.space}/pins", json={"item_type": "view", "item_id": mine["id"]}).status_code \
         == 404
     # 取消共享 → 别人的置顶摘掉、别人看不到了
-    e.req("PATCH", f"/issue-views/{shared['id']}", e.bob, json={"shared": False})
+    assert e.req("PATCH", f"/issue-views/{shared['id']}", e.bob,
+                 json={"shared": False, "expected_revision": 2}).status_code == 200
     assert e.req("GET", f"/spaces/{e.space}/pins").json()["result"] == []
     assert e.req("GET", base).json()["result"] == []
     # 删除连同置顶
