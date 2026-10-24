@@ -1,11 +1,684 @@
-"""占位：由对应建设项实现（见 docs/plans/数字员工协作-契约.md）。"""
+"""第 9 项：触发与路由（照 Multica issue_trigger.go / handler/comment.go / issue_wakeup_system.go）。
+
+- 任务写入 → 运行：:meth:`TriggerService.decide_issue` 是写入路径和预览共用的唯一判定（WillEnqueueRun）
+- 评论 → 运行：:meth:`TriggerService.comment_targets` 是写入路径和预览共用的唯一路由（computeCommentAgentTriggers）
+- 子任务阶段完成唤醒父任务负责人（系统规则 child_done，存在 ``team_wakeups`` 一行里）
+- 触发预览：``POST /team/v1/issues/{id}/comments/trigger-preview``、``POST /team/v1/spaces/{id}/issues/trigger-preview``
+
+所有入口都过 Access（``can_invoke_employee``），数字员工 / 系统写入按整条链最上游的人（它当前运行的
+``originator_user_id``）校验。扩展点：
+
+- ``issue_hooks``：第 15 项工作流交接。``hook(session, change: IssueChange)`` 在判定前调用，可设
+  ``entered_handoff_step`` / ``handoff_note`` / ``workflow_step``，或改 ``change.issue`` 的负责人（预览时它是副本）
+- ``employee_comment_routes``：第 14 项小队 leader 回路。数字员工发的、没有显式提及的评论，
+  ``route(session, issue, parent, author_id, run_id) -> list[Target]``，第一个返回非空列表的生效
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import json
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any, Callable
 
-from awb_cp.team.core import TeamContext
+from fastapi import APIRouter, Body, Depends
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from awb_cp import models as cm
+from awb_cp.team import models as tm
+from awb_cp.team.core import (
+    ACTOR_EMPLOYEE,
+    ACTOR_MEMBER,
+    ACTOR_SQUAD,
+    ACTOR_SYSTEM,
+    TeamContext,
+    TeamError,
+    can_invoke_employee,
+    iso,
+    new_id,
+    ok,
+    record_activity,
+    require_member,
+    user_dependency,
+)
+from awb_cp.team.mentions import is_note, parse_mentions
+from awb_cp.team.statuses import effective_status
+
+TERMINAL_RUN = ("completed", "failed", "cancelled")
+PENDING_RUN = ("queued", "dispatched")
+UNFINISHED_RUN = ("deferred", "queued", "dispatched", "running", "waiting_local_directory")
+MAX_PREVIEW_ISSUES = 500
+
+REASONS = {
+    "issue_assignee": "Current issue assignment will trigger this employee.",
+    "mention": "This employee was mentioned in the comment.",
+    "mention_squad_leader": "A mentioned squad will trigger its leader.",
+    "thread_parent": "This reply will trigger the parent comment's author.",
+    "conversation_continuation": "This follow-up will continue the recent employee conversation.",
+}
+
+CHILD_DONE = "child_done"
+CHILD_DONE_CONDITION = {"type": "children_done", "each_stage": True}
+#: Multica ChildDoneDefaultInstruction，原文照抄
+CHILD_DONE_INSTRUCTION = (
+    "Sub-issues of this issue have closed; the trigger facts list each stage and which one is next. "
+    "If a later stage is waiting, check that its dependencies are met, then move its sub-issues out of backlog "
+    "so they start. If a sub-issue in the closed stages was cancelled rather than finished, decide whether its "
+    "work is still needed before advancing. When every sub-issue is closed, bring their results together on this "
+    "issue and move it forward, or mark it ready for review when nothing remains."
+)
+
+
+@dataclass
+class Target:
+    """一个要被触发的数字员工。``names`` 是它对应的触发目标（显式 @ 的 employee / squad，或隐式路由的负责人），
+    每个各出一条 outcome；同一员工被多次指到只跑一次。"""
+
+    employee: tm.TeamEmployee
+    source: str
+    squad_id: str | None = None
+    names: list[tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass
+class IssueChange:
+    """一次任务写入（写后形态），交给 :meth:`TriggerService.decide_issue`。"""
+
+    issue: Any
+    prev_status: str
+    is_create: bool
+    assignee_changed: bool
+    status_changed: bool
+    actor_type: str
+    actor_id: str
+    run_id: str | None = None
+    project_id: str | None = None
+    preview: bool = False
+    #: 第 15 项：进入带处理人的工作流步骤（跳过自分配抑制、已有排队运行时不再入队）
+    entered_handoff_step: bool = False
+    handoff_note: str = ""
+    workflow_step: str | None = None
+
+
+def _outcome(target_type: str, target_id: str, status: str, reason: str) -> dict[str, str]:
+    return {"target_type": target_type, "target_id": target_id, "status": status, "reason_code": reason}
+
+
+def stage_progress(children: list[tuple[int | None, str]]) -> tuple[bool, str, dict[str, Any]]:
+    """Multica stageProgress。children 是 (阶段, 生效状态)。最早未完成阶段之前全部关闭且后面还有等待阶段 →
+    ``stage:N``；全部关闭 → ``all``；未设阶段的只计入 all。"""
+    counts: dict[int, dict[str, int]] = {}
+    unstaged = {"total": 0, "closed": 0, "cancelled": 0}
+    closed = cancelled = 0
+    for stage, status in children:
+        sc = unstaged if stage is None else counts.setdefault(stage, {"stage": stage, "total": 0, "closed": 0, "cancelled": 0})
+        sc["total"] += 1
+        if status in ("done", "cancelled"):
+            sc["closed"] += 1
+            closed += 1
+        if status == "cancelled":
+            sc["cancelled"] += 1
+            cancelled += 1
+    closed_stage = next_stage = 0
+    frontier = waiting = False
+    for stage in sorted(counts):
+        sc = counts[stage]
+        if waiting:
+            continue
+        if sc["closed"] < sc["total"]:
+            next_stage, waiting = stage, True
+            continue
+        closed_stage, frontier = stage, True
+    observed: dict[str, Any] = {"total": len(children), "closed": closed, "cancelled": cancelled,
+                                "stages": [counts[s] for s in sorted(counts)]}
+    if unstaged["total"]:
+        observed["unstaged"] = unstaged
+    if children and closed == len(children):
+        observed["all"] = True
+        return True, "all", observed
+    if frontier and waiting:
+        observed["stage"], observed["next_stage"] = closed_stage, next_stage
+        return True, f"stage:{closed_stage}", observed
+    return False, "", observed
+
+
+class TriggerService:
+    def __init__(self, ctx: TeamContext) -> None:
+        self.ctx = ctx
+        self.issue_hooks: list[Callable[[Session, IssueChange], None]] = []
+        self.employee_comment_routes: list[Callable[..., list[Target]]] = []
+
+    # ------------------------------------------------------------------
+    # 公共
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def originator(session: Session, actor_type: str, actor_id: str, run_id: str | None) -> str | None:
+        """整条链最上游的人：人就是自己；数字员工 / 系统取它那次运行的 originator。"""
+        if actor_type == ACTOR_MEMBER:
+            return actor_id
+        run = session.get(tm.TeamRun, run_id) if run_id else None
+        return run.originator_user_id if run else None
+
+    @staticmethod
+    def _space_employee(session: Session, space_id: str, employee_id: str | None) -> tm.TeamEmployee | None:
+        emp = session.get(tm.TeamEmployee, employee_id) if employee_id else None
+        return emp if emp is not None and emp.space_id == space_id else None
+
+    @staticmethod
+    def _space_squad(session: Session, space_id: str, squad_id: str | None) -> tm.TeamSquad | None:
+        squad = session.get(tm.TeamSquad, squad_id) if squad_id else None
+        return squad if squad is not None and squad.space_id == space_id and not squad.archived_at else None
+
+    @staticmethod
+    def _gate(session: Session, emp: tm.TeamEmployee, actor_type: str, actor_id: str, originator: str | None) -> str | None:
+        """None = 可以触发；否则返回阻止原因。先判 Access 再判归档，看不到的员工只会得到 invocation_not_allowed。"""
+        if can_invoke_employee(session, emp, actor_type=actor_type, actor_id=actor_id, originator_user_id=originator):
+            return None
+        if emp.archived_at:
+            probe = tm.TeamEmployee(user_id=emp.user_id, space_id=emp.space_id, owner_id=emp.owner_id,
+                                    access=emp.access, access_members_json=emp.access_members_json)
+            if can_invoke_employee(session, probe, actor_type=actor_type, actor_id=actor_id,
+                                   originator_user_id=originator):
+                return "target_unavailable"
+        return "invocation_not_allowed"
+
+    @staticmethod
+    def _has_run(session: Session, issue_id: str, employee_id: str, statuses: tuple[str, ...]) -> bool:
+        return session.scalar(
+            select(tm.TeamRun.id).where(tm.TeamRun.issue_id == issue_id, tm.TeamRun.employee_id == employee_id,
+                                        tm.TeamRun.status.in_(statuses)).limit(1)
+        ) is not None
+
+    # ------------------------------------------------------------------
+    # 任务写入 → 运行（WillEnqueueRun）
+    # ------------------------------------------------------------------
+
+    def decide_issue(self, session: Session, change: IssueChange) -> Target | dict[str, str] | None:
+        """返回要入队的 Target、被 Access 挡下的 outcome，或 None（不触发）。写入路径与预览共用。"""
+        for hook in self.issue_hooks:
+            hook(session, change)
+        issue = change.issue
+        if not issue.assignee_type or not issue.assignee_id:
+            return None
+        current = effective_status(session, issue.space_id, issue.status)
+        prev = effective_status(session, issue.space_id, change.prev_status or issue.status)
+        if change.is_create or change.assignee_changed:
+            if current == "backlog":
+                return None
+            source = "assign"
+        elif change.status_changed and prev == "backlog" and current not in ("backlog", "done", "cancelled"):
+            run = session.get(tm.TeamRun, change.run_id) if change.run_id else None
+            if change.actor_type == ACTOR_EMPLOYEE and run is not None and run.issue_id == issue.id:
+                return None  # 自循环：数字员工把自己正在跑的任务移出 backlog
+            source = "status"
+        else:
+            return None
+        originator = self.originator(session, change.actor_type, change.actor_id, change.run_id)
+        squad_id: str | None = None
+        if issue.assignee_type == ACTOR_EMPLOYEE:
+            emp = self._space_employee(session, issue.space_id, issue.assignee_id)
+        elif issue.assignee_type == ACTOR_SQUAD:
+            squad = self._space_squad(session, issue.space_id, issue.assignee_id)
+            emp = self._space_employee(session, issue.space_id, squad.leader_id) if squad else None
+            squad_id = squad.id if squad else None
+        else:
+            return None  # 负责人是人：不起运行
+        if emp is None or emp.archived_at:
+            return None
+        reason = self._gate(session, emp, change.actor_type, change.actor_id, originator)
+        if reason:
+            return _outcome(issue.assignee_type, issue.assignee_id, "blocked", reason)
+        if (squad_id is None and source == "assign" and not change.is_create and not change.entered_handoff_step
+                and change.actor_type == ACTOR_EMPLOYEE and change.actor_id == emp.user_id
+                and self._has_run(session, issue.id, emp.user_id, UNFINISHED_RUN)):
+            return None  # 数字员工给自己认领、这对 (任务, 员工) 已有未结束的运行：不重复入队
+        if (source == "status" or change.entered_handoff_step) and issue.id and \
+                self._has_run(session, issue.id, emp.user_id, PENDING_RUN):
+            return None
+        return Target(emp, source, squad_id, [(issue.assignee_type, issue.assignee_id)])
+
+    def _on_issue_write(self, session: Session, change: IssueChange, suppress_run: bool, outcomes: list[Any]) -> None:
+        decision = self.decide_issue(session, change)
+        if decision is None:
+            return
+        if isinstance(decision, dict):
+            outcomes.append(decision)
+            return
+        if suppress_run:
+            return
+        runs = self.ctx.services.get("runs")
+        if runs is None:
+            return
+        result = runs.enqueue(
+            session, employee_id=decision.employee.user_id, kind="issue", trigger_source=decision.source,
+            issue_id=change.issue.id, handoff_note=change.handoff_note, is_leader=decision.squad_id is not None,
+            squad_id=decision.squad_id, workflow_step=change.workflow_step,
+            originator_user_id=self.originator(session, change.actor_type, change.actor_id, change.run_id),
+        )
+        for target_type, target_id in decision.names:
+            outcomes.append(_outcome(target_type, target_id, result["status"], result["reason"]))
+
+    def on_issue_created(self, session: Session, issue: tm.TeamIssue, actor_type: str, actor_id: str,
+                         suppress_run: bool = False, run_id: str | None = None, outcomes: list[Any] | None = None,
+                         **_: Any) -> None:
+        change = IssueChange(issue, issue.status, True, False, False, actor_type, actor_id, run_id, issue.project_id)
+        self._on_issue_write(session, change, suppress_run, outcomes if outcomes is not None else [])
+        if issue.parent_id:
+            self.evaluate_child_done(session, issue.parent_id, actor_type, actor_id, run_id)
+
+    def on_issue_updated(self, session: Session, issue: tm.TeamIssue, prev: dict[str, Any], changes: set[str],
+                         actor_type: str, actor_id: str, suppress_run: bool = False, run_id: str | None = None,
+                         outcomes: list[Any] | None = None, **_: Any) -> None:
+        change = IssueChange(
+            issue, prev.get("status") or issue.status, False,
+            bool(changes & {"assignee_type", "assignee_id"}), "status" in changes,
+            actor_type, actor_id, run_id, issue.project_id,
+        )
+        self._on_issue_write(session, change, suppress_run, outcomes if outcomes is not None else [])
+        # 子任务关闭 / 重开 / 挂上 / 摘下 / 换阶段 → 重算父任务；父任务离开 backlog → 放行攒着的阶段完成
+        parents = set()
+        if changes & {"status", "parent_id", "stage"}:
+            parents |= {issue.parent_id, prev.get("parent_id")}
+        if "status" in changes and effective_status(session, issue.space_id, prev.get("status") or "") == "backlog":
+            parents.add(issue.id)
+        for parent_id in parents - {None}:
+            self.evaluate_child_done(session, parent_id, actor_type, actor_id, run_id)
+
+    # ------------------------------------------------------------------
+    # 评论 → 运行（computeCommentAgentTriggers）
+    # ------------------------------------------------------------------
+
+    def comment_targets(
+        self, session: Session, issue: tm.TeamIssue, content: str, parent: tm.TeamComment | None,
+        actor_type: str, actor_id: str, *, comment_id: str | None = None, prev_content: str | None = None,
+        run_id: str | None = None,
+    ) -> tuple[list[Target], list[dict[str, str]]]:
+        """返回 (要触发的员工, 显式提及里被挡下的 outcome)。``prev_content`` 给了表示编辑：只认新增的显式提及。"""
+        if is_note(content):
+            return [], []
+        mentions = parse_mentions(content)
+        if prev_content is not None:
+            old = {(m.type, m.id) for m in parse_mentions(prev_content)}
+            mentions = [m for m in mentions if (m.type, m.id) not in old and m.type in (ACTOR_EMPLOYEE, ACTOR_SQUAD)]
+            if not mentions:
+                return [], []
+        originator = self.originator(session, actor_type, actor_id, run_id)
+        if any(m.type in (ACTOR_EMPLOYEE, ACTOR_SQUAD) for m in mentions):
+            return self._explicit_targets(session, issue, mentions, actor_type, actor_id, originator)
+        if any(m.type in ("all", ACTOR_MEMBER) for m in mentions):
+            return [], []
+        if actor_type != ACTOR_MEMBER:
+            for route in self.employee_comment_routes:
+                found = route(session, issue, parent, actor_id, run_id)
+                if found:
+                    return found, []
+            return [], []
+
+        def route_to(emp_id: str | None, source: str, squad_id: str | None = None,
+                     names: list[tuple[str, str]] | None = None) -> Target | None:
+            emp = self._space_employee(session, issue.space_id, emp_id)
+            if emp is None or emp.archived_at or self._gate(session, emp, actor_type, actor_id, originator):
+                return None
+            return Target(emp, source, squad_id, names or [(ACTOR_EMPLOYEE, emp.user_id)])
+
+        if parent is not None and parent.author_type == ACTOR_EMPLOYEE and not parent.deleted_at:
+            target = route_to(parent.author_id, "thread_parent", self._leader_role(session, issue, parent))
+            return ([target] if target else []), []
+        if parent is not None:
+            root = session.get(tm.TeamComment, parent.thread_root_id)
+            if root is not None and root.author_type == ACTOR_MEMBER:
+                for m in parse_mentions(root.content):
+                    if m.type == ACTOR_EMPLOYEE:
+                        target = route_to(m.id, "conversation_continuation")
+                        return ([target] if target else []), []
+                    if m.type == ACTOR_SQUAD:
+                        squad = self._space_squad(session, issue.space_id, m.id)
+                        target = route_to(squad.leader_id, "conversation_continuation", squad.id) if squad else None
+                        return ([target] if target else []), []
+                if comment_id != root.id:
+                    owners = self._root_owners(session, issue.id, root.id)
+                    if owners:
+                        found = [t for t in (route_to(e, "conversation_continuation", s) for e, s in owners) if t]
+                        return found, []
+            if parent.author_type == ACTOR_MEMBER or parent.deleted_at:
+                return [], []  # 人与人之间的回复不走负责人兜底
+        if issue.assignee_type == ACTOR_EMPLOYEE:
+            target = route_to(issue.assignee_id, "issue_assignee")
+            return ([target] if target else []), []
+        if issue.assignee_type == ACTOR_SQUAD:
+            squad = self._space_squad(session, issue.space_id, issue.assignee_id)
+            target = route_to(squad.leader_id, "issue_assignee", squad.id, [(ACTOR_SQUAD, squad.id)]) if squad else None
+            return ([target] if target else []), []
+        return [], []
+
+    def _explicit_targets(
+        self, session: Session, issue: tm.TeamIssue, mentions: list[Any], actor_type: str, actor_id: str,
+        originator: str | None,
+    ) -> tuple[list[Target], list[dict[str, str]]]:
+        targets: dict[str, Target] = {}
+        blocked: list[dict[str, str]] = []
+        for m in mentions:
+            if m.type == ACTOR_SQUAD:
+                squad = self._space_squad(session, issue.space_id, m.id)
+                emp = self._space_employee(session, issue.space_id, squad.leader_id) if squad else None
+                if emp is None:
+                    blocked.append(_outcome(ACTOR_SQUAD, m.id, "blocked", "target_unavailable"))
+                    continue
+                if actor_type == ACTOR_EMPLOYEE and actor_id == emp.user_id:
+                    # leader @ 自己的小队不再唤醒自己
+                    active = self._has_run(session, issue.id, emp.user_id, UNFINISHED_RUN)
+                    blocked.append(_outcome(ACTOR_SQUAD, m.id, *(("deferred", "already_active") if active
+                                                                 else ("blocked", "self_trigger_suppressed"))))
+                    continue
+                source, squad_id = "mention_squad_leader", squad.id
+            elif m.type == ACTOR_EMPLOYEE:
+                emp = self._space_employee(session, issue.space_id, m.id)
+                if emp is None:
+                    blocked.append(_outcome(ACTOR_EMPLOYEE, m.id, "blocked", "invocation_not_allowed"))
+                    continue
+                source, squad_id = "mention", None
+            else:
+                continue
+            reason = self._gate(session, emp, actor_type, actor_id, originator)
+            if reason:
+                blocked.append(_outcome(m.type, m.id, "blocked", reason))
+                continue
+            existing = targets.get(emp.user_id)
+            if existing is None:
+                targets[emp.user_id] = Target(emp, source, squad_id, [(m.type, m.id)])
+                continue
+            existing.names.append((m.type, m.id))
+            if squad_id and existing.squad_id is None:  # @小队 把同一员工的普通 @ 升级成 leader 运行
+                existing.source, existing.squad_id = source, squad_id
+        return list(targets.values()), blocked
+
+    @staticmethod
+    def _leader_role(session: Session, issue: tm.TeamIssue, parent: tm.TeamComment) -> str | None:
+        """回复 leader 以 leader 身份发的评论，继续以 leader 身份跑（squadLeaderRoleOfAuthoringTask）。"""
+        run = session.get(tm.TeamRun, parent.source_run_id) if parent.source_run_id else None
+        if run is None or not run.is_leader or not run.squad_id:
+            return None
+        squad = session.get(tm.TeamSquad, run.squad_id)
+        if squad is None or squad.archived_at or squad.space_id != issue.space_id or squad.leader_id != parent.author_id:
+            return None
+        return squad.id
+
+    @staticmethod
+    def _root_owners(session: Session, issue_id: str, root_id: str) -> list[tuple[str, str | None]]:
+        """曾以该根为触发跑过的员工（含插话已送达），每人取最近一次、优先带小队的（ListConversationRootOwners）。"""
+        steered = select(tm.TeamRunSupplement.run_id).where(
+            tm.TeamRunSupplement.comment_id == root_id, tm.TeamRunSupplement.status == "delivered")
+        rows = session.execute(
+            select(tm.TeamRun.employee_id, tm.TeamRun.squad_id)
+            .where(tm.TeamRun.issue_id == issue_id,
+                   (tm.TeamRun.trigger_comment_id == root_id) | tm.TeamRun.id.in_(steered))
+            .order_by(tm.TeamRun.created_at.desc())
+        ).all()
+        owners: dict[str, str | None] = {}
+        for emp_id, squad_id in rows:
+            if emp_id not in owners or (owners[emp_id] is None and squad_id):
+                owners[emp_id] = owners.get(emp_id) or squad_id
+        return list(owners.items())
+
+    def on_comment_created(
+        self, session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, actor_type: str, actor_id: str,
+        suppress_employee_ids: list[str] | None = None, steer_run_ids: list[str] | None = None,
+        run_id: str | None = None, outcomes: list[Any] | None = None, **_: Any,
+    ) -> None:
+        parent = session.get(tm.TeamComment, comment.parent_id) if comment.parent_id else None
+        run_id = run_id or comment.source_run_id
+        targets, blocked = self.comment_targets(session, issue, comment.content, parent, actor_type, actor_id,
+                                                comment_id=comment.id, run_id=run_id)
+        steer = list(steer_run_ids or []) if actor_type == ACTOR_MEMBER else []
+        self._fire(session, issue, comment, targets, blocked, actor_type, actor_id, run_id,
+                   set(suppress_employee_ids or []), steer, outcomes if outcomes is not None else [])
+
+    def on_comment_updated(
+        self, session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, prev_content: str,
+        actor_type: str, actor_id: str, outcomes: list[Any] | None = None, **_: Any,
+    ) -> None:
+        parent = session.get(tm.TeamComment, comment.parent_id) if comment.parent_id else None
+        run_id = comment.source_run_id if actor_type == ACTOR_EMPLOYEE else None
+        targets, blocked = self.comment_targets(session, issue, comment.content, parent, actor_type, actor_id,
+                                                comment_id=comment.id, prev_content=prev_content, run_id=run_id)
+        self._fire(session, issue, comment, targets, blocked, actor_type, actor_id, run_id,
+                   set(comment.suppressed_employee_ids_json or []), [], outcomes if outcomes is not None else [])
+
+    def _fire(
+        self, session: Session, issue: tm.TeamIssue, comment: tm.TeamComment, targets: list[Target],
+        blocked: list[dict[str, str]], actor_type: str, actor_id: str, run_id: str | None,
+        suppressed: set[str], steer_run_ids: list[str], outcomes: list[Any],
+    ) -> None:
+        outcomes.extend(blocked)
+        runs = self.ctx.services.get("runs")
+        if runs is None:
+            return
+        originator = self.originator(session, actor_type, actor_id, run_id)
+        for target in targets:
+            emp_id = target.employee.user_id
+            if emp_id in suppressed:
+                continue
+            result = None
+            for sid in steer_run_ids:
+                run = session.get(tm.TeamRun, sid)
+                if run is not None and run.employee_id == emp_id and run.issue_id == issue.id \
+                        and run.status == "running" and runs.steer(session, run, comment, actor_id) is not None:
+                    result = {"status": "steered", "reason": "steered"}
+                    break
+            if result is None:
+                result = runs.enqueue(
+                    session, employee_id=emp_id, kind="issue", trigger_source=target.source, issue_id=issue.id,
+                    trigger_comment_id=comment.id, is_leader=target.squad_id is not None, squad_id=target.squad_id,
+                    originator_user_id=originator,
+                )
+            for target_type, target_id in target.names:
+                outcomes.append(_outcome(target_type, target_id, result["status"], result["reason"]))
+
+    # ------------------------------------------------------------------
+    # 预览（与写入路径同一份判定，无副作用）
+    # ------------------------------------------------------------------
+
+    def preview_comment(
+        self, session: Session, issue: tm.TeamIssue, content: str, parent_id: str | None, actor: tuple[str, str],
+        *, editing_comment_id: str | None = None, run_id: str | None = None,
+    ) -> dict[str, Any]:
+        editing = session.get(tm.TeamComment, editing_comment_id) if editing_comment_id else None
+        if editing_comment_id and (editing is None or editing.issue_id != issue.id or editing.deleted_at):
+            raise TeamError("invalid editing comment", "team_comment_invalid")
+        if editing is not None:
+            if parent_id and parent_id != editing.parent_id:
+                raise TeamError("parent_id does not match editing comment", "team_comment_invalid")
+            parent_id = editing.parent_id
+        parent = session.get(tm.TeamComment, parent_id) if parent_id else None
+        if parent_id and (parent is None or parent.issue_id != issue.id):
+            raise TeamError("invalid parent comment", "team_comment_parent_invalid")
+        if not (content or "").strip():
+            return {"employees": [], "blocked": []}
+        targets, blocked = self.comment_targets(
+            session, issue, content, parent, actor[0], actor[1], comment_id=editing.id if editing else None,
+            prev_content=editing.content if editing else None, run_id=run_id,
+        )
+        return {
+            "employees": [{"id": t.employee.user_id, "name": t.employee.name, "avatar": t.employee.avatar,
+                           "source": t.source, "reason": REASONS.get(t.source, "")} for t in targets],
+            "blocked": [b for b in blocked if b["status"] == "blocked"],
+        }
+
+    def preview_issue(
+        self, session: Session, space_id: str, issue_ids: list[str], changes: dict[str, Any], actor: tuple[str, str],
+        *, run_id: str | None = None,
+    ) -> dict[str, Any]:
+        if len(issue_ids) > MAX_PREVIEW_ISSUES:
+            raise TeamError("too many issue_ids", "team_invalid")
+        new_type, new_id_ = changes.get("assignee_type") or None, changes.get("assignee_id") or None
+        has_assignee = bool(new_type and new_id_)
+        status = changes.get("status") or None
+        out: list[dict[str, str]] = []
+
+        def add(post: Any, change: IssueChange) -> None:
+            decision = self.decide_issue(session, change)
+            if isinstance(decision, Target):
+                out.append({"issue_id": post.id or "", "employee_id": decision.employee.user_id,
+                            "source": decision.source})
+
+        if changes.get("is_create"):
+            post = SimpleNamespace(id=None, space_id=space_id, status=status or "todo",
+                                   assignee_type=new_type if has_assignee else None,
+                                   assignee_id=new_id_ if has_assignee else None, project_id=changes.get("project_id"))
+            add(post, IssueChange(post, post.status, True, False, False, actor[0], actor[1], run_id,
+                                  post.project_id, preview=True))
+        else:
+            for issue_id in issue_ids:
+                loaded = session.get(tm.TeamIssue, issue_id)
+                if loaded is None or loaded.space_id != space_id:
+                    continue
+                post = SimpleNamespace(id=loaded.id, space_id=space_id, status=status or loaded.status,
+                                       assignee_type=new_type if has_assignee else loaded.assignee_type,
+                                       assignee_id=new_id_ if has_assignee else loaded.assignee_id,
+                                       project_id=loaded.project_id)
+                add(post, IssueChange(
+                    post, loaded.status, False,
+                    has_assignee and (loaded.assignee_type, loaded.assignee_id) != (new_type, new_id_),
+                    bool(status) and status != loaded.status, actor[0], actor[1], run_id, loaded.project_id,
+                    preview=True,
+                ))
+        return {"triggers": out, "total_count": len(out)}
+
+    # ------------------------------------------------------------------
+    # 子任务阶段完成唤醒父任务负责人（系统规则 child_done）
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _new_child_done_rule(session: Session, parent: tm.TeamIssue) -> tm.TeamWakeup:
+        now = iso()
+        rule = tm.TeamWakeup(
+            id=new_id("twk"), space_id=parent.space_id, issue_id=parent.id, instruction="", kind="event",
+            mode="continuous", event_types_json=["children.changed"], timezone="UTC",
+            condition_json=dict(CHILD_DONE_CONDITION), condition_state="", enabled=True,
+            system_rule=CHILD_DONE, fire_count=0, revision=1, created_at=now, updated_at=now,
+        )
+        session.add(rule)
+        session.flush()
+        return rule
+
+    def evaluate_child_done(self, session: Session, parent_id: str, actor_type: str, actor_id: str,
+                            run_id: str | None) -> str | None:
+        """重算父任务的阶段进度；指纹变了才唤醒一次。返回 woke / notified / acknowledged / none / None（没触发）。"""
+        parent = session.get(tm.TeamIssue, parent_id)
+        if parent is None:
+            return None
+        parent_status = effective_status(session, parent.space_id, parent.status)
+        if parent_status in ("done", "cancelled", "backlog"):
+            return None  # 父任务关闭：不唤醒；backlog：攒着，离开 backlog 时再算
+        children = [(stage, effective_status(session, parent.space_id, status)) for stage, status in session.execute(
+            select(tm.TeamIssue.stage, tm.TeamIssue.status).where(tm.TeamIssue.parent_id == parent.id))]
+        met, fingerprint, observed = stage_progress(children)
+        rule = session.scalar(select(tm.TeamWakeup).where(tm.TeamWakeup.issue_id == parent.id,
+                                                          tm.TeamWakeup.system_rule == CHILD_DONE))
+        if not met:
+            if rule is not None:
+                rule.condition_state = ""
+            return None
+        rule = rule or self._new_child_done_rule(session, parent)
+        if fingerprint == rule.condition_state:
+            return None
+        rule.condition_state = fingerprint
+        rule.updated_at = iso()
+        space = session.get(tm.TeamSpace, parent.space_id)
+        settings = (space.settings_json if space else None) or {}
+        if settings.get("system_wakeup_child_done") is False or not rule.enabled:
+            return None
+        return self._dispatch_child_done(session, parent, rule, settings, fingerprint, observed,
+                                         actor_type, actor_id, run_id)
+
+    def _dispatch_child_done(
+        self, session: Session, parent: tm.TeamIssue, rule: tm.TeamWakeup, settings: dict[str, Any],
+        fingerprint: str, observed: dict[str, Any], actor_type: str, actor_id: str, run_id: str | None,
+    ) -> str:
+        facts: dict[str, Any] = {"rule": CHILD_DONE, "total": observed["total"]}
+        if not observed.get("all") and observed.get("stage") is not None:
+            facts["stage"] = observed["stage"]
+            facts["total"] = next(s["total"] for s in observed["stages"] if s["stage"] == observed["stage"])
+        outcome = "none"
+        emp: tm.TeamEmployee | None = None
+        squad_id: str | None = None
+        if parent.assignee_type and parent.assignee_id:
+            facts["target_type"], facts["target_id"] = parent.assignee_type, parent.assignee_id
+        if parent.assignee_type == ACTOR_EMPLOYEE:
+            emp = self._space_employee(session, parent.space_id, parent.assignee_id)
+        elif parent.assignee_type == ACTOR_SQUAD:
+            squad = self._space_squad(session, parent.space_id, parent.assignee_id)
+            if squad is not None:
+                emp, squad_id = self._space_employee(session, parent.space_id, squad.leader_id), squad.id
+        elif parent.assignee_type == ACTOR_MEMBER:
+            inbox = self.ctx.services.get("inbox")
+            if inbox is not None:
+                inbox.notify(session, space_id=parent.space_id, recipient_id=parent.assignee_id, type="children_done",
+                             issue_id=parent.id, title=parent.title, actor_type=ACTOR_SYSTEM, actor_id="",
+                             details=dict(facts))
+                outcome = "notified"
+        if emp is not None:
+            owner = session.get(cm.User, emp.owner_id)
+            if emp.archived_at or owner is None or not owner.active:
+                emp = None
+        runs = self.ctx.services.get("runs")
+        if emp is not None and runs is not None:
+            own = session.get(tm.TeamRun, run_id) if run_id else None
+            if (actor_type == ACTOR_EMPLOYEE and actor_id == emp.user_id and own is not None
+                    and own.issue_id == parent.id and own.status not in TERMINAL_RUN):
+                outcome = "acknowledged"  # 它自己在父任务上的运行关掉了这一阶段：不再起第二次
+            else:
+                instruction = (rule.instruction or "").strip() or \
+                    str(settings.get("system_wakeup_child_done_instruction") or "").strip() or CHILD_DONE_INSTRUCTION
+                evidence = {"condition": CHILD_DONE_CONDITION, "observed": observed, "observed_at": iso()}
+                note = (f"Wakeup {rule.id} triggered. Instruction:\n{instruction}\n"
+                        "Trigger facts (read current state before deciding what to do):\n"
+                        f"condition.met {json.dumps(evidence, sort_keys=True, separators=(',', ':'))}\n")
+                result = runs.enqueue(
+                    session, employee_id=emp.user_id, kind="issue", trigger_source=CHILD_DONE, issue_id=parent.id,
+                    handoff_note=note, is_leader=squad_id is not None, squad_id=squad_id,
+                    context={"wakeup_id": rule.id, "wakeup_system": CHILD_DONE, "fingerprint": fingerprint,
+                             "trigger_summary": "Wakeup: sub-issues closed"},
+                    originator_user_id=self.originator(session, actor_type, actor_id, run_id),
+                )
+                if result.get("run_id"):
+                    outcome, facts["run_id"] = "woke", result["run_id"]
+                    rule.fire_count = int(rule.fire_count or 0) + 1
+                    rule.last_run_id = result["run_id"]
+        facts["outcome"] = outcome
+        record_activity(session, space_id=parent.space_id, issue_id=parent.id, actor_type=ACTOR_SYSTEM, actor_id="",
+                        action="wakeup_triggered", details=facts)
+        return outcome
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
-    return None
+    service = TriggerService(ctx)
+    ctx.services["triggers"] = service
+    ctx.bus.on("issue.created", service.on_issue_created)
+    ctx.bus.on("issue.updated", service.on_issue_updated)
+    ctx.bus.on("comment.created", service.on_comment_created)
+    ctx.bus.on("comment.updated", service.on_comment_updated)
+    current_user = user_dependency(ctx)
+
+    @router.post("/v1/issues/{issue_id}/comments/trigger-preview")
+    def preview_comment(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                        user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            issue, _ = ctx.services["issues"].load_issue_for_user(session, issue_id, user["id"])
+            return ok(service.preview_comment(
+                session, issue, str(body.get("content") or ""), body.get("parent_id") or None,
+                (ACTOR_MEMBER, user["id"]), editing_comment_id=body.get("editing_comment_id") or None,
+            ))
+
+    @router.post("/v1/spaces/{space_id}/issues/trigger-preview")
+    def preview_issue(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                      user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            ids = body.get("issue_ids") or []
+            if not isinstance(ids, list):
+                raise TeamError("issue_ids must be a list", "team_invalid")
+            return ok(service.preview_issue(session, space_id, [str(i) for i in ids], body,
+                                            (ACTOR_MEMBER, user["id"])))

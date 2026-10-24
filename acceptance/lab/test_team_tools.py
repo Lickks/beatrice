@@ -1,0 +1,204 @@
+"""Team · 数字员工的工具：W-30 ~ W-33（[双]：Claude、Codex 各跑）。
+
+只经控制面 /team/v1 建团队空间、数字员工、任务、评论，等数字员工在节点上真跑完再读回结果；
+W-33 要 docker exec 进节点容器取 MCP 进程的令牌、从节点回环调工具，只在测试机上跑。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+import pytest
+
+from lab import CP_URL, Cp, Node, Resp, acc_name, delete_operator, http
+
+ENGINES = ["claude", "codex"]
+RUN_TIMEOUT = 480
+TERMINAL = ("completed", "failed", "cancelled")
+NODE_PORT = int(os.environ.get("ACC_NODE_PORT", "8788"))
+
+
+def team(method: str, path: str, node: Node, body: Any = None) -> Resp:
+    return http(method, f"{CP_URL}/team/v1{path}", json_body=body, token=node.token, timeout=120)
+
+
+def must(r: Resp, what: str) -> Any:
+    assert r.ok, f"{what}失败: {r.status} {r.body!r:.400}"
+    return r.result
+
+
+@contextmanager
+def team_space(cp: Cp, owner: Node, engine: str) -> Iterator[tuple[str, dict[str, Any]]]:
+    """团队空间 + 一个「整个团队空间」可调用的数字员工；收尾删空间、删它的 AI 账号。"""
+    slug = acc_name("tools")
+    sid = must(team("POST", "/spaces", owner, {"name": slug, "slug": slug}), "建团队空间")["id"]
+    emp: dict[str, Any] | None = None
+    try:
+        emp = must(team("POST", f"/spaces/{sid}/employees", owner,
+                        {"name": acc_name("emp"), "engine": engine, "access": "space"}), "建数字员工")
+        yield sid, emp
+    finally:
+        must(team("DELETE", f"/spaces/{sid}", owner), "删团队空间")
+        if emp is not None:
+            delete_operator(cp, emp["username"])
+
+
+def new_issue(node: Node, sid: str, **body: Any) -> dict[str, Any]:
+    return must(team("POST", f"/spaces/{sid}/issues", node, {"title": acc_name("issue"), **body}), "建任务")
+
+
+def runs(node: Node, issue_id: str) -> list[dict[str, Any]]:
+    return must(team("GET", f"/issues/{issue_id}/runs", node), "列运行")
+
+
+def wait_run(node: Node, issue_id: str, *, after: int = 0, timeout: float = RUN_TIMEOUT) -> dict[str, Any]:
+    """等这个任务上第 after+1 次运行结束（runs 按新到旧）。"""
+    deadline, seen = time.time() + timeout, []
+    while time.time() < deadline:
+        seen = runs(node, issue_id)
+        if len(seen) > after and seen[0]["status"] in TERMINAL:
+            return seen[0]
+        time.sleep(3)
+    raise AssertionError(f"运行 {timeout:.0f}s 内没结束: {seen[:1]!r:.400}")
+
+
+def comments(node: Node, issue_id: str) -> list[dict[str, Any]]:
+    return must(team("GET", f"/issues/{issue_id}/comments", node), "列评论")
+
+
+def by_employee(node: Node, issue_id: str, emp: dict[str, Any]) -> list[dict[str, Any]]:
+    return [c for c in comments(node, issue_id) if (c["author_type"], c["author_id"]) == ("employee", emp["id"])]
+
+
+@pytest.mark.case("W-30")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_comments_and_moves_status_with_tools(cp: Cp, me: Node, engine: str) -> None:
+    secret = acc_name("w30")
+    with team_space(cp, me, engine) as (sid, emp):
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
+            f"Use the beatrice_team tools: post a comment on this issue whose text contains `{secret}`, "
+            "then change this issue's status to in_review. Do nothing else."))
+        run = wait_run(me, issue["id"])
+        assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+        mine = [c for c in by_employee(me, issue["id"], emp) if secret in c["content"]]
+        assert mine, f"任务下没有它带暗号的评论: {comments(me, issue['id'])!r:.600}"
+        assert mine[0]["source_run_id"] == run["id"]
+        assert must(team("GET", f"/issues/{issue['id']}", me), "读任务")["status"] == "in_review"
+        entries = must(team("GET", f"/issues/{issue['id']}/timeline", me), "读时间线")["entries"]
+        moved = [e for e in entries if e["type"] == "activity" and e["action"] == "status_changed"
+                 and e["details"].get("to") == "in_review"]
+        assert moved and (moved[-1]["actor_type"], moved[-1]["actor_id"]) == ("employee", emp["id"])
+
+
+@pytest.mark.case("W-31")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_comment_triggered_reply_stays_in_thread(cp: Cp, me: Node, engine: str) -> None:
+    secret = acc_name("w31")
+    with team_space(cp, me, engine) as (sid, emp):
+        issue = new_issue(me, sid)
+        mention = f"[@{emp['name']}](mention://employee/{emp['id']})"
+        trigger = must(team("POST", f"/issues/{issue['id']}/comments", me,
+                            {"content": f"{mention} reply to this comment with exactly `{secret}`."}), "发评论")
+        run = wait_run(me, issue["id"])
+        assert run["status"] == "completed" and run["trigger_comment_id"] == trigger["id"], f"{run!r:.400}"
+        replies = [c for c in by_employee(me, issue["id"], emp) if secret in c["content"]]
+        assert replies, f"没有它带暗号的回复: {comments(me, issue['id'])!r:.600}"
+        assert all(c["parent_id"] and c["thread_root_id"] == trigger["id"] for c in replies), \
+            f"回复没挂在触发评论的线程里: {replies!r:.400}"
+
+
+@pytest.mark.case("W-32")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_reads_another_issue_and_creates_sub_issue(cp: Cp, me: Node, engine: str) -> None:
+    secret = acc_name("w32")
+    with team_space(cp, me, engine) as (sid, emp):
+        source = new_issue(me, sid, title=acc_name("source"), status="backlog")
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
+            f"Use the beatrice_team tools: read issue {source['identifier']} and note its title. Then create a "
+            f"sub-issue of this issue in stage 1, with no_start set, assigned to yourself, titled "
+            f"`<that title> {secret}`. Do nothing else."))
+        run = wait_run(me, issue["id"])
+        assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+        kids = must(team("GET", f"/issues/{issue['id']}/children", me), "列子任务")["issues"]
+        made = [k for k in kids if secret in k["title"]]
+        assert made, f"没有带暗号的子任务: {kids!r:.600}"
+        child = made[0]
+        assert source["title"] in child["title"]
+        assert (child["creator_type"], child["creator_id"]) == ("employee", emp["id"])
+        assert (child["parent_id"], child["stage"]) == (issue["id"], 1)
+        time.sleep(5)
+        assert runs(me, child["id"]) == [], "暂不开始的子任务起了运行"
+
+
+def need_docker() -> None:
+    if shutil.which("docker") is None:
+        pytest.skip("要 docker exec 进节点容器取令牌，只在测试机上跑")
+
+
+def on_node(node_id: str, script: str) -> str:
+    container = f"beatrice-{node_id.replace('_', '-')}"
+    p = subprocess.run(["docker", "exec", container, "sh", "-c", script], capture_output=True, text=True, timeout=60)
+    return (p.stdout + p.stderr).strip()
+
+
+def run_token(node_id: str, username: str, timeout: float = 240) -> str:
+    """数字员工这次运行的 MCP 进程环境里的 BEATRICE_TEAM_TOKEN。"""
+    script = (f"for p in $(pgrep -u {username} -f awb-team-mcp.py); do "
+              "tr '\\0' '\\n' < /proc/$p/environ | sed -n 's/^BEATRICE_TEAM_TOKEN=//p'; done | head -n1")
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        token = on_node(node_id, script)
+        if token.startswith("trt_"):
+            return token
+        time.sleep(2)
+    raise AssertionError("运行中没在节点上找到它的 MCP 进程")
+
+
+def tool_via_node(node_id: str, token: str, name: str, args: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    body = json.dumps({"token": token, "name": name, "args": args})
+    py = ("import json,sys,urllib.request,urllib.error\n"
+          f"req=urllib.request.Request('http://127.0.0.1:{NODE_PORT}/internal/team/tool',"
+          "data=sys.stdin.read().encode(),headers={'Content-Type':'application/json'})\n"
+          "try:\n r=urllib.request.urlopen(req,timeout=60);print(r.status);print(r.read().decode())\n"
+          "except urllib.error.HTTPError as e:\n print(e.code);print(e.read().decode())\n")
+    container = f"beatrice-{node_id.replace('_', '-')}"
+    p = subprocess.run(["docker", "exec", "-i", container, "python3", "-c", py], input=body,
+                       capture_output=True, text=True, timeout=90)
+    status, _, rest = p.stdout.strip().partition("\n")
+    assert status.isdigit(), f"节点回环调用失败: {p.stdout} {p.stderr}"
+    return int(status), json.loads(rest or "{}")
+
+
+@pytest.mark.case("W-33")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_run_token_is_space_bound_and_dies_with_the_run(cp: Cp, me: Node, engine: str) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    with team_space(cp, me, engine) as (sid, emp), team_space(cp, me, engine) as (other_sid, _):
+        foreign = new_issue(me, other_sid)
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
+            "First call the beatrice_team list_tools tool once. Then run the shell command `sleep 60` and wait "
+            "for it to finish. Then stop; do nothing else."))
+        token = run_token(node_id, emp["username"])
+        status, body = tool_via_node(node_id, token, "issue_get", {"issue_id": foreign["id"]})
+        assert status == 404, f"跨团队空间读到了任务: {status} {body!r:.300}"
+        status, body = tool_via_node(node_id, token, "issue_get", {"issue_id": issue["identifier"]})
+        assert status == 200 and body["result"]["id"] == issue["id"], f"{status} {body!r:.300}"
+        wait_run(me, issue["id"])
+        status, body = tool_via_node(node_id, token, "space_get", {})
+        assert status == 403, f"运行结束后令牌还能用: {status} {body!r:.300}"

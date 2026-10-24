@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""beatrice_team：数字员工回写任务的 stdio MCP server（只用标准库）。
+
+在数字员工的沙箱里由引擎拉起（Claude Code / Codex 都原生支持 MCP），只暴露两个入口工具：
+
+- ``list_tools({category?})``：不给类别返回各类别和工具数；给了返回该类工具的 name / description / input_schema
+- ``call_tool({name, args})``：调用具体工具，结果是 JSON 文本；出错时带 code / message / data
+  （INVALID_ARGS 带 schema、UNKNOWN_TOOL 带 available），模型据此自己改参数重试
+
+请求经节点回环 ``$BEATRICE_TEAM_URL/{tool,tools/list}`` 转发到控制面，身份由控制面按
+``$BEATRICE_TEAM_TOKEN``（这次运行的短期令牌）认定。令牌不写进任何输出；日志只写 stderr。
+
+``attachment_upload`` 的 ``path`` 与 ``attachment_download`` 的落盘在这里做（相对工作目录），
+免得文件内容经模型上下文来回搬。
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+import threading
+import urllib.error
+import urllib.request
+
+SERVER_NAME = "beatrice_team"
+SERVER_VERSION = "1.0.0"
+DEFAULT_PROTOCOL = "2025-06-18"
+TIMEOUT_SEC = 120
+MAX_FILE_BYTES = 20 * 1024 * 1024
+CATEGORIES = ["issue", "comment", "project", "label", "property", "space", "employee", "skill", "squad",
+              "autopilot", "wakeup", "attachment", "chat", "repo"]
+
+LIST_TOOLS_DESC = (
+    "Discover Beatrice team tools (issues, comments, projects, labels, properties, team space, digital employees, "
+    "attachments, repositories ...). Without category: every category with its tool count. With category: that "
+    "category's tools with name, description and input_schema. Then run one with call_tool({name, args})."
+)
+CALL_TOOL_DESC = (
+    "Run one Beatrice team tool by name (get names from list_tools). Your identity comes from this run, never from "
+    "args. Errors return {ok:false, code, error, data}: INVALID_ARGS carries the tool's schema, UNKNOWN_TOOL carries "
+    "the available names, REPLY_PARENT_REQUIRED tells you which comment to reply under; fix the arguments and retry."
+)
+
+TOOLS = [
+    {
+        "name": "list_tools",
+        "description": LIST_TOOLS_DESC,
+        "inputSchema": {
+            "type": "object",
+            "properties": {"category": {"type": "string", "enum": CATEGORIES,
+                                        "description": "Tool category; omit for the overview"}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "call_tool",
+        "description": CALL_TOOL_DESC,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Tool name from list_tools, e.g. issue_get"},
+                "args": {"type": "object", "description": "Tool arguments as a JSON object (not a string); "
+                                                          "pass {} to get the schema back if unsure"},
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    },
+]
+
+_out_lock = threading.Lock()
+_calls: list[threading.Thread] = []
+
+
+def log(message: str) -> None:
+    print(f"[{SERVER_NAME}] {message}", file=sys.stderr, flush=True)
+
+
+def send(message: dict) -> None:
+    line = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+    with _out_lock:
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+
+
+class ToolError(Exception):
+    def __init__(self, message: str, code: str, data=None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.data = data
+
+
+def post(path: str, body: dict):
+    base = os.environ.get("BEATRICE_TEAM_URL", "").rstrip("/")
+    token = os.environ.get("BEATRICE_TEAM_TOKEN", "")
+    if not base or not token:
+        raise ToolError("team tools are not configured for this session", "UNAVAILABLE")
+    request = urllib.request.Request(
+        f"{base}/{path}", data=json.dumps({**body, "token": token}).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT_SEC) as response:
+            payload = json.loads(response.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as error:
+        try:
+            payload = json.loads(error.read().decode("utf-8") or "{}")
+        except ValueError:
+            payload = {}
+        detail = payload.get("detail") if isinstance(payload.get("detail"), dict) else payload
+        raise ToolError(str(detail.get("error") or f"HTTP {error.code}"), str(detail.get("code") or "ERROR"),
+                        detail.get("data")) from None
+    except TimeoutError:
+        raise ToolError(f"no answer from Beatrice within {TIMEOUT_SEC}s", "TIMEOUT") from None
+    except (urllib.error.URLError, OSError) as error:
+        reason = getattr(error, "reason", error)
+        if "timed out" in str(reason):
+            raise ToolError(f"no answer from Beatrice within {TIMEOUT_SEC}s", "TIMEOUT") from None
+        raise ToolError(f"cannot reach Beatrice: {reason}", "UNAVAILABLE") from None
+    if not isinstance(payload, dict) or "result" not in payload:
+        raise ToolError(str(payload.get("error") if isinstance(payload, dict) else "bad response"),
+                        str(payload.get("code") if isinstance(payload, dict) else "ERROR"),
+                        payload.get("data") if isinstance(payload, dict) else None)
+    return payload["result"]
+
+
+def prepare_upload(args: dict) -> dict:
+    path = args.get("path")
+    if not path:
+        return args
+    full = os.path.abspath(path)
+    try:
+        size = os.path.getsize(full)
+        if size > MAX_FILE_BYTES:
+            raise ToolError(f"file is larger than {MAX_FILE_BYTES // (1024 * 1024)} MiB", "TOO_LARGE")
+        with open(full, "rb") as fh:
+            data = fh.read()
+    except OSError as error:
+        raise ToolError(f"cannot read {path}: {error.strerror or error}", "INVALID_ARGS") from None
+    out = {k: v for k, v in args.items() if k != "path"}
+    out["content_base64"] = base64.b64encode(data).decode("ascii")
+    out.setdefault("filename", os.path.basename(full))
+    return out
+
+
+def save_download(args: dict, result):
+    if not isinstance(result, dict) or "content_base64" not in result:
+        return result
+    directory = os.path.abspath(args.get("output_dir") or ".")
+    name = os.path.basename(str(result.get("filename") or "")) or str(result.get("blob_id") or "attachment")
+    target = os.path.join(directory, name)
+    try:
+        os.makedirs(directory, exist_ok=True)
+        with open(target, "wb") as fh:
+            fh.write(base64.b64decode(result["content_base64"]))
+    except OSError as error:
+        raise ToolError(f"cannot save to {target}: {error.strerror or error}", "INVALID_ARGS") from None
+    return {**{k: v for k, v in result.items() if k != "content_base64"}, "path": target}
+
+
+def text_result(value, is_error: bool = False) -> dict:
+    result = {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}]}
+    if is_error:
+        result["isError"] = True
+    return result
+
+
+def list_tools(arguments: dict) -> dict:
+    category = arguments.get("category")
+    result = post("tools/list", {"category": category} if category else {})
+    if category:
+        return {"ok": True, **result, "hint": "Run one with call_tool({name, args})"}
+    return {"ok": True, **result, "hint": "Use list_tools({category}) to see a category's tools"}
+
+
+def call_tool(arguments: dict):
+    name = str(arguments.get("name") or "")
+    args = arguments.get("args")
+    if isinstance(args, str):  # 个别 MCP 客户端会把对象 stringify
+        try:
+            args = json.loads(args)
+        except ValueError:
+            raise ToolError("args must be a JSON object", "INVALID_ARGS") from None
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        raise ToolError("args must be a JSON object", "INVALID_ARGS")
+    if name == "attachment_upload":
+        args = prepare_upload(args)
+    result = post("tool", {"name": name, "args": args})
+    if name == "attachment_download":
+        result = save_download(args, result)
+    return result
+
+
+def handle_call(msg_id, params: dict) -> None:
+    name = params.get("name")
+    arguments = params.get("arguments") or {}
+    try:
+        if name == "list_tools":
+            result = text_result(list_tools(arguments))
+        elif name == "call_tool":
+            result = text_result(call_tool(arguments))
+        else:
+            send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": f"unknown tool: {name}"}})
+            return
+    except ToolError as error:
+        body = {"ok": False, "code": error.code, "error": str(error)}
+        if error.data is not None:
+            body["data"] = error.data
+        result = text_result(body, is_error=True)
+    except Exception as error:  # noqa: BLE001 - 一次调用出错不能拖垮整个 server
+        log(f"tool call failed: {type(error).__name__}")
+        result = text_result({"ok": False, "code": "INTERNAL", "error": str(error)}, is_error=True)
+    send({"jsonrpc": "2.0", "id": msg_id, "result": result})
+
+
+def handle(message: dict) -> None:
+    method = message.get("method")
+    msg_id = message.get("id")
+    params = message.get("params") or {}
+    if msg_id is None:  # 通知（notifications/initialized、cancelled ……）不回
+        return
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": msg_id, "result": {
+            "protocolVersion": params.get("protocolVersion") or DEFAULT_PROTOCOL,
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+        }})
+    elif method == "ping":
+        send({"jsonrpc": "2.0", "id": msg_id, "result": {}})
+    elif method == "tools/list":
+        send({"jsonrpc": "2.0", "id": msg_id, "result": {"tools": TOOLS}})
+    elif method == "tools/call":
+        worker = threading.Thread(target=handle_call, args=(msg_id, params), daemon=True)
+        _calls.append(worker)
+        worker.start()
+    else:
+        send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": f"method not found: {method}"}})
+
+
+def main() -> None:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+            continue
+        if isinstance(message, dict):
+            handle(message)
+    for worker in _calls:  # stdin 关了也把在途的调用答完
+        worker.join(TIMEOUT_SEC + 5)
+
+
+if __name__ == "__main__":
+    main()
