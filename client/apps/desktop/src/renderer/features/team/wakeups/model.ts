@@ -100,8 +100,17 @@ export interface SystemChildDone {
   default_instruction: string;
   customized: boolean;
   paused_reason: string | null;
-  observed: { total: number; closed: number; stage?: number; next_stage?: number; all?: boolean };
+  observed: {
+    total: number;
+    closed: number;
+    stage?: number;
+    next_stage?: number;
+    all?: boolean;
+    stages?: { stage: number; total: number; closed: number }[];
+  };
   target: { type: string; id: string; name: string } | null;
+  /** 为什么现在不会起运行（Multica blocked）；空串表示会唤醒 */
+  blocked: '' | 'no_assignee' | 'member_assignee' | 'backlog';
   issue_closed: boolean;
 }
 

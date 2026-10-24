@@ -208,8 +208,36 @@ describe('wakeup visibility', () => {
     expect(primaryWakeup([rule({ enabled: false })])).toBeNull();
   });
 
+  const system = (over: Record<string, unknown> = {}) =>
+    ({
+      id: null, revision: 0, enabled: true, space_enabled: true, instruction: '', default_instruction: '',
+      customized: false, paused_reason: null, issue_closed: false, blocked: '',
+      observed: { total: 3, closed: 1, stages: [{ stage: 1, total: 1, closed: 1 }, { stage: 2, total: 2, closed: 0 }] },
+      target: { type: 'employee', id: 'e1', name: 'Emacs' }, ...over,
+    }) as never;
+
+  it('falls back to the child_done system rule and counts it (Multica primaryWakeup)', () => {
+    expect(primaryWakeup([], system())).toMatchObject({ paused: false, rule: null, count: 1 });
+    expect(primaryWakeup([rule()], system())).toMatchObject({ rule: { id: 'w1' }, count: 2 });
+    for (const off of [{ enabled: false }, { space_enabled: false }, { blocked: 'member_assignee' }, { target: null },
+      { issue_closed: true }, { observed: { total: 2, closed: 2 } }])
+      expect(primaryWakeup([], system(off))).toBeNull();
+  });
+
+  it('header chip says the assignee waits for the lowest open stage', async () => {
+    api.get.mockImplementation(async (path: string) =>
+      path.endsWith('/system-wakeups/child_done') ? system() : [rule({ id: 'w2', kind: 'at', next_fire_at: '2026-10-25T10:00:00Z', enabled: false })],
+    );
+    render(<WakeupHeaderChip issueId="i1" onOpen={vi.fn()} />);
+    const chip = await screen.findByTestId('wakeup-header-chip');
+    expect(chip.textContent).toBe('wait.header(Emacs,wait.children_stage(2))');
+    expect(api.get).toHaveBeenCalledWith('/team/v1/issues/i1/system-wakeups/child_done');
+  });
+
   it('header chip shows the primary rule with a count and opens the section', async () => {
-    api.get.mockResolvedValue([rule(), rule({ id: 'w2', kind: 'at', next_fire_at: '2026-10-25T10:00:00Z' })]);
+    api.get.mockImplementation(async (path: string) =>
+      path.endsWith('/child_done') ? system({ blocked: 'backlog' }) : [rule(), rule({ id: 'w2', kind: 'at', next_fire_at: '2026-10-25T10:00:00Z' })],
+    );
     const onOpen = vi.fn();
     render(<WakeupHeaderChip issueId="i1" onOpen={onOpen} />);
     const chip = await screen.findByTestId('wakeup-header-chip');

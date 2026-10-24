@@ -441,6 +441,14 @@ def test_system_child_done_override() -> None:
     kid = e.issue(parent_id=parent)["id"]
     got = e.req("GET", f"/issues/{parent}/system-wakeups/child_done")
     assert (got["id"], got["enabled"], got["space_enabled"], got["customized"]) == (None, True, True, False)
+    assert got["blocked"] == ""
+    # Multica blocked：没有负责人 / 成员负责人 / 在 backlog 时不会起运行
+    for body, why in (({"assignee_type": None, "assignee_id": None}, "no_assignee"),
+                      ({"assignee_type": "member", "assignee_id": e.bob["id"]}, "member_assignee"),
+                      ({"status": "backlog"}, "backlog")):
+        other = e.issue(**{"assignee_type": "employee", "assignee_id": e.emp, "status": "in_progress", **body})["id"]
+        e.issue(parent_id=other)
+        assert e.req("GET", f"/issues/{other}/system-wakeups/child_done")["blocked"] == why
     put = e.req("PUT", f"/issues/{parent}/system-wakeups/child_done", json={"enabled": False, "instruction": "merge"})
     assert (put["enabled"], put["instruction"], put["customized"]) == (False, "merge", True)
     for run in e.runs(parent):

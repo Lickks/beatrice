@@ -1,12 +1,14 @@
 /**
  * 任务标题旁「在等什么」的 chip（照 Multica issues/components/issue-wakeup-header-chip.tsx）：
- * 先挑等事件 / 条件的启用规则，否则挑最早到点的定时规则；都没有时显示被平台暂停的规则。悬停看全部启用规则，点击跳到侧栏唤醒区。
+ * 先挑等事件 / 条件的启用规则，否则挑最早到点的定时规则，再退到子任务完成的系统规则；都没有时显示被平台暂停的规则。
+ * 悬停看全部启用规则，点击跳到侧栏唤醒区。
  *
  *   <WakeupHeaderChip issueId={issue.id} onOpen={() => scrollToWakeups()} />
  */
 import { Bell, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 
 import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -14,47 +16,84 @@ import { cn } from '@/lib/utils';
 import { teamApi } from '../api';
 import { useTeamEvents } from '../events';
 import { useIssueCatalog } from '../issues/catalog';
-import { describeTrigger, wakeupHeadline, wakeupsPath, type Wakeup } from './model';
+import { childDonePath, describeTrigger, wakeupHeadline, wakeupsPath, type SystemChildDone, type Wakeup } from './model';
 
-/** Multica primaryWakeup（不含系统规则）：事件 / 条件优先，再按下次触发时间；全无时退到被暂停的。 */
-export function primaryWakeup(rules: readonly Wakeup[]) {
+/** 系统规则此刻会不会唤醒人：开着、有数字员工 / 小队负责人、还有没结束的子任务（Multica 的 enabled && !blocked && target）。 */
+function liveSystemRule(system: SystemChildDone | null | undefined): SystemChildDone | null {
+  if (!system || system.issue_closed || !system.enabled || !system.space_enabled) return null;
+  if (system.blocked || !system.target || system.observed.total <= system.observed.closed) return null;
+  return system;
+}
+
+/** 等的是最早没结束的那一阶段；子任务都没分阶段时等全部（Multica staged / stage）。 */
+function systemWhat(t: TFunction, system: SystemChildDone, key: 'wait' | 'system'): string {
+  const stage = system.observed.stages?.find((s) => s.closed < s.total)?.stage;
+  if (key === 'wait') return stage ? t('wait.children_stage', { stage }) : t('wait.children_all');
+  return stage ? t('system.title_stage', { stage }) : t('system.title_all');
+}
+
+/** Multica primaryWakeup：事件 / 条件优先，再按下次触发时间，再到系统规则；全无时退到被暂停的。 */
+export function primaryWakeup(rules: readonly Wakeup[], system: SystemChildDone | null = null) {
   const enabled = rules.filter((w) => w.enabled);
   const scheduled = enabled
     .filter((w) => w.kind !== 'event')
     .sort((a, b) => Date.parse(a.next_fire_at ?? '') - Date.parse(b.next_fire_at ?? ''));
-  const rule = enabled.find((w) => w.kind === 'event') ?? scheduled[0];
-  if (rule) return { paused: false, rule, enabled };
+  const live = liveSystemRule(system);
+  const count = enabled.length + (live ? 1 : 0);
+  const rule = enabled.find((w) => w.kind === 'event') ?? scheduled[0] ?? null;
+  if (rule || live) return { paused: false, rule, system: live, enabled, count };
   const paused = rules.find((w) => !w.enabled && w.paused_reason);
-  return paused ? { paused: true, rule: paused, enabled } : null;
+  return paused ? { paused: true, rule: paused, system: null, enabled, count: 1 } : null;
 }
 
 export function WakeupHeaderChip({ issueId, onOpen }: { issueId: string; onOpen: () => void }) {
   const { t } = useTranslation('teamWakeups');
   const catalog = useIssueCatalog();
   const [rules, setRules] = useState<Wakeup[]>([]);
+  const [system, setSystem] = useState<SystemChildDone | null>(null);
   const load = useCallback(() => {
     teamApi
       .get<Wakeup[]>(wakeupsPath(issueId))
       .then((rows) => setRules(Array.isArray(rows) ? rows : []))
       .catch(() => setRules([]));
+    teamApi
+      .get<SystemChildDone>(childDonePath(issueId))
+      .then(setSystem)
+      .catch(() => setSystem(null));
   }, [issueId]);
   useEffect(load, [load]);
   useTeamEvents((e) => {
-    const p = (e.payload ?? {}) as { issue_id?: string };
-    if (e.type === 'reset' || (e.type.startsWith('wakeup:') && p.issue_id === issueId)) load();
+    const p = (e.payload ?? {}) as {
+      issue_id?: string;
+      issue?: { id?: string; parent_id?: string | null };
+      prev?: { parent_id?: string | null };
+    };
+    // 子任务开关 / 挂摘、本任务换负责人都会改系统规则在等什么
+    const touches =
+      p.issue_id === issueId || p.issue?.id === issueId || p.issue?.parent_id === issueId || p.prev?.parent_id === issueId;
+    if (e.type === 'reset' || ((e.type.startsWith('wakeup:') || e.type.startsWith('issue:')) && touches)) load();
   });
 
-  const primary = primaryWakeup(rules);
+  const primary = primaryWakeup(rules, system);
   if (!primary) return null;
   const names = (type: string | null | undefined, id: string | null | undefined) =>
     type && id ? catalog.actorName(type, id) : '';
-  const label = primary.paused ? t('wait.paused') : wakeupHeadline(t, primary.rule, names);
-  const extra = primary.paused ? 0 : primary.enabled.length - 1;
+  const label = primary.paused
+    ? t('wait.paused')
+    : primary.rule
+      ? wakeupHeadline(t, primary.rule, names)
+      : t('wait.header', { agent: primary.system?.target?.name ?? '', what: systemWhat(t, primary.system!, 'wait') });
+  const extra = primary.paused ? 0 : primary.count - 1;
   const details = primary.paused ? (
-    t(`paused.${primary.rule.paused_reason}`, { count: primary.rule.max_fires ?? primary.rule.fire_count })
+    t(`paused.${primary.rule!.paused_reason}`, { count: primary.rule!.max_fires ?? primary.rule!.fire_count })
   ) : (
     <div className="space-y-1 text-left">
-      <p className="font-medium">{t('wait.upcoming', { count: primary.enabled.length })}</p>
+      <p className="font-medium">{t('wait.upcoming', { count: primary.count })}</p>
+      {primary.system && (
+        <p>
+          {systemWhat(t, primary.system, 'system')} · {t('wake_agent', { agent: primary.system.target?.name ?? '' })}
+        </p>
+      )}
       {primary.enabled.map((w) => (
         <p key={w.id}>
           {describeTrigger(t, w, names)} · {t('wake_agent', { agent: w.employee_name })}

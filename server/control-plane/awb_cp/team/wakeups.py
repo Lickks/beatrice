@@ -1524,6 +1524,9 @@ class WakeupService:
                     (session.get(tm.TeamSquad, issue.assignee_id).name if issue.assignee_type == ACTOR_SQUAD
                      and session.get(tm.TeamSquad, issue.assignee_id) else display_name(session, issue.assignee_id)))
             target = {"type": issue.assignee_type, "id": issue.assignee_id, "name": name}
+        # 为什么现在不会起运行（Multica childDoneSystemWakeup 的 blocked）：成员负责人只发收件箱
+        blocked = ("no_assignee" if target is None else "member_assignee" if issue.assignee_type == ACTOR_MEMBER
+                   else "backlog" if effective_status(session, issue.space_id, issue.status) == "backlog" else "")
         enabled = w.enabled if w is not None else True
         return {
             "id": w.id if w else None, "revision": int(w.revision) if w else 0, "enabled": bool(enabled),
@@ -1531,7 +1534,7 @@ class WakeupService:
             "instruction": (w.instruction if w else "") or "", "default_instruction": default,
             "customized": bool(w and ((w.instruction or "").strip() or not w.enabled)),
             "paused_reason": w.paused_reason if w else None, "fire_count": int(w.fire_count or 0) if w else 0,
-            "last_run_id": w.last_run_id if w else None, "observed": observed, "target": target,
+            "last_run_id": w.last_run_id if w else None, "observed": observed, "target": target, "blocked": blocked,
             "issue_closed": _closed(session, issue),
         }
 
