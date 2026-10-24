@@ -399,3 +399,53 @@ def test_tools_act_with_owner_permissions() -> None:
 def test_name_validation(name: str) -> None:
     e = Env()
     assert e.req("POST", f"/team/v1/spaces/{e.space}/skills", e.bob, {"name": name}).status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# Skill 标签、停用工位自带 skill
+# ---------------------------------------------------------------------------
+
+
+def test_skill_labels_are_separate_from_issue_labels() -> None:
+    e = Env()
+    s = e.skill(e.bob, "lint")
+    skill_label = e.ok("POST", f"/team/v1/spaces/{e.space}/labels", e.bob,
+                       {"name": "infra", "color": "#112233", "resource_type": "skill"})
+    issue_label = e.ok("POST", f"/team/v1/spaces/{e.space}/labels", e.bob, {"name": "infra", "color": "#445566"})
+    assert (skill_label["resource_type"], issue_label["resource_type"]) == ("skill", "issue")
+    assert [x["id"] for x in e.ok("GET", f"/team/v1/spaces/{e.space}/labels", e.bob)] == [issue_label["id"]]
+    assert [x["id"] for x in e.ok("GET", f"/team/v1/spaces/{e.space}/labels?resource_type=skill", e.bob)] == [
+        skill_label["id"]]
+    assert e.req("POST", f"/team/v1/spaces/{e.space}/labels", e.bob,
+                 {"name": "Infra", "color": "#112233", "resource_type": "skill"}).status_code == 409
+    base = f"/team/v1/skills/{s['id']}/labels"
+    assert e.req("POST", base, e.bob, {"label_id": issue_label["id"]}).status_code == 404  # 任务标签挂不上 skill
+    assert e.req("POST", base, e.alice, {"label_id": skill_label["id"]}).status_code == 200  # owner 能管
+    assert e.req("DELETE", f"{base}/{skill_label['id']}", e.h.add_user("dave")).status_code == 404
+    assert [x["name"] for x in e.ok("GET", base, e.bob)] == ["infra"]
+    assert e.ok("GET", f"/team/v1/spaces/{e.space}/skills", e.bob)[0]["labels"][0]["id"] == skill_label["id"]
+    issue = e.ok("POST", f"/team/v1/spaces/{e.space}/issues", e.bob, {"title": "T"})
+    assert e.req("PATCH", f"/team/v1/issues/{issue['id']}", e.bob,
+                 {"label_ids": [skill_label["id"]]}).json()["code"] == "team_label_not_found"
+    assert e.ok("DELETE", f"{base}/{skill_label['id']}", e.bob) == []
+    e.ok("POST", base, e.bob, {"label_id": skill_label["id"]})
+    e.ok("DELETE", f"/team/v1/labels/{skill_label['id']}", e.bob)
+    assert e.ok("GET", base, e.bob) == []
+
+
+def test_disable_runtime_local_skill_per_employee() -> None:
+    def node(_node_id: str, method: str, params: dict) -> Any:
+        return {"skills": [{"name": "notes", "description": "", "provider": "claude", "path": ".claude/skills/notes"},
+                           {"name": "todo", "description": "", "provider": "agents", "path": ".agents/skills/todo"}]}
+
+    e = Env(node)
+    emp = e.employee(e.alice)
+    path = f"/team/v1/employees/{emp['id']}/runtime-skills/enabled"
+    assert e.req("PUT", path, e.bob, {"name": "notes", "enabled": False}).status_code == 403
+    assert e.req("PUT", path, e.alice, {"name": "../x", "enabled": False}).status_code == 400
+    assert e.ok("PUT", path, e.carol, {"name": "notes", "enabled": False}) == {"disabled_runtime_skills": ["notes"]}
+    e.ok("PUT", path, e.alice, {"name": "todo", "enabled": False})
+    listed = e.ok("GET", f"/team/v1/employees/{emp['id']}/local-skills", e.bob)
+    assert [(x["name"], x["disabled"]) for x in listed] == [("notes", True), ("todo", True)]
+    assert e.ok("PUT", path, e.alice, {"name": "notes", "enabled": True}) == {"disabled_runtime_skills": ["todo"]}
+    assert e.events(e.bob, "employee:updated")

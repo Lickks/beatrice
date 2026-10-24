@@ -342,6 +342,7 @@ class TeamRunner:
         kind = spec.get("type") or "scratch"
         name = str(spec.get("workspace") or f"team-run-{payload['run_id'][-12:]}")
         self.materialize_skills(op, payload.get("skills") or [])
+        self.apply_disabled_skills(op, payload.get("disabled_skills") or [])
         if kind == "git":
             from awb_node.team import repos
 
@@ -424,6 +425,30 @@ class TeamRunner:
                         entry.unlink()
                     else:
                         shutil.rmtree(entry, ignore_errors=True)
+
+    def apply_disabled_skills(self, op: Any, disabled: list[str]) -> None:
+        """把工位里自带的 skill 开关对齐到这个数字员工的停用名单（两个引擎一起）。复用桌面技能开关
+        ``fsmod.set_skill_enabled``：Claude 写 ``settings.json`` 的 ``skillOverrides``，Codex 写 ``config.toml`` 的
+        ``[[skills.config]] enabled=false``。HOME 只归这个数字员工，名单外的一律打开；``team-*`` 是团队空间 Skills，不管。"""
+        from awb_node.workspace import fs as fsmod
+
+        off = {str(n) for n in disabled}
+        kw = {"home_dir": Path(op.home_dir), "owner_uid": op.unix_uid, "owner_gid": op.unix_gid}
+        changed = False
+        for agent in ("claude-code", "codex"):
+            for item in fsmod.list_agent_skills(agent=agent, scopes=["user"], **kw)["skills"]:
+                name = str(item["name"])
+                if item.get("kind") != "skill" or name.startswith("team-"):
+                    continue
+                if bool(item.get("enabled", True)) == (name in off):
+                    fsmod.set_skill_enabled(name=name, enabled=name not in off, **kw)
+                    changed = True
+        if changed and self.codex is not None:
+            try:
+                if self.codex.daemon_running(op):
+                    self.codex.apply_plugin_config(op)
+            except Exception:  # noqa: BLE001 - 下一次起 codex 会读到同一份配置
+                log.exception("codex skill config reload failed")
 
     def create_session(self, op: Any, workspace: Any, payload: dict[str, Any]) -> str:
         title = f"[team] {payload.get('kind')} {payload.get('issue_id') or payload.get('chat_id') or payload['run_id']}"

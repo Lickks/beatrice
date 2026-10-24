@@ -178,3 +178,12 @@ def test_tool_call_identity_from_token() -> None:
     assert bad.status_code == 403
     cats = node(h, "tools/list", {"token": token})
     assert {"name": "test", "tool_count": 1} in cats["categories"]
+
+
+def test_claim_payload_carries_disabled_runtime_skills() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).disabled_runtime_skills_json = ["notes"]
+    enqueue(h, x)
+    assert poll(h)[0]["run"]["disabled_skills"] == ["notes"]

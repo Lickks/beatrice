@@ -552,6 +552,8 @@ class RunService:
             "env": dict(employee.custom_env_json or {}),
             "run_token": token,
             "skills": skills.employee_skills_payload(session, employee.user_id) if skills is not None else [],
+            # 工位里自带、但这个数字员工停用的 skill 目录名（Multica disabled_runtime_skills），节点运行前关掉
+            "disabled_skills": [str(n) for n in employee.disabled_runtime_skills_json or []],
             "memory": {"enabled": bool(employee.memory_enabled), "scope_key": spec.get("memory_scope", "")},
             "mcp_servers": dict(employee.mcp_config_json or {}),
         }

@@ -97,3 +97,27 @@ def test_materialize_uses_control_plane_slug(tmp_path: Path) -> None:
     assert (agents / "team-skill-abc12345" / "t" / "x.md").read_text() == "X"
     link = home / ".claude" / "skills" / "team-skill-def67890"
     assert link.is_symlink() and (link / "SKILL.md").read_text() == "B"
+
+
+def test_disabled_runtime_skills_follow_employee_list(tmp_path: Path) -> None:
+    from awb_node.workspace import fs as fsmod
+
+    _h, home = _setup(tmp_path)
+    op = SimpleNamespace(home_dir=str(home), unix_uid=os.getuid(), unix_gid=os.getgid())
+    runner = object.__new__(TeamRunner)
+    runner.codex = None
+    _skill(home / ".claude" / "skills", "foo")
+    _skill(home / ".agents" / "skills", "bar")
+    runner.materialize_skills(op, [{"name": "x", "slug": "x", "content": "A", "files": []}])
+
+    def state(agent: str) -> dict[str, bool]:
+        items = fsmod.list_agent_skills(agent=agent, home_dir=home, scopes=["user"])["skills"]
+        return {i["name"]: i["enabled"] for i in items if i.get("kind") == "skill"}
+
+    runner.apply_disabled_skills(op, ["foo", "bar", "team-x"])
+    assert state("claude-code") == {"bar": False, "foo": False, "team-x": True}
+    assert state("codex") == state("claude-code")
+    runner.apply_disabled_skills(op, ["bar"])
+    assert state("claude-code") == {"bar": False, "foo": True, "team-x": True}
+    runner.apply_disabled_skills(op, [])
+    assert all(state("claude-code").values()) and all(state("codex").values())
