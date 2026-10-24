@@ -162,9 +162,13 @@ def test_access_tiers_and_upstream_human() -> None:
     out = e.comment(issue["id"], m("employee", listed), e.carol)["trigger_outcomes"]
     assert out == [{"target_type": "employee", "target_id": listed, "status": "blocked",
                     "reason_code": "invocation_not_allowed"}]
-    # 小队 leader 是 alice 的私有员工：bob 分配给小队被挡
+    # 小队 leader 是 alice 的私有员工：bob 不能分配给小队（validate_assignee）；已是小队的任务被 bob 移出 backlog 时触发被挡
     sq = e.squad(private)
-    out = e.issue(e.bob, assignee_type="squad", assignee_id=sq)["trigger_outcomes"]
+    r = e.h.client.post(f"/team/v1/spaces/{e.space}/issues", headers=e.bob["headers"],
+                        json={"title": "T", "assignee_type": "squad", "assignee_id": sq})
+    assert r.status_code == 403 and r.json()["code"] == "team_invoke_forbidden"
+    parked = e.issue(assignee_type="squad", assignee_id=sq, status="backlog")
+    out = e.patch(parked["id"], e.bob, status="todo")["trigger_outcomes"]
     assert out == [{"target_type": "squad", "target_id": sq, "status": "blocked",
                     "reason_code": "invocation_not_allowed"}]
     # 数字员工 @ 别的员工：按它这次运行最上游的人校验
