@@ -9,8 +9,8 @@
 | 上游仓库 | [github.com/makecindy/cindy](https://github.com/makecindy/cindy) |
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
-| 上游当前最新 | `c950b5046`（2026-10-14，tag `v0.1.108-beta`，与 `v0.1.108` 同一提交），只读 worktree 在 `.cindy-upstream/latest` |
-| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、5b、7、8（25 条）；C 档已无待接，批次 6 的 3 条回滚、批次 4 与上下文换窗 / Acrylic 转入不接。另外 codex 引擎线已按文件追平到 `v0.1.66`（见接入历史 2026-09-07）；v0.1.94 分档清单第一批 18 条、第二批 34 条、第三批 6 条、第四批 11 条、第五批 7 条、第六批 14 条、第七批 17 条（见接入历史 2026-09-29 / 09-30），B / C 档全接 137 条（见接入历史 2026-10-08；待接与未接原因见 `docs/plans/Cindy上游接入清单-2026-09-29.md`）；v0.1.108-beta 分档清单 A 档 41 条、第二批 B / C 档与本仓自修（见接入历史 2026-10-15 两行；其余见 `docs/plans/Cindy上游接入清单-2026-10-15.md`） |
+| 上游当前最新 | `9e244c9ad`（2026-10-24，上游 `main`，在 tag `v0.1.115`（`6e12261af`）之后），只读 worktree 在 `.cindy-upstream/latest` |
+| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、5b、7、8（25 条）；C 档已无待接，批次 6 的 3 条回滚、批次 4 与上下文换窗 / Acrylic 转入不接。另外 codex 引擎线已按文件追平到 `v0.1.66`（见接入历史 2026-09-07）；v0.1.94 分档清单第一批 18 条、第二批 34 条、第三批 6 条、第四批 11 条、第五批 7 条、第六批 14 条、第七批 17 条（见接入历史 2026-09-29 / 09-30），B / C 档全接 137 条（见接入历史 2026-10-08；待接与未接原因见 `docs/plans/Cindy上游接入清单-2026-09-29.md`）；v0.1.108-beta 分档清单 A 档 41 条、第二批 B / C 档与本仓自修（见接入历史 2026-10-15 两行；其余见 `docs/plans/Cindy上游接入清单-2026-10-15.md`）；`v0.1.108-beta..9e244c9ad` 分档清单接入上游 44 条（A 30、B 5、C 摘 5、漏判补判 4）和本仓自修 2 条（见接入历史 2026-10-24；未接见 `docs/plans/Cindy上游接入清单-2026-10-24.md`） |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
 
@@ -20,6 +20,7 @@
 
 | 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
+| 2026-10-24 | `v0.1.108-beta..9e244c9ad` 一口气接入上游 44 条和本仓自修 2 条（用户 10-24 拍板「有用的全接」，协同模式确认不开放）。引擎与工具包：token 速度计量修正（#6324，Claude 计全部工具参数、工具执行停表，Codex 用服务端 output token，收尾不再跳）、Claude 工具参数流卡住时看门狗照常计时、Codex 停掉 4 类无人消费的通知并按 limitId 去重额度快照、spend cap 认作额度耗尽、`call_tool` 无参可省略、helper 数组参数纠错、浏览器截图作为图片交给模型、Windows Agent 浏览器重启不丢登录态（lock 按本仓重算 contentHash）、cua-driver 0.35+ 按 token 定位、cron 半小时夏令时、心跳模式传 model 时按 Server catalog 校验（create / update 两处）。主进程：运行时自关会话后继续派发排队消息、重发首条补回回退锚点、定时任务跑完把目标任务模型写回表（迁移 `0111_scheduled_model_baseline`，按 AWB 切模型口径：写表、下次发送时 `sessionModelStale` 软关重建；上游的选择器投影本仓没有）、Auto 审查对 @ 引用保留用户原话、删任务清「需关注」、报错红点按会话取尾行、后台跑完清旧红点。侧栏 / 右栏：置顶项目可拖动、选中卡片摘要对比度、折叠侧栏优先级排序与展开一致、已归档视图筛选按钮常驻、右栏只收起不卸载且浏览器切任务不重载、菜单弹出动画高亮对齐、主窗口关闭 `isDestroyed` 守卫、PR 状态先回旧值后台刷新、媒体存储 handler 校验调用方。聊天：打字期间放慢流刷新、新消息按回复计数（保住本仓首批只建基线）、Codex 重连卡收起、去「下条：」、Esc 关报错横幅、排队一条时 Ctrl+Enter 插话、提问卡文件 / URL 可点击并保留换行、长截图预览、丢失媒体占位框、分享图含聊天图片、Markdown 搜索命中表格、项目菜单搜索、异步提问卡保留作答并在轮次结束后补发（AWB 下 resume id 经 `claudeResumeSessionId` 过滤）、终端字体 / 字号。本仓自修：AWB / SSH 会话点开脚本 / 安装包只另存不打开（参考上游 `7bfa89e6e`），文件浏览器「在系统中打开」危险文件改为定位。枚举时发现 `git log -- <路径>` 会把 merge PR 简化掉，补判 25 个（手册第 2 步已改） | `9e244c9ad`（main，`v0.1.115` 之后） | `Beatrice` |
 | 2026-10-17 | 单条直取 `5de80d320`：关闭会把结果发到厂商自家界面、Beatrice 里看不到的下游输出能力。host 能力路由表新增 `output-delivery` 路由：Claude 的 `SendUserFile` / `Artifact` 工具、claude.ai Claude Docs 连接器、`artifact-design` / `artifact-diagramming` / `artifact-capabilities` 三个 Skill、`anthropic-skills:docs`，Codex 的 `visualize` 插件；Claude 适配层把 tool 路由翻译成 SDK `disallowedTools`、disabled MCP 翻译成 flag settings 的 `deniedMcpServers`，本地和 cc-manager 远端两条启动路径都带上，AWB / SSH 会话走远端那条。新增 `findUnenforcedCapabilityRoutes`，路由表里有执行不了的规则会被测试拦下。冲突解法：只留本提交自己的改动，同一冲突块里夹带的设备托管 `DEVICE_HOSTED_*`、Bot 技能白名单 `botSkillPolicy`、Codex 历史恢复导出本仓没有，一律丢弃；文案里的 Cindy 改为 Beatrice | `c950b5046`（`v0.1.108-beta`） | `Beatrice` |
 | 2026-10-16 | 异步提问 Codex 侧：接入 `ebf0c1604` 的 `agents/codex`（原生 `request_user_input_async` 出卡，回答在同一轮经 `turn/steer` 送回，跳过不送空答案），Pi 部分剔除。Server 上的 codex 0.158.0 已带这个协议，不用升版本；工具只对模型目录里声明了 `send_user_message_async` 的模型注册（订阅和网关下的 gpt-6-*）。新增 D-87 的 Codex 变体 | `c950b5046`（`v0.1.108-beta`） | `Beatrice` |
 | 2026-10-15 | v0.1.108-beta 分档清单第二批（B 档、C 档复核、待拍板 2 条、本仓自修 2 条），分 4 条线在 worktree 接入后整合。修复：AWB / SSH 会话编辑计划不再误报保存失败、文件夹 chip 打包下载（本仓自修，不搬上游代码）；定时任务留空模型取 Server catalog 的 startModel（`28afb1e98` 本仓自做）；前置检查语法错误保存即拒、运行判失败（`3e957158e`，Server 新增 RPC `workspace_exec_syntax`，不给旧方法加开关，免得旧 Server 忽略开关后真把命令执行了）；结束信号丢失后排队消息不再卡住（`3422f38e4`）、运行中开 `/goal` 不再被误暂停（`d985aa9c0`）。性能：消息正文按视窗挂载，止住无障碍触发的 content-visibility 崩溃（`a5467dc0c` 完整版，改 preload）、流式派生减少（`26ba3f6b4`）、切换任务按缓存总量淘汰（`93b12d98f`，AWB 会话不按远程任务自愈清空）、超长命令推断产物改为单次索引（`9b200f938`，改写进 renderer `generatedFiles.ts`）。评审与协同：`/review` 分支提交与未提交修改一起审、过期 / 失败仍显示结论（`c707095b6`，改 Server `review_evidence.py`）、Reviewer 子任务隐藏并回流来源任务（`e06d058b4`，多仓证据丢弃）；异步提问先接 Claude 侧（`ebf0c1604`，AWB 透传补 `sessionInstanceId` / `rootCallerAttested`；Codex 侧见 2026-10-16）；协同插话与排队调整（`377eaa69e`，不搬上游远程会话禁插话的限制）；tok/s 新测速算法（`d0d043cbc` 只摘 cc / codex translator，前置 `eaca17e7a` 把 `runningTokenRateHistory` 挪进 maker-shared）。界面：推荐指令（`297c8577f`，main 侧补试按 `awbOneShotResult` 的 `transient` 改写）、Agent 浏览器后台打开（`37385a2b1`，经 `sync.mjs` 补丁重生成）、启动 / 登录日志入口（`ac7be9f73`，登录前只能打开文件夹，不跟「quit 不销毁托盘」）、设置页 Esc 逐层返回（`fb2e1049b` + `419433bf5`）、CUA 更新检查状态（`d14eaac64`）、共享下拉与弹窗外观统一（`7959fc2f0` / `339cde5ad` / `4cd3a4c8b` / `79450f8f3` / `53ee2f7d3`，本仓独有弹窗一并改）、下载器续传头加长度上限（`46f31b8c2` 只摘一部分）、deep link 显示名（`10012d69b`）、SSH 大文件取回进度（`cd064bdef` 通用部分）。放弃：历史分页底座及其上 3 条（前置实际约 7.5k 行，是估计的 3 倍）、`cb6f43e3e`（本仓无此路径）、`f14b2f0db`（本仓无此 bug）、`9ee99e77d`（上游已回退）。新增验收用例 D-81 ~ D-88 | `c950b5046`（`v0.1.108-beta`） | `Beatrice` |
@@ -87,9 +88,15 @@ git rev-parse --is-shallow-repository               # 必须是 false
 
 **单元是 PR，不是 first-parent 提交。** 上游会把带嵌套 merge 的特性分支合进 main，`git log --first-parent` 只看到最外层那个 merge，会漏掉一半功能（实测 `996fa57f` 标题写「Claude 工具循环护栏」，实际带进 1785 个提交，里面裹着「纯文本模型视觉桥」等整批功能）。
 
+枚举 PR 单元**不能加路径过滤**：`git log ... -- apps/desktop packages` 会做历史简化，把一部分 merge PR 整条省掉（2026-10-24 这样漏了 25 个，含 token 速度修复 #6324）。先不带路径列出全部单元，再逐个用 `git diff <sha>^1 <sha> -- apps/desktop packages` 判有没有桌面改动。
+
 ```bash
-# 标题以 (#N) 结尾的 squash 提交 + Merge pull request #N 的 merge 提交 = 全部 PR 单元
-git log --format='%h|%cs|%s' 764d0b942..upstream/main -- apps/desktop packages
+# 标题以 (#N) 结尾的 squash 提交 + Merge pull request #N 的 merge 提交 = 全部 PR 单元（不带路径）
+git log --format='%h|%cs|%P|%s' <上轮基线>..upstream/main | grep -E '\(#[0-9]+\)$|\|Merge pull request #'
+# 逐个筛出有桌面改动的单元
+git diff --name-only <sha>^1 <sha> -- apps/desktop packages
+# 兜底：first-parent 上不挂 PR 号、但改了桌面的直接提交也要列进来
+git log --first-parent --format='%h|%P|%s' <上轮基线>..upstream/main
 
 # 只要落点文件（不拉 blob，秒出）——分档的主要依据
 git log --format='@@%h|%cs|%s' --name-only --no-merges 764d0b942..upstream/main -- apps/desktop packages

@@ -27,7 +27,7 @@
 | 上游仓库 | [github.com/makecindy/cindy](https://github.com/makecindy/cindy) |
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
-| 已挑合的上游改动 | 按 PR 逐条分档挑合，已分档到上游 `v0.1.108-beta`（`c950b5046` / 2026-10-14）；每轮接入内容见接入手册「接入历史」 |
+| 已挑合的上游改动 | 按 PR 逐条分档挑合，已分档到上游 `main` 的 `9e244c9ad`（2026-10-24，`v0.1.115` 之后）；每轮接入内容见接入手册「接入历史」 |
 | 桌面目录 | `client/`（产品改动直接落在本仓） |
 | 不包含 | Cindy 的 Android / iOS（已从本仓移除） |
 
