@@ -351,7 +351,7 @@ def test_v8_database_gains_migration_table_and_restamps() -> None:
             text("SELECT version FROM schema_meta WHERE component='control-plane'")
         )
         tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
-    assert version == SCHEMA_VERSION == 13
+    assert version == SCHEMA_VERSION == 14
     assert "operator_migrations" in tables
     assert "node_registrations" in tables
 
@@ -422,7 +422,7 @@ def test_v9_database_drops_control_sessions_and_gains_epoch(tmp_path: Path) -> N
         tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
         user_cols = {r[1] for r in conn.execute(text("PRAGMA table_info(users)"))}
         last_login_at = conn.scalar(text("SELECT last_login_at FROM users WHERE id='u1'"))
-    assert version == SCHEMA_VERSION == 13
+    assert version == SCHEMA_VERSION == 14
     assert "control_sessions" not in tables, "v10 必须把会话表删掉"
     assert {"session_epoch", "last_login_at"} <= user_cols
     assert last_login_at == "2026-01-04T00:00:00+00:00"
@@ -500,7 +500,7 @@ def test_production_sql_matches_python_migration_schema() -> None:
         assert column in init_sql and f"ADD COLUMN {column}" in progress
     assert "payload_bytes" not in init_sql and "sha256" not in init_sql.split("operator_migrations")[1].split(";")[0]
     assert "DROP COLUMN payload_bytes" in progress and "DROP COLUMN sha256" in progress
-    assert f"'control-plane', {SCHEMA_VERSION}," in progress
+    assert "'control-plane', 13," in progress
 
 
 

@@ -163,6 +163,8 @@ class User(ControlBase):
     lifecycle: Mapped[str] = mapped_column(
         String(32), nullable=False, server_default="active"
     )
+    # human = 真人；ai = 数字员工（ADR-0006：不可登录的 User，档案在 team_employees）
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, server_default="human")
     model_group_id: Mapped[str | None] = mapped_column(
         String(64),
         ForeignKey(

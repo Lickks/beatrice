@@ -1810,4 +1810,20 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=404, detail="not found") from exc
         return FileResponse(candidate) if candidate.is_file() else _admin_index()
 
+    from awb_cp.team import mount_team
+    from awb_cp.team.core import TeamContext
+
+    mount_team(
+        app,
+        TeamContext(
+            store=store,
+            settings=settings,
+            signer=signer,
+            service=service,
+            node_call=lambda node_id, method, params, timeout=30: _node_admin_call(
+                node_id, method, params, timeout=timeout
+            ),
+            push_projection=_push_user_projection,
+        ),
+    )
     return app

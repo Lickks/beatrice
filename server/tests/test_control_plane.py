@@ -65,15 +65,15 @@ class ControlPlaneServiceTests(unittest.TestCase):
         # 删人工档位列 v7、删模型登记表并给绑定去外键 v8、加迁移作业表 v9、
         # 登录凭证收成一枚：加 session_epoch / last_login_at、删 control_sessions v10、
         # 节点自注册待审批队列 node_registrations v11、管理员自定义档位列 v12、
-        # 迁移作业表换成按轮进度列 v13）。
-        self.assertEqual(SCHEMA_VERSION, 13)
+        # 迁移作业表换成按轮进度列 v13、users.kind 与 Team 模式各表 v14）。
+        self.assertEqual(SCHEMA_VERSION, 14)
         with self.store._session() as session:
             stamped = session.scalar(
                 select(models.SchemaMeta.version).where(
                     models.SchemaMeta.component == "control-plane"
                 )
             )
-        self.assertEqual(stamped, 13)
+        self.assertEqual(stamped, 14)
 
     def test_node_lifecycle_and_credential_rotation(self) -> None:
         created = self.service.create_node(name="node-a", public_url="https://node-a.example/")

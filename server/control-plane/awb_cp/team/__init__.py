@@ -1,0 +1,60 @@
+"""Team 模式（团队空间 + 数字员工协作）。挂载入口见 :func:`mount_team`。
+
+路由前缀：
+- ``/team/v1/...``       桌面用户（Bearer 节点票）
+- ``/team/node/v1/...``  执行节点（Bearer 节点凭证 + X-Node-Id）
+- ``/team/hooks/...``    外部回调（自动化 Webhook、GitLab），各自 token 鉴权
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+from typing import Any
+
+from fastapi import APIRouter, FastAPI, Request
+
+from awb_cp.team.core import TeamContext, TeamError, error_response
+
+#: 每个领域一个模块，各自 ``register(router, ctx)``。顺序无关。
+MODULES = (
+    "blobs",
+    "spaces",
+    "employees",
+    "projects",
+    "issues",
+    "comments",
+    "events",
+    "runs",
+    "tools",
+    "triggers",
+    "skills",
+    "squads",
+    "workflows",
+    "quick_actions",
+    "chat",
+    "autopilots",
+    "wakeups",
+    "inbox",
+    "usage",
+    "vcs",
+)
+
+
+def mount_team(app: FastAPI, ctx: TeamContext, *, start_jobs: bool | None = None) -> TeamContext:
+    router = APIRouter(prefix="/team")
+    for name in MODULES:
+        importlib.import_module(f"awb_cp.team.{name}").register(router, ctx)
+    app.include_router(router)
+
+    async def _team_error(_request: Request, error: Exception) -> Any:
+        assert isinstance(error, TeamError)
+        return error_response(error)
+
+    app.add_exception_handler(TeamError, _team_error)
+    app.state.team = ctx
+    if start_jobs is None:
+        start_jobs = os.environ.get("AWB_TEAM_JOBS", "1") != "0"
+    if start_jobs:
+        ctx.jobs.start()
+    return ctx

@@ -24,10 +24,11 @@ from awb_common.db import (
 )
 from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
 from awb_cp import models as m
+from awb_cp.team import models as _team_models  # noqa: F401 - 注册 Team 表，create_all 一并建出
 
 log = logging.getLogger("awb.control.store")
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 #: 迁移还没冻结账号的阶段：这时用户照常在源节点上用。
 MIGRATION_UNFROZEN_PHASES = ("preflight", "provision", "precopy")
@@ -292,6 +293,8 @@ class ControlStore:
         user_columns = {col["name"] for col in inspect(self.engine).get_columns("users")}
         if "control_sessions" in tables or not {"session_epoch", "last_login_at"} <= user_columns:
             needs_drop_control_sessions = True
+        # v14：users.kind（human / ai，数字员工）。按实际列判断，可重入。
+        needs_user_kind_column = "kind" not in user_columns
 
         if needs_override_import:
             self._import_legacy_model_overrides()
@@ -308,6 +311,12 @@ class ControlStore:
         if needs_drop_control_sessions:
             self._drop_control_sessions()
         self._upgrade_migration_progress(migration_columns)
+        if needs_user_kind_column:
+            after = " AFTER lifecycle" if self.engine.dialect.name == "mysql" else ""
+            with self._session() as session:
+                session.execute(
+                    text(f"ALTER TABLE users ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT 'human'{after}")
+                )
         with self._session() as session:
             upsert(
                 session,
@@ -399,6 +408,7 @@ class ControlStore:
             "display_name": row.display_name,
             "active": bool(row.active),
             "lifecycle": str(row.lifecycle or "active"),
+            "kind": str(row.kind or "human"),
             "model_group_id": row.model_group_id,
             "session_epoch": int(row.session_epoch or 1),
             "last_login_at": row.last_login_at,
@@ -697,7 +707,15 @@ class ControlStore:
     def heartbeat_node(self, node_id: str, **changes: Any) -> dict[str, Any]:
         return self._node_runtime_update(node_id, heartbeat=True, **changes)
 
-    def create_user(self, *, username: str, password: str, display_name: str | None = None, active: bool = True) -> dict[str, Any]:
+    def create_user(
+        self,
+        *,
+        username: str,
+        password: str,
+        display_name: str | None = None,
+        active: bool = True,
+        kind: str = "human",
+    ) -> dict[str, Any]:
         now = iso_utc()
         user_id = new_id("user_")
         try:
@@ -707,6 +725,7 @@ class ControlStore:
                         id=user_id, username=username, display_name=display_name or username,
                         password_hash=hash_password(password), active=bool(active),
                         lifecycle="active" if active else "suspended",
+                        kind=kind,
                         created_at=now, updated_at=now,
                     )
                 )
@@ -842,6 +861,9 @@ class ControlStore:
         with self._session() as session:
             row = session.scalars(select(m.User).where(m.User.username == username)).first()
             if not row or not bool(row.active) or not verify_password_hash(row.password_hash, password):
+                return None
+            # 数字员工不得走账号密码登录（ADR-0006 不变量）
+            if (row.kind or "human") != "human":
                 return None
             return self._public_user(row)
 
