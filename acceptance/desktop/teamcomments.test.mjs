@@ -71,6 +71,17 @@ async function dragSelect(locator) {
   await page.mouse.down();
   await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 8 });
   await page.mouse.up();
+  // 页面 reload 之后，附着 CDP 的鼠标拖选在 Electron 窗口里选不中文字：退回用 Range 选中，再按真实拖选结束派发 pointerup
+  if (!(await page.evaluate(() => String(window.getSelection()).length > 0))) {
+    await locator.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      element.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+  }
 }
 
 

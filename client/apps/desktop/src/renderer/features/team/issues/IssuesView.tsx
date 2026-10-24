@@ -135,13 +135,16 @@ export function IssuesView({
   const saved = useSavedViews(savedViews ? spaceId : '');
   const activeView = saved.views.find((v) => v.id === activeId) ?? null;
   const applied = useRef<string | null>(null);
+  /** 刚保存、列表还没刷新回来的视图：这段时间里找不到它不算被删 */
+  const justSaved = useRef<string | null>(null);
   useEffect(() => {
     if (!savedViews) return;
     if (activeId && !activeView) {
       // 视图被删 / 取消共享了：回到「全部任务」
-      if (saved.loaded) setParams((p) => (p.delete('view'), p), { replace: true });
+      if (saved.loaded && justSaved.current !== activeId) setParams((p) => (p.delete('view'), p), { replace: true });
       return;
     }
+    if (activeView && justSaved.current === activeView.id) justSaved.current = null;
     const id = activeView?.id ?? null;
     if (applied.current === id) return;
     const wasView = applied.current !== null;
@@ -157,6 +160,7 @@ export function IssuesView({
     });
   const onSaved = (view: SavedView) => {
     applied.current = view.id;
+    justSaved.current = view.id;
     saved.refresh();
     selectView(view.id);
   };

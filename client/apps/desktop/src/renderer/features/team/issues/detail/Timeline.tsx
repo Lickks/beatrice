@@ -546,7 +546,7 @@ function Thread({
   );
 }
 
-/** 时间线顶部：进入视口就加载更早的一页；没有 IntersectionObserver（测试）时只有按钮。 */
+/** 时间线顶部：用户往上滚到这里就加载更早的一页；没有 IntersectionObserver（测试）时只有按钮。 */
 function LoadEarlier({ loading, onLoad }: { loading?: boolean; onLoad: () => void }) {
   const { t } = useTranslation('teamIssues');
   const ref = useRef<HTMLButtonElement>(null);
@@ -554,7 +554,13 @@ function LoadEarlier({ loading, onLoad }: { loading?: boolean; onLoad: () => voi
   load.current = onLoad;
   useEffect(() => {
     if (!ref.current || typeof IntersectionObserver === 'undefined') return;
+    // 开始观察时会先报一次当前状态：打开任务时它本来就在视口里不算，否则一打开就把更早的全翻出来
+    let initial = true;
     const io = new IntersectionObserver((list) => {
+      if (initial) {
+        initial = false;
+        return;
+      }
       if (list.some((x) => x.isIntersecting)) load.current();
     });
     io.observe(ref.current);
