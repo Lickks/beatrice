@@ -1,0 +1,257 @@
+"""第 7 项控制面：数字员工的 MCP 工具（身份、空间隔离、参数校验、回复守卫、评论读取、附件）。"""
+
+from __future__ import annotations
+
+import base64
+import uuid
+from typing import Any
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import iso, iso_after, new_token, sha256_hex
+from team_harness import TeamHarness
+
+
+class Env:
+    def __init__(self) -> None:
+        self.h = h = TeamHarness()
+        self.alice, self.bob = h.add_user("alice"), h.add_user("bob")
+        self.space = self.new_space("Acme", "acme", "ACM")
+        self.emp = self.employee(self.space, "Eve")
+
+    def new_space(self, name: str, slug: str, prefix: str) -> str:
+        r = self.h.client.post("/team/v1/spaces", json={"name": name, "slug": slug, "issue_prefix": prefix},
+                               headers=self.alice["headers"])
+        assert r.status_code == 200, r.text
+        return r.json()["result"]["id"]
+
+    def employee(self, space: str, name: str) -> str:
+        ai = self.h.store.create_user(username=f"emp_{uuid.uuid4().hex[:8]}", password="x", kind="ai")
+        self.h.store.assign_user(ai["id"], self.h.default_node["id"])
+        with self.h.ctx.session() as s:
+            s.add(tm.TeamEmployee(user_id=ai["id"], space_id=space, owner_id=self.alice["id"], name=name,
+                                  engine="claude", access="space", access_members_json=[], starters_json=[],
+                                  custom_env_json={"SECRET": "x"}, custom_args_json=[], mcp_config_json={},
+                                  created_at=iso(), updated_at=iso()))
+        return ai["id"]
+
+    def issue(self, space: str | None = None, **body: Any) -> dict:
+        r = self.h.client.post(f"/team/v1/spaces/{space or self.space}/issues", json={"title": "T", **body},
+                               headers=self.alice["headers"])
+        assert r.status_code == 200, r.text
+        return r.json()["result"]
+
+    def comment(self, issue_id: str, content: str = "hi", parent: str | None = None) -> str:
+        r = self.h.client.post(f"/team/v1/issues/{issue_id}/comments", json={"content": content, "parent_id": parent},
+                               headers=self.alice["headers"])
+        assert r.status_code == 200, r.text
+        return r.json()["result"]["id"]
+
+    def token(self, *, issue_id: str | None = None, trigger_comment_id: str | None = None,
+              employee: str | None = None, space: str | None = None) -> tuple[str, str]:
+        run_id, token = f"trun_{uuid.uuid4().hex}", new_token("trt")
+        with self.h.ctx.session() as s:
+            s.add(tm.TeamRun(id=run_id, space_id=space or self.space, employee_id=employee or self.emp, kind="issue",
+                             issue_id=issue_id, status="running", trigger_source="mention" if trigger_comment_id
+                             else "assign", trigger_comment_id=trigger_comment_id, coalesced_comment_ids_json=[],
+                             delivered_comment_ids_json=[], context_json={}, issue_snapshot_json={}, engine="claude",
+                             originator_user_id=self.alice["id"], created_at=iso()))
+            s.add(tm.TeamRunToken(token_hash=sha256_hex(token), run_id=run_id, employee_id=employee or self.emp,
+                                  space_id=space or self.space, expires_at=iso_after(3600), created_at=iso()))
+        return token, run_id
+
+    def call(self, token: str, name: str, args: dict | None = None) -> Any:
+        return self.h.client.post("/team/node/v1/tool", json={"token": token, "name": name, "args": args or {}},
+                                  headers=self.h.default_node["headers"])
+
+    def ok(self, token: str, name: str, args: dict | None = None) -> Any:
+        r = self.call(token, name, args)
+        assert r.status_code == 200, r.text
+        return r.json()["result"]
+
+
+def test_identity_only_from_token() -> None:
+    e = Env()
+    issue = e.issue()
+    token, run_id = e.token(issue_id=issue["id"])
+    bad = e.call(token, "issue_comment_add", {"issue_id": issue["identifier"], "content": "x", "employee_id": "u"})
+    assert bad.status_code == 400 and bad.json()["code"] == "INVALID_ARGS"
+    assert "employee_id" in bad.json()["error"]
+    c = e.ok(token, "issue_comment_add", {"issue_id": issue["identifier"], "content": "done"})
+    assert (c["author_type"], c["author_id"], c["source_run_id"]) == ("employee", e.emp, run_id)
+    e.ok(token, "issue_status", {"issue_id": issue["identifier"], "status": "in_review"})
+    with e.h.ctx.session() as s:
+        act = s.query(tm.TeamActivity).filter(tm.TeamActivity.action == "status_changed").one()
+        assert (act.actor_type, act.actor_id) == ("employee", e.emp)
+        assert s.get(tm.TeamIssue, issue["id"]).status == "in_review"
+    assert e.call("trt_forged", "issue_get", {"issue_id": issue["id"]}).status_code == 403
+
+
+def test_cross_space_reads_are_not_found() -> None:
+    e = Env()
+    other = e.new_space("Other", "other", "OTH")
+    foreign = e.issue(other)
+    foreign_comment = e.comment(foreign["id"])
+    foreign_emp = e.employee(other, "Mallory")
+    e.issue()  # ACM-1：同号的本空间任务
+    token, _ = e.token()
+    for name, args in (("issue_get", {"issue_id": foreign["id"]}), ("issue_get", {"issue_id": "OTH-1"}),
+                       ("issue_comment_resolve", {"comment_id": foreign_comment}),
+                       ("employee_get", {"employee_id": foreign_emp})):
+        r = e.call(token, name, args)
+        assert r.status_code == 404, (name, r.text)
+    assert e.ok(token, "issue_get", {"issue_id": "1"})["identifier"] == "ACM-1"
+    assert [i["identifier"] for i in e.ok(token, "issue_list")["issues"]] == ["ACM-1"]
+
+
+def test_invalid_args_carry_schema_and_unknown_tool_lists_available() -> None:
+    e = Env()
+    token, _ = e.token()
+    r = e.call(token, "issue_create", {"priority": "asap"})
+    body = r.json()
+    assert r.status_code == 400 and body["code"] == "INVALID_ARGS"
+    assert body["data"]["schema"]["required"] == ["title"] and "title" in body["data"]["schema"]["properties"]
+    assert any("priority" in err for err in body["data"]["errors"])
+    r = e.call(token, "issue_destroy")
+    assert r.status_code == 404 and r.json()["code"] == "UNKNOWN_TOOL" and "issue_get" in r.json()["data"]["available"]
+
+
+def test_reply_guard_for_comment_triggered_runs() -> None:
+    e = Env()
+    issue, elsewhere = e.issue(), e.issue()
+    trigger = e.comment(issue["id"], "@Eve please look")
+    token, _ = e.token(issue_id=issue["id"], trigger_comment_id=trigger)
+    r = e.call(token, "issue_comment_add", {"issue_id": issue["id"], "content": "top level"})
+    assert r.status_code == 409 and r.json()["code"] == "REPLY_PARENT_REQUIRED"
+    assert trigger in r.json()["error"] and r.json()["data"]["trigger_comment_id"] == trigger
+    other = e.comment(issue["id"], "unrelated")
+    r = e.call(token, "issue_comment_add", {"issue_id": issue["id"], "content": "x", "parent": other})
+    assert r.status_code == 409
+    reply = e.ok(token, "issue_comment_add", {"issue_id": issue["id"], "content": "on it", "parent": trigger})
+    assert reply["thread_root_id"] == trigger
+    e.ok(token, "issue_comment_add", {"issue_id": elsewhere["id"], "content": "other issue is fine"})
+
+
+def test_comment_add_goes_through_service_with_employee_actor() -> None:
+    e = Env()
+    issue = e.issue()
+    token, run_id = e.token(issue_id=issue["id"])
+    seen: list[dict] = []
+    real = e.h.ctx.services["comments"]
+
+    class Spy:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(real, name)
+
+        def create_comment(self, session: Any, ctx: Any, **kw: Any) -> Any:
+            seen.append(kw)
+            return real.create_comment(session, ctx, **kw)
+
+    e.h.ctx.services["comments"] = Spy()
+    e.ok(token, "issue_comment_add", {"issue_id": issue["id"], "content": "hello", "type": "progress_update"})
+    assert seen[0]["actor_type"] == "employee" and seen[0]["actor_id"] == e.emp and seen[0]["run_id"] == run_id
+    assert seen[0]["type"] == "progress_update"
+    r = e.call(token, "issue_comment_add", {"issue_id": issue["id"], "content": "x", "type": "system"})
+    assert r.status_code == 400 and r.json()["code"] == "INVALID_ARGS"
+
+
+def test_list_tools_categories() -> None:
+    e = Env()
+    token, _ = e.token()
+    r = e.h.client.post("/team/node/v1/tools/list", json={"token": token}, headers=e.h.default_node["headers"])
+    cats = {c["name"]: c["tool_count"] for c in r.json()["result"]["categories"]}
+    expected = {t.category for t in e.h.ctx.tools.all()}
+    assert set(cats) == expected
+    assert {"issue", "comment", "project", "label", "property", "space", "employee", "attachment", "repo"} <= expected
+    assert cats["comment"] == 6
+    tools = e.h.client.post("/team/node/v1/tools/list", json={"token": token, "category": "comment"},
+                            headers=e.h.default_node["headers"]).json()["result"]["tools"]
+    assert {t["name"] for t in tools} >= {"issue_comment_add", "issue_comment_list"}
+    assert all(t["input_schema"]["type"] == "object" for t in tools)
+
+
+def test_issue_get_detail_and_create_sub_issue() -> None:
+    e = Env()
+    parent = e.issue(title="Parent")
+    token, _ = e.token(issue_id=parent["id"])
+    child = e.ok(token, "issue_create", {"title": "Child", "parent": parent["identifier"], "stage": 1,
+                                         "assignee": "alice", "no_start": True})
+    assert child["creator_type"] == "employee" and child["assignee_id"] == e.alice["id"]
+    assert child["parent_id"] == parent["id"] and "trigger_outcomes" in child
+    detail = e.ok(token, "issue_get", {"issue_id": parent["identifier"]})
+    assert detail["children"]["issues"][0]["identifier"] == child["identifier"]
+    assert detail["children"]["groups"][0]["stage"] == 1 and detail["project"] is None
+    assert e.ok(token, "issue_get", {"issue_id": child["id"]})["parent"]["identifier"] == parent["identifier"]
+    r = e.call(token, "issue_assign", {"issue_id": child["id"], "to": "nobody-here"})
+    assert r.status_code == 400 and r.json()["code"] == "INVALID_ARGS"
+    assigned = e.ok(token, "issue_assign", {"issue_id": child["id"], "to": "Eve", "no_start": True})
+    assert (assigned["assignee_type"], assigned["assignee_id"]) == ("employee", e.emp)
+
+
+def test_comment_list_filters() -> None:
+    e = Env()
+    issue = e.issue()
+    root1 = e.comment(issue["id"], "first " + "x" * 300)
+    replies = [e.comment(issue["id"], f"reply {i}", root1) for i in range(3)]
+    root2 = e.comment(issue["id"], "second")
+    token, _ = e.token()
+    roots = e.ok(token, "issue_comment_list", {"issue_id": issue["id"], "roots_only": True, "summary": True})
+    assert [(c["id"], c["reply_count"]) for c in roots["comments"]] == [(root1, 3), (root2, 0)]
+    assert roots["comments"][0]["content_truncated"] and len(roots["comments"][0]["content"]) == 201
+    tail = e.ok(token, "issue_comment_list", {"issue_id": issue["id"], "thread": replies[0], "tail": 1})
+    assert [c["id"] for c in tail["comments"]] == [root1, replies[2]]
+    older = e.ok(token, "issue_comment_list", {"issue_id": issue["id"], "thread": root1, "tail": 1,
+                                               "before": tail["next_before"], "before_id": tail["next_before_id"]})
+    assert [c["id"] for c in older["comments"]] == [root1, replies[1]]
+    recent = e.ok(token, "issue_comment_list", {"issue_id": issue["id"], "recent": 1})
+    assert [c["id"] for c in recent["comments"]] == [root2] and recent["next_before_id"] == root2
+    # 已解决的讨论默认折叠成 根 + 结论
+    e.h.client.post(f"/team/v1/comments/{replies[1]}/resolve", headers=e.alice["headers"])
+    folded = e.ok(token, "issue_comment_list", {"issue_id": issue["id"], "compact": True})["comments"]
+    assert [c["id"] for c in folded] == [root1, replies[1], root2] and folded[0]["folded_count"] == 2
+    assert "issue_id" not in folded[0] and "reactions" not in folded[0]
+    full = e.ok(token, "issue_comment_list", {"issue_id": issue["id"], "full": True})["comments"]
+    assert len(full) == 5
+    assert e.call(token, "issue_comment_list", {"issue_id": issue["id"], "tail": 2}).status_code == 400
+
+
+def test_labels_properties_and_space_reads() -> None:
+    e = Env()
+    issue = e.issue()
+    r = e.h.client.post(f"/team/v1/spaces/{e.space}/labels", json={"name": "bug", "color": "#ff0000"},
+                        headers=e.alice["headers"])
+    assert r.status_code == 200, r.text
+    token, _ = e.token()
+    labels = e.ok(token, "issue_label_add", {"issue_id": issue["identifier"], "label": "Bug"})["labels"]
+    assert [l["name"] for l in labels] == ["bug"]
+    assert e.ok(token, "issue_label_list", {"issue_id": issue["id"]})["labels"][0]["name"] == "bug"
+    assert e.ok(token, "issue_label_remove", {"issue_id": issue["id"], "label": "bug"})["labels"] == []
+    space = e.ok(token, "space_get")
+    assert space["issue_prefix"] == "ACM" and "in_review" in [s["key"] for s in space["statuses"]]
+    assert [m["user_id"] for m in e.ok(token, "space_member_list")["members"]] == [e.alice["id"]]
+    emps = e.ok(token, "employee_list")["employees"]
+    assert [x["id"] for x in emps] == [e.emp] and "SECRET" not in str(emps)
+    r = e.call(token, "employee_env_get", {"employee_id": e.emp})
+    assert r.status_code == 403
+
+
+def test_attachment_upload_and_download() -> None:
+    e = Env()
+    issue = e.issue()
+    token, _ = e.token()
+    up = e.ok(token, "attachment_upload", {"filename": "notes.txt", "content": "hello", "issue_id": issue["id"]})
+    assert up["attached_to_issue"] == issue["id"] and up["size_bytes"] == 5
+    att = e.ok(token, "issue_get", {"issue_id": issue["id"]})["attachments"][0]
+    down = e.ok(token, "attachment_download", {"attachment_id": att["id"]})
+    assert base64.b64decode(down["content_base64"]) == b"hello" and down["filename"] == "notes.txt"
+    other = e.new_space("Other", "other", "OTH")
+    token2, _ = e.token(employee=e.employee(other, "Mallory"), space=other)
+    assert e.call(token2, "attachment_download", {"attachment_id": att["id"]}).status_code == 404
+
+
+def test_token_dies_with_the_run() -> None:
+    e = Env()
+    token, run_id = e.token()
+    assert e.call(token, "space_get").status_code == 200
+    with e.h.ctx.session() as s:
+        assert e.h.ctx.services["runs"].cancel(s, run_id, actor_type="member", actor_id=e.alice["id"])
+    assert e.call(token, "space_get").status_code == 403
