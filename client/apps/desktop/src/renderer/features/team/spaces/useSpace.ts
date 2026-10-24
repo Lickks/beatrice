@@ -3,10 +3,9 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 
-import { useAuth } from '@/contexts/AuthContext';
-
 import { teamApi } from '../api';
 import { useTeamEvents } from '../events';
+import { useTeamMe } from '../useTeamMe';
 
 export type SpaceRole = 'owner' | 'admin' | 'member';
 
@@ -35,14 +34,14 @@ export interface SpaceMember {
 export interface SpaceState {
   space: SpaceDetail | null;
   members: SpaceMember[];
-  /** 当前用户在成员表里的用户名（产品模式身份 `awb:<用户名>`）；拿不到时为 null */
-  myUsername: string | null;
+  /** 当前用户的 user_id（`GET /team/v1/me`）；拿不到时为 null */
+  myId: string | null;
   error: unknown;
   refresh: () => void;
 }
 
 export function useSpace(spaceId: string): SpaceState {
-  const { user } = useAuth();
+  const me = useTeamMe();
   const [space, setSpace] = useState<SpaceDetail | null>(null);
   const [members, setMembers] = useState<SpaceMember[]>([]);
   const [error, setError] = useState<unknown>(null);
@@ -68,6 +67,5 @@ export function useSpace(spaceId: string): SpaceState {
     else if ((e.type.startsWith('space:') || e.type.startsWith('member:')) && e.space_id === spaceId) refresh();
   });
 
-  const id = user?.id ?? '';
-  return { space, members, myUsername: id.startsWith('awb:') ? id.slice(4) : null, error, refresh };
+  return { space, members, myId: me?.id ?? null, error, refresh };
 }

@@ -38,11 +38,10 @@ export function ProjectWorkflowRow({ spaceId, project }: { spaceId: string; proj
   const { t } = useTranslation('teamWorkflows');
   const navigate = useNavigate();
   const data = useWorkflowData(spaceId);
-  const { space, members, myUsername } = useSpace(spaceId);
+  const { space, myId } = useSpace(spaceId);
   const [pending, setPending] = useState<PendingSwitch | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const myId = members.find((m) => m.username === myUsername)?.user_id;
   const isAdmin = space?.role === 'owner' || space?.role === 'admin';
   const canManage = isAdmin || (project.lead_type === 'member' && !!myId && project.lead_id === myId);
   const current = projectWorkflow(data.workflows, project);

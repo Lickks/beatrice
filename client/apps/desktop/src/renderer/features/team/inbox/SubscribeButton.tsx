@@ -41,7 +41,7 @@ const ACTION_CLASS =
 export function SubscribeButton({ issueId }: { issueId: string }) {
   const { t } = useTranslation('teamInbox');
   const spaceId = useTeamSpaceId();
-  const { members, myUsername } = useSpace(spaceId);
+  const { members, myId } = useSpace(spaceId);
   const [subscribers, setSubscribers] = useState<IssueSubscriber[] | null>(null);
   const [employees, setEmployees] = useState<EmployeeLite[]>([]);
   const [hasChildren, setHasChildren] = useState<boolean | null>(null);
@@ -73,7 +73,6 @@ export function SubscribeButton({ issueId }: { issueId: string }) {
     else if (e.type === 'issue:created' && payload?.issue?.parent_id === issueId) refresh();
   });
 
-  const myId = members.find((m) => m.username === myUsername)?.user_id ?? null;
   const isSubscribed = !!myId && !!subscribers?.some((s) => s.user_id === myId);
 
   const call = async (action: 'subscribe' | 'unsubscribe' | 'unsubscribe/subtree', userId?: string) => {

@@ -24,6 +24,7 @@ MODULES = (
     "projects",
     "issues",
     "comments",
+    "issue_extras",
     "events",
     "runs",
     "prompts",

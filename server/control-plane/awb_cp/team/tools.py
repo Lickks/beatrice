@@ -280,6 +280,8 @@ _ISSUE_WRITE_PROPS = {
     "attachment_ids": _p("array", "Blob ids returned by attachment_upload", items={"type": "string"}),
     "no_start": _NO_START,
 }
+_DUPLICATE_OF = _p("string", "Original issue (S-12 or id): cancel this issue as its duplicate so the original lists it "
+                             "(Multica --duplicate-of). Status must be cancelled or omitted")
 
 
 def _issue_fields(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> dict[str, Any]:
@@ -297,6 +299,8 @@ def _issue_fields(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
         fields["assignee_type"], fields["assignee_id"] = _resolve_actor(session, ident.space_id, ref)
     if "properties" in args:
         fields["properties"] = {_property(session, ident, k).id: v for k, v in args["properties"].items()}
+    if args.get("duplicate_of"):
+        fields["duplicate_of_issue_id"] = _issue(session, ctx, ident, args["duplicate_of"]).id
     return fields
 
 
@@ -392,7 +396,8 @@ def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
 
 
 @_tool("issue_update", "issue", "Update issue fields; only the given fields change (multica issue update).", {
-    "issue_id": _ISSUE_REF, **_ISSUE_WRITE_PROPS, "position": _p("number", "Board position")},
+    "issue_id": _ISSUE_REF, **_ISSUE_WRITE_PROPS, "position": _p("number", "Board position"),
+    "duplicate_of": _DUPLICATE_OF},
     required=("issue_id",))
 def issue_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     issue = _issue(session, ctx, ident, args["issue_id"])
@@ -424,10 +429,14 @@ def issue_assign(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
     "issue_id": _ISSUE_REF,
     "status": _ISSUE_WRITE_PROPS["status"],
     "no_start": _NO_START,
+    "duplicate_of": _DUPLICATE_OF,
 }, required=("issue_id", "status"))
 def issue_status(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     issue = _issue(session, ctx, ident, args["issue_id"])
-    return _update(session, ctx, ident, issue, {"status": args["status"]}, args.get("no_start", False))
+    fields = {"status": args["status"]}
+    if args.get("duplicate_of"):
+        fields["duplicate_of_issue_id"] = _issue(session, ctx, ident, args["duplicate_of"]).id
+    return _update(session, ctx, ident, issue, fields, args.get("no_start", False))
 
 
 @_tool("issue_children", "issue", "Sub-issues grouped by stage (multica issue children).", {"issue_id": _ISSUE_REF},

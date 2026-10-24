@@ -324,8 +324,7 @@ function UrlForm({ spaceId, onDone, onCancel }: FormProps) {
 
 function EmployeeForm({ spaceId, onDone, onCancel }: FormProps) {
   const { t } = useTranslation('teamSkills');
-  const { members, myUsername } = useSpace(spaceId);
-  const myId = members.find((m) => m.username === myUsername)?.user_id;
+  const { myId } = useSpace(spaceId);
   const [employees, setEmployees] = useState<EmployeeLite[]>([]);
   const [employeeId, setEmployeeId] = useState('');
   const [local, setLocal] = useState<LocalSkill[] | null>(null);
