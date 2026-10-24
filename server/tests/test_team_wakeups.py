@@ -475,3 +475,62 @@ def test_tools_conditions_and_listing() -> None:
                                                 "instruction": "x"})
     assert bad.status_code == 400
     assert e.tool(token, "issue_wakeup_delete", {"issue_id": i, "wakeup_id": w["id"]}).json()["result"]["deleted"]
+
+
+def test_resolution_reaction_removed_and_detached_events_are_captured() -> None:
+    e = Env()
+    i = e.issue()["id"]
+    events = ["comment.resolved", "comment.unresolved", "reaction.removed", "attachment.detached"]
+    w = e.wake(i, event_types=events, mode="continuous")
+    c = e.comment(i, "root", e.bob)
+    e.req("POST", f"/comments/{c['id']}/resolve", e.bob)
+    e.req("DELETE", f"/comments/{c['id']}/resolve", e.bob)
+    e.req("POST", f"/comments/{c['id']}/reactions", e.bob, json={"emoji": "👍"})
+    e.req("DELETE", f"/comments/{c['id']}/reactions", e.bob, json={"emoji": "👍"})
+    blob = e.h.client.post(f"/team/v1/spaces/{e.space}/blobs", content=b"x",
+                           headers={**e.bob["headers"], "X-Filename": "a.txt", "Content-Type": "text/plain"}
+                           ).json()["result"]["id"]
+    att = e.req("PATCH", f"/issues/{i}", e.bob, json={"attachment_ids": [blob]})["attachments"][0]
+    e.req("DELETE", f"/attachments/{att['id']}", e.bob)
+    got = {r.event_type: r.payload_json for r in e.receipts(w["id"])}
+    assert sorted(got) == sorted(events)
+    assert got["comment.resolved"]["comment_id"] == c["id"] and got["comment.resolved"]["actor_id"] == e.bob["id"]
+    assert got["reaction.removed"]["emoji"] == "👍"
+    assert got["attachment.detached"]["attachment_id"] == att["id"]
+    assert set(events) <= set(e.tool(e.run_token(i)[0], "issue_wakeup_events", {}).json()["result"]["event_types"])
+
+
+def test_employee_update_from_registering_run_is_skipped() -> None:
+    e = Env()
+    i = e.issue()["id"]
+    token, _ = e.run_token(i)
+    added = e.tool(token, "issue_comment_add", {"issue_id": i, "content": "mine"}).json()["result"]
+    w = e.tool(token, "issue_wakeup_create", {"issue_id": i, "event": "comment.updated,comment.resolved",
+                                              "instruction": "x"}).json()["result"]
+    e.tool(token, "issue_comment_update", {"comment_id": added["id"], "content": "edited"})
+    e.tool(token, "issue_comment_resolve", {"comment_id": added["id"]})
+    assert e.receipts(w["id"]) == []  # 登记它的那次运行自己的改动（带 run_id）不算
+    e.req("DELETE", f"/comments/{added['id']}/resolve", e.bob)
+    e.req("POST", f"/comments/{added['id']}/resolve", e.bob)
+    assert [r.event_type for r in e.receipts(w["id"])] == ["comment.resolved"]
+
+
+def test_wakeup_summaries_and_paused() -> None:
+    e = Env()
+    a, b, done = e.issue()["id"], e.issue()["id"], e.issue()["id"]
+    rules = [e.wake(a, kind="at", after_seconds=s) for s in (900, 600, 300)]
+    ev = e.wake(a, event_types=["comment.created"])
+    e.wake(done, event_types=["comment.created"])
+    paused = e.wake(b, event_types=["comment.created"], mode="continuous")
+    e.set_rule(paused["id"], enabled=False, paused_reason="loop")
+    e.req("PATCH", f"/issues/{done}", json={"status": "done"})
+    out = e.req("GET", f"/spaces/{e.space}/wakeup-summaries?issue_ids={a},{b},{done}")
+    assert list(out) == [a]
+    assert (out[a]["active_count"], out[a]["event_count"]) == (4, 1)
+    assert [p["id"] for p in out[a]["previews"]] == [rules[2]["id"], rules[1]["id"], rules[0]["id"]]
+    assert "instruction" not in out[a]["previews"][0] and ev["id"] not in [p["id"] for p in out[a]["previews"]]
+    assert list(e.req("GET", f"/spaces/{e.space}/wakeup-summaries")) == [a]
+    assert e.req("GET", f"/spaces/{e.space}/wakeups/paused") == [
+        {"issue_id": b, "id": paused["id"], "employee_id": e.emp, "paused_reason": "loop"}]
+    outsider = e.h.add_user("zed")
+    assert e.call("GET", f"/spaces/{e.space}/wakeup-summaries", outsider).status_code == 404

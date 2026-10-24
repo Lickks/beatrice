@@ -16,7 +16,8 @@
 
 标签（任何成员，照 Multica）、自定义属性（真人 owner/admin，只归档不删除）、状态库（只读；增改归第 15 项）：
 
-- ``GET|POST /team/v1/spaces/{id}/labels``、``PATCH|DELETE /team/v1/labels/{id}``
+- ``GET|POST /team/v1/spaces/{id}/labels``（``resource_type=issue|skill``，默认 issue）、``PATCH|DELETE /team/v1/labels/{id}``
+- ``DELETE /team/v1/attachments/{id}``          摘掉任务 / 评论附件（上传者或 owner/admin），发 ``attachment.detached``
 - ``GET|POST /team/v1/spaces/{id}/properties``、``PATCH /team/v1/properties/{id}``
 - ``GET /team/v1/spaces/{id}/statuses``
 """
@@ -39,6 +40,8 @@ from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SQUAD,
+    ROLE_ADMIN,
+    ROLE_OWNER,
     TeamConflict,
     TeamContext,
     TeamError,
@@ -80,8 +83,12 @@ SORTS = ("position", "priority", "created_at", "updated_at", "due_date", "start_
 # ---------------------------------------------------------------------------
 
 
+LABEL_RESOURCE_TYPES = ("issue", "skill")
+
+
 def label_view(row: tm.TeamLabel) -> dict[str, Any]:
-    return {"id": row.id, "space_id": row.space_id, "name": row.name, "color": row.color,
+    return {"id": row.id, "space_id": row.space_id, "resource_type": row.resource_type or "issue",
+            "name": row.name, "color": row.color,
             "description": row.description, "created_at": row.created_at, "updated_at": row.updated_at}
 
 
@@ -480,7 +487,8 @@ def _set_labels(session: Session, issue: tm.TeamIssue, label_ids: Any) -> bool:
     wanted = set(map(str, label_ids))
     if wanted:
         found = set(session.scalars(select(tm.TeamLabel.id).where(
-            tm.TeamLabel.id.in_(wanted), tm.TeamLabel.space_id == issue.space_id)))
+            tm.TeamLabel.id.in_(wanted), tm.TeamLabel.space_id == issue.space_id,
+            tm.TeamLabel.resource_type == "issue")))
         if found != wanted:
             raise _bad("one or more labels not found in this team space", "team_label_not_found")
     current = set(session.scalars(select(tm.TeamIssueLabel.label_id).where(tm.TeamIssueLabel.issue_id == issue.id)))
@@ -522,6 +530,17 @@ def link_attachments(
         session.add(row)
         out.append(row)
     return out
+
+
+def detach_attachment(session: Session, ctx: TeamContext, att: tm.TeamAttachment, *, actor_type: str, actor_id: str,
+                      run_id: str | None = None) -> None:
+    """摘掉任务 / 评论上的一个附件（blob 留着），发 ``attachment.detached``。"""
+    session.delete(att)
+    session.flush()
+    issue = session.get(tm.TeamIssue, att.issue_id) if att.issue_id else None
+    if issue is not None:
+        ctx.bus.emit(session, "attachment.detached", attachment=att, issue=issue, actor_type=actor_type,
+                     actor_id=actor_id, run_id=run_id)
 
 
 def _record_changes(session: Session, issue: tm.TeamIssue, prev: dict[str, Any], changes: set[str],
@@ -833,8 +852,10 @@ def _label_name(value: Any) -> str:
     return name
 
 
-def _label_name_taken(session: Session, space_id: str, name: str, exclude: str | None = None) -> bool:
-    q = select(tm.TeamLabel.id).where(tm.TeamLabel.space_id == space_id, func.lower(tm.TeamLabel.name) == name.lower())
+def _label_name_taken(session: Session, space_id: str, name: str, exclude: str | None = None,
+                      resource_type: str = "issue") -> bool:
+    q = select(tm.TeamLabel.id).where(tm.TeamLabel.space_id == space_id, tm.TeamLabel.resource_type == resource_type,
+                                      func.lower(tm.TeamLabel.name) == name.lower())
     if exclude:
         q = q.where(tm.TeamLabel.id != exclude)
     return session.scalar(q) is not None
@@ -849,12 +870,17 @@ def get_label(session: Session, label_id: str, space_id: str | None = None) -> t
 
 def create_label(session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str,
                  fields: dict[str, Any]) -> tm.TeamLabel:
-    """新建标签（任何成员，照 Multica）。fields：name、color（#rrggbb）、description?；同名（不分大小写）409。"""
+    """新建标签（任何成员，照 Multica）。fields：name、color（#rrggbb）、description?、resource_type?（issue|skill，
+    默认 issue）；同类同名（不分大小写）409。"""
     name = _label_name(fields.get("name"))
-    if _label_name_taken(session, space_id, name):
+    resource_type = fields.get("resource_type") or "issue"
+    if resource_type not in LABEL_RESOURCE_TYPES:
+        raise _bad("resource_type must be issue or skill", "team_label_invalid")
+    if _label_name_taken(session, space_id, name, resource_type=resource_type):
         raise TeamConflict("a label with that name already exists", "team_label_exists")
     now = iso()
-    row = tm.TeamLabel(id=new_id("tlbl"), space_id=space_id, name=name, color=_color(fields.get("color")),
+    row = tm.TeamLabel(id=new_id("tlbl"), space_id=space_id, resource_type=resource_type, name=name,
+                       color=_color(fields.get("color")),
                        description=str(fields.get("description") or "").strip()[:256], created_at=now, updated_at=now)
     session.add(row)
     publish(session, "label:created", {"label": label_view(row)}, space_id=space_id,
@@ -867,7 +893,7 @@ def update_label(session: Session, ctx: TeamContext, label_id: str, *, actor_typ
     row = get_label(session, label_id)
     if "name" in fields:
         name = _label_name(fields["name"])
-        if _label_name_taken(session, row.space_id, name, exclude=row.id):
+        if _label_name_taken(session, row.space_id, name, exclude=row.id, resource_type=row.resource_type or "issue"):
             raise TeamConflict("a label with that name already exists", "team_label_exists")
         row.name = name
     if "color" in fields:
@@ -881,9 +907,10 @@ def update_label(session: Session, ctx: TeamContext, label_id: str, *, actor_typ
 
 
 def delete_label(session: Session, ctx: TeamContext, label_id: str, *, actor_type: str, actor_id: str) -> None:
-    """删标签并从所有任务上摘掉。"""
+    """删标签并从所有任务 / skill 上摘掉。"""
     row = get_label(session, label_id)
     session.execute(delete(tm.TeamIssueLabel).where(tm.TeamIssueLabel.label_id == label_id))
+    session.execute(delete(tm.TeamSkillLabel).where(tm.TeamSkillLabel.label_id == label_id))
     session.delete(row)
     publish(session, "label:deleted", {"label_id": label_id}, space_id=row.space_id,
             actor_type=actor_type, actor_id=actor_id)
@@ -1000,6 +1027,34 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                                  fields={"label_ids": [x for x in current if x != label_id]})
             return ok(issue_view(session, issue))
 
+    @router.delete("/v1/attachments/{attachment_id}")
+    def delete_attachment_route(attachment_id: str, user: dict = Depends(current_user)):
+        """照 Multica DeleteAttachment：上传者本人或 owner/admin。"""
+        with ctx.session() as session:
+            att = session.get(tm.TeamAttachment, attachment_id)
+            if att is None or not att.issue_id:
+                raise TeamNotFound("attachment not found", "team_attachment_not_found")
+            issue, _ = load_issue_for_user(session, att.issue_id, user["id"])
+            own = att.uploader_type == ACTOR_MEMBER and att.uploader_id == user["id"]
+            if not own and member_role(session, issue.space_id, user["id"]) not in (ROLE_OWNER, ROLE_ADMIN):
+                raise TeamForbidden("only the uploader or an admin can delete this attachment",
+                                    "team_attachment_forbidden")
+            comment_id = att.comment_id
+            detach_attachment(session, ctx, att, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            issue.revision = int(issue.revision) + 1
+            issue.updated_at = issue.last_activity_at = iso()
+            comment = session.get(tm.TeamComment, comment_id) if comment_id else None
+            if comment is not None:
+                publish(session, "comment:updated", {
+                    "comment": ctx.services["comments"].comment_view(session, comment), "issue_id": issue.id,
+                    "issue_revision": int(issue.revision), "issue_last_activity_at": issue.last_activity_at},
+                    space_id=issue.space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            else:
+                publish(session, "issue:updated", {"issue": issue_view(session, issue),
+                                                   "issue_revision": int(issue.revision), "changes": ["attachments"]},
+                        space_id=issue.space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok({"deleted": True})
+
     # ---- 状态库（只读）----
 
     @router.get("/v1/spaces/{space_id}/statuses")
@@ -1014,10 +1069,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     # ---- 标签 ----
 
     @router.get("/v1/spaces/{space_id}/labels")
-    def list_labels(space_id: str, user: dict = Depends(current_user)):
+    def list_labels(space_id: str, request: Request, user: dict = Depends(current_user)):
+        resource_type = request.query_params.get("resource_type") or "issue"
+        if resource_type not in LABEL_RESOURCE_TYPES:
+            raise _bad("resource_type must be issue or skill", "team_label_invalid")
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            rows = session.scalars(select(tm.TeamLabel).where(tm.TeamLabel.space_id == space_id)
+            rows = session.scalars(select(tm.TeamLabel).where(tm.TeamLabel.space_id == space_id,
+                                                              tm.TeamLabel.resource_type == resource_type)
                                    .order_by(tm.TeamLabel.name))
             return ok([label_view(r) for r in rows])
 

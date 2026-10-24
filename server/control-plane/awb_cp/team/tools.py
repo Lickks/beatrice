@@ -176,13 +176,13 @@ def _in_space(session: Session, model: Any, ident: RunIdentity, row_id: Any, wha
 
 
 def _by_id_or_name(session: Session, model: Any, ident: RunIdentity, ref: Any, what: str, name_col: Any,
-                   id_col: Any = None) -> Any:
+                   id_col: Any = None, *where: Any) -> Any:
     ref = str(ref or "").strip()
     id_col = id_col if id_col is not None else model.id
-    row = session.scalar(select(model).where(model.space_id == ident.space_id, id_col == ref))
+    row = session.scalar(select(model).where(model.space_id == ident.space_id, id_col == ref, *where))
     if row is None:
         row = session.scalar(select(model).where(model.space_id == ident.space_id,
-                                                 func.lower(name_col) == ref.lower()))
+                                                 func.lower(name_col) == ref.lower(), *where))
     if row is None:
         raise TeamNotFound(f"{what} not found: {ref}", f"team_{what}_not_found")
     return row
@@ -198,7 +198,8 @@ def _project(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamProject:
 
 
 def _label(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamLabel:
-    return _by_id_or_name(session, tm.TeamLabel, ident, ref, "label", tm.TeamLabel.name)
+    return _by_id_or_name(session, tm.TeamLabel, ident, ref, "label", tm.TeamLabel.name, None,
+                          tm.TeamLabel.resource_type == "issue")
 
 
 def _property(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamProperty:
@@ -639,7 +640,7 @@ def issue_comment_update(session: Session, ctx: TeamContext, ident: RunIdentity,
     outcomes: list[Any] = []
     comment = _svc(ctx, "comments", "update_comment")(
         session, ctx, comment.id, content=args["content"], expected_revision=args.get("expected_revision"),
-        outcomes=outcomes, **_actor(ident))
+        outcomes=outcomes, run_id=ident.run_id, **_actor(ident))
     return {**_svc(ctx, "comments", "comment_view")(session, comment), "trigger_outcomes": outcomes}
 
 
@@ -647,7 +648,7 @@ def issue_comment_update(session: Session, ctx: TeamContext, ident: RunIdentity,
        {"comment_id": _COMMENT_ID}, required=("comment_id",))
 def issue_comment_delete(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     comment = _comment(session, ctx, ident, args["comment_id"])
-    _svc(ctx, "comments", "delete_comment")(session, ctx, comment.id, **_actor(ident))
+    _svc(ctx, "comments", "delete_comment")(session, ctx, comment.id, run_id=ident.run_id, **_actor(ident))
     return {"deleted": True}
 
 
@@ -656,7 +657,7 @@ def issue_comment_delete(session: Session, ctx: TeamContext, ident: RunIdentity,
        required=("comment_id",))
 def issue_comment_resolve(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     comment = _comment(session, ctx, ident, args["comment_id"])
-    root = _svc(ctx, "comments", "resolve_comment")(session, ctx, comment.id, **_actor(ident))
+    root = _svc(ctx, "comments", "resolve_comment")(session, ctx, comment.id, run_id=ident.run_id, **_actor(ident))
     return _svc(ctx, "comments", "comment_view")(session, root)
 
 
@@ -664,7 +665,8 @@ def issue_comment_resolve(session: Session, ctx: TeamContext, ident: RunIdentity
        {"comment_id": _COMMENT_ID}, required=("comment_id",))
 def issue_comment_unresolve(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     comment = _comment(session, ctx, ident, args["comment_id"])
-    root = _svc(ctx, "comments", "unresolve_comment")(session, ctx, comment.id, **_actor(ident))
+    root = _svc(ctx, "comments", "unresolve_comment")(session, ctx, comment.id, run_id=ident.run_id,
+                                                      **_actor(ident))
     return _svc(ctx, "comments", "comment_view")(session, root)
 
 
@@ -684,7 +686,8 @@ def _property_view(row: tm.TeamProperty) -> dict[str, Any]:
 
 @_tool("label_list", "label", "Labels of this team space (multica label list).")
 def label_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    rows = session.scalars(select(tm.TeamLabel).where(tm.TeamLabel.space_id == ident.space_id)
+    rows = session.scalars(select(tm.TeamLabel).where(tm.TeamLabel.space_id == ident.space_id,
+                                                      tm.TeamLabel.resource_type == "issue")
                            .order_by(tm.TeamLabel.name))
     return {"labels": [_label_view(r) for r in rows]}
 

@@ -226,3 +226,63 @@ def test_outsider_gets_404() -> None:
     ):
         assert e.req(method, path, e.carol, json=body).status_code == 404, (method, path)
     assert e.get(c["id"])["content"] == "hello"
+
+
+def test_resolution_reaction_removal_and_detach_events() -> None:
+    e = Env()
+    for name in ("comment.resolved", "comment.unresolved", "reaction.removed", "attachment.detached"):
+        e.h.ctx.bus.on(name, lambda session, _n=name, **kw: e.bus.append((_n, kw)))
+    root = e.post(content="root")
+    e.req("POST", f"/comments/{root['id']}/resolve", e.bob)
+    name, kw = e.bus[-1]
+    assert name == "comment.resolved" and kw["comment"].id == root["id"] and kw["actor_id"] == e.bob["id"]
+    assert kw["run_id"] is None and kw["issue"].id == e.issue["id"]
+    e.post(content="reply reopens", parent_id=root["id"])
+    assert [n for n, _ in e.bus[-2:]] == ["comment.unresolved", "comment.created"]
+    e.req("POST", f"/comments/{root['id']}/resolve")
+    e.req("DELETE", f"/comments/{root['id']}/resolve")
+    assert e.bus[-1][0] == "comment.unresolved"
+    e.req("POST", f"/comments/{root['id']}/reactions", json={"emoji": "👍"})
+    e.req("DELETE", f"/comments/{root['id']}/reactions", json={"emoji": "👍"})
+    name, kw = e.bus[-1]
+    assert name == "reaction.removed" and kw["reaction"].emoji == "👍" and kw["target"].id == root["id"]
+
+    def upload(user: dict) -> str:
+        return e.h.client.post(f"/team/v1/spaces/{e.space}/blobs", content=b"x",
+                               headers={**user["headers"], "X-Filename": "a.txt", "Content-Type": "text/plain"}
+                               ).json()["result"]["id"]
+
+    detail = e.req("PATCH", f"/issues/{e.issue['id']}", e.bob, json={"attachment_ids": [upload(e.bob)]}).json()
+    att = detail["result"]["attachments"][0]
+    assert e.req("DELETE", f"/attachments/{att['id']}", e.carol).status_code == 404  # 空间外看不到
+    e.h.client.post(f"/team/v1/spaces/{e.space}/members", json={"user_id": e.carol["id"], "role": "member"},
+                    headers=e.alice["headers"])
+    assert e.req("DELETE", f"/attachments/{att['id']}", e.carol).json()["code"] == "team_attachment_forbidden"
+    assert e.req("DELETE", f"/attachments/{att['id']}", e.bob).status_code == 200
+    name, kw = e.bus[-1]
+    assert name == "attachment.detached" and kw["attachment"].id == att["id"] and kw["actor_id"] == e.bob["id"]
+    assert e.req("GET", f"/issues/{e.issue['id']}").json()["result"]["attachments"] == []
+    # 删评论时它的附件一起摘掉
+    c = e.post(content="file", attachment_ids=[upload(e.alice)])
+    e.req("DELETE", f"/comments/{c['id']}")
+    assert [n for n, _ in e.bus[-2:]] == ["comment.deleted", "attachment.detached"]
+
+
+def test_employee_writes_carry_run_id() -> None:
+    from awb_cp.team import comments
+
+    e = Env()
+    seen: list[tuple[str, Any]] = []
+    for name in ("comment.updated", "comment.deleted", "comment.resolved", "reaction.added"):
+        e.h.ctx.bus.on(name, lambda session, _n=name, **kw: seen.append((_n, kw.get("run_id"))))
+    with e.h.ctx.session() as s:
+        c = comments.create_comment(s, e.h.ctx, issue_id=e.issue["id"], actor_type=ACTOR_EMPLOYEE, actor_id="emp1",
+                                    content="by bot", run_id="run1")
+        comments.update_comment(s, e.h.ctx, c.id, actor_type=ACTOR_EMPLOYEE, actor_id="emp1", content="v2",
+                                run_id="run1")
+        comments.resolve_comment(s, e.h.ctx, c.id, actor_type=ACTOR_EMPLOYEE, actor_id="emp1", run_id="run1")
+        comments.add_reaction(s, e.h.ctx, target_type="comment", target_id=c.id, actor_type=ACTOR_EMPLOYEE,
+                              actor_id="emp1", emoji="👀", run_id="run1")
+        comments.delete_comment(s, e.h.ctx, c.id, actor_type=ACTOR_EMPLOYEE, actor_id="emp1", run_id="run1")
+    assert seen == [("comment.updated", "run1"), ("comment.resolved", "run1"), ("reaction.added", "run1"),
+                    ("comment.deleted", "run1")]
