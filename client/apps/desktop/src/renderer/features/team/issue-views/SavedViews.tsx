@@ -135,7 +135,7 @@ export function ViewBar({
       )}
       onClick={() => onSelect(id)}
     >
-      {shared && <Users className="h-3 w-3 shrink-0" aria-label={t('shared')} />}
+      {shared && <Users className="h-3 w-3 shrink-0" aria-hidden />}
       <span className="truncate">{label}</span>
     </button>
   );

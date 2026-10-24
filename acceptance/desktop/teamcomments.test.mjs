@@ -63,7 +63,8 @@ async function openIssue(space, issue) {
 
 /** 用鼠标从左到右拖选一段文字（选区工具条在松开时出现） */
 async function dragSelect(locator) {
-  await locator.scrollIntoViewIfNeeded();
+  // 滚到视口中间：贴着顶边时会落在吸顶的任务标题栏下面，拖选打在标题栏上
+  await locator.evaluate((element) => element.scrollIntoView({ block: 'center' }));
   const box = await locator.boundingBox();
   assert.ok(box, '要选的文字不在界面上');
   await page.mouse.move(box.x + 1, box.y + box.height / 2);

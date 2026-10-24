@@ -175,14 +175,17 @@ export function ResourceDialog({
       )}
 
       {choice === 'upload' && (
-        <Field label={t('resource.folder')} hint={t('resource.uploadHint')}>
+        // 不用 Field：<label> 包住按钮会把整段说明变成按钮的名字，点说明文字也会弹选择框
+        <div role="group" aria-label={t('resource.folder')} className="mb-3">
+          <span className="mb-1 block text-xs text-muted-foreground">{t('resource.folder')}</span>
           <div className="flex items-center gap-2">
             <Button variant="secondary" size="sm" loading={busy} onClick={() => void pickFolder()}>
               {t('resource.pickFolder')}
             </Button>
             {blob && <span className="truncate text-sm">{blob.name || blob.id}</span>}
           </div>
-        </Field>
+          <span className="mt-1 block text-xs text-muted-foreground">{t('resource.uploadHint')}</span>
+        </div>
       )}
 
       {choice === 'empty' && <p className="mb-3 text-sm text-muted-foreground">{t('resource.emptyHint')}</p>}
