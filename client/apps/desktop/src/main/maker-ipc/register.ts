@@ -5809,135 +5809,156 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           error: err instanceof Error ? err.message : String(err),
         });
       }
-      if (status === 'closed') {
-        const closedDirectAbortBoundary = getDirectAbortBoundaryForClosingSession(
-          session.id,
-          session,
-        );
-        const closeReason = getWiredSessionCloseReason(session);
-        const preserveAutoResumeIntent = shouldPreserveCodexReconnectStalledAutoResume(
-          session,
-          closeReason,
-        );
-        pendingCodexReconnectStalledRebuilds.delete(session);
-        try {
-          cleanupPendingInteractionsForSession(session.id, 'session_closed');
-          if (preserveAutoResumeIntent) {
-            log.info('preserving scheduled Codex reconnect-stall auto-resume across provider rebuild', {
-              sessionId: session.id,
-              attemptToken: agentInputCoordinatorHolder?.getAutoResumeAttemptToken(session.id),
-              closeReason,
-            });
-          } else {
-            // 会话关闭同样是"终止":退避窗口有 3–20 秒,期间会话可能被独立关掉(切 agent、
-            // 远端断开、宿主回收)。只清 coordinator 不够 —— 排期中的定时器与悬空的重连记录
-            // 都还活着,前者会到点往已关闭的会话补发消息(coordinator 关闭路径保留 recovery,
-            // 补发会把用户关掉的会话重新拉起来),后者会把结果错绑到下一个会话实例(codex P1)。
-            interruptedTurnAutoResumeGuard.noteSessionReset(session.id);
-            autoResumeBookkeeping.teardown(session.id);
-          }
-          // rehydrate / 凭证切换 close-rebuild 窗口:同一逻辑会话进程内重建,
-          // 协调器状态应连续。窗口内保留 input boundary(不 abort,避免取消
-          // 驱动本次重建的 signal → #1930 cancelled-before-dispatch),但
-          // **其余清理必须照常执行**(activeTurn / steer / queue 状态不能残留,
-          // 否则 rebuild 失败或 close 后不 rebuild 时 coordinator 残留旧状态
-          // 阻塞后续发送)。其余清理(凭证切换 / git snapshot / Orca hydration
-          // 标记 / wiring teardown)照常。
-          agentInputCoordinatorHolder?.onSessionClosed(session.id, {
-            preserveInputBoundary: rehydrateCloseSuppression.isSuppressed(session.id),
-            preserveAutoResumeIntent,
-            // Requested / rebuild closes own their follow-up; a self-close has no
-            // done event, so queued user input would otherwise wait forever.
-            // 'unexpected' only means no Maker reason was recorded: direct product
-            // closes (archive sync etc.) also land there, so require the runtime's
-            // own self-close signal before resurrecting the queue.
-            wakeQueuedInput: closeReason === 'unexpected' && session.wasClosedByRuntime(),
-          });
-          // 会话关闭:兑现延迟凭证切换(直接写 route),并唤醒被它挡住的等待者。
-          pendingCredentialSwitchHolder?.onSessionClosed(session.id);
-          deferredCodexRestartHolder?.onSessionSettled();
-          agentInputCoordinatorHolder?.onExternalTurnSettled(session.id);
-          refreshRemoteCodexMcpOnTurnSettledHolder?.(session.id);
-          gitSnapshotCoordinator?.onSessionClosed(session.id);
-          // E11e：AWB savepoint 的 turn-start capture 只在关闭时兑现清理；
-          // Claude 走 SDK checkpoint、SSH 无 savepoint，协调器内部按引擎/项目 gate。
-          getAwbSavepointCoordinator().onSessionClosed(session.id);
-          clearOrcaMcpHydrated(session.id);
-          knownNonOrcaSessionIds.delete(session.id);
-          lastReportedCostUsdBySession.delete(session.id);
-          lastReportedModelUsageBySession.delete(session.id);
-          clearAwbUsageTurnGroup(session.id);
-          turnModelPromiseBySession.delete(session.id);
-          productTurnWallClockTracker.clear(session.id);
-          productTurnUsageTargetTracker.clear(session.id);
-          claudeOutputLagTimingGuard.clear(session.id);
-          // 后台活动检测:会话进程已关闭(closeSession / 删除),清账并广播横幅熄灭。
-          clearClaudeSessionBackgroundActivity(session.id);
-          clearSessionPersistState(session.id);
-          const subagentRewindStateCleared = clearSubagentObservationRewindState(session.id);
-          if (!subagentRewindStateCleared) {
-            log.warn('session close deferred active Subagent Rewind cleanup', {
-              sessionId: session.id,
-            });
-          }
-          // 进程关闭 ≠ 通知作废:临时会话调度(非 heartbeat / 非 persistentSession)在 run
-          // 终态后立刻 closeSession,此刻完成卡片刚在灵动岛上弹出来。硬删条目会让它当场
-          // 消失,所以这条路径保留仍在展示的卡片,由 dwell 到期或用户 ack 收掉。
-          handleAgentIslandSessionClosedAfterCleanup(session.id, 'process-closed');
-        } catch (err) {
-          log.warn('session close cleanup failed; forcing idle reconciliation', {
-            sessionId: session.id,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        } finally {
-          // Wiring teardown is independent of the best-effort product cleanup
-          // above. A single disposer or listener error must not leave a closed
-          // session reachable from the in-memory routing map.
-          cancelDirectAbortReconciliation(session.id);
-          pendingFailedTurnAssistantPersistId.delete(session.id);
-          wiredSessionsById.delete(session.id);
-          for (const dispose of registration.disposers) {
-            try {
-              dispose();
-            } catch (err) {
-              log.warn('session disposer failed during close teardown', {
-                sessionId: session.id,
-                error: err instanceof Error ? err.message : String(err),
-              });
-            }
-          }
-          try {
-            session.setInteractionListener(null);
-          } catch (err) {
-            log.warn('session interaction listener teardown failed', {
-              sessionId: session.id,
-              error: err instanceof Error ? err.message : String(err),
-            });
-          }
-          // This must run even when an owner-boundary-sensitive cleanup above
-          // rejects. A closed Session cannot keep the desktop turn boundary busy.
-          sessionTurnActivityTracker.deleteSession(session.id);
-          sessionTurnBoundaryGenerationById.delete(session.id);
-          markSessionTurnEnded(session.id);
-          if (closedDirectAbortBoundary) {
-            // Provider close is authoritative that this exact abort-owned turn
-            // is idle. Its reconciliation chain was cancelled by teardown, so
-            // preserve the shared terminal wake-up before the intent is orphaned.
-            notifyGoalIdleAfterTurnSettled(session.id);
-          } else {
-            // A close that did not settle this exact abort generation supersedes
-            // any Resume intent keyed by the reusable session id. Cancel it and
-            // its retry timer so a later Session instance cannot revive the Goal.
-            goalDeferredResumeCancelObserver?.(session.id);
-          }
-        }
-      }
+      if (status === 'closed') releaseWiredSessionRegistration(registration);
     }),
   );
 
   // 注入 interaction listener (permission/ask/plan 三合一,renderer 按 kind 弹不同 UI)
   installDesktopInteractionListener(session);
   installInteractionLifecycleObserver(session, ghostSessionTap.interactionObserver);
+}
+
+/**
+ * Close boundary for one wired Session: product cleanup is best-effort, wiring
+ * teardown always runs. Both a provider `closed` status and an owner-boundary
+ * release (account switch) come through here, so neither can leave the other's
+ * dispatch-busy / abort bookkeeping behind.
+ */
+function releaseWiredSessionRegistration(registration: WiredSessionRegistration): void {
+  const { session } = registration;
+  if (wiredSessionsById.get(session.id) !== registration) return;
+  const closedDirectAbortBoundary = getDirectAbortBoundaryForClosingSession(
+    session.id,
+    session,
+  );
+  const closeReason = getWiredSessionCloseReason(session);
+  const preserveAutoResumeIntent = shouldPreserveCodexReconnectStalledAutoResume(
+    session,
+    closeReason,
+  );
+  pendingCodexReconnectStalledRebuilds.delete(session);
+  try {
+    cleanupPendingInteractionsForSession(session.id, 'session_closed');
+    if (preserveAutoResumeIntent) {
+      log.info('preserving scheduled Codex reconnect-stall auto-resume across provider rebuild', {
+        sessionId: session.id,
+        attemptToken: agentInputCoordinatorHolder?.getAutoResumeAttemptToken(session.id),
+        closeReason,
+      });
+    } else {
+      // 会话关闭同样是"终止":退避窗口有 3–20 秒,期间会话可能被独立关掉(切 agent、
+      // 远端断开、宿主回收)。只清 coordinator 不够 —— 排期中的定时器与悬空的重连记录
+      // 都还活着,前者会到点往已关闭的会话补发消息(coordinator 关闭路径保留 recovery,
+      // 补发会把用户关掉的会话重新拉起来),后者会把结果错绑到下一个会话实例(codex P1)。
+      interruptedTurnAutoResumeGuard.noteSessionReset(session.id);
+      autoResumeBookkeeping.teardown(session.id);
+    }
+    // rehydrate / 凭证切换 close-rebuild 窗口:同一逻辑会话进程内重建,
+    // 协调器状态应连续。窗口内保留 input boundary(不 abort,避免取消
+    // 驱动本次重建的 signal → #1930 cancelled-before-dispatch),但
+    // **其余清理必须照常执行**(activeTurn / steer / queue 状态不能残留,
+    // 否则 rebuild 失败或 close 后不 rebuild 时 coordinator 残留旧状态
+    // 阻塞后续发送)。其余清理(凭证切换 / git snapshot / Orca hydration
+    // 标记 / wiring teardown)照常。
+    agentInputCoordinatorHolder?.onSessionClosed(session.id, {
+      preserveInputBoundary: rehydrateCloseSuppression.isSuppressed(session.id),
+      preserveAutoResumeIntent,
+      // Requested / rebuild closes own their follow-up; a self-close has no
+      // done event, so queued user input would otherwise wait forever.
+      // 'unexpected' only means no Maker reason was recorded: direct product
+      // closes (archive sync etc.) also land there, so require the runtime's
+      // own self-close signal before resurrecting the queue.
+      wakeQueuedInput: closeReason === 'unexpected' && session.wasClosedByRuntime(),
+    });
+    // 会话关闭:兑现延迟凭证切换(直接写 route),并唤醒被它挡住的等待者。
+    pendingCredentialSwitchHolder?.onSessionClosed(session.id);
+    deferredCodexRestartHolder?.onSessionSettled();
+    agentInputCoordinatorHolder?.onExternalTurnSettled(session.id);
+    refreshRemoteCodexMcpOnTurnSettledHolder?.(session.id);
+    gitSnapshotCoordinator?.onSessionClosed(session.id);
+    // E11e：AWB savepoint 的 turn-start capture 只在关闭时兑现清理；
+    // Claude 走 SDK checkpoint、SSH 无 savepoint，协调器内部按引擎/项目 gate。
+    getAwbSavepointCoordinator().onSessionClosed(session.id);
+    clearOrcaMcpHydrated(session.id);
+    knownNonOrcaSessionIds.delete(session.id);
+    lastReportedCostUsdBySession.delete(session.id);
+    lastReportedModelUsageBySession.delete(session.id);
+    clearAwbUsageTurnGroup(session.id);
+    turnModelPromiseBySession.delete(session.id);
+    productTurnWallClockTracker.clear(session.id);
+    productTurnUsageTargetTracker.clear(session.id);
+    claudeOutputLagTimingGuard.clear(session.id);
+    // 后台活动检测:会话进程已关闭(closeSession / 删除),清账并广播横幅熄灭。
+    clearClaudeSessionBackgroundActivity(session.id);
+    clearSessionPersistState(session.id);
+    const subagentRewindStateCleared = clearSubagentObservationRewindState(session.id);
+    if (!subagentRewindStateCleared) {
+      log.warn('session close deferred active Subagent Rewind cleanup', {
+        sessionId: session.id,
+      });
+    }
+    // 进程关闭 ≠ 通知作废:临时会话调度(非 heartbeat / 非 persistentSession)在 run
+    // 终态后立刻 closeSession,此刻完成卡片刚在灵动岛上弹出来。硬删条目会让它当场
+    // 消失,所以这条路径保留仍在展示的卡片,由 dwell 到期或用户 ack 收掉。
+    handleAgentIslandSessionClosedAfterCleanup(session.id, 'process-closed');
+  } catch (err) {
+    log.warn('session close cleanup failed; forcing idle reconciliation', {
+      sessionId: session.id,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  } finally {
+    // Wiring teardown is independent of the best-effort product cleanup
+    // above. A single disposer or listener error must not leave a closed
+    // session reachable from the in-memory routing map.
+    cancelDirectAbortReconciliation(session.id);
+    pendingFailedTurnAssistantPersistId.delete(session.id);
+    wiredSessionsById.delete(session.id);
+    for (const dispose of registration.disposers) {
+      try {
+        dispose();
+      } catch (err) {
+        log.warn('session disposer failed during close teardown', {
+          sessionId: session.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    try {
+      session.setInteractionListener(null);
+    } catch (err) {
+      log.warn('session interaction listener teardown failed', {
+        sessionId: session.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    // This must run even when an owner-boundary-sensitive cleanup above
+    // rejects. A closed Session cannot keep the desktop turn boundary busy.
+    sessionTurnActivityTracker.deleteSession(session.id);
+    sessionTurnBoundaryGenerationById.delete(session.id);
+    markSessionTurnEnded(session.id);
+    if (closedDirectAbortBoundary) {
+      // Provider close is authoritative that this exact abort-owned turn
+      // is idle. Its reconciliation chain was cancelled by teardown, so
+      // preserve the shared terminal wake-up before the intent is orphaned.
+      notifyGoalIdleAfterTurnSettled(session.id);
+    } else {
+      // A close that did not settle this exact abort generation supersedes
+      // any Resume intent keyed by the reusable session id. Cancel it and
+      // its retry timer so a later Session instance cannot revive the Goal.
+      goalDeferredResumeCancelObserver?.(session.id);
+    }
+  }
+}
+
+/**
+ * 切账号丢弃旧 Maker 时调用:断线的远端句柄(AWB / SSH)detach 失败可能永远不发
+ * closed,不在这里把桌面侧的输入 / 回合观察者一并释放,重新登录后会继承旧的「派发忙」
+ * 和中止边界,排队消息一直发不出去。只释放桌面侧簿记,不代表底层进程已退出。
+ */
+export function releaseSessionBindingsForOwnerBoundary(): void {
+  for (const registration of [...wiredSessionsById.values()]) {
+    releaseWiredSessionRegistration(registration);
+  }
 }
 
 /**

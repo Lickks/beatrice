@@ -49,6 +49,7 @@ import type { MakerSessionCreateOpts } from '../maker-ipc/sessionRequest.js';
 import {
   dispatchInterAgentMessage,
   isSessionInTurn,
+  releaseSessionBindingsForOwnerBoundary,
   wireSessionToIpc,
 } from '../maker-ipc/register.js';
 import { MAKER_PUSH } from '../maker-ipc/channels.js';
@@ -2008,6 +2009,9 @@ export function getMakerIfReady(): Maker | null {
  * 重置 Maker 单例（切账号 / 测试用）。
  */
 export function resetMaker(): void {
+  // 断线的远端句柄(AWB / SSH)detach 失败时可能不发 closed:丢弃旧 Maker 前先释放
+  // 桌面侧的输入 / 回合观察者,否则重新登录后继承旧的「派发忙」和中止边界。
+  releaseSessionBindingsForOwnerBoundary();
   cancelCodexAuthModeChange();
   _maker = null;
   _codexAgent = null;
