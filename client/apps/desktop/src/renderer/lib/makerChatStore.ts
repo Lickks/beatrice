@@ -4625,6 +4625,11 @@ function hydratePersistedMessage(
     ...(existing.retryFiles ? { retryFiles: existing.retryFiles } : {}),
     ...(existing.retryMentions ? { retryMentions: existing.retryMentions } : {}),
   };
+  // Source metadata is an authoritative snapshot, not an additive patch: a
+  // source-free persisted row must not keep a cached scheduler / hook label.
+  for (const field of ['automationOrigin', 'hookSource'] as const) {
+    if (persisted[field] === undefined) delete hydrated[field];
+  }
   if (
     options.preserveExistingCodexPlanContent === true &&
     existing.role === 'tool_use' &&

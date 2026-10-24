@@ -5922,6 +5922,19 @@ describe('makerChatStore text delta batching', () => {
     );
   });
 
+  it('drops stale source labels when the persisted row has none', () => {
+    const hydrated = makerChatStore.__hydratePersistedMessageForTest(
+      {
+        clientId: 'user-source', role: 'user', content: 'hi', isStreaming: false,
+        automationOrigin: { kind: 'scheduler', scheduleId: 's1', scheduleName: 'Daily' },
+        hookSource: { platform: 'feishu' },
+      } as never,
+      { clientId: 'user-source', role: 'user', content: 'hi', isStreaming: false },
+    );
+    expect(hydrated).not.toHaveProperty('automationOrigin');
+    expect(hydrated).not.toHaveProperty('hookSource');
+  });
+
   it('preserves dismissed interaction state on stale pending hydration', () => {
     const ask = makerChatStore.__hydratePersistedMessageForTest(
       {
