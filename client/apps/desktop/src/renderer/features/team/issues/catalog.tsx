@@ -5,6 +5,8 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
+import { useAuth } from '@/contexts/AuthContext';
+
 import { teamApi } from '../api';
 import { useTeamEvents } from '../events';
 import type {
@@ -28,12 +30,14 @@ export interface IssueCatalog {
   squads: TeamSquadLite[];
   projects: TeamProjectLite[];
   loaded: boolean;
+  /** 我在这个团队空间里的成员行（按登录账号的用户名对上） */
+  me: TeamMember | undefined;
   refresh: () => void;
   status: (key: string) => TeamStatus | undefined;
   actorName: (type: string | null | undefined, id: string | null | undefined) => string;
 }
 
-const EMPTY: Omit<IssueCatalog, 'refresh' | 'status' | 'actorName'> = {
+const EMPTY: Omit<IssueCatalog, 'refresh' | 'status' | 'actorName' | 'me'> = {
   spaceId: '',
   statuses: [],
   labels: [],
@@ -58,8 +62,14 @@ async function list<T>(path: string): Promise<T[]> {
   }
 }
 
+/** 产品模式下登录身份是 `awb:<用户名>`。 */
+function myUsername(userId: string | undefined): string | null {
+  return userId?.startsWith('awb:') ? userId.slice(4) : null;
+}
+
 export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
   const [data, setData] = useState(EMPTY);
+  const username = myUsername(useAuth().user?.id);
 
   const refresh = useCallback(() => {
     if (!spaceId) return;
@@ -100,11 +110,12 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
     for (const s of data.squads) names.set(`squad:${s.id}`, s.name);
     return {
       ...data,
+      me: data.members.find((m) => m.username === username),
       refresh,
       status: (key: string) => statusMap.get(key),
       actorName: (type, id) => (type && id ? (names.get(`${type}:${id}`) ?? '') : ''),
     };
-  }, [data, refresh]);
+  }, [data, refresh, username]);
 }
 
 export function IssueCatalogProvider({ spaceId, children }: { spaceId: string; children: ReactNode }) {
@@ -117,6 +128,7 @@ export function useIssueCatalog(): IssueCatalog {
   return (
     useContext(CatalogContext) ?? {
       ...EMPTY,
+      me: undefined,
       refresh: () => {},
       status: () => undefined,
       actorName: () => '',

@@ -135,5 +135,96 @@
   "attachment": {
     "add": "添加附件",
     "uploading": "上传中…"
+  },
+  "detail": {
+    "properties": "属性",
+    "subIssues": "子任务",
+    "progress": "已完成 {{closed}}/{{total}}",
+    "addSubIssue": "新建子任务",
+    "notFound": "任务不存在或已被删除。",
+    "conflict": "任务已被他人修改，已加载最新版本，请核对后再改。",
+    "pin": "置顶",
+    "unpin": "取消置顶",
+    "delete": "删除任务",
+    "deleteTitle": "删除这个任务？",
+    "deleteDescription": "任务及其评论、附件和关联记录会被永久删除，未结束的运行会被取消。只是不再继续的话，把状态改成「已取消」即可保留记录。",
+    "working": "{{names}} 在工作",
+    "queued": "{{names}} 排队中",
+    "editDescription": "编辑描述",
+    "activity": "动态"
+  },
+  "activity": {
+    "system": "系统",
+    "someone": "某人",
+    "empty": "空",
+    "created": "{{who}} 创建了任务",
+    "status": "{{who}} 把状态从「{{from}}」改为「{{to}}」",
+    "priority": "{{who}} 把优先级从「{{from}}」改为「{{to}}」",
+    "assignee": "{{who}} 把负责人改为 {{to}}",
+    "unassigned": "{{who}} 移除了负责人",
+    "title": "{{who}} 把标题改为「{{to}}」",
+    "description": "{{who}} 更新了描述",
+    "startDate": "{{who}} 把开始日期改为 {{to}}",
+    "dueDate": "{{who}} 把截止日期改为 {{to}}",
+    "project": "{{who}} 把项目改为 {{to}}",
+    "parent": "{{who}} 修改了父任务",
+    "parentRemoved": "{{who}} 移除了父任务",
+    "runCancelled": "{{who}} 停止了 {{employee}} 的运行",
+    "other": "{{who}}：{{action}}"
+  },
+  "comment": {
+    "placeholder": "写评论…（@ 提及，Ctrl+Enter 发送）",
+    "replyPlaceholder": "回复…",
+    "send": "发送",
+    "noteHint": "/note：不会触发任何数字员工",
+    "deleted": "评论已删除",
+    "progress": "进展",
+    "conclusion": "结论",
+    "edited": "（已编辑）",
+    "reply": "回复",
+    "react": "添加表情",
+    "more": "更多",
+    "resolve": "解决讨论",
+    "reopen": "重新打开讨论",
+    "markConclusion": "设为结论",
+    "deleteTitle": "删除这条评论？",
+    "deleteDescription": "删除后无法恢复。有回复时回复会保留，这里显示「评论已删除」。",
+    "resolvedBy": "{{who}} 已解决",
+    "showReplies": "展开其余 {{count}} 条回复",
+    "collapse": "收起"
+  },
+  "mention": {
+    "label": "提及",
+    "all": "通知所有成员"
+  },
+  "preview": {
+    "label": "触发预览",
+    "willStart": "将开始工作："
+  },
+  "outcome": {
+    "label": "触发结果",
+    "status": {
+      "queued": "已排队",
+      "coalesced": "已合并进排队中的运行",
+      "deferred": "已延后",
+      "steered": "已织进当前这一轮",
+      "blocked": "未触发"
+    },
+    "reason": {
+      "already_active": "已在处理",
+      "invocation_not_allowed": "你无权调用这个数字员工",
+      "target_unavailable": "不可用（已归档或所有者停用）",
+      "self_trigger_suppressed": "不会触发自己",
+      "iteration_limit": "连续运行次数过多"
+    }
+  },
+  "steer": {
+    "option": "织进 {{name}} 当前这一轮",
+    "status": {
+      "pending": "插话：等待送达",
+      "delivering": "插话：送达中…",
+      "delivered": "插话：已送达",
+      "failed": "插话：未送达"
+    }
   }
 }

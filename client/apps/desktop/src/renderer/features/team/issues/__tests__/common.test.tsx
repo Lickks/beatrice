@@ -7,6 +7,7 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post: vi.fn() } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('../catalog', async (orig) => {
   const real = (await orig()) as Record<string, unknown>;
   return {

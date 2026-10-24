@@ -7,6 +7,7 @@ const { post, get, confirmThree } = vi.hoisted(() => ({ post: vi.fn(), get: vi.f
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, patch: vi.fn() } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirmThree }) }));
 
 const STATUSES = [

@@ -135,5 +135,96 @@
   "attachment": {
     "add": "添加附件",
     "uploading": "上傳中…"
+  },
+  "detail": {
+    "properties": "屬性",
+    "subIssues": "子任務",
+    "progress": "已完成 {{closed}}/{{total}}",
+    "addSubIssue": "新建子任務",
+    "notFound": "任務不存在或已被刪除。",
+    "conflict": "任務已被他人修改，已加載最新版本，請核對後再改。",
+    "pin": "置頂",
+    "unpin": "取消置頂",
+    "delete": "刪除任務",
+    "deleteTitle": "刪除這個任務？",
+    "deleteDescription": "任務及其評論、附件和關聯記錄會被永久刪除，未結束的運行會被取消。只是不再繼續的話，把狀態改成「已取消」即可保留記錄。",
+    "working": "{{names}} 在工作",
+    "queued": "{{names}} 排隊中",
+    "editDescription": "編輯描述",
+    "activity": "動態"
+  },
+  "activity": {
+    "system": "系統",
+    "someone": "某人",
+    "empty": "空",
+    "created": "{{who}} 創建了任務",
+    "status": "{{who}} 把狀態從「{{from}}」改為「{{to}}」",
+    "priority": "{{who}} 把優先級從「{{from}}」改為「{{to}}」",
+    "assignee": "{{who}} 把負責人改為 {{to}}",
+    "unassigned": "{{who}} 移除了負責人",
+    "title": "{{who}} 把標題改為「{{to}}」",
+    "description": "{{who}} 更新了描述",
+    "startDate": "{{who}} 把開始日期改為 {{to}}",
+    "dueDate": "{{who}} 把截止日期改為 {{to}}",
+    "project": "{{who}} 把項目改為 {{to}}",
+    "parent": "{{who}} 修改了父任務",
+    "parentRemoved": "{{who}} 移除了父任務",
+    "runCancelled": "{{who}} 停止了 {{employee}} 的運行",
+    "other": "{{who}}：{{action}}"
+  },
+  "comment": {
+    "placeholder": "寫評論…（@ 提及，Ctrl+Enter 發送）",
+    "replyPlaceholder": "回復…",
+    "send": "發送",
+    "noteHint": "/note：不會觸發任何數字員工",
+    "deleted": "評論已刪除",
+    "progress": "進展",
+    "conclusion": "結論",
+    "edited": "（已編輯）",
+    "reply": "回復",
+    "react": "添加表情",
+    "more": "更多",
+    "resolve": "解決討論",
+    "reopen": "重新打開討論",
+    "markConclusion": "設為結論",
+    "deleteTitle": "刪除這條評論？",
+    "deleteDescription": "刪除後無法恢復。有回復時回復會保留，這裡顯示「評論已刪除」。",
+    "resolvedBy": "{{who}} 已解決",
+    "showReplies": "展開其餘 {{count}} 條回復",
+    "collapse": "收起"
+  },
+  "mention": {
+    "label": "提及",
+    "all": "通知所有成員"
+  },
+  "preview": {
+    "label": "觸發預覽",
+    "willStart": "將開始工作："
+  },
+  "outcome": {
+    "label": "觸發結果",
+    "status": {
+      "queued": "已排隊",
+      "coalesced": "已合併進排隊中的運行",
+      "deferred": "已延後",
+      "steered": "已織進當前這一輪",
+      "blocked": "未觸發"
+    },
+    "reason": {
+      "already_active": "已在處理",
+      "invocation_not_allowed": "你無權調用這個數字員工",
+      "target_unavailable": "不可用（已歸檔或所有者停用）",
+      "self_trigger_suppressed": "不會觸發自己",
+      "iteration_limit": "連續運行次數過多"
+    }
+  },
+  "steer": {
+    "option": "織進 {{name}} 當前這一輪",
+    "status": {
+      "pending": "插話：等待送達",
+      "delivering": "插話：送達中…",
+      "delivered": "插話：已送達",
+      "failed": "插話：未送達"
+    }
   }
 }

@@ -135,5 +135,96 @@
   "attachment": {
     "add": "Attach files",
     "uploading": "Uploading…"
+  },
+  "detail": {
+    "properties": "Properties",
+    "subIssues": "Sub-issues",
+    "progress": "{{closed}}/{{total}} done",
+    "addSubIssue": "Add sub-issue",
+    "notFound": "This issue does not exist or has been deleted.",
+    "conflict": "Someone else changed this issue. The latest version has been loaded; please review and try again.",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "delete": "Delete issue",
+    "deleteTitle": "Delete this issue?",
+    "deleteDescription": "The issue, its comments, attachments and records are removed permanently, and unfinished runs are cancelled. To stop work but keep the record, set the status to Cancelled instead.",
+    "working": "{{names}} is working",
+    "queued": "{{names}} is queued",
+    "editDescription": "Edit description",
+    "activity": "Activity"
+  },
+  "activity": {
+    "system": "System",
+    "someone": "Someone",
+    "empty": "empty",
+    "created": "{{who}} created the issue",
+    "status": "{{who}} changed status from {{from}} to {{to}}",
+    "priority": "{{who}} changed priority from {{from}} to {{to}}",
+    "assignee": "{{who}} assigned the issue to {{to}}",
+    "unassigned": "{{who}} removed the assignee",
+    "title": "{{who}} renamed the issue to “{{to}}”",
+    "description": "{{who}} updated the description",
+    "startDate": "{{who}} set the start date to {{to}}",
+    "dueDate": "{{who}} set the due date to {{to}}",
+    "project": "{{who}} moved the issue to project {{to}}",
+    "parent": "{{who}} changed the parent issue",
+    "parentRemoved": "{{who}} removed the parent issue",
+    "runCancelled": "{{who}} stopped {{employee}}’s run",
+    "other": "{{who}}: {{action}}"
+  },
+  "comment": {
+    "placeholder": "Leave a comment… (@ to mention, Ctrl+Enter to send)",
+    "replyPlaceholder": "Reply…",
+    "send": "Send",
+    "noteHint": "/note: will not trigger any digital employee",
+    "deleted": "Comment deleted",
+    "progress": "Progress",
+    "conclusion": "Conclusion",
+    "edited": "(edited)",
+    "reply": "Reply",
+    "react": "Add reaction",
+    "more": "More",
+    "resolve": "Resolve discussion",
+    "reopen": "Reopen discussion",
+    "markConclusion": "Mark as conclusion",
+    "deleteTitle": "Delete this comment?",
+    "deleteDescription": "This cannot be undone. If it has replies, the replies stay and this spot shows “Comment deleted”.",
+    "resolvedBy": "Resolved by {{who}}",
+    "showReplies": "Show {{count}} more replies",
+    "collapse": "Collapse"
+  },
+  "mention": {
+    "label": "Mention",
+    "all": "Notify every member"
+  },
+  "preview": {
+    "label": "Trigger preview",
+    "willStart": "Will start:"
+  },
+  "outcome": {
+    "label": "Trigger results",
+    "status": {
+      "queued": "queued",
+      "coalesced": "merged into a queued run",
+      "deferred": "deferred",
+      "steered": "woven into the current run",
+      "blocked": "not triggered"
+    },
+    "reason": {
+      "already_active": "already working on this",
+      "invocation_not_allowed": "you cannot invoke this digital employee",
+      "target_unavailable": "unavailable (archived or owner disabled)",
+      "self_trigger_suppressed": "would trigger itself",
+      "iteration_limit": "too many runs in a row"
+    }
+  },
+  "steer": {
+    "option": "Weave into {{name}}’s current turn",
+    "status": {
+      "pending": "Steer: waiting to deliver",
+      "delivering": "Steer: delivering…",
+      "delivered": "Steer: delivered",
+      "failed": "Steer: not delivered"
+    }
   }
 }
