@@ -308,7 +308,8 @@ class TeamRunner:
         from awb_common.isolation import ensure_os_tree
 
         user_id = str((payload.get("employee") or {}).get("user_id") or "")
-        op = self.store.get_operator(user_id)
+        # 节点 operators 表的 name 是控制面 user id（主键另有一套），两种都认，与 auth 一致
+        op = self.store.get_operator(user_id) or self.store.get_operator_by_name(user_id)
         if op is None or not op.active:
             raise EngineError("digital employee is not provisioned on this node", "environment_prepare_failed")
         ensure_os_tree(op, self.settings)
@@ -465,14 +466,40 @@ class TeamRunner:
         return TurnRequest(
             session_key=f"team-{payload['run_id']}",
             cwd=cwd,
-            model=str(payload.get("model") or ""),
+            model=self.resolve_model(op, engine, str(payload.get("model") or "")),
             prompt=str(payload.get("prompt") or ""),
             brief="\n\n".join(p for p in brief_parts if p.strip()),
             env=env,
             mcp_servers=mcp,
             resume_id=resume.get("session_id") or None,
             effort=str(payload.get("effort") or ""),
+            extra_options=self._claude_options() if engine == "claude" else {},
         )
+
+    @staticmethod
+    def _claude_options() -> dict[str, Any]:
+        # 打包进 cc-mgr 的 SDK 找不到本平台的 claude 原生 CLI，要显式给路径（桌面同样从 agent_capabilities 取）
+        from awb_common.engine.models import _resolve_absolute
+
+        return {"pathToClaudeCodeExecutable": _resolve_absolute("AWB_CLAUDE_BIN", "claude") or "/usr/bin/claude"}
+
+    def resolve_model(self, op: Any, engine: str, model: str) -> str:
+        """数字员工没选模型时用 Server 模型目录给这个引擎的默认（按它的模型分组过滤）。"""
+        if model:
+            return model
+        try:
+            from awb_common.engine.models import list_models
+
+            catalog = list_models(operator=op, engine=engine)
+        except Exception:  # noqa: BLE001
+            catalog = {}
+        default = str(catalog.get("default") or "")
+        if not default:
+            models = catalog.get("models") or []
+            default = str((models[0] or {}).get("id") or "") if models else ""
+        if not default:
+            raise EngineError(f"no model available for {engine}", "agent_error.model_not_found_or_unavailable")
+        return default
 
     def _memory_index(self, op: Any, scope: str) -> str:
         try:

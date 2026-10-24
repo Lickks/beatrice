@@ -43,7 +43,9 @@ def stop_all(node: Node, issue_id: str) -> None:
 
 
 def targets(outcomes: list[dict[str, Any]]) -> list[tuple[str, str]]:
-    return [(o["target_id"], o["status"]) for o in outcomes]
+    # deferred = 同一员工在这个任务上正有运行在跑，新的排在它后面；lab 节点会马上领走前一条，
+    # 两种结果都表示「会跑」，用例不区分
+    return [(o["target_id"], "queued" if o["status"] == "deferred" else o["status"]) for o in outcomes]
 
 
 def preview_comment(node: Node, issue_id: str, content: str, **body: Any) -> dict[str, Any]:
