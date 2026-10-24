@@ -141,6 +141,7 @@ let onPresenceChanged: ((data: unknown) => void) | undefined;
 let onRemotePush: ((data: unknown, ownerStamp?: unknown) => void) | undefined;
 let onDbMessageCreated: ((data: unknown) => void) | undefined;
 let onDbMessageDeleted: ((data: unknown) => void) | undefined;
+let onErrorPersisted: ((data: unknown, ownerStamp?: unknown) => void) | undefined;
 let onInputProjection: ((data: unknown) => void) | undefined;
 let onInteractionRequest: ((data: unknown) => void) | undefined;
 let onInteractionDismissed: ((data: unknown) => void) | undefined;
@@ -183,7 +184,7 @@ const input = {
     void clearedAt;
     return projection(sessionId);
   }),
-  persistTurnErrorDeferred: vi.fn(async () => {}),
+  persistTurnErrorDeferred: vi.fn(async (): Promise<string | undefined> => undefined),
 };
 
 function projection(
@@ -215,6 +216,7 @@ function installElectronBridge(): void {
   onRemotePush = undefined;
   onDbMessageDeleted = undefined;
   onDbMessageCreated = undefined;
+  onErrorPersisted = undefined;
   onInputProjection = undefined;
   onInteractionRequest = undefined;
   onInteractionDismissed = undefined;
@@ -281,6 +283,10 @@ function installElectronBridge(): void {
           },
           onCreated: (cb: (data: unknown) => void) => {
             onDbMessageCreated = cb;
+            return vi.fn();
+          },
+          onErrorPersisted: (cb: (data: unknown, ownerStamp?: unknown) => void) => {
+            onErrorPersisted = cb;
             return vi.fn();
           },
         },
@@ -6838,4 +6844,44 @@ describe('makerChatStore text delta batching', () => {
 
     expect(makerChatStore.getSnapshot(SESSION_ID).dispatchPending).toBeNull();
   });
+
+  // #3593：live 终态错误与即将落库的 error 行用同一 persistId 绑定。点关闭就把那一行标成已处置，
+  // 同一视图尾部不再补弹；迟到的上一轮落库信号不能清掉当前这一轮的横幅。
+  it('关闭 live 终态错误时标记同一 persistId 的落库行', async () => {
+    onEvent?.({
+      sessionId: SESSION_ID,
+      persistId: 'err-live-1',
+      event: { type: 'error', source: 'claude-code', data: { isTerminal: true, message: 'turn failed' } },
+    });
+    expect(makerChatStore.getSnapshot(SESSION_ID).errorPersistId).toBe('err-live-1');
+
+    makerChatStore.clearError(SESSION_ID);
+    await flushPromises();
+    expect(messageService.dismissError).toHaveBeenCalledWith(SESSION_ID, 'err-live-1');
+    const snapshot = makerChatStore.getSnapshot(SESSION_ID);
+    expect(snapshot.disposedErrorPersistId).toBe('err-live-1');
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.errorPersistId).toBeNull();
+  });
+
+  it.each(['claude-code', 'codex'] as const)(
+    '%s：上一轮错误迟到的落库信号不清当前 live 错误',
+    async (source) => {
+      onEvent?.({
+        sessionId: SESSION_ID,
+        persistId: 'err-A',
+        event: { type: 'error', source, data: { isTerminal: true, message: 'error A' } },
+      });
+      emitStatus({ status: 'Thinking…', isRunning: true });
+      expect(makerChatStore.getSnapshot(SESSION_ID).error).toBeNull();
+      onEvent?.({
+        sessionId: SESSION_ID,
+        persistId: 'err-B',
+        event: { type: 'error', source, data: { isTerminal: true, message: 'error B' } },
+      });
+      onErrorPersisted?.({ sessionId: SESSION_ID, persistId: 'err-A' });
+      expect(makerChatStore.getSnapshot(SESSION_ID).error).toBe('error B');
+      expect(makerChatStore.getSnapshot(SESSION_ID).errorPersistId).toBe('err-B');
+    },
+  );
 });
