@@ -6521,6 +6521,9 @@
       "streamInterruptedNoRetry": "模型输出中途中断了。通常是上游暂时故障，请稍后重试。",
       "networkShowRaw": "错误详情",
       "networkHideRaw": "收起详情",
+      "diagnose": "诊断",
+      "diagnoseTitle": "在新任务中诊断这个错误",
+      "diagnosePrompt": "请帮我诊断这个错误：找出原因，并告诉我怎么解决。\n\n出错任务：{{sessionUrl}}\n错误提示：{{message}}\n错误详情：\n{{details}}\n\n如果确认是 Beatrice 本身的问题，请告诉我，我可以选择通过 beatrice_issue 向 Beatrice 团队提交反馈。",
       "modelAccessDenied": "当前上游账号无权访问此模型。请切换模型，或向供应商确认模型访问权限",
       "silentStopContinue": "继续",
       "silentStopContinueTitle": "继续当前任务"

@@ -35,6 +35,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { extractUsageLimitRecoveryHint } from '@/lib/usageLimitRecovery';
 import { ErrorBanner } from './ErrorBanner';
+import type { ErrorDiagnosisSource } from '@/lib/errorDiagnosisPrompt';
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { Button } from '@/components/ui/button';
 
@@ -110,6 +111,7 @@ export function ErrorTailErrorBanner({
   silentEncryptedRetryEnabled,
   onForkStripEncrypted,
   forkStripEncryptedRunning,
+  onDiagnose,
   errorReason,
   onSilentStopContinue,
   className,
@@ -136,6 +138,7 @@ export function ErrorTailErrorBanner({
   silentEncryptedRetryEnabled?: boolean;
   onForkStripEncrypted?: () => void | Promise<void>;
   forkStripEncryptedRunning?: boolean;
+  onDiagnose?: (error: ErrorDiagnosisSource) => void;
   errorReason?: string | null;
   onSilentStopContinue?: () => void;
   className?: string;
@@ -168,6 +171,7 @@ export function ErrorTailErrorBanner({
       silentEncryptedRetryEnabled={silentEncryptedRetryEnabled}
       onForkStripEncrypted={onForkStripEncrypted}
       forkStripEncryptedRunning={forkStripEncryptedRunning}
+      onDiagnose={onDiagnose}
       className={className}
       style={style}
     />

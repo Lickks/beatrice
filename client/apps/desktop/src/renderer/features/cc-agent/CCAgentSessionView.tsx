@@ -29,6 +29,12 @@ import type { CSSProperties, ReactNode } from 'react';
 import { useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { dbToMakerAgentKind, normalizeDbAgentKind } from '../../../shared/agentKindConversion';
 import { useTranslation } from 'react-i18next';
+import { buildSessionDeepLink } from '@/lib/deepLink';
+import {
+  buildErrorDiagnosisPrompt,
+  prefillErrorDiagnosisDraft,
+  type ErrorDiagnosisSource,
+} from '@/lib/errorDiagnosisPrompt';
 import {
   isCodexResumeNotReadyProjectionError,
   type AgentInputReference,
@@ -1791,6 +1797,18 @@ export function CCAgentSessionView({
   const handleViewBalance = useCallback(() => {
     navigate('/settings?tab=billing');
   }, [navigate]);
+  // 诊断在新任务里进行（AWB / ssh:// 会话同样适用：新任务照常落到 Server）；只预填草稿，用户确认后再发。
+  const handleDiagnoseError = useCallback(
+    (source: ErrorDiagnosisSource) => {
+      if (!sessionId) return;
+      const sessionUrl = buildSessionDeepLink(sessionId, {
+        deviceId: rightSidebarDeviceLinkDeviceId,
+      });
+      prefillErrorDiagnosisDraft(buildErrorDiagnosisPrompt(t, sessionUrl, source));
+      navigate('/cc-agent/new');
+    },
+    [navigate, rightSidebarDeviceLinkDeviceId, sessionId, t],
+  );
   // live 错误的来源 provider 快照:错误出现时取值、任务切换时重置、错误存续期间
   // 切 provider 不跟随。语义与边界条件见 useLiveErrorSourceProvider 头注释。
   const liveErrorSourceProviderId = useLiveErrorSourceProvider(
@@ -4614,6 +4632,7 @@ export function CCAgentSessionView({
                   silentEncryptedRetryEnabled={silentEncryptedRetryEnabled}
                   onForkStripEncrypted={canNavigateSession ? handleForkStripEncrypted : undefined}
                   forkStripEncryptedRunning={forkStripEncryptedRunning}
+                  onDiagnose={canNavigateSession ? handleDiagnoseError : undefined}
                   style={{ width: inputWidth }}
                 />
               ))}
@@ -4690,6 +4709,7 @@ export function CCAgentSessionView({
                 silentEncryptedRetryEnabled={silentEncryptedRetryEnabled}
                 onForkStripEncrypted={canNavigateSession ? handleForkStripEncrypted : undefined}
                 forkStripEncryptedRunning={forkStripEncryptedRunning}
+                onDiagnose={canNavigateSession ? handleDiagnoseError : undefined}
                 style={{ width: inputWidth }}
               />
             )}

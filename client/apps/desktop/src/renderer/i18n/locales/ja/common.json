@@ -6499,6 +6499,9 @@
       "streamInterruptedNoRetry": "モデル出力が途中で中断されました。一時的な上流障害であることが多いので、しばらくしてから再試行してください",
       "networkShowRaw": "エラーの詳細",
       "networkHideRaw": "詳細を閉じる",
+      "diagnose": "診断",
+      "diagnoseTitle": "新しいセッションでこのエラーを診断",
+      "diagnosePrompt": "このエラーを診断して、原因と解決方法を教えてください。\n\nエラーが起きたセッション：{{sessionUrl}}\nエラー表示：{{message}}\nエラー詳細：\n{{details}}\n\nBeatrice 自体の問題だと分かった場合は教えてください。beatrice_issue で Beatrice チームにフィードバックを送るかどうかは私が選びます。",
       "modelAccessDenied": "接続先のアカウントにはこのモデルへのアクセス権限がありません。別のモデルに切り替えるか、プロバイダーにアクセス権限を確認してください",
       "silentStopContinue": "続行",
       "silentStopContinueTitle": "現在のタスクを続行"
