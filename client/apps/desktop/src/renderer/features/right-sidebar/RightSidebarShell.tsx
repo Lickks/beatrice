@@ -52,6 +52,7 @@ import './plugins';
 import { initRsbBrowserBridge } from './lib/rsbBrowserBridge';
 import { initPopupRouter, setPopupFallbackSession } from './lib/popupRouter';
 import { TabBodyErrorBoundary } from './TabBodyErrorBoundary';
+import { useRetainedBrowserTabHosts } from './hooks/useRetainedBrowserTabHosts';
 import { WorkspaceTerminalPanel } from '@/features/workspace-terminal/WorkspaceTerminalPanel';
 import { WorkspaceTerminalTabs } from '@/features/workspace-terminal/WorkspaceTerminalTabs';
 import {
@@ -609,6 +610,12 @@ export function RightSidebarShell({
     return off;
   }, [handleCycleTab, sessionId]);
 
+  const bodyHosts = useRetainedBrowserTabHosts(
+    bucket.hydrated
+      ? tabs.map((tab) => ({ tab, sessionId, workdir, remoteHostId, deviceLinkDeviceId }))
+      : [],
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       {unifiedTopbar ? (
@@ -753,24 +760,21 @@ export function RightSidebarShell({
               onAddBrowserTab={() => handleAdd('web-browser')}
               onAddTerminalTab={handleOpenTerminal}
             />
-          ) : (
-            // 所有 tab 都挂载,只切换可见性(规则 7:杜绝切顶层 tab 时 plugin 内部 state /
-            // webview / 编辑器 / 文件树 expansion 全部丢失重建)。pointer-events 用
-            // `hidden` 自然 disable,visibility 状态由 onVisibilityChange 给 plugin。
-            tabs.map((tab) => (
-              <PluginBodyHost
-                key={tab.id}
-                tab={tab}
-                active={tab.id === activeTabId}
-                sessionId={sessionId}
-                workdir={workdir}
-                remoteHostId={remoteHostId}
-                deviceLinkDeviceId={deviceLinkDeviceId}
-                shellVisible={shellVisible}
-                t={t}
-              />
-            ))
-          )}
+          ) : null}
+          {/* 所有 tab 都挂载,只切换可见性(规则 7:杜绝切顶层 tab 时 plugin 内部 state /
+              webview / 编辑器 / 文件树 expansion 全部丢失重建)。pointer-events 用
+              `hidden` 自然 disable,visibility 状态由 onVisibilityChange 给 plugin。
+              前台任务为空或还在 hydrate 时也保持同一个 keyed 列表:已建 guest 的后台
+              浏览器保留原 slot 和所属任务上下文,何时释放仍由 webview 池决定。 */}
+          {bodyHosts.map((host) => (
+            <PluginBodyHost
+              key={host.tab.id}
+              {...host}
+              active={host.sessionId === sessionId && host.tab.id === activeTabId}
+              shellVisible={shellVisible}
+              t={t}
+            />
+          ))}
         </div>
         {/* 终端渲染体（停靠在右栏时挂这里；停靠在底部时由 TerminalDockHost 挂，两处
             不会同时存在 —— 一个 xterm 实例只能有一个 DOM 宿主）。同样常挂、切可见性，
