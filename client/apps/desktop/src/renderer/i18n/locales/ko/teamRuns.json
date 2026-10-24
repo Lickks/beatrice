@@ -1,1 +1,61 @@
-{}
+{
+  "title": "Execution log",
+  "empty": "No runs yet",
+  "history": "Show past runs ({{count}})",
+  "stop": "Stop",
+  "stopTitle": "Stop this run?",
+  "stopDescription": "{{name}} stops right away. Everyone in the team space can see who stopped it.",
+  "retry": "Retry",
+  "transcript": "View log",
+  "transcriptTitle": "{{name}} · run log",
+  "newestFirst": "Newest first",
+  "oldestFirst": "Oldest first",
+  "close": "Close",
+  "noMessages": "No messages yet",
+  "result": "Final output",
+  "showDetail": "Details",
+  "hideDetail": "Hide",
+  "cancelledBy": "stopped by {{name}}",
+  "status": {
+    "deferred": "Deferred",
+    "queued": "Queued",
+    "dispatched": "Dispatched",
+    "waiting_local_directory": "Waiting for workspace",
+    "running": "Running",
+    "completed": "Completed",
+    "failed": "Failed",
+    "cancelled": "Stopped"
+  },
+  "trigger": {
+    "assign": "assigned",
+    "status": "status change",
+    "mention": "mentioned",
+    "thread_parent": "reply",
+    "conversation_continuation": "follow-up",
+    "issue_assignee": "comment to assignee",
+    "mention_squad_leader": "squad mentioned",
+    "wakeup": "wakeup",
+    "chat": "chat",
+    "autopilot": "autopilot",
+    "rerun": "rerun",
+    "retry": "auto retry",
+    "quick_action": "quick action",
+    "child_done": "sub-issues closed"
+  },
+  "failure": {
+    "runtime_offline": "node offline",
+    "runtime_recovery": "node restarted",
+    "timeout": "timed out",
+    "queued_expired": "expired in queue",
+    "iteration_limit": "iteration limit",
+    "provider_rejected": "model provider error"
+  },
+  "message": {
+    "text": "Text",
+    "thinking": "Thinking",
+    "tool_use": "Tool call",
+    "tool_result": "Tool result",
+    "error": "Error",
+    "system": "System"
+  }
+}

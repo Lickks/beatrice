@@ -1,1 +1,230 @@
-{}
+{
+  "picker": {
+    "search": "搜索…",
+    "empty": "沒有匹配項"
+  },
+  "statusName": {
+    "backlog": "待規劃",
+    "todo": "待辦",
+    "in_progress": "進行中",
+    "in_review": "待驗收",
+    "blocked": "受阻",
+    "done": "已完成",
+    "cancelled": "已取消"
+  },
+  "category": {
+    "unstarted": "未開始",
+    "started": "進行中",
+    "done": "已完成",
+    "closed": "已關閉"
+  },
+  "field": {
+    "status": "狀態",
+    "priority": "優先級",
+    "assignee": "負責人",
+    "labels": "標籤",
+    "project": "項目",
+    "stage": "階段",
+    "startDate": "開始日期",
+    "dueDate": "截止日期",
+    "parent": "父任務",
+    "creator": "創建者",
+    "createdAt": "創建時間",
+    "updatedAt": "更新時間",
+    "title": "標題",
+    "description": "描述",
+    "attachments": "附件"
+  },
+  "priority": {
+    "urgent": "緊急",
+    "high": "高",
+    "medium": "中",
+    "low": "低",
+    "none": "無優先級"
+  },
+  "assignee": {
+    "none": "無負責人",
+    "members": "成員",
+    "employees": "數字員工",
+    "squads": "小隊",
+    "noAccess": "無權調用"
+  },
+  "label": {
+    "create": "新建標籤「{{name}}」",
+    "none": "無標籤"
+  },
+  "project": {
+    "none": "無項目"
+  },
+  "stage": {
+    "none": "無",
+    "label": "階段 {{n}}",
+    "unstaged": "未分階段"
+  },
+  "property": {
+    "empty": "未填寫"
+  },
+  "action": {
+    "clear": "清除",
+    "cancel": "取消",
+    "save": "保存",
+    "edit": "編輯",
+    "delete": "刪除",
+    "create": "創建",
+    "retry": "重試",
+    "close": "關閉"
+  },
+  "runConfirm": {
+    "title": "現在開始執行？",
+    "description": "{{name}} 會立即開始處理這個任務。選「暫不開始」只保存負責人，不啟動這次運行。",
+    "start": "開始",
+    "suppress": "暫不開始"
+  },
+  "page": {
+    "issues": "任務",
+    "myIssues": "我的任務"
+  },
+  "my": {
+    "assigned": "分配給我",
+    "created": "我創建的",
+    "involved": "我參與的"
+  },
+  "scope": {
+    "all": "全部",
+    "members": "成員",
+    "employees": "數字員工"
+  },
+  "filter": {
+    "search": "搜索標題或編號",
+    "reset": "清除篩選"
+  },
+  "list": {
+    "total": "共 {{count}} 個任務",
+    "empty": "還沒有任務，新建一個開始吧。",
+    "noMatch": "沒有符合篩選條件的任務。"
+  },
+  "sort": {
+    "label": "排序",
+    "direction": "排序方向",
+    "asc": "升序",
+    "desc": "降序",
+    "position": "手動",
+    "priority": "優先級",
+    "status": "狀態",
+    "created_at": "創建時間",
+    "updated_at": "更新時間",
+    "due_date": "截止日期",
+    "start_date": "開始日期",
+    "title": "標題"
+  },
+  "view": {
+    "label": "視圖",
+    "list": "列表",
+    "board": "看板"
+  },
+  "create": {
+    "button": "新建任務",
+    "title": "新建任務",
+    "titlePlaceholder": "任務標題",
+    "descriptionPlaceholder": "添加描述（支持 Markdown）…",
+    "submit": "創建任務"
+  },
+  "parent": {
+    "none": "無父任務"
+  },
+  "attachment": {
+    "add": "添加附件",
+    "uploading": "上傳中…"
+  },
+  "detail": {
+    "properties": "屬性",
+    "subIssues": "子任務",
+    "progress": "已完成 {{closed}}/{{total}}",
+    "addSubIssue": "新建子任務",
+    "notFound": "任務不存在或已被刪除。",
+    "conflict": "任務已被他人修改，已加載最新版本，請核對後再改。",
+    "pin": "置頂",
+    "unpin": "取消置頂",
+    "delete": "刪除任務",
+    "deleteTitle": "刪除這個任務？",
+    "deleteDescription": "任務及其評論、附件和關聯記錄會被永久刪除，未結束的運行會被取消。只是不再繼續的話，把狀態改成「已取消」即可保留記錄。",
+    "working": "{{names}} 在工作",
+    "queued": "{{names}} 排隊中",
+    "editDescription": "編輯描述",
+    "activity": "動態"
+  },
+  "activity": {
+    "system": "系統",
+    "someone": "某人",
+    "empty": "空",
+    "created": "{{who}} 創建了任務",
+    "status": "{{who}} 把狀態從「{{from}}」改為「{{to}}」",
+    "priority": "{{who}} 把優先級從「{{from}}」改為「{{to}}」",
+    "assignee": "{{who}} 把負責人改為 {{to}}",
+    "unassigned": "{{who}} 移除了負責人",
+    "title": "{{who}} 把標題改為「{{to}}」",
+    "description": "{{who}} 更新了描述",
+    "startDate": "{{who}} 把開始日期改為 {{to}}",
+    "dueDate": "{{who}} 把截止日期改為 {{to}}",
+    "project": "{{who}} 把項目改為 {{to}}",
+    "parent": "{{who}} 修改了父任務",
+    "parentRemoved": "{{who}} 移除了父任務",
+    "runCancelled": "{{who}} 停止了 {{employee}} 的運行",
+    "other": "{{who}}：{{action}}"
+  },
+  "comment": {
+    "placeholder": "寫評論…（@ 提及，Ctrl+Enter 發送）",
+    "replyPlaceholder": "回復…",
+    "send": "發送",
+    "noteHint": "/note：不會觸發任何數字員工",
+    "deleted": "評論已刪除",
+    "progress": "進展",
+    "conclusion": "結論",
+    "edited": "（已編輯）",
+    "reply": "回復",
+    "react": "添加表情",
+    "more": "更多",
+    "resolve": "解決討論",
+    "reopen": "重新打開討論",
+    "markConclusion": "設為結論",
+    "deleteTitle": "刪除這條評論？",
+    "deleteDescription": "刪除後無法恢復。有回復時回復會保留，這裡顯示「評論已刪除」。",
+    "resolvedBy": "{{who}} 已解決",
+    "showReplies": "展開其餘 {{count}} 條回復",
+    "collapse": "收起"
+  },
+  "mention": {
+    "label": "提及",
+    "all": "通知所有成員"
+  },
+  "preview": {
+    "label": "觸發預覽",
+    "willStart": "將開始工作："
+  },
+  "outcome": {
+    "label": "觸發結果",
+    "status": {
+      "queued": "已排隊",
+      "coalesced": "已合併進排隊中的運行",
+      "deferred": "已延後",
+      "steered": "已織進當前這一輪",
+      "blocked": "未觸發"
+    },
+    "reason": {
+      "already_active": "已在處理",
+      "invocation_not_allowed": "你無權調用這個數字員工",
+      "target_unavailable": "不可用（已歸檔或所有者停用）",
+      "self_trigger_suppressed": "不會觸發自己",
+      "iteration_limit": "連續運行次數過多"
+    }
+  },
+  "steer": {
+    "option": "織進 {{name}} 當前這一輪",
+    "status": {
+      "pending": "插話：等待送達",
+      "delivering": "插話：送達中…",
+      "delivered": "插話：已送達",
+      "failed": "插話：未送達"
+    }
+  }
+}

@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { post, get, confirmThree } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), confirmThree: vi.fn() }));
+
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, patch: vi.fn() } }));
+vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirmThree }) }));
+
+const STATUSES = [
+  { id: '1', key: 'backlog', name: 'Backlog', category: 'unstarted', color: '#999', position: 0, is_system: true, archived_at: null },
+  { id: '2', key: 'todo', name: 'Todo', category: 'unstarted', color: '#999', position: 1, is_system: true, archived_at: null },
+  { id: '3', key: 'in_progress', name: 'In Progress', category: 'started', color: '#f90', position: 2, is_system: true, archived_at: null },
+];
+
+vi.mock('../catalog', async (orig) => ({
+  ...((await orig()) as object),
+  useIssueCatalog: () => ({
+    spaceId: 's1',
+    statuses: STATUSES,
+    labels: [],
+    properties: [],
+    members: [],
+    employees: [{ id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true }],
+    squads: [],
+    projects: [],
+    loaded: true,
+    refresh: () => {},
+    status: (k: string) => STATUSES.find((s) => s.key === k),
+    actorName: (t: string, id: string) => (t === 'employee' && id === 'e1' ? 'Eve' : ''),
+  }),
+}));
+
+import { CreateIssueDialog } from '../CreateIssueDialog';
+import { IssueBoardView, positionAt } from '../IssueViews';
+import type { TeamIssue } from '../types';
+
+function issue(id: string, status: string, position: number): TeamIssue {
+  return {
+    id,
+    space_id: 's1',
+    number: 1,
+    identifier: `S-${id}`,
+    title: `title ${id}`,
+    description: '',
+    status,
+    status_category: 'unstarted',
+    status_name: status,
+    priority: 'none',
+    assignee_type: null,
+    assignee_id: null,
+    creator_type: 'member',
+    creator_id: 'u1',
+    parent_id: null,
+    stage: null,
+    project_id: null,
+    position,
+    start_date: null,
+    due_date: null,
+    properties: {},
+    labels: [],
+    revision: 1,
+    last_activity_at: '',
+    created_at: '',
+    updated_at: '',
+  };
+}
+
+beforeEach(() => {
+  post.mockReset();
+  get.mockReset();
+  confirmThree.mockReset();
+  get.mockResolvedValue({ issues: [], total: 0 });
+});
+afterEach(cleanup);
+
+describe('positionAt', () => {
+  const col = [issue('a', 'todo', 1), issue('b', 'todo', 3)];
+  it('places between neighbours, before the first, after the last, or 0 when empty', () => {
+    expect(positionAt(col, 1)).toBe(2);
+    expect(positionAt(col, 0)).toBe(0);
+    expect(positionAt(col, 2)).toBe(4);
+    expect(positionAt([], 0)).toBe(0);
+  });
+});
+
+describe('IssueBoardView', () => {
+  it('dropping a card on another column moves it to that status', () => {
+    const onMove = vi.fn();
+    const a = issue('a', 'todo', 1);
+    render(
+      <IssueBoardView issues={[a, issue('b', 'in_progress', 5)]} onOpen={() => {}} onMove={onMove} reorderable />,
+    );
+    const card = document.querySelector('[data-issue-id="a"]') as HTMLElement;
+    const target = document.querySelector('[data-status="in_progress"]') as HTMLElement;
+    const dataTransfer = { setData: () => {}, effectAllowed: '' };
+    fireEvent.dragStart(card, { dataTransfer });
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+    expect(onMove).toHaveBeenCalledWith(a, 'in_progress', 6);
+  });
+});
+
+describe('CreateIssueDialog', () => {
+  it('asks start / not now when assigning to a digital employee, and "not now" sends suppress_run', async () => {
+    confirmThree.mockResolvedValue('tertiary');
+    post.mockResolvedValue(issue('n', 'todo', 0));
+    const onCreated = vi.fn();
+    render(
+      <CreateIssueDialog
+        spaceId="s1"
+        open
+        onOpenChange={() => {}}
+        defaults={{ assignee_type: 'employee', assignee_id: 'e1' }}
+        onCreated={onCreated}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Ship it' } });
+    fireEvent.click(screen.getByText('create.submit'));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(confirmThree).toHaveBeenCalledTimes(1);
+    const [path, body] = post.mock.calls[0];
+    expect(path).toBe('/team/v1/spaces/s1/issues');
+    expect(body).toMatchObject({ title: 'Ship it', assignee_type: 'employee', assignee_id: 'e1', suppress_run: true });
+    expect(onCreated).toHaveBeenCalled();
+  });
+
+  it('does not ask when the new issue is parked in backlog', async () => {
+    post.mockResolvedValue(issue('n', 'backlog', 0));
+    render(
+      <CreateIssueDialog
+        spaceId="s1"
+        open
+        onOpenChange={() => {}}
+        defaults={{ status: 'backlog', assignee_type: 'employee', assignee_id: 'e1' }}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Later' } });
+    fireEvent.click(screen.getByText('create.submit'));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(confirmThree).not.toHaveBeenCalled();
+    expect(post.mock.calls[0][1]).not.toHaveProperty('suppress_run');
+  });
+});

@@ -1,1 +1,61 @@
-{}
+{
+  "title": "執行日志",
+  "empty": "還沒有運行",
+  "history": "顯示歷史運行（{{count}}）",
+  "stop": "停止",
+  "stopTitle": "停止這次運行？",
+  "stopDescription": "{{name}} 會立即停下，團隊空間裡所有人都能看到是誰停止的。",
+  "retry": "重試",
+  "transcript": "查看記錄",
+  "transcriptTitle": "{{name}} · 執行記錄",
+  "newestFirst": "最新在前",
+  "oldestFirst": "最早在前",
+  "close": "關閉",
+  "noMessages": "還沒有記錄",
+  "result": "最終輸出",
+  "showDetail": "詳情",
+  "hideDetail": "收起",
+  "cancelledBy": "{{name}} 停止",
+  "status": {
+    "deferred": "已延後",
+    "queued": "排隊中",
+    "dispatched": "已派發",
+    "waiting_local_directory": "等待工作區",
+    "running": "運行中",
+    "completed": "已完成",
+    "failed": "失敗",
+    "cancelled": "已停止"
+  },
+  "trigger": {
+    "assign": "分配",
+    "status": "狀態變更",
+    "mention": "被 @",
+    "thread_parent": "回復",
+    "conversation_continuation": "繼續對話",
+    "issue_assignee": "評論負責人",
+    "mention_squad_leader": "小隊被 @",
+    "wakeup": "喚醒",
+    "chat": "對話",
+    "autopilot": "自動化",
+    "rerun": "重新運行",
+    "retry": "自動重試",
+    "quick_action": "快捷操作",
+    "child_done": "子任務完成"
+  },
+  "failure": {
+    "runtime_offline": "節點離線",
+    "runtime_recovery": "節點重啟",
+    "timeout": "超時",
+    "queued_expired": "排隊過期",
+    "iteration_limit": "輪次上限",
+    "provider_rejected": "模型服務報錯"
+  },
+  "message": {
+    "text": "文本",
+    "thinking": "思考",
+    "tool_use": "工具調用",
+    "tool_result": "工具結果",
+    "error": "錯誤",
+    "system": "系統"
+  }
+}

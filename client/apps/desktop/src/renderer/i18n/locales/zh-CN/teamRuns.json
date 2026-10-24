@@ -1,1 +1,61 @@
-{}
+{
+  "title": "执行日志",
+  "empty": "还没有运行",
+  "history": "显示历史运行（{{count}}）",
+  "stop": "停止",
+  "stopTitle": "停止这次运行？",
+  "stopDescription": "{{name}} 会立即停下，团队空间里所有人都能看到是谁停止的。",
+  "retry": "重试",
+  "transcript": "查看记录",
+  "transcriptTitle": "{{name}} · 执行记录",
+  "newestFirst": "最新在前",
+  "oldestFirst": "最早在前",
+  "close": "关闭",
+  "noMessages": "还没有记录",
+  "result": "最终输出",
+  "showDetail": "详情",
+  "hideDetail": "收起",
+  "cancelledBy": "{{name}} 停止",
+  "status": {
+    "deferred": "已延后",
+    "queued": "排队中",
+    "dispatched": "已派发",
+    "waiting_local_directory": "等待工作区",
+    "running": "运行中",
+    "completed": "已完成",
+    "failed": "失败",
+    "cancelled": "已停止"
+  },
+  "trigger": {
+    "assign": "分配",
+    "status": "状态变更",
+    "mention": "被 @",
+    "thread_parent": "回复",
+    "conversation_continuation": "继续对话",
+    "issue_assignee": "评论负责人",
+    "mention_squad_leader": "小队被 @",
+    "wakeup": "唤醒",
+    "chat": "对话",
+    "autopilot": "自动化",
+    "rerun": "重新运行",
+    "retry": "自动重试",
+    "quick_action": "快捷操作",
+    "child_done": "子任务完成"
+  },
+  "failure": {
+    "runtime_offline": "节点离线",
+    "runtime_recovery": "节点重启",
+    "timeout": "超时",
+    "queued_expired": "排队过期",
+    "iteration_limit": "轮次上限",
+    "provider_rejected": "模型服务报错"
+  },
+  "message": {
+    "text": "文本",
+    "thinking": "思考",
+    "tool_use": "工具调用",
+    "tool_result": "工具结果",
+    "error": "错误",
+    "system": "系统"
+  }
+}

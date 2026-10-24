@@ -824,6 +824,55 @@ def _label_name_taken(session: Session, space_id: str, name: str, exclude: str |
     return session.scalar(q) is not None
 
 
+def get_label(session: Session, label_id: str, space_id: str | None = None) -> tm.TeamLabel:
+    row = session.get(tm.TeamLabel, label_id) if label_id else None
+    if row is None or (space_id is not None and row.space_id != space_id):
+        raise TeamNotFound("label not found", "team_label_not_found")
+    return row
+
+
+def create_label(session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str,
+                 fields: dict[str, Any]) -> tm.TeamLabel:
+    """新建标签（任何成员，照 Multica）。fields：name、color（#rrggbb）、description?；同名（不分大小写）409。"""
+    name = _label_name(fields.get("name"))
+    if _label_name_taken(session, space_id, name):
+        raise TeamConflict("a label with that name already exists", "team_label_exists")
+    now = iso()
+    row = tm.TeamLabel(id=new_id("tlbl"), space_id=space_id, name=name, color=_color(fields.get("color")),
+                       description=str(fields.get("description") or "").strip()[:256], created_at=now, updated_at=now)
+    session.add(row)
+    publish(session, "label:created", {"label": label_view(row)}, space_id=space_id,
+            actor_type=actor_type, actor_id=actor_id)
+    return row
+
+
+def update_label(session: Session, ctx: TeamContext, label_id: str, *, actor_type: str, actor_id: str,
+                 fields: dict[str, Any]) -> tm.TeamLabel:
+    row = get_label(session, label_id)
+    if "name" in fields:
+        name = _label_name(fields["name"])
+        if _label_name_taken(session, row.space_id, name, exclude=row.id):
+            raise TeamConflict("a label with that name already exists", "team_label_exists")
+        row.name = name
+    if "color" in fields:
+        row.color = _color(fields["color"])
+    if "description" in fields:
+        row.description = str(fields["description"] or "").strip()[:256]
+    row.updated_at = iso()
+    publish(session, "label:updated", {"label": label_view(row)}, space_id=row.space_id,
+            actor_type=actor_type, actor_id=actor_id)
+    return row
+
+
+def delete_label(session: Session, ctx: TeamContext, label_id: str, *, actor_type: str, actor_id: str) -> None:
+    """删标签并从所有任务上摘掉。"""
+    row = get_label(session, label_id)
+    session.execute(delete(tm.TeamIssueLabel).where(tm.TeamIssueLabel.label_id == label_id))
+    session.delete(row)
+    publish(session, "label:deleted", {"label_id": label_id}, space_id=row.space_id,
+            actor_type=actor_type, actor_id=actor_id)
+
+
 def _property_config(prop_type: str, config: Any) -> dict[str, Any]:
     options = (config or {}).get("options") if isinstance(config, dict) else None
     if prop_type not in ("select", "multi_select"):
@@ -956,55 +1005,27 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             return ok([label_view(r) for r in rows])
 
     @router.post("/v1/spaces/{space_id}/labels")
-    def create_label(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
-                     user: dict = Depends(current_user)):
+    def create_label_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                           user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            name = _label_name(body.get("name"))
-            if _label_name_taken(session, space_id, name):
-                raise TeamConflict("a label with that name already exists", "team_label_exists")
-            now = iso()
-            row = tm.TeamLabel(id=new_id("tlbl"), space_id=space_id, name=name, color=_color(body.get("color")),
-                               description=str(body.get("description") or "").strip()[:256],
-                               created_at=now, updated_at=now)
-            session.add(row)
-            publish(session, "label:created", {"label": label_view(row)}, space_id=space_id,
-                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            row = create_label(session, ctx, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                               fields=body)
             return ok(label_view(row))
 
     @router.patch("/v1/labels/{label_id}")
-    def update_label(label_id: str, body: dict[str, Any] = Body(default_factory=dict),
-                     user: dict = Depends(current_user)):
+    def update_label_route(label_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                           user: dict = Depends(current_user)):
         with ctx.session() as session:
-            row = session.get(tm.TeamLabel, label_id)
-            if row is None:
-                raise TeamNotFound("label not found", "team_label_not_found")
-            require_member(session, row.space_id, user["id"])
-            if "name" in body:
-                name = _label_name(body["name"])
-                if _label_name_taken(session, row.space_id, name, exclude=row.id):
-                    raise TeamConflict("a label with that name already exists", "team_label_exists")
-                row.name = name
-            if "color" in body:
-                row.color = _color(body["color"])
-            if "description" in body:
-                row.description = str(body["description"] or "").strip()[:256]
-            row.updated_at = iso()
-            publish(session, "label:updated", {"label": label_view(row)}, space_id=row.space_id,
-                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            require_member(session, get_label(session, label_id).space_id, user["id"])
+            row = update_label(session, ctx, label_id, actor_type=ACTOR_MEMBER, actor_id=user["id"], fields=body)
             return ok(label_view(row))
 
     @router.delete("/v1/labels/{label_id}")
-    def delete_label(label_id: str, user: dict = Depends(current_user)):
+    def delete_label_route(label_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            row = session.get(tm.TeamLabel, label_id)
-            if row is None:
-                raise TeamNotFound("label not found", "team_label_not_found")
-            require_member(session, row.space_id, user["id"])
-            session.execute(delete(tm.TeamIssueLabel).where(tm.TeamIssueLabel.label_id == label_id))
-            session.delete(row)
-            publish(session, "label:deleted", {"label_id": label_id}, space_id=row.space_id,
-                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            require_member(session, get_label(session, label_id).space_id, user["id"])
+            delete_label(session, ctx, label_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok({"deleted": True})
 
     # ---- 自定义属性（定义；值走任务的 properties）----
