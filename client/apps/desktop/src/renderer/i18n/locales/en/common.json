@@ -6296,6 +6296,8 @@
       "skip": "Skip",
       "next": "Next",
       "submit": "Submit",
+      "sendAndContinue": "Send and continue",
+      "close": "Close",
       "customAnswer": "Type something else…",
       "answerPlaceholder": "Type your answer…"
     },
