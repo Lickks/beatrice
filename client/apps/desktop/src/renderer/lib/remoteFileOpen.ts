@@ -71,7 +71,7 @@ export async function fetchChatFileWithToasts(
   workdir: string,
   absPath: string,
 ): Promise<string | null> {
-  const progress = createFileTransferToast();
+  const progress = createFileTransferToast(absPath);
   try {
     const res = await fetchChatFileToCache(origin, workdir, absPath, progress.requestId);
     if (progress.cancelled) return null;

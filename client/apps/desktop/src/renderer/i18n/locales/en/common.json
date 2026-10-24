@@ -6705,6 +6705,7 @@
       "closeHint": "or click backdrop to close"
     },
     "remoteFile": {
+      "downloadsInProgress": "Downloads in progress ({{count}})",
       "cancelTransfer": "Cancel",
       "downloadProgress": "Downloading… {{percent}}% · {{speed}}",
       "downloadProgressUnknown": "Downloading… {{received}} · {{speed}}",

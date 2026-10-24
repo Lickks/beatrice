@@ -1,6 +1,10 @@
 import { i18n } from '@/i18n';
 import { formatBytes } from '@/features/cc-agent/workdir-browse/lib/fileMeta';
-import { toast } from './toast';
+import {
+  addFileTransferToast,
+  removeFileTransferToast,
+  updateFileTransferToast,
+} from './fileTransferToasts';
 
 export type FileTransferProgress = {
   received: number;
@@ -71,25 +75,34 @@ export function observeFileTransferProgressText(onProgress: (text: string) => vo
 
 /**
  * 打开 / 定位 / 复制远程文件共用的进度提示:取回超过 600ms 才弹(缓存命中秒回时零打扰),
- * 显示百分比与速度,完成即撤。提示上的「取消」中止以 `requestId` 发起的 chatFetch;
+ * 显示百分比与速度,完成即撤。同时进行的多个取回合成一条提示(见 fileTransferToasts),
+ * 不占普通提示的 3 条上限。提示上的「取消」中止以 `requestId` 发起的 chatFetch;
  * 调用方看 `cancelled` 跳过后续动作和失败提示。
  */
-export function createFileTransferToast() {
-  let id: string | null = null;
+export function createFileTransferToast(absPath: string) {
   let cancelled = false;
+  let disposed = false;
   let text = i18n.t('chat.remoteFile.fetching');
   const progress = observeFileTransferProgressText((next) => {
     text = next;
-    if (id) toast.update(id, text);
+    updateFileTransferToast(progress.requestId, text);
   });
   const delayed = setTimeout(() => {
-    id = toast.loading(text, {
+    addFileTransferToast({
+      id: progress.requestId,
+      name: absPath.split(/[\\/]/).filter(Boolean).at(-1) ?? absPath,
+      message: text,
+      variant: 'loading',
+      duration: 0,
+      createdAt: Date.now(),
+      exiting: false,
       action: {
         label: i18n.t('chat.remoteFile.cancelTransfer'),
         onClick: () => {
-          // 点完提示自己会关。
+          if (cancelled || disposed) return;
           cancelled = true;
-          id = null;
+          progress.dispose();
+          removeFileTransferToast(progress.requestId);
           void window.electronAPI.fileBrowser.chatCancel(progress.requestId).catch(() => {});
         },
       },
@@ -101,9 +114,11 @@ export function createFileTransferToast() {
       return cancelled;
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
       clearTimeout(delayed);
       progress.dispose();
-      if (id) toast.dismiss(id);
+      removeFileTransferToast(progress.requestId);
     },
   };
 }
