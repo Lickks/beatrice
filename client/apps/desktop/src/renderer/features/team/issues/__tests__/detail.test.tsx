@@ -154,8 +154,10 @@ describe('Timeline', () => {
 });
 
 describe('Timeline workflow & quick actions', () => {
-  const activity = (id: string, action: string, details: Record<string, unknown>, at = '2026-10-24T09:00:00Z'): TimelineEntry => ({
-    type: 'activity', id, issue_id: 'i1', actor_type: 'member', actor_id: 'u1', action, details, created_at: at,
+  type Activity = Extract<TimelineEntry, { type: 'activity' }>;
+  const activity = (id: string, action: string, details: Record<string, unknown>, at = '2026-10-24T09:00:00Z',
+    actor: Partial<Activity> = {}): TimelineEntry => ({
+    type: 'activity', id, issue_id: 'i1', actor_type: 'member', actor_id: 'u1', action, details, created_at: at, ...actor,
   });
 
   it('folds the status / assignee change of a workflow handoff into one sentence', () => {
@@ -176,8 +178,8 @@ describe('Timeline workflow & quick actions', () => {
       <Timeline
         issue={ISSUE}
         entries={[
-          { ...activity('p', 'pr_auto_completed', { from: 'in_review', to: 'done', pull_requests: '!12' }), actor_type: 'system', actor_id: '' },
-          { ...activity('q', 'squad_leader_evaluated', { squad_id: 'sq', outcome: 'no_action', reason: 'already done' }), actor_type: 'employee', actor_id: 'e1' },
+          activity('p', 'pr_auto_completed', { from: 'in_review', to: 'done', pull_requests: '!12' }, undefined, { actor_type: 'system', actor_id: '' }),
+          activity('q', 'squad_leader_evaluated', { squad_id: 'sq', outcome: 'no_action', reason: 'already done' }, undefined, { actor_type: 'employee', actor_id: 'e1' }),
         ]}
         runs={[]}
         supplements={{}}
