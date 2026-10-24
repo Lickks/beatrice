@@ -1,0 +1,146 @@
+/**
+ * 用量统计（第 21 项）的接口形状、格式化与聚合。接口见 server/control-plane/awb_cp/team/usage.py：
+ * 只统计已结束的运行，按结束时间落到查看者时区（请求带 `tz`）的自然日。
+ */
+import type { TFunction } from 'i18next';
+
+import { formatCompactTokens, formatUsd } from '@/lib/usageFormat';
+
+export const RESTRICTED = '__restricted__';
+export const TIME_RANGES = [1, 7, 30, 90, 180] as const;
+export type TimeRange = (typeof TIME_RANGES)[number];
+
+export interface UsageTotals {
+  cost_usd: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+  total_seconds: number;
+  /** 已结束的运行数 */
+  run_count: number;
+  failed_count: number;
+  cancelled_count: number;
+  /** 涉及的任务数 */
+  issue_count: number;
+}
+
+export type DailyUsage = UsageTotals & { date: string };
+export type EmployeeUsage = UsageTotals & { employee_id: string; name: string; avatar: string; archived: boolean };
+
+export interface FailureDaily {
+  date: string;
+  status: 'completed' | 'failed' | 'cancelled';
+  failure_reason: string;
+  run_count: number;
+}
+
+export interface FailureByEmployee {
+  employee_id: string;
+  name: string;
+  status: 'completed' | 'failed' | 'cancelled';
+  failure_reason: string;
+  run_count: number;
+}
+
+export interface RunUsage {
+  id: string;
+  employee_id: string;
+  employee_name: string;
+  status: string;
+  trigger_source: string;
+  failure_reason: string | null;
+  engine: string;
+  model: string;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  duration_seconds: number;
+  cost_usd: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+}
+
+export interface IssueUsage {
+  issue_id: string;
+  totals: UsageTotals & { all_run_count: number };
+  runs: RunUsage[];
+}
+
+export interface EmployeeUsageDetail {
+  employee_id: string;
+  days: number;
+  totals: UsageTotals;
+  daily: DailyUsage[];
+}
+
+export function viewerTz(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+export const totalTokens = (u: Pick<UsageTotals, 'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cache_creation_tokens'>) =>
+  u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_creation_tokens;
+
+export const fmtCost = (n: number) => formatUsd(n);
+export const fmtTokens = (n: number) => formatCompactTokens(n);
+
+/** 1h 5m / 12m / 不到 1 分钟 */
+export function fmtDuration(t: TFunction, seconds: number): string {
+  if (seconds < 60) return seconds > 0 ? t('duration.lessThanMinute') : '0m';
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+
+export function sumTotals(rows: UsageTotals[]): UsageTotals {
+  const out: UsageTotals = {
+    cost_usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
+    total_seconds: 0, run_count: 0, failed_count: 0, cancelled_count: 0, issue_count: 0,
+  };
+  for (const r of rows) {
+    for (const k of Object.keys(out) as (keyof UsageTotals)[]) out[k] += r[k];
+  }
+  return out;
+}
+
+/** 今天往前 days 天的日期键（查看者本地时区，升序），补齐没数据的日子。 */
+export function dayKeys(days: number, today = new Date()): string[] {
+  const keys: string[] = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    keys.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+  }
+  return keys;
+}
+
+export interface Bucket {
+  key: string;
+  label: string;
+  value: number;
+}
+
+/** 按天的值填满窗口；weekly 时每 7 天一桶（从窗口起点算），标签是该桶第一天。 */
+export function bucketize(
+  keys: string[],
+  valueOf: (date: string) => number,
+  grain: 'daily' | 'weekly',
+): Bucket[] {
+  if (grain === 'daily') return keys.map((k) => ({ key: k, label: k.slice(5), value: valueOf(k) }));
+  const out: Bucket[] = [];
+  for (let i = 0; i < keys.length; i += 7) {
+    const chunk = keys.slice(i, i + 7);
+    out.push({ key: chunk[0], label: chunk[0].slice(5), value: chunk.reduce((s, k) => s + valueOf(k), 0) });
+  }
+  return out;
+}
+
+/** 失败原因的显示名：已知的翻译，其余原样。 */
+export function reasonLabel(t: TFunction, reason: string): string {
+  return t(`reasons.${reason.replace(/\./g, '_')}`, { defaultValue: reason });
+}
