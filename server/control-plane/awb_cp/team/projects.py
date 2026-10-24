@@ -5,8 +5,9 @@
   删除时任务解除关联后保留
 - 资源替代 Multica 的 GitHub 仓库 / 本地目录：``awb``（数字员工工位里的项目目录，
   来源 git / upload / empty）与 ``ssh``（远程机器上的目录）。一个项目可挂多个
-- 第 6 项经 ``ctx.services["projects"]`` 调 :func:`resource_execution` / :func:`issue_branch`
-  决定工位、分支和串行锁
+- ``ctx.services["projects"]`` 就是本模块：第 6 项调 :func:`resource_execution` / :func:`issue_branch`
+  决定工位、分支和串行锁；第 7 项的 MCP 工具调 :func:`create_project` 等写入函数（与 HTTP 同一套校验、
+  事件），调用方负责先校验团队空间成员资格
 """
 
 from __future__ import annotations
@@ -27,15 +28,17 @@ from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     TeamConflict,
+    ROLE_ADMIN,
+    ROLE_OWNER,
     TeamContext,
     TeamError,
+    TeamForbidden,
     TeamNotFound,
     iso,
     member_role,
     new_id,
     ok,
     publish,
-    require_admin,
     require_member,
     user_dependency,
 )
@@ -332,25 +335,140 @@ def _load_resource(session: Session, resource_id: str, user_id: str) -> tm.TeamP
     return row
 
 
-def _add_resource(
-    session: Session, project: tm.TeamProject, body: Any, user_id: str, position: int
+def _publish(session: Session, event: str, payload: dict[str, Any], space_id: str, actor_type: str, actor_id: str) -> None:
+    publish(session, event, payload, space_id=space_id, actor_type=actor_type, actor_id=actor_id)
+
+
+def _get_project(session: Session, project_id: str) -> tm.TeamProject:
+    row = session.get(tm.TeamProject, project_id)
+    if row is None:
+        raise TeamNotFound("project not found", "team_project_not_found")
+    return row
+
+
+def _get_resource(session: Session, resource_id: str) -> tm.TeamProjectResource:
+    row = session.get(tm.TeamProjectResource, resource_id)
+    if row is None:
+        raise TeamNotFound("project resource not found", "team_project_resource_not_found")
+    return row
+
+
+def _require_delete_role(session: Session, space_id: str, actor_type: str, actor_id: str) -> None:
+    """只有 owner / admin 能删项目；数字员工按它的所有者判（Multica 同口径）。"""
+    user_id = actor_id
+    if actor_type == ACTOR_EMPLOYEE:
+        emp = session.get(tm.TeamEmployee, actor_id)
+        user_id = emp.owner_id if emp else ""
+    if member_role(session, space_id, user_id) not in (ROLE_OWNER, ROLE_ADMIN):
+        raise TeamForbidden("owner or admin required", "team_admin_required")
+
+
+# ---------------------------------------------------------------------------
+# 写入（HTTP 路由与 MCP 工具共用）
+# ---------------------------------------------------------------------------
+
+
+def create_project(
+    session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str, fields: dict[str, Any]
+) -> tm.TeamProject:
+    title = _str(fields, "title")
+    if not title:
+        raise TeamError("title is required", "team_invalid")
+    lead_type, lead_id = _lead(session, space_id, fields.get("lead_type"), fields.get("lead_id"))
+    now = iso()
+    row = tm.TeamProject(
+        id=new_id("tpj"),
+        space_id=space_id,
+        title=title[:256],
+        description=_str(fields, "description"),
+        icon=_str(fields, "icon")[:256],
+        status=_enum(_str(fields, "status") or "planned", "status", PROJECT_STATUSES),
+        priority=_enum(_str(fields, "priority") or "none", "priority", PRIORITIES),
+        lead_type=lead_type,
+        lead_id=lead_id,
+        start_date=_date(fields, "start_date"),
+        due_date=_date(fields, "due_date"),
+        created_by=actor_id,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(row)
+    session.flush()
+    resources = fields.get("resources") or []
+    if not isinstance(resources, list):
+        raise TeamError("resources must be an array", "team_invalid")
+    added = [_insert_resource(session, row, res, actor_id, i) for i, res in enumerate(resources)]
+    _publish(session, "project:created", {"project": project_view(session, row)}, space_id, actor_type, actor_id)
+    for res in added:
+        _publish(session, "project_resource:created", {"project_id": row.id, "resource": resource_view(res)},
+                 space_id, actor_type, actor_id)
+    return row
+
+
+def update_project(
+    session: Session, ctx: TeamContext, project_id: str, *, actor_type: str, actor_id: str, fields: dict[str, Any]
+) -> tm.TeamProject:
+    """只改传了的字段；description / icon / lead / 日期传 null 即清空。"""
+    row = _get_project(session, project_id)
+    if "title" in fields:
+        title = _str(fields, "title")
+        if not title:
+            raise TeamError("title must not be empty", "team_invalid")
+        row.title = title[:256]
+    if "description" in fields:
+        row.description = _str(fields, "description")
+    if "icon" in fields:
+        row.icon = _str(fields, "icon")[:256]
+    if "status" in fields:
+        row.status = _enum(_str(fields, "status"), "status", PROJECT_STATUSES)
+    if "priority" in fields:
+        row.priority = _enum(_str(fields, "priority"), "priority", PRIORITIES)
+    if "lead_type" in fields or "lead_id" in fields:
+        row.lead_type, row.lead_id = _lead(
+            session, row.space_id, fields.get("lead_type", row.lead_type), fields.get("lead_id", row.lead_id)
+        )
+    if "start_date" in fields:
+        row.start_date = _date(fields, "start_date")
+    if "due_date" in fields:
+        row.due_date = _date(fields, "due_date")
+    row.updated_at = iso()
+    session.flush()
+    _publish(session, "project:updated", {"project": project_view(session, row)}, row.space_id, actor_type, actor_id)
+    return row
+
+
+def delete_project(session: Session, ctx: TeamContext, project_id: str, *, actor_type: str, actor_id: str) -> None:
+    row = _get_project(session, project_id)
+    _require_delete_role(session, row.space_id, actor_type, actor_id)
+    # 任务、对话、自动化解除关联后保留；资源、置顶随项目删除（Multica DeleteProject）
+    for model in (tm.TeamIssue, tm.TeamChat, tm.TeamAutopilot):
+        session.execute(update(model).where(model.project_id == row.id).values(project_id=None))
+    session.execute(delete(tm.TeamProjectResource).where(tm.TeamProjectResource.project_id == row.id))
+    session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "project", tm.TeamPin.item_id == row.id))
+    space_id = row.space_id
+    session.delete(row)
+    _publish(session, "project:deleted", {"project_id": project_id}, space_id, actor_type, actor_id)
+
+
+def _insert_resource(
+    session: Session, project: tm.TeamProject, fields: Any, actor_id: str, position: int
 ) -> tm.TeamProjectResource:
-    if not isinstance(body, dict):
+    if not isinstance(fields, dict):
         raise TeamError("resource must be an object", "team_invalid")
-    kind = _str(body, "kind")
-    ref = normalize_resource_ref(session, project.space_id, kind, body.get("ref"))
+    kind = _str(fields, "kind")
+    ref = normalize_resource_ref(session, project.space_id, kind, fields.get("ref"))
     _check_duplicate(session, project.id, kind, ref)
-    if isinstance(body.get("position"), int):
-        position = body["position"]
+    if isinstance(fields.get("position"), int):
+        position = fields["position"]
     row = tm.TeamProjectResource(
         id=new_id("tpr"),
         project_id=project.id,
         space_id=project.space_id,
         kind=kind,
         ref_json=ref,
-        label=_str(body, "label")[:256],
+        label=_str(fields, "label")[:256],
         position=position,
-        created_by=user_id,
+        created_by=actor_id,
         created_at=iso(),
     )
     session.add(row)
@@ -358,8 +476,41 @@ def _add_resource(
     return row
 
 
-def _publish(session: Session, event: str, payload: dict[str, Any], space_id: str, user_id: str) -> None:
-    publish(session, event, payload, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+def add_resource(
+    session: Session, ctx: TeamContext, project_id: str, *, actor_type: str, actor_id: str, fields: dict[str, Any]
+) -> tm.TeamProjectResource:
+    project = _get_project(session, project_id)
+    row = _insert_resource(session, project, fields, actor_id, len(project_resources(session, project.id)))
+    _publish(session, "project_resource:created", {"project_id": project.id, "resource": resource_view(row)},
+             project.space_id, actor_type, actor_id)
+    return row
+
+
+def update_resource(
+    session: Session, ctx: TeamContext, resource_id: str, *, actor_type: str, actor_id: str, fields: dict[str, Any]
+) -> tm.TeamProjectResource:
+    """``ref`` 整体替换（重新校验），``kind`` 不能改。"""
+    row = _get_resource(session, resource_id)
+    if "ref" in fields:
+        ref = normalize_resource_ref(session, row.space_id, row.kind, fields["ref"])
+        _check_duplicate(session, row.project_id, row.kind, ref, exclude_id=row.id)
+        row.ref_json = ref
+    if "label" in fields:
+        row.label = _str(fields, "label")[:256]
+    if isinstance(fields.get("position"), int):
+        row.position = fields["position"]
+    session.flush()
+    _publish(session, "project_resource:updated", {"project_id": row.project_id, "resource": resource_view(row)},
+             row.space_id, actor_type, actor_id)
+    return row
+
+
+def remove_resource(session: Session, ctx: TeamContext, resource_id: str, *, actor_type: str, actor_id: str) -> None:
+    row = _get_resource(session, resource_id)
+    project_id, space_id = row.project_id, row.space_id
+    session.delete(row)
+    _publish(session, "project_resource:deleted", {"project_id": project_id, "resource_id": resource_id},
+             space_id, actor_type, actor_id)
 
 
 # ---------------------------------------------------------------------------
@@ -373,8 +524,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.services["projects"] = sys.modules[__name__]
     current_user = user_dependency(ctx)
 
+    def as_member(user: dict[str, Any]) -> dict[str, str]:
+        return {"actor_type": ACTOR_MEMBER, "actor_id": user["id"]}
+
     @router.get("/v1/spaces/{space_id}/projects")
-    def list_projects(
+    def list_projects_route(
         space_id: str,
         status: str | None = None,
         priority: str | None = None,
@@ -389,151 +543,69 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if priority:
                 stmt = stmt.where(tm.TeamProject.priority == priority)
             if q:
-                stmt = stmt.where(func.lower(tm.TeamProject.title).contains(q.strip().lower()))
+                stmt = stmt.where(func.lower(tm.TeamProject.title).contains(q.strip().lower(), autoescape=True))
             rows = list(session.scalars(stmt.order_by(tm.TeamProject.created_at.desc())))
             ids = [r.id for r in rows]
             stats, counts = _issue_stats(session, space_id, ids), _resource_counts(session, ids)
             return ok([_view(r, stats.get(r.id, (0, 0)), counts.get(r.id, 0)) for r in rows])
 
     @router.post("/v1/spaces/{space_id}/projects")
-    def create_project(
+    def create_project_route(
         space_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict[str, Any] = Depends(current_user)
     ) -> Any:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            title = _str(body, "title")
-            if not title:
-                raise TeamError("title is required", "team_invalid")
-            lead_type, lead_id = _lead(session, space_id, body.get("lead_type"), body.get("lead_id"))
-            now = iso()
-            row = tm.TeamProject(
-                id=new_id("tpj"),
-                space_id=space_id,
-                title=title[:256],
-                description=_str(body, "description"),
-                icon=_str(body, "icon")[:256],
-                status=_enum(_str(body, "status") or "planned", "status", PROJECT_STATUSES),
-                priority=_enum(_str(body, "priority") or "none", "priority", PRIORITIES),
-                lead_type=lead_type,
-                lead_id=lead_id,
-                start_date=_date(body, "start_date"),
-                due_date=_date(body, "due_date"),
-                created_by=user["id"],
-                created_at=now,
-                updated_at=now,
-            )
-            session.add(row)
-            session.flush()
-            resources = body.get("resources") or []
-            if not isinstance(resources, list):
-                raise TeamError("resources must be an array", "team_invalid")
-            added = [_add_resource(session, row, res, user["id"], i) for i, res in enumerate(resources)]
+            row = create_project(session, ctx, space_id=space_id, fields=body, **as_member(user))
             view = project_view(session, row)
-            _publish(session, "project:created", {"project": view}, space_id, user["id"])
-            for res in added:
-                _publish(session, "project_resource:created",
-                         {"project_id": row.id, "resource": resource_view(res)}, space_id, user["id"])
-            if added:
-                view = {**view, "resources": [resource_view(r) for r in added]}
+            if body.get("resources"):
+                view["resources"] = [resource_view(r) for r in project_resources(session, row.id)]
             return ok(view)
 
     @router.get("/v1/projects/{project_id}")
-    def get_project(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+    def get_project_route(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
         with ctx.session() as session:
             return ok(project_view(session, _load_project(session, project_id, user["id"])))
 
     @router.api_route("/v1/projects/{project_id}", methods=["PUT", "PATCH"])
-    def update_project(
+    def update_project_route(
         project_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict[str, Any] = Depends(current_user)
     ) -> Any:
         with ctx.session() as session:
-            row = _load_project(session, project_id, user["id"])
-            if "title" in body:
-                title = _str(body, "title")
-                if not title:
-                    raise TeamError("title must not be empty", "team_invalid")
-                row.title = title[:256]
-            if "description" in body:
-                row.description = _str(body, "description")
-            if "icon" in body:
-                row.icon = _str(body, "icon")[:256]
-            if "status" in body:
-                row.status = _enum(_str(body, "status"), "status", PROJECT_STATUSES)
-            if "priority" in body:
-                row.priority = _enum(_str(body, "priority"), "priority", PRIORITIES)
-            if "lead_type" in body or "lead_id" in body:
-                row.lead_type, row.lead_id = _lead(
-                    session, row.space_id, body.get("lead_type", row.lead_type), body.get("lead_id", row.lead_id)
-                )
-            if "start_date" in body:
-                row.start_date = _date(body, "start_date")
-            if "due_date" in body:
-                row.due_date = _date(body, "due_date")
-            row.updated_at = iso()
-            session.flush()
-            view = project_view(session, row)
-            _publish(session, "project:updated", {"project": view}, row.space_id, user["id"])
-            return ok(view)
+            _load_project(session, project_id, user["id"])
+            return ok(project_view(session, update_project(session, ctx, project_id, fields=body, **as_member(user))))
 
     @router.delete("/v1/projects/{project_id}")
-    def delete_project(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+    def delete_project_route(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
         with ctx.session() as session:
-            row = _load_project(session, project_id, user["id"])
-            require_admin(session, row.space_id, user["id"])
-            # 任务、对话、自动化解除关联后保留；资源、置顶随项目删除（Multica DeleteProject）
-            for model in (tm.TeamIssue, tm.TeamChat, tm.TeamAutopilot):
-                session.execute(update(model).where(model.project_id == row.id).values(project_id=None))
-            session.execute(delete(tm.TeamProjectResource).where(tm.TeamProjectResource.project_id == row.id))
-            session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "project", tm.TeamPin.item_id == row.id))
-            space_id = row.space_id
-            session.delete(row)
-            _publish(session, "project:deleted", {"project_id": project_id}, space_id, user["id"])
+            _load_project(session, project_id, user["id"])
+            delete_project(session, ctx, project_id, **as_member(user))
             return ok({"id": project_id, "deleted": True})
 
     @router.get("/v1/projects/{project_id}/resources")
-    def list_resources(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+    def list_resources_route(project_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
         with ctx.session() as session:
             row = _load_project(session, project_id, user["id"])
             return ok([resource_view(r) for r in project_resources(session, row.id)])
 
     @router.post("/v1/projects/{project_id}/resources")
-    def create_resource(
+    def create_resource_route(
         project_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict[str, Any] = Depends(current_user)
     ) -> Any:
         with ctx.session() as session:
-            project = _load_project(session, project_id, user["id"])
-            res = _add_resource(session, project, body, user["id"], len(project_resources(session, project.id)))
-            view = resource_view(res)
-            _publish(session, "project_resource:created", {"project_id": project.id, "resource": view},
-                     project.space_id, user["id"])
-            return ok(view)
+            _load_project(session, project_id, user["id"])
+            return ok(resource_view(add_resource(session, ctx, project_id, fields=body, **as_member(user))))
 
     @router.api_route("/v1/project-resources/{resource_id}", methods=["PUT", "PATCH"])
-    def update_resource(
+    def update_resource_route(
         resource_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict[str, Any] = Depends(current_user)
     ) -> Any:
         with ctx.session() as session:
-            row = _load_resource(session, resource_id, user["id"])
-            if "ref" in body:
-                ref = normalize_resource_ref(session, row.space_id, row.kind, body["ref"])
-                _check_duplicate(session, row.project_id, row.kind, ref, exclude_id=row.id)
-                row.ref_json = ref
-            if "label" in body:
-                row.label = _str(body, "label")[:256]
-            if isinstance(body.get("position"), int):
-                row.position = body["position"]
-            session.flush()
-            view = resource_view(row)
-            _publish(session, "project_resource:updated", {"project_id": row.project_id, "resource": view},
-                     row.space_id, user["id"])
-            return ok(view)
+            _load_resource(session, resource_id, user["id"])
+            return ok(resource_view(update_resource(session, ctx, resource_id, fields=body, **as_member(user))))
 
     @router.delete("/v1/project-resources/{resource_id}")
-    def delete_resource(resource_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
+    def delete_resource_route(resource_id: str, user: dict[str, Any] = Depends(current_user)) -> Any:
         with ctx.session() as session:
-            row = _load_resource(session, resource_id, user["id"])
-            project_id, space_id = row.project_id, row.space_id
-            session.delete(row)
-            _publish(session, "project_resource:deleted", {"project_id": project_id, "resource_id": resource_id},
-                     space_id, user["id"])
+            _load_resource(session, resource_id, user["id"])
+            remove_resource(session, ctx, resource_id, **as_member(user))
             return ok({"id": resource_id, "deleted": True})
