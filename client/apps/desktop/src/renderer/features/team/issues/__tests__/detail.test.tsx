@@ -35,6 +35,7 @@ vi.mock('../catalog', async (orig) => ({
 }));
 
 import { TeamApiError } from '../../api';
+import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { CommentComposer, linkIssueRefs, mentionQueryAt } from '../detail/CommentComposer';
 import { ExecutionLog } from '../detail/ExecutionLog';
 import { mergeHandoffs, Timeline } from '../detail/Timeline';
@@ -96,6 +97,8 @@ function run(over: Partial<TeamRun>): TeamRun {
 }
 
 beforeEach(() => {
+  localStorage.clear();
+  resetCommentDraftsForTest();
   post.mockReset();
   get.mockReset();
   get.mockResolvedValue([]);
@@ -211,13 +214,15 @@ describe('CommentComposer', () => {
     const box = screen.getByLabelText('comment.placeholder') as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'hey @Ev', selectionStart: 7 } });
     fireEvent.mouseDown(screen.getByRole('option', { name: /@Eve/ }));
-    expect(box.value).toBe('hey [@Eve](mention://employee/e1) ');
+    // 框里显示 chip 文字，发出去是结构化提及
+    expect(box.value).toBe('hey @Eve ');
+    expect(document.querySelector('[data-mention="employee"]')?.textContent).toBe('@Eve');
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
     });
     await waitFor(() => expect(document.querySelector('[data-outcome="queued"]')).toBeTruthy());
     const send = post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments');
-    expect(send?.[1]).toMatchObject({ content: 'hey [@Eve](mention://employee/e1) ', suppress_employee_ids: [] });
+    expect(send?.[1]).toMatchObject({ content: 'hey [@Eve](mention://employee/e1)', suppress_employee_ids: [] });
   });
 });
 
@@ -241,7 +246,7 @@ describe('CommentComposer quick actions', () => {
     await act(async () => {
       fireEvent.mouseDown(option);
     });
-    await waitFor(() => expect(box.value).toBe('note [@Eve](mention://employee/e1) please review'));
+    await waitFor(() => expect(box.value).toBe('note @Eve please review'));
     expect(post).not.toHaveBeenCalledWith('/team/v1/issues/i1/comments', expect.anything());
   });
 });

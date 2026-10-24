@@ -368,6 +368,11 @@ interface MarkdownRendererProps {
    * 方案 A 的安全前提)。
    */
   emitSourceLines?: boolean;
+  /**
+   * 调用方接管某些链接的渲染（Team 的提及 chip）：返回 null / undefined 走默认链接。
+   * href 是 urlTransform 之后的值。
+   */
+  renderLink?: (href: string, children: ReactNode) => ReactNode | null | undefined;
 }
 
 function parseSessionCardHref(href: string): {
@@ -1715,6 +1720,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   currentSessionTitle,
   allowPrivilegedLinks = true,
   emitSourceLines = false,
+  renderLink,
 }: MarkdownRendererProps) {
   // Cap markdown re-parse + syntax highlight cost during streaming.
   // Static callers (TextLightbox) leave isStreaming undefined → false,
@@ -1877,6 +1883,8 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       //   image-local → ImageLightbox via file:// URL
       //   text-local  → TextLightbox with the absolute filesystem path
       a: ({ children, href, ...props }) => {
+        const custom = href ? renderLink?.(href, children) : null;
+        if (custom) return custom;
         // Strip className/node before spreading: react-markdown v10 doesn't
         // currently inject className on <a>, but relying on that is fragile.
         // Explicit drop guarantees our link styling is never overridden by an
@@ -1959,6 +1967,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       currentSessionTitle,
       allowPrivilegedLinks,
       remoteMediaOrigin,
+      renderLink,
     ],
   );
 

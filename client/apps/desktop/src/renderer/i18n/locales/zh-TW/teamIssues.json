@@ -252,5 +252,26 @@
   },
   "quickAction": {
     "label": "快捷操作"
+  },
+  "annotation": {
+    "add": "加入回覆",
+    "addComment": "加入評論",
+    "confirmAdd": "新增批註",
+    "save": "儲存批註",
+    "noteLabel": "批註",
+    "notePlaceholder": "新增意見…",
+    "count_one": "{{count}} 則批註",
+    "count_other": "{{count}} 則批註",
+    "quoteLimit": "每次最多選取 {{count}} 個字元。",
+    "countLimit": "一則評論最多包含 {{count}} 則批註。",
+    "remove": "移除第 {{number}} 則批註",
+    "edit": "編輯批註 {{number}}",
+    "sourceChanged": "原文已變更或無法使用，已保留你儲存的引用。",
+    "targetDeleted": "回覆目標已刪除。請移除此草稿中的全部批註，再選取仍存在的評論文字重新新增批註。",
+    "selectionFailed": "無法取得選取的文字。請在同一則評論或任務描述內重新選取後再試。"
+  },
+  "timeline": {
+    "loadMore": "載入更早的動態",
+    "loading": "載入中…"
   }
 }

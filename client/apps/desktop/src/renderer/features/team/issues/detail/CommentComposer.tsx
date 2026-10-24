@@ -4,6 +4,8 @@
  * 有数字员工正在这个任务上运行、且这条评论会路由给它时，提供「织进当前这一轮」（steer_run_ids）。
  * 发送后显示每个目标的触发结果（trigger_outcomes）。
  * `/` 菜单列出快捷操作，选中把渲染好的请求放进草稿（不直接发出）。
+ * 提及在输入框里显示成 chip（comments/mentionText：框里是 `@名字`，发送时换回结构化链接），任务 chip 可点开任务。
+ * 草稿（正文 + 批注）存本机，刷新可恢复；有批注时上方显示批注计数，发送时拼成引用 + 意见 + 整体回复。
  */
 import { AtSign, Send, Zap } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -12,6 +14,11 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
+import { composeAnnotatedReply, hasReplyIntent } from '../../comments/annotations';
+import { commentDrafts, draftKeys, useCommentDraft } from '../../comments/drafts';
+import { MentionChip } from '../../comments/MentionChip';
+import { fromMarkdown, MENTION_TEST_RE, splitMentions, toMarkdown, tokenText, type MentionToken } from '../../comments/mentionText';
+import { ReplyAnnotations } from '../../comments/ReplyAnnotations';
 import { useQuickActionSlash, type SlashMatch } from '../../quick-actions/useQuickActionSlash';
 import { AttachmentDraft, type UploadedBlob } from '../attachments';
 import { useIssueCatalog } from '../catalog';
@@ -36,6 +43,9 @@ interface MentionOption {
   label: string;
   hint?: string;
 }
+
+const COMPOSER_TEXT = 'block min-h-[72px] w-full resize-y whitespace-pre-wrap break-words bg-transparent p-3 text-sm outline-none [scrollbar-gutter:stable]';
+const CHIP_BG = 'rounded-sm bg-[color-mix(in_srgb,var(--accent-cta-bg)_18%,transparent)]';
 
 /** 光标前的 `@词`；返回 [起点, 查询词] */
 export function mentionQueryAt(text: string, caret: number): [number, string] | null {
@@ -75,18 +85,29 @@ export function CommentComposer({
   autoFocus,
   onSent,
   onCancel,
+  canReplyTo,
 }: {
   issue: TeamIssue;
   runs: TeamRun[];
+  /** 讨论根；草稿按它分键，批注可以把实际回复目标定到讨论里的某条回复 */
   parentId?: string;
   autoFocus?: boolean;
   onSent?: (comment: TeamComment) => void;
   onCancel?: () => void;
+  canReplyTo?: (commentId: string) => boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const box = useRef<HTMLTextAreaElement>(null);
-  const [content, setContent] = useState('');
+  const overlay = useRef<HTMLDivElement>(null);
+  const draftKey = parentId ? draftKeys.reply(issue.space_id, issue.id, parentId) : draftKeys.new(issue.space_id, issue.id);
+  const draft = useCommentDraft(draftKey);
+  const [{ text: content, tokens }, setValue] = useState(() => fromMarkdown(commentDrafts.get(draftKey).content));
+  const setContent = (text: string, extra: MentionToken[] = tokens) => setValue({ text, tokens: extra });
+  const markdown = useMemo(() => toMarkdown(content, tokens), [content, tokens]);
+  const annotations = draft.annotations;
+  const replyParent = draft.replyTarget?.commentId ?? parentId;
+  const targetGone = Boolean(draft.replyTarget && canReplyTo && !canReplyTo(draft.replyTarget.commentId));
   const [files, setFiles] = useState<UploadedBlob[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -102,24 +123,28 @@ export function CommentComposer({
   const [slashAt, setSlashAt] = useState<SlashMatch | null>(null);
   const slashItems = slashAt ? quick.candidates(slashAt.query) : [];
   const prefix = issue.identifier.split('-')[0] ?? '';
+  const segments = useMemo(() => splitMentions(content, tokens), [content, tokens]);
+
+  useEffect(() => commentDrafts.setContent(draftKey, markdown), [draftKey, markdown]);
 
   // 触发预览（第 9 项；接口没上线时整块不显示）
   useEffect(() => {
     if (previewOff) return;
-    if (!content.trim() || isNote(content)) {
+    const body = composeAnnotatedReply(markdown, annotations);
+    if (!body.trim() || isNote(body)) {
       setPreview(null);
       return;
     }
     const h = setTimeout(() => {
       teamApi
-        .post<Preview>(`/team/v1/issues/${issue.id}/comments/trigger-preview`, { content, parent_id: parentId ?? null })
+        .post<Preview>(`/team/v1/issues/${issue.id}/comments/trigger-preview`, { content: body, parent_id: replyParent ?? null })
         .then(setPreview)
         .catch((e) => {
           if (decodeTeamError(e).status === 404) setPreviewOff(true);
         });
     }, 350);
     return () => clearTimeout(h);
-  }, [content, issue.id, parentId, previewOff]);
+  }, [markdown, annotations, issue.id, replyParent, previewOff]);
 
   // @ 弹层里的任务搜索
   useEffect(() => {
@@ -158,22 +183,37 @@ export function CommentComposer({
     return [...all, ...issues].slice(0, 12);
   }, [mention, catalog, issueHits, issue.id, t]);
 
-  const insertMention = (o: MentionOption) => {
-    if (!mention) return;
-    const caret = box.current?.selectionStart ?? content.length;
-    const md = `${mentionMarkdown(o.kind, o.id, o.label)} `;
-    const next = content.slice(0, mention.start) + md + content.slice(caret);
-    setContent(next);
-    setMention(null);
+  const placeCaret = (pos: number) =>
     requestAnimationFrame(() => {
-      const pos = mention.start + md.length;
       box.current?.focus();
       box.current?.setSelectionRange(pos, pos);
     });
+
+  const insertMention = (o: MentionOption) => {
+    if (!mention) return;
+    const caret = box.current?.selectionStart ?? content.length;
+    const token: MentionToken = { kind: o.kind, id: o.id, label: o.label.replace(/[[\]]/g, '') };
+    const chip = `${tokenText(token)} `;
+    setContent(content.slice(0, mention.start) + chip + content.slice(caret), [...tokens, token]);
+    setMention(null);
+    placeCaret(mention.start + chip.length);
   };
 
-  const onInput = (value: string, caret: number) => {
-    setContent(value);
+  /** 粘贴 / 快捷操作带进来的结构化提及换成 chip，光标跟着挪 */
+  const absorb = (value: string, caret: number): [string, number] => {
+    if (!MENTION_TEST_RE.test(value)) {
+      setContent(value);
+      return [value, caret];
+    }
+    const next = fromMarkdown(value, tokens);
+    const pos = fromMarkdown(value.slice(0, caret)).text.length;
+    setContent(next.text, next.tokens);
+    placeCaret(pos);
+    return [next.text, pos];
+  };
+
+  const onInput = (raw: string, rawCaret: number) => {
+    const [value, caret] = absorb(raw, rawCaret);
     setOutcomes(null);
     const q = mentionQueryAt(value, caret);
     setMention(q ? { start: q[0], query: q[1] } : null);
@@ -188,32 +228,40 @@ export function CommentComposer({
     setSlashAt(null);
     const next = await quick.pick(action, content, match);
     if (!next) return;
-    setContent(next.text);
-    requestAnimationFrame(() => {
-      box.current?.focus();
-      box.current?.setSelectionRange(next.caret, next.caret);
-    });
+    const [, caret] = absorb(next.text, next.caret);
+    placeCaret(caret);
+  };
+
+  /** 退格删 chip 整个删 */
+  const deleteChip = (caret: number): boolean => {
+    const seg = segments.find((x) => x.token && x.start + x.text.length === caret);
+    if (!seg) return false;
+    setContent(content.slice(0, seg.start) + content.slice(caret));
+    placeCaret(seg.start);
+    return true;
   };
 
   const triggered = (preview?.employees ?? []).filter((e) => !suppressed.has(e.id));
+  const canSend = hasReplyIntent(content, annotations) && !busy && !targetGone;
   /** 正在这个任务上 running、且这条评论会路由给它的运行 → 可以插话 */
   const steerRun = files.length
     ? undefined
     : runs.find((r) => r.status === 'running' && triggered.some((e) => e.id === r.employee_id));
 
   const send = async () => {
-    if (!content.trim() || busy) return;
+    if (!canSend) return;
     setBusy(true);
     try {
-      const body = await linkIssueRefs(content, prefix, issue.space_id);
+      const body = composeAnnotatedReply(await linkIssueRefs(markdown, prefix, issue.space_id), annotations);
       const comment = await teamApi.post<TeamComment>(`/team/v1/issues/${issue.id}/comments`, {
         content: body,
-        parent_id: parentId ?? null,
+        parent_id: replyParent ?? null,
         attachment_ids: files.map((f) => f.id),
         suppress_employee_ids: [...suppressed],
         steer_run_ids: steerRun && steer ? [steerRun.id] : [],
       });
-      setContent('');
+      commentDrafts.clear(draftKey);
+      setContent('', []);
       setSlashAt(null);
       setFiles([]);
       setPreview(null);
@@ -232,16 +280,26 @@ export function CommentComposer({
     catalog.actorName(o.target_type === 'squad' ? 'squad' : 'employee', o.target_id) || o.target_id;
 
   return (
-    <div className="relative rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
+    <div className="relative rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]" data-comment-draft={draftKey}>
+      <ReplyAnnotations draftKey={draftKey} annotations={annotations} disabled={busy} />
+      <div className="relative">
       <textarea
         ref={box}
         autoFocus={autoFocus}
         aria-label={parentId ? t('comment.replyPlaceholder') : t('comment.placeholder')}
         placeholder={parentId ? t('comment.replyPlaceholder') : t('comment.placeholder')}
-        className="block min-h-[72px] w-full resize-y bg-transparent p-3 text-sm outline-none"
+        className={COMPOSER_TEXT}
         value={content}
         onChange={(e) => onInput(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+        onScroll={(e) => {
+          if (overlay.current) overlay.current.scrollTop = e.currentTarget.scrollTop;
+        }}
         onKeyDown={(e) => {
+          const el = e.currentTarget;
+          if (e.key === 'Backspace' && el.selectionStart === el.selectionEnd && deleteChip(el.selectionStart)) {
+            e.preventDefault();
+            return;
+          }
           if (mention && options.length) {
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
               e.preventDefault();
@@ -283,6 +341,23 @@ export function CommentComposer({
           if (e.key === 'Escape' && onCancel) onCancel();
         }}
       />
+      {segments.some((x) => x.token) && (
+        // 提及 chip 底色层：和输入框同字体同换行，文字透明；任务 chip 可点
+        <div ref={overlay} aria-hidden className={cn(COMPOSER_TEXT, 'pointer-events-none absolute inset-0 overflow-hidden text-transparent')}>
+          {segments.map((x) =>
+            x.token?.kind === 'issue' ? (
+              <MentionChip key={x.start} kind="issue" id={x.token.id} label={x.text} className={cn(CHIP_BG, 'pointer-events-auto')} />
+            ) : x.token ? (
+              <span key={x.start} className={CHIP_BG} data-mention={x.token.kind}>
+                {x.text}
+              </span>
+            ) : (
+              <span key={x.start}>{x.text}</span>
+            ),
+          )}
+        </div>
+      )}
+      </div>
       {mention && options.length > 0 && (
         <div role="listbox" aria-label={t('mention.label')} className="absolute bottom-full left-2 z-[10001] mb-1 w-72 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
           {options.map((o, i) => (
@@ -364,6 +439,7 @@ export function CommentComposer({
         <AttachmentDraft spaceId={issue.space_id} value={files} onChange={setFiles} />
         {isNote(content) && <span className="text-xs text-[var(--text-tertiary)]">{t('comment.noteHint')}</span>}
         <span className="flex-1" />
+        {targetGone && <span className="text-xs text-[var(--error-fg)]">{t('annotation.targetDeleted')}</span>}
         {error && <span className="text-xs text-[var(--error-fg)]">{error}</span>}
         {onCancel && (
           <button type="button" className="h-7 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]" onClick={onCancel}>
@@ -373,7 +449,7 @@ export function CommentComposer({
         <button
           type="button"
           aria-label={t('comment.send')}
-          disabled={!content.trim() || busy}
+          disabled={!canSend}
           className="flex h-7 items-center gap-1 rounded-md bg-[var(--accent-cta-bg)] px-2 text-xs text-[var(--accent-pure-cta-fg)] disabled:opacity-50"
           onClick={() => void send()}
         >

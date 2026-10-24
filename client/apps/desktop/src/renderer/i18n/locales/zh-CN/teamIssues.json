@@ -252,5 +252,26 @@
   },
   "quickAction": {
     "label": "快捷操作"
+  },
+  "annotation": {
+    "add": "加入回复",
+    "addComment": "加入评论",
+    "confirmAdd": "添加批注",
+    "save": "保存批注",
+    "noteLabel": "批注",
+    "notePlaceholder": "添加意见…",
+    "count_one": "{{count}} 条批注",
+    "count_other": "{{count}} 条批注",
+    "quoteLimit": "每次最多选择 {{count}} 个字符。",
+    "countLimit": "一条评论最多包含 {{count}} 条批注。",
+    "remove": "移除第 {{number}} 条批注",
+    "edit": "编辑批注 {{number}}",
+    "sourceChanged": "原文已更改或不可用，已保留你保存的引用。",
+    "targetDeleted": "回复目标已删除。请移除此草稿中的全部批注，再选择仍存在的评论文字重新添加批注。",
+    "selectionFailed": "未能获取选中文字。请在同一条评论或任务描述内重新选择后再试。"
+  },
+  "timeline": {
+    "loadMore": "加载更早的动态",
+    "loading": "加载中…"
   }
 }

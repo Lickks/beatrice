@@ -1,0 +1,32 @@
+/**
+ * 任务描述（只读渲染）的选区批注：工具条「加入评论」，批注进任务底部新评论的草稿，发送后开一条新讨论。
+ */
+import { useMemo, type RefObject } from 'react';
+
+import { useIssueCatalog } from '../issues/catalog';
+import { TeamMarkdown } from '../issues/mentions';
+import type { TeamIssue } from '../issues/types';
+import { DESCRIPTION_SOURCE_PREFIX } from './annotations';
+import { draftKeys } from './drafts';
+import { useCommentAnnotations } from './useCommentAnnotations';
+
+export function AnnotatableDescription({ issue }: { issue: TeamIssue }) {
+  const catalog = useIssueCatalog();
+  const sourceId = `${DESCRIPTION_SOURCE_PREFIX}${issue.id}`;
+  const sources = useMemo(
+    () => [{ id: sourceId, name: catalog.actorName(issue.creator_type, issue.creator_id), revision: issue.revision }],
+    [sourceId, catalog, issue.creator_type, issue.creator_id, issue.revision],
+  );
+  const annotate = useCommentAnnotations({ draftKey: draftKeys.new(issue.space_id, issue.id), sources, forComment: true });
+  return (
+    <div ref={annotate.cardRef as RefObject<HTMLDivElement>} {...annotate.captureProps}>
+      <div data-comment-content={sourceId}>
+        <TeamMarkdown content={issue.description} />
+      </div>
+      {/* 浮层是 portal，但 React 事件仍会冒泡到外面「点击编辑描述」的容器 */}
+      <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+        {annotate.popup}
+      </div>
+    </div>
+  );
+}
