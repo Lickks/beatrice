@@ -11,6 +11,7 @@ import { bareModelId } from '../awb/reconcileSessionModel.js';
 import { isAwbBackedSession } from '../../shared/awbProfile.js';
 import { AWB_PROVIDER_ID, toAwbCatalogAgent } from '../../shared/awbRemoteCatalog.js';
 import { parseScheduledModelBaseline, type ScheduledModelBaseline } from '../../shared/scheduledModelBaseline.js';
+import { throwIpcError } from '../utils/ipcValidate.js';
 
 /** A saved automation choice, applied only while its target's send lock is held. */
 export interface ScheduledModelSelection {
@@ -105,11 +106,11 @@ export function assertScheduledHarnessSupported(
   agentKind: AgentKind | undefined,
 ): void {
   if (target?.status !== 'active' || !agentKind || target.agentKind === agentKind) return;
-  if (
-    (target.remoteHostId && !isAwbBackedSession(target.workingDir, target.remoteHostId)) ||
-    target.orcaRole
-  ) {
-    throw new Error('SSH and Orca automation targets must keep their current Harness');
+  if (target.remoteHostId && !isAwbBackedSession(target.workingDir, target.remoteHostId)) {
+    throwIpcError('SSH_HARNESS_SWITCH_UNSUPPORTED', 'SSH automation targets must keep their current Harness');
+  }
+  if (target.orcaRole) {
+    throw new Error('Orca automation targets must keep their current Harness');
   }
 }
 
@@ -137,7 +138,7 @@ export function resolveScheduledModelSelection(
   const provider = providers.find((candidate) => candidate.id === providerId);
   const model = findCatalogModel(provider, selection.model, selection.agentKind, { exact: true });
   if (!provider?.connected || !model) {
-    throw new Error(`Scheduled model "${selection.model}" is unavailable from provider "${providerId ?? 'default'}"`);
+    throwIpcError('MODEL_SELECTION_UNAVAILABLE', `Scheduled model "${selection.model}" is unavailable from provider "${providerId ?? 'default'}"`);
   }
   return {
     ...selection,
@@ -162,7 +163,7 @@ export function resolveAwbScheduledModelSelection(
   }
   const bare = bareModelId(selection.model);
   if (catalogModelIds?.length && !catalogModelIds.some((id) => id === selection.model || id === bare)) {
-    throw new Error(`Scheduled model "${selection.model}" is unavailable from provider "${AWB_PROVIDER_ID}"`);
+    throwIpcError('MODEL_SELECTION_UNAVAILABLE', `Scheduled model "${selection.model}" is unavailable from provider "${AWB_PROVIDER_ID}"`);
   }
   return { ...selection, providerId: selection.providerId ?? AWB_PROVIDER_ID };
 }
@@ -193,7 +194,7 @@ export async function applyScheduledModelSelection(
     // The switch commits model / provider / effort / Fast for the new engine. Same-engine
     // model, effort and provider changes go through the runner's bound-session path.
     const result = await deps.switchHarness(resolved);
-    if (!result.engineReady || result.retryPending) throw new Error('Scheduled Harness switch did not become ready');
+    if (!result.engineReady || result.retryPending) throwIpcError('HARNESS_SWITCH_NOT_READY', 'Scheduled Harness switch did not become ready');
   }
   return resolved;
 }

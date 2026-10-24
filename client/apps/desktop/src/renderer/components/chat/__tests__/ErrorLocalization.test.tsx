@@ -64,7 +64,7 @@ describe.each(SUPPORTED_LOCALES)('error presentation in %s', (locale) => {
     expect(screen.queryByText(locales[locale].chat.errorBanner.networkShowRaw)).toBeNull();
   });
 
-  it.each(['REMOTE_PROVIDER_UNSUPPORTED', 'DEVICE_LINK_MEDIA_TRANSFER_FAILED'] as const)(
+  it.each(['REMOTE_PROVIDER_UNSUPPORTED', 'DEVICE_LINK_MEDIA_TRANSFER_FAILED', 'SSH_HARNESS_SWITCH_UNSUPPORTED', 'MODEL_SELECTION_UNAVAILABLE', 'HARNESS_SWITCH_NOT_READY'] as const)(
     'preserves curated %s guidance in history and follows language changes',
     async (code: RemoteCode) => {
       const i18n = await makeI18n(locale);

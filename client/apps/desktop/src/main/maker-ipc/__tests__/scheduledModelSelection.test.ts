@@ -162,7 +162,7 @@ describe('saved automation model selection at dispatch', () => {
   it('fails when the target Harness did not become ready', async () => {
     const deps = fixture();
     deps.switchHarness.mockResolvedValue({ engineReady: false });
-    await expect(applyScheduledModelSelection(selection, deps)).rejects.toThrow('did not become ready');
+    await expect(applyScheduledModelSelection(selection, deps)).rejects.toThrow('[HARNESS_SWITCH_NOT_READY]');
   });
 
   it('resolves omitted effort before the Harness switch', async () => {
@@ -177,7 +177,7 @@ describe('saved automation model selection at dispatch', () => {
   it('leaves the target untouched when the saved provider is unavailable', async () => {
     const deps = fixture();
     deps.resolveSelection.mockImplementation(async (choice) => resolveScheduledModelSelection(choice, [provider('other')]));
-    await expect(applyScheduledModelSelection(selection, deps)).rejects.toThrow('unavailable');
+    await expect(applyScheduledModelSelection(selection, deps)).rejects.toThrow('[MODEL_SELECTION_UNAVAILABLE]');
     expect(deps.switchHarness).not.toHaveBeenCalled();
   });
   it('clears stale Fast before switching Harness', async () => {
@@ -192,7 +192,7 @@ describe('saved automation model selection at dispatch', () => {
     const deps = { ...fixture(), getTarget: vi.fn(async () => ({
       agentKind: 'codex' as const, status: 'active', remoteHostId: 'ssh-host',
     })) };
-    await expect(applyScheduledModelSelection(selection, deps)).rejects.toThrow('current Harness');
+    await expect(applyScheduledModelSelection(selection, deps)).rejects.toThrow('[SSH_HARNESS_SWITCH_UNSUPPORTED]');
     expect(deps.resolveSelection).not.toHaveBeenCalled();
     expect(deps.switchHarness).not.toHaveBeenCalled();
   });
@@ -266,7 +266,7 @@ describe('AWB-backed targets resolve against the Server catalog', () => {
   it('matches 1M variants by bare id and rejects models outside the catalog', () => {
     const choice = { agentKind: 'claude-code' as const, model: 'opus-x[1m]', providerId: 'awb-server', effort: null, fastMode: false };
     expect(resolveAwbScheduledModelSelection(choice, ['opus-x']).model).toBe('opus-x[1m]');
-    expect(() => resolveAwbScheduledModelSelection(choice, ['sonnet-y'])).toThrow('unavailable');
+    expect(() => resolveAwbScheduledModelSelection(choice, ['sonnet-y'])).toThrow('[MODEL_SELECTION_UNAVAILABLE]');
   });
   it('does not judge before the Server catalog has been read', () => {
     const choice = { agentKind: 'codex' as const, model: 'gpt-5.5', providerId: null, effort: null, fastMode: false };
