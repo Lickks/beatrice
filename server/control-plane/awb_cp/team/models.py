@@ -30,12 +30,15 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
 from awb_cp.models import _TABLE_ARGS, ControlBase
 
 ID = String(64)
 TS = String(40)
+#: 超过 64KB 的正文（MySQL TEXT 只有 64KB）
+_LONG_TEXT = Text().with_variant(MEDIUMTEXT(), "mysql")
 
 
 def _id(primary: bool = False, nullable: bool = False) -> Any:
@@ -613,8 +616,8 @@ class TeamSkill(ControlBase):
     space_id: Mapped[str] = _id()
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    #: SKILL.md 正文
-    content: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: SKILL.md 正文（常见 50–200KB，MySQL 用 MEDIUMTEXT）
+    content: Mapped[str] = mapped_column(_LONG_TEXT, nullable=False, default="")
     #: {"origin": {type, source_url, ...}}
     config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     created_by: Mapped[str] = _id()
@@ -629,7 +632,7 @@ class TeamSkillFile(ControlBase):
     id: Mapped[str] = _id(primary=True)
     skill_id: Mapped[str] = _id()
     path: Mapped[str] = mapped_column(String(512), nullable=False)
-    content: Mapped[str] = mapped_column(Text, nullable=False)
+    content: Mapped[str] = mapped_column(_LONG_TEXT, nullable=False)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 

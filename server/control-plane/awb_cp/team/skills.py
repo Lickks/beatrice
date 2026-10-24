@@ -1,11 +1,1133 @@
-"""占位：由对应建设项实现（见 docs/plans/数字员工协作-契约.md）。"""
+"""第 12 项：Skills。行为照 Multica skills（``handler/skill*.go``、``runtime_local_skills.go``）。
+
+团队空间级 skill = ``SKILL.md`` 正文 + 支持文件，挂给多个数字员工；领运行时由 :class:`SkillsService` 打成
+领取包的 ``skills``，节点落到数字员工工位的原生 skills 目录（``awb_node/team/runner.py``）。
+
+- ``GET    /team/v1/spaces/{id}/skills``                     列表（不带正文）
+- ``POST   /team/v1/spaces/{id}/skills``                     手动新建 ``{name, description?, content?, files?}``
+- ``POST   /team/v1/spaces/{id}/skills/import``              导入 ``{blob_id | url, on_conflict?}``（zip/.skill 包、GitHub / Skills.sh / ClawHub）
+- ``POST   /team/v1/spaces/{id}/skills/import-local``        从数字员工工位复制 ``{employee_id, path, name?, description?, on_conflict?}``
+- ``GET    /team/v1/employees/{id}/local-skills``            数字员工工位里已有的 skill（~/.claude/skills、~/.codex/skills、~/.agents/skills）
+- ``GET|PUT|DELETE /team/v1/skills/{id}``                    详情（带正文、文件、挂载的数字员工）/ 改 / 删（创建者、空间 owner/admin）
+- ``POST   /team/v1/skills/{id}/refresh``                    从来源更新（GitHub / Skills.sh / ClawHub 导入的）
+- ``GET    /team/v1/skills/{id}/files``、``PUT .../files`` ``{path, content}``、``DELETE .../files/{file_id}``
+- ``GET|PUT /team/v1/employees/{id}/skills``、``POST .../skills/add``、``PUT .../skills/{skill_id}/enabled``、
+  ``DELETE .../skills/{skill_id}``                            挂载（能管这个数字员工的人）；从下一次运行生效
+
+实时：``skill:created|updated|deleted``；挂载变化发 ``employee:updated``。
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import io
+import json
+import os
+import posixpath
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from dataclasses import dataclass, field
+from typing import Any, Callable
 
-from awb_cp.team.core import TeamContext
+from fastapi import APIRouter, Body, Depends
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from awb_cp.team import models as tm
+from awb_cp.team.blobs import blob_path
+from awb_cp.team.core import (
+    ACTOR_EMPLOYEE,
+    ACTOR_MEMBER,
+    ROLE_ADMIN,
+    ROLE_OWNER,
+    RunIdentity,
+    TeamConflict,
+    TeamContext,
+    TeamError,
+    TeamForbidden,
+    TeamNotFound,
+    can_manage_employee,
+    can_view_employee,
+    display_name,
+    iso,
+    member_role,
+    new_id,
+    ok,
+    publish,
+    require_member,
+    user_dependency,
+)
+
+RESERVED_PATH = "SKILL.md"
+MAX_NAME = 128
+MAX_PATH = 512
+#: 照 Multica：单文件 1 MiB、支持文件合计 8 MiB、最多 256 个；上传的压缩包 16 MiB
+MAX_FILE_BYTES = 1 << 20
+MAX_TOTAL_BYTES = 8 << 20
+MAX_FILES = 256
+MAX_ARCHIVE_BYTES = 16 << 20
+ON_CONFLICT = ("fail", "overwrite", "rename", "skip")
+MAX_RENAME = 50
+#: 能「从来源更新」的来源（手动、压缩包、工位复制的没有托管来源）
+REFRESHABLE = ("github", "skills_sh", "clawhub")
+#: 从 URL 导入的总时限：一次导入不做长链路
+URL_IMPORT_DEADLINE = 60.0
+CLAWHUB_API = "https://clawhub.ai/api/v1"
+
+_BINARY_EXT = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".ico", ".heic",
+    ".ttf", ".otf", ".woff", ".woff2", ".eot",
+    ".zip", ".gz", ".tar", ".bz2", ".7z", ".rar",
+    ".pdf", ".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt",
+    ".mp3", ".mp4", ".wav", ".avi", ".mov", ".webm", ".m4a", ".flac",
+    ".exe", ".dll", ".so", ".dylib", ".class", ".jar", ".wasm",
+    ".db", ".sqlite", ".sqlite3", ".pyc",
+}
+_FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?\r?\n)---[ \t]*(?:\r?\n|\Z)", re.S)
+
+
+# ---------------------------------------------------------------------------
+# SKILL.md 与路径
+# ---------------------------------------------------------------------------
+
+
+def _frontmatter(content: str) -> tuple[dict[str, Any] | None, re.Match[str] | None]:
+    m = _FRONTMATTER_RE.match(content or "")
+    if m is None:
+        return None, None
+    try:
+        import yaml  # uvicorn[standard] 自带
+
+        data = yaml.safe_load(m.group(1))
+    except Exception:  # noqa: BLE001 - 不合法的 YAML 当没有
+        data = None
+    return (data if isinstance(data, dict) else None), m
+
+
+def parse_frontmatter(content: str) -> tuple[str, str]:
+    """``SKILL.md`` 头里的 name / description（照 Multica ParseSkillFrontmatter，去首尾空白）。"""
+    data, _ = _frontmatter(content)
+    if not data:
+        return "", ""
+
+    def text(value: Any) -> str:
+        if value is None:
+            return ""
+        return (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)).strip()
+
+    return text(data.get("name")), text(data.get("description"))
+
+
+def ensure_frontmatter(content: str, name: str, description: str) -> str:
+    """缺 name / description 时补上（照 Multica ensureSkillFrontmatter）：Codex 加载 skill 要两者都在。
+
+    没有头或头不是合法 YAML → 合成一个头；已有的键原样保留，不重复写。
+    """
+    desc = " ".join((description or "").split())
+    data, m = _frontmatter(content)
+    if m is None or data is None:
+        body = content[m.end():] if m is not None else content
+        head = f"name: {name}\n" + (f"description: {json.dumps(desc, ensure_ascii=False)}\n" if desc else "")
+        return f"---\n{head}---\n\n{body}"
+    extra = ""
+    if "name" not in data:
+        extra += f"name: {name}\n"
+    if "description" not in data and desc:
+        extra += f"description: {json.dumps(desc, ensure_ascii=False)}\n"
+    if not extra:
+        return content
+    start = content.index("\n") + 1
+    return content[:start] + extra + content[start:]
+
+
+def clean_path(raw: Any) -> str | None:
+    """支持文件的相对路径：不许绝对路径、盘符、``..``、NUL；``\\`` 当分隔符。"""
+    text = str(raw or "").replace("\\", "/").strip()
+    if not text or "\x00" in text or text.startswith("/") or re.match(r"^[A-Za-z]:", text):
+        return None
+    norm = posixpath.normpath(text)
+    if norm in (".", "") or norm == ".." or norm.startswith("../") or len(norm) > MAX_PATH:
+        return None
+    return norm
+
+
+def is_reserved(path: str) -> bool:
+    return path.lower() == RESERVED_PATH.lower()
+
+
+def skill_slug(name: str, skill_id: str) -> str:
+    slug = re.sub(r"[^a-z0-9-]+", "-", (name or "").lower()).strip("-")[:60].strip("-")
+    return slug or f"skill-{skill_id[-8:]}"
+
+
+# ---------------------------------------------------------------------------
+# 导入包：压缩包 / URL / 工位复制都先变成 Bundle
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Bundle:
+    name: str
+    description: str
+    content: str
+    files: dict[str, str] = field(default_factory=dict)
+    origin: dict[str, Any] | None = None
+    total: int = 0
+
+    def add(self, path: str, content: str) -> None:
+        """加一个支持文件；二进制资源跳过，超上限整次导入失败（不悄悄截断）。"""
+        if posixpath.splitext(path)[1].lower() in _BINARY_EXT or "\x00" in content:
+            return
+        size = len(content.encode("utf-8"))
+        if size > MAX_FILE_BYTES:
+            raise TeamError(f"file {path} exceeds {MAX_FILE_BYTES} bytes", "team_skill_too_large", status=413)
+        if len(self.files) >= MAX_FILES:
+            raise TeamError(f"a skill can have at most {MAX_FILES} files", "team_skill_too_large", status=413)
+        if self.total + size > MAX_TOTAL_BYTES:
+            raise TeamError(f"skill files exceed {MAX_TOTAL_BYTES} bytes in total", "team_skill_too_large", status=413)
+        self.files[path] = content
+        self.total += size
+
+
+def _ignored(rel: str) -> bool:
+    """编辑器 / 系统杂物和 LICENSE 不进支持文件（照 Multica isIgnoredArchiveEntry）。"""
+    if any(seg in ("", "__MACOSX") or seg.startswith(".") for seg in rel.split("/")):
+        return True
+    return posixpath.basename(rel).lower() in ("license", "license.md", "license.txt")
+
+
+def _decode(data: bytes) -> str | None:
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def parse_archive(data: bytes, filename: str) -> Bundle:
+    """``.skill`` / ``.zip``：以最浅的 SKILL.md 所在目录为根（照 Multica parseSkillArchive）。"""
+    if len(data) > MAX_ARCHIVE_BYTES:
+        raise TeamError(f"skill archive exceeds {MAX_ARCHIVE_BYTES} bytes", "team_skill_too_large", status=413)
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as error:
+        raise TeamError("uploaded file is not a valid .skill/.zip archive", "team_skill_archive_invalid") from error
+    entries: list[tuple[str, zipfile.ZipInfo]] = []
+    for info in zf.infolist():
+        if info.is_dir() or info.filename.endswith("\\"):
+            continue
+        path = clean_path(info.filename)
+        if path is not None:
+            entries.append((path, info))
+    roots = sorted((posixpath.dirname(p) for p, _ in entries if is_reserved(posixpath.basename(p))),
+                   key=lambda d: (0 if not d else d.count("/") + 1, d))
+    if not roots:
+        raise TeamError("archive does not contain a SKILL.md", "team_skill_archive_invalid")
+    root = roots[0]
+    prefix = f"{root}/" if root else ""
+
+    def read(info: zipfile.ZipInfo) -> str | None:
+        with zf.open(info) as fh:
+            raw = fh.read(MAX_FILE_BYTES + 1)
+        return None if len(raw) > MAX_FILE_BYTES else _decode(raw)
+
+    main = next(info for p, info in entries if posixpath.dirname(p) == root and is_reserved(posixpath.basename(p)))
+    content = read(main)
+    if content is None:
+        raise TeamError("SKILL.md is too large or not UTF-8 text", "team_skill_archive_invalid")
+    name, description = parse_frontmatter(content)
+    if not name:
+        base = posixpath.basename(root) if root else posixpath.splitext(posixpath.basename(
+            (filename or "").replace("\\", "/")))[0]
+        name = base.strip()
+    if not name:
+        raise TeamError("could not determine the skill name: SKILL.md has no name field and the archive is unnamed",
+                        "team_skill_archive_invalid")
+    bundle = Bundle(name=name, description=description, content=content)
+    for path, info in sorted(entries):
+        if prefix and not path.startswith(prefix):
+            continue
+        rel = path[len(prefix):]
+        if not rel or is_reserved(posixpath.basename(rel)) or _ignored(rel):
+            continue
+        body = read(info)
+        if body is not None:  # 单个过大 / 非文本的资源跳过，和工位导入一致
+            bundle.add(rel, body)
+    return bundle
+
+
+# ---------------------------------------------------------------------------
+# 从 URL 导入：只认 github.com / skills.sh / clawhub.ai，请求只发往它们固定的主机
+# ---------------------------------------------------------------------------
+
+
+class _Fetcher:
+    def __init__(self) -> None:
+        self.deadline = time.monotonic() + URL_IMPORT_DEADLINE
+
+    def get(self, url: str, *, limit: int = MAX_FILE_BYTES) -> bytes:
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise TeamError("import took too long; try a smaller skill or upload it as a .zip",
+                            "team_skill_import_unavailable", status=504)
+        request = urllib.request.Request(url, headers={"User-Agent": "beatrice-control-plane",
+                                                       "Accept": "application/json, text/plain, */*"})
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+        token = os.environ.get("GITHUB_TOKEN", "").strip()
+        if token and host in ("api.github.com", "raw.githubusercontent.com"):
+            request.add_header("Authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(request, timeout=min(20.0, left)) as resp:  # noqa: S310 - 固定主机
+                data = resp.read(limit + 1)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise TeamNotFound(f"not found at {host}: {url}", "team_skill_import_not_found") from error
+            hint = " (GitHub API rate limit? set GITHUB_TOKEN on the control plane)" if error.code in (403, 429) \
+                and "github" in host else ""
+            raise TeamError(f"{host} returned HTTP {error.code}{hint}", "team_skill_import_unavailable",
+                            status=502) from error
+        except (urllib.error.URLError, OSError) as error:
+            reason = getattr(error, "reason", error)
+            raise TeamError(f"the control plane could not reach {host} ({reason}); it may have no internet access — "
+                            "download the skill and import it as a .zip instead", "team_skill_import_unavailable",
+                            status=502) from error
+        if len(data) > limit:
+            raise TeamError(f"file exceeds {limit} bytes: {url}", "team_skill_too_large", status=413)
+        return data
+
+    def json(self, url: str) -> Any:
+        try:
+            return json.loads(self.get(url, limit=MAX_ARCHIVE_BYTES))
+        except ValueError as error:
+            raise TeamError(f"unexpected response from {url}", "team_skill_import_unavailable", status=502) from error
+
+    def text(self, url: str) -> str | None:
+        return _decode(self.get(url))
+
+
+def _gh_tree(f: _Fetcher, owner: str, repo: str, ref: str) -> list[dict[str, Any]]:
+    q = urllib.parse.quote
+    data = f.json(f"https://api.github.com/repos/{q(owner)}/{q(repo)}/git/trees/{q(ref, safe='')}?recursive=1")
+    return [e for e in data.get("tree") or [] if isinstance(e, dict)]
+
+
+def _gh_default_branch(f: _Fetcher, owner: str, repo: str) -> str:
+    q = urllib.parse.quote
+    try:
+        return str(f.json(f"https://api.github.com/repos/{q(owner)}/{q(repo)}").get("default_branch") or "main")
+    except TeamNotFound:
+        raise
+    except TeamError:
+        return "main"
+
+
+def _gh_bundle(f: _Fetcher, owner: str, repo: str, ref: str, skill_dir: str, fallback_name: str,
+               origin: dict[str, Any]) -> Bundle:
+    tree = _gh_tree(f, owner, repo, ref)
+    prefix = f"{skill_dir}/" if skill_dir else ""
+    raw = (f"https://raw.githubusercontent.com/{urllib.parse.quote(owner)}/{urllib.parse.quote(repo)}/"
+           f"{urllib.parse.quote(ref)}/")
+    content = f.text(raw + urllib.parse.quote(f"{prefix}{RESERVED_PATH}"))
+    if content is None:
+        raise TeamError("SKILL.md is not UTF-8 text", "team_skill_import_invalid")
+    name, description = parse_frontmatter(content)
+    bundle = Bundle(name=name or fallback_name, description=description, content=content, origin=origin)
+    for entry in sorted(tree, key=lambda e: str(e.get("path"))):
+        path = str(entry.get("path") or "")
+        if entry.get("type") != "blob" or (prefix and not path.startswith(prefix)):
+            continue
+        rel = clean_path(path[len(prefix):])
+        if not rel or is_reserved(posixpath.basename(rel)) or _ignored(rel):
+            continue
+        if posixpath.splitext(rel)[1].lower() in _BINARY_EXT or int(entry.get("size") or 0) > MAX_FILE_BYTES:
+            continue
+        body = f.text(raw + urllib.parse.quote(path))
+        if body is not None:
+            bundle.add(rel, body)
+    return bundle
+
+
+def _skill_md_dirs(tree: list[dict[str, Any]]) -> list[str]:
+    return [posixpath.dirname(str(e["path"])) for e in tree
+            if e.get("type") == "blob" and posixpath.basename(str(e.get("path"))) == RESERVED_PATH]
+
+
+def _from_github(f: _Fetcher, url: str, parts: list[str]) -> Bundle:
+    if len(parts) < 2:
+        raise TeamError("expected github.com/<owner>/<repo>[/tree/<ref>/<path>]", "team_skill_import_invalid")
+    owner, repo = parts[0], parts[1].removesuffix(".git")
+    ref, skill_dir = "", ""
+    if len(parts) >= 4 and parts[2] in ("tree", "blob"):
+        # ponytail: 分支名带 / 时取不准（release/v2），要支持就按 Multica resolveGitHubRefAndPath 逐段问 API
+        ref, skill_dir = parts[3], "/".join(parts[4:])
+    if posixpath.basename(skill_dir).lower() == RESERVED_PATH.lower():
+        skill_dir = posixpath.dirname(skill_dir)
+    ref = ref or _gh_default_branch(f, owner, repo)
+    if not skill_dir:
+        dirs = _skill_md_dirs(_gh_tree(f, owner, repo, ref))
+        if "" not in dirs:
+            if len(dirs) != 1:
+                raise TeamError(f"{owner}/{repo} has {len(dirs)} skills and no SKILL.md at its root; paste the URL "
+                                "of one skill folder", "team_skill_import_invalid")
+            skill_dir = dirs[0]
+    origin = {"type": "github", "source_url": url, "owner": owner, "repo": repo, "ref": ref, "path": skill_dir}
+    return _gh_bundle(f, owner, repo, ref, skill_dir, posixpath.basename(skill_dir) or repo, origin)
+
+
+def _from_skills_sh(f: _Fetcher, url: str, parts: list[str]) -> Bundle:
+    if len(parts) != 3:
+        raise TeamError("expected URL format: skills.sh/<owner>/<repo>/<skill-name>", "team_skill_import_invalid")
+    owner, repo, skill = parts
+    ref = _gh_default_branch(f, owner, repo)
+    dirs = _skill_md_dirs(_gh_tree(f, owner, repo, ref))
+    matches = sorted((d for d in dirs if posixpath.basename(d) == skill), key=lambda d: (d.count("/"), d))
+    if not matches and "" in dirs and repo == skill:
+        matches = [""]
+    if not matches:
+        raise TeamNotFound(f"SKILL.md not found in repository {owner}/{repo} for skill {skill}",
+                           "team_skill_import_not_found")
+    origin = {"type": "skills_sh", "source_url": url, "owner": owner, "repo": repo, "skill": skill}
+    return _gh_bundle(f, owner, repo, ref, matches[0], skill, origin)
+
+
+def _from_clawhub(f: _Fetcher, url: str, parts: list[str]) -> Bundle:
+    if not parts or len(parts) > 2:
+        raise TeamError("expected clawhub.ai/<owner>/<slug>", "team_skill_import_invalid")
+    slug = parts[-1]
+    q = urllib.parse.quote
+    meta = f.json(f"{CLAWHUB_API}/skills/{q(slug)}")
+    skill = meta.get("skill") or {}
+    version = str((skill.get("tags") or {}).get("latest") or (meta.get("latestVersion") or {}).get("version") or "")
+    paths = [RESERVED_PATH]
+    if version:
+        detail = f.json(f"{CLAWHUB_API}/skills/{q(slug)}/versions/{q(version)}")
+        paths = [str(x.get("path")) for x in (detail.get("version") or {}).get("files") or [] if x.get("path")]
+    bundle = Bundle(name=str(skill.get("displayName") or slug), description=str(skill.get("summary") or ""),
+                    content="", origin={"type": "clawhub", "source_url": url, "slug": slug})
+    for path in paths:
+        file_url = f"{CLAWHUB_API}/skills/{q(slug)}/file?path={q(path)}" + (f"&version={q(version)}" if version else "")
+        body = f.text(file_url) if path == RESERVED_PATH or posixpath.splitext(path)[1].lower() not in _BINARY_EXT \
+            else None
+        rel = clean_path(path)
+        if body is None or rel is None:
+            continue
+        if is_reserved(rel):
+            bundle.content = body
+        elif not _ignored(rel):
+            bundle.add(rel, body)
+    if not bundle.content:
+        raise TeamError(f"clawhub import: SKILL.md is empty or missing for {slug}", "team_skill_import_invalid")
+    return bundle
+
+
+def fetch_url(url: str) -> Bundle:
+    raw = str(url or "").strip()
+    if not raw:
+        raise TeamError("url required", "team_skill_import_invalid")
+    normalized = raw if raw.startswith(("http://", "https://")) else f"https://{raw}"
+    parsed = urllib.parse.urlsplit(normalized)
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    parts = [p for p in parsed.path.split("/") if p]
+    f = _Fetcher()
+    if host == "github.com":
+        return _from_github(f, normalized, parts)
+    if host == "skills.sh":
+        return _from_skills_sh(f, normalized, parts)
+    if host == "clawhub.ai":
+        return _from_clawhub(f, normalized, parts)
+    raise TeamError(f"unsupported source: {host or raw} (supported: github.com, skills.sh, clawhub.ai)",
+                    "team_skill_import_unsupported")
+
+
+# ---------------------------------------------------------------------------
+# 视图与权限
+# ---------------------------------------------------------------------------
+
+
+def _get(session: Session, skill_id: str, user_id: str) -> tm.TeamSkill:
+    row = session.get(tm.TeamSkill, skill_id)
+    if row is None:
+        raise TeamNotFound("skill not found", "team_skill_not_found")
+    require_member(session, row.space_id, user_id)
+    return row
+
+
+def can_manage_skill(session: Session, row: tm.TeamSkill, user_id: str) -> bool:
+    return row.created_by == user_id or member_role(session, row.space_id, user_id) in (ROLE_OWNER, ROLE_ADMIN)
+
+
+def _managed(session: Session, skill_id: str, user_id: str) -> tm.TeamSkill:
+    row = _get(session, skill_id, user_id)
+    if not can_manage_skill(session, row, user_id):
+        raise TeamForbidden("only the skill creator or a team space owner/admin can manage this skill",
+                            "team_skill_manage_forbidden")
+    return row
+
+
+def _mounts(session: Session, skill_ids: list[str]) -> dict[str, list[tuple[tm.TeamEmployeeSkill, tm.TeamEmployee]]]:
+    out: dict[str, list[tuple[tm.TeamEmployeeSkill, tm.TeamEmployee]]] = {}
+    if not skill_ids:
+        return out
+    rows = session.execute(
+        select(tm.TeamEmployeeSkill, tm.TeamEmployee)
+        .join(tm.TeamEmployee, tm.TeamEmployee.user_id == tm.TeamEmployeeSkill.employee_id)
+        .where(tm.TeamEmployeeSkill.skill_id.in_(skill_ids), tm.TeamEmployee.archived_at.is_(None))
+        .order_by(tm.TeamEmployee.name)
+    ).all()
+    for link, emp in rows:
+        out.setdefault(link.skill_id, []).append((link, emp))
+    return out
+
+
+def _files(session: Session, skill_id: str) -> list[tm.TeamSkillFile]:
+    return list(session.scalars(select(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == skill_id)
+                                .order_by(tm.TeamSkillFile.path)))
+
+
+def file_view(row: tm.TeamSkillFile, *, with_content: bool = True) -> dict[str, Any]:
+    view = {"id": row.id, "skill_id": row.skill_id, "path": row.path, "size": len(row.content.encode("utf-8")),
+            "created_at": row.created_at, "updated_at": row.updated_at}
+    if with_content:
+        view["content"] = row.content
+    return view
+
+
+def skill_view(
+    session: Session,
+    row: tm.TeamSkill,
+    viewer_id: str | None = None,
+    *,
+    detail: bool = False,
+    mounts: list[tuple[tm.TeamEmployeeSkill, tm.TeamEmployee]] | None = None,
+) -> dict[str, Any]:
+    """列表视图不带正文；``detail`` 带 SKILL.md、文件和挂载它的数字员工。只列看得见的数字员工。"""
+    config = row.config_json or {}
+    links = mounts if mounts is not None else _mounts(session, [row.id]).get(row.id, [])
+    if viewer_id is not None:
+        links = [(link, emp) for link, emp in links if can_view_employee(session, emp, viewer_id)]
+    view: dict[str, Any] = {
+        "id": row.id,
+        "space_id": row.space_id,
+        "name": row.name,
+        "description": row.description,
+        "config": config,
+        "origin": config.get("origin") if isinstance(config, dict) else None,
+        "created_by": row.created_by,
+        "created_by_name": display_name(session, row.created_by),
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+        "employee_count": len(links),
+    }
+    if viewer_id is not None:
+        view["can_manage"] = can_manage_skill(session, row, viewer_id)
+    if detail:
+        view["content"] = row.content
+        view["files"] = [file_view(f) for f in _files(session, row.id)]
+        view["employees"] = [
+            {"id": emp.user_id, "name": emp.name, "avatar": emp.avatar, "enabled": bool(link.enabled),
+             **({"can_manage": can_manage_employee(session, emp, viewer_id)} if viewer_id is not None else {})}
+            for link, emp in links
+        ]
+    return view
+
+
+def _publish(session: Session, event_type: str, row: tm.TeamSkill, actor_type: str, actor_id: str) -> None:
+    payload = {"skill": skill_view(session, row)} if event_type != "skill:deleted" else {"skill_id": row.id}
+    publish(session, event_type, payload, space_id=row.space_id, actor_type=actor_type, actor_id=actor_id)
+
+
+# ---------------------------------------------------------------------------
+# 写入（REST、导入、工具共用）
+# ---------------------------------------------------------------------------
+
+
+def _text(raw: Any, name: str, limit: int | None = None, *, required: bool = False) -> str:
+    if raw is None:
+        raw = ""
+    if not isinstance(raw, str):
+        raise TeamError(f"{name} must be a string", "team_skill_invalid")
+    value = raw.strip() if name in ("name", "description") else raw
+    if required and not value:
+        raise TeamError(f"{name} is required", "team_skill_invalid")
+    if limit is not None and len(value) > limit:
+        raise TeamError(f"{name} is at most {limit} characters", "team_skill_invalid")
+    return value.replace("\x00", "")
+
+
+def _file_list(raw: Any) -> dict[str, str]:
+    """``files: [{path, content}]`` → {path: content}；SKILL.md 是保留路径，跳过（照 Multica）。"""
+    if raw is None:
+        return {}
+    if not isinstance(raw, list):
+        raise TeamError("files must be a list", "team_skill_invalid")
+    out: dict[str, str] = {}
+    for item in raw:
+        if not isinstance(item, dict):
+            raise TeamError("files must be a list of {path, content}", "team_skill_invalid")
+        path = clean_path(item.get("path"))
+        if path is None:
+            raise TeamError(f"invalid file path: {item.get('path')}", "team_skill_file_path_invalid")
+        if not is_reserved(path):
+            out[path] = _text(item.get("content"), "content")
+    return out
+
+
+def _name_free(session: Session, space_id: str, name: str, exclude: str | None = None) -> tm.TeamSkill | None:
+    row = session.scalar(select(tm.TeamSkill).where(tm.TeamSkill.space_id == space_id, tm.TeamSkill.name == name))
+    return row if row is not None and row.id != exclude else None
+
+
+def _taken(existing: tm.TeamSkill, user_id: str) -> TeamConflict:
+    return TeamConflict("a skill with this name already exists", "team_skill_name_taken",
+                        data={"status": "conflict", "existing_skill": _existing(existing, user_id)})
+
+
+def _existing(row: tm.TeamSkill, user_id: str) -> dict[str, Any]:
+    return {"id": row.id, "name": row.name, "created_by": row.created_by, "can_overwrite": row.created_by == user_id}
+
+
+def _replace_files(session: Session, skill_id: str, files: dict[str, str]) -> None:
+    session.execute(delete(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == skill_id))
+    now = iso()
+    for path, content in files.items():
+        session.add(tm.TeamSkillFile(id=new_id("tskf"), skill_id=skill_id, path=path, content=content,
+                                     created_at=now, updated_at=now))
+
+
+def create_skill(
+    session: Session, *, space_id: str, creator_id: str, name: str, description: str = "", content: str = "",
+    files: dict[str, str] | None = None, config: dict[str, Any] | None = None,
+    actor_type: str = ACTOR_MEMBER, actor_id: str = "",
+) -> tm.TeamSkill:
+    name = _text(name, "name", MAX_NAME, required=True)
+    if (existing := _name_free(session, space_id, name)) is not None:
+        raise _taken(existing, creator_id)
+    now = iso()
+    row = tm.TeamSkill(id=new_id("tskill"), space_id=space_id, name=name, description=_text(description, "description"),
+                       content=_text(content, "content"), config_json=config or {}, created_by=creator_id,
+                       created_at=now, updated_at=now)
+    session.add(row)
+    _replace_files(session, row.id, files or {})
+    session.flush()
+    _publish(session, "skill:created", row, actor_type, actor_id or creator_id)
+    return row
+
+
+def update_skill(session: Session, row: tm.TeamSkill, body: dict[str, Any], *, actor_type: str, actor_id: str) -> None:
+    """``name`` / ``description`` / ``content`` / ``config`` 给哪个改哪个；``files`` 给了就整体替换。"""
+    if "name" in body:
+        name = _text(body["name"], "name", MAX_NAME, required=True)
+        if (existing := _name_free(session, row.space_id, name, exclude=row.id)) is not None:
+            raise _taken(existing, actor_id)
+        row.name = name
+    if "description" in body:
+        row.description = _text(body["description"], "description")
+    if "content" in body:
+        row.content = _text(body["content"], "content")
+    if "config" in body:
+        if not isinstance(body["config"], dict):
+            raise TeamError("config must be an object", "team_skill_invalid")
+        row.config_json = body["config"]
+    if body.get("files") is not None:
+        _replace_files(session, row.id, _file_list(body["files"]))
+    row.updated_at = iso()
+    session.flush()
+    _publish(session, "skill:updated", row, actor_type, actor_id)
+
+
+def upsert_file(session: Session, row: tm.TeamSkill, path: Any, content: Any, *, actor_type: str,
+                actor_id: str) -> tm.TeamSkillFile:
+    clean = clean_path(path)
+    if clean is None:
+        raise TeamError(f"invalid file path: {path}", "team_skill_file_path_invalid")
+    if is_reserved(clean):
+        raise TeamError("SKILL.md is reserved for the skill content; edit the content instead",
+                        "team_skill_file_reserved")
+    text = _text(content, "content")
+    if len(text.encode("utf-8")) > MAX_FILE_BYTES:
+        raise TeamError(f"file exceeds {MAX_FILE_BYTES} bytes", "team_skill_too_large", status=413)
+    now = iso()
+    f = session.scalar(select(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == row.id,
+                                                      tm.TeamSkillFile.path == clean))
+    if f is None:
+        f = tm.TeamSkillFile(id=new_id("tskf"), skill_id=row.id, path=clean, content=text, created_at=now,
+                             updated_at=now)
+        session.add(f)
+    else:
+        f.content, f.updated_at = text, now
+    row.updated_at = now
+    session.flush()
+    _publish(session, "skill:updated", row, actor_type, actor_id)
+    return f
+
+
+def _overwrite(session: Session, row: tm.TeamSkill, bundle: Bundle, *, rename: bool, actor_type: str,
+               actor_id: str) -> None:
+    """就地替换内容，保留身份（挂载、创建者、创建时间）。"""
+    body: dict[str, Any] = {"description": bundle.description, "content": bundle.content,
+                            "config": {"origin": bundle.origin} if bundle.origin else {},
+                            "files": [{"path": p, "content": c} for p, c in bundle.files.items()]}
+    if rename:
+        body["name"] = bundle.name
+    update_skill(session, row, body, actor_type=actor_type, actor_id=actor_id)
+
+
+def import_bundle(session: Session, *, space_id: str, user_id: str, bundle: Bundle, on_conflict: str) -> dict[str, Any]:
+    """照 Multica finishSkillImport：同名时按 fail / overwrite（仅创建者）/ rename / skip。"""
+    name = _text(bundle.name, "name", MAX_NAME, required=True)
+    config = {"origin": bundle.origin} if bundle.origin else {}
+    existing = _name_free(session, space_id, name)
+    if existing is None:
+        row = create_skill(session, space_id=space_id, creator_id=user_id, name=name, description=bundle.description,
+                           content=bundle.content, files=bundle.files, config=config)
+        return {"status": "created", "skill": skill_view(session, row, user_id, detail=True)}
+    if on_conflict == "skip":
+        return {"status": "skipped", "reason": "a skill with this name already exists",
+                "existing_skill": _existing(existing, user_id)}
+    if on_conflict == "overwrite":
+        if existing.created_by != user_id:
+            # 比「能管理」更窄：空间 admin 也只能在应用里改，不能靠导入覆盖（Multica MUL-2701）
+            raise TeamForbidden("only the skill creator can overwrite this skill", "team_skill_overwrite_forbidden",
+                                data={"status": "failed", "existing_skill": _existing(existing, user_id)})
+        _overwrite(session, existing, bundle, rename=False, actor_type=ACTOR_MEMBER, actor_id=user_id)
+        return {"status": "updated", "skill": skill_view(session, existing, user_id, detail=True)}
+    if on_conflict == "rename":
+        for suffix in range(2, MAX_RENAME + 2):
+            candidate = f"{name[:MAX_NAME - len(str(suffix)) - 1]}-{suffix}"
+            if _name_free(session, space_id, candidate) is None:
+                row = create_skill(session, space_id=space_id, creator_id=user_id, name=candidate,
+                                   description=bundle.description, content=bundle.content, files=bundle.files,
+                                   config=config)
+                return {"status": "created", "reason": "renamed to avoid an existing skill",
+                        "skill": skill_view(session, row, user_id, detail=True),
+                        "existing_skill": _existing(existing, user_id)}
+        raise TeamConflict(f"no free name after {MAX_RENAME} attempts", "team_skill_name_taken")
+    raise _taken(existing, user_id)
+
+
+def delete_skill(session: Session, row: tm.TeamSkill, *, actor_type: str, actor_id: str) -> None:
+    """永久删除，同时从所有数字员工上卸载。"""
+    from awb_cp.team.employees import _publish as publish_employee
+
+    employees = [session.get(tm.TeamEmployee, e) for e in session.scalars(
+        select(tm.TeamEmployeeSkill.employee_id).where(tm.TeamEmployeeSkill.skill_id == row.id))]
+    session.execute(delete(tm.TeamEmployeeSkill).where(tm.TeamEmployeeSkill.skill_id == row.id))
+    session.execute(delete(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == row.id))
+    _publish(session, "skill:deleted", row, actor_type, actor_id)
+    session.delete(row)
+    session.flush()
+    for emp in employees:
+        if emp is not None:
+            publish_employee(session, "employee:updated", emp, actor_id)
+
+
+# ---------------------------------------------------------------------------
+# 挂载
+# ---------------------------------------------------------------------------
+
+
+def employee_skills(session: Session, employee_id: str) -> list[dict[str, Any]]:
+    rows = session.execute(select(tm.TeamEmployeeSkill, tm.TeamSkill)
+                           .join(tm.TeamSkill, tm.TeamSkill.id == tm.TeamEmployeeSkill.skill_id)
+                           .where(tm.TeamEmployeeSkill.employee_id == employee_id).order_by(tm.TeamSkill.name)).all()
+    return [{"id": s.id, "name": s.name, "description": s.description, "enabled": bool(link.enabled),
+             "origin": (s.config_json or {}).get("origin"), "created_by": s.created_by, "updated_at": s.updated_at}
+            for link, s in rows]
+
+
+def mount_skills(session: Session, emp: tm.TeamEmployee, raw_ids: Any, *, replace: bool, actor_id: str) -> None:
+    """``replace``：整体设成这组（Multica agent skills set，留下的保持启用状态）；否则追加。"""
+    from awb_cp.team.employees import _publish as publish_employee, _skill_ids
+
+    if raw_ids is None:
+        raise TeamError("skill_ids required", "team_skill_invalid")
+    ids = _skill_ids(session, emp.space_id, raw_ids)
+    current = {link.skill_id: link for link in session.scalars(
+        select(tm.TeamEmployeeSkill).where(tm.TeamEmployeeSkill.employee_id == emp.user_id))}
+    if replace:
+        for skill_id, link in current.items():
+            if skill_id not in ids:
+                session.delete(link)
+    now = iso()
+    for skill_id in ids:
+        if skill_id not in current:
+            session.add(tm.TeamEmployeeSkill(employee_id=emp.user_id, skill_id=skill_id, enabled=True, created_at=now))
+    session.flush()
+    publish_employee(session, "employee:updated", emp, actor_id)
+
+
+def _link(session: Session, emp: tm.TeamEmployee, skill_id: str) -> tm.TeamEmployeeSkill:
+    link = session.get(tm.TeamEmployeeSkill, (emp.user_id, skill_id))
+    if link is None:
+        raise TeamNotFound("skill is not attached to this digital employee", "team_skill_not_attached")
+    return link
+
+
+class SkillsService:
+    """``ctx.services["skills"]``：领运行时把启用的挂载打进领取包。"""
+
+    def employee_skills_payload(self, session: Session, employee_id: str) -> list[dict[str, Any]]:
+        rows = session.execute(select(tm.TeamSkill)
+                               .join(tm.TeamEmployeeSkill, tm.TeamEmployeeSkill.skill_id == tm.TeamSkill.id)
+                               .where(tm.TeamEmployeeSkill.employee_id == employee_id,
+                                      tm.TeamEmployeeSkill.enabled.is_(True))
+                               .order_by(tm.TeamSkill.name)).scalars().all()
+        out: list[dict[str, Any]] = []
+        used: set[str] = set()
+        for skill in rows:
+            # 节点落成 team-<slug> 目录；中文名 slug 为空时用 id，撞名加序号，免得互相覆盖
+            base = slug = skill_slug(skill.name, skill.id)
+            n = 2
+            while slug in used:
+                slug, n = f"{base}-{n}", n + 1
+            used.add(slug)
+            out.append({
+                "name": skill.name,
+                "slug": slug,
+                "content": ensure_frontmatter(skill.content, f"team-{slug}", skill.description or skill.name),
+                "files": [{"path": f.path, "content": f.content} for f in _files(session, skill.id)],
+            })
+        return out
+
+
+# ---------------------------------------------------------------------------
+# 路由
+# ---------------------------------------------------------------------------
+
+
+def _on_conflict(raw: Any) -> str:
+    value = str(raw or "fail")
+    if value not in ON_CONFLICT:
+        raise TeamError("on_conflict must be one of: fail, overwrite, rename, skip", "team_skill_invalid")
+    return value
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
-    return None
+    from awb_cp.team.employees import _managed as managed_employee, _node, _visible as visible_employee
+
+    ctx.services["skills"] = SkillsService()
+    current_user = user_dependency(ctx)
+    _register_tools(ctx)
+
+    # ------------------------------------------------------------------ 列表、新建、导入
+
+    @router.get("/v1/spaces/{space_id}/skills")
+    def list_skills(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            rows = list(session.scalars(select(tm.TeamSkill).where(tm.TeamSkill.space_id == space_id)
+                                        .order_by(tm.TeamSkill.name)))
+            mounts = _mounts(session, [r.id for r in rows])
+            return ok([skill_view(session, r, user["id"], mounts=mounts.get(r.id, [])) for r in rows])
+
+    @router.post("/v1/spaces/{space_id}/skills")
+    def create(space_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            config = body.get("config") or {}
+            if not isinstance(config, dict):
+                raise TeamError("config must be an object", "team_skill_invalid")
+            row = create_skill(session, space_id=space_id, creator_id=user["id"], name=body.get("name"),
+                               description=body.get("description"), content=body.get("content"),
+                               files=_file_list(body.get("files")), config=config)
+            return ok(skill_view(session, row, user["id"], detail=True))
+
+    @router.post("/v1/spaces/{space_id}/skills/import")
+    def import_skill(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)):
+        on_conflict = _on_conflict(body.get("on_conflict"))
+        blob_id, url = str(body.get("blob_id") or ""), str(body.get("url") or "")
+        if bool(blob_id) == bool(url):
+            raise TeamError("give exactly one of blob_id or url", "team_skill_invalid")
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            if blob_id:
+                blob = session.get(tm.TeamBlob, blob_id)
+                if blob is None or blob.space_id != space_id:
+                    raise TeamNotFound("blob not found", "team_blob_not_found")
+                if int(blob.size_bytes) > MAX_ARCHIVE_BYTES:
+                    raise TeamError(f"skill archive exceeds {MAX_ARCHIVE_BYTES} bytes", "team_skill_too_large",
+                                    status=413)
+                filename = blob.filename
+        # 读包、外网请求都在事务外
+        bundle = parse_archive(blob_path(ctx, blob_id).read_bytes(), filename) if blob_id else fetch_url(url)
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(import_bundle(session, space_id=space_id, user_id=user["id"], bundle=bundle,
+                                    on_conflict=on_conflict))
+
+    @router.get("/v1/employees/{employee_id}/local-skills")
+    def local_skills(employee_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            visible_employee(session, employee_id, user["id"])
+        result = _node(ctx, employee_id, "team_skill_list_local", {})
+        return ok((result or {}).get("skills") or [])
+
+    @router.post("/v1/spaces/{space_id}/skills/import-local")
+    def import_local(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)):
+        on_conflict = _on_conflict(body.get("on_conflict"))
+        employee_id, path = str(body.get("employee_id") or ""), str(body.get("path") or "")
+        if not employee_id or not path:
+            raise TeamError("employee_id and path are required", "team_skill_invalid")
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            emp = visible_employee(session, employee_id, user["id"])
+            if emp.space_id != space_id:
+                raise TeamNotFound("digital employee not found", "team_employee_not_found")
+            if emp.owner_id != user["id"]:
+                # 照 Multica：从运行时复制文件只给所有者，空间 owner/admin 也不行
+                raise TeamForbidden("only the digital employee's owner can copy skills from its workspace",
+                                    "team_skill_local_forbidden")
+        data = _node(ctx, employee_id, "team_skill_read_local", {"path": path}) or {}
+        content = str(data.get("content") or "")
+        fm_name, fm_desc = parse_frontmatter(content)
+        bundle = Bundle(
+            name=_text(body.get("name"), "name") or fm_name or str(data.get("name") or ""),
+            description=_text(body.get("description"), "description") or fm_desc,
+            content=content,
+            origin={"type": "runtime_local", "employee_id": employee_id, "provider": data.get("provider") or "",
+                    "source_path": data.get("path") or path},
+        )
+        for f in data.get("files") or []:
+            rel = clean_path(f.get("path"))
+            if rel and not is_reserved(posixpath.basename(rel)):
+                bundle.add(rel, str(f.get("content") or ""))
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(import_bundle(session, space_id=space_id, user_id=user["id"], bundle=bundle,
+                                    on_conflict=on_conflict))
+
+    # ------------------------------------------------------------------ 单个
+
+    @router.get("/v1/skills/{skill_id}")
+    def get_skill(skill_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            return ok(skill_view(session, _get(session, skill_id, user["id"]), user["id"], detail=True))
+
+    @router.put("/v1/skills/{skill_id}")
+    def put_skill(skill_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _managed(session, skill_id, user["id"])
+            update_skill(session, row, body, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(skill_view(session, row, user["id"], detail=True))
+
+    @router.delete("/v1/skills/{skill_id}")
+    def del_skill(skill_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            delete_skill(session, _managed(session, skill_id, user["id"]), actor_type=ACTOR_MEMBER,
+                         actor_id=user["id"])
+            return ok({"deleted": skill_id})
+
+    @router.post("/v1/skills/{skill_id}/refresh")
+    def refresh(skill_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _managed(session, skill_id, user["id"])
+            origin = (row.config_json or {}).get("origin") or {}
+            if origin.get("type") not in REFRESHABLE or not origin.get("source_url"):
+                raise TeamError("only skills imported from GitHub, Skills.sh or ClawHub can be updated from source; "
+                                "re-import this one instead", "team_skill_not_refreshable")
+            url = str(origin["source_url"])
+        bundle = fetch_url(url)
+        with ctx.session() as session:
+            row = _managed(session, skill_id, user["id"])
+            _overwrite(session, row, bundle, rename=True, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(skill_view(session, row, user["id"], detail=True))
+
+    # ------------------------------------------------------------------ 文件
+
+    @router.get("/v1/skills/{skill_id}/files")
+    def list_files(skill_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _get(session, skill_id, user["id"])
+            return ok([file_view(f) for f in _files(session, row.id)])
+
+    @router.put("/v1/skills/{skill_id}/files")
+    def put_file(skill_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _managed(session, skill_id, user["id"])
+            return ok(file_view(upsert_file(session, row, body.get("path"), body.get("content"),
+                                            actor_type=ACTOR_MEMBER, actor_id=user["id"])))
+
+    @router.delete("/v1/skills/{skill_id}/files/{file_id}")
+    def del_file(skill_id: str, file_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _managed(session, skill_id, user["id"])
+            f = session.get(tm.TeamSkillFile, file_id)
+            if f is None or f.skill_id != row.id:
+                raise TeamNotFound("file not found", "team_skill_file_not_found")
+            session.delete(f)
+            row.updated_at = iso()
+            session.flush()
+            _publish(session, "skill:updated", row, ACTOR_MEMBER, user["id"])
+            return ok({"deleted": file_id})
+
+    # ------------------------------------------------------------------ 挂载
+
+    @router.get("/v1/employees/{employee_id}/skills")
+    def get_employee_skills(employee_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            return ok(employee_skills(session, visible_employee(session, employee_id, user["id"]).user_id))
+
+    def _mount_route(employee_id: str, user: dict, fn: Callable[[Session, tm.TeamEmployee], None]) -> Any:
+        with ctx.session() as session:
+            emp = managed_employee(session, employee_id, user["id"])
+            fn(session, emp)
+            return ok(employee_skills(session, emp.user_id))
+
+    @router.put("/v1/employees/{employee_id}/skills")
+    def set_employee_skills(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                            user: dict = Depends(current_user)):
+        return _mount_route(employee_id, user, lambda s, emp: mount_skills(
+            s, emp, body.get("skill_ids"), replace=True, actor_id=user["id"]))
+
+    @router.post("/v1/employees/{employee_id}/skills/add")
+    def add_employee_skills(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                            user: dict = Depends(current_user)):
+        return _mount_route(employee_id, user, lambda s, emp: mount_skills(
+            s, emp, body.get("skill_ids"), replace=False, actor_id=user["id"]))
+
+    @router.put("/v1/employees/{employee_id}/skills/{skill_id}/enabled")
+    def set_enabled(employee_id: str, skill_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                    user: dict = Depends(current_user)):
+        from awb_cp.team.employees import _publish as publish_employee
+
+        if not isinstance(body.get("enabled"), bool):
+            raise TeamError("enabled must be a boolean", "team_skill_invalid")
+
+        def apply(session: Session, emp: tm.TeamEmployee) -> None:
+            _link(session, emp, skill_id).enabled = body["enabled"]
+            session.flush()
+            publish_employee(session, "employee:updated", emp, user["id"])
+
+        return _mount_route(employee_id, user, apply)
+
+    @router.delete("/v1/employees/{employee_id}/skills/{skill_id}")
+    def remove_employee_skill(employee_id: str, skill_id: str, user: dict = Depends(current_user)):
+        from awb_cp.team.employees import _publish as publish_employee
+
+        def apply(session: Session, emp: tm.TeamEmployee) -> None:
+            session.delete(_link(session, emp, skill_id))
+            session.flush()
+            publish_employee(session, "employee:updated", emp, user["id"])
+
+        return _mount_route(employee_id, user, apply)
+
+
+# ---------------------------------------------------------------------------
+# 数字员工工具（Multica ``multica skill …`` / ``multica agent skills set|add``）
+# ---------------------------------------------------------------------------
+
+
+def _register_tools(ctx: TeamContext) -> None:
+    from awb_cp.team.tools import _EMPLOYEE_REF, _by_id_or_name, _checked, _employee, _owner_role, _p
+
+    skill_ref = _p("string", "Skill id or name")
+    files_prop = _p("array", "Supporting files [{path, content}] (SKILL.md is reserved: use content)",
+                    items={"type": "object"})
+
+    def tool(name: str, category: str, description: str, props: dict[str, Any], required: tuple[str, ...] = ()):
+        schema: dict[str, Any] = {"type": "object", "properties": props, "additionalProperties": False}
+        if required:
+            schema["required"] = list(required)
+
+        def deco(fn: Callable[[Session, TeamContext, RunIdentity, dict[str, Any]], Any]) -> Any:
+            ctx.tools.register(name, category=category, description=description, input_schema=schema)(
+                _checked(schema, fn))
+            return fn
+
+        return deco
+
+    def skill_of(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamSkill:
+        return _by_id_or_name(session, tm.TeamSkill, ident, ref, "skill", tm.TeamSkill.name)
+
+    def owner(session: Session, ident: RunIdentity) -> str:
+        user_id, role = _owner_role(session, ident)
+        if not user_id or role is None:
+            raise TeamForbidden("this digital employee's owner is not a member of the team space",
+                                "team_skill_manage_forbidden")
+        return user_id
+
+    def manageable(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamSkill:
+        row = skill_of(session, ident, ref)
+        if not can_manage_skill(session, row, owner(session, ident)):
+            raise TeamForbidden("only the skill creator or a team space owner/admin can change this skill",
+                                "team_skill_manage_forbidden")
+        return row
+
+    def full(session: Session, row: tm.TeamSkill, with_content: bool) -> dict[str, Any]:
+        view = skill_view(session, row)
+        files = _files(session, row.id)
+        view["files"] = [file_view(f, with_content=with_content) for f in files]
+        if with_content:
+            view["content"] = row.content
+        return view
+
+    @tool("skill_list", "skill", "Skills of this team space, without bodies (multica skill list).", {})
+    def skill_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        rows = session.scalars(select(tm.TeamSkill).where(tm.TeamSkill.space_id == ident.space_id)
+                               .order_by(tm.TeamSkill.name))
+        return {"skills": [skill_view(session, r) for r in rows]}
+
+    @tool("skill_get", "skill", "One skill with its file list; with_content adds SKILL.md and every file body "
+          "(multica skill get).", {"skill_id": skill_ref, "with_content": _p("boolean", "Include bodies")},
+          ("skill_id",))
+    def skill_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        return full(session, skill_of(session, ident, args["skill_id"]), bool(args.get("with_content")))
+
+    @tool("skill_create", "skill", "Create a team-space skill; the employee's owner becomes its creator "
+          "(multica skill create).", {"name": _p("string", "Skill name (unique in the team space)"),
+                                      "description": _p("string", "What the skill is for"),
+                                      "content": _p("string", "SKILL.md body"), "files": files_prop}, ("name",))
+    def skill_create(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        row = create_skill(session, space_id=ident.space_id, creator_id=owner(session, ident), name=args["name"],
+                           description=args.get("description"), content=args.get("content"),
+                           files=_file_list(args.get("files")), actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id)
+        return full(session, row, True)
+
+    @tool("skill_update", "skill", "Change a skill's name / description / SKILL.md; files replaces every supporting "
+          "file. Creator or team-space owner/admin only (multica skill update).",
+          {"skill_id": skill_ref, "name": _p("string", "New name"), "description": _p("string", "New description"),
+           "content": _p("string", "New SKILL.md body"), "files": files_prop}, ("skill_id",))
+    def skill_update(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        row = manageable(session, ident, args["skill_id"])
+        update_skill(session, row, {k: v for k, v in args.items() if k != "skill_id"}, actor_type=ACTOR_EMPLOYEE,
+                     actor_id=ident.employee_id)
+        return full(session, row, True)
+
+    @tool("skill_files_list", "skill", "Supporting files of a skill (multica skill files list).",
+          {"skill_id": skill_ref, "with_content": _p("boolean", "Include each file's body")}, ("skill_id",))
+    def skill_files_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        row = skill_of(session, ident, args["skill_id"])
+        return {"files": [file_view(f, with_content=bool(args.get("with_content"))) for f in _files(session, row.id)]}
+
+    @tool("skill_files_upsert", "skill", "Create or replace one supporting file (multica skill files upsert).",
+          {"skill_id": skill_ref, "path": _p("string", "Relative path inside the skill, e.g. templates/report.md"),
+           "content": _p("string", "File content")}, ("skill_id", "path", "content"))
+    def skill_files_upsert(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        row = manageable(session, ident, args["skill_id"])
+        return file_view(upsert_file(session, row, args["path"], args["content"], actor_type=ACTOR_EMPLOYEE,
+                                     actor_id=ident.employee_id))
+
+    def mount_tool(replace: bool) -> Callable[..., Any]:
+        def handler(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+            emp = _employee(session, ident, args["employee_id"])
+            user_id = owner(session, ident)
+            if not can_manage_employee(session, emp, user_id):
+                raise TeamForbidden("only the employee's owner or a team-space owner / admin can change its skills",
+                                    "team_employee_manage_forbidden")
+            ids = [skill_of(session, ident, ref).id for ref in args["skill_ids"]]
+            mount_skills(session, emp, ids, replace=replace, actor_id=user_id)
+            return {"skills": employee_skills(session, emp.user_id)}
+
+        return handler
+
+    ids_prop = _p("array", "Skill ids or names", items={"type": "string"})
+    tool("employee_skills_set", "employee", "Replace a digital employee's skills with exactly these; takes effect "
+         "from its next run (multica agent skills set).", {"employee_id": _EMPLOYEE_REF, "skill_ids": ids_prop},
+         ("employee_id", "skill_ids"))(mount_tool(True))
+    tool("employee_skills_add", "employee", "Add skills to a digital employee, keeping the current ones; takes effect "
+         "from its next run (multica agent skills add).", {"employee_id": _EMPLOYEE_REF, "skill_ids": ids_prop},
+         ("employee_id", "skill_ids"))(mount_tool(False))

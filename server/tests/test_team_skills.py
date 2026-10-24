@@ -1,0 +1,401 @@
+"""第 12 项控制面：Skills（CRUD、导入、挂载、领取包、数字员工工具）。"""
+
+from __future__ import annotations
+
+import io
+import json
+import uuid
+import zipfile
+from typing import Any
+
+import pytest
+
+from awb_cp.team import models as tm
+from awb_cp.team import skills as sk
+from awb_cp.team.core import iso, iso_after, new_token, sha256_hex
+from team_harness import TeamHarness
+
+
+class Env:
+    def __init__(self, node_handler: Any = None) -> None:
+        self.h = h = TeamHarness(node_handler=node_handler)
+        self.alice, self.bob, self.carol = h.add_user("alice"), h.add_user("bob"), h.add_user("carol")
+        r = h.client.post("/team/v1/spaces", json={"name": "Acme", "slug": "acme"}, headers=self.alice["headers"])
+        assert r.status_code == 200, r.text
+        self.space = r.json()["result"]["id"]
+        for user, role in ((self.bob, "member"), (self.carol, "admin")):
+            r = h.client.post(f"/team/v1/spaces/{self.space}/members", json={"user_id": user["id"], "role": role},
+                              headers=self.alice["headers"])
+            assert r.status_code == 200, r.text
+
+    def req(self, method: str, path: str, user: dict, body: Any = None) -> Any:
+        return self.h.client.request(method, path, json=body, headers=user["headers"])
+
+    def ok(self, method: str, path: str, user: dict, body: Any = None) -> Any:
+        r = self.req(method, path, user, body)
+        assert r.status_code == 200, r.text
+        return r.json()["result"]
+
+    def skill(self, user: dict, name: str = "review", **body: Any) -> dict:
+        return self.ok("POST", f"/team/v1/spaces/{self.space}/skills", user, {"name": name, **body})
+
+    def employee(self, owner: dict, name: str = "Eve", **body: Any) -> dict:
+        return self.ok("POST", f"/team/v1/spaces/{self.space}/employees", owner,
+                       {"name": name, "engine": "claude", "access": "space", **body})
+
+    def upload(self, user: dict, data: bytes, filename: str = "x.skill") -> str:
+        r = self.h.client.post(f"/team/v1/spaces/{self.space}/blobs", content=data,
+                               headers={**user["headers"], "X-Filename": filename})
+        assert r.status_code == 200, r.text
+        return r.json()["result"]["id"]
+
+    def token(self, employee_id: str) -> str:
+        run_id, token = f"trun_{uuid.uuid4().hex}", new_token("trt")
+        with self.h.ctx.session() as s:
+            s.add(tm.TeamRun(id=run_id, space_id=self.space, employee_id=employee_id, kind="issue", status="running",
+                             trigger_source="assign", coalesced_comment_ids_json=[], delivered_comment_ids_json=[],
+                             context_json={}, issue_snapshot_json={}, engine="claude",
+                             originator_user_id=self.alice["id"], created_at=iso()))
+            s.add(tm.TeamRunToken(token_hash=sha256_hex(token), run_id=run_id, employee_id=employee_id,
+                                  space_id=self.space, expires_at=iso_after(3600), created_at=iso()))
+        return token
+
+    def tool(self, token: str, name: str, args: dict) -> Any:
+        return self.h.client.post("/team/node/v1/tool", json={"token": token, "name": name, "args": args},
+                                  headers=self.h.default_node["headers"])
+
+    def events(self, user: dict, kind: str) -> list[dict]:
+        events = self.h.client.get("/team/v1/events/poll?after=0", headers=user["headers"]).json()["result"]["events"]
+        return [e for e in events if e["type"] == kind]
+
+
+def _zip(files: dict[str, str | bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+    return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# 单元：SKILL.md 头、路径
+# ---------------------------------------------------------------------------
+
+
+def test_frontmatter_parse_and_ensure() -> None:
+    assert sk.parse_frontmatter("---\nname: a\ndescription: |\n  hello\n---\nbody") == ("a", "hello")
+    assert sk.parse_frontmatter("no header") == ("", "")
+    synth = sk.ensure_frontmatter("Do X.", "team-x", 'say "hi"')
+    assert sk.parse_frontmatter(synth) == ("team-x", 'say "hi"') and synth.endswith("Do X.")
+    kept = "---\nname: mine\ndescription: d\nallowed-tools: Bash\n---\nbody"
+    assert sk.ensure_frontmatter(kept, "team-x", "other") == kept
+    added = sk.ensure_frontmatter("---\nallowed-tools: Bash\n---\nbody", "team-x", "desc")
+    assert sk.parse_frontmatter(added) == ("team-x", "desc") and "allowed-tools: Bash" in added
+    broken = sk.ensure_frontmatter("---\n: [bad\n---\nbody", "team-x", "")
+    assert sk.parse_frontmatter(broken)[0] == "team-x" and broken.endswith("body")
+
+
+def test_clean_path() -> None:
+    assert sk.clean_path("a\\b/./c.md") == "a/b/c.md"
+    for bad in ("", "/etc/passwd", "../x", "a/../../x", "C:/x", "a\x00b"):
+        assert sk.clean_path(bad) is None, bad
+
+
+# ---------------------------------------------------------------------------
+# CRUD 与权限
+# ---------------------------------------------------------------------------
+
+
+def test_any_member_creates_creator_and_admins_manage() -> None:
+    e = Env()
+    outsider = e.h.add_user("dave")
+    s = e.skill(e.bob, "review", description="Review code", content="# Review",
+                files=[{"path": "SKILL.md", "content": "ignored"}, {"path": "refs/a.md", "content": "A"}])
+    assert (s["created_by"], s["can_manage"], s["content"]) == (e.bob["id"], True, "# Review")
+    assert [f["path"] for f in s["files"]] == ["refs/a.md"]  # SKILL.md 是保留路径
+    assert e.req("POST", f"/team/v1/spaces/{e.space}/skills", e.alice, {"name": "review"}).status_code == 409
+    assert e.req("POST", f"/team/v1/spaces/{e.space}/skills", e.alice,
+                 {"name": "x", "files": [{"path": "../x", "content": ""}]}).status_code == 400
+    listed = e.ok("GET", f"/team/v1/spaces/{e.space}/skills", e.alice)
+    assert [(x["name"], "content" in x, x["can_manage"]) for x in listed] == [("review", False, True)]
+    assert e.req("GET", f"/team/v1/skills/{s['id']}", outsider).status_code == 404
+    assert e.req("GET", f"/team/v1/spaces/{e.space}/skills", outsider).status_code == 404
+
+    alice_own = e.skill(e.alice, "alice-only")
+    assert e.req("PUT", f"/team/v1/skills/{alice_own['id']}", e.bob, {"content": "x"}).status_code == 403
+    assert e.req("DELETE", f"/team/v1/skills/{alice_own['id']}", e.bob).status_code == 403
+    upd = e.ok("PUT", f"/team/v1/skills/{s['id']}", e.carol, {"name": "review2", "content": "# v2"})
+    assert (upd["name"], upd["content"], [f["path"] for f in upd["files"]]) == ("review2", "# v2", ["refs/a.md"])
+    assert e.req("PUT", f"/team/v1/skills/{s['id']}", e.bob, {"name": "alice-only"}).status_code == 409
+
+    f = e.ok("PUT", f"/team/v1/skills/{s['id']}/files", e.bob, {"path": "templates/r.md", "content": "T"})
+    assert e.req("PUT", f"/team/v1/skills/{s['id']}/files", e.bob,
+                 {"path": "skill.md", "content": "x"}).json()["code"] == "team_skill_file_reserved"
+    assert e.req("PUT", f"/team/v1/skills/{alice_own['id']}/files", e.bob,
+                 {"path": "a.md", "content": "x"}).status_code == 403
+    assert [x["path"] for x in e.ok("GET", f"/team/v1/skills/{s['id']}/files", e.alice)] == ["refs/a.md",
+                                                                                              "templates/r.md"]
+    e.ok("DELETE", f"/team/v1/skills/{s['id']}/files/{f['id']}", e.bob)
+    assert [x["path"] for x in e.ok("GET", f"/team/v1/skills/{s['id']}", e.bob)["files"]] == ["refs/a.md"]
+    assert {ev["payload"]["skill"]["name"] for ev in e.events(e.alice, "skill:created")} == {"review", "alice-only"}
+    assert e.events(e.alice, "skill:updated")
+
+
+# ---------------------------------------------------------------------------
+# 导入
+# ---------------------------------------------------------------------------
+
+
+def test_archive_import_roots_on_shallowest_skill_md_and_filters_noise() -> None:
+    e = Env()
+    blob = e.upload(e.bob, _zip({
+        "wrap/SKILL.md": "---\nname: pdf-helper\ndescription: PDFs\n---\nUse it.",
+        "wrap/scripts/run.sh": "echo hi",
+        "wrap/nested/SKILL.md": "nested is never a file",
+        "wrap/.DS_Store": "x",
+        "__MACOSX/wrap/._run.sh": "x",
+        "wrap/LICENSE": "MIT",
+        "wrap/logo.png": b"\x89PNG",
+        "other/readme.md": "outside the root",
+    }), "pdf.skill")
+    r = e.ok("POST", f"/team/v1/spaces/{e.space}/skills/import", e.bob, {"blob_id": blob})
+    assert r["status"] == "created"
+    s = r["skill"]
+    assert (s["name"], s["description"], s["content"]) == ("pdf-helper", "PDFs",
+                                                            "---\nname: pdf-helper\ndescription: PDFs\n---\nUse it.")
+    assert [f["path"] for f in s["files"]] == ["scripts/run.sh"]
+
+    # 没 name 字段：用包里的外层目录名，再不行用文件名
+    blob2 = e.upload(e.bob, _zip({"SKILL.md": "plain"}), "my-tool.zip")
+    assert e.ok("POST", f"/team/v1/spaces/{e.space}/skills/import", e.bob,
+                {"blob_id": blob2})["skill"]["name"] == "my-tool"
+    bad = e.upload(e.bob, _zip({"a.md": "x"}))
+    assert e.req("POST", f"/team/v1/spaces/{e.space}/skills/import", e.bob,
+                 {"blob_id": bad}).json()["code"] == "team_skill_archive_invalid"
+    notzip = e.upload(e.bob, b"hello")
+    assert e.req("POST", f"/team/v1/spaces/{e.space}/skills/import", e.bob, {"blob_id": notzip}).status_code == 400
+
+
+def test_import_name_conflict_strategies() -> None:
+    e = Env()
+    first = e.skill(e.bob, "dup", content="old")
+    pkg = _zip({"SKILL.md": "---\nname: dup\ndescription: new\n---\nnew", "a.md": "A"})
+    path = f"/team/v1/spaces/{e.space}/skills/import"
+
+    r = e.req("POST", path, e.bob, {"blob_id": e.upload(e.bob, pkg)})
+    assert r.status_code == 409 and r.json()["data"]["existing_skill"] == {
+        "id": first["id"], "name": "dup", "created_by": e.bob["id"], "can_overwrite": True}
+    assert e.ok("POST", path, e.bob, {"blob_id": e.upload(e.bob, pkg), "on_conflict": "skip"})["status"] == "skipped"
+    renamed = e.ok("POST", path, e.alice, {"blob_id": e.upload(e.alice, pkg), "on_conflict": "rename"})
+    assert (renamed["status"], renamed["skill"]["name"]) == ("created", "dup-2")
+    # 覆盖只给创建者：空间 owner 也不行
+    r = e.req("POST", path, e.alice, {"blob_id": e.upload(e.alice, pkg), "on_conflict": "overwrite"})
+    assert r.status_code == 403 and r.json()["code"] == "team_skill_overwrite_forbidden"
+    emp = e.employee(e.bob)
+    e.ok("POST", f"/team/v1/employees/{emp['id']}/skills/add", e.bob, {"skill_ids": [first["id"]]})
+    over = e.ok("POST", path, e.bob, {"blob_id": e.upload(e.bob, pkg), "on_conflict": "overwrite"})
+    assert (over["status"], over["skill"]["id"], over["skill"]["content"], over["skill"]["description"]) == (
+        "updated", first["id"], "---\nname: dup\ndescription: new\n---\nnew", "new")
+    assert [f["path"] for f in over["skill"]["files"]] == ["a.md"]
+    assert [x["id"] for x in over["skill"]["employees"]] == [emp["id"]]  # 身份和挂载都保留
+    assert e.req("POST", path, e.bob, {"blob_id": "x", "on_conflict": "nope"}).status_code == 400
+
+
+class FakeWeb:
+    """替身外网：url -> bytes | 状态码。"""
+
+    def __init__(self, routes: dict[str, Any]) -> None:
+        self.routes = routes
+        self.seen: list[str] = []
+
+    def __call__(self, _fetcher: Any, url: str, *, limit: int = sk.MAX_FILE_BYTES) -> bytes:
+        self.seen.append(url)
+        value = self.routes.get(url)
+        if value is None:
+            raise sk.TeamNotFound(f"not found: {url}", "team_skill_import_not_found")
+        return value if isinstance(value, bytes) else json.dumps(value).encode() if not isinstance(value, str) \
+            else value.encode()
+
+
+GH_TREE = {"tree": [
+    {"path": "skills/lint/SKILL.md", "type": "blob", "size": 10},
+    {"path": "skills/lint/rules/a.md", "type": "blob", "size": 3},
+    {"path": "skills/lint/icon.png", "type": "blob", "size": 3},
+    {"path": "skills/other/SKILL.md", "type": "blob", "size": 3},
+    {"path": "README.md", "type": "blob", "size": 3},
+]}
+RAW = "https://raw.githubusercontent.com/acme/kit/main/"
+
+
+def test_url_import_github_skills_sh_and_refresh(monkeypatch) -> None:
+    e = Env()
+    web = FakeWeb({
+        "https://api.github.com/repos/acme/kit": {"default_branch": "main"},
+        "https://api.github.com/repos/acme/kit/git/trees/main?recursive=1": GH_TREE,
+        RAW + "skills/lint/SKILL.md": "---\nname: lint\ndescription: Lint it\n---\nv1",
+        RAW + "skills/lint/rules/a.md": "rule",
+    })
+    monkeypatch.setattr(sk._Fetcher, "get", lambda self, url, limit=sk.MAX_FILE_BYTES: web(self, url, limit=limit))
+    path = f"/team/v1/spaces/{e.space}/skills/import"
+    s = e.ok("POST", path, e.bob, {"url": "https://github.com/acme/kit/tree/main/skills/lint"})["skill"]
+    assert (s["name"], s["description"], s["content"].endswith("v1")) == ("lint", "Lint it", True)
+    assert [f["path"] for f in s["files"]] == ["rules/a.md"]  # 二进制跳过
+    assert s["origin"] == {"type": "github", "source_url": "https://github.com/acme/kit/tree/main/skills/lint",
+                           "owner": "acme", "repo": "kit", "ref": "main", "path": "skills/lint"}
+    assert not any("icon.png" in u for u in web.seen)
+
+    # 仓库根没有 SKILL.md、又有多个 skill → 让用户给具体目录
+    r = e.req("POST", path, e.bob, {"url": "github.com/acme/kit"})
+    assert r.status_code == 400 and "2 skills" in r.json()["error"]
+    s2 = e.ok("POST", path, e.bob, {"url": "https://skills.sh/acme/kit/lint", "on_conflict": "rename"})["skill"]
+    assert (s2["name"], s2["origin"]["type"]) == ("lint-2", "skills_sh")
+
+    web.routes[RAW + "skills/lint/SKILL.md"] = "---\nname: lint\ndescription: Lint v2\n---\nv2"
+    web.routes[RAW + "skills/lint/rules/a.md"] = "rule2"
+    emp = e.employee(e.bob)
+    e.ok("POST", f"/team/v1/employees/{emp['id']}/skills/add", e.bob, {"skill_ids": [s["id"]]})
+    assert e.req("POST", f"/team/v1/skills/{s['id']}/refresh", e.alice).status_code == 200  # owner 也能更新
+    fresh = e.ok("GET", f"/team/v1/skills/{s['id']}", e.bob)
+    assert (fresh["description"], fresh["content"].endswith("v2"), fresh["files"][0]["content"]) == (
+        "Lint v2", True, "rule2")
+    assert [x["id"] for x in fresh["employees"]] == [emp["id"]]
+    manual = e.skill(e.bob, "manual")
+    assert e.req("POST", f"/team/v1/skills/{manual['id']}/refresh",
+                 e.bob).json()["code"] == "team_skill_not_refreshable"
+
+    r = e.req("POST", path, e.bob, {"url": "https://example.com/SKILL.md"})
+    assert r.json()["code"] == "team_skill_import_unsupported"
+
+
+def test_url_import_without_internet_says_so(monkeypatch) -> None:
+    e = Env()
+
+    def offline(*_a: Any, **_k: Any) -> Any:
+        raise OSError("Network is unreachable")
+
+    monkeypatch.setattr(sk.urllib.request, "urlopen", offline)
+    r = e.req("POST", f"/team/v1/spaces/{e.space}/skills/import", e.bob, {"url": "https://skills.sh/a/b/c"})
+    assert r.status_code == 502 and r.json()["code"] == "team_skill_import_unavailable"
+    assert "could not reach api.github.com" in r.json()["error"] and ".zip" in r.json()["error"]
+
+
+def test_copy_from_employee_workspace_is_owner_only() -> None:
+    calls: list[tuple[str, dict]] = []
+
+    def node(_node_id: str, method: str, params: dict) -> Any:
+        calls.append((method, params))
+        if method == "team_skill_list_local":
+            return {"skills": [{"name": "notes", "description": "N", "provider": "claude",
+                                "path": ".claude/skills/notes"}]}
+        if method == "team_skill_read_local":
+            return {"name": "notes", "provider": "claude", "path": ".claude/skills/notes",
+                    "content": "Take notes.", "files": [{"path": "t/a.md", "content": "A"},
+                                                         {"path": "../evil", "content": "x"}]}
+        return {"ok": True}
+
+    e = Env(node)
+    emp = e.employee(e.bob)
+    listed = e.ok("GET", f"/team/v1/employees/{emp['id']}/local-skills", e.alice)
+    assert listed[0]["name"] == "notes" and calls[-1] == ("team_skill_list_local", {"user_id": emp["id"]})
+    body = {"employee_id": emp["id"], "path": ".claude/skills/notes"}
+    path = f"/team/v1/spaces/{e.space}/skills/import-local"
+    assert e.req("POST", path, e.alice, body).status_code == 403  # 空间 owner 也不行
+    r = e.ok("POST", path, e.bob, body)
+    s = r["skill"]
+    assert (r["status"], s["name"], s["content"], [f["path"] for f in s["files"]]) == (
+        "created", "notes", "Take notes.", ["t/a.md"])
+    assert s["origin"] == {"type": "runtime_local", "employee_id": emp["id"], "provider": "claude",
+                           "source_path": ".claude/skills/notes"}
+    assert calls[-1] == ("team_skill_read_local", {"path": ".claude/skills/notes", "user_id": emp["id"]})
+    assert e.req("POST", path, e.bob, body).status_code == 409
+
+
+# ---------------------------------------------------------------------------
+# 挂载与领取包
+# ---------------------------------------------------------------------------
+
+
+def test_mounts_need_employee_manage_and_payload_has_enabled_only() -> None:
+    e = Env()
+    emp = e.employee(e.alice)
+    a = e.skill(e.bob, "代码审查", description="审查")
+    b = e.skill(e.bob, "lint")
+    c = e.skill(e.bob, "LINT ")  # 名字不同、slug 相同
+    base = f"/team/v1/employees/{emp['id']}/skills"
+    assert e.req("POST", f"{base}/add", e.bob, {"skill_ids": [a["id"]]}).status_code == 403
+    other = e.h.add_user("dave")
+    assert e.req("GET", base, other).status_code == 404
+    assert e.req("POST", f"{base}/add", e.alice, {"skill_ids": ["nope"]}).status_code == 400
+    got = e.ok("POST", f"{base}/add", e.alice, {"skill_ids": [a["id"], b["id"]]})
+    assert [(x["name"], x["enabled"]) for x in got] == [("lint", True), ("代码审查", True)]
+    e.ok("PUT", f"{base}/{b['id']}/enabled", e.carol, {"enabled": False})
+    got = e.ok("PUT", base, e.alice, {"skill_ids": [b["id"], c["id"]]})  # 整体设置：a 卸下，b 保持停用
+    assert [(x["name"], x["enabled"]) for x in got] == [("LINT", True), ("lint", False)]
+    e.ok("POST", f"{base}/add", e.alice, {"skill_ids": [a["id"]]})
+    e.ok("PUT", f"{base}/{b['id']}/enabled", e.alice, {"enabled": True})
+    assert e.ok("GET", f"/team/v1/employees/{emp['id']}", e.bob)["skills"][0]["enabled"] is True
+    assert e.events(e.bob, "employee:updated")
+    assert e.ok("GET", f"/team/v1/skills/{a['id']}", e.bob)["employees"][0]["can_manage"] is False
+    assert e.ok("GET", f"/team/v1/spaces/{e.space}/skills", e.bob)[0]["employee_count"] == 1
+
+    e.ok("PUT", f"{base}/{b['id']}/enabled", e.alice, {"enabled": False})
+    with e.h.ctx.session() as s:
+        payload = e.h.ctx.services["skills"].employee_skills_payload(s, emp["id"])
+    assert [(p["name"], p["slug"]) for p in payload] == [("LINT", "lint"), ("代码审查", f"skill-{a['id'][-8:]}")]
+    assert sk.parse_frontmatter(payload[1]["content"]) == (f"team-skill-{a['id'][-8:]}", "审查")
+
+    e.ok("DELETE", f"{base}/{c['id']}", e.alice)
+    assert e.req("DELETE", f"{base}/{c['id']}", e.alice).status_code == 404
+    e.ok("DELETE", f"/team/v1/skills/{a['id']}", e.bob)  # 删除即从所有数字员工上卸载
+    assert [x["name"] for x in e.ok("GET", base, e.bob)] == ["lint"]
+    assert e.events(e.bob, "skill:deleted")[0]["payload"] == {"skill_id": a["id"]}
+    with e.h.ctx.session() as s:
+        assert s.query(tm.TeamSkillFile).filter_by(skill_id=a["id"]).count() == 0
+
+
+# ---------------------------------------------------------------------------
+# 数字员工工具
+# ---------------------------------------------------------------------------
+
+
+def test_tools_act_with_owner_permissions() -> None:
+    e = Env()
+    emp = e.employee(e.bob)  # 所有者 bob 是普通成员
+    token = e.token(emp["id"])
+    r = e.tool(token, "skill_create", {"name": "from-ai", "content": "do", "files": [{"path": "a.md",
+                                                                                      "content": "A"}]})
+    assert r.status_code == 200, r.text
+    made = r.json()["result"]
+    assert (made["created_by"], made["files"][0]["path"]) == (e.bob["id"], "a.md")
+    created_ev = e.events(e.alice, "skill:created")[-1]
+    assert (created_ev["actor_type"], created_ev["actor_id"]) == ("employee", emp["id"])
+
+    alice_skill = e.skill(e.alice, "alice-skill", content="secret sauce")
+    assert e.tool(token, "skill_update", {"skill_id": "alice-skill", "content": "x"}).status_code == 403
+    assert e.tool(token, "skill_files_upsert", {"skill_id": alice_skill["id"], "path": "x.md",
+                                                "content": "x"}).status_code == 403
+    assert e.tool(token, "skill_update", {"skill_id": "from-ai", "description": "d"}).json()["result"][
+        "description"] == "d"
+    e.tool(token, "skill_files_upsert", {"skill_id": "from-ai", "path": "b.md", "content": "B"})
+    files = e.tool(token, "skill_files_list", {"skill_id": "from-ai"}).json()["result"]["files"]
+    assert [(f["path"], "content" in f) for f in files] == [("a.md", False), ("b.md", False)]
+    got = e.tool(token, "skill_get", {"skill_id": "alice-skill", "with_content": True}).json()["result"]
+    assert got["content"] == "secret sauce"
+    assert "content" not in e.tool(token, "skill_get", {"skill_id": "alice-skill"}).json()["result"]
+    assert [x["name"] for x in e.tool(token, "skill_list", {}).json()["result"]["skills"]] == ["alice-skill",
+                                                                                              "from-ai"]
+
+    r = e.tool(token, "employee_skills_add", {"employee_id": emp["id"], "skill_ids": ["from-ai", "alice-skill"]})
+    assert [x["name"] for x in r.json()["result"]["skills"]] == ["alice-skill", "from-ai"]
+    r = e.tool(token, "employee_skills_set", {"employee_id": emp["name"], "skill_ids": ["from-ai"]})
+    assert [x["name"] for x in r.json()["result"]["skills"]] == ["from-ai"]
+    alice_emp = e.employee(e.alice, "Ada")
+    assert e.tool(token, "employee_skills_add", {"employee_id": alice_emp["id"],
+                                                 "skill_ids": ["from-ai"]}).status_code == 403
+    assert e.tool(token, "skill_get", {"skill_id": "nope"}).status_code == 404
+
+
+@pytest.mark.parametrize("name", ["", "x" * 129])
+def test_name_validation(name: str) -> None:
+    e = Env()
+    assert e.req("POST", f"/team/v1/spaces/{e.space}/skills", e.bob, {"name": name}).status_code == 400
