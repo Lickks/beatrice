@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import stat
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from awb_common.config import Settings
 from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
@@ -21,6 +22,12 @@ from awb_common.isolation import (
 )
 from awb_common.store.base import Store
 from awb_common.store.types import UNCHANGED, Operator
+
+log = logging.getLogger("awb.admin")
+
+#: 停用 / 删号 / 清数据前，先让节点上还在替这个账号干活的组件收尾（如 Team 运行线程），
+#: 再停引擎、删目录；否则收尾时会按旧账号把个人目录建回来。节点启动时注册。
+OPERATOR_STOP_HOOKS: list[Callable[[Operator], None]] = []
 
 
 def _engine_from_params(params: dict[str, Any]) -> str:
@@ -189,6 +196,11 @@ class AdminService:
             "ccmgr_daemon": False,
             "codex_daemon": False,
         }
+        for hook in OPERATOR_STOP_HOOKS:
+            try:
+                hook(op)
+            except Exception:  # noqa: BLE001
+                log.exception("operator stop hook failed for %s", op.id)
         if self.ccmgr is not None:
             try:
                 stopped["ccmgr_daemon"] = self.ccmgr.stop_daemon(op.id)

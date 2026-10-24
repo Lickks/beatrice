@@ -651,6 +651,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                     provision=lambda user_id: node_ops.user_provision({"user_id": user_id}),
                 )
                 app.state.team_runner = team_runner
+                from awb_common.admin.admin_service import OPERATOR_STOP_HOOKS
+
+                OPERATOR_STOP_HOOKS.append(team_runner.stop_operator)
                 team_runner.start()
 
     @app.on_event("shutdown")

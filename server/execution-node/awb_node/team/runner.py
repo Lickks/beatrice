@@ -204,6 +204,8 @@ class RunExecution(threading.Thread):
                 self.payload["engine"], ccmgr=self.runner.ccmgr, codex=self.runner.codex, operator=op, req=req,
                 sink=sink, shell_env={**req.env},
             )
+            if self.cancelled.is_set():  # cancel() 在 turn 建好前到达时只置了标志
+                raise EngineError("stopped", "cancelled")
             for sup_id, text in self._pending_steers:
                 threading.Timer(2.0, lambda s=sup_id, t=text: self.steer(s, t)).start()
             self._pending_steers.clear()
@@ -265,6 +267,18 @@ class TeamRunner:
 
     def stop(self) -> None:
         self._stop.set()
+
+    def stop_operator(self, op: Any, timeout: float = 30.0) -> None:
+        """删号 / 停用前调：取消这个数字员工在本节点上的运行并等线程收尾，免得收尾时按旧账号把目录建回来。"""
+        ids = {str(op.id), str(op.name)}
+        with self._lock:
+            mine = [e for e in self.executions.values()
+                    if str((e.payload.get("employee") or {}).get("user_id") or "") in ids and e.is_alive()]
+        for execution in mine:
+            execution.cancel()
+        deadline = time.monotonic() + timeout
+        for execution in mine:
+            execution.join(max(0.0, deadline - time.monotonic()))
 
     def _active(self) -> list[dict[str, str]]:
         with self._lock:
