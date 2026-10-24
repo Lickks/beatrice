@@ -1,11 +1,1181 @@
-"""占位：由对应建设项实现（见 docs/plans/数字员工协作-契约.md）。"""
+"""第 15 项：工作流与自定义状态（照 Multica ``issueworkflow`` / ``handler/issue_workflow*.go`` / ``issue_status.go``）。
+
+状态库（``team_statuses``；列表在 issues.py ``GET /team/v1/spaces/{id}/statuses``）：
+
+- ``POST   /team/v1/spaces/{id}/statuses``          新建（owner/admin）``{name, category, color, description?, icon?, key?}``；
+  不给 key 时按名称派生（:func:`derive_key`），分类建后不可改
+- ``PATCH  /team/v1/statuses/{id}``                  改名称 / 颜色 / 描述 / 图标（owner/admin；内置不可改）
+- ``PATCH  /team/v1/spaces/{id}/statuses/reorder``  ``{category, ids, include_system?}`` 分类内重排，必须给全
+- ``DELETE /team/v1/statuses/{id}``                  归档；有任务在用（含已完成）或有命名工作流列着时拒绝
+
+工作流（``team_workflows``；读任何成员，写 owner/admin）：
+
+- ``GET    /team/v1/spaces/{id}/workflows``          ``{workflows, total}``，首次读取时把 Default 存成一行
+- ``POST   /team/v1/spaces/{id}/workflows``          ``{name, description?, steps:[{status_key | new_status{name,category?,color?},
+  handler?{type: none|employee|member|project_lead, id?}, instructions?, next_status_key?, back_status_key?}]}``
+- ``GET|PATCH|DELETE /team/v1/workflows/{id}``       PATCH 多 ``status_mapping{被移除状态: 目标}``、``dry_run``；
+  DELETE 要求没有项目在用
+- ``POST   /team/v1/workflows/{id}/brief``           预览某一步处理人收到的说明（步骤草稿 + ``project_id?``）
+- ``POST   /team/v1/projects/{id}/workflow``          项目切换工作流 ``{workflow_id|null, status_mapping?, dry_run?}``
+  （owner/admin 或身为项目负责人的成员；管理操作，不交接、不起运行）
+- ``GET    /team/v1/issues/{id}/workflow-handoff?status=``  交接预览
+
+与任务的交互：issues.py 写入前调 :func:`prepare_issue_write`（同一事务内拒绝工作流外的状态、数字员工运行在
+别人移走步骤后改状态报 409、进入有交接的步骤改写负责人、新建任务无负责人时交给初始列的处理人）；
+``ctx.services["triggers"].issue_hooks`` 让交接按「重新分配」入队；``issue.updated`` 收尾（推进运行的步骤、
+``stop_previous_assignee_runs``、记一条 ``workflow_handoff`` 动态）；每轮说明追加 ``[Project workflow]`` 块。
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import re
+import sys
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any, Callable
 
-from awb_cp.team.core import TeamContext
+from fastapi import APIRouter, Body, Depends, Request
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import (
+    ACTOR_EMPLOYEE,
+    ACTOR_MEMBER,
+    ACTOR_SQUAD,
+    ROLE_ADMIN,
+    ROLE_OWNER,
+    TeamConflict,
+    TeamContext,
+    TeamError,
+    TeamForbidden,
+    TeamNotFound,
+    display_name,
+    iso,
+    new_id,
+    ok,
+    publish,
+    record_activity,
+    require_admin,
+    require_member,
+    user_dependency,
+)
+from awb_cp.team.issues import identifier, issue_view, load_issue_for_user, status_map, status_view, validate_assignee
+from awb_cp.team.statuses import BUILTIN_CATEGORY, BUILTIN_KEYS, CATEGORIES
+
+# ---------------------------------------------------------------------------
+# 状态库
+# ---------------------------------------------------------------------------
+
+KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,31}$")
+COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+MAX_KEY = 32
+ICONS = ("", "dotted", "circle", "half", "three_quarters", "check", "slash", "cross")
+#: 工作流里新建状态的默认颜色
+NEW_STATUS_COLORS = {"unstarted": "#94a3b8", "started": "#3b82f6", "done": "#22c55e", "closed": "#64748b"}
+CATEGORY_RANK = {c: i for i, c in enumerate(CATEGORIES)}
+
+
+def _bad(message: str, code: str = "team_status_invalid") -> TeamError:
+    return TeamError(message, code)
+
+
+def _reserved(key: str) -> bool:
+    return key in BUILTIN_KEYS or key in CATEGORIES
+
+
+def validate_key(key: str) -> str:
+    key = (key or "").strip().lower()
+    if not key:
+        raise _bad("status key is required")
+    if not KEY_RE.match(key):
+        raise _bad("status key must be 1-32 characters of lowercase letters, digits or underscore, "
+                   "starting with a letter or digit")
+    if _reserved(key):
+        raise _bad(f"{key!r} is a reserved status or category key and cannot be reused")
+    return key
+
+
+def _slugify(name: str) -> str:
+    out: list[str] = []
+    for ch in (name or "").strip().lower():
+        if ("a" <= ch <= "z") or ("0" <= ch <= "9"):
+            out.append(ch)
+        elif out and out[-1] != "_":
+            out.append("_")
+    return "".join(out).strip("_")[:MAX_KEY].strip("_")
+
+
+def derive_key(name: str, category: str, taken: set[str]) -> str:
+    """Multica DeriveKey：名称能转成 ASCII slug 就用它，否则用 ``<分类>_<n>``；与已有 key（含归档的）去重。"""
+    slug = _slugify(name)
+    if slug:
+        if _reserved(slug):
+            raise _bad(f"{slug!r} is a reserved status or category key and cannot be reused; "
+                       "rename the status or pass an explicit key")
+        base = slug
+    elif category in CATEGORIES:
+        base = category
+    else:
+        raise _bad("category must be one of: " + ", ".join(CATEGORIES))
+    if base not in taken and not _reserved(base):
+        return validate_key(base)
+    n = 2
+    while True:  # 候选互不相同，最多 len(taken)+保留字+2 次必有空位
+        suffix = f"_{n}"
+        candidate = base[: MAX_KEY - len(suffix)].rstrip("_") + suffix
+        if candidate not in taken and not _reserved(candidate):
+            return validate_key(candidate)
+        n += 1
+
+
+def _color(value: Any) -> str:
+    color = str(value or "").strip()
+    if not COLOR_RE.match(color):
+        raise _bad("color must look like #rrggbb", "team_color_invalid")
+    return color.lower()
+
+
+def _name(value: Any) -> str:
+    name = str(value or "").strip()
+    if not name or len(name) > 64:
+        raise _bad("name must be 1-64 characters")
+    return name
+
+
+def _description(value: Any) -> str:
+    text = str(value or "")
+    if len(text) > 256:
+        raise _bad("description must be at most 256 characters")
+    return text
+
+
+def ordered_statuses(session: Session, space_id: str, *, include_archived: bool = False) -> list[tm.TeamStatus]:
+    """看板顺序：分类、分类内位置。"""
+    rows = [s for s in status_map(session, space_id).values() if include_archived or not s.archived_at]
+    return sorted(rows, key=lambda s: (CATEGORY_RANK.get(s.category, 9), s.position, s.created_at))
+
+
+def _new_position(session: Session, space_id: str, category: str) -> float:
+    """排在本分类最后、下一分类之前（全局按 position 排也保持分类分组）。"""
+    rows = list(status_map(session, space_id).values())
+    rank = CATEGORY_RANK[category]
+    mine = [s.position for s in rows if s.category == category]
+    later = [s.position for s in rows if CATEGORY_RANK.get(s.category, 9) > rank]
+    low = max(mine) if mine else max([s.position for s in rows if CATEGORY_RANK.get(s.category, 9) < rank] or [-1.0])
+    high = min(later) if later else low + 2
+    return (low + high) / 2 if high > low else low + 1
+
+
+def create_status(
+    session: Session, space_id: str, *, name: Any, category: Any, color: Any = "", description: Any = "",
+    icon: Any = "", key: Any = None,
+) -> tm.TeamStatus:
+    name = _name(name)
+    if category not in CATEGORIES:
+        raise _bad("category must be one of: " + ", ".join(CATEGORIES))
+    if icon not in ICONS:
+        raise _bad("invalid status icon")
+    catalog = status_map(session, space_id)
+    if any(s.name.lower() == name.lower() and not s.archived_at for s in catalog.values()):
+        raise TeamConflict("a status with this key or name already exists", "team_status_exists")
+    key = validate_key(str(key)) if key else derive_key(name, category, set(catalog))
+    if key in catalog:
+        raise TeamConflict("a status with this key or name already exists", "team_status_exists")
+    now = iso()
+    row = tm.TeamStatus(
+        id=new_id("tst"), space_id=space_id, key=key, name=name, description=_description(description),
+        category=category, color=_color(color or NEW_STATUS_COLORS[category]), icon=icon or "", is_system=False,
+        position=_new_position(session, space_id, category), created_at=now, updated_at=now,
+    )
+    session.add(row)
+    session.flush()
+    return row
+
+
+def _status_changed(session: Session, space_id: str, user_id: str, action: str) -> None:
+    publish(session, "status:changed", {"action": action}, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+
+
+def _workflow_changed(session: Session, space_id: str, user_id: str, action: str) -> None:
+    publish(session, "workflow:changed", {"action": action}, space_id=space_id, actor_type=ACTOR_MEMBER,
+            actor_id=user_id)
+
+
+# ---------------------------------------------------------------------------
+# 工作流定义（Multica issueworkflow）
+# ---------------------------------------------------------------------------
+
+DEFAULT_NAME = "Default"
+START_STATUS = "todo"
+MAX_STEPS = 50
+MAX_INSTRUCTIONS = 8000
+FIXED_HEAD = ("backlog", "todo")
+FIXED_TAIL = ("blocked", "done", "cancelled")
+REQUIRED = ("todo", "done", "cancelled")
+NEVER_HANDS_OFF = ("backlog", "done", "cancelled")
+H_NONE, H_EMPLOYEE, H_MEMBER, H_LEAD = "none", ACTOR_EMPLOYEE, ACTOR_MEMBER, "project_lead"
+HANDLERS = (H_NONE, H_EMPLOYEE, H_MEMBER, H_LEAD)
+
+
+def _invalid(message: str) -> TeamError:
+    return TeamError(message, "invalid_workflow")
+
+
+def normalize_step(raw: Any) -> dict[str, Any]:
+    """去空白、补 handler、丢掉 handler 类型用不到的字段（Multica NormalizeHandoff）。"""
+    raw = raw if isinstance(raw, dict) else {}
+    handler = raw.get("handler") if isinstance(raw.get("handler"), dict) else {}
+    h_type = str(handler.get("type") or "").strip() or H_NONE
+    h_id = str(handler.get("id") or "").strip() if h_type in (H_EMPLOYEE, H_MEMBER) else ""
+    step: dict[str, Any] = {
+        "status_key": str(raw.get("status_key") or "").strip(),
+        "handler": {"type": h_type, **({"id": h_id} if h_id else {})},
+        "instructions": "" if h_type == H_NONE else str(raw.get("instructions") or "").strip(),
+    }
+    for ref in ("next_status_key", "back_status_key"):
+        value = str(raw.get(ref) or "").strip()
+        if value:
+            step[ref] = value
+    return step
+
+
+def hands_off(step: dict[str, Any] | None) -> bool:
+    return bool(step) and step["handler"]["type"] in (H_EMPLOYEE, H_MEMBER, H_LEAD)
+
+
+def encode_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for s in steps:
+        stored: dict[str, Any] = {"status_key": s["status_key"]}
+        if hands_off(s):
+            stored["handler"] = dict(s["handler"])
+            if s["instructions"]:
+                stored["instructions"] = s["instructions"]
+        for ref in ("next_status_key", "back_status_key"):
+            if s.get(ref):
+                stored[ref] = s[ref]
+        out.append(stored)
+    return out
+
+
+def arrange(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """固定位置：backlog、todo 在前，blocked、done、cancelled 在后；todo/done/cancelled 缺了就补（不交接）。"""
+    fixed: dict[str, dict[str, Any]] = {}
+    middle = []
+    for s in steps:
+        if s["status_key"] in FIXED_HEAD + FIXED_TAIL:
+            fixed.setdefault(s["status_key"], s)
+        else:
+            middle.append(s)
+
+    def place(keys: tuple[str, ...]) -> list[dict[str, Any]]:
+        return [fixed[k] if k in fixed else normalize_step({"status_key": k}) for k in keys
+                if k in fixed or k in REQUIRED]
+
+    return place(FIXED_HEAD) + middle + place(FIXED_TAIL)
+
+
+@dataclass
+class Flow:
+    """解码后的工作流。``id`` 为空表示还没存成行的内置 Default。"""
+
+    name: str
+    is_default: bool
+    steps: list[dict[str, Any]] = field(default_factory=list)
+    id: str | None = None
+
+    @property
+    def keys(self) -> list[str]:
+        return [s["status_key"] for s in self.steps]
+
+    def step(self, key: str) -> dict[str, Any] | None:
+        return next((s for s in self.steps if s["status_key"] == key), None)
+
+    def has(self, key: str) -> bool:
+        return self.step(key) is not None
+
+    def hands_off_anywhere(self) -> bool:
+        return any(hands_off(s) for s in self.steps)
+
+    def next_status(self, key: str) -> str:
+        step = self.step(key)
+        if step is None:
+            return ""
+        if step.get("next_status_key"):
+            return step["next_status_key"]
+        keys = self.keys
+        return next((k for k in keys[keys.index(key) + 1:] if k != "blocked"), "")
+
+
+def flow_of(row: tm.TeamWorkflow) -> Flow:
+    return Flow(row.name, bool(row.is_default), [normalize_step(s) for s in (row.steps_json or [])], row.id)
+
+
+def builtin_default() -> Flow:
+    return Flow(DEFAULT_NAME, True, arrange([normalize_step({"status_key": k}) for k in BUILTIN_KEYS]))
+
+
+def validate_handoff(step: dict[str, Any], flow: Flow) -> None:
+    key = step["status_key"]
+    if not flow.has(key):
+        raise _invalid(f"status {key!r} is not part of this workflow")
+    h_type = step["handler"]["type"]
+    if h_type not in HANDLERS:
+        if h_type in (ACTOR_SQUAD, "creator"):
+            raise _invalid("hand off to an employee, a member or the project lead")
+        raise _invalid(f"unknown handler type {h_type!r}")
+    if h_type in (H_EMPLOYEE, H_MEMBER) and not step["handler"].get("id"):
+        raise _invalid(f"choose a {h_type} to hand off to")
+    if hands_off(step) and key in NEVER_HANDS_OFF:
+        raise _invalid(f"issues entering {key!r} cannot be handed off")
+    if len(step["instructions"]) > MAX_INSTRUCTIONS:
+        raise _invalid(f"instructions must be at most {MAX_INSTRUCTIONS} characters")
+    for ref in (step.get("next_status_key"), step.get("back_status_key")):
+        if ref and (ref == key or not flow.has(ref)):
+            raise _invalid(f"{ref!r} is not another status of this workflow")
+
+
+def validate(name: str, description: str, steps: list[dict[str, Any]], is_default: bool,
+             catalog: dict[str, tm.TeamStatus]) -> None:
+    if not is_default:
+        if not name or len(name) > 64:
+            raise _invalid("name must be 1-64 characters")
+        if name.lower() == DEFAULT_NAME.lower():
+            raise _invalid(f"{DEFAULT_NAME!r} is reserved for the team space default workflow")
+    if len(description) > 256:
+        raise _invalid("description must be at most 256 characters")
+    if len(steps) > MAX_STEPS:
+        raise _invalid(f"a workflow can have at most {MAX_STEPS} statuses")
+    seen: set[str] = set()
+    for key in (s["status_key"] for s in steps):
+        entry = catalog.get(key)
+        if entry is None and key not in BUILTIN_CATEGORY:
+            raise _invalid(f"status {key!r} does not exist")
+        if entry is not None and entry.archived_at:
+            raise _invalid(f"status {key!r} is archived")
+        if key in seen:
+            raise _invalid(f"status {key!r} appears more than once")
+        seen.add(key)
+    flow = Flow(name, is_default, steps)
+    for s in steps:
+        validate_handoff(s, flow)
+
+
+# ---------------------------------------------------------------------------
+# 读取：Default、项目的工作流、处理人
+# ---------------------------------------------------------------------------
+
+
+def _default_row(session: Session, space_id: str) -> tm.TeamWorkflow | None:
+    return session.scalar(select(tm.TeamWorkflow).where(tm.TeamWorkflow.space_id == space_id,
+                                                        tm.TeamWorkflow.is_default.is_(True)))
+
+
+def default_for(session: Session, space_id: str) -> Flow:
+    row = _default_row(session, space_id)
+    return flow_of(row) if row else builtin_default()
+
+
+def ensure_default(session: Session, space_id: str) -> tm.TeamWorkflow:
+    """Multica EnsureDefault：第一次用到时存一行 Default，列出内置状态 + 没被命名工作流占用的启用中自定义状态。"""
+    row = _default_row(session, space_id)
+    if row is not None:
+        return row
+    claimed: set[str] = set()
+    for steps in session.scalars(select(tm.TeamWorkflow.steps_json).where(tm.TeamWorkflow.space_id == space_id)):
+        claimed |= {str((s or {}).get("status_key")) for s in (steps or [])}
+    keys = [s.key for s in ordered_statuses(session, space_id) if s.key in BUILTIN_CATEGORY or s.key not in claimed]
+    now = iso()
+    row = tm.TeamWorkflow(
+        id=new_id("twf"), space_id=space_id, name=DEFAULT_NAME, description="", initial_status_key=START_STATUS,
+        steps_json=encode_steps(arrange([normalize_step({"status_key": k}) for k in keys])), is_default=True,
+        created_at=now, updated_at=now,
+    )
+    session.add(row)
+    session.flush()
+    return row
+
+
+def flow_for_project(session: Session, project: tm.TeamProject) -> Flow:
+    """项目用的工作流；没选或指向已删的工作流时用 Default。"""
+    if project.workflow_id:
+        row = session.get(tm.TeamWorkflow, project.workflow_id)
+        if row is not None and row.space_id == project.space_id:
+            return flow_of(row)
+    return default_for(session, project.space_id)
+
+
+def resolve_handler(step: dict[str, Any] | None, project: tm.TeamProject | None) -> tuple[str, str] | None:
+    """步骤的处理人落到具体负责人；项目负责人没设时返回 None（不交接）。"""
+    if not hands_off(step):
+        return None
+    h = step["handler"]
+    if h["type"] in (H_EMPLOYEE, H_MEMBER):
+        return (h["type"], h["id"]) if h.get("id") else None
+    if project is not None and project.lead_type and project.lead_id:
+        return project.lead_type, project.lead_id
+    return None
+
+
+def actor_label(session: Session, actor_type: str | None, actor_id: str | None) -> str:
+    if not actor_type or not actor_id:
+        return ""
+    if actor_type == ACTOR_EMPLOYEE:
+        emp = session.get(tm.TeamEmployee, actor_id)
+        return emp.name if emp else actor_type
+    if actor_type == ACTOR_SQUAD:
+        squad = session.get(tm.TeamSquad, actor_id)
+        return squad.name if squad else actor_type
+    return display_name(session, actor_id) or actor_type
+
+
+def move_target(flow: Flow, key: str, category_of: Callable[[str], str | None]) -> str:
+    """任务移进用这个工作流的项目时保留的状态：列着就不动，否则同分类的第一列，否则 todo。"""
+    if flow.has(key):
+        return key
+    category = category_of(key)
+    return next((k for k in flow.keys if category and category_of(k) == category), START_STATUS)
+
+
+def check_status(flow: Flow | None, key: str) -> None:
+    """命名工作流拒绝它没列的状态；Default 什么都收（已在旧状态上的任务照旧能用）。"""
+    if flow is None or flow.is_default or flow.has(key):
+        return
+    raise TeamError(
+        f"status {key!r} is not part of this project's workflow {flow.name!r}; use one of: {', '.join(flow.keys)}",
+        "status_not_in_workflow", data={"workflow_name": flow.name, "allowed_statuses": flow.keys},
+    )
+
+
+def _status_label(name: str, key: str) -> str:
+    return f'"{key}"' if not name or name == key else f'"{name}" ({key})'
+
+
+def step_moved_error(session: Session, issue: tm.TeamIssue, step: str) -> TeamError:
+    catalog = status_map(session, issue.space_id)
+    last = session.scalar(select(tm.TeamActivity).where(tm.TeamActivity.issue_id == issue.id,
+                                                        tm.TeamActivity.action == "status_changed")
+                          .order_by(tm.TeamActivity.created_at.desc()).limit(1))
+    mover = actor_label(session, last.actor_type, last.actor_id) if last else ""
+    name = lambda key: catalog[key].name if key in catalog else key  # noqa: E731
+    return TeamConflict(
+        f"{identifier(session, issue)} is no longer at {_status_label(name(step), step)}: {mover or 'someone else'} "
+        f"moved it to {_status_label(name(issue.status), issue.status)} while this run was working, so this status "
+        "change was not applied. Do not change the status again in this run; leave a comment if something still "
+        "needs attention.",
+        "workflow_step_moved", data={"step": step, "current_status": issue.status},
+    )
+
+
+# ---------------------------------------------------------------------------
+# 说明（Multica issueworkflow.Brief，命令换成 MCP 工具）
+# ---------------------------------------------------------------------------
+
+_CTRL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def _brief_text(text: str) -> str:
+    return _CTRL.sub("", (text or "").replace("\r\n", "\n")).strip()
+
+
+def _brief_line(text: str) -> str:
+    return " ".join(_brief_text(text).split())
+
+
+def _status_cmd(ident: str, status: str) -> str:
+    from awb_cp.team.prompts import call
+
+    return call("issue_status", issue_id=ident, status=status)
+
+
+def brief(
+    flow: Flow, *, project_name: str, status_key: str, ident: str, status_name: Callable[[str], str],
+    handler_name: Callable[[dict[str, Any]], str] | None, observer: bool = False, assignee_name: str = "",
+) -> str:
+    step = flow.step(status_key) or normalize_step({"status_key": status_key})
+
+    def name(key: str) -> str:
+        return _brief_line(status_name(key)) or key
+
+    title = _brief_line(flow.name)
+    if project := _brief_line(project_name):
+        title = f"{title} ({project})"
+    out = [f"This project's workflow — {title}\n",
+           "This workflow replaces the status rules in your runtime instructions: use only the status keys below"
+           + ("" if flow.has("in_review") else ", never `in_review`") + ".\n"]
+    if observer:
+        who = _brief_line(assignee_name)
+        out.append(f'{ident} is at the "{name(status_key)}" step and '
+                   f"{'is assigned to ' + who if who else 'is unassigned'}. You are not its assignee: leave the status "
+                   "to them unless you are explicitly asked to change it.\n")
+    else:
+        out.append(f'You are handling the "{name(status_key)}" step of {ident}.\n')
+        if instructions := _brief_text(step["instructions"]):
+            out.append("\nStep instructions:\n" + "".join(f"> {line}\n" for line in instructions.split("\n")))
+    out.append("\nStatuses in this workflow:\n")
+    for s in flow.steps:
+        line = f"- `{s['status_key']}`"
+        if (n := name(s["status_key"])) != s["status_key"]:
+            line += f" {n}"
+        if handler_name is not None and (who := _brief_line(handler_name(s))):
+            line += f" — hands off to {who}"
+        if s["status_key"] == status_key:
+            line += "   ← current"
+        out.append(line + "\n")
+    if observer:
+        out.append("\nMoving the issue into a step that hands off reassigns it to that step's handler and starts "
+                   "their run.\n")
+        return "".join(out)
+    out.append("\nHand off by changing the status — moving the issue into a step that hands off reassigns it to that "
+               "step's handler and starts their run:\n")
+    if nxt := flow.next_status(status_key):
+        out.append(f"Step done      → {_status_cmd(ident, nxt)}\n")
+    if back := step.get("back_status_key"):
+        out.append(f"Needs changes  → {_status_cmd(ident, back)}\n")
+    if flow.has("blocked"):
+        out.append(f"Can't proceed  → {_status_cmd(ident, 'blocked')}, then comment why\n")
+    elif back:
+        out.append("Can't proceed  → this workflow has no blocked status: comment why, then use the \"Needs changes\" "
+                   "command above\n")
+    else:
+        out.append("Can't proceed  → this workflow has no blocked status: comment why and leave the status as it is\n")
+    out.append("The system does not advance the status when your run ends.\n")
+    out.append("When the issue enters a step you handle, you get a run automatically — do not add a wakeup for that. "
+               "Wakeups for anything else (a time, a PR, another issue, a step someone else handles) are fine.\n")
+    return "".join(out)
+
+
+def _step_handler_name(session: Session, project: tm.TeamProject | None) -> Callable[[dict[str, Any]], str]:
+    def fn(step: dict[str, Any]) -> str:
+        if not hands_off(step):
+            return ""
+        resolved = resolve_handler(step, project)
+        if resolved is None:
+            return "the project lead (none set)" if project is not None else "the project lead"
+        label = actor_label(session, *resolved)
+        return f"{label} (project lead)" if step["handler"]["type"] == H_LEAD else label
+    return fn
+
+
+def issue_brief(session: Session, flow: Flow, project: tm.TeamProject | None, issue: Any, *, status_key: str,
+                observer: bool = False) -> str:
+    catalog = status_map(session, issue.space_id)
+    return brief(
+        flow, project_name=project.title if project else "", status_key=status_key,
+        ident=identifier(session, issue) if getattr(issue, "number", None) else
+        f"{_prefix(session, issue.space_id)}-123",
+        status_name=lambda k: catalog[k].name if k in catalog else k,
+        handler_name=_step_handler_name(session, project), observer=observer,
+        assignee_name=actor_label(session, issue.assignee_type, issue.assignee_id) if observer else "",
+    )
+
+
+def _prefix(session: Session, space_id: str) -> str:
+    space = session.get(tm.TeamSpace, space_id)
+    return space.issue_prefix if space else ""
+
+
+def _runs_for_assignee(issue: tm.TeamIssue, run: tm.TeamRun) -> bool:
+    if issue.assignee_type == ACTOR_EMPLOYEE:
+        return run.employee_id == issue.assignee_id
+    if issue.assignee_type == ACTOR_SQUAD:
+        return run.squad_id == issue.assignee_id
+    return False
+
+
+def turn_block(session: Session, run: tm.TeamRun) -> str | None:
+    """每轮 prompt 的 ``[Project workflow]`` 块（Multica claimProjectWorkflow + buildProjectWorkflowBlock）。"""
+    issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
+    project = session.get(tm.TeamProject, issue.project_id) if issue and issue.project_id else None
+    if project is None:
+        return None
+    flow = flow_for_project(session, project)
+    if flow.is_default and not flow.hands_off_anywhere():
+        return None
+    text = issue_brief(session, flow, project, issue, status_key=issue.status,
+                       observer=not _runs_for_assignee(issue, run))
+    return "[Project workflow]\n" + text.strip()
+
+
+# ---------------------------------------------------------------------------
+# 任务写入（issues.py 调用，同一事务）
+# ---------------------------------------------------------------------------
+
+#: session.info 里本次事务进入交接步骤的任务：{issue_id: {...}}
+STASH = "team_workflow_handoffs"
+
+
+def prepare_issue_write(
+    session: Session, issue: tm.TeamIssue, f: dict[str, Any], *, is_create: bool, actor_type: str, actor_id: str,
+    run_id: str | None = None, stop_previous_assignee_runs: bool = False,
+) -> None:
+    """Multica applyIssueWorkflow：写入前校验状态、可能改写 ``f`` 里的状态（移进项目）和负责人（交接）。"""
+    project_id = (f.get("project_id") or None) if "project_id" in f else issue.project_id
+    project = session.get(tm.TeamProject, project_id) if project_id else None
+    if project is None or project.space_id != issue.space_id:
+        return
+    flow = flow_for_project(session, project)
+    assignee_touched = "assignee_type" in f or "assignee_id" in f
+    if is_create:
+        status = str(f.get("status") or START_STATUS)
+        check_status(flow, status)
+        if not (f.get("assignee_type") or f.get("assignee_id")):
+            if resolved := resolve_handler(flow.step(status), project):
+                f["assignee_type"], f["assignee_id"] = resolved
+        return
+    moving = project_id != issue.project_id
+    explicit = "status" in f
+    if moving and not explicit and not flow.is_default and not flow.has(issue.status):
+        catalog = status_map(session, issue.space_id)
+        f["status"] = move_target(flow, issue.status,
+                                  lambda k: catalog[k].category if k in catalog else BUILTIN_CATEGORY.get(k))
+    new_status = str(f.get("status") or "")
+    if new_status:
+        check_status(flow, new_status)
+    run = session.get(tm.TeamRun, run_id) if run_id and actor_type == ACTOR_EMPLOYEE else None
+    if (run is not None and run.issue_id == issue.id and run.workflow_step and run.workflow_step != issue.status
+            and (not flow.is_default or flow.hands_off_anywhere()) and explicit and new_status
+            and new_status != issue.status):
+        raise step_moved_error(session, issue, run.workflow_step)
+    if assignee_touched or moving or not explicit or not new_status or new_status == issue.status:
+        return
+    step = flow.step(new_status)
+    resolved = resolve_handler(step, project)
+    if resolved is None:
+        return
+    f["assignee_type"], f["assignee_id"] = resolved
+    session.info.setdefault(STASH, {})[issue.id] = {
+        "workflow": flow.name, "status": new_status, "stop_previous": bool(stop_previous_assignee_runs),
+    }
+
+
+def _trigger_hook(session: Session, change: Any) -> None:
+    """triggers.decide_issue 之前：交接算一次新分配（处理人本来就是负责人也起运行）。预览时自己算交接。"""
+    if not change.preview:
+        if (session.info.get(STASH) or {}).get(change.issue.id):
+            change.assignee_changed = change.entered_handoff_step = True
+        return
+    post = change.issue
+    project = session.get(tm.TeamProject, post.project_id) if post.project_id else None
+    if project is None or project.space_id != post.space_id:
+        return
+    flow = flow_for_project(session, project)
+    if change.is_create:
+        if not post.assignee_id and (resolved := resolve_handler(flow.step(post.status), project)):
+            post.assignee_type, post.assignee_id = resolved
+        return
+    if change.status_changed and not change.assignee_changed:
+        if resolved := resolve_handler(flow.step(post.status), project):
+            post.assignee_type, post.assignee_id = resolved
+            change.assignee_changed = change.entered_handoff_step = True
+
+
+def _assignee_runs(session: Session, issue_id: str, a_type: str | None, a_id: str | None) -> list[tm.TeamRun]:
+    """负责人在这个任务上的活动运行：数字员工自己的，或代表小队的全部。"""
+    if a_type not in (ACTOR_EMPLOYEE, ACTOR_SQUAD) or not a_id:
+        return []
+    col = tm.TeamRun.employee_id if a_type == ACTOR_EMPLOYEE else tm.TeamRun.squad_id
+    return list(session.scalars(select(tm.TeamRun).where(
+        tm.TeamRun.issue_id == issue_id, col == a_id,
+        tm.TeamRun.status.in_(("queued", "dispatched", "running", "waiting_local_directory")),
+    ).order_by(tm.TeamRun.created_at)))
+
+
+def _register_issue_effects(ctx: TeamContext) -> None:
+    def on_run_status(session: Session, run: tm.TeamRun, prev_status: str | None, **_: Any) -> None:
+        # 入队时任务所在的状态 = 这次运行处理的步骤
+        if prev_status is None and run.issue_id and run.workflow_step is None:
+            issue = session.get(tm.TeamIssue, run.issue_id)
+            if issue is not None:
+                run.workflow_step = issue.status
+
+    def on_issue_updated(session: Session, issue: tm.TeamIssue, prev: dict[str, Any], changes: set[str],
+                         actor_type: str, actor_id: str, run_id: str | None = None,
+                         outcomes: list[Any] | None = None, **_: Any) -> None:
+        # 运行自己改了状态：它的步骤跟着走，下一次改动按它放下的位置判断
+        own = session.get(tm.TeamRun, run_id) if run_id and actor_type == ACTOR_EMPLOYEE else None
+        if own is not None and own.issue_id == issue.id and own.workflow_step and "status" in changes:
+            own.workflow_step = issue.status
+        hand = (session.info.get(STASH) or {}).pop(issue.id, None)
+        if hand is None:
+            return
+        prev_assignee = (prev.get("assignee_type"), prev.get("assignee_id"))
+        if hand["stop_previous"] and prev_assignee != (issue.assignee_type, issue.assignee_id):
+            runs = ctx.services.get("runs")
+            for run in _assignee_runs(session, issue.id, *prev_assignee):
+                if runs is not None and not (actor_type == ACTOR_EMPLOYEE and run.employee_id == actor_id):
+                    runs.cancel(session, run.id, actor_type=actor_type, actor_id=actor_id)
+        started = next((o for o in (outcomes or []) if o.get("target_id") == issue.assignee_id
+                        and o.get("status") in ("queued", "coalesced", "deferred")), None)
+        record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
+                        action="workflow_handoff", details={
+                            "workflow": hand["workflow"], "status": hand["status"], "to_type": issue.assignee_type,
+                            "to_id": issue.assignee_id, "run": started is not None})
+
+    ctx.bus.on("run.status_changed", on_run_status)
+    # 在第 9 项的订阅之后注册（MODULES 里 triggers 在前），能看到入队结果
+    ctx.bus.on("issue.updated", on_issue_updated)
+
+
+# ---------------------------------------------------------------------------
+# 视图、映射计划
+# ---------------------------------------------------------------------------
+
+
+def _projects_by_workflow(session: Session, space_id: str) -> dict[str, list[str]]:
+    rows = list(session.scalars(select(tm.TeamWorkflow).where(tm.TeamWorkflow.space_id == space_id)))
+    known = {r.id for r in rows}
+    default_id = next((r.id for r in rows if r.is_default), "")
+    out: dict[str, list[str]] = {}
+    for pid, wid in session.execute(select(tm.TeamProject.id, tm.TeamProject.workflow_id)
+                                    .where(tm.TeamProject.space_id == space_id).order_by(tm.TeamProject.created_at)):
+        key = wid if wid in known else default_id
+        if key:
+            out.setdefault(key, []).append(pid)
+    return out
+
+
+def workflow_view(row: tm.TeamWorkflow, project_ids: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "id": row.id, "space_id": row.space_id, "name": row.name, "description": row.description,
+        "is_default": bool(row.is_default), "steps": flow_of(row).steps, "project_ids": project_ids or [],
+        "created_at": row.created_at, "updated_at": row.updated_at,
+    }
+
+
+def _view_one(session: Session, row: tm.TeamWorkflow) -> dict[str, Any]:
+    return workflow_view(row, _projects_by_workflow(session, row.space_id).get(row.id, []))
+
+
+def _census(session: Session, space_id: str, project_ids: list[str]) -> list[tuple[str, int]]:
+    if not project_ids:
+        return []
+    return [(s, int(n)) for s, n in session.execute(
+        select(tm.TeamIssue.status, func.count()).where(tm.TeamIssue.space_id == space_id,
+                                                        tm.TeamIssue.project_id.in_(project_ids))
+        .group_by(tm.TeamIssue.status).order_by(tm.TeamIssue.status))]
+
+
+def mapping_plan(counts: list[tuple[str, int]], allowed: Callable[[str], bool],
+                 suggest: Callable[[str], str]) -> dict[str, Any]:
+    plan: dict[str, Any] = {"required": [], "unchanged": [], "total_issues": 0, "affected_issues": 0}
+    for status, n in counts:
+        plan["total_issues"] += n
+        if allowed(status):
+            plan["unchanged"].append({"status_key": status, "issue_count": n})
+            continue
+        plan["affected_issues"] += n
+        plan["required"].append({"status_key": status, "issue_count": n, "suggested_status_key": suggest(status)})
+    plan["required"].sort(key=lambda r: r["status_key"])
+    return plan
+
+
+def _check_mapping(plan: dict[str, Any], mapping: Any, accepts: Callable[[str], bool]) -> None:
+    mapping = mapping if isinstance(mapping, dict) else {}
+    for req in plan["required"]:
+        target = mapping.get(req["status_key"]) or ""
+        if not target:
+            msg = f"choose a destination status for the {req['issue_count']} issue(s) on {req['status_key']!r}"
+        elif not accepts(target):
+            msg = f"destination status {target!r} for {req['status_key']!r} is not part of the target workflow"
+        else:
+            continue
+        raise TeamConflict(msg, "workflow_status_mapping_required", data={"plan": plan})
+
+
+def _remap(session: Session, space_id: str, project_ids: list[str], plan: dict[str, Any], mapping: dict[str, str],
+           user_id: str) -> int:
+    """管理性移动：只发快照事件，不触发交接、不起运行。"""
+    now, moved = iso(), 0
+    for req in plan["required"]:
+        target = mapping[req["status_key"]]
+        top = session.scalar(select(func.min(tm.TeamIssue.position)).where(
+            tm.TeamIssue.space_id == space_id, tm.TeamIssue.status == target))
+        position = float(top or 0) - 1
+        for issue in list(session.scalars(select(tm.TeamIssue).where(
+                tm.TeamIssue.space_id == space_id, tm.TeamIssue.project_id.in_(project_ids),
+                tm.TeamIssue.status == req["status_key"]))):
+            issue.status, issue.position = target, position
+            issue.revision = int(issue.revision) + 1
+            issue.updated_at = now
+            session.flush()
+            publish(session, "issue:updated", {"issue": issue_view(session, issue), "issue_revision": int(issue.revision),
+                                               "changes": ["position", "status"]},
+                    space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user_id)
+            moved += 1
+    return moved
+
+
+def _dry_run(session: Session, result: dict[str, Any]) -> dict[str, Any]:
+    """预演不落库：撤掉这次事务里的改动（如步骤里顺带新建的状态）。"""
+    session.rollback()
+    session.info["team_events"] = 0
+    return result
+
+
+# ---------------------------------------------------------------------------
+# 步骤输入
+# ---------------------------------------------------------------------------
+
+
+def _resolve_inputs(session: Session, space_id: str, inputs: Any) -> tuple[list[dict[str, Any]], bool]:
+    """步骤输入 → 步骤；``new_status`` 按名称复用已有状态，没有就建（返回是否建过）。"""
+    if not isinstance(inputs, list):
+        raise _invalid("steps must be an array")
+    steps, created = [], False
+    for raw in inputs:
+        raw = raw if isinstance(raw, dict) else {}
+        new = raw.get("new_status")
+        key = raw.get("status_key")
+        if isinstance(new, dict):
+            name = _name(new.get("name"))
+            existing = next((s for s in status_map(session, space_id).values()
+                             if not s.archived_at and s.name.lower() == name.lower()), None)
+            if existing is None:
+                category = new.get("category") if new.get("category") in CATEGORIES else "started"
+                existing = create_status(session, space_id, name=name, category=category, color=new.get("color") or "")
+                created = True
+            key = existing.key
+        steps.append(normalize_step({**raw, "status_key": key}))
+    return steps, created
+
+
+def _check_handlers(session: Session, space_id: str, steps: list[dict[str, Any]], previous: list[dict[str, Any]],
+                    user_id: str) -> None:
+    """改动过的具体处理人要在团队空间里、且当前用户能把活派给它（与分配同一道门）。"""
+    before = {(s["handler"]["type"], s["handler"].get("id")) for s in previous}
+    for s in steps:
+        h = s["handler"]
+        if h["type"] not in (H_EMPLOYEE, H_MEMBER) or (h["type"], h.get("id")) in before:
+            continue
+        try:
+            validate_assignee(session, space_id, h["type"], h["id"], actor_type=ACTOR_MEMBER, actor_id=user_id)
+        except TeamError as error:
+            raise TeamError(error.message, "invalid_handoff", status=error.status) from error
+
+
+def _name_taken(session: Session, space_id: str, name: str, exclude: str | None = None) -> bool:
+    q = select(tm.TeamWorkflow.id).where(tm.TeamWorkflow.space_id == space_id,
+                                         func.lower(tm.TeamWorkflow.name) == name.lower())
+    if exclude:
+        q = q.where(tm.TeamWorkflow.id != exclude)
+    return session.scalar(q) is not None
+
+
+def _load_workflow(session: Session, workflow_id: str, user_id: str, *, admin: bool = False) -> tm.TeamWorkflow:
+    row = session.get(tm.TeamWorkflow, workflow_id)
+    if row is None:
+        raise TeamNotFound("workflow not found", "team_workflow_not_found")
+    (require_admin if admin else require_member)(session, row.space_id, user_id)
+    return row
+
+
+def _load_status(session: Session, status_id: str, user_id: str) -> tm.TeamStatus:
+    row = session.get(tm.TeamStatus, status_id)
+    if row is None:
+        raise TeamNotFound("issue status not found", "team_status_not_found")
+    require_admin(session, row.space_id, user_id)
+    return row
+
+
+# ---------------------------------------------------------------------------
+# 路由
+# ---------------------------------------------------------------------------
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
-    return None
+    ctx.services["workflows"] = sys.modules[__name__]
+    triggers = ctx.services.get("triggers")
+    if triggers is not None:
+        triggers.issue_hooks.append(_trigger_hook)
+    prompts = ctx.services.get("prompts")
+    if prompts is not None:
+        prompts.register_turn_extension(turn_block)
+    _register_issue_effects(ctx)
+    current_user = user_dependency(ctx)
+
+    # ---- 状态库 ----
+
+    @router.post("/v1/spaces/{space_id}/statuses")
+    def create_status_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                            user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_admin(session, space_id, user["id"])
+            row = create_status(session, space_id, name=body.get("name"), category=body.get("category"),
+                                color=body.get("color"), description=body.get("description") or "",
+                                icon=body.get("icon") or "", key=body.get("key") or None)
+            _status_changed(session, space_id, user["id"], "created")
+            return ok(status_view(row))
+
+    @router.patch("/v1/spaces/{space_id}/statuses/reorder")
+    def reorder_statuses(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                         user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_admin(session, space_id, user["id"])
+            category, ids = body.get("category"), body.get("ids")
+            if category not in CATEGORIES:
+                raise _bad("category must be one of: " + ", ".join(CATEGORIES))
+            if not isinstance(ids, list) or not ids or len(set(ids)) != len(ids):
+                raise _bad("ids must be a non-empty list without duplicates")
+            rows = [s for s in ordered_statuses(session, space_id)
+                    if s.category == category and (body.get("include_system") or not s.is_system)]
+            by_id = {s.id: s for s in rows}
+            if set(ids) != set(by_id):
+                raise TeamConflict("ids must list every active status of the category", "team_status_reorder_stale")
+            slots = sorted(s.position for s in rows)
+            now = iso()
+            for position, sid in zip(slots, ids):
+                by_id[sid].position, by_id[sid].updated_at = position, now
+            _status_changed(session, space_id, user["id"], "reordered")
+            return ok([status_view(s) for s in ordered_statuses(session, space_id)])
+
+    @router.patch("/v1/statuses/{status_id}")
+    def update_status(status_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                      user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _load_status(session, status_id, user["id"])
+            if row.is_system:
+                raise TeamForbidden("built-in statuses cannot be modified", "team_status_builtin")
+            if row.archived_at:
+                raise TeamConflict("archived statuses cannot be modified", "team_status_archived")
+            if "name" in body:
+                name = _name(body["name"])
+                if any(s.id != row.id and not s.archived_at and s.name.lower() == name.lower()
+                       for s in status_map(session, row.space_id).values()):
+                    raise TeamConflict("a status with this name already exists", "team_status_exists")
+                row.name = name
+            if "description" in body:
+                row.description = _description(body["description"])
+            if "color" in body:
+                row.color = _color(body["color"])
+            if "icon" in body:
+                if body["icon"] not in ICONS:
+                    raise _bad("invalid status icon")
+                row.icon = body["icon"] or ""
+            row.updated_at = iso()
+            _status_changed(session, row.space_id, user["id"], "updated")
+            return ok(status_view(row))
+
+    @router.delete("/v1/statuses/{status_id}")
+    def archive_status(status_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _load_status(session, status_id, user["id"])
+            if row.is_system:
+                raise TeamForbidden("built-in statuses cannot be archived", "team_status_builtin")
+            if row.archived_at:
+                return ok(status_view(row))
+            count = session.scalar(select(func.count()).select_from(tm.TeamIssue).where(
+                tm.TeamIssue.space_id == row.space_id, tm.TeamIssue.status == row.key)) or 0
+            if count:
+                raise TeamConflict(f"cannot archive status: {count} issues still use it; move them to another status "
+                                   "first", "issue_status_in_use", data={"issue_count": int(count)})
+            named = [w.name for w in session.scalars(select(tm.TeamWorkflow).where(
+                tm.TeamWorkflow.space_id == row.space_id, tm.TeamWorkflow.is_default.is_(False))
+                .order_by(tm.TeamWorkflow.name)) if flow_of(w).has(row.key)]
+            if named:
+                raise TeamConflict(f"cannot archive status: workflow {named[0]!r} still uses it; remove it from the "
+                                   "workflow first", "issue_status_in_workflow", data={"workflows": named})
+            row.archived_at = row.updated_at = iso()
+            default = _default_row(session, row.space_id)
+            if default is not None and flow_of(default).has(row.key):
+                default.steps_json = [s for s in (default.steps_json or []) if s.get("status_key") != row.key]
+                default.updated_at = iso()
+            _status_changed(session, row.space_id, user["id"], "archived")
+            _workflow_changed(session, row.space_id, user["id"], "updated")
+            return ok(status_view(row))
+
+    # ---- 工作流 ----
+
+    @router.get("/v1/spaces/{space_id}/workflows")
+    def list_workflows(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            ensure_default(session, space_id)
+            rows = list(session.scalars(select(tm.TeamWorkflow).where(tm.TeamWorkflow.space_id == space_id)))
+            rows.sort(key=lambda r: (not r.is_default, r.name.lower(), r.created_at))
+            used = _projects_by_workflow(session, space_id)
+            views = [workflow_view(r, used.get(r.id, [])) for r in rows]
+            return ok({"workflows": views, "total": len(views)})
+
+    @router.post("/v1/spaces/{space_id}/workflows")
+    def create_workflow(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                        user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_admin(session, space_id, user["id"])
+            ensure_default(session, space_id)  # 先存 Default，这次新建的状态不进它
+            steps, created = _resolve_inputs(session, space_id, body.get("steps") or [])
+            name, description = str(body.get("name") or "").strip(), str(body.get("description") or "").strip()
+            steps = arrange(steps)
+            validate(name, description, steps, False, status_map(session, space_id))
+            _check_handlers(session, space_id, steps, [], user["id"])
+            if _name_taken(session, space_id, name):
+                raise TeamConflict("a workflow with this name already exists", "workflow_name_taken")
+            now = iso()
+            row = tm.TeamWorkflow(id=new_id("twf"), space_id=space_id, name=name, description=description,
+                                  initial_status_key=START_STATUS, steps_json=encode_steps(steps), is_default=False,
+                                  created_at=now, updated_at=now)
+            session.add(row)
+            session.flush()
+            if created:
+                _status_changed(session, space_id, user["id"], "created")
+            _workflow_changed(session, space_id, user["id"], "created")
+            return ok(_view_one(session, row))
+
+    @router.get("/v1/workflows/{workflow_id}")
+    def get_workflow(workflow_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            return ok(_view_one(session, _load_workflow(session, workflow_id, user["id"])))
+
+    @router.patch("/v1/workflows/{workflow_id}")
+    def update_workflow(workflow_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                        user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _load_workflow(session, workflow_id, user["id"], admin=True)
+            current = flow_of(row)
+            name = row.name if row.is_default or "name" not in body else str(body.get("name") or "").strip()
+            description = str(body["description"] or "").strip() if "description" in body else row.description
+            steps, created = current.steps, False
+            if "steps" in body:
+                steps, created = _resolve_inputs(session, row.space_id, body.get("steps") or [])
+            steps = arrange(steps)
+            catalog = status_map(session, row.space_id)
+            validate(name, description, steps, bool(row.is_default), catalog)
+            _check_handlers(session, row.space_id, steps, current.steps, user["id"])
+            if not row.is_default and _name_taken(session, row.space_id, name, exclude=row.id):
+                raise TeamConflict("a workflow with this name already exists", "workflow_name_taken")
+            # Default 什么状态都收：改它不搬任务
+            project_ids = [] if row.is_default else _projects_by_workflow(session, row.space_id).get(row.id, [])
+            nxt = Flow(name, False, steps, row.id)
+            plan = mapping_plan(
+                _census(session, row.space_id, project_ids), nxt.has,
+                lambda k: move_target(nxt, k, lambda x: catalog[x].category if x in catalog else BUILTIN_CATEGORY.get(x)),
+            )
+            if body.get("dry_run"):
+                return ok(_dry_run(session, {"dry_run": True, "plan": plan}))
+            _check_mapping(plan, body.get("status_mapping"), nxt.has)
+            row.name, row.description, row.steps_json, row.updated_at = name, description, encode_steps(steps), iso()
+            _remap(session, row.space_id, project_ids, plan, body.get("status_mapping") or {}, user["id"])
+            if created:
+                _status_changed(session, row.space_id, user["id"], "created")
+            _workflow_changed(session, row.space_id, user["id"], "updated")
+            return ok(_view_one(session, row))
+
+    @router.delete("/v1/workflows/{workflow_id}")
+    def delete_workflow(workflow_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _load_workflow(session, workflow_id, user["id"], admin=True)
+            if row.is_default:
+                raise TeamError("the Default workflow cannot be deleted", "workflow_is_default")
+            count = session.scalar(select(func.count()).select_from(tm.TeamProject).where(
+                tm.TeamProject.workflow_id == row.id)) or 0
+            if count:
+                raise TeamConflict(f"{count} project(s) still use this workflow; switch them to another workflow first",
+                                   "workflow_in_use", data={"project_count": int(count)})
+            space_id = row.space_id
+            session.delete(row)
+            _workflow_changed(session, space_id, user["id"], "deleted")
+            return ok({"deleted": True})
+
+    @router.post("/v1/workflows/{workflow_id}/brief")
+    def preview_brief(workflow_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                      user: dict = Depends(current_user)):
+        """编辑中的某一步（不用先保存）处理人会收到的说明。"""
+        with ctx.session() as session:
+            row = _load_workflow(session, workflow_id, user["id"])
+            flow = flow_of(row)
+            step = normalize_step(body)
+            if not flow.has(step["status_key"]):
+                raise TeamError("status_key is not a column of this workflow", "invalid_workflow")
+            # 说明里会写出处理人名字：不能借此读到团队空间外的人
+            _check_handlers(session, row.space_id, [step], flow.steps, user["id"])
+            flow.steps = [step if s["status_key"] == step["status_key"] else s for s in flow.steps]
+            project = session.get(tm.TeamProject, body.get("project_id") or "")
+            if project is not None and project.space_id != row.space_id:
+                project = None
+            catalog = status_map(session, row.space_id)
+
+            def handler_name(s: dict[str, Any]) -> str:
+                h = s["handler"]
+                if h["type"] in (H_EMPLOYEE, H_MEMBER):
+                    return actor_label(session, h["type"], h.get("id"))
+                return "the project lead" if h["type"] == H_LEAD else ""
+
+            text = brief(flow, project_name=project.title if project else "", status_key=step["status_key"],
+                         ident=f"{_prefix(session, row.space_id)}-123",
+                         status_name=lambda k: catalog[k].name if k in catalog else k, handler_name=handler_name)
+            return ok({"brief": text})
+
+    @router.post("/v1/projects/{project_id}/workflow")
+    def set_project_workflow(project_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                             user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            project = session.get(tm.TeamProject, project_id)
+            if project is None:
+                raise TeamNotFound("project not found", "team_project_not_found")
+            role = require_member(session, project.space_id, user["id"])
+            is_lead = project.lead_type == ACTOR_MEMBER and project.lead_id == user["id"]
+            if role not in (ROLE_OWNER, ROLE_ADMIN) and not is_lead:
+                raise TeamForbidden("only team space admins and the project lead can change this project's workflow",
+                                    "team_admin_required")
+            target: Flow | None = None
+            target_id = body.get("workflow_id") or None
+            if target_id:
+                row = session.get(tm.TeamWorkflow, target_id)
+                if row is None or row.space_id != project.space_id:
+                    raise TeamError("workflow not found in this team space", "team_workflow_not_found")
+                if row.is_default:
+                    target_id = None  # 选 Default 行 = 回到 Default
+                else:
+                    target = flow_of(row)
+            catalog = status_map(session, project.space_id)
+            if target is None:
+                allowed = lambda k: k in catalog or k in BUILTIN_CATEGORY  # noqa: E731
+                accepts = lambda k: (k in catalog and not catalog[k].archived_at) or k in BUILTIN_CATEGORY  # noqa: E731
+                suggest: Callable[[str], str] = lambda _k: START_STATUS  # noqa: E731
+            else:
+                allowed = accepts = target.has
+                suggest = lambda k: move_target(  # noqa: E731
+                    target, k, lambda x: catalog[x].category if x in catalog else BUILTIN_CATEGORY.get(x))
+            plan = mapping_plan(_census(session, project.space_id, [project.id]), allowed, suggest)
+            if body.get("dry_run"):
+                return ok(_dry_run(session, {"dry_run": True, "plan": plan}))
+            _check_mapping(plan, body.get("status_mapping"), accepts)
+            project.workflow_id, project.updated_at = target_id, iso()
+            moved = _remap(session, project.space_id, [project.id], plan, body.get("status_mapping") or {}, user["id"])
+            view = ctx.services["projects"].project_view(session, project)
+            publish(session, "project:updated", {"project": view}, space_id=project.space_id,
+                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok({"project": view, "updated_issues": moved, "plan": plan})
+
+    @router.get("/v1/issues/{issue_id}/workflow-handoff")
+    def preview_handoff(issue_id: str, request: Request, user: dict = Depends(current_user)):
+        """改到某状态会不会交接、交给谁、上一位还有哪些运行、新处理人收到的说明。不写库。"""
+        status = request.query_params.get("status") or ""
+        if not status:
+            raise TeamError("status is required", "team_invalid")
+        with ctx.session() as session:
+            issue, _ = load_issue_for_user(session, issue_id, user["id"])
+            out: dict[str, Any] = {"handoff": False, "from_status": issue.status, "to_status": status,
+                                   "previous_assignee_type": issue.assignee_type,
+                                   "previous_assignee_id": issue.assignee_id, "previous_runs": []}
+            project = session.get(tm.TeamProject, issue.project_id) if issue.project_id else None
+            if project is None:
+                return ok(out)
+            flow = flow_for_project(session, project)
+            check_status(flow, status)
+            step = flow.step(status)
+            resolved = resolve_handler(step, project) if status != issue.status else None
+            if resolved is None:
+                return ok(out)
+            out.update(handoff=True, workflow_name=flow.name, handler_type=resolved[0], handler_id=resolved[1])
+            if resolved[0] in (ACTOR_EMPLOYEE, ACTOR_SQUAD):
+                after = SimpleNamespace(space_id=issue.space_id, number=issue.number, assignee_type=resolved[0],
+                                        assignee_id=resolved[1])  # 交接后的任务形态，只用于拼说明
+                out["brief"] = issue_brief(session, flow, project, after, status_key=status)
+            if (issue.assignee_type, issue.assignee_id) != resolved:
+                out["previous_runs"] = [
+                    {"run_id": r.id, "employee_id": r.employee_id, "status": r.status,
+                     "started_at": r.started_at or r.created_at}
+                    for r in _assignee_runs(session, issue.id, issue.assignee_type, issue.assignee_id)]
+            return ok(out)
