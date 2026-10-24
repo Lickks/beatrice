@@ -679,6 +679,8 @@ interface CCAgentStreamEvent {
    * stream_event 中的 delta 类事件无此字段。
    */
   agentMeta?: import('@/lib/ccAgent.types').AgentMeta;
+  /** Idle/host compact is not a product turn; must not finalize live streaming. */
+  turnScope?: 'turn' | 'background';
   /** Host-owned SDK boundary claim; claimed done/status events are not product completion. */
   turnContinuationId?: number;
   /**
