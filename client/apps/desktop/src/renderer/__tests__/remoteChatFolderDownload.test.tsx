@@ -45,6 +45,7 @@ import { useFileChipContextMenu } from '../components/chat/useFileChipContextMen
 
 function Chip({ directory }: { directory: boolean }) {
   const { onContextMenu, menu } = useFileChipContextMenu({
+    fileName: directory ? 'assets' : 'a.txt',
     getAbsPath: mocks.getAbsPath,
     sidebarFileBrowserKind: directory ? 'directory' : 'file',
   });

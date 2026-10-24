@@ -49,6 +49,7 @@ import { shouldOpenTextLightboxForOrigin } from '@/lib/filePreview';
 import { rewriteToRemoteMediaOrigin } from '../../../shared/remoteMediaUrl';
 import { useChatSessionFile } from './ChatSessionFileContext';
 import { useFileChipContextMenu } from './useFileChipContextMenu';
+import { activateInlineLinkFromKeyboard } from './linkInteraction';
 import { ImageLightbox } from './ImageLightbox';
 import { TextLightbox } from './TextLightbox';
 import { ModelLightbox } from './ModelLightbox';
@@ -236,6 +237,7 @@ function GeneratedFileChip({ file }: { file: GeneratedFileRef }) {
   const fileCtx = useChatSessionFile();
   const remoteOrigin = isRemoteFileOrigin(fileCtx.origin) ? fileCtx.origin : null;
   const ctxMenu = useFileChipContextMenu({
+    fileName: file.path,
     getAbsPath: () => file.path,
     // 生成物常是 .xlsx / .pdf / 图片等,"打开方式"对它们最有用;会话上下文
     // (含侧边栏定位目标)由 useFileChipContextMenu 内部从 ChatSessionFileContext 取。
@@ -302,7 +304,11 @@ function GeneratedFileChip({ file }: { file: GeneratedFileRef }) {
       <button
         type="button"
         title={file.path}
-        onClick={() => void open()}
+        onClick={(event) => ctxMenu.onActivate(event, open)}
+        onKeyDown={activateInlineLinkFromKeyboard}
+        onAuxClick={(event) => {
+          if (event.button === 1) ctxMenu.onActivate(event, open);
+        }}
         onContextMenu={ctxMenu.onContextMenu}
         className={cn(
           CHAT_FOCUS_CLASS,

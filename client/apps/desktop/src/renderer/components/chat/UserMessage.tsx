@@ -30,7 +30,7 @@ import { readAgentInputReferences } from '@cindy/maker-shared/agent-input-projec
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { cn } from '@/lib/utils';
-import { resolveLocalPath, resolveLocalPathSmart, toLocalFileUrl } from '@/lib/localPathResolver';
+import { resolveLocalPath, resolveLocalPathSmart } from '@/lib/localPathResolver';
 import { isBrowserOpenablePath } from '../../../shared/browserOpenableExts';
 import { toast } from '@/lib/toast';
 import { shouldOpenTextLightboxForOrigin } from '@/lib/filePreview';
@@ -93,6 +93,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { UserMessageImageLink } from './UserMessageImageLink';
+import { activateInlineLinkFromKeyboard, linkMenuPosition } from './linkInteraction';
 import {
   AUTOMATION_USER_MESSAGE_VISUAL_LINE_THRESHOLD,
   LONG_USER_MESSAGE_VISUAL_LINE_THRESHOLD,
@@ -234,6 +236,7 @@ function UserFileChip({
   // 按 workdir 风格直接 join(与 useResolvedMarkdownTarget 的 remote 分支同策)。
   const chipRemote = isRemoteFileOrigin(useChatSessionFile().origin);
   const ctxMenu = useFileChipContextMenu({
+    fileName: refText,
     getAbsPath: async () => {
       if (chipRemote) return resolveLocalPath(refText, workingDir);
       const r = await resolveLocalPathSmart(refText, workingDir);
@@ -251,7 +254,10 @@ function UserFileChip({
         tooltip={refText}
         tooltipMono
         ariaLabel={fileName}
-        onClick={onClick}
+        onClick={(event) => ctxMenu.onActivate(event, () => onClick(event))}
+        onAuxClick={(event) => {
+          if (event.button === 1) ctxMenu.onActivate(event, () => onClick(event));
+        }}
         onContextMenu={ctxMenu.onContextMenu}
         className="relative top-[-1px] -my-[1px] max-w-[min(240px,55vw)] align-middle"
       />
@@ -282,10 +288,12 @@ function UserAttachmentChip({
   const downloadOnly = isSafetyDowngradedAttachment(file);
   // Rules-of-hooks:两个菜单 hook/状态都无条件建,按 downloadOnly 选用其一。
   const ctxMenu = useFileChipContextMenu({
+    fileName: file.name,
     getAbsPath: () => file.path,
     canOpenInBrowser: isBrowserOpenablePath(file.path),
   });
   const [saveMenuPos, setSaveMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const saveMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const saveOnlyMenu = (
     <DropdownMenu
@@ -308,7 +316,17 @@ function UserAttachmentChip({
           }}
         />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" sideOffset={2} onClick={(e) => e.stopPropagation()}>
+      <DropdownMenuContent
+        align="start"
+        sideOffset={2}
+        onClick={(e) => e.stopPropagation()}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (saveMenuTriggerRef.current?.isConnected) {
+            saveMenuTriggerRef.current.focus({ preventScroll: true });
+          }
+        }}
+      >
         <DropdownMenuItem
           onClick={() => {
             setSaveMenuPos(null);
@@ -329,20 +347,31 @@ function UserAttachmentChip({
         aria-label={
           downloadOnly ? t('chat.userMessage.saveAttachmentAs', { name: file.name }) : undefined
         }
+        onKeyDown={activateInlineLinkFromKeyboard}
         onClick={async (e) => {
           if (downloadOnly) {
             await saveChatAttachmentWithToasts(sessionFileCtx, file);
             return;
           }
           const chip = e.currentTarget;
-          if (!(await shouldOpenTextLightboxForOrigin(sessionFileCtx, file.path))) return;
-          onOpenTextPreview(chip);
+          ctxMenu.onActivate(e, async () => {
+            if (!(await shouldOpenTextLightboxForOrigin(sessionFileCtx, file.path))) return;
+            onOpenTextPreview(chip);
+          });
+        }}
+        onAuxClick={(event) => {
+          if (event.button !== 1 || downloadOnly) return;
+          const chip = event.currentTarget;
+          ctxMenu.onActivate(event, async () => {
+            if (await shouldOpenTextLightboxForOrigin(sessionFileCtx, file.path)) onOpenTextPreview(chip);
+          });
         }}
         onContextMenu={(e) => {
           if (downloadOnly) {
             e.preventDefault();
             e.stopPropagation();
-            setSaveMenuPos({ x: e.clientX, y: e.clientY });
+            saveMenuTriggerRef.current = e.currentTarget;
+            setSaveMenuPos(linkMenuPosition(e));
             return;
           }
           ctxMenu.onContextMenu(e);
@@ -428,15 +457,11 @@ function renderTextWithLinks(
     } else {
       const p = match.text;
       result.push(
-        <button
+        <UserMessageImageLink
           key={`${keyPrefix}-img-${match.index}`}
-          type="button"
-          onClick={() => onImageClick?.(toLocalFileUrl(p))}
-          // 同 UserMessageUrlLink:可点 = 正文色 + 常显下划线,不再靠 --msg-link 颜色。
-          className="underline underline-offset-2 cursor-pointer break-all"
-        >
-          {p}
-        </button>,
+          path={p}
+          onOpen={onImageClick}
+        />,
       );
     }
     lastIndex = match.index + match.length;

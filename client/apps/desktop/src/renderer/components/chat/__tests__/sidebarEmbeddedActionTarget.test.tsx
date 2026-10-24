@@ -14,21 +14,14 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
   DropdownMenuTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
   DropdownMenuContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   DropdownMenuSeparator: () => <hr />,
+  DropdownMenuShortcut: ({ children }: { children: ReactNode }) => (
+    <span aria-hidden>{children}</span>
+  ),
   DropdownMenuItem: ({ children, onClick }: { children: ReactNode; onClick?: () => void }) => (
     <button type="button" onClick={onClick}>
       {children}
     </button>
   ),
-  DropdownMenuSub: ({ children, onOpenChange }: { children: ReactNode; onOpenChange?: (open: boolean) => void }) => (
-    <div>
-      <button type="button" onClick={() => onOpenChange?.(true)}>
-        expand-submenu
-      </button>
-      {children}
-    </div>
-  ),
-  DropdownMenuSubTrigger: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  DropdownMenuSubContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
 vi.mock('@/features/right-sidebar/lib/openInSidebarBrowser', () => ({
@@ -44,7 +37,9 @@ vi.mock('@/features/right-sidebar/lib/openInSidebarFileBrowser', () => ({
 
 vi.mock('@/lib/remoteFileOpen', () => ({
   copyRemoteChatFile: vi.fn(),
+  downloadRemoteChatFolder: vi.fn(),
   fetchChatFileWithToasts: vi.fn(),
+  openRemoteChatFile: vi.fn(async () => undefined),
   revealRemoteChatFile: vi.fn(),
 }));
 
@@ -58,20 +53,22 @@ import {
   openExternalFileInSidebarFileBrowser,
   openFileInSidebarFileBrowser,
 } from '@/features/right-sidebar/lib/openInSidebarFileBrowser';
-import { fetchChatFileWithToasts } from '@/lib/remoteFileOpen';
+import { fetchChatFileWithToasts, openRemoteChatFile } from '@/lib/remoteFileOpen';
 import { LOCAL_FILE_ORIGIN } from '@/lib/sessionFileOrigin';
 import { ChatSessionFileProvider } from '../ChatSessionFileContext';
 import { useFileChipContextMenu } from '../useFileChipContextMenu';
 import { useOpenWithMenu } from '../useOpenWithMenu';
 
-function ActionProbe() {
+function ActionProbe({ html = false }: { html?: boolean }) {
   const menu = useFileChipContextMenu({
-    getAbsPath: () => '/repo/src/App.tsx',
+    fileName: html ? 'index.html' : 'App.tsx',
+    getAbsPath: () => (html ? '/repo/src/index.html' : '/repo/src/App.tsx'),
+    canOpenInBrowser: html,
     sidebarOpenSessionId: 'worker-a',
   });
   return (
     <>
-      <button type="button" onClick={() => menu.openAt(10, 20)}>
+      <button type="button" onClick={(event) => menu.openAt(10, 20, event.currentTarget)}>
         open-menu
       </button>
       {menu.menu}
@@ -81,11 +78,12 @@ function ActionProbe() {
 
 function ExternalFileActionProbe() {
   const menu = useFileChipContextMenu({
+    fileName: 'outside.md',
     getAbsPath: () => 'C:\\tmp\\outside.md',
   });
   return (
     <>
-      <button type="button" onClick={() => menu.openAt(10, 20)}>
+      <button type="button" onClick={(event) => menu.openAt(10, 20, event.currentTarget)}>
         open-external-menu
       </button>
       {menu.menu}
@@ -105,12 +103,12 @@ function LinkActionProbe() {
   );
 }
 
-function RemoteOpenWithProbe() {
-  const menu = useFileChipContextMenu({ getAbsPath: () => '/remote/a.txt' });
-  useEffect(() => menu.openAt(10, 20), []);
+function RemoteOpenWithProbe({ path = '/remote/a.txt' }: { path?: string }) {
+  const menu = useFileChipContextMenu({ fileName: path, getAbsPath: () => path });
+  useEffect(() => menu.openAt(10, 20, document.body), []);
   return (
     <>
-      <button type="button" onClick={() => menu.openAt(10, 20)}>
+      <button type="button" onClick={(event) => menu.openAt(10, 20, event.currentTarget)}>
         reopen-remote-menu
       </button>
       {menu.menu}
@@ -151,7 +149,7 @@ describe('sidebar-embedded action target', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('opens file-browser and web-browser tabs in the visible Lead bucket', async () => {
-    render(wrapper(<ActionProbe />));
+    const { rerender } = render(wrapper(<ActionProbe />));
 
     fireEvent.click(screen.getByText('open-menu'));
     fireEvent.click(screen.getByText('chat.markdownRenderer.openInSidebarFileBrowser'));
@@ -159,12 +157,13 @@ describe('sidebar-embedded action target', () => {
       expect(openFileInSidebarFileBrowser).toHaveBeenCalledWith('lead-a', 'src/App.tsx'),
     );
 
+    rerender(wrapper(<ActionProbe html />));
     fireEvent.click(screen.getByText('open-menu'));
     fireEvent.click(screen.getByText('chat.markdownRenderer.openInSidebarBrowser'));
     await waitFor(() =>
       expect(openUrlInSidebarBrowser).toHaveBeenCalledWith(
         'lead-a',
-        'file:///repo/src/App.tsx',
+        'file:///repo/src/index.html',
       ),
     );
   });
@@ -180,97 +179,22 @@ describe('sidebar-embedded action target', () => {
     );
   });
 
-  it('materializes a remote file once and reuses cachePath for list/default/specific app', async () => {
-    vi.mocked(fetchChatFileWithToasts).mockResolvedValue('C:\\cache\\a.txt');
-    Object.assign(window, {
-      electronAPI: {
-        listOpenWithApps: vi.fn().mockResolvedValue({
-          success: true,
-          apps: [{ id: 'notepad', label: 'Notepad' }],
-        }),
-        openPath: vi.fn().mockResolvedValue({ success: true }),
-        openFileWithApp: vi.fn().mockResolvedValue({ success: true }),
-      },
-    });
-    render(remoteWrapper(<RemoteOpenWithProbe />));
-
-    fireEvent.click(screen.getByText('expand-submenu'));
-    fireEvent.click(await screen.findByText('Notepad'));
-    await waitFor(() =>
-      expect(window.electronAPI.openFileWithApp).toHaveBeenCalledWith({
-        filePath: 'C:\\cache\\a.txt',
-        appId: 'notepad',
-      }),
-    );
-    expect(window.electronAPI.listOpenWithApps).toHaveBeenCalledWith({ filePath: 'C:\\cache\\a.txt' });
-    expect(fetchChatFileWithToasts).toHaveBeenCalledTimes(1);
-  });
-
-  it('uses the materialized cachePath for the remote default app action', async () => {
-    vi.mocked(fetchChatFileWithToasts).mockResolvedValue('C:\\cache\\a.txt');
-    Object.assign(window, {
-      electronAPI: {
-        listOpenWithApps: vi.fn().mockResolvedValue({ success: true, apps: [] }),
-        openPath: vi.fn().mockResolvedValue({ success: true }),
-        openFileWithApp: vi.fn().mockResolvedValue({ success: true }),
-      },
-    });
+  it('opens a remote file with the default app through the source-aware transfer', async () => {
+    Object.assign(window, { electronAPI: { openPath: vi.fn() } });
     render(remoteWrapper(<RemoteOpenWithProbe />));
 
     fireEvent.click(screen.getByText('chat.media.openWithApp'));
     await waitFor(() =>
-      expect(window.electronAPI.openPath).toHaveBeenCalledWith('C:\\cache\\a.txt'),
+      expect(openRemoteChatFile).toHaveBeenCalledWith({ kind: 'awb' }, 'awb://default', '/remote/a.txt'),
     );
-    expect(fetchChatFileWithToasts).toHaveBeenCalledTimes(1);
-  });
-
-  it('retries remote materialization after a null result', async () => {
-    vi.mocked(fetchChatFileWithToasts)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce('C:\\cache\\retry.txt');
-    Object.assign(window, {
-      electronAPI: {
-        listOpenWithApps: vi.fn().mockResolvedValue({ success: true, apps: [] }),
-        openPath: vi.fn().mockResolvedValue({ success: true }),
-        openFileWithApp: vi.fn().mockResolvedValue({ success: true }),
-      },
-    });
-    render(remoteWrapper(<RemoteOpenWithProbe />));
-
-    fireEvent.click(screen.getByText('chat.media.openWithApp'));
-    await waitFor(() => expect(fetchChatFileWithToasts).toHaveBeenCalledTimes(1));
     expect(window.electronAPI.openPath).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByText('reopen-remote-menu'));
-    fireEvent.click(screen.getByText('chat.media.openWithApp'));
-    await waitFor(() =>
-      expect(window.electronAPI.openPath).toHaveBeenCalledWith('C:\\cache\\retry.txt'),
-    );
-    expect(fetchChatFileWithToasts).toHaveBeenCalledTimes(2);
   });
 
-  it('retries remote materialization after a rejected request', async () => {
-    vi.mocked(fetchChatFileWithToasts)
-      .mockRejectedValueOnce(new Error('temporary failure'))
-      .mockResolvedValueOnce('C:\\cache\\retry.txt');
-    Object.assign(window, {
-      electronAPI: {
-        listOpenWithApps: vi.fn().mockResolvedValue({ success: true, apps: [] }),
-        openPath: vi.fn().mockResolvedValue({ success: true }),
-        openFileWithApp: vi.fn().mockResolvedValue({ success: true }),
-      },
-    });
-    render(remoteWrapper(<RemoteOpenWithProbe />));
+  it('does not offer the default app for remote scripts and installers', async () => {
+    render(remoteWrapper(<RemoteOpenWithProbe path="/remote/run.bat" />));
 
-    fireEvent.click(screen.getByText('chat.media.openWithApp'));
-    await waitFor(() => expect(fetchChatFileWithToasts).toHaveBeenCalledTimes(1));
-
-    fireEvent.click(screen.getByText('reopen-remote-menu'));
-    fireEvent.click(screen.getByText('chat.media.openWithApp'));
-    await waitFor(() =>
-      expect(window.electronAPI.openPath).toHaveBeenCalledWith('C:\\cache\\retry.txt'),
-    );
-    expect(fetchChatFileWithToasts).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('chat.remoteFile.revealLocalCopy')).toBeTruthy();
+    expect(screen.queryByText('chat.media.openWithApp')).toBeNull();
   });
 
   it('opens a local file outside the workdir through the external-file preview path', async () => {

@@ -22,7 +22,7 @@ vi.mock('@/state/agentIslandActivity', () => ({ useAgentIslandActivity: () => nu
 vi.mock('@/components/chat/useOpenWithMenu', async (original) => ({
   ...await original<typeof import('@/components/chat/useOpenWithMenu')>(),
   openHtmlFileByPreference: links.html,
-  openUrlByPreference: links.url,
+  activateMessageUrl: links.url,
 }));
 
 beforeEach(async () => {
@@ -88,7 +88,7 @@ describe('AskUserQuestionPrompt action labels', () => {
   it.each([null, 'ssh-host', 'awb'])('opens verified question evidence for origin %s without answering', async (remoteHostId) => {
     _clearSmartResolveCache();
     links.html.mockClear();
-    links.url.mockClear();
+    links.url.mockReset().mockImplementation((event: Event) => event.preventDefault());
     const resolvePathBatch = vi.fn(async ({ hrefs }: { hrefs: string[] }) => Object.fromEntries(hrefs.map((href) => [href,
       href === 'sidebar-layout-v1.html'
         ? { status: 'unique', candidates: ['/repo/sidebar-layout-v1.html'], kind: 'file' }
@@ -113,7 +113,7 @@ describe('AskUserQuestionPrompt action labels', () => {
       expect(links.html).toHaveBeenCalledWith('evidence', '/repo/sidebar-layout-v1.html', expect.any(Function));
     }
     fireEvent.click(view.getByRole('link', { name: 'https://example.com/view' }));
-    await waitFor(() => expect(links.url).toHaveBeenCalledWith('evidence', 'https://example.com/view', expect.any(Function)));
+    await waitFor(() => expect(links.url).toHaveBeenCalledWith(expect.anything(), 'evidence', 'https://example.com/view', expect.any(Function)));
     expect(onAnswer).not.toHaveBeenCalled();
     expect(view.queryByRole('link', { name: 'missing.html' })).toBeNull();
     if (remoteHostId) expect(resolvePathBatch).not.toHaveBeenCalled();

@@ -20,6 +20,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 
+const openFileMenuAt = vi.hoisted(() => vi.fn());
+
 vi.mock('react-i18next', () => ({
   // t 返回原 key(带 count 时后缀 :count),断言直接对 key 做,避免复制文案表。
   useTranslation: () => ({
@@ -46,7 +48,8 @@ vi.mock('@/components/chat/useFileChipContextMenu', () => ({
   useFileChipContextMenu: () => ({
     menu: null,
     onContextMenu: () => {},
-    openAt: () => {},
+    onActivate: (_event: unknown, openDefault: () => void) => openDefault(),
+    openAt: openFileMenuAt,
   }),
 }));
 vi.mock('@/lib/filePreview', () => ({ shouldOpenTextLightbox: async () => false }));
@@ -60,7 +63,10 @@ import type { ChatMessage } from '@/lib/makerChatStore';
 afterEach(cleanup);
 // useExpandedBlockMemory 是 module-level 内存态,blockId(agent:<clientId>)
 // 相同会让展开状态跨用例泄漏 — 每个用例前清空。
-beforeEach(() => expandMemory.reset());
+beforeEach(() => {
+  expandMemory.reset();
+  openFileMenuAt.mockClear();
+});
 
 const mkTool = (id: string, toolName: string, toolInput: unknown): ChatMessage => ({
   clientId: id,
@@ -69,6 +75,16 @@ const mkTool = (id: string, toolName: string, toolInput: unknown): ChatMessage =
   toolUseId: `tu-${id}`,
   toolName,
   toolInput,
+});
+
+it.each(['ContextMenu', 'F10'])('passes the focused tool row to its file menu (%s)', (key) => {
+  render(createElement(AgentActionRow, {
+    message: mkTool('read-file', 'Read', { file_path: '/repo/example.ts' }),
+  }));
+  const row = screen.getByRole('button');
+  row.focus();
+  fireEvent.keyDown(row, { key, shiftKey: key === 'F10' });
+  expect(openFileMenuAt).toHaveBeenCalledWith(expect.any(Number), expect.any(Number), row);
 });
 
 describe('document tool result presentation', () => {

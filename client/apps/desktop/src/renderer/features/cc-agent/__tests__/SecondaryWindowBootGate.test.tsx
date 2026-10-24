@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 
 import { cleanup, render, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   getBootDeviceId: vi.fn<() => string | null>(),
   getBootSessionId: vi.fn<() => string | null>(),
+  getBootMessageClientId: vi.fn<() => string | null>(),
   getMergedRemoteSessions: vi.fn<() => Array<Record<string, unknown>>>(),
   getSessionFor: vi.fn(),
   navigate: vi.fn(),
@@ -20,6 +22,7 @@ vi.mock('react-router-dom', () => ({
 vi.mock('@/lib/secondaryWindow', () => ({
   getBootDeviceId: mocks.getBootDeviceId,
   getBootSessionId: mocks.getBootSessionId,
+  getBootMessageClientId: mocks.getBootMessageClientId,
 }));
 
 vi.mock('@/features/device-link/remoteProjectsStore', () => ({
@@ -47,6 +50,7 @@ describe('SecondaryWindowBootGate', () => {
   beforeEach(() => {
     mocks.getBootDeviceId.mockReset();
     mocks.getBootSessionId.mockReset();
+    mocks.getBootMessageClientId.mockReturnValue(null);
     mocks.getMergedRemoteSessions.mockReset();
     mocks.getSessionFor.mockReset();
     mocks.navigate.mockReset();
@@ -82,5 +86,32 @@ describe('SecondaryWindowBootGate', () => {
     expect(mocks.getSessionFor.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.resolveSessionRoute.mock.invocationCallOrder[0],
     );
+  });
+
+  it('opens a local (AWB / SSH) task at the linked message, once under StrictMode', async () => {
+    mocks.getBootDeviceId.mockReturnValue(null);
+    mocks.getBootSessionId.mockReturnValue('task-1');
+    mocks.getBootMessageClientId.mockReturnValue('message/42');
+    mocks.resolveSessionRoute.mockResolvedValue('/cc-agent/task-1');
+    render(
+      <StrictMode>
+        <SecondaryWindowBootGate />
+      </StrictMode>,
+    );
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith('/cc-agent/task-1', {
+        replace: true,
+        state: {
+          searchJump: {
+            kind: 'conversation-search',
+            sessionId: 'task-1',
+            messageId: 'message/42',
+            messageIdKind: 'clientId',
+            messageClientId: 'message/42',
+          },
+        },
+      }),
+    );
+    expect(mocks.pinSessionOrigin).not.toHaveBeenCalled();
   });
 });
