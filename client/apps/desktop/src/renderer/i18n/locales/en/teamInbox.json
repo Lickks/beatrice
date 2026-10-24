@@ -1,1 +1,154 @@
-{}
+{
+  "page": {
+    "title": "Inbox"
+  },
+  "menu": {
+    "more": "Inbox actions",
+    "mark_all_read": "Mark all as read",
+    "archive_all": "Archive all",
+    "archive_all_read": "Archive all read",
+    "archive_completed": "Archive completed"
+  },
+  "filters": {
+    "tooltip": "Filter inbox",
+    "unread_only": "Unread only",
+    "status": "Status",
+    "priority": "Priority",
+    "from": "From",
+    "clear": "Clear filters",
+    "empty": "No notifications match the filters"
+  },
+  "context_menu": {
+    "mark_read": "Mark as read",
+    "mark_unread": "Mark as unread",
+    "archive": "Archive",
+    "unarchive": "Unarchive"
+  },
+  "list": {
+    "empty": "No notifications",
+    "archived_title": "Archived",
+    "archived_empty": "No archived notifications",
+    "archive_tooltip": "Archive",
+    "unarchive_tooltip": "Unarchive",
+    "actions_aria": "Notification actions",
+    "system": "System",
+    "time": {
+      "just_now": "just now",
+      "minutes": "{{count}}m",
+      "hours": "{{count}}h",
+      "days": "{{count}}d"
+    }
+  },
+  "detail": {
+    "select_prompt": "Select a notification to view details",
+    "empty": "Your inbox is empty",
+    "open_issue": "Open issue"
+  },
+  "types": {
+    "issue_assigned": "Assigned",
+    "issue_subscribed": "Subscribed",
+    "unassigned": "Unassigned",
+    "assignee_changed": "Assignee changed",
+    "status_changed": "Status changed",
+    "priority_changed": "Priority changed",
+    "start_date_changed": "Start date changed",
+    "due_date_changed": "Due date changed",
+    "new_comment": "New comment",
+    "mentioned": "Mentioned you",
+    "review_requested": "Review requested",
+    "task_completed": "Run completed",
+    "task_failed": "Run failed",
+    "agent_blocked": "Digital employee blocked",
+    "agent_completed": "Digital employee completed",
+    "reaction_added": "Reacted",
+    "quick_create_done": "Created with a digital employee",
+    "quick_create_failed": "Creating with a digital employee failed",
+    "quick_create_unconfirmed": "Creation result unconfirmed",
+    "autopilot_paused": "Autopilot paused",
+    "autopilot_quota_exceeded": "Autopilot runs used up",
+    "children_done": "All sub-issues finished"
+  },
+  "labels": {
+    "set_status_to": "Set status to",
+    "set_priority_to": "Set priority to",
+    "assigned_to": "Assigned to {{name}}",
+    "removed_assignee": "Removed assignee",
+    "set_start_date_to": "Set start date to {{date}}",
+    "removed_start_date": "Removed start date",
+    "set_due_date_to": "Set due date to {{date}}",
+    "removed_due_date": "Removed due date",
+    "reacted_to_comment": "Reacted {{emoji}} to your comment",
+    "reacted_to_issue": "Reacted {{emoji}} to your issue",
+    "children_done_stage": "All sub-issues in stage {{stage}} finished"
+  },
+  "statuses": {
+    "backlog": "Backlog",
+    "todo": "Todo",
+    "in_progress": "In Progress",
+    "in_review": "In Review",
+    "blocked": "Blocked",
+    "done": "Done",
+    "cancelled": "Cancelled"
+  },
+  "priorities": {
+    "urgent": "Urgent",
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low",
+    "none": "No priority"
+  },
+  "errors": {
+    "mark_read_failed": "Failed to mark as read",
+    "mark_unread_failed": "Failed to mark as unread",
+    "archive_failed": "Failed to archive",
+    "unarchive_failed": "Failed to unarchive",
+    "mark_all_read_failed": "Failed to mark all as read",
+    "archive_all_failed": "Failed to archive all",
+    "archive_all_read_failed": "Failed to archive read notifications",
+    "archive_completed_failed": "Failed to archive completed"
+  },
+  "subscribe": {
+    "subscribe": "Subscribe",
+    "unsubscribe": "Unsubscribe",
+    "unsubscribe_this": "Unsubscribe from this issue",
+    "unsubscribe_subtree": "Unsubscribe from this issue and its sub-issues",
+    "unsubscribe_subtree_succeeded": "Unsubscribed from this issue and its sub-issues.",
+    "failed": "Failed to update subscription",
+    "subscribers": "Subscribers",
+    "add_placeholder": "Change subscribers…",
+    "no_results": "No results",
+    "members_group": "Members",
+    "employees_group": "Digital employees"
+  },
+  "settings": {
+    "title": "Inbox notifications",
+    "description": "Muted events remain visible on the issue.",
+    "failed": "Failed to update notification settings",
+    "groups": {
+      "assignments": {
+        "label": "Assignments",
+        "description": "When you are assigned or unassigned from an issue"
+      },
+      "status_changes": {
+        "label": "Status changes",
+        "description": "When an issue you follow changes status (e.g. todo, in progress, done)"
+      },
+      "comments": {
+        "label": "Comments",
+        "description": "New comments on issues you follow"
+      },
+      "mentions": {
+        "label": "Mentions",
+        "description": "When someone @mentions you, including @all and @squad"
+      },
+      "updates": {
+        "label": "Priority & dates",
+        "description": "When priority, start date or due date changes on issues you follow"
+      },
+      "agent_activity": {
+        "label": "Digital employee activity",
+        "description": "When a digital employee run fails"
+      }
+    }
+  }
+}
