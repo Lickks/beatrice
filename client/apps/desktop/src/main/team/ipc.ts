@@ -68,7 +68,7 @@ export function parseTeamNotify(raw: unknown): { title: string; body: string; ro
   const title = typeof p.title === 'string' ? p.title.trim().slice(0, 200) : '';
   const body = typeof p.body === 'string' ? p.body.slice(0, 500) : '';
   const route = typeof p.route === 'string' ? p.route : '';
-  if (!title || !/^\/team\/[^/?#\s]+\/[\w\-/%.]*$/.test(route)) return null;
+  if (!title || !/^\/team\/[^/?#\s]+\/[\w\-/%.]*(\?issue=[\w\-%.]+)?$/.test(route)) return null;
   return { title, body, route };
 }
 

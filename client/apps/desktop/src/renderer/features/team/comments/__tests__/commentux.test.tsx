@@ -216,11 +216,12 @@ describe('system notification banner', () => {
   });
   function Host() {
     useInboxBanner();
-    return <span data-testid="where">{useLocation().pathname}</span>;
+    const loc = useLocation();
+    return <span data-testid="where">{loc.pathname + loc.search}</span>;
   }
   const item = { id: 'n1', space_id: 's2', issue_id: 'i9', title: 'Eve mentioned you', body: 'look' };
 
-  it('shows a banner for new inbox items while unfocused, routes to the issue on click and marks it read', async () => {
+  it('shows a banner for new inbox items while unfocused, opens that inbox row on click and marks it read', async () => {
     get.mockResolvedValue({ preferences: {} });
     render(
       <MemoryRouter initialEntries={['/team/s1/inbox']}>
@@ -228,10 +229,10 @@ describe('system notification banner', () => {
       </MemoryRouter>,
     );
     act(() => events.handler?.({ type: 'inbox:new', space_id: 's2', payload: { item } }));
-    await waitFor(() => expect(notify).toHaveBeenCalledWith({ title: 'Eve mentioned you', body: 'look', route: '/team/s2/issues/i9' }));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith({ title: 'Eve mentioned you', body: 'look', route: '/team/s2/inbox?issue=i9' }));
     expect(get).toHaveBeenCalledWith('/team/v1/spaces/s2/notification-preferences');
-    act(() => navigateCb?.('/team/s2/issues/i9'));
-    expect(screen.getByTestId('where').textContent).toBe('/team/s2/issues/i9');
+    act(() => navigateCb?.('/team/s2/inbox?issue=i9'));
+    expect(screen.getByTestId('where').textContent).toBe('/team/s2/inbox?issue=i9');
     expect(post).toHaveBeenCalledWith('/team/v1/inbox/n1/read');
   });
 

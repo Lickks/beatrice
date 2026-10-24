@@ -125,6 +125,19 @@ describe('InboxPage', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  it('selects the row named by ?issue= (system notification banner click)', async () => {
+    api.get.mockResolvedValue([item({ id: 'n1', read: true }), item({ id: 'n3', issue_id: 'i2', issue_title: 'Other', read: true })]);
+    render(
+      <MemoryRouter initialEntries={['/team/s1/inbox?issue=i2']}>
+        <Routes>
+          <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2'));
+    expect(screen.getAllByTestId('inbox-row').find((r) => r.getAttribute('aria-current'))?.textContent).toContain('Other');
+  });
+
   it('right-click menu marks unread and archives; header menu runs bulk actions', async () => {
     api.get.mockResolvedValue([item({ id: 'n1', read: true })]);
     renderPage();

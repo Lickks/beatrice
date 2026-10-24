@@ -38,6 +38,8 @@ import { parseTeamNotify, registerTeamIpc } from '../ipc';
 describe('team:notify', () => {
   it('only accepts team routes and trims the text', () => {
     expect(parseTeamNotify({ title: 'T', body: 'b', route: '/team/s1/issues/i1' })).toEqual({ title: 'T', body: 'b', route: '/team/s1/issues/i1' });
+    expect(parseTeamNotify({ title: 'T', body: 'b', route: '/team/s1/inbox?issue=i1' })?.route).toBe('/team/s1/inbox?issue=i1');
+    expect(parseTeamNotify({ title: 'T', body: 'b', route: '/team/s1/inbox?next=https://evil.example' })).toBeNull();
     expect(parseTeamNotify({ title: 'T', body: 'b', route: 'https://evil.example' })).toBeNull();
     expect(parseTeamNotify({ title: 'T', route: '/settings' })).toBeNull();
     expect(parseTeamNotify({ title: ' ', route: '/team/s1/issues/i1' })).toBeNull();
