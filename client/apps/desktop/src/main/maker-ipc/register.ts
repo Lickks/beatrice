@@ -52,6 +52,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from 'drizzle-o
 import {
   applyScheduledModelSelection,
   createScheduledModelScope,
+  restoresWithoutRuntimeChange,
   type ScheduledModelSelection,
   type ScheduledModelSelectionLease,
 } from './scheduledModelSelection.js';
@@ -2860,7 +2861,7 @@ function settlePendingCredentialSwitch(sessionId: string, source: string): void 
 let refreshRemoteCodexMcpOnTurnSettledHolder: ((sessionId: string) => void) | null = null;
 let deferredCodexRestartHolder: DeferredCodexRestartService | null = null;
 let pendingAgentSwitchApplyHolder:
-  ((sessionId: string, signal?: AbortSignal, selection?: ScheduledModelSelection) => Promise<{ release: () => void; selection?: ScheduledModelSelection; restore?: () => Promise<void> }>) | null = null;
+  ((sessionId: string, signal?: AbortSignal, selection?: ScheduledModelSelection, scheduledModelOverride?: boolean) => Promise<{ release: () => void; selection?: ScheduledModelSelection; restore?: () => Promise<void> }>) | null = null;
 let cancelPendingAgentSwitchHolder: ((sessionId: string) => void) | null = null;
 let preserveScheduledModelPreferencesHolder: ((sessionId: string) => Promise<() => Promise<void>>) | null = null;
 let recordDispatchedModelHolder: ((sessionId: string, clientId: string) => void) | null = null;
@@ -2869,7 +2870,7 @@ export function recordDispatchedModel(sessionId: string, clientId: string): void
   recordDispatchedModelHolder?.(sessionId, clientId);
 }
 
-/** Scheduler caller already owns the send lock; cleanup reacquires it after the run. */
+/** Scheduler caller already owns the send lock; the returned run-end cleanup reacquires it. */
 export async function preserveScheduledModelPreferencesUnderLock(sessionId: string) {
   if (!preserveScheduledModelPreferencesHolder) throw new Error('Scheduled model selection is not initialized');
   return preserveScheduledModelPreferencesHolder(sessionId);
@@ -3041,18 +3042,22 @@ export function clearDeferredCodexRestartForOwnerBoundary(): void {
  * intent,返回 no-op release 即可。
  */
 export function acquirePendingAgentSwitchForDirectSend(
-  sessionId: string, signal?: AbortSignal,
+  sessionId: string, signal?: AbortSignal, selection?: undefined, scheduledModelOverride?: boolean,
 ): Promise<() => void>;
 export function acquirePendingAgentSwitchForDirectSend(
   sessionId: string, signal: AbortSignal | undefined, selection: ScheduledModelSelection,
 ): Promise<ScheduledModelSelectionLease>;
+export function acquirePendingAgentSwitchForDirectSend(
+  sessionId: string, signal?: AbortSignal, selection?: ScheduledModelSelection, scheduledModelOverride?: boolean,
+): Promise<(() => void) | ScheduledModelSelectionLease>;
 export async function acquirePendingAgentSwitchForDirectSend(
   sessionId: string,
   signal?: AbortSignal,
   selection?: ScheduledModelSelection,
+  scheduledModelOverride?: boolean,
 ): Promise<(() => void) | ScheduledModelSelectionLease> {
   if (selection && !pendingAgentSwitchApplyHolder) throw new Error('Scheduled model selection is not initialized');
-  const lease = await pendingAgentSwitchApplyHolder?.(sessionId, signal, selection);
+  const lease = await pendingAgentSwitchApplyHolder?.(sessionId, signal, selection, scheduledModelOverride);
   if (!selection) return lease?.release ?? (() => {});
   if (!lease?.selection) {
     lease?.release();
@@ -9142,9 +9147,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     log,
   });
   // 自动任务的单次模型选择:跑之前把用户自己的选择存进 sessions.scheduled_model_baseline,
-  // 跑完或下一次发送前写回。AWB / ssh:// 会话同引擎只写回表(切模型的 AWB 口径),
-  // Server 上的进程不动,下一次派发由 sessionModelStale 对账软关、按表里模型 resume 重建;
-  // 跨引擎走普通交接。Claude / Codex 同一套。
+  // 运行模型只在下一次实际发送时换回。AWB / ssh:// 会话同引擎写回表本身不碰运行时
+  // (切模型的 AWB 口径),所以跑完就写回、选择器立刻显示用户的选择;Server 上的进程
+  // 不动,下一次派发由 sessionModelStale 对账软关、按表里模型 resume 重建。要动运行时的
+  // (跨引擎交接、本机会话 setModel)留到下一次发送。Claude / Codex 同一套。
   const scheduledModelScope = createScheduledModelScope({
     createId,
     ownerEpoch: () => captureDataOwnerBroadcastScope().ownerScopeKey,
@@ -9205,24 +9211,41 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     await getDbClient().drizzle.update(sessions).set({ scheduledModelBaseline: null })
       .where(eq(sessions.id, sessionId));
   };
-  const restoreScheduledModelPreferences = async (sessionId: string, scopeId?: string) => {
+  const restoreScheduledModelPreferences = async (
+    sessionId: string, scopeId?: string, opts?: { runEnd?: boolean },
+  ) => {
     // A cross-engine pick registered after the automation started is the owner's newer choice.
     if (agentSwitchPending.get(sessionId)) {
       await dropScheduledModelBaseline(sessionId);
       return;
     }
+    if (opts?.runEnd) {
+      // Run end only writes back what leaves the runtime untouched; the rest waits for the next send.
+      const [row, [saved]] = await Promise.all([
+        agentSwitchDeps.getSessionRow(sessionId),
+        getDbClient().drizzle.select({ value: sessions.scheduledModelBaseline }).from(sessions)
+          .where(eq(sessions.id, sessionId)).limit(1),
+      ]);
+      const baseline = parseScheduledModelBaseline(saved?.value);
+      if (!row || !baseline || !restoresWithoutRuntimeChange(
+        { agentKind: dbToMakerAgentKind(row.agentKind), workingDir: row.workingDir, remoteHostId: row.remoteHostId },
+        baseline,
+      )) return;
+    }
     await scheduledModelScope.restore(sessionId, scopeId);
   };
+  const restoreAtRunEnd = (sessionId: string, scopeId: string) => () =>
+    withSendToSessionLock(sessionId, () => restoreScheduledModelPreferences(sessionId, scopeId, { runEnd: true }));
   preserveScheduledModelPreferencesHolder = async (sessionId) => {
     const scopeId = await scheduledModelScope.begin(sessionId);
-    return scopeId
-      ? () => withSendToSessionLock(sessionId, () => restoreScheduledModelPreferences(sessionId, scopeId))
-      : async () => {};
+    return scopeId ? restoreAtRunEnd(sessionId, scopeId) : async () => {};
   };
-  pendingAgentSwitchApplyHolder = async (sessionId, signal, selection) => {
+  pendingAgentSwitchApplyHolder = async (sessionId, signal, selection, scheduledModelOverride) => {
     const release = await acquireSendToSessionLock(sessionId);
     try {
-      await restoreScheduledModelPreferences(sessionId);
+      // An automation with a model override goes straight to its own route. Restoring
+      // the owner first would rebuild the session only to switch it away again.
+      if (!selection && !scheduledModelOverride) await restoreScheduledModelPreferences(sessionId);
       await applyPendingAgentSwitchIfIdle(agentSwitchDeps, sessionId, {
         bootstrapAfterSwitch: true,
         signal,
@@ -9262,8 +9285,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         });
       }
       return { release, selection: resolvedSelection,
-        ...(scheduledScopeId ? { restore: () => withSendToSessionLock(sessionId,
-          () => restoreScheduledModelPreferences(sessionId, scheduledScopeId)) } : {}),
+        ...(scheduledScopeId ? { restore: restoreAtRunEnd(sessionId, scheduledScopeId) } : {}),
       };
     } catch (err) {
       release();

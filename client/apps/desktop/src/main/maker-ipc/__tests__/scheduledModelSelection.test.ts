@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CatalogModel, ProviderView } from '@cindy/model-providers';
-import { applyScheduledModelSelection, assertScheduledHarnessSupported, createScheduledModelScope, resolveAwbScheduledModelSelection, resolveScheduledModelSelection, ScheduledModelSelectionBusyError, type ScheduledModelSelection } from '../scheduledModelSelection';
+import { applyScheduledModelSelection, assertScheduledHarnessSupported, createScheduledModelScope, resolveAwbScheduledModelSelection, restoresWithoutRuntimeChange, resolveScheduledModelSelection, ScheduledModelSelectionBusyError, type ScheduledModelSelection } from '../scheduledModelSelection';
 
 const selection: ScheduledModelSelection = {
   agentKind: 'pi', model: 'test-model', providerId: 'custom', effort: null, fastMode: false,
@@ -96,6 +96,22 @@ describe('one-run automation model preferences', () => {
     expect(h.state().profile.model).toBe('new-owner-model');
   });
 });
+// Run end writes the owner's choice back only when that leaves the runtime alone;
+// the Server-side reconcile then rebuilds on the next dispatch. Both prefixes, both engines.
+describe('run-end restore without a runtime change', () => {
+  it.each([
+    ['awb://ws-1', 'awb', 'claude-code', 'claude-code', true],
+    ['ssh://build-box/srv/app', 'build-box', 'codex', 'codex', true],
+    ['awb://ws-1', 'awb', 'codex', 'claude-code', false],
+    ['ssh://build-box/srv/app', 'build-box', 'claude-code', 'codex', false],
+    ['/local/repo', null, 'codex', 'codex', false],
+  ] as const)('%s (%s) %s → %s', (workingDir, remoteHostId, current, owner, expected) => {
+    expect(restoresWithoutRuntimeChange(
+      { agentKind: current, workingDir, remoteHostId }, { agentKind: owner },
+    )).toBe(expected);
+  });
+});
+
 function fixture(agentKind: ScheduledModelSelection['agentKind'] = 'codex') {
   return {
     getTarget: vi.fn(async (): Promise<{ agentKind: ScheduledModelSelection['agentKind']; status: string;

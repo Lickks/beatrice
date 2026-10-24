@@ -267,10 +267,16 @@ export interface MakerScheduleRunnerDeps {
    * 锁住 heartbeat session、落实 deferred switch 并 bootstrap 新 live session。
    * runner 在 Session.send 返回后 release。
    */
-  acquirePendingAgentSwitch?: (sessionId: string, signal?: AbortSignal, selection?: ScheduledModelSelection) => Promise<(() => void) | ScheduledModelSelectionLease>;
+  acquirePendingAgentSwitch?: (
+    sessionId: string,
+    signal?: AbortSignal,
+    selection?: ScheduledModelSelection,
+    /** 本次带自己的模型:不先把用户的模型换回来再切走。 */
+    scheduledModelOverride?: boolean,
+  ) => Promise<(() => void) | ScheduledModelSelectionLease>;
   /**
    * 绑定任务的自动任务带了自己的模型 / 来源 / 档位 / Fast:先存下用户自己的选择,
-   * 返回的函数在本次运行收尾时把它写回。
+   * 返回的函数在本次运行收尾时写回不碰运行时的那部分,运行模型留到下一次发送再换回。
    */
   preserveModelPreferences?: (sessionId: string) => Promise<() => Promise<void>>;
   /** 本次输入真正派发时记下实际模型(只在模型变了时插分隔)。 */
@@ -587,7 +593,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       try {
         await holder.restoreModelPreferences?.();
       } catch (error) {
-        // The durable baseline remains authoritative; the next input retries before sending.
+        // The durable baseline remains authoritative; the next send restores it.
         this.deps.logger.warn?.('[runner] scheduled model restoration deferred', error);
       }
       await this.clearSchedulerRunContext(holder);
@@ -787,6 +793,8 @@ export class MakerScheduleRunner implements ScheduleRunner {
       try {
         const lease = await (selection
           ? this.deps.acquirePendingAgentSwitch?.(sessionId, ctx.signal, selection)
+          : schedule.model?.trim()
+          ? this.deps.acquirePendingAgentSwitch?.(sessionId, ctx.signal, undefined, true)
           : this.deps.acquirePendingAgentSwitch?.(sessionId, ctx.signal));
         holder.releaseAgentSwitchLock = typeof lease === 'function' ? lease : lease?.release;
         if (typeof lease !== 'function') holder.restoreModelPreferences = lease?.restore;

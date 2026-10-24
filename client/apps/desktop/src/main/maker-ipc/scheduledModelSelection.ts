@@ -27,6 +27,20 @@ export interface ScheduledModelSelectionLease {
   restore?: () => Promise<void>;
 }
 
+/**
+ * Whether writing the owner's choice back to the row is the whole restore. AWB / ssh://
+ * sessions on the same Harness: the row is the preference and the Server process is
+ * rebuilt by the next dispatch's model reconcile. A Harness handoff or a local hot
+ * setModel touches the runtime, so it waits for the next send.
+ */
+export function restoresWithoutRuntimeChange(
+  target: { agentKind: AgentKind; workingDir?: string | null; remoteHostId?: string | null },
+  baseline: { agentKind: AgentKind },
+): boolean {
+  return target.agentKind === baseline.agentKind &&
+    isAwbBackedSession(target.workingDir, target.remoteHostId);
+}
+
 /** All calls run under the existing session send lock. The saved preference survives restart. */
 export function createScheduledModelScope(deps: {
   read: (sessionId: string) => Promise<{

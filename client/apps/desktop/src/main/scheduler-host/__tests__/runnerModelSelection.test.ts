@@ -280,7 +280,8 @@ describe('MakerScheduleRunner model selection', () => {
   });
 
   // Integration: follow the production runner from model override through completion/failure.
-  // The previous route tests asserted the automation model only, never the next user's choice.
+  // The run-end hook is called once; which part of the owner's choice it may write back
+  // without touching the runtime is decided by the host (restoresWithoutRuntimeChange).
   it.each([
     ['legacy', 'success'], ['explicit', 'success'],
     ['legacy', 'failure'], ['explicit', 'failure'],
@@ -302,8 +303,12 @@ describe('MakerScheduleRunner model selection', () => {
       sessionAlive: true,
       preserveModelPreferences: preserve,
       onModelDispatched,
-      acquirePendingAgentSwitch: async (_id, _signal, selection) => {
-        if (!selection) return release;
+      acquirePendingAgentSwitch: async (_id, _signal, selection, scheduledModelOverride) => {
+        if (!selection) {
+          // Legacy model overrides must not restore the owner's route before switching away.
+          expect(scheduledModelOverride).toBe(true);
+          return release;
+        }
         await h.session.setModel(selection.model);
         return { release, selection, restore };
       },
