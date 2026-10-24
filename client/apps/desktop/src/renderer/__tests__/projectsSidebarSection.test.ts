@@ -67,7 +67,7 @@ describe('Projects sidebar section', () => {
 
   it('hides the group fold control when the section is collapsed', () => {
     expect(projectsSectionSource).toMatch(
-      /\{!isSectionCollapsed && foldState !== null && \(\s*<Tip text=\{foldLabel\}/,
+      /\{!isSectionCollapsed && foldState !== null && \(\s*<div className=\{HEADER_HOVER_ACTION_CLASS\}>\s*<Tip text=\{foldLabel\}/,
     );
   });
 
@@ -99,7 +99,10 @@ describe('Projects sidebar section', () => {
       'group-focus-within/sidebar-header:pointer-events-auto',
     );
     expect(projectsSectionSource).toContain('className={HEADER_HOVER_ACTION_CLASS}');
-    expect(projectsSectionSource).toContain('className={HEADER_ACTIONS_CLASS}');
+    // 查看「已归档」时显示设置按钮常驻(按钮上带提醒点),其余档位仍跟随段头 hover。
+    expect(projectsSectionSource).toContain(
+      "<div className={filter.status === 'archived' ? undefined : HEADER_HOVER_ACTION_CLASS}>",
+    );
   });
 
   it('hides the project tree only through the section collapsed state', () => {

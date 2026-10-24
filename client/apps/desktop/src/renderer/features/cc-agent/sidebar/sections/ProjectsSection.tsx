@@ -113,8 +113,6 @@ const HEADER_HOVER_ACTION_CLASS = cn(
   'group-has-[[data-state=open]]/sidebar-header:pointer-events-auto group-has-[[data-state=open]]/sidebar-header:opacity-100',
 );
 
-const HEADER_ACTIONS_CLASS = cn('flex items-center gap-0.5 -mt-px', HEADER_HOVER_ACTION_CLASS);
-
 /** 手动排序只从项目标题行起手。点击折叠仍走标题行；SortableJS 的
  *  fallbackTolerance + ignoreNextClick 把点击和拖拽分开。 */
 const MANUAL_PROJECT_SORT_HANDLE = '[data-project-header]';
@@ -715,81 +713,88 @@ export function ProjectsSection({
             视觉中线对齐 */}
         {/* 右侧:hover 才浮现的工具组(远程机器切换入口已移到侧栏顶部固定行,不在段头)。 */}
         <div className="flex items-center gap-0.5 -mt-px">
-          <div className={HEADER_ACTIONS_CLASS}>
+          <div className="flex items-center gap-0.5 -mt-px">
             {/* 「展开/收起所有分组」:收起所有 ↔ 展开所有,tooltip 提示下一步动作。 */}
             {!isSectionCollapsed && foldState !== null && (
-              <Tip text={foldLabel} side="bottom">
-                <button
-                  type="button"
-                  onClick={handleFoldAll}
-                  disabled={projectNodesToggleDisabled}
-                  aria-label={foldLabel}
-                  className={cn(
-                    'flex h-7 w-7 items-center justify-center rounded-md',
-                    'text-[var(--sidebar-list-muted)]',
-                    'transition-colors hover:text-[var(--sidebar-nav-text)]',
-                    'disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent',
-                  )}
-                >
-                  <FoldIcon size={14} strokeWidth={2} />
-                </button>
-              </Tip>
+              <div className={HEADER_HOVER_ACTION_CLASS}>
+                <Tip text={foldLabel} side="bottom">
+                  <button
+                    type="button"
+                    onClick={handleFoldAll}
+                    disabled={projectNodesToggleDisabled}
+                    aria-label={foldLabel}
+                    className={cn(
+                      'flex h-7 w-7 items-center justify-center rounded-md',
+                      'text-[var(--sidebar-list-muted)]',
+                      'transition-colors hover:text-[var(--sidebar-nav-text)]',
+                      'disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent',
+                    )}
+                  >
+                    <FoldIcon size={14} strokeWidth={2} />
+                  </button>
+                </Tip>
+              </div>
             )}
             {/* F-PJ-10：Filter Popover 入口。allKnownProjects 是未过滤前的 Project 全集。 */}
-            <SidebarFilterPopover
-              filter={filter}
-              allKnownProjects={allKnownProjects}
-            />
+            {/* 在看已归档任务时设置按钮常驻(带点),否则跟随段头 hover 出现。 */}
+            <div className={filter.status === 'archived' ? undefined : HEADER_HOVER_ACTION_CLASS}>
+              <SidebarFilterPopover
+                filter={filter}
+                allKnownProjects={allKnownProjects}
+              />
+            </div>
             {/* ＋ 菜单:打开文件夹(本机目录上传成 Server 工作区)/ 远程连接(SSH),
                 与新任务页工作目录选择器里的两个入口同源。 */}
             {(onCreateProject || onAddRemoteProject) && (
-              <DropdownMenu>
-                <Tip text={t('ccAgent.sidebar.newProject')} side="bottom">
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={t('ccAgent.sidebar.newProject')}
-                      className={cn(
-                        'flex h-7 w-7 items-center justify-center rounded-md',
-                        'text-[var(--sidebar-list-muted)]',
-                        'transition-colors hover:text-[var(--sidebar-nav-text)]',
-                      )}
-                    >
-                      <Plus size={14} strokeWidth={2} />
-                    </button>
-                  </DropdownMenuTrigger>
-                </Tip>
-                <DropdownMenuContent
-                  align="end"
-                  sideOffset={4}
-                  className="min-w-[180px] overflow-hidden"
-                >
-                  {onCreateProject && (
-                    <DropdownMenuItem onClick={onCreateProject} className={MENU_ITEM_CLASS}>
-                      <FolderOpen
-                        size={14}
-                        strokeWidth={1.8}
-                        className="shrink-0 text-[var(--cmd-palette-item-meta)]"
-                      />
-                      <span className="truncate">
-                        {t('ccAgent.sidebar.addProjectLocal', { defaultValue: '打开文件夹' })}
-                      </span>
-                    </DropdownMenuItem>
-                  )}
-                  {onAddRemoteProject && (
-                    <DropdownMenuItem onClick={onAddRemoteProject} className={MENU_ITEM_CLASS}>
-                      <Cloud
-                        size={14}
-                        strokeWidth={1.8}
-                        className="shrink-0 text-[var(--cmd-palette-item-meta)]"
-                      />
-                      <span className="truncate">
-                        {t('ccAgent.sidebar.addProjectRemote', { defaultValue: '远程连接' })}
-                      </span>
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <div className={HEADER_HOVER_ACTION_CLASS}>
+                <DropdownMenu>
+                  <Tip text={t('ccAgent.sidebar.newProject')} side="bottom">
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={t('ccAgent.sidebar.newProject')}
+                        className={cn(
+                          'flex h-7 w-7 items-center justify-center rounded-md',
+                          'text-[var(--sidebar-list-muted)]',
+                          'transition-colors hover:text-[var(--sidebar-nav-text)]',
+                        )}
+                      >
+                        <Plus size={14} strokeWidth={2} />
+                      </button>
+                    </DropdownMenuTrigger>
+                  </Tip>
+                  <DropdownMenuContent
+                    align="end"
+                    sideOffset={4}
+                    className="min-w-[180px] overflow-hidden"
+                  >
+                    {onCreateProject && (
+                      <DropdownMenuItem onClick={onCreateProject} className={MENU_ITEM_CLASS}>
+                        <FolderOpen
+                          size={14}
+                          strokeWidth={1.8}
+                          className="shrink-0 text-[var(--cmd-palette-item-meta)]"
+                        />
+                        <span className="truncate">
+                          {t('ccAgent.sidebar.addProjectLocal', { defaultValue: '打开文件夹' })}
+                        </span>
+                      </DropdownMenuItem>
+                    )}
+                    {onAddRemoteProject && (
+                      <DropdownMenuItem onClick={onAddRemoteProject} className={MENU_ITEM_CLASS}>
+                        <Cloud
+                          size={14}
+                          strokeWidth={1.8}
+                          className="shrink-0 text-[var(--cmd-palette-item-meta)]"
+                        />
+                        <span className="truncate">
+                          {t('ccAgent.sidebar.addProjectRemote', { defaultValue: '远程连接' })}
+                        </span>
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
             )}
           </div>
         </div>

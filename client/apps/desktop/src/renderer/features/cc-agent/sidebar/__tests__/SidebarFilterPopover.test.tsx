@@ -171,6 +171,21 @@ describe('sidebar display settings menu', () => {
     ).not.toBeNull();
   });
 
+  it('marks the trigger with a dot only while the list shows archived tasks', () => {
+    // 切到「已归档」后列表和平常几乎一样,容易误以为内容没更新。
+    // 「全部」不提醒,所以不能用 status !== 'active' 代替。
+    const dot = (status: 'active' | 'archived' | 'all') => {
+      const { unmount } = render(
+        <SidebarFilterPopover filter={makeFilter({ status })} allKnownProjects={[]} />,
+      );
+      const trigger = screen.getByRole('button', { name: /^整理侧边栏/ });
+      const found = trigger.querySelector('span[aria-hidden]') !== null;
+      unmount();
+      return found;
+    };
+    expect([dot('active'), dot('archived'), dot('all')]).toEqual([false, true, false]);
+  });
+
   it('keeps status independent from content filters, Agent 维度只有三档', async () => {
     const filter = makeFilter({ status: 'archived' });
     render(<Preview filter={filter} />);

@@ -83,6 +83,7 @@ import type {
 import { DIALOGUE_FILTER_KEY, projectFilterIncludes } from '../hooks/helpers/sidebarFilterCore';
 import { useTaskInfoFields, type TaskInfoField } from '../hooks/useTaskInfoFields';
 import { MENU_ITEM_CLASS, MENU_ROW_CLASS } from './menuStyles';
+import { FilterReminderDot } from './FilterReminderDot';
 import { ProjectKindIcon } from './RemoteProjectIcon';
 
 type Option<T extends string> = {
@@ -470,12 +471,15 @@ export function SidebarFilterPopover({
               aria-pressed={isFilterActive}
               className={cn(
                 // 配色与段头其余按钮统一(侧栏 token 对),不用通用 text-tertiary。
-                'flex h-7 w-7 items-center justify-center rounded-md',
+                'relative flex h-7 w-7 items-center justify-center rounded-md',
                 'text-[var(--sidebar-list-muted)]',
                 'transition-colors hover:text-[var(--sidebar-nav-text)]',
               )}
             >
               <SlidersHorizontal size={14} strokeWidth={2} />
+              {/* 正在看已归档任务时标一个点,提醒列表不是平常的进行中任务;
+                  段头会让这个按钮常驻显示。 */}
+              {status === 'archived' && <FilterReminderDot />}
             </button>
           </Tip>
         )}

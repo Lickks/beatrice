@@ -65,6 +65,7 @@ import {
   projectDisplayLabelWithMachine,
 } from '../lib/remoteProjectIdentity';
 import { ProjectKindIcon } from './RemoteProjectIcon';
+import { FilterReminderDot } from './FilterReminderDot';
 
 const DEBOUNCE_MS = 250;
 const SEMANTIC_SEARCH_DEBOUNCE_MS = 900;
@@ -785,12 +786,7 @@ export function SearchFilterMenu({
         >
           <SlidersHorizontal size={compact ? 14 : 13} className="shrink-0" />
           {compact ? (
-            activeCount > 0 && (
-              <span
-                aria-hidden
-                className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[var(--status-bar-accent)]"
-              />
-            )
+            activeCount > 0 && <FilterReminderDot />
           ) : (
             <>
               <span className="truncate">
