@@ -460,8 +460,10 @@ function buildCodexDeveloperInstructions(parts: {
    */
   awbProjectNote?: string;
   userPrompt?: string;
+  answerDeliveryPrompt?: string;
 }): string {
   return [
+    parts.answerDeliveryPrompt,
     MAKER_CODEX_SYSTEM_PROMPT_APPEND,
     parts.makerMemoryRules,
     parts.contactsRules,
@@ -6118,6 +6120,7 @@ export class CodexAgent extends BaseAgent {
       }
     }
     const developerInstructions = buildCodexDeveloperInstructions({
+      answerDeliveryPrompt: reviewMode ? undefined : this.deps.runtimeConfig.answerDeliveryPrompt,
       makerMemoryRules,
       contactsRules,
       ghostRosterPrompt,

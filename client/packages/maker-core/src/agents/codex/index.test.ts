@@ -31706,6 +31706,29 @@ describe('CodexAgent AWB-backed sessions', () => {
     await agent.dispose();
   });
 
+  // 回答呈现协议由 host 经 runtimeConfig 注入,AWB 会话的唯一下发通道是 thread/start
+  // 的 developerInstructions(Server 上的出口 proxy 收不到桌面 registry)。
+  for (const [label, workingDir, remoteHostId] of [
+    ['awb://', 'awb://default', 'awb'],
+    ['ssh://', 'ssh://web-1/srv/app', 'web-1'],
+  ] as const) {
+    it(`AWB-backed 会话(${label})的 developerInstructions 带回答呈现协议`, async () => {
+      const agent = new CodexAgent(createDeps({ answerDeliveryPrompt: 'DELIVERY PROTOCOL' }, {
+        auth: unauthenticatedAuth(),
+        ...remoteTransportDeps(),
+      }));
+      const handle = await agent.startSession({
+        sessionId: `session-awb-delivery-${remoteHostId}`,
+        model: 'gpt-5.4',
+        workingDir,
+        remoteHostId,
+      });
+      expect(String(threadStartParams(createdTransports[0]).developerInstructions ?? '')).toContain('DELIVERY PROTOCOL');
+      await handle.close();
+      await agent.dispose();
+    });
+  }
+
   // Maker Memory 在 AWB-backed 会话上与本机同权:记忆库在桌面 userData 下,读写
   // 靠 beatrice_memory 这个回连型 bundle 透传回桌面,codex 的回连通道由
   // codex-cc.ts 单开一条 cc-mgr 连接建立。

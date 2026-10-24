@@ -151,6 +151,9 @@ export interface AgentRuntimeConfig {
    * Codex: SDK 不支持，传了也忽略。
    */
   systemPrompt?: string;
+  /** Host-owned answer presentation protocol, placed before the engine segment for
+   * Claude (systemPrompt.append) and Codex (developerInstructions); skipped for review threads. */
+  answerDeliveryPrompt?: string;
 
   /**
    * 是否启用 agent 的自动记忆 (Claude auto-memory / Codex experimental memories)。

@@ -3132,6 +3132,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           ...(this.deps.turnChangeCapture ? { captureFileChanges: true } : {}),
           systemPrompt: (() => {
             const appendText = [
+              reviewMode ? undefined : this.deps.runtimeConfig.answerDeliveryPrompt,
               MAKER_SYSTEM_PROMPT_APPEND,
               makerMemoryRules,
               contactsRules,
@@ -3659,6 +3660,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           // 空段被 .filter 跳过 (.md 文件为空 / userPrompt 为空 = 不 append).
           systemPrompt: (() => {
             const appendText = [
+              reviewMode ? undefined : this.deps.runtimeConfig.answerDeliveryPrompt,
               MAKER_SYSTEM_PROMPT_APPEND,
               makerMemoryRules,
               contactsRules,

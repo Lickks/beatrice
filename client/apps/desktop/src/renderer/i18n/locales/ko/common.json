@@ -10273,5 +10273,9 @@
       "providerTooltip": "이 작업의 마지막 턴이 사용한 경로입니다. Anthropic과 ChatGPT는 플랫폼 구독, Beatrice는 플랫폼 게이트웨이입니다. 이전 사용량은 기록이 없어 —로 표시됩니다.",
       "tokensTooltip": "이 세션이 {{range}} 동안 사용한 토큰만 집계합니다."
     }
+  },
+  "richAnswer": {
+    "calculationUnavailable": "이 값을 계산할 수 없습니다.",
+    "incomplete": "일부 내용을 표시하지 못했습니다."
   }
 }

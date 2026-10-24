@@ -10332,5 +10332,9 @@
     "presetReference": "Reference",
     "filterHeading": "Filter by tag",
     "filterAll": "All tags"
+  },
+  "richAnswer": {
+    "calculationUnavailable": "Unable to calculate this value.",
+    "incomplete": "Some content could not be displayed."
   }
 }

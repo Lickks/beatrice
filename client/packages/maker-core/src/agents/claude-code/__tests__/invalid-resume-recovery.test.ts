@@ -1090,3 +1090,38 @@ describe('Claude invalid-resume recovery', () => {
     await collected;
   });
 });
+
+// 回答呈现协议由 host 经 runtimeConfig 注入;AWB / ssh:// 会话走 cc-mgr 的 query/start,
+// systemPrompt.append 是唯一的下发通道。两种前缀都要钉住。
+describe('Claude remote answer delivery prompt', () => {
+  for (const [label, workingDir, remoteHostId] of [
+    ['awb://', 'awb://default', 'awb'],
+    ['ssh://', 'ssh://web-1/srv/app', 'web-1'],
+  ] as const) {
+    it(`${label} 会话的 systemPrompt.append 带回答呈现协议`, async () => {
+      const stream = createControlledStream();
+      const query = { ...createFakeQuery(stream), send: vi.fn(async () => {}) };
+      const startParams: Array<Record<string, unknown>> = [];
+      const remoteCcQueryFactory = vi.fn(async (options: { startParams: Record<string, unknown> }) => {
+        startParams.push(options.startParams);
+        return query as never;
+      });
+      const agent = new ClaudeCodeAgent(createDeps({
+        runtimeConfig: { remoteEndpoint: 'https://gateway.example', answerDeliveryPrompt: 'DELIVERY PROTOCOL' },
+        remoteCcQueryFactory,
+      }));
+      const handle = await agent.startSession({
+        sessionId: `remote-delivery-${remoteHostId}`,
+        remoteHostId,
+        model: 'claude-opus-4-6',
+        workingDir,
+        permissionMode: 'acceptEdits',
+      });
+      await handle.send({ type: 'user', content: 'hello' });
+      await vi.waitFor(() => expect(startParams).toHaveLength(1));
+      const systemPrompt = startParams[0].systemPrompt as { append?: string };
+      expect(systemPrompt.append).toContain('DELIVERY PROTOCOL');
+      await handle.close();
+    });
+  }
+});

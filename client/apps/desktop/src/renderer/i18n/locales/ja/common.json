@@ -10273,5 +10273,9 @@
       "providerTooltip": "このタスクの最後のターンが使った経路です。Anthropic と ChatGPT はプラットフォームのサブスクリプション、Beatrice はプラットフォームのゲートウェイです。それ以前の使用量は記録がなく — と表示されます。",
       "tokensTooltip": "このセッションが{{range}}に使用したトークンのみを集計します。"
     }
+  },
+  "richAnswer": {
+    "calculationUnavailable": "この値を計算できません。",
+    "incomplete": "一部の内容を表示できませんでした。"
   }
 }

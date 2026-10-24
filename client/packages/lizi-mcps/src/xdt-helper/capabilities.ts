@@ -19,6 +19,7 @@
  *    bucket —— 这几条最容易被模型按上游常识猜错,值得单列让它一眼能查到。
  */
 
+import { RICH_ANSWER_GUIDE } from '@cindy/maker-shared/rich-answer-guide';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 
 export interface CapabilityEntry {
@@ -29,6 +30,12 @@ export interface CapabilityEntry {
 }
 
 export const CAPABILITIES: readonly CapabilityEntry[] = [
+  {
+    key: 'rich-answers',
+    title: '流式正文与可组合组件',
+    oneLiner: '模型可在回答里组合图文、图表与交互控件，边写边渲染、增量更新；按需查询组件协议，不要求另存 HTML。',
+    detail: RICH_ANSWER_GUIDE,
+  },
   {
     key: 'about-cindy',
     title: `${BRAND_NAME} 自身信息(产品身份 / 运行形态)`,
