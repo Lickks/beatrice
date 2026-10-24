@@ -534,6 +534,9 @@ def test_replay_delivery_bypasses_dedupe_and_refuses_rejected_or_queued() -> Non
     assert e.raw("POST", f"{base}/{first['delivery_id']}/replay", e.bob).status_code == 403
     replayed = e.call("POST", f"{base}/{first['delivery_id']}/replay")
     assert replayed["replayed_from"] == first["delivery_id"] and replayed["status"] == "running"
+    listed = {r["id"]: r for r in e.runs(ap["id"])}  # 关联落库，运行历史里也带着
+    assert listed[replayed["id"]]["replayed_from"] == first["delivery_id"]
+    assert listed[first["delivery_id"]]["replayed_from"] is None
     assert replayed["dedupe_key"] is None and replayed["trigger_payload"]["eventPayload"] == {"n": 1}
     assert replayed["run_id"] != e.runs(ap["id"])[1]["run_id"]
     manual = e.call("POST", f"/autopilots/{ap['id']}/trigger")
@@ -544,31 +547,88 @@ def test_replay_delivery_bypasses_dedupe_and_refuses_rejected_or_queued() -> Non
     assert e.raw("POST", f"{base}/{replayed['id']}/replay").json()["code"] == "team_autopilot_trigger_disabled"
 
 
-def test_webhook_rate_limit_per_token_and_ip() -> None:
-    e = Env()
-    svc = e.h.ctx.services["autopilots"]
+def test_rate_limiter_sliding_window_and_peek() -> None:
+    svc = Env().h.ctx.services["autopilots"]
     assert all(svc.rate_limited("k", now=100.0 + i * 0.1) == 0 for i in range(60))
     assert svc.rate_limited("k", now=106.5) == 54
     assert svc.rate_limited("other", now=106.5) == 0
     assert svc.rate_limited("k", now=160.05) == 0  # 最早那次滑出窗口
+    assert all(svc.rate_limited("p", 2, consume=False, now=1.0) == 0 for _ in range(5))  # 只看不扣
+    assert svc.rate_limited("p", 2, now=1.0) == svc.rate_limited("p", 2, now=1.0) == 0
+    assert svc.rate_limited("p", 2, consume=False, now=1.0) == 60
+
+
+def test_webhook_bad_credentials_exhaust_ip_budget() -> None:
+    """照 Multica：同一 IP 每分钟 30 次坏凭证（token 不存在、签名不对），满了这个 IP 连正常投递也 429。"""
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only")
+    good = e.webhook(ap["id"])["webhook_path"]
+    signed = e.webhook(ap["id"], signing_secret="s3cret-s3cret-s3cret")["webhook_path"]
+    assert e.hook(signed, {"a": 1}).status_code == 401
+    assert [e.hook(f"/team/hooks/autopilots/awt_nope{i}", {"a": 1}).status_code for i in range(28)] == [404] * 28
+    assert e.hook(good, {"a": 1}).json()["status"] == "accepted"  # 正常投递不扣坏凭证额度
+    assert e.hook("/team/hooks/autopilots/awt_nope", {"a": 1}).status_code == 404  # 第 30 次坏凭证
+    r = e.hook("/team/hooks/autopilots/awt_nope", {"a": 1})
+    assert r.status_code == 429 and r.json() == {"error": "rate limit exceeded"} and int(r.headers["Retry-After"]) >= 1
+    assert e.hook(good, {"a": 1}).status_code == 429
+
+
+def test_webhook_absolute_ip_ceiling_counts_every_request() -> None:
+    e = Env()
     ap = e.autopilot(execution_mode="run_only")
     path = e.webhook(ap["id"])["webhook_path"]
-    svc._hits.clear()  # noqa: SLF001
-    for _ in range(60):
-        svc.rate_limited(f"{sha256_hex(path.rsplit('/', 1)[1])}:testclient")
+    svc = e.h.ctx.services["autopilots"]
+    for _ in range(599):
+        svc.rate_limited("ip:testclient", 600)
+    assert e.hook(path, {"a": 1}).json()["status"] == "accepted"
     r = e.hook(path, {"a": 1})
     assert r.status_code == 429 and int(r.headers["Retry-After"]) >= 1
 
 
-def test_rule_versions_record_config_changes() -> None:
+def test_webhook_per_trigger_budget_counts_only_dispatched_deliveries() -> None:
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only")
+    trig = e.webhook(ap["id"])
+    svc = e.h.ctx.services["autopilots"]
+    for _ in range(60):
+        svc.rate_limited(f"trigger:{trig['id']}")
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "paused"})
+    assert e.hook(trig["webhook_path"], {"a": 1}).json()["status"] == "ignored"  # 被忽略的不扣额度
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "active"})
+    r = e.hook(trig["webhook_path"], {"a": 1})
+    assert r.status_code == 429 and int(r.headers["Retry-After"]) >= 1
+    assert [x["status"] for x in e.runs(ap["id"])] == ["ignored"]  # 超额的投递不落库
+
+
+def test_rule_versions_follow_multica_publishes() -> None:
     e = Env()
     ap = e.autopilot()
-    e.call("PATCH", f"/autopilots/{ap['id']}", json={"title": "Renamed"})  # 标题不算规则
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"title": "Renamed", "project_id": None})  # 标题、项目不算
     e.call("PATCH", f"/autopilots/{ap['id']}", json={"description": "New runbook", "execution_mode": "run_only"})
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"issue_title_template": "Digest {{date}}"})
+    trig = e.webhook(ap["id"])
+    e.call("PATCH", f"/autopilots/{ap['id']}/triggers/{trig['id']}", json={"label": "only a label"})  # 标签不算
+    e.call("PATCH", f"/autopilots/{ap['id']}/triggers/{trig['id']}", json={"enabled": False})
+    e.call("PUT", f"/autopilots/{ap['id']}/triggers/{trig['id']}/signing-secret",
+           json={"signing_secret": "s3cret-s3cret-s3cret"})  # 换密钥不算
+    e.call("DELETE", f"/autopilots/{ap['id']}/triggers/{trig['id']}")
+    e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "paused"})
+    e.call("DELETE", f"/autopilots/{ap['id']}")
     versions = e.call("GET", f"/autopilots/{ap['id']}")["rule_versions"]
-    assert [v["changed"] for v in versions] == [["description", "execution_mode"],
-                                               ["assignee_type", "assignee_id", "description", "execution_mode",
-                                                "project_id"]]
-    summary = versions[0]["config_summary"]
-    assert summary["execution_mode"] == "run_only" and summary["runbook_chars"] == len("New runbook")
-    assert summary["assignee_name"] == "Bot" and versions[0]["actor_name"]
+    assert [v["changed"] for v in versions] == [
+        ["status"], ["status"], ["triggers"], ["triggers"], ["triggers"], ["issue_title_template"],
+        ["execution_mode", "description"],
+        ["assignee_type", "assignee_id", "status", "execution_mode", "description", "issue_title_template"]]
+    assert versions[0]["config_summary"] == {"assignee_type": "employee", "assignee_id": e.emp, "status": "archived",
+                                             "execution_mode": "run_only"}
+    assert versions[0]["actor_type"] == "member" and versions[0]["actor_name"]
+
+
+def test_auto_pause_records_system_rule_version() -> None:
+    e = Env()
+    noisy = e.autopilot(execution_mode="run_only")
+    _seed_runs(e, noisy["id"], failed=50, completed=0)
+    assert e.h.ctx.services["autopilots"].failure_monitor() == [noisy["id"]]
+    latest = e.call("GET", f"/autopilots/{noisy['id']}")["rule_versions"][0]
+    assert (latest["actor_type"], latest["changed"], latest["config_summary"]["status"]) == ("system", ["status"],
+                                                                                             "paused")

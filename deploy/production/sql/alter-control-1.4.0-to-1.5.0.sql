@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS team_autopilot_runs (
 	event VARCHAR(256) NOT NULL, 
 	trigger_payload_json JSON, 
 	failure_reason VARCHAR(256), 
+	replayed_from_id VARCHAR(64), 
 	triggered_at VARCHAR(40) NOT NULL, 
 	completed_at VARCHAR(40), 
 	created_at VARCHAR(40) NOT NULL, 

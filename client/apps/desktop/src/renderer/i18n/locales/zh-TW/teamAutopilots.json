@@ -229,7 +229,9 @@
     "delete": "刪除自動化",
     "replay": "重放",
     "replayed": "已重放這次投遞",
-    "versions": "規則版本"
+    "versions": "規則版本",
+    "ruleStatus": "啟用狀態",
+    "systemActor": "系統"
   },
   "runs": {
     "source": "來源",
