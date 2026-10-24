@@ -1,4 +1,4 @@
-// Team 外壳：D-122 切换器与团队布局；D-123 回到上次所在模式；D-124 个人模式下看得到各团队空间待处理数量。
+// Team 外壳：D-201 切换器与团队布局；D-202 回到上次所在模式；D-203 个人模式下看得到各团队空间待处理数量。
 // 团队空间、成员、任务都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, go, detach, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -84,7 +84,7 @@ async function enterSpace(space) {
   await teamNav().waitFor();
 }
 
-test(acc.case('D-122', '切换器列出个人、团队空间和新建；进团队空间换成团队布局，切回个人复原'), async () => {
+test(acc.case('D-201', '切换器列出个人、团队空间和新建；进团队空间换成团队布局，切回个人复原'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   await freshSolo();
@@ -110,7 +110,7 @@ test(acc.case('D-122', '切换器列出个人、团队空间和新建；进团�
   await teamNav().waitFor({ state: 'detached' });
 });
 
-test(acc.case('D-123', '回到上次所在的模式'), async () => {
+test(acc.case('D-202', '回到上次所在的模式'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   await freshSolo();
@@ -130,7 +130,7 @@ test(acc.case('D-123', '回到上次所在的模式'), async () => {
   await waitHash((h) => h.startsWith('#/cc-agent'), '切回个人后没有留在个人界面');
 });
 
-test(acc.case('D-124', '个人模式下切换器里看得到团队空间的待处理数量'), async () => {
+test(acc.case('D-203', '个人模式下切换器里看得到团队空间的待处理数量'), async () => {
   const me = await login(USER, PASSWORD);
   const username = accName('tmp').replace(/-/g, '_');
   const created = await admin('admin_operator_create', { username, display_name: username, node_id: 'node_a' });
