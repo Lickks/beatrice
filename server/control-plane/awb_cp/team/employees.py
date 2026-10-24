@@ -23,6 +23,7 @@ import json
 import logging
 import re
 import secrets
+import sys
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
@@ -272,6 +273,7 @@ def employee_view(
     if viewer_id is not None:
         view["can_manage"] = secrets_ok
         view["can_invoke"] = can_invoke_employee(session, row, actor_type=ACTOR_MEMBER, actor_id=viewer_id)
+        view["is_owner"] = row.owner_id == viewer_id
     return view
 
 
@@ -395,6 +397,64 @@ def _archive(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id:
     ctx.bus.emit(session, "employee.archived", employee=row, actor_id=actor_id)
 
 
+#: PATCH 能改的配置（Access 另行处理，只有所有者能改；环境变量走 /env）
+EDITABLE_FIELDS = ("name", "avatar", "description", "instructions", "starters", "engine", "model", "effort",
+                   "memory_enabled", "max_concurrent", "custom_args", "mcp_config")
+#: 给 MCP 工具（第 7 项）的 update_employee 只放这几项：Access、环境变量、MCP 留给人
+SERVICE_FIELDS = frozenset({"name", "description", "instructions", "starters", "model", "effort", "max_concurrent"})
+_COLUMNS = {"starters": "starters_json", "custom_args": "custom_args_json", "mcp_config": "mcp_config_json"}
+
+
+def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]) -> bool:
+    """校验并写入配置字段，返回是否改了名字（改名要同步 AI 用户的显示名、推投影）。"""
+    renamed = False
+    if "name" in fields:
+        name = _text(fields["name"], "name", MAX_NAME, required=True)
+        if name != row.name:
+            _check_name_free(session, row.space_id, name, exclude=row.user_id)
+            row.name, renamed = name, True
+            ai_user = session.get(cm.User, row.user_id)
+            if ai_user is not None:
+                ai_user.display_name, ai_user.updated_at = name, iso_utc()
+    if "engine" in fields:
+        engine = _engine(fields["engine"])
+        if engine != row.engine:
+            # 模型是按引擎分桶的，换引擎就清掉没重选的模型
+            row.engine, row.model, row.effort = engine, "", ""
+    parsers = {
+        "avatar": lambda v: _text(v, "avatar"),
+        "description": lambda v: _text(v, "description", MAX_DESCRIPTION),
+        "instructions": lambda v: _text(v, "instructions"),
+        "starters": _starters,
+        "model": lambda v: _text(v, "model", 256),
+        "effort": lambda v: _text(v, "effort", 32),
+        "memory_enabled": lambda v: _bool(v, "memory_enabled"),
+        "max_concurrent": lambda v: _concurrency(v if v is not None else row.max_concurrent),
+        "custom_args": _args,
+        "mcp_config": _mcp,
+    }
+    for key, parse in parsers.items():
+        if key in fields:
+            setattr(row, _COLUMNS.get(key, key), parse(fields[key]))
+    return renamed
+
+
+def update_employee(
+    session: Session, ctx: TeamContext, employee_id: str, *, actor_user_id: str, fields: dict[str, Any],
+) -> tm.TeamEmployee:
+    """跨项服务（``ctx.services["employees"]``）：改配置。权限由调用方判（can_manage_employee）。"""
+    row = session.get(tm.TeamEmployee, employee_id)
+    if row is None:
+        raise TeamNotFound("digital employee not found", "team_employee_not_found")
+    if unknown := sorted(set(fields) - SERVICE_FIELDS):
+        raise TeamError(f"cannot change {', '.join(unknown)} here", "team_employee_invalid")
+    if _apply_fields(session, row, fields):
+        _push_after_commit(ctx, session, [row.user_id])
+    row.updated_at = iso()
+    _publish(session, "employee:updated", row, actor_user_id)
+    return row
+
+
 DRAFT_PROMPT = """You are helping a team set up a "digital employee": an AI coding agent that teammates assign tasks to, \
 @mention in issue comments, or chat with. It runs {engine} on its own Linux account and reports back in the team space.
 
@@ -437,6 +497,8 @@ def _parse_draft(text: str) -> dict[str, Any]:
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
+    # 跨项服务：update_employee、employee_view（第 7 项 MCP 工具用）
+    ctx.services["employees"] = sys.modules[__name__]
 
     # ------------------------------------------------------------------ 列表、新建
 
@@ -520,40 +582,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             return ok(employee_view(session, _visible(session, employee_id, user["id"]), user["id"]))
 
     @router.patch("/v1/employees/{employee_id}")
-    def update_employee(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
-                        user: dict = Depends(current_user)):
-        renamed = False
+    def patch_employee(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                       user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
-            if "name" in body:
-                name = _text(body["name"], "name", MAX_NAME, required=True)
-                if name != row.name:
-                    _check_name_free(session, row.space_id, name, exclude=row.user_id)
-                    row.name, renamed = name, True
-                    ai_user = session.get(cm.User, row.user_id)
-                    if ai_user is not None:
-                        ai_user.display_name, ai_user.updated_at = name, iso_utc()
-            simple = {
-                "avatar": lambda v: _text(v, "avatar"),
-                "description": lambda v: _text(v, "description", MAX_DESCRIPTION),
-                "instructions": lambda v: _text(v, "instructions"),
-                "starters": _starters,
-                "model": lambda v: _text(v, "model", 256),
-                "effort": lambda v: _text(v, "effort", 32),
-                "memory_enabled": lambda v: _bool(v, "memory_enabled"),
-                "max_concurrent": lambda v: _concurrency(v if v is not None else row.max_concurrent),
-                "custom_args": _args,
-                "mcp_config": _mcp,
-            }
-            columns = {"starters": "starters_json", "custom_args": "custom_args_json", "mcp_config": "mcp_config_json"}
-            if "engine" in body:
-                engine = _engine(body["engine"])
-                if engine != row.engine:
-                    # 模型是按引擎分桶的，换引擎就清掉没重选的模型
-                    row.engine, row.model, row.effort = engine, "", ""
-            for key, parse in simple.items():
-                if key in body:
-                    setattr(row, columns.get(key, key), parse(body[key]))
+            if _apply_fields(session, row, {k: v for k, v in body.items() if k in EDITABLE_FIELDS}):
+                _push_after_commit(ctx, session, [row.user_id])
             if "access" in body or "access_members" in body:
                 access = _access(body.get("access", row.access))
                 members = (_access_members(session, row.space_id, body.get("access_members", row.access_members_json))
@@ -566,10 +600,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                     row.access, row.access_members_json = access, members
             row.updated_at = iso()
             _publish(session, "employee:updated", row, user["id"])
-            view = employee_view(session, row, user["id"])
-        if renamed:
-            _push_projections(ctx, [employee_id])
-        return ok(view)
+            return ok(employee_view(session, row, user["id"]))
 
     @router.post("/v1/employees/{employee_id}/archive")
     def archive_employee(employee_id: str, user: dict = Depends(current_user)):

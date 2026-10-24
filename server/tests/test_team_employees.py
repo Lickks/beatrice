@@ -115,6 +115,8 @@ def test_view_manage_invoke_matrix() -> None:
 
     # private：所有者看得见能用；空间 owner/admin 看得见能管不能用；普通成员看不见
     assert flags(creator) == (True, True)
+    assert h.client.get(f"/team/v1/employees/{emp['id']}", headers=creator["headers"]).json()["result"]["is_owner"]
+    assert not h.client.get(f"/team/v1/employees/{emp['id']}", headers=owner["headers"]).json()["result"]["is_owner"]
     assert flags(owner) == (True, False) and flags(admin) == (True, False)
     assert not visible(member) and not visible(listed)
 
@@ -355,3 +357,25 @@ def test_admin_operator_list_carries_kind() -> None:
     emp = _emp(h, alice, _space(h, alice))
     kinds = {row["id"]: row["kind"] for row in h.service.list_operators()}
     assert (kinds[emp["id"]], kinds[alice["id"]]) == ("ai", "human")
+
+
+def test_update_employee_service_for_tools() -> None:
+    import pytest
+
+    from awb_cp.team.core import TeamError
+
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    emp = _emp(h, alice, _space(h, alice))
+    svc = h.ctx.services["employees"]
+    h.pushed.clear()
+    with h.ctx.session() as session:
+        row = svc.update_employee(session, h.ctx, emp["id"], actor_user_id=alice["id"],
+                                  fields={"name": "Renamed", "instructions": "x", "max_concurrent": 2})
+        assert svc.employee_view(session, row)["mcp_config"] is None  # 不带 viewer 就是脱敏版
+        with pytest.raises(TeamError):
+            svc.update_employee(session, h.ctx, emp["id"], actor_user_id=alice["id"], fields={"access": "space"})
+    view = h.client.get(f"/team/v1/employees/{emp['id']}", headers=alice["headers"]).json()["result"]
+    assert (view["name"], view["instructions"], view["max_concurrent"], view["access"]) == ("Renamed", "x", 2, "private")
+    assert h.store.get_user(emp["id"])["display_name"] == "Renamed"
+    assert [u["display_name"] for _n, u in h.pushed] == ["Renamed"]  # 提交后推投影

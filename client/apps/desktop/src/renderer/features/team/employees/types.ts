@@ -1,0 +1,224 @@
+/** 数字员工（第 2 项）的接口形状与小工具。接口见 server/control-plane/awb_cp/team/employees.py。 */
+import { teamApi } from '../api';
+
+export type Engine = 'claude' | 'codex';
+export type Access = 'private' | 'members' | 'space';
+
+export const ENGINES: Engine[] = ['claude', 'codex'];
+export const ENGINE_LABEL: Record<Engine, string> = { claude: 'Claude Code', codex: 'Codex' };
+export const MAX_STARTERS = 3;
+export const MIN_CONCURRENT = 1;
+export const MAX_CONCURRENT = 50;
+
+export interface Starter {
+  label: string;
+  prompt: string;
+}
+
+export interface EmployeeSkill {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+}
+
+export interface TeamEmployee {
+  id: string;
+  space_id: string;
+  username: string;
+  owner_id: string;
+  owner_name: string;
+  name: string;
+  avatar: string;
+  description: string;
+  instructions: string;
+  starters: Starter[];
+  engine: Engine;
+  model: string;
+  effort: string;
+  access: Access;
+  access_members: string[];
+  memory_enabled: boolean;
+  max_concurrent: number;
+  custom_args: string[];
+  custom_env_count: number;
+  mcp_config: Record<string, unknown> | null;
+  mcp_config_redacted: boolean;
+  skills: EmployeeSkill[];
+  archived_at: string | null;
+  archived_by: string | null;
+  created_at: string;
+  updated_at: string;
+  can_manage?: boolean;
+  can_invoke?: boolean;
+  is_owner?: boolean;
+  warnings?: string[];
+}
+
+export interface SpaceMember {
+  user_id: string;
+  role: 'owner' | 'admin' | 'member';
+  username: string;
+  display_name: string;
+  kind: 'human' | 'ai';
+}
+
+export interface EmployeeRun {
+  id: string;
+  employee_id: string;
+  issue_id: string | null;
+  kind: string;
+  status: string;
+  trigger_summary?: string | null;
+  failure_reason?: string | null;
+  created_at: string;
+  completed_at?: string | null;
+}
+
+export interface ModelOption {
+  id: string;
+  display_name: string;
+  efforts: string[];
+  default_effort: string;
+}
+
+export interface ModelCatalog {
+  engine: Engine;
+  models: ModelOption[];
+  default_model: string;
+  error?: string | null;
+}
+
+export type Workload = 'working' | 'queued' | 'idle';
+
+const RUNNING = new Set(['dispatched', 'running', 'waiting_local_directory']);
+const QUEUED = new Set(['queued', 'deferred']);
+
+/** 由活动运行算工作负载：有在跑的 = 处理中，只有排队的 = 排队中，否则空闲。 */
+export function workloadOf(runs: EmployeeRun[], employeeId: string): { state: Workload; running: number; queued: number } {
+  let running = 0;
+  let queued = 0;
+  for (const run of runs) {
+    if (run.employee_id !== employeeId) continue;
+    if (RUNNING.has(run.status)) running += 1;
+    else if (QUEUED.has(run.status)) queued += 1;
+  }
+  return { state: running ? 'working' : queued ? 'queued' : 'idle', running, queued };
+}
+
+/** 表单里编辑的那部分配置（新建、编辑共用）。 */
+export interface EmployeeDraft {
+  name: string;
+  avatar: string;
+  description: string;
+  instructions: string;
+  starters: Starter[];
+  engine: Engine | '';
+  model: string;
+  effort: string;
+  access: Access;
+  access_members: string[];
+  memory_enabled: boolean;
+  max_concurrent: number;
+}
+
+export const EMPTY_DRAFT: EmployeeDraft = {
+  name: '',
+  avatar: '',
+  description: '',
+  instructions: '',
+  starters: [],
+  engine: '',
+  model: '',
+  effort: '',
+  access: 'private',
+  access_members: [],
+  memory_enabled: true,
+  max_concurrent: 6,
+};
+
+export function draftOf(employee: TeamEmployee): EmployeeDraft {
+  return {
+    name: employee.name,
+    avatar: employee.avatar,
+    description: employee.description,
+    instructions: employee.instructions,
+    starters: employee.starters ?? [],
+    engine: employee.engine,
+    model: employee.model,
+    effort: employee.effort,
+    access: employee.access,
+    access_members: employee.access_members ?? [],
+    memory_enabled: employee.memory_enabled,
+    max_concurrent: employee.max_concurrent,
+  };
+}
+
+/** 去掉空的开场建议，指定成员以外的档不带名单。 */
+export function draftPayload(draft: EmployeeDraft): Record<string, unknown> {
+  return {
+    ...draft,
+    name: draft.name.trim(),
+    starters: draft.starters
+      .map((s) => ({ label: s.label.trim(), prompt: s.prompt.trim() }))
+      .filter((s) => s.label || s.prompt),
+    access_members: draft.access === 'members' ? draft.access_members : [],
+  };
+}
+
+export const employeeApi = {
+  list: (spaceId: string, includeArchived = true) =>
+    teamApi.get<TeamEmployee[]>(
+      `/team/v1/spaces/${spaceId}/employees${includeArchived ? '?include_archived=true' : ''}`,
+    ),
+  get: (id: string) => teamApi.get<TeamEmployee>(`/team/v1/employees/${id}`),
+  create: (spaceId: string, body: Record<string, unknown>) =>
+    teamApi.post<TeamEmployee>(`/team/v1/spaces/${spaceId}/employees`, body),
+  update: (id: string, body: Record<string, unknown>) => teamApi.patch<TeamEmployee>(`/team/v1/employees/${id}`, body),
+  archive: (id: string) => teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/archive`),
+  restore: (id: string) => teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/restore`),
+  copy: (id: string) => teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/copy`, {}),
+  transfer: (id: string, ownerId: string) =>
+    teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/transfer`, { owner_id: ownerId }),
+  draft: (spaceId: string, description: string, engine: Engine) =>
+    teamApi.post<{ name: string; description: string; instructions: string; starters: Starter[] }>(
+      `/team/v1/spaces/${spaceId}/employees/draft`,
+      { description, engine },
+    ),
+  models: (spaceId: string, engine: Engine, employeeId?: string) =>
+    teamApi.get<ModelCatalog>(
+      `/team/v1/spaces/${spaceId}/models?engine=${engine}${employeeId ? `&employee_id=${employeeId}` : ''}`,
+    ),
+  members: (spaceId: string) => teamApi.get<SpaceMember[]>(`/team/v1/spaces/${spaceId}/members`),
+  activeRuns: (spaceId: string) => teamApi.get<EmployeeRun[]>(`/team/v1/spaces/${spaceId}/runs?status=active&limit=500`),
+  runs: (spaceId: string, employeeId: string) =>
+    teamApi.get<EmployeeRun[]>(`/team/v1/spaces/${spaceId}/runs?employee_id=${employeeId}&limit=20`),
+  getEnv: (id: string) => teamApi.get<{ env: Record<string, string> }>(`/team/v1/employees/${id}/env`),
+  putEnv: (id: string, env: Record<string, string>) =>
+    teamApi.put<{ env: Record<string, string> }>(`/team/v1/employees/${id}/env`, { env }),
+};
+
+/** 数字员工 SSH 主机：把桌面「远程控制 · SSH」组件的 `ssh_host_*` 调用映射到控制面接口。 */
+export function employeeSshCall(employeeId: string) {
+  const base = `/team/v1/employees/${employeeId}/ssh-hosts`;
+  return async (method: string, params: Record<string, unknown> = {}): Promise<unknown> => {
+    const id = encodeURIComponent(String(params.id ?? ''));
+    switch (method) {
+      case 'ssh_host_list':
+        return teamApi.get(base);
+      case 'ssh_host_add':
+        return teamApi.post(base, params);
+      case 'ssh_host_update':
+        return teamApi.put(`${base}/${id}`, params);
+      case 'ssh_host_remove':
+        return teamApi.del(`${base}/${id}`);
+      case 'ssh_host_test':
+        return teamApi.post(`${base}/test`, params);
+      case 'ssh_host_secret':
+        // 已存的密钥不回给桌面；编辑时留空即沿用原来的
+        return {};
+      default:
+        throw new Error(`unsupported ${method}`);
+    }
+  };
+}

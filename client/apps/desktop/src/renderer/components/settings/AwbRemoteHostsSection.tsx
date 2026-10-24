@@ -151,7 +151,17 @@ function RadioOption({
   );
 }
 
-export function AwbRemoteHostsSection() {
+/** 主机清单的读写通道：`ssh_host_*` 方法名 + 参数，返回 RPC 的 result。 */
+export type AwbSshHostCall = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+
+/**
+ * 默认读写当前账号自己的主机（AWB RPC）。Team 模式数字员工的配置页传 `call` 改走它自己的
+ * `~/.ssh`（经控制面），并关掉「浏览目录」（那是当前账号的侧栏项目）。
+ */
+export function AwbRemoteHostsSection({
+  call = rpc,
+  allowBrowse = true,
+}: { call?: AwbSshHostCall; allowBrowse?: boolean } = {}) {
   const { t } = useTranslation();
   const [hosts, setHosts] = useState<AwbHost[]>([]);
   const [loading, setLoading] = useState(true);
@@ -174,13 +184,13 @@ export function AwbRemoteHostsSection() {
   const refresh = useCallback(async (opts?: { silent?: boolean }) => {
     try {
       if (!opts?.silent) setLoading(true);
-      setHosts(asHosts(await rpc('ssh_host_list')));
+      setHosts(asHosts(await call('ssh_host_list')));
     } catch (e) {
       toast.error(String(e instanceof Error ? e.message : e));
     } finally {
       if (!opts?.silent) setLoading(false);
     }
-  }, []);
+  }, [call]);
 
   // Adding a directory must show up in the sidebar right away, so refresh both
   // this list and the sidebar's project source.
@@ -223,7 +233,7 @@ export function AwbRemoteHostsSection() {
     setAuth(host.auth);
     setSecret('');
     try {
-      const raw = await rpc('ssh_host_secret', { id: host.id });
+      const raw = await call('ssh_host_secret', { id: host.id });
       const nested = raw && typeof raw === 'object' ? (raw as { result?: unknown }).result : undefined;
       const detail = (nested && typeof nested === 'object' ? nested : raw) as {
         auth?: string;
@@ -243,7 +253,7 @@ export function AwbRemoteHostsSection() {
     try {
       setSaving(true);
       if (isEditing && editingId) {
-        await rpc('ssh_host_update', {
+        await call('ssh_host_update', {
           id: editingId,
           new_id: id.trim(),
           host: remoteHost.trim(),
@@ -254,7 +264,7 @@ export function AwbRemoteHostsSection() {
         });
         toast.success(t('settings.remoteControl.awbHosts.saved'));
       } else {
-        await rpc('ssh_host_add', {
+        await call('ssh_host_add', {
           id: id.trim(),
           host: remoteHost.trim(),
           port: Number(port) || 22,
@@ -278,7 +288,7 @@ export function AwbRemoteHostsSection() {
     setBusyTest((prev) => ({ ...prev, [hostId]: true }));
     setStatusById((prev) => ({ ...prev, [hostId]: 'connecting' }));
     try {
-      await rpc('ssh_host_test', { id: hostId });
+      await call('ssh_host_test', { id: hostId });
       setStatusById((prev) => ({ ...prev, [hostId]: 'ready' }));
       if (!opts?.silent) toast.success(t('settings.remoteControl.awbHosts.testOk'));
     } catch (e) {
@@ -291,7 +301,7 @@ export function AwbRemoteHostsSection() {
         return next;
       });
     }
-  }, [t]);
+  }, [t, call]);
 
   const hostIdsKey = hosts.map((host) => host.id).join('\0');
 
@@ -312,7 +322,7 @@ export function AwbRemoteHostsSection() {
   const remove = async (hostId: string) => {
     try {
       setBusyRemove(hostId);
-      await rpc('ssh_host_remove', { id: hostId });
+      await call('ssh_host_remove', { id: hostId });
       await refresh();
       toast.success(t('settings.remoteControl.awbHosts.removed'));
     } catch (e) {
@@ -426,7 +436,7 @@ export function AwbRemoteHostsSection() {
                 })()}
               </div>
               <div className="flex items-center gap-2">
-                <button
+                {allowBrowse && <button
                   type="button"
                   onClick={() => setBrowseHostId(h.id)}
                   disabled={Boolean(busyTest[h.id]) || busyRemove === h.id}
@@ -444,7 +454,7 @@ export function AwbRemoteHostsSection() {
                   <span className="relative top-px">
                     {t('settings.remoteControl.awbHosts.browse')}
                   </span>
-                </button>
+                </button>}
                 <button
                   type="button"
                   onClick={() => void testSaved(h.id)}
@@ -485,14 +495,14 @@ export function AwbRemoteHostsSection() {
         </ul>
       )}
 
-      <AwbSshBrowseDialog
+      {allowBrowse && <AwbSshBrowseDialog
         open={Boolean(browseHostId)}
         host={hosts.find((item) => item.id === browseHostId) ?? null}
         onOpenChange={(next) => {
           if (!next) setBrowseHostId(null);
         }}
         onAdded={refreshAfterProjectChange}
-      />
+      />}
 
       {showForm ? (
         <form
