@@ -1,1 +1,102 @@
-{}
+{
+  "untitled": "新對話",
+  "list": {
+    "title": "對話",
+    "new": "新建對話",
+    "pinned": "已置頂",
+    "unread": "未讀",
+    "menu": "{{title}} 的更多操作",
+    "archived": "已歸檔",
+    "pinnedGroup": "置頂",
+    "recent": "最近",
+    "empty": "還沒有對話，選一個數字員工開始吧。"
+  },
+  "menu": {
+    "rename": "重命名",
+    "pin": "置頂",
+    "unpin": "取消置頂",
+    "archive": "歸檔",
+    "unarchive": "取消歸檔",
+    "delete": "刪除",
+    "viewEmployee": "查看數字員工"
+  },
+  "delete": {
+    "title": "刪除這個對話？",
+    "description": "「{{title}}」及其中的消息會被永久刪除，未結束的執行也會停止，無法撤銷。",
+    "confirm": "刪除"
+  },
+  "failure": {
+    "generic": "這一輪失敗了"
+  },
+  "message": {
+    "stopped": "已停止。",
+    "elapsed": "{{seconds}} 秒"
+  },
+  "status": {
+    "label": "運行狀態",
+    "details": "查看詳情"
+  },
+  "stage": {
+    "retrying": "正在重試",
+    "queued": "排隊中",
+    "waiting": "等待工作目錄",
+    "starting": "正在啟動",
+    "thinking": "思考中",
+    "typing": "正在回覆"
+  },
+  "tool": {
+    "command": "運行命令",
+    "reading": "讀取文件",
+    "searching": "搜索代碼",
+    "editing": "修改文件",
+    "web": "搜索網頁",
+    "tool": "使用 {{name}}"
+  },
+  "window": {
+    "newChat": "新對話",
+    "menu": "對話操作",
+    "messages": "消息",
+    "loadOlder": "加載更早的消息",
+    "emptyTitle": "和 {{name}} 私下對話，只有你能看到。",
+    "notFound": "這個對話不存在或不屬於你。",
+    "pick": "在左邊選一個對話，或新建一個。"
+  },
+  "project": {
+    "label": "項目上下文",
+    "none": "不掛項目"
+  },
+  "starters": {
+    "title": "對話開場建議",
+    "capabilities": {
+      "label": "你能幫我做什麼？",
+      "prompt": "你最擅長幫我做什麼？請簡要介紹。"
+    },
+    "firstTask": {
+      "label": "建議第一個任務",
+      "prompt": "建議三個適合分配給你的實用任務。"
+    },
+    "recommend": {
+      "label": "推薦一個操作",
+      "prompt": "根據你對我的團隊空間的了解，推薦一個有用的初始操作。"
+    }
+  },
+  "banner": {
+    "archived": "對話已歸檔，只讀。取消歸檔后可以繼續發送。",
+    "employeeArchived": "{{name}} 已歸檔，不能再接收消息。",
+    "noAccess": "你已沒有調用 {{name}} 的權限。",
+    "noEmployee": "這個數字員工不可用。"
+  },
+  "queue": {
+    "title": "排隊中的消息",
+    "clear": "全部清除",
+    "edit": "編輯（放回輸入框）",
+    "remove": "移除"
+  },
+  "input": {
+    "label": "消息",
+    "placeholder": "給 {{name}} 發消息…（Enter 發送，Shift+Enter 換行）",
+    "disabled": "當前不能發送",
+    "stop": "停止",
+    "send": "發送"
+  }
+}
