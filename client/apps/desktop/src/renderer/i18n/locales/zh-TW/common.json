@@ -6645,7 +6645,8 @@
       "staleCopy": "遠端連線不可用，已顯示本地歷史副本(可能不是最新版本)",
       "staleBadge": "歷史副本",
       "revealLocalCopy": "下載並定位本地副本",
-      "revealInSidebarBrowser": "在檔案瀏覽器中開啟"
+      "revealInSidebarBrowser": "在檔案瀏覽器中開啟",
+      "dangerousSaveOnly": "「{{name}}」是腳本或安裝程式，直接開啟會在你的電腦上執行，已改為只另存不開啟"
     },
     "mivoAction": {
       "promptPlaceholder": "輸入提示詞，按 Enter 傳送",

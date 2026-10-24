@@ -6619,7 +6619,8 @@
       "staleCopy": "원격 연결을 사용할 수 없어 로컬 캐시 복사본을 표시합니다(최신이 아닐 수 있습니다)",
       "staleBadge": "캐시 복사본",
       "revealLocalCopy": "로컬 복사본 다운로드 후 위치 표시",
-      "revealInSidebarBrowser": "파일 브라우저에서 열기"
+      "revealInSidebarBrowser": "파일 브라우저에서 열기",
+      "dangerousSaveOnly": "\"{{name}}\"은(는) 스크립트 또는 설치 파일입니다. 열면 이 컴퓨터에서 실행되므로 저장만 합니다."
     },
     "mivoAction": {
       "promptPlaceholder": "프롬프트를 입력하고 Enter로 전송",

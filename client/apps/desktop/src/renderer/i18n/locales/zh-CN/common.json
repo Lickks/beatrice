@@ -6641,7 +6641,8 @@
       "staleCopy": "远端连接不可用，已显示本地历史副本(可能不是最新版本)",
       "staleBadge": "历史副本",
       "revealLocalCopy": "下载并定位本地副本",
-      "revealInSidebarBrowser": "在文件浏览器中打开"
+      "revealInSidebarBrowser": "在文件浏览器中打开",
+      "dangerousSaveOnly": "「{{name}}」是脚本或安装包，直接打开会在你的电脑上运行，已改为只另存不打开"
     },
     "mivoAction": {
       "promptPlaceholder": "输入提示词，回车发送",

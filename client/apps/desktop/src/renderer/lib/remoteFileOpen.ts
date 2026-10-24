@@ -1,4 +1,5 @@
 import { shouldShowOpenPathError } from '../../shared/openPathResult';
+import { isDangerousAttachmentName } from '../../shared/attachmentSafety';
 /**
  * remoteFileOpen — 聊天流文件类交互的远程分流入口(renderer 侧)。
  * ---------------------------------------------------------------------------
@@ -19,6 +20,7 @@ import { shouldShowOpenPathError } from '../../shared/openPathResult';
 import { i18n } from '@/i18n';
 import { toWorkdirRel } from '../../shared/workdirPath';
 import { toast } from './toast';
+import { saveChatAttachmentWithToasts } from './chatAttachmentSave';
 import type { SessionFileOrigin } from './sessionFileOrigin';
 
 /** 远程来源窄化(local 不进本模块)。 */
@@ -86,16 +88,38 @@ export async function fetchChatFileWithToasts(
   }
 }
 
-/** 远程会话「打开文件」:取回缓存副本后交给系统默认应用(绝不对远端路径 openPath)。 */
+/**
+ * 远程会话「打开文件」:取回缓存副本后交给系统默认应用(绝不对远端路径 openPath)。
+ * 脚本 / 安装包等危险类型与聊天附件同一口径只另存不打开:它们由 Server 上的 agent
+ * 生成,交给系统打开就等于在用户电脑上执行。
+ */
 export async function openRemoteChatFile(
   origin: RemoteFileOrigin,
   workdir: string,
   absPath: string,
 ): Promise<void> {
+  if (isDangerousAttachmentName(absPath)) {
+    await saveDangerousRemoteChatFile(origin, workdir, absPath);
+    return;
+  }
   const cachePath = await fetchChatFileWithToasts(origin, workdir, absPath);
   if (!cachePath) return;
+  if (isDangerousAttachmentName(cachePath)) {
+    await saveDangerousRemoteChatFile(origin, workdir, absPath);
+    return;
+  }
   const res = await window.electronAPI.openPath(cachePath);
   if (shouldShowOpenPathError(res)) toast.error(res.error || i18n.t('logic.errors.openFileFailed'));
+}
+
+async function saveDangerousRemoteChatFile(
+  origin: RemoteFileOrigin,
+  workdir: string,
+  absPath: string,
+): Promise<void> {
+  const name = absPath.split(/[\\/]/).pop() || absPath;
+  toast.info(i18n.t('chat.remoteFile.dangerousSaveOnly', { name }));
+  await saveChatAttachmentWithToasts({ origin, workingDir: workdir }, { name, path: absPath });
 }
 
 /** 远程会话「定位文件」:取回缓存副本后在文件管理器中定位本地副本。 */

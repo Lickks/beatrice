@@ -6648,7 +6648,8 @@
       "staleCopy": "Remote connection unavailable — showing a local cached copy (may be outdated)",
       "staleBadge": "Cached copy",
       "revealLocalCopy": "Download and reveal local copy",
-      "revealInSidebarBrowser": "Reveal in file browser"
+      "revealInSidebarBrowser": "Reveal in file browser",
+      "dangerousSaveOnly": "\"{{name}}\" is a script or installer. Opening it would run it on your computer, so it will only be saved."
     },
     "mivoAction": {
       "promptPlaceholder": "Type a prompt, press Enter to send",
