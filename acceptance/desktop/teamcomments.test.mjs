@@ -154,12 +154,12 @@ test(acc.case('D-244', '提及 chip 可点开员工 / 任务；时间线滚到�
   await openIssue(space, issue);
 
   // 只显示最近 50 条，顶上「加载更早的动态」翻出更早的
-  await page.getByText('acc-分页 55', { exact: true }).waitFor();
-  assert.equal(await page.getByText('acc-分页 3', { exact: true }).count(), 0, '一次把更早的也全取回来了');
+  await page.getByText(/acc-分页 55$/).first().waitFor(); // 内容带 /note 前缀，按结尾匹配
+  assert.equal(await page.getByText(/acc-分页 3$/).count(), 0, '一次把更早的也全取回来了');
   const more = page.getByRole('button', { name: '加载更早的动态', exact: true });
   await more.scrollIntoViewIfNeeded();
   await press(more).catch(() => {}); // 进入视口时可能已自动加载
-  await page.getByText('acc-分页 3', { exact: true }).waitFor();
+  await page.getByText(/acc-分页 3$/).first().waitFor();
 
   // 已发评论里的提及是 chip：员工 → 员工详情，任务 → 任务详情
   const mentionCard = page.locator('[data-comment-content]').filter({ hasText: 'acc-提及' });
