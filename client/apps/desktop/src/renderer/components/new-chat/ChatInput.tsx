@@ -226,7 +226,7 @@ import { ToolPayloadLightbox } from '@/components/chat/ToolPayloadLightbox';
 import { Fragment, Slice, type Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Selection, TextSelection } from '@tiptap/pm/state';
 import * as sessionService from '@/lib/sessionService';
-import { getModelById } from '@/lib/modelDefinitions';
+import { getModelById, getModelsForVendor } from '@/lib/modelDefinitions';
 import {
   beginSlashCommandRosterLoad,
   EMPTY_SLASH_COMMANDS,
@@ -5622,10 +5622,18 @@ export function ChatInput({
    * 能读完整历史。分级语义见 shared/modelSwitchAssessment.ts。
    * 返回 false = 用户取消, 调用方直接放弃本次切换(无任何副作用)。
    * fail-open: 占用未知(0)/ 目标窗口未知 / 阈值读取失败都不拦。
+   * Codex 同引擎切模不拦:切模是 resume 同一原生线程,缩窗由 Codex 自己在采样前压缩
+   * (可先用旧的大窗口模型压),不需要用户先手动压缩。
    */
   const confirmModelSwitchContextGuard = useCallback(
     async (newModelId: string, sourceRemoteDeviceId?: string): Promise<boolean> => {
       if (!sessionId) return true;
+      if (
+        currentModelAgentKind === 'codex' &&
+        getModelsForVendor('codex', sourceRemoteDeviceId).some((m) => m.id === newModelId)
+      ) {
+        return true;
+      }
       const contextTokens = makerChatStore.getSnapshot(sessionId).agentStatus.contextTokens;
       if (!contextTokens || contextTokens <= 0) return true;
       // device-link 远程会话: 目标模型窗口必须查被控端能力缓存(模型 id 跨设备不唯一)。
@@ -5668,7 +5676,7 @@ export function ChatInput({
         cancelText: t('newChat.chatInput.modelSwitchContextGuard.cancelSwitch'),
       });
     },
-    [sessionId, confirmDialog, t],
+    [sessionId, confirmDialog, t, currentModelAgentKind],
   );
 
   // session-agent-switch 意图制:选中「只属于另一家引擎」的模型 → 只向 main 登记
