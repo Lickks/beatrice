@@ -105,6 +105,8 @@ export interface TeamIssue {
   updated_at: string;
   attachments?: TeamAttachment[];
   reactions?: TeamReaction[];
+  /** 列表接口才带：子任务进度（done = 到达完成 / 关闭类状态的个数） */
+  child_progress?: { total: number; done: number };
 }
 
 export interface TriggerOutcome {

@@ -1,0 +1,257 @@
+/**
+ * 任务视图的显示配置（照 Multica view-store）：视图模式、范围页签、筛选、排序、泳道分组、表格列、卡片属性、
+ * 子任务开关、隐藏的状态列、甘特缩放。整份存进 localStorage，也整份存成「保存的视图」的 config。
+ * 「有数字员工在工作」和搜索词是临时的，不在这里（Multica 同样不持久化 agentRunningFilter）。
+ */
+import type { IssueFilters, IssueSort } from '../issues/useIssues';
+
+export type ViewMode = 'list' | 'board' | 'table' | 'swimlane' | 'gantt';
+export type ScopeTab = 'all' | 'members' | 'employees';
+export type SwimlaneGrouping = 'assignee' | 'project' | 'parent';
+export type GanttZoom = 'day' | 'week' | 'month';
+export type CardProp =
+  | 'priority'
+  | 'description'
+  | 'assignee'
+  | 'startDate'
+  | 'dueDate'
+  | 'project'
+  | 'labels'
+  | 'childProgress';
+export type SystemColumn =
+  | 'title'
+  | 'identifier'
+  | 'status'
+  | 'priority'
+  | 'assignee'
+  | 'labels'
+  | 'project'
+  | 'start_date'
+  | 'due_date'
+  | 'created_at'
+  | 'updated_at'
+  | 'child_progress'
+  | 'creator';
+export type TableColumn = SystemColumn | `property:${string}`;
+
+export const VIEW_MODES: ViewMode[] = ['list', 'board', 'table', 'swimlane', 'gantt'];
+export const SWIMLANE_GROUPINGS: SwimlaneGrouping[] = ['assignee', 'project', 'parent'];
+export const GANTT_ZOOMS: GanttZoom[] = ['day', 'week', 'month'];
+export const CARD_PROPS: CardProp[] = [
+  'priority',
+  'description',
+  'assignee',
+  'startDate',
+  'dueDate',
+  'project',
+  'labels',
+  'childProgress',
+];
+export const SYSTEM_COLUMNS: SystemColumn[] = [
+  'title',
+  'identifier',
+  'status',
+  'priority',
+  'assignee',
+  'labels',
+  'project',
+  'start_date',
+  'due_date',
+  'created_at',
+  'updated_at',
+  'child_progress',
+  'creator',
+];
+/** 表头点按能排序的列（其余列服务端没有对应排序） */
+const SORTABLE: Partial<Record<SystemColumn, IssueSort>> = {
+  title: 'title',
+  status: 'status',
+  priority: 'priority',
+  start_date: 'start_date',
+  due_date: 'due_date',
+  created_at: 'created_at',
+  updated_at: 'updated_at',
+};
+
+export interface DateFilter {
+  field: 'created' | 'updated';
+  from?: string;
+  to?: string;
+}
+
+export interface ViewFilters {
+  status?: string[];
+  priority?: string[];
+  assignee?: string[];
+  creator?: string[];
+  project?: string[];
+  label?: string[];
+  property?: Record<string, string[]>;
+  date?: DateFilter | null;
+}
+
+export interface ViewConfig {
+  mode: ViewMode;
+  tab: ScopeTab;
+  filters: ViewFilters;
+  sort: IssueSort;
+  direction: 'asc' | 'desc';
+  swimlane: SwimlaneGrouping;
+  columns: TableColumn[];
+  card: Record<CardProp, boolean>;
+  /** 卡片上显示值的自定义属性 */
+  card_property_ids: string[];
+  show_sub_issues: boolean;
+  /** 看板 / 列表隐藏的状态列 */
+  hidden_statuses: string[];
+  gantt_zoom: GanttZoom;
+}
+
+export const DEFAULT_CONFIG: ViewConfig = {
+  mode: 'list',
+  tab: 'all',
+  filters: {},
+  sort: 'position',
+  direction: 'asc',
+  swimlane: 'assignee',
+  columns: ['title', 'status', 'priority', 'assignee', 'due_date', 'labels'],
+  card: {
+    priority: true,
+    description: false,
+    assignee: true,
+    startDate: false,
+    dueDate: true,
+    project: true,
+    labels: false,
+    childProgress: true,
+  },
+  card_property_ids: [],
+  show_sub_issues: true,
+  // 照 Multica DEFAULT_HIDDEN_STATUSES：已取消默认不占一列
+  hidden_statuses: ['cancelled'],
+  gantt_zoom: 'week',
+};
+
+/** 存储 / 保存的视图里的配置可能缺字段或来自旧版本：逐项补默认值。 */
+export function normalizeConfig(raw: unknown): ViewConfig {
+  const c = (raw && typeof raw === 'object' ? raw : {}) as Partial<ViewConfig>;
+  const pick = <T>(v: T | undefined, ok: readonly T[], d: T) =>
+    v !== undefined && ok.includes(v) ? v : d;
+  const columns = Array.isArray(c.columns)
+    ? c.columns.filter((x): x is TableColumn => typeof x === 'string')
+    : [];
+  return {
+    mode: pick(c.mode, VIEW_MODES, DEFAULT_CONFIG.mode),
+    tab: pick(c.tab, ['all', 'members', 'employees'] as ScopeTab[], 'all'),
+    filters: c.filters && typeof c.filters === 'object' ? c.filters : {},
+    sort: typeof c.sort === 'string' ? c.sort : DEFAULT_CONFIG.sort,
+    direction: c.direction === 'desc' ? 'desc' : 'asc',
+    swimlane: pick(c.swimlane, SWIMLANE_GROUPINGS, DEFAULT_CONFIG.swimlane),
+    // 标题列必有、在最前
+    columns: ['title', ...columns.filter((x) => x !== 'title')] as TableColumn[],
+    card: { ...DEFAULT_CONFIG.card, ...(c.card ?? {}) },
+    card_property_ids: Array.isArray(c.card_property_ids) ? c.card_property_ids : [],
+    show_sub_issues: c.show_sub_issues !== false,
+    hidden_statuses: Array.isArray(c.hidden_statuses)
+      ? c.hidden_statuses
+      : DEFAULT_CONFIG.hidden_statuses,
+    gantt_zoom: pick(c.gantt_zoom, GANTT_ZOOMS, DEFAULT_CONFIG.gantt_zoom),
+  };
+}
+
+/** 配置 → 列表接口参数（搜索词、在工作另给）。 */
+export function configToFilters(c: ViewConfig): IssueFilters {
+  const f = c.filters;
+  const date = f.date;
+  return {
+    status: f.status,
+    priority: f.priority,
+    assignee: f.assignee,
+    creator: f.creator,
+    project: f.project,
+    label: f.label,
+    property: f.property,
+    ...(date?.from ? { [`${date.field}_from`]: date.from } : {}),
+    ...(date?.to ? { [`${date.field}_to`]: date.to } : {}),
+    assignee_types:
+      c.tab === 'members' ? ['member'] : c.tab === 'employees' ? ['employee', 'squad'] : undefined,
+    parent_id: c.show_sub_issues ? undefined : 'none',
+    sort: c.sort,
+    direction: c.direction,
+  };
+}
+
+export type FilterDimension =
+  | 'status'
+  | 'priority'
+  | 'assignee'
+  | 'creator'
+  | 'project'
+  | 'label'
+  | 'date'
+  | `property:${string}`;
+
+/** 有值的筛选维度（筛选条一维一个 chip）。 */
+export function activeDimensions(f: ViewFilters): FilterDimension[] {
+  const out: FilterDimension[] = [];
+  for (const k of ['status', 'priority', 'assignee', 'creator', 'project', 'label'] as const) {
+    if (f[k]?.length) out.push(k);
+  }
+  for (const [id, values] of Object.entries(f.property ?? {}))
+    if (values.length) out.push(`property:${id}`);
+  if (f.date && (f.date.from || f.date.to)) out.push('date');
+  return out;
+}
+
+export function clearDimension(f: ViewFilters, dim: FilterDimension): ViewFilters {
+  if (dim.startsWith('property:')) {
+    const property = { ...(f.property ?? {}) };
+    delete property[dim.slice('property:'.length)];
+    return { ...f, property };
+  }
+  if (dim === 'date') return { ...f, date: null };
+  return { ...f, [dim]: [] };
+}
+
+export function toggleIn<T>(list: T[] | undefined, value: T): T[] {
+  const cur = list ?? [];
+  return cur.includes(value) ? cur.filter((x) => x !== value) : [...cur, value];
+}
+
+/** 表头点按：同一列在升 / 降序间切换，换列从该列的默认方向开始（创建 / 更新时间默认降序，照 Multica）。 */
+export function sortForColumn(
+  c: ViewConfig,
+  col: TableColumn,
+): Pick<ViewConfig, 'sort' | 'direction'> | null {
+  const sort: IssueSort | undefined = col.startsWith('property:')
+    ? (col as IssueSort)
+    : SORTABLE[col as SystemColumn];
+  if (!sort) return null;
+  if (c.sort === sort) return { sort, direction: c.direction === 'asc' ? 'desc' : 'asc' };
+  return { sort, direction: sort === 'created_at' || sort === 'updated_at' ? 'desc' : 'asc' };
+}
+
+/** 两份配置是否等价（视图条判断「有未保存的改动」）。 */
+export function sameConfig(a: ViewConfig, b: ViewConfig): boolean {
+  return JSON.stringify(normalizeConfig(a)) === JSON.stringify(normalizeConfig(b));
+}
+
+export function loadConfig(key: string): ViewConfig {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return DEFAULT_CONFIG;
+    // 旧版只存了 'list' / 'board'
+    if (raw === 'list' || raw === 'board') return { ...DEFAULT_CONFIG, mode: raw };
+    return normalizeConfig(JSON.parse(raw));
+  } catch {
+    return DEFAULT_CONFIG;
+  }
+}
+
+export function saveConfig(key: string, c: ViewConfig): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(c));
+  } catch {
+    // 记不住视图不要紧
+  }
+}

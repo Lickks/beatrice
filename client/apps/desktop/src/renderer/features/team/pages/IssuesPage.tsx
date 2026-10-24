@@ -1,4 +1,4 @@
-/** 任务页：列表 / 看板、范围页签、筛选排序、新建任务（照 Multica issues-page）。 */
+/** 任务页：保存的视图、范围页签、筛选排序、列表 / 看板 / 表格 / 泳道 / 甘特、批量操作、新建任务（照 Multica issues-page）。 */
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -26,7 +26,7 @@ export function IssuesPage() {
           </Button>
         }
       >
-        <IssuesView spaceId={spaceId} />
+        <IssuesView spaceId={spaceId} savedViews />
       </TeamPage>
       <CreateIssueDialog spaceId={spaceId} open={creating} onOpenChange={setCreating} />
     </IssueCatalogProvider>
