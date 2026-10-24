@@ -46,7 +46,14 @@ from awb_cp.team.core import (
     require_member,
     user_dependency,
 )
-from awb_cp.team.issues import attachment_view, get_issue, link_attachments, load_issue_for_user, reaction_view
+from awb_cp.team.issues import (
+    attachment_view,
+    detach_attachment,
+    get_issue,
+    link_attachments,
+    load_issue_for_user,
+    reaction_view,
+)
 
 MAX_CONTENT_BYTES = 64 * 1024
 #: 客户端（桌面、数字员工的工具）只能发这两种；status_change / system 只给服务端内部（如运行失败留言）
@@ -232,6 +239,8 @@ def create_comment(
         _set_resolution(root, None, None, None)
         publish(session, "comment:unresolved", _payload(session, root, issue), space_id=issue.space_id,
                 actor_type=actor_type, actor_id=actor_id)
+        ctx.bus.emit(session, "comment.unresolved", comment=root, issue=issue, actor_type=actor_type,
+                     actor_id=actor_id, run_id=run_id)
     ctx.bus.emit(session, "comment.created", comment=comment, issue=issue, actor_type=actor_type, actor_id=actor_id,
                  suppress_employee_ids=list(suppress_employee_ids or []),
                  steer_run_ids=[] if linked else list(steer_run_ids or []), run_id=run_id,
@@ -242,7 +251,7 @@ def create_comment(
 def update_comment(
     session: Session, ctx: TeamContext, comment_id: str, *, actor_type: str, actor_id: str, content: str,
     attachment_ids: list[str] | None = None, expected_revision: int | None = None,
-    outcomes: list[Any] | None = None,
+    outcomes: list[Any] | None = None, run_id: str | None = None,
 ) -> tm.TeamComment:
     """编辑：作者本人或 owner/admin；数字员工发的评论别人只能删不能改。改后发 comment.updated 让触发重算。"""
     comment = get_comment(session, comment_id)
@@ -257,7 +266,7 @@ def update_comment(
     text = _content(content)
     prev_content = comment.content
     linked = link_attachments(session, space_id=issue.space_id, issue_id=issue.id, comment_id=comment.id,
-                              blob_ids=attachment_ids, uploader_type=actor_type, uploader_id=actor_id)
+                              blob_ids=attachment_ids, uploader_type=actor_type, uploader_id=actor_id, run_id=run_id)
     if text == prev_content and not linked:
         return comment
     comment.content = text
@@ -267,17 +276,20 @@ def update_comment(
     publish(session, "comment:updated", _payload(session, comment, issue), space_id=issue.space_id,
             actor_type=actor_type, actor_id=actor_id)
     ctx.bus.emit(session, "comment.updated", comment=comment, issue=issue, prev_content=prev_content,
-                 actor_type=actor_type, actor_id=actor_id, outcomes=outcomes if outcomes is not None else [])
+                 actor_type=actor_type, actor_id=actor_id, run_id=run_id,
+                 outcomes=outcomes if outcomes is not None else [])
     return comment
 
 
-def delete_comment(session: Session, ctx: TeamContext, comment_id: str, *, actor_type: str, actor_id: str) -> None:
+def delete_comment(session: Session, ctx: TeamContext, comment_id: str, *, actor_type: str, actor_id: str,
+                   run_id: str | None = None) -> None:
     """照 Multica deleteComment：有回复的留墓碑（清空内容、表情、附件），否则真删，并顺带删掉因此没了回复的墓碑祖先。"""
     comment = get_comment(session, comment_id)
     if not _can_moderate(session, comment, actor_type, actor_id):
         raise TeamForbidden("only the comment author or an admin can delete", "team_comment_forbidden")
     issue = get_issue(session, comment.issue_id)
-    ctx.bus.emit(session, "comment.deleted", comment=comment, issue=issue, actor_type=actor_type, actor_id=actor_id)
+    ctx.bus.emit(session, "comment.deleted", comment=comment, issue=issue, actor_type=actor_type, actor_id=actor_id,
+                 run_id=run_id)
     _touch_issue(issue)
 
     def strip(c: tm.TeamComment) -> None:
@@ -285,7 +297,7 @@ def delete_comment(session: Session, ctx: TeamContext, comment_id: str, *, actor
                 tm.TeamReaction.target_type == "comment", tm.TeamReaction.target_id == c.id)):
             session.delete(r)
         for a in session.scalars(select(tm.TeamAttachment).where(tm.TeamAttachment.comment_id == c.id)):
-            session.delete(a)
+            detach_attachment(session, ctx, a, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
 
     def has_replies(c: tm.TeamComment) -> bool:
         return session.scalar(select(tm.TeamComment.id).where(tm.TeamComment.parent_id == c.id).limit(1)) is not None
@@ -317,7 +329,7 @@ def delete_comment(session: Session, ctx: TeamContext, comment_id: str, *, actor
 
 
 def resolve_comment(session: Session, ctx: TeamContext, comment_id: str, *, actor_type: str,
-                    actor_id: str) -> tm.TeamComment:
+                    actor_id: str, run_id: str | None = None) -> tm.TeamComment:
     """线程根 → 整条讨论标为已解决；回复 → 设为这条讨论的结论（一条讨论只一个结论）并解决。返回线程根。"""
     comment = get_comment(session, comment_id)
     root = get_comment(session, comment.thread_root_id, live=False)
@@ -329,11 +341,13 @@ def resolve_comment(session: Session, ctx: TeamContext, comment_id: str, *, acto
     _touch_issue(issue)
     publish(session, "comment:resolved", _payload(session, root, issue), space_id=issue.space_id,
             actor_type=actor_type, actor_id=actor_id)
+    ctx.bus.emit(session, "comment.resolved", comment=root, issue=issue, actor_type=actor_type, actor_id=actor_id,
+                 run_id=run_id)
     return root
 
 
 def unresolve_comment(session: Session, ctx: TeamContext, comment_id: str, *, actor_type: str,
-                      actor_id: str) -> tm.TeamComment:
+                      actor_id: str, run_id: str | None = None) -> tm.TeamComment:
     comment = get_comment(session, comment_id)
     root = get_comment(session, comment.thread_root_id, live=False)
     if not root.resolved_at:
@@ -343,6 +357,8 @@ def unresolve_comment(session: Session, ctx: TeamContext, comment_id: str, *, ac
     _touch_issue(issue)
     publish(session, "comment:unresolved", _payload(session, root, issue), space_id=issue.space_id,
             actor_type=actor_type, actor_id=actor_id)
+    ctx.bus.emit(session, "comment.unresolved", comment=root, issue=issue, actor_type=actor_type,
+                 actor_id=actor_id, run_id=run_id)
     return root
 
 
@@ -364,7 +380,7 @@ def _emoji(emoji: Any) -> str:
 
 
 def add_reaction(session: Session, ctx: TeamContext, *, target_type: str, target_id: str, actor_type: str,
-                 actor_id: str, emoji: str) -> tm.TeamReaction:
+                 actor_id: str, emoji: str, run_id: str | None = None) -> tm.TeamReaction:
     """同一个人同一个表情幂等：已有就原样返回，不重复发事件。"""
     target, issue = _reaction_target(session, target_type, target_id)
     value = _emoji(emoji)
@@ -380,13 +396,14 @@ def add_reaction(session: Session, ctx: TeamContext, *, target_type: str, target
     publish(session, "reaction:added", {"reaction": reaction_view(row), "issue_id": issue.id,
                                         "issue_revision": int(issue.revision)},
             space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
-    ctx.bus.emit(session, "reaction.added", reaction=row, target=target, actor_type=actor_type, actor_id=actor_id)
+    ctx.bus.emit(session, "reaction.added", reaction=row, target=target, actor_type=actor_type, actor_id=actor_id,
+                 run_id=run_id)
     return row
 
 
 def remove_reaction(session: Session, ctx: TeamContext, *, target_type: str, target_id: str, actor_type: str,
-                    actor_id: str, emoji: str) -> bool:
-    _, issue = _reaction_target(session, target_type, target_id)
+                    actor_id: str, emoji: str, run_id: str | None = None) -> bool:
+    target, issue = _reaction_target(session, target_type, target_id)
     row = session.scalar(select(tm.TeamReaction).where(
         tm.TeamReaction.target_type == target_type, tm.TeamReaction.target_id == target_id,
         tm.TeamReaction.actor_type == actor_type, tm.TeamReaction.actor_id == actor_id,
@@ -399,6 +416,8 @@ def remove_reaction(session: Session, ctx: TeamContext, *, target_type: str, tar
     publish(session, "reaction:removed", {"reaction": view, "issue_id": issue.id,
                                           "issue_revision": int(issue.revision)},
             space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
+    ctx.bus.emit(session, "reaction.removed", reaction=row, target=target, actor_type=actor_type, actor_id=actor_id,
+                 run_id=run_id)
     return True
 
 

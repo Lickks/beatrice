@@ -13,7 +13,9 @@
     "usedBy": "數字員工",
     "source": "來源",
     "createdBy": "創建者",
-    "updated": "更新時間"
+    "updated": "更新時間",
+    "select": "選擇 {{name}}",
+    "selectAll": "全選"
   },
   "origin": {
     "manual": "在 Beatrice 中創建",
@@ -119,7 +121,11 @@
     "noneLeft": "團隊空間裡的 skill 都已經掛上了。",
     "empty": "還沒有掛載 skill。",
     "enabled": "啟用 {{name}}",
-    "remove": "卸載 {{name}}"
+    "remove": "卸載 {{name}}",
+    "localTitle": "工位內建的 Skill",
+    "localIntro": "這個數位員工工位裡原本就有的 skill（~/.claude/skills、~/.codex/skills、~/.agents/skills）。關掉後從下一次執行起對它隱藏。",
+    "localEmpty": "工位裡沒有內建的 skill",
+    "localEnabled": "啟用 {{name}}"
   },
   "errors": {
     "generic": "出了點問題，請重試。",
@@ -138,5 +144,23 @@
     "team_skill_file_path_invalid": "檔案路徑不合法。",
     "team_employee_manage_forbidden": "只有數字員工的所有者和團隊空間 owner/admin 能修改它的 skill。",
     "team_node_error": "數字員工所在的執行節點沒有響應。"
+  },
+  "labels": {
+    "title": "標籤",
+    "add": "新增標籤",
+    "create": "建立標籤「{{name}}」",
+    "remove": "移除標籤 {{name}}",
+    "none": "還沒有標籤"
+  },
+  "batch": {
+    "selected": "已選 {{count}} 項",
+    "clear": "取消選擇",
+    "update": "從來源更新",
+    "updateNone": "選中的 Skill 都不是從 GitHub、Skills.sh 或 ClawHub 匯入的，或你沒有權限管理",
+    "updateTitle": "從來源更新 {{count}} 個 Skill",
+    "updateDesc": "重新下載並取代它們的 SKILL.md 和全部檔案，數位員工的掛載保持不變。",
+    "updateSkipped": "{{count}} 個不能更新（手動建立、從工位複製或沒有權限），會略過。",
+    "updated": "已更新 {{count}} 個 Skill",
+    "partial": "已更新 {{count}} 個，{{failed}} 個失敗"
   }
 }

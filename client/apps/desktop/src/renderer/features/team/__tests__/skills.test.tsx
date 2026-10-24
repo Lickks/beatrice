@@ -200,7 +200,7 @@ describe('EmployeeSkillsTab', () => {
   it('lists attached skills, toggles, detaches and adds', async () => {
     const attached = [{ id: 'sk1', name: 'review', description: 'Review code', enabled: true, origin: null }];
     api.get.mockImplementation(async (path: string) => (path === '/team/v1/employees/e1/skills'
-      ? attached : [SKILL, { ...SKILL, id: 'sk2', name: 'lint' }]));
+      ? attached : path.endsWith('/local-skills') ? [] : [SKILL, { ...SKILL, id: 'sk2', name: 'lint' }]));
     api.put.mockResolvedValue([{ ...attached[0], enabled: false }]);
     api.post.mockResolvedValue([...attached, { id: 'sk2', name: 'lint', description: '', enabled: true, origin: null }]);
     api.del.mockResolvedValue([]);
@@ -220,10 +220,63 @@ describe('EmployeeSkillsTab', () => {
   });
 
   it('hides edit controls without manage rights', async () => {
-    api.get.mockResolvedValue([{ id: 'sk1', name: 'review', description: '', enabled: true, origin: null }]);
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/local-skills') ? []
+      : [{ id: 'sk1', name: 'review', description: '', enabled: true, origin: null }]));
     render(<MemoryRouter><EmployeeSkillsTab spaceId="s1" employeeId="e1" canManage={false} /></MemoryRouter>);
     expect(await screen.findByText('review')).toBeTruthy();
     expect(screen.queryByText('employeeTab.add')).toBeNull();
     expect((screen.getByRole('switch') as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('Skill labels, bulk update and workspace skills', () => {
+  it('selects skills and updates the refreshable ones from source one by one', async () => {
+    const gh = { type: 'github', source_url: 'https://github.com/a/b' };
+    api.get.mockResolvedValue([
+      { ...SKILL, id: 'a', name: 'alpha', origin: gh, labels: [{ id: 'l1', name: 'infra', color: '#111111' }] },
+      { ...SKILL, id: 'b', name: 'beta', origin: gh, labels: [] },
+      { ...SKILL, id: 'c', name: 'gamma', origin: null, labels: [] },
+    ]);
+    api.post.mockImplementation(async (path: string) => {
+      if (path.includes('/b/')) throw new TeamApiError('upstream', 'team_skill_import_fetch_failed', 502);
+      return {};
+    });
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    expect(await screen.findByText('infra')).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'table.selectAll' }));
+    expect(screen.getByRole('toolbar', { name: 'batch.selected' })).toBeTruthy();
+    fireEvent.click(screen.getByText('batch.update'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    expect(api.post.mock.calls.map((c) => c[0])).toEqual(['/team/v1/skills/a/refresh', '/team/v1/skills/b/refresh']);
+    expect(confirm).toHaveBeenCalled();
+    // 有失败时保留选择，方便重试
+    expect(screen.getByRole('toolbar')).toBeTruthy();
+  });
+
+  it('attaches and removes skill labels on the detail page', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/skills/sk1') return { ...DETAIL, labels: [{ id: 'l1', name: 'infra', color: '#111111' }] };
+      if (path.includes('/labels?resource_type=skill')) return [{ id: 'l1', name: 'infra', color: '#111111' }];
+      return [];
+    });
+    api.del.mockResolvedValue([]);
+    render(
+      <MemoryRouter initialEntries={['/team/s1/skills/sk1']}>
+        <Routes><Route path="/team/:spaceId/skills/:skillId" element={<SkillDetailPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'labels.remove' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/skills/sk1/labels/l1'));
+  });
+
+  it('lists skills in the employee workspace and turns one off', async () => {
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/local-skills')
+      ? [{ name: 'notes', description: '', provider: 'claude', path: '.claude/skills/notes', disabled: false }] : []));
+    api.put.mockResolvedValue({ disabled_runtime_skills: ['notes'] });
+    render(<MemoryRouter><EmployeeSkillsTab spaceId="s1" employeeId="e1" canManage /></MemoryRouter>);
+    expect(await screen.findByText('.claude/skills/notes')).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch', { name: 'employeeTab.localEnabled' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/employees/e1/runtime-skills/enabled',
+      { name: 'notes', enabled: false }));
   });
 });

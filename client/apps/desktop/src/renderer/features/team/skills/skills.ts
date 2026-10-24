@@ -29,6 +29,25 @@ export interface TeamSkill {
   updated_at: string;
   employee_count: number;
   can_manage: boolean;
+  labels: SkillLabel[];
+}
+
+/** resource_type=skill 的标签 */
+export interface SkillLabel {
+  id: string;
+  space_id: string;
+  name: string;
+  color: string;
+  description: string;
+}
+
+/** 数字员工工位里自带的 skill（GET /employees/{id}/local-skills） */
+export interface LocalSkill {
+  name: string;
+  description: string;
+  provider: string;
+  path: string;
+  disabled: boolean;
 }
 
 export interface SkillFile {

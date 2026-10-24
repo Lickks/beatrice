@@ -7,7 +7,12 @@
 - ``POST   /team/v1/spaces/{id}/skills``                     手动新建 ``{name, description?, content?, files?}``
 - ``POST   /team/v1/spaces/{id}/skills/import``              导入 ``{blob_id | url, on_conflict?}``（zip/.skill 包、GitHub / Skills.sh / ClawHub）
 - ``POST   /team/v1/spaces/{id}/skills/import-local``        从数字员工工位复制 ``{employee_id, path, name?, description?, on_conflict?}``
-- ``GET    /team/v1/employees/{id}/local-skills``            数字员工工位里已有的 skill（~/.claude/skills、~/.codex/skills、~/.agents/skills）
+- ``GET    /team/v1/employees/{id}/local-skills``            数字员工工位里已有的 skill（~/.claude/skills、~/.codex/skills、~/.agents/skills），
+  每项带 ``disabled``
+- ``PUT    /team/v1/employees/{id}/runtime-skills/enabled``  ``{name, enabled}`` 停用 / 恢复工位自带的 skill（能管这个数字员工的人）；
+  领取包带 ``disabled_skills``，节点在运行前把它们关掉
+- ``GET    /team/v1/skills/{id}/labels``、``POST .../labels`` ``{label_id}``、``DELETE .../labels/{label_id}``  Skill 标签
+  （``resource_type=skill`` 的标签；挂 / 摘要能管这个 skill）
 - ``GET|PUT|DELETE /team/v1/skills/{id}``                    详情（带正文、文件、挂载的数字员工）/ 改 / 删（创建者、空间 owner/admin）
 - ``POST   /team/v1/skills/{id}/refresh``                    从来源更新（GitHub / Skills.sh / ClawHub 导入的）
 - ``GET    /team/v1/skills/{id}/files``、``PUT .../files`` ``{path, content}``、``DELETE .../files/{file_id}``
@@ -481,6 +486,19 @@ def _mounts(session: Session, skill_ids: list[str]) -> dict[str, list[tuple[tm.T
     return out
 
 
+def _labels(session: Session, skill_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+    from awb_cp.team.issues import label_view
+
+    out: dict[str, list[dict[str, Any]]] = {}
+    if skill_ids:
+        rows = session.execute(select(tm.TeamSkillLabel.skill_id, tm.TeamLabel)
+                               .join(tm.TeamLabel, tm.TeamLabel.id == tm.TeamSkillLabel.label_id)
+                               .where(tm.TeamSkillLabel.skill_id.in_(skill_ids)).order_by(tm.TeamLabel.name)).all()
+        for skill_id, label in rows:
+            out.setdefault(skill_id, []).append(label_view(label))
+    return out
+
+
 def _files(session: Session, skill_id: str) -> list[tm.TeamSkillFile]:
     return list(session.scalars(select(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == skill_id)
                                 .order_by(tm.TeamSkillFile.path)))
@@ -501,6 +519,7 @@ def skill_view(
     *,
     detail: bool = False,
     mounts: list[tuple[tm.TeamEmployeeSkill, tm.TeamEmployee]] | None = None,
+    labels: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """列表视图不带正文；``detail`` 带 SKILL.md、文件和挂载它的数字员工。只列看得见的数字员工。"""
     config = row.config_json or {}
@@ -519,6 +538,7 @@ def skill_view(
         "created_at": row.created_at,
         "updated_at": row.updated_at,
         "employee_count": len(links),
+        "labels": labels if labels is not None else _labels(session, [row.id]).get(row.id, []),
     }
     if viewer_id is not None:
         view["can_manage"] = can_manage_skill(session, row, viewer_id)
@@ -715,6 +735,7 @@ def delete_skill(session: Session, row: tm.TeamSkill, *, actor_type: str, actor_
         select(tm.TeamEmployeeSkill.employee_id).where(tm.TeamEmployeeSkill.skill_id == row.id))]
     session.execute(delete(tm.TeamEmployeeSkill).where(tm.TeamEmployeeSkill.skill_id == row.id))
     session.execute(delete(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == row.id))
+    session.execute(delete(tm.TeamSkillLabel).where(tm.TeamSkillLabel.skill_id == row.id))
     _publish(session, "skill:deleted", row, actor_type, actor_id)
     session.delete(row)
     session.flush()
@@ -819,8 +840,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             require_member(session, space_id, user["id"])
             rows = list(session.scalars(select(tm.TeamSkill).where(tm.TeamSkill.space_id == space_id)
                                         .order_by(tm.TeamSkill.name)))
-            mounts = _mounts(session, [r.id for r in rows])
-            return ok([skill_view(session, r, user["id"], mounts=mounts.get(r.id, [])) for r in rows])
+            ids = [r.id for r in rows]
+            mounts, labels = _mounts(session, ids), _labels(session, ids)
+            return ok([skill_view(session, r, user["id"], mounts=mounts.get(r.id, []), labels=labels.get(r.id, []))
+                       for r in rows])
 
     @router.post("/v1/spaces/{space_id}/skills")
     def create(space_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
@@ -861,9 +884,27 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.get("/v1/employees/{employee_id}/local-skills")
     def local_skills(employee_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            visible_employee(session, employee_id, user["id"])
+            disabled = set(visible_employee(session, employee_id, user["id"]).disabled_runtime_skills_json or [])
         result = _node(ctx, employee_id, "team_skill_list_local", {})
-        return ok((result or {}).get("skills") or [])
+        return ok([{**item, "disabled": item.get("name") in disabled} for item in (result or {}).get("skills") or []])
+
+    @router.put("/v1/employees/{employee_id}/runtime-skills/enabled")
+    def set_runtime_skill(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                          user: dict = Depends(current_user)):
+        """Multica PUT /agents/{id}/runtime-skills/enabled：停用的名字存在数字员工上，从下一次运行生效。"""
+        from awb_cp.team.employees import _publish as publish_employee
+
+        name = str(body.get("name") or "").strip()
+        if not name or len(name) > MAX_NAME or "/" in name or not isinstance(body.get("enabled"), bool):
+            raise TeamError("name and enabled (boolean) are required", "team_skill_invalid")
+        with ctx.session() as session:
+            emp = managed_employee(session, employee_id, user["id"])
+            current = [str(n) for n in emp.disabled_runtime_skills_json or [] if n != name]
+            emp.disabled_runtime_skills_json = current if body["enabled"] else sorted([*current, name])
+            emp.updated_at = iso()
+            session.flush()
+            publish_employee(session, "employee:updated", emp, user["id"])
+            return ok({"disabled_runtime_skills": emp.disabled_runtime_skills_json})
 
     @router.post("/v1/spaces/{space_id}/skills/import-local")
     def import_local(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -935,6 +976,41 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             row = _managed(session, skill_id, user["id"])
             _overwrite(session, row, bundle, rename=True, actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(skill_view(session, row, user["id"], detail=True))
+
+    # ------------------------------------------------------------------ 标签
+
+    @router.get("/v1/skills/{skill_id}/labels")
+    def list_skill_labels(skill_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _get(session, skill_id, user["id"])
+            return ok(_labels(session, [row.id]).get(row.id, []))
+
+    @router.post("/v1/skills/{skill_id}/labels")
+    def attach_skill_label(skill_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                           user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _managed(session, skill_id, user["id"])
+            label = session.get(tm.TeamLabel, str(body.get("label_id") or ""))
+            if label is None or label.space_id != row.space_id or label.resource_type != "skill":
+                raise TeamNotFound("skill label not found", "team_label_not_found")
+            if session.get(tm.TeamSkillLabel, (row.id, label.id)) is None:
+                session.add(tm.TeamSkillLabel(skill_id=row.id, label_id=label.id))
+                row.updated_at = iso()
+                session.flush()
+                _publish(session, "skill:updated", row, ACTOR_MEMBER, user["id"])
+            return ok(_labels(session, [row.id]).get(row.id, []))
+
+    @router.delete("/v1/skills/{skill_id}/labels/{label_id}")
+    def detach_skill_label(skill_id: str, label_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _managed(session, skill_id, user["id"])
+            link = session.get(tm.TeamSkillLabel, (row.id, label_id))
+            if link is not None:
+                session.delete(link)
+                row.updated_at = iso()
+                session.flush()
+                _publish(session, "skill:updated", row, ACTOR_MEMBER, user["id"])
+            return ok(_labels(session, [row.id]).get(row.id, []))
 
     # ------------------------------------------------------------------ 文件
 

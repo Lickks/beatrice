@@ -15,6 +15,9 @@
 - ``GET|POST /v1/issues/{id}/wakeups``；``PUT|DELETE /v1/issues/{id}/wakeups/{wid}``
 - ``POST /v1/issues/{id}/wakeups/{wid}/disable|enable|trigger|checkin``；``PATCH .../{wid}/instruction``；``GET .../{wid}/runs``
 - ``GET /v1/spaces/{id}/wakeups``（``scope=active|paused|ended``）
+- ``GET /v1/spaces/{id}/wakeup-summaries?issue_ids=a,b``：看板 / 列表卡片的小标，每个开着的任务最多 3 条启用规则预览
+  ``{issue_id: {active_count, event_count, previews}}``（Multica issue-wakeup-summaries）
+- ``GET /v1/spaces/{id}/wakeups/paused``：开着的任务上被平台暂停的规则 ``[{issue_id, id, employee_id, paused_reason}]``
 - ``GET|PUT /v1/issues/{id}/system-wakeups/child_done``（空间默认值在 spaces 的 ``settings_json``）
 """
 
@@ -72,9 +75,9 @@ EVENT_TYPES = (
     *RUN_EVENTS.values(),
     "issue.updated", "issue.status_changed", "issue.assignee_changed", "issue.parent_changed",
     "issue.project_changed", "issue.labels_changed", "issue.properties_changed",
-    "comment.created", "comment.updated", "comment.deleted",
-    "reaction.added",
-    "attachment.attached",
+    "comment.created", "comment.updated", "comment.deleted", "comment.resolved", "comment.unresolved",
+    "reaction.added", "reaction.removed",
+    "attachment.attached", "attachment.detached",
 )
 LIFECYCLE_TYPES = ("issue.created", "issue.deleted")
 TIME_DUE = "time.due"
@@ -915,23 +918,43 @@ class WakeupService:
                          attachment_ids=attachments)
 
     def on_comment_updated(self, session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, actor_type: str,
-                           actor_id: str, **_: Any) -> None:
+                           actor_id: str, run_id: str | None = None, **_: Any) -> None:
         self.capture(session, issue, "comment.updated", key=f"{comment.id}:updated:{comment.updated_at}",
-                     run_id=comment.source_run_id if actor_type == ACTOR_EMPLOYEE else None, actor_type=actor_type,
+                     run_id=run_id, actor_type=actor_type,
                      actor_id=actor_id, comment_id=comment.id, thread_id=comment.thread_root_id or comment.id,
                      author_type=comment.author_type, author_id=comment.author_id)
 
     def on_comment_deleted(self, session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, actor_type: str = "",
-                           actor_id: str = "", **_: Any) -> None:
-        self.capture(session, issue, "comment.deleted", key=f"{comment.id}:deleted", actor_type=actor_type,
-                     actor_id=actor_id, comment_id=comment.id, thread_id=comment.thread_root_id or comment.id)
+                           actor_id: str = "", run_id: str | None = None, **_: Any) -> None:
+        self.capture(session, issue, "comment.deleted", key=f"{comment.id}:deleted", run_id=run_id,
+                     actor_type=actor_type, actor_id=actor_id, comment_id=comment.id,
+                     thread_id=comment.thread_root_id or comment.id)
 
-    def on_reaction_added(self, session: Session, reaction: Any, target: Any, actor_type: str, actor_id: str,
-                          **_: Any) -> None:
-        issue_id = target.id if reaction.target_type == "issue" else getattr(target, "issue_id", None)
-        self.capture(session, session.get(tm.TeamIssue, issue_id) if issue_id else None, "reaction.added",
-                     key=f"{reaction.id}:added", actor_type=actor_type, actor_id=actor_id,
-                     target_type=reaction.target_type, target_id=reaction.target_id, reaction_id=reaction.id)
+    def on_resolution(self, event_type: str) -> Any:
+        def handler(session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, actor_type: str, actor_id: str,
+                    run_id: str | None = None, **_: Any) -> None:
+            self.capture(session, issue, event_type, key=f"{comment.id}:{event_type}:{comment.updated_at}",
+                         run_id=run_id, actor_type=actor_type, actor_id=actor_id, comment_id=comment.id,
+                         thread_id=comment.thread_root_id or comment.id,
+                         conclusion_comment_id=comment.conclusion_comment_id)
+        return handler
+
+    def on_reaction(self, event_type: str) -> Any:
+        def handler(session: Session, reaction: Any, target: Any, actor_type: str, actor_id: str,
+                    run_id: str | None = None, **_: Any) -> None:
+            issue_id = target.id if reaction.target_type == "issue" else getattr(target, "issue_id", None)
+            self.capture(session, session.get(tm.TeamIssue, issue_id) if issue_id else None, event_type,
+                         key=f"{reaction.id}:{event_type}", run_id=run_id, actor_type=actor_type, actor_id=actor_id,
+                         target_type=reaction.target_type, target_id=reaction.target_id, reaction_id=reaction.id,
+                         emoji=reaction.emoji)
+        return handler
+
+    def on_attachment_detached(self, session: Session, attachment: tm.TeamAttachment, issue: tm.TeamIssue,
+                               actor_type: str, actor_id: str, run_id: str | None = None, **_: Any) -> None:
+        self.capture(session, issue, "attachment.detached", key=f"{attachment.id}:detached", run_id=run_id,
+                     actor_type=actor_type, actor_id=actor_id, attachment_id=attachment.id,
+                     target_type="comment" if attachment.comment_id else "issue",
+                     target_id=attachment.comment_id or attachment.issue_id)
 
     def on_run_status_changed(self, session: Session, run: tm.TeamRun, prev_status: str | None, **_: Any) -> None:
         etype = RUN_EVENTS.get(run.status)
@@ -1607,6 +1630,40 @@ class WakeupService:
                 "offset": offset, "limit": limit}
 
 
+    def summaries(self, session: Session, space_id: str, issue_ids: list[str]) -> dict[str, Any]:
+        """每个开着的任务：启用的非系统规则数、事件规则数，按下次触发时间排前 3 条预览（不含指令）。"""
+        q = select(tm.TeamWakeup).where(tm.TeamWakeup.space_id == space_id, tm.TeamWakeup.enabled.is_(True),
+                                        tm.TeamWakeup.system_rule.is_(None))
+        if issue_ids:
+            q = q.where(tm.TeamWakeup.issue_id.in_(issue_ids))
+        by_issue: dict[str, list[tm.TeamWakeup]] = {}
+        for w in session.scalars(q):
+            by_issue.setdefault(w.issue_id, []).append(w)
+        out: dict[str, Any] = {}
+        for issue_id, rules in by_issue.items():
+            issue = session.get(tm.TeamIssue, issue_id)
+            if issue is None or _closed(session, issue):
+                continue
+            rules.sort(key=lambda w: (w.next_fire_at is None, w.next_fire_at or "", w.created_at, w.id))
+            out[issue_id] = {"active_count": len(rules), "event_count": sum(w.kind == "event" for w in rules),
+                             "previews": [wakeup_view(session, w, instruction=False) for w in rules[:3]]}
+        return out
+
+    def paused(self, session: Session, space_id: str) -> list[dict[str, Any]]:
+        rows = session.scalars(select(tm.TeamWakeup).where(
+            tm.TeamWakeup.space_id == space_id, tm.TeamWakeup.enabled.is_(False),
+            tm.TeamWakeup.paused_reason.in_(("loop", "rate", "max_fires"))).order_by(tm.TeamWakeup.updated_at.desc()))
+        out = []
+        for w in rows:
+            issue = session.get(tm.TeamIssue, w.issue_id)
+            if issue is not None and not _closed(session, issue):
+                out.append({"issue_id": w.issue_id, "id": w.id, "employee_id": w.employee_id,
+                            "paused_reason": w.paused_reason})
+            if len(out) >= 200:
+                break
+        return out
+
+
 # ---------------------------------------------------------------------------
 # 数字员工工具
 # ---------------------------------------------------------------------------
@@ -1847,7 +1904,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     for name, fn in (("issue.created", service.on_issue_created), ("issue.updated", service.on_issue_updated),
                      ("issue.deleted", service.on_issue_deleted), ("comment.created", service.on_comment_created),
                      ("comment.updated", service.on_comment_updated), ("comment.deleted", service.on_comment_deleted),
-                     ("reaction.added", service.on_reaction_added),
+                     ("comment.resolved", service.on_resolution("comment.resolved")),
+                     ("comment.unresolved", service.on_resolution("comment.unresolved")),
+                     ("reaction.added", service.on_reaction("reaction.added")),
+                     ("reaction.removed", service.on_reaction("reaction.removed")),
+                     ("attachment.detached", service.on_attachment_detached),
                      ("run.status_changed", service.on_run_status_changed)):
         ctx.bus.on(name, fn)
     prompts = ctx.services.get("prompts")
@@ -1943,6 +2004,19 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             require_member(session, space_id, user["id"])
             return ok(service.inventory(session, space_id, scope=scope, kind=kind, source=source,
                                         employee_id=employee_id, search=search[:256], offset=offset, limit=limit))
+
+    @router.get("/v1/spaces/{space_id}/wakeup-summaries")
+    def summaries_route(space_id: str, issue_ids: str = Query(default=""), user: dict = Depends(current_user)) -> Any:
+        ids = [i for i in dict.fromkeys(x.strip() for x in issue_ids.split(",")) if i][:500]
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(service.summaries(session, space_id, ids))
+
+    @router.get("/v1/spaces/{space_id}/wakeups/paused")
+    def paused_route(space_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(service.paused(session, space_id))
 
     @router.get("/v1/issues/{issue_id}/system-wakeups/child_done")
     def system_get(issue_id: str, user: dict = Depends(current_user)) -> Any:

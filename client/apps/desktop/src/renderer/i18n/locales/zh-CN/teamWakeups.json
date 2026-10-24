@@ -68,8 +68,12 @@
     "comment_created": "当此任务有新评论时",
     "comment_updated": "当评论被编辑时",
     "comment_deleted": "当评论被删除时",
+    "comment_resolved": "当讨论被标为已解决时",
+    "comment_unresolved": "当讨论被重新打开时",
     "reaction_added": "当新增表态时",
-    "attachment_attached": "当此任务关联新附件时"
+    "reaction_removed": "当表态被撤销时",
+    "attachment_attached": "当此任务关联新附件时",
+    "attachment_detached": "当附件被移除时"
   },
   "rule_states": {
     "waiting": "等待触发",
@@ -250,5 +254,28 @@
     "instruction_placeholder": "留空则使用内置指令",
     "save": "保存",
     "save_error": "无法保存唤醒设置。"
+  },
+  "wait": {
+    "reply_from": "等 {{name}} 回复",
+    "reply_any": "等回复",
+    "run_end": "等 {{agent}} 的运行结束",
+    "run_end_any": "等运行结束",
+    "status": "等状态变为{{status}}",
+    "assignee": "等负责人变为 {{name}}",
+    "label": "等标签 {{label}}",
+    "property": "等 {{property}} 变为 {{value}}",
+    "children_all": "等子任务完成",
+    "children_stage": "等第 {{stage}} 阶段完成",
+    "pr_checks": "等 CI 结束",
+    "pr_merged": "等 PR 合并",
+    "other_done": "等 {{issue}} 完成",
+    "other_ended": "等 {{issue}} 结束",
+    "other_in_review": "等 {{issue}} 进入审核",
+    "event": "等事件发生",
+    "time": "{{time}} 唤醒 {{agent}}",
+    "header": "{{agent}} 在{{what}}",
+    "paused": "唤醒已自动暂停",
+    "open": "查看唤醒",
+    "upcoming": "已开启 {{count}} 条唤醒规则"
   }
 }

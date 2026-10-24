@@ -32,7 +32,8 @@ import { teamPath, useTeamSpaceId } from '../nav';
 import { QuickActionsSection } from '../quick-actions/QuickActionsSection';
 import { IssueUsageSection } from '../usage/IssueUsageSection';
 import { PullRequestsSection } from '../vcs/PullRequestsSection';
-import { WakeupsSection } from '../wakeups/WakeupsSection';
+import { WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
+import { WAKEUPS_SECTION_ID, WakeupsSection } from '../wakeups/WakeupsSection';
 
 interface PinRow {
   id: string;
@@ -176,6 +177,10 @@ function DetailBody({ issueId, extraActions }: { issueId: string; extraActions?:
       aside={aside}
       actions={
         <>
+          <WakeupHeaderChip
+            issueId={issue.id}
+            onOpen={() => document.getElementById(WAKEUPS_SECTION_ID)?.scrollIntoView({ block: 'nearest' })}
+          />
           <SubscribeButton issueId={issue.id} />
           <button
             type="button"

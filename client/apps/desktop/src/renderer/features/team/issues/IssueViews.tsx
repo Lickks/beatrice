@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 
 import { ChildProgress, PropertyValue } from '../issue-views/display';
+import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { useIssueCatalog } from './catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { ActorAvatar, LabelChips, useStatusLabel } from './pickers';
@@ -202,6 +203,7 @@ export function IssueRow({
         <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
         <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
         <span className="min-w-0 flex-1 truncate">{issue.title}</span>
+        <WakeupCardCue issue={issue} />
         <span className="hidden min-w-0 shrink items-center gap-2 md:flex">
           <CardProperties issue={issue} display={display} />
         </span>
@@ -368,6 +370,7 @@ function IssueCard({
       <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
         <CardProperties issue={issue} display={display} />
       </span>
+      <WakeupCardCue issue={issue} />
     </button>
   );
 }

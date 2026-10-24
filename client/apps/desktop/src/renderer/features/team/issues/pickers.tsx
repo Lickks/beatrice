@@ -18,7 +18,7 @@ import type { ActorType, IssuePriority, TeamEmployeeLite, TeamLabel, TeamPropert
 
 export const PRIORITIES: IssuePriority[] = ['urgent', 'high', 'medium', 'low', 'none'];
 /** 新建标签时轮流取的颜色（存进标签数据，不是界面样式） */
-const LABEL_COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#8b5cf6', '#ec4899', '#14b8a6', '#6b7280'];
+export const LABEL_COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#8b5cf6', '#ec4899', '#14b8a6', '#6b7280'];
 
 // ---------------------------------------------------------------------------
 // 通用弹出列表

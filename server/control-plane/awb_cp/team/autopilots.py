@@ -10,6 +10,11 @@
   ``source='webhook'`` 的行（被忽略 / 拒收的记成 ``ignored`` / ``rejected``）
 - 运行状态跟随任务与运行（SyncRunFromIssue / SyncRunFromTask / SyncRunFromLinkedIssueTask）；
   每天检查一次，过去 7 天完成 + 失败 ≥ 50 次且失败率 ≥ 90% 就自动暂停并通知创建者
+- 投递重放 ``POST /team/v1/autopilots/{id}/runs/{run_id}/replay``：同样的 payload 重新派发一次（绕过去重）；
+  签名失败、还在排队的不能重放
+- Webhook 限流：同一 token + 来源 IP 每分钟 60 次，超了 429 + ``Retry-After``
+- 规则版本：建 / 改执行方、Runbook、模式、项目时在 ``team_activity``（``issue_id`` 为空、
+  ``action='autopilot_rule_version'``）记一条配置摘要，详情接口的 ``rule_versions`` 带最近 20 条
 """
 
 from __future__ import annotations
@@ -22,7 +27,10 @@ import json
 import logging
 import re
 import secrets
+import math
 import threading
+import time
+from collections import deque
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -54,6 +62,7 @@ from awb_cp.team.core import (
     ok,
     parse_iso,
     publish,
+    record_activity,
     require_member,
     sha256_hex,
     user_dependency,
@@ -83,6 +92,11 @@ OPEN_RUN = ("issue_created", "running")
 DELIVERY_ONLY = ("ignored", "rejected")
 _TITLE_TOKEN = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")
 KNOWN_PROVIDERS = ("github", "gitlab", "bitbucket", "gitea")
+WEBHOOK_RATE_LIMIT = 60
+WEBHOOK_RATE_WINDOW = 60.0
+RULE_VERSION_ACTION = "autopilot_rule_version"
+#: 改了这些就记一条规则版本（Multica autopilot_rule_version）
+VERSIONED = ("assignee_type", "assignee_id", "description", "execution_mode", "project_id")
 
 
 def _bad(message: str, code: str = "team_autopilot_invalid", status: int = 400) -> TeamError:
@@ -373,6 +387,34 @@ def _publish_run(session: Session, ap: tm.TeamAutopilot, row: tm.TeamAutopilotRu
             space_id=ap.space_id)
 
 
+def _record_version(session: Session, ap: tm.TeamAutopilot, user_id: str, changed: list[str]) -> None:
+    """规则版本只留配置摘要（Runbook 记哈希和长度，不存全文）。"""
+    summary = {"assignee_type": ap.assignee_type, "assignee_id": ap.assignee_id,
+               "assignee_name": _assignee_name(session, ap.assignee_type, ap.assignee_id),
+               "execution_mode": ap.execution_mode, "project_id": ap.project_id,
+               "runbook_sha256": sha256_hex(ap.description or "")[:12], "runbook_chars": len(ap.description or "")}
+    record_activity(session, space_id=ap.space_id, issue_id=None, actor_type=ACTOR_MEMBER, actor_id=user_id,
+                    action=RULE_VERSION_ACTION, details={"autopilot_id": ap.id, "changed": changed,
+                                                         "config_summary": summary})
+
+
+def rule_versions(session: Session, ap: tm.TeamAutopilot, limit: int = 20) -> list[dict[str, Any]]:
+    # ponytail: 版本行按空间取再按 autopilot_id 过滤（JSON 列不跨库建索引），量大时给 team_activity 加列
+    rows = session.scalars(select(tm.TeamActivity).where(
+        tm.TeamActivity.space_id == ap.space_id, tm.TeamActivity.issue_id.is_(None),
+        tm.TeamActivity.action == RULE_VERSION_ACTION).order_by(tm.TeamActivity.created_at.desc()).limit(1000))
+    out = []
+    for row in rows:
+        d = row.details_json or {}
+        if d.get("autopilot_id") == ap.id:
+            out.append({"id": row.id, "created_at": row.created_at, "actor_id": row.actor_id,
+                        "actor_name": display_name(session, row.actor_id), "changed": d.get("changed") or [],
+                        "config_summary": d.get("config_summary") or {}})
+            if len(out) >= limit:
+                break
+    return out
+
+
 # ---------------------------------------------------------------------------
 # 服务
 # ---------------------------------------------------------------------------
@@ -383,6 +425,9 @@ class AutopilotService:
         self.ctx = ctx
         # ponytail: 控制面单进程，时间表派发与 webhook 去重共用一把全局锁；多实例时改成唯一索引 + 行锁
         self.lock = threading.RLock()
+        # ponytail: 进程内滑动窗口，多实例时换成共享存储
+        self._rate_lock = threading.Lock()
+        self._hits: dict[str, deque[float]] = {}
 
     # ------------------------------------------------------------------
     # 读取与校验
@@ -482,6 +527,7 @@ class AutopilotService:
         session.add(ap)
         session.flush()
         created = [self.add_trigger(session, ap, user_id, t, publish_event=False) for t in body.get("triggers") or []]
+        _record_version(session, ap, user_id, list(VERSIONED))
         _touch(session, ap, "autopilot:created", actor_type=ACTOR_MEMBER, actor_id=user_id)
         view = autopilot_view(session, ap, user_id)
         # 新建的 webhook 触发器把一次性明文带回去
@@ -493,6 +539,7 @@ class AutopilotService:
         self.require_write(session, ap, user_id)
         if ap.status == "archived":
             raise _bad("autopilot is archived", "team_autopilot_archived")
+        before = {k: getattr(ap, k) for k in VERSIONED}
         if "title" in body:
             title = str(body["title"] or "").strip()
             if not title:
@@ -526,6 +573,9 @@ class AutopilotService:
                 if ap.status == "active":  # 恢复后时间表从现在算起，不补暂停期间的
                     for t in _triggers(session, ap.id):
                         t.next_run_at = next_run(t)
+        changed = [k for k in VERSIONED if getattr(ap, k) != before[k]]
+        if changed:
+            _record_version(session, ap, user_id, changed)
         _touch(session, ap, actor_type=ACTOR_MEMBER, actor_id=user_id)
         return autopilot_view(session, ap, user_id)
 
@@ -1003,6 +1053,44 @@ class AutopilotService:
             return 200, {"status": "accepted", "delivery_id": row.id, "run_id": row.id, "autopilot_id": ap.id,
                          "trigger_id": trigger.id}
 
+    def rate_limited(self, key: str, now: float | None = None) -> int:
+        """滑动窗口：超限返回该等的秒数（Retry-After），没超返回 0 并记一次。"""
+        now = time.monotonic() if now is None else now
+        with self._rate_lock:
+            hits = self._hits.setdefault(key, deque())
+            while hits and hits[0] <= now - WEBHOOK_RATE_WINDOW:
+                hits.popleft()
+            if len(hits) >= WEBHOOK_RATE_LIMIT:
+                return max(1, math.ceil(hits[0] + WEBHOOK_RATE_WINDOW - now))
+            hits.append(now)
+            if len(self._hits) > 10000:
+                for k in [k for k, v in self._hits.items() if not v or v[-1] <= now - WEBHOOK_RATE_WINDOW]:
+                    del self._hits[k]
+            return 0
+
+    def replay(self, session: Session, ap: tm.TeamAutopilot, delivery_id: str, user_id: str) -> dict[str, Any]:
+        """照 Multica ReplayAutopilotDelivery：同一份 payload 重新派发一次，不带去重键（绕过去重）。"""
+        self.require_write(session, ap, user_id)
+        row = session.get(tm.TeamAutopilotRun, delivery_id)
+        if row is None or row.autopilot_id != ap.id or row.source != "webhook":
+            raise TeamNotFound("delivery not found", "team_autopilot_delivery_not_found")
+        if row.status == "rejected":
+            raise _bad("cannot replay a delivery that failed signature verification", "team_autopilot_replay_rejected")
+        task = session.get(tm.TeamRun, row.run_id) if row.run_id else None
+        if task is not None and task.status in PENDING:
+            raise _bad("this delivery's run is still queued", "team_autopilot_replay_queued")
+        if ap.status != "active":
+            raise _bad("autopilot is not active", "team_autopilot_not_active")
+        trigger = session.get(tm.TeamAutopilotTrigger, row.trigger_id) if row.trigger_id else None
+        if trigger is None:
+            raise TeamNotFound("trigger not found", "team_autopilot_trigger_not_found")
+        if not trigger.enabled:
+            raise _bad("trigger is disabled", "team_autopilot_trigger_disabled")
+        new = self.dispatch(session, ap, source="webhook", trigger=trigger, payload=row.trigger_payload_json,
+                            event=row.event)
+        trigger.last_fired_at = iso()
+        return {**run_view(session, self.ctx, new), "replayed_from": row.id}
+
     # ------------------------------------------------------------------
     # 运行历史
     # ------------------------------------------------------------------
@@ -1175,7 +1263,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.get("/v1/autopilots/{autopilot_id}")
     def get_route(autopilot_id: str, user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
-            return ok(autopilot_view(session, svc.load(session, autopilot_id, user["id"]), user["id"]))
+            ap = svc.load(session, autopilot_id, user["id"])
+            return ok({**autopilot_view(session, ap, user["id"]), "rule_versions": rule_versions(session, ap)})
 
     @router.patch("/v1/autopilots/{autopilot_id}")
     def update_route(autopilot_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -1199,6 +1288,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             ap = svc.load(session, autopilot_id, user["id"])
             return ok(svc.runs(session, ap, limit=limit, offset=offset, source=source))
+
+    @router.post("/v1/autopilots/{autopilot_id}/runs/{run_id}/replay")
+    def replay_route(autopilot_id: str, run_id: str, user: dict = Depends(current_user)) -> Any:
+        with svc.lock, ctx.session() as session:
+            return ok(svc.replay(session, svc.load(session, autopilot_id, user["id"]), run_id, user["id"]))
 
     @router.post("/v1/autopilots/{autopilot_id}/triggers")
     def add_trigger_route(autopilot_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -1248,6 +1342,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     async def webhook_route(token: str, request: Request) -> Any:
         """公开入口：URL 里的 token 就是凭证。请求只提供事件内容，不能改执行方 / Runbook / 项目。"""
         try:
+            retry = svc.rate_limited(f"{sha256_hex(token)}:{request.client.host if request.client else ''}")
+            if retry:
+                return JSONResponse(status_code=429, content={"error": "rate limited"},
+                                    headers={"Retry-After": str(retry)})
             trigger_id = await asyncio.to_thread(svc.find_webhook, token)
             if trigger_id is None:
                 return JSONResponse(status_code=404, content={"error": "webhook not found"})

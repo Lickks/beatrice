@@ -18,6 +18,7 @@ import { AutopilotDialog, usePickerData } from '../autopilots/AutopilotDialog';
 import {
   autopilotErrorText,
   autopilotPath,
+  canReplay,
   DELIVERY_ONLY,
   formatDateTime,
   type Autopilot,
@@ -46,6 +47,12 @@ function Prop({ label, children }: { label: string; children: ReactNode }) {
     </div>
   );
 }
+
+/** 规则版本里改动的字段 → 属性区的文案 key */
+const VERSION_FIELD: Record<string, string> = {
+  assignee_type: 'assignee', assignee_id: 'assignee', description: 'runbook', execution_mode: 'outputMode',
+  project_id: 'project',
+};
 
 const STATUS_TONE: Record<string, string> = {
   completed: 'text-[var(--success-fg)]',
@@ -240,10 +247,33 @@ export function AutopilotDetailPage() {
                     <span className={STATUS_TONE[d.status]}>{t(`runStatus.${d.status}`)}</span>
                     {d.dedupe_key && <span className="text-muted-foreground">{t('detail.dedupeKey', { key: d.dedupe_key })}</span>}
                     {d.failure_reason && <span className="text-muted-foreground">{d.failure_reason}</span>}
+                    {canWrite && canReplay(d) && (
+                      <Button size="xxs" variant="secondary" className="ml-auto" disabled={busy || ap.status !== 'active'}
+                        onClick={() => void act(() => teamApi.post(`${base}/runs/${encodeURIComponent(d.id)}/replay`),
+                          t('detail.replayed'))}>
+                        {t('detail.replay')}
+                      </Button>
+                    )}
                   </li>
                 ))}
               </ul>
             )}
+          </Section>
+        )}
+
+        {(ap.rule_versions ?? []).length > 0 && (
+          <Section title={t('detail.versions')}>
+            <ul className="flex flex-col gap-1 text-12">
+              {(ap.rule_versions ?? []).map((v) => (
+                <li key={v.id} className="flex flex-wrap gap-x-3">
+                  <span className="whitespace-nowrap text-muted-foreground">{formatDateTime(v.created_at, i18n.language)}</span>
+                  <span>{v.actor_name}</span>
+                  <span className="text-muted-foreground">
+                    {[...new Set(v.changed.map((f) => t(`detail.${VERSION_FIELD[f] ?? 'properties'}`)))].join('、')}
+                  </span>
+                </li>
+              ))}
+            </ul>
           </Section>
         )}
 

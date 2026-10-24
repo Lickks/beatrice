@@ -33,6 +33,7 @@ import {
   useTeamResource,
   type TeamSkillDetail,
 } from '../skills/skills';
+import { SkillLabels } from '../skills/SkillLabels';
 
 interface EmployeeLite {
   id: string;
@@ -314,6 +315,9 @@ function SkillAside({ skill, spaceId, onChanged, onSaved }: {
           })}
         </div>
       </section>
+
+      <SkillLabels spaceId={spaceId} skillId={skill.id} labels={skill.labels ?? []} canManage={skill.can_manage}
+        onChanged={onChanged} />
 
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
