@@ -1,11 +1,1084 @@
-"""占位：由对应建设项实现（见 docs/plans/数字员工协作-契约.md）。"""
+"""第 4 项（控制面）：任务、标签、自定义属性、状态库只读。行为照 Multica issues / labels / properties。
+
+路由只做鉴权和参数解析，业务都在下面的服务函数里；数字员工经 MCP 工具（第 7 项）写入时调同一套函数，
+由工具层先确认对象属于令牌绑定的团队空间。服务对象挂在 ``ctx.services["issues"]``。
+
+任务：
+
+- ``GET    /team/v1/spaces/{id}/issues``         列表（筛选、排序、分页，见 :func:`query_issues`）→ ``{issues, total}``
+- ``GET    /team/v1/spaces/{id}/my-issues?scope=assigned|created|involved`` 同上，限定「我的」
+- ``POST   /team/v1/spaces/{id}/issues``         新建 → issue 视图 + ``trigger_outcomes``
+- ``GET    /team/v1/issues/{id}``                详情（多 ``attachments``、``reactions``）
+- ``PATCH  /team/v1/issues/{id}``                改（只改给出的字段，``null`` 清空）→ issue 视图 + ``trigger_outcomes``
+- ``DELETE /team/v1/issues/{id}``                删（任何成员）
+- ``GET    /team/v1/issues/{id}/children``       子任务 ``{issues, groups:[{stage, issue_ids, total, closed}]}``
+- ``POST   /team/v1/issues/{id}/labels`` ``{label_id}`` / ``DELETE /team/v1/issues/{id}/labels/{label_id}``
+
+标签（任何成员，照 Multica）、自定义属性（真人 owner/admin，只归档不删除）、状态库（只读；增改归第 15 项）：
+
+- ``GET|POST /team/v1/spaces/{id}/labels``、``PATCH|DELETE /team/v1/labels/{id}``
+- ``GET|POST /team/v1/spaces/{id}/properties``、``PATCH /team/v1/properties/{id}``
+- ``GET /team/v1/spaces/{id}/statuses``
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import re
+from collections import defaultdict
+from datetime import date
+from typing import Any
+from urllib.parse import urlparse
 
-from awb_cp.team.core import TeamContext
+from fastapi import APIRouter, Body, Depends, Request
+from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy.orm import Session
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import (
+    ACTOR_EMPLOYEE,
+    ACTOR_MEMBER,
+    ACTOR_SQUAD,
+    ROLE_ADMIN,
+    ROLE_OWNER,
+    TeamConflict,
+    TeamContext,
+    TeamError,
+    TeamForbidden,
+    TeamNotFound,
+    can_invoke_employee,
+    iso,
+    member_role,
+    new_id,
+    ok,
+    publish,
+    record_activity,
+    require_admin,
+    require_member,
+    user_dependency,
+)
+from awb_cp.team.statuses import CATEGORY_CLOSED, CATEGORY_DONE, PRIORITIES, PRIORITY_INT
+
+#: 写任务时能给的字段（``origin_*`` 只给内部调用方：自动化、快速创建）
+ISSUE_FIELDS = (
+    "title", "description", "status", "priority", "assignee_type", "assignee_id", "parent_id", "stage",
+    "project_id", "start_date", "due_date", "position", "label_ids", "properties", "attachment_ids",
+)
+INTERNAL_FIELDS = ("origin_type", "origin_id")
+#: issue.updated 的 prev 快照里的列（外加 labels）
+TRACKED = (
+    "title", "description", "status", "priority", "assignee_type", "assignee_id", "parent_id", "stage",
+    "project_id", "start_date", "due_date", "position", "properties_json",
+)
+PROPERTY_TYPES = ("text", "number", "select", "multi_select", "date", "checkbox", "url", "actor", "multi_actor")
+MAX_ACTIVE_PROPERTIES = 20
+MAX_LIST_VALUES = 20
+COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+SORTS = ("position", "priority", "created_at", "updated_at", "due_date", "start_date", "title", "status")
+
+
+# ---------------------------------------------------------------------------
+# 视图
+# ---------------------------------------------------------------------------
+
+
+def label_view(row: tm.TeamLabel) -> dict[str, Any]:
+    return {"id": row.id, "space_id": row.space_id, "name": row.name, "color": row.color,
+            "description": row.description, "created_at": row.created_at, "updated_at": row.updated_at}
+
+
+def status_view(row: tm.TeamStatus) -> dict[str, Any]:
+    return {"id": row.id, "key": row.key, "name": row.name, "description": row.description,
+            "category": row.category, "color": row.color, "icon": row.icon, "is_system": bool(row.is_system),
+            "position": row.position, "archived_at": row.archived_at}
+
+
+def property_view(row: tm.TeamProperty) -> dict[str, Any]:
+    return {"id": row.id, "space_id": row.space_id, "name": row.name, "type": row.type,
+            "description": row.description, "config": row.config_json or {}, "position": row.position,
+            "archived_at": row.archived_at, "created_at": row.created_at}
+
+
+def attachment_view(row: tm.TeamAttachment) -> dict[str, Any]:
+    """下载走 ``GET /team/v1/blobs/{blob_id}``。"""
+    return {"id": row.id, "blob_id": row.blob_id, "issue_id": row.issue_id, "comment_id": row.comment_id,
+            "filename": row.filename, "content_type": row.content_type, "size_bytes": int(row.size_bytes),
+            "uploader_type": row.uploader_type, "uploader_id": row.uploader_id, "created_at": row.created_at}
+
+
+def reaction_view(row: tm.TeamReaction) -> dict[str, Any]:
+    return {"id": row.id, "target_type": row.target_type, "target_id": row.target_id,
+            "actor_type": row.actor_type, "actor_id": row.actor_id, "emoji": row.emoji,
+            "created_at": row.created_at}
+
+
+def status_map(session: Session, space_id: str) -> dict[str, tm.TeamStatus]:
+    """团队空间的状态库（含已归档）。"""
+    rows = session.scalars(select(tm.TeamStatus).where(tm.TeamStatus.space_id == space_id))
+    return {row.key: row for row in rows}
+
+
+def identifier(session: Session, issue: tm.TeamIssue) -> str:
+    space = session.get(tm.TeamSpace, issue.space_id)
+    return f"{space.issue_prefix if space else ''}-{issue.number}"
+
+
+def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, Any]]:
+    if not issues:
+        return []
+    labels: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    rows = session.execute(
+        select(tm.TeamIssueLabel.issue_id, tm.TeamLabel)
+        .join(tm.TeamLabel, tm.TeamLabel.id == tm.TeamIssueLabel.label_id)
+        .where(tm.TeamIssueLabel.issue_id.in_([i.id for i in issues]))
+        .order_by(tm.TeamLabel.name)
+    )
+    for issue_id, label in rows:
+        labels[issue_id].append(label_view(label))
+    spaces: dict[str, tuple[str, dict[str, tm.TeamStatus]]] = {}
+    out = []
+    for issue in issues:
+        if issue.space_id not in spaces:
+            space = session.get(tm.TeamSpace, issue.space_id)
+            spaces[issue.space_id] = (space.issue_prefix if space else "", status_map(session, issue.space_id))
+        prefix, statuses = spaces[issue.space_id]
+        st = statuses.get(issue.status)
+        out.append({
+            "id": issue.id,
+            "space_id": issue.space_id,
+            "number": issue.number,
+            "identifier": f"{prefix}-{issue.number}",
+            "title": issue.title,
+            "description": issue.description,
+            "status": issue.status,
+            "status_category": st.category if st else None,
+            "status_name": st.name if st else issue.status,
+            "priority": issue.priority,
+            "assignee_type": issue.assignee_type,
+            "assignee_id": issue.assignee_id,
+            "creator_type": issue.creator_type,
+            "creator_id": issue.creator_id,
+            "parent_id": issue.parent_id,
+            "stage": issue.stage,
+            "project_id": issue.project_id,
+            "position": issue.position,
+            "start_date": issue.start_date,
+            "due_date": issue.due_date,
+            "properties": issue.properties_json or {},
+            "labels": labels.get(issue.id, []),
+            "origin_type": issue.origin_type,
+            "origin_id": issue.origin_id,
+            "revision": int(issue.revision),
+            "pr_auto_complete_disabled": bool(issue.pr_auto_complete_disabled),
+            "first_executed_at": issue.first_executed_at,
+            "last_activity_at": issue.last_activity_at,
+            "created_at": issue.created_at,
+            "updated_at": issue.updated_at,
+        })
+    return out
+
+
+def issue_view(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
+    return issue_views(session, [issue])[0]
+
+
+def issue_detail(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
+    view = issue_view(session, issue)
+    view["attachments"] = [attachment_view(a) for a in session.scalars(
+        select(tm.TeamAttachment).where(tm.TeamAttachment.issue_id == issue.id, tm.TeamAttachment.comment_id.is_(None))
+        .order_by(tm.TeamAttachment.created_at))]
+    view["reactions"] = [reaction_view(r) for r in session.scalars(
+        select(tm.TeamReaction).where(tm.TeamReaction.target_type == "issue", tm.TeamReaction.target_id == issue.id)
+        .order_by(tm.TeamReaction.created_at))]
+    return view
+
+
+# ---------------------------------------------------------------------------
+# 读取与校验
+# ---------------------------------------------------------------------------
+
+
+def get_issue(session: Session, issue_id: str, space_id: str | None = None) -> tm.TeamIssue:
+    """取任务；给了 ``space_id`` 时不属于该团队空间也当不存在（工具层用）。"""
+    issue = session.get(tm.TeamIssue, issue_id) if issue_id else None
+    if issue is None or (space_id is not None and issue.space_id != space_id):
+        raise TeamNotFound("issue not found", "team_issue_not_found")
+    return issue
+
+
+def load_issue_for_user(session: Session, issue_id: str, user_id: str) -> tuple[tm.TeamIssue, str]:
+    """取任务并校验成员资格；外人与不存在同样 404。返回 (任务, 角色)。"""
+    issue = get_issue(session, issue_id)
+    return issue, require_member(session, issue.space_id, user_id)
+
+
+def _bad(message: str, code: str = "team_issue_invalid") -> TeamError:
+    return TeamError(message, code)
+
+
+def _date(value: Any, field: str) -> str | None:
+    if value in (None, ""):
+        return None
+    try:
+        return date.fromisoformat(str(value)).isoformat()
+    except ValueError as error:
+        raise _bad(f"invalid {field} format, expected YYYY-MM-DD") from error
+
+
+def _color(value: Any) -> str:
+    color = str(value or "").strip()
+    if not COLOR_RE.match(color):
+        raise _bad("color must look like #rrggbb", "team_color_invalid")
+    return color.lower()
+
+
+def _run_originator(session: Session, run_id: str | None) -> str | None:
+    run = session.get(tm.TeamRun, run_id) if run_id else None
+    return run.originator_user_id if run else None
+
+
+def validate_assignee(
+    session: Session, space_id: str, assignee_type: str | None, assignee_id: str | None, *,
+    actor_type: str, actor_id: str, run_id: str | None = None,
+) -> None:
+    """照 Multica validateAssigneePair；分配给数字员工要过 Access（数字员工发起时按运行的最上游的人）。"""
+    if assignee_type is None and assignee_id is None:
+        return
+    if not assignee_type or not assignee_id:
+        raise _bad("assignee_type and assignee_id must be provided together")
+    if assignee_type == ACTOR_MEMBER:
+        if member_role(session, space_id, assignee_id) is None:
+            raise _bad("assignee_id does not refer to a member of this team space")
+    elif assignee_type == ACTOR_EMPLOYEE:
+        emp = session.get(tm.TeamEmployee, assignee_id)
+        if emp is None or emp.space_id != space_id:
+            raise _bad("assignee_id does not refer to a digital employee of this team space")
+        if emp.archived_at:
+            raise _bad("cannot assign to an archived digital employee")
+        if not can_invoke_employee(session, emp, actor_type=actor_type, actor_id=actor_id,
+                                   originator_user_id=_run_originator(session, run_id)):
+            raise TeamForbidden("you do not have permission to assign work to this digital employee",
+                                "team_invoke_forbidden")
+    elif assignee_type == ACTOR_SQUAD:
+        # leader 的 Access 由第 14 项补
+        squad = session.get(tm.TeamSquad, assignee_id)
+        if squad is None or squad.space_id != space_id:
+            raise _bad("assignee_id does not refer to a squad in this team space")
+        if squad.archived_at:
+            raise _bad("cannot assign to an archived squad")
+    else:
+        raise _bad("assignee_type must be 'member', 'employee', or 'squad'")
+
+
+def _validate_parent(session: Session, issue: tm.TeamIssue, parent_id: str) -> None:
+    if parent_id == issue.id:
+        raise _bad("an issue cannot be its own parent")
+    cursor = session.get(tm.TeamIssue, parent_id)
+    if cursor is None or cursor.space_id != issue.space_id:
+        raise _bad("parent issue not found in this team space")
+    seen = {parent_id}
+    while cursor.parent_id:
+        if cursor.parent_id == issue.id:
+            raise _bad("circular parent relationship detected", "team_issue_parent_cycle")
+        if cursor.parent_id in seen:
+            break
+        seen.add(cursor.parent_id)
+        cursor = session.get(tm.TeamIssue, cursor.parent_id)
+        if cursor is None:
+            break
+
+
+def validate_property_value(session: Session, prop: tm.TeamProperty, value: Any) -> Any:
+    """照 Multica issueproperty.ValidateValue：按类型校验并规范化。``None`` 由调用方当作清除。"""
+    options = [o.get("id") for o in (prop.config_json or {}).get("options", [])]
+    t = prop.type
+
+    def text(v: Any, limit: int) -> str:
+        if not isinstance(v, str) or not v.strip():
+            raise _bad(f"property {prop.name}: value must be a non-empty string", "team_property_value_invalid")
+        if len(v) > limit:
+            raise _bad(f"property {prop.name}: value must be {limit} characters or fewer", "team_property_value_invalid")
+        return v
+
+    def fail(message: str) -> TeamError:
+        return _bad(f"property {prop.name}: {message}", "team_property_value_invalid")
+
+    def member_ref(v: Any) -> str:
+        kind, _, ident = str(v).partition(":") if isinstance(v, str) else ("", "", "")
+        if kind != ACTOR_MEMBER or not ident:
+            raise fail('value must look like "member:<user id>"')
+        if member_role(session, prop.space_id, ident) is None:
+            raise fail(f"{ident} is not a member of this team space")
+        return f"{kind}:{ident}"
+
+    def unique_list(v: Any, item) -> list[Any]:
+        if not isinstance(v, list) or not v:
+            raise fail("value must be a non-empty array")
+        if len(v) > MAX_LIST_VALUES:
+            raise fail(f"value cannot list more than {MAX_LIST_VALUES} entries")
+        return list(dict.fromkeys(item(x) for x in v))
+
+    if t == "text":
+        return text(value, 2000)
+    if t == "url":
+        url = text(value, 2048).strip()
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise fail("value must be an http(s) URL")
+        return url
+    if t == "number":
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise fail("value must be a number")
+        return value
+    if t == "checkbox":
+        if not isinstance(value, bool):
+            raise fail("value must be true or false")
+        return value
+    if t == "date":
+        if not isinstance(value, str):
+            raise fail("value must be a date string in YYYY-MM-DD format")
+        try:
+            return date.fromisoformat(value).isoformat()
+        except ValueError as error:
+            raise fail("value must be a date string in YYYY-MM-DD format") from error
+    if t == "select":
+        if value not in options:
+            raise fail(f"value must be one of the option ids: {', '.join(options)}")
+        return value
+    if t == "multi_select":
+        def opt(v: Any) -> str:
+            if v not in options:
+                raise fail(f"unknown option id {v!r}; valid option ids: {', '.join(options)}")
+            return v
+        ids = unique_list(value, opt)
+        return sorted(ids, key=options.index)
+    if t == "actor":
+        return member_ref(value)
+    if t == "multi_actor":
+        return unique_list(value, member_ref)
+    raise fail(f"unsupported property type {t!r}")
+
+
+def _merge_properties(session: Session, issue: tm.TeamIssue, patch: Any) -> dict[str, Any]:
+    if not isinstance(patch, dict):
+        raise _bad("properties must be an object {property_id: value}")
+    current = dict(issue.properties_json or {})
+    for prop_id, value in patch.items():
+        if value is None:
+            current.pop(prop_id, None)
+            continue
+        prop = session.get(tm.TeamProperty, prop_id)
+        if prop is None or prop.space_id != issue.space_id:
+            raise _bad(f"property {prop_id} not found in this team space", "team_property_not_found")
+        if prop.archived_at:
+            raise _bad(f"property {prop.name} is archived", "team_property_archived")
+        current[prop_id] = validate_property_value(session, prop, value)
+    return current
+
+
+def _top_position(session: Session, space_id: str, status: str) -> float:
+    low = session.scalar(select(func.min(tm.TeamIssue.position)).where(
+        tm.TeamIssue.space_id == space_id, tm.TeamIssue.status == status))
+    return float(low or 0) - 1
+
+
+def _snapshot(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
+    snap = {name: getattr(issue, name) for name in TRACKED}
+    snap["properties_json"] = dict(snap["properties_json"] or {})
+    snap["labels"] = sorted(session.scalars(
+        select(tm.TeamIssueLabel.label_id).where(tm.TeamIssueLabel.issue_id == issue.id)))
+    return snap
+
+
+def _apply_fields(
+    session: Session, issue: tm.TeamIssue, f: dict[str, Any], *, actor_type: str, actor_id: str,
+    run_id: str | None,
+) -> set[str]:
+    """校验并写入标量字段（不含标签、附件），返回改了哪些列。"""
+    unknown = set(f) - set(ISSUE_FIELDS) - set(INTERNAL_FIELDS)
+    if unknown:
+        raise _bad(f"unknown fields: {', '.join(sorted(unknown))}")
+    new: dict[str, Any] = {}
+    if "title" in f:
+        title = str(f["title"] or "").strip()
+        if not title:
+            raise _bad("title is required")
+        new["title"] = title[:512]
+    if "description" in f:
+        new["description"] = str(f["description"] or "")
+    if "status" in f:
+        st = status_map(session, issue.space_id).get(str(f["status"] or ""))
+        if st is None or st.archived_at:
+            raise _bad(f"unknown status {f['status']!r}", "team_status_invalid")
+        new["status"] = st.key
+    if "priority" in f:
+        if f["priority"] not in PRIORITIES:
+            raise _bad(f"priority must be one of {', '.join(PRIORITIES)}")
+        new["priority"] = f["priority"]
+    if "assignee_type" in f or "assignee_id" in f:
+        a_type = f.get("assignee_type", issue.assignee_type) or None
+        a_id = f.get("assignee_id", issue.assignee_id) or None
+        if (a_type, a_id) != (issue.assignee_type, issue.assignee_id):
+            validate_assignee(session, issue.space_id, a_type, a_id, actor_type=actor_type, actor_id=actor_id,
+                              run_id=run_id)
+        new["assignee_type"], new["assignee_id"] = a_type, a_id
+    if "parent_id" in f:
+        parent_id = f["parent_id"] or None
+        if parent_id and parent_id != issue.parent_id:
+            _validate_parent(session, issue, parent_id)
+        new["parent_id"] = parent_id
+    if "project_id" in f:
+        project_id = f["project_id"] or None
+        if project_id:
+            project = session.get(tm.TeamProject, project_id)
+            if project is None or project.space_id != issue.space_id:
+                raise _bad("project not found in this team space")
+        new["project_id"] = project_id
+    if "stage" in f:
+        stage = f["stage"]
+        if stage is not None and (isinstance(stage, bool) or not isinstance(stage, int) or stage < 1):
+            raise _bad("stage must be an integer >= 1")
+        new["stage"] = stage
+    for field in ("start_date", "due_date"):
+        if field in f:
+            new[field] = _date(f[field], field)
+    if "position" in f and f["position"] is not None:
+        try:
+            new["position"] = float(f["position"])
+        except (TypeError, ValueError) as error:
+            raise _bad("position must be a number") from error
+    if "properties" in f:
+        new["properties_json"] = _merge_properties(session, issue, f["properties"])
+    if "origin_type" in f:
+        if f["origin_type"] not in (None, "autopilot", "quick_create"):
+            raise _bad("unsupported origin_type")
+        new["origin_type"], new["origin_id"] = f["origin_type"], f.get("origin_id")
+
+    changes = {k for k, v in new.items() if getattr(issue, k) != v}
+    for k in changes:
+        setattr(issue, k, new[k])
+    # 阶段只对子任务有意义：脱离父任务就清掉
+    if issue.parent_id is None and issue.stage is not None:
+        if new.get("stage") is not None:
+            raise _bad("stage only applies to sub-issues")
+        issue.stage = None
+        changes.add("stage")
+    if "status" in changes and "position" not in f:
+        issue.position = _top_position(session, issue.space_id, issue.status)
+        changes.add("position")
+    return changes
+
+
+def _set_labels(session: Session, issue: tm.TeamIssue, label_ids: Any) -> bool:
+    if not isinstance(label_ids, list):
+        raise _bad("label_ids must be an array")
+    wanted = set(map(str, label_ids))
+    if wanted:
+        found = set(session.scalars(select(tm.TeamLabel.id).where(
+            tm.TeamLabel.id.in_(wanted), tm.TeamLabel.space_id == issue.space_id)))
+        if found != wanted:
+            raise _bad("one or more labels not found in this team space", "team_label_not_found")
+    current = set(session.scalars(select(tm.TeamIssueLabel.label_id).where(tm.TeamIssueLabel.issue_id == issue.id)))
+    if current == wanted:
+        return False
+    if current - wanted:
+        session.execute(delete(tm.TeamIssueLabel).where(
+            tm.TeamIssueLabel.issue_id == issue.id, tm.TeamIssueLabel.label_id.in_(current - wanted)))
+    for label_id in wanted - current:
+        session.add(tm.TeamIssueLabel(issue_id=issue.id, label_id=label_id))
+    session.flush()
+    return True
+
+
+def link_attachments(
+    session: Session, *, space_id: str, issue_id: str, comment_id: str | None, blob_ids: Any,
+    uploader_type: str, uploader_id: str, run_id: str | None = None,
+) -> list[tm.TeamAttachment]:
+    """把先上传好的 blob 挂到任务（``comment_id`` 为空）或评论上，重复挂同一个 blob 是空操作。"""
+    if not blob_ids:
+        return []
+    if not isinstance(blob_ids, list):
+        raise _bad("attachment_ids must be an array of blob ids")
+    out = []
+    for blob_id in dict.fromkeys(map(str, blob_ids)):
+        blob = session.get(tm.TeamBlob, blob_id)
+        if blob is None or blob.space_id != space_id:
+            raise _bad(f"attachment {blob_id} not found in this team space", "team_attachment_not_found")
+        exists = session.scalar(select(tm.TeamAttachment.id).where(
+            tm.TeamAttachment.blob_id == blob_id, tm.TeamAttachment.issue_id == issue_id,
+            tm.TeamAttachment.comment_id.is_(None) if comment_id is None else tm.TeamAttachment.comment_id == comment_id))
+        if exists:
+            continue
+        row = tm.TeamAttachment(
+            id=new_id("tatt"), space_id=space_id, blob_id=blob_id, issue_id=issue_id, comment_id=comment_id,
+            run_id=run_id, uploader_type=uploader_type, uploader_id=uploader_id, filename=blob.filename,
+            content_type=blob.content_type, size_bytes=blob.size_bytes, created_at=iso(),
+        )
+        session.add(row)
+        out.append(row)
+    return out
+
+
+def _record_changes(session: Session, issue: tm.TeamIssue, prev: dict[str, Any], changes: set[str],
+                    actor_type: str, actor_id: str) -> None:
+    def rec(action: str, details: dict[str, Any] | None = None) -> None:
+        record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type,
+                        actor_id=actor_id, action=action, details=details)
+
+    simple = (("status", "status_changed"), ("priority", "priority_changed"), ("title", "title_changed"),
+              ("start_date", "start_date_changed"), ("due_date", "due_date_changed"),
+              ("project_id", "project_changed"), ("parent_id", "parent_changed"))
+    for field, action in simple:
+        if field in changes:
+            rec(action, {"from": prev[field], "to": getattr(issue, field)})
+    if changes & {"assignee_type", "assignee_id"}:
+        rec("assignee_changed", {"from_type": prev["assignee_type"], "from_id": prev["assignee_id"],
+                                 "to_type": issue.assignee_type, "to_id": issue.assignee_id})
+    if "description" in changes:
+        rec("description_updated", {})
+
+
+# ---------------------------------------------------------------------------
+# 写入（服务函数）
+# ---------------------------------------------------------------------------
+
+
+def create_issue(
+    session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str, fields: dict[str, Any],
+    run_id: str | None = None, suppress_run: bool = False, outcomes: list[Any] | None = None,
+) -> tm.TeamIssue:
+    """新建任务。``fields`` 取 :data:`ISSUE_FIELDS`；状态默认 todo；子任务不给项目时继承父任务的项目。
+    触发结果（第 9 项订阅方填）追加进 ``outcomes``。"""
+    space = session.get(tm.TeamSpace, space_id)
+    if space is None:
+        raise TeamNotFound("team space not found", "team_space_not_found")
+    f = dict(fields)
+    if not str(f.get("title") or "").strip():
+        raise _bad("title is required")
+    f["status"] = f.get("status") or "todo"
+    if f.get("parent_id") and not f.get("project_id"):
+        parent = session.get(tm.TeamIssue, f["parent_id"])
+        if parent is not None and parent.space_id == space_id:
+            f["project_id"] = parent.project_id
+    now = iso()
+    issue = tm.TeamIssue(
+        id=new_id("tiss"), space_id=space_id, number=0, title="", description="", status="todo", priority="none",
+        creator_type=actor_type, creator_id=actor_id, properties_json={}, position=0.0, revision=1,
+        pr_auto_complete_disabled=False, last_activity_at=now, created_at=now, updated_at=now,
+    )
+    labels, attachments = f.pop("label_ids", None), f.pop("attachment_ids", None)
+    _apply_fields(session, issue, f, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
+    if f.get("position") is None:
+        issue.position = _top_position(session, space_id, issue.status)
+    session.execute(update(tm.TeamSpace).where(tm.TeamSpace.id == space_id)
+                    .values(issue_counter=tm.TeamSpace.issue_counter + 1))
+    issue.number = int(session.scalar(select(tm.TeamSpace.issue_counter).where(tm.TeamSpace.id == space_id)))
+    session.add(issue)
+    session.flush()
+    if labels:
+        _set_labels(session, issue, labels)
+    link_attachments(session, space_id=space_id, issue_id=issue.id, comment_id=None, blob_ids=attachments,
+                     uploader_type=actor_type, uploader_id=actor_id, run_id=run_id)
+    record_activity(session, space_id=space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
+                    action="created", details={})
+    publish(session, "issue:created", {"issue": issue_view(session, issue), "issue_revision": int(issue.revision)},
+            space_id=space_id, actor_type=actor_type, actor_id=actor_id)
+    ctx.bus.emit(session, "issue.created", issue=issue, actor_type=actor_type, actor_id=actor_id,
+                 suppress_run=suppress_run, run_id=run_id, outcomes=outcomes if outcomes is not None else [])
+    return issue
+
+
+def update_issue(
+    session: Session, ctx: TeamContext, issue_id: str, *, actor_type: str, actor_id: str, fields: dict[str, Any],
+    suppress_run: bool = False, run_id: str | None = None, outcomes: list[Any] | None = None,
+    expected_revision: int | None = None,
+) -> tm.TeamIssue:
+    """改任务：只动 ``fields`` 里给出的字段，``None`` 清空可空字段；``properties`` 是合并补丁（值 ``None`` 删除）、
+    ``label_ids`` 是整组替换、``attachment_ids`` 是追加。没有实际变化时不写库、不发事件。"""
+    issue = get_issue(session, issue_id)
+    if expected_revision is not None and int(expected_revision) != int(issue.revision):
+        raise TeamConflict("issue was changed by someone else; reload and retry", "team_issue_revision_conflict",
+                           data={"issue": issue_view(session, issue)})
+    f = dict(fields)
+    labels, attachments = f.pop("label_ids", None), f.pop("attachment_ids", None)
+    prev = _snapshot(session, issue)
+    changes = _apply_fields(session, issue, f, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
+    if labels is not None and _set_labels(session, issue, labels):
+        changes.add("labels")
+    if link_attachments(session, space_id=issue.space_id, issue_id=issue.id, comment_id=None, blob_ids=attachments,
+                        uploader_type=actor_type, uploader_id=actor_id, run_id=run_id):
+        changes.add("attachments")
+    if not changes:
+        return issue
+    now = iso()
+    issue.revision = int(issue.revision) + 1
+    issue.updated_at = issue.last_activity_at = now
+    _record_changes(session, issue, prev, changes, actor_type, actor_id)
+    view = issue_view(session, issue)
+    publish(session, "issue:updated", {"issue": view, "issue_revision": int(issue.revision),
+                                       "changes": sorted(changes), "prev": prev},
+            space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
+    if "labels" in changes:
+        publish(session, "issue_labels:changed", {"issue_id": issue.id, "labels": view["labels"],
+                                                  "issue_revision": int(issue.revision)},
+                space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
+    ctx.bus.emit(session, "issue.updated", issue=issue, prev=prev, changes=changes, actor_type=actor_type,
+                 actor_id=actor_id, suppress_run=suppress_run, run_id=run_id,
+                 outcomes=outcomes if outcomes is not None else [])
+    return issue
+
+
+def delete_issue(session: Session, ctx: TeamContext, issue_id: str, *, actor_type: str, actor_id: str) -> None:
+    """删任务连同评论、附件行、表情、标签关联、动态、订阅、置顶；子任务脱离父任务。
+    先发 ``issue.deleted``，让第 6 项在任务还在时取消运行。"""
+    issue = get_issue(session, issue_id)
+    ctx.bus.emit(session, "issue.deleted", issue=issue, actor_type=actor_type, actor_id=actor_id)
+    comment_ids = select(tm.TeamComment.id).where(tm.TeamComment.issue_id == issue.id)
+    session.execute(delete(tm.TeamReaction).where(or_(
+        (tm.TeamReaction.target_type == "issue") & (tm.TeamReaction.target_id == issue.id),
+        (tm.TeamReaction.target_type == "comment") & tm.TeamReaction.target_id.in_(comment_ids))))
+    session.execute(delete(tm.TeamAttachment).where(tm.TeamAttachment.issue_id == issue.id))
+    session.execute(delete(tm.TeamComment).where(tm.TeamComment.issue_id == issue.id))
+    session.execute(delete(tm.TeamIssueLabel).where(tm.TeamIssueLabel.issue_id == issue.id))
+    session.execute(delete(tm.TeamActivity).where(tm.TeamActivity.issue_id == issue.id))
+    session.execute(delete(tm.TeamSubscriber).where(tm.TeamSubscriber.issue_id == issue.id))
+    session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "issue", tm.TeamPin.item_id == issue.id))
+    now = iso()
+    for child in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.parent_id == issue.id)):
+        child.parent_id, child.stage = None, None
+        child.revision = int(child.revision) + 1
+        child.updated_at = now
+        publish(session, "issue:updated", {"issue": issue_view(session, child), "issue_revision": int(child.revision),
+                                           "changes": ["parent_id", "stage"]},
+                space_id=child.space_id, actor_type=actor_type, actor_id=actor_id)
+    space_id = issue.space_id
+    session.delete(issue)
+    publish(session, "issue:deleted", {"issue_id": issue_id}, space_id=space_id,
+            actor_type=actor_type, actor_id=actor_id)
+
+
+# ---------------------------------------------------------------------------
+# 列表
+# ---------------------------------------------------------------------------
+
+
+def _csv(value: str | None) -> list[str]:
+    return [v.strip() for v in (value or "").split(",") if v.strip()]
+
+
+def _actor_pairs(value: str | None, field: str) -> list[tuple[str, str]]:
+    pairs = []
+    for item in _csv(value):
+        kind, _, ident = item.partition(":")
+        if kind not in (ACTOR_MEMBER, ACTOR_EMPLOYEE, ACTOR_SQUAD, "system") or not ident:
+            raise _bad(f"{field} items must look like <member|employee|squad>:<id>")
+        pairs.append((kind, ident))
+    return pairs
+
+
+def _involved(space_id: str, user_id: str) -> Any:
+    """「我参与的」照 Multica involves_user_id：负责人是我名下的数字员工，或我所在 / 我的数字员工所在 /
+    我的数字员工当 leader 的小队；不含直接分给我的。"""
+    I, E, S, SM = tm.TeamIssue, tm.TeamEmployee, tm.TeamSquad, tm.TeamSquadMember
+    my_emps = select(E.user_id).where(E.space_id == space_id, E.owner_id == user_id)
+    squads = select(S.id).where(S.space_id == space_id, or_(
+        S.leader_id.in_(my_emps),
+        S.id.in_(select(SM.squad_id).where(SM.member_type == ACTOR_MEMBER, SM.member_id == user_id)),
+        S.id.in_(select(SM.squad_id).where(SM.member_type == ACTOR_EMPLOYEE, SM.member_id.in_(my_emps))),
+    ))
+    return or_((I.assignee_type == ACTOR_EMPLOYEE) & I.assignee_id.in_(my_emps),
+               (I.assignee_type == ACTOR_SQUAD) & I.assignee_id.in_(squads))
+
+
+def query_issues(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
+                 scope: str | None = None) -> dict[str, Any]:
+    """筛选（同一项内 OR、不同项 AND）：
+
+    - ``status`` / ``status_category`` / ``priority``：逗号分隔
+    - ``assignee``：``member:<id>,employee:<id>,squad:<id>,none``；``assignee_types``：``member,employee,squad``
+    - ``creator``：``member:<id>,employee:<id>``
+    - ``project``：项目 id 列表，含 ``none``；``label``：标签 id 列表（有任一即算）
+    - ``parent_id``：父任务 id，``none`` = 只要顶层
+    - ``q``：标题（各词都包含）或编号（``12`` / ``#12`` / ``ABC-12``）
+
+    排序 ``sort`` = position（默认，升序）| priority | created_at | updated_at | due_date | start_date | title | status，
+    ``direction`` = asc|desc；分页 ``limit``（默认 100，最大 500）、``offset``。返回 ``{issues, total}``。
+    """
+    I = tm.TeamIssue
+    conds: list[Any] = [I.space_id == space_id]
+    statuses = status_map(session, space_id)
+    if scope == "assigned":
+        conds += [I.assignee_type == ACTOR_MEMBER, I.assignee_id == user_id]
+    elif scope == "created":
+        conds += [I.creator_type == ACTOR_MEMBER, I.creator_id == user_id]
+    elif scope == "involved":
+        conds.append(_involved(space_id, user_id or ""))
+    elif scope is not None:
+        raise _bad("scope must be assigned, created or involved")
+    if v := _csv(params.get("status")):
+        conds.append(I.status.in_(v))
+    if v := _csv(params.get("status_category")):
+        conds.append(I.status.in_([k for k, s in statuses.items() if s.category in v]))
+    if v := _csv(params.get("priority")):
+        conds.append(I.priority.in_(v))
+    assignees = _csv(params.get("assignee"))
+    if assignees:
+        ors = [(I.assignee_type == t) & (I.assignee_id == i)
+               for t, i in _actor_pairs(",".join(a for a in assignees if a != "none"), "assignee")]
+        if "none" in assignees:
+            ors.append(I.assignee_id.is_(None))
+        conds.append(or_(*ors))
+    if v := _csv(params.get("assignee_types")):
+        conds.append(I.assignee_type.in_(v))
+    if pairs := _actor_pairs(params.get("creator"), "creator"):
+        conds.append(or_(*[(I.creator_type == t) & (I.creator_id == i) for t, i in pairs]))
+    projects = _csv(params.get("project"))
+    if projects:
+        ors = [I.project_id.in_([p for p in projects if p != "none"])]
+        if "none" in projects:
+            ors.append(I.project_id.is_(None))
+        conds.append(or_(*ors))
+    if v := _csv(params.get("label")):
+        conds.append(I.id.in_(select(tm.TeamIssueLabel.issue_id).where(tm.TeamIssueLabel.label_id.in_(v))))
+    parent = params.get("parent_id")
+    if parent == "none":
+        conds.append(I.parent_id.is_(None))
+    elif parent:
+        conds.append(I.parent_id == parent)
+    q = (params.get("q") or "").strip()
+    if q:
+        ors = []
+        words = q.lower().split()
+        if words:
+            ors.append(func.lower(I.title).contains(words[0], autoescape=True))
+            for word in words[1:]:
+                ors[0] = ors[0] & func.lower(I.title).contains(word, autoescape=True)
+        m = re.fullmatch(r"(?:[A-Za-z0-9]+-|#)?(\d+)", q)
+        if m:
+            ors.append(I.number == int(m.group(1)))
+        conds.append(or_(*ors))
+
+    sort = params.get("sort") or "position"
+    if sort not in SORTS:
+        raise _bad(f"sort must be one of {', '.join(SORTS)}")
+    direction = (params.get("direction") or "asc").lower()
+    if direction not in ("asc", "desc"):
+        raise _bad("direction must be asc or desc")
+    if sort == "priority":
+        key: Any = case(PRIORITY_INT, value=I.priority, else_=0)
+        direction = {"asc": "desc", "desc": "asc"}[direction]  # 升序 = 最紧急在前
+    elif sort == "status":
+        order = {k: s.position for k, s in statuses.items()}
+        key = case(order, value=I.status, else_=len(order)) if order else I.status
+    else:
+        key = getattr(I, sort)
+    if sort == "position":
+        direction = "asc"
+    order_by: list[Any] = []
+    if sort in ("due_date", "start_date"):
+        order_by.append(key.is_(None))  # 空值永远在最后
+    order_by += [key.asc() if direction == "asc" else key.desc(), I.created_at.desc(), I.id.desc()]
+    try:
+        limit = max(1, min(int(params.get("limit") or 100), 500))
+        offset = max(0, int(params.get("offset") or 0))
+    except ValueError as error:
+        raise _bad("limit and offset must be integers") from error
+    total = session.scalar(select(func.count()).select_from(I).where(*conds)) or 0
+    rows = list(session.scalars(select(I).where(*conds).order_by(*order_by).limit(limit).offset(offset)))
+    return {"issues": issue_views(session, rows), "total": int(total)}
+
+
+def children(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:
+    """子任务，按阶段分组（阶段升序，未分阶段的在最后）；closed = 到达 done 类或 closed 类状态的个数。"""
+    rows = list(session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.parent_id == issue.id)
+                                .order_by(tm.TeamIssue.stage.is_(None), tm.TeamIssue.stage, tm.TeamIssue.position,
+                                          tm.TeamIssue.created_at)))
+    statuses = status_map(session, issue.space_id)
+    groups: dict[int | None, dict[str, Any]] = {}
+    for child in rows:
+        g = groups.setdefault(child.stage, {"stage": child.stage, "issue_ids": [], "total": 0, "closed": 0})
+        g["issue_ids"].append(child.id)
+        g["total"] += 1
+        st = statuses.get(child.status)
+        if st is not None and st.category in (CATEGORY_DONE, CATEGORY_CLOSED):
+            g["closed"] += 1
+    return {"issues": issue_views(session, rows), "groups": list(groups.values())}
+
+
+# ---------------------------------------------------------------------------
+# 标签、属性
+# ---------------------------------------------------------------------------
+
+
+def _label_name(value: Any) -> str:
+    name = str(value or "").strip()
+    if not name or len(name) > 64:
+        raise _bad("name is required (at most 64 characters)", "team_label_invalid")
+    return name
+
+
+def _label_name_taken(session: Session, space_id: str, name: str, exclude: str | None = None) -> bool:
+    q = select(tm.TeamLabel.id).where(tm.TeamLabel.space_id == space_id, func.lower(tm.TeamLabel.name) == name.lower())
+    if exclude:
+        q = q.where(tm.TeamLabel.id != exclude)
+    return session.scalar(q) is not None
+
+
+def _property_config(prop_type: str, config: Any) -> dict[str, Any]:
+    options = (config or {}).get("options") if isinstance(config, dict) else None
+    if prop_type not in ("select", "multi_select"):
+        if options:
+            raise _bad(f"type {prop_type!r} does not accept options", "team_property_invalid")
+        return {}
+    if not isinstance(options, list) or not options or len(options) > 50:
+        raise _bad("select properties need 1 to 50 options", "team_property_invalid")
+    out, names, ids = [], set(), set()
+    for opt in options:
+        if not isinstance(opt, dict):
+            raise _bad("options must be objects {id?, name, color}", "team_property_invalid")
+        name = _label_name(opt.get("name"))
+        oid = str(opt.get("id") or new_id("topt"))
+        if name.lower() in names or oid in ids:
+            raise _bad(f"duplicate option {name!r}", "team_property_invalid")
+        names.add(name.lower())
+        ids.add(oid)
+        out.append({"id": oid, "name": name, "color": _color(opt.get("color") or "#6b7280")})
+    return {"options": out}
+
+
+def _require_property_admin(session: Session, space_id: str, user_id: str) -> None:
+    require_admin(session, space_id, user_id)
+
+
+# ---------------------------------------------------------------------------
+# 路由
+# ---------------------------------------------------------------------------
+
+
+def _issue_body(body: dict[str, Any]) -> dict[str, Any]:
+    return {k: body[k] for k in ISSUE_FIELDS if k in body}
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
-    return None
+    import sys
+
+    ctx.services["issues"] = sys.modules[__name__]
+    current_user = user_dependency(ctx)
+
+    # ---- 任务 ----
+
+    @router.get("/v1/spaces/{space_id}/issues")
+    def list_issues(space_id: str, request: Request, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(query_issues(session, space_id, request.query_params))
+
+    @router.get("/v1/spaces/{space_id}/my-issues")
+    def my_issues(space_id: str, request: Request, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            scope = request.query_params.get("scope") or "assigned"
+            return ok(query_issues(session, space_id, request.query_params, user_id=user["id"], scope=scope))
+
+    @router.post("/v1/spaces/{space_id}/issues")
+    def create_issue_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                           user: dict = Depends(current_user)):
+        outcomes: list[Any] = []
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            issue = create_issue(session, ctx, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                                 fields=_issue_body(body), suppress_run=bool(body.get("suppress_run")),
+                                 outcomes=outcomes)
+            return ok({**issue_detail(session, issue), "trigger_outcomes": outcomes})
+
+    @router.get("/v1/issues/{issue_id}")
+    def get_issue_route(issue_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            issue, _ = load_issue_for_user(session, issue_id, user["id"])
+            return ok(issue_detail(session, issue))
+
+    @router.patch("/v1/issues/{issue_id}")
+    def update_issue_route(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                           user: dict = Depends(current_user)):
+        outcomes: list[Any] = []
+        with ctx.session() as session:
+            load_issue_for_user(session, issue_id, user["id"])
+            issue = update_issue(session, ctx, issue_id, actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                                 fields=_issue_body(body), suppress_run=bool(body.get("suppress_run")),
+                                 outcomes=outcomes, expected_revision=body.get("expected_revision"))
+            return ok({**issue_detail(session, issue), "trigger_outcomes": outcomes})
+
+    @router.delete("/v1/issues/{issue_id}")
+    def delete_issue_route(issue_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            load_issue_for_user(session, issue_id, user["id"])
+            delete_issue(session, ctx, issue_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok({"deleted": True})
+
+    @router.get("/v1/issues/{issue_id}/children")
+    def list_children(issue_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            issue, _ = load_issue_for_user(session, issue_id, user["id"])
+            return ok(children(session, issue))
+
+    @router.post("/v1/issues/{issue_id}/labels")
+    def attach_label(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            issue, _ = load_issue_for_user(session, issue_id, user["id"])
+            current = _snapshot(session, issue)["labels"]
+            issue = update_issue(session, ctx, issue_id, actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                                 fields={"label_ids": [*current, str(body.get("label_id") or "")]})
+            return ok(issue_view(session, issue))
+
+    @router.delete("/v1/issues/{issue_id}/labels/{label_id}")
+    def detach_label(issue_id: str, label_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            issue, _ = load_issue_for_user(session, issue_id, user["id"])
+            current = _snapshot(session, issue)["labels"]
+            issue = update_issue(session, ctx, issue_id, actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                                 fields={"label_ids": [x for x in current if x != label_id]})
+            return ok(issue_view(session, issue))
+
+    # ---- 状态库（只读）----
+
+    @router.get("/v1/spaces/{space_id}/statuses")
+    def list_statuses(space_id: str, request: Request, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            rows = sorted(status_map(session, space_id).values(), key=lambda s: (s.position, s.created_at))
+            if request.query_params.get("include_archived") != "true":
+                rows = [s for s in rows if not s.archived_at]
+            return ok([status_view(s) for s in rows])
+
+    # ---- 标签 ----
+
+    @router.get("/v1/spaces/{space_id}/labels")
+    def list_labels(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            rows = session.scalars(select(tm.TeamLabel).where(tm.TeamLabel.space_id == space_id)
+                                   .order_by(tm.TeamLabel.name))
+            return ok([label_view(r) for r in rows])
+
+    @router.post("/v1/spaces/{space_id}/labels")
+    def create_label(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            name = _label_name(body.get("name"))
+            if _label_name_taken(session, space_id, name):
+                raise TeamConflict("a label with that name already exists", "team_label_exists")
+            now = iso()
+            row = tm.TeamLabel(id=new_id("tlbl"), space_id=space_id, name=name, color=_color(body.get("color")),
+                               description=str(body.get("description") or "").strip()[:256],
+                               created_at=now, updated_at=now)
+            session.add(row)
+            publish(session, "label:created", {"label": label_view(row)}, space_id=space_id,
+                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(label_view(row))
+
+    @router.patch("/v1/labels/{label_id}")
+    def update_label(label_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = session.get(tm.TeamLabel, label_id)
+            if row is None:
+                raise TeamNotFound("label not found", "team_label_not_found")
+            require_member(session, row.space_id, user["id"])
+            if "name" in body:
+                name = _label_name(body["name"])
+                if _label_name_taken(session, row.space_id, name, exclude=row.id):
+                    raise TeamConflict("a label with that name already exists", "team_label_exists")
+                row.name = name
+            if "color" in body:
+                row.color = _color(body["color"])
+            if "description" in body:
+                row.description = str(body["description"] or "").strip()[:256]
+            row.updated_at = iso()
+            publish(session, "label:updated", {"label": label_view(row)}, space_id=row.space_id,
+                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(label_view(row))
+
+    @router.delete("/v1/labels/{label_id}")
+    def delete_label(label_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = session.get(tm.TeamLabel, label_id)
+            if row is None:
+                raise TeamNotFound("label not found", "team_label_not_found")
+            require_member(session, row.space_id, user["id"])
+            session.execute(delete(tm.TeamIssueLabel).where(tm.TeamIssueLabel.label_id == label_id))
+            session.delete(row)
+            publish(session, "label:deleted", {"label_id": label_id}, space_id=row.space_id,
+                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok({"deleted": True})
+
+    # ---- 自定义属性（定义；值走任务的 properties）----
+
+    @router.get("/v1/spaces/{space_id}/properties")
+    def list_properties(space_id: str, request: Request, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            q = select(tm.TeamProperty).where(tm.TeamProperty.space_id == space_id)
+            if request.query_params.get("include_archived") != "true":
+                q = q.where(tm.TeamProperty.archived_at.is_(None))
+            rows = session.scalars(q.order_by(tm.TeamProperty.position, tm.TeamProperty.created_at))
+            return ok([property_view(r) for r in rows])
+
+    @router.post("/v1/spaces/{space_id}/properties")
+    def create_property(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                        user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            _require_property_admin(session, space_id, user["id"])
+            prop_type = str(body.get("type") or "")
+            if prop_type not in PROPERTY_TYPES:
+                raise _bad(f"type must be one of {', '.join(PROPERTY_TYPES)}", "team_property_invalid")
+            active = session.scalar(select(func.count()).select_from(tm.TeamProperty).where(
+                tm.TeamProperty.space_id == space_id, tm.TeamProperty.archived_at.is_(None))) or 0
+            if active >= MAX_ACTIVE_PROPERTIES:
+                raise TeamConflict(f"a team space can have at most {MAX_ACTIVE_PROPERTIES} active properties",
+                                   "team_property_limit")
+            top = session.scalar(select(func.max(tm.TeamProperty.position)).where(
+                tm.TeamProperty.space_id == space_id))
+            row = tm.TeamProperty(
+                id=new_id("tprop"), space_id=space_id, name=_label_name(body.get("name"))[:32], type=prop_type,
+                description=str(body.get("description") or "").strip()[:256],
+                config_json=_property_config(prop_type, body.get("config")),
+                position=float(top or 0) + 1, created_at=iso(),
+            )
+            session.add(row)
+            publish(session, "property:created", {"property": property_view(row)}, space_id=space_id,
+                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(property_view(row))
+
+    @router.patch("/v1/properties/{property_id}")
+    def update_property(property_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                        user: dict = Depends(current_user)):
+        """改名、描述、选项、位置、归档（``archived: true|false``）；类型不能改。"""
+        with ctx.session() as session:
+            row = session.get(tm.TeamProperty, property_id)
+            if row is None:
+                raise TeamNotFound("property not found", "team_property_not_found")
+            _require_property_admin(session, row.space_id, user["id"])
+            if "name" in body:
+                row.name = _label_name(body["name"])[:32]
+            if "description" in body:
+                row.description = str(body["description"] or "").strip()[:256]
+            if "config" in body:
+                config = _property_config(row.type, body["config"])
+                removed = {o["id"] for o in (row.config_json or {}).get("options", [])} - \
+                    {o["id"] for o in config.get("options", [])}
+                if removed:
+                    for props in session.scalars(select(tm.TeamIssue.properties_json).where(
+                            tm.TeamIssue.space_id == row.space_id)):
+                        value = (props or {}).get(row.id)
+                        if value in removed or (isinstance(value, list) and removed & set(value)):
+                            raise TeamConflict("an option being removed is still used by issues",
+                                               "team_property_option_in_use")
+                row.config_json = config
+            if "position" in body:
+                row.position = float(body["position"])
+            if "archived" in body:
+                row.archived_at = iso() if body["archived"] else None
+            publish(session, "property:updated", {"property": property_view(row)}, space_id=row.space_id,
+                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(property_view(row))
