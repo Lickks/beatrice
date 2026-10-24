@@ -4,8 +4,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useState, type ComponentProps, type ReactNode } from 'react';
 import type { Editor } from '@tiptap/react';
 import { ChatInput } from '../ChatInput';
+import { clearDraft } from '@/lib/composerDraftStore';
 
-const h = vi.hoisted(() => ({ t: (key: string) => key, confirm: vi.fn() }));
+const h = vi.hoisted(() => ({ t: (key: string) => key, confirm: vi.fn(), platform: 'darwin' }));
 vi.mock('react-i18next', async (original) => ({ ...await original<typeof import('react-i18next')>(), useTranslation: () => ({ t: h.t, i18n: { language: 'zh-CN', resolvedLanguage: 'zh-CN' } }) }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('@/components/sidebar/SortableList', () => ({
@@ -48,7 +49,7 @@ const api: any = new Proxy({}, { get: (_obj, key) => {
   if (key === 'listSync') return () => ({ ghosts: [] });
   if (key === 'getDataSnapshot') return () => { throw new Error('test bridge unavailable'); };
   if (key === 'setGlobalShortcut') return () => Promise.resolve({ ok: true });
-  if (key === 'platform') return 'darwin';
+  if (key === 'platform') return h.platform;
   if (key === 'then') return undefined;
   if (String(key).startsWith('on')) return () => noOp;
   return new Proxy(() => Promise.resolve(undefined), { get: (_fn, nested) => api[nested] });
@@ -60,8 +61,8 @@ const attachments: ComponentProps<typeof ChatInput>['attachmentState'] = {
   pendingFileMentionsVersion: 0, consumePendingFileMentions: () => [],
   removeFile: noOp, updateFile: noOp, discardFiles: noOp, clearFiles: noOp, restoreFiles: (files) => [...files],
 };
-beforeEach(() => { window.electronAPI = api; vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+beforeEach(() => { h.platform = 'darwin'; window.electronAPI = api; vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); });
+afterEach(() => { cleanup(); clearDraft('queue-shortcut'); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const props = {
   sessionId: 'loading-test', initialWorkingDir: '/workspace', runtimeAgentKind: 'codex' as const,
@@ -115,6 +116,57 @@ const queuedMessage = {
   chatMessage: { clientId: 'queue-edit-test', role: 'user' as const, content: 'Queued message' },
   createOpts: { agentKind: 'codex' as const, model: 'gpt-6-astra', effort: 'medium', permissionMode: 'default', workingDir: '/workspace' },
 } as NonNullable<ComponentProps<typeof ChatInput>['pendingQueue']>[number];
+
+// PR #6422: helper-only coverage cannot detect a disconnected window capture
+// handler. Exercise the real editor keydown and its outgoing queue/send callbacks.
+const queueShortcutProps = {
+  ...props,
+  sessionId: 'queue-shortcut', draftKey: 'queue-shortcut',
+  initialModel: 'gpt-6-astra', initialProviderId: 'openai', initialEffort: 'medium',
+  pendingQueue: [queuedMessage],
+};
+const queueShortcuts = [
+  { platform: 'darwin', metaKey: true, ctrlKey: false },
+  { platform: 'win32', metaKey: false, ctrlKey: true },
+];
+
+it.each(queueShortcuts)('steers the sole queued message from the empty focused composer on $platform', async shortcut => {
+  h.platform = shortcut.platform;
+  const onQueueSteer = vi.fn().mockResolvedValue(true);
+  const onSend = vi.fn().mockResolvedValue(true);
+  const view = render(<ChatInput {...queueShortcutProps} onQueueSteer={onQueueSteer} onSend={onSend} />);
+  await waitFor(() => expect(view.container.querySelector('[contenteditable]')).not.toBeNull());
+  const editor = view.container.querySelector('[contenteditable]') as HTMLElement & { editor: Editor };
+  editor.focus();
+  expect(editor.editor.getText()).toBe('');
+
+  await act(async () => { fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter', ...shortcut }); });
+
+  expect(onQueueSteer).toHaveBeenCalledExactlyOnceWith(queuedMessage.clientId);
+  expect(onSend).not.toHaveBeenCalled();
+});
+
+it.each(['two queued messages', 'typed draft'] as const)('preserves composer dispatch with %s', async scenario => {
+  const onQueueSteer = vi.fn().mockResolvedValue(true);
+  const onSend = vi.fn().mockResolvedValue(true);
+  const pendingQueue = scenario === 'typed draft' ? [queuedMessage] : [queuedMessage, { ...queuedMessage, clientId: 'queue-2' }];
+  const view = render(<ChatInput {...queueShortcutProps} pendingQueue={pendingQueue} onQueueSteer={onQueueSteer} onSend={onSend} />);
+  await waitFor(() => expect(view.container.querySelector('[contenteditable]')).not.toBeNull());
+  const editor = view.container.querySelector('[contenteditable]') as HTMLElement & { editor: Editor };
+  if (scenario === 'typed draft') {
+    await act(async () => { editor.editor.commands.setContent('<p>Send this draft</p>'); });
+  }
+  editor.focus();
+  await act(async () => { fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter', metaKey: true }); });
+
+  expect(onQueueSteer).not.toHaveBeenCalled();
+  if (scenario === 'typed draft') {
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0][0]).toBe('Send this draft');
+  } else {
+    expect(onSend).not.toHaveBeenCalled();
+  }
+});
 
 function QueueEditHarness({ onCancel, onRemove, onSend = () => undefined, onSubmit = async () => true }: {
   onCancel: () => void;
