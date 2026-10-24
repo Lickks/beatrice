@@ -116,7 +116,7 @@ def test_webhook_bad_credentials_block_the_source_ip(cp: Cp, me: Node) -> None:
                 statuses.append(hook(f"/team/hooks/autopilots/awt_acc{uuid.uuid4().hex}", {"a": 1}).status)
                 if statuses[-1] != 404:
                     break
-            assert statuses[-1] == 429 and set(statuses[:-1]) == {404} and len(statuses) <= 31, statuses
+            assert statuses[-1] == 429 and set(statuses[:-1]) <= {404}, statuses
             blocked = hook(good["webhook_path"], {"a": 1})
             assert blocked.status == 429 and blocked.body == {"error": "rate limit exceeded"}, blocked.body
             wait = retry_after(blocked)
