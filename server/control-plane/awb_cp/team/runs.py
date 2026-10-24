@@ -193,6 +193,15 @@ def format_supplement(author_name: str, content: str) -> str:
     )
 
 
+def _publish_run(session: Session, event: str, payload: dict[str, Any], run: tm.TeamRun) -> None:
+    """运行事件：任务运行发给团队空间全体；对话运行只发给对话发起人（对话是私人的，管理员也看不见）。"""
+    if run.chat_id:
+        chat = session.get(tm.TeamChat, run.chat_id)
+        publish(session, event, payload, space_id=None, user_id=chat.user_id if chat else None)
+        return
+    publish(session, event, payload, space_id=run.space_id)
+
+
 class RunService:
     def __init__(self, ctx: TeamContext) -> None:
         self.ctx = ctx
@@ -269,7 +278,7 @@ class RunService:
                         pending.originator_user_id = originator_user_id
                 if handoff_note and handoff_note not in (pending.handoff_note or ""):
                     pending.handoff_note = "\n\n".join(x for x in (pending.handoff_note, handoff_note) if x)
-                publish(session, "run:queued", run_view(session, pending), space_id=pending.space_id)
+                _publish_run(session, "run:queued", run_view(session, pending), pending)
                 return {"status": "coalesced", "run_id": pending.id, "reason": "coalesced"}
 
         status = "deferred" if fire_at else "queued"
@@ -308,7 +317,7 @@ class RunService:
         )
         session.add(run)
         session.flush()
-        publish(session, "run:queued", run_view(session, run), space_id=run.space_id)
+        _publish_run(session, "run:queued", run_view(session, run), run)
         self.ctx.bus.emit(session, "run.status_changed", run=run, prev_status=None)
         # 同员工同任务正在跑：这条排在它后面，等它结束再跑（Multica 的 deferred 结果）
         busy = issue_id and session.scalar(
@@ -351,7 +360,7 @@ class RunService:
             "waiting_local_directory": "run:waiting", "completed": "run:completed",
             "failed": "run:failed", "cancelled": "run:cancelled",
         }.get(status, "run:queued")
-        publish(session, event, run_view(session, run), space_id=run.space_id)
+        _publish_run(session, event, run_view(session, run), run)
         if status in TERMINAL:
             self._revoke_tokens(session, run.id)
             for sup in session.scalars(
@@ -361,7 +370,7 @@ class RunService:
                 )
             ):
                 sup.status, sup.failure_reason, sup.updated_at = "failed", "turn_ended", iso()
-                publish(session, "supplement:updated", supplement_view(sup), space_id=run.space_id)
+                _publish_run(session, "supplement:updated", supplement_view(sup), run)
         self.ctx.bus.emit(session, "run.status_changed", run=run, prev_status=prev)
 
     def _revoke_tokens(self, session: Session, run_id: str) -> None:
@@ -424,7 +433,7 @@ class RunService:
         delivered = list(run.delivered_comment_ids_json or [])
         if comment.id not in delivered:
             run.delivered_comment_ids_json = delivered + [comment.id]
-        publish(session, "supplement:updated", supplement_view(row), space_id=run.space_id)
+        _publish_run(session, "supplement:updated", supplement_view(row), run)
         return row
 
     # ------------------------------------------------------------------
@@ -676,8 +685,8 @@ class RunService:
                     output=str(msg.get("output") or ""), created_at=msg.get("created_at") or iso(),
                 )
                 session.add(row)
-                publish(session, "run:message", {**message_view(row), "issue_id": run.issue_id, "chat_id": run.chat_id},
-                        space_id=run.space_id)
+                _publish_run(session, "run:message",
+                             {**message_view(row), "issue_id": run.issue_id, "chat_id": run.chat_id}, run)
             return {"status": run.status, "cancel": run.status == "cancelled"}
 
     def report_session(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -768,7 +777,7 @@ class RunService:
             )
             session.add(retry)
             session.flush()
-            publish(session, "run:queued", run_view(session, retry), space_id=retry.space_id)
+            _publish_run(session, "run:queued", run_view(session, retry), retry)
             self.ctx.bus.emit(session, "run.status_changed", run=retry, prev_status=None)
             return retry
         if run.issue_id and error:
@@ -861,7 +870,7 @@ class RunService:
                 sup.status = "failed"
                 sup.failure_reason = str(body.get("error") or "provider_rejected")[:64]
             sup.updated_at = iso()
-            publish(session, "supplement:updated", supplement_view(sup), space_id=run.space_id)
+            _publish_run(session, "supplement:updated", supplement_view(sup), run)
             return supplement_view(sup)
 
     # ------------------------------------------------------------------
@@ -962,7 +971,7 @@ class RunService:
                     sup.status, sup.failure_reason, sup.updated_at = "failed", "timeout", iso()
                     run = session.get(tm.TeamRun, sup.run_id)
                     if run is not None:
-                        publish(session, "supplement:updated", supplement_view(sup), space_id=run.space_id)
+                        _publish_run(session, "supplement:updated", supplement_view(sup), run)
             # 排队过期：节点失联超过重连宽限、且自己也排了这么久（不重试）
             for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.status == "queued")).all():
                 created = parse_iso(run.created_at)

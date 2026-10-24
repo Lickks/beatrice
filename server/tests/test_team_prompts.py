@@ -165,7 +165,9 @@ def test_project_without_resources_and_custom_status_catalog_and_leader() -> Non
                             category="started", color="#000", is_system=False, created_at=iso(), updated_at=iso()))
         s.add(tm.TeamStatus(id="tst0", space_id="tsp", key="todo", name="Todo", category="unstarted", color="#000",
                             is_system=True, created_at=iso(), updated_at=iso()))
-    brief = build(h, x, add_run(h, x, is_leader=True))["brief"]
+        s.add(tm.TeamSquad(id="tsq", space_id="tsp", name="Sq", leader_id=x.emp, creator_id=x.alice["id"],
+                           created_at=iso(), updated_at=iso()))
+    brief = build(h, x, add_run(h, x, is_leader=True, squad_id="tsq"))["brief"]
     assert "This project has no resources attached yet." in brief
     assert ("  - started category: `in_progress`, `in_review`, `blocked` (built-in), `qa_review` (QA Review — Waiting on QA)"
             in brief)

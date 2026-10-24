@@ -81,7 +81,10 @@ class _Facts:
         self.chat = session.get(tm.TeamChat, run.chat_id) if run.chat_id else None
         self.ctx = dict(run.context_json or {})
         self.kind = run.kind if run.kind in ("chat", "quick_create", "autopilot") else "issue"
-        self.leader = bool(run.is_leader)
+        # 领取时 leader 已换人 / 小队已归档，就按普通运行处理（Multica 同样降级）
+        from awb_cp.team.squads import leader_squad
+
+        self.leader = leader_squad(session, run) is not None
         self.ident = self.identifier(self.issue) if self.issue else (run.issue_id or "")
         self.autopilot_run = session.get(tm.TeamAutopilotRun, run.autopilot_run_id) if run.autopilot_run_id else None
         self.autopilot = session.get(tm.TeamAutopilot, self.autopilot_run.autopilot_id) if self.autopilot_run else None
@@ -828,11 +831,16 @@ def _wakeup_prompt(f: _Facts) -> str:
 
 def _chat_prompt(f: _Facts) -> str:
     out = "You are running as a chat assistant for a Beatrice team space.\nAudience: direct room.\n\n"
-    msg = f.session.scalars(
-        select(tm.TeamChatMessage)
-        .where(tm.TeamChatMessage.chat_id == f.run.chat_id, tm.TeamChatMessage.role == "user")
-        .order_by(tm.TeamChatMessage.created_at.desc())
-    ).first()
+    # 连发几条时每轮各答各的：先找挂在这次运行（或它重跑的那次）上的用户消息，找不到才用最新一条
+    def _user_msg(run_id: str | None) -> tm.TeamChatMessage | None:
+        q = select(tm.TeamChatMessage).where(tm.TeamChatMessage.chat_id == f.run.chat_id,
+                                            tm.TeamChatMessage.role == "user")
+        if run_id:
+            q = q.where(tm.TeamChatMessage.run_id == run_id)
+        return f.session.scalars(q.order_by(tm.TeamChatMessage.created_at.desc())).first()
+
+    msg = _user_msg(f.run.id) or (_user_msg(f.run.rerun_of_run_id) if f.run.rerun_of_run_id else None) \
+        or _user_msg(None)
     out += f"User message:\n{msg.content if msg else f.run.handoff_note}\n"
     attachments = list(f.session.scalars(
         select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == msg.id).order_by(tm.TeamAttachment.created_at)

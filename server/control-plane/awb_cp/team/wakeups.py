@@ -170,48 +170,15 @@ def parse_duration(value: Any, key: str) -> int:
 # ---------------------------------------------------------------------------
 
 
-def _cron_field(spec: str, lo: int, hi: int) -> set[int]:
-    out: set[int] = set()
-    for part in spec.split(","):
-        rng, _, step = part.partition("/")
-        n = int(step) if step else 1
-        if rng in ("*", "?"):
-            a, b = lo, hi
-        elif "-" in rng:
-            a, b = (int(x) for x in rng.split("-", 1))
-        else:
-            a = int(rng)
-            b = hi if step else a
-        if n < 1 or a < lo or b > hi or a > b:
-            raise ValueError(f"bad cron field {spec!r}")
-        out.update(range(a, b + 1, n))
-    return out
-
-
 def cron_next(expr: str, tz: str, after: datetime) -> datetime | None:
-    """``分 时 日 月 周``（周 0 / 7 = 周日）在 ``tz`` 下严格晚于 ``after`` 的下一次，UTC；五年内没有返回 None。
-    日、周都限定时任一满足即可，否则两者都要满足（robfig/cron 标准语义）。格式错抛 ValueError。"""
-    parts = (expr or "").split()
-    if len(parts) != 5:
-        raise ValueError("cron needs five fields")
-    minutes = sorted(_cron_field(parts[0], 0, 59))
-    hours = sorted(_cron_field(parts[1], 0, 23))
-    doms, months = _cron_field(parts[2], 1, 31), _cron_field(parts[3], 1, 12)
-    dows = {d % 7 for d in _cron_field(parts[4], 0, 7)}
-    either = parts[2] not in ("*", "?") and parts[4] not in ("*", "?")
-    zone = ZoneInfo(tz)
-    day: date = after.astimezone(zone).date()
-    for _ in range(366 * 5):
-        if day.month in months:
-            dom_ok, dow_ok = day.day in doms, day.isoweekday() % 7 in dows
-            if (dom_ok or dow_ok) if either else (dom_ok and dow_ok):
-                for h in hours:
-                    for mi in minutes:
-                        cand = datetime(day.year, day.month, day.day, h, mi, tzinfo=zone)
-                        if cand > after:
-                            return cand.astimezone(timezone.utc)
-        day += timedelta(days=1)
-    return None
+    """``分 时 日 月 周`` 在 ``tz`` 下严格晚于 ``after`` 的下一次（UTC）；与自动化共用 cron.py。格式错抛 ValueError。"""
+    from awb_cp.team.cron import CronError, parse
+
+    try:
+        times = parse(expr or "").next_times(tz, after, 1)
+    except CronError as error:
+        raise ValueError(str(error)) from error
+    return times[0].astimezone(timezone.utc) if times else None
 
 
 # ---------------------------------------------------------------------------
