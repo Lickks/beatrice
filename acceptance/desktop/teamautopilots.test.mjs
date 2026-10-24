@@ -1,7 +1,7 @@
 // Team · 自动化：D-234 从模板建自动化（时间表预览、列表行、页签）；D-235 详情页的 Webhook、立即运行、暂停、协作者、删除。
 // 团队空间、数字员工、临时号经控制面对外接口准备；自动化触发出来的运行立刻经接口停掉，收尾删空间、删 AI 账号和临时号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -84,8 +84,8 @@ test(acc.case('D-234', '自动化：空状态 6 个模板，从「每日新闻�
   const { space, emp } = await spaceWithEmployee(me.token);
   await go(page, `#/team/${space.id}/autopilots`);
   for (const title of TEMPLATE_TITLES) await page.getByText(title, { exact: true }).waitFor();
-  assert.ok(await page.getByRole('radio', { name: '自动化', exact: true }).isVisible(), '缺少「自动化」页签');
-  assert.ok(await page.getByRole('radio', { name: '唤醒', exact: true }).isVisible(), '缺少「唤醒」页签');
+  await seen(page.getByRole('radio', { name: '自动化', exact: true }), '缺少「自动化」页签');
+  await seen(page.getByRole('radio', { name: '唤醒', exact: true }), '缺少「唤醒」页签');
 
   await press(page.getByText('每日新闻摘要', { exact: true }));
   const dialog = page.getByRole('dialog', { name: '新建自动化' });
@@ -104,13 +104,13 @@ test(acc.case('D-234', '自动化：空状态 6 个模板，从「每日新闻�
 
   const triggers = page.getByRole('region', { name: '触发器' });
   await triggers.getByText('0 9 * * *').waitFor();
-  assert.ok(await triggers.getByText(/^下次：/).isVisible(), '触发器没有显示下次运行时间');
+  await seen(triggers.getByText(/^下次：/), '触发器没有显示下次运行时间');
 
   await go(page, `#/team/${space.id}/autopilots`);
   const row = page.getByRole('row').filter({ hasText: '每日新闻摘要' });
   await row.waitFor();
   for (const text of [emp.name, '仅运行', '启用', '时间表']) {
-    assert.ok(await row.getByText(text, { exact: true }).first().isVisible(), `列表行缺少「${text}」`);
+    await seen(row.getByText(text, { exact: true }).first(), `列表行缺少「${text}」`);
   }
 });
 
@@ -156,7 +156,7 @@ test(acc.case('D-235', '自动化详情：Webhook URL 遮挡与显示、立即�
   await access.getByText(username, { exact: true }).waitFor();
 
   await press(page.getByRole('button', { name: '删除自动化', exact: true }));
-  await press(page.getByRole('dialog').getByRole('button', { name: '删除', exact: true }));
+  await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await until(async () => (await hash()).endsWith(`/team/${space.id}/autopilots`), '删除后没有回到列表');
   await page.getByText(ap.title, { exact: true }).waitFor({ state: 'detached' });
   const left = await api('GET', `/team/v1/spaces/${space.id}/autopilots`, { token: me.token });

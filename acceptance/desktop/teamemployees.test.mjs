@@ -1,7 +1,7 @@
 // Team · 数字员工：D-207 手动新建 + 登记 SSH 主机；D-208 AI 起草后修改保存；D-209 Access 指定成员；D-210 转交所有者。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -188,7 +188,7 @@ test(acc.case('D-208', '让 AI 起草数字员工配置，改完再保存'), asy
   assert.equal(emp.name, name);
   assert.equal(emp.engine, 'codex');
   await waitFor(async () => (await heading().innerText()).includes(name), '详情页没有显示改过的名称');
-  assert.ok(await page.getByRole('complementary').getByText('Codex', { exact: true }).isVisible(), '属性栏引擎不是 Codex');
+  await seen(page.getByRole('complementary').getByText('Codex', { exact: true }), '属性栏引擎不是 Codex');
 });
 
 test(acc.case('D-209', 'Access 设为指定成员后，名单里的成员能看到并调用'), async () => {

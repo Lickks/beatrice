@@ -1,7 +1,7 @@
 // Team 外壳：D-201 切换器与团队布局；D-202 回到上次所在模式；D-203 个人模式下看得到各团队空间待处理数量。
 // 团队空间、成员、任务都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, go, detach, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -100,9 +100,9 @@ test(acc.case('D-201', '切换器列出个人、团队空间和新建；进团�
   const links = (await teamNav().getByRole('link').allInnerTexts()).map((t) => t.trim());
   assert.deepEqual(links, ['收件箱', '我的任务', '对话', '任务', '项目', '自动化', '数字员工', '小队', 'Skills', '用量', '设置']);
   for (const group of ['工作', 'AI 团队']) {
-    assert.ok(await teamNav().getByText(group, { exact: true }).isVisible(), `导航里没有分组「${group}」`);
+    await seen(teamNav().getByText(group, { exact: true }), `导航里没有分组「${group}」`);
   }
-  assert.ok(await page.getByRole('heading', { name: '收件箱', exact: true }).isVisible(), '中间不是收件箱');
+  await seen(page.getByRole('heading', { name: '收件箱', exact: true }), '中间不是收件箱');
 
   await openSwitcher();
   await press(page.getByRole('menuitem', { name: '个人', exact: true }));

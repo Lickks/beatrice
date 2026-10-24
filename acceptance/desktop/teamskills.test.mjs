@@ -1,7 +1,7 @@
 // Team · Skills：D-222 手动新建 skill、加支持文件、回列表；D-223 在 skill 详情里挂载 / 停用 / 卸载数字员工、删除 skill。
 // 团队空间、数字员工、skill 经控制面对外接口准备，收尾经接口删团队空间（skill 随空间删）和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -107,9 +107,9 @@ test(acc.case('D-222', '手动新建 skill：进详情、加支持文件、列�
   await go(page, `#/team/${space.id}/skills`);
   const row = page.getByRole('row').filter({ hasText: name });
   await row.waitFor();
-  assert.ok(await row.getByText('acc 描述').isVisible(), '列表里没有描述');
-  assert.ok(await row.getByText('在 Beatrice 中创建', { exact: true }).isVisible(), '来源不对');
-  assert.ok(await row.getByRole('cell', { name: '0', exact: true }).isVisible(), '挂载的数字员工数应为 0');
+  await seen(row.getByText('acc 描述'), '列表里没有描述');
+  await seen(row.getByText('在 Beatrice 中创建', { exact: true }), '来源不对');
+  await seen(row.getByRole('cell', { name: '0', exact: true }), '挂载的数字员工数应为 0');
 });
 
 test(acc.case('D-223', 'skill 详情里挂载、停用、卸载数字员工，删除 skill'), async () => {
@@ -137,7 +137,7 @@ test(acc.case('D-223', 'skill 详情里挂载、停用、卸载数字员工，�
   assert.deepEqual(await api('GET', `/team/v1/employees/${emp.id}/skills`, { token: me.token }), []);
 
   await press(page.getByRole('button', { name: '删除', exact: true }));
-  await press(page.getByRole('dialog').getByRole('button', { name: '删除', exact: true }));
+  await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await until(async () => (await page.evaluate(() => location.hash)).endsWith('/skills'), '删除后没有回到列表');
   await page.getByRole('button', { name: '新建 Skill', exact: true }).first().waitFor();
   assert.equal(await page.getByRole('row').filter({ hasText: skill.name }).count(), 0, '删掉的 skill 还在列表里');

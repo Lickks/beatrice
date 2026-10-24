@@ -123,7 +123,7 @@ export function SkillsPage() {
                 </thead>
                 <tbody>
                   {rows.map((s) => (
-                    <tr key={s.id} tabIndex={0} role="link" onClick={() => open(s.id)}
+                    <tr key={s.id} tabIndex={0} onClick={() => open(s.id)}
                       onKeyDown={(e) => e.key === 'Enter' && open(s.id)}
                       className="cursor-pointer border-b border-[var(--border-default)] last:border-0 hover:bg-[var(--surface-hover)]">
                       <td className="py-2 pr-2" onClick={(e) => e.stopPropagation()}>

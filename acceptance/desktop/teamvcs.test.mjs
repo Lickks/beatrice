@@ -2,7 +2,7 @@
 // 团队空间、任务经控制面对外接口准备，团队空间收尾经接口删掉（连同其中的任务）。
 // 不连真实 GitLab：本机起不了 lab 控制面够得着的假 GitLab，MR 行的渲染由 W-74 / W-75 与组件单测覆盖。
 import assert from 'node:assert/strict';
-import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -69,5 +69,5 @@ test(acc.case('D-238', '设置·代码：合并后状态与自动关联开关；
   await press(page.getByRole('button', { name: '关联', exact: true }));
   const alert = page.getByRole('alert').filter({ hasText: 'Beatrice 还没有收到这个 MR' });
   await alert.waitFor();
-  assert.ok(await alert.isVisible(), '粘贴未镜像的 MR 链接没有提示');
+  await seen(alert, '粘贴未镜像的 MR 链接没有提示');
 });

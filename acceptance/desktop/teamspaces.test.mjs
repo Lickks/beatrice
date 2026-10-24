@@ -1,7 +1,7 @@
 // Team · 团队空间与成员：D-204 新建团队空间后切进去；D-205 设置·成员；D-206 设置·通用改名称和任务前缀。
 // 临时号、任务经控制面对外接口准备，团队空间收尾经接口删掉。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -85,7 +85,7 @@ test(acc.case('D-204', '新建团队空间：URL 和前缀自动带出，建好�
   await dialog.getByLabel('名称', { exact: true }).fill(name);
   assert.equal(await dialog.getByLabel('URL', { exact: true }).inputValue(), name, 'URL 没有按名称自动生成');
   assert.equal(await dialog.getByLabel('任务前缀', { exact: true }).inputValue(), 'ACCT', '任务前缀没有按 URL 推导');
-  assert.ok(await dialog.getByText('创建后不可修改').first().isVisible(), '没有提示 URL 建后不可改');
+  await seen(dialog.getByText('创建后不可修改').first(), '没有提示 URL 建后不可改');
   await press(dialog.getByRole('button', { name: '创建', exact: true }));
 
   const h = await until(async () => {
@@ -115,7 +115,7 @@ test(acc.case('D-205', '设置·成员：搜索添加、改角色、移除；唯
 
   const row = page.getByRole('row').filter({ hasText: other.username });
   await row.waitFor();
-  assert.ok(await row.getByText('成员', { exact: true }).isVisible(), '新成员的角色应是「成员」');
+  await seen(row.getByText('成员', { exact: true }), '新成员的角色应是「成员」');
   const mine = page.getByRole('row').filter({ hasText: '（你）' });
   assert.equal(await mine.getByRole('button').count(), 0, '自己那行不应有操作菜单');
 
@@ -127,7 +127,7 @@ test(acc.case('D-205', '设置·成员：搜索添加、改角色、移除；唯
 
   await press(row.getByRole('button', { name: `${other.username} 的操作` }));
   await press(page.getByRole('menuitem', { name: '移除', exact: true }));
-  await press(page.getByRole('dialog').getByRole('button', { name: '移除', exact: true }));
+  await press(page.getByRole('alertdialog').getByRole('button', { name: '移除', exact: true }));
   await row.waitFor({ state: 'detached' });
   const spaces = await api('GET', '/team/v1/spaces', { token: other.token });
   assert.ok(!spaces.some((s) => s.id === space.id), '被移除的人还能看到这个团队空间');
@@ -143,7 +143,7 @@ test(acc.case('D-206', '设置·通用改名称和任务前缀：切换器显示
   await page.getByLabel('名称', { exact: true }).fill(newName);
   await page.getByLabel('任务前缀', { exact: true }).fill('accz');
   assert.equal(await page.getByLabel('任务前缀', { exact: true }).inputValue(), 'ACCZ', '前缀没有转成大写');
-  assert.ok(await page.getByText('保存后所有任务立即换用新编号').isVisible(), '改前缀时没有提示编号会立即更换');
+  await seen(page.getByText('保存后所有任务立即换用新编号'), '改前缀时没有提示编号会立即更换');
   await press(page.getByRole('button', { name: '保存', exact: true }));
 
   await until(async () => (await switcher().innerText()).includes(newName), '左上角切换器没有显示新名称');

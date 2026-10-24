@@ -1,7 +1,7 @@
 // Team · 用量（桌面）：D-237 用量页的数字卡、趋势、排行、筛选与错误页签。
 // 团队空间、数字员工、项目、任务经控制面对外接口准备，派活后马上停掉运行（一次已结束的运行）；收尾删空间和 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -94,6 +94,6 @@ test(acc.case('D-237', '用量页：数字卡、趋势、按数字员工排行�
 
   await press(page.getByRole('tab', { name: '错误', exact: true }));
   for (const label of ['失败率', '按原因', '按数字员工']) {
-    assert.ok(await page.getByText(label, { exact: true }).first().isVisible(), `错误页签缺少「${label}」`);
+    await seen(page.getByText(label, { exact: true }).first(), `错误页签缺少「${label}」`);
   }
 });

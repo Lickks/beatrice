@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, presetOpenDialog, press, test, USER } from './desktop.mjs';
+import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, presetOpenDialog, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -79,7 +79,7 @@ test(acc.case('D-211', '新建项目时挂 Git 仓库：进到项目详情，资
   await res.getByLabel('分支、tag 或 commit（可选）', { exact: true }).fill('main');
   await press(res.getByRole('button', { name: '保存', exact: true }));
   await res.waitFor({ state: 'detached' });
-  assert.ok(await create.getByText('https://gitlab.example.com/acc/app.git @ main').isVisible(), '建项目弹窗里没列出待加的资源');
+  await seen(create.getByText('https://gitlab.example.com/acc/app.git @ main'), '建项目弹窗里没列出待加的资源');
   await press(create.getByRole('button', { name: '创建', exact: true }));
 
   await page.waitForFunction((t) => /#\/team\/[^/]+\/projects\/tpj_/.test(location.hash) && document.body.innerText.includes(t), title);

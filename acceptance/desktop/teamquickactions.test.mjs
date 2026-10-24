@@ -1,7 +1,7 @@
 // Team · 快捷操作（桌面）：D-228 设置·快捷操作的新建、归档、删除；D-229 任务侧栏点快捷操作、时间线卡片、评论框 / 菜单。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾停掉触发的运行，删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -103,7 +103,7 @@ test(acc.case('D-228', '设置·快捷操作：新建团队操作出现在表格
   const row = page.getByRole('row').filter({ hasText: name });
   await row.waitFor();
   for (const text of [emp.name, '团队', '从未使用']) {
-    assert.ok(await row.getByText(text, { exact: true }).first().isVisible(), `表格这一行缺少「${text}」`);
+    await seen(row.getByText(text, { exact: true }).first(), `表格这一行缺少「${text}」`);
   }
   await press(row.getByRole('button', { name: `${name} 的操作` }));
   await press(page.getByRole('menuitem', { name: '归档', exact: true }));

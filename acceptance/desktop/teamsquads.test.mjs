@@ -1,7 +1,7 @@
 // Team · 小队：D-224 小队列表新建与归档；D-225 小队详情的成员与指引。
 // 团队空间、数字员工经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -86,15 +86,14 @@ test(acc.case('D-224', '小队列表：新建小队选队长，表格出现这�
   await go(page, `#/team/${space.id}/squads`);
   const row = page.getByRole('row').filter({ hasText: name });
   await row.waitFor();
-  assert.ok(await row.getByText(lead.name).first().isVisible(), '队长列没有显示所选的数字员工');
+  await seen(row.getByText(lead.name).first(), '队长列没有显示所选的数字员工');
   await press(page.getByRole('radio', { name: /我的/ }));
   await row.waitFor();
 
   await press(row.getByRole('button', { name: `${name} 的操作` }));
   await press(page.getByRole('menuitem', { name: '归档', exact: true }));
-  const confirmBox = page.getByRole('dialog');
-  assert.ok(await confirmBox.getByText('将被归档，该小队当前承接的任务会转交给小队负责人。此操作无法撤销').first().isVisible(),
-    '归档确认框文案不对');
+  const confirmBox = page.getByRole('alertdialog');
+  await confirmBox.getByText('将被归档，该小队当前承接的任务会转交给小队负责人。此操作无法撤销').first().waitFor({ timeout: 5_000 });
   await press(confirmBox.getByRole('button', { name: '归档', exact: true }));
   await row.waitFor({ state: 'detached' });
   const left = await api('GET', `/team/v1/spaces/${space.id}/squads`, { token: me.token });
@@ -110,7 +109,7 @@ test(acc.case('D-225', '小队详情：队长标记、添加成员带角色、�
   await go(page, `#/team/${space.id}/squads/${squad.id}`);
   const leadRow = page.getByRole('listitem', { name: lead.name });
   await leadRow.waitFor();
-  assert.ok(await leadRow.getByText('队长', { exact: true }).isVisible(), '队长那行没有「队长」标记');
+  await seen(leadRow.getByText('队长', { exact: true }), '队长那行没有「队长」标记');
 
   await press(page.getByRole('button', { name: '添加成员', exact: true }));
   const dialog = page.getByRole('dialog', { name: '添加成员' });
@@ -126,7 +125,7 @@ test(acc.case('D-225', '小队详情：队长标记、添加成员带角色、�
   assert.equal(updated.leader_id, worker.id, '服务端队长没有换成新成员');
 
   await press(page.getByRole('tab', { name: '指引' }));
-  assert.ok(await page.getByText('队长每次处理分配给此小队的任务时，都会读取这些指引。').isVisible(), '指引页签缺少说明');
+  await seen(page.getByText('队长每次处理分配给此小队的任务时，都会读取这些指引。'), '指引页签缺少说明');
   await page.getByLabel('指引', { exact: true }).fill('acc：数据库相关派给后端');
   await press(page.getByRole('button', { name: '保存', exact: true }));
   await until(async () => (await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token })).instructions

@@ -1,5 +1,6 @@
 // 桌面验收的最小驱动：附着本机 Beatrice-dev（app 从用户那份检出启动），只经界面操作、只看界面现象。
 // 需要准备数据或独立核对结果时，经 lab 的对外接口（与 acceptance/lab 同一套入口），不读 app 内部状态。
+import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -139,6 +140,12 @@ export async function press(locator, { retries = 3 } = {}) {
     }
   }
   throw lastError;
+}
+
+/** 断言元素在 timeout 内出现：切页签、开弹窗、刷新列表都是异步渲染，立即判 isVisible() 会抢在渲染前。 */
+export async function seen(locator, message, timeout = 5_000) {
+  const ok = await locator.waitFor({ state: 'visible', timeout }).then(() => true, () => false);
+  assert.ok(ok, message);
 }
 
 /** 登录面板（含"正在恢复上次登录…"的过渡态）当前是否可见。 */
