@@ -1,1 +1,104 @@
-{}
+{
+  "page": {
+    "title": "用量",
+    "refresh": "刷新",
+    "range": "时间范围",
+    "project": "项目",
+    "allProjects": "全部项目"
+  },
+  "tabs": {
+    "usage": "用量",
+    "errors": "错误"
+  },
+  "range": {
+    "days": "{{count}} 天"
+  },
+  "kpi": {
+    "cost": "费用 · {{count}} 天",
+    "tokens": "Tokens · {{count}} 天",
+    "tokensHint": "输入 {{input}} · 输出 {{output}}",
+    "time": "运行时长 · {{count}} 天",
+    "timeHint": "{{runs}} 次运行",
+    "runs": "运行 · {{count}} 天",
+    "runsHint": "失败 {{failed}} · 涉及 {{issues}} 个任务"
+  },
+  "trend": {
+    "title": "趋势",
+    "grain": "粒度",
+    "metric": "指标",
+    "daily": "按天",
+    "weekly": "按周",
+    "cost": "费用",
+    "tokens": "Tokens",
+    "time": "时长",
+    "runs": "运行"
+  },
+  "leaderboard": {
+    "title": "按数字员工",
+    "empty": "这段时间没有运行。",
+    "employee": "数字员工",
+    "cost": "费用",
+    "tokens": "Tokens",
+    "time": "运行时长",
+    "runs": "运行（失败）",
+    "restricted": "受限的数字员工",
+    "restrictedHint": "你看不到的私有数字员工合并成一行，排行加起来仍等于总数。",
+    "deleted": "已删除的数字员工",
+    "archived": "已归档"
+  },
+  "empty": {
+    "title": "还没有用量",
+    "body": "数字员工在这个团队空间里跑完运行后，费用、Tokens 和运行时长会显示在这里。"
+  },
+  "errors": {
+    "failed": "失败运行 · {{count}} 天",
+    "failedHint": "共 {{total}} 次已结束的运行",
+    "rate": "失败率",
+    "trend": "失败趋势",
+    "byReason": "按原因",
+    "byEmployee": "按数字员工",
+    "none": "这段时间没有失败。"
+  },
+  "duration": {
+    "lessThanMinute": "不到 1 分钟"
+  },
+  "status": {
+    "completed": "已完成",
+    "failed": "失败",
+    "cancelled": "已停止"
+  },
+  "issue": {
+    "title": "用量",
+    "summary": "{{runs}} 次运行 · {{tokens}} tokens · {{time}}",
+    "runs": "这个任务上的运行",
+    "cumulative": "累计 {{cost}}",
+    "inFlight": "还有 {{count}} 次运行未结束"
+  },
+  "employee": {
+    "title": "用量",
+    "cost": "费用",
+    "tokens": "Tokens",
+    "runs": "运行",
+    "time": "运行时长",
+    "failed": "失败 {{count}}",
+    "chart": "每日费用"
+  },
+  "reasons": {
+    "cancelled": "已停止",
+    "unclassified": "未分类",
+    "queued_expired": "排队超时",
+    "timeout": "超时",
+    "runtime_offline": "节点离线",
+    "runtime_recovery": "节点重启中断",
+    "environment_prepare_failed": "工位准备失败",
+    "agent_error_unknown": "引擎出错",
+    "agent_error_context_overflow": "上下文超长",
+    "agent_error_model_not_found_or_unavailable": "模型不可用",
+    "agent_error_process_failure": "引擎进程崩溃",
+    "agent_error_provider_auth_or_access": "模型服务认证失败",
+    "agent_error_provider_capacity_or_rate_limit": "模型服务限流",
+    "agent_error_provider_network": "模型服务网络错误",
+    "agent_error_provider_quota_limit": "模型服务额度用完",
+    "agent_error_provider_server_error": "模型服务出错"
+  }
+}

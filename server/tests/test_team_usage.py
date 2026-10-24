@@ -1,0 +1,157 @@
+"""第 21 项：用量统计（任务、数字员工、空间看板；受限员工合并；时间窗与时区）。"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+from typing import Any
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import iso, new_id, now_dt
+from awb_cp.team.usage import RESTRICTED
+from team_harness import TeamHarness
+
+
+class Env:
+    def __init__(self) -> None:
+        self.h = h = TeamHarness()
+        self.alice, self.bob = h.add_user("alice"), h.add_user("bob")
+        self.outsider = h.add_user("dave")
+        self.space = self.call("POST", "/spaces", json={"name": "Acme", "slug": "acme"})["id"]
+        self.call("POST", f"/spaces/{self.space}/members", json={"user_id": self.bob["id"], "role": "member"})
+
+    def raw(self, method: str, path: str, user: dict | None = None, **kw: Any) -> Any:
+        return self.h.client.request(method, f"/team/v1{path}", headers=(user or self.alice)["headers"], **kw)
+
+    def call(self, method: str, path: str, user: dict | None = None, **kw: Any) -> Any:
+        r = self.raw(method, path, user, **kw)
+        assert r.status_code == 200, r.text
+        return r.json()["result"]
+
+    def employee(self, owner: dict | None = None, *, access: str = "space", name: str = "Bot") -> str:
+        ai = self.h.store.create_user(username=f"emp_{uuid.uuid4().hex[:8]}", password="x", kind="ai")
+        with self.h.ctx.session() as s:
+            s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=(owner or self.alice)["id"],
+                                  name=name, avatar="", engine="claude", access=access, access_members_json=[],
+                                  starters_json=[], custom_env_json={}, custom_args_json=[], mcp_config_json={},
+                                  created_at=iso(), updated_at=iso()))
+        return ai["id"]
+
+    def project(self) -> str:
+        return self.call("POST", f"/spaces/{self.space}/projects", json={"title": "P"})["id"]
+
+    def issue(self, project_id: str | None = None) -> str:
+        return self.call("POST", f"/spaces/{self.space}/issues", json={"title": "T", "project_id": project_id})["id"]
+
+    def run(self, emp: str, issue_id: str | None, *, status: str = "completed", cost: float = 1.0,
+            tokens: tuple[int, int, int, int] = (100, 50, 10, 5), seconds: int = 60, ago: timedelta = timedelta(0),
+            reason: str | None = None) -> str:
+        end = now_dt() - ago
+        rid = new_id("trun")
+        with self.h.ctx.session() as s:
+            s.add(tm.TeamRun(
+                id=rid, space_id=self.space, employee_id=emp, kind="issue" if issue_id else "chat", issue_id=issue_id,
+                status=status, trigger_source="assign", coalesced_comment_ids_json=[], delivered_comment_ids_json=[],
+                context_json={}, issue_snapshot_json={}, engine="claude", failure_reason=reason,
+                input_tokens=tokens[0], output_tokens=tokens[1], cache_read_tokens=tokens[2],
+                cache_creation_tokens=tokens[3], cost_usd=cost,
+                started_at=iso(end - timedelta(seconds=seconds)) if status != "queued" else None,
+                completed_at=iso(end) if status in ("completed", "failed", "cancelled") else None,
+                created_at=iso(end - timedelta(seconds=seconds + 5))))
+        return rid
+
+
+def test_issue_usage_totals_and_runs() -> None:
+    e = Env()
+    emp = e.employee(name="Coder")
+    issue = e.issue()
+    first = e.run(emp, issue, cost=0.5, seconds=30, ago=timedelta(hours=2))
+    second = e.run(emp, issue, status="failed", cost=0.25, seconds=90, reason="agent_error.timeout")
+    live = e.run(emp, issue, status="running", cost=0)
+    out = e.call("GET", f"/issues/{issue}/usage", e.bob)
+    t = out["totals"]
+    assert (t["run_count"], t["all_run_count"], t["failed_count"], t["cost_usd"], t["input_tokens"],
+            t["total_seconds"]) == (2, 3, 1, 0.75, 200, 120)
+    assert [r["id"] for r in out["runs"]] == [first, second, live]
+    assert (out["runs"][0]["employee_name"], out["runs"][0]["duration_seconds"], out["runs"][1]["failure_reason"]) == (
+        "Coder", 30, "agent_error.timeout")
+    assert e.raw("GET", f"/issues/{issue}/usage", e.outsider).status_code == 404
+
+
+def test_space_daily_window_project_and_tz() -> None:
+    e = Env()
+    emp = e.employee()
+    p = e.project()
+    in_p, other = e.issue(p), e.issue()
+    e.run(emp, in_p, cost=1.0)
+    e.run(emp, other, cost=2.0, status="failed", reason="queued_expired")
+    e.run(emp, None, cost=4.0)  # 对话运行也计入空间
+    e.run(emp, other, cost=8.0, ago=timedelta(days=3))
+    e.run(emp, other, cost=100.0, ago=timedelta(days=40))  # 窗口外
+    e.run(emp, other, status="running", cost=50.0)  # 未结束不计
+    rows = e.call("GET", f"/spaces/{e.space}/usage/daily")
+    assert sum(r["cost_usd"] for r in rows) == 15.0
+    today = rows[-1]
+    assert (today["run_count"], today["failed_count"], today["issue_count"], today["input_tokens"]) == (3, 1, 2, 300)
+    assert len(rows) == 2 and rows[0]["date"] < today["date"]
+    assert sum(r["cost_usd"] for r in e.call("GET", f"/spaces/{e.space}/usage/daily", params={"days": 2})) == 7.0
+    proj = e.call("GET", f"/spaces/{e.space}/usage/daily", params={"project_id": p})
+    assert [r["cost_usd"] for r in proj] == [1.0]
+    tz_rows = e.call("GET", f"/spaces/{e.space}/usage/daily", params={"tz": "Asia/Shanghai"})
+    assert sum(r["cost_usd"] for r in tz_rows) == 15.0
+    for bad in ({"days": 0}, {"days": 366}, {"tz": "Mars/Base"}):
+        assert e.raw("GET", f"/spaces/{e.space}/usage/daily", params=bad).status_code == 400
+    assert e.raw("GET", f"/spaces/{e.space}/usage/daily", e.outsider).status_code == 404
+
+
+def test_by_employee_folds_restricted() -> None:
+    e = Env()
+    shared = e.employee(name="Shared")
+    secret = e.employee(e.alice, access="private", name="Secret")
+    secret2 = e.employee(e.alice, access="private", name="Secret2")
+    issue = e.issue()
+    e.run(shared, issue, cost=1.0)
+    e.run(secret, issue, cost=2.0)
+    e.run(secret2, issue, cost=3.0, status="failed", reason="agent_error.unknown")
+    # 所有者 / admin 看得到每个人
+    rows = e.call("GET", f"/spaces/{e.space}/usage/by-employee")
+    assert [(r["name"], r["cost_usd"]) for r in rows] == [("Secret2", 3.0), ("Secret", 2.0), ("Shared", 1.0)]
+    # 普通成员：私有员工合并成一栏，总数不变
+    rows = e.call("GET", f"/spaces/{e.space}/usage/by-employee", e.bob)
+    assert {r["employee_id"]: r["cost_usd"] for r in rows} == {RESTRICTED: 5.0, shared: 1.0}
+    restricted = next(r for r in rows if r["employee_id"] == RESTRICTED)
+    assert (restricted["name"], restricted["run_count"], restricted["failed_count"]) == ("", 2, 1)
+    fails = e.call("GET", f"/spaces/{e.space}/usage/failures/by-employee", e.bob)
+    assert {(r["employee_id"], r["status"], r["failure_reason"], r["run_count"]) for r in fails} == {
+        (shared, "completed", "", 1), (RESTRICTED, "completed", "", 1),
+        (RESTRICTED, "failed", "agent_error.unknown", 1)}
+    assert all(r["employee_id"] not in (secret, secret2) for r in fails)
+
+
+def test_failures_daily_classifies_outcomes() -> None:
+    e = Env()
+    emp = e.employee()
+    issue = e.issue()
+    e.run(emp, issue)
+    e.run(emp, issue, status="failed", reason="agent_error.timeout")
+    e.run(emp, issue, status="failed")
+    e.run(emp, issue, status="cancelled", reason="cancelled")
+    rows = e.call("GET", f"/spaces/{e.space}/usage/failures/daily")
+    assert {(r["status"], r["failure_reason"], r["run_count"]) for r in rows} == {
+        ("completed", "", 1), ("failed", "agent_error.timeout", 1), ("failed", "unclassified", 1),
+        ("cancelled", "cancelled", 1)}
+
+
+def test_employee_usage_visibility() -> None:
+    e = Env()
+    emp = e.employee(name="Bot")
+    secret = e.employee(e.alice, access="private")
+    issue = e.issue()
+    e.run(emp, issue, cost=1.5)
+    e.run(emp, issue, cost=0.5, ago=timedelta(days=10))
+    out = e.call("GET", f"/employees/{emp}/usage", e.bob, params={"days": 7})
+    assert (out["totals"]["cost_usd"], out["totals"]["run_count"], len(out["daily"])) == (1.5, 1, 1)
+    assert e.call("GET", f"/employees/{emp}/usage", e.bob)["totals"]["cost_usd"] == 2.0
+    assert e.raw("GET", f"/employees/{secret}/usage", e.bob).status_code == 404
+    assert e.raw("GET", f"/employees/{emp}/usage", e.outsider).status_code == 404
+    assert e.call("GET", f"/employees/{secret}/usage")["totals"]["run_count"] == 0
