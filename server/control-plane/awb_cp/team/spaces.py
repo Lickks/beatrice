@@ -161,7 +161,26 @@ def member_view(member: tm.TeamMember, user: cm.User | None) -> dict[str, Any]:
     }
 
 
-def pin_view(row: tm.TeamPin) -> dict[str, Any]:
+def pin_views(session: Session, rows: list[tm.TeamPin]) -> list[dict[str, Any]]:
+    """置顶视图带 ``title``：任务是「前缀-编号 标题」，项目是项目名；对象已删时为空串。"""
+    issue_ids = [r.item_id for r in rows if r.item_type == "issue"]
+    project_ids = [r.item_id for r in rows if r.item_type == "project"]
+    titles: dict[str, str] = {}
+    if issue_ids:
+        for issue_id, number, title, prefix in session.execute(
+            select(tm.TeamIssue.id, tm.TeamIssue.number, tm.TeamIssue.title, tm.TeamSpace.issue_prefix)
+            .join(tm.TeamSpace, tm.TeamSpace.id == tm.TeamIssue.space_id)
+            .where(tm.TeamIssue.id.in_(issue_ids))
+        ):
+            titles[issue_id] = f"{prefix}-{number} {title}"
+    if project_ids:
+        titles.update(session.execute(
+            select(tm.TeamProject.id, tm.TeamProject.title).where(tm.TeamProject.id.in_(project_ids))
+        ).tuples().all())
+    return [{**_pin_view(r), "title": titles.get(r.item_id, "")} for r in rows]
+
+
+def _pin_view(row: tm.TeamPin) -> dict[str, Any]:
     return {
         "id": row.id,
         "space_id": row.space_id,
@@ -240,6 +259,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 raise TeamConflict("team space slug already exists", "team_slug_taken") from error
             session.add(tm.TeamMember(space_id=space.id, user_id=user["id"], role=ROLE_OWNER, created_at=now))
             seed_builtin_statuses(session, space.id)
+            # 创建者别的设备上的切换器也要出现它
+            publish(session, "space:created", {"space": space_view(space, ROLE_OWNER)}, space_id=space.id,
+                    user_id=user["id"], actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(space_view(space, ROLE_OWNER))
 
     @router.get("/v1/spaces")
@@ -415,7 +437,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 .where(tm.TeamPin.space_id == space_id, tm.TeamPin.user_id == user["id"])
                 .order_by(tm.TeamPin.position, tm.TeamPin.created_at)
             ).all()
-            return ok([pin_view(r) for r in rows])
+            return ok(pin_views(session, list(rows)))
 
     @router.post("/v1/spaces/{space_id}/pins")
     def create_pin(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -440,7 +462,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             pin = tm.TeamPin(id=new_id("tpin"), space_id=space_id, user_id=user["id"], item_type=item_type,
                              item_id=item_id, position=float(top or 0) + 1, created_at=iso())
             session.add(pin)
-            view = pin_view(pin)
+            view = pin_views(session, [pin])[0]
             publish(session, "pin:created", {"pin": view}, space_id=space_id, user_id=user["id"],
                     actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(view)
@@ -462,7 +484,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 row.position = positions[row.id]
             publish(session, "pin:reordered", {"items": [{"id": r.id, "position": r.position} for r in rows]},
                     space_id=space_id, user_id=user["id"], actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            return ok([pin_view(r) for r in sorted(rows, key=lambda r: r.position)])
+            return ok(pin_views(session, sorted(rows, key=lambda r: r.position)))
 
     @router.delete("/v1/pins/{pin_id}")
     def delete_pin(pin_id: str, user: dict = Depends(current_user)):
