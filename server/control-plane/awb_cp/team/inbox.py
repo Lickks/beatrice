@@ -30,6 +30,7 @@ from awb_cp.team import models as tm
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
+    ACTOR_SQUAD,
     ACTOR_SYSTEM,
     RunIdentity,
     TeamContext,
@@ -80,6 +81,9 @@ def _actor_name(session: Session, actor_type: str | None, actor_id: str | None) 
     if actor_type == ACTOR_EMPLOYEE:
         emp = session.get(tm.TeamEmployee, actor_id)
         return emp.name if emp else ""
+    if actor_type == ACTOR_SQUAD:
+        squad = session.get(tm.TeamSquad, actor_id)
+        return squad.name if squad else ""
     return display_name(session, actor_id)
 
 
@@ -425,7 +429,8 @@ def on_issue_updated(session: Session, issue: tm.TeamIssue, prev: dict[str, Any]
             subscribe(session, issue.id, issue.assignee_id, "assignee")
         details = {k: v for k, v in {
             "prev_assignee_type": prev.get("assignee_type"), "prev_assignee_id": prev.get("assignee_id"),
-            "new_assignee_type": issue.assignee_type, "new_assignee_id": issue.assignee_id}.items() if v}
+            "new_assignee_type": issue.assignee_type, "new_assignee_id": issue.assignee_id,
+            "new_assignee_name": _actor_name(session, issue.assignee_type, issue.assignee_id)}.items() if v}
         if issue.assignee_type == ACTOR_MEMBER and issue.assignee_id:
             notify(session, space_id=issue.space_id, recipient_id=issue.assignee_id, type="issue_assigned",
                    issue_id=issue.id, title=issue.title, severity="action_required", details=details, **common)

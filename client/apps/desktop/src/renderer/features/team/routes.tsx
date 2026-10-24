@@ -36,7 +36,8 @@ export const teamRoute: RouteObject = {
       errorElement: <RouteErrorFallback variant="section" />,
       children: [
         { index: true, element: <Navigate to="inbox" replace /> },
-        { path: 'inbox', element: <InboxPage /> },
+        // 收件箱右侧用嵌套路由嵌任务详情（inbox/IssueDetailEmbed）
+        { path: 'inbox/*', element: <InboxPage /> },
         { path: 'my-issues', element: <MyIssuesPage /> },
         { path: 'chat', element: <ChatPage /> },
         { path: 'issues', element: <IssuesPage /> },

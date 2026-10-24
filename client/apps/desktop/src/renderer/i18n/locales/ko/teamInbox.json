@@ -1,1 +1,154 @@
-{}
+{
+  "page": {
+    "title": "받은편지함"
+  },
+  "menu": {
+    "more": "받은편지함 작업",
+    "mark_all_read": "모두 읽음으로 표시",
+    "archive_all": "모두 보관",
+    "archive_all_read": "읽은 항목 모두 보관",
+    "archive_completed": "완료된 작업 알림 보관"
+  },
+  "filters": {
+    "tooltip": "받은편지함 필터",
+    "unread_only": "읽지 않은 항목만",
+    "status": "상태",
+    "priority": "우선순위",
+    "from": "보낸 사람",
+    "clear": "필터 지우기",
+    "empty": "필터에 맞는 알림이 없습니다"
+  },
+  "context_menu": {
+    "mark_read": "읽음으로 표시",
+    "mark_unread": "읽지 않음으로 표시",
+    "archive": "보관",
+    "unarchive": "보관 해제"
+  },
+  "list": {
+    "empty": "알림이 없습니다",
+    "archived_title": "보관됨",
+    "archived_empty": "보관된 알림이 없습니다",
+    "archive_tooltip": "보관",
+    "unarchive_tooltip": "보관 해제",
+    "actions_aria": "알림 작업",
+    "system": "시스템",
+    "time": {
+      "just_now": "방금",
+      "minutes": "{{count}}분",
+      "hours": "{{count}}시간",
+      "days": "{{count}}일"
+    }
+  },
+  "detail": {
+    "select_prompt": "알림을 선택하면 자세히 볼 수 있습니다",
+    "empty": "받은편지함이 비어 있습니다",
+    "open_issue": "작업 열기"
+  },
+  "types": {
+    "issue_assigned": "할당됨",
+    "issue_subscribed": "구독함",
+    "unassigned": "할당 해제됨",
+    "assignee_changed": "담당자 변경됨",
+    "status_changed": "상태 변경됨",
+    "priority_changed": "우선순위 변경됨",
+    "start_date_changed": "시작일 변경됨",
+    "due_date_changed": "마감일 변경됨",
+    "new_comment": "새 댓글",
+    "mentioned": "나를 멘션함",
+    "review_requested": "리뷰 요청",
+    "task_completed": "실행 완료",
+    "task_failed": "실행 실패",
+    "agent_blocked": "디지털 직원 막힘",
+    "agent_completed": "디지털 직원 완료",
+    "reaction_added": "반응 추가",
+    "quick_create_done": "디지털 직원으로 생성",
+    "quick_create_failed": "디지털 직원으로 생성 실패",
+    "quick_create_unconfirmed": "생성 결과 미확인",
+    "autopilot_paused": "자동화 일시 중지",
+    "autopilot_quota_exceeded": "자동화 실행 횟수 소진",
+    "children_done": "하위 작업 모두 종료"
+  },
+  "labels": {
+    "set_status_to": "상태 변경:",
+    "set_priority_to": "우선순위 변경:",
+    "assigned_to": "{{name}}에게 할당",
+    "removed_assignee": "담당자 해제",
+    "set_start_date_to": "시작일을 {{date}}(으)로 설정",
+    "removed_start_date": "시작일 삭제",
+    "set_due_date_to": "마감일을 {{date}}(으)로 설정",
+    "removed_due_date": "마감일 삭제",
+    "reacted_to_comment": "내 댓글에 {{emoji}} 반응",
+    "reacted_to_issue": "내 작업에 {{emoji}} 반응",
+    "children_done_stage": "{{stage}}단계 하위 작업이 모두 종료됨"
+  },
+  "statuses": {
+    "backlog": "백로그",
+    "todo": "할 일",
+    "in_progress": "진행 중",
+    "in_review": "검토 중",
+    "blocked": "막힘",
+    "done": "완료",
+    "cancelled": "취소됨"
+  },
+  "priorities": {
+    "urgent": "긴급",
+    "high": "높음",
+    "medium": "보통",
+    "low": "낮음",
+    "none": "우선순위 없음"
+  },
+  "errors": {
+    "mark_read_failed": "읽음으로 표시하지 못했습니다",
+    "mark_unread_failed": "읽지 않음으로 표시하지 못했습니다",
+    "archive_failed": "보관하지 못했습니다",
+    "unarchive_failed": "보관 해제하지 못했습니다",
+    "mark_all_read_failed": "모두 읽음으로 표시하지 못했습니다",
+    "archive_all_failed": "모두 보관하지 못했습니다",
+    "archive_all_read_failed": "읽은 항목을 보관하지 못했습니다",
+    "archive_completed_failed": "완료된 항목을 보관하지 못했습니다"
+  },
+  "subscribe": {
+    "subscribe": "구독",
+    "unsubscribe": "구독 취소",
+    "unsubscribe_this": "이 작업 구독 취소",
+    "unsubscribe_subtree": "이 작업과 하위 작업 구독 취소",
+    "unsubscribe_subtree_succeeded": "이 작업과 하위 작업의 구독을 취소했습니다.",
+    "failed": "구독을 변경하지 못했습니다",
+    "subscribers": "구독자",
+    "add_placeholder": "구독자 변경…",
+    "no_results": "결과 없음",
+    "members_group": "멤버",
+    "employees_group": "디지털 직원"
+  },
+  "settings": {
+    "title": "받은편지함 알림",
+    "description": "끈 종류의 변경도 작업에는 그대로 남고, 받은편지함에만 들어오지 않습니다.",
+    "failed": "알림 설정을 변경하지 못했습니다",
+    "groups": {
+      "assignments": {
+        "label": "할당",
+        "description": "작업에 할당되거나 할당 해제될 때"
+      },
+      "status_changes": {
+        "label": "상태 변경",
+        "description": "구독 중인 작업의 상태가 바뀔 때"
+      },
+      "comments": {
+        "label": "댓글",
+        "description": "구독 중인 작업에 새 댓글이 달릴 때"
+      },
+      "mentions": {
+        "label": "멘션",
+        "description": "누군가 나를 @ 멘션할 때 (@all, @스쿼드 포함)"
+      },
+      "updates": {
+        "label": "우선순위와 날짜",
+        "description": "구독 중인 작업의 우선순위·시작일·마감일이 바뀔 때"
+      },
+      "agent_activity": {
+        "label": "디지털 직원 활동",
+        "description": "디지털 직원 실행이 실패할 때"
+      }
+    }
+  }
+}
