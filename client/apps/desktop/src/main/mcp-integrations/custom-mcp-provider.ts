@@ -36,6 +36,7 @@ import type {
 } from '@cindy/maker-core';
 
 import type { CustomMcpConfig } from '../maker-host/custom-mcp-store.js';
+import type { AppServerConfig } from '../mcp-apps/connection.js';
 
 /**
  * 把 MCP id 规整成合法且**对不同 id 单射**的 env var 名。
@@ -100,6 +101,25 @@ export class CustomMcpProvider implements McpProvider {
   /** 供装配层按 transport 筛选(比如挑出 stdio 类型去接 AWB 字节隧道),不用为此另建一份名单。 */
   get transport(): CustomMcpConfig['transport'] {
     return this.config.transport;
+  }
+
+  /**
+   * 远程(http/sse)MCP 由 Main 的 MCP Apps Host 连接:AWB 会话经桌面字节隧道
+   * (customMcpStream)访问 Host 的 SDK facade,工具返回 `ui://` 资源时在聊天里出卡片,
+   * 认证头留在 Main,不下发给执行节点。
+   */
+  get supportsApps(): boolean {
+    return this.config.transport !== 'stdio';
+  }
+
+  appServerConfig(): AppServerConfig {
+    if (this.config.transport === 'stdio') throw new Error('stdio MCP has no App server config');
+    return {
+      id: this.config.id,
+      url: this.config.url ?? '',
+      transport: this.config.transport,
+      headers: this.buildHeaders(),
+    };
   }
 
   /** 合成 Claude 端使用的 headers(用户 headers + 可选 Bearer)。 */

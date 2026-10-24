@@ -650,7 +650,11 @@ import { findLatestAssistantTranscriptUuid } from './latestAssistantTranscriptUu
 import {
   installDesktopInteractionHandler,
   installInteractionLifecycleObserver,
+  requestHostInteraction,
 } from './interactionRouter.js';
+import { registerMcpAppsIpc } from '../mcp-apps/ipc.js';
+import { createAppMessageSender } from '../mcp-apps/messageSender.js';
+import { mcpAppModelContext } from '../mcp-apps/runtime.js';
 import { registerMakerMessageDeleteHandler } from './messageDeleteHandler.js';
 import {
   cleanupOrphanedTempAttachments,
@@ -12076,9 +12080,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const steerLanguageNote = shouldPrependMobileClientPromptNote(normalized, sess.agentKind)
       ? buildUiLanguageErrorNote(turnUiLanguageFromSendOpts(so, getResolvedMainLocale()))
       : null;
-    const steerPayload = steerLanguageNote
+    const withSteerLanguageNote = steerLanguageNote
       ? prependNoteToWireUserMessage(withSteerNote as HandoffWireMessage, steerLanguageNote)
       : withSteerNote;
+    // 插话同样带上 MCP App 卡片留下的上下文;投递前复核,投递成功才消费。
+    const appContext = shouldPrependMobileClientPromptNote(normalized, sess.agentKind)
+      ? await mcpAppModelContext(sessionId)
+      : undefined;
+    const steerPayload = appContext?.text
+      ? prependNoteToWireUserMessage(withSteerLanguageNote as HandoffWireMessage, appContext.text)
+      : withSteerLanguageNote;
     try {
       const remote = isDeviceLinkInvoke();
       assertRemoteInputClearNotInFlight(sessionId, remote);
@@ -12098,11 +12109,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         ...(restoredSteerIntent !== undefined
           ? { [AUTO_REVIEW_USER_INTENT]: restoredSteerIntent }
           : {}),
+        ...(appContext?.text ? { beforeProviderStart: () => appContext.assertCurrent() } : {}),
         logTitle: meta?.title,
         messageUuid: so.messageUuid,
         userName: so.userName,
         signal: so.signal,
       });
+      appContext?.consume();
       log.info('steer: delivered', { sessionId, agentKind: sess.agentKind });
     } catch (err) {
       const messageText = err instanceof Error ? err.message : String(err);
@@ -12124,6 +12137,38 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       throwIpcError('INTERNAL', messageText);
     }
   };
+
+  // MCP App cards: `ui/message` from a card reaches its task like other Main-originated
+  // input (queued behind a running turn; a closed task resumes with its stored
+  // permission mode). Tool calls a card makes use the ordinary permission card.
+  registerMcpAppsIpc(
+    createAppMessageSender({
+      sendToSession: ({ sessionId, message, persistedContent }) =>
+        sendToSessionInternal({
+          targetSessionId: sessionId,
+          message,
+          persistedContent,
+          resumeWithStoredPermissionMode: true,
+        }),
+    }),
+    async (sessionId, request, signal) => {
+      const session = maker.getSession(sessionId) ?? { id: sessionId, setInteractionListener: () => {} };
+      installDesktopInteractionListener(session);
+      // A card closed mid-approval cancels the request; take its card down too.
+      const dismiss = () => {
+        const pending = clearPendingInteraction(request.requestId);
+        if (!pending) return;
+        pending.resolve({ kind: 'permission', behavior: 'deny', reason: 'cancelled' });
+        dismissRendererInteraction(pending, request.requestId, 'cancelled', 'deny');
+      };
+      signal.addEventListener('abort', dismiss, { once: true });
+      try {
+        return await requestHostInteraction(session, request, signal);
+      } finally {
+        signal.removeEventListener('abort', dismiss);
+      }
+    },
+  );
 
   // AWB sessions use the same send path as local/SSH: maker Session →
   // remoteCcQueryFactory (AWB branch) → cc-mgr.

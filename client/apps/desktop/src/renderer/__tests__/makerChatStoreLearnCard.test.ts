@@ -155,3 +155,49 @@ describe('agent switch 历史投影', () => {
     expect(card?.systemCardData).toMatchObject({ resumed: true });
   });
 });
+
+describe('MCP App read-only history', () => {
+  it.each(['owner', 'guest', 'pending'])(
+    'keeps public text and titles for %s card history',
+    async (audience) => {
+      const id = sid('mcp-app-history');
+      const text = audience === 'pending' ? '' : 'Saved form result';
+      transportMocks.listMessages.mockResolvedValueOnce([
+        {
+          id: 'app-row',
+          clientId: 'app-card',
+          sessionId: id,
+          role: 'assistant',
+          createdAt: Date.now(),
+          content:
+            audience !== 'owner'
+              ? { mcpAppHistory: { version: 1, title: 'Saved form', text } }
+              : {
+                  mcpApp: {
+                    version: 1,
+                    serverId: 'example',
+                    serverRevision: 'revision',
+                    resourceUri: 'ui://example/app',
+                    tool: { name: 'draft', title: 'Saved form', inputSchema: { type: 'object' } },
+                    arguments: {},
+                    result: {
+                      content: [{ type: 'text', text: 'Saved form result' }],
+                      _meta: { private: 'view-only' },
+                    },
+                  },
+                },
+          agentMeta: { mcpApp: true },
+        },
+      ] as never);
+      makerChatStore.ensureInitialMessages(id);
+      await vi.waitFor(() => expect(makerChatStore.getSnapshot(id).historyLoaded).toBe(true));
+      expect(makerChatStore.getSnapshot(id).messages[0]).toMatchObject({
+        systemCardType: 'mcp-app',
+        systemCardData: { title: 'Saved form', fallbackText: text },
+      });
+      expect(
+        JSON.stringify(makerChatStore.getSnapshot(id).messages[0].systemCardData),
+      ).not.toContain('view-only');
+    },
+  );
+});

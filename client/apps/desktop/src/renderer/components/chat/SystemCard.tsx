@@ -47,6 +47,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface SystemCardProps {
   cardType:
+    | 'mcp-app'
     | 'help'
     | 'cost'
     | 'context'

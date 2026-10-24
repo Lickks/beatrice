@@ -987,7 +987,7 @@ export function getMaker(): Maker {
     });
     // AWB/SSH 会话里用户自定义的本机命令(stdio)类型 MCP:同一份 claudeMcpProviders
     // 数组按 transport 筛出来的 CustomMcpProvider 既是"这个 id 存在"的事实源
-    // (awb-cc.ts 的 listAwbCustomStdioMcpIds),也是"真正该 spawn 什么命令"的
+    // (awb-cc.ts 的 listAwbTunneledCustomMcpIds),也是"真正该 spawn 什么命令"的
     // 事实源(customMcpStream.ts 的 resolver)——两处读同一个数组、同一次刷新,
     // 不会漂。dummy context 里的字段对 stdio 分支的 toClaudeSdkConfig 未使用。
     const findStdioCustomMcpProvider = (name: string): CustomMcpProvider | undefined =>

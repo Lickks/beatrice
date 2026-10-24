@@ -23,6 +23,7 @@ import {
   type SQL,
 } from 'drizzle-orm';
 import { createId } from '@paralleldrive/cuid2';
+import { projectMcpAppContent } from '@cindy/maker-shared/mcp-apps';
 
 import { getDbClient } from '../client/current';
 import { latestVisiblePreviewRow } from '../latestMessageText';
@@ -720,7 +721,11 @@ export function broadcastMessageRow(
   msg: Message,
   ownerScope?: DataOwnerBroadcastScope | null,
 ): void {
-  broadcastOwnedPayload('local-db:messages:created', { sessionId, message: msg }, ownerScope);
+  // Main-created rows may bypass the DB mapper. Never broadcast View-only data
+  // to top-level renderers.
+  const content = projectMcpAppContent(msg.content, msg.agentMeta?.mcpApp === true);
+  const message = content === msg.content ? msg : { ...msg, content };
+  broadcastOwnedPayload('local-db:messages:created', { sessionId, message }, ownerScope);
 }
 
 export interface MessageDeletedPayload {

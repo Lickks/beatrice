@@ -43,9 +43,11 @@ beforeEach(() => {
   setCustomStdioMcpResolver(() => undefined);
 });
 
+const ID = { agentKind: 'claude-code', workingDir: '' } as const;
+
 describe('handleDesktopMcpStream', () => {
   it('HOST_NOT_READY when the server id has no registered stdio config', async () => {
-    const result = await handleDesktopMcpStream({ sessionId: 's1', server: 'ghost', op: 'pull' });
+    const result = await handleDesktopMcpStream({ sessionId: 's1', server: 'ghost', op: 'pull' }, ID);
     expect(result).toEqual({
       ok: false,
       errorCode: 'HOST_NOT_READY',
@@ -55,20 +57,20 @@ describe('handleDesktopMcpStream', () => {
 
   it('push writes to the real process stdin, pull reads its real stdout — round trip through an actual child process', async () => {
     useEchoServer();
-    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'hello' });
-    const result = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'pull' });
+    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'hello' }, ID);
+    const result = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'pull' }, ID);
     expect(result).toEqual({ ok: true, op: 'pull', line: 'echo:hello' });
     disposeCustomMcpStreamSession('s1');
   });
 
   it('buffers multiple lines emitted before any pull arrives (FIFO)', async () => {
     useEchoServer();
-    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'one' });
-    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'two' });
+    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'one' }, ID);
+    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'two' }, ID);
     // 给子进程一点时间把两行都吐出来，再开始 pull —— 不然可能只吐了第一行。
     await new Promise((r) => setTimeout(r, 200));
-    const first = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'pull' });
-    const second = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'pull' });
+    const first = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'pull' }, ID);
+    const second = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'pull' }, ID);
     expect(first).toEqual({ ok: true, op: 'pull', line: 'echo:one' });
     expect(second).toEqual({ ok: true, op: 'pull', line: 'echo:two' });
     disposeCustomMcpStreamSession('s1');
@@ -80,6 +82,7 @@ describe('handleDesktopMcpStream', () => {
     // 所以永远吐不出一行，pull 应该等到超时后返回 line: null，而不是挂起或报错。
     const result = await handleDesktopMcpStream(
       { sessionId: 's1', server: 'echo-server', op: 'pull' },
+      ID,
       { pullWaitMs: 50 },
     );
     expect(result).toEqual({ ok: true, op: 'pull', line: null });
@@ -88,29 +91,29 @@ describe('handleDesktopMcpStream', () => {
 
   it('stderr never leaks into a pulled line — it is diagnostic noise, not protocol content', async () => {
     useEchoServer();
-    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: '__stderr__' });
-    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'real' });
+    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: '__stderr__' }, ID);
+    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'real' }, ID);
     await new Promise((r) => setTimeout(r, 200));
-    const result = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'pull' });
+    const result = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'pull' }, ID);
     expect(result).toEqual({ ok: true, op: 'pull', line: 'echo:real' });
     disposeCustomMcpStreamSession('s1');
   });
 
   it('reports STREAM_CLOSED once the real process exits, for both push and pull', async () => {
     useEchoServer();
-    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: '__exit__' });
+    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: '__exit__' }, ID);
     // exit 事件是异步冒泡的，给它一点时间标记 closed。
     await new Promise((r) => setTimeout(r, 200));
-    const pullResult = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'pull' });
+    const pullResult = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'pull' }, ID);
     expect(pullResult).toEqual({ ok: false, errorCode: 'STREAM_CLOSED', message: expect.any(String) });
-    const pushResult = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'x' });
+    const pushResult = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'x' }, ID);
     expect(pushResult).toEqual({ ok: false, errorCode: 'STREAM_CLOSED', message: expect.any(String) });
     disposeCustomMcpStreamSession('s1');
   });
 
   it('a command that cannot start is reported as STREAM_CLOSED and logged, not silently dropped', async () => {
     setCustomStdioMcpResolver((name) => (name === 'ghost-cmd' ? { command: 'acc-no-such-command-xyz' } : undefined));
-    const result = await handleDesktopMcpStream({ sessionId: 's-missing', server: 'ghost-cmd', op: 'pull' });
+    const result = await handleDesktopMcpStream({ sessionId: 's-missing', server: 'ghost-cmd', op: 'pull' }, ID);
     expect(result).toEqual({ ok: false, errorCode: 'STREAM_CLOSED', message: expect.stringContaining('本机进程启动失败') });
     expect(logWarn).toHaveBeenCalledWith(
       'custom stdio mcp failed to start',
@@ -121,21 +124,21 @@ describe('handleDesktopMcpStream', () => {
 
   it('disposeCustomMcpStreamSession kills the process and a later call spawns a fresh one', async () => {
     useEchoServer();
-    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'first' });
+    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'first' }, ID);
     disposeCustomMcpStreamSession('s1');
     // 新会话(或同一 sessionId 重新连)——不该复用已经被杀掉的旧进程。
-    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'second' });
-    const result = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'pull' });
+    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'second' }, ID);
+    const result = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'pull' }, ID);
     expect(result).toEqual({ ok: true, op: 'pull', line: 'echo:second' });
     disposeCustomMcpStreamSession('s1');
   });
 
   it('sessions are isolated — disposing one session does not touch another session using the same server id', async () => {
     useEchoServer();
-    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'a' });
-    await handleDesktopMcpStream({ sessionId: 's2', server: 'echo-server', op: 'push', line: 'b' });
+    await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'a' }, ID);
+    await handleDesktopMcpStream({ sessionId: 's2', server: 'echo-server', op: 'push', line: 'b' }, ID);
     disposeCustomMcpStreamSession('s1');
-    const result = await handleDesktopMcpStream({ sessionId: 's2', server: 'echo-server', op: 'pull' });
+    const result = await handleDesktopMcpStream({ sessionId: 's2', server: 'echo-server', op: 'pull' }, ID);
     expect(result).toEqual({ ok: true, op: 'pull', line: 'echo:b' });
     disposeCustomMcpStreamSession('s2');
   });

@@ -10,6 +10,7 @@
 import { DEFAULT_DRAFT_SESSION_TITLE } from '@cindy/maker-shared/session-title';
 import { stripInternalWebCitations } from '@cindy/maker-shared/internal-citation';
 import { richAnswerText } from '@cindy/maker-shared/rich-answer';
+import { projectMcpAppContent } from '@cindy/maker-shared/mcp-apps';
 import { markdownPreviewText } from '../../shared/markdownPreviewText.js';
 
 import type {
@@ -282,7 +283,7 @@ export function messageToCamel(row: MessageRow): Message {
     clientId: row.clientId,
     sessionId: row.sessionId,
     role: row.role as MessageRole,
-    content,
+    content: projectMcpAppContent(content, agentMeta?.mcpApp === true),
     toolUseId: row.toolUseId,
     agentMeta,
     agentKind: (row.agentKind as 'cc' | 'codex' | 'pi' | null) ?? null,

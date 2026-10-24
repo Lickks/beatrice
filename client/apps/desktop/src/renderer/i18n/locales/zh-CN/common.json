@@ -10395,5 +10395,13 @@
     "openVideoSource": "打开原视频",
     "calculationUnavailable": "此项暂时无法计算。",
     "incomplete": "部分内容未能显示。"
+  },
+  "mcpApps": {
+    "retry": "重新加载",
+    "loadFailed": "应用加载失败。请检查连接后重新加载。",
+    "updateRequired": "这台电脑暂不支持 MCP Apps，请更新电脑上的 Beatrice 后再试。",
+    "appName": "MCP App",
+    "cardTitle": "{{title}} · $t(mcpApps.appName)",
+    "exitFullscreen": "退出全屏"
   }
 }

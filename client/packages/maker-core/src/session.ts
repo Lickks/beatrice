@@ -796,7 +796,10 @@ export class Session {
     }
   }
 
-  async steer(message: UserMessage | string, opts?: SendOptions): Promise<void> {
+  async steer(
+    message: UserMessage | string,
+    opts?: SendOptions & Pick<SessionSendOptions, 'beforeProviderStart'>,
+  ): Promise<void> {
     const msg: UserMessage = typeof message === 'string'
       ? { type: 'user', content: message }
       : message;
@@ -808,8 +811,18 @@ export class Session {
     if (!this.handle.isTurnRunning?.()) {
       throw new Error(`Session ${this.id} has no active turn to steer`);
     }
+    const { beforeProviderStart, ...handleOpts } = opts ?? {};
+    // Host grants (MCP App cards) must still hold right before delivery. Keep the
+    // private authorization hook out of provider options.
+    if (beforeProviderStart) {
+      await beforeProviderStart();
+      this.ensureActive();
+      if (!this.handle.isTurnRunning?.()) {
+        throw new Error(`Session ${this.id} has no active turn to steer`);
+      }
+    }
     this.startEventLoopIfNeeded();
-    return await this.handle.steer(msg, opts);
+    return await this.handle.steer(msg, handleOpts);
   }
 
   async abort(): Promise<void> {

@@ -67,6 +67,7 @@ import {
   disposeCustomMcpStreamSession,
   handleDesktopMcpStream,
 } from '../mcp-integrations/customMcpStream.js';
+import { appServerIds } from '../mcp-apps/runtime.js';
 
 const log = createLogger('maker-host/awb-cc');
 
@@ -147,9 +148,15 @@ export function setAwbCustomStdioMcpIds(getter: () => readonly string[]): void {
   getAwbCustomStdioMcpIds = getter;
 }
 
-/** codex-cc.ts 读同一份列表 —— 两个引擎必须看到完全相同的一组自定义本机 MCP。 */
-export function listAwbCustomStdioMcpIds(): readonly string[] {
-  return getAwbCustomStdioMcpIds();
+/**
+ * 经桌面字节隧道交给执行节点的全部自定义 MCP:本机命令(stdio)那一组,加上远程
+ * (http/sse)那一组——后者由 Main 的 MCP Apps Host 连上游(mcp-apps/runtime 的
+ * appServerIds),工具返回 `ui://` 资源时聊天里出交互卡片,认证头也不再下发给节点。
+ *
+ * codex-cc.ts 读同一份列表 —— 两个引擎必须看到完全相同的一组自定义 MCP。
+ */
+export function listAwbTunneledCustomMcpIds(): readonly string[] {
+  return [...new Set([...getAwbCustomStdioMcpIds(), ...appServerIds()])];
 }
 
 /**
@@ -567,12 +574,12 @@ export async function openAwbCcQueryFactory(opts: {
     makerMemoryEnabled: opts.makerMemoryEnabled === true,
   });
 
-  // 用户自定义的本机命令(stdio)类型 MCP:通用 provider 管线(buildMcpServers)
-  // 已经把它们的原始配置(真实 command/args/env)写进了 incomingMcp——那条配置
-  // 假设"运行在跟目标应用同一台机器上",原样交给执行节点会在容器里 spawn 一个
-  // 连不到用户任何东西的空进程。这里按 id 覆写成回连型代理 bundle 调用,和内置
-  // 七个能力走同一条通道,只是"配了就生效",不需要额外开关。
-  for (const id of getAwbCustomStdioMcpIds()) {
+  // 用户自定义 MCP:通用 provider 管线(buildMcpServers)已经把它们的原始配置写进了
+  // incomingMcp。本机命令(stdio)那条假设"运行在跟目标应用同一台机器上",原样交给
+  // 执行节点会在容器里 spawn 一个连不到用户任何东西的空进程;远程(http/sse)那条
+  // 要由桌面的 MCP Apps Host 连接才能出交互卡片。这里按 id 覆写成回连型代理 bundle
+  // 调用,和内置七个能力走同一条通道,只是"配了就生效",不需要额外开关。
+  for (const id of listAwbTunneledCustomMcpIds()) {
     incomingMcp[id] = {
       type: 'stdio',
       command: BEATRICE_PROXY_NODE_BIN,
@@ -664,9 +671,10 @@ export async function openAwbCcQueryFactory(opts: {
         // 里的 root-only toolGuards 在派发前就拒掉;能透传到这里的调用来自根代理。
         rootCallerAttested: true,
       }),
-    // 用户自定义本机 MCP 的原样字节隧道。不需要会话身份(workingDir / agentKind
-    // 等)——真正 spawn 哪条本机命令只看 server 这个自定义 MCP id 本身。
-    onMcpStream: handleDesktopMcpStream,
+    // 用户自定义 MCP 的原样字节隧道。stdio 那一组 spawn 哪条本机命令只看 server id;
+    // 远程那一组由 MCP Apps Host 的 facade 回答,卡片按会话落库,要会话身份。
+    onMcpStream: (params) =>
+      handleDesktopMcpStream(params, { agentKind: 'claude-code', workingDir: cwd ?? '' }),
   });
 
   if (modelForDaemon) writeAwbCcAppliedModel(sessionId, modelForDaemon);

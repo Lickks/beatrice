@@ -64,7 +64,7 @@ vi.mock('../awb-cc.js', () => ({
     '--scope',
     scopeKey,
   ],
-  listAwbCustomStdioMcpIds: listCustomStdioMcpIdsMock,
+  listAwbTunneledCustomMcpIds: listCustomStdioMcpIdsMock,
   requireAwbClient: () => ({ rpc: rpcMock }),
 }));
 

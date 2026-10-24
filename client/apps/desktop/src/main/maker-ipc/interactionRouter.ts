@@ -160,6 +160,19 @@ class SessionInteractionRouter {
     };
   }
 
+  /** Host-initiated request (no Agent turn): same surface, cancelled by `signal`. */
+  async request(request: InteractionRequest, signal: AbortSignal): Promise<InteractionDecision> {
+    if (signal.aborted) return safeDecision(request, 'interaction_aborted');
+    const onAbort = () =>
+      this.pending.get(request.requestId)?.cancel(safeDecision(request, 'interaction_aborted'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      return await this.dispatch(request);
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+
   private async dispatch(request: InteractionRequest): Promise<InteractionDecision> {
     if (this.pending.has(request.requestId)) {
       return safeDecision(request, 'duplicate_request_id');
@@ -237,6 +250,15 @@ export function installDesktopInteractionHandler(
   handler: InteractionHandler,
 ): void {
   routerFor(session).setDesktopHandler(handler);
+}
+
+/** Host permissions (MCP App tool calls) use the same cards as Agent permissions. */
+export function requestHostInteraction(
+  session: InteractionSession,
+  request: InteractionRequest,
+  signal: AbortSignal,
+): Promise<InteractionDecision> {
+  return routerFor(session).request(request, signal);
 }
 
 export function installInteractionLifecycleObserver(

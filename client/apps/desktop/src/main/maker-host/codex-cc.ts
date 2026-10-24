@@ -26,7 +26,7 @@ import {
   BEATRICE_SSH_NODE_BIN,
   PROXIED_DESKTOP_CAPABILITIES,
   beatriceMemoryMcpArgs,
-  listAwbCustomStdioMcpIds,
+  listAwbTunneledCustomMcpIds,
   requireAwbClient,
 } from './awb-cc.js';
 import {
@@ -186,11 +186,11 @@ export function buildAwbCodexMcpServersConfig(opts: {
       capability,
     ]);
   }
-  // 用户自定义的本机命令(stdio)类型 MCP:与 awb-cc.ts 同一份 id 列表、同一条
+  // 用户自定义 MCP(本机命令 + 远程 http/sse):与 awb-cc.ts 同一份 id 列表、同一条
   // 回连型代理 bundle 通道——"配了就生效",不需要额外开关。原因与 Claude 那侧
-  // 完全一样:用户填的是真实本机命令(假设跟目标应用同一台机器),执行节点
-  // 摸不到用户的 Blender,必须换成代理 bundle 调用。
-  for (const id of listAwbCustomStdioMcpIds()) {
+  // 完全一样:本机命令要在用户电脑上跑;远程 MCP 由桌面的 MCP Apps Host 连接,
+  // 工具返回 `ui://` 资源时聊天里出交互卡片。
+  for (const id of listAwbTunneledCustomMcpIds()) {
     addCallbackServer(id, BEATRICE_PROXY_NODE_BIN, [BEATRICE_PROXY_BUNDLE_PATH, '--server', id]);
   }
   return config;
@@ -292,9 +292,10 @@ export async function openAwbCodexSession(opts: {
           agentKind: 'codex',
           remoteHostId: opts.remoteHostId,
         }),
-      // 用户自定义本机 MCP 的原样字节隧道,与 Claude 那侧完全一样,不需要会话
-      // 身份 —— 真正 spawn 哪条本机命令只看 server 这个自定义 MCP id 本身。
-      onMcpStream: handleDesktopMcpStream,
+      // 用户自定义 MCP 的原样字节隧道,与 Claude 那侧完全一样;远程 MCP 的卡片按
+      // 会话落库,要会话身份。
+      onMcpStream: (params) =>
+        handleDesktopMcpStream(params, { agentKind: 'codex', workingDir: opts.workingDir }),
     });
     callbackBridges.set(opts.sessionId, bridge);
     callbackEnv = bridge.env;

@@ -23,6 +23,7 @@ import {
 } from '../maker-host/custom-mcp-store.js';
 import { readCustomMcpToken } from '../secrets/providerSecretStore.js';
 import { CustomMcpProvider } from './custom-mcp-provider.js';
+import { registerAppServer, resetAppServers, clearAppServerConfigs } from '../mcp-apps/runtime.js';
 
 const log = createLogger('custom-mcp-registry');
 
@@ -42,6 +43,7 @@ export function registerCustomMcpArrays(...arrays: McpProvider[][]): void {
 /** 清空注册表（切账号 / resetMaker 时调用，防止旧数组引用残留）。 */
 export function resetCustomMcpRegistry(): void {
   registeredArrays.length = 0;
+  resetAppServers();
 }
 
 /**
@@ -96,6 +98,9 @@ export async function refreshCustomMcpProviders(): Promise<void> {
     });
     return;
   }
+  // Saved endpoint changes revoke open Views, while existing Agent calls retain their snapshot.
+  clearAppServerConfigs();
+  const installed = new Set<string>();
   for (const arr of registeredArrays) {
     // 原地移除旧的 custom provider,再追加新的一批(不换数组引用)。
     for (let i = arr.length - 1; i >= 0; i--) {
@@ -131,6 +136,14 @@ export async function refreshCustomMcpProviders(): Promise<void> {
         continue;
       }
       arr.push(provider);
+      installed.add(provider.name);
+    }
+  }
+  // Remote (http/sse) custom MCPs are served by the MCP Apps Host in Main; AWB
+  // sessions reach that facade through the desktop byte tunnel (customMcpStream).
+  for (const provider of providers) {
+    if (installed.has(provider.name) && provider.supportsApps) {
+      registerAppServer(provider.name, () => provider.appServerConfig());
     }
   }
   log.info('custom mcp providers refreshed', {

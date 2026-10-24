@@ -43,6 +43,7 @@ import {
   SCHEDULED_MODES_CHANGED_MESSAGE,
   type AutoReviewHistoryMessage,
 } from './autoReviewUserIntent.js';
+import { mcpAppModelContext } from '../mcp-apps/runtime.js';
 
 type CreateOpts = MakerSessionCreateOpts;
 
@@ -1009,9 +1010,17 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       const uiLanguageNote = shouldPrependMobileClientPromptNote(normalized, sess.agentKind)
         ? buildUiLanguageErrorNote(turnUiLanguageFromSendOpts(so, getResolvedMainLocale()))
         : null;
-      const outgoing = uiLanguageNote
+      const withUiLanguageNote = uiLanguageNote
         ? prependNoteToWireUserMessage(withMobileNote as HandoffWireMessage, uiLanguageNote)
         : withMobileNote;
+      // MCP App 卡片经 ui/update-model-context 留下的最新上下文:只进 wire,不进历史;
+      // 派发前复核卡片仍有效,被接受后才消费,失败留给下一次发送。
+      const appContext = shouldPrependMobileClientPromptNote(normalized, sess.agentKind)
+        ? await mcpAppModelContext(sessionId)
+        : undefined;
+      const outgoing = appContext?.text
+        ? prependNoteToWireUserMessage(withUiLanguageNote as HandoffWireMessage, appContext.text)
+        : withUiLanguageNote;
       const meta = await metaRead;
       let persistUserMessage = readPersistUserMessageOption(so);
       // coordinator 派发时从落库正文取出的用户原文；只有它能证明是用户本人此刻写下的。
@@ -1162,6 +1171,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
             ? { [AUTO_REVIEW_USER_INTENT]: restoredAutoReviewIntent }
             : {}),
           ...(resolveScheduledIntent ? { resolveAutoReviewUserIntent: resolveScheduledIntent } : {}),
+          ...(appContext?.text ? { beforeProviderStart: () => appContext.assertCurrent() } : {}),
           logTitle: meta?.title,
           messageUuid: so.messageUuid,
           userName: so.userName,
@@ -1301,6 +1311,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         });
         sendAccepted = sendResult.accepted;
         if (sendAccepted) {
+          appContext?.consume();
           cleanupAfterAcceptance?.();
           await cleanupAcceptedNonPersistedMaterialization();
         } else {

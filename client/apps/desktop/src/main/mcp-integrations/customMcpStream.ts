@@ -12,6 +12,11 @@
  * 子进程的 stdin;子进程 stdout 吐出的每一行,纯壳靠不断 pull(长轮询,见
  * {@link MCP_STREAM_PULL_TIMEOUT_MS})取回去回给 Claude。协议内容完全不解释,
  * 保真度等于本机直连。
+ *
+ * 用户自定义的远程(http/sse)MCP 走同一条隧道,只是另一端不是子进程,而是 Main
+ * 里 MCP Apps Host 的 SDK facade(mcp-apps/serverProxy.ts):桌面连上游、认证头留在
+ * Main,工具返回 `ui://` 资源时 Host 存卡片、聊天里渲染交互卡片——AWB 的 Claude
+ * 与 Codex 会话因此和本地会话一样能出 MCP App 卡片。
  */
 
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -23,6 +28,13 @@ import readline from 'node:readline';
 import spawn from 'cross-spawn';
 
 import { MCP_STREAM_PULL_TIMEOUT_MS, type McpStreamParams, type McpStreamResult } from '@cindy/maker-cc-manager';
+import type { AgentKind, McpProviderContext } from '@cindy/maker-core';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { JSONRPCMessageSchema, type JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
+
+import { readAppServer } from '../mcp-apps/runtime.js';
+import { createAppServerProxy } from '../mcp-apps/serverProxy.js';
 
 import { createLogger } from '../logger.js';
 
@@ -55,7 +67,10 @@ interface PendingPull {
 }
 
 interface StreamEntry {
-  child: ChildProcessWithoutNullStreams;
+  /** 把纯壳转来的一行交给另一端(子进程 stdin 或进程内 facade)。 */
+  write(line: string): void;
+  /** 会话结束时收掉另一端(杀子进程 / 关 facade)。 */
+  kill(): void;
   /** 子进程已经吐出、还没被 pull 走的行(FIFO)。纯壳是串行 pull 的,正常不会攒多条。 */
   pending: string[];
   /** 当前正等待"下一行"的 pull 请求,同一时刻至多一个。 */
@@ -90,7 +105,18 @@ function spawnEntry(sessionId: string, server: string, config: CustomStdioMcpCon
     env: { ...process.env, ...(config.env ?? {}) },
     stdio: ['pipe', 'pipe', 'pipe'],
   }) as ChildProcessWithoutNullStreams;
-  const entry: StreamEntry = { child, pending: [], waiter: null, closed: false, closeReason: '' };
+  const entry: StreamEntry = {
+    write: (line) => {
+      child.stdin.write(line + '\n');
+    },
+    kill: () => {
+      child.kill();
+    },
+    pending: [],
+    waiter: null,
+    closed: false,
+    closeReason: '',
+  };
 
   const rl = readline.createInterface({ input: child.stdout });
   rl.on('line', (line) => {
@@ -123,14 +149,98 @@ function spawnEntry(sessionId: string, server: string, config: CustomStdioMcpCon
   return entry;
 }
 
-/** 取(或建)一个会话+server 对应的真实子进程条目。找不到配置时返回 null。 */
-function ensureEntry(sessionId: string, server: string): StreamEntry | null {
+/** 一行一条 JSON-RPC 消息的 Transport:进程内 facade 与纯壳之间的接头。 */
+class LineTransport implements Transport {
+  onmessage?: Transport['onmessage'];
+  onerror?: Transport['onerror'];
+  onclose?: Transport['onclose'];
+  constructor(private readonly emit: (line: string) => void) {}
+  async start(): Promise<void> {}
+  async send(message: JSONRPCMessage): Promise<void> {
+    // JSON.stringify 不产出裸换行,一条消息恰好一行。
+    this.emit(JSON.stringify(message));
+  }
+  async close(): Promise<void> {
+    this.onclose?.();
+  }
+  receive(line: string): void {
+    let message: JSONRPCMessage;
+    try {
+      message = JSONRPCMessageSchema.parse(JSON.parse(line));
+    } catch (err) {
+      this.onerror?.(err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
+    this.onmessage?.(message);
+  }
+}
+
+/** 远程 MCP 的进程内条目:另一端是 MCP Apps Host 的 facade,不 spawn 任何东西。 */
+function appEntry(server: string, context: McpProviderContext): StreamEntry | null {
+  if (!readAppServer(server)) return null;
+  const entry: StreamEntry = {
+    write: () => {},
+    kill: () => {},
+    pending: [],
+    waiter: null,
+    closed: false,
+    closeReason: '',
+  };
+  const transport = new LineTransport((line) => {
+    if (entry.closed) return;
+    if (entry.waiter) resolveWaiter(entry, line);
+    else entry.pending.push(line);
+  });
+  let facade: McpServer;
+  try {
+    facade = createAppServerProxy(() => {
+      const config = readAppServer(server);
+      if (!config) throw new Error('MCP_APP_SERVER_CHANGED');
+      return config;
+    }, context);
+  } catch (err) {
+    log.warn('custom remote mcp facade unavailable', {
+      sessionId: context.sessionId,
+      server,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+  // connect 在第一个 await 之前就装好 onmessage,随后到达的 push 不会丢。
+  void facade.connect(transport).catch((err: unknown) => {
+    closeEntry(entry, `MCP 连接失败: ${err instanceof Error ? err.message : String(err)}`);
+  });
+  entry.write = (line) => transport.receive(line);
+  entry.kill = () => {
+    closeEntry(entry, 'session closed');
+    void facade.close().catch(() => {});
+  };
+  return entry;
+}
+
+/**
+ * 会话身份。只在远程 MCP 走进程内 facade 时用到:facade 按 sessionId 把卡片写进
+ * 这个会话的聊天记录。引擎由调用方(awb-cc / codex-cc)如实给出,不在这里补默认。
+ */
+export interface DesktopMcpStreamIdentity {
+  agentKind: AgentKind;
+  workingDir: string;
+}
+
+/** 取(或建)一个会话+server 对应的条目。找不到配置时返回 null。 */
+function ensureEntry(
+  sessionId: string,
+  server: string,
+  identity: DesktopMcpStreamIdentity,
+): StreamEntry | null {
   const key = entryKey(sessionId, server);
   const existing = entries.get(key);
   if (existing) return existing;
   const config = resolveStdioConfig(server);
-  if (!config) return null;
-  const entry = spawnEntry(sessionId, server, config);
+  const entry = config
+    ? spawnEntry(sessionId, server, config)
+    : appEntry(server, { ...identity, sessionId });
+  if (!entry) return null;
   entries.set(key, entry);
   return entry;
 }
@@ -148,10 +258,11 @@ function failure(errorCode: Extract<McpStreamResult, { ok: false }>['errorCode']
  */
 export async function handleDesktopMcpStream(
   params: McpStreamParams,
+  identity: DesktopMcpStreamIdentity,
   opts: { pullWaitMs?: number } = {},
 ): Promise<McpStreamResult> {
   const { sessionId, server, op } = params;
-  const entry = ensureEntry(sessionId, server);
+  const entry = ensureEntry(sessionId, server, identity);
   if (!entry) {
     return failure('HOST_NOT_READY', `本机未配置名为 "${server}" 的 MCP,或已被删除。`);
   }
@@ -164,7 +275,7 @@ export async function handleDesktopMcpStream(
       return failure('CALL_FAILED', 'push 请求缺少 line');
     }
     try {
-      entry.child.stdin.write(params.line + '\n');
+      entry.write(params.line);
     } catch (err) {
       return failure('CALL_FAILED', err instanceof Error ? err.message : String(err));
     }
@@ -200,7 +311,7 @@ export function disposeCustomMcpStreamSession(sessionId: string): void {
     if (!key.startsWith(prefix)) continue;
     entries.delete(key);
     try {
-      entry.child.kill();
+      entry.kill();
     } catch {
       /* best effort */
     }
