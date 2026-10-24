@@ -311,6 +311,7 @@ class ControlStore:
         if needs_drop_control_sessions:
             self._drop_control_sessions()
         self._upgrade_migration_progress(migration_columns)
+        self._add_missing_team_columns()
         if needs_user_kind_column:
             after = " AFTER lifecycle" if self.engine.dialect.name == "mysql" else ""
             with self._session() as session:
@@ -324,6 +325,29 @@ class ControlStore:
                 [{"component": "control-plane", "version": SCHEMA_VERSION, "updated_at": iso_utc()}],
                 ("version", "updated_at"),
             )
+
+    def _add_missing_team_columns(self) -> None:
+        """team_* 表在同一个 schema 版本里新增的列补到已建的库上（create_all 只建缺的表、不补列）。
+
+        只加可空或带默认值的列，按 ORM 生成 DDL；可重入。
+        """
+        from sqlalchemy.schema import CreateColumn
+
+        inspector = inspect(self.engine)
+        tables = set(inspector.get_table_names())
+        with self._session() as session:
+            for table in m.ControlBase.metadata.sorted_tables:
+                if not table.name.startswith("team_") or table.name not in tables:
+                    continue
+                have = {col["name"] for col in inspector.get_columns(table.name)}
+                for column in table.columns:
+                    if column.name in have:
+                        continue
+                    ddl = str(CreateColumn(column).compile(dialect=self.engine.dialect)).strip()
+                    if not column.nullable and column.server_default is None:
+                        # JSON 列在 MySQL 上不能带默认值：先按可空加，存量行由应用层的默认值兜底读
+                        ddl = ddl.replace(" NOT NULL", "")
+                    session.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {ddl}"))
 
     def _upgrade_migration_progress(self, columns: set[str]) -> None:
         """v12→v13：迁移作业表换成按轮进度。只按实际列判断，可重入。

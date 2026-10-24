@@ -225,6 +225,7 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	custom_env_json JSON NOT NULL, 
 	custom_args_json JSON NOT NULL, 
 	mcp_config_json JSON NOT NULL, 
+	disabled_runtime_skills_json JSON NOT NULL, 
 	archived_at VARCHAR(40), 
 	archived_by VARCHAR(64), 
 	created_at VARCHAR(40) NOT NULL, 
@@ -267,6 +268,20 @@ CREATE TABLE IF NOT EXISTS team_inbox (
 	KEY idx_team_inbox_recipient (recipient_id, archived, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_issue_dependencies (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	issue_id VARCHAR(64) NOT NULL, 
+	depends_on_issue_id VARCHAR(64) NOT NULL, 
+	type VARCHAR(16) NOT NULL, 
+	created_by_type VARCHAR(16) NOT NULL, 
+	created_by_id VARCHAR(64) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_team_issue_dependencies UNIQUE (issue_id, depends_on_issue_id, type), 
+	KEY idx_team_issue_dependencies_other (depends_on_issue_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_issue_labels (
 	issue_id VARCHAR(64) NOT NULL, 
 	label_id VARCHAR(64) NOT NULL, 
@@ -284,6 +299,20 @@ CREATE TABLE IF NOT EXISTS team_issue_pull_requests (
 	linked_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (issue_id, pull_request_id), 
 	KEY idx_team_issue_prs_pr (pull_request_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_issue_views (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	user_id VARCHAR(64) NOT NULL, 
+	name VARCHAR(128) NOT NULL, 
+	shared BOOL NOT NULL DEFAULT 0, 
+	config_json JSON NOT NULL, 
+	position FLOAT NOT NULL DEFAULT 0, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_issue_views_space (space_id, user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_issues (
@@ -308,6 +337,7 @@ CREATE TABLE IF NOT EXISTS team_issues (
 	origin_type VARCHAR(16), 
 	origin_id VARCHAR(64), 
 	revision BIGINT NOT NULL DEFAULT 1, 
+	duplicate_of_issue_id VARCHAR(64), 
 	pr_auto_complete_disabled BOOL NOT NULL DEFAULT 0, 
 	first_executed_at VARCHAR(40), 
 	last_activity_at VARCHAR(40) NOT NULL, 
@@ -323,6 +353,7 @@ CREATE TABLE IF NOT EXISTS team_issues (
 CREATE TABLE IF NOT EXISTS team_labels (
 	id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 
+	resource_type VARCHAR(16) NOT NULL DEFAULT 'issue', 
 	name VARCHAR(64) NOT NULL, 
 	color VARCHAR(16) NOT NULL, 
 	description VARCHAR(256) NOT NULL, 
@@ -580,6 +611,13 @@ CREATE TABLE IF NOT EXISTS team_skill_files (
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	CONSTRAINT uq_team_skill_files UNIQUE (skill_id, path)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_skill_labels (
+	skill_id VARCHAR(64) NOT NULL, 
+	label_id VARCHAR(64) NOT NULL, 
+	PRIMARY KEY (skill_id, label_id), 
+	KEY idx_team_skill_labels_label (label_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_skills (

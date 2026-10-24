@@ -121,6 +121,8 @@ class TeamEmployee(ControlBase):
     custom_args_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     #: 额外 MCP（{name: {command,args,env}}），非所有者读到的是脱敏版
     mcp_config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    #: 在它工位里自带、但本员工停用的 skill 目录名（Multica disabled_runtime_skills）
+    disabled_runtime_skills_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     archived_by: Mapped[str | None] = _id(nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
@@ -262,6 +264,8 @@ class TeamIssue(ControlBase):
     origin_id: Mapped[str | None] = _id(nullable=True)
     #: 每次写入 +1，事件里带 issue_revision 让客户端丢弃旧更新
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("1"))
+    #: 标为重复（状态同时改为 cancelled）时指向原任务
+    duplicate_of_issue_id: Mapped[str | None] = _id(nullable=True)
     #: 合并 PR 后不改状态
     pr_auto_complete_disabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     first_executed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
@@ -276,6 +280,8 @@ class TeamLabel(ControlBase):
 
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
+    #: issue / skill（Multica label.resource_type）
+    resource_type: Mapped[str] = mapped_column(String(16), nullable=False, default="issue", server_default="issue")
     name: Mapped[str] = mapped_column(String(64), nullable=False)
     color: Mapped[str] = mapped_column(String(16), nullable=False)
     description: Mapped[str] = mapped_column(String(256), nullable=False, default="")
@@ -289,6 +295,46 @@ class TeamIssueLabel(ControlBase):
 
     issue_id: Mapped[str] = _id(primary=True)
     label_id: Mapped[str] = _id(primary=True)
+
+
+class TeamIssueDependency(ControlBase):
+    """任务依赖：blocks / blocked_by / related（Multica issue_dependency）。"""
+
+    __tablename__ = "team_issue_dependencies"
+    __table_args__ = (
+        UniqueConstraint("issue_id", "depends_on_issue_id", "type", name="uq_team_issue_dependencies"),
+        Index("idx_team_issue_dependencies_other", "depends_on_issue_id"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    issue_id: Mapped[str] = _id()
+    depends_on_issue_id: Mapped[str] = _id()
+    #: blocks / blocked_by / related
+    type: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_by_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_by_id: Mapped[str] = _id()
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamIssueView(ControlBase):
+    """保存的任务视图（筛选、排序、分组、视图模式、显示属性），个人或团队共享。"""
+
+    __tablename__ = "team_issue_views"
+    __table_args__ = (Index("idx_team_issue_views_space", "space_id", "user_id"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    #: 创建者；shared=False 时只有他看得见
+    user_id: Mapped[str] = _id()
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    shared: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
+    #: {mode, filters, sort, direction, group_by, card_props, show_sub_issues, hidden_columns, project_id?}
+    config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
 class TeamProperty(ControlBase):
@@ -635,6 +681,14 @@ class TeamSkillFile(ControlBase):
     content: Mapped[str] = mapped_column(_LONG_TEXT, nullable=False)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamSkillLabel(ControlBase):
+    __tablename__ = "team_skill_labels"
+    __table_args__ = (Index("idx_team_skill_labels_label", "label_id"), {**_TABLE_ARGS})
+
+    skill_id: Mapped[str] = _id(primary=True)
+    label_id: Mapped[str] = _id(primary=True)
 
 
 class TeamEmployeeSkill(ControlBase):
