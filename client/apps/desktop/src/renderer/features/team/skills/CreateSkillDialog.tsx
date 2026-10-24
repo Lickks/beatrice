@@ -1,0 +1,382 @@
+/**
+ * 新建 Skill（照 Multica create-skill-dialog）：先选方式——手动创建 / 从本机导入（.zip / .skill）/
+ * 从 URL 导入（GitHub、Skills.sh、ClawHub）/ 从数字员工工位复制。导入撞名时就地给出
+ * 覆盖（仅创建者）/ 另存为新名称 / 跳过。
+ */
+import * as Dialog from '@radix-ui/react-dialog';
+import { ArrowLeft, Download, FolderOpen, HardDrive, Plus } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { Button } from '@/components/ui/button';
+import { FormField } from '@/components/ui/form-field';
+import { Input, Textarea } from '@/components/ui/input';
+import { toast } from '@/lib/toast';
+
+import { teamApi } from '../api';
+import { useSpace } from '../spaces/useSpace';
+import {
+  conflictOf,
+  readFileBase64,
+  skillErrorText,
+  type ExistingSkill,
+  type ImportResult,
+  type OnConflict,
+  type TeamSkillDetail,
+} from './skills';
+
+type Method = 'chooser' | 'manual' | 'local' | 'url' | 'employee';
+
+interface EmployeeLite {
+  id: string;
+  name: string;
+  owner_id: string;
+}
+
+interface LocalSkill {
+  name: string;
+  description: string;
+  provider: string;
+  path: string;
+}
+
+export function CreateSkillDialog({
+  open,
+  onOpenChange,
+  spaceId,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  spaceId: string;
+  onCreated: (skill: TeamSkillDetail) => void;
+}) {
+  const { t } = useTranslation('teamSkills');
+  const [method, setMethod] = useState<Method>('chooser');
+  const close = (next: boolean) => {
+    if (!next) setMethod('chooser');
+    onOpenChange(next);
+  };
+  const done = (skill: TeamSkillDetail) => {
+    close(false);
+    onCreated(skill);
+  };
+  const props = { spaceId, onDone: done, onCancel: () => close(false) };
+
+  return (
+    <Dialog.Root open={open} onOpenChange={close}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
+        <Dialog.Content
+          className="modal-panel fixed inset-0 z-[10000] m-auto h-fit max-h-[calc(100vh-64px)] w-[520px] max-w-[calc(100vw-32px)] overflow-auto p-5"
+          style={WINDOW_NO_DRAG_STYLE}
+          aria-describedby={undefined}
+        >
+          <Dialog.Title className="flex items-center gap-2 text-lg font-medium">
+            {method !== 'chooser' && (
+              <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('create.back')}
+                onClick={() => setMethod('chooser')}>
+                <ArrowLeft size={14} />
+              </Button>
+            )}
+            {t(method === 'chooser' ? 'create.title' : `create.${method}.title`)}
+          </Dialog.Title>
+          <div className="mt-4">
+            {method === 'chooser' && <Chooser onPick={setMethod} />}
+            {method === 'manual' && <ManualForm {...props} />}
+            {method === 'local' && <LocalForm {...props} />}
+            {method === 'url' && <UrlForm {...props} />}
+            {method === 'employee' && <EmployeeForm {...props} />}
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+function Chooser({ onPick }: { onPick: (m: Method) => void }) {
+  const { t } = useTranslation('teamSkills');
+  const items: { key: Method; icon: ReactNode }[] = [
+    { key: 'manual', icon: <Plus size={16} /> },
+    { key: 'local', icon: <FolderOpen size={16} /> },
+    { key: 'url', icon: <Download size={16} /> },
+    { key: 'employee', icon: <HardDrive size={16} /> },
+  ];
+  return (
+    <div className="flex flex-col gap-2">
+      {items.map(({ key, icon }) => (
+        <button
+          key={key}
+          type="button"
+          onClick={() => onPick(key)}
+          className="flex items-start gap-3 rounded-lg border border-[var(--border-default)] p-3 text-left hover:bg-[var(--surface-hover)]"
+        >
+          <span className="mt-0.5 text-muted-foreground">{icon}</span>
+          <span className="min-w-0">
+            <span className="block text-13 font-medium">{t(`create.${key}.title`)}</span>
+            <span className="block text-12 text-muted-foreground">{t(`create.${key}.hint`)}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+interface FormProps {
+  spaceId: string;
+  onDone: (skill: TeamSkillDetail) => void;
+  onCancel: () => void;
+}
+
+function Footer({ onCancel, submit, busy, disabled, label }: {
+  onCancel: () => void; submit: () => void; busy: boolean; disabled: boolean; label: string;
+}) {
+  const { t } = useTranslation('teamSkills');
+  return (
+    <div className="mt-4 flex justify-end gap-2">
+      <Button type="button" variant="secondary" onClick={onCancel}>{t('common.cancel')}</Button>
+      <Button type="button" variant="primary" loading={busy} disabled={disabled || busy} onClick={submit}>
+        {label}
+      </Button>
+    </div>
+  );
+}
+
+function ErrorLine({ text }: { text: string }) {
+  return text ? <p className="mt-3 text-13 text-[var(--error-fg)]" role="alert">{text}</p> : null;
+}
+
+function ManualForm({ spaceId, onDone, onCancel }: FormProps) {
+  const { t } = useTranslation('teamSkills');
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [content, setContent] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const skill = await teamApi.post<TeamSkillDetail>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/skills`, {
+        name: name.trim(), description: description.trim(), content,
+      });
+      toast.success(t('create.manual.created'));
+      onDone(skill);
+    } catch (e) {
+      setError(skillErrorText(t, e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="flex flex-col gap-4">
+        <FormField label={t('fields.name')} hint={t('create.manual.nameHint')}>
+          {(control) => <Input {...control} autoFocus value={name} maxLength={128} onChange={setName} />}
+        </FormField>
+        <FormField label={t('fields.description')}>
+          {(control) => <Input {...control} value={description} onChange={setDescription} />}
+        </FormField>
+        <FormField label={t('fields.content')}>
+          {(control) => (
+            <Textarea {...control} className="min-h-40 font-mono text-12" value={content} onChange={setContent}
+              placeholder={t('create.manual.contentPlaceholder')} />
+          )}
+        </FormField>
+      </div>
+      <ErrorLine text={error} />
+      <Footer onCancel={onCancel} submit={() => void submit()} busy={busy} disabled={!name.trim()}
+        label={t('create.manual.submit')} />
+    </>
+  );
+}
+
+/** 导入请求 + 撞名处理：撞名时展示已有 skill 和三种处理方式，选了就带 on_conflict 重发。 */
+function useImport(spaceId: string, onDone: FormProps['onDone']) {
+  const { t } = useTranslation('teamSkills');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [conflict, setConflict] = useState<{ existing: ExistingSkill; retry: (c: OnConflict) => void } | null>(null);
+
+  const run = async (path: string, body: Record<string, unknown>, onConflict: OnConflict = 'fail') => {
+    setBusy(true);
+    setError('');
+    setConflict(null);
+    try {
+      const result = await teamApi.post<ImportResult>(
+        `/team/v1/spaces/${encodeURIComponent(spaceId)}/skills/${path}`, { ...body, on_conflict: onConflict });
+      if (result.status === 'skipped' || !result.skill) {
+        toast.success(t('import.skipped'));
+        setBusy(false);
+        return;
+      }
+      toast.success(t(result.status === 'updated' ? 'import.updated' : 'import.created', { name: result.skill.name }));
+      onDone(result.skill);
+    } catch (e) {
+      const existing = conflictOf(e);
+      if (existing) setConflict({ existing, retry: (c) => void run(path, body, c) });
+      else setError(skillErrorText(t, e));
+      setBusy(false);
+    }
+  };
+
+  const panel = conflict && (
+    <div className="mt-3 flex flex-col gap-2 rounded-lg border border-[var(--border-default)] p-3" role="alert">
+      <p className="text-13">{t('import.conflict', { name: conflict.existing.name })}</p>
+      <div className="flex flex-wrap gap-2">
+        {conflict.existing.can_overwrite && (
+          <Button size="xs" variant="secondary" onClick={() => conflict.retry('overwrite')}>
+            {t('import.overwrite')}
+          </Button>
+        )}
+        <Button size="xs" variant="secondary" onClick={() => conflict.retry('rename')}>{t('import.rename')}</Button>
+        <Button size="xs" variant="secondary" onClick={() => conflict.retry('skip')}>{t('import.skip')}</Button>
+      </div>
+      {!conflict.existing.can_overwrite && <p className="text-12 text-muted-foreground">{t('import.overwriteHint')}</p>}
+    </div>
+  );
+  return { run, busy, error, panel };
+}
+
+function LocalForm({ spaceId, onDone, onCancel }: FormProps) {
+  const { t } = useTranslation('teamSkills');
+  const input = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [blobId, setBlobId] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const imp = useImport(spaceId, onDone);
+
+  const pick = async (f: File | undefined) => {
+    if (!f) return;
+    setFile(f);
+    setBlobId('');
+    setUploadError('');
+    setUploading(true);
+    try {
+      const blob = await teamApi.upload<{ id: string }>(spaceId, {
+        filename: f.name, contentType: 'application/zip', base64: await readFileBase64(f),
+      });
+      setBlobId(blob.id);
+    } catch (e) {
+      setUploadError(skillErrorText(t, e));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <>
+      <p className="text-13 text-muted-foreground">{t('create.local.body')}</p>
+      <input ref={input} type="file" accept=".zip,.skill" className="hidden" data-testid="skill-archive-input"
+        onChange={(e) => void pick(e.target.files?.[0])} />
+      <div className="mt-3 flex items-center gap-2">
+        <Button variant="secondary" size="sm" loading={uploading} onClick={() => input.current?.click()}>
+          {t('create.local.choose')}
+        </Button>
+        <span className="min-w-0 flex-1 truncate text-13">{file?.name ?? t('create.local.none')}</span>
+      </div>
+      <ErrorLine text={uploadError || imp.error} />
+      {imp.panel}
+      <Footer onCancel={onCancel} submit={() => void imp.run('import', { blob_id: blobId })} busy={imp.busy}
+        disabled={!blobId} label={t('create.local.submit')} />
+    </>
+  );
+}
+
+function UrlForm({ spaceId, onDone, onCancel }: FormProps) {
+  const { t } = useTranslation('teamSkills');
+  const [url, setUrl] = useState('');
+  const imp = useImport(spaceId, onDone);
+  return (
+    <>
+      <FormField label={t('create.url.label')} hint={t('create.url.supported')}>
+        {(control) => (
+          <Input {...control} autoFocus value={url} onChange={setUrl}
+            placeholder="https://github.com/owner/repo/tree/main/skills/my-skill" />
+        )}
+      </FormField>
+      <ErrorLine text={imp.error} />
+      {imp.panel}
+      <Footer onCancel={onCancel} submit={() => void imp.run('import', { url: url.trim() })} busy={imp.busy}
+        disabled={!url.trim()} label={imp.busy ? t('create.url.importing') : t('create.url.submit')} />
+    </>
+  );
+}
+
+function EmployeeForm({ spaceId, onDone, onCancel }: FormProps) {
+  const { t } = useTranslation('teamSkills');
+  const { members, myUsername } = useSpace(spaceId);
+  const myId = members.find((m) => m.username === myUsername)?.user_id;
+  const [employees, setEmployees] = useState<EmployeeLite[]>([]);
+  const [employeeId, setEmployeeId] = useState('');
+  const [local, setLocal] = useState<LocalSkill[] | null>(null);
+  const [listError, setListError] = useState<unknown>(null);
+  const [picked, setPicked] = useState('');
+  const imp = useImport(spaceId, onDone);
+
+  useEffect(() => {
+    teamApi
+      .get<EmployeeLite[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/employees`)
+      .then((list) => setEmployees(Array.isArray(list) ? list : []))
+      .catch(() => setEmployees([]));
+  }, [spaceId]);
+
+  useEffect(() => {
+    setLocal(null);
+    setPicked('');
+    setListError(null);
+    if (!employeeId) return;
+    let live = true;
+    teamApi
+      .get<LocalSkill[]>(`/team/v1/employees/${encodeURIComponent(employeeId)}/local-skills`)
+      .then((list) => live && setLocal(Array.isArray(list) ? list : []))
+      .catch((e) => live && setListError(e));
+    return () => {
+      live = false;
+    };
+  }, [employeeId]);
+
+  // 照 Multica：从工位复制只给数字员工的所有者
+  const mine = employees.filter((e) => e.owner_id === myId);
+  return (
+    <>
+      <p className="text-13 text-muted-foreground">{t('create.employee.body')}</p>
+      <FormField label={t('create.employee.employee')}>
+        {({ error: _error, ...control }) => (
+          <select {...control} value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}
+            className="mt-1 h-9 w-full rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-13">
+            <option value="">{t('create.employee.pick')}</option>
+            {mine.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+          </select>
+        )}
+      </FormField>
+      {mine.length === 0 && <p className="mt-2 text-12 text-muted-foreground">{t('create.employee.noneOwned')}</p>}
+      {local && local.length === 0 && <p className="mt-3 text-13 text-muted-foreground">{t('create.employee.empty')}</p>}
+      {local && local.length > 0 && (
+        <ul className="mt-3 max-h-60 overflow-auto rounded-lg border border-[var(--border-default)]">
+          {local.map((s) => (
+            <li key={s.path}>
+              <label className="flex cursor-pointer items-start gap-2 px-3 py-2 hover:bg-[var(--surface-hover)]">
+                <input type="radio" name="local-skill" className="mt-1" checked={picked === s.path}
+                  onChange={() => setPicked(s.path)} />
+                <span className="min-w-0">
+                  <span className="block text-13 font-medium">{s.name}</span>
+                  <span className="block truncate text-12 text-muted-foreground">
+                    {s.description || s.path} · {t(`provider.${s.provider}`, { defaultValue: s.provider })}
+                  </span>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ErrorLine text={listError ? skillErrorText(t, listError) : imp.error} />
+      {imp.panel}
+      <Footer onCancel={onCancel} busy={imp.busy} disabled={!picked} label={t('create.employee.submit')}
+        submit={() => void imp.run('import-local', { employee_id: employeeId, path: picked })} />
+    </>
+  );
+}
