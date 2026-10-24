@@ -23,9 +23,20 @@
  *   - 用户回车 / 失焦提交 → onPendingSubmit(name);Esc / 空提交 → onPendingCancel。
  *   - 真正的 IPC + 后续选中由 sidebar 负责;本组件只渲染 + 派发。
  *
- * Virtualization: deferred. Even at 700k total entries the *visible* set is
- * bounded by user expansion (typical: <200 visible rows). If profiling later
- * shows DOM cost, drop in @tanstack/react-virtual on the flat-rendered list.
+ * 虚拟滚动：树是「扁平行数组 + 固定行高」（第一行恒为工作区根节点），node_modules
+ * 展开后单棵树上千行。全量渲染时每行（图标 + i18n wrapper + DOM 创建）实测约
+ * 0.25ms，展开一次阻塞主线程 ~350ms；@tanstack/react-virtual 只渲染视口内的行
+ * （+ overscan），行数不再与渲染成本挂钩。
+ *
+ * 非激活 tab（RSB keep-alive 的 display:none 子树）的实际行为分两种，行数都有界：
+ *   - 首挂载即隐藏（视口从未测量）：虚拟器拿到 initialRect {0,0} → 产出 0 行；
+ *   - 可见过再隐藏：virtual-core 的 cleanup() 只断开 observer，不清 scrollRect，
+ *     会保留最后一个视口的行（约 视口高/29 + overscan ≈ 25–50 行）。
+ * active 只用于滚动位置的恢复时机（见下）。
+ *
+ * 滚动位置：顶部行 + 行内偏移作为锚点存在 treeScrollStore，绑定关系是
+ * 「视口身份（scrollScope）+ store key」。切 tab、组件卸载重挂后都会恢复到同一行；
+ * 具体见 useTreeScrollRestore 与 lib/treeScrollStore.ts。
  *
  * Keyboard: Enter/Space toggles folder or selects file. Arrow keys not yet
  * wired; future iteration.
@@ -44,6 +55,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -51,6 +63,7 @@ import {
   type DragEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import {
   ChevronDown,
   ChevronRight,
@@ -100,6 +113,15 @@ import {
 } from './lib/treeMoveDrag';
 import type { DirEntry, UseFileTreeReturn } from './hooks/useFileTree';
 import { useDelayedFlag } from './hooks/useDelayedFlag';
+import { useTreeScrollRestore } from './hooks/useTreeScrollRestore';
+import { makeTreeScrollScope } from './lib/treeScrollStore';
+import {
+  TREE_LIST_PADDING,
+  TREE_ROW_PITCH,
+  flattenTree,
+  treeRowKey,
+  type PendingCreate,
+} from './lib/treeRows';
 import {
   GIT_IGNORED_CLASS,
   GIT_KIND_CLASS,
@@ -107,33 +129,26 @@ import {
   GIT_KIND_I18N,
   GIT_KIND_LETTER,
   GIT_KIND_LETTER_CLASS,
-  groupStatusByParent,
-  mergeGhostEntries,
   resolveRowGitKind,
-  shouldShowInChangesOnly,
   type GitDecorationKind,
 } from './lib/gitDecorations';
 
+export type { PendingCreate } from './lib/treeRows';
+
 const TREE_MOVE_HOVER_EXPAND_MS = 600;
 
-export interface PendingCreate {
-  kind: 'file' | 'folder';
-  /** workdir-relative POSIX path of the parent folder; '' = root. */
-  parentRel: string;
-}
+/** 视口上下各多渲染几行，滚动不闪白。 */
+const OVERSCAN = 12;
 
 /**
- * Imperative API:让 caller(WorkdirBrowseSidebar / RSB file-browser plugin)能
- * 在筛选选中 / 跳转后,把目标文件行滚到视口中央。和 useFileTree.expandToPath
- * 配套用 —— 先展开父目录链让目标行渲染出来,再 scrollToPath 让用户看见。
- *
- * 不走 prop 信号(避免 caller 每次都需要做 signal++ 之类的 token 计数),用
- * forwardRef 直接 imperative 调,语义更直白。
+ * Imperative API：让 caller（WorkdirBrowseSidebar / RSB file-browser plugin）在
+ * 筛选选中 / 跳转后，把目标文件行滚到视口中央。和 useFileTree.expandToPath 配套用
+ * —— 先展开父目录链让目标行进入虚拟列表，再 scrollToPath 让用户看见。
  */
 export interface FileTreeViewHandle {
-  /** 找到 data-relpath 匹配的行,scrollIntoView({ block: 'center' })。
-   *  目标行未渲染(父目录未展开 / 文件不存在)→ 静默 no-op,caller 应先调
-   *  tree.expandToPath() 并等 React 渲染再调本方法(典型:两次 rAF 之间)。 */
+  /** 找到 relPath 对应的行并滚到视口中央。行不在当前树里（父目录未展开 /
+   *  文件不存在）→ 静默 no-op；caller 应先调 tree.expandToPath() 并等 React
+   *  渲染再调本方法（典型：两次 rAF 之间，见 useRevealFileInTree）。 */
   scrollToPath: (relPath: string) => void;
 }
 
@@ -141,6 +156,18 @@ export interface FileTreeViewProps {
   tree: UseFileTreeReturn;
   /** Display name of the workdir rendered as the tree's root node. */
   rootName: string;
+  /**
+   * 视口身份。同一份 store（同 workdir / 同开关状态）可能同时挂在多个
+   * FileTreeView 上 —— RSB 每个文件浏览器 tab 一个，doc 侧栏一个 —— 滚动锚点按
+   * 「视口 + store」分片，这个值是视口那一半。同一 tab 生命周期内必须稳定
+   * （RSB 传 ctx.tabId，doc 侧栏传固定字符串）。
+   */
+  scrollScope: string;
+  /**
+   * 宿主是否处于激活状态（RSB 多标签 keep-alive）。仅影响**滚动位置的恢复时机**：
+   * 非激活 → 激活时重新对齐到锚点。默认真（doc 侧栏等单宿主场景）。
+   */
+  active?: boolean;
   /** Currently selected file relPath (from URL). Used to draw highlight. */
   selectedPath: string | null;
   /** Click on a file row → caller updates URL search param. */
@@ -205,20 +232,6 @@ export interface FileTreeViewProps {
   gitChangesOnly?: boolean;
 }
 
-interface EntryRow {
-  kind: 'entry';
-  entry: DirEntry;
-  depth: number;
-}
-
-interface PendingRow {
-  kind: 'pending';
-  pending: PendingCreate;
-  depth: number;
-}
-
-type Row = EntryRow | PendingRow;
-
 interface EntryMenuState {
   kind: 'entry';
   pos: { x: number; y: number };
@@ -236,66 +249,68 @@ function isHtmlPath(filePath: string): boolean {
   return /\.(html?|xhtml)$/i.test(filePath);
 }
 
-const EMPTY_GIT_STATUS = new Map<string, GitDecorationKind>();
+/**
+ * 把 `data-relpath` 对应的行在横轴上对齐到容器可见区（行宽由内容决定，深层缩进 +
+ * 长名字会撑出横向滚动区）。返回该行当前是否已在 DOM 里。
+ *
+ * 虚拟化下目标行常常是 `scrollToIndex` 之后才被渲染出来，且行绝对定位在宽 100% 的
+ * 层里、自身 `min-w-max` —— 直接量行的矩形。只动横轴、不动纵轴，不跟虚拟器的纵向
+ * 居中打架。
+ */
+function alignRowHorizontally(container: HTMLElement | null, relPath: string): boolean {
+  if (!container) return false;
+  // 按 dataset.relpath 精确比对，不走属性选择器：relPath 自带 `.` / `/` / `[]`
+  // 等字符，选择器得先转义；渲染中的行数有界（视口 + overscan），逐行比对代价可忽略。
+  const el = Array.from(container.querySelectorAll<HTMLElement>('[data-relpath]')).find(
+    (node) => node.dataset.relpath === relPath,
+  );
+  if (!el) return false;
+  const row = el.getBoundingClientRect();
+  const box = container.getBoundingClientRect();
+  const delta =
+    row.right > box.right ? row.right - box.right : row.left < box.left ? row.left - box.left : 0;
+  if (delta !== 0) container.scrollLeft += delta;
+  return true;
+}
+
+/** 逐帧重试的上限（≈2s）。超过仍找不到行说明目标已不在树里（或视口从未测量），放弃。 */
+const HORIZONTAL_ALIGN_MAX_FRAMES = 120;
 
 /**
- * Walk the (entries Map × expanded Set) into a flat in-order list of rows
- * to render. Pure function — recomputed when either input changes.
+ * 逐帧重试，直到目标行进入 DOM 后再对齐横轴，返回取消函数。
  *
- * pendingCreate 注入位置:在父行被发出后立刻插一个 pending 行(深度 = 父行+1);
- * 父是 root('') 时插在最顶。这样视觉上 pending 行紧贴父目录,即使父目录里
- * 还没有任何 children 也能看到输入框,符合 VSCode 体验。
+ * 目标行离当前虚拟窗口较远时，要等 smooth 纵向滚动把它带进 overscan 才会挂载，
+ * 固定时刻的尝试可能全部跑在挂载之前。这里改成挂载驱动：每帧试一次，行一出现就
+ * 对齐。取消是必需的：连续两次导航时旧任务会在旧行稍后挂载时改写共享容器的
+ * scrollLeft，把横向视口从最新目标拉回旧行。
  */
-function flattenTree(
-  entries: ReadonlyMap<string, readonly DirEntry[]>,
-  expanded: ReadonlySet<string>,
-  pending: PendingCreate | null | undefined,
-  gitStatusByPath?: ReadonlyMap<string, GitDecorationKind>,
-  gitFolderKinds?: ReadonlyMap<string, GitDecorationKind>,
-  gitChangesOnly?: boolean,
-  gitDirtyAncestors?: ReadonlySet<string>,
-): Row[] {
-  const out: Row[] = [];
-  const status = gitStatusByPath ?? EMPTY_GIT_STATUS;
-  const folders = gitFolderKinds ?? EMPTY_GIT_STATUS;
-  // 按父目录分桶一次,后面每个展开目录只取自己的候选桶,不再各自重扫整张 status。
-  const byParent = groupStatusByParent(status);
-  const childrenOf = (parentRel: string): readonly DirEntry[] => {
-    const listed = entries.get(parentRel) ?? [];
-    const merged = mergeGhostEntries(parentRel, listed, status, gitDirtyAncestors, byParent);
-    if (!gitChangesOnly) return merged;
-    return merged.filter((entry) => shouldShowInChangesOnly(entry.relPath, status, folders));
+function startRowHorizontalAlign(container: HTMLElement | null, relPath: string): () => void {
+  if (!container) return () => {};
+  let frames = 0;
+  let cancelled = false;
+  let rafId: number | null = null;
+  const attempt = (): void => {
+    rafId = null;
+    if (cancelled) return;
+    if (alignRowHorizontally(container, relPath)) return;
+    if (frames >= HORIZONTAL_ALIGN_MAX_FRAMES || !container.isConnected) return;
+    frames += 1;
+    rafId = requestAnimationFrame(attempt);
   };
-  const root = childrenOf('');
-
-  // Root-level pending 行:根节点本身由 view 单独渲染,这里从其子级开始。
-  if (pending && pending.parentRel === '') {
-    out.push({ kind: 'pending', pending, depth: 1 });
-  }
-
-  const visit = (list: readonly DirEntry[], depth: number) => {
-    for (const entry of list) {
-      out.push({ kind: 'entry', entry, depth });
-      if (entry.type === 'directory') {
-        // 嵌套 pending 行:父行 push 完之后立刻插 —— 不依赖 children 是否已加载,
-        // 没加载时输入框单独悬挂在父下方,跟 VSCode 行为一致。
-        if (pending && pending.parentRel === entry.relPath) {
-          out.push({ kind: 'pending', pending, depth: depth + 1 });
-        }
-        if (expanded.has(entry.relPath)) {
-          visit(childrenOf(entry.relPath), depth + 1);
-        }
-      }
-    }
+  attempt();
+  return () => {
+    cancelled = true;
+    if (rafId !== null) cancelAnimationFrame(rafId);
+    rafId = null;
   };
-  visit(root, 1);
-  return out;
 }
 
 export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(function FileTreeView(
   {
     tree,
     rootName,
+    scrollScope,
+    active = true,
     selectedPath,
     onSelectFile,
     onPreviewImage,
@@ -329,16 +344,15 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
   ref,
 ) {
   const { t } = useTranslation();
+  const [rootExpanded, setRootExpanded] = useState(true);
   const rows = useMemo(
     () =>
       flattenTree(
         tree.entries,
         tree.expanded,
         pendingCreate ?? null,
-        gitStatusByPath,
-        gitFolderKinds,
-        gitChangesOnly,
-        gitDirtyAncestors,
+        { gitStatusByPath, gitFolderKinds, gitChangesOnly, gitDirtyAncestors },
+        rootExpanded,
       ),
     [
       tree.entries,
@@ -348,6 +362,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
       gitFolderKinds,
       gitChangesOnly,
       gitDirtyAncestors,
+      rootExpanded,
     ],
   );
 
@@ -365,7 +380,6 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
   }, [gitChangesOnly, gitFolderKinds, tree]);
   const [draggingRel, setDraggingRel] = useState<string | null>(null);
   const [dropTargetRel, setDropTargetRel] = useState<string | null>(null);
-  const [rootExpanded, setRootExpanded] = useState(true);
   const hoverExpandTimerRef = useRef<number | null>(null);
   const hoverExpandRelRef = useRef<string | null>(null);
 
@@ -457,9 +471,110 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
     );
   };
 
-  // scroll 容器 ref —— scrollToPath 在容器内 querySelector 找到目标行,再
-  // scrollIntoView(用容器自己的 scroll,不是 window scroll)。
+  // scroll 容器 ref —— 虚拟器与滚动锚点都以它为坐标原点。
   const containerRef = useRef<HTMLDivElement>(null);
+  // 当前正在等目标行挂载的横轴对齐任务（取消上一次用，见 startRowHorizontalAlign）。
+  const horizontalAlignCancelRef = useRef<(() => void) | null>(null);
+
+  // 行内编辑行（新建 / 重命名）必须始终留在虚拟窗口里：输入值存在行组件自己的
+  // state 里、提交靠 blur —— 行被虚拟化回收时元素从 DOM 移除，浏览器不会给被移除
+  // 的元素派发 blur，草稿静默丢失；滚回来时又会以空值重新挂载并抢焦点。
+  // rangeExtractor 把这一行额外钉进渲染集合（其余行照旧按视口回收）。
+  const pinnedEditRowIndex = useMemo(() => {
+    if (renamingPath) {
+      const index = rows.findIndex(
+        (row) => row.kind === 'entry' && row.entry.relPath === renamingPath,
+      );
+      if (index >= 0) return index;
+    }
+    if (pendingCreate) {
+      const index = rows.findIndex(
+        (row) =>
+          row.kind === 'pending' &&
+          row.pending.parentRel === pendingCreate.parentRel &&
+          row.pending.kind === pendingCreate.kind,
+      );
+      if (index >= 0) return index;
+    }
+    return -1;
+  }, [pendingCreate, renamingPath, rows]);
+
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const indexes = defaultRangeExtractor(range);
+      if (pinnedEditRowIndex >= 0 && !indexes.includes(pinnedEditRowIndex)) {
+        indexes.push(pinnedEditRowIndex);
+        indexes.sort((a, b) => a - b);
+      }
+      return indexes;
+    },
+    [pinnedEditRowIndex],
+  );
+
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    // 非激活 tab 不发滚动元素：虚拟器会断开观察，激活时重新订阅并**同步**读一次
+    // 真实视口尺寸。不能只靠 ResizeObserver 把「视口从 0 变回来」告诉虚拟器：
+    // display:none 子树上的 RO 回调时机不可靠（窗口不可见时 Chrome 干脆不派发），
+    // 懒挂载的隐藏 tab 切回后就会永远 scrollRect=0、一行不渲染。
+    getScrollElement: () => (active ? containerRef.current : null),
+    estimateSize: () => TREE_ROW_PITCH,
+    overscan: OVERSCAN,
+    paddingStart: TREE_LIST_PADDING,
+    paddingEnd: TREE_LIST_PADDING,
+    rangeExtractor,
+    // 行内容的稳定 key：展开/折叠后行的 index 会位移，靠 key 复用 measure 缓存。
+    getItemKey: (index) => {
+      const row = rows[index];
+      return row ? treeRowKey(row) : index;
+    },
+  });
+  // imperative handle 的 deps 为空（避免每帧重建），用 ref 取最新值。
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const virtualizerRef = useRef(virtualizer);
+  virtualizerRef.current = virtualizer;
+
+  // 横向范围的粘性下限：虚拟化只挂视口内的行，横向范围完全由当前挂载行撑出 ——
+  // 用户向右滚到深层长名后再纵向滚开，宽行被回收、横向范围缩小，浏览器会把
+  // scrollLeft 拉回。记录本树已测得的最大内容宽，用一个绝对定位的扩展占位元素
+  // 撑住滚动范围 —— 占位不参与行布局，行宽（width:100%）不会被撑宽。
+  // extent 绑定 storeKey：换树时先把占位卸载，并**当轮跳过测量** —— 否则旧占位还
+  // 挂在 DOM 里，测出的 scrollWidth 仍含旧宽。jsdom 无布局时测得 0，不渲染占位。
+  const [extent, setExtent] = useState<{ storeKey: string; width: number }>({
+    storeKey: tree.storeKey,
+    width: 0,
+  });
+  const contentLayerRef = useRef<HTMLDivElement | null>(null);
+  // 虚拟窗口变化（纵向滚动挂载 / 回收行）也要重测：首次滚到更宽的深层行要记入
+  // extent。测得值单调不减，重测本身廉价（读一次 scrollWidth）。
+  const virtualItems = virtualizer.getVirtualItems();
+  useLayoutEffect(() => {
+    if (extent.storeKey !== tree.storeKey) {
+      setExtent({ storeKey: tree.storeKey, width: 0 });
+      return; // 本轮 DOM 里还有旧占位，测了会把旧宽写回；等占位卸载后的下一轮。
+    }
+    const inner = contentLayerRef.current;
+    if (!inner) return;
+    const measured = inner.scrollWidth;
+    // 短名时 scrollWidth 只是视口宽（没有真实溢出），不能把它记成内容宽 —— 否则
+    // 面板缩窄后占位仍按旧视口宽撑着，向右滚是空白。只在内容真正溢出视口时才增长。
+    if (measured > inner.clientWidth && measured > extent.width) {
+      setExtent({ storeKey: tree.storeKey, width: measured });
+    }
+  }, [rows, tree.storeKey, extent, virtualItems]);
+
+  // 滚动位置：onScroll 持续记录锚点；挂载 / 换 store / 重新激活时自动恢复。
+  // treeIdentityKey 单独传入：hook 用它区分「同树换视口」（可继承位置）与
+  // 「换树」（切项目 / 换远端，位置不得跨树泄漏）。
+  const handleScroll = useTreeScrollRestore(
+    makeTreeScrollScope(scrollScope, tree.storeKey),
+    tree.treeIdentityKey,
+    rows,
+    containerRef,
+    active,
+  );
+
   // 首载 loading 延迟门控:本地到不了 300ms 保持空白,SSH / device-link 慢
   // 通道超时后浮现 spinner(见 useDelayedFlag 注释)。
   const showInitialSpinner = useDelayedFlag(tree.initialLoading);
@@ -467,18 +582,29 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
     ref,
     () => ({
       scrollToPath: (relPath: string) => {
-        const container = containerRef.current;
-        if (!container) return;
-        // CSS.escape 防 relPath 里的 `.` / `/` / `[]` 等被 querySelector 当成
-        // CSS 语法解析(实际 .pen / node_modules/foo 等路径常带这类字符)。
-        const sel = `[data-relpath="${CSS.escape(relPath)}"]`;
-        const el = container.querySelector<HTMLElement>(sel);
-        if (!el) return; // 行未渲染(父目录未展开 / 文件不存在),静默 no-op
-        // block: 'nearest' 是"已在视口内就不动";筛选场景里命中文件大概率不
-        // 在当前 scroll 位置,改成 'center' 把它放到中部更醒目。
-        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        // 每次新的导航意图都先作废上一次还没完成的横轴对齐任务，**包括下面
+        // index < 0 的提前返回**：旧行稍后挂载时不该再把横向视口拉回过时目标。
+        horizontalAlignCancelRef.current?.();
+        horizontalAlignCancelRef.current = null;
+        // 虚拟化后目标行多半不在 DOM 里，不能 querySelector + scrollIntoView ——
+        // 按行索引让虚拟器滚过去，它会把目标行渲染出来。
+        const index = rowsRef.current.findIndex(
+          (row) => row.kind === 'entry' && row.entry.relPath === relPath,
+        );
+        if (index < 0) return; // 行不在当前树里（父目录未展开 / 文件不存在），静默 no-op
+        virtualizerRef.current?.scrollToIndex(index, { align: 'center', behavior: 'smooth' });
+        // 横轴：深层缩进 + 长名字可能让目标行停在视口右侧之外，逐帧等它挂载后对齐。
+        horizontalAlignCancelRef.current = startRowHorizontalAlign(containerRef.current, relPath);
       },
     }),
+    [],
+  );
+
+  // 卸载时取消还在逐帧等待的对齐任务（不再对已卸载的容器写 scrollLeft）。
+  useEffect(
+    () => () => {
+      horizontalAlignCancelRef.current?.();
+    },
     [],
   );
 
@@ -649,37 +775,88 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
     handleTreeDropRef.current(event, { type: entry.type, relPath: entry.relPath });
   }, []);
 
-  if (tree.initialLoading) {
-    // 本地首个 listDir <50ms,门控内保持空白(规则 7);远程慢通道超过阈值
-    // 后浮现 spinner + 提示,避免长空白被读成"项目是空的 / 坏了"。
-    // 必须在全部 hook 之后:首渲染 initialLoading=true 提前返回,数据到达后
-    // 第二次渲染会继续往下走到新增 hook,早返回放在 hook 中间会让两次渲染的
-    // hook 数不同,React 直接抛 "Rendered more hooks than during the previous
-    // render"。
+  const renderRow = (row: (typeof rows)[number]) => {
+    if (row.kind === 'root') {
+      return (
+        <RootTreeRow
+          name={rootName}
+          expanded={rootExpanded}
+          dropTarget={dropTargetRel === ''}
+          onToggle={() => setRootExpanded((value) => !value)}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!(onNewFile || onNewFolder || onUploadFiles || onUploadFolder || onDownload)) return;
+            setMenu({ kind: 'root', pos: { x: event.clientX, y: event.clientY } });
+          }}
+          onTreeDragOver={(event) => applyTreeMoveOver(event, { type: 'root' })}
+          onTreeDrop={(event) => handleTreeDrop(event, { type: 'root' })}
+        />
+      );
+    }
+    if (row.kind === 'pending') {
+      return (
+        <PendingInputRow
+          pending={row.pending}
+          depth={row.depth}
+          onSubmit={onPendingSubmit}
+          onCancel={onPendingCancel}
+        />
+      );
+    }
+    const { entry, depth } = row;
+    if (renamingPath === entry.relPath) {
+      // 命中 renaming 态:同位置渲染一个 inline input,prefill 当前 name +
+      // 文件类型选区策略走 RenamingInputRow 的逻辑。
+      return (
+        <RenamingInputRow
+          entry={entry}
+          depth={depth}
+          onSubmit={onRenameSubmit}
+          onCancel={onRenameCancel}
+        />
+      );
+    }
+    const ownKind = resolveRowGitKind(entry.relPath, gitStatusByPath, gitIgnoredPathSet);
+    const folderKind = entry.type === 'directory' ? gitFolderKinds?.get(entry.relPath) : undefined;
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-2">
-        {showInitialSpinner && (
-          <>
-            <Spinner size={16} className="text-[var(--cmd-palette-item-meta)]" />
-            <span className="text-12 text-[var(--cmd-palette-item-meta)]">
-              {t('ccAgent.workdirBrowse.treeLoading')}
-            </span>
-          </>
-        )}
-      </div>
+      <FileTreeRow
+        entry={entry}
+        depth={depth}
+        selected={entry.type === 'file' && entry.relPath === selectedPath}
+        expanded={tree.expanded.has(entry.relPath)}
+        loading={tree.loadingPaths.has(entry.relPath)}
+        dragging={draggingRel === entry.relPath}
+        dropTarget={entry.type === 'directory' && dropTargetRel === entry.relPath}
+        enableTreeMove={Boolean(onMoveEntry)}
+        gitKind={ownKind}
+        gitFolderKind={ownKind && ownKind !== 'ignored' ? undefined : folderKind}
+        onToggleFolder={tree.toggleFolder}
+        onSelectFile={onSelectFile}
+        onPreviewImage={onPreviewImage}
+        onContextMenu={handleRowContextMenu}
+        onTreeDragStart={handleRowDragStart}
+        onTreeDragEnd={handleRowDragEnd}
+        onTreeDragOver={handleRowDragOver}
+        onTreeDrop={handleRowDrop}
+      />
     );
-  }
+  };
 
   return (
     // 横向溢出契约:行宽由内容决定(行 min-w-max:深层缩进 + 完整文件名/输入框),
     // 容器显式 overflow-auto 承接横向滚动;tree-hscroll 让横条常显(见 globals.css)——
     // 横向溢出没有"被截断"的视觉线索,thumb 默认透明时会被当成"没有滚动条"。
+    // 虚拟化只改行的定位方式,不改这个契约。首载 loading 也留在**同一个**滚动容器里:
+    // 容器是虚拟器的 getScrollElement,换成另一个 div 会让虚拟器内部 offset 与真实
+    // scrollTop 脱节。
     <div
       ref={containerRef}
       className={cn(
-        'tree-hscroll flex h-full w-full flex-col gap-px overflow-auto py-2',
+        'tree-hscroll h-full w-full overflow-auto',
         dropTargetRel === '' && 'rounded-md ring-1 ring-inset ring-[var(--focus-ring)]',
       )}
+      onScroll={handleScroll}
       onDragOver={(event) => {
         applyTreeMoveOver(event, { type: 'root' });
       }}
@@ -693,82 +870,65 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
         clearHoverExpandTimer();
       }}
     >
-      <RootTreeRow
-        name={rootName}
-        expanded={rootExpanded}
-        dropTarget={dropTargetRel === ''}
-        onToggle={() => setRootExpanded((value) => !value)}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          if (!(onNewFile || onNewFolder || onUploadFiles || onUploadFolder || onDownload)) return;
-          setMenu({ kind: 'root', pos: { x: event.clientX, y: event.clientY } });
-        }}
-        onTreeDragOver={(event) => applyTreeMoveOver(event, { type: 'root' })}
-        onTreeDrop={(event) => handleTreeDrop(event, { type: 'root' })}
-      />
-      {rootExpanded &&
-        rows.map((row) => {
-          if (row.kind === 'pending') {
-            return (
-              <PendingInputRow
-                // key 加 parentRel,避免在不同父目录间复用同一 input 的 value 残留。
-                key={`__pending__:${row.pending.parentRel}:${row.pending.kind}`}
-                pending={row.pending}
-                depth={row.depth}
-                onSubmit={onPendingSubmit}
-                onCancel={onPendingCancel}
-              />
-            );
-          }
-          const { entry, depth } = row;
-          if (renamingPath === entry.relPath) {
-            // 命中 renaming 态:同位置渲染一个 inline input,与新建行复用 PendingInputRow,
-            // 但 prefill 当前 name + 文件类型选区策略走 RenamingInputRow 的逻辑。
-            return (
-              <RenamingInputRow
-                key={`__rename__:${entry.relPath}`}
-                entry={entry}
-                depth={depth}
-                onSubmit={onRenameSubmit}
-                onCancel={onRenameCancel}
-              />
-            );
-          }
-          const ownKind = resolveRowGitKind(entry.relPath, gitStatusByPath, gitIgnoredPathSet);
-          const folderKind = entry.type === 'directory' ? gitFolderKinds?.get(entry.relPath) : undefined;
-          return (
-            <FileTreeRow
-              key={entry.relPath}
-              entry={entry}
-              depth={depth}
-              selected={entry.type === 'file' && entry.relPath === selectedPath}
-              expanded={tree.expanded.has(entry.relPath)}
-              loading={tree.loadingPaths.has(entry.relPath)}
-              dragging={draggingRel === entry.relPath}
-              dropTarget={entry.type === 'directory' && dropTargetRel === entry.relPath}
-              enableTreeMove={Boolean(onMoveEntry)}
-              gitKind={ownKind}
-              gitFolderKind={ownKind && ownKind !== 'ignored' ? undefined : folderKind}
-              onToggleFolder={tree.toggleFolder}
-              onSelectFile={onSelectFile}
-              onPreviewImage={onPreviewImage}
-              onContextMenu={handleRowContextMenu}
-              onTreeDragStart={handleRowDragStart}
-              onTreeDragEnd={handleRowDragEnd}
-              onTreeDragOver={handleRowDragOver}
-              onTreeDrop={handleRowDrop}
-            />
-          );
-        })}
-      {rootExpanded && rows.length === 0 && (
-        <div className="shrink-0 py-2 pr-4 pl-10 text-12 text-[var(--cmd-palette-item-meta)]">
-          {t(
-            gitChangesOnly
-              ? 'ccAgent.workdirBrowse.treeEmptyChanges'
-              : 'ccAgent.workdirBrowse.treeEmpty',
+      {tree.initialLoading ? (
+        // 本地首个 listDir <50ms,门控内保持空白(规则 7);远程慢通道超过阈值
+        // 后浮现 spinner + 提示,避免长空白被读成"项目是空的 / 坏了"。
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2">
+          {showInitialSpinner && (
+            <>
+              <Spinner size={16} className="text-[var(--cmd-palette-item-meta)]" />
+              <span className="text-12 text-[var(--cmd-palette-item-meta)]">
+                {t('ccAgent.workdirBrowse.treeLoading')}
+              </span>
+            </>
           )}
         </div>
+      ) : (
+        <>
+          <div
+            ref={contentLayerRef}
+            className="relative w-full"
+            style={{ height: virtualizer.getTotalSize() }}
+          >
+            {extent.storeKey === tree.storeKey && extent.width > 0 && (
+              <div
+                aria-hidden
+                data-testid="tree-horizontal-extent"
+                className="pointer-events-none absolute left-0 top-0 h-px"
+                style={{ width: extent.width }}
+              />
+            )}
+            {virtualItems.map((vi) => {
+              const row = rows[vi.index];
+              if (!row) return null;
+              return (
+                <div
+                  key={vi.key}
+                  data-index={vi.index}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    height: TREE_ROW_PITCH,
+                    transform: `translateY(${vi.start}px)`,
+                  }}
+                >
+                  {renderRow(row)}
+                </div>
+              );
+            })}
+          </div>
+          {rootExpanded && rows.length === 1 && (
+            <div className="shrink-0 pb-2 pr-4 pl-10 text-12 text-[var(--cmd-palette-item-meta)]">
+              {t(
+                gitChangesOnly
+                  ? 'ccAgent.workdirBrowse.treeEmptyChanges'
+                  : 'ccAgent.workdirBrowse.treeEmpty',
+              )}
+            </div>
+          )}
+        </>
       )}
 
       {/* 虚拟 trigger 右键菜单 —— 与 ProjectNode 同款做法:点中位置插一个

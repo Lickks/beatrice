@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
 import { FileTreeView } from '../FileTreeView';
+import { installTreeViewportStub, resetTestViewportSize } from './treeViewportStub';
 import type { DirEntry, UseFileTreeReturn } from '../hooks/useFileTree';
 import { statusMapFromFiles, rollupFolderKinds } from '../lib/gitDecorations';
 
@@ -42,10 +43,18 @@ function makeTree(): UseFileTreeReturn {
     collapseAll: vi.fn(),
     refresh: vi.fn(async () => undefined),
     expandToPath: vi.fn(async () => undefined),
+    storeKey: 'test-store',
+    treeIdentityKey: 'test-store',
   };
 }
 
-afterEach(() => cleanup());
+// jsdom 无布局：不装视口替身的话虚拟器产出 0 行（见 treeViewportStub 注释）。
+beforeAll(installTreeViewportStub);
+
+afterEach(() => {
+  cleanup();
+  resetTestViewportSize();
+});
 
 describe('FileTreeView git decorations', () => {
   it('shows U/M letters and hides clean files in changes-only mode', () => {
@@ -57,6 +66,7 @@ describe('FileTreeView git decorations', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={vi.fn()}
         gitStatusByPath={statusByPath}
@@ -78,6 +88,7 @@ describe('FileTreeView git decorations', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={vi.fn()}
         gitStatusByPath={statusByPath}
@@ -94,6 +105,7 @@ describe('FileTreeView git decorations', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={vi.fn()}
         gitStatusByPath={statusByPath}
@@ -114,6 +126,7 @@ describe('FileTreeView git decorations', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={vi.fn()}
         gitStatusByPath={statusByPath}

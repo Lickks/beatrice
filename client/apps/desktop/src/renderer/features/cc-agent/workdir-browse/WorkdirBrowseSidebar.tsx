@@ -1013,6 +1013,7 @@ export function WorkdirBrowseSidebar({
               ref={fileTreeRef}
               tree={tree}
               rootName={displayName}
+              scrollScope="doc"
               selectedPath={selectedPath}
               gitStatusByPath={git.statusByPath}
               gitFolderKinds={git.folderKinds}

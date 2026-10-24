@@ -10,7 +10,7 @@
  */
 
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 
 vi.mock('react-i18next', () => ({
@@ -18,6 +18,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 import { FileTreeView } from '../FileTreeView';
+import { installTreeViewportStub, resetTestViewportSize } from './treeViewportStub';
 import type { DirEntry, UseFileTreeReturn } from '../hooks/useFileTree';
 
 const entries: DirEntry[] = [
@@ -35,6 +36,8 @@ function makeTree(): UseFileTreeReturn {
     collapseAll: vi.fn(),
     refresh: vi.fn(async () => undefined),
     expandToPath: vi.fn(async () => undefined),
+    storeKey: 'test-store',
+    treeIdentityKey: 'test-store',
   };
 }
 
@@ -49,7 +52,7 @@ function Harness(): React.ReactElement {
       <button type="button" onClick={() => setBump((v) => v + 1)}>
         bump
       </button>
-      <FileTreeView tree={STABLE_TREE} rootName="beatrice" selectedPath={null} onSelectFile={STABLE_SELECT} />
+      <FileTreeView tree={STABLE_TREE} rootName="beatrice" scrollScope="test-tab" selectedPath={null} onSelectFile={STABLE_SELECT} />
     </>
   );
 }
@@ -58,7 +61,13 @@ function rowSeq(container: HTMLElement, relPath: string): string | null {
   return container.querySelector(`[data-relpath="${relPath}"]`)?.getAttribute('data-row-render-seq') ?? null;
 }
 
-afterEach(() => cleanup());
+// jsdom 无布局：不装视口替身的话虚拟器产出 0 行（见 treeViewportStub 注释）。
+beforeAll(installTreeViewportStub);
+
+afterEach(() => {
+  cleanup();
+  resetTestViewportSize();
+});
 
 describe('FileTreeRow memoization', () => {
   it('counts row body executions via the render-seq probe', () => {
@@ -97,6 +106,7 @@ describe('FileTreeRow memoization', () => {
           <FileTreeView
             tree={ready ? readyTree : loadingTree}
             rootName="beatrice"
+            scrollScope="test-tab"
             selectedPath={null}
             onSelectFile={STABLE_SELECT}
           />

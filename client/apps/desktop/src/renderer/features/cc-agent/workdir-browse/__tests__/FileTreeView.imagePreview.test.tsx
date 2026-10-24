@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
 import { FileTreeView } from '../FileTreeView';
+import { installTreeViewportStub, resetTestViewportSize } from './treeViewportStub';
 import type { DirEntry, UseFileTreeReturn } from '../hooks/useFileTree';
 
 const entries: DirEntry[] = [
@@ -27,10 +28,18 @@ function makeTree(): UseFileTreeReturn {
     collapseAll: vi.fn(),
     refresh: vi.fn(async () => undefined),
     expandToPath: vi.fn(async () => undefined),
+    storeKey: 'test-store',
+    treeIdentityKey: 'test-store',
   };
 }
 
-afterEach(() => cleanup());
+// jsdom 无布局：不装视口替身的话虚拟器产出 0 行（见 treeViewportStub 注释）。
+beforeAll(installTreeViewportStub);
+
+afterEach(() => {
+  cleanup();
+  resetTestViewportSize();
+});
 
 describe('FileTreeView image preview action', () => {
   it('shows the eye action only for lightbox-compatible images', () => {
@@ -39,6 +48,7 @@ describe('FileTreeView image preview action', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={vi.fn()}
         onPreviewImage={onPreviewImage}
@@ -73,6 +83,7 @@ describe('FileTreeView image preview action', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={onSelectFile}
         onPreviewImage={onPreviewImage}
@@ -96,6 +107,7 @@ describe('FileTreeView image preview action', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={onSelectFile}
         onPreviewImage={vi.fn()}
@@ -114,6 +126,7 @@ describe('FileTreeView image preview action', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={onSelectFile}
         onPreviewImage={vi.fn()}

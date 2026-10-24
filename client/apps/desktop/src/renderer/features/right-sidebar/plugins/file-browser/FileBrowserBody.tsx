@@ -137,9 +137,12 @@ const BODY_MIN_RESERVE = 100;
 interface FileBrowserBodyProps {
   state: FileBrowserState;
   ctx: TabKindHostContext;
+  /** 宿主 tab 是否激活（Shell 传入）。只用于文件树滚动位置的恢复时机；
+   *  隐藏 tab 的行渲染由虚拟化的 0 视口自然跳过，不需要门控。 */
+  active?: boolean;
 }
 
-export function FileBrowserBody({ state, ctx }: FileBrowserBodyProps) {
+export function FileBrowserBody({ state, ctx, active }: FileBrowserBodyProps) {
   if (!ctx.workdir) {
     return <NoWorkdirPlaceholder />;
   }
@@ -148,6 +151,7 @@ export function FileBrowserBody({ state, ctx }: FileBrowserBodyProps) {
       state={state}
       ctx={ctx}
       workdir={ctx.workdir}
+      active={active}
     />
   );
 }
@@ -161,6 +165,7 @@ function FileBrowserBodyWithWorkdir({
   state,
   ctx,
   workdir,
+  active,
 }: FileBrowserBodyProps & { workdir: string }) {
   const { t } = useTranslation();
   const { confirm: confirmDialog } = useConfirmDialog();
@@ -914,6 +919,8 @@ function FileBrowserBodyWithWorkdir({
                 ref={fileTreeRef}
                 tree={tree}
                 rootName={workdir.split(/[/\\]/).filter(Boolean).pop() ?? workdir}
+                scrollScope={ctx.tabId}
+                active={active}
                 selectedPath={state.selectedFilePath}
                 gitStatusByPath={git.statusByPath}
                 gitFolderKinds={git.folderKinds}

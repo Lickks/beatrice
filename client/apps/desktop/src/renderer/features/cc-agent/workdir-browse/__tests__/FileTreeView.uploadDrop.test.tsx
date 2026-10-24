@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -16,6 +16,7 @@ Object.defineProperty(window, 'electronAPI', {
 });
 
 import { FileTreeView } from '../FileTreeView';
+import { installTreeViewportStub, resetTestViewportSize } from './treeViewportStub';
 import type { DirEntry, UseFileTreeReturn } from '../hooks/useFileTree';
 
 const entries: DirEntry[] = [
@@ -40,6 +41,8 @@ function makeTree(expanded: Set<string> = new Set([''])): UseFileTreeReturn {
     collapseAll: vi.fn(),
     refresh: vi.fn(async () => undefined),
     expandToPath: vi.fn(async () => undefined),
+    storeKey: 'test-store',
+    treeIdentityKey: 'test-store',
   };
 }
 
@@ -52,7 +55,13 @@ function makeFileTransfer(...names: string[]): DataTransfer {
   } as unknown as DataTransfer;
 }
 
-afterEach(() => cleanup());
+// jsdom 无布局：不装视口替身的话虚拟器产出 0 行（见 treeViewportStub 注释）。
+beforeAll(installTreeViewportStub);
+
+afterEach(() => {
+  cleanup();
+  resetTestViewportSize();
+});
 
 describe('FileTreeView workspace root', () => {
   it('renders the workdir as the single root and keeps child paths relative', () => {
@@ -61,6 +70,7 @@ describe('FileTreeView workspace root', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={onSelectFile}
       />,
@@ -80,6 +90,7 @@ describe('FileTreeView workspace root', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={vi.fn()}
       />,
@@ -103,6 +114,7 @@ describe('FileTreeView workspace root', () => {
       <FileTreeView
         tree={tree}
         rootName="empty-project"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={vi.fn()}
       />,
@@ -120,6 +132,7 @@ describe('FileTreeView workspace root', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={vi.fn()}
         onDownload={onDownload}
@@ -138,6 +151,7 @@ describe('FileTreeView workspace root', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={vi.fn()}
         onUploadDrop={onUploadDrop}
@@ -159,6 +173,7 @@ describe('FileTreeView external-file upload drop', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={vi.fn()}
         onUploadDrop={onUploadDrop}
@@ -178,6 +193,7 @@ describe('FileTreeView external-file upload drop', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={vi.fn()}
         onUploadDrop={onUploadDrop}
@@ -198,6 +214,7 @@ describe('FileTreeView external-file upload drop', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={vi.fn()}
         onUploadDrop={onUploadDrop}
@@ -224,6 +241,7 @@ describe('FileTreeView external-file upload drop', () => {
       <FileTreeView
         tree={makeTree()}
         rootName="beatrice"
+        scrollScope="test-tab"
         selectedPath={null}
         onSelectFile={vi.fn()}
         onMoveEntry={onMoveEntry}
