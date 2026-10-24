@@ -125,7 +125,12 @@ export function InteractionPromptCardShell({
         >
           {children}
         </div>
-        {pinnedContent}
+        {pinnedContent ? (
+          // 和上方滚动区预留同样的滚动条槽，固定行与滚动行右边对齐。
+          <div data-testid="interaction-prompt-pinned" className="overflow-hidden [scrollbar-gutter:stable]">
+            {pinnedContent}
+          </div>
+        ) : null}
         {footer}
       </div>
     </div>
