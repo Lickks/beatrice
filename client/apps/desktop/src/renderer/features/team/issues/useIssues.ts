@@ -34,7 +34,7 @@ export interface IssueFilters {
   created_to?: string;
   updated_from?: string;
   updated_to?: string;
-  /** 只要有数字员工正在处理的 */
+  /** 只要有数字员工正在运行的（照 Multica：只算 running） */
   working?: boolean;
   sort?: IssueSort;
   direction?: 'asc' | 'desc';
