@@ -1,4 +1,4 @@
-// Team · 任务依赖、重复与搜索：D-241 任务侧栏依赖 / 重复区；D-242 Ctrl+K 全局搜索。
+// Team · 任务重复与搜索：D-241 任务侧栏重复区；D-242 Ctrl+K 全局搜索。
 // 团队空间和任务经控制面对外接口准备，收尾经接口删空间。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -54,28 +54,14 @@ async function until(pred, label, timeoutMs = 10_000) {
   assert.fail(label);
 }
 
-test(acc.case('D-241', '任务侧栏：添加「被阻塞」依赖、移除；标为重复后显示原任务，「不是重复」恢复'), async () => {
+test(acc.case('D-241', '任务侧栏：标为重复后显示原任务，「不是重复」恢复'), async () => {
   const token = await login();
   const space = await newSpace(token);
   const mk = (title) => api('POST', `/team/v1/spaces/${space.id}/issues`, { token, body: { title } });
   const me = await mk(accName('me'));
-  const blocker = await mk(accName('blocker'));
   const original = await mk(accName('original'));
 
   await go(page, `#/team/${space.id}/issues/${me.id}`);
-  const deps = page.getByRole('region', { name: '依赖', exact: true });
-  await deps.waitFor();
-  await press(deps.getByRole('button', { name: '添加依赖', exact: true }));
-  await press(page.getByRole('radio', { name: '被阻塞', exact: true }));
-  await page.getByRole('textbox', { name: '按编号或标题搜索任务' }).fill(blocker.identifier);
-  await press(page.getByRole('option', { name: new RegExp(blocker.title) }));
-  await deps.getByTestId('deps-blocked_by').getByText(blocker.title).waitFor();
-  const saved = await api('GET', `/team/v1/issues/${blocker.id}/dependencies`, { token });
-  assert.deepEqual(saved.map((d) => [d.type, d.issue.id]), [['blocks', me.id]]);
-  await deps.getByText(blocker.title).hover();
-  await press(deps.getByRole('button', { name: `移除与 ${blocker.identifier} 的关系` }));
-  await deps.getByText('没有依赖').waitFor();
-
   const dups = page.getByRole('region', { name: '重复', exact: true });
   await press(dups.getByRole('button', { name: '标为重复', exact: true }));
   await page.getByRole('textbox', { name: '按编号或标题搜索任务' }).fill(original.identifier);

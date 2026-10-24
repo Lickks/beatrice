@@ -393,20 +393,6 @@ CREATE TABLE IF NOT EXISTS team_inbox (
 	KEY idx_team_inbox_recipient (recipient_id, archived, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-CREATE TABLE IF NOT EXISTS team_issue_dependencies (
-	id VARCHAR(64) NOT NULL, 
-	space_id VARCHAR(64) NOT NULL, 
-	issue_id VARCHAR(64) NOT NULL, 
-	depends_on_issue_id VARCHAR(64) NOT NULL, 
-	type VARCHAR(16) NOT NULL, 
-	created_by_type VARCHAR(16) NOT NULL, 
-	created_by_id VARCHAR(64) NOT NULL, 
-	created_at VARCHAR(40) NOT NULL, 
-	PRIMARY KEY (id), 
-	CONSTRAINT uq_team_issue_dependencies UNIQUE (issue_id, depends_on_issue_id, type), 
-	KEY idx_team_issue_dependencies_other (depends_on_issue_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
 CREATE TABLE IF NOT EXISTS team_issue_labels (
 	issue_id VARCHAR(64) NOT NULL, 
 	label_id VARCHAR(64) NOT NULL, 

@@ -1,4 +1,4 @@
-"""Team · 任务依赖、重复、交付物与搜索：W-78 ~ W-79。只经控制面 /team/v1 对外接口。"""
+"""Team · 任务重复、交付物与搜索：W-78 ~ W-79。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 
@@ -15,22 +15,10 @@ def actions(node: Node, issue_id: str) -> list[str]:
 
 
 @pytest.mark.case("W-78")
-def test_dependencies_and_duplicates(me: Node) -> None:
+def test_duplicates(me: Node) -> None:
     with new_space(me) as space:
         sid, prefix = space["id"], space["issue_prefix"]
         a, b, c = (new_issue(me, sid, title=f"acc-{n}") for n in "abc")
-        dep = must(team("POST", f"/issues/{a['id']}/dependencies", me, {"depends_on_issue_id": b["id"], "type": "blocks"}))
-        assert dep["type"] == "blocks" and dep["issue"]["id"] == b["id"]
-        (seen,) = must(team("GET", f"/issues/{b['id']}/dependencies", me))
-        assert (seen["id"], seen["type"], seen["issue"]["id"]) == (dep["id"], "blocked_by", a["id"])
-        assert team("POST", f"/issues/{b['id']}/dependencies", me,
-                    {"depends_on_issue_id": a["id"], "type": "related"}).status == 409
-        assert team("POST", f"/issues/{a['id']}/dependencies", me,
-                    {"depends_on_issue_id": a["id"], "type": "blocks"}).status == 400
-        assert "dependency_added" in actions(me, a["id"]) and "dependency_added" in actions(me, b["id"])
-        must(team("DELETE", f"/issues/{b['id']}/dependencies/{dep['id']}", me))
-        assert must(team("GET", f"/issues/{a['id']}/dependencies", me)) == []
-
         marked = must(team("PATCH", f"/issues/{c['id']}", me, {"duplicate_of_issue_id": a["id"]}))
         assert marked["status"] == "cancelled"
         assert marked["duplicate_of"]["identifier"] == f"{prefix}-1"

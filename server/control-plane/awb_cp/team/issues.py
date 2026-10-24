@@ -760,8 +760,6 @@ def delete_issue(session: Session, ctx: TeamContext, issue_id: str, *, actor_typ
     session.execute(delete(tm.TeamActivity).where(tm.TeamActivity.issue_id == issue.id))
     session.execute(delete(tm.TeamSubscriber).where(tm.TeamSubscriber.issue_id == issue.id))
     session.execute(delete(tm.TeamPin).where(tm.TeamPin.item_type == "issue", tm.TeamPin.item_id == issue.id))
-    session.execute(delete(tm.TeamIssueDependency).where(or_(tm.TeamIssueDependency.issue_id == issue.id,
-                                                             tm.TeamIssueDependency.depends_on_issue_id == issue.id)))
     now = iso()
     gone = {"original_id": issue.id, "original_identifier": identifier(session, issue), "reason": "original_deleted"}
     for dup in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.duplicate_of_issue_id == issue.id)):

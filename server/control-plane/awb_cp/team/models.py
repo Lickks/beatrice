@@ -297,27 +297,6 @@ class TeamIssueLabel(ControlBase):
     label_id: Mapped[str] = _id(primary=True)
 
 
-class TeamIssueDependency(ControlBase):
-    """任务依赖：blocks / blocked_by / related（Multica issue_dependency）。"""
-
-    __tablename__ = "team_issue_dependencies"
-    __table_args__ = (
-        UniqueConstraint("issue_id", "depends_on_issue_id", "type", name="uq_team_issue_dependencies"),
-        Index("idx_team_issue_dependencies_other", "depends_on_issue_id"),
-        {**_TABLE_ARGS},
-    )
-
-    id: Mapped[str] = _id(primary=True)
-    space_id: Mapped[str] = _id()
-    issue_id: Mapped[str] = _id()
-    depends_on_issue_id: Mapped[str] = _id()
-    #: blocks / blocked_by / related
-    type: Mapped[str] = mapped_column(String(16), nullable=False)
-    created_by_type: Mapped[str] = mapped_column(String(16), nullable=False)
-    created_by_id: Mapped[str] = _id()
-    created_at: Mapped[str] = mapped_column(TS, nullable=False)
-
-
 class TeamIssueView(ControlBase):
     """保存的任务视图（筛选、排序、分组、视图模式、显示属性），个人或团队共享。"""
 

@@ -2,7 +2,7 @@
  * 任务详情（照 Multica issue-detail）：
  * - 头部：面包屑（项目 › 编号）、订阅、置顶、删除
  * - 主栏：「<数字员工> 在工作」状态条、标题与描述编辑（revision 冲突时提示）、子任务（按阶段）、时间线、评论框
- * - 右栏（Multica 顺序）：属性、依赖、快捷操作、唤醒、重复、Pull requests、交付物、执行日志、用量、创建者与时间
+ * - 右栏（Multica 顺序）：属性、快捷操作、唤醒、重复、Pull requests、交付物、执行日志、用量、创建者与时间
  */
 import { Pin, PinOff, Trash2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -18,7 +18,6 @@ import { SubscribeButton } from '../inbox/SubscribeButton';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { CommentComposer } from '../issues/detail/CommentComposer';
 import { DeliverablesSection } from '../issues/detail/DeliverablesSection';
-import { DependenciesSection } from '../issues/detail/DependenciesSection';
 import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
 import { ExecutionLog, isActiveRun } from '../issues/detail/ExecutionLog';
 import { IssueProperties } from '../issues/detail/IssueProperties';
@@ -145,7 +144,6 @@ function DetailBody({ issueId, extraActions }: { issueId: string; extraActions?:
   const aside = (
     <div>
       <IssueProperties issue={issue} parent={parent} onChange={(p, handoff) => void change(p, handoff)} />
-      <DependenciesSection issue={issue} />
       <QuickActionsSection spaceId={spaceId} issueId={issue.id} />
       <WakeupsSection
         issueId={issue.id}

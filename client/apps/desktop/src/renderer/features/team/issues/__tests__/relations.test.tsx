@@ -26,7 +26,6 @@ vi.mock('../catalog', async (orig) => ({
 }));
 
 import { DeliverablesSection } from '../detail/DeliverablesSection';
-import { DependenciesSection } from '../detail/DependenciesSection';
 import { DuplicatesSection } from '../detail/DuplicatesSection';
 import type { TeamIssue } from '../types';
 
@@ -48,42 +47,6 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const wrap = (ui: React.ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>);
-
-describe('DependenciesSection', () => {
-  it('groups by relation, adds via search with the chosen type, removes, and navigates', async () => {
-    const dep = (id: string, type: string, other: TeamIssue) => ({ id, type, issue: other, created_by_type: 'member', created_by_id: 'u1', created_at: '' });
-    api.get.mockImplementation(async (path: string) => {
-      if (path === '/team/v1/issues/i1/dependencies') return [dep('d1', 'blocks', issue('i2', 2, 'Two')), dep('d2', 'related', issue('i3', 3, 'Three'))];
-      if (path.startsWith('/team/v1/spaces/s1/issues?')) return { issues: [ME, issue('i2', 2, 'Two'), issue('i4', 4, 'Four')] };
-      throw new Error(path);
-    });
-    api.post.mockResolvedValue(dep('d3', 'blocked_by', issue('i4', 4, 'Four')));
-    api.del.mockResolvedValue({ deleted: true });
-    wrap(<DependenciesSection issue={ME} />);
-
-    const blocks = await screen.findByTestId('deps-blocks');
-    expect(within(blocks).getByText('Two')).toBeTruthy();
-    expect(within(screen.getByTestId('deps-related')).getByText('Three')).toBeTruthy();
-    fireEvent.click(within(blocks).getByText('Two'));
-    expect(nav).toHaveBeenCalledWith('/team/s1/issues/i2');
-
-    fireEvent.click(screen.getByRole('button', { name: 'relations.addDependency' }));
-    fireEvent.click(screen.getByRole('radio', { name: 'relations.blocked_by' }));
-    // 自己和已关联的不出现在候选里
-    const option = await screen.findByRole('option', { name: /Four/ });
-    expect(screen.queryByRole('option', { name: /Two/ })).toBeNull();
-    expect(screen.queryByRole('option', { name: /Me/ })).toBeNull();
-    fireEvent.click(option);
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/dependencies', { depends_on_issue_id: 'i4', type: 'blocked_by' }),
-    );
-    expect(within(await screen.findByTestId('deps-blocked_by')).getByText('Four')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'relations.remove|ACM-3' }));
-    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/issues/i1/dependencies/d2'));
-    await waitFor(() => expect(screen.queryByTestId('deps-related')).toBeNull());
-  });
-});
 
 describe('DuplicatesSection', () => {
   it('shows the original with an unmark action', async () => {

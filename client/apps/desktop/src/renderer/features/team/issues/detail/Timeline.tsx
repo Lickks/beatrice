@@ -141,10 +141,6 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
         return t('activity.duplicateAdded', { who, identifier: val(d.duplicate_identifier) });
       case 'duplicate_removed':
         return t('activity.duplicateRemoved', { who, identifier: val(d.duplicate_identifier) });
-      case 'dependency_added':
-      case 'dependency_removed':
-        return t(`activity.${e.action === 'dependency_added' ? 'dependencyAdded' : 'dependencyRemoved'}.${
-          d.type === 'blocks' || d.type === 'blocked_by' ? d.type : 'related'}`, { who, identifier: val(d.identifier) });
       case 'employee_owner_transferred':
         return t('activity.ownerTransferred', {
           who,

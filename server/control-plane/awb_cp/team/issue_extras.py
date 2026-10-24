@@ -1,16 +1,9 @@
-"""任务依赖、重复关系、交付物、全局搜索、当前用户。
+"""任务重复关系、交付物、全局搜索、当前用户。
 
-- ``GET    /team/v1/issues/{id}/dependencies``           → ``[{id, type, issue, created_by_type, created_by_id, created_at}]``，
-  ``type`` 是从本任务看的关系：blocks（本任务阻塞对方）/ blocked_by / related
-- ``POST   /team/v1/issues/{id}/dependencies`` ``{depends_on_issue_id, type}`` → 同上一条
-- ``DELETE /team/v1/issues/{id}/dependencies/{dep_id}``
 - ``GET    /team/v1/issues/{id}/duplicates``             → ``{duplicate_of, duplicates}``（照 Multica ListIssueDuplicates）
 - ``GET    /team/v1/issues/{id}/deliverables``           → ``{files:[{key, latest, versions}], branches:[...]}``
 - ``GET    /team/v1/spaces/{id}/search?q=&limit=``       → ``{issues, projects, employees, squads, skills, comments}``
 - ``GET    /team/v1/me``                                 → ``{id, username, display_name}``
-
-一对任务之间只存一条依赖（``A blocks B`` 与 ``B blocked_by A`` 是同一条）；两边各记一条动态
-``dependency_added`` / ``dependency_removed``，并各发一次 ``issue:updated``（``changes: ["dependencies"]``）。
 """
 
 from __future__ import annotations
@@ -18,29 +11,14 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Request
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
-from awb_cp.team.core import (
-    ACTOR_MEMBER,
-    TeamConflict,
-    TeamContext,
-    TeamError,
-    TeamNotFound,
-    can_view_employee,
-    iso,
-    new_id,
-    ok,
-    publish,
-    record_activity,
-    require_member,
-    user_dependency,
-)
+from awb_cp.team.core import TeamContext, TeamError, can_view_employee, ok, require_member, user_dependency
 from awb_cp.team.issues import (
     attachment_view,
-    get_issue,
     identifier,
     issue_view,
     issue_views,
@@ -50,85 +28,8 @@ from awb_cp.team.issues import (
 )
 from awb_cp.team.statuses import CATEGORY_CLOSED, CATEGORY_DONE
 
-DEPENDENCY_TYPES = ("blocks", "blocked_by", "related")
-INVERSE = {"blocks": "blocked_by", "blocked_by": "blocks", "related": "related"}
 SEARCH_LIMIT = 8
 SNIPPET = 60
-
-
-# ---------------------------------------------------------------------------
-# 依赖
-# ---------------------------------------------------------------------------
-
-
-def dependency_views(session: Session, issue: tm.TeamIssue) -> list[dict[str, Any]]:
-    D = tm.TeamIssueDependency
-    rows = list(session.scalars(select(D).where(or_(D.issue_id == issue.id, D.depends_on_issue_id == issue.id))
-                                .order_by(D.created_at)))
-    others = {r.depends_on_issue_id if r.issue_id == issue.id else r.issue_id for r in rows}
-    views = {v["id"]: v for v in issue_views(session, list(session.scalars(
-        select(tm.TeamIssue).where(tm.TeamIssue.id.in_(others)))))}
-    out = []
-    for r in rows:
-        mine = r.issue_id == issue.id
-        other = views.get(r.depends_on_issue_id if mine else r.issue_id)
-        if other is not None:
-            out.append({"id": r.id, "type": r.type if mine else INVERSE[r.type], "issue": other,
-                        "created_by_type": r.created_by_type, "created_by_id": r.created_by_id,
-                        "created_at": r.created_at})
-    return out
-
-
-def _touch(session: Session, issue: tm.TeamIssue, actor_type: str, actor_id: str, action: str,
-           details: dict[str, Any]) -> None:
-    issue.revision = int(issue.revision) + 1
-    record_activity(session, space_id=issue.space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
-                    action=action, details=details)
-    publish(session, "issue:updated", {"issue": issue_view(session, issue), "issue_revision": int(issue.revision),
-                                       "changes": ["dependencies"]},
-            space_id=issue.space_id, actor_type=actor_type, actor_id=actor_id)
-
-
-def _record_both(session: Session, a: tm.TeamIssue, b: tm.TeamIssue, dep_type: str, action: str,
-                 actor_type: str, actor_id: str) -> None:
-    """a 视角的关系是 dep_type；两边各记一条，details 写对方编号（对方删了也读得懂）。"""
-    _touch(session, a, actor_type, actor_id, action,
-           {"type": dep_type, "issue_id": b.id, "identifier": identifier(session, b)})
-    _touch(session, b, actor_type, actor_id, action,
-           {"type": INVERSE[dep_type], "issue_id": a.id, "identifier": identifier(session, a)})
-
-
-def add_dependency(session: Session, ctx: TeamContext, issue_id: str, *, depends_on_issue_id: Any, dep_type: Any,
-                   actor_type: str, actor_id: str) -> tm.TeamIssueDependency:
-    issue = get_issue(session, issue_id)
-    if dep_type not in DEPENDENCY_TYPES:
-        raise TeamError(f"type must be one of {', '.join(DEPENDENCY_TYPES)}", "team_dependency_invalid")
-    if not depends_on_issue_id or depends_on_issue_id == issue.id:
-        raise TeamError("an issue cannot depend on itself", "team_dependency_invalid")
-    other = session.get(tm.TeamIssue, str(depends_on_issue_id))
-    if other is None or other.space_id != issue.space_id:
-        raise TeamError("issue not found in this team space", "team_dependency_invalid")
-    D = tm.TeamIssueDependency
-    if session.scalar(select(D.id).where(or_((D.issue_id == issue.id) & (D.depends_on_issue_id == other.id),
-                                             (D.issue_id == other.id) & (D.depends_on_issue_id == issue.id)))):
-        raise TeamConflict("these issues are already linked; remove the existing link first",
-                           "team_dependency_exists")
-    row = D(id=new_id("tdep"), space_id=issue.space_id, issue_id=issue.id, depends_on_issue_id=other.id,
-            type=dep_type, created_by_type=actor_type, created_by_id=actor_id, created_at=iso())
-    session.add(row)
-    _record_both(session, issue, other, dep_type, "dependency_added", actor_type, actor_id)
-    return row
-
-
-def remove_dependency(session: Session, ctx: TeamContext, issue_id: str, dep_id: str, *, actor_type: str,
-                      actor_id: str) -> None:
-    row = session.get(tm.TeamIssueDependency, dep_id)
-    if row is None or issue_id not in (row.issue_id, row.depends_on_issue_id):
-        raise TeamNotFound("dependency not found", "team_dependency_not_found")
-    a, b = session.get(tm.TeamIssue, row.issue_id), session.get(tm.TeamIssue, row.depends_on_issue_id)
-    session.delete(row)
-    if a is not None and b is not None:
-        _record_both(session, a, b, row.type, "dependency_removed", actor_type, actor_id)
 
 
 # ---------------------------------------------------------------------------
@@ -235,29 +136,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def me(user: dict = Depends(current_user)):
         return ok({"id": user["id"], "username": user["username"],
                    "display_name": user.get("display_name") or user["username"]})
-
-    @router.get("/v1/issues/{issue_id}/dependencies")
-    def list_dependencies(issue_id: str, user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            issue, _ = load_issue_for_user(session, issue_id, user["id"])
-            return ok(dependency_views(session, issue))
-
-    @router.post("/v1/issues/{issue_id}/dependencies")
-    def create_dependency(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
-                          user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            issue, _ = load_issue_for_user(session, issue_id, user["id"])
-            row = add_dependency(session, ctx, issue.id, depends_on_issue_id=body.get("depends_on_issue_id"),
-                                 dep_type=body.get("type"), actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            session.flush()
-            return ok(next(d for d in dependency_views(session, issue) if d["id"] == row.id))
-
-    @router.delete("/v1/issues/{issue_id}/dependencies/{dep_id}")
-    def delete_dependency(issue_id: str, dep_id: str, user: dict = Depends(current_user)):
-        with ctx.session() as session:
-            load_issue_for_user(session, issue_id, user["id"])
-            remove_dependency(session, ctx, issue_id, dep_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
-            return ok({"deleted": True})
 
     @router.get("/v1/issues/{issue_id}/duplicates")
     def list_duplicates(issue_id: str, user: dict = Depends(current_user)):

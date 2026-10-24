@@ -199,17 +199,7 @@
     "duplicateUnmarkedTo": "{{who}} 取消了这个任务对 {{identifier}} 的重复标记，并移至「{{status}}」",
     "duplicateUnmarkedDeleted": "移除了重复标记，{{identifier}} 已被删除",
     "duplicateAdded": "{{who}} 把 {{identifier}} 标记为这个任务的重复",
-    "duplicateRemoved": "{{who}} 取消了 {{identifier}} 对这个任务的重复标记",
-    "dependencyAdded": {
-      "blocks": "{{who}} 标记这个任务阻塞 {{identifier}}",
-      "blocked_by": "{{who}} 标记这个任务被 {{identifier}} 阻塞",
-      "related": "{{who}} 关联了 {{identifier}}"
-    },
-    "dependencyRemoved": {
-      "blocks": "{{who}} 移除了对 {{identifier}} 的阻塞关系",
-      "blocked_by": "{{who}} 移除了被 {{identifier}} 阻塞的关系",
-      "related": "{{who}} 取消了与 {{identifier}} 的关联"
-    }
+    "duplicateRemoved": "{{who}} 取消了 {{identifier}} 对这个任务的重复标记"
   },
   "comment": {
     "placeholder": "写评论…（@ 提及，Ctrl+Enter 发送）",
@@ -270,17 +260,7 @@
     "label": "快捷操作"
   },
   "relations": {
-    "dependencies": "依赖",
-    "addDependency": "添加依赖",
-    "type": "关系",
-    "blocks": "阻塞",
-    "blocked_by": "被阻塞",
-    "related": "相关",
     "search": "按编号或标题搜索任务",
-    "remove": "移除与 {{identifier}} 的关系",
-    "noDependencies": "没有依赖",
-    "exists": "这两个任务之间已经有关系了，先移除原来的",
-    "failed": "操作失败，请重试",
     "duplicates": "重复",
     "markDuplicate": "标为重复",
     "markDuplicateHint": "选择原任务：本任务会被取消并记为它的重复",

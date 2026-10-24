@@ -1,4 +1,4 @@
-"""任务依赖、标为重复、交付物、全局搜索、当前用户。"""
+"""标为重复、交付物、全局搜索、当前用户。"""
 
 from __future__ import annotations
 
@@ -57,44 +57,6 @@ def test_me() -> None:
     e = Env()
     assert e.ok("GET", "/me", e.bob) == {"id": e.bob["id"], "username": "bob", "display_name": "Bob"}
     assert e.h.client.get("/team/v1/me").status_code == 401
-
-
-def test_dependencies_pair_views_validation_and_activity() -> None:
-    e = Env()
-    a, b, c = e.issue(title="A"), e.issue(title="B"), e.issue(title="C")
-    dep = e.ok("POST", f"/issues/{a['id']}/dependencies", json={"depends_on_issue_id": b["id"], "type": "blocks"})
-    assert dep["type"] == "blocks" and dep["issue"]["identifier"] == "ACM-2"
-    # 对方看到的是反向关系
-    (seen,) = e.ok("GET", f"/issues/{b['id']}/dependencies")
-    assert (seen["id"], seen["type"], seen["issue"]["id"]) == (dep["id"], "blocked_by", a["id"])
-    e.ok("POST", f"/issues/{c['id']}/dependencies", json={"depends_on_issue_id": a["id"], "type": "related"})
-    assert sorted(d["type"] for d in e.ok("GET", f"/issues/{a['id']}/dependencies")) == ["blocks", "related"]
-
-    def code(issue_id: str, **body: Any) -> str:
-        return e.req("POST", f"/issues/{issue_id}/dependencies", json=body).json()["code"]
-
-    assert code(a["id"], depends_on_issue_id=a["id"], type="blocks") == "team_dependency_invalid"
-    assert code(a["id"], depends_on_issue_id=b["id"], type="nope") == "team_dependency_invalid"
-    # 同一对任务只能有一条（反方向写也算）
-    assert code(b["id"], depends_on_issue_id=a["id"], type="blocked_by") == "team_dependency_exists"
-    other = e.issue(space=e.new_space("Other", "other", "OTH"))
-    assert code(a["id"], depends_on_issue_id=other["id"], type="blocks") == "team_dependency_invalid"
-    # 外人 404
-    assert e.req("GET", f"/issues/{a['id']}/dependencies", e.carol).status_code == 404
-
-    assert ("dependency_added", {"type": "blocks", "issue_id": b["id"], "identifier": "ACM-2"}) in e.actions(a["id"])
-    assert ("dependency_added", {"type": "blocked_by", "issue_id": a["id"], "identifier": "ACM-1"}) in e.actions(b["id"])
-    updated = [ev for ev in e.events() if ev["type"] == "issue:updated" and ev["payload"]["changes"] == ["dependencies"]]
-    assert {ev["payload"]["issue"]["id"] for ev in updated} == {a["id"], b["id"], c["id"]}
-
-    # 删除：从哪一边删都行，必须属于这个任务
-    assert e.req("DELETE", f"/issues/{c['id']}/dependencies/{dep['id']}").status_code == 404
-    e.ok("DELETE", f"/issues/{b['id']}/dependencies/{dep['id']}", e.bob)
-    assert e.ok("GET", f"/issues/{b['id']}/dependencies") == []
-    assert ("dependency_removed", {"type": "blocks", "issue_id": b["id"], "identifier": "ACM-2"}) in e.actions(a["id"])
-    # 删任务时依赖一并删
-    e.ok("DELETE", f"/issues/{c['id']}")
-    assert e.ok("GET", f"/issues/{a['id']}/dependencies") == []
 
 
 def test_duplicate_mark_unmark_and_rules() -> None:
