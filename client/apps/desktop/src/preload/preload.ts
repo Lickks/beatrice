@@ -793,6 +793,7 @@ const fanOutMakerSessionPrefApply = createIpcFanOut('maker:session-pref:apply');
 const fanOutAppearanceSettingsChanged = createIpcFanOut('appearance-settings:changed');
 const fanOutAwbChanged = createIpcFanOut('awb:changed');
 const fanOutTeamEvent = createIpcFanOut('team:event');
+const fanOutTeamNavigate = createIpcFanOut('team:navigate');
 
 // 跨 Agent 迁移项的 wire 形态（同 main/cross-agent-convert/types.ts 的 MigrationItem，
 // 但 preload 是单独编译单元，不便 import；renderer 真正消费在 vite-env.d.ts 重新声明）。
@@ -1102,6 +1103,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('team:openBlob', blobId, filename),
     startEvents: (): Promise<boolean> => ipcRenderer.invoke('team:events:start'),
     onEvent: fanOutTeamEvent,
+    notify: (payload: { title: string; body: string; route: string }): Promise<boolean> =>
+      ipcRenderer.invoke('team:notify', payload),
+    onNavigate: (callback: (route: string) => void): (() => void) =>
+      fanOutTeamNavigate((route) => {
+        if (typeof route === 'string') callback(route);
+      }),
   },
   onApplicationMenuCommand: (callback: (command: ApplicationMenuCommand) => void): (() => void) =>
     fanOutApplicationMenuCommand((payload) => {

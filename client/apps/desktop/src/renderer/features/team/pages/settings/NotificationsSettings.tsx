@@ -1,6 +1,7 @@
 /**
- * 设置·通知（照 Multica notifications-tab）：6 个收件箱通知组的开关，按团队空间、按人保存。
- * 关掉的组仍记在任务动态里，只是不进收件箱；表情、子任务全部结束等少数类型始终投递。
+ * 设置·通知（照 Multica notifications-tab）：6 个收件箱通知组的开关 + 「系统通知」（桌面在后台时弹系统横幅），
+ * 按团队空间、按人保存。关掉的组仍记在任务动态里，只是不进收件箱；表情、子任务全部结束等少数类型始终投递。
+ * 系统通知只控制横幅，不改变收件箱本身。
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -20,7 +21,8 @@ export const NOTIFICATION_GROUPS = [
   'agent_activity',
 ] as const;
 
-type Prefs = Partial<Record<(typeof NOTIFICATION_GROUPS)[number], 'all' | 'muted'>>;
+type PrefKey = (typeof NOTIFICATION_GROUPS)[number] | 'system_notifications';
+type Prefs = Partial<Record<PrefKey, 'all' | 'muted'>>;
 
 export function NotificationsSettings() {
   const { t } = useTranslation('teamInbox');
@@ -36,7 +38,7 @@ export function NotificationsSettings() {
   }, [path]);
   useEffect(load, [load]);
 
-  const toggle = async (key: (typeof NOTIFICATION_GROUPS)[number], enabled: boolean) => {
+  const toggle = async (key: PrefKey, enabled: boolean) => {
     if (!prefs) return;
     const next: Prefs = { ...prefs };
     if (enabled) delete next[key];
@@ -71,6 +73,21 @@ export function NotificationsSettings() {
             />
           </div>
         ))}
+      </div>
+      <div>
+        <h2 className="text-sm font-medium">{t('settings.system.title')}</h2>
+        <p className="mt-1 text-13 text-muted-foreground">{t('settings.system.description')}</p>
+      </div>
+      <div className="rounded-xl border border-[var(--border-default)]">
+        <div className="flex items-center gap-4 px-4 py-3">
+          <div className="min-w-0 flex-1 text-13 font-medium">{t('settings.system.label')}</div>
+          <Switch
+            checked={prefs ? prefs.system_notifications !== 'muted' : true}
+            disabled={!prefs}
+            aria-label={t('settings.system.label')}
+            onCheckedChange={(checked) => void toggle('system_notifications', checked)}
+          />
+        </div>
       </div>
     </div>
   );

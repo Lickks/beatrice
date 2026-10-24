@@ -1,0 +1,284 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { post, get, put, events } = vi.hoisted(() => ({
+  post: vi.fn(),
+  get: vi.fn(),
+  put: vi.fn(),
+  events: { handler: null as null | ((e: Record<string, unknown>) => void) },
+}));
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (k: string, o?: Record<string, unknown>) => (o ? `${k}|${Object.values(o).filter((v) => typeof v !== 'object').join('|')}` : k),
+    i18n: { language: 'en' },
+  }),
+}));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, put, del: vi.fn(), patch: vi.fn() } }));
+vi.mock('../../events', () => ({
+  useTeamEvents: (h: (e: Record<string, unknown>) => void) => {
+    events.handler = h;
+  },
+}));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
+vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn() } }));
+vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
+vi.mock('../../issues/catalog', async (orig) => ({
+  ...((await orig()) as object),
+  useIssueCatalog: () => ({
+    spaceId: 's1',
+    statuses: [],
+    labels: [],
+    properties: [],
+    members: [],
+    employees: [{ id: 'e1', name: 'Eve', avatar: '', owner_id: 'u1', archived_at: null, can_invoke: true }],
+    squads: [],
+    projects: [],
+    loaded: true,
+    me: { user_id: 'u1', role: 'member', username: 'alice', display_name: 'Alice' },
+    refresh: () => {},
+    status: () => undefined,
+    actorName: (t: string, id: string) => (({ 'member:u1': 'Alice', 'employee:e1': 'Eve' }) as Record<string, string>)[`${t}:${id}`] ?? '',
+  }),
+}));
+
+import { CommentComposer } from '../../issues/detail/CommentComposer';
+import { Timeline } from '../../issues/detail/Timeline';
+import { useIssueDetail } from '../../issues/detail/useIssueDetail';
+import { chipMentions } from '../../issues/mentions';
+import type { TeamComment, TeamIssue, TimelineEntry } from '../../issues/types';
+import { useInboxBanner } from '../../inbox/useInboxBanner';
+import { NotificationsSettings } from '../../pages/settings/NotificationsSettings';
+import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../drafts';
+import { MentionChip } from '../MentionChip';
+
+const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
+
+function comment(over: Partial<TeamComment>): TimelineEntry {
+  const base = {
+    id: 'c1',
+    issue_id: 'i1',
+    space_id: 's1',
+    author_type: 'employee',
+    author_id: 'e1',
+    content: 'hello world',
+    type: 'comment',
+    parent_id: null,
+    thread_root_id: 'c1',
+    resolved_at: null,
+    resolved_by_type: null,
+    resolved_by_id: null,
+    conclusion_comment_id: null,
+    source_run_id: null,
+    revision: 1,
+    deleted_at: null,
+    created_at: '2026-10-24T10:00:00Z',
+    updated_at: '2026-10-24T10:00:00Z',
+    reactions: [],
+    attachments: [],
+    ...over,
+  } as TeamComment;
+  return { ...base, type: 'comment', comment_type: base.type } as TimelineEntry;
+}
+
+function selectText(el: Element, word: string) {
+  const node = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode() as Text;
+  const start = node.data.indexOf(word);
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, start + word.length);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+  fireEvent.pointerUp(el);
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  resetCommentDraftsForTest();
+  post.mockReset();
+  get.mockReset();
+  put.mockReset();
+  get.mockResolvedValue([]);
+  post.mockImplementation(async (path: string) => (path.endsWith('/trigger-preview') ? { employees: [], blocked: [] } : { id: 'new' }));
+});
+afterEach(cleanup);
+
+describe('selection annotations on comments', () => {
+  it('adds an annotation from the selection toolbar into the thread reply draft and sends it as quote + note + reply', async () => {
+    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    selectText(document.querySelector('[data-comment-content="c1"]')!, 'world');
+    // jsdom 没有 Range 的位置，浮层一直是 visibility:hidden（不进无障碍树），按文字找
+    fireEvent.click(await screen.findByText('annotation.add'));
+    const note = screen.getByLabelText('annotation.noteLabel');
+    expect((screen.getByText('annotation.confirmAdd') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(note, { target: { value: 'say hi' } });
+    fireEvent.keyDown(note, { key: 'Enter' });
+
+    const key = draftKeys.reply('s1', 'i1', 'c1');
+    expect(commentDrafts.get(key).annotations).toMatchObject([{ quote: 'world', note: 'say hi', sourceCommentId: 'c1' }]);
+    // 回复框自动打开，显示批注计数，原文旁出现编号 1
+    expect(await screen.findByText('annotation.count|1')).toBeTruthy();
+    expect(document.querySelector('[data-annotation-marker="1"]')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('comment.replyPlaceholder'), { target: { value: 'overall' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
+    });
+    const send = post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments');
+    expect(send?.[1]).toMatchObject({ content: '> world\n\nsay hi\n\n---\n\noverall', parent_id: 'c1' });
+    expect(commentDrafts.get(key).annotations).toEqual([]);
+  });
+
+  it('blocks sending when the reply target was deleted', () => {
+    const key = draftKeys.reply('s1', 'i1', 'c1');
+    commentDrafts.addAnnotation(key, { id: 'a', sourceCommentId: 'gone', sourceActorName: 'Eve', quote: 'q', note: 'n', start: 0, prefix: '', suffix: '' });
+    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(screen.getByText('annotation.targetDeleted')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('loads earlier timeline pages from the top button', () => {
+    const more = vi.fn();
+    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} hasMore onLoadMore={more} />);
+    fireEvent.click(screen.getByRole('button', { name: 'timeline.loadMore' }));
+    expect(more).toHaveBeenCalled();
+  });
+});
+
+describe('comment draft', () => {
+  it('restores the unsent comment after a remount (refresh)', () => {
+    const first = render(<CommentComposer issue={ISSUE} runs={[]} />);
+    fireEvent.change(screen.getByLabelText('comment.placeholder'), { target: { value: 'half written [@Eve](mention://employee/e1)' } });
+    first.unmount();
+    resetCommentDraftsForTest();
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    expect((screen.getByLabelText('comment.placeholder') as HTMLTextAreaElement).value).toBe('half written @Eve');
+    expect(commentDrafts.get(draftKeys.new('s1', 'i1')).content).toBe('half written [@Eve](mention://employee/e1)');
+  });
+});
+
+describe('mention chips', () => {
+  function Where() {
+    return <span data-testid="where">{useLocation().pathname}</span>;
+  }
+  it('renders posted mentions as chips that open the employee / issue page', () => {
+    expect(chipMentions('hi [@Eve](mention://employee/e1) [ACM-2](mention://issue/i2)')).toBe(
+      'hi [@Eve](https://mention.beatrice.invalid/employee/e1) [ACM-2](https://mention.beatrice.invalid/issue/i2)',
+    );
+    render(
+      <MemoryRouter initialEntries={['/team/s1/issues/i1']}>
+        <Routes>
+          <Route
+            path="/team/:spaceId/*"
+            element={
+              <>
+                <MentionChip kind="employee" id="e1" label="@Eve" />
+                <MentionChip kind="member" id="u1" label="@Alice" />
+                <Where />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('link', { name: '@Alice' })).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: '@Eve' }));
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/employees/e1');
+  });
+});
+
+describe('timeline pagination', () => {
+  it('fetches the latest page, then older pages with next_before, and refetches everything loaded', async () => {
+    get.mockImplementation(async (path: string) => {
+      if (path.includes('/timeline') && path.includes('before=')) return { entries: [comment({ id: 'old', thread_root_id: 'old' })], next_before: null };
+      if (path.includes('/timeline')) return { entries: [comment({})], next_before: 'cursor|x' };
+      return path.endsWith('/runs') ? [] : { id: 'i1' };
+    });
+    const { result } = renderHook(() => useIssueDetail('i1'));
+    await waitFor(() => expect(result.current.hasMoreTimeline).toBe(true));
+    expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline?limit=50');
+    await act(async () => result.current.loadMoreTimeline());
+    expect(get).toHaveBeenCalledWith('/team/v1/issues/i1/timeline?limit=50&before=cursor%7Cx');
+    await waitFor(() => expect(result.current.entries.map((e) => e.id)).toEqual(['old', 'c1']));
+    expect(result.current.hasMoreTimeline).toBe(false);
+    act(() => result.current.loadTimeline());
+    expect(get).toHaveBeenLastCalledWith('/team/v1/issues/i1/timeline?limit=100');
+  });
+});
+
+describe('system notification banner', () => {
+  const notify = vi.fn();
+  let navigateCb: ((route: string) => void) | null = null;
+  beforeEach(() => {
+    notify.mockReset().mockResolvedValue(true);
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      team: {
+        notify,
+        onNavigate: (cb: (route: string) => void) => {
+          navigateCb = cb;
+          return () => {};
+        },
+      },
+    };
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+  });
+  function Host() {
+    useInboxBanner();
+    return <span data-testid="where">{useLocation().pathname}</span>;
+  }
+  const item = { id: 'n1', space_id: 's2', issue_id: 'i9', title: 'Eve mentioned you', body: 'look' };
+
+  it('shows a banner for new inbox items while unfocused, routes to the issue on click and marks it read', async () => {
+    get.mockResolvedValue({ preferences: {} });
+    render(
+      <MemoryRouter initialEntries={['/team/s1/inbox']}>
+        <Host />
+      </MemoryRouter>,
+    );
+    act(() => events.handler?.({ type: 'inbox:new', space_id: 's2', payload: { item } }));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith({ title: 'Eve mentioned you', body: 'look', route: '/team/s2/issues/i9' }));
+    expect(get).toHaveBeenCalledWith('/team/v1/spaces/s2/notification-preferences');
+    act(() => navigateCb?.('/team/s2/issues/i9'));
+    expect(screen.getByTestId('where').textContent).toBe('/team/s2/issues/i9');
+    expect(post).toHaveBeenCalledWith('/team/v1/inbox/n1/read');
+  });
+
+  it('stays quiet when muted or when the window is focused', async () => {
+    get.mockResolvedValue({ preferences: { system_notifications: 'muted' } });
+    render(
+      <MemoryRouter>
+        <Host />
+      </MemoryRouter>,
+    );
+    act(() => events.handler?.({ type: 'inbox:new', space_id: 's2', payload: { item } }));
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    act(() => events.handler?.({ type: 'inbox:new', space_id: 's2', payload: { item } }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('settings toggle stores system_notifications in the notification preferences', async () => {
+    get.mockResolvedValue({ preferences: { comments: 'muted' } });
+    put.mockResolvedValue({});
+    render(
+      <MemoryRouter initialEntries={['/team/s1/settings']}>
+        <Routes>
+          <Route path="/team/:spaceId/settings" element={<NotificationsSettings />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const toggle = await screen.findByRole('switch', { name: 'settings.system.label' });
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith('/team/v1/spaces/s1/notification-preferences', {
+        preferences: { comments: 'muted', system_notifications: 'muted' },
+      }),
+    );
+  });
+});

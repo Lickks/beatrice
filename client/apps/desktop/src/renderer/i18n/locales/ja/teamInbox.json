@@ -149,6 +149,11 @@
         "label": "デジタル社員の活動",
         "description": "デジタル社員の実行が失敗したとき"
       }
+    },
+    "system": {
+      "title": "System notifications",
+      "description": "Show system notifications when Beatrice is in the background.",
+      "label": "Show system notifications"
     }
   }
 }

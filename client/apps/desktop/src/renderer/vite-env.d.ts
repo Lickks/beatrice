@@ -1166,6 +1166,9 @@ interface ElectronAPI {
     openBlob: (blobId: string, filename: string) => Promise<{ path: string }>;
     startEvents: () => Promise<boolean>;
     onEvent: (callback: (frame: unknown) => void) => () => void;
+    /** 系统通知横幅；点击后主窗口前台并收到 onNavigate(route)。系统不支持时返回 false */
+    notify: (payload: { title: string; body: string; route: string }) => Promise<boolean>;
+    onNavigate: (callback: (route: string) => void) => () => void;
   };
   onApplicationMenuCommand: (callback: (command: ApplicationMenuCommand) => void) => () => void;
   setApplicationMenuLocale: (locale: ApplicationMenuLocale) => Promise<{ ok: true }>;

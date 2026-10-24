@@ -149,6 +149,11 @@
         "label": "Digital employee activity",
         "description": "When a digital employee run fails"
       }
+    },
+    "system": {
+      "title": "System notifications",
+      "description": "Show system notifications when Beatrice is in the background.",
+      "label": "Show system notifications"
     }
   }
 }
