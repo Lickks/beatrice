@@ -184,8 +184,12 @@ export function PluginManagementHeader({
               value={query}
               onChange={(event) => onQueryChange(event.target.value)}
               onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing) return;
                 if (event.key !== 'Escape') return;
+                if (event.nativeEvent.isComposing) {
+                  // 组词中的 Esc 交给输入法；不冒泡，设置页不跟着失焦。
+                  event.stopPropagation();
+                  return;
+                }
                 // 认领这一下 Esc：外层（设置页）不再接着失焦或退出。
                 event.preventDefault();
                 // 按住不放的自动连发不算新的一下：清空后不能接着失焦。
