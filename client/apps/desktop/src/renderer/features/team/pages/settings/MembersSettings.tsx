@@ -163,7 +163,7 @@ export function MembersSettings() {
   const { t } = useTranslation('teamSpaces');
   const { confirm } = useConfirmDialog();
   const spaceId = useTeamSpaceId();
-  const { space, members, myUsername, refresh } = useSpace(spaceId);
+  const { space, members, myId, refresh } = useSpace(spaceId);
   const [adding, setAdding] = useState(false);
   if (!space) return null;
 
@@ -217,7 +217,7 @@ export function MembersSettings() {
         </thead>
         <tbody>
           {members.map((m) => (
-            <MemberRow key={m.user_id} member={m} isSelf={m.username === myUsername} canManage={canManage}
+            <MemberRow key={m.user_id} member={m} isSelf={m.user_id === myId} canManage={canManage}
               isOwner={isOwner} onChange={(member, role) => void change(member, role)} />
           ))}
         </tbody>

@@ -15,6 +15,7 @@ vi.mock('react-router-dom', async (orig) => ({
   useNavigate: () => navigate,
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:bob' } }) }));
+vi.mock('../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u-bob', username: 'bob', display_name: 'bob' }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));

@@ -193,7 +193,23 @@
     "squadEvaluated": "{{who}} (leader of {{squad}}) evaluated: {{outcome}}",
     "squadEvaluatedReason": "{{who}} (leader of {{squad}}) evaluated: {{outcome}} — {{reason}}",
     "ownerTransferred": "{{who}} transferred ownership of {{employee}} to {{to}}",
-    "other": "{{who}}: {{action}}"
+    "other": "{{who}}: {{action}}",
+    "duplicateMarked": "{{who}} marked this issue as a duplicate of {{identifier}}",
+    "duplicateUnmarked": "{{who}} unmarked this issue as a duplicate of {{identifier}}",
+    "duplicateUnmarkedTo": "{{who}} unmarked this issue as a duplicate of {{identifier}} and moved it to {{status}}",
+    "duplicateUnmarkedDeleted": "Removed the duplicate mark, {{identifier}} was deleted",
+    "duplicateAdded": "{{who}} marked {{identifier}} as a duplicate of this issue",
+    "duplicateRemoved": "{{who}} unmarked {{identifier}} as a duplicate of this issue",
+    "dependencyAdded": {
+      "blocks": "{{who}} marked this issue as blocking {{identifier}}",
+      "blocked_by": "{{who}} marked this issue as blocked by {{identifier}}",
+      "related": "{{who}} linked {{identifier}} as related"
+    },
+    "dependencyRemoved": {
+      "blocks": "{{who}} removed the blocking relation to {{identifier}}",
+      "blocked_by": "{{who}} removed the blocked-by relation to {{identifier}}",
+      "related": "{{who}} unlinked {{identifier}}"
+    }
   },
   "comment": {
     "placeholder": "Leave a comment… (@ to mention, Ctrl+Enter to send)",
@@ -252,5 +268,31 @@
   },
   "quickAction": {
     "label": "Quick actions"
+  },
+  "relations": {
+    "dependencies": "Dependencies",
+    "addDependency": "Add dependency",
+    "type": "Relation",
+    "blocks": "Blocks",
+    "blocked_by": "Blocked by",
+    "related": "Related",
+    "search": "Search issues by number or title",
+    "remove": "Remove relation with {{identifier}}",
+    "noDependencies": "No dependencies",
+    "exists": "These issues are already linked; remove the existing link first",
+    "failed": "Something went wrong, please retry",
+    "duplicates": "Duplicates",
+    "markDuplicate": "Mark as duplicate",
+    "markDuplicateHint": "Pick the original: this issue is cancelled and recorded as its duplicate",
+    "duplicateOf": "Duplicate of",
+    "unmark": "Not a duplicate",
+    "noDuplicates": "No duplicates"
+  },
+  "deliverables": {
+    "title": "Deliverables",
+    "version": "v{{n}}",
+    "openFailed": "Couldn't open the file",
+    "copyBranch": "Click to copy the branch name",
+    "branchCopied": "Branch name copied"
   }
 }

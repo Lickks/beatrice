@@ -36,5 +36,19 @@
     "notifications": "通知",
     "code": "代码"
   },
-  "placeholder": "这个页面还在建设中。"
+  "placeholder": "这个页面还在建设中。",
+  "search": {
+    "trigger": "搜索",
+    "placeholder": "搜索任务、项目、数字员工、小队、Skills、评论…",
+    "empty": "没有找到结果",
+    "groups": {
+      "issues": "任务",
+      "closed": "已完成 / 已取消的任务",
+      "projects": "项目",
+      "employees": "数字员工",
+      "squads": "小队",
+      "skills": "Skills",
+      "comments": "评论"
+    }
+  }
 }

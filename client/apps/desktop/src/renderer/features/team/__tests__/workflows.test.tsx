@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
-const space = vi.hoisted(() => ({ role: 'owner', myUsername: 'alice' }));
+const space = vi.hoisted(() => ({ role: 'owner', myId: 'u-alice' }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -20,7 +20,7 @@ vi.mock('../spaces/useSpace', () => ({
   useSpace: () => ({
     space: { id: 's1', role: space.role },
     members: [{ user_id: 'u-alice', username: 'alice' }, { user_id: 'u-bob', username: 'bob' }],
-    myUsername: space.myUsername,
+    myId: space.myId,
     refresh: () => {},
   }),
 }));
@@ -93,7 +93,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
   space.role = 'owner';
-  space.myUsername = 'alice';
+  space.myId = 'u-alice';
   serve();
 });
 
@@ -176,7 +176,7 @@ describe('WorkflowsSettings', () => {
 describe('ProjectWorkflowRow', () => {
   it('lets the member project lead switch, mapping statuses the new workflow lacks', async () => {
     space.role = 'member';
-    space.myUsername = 'bob';
+    space.myId = 'u-bob';
     const plan = { required: [{ status_key: 'in_review', issue_count: 1, suggested_status_key: 'in_progress' }],
       unchanged: [{ status_key: 'todo', issue_count: 3 }], total_issues: 4, affected_issues: 1 };
     api.post.mockImplementation(async (_path: string, body: Record<string, unknown>) =>
@@ -193,7 +193,7 @@ describe('ProjectWorkflowRow', () => {
 
   it('is read-only for other members', async () => {
     space.role = 'member';
-    space.myUsername = 'carol';
+    space.myId = 'u-carol';
     render(<MemoryRouter><ProjectWorkflowRow spaceId="s1" project={PROJECTS[0]!} /></MemoryRouter>);
     await screen.findByText('Delivery');
     expect(screen.queryByRole('button', { name: 'project.pickerTitle' })).toBeNull();

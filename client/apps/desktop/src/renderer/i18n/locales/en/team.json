@@ -36,5 +36,19 @@
     "notifications": "Notifications",
     "code": "Code"
   },
-  "placeholder": "This page is under construction."
+  "placeholder": "This page is under construction.",
+  "search": {
+    "trigger": "Search",
+    "placeholder": "Search issues, projects, digital employees, squads, skills, comments…",
+    "empty": "No results",
+    "groups": {
+      "issues": "Issues",
+      "closed": "Done / cancelled issues",
+      "projects": "Projects",
+      "employees": "Digital employees",
+      "squads": "Squads",
+      "skills": "Skills",
+      "comments": "Comments"
+    }
+  }
 }

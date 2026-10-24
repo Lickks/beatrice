@@ -32,6 +32,7 @@ import { useTeamEvents } from './events';
 import { ModeSwitcher } from './ModeSwitcher';
 import { teamMode } from './modeStore';
 import { teamPath, useTeamSpaceId } from './nav';
+import { TeamSearch } from './search/TeamSearch';
 import { useTeamSpaces } from './useTeamSpaces';
 
 interface NavItem {
@@ -141,6 +142,10 @@ export function TeamLayout() {
             <MenuButton />
             <ModeSwitcher current={teamMode(spaceId)} state={spaces} />
           </div>
+        </div>
+
+        <div className="shrink-0 px-2 pb-2">
+          <TeamSearch spaceId={spaceId} />
         </div>
 
         <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-2">

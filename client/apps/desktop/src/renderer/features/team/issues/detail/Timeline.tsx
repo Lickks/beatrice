@@ -126,6 +126,21 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
           ? t('activity.squadEvaluatedReason', { who, squad, outcome, reason: d.reason })
           : t('activity.squadEvaluated', { who, squad, outcome });
       }
+      case 'duplicate_marked':
+        return t('activity.duplicateMarked', { who, identifier: val(d.original_identifier) });
+      case 'duplicate_unmarked':
+        if (d.reason === 'original_deleted') return t('activity.duplicateUnmarkedDeleted', { identifier: val(d.original_identifier) });
+        return d.to
+          ? t('activity.duplicateUnmarkedTo', { who, identifier: val(d.original_identifier), status: status(d.to) })
+          : t('activity.duplicateUnmarked', { who, identifier: val(d.original_identifier) });
+      case 'duplicate_added':
+        return t('activity.duplicateAdded', { who, identifier: val(d.duplicate_identifier) });
+      case 'duplicate_removed':
+        return t('activity.duplicateRemoved', { who, identifier: val(d.duplicate_identifier) });
+      case 'dependency_added':
+      case 'dependency_removed':
+        return t(`activity.${e.action === 'dependency_added' ? 'dependencyAdded' : 'dependencyRemoved'}.${
+          d.type === 'blocks' || d.type === 'blocked_by' ? d.type : 'related'}`, { who, identifier: val(d.identifier) });
       case 'employee_owner_transferred':
         return t('activity.ownerTransferred', {
           who,

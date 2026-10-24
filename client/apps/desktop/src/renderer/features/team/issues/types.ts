@@ -100,6 +100,9 @@ export interface TeamIssue {
   properties: Record<string, unknown>;
   labels: TeamLabel[];
   revision: number;
+  /** 标为重复时的原任务（只在 cancelled 时有值） */
+  duplicate_of_issue_id?: string | null;
+  duplicate_of?: { id: string; identifier: string; title: string; status: string } | null;
   last_activity_at: string;
   created_at: string;
   updated_at: string;

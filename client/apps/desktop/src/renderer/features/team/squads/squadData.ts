@@ -67,9 +67,8 @@ export function useSquadViewer(spaceId: string): {
   isAdmin: boolean;
   members: SpaceMember[];
 } {
-  const { space, members, myUsername } = useSpace(spaceId);
-  const me = members.find((m) => m.username === myUsername);
-  return { myId: me?.user_id ?? '', isAdmin: space?.role === 'owner' || space?.role === 'admin', members };
+  const { space, members, myId } = useSpace(spaceId);
+  return { myId: myId ?? '', isAdmin: space?.role === 'owner' || space?.role === 'admin', members };
 }
 
 /** 本空间未归档的数字员工（我看得到的），收到 `employee:*` 时重取。 */
