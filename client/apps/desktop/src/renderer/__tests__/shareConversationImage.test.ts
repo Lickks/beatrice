@@ -13,14 +13,17 @@ vi.mock('@/lib/annotationBurnIn', () => ({
 const {
   SHARE_EXCLUDE_ATTR,
   SHARE_MESSAGE_ATTR,
+  SHARE_PENDING_IMAGE_ATTR,
   SHARE_SESSION_ATTR,
   ShareImageTooLargeError,
   assertShareImageReadableSize,
   buildShareImageFooter,
+  buildShareStageMotionFreeze,
   expandScrollableBlocks,
   inlineCloneImages,
   queryShareableMessageIds,
   redactTextNodes,
+  revealPendingImages,
   stripCloneAnchors,
   stripInteractiveElements,
 } = await import('@/lib/shareConversationImage');
@@ -49,6 +52,27 @@ describe('stripInteractiveElements', () => {
     expect(el.textContent).toContain('正文内容');
     expect(el.textContent).toContain('段落');
     expect(el.textContent).not.toContain('hover 工具栏');
+  });
+});
+
+describe('revealPendingImages', () => {
+  it('流里仍在加载的图片照常进图:去掉加载占位,恢复显示', () => {
+    const node = root(`
+      <div ${SHARE_MESSAGE_ATTR}="media-1">
+        <span ${SHARE_EXCLUDE_ATTR} role="status"></span>
+        <img ${SHARE_PENDING_IMAGE_ATTR} src="cindy-media://shot.png" style="max-width: 480px; display: none;" />
+      </div>
+    `).firstElementChild as HTMLElement;
+    const clone = node.cloneNode(true) as HTMLElement;
+    stripInteractiveElements(clone);
+    revealPendingImages(clone);
+    const img = clone.querySelector('img');
+    expect(clone.querySelector('[role="status"]')).toBeNull();
+    expect(img?.hasAttribute(SHARE_PENDING_IMAGE_ATTR)).toBe(false);
+    expect(img?.style.display).toBe('');
+    expect(img?.style.maxWidth).toBe('480px');
+    // 原节点不受影响,流里照旧等加载完成。
+    expect(node.querySelector('img')?.style.display).toBe('none');
   });
 });
 
@@ -321,6 +345,15 @@ describe('queryShareableMessageIds', () => {
     document.body.appendChild(message);
 
     expect(queryShareableMessageIds(sessionId)).toEqual(['escaped']);
+  });
+});
+
+describe('buildShareStageMotionFreeze', () => {
+  it('只作用于导出 stage,关掉入场动画与过渡,避免图片按动画中途的透明度入图', () => {
+    const css = buildShareStageMotionFreeze().textContent ?? '';
+    expect(css).toContain('[data-share-export] *');
+    expect(css).toContain('animation:none!important');
+    expect(css).toContain('transition:none!important');
   });
 });
 
