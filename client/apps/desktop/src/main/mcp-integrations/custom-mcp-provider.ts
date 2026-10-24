@@ -104,21 +104,22 @@ export class CustomMcpProvider implements McpProvider {
   }
 
   /**
-   * 远程(http/sse)MCP 由 Main 的 MCP Apps Host 连接:AWB 会话经桌面字节隧道
-   * (customMcpStream)访问 Host 的 SDK facade,工具返回 `ui://` 资源时在聊天里出卡片,
-   * 认证头留在 Main,不下发给执行节点。
+   * AWB 会话里只有本机命令(stdio)MCP 经桌面字节隧道回到 Main,由 MCP Apps Host 的
+   * facade 连接,工具返回 `ui://` 资源时在聊天里出卡片。远程(http/sse)MCP 在 AWB 下
+   * 仍由 Server 上的引擎直连(只有 Server 能访问的地址照常可用),不出卡片。
    */
   get supportsApps(): boolean {
-    return this.config.transport !== 'stdio';
+    return this.config.transport === 'stdio';
   }
 
   appServerConfig(): AppServerConfig {
-    if (this.config.transport === 'stdio') throw new Error('stdio MCP has no App server config');
+    if (this.config.transport !== 'stdio') throw new Error('remote MCP has no App server config');
     return {
       id: this.config.id,
-      url: this.config.url ?? '',
-      transport: this.config.transport,
-      headers: this.buildHeaders(),
+      transport: 'stdio',
+      command: this.config.command ?? '',
+      ...(this.config.args?.length ? { args: this.config.args } : {}),
+      ...(this.config.env && Object.keys(this.config.env).length > 0 ? { env: this.config.env } : {}),
     };
   }
 

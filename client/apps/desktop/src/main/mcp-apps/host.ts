@@ -144,7 +144,11 @@ const transientRevisionKey = randomBytes(32).toString('hex');
 export function appServerRevision(config: AppServerConfig, key = transientRevisionKey): string {
   return createHmac('sha256', key)
     .update('cindy:mcp-app-server-revision:v1\0')
-    .update(JSON.stringify([config.id, config.url, config.transport, config.headers]))
+    .update(JSON.stringify(
+      config.transport === 'stdio'
+        ? [config.id, config.command, config.transport, config.args, config.env]
+        : [config.id, config.url, config.transport, config.headers],
+    ))
     .digest('hex');
 }
 

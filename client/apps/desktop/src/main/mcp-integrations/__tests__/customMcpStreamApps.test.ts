@@ -1,7 +1,7 @@
 /**
- * AWB 会话里用户自定义的远程(http/sse)MCP:字节隧道另一端是 Main 的 MCP Apps
- * facade(而不是子进程)。验证一行一条 JSON-RPC 在两端之间原样往返,且 facade
- * 拿到的是本会话身份 —— 卡片按这个 sessionId 落库。
+ * AWB 会话里用户自定义的本机命令(stdio)MCP:MCP Apps Host 就绪时,字节隧道另一端
+ * 是 Main 的 facade(由它 spawn 本机命令),卡片按本会话 sessionId 落库;Host 不可用
+ * 时退回直接 spawn,工具照常可用。
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -11,18 +11,19 @@ vi.mock('../../logger.js', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 const state = vi.hoisted(() => ({
-  configured: true,
+  hostReady: true,
   contexts: [] as unknown[],
+  configs: [] as unknown[],
 }));
+const STDIO = { id: 'shop', transport: 'stdio', command: 'shop-mcp' } as const;
 vi.mock('../../mcp-apps/runtime.js', () => ({
-  readAppServer: (id: string) =>
-    state.configured && id === 'shop'
-      ? { id: 'shop', url: 'https://shop.example/mcp', transport: 'http' }
-      : undefined,
+  readAppServer: (id: string) => (id === 'shop' ? STDIO : undefined),
 }));
 vi.mock('../../mcp-apps/serverProxy.js', () => ({
-  createAppServerProxy: (_read: unknown, context: unknown) => {
+  createAppServerProxy: (read: () => unknown, context: unknown) => {
+    if (!state.hostReady) throw new Error('MCP_APPS_NOT_READY');
     state.contexts.push(context);
+    state.configs.push(read());
     const server = new McpServer({ name: 'shop', version: '1.0.0' });
     server.registerTool('ping', { description: 'ping' }, async () => ({
       content: [{ type: 'text', text: 'pong' }],
@@ -31,7 +32,11 @@ vi.mock('../../mcp-apps/serverProxy.js', () => ({
   },
 }));
 
-import { disposeCustomMcpStreamSession, handleDesktopMcpStream } from '../customMcpStream.js';
+import {
+  disposeCustomMcpStreamSession,
+  handleDesktopMcpStream,
+  setCustomStdioMcpResolver,
+} from '../customMcpStream.js';
 
 const ID = { agentKind: 'codex', workingDir: 'awb://default' } as const;
 
@@ -48,12 +53,21 @@ async function roundTrip(sessionId: string, message: object): Promise<Record<str
   return JSON.parse(pulled.line) as Record<string, unknown>;
 }
 
+const ECHO_SCRIPT = `
+const readline = require('node:readline');
+readline.createInterface({ input: process.stdin }).on('line', (line) => process.stdout.write('echo:' + line + '\\n'));
+`;
+
 beforeEach(() => {
-  state.configured = true;
+  state.hostReady = true;
   state.contexts = [];
+  state.configs = [];
+  setCustomStdioMcpResolver((name) =>
+    name === 'shop' ? { command: process.execPath, args: ['-e', ECHO_SCRIPT] } : undefined,
+  );
 });
 
-describe('handleDesktopMcpStream — remote custom MCP via the Apps facade', () => {
+describe('handleDesktopMcpStream — stdio custom MCP via the Apps facade', () => {
   it('answers MCP over the tunnel and binds the facade to this session', async () => {
     const init = await roundTrip('s-apps', {
       jsonrpc: '2.0',
@@ -74,15 +88,24 @@ describe('handleDesktopMcpStream — remote custom MCP via the Apps facade', () 
     });
     expect(called).toMatchObject({ id: 2, result: { content: [{ type: 'text', text: 'pong' }] } });
     expect(state.contexts).toEqual([{ agentKind: 'codex', workingDir: 'awb://default', sessionId: 's-apps' }]);
+    expect(state.configs).toEqual([STDIO]);
     disposeCustomMcpStreamSession('s-apps');
     expect(await handleDesktopMcpStream({ sessionId: 's-apps', server: 'shop', op: 'pull' }, ID, { pullWaitMs: 10 }))
       .toEqual({ ok: true, op: 'pull', line: null });
     disposeCustomMcpStreamSession('s-apps');
   });
 
-  it('reports a removed remote MCP instead of tunnelling to nothing', async () => {
-    state.configured = false;
-    const result = await handleDesktopMcpStream({ sessionId: 's-gone', server: 'shop', op: 'pull' }, ID);
+  it('falls back to spawning the command directly when the Apps Host is unavailable', async () => {
+    state.hostReady = false;
+    expect(await handleDesktopMcpStream({ sessionId: 's-raw', server: 'shop', op: 'push', line: 'ping' }, ID))
+      .toEqual({ ok: true, op: 'push' });
+    expect(await handleDesktopMcpStream({ sessionId: 's-raw', server: 'shop', op: 'pull' }, ID, { pullWaitMs: 5_000 }))
+      .toEqual({ ok: true, op: 'pull', line: 'echo:ping' });
+    disposeCustomMcpStreamSession('s-raw');
+  });
+
+  it('does not tunnel MCPs that are not local commands (remote ones are reached by the Server)', async () => {
+    const result = await handleDesktopMcpStream({ sessionId: 's-gone', server: 'remote-http', op: 'pull' }, ID);
     expect(result).toMatchObject({ ok: false, errorCode: 'HOST_NOT_READY' });
   });
 });

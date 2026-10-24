@@ -139,8 +139,8 @@ export async function refreshCustomMcpProviders(): Promise<void> {
       installed.add(provider.name);
     }
   }
-  // Remote (http/sse) custom MCPs are served by the MCP Apps Host in Main; AWB
-  // sessions reach that facade through the desktop byte tunnel (customMcpStream).
+  // AWB 会话的本机命令(stdio)MCP 经桌面字节隧道(customMcpStream)接到 MCP Apps
+  // Host 的 facade,才能出卡片;远程 MCP 由 Server 直连,不登记。
   for (const provider of providers) {
     if (installed.has(provider.name) && provider.supportsApps) {
       registerAppServer(provider.name, () => provider.appServerConfig());

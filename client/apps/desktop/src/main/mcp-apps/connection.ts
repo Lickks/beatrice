@@ -1,6 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import {
   ToolListChangedNotificationSchema,
   ResourceListChangedNotificationSchema,
@@ -19,11 +20,34 @@ type AppServerNotification = Notification;
 import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 import { MCP_APPS_EXTENSION } from './protocol.js';
 
-export interface AppServerConfig {
-  id: string;
-  url: string;
-  transport: 'http' | 'sse';
-  headers?: Record<string, string>;
+export type AppServerConfig =
+  | { id: string; transport: 'http' | 'sse'; url: string; headers?: Record<string, string> }
+  /** Local command MCP; Main spawns it on the user's computer. */
+  | { id: string; transport: 'stdio'; command: string; args?: string[]; env?: Record<string, string> };
+
+function createTransport(config: AppServerConfig) {
+  if (config.transport === 'stdio') {
+    const transport = new StdioClientTransport({
+      command: config.command,
+      args: config.args,
+      env: { ...process.env, ...config.env } as Record<string, string>,
+      stderr: 'pipe',
+    });
+    // stderr is the server's own debug log, not MCP traffic; drain it so the child never blocks.
+    transport.stderr?.on('data', () => {});
+    return transport;
+  }
+  const requestInit = { headers: config.headers };
+  const url = new URL(config.url);
+  return config.transport === 'sse'
+    ? new SSEClientTransport(url, {
+        requestInit,
+        eventSourceInit: {
+          fetch: (input, init) =>
+            fetch(input, { ...init, headers: { ...config.headers, ...init?.headers } }),
+        },
+      })
+    : new StreamableHTTPClientTransport(url, { requestInit });
 }
 
 /** Credentials and the MCP client always stay in Main, never in a View. */
@@ -88,18 +112,7 @@ export class AppConnection {
     if (!this.connecting) {
       const client = this.createClient();
       this.client = client;
-      const requestInit = { headers: this.config.headers };
-      const url = new URL(this.config.url);
-      const transport =
-        this.config.transport === 'sse'
-          ? new SSEClientTransport(url, {
-              requestInit,
-              eventSourceInit: {
-                fetch: (input, init) =>
-                  fetch(input, { ...init, headers: { ...this.config.headers, ...init?.headers } }),
-              },
-            })
-          : new StreamableHTTPClientTransport(url, { requestInit });
+      const transport = createTransport(this.config);
       // A transport loss retires only this attempt. A later independent request
       // may connect again; requests already sent are never replayed here.
       const retire = () => {

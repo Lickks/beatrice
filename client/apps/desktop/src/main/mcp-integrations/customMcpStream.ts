@@ -13,10 +13,10 @@
  * {@link MCP_STREAM_PULL_TIMEOUT_MS})取回去回给 Claude。协议内容完全不解释,
  * 保真度等于本机直连。
  *
- * 用户自定义的远程(http/sse)MCP 走同一条隧道,只是另一端不是子进程,而是 Main
- * 里 MCP Apps Host 的 SDK facade(mcp-apps/serverProxy.ts):桌面连上游、认证头留在
- * Main,工具返回 `ui://` 资源时 Host 存卡片、聊天里渲染交互卡片——AWB 的 Claude
- * 与 Codex 会话因此和本地会话一样能出 MCP App 卡片。
+ * MCP Apps Host 就绪时,隧道另一端换成它的 SDK facade(mcp-apps/serverProxy.ts),
+ * 由 facade 去 spawn 同一条本机命令、按 MCP 协议逐条转发(只给 View 用的工具不暴露给模型),工具返回 `ui://` 资源时 Host 存
+ * 卡片、聊天里渲染交互卡片,AWB 的 Claude 与 Codex 会话都一样。Host 不可用时退回
+ * 直接 spawn。远程(http/sse)MCP 在 AWB 下由 Server 直连,不走这条隧道。
  */
 
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -175,7 +175,7 @@ class LineTransport implements Transport {
   }
 }
 
-/** 远程 MCP 的进程内条目:另一端是 MCP Apps Host 的 facade,不 spawn 任何东西。 */
+/** 进程内条目:另一端是 MCP Apps Host 的 facade,由它按登记的配置连接本机 MCP。 */
 function appEntry(server: string, context: McpProviderContext): StreamEntry | null {
   if (!readAppServer(server)) return null;
   const entry: StreamEntry = {
@@ -219,8 +219,8 @@ function appEntry(server: string, context: McpProviderContext): StreamEntry | nu
 }
 
 /**
- * 会话身份。只在远程 MCP 走进程内 facade 时用到:facade 按 sessionId 把卡片写进
- * 这个会话的聊天记录。引擎由调用方(awb-cc / codex-cc)如实给出,不在这里补默认。
+ * 会话身份。只在走进程内 facade 时用到:facade 按 sessionId 把卡片写进这个会话的
+ * 聊天记录。引擎由调用方(awb-cc / codex-cc)如实给出,不在这里补默认。
  */
 export interface DesktopMcpStreamIdentity {
   agentKind: AgentKind;
@@ -237,10 +237,9 @@ function ensureEntry(
   const existing = entries.get(key);
   if (existing) return existing;
   const config = resolveStdioConfig(server);
-  const entry = config
-    ? spawnEntry(sessionId, server, config)
-    : appEntry(server, { ...identity, sessionId });
-  if (!entry) return null;
+  if (!config) return null;
+  const entry =
+    appEntry(server, { ...identity, sessionId }) ?? spawnEntry(sessionId, server, config);
   entries.set(key, entry);
   return entry;
 }

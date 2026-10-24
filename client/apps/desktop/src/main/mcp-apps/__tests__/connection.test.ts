@@ -105,3 +105,35 @@ describe.each(['http', 'sse'] as const)('MCP App %s discovery cancellation', (tr
     }
   });
 });
+
+describe('MCP App connection to a local command (stdio)', () => {
+  // Minimal line-delimited JSON-RPC server: enough for the SDK handshake and tools/list.
+  const SERVER = `
+const rl = require('node:readline').createInterface({ input: process.stdin });
+const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
+rl.on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') send({ jsonrpc: '2.0', id: m.id, result: {
+    protocolVersion: m.params.protocolVersion, capabilities: { tools: {} },
+    serverInfo: { name: 'local', version: '1' } } });
+  else if (m.method === 'tools/list') send({ jsonrpc: '2.0', id: m.id, result: { tools: [{
+    name: 'form', inputSchema: { type: 'object' }, _meta: { ui: { resourceUri: 'ui://local/form' } } }] } });
+});
+process.stderr.write('debug noise\\n');
+`;
+  it('spawns the command with its env and lists its tools', async () => {
+    const connection = new AppConnection({
+      id: 'local',
+      transport: 'stdio',
+      command: process.execPath,
+      args: ['-e', SERVER],
+      env: { LOCAL_MCP_FLAG: '1' },
+    });
+    try {
+      const tools = await connection.tools();
+      expect(tools.map((tool) => tool.name)).toEqual(['form']);
+    } finally {
+      await connection.close();
+    }
+  });
+});

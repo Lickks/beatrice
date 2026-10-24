@@ -256,6 +256,35 @@ describe('openAwbCcQueryFactory', () => {
     }
   });
 
+  it('远程(http)自定义 MCP 原样交给 Server 上的引擎直连,不改写成回桌面的代理', async () => {
+    const { setAwbCustomStdioMcpIds, openAwbCcQueryFactory } = await import('../awb-cc.js');
+    setAwbCustomStdioMcpIds(() => ['blender']);
+    try {
+      rpc.mockImplementation(rpcRouter('/data/operators/marcus/workspaces/myws'));
+      openAwbCcManagerSession.mockResolvedValue({ remoteQuery: {}, dispose: vi.fn(async () => {}) });
+      const remote = { type: 'http', url: 'https://only-server.example/mcp', headers: { Authorization: 'Bearer t' } };
+      await openAwbCcQueryFactory({
+        sessionId: 'sess-http',
+        remoteHostId: 'awb',
+        startParams: {
+          cwd: 'awb://myws',
+          model: 'claude-opus-4-6',
+          mcpServers: { shop: remote, blender: { type: 'stdio', command: 'uvx' } } as never,
+        },
+      });
+      const servers = (openAwbCcManagerSession.mock.calls.at(-1)?.[0]?.startParams as StartParams)
+        .mcpServers as Record<string, unknown>;
+      expect(servers.shop).toEqual(remote);
+      expect(servers.blender).toEqual({
+        type: 'stdio',
+        command: 'node',
+        args: ['/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs', '--server', 'blender'],
+      });
+    } finally {
+      setAwbCustomStdioMcpIds(() => []);
+    }
+  });
+
   it('重建标记 forceFreshQuery 原样透传到 ccBridge;缺省时不传 (保持 attach)', async () => {
     // 只传 true 的那条路是 rewind / invalid-resume 重建 —— ccBridge 据此 kill
     // 旧 daemon session 再 fresh start。缺省传 false / undefined 会让 ccBridge

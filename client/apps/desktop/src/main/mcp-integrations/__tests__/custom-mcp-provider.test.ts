@@ -213,4 +213,17 @@ describe('CustomMcpProvider — stdio transport', () => {
   it('getExtraEnv is null for stdio — env values are returned literally in toCodexMcpConfig, not via env-var indirection', () => {
     expect(makeStdio().getExtraEnv(ctx)).toBeNull();
   });
+  it('only stdio MCPs register with the Apps Host; remote ones stay a direct engine config', () => {
+    expect(makeStdio().supportsApps).toBe(true);
+    expect(makeStdio().appServerConfig()).toEqual({
+      id: 'blender',
+      transport: 'stdio',
+      command: 'uvx',
+      args: ['blender-mcp'],
+      env: { BLENDER_PORT: '9876' },
+    });
+    const remote = make({ transport: 'http' }, 'secret');
+    expect(remote.supportsApps).toBe(false);
+    expect(() => remote.appServerConfig()).toThrow();
+  });
 });
