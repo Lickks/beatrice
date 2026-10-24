@@ -6705,6 +6705,10 @@
       "closeHint": "or click backdrop to close"
     },
     "remoteFile": {
+      "downloadProgress": "Downloading… {{percent}}% · {{speed}}",
+      "downloadProgressUnknown": "Downloading… {{received}} · {{speed}}",
+      "uploadProgress": "Remote computer is uploading… {{percent}}% · {{speed}}",
+      "uploadProgressUnknown": "Remote computer is uploading… {{received}} · {{speed}}",
       "fetching": "Fetching file from remote…",
       "fetchFailed": "Failed to fetch file from remote",
       "notFound": "File not found on remote",

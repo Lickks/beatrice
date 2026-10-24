@@ -6676,6 +6676,10 @@
       "closeHint": "또는 배경을 클릭해 닫기"
     },
     "remoteFile": {
+      "downloadProgress": "다운로드 중…{{percent}}% · {{speed}}",
+      "downloadProgressUnknown": "다운로드 중…{{received}} · {{speed}}",
+      "uploadProgress": "원격 컴퓨터에서 업로드 중…{{percent}}% · {{speed}}",
+      "uploadProgressUnknown": "원격 컴퓨터에서 업로드 중…{{received}} · {{speed}}",
       "fetching": "원격에서 파일을 가져오는 중…",
       "fetchFailed": "원격에서 파일을 가져오지 못했습니다",
       "notFound": "원격에 파일이 없습니다",

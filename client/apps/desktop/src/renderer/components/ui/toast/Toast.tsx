@@ -1,7 +1,9 @@
-import { CircleCheck, CircleX, Info, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { CircleCheck, CircleX, Info, LoaderCircle, TriangleAlert, type LucideIcon } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 
 import { cn } from '@/lib/utils';
+import { Spinner } from '@/components/ui/spinner';
 import { toast, type ToastItem, type ToastVariant } from '@/lib/toast';
 
 interface VariantMeta {
@@ -13,6 +15,12 @@ interface VariantMeta {
 
 export const VARIANT_MAP: Record<ToastVariant, VariantMeta> = {
   // E5D 定稿 2026-07-17(Toast 豁免解除):info/success/warning/error 四色定稿,跨主题一致
+  loading: {
+    icon: LoaderCircle,
+    color: 'var(--text-secondary)',
+    role: 'status',
+    ariaLive: 'polite',
+  },
   info: {
     icon: Info,
     color: '#417CDD',
@@ -55,14 +63,25 @@ export function Toast({ item }: ToastProps) {
     if (!panel || !message) return;
     const measure = () => {
       const lineHeight = Number.parseFloat(getComputedStyle(message).lineHeight);
-      setMultiline(message.getBoundingClientRect().height > lineHeight + 1);
+      const action = panel.querySelector('button');
+      const actionStyle = action && getComputedStyle(action);
+      const actionWraps = action && actionStyle
+        ? action.clientHeight > Number.parseFloat(actionStyle.lineHeight)
+          + Number.parseFloat(actionStyle.paddingTop) + Number.parseFloat(actionStyle.paddingBottom) + 1
+        : false;
+      setMultiline(message.getBoundingClientRect().height > lineHeight + 1 || Boolean(actionWraps));
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(panel);
     return () => observer.disconnect();
-  }, [item.message, item.source?.name]);
+  }, [item.message, item.source?.name, item.action?.label]);
+  const hovering = useRef(false);
+  const focused = useRef(false);
+  const resumeIfIdle = () => {
+    if (!hovering.current && !focused.current) toast.resumeAutoDismiss(item.id);
+  };
 
   return (
     <div
@@ -70,11 +89,26 @@ export function Toast({ item }: ToastProps) {
       role={meta.role}
       aria-live={meta.ariaLive}
       data-state={item.exiting ? 'exiting' : 'entering'}
-      // hover 悬停时暂停自动关闭，移开后按剩余时长继续（正在阅读时不消失）
-      onMouseEnter={() => toast.pauseAutoDismiss(item.id)}
-      onMouseLeave={() => toast.resumeAutoDismiss(item.id)}
+      // Hover and keyboard focus independently pause the remaining duration.
+      onMouseEnter={() => {
+        hovering.current = true;
+        toast.pauseAutoDismiss(item.id);
+      }}
+      onMouseLeave={() => {
+        hovering.current = false;
+        resumeIfIdle();
+      }}
+      onFocusCapture={() => {
+        focused.current = true;
+        toast.pauseAutoDismiss(item.id);
+      }}
+      onBlurCapture={(event) => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+        focused.current = false;
+        resumeIfIdle();
+      }}
       className={cn(
-        // Short messages stay compact; long content wraps within the viewport.
+        // Short messages stay compact; long content and actions wrap within the viewport.
         'pointer-events-auto inline-flex max-w-full items-center gap-2',
         // Multiline notifications are content containers; short notifications keep the pill.
         multiline ? 'rounded-xl' : 'rounded-full',
@@ -83,13 +117,16 @@ export function Toast({ item }: ToastProps) {
         'px-4 py-[10px]',
       )}
     >
-      {/* Icon 16×16（彩色，硬编码内联 style） */}
-      <Icon
-        aria-hidden
-        className="h-4 w-4 shrink-0"
-        style={{ color: meta.color }}
-        strokeWidth={2}
-      />
+      {item.variant === 'loading' ? (
+        <Spinner size={16} strokeWidth={2} aria-hidden style={{ color: meta.color }} />
+      ) : (
+        <Icon
+          aria-hidden
+          className="h-4 w-4 shrink-0"
+          style={{ color: meta.color }}
+          strokeWidth={2}
+        />
+      )}
 
       <span ref={messageRef} className="min-w-0 max-w-[480px] text-13 font-medium leading-snug text-[var(--cmd-palette-item-text)] whitespace-pre-line [overflow-wrap:anywhere]">
       {/* 来源身份头（第三方供文案时宿主画:图标+名字,内容是谁说的一眼可辨） */}
@@ -115,6 +152,25 @@ export function Toast({ item }: ToastProps) {
       {/* Preserve diagnostic newlines and allow unbroken URLs to fit. */}
         {item.message}
       </span>
+
+      {item.action && (
+        <Button
+          variant="secondary"
+          size="sm"
+          compact
+          type="button"
+          onClick={() => {
+            try {
+              item.action?.onClick();
+            } finally {
+              toast.dismiss(item.id);
+            }
+          }}
+          className="ml-1 h-auto min-h-7 max-w-[40%] whitespace-normal [overflow-wrap:anywhere] py-1"
+        >
+          {item.action.label}
+        </Button>
+      )}
     </div>
   );
 }

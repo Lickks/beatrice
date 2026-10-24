@@ -2,7 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../lib/toast', () => ({
-  toast: { info: vi.fn(), success: vi.fn(), warning: vi.fn(() => 'id'), error: vi.fn(), dismiss: vi.fn() },
+  toast: {
+    info: vi.fn(),
+    success: vi.fn(),
+    warning: vi.fn(() => 'id'),
+    error: vi.fn(),
+    loading: vi.fn(() => 'id'),
+    update: vi.fn(),
+    dismiss: vi.fn(),
+  },
 }));
 
 import { openRemoteChatFile, type RemoteFileOrigin } from '../lib/remoteFileOpen';
@@ -20,7 +28,12 @@ beforeEach(() => {
     size: 1,
   }));
   Object.assign(window, {
-    electronAPI: { platform: 'win32', fileBrowser: { chatFetch }, openPath, saveChatAttachmentAs },
+    electronAPI: {
+      platform: 'win32',
+      fileBrowser: { chatFetch, onTransferProgress: () => () => undefined },
+      openPath,
+      saveChatAttachmentAs,
+    },
   });
 });
 

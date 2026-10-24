@@ -6698,6 +6698,10 @@
       "closeHint": "或点击背景关闭"
     },
     "remoteFile": {
+      "downloadProgress": "正在下载…{{percent}}% · {{speed}}",
+      "downloadProgressUnknown": "正在下载…{{received}} · {{speed}}",
+      "uploadProgress": "远端正在上传…{{percent}}% · {{speed}}",
+      "uploadProgressUnknown": "远端正在上传…{{received}} · {{speed}}",
       "fetching": "正在从远端获取文件…",
       "fetchFailed": "从远端获取文件失败",
       "notFound": "远端文件不存在",

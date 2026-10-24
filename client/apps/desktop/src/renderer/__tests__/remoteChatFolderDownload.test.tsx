@@ -19,7 +19,14 @@ const mocks = vi.hoisted(() => ({
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/i18n', () => ({ i18n: { t: (key: string) => key } }));
 vi.mock('@/lib/toast', () => ({
-  toast: { success: mocks.success, error: mocks.error, warning: vi.fn(), dismiss: vi.fn() },
+  toast: {
+    success: mocks.success,
+    error: mocks.error,
+    warning: vi.fn(),
+    loading: vi.fn(() => 'id'),
+    update: vi.fn(),
+    dismiss: vi.fn(),
+  },
 }));
 vi.mock('@/components/chat/ChatSessionFileContext', () => ({ useChatSessionFile: () => mocks.context }));
 vi.mock('@/features/cc-agent/embeddedSessionNavigation', () => ({
@@ -78,7 +85,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.download.mockResolvedValue({ ok: true, canceled: false, files: 3 });
   (window as unknown as { electronAPI: unknown }).electronAPI = {
-    fileBrowser: { download: mocks.download, chatFetch: mocks.chatFetch },
+    fileBrowser: {
+      download: mocks.download,
+      chatFetch: mocks.chatFetch,
+      onTransferProgress: () => () => undefined,
+    },
   };
 });
 afterEach(() => {

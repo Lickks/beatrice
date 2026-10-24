@@ -8,7 +8,7 @@ import { isDangerousAttachmentName } from '../../shared/attachmentSafety';
  * 副本,main 侧编排见 main/file-browser/chat-file.ts),并统一「取回中 / 失败 /
  * 陈旧副本」的 toast UX:
  *
- *   - 取回超过 600ms 才弹「正在从远端获取」toast(缓存命中秒回时零打扰),
+ *   - 取回超过 600ms 才弹进度 toast(百分比 · 速度;缓存命中秒回时零打扰),
  *     完成即撤;
  *   - 失败按 code 分流文案:不在用户自己的空间内 / 文件不存在 / 取回失败;
  *   - 断线兜底拿到历史副本(stale)时以 warning 提示「可能不是最新版本」。
@@ -19,6 +19,7 @@ import { isDangerousAttachmentName } from '../../shared/attachmentSafety';
 
 import { i18n } from '@/i18n';
 import { toWorkdirRel } from '../../shared/workdirPath';
+import { createFileTransferToast } from './fileTransferProgress';
 import { toast } from './toast';
 import { saveChatAttachmentWithToasts } from './chatAttachmentSave';
 import type { SessionFileOrigin } from './sessionFileOrigin';
@@ -70,12 +71,9 @@ export async function fetchChatFileWithToasts(
   workdir: string,
   absPath: string,
 ): Promise<string | null> {
-  let fetchingToastId: string | null = null;
-  const delayed = setTimeout(() => {
-    fetchingToastId = toast.warning(i18n.t('chat.remoteFile.fetching'), { duration: 120_000 });
-  }, 600);
+  const progress = createFileTransferToast();
   try {
-    const res = await fetchChatFileToCache(origin, workdir, absPath);
+    const res = await fetchChatFileToCache(origin, workdir, absPath, progress.requestId);
     if (!res.ok) {
       toast.error(chatFileErrorText(res.code));
       return null;
@@ -83,8 +81,7 @@ export async function fetchChatFileWithToasts(
     if (res.stale) toast.warning(i18n.t('chat.remoteFile.staleCopy'));
     return res.cachePath;
   } finally {
-    clearTimeout(delayed);
-    if (fetchingToastId) toast.dismiss(fetchingToastId);
+    progress.dispose();
   }
 }
 
