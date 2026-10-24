@@ -51,6 +51,24 @@ describe('fixed cache directory settings', () => {
     }
   });
 
+  it('guards storage stats / scan / cleanup with the trusted renderer check', () => {
+    const bootstrap = fs.readFileSync(
+      new URL('../bootstrap-electron.ts', import.meta.url),
+      'utf8',
+    );
+    for (const channel of [
+      'cindy-media:storage-stats',
+      'cindy-media:storage-scan',
+      'cindy-media:storage-cleanup',
+    ]) {
+      const start = bootstrap.indexOf(`'${channel}'`);
+      expect(start, channel).toBeGreaterThan(-1);
+      expect(bootstrap.slice(start, start + 400), channel).toContain(
+        'assertTrustedAppRendererEvent(event)',
+      );
+    }
+  });
+
   it('confirms fixed directory deletion in Main with cancel as the safe default', () => {
     const bootstrap = fs.readFileSync(
       new URL('../bootstrap-electron.ts', import.meta.url),
