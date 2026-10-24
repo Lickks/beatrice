@@ -478,9 +478,10 @@ def alias_models() -> dict[str, str]:
     haiku)。网关里没有这些名字,不映射的话 Claude 会拿真实的 ``claude-*-haiku-*``
     去打网关、必然 404 —— 所以必须给出映射。
 
-    取值只认**网关此刻真有的模型**:haiku 取第一个轻量档(没有就退回第一个),
-    sonnet / opus 取第一个。管理端指定了辅助模型时,haiku 用它 —— 那本来就是
-    「一个便宜且确认能用的模型」,语义正好对上。
+    取值只认**网关此刻真有的模型**:每个别名先找 id 里带同名家族词的模型(多个取
+    版本号最大的),子 agent 传 ``model: sonnet`` 才真落到 Sonnet;网关里没有这个
+    家族时,sonnet / opus 退回第一个大模型,haiku 退回第一个轻量档。管理端指定了
+    辅助模型时,haiku 用它 —— 那本来就是「一个便宜且确认能用的模型」,语义正好对上。
 
     网关清单拿不到时返回空 dict:宁可不设,也不要把一个猜出来的模型名塞进每个
     Claude 子进程。
@@ -498,12 +499,22 @@ def alias_models() -> dict[str, str]:
     lite = lite or primary
     pinned = ps.oneshot_model(DEFAULT_ENGINE)
     if pinned and pinned in ids:
-        lite = pinned
+        haiku = pinned
+    else:
+        haiku = _newest_of_family(ids, "haiku") or lite
     return {
-        "ANTHROPIC_DEFAULT_SONNET_MODEL": primary,
-        "ANTHROPIC_DEFAULT_OPUS_MODEL": primary,
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL": lite,
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": _newest_of_family(ids, "sonnet") or primary,
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": _newest_of_family(ids, "opus") or primary,
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": haiku,
     }
+
+
+def _newest_of_family(ids: list[str], family: str) -> str | None:
+    """id 里带 ``family`` 的模型中版本号最大的一个(claude-sonnet-5-5 > claude-sonnet-5)。"""
+    matches = [mid for mid in ids if family in mid.lower()]
+    if not matches:
+        return None
+    return max(matches, key=lambda mid: tuple(int(n) for n in re.findall(r"\d+", mid)))
 
 
 # Known context windows for models the gateway does NOT report (its /v1/models

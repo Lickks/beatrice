@@ -208,6 +208,9 @@ class EngineAuthTests(unittest.TestCase):
                 "ANTHROPIC_BASE_URL": "http://gateway:3000",
                 "ANTHROPIC_API_KEY": "sk-lab",
                 "ANTHROPIC_MODEL": "claude-sonnet-4-5",
+                "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-opus-5-5",
+                "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL": "glm-5.3-flash",
                 "PATH": "/usr/bin",
             }
             env.update(_SubProxy().child_env_overrides())
@@ -221,6 +224,8 @@ class EngineAuthTests(unittest.TestCase):
             self.assertIn("user:inference", out.get("CLAUDE_CODE_OAUTH_SCOPES", ""))
             self.assertEqual(out.get("CLAUDE_CODE_SUBSCRIPTION_TYPE"), "max")
             self.assertTrue(out.get("ANTHROPIC_MODEL"))
+            # 网关算出来的别名路由不带给订阅:sonnet / opus / haiku 由 Claude 自己解析。
+            self.assertFalse([k for k in out if k.startswith("ANTHROPIC_DEFAULT_")])
         finally:
             set_gateway_proxy(None)
 

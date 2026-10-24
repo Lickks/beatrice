@@ -1445,11 +1445,10 @@ def finalize_child_env(env: dict[str, str], engine: str = ENGINE_CLAUDE) -> dict
     oauth = load_oauth(refresh_if_needed=True)
     # Drop gateway credentials / proxy rewrites; subscription talks to Anthropic
     # via Claude Code's native OAuth path (no ANTHROPIC_BASE_URL).
+    # ANTHROPIC_DEFAULT_* 是按网关清单算的别名路由，订阅直连官方时 Claude 自己认
+    # sonnet / opus / haiku；留着会把子 agent 要的 sonnet 改写成网关里排第一的模型。
     for k in list(env.keys()):
-        if k.startswith("ANTHROPIC_"):
-            # Keep only non-secret model routing aliases if operator set them.
-            if k in ("ANTHROPIC_MODEL",) or k.startswith("ANTHROPIC_DEFAULT_"):
-                continue
+        if k.startswith("ANTHROPIC_") and k != "ANTHROPIC_MODEL":
             del env[k]
     if oauth:
         env.update(oauth_spawn_env(oauth))

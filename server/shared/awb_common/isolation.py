@@ -546,9 +546,7 @@ def build_child_env(
         # Subscription: fail closed — do not leave lab ANTHROPIC_* on the child.
         if auth_mode == "claude_subscription":
             for k in list(out.keys()):
-                if k.startswith("ANTHROPIC_") and k != "ANTHROPIC_MODEL" and not k.startswith(
-                    "ANTHROPIC_DEFAULT_"
-                ):
+                if k.startswith("ANTHROPIC_") and k != "ANTHROPIC_MODEL":
                     del out[k]
     return out
 

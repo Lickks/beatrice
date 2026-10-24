@@ -62,6 +62,27 @@ def test_alias_models_split_by_tier() -> None:
     assert aliases["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "real-a-mini"
 
 
+def test_alias_models_follow_the_model_family(monkeypatch: pytest.MonkeyPatch) -> None:
+    """清单里有 Claude 各家族时按家族映射:子 agent 传 sonnet 不能落到排第一的 opus 上。"""
+    monkeypatch.setattr(
+        models,
+        "gateway_model_ids",
+        lambda: [
+            "claude-opus-5-5",
+            "claude-sonnet-5",
+            "claude-sonnet-5-5",
+            "claude-sonnet-4-5-20250929",
+            "claude-haiku-5-5",
+            "glm-5.3-flash",
+        ],
+    )
+    assert models.alias_models() == {
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5",
+    }
+
+
 def test_alias_models_cover_a_single_tier_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
     """网关只有轻量档时三个别名都指它,不能留空导致 Claude 去要真实 anthropic 名。"""
     monkeypatch.setattr(models, "gateway_model_ids", lambda: ["only-mini"])
