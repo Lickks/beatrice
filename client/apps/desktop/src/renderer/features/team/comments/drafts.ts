@@ -1,0 +1,125 @@
+/**
+ * 评论草稿（照 Multica comment-draft-store）：正文 + 批注 + 回复目标，只存在本机 localStorage，
+ * 按「团队空间 + 任务 + 回复目标」分键，30 天没动的丢掉。
+ *
+ *   const key = draftKeys.reply(spaceId, issueId, rootId);
+ *   const draft = useCommentDraft(key);
+ *   commentDrafts.setContent(key, markdown);
+ */
+import { useSyncExternalStore } from 'react';
+
+import { MAX_REPLY_ANNOTATIONS, normalizeReplyAnnotations, type ReplyAnnotation } from './annotations';
+
+export interface CommentDraft {
+  /** 正文 Markdown（提及是结构化链接） */
+  content: string;
+  annotations: ReplyAnnotation[];
+  /** 回复草稿：第一条评论批注确定具体回复哪条（可以是嵌套回复） */
+  replyTarget?: { commentId: string; actorName: string };
+  updatedAt: number;
+}
+
+export const draftKeys = {
+  /** 任务底部的新评论（任务描述的批注也进这里） */
+  new: (spaceId: string, issueId: string) => `${spaceId}:new:${issueId}`,
+  /** 某条讨论里的回复 */
+  reply: (spaceId: string, issueId: string, rootId: string) => `${spaceId}:reply:${issueId}:${rootId}`,
+};
+
+const STORAGE_KEY = 'beatrice.team.commentDrafts.v1';
+const TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const EMPTY: CommentDraft = { content: '', annotations: [], updatedAt: 0 };
+
+function load(): Record<string, CommentDraft> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') as Record<string, Partial<CommentDraft>>;
+    const cutoff = Date.now() - TTL_MS;
+    const out: Record<string, CommentDraft> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      const annotations = normalizeReplyAnnotations(v?.annotations);
+      const content = typeof v?.content === 'string' ? v.content : '';
+      if (typeof v?.updatedAt !== 'number' || v.updatedAt < cutoff || (!content.trim() && !annotations.length)) continue;
+      out[k] = { content, annotations, replyTarget: annotations.length ? v.replyTarget : undefined, updatedAt: v.updatedAt };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+let drafts: Record<string, CommentDraft> | null = null;
+const listeners = new Set<() => void>();
+const all = () => (drafts ??= load());
+
+function write(key: string, next: Omit<CommentDraft, 'updatedAt'>) {
+  const map = { ...all() };
+  if (!next.content.trim() && !next.annotations.length) delete map[key];
+  else map[key] = { ...next, replyTarget: next.annotations.length ? next.replyTarget : undefined, updatedAt: Date.now() };
+  drafts = map;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // 存不下就只留在内存
+  }
+  listeners.forEach((l) => l());
+}
+
+export const commentDrafts = {
+  get: (key: string): CommentDraft => all()[key] ?? EMPTY,
+  setContent(key: string, content: string) {
+    const cur = this.get(key);
+    if (cur.content !== content) write(key, { ...cur, content });
+  },
+  /** 超过 20 条返回 false；同一处引用再加一次就是改意见 */
+  addAnnotation(key: string, annotation: ReplyAnnotation): boolean {
+    const cur = this.get(key);
+    if (cur.annotations.length >= MAX_REPLY_ANNOTATIONS) return false;
+    const isReply = key.includes(':reply:');
+    write(key, {
+      ...cur,
+      annotations: [...cur.annotations, annotation],
+      replyTarget:
+        cur.replyTarget ?? (isReply ? { commentId: annotation.sourceCommentId, actorName: annotation.sourceActorName } : undefined),
+    });
+    return true;
+  },
+  updateAnnotation(key: string, id: string, note: string) {
+    const cur = this.get(key);
+    write(key, { ...cur, annotations: cur.annotations.map((a) => (a.id === id ? { ...a, note } : a)) });
+  },
+  removeAnnotation(key: string, id: string) {
+    const cur = this.get(key);
+    write(key, { ...cur, annotations: cur.annotations.filter((a) => a.id !== id) });
+  },
+  clear(key: string) {
+    if (all()[key]) write(key, { content: '', annotations: [] });
+  },
+};
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function useCommentDraft(key: string): CommentDraft {
+  return useSyncExternalStore(subscribe, () => commentDrafts.get(key));
+}
+
+/** 批注计数浮层「点引用回到原位」：每份草稿由所在讨论 / 描述登记一个定位函数。 */
+const editors = new Map<string, (id: string) => boolean>();
+
+export function registerAnnotationEditor(key: string, edit: (id: string) => boolean): () => void {
+  editors.set(key, edit);
+  return () => {
+    if (editors.get(key) === edit) editors.delete(key);
+  };
+}
+
+export function editAnnotationAtSource(key: string, id: string): boolean {
+  return editors.get(key)?.(id) ?? false;
+}
+
+/** 测试用：丢掉内存缓存，下次从 localStorage 重读。 */
+export function resetCommentDraftsForTest() {
+  drafts = null;
+}

@@ -12,6 +12,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 
 import { decodeTeamError, teamApi } from '../api';
+import { AnnotatableDescription } from '../comments/AnnotatableDescription';
 import { TeamPage } from '../components/TeamPage';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
@@ -24,7 +25,6 @@ import { IssueProperties } from '../issues/detail/IssueProperties';
 import { SubIssues } from '../issues/detail/SubIssues';
 import { Timeline } from '../issues/detail/Timeline';
 import { useIssueDetail } from '../issues/detail/useIssueDetail';
-import { TeamMarkdown } from '../issues/mentions';
 import type { HandoffChoice } from '../issues/pickers';
 import { useIssueWriter } from '../issues/runConfirm';
 import type { TeamIssue } from '../issues/types';
@@ -269,7 +269,8 @@ function DetailBody({ issueId, extraActions }: { issueId: string; extraActions?:
               aria-label={t('detail.editDescription')}
               className="block w-full cursor-text rounded-md p-1 text-left hover:bg-[var(--surface-hover-soft)]"
               onClick={(e) => {
-                if ((e.target as HTMLElement).closest('a')) return;
+                // 点链接 / 提及，或刚拖选完文字（要批注）时不进编辑
+                if ((e.target as HTMLElement).closest('a, [role="link"]') || window.getSelection()?.toString().trim()) return;
                 setDesc(issue.description);
                 setEditingDesc(true);
               }}
@@ -281,7 +282,7 @@ function DetailBody({ issueId, extraActions }: { issueId: string; extraActions?:
               }}
             >
               {issue.description ? (
-                <TeamMarkdown content={issue.description} />
+                <AnnotatableDescription issue={issue} />
               ) : (
                 <span className="text-sm text-[var(--text-tertiary)]">{t('create.descriptionPlaceholder')}</span>
               )}
@@ -297,6 +298,9 @@ function DetailBody({ issueId, extraActions }: { issueId: string; extraActions?:
             runs={detail.runs}
             supplements={detail.supplements}
             onChanged={detail.loadTimeline}
+            hasMore={detail.hasMoreTimeline}
+            loadingMore={detail.loadingMoreTimeline}
+            onLoadMore={detail.loadMoreTimeline}
           />
           <div className="mt-3">
             <CommentComposer issue={issue} runs={detail.runs} onSent={detail.loadTimeline} />

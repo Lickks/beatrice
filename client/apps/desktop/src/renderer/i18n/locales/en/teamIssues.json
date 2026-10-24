@@ -294,5 +294,26 @@
     "openFailed": "Couldn't open the file",
     "copyBranch": "Click to copy the branch name",
     "branchCopied": "Branch name copied"
+  },
+  "annotation": {
+    "add": "Add to reply",
+    "addComment": "Add to comment",
+    "confirmAdd": "Add annotation",
+    "save": "Save annotation",
+    "noteLabel": "Comment",
+    "notePlaceholder": "Add a comment…",
+    "count_one": "{{count}} annotation",
+    "count_other": "{{count}} annotations",
+    "quoteLimit": "Select up to {{count}} characters at a time.",
+    "countLimit": "A comment can contain up to {{count}} annotations.",
+    "remove": "Remove annotation {{number}}",
+    "edit": "Edit annotation {{number}}",
+    "sourceChanged": "The source changed or is unavailable. Your saved quote is kept.",
+    "targetDeleted": "The reply target was deleted. Remove all annotations in this draft, then annotate a remaining comment to start a new reply.",
+    "selectionFailed": "Could not capture the selection. Select text within one comment or description and try again."
+  },
+  "timeline": {
+    "loadMore": "Load earlier activity",
+    "loading": "Loading…"
   }
 }

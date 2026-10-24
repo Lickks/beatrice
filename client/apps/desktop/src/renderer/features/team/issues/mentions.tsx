@@ -1,10 +1,12 @@
 /**
  * 结构化提及：`[@名字](mention://<member|employee|squad|issue|all>/<id>)`（服务端 mentions.py 同一格式）。
- * 纯文本 `@名字` 不算提及；展示时把提及渲染成加粗的 @名字。
+ * 纯文本 `@名字` 不算提及；TeamMarkdown 把提及渲染成可点的 chip（comments/MentionChip）。
  */
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
+
+import { MentionChip } from '../comments/MentionChip';
 
 export type MentionKind = 'member' | 'employee' | 'squad' | 'issue' | 'all';
 
@@ -38,11 +40,34 @@ export function isNote(content: string): boolean {
   return /^\s*\/note(\s|$)/i.test(content);
 }
 
+/** 提及换成这个前缀的 https 链接（mention:// 过不了 urlTransform），再由 renderLink 画成 chip。 */
+const CHIP_HREF = 'https://mention.beatrice.invalid/';
+const CHIP_HREF_RE = /^https:\/\/mention\.beatrice\.invalid\/(member|employee|squad|issue|all)\/([0-9A-Za-z_-]+)$/;
+
+export function chipMentions(content: string): string {
+  return content.replace(MENTION_RE, (_all, label: string, kind: string, id: string) => {
+    const text = kind === 'issue' ? label : `@${label.replace(/^@/, '')}`;
+    return `[${text}](${CHIP_HREF}${kind}/${id})`;
+  });
+}
+
+function renderMentionLink(href: string, children: ReactNode): ReactNode {
+  const m = CHIP_HREF_RE.exec(href);
+  return m ? <MentionChip kind={m[1] as MentionKind} id={m[2]} label={nodeText(children)} /> : null;
+}
+
+function nodeText(node: ReactNode): string {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(nodeText).join('');
+  return nodeText((node as { props?: { children?: ReactNode } }).props?.children);
+}
+
 /** 团队空间里的 Markdown（描述、评论）：复用聊天的 MarkdownRenderer，不开本地路径特权。 */
 export const TeamMarkdown = memo(function TeamMarkdown({ content }: { content: string }) {
   return (
     <div className="min-w-0 text-sm">
-      <MarkdownRenderer workingDir="" content={displayMentions(content)} allowPrivilegedLinks={false} />
+      <MarkdownRenderer workingDir="" content={chipMentions(content)} allowPrivilegedLinks={false} renderLink={renderMentionLink} />
     </div>
   );
 });

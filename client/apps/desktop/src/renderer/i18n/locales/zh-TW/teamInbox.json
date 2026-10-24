@@ -149,6 +149,11 @@
         "label": "數位員工活動",
         "description": "數位員工運行失敗時"
       }
+    },
+    "system": {
+      "title": "系統通知",
+      "description": "Beatrice 在背景時顯示系統通知。",
+      "label": "顯示系統通知"
     }
   }
 }

@@ -3,9 +3,11 @@
  * 线程：回复、解决 / 重开、把回复设为结论（一条讨论一个结论）、表情、编辑删除、墓碑「评论已删除」、附件卡片。
  * 已解决的线程折叠成「首条 + 结论」，可展开。快捷操作发出的评论折叠成一行卡片。
  * 工作流交接和同一次写入里的改状态 / 改负责人合成一句「状态改为 X，交给 Y」。
+ * 评论文字可选中批注（comments/useCommentAnnotations），批注进这条讨论的回复草稿。
+ * 时间线分页：滚到顶（或点「加载更早的动态」）往前翻一页。
  */
 import { CheckCircle2, ChevronDown, ChevronRight, MessageSquareReply, MoreHorizontal, SmilePlus, Star } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -19,6 +21,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
+import { draftKeys, useCommentDraft } from '../../comments/drafts';
+import { useCommentAnnotations } from '../../comments/useCommentAnnotations';
 import { QuickActionCommentCard } from '../../quick-actions/QuickActionCommentCard';
 import { describeTrigger, type Wakeup } from '../../wakeups/model';
 import { AttachmentCards } from '../attachments';
@@ -406,7 +410,9 @@ function CommentCard({
             </div>
           </div>
         ) : (
-          <TeamMarkdown content={comment.content} />
+          <div data-comment-content={comment.id}>
+            <TeamMarkdown content={comment.content} />
+          </div>
         )}
         <AttachmentCards attachments={comment.attachments} />
         <Reactions reactions={comment.reactions} meId={me?.user_id} onToggle={(e, mine) => void react(e, mine)} />
@@ -439,8 +445,20 @@ function Thread({
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
+  const draftKey = draftKeys.reply(issue.space_id, issue.id, root.id);
+  const draft = useCommentDraft(draftKey);
   const [expanded, setExpanded] = useState(false);
-  const [replying, setReplying] = useState(false);
+  // 刷新后有草稿就把回复框直接打开
+  const [replying, setReplying] = useState(() => Boolean(draft.content.trim() || draft.annotations.length));
+  const sources = useMemo(
+    () =>
+      [root, ...replies]
+        .filter((c) => !c.deleted_at && !c.quick_action_id)
+        .map((c) => ({ id: c.id, name: catalog.actorName(c.author_type, c.author_id), revision: c.revision })),
+    [root, replies, catalog],
+  );
+  const annotate = useCommentAnnotations({ draftKey, sources, onAdded: () => setReplying(true) });
+  const canReplyTo = (id: string) => sources.some((s) => s.id === id);
   const resolved = Boolean(root.resolved_at);
   const conclusion = replies.find((r) => r.id === root.conclusion_comment_id);
   const shown = resolved && !expanded ? (conclusion ? [conclusion] : []) : replies;
@@ -462,6 +480,8 @@ function Thread({
     );
   return (
     <article
+      ref={annotate.cardRef}
+      {...annotate.captureProps}
       className={cn(
         'my-2',
         // 快捷操作卡片自带边框
@@ -502,6 +522,7 @@ function Thread({
             runs={runs}
             parentId={root.id}
             autoFocus
+            canReplyTo={canReplyTo}
             onSent={() => {
               setReplying(false);
               onChanged();
@@ -520,7 +541,35 @@ function Thread({
           </button>
         )
       )}
+      {annotate.popup}
     </article>
+  );
+}
+
+/** 时间线顶部：进入视口就加载更早的一页；没有 IntersectionObserver（测试）时只有按钮。 */
+function LoadEarlier({ loading, onLoad }: { loading?: boolean; onLoad: () => void }) {
+  const { t } = useTranslation('teamIssues');
+  const ref = useRef<HTMLButtonElement>(null);
+  const load = useRef(onLoad);
+  load.current = onLoad;
+  useEffect(() => {
+    if (!ref.current || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver((list) => {
+      if (list.some((x) => x.isIntersecting)) load.current();
+    });
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, []);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      disabled={loading}
+      className="w-full py-1 text-center text-xs text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
+      onClick={onLoad}
+    >
+      {loading ? t('timeline.loading') : t('timeline.loadMore')}
+    </button>
   );
 }
 
@@ -530,12 +579,19 @@ export function Timeline({
   runs,
   supplements,
   onChanged,
+  hasMore,
+  loadingMore,
+  onLoadMore,
 }: {
   issue: TeamIssue;
   entries: TimelineEntry[];
   runs: TeamRun[];
   supplements: Record<string, TeamSupplement>;
   onChanged: () => void;
+  /** 还有更早的（服务端 next_before 非空） */
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
 }) {
   const comments = entries.filter((e): e is CommentEntry => e.type === 'comment');
   const replies = new Map<string, TeamComment[]>();
@@ -544,6 +600,7 @@ export function Timeline({
   }
   return (
     <div role="feed">
+      {hasMore && onLoadMore && <LoadEarlier loading={loadingMore} onLoad={onLoadMore} />}
       {mergeHandoffs(entries).map((e) => {
         if (e.type === 'activity') return <ActivityLine key={e.id} entry={e} />;
         if (e.id !== e.thread_root_id) return null;

@@ -10,7 +10,7 @@
 - ``POST /team/v1/inbox/{id}/read|unread|archive|unarchive`` → 通知视图
 - ``POST /team/v1/spaces/{id}/inbox/mark-all-read|archive-all|archive-all-read|archive-completed`` → ``{count}``
 - ``GET  /team/v1/issues/{id}/subscribers``；``POST .../subscribe|unsubscribe|unsubscribe/subtree`` ``{user_id?}``
-- ``GET|PUT /team/v1/spaces/{id}/notification-preferences`` ``{preferences: {组: all|muted}}``
+- ``GET|PUT /team/v1/spaces/{id}/notification-preferences`` ``{preferences: {组 | system_notifications: all|muted}}``
 
 服务对象 ``ctx.services["inbox"]``：:func:`notify`、:func:`subscribe`（自动订阅，不复活退订墓碑）。
 数字员工工具：``issue_subscriber_list|add|remove``。
@@ -62,6 +62,8 @@ NOTIF_GROUP = {
     "agent_completed": "agent_activity",
 }
 PREF_GROUPS = ("assignments", "status_changes", "comments", "mentions", "updates", "agent_activity")
+#: 偏好里还能存的键：``system_notifications`` 只管桌面系统横幅（客户端读），不影响收件箱
+PREF_KEYS = (*PREF_GROUPS, "system_notifications")
 #: 只有状态变化会冒泡到父任务的订阅者
 PARENT_BUBBLE = {"status_changed"}
 #: 「代理人」订阅（数字员工替某人建的任务）只收这几类 + 进入交接状态的状态变化
@@ -599,7 +601,7 @@ def _validate_prefs(value: Any) -> dict[str, str]:
     if not isinstance(value, dict):
         raise TeamError("preferences field is required", "team_notification_prefs_invalid")
     for k, v in value.items():
-        if k not in PREF_GROUPS:
+        if k not in PREF_KEYS:
             raise TeamError(f"invalid preference group: {k}", "team_notification_prefs_invalid")
         if v not in ("all", "muted"):
             raise TeamError(f"invalid preference value: {v}", "team_notification_prefs_invalid")

@@ -149,6 +149,11 @@
         "label": "디지털 직원 활동",
         "description": "디지털 직원 실행이 실패할 때"
       }
+    },
+    "system": {
+      "title": "System notifications",
+      "description": "Show system notifications when Beatrice is in the background.",
+      "label": "Show system notifications"
     }
   }
 }

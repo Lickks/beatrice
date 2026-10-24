@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 from sqlalchemy import select
 
 from awb_cp.team import models as tm
 from awb_cp.team.core import ACTOR_EMPLOYEE
+from awb_cp.team.mentions import parse_mentions
 from team_harness import TeamHarness
 
 
@@ -208,6 +210,28 @@ def test_timeline_merges_comments_and_activity() -> None:
     assert entries[1]["comment_type"] == "comment" and entries[1]["reactions"][0]["emoji"] == "👀"
     assert entries[3]["thread_root_id"] == root["id"]
     assert entries[2]["details"] == {"from": "todo", "to": "in_progress"}
+
+
+def test_timeline_cursor_pages_keep_threads_whole() -> None:
+    e = Env()
+    roots = [e.post(content=f"c{i}") for i in range(4)]
+    e.post(content="late reply", parent_id=roots[0]["id"])
+    path = f"/issues/{e.issue['id']}/timeline"
+    # 单元按时间：created（动态）、c0（连同回复）、c1、c2、c3
+    page = e.req("GET", f"{path}?limit=2").json()["result"]
+    assert [x.get("content") for x in page["entries"]] == ["c2", "c3"]
+    page = e.req("GET", f"{path}?limit=2&before={quote(page['next_before'])}").json()["result"]
+    assert [x.get("content") for x in page["entries"]] == ["c0", "c1", "late reply"]
+    page = e.req("GET", f"{path}?limit=2&before={quote(page['next_before'])}").json()["result"]
+    assert [x.get("action") for x in page["entries"]] == ["created"] and page["next_before"] is None
+    full = e.req("GET", path).json()["result"]
+    assert len(full["entries"]) == 6 and full["next_before"] is None
+
+
+def test_quoted_mentions_escaped_by_client_do_not_parse() -> None:
+    # 客户端批注把引用里的标点转成实体（reply-annotation.ts quoteText）
+    quoted = "> &#91;@Eve&#93;&#40;mention&#58;//employee/e1&#41;\n\nok [@Bob](mention://member/u2)"
+    assert [(m.type, m.id) for m in parse_mentions(quoted)] == [("member", "u2")]
 
 
 def test_outsider_gets_404() -> None:

@@ -29,6 +29,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from './api';
 import { useTeamEvents } from './events';
+import { useInboxBanner } from './inbox/useInboxBanner';
 import { ModeSwitcher } from './ModeSwitcher';
 import { teamMode } from './modeStore';
 import { teamPath, useTeamSpaceId } from './nav';
@@ -124,6 +125,7 @@ export function TeamLayout() {
   const spaceId = useTeamSpaceId();
   const spaces = useTeamSpaces();
   const pins = useTeamPins(spaceId);
+  useInboxBanner();
   const isMac = window.electronAPI?.platform === 'darwin';
 
   // 已不在这个团队空间（被移出 / 空间删除）就回 Solo；取列表失败时不动。

@@ -6,12 +6,13 @@
  * - `team:uploadFolder`(spaceId, folderPath) → 本机文件夹打成 zip（同「导入本机文件夹」的跳过规则）传成 blob
  * - `team:openBlob`(blobId, filename)   → 下载到临时目录并用系统程序打开
  * - `team:events:start`()               → 开实时流，之后收 `team:event`
+ * - `team:notify`({title, body, route})  → 系统通知横幅；点击把发起的窗口拉到前台并推 `team:navigate`(route)
  */
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { ipcMain, shell } from 'electron';
+import { BrowserWindow, ipcMain, Notification, shell } from 'electron';
 
 import {
   cleanupPackedFolderArchive,
@@ -59,6 +60,16 @@ export async function uploadFolderAsBlob(spaceId: string, folderPath: string): P
   } finally {
     await cleanupPackedFolderArchive(packed.archivePath);
   }
+}
+
+/** 只接受 Team 页面路由，标题 / 正文截断（payload 来自渲染进程，不可信）。 */
+export function parseTeamNotify(raw: unknown): { title: string; body: string; route: string } | null {
+  const p = (raw ?? {}) as Record<string, unknown>;
+  const title = typeof p.title === 'string' ? p.title.trim().slice(0, 200) : '';
+  const body = typeof p.body === 'string' ? p.body.slice(0, 500) : '';
+  const route = typeof p.route === 'string' ? p.route : '';
+  if (!title || !/^\/team\/[^/?#\s]+\/[\w\-/%.]*$/.test(route)) return null;
+  return { title, body, route };
 }
 
 /** IPC 错误带 code/status 回到渲染进程（Electron 只透传 message，这里编码进去）。 */
@@ -135,6 +146,24 @@ export function registerTeamIpc(): void {
     } catch (error) {
       rethrow(error);
     }
+  });
+
+  ipcMain.handle('team:notify', (event, raw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    const payload = parseTeamNotify(raw);
+    if (!payload || !Notification.isSupported()) return false;
+    const sender = event.sender;
+    const notification = new Notification({ title: payload.title, body: payload.body });
+    notification.on('click', () => {
+      const win = BrowserWindow.fromWebContents(sender);
+      if (!win || win.isDestroyed()) return;
+      if (!win.isVisible()) win.show();
+      if (win.isMinimized()) win.restore();
+      win.focus();
+      sender.send('team:navigate', payload.route);
+    });
+    notification.show();
+    return true;
   });
 
   ipcMain.handle('team:events:start', (event) => {
