@@ -182,7 +182,7 @@ export function CreateIssueDialog({
             onChange={(e) => set('description', e.target.value)}
           />
           <div className="flex flex-wrap items-center gap-1 border-t border-[var(--border-default)] pt-2">
-            <StatusPicker value={draft.status} onChange={(v) => set('status', v)} />
+            <StatusPicker value={draft.status} projectId={draft.project_id} onChange={(v) => set('status', v)} />
             <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} />
             <AssigneePicker
               type={draft.assignee_type}

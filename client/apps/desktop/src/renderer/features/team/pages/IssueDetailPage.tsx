@@ -1,11 +1,11 @@
 /**
  * 任务详情（照 Multica issue-detail）：
- * - 头部：面包屑（项目 › 编号）、置顶、删除
+ * - 头部：面包屑（项目 › 编号）、订阅、置顶、删除
  * - 主栏：「<数字员工> 在工作」状态条、标题与描述编辑（revision 冲突时提示）、子任务（按阶段）、时间线、评论框
- * - 右栏：属性、执行日志、创建者与时间
+ * - 右栏（Multica 顺序）：属性、快捷操作、唤醒、Pull requests、执行日志、用量、创建者与时间
  */
 import { Pin, PinOff, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 
@@ -13,6 +13,7 @@ import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provide
 
 import { decodeTeamError, teamApi } from '../api';
 import { TeamPage } from '../components/TeamPage';
+import { SubscribeButton } from '../inbox/SubscribeButton';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { CommentComposer } from '../issues/detail/CommentComposer';
 import { ExecutionLog, isActiveRun } from '../issues/detail/ExecutionLog';
@@ -21,9 +22,14 @@ import { SubIssues } from '../issues/detail/SubIssues';
 import { Timeline } from '../issues/detail/Timeline';
 import { useIssueDetail } from '../issues/detail/useIssueDetail';
 import { TeamMarkdown } from '../issues/mentions';
+import type { HandoffChoice } from '../issues/pickers';
 import { useIssueWriter } from '../issues/runConfirm';
 import type { TeamIssue } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { QuickActionsSection } from '../quick-actions/QuickActionsSection';
+import { IssueUsageSection } from '../usage/IssueUsageSection';
+import { PullRequestsSection } from '../vcs/PullRequestsSection';
+import { WakeupsSection } from '../wakeups/WakeupsSection';
 
 interface PinRow {
   id: string;
@@ -50,7 +56,7 @@ function usePin(spaceId: string, issueId: string) {
   return { pinned: Boolean(pin), toggle };
 }
 
-function DetailBody({ issueId }: { issueId: string }) {
+function DetailBody({ issueId, extraActions }: { issueId: string; extraActions?: ReactNode }) {
   const { t, i18n } = useTranslation('teamIssues');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
@@ -84,9 +90,9 @@ function DetailBody({ issueId }: { issueId: string }) {
   if (!issue) return <TeamPage title={t('page.issues')} />;
 
   /** 改属性：确认窗 → PATCH；冲突 / 失败提示并重取 */
-  const change = async (patch: Record<string, unknown>) => {
+  const change = async (patch: Record<string, unknown>, handoff?: HandoffChoice) => {
     try {
-      const saved = await write(issue, patch);
+      const saved = await write(issue, patch, handoff);
       if (saved) setIssue({ ...issue, ...saved });
       setNotice(null);
       return saved;
@@ -112,6 +118,7 @@ function DetailBody({ issueId }: { issueId: string }) {
   const working = detail.runs.filter((r) => r.status === 'running');
   const queued = detail.runs.filter((r) => isActiveRun(r) && r.status !== 'running');
   const date = (iso: string) => new Date(iso).toLocaleString(i18n.language);
+  const category = catalog.status(issue.status)?.category ?? issue.status_category;
 
   const breadcrumb = (
     <span className="flex min-w-0 items-center gap-1">
@@ -133,8 +140,16 @@ function DetailBody({ issueId }: { issueId: string }) {
 
   const aside = (
     <div>
-      <IssueProperties issue={issue} parent={parent} onChange={(p) => void change(p)} />
+      <IssueProperties issue={issue} parent={parent} onChange={(p, handoff) => void change(p, handoff)} />
+      <QuickActionsSection spaceId={spaceId} issueId={issue.id} />
+      <WakeupsSection
+        issueId={issue.id}
+        closed={category === 'done' || category === 'closed'}
+        defaultEmployeeId={issue.assignee_type === 'employee' ? (issue.assignee_id ?? undefined) : undefined}
+      />
+      <PullRequestsSection issueId={issue.id} identifier={issue.identifier} />
       <ExecutionLog runs={detail.runs} onChanged={detail.loadRuns} />
+      <IssueUsageSection issueId={issue.id} />
       <section className="border-t border-[var(--border-default)] px-4 py-3 text-xs text-[var(--text-tertiary)]">
         <div>
           {t('field.creator')}：{catalog.actorName(issue.creator_type, issue.creator_id) || '—'}
@@ -155,6 +170,7 @@ function DetailBody({ issueId }: { issueId: string }) {
       aside={aside}
       actions={
         <>
+          <SubscribeButton issueId={issue.id} />
           <button
             type="button"
             aria-label={pinned ? t('detail.unpin') : t('detail.pin')}
@@ -189,6 +205,7 @@ function DetailBody({ issueId }: { issueId: string }) {
           >
             <Trash2 className="h-4 w-4" />
           </button>
+          {extraActions}
         </>
       }
     >
@@ -284,12 +301,13 @@ function DetailBody({ issueId }: { issueId: string }) {
   );
 }
 
-export function IssueDetailPage() {
+/** `extraActions`：嵌在别处（收件箱）时追加到头部右侧的按钮。 */
+export function IssueDetailPage({ extraActions }: { extraActions?: ReactNode } = {}) {
   const spaceId = useTeamSpaceId();
   const { issueId = '' } = useParams<{ issueId: string }>();
   return (
     <IssueCatalogProvider spaceId={spaceId}>
-      <DetailBody key={issueId} issueId={issueId} />
+      <DetailBody key={issueId} issueId={issueId} extraActions={extraActions} />
     </IssueCatalogProvider>
   );
 }

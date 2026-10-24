@@ -2,7 +2,7 @@
  * 任务属性的选择器：状态、优先级、负责人、标签（可新建）、项目、日期、阶段、自定义属性。
  * 都是「按钮 + 弹出列表」，值由调用方持有；字典从 useIssueCatalog() 取。
  */
-import { Check, CircleUser, FolderKanban, Plus, Tag, Users, X } from 'lucide-react';
+import { Check, CircleUser, CornerDownRight, FolderKanban, Plus, Tag, Users, X } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -10,9 +10,11 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
+import { useIssueStatuses } from '../workflows/useIssueStatuses';
+import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { useIssueCatalog } from './catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
-import type { ActorType, IssuePriority, TeamLabel, TeamProperty, TeamStatus } from './types';
+import type { ActorType, IssuePriority, TeamEmployeeLite, TeamLabel, TeamProperty, TeamSquadLite, TeamStatus } from './types';
 
 export const PRIORITIES: IssuePriority[] = ['urgent', 'high', 'medium', 'low', 'none'];
 /** 新建标签时轮流取的颜色（存进标签数据，不是界面样式） */
@@ -29,6 +31,8 @@ export interface PickerOption {
   group?: string;
   disabled?: boolean;
   hint?: string;
+  /** 右侧的附加说明（如状态菜单里「交给谁」） */
+  trailing?: ReactNode;
 }
 
 export function OptionsPicker({
@@ -115,6 +119,7 @@ export function OptionsPicker({
                   {o.hint && o.disabled && (
                     <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{o.hint}</span>
                   )}
+                  {o.trailing}
                   {isOn && <Check className="h-3.5 w-3.5 shrink-0" />}
                 </button>
               </div>
@@ -195,37 +200,89 @@ export function ActorAvatar({ name, type, className }: { name: string; type?: st
 // 状态、优先级
 // ---------------------------------------------------------------------------
 
+export interface HandoffChoice {
+  stopPreviousRuns: boolean;
+}
+
+/**
+ * 状态菜单跟随任务所在项目的工作流（照 Multica status-picker）：命名工作流只列它的列、按工作流顺序，
+ * 右侧写进入后交给谁；Default 照状态库分类。给了 `issue` 时，选中会交接的状态先弹交接确认，
+ * 确认后 onChange 带上 `handoff`（调用方据此带 stop_previous_assignee_runs、不再弹「开始 / 暂不开始」）。
+ */
 export function StatusPicker({
   value,
   onChange,
   trigger,
+  projectId,
+  issue,
 }: {
   value: string;
-  onChange: (key: string) => void;
+  onChange: (key: string, handoff?: HandoffChoice) => void;
   trigger?: ReactNode;
+  projectId?: string | null;
+  issue?: { id: string; identifier: string };
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const label = useStatusLabel();
-  const options = groupStatuses(catalog.statuses).flatMap((g) =>
-    g.statuses.map((s) => ({
-      value: s.key,
-      label: label(s),
-      icon: <StatusIcon status={s} />,
-      group: t(`category.${g.category}`),
-    })),
-  );
+  const flow = useIssueStatuses(catalog.spaceId, projectId);
+  const [pending, setPending] = useState<string | null>(null);
+  const named = flow.workflow && !flow.workflow.is_default ? flow.workflow : null;
+  const hint = (key: string) => {
+    const who = key === value ? '' : flow.handlerLabel(key);
+    return who ? (
+      <span className="flex max-w-24 shrink-0 items-center gap-0.5 truncate text-xs text-[var(--text-tertiary)]" title={who}>
+        <CornerDownRight className="h-3 w-3 shrink-0" />
+        <span className="truncate">{who}</span>
+      </span>
+    ) : undefined;
+  };
+  const options: PickerOption[] = named
+    ? flow.statuses.map((s) => ({
+        value: s.key,
+        label: label(s),
+        icon: <StatusIcon status={s} />,
+        group: named.name,
+        trailing: hint(s.key),
+      }))
+    : groupStatuses(catalog.statuses).flatMap((g) =>
+        g.statuses.map((s) => ({
+          value: s.key,
+          label: label(s),
+          icon: <StatusIcon status={s} />,
+          group: t(`category.${g.category}`),
+          trailing: hint(s.key),
+        })),
+      );
   const current = catalog.status(value);
   return (
-    <OptionsPicker
-      ariaLabel={t('field.status')}
-      options={options}
-      selected={[value]}
-      onSelect={onChange}
-      trigger={
-        trigger ?? <PropertyButton icon={<StatusIcon status={current} />} label={label(current, value)} />
-      }
-    />
+    <>
+      <OptionsPicker
+        ariaLabel={t('field.status')}
+        options={options}
+        selected={[value]}
+        onSelect={(key) => {
+          if (issue && key !== value && flow.handlerLabel(key)) return setPending(key);
+          onChange(key);
+        }}
+        trigger={
+          trigger ?? <PropertyButton icon={<StatusIcon status={current} />} label={label(current, value)} />
+        }
+      />
+      {issue && (
+        <WorkflowHandoffConfirm
+          spaceId={catalog.spaceId}
+          issue={pending ? issue : null}
+          toStatus={pending ?? ''}
+          onCancel={() => setPending(null)}
+          onConfirm={({ stopPreviousRuns }) => {
+            const key = pending;
+            setPending(null);
+            if (key) onChange(key, { stopPreviousRuns });
+          }}
+        />
+      )}
+    </>
   );
 }
 
@@ -254,6 +311,11 @@ export function PriorityPicker({
 // ---------------------------------------------------------------------------
 // 负责人
 // ---------------------------------------------------------------------------
+
+/** 小队派活实际是派给 leader：leader 我调用不了，小队也不能选。 */
+export function squadBlocked(employees: TeamEmployeeLite[], squad: TeamSquadLite): boolean {
+  return employees.find((e) => e.id === squad.leader_id)?.can_invoke === false;
+}
 
 export function AssigneePicker({
   type,
@@ -287,7 +349,15 @@ export function AssigneePicker({
     });
   }
   for (const s of catalog.squads) {
-    options.push({ value: `squad:${s.id}`, label: s.name, group: t('assignee.squads'), icon: <ActorAvatar name={s.name} type="squad" /> });
+    const blocked = squadBlocked(catalog.employees, s);
+    options.push({
+      value: `squad:${s.id}`,
+      label: s.name,
+      group: t('assignee.squads'),
+      icon: <ActorAvatar name={s.name} type="squad" />,
+      disabled: blocked,
+      hint: blocked ? t('assignee.noAccess') : undefined,
+    });
   }
   const name = catalog.actorName(type, id);
   return (

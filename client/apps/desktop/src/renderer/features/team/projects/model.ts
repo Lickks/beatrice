@@ -21,6 +21,7 @@ export interface TeamProject {
   priority: ProjectPriority;
   lead_type: 'member' | 'employee' | null;
   lead_id: string | null;
+  workflow_id?: string | null;
   start_date: string | null;
   due_date: string | null;
   created_at: string;
@@ -53,7 +54,8 @@ export function resourceMode(res: ResourceInput): 'worktree' | 'in_place' {
 }
 
 export interface Actor {
-  type: 'member' | 'employee';
+  /** 小队只用来显示任务负责人的名字，不能当项目负责人 */
+  type: 'member' | 'employee' | 'squad';
   id: string;
   name: string;
 }
@@ -68,19 +70,22 @@ export function parseLeadKey(key: string): { lead_type: string | null; lead_id: 
   return at > 0 ? { lead_type: key.slice(0, at), lead_id: key.slice(at + 1) } : { lead_type: null, lead_id: null };
 }
 
-/** 团队空间成员 + 数字员工（负责人候选、名字显示）+ 我的角色。 */
+/** 团队空间成员 + 数字员工（负责人候选、名字显示）+ 小队（名字显示）+ 我的角色。 */
 export function useSpaceActors(spaceId: string): { actors: Actor[]; role: string; refresh: () => void } {
   const [actors, setActors] = useState<Actor[]>([]);
   const [role, setRole] = useState('');
   const refresh = useCallback(() => {
     if (!spaceId) return;
+    const arr = <T,>(p: Promise<T[]>) => p.then((v) => (Array.isArray(v) ? v : [])).catch(() => [] as T[]);
     void Promise.all([
-      teamApi.get<Array<{ user_id: string; display_name: string; kind?: string }>>(`/team/v1/spaces/${spaceId}/members`).catch(() => []),
-      teamApi.get<Array<{ id: string; name: string }>>(`/team/v1/spaces/${spaceId}/employees`).catch(() => []),
-    ]).then(([members, employees]) => {
+      arr(teamApi.get<Array<{ user_id: string; display_name: string; kind?: string }>>(`/team/v1/spaces/${spaceId}/members`)),
+      arr(teamApi.get<Array<{ id: string; name: string }>>(`/team/v1/spaces/${spaceId}/employees`)),
+      arr(teamApi.get<Array<{ id: string; name: string }>>(`/team/v1/spaces/${spaceId}/squads`)),
+    ]).then(([members, employees, squads]) => {
       setActors([
         ...members.filter((m) => m.kind !== 'ai').map((m) => ({ type: 'member' as const, id: m.user_id, name: m.display_name })),
         ...employees.map((e) => ({ type: 'employee' as const, id: e.id, name: e.name })),
+        ...squads.map((s) => ({ type: 'squad' as const, id: s.id, name: s.name })),
       ]);
     });
     teamApi
@@ -90,7 +95,7 @@ export function useSpaceActors(spaceId: string): { actors: Actor[]; role: string
   }, [spaceId]);
   useEffect(refresh, [refresh]);
   useTeamEvents((e) => {
-    if (e.type === 'reset' || e.type.startsWith('member:') || e.type.startsWith('employee:')) refresh();
+    if (e.type === 'reset' || ['member:', 'employee:', 'squad:'].some((p) => e.type.startsWith(p))) refresh();
   });
   return { actors, role, refresh };
 }

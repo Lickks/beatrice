@@ -129,6 +129,8 @@ export interface TeamComment {
   resolved_by_id: string | null;
   conclusion_comment_id: string | null;
   source_run_id: string | null;
+  /** 由快捷操作发出时是那条快捷操作的 id */
+  quick_action_id?: string | null;
   revision: number;
   deleted_at: string | null;
   created_at: string;
@@ -170,6 +172,7 @@ export interface TeamEmployeeLite {
 export interface TeamSquadLite {
   id: string;
   name: string;
+  leader_id?: string;
   archived_at?: string | null;
 }
 

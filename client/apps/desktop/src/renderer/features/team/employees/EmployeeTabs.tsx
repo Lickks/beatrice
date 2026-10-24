@@ -1,4 +1,4 @@
-/** 数字员工详情页各页签：概览、指令、Skills、环境变量、SSH 主机、设置。 */
+/** 数字员工详情页各页签：概览、指令、环境变量、SSH 主机、设置（Skills 页签在 skills/EmployeeSkillsTab）。 */
 import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -173,28 +173,6 @@ export function InstructionsTab({ employee, onSaved }: { employee: TeamEmployee;
             </Button>
           )}
         </>
-      )}
-    </div>
-  );
-}
-
-/** Skills 的挂载 / 卸载接口由第 12 项提供；这里先只读列出已挂的。 */
-export function SkillsTab({ employee }: { employee: TeamEmployee }) {
-  const { t } = useTranslation('teamEmployees');
-  return (
-    <div className="flex max-w-3xl flex-col gap-2">
-      {employee.skills.length === 0 ? (
-        <p className="text-sm text-[var(--text-tertiary)]">{t('detail.noSkills')}</p>
-      ) : (
-        employee.skills.map((s) => (
-          <div key={s.id} className="flex items-center gap-3 rounded-md border border-[var(--border-default)] px-3 py-2">
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-medium">{s.name}</div>
-              {s.description && <div className="truncate text-xs text-[var(--text-tertiary)]">{s.description}</div>}
-            </div>
-            <Switch checked={s.enabled} disabled aria-label={t('detail.skillEnabled', { name: s.name })} />
-          </div>
-        ))
       )}
     </div>
   );

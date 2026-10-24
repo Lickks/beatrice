@@ -122,7 +122,7 @@ describe('AutopilotsPage', () => {
     expect(within(row).getByText('mode.run_only')).toBeTruthy();
     expect(within(row).getByText('status.active')).toBeTruthy();
     fireEvent.click(screen.getByRole('radio', { name: 'page.tabWakeups' }));
-    expect(await screen.findByText('page.wakeupsSoon')).toBeTruthy();
+    expect(await screen.findByTestId('workspace-wakeups')).toBeTruthy();
   });
 });
 

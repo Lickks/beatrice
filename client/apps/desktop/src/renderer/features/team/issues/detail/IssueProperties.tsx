@@ -7,6 +7,7 @@ import { teamPath } from '../../nav';
 import { useIssueCatalog } from '../catalog';
 import {
   AssigneePicker,
+  type HandoffChoice,
   DateField,
   LabelPicker,
   PriorityPicker,
@@ -34,8 +35,8 @@ export function IssueProperties({
 }: {
   issue: TeamIssue;
   parent: TeamIssue | null;
-  /** 改某几个字段（由页面负责确认窗、乐观更新和冲突处理） */
-  onChange: (patch: Record<string, unknown>) => void;
+  /** 改某几个字段（由页面负责确认窗、乐观更新和冲突处理）；改状态经过了工作流交接确认时带 handoff */
+  onChange: (patch: Record<string, unknown>, handoff?: HandoffChoice) => void;
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
@@ -45,7 +46,12 @@ export function IssueProperties({
     <section className="flex flex-col gap-0.5 px-4 py-3" aria-label={t('detail.properties')}>
       <h2 className="mb-1 text-xs font-medium text-[var(--text-secondary)]">{t('detail.properties')}</h2>
       <Row label={t('field.status')}>
-        <StatusPicker value={issue.status} onChange={(status) => onChange({ status })} />
+        <StatusPicker
+          value={issue.status}
+          projectId={issue.project_id}
+          issue={issue}
+          onChange={(status, handoff) => onChange({ status }, handoff)}
+        />
       </Row>
       <Row label={t('field.assignee')}>
         <AssigneePicker

@@ -25,8 +25,11 @@ vi.mock('../spaces/useSpace', () => ({
   }),
 }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 
 import { TeamApiError } from '../api';
+import { IssueCatalogProvider } from '../issues/catalog';
+import { StatusPicker } from '../issues/pickers';
 import { WorkflowsSettings } from '../pages/settings/WorkflowsSettings';
 import { nextStatus, type TeamStatus, type Workflow } from '../workflows/model';
 import { ProjectWorkflowRow } from '../workflows/ProjectWorkflowRow';
@@ -227,5 +230,44 @@ describe('WorkflowHandoffConfirm', () => {
     expect(screen.getByText('This project workflow')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'confirm.confirm' }));
     expect(onConfirm).toHaveBeenCalledWith({ stopPreviousRuns: true });
+  });
+});
+
+describe('StatusPicker with a project workflow', () => {
+  const renderPicker = (onChange: (key: string, handoff?: { stopPreviousRuns: boolean }) => void) =>
+    render(
+      <IssueCatalogProvider spaceId="s1">
+        <StatusPicker value="in_progress" projectId="p1" issue={{ id: 'i1', identifier: 'S-1' }} onChange={onChange} />
+      </IssueCatalogProvider>,
+    );
+
+  it('offers only the workflow columns, in order, naming who each hands off to', async () => {
+    renderPicker(() => {});
+    fireEvent.click(await screen.findByRole('button', { name: 'field.status' }));
+    await waitFor(() => expect(screen.getAllByRole('option').length).toBe(5));
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'statusName.todo', 'statusName.in_progress', 'statusName.in_reviewSentinel', 'statusName.done', 'statusName.cancelled',
+    ]);
+    expect(screen.getByText('Delivery')).toBeTruthy();
+  });
+
+  it('confirms the handoff before changing status, and changes plain columns directly', async () => {
+    const onChange = vi.fn();
+    const get = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) => (path.includes('workflow-handoff')
+      ? { handoff: true, workflow_name: 'Delivery', from_status: 'in_progress', to_status: 'in_review',
+        handler_type: 'employee', handler_id: 'e1', previous_assignee_type: 'member', previous_assignee_id: 'u-bob',
+        previous_runs: [] }
+      : get(path)));
+    renderPicker(onChange);
+    fireEvent.click(await screen.findByRole('button', { name: 'field.status' }));
+    fireEvent.click(await screen.findByRole('option', { name: /in_reviewSentinel/ }));
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'confirm.confirm' }));
+    expect(onChange).toHaveBeenCalledWith('in_review', { stopPreviousRuns: false });
+
+    fireEvent.click(screen.getByRole('button', { name: 'field.status' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'statusName.done' }));
+    expect(onChange).toHaveBeenLastCalledWith('done');
   });
 });

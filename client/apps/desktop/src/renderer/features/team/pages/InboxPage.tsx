@@ -566,12 +566,7 @@ export function InboxPage() {
 
       <div className="flex min-w-0 flex-1">
         {selected?.issue_id ? (
-          <IssueDetailEmbed
-            key={selected.issue_id}
-            issueId={selected.issue_id}
-            identifier={selected.issue_identifier}
-            title={selected.issue_title ?? selected.title}
-          />
+          <IssueDetailEmbed key={selected.issue_id} issueId={selected.issue_id} />
         ) : (
           <div className="flex min-w-0 flex-1 flex-col">
             <div className={cn('h-[46px] shrink-0', !isMac && 'pr-36')} style={WINDOW_DRAG_STYLE} />

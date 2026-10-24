@@ -1,10 +1,10 @@
 /**
  * 自动化列表（照 Multica autopilots-page）：页签「自动化 | 唤醒」；表格 名称 | 执行者 | 触发器 | 模式 | 状态 |
  * 上次运行 | 下次运行 | 创建者 | 创建时间；没有自动化时给 6 个模板和「从空白开始」。收到 `autopilot:*` / `reset` 重取。
- * 「唤醒」页签放第 19 项的 `wakeups/WorkspaceWakeups`，组件还没有时显示占位文字。
+ * 「唤醒」页签是 `wakeups/WorkspaceWakeups`。
  */
 import { BarChart3, Bug, FileSearch, GitPullRequest, Newspaper, Plus, Shield, Zap, type LucideIcon } from 'lucide-react';
-import { useCallback, useEffect, useState, type ComponentType } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -27,9 +27,7 @@ import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { useEmployees, useSquadViewer } from '../squads/squadData';
-
-const wakeupModules = import.meta.glob<{ WorkspaceWakeups?: ComponentType }>('../wakeups/WorkspaceWakeups.tsx', { eager: true });
-const WorkspaceWakeups = Object.values(wakeupModules)[0]?.WorkspaceWakeups;
+import { WorkspaceWakeups } from '../wakeups/WorkspaceWakeups';
 
 const TEMPLATE_ICONS: Record<TemplateId, LucideIcon> = {
   daily_news: Newspaper,
@@ -95,7 +93,7 @@ export function AutopilotsPage() {
           className="self-start"
         />
         {tab === 'wakeups' ? (
-          WorkspaceWakeups ? <WorkspaceWakeups /> : <p className="py-10 text-center text-13 text-muted-foreground">{t('page.wakeupsSoon')}</p>
+          <WorkspaceWakeups />
         ) : rows !== null && rows.length === 0 ? (
           <div className="flex flex-col items-center px-5 py-12">
             <Zap className="mb-3 h-10 w-10 text-muted-foreground" />

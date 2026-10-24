@@ -170,6 +170,29 @@
     "parent": "{{who}} changed the parent issue",
     "parentRemoved": "{{who}} removed the parent issue",
     "runCancelled": "{{who}} stopped {{employee}}’s run",
+    "workflowHandoff": "{{who}} moved the issue to {{status}} and handed it to {{to}}",
+    "workflowStatus": "{{who}} moved the issue to {{status}}",
+    "prAutoCompleted": "{{prs}} merged; status automatically changed to {{to}}",
+    "prAutoCompleteOff": "{{who}} turned off changing status when merge requests merge",
+    "prAutoCompleteOn": "{{who}} turned on changing status when merge requests merge",
+    "wakeupCreated": "{{who}} set a wakeup: {{trigger}}",
+    "wakeupTriggered": "Wakeup fired: {{trigger}}",
+    "wakeupTimedOut": "Wakeup reached its deadline: {{trigger}}",
+    "wakeupPaused": {
+      "max_fires": "Wakeup paused after firing {{limit}} times: {{trigger}}",
+      "loop": "Wakeup paused because it kept waking itself: {{trigger}}",
+      "rate": "Wakeup paused after firing {{limit}} times within an hour: {{trigger}}"
+    },
+    "wakeupCheckin": "{{who}} finished a scheduled check",
+    "wakeupCheckinNote": "{{who}} finished a scheduled check: {{note}}",
+    "evalOutcome": {
+      "action": "took action",
+      "no_action": "no action needed",
+      "failed": "evaluation failed"
+    },
+    "squadEvaluated": "{{who}} (leader of {{squad}}) evaluated: {{outcome}}",
+    "squadEvaluatedReason": "{{who}} (leader of {{squad}}) evaluated: {{outcome}} — {{reason}}",
+    "ownerTransferred": "{{who}} transferred ownership of {{employee}} to {{to}}",
     "other": "{{who}}: {{action}}"
   },
   "comment": {
@@ -226,5 +249,8 @@
       "delivered": "Steer: delivered",
       "failed": "Steer: not delivered"
     }
+  },
+  "quickAction": {
+    "label": "Quick actions"
   }
 }

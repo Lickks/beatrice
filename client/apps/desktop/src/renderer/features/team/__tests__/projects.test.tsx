@@ -16,6 +16,7 @@ vi.mock('../api', () => ({
   },
 }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 
 import { ProjectDetailPage } from '../pages/ProjectDetailPage';
@@ -132,6 +133,32 @@ describe('ProjectDetailPage', () => {
 
     fireEvent.click(screen.getByText('RTL'));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');
+  });
+
+  it('groups issues by the project workflow columns, shows the workflow and squad assignees', async () => {
+    const st = (key: string, name: string, category: string) => ({ id: key, key, name, category, is_system: false, position: 0, archived_at: null });
+    const step = (status_key: string) => ({ status_key, handler: { type: 'none' }, instructions: '' });
+    respond('member', {
+      '/team/v1/projects/p1': { ...PROJECT, workflow_id: 'wf1' },
+      '/team/v1/spaces/s1/projects': [{ ...PROJECT, workflow_id: 'wf1' }],
+      '/team/v1/spaces/s1/statuses': [st('todo', 'Todo', 'unstarted'), st('review', 'Review', 'started'), st('done', 'Done', 'done')],
+      '/team/v1/spaces/s1/workflows': {
+        workflows: [{ id: 'wf1', name: 'Flow', is_default: false, steps: [step('todo'), step('review'), step('done')], project_ids: ['p1'] }],
+      },
+      '/team/v1/spaces/s1/squads': [{ id: 'sq1', name: 'Core' }],
+      '/team/v1/spaces/s1/issues?project=p1': {
+        issues: [
+          { id: 'i2', identifier: 'S-2', title: 'DRC', status: 'done', status_name: 'Done', priority: 'none', assignee_type: null, assignee_id: null },
+          { id: 'i3', identifier: 'S-3', title: 'LEC', status: 'review', status_name: 'Review', priority: 'none', assignee_type: 'squad', assignee_id: 'sq1' },
+          { id: 'i1', identifier: 'S-1', title: 'RTL', status: 'todo', status_name: 'Todo', priority: 'none', assignee_type: 'employee', assignee_id: 'e1' },
+        ],
+        total: 3,
+      },
+    });
+    renderAt('/team/s1/projects/p1');
+    expect(await screen.findByText('Flow')).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText(/ · 1$/).map((n) => n.textContent)).toEqual(['Todo · 1', 'Review · 1', 'Done · 1']));
+    expect(await screen.findByText('Core')).toBeTruthy();
   });
 
   it('lets owners delete and edits properties through PATCH', async () => {

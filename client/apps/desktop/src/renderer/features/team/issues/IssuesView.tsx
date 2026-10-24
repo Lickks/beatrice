@@ -11,6 +11,8 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
 import { teamPath } from '../nav';
+import { useIssueStatuses } from '../workflows/useIssueStatuses';
+import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { useIssueCatalog } from './catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { IssueBoardView, IssueListView } from './IssueViews';
@@ -104,6 +106,10 @@ export function IssuesView({
   const [filters, setFilters] = useState<IssueFilters>({ sort: 'position', direction: 'asc' });
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [pendingMove, setPendingMove] = useState<{ issue: TeamIssue; status: string; position: number | undefined } | null>(null);
+  // 列跟随工作流：限定在一个项目时用它的工作流，否则 Default
+  const flow = useIssueStatuses(spaceId, fixed?.project?.length === 1 ? fixed.project[0] : null);
+  const ordered = flow.loaded && flow.statuses.length ? flow.statuses : undefined;
 
   useEffect(() => {
     const h = setTimeout(() => setFilters((f) => (f.q === search ? f : { ...f, q: search })), 250);
@@ -130,13 +136,23 @@ export function IssuesView({
   const set = <K extends keyof IssueFilters>(key: K, value: IssueFilters[K]) => setFilters((f) => ({ ...f, [key]: value }));
   const open = (issue: TeamIssue) => navigate(teamPath(spaceId, `issues/${issue.id}`));
 
-  const move = async (issue: TeamIssue, status: string, position: number | undefined) => {
+  /** 拖到会交接的列：先弹交接确认（照 Multica board-view），确认后带 handoff 再写 */
+  const move = async (
+    issue: TeamIssue,
+    status: string,
+    position: number | undefined,
+    handoff?: { stopPreviousRuns: boolean },
+  ) => {
+    if (!handoff && status !== issue.status && flow.handlerLabelFor(issue.project_id, status)) {
+      setPendingMove({ issue, status, position });
+      return;
+    }
     const patch: Record<string, unknown> = {};
     if (status !== issue.status) patch.status = status;
     if (position !== undefined) patch.position = position;
     patchLocal(issue.id, patch as Partial<TeamIssue>);
     try {
-      const saved = await write(issue, patch);
+      const saved = await write(issue, patch, handoff);
       if (!saved) refresh();
       setError(null);
     } catch (e) {
@@ -301,11 +317,33 @@ export function IssuesView({
         {!loading && issues.length === 0 ? (
           <p className="p-6 text-sm text-[var(--text-tertiary)]">{hasFilters ? t('list.noMatch') : t('list.empty')}</p>
         ) : view === 'board' ? (
-          <IssueBoardView issues={issues} onOpen={open} onMove={move} reorderable={(filters.sort ?? 'position') === 'position'} />
+          <IssueBoardView
+            issues={issues}
+            onOpen={open}
+            onMove={(issue, status, position) => void move(issue, status, position)}
+            reorderable={(filters.sort ?? 'position') === 'position'}
+            ordered={ordered}
+          />
         ) : (
-          <IssueListView issues={issues} onOpen={open} grouped={(filters.sort ?? 'position') === 'position' || filters.sort === 'status'} />
+          <IssueListView
+            issues={issues}
+            onOpen={open}
+            grouped={(filters.sort ?? 'position') === 'position' || filters.sort === 'status'}
+            ordered={ordered}
+          />
         )}
       </div>
+      <WorkflowHandoffConfirm
+        spaceId={spaceId}
+        issue={pendingMove?.issue ?? null}
+        toStatus={pendingMove?.status ?? ''}
+        onCancel={() => setPendingMove(null)}
+        onConfirm={(choice) => {
+          const p = pendingMove;
+          setPendingMove(null);
+          if (p) void move(p.issue, p.status, p.position, choice);
+        }}
+      />
     </div>
   );
 }

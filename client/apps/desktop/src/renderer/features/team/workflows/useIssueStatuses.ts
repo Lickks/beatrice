@@ -7,6 +7,7 @@
  * - `statuses`：看板列 / 状态菜单，按项目工作流的顺序（没项目或项目用 Default 时是 Default 的列）
  * - `isAllowed(key)`：命名工作流只收它列的状态；Default 什么都收（已在旧状态上的任务照旧）
  * - `handlerLabel(key)` / `handlerActor(key)`：进入该状态会交给谁；没项目、不交接或项目负责人没设时为空
+ * - `handlerLabelFor(projectId, key)`：同上，但给任意项目（跨项目的看板逐张卡用）
  */
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -40,18 +41,20 @@ export function useIssueStatuses(spaceId: string, projectId: string | null | und
     (key: string) => (project ? stepHandlerActor(stepFor(key), project) : null),
     [project, stepFor],
   );
-  const handlerLabel = useCallback(
-    (key: string): string => {
-      const step = stepFor(key);
-      if (!project || !handsOff(step)) return '';
-      const actor = stepHandlerActor(step, project);
-      if (step!.handler.type === 'project_lead') {
-        return actor ? t('handler.projectLeadNamed', { name: data.actorName(actor.type, actor.id) }) : '';
-      }
-      return actor ? data.actorName(actor.type, actor.id) : '';
+  /** 任意项目里的任务进入 key 交给谁（看板跨项目时逐张卡判断）；不交接为空。 */
+  const handlerLabelFor = useCallback(
+    (pid: string | null | undefined, key: string): string => {
+      const proj = pid ? data.projects.find((p) => p.id === pid) ?? null : null;
+      const step = projectWorkflow(data.workflows, proj)?.steps.find((s) => s.status_key === key);
+      if (!proj || !handsOff(step)) return '';
+      const actor = stepHandlerActor(step, proj);
+      if (!actor) return '';
+      const name = data.actorName(actor.type, actor.id);
+      return step!.handler.type === 'project_lead' ? t('handler.projectLeadNamed', { name }) : name;
     },
-    [project, stepFor, data, t],
+    [data, t],
   );
+  const handlerLabel = useCallback((key: string) => handlerLabelFor(projectId, key), [handlerLabelFor, projectId]);
 
   return {
     loaded: data.loaded,
@@ -63,5 +66,6 @@ export function useIssueStatuses(spaceId: string, projectId: string | null | und
     isAllowed,
     handlerActor,
     handlerLabel,
+    handlerLabelFor,
   };
 }
