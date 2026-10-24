@@ -4,7 +4,7 @@
  * 已解决的线程折叠成「首条 + 结论」，可展开。快捷操作发出的评论折叠成一行卡片。
  * 工作流交接和同一次写入里的改状态 / 改负责人合成一句「状态改为 X，交给 Y」。
  * 评论文字可选中批注（comments/useCommentAnnotations），批注进这条讨论的回复草稿。
- * 时间线分页：滚到顶（或点「加载更早的动态」）往前翻一页。
+ * 时间线一次全取（照 Multica 不分页）。
  */
 import { CheckCircle2, ChevronDown, ChevronRight, MessageSquareReply, MoreHorizontal, SmilePlus, Star } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
