@@ -25,6 +25,7 @@ import { MakerExperimentalView } from '@/features/maker-experimental/MakerExperi
 import { SchedulerPage } from '@/features/scheduler';
 import { GhostPluginPage } from '@/features/plugin/GhostPluginPage';
 import { AwbClaudePluginPage } from '@/features/plugin/AwbClaudePluginPage';
+import { ModeIndexRedirect, teamRoute } from '@/features/team/routes';
 import { isAwbProductModeEnabled } from '../shared/awbProductMode';
 
 /**
@@ -35,10 +36,11 @@ import { isAwbProductModeEnabled } from '../shared/awbProductMode';
  *
  *   ProtectedRoute (已登录) — 仅校验 isAuthenticated
  *    └── LocalDbGate               → 等 localDb.ensureReady（按 userId 切库）
- *         └── MainLayout            → 主功能区
- *              ├── /                → Navigate to /cc-agent
- *              ├── /cc-agent/...    → CCAgentFeatureLayout
- *              └── /settings        → SettingsView
+ *         ├── /                    → 回到上次所在模式（Solo → /cc-agent，Team → /team/:spaceId）
+ *         ├── MainLayout            → Solo 主功能区
+ *         │    ├── /cc-agent/...    → CCAgentFeatureLayout
+ *         │    └── /settings        → SettingsView（两种模式共用的全局设置）
+ *         └── TeamLayout            → Team 模式 /team/:spaceId/...（features/team/routes.tsx）
  *
  * LocalDbGate 下沉在路由层：AuthProvider 在 RouterProvider 之外无法 useNavigate。
  */
@@ -75,6 +77,8 @@ export const router = createHashRouter([
             element: <GhostPanelWindowLayout />,
             errorElement: <RouteErrorFallback variant="section" />,
           },
+          // 放在 MainLayout 之前：Team 模式启动时不先挂一遍 Solo 外壳。
+          { index: true, element: <ModeIndexRedirect /> },
           {
             element: <MainLayout />,
             children: [
@@ -84,7 +88,6 @@ export const router = createHashRouter([
                 // 切到其它页面;MainLayout 自身崩溃才冒泡到根级全屏兜底。
                 errorElement: <RouteErrorFallback variant="section" />,
                 children: [
-                  { index: true, element: <Navigate to="/cc-agent" replace /> },
                   {
                     path: 'cc-agent',
                     element: <CCAgentFeatureLayout />,
@@ -165,6 +168,7 @@ export const router = createHashRouter([
               },
             ],
           },
+          teamRoute,
         ],
       },
     ],

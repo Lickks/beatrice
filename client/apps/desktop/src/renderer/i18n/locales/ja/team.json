@@ -1,1 +1,40 @@
-{}
+{
+  "switcher": {
+    "label": "Switch mode",
+    "solo": "Solo",
+    "team": "Team",
+    "spaces": "Team spaces",
+    "createSpace": "New team space"
+  },
+  "nav": {
+    "ariaLabel": "Team navigation",
+    "inbox": "Inbox",
+    "myIssues": "My issues",
+    "chat": "Chat",
+    "issues": "Issues",
+    "projects": "Projects",
+    "autopilots": "Autopilots",
+    "employees": "Digital employees",
+    "squads": "Squads",
+    "skills": "Skills",
+    "usage": "Usage",
+    "settings": "Settings",
+    "groups": {
+      "work": "Work",
+      "aiTeam": "AI team",
+      "pinned": "Pinned"
+    }
+  },
+  "settings": {
+    "general": "General",
+    "members": "Members",
+    "labels": "Labels",
+    "properties": "Properties",
+    "workflows": "Statuses & workflows",
+    "quick-actions": "Quick actions",
+    "wakeups": "Wakeups",
+    "notifications": "Notifications",
+    "code": "Code"
+  },
+  "placeholder": "This page is under construction."
+}
