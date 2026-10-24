@@ -1,5 +1,5 @@
 // Team · 收件箱与订阅：D-232 收件箱列表、已读未读、归档与恢复；D-233 设置·通知关掉「评论」；
-// D-254 收件箱地址带 ?issue= 时选中那一行（系统通知横幅点开的目标）。
+// D-254 收件箱地址带 ?issue= 时选中那一行（系统通知横幅点开的目标）；D-255 离开团队空间清掉那里的评论草稿。
 // 临时号建团队空间、拉我进去、派任务和评论，都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, go, detach, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -152,4 +152,27 @@ test(acc.case('D-254', '收件箱地址带 ?issue=<任务> 时选中这一行、
   await until(async () => (await selected.count()) === 1 && (await selected.innerText()).includes(issue.title), '选中的不是地址里那个任务');
   assert.ok(!(await rows().first().innerText()).includes(issue.title), '要选的任务排在第一行，看不出是按地址选中的');
   await page.getByText(issue.identifier, { exact: true }).first().waitFor();
+});
+
+/** 评论框的文字（富文本编辑器） */
+const composerText = (box) => box.evaluate((el) => ('value' in el ? el.value : el.innerText));
+
+test(acc.case('D-255', '离开团队空间后，那里没发出去的评论草稿被清掉'), async () => {
+  const { me, other, space, issue } = await setup();
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  const composer = page.getByRole('textbox', { name: /^写评论/ });
+  await composer.fill('acc-没发的草稿');
+  await page.reload();
+  await until(async () => (await composerText(composer).catch(() => '')).includes('acc-没发的草稿'), '刷新后草稿没了，看不出离开时清了');
+
+  await go(page, `#/team/${space.id}/settings?tab=general`);
+  await press(page.getByRole('button', { name: '离开', exact: true }));
+  await press(page.getByRole('alertdialog').getByRole('button', { name: '离开', exact: true }));
+  await until(async () => page.url().includes('#/cc-agent'), '离开后没回到 Solo');
+
+  await api('POST', `/team/v1/spaces/${space.id}/members`, { token: other.token, body: { user_id: me.userId, role: 'member' } });
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
+  await composer.waitFor();
+  assert.equal((await composerText(composer)).trim(), '', '离开团队空间后草稿还在');
 });

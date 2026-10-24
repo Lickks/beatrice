@@ -28,12 +28,14 @@ import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeomet
 import { cn } from '@/lib/utils';
 
 import { teamApi } from './api';
+import { commentDrafts } from './comments/drafts';
 import { useTeamEvents } from './events';
 import { useInboxBanner } from './inbox/useInboxBanner';
 import { ModeSwitcher } from './ModeSwitcher';
 import { teamMode } from './modeStore';
 import { teamPath, useTeamSpaceId } from './nav';
 import { TeamSearch } from './search/TeamSearch';
+import { useTeamMe } from './useTeamMe';
 import { useTeamSpaces } from './useTeamSpaces';
 
 interface NavItem {
@@ -119,6 +121,17 @@ function useTeamPins(spaceId: string): TeamPinItem[] {
   return pins;
 }
 
+/** 别处删了团队空间、把我移出时清掉那个空间的评论草稿（照 Multica use-realtime-sync）；自己删 / 离开在设置页里清。 */
+function useCommentDraftCleanup() {
+  const meId = useTeamMe()?.id;
+  useTeamEvents((e) => {
+    const p = (e.payload ?? {}) as { space_id?: string; user_id?: string };
+    const spaceId = p.space_id || e.space_id;
+    if (!spaceId) return;
+    if (e.type === 'space:deleted' || (e.type === 'member:removed' && meId && p.user_id === meId)) commentDrafts.clearSpace(spaceId);
+  });
+}
+
 export function TeamLayout() {
   const { t } = useTranslation('team');
   const navigate = useNavigate();
@@ -126,6 +139,7 @@ export function TeamLayout() {
   const spaces = useTeamSpaces();
   const pins = useTeamPins(spaceId);
   useInboxBanner();
+  useCommentDraftCleanup();
   const isMac = window.electronAPI?.platform === 'darwin';
 
   // 已不在这个团队空间（被移出 / 空间删除）就回 Solo；取列表失败时不动。

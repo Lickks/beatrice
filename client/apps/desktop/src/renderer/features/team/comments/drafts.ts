@@ -1,6 +1,6 @@
 /**
  * 评论草稿（照 Multica comment-draft-store）：正文 + 批注 + 回复目标，只存在本机 localStorage，
- * 按「团队空间 + 任务 + 回复目标」分键，30 天没动的丢掉。
+ * 按「团队空间 + 任务 + 回复目标」分键，30 天没动的丢掉。退出登录清掉全部；团队空间删了、我被移出 / 离开时清掉那个空间的。
  *
  *   const key = draftKeys.reply(spaceId, issueId, rootId);
  *   const draft = useCommentDraft(key);
@@ -51,10 +51,7 @@ let drafts: Record<string, CommentDraft> | null = null;
 const listeners = new Set<() => void>();
 const all = () => (drafts ??= load());
 
-function write(key: string, next: Omit<CommentDraft, 'updatedAt'>) {
-  const map = { ...all() };
-  if (!next.content.trim() && !next.annotations.length) delete map[key];
-  else map[key] = { ...next, replyTarget: next.annotations.length ? next.replyTarget : undefined, updatedAt: Date.now() };
+function save(map: Record<string, CommentDraft>) {
   drafts = map;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
@@ -62,6 +59,13 @@ function write(key: string, next: Omit<CommentDraft, 'updatedAt'>) {
     // 存不下就只留在内存
   }
   listeners.forEach((l) => l());
+}
+
+function write(key: string, next: Omit<CommentDraft, 'updatedAt'>) {
+  const map = { ...all() };
+  if (!next.content.trim() && !next.annotations.length) delete map[key];
+  else map[key] = { ...next, replyTarget: next.annotations.length ? next.replyTarget : undefined, updatedAt: Date.now() };
+  save(map);
 }
 
 export const commentDrafts = {
@@ -93,6 +97,16 @@ export const commentDrafts = {
   },
   clear(key: string) {
     if (all()[key]) write(key, { content: '', annotations: [] });
+  },
+  /** 退出登录（照 Multica clearClientSessionData） */
+  clearAll() {
+    save({});
+  },
+  /** 团队空间删了 / 我不在里面了（照 Multica clearWorkspaceStorage） */
+  clearSpace(spaceId: string) {
+    const map = all();
+    const kept = Object.fromEntries(Object.entries(map).filter(([k]) => !k.startsWith(`${spaceId}:`)));
+    if (Object.keys(kept).length !== Object.keys(map).length) save(kept);
   },
 };
 

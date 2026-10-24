@@ -154,6 +154,22 @@ describe('comment draft', () => {
   });
 });
 
+describe('comment draft cleanup', () => {
+  it('drops one space on space delete / removal and everything on logout', () => {
+    commentDrafts.setContent(draftKeys.new('s1', 'i1'), 'a');
+    commentDrafts.setContent(draftKeys.reply('s1', 'i1', 'c1'), 'b');
+    commentDrafts.setContent(draftKeys.new('s2', 'i2'), 'c');
+    commentDrafts.clearSpace('s1');
+    resetCommentDraftsForTest();
+    expect(commentDrafts.get(draftKeys.new('s1', 'i1')).content).toBe('');
+    expect(commentDrafts.get(draftKeys.reply('s1', 'i1', 'c1')).content).toBe('');
+    expect(commentDrafts.get(draftKeys.new('s2', 'i2')).content).toBe('c');
+    commentDrafts.clearAll();
+    resetCommentDraftsForTest();
+    expect(commentDrafts.get(draftKeys.new('s2', 'i2')).content).toBe('');
+  });
+});
+
 describe('mention chips', () => {
   function Where() {
     return <span data-testid="where">{useLocation().pathname}</span>;
