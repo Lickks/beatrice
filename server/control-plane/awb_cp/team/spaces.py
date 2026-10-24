@@ -1,11 +1,477 @@
-"""占位：由对应建设项实现（见 docs/plans/数字员工协作-契约.md）。"""
+"""第 1 项：团队空间、成员与角色、个人置顶。行为照 Multica workspaces / members-roles / pins。
+
+团队空间（桌面用户）：
+
+- ``POST   /team/v1/spaces``                     建团队空间 ``{name, slug, issue_prefix?, description?, context?, icon?}``
+- ``GET    /team/v1/spaces``                     我加入的团队空间（带 ``role``）
+- ``GET    /team/v1/spaces/{id}``                详情（带 ``role``）
+- ``PATCH  /team/v1/spaces/{id}``                改设置（owner/admin）``{name?, icon?, description?, context?, issue_prefix?, settings?}``
+- ``DELETE /team/v1/spaces/{id}``                删除（仅 owner）
+- ``POST   /team/v1/spaces/{id}/leave``          离开（最后一个 owner 不能离开）
+
+成员：
+
+- ``GET    /team/v1/spaces/{id}/members``
+- ``GET    /team/v1/spaces/{id}/candidates?q=``  可加入的 Beatrice 真人用户（owner/admin）
+- ``POST   /team/v1/spaces/{id}/members``        ``{user_id, role: admin|member}``（owner/admin）
+- ``PATCH  /team/v1/spaces/{id}/members/{uid}``  ``{role}``
+- ``DELETE /team/v1/spaces/{id}/members/{uid}``
+
+置顶（个人）：
+
+- ``GET    /team/v1/spaces/{id}/pins`` / ``POST`` ``{item_type: issue|project, item_id}``
+- ``PUT    /team/v1/spaces/{id}/pins/reorder``   ``{items: [{id, position}]}``
+- ``DELETE /team/v1/pins/{pin_id}``
+
+角色：owner/admin 能加、调整、移除 admin/member；涉及 owner 的提升、降级、移除只有 owner；
+始终至少一个 owner。团队空间外的人一律 404。
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import re
+from typing import Any
 
-from awb_cp.team.core import TeamContext
+from fastapi import APIRouter, Body, Depends, Query
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from awb_cp import models as cm
+from awb_cp.team import models as tm
+from awb_cp.team.blobs import blob_path
+from awb_cp.team.core import (
+    ACTOR_MEMBER,
+    ROLE_ADMIN,
+    ROLE_MEMBER,
+    ROLE_OWNER,
+    ROLES,
+    USER_KIND_HUMAN,
+    TeamConflict,
+    TeamContext,
+    TeamError,
+    TeamForbidden,
+    TeamNotFound,
+    iso,
+    new_id,
+    ok,
+    publish,
+    require_admin,
+    require_member,
+    space_member_ids,
+    user_dependency,
+)
+from awb_cp.team.statuses import seed_builtin_statuses
+
+SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+PREFIX_RE = re.compile(r"^[A-Z0-9]{1,10}$")
+MAX_SLUG = 64
+MAX_NAME = 128
+MAX_ICON = 256
+CANDIDATE_LIMIT = 20
+PIN_TYPES = ("issue", "project")
+
+#: Multica server/internal/handler/reserved_slugs.json，品牌名换成 beatrice
+RESERVED_SLUGS = frozenset(
+    """
+    .well-known _next about abuse account admin agents api assets auth autopilots beatrice billing blog callback
+    careers cdn changelog cli contact contact-sales dashboard dingtalk docs download favicon.ico files ftp graphql
+    health healthz help home homepage hostmaster inbox invitations invite issues legal licensing login logout mail
+    manifest.json members metrics multica my-issues new noreply notifications oauth onboarding password ping
+    postmaster press pricing privacy profile projects public readyz reset robots.txt runtimes sdk search security
+    settings signin signout signup sitemap.xml skills squads static status support teams terms tokens uploads usage
+    usecases v1 v2 verify webhooks webmaster workspaces ws www
+    """.split()
+)
+
+#: 没有 space_id 的子表：(表, 列, 父表) —— 删团队空间时按父表的 id 删
+_CHILD_TABLES = (
+    (tm.TeamIssueLabel, "issue_id", tm.TeamIssue, "id"),
+    (tm.TeamSubscriber, "issue_id", tm.TeamIssue, "id"),
+    (tm.TeamRunMessage, "run_id", tm.TeamRun, "id"),
+    (tm.TeamRunSupplement, "run_id", tm.TeamRun, "id"),
+    (tm.TeamSkillFile, "skill_id", tm.TeamSkill, "id"),
+    (tm.TeamEmployeeSkill, "employee_id", tm.TeamEmployee, "user_id"),
+    (tm.TeamSquadMember, "squad_id", tm.TeamSquad, "id"),
+    (tm.TeamChatMessage, "chat_id", tm.TeamChat, "id"),
+    (tm.TeamAutopilotTrigger, "autopilot_id", tm.TeamAutopilot, "id"),
+    (tm.TeamAutopilotRun, "autopilot_id", tm.TeamAutopilot, "id"),
+    (tm.TeamWakeupReceipt, "wakeup_id", tm.TeamWakeup, "id"),
+)
+
+
+def default_prefix(slug: str) -> str:
+    """Multica defaultIssuePrefixFromSlug：slug 里的字母数字取前 4 位转大写。"""
+    head = re.sub(r"[^a-zA-Z0-9]", "", slug)[:4]
+    return head.upper() or "WS"
+
+
+def _prefix(raw: Any) -> str:
+    """规整任务前缀；空串表示没给（用默认）。"""
+    prefix = str(raw or "").strip().upper()
+    if prefix and not PREFIX_RE.match(prefix):
+        raise TeamError("issue prefix must be 1-10 uppercase letters or digits", "team_prefix_invalid")
+    return prefix
+
+
+def _name(raw: Any) -> str:
+    name = str(raw or "").strip()
+    if not name:
+        raise TeamError("name is required", "team_name_required")
+    if len(name) > MAX_NAME:
+        raise TeamError(f"name must be at most {MAX_NAME} characters", "team_name_invalid")
+    return name
+
+
+def _icon(raw: Any) -> str:
+    icon = str(raw or "")
+    if len(icon) > MAX_ICON:
+        raise TeamError(f"icon must be at most {MAX_ICON} characters", "team_icon_invalid")
+    return icon
+
+
+def space_view(row: tm.TeamSpace, role: str | None = None) -> dict[str, Any]:
+    view = {
+        "id": row.id,
+        "name": row.name,
+        "slug": row.slug,
+        "description": row.description,
+        "context": row.context,
+        "icon": row.icon,
+        "issue_prefix": row.issue_prefix,
+        "settings": row.settings_json or {},
+        "created_by": row.created_by,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    }
+    if role is not None:
+        view["role"] = role
+    return view
+
+
+def member_view(member: tm.TeamMember, user: cm.User | None) -> dict[str, Any]:
+    return {
+        "space_id": member.space_id,
+        "user_id": member.user_id,
+        "role": member.role,
+        "username": user.username if user else "",
+        "display_name": (user.display_name or user.username) if user else "",
+        "kind": user.kind if user else USER_KIND_HUMAN,
+        "created_at": member.created_at,
+    }
+
+
+def pin_view(row: tm.TeamPin) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "space_id": row.space_id,
+        "user_id": row.user_id,
+        "item_type": row.item_type,
+        "item_id": row.item_id,
+        "position": row.position,
+        "created_at": row.created_at,
+    }
+
+
+def _owner_count(session: Session, space_id: str) -> int:
+    return int(
+        session.scalar(
+            select(func.count()).where(tm.TeamMember.space_id == space_id, tm.TeamMember.role == ROLE_OWNER)
+        )
+        or 0
+    )
+
+
+def _target(session: Session, space_id: str, user_id: str) -> tm.TeamMember:
+    row = session.get(tm.TeamMember, (space_id, user_id))
+    if row is None:
+        raise TeamNotFound("member not found", "team_member_not_found")
+    return row
+
+
+def _keep_an_owner(session: Session, target: tm.TeamMember) -> None:
+    if target.role == ROLE_OWNER and _owner_count(session, target.space_id) <= 1:
+        raise TeamError("team space must have at least one owner", "team_last_owner")
+
+
+def _remove_member(ctx: TeamContext, session: Session, target: tm.TeamMember, actor_id: str) -> None:
+    """移除 / 离开共用：删成员行，通知第 2 项收尾，告诉剩下的人和被移除的人。"""
+    space_id, user_id = target.space_id, target.user_id
+    session.delete(target)
+    session.flush()
+    ctx.bus.emit(session, "member.removed", space_id=space_id, user_id=user_id, actor_id=actor_id)
+    payload = {"space_id": space_id, "user_id": user_id}
+    publish(session, "member:removed", payload, space_id=space_id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    # 他已不是成员，收不到上面那条；单发一条让他的切换器去掉这个团队空间
+    publish(session, "member:removed", payload, space_id=space_id, user_id=user_id,
+            actor_type=ACTOR_MEMBER, actor_id=actor_id)
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
-    return None
+    current_user = user_dependency(ctx)
+
+    # ------------------------------------------------------------------ 团队空间
+
+    @router.post("/v1/spaces")
+    def create_space(body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
+        name = _name(body.get("name"))
+        slug = str(body.get("slug") or "").strip().lower()
+        if not slug:
+            raise TeamError("slug is required", "team_slug_required")
+        if len(slug) > MAX_SLUG or not SLUG_RE.match(slug):
+            raise TeamError("slug must contain only lowercase letters, numbers, and hyphens", "team_slug_invalid")
+        if slug in RESERVED_SLUGS:
+            raise TeamError("slug is reserved", "team_slug_reserved")
+        prefix = _prefix(body.get("issue_prefix")) or default_prefix(slug)
+        now = iso()
+        with ctx.session() as session:
+            if session.scalar(select(tm.TeamSpace.id).where(tm.TeamSpace.slug == slug)):
+                raise TeamConflict("team space slug already exists", "team_slug_taken")
+            space = tm.TeamSpace(
+                id=new_id("tsp"), name=name, slug=slug, issue_prefix=prefix,
+                description=str(body.get("description") or ""), context=str(body.get("context") or ""),
+                icon=_icon(body.get("icon")), settings_json={}, created_by=user["id"],
+                created_at=now, updated_at=now,
+            )
+            session.add(space)
+            try:
+                session.flush()
+            except IntegrityError as error:  # 并发抢同一个 slug
+                raise TeamConflict("team space slug already exists", "team_slug_taken") from error
+            session.add(tm.TeamMember(space_id=space.id, user_id=user["id"], role=ROLE_OWNER, created_at=now))
+            seed_builtin_statuses(session, space.id)
+            return ok(space_view(space, ROLE_OWNER))
+
+    @router.get("/v1/spaces")
+    def list_spaces(user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            rows = session.execute(
+                select(tm.TeamSpace, tm.TeamMember.role)
+                .join(tm.TeamMember, tm.TeamMember.space_id == tm.TeamSpace.id)
+                .where(tm.TeamMember.user_id == user["id"])
+                .order_by(tm.TeamSpace.created_at, tm.TeamSpace.id)
+            ).all()
+            return ok([space_view(space, role) for space, role in rows])
+
+    @router.get("/v1/spaces/{space_id}")
+    def get_space(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            role = require_member(session, space_id, user["id"])
+            return ok(space_view(session.get(tm.TeamSpace, space_id), role))
+
+    @router.patch("/v1/spaces/{space_id}")
+    def update_space(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            role = require_admin(session, space_id, user["id"])
+            space = session.get(tm.TeamSpace, space_id)
+            if "name" in body:
+                space.name = _name(body["name"])
+            if "icon" in body:
+                space.icon = _icon(body["icon"])
+            for key in ("description", "context"):
+                if key in body:
+                    setattr(space, key, str(body[key] or ""))
+            if "issue_prefix" in body:
+                space.issue_prefix = _prefix(body["issue_prefix"]) or space.issue_prefix
+            if "settings" in body:
+                if not isinstance(body["settings"], dict):
+                    raise TeamError("settings must be an object", "team_settings_invalid")
+                # 浅合并：只改传来的开关，值为 null 表示删掉这个开关
+                merged = {**(space.settings_json or {}), **body["settings"]}
+                space.settings_json = {k: v for k, v in merged.items() if v is not None}
+            space.updated_at = iso()
+            publish(session, "space:updated", {"space": space_view(space)}, space_id=space_id,
+                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(space_view(space, role))
+
+    @router.delete("/v1/spaces/{space_id}")
+    def delete_space(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            if require_member(session, space_id, user["id"]) != ROLE_OWNER:
+                raise TeamForbidden("only an owner can delete the team space", "team_owner_required")
+            members = space_member_ids(session, space_id)
+            # 别的项先收尾（如数字员工的 AI 用户、节点上的工位）；未订阅时无事发生
+            ctx.bus.emit(session, "space.deleted", space_id=space_id, actor_id=user["id"])
+            blob_ids = list(session.scalars(select(tm.TeamBlob.id).where(tm.TeamBlob.space_id == space_id)))
+            for child, column, parent, parent_key in _CHILD_TABLES:
+                parent_ids = select(getattr(parent, parent_key)).where(parent.space_id == space_id)
+                session.execute(delete(child).where(getattr(child, column).in_(parent_ids)))
+            for table in tm.TeamSpace.metadata.sorted_tables:
+                # team_events 不删：删掉最老的那批会让所有在线桌面误收 reset；它们 3 天后自然清理，
+                # 而成员资格已没了，谁也收不到
+                if table.name.startswith("team_") and table.name != "team_events" and "space_id" in table.c:
+                    session.execute(delete(table).where(table.c.space_id == space_id))
+            session.execute(delete(tm.TeamSpace).where(tm.TeamSpace.id == space_id))
+            for member_id in members:
+                publish(session, "space:deleted", {"space_id": space_id}, space_id=space_id, user_id=member_id,
+                        actor_type=ACTOR_MEMBER, actor_id=user["id"])
+        for blob_id in blob_ids:
+            blob_path(ctx, blob_id).unlink(missing_ok=True)
+        return ok({"deleted": True})
+
+    @router.post("/v1/spaces/{space_id}/leave")
+    def leave_space(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            target = _target(session, space_id, user["id"])
+            _keep_an_owner(session, target)
+            _remove_member(ctx, session, target, user["id"])
+        return ok({"left": True})
+
+    # ------------------------------------------------------------------ 成员
+
+    @router.get("/v1/spaces/{space_id}/members")
+    def list_members(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            rows = session.execute(
+                select(tm.TeamMember, cm.User)
+                .outerjoin(cm.User, cm.User.id == tm.TeamMember.user_id)
+                .where(tm.TeamMember.space_id == space_id)
+                .order_by(tm.TeamMember.created_at, tm.TeamMember.user_id)
+            ).all()
+            return ok([member_view(m, u) for m, u in rows])
+
+    @router.get("/v1/spaces/{space_id}/candidates")
+    def list_candidates(space_id: str, q: str = Query(default=""), user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_admin(session, space_id, user["id"])
+            members = select(tm.TeamMember.user_id).where(tm.TeamMember.space_id == space_id)
+            stmt = select(cm.User).where(
+                cm.User.kind == USER_KIND_HUMAN, cm.User.active.is_(True), cm.User.id.not_in(members)
+            )
+            if q.strip():
+                like = f"%{q.strip().lower()}%"
+                stmt = stmt.where(or_(func.lower(cm.User.username).like(like),
+                                      func.lower(cm.User.display_name).like(like)))
+            rows = session.scalars(stmt.order_by(cm.User.username).limit(CANDIDATE_LIMIT)).all()
+            return ok([{"user_id": u.id, "username": u.username, "display_name": u.display_name or u.username}
+                       for u in rows])
+
+    @router.post("/v1/spaces/{space_id}/members")
+    def add_member(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                   user: dict = Depends(current_user)):
+        role, user_id = str(body.get("role") or ROLE_MEMBER), str(body.get("user_id") or "")
+        with ctx.session() as session:
+            require_admin(session, space_id, user["id"])
+            if role not in (ROLE_ADMIN, ROLE_MEMBER):
+                # 照 Multica 邀请：只能给 admin/member，owner 要加入后再由 owner 提升
+                raise TeamError("role must be admin or member", "team_role_invalid")
+            target = session.get(cm.User, user_id) if user_id else None
+            if target is None or target.kind != USER_KIND_HUMAN or not target.active:
+                raise TeamNotFound("user not found", "team_user_not_found")
+            if session.get(tm.TeamMember, (space_id, user_id)) is not None:
+                raise TeamConflict("user is already a member", "team_already_member")
+            member = tm.TeamMember(space_id=space_id, user_id=user_id, role=role, created_at=iso())
+            session.add(member)
+            view = member_view(member, target)
+            publish(session, "member:added", {"member": view}, space_id=space_id,
+                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            # 单发给被加的人，让他的切换器出现这个团队空间
+            space = space_view(session.get(tm.TeamSpace, space_id), role)
+            publish(session, "member:added", {"member": view, "space": space}, space_id=space_id, user_id=user_id,
+                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(view)
+
+    @router.patch("/v1/spaces/{space_id}/members/{user_id}")
+    def update_member(space_id: str, user_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                      user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            my_role = require_admin(session, space_id, user["id"])
+            target = _target(session, space_id, user_id)
+            role = str(body.get("role") or "")
+            if role not in ROLES:
+                raise TeamError("invalid member role", "team_role_invalid")
+            if ROLE_OWNER in (target.role, role) and my_role != ROLE_OWNER:
+                raise TeamForbidden("only an owner can change owner roles", "team_owner_required")
+            if role != ROLE_OWNER:
+                _keep_an_owner(session, target)
+            target.role = role
+            view = member_view(target, session.get(cm.User, user_id))
+            publish(session, "member:updated", {"member": view}, space_id=space_id,
+                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(view)
+
+    @router.delete("/v1/spaces/{space_id}/members/{user_id}")
+    def remove_member(space_id: str, user_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            my_role = require_admin(session, space_id, user["id"])
+            target = _target(session, space_id, user_id)
+            if target.role == ROLE_OWNER and my_role != ROLE_OWNER:
+                raise TeamForbidden("only an owner can remove an owner", "team_owner_required")
+            _keep_an_owner(session, target)
+            _remove_member(ctx, session, target, user["id"])
+        return ok({"removed": True})
+
+    # ------------------------------------------------------------------ 置顶（个人）
+
+    @router.get("/v1/spaces/{space_id}/pins")
+    def list_pins(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            rows = session.scalars(
+                select(tm.TeamPin)
+                .where(tm.TeamPin.space_id == space_id, tm.TeamPin.user_id == user["id"])
+                .order_by(tm.TeamPin.position, tm.TeamPin.created_at)
+            ).all()
+            return ok([pin_view(r) for r in rows])
+
+    @router.post("/v1/spaces/{space_id}/pins")
+    def create_pin(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                   user: dict = Depends(current_user)):
+        item_type, item_id = str(body.get("item_type") or ""), str(body.get("item_id") or "")
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            if item_type not in PIN_TYPES:
+                raise TeamError("item_type must be 'issue' or 'project'", "team_pin_item_invalid")
+            model = tm.TeamIssue if item_type == "issue" else tm.TeamProject
+            item = session.get(model, item_id) if item_id else None
+            if item is None or item.space_id != space_id:
+                raise TeamNotFound(f"{item_type} not found", f"team_{item_type}_not_found")
+            exists = session.scalar(select(tm.TeamPin.id).where(
+                tm.TeamPin.space_id == space_id, tm.TeamPin.user_id == user["id"],
+                tm.TeamPin.item_type == item_type, tm.TeamPin.item_id == item_id,
+            ))
+            if exists:
+                raise TeamConflict("item already pinned", "team_pin_exists")
+            top = session.scalar(select(func.max(tm.TeamPin.position)).where(
+                tm.TeamPin.space_id == space_id, tm.TeamPin.user_id == user["id"]))
+            pin = tm.TeamPin(id=new_id("tpin"), space_id=space_id, user_id=user["id"], item_type=item_type,
+                             item_id=item_id, position=float(top or 0) + 1, created_at=iso())
+            session.add(pin)
+            view = pin_view(pin)
+            publish(session, "pin:created", {"pin": view}, space_id=space_id, user_id=user["id"],
+                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(view)
+
+    @router.put("/v1/spaces/{space_id}/pins/reorder")
+    def reorder_pins(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)):
+        items = body.get("items")
+        if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+            raise TeamError("items must be a list of {id, position}", "team_pin_reorder_invalid")
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            positions = {str(i.get("id")): float(i.get("position") or 0) for i in items}
+            rows = session.scalars(select(tm.TeamPin).where(
+                tm.TeamPin.space_id == space_id, tm.TeamPin.user_id == user["id"],
+                tm.TeamPin.id.in_(list(positions)),
+            )).all()
+            for row in rows:
+                row.position = positions[row.id]
+            publish(session, "pin:reordered", {"items": [{"id": r.id, "position": r.position} for r in rows]},
+                    space_id=space_id, user_id=user["id"], actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok([pin_view(r) for r in sorted(rows, key=lambda r: r.position)])
+
+    @router.delete("/v1/pins/{pin_id}")
+    def delete_pin(pin_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            pin = session.get(tm.TeamPin, pin_id)
+            if pin is None or pin.user_id != user["id"]:
+                raise TeamNotFound("pin not found", "team_pin_not_found")
+            require_member(session, pin.space_id, user["id"])
+            session.delete(pin)
+            publish(session, "pin:deleted", {"pin_id": pin.id, "item_type": pin.item_type, "item_id": pin.item_id},
+                    space_id=pin.space_id, user_id=user["id"], actor_type=ACTOR_MEMBER, actor_id=user["id"])
+        return ok({"deleted": True})
