@@ -539,6 +539,22 @@ describe('maker:event hot path ordering', () => {
     );
   });
 
+  it('wakes queued input only for runtime self-closes, not direct product closes', () => {
+    const wireSessionSource = extractWireSessionSource();
+    const closedBlock = wireSessionSource.slice(wireSessionSource.indexOf("if (status === 'closed') {"));
+
+    // 'unexpected' only means no Maker reason was recorded; archive sync and
+    // other direct product closes must not resurrect the old task's queue.
+    expect(closedBlock).toContain(
+      "wakeQueuedInput: closeReason === 'unexpected' && session.wasClosedByRuntime(),",
+    );
+    expectOrder(
+      closedBlock,
+      'agentInputCoordinatorHolder?.onSessionClosed(session.id, {',
+      'wakeQueuedInput:',
+    );
+  });
+
   it('preserves coordinator input boundary inside the rehydrate suppression window (#1930)', () => {
     const wireSessionSource = extractWireSessionSource();
     const closedBlock = wireSessionSource.slice(wireSessionSource.indexOf("if (status === 'closed') {"));

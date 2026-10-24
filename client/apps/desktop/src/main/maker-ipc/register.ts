@@ -5822,6 +5822,12 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           agentInputCoordinatorHolder?.onSessionClosed(session.id, {
             preserveInputBoundary: rehydrateCloseSuppression.isSuppressed(session.id),
             preserveAutoResumeIntent,
+            // Requested / rebuild closes own their follow-up; a self-close has no
+            // done event, so queued user input would otherwise wait forever.
+            // 'unexpected' only means no Maker reason was recorded: direct product
+            // closes (archive sync etc.) also land there, so require the runtime's
+            // own self-close signal before resurrecting the queue.
+            wakeQueuedInput: closeReason === 'unexpected' && session.wasClosedByRuntime(),
           });
           // 会话关闭:兑现延迟凭证切换(直接写 route),并唤醒被它挡住的等待者。
           pendingCredentialSwitchHolder?.onSessionClosed(session.id);
