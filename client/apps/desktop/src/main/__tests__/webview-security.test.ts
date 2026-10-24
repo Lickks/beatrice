@@ -19,7 +19,7 @@
 
 import { EventEmitter } from 'node:events';
 
-import type { BrowserWindow, WebContents } from 'electron';
+import type { BrowserWindow, Session, WebContents } from 'electron';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const nativeSurfaceMocks = vi.hoisted(() => ({
@@ -34,6 +34,7 @@ vi.mock('../rsb-browser-bridge/native-popup-surfaces', () => ({
 
 import { BROWSER_PARTITION } from '../../shared/webviewPartition';
 import { getEffectiveAppShortcuts, type AppShortcutId } from '../../shared/appShortcuts';
+import { CURRENT_APP_ID } from '../../shared/brandRegion';
 import {
   BLANK_POPUP_WINDOW_WEB_PREFERENCES,
   DEFERRED_POPUP_ROUTE_TIMEOUT_MS,
@@ -45,11 +46,32 @@ import {
   applyGhostWebviewHardening,
   applyWebviewHardening,
   installBrowserGuestHandlers,
+  installBrowserVideoReferrer,
   installDeferredPopupRouter,
   isGuestShortcutKeyDownType,
   resolveGuestShortcutAction,
   setRsbPopupOpenerResolver,
 } from '../webview-security';
+
+// Unit: login return/reload sent YouTube's own URL as Referer and the real
+// embedded player returned 152-4. Exercise the request callback, not source text.
+it('retains app identity on player return without replacing website embed origins', () => {
+  const onBeforeSendHeaders = vi.fn();
+  const browserSession = { webRequest: { onBeforeSendHeaders } } as unknown as Session;
+  installBrowserVideoReferrer(browserSession);
+  installBrowserVideoReferrer(browserSession);
+  expect(onBeforeSendHeaders).toHaveBeenCalledTimes(1);
+  const [filter, request] = onBeforeSendHeaders.mock.calls[0];
+  expect(filter.urls).toEqual(['https://www.youtube.com/embed/*']);
+  for (const referrer of [undefined, 'https://www.youtube.com/embed/E5wWVwe7-6E', 'https://www.youtube.com/']) {
+    const callback = vi.fn();
+    request({ requestHeaders: { ...(referrer ? { referer: referrer } : {}), Accept: 'text/html' } }, callback);
+    expect(callback).toHaveBeenCalledWith({ requestHeaders: { Referer: `https://${CURRENT_APP_ID}/`, Accept: 'text/html' } });
+  }
+  const callback = vi.fn();
+  request({ requestHeaders: { Referer: 'https://example.org/article' } }, callback);
+  expect(callback).toHaveBeenCalledWith({ requestHeaders: { Referer: 'https://example.org/article' } });
+});
 
 describe('applyWebviewHardening', () => {
   it('locks down all webPreferences fields per Codex tY', () => {
@@ -112,8 +134,10 @@ describe('applyWebviewHardening', () => {
     expect(webPreferences.preload).toBe('/app/.vite/build/browserCommentPreload.js');
   });
 
-  it('forces partition to BROWSER_PARTITION (overrides any renderer-set value)', () => {
-    const webPreferences: Record<string, unknown> = {};
+  // Unit: Chromium selects the actual cookie store from WebPreferences, not
+  // only tag params. A renderer-set partition must not survive browser routing.
+  it('forces the actual guest cookie store to the browser partition', () => {
+    const webPreferences: Record<string, unknown> = { partition: 'persist:evil-webpreferences' };
     const params: Record<string, string> = {
       partition: 'persist:evil-other-session',
     };
@@ -121,6 +145,7 @@ describe('applyWebviewHardening', () => {
     applyWebviewHardening(webPreferences, params);
 
     expect(params.partition).toBe(BROWSER_PARTITION);
+    expect(webPreferences.partition).toBe(BROWSER_PARTITION);
   });
 
   it('fills BROWSER_PARTITION when renderer did not set partition at all', () => {

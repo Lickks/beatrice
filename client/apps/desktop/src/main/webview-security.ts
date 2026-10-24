@@ -24,9 +24,10 @@
 
 import path from 'node:path';
 
-import { app, type BrowserWindow, type WebContents } from 'electron';
+import { app, session, type BrowserWindow, type Session, type WebContents } from 'electron';
 
 import { BROWSER_PARTITION } from '../shared/webviewPartition';
+import { CURRENT_APP_ID } from '../shared/brandRegion';
 import { GHOST_PARTITION_PREFIX } from '../shared/ghost';
 import {
   matchesElectronInput,
@@ -98,6 +99,8 @@ export function applyWebviewHardening(
   // 也跑在我们指定的隔离 session 里(cookies / IDB / cache 单一来源)。Codex
   // 用 Tb('app') 映射拿 partition 字符串,我们用单一常量,实质等价。
   params.partition = BROWSER_PARTITION;
+  // Chromium 按 webPreferences 选真正的 cookie 存储,只改 params 不够。
+  webPreferences.partition = BROWSER_PARTITION;
 
   // ── webPreferences:guest 页面的渲染环境 ────────────────────────────────────
   // 全部对齐 Codex tY(line 49849-49859):
@@ -653,6 +656,28 @@ export function installBrowserGuestHandlers(
   });
 }
 
+const browserVideoReferrers = new WeakSet<Session>();
+
+/**
+ * 聊天正文里的 YouTube 播放器(富答案 video 组件)借内置浏览器的登录态播放;登录回跳 /
+ * 重载会把 Referer 换成播放器自己的地址,YouTube 随即报 152-4。只在缺 Referer 或
+ * Referer 是 YouTube 自身时补成应用身份,网页真实的嵌入来源原样保留。
+ */
+export function installBrowserVideoReferrer(browserSession: Session): void {
+  if (browserVideoReferrers.has(browserSession)) return;
+  browserSession.webRequest.onBeforeSendHeaders({ urls: ['https://www.youtube.com/embed/*'] }, (details, callback) => {
+    const headers = { ...details.requestHeaders };
+    const key = Object.keys(headers).find(name => name.toLowerCase() === 'referer');
+    const referrer = key ? headers[key] : undefined;
+    if (!referrer || /^https:\/\/www\.youtube\.com(?:\/|$)/i.test(referrer)) {
+      if (key) delete headers[key];
+      headers.Referer = `https://${CURRENT_APP_ID}/`;
+    }
+    callback({ requestHeaders: headers });
+  });
+  browserVideoReferrers.add(browserSession);
+}
+
 export function installWebviewHardener(): void {
   app.on('web-contents-created', (_event, contents) => {
     // will-attach → did-attach 对同一个 guest 同步成对触发;用闭包变量把
@@ -675,6 +700,7 @@ export function installWebviewHardener(): void {
         return;
       }
       pendingGhostAttach = null;
+      installBrowserVideoReferrer(session.fromPartition(BROWSER_PARTITION));
       applyWebviewHardening(
         webPreferences as unknown as Record<string, unknown>,
         params,
