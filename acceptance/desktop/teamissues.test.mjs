@@ -99,7 +99,12 @@ test(acc.case('D-214', '看板：把卡片拖到另一列即改状态'), async (
   await press(page.getByRole('radio', { name: '看板', exact: true }));
   const card = page.locator(`[data-issue-id="${issue.id}"]`);
   const column = page.getByRole('region', { name: '进行中', exact: true });
-  await card.dragTo(column);
+  // 附着 CDP 时 dragTo 的鼠标序列触发不了原生 HTML5 拖放，按拖放事件派发（共用一个 DataTransfer）
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await card.dispatchEvent('dragstart', { dataTransfer });
+  await column.dispatchEvent('dragover', { dataTransfer });
+  await column.dispatchEvent('drop', { dataTransfer });
+  await card.dispatchEvent('dragend', { dataTransfer });
   await until(async () => (await api('GET', `/team/v1/issues/${issue.id}`)).status === 'in_progress', '拖到「进行中」后状态没变');
   await column.locator(`[data-issue-id="${issue.id}"]`).waitFor();
 });
@@ -156,7 +161,10 @@ test(acc.case('D-216', '评论里 @数字员工：插入结构化提及、显示
   await thread.getByRole('textbox', { name: '回复…' }).fill('/note acc 回复');
   await press(thread.getByRole('button', { name: '发送', exact: true }));
   await thread.getByText('acc 回复').waitFor();
-  const comments = await api('GET', `/team/v1/issues/${issue.id}/comments`);
+  const comments = await until(async () => {
+    const all = await api('GET', `/team/v1/issues/${issue.id}/comments`);
+    return all.some((c) => c.content.includes('acc 回复')) && all;
+  }, '回复没发出去');
   const root = comments.find((c) => c.content.includes(`mention://employee/${emp.id}`));
   const reply = comments.find((c) => c.content.includes('acc 回复'));
   assert.equal(reply.thread_root_id, root.id, '回复没有归到同一线程');
@@ -172,7 +180,7 @@ test(acc.case('D-217', '解决讨论：把回复设为结论后线程折叠为�
 
   const replyCard = page.locator(`[data-comment-id="${reply.id}"]`);
   await replyCard.hover();
-  await press(replyCard.getByRole('button', { name: '更多', exact: true }));
+  await replyCard.getByRole('button', { name: '更多', exact: true }).click(); // radix 菜单用真实点击打开
   await press(page.getByRole('menuitem', { name: '设为结论', exact: true }));
   await page.locator(`[data-thread="${root.id}"][data-resolved]`).waitFor();
   await replyCard.getByText('结论', { exact: true }).waitFor();

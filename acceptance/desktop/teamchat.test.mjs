@@ -101,7 +101,7 @@ test(acc.case('D-230', '对话：新建选员工、开场建议只填输入框�
   await row.waitFor();
   await page.locator('[data-role="user"]').getByText('acc-你好').waitFor();
 
-  await press(row.getByRole('button', { name: /的更多操作$/ }));
+  await row.getByRole('button', { name: /的更多操作$/ }).click(); // radix 菜单在 pointerdown 时打开并把页面其余部分设为 aria-hidden，用真实点击
   await press(page.getByRole('menuitem', { name: '置顶', exact: true }));
   await page.getByText('置顶', { exact: true }).first().waitFor();
   await until(async () => (await api('GET', `/team/v1/chats/${chat.id}`)).pinned, '置顶没有保存到服务端');
@@ -110,13 +110,13 @@ test(acc.case('D-230', '对话：新建选员工、开场建议只填输入框�
   await press(page.getByRole('listbox', { name: '项目上下文' }).getByRole('option', { name: project.title }));
   await until(async () => (await api('GET', `/team/v1/chats/${chat.id}`)).project_id === project.id, '项目上下文没有挂上');
 
-  await press(page.getByRole('button', { name: '对话操作', exact: true }));
+  await page.getByRole('button', { name: '对话操作', exact: true }).click(); // radix 菜单在 pointerdown 时打开并把页面其余部分设为 aria-hidden，用真实点击
   await press(page.getByRole('menuitem', { name: '归档', exact: true }));
   await page.getByText('对话已归档，只读。取消归档后可以继续发送。').waitFor();
   assert.ok(await input().isDisabled(), '归档后输入框应不可用');
 
   await press(page.getByRole('button', { name: /^已归档/ }));
-  await press(page.locator(`[data-chat-id="${chat.id}"]`).getByRole('button', { name: /的更多操作$/ }));
+  await page.locator(`[data-chat-id="${chat.id}"]`).getByRole('button', { name: /的更多操作$/ }).click(); // radix 菜单在 pointerdown 时打开并把页面其余部分设为 aria-hidden，用真实点击
   await press(page.getByRole('menuitem', { name: '删除', exact: true }));
   await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await page.locator(`[data-chat-id="${chat.id}"]`).waitFor({ state: 'detached' });
