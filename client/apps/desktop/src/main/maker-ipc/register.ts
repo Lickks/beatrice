@@ -1691,6 +1691,8 @@ interface OrcaCollabService {
     execution?: SendToSessionExecutionOverrides;
     /** Host-owned create defaults for non-session callers such as scheduler script tasks. */
     createDefaults?: SendToSessionCreateDefaults;
+    /** Host-only: a cold target resumes with its stored permission mode, never the bypass default. */
+    resumeWithStoredPermissionMode?: boolean;
   }) => Promise<SendToSessionInternalResult>;
   enableOrca: (
     leadSessionId: string,
@@ -9473,7 +9475,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     inheritSourcePermissionMode?: boolean;
     /**
      * 目标会话不在运行、需要 lazy-resume 时,按会话落库的权限档启动,而不是 main 侧
-     * 通路的缺省 bypass。只由宿主自己的回投入口(/review 结论回流)显式要求。
+     * 通路的缺省 bypass。只由宿主自己的回投入口(/review 结论回流、脚本任务续办已有任务)
+     * 显式要求。
      * 目标忙而入队的消息不走这条 lazy-resume:排队项真正冷启动前由
      * reconcileCreateOptsAgainstDb 读当前落库档位,不用入队时的快照。
      */

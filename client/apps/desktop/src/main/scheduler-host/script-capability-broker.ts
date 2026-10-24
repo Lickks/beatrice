@@ -372,11 +372,15 @@ export class SchedulerScriptCapabilityBroker implements ScriptCapabilityBroker {
           || dynamicDefaultRoute?.model
           || defaultModelFor(schedule.agentKind);
         if (!model) fail('PRECONDITION_FAILED', 'Pi has no connected model source');
+        const targetSessionId = schedule.targetSessionId ?? requestedTarget;
         const result = await service.sendToSession({
-          targetSessionId: schedule.targetSessionId ?? requestedTarget,
+          targetSessionId,
           message: requireString(params, 'message'),
           title: typeof params.title === 'string' ? params.title : undefined,
           useWorktree: false,
+          // 投递到已有任务是在替用户续办那个任务:目标没在跑、要冷启动时按它落库的
+          // 权限档起,不能借 lazy-resume 的缺省 bypass 把用户的 Ask / Auto 任务提成完全访问。
+          ...(targetSessionId ? { resumeWithStoredPermissionMode: true } : {}),
           createDefaults: {
             agentKind: schedule.agentKind,
             model,

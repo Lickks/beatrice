@@ -400,6 +400,18 @@ describe('SchedulerScriptCapabilityBroker', () => {
     expect(sendToSessionMock).not.toHaveBeenCalled();
   });
 
+  it('resumes a cold follow-up target with its stored permission mode', async () => {
+    sendToSessionMock.mockResolvedValue({ ok: true, targetSessionId: 'owner', agentKind: 'claude-code', wakeKind: 'queued' });
+    await new SchedulerScriptCapabilityBroker().call(
+      { method: 'sessions.dispatch', params: { target_session_id: 'owner', message: 'CI failed; fix the PR' } },
+      new Set(['sessions.dispatch']),
+      { schedule: schedule() },
+    );
+    expect(sendToSessionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ targetSessionId: 'owner', resumeWithStoredPermissionMode: true }),
+    );
+  });
+
   it('dispatches sessions with host-owned create defaults from the schedule', async () => {
     sendToSessionMock.mockResolvedValue({
       ok: true,
