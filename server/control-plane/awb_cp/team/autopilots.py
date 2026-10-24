@@ -1,11 +1,1266 @@
-"""占位：由对应建设项实现（见 docs/plans/数字员工协作-契约.md）。"""
+"""第 18 项：自动化（照 Multica ``service/autopilot.go``、``handler/autopilot*.go``、
+``scheduler/jobs_autopilot.go``、``cmd/server/autopilot_failure_monitor.go``）。
+
+- 一条自动化 = Runbook + 执行方（数字员工 / 小队）+ 触发器（时间表 / Webhook）+ 输出模式
+  （``create_issue`` 每次建一条任务交给执行方；``run_only`` 直接起一次运行、不重试）
+- 权限：任何成员可建；创建者、owner/admin、协作者可改 / 运行 / 管理触发器；只有创建者与 owner/admin 能管协作者
+- 时间表：后台每 30 秒按 ``(trigger_id, planned_at)`` 幂等派发，只补最近一次错过的、迟到超过 5 分钟就不补
+- Webhook（ADR-0009）：``POST /team/hooks/autopilots/<token>``，token 只存哈希、常量时间比对；
+  执行方、Runbook、项目都取自自动化本身，请求只提供事件内容；投递记录就是 ``team_autopilot_runs`` 里
+  ``source='webhook'`` 的行（被忽略 / 拒收的记成 ``ignored`` / ``rejected``）
+- 运行状态跟随任务与运行（SyncRunFromIssue / SyncRunFromTask / SyncRunFromLinkedIssueTask）；
+  每天检查一次，过去 7 天完成 + 失败 ≥ 50 次且失败率 ≥ 90% 就自动暂停并通知创建者
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import re
+import secrets
+import threading
+from datetime import datetime, timedelta
+from typing import Any
 
-from awb_cp.team.core import TeamContext
+from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session
+
+from awb_cp import models as cm
+from awb_cp.team import models as tm
+from awb_cp.team.core import (
+    ACTOR_EMPLOYEE,
+    ACTOR_MEMBER,
+    ACTOR_SQUAD,
+    ACTOR_SYSTEM,
+    ROLE_ADMIN,
+    ROLE_OWNER,
+    RunIdentity,
+    TeamContext,
+    TeamError,
+    TeamForbidden,
+    TeamNotFound,
+    can_invoke_employee,
+    display_name,
+    iso,
+    member_role,
+    new_id,
+    now_dt,
+    ok,
+    parse_iso,
+    publish,
+    require_member,
+    sha256_hex,
+    user_dependency,
+)
+from awb_cp.team.cron import CronError, parse as parse_cron, zone
+from awb_cp.team.runs import ACTIVE, PENDING, RETRYABLE, retry_ceiling, run_view as task_view
+from awb_cp.team.statuses import effective_status
+
+log = logging.getLogger("awb.cp.team.autopilots")
+
+MODES = ("create_issue", "run_only")
+ASSIGNEE_TYPES = (ACTOR_EMPLOYEE, ACTOR_SQUAD)
+DEFAULT_TZ = "Asia/Shanghai"
+MAX_WEBHOOK_BYTES = 256 * 1024
+WEBHOOK_PATH = "/team/hooks/autopilots/"
+TOKEN_PREFIX = "awt_"
+DUPLICATE_WINDOW = timedelta(seconds=60)
+SCHEDULE_TICK_SEC = 30
+SCHEDULE_LATENESS = timedelta(minutes=5)
+FAIL_MONITOR_INTERVAL_SEC = 24 * 3600
+FAIL_LOOKBACK = timedelta(days=7)
+FAIL_MIN_RUNS = 50
+FAIL_RATIO = 0.9
+MIN_SIGNING_SECRET = 16
+OPEN_RUN = ("issue_created", "running")
+#: 运行历史里不算「运行」的投递记录
+DELIVERY_ONLY = ("ignored", "rejected")
+_TITLE_TOKEN = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")
+KNOWN_PROVIDERS = ("github", "gitlab", "bitbucket", "gitea")
+
+
+def _bad(message: str, code: str = "team_autopilot_invalid", status: int = 400) -> TeamError:
+    return TeamError(message, code, status=status)
+
+
+# ---------------------------------------------------------------------------
+# 纯函数：标题、描述、webhook 解析
+# ---------------------------------------------------------------------------
+
+
+def validate_title_template(template: str) -> None:
+    for name in _TITLE_TOKEN.findall(template or ""):
+        if name != "date":
+            raise _bad(f"unknown template variable {name!r}; supported: {{{{date}}}}")
+
+
+def _local(at: str, tz: str) -> datetime:
+    return (parse_iso(at) or now_dt()).astimezone(zone(tz))
+
+
+def render_title(ap: tm.TeamAutopilot, triggered_at: str, tz: str) -> str:
+    day = _local(triggered_at, tz).strftime("%Y-%m-%d")
+    return _TITLE_TOKEN.sub(lambda m: day if m.group(1) == "date" else m.group(0),
+                            ap.issue_title_template or ap.title)
+
+
+def build_issue_description(ap: tm.TeamAutopilot, run: tm.TeamAutopilotRun, tz: str) -> str:
+    """Multica buildIssueDescription，原文照抄。"""
+    stamp = _local(run.triggered_at, tz).strftime("%Y-%m-%d %H:%M") + " " + tz
+    out = (f"{ap.description}\n\n---\n*Autopilot run triggered at {stamp}. "
+           "After starting work, rename this issue to accurately reflect what you are doing.*")
+    payload = run.trigger_payload_json
+    if run.source == "webhook" and payload not in (None, {}, []):
+        event = "webhook.received"
+        inner = payload
+        if isinstance(payload, dict):
+            if isinstance(payload.get("event"), str) and payload["event"]:
+                event = payload["event"]
+            if "eventPayload" in payload:
+                inner = payload["eventPayload"]
+        pretty = json.dumps(inner, ensure_ascii=False, indent=2)
+        out += f"\n\nWebhook event: {event}\n\nWebhook payload:\n```json\n{pretty}\n```"
+    return out
+
+
+def infer_event(headers: Any, body: Any) -> str:
+    gh = headers.get("x-github-event") or ""
+    if gh:
+        action = body.get("action") if isinstance(body, dict) else None
+        return f"github.{gh}.{action}" if isinstance(action, str) and action else f"github.{gh}"
+    if headers.get("x-gitlab-event"):
+        return "gitlab." + headers["x-gitlab-event"]
+    if headers.get("x-event-type"):
+        return headers["x-event-type"]
+    if isinstance(body, dict):
+        for key in ("event", "type", "action"):
+            if isinstance(body.get(key), str) and body[key]:
+                return body[key]
+    return "webhook.received"
+
+
+def normalize_payload(body: Any, headers: Any) -> dict[str, Any]:
+    """Multica normalizeWebhookPayload：调用方给了 ``{event, eventPayload}`` 就原样保留，否则推断事件、整个 body 作 payload。"""
+    content_type = (headers.get("content-type") or "").split(";")[0].strip()
+    request = {"receivedAt": iso(), **({"contentType": content_type} if content_type else {})}
+    if isinstance(body, dict) and isinstance(body.get("event"), str) and body["event"]:
+        inner = body["eventPayload"] if "eventPayload" in body else body
+        return {"event": body["event"], "eventPayload": inner, "request": request}
+    return {"event": infer_event(headers, body), "eventPayload": body, "request": request}
+
+
+def _split_event(event: str) -> tuple[str, str, str]:
+    parts = event.split(".")
+    if parts[0] in KNOWN_PROVIDERS:
+        return parts[0], parts[1] if len(parts) > 1 else "", ".".join(parts[2:])
+    if len(parts) >= 2:
+        return "", parts[0], ".".join(parts[1:])
+    return "", event, ""
+
+
+def event_allowed(filters: Any, envelope: dict[str, Any]) -> bool:
+    """任意一行命中即放行，全部留空接收所有事件；过滤配置坏了一律拒绝（Multica 的 fail closed）。"""
+    if not filters:
+        return True
+    if not isinstance(filters, list):
+        return False
+    _, name, action = _split_event(str(envelope.get("event") or ""))
+    candidates = {action} if action else set()
+    payload = envelope.get("eventPayload")
+    if isinstance(payload, dict):
+        candidates |= {payload[k].strip() for k in ("action", "state", "conclusion", "status")
+                       if isinstance(payload.get(k), str) and payload[k].strip()}
+    for f in filters:
+        if not isinstance(f, dict):
+            return False
+        if f.get("event") != name:
+            continue
+        actions = f.get("actions") or []
+        if not actions or candidates & set(actions):
+            return True
+    return False
+
+
+def verify_signature(secret: str, header: str | None, body: bytes) -> str:
+    """``X-Hub-Signature-256: sha256=<hex>``；返回 not_required / valid / invalid / missing。"""
+    if not secret:
+        return "not_required"
+    if not header:
+        return "missing"
+    if not header.startswith("sha256="):
+        return "invalid"
+    want = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    return "valid" if hmac.compare_digest(want, header[len("sha256="):].strip().lower()) else "invalid"
+
+
+def new_webhook_token() -> str:
+    return TOKEN_PREFIX + base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
+
+
+def _validate_filters(value: Any) -> list[dict[str, Any]]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise _bad("event_filters must be an array")
+    out = []
+    for i, f in enumerate(value):
+        if not isinstance(f, dict) or not isinstance(f.get("event"), str) or not f["event"].strip():
+            raise _bad(f"event_filters[{i}].event is required")
+        actions = f.get("actions") or []
+        if not isinstance(actions, list) or not all(isinstance(a, str) and a.strip() for a in actions):
+            raise _bad(f"event_filters[{i}].actions must be an array of strings")
+        out.append({"event": f["event"].strip(), **({"actions": [a.strip() for a in actions]} if actions else {})})
+    return out
+
+
+def _validate_cron(expr: Any, tz: Any) -> tuple[str, str]:
+    tz = str(tz or DEFAULT_TZ).strip()
+    try:
+        sched = parse_cron(str(expr or ""))
+        zone(tz)
+    except CronError as error:
+        raise _bad(str(error), "team_autopilot_cron_invalid") from error
+    return sched.expr, tz
+
+
+def next_run(trigger: tm.TeamAutopilotTrigger, after: datetime | None = None) -> str | None:
+    if trigger.kind != "schedule" or not trigger.cron_expression:
+        return None
+    try:
+        hit = parse_cron(trigger.cron_expression).next_times(trigger.timezone, after or now_dt(), 1)
+    except CronError:
+        return None
+    return iso(hit[0]) if hit else None
+
+
+# ---------------------------------------------------------------------------
+# 权限与视图
+# ---------------------------------------------------------------------------
+
+
+def _is_admin(session: Session, space_id: str, user_id: str) -> bool:
+    return member_role(session, space_id, user_id) in (ROLE_OWNER, ROLE_ADMIN)
+
+
+def can_write(session: Session, ap: tm.TeamAutopilot, user_id: str) -> bool:
+    return (ap.created_by == user_id or user_id in (ap.collaborator_ids_json or [])
+            or _is_admin(session, ap.space_id, user_id))
+
+
+def can_manage_access(session: Session, ap: tm.TeamAutopilot, user_id: str) -> bool:
+    return ap.created_by == user_id or _is_admin(session, ap.space_id, user_id)
+
+
+def _assignee_name(session: Session, a_type: str, a_id: str) -> str:
+    if a_type == ACTOR_SQUAD:
+        squad = session.get(tm.TeamSquad, a_id)
+        return squad.name if squad else ""
+    emp = session.get(tm.TeamEmployee, a_id)
+    return emp.name if emp else ""
+
+
+def trigger_view(trigger: tm.TeamAutopilotTrigger) -> dict[str, Any]:
+    """不含 webhook token：明文只在创建 / 轮换的响应里出现一次。"""
+    webhook = trigger.kind == "webhook"
+    return {
+        "id": trigger.id,
+        "autopilot_id": trigger.autopilot_id,
+        "kind": trigger.kind,
+        "enabled": bool(trigger.enabled),
+        "label": trigger.label,
+        "cron_expression": trigger.cron_expression if not webhook else None,
+        "timezone": trigger.timezone if not webhook else None,
+        "next_run_at": trigger.next_run_at if trigger.enabled else None,
+        "last_fired_at": trigger.last_fired_at,
+        "has_webhook_token": bool(webhook and trigger.webhook_token_hash),
+        "webhook_token_hint": trigger.webhook_token_hint if webhook else None,
+        "has_signing_secret": bool(webhook and trigger.signing_secret),
+        "signing_secret_hint": trigger.signing_secret[-4:] if webhook and trigger.signing_secret else None,
+        "event_filters": list(trigger.event_filters_json or []) if webhook else [],
+        "created_by": trigger.created_by,
+        "created_at": trigger.created_at,
+        "updated_at": trigger.updated_at,
+    }
+
+
+def _triggers(session: Session, autopilot_id: str) -> list[tm.TeamAutopilotTrigger]:
+    return list(session.scalars(select(tm.TeamAutopilotTrigger).where(tm.TeamAutopilotTrigger.autopilot_id == autopilot_id)
+                                .order_by(tm.TeamAutopilotTrigger.created_at)))
+
+
+def autopilot_view(session: Session, ap: tm.TeamAutopilot, viewer_id: str | None = None) -> dict[str, Any]:
+    triggers = [trigger_view(t) for t in _triggers(session, ap.id)]
+    upcoming = sorted(t["next_run_at"] for t in triggers if t["next_run_at"])
+    last = session.scalars(select(tm.TeamAutopilotRun).where(
+        tm.TeamAutopilotRun.autopilot_id == ap.id, tm.TeamAutopilotRun.status.notin_(DELIVERY_ONLY))
+        .order_by(tm.TeamAutopilotRun.created_at.desc()).limit(1)).first()
+    project = session.get(tm.TeamProject, ap.project_id) if ap.project_id else None
+    people = lambda ids: [{"user_id": uid, "name": display_name(session, uid)} for uid in ids or []]  # noqa: E731
+    view = {
+        "id": ap.id,
+        "space_id": ap.space_id,
+        "title": ap.title,
+        "description": ap.description,
+        "assignee_type": ap.assignee_type,
+        "assignee_id": ap.assignee_id,
+        "assignee_name": _assignee_name(session, ap.assignee_type, ap.assignee_id),
+        "status": ap.status,
+        "pause_reason": ap.pause_reason,
+        "execution_mode": ap.execution_mode,
+        "issue_title_template": ap.issue_title_template or None,
+        "project_id": ap.project_id,
+        "project_title": project.title if project else None,
+        "subscribers": people(ap.subscriber_ids_json),
+        "collaborators": people(ap.collaborator_ids_json),
+        "created_by": ap.created_by,
+        "creator_name": display_name(session, ap.created_by),
+        "triggers": triggers,
+        "next_run_at": upcoming[0] if upcoming and ap.status == "active" else None,
+        "last_run_at": ap.last_run_at,
+        "last_run_status": last.status if last else None,
+        "created_at": ap.created_at,
+        "updated_at": ap.updated_at,
+    }
+    if viewer_id:
+        view["can_write"] = can_write(session, ap, viewer_id)
+        view["can_manage_access"] = can_manage_access(session, ap, viewer_id)
+    return view
+
+
+def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> dict[str, Any]:
+    issue = session.get(tm.TeamIssue, row.issue_id) if row.issue_id else None
+    issues = ctx.services.get("issues")
+    task = session.get(tm.TeamRun, row.run_id) if row.run_id else None
+    return {
+        "id": row.id,
+        "autopilot_id": row.autopilot_id,
+        "trigger_id": row.trigger_id,
+        "source": row.source,
+        "status": row.status,
+        "issue_id": row.issue_id,
+        "issue_identifier": issues.identifier(session, issue) if issue is not None and issues else None,
+        "issue_title": issue.title if issue is not None else None,
+        "run_id": row.run_id,
+        "run_status": task.status if task is not None else None,
+        "result": (task.result_output or None) if task is not None and row.issue_id is None else None,
+        "planned_at": row.planned_at,
+        "dedupe_key": row.dedupe_key,
+        "event": row.event,
+        "trigger_payload": row.trigger_payload_json,
+        "failure_reason": row.failure_reason,
+        "triggered_at": row.triggered_at,
+        "completed_at": row.completed_at,
+        "created_at": row.created_at,
+    }
+
+
+def _touch(session: Session, ap: tm.TeamAutopilot, event: str = "autopilot:updated", *, actor_type: str = ACTOR_SYSTEM,
+           actor_id: str = "", **extra: Any) -> None:
+    ap.updated_at = iso()
+    # 事件只带 id，客户端重取；webhook 凭证永远不进广播
+    publish(session, event, {"autopilot_id": ap.id, **extra}, space_id=ap.space_id, actor_type=actor_type,
+            actor_id=actor_id)
+
+
+def _publish_run(session: Session, ap: tm.TeamAutopilot, row: tm.TeamAutopilotRun) -> None:
+    publish(session, "autopilot:run", {"autopilot_id": ap.id, "run_id": row.id, "status": row.status},
+            space_id=ap.space_id)
+
+
+# ---------------------------------------------------------------------------
+# 服务
+# ---------------------------------------------------------------------------
+
+
+class AutopilotService:
+    def __init__(self, ctx: TeamContext) -> None:
+        self.ctx = ctx
+        # ponytail: 控制面单进程，时间表派发与 webhook 去重共用一把全局锁；多实例时改成唯一索引 + 行锁
+        self.lock = threading.RLock()
+
+    # ------------------------------------------------------------------
+    # 读取与校验
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def get(session: Session, autopilot_id: str, space_id: str | None = None) -> tm.TeamAutopilot:
+        ap = session.get(tm.TeamAutopilot, autopilot_id) if autopilot_id else None
+        if ap is None or (space_id is not None and ap.space_id != space_id):
+            raise TeamNotFound("autopilot not found", "team_autopilot_not_found")
+        return ap
+
+    def load(self, session: Session, autopilot_id: str, user_id: str) -> tm.TeamAutopilot:
+        ap = self.get(session, autopilot_id)
+        require_member(session, ap.space_id, user_id)
+        return ap
+
+    @staticmethod
+    def require_write(session: Session, ap: tm.TeamAutopilot, user_id: str) -> None:
+        if not can_write(session, ap, user_id):
+            raise TeamForbidden("only the autopilot's creator, collaborators, or a team-space owner / admin can do this",
+                                "team_autopilot_write_forbidden")
+
+    @staticmethod
+    def _validate_assignee(session: Session, space_id: str, a_type: Any, a_id: Any, user_id: str) -> tuple[str, str]:
+        a_type, a_id = str(a_type or ACTOR_EMPLOYEE), str(a_id or "")
+        if a_type not in ASSIGNEE_TYPES:
+            raise _bad("assignee_type must be employee or squad")
+        if not a_id:
+            raise _bad("assignee_id is required")
+        if a_type == ACTOR_SQUAD:
+            squad = session.get(tm.TeamSquad, a_id)
+            if squad is None or squad.space_id != space_id:
+                raise _bad("assignee must be a valid squad in this team space")
+            if squad.archived_at:
+                raise _bad("squad is archived; pick a different squad", status=422)
+            emp = session.get(tm.TeamEmployee, squad.leader_id)
+            if emp is None or emp.archived_at:
+                raise _bad("squad leader is archived; pick a different squad or rotate the leader", status=422)
+        else:
+            emp = session.get(tm.TeamEmployee, a_id)
+            if emp is None or emp.space_id != space_id:
+                raise _bad("assignee must be a valid digital employee in this team space")
+            if emp.archived_at:
+                raise _bad("assignee digital employee is archived; pick a different one", status=422)
+        if not can_invoke_employee(session, emp, actor_type=ACTOR_MEMBER, actor_id=user_id):
+            raise TeamForbidden("you do not have permission to hand work to this digital employee"
+                                if a_type == ACTOR_EMPLOYEE else "cannot assign autopilot to squad with private leader",
+                                "team_invoke_forbidden")
+        return a_type, a_id
+
+    @staticmethod
+    def _validate_people(session: Session, space_id: str, ids: Any, field: str) -> list[str]:
+        if ids is None:
+            return []
+        if not isinstance(ids, list):
+            raise _bad(f"{field} must be an array of user ids")
+        out = list(dict.fromkeys(str(x) for x in ids))
+        for uid in out:
+            user = session.get(cm.User, uid)
+            if member_role(session, space_id, uid) is None or user is None or user.kind == "ai":
+                raise _bad(f"{field}: {uid} is not a member of this team space")
+        return out
+
+    @staticmethod
+    def _validate_project(session: Session, space_id: str, project_id: Any) -> str | None:
+        if not project_id:
+            return None
+        project = session.get(tm.TeamProject, str(project_id))
+        if project is None or project.space_id != space_id:
+            raise _bad("project_id must reference a project in this team space")
+        return project.id
+
+    # ------------------------------------------------------------------
+    # CRUD
+    # ------------------------------------------------------------------
+
+    def create(self, session: Session, space_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        title = str(body.get("title") or "").strip()
+        if not title:
+            raise _bad("title is required")
+        mode = body.get("execution_mode") or ""
+        if mode not in MODES:
+            raise _bad("execution_mode must be create_issue or run_only")
+        template = str(body.get("issue_title_template") or "")
+        validate_title_template(template)
+        a_type, a_id = self._validate_assignee(session, space_id, body.get("assignee_type"), body.get("assignee_id"),
+                                               user_id)
+        now = iso()
+        ap = tm.TeamAutopilot(
+            id=new_id("tap"), space_id=space_id, title=title[:256], description=str(body.get("description") or ""),
+            assignee_type=a_type, assignee_id=a_id, status="active", execution_mode=mode,
+            issue_title_template=template[:256], project_id=self._validate_project(session, space_id, body.get("project_id")),
+            subscriber_ids_json=self._validate_people(session, space_id, body.get("subscriber_ids"), "subscriber_ids"),
+            collaborator_ids_json=[], created_by=user_id, created_at=now, updated_at=now,
+        )
+        session.add(ap)
+        session.flush()
+        created = [self.add_trigger(session, ap, user_id, t, publish_event=False) for t in body.get("triggers") or []]
+        _touch(session, ap, "autopilot:created", actor_type=ACTOR_MEMBER, actor_id=user_id)
+        view = autopilot_view(session, ap, user_id)
+        # 新建的 webhook 触发器把一次性明文带回去
+        secrets_by_id = {t["id"]: t for t in created if t.get("webhook_token")}
+        view["triggers"] = [{**t, **secrets_by_id.get(t["id"], {})} for t in view["triggers"]]
+        return view
+
+    def update(self, session: Session, ap: tm.TeamAutopilot, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        self.require_write(session, ap, user_id)
+        if ap.status == "archived":
+            raise _bad("autopilot is archived", "team_autopilot_archived")
+        if "title" in body:
+            title = str(body["title"] or "").strip()
+            if not title:
+                raise _bad("title is required")
+            ap.title = title[:256]
+        if "description" in body:
+            ap.description = str(body["description"] or "")
+        if "assignee_type" in body or "assignee_id" in body:
+            a_type = body.get("assignee_type", ap.assignee_type)
+            a_id = body.get("assignee_id", ap.assignee_id)
+            if (a_type, a_id) != (ap.assignee_type, ap.assignee_id):
+                ap.assignee_type, ap.assignee_id = self._validate_assignee(session, ap.space_id, a_type, a_id, user_id)
+        if "execution_mode" in body:
+            if body["execution_mode"] not in MODES:
+                raise _bad("execution_mode must be create_issue or run_only")
+            ap.execution_mode = body["execution_mode"]
+        if "issue_title_template" in body:
+            template = str(body["issue_title_template"] or "")
+            validate_title_template(template)
+            ap.issue_title_template = template[:256]
+        if "project_id" in body:
+            ap.project_id = self._validate_project(session, ap.space_id, body["project_id"])
+        if "subscriber_ids" in body:
+            ap.subscriber_ids_json = self._validate_people(session, ap.space_id, body["subscriber_ids"], "subscriber_ids")
+        if "status" in body:
+            if body["status"] not in ("active", "paused"):
+                raise _bad("status must be active or paused")
+            if body["status"] != ap.status:
+                ap.status = body["status"]
+                ap.pause_reason = None if ap.status == "active" else "manual"
+                if ap.status == "active":  # 恢复后时间表从现在算起，不补暂停期间的
+                    for t in _triggers(session, ap.id):
+                        t.next_run_at = next_run(t)
+        _touch(session, ap, actor_type=ACTOR_MEMBER, actor_id=user_id)
+        return autopilot_view(session, ap, user_id)
+
+    def archive(self, session: Session, ap: tm.TeamAutopilot, user_id: str) -> dict[str, Any]:
+        self.require_write(session, ap, user_id)
+        if ap.status != "archived":
+            ap.status = "archived"
+            _touch(session, ap, "autopilot:archived", actor_type=ACTOR_MEMBER, actor_id=user_id)
+        return autopilot_view(session, ap, user_id)
+
+    def list(self, session: Session, space_id: str, viewer_id: str | None, status: str | None = None) -> list[dict[str, Any]]:
+        q = select(tm.TeamAutopilot).where(tm.TeamAutopilot.space_id == space_id)
+        q = q.where(tm.TeamAutopilot.status == status) if status else q.where(tm.TeamAutopilot.status != "archived")
+        rows = session.scalars(q.order_by(tm.TeamAutopilot.created_at.desc()))
+        return [autopilot_view(session, ap, viewer_id) for ap in rows]
+
+    def set_collaborator(self, session: Session, ap: tm.TeamAutopilot, user_id: str, target: str, add: bool) -> dict[str, Any]:
+        if not can_manage_access(session, ap, user_id):
+            raise TeamForbidden("only the autopilot's creator or a team-space owner / admin can manage access",
+                                "team_autopilot_access_forbidden")
+        current = list(ap.collaborator_ids_json or [])
+        if add:
+            self._validate_people(session, ap.space_id, [target], "user_id")
+            if target not in current and target != ap.created_by:
+                current.append(target)
+        else:
+            current = [x for x in current if x != target]
+        ap.collaborator_ids_json = current
+        _touch(session, ap, actor_type=ACTOR_MEMBER, actor_id=user_id)
+        return autopilot_view(session, ap, user_id)
+
+    # ------------------------------------------------------------------
+    # 触发器
+    # ------------------------------------------------------------------
+
+    def _trigger(self, session: Session, ap: tm.TeamAutopilot, trigger_id: str) -> tm.TeamAutopilotTrigger:
+        row = session.get(tm.TeamAutopilotTrigger, trigger_id)
+        if row is None or row.autopilot_id != ap.id:
+            raise TeamNotFound("trigger not found", "team_autopilot_trigger_not_found")
+        return row
+
+    @staticmethod
+    def _secret_view(trigger: tm.TeamAutopilotTrigger, token: str) -> dict[str, Any]:
+        return {**trigger_view(trigger), "webhook_token": token, "webhook_path": WEBHOOK_PATH + token}
+
+    def add_trigger(self, session: Session, ap: tm.TeamAutopilot, user_id: str, body: dict[str, Any], *,
+                    publish_event: bool = True) -> dict[str, Any]:
+        self.require_write(session, ap, user_id)
+        if not isinstance(body, dict):
+            raise _bad("trigger must be an object")
+        kind = body.get("kind")
+        now = iso()
+        row = tm.TeamAutopilotTrigger(
+            id=new_id("tapt"), autopilot_id=ap.id, kind=kind or "", enabled=body.get("enabled", True) is not False,
+            label=str(body.get("label") or "")[:128], cron_expression="", timezone=DEFAULT_TZ, webhook_token_hint="",
+            signing_secret="", event_filters_json=[], created_by=user_id, created_at=now, updated_at=now,
+        )
+        token = ""
+        if kind == "schedule":
+            if body.get("event_filters"):
+                raise _bad("event_filters is only valid for webhook triggers")
+            row.cron_expression, row.timezone = _validate_cron(body.get("cron_expression"), body.get("timezone"))
+            row.next_run_at = next_run(row)
+        elif kind == "webhook":
+            if body.get("cron_expression"):
+                raise _bad("cron_expression is only valid for schedule triggers")
+            row.event_filters_json = _validate_filters(body.get("event_filters"))
+            row.signing_secret = self._signing_secret(body.get("signing_secret"))
+            token = new_webhook_token()
+            row.webhook_token_hash, row.webhook_token_hint = sha256_hex(token), token[-4:]
+        else:
+            raise _bad("kind must be schedule or webhook")
+        session.add(row)
+        session.flush()
+        if publish_event:
+            _touch(session, ap, actor_type=ACTOR_MEMBER, actor_id=user_id)
+        return self._secret_view(row, token) if token else trigger_view(row)
+
+    @staticmethod
+    def _signing_secret(value: Any) -> str:
+        secret = str(value or "")
+        if secret and len(secret) < MIN_SIGNING_SECRET:
+            raise _bad(f"signing_secret must be at least {MIN_SIGNING_SECRET} characters")
+        return secret[:256]
+
+    def update_trigger(self, session: Session, ap: tm.TeamAutopilot, trigger_id: str, user_id: str,
+                       body: dict[str, Any]) -> dict[str, Any]:
+        self.require_write(session, ap, user_id)
+        row = self._trigger(session, ap, trigger_id)
+        if "enabled" in body:
+            row.enabled = bool(body["enabled"])
+        if "label" in body:
+            row.label = str(body["label"] or "")[:128]
+        if "cron_expression" in body or "timezone" in body:
+            if row.kind != "schedule":
+                raise _bad("cron_expression / timezone are only valid for schedule triggers")
+            row.cron_expression, row.timezone = _validate_cron(body.get("cron_expression", row.cron_expression),
+                                                               body.get("timezone", row.timezone))
+        if "event_filters" in body:
+            if row.kind != "webhook":
+                raise _bad("event_filters is only valid for webhook triggers")
+            row.event_filters_json = _validate_filters(body["event_filters"])
+        row.next_run_at = next_run(row)
+        row.updated_at = iso()
+        _touch(session, ap, actor_type=ACTOR_MEMBER, actor_id=user_id)
+        return trigger_view(row)
+
+    def delete_trigger(self, session: Session, ap: tm.TeamAutopilot, trigger_id: str, user_id: str) -> None:
+        self.require_write(session, ap, user_id)
+        session.delete(self._trigger(session, ap, trigger_id))
+        _touch(session, ap, actor_type=ACTOR_MEMBER, actor_id=user_id)
+
+    def rotate_token(self, session: Session, ap: tm.TeamAutopilot, trigger_id: str, user_id: str) -> dict[str, Any]:
+        self.require_write(session, ap, user_id)
+        row = self._trigger(session, ap, trigger_id)
+        if row.kind != "webhook":
+            raise _bad("trigger is not a webhook trigger")
+        token = new_webhook_token()
+        row.webhook_token_hash, row.webhook_token_hint, row.updated_at = sha256_hex(token), token[-4:], iso()
+        _touch(session, ap, actor_type=ACTOR_MEMBER, actor_id=user_id)
+        return self._secret_view(row, token)
+
+    def set_signing_secret(self, session: Session, ap: tm.TeamAutopilot, trigger_id: str, user_id: str,
+                           secret: Any) -> dict[str, Any]:
+        self.require_write(session, ap, user_id)
+        row = self._trigger(session, ap, trigger_id)
+        if row.kind != "webhook":
+            raise _bad("trigger is not a webhook trigger")
+        row.signing_secret, row.updated_at = self._signing_secret(secret), iso()
+        _touch(session, ap, actor_type=ACTOR_MEMBER, actor_id=user_id)
+        return trigger_view(row)
+
+    # ------------------------------------------------------------------
+    # 派发（dispatchAutopilot）
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _resolve_executor(session: Session, ap: tm.TeamAutopilot) -> tuple[tm.TeamEmployee | None, str | None, str]:
+        """执行的数字员工（小队取 leader）、小队 id、解析不了的原因。"""
+        if ap.assignee_type == ACTOR_SQUAD:
+            squad = session.get(tm.TeamSquad, ap.assignee_id)
+            if squad is None:
+                return None, None, "assignee squad cannot be resolved"
+            if squad.archived_at:
+                return None, None, "assignee squad is archived"
+            emp = session.get(tm.TeamEmployee, squad.leader_id)
+            if emp is None:
+                return None, None, "assignee squad cannot be resolved"
+            return emp, squad.id, ""
+        emp = session.get(tm.TeamEmployee, ap.assignee_id)
+        return (emp, None, "") if emp is not None else (None, None, "assignee employee no longer exists")
+
+    @staticmethod
+    def _admission(session: Session, ap: tm.TeamAutopilot, emp: tm.TeamEmployee, principal: str | None,
+                   manual: bool, has_trigger: bool) -> str:
+        """shouldSkipDispatch：执行者不可用或「准入的人」调不动它 → 跳过原因。"""
+        if ap.status != "active":
+            return "autopilot is not active"
+        if emp.archived_at:
+            return "assignee employee is archived"
+        if principal and can_invoke_employee(session, emp, actor_type=ACTOR_MEMBER, actor_id=principal):
+            return ""
+        if manual:
+            return "you are not allowed to trigger this autopilot's assignee employee"
+        if not has_trigger:
+            return "this dispatch resolved no authorizing human and carries no trigger to resolve one from"
+        return "this trigger's owner lacks access to the assignee employee, or the trigger records no owner"
+
+    def dispatch(
+        self, session: Session, ap: tm.TeamAutopilot, *, source: str, trigger: tm.TeamAutopilotTrigger | None = None,
+        payload: Any = None, planned_at: str | None = None, dedupe_key: str | None = None, event: str = "",
+        actor_user_id: str | None = None,
+    ) -> tm.TeamAutopilotRun:
+        now = iso()
+        row = tm.TeamAutopilotRun(
+            id=new_id("tapr"), autopilot_id=ap.id, trigger_id=trigger.id if trigger else None, source=source,
+            status="issue_created" if ap.execution_mode == "create_issue" else "running", planned_at=planned_at,
+            dedupe_key=dedupe_key, event=event[:256], trigger_payload_json=payload, triggered_at=now, created_at=now,
+        )
+        session.add(row)
+        session.flush()
+        principal = actor_user_id or (trigger.created_by if trigger else None)
+        emp, squad_id, reason = self._resolve_executor(session, ap)
+        if emp is not None:
+            reason = self._admission(session, ap, emp, principal, bool(actor_user_id), trigger is not None)
+        if not reason:
+            tz = trigger.timezone if trigger is not None and trigger.kind == "schedule" else DEFAULT_TZ
+            try:
+                with session.begin_nested():  # 下游出错只回滚建任务 / 入队，这条运行记成失败
+                    if ap.execution_mode == "create_issue":
+                        reason = self._create_issue(session, ap, row, emp, squad_id, principal, tz)
+                    else:
+                        reason = self._run_only(session, ap, row, emp, squad_id, principal)
+            except Exception as error:  # noqa: BLE001
+                log.warning("autopilot %s dispatch failed: %s", ap.id, error)
+                row.status, row.failure_reason, row.completed_at = "failed", str(error)[:256] or "dispatch failed", now
+                row.issue_id = row.run_id = None
+        if reason:
+            row.status, row.failure_reason, row.completed_at = "skipped", reason[:256], now
+        ap.last_run_at = now
+        _publish_run(session, ap, row)
+        _touch(session, ap)
+        return row
+
+    def _create_issue(self, session: Session, ap: tm.TeamAutopilot, row: tm.TeamAutopilotRun, emp: tm.TeamEmployee,
+                      squad_id: str | None, principal: str | None, tz: str) -> str:
+        runs, issues = self.ctx.services.get("runs"), self.ctx.services.get("issues")
+        if runs is None or issues is None:
+            return "issue service unavailable"
+        title = render_title(ap, row.triggered_at, tz)
+        since = iso(now_dt() - DUPLICATE_WINDOW)
+        project_cond = (tm.TeamIssue.project_id == ap.project_id) if ap.project_id else tm.TeamIssue.project_id.is_(None)
+        dup = session.scalar(select(tm.TeamIssue.id).where(
+            tm.TeamIssue.space_id == ap.space_id, tm.TeamIssue.origin_type == "autopilot",
+            tm.TeamIssue.origin_id == ap.id, project_cond, tm.TeamIssue.title == title,
+            tm.TeamIssue.status.notin_(("done", "cancelled")), tm.TeamIssue.created_at >= since).limit(1))
+        if dup:
+            return f"recent duplicate autopilot issue: {dup}"
+        # 先排好运行，再以它的名义建任务：建任务时的 Access 与触发都按「准入的人」（运行的 originator）判，
+        # 私有数字员工也能接自动化的活；任务本身的触发照常（suppress_run，入队已在这里做了）
+        queued = runs.enqueue(session, employee_id=emp.user_id, kind="issue", trigger_source="autopilot",
+                              is_leader=squad_id is not None, squad_id=squad_id, originator_user_id=principal,
+                              priority=0, context={"trigger_summary": ap.title})
+        if not queued.get("run_id"):
+            return f"assignee unavailable: {queued.get('reason') or 'blocked'}"
+        issue = issues.create_issue(
+            session, self.ctx, space_id=ap.space_id, actor_type=ACTOR_EMPLOYEE, actor_id=emp.user_id,
+            fields={"title": title, "description": build_issue_description(ap, row, tz), "status": "todo",
+                    "priority": "none", "assignee_type": ap.assignee_type, "assignee_id": ap.assignee_id,
+                    "project_id": ap.project_id, "origin_type": "autopilot", "origin_id": ap.id},
+            run_id=queued["run_id"], suppress_run=True,
+        )
+        task = session.get(tm.TeamRun, queued["run_id"])
+        task.issue_id = issue.id
+        publish(session, "run:queued", task_view(session, task), space_id=task.space_id)
+        row.issue_id, row.run_id = issue.id, task.id
+        inbox = self.ctx.services.get("inbox")
+        for uid in ap.subscriber_ids_json or []:
+            if inbox is None:
+                break
+            inbox.subscribe(session, issue.id, uid, "autopilot")
+            inbox.notify(session, space_id=ap.space_id, recipient_id=uid, type="issue_subscribed", issue_id=issue.id,
+                         title=issue.title, actor_type=ACTOR_EMPLOYEE, actor_id=emp.user_id,
+                         details={"autopilot_id": ap.id, "reason": "autopilot"})
+        return ""
+
+    def _run_only(self, session: Session, ap: tm.TeamAutopilot, row: tm.TeamAutopilotRun, emp: tm.TeamEmployee,
+                  squad_id: str | None, principal: str | None) -> str:
+        runs = self.ctx.services.get("runs")
+        if runs is None:
+            return "run service unavailable"
+        result = runs.enqueue(session, employee_id=emp.user_id, kind="autopilot", trigger_source="autopilot",
+                              autopilot_run_id=row.id, is_leader=squad_id is not None, squad_id=squad_id,
+                              originator_user_id=principal, priority=0, context={"trigger_summary": ap.title})
+        if not result.get("run_id"):
+            return f"assignee unavailable: {result.get('reason') or 'blocked'}"
+        row.run_id = result["run_id"]
+        return ""
+
+    def run_now(self, session: Session, ap: tm.TeamAutopilot, user_id: str) -> dict[str, Any]:
+        self.require_write(session, ap, user_id)
+        if ap.status != "active":
+            raise _bad("autopilot is not active", "team_autopilot_not_active")
+        return run_view(session, self.ctx, self.dispatch(session, ap, source="manual", actor_user_id=user_id))
+
+    # ------------------------------------------------------------------
+    # 运行状态同步
+    # ------------------------------------------------------------------
+
+    def _finish(self, session: Session, row: tm.TeamAutopilotRun, status: str, reason: str | None = None) -> None:
+        if row.status not in OPEN_RUN:
+            return
+        row.status, row.completed_at = status, iso()
+        if reason:
+            row.failure_reason = reason[:256]
+        ap = session.get(tm.TeamAutopilot, row.autopilot_id)
+        if ap is not None:
+            _publish_run(session, ap, row)
+            _touch(session, ap)
+
+    def _open_run_for_issue(self, session: Session, issue_id: str) -> tm.TeamAutopilotRun | None:
+        return session.scalars(select(tm.TeamAutopilotRun).where(
+            tm.TeamAutopilotRun.issue_id == issue_id, tm.TeamAutopilotRun.status.in_(OPEN_RUN)).limit(1)).first()
+
+    def on_run_status_changed(self, session: Session, run: tm.TeamRun, prev_status: str | None = None, **_: Any) -> None:
+        if run.status not in ("completed", "failed", "cancelled"):
+            return
+        reason = (run.error or "").strip() or (run.failure_reason or "").strip() or "task failed"
+        if run.autopilot_run_id:  # SyncRunFromTask（仅运行）
+            row = session.get(tm.TeamAutopilotRun, run.autopilot_run_id)
+            if row is not None:
+                self._finish(session, row, "completed" if run.status == "completed" else "failed",
+                             None if run.status == "completed" else reason)
+            return
+        if run.status != "failed" or not run.issue_id:  # SyncRunFromLinkedIssueTask（创建任务）
+            return
+        row = self._open_run_for_issue(session, run.issue_id)
+        if row is None:
+            return
+        retrying = (run.failure_reason in RETRYABLE and run.attempt < retry_ceiling(run.failure_reason, run.max_attempts)
+                    and run.kind != "autopilot")
+        others = session.scalar(select(func.count()).select_from(tm.TeamRun).where(
+            tm.TeamRun.issue_id == run.issue_id, tm.TeamRun.id != run.id, tm.TeamRun.status.in_(ACTIVE + PENDING)))
+        if not retrying and not others:
+            self._finish(session, row, "failed", reason)
+
+    def on_issue_updated(self, session: Session, issue: tm.TeamIssue, changes: set[str] | None = None, **_: Any) -> None:
+        """SyncRunFromIssue：done / in_review → 完成；cancelled / blocked → 失败。自定义状态只认终态语义。"""
+        if issue.origin_type != "autopilot" or "status" not in (changes or set()):
+            return
+        row = self._open_run_for_issue(session, issue.id)
+        if row is None:
+            return
+        status = effective_status(session, issue.space_id, issue.status)
+        if status in ("done", "in_review"):
+            self._finish(session, row, "completed")
+        elif status in ("cancelled", "blocked"):
+            self._finish(session, row, "failed", f"issue {issue.status}")
+
+    # ------------------------------------------------------------------
+    # 后台：时间表、失败自动暂停
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def due_plan(trigger: tm.TeamAutopilotTrigger, now: datetime) -> datetime | None:
+        """(上次计划, now] 里仍在迟到窗口内的最近一次；错过的多次只补这一次。"""
+        anchor = parse_iso(trigger.last_planned_at) or parse_iso(trigger.last_fired_at) or parse_iso(trigger.created_at)
+        floor = now - SCHEDULE_LATENESS - timedelta(microseconds=1)
+        after = max(anchor, floor) if anchor else floor
+        try:
+            hits = parse_cron(trigger.cron_expression).between(trigger.timezone, after, now)
+        except CronError:
+            return None
+        if not hits or now - hits[-1] > SCHEDULE_LATENESS:
+            return None
+        return hits[-1]
+
+    def schedule_tick(self, now: datetime | None = None) -> int:
+        now = now or now_dt()
+        with self.ctx.session() as session:
+            ids = list(session.scalars(select(tm.TeamAutopilotTrigger.id).join(
+                tm.TeamAutopilot, tm.TeamAutopilot.id == tm.TeamAutopilotTrigger.autopilot_id).where(
+                tm.TeamAutopilotTrigger.kind == "schedule", tm.TeamAutopilotTrigger.enabled.is_(True),
+                tm.TeamAutopilot.status == "active")))
+        fired = 0
+        for trigger_id in ids:
+            try:
+                with self.lock, self.ctx.session() as session:
+                    trigger = session.get(tm.TeamAutopilotTrigger, trigger_id)
+                    ap = session.get(tm.TeamAutopilot, trigger.autopilot_id) if trigger else None
+                    if trigger is None or ap is None or not trigger.enabled or ap.status != "active":
+                        continue
+                    plan = self.due_plan(trigger, now)
+                    if plan is None:
+                        continue
+                    planned = iso(plan)
+                    trigger.last_planned_at = planned
+                    trigger.next_run_at = next_run(trigger, max(now, plan))
+                    done = session.scalar(select(tm.TeamAutopilotRun.id).where(
+                        tm.TeamAutopilotRun.trigger_id == trigger.id, tm.TeamAutopilotRun.planned_at == planned).limit(1))
+                    if done:
+                        continue
+                    self.dispatch(session, ap, source="schedule", trigger=trigger, planned_at=planned)
+                    trigger.last_fired_at = iso(now)
+                    fired += 1
+            except Exception:  # noqa: BLE001 - 一条坏了不能挡住别的
+                log.exception("autopilot schedule dispatch failed for trigger %s", trigger_id)
+        return fired
+
+    def failure_monitor(self, now: datetime | None = None) -> list[str]:
+        since = iso((now or now_dt()) - FAIL_LOOKBACK)
+        paused: list[str] = []
+        with self.ctx.session() as session:
+            rows = session.execute(select(
+                tm.TeamAutopilotRun.autopilot_id, func.count(),
+                func.sum(case((tm.TeamAutopilotRun.status == "failed", 1), else_=0)),
+            ).where(tm.TeamAutopilotRun.status.in_(("completed", "failed")), tm.TeamAutopilotRun.triggered_at >= since)
+                .group_by(tm.TeamAutopilotRun.autopilot_id)).all()
+            for ap_id, total, failed in rows:
+                total, failed = int(total or 0), int(failed or 0)
+                if total < FAIL_MIN_RUNS or failed / total < FAIL_RATIO:
+                    continue
+                ap = session.get(tm.TeamAutopilot, ap_id)
+                if ap is None or ap.status != "active":
+                    continue
+                ap.status, ap.pause_reason = "paused", "auto_paused_high_failure_rate"
+                _touch(session, ap, reason="auto_paused_high_failure_rate")
+                pct = round(failed / total * 1000) / 10
+                inbox = self.ctx.services.get("inbox")
+                if inbox is not None:
+                    inbox.notify(
+                        session, space_id=ap.space_id, recipient_id=ap.created_by, type="autopilot_paused",
+                        title=f"Autopilot paused: {ap.title}",
+                        body=(f"Auto-paused after {failed} of {total} runs failed ({pct:.1f}%) in the last 7 days. "
+                              "Investigate the failures, fix the root cause, then re-enable from the autopilot page."),
+                        severity="attention", actor_type=ACTOR_SYSTEM,
+                        details={"autopilot_id": ap.id, "autopilot_title": ap.title, "failed_runs": failed,
+                                 "total_runs": total, "fail_pct": pct, "reason": "auto_paused_high_failure_rate"},
+                    )
+                paused.append(ap.id)
+        return paused
+
+    # ------------------------------------------------------------------
+    # Webhook 入口
+    # ------------------------------------------------------------------
+
+    def find_webhook(self, token: str) -> str | None:
+        digest = sha256_hex(token or "")
+        with self.ctx.session() as session:
+            row = session.scalars(select(tm.TeamAutopilotTrigger).where(
+                tm.TeamAutopilotTrigger.webhook_token_hash == digest, tm.TeamAutopilotTrigger.kind == "webhook")).first()
+            # 库里按哈希定位；再用常量时间比一遍，token 比对不出时序侧信道（ADR-0009）
+            if row is None or not hmac.compare_digest(row.webhook_token_hash or "", digest):
+                return None
+            ap = session.get(tm.TeamAutopilot, row.autopilot_id)
+            return row.id if ap is not None else None
+
+    def handle_webhook(self, trigger_id: str, raw: bytes, headers: Any) -> tuple[int, dict[str, Any]]:
+        body = raw[3:] if raw.startswith(b"\xef\xbb\xbf") else raw
+        if not body.strip():
+            return 400, {"error": "empty body"}
+        try:
+            parsed = json.loads(body)
+        except ValueError as error:
+            return 400, {"error": f"invalid json: {error}"}
+        if not isinstance(parsed, (dict, list)):
+            return 400, {"error": "body must be a JSON object or array"}
+        envelope = normalize_payload(parsed, headers)
+        event = str(envelope["event"])
+        dedupe_key = ((headers.get("idempotency-key") or "").strip()
+                      or (headers.get("x-github-delivery") or "").strip())[:256] or None
+        with self.lock, self.ctx.session() as session:
+            trigger = session.get(tm.TeamAutopilotTrigger, trigger_id)
+            ap = session.get(tm.TeamAutopilot, trigger.autopilot_id) if trigger else None
+            if trigger is None or ap is None or trigger.kind != "webhook":
+                return 404, {"error": "webhook not found"}
+            if dedupe_key:
+                dup = session.scalars(select(tm.TeamAutopilotRun).where(
+                    tm.TeamAutopilotRun.trigger_id == trigger.id, tm.TeamAutopilotRun.dedupe_key == dedupe_key,
+                    tm.TeamAutopilotRun.status != "rejected").order_by(tm.TeamAutopilotRun.created_at).limit(1)).first()
+                if dup is not None:
+                    resp: dict[str, Any] = {"status": "duplicate", "delivery_id": dup.id}
+                    if dup.status not in DELIVERY_ONLY:
+                        resp["run_id"] = dup.id
+                    return 200, resp
+
+            def record(status: str, reason: str) -> tm.TeamAutopilotRun:
+                now = iso()
+                row = tm.TeamAutopilotRun(
+                    id=new_id("tapr"), autopilot_id=ap.id, trigger_id=trigger.id, source="webhook", status=status,
+                    dedupe_key=dedupe_key, event=event[:256], trigger_payload_json=envelope, failure_reason=reason,
+                    triggered_at=now, completed_at=now, created_at=now)
+                session.add(row)
+                session.flush()
+                _publish_run(session, ap, row)
+                return row
+
+            sig = verify_signature(trigger.signing_secret, headers.get("x-hub-signature-256"), body)
+            if sig in ("missing", "invalid"):
+                reason = f"{sig}_signature"
+                return 401, {"status": "rejected", "delivery_id": record("rejected", reason).id, "reason": reason}
+            ignored = ("trigger_disabled" if not trigger.enabled else "autopilot_archived" if ap.status == "archived"
+                       else "autopilot_paused" if ap.status != "active"
+                       else "event_filtered" if not event_allowed(trigger.event_filters_json, envelope) else "")
+            if ignored:
+                resp = {"status": "ignored", "delivery_id": record("ignored", ignored).id, "reason": ignored}
+                if ignored == "event_filtered":
+                    resp["event"] = event
+                return 200, resp
+            row = self.dispatch(session, ap, source="webhook", trigger=trigger, payload=envelope,
+                                dedupe_key=dedupe_key, event=event)
+            trigger.last_fired_at = iso()
+            if row.status == "skipped":
+                return 200, {"status": "skipped", "delivery_id": row.id, "run_id": row.id, "reason": row.failure_reason}
+            return 200, {"status": "accepted", "delivery_id": row.id, "run_id": row.id, "autopilot_id": ap.id,
+                         "trigger_id": trigger.id}
+
+    # ------------------------------------------------------------------
+    # 运行历史
+    # ------------------------------------------------------------------
+
+    def runs(self, session: Session, ap: tm.TeamAutopilot, *, limit: int = 50, offset: int = 0,
+             source: str | None = None) -> list[dict[str, Any]]:
+        q = select(tm.TeamAutopilotRun).where(tm.TeamAutopilotRun.autopilot_id == ap.id)
+        if source:
+            q = q.where(tm.TeamAutopilotRun.source == source)
+        rows = session.scalars(q.order_by(tm.TeamAutopilotRun.created_at.desc())
+                               .offset(max(0, offset)).limit(max(1, min(limit, 200))))
+        return [run_view(session, self.ctx, r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# 数字员工工具（multica autopilot …）
+# ---------------------------------------------------------------------------
+
+
+def _owner(session: Session, ident: RunIdentity) -> str:
+    """令牌背后的人 = 数字员工的所有者（与 tools / squads 一致）。"""
+    me = session.get(tm.TeamEmployee, ident.employee_id)
+    return me.owner_id if me else ""
+
+
+def _assignee_ref(session: Session, ident: RunIdentity, args: dict[str, Any]) -> tuple[str, str] | None:
+    from awb_cp.team.squads import _employee_ref, _squad_ref
+
+    if args.get("squad"):
+        return ACTOR_SQUAD, _squad_ref(session, ident, args["squad"]).id
+    if args.get("employee"):
+        return ACTOR_EMPLOYEE, _employee_ref(session, ident, args["employee"])
+    return None
+
+
+def _member_ref(session: Session, space_id: str, ref: str) -> str:
+    ref = str(ref or "").strip()
+    if member_role(session, space_id, ref) is not None:
+        return ref
+    hits = [uid for uid in session.scalars(select(tm.TeamMember.user_id).where(tm.TeamMember.space_id == space_id))
+            if (u := session.get(cm.User, uid)) is not None and ref.lower() in (u.username.lower(),
+                                                                                 (u.display_name or "").lower())]
+    if len(hits) == 1:
+        return hits[0]
+    raise TeamNotFound(f"member not found: {ref}", "team_member_not_found")
+
+
+def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
+    from awb_cp.team.tools import _checked, _p
+
+    ap_ref = _p("string", "Autopilot id")
+    common = {
+        "title": _p("string", "Autopilot title"),
+        "description": _p("string", "Runbook: what the executor reads on every run"),
+        "employee": _p("string", "Executor digital employee (id or exact name)"),
+        "squad": _p("string", "Executor squad (id or exact name); work goes to its leader"),
+        "mode": _p("string", "Output mode", enum=list(MODES)),
+        "project": _p("string", "Project id for created issues"),
+        "issue_title_template": _p("string", "Issue title template (create_issue mode); only {{date}} is supported"),
+        "subscriber": _p("array", "Members notified about created issues (user id, username or name)",
+                         items={"type": "string"}),
+    }
+
+    def tool(name: str, description: str, props: dict[str, Any], required: tuple[str, ...] = ()) -> Any:
+        schema: dict[str, Any] = {"type": "object", "properties": props, "additionalProperties": False}
+        if required:
+            schema["required"] = list(required)
+
+        def deco(fn: Any) -> Any:
+            ctx.tools.register(name, category="autopilot", description=description, input_schema=schema)(
+                _checked(schema, fn))
+            return fn
+
+        return deco
+
+    def body_from(session: Session, ident: RunIdentity, args: dict[str, Any]) -> dict[str, Any]:
+        body: dict[str, Any] = {k: args[k] for k in ("title", "description", "issue_title_template") if k in args}
+        if "mode" in args:
+            body["execution_mode"] = args["mode"]
+        if "project" in args:
+            body["project_id"] = args["project"] or None
+        assignee = _assignee_ref(session, ident, args)
+        if assignee:
+            body["assignee_type"], body["assignee_id"] = assignee
+        if "subscriber" in args:
+            body["subscriber_ids"] = [_member_ref(session, ident.space_id, s) for s in args["subscriber"]]
+        return body
+
+    @tool("autopilot_list", "Autopilots of this team space (multica autopilot list).",
+          {"status": _p("string", "Filter by status", enum=["active", "paused"])})
+    def autopilot_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        return {"autopilots": svc.list(session, ident.space_id, None, args.get("status"))}
+
+    @tool("autopilot_get", "One autopilot with its triggers (multica autopilot get). Webhook URLs are never returned; "
+          "triggers carry has_webhook_token / webhook_token_hint instead.", {"autopilot_id": ap_ref}, ("autopilot_id",))
+    def autopilot_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        return autopilot_view(session, svc.get(session, args["autopilot_id"], ident.space_id))
+
+    @tool("autopilot_create", "Create an autopilot (multica autopilot create). Acts with your owner's permissions; "
+          "add triggers from the Beatrice autopilot page.", common, ("title", "mode"))
+    def autopilot_create(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        body = body_from(session, ident, args)
+        if "assignee_id" not in body:
+            raise TeamError("employee or squad is required", "INVALID_ARGS")
+        return svc.create(session, ident.space_id, _owner(session, ident), body)
+
+    @tool("autopilot_update", "Update an autopilot (multica autopilot update). Allowed when your owner may edit it.",
+          {"autopilot_id": ap_ref, **common, "status": _p("string", "New status", enum=["active", "paused"]),
+           "clear_subscribers": _p("boolean", "Remove all subscribers")}, ("autopilot_id",))
+    def autopilot_update(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        ap = svc.get(session, args["autopilot_id"], ident.space_id)
+        body = body_from(session, ident, args)
+        if "status" in args:
+            body["status"] = args["status"]
+        if args.get("clear_subscribers"):
+            body["subscriber_ids"] = []
+        return svc.update(session, ap, _owner(session, ident), body)
+
+    @tool("autopilot_trigger", "Run an autopilot once now (multica autopilot trigger).", {"autopilot_id": ap_ref},
+          ("autopilot_id",))
+    def autopilot_trigger(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        return svc.run_now(session, svc.get(session, args["autopilot_id"], ident.space_id), _owner(session, ident))
+
+    @tool("autopilot_runs", "Run history of an autopilot, newest first (multica autopilot runs).",
+          {"autopilot_id": ap_ref, "limit": _p("integer", "Max runs (default 20)", minimum=1),
+           "offset": _p("integer", "Pagination offset", minimum=0)}, ("autopilot_id",))
+    def autopilot_runs(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        ap = svc.get(session, args["autopilot_id"], ident.space_id)
+        return {"runs": svc.runs(session, ap, limit=int(args.get("limit", 20)), offset=int(args.get("offset", 0)))}
+
+
+# ---------------------------------------------------------------------------
+# 路由
+# ---------------------------------------------------------------------------
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
-    return None
+    svc = AutopilotService(ctx)
+    ctx.services["autopilots"] = svc
+    ctx.bus.on("run.status_changed", svc.on_run_status_changed)
+    ctx.bus.on("issue.updated", svc.on_issue_updated)
+    ctx.jobs.add("autopilot_schedule", SCHEDULE_TICK_SEC, svc.schedule_tick)
+    ctx.jobs.add("autopilot_failure_monitor", FAIL_MONITOR_INTERVAL_SEC, svc.failure_monitor)
+    register_tools(ctx, svc)
+    current_user = user_dependency(ctx)
+
+    @router.get("/v1/spaces/{space_id}/autopilots")
+    def list_route(space_id: str, status: str | None = Query(default=None), user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(svc.list(session, space_id, user["id"], status))
+
+    @router.post("/v1/spaces/{space_id}/autopilots")
+    def create_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(svc.create(session, space_id, user["id"], body))
+
+    @router.post("/v1/spaces/{space_id}/autopilots/cron-preview")
+    def cron_preview(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+        expr, tz = _validate_cron(body.get("cron_expression"), body.get("timezone"))
+        count = max(1, min(int(body.get("count") or 5), 20))
+        return ok({"cron_expression": expr, "timezone": tz,
+                   "next_runs": [iso(t) for t in parse_cron(expr).next_times(tz, now_dt(), count)]})
+
+    @router.get("/v1/autopilots/{autopilot_id}")
+    def get_route(autopilot_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            return ok(autopilot_view(session, svc.load(session, autopilot_id, user["id"]), user["id"]))
+
+    @router.patch("/v1/autopilots/{autopilot_id}")
+    def update_route(autopilot_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            return ok(svc.update(session, svc.load(session, autopilot_id, user["id"]), user["id"], body))
+
+    @router.delete("/v1/autopilots/{autopilot_id}")
+    def archive_route(autopilot_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            return ok(svc.archive(session, svc.load(session, autopilot_id, user["id"]), user["id"]))
+
+    @router.post("/v1/autopilots/{autopilot_id}/trigger")
+    def run_now_route(autopilot_id: str, user: dict = Depends(current_user)) -> Any:
+        with svc.lock, ctx.session() as session:
+            return ok(svc.run_now(session, svc.load(session, autopilot_id, user["id"]), user["id"]))
+
+    @router.get("/v1/autopilots/{autopilot_id}/runs")
+    def runs_route(autopilot_id: str, limit: int = Query(default=50), offset: int = Query(default=0),
+                   source: str | None = Query(default=None), user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            ap = svc.load(session, autopilot_id, user["id"])
+            return ok(svc.runs(session, ap, limit=limit, offset=offset, source=source))
+
+    @router.post("/v1/autopilots/{autopilot_id}/triggers")
+    def add_trigger_route(autopilot_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                          user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            return ok(svc.add_trigger(session, svc.load(session, autopilot_id, user["id"]), user["id"], body))
+
+    @router.patch("/v1/autopilots/{autopilot_id}/triggers/{trigger_id}")
+    def update_trigger_route(autopilot_id: str, trigger_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                             user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            ap = svc.load(session, autopilot_id, user["id"])
+            return ok(svc.update_trigger(session, ap, trigger_id, user["id"], body))
+
+    @router.delete("/v1/autopilots/{autopilot_id}/triggers/{trigger_id}")
+    def delete_trigger_route(autopilot_id: str, trigger_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            svc.delete_trigger(session, svc.load(session, autopilot_id, user["id"]), trigger_id, user["id"])
+            return ok({"deleted": True})
+
+    @router.post("/v1/autopilots/{autopilot_id}/triggers/{trigger_id}/rotate-webhook-token")
+    def rotate_route(autopilot_id: str, trigger_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            return ok(svc.rotate_token(session, svc.load(session, autopilot_id, user["id"]), trigger_id, user["id"]))
+
+    @router.put("/v1/autopilots/{autopilot_id}/triggers/{trigger_id}/signing-secret")
+    def secret_route(autopilot_id: str, trigger_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            ap = svc.load(session, autopilot_id, user["id"])
+            return ok(svc.set_signing_secret(session, ap, trigger_id, user["id"], body.get("signing_secret")))
+
+    @router.post("/v1/autopilots/{autopilot_id}/collaborators")
+    def add_collaborator_route(autopilot_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                               user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            ap = svc.load(session, autopilot_id, user["id"])
+            return ok(svc.set_collaborator(session, ap, user["id"], str(body.get("user_id") or ""), True))
+
+    @router.delete("/v1/autopilots/{autopilot_id}/collaborators/{target_id}")
+    def remove_collaborator_route(autopilot_id: str, target_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            ap = svc.load(session, autopilot_id, user["id"])
+            return ok(svc.set_collaborator(session, ap, user["id"], target_id, False))
+
+    @router.post("/hooks/autopilots/{token}")
+    async def webhook_route(token: str, request: Request) -> Any:
+        """公开入口：URL 里的 token 就是凭证。请求只提供事件内容，不能改执行方 / Runbook / 项目。"""
+        try:
+            trigger_id = await asyncio.to_thread(svc.find_webhook, token)
+            if trigger_id is None:
+                return JSONResponse(status_code=404, content={"error": "webhook not found"})
+            declared = request.headers.get("content-length") or ""
+            if declared.isdigit() and int(declared) > MAX_WEBHOOK_BYTES:
+                return JSONResponse(status_code=413, content={"error": "payload too large"})
+            raw = bytearray()
+            async for chunk in request.stream():
+                raw += chunk
+                if len(raw) > MAX_WEBHOOK_BYTES:
+                    return JSONResponse(status_code=413, content={"error": "payload too large"})
+            status, content = await asyncio.to_thread(svc.handle_webhook, trigger_id, bytes(raw), request.headers)
+            return JSONResponse(status_code=status, content=content)
+        except Exception:  # noqa: BLE001 - 发送方只看到 500，细节进日志
+            log.exception("autopilot webhook failed")
+            return JSONResponse(status_code=500, content={"error": "internal error"})

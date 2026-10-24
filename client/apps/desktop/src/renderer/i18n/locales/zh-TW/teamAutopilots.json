@@ -1,1 +1,265 @@
-{}
+{
+  "page": {
+    "title": "自動化",
+    "new": "新建自動化",
+    "tabs": "自動化或唤醒",
+    "tabAutopilots": "自動化",
+    "tabWakeups": "唤醒",
+    "wakeupsSoon": "任務唤醒會顯示在這里。",
+    "emptyTitle": "還沒有自動化",
+    "emptyHint": "為數字員工安排週期性工作。從模板選一個，或從空白開始。",
+    "startBlank": "從空白開始",
+    "noTrigger": "無觸發器",
+    "squadTag": "（小隊）"
+  },
+  "table": {
+    "name": "名称",
+    "assignee": "執行者",
+    "trigger": "觸發器",
+    "mode": "模式",
+    "status": "状態",
+    "lastRun": "上次運行",
+    "nextRun": "下次運行",
+    "creator": "創建者",
+    "created": "創建時間"
+  },
+  "templates": {
+    "daily_news": {
+      "title": "每日新聞摘要",
+      "summary": "搜索並匯總今天的新聞給团隊",
+      "prompt": "1. 在網上搜索今天發布的新聞和公告（嚴格限定今天）\n2. 篩選与团隊和行業相關的話題\n3. 每條寫一段簡短摘要：標題、來源、要點\n4. 匯總成一篇摘要\n5. 把摘要作為評論發到這條任務下，並 @ 团隊空間全體成員"
+    },
+    "pr_review": {
+      "title": "PR review 提醒",
+      "summary": "標記需要 review 的滯留合並請求",
+      "prompt": "1. 列出倉庫里所有打開的合並請求\n2. 找出打開超過 24 小時仍沒人 review 的\n3. 每個滯留的合並請求記下作者、已打開時長和一句話改動摘要\n4. 在這條任務下發評論，列出全部滯留的合並請求和鏈接\n5. @ 团隊提醒大家 review"
+    },
+    "bug_triage": {
+      "title": "Bug 分诊",
+      "summary": "評估並安排新提交的 bug",
+      "prompt": "1. 列出所有還沒定优先級的待办任務\n2. 逐條閱读描述和附帶的日志、截圖\n3. 按用户影響和范圍評估嚴重程度（紧急 / 高 / 中 / 低）\n4. 相應設置任務的优先級\n5. 發評論說明評估理由和建議的下一步"
+    },
+    "weekly_progress": {
+      "title": "每週進度報告",
+      "summary": "匯總团隊本週進展",
+      "prompt": "1. 收集過去 7 天完成（状態 done）的任務\n2. 收集当前進行中的任務\n3. 找出被阻塞的任務及其原因\n4. 計算關鍵指標：關闭數、新建數、净变化\n5. 寫一份結構化週報：已完成、進行中、受阻、指標\n6. 把週報作為評論發到這條任務下"
+    },
+    "dependency_audit": {
+      "title": "依赖審計",
+      "summary": "扫描安全漏洞和過時的依赖包",
+      "prompt": "1. 對項目運行依赖審計工具（npm audit、go vuln check 等）\n2. 找出有已知安全漏洞的依赖包\n3. 列出落後兩個大版本以上的過時依赖\n4. 每個發現記下嚴重程度、受影響的包和建議的修複\n5. 把匯總報告和可執行事項作為評論發出"
+    },
+    "documentation_check": {
+      "title": "文檔檢查",
+      "summary": "檢查近期改動是否缺失文檔",
+      "prompt": "1. 用 git log 列出過去 7 天合入的代码改動\n2. 逐個檢查重要改動的相關文檔有沒有更新\n3. 找出缺少文檔的新接口、配置項或功能\n4. 列出文檔缺口，附文件路徑和建議內容\n5. 把結果作為評論發到這條任務下"
+    }
+  },
+  "triggerKind": {
+    "schedule": "時間表",
+    "webhook": "Webhook"
+  },
+  "mode": {
+    "create_issue": "創建任務",
+    "run_only": "仅運行"
+  },
+  "status": {
+    "active": "啟用",
+    "paused": "已暫停",
+    "archived": "已歸檔"
+  },
+  "dialog": {
+    "createTitle": "新建自動化",
+    "editTitle": "編輯自動化",
+    "subtitle": "週期性的 AI 工作",
+    "name": "名称",
+    "namePlaceholder": "自動化名称",
+    "runbook": "Runbook",
+    "runbookHint": "執行者每次運行時读取",
+    "runbookPlaceholder": "# 目標\n你希望數字員工完成什么？\n\n# 上下文\n這是給谁的？有什么約束？\n\n# 步驟\n1. ...\n2. ...",
+    "assignee": "執行者",
+    "assigneePlaceholder": "選擇數字員工或小隊",
+    "employees": "數字員工",
+    "squads": "小隊",
+    "project": "關聯項目",
+    "noProject": "不關聯項目",
+    "outputMode": "輸出模式",
+    "modeHint": {
+      "create_issue": "每次觸發先創建一條任務再分配給執行者，讨論、状態和執行記錄都留在任務里。",
+      "run_only": "直接運行，不产生任務，結果只在運行歷史里看；失敗不自動重試。"
+    },
+    "titleTemplate": "任務標題模板",
+    "titleTemplateHint": "留空用名称；只支持 {{date}}。",
+    "titleTemplatePlaceholder": "日報 {{date}}",
+    "subscribers": "訂閱者",
+    "subscribersHint": "每次跑出來的任務默認訂閱",
+    "trigger": "觸發方式",
+    "webhookHint": "保存後會生成一個 Webhook URL，向它 POST 任意 JSON 即可觸發。完整地址只顯示一次。",
+    "autoRunHint": "保存後會自動運行，直到暫停。",
+    "create": "創建自動化",
+    "created": "已創建自動化",
+    "updated": "已更新自動化"
+  },
+  "common": {
+    "cancel": "取消",
+    "save": "保存"
+  },
+  "errors": {
+    "generic": "操作失敗",
+    "team_invoke_forbidden": "你沒有這個數字員工的使用權限",
+    "team_autopilot_write_forbidden": "只有創建者、協作者或团隊空間 owner / admin 可以這樣做",
+    "team_autopilot_cron_invalid": "cron 表达式或時区無效",
+    "team_autopilot_not_active": "自動化未啟用",
+    "team_autopilot_access_forbidden": "只有創建者或团隊空間 owner / admin 可以管理訪問"
+  },
+  "schedule": {
+    "repeat": "重複",
+    "weekday": "星期",
+    "monthDay": "日期",
+    "monthDayOption": "{{day}} 日",
+    "time": "時間",
+    "minute": "分鐘",
+    "minuteOption": "第 {{minute}} 分",
+    "cron": "Cron",
+    "timezone": "時区",
+    "cronHint": "標准 5 字段 cron（分 時 日 月 星期），時区用 Asia/Shanghai 這樣的 IANA 名称。",
+    "next": "接下來",
+    "noPreview": "沒有即将到來的運行",
+    "invalid": "cron 表达式或時区無效。",
+    "modes": {
+      "daily": "每天",
+      "weekdays": "工作日",
+      "weekly": "每週",
+      "monthly": "每月",
+      "hourly": "每小時",
+      "custom": "自定義 cron"
+    },
+    "days": {
+      "0": "週日",
+      "1": "週一",
+      "2": "週二",
+      "3": "週三",
+      "4": "週四",
+      "5": "週五",
+      "6": "週六"
+    },
+    "describe": {
+      "daily": "每天 {{time}}",
+      "weekdays": "工作日 {{time}}",
+      "weekly": "每{{day}} {{time}}",
+      "monthly": "每月 {{day}} 日 {{time}}",
+      "hourly": "每小時的第 {{minute}} 分"
+    }
+  },
+  "webhook": {
+    "url": "Webhook URL",
+    "show": "顯示 URL",
+    "hide": "隐藏 URL",
+    "copy": "複製 URL",
+    "copied": "已複製 Webhook URL",
+    "copyFailed": "複製失敗",
+    "rotate": "重新生成 URL",
+    "onlyOnce": "完整地址只在刚創建或重新生成後顯示；需要時請重新生成。",
+    "filters": "事件過濾",
+    "filtersHint": "每行一個事件名和可選的 action；任意一行命中即運行，全部留空则接收所有事件。",
+    "filterEvent": "事件名",
+    "filterActions": "Actions（逗號分隔）",
+    "removeFilter": "刪除這一行",
+    "addFilter": "添加過濾",
+    "filtersSaved": "已保存事件過濾",
+    "secret": "簽名密鑰",
+    "secretSet": "已配置（末尾 {{hint}}），請求必須帶 X-Hub-Signature-256。",
+    "secretNone": "未配置：只憑 URL 鑑權。",
+    "secretPlaceholder": "至少 16 個字符",
+    "secretClear": "移除",
+    "secretSaved": "已更新簽名密鑰",
+    "rotateTitle": "重新生成 Webhook URL",
+    "rotateDescription": "当前 URL 将立即失效。所有調用它的外部系統都需要更新為新 URL。继续吗？",
+    "rotateConfirm": "重新生成",
+    "rotated": "Webhook URL 已重新生成"
+  },
+  "triggers": {
+    "scheduleDialog": "時間表",
+    "deleteTitle": "刪除觸發器",
+    "deleteDescription": "将移除该觸發器。此操作不可撤销。",
+    "deleteConfirm": "刪除",
+    "deleted": "已刪除觸發器",
+    "addSchedule": "添加時間表",
+    "addWebhook": "添加 Webhook",
+    "webhookAdded": "已添加 Webhook 觸發器",
+    "empty": "未配置觸發器。添加一個時間表讓它自動運行。",
+    "disabled": "已禁用",
+    "enabled": "啟用",
+    "edit": "編輯",
+    "delete": "刪除觸發器",
+    "next": "下次：{{date}}",
+    "saved": "已保存時間表"
+  },
+  "detail": {
+    "triggers": "觸發器",
+    "notFound": "未找到该自動化",
+    "runSkipped": "未運行：{{reason}}",
+    "triggered": "已觸發自動化",
+    "deleteTitle": "刪除自動化",
+    "deleteDescription": "「{{title}}」将停止後续觸發，運行歷史會保留。",
+    "deleteConfirm": "刪除",
+    "deleted": "已刪除自動化",
+    "paused": "已暫停自動化",
+    "resumed": "已啟用自動化",
+    "pause": "暫停",
+    "resume": "啟用",
+    "edit": "編輯",
+    "runNow": "立即運行",
+    "autoPaused": "最近的運行大多失敗，系統已自動暫停。修複原因後可重新啟用。",
+    "properties": "属性",
+    "assignee": "執行者",
+    "creator": "創建者",
+    "outputMode": "輸出模式",
+    "titleTemplate": "標題模板",
+    "project": "關聯項目",
+    "subscribers": "訂閱者",
+    "none": "無",
+    "runbook": "Runbook",
+    "history": "運行歷史",
+    "noRuns": "暫無運行記錄。點擊「立即運行」手動觸發。",
+    "deliveries": "Webhook 投递",
+    "noDeliveries": "暫無 Webhook 投递記錄。向 Webhook URL 發送一次 POST 後會顯示在這里。",
+    "dedupeKey": "去重 Key {{key}}",
+    "danger": "危险操作",
+    "deleteHint": "停止後续所有觸發，運行歷史保留。",
+    "delete": "刪除自動化"
+  },
+  "runs": {
+    "source": "來源",
+    "time": "時間",
+    "status": "状態",
+    "target": "任務 / 運行",
+    "reason": "原因",
+    "run": "運行（{{status}}）"
+  },
+  "source": {
+    "schedule": "時間表",
+    "manual": "手動",
+    "webhook": "Webhook"
+  },
+  "runStatus": {
+    "issue_created": "已創建任務",
+    "running": "運行中",
+    "completed": "已完成",
+    "failed": "失敗",
+    "skipped": "已跳過",
+    "ignored": "已忽略",
+    "rejected": "已拒絕"
+  },
+  "access": {
+    "title": "協作者",
+    "description": "你添加的成員可以編輯、運行並管理這個自動化的觸發器和 Webhook。",
+    "empty": "還沒有授權任何人。",
+    "remove": "移除 {{name}}",
+    "revoked": "已移除訪問權限",
+    "add": "添加成員",
+    "pick": "選擇成員",
+    "granted": "已授予訪問權限",
+    "ownerNote": "創建者和团隊空間 owner / admin 始終拥有訪問權限。"
+  }
+}
