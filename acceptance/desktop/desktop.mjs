@@ -127,8 +127,11 @@ export async function press(locator, { retries = 3 } = {}) {
   for (let attempt = 0; attempt < retries; attempt += 1) {
     try {
       await locator.waitFor({ state: 'attached', timeout: 5_000 });
+      // 先拿住元素再逐个派发：radix 菜单在 pointerdown 时就打开并把页面其余部分设为 aria-hidden，
+      // 弹层选项在 mousedown 时就选中卸掉；之后每个事件再按定位器解析会找不到它而整轮重试
+      const handle = await locator.elementHandle({ timeout: 5_000 });
       for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
-        await locator.dispatchEvent(type, { bubbles: true, button: 0 });
+        await handle.dispatchEvent(type, { bubbles: true, button: 0 });
       }
       return;
     } catch (error) {
