@@ -2,7 +2,8 @@
  * 任务详情（照 Multica issue-detail）：
  * - 头部：面包屑（[来处 ›] 项目 › 编号）、订阅、置顶、删除。从收件箱 / 我的任务点进来（路由 state.from）时
  *   面包屑前多一个「收件箱」/「我的任务」，点了后退回去（那边从地址恢复选中和页签）
- * - 主栏：「<数字员工> 在工作」状态条、标题与描述编辑（revision 冲突时提示）、子任务（按阶段）、时间线、评论框
+ * - 主栏：「<数字员工> 在工作」状态条、标题（多行自动增高）、最近一次运行失败的红条、描述编辑（revision 冲突时提示）、
+ *   子任务（按阶段）、时间线、吸在底部的评论框
  * - 右栏（Multica 顺序）：属性、快捷操作、唤醒、重复、Pull requests、交付物、执行日志、用量、创建者与时间
  */
 import { ChevronLeft, Pin, PinOff, Trash2 } from 'lucide-react';
@@ -21,7 +22,7 @@ import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { CommentComposer } from '../issues/detail/CommentComposer';
 import { DeliverablesSection } from '../issues/detail/DeliverablesSection';
 import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
-import { ExecutionLog, isActiveRun } from '../issues/detail/ExecutionLog';
+import { ExecutionLog, FailedRunBanner, isActiveRun } from '../issues/detail/ExecutionLog';
 import { IssueProperties } from '../issues/detail/IssueProperties';
 import { SubIssues } from '../issues/detail/SubIssues';
 import { Timeline } from '../issues/detail/Timeline';
@@ -195,7 +196,7 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
       <DeliverablesSection issueId={issue.id} />
       <ExecutionLog runs={detail.runs} onChanged={detail.loadRuns} />
       <IssueUsageSection issueId={issue.id} />
-      <section className="border-t border-[var(--border-default)] px-4 py-3 text-xs text-[var(--text-tertiary)]">
+      <section className="border-t border-[var(--border-default)] px-4 py-3 text-xs text-[var(--text-secondary)]">
         <div>
           {t('field.creator')}：{catalog.actorName(issue.creator_type, issue.creator_id) || '—'}
         </div>
@@ -272,16 +273,22 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
           </div>
         )}
         {notice && <p className="mb-2 text-xs text-[var(--error-fg)]">{notice}</p>}
-        <input
+        {/* 标题随内容自动增高、整段换行（Enter 保存，不插换行） */}
+        <textarea
           aria-label={t('field.title')}
-          className="w-full bg-transparent text-xl font-semibold outline-none"
+          rows={1}
+          className="w-full resize-none bg-transparent text-xl font-semibold outline-none [field-sizing:content]"
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))}
           onBlur={saveTitle}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              (e.target as HTMLTextAreaElement).blur();
+            }
           }}
         />
+        <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
         <div className="mt-3">
           {editingDesc ? (
             <div className="flex flex-col gap-1">
@@ -342,10 +349,11 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
             supplements={detail.supplements}
             onChanged={detail.loadTimeline}
           />
-          <div className="mt-3">
-            <CommentComposer issue={issue} runs={detail.runs} onSent={detail.loadTimeline} />
-          </div>
         </section>
+        {/* 评论框吸在中栏底部（照 Multica），长时间线里不用先滚到底再写 */}
+        <div className="sticky bottom-0 z-10 pb-4 pt-3">
+          <CommentComposer issue={issue} runs={detail.runs} onSent={detail.loadTimeline} />
+        </div>
       </div>
     </TeamPage>
   );

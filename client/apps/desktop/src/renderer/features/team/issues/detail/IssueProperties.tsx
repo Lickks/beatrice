@@ -1,4 +1,5 @@
 /** 任务详情右侧「属性」区：状态、负责人、优先级、项目、阶段、日期、标签、自定义属性、父任务。 */
+import { Tag } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -9,6 +10,7 @@ import {
   AssigneePicker,
   type HandoffChoice,
   DateField,
+  LabelChips,
   LabelPicker,
   PriorityPicker,
   ProjectPicker,
@@ -23,7 +25,7 @@ import { MarkDuplicateDialog } from './DuplicatesSection';
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-h-8 items-center gap-2">
-      <span className="w-20 shrink-0 text-xs text-[var(--text-tertiary)]">{label}</span>
+      <span className="w-20 shrink-0 text-xs text-[var(--text-secondary)]">{label}</span>
       <div className="flex min-w-0 flex-1 items-center">{children}</div>
     </div>
   );
@@ -88,7 +90,26 @@ export function IssueProperties({
         <DateField ariaLabel={t('field.dueDate')} value={issue.due_date} onChange={(due_date) => onChange({ due_date })} />
       </Row>
       <Row label={t('field.labels')}>
-        <LabelPicker value={issue.labels.map((l) => l.id)} onChange={(label_ids) => onChange({ label_ids })} />
+        {/* 标签多时按行换行、行高跟着撑开（默认的值按钮是固定一行高，标签会溢出压到上下行） */}
+        <LabelPicker
+          value={issue.labels.map((l) => l.id)}
+          onChange={(label_ids) => onChange({ label_ids })}
+          trigger={
+            <button
+              type="button"
+              className="flex min-h-7 min-w-0 max-w-full items-center gap-1.5 overflow-hidden rounded-md px-1.5 py-1 text-left text-sm hover:bg-[var(--surface-hover)]"
+            >
+              {issue.labels.length ? (
+                <LabelChips labels={issue.labels} />
+              ) : (
+                <>
+                  <Tag className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
+                  <span className="text-[var(--text-tertiary)]">{t('label.none')}</span>
+                </>
+              )}
+            </button>
+          }
+        />
       </Row>
       {properties.map((p) => (
         <Row key={p.id} label={p.name}>

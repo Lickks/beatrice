@@ -7,10 +7,11 @@
  * 输入框是富文本编辑器（comments/CommentEditor，照 Multica）：提及是整块的 chip，发送时是结构化链接，任务 chip 可点开任务。
  * 草稿（正文 + 批注）存本机，刷新可恢复；有批注时上方显示批注计数，发送时拼成引用 + 意见 + 整体回复。
  */
-import { AtSign, Send, Zap } from 'lucide-react';
+import { AtSign, Check, Zap } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { SendButton } from '@/components/new-chat/SendButton';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
@@ -19,6 +20,7 @@ import { commentDrafts, draftKeys, useCommentDraft } from '../../comments/drafts
 import { CommentEditor, type CommentEditorHandle, type ComposerTrigger } from '../../comments/CommentEditor';
 import { ReplyAnnotations } from '../../comments/ReplyAnnotations';
 import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
+import { recentIssues } from '../../search/recentIssues';
 import { AttachmentDraft, type UploadedBlob } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import { isNote, mentionMarkdown, type MentionKind } from '../mentions';
@@ -134,10 +136,14 @@ export function CommentComposer({
     return () => clearTimeout(h);
   }, [markdown, annotations, issue.id, replyParent, previewOff]);
 
-  // @ 弹层里的任务搜索
+  // @ 弹层里的任务：没输入时列最近看过的，输入了就搜
   useEffect(() => {
-    if (!mention || mention.query.length < 1) {
+    if (!mention) {
       setIssueHits([]);
+      return;
+    }
+    if (!mention.query) {
+      setIssueHits(recentIssues(issue.space_id) as TeamIssue[]);
       return;
     }
     const h = setTimeout(() => {
@@ -168,7 +174,9 @@ export function CommentComposer({
     const issues = issueHits
       .filter((i) => i.id !== issue.id)
       .map((i) => ({ kind: 'issue' as const, id: i.id, label: i.identifier, hint: i.title }));
-    return [...all, ...issues].slice(0, 12);
+    // 人和任务都要露出来：任务最多 4 条，其余给成员 / 数字员工 / 小队
+    const shownIssues = issues.slice(0, 4);
+    return [...all.slice(0, 12 - shownIssues.length), ...shownIssues];
   }, [mention, catalog, issueHits, issue.id, t]);
 
   const insertMention = (o: MentionOption) => {
@@ -259,7 +267,10 @@ export function CommentComposer({
     catalog.actorName(o.target_type === 'squad' ? 'squad' : 'employee', o.target_id) || o.target_id;
 
   return (
-    <div className="relative rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]" data-comment-draft={draftKey}>
+    <div
+      className="relative rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] transition-colors focus-within:border-[var(--chat-input-border-focus)]"
+      data-comment-draft={draftKey}
+    >
       <ReplyAnnotations draftKey={draftKey} annotations={annotations} disabled={busy} />
       <CommentEditor
         ref={editor}
@@ -274,13 +285,14 @@ export function CommentComposer({
         onKeyDown={onKeyDown}
       />
       {mention && options.length > 0 && (
-        <div role="listbox" aria-label={t('mention.label')} className="absolute bottom-full left-2 z-[10001] mb-1 w-72 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
+        <div role="listbox" aria-label={t('mention.label')} className="absolute bottom-full left-2 z-[10001] mb-1 w-80 max-w-[calc(100%-16px)] rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
           {options.map((o, i) => (
             <button
               key={`${o.kind}:${o.id}`}
               type="button"
               role="option"
               aria-selected={i === active}
+              title={o.hint ? `${o.label} · ${o.hint}` : o.label}
               className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm', i === active && 'bg-[var(--surface-hover)]')}
               onMouseDown={(e) => {
                 e.preventDefault();
@@ -288,8 +300,8 @@ export function CommentComposer({
               }}
             >
               {o.kind === 'all' ? <AtSign className="h-4 w-4" /> : o.kind === 'issue' ? null : <ActorAvatar name={o.label} type={o.kind} />}
-              <span className="truncate">{o.kind === 'issue' ? o.label : `@${o.label}`}</span>
-              {o.hint && <span className="ml-auto truncate text-xs text-[var(--text-tertiary)]">{o.hint}</span>}
+              <span className={cn('truncate', o.kind === 'issue' ? 'shrink-0 font-mono text-xs' : 'min-w-0')}>{o.kind === 'issue' ? o.label : `@${o.label}`}</span>
+              {o.hint && <span className="ml-auto min-w-0 truncate text-xs text-[var(--text-tertiary)]">{o.hint}</span>}
             </button>
           ))}
         </div>
@@ -316,12 +328,24 @@ export function CommentComposer({
         </div>
       )}
       {preview && (preview.employees.length > 0 || preview.blocked.length > 0) && (
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border-default)] px-3 py-1.5 text-xs" aria-label={t('preview.label')}>
-          <span className="text-[var(--text-tertiary)]">{t('preview.willStart')}</span>
+        <div className="flex flex-wrap items-center gap-1.5 px-3 pb-1 text-xs" aria-label={t('preview.label')}>
+          <span className="text-[var(--text-secondary)]">{t('preview.willStart')}</span>
           {preview.employees.map((e) => (
-            <label key={e.id} className="flex items-center gap-1 rounded-full bg-[var(--surface-chip)] px-2 py-0.5" title={e.reason}>
+            // 点 chip 切换要不要叫醒它；复选框只留给读屏
+            <label
+              key={e.id}
+              className={cn(
+                'flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--focus-ring)]',
+                suppressed.has(e.id)
+                  ? 'border-dashed border-[var(--border-default)] text-[var(--text-tertiary)] line-through'
+                  : 'border-transparent bg-[var(--surface-chip)] text-[var(--text-primary)]',
+              )}
+              title={e.reason}
+            >
+              {!suppressed.has(e.id) && <Check className="h-3 w-3" />}
               <input
                 type="checkbox"
+                className="sr-only"
                 checked={!suppressed.has(e.id)}
                 onChange={(ev) =>
                   setSuppressed((s) => {
@@ -345,12 +369,12 @@ export function CommentComposer({
         </div>
       )}
       {steerRun && (
-        <label className="flex items-center gap-1.5 border-t border-[var(--border-default)] px-3 py-1.5 text-xs">
-          <input type="checkbox" checked={steer} onChange={(e) => setSteer(e.target.checked)} />
+        <label className="flex items-center gap-1.5 px-3 pb-1 text-xs text-[var(--text-secondary)]">
+          <input type="checkbox" className="accent-[var(--text-primary)]" checked={steer} onChange={(e) => setSteer(e.target.checked)} />
           {t('steer.option', { name: steerRun.employee_name || catalog.actorName('employee', steerRun.employee_id) })}
         </label>
       )}
-      <div className="flex items-center gap-2 border-t border-[var(--border-default)] px-2 py-1.5">
+      <div className="flex items-center gap-2 px-2 pb-2">
         <AttachmentDraft spaceId={issue.space_id} value={files} onChange={setFiles} />
         {isNote(markdown) && <span className="text-xs text-[var(--text-tertiary)]">{t('comment.noteHint')}</span>}
         <span className="flex-1" />
@@ -361,19 +385,10 @@ export function CommentComposer({
             {t('action.cancel')}
           </button>
         )}
-        <button
-          type="button"
-          aria-label={t('comment.send')}
-          disabled={!canSend}
-          className="flex h-7 items-center gap-1 rounded-md bg-[var(--accent-cta-bg)] px-2 text-xs text-[var(--accent-pure-cta-fg)] disabled:opacity-50"
-          onClick={() => void send()}
-        >
-          <Send className="h-3.5 w-3.5" />
-          {t('comment.send')}
-        </button>
+        <SendButton ariaLabel={t('comment.send')} disabled={!canSend} onClick={() => void send()} />
       </div>
       {outcomes && (
-        <ul className="border-t border-[var(--border-default)] px-3 py-1.5 text-xs" aria-label={t('outcome.label')}>
+        <ul className="px-3 pb-2 text-xs" aria-label={t('outcome.label')}>
           {outcomes.map((o) => (
             <li key={`${o.target_type}:${o.target_id}`} className={cn(o.status === 'blocked' && 'text-[var(--error-fg)]')} data-outcome={o.status}>
               {nameOf(o)} · {t(`outcome.status.${o.status}`)}

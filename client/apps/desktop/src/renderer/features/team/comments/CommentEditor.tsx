@@ -26,7 +26,7 @@ import { MentionChip } from './MentionChip';
 
 const MENTION_NODE = 'teamMention';
 
-/** 光标前的 `@词` 或 `/词`（`@` `/` 在开头或空白之后）；位置是编辑器里的位置 */
+/** 光标前的 `@词` 或 `/词`（见 mentionQueryAt / detectSlash）；位置是编辑器里的位置 */
 export interface ComposerTrigger {
   char: '@' | '/';
   query: string;
@@ -106,9 +106,12 @@ export function fragmentToMarkdown(fragment: Fragment): string {
   return out.join('');
 }
 
-/** 光标前的 `@词`；返回 [起点, 查询词] */
+/**
+ * 光标前的 `@词`；返回 [起点, 查询词]。`@` 前面是开头、空白、中文或中文标点（「总结差异，@」）都算；
+ * 紧跟英文字母数字（邮箱 a@b）、`.` `/` `:`（链接）或 chip 时不算。
+ */
 export function mentionQueryAt(text: string, caret: number): [number, string] | null {
-  const m = /(^|\s)@([^\s@\]]*)$/.exec(text.slice(0, caret));
+  const m = /(^|[^\w./:@\ufffc-])@([^\s@\]]*)$/.exec(text.slice(0, caret));
   return m ? [caret - m[2].length - 1, m[2]] : null;
 }
 
