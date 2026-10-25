@@ -307,7 +307,7 @@ export function DisplayMenu({
             ))}
           </Section>
         )}
-        <div className="pointer-events-none sticky bottom-0 -mx-1 h-5 bg-gradient-to-t from-popover to-transparent" aria-hidden />
+        <div className="pointer-events-none sticky bottom-0 -mx-1 h-5 bg-[linear-gradient(to_top,hsl(var(--popover)),transparent)]" aria-hidden />
       </PopoverContent>
     </Popover>
   );
