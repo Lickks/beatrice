@@ -2,7 +2,7 @@
  * 表格视图（照 Multica table-view）：列可选、表头点按排序、拖表头换列序（标题列固定在最前）、拖表头右缘改列宽、
  * 行首勾选、状态 / 优先级 / 负责人列内直接改；可按状态 / 负责人 / 项目 / 单选或勾选属性分组（组可折叠），
  * 开「层级」时子任务缩进在父任务下面（父任务也在结果里才算，照 Multica 的 membership 规则），父任务可折叠。
- * 勾选列和标题列横向滚动时固定在左边（窄窗口标题列收到 240）；右边还有列时和看板一样右缘渐隐 + 圆形「›」（useScrollEdges）。
+ * 勾选列和标题列横向滚动时固定在左边（窄窗口标题列收到 240，没拖过的状态、优先级列收到 96）；右边还有列时和看板一样右缘渐隐 + 圆形「›」（useScrollEdges）。
  */
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from 'lucide-react';
 import { useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react';
@@ -165,8 +165,9 @@ export function useColumnLabel(): (col: TableColumn) => string {
 }
 
 const NARROW_QUERY = '(max-width: 1099px)';
-/** 窄窗口下标题列宽 */
+/** 窄窗口下标题列宽；状态、优先级没拖过宽度时收到 96，让负责人不用横向滚动就看得到 */
 const NARROW_TITLE = 240;
+const NARROW_COMPACT = 96;
 
 /**
  * 横向滚动时固定在左边的格子（勾选列 left 0、标题列 left 32）：底色是页面底色上叠这一行的悬停 / 选中色（行上的 --row-bg），
@@ -232,7 +233,9 @@ export function IssueTableView({
       ? live.width
       : col === 'title' && narrow
         ? Math.min(NARROW_TITLE, columnWidth(config, col))
-        : columnWidth(config, col);
+        : narrow && (col === 'status' || col === 'priority') && config.column_widths[col] === undefined
+          ? NARROW_COMPACT
+          : columnWidth(config, col);
   const scrollRef = useRef<HTMLDivElement>(null);
   const edges = useScrollEdges(scrollRef, columns.map(columnLabel), 'thead th[data-column]', { left: false });
 

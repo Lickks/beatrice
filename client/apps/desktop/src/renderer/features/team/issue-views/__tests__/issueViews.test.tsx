@@ -434,6 +434,15 @@ describe('IssueListView', () => {
       'member:u1',
       'none',
     ]);
+    // 组标题已经写了是谁，行里不再重复负责人头像
+    expect(container.querySelector('[data-issue-id="b"] [title="Alice"]')).toBeNull();
+  });
+
+  it('rows show the assignee avatar when not grouped by assignee', () => {
+    const { container } = render(
+      <IssueListView issues={[issue('b', { assignee_type: 'member', assignee_id: 'u1' })]} onOpen={() => {}} display={{ card: { assignee: true } }} />,
+    );
+    expect(container.querySelector('[data-issue-id="b"] [title="Alice"]')).not.toBeNull();
   });
 });
 
@@ -484,6 +493,45 @@ describe('IssueBoardView cards', () => {
     // 按项目分列时卡片上不再重复项目
     rerender(<IssueBoardView {...props} issues={[busy]} grouping="project" display={{ card: { project: true } }} />);
     expect((document.querySelector('[data-issue-id="a"]') as HTMLElement).textContent).not.toContain('Apollo');
+  });
+
+  it('footer is one line: assignee on the left, updated time on the right; dates and sub-issue progress get their own line under the title', () => {
+    render(
+      <IssueBoardView
+        issues={[
+          issue('a', {
+            assignee_type: 'member',
+            assignee_id: 'u1',
+            start_date: '2026-11-01',
+            due_date: '2026-11-15',
+            child_progress: { total: 4, done: 1 },
+            updated_at: '2026-01-02T00:00:00Z',
+          }),
+          issue('b', { assignee_type: 'member', assignee_id: 'u1', updated_at: '2026-01-02T00:00:00Z' }),
+        ]}
+        onOpen={() => {}}
+        onMove={() => {}}
+        reorderable={false}
+        display={{ card: { assignee: true, startDate: true, dueDate: true, childProgress: true } }}
+      />,
+    );
+    const card = document.querySelector('[data-issue-id="a"]') as HTMLElement;
+    const dates = card.querySelector('[data-testid="card-dates"]') as HTMLElement;
+    expect(dates.textContent).toContain('2026-11-01');
+    expect(dates.textContent).toContain('2026-11-15');
+    expect(dates.textContent).toContain('1/4');
+    const who = card.querySelector('[data-testid="card-assignee"]') as HTMLElement;
+    // 名字放不下 4 个字就折行被裁掉，只剩头像；名字一直在悬停提示里
+    expect(who.getAttribute('title')).toBe('Alice');
+    expect(who.className).toContain('flex-wrap');
+    expect(who.className).toContain('overflow-hidden');
+    expect(who.querySelector('.min-w-\\[4em\\]')?.textContent).toBe('Alice');
+    // 底栏和负责人同一行的只有更新时间，日期不挤进来
+    const footer = who.parentElement as HTMLElement;
+    expect(footer.textContent).not.toContain('2026-11-15');
+    expect(footer.querySelector('[title="card.updatedAgo"]')).not.toBeNull();
+    // 没日期、没子任务的卡片没有那一行
+    expect(document.querySelector('[data-issue-id="b"] [data-testid="card-dates"]')).toBeNull();
   });
 
   it('tints each status column very faintly with its colour (4% light, 2% dark); the count stays neutral', () => {
@@ -730,6 +778,29 @@ describe('IssueTableView', () => {
         />,
       );
       expect((document.querySelectorAll('colgroup col')[1] as HTMLElement).style.width).toBe('240px');
+    } finally {
+      mm.mockRestore();
+    }
+  });
+
+  it('narrow windows squeeze status and priority to 96 unless the user resized them', () => {
+    const mm = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (q: string) => ({ matches: q.includes('1099'), addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList,
+    );
+    try {
+      render(
+        <IssueTableView
+          issues={[issue('a')]}
+          config={{ ...DEFAULT_CONFIG, columns: ['title', 'status', 'priority', 'assignee'], column_widths: { priority: 200 } }}
+          onConfig={() => {}}
+          onOpen={() => {}}
+          onEdit={() => {}}
+          selected={new Set()}
+          onSelect={() => {}}
+        />,
+      );
+      const widths = [...document.querySelectorAll('colgroup col')].map((c) => (c as HTMLElement).style.width);
+      expect(widths.slice(1, 5)).toEqual(['240px', '96px', '200px', '180px']);
     } finally {
       mm.mockRestore();
     }

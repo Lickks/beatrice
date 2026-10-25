@@ -49,9 +49,9 @@ function DueDate({ value, start = false, className }: { value: string | null; st
   if (!value) return null;
   const Icon = start ? CalendarPlus : CalendarDays;
   return (
-    <span className={cn('inline-flex shrink-0 items-center gap-1 text-xs text-[var(--text-tertiary)]', className)}>
-      <Icon className="h-3 w-3" />
-      {value}
+    <span className={cn('inline-flex min-w-0 shrink-0 items-center gap-1 text-xs text-[var(--text-tertiary)]', className)}>
+      <Icon className="h-3 w-3 shrink-0" />
+      <span className="truncate">{value}</span>
     </span>
   );
 }
@@ -237,6 +237,7 @@ export function IssueListView({
                   onOpen={onOpen}
                   display={display}
                   hideProject={effective === 'project'}
+                  hideAssignee={effective === 'assignee'}
                   working={marks.working?.get(issue.id)}
                   failed={marks.failed?.get(issue.id)}
                   onOpenRun={marks.onOpenRun}
@@ -262,6 +263,7 @@ export function IssueRow({
   onOpen,
   display = DEFAULT_DISPLAY,
   hideProject = false,
+  hideAssignee = false,
   working,
   failed,
   onOpenRun,
@@ -274,6 +276,8 @@ export function IssueRow({
   display?: CardDisplay;
   /** 已经按项目分组时不再重复显示项目 */
   hideProject?: boolean;
+  /** 已经按负责人分组时不再重复显示负责人头像 */
+  hideAssignee?: boolean;
   working?: string[];
   failed?: TeamRun;
   onOpenRun?: (run: TeamRun) => void;
@@ -343,7 +347,7 @@ export function IssueRow({
           </span>
         )}
         <FailedRunTag run={failed} onOpen={onOpenRun} />
-        {card.assignee && (
+        {card.assignee && !hideAssignee && (
           <span className="flex w-5 shrink-0 justify-end" title={assignee || undefined}>
             {issue.assignee_type && <ActorAvatar name={assignee} type={issue.assignee_type} className="h-5 w-5 text-[11px]" />}
           </span>
@@ -866,9 +870,10 @@ export function IssueBoardView({
 }
 
 /**
- * 看板卡片（照 Multica board-card）：第一行优先级 + 编号，右边「工作中」；标题 15px 最多 3 行、超出省略（悬停看全文），描述摘要 1 行，卡片高度大致一样；
- * 项目（跨项目时）/ 标签 / 自定义属性一行；底部左边负责人头像 + 全名（占满剩下的宽度），右边日期、子任务进度，都没有时显示更新时间（「48 分钟前」，悬停看具体时间）。
- * 最近一次运行失败的：左边 2px 红边，底部右边换成「⚠ 运行失败」标签（点它看执行记录）。
+ * 看板卡片（照 Multica board-card）：第一行优先级 + 编号，右边「工作中」；标题 15px 最多 3 行、超出省略（悬停看全文）；
+ * 开了「描述」时一行摘要；开始 / 截止日期、子任务进度有才单独一行小字；项目（跨项目时）/ 标签 / 自定义属性一行；
+ * 底栏只有一行：左边负责人头像 + 名字（占满剩下的宽度，放不下 4 个字就只留头像、名字在悬停提示里），右边更新时间（悬停看具体时间）。
+ * 最近一次运行失败的：左边 2px 红边，底栏右边换成「⚠ 运行失败」标签（点它看执行记录）。
  */
 function IssueCard({
   issue,
@@ -947,6 +952,13 @@ function IssueCard({
         {issue.title}
       </span>
       {preview && <span className="truncate text-xs text-[var(--text-secondary)]">{preview}</span>}
+      {(start || due || progress) && (
+        <span className="flex min-w-0 items-center gap-2 text-xs text-[var(--text-tertiary)]" data-testid="card-dates">
+          {start && <DueDate value={issue.start_date} start className="shrink" />}
+          {due && <DueDate value={issue.due_date} className="shrink" />}
+          {progress && <ChildProgress issue={issue} />}
+        </span>
+      )}
       {(project || labels || (display.propertyIds?.length ?? 0) > 0) && (
         <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
           {project && <ProjectBadge id={issue.project_id} className="max-w-full" />}
@@ -956,25 +968,29 @@ function IssueCard({
       )}
       <WakeupCardCue issue={issue} />
       <span className="flex min-h-5 items-center gap-2 text-xs text-[var(--text-secondary)]">
-        {/* 负责人占满左边剩下的宽度（常见长度的员工名看得全），右边的日期 / 时间只占自己那点 */}
+        {/*
+          名字至少要 4 个字宽（min-w-[4em]）：放不下就折到第二行，被 h-5 + overflow-hidden 裁掉，只剩头像；
+          名字一直在悬停提示里。右边的时间 / 运行失败只占自己那点。
+        */}
         {assignee && (
-          <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[var(--text-primary)]" title={assignee.name}>
+          <span
+            className="flex h-5 min-w-0 flex-1 flex-wrap items-center gap-x-1.5 overflow-hidden text-[var(--text-primary)]"
+            title={assignee.name}
+            data-testid="card-assignee"
+          >
             <ActorAvatar name={assignee.name} type={assignee.type} className="h-5 w-5 text-[11px]" />
-            <span className="truncate">{assignee.name}</span>
+            <span className="min-w-[4em] flex-1 basis-0 truncate leading-5">{assignee.name}</span>
           </span>
         )}
         {unassigned && (
-          <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[var(--text-tertiary)]">
+          <span className="flex h-5 min-w-0 flex-1 flex-wrap items-center gap-x-1.5 overflow-hidden text-[var(--text-tertiary)]" title={t('card.unassigned')}>
             <span className="h-5 w-5 shrink-0 rounded-full border border-dashed border-[var(--text-tertiary)]" aria-hidden />
-            {t('card.unassigned')}
+            <span className="min-w-[4em] flex-1 basis-0 truncate leading-5">{t('card.unassigned')}</span>
           </span>
         )}
         {!assignee && !unassigned && <span className="flex-1" />}
-        {start && <DueDate value={issue.start_date} start className="text-[var(--text-secondary)]" />}
-        {due && <DueDate value={issue.due_date} className="text-[var(--text-secondary)]" />}
-        {progress && <ChildProgress issue={issue} />}
         <FailedRunTag run={failed} onOpen={onOpenRun} />
-        {!failed && !start && !due && !progress && !Number.isNaN(updated) && (
+        {!failed && !Number.isNaN(updated) && (
           <span className="shrink-0 text-[var(--text-tertiary)]" title={t('card.updatedAgo', { time: formatAbsolute(issue.updated_at) })}>
             {formatRelative(updated, Date.now(), common)}
           </span>
