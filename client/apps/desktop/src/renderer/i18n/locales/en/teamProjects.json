@@ -8,7 +8,14 @@
     "rowMenu": "Project actions",
     "emptyHint": "Projects group related issues under one goal and tell digital employees which repo or directory to work in.",
     "count_one": "{{count}} project",
-    "count_other": "{{count}} projects"
+    "count_other": "{{count}} projects",
+    "failed_one": "{{count}} failed",
+    "failed_other": "{{count}} failed",
+    "failedHint_one": "{{count}} issue failed on its latest run",
+    "failedHint_other": "{{count}} issues failed on their latest run",
+    "working_one": "{{count}} working",
+    "working_other": "{{count}} working",
+    "workingHint": "{{names}} working"
   },
   "field": {
     "title": "Name",
@@ -62,9 +69,7 @@
     "noDescription": "No description",
     "notFound": "This project does not exist or was deleted.",
     "failedRuns_one": "{{count}} issue failed to run",
-    "failedRuns_other": "{{count}} issues failed to run",
-    "showProperties": "Show properties",
-    "hideProperties": "Hide properties"
+    "failedRuns_other": "{{count}} issues failed to run"
   },
   "resource": {
     "title": "Resources",
@@ -101,7 +106,8 @@
     "removeHint": "Future runs no longer get this resource. This cannot be undone; add it again to use it.",
     "lastFailure": "Last fetch failed: {{reason}}",
     "discard": "Remove this resource",
-    "done": "Done"
+    "done": "Done",
+    "replaceHint": "Saving with this type replaces the original resource with a new one."
   },
   "mode": {
     "worktree": "Parallel",

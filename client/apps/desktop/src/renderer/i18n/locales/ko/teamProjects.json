@@ -8,7 +8,14 @@
     "rowMenu": "프로젝트 작업",
     "emptyHint": "프로젝트는 관련 작업을 하나의 목표로 묶고 디지털 직원이 어느 저장소나 디렉터리에서 일할지 알려 줍니다.",
     "count_one": "프로젝트 {{count}}개",
-    "count_other": "프로젝트 {{count}}개"
+    "count_other": "프로젝트 {{count}}개",
+    "failed_one": "실행 실패 {{count}}",
+    "failed_other": "실행 실패 {{count}}",
+    "failedHint_one": "작업 {{count}}개의 최근 실행이 실패함",
+    "failedHint_other": "작업 {{count}}개의 최근 실행이 실패함",
+    "working_one": "{{count}}명 작업 중",
+    "working_other": "{{count}}명 작업 중",
+    "workingHint": "{{names}} 작업 중"
   },
   "field": {
     "title": "이름",
@@ -62,9 +69,7 @@
     "noDescription": "설명 없음",
     "notFound": "프로젝트가 없거나 삭제되었습니다.",
     "failedRuns_one": "작업 {{count}}개 실행 실패",
-    "failedRuns_other": "작업 {{count}}개 실행 실패",
-    "showProperties": "속성 표시",
-    "hideProperties": "속성 숨기기"
+    "failedRuns_other": "작업 {{count}}개 실행 실패"
   },
   "resource": {
     "title": "리소스",
@@ -101,7 +106,8 @@
     "removeHint": "이후 실행에는 이 리소스가 포함되지 않습니다. 되돌릴 수 없으니 필요하면 다시 추가하세요.",
     "lastFailure": "최근 가져오기 실패: {{reason}}",
     "discard": "이 리소스 제거",
-    "done": "완료"
+    "done": "완료",
+    "replaceHint": "이 유형으로 저장하면 기존 리소스가 새 리소스로 바뀝니다."
   },
   "mode": {
     "worktree": "병렬",

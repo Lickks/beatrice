@@ -41,11 +41,13 @@ export function ProjectDialog({
   );
 }
 
-export function Field({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children: ReactNode }) {
+/** 带标签的字段；给了 error 就在下面用红字写原因（在说明之前）。 */
+export function Field({ label, hint, error, children }: { label: ReactNode; hint?: ReactNode; error?: ReactNode; children: ReactNode }) {
   return (
     <label className="mb-3 block">
       <span className="mb-1 block text-xs text-muted-foreground">{label}</span>
       {children}
+      {error && <span className="mt-1 block text-xs text-[var(--error-fg)]">{error}</span>}
       {hint && <span className="mt-1 block text-xs text-muted-foreground">{hint}</span>}
     </label>
   );

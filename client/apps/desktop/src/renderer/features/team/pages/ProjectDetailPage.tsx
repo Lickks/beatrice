@@ -1,10 +1,12 @@
 /**
- * 项目详情（照 Multica project-detail）：顶栏是「项目」（点回列表，不重复项目名）+ 置顶 / 删除 / 属性栏开关；主栏是图标按钮 + 单行大号标题
- * （超长省略、悬停看全名、点了才编辑）和项目内任务（任务页同一个 IssuesView，限定本项目，默认看板，显示配置按项目单存）；
+ * 项目详情（照 Multica project-detail）：顶栏是「项目」（点回列表，不重复项目名）+ 置顶 + 「⋮」（和列表行同一份菜单）+「属性」开关；
+ * 主栏是图标按钮 + 单行大号标题（超长省略、悬停看全名、点了或菜单「重命名项目」才编辑）和项目内任务
+ * （任务页同一个 IssuesView，限定本项目，默认看板、空列折叠成竖条，显示配置按项目单存）；
  * 右栏卡片：属性（状态、优先级、负责人、起止日期、工作流）、进度（含「N 条任务运行失败」和具体原因）、描述（进执行上下文）、资源（拉取失败的标红）。
- * 属性栏可以收起给看板让宽度（照 Multica 的 PanelRight，记住开合）；收起时标题下面留进度和「N 条任务运行失败」。
+ * 属性栏用 TeamPage 的「属性」开关收起（记住开合）；页面不够宽（ASIDE_MIN_PAGE）时默认收起、点开浮在右侧，
+ * 让看板一屏放得下；收起时标题下面留进度和「N 条任务运行失败」。
  */
-import { AlertCircle, PanelRight, Pin, Trash2 } from 'lucide-react';
+import { AlertCircle, Pin } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -18,7 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
-import { TeamPage } from '../components/TeamPage';
+import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
@@ -34,26 +36,24 @@ import {
   canDeleteProject,
   leadKey,
   parseLeadKey,
-  resourceFailure,
   runErrorDetail,
   usePinnedProjects,
   useSpaceActors,
 } from '../projects/model';
 import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from '../projects/pickers';
+import { ProjectMenu } from '../projects/ProjectMenu';
 import { ResourcesSection } from '../projects/ResourcesSection';
 import { ProjectWorkflowRow } from '../workflows/ProjectWorkflowRow';
 
 type ProjectIssue = Pick<TeamIssue, 'id' | 'identifier' | 'title'>;
 
-/** 属性栏开合（所有项目共用一个偏好，照 Multica 记在本机）；默认展开。 */
-const ASIDE_KEY = 'team.project.aside';
-function readAsideOpen(): boolean {
-  try {
-    return localStorage.getItem(ASIDE_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
+/** 手动收起属性栏（所有项目共用一个偏好，照 Multica 记在本机） */
+const ASIDE_HIDDEN_KEY = 'team.project.asideHidden';
+/**
+ * 页面（不含左侧导航）宽到这个值才常驻属性栏：看板 3 列有任务（260）+ 3 条折叠的空列（44）+ 间距 + 属性栏 320，
+ * 1700 宽的窗口正好放下；再窄属性栏收进「属性」开关，看板不用横向滚动就看得到所有列。
+ */
+const ASIDE_MIN_PAGE = 1340;
 
 /** 右栏一组：和 Solo 设置页同款不透明圆角卡片。 */
 function Card({ title, extra, children }: { title?: ReactNode; extra?: ReactNode; children: ReactNode }) {
@@ -70,10 +70,20 @@ function Card({ title, extra, children }: { title?: ReactNode; extra?: ReactNode
   );
 }
 
-/** 大号标题：平时是单行纯文本（超长省略，悬停看全名），点一下才变成输入框；回车 / 失焦保存，Esc 放弃。 */
-function ProjectTitle({ title, onSave }: { title: string; onSave: (title: string) => void }) {
+/** 大号标题：平时是单行纯文本（超长省略，悬停看全名），点一下（或菜单「重命名项目」）才变成输入框；回车 / 失焦保存，Esc 放弃。 */
+function ProjectTitle({
+  title,
+  draft,
+  setDraft,
+  onSave,
+}: {
+  title: string;
+  /** 正在编辑时的草稿（null = 没在编辑） */
+  draft: string | null;
+  setDraft: (draft: string | null) => void;
+  onSave: (title: string) => void;
+}) {
   const { t } = useTranslation('teamProjects');
-  const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
     const next = draft?.trim();
     setDraft(null);
@@ -190,18 +200,9 @@ export function ProjectDetailPage() {
   const [description, setDescription] = useState('');
   const [error, setError] = useState('');
   const [missing, setMissing] = useState(false);
-  const [asideOpen, setAsideOpen] = useState(readAsideOpen);
+  const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const fixed = useMemo(() => ({ project: [projectId] }), [projectId]);
   const projectFailed = useMemo(() => issues.flatMap((i) => failedRuns.get(i.id) ?? []), [issues, failedRuns]);
-  const toggleAside = () => {
-    const next = !asideOpen;
-    setAsideOpen(next);
-    try {
-      localStorage.setItem(ASIDE_KEY, next ? '1' : '0');
-    } catch {
-      // 存不下就只管这一次
-    }
-  };
 
   const loadProject = useCallback(() => {
     teamApi
@@ -421,55 +422,34 @@ export function ProjectDetailPage() {
             >
               <Pin size={14} fill={isPinned ? 'currentColor' : 'none'} />
             </Button>
-            {canDeleteProject(role) && (
-              <Button
-                variant="secondary"
-                tone="quiet"
-                size="sm"
-                compact
-                aria-label={t('action.deleteProject')}
-                title={t('action.deleteProject')}
-                onClick={() => void remove()}
-              >
-                <Trash2 size={14} />
-              </Button>
-            )}
-            <Button
-              variant="secondary"
-              tone="quiet"
-              size="sm"
-              compact
-              className="relative"
-              aria-label={asideOpen ? t('detail.hideProperties') : t('detail.showProperties')}
-              title={asideOpen ? t('detail.hideProperties') : t('detail.showProperties')}
-              aria-pressed={asideOpen}
-              onClick={toggleAside}
-            >
-              <PanelRight size={14} />
-              {/* 收起时有资源拉取失败，开关上点个红点 */}
-              {!asideOpen && resources.some((r) => resourceFailure(r, projectFailed)) && (
-                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--error-fg)]" />
-              )}
-            </Button>
+            <ProjectMenu
+              className="flex h-7 w-7 items-center justify-center"
+              pinned={isPinned}
+              onRename={() => setTitleDraft(project.title)}
+              onTogglePin={() => void toggle(project.id).catch((e: Error) => setError(e.message))}
+              onDelete={canDeleteProject(role) ? () => void remove() : undefined}
+            />
           </>
         }
-        aside={asideOpen ? aside : undefined}
+        aside={aside}
+        asideCollapseKey={ASIDE_HIDDEN_KEY}
+        asideMinPage={ASIDE_MIN_PAGE}
       >
         <div className="flex h-full flex-col">
           <div className="flex shrink-0 items-start gap-2 px-5 pb-2 pt-4">
             <ProjectIconPicker value={project.icon} onChange={(icon) => void update({ icon })} size="lg" />
             <div className="flex min-h-9 min-w-0 flex-1 items-center">
-              <ProjectTitle title={project.title} onSave={(title) => void update({ title })} />
+              <ProjectTitle title={project.title} draft={titleDraft} setDraft={setTitleDraft} onSave={(title) => void update({ title })} />
             </div>
           </div>
-          {!asideOpen && (
+          <WhenAsideHidden>
             <div className="flex shrink-0 items-center gap-4 px-5 pb-2" data-testid="project-summary">
               <div className="w-48">
                 <ProgressBar done={project.done_count} total={project.issue_count} wide />
               </div>
               <FailedIssues issues={issues} runs={failedRuns} onOpen={openIssue} />
             </div>
-          )}
+          </WhenAsideHidden>
           {error && <p className="px-5 pb-1 text-sm text-[var(--error-fg)]">{error}</p>}
           <div className="min-h-0 flex-1">
             <IssuesView
@@ -478,6 +458,7 @@ export function ProjectDetailPage() {
               fixed={fixed}
               storageKey={`team.issues.view.${spaceId}.project.${projectId}`}
               defaultMode="board"
+              collapseEmptyDefault
               onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
               highlightId={created}
             />

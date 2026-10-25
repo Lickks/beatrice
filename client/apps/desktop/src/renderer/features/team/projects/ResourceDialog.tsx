@@ -3,6 +3,9 @@
  *
  * - AWB 项目：从 Git 仓库（地址 + 可选 ref）/ 从本机文件夹上传（main 打 zip 传 blob）/ 空目录
  * - SSH 项目：主机 id + 绝对目录；主机是数字员工自己 ~/.ssh 里登记的，候选取自能看到的员工
+ *
+ * 编辑也能换成四种里的任意一种（服务端不让改 AWB / SSH，跨这两类时由调用方用新资源替换旧的）；
+ * 资源最近一次拉取失败过（failure）时，把出问题的字段标红、下面写原因，改了这个字段就不再标。
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -12,8 +15,9 @@ import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 
 import { teamApi } from '../api';
+import type { TeamRun } from '../issues/types';
 import { Field, ProjectDialog } from './controls';
-import { type ResourceInput, type TeamProjectResource, resourceMode } from './model';
+import { type ResourceInput, type TeamProjectResource, resourceMode, runErrorDetail } from './model';
 
 type Choice = 'git' | 'upload' | 'empty' | 'ssh';
 
@@ -52,19 +56,22 @@ export function ResourceDialog({
   onOpenChange,
   spaceId,
   initial,
+  failure,
   onSubmit,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   spaceId: string;
-  /** 编辑时传入；类型（AWB / SSH）不能改 */
+  /** 编辑时传入 */
   initial?: TeamProjectResource;
+  /** 这个资源最近一次拉取失败的运行（见 resourceFailure） */
+  failure?: TeamRun;
   onSubmit: (input: ResourceInput) => Promise<void>;
 }) {
   const { t } = useTranslation('teamProjects');
   return (
     <ProjectDialog open={open} onOpenChange={onOpenChange} title={initial ? t('resource.edit') : t('resource.add')}>
-      <ResourceForm spaceId={spaceId} initial={initial} onSubmit={onSubmit} onDone={() => onOpenChange(false)} />
+      <ResourceForm spaceId={spaceId} initial={initial} failure={failure} onSubmit={onSubmit} onDone={() => onOpenChange(false)} />
     </ProjectDialog>
   );
 }
@@ -76,6 +83,7 @@ export function ResourceDialog({
 export function ResourceForm({
   spaceId,
   initial,
+  failure,
   onSubmit,
   onDone,
   cancelLabel,
@@ -83,6 +91,7 @@ export function ResourceForm({
 }: {
   spaceId: string;
   initial?: TeamProjectResource;
+  failure?: TeamRun;
   onSubmit: (input: ResourceInput) => Promise<void>;
   /** 取消或保存成功后 */
   onDone: () => void;
@@ -137,6 +146,14 @@ export function ResourceForm({
   };
   const input = build();
 
+  // 拉取失败过：Git 标地址；SSH 解析不了主机标主机，否则标目录。改了那个字段就不再标
+  const problemField = !failure ? null : initial?.kind === 'ssh' ? (/could not resolve host/i.test(failure.error ?? '') ? 'host' : 'dir') : 'gitUrl';
+  const untouched = { gitUrl: gitUrl === str(ref, 'git_url'), host: hostId === str(ref, 'host_id'), dir: dir === str(ref, 'dir') };
+  const problem = (field: 'gitUrl' | 'host' | 'dir') =>
+    problemField === field && untouched[field] && choice === initialChoice(initial)
+      ? t('resource.lastFailure', { reason: runErrorDetail(failure?.error, t) })
+      : '';
+
   const submit = async () => {
     if (!input) return;
     setBusy(true);
@@ -151,26 +168,34 @@ export function ResourceForm({
     }
   };
 
-  const choices: Choice[] = initial ? (initial.kind === 'ssh' ? ['ssh'] : ['git', 'upload', 'empty']) : ['git', 'upload', 'empty', 'ssh'];
+  const choices: Choice[] = ['git', 'upload', 'empty', 'ssh'];
+  // 编辑时在 AWB / SSH 之间换：保存会用新资源替换原来的
+  const replacing = !!initial && (choice === 'ssh') !== (initial.kind === 'ssh');
 
   return (
     <>
-      {choices.length > 1 && (
-        <div className="mb-3">
-          <SegmentedControl<Choice>
-            value={choice}
-            onValueChange={setChoice}
-            options={choices.map((c) => ({ value: c, label: t(`resource.choice.${c}`) }))}
-            fullWidth
-            aria-label={t('resource.type')}
-          />
-        </div>
-      )}
+      <div className="mb-3">
+        <SegmentedControl<Choice>
+          value={choice}
+          onValueChange={setChoice}
+          options={choices.map((c) => ({ value: c, label: t(`resource.choice.${c}`) }))}
+          fullWidth
+          aria-label={t('resource.type')}
+        />
+        {replacing && <p className="mt-1.5 text-xs text-[var(--text-secondary)]">{t('resource.replaceHint')}</p>}
+      </div>
 
       {choice === 'git' && (
         <>
-          <Field label={t('resource.gitUrl')} hint={t('resource.gitHint')}>
-            <Input value={gitUrl} onChange={setGitUrl} size="md" placeholder="https://gitlab.example.com/team/app.git" ariaLabel={t('resource.gitUrl')} />
+          <Field label={t('resource.gitUrl')} hint={t('resource.gitHint')} error={problem('gitUrl')}>
+            <Input
+              value={gitUrl}
+              onChange={setGitUrl}
+              size="md"
+              placeholder="https://gitlab.example.com/team/app.git"
+              ariaLabel={t('resource.gitUrl')}
+              error={!!problem('gitUrl')}
+            />
           </Field>
           <Field label={t('resource.gitRef')}>
             <Input value={gitRef} onChange={setGitRef} size="md" placeholder="main" ariaLabel={t('resource.gitRef')} />
@@ -196,8 +221,16 @@ export function ResourceForm({
 
       {choice === 'ssh' && (
         <>
-          <Field label={t('resource.host')} hint={t('resource.hostHint')}>
-            <Input value={hostId} onChange={setHostId} size="md" mono ariaLabel={t('resource.host')} list="team-project-ssh-hosts" />
+          <Field label={t('resource.host')} hint={t('resource.hostHint')} error={problem('host')}>
+            <Input
+              value={hostId}
+              onChange={setHostId}
+              size="md"
+              mono
+              ariaLabel={t('resource.host')}
+              list="team-project-ssh-hosts"
+              error={!!problem('host')}
+            />
             <datalist id="team-project-ssh-hosts">
               {hosts.map((h) => (
                 <option key={h.id} value={h.id}>
@@ -206,8 +239,8 @@ export function ResourceForm({
               ))}
             </datalist>
           </Field>
-          <Field label={t('resource.dir')} hint={t('resource.dirHint')}>
-            <Input value={dir} onChange={setDir} size="md" mono placeholder="/data/project" ariaLabel={t('resource.dir')} />
+          <Field label={t('resource.dir')} hint={t('resource.dirHint')} error={problem('dir')}>
+            <Input value={dir} onChange={setDir} size="md" mono placeholder="/data/project" ariaLabel={t('resource.dir')} error={!!problem('dir')} />
           </Field>
         </>
       )}

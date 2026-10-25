@@ -1,6 +1,7 @@
 /**
  * 项目详情右栏的资源区：列出资源（标题 = 名称或仓库名 / 目录名、类型、完整地址、模式徽标），添加、编辑、移除（移除先确认，和删除项目同款确认框）。
- * 某个资源导致运行在准备工作环境时失败（近似判断见 resourceFailure），卡片标红并在底部写「最近一次拉取失败：原因」和「编辑」。
+ * 某个资源导致运行在准备工作环境时失败（近似判断见 resourceFailure），卡片标红并在底部写「最近一次拉取失败：原因」和「编辑」；
+ * 编辑对话框里把出问题的字段标红。
  */
 import { AlertCircle, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
@@ -39,8 +40,13 @@ export function ResourcesSection({
   const [adding, setAdding] = useState(false);
 
   const save = async (input: ResourceInput) => {
-    if (editing) await teamApi.patch(`/team/v1/project-resources/${editing.id}`, { ref: input.ref, label: input.label ?? '' });
-    else await teamApi.post(`/team/v1/projects/${projectId}/resources`, input);
+    if (editing && editing.kind === input.kind) {
+      await teamApi.patch(`/team/v1/project-resources/${editing.id}`, { ref: input.ref, label: input.label ?? '' });
+    } else {
+      // 服务端不让改 AWB / SSH：编辑时跨类就先加新的、再删旧的（加失败旧的还在）
+      await teamApi.post(`/team/v1/projects/${projectId}/resources`, input);
+      if (editing) await teamApi.del(`/team/v1/project-resources/${editing.id}`);
+    }
     onChanged();
   };
 
@@ -130,6 +136,7 @@ export function ResourcesSection({
         onOpenChange={(open) => !open && setEditing(null)}
         spaceId={spaceId}
         initial={editing ?? undefined}
+        failure={editing ? resourceFailure(editing, failedRuns) : undefined}
         onSubmit={save}
       />
     </section>

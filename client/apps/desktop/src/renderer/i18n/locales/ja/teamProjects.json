@@ -8,7 +8,14 @@
     "rowMenu": "プロジェクトの操作",
     "emptyHint": "プロジェクトは関連するタスクを 1 つの目標にまとめ、デジタル社員がどのリポジトリやディレクトリで作業するかを伝えます。",
     "count_one": "{{count}} 件のプロジェクト",
-    "count_other": "{{count}} 件のプロジェクト"
+    "count_other": "{{count}} 件のプロジェクト",
+    "failed_one": "実行失敗 {{count}}",
+    "failed_other": "実行失敗 {{count}}",
+    "failedHint_one": "{{count}} 件のタスクで直近の実行が失敗",
+    "failedHint_other": "{{count}} 件のタスクで直近の実行が失敗",
+    "working_one": "{{count}} 人が作業中",
+    "working_other": "{{count}} 人が作業中",
+    "workingHint": "{{names}} が作業中"
   },
   "field": {
     "title": "名前",
@@ -62,9 +69,7 @@
     "noDescription": "説明はありません",
     "notFound": "プロジェクトが存在しないか、削除されました。",
     "failedRuns_one": "{{count}} 件のタスクの実行に失敗",
-    "failedRuns_other": "{{count}} 件のタスクの実行に失敗",
-    "showProperties": "プロパティを表示",
-    "hideProperties": "プロパティを隠す"
+    "failedRuns_other": "{{count}} 件のタスクの実行に失敗"
   },
   "resource": {
     "title": "リソース",
@@ -101,7 +106,8 @@
     "removeHint": "以降の実行ではこのリソースは使われません。元に戻せないため、使う場合は再度追加してください。",
     "lastFailure": "前回の取得に失敗：{{reason}}",
     "discard": "このリソースを削除",
-    "done": "完了"
+    "done": "完了",
+    "replaceHint": "この種類で保存すると、元のリソースは新しいリソースに置き換わります。"
   },
   "mode": {
     "worktree": "並列",

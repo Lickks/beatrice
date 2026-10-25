@@ -134,6 +134,22 @@ describe('ProjectsPage', () => {
     expect(await screen.findByText('page.noMatch')).toBeTruthy();
   });
 
+  it('marks rows with failed runs and digital employees at work', async () => {
+    respond('owner', {
+      '/team/v1/spaces/s1/issues?sort=updated_at&direction=desc&limit=500': {
+        issues: [
+          { id: 'i1', project_id: 'p1' },
+          { id: 'i2', project_id: 'p1' },
+        ],
+      },
+      '/team/v1/spaces/s1/runs?status=running&limit=500': [{ issue_id: 'i2', employee_id: 'e1', employee_name: 'Eve' }],
+    });
+    renderAt('/team/s1/projects');
+    // i1 最近一次运行失败，i2 有 Eve 在跑
+    expect((await screen.findByTestId('project-row-failed')).textContent).toBe('page.failed');
+    expect((await screen.findByTestId('project-row-working')).getAttribute('title')).toBe('page.workingHint');
+  });
+
   it('opens the project when a row is clicked', async () => {
     respond();
     renderAt('/team/s1/projects');
@@ -207,6 +223,7 @@ describe('ProjectDetailPage', () => {
       fixed: { project: ['p1'] },
       storageKey: 'team.issues.view.s1.project.p1',
       defaultMode: 'board',
+      collapseEmptyDefault: true,
     });
     // 顶栏只有「项目」面包屑，项目名是正文里的大标题
     expect(screen.getByRole('heading', { name: 'Tapeout' }).tagName).toBe('H2');
@@ -261,6 +278,53 @@ describe('ProjectDetailPage', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { status: 'paused' }));
   });
 
+  it('「rename project」 in the header menu edits the title in place', async () => {
+    respond('member');
+    api.patch.mockImplementation(async (_p: string, body: Record<string, unknown>) => ({ ...PROJECT, ...body }));
+    renderAt('/team/s1/projects/p1');
+    await screen.findByRole('heading', { name: 'Tapeout' });
+    fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['action.rename', 'action.pin']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'action.rename' }));
+    const input = await screen.findByLabelText('field.title');
+    fireEvent.change(input, { target: { value: 'Tapeout v3' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { title: 'Tapeout v3' }));
+  });
+
+  it('editing a resource that failed to fetch marks the culprit field; switching AWB ↔ SSH replaces the resource', async () => {
+    respond('member');
+    api.post.mockResolvedValue({ id: 'r9' });
+    api.del.mockResolvedValue({ deleted: true });
+    renderAt('/team/s1/projects/p1');
+    await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
+    const [git, ssh] = screen.getAllByTestId('project-resource');
+    fireEvent.click(within(within(git).getByTestId('resource-failure')).getByText('action.edit'));
+    const dialog = await screen.findByRole('dialog');
+    // 编辑也有四种类型
+    expect(within(dialog).getAllByRole('radio')).toHaveLength(4);
+    const url = within(dialog).getByLabelText('resource.gitUrl');
+    expect(url.getAttribute('aria-invalid')).toBe('true');
+    expect(within(dialog).getByText('resource.lastFailure')).toBeTruthy();
+    fireEvent.change(url, { target: { value: 'https://gitlab.y/chip.git' } });
+    expect(url.getAttribute('aria-invalid')).toBeNull();
+    expect(within(dialog).queryByText('resource.lastFailure')).toBeNull();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // 没出问题的 SSH 资源：不标红；换成 Git 仓库保存 = 加新的、删旧的
+    fireEvent.click(within(ssh).getByLabelText('resource.edit'));
+    const d2 = await screen.findByRole('dialog');
+    expect(within(d2).getByLabelText('resource.dir').getAttribute('aria-invalid')).toBeNull();
+    fireEvent.click(within(d2).getByRole('radio', { name: 'resource.choice.git' }));
+    expect(within(d2).getByText('resource.replaceHint')).toBeTruthy();
+    fireEvent.change(within(d2).getByLabelText('resource.gitUrl'), { target: { value: 'https://gitlab.x/new.git' } });
+    fireEvent.click(within(d2).getByText('action.save'));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/project-resources/r2'));
+    expect(api.post).toHaveBeenCalledWith('/team/v1/projects/p1/resources', { kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.x/new.git' } });
+    expect(api.post.mock.invocationCallOrder[0]).toBeLessThan(api.del.mock.invocationCallOrder[0]);
+  });
+
   it('asks before removing a resource', async () => {
     respond('member');
     api.del.mockResolvedValue({ deleted: true });
@@ -276,25 +340,36 @@ describe('ProjectDetailPage', () => {
 
   it('folds the properties sidebar (remembered), keeping progress and failed runs under the title', async () => {
     respond('member');
-    localStorage.removeItem('team.project.aside');
+    localStorage.removeItem('team.project.asideHidden');
     renderAt('/team/s1/projects/p1');
     await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
     expect(screen.queryByTestId('project-summary')).toBeNull();
-    fireEvent.click(screen.getByLabelText('detail.hideProperties'));
+    // 页头只有一个开属性栏的按钮
+    const toggle = screen.getByRole('button', { name: 'settings.properties' });
+    expect(screen.queryByLabelText(/Properties/)).toBeNull();
+    fireEvent.click(toggle);
     expect(screen.queryByTestId('project-resource')).toBeNull();
     expect(screen.getByTestId('project-summary')).toBeTruthy();
     expect(await screen.findByTestId('project-failed-runs')).toBeTruthy();
-    expect(localStorage.getItem('team.project.aside')).toBe('0');
-    fireEvent.click(screen.getByLabelText('detail.showProperties'));
+    expect(localStorage.getItem('team.project.asideHidden')).toBe('1');
+    fireEvent.click(toggle);
     await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
-    expect(localStorage.getItem('team.project.aside')).toBe('1');
+    expect(localStorage.getItem('team.project.asideHidden')).toBe('0');
   });
 
   it('lets owners delete after confirming', async () => {
     respond('owner');
     api.del.mockResolvedValue({ deleted: true });
     renderAt('/team/s1/projects/p1');
-    fireEvent.click(await screen.findByLabelText('action.deleteProject'));
+    await screen.findByRole('heading', { name: 'Tapeout' });
+    // 页头是「置顶 + ⋮」，⋮ 和列表行同一份菜单
+    fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual([
+      'action.rename',
+      'action.pin',
+      'action.deleteProject',
+    ]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'action.deleteProject' }));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/projects/p1'));
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects'));
   });

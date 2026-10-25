@@ -1,11 +1,12 @@
 /**
  * 项目与项目资源：类型、常量、共用数据钩子（接口见 server/control-plane/awb_cp/team/projects.py）。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { teamApi } from '../api';
 import { useTeamEvents } from '../events';
 import type { TeamRun } from '../issues/types';
+import { useFailedRuns, useWorkingRuns } from '../issues/useIssues';
 
 export const PROJECT_STATUSES = ['planned', 'in_progress', 'paused', 'completed', 'cancelled'] as const;
 export const PROJECT_PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'] as const;
@@ -183,4 +184,59 @@ export function resourceFailure(res: ResourceInput, runs: TeamRun[]): TeamRun | 
   return runs
     .filter((r) => r.failure_reason === 'environment_prepare_failed' && r.error && matches(r.error))
     .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))[0];
+}
+
+export interface ProjectRunSignal {
+  /** 最近一次运行失败的任务数（和任务页「运行失败」同口径） */
+  failed: number;
+  /** 正在这个项目的任务上干活的数字员工（去重） */
+  working: string[];
+}
+
+/**
+ * 项目列表每一行的运行信号：哪些项目有任务运行失败、有数字员工在干活。服务端不按项目汇总，
+ * 这里用空间的运行（useFailedRuns / useWorkingRuns）加上任务所属项目拼出来。
+ */
+export function useProjectRunSignals(spaceId: string): Map<string, ProjectRunSignal> {
+  const failedRuns = useFailedRuns(spaceId);
+  const working = useWorkingRuns(spaceId);
+  const [projectOf, setProjectOf] = useState<Map<string, string>>(new Map());
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const load = useCallback(() => {
+    if (!spaceId) return;
+    // ponytail: 只看最近更新的 500 条任务属于哪个项目，更早的任务算不进来；要准就让服务端按项目给计数
+    teamApi
+      .get<{ issues: Array<{ id: string; project_id: string | null }> }>(
+        `/team/v1/spaces/${spaceId}/issues?sort=updated_at&direction=desc&limit=500`,
+      )
+      .then((r) => setProjectOf(new Map((r?.issues ?? []).flatMap((i) => (i.project_id ? [[i.id, i.project_id] as const] : [])))))
+      .catch(() => setProjectOf(new Map()));
+  }, [spaceId]);
+  useEffect(load, [load]);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+  useTeamEvents((e) => {
+    if (e.type !== 'reset' && !e.type.startsWith('issue:')) return;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(load, 300);
+  });
+  return useMemo(() => {
+    const out = new Map<string, ProjectRunSignal>();
+    const at = (issueId: string) => {
+      const project = projectOf.get(issueId);
+      if (!project) return null;
+      if (!out.has(project)) out.set(project, { failed: 0, working: [] });
+      return out.get(project)!;
+    };
+    for (const id of failedRuns.keys()) {
+      const s = at(id);
+      if (s) s.failed += 1;
+    }
+    for (const [id, names] of working.byIssue) {
+      const s = at(id);
+      if (s) for (const n of names) if (!s.working.includes(n)) s.working.push(n);
+    }
+    return out;
+  }, [projectOf, failedRuns, working]);
 }

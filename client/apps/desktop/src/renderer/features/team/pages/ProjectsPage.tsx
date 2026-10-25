@@ -1,24 +1,17 @@
 /**
  * 项目列表（照 Multica projects-page）：页头照 Solo 自动化页（图标、大标题、个数、右侧「新建项目」），整栏垫 team-pane；
  * 表格（名称 | 优先级 | 状态 | 进度 | 负责人 | 任务数 | 创建时间），窄了先收起创建时间、任务数，再窄收起负责人；
- * 搜索；行菜单和 Solo 侧栏项目菜单同一套说法（置顶项目 / 重命名项目 / 删除项目）；没有项目时是图标 + 「新建项目」。
+ * 名称后面标出运行信号：红色「运行失败 N」、「N 个在工作」（不用点进去就知道哪个项目出了问题、哪个有人在干活）；
+ * 搜索；行菜单（ProjectMenu，和详情页头同一份）和 Solo 侧栏项目菜单同一套说法；没有项目时是图标 + 「新建项目」。
  */
-import { EllipsisVertical, FolderKanban, Pin, Plus, Search } from 'lucide-react';
+import { AlertTriangle, FolderKanban, Pin, Plus, Search } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
 
 import { qs, teamApi } from '../api';
 import { TeamPage } from '../components/TeamPage';
@@ -30,7 +23,46 @@ import { teamPath, useTeamSpaceId } from '../nav';
 import { ProgressBar } from '../projects/controls';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 import { ProjectIcon, ProjectStatusIcon } from '../projects/pickers';
-import { type TeamProject, actorName, canDeleteProject, usePinnedProjects, useSpaceActors } from '../projects/model';
+import { ProjectMenu } from '../projects/ProjectMenu';
+import {
+  type ProjectRunSignal,
+  type TeamProject,
+  actorName,
+  canDeleteProject,
+  usePinnedProjects,
+  useProjectRunSignals,
+  useSpaceActors,
+} from '../projects/model';
+
+/** 名称后面的运行信号：红色「⚠ 运行失败 N」、跳动圆点 +「N 个在工作」 */
+function RunSignals({ signal }: { signal?: ProjectRunSignal }) {
+  const { t } = useTranslation('teamProjects');
+  if (!signal) return null;
+  return (
+    <>
+      {signal.failed > 0 && (
+        <span
+          className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-[var(--error-bg)] px-1.5 text-xs font-medium text-[var(--error-fg)]"
+          title={t('page.failedHint', { count: signal.failed })}
+          data-testid="project-row-failed"
+        >
+          <AlertTriangle className="h-3 w-3" aria-hidden />
+          {t('page.failed', { count: signal.failed })}
+        </span>
+      )}
+      {signal.working.length > 0 && (
+        <span
+          className="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)] px-2 text-xs font-medium text-[var(--warning-accent)]"
+          title={t('page.workingHint', { names: signal.working.join('、') })}
+          data-testid="project-row-working"
+        >
+          <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
+          {t('page.working', { count: signal.working.length })}
+        </span>
+      )}
+    </>
+  );
+}
 
 /** 表格宽度不到这些值时收起次要列 */
 const SHOW_META_WIDTH = 760;
@@ -82,6 +114,7 @@ export function ProjectsPage() {
   const confirm = useOptionalConfirmDialog();
   const { actors, role } = useSpaceActors(spaceId);
   const { pinned, toggle } = usePinnedProjects(spaceId);
+  const signals = useProjectRunSignals(spaceId);
   const [projects, setProjects] = useState<TeamProject[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [query, setQuery] = useState('');
@@ -215,6 +248,7 @@ export function ProjectsPage() {
                                 </span>
                               )}
                               {pinned.has(p.id) && <Pin size={12} className="shrink-0 text-[var(--text-tertiary)]" fill="currentColor" />}
+                              <RunSignals signal={signals.get(p.id)} />
                             </span>
                           </td>
                           <td className={td}>
@@ -247,37 +281,12 @@ export function ProjectsPage() {
                           {showMeta && <td className={`${td} tabular-nums`}>{p.issue_count}</td>}
                           {showMeta && <td className={`${td} text-[var(--text-secondary)]`}>{new Date(p.created_at).toLocaleDateString()}</td>}
                           <td className="pr-1" onClick={(e) => e.stopPropagation()}>
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <button
-                                  type="button"
-                                  aria-label={t('page.rowMenu')}
-                                  className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-                                >
-                                  <EllipsisVertical size={14} strokeWidth={2} />
-                                </button>
-                              </DropdownMenuTrigger>
-                              {/* 关菜单不把焦点还给 ⋮，不然「重命名项目」刚出来的输入框会立刻失焦 */}
-                              <DropdownMenuContent align="end" className="min-w-[160px]" onCloseAutoFocus={(e) => e.preventDefault()}>
-                                <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => setTimeout(() => setRenaming(p.id))}>
-                                  {t('action.rename')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  className={MENU_ITEM_CLASS}
-                                  onSelect={() => void toggle(p.id).catch((e: Error) => setError(e.message))}
-                                >
-                                  {pinned.has(p.id) ? t('action.unpin') : t('action.pin')}
-                                </DropdownMenuItem>
-                                {canDeleteProject(role) && (
-                                  <>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void remove(p)}>
-                                      {t('action.deleteProject')}
-                                    </DropdownMenuItem>
-                                  </>
-                                )}
-                              </DropdownMenuContent>
-                            </DropdownMenu>
+                            <ProjectMenu
+                              pinned={pinned.has(p.id)}
+                              onRename={() => setRenaming(p.id)}
+                              onTogglePin={() => void toggle(p.id).catch((e: Error) => setError(e.message))}
+                              onDelete={canDeleteProject(role) ? () => void remove(p) : undefined}
+                            />
                           </td>
                         </tr>
                       );
