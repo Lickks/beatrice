@@ -146,7 +146,8 @@
     "another": "繼續建立",
     "done": "已建立 {{id}}",
     "open": "查看",
-    "discardDraft": "捨棄草稿"
+    "discardDraft": "捨棄草稿",
+    "restored": "已恢復上次沒提交的草稿"
   },
   "quick": {
     "title": "用數位員工建立",

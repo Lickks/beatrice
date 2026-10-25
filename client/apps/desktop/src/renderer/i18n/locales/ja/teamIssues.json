@@ -146,7 +146,8 @@
     "another": "Create another",
     "done": "Created {{id}}",
     "open": "Open",
-    "discardDraft": "Discard draft"
+    "discardDraft": "Discard draft",
+    "restored": "Restored your unsent draft"
   },
   "quick": {
     "title": "デジタル社員で作成",
