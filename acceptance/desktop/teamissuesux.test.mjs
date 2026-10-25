@@ -1,4 +1,4 @@
-// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271。
+// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277 ~ D-281、D-291。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -312,3 +312,63 @@ test(acc.case('D-281', '新建任务切到「用数字员工创建」：写一�
     await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
   }
 });
+
+/** 描述里的块结构：段落、列表项、代码块各一条（列表项里的 <p> 不另算），再加行内代码 */
+const descriptionShape = (locator) =>
+  locator.evaluate((root) => {
+    const blocks = [...root.querySelectorAll('p, li, pre')]
+      .filter((el) => !(el.tagName === 'P' && el.parentElement?.tagName === 'LI'))
+      .map((el) => `${el.tagName.toLowerCase()}:${(el.tagName === 'LI' ? (el.firstChild?.textContent ?? '') : el.textContent ?? '').trim()}`);
+    const codes = [...root.querySelectorAll('code')].filter((el) => !el.closest('pre')).map((el) => `code:${el.textContent}`);
+    return [...blocks, ...codes];
+  });
+
+test(acc.case('D-291', '新建任务的描述所见即所得：列表、段落、代码块、行内代码存下来和详情页一致'), async () => {
+  const space = await createSpace();
+  await go(page, `#/team/${space.id}/issues`);
+  await press(newIssueButton());
+  const dialog = createDialog();
+  const title = accName('issue');
+  await dialog.getByLabel('标题', { exact: true }).fill(title);
+  const editor = dialog.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
+  await press(editor);
+  const enter = async (n = 1) => {
+    for (let i = 0; i < n; i++) await page.keyboard.press('Enter');
+  };
+  await page.keyboard.type('要检查：');
+  await enter();
+  await page.keyboard.type('- 列表视图');
+  await enter();
+  await page.keyboard.type('- 看板拖拽');
+  await enter(2);
+  await page.keyboard.type('命令示例：`bun run`');
+  await enter();
+  await page.keyboard.type('第二段');
+  await enter();
+  await page.keyboard.type('```');
+  await enter();
+  await page.keyboard.type('git fetch');
+  await enter(3);
+  await page.keyboard.type('收尾');
+
+  const expected = ['p:要检查：', 'li:列表视图', 'li:看板拖拽', 'p:命令示例：bun run', 'p:第二段', 'pre:git fetch', 'p:收尾', 'code:bun run'];
+  assert.deepEqual(await descriptionShape(editor), expected, '弹窗里的描述结构不对');
+  assert.equal(await editor.locator('ul ul').count(), 0, '列表项里又打「- 」多出了一层圆点');
+
+  await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+  const [created] = await until(async () => {
+    const list = await findIssues(space, title);
+    return list.length && list;
+  }, `任务「${title}」没建出来`);
+  assert.equal(
+    created.description,
+    '要检查：\n- 列表视图\n- 看板拖拽\n\n命令示例：`bun run`\n\n第二段\n\n```\ngit fetch\n```\n\n收尾',
+    '存下来的描述 Markdown 不对',
+  );
+  await go(page, `#/team/${space.id}/issues/${created.id}`);
+  const description = page.getByRole('button', { name: '编辑描述', exact: true });
+  await description.locator('pre').waitFor();
+  assert.deepEqual(await descriptionShape(description), expected, '详情页描述的结构和弹窗里不一样');
+});
+
