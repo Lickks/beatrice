@@ -1,0 +1,192 @@
+// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271。
+// 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
+import assert from 'node:assert/strict';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+
+let page;
+let me;
+const cleanups = [];
+
+async function api(method, path, { token = me?.token, body } = {}) {
+  const res = await fetch(`${CP_URL}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.error) throw new Error(`${method} ${path} 失败: ${res.status} ${JSON.stringify(json).slice(0, 300)}`);
+  return json.result;
+}
+
+async function login(username, password) {
+  const r = await api('POST', '/auth/login', { token: null, body: { username, password } });
+  return { token: String(r.node_token), userId: String(r.user.id) };
+}
+
+async function createSpace() {
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
+  cleanups.push(() => api('DELETE', `/team/v1/spaces/${space.id}`));
+  return space;
+}
+
+/** 数字员工：Access 整个团队空间；收尾删它的 AI 账号和节点数据（删空间在它之后跑）。 */
+async function createEmployee(space) {
+  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+  });
+  cleanups.unshift(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: emp.username });
+  });
+  return emp;
+}
+
+const createIssue = (space, body) => api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue'), ...body } });
+const findIssues = async (space, q) => (await api('GET', `/team/v1/spaces/${space.id}/issues?q=${encodeURIComponent(q)}`)).issues;
+
+async function until(pred, label, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    last = await pred();
+    if (last) return last;
+    await page.waitForTimeout(250);
+  }
+  assert.fail(label);
+}
+
+const modeRadio = (name) => page.getByRole('radio', { name, exact: true });
+const newIssueButton = () => page.getByRole('main').getByRole('button', { name: '新建任务', exact: true });
+const createDialog = () => page.getByRole('dialog', { name: '新建任务' });
+
+async function chooseInDisplay(group, option) {
+  await press(page.getByRole('button', { name: '显示', exact: true }));
+  await press(page.getByRole('radiogroup', { name: group, exact: true }).getByRole('radio', { name: option, exact: true }));
+  await page.keyboard.press('Escape');
+}
+
+before(async () => {
+  ({ page } = await app());
+  me = await login(USER, PASSWORD);
+});
+after(async () => {
+  const errors = [];
+  for (const fn of cleanups) {
+    try {
+      await fn();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  try {
+    if (page) await go(page, '#/cc-agent');
+  } finally {
+    await detach();
+  }
+  if (errors.length) throw new AggregateError(errors, '收尾失败');
+});
+
+test(acc.case('D-268', '列表：空分组默认收起；在分组标题「+」里新建，任务落在这一组并提示已创建'), async () => {
+  const space = await createSpace();
+  const todo = await createIssue(space, { status: 'todo' });
+  await go(page, `#/team/${space.id}/issues`);
+  await page.locator(`[data-issue-id="${todo.id}"]`).waitFor();
+
+  const started = page.locator('section[data-status="in_progress"]');
+  const toggle = started.locator('header button[aria-expanded]');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false', '空的「进行中」分组没有默认收起');
+  assert.equal(await page.locator('section[data-status="todo"] header button[aria-expanded]').getAttribute('aria-expanded'), 'true');
+
+  await press(started.getByRole('button', { name: '在「进行中」里新建任务', exact: true }));
+  const title = accName('issue');
+  await createDialog().getByLabel('标题', { exact: true }).fill(title);
+  await press(createDialog().getByRole('button', { name: '创建任务', exact: true }));
+  await createDialog().waitFor({ state: 'detached' });
+  await page.getByText(/^已创建 /).first().waitFor();
+  const [created] = await until(async () => {
+    const list = await findIssues(space, title);
+    return list.length && list;
+  }, `任务「${title}」没建出来`);
+  assert.equal(created.status, 'in_progress', '在「进行中」分组里新建的任务状态不是进行中');
+  await started.locator(`[data-issue-id="${created.id}"]`).waitFor();
+});
+
+test(acc.case('D-269', '新建任务：按 Esc 关掉再打开，标题还在；开「继续创建」建完对话框不关、标题清空'), async () => {
+  const space = await createSpace();
+  await go(page, `#/team/${space.id}/issues`);
+  const title = accName('issue');
+  await press(newIssueButton());
+  await createDialog().getByLabel('标题', { exact: true }).fill(title);
+  await page.keyboard.press('Escape');
+  await createDialog().waitFor({ state: 'detached' });
+
+  await press(newIssueButton());
+  const input = createDialog().getByLabel('标题', { exact: true });
+  assert.equal(await input.inputValue(), title, 'Esc 关掉后再打开，草稿标题丢了');
+  await press(createDialog().getByRole('switch', { name: '继续创建' }));
+  await press(createDialog().getByRole('button', { name: '创建任务', exact: true }));
+  await until(async () => (await findIssues(space, title)).length === 1, `任务「${title}」没建出来`);
+  await until(async () => (await input.inputValue()) === '', '继续创建：建完后标题没有清空');
+  assert.ok(await createDialog().isVisible(), '继续创建：建完后对话框关掉了');
+  await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
+  await createDialog().waitFor({ state: 'detached' });
+});
+
+test(acc.case('D-270', '派给数字员工的确认框：点名指派给谁，只有「暂不开始」「开始」和右上角 ×，点 × 不建任务'), async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space);
+  await go(page, `#/team/${space.id}/issues`);
+  const title = accName('issue');
+  await press(newIssueButton());
+  await createDialog().getByLabel('标题', { exact: true }).fill(title);
+  await press(createDialog().getByRole('button', { name: '负责人', exact: true }));
+  await press(page.getByRole('option', { name: new RegExp(emp.name) }));
+  await press(createDialog().getByRole('button', { name: '创建任务', exact: true }));
+
+  const confirm = page.getByRole('alertdialog');
+  await confirm.getByText('确认指派？', { exact: true }).waitFor();
+  await confirm.locator('strong', { hasText: emp.name }).waitFor();
+  const buttons = await confirm.getByRole('button').allInnerTexts();
+  assert.deepEqual(buttons.map((b) => b.trim()).filter(Boolean).sort(), ['开始', '暂不开始'].sort(), `确认框按钮不对：${buttons}`);
+  await confirm.getByRole('button', { name: '关闭', exact: true }).waitFor();
+  await press(confirm.getByRole('button', { name: '关闭', exact: true }));
+  await confirm.waitFor({ state: 'detached' });
+  await page.waitForTimeout(1000);
+  assert.equal((await findIssues(space, title)).length, 0, '点了 × 却建了任务');
+  assert.ok(await createDialog().isVisible(), '点了 × 后新建对话框不该关');
+  await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
+});
+
+test(acc.case('D-271', '看板卡片底部是负责人全名、空列也在、列菜单能隐藏列；列表能按负责人分组；Esc 清掉多选'), async () => {
+  const space = await createSpace();
+  const members = await api('GET', `/team/v1/spaces/${space.id}/members`);
+  const mine = members.find((m) => String(m.user_id) === me.userId);
+  const myName = mine.display_name || mine.username;
+  const issue = await createIssue(space, { status: 'todo', assignee_type: 'member', assignee_id: me.userId });
+  await go(page, `#/team/${space.id}/issues`);
+  await press(modeRadio('看板'));
+
+  const card = page.locator(`[data-issue-id="${issue.id}"]`);
+  await card.getByText(myName, { exact: true }).waitFor();
+  const done = page.getByRole('region', { name: '已完成', exact: true });
+  await done.waitFor();
+  await done.getByRole('button', { name: '「已完成」列操作' }).click(); // radix 菜单用真实点击打开
+  await press(page.getByRole('menuitem', { name: '隐藏此列', exact: true }));
+  await done.waitFor({ state: 'detached' });
+  await press(page.getByRole('button', { name: '显示', exact: true }));
+  await page.getByRole('checkbox', { name: '已完成', exact: true }).check();
+  await page.keyboard.press('Escape');
+  await done.waitFor();
+
+  await press(modeRadio('列表'));
+  await chooseInDisplay('分组', '负责人');
+  await page.locator(`section[data-group="member:${me.userId}"]`).locator(`[data-issue-id="${issue.id}"]`).waitFor();
+  await chooseInDisplay('分组', '状态');
+
+  await page.getByRole('checkbox', { name: `选中 ${issue.identifier}`, exact: true }).check();
+  const bar = page.getByRole('toolbar', { name: '批量操作' });
+  await bar.getByText('已选 1 条').waitFor();
+  await page.locator('body').press('Escape');
+  await bar.waitFor({ state: 'detached' });
+});
