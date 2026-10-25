@@ -182,6 +182,7 @@ def test_archive_transfers_issues_and_autopilots_to_leader() -> None:
         row = s.get(tm.TeamAutopilot, ap)
         assert (row.assignee_type, row.assignee_id) == ("employee", lead)
     assert e.call("GET", f"/spaces/{e.space}/squads") == []
+    assert [x["id"] for x in e.call("GET", f"/spaces/{e.space}/squads?include_archived=true")] == [sq]
     assert e.raw("DELETE", f"/squads/{sq}", e.bob).json()["code"] == "team_squad_archived"
     assert e.raw("PATCH", f"/squads/{sq}", e.bob, json={"name": "x"}).json()["code"] == "team_squad_archived"
     assert e.raw("POST", f"/spaces/{e.space}/issues", json={"title": "x", "assignee_type": "squad",

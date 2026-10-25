@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -165,10 +165,11 @@ def _touch(session: Session, squad: tm.TeamSquad, user_id: str, event: str = "sq
 # ---------------------------------------------------------------------------
 
 
-def list_squads(session: Session, space_id: str) -> list[dict[str, Any]]:
-    rows = session.scalars(select(tm.TeamSquad).where(tm.TeamSquad.space_id == space_id,
-                                                      tm.TeamSquad.archived_at.is_(None))
-                           .order_by(tm.TeamSquad.created_at))
+def list_squads(session: Session, space_id: str, include_archived: bool = False) -> list[dict[str, Any]]:
+    query = select(tm.TeamSquad).where(tm.TeamSquad.space_id == space_id)
+    if not include_archived:
+        query = query.where(tm.TeamSquad.archived_at.is_(None))
+    rows = session.scalars(query.order_by(tm.TeamSquad.created_at))
     return [squad_view(session, s) for s in rows]
 
 
@@ -744,10 +745,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     register_tools(ctx)
 
     @router.get("/v1/spaces/{space_id}/squads")
-    def list_route(space_id: str, user: dict = Depends(current_user)) -> Any:
+    def list_route(space_id: str, include_archived: bool = Query(default=False),
+                   user: dict = Depends(current_user)) -> Any:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            return ok(list_squads(session, space_id))
+            return ok(list_squads(session, space_id, include_archived))
 
     @router.post("/v1/spaces/{space_id}/squads")
     def create_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
