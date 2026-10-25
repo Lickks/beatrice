@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn(), upload: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
+const confirmThree = vi.hoisted(() => vi.fn(async () => 'cancel'));
 const navigate = vi.hoisted(() => vi.fn());
 
 vi.mock('react-i18next', () => ({
@@ -16,7 +17,7 @@ vi.mock('react-router-dom', async (orig) => ({
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:alice' } }) }));
 vi.mock('../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u-alice', username: 'alice', display_name: 'alice' }) }));
-vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm, confirmThree }) }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
@@ -51,6 +52,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
   confirm.mockClear();
+  confirmThree.mockReset();
   navigate.mockClear();
 });
 
@@ -61,10 +63,13 @@ afterEach(() => {
 
 describe('SkillsPage', () => {
   it('lists skills with source and attached count, filters, and opens a row', async () => {
-    api.get.mockResolvedValue([SKILL, { ...SKILL, id: 'sk2', name: 'lint', description: '', employee_count: 0,
-      origin: { type: 'runtime_local' } }]);
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/employees')
+      ? [{ id: 'e1', name: 'Eve', avatar: '', skills: [{ id: 'sk1' }] }, { id: 'e2', name: 'Bob', avatar: '', skills: [] }]
+      : [SKILL, { ...SKILL, id: 'sk2', name: 'lint', description: '', employee_count: 0, origin: { type: 'runtime_local' } }]));
     render(<MemoryRouter><SkillsPage /></MemoryRouter>);
     expect(await screen.findByText('review')).toBeTruthy();
+    expect(await screen.findByText('Eve')).toBeTruthy();  // 挂了它的数字员工写名字，没挂的写 0
+    expect(screen.getByRole('cell', { name: '0' })).toBeTruthy();
     expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/skills');
     expect(screen.getByText('origin.manual')).toBeTruthy();
     expect(screen.getByText('origin.runtime_local')).toBeTruthy();
@@ -86,7 +91,9 @@ describe('CreateSkillDialog', () => {
     const onCreated = vi.fn();
     api.post.mockResolvedValue(DETAIL);
     render(<CreateSkillDialog open onOpenChange={() => {}} spaceId="s1" onCreated={onCreated} />);
+    expect(screen.getByText('create.subtitle')).toBeTruthy();
     fireEvent.click(screen.getByText('create.manual.title'));
+    expect((screen.getByLabelText('fields.content') as HTMLTextAreaElement).value).toBe('create.manual.template');
     fireEvent.change(screen.getByLabelText('fields.name'), { target: { value: ' review ' } });
     fireEvent.change(screen.getByLabelText('fields.content'), { target: { value: '# Do it' } });
     fireEvent.click(screen.getByText('create.manual.submit'));
@@ -159,23 +166,31 @@ describe('CreateSkillDialog', () => {
 
 describe('SkillDetailPage', () => {
   function renderDetail() {
-    return render(
-      <MemoryRouter initialEntries={['/team/s1/skills/sk1']}>
-        <Routes><Route path="/team/:spaceId/skills/:skillId" element={<SkillDetailPage />} /></Routes>
-      </MemoryRouter>,
+    // 详情页用 useBlocker 拦「有没保存的修改就离开」，要数据路由
+    const router = createMemoryRouter(
+      [{ path: '/team/:spaceId/skills/:skillId', element: <SkillDetailPage /> }, { path: '*', element: <p>left</p> }],
+      { initialEntries: ['/team/s1/skills/sk1'] },
     );
+    render(<RouterProvider router={router} />);
+    return router;
   }
 
   it('edits SKILL.md and a supporting file, and toggles an attached employee', async () => {
     api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1' ? DETAIL : []));
     api.put.mockResolvedValue({ ...DETAIL, content: '# v2' });
     renderDetail();
+    await screen.findByRole('radio', { name: 'detail.raw' });
+    fireEvent.click(screen.getByRole('radio', { name: 'detail.raw' }));
     const editor = await screen.findByLabelText('SKILL.md');
     fireEvent.change(editor, { target: { value: '# v2' } });
     fireEvent.click(screen.getAllByText('detail.save')[0]);
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/skills/sk1', { content: '# v2' }));
 
-    fireEvent.click(screen.getByText('refs/a.md', { selector: 'span' }));
+    fireEvent.click(screen.getByText('refs'));  // 目录收起再展开
+    expect(screen.queryByTitle('refs/a.md')).toBeNull();
+    fireEvent.click(screen.getByText('refs'));
+    fireEvent.click(screen.getByTitle('refs/a.md'));
+    fireEvent.click(await screen.findByRole('radio', { name: 'detail.raw' }));
     fireEvent.change(await screen.findByLabelText('refs/a.md'), { target: { value: 'B' } });
     fireEvent.click(screen.getAllByText('detail.save')[0]);
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/skills/sk1/files', { path: 'refs/a.md', content: 'B' }));
@@ -183,6 +198,39 @@ describe('SkillDetailPage', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'detail.enabledFor' }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/employees/e1/skills/sk1/enabled', { enabled: false }));
     expect(screen.getByText('detail.refresh')).toBeTruthy();  // GitHub 来源可从来源更新
+  });
+
+  it('shows rendered Markdown first and guards unsaved edits on file switch and leaving', async () => {
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1' ? DETAIL : []));
+    api.put.mockResolvedValue({});
+    const router = renderDetail();
+    expect(await screen.findByText('# Review')).toBeTruthy();  // 默认是预览
+    expect(screen.queryByLabelText('SKILL.md')).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'detail.raw' }));
+    fireEvent.change(screen.getByLabelText('SKILL.md'), { target: { value: '# Draft' } });
+    expect(screen.getByTitle('detail.unsaved')).toBeTruthy();  // 文件名后的 ●
+
+    // 切文件：选「继续编辑」留在原处，草稿还在
+    confirmThree.mockResolvedValueOnce('confirm');
+    fireEvent.click(screen.getByTitle('refs/a.md'));
+    await waitFor(() => expect(confirmThree).toHaveBeenCalledTimes(1));
+    expect((screen.getByLabelText('SKILL.md') as HTMLTextAreaElement).value).toBe('# Draft');
+
+    // 离开页面：选「放弃修改」就走
+    confirmThree.mockResolvedValueOnce('tertiary');
+    await act(() => router.navigate('/elsewhere'));
+    expect(await screen.findByText('left')).toBeTruthy();
+  });
+
+  it('saves the open file with Ctrl+S', async () => {
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1' ? DETAIL : []));
+    api.put.mockResolvedValue({ ...DETAIL, content: '# v3' });
+    renderDetail();
+    fireEvent.click(await screen.findByRole('radio', { name: 'detail.raw' }));
+    fireEvent.change(screen.getByLabelText('SKILL.md'), { target: { value: '# v3' } });
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/skills/sk1', { content: '# v3' }));
+    expect(await screen.findByRole('status')).toBeTruthy();  // 保存按钮旁的「✓ 已保存」
   });
 
   it('is read-only for members who cannot manage it', async () => {
@@ -260,11 +308,8 @@ describe('Skill labels, bulk update and workspace skills', () => {
       return [];
     });
     api.del.mockResolvedValue([]);
-    render(
-      <MemoryRouter initialEntries={['/team/s1/skills/sk1']}>
-        <Routes><Route path="/team/:spaceId/skills/:skillId" element={<SkillDetailPage />} /></Routes>
-      </MemoryRouter>,
-    );
+    render(<RouterProvider router={createMemoryRouter(
+      [{ path: '/team/:spaceId/skills/:skillId', element: <SkillDetailPage /> }], { initialEntries: ['/team/s1/skills/sk1'] })} />);
     fireEvent.click(await screen.findByRole('button', { name: 'labels.remove' }));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/skills/sk1/labels/l1'));
   });

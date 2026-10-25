@@ -1,10 +1,10 @@
 /**
- * 新建 Skill（照 Multica create-skill-dialog）：先选方式——手动创建 / 从本机导入（文件夹或 .zip / .skill）/
+ * 新建 Skill（照 Multica create-skill-dialog）：右上角 ×、标题下一句说明，先选方式——手动创建 / 从本机导入（文件夹或 .zip / .skill）/
  * 从 URL 导入（GitHub、Skills.sh、ClawHub）/ 从数字员工工位复制。导入撞名时就地给出
  * 覆盖（仅创建者）/ 另存为新名称 / 跳过。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowLeft, Download, FolderOpen, HardDrive, Plus } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Download, FolderOpen, HardDrive, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -71,17 +71,31 @@ export function CreateSkillDialog({
         <Dialog.Content
           className="modal-panel fixed inset-0 z-[10000] m-auto h-fit max-h-[calc(100vh-64px)] w-[520px] max-w-[calc(100vw-32px)] overflow-auto p-5"
           style={WINDOW_NO_DRAG_STYLE}
-          aria-describedby={undefined}
+          {...(method === 'chooser' ? {} : { 'aria-describedby': undefined })}
         >
-          <Dialog.Title className="flex items-center gap-2 text-lg font-medium">
-            {method !== 'chooser' && (
-              <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('create.back')}
-                onClick={() => setMethod('chooser')}>
-                <ArrowLeft size={14} />
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <Dialog.Title className="flex items-center gap-2 text-lg font-medium">
+                {method !== 'chooser' && (
+                  <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('create.back')}
+                    onClick={() => setMethod('chooser')}>
+                    <ArrowLeft size={14} />
+                  </Button>
+                )}
+                {t(method === 'chooser' ? 'create.title' : `create.${method}.title`)}
+              </Dialog.Title>
+              {method === 'chooser' && (
+                <Dialog.Description className="mt-1 text-13 text-[var(--text-secondary)]">
+                  {t('create.subtitle')}
+                </Dialog.Description>
+              )}
+            </div>
+            <Dialog.Close asChild>
+              <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('create.close')}>
+                <X size={14} />
               </Button>
-            )}
-            {t(method === 'chooser' ? 'create.title' : `create.${method}.title`)}
-          </Dialog.Title>
+            </Dialog.Close>
+          </div>
           <div className="mt-4">
             {method === 'chooser' && <Chooser onPick={setMethod} />}
             {method === 'manual' && <ManualForm {...props} />}
@@ -110,13 +124,16 @@ function Chooser({ onPick }: { onPick: (m: Method) => void }) {
           key={key}
           type="button"
           onClick={() => onPick(key)}
-          className="flex items-start gap-3 rounded-lg border border-[var(--border-default)] p-3 text-left hover:bg-[var(--surface-hover)]"
+          className="flex items-center gap-3 rounded-xl border border-[var(--border-default)] p-3 text-left transition-colors hover:bg-[var(--surface-hover)]"
         >
-          <span className="mt-0.5 text-muted-foreground">{icon}</span>
-          <span className="min-w-0">
-            <span className="block text-13 font-medium">{t(`create.${key}.title`)}</span>
-            <span className="block text-12 text-muted-foreground">{t(`create.${key}.hint`)}</span>
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--settings-btn-secondary-bg)] text-[var(--text-secondary)]">
+            {icon}
           </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-13 font-medium text-[var(--text-primary)]">{t(`create.${key}.title`)}</span>
+            <span className="block text-12 text-[var(--text-secondary)]">{t(`create.${key}.hint`)}</span>
+          </span>
+          <ChevronRight size={16} className="shrink-0 text-[var(--text-tertiary)]" />
         </button>
       ))}
     </div>
@@ -151,7 +168,8 @@ function ManualForm({ spaceId, onDone, onCancel }: FormProps) {
   const { t } = useTranslation('teamSkills');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [content, setContent] = useState('');
+  // 照 Multica 文档预填 SKILL.md 该写的几项，空着建不了
+  const [content, setContent] = useState(() => t('create.manual.template'));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -181,13 +199,13 @@ function ManualForm({ spaceId, onDone, onCancel }: FormProps) {
         </FormField>
         <FormField label={t('fields.content')}>
           {(control) => (
-            <Textarea {...control} className="min-h-40 font-mono text-12" value={content} onChange={setContent}
+            <Textarea {...control} className="min-h-60 font-mono text-12" value={content} onChange={setContent}
               placeholder={t('create.manual.contentPlaceholder')} />
           )}
         </FormField>
       </div>
       <ErrorLine text={error} />
-      <Footer onCancel={onCancel} submit={() => void submit()} busy={busy} disabled={!name.trim()}
+      <Footer onCancel={onCancel} submit={() => void submit()} busy={busy} disabled={!name.trim() || !content.trim()}
         label={t('create.manual.submit')} />
     </>
   );

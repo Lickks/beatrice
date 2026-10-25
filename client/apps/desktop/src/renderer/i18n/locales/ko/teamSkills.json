@@ -42,11 +42,12 @@
     "back": "Back",
     "manual": {
       "title": "Create manually",
-      "hint": "Start from a blank SKILL.md.",
+      "hint": "Start SKILL.md from a template.",
       "nameHint": "Unique in this team space.",
       "contentPlaceholder": "When to use this skill, what to check first, the steps, how to deliver results…",
       "submit": "Create",
-      "created": "Skill created"
+      "created": "Skill created",
+      "template": "## When to use\n\nWhen this skill applies.\n\n## Check before starting\n\n- \n\n## Steps\n\n1. \n\n## Deliverable\n\nHow results should be handed in.\n\n## When to stop and ask\n\nSituations where the agent should stop and check with a person.\n"
     },
     "local": {
       "title": "Import from this computer",
@@ -75,7 +76,9 @@
       "noneOwned": "Only digital employees you own can be copied from.",
       "empty": "No skills found in this workspace.",
       "submit": "Copy"
-    }
+    },
+    "subtitle": "Choose how to add a skill",
+    "close": "Close"
   },
   "import": {
     "created": "Imported {{name}}",
@@ -111,7 +114,22 @@
     "noEmployees": "Not attached to any digital employee yet.",
     "enabledFor": "Enabled for {{name}}",
     "detach": "Detach from {{name}}",
-    "nextRun": "Changes take effect from the next run."
+    "nextRun": "Changes take effect from the next run.",
+    "preview": "Preview",
+    "raw": "Plain text",
+    "viewMode": "View",
+    "mainFile": "Main file",
+    "supportFiles_one": "Supporting {{count}}",
+    "supportFiles_other": "Supporting {{count}}",
+    "fileCount_one": "{{count}} file",
+    "fileCount_other": "{{count}} files",
+    "employeeCount_one": "{{count}} digital employee",
+    "employeeCount_other": "{{count}} digital employees",
+    "updatedAt": "Updated {{when}}",
+    "unsaved": "Unsaved changes",
+    "emptyPreview": "Nothing here yet. Switch to Plain text to start writing.",
+    "emptyPlaceholder": "When to use this skill, what to check first, the steps, the deliverable, and when to stop and ask…",
+    "newFileHint": "Folders are fine, e.g. templates/report.md. Press Enter to create."
   },
   "employeeTab": {
     "intro": "Team space skills this digital employee uses. Disable one to pause it without detaching.",
@@ -163,5 +181,13 @@
     "updateSkipped": "{{count}} can't be updated (created by hand, copied from a workspace, or no permission) and will be skipped.",
     "updated": "Updated {{count}} skills",
     "partial": "Updated {{count}}, {{failed}} failed"
+  },
+  "count_one": "{{count}}",
+  "count_other": "{{count}}",
+  "unsaved": {
+    "title": "{{path}} has unsaved changes",
+    "body": "Your edits are not saved and will be lost. To keep them, keep editing and press Ctrl+S.",
+    "keep": "Keep editing",
+    "discard": "Discard changes"
   }
 }
