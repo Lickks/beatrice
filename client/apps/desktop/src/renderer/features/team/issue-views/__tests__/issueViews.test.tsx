@@ -746,6 +746,32 @@ describe('IssuesView list groups and empty state', () => {
     expect(screen.queryByText('hidden.show')).toBeNull();
   });
 
+  it('narrow toolbar: one row, status / priority / assignee go into 「筛选」, search is an icon; 「全部任务」 only with saved views', async () => {
+    get.mockImplementation(async (path: string) =>
+      path.includes('/issue-views') || path.includes('/pins') ? [] : { issues: [issue('a')], total: 1 },
+    );
+    // 工具栏左边那组内容 900 宽、只有 500 可用
+    const sw = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900);
+    const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
+    try {
+      render(
+        <MemoryRouter>
+          <IssuesView spaceId="s-narrow" savedViews />
+        </MemoryRouter>,
+      );
+      await screen.findByText('title a');
+      expect(screen.queryByRole('tablist', { name: 'bar' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'field.priority' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'filter.label' }));
+      expect(await screen.findByRole('button', { name: 'field.priority' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'filter.search' }));
+      expect(screen.getByRole('textbox', { name: 'filter.search' })).toBeTruthy();
+    } finally {
+      sw.mockRestore();
+      cw.mockRestore();
+    }
+  });
+
   it('shows the given empty state only when there are no issues and no filters', async () => {
     renderView(<p>acc-empty</p>);
     await screen.findByText('acc-empty');

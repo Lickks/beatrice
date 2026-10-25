@@ -94,11 +94,14 @@ export function DisplayMenu({
   config,
   onConfig,
   columns,
+  compact = false,
 }: {
   config: ViewConfig;
   onConfig: (patch: Partial<ViewConfig>) => void;
   /** 看板 / 列表的状态列（隐藏列设置用） */
   columns: TeamStatus[];
+  /** 工具栏放不下时只留图标 */
+  compact?: boolean;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const ti = useTranslation('teamIssues').t;
@@ -118,10 +121,12 @@ export function DisplayMenu({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]"
+          aria-label={t('display.label')}
+          title={compact ? t('display.label') : undefined}
+          className="flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]"
         >
           <SlidersVertical className="h-3.5 w-3.5" />
-          {t('display.label')}
+          {!compact && t('display.label')}
         </button>
       </PopoverTrigger>
       <PopoverContent

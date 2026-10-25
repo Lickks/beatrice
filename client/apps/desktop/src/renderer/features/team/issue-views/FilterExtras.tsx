@@ -291,10 +291,13 @@ export function WorkingToggle({
   on,
   onChange,
   employees = [],
+  compact = false,
 }: {
   on: boolean;
   onChange: (v: boolean) => void;
   employees?: { id: string; name: string }[];
+  /** 工具栏放不下时只留图标和人数 */
+  compact?: boolean;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const busy = employees.length > 0;
@@ -327,7 +330,7 @@ export function WorkingToggle({
         ) : (
           <Bot className="h-3 w-3" />
         )}
-        {text}
+        {compact ? employees.length : text}
       </span>
     </button>
   );
