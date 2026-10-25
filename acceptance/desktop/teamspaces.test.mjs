@@ -1,5 +1,6 @@
 // Team · 团队空间与成员：D-204 新建团队空间后切进去；D-205 设置·成员；D-206 设置·通用改名称和任务前缀；
-// D-289 中文名称生成 URL 时提示手动确认；D-369 设置·标签；D-370 设置·属性；D-371 设置导航分组与窄窗口横排。
+// D-289 中文名称生成 URL 时提示手动确认；D-369 设置·标签；D-370 设置·属性；D-371 设置导航分组与窄窗口横排；
+// D-379 通用页圆形图标与未保存提示；D-380 窄窗口设置页签的滚轮横滚与两端箭头。
 // 临时号、任务经控制面对外接口准备，团队空间收尾经接口删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -264,5 +265,54 @@ test(acc.case('D-371', '设置导航按组分、带「危险区」；窄视口�
     assert.ok(tops.every((y) => y !== undefined && Math.abs(y - tops[0]) < 2), `窄视口导航不在同一行：${tops.join(', ')}`);
     await press(nav.getByRole('button', { name: '成员', exact: true }));
     await seen(page.getByRole('heading', { name: '成员', exact: true }), '点「成员」后内容区大标题不是「成员」');
+  });
+});
+
+test(acc.case('D-379', '设置·通用：点圆形图标选表情保存；有未保存的修改时切页签先问保存 / 放弃'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const remote = () => api('GET', `/team/v1/spaces/${space.id}`, { token: me.token });
+  await openSettings(space, 'general');
+  await seen(page.getByText(/不会发给数字员工/), '「描述」下面没有说明它显示在哪');
+
+  await press(page.getByRole('button', { name: '更换图标', exact: true }));
+  await press(page.getByRole('option', { name: '🚀', exact: true }));
+  await press(page.getByRole('button', { name: '保存', exact: true }));
+  await until(async () => (await remote()).icon === '🚀', '选的图标没有保存到服务端');
+
+  const nav = page.getByRole('navigation', { name: '设置', exact: true });
+  const desc = page.getByLabel('描述', { exact: true });
+  await desc.fill('acc-没保存的描述');
+  await press(nav.getByRole('button', { name: '成员', exact: true }));
+  const ask = page.getByRole('alertdialog');
+  await seen(ask.getByText('有未保存的修改', { exact: true }), '有未保存的修改时切页签没有提示');
+  await press(ask.getByRole('button', { name: '继续编辑', exact: true }));
+  await ask.waitFor({ state: 'detached' });
+  assert.equal(await desc.inputValue(), 'acc-没保存的描述', '选「继续编辑」后改动没了');
+  assert.equal(await page.getByRole('heading', { level: 2, name: '通用', exact: true }).count(), 1, '选「继续编辑」后不在「通用」了');
+
+  await press(nav.getByRole('button', { name: '成员', exact: true }));
+  await press(page.getByRole('alertdialog').getByRole('button', { name: '放弃', exact: true }));
+  await seen(page.getByRole('heading', { name: '成员', exact: true }), '选「放弃」后没有到「成员」');
+  assert.equal((await remote()).description, '', '放弃的描述被存到了服务端');
+});
+
+test(acc.case('D-380', '窄窗口设置页签：滚轮能横着滚，两端有箭头'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const nav = page.getByRole('navigation', { name: '设置', exact: true });
+  await withViewport(900, 800, async () => {
+    await openSettings(space, 'general');
+    await seen(page.getByRole('button', { name: '向右滚动', exact: true }), '页签放不下时右端没有「›」');
+    const inView = async (name) => {
+      const [box, item] = [await nav.boundingBox(), await nav.getByRole('button', { name, exact: true }).boundingBox()];
+      return Boolean(box && item && item.x >= box.x - 1 && item.x + item.width <= box.x + box.width + 1);
+    };
+    assert.equal(await inView('代码'), false, '窄视口一开始就看得到「代码」，测不出横滚');
+    await nav.hover();
+    await page.mouse.wheel(0, 600);
+    await until(async () => (await nav.evaluate((el) => el.scrollLeft)) > 0, '竖向滚轮没有让页签横着滚');
+    await until(() => inView('代码'), '滚到底后还是看不到「代码」');
+    await seen(page.getByRole('button', { name: '回到最左边', exact: true }), '滚过之后左端没有「‹」');
   });
 });

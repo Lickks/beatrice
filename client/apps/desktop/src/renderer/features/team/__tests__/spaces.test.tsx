@@ -1,17 +1,18 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
+const confirmThree = vi.hoisted(() => vi.fn(async () => 'cancel'));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:alice' } }) }));
 vi.mock('../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u-alice', username: 'alice', display_name: 'alice' }) }));
-vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm, confirmThree }) }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1' }));
@@ -20,6 +21,7 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 import { TeamApiError } from '../api';
 import { CreateSpaceDialog } from '../pages/CreateSpaceDialog';
 import { GeneralSettings } from '../pages/settings/GeneralSettings';
+import { SettingsLeaveGuardContext, type LeaveGuard } from '../pages/settings/leaveGuard';
 import { LabelsSettings } from '../pages/settings/LabelsSettings';
 import { MembersSettings } from '../pages/settings/MembersSettings';
 import { PropertiesSettings } from '../pages/settings/PropertiesSettings';
@@ -59,6 +61,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
   confirm.mockClear();
+  confirmThree.mockReset();
 });
 
 afterEach(() => {
@@ -118,7 +121,18 @@ describe('CreateSpaceDialog', () => {
 });
 
 describe('GeneralSettings', () => {
-  const renderIt = () => render(<MemoryRouter><GeneralSettings /></MemoryRouter>);
+  const guard: { current: LeaveGuard | null } = { current: null };
+  // useBlocker 要 data router
+  const renderIt = () => {
+    guard.current = null;
+    const router = createMemoryRouter([
+      { path: '/', element: <SettingsLeaveGuardContext.Provider value={guard}><GeneralSettings /></SettingsLeaveGuardContext.Provider> },
+      { path: '/elsewhere', element: <p>elsewhere</p> },
+      { path: '/cc-agent', element: <p>solo</p> },
+    ]);
+    render(<RouterProvider router={router} />);
+    return router;
+  };
 
   it('is read-only for a member and hides delete', async () => {
     serve('member');
@@ -142,6 +156,49 @@ describe('GeneralSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'general.save' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith(
       '/team/v1/spaces/s1', expect.objectContaining({ issue_prefix: 'NEW', name: 'Chip' })));
+  });
+
+  it('picks an emoji icon from the round logo and saves it', async () => {
+    serve('owner');
+    api.patch.mockResolvedValue({});
+    renderIt();
+    fireEvent.click(await screen.findByRole('button', { name: 'general.iconChange' }));
+    fireEvent.click(await screen.findByRole('option', { name: '🚀' }));
+    expect(screen.getByRole('button', { name: 'general.iconChange' }).textContent).toBe('🚀');
+    fireEvent.click(screen.getByRole('button', { name: 'general.save' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', expect.objectContaining({ icon: '🚀' })));
+  });
+
+  it('asks to save or discard unsaved changes before switching tab or leaving the page', async () => {
+    serve('owner');
+    const router = renderIt();
+    const name = await screen.findByLabelText('general.name');
+    // 没改过：直接放行，不问
+    expect(await guard.current!()).toBe(true);
+    expect(confirmThree).not.toHaveBeenCalled();
+    fireEvent.change(name, { target: { value: 'Chip 2' } });
+    // 继续编辑：留下，改动还在
+    confirmThree.mockResolvedValueOnce('cancel');
+    expect(await guard.current!()).toBe(false);
+    expect(confirmThree).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'general.unsavedTitle', confirmText: 'general.save', tertiaryText: 'general.discard',
+    }));
+    expect((screen.getByLabelText('general.name') as HTMLInputElement).value).toBe('Chip 2');
+    // 离开设置页也问；选「放弃」→ 走掉
+    confirmThree.mockResolvedValueOnce('tertiary');
+    await router.navigate('/elsewhere');
+    expect(await screen.findByText('elsewhere')).toBeTruthy();
+    expect(confirmThree).toHaveBeenCalledTimes(2);
+  });
+
+  it('saving from the unsaved-changes prompt waits for the save', async () => {
+    serve('owner');
+    api.patch.mockResolvedValue({});
+    renderIt();
+    fireEvent.change(await screen.findByLabelText('general.description'), { target: { value: 'what we do' } });
+    confirmThree.mockResolvedValueOnce('confirm');
+    expect(await guard.current!()).toBe(true);
+    expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', expect.objectContaining({ description: 'what we do' }));
   });
 
   it('delete asks for the name to be typed', async () => {

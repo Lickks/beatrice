@@ -1,12 +1,15 @@
 /**
  * 设置·通用（照 Multica workspace-tab）：「空间信息」一张卡片分行放图标、名称、描述、上下文、URL（只读）、任务前缀，
- * 左边名称和说明、右边控件；改了才能「保存」（深色主按钮）/「取消」。
+ * 左边名称和说明、右边控件；「取消」/「保存」（深色主按钮）在小节标题右边，改了才能按。
+ * 图标照 Multica Workspace logo 是右边一个圆形头像，点开选表情或写 1～2 个字（服务端图标字段存的是短文本，存不了图片）。
+ * 卡片行距收紧，常见窗口高度下危险区整块在第一屏。
+ * 有没保存的修改时，切设置页签（SettingsPage 的 leave guard）或离开设置页（useBlocker）先问「保存 / 放弃 / 继续编辑」。
  * owner/admin 可改，member 只读。危险区：离开（最后一个 owner 不能离开）、删除（仅 owner，输入名称确认）。
  */
 import { LogOut } from 'lucide-react';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useBlocker, useNavigate } from 'react-router-dom';
 
 import {
   SETTINGS_CARD_CLASS,
@@ -19,14 +22,17 @@ import {
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Input, Textarea } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
 import { commentDrafts } from '../../comments/drafts';
+import { spaceColor } from '../../NavBits';
 import { useTeamSpaceId } from '../../nav';
 import { normalizePrefix, spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace, type SpaceDetail } from '../../spaces/useSpace';
+import { useSettingsLeaveGuard } from './leaveGuard';
 
 type Draft = Pick<SpaceDetail, 'icon' | 'name' | 'description' | 'context' | 'issue_prefix'>;
 
@@ -53,7 +59,7 @@ function Row({
 }) {
   const id = useId();
   return (
-    <div className="grid items-start gap-2 px-4 py-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6">
+    <div className="grid items-start gap-2 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6">
       <div className="min-w-0 sm:pt-2">
         <label htmlFor={id} className={SETTINGS_ROW_LABEL_CLASS}>{label}</label>
         {hint && <p id={`${id}-hint`} className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>{hint}</p>}
@@ -67,10 +73,76 @@ function Row({
 
 const Divider = () => <div className={SETTINGS_ROW_DIVIDER_CLASS} />;
 
+const SPACE_ICONS = ['🚀', '🎯', '🧩', '🛠️', '🧪', '📦', '📝', '📊', '💡', '🔬', '🌐', '🔒', '🎨', '📚', '🧠', '⚡', '🐞', '⭐', '🏠', '🌱', '🔥', '🤖', '💼', '🎮'];
+/** 切换器里的头像只放得下 1～2 个字 */
+const shortIcon = (v: string) => Array.from(v.trim()).slice(0, 2).join('');
+
+/**
+ * 空间图标：圆形头像（底色同切换器里的空间头像），点开选一个表情、写 1～2 个字，或回到名称首字。
+ * 选了先进草稿，跟其他字段一起「保存」。
+ */
+function SpaceIconPicker({ id, spaceId, name, value, disabled, onChange }: {
+  id: string;
+  spaceId: string;
+  name: string;
+  value: string;
+  disabled: boolean;
+  onChange: (icon: string) => void;
+}) {
+  const { t } = useTranslation('teamSpaces');
+  const [open, setOpen] = useState(false);
+  const letter = name.trim().slice(0, 1).toUpperCase() || '?';
+  const pick = (icon: string) => {
+    onChange(icon);
+    setOpen(false);
+  };
+  const face = (icon: string, size: 'lg' | 'sm') => (
+    <span
+      aria-hidden
+      className={cn(
+        'flex shrink-0 items-center justify-center rounded-full font-semibold text-white',
+        size === 'lg' ? 'size-11 text-18' : 'size-8 text-13',
+      )}
+      style={{ backgroundColor: spaceColor(spaceId) }}
+    >
+      {icon || letter}
+    </span>
+  );
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild disabled={disabled}>
+        <button id={id} type="button" aria-label={t('general.iconChange')} title={disabled ? undefined : t('general.iconChange')}
+          className="rounded-full outline-none transition-[box-shadow,opacity] enabled:hover:opacity-90 enabled:hover:ring-2 enabled:hover:ring-[var(--border-default)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-soft)] disabled:cursor-default">
+          {face(value, 'lg')}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="z-[10001] w-auto p-2">
+        <div role="listbox" aria-label={t('general.iconChange')} className="grid grid-cols-6 gap-1">
+          <button type="button" role="option" aria-selected={!value} aria-label={t('general.iconDefault')} title={t('general.iconDefault')}
+            className={cn('flex size-9 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]', !value && 'bg-[var(--surface-chip)]')}
+            onClick={() => pick('')}>
+            {face('', 'sm')}
+          </button>
+          {SPACE_ICONS.map((icon) => (
+            <button key={icon} type="button" role="option" aria-selected={icon === value} aria-label={icon}
+              className={cn('flex size-9 items-center justify-center rounded-md text-18 hover:bg-[var(--surface-hover)]',
+                icon === value && 'bg-[var(--surface-chip)]')}
+              onClick={() => pick(icon)}>
+              {icon}
+            </button>
+          ))}
+        </div>
+        <Input className="mt-2 w-full" value={SPACE_ICONS.includes(value) ? '' : value} placeholder={t('general.iconCustom')}
+          ariaLabel={t('general.iconCustom')} onChange={(v) => onChange(shortIcon(v))} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function GeneralSettings() {
   const { t } = useTranslation('teamSpaces');
   const navigate = useNavigate();
-  const { confirm } = useConfirmDialog();
+  const { confirm, confirmThree } = useConfirmDialog();
   const spaceId = useTeamSpaceId();
   const { space, members, refresh } = useSpace(spaceId);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -81,29 +153,59 @@ export function GeneralSettings() {
     if (space) setDraft(draftOf(space));
   }, [space]);
 
+  const dirty = Boolean(space && draft) && (Object.keys(draft!) as (keyof Draft)[]).some((k) => draft![k] !== draftOf(space!)[k]);
+  /** 保存成功返回 true（离开前的「保存」要等它） */
+  const save = async (): Promise<boolean> => {
+    if (!draft) return true;
+    setBusy('save');
+    try {
+      await teamApi.patch(`/team/v1/spaces/${encodeURIComponent(spaceId)}`, { ...draft, name: draft.name.trim() });
+      toast.success(t('general.saved'));
+      refresh();
+      return true;
+    } catch (error) {
+      toast.error(spaceErrorText(t, error));
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+  const latest = useRef({ dirty, save, discard: () => {} });
+  latest.current = { dirty, save, discard: () => space && setDraft(draftOf(space)) };
+  /** 有没保存的修改时问一句：保存（存好才走）/ 放弃 / 继续编辑（Esc、点外面也是） */
+  const askLeave = useCallback(async () => {
+    if (!latest.current.dirty || !confirmThree) return true;
+    const choice = await confirmThree({
+      title: t('general.unsavedTitle'),
+      description: t('general.unsavedBody'),
+      confirmText: t('general.save'),
+      tertiaryText: t('general.discard'),
+      tertiaryTone: 'danger',
+      cancelText: t('general.keepEditing'),
+    });
+    if (choice === 'confirm') return latest.current.save();
+    if (choice === 'tertiary') latest.current.discard();
+    return choice === 'tertiary';
+  }, [confirmThree, t]);
+  useSettingsLeaveGuard(askLeave);
+  // 离开设置页（点侧栏、切空间）
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  const blockerRef = useRef({ blocker, askLeave });
+  blockerRef.current = { blocker, askLeave };
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    void blockerRef.current.askLeave().then((ok) => (ok ? blockerRef.current.blocker.proceed?.() : blockerRef.current.blocker.reset?.()));
+  }, [blocker.state]); // 只在刚被拦下时问一次
+
   if (!space || !draft) return null;
 
   const canManage = space.role === 'owner' || space.role === 'admin';
   const isOwner = space.role === 'owner';
   const soleOwner = isOwner && members.filter((m) => m.role === 'owner').length <= 1;
   const original = draftOf(space);
-  const dirty = (Object.keys(draft) as (keyof Draft)[]).some((k) => draft[k] !== original[k]);
   const prefixChanged = draft.issue_prefix !== original.issue_prefix && draft.issue_prefix !== '';
   const valid = draft.name.trim() !== '' && draft.issue_prefix !== '';
   const set = (patch: Partial<Draft>) => setDraft({ ...draft, ...patch });
-
-  const save = async () => {
-    setBusy('save');
-    try {
-      await teamApi.patch(`/team/v1/spaces/${encodeURIComponent(spaceId)}`, { ...draft, name: draft.name.trim() });
-      toast.success(t('general.saved'));
-      refresh();
-    } catch (error) {
-      toast.error(spaceErrorText(t, error));
-    } finally {
-      setBusy(null);
-    }
-  };
 
   const leave = async () => {
     const ok = await confirm({
@@ -145,15 +247,28 @@ export function GeneralSettings() {
   };
 
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-6">
       <section className="flex flex-col gap-3" aria-label={t('general.details')}>
-        <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{t('general.details')}</h3>
+        <div className="flex min-h-8 items-center gap-2">
+          <h3 className={cn(SETTINGS_SECTION_TITLE_CLASS, 'flex-1')}>{t('general.details')}</h3>
+          {canManage && (
+            <>
+              <Button size="sm" variant="secondary" disabled={!dirty || busy !== null} onClick={() => setDraft(original)}>
+                {t('common.cancel')}
+              </Button>
+              <Button size="sm" variant="cta" disabled={!dirty || !valid || busy !== null} loading={busy === 'save'}
+                onClick={() => void save()}>
+                {t('general.save')}
+              </Button>
+            </>
+          )}
+        </div>
         {!canManage && <p className="text-13 text-[var(--text-secondary)]">{t('general.readOnly')}</p>}
         <div className={SETTINGS_CARD_CLASS}>
-          <Row label={t('general.icon')} hint={t('general.iconHint')} align="end">
+          <Row label={t('general.icon')} hint={canManage ? t('general.iconHint') : undefined} align="end">
             {(control) => (
-              <Input {...control} className="w-24" value={draft.icon} maxLength={16} disabled={!canManage}
-                placeholder={space.name.slice(0, 1).toUpperCase()} onChange={(icon) => set({ icon })} />
+              <SpaceIconPicker id={control.id} spaceId={space.id} name={draft.name || space.name} value={draft.icon}
+                disabled={!canManage} onChange={(icon) => set({ icon })} />
             )}
           </Row>
           <Divider />
@@ -164,7 +279,7 @@ export function GeneralSettings() {
             )}
           </Row>
           <Divider />
-          <Row label={t('general.description')}>
+          <Row label={t('general.description')} hint={t('general.descriptionHint')}>
             {(control) => (
               <Textarea {...control} rows={2} value={draft.description} disabled={!canManage}
                 placeholder={t('general.descriptionPlaceholder')} onChange={(description) => set({ description })} />
@@ -173,7 +288,7 @@ export function GeneralSettings() {
           <Divider />
           <Row label={t('general.context')} hint={t('general.contextHint')}>
             {(control) => (
-              <Textarea {...control} rows={5} value={draft.context} disabled={!canManage}
+              <Textarea {...control} rows={3} value={draft.context} disabled={!canManage}
                 placeholder={t('general.contextPlaceholder')} onChange={(context) => set({ context })} />
             )}
           </Row>
@@ -194,20 +309,6 @@ export function GeneralSettings() {
                 onChange={(v) => set({ issue_prefix: normalizePrefix(v) })} />
             )}
           </Row>
-          {canManage && (
-            <>
-              <Divider />
-              <div className="flex justify-end gap-2 px-4 py-3">
-                <Button variant="secondary" disabled={!dirty || busy !== null} onClick={() => setDraft(original)}>
-                  {t('common.cancel')}
-                </Button>
-                <Button variant="cta" disabled={!dirty || !valid || busy !== null} loading={busy === 'save'}
-                  onClick={() => void save()}>
-                  {t('general.save')}
-                </Button>
-              </div>
-            </>
-          )}
         </div>
       </section>
 

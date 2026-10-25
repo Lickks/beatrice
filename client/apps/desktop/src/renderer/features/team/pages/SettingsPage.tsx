@@ -1,7 +1,9 @@
 /**
  * 团队空间设置：`?tab=` 分区，每个分区一个文件（pages/settings/*），各项只改自己的分区文件。
  * 左侧导航照 Multica 分组（工作区 / 任务与工作流 / 个人 / 连接），每项带 Solo 设置导航同款线性图标；
- * 窗口窄时导航收成顶部横向页签。所有分区共用一个居中的内容宽度，顶部是分区大标题，
+ * 切页签前先问当前分区能不能走（「通用」有没保存的修改时问保存 / 放弃，见 settings/leaveGuard）。
+ * 窗口窄时导航收成顶部横向页签：竖向滚轮也能横着滚，放不下时两端渐隐并出「‹ ›」（同任务看板的横向滚动提示），
+ * 当前页签总滚到看得见的地方。所有分区共用一个居中的内容宽度，顶部是分区大标题，
  * 分区内的小节标题用 Solo 设置的分区标题样式（SETTINGS_SECTION_TITLE_CLASS）。
  */
 import {
@@ -16,7 +18,7 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import type { ComponentType } from 'react';
+import { useEffect, useRef, type ComponentType, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
@@ -24,6 +26,7 @@ import { cn } from '@/lib/utils';
 
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS } from '../NavBits';
 import { TeamPage } from '../components/TeamPage';
+import { useScrollEdges } from '../issues/IssueViews';
 import { useNarrowWindow } from '../useNarrowWindow';
 import { CodeSettings } from './settings/CodeSettings';
 import { GeneralSettings } from './settings/GeneralSettings';
@@ -33,6 +36,7 @@ import { NotificationsSettings } from './settings/NotificationsSettings';
 import { PropertiesSettings } from './settings/PropertiesSettings';
 import { QuickActionsSettings } from './settings/QuickActionsSettings';
 import { WakeupsSettings } from './settings/WakeupsSettings';
+import { SettingsLeaveGuardContext, type LeaveGuard } from './settings/leaveGuard';
 import { WorkflowsSettings } from './settings/WorkflowsSettings';
 
 interface SettingsTab {
@@ -70,8 +74,12 @@ export function SettingsPage() {
   const [params, setParams] = useSearchParams();
   const narrow = useNarrowWindow();
   const active = SETTINGS_TABS.find((tab) => tab.id === params.get('tab')) ?? SETTINGS_TABS[0];
-  const select = (id: string) => setParams({ tab: id }, { replace: true });
-
+  // 分区有没保存的修改时先问（「通用」登记的 leave guard），选了继续编辑就不切
+  const guard = useRef<LeaveGuard | null>(null);
+  const select = async (id: string) => {
+    if (id === active.id || (guard.current && !(await guard.current()))) return;
+    setParams({ tab: id }, { replace: true });
+  };
   const item = (tab: SettingsTab, compact = false) => {
     const selected = tab.id === active.id;
     return (
@@ -79,7 +87,7 @@ export function SettingsPage() {
         key={tab.id}
         type="button"
         aria-current={selected ? 'page' : undefined}
-        onClick={() => select(tab.id)}
+        onClick={() => void select(tab.id)}
         className={cn(
           // 和左侧主导航同一种行与选中态（选中项悬停不变浅，白字不会看不见）
           NAV_ROW_CLASS,
@@ -97,10 +105,7 @@ export function SettingsPage() {
     <TeamPage title={t('nav.settings')}>
       <div className={cn('flex h-full', narrow && 'flex-col')}>
         {narrow ? (
-          <nav aria-label={t('nav.settings')}
-            className="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--border-default)] px-4 py-2">
-            {SETTINGS_TABS.map((tab) => item(tab, true))}
-          </nav>
+          <TabStrip label={t('nav.settings')} activeId={active.id}>{SETTINGS_TABS.map((tab) => item(tab, true))}</TabStrip>
         ) : (
           <nav aria-label={t('nav.settings')}
             className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-default)] p-2">
@@ -119,10 +124,43 @@ export function SettingsPage() {
             <h2 className="mb-5 text-20 font-semibold leading-[1.2] text-[var(--text-primary)]">
               {t(`settings.${active.id}`)}
             </h2>
-            <active.Component />
+            <SettingsLeaveGuardContext.Provider value={guard}>
+              <active.Component />
+            </SettingsLeaveGuardContext.Provider>
           </div>
         </div>
       </div>
     </TeamPage>
+  );
+}
+
+/** 窄窗口顶部那一排页签：竖向滚轮横着滚，两端渐隐 +「‹ ›」，当前页签滚进可视区。 */
+function TabStrip({ label, activeId, children }: { label: string; activeId: string; children: ReactNode }) {
+  const strip = useRef<HTMLElement>(null);
+  // 不报「还有哪几项」（那段文案说的是看板的列），「›」只写「向右滚动」
+  const edges = useScrollEdges(strip, [], '[data-settings-hidden-tab]');
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.shiftKey || e.deltaX !== 0 || el.scrollWidth <= el.clientWidth) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+  // 从链接直接打开「代码」这类排在后面的页签时，它在最右边，滚过去
+  useEffect(() => {
+    strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+  }, [activeId]);
+  return (
+    <div className="relative shrink-0 border-b border-[var(--border-default)]">
+      <nav ref={strip} aria-label={label} style={edges.style}
+        className="flex gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {children}
+      </nav>
+      {edges.overlay}
+    </div>
   );
 }
