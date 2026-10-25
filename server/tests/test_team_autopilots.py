@@ -632,3 +632,66 @@ def test_auto_pause_records_system_rule_version() -> None:
     latest = e.call("GET", f"/autopilots/{noisy['id']}")["rule_versions"][0]
     assert (latest["actor_type"], latest["changed"], latest["config_summary"]["status"]) == ("system", ["status"],
                                                                                              "paused")
+
+
+# ---------------------------------------------------------------------------
+# 员工在对话里建自动化：一次带上触发器，回人话
+# ---------------------------------------------------------------------------
+
+
+def test_describe_schedule_in_plain_words() -> None:
+    from awb_cp.team.autopilots import describe_schedule, format_local
+
+    assert describe_schedule("0 9 1 1 *", "Asia/Shanghai") == "每年 1 月 1 日 09:00（上海）"
+    assert describe_schedule("0 9 * * 1-5", "Asia/Shanghai") == "工作日 09:00（上海）"
+    assert describe_schedule("30 17 * * 1,3", "UTC") == "每周一、周三 17:30（UTC）"
+    assert describe_schedule("0 8 * * 0-2", "Asia/Tokyo") == "每周日至周二 08:00（东京）"
+    assert describe_schedule("0 10 15 * *", "Europe/Berlin") == "每月 15 日 10:00（Berlin）"
+    assert describe_schedule("0 */2 * * *", "Asia/Shanghai") == "每 2 小时（第 0 分）（上海）"
+    assert describe_schedule("*/15 * * * 1-5", "Asia/Shanghai") == "工作日 每 15 分钟（上海）"
+    assert describe_schedule("0 9 1-7 * 1", "Asia/Shanghai") == "cron 0 9 1-7 * 1（上海）"
+    assert format_local("2027-01-01T01:00:00+00:00", "Asia/Shanghai") == "2027 年 1 月 1 日 09:00"
+
+
+def test_employee_creates_autopilot_with_triggers_in_one_call() -> None:
+    e = Env()
+    token = e.token()
+    r = e.tool(token, "autopilot_create", {
+        "title": "年度汇总", "employee": "Bot", "mode": "create_issue",
+        "triggers": [{"kind": "schedule", "cron": "0 9 1 1 *"}, {"kind": "webhook"}]})
+    assert r.status_code == 200, r.text
+    created = r.json()["result"]
+    sched, hook = created["triggers"]
+    assert (sched["kind"], sched["cron_expression"], sched["timezone"]) == ("schedule", "0 9 1 1 *", "Asia/Shanghai")
+    assert sched["next_run_at"] and hook["kind"] == "webhook"
+    reply = created["for_reply"]
+    assert reply["link"] == f"[年度汇总](mention://autopilot/{created['id']})"
+    assert (reply["executor"], reply["mode"], reply["status"]) == ("Bot", "创建任务", "启用")
+    first = datetime.fromisoformat(sched["next_run_at"]).astimezone(timezone(timedelta(hours=8)))
+    assert reply["schedules"] == [{"schedule": "每年 1 月 1 日 09:00（上海）",
+                                   "first_run": f"{first.year} 年 1 月 1 日 09:00"}]
+    assert reply["webhook_urls"][0].endswith(hook["webhook_path"])
+    # 员工代建：创建者仍是主人，详情带上代建的员工，规则版本记员工、代谁
+    got = e.call("GET", f"/autopilots/{created['id']}")
+    assert (got["created_by"], got["created_via_employee_id"], got["created_via_employee_name"]) == (
+        e.alice["id"], e.emp, "Bot")
+    version = got["rule_versions"][-1]
+    assert (version["actor_type"], version["actor_name"], version["on_behalf_of_name"]) == ("employee", "Bot", "Alice")
+    # 人在页面上建的没有代建人
+    assert e.autopilot()["created_via_employee_id"] is None
+    # 时间表缺 cron、webhook 带 cron 都拒；拒了不留半截自动化
+    for bad in ({"kind": "schedule"}, {"kind": "webhook", "cron": "0 9 * * *"}, {"kind": "schedule", "cron": "bad"}):
+        r = e.tool(token, "autopilot_create", {"title": "x", "employee": "Bot", "mode": "run_only", "triggers": [bad]})
+        assert r.status_code == 400, (bad, r.text)
+    assert [a["title"] for a in e.call("GET", f"/spaces/{e.space}/autopilots")] == ["Daily digest", "年度汇总"]
+
+
+def test_employee_adds_trigger_to_existing_autopilot() -> None:
+    e = Env()
+    token = e.token()
+    ap = e.autopilot()
+    r = e.tool(token, "autopilot_trigger_add", {"autopilot_id": ap["id"], "kind": "schedule", "cron": "0 9 * * 1-5",
+                                                "timezone": "UTC"})
+    assert r.status_code == 200, r.text
+    assert r.json()["result"]["for_reply"]["schedules"][0]["schedule"] == "工作日 09:00（UTC）"
+    assert e.call("GET", f"/autopilots/{ap['id']}")["triggers"][0]["cron_expression"] == "0 9 * * 1-5"
