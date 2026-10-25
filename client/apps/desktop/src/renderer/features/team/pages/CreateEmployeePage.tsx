@@ -77,7 +77,6 @@ export function CreateEmployeePage() {
 
   return (
     <TeamPage
-      pane
       title={
         <span className="flex min-w-0 items-center gap-2">
           <Button variant="secondary" tone="quiet" size="xs" aria-label={t('detail.back')} onClick={back}>

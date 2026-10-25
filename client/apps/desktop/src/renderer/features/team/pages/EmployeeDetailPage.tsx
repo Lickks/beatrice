@@ -81,7 +81,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
 
   if (missing || !employee) {
     return (
-      <TeamPage title={t('title')} pane>
+      <TeamPage title={t('title')}>
         {missing && <p className="p-6 text-sm text-[var(--text-secondary)]">{t('detail.notFound')}</p>}
       </TeamPage>
     );
@@ -94,7 +94,6 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
 
   return (
     <TeamPage
-      pane
       title={
         <span className="flex min-w-0 items-center gap-2">
           <button type="button" onClick={back} className="shrink-0 font-normal text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
