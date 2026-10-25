@@ -6,10 +6,11 @@
  *   </TeamPage>
  *
  * `aside` 给了就在右侧放一个固定宽度、可滚动的属性面板（任务详情的属性栏就用它）。
+ * 列表页传 `icon`（和可选的 `count`）时页头照 Solo 自动化页：68px 高、图标 + 大标题 + 灰色计数。
  * 页面宽度不到 ASIDE_MIN_PAGE 时属性栏收起，标题行右侧给一个「属性」开关，打开后浮在正文右侧。
  */
 const ASIDE_MIN_PAGE = 1000;
-import { PanelRight } from 'lucide-react';
+import { PanelRight, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -18,11 +19,15 @@ import { cn } from '@/lib/utils';
 
 export function TeamPage({
   title,
+  icon: Icon,
+  count,
   actions,
   aside,
   children,
 }: {
   title: ReactNode;
+  icon?: LucideIcon;
+  count?: ReactNode;
   actions?: ReactNode;
   aside?: ReactNode;
   children?: ReactNode;
@@ -47,12 +52,27 @@ export function TeamPage({
         <header
           className={cn(
             // 导航收起时左上角的侧栏 / 菜单按钮浮在这里，--team-chrome-inset 由 TeamLayout 给出让位宽度。
-            'flex h-[46px] shrink-0 items-center gap-2 border-b border-[var(--border-default)] pl-[calc(1rem+var(--team-chrome-inset,0px))] pr-4',
+            'flex shrink-0 items-center border-b',
+            Icon
+              ? 'min-h-[68px] gap-3 border-[var(--cmd-palette-border)] py-4 pl-[calc(1.5rem+var(--team-chrome-inset,0px))] pr-6'
+              : 'h-[46px] gap-2 border-[var(--border-default)] pl-[calc(1rem+var(--team-chrome-inset,0px))] pr-4',
             !isMac && !docked && 'pr-36',
           )}
           style={WINDOW_DRAG_STYLE}
         >
-          <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
+          {Icon ? (
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <Icon size={18} strokeWidth={1.75} className="shrink-0 text-[var(--settings-section-desc)]" />
+              <div className="flex min-w-0 items-baseline gap-2.5">
+                <h1 className="truncate text-lg font-medium leading-none text-[var(--msg-assistant-text)]">{title}</h1>
+                {count != null && (
+                  <span className="shrink-0 text-xs leading-none text-[var(--cmd-palette-item-meta)]">{count}</span>
+                )}
+              </div>
+            </div>
+          ) : (
+            <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
+          )}
           {(actions || (aside && !docked)) && (
             <div className="flex shrink-0 items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
               {actions}
@@ -82,7 +102,7 @@ export function TeamPage({
       )}
       {docked && (
         <aside className="flex w-[320px] shrink-0 flex-col border-l border-[var(--border-default)]">
-          <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />
+          <div className={cn('shrink-0', Icon ? 'h-[68px]' : 'h-[46px]')} style={WINDOW_DRAG_STYLE} />
           <div className="min-h-0 flex-1 overflow-auto">{aside}</div>
         </aside>
       )}

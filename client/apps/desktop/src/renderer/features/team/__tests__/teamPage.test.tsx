@@ -40,3 +40,14 @@ describe('TeamPage 属性栏', () => {
     expect(screen.getByText('props')).toBeTruthy();
   });
 });
+
+describe('TeamPage 列表页头', () => {
+  it('给了 icon 就显示大标题和计数', () => {
+    observeWidth(1400);
+    const Icon = () => <svg data-testid="icon" />;
+    render(<TeamPage title="任务" icon={Icon as never} count="共 3 条">body</TeamPage>);
+    expect(screen.getByTestId('icon')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '任务' }).className).toContain('text-lg');
+    expect(screen.getByText('共 3 条')).toBeTruthy();
+  });
+});
