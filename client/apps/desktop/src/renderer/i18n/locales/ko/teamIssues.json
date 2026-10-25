@@ -147,6 +147,20 @@
     "open": "Open",
     "discardDraft": "Discard draft"
   },
+  "quick": {
+    "title": "디지털 직원으로 생성",
+    "subtitle": "할 일을 한 문장으로 설명하면 디지털 직원이 제목과 속성을 채웁니다.",
+    "placeholder": "디지털 직원에게 할 일을 알려주세요. 예: \"Web 프로젝트의 받은편지함 로딩이 느린 문제를 고쳐줘\"",
+    "actor": "생성 담당",
+    "pickActor": "디지털 직원 선택",
+    "submit": "디지털 직원에게 맡기기",
+    "sent": "{{name}}에게 맡겼습니다. 완료되면 받은편지함으로 알려드립니다",
+    "unavailable": "이 디지털 직원은 지금 작업할 수 없습니다(실행 노드 오프라인 또는 미할당). 다른 직원을 선택하세요",
+    "toAgent": "디지털 직원으로 생성",
+    "toManual": "직접 입력으로 전환",
+    "toAgentHint": "한 문장으로 설명하고 디지털 직원이 작업을 만들게 하기",
+    "toManualHint": "제목과 속성을 직접 입력"
+  },
   "parent": {
     "none": "No parent"
   },

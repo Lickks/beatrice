@@ -6,15 +6,20 @@
  * `defaults` 预填（看板某列、子任务的父任务、项目详情的项目）；不带预填打开时恢复上次没提交的草稿（Esc / 关掉不丢），
  * 有草稿时标题全选、旁边给「丢弃草稿」，接着打字不会接在旧草稿后面。
  * 建好后由调用方提示（`useIssueCreatedToast`：「已创建 UX-n · 查看」），留在当前页面。
+ *
+ * 底部可切到「用数字员工创建」（Multica Create with agent）：一个大输入框写要做什么、选数字员工或小队，
+ * 提交给 `issues/quick-create`，由它起标题、填属性；结果进收件箱。默认手动，记住上次切到的模式；
+ * 两种模式互切时带过去已写的内容、负责人、项目、优先级、截止日期。从看板某列打开（预填了状态）总是手动。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { GitBranch, Maximize2, Minimize2 } from 'lucide-react';
+import { ArrowLeftRight, GitBranch, Maximize2, Minimize2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
@@ -22,6 +27,7 @@ import { AttachmentDraft, type UploadedBlob } from './attachments';
 import { useIssueCatalog } from './catalog';
 import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
 import {
+  ActorAvatar,
   AssigneePicker,
   DateChip,
   LabelPicker,
@@ -29,6 +35,7 @@ import {
   PriorityPicker,
   ProjectPicker,
   PropertyButton,
+  squadBlocked,
   StageField,
   StatusPicker,
 } from './pickers';
@@ -73,6 +80,77 @@ const SUBMIT_KEYS = window.electronAPI?.platform === 'darwin' ? '⌘ ↵' : 'Ctr
 
 /** 每个团队空间一份没提交的草稿（只在内存里，重启客户端就没了） */
 const drafts = new Map<string, IssueDraft>();
+/** 「用数字员工创建」没提交的那段话，同上 */
+const prompts = new Map<string, string>();
+
+type CreateMode = 'manual' | 'agent';
+type QuickActor = { type: 'employee' | 'squad'; id: string };
+
+const MODE_KEY = 'beatrice.team.createIssueMode';
+const actorKey = (spaceId: string) => `beatrice.team.quickCreateActor.${spaceId}`;
+
+function readStored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // localStorage 不可用就不记
+  }
+}
+
+/** 选哪位数字员工 / 哪个小队来建（只列能让它干活的；小队按 leader 判断） */
+function QuickActorPicker({ value, onChange }: { value: QuickActor | null; onChange: (a: QuickActor) => void }) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const options = [
+    ...catalog.employees
+      .filter((e) => !e.archived_at)
+      .map((e) => ({
+        value: `employee:${e.id}`,
+        label: e.name,
+        group: t('assignee.employees'),
+        icon: <ActorAvatar name={e.name} type="employee" />,
+        disabled: e.can_invoke === false,
+        hint: e.can_invoke === false ? t('assignee.noAccess') : undefined,
+      })),
+    ...catalog.squads
+      .filter((s) => !s.archived_at)
+      .map((s) => ({
+        value: `squad:${s.id}`,
+        label: s.name,
+        group: t('assignee.squads'),
+        icon: <ActorAvatar name={s.name} type="squad" />,
+        disabled: squadBlocked(catalog.employees, s),
+        hint: squadBlocked(catalog.employees, s) ? t('assignee.noAccess') : undefined,
+      })),
+  ];
+  const name = value ? catalog.actorName(value.type, value.id) : '';
+  return (
+    <OptionsPicker
+      ariaLabel={t('quick.actor')}
+      options={options}
+      selected={value ? [`${value.type}:${value.id}`] : []}
+      onSelect={(v) => {
+        const [type, ...rest] = v.split(':');
+        onChange({ type: type as QuickActor['type'], id: rest.join(':') });
+      }}
+      trigger={
+        <PropertyButton
+          icon={value ? <ActorAvatar name={name} type={value.type} /> : undefined}
+          label={name || undefined}
+          placeholder={t('quick.pickActor')}
+        />
+      }
+    />
+  );
+}
 
 function ParentPicker({
   spaceId,
@@ -153,6 +231,34 @@ export function CreateIssueDialog({
   useLayoutEffect(() => trySelectTitle(titleRef.current));
   /** 不带预填打开的才记草稿（子任务、看板某列这类带预填的不覆盖它） */
   const keepDraft = useRef(false);
+  const [mode, setMode] = useState<CreateMode>('manual');
+  const [prompt, setPrompt] = useState('');
+  const [actor, setActor] = useState<QuickActor | null>(null);
+
+  /** 能用的选择：没归档、自己能让它干活（小队看 leader） */
+  const actorUsable = (a: QuickActor | null): a is QuickActor => {
+    if (!a) return false;
+    if (a.type === 'employee') {
+      const e = catalog.employees.find((x) => x.id === a.id);
+      return !!e && !e.archived_at && e.can_invoke !== false;
+    }
+    const s = catalog.squads.find((x) => x.id === a.id);
+    return !!s && !s.archived_at && !squadBlocked(catalog.employees, s);
+  };
+  // 没选或选的已不可用：依次用上次成功提交的、第一位能用的数字员工
+  useEffect(() => {
+    if (mode !== 'agent' || actorUsable(actor)) return;
+    let last: QuickActor | null = null;
+    try {
+      last = JSON.parse(readStored(actorKey(spaceId)) ?? 'null') as QuickActor | null;
+    } catch {
+      last = null;
+    }
+    const first = catalog.employees.find((e) => !e.archived_at && e.can_invoke !== false);
+    const next = actorUsable(last) ? last : first ? ({ type: 'employee', id: first.id } as const) : null;
+    if (next) setActor(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, actor, catalog.employees, catalog.squads, spaceId]);
 
   useEffect(() => {
     if (open) {
@@ -165,6 +271,12 @@ export function CreateIssueDialog({
       setEditorKey((k) => k + 1);
       // 恢复了草稿就全选标题：直接打字是换掉它，不是接在后面
       selectTitle.current = !!saved?.title;
+      // 预填了状态（看板某列）的只能手动填；其余按上次切到的模式
+      setMode(!defaults?.status && readStored(MODE_KEY) === 'agent' ? 'agent' : 'manual');
+      setPrompt((keepDraft.current && prompts.get(spaceId)) || '');
+      const a = (saved ?? defaults)?.assignee_type;
+      const aid = (saved ?? defaults)?.assignee_id;
+      setActor((a === 'employee' || a === 'squad') && aid ? { type: a, id: aid } : null);
     }
     // defaults 只在打开时取一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -185,7 +297,71 @@ export function CreateIssueDialog({
     titleRef.current?.focus();
   };
 
+  const editPrompt = (md: string) => {
+    setPrompt(md);
+    if (keepDraft.current) prompts.set(spaceId, md);
+  };
+
+  /** 两种模式互切：已写的内容和负责人带过去（对面已有内容就不覆盖） */
+  const switchMode = (next: CreateMode) => {
+    if (next === 'agent') {
+      if (!prompt.trim()) editPrompt([draft.title.trim(), draft.description.trim()].filter(Boolean).join('\n\n'));
+      if (!actor && (draft.assignee_type === 'employee' || draft.assignee_type === 'squad') && draft.assignee_id) {
+        setActor({ type: draft.assignee_type, id: draft.assignee_id });
+      }
+    } else {
+      const patch: Partial<IssueDraft> = {};
+      if (!draft.description.trim() && prompt.trim()) patch.description = prompt;
+      if (!draft.assignee_id && actor) Object.assign(patch, { assignee_type: actor.type, assignee_id: actor.id });
+      if (Object.keys(patch).length) update(patch);
+    }
+    writeStored(MODE_KEY, next);
+    setError(null);
+    setEditorKey((k) => k + 1);
+    setMode(next);
+  };
+
+  const submitQuick = async () => {
+    if (!prompt.trim() || !actorUsable(actor) || busy) return;
+    setBusy(true);
+    try {
+      await teamApi.post(`/team/v1/spaces/${spaceId}/issues/quick-create`, {
+        [actor.type === 'employee' ? 'employee_id' : 'squad_id']: actor.id,
+        prompt: prompt.trim(),
+        project_id: draft.project_id ?? undefined,
+        priority: draft.priority !== 'none' ? draft.priority : undefined,
+        due_date: draft.due_date ?? undefined,
+        parent_issue_id: draft.parent_id ?? undefined,
+        attachment_ids: files.length ? files.map((f) => f.id) : undefined,
+      });
+      writeStored(actorKey(spaceId), JSON.stringify(actor));
+      toast.success(t('quick.sent', { name: catalog.actorName(actor.type, actor.id) }), { duration: 5000 });
+      prompts.delete(spaceId);
+      drafts.delete(spaceId);
+      setRestored(false);
+      if (another) {
+        setPrompt('');
+        setFiles([]);
+        setEditorKey((k) => k + 1);
+      } else {
+        onOpenChange(false);
+      }
+    } catch (e) {
+      const err = decodeTeamError(e);
+      setError(
+        err.code === 'agent_unavailable'
+          ? t('quick.unavailable')
+          : err.code === 'invocation_not_allowed'
+            ? t('assignee.noAccess')
+            : err.message,
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submit = async () => {
+    if (mode === 'agent') return submitQuick();
     if (!draft.title.trim() || busy) return;
     let suppress = false;
     if (needsRunConfirm(null, draft, (k) => catalog.status(k)?.category)) {
@@ -222,6 +398,8 @@ export function CreateIssueDialog({
     }
   };
 
+  const agent = mode === 'agent';
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -238,8 +416,8 @@ export function CreateIssueDialog({
           }}
         >
           <DialogHeader
-            title={t('create.title')}
-            subtitle={t('create.subtitle')}
+            title={agent ? t('quick.title') : t('create.title')}
+            subtitle={agent ? t('quick.subtitle') : t('create.subtitle')}
             extra={
               <button
                 type="button"
@@ -252,60 +430,105 @@ export function CreateIssueDialog({
               </button>
             }
           />
-          {/* 标题和描述同一个滚动区：描述长了整块一起滚，开头不会被滚出去 */}
-          <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-6 pb-3">
-            <div className="flex items-center gap-2">
-              <input
-                ref={titleInput}
-                autoFocus
-                aria-label={t('field.title')}
-                placeholder={t('create.titlePlaceholder')}
-                className="min-w-0 flex-1 bg-transparent py-1 text-lg font-medium outline-none placeholder:text-[var(--chat-input-placeholder-subtle)]"
-                value={draft.title}
-                onChange={(e) => set('title', e.target.value)}
+          {agent ? (
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-3">
+              <Suspense fallback={<div className={expanded ? 'min-h-[360px]' : 'min-h-[180px]'} />}>
+                <CommentEditor
+                  key={`agent-${editorKey}`}
+                  lists
+                  autoFocus
+                  initial={prompt}
+                  label={t('quick.placeholder')}
+                  className={expanded ? 'min-h-[360px]' : 'min-h-[180px]'}
+                  onChange={editPrompt}
+                  onTrigger={() => {}}
+                  onKeyDown={() => false}
+                />
+              </Suspense>
+            </div>
+          ) : (
+            /* 标题和描述同一个滚动区：描述长了整块一起滚，开头不会被滚出去 */
+            <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-6 pb-3">
+              <div className="flex items-center gap-2">
+                <input
+                  ref={titleInput}
+                  autoFocus
+                  aria-label={t('field.title')}
+                  placeholder={t('create.titlePlaceholder')}
+                  className="min-w-0 flex-1 bg-transparent py-1 text-lg font-medium outline-none placeholder:text-[var(--chat-input-placeholder-subtle)]"
+                  value={draft.title}
+                  onChange={(e) => set('title', e.target.value)}
+                />
+                {restored && (
+                  <button
+                    type="button"
+                    className="h-6 shrink-0 rounded-full px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    onClick={discard}
+                  >
+                    {t('create.discardDraft')}
+                  </button>
+                )}
+              </div>
+              <Suspense fallback={<div className={expanded ? 'min-h-[320px]' : 'min-h-[120px]'} />}>
+                <CommentEditor
+                  key={editorKey}
+                  lists
+                  initial={draft.description}
+                  label={t('create.descriptionPlaceholder')}
+                  className={expanded ? 'min-h-[320px]' : 'min-h-[120px]'}
+                  onChange={(md) => set('description', md)}
+                  onTrigger={() => {}}
+                  onKeyDown={() => false}
+                />
+              </Suspense>
+            </div>
+          )}
+          {agent ? (
+            <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
+              <QuickActorPicker
+                value={actor}
+                onChange={(a) => {
+                  setActor(a);
+                  setError(null);
+                }}
               />
-              {restored && (
-                <button
-                  type="button"
-                  className="h-6 shrink-0 rounded-full px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                  onClick={discard}
-                >
-                  {t('create.discardDraft')}
-                </button>
+              <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} />
+              <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} />
+              <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} />
+              {draft.parent_id && (
+                <ParentPicker spaceId={spaceId} value={draft.parent_id} onChange={(v) => set('parent_id', v)} enabled={open} />
               )}
             </div>
-            <Suspense fallback={<div className={expanded ? 'min-h-[320px]' : 'min-h-[120px]'} />}>
-              <CommentEditor
-                key={editorKey}
-                lists
-                initial={draft.description}
-                label={t('create.descriptionPlaceholder')}
-                className={expanded ? 'min-h-[320px]' : 'min-h-[120px]'}
-                onChange={(md) => set('description', md)}
-                onTrigger={() => {}}
-                onKeyDown={() => false}
+          ) : (
+            <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
+              <StatusPicker value={draft.status} projectId={draft.project_id} onChange={(v) => set('status', v)} />
+              <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} />
+              <AssigneePicker
+                type={draft.assignee_type}
+                id={draft.assignee_id}
+                onChange={(type, id) => update({ assignee_type: type, assignee_id: id })}
               />
-            </Suspense>
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
-            <StatusPicker value={draft.status} projectId={draft.project_id} onChange={(v) => set('status', v)} />
-            <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} />
-            <AssigneePicker
-              type={draft.assignee_type}
-              id={draft.assignee_id}
-              onChange={(type, id) => update({ assignee_type: type, assignee_id: id })}
-            />
-            <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} />
-            <ParentPicker spaceId={spaceId} value={draft.parent_id} onChange={(v) => set('parent_id', v)} enabled={open} />
-            {draft.parent_id && <StageField value={draft.stage} onChange={(v) => set('stage', v)} />}
-            <LabelPicker value={draft.label_ids} onChange={(v) => set('label_ids', v)} />
-            <DateChip start label={t('field.startDate')} value={draft.start_date} onChange={(v) => set('start_date', v)} />
-            <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} />
-          </div>
+              <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} />
+              <ParentPicker spaceId={spaceId} value={draft.parent_id} onChange={(v) => set('parent_id', v)} enabled={open} />
+              {draft.parent_id && <StageField value={draft.stage} onChange={(v) => set('stage', v)} />}
+              <LabelPicker value={draft.label_ids} onChange={(v) => set('label_ids', v)} />
+              <DateChip start label={t('field.startDate')} value={draft.start_date} onChange={(v) => set('start_date', v)} />
+              <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} />
+            </div>
+          )}
           <div className="flex shrink-0 items-center gap-2 px-5 pb-4 pt-2">
             <AttachmentDraft spaceId={spaceId} value={files} onChange={setFiles} />
             <span className="flex-1" />
             {error && <span className="text-xs text-[var(--error-fg)]">{error}</span>}
+            <button
+              type="button"
+              title={agent ? t('quick.toManualHint') : t('quick.toAgentHint')}
+              className="flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              onClick={() => switchMode(agent ? 'manual' : 'agent')}
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              {agent ? t('quick.toManual') : t('quick.toAgent')}
+            </button>
             <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
               <Switch checked={another} onCheckedChange={setAnother} aria-label={t('create.another')} />
               {t('create.another')}
@@ -316,12 +539,12 @@ export function CreateIssueDialog({
             <Button
               variant="cta"
               size="md"
-              aria-label={t('create.submit')}
-              disabled={!draft.title.trim()}
+              aria-label={agent ? t('quick.submit') : t('create.submit')}
+              disabled={agent ? !prompt.trim() || !actorUsable(actor) : !draft.title.trim()}
               loading={busy}
               onClick={() => void submit()}
             >
-              <span>{t('create.submit')}</span>
+              <span>{agent ? t('quick.submit') : t('create.submit')}</span>
               <kbd aria-hidden className="rounded border border-current/30 px-1 font-sans text-[11px] opacity-70">
                 {SUBMIT_KEYS}
               </kbd>

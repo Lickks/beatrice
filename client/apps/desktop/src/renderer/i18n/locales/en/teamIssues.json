@@ -147,6 +147,20 @@
     "open": "Open",
     "discardDraft": "Discard draft"
   },
+  "quick": {
+    "title": "Create with a digital employee",
+    "subtitle": "Describe what needs doing; the digital employee writes the title and fills in the fields.",
+    "placeholder": "Tell the digital employee what to do, e.g. \"Have Bob fix the slow inbox loading in the Web project\"",
+    "actor": "Created by",
+    "pickActor": "Pick a digital employee",
+    "submit": "Hand off",
+    "sent": "Handed to {{name}}. You'll get an inbox notification when it's done",
+    "unavailable": "This digital employee can't work right now (its execution node is offline or unassigned). Try another one",
+    "toAgent": "Create with a digital employee",
+    "toManual": "Switch to manual",
+    "toAgentHint": "Describe it in a sentence and let a digital employee create the issue",
+    "toManualHint": "Fill in the title and fields yourself"
+  },
   "parent": {
     "none": "No parent"
   },
