@@ -113,6 +113,39 @@ export function conflictOf(error: unknown): ExistingSkill | null {
   return data?.existing_skill ?? null;
 }
 
+/**
+ * Markdown 里的相对链接（`[tests.md](tests.md)`、`./refs/a.md#x`、`../b.md`）按 from 所在目录解析成 skill 内的文件路径；
+ * 带协议、绝对路径、纯锚点、越出 skill 根目录或不是这个 skill 里的文件都返回 null（交给默认链接渲染）。
+ */
+export function skillLinkTarget(href: string, from: string, paths: readonly string[]): string | null {
+  if (!href || /^([a-z][a-z0-9+.-]*:|\/|#)/i.test(href)) return null;
+  let rel = href.split(/[?#]/)[0];
+  try {
+    rel = decodeURIComponent(rel);
+  } catch {
+    return null;
+  }
+  const parts = from.split('/').slice(0, -1);
+  for (const seg of rel.split('/')) {
+    if (seg === '..') {
+      if (!parts.length) return null;
+      parts.pop();
+    } else if (seg && seg !== '.') {
+      parts.push(seg);
+    }
+  }
+  const path = parts.join('/');
+  return paths.includes(path) ? path : null;
+}
+
+/** 编辑器空着时的占位按文件类型给：SKILL.md 写方法，文档写参考资料，脚本写脚本 */
+export function placeholderKey(path: string): string {
+  if (path === SKILL_MD) return 'detail.placeholder.skill';
+  if (/\.(mdx?|txt)$/i.test(path)) return 'detail.placeholder.doc';
+  if (/\.(sh|bash|zsh|ps1|bat|cmd|py|js|mjs|cjs|ts|rb|pl|go)$/i.test(path)) return 'detail.placeholder.script';
+  return 'detail.placeholder.file';
+}
+
 export function readFileBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

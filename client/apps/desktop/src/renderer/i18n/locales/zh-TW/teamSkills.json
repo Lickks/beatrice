@@ -106,7 +106,6 @@
     "refreshTitle": "從來源更新？",
     "refreshDesc": "重新下載最新版本，替換名稱、描述、SKILL.md 和全部支持檔案。本地修改會被覆蓋；已掛載的數字員工保持不變。",
     "refreshed": "已從來源更新",
-    "noDescription": "沒有描述",
     "source": "來源",
     "createdBy": "{{name}} 創建於 {{date}}",
     "employees": "數字員工（{{count}}）",
@@ -128,8 +127,16 @@
     "updatedAt": "更新於 {{when}}",
     "unsaved": "有未儲存的修改",
     "emptyPreview": "還沒有內容，切到「原文」開始寫。",
-    "emptyPlaceholder": "寫下這個 Skill 的適用場景、開始前檢查、執行步驟、交付形式和何時停下確認……",
-    "newFileHint": "可以帶目錄，如 templates/report.md；Enter 建立。"
+    "newFileHint": "可以帶目錄，如 templates/report.md；Enter 建立。",
+    "attachTo": "掛到數位員工",
+    "addDescription": "新增描述",
+    "enabled": "啟用",
+    "placeholder": {
+      "skill": "寫下這個 Skill 的適用場景、開始前檢查、執行步驟、交付形式和何時停下確認……",
+      "doc": "這份參考資料的內容……",
+      "script": "腳本內容",
+      "file": "檔案內容"
+    }
   },
   "employeeTab": {
     "intro": "這名數字員工使用的團隊空間 Skill。暫時不用可以停用，不必卸載。",
@@ -186,8 +193,9 @@
   "count_other": "{{count}} 個",
   "unsaved": {
     "title": "{{path}} 有未儲存的修改",
-    "body": "改的內容還沒儲存，放棄就沒了。要儲存就繼續編輯，按 Ctrl+S。",
+    "body": "不儲存的話，這些修改會遺失。",
     "keep": "繼續編輯",
-    "discard": "放棄修改"
+    "discard": "放棄修改",
+    "save": "儲存並離開"
   }
 }

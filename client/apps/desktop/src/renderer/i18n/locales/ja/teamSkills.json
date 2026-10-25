@@ -106,7 +106,6 @@
     "refreshTitle": "Update from source?",
     "refreshDesc": "Downloads the latest version and replaces the name, description, SKILL.md and every file. Local edits are overwritten; attached digital employees stay attached.",
     "refreshed": "Updated from source",
-    "noDescription": "No description",
     "source": "Source",
     "createdBy": "Created by {{name}} on {{date}}",
     "employees": "Digital employees ({{count}})",
@@ -128,8 +127,16 @@
     "updatedAt": "Updated {{when}}",
     "unsaved": "Unsaved changes",
     "emptyPreview": "Nothing here yet. Switch to Plain text to start writing.",
-    "emptyPlaceholder": "When to use this skill, what to check first, the steps, the deliverable, and when to stop and ask…",
-    "newFileHint": "Folders are fine, e.g. templates/report.md. Press Enter to create."
+    "newFileHint": "Folders are fine, e.g. templates/report.md. Press Enter to create.",
+    "attachTo": "Add to digital employee",
+    "addDescription": "Add description",
+    "enabled": "On",
+    "placeholder": {
+      "skill": "When to use this Skill, what to check first, the steps, the deliverable, and when to stop and ask…",
+      "doc": "Contents of this reference…",
+      "script": "Script contents",
+      "file": "File contents"
+    }
   },
   "employeeTab": {
     "intro": "Team space skills this digital employee uses. Disable one to pause it without detaching.",
@@ -186,8 +193,9 @@
   "count_other": "{{count}}",
   "unsaved": {
     "title": "{{path}} has unsaved changes",
-    "body": "Your edits are not saved and will be lost. To keep them, keep editing and press Ctrl+S.",
+    "body": "Your changes will be lost if you don't save them.",
     "keep": "Keep editing",
-    "discard": "Discard changes"
+    "discard": "Discard changes",
+    "save": "Save and leave"
   }
 }

@@ -106,7 +106,6 @@
     "refreshTitle": "从来源更新？",
     "refreshDesc": "重新下载最新版本，替换名称、描述、SKILL.md 和全部支持文件。本地修改会被覆盖；已挂载的数字员工保持不变。",
     "refreshed": "已从来源更新",
-    "noDescription": "没有描述",
     "source": "来源",
     "createdBy": "{{name}} 创建于 {{date}}",
     "employees": "数字员工（{{count}}）",
@@ -128,8 +127,16 @@
     "updatedAt": "更新于 {{when}}",
     "unsaved": "有未保存的修改",
     "emptyPreview": "还没有内容，切到「原文」开始写。",
-    "emptyPlaceholder": "写下这个 Skill 的适用场景、开始前检查、执行步骤、交付形式和何时停下确认……",
-    "newFileHint": "可以带目录，如 templates/report.md；回车创建。"
+    "newFileHint": "可以带目录，如 templates/report.md；回车创建。",
+    "attachTo": "挂到数字员工",
+    "addDescription": "添加描述",
+    "enabled": "启用",
+    "placeholder": {
+      "skill": "写下这个 Skill 的适用场景、开始前检查、执行步骤、交付形式和何时停下确认……",
+      "doc": "这份参考资料的内容……",
+      "script": "脚本内容",
+      "file": "文件内容"
+    }
   },
   "employeeTab": {
     "intro": "这名数字员工使用的团队空间 Skill。暂时不用可以停用，不必卸载。",
@@ -186,8 +193,9 @@
   "count_other": "{{count}} 个",
   "unsaved": {
     "title": "{{path}} 有未保存的修改",
-    "body": "改的内容还没保存，放弃就没了。要保存就继续编辑，按 Ctrl+S。",
+    "body": "不保存的话，这些修改会丢失。",
     "keep": "继续编辑",
-    "discard": "放弃修改"
+    "discard": "放弃修改",
+    "save": "保存并离开"
   }
 }

@@ -18,7 +18,15 @@ vi.mock('react-router-dom', async (orig) => ({
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:alice' } }) }));
 vi.mock('../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u-alice', username: 'alice', display_name: 'alice' }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm, confirmThree }) }));
-vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
+// 真渲染器另有 skillPreview.test.tsx；这里只把 `[label](href)` 交给页面的 renderLink，看它接不接管
+vi.mock('@/components/chat/MarkdownRenderer', () => ({
+  MarkdownRenderer: ({ content, renderLink }: { content: string; renderLink?: (href: string, children: string) => unknown }) => (
+    <div>
+      {content}
+      {[...content.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)].map((m) => <span key={m[0]}>{renderLink?.(m[2], m[1]) as never}</span>)}
+    </div>
+  ),
+}));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
@@ -29,6 +37,7 @@ import { SkillDetailPage } from '../pages/SkillDetailPage';
 import { SkillsPage } from '../pages/SkillsPage';
 import { CreateSkillDialog } from '../skills/CreateSkillDialog';
 import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
+import { placeholderKey, skillLinkTarget } from '../skills/skills';
 
 class ResizeObserverStub {
   observe() {}
@@ -210,11 +219,15 @@ describe('SkillDetailPage', () => {
     fireEvent.change(screen.getByLabelText('SKILL.md'), { target: { value: '# Draft' } });
     expect(screen.getByTitle('detail.unsaved')).toBeTruthy();  // 文件名后的 ●
 
-    // 切文件：选「继续编辑」留在原处，草稿还在
-    confirmThree.mockResolvedValueOnce('confirm');
+    // 切文件：选「继续编辑」（次按钮 / Esc）留在原处，草稿还在
+    confirmThree.mockResolvedValueOnce('cancel');
     fireEvent.click(screen.getByTitle('refs/a.md'));
     await waitFor(() => expect(confirmThree).toHaveBeenCalledTimes(1));
+    expect(confirmThree).toHaveBeenCalledWith(expect.objectContaining({
+      confirmText: 'unsaved.save', cancelText: 'unsaved.keep', tertiaryText: 'unsaved.discard', tertiaryTone: 'danger',
+    }));
     expect((screen.getByLabelText('SKILL.md') as HTMLTextAreaElement).value).toBe('# Draft');
+    expect(api.put).not.toHaveBeenCalled();
 
     // 离开页面：选「放弃修改」就走
     confirmThree.mockResolvedValueOnce('tertiary');
@@ -239,8 +252,128 @@ describe('SkillDetailPage', () => {
     renderDetail();
     expect(await screen.findByText('# Review')).toBeTruthy();
     expect(screen.queryByText('detail.save')).toBeNull();
-    expect(screen.queryByText('detail.delete')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'detail.delete' })).toBeNull();
     expect(screen.queryByText('detail.refresh')).toBeNull();
+    expect(screen.getByText('Review code')).toBeTruthy();  // 描述照样显示，只是点不了
+    expect(screen.queryByRole('button', { name: 'review' })).toBeNull();
+  });
+
+  it('saves and leaves from the unsaved-changes prompt', async () => {
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1' ? DETAIL : []));
+    api.put.mockResolvedValue({ ...DETAIL, content: '# Draft' });
+    renderDetail();
+    fireEvent.click(await screen.findByRole('radio', { name: 'detail.raw' }));
+    fireEvent.change(screen.getByLabelText('SKILL.md'), { target: { value: '# Draft' } });
+    confirmThree.mockResolvedValueOnce('confirm');  // 主按钮「保存并离开」
+    fireEvent.click(screen.getByTitle('refs/a.md'));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/skills/sk1', { content: '# Draft' }));
+    expect(await screen.findByText('A')).toBeTruthy();  // 存好后切到了支持文件
+  });
+
+  it('renames and describes in place from the header, without fields in the side panel', async () => {
+    const bare = { ...DETAIL, description: '' };
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1' ? bare : []));
+    api.put.mockImplementation(async (_path: string, body: Record<string, string>) => ({ ...bare, ...body }));
+    renderDetail();
+    const title = await screen.findByRole('button', { name: 'review' });
+    expect(screen.queryByLabelText('fields.name')).toBeNull();  // 属性栏不再有常驻的名称 / 描述框
+    expect(screen.queryByLabelText('fields.description')).toBeNull();
+
+    fireEvent.click(title);
+    const input = screen.getByLabelText('fields.name');
+    fireEvent.change(input, { target: { value: ' review-v2 ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/skills/sk1', { name: 'review-v2', description: '' }));
+    expect(await screen.findByRole('button', { name: 'review-v2' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'detail.addDescription' }));  // 空描述显示灰字「添加描述」
+    const desc = screen.getByLabelText('fields.description');
+    fireEvent.change(desc, { target: { value: 'Checks PRs' } });
+    fireEvent.keyDown(desc, { key: 'Enter' });
+    await waitFor(() => expect(api.put).toHaveBeenLastCalledWith('/team/v1/skills/sk1', { name: 'review-v2', description: 'Checks PRs' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'review-v2' }));
+    fireEvent.keyDown(screen.getByLabelText('fields.name'), { key: 'Escape' });  // Esc 放弃
+    expect(api.put).toHaveBeenCalledTimes(2);
+  });
+
+  it('attaches from the header, deletes with the icon button, and jumps to the employee list from the meta line', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/skills/sk1') return DETAIL;
+      if (path === '/team/v1/spaces/s1/employees') return [
+        { id: 'e1', name: 'Eve', avatar: '', engine: 'claude', can_manage: true },
+        { id: 'e2', name: 'Max', avatar: '', engine: 'codex', can_manage: true },
+      ];
+      return [];
+    });
+    api.post.mockResolvedValue({});
+    api.del.mockResolvedValue({});
+    renderDetail();
+    // 页头和属性栏两个入口，同一份可挂的员工（已挂的 Eve 不在里面）
+    fireEvent.click(await screen.findByRole('button', { name: 'detail.attachTo' }));
+    expect(screen.queryByRole('option', { name: 'Eve' })).toBeNull();
+    fireEvent.click(screen.getByRole('option', { name: 'Max' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e2/skills/add', { skill_ids: ['sk1'] }));
+    expect(screen.getByRole('button', { name: 'detail.attach' })).toBeTruthy();
+
+    const list = screen.getByRole('region', { name: 'detail.employees' });
+    fireEvent.click(screen.getByRole('button', { name: 'detail.employeeCount' }));
+    await waitFor(() => expect(document.activeElement).toBe(list));
+
+    expect(screen.getByText('detail.enabled')).toBeTruthy();  // 开关旁有字
+
+    fireEvent.click(screen.getByRole('button', { name: 'detail.delete' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/skills/sk1'));
+  });
+
+  it('shows Save only in the raw view with changes, and placeholders follow the file type', async () => {
+    const detail = { ...DETAIL, files: [...DETAIL.files, { id: 'f2', path: 'scripts/run.sh', content: '', size: 0 }] };
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1' ? detail : []));
+    renderDetail();
+    await screen.findByText('# Review');
+    expect(screen.queryByText('detail.save')).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'detail.raw' }));
+    expect(screen.queryByText('detail.save')).toBeNull();  // 没改动不显示
+    fireEvent.change(screen.getByLabelText('SKILL.md'), { target: { value: '# Edited' } });
+    expect(screen.getByText('detail.save')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'detail.preview' }));
+    expect(screen.queryByText('detail.save')).toBeNull();  // 预览里不显示
+
+    confirmThree.mockResolvedValueOnce('tertiary');
+    fireEvent.click(screen.getByTitle('scripts/run.sh'));
+    expect(await screen.findByPlaceholderText('detail.placeholder.script')).toBeTruthy();
+  });
+
+  it('opens a supporting file from a relative link in the SKILL.md preview', async () => {
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1'
+      ? { ...DETAIL, content: 'See [the refs](./refs/a.md#top) and [out](../x.md).' } : []));
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: 'the refs' }));
+    expect(await screen.findByText('A')).toBeTruthy();
+    expect(screen.getByTitle('refs/a.md').getAttribute('aria-current')).toBe('true');  // 文件树里选中了它
+    expect(screen.queryByRole('button', { name: 'out' })).toBeNull();
+  });
+});
+
+describe('skill helpers', () => {
+  it('resolves relative Markdown links to files of the skill', () => {
+    const paths = ['SKILL.md', 'tests.md', 'refs/a.md', 'refs/api x.md'];
+    expect(skillLinkTarget('tests.md', 'SKILL.md', paths)).toBe('tests.md');
+    expect(skillLinkTarget('./refs/a.md#x', 'SKILL.md', paths)).toBe('refs/a.md');
+    expect(skillLinkTarget('api%20x.md', 'refs/a.md', paths)).toBe('refs/api x.md');
+    expect(skillLinkTarget('../tests.md', 'refs/a.md', paths)).toBe('tests.md');
+    expect(skillLinkTarget('../tests.md', 'SKILL.md', paths)).toBeNull();  // 越出根目录
+    expect(skillLinkTarget('missing.md', 'SKILL.md', paths)).toBeNull();
+    expect(skillLinkTarget('https://e.com/tests.md', 'SKILL.md', paths)).toBeNull();
+    expect(skillLinkTarget('/tests.md', 'SKILL.md', paths)).toBeNull();
+    expect(skillLinkTarget('#tests', 'SKILL.md', paths)).toBeNull();
+  });
+
+  it('picks the editor placeholder by file type', () => {
+    expect(placeholderKey('SKILL.md')).toBe('detail.placeholder.skill');
+    expect(placeholderKey('references/api.md')).toBe('detail.placeholder.doc');
+    expect(placeholderKey('scripts/check.sh')).toBe('detail.placeholder.script');
+    expect(placeholderKey('agents/openai.yaml')).toBe('detail.placeholder.file');
   });
 });
 

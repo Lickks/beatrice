@@ -1,5 +1,6 @@
 // Team · Skills：D-222 手动新建 skill、加支持文件、回列表；D-223 在 skill 详情里挂载 / 停用 / 卸载数字员工、删除 skill；
-// D-348 详情默认预览、「原文」里改、未保存提示与 Ctrl+S；D-349 列表写挂载员工名字、新建弹窗预填模板；D-350 挂载弹层搜索、点员工名字进员工详情。
+// D-348 详情默认预览、「原文」里改、未保存提示与 Ctrl+S；D-349 列表写挂载员工名字、新建弹窗预填模板；D-350 挂载弹层搜索、点员工名字进员工详情；
+// D-352 详情页头就地改名称 / 描述、「挂到数字员工」、元信息定位员工列表、删除图标；D-353「保存并离开」、保存只在原文有改动时出现、预览里相对链接打开支持文件。
 // 团队空间、数字员工、skill 经控制面对外接口准备，收尾经接口删团队空间（skill 随空间删）和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -231,3 +232,81 @@ test(acc.case('D-350', 'skill 详情「挂载」弹层能搜数字员工；挂�
   await press(page.getByRole('button', { name: emp.name, exact: true }));
   await until(async () => (await page.evaluate(() => location.hash)).endsWith(`/employees/${emp.id}`), '点员工名字没有进员工详情');
 });
+
+test(acc.case('D-352', 'skill 详情页头：点名称、描述就地改，「挂到数字员工」挂上，点「N 名数字员工」定位到员工列表，删除图标删掉'), async () => {
+  const me = await login();
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id);
+  const skill = await api('POST', `/team/v1/spaces/${space.id}/skills`, { token: me.token, body: { name: accName('skill'), content: '# acc' } });
+  await go(page, `#/team/${space.id}/skills/${skill.id}`);
+  const title = page.getByRole('heading', { level: 2 }).getByRole('button', { name: skill.name, exact: true });
+  await seen(title, '页头没有可点的名称');
+  assert.equal(await page.getByRole('textbox', { name: '名称', exact: true }).count(), 0, '属性栏不该再有常驻的名称框');
+  assert.equal(await page.getByRole('textbox', { name: '描述', exact: true }).count(), 0, '属性栏不该再有常驻的描述框');
+
+  const renamed = accName('skill');
+  await press(title);
+  const nameBox = page.getByRole('textbox', { name: '名称', exact: true });
+  await nameBox.fill(renamed);
+  await nameBox.press('Enter');
+  await until(async () => (await api('GET', `/team/v1/skills/${skill.id}`, { token: me.token })).name === renamed, '改的名称没存到服务端');
+  await seen(page.getByRole('heading', { level: 2 }).getByRole('button', { name: renamed, exact: true }), '页头名称没换成新名字');
+
+  await press(page.getByRole('button', { name: '添加描述', exact: true }));
+  const descBox = page.getByRole('textbox', { name: '描述', exact: true });
+  await descBox.fill('acc 页头描述');
+  await descBox.press('Enter');
+  await until(async () => (await api('GET', `/team/v1/skills/${skill.id}`, { token: me.token })).description === 'acc 页头描述',
+    '改的描述没存到服务端');
+  await seen(page.getByRole('button', { name: 'acc 页头描述', exact: true }), '页头没显示新描述');
+
+  await press(page.getByRole('button', { name: '挂到数字员工', exact: true }));
+  await press(page.getByRole('option', { name: emp.name, exact: true }));
+  const toggle = page.getByRole('switch', { name: `为 ${emp.name} 启用` });
+  await toggle.waitFor();
+  assert.equal(await toggle.getAttribute('data-state'), 'checked', '从页头挂上的应是启用');
+  await seen(page.getByText('启用', { exact: true }), '开关旁没有「启用」');
+
+  await press(page.getByRole('button', { name: '1 名数字员工', exact: true }));
+  await until(async () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') === '数字员工（1）'),
+    '点「1 名数字员工」没有定位到属性栏的员工列表');
+
+  await press(page.getByRole('button', { name: '删除', exact: true }));
+  await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
+  await until(async () => (await page.evaluate(() => location.hash)).endsWith('/skills'), '删除后没有回到列表');
+});
+
+test(acc.case('D-353', 'skill 详情：预览里点相对链接打开支持文件；「保存」只在原文有改动时出现；离开时 Ctrl+Enter「保存并离开」'), async () => {
+  const me = await login();
+  const space = await createSpace(me.token);
+  const skill = await api('POST', `/team/v1/spaces/${space.id}/skills`, {
+    token: me.token,
+    body: { name: accName('skill'), content: '# acc 标题\n\n见 [看参考](refs/a.md)', files: [{ path: 'refs/a.md', content: 'acc 支持' }] },
+  });
+  await go(page, `#/team/${space.id}/skills/${skill.id}`);
+  await seen(page.getByRole('heading', { name: 'acc 标题', exact: true }), '默认没有渲染 Markdown');
+  assert.equal(await page.getByRole('button', { name: '保存', exact: true }).count(), 0, '预览里不该有「保存」');
+
+  await press(page.getByRole('button', { name: '看参考', exact: true }));
+  await seen(page.getByText('acc 支持', { exact: true }), '点相对链接没有打开支持文件');
+  const files = page.getByRole('navigation', { name: '文件' });
+  assert.equal(await files.getByTitle('refs/a.md', { exact: true }).getAttribute('aria-current'), 'true', '文件树里没选中这个文件');
+
+  await press(page.getByRole('radio', { name: '原文', exact: true }));
+  assert.equal(await page.getByRole('button', { name: '保存', exact: true }).count(), 0, '没改动时不该有「保存」');
+  const editor = page.getByRole('textbox', { name: 'refs/a.md', exact: true });
+  await editor.fill('acc 改过');
+  await seen(page.getByRole('button', { name: '保存', exact: true }), '原文里改了没出现「保存」');
+
+  await press(files.getByTitle('SKILL.md', { exact: true }));
+  const dialog = page.getByRole('alertdialog');
+  for (const name of ['保存并离开', '放弃修改', '继续编辑']) {
+    await seen(dialog.getByRole('button', { name, exact: true }), `离开确认里没有「${name}」`);
+  }
+  await page.keyboard.press('Control+Enter');
+  await until(async () => (await dialog.count()) === 0, 'Ctrl+Enter 后确认框没关');
+  await seen(page.getByRole('heading', { name: 'acc 标题', exact: true }), '保存并离开后没有切到 SKILL.md');
+  const fresh = await api('GET', `/team/v1/skills/${skill.id}`, { token: me.token });
+  assert.equal(fresh.files.find((f) => f.path === 'refs/a.md')?.content, 'acc 改过', '「保存并离开」没有存上');
+});
+
