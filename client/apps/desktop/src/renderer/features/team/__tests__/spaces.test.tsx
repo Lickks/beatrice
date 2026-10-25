@@ -95,6 +95,17 @@ describe('CreateSpaceDialog', () => {
     expect(await screen.findByText('errors.team_slug_taken')).toBeTruthy();
   });
 
+  it('asks to check the URL when the name has characters the URL drops, until the URL is edited', () => {
+    render(<CreateSpaceDialog open onOpenChange={() => {}} onCreated={() => {}} />);
+    fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme' } });
+    expect(screen.queryByText('create.slugNeedsReview')).toBeNull();
+    fireEvent.change(screen.getByLabelText('create.name'), { target: { value: '芯片 Space' } });
+    expect(screen.getByLabelText('create.slug')).toHaveProperty('value', 'space');
+    expect(screen.getByText('create.slugNeedsReview')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('create.slug'), { target: { value: 'chip-space' } });
+    expect(screen.queryByText('create.slugNeedsReview')).toBeNull();
+  });
+
   it('rejects a malformed slug before submitting', () => {
     render(<CreateSpaceDialog open onOpenChange={() => {}} onCreated={() => {}} />);
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme' } });

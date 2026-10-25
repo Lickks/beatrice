@@ -13,6 +13,7 @@
     "namePlaceholder": "例如：芯片研发组",
     "slug": "URL",
     "slugHint": "只能用小写字母、数字和连字符，创建后不可修改。",
+    "slugNeedsReview": "名称里的中文等字符放不进 URL，已被去掉。URL 需要手动确认，创建后不可修改。",
     "prefix": "任务前缀",
     "prefixHint": "任务编号将显示为 {{prefix}}-1、{{prefix}}-2……",
     "prefixRule": "大写字母和数字，最多 10 位。",

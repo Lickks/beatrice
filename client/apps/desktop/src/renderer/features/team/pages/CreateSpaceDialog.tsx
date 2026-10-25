@@ -55,6 +55,8 @@ export function CreateSpaceDialog({
 
   const slugError = slug && !SLUG_RE.test(slug) ? t('errors.team_slug_invalid') : slugServerError;
   const canSubmit = !busy && name.trim() !== '' && slug !== '' && !slugError && prefix !== '';
+  // 自动生成的 URL 丢掉了名称里的中文等字符（「芯片 Team」→ team），没手改过就提醒用户确认
+  const slugNeedsReview = !slugTouched.current && /[^\p{ASCII}]/u.test(name);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -113,7 +115,17 @@ export function CreateSpaceDialog({
                 />
               )}
             </FormField>
-            <FormField label={t('create.slug')} hint={t('create.slugHint')} error={slugError || undefined}>
+            <FormField
+              label={t('create.slug')}
+              hint={
+                slugNeedsReview ? (
+                  <span className="text-[var(--warning-fg)]">{t('create.slugNeedsReview')}</span>
+                ) : (
+                  t('create.slugHint')
+                )
+              }
+              error={slugError || undefined}
+            >
               {(control) => (
                 <div className="relative">
                   {/* 固定前缀提示这是地址的一段（照 Multica 的 host/ 前缀） */}

@@ -1,4 +1,5 @@
-// Team · 团队空间与成员：D-204 新建团队空间后切进去；D-205 设置·成员；D-206 设置·通用改名称和任务前缀。
+// Team · 团队空间与成员：D-204 新建团队空间后切进去；D-205 设置·成员；D-206 设置·通用改名称和任务前缀；
+// D-289 中文名称生成 URL 时提示手动确认。
 // 临时号、任务经控制面对外接口准备，团队空间收尾经接口删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -100,6 +101,25 @@ test(acc.case('D-204', '新建团队空间：URL 和前缀自动带出，建好�
   const slug = page.getByLabel('URL', { exact: true });
   assert.equal(await slug.inputValue(), name);
   assert.ok(await slug.isDisabled(), '设置里的 URL 应不可修改');
+});
+
+test(acc.case('D-289', '新建团队空间：名称有中文时提示 URL 需要手动确认，手改后提示消失'), async () => {
+  await go(page, '#/cc-agent');
+  await press(switcher());
+  await press(page.getByRole('menuitem', { name: '新建团队空间', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '新建团队空间' });
+  const name = accName('team');
+  try {
+    await dialog.getByLabel('名称', { exact: true }).fill(`${name} 试建`);
+    assert.equal(await dialog.getByLabel('URL', { exact: true }).inputValue(), name, 'URL 应去掉名称里的中文');
+    await seen(dialog.getByText('URL 需要手动确认'), '名称有中文时没有提示 URL 需要手动确认');
+    await dialog.getByLabel('URL', { exact: true }).fill(`${name}-x`);
+    await dialog.getByText('URL 需要手动确认').waitFor({ state: 'detached' });
+    await seen(dialog.getByText('只能用小写字母、数字和连字符，创建后不可修改。'), '手改 URL 后没有换回普通说明');
+  } finally {
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+  }
 });
 
 test(acc.case('D-205', '设置·成员：搜索添加、改角色、移除；唯一所有者自己那行没有操作'), async () => {
