@@ -127,13 +127,17 @@ export function ConfirmDialog({
   // ponytail: 按当前路由判断，Team 外也要这样时改成 prop / context
   const inTeam = window.location.hash.startsWith('#/team/');
   const submitKeys = window.electronAPI?.platform === 'darwin' ? '⌘ ↵' : 'Ctrl ↵';
-  // 快捷键写在 ::after 里：不进按钮的 innerText / 可访问名，按按钮文字找按钮的地方照旧
+  // 快捷键写在 ::after 里：不进按钮的 innerText / 可访问名，按按钮文字找按钮的地方照旧。每个键一个小键帽
   const submitHint = inTeam && !loading && (
-    <span
-      aria-hidden
-      data-keys={submitKeys}
-      className="ml-2 rounded border border-current/60 px-1.5 py-px font-sans text-xs after:content-[attr(data-keys)]"
-    />
+    <span aria-hidden className="ml-2 inline-flex items-center gap-0.5">
+      {submitKeys.split(' ').map((k) => (
+        <span
+          key={k}
+          data-keys={k}
+          className="min-w-[1.25rem] rounded border border-current/60 px-1 text-center font-sans text-xs leading-4 after:content-[attr(data-keys)]"
+        />
+      ))}
+    </span>
   );
   // describeContent 用:让 aria-describedby 覆盖整个「description + content」滚动区。
   const bodyId = useId();
@@ -343,8 +347,9 @@ export function ConfirmDialog({
             {presentation === 'standard' ? (
               <div
                 className={cn(
-                  'mt-6 flex shrink-0 flex-wrap gap-2.5',
-                  inTeam ? 'flex-row-reverse justify-start' : 'justify-end',
+                  'flex shrink-0 flex-wrap gap-2.5',
+                  // Team 照 Multica：按钮区和正文之间一道分隔线
+                  inTeam ? '-mx-4 mt-5 flex-row-reverse justify-start border-t border-[var(--border-default)] px-4 pt-4' : 'mt-6 justify-end',
                 )}
               >
                 <AlertDialog.Action asChild>
@@ -400,8 +405,9 @@ export function ConfirmDialog({
             ) : (
               <div
                 className={cn(
-                  'mt-6 flex shrink-0 flex-wrap gap-2.5',
-                  inTeam ? 'flex-row-reverse justify-start' : 'justify-end',
+                  'flex shrink-0 flex-wrap gap-2.5',
+                  // Team 照 Multica：按钮区和正文之间一道分隔线
+                  inTeam ? '-mx-4 mt-5 flex-row-reverse justify-start border-t border-[var(--border-default)] px-4 pt-4' : 'mt-6 justify-end',
                 )}
               >
                 <AlertDialog.Action asChild>
