@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
+import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { flashScrollbar } from '@/lib/scrollbarAutoHide';
@@ -119,6 +120,15 @@ export function ConfirmDialog({
   zIndex = 10000,
 }: ConfirmDialogProps) {
   const { t } = useTranslation();
+  // Team 模式照 Multica：主按钮在最右并带 Ctrl ↵（Ctrl+Enter 确认），右上角有 ×；Solo 维持原样。
+  // ponytail: 按当前路由判断，Team 外也要这样时改成 prop / context
+  const inTeam = window.location.hash.startsWith('#/team/');
+  const submitKeys = window.electronAPI?.platform === 'darwin' ? '⌘ ↵' : 'Ctrl ↵';
+  const submitHint = inTeam && !loading && (
+    <kbd aria-hidden className="ml-1.5 rounded border border-current/50 px-1 font-sans text-[11px] opacity-90">
+      {submitKeys}
+    </kbd>
+  );
   // describeContent 用:让 aria-describedby 覆盖整个「description + content」滚动区。
   const bodyId = useId();
   const resolvedConfirmText = confirmText ?? t('commonUi.confirmDialog.confirm');
@@ -200,6 +210,16 @@ export function ConfirmDialog({
             onEscapeKeyDown={(e) => {
               if (loading) e.preventDefault();
             }}
+            onKeyDown={
+              inTeam
+                ? (e) => {
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !confirmBlocked) {
+                      e.preventDefault();
+                      confirmBtnRef.current?.click();
+                    }
+                  }
+                : undefined
+            }
             onOpenAutoFocus={
               requireTypedConfirmation || autoFocusConfirm
                 ? (e) => {
@@ -218,11 +238,21 @@ export function ConfirmDialog({
             <AlertDialog.Title
               className={cn(
                 'shrink-0 text-lg font-medium text-[var(--confirm-title)]',
+                inTeam && 'pr-8',
                 textClassName,
               )}
             >
               {title}
             </AlertDialog.Title>
+            {inTeam && !loading && (
+              <AlertDialog.Cancel
+                aria-label={t('common.close')}
+                onClick={() => onCancel?.()}
+                className="absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-full text-[var(--confirm-desc)] hover:bg-[var(--confirm-btn-secondary-hover)]"
+              >
+                <X size={16} />
+              </AlertDialog.Cancel>
+            )}
             {(description || content) && (
               // 富内容 / 长正文可能超过视口高度:包一层限高滚动区,让标题与底部按钮
               // 固定、中间内容纵向滚动,避免整个弹窗被撑出屏幕后无法滚动到被裁掉的内容
@@ -308,9 +338,7 @@ export function ConfirmDialog({
               <div
                 className={cn(
                   'mt-6 flex shrink-0 flex-wrap gap-2.5',
-                  // Team 模式照 Multica：主按钮放最右（次按钮在左）；Solo 维持原样。
-                  // ponytail: 按当前路由判断，Team 外也要这样时改成 prop / context
-                  window.location.hash.startsWith('#/team/') ? 'flex-row-reverse justify-start' : 'justify-end',
+                  inTeam ? 'flex-row-reverse justify-start' : 'justify-end',
                 )}
               >
                 <AlertDialog.Action asChild>
@@ -332,6 +360,7 @@ export function ConfirmDialog({
                       </span>
                     )}
                     {resolvedConfirmText}
+                    {submitHint}
                   </Button>
                 </AlertDialog.Action>
                 {tertiaryText && (
@@ -365,9 +394,7 @@ export function ConfirmDialog({
               <div
                 className={cn(
                   'mt-6 flex shrink-0 flex-wrap gap-2.5',
-                  // Team 模式照 Multica：主按钮放最右（次按钮在左）；Solo 维持原样。
-                  // ponytail: 按当前路由判断，Team 外也要这样时改成 prop / context
-                  window.location.hash.startsWith('#/team/') ? 'flex-row-reverse justify-start' : 'justify-end',
+                  inTeam ? 'flex-row-reverse justify-start' : 'justify-end',
                 )}
               >
                 <AlertDialog.Action asChild>
@@ -394,6 +421,7 @@ export function ConfirmDialog({
                           </span>
                         )}
                         {resolvedConfirmText}
+                        {submitHint}
                       </>
                     )}
                   </Button>

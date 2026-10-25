@@ -5,8 +5,6 @@
  * 正文点名交给谁（加粗）。只有两个按钮：「暂不开始」= 这次写入带 suppress_run:true；「开始」= 照常写；
  * 右上角 × / Esc = 什么都不写。
  */
-import * as AlertDialog from '@radix-ui/react-alert-dialog';
-import { X } from 'lucide-react';
 import { createElement as h } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -55,16 +53,6 @@ export function useRunConfirm(): (agentName: string, mode?: RunConfirmMode, coun
       before,
       h('strong', { className: 'font-semibold text-[var(--confirm-title)]' }, agentName),
       after,
-      // 共享确认窗没有右上角关闭：放一个 Cancel 原语（定位到弹窗右上角），点它和 Esc 一样什么都不写
-      h(
-        AlertDialog.Cancel,
-        {
-          'aria-label': t('action.close'),
-          className:
-            'absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-full text-[var(--confirm-desc)] hover:bg-[var(--confirm-btn-secondary-hover)]',
-        },
-        h(X, { size: 16 }),
-      ),
     );
     const result = await dialog.confirmThree({
       title: t(mode === 'promote' ? 'runConfirm.titlePromote' : 'runConfirm.titleAssign'),
