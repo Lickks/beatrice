@@ -1,7 +1,8 @@
 /**
  * 新建 Skill（照 Multica create-skill-dialog）：右上角 ×、标题下一句说明，先选方式——手动创建 / 从本机导入（文件夹或 .zip / .skill）/
  * 从 URL 导入（GitHub、Skills.sh、ClawHub）/ 从数字员工工位复制。导入撞名时就地给出
- * 覆盖（仅创建者）/ 另存为新名称 / 跳过。
+ * 覆盖（仅创建者）/ 另存为新名称 / 跳过。手动创建撞名时报错写在名称框下并标红；SKILL.md 清空时「创建」旁写明原因。
+ * 字号三级：标题 18px、选项名 15px 中粗、说明 13px。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeft, ChevronRight, Download, FolderOpen, HardDrive, Plus, X } from 'lucide-react';
@@ -85,7 +86,7 @@ export function CreateSkillDialog({
                 {t(method === 'chooser' ? 'create.title' : `create.${method}.title`)}
               </Dialog.Title>
               {method === 'chooser' && (
-                <Dialog.Description className="mt-1 text-13 text-[var(--text-secondary)]">
+                <Dialog.Description className="mt-1 text-14 text-[var(--text-secondary)]">
                   {t('create.subtitle')}
                 </Dialog.Description>
               )}
@@ -96,7 +97,7 @@ export function CreateSkillDialog({
               </Button>
             </Dialog.Close>
           </div>
-          <div className="mt-4">
+          <div className="mt-5">
             {method === 'chooser' && <Chooser onPick={setMethod} />}
             {method === 'manual' && <ManualForm {...props} />}
             {method === 'local' && <LocalForm {...props} />}
@@ -118,20 +119,20 @@ function Chooser({ onPick }: { onPick: (m: Method) => void }) {
     { key: 'employee', icon: <HardDrive size={16} /> },
   ];
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       {items.map(({ key, icon }) => (
         <button
           key={key}
           type="button"
           onClick={() => onPick(key)}
-          className="flex items-center gap-3 rounded-xl border border-[var(--border-default)] p-3 text-left transition-colors hover:bg-[var(--surface-hover)]"
+          className="flex items-center gap-4 rounded-xl border border-[var(--border-default)] px-4 py-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
         >
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--settings-btn-secondary-bg)] text-[var(--text-secondary)]">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--settings-btn-secondary-bg)] text-[var(--text-secondary)]">
             {icon}
           </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-13 font-medium text-[var(--text-primary)]">{t(`create.${key}.title`)}</span>
-            <span className="block text-12 text-[var(--text-secondary)]">{t(`create.${key}.hint`)}</span>
+          <span className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="block text-15 font-medium leading-snug text-[var(--text-primary)]">{t(`create.${key}.title`)}</span>
+            <span className="block text-13 leading-snug text-[var(--text-secondary)]">{t(`create.${key}.hint`)}</span>
           </span>
           <ChevronRight size={16} className="shrink-0 text-[var(--text-tertiary)]" />
         </button>
@@ -146,12 +147,15 @@ interface FormProps {
   onCancel: () => void;
 }
 
-function Footer({ onCancel, submit, busy, disabled, label }: {
+function Footer({ onCancel, submit, busy, disabled, label, reason }: {
   onCancel: () => void; submit: () => void; busy: boolean; disabled: boolean; label: string;
+  /** 按钮为什么点不了，写在按钮左边 */
+  reason?: string;
 }) {
   const { t } = useTranslation('teamSkills');
   return (
-    <div className="mt-4 flex justify-end gap-2">
+    <div className="mt-4 flex items-center justify-end gap-2">
+      {reason && <span className="mr-auto text-12 text-[var(--text-tertiary)]">{reason}</span>}
       <Button type="button" variant="secondary" onClick={onCancel}>{t('common.cancel')}</Button>
       <Button type="button" variant="primary" loading={busy} disabled={disabled || busy} onClick={submit}>
         {label}
@@ -172,10 +176,12 @@ function ManualForm({ spaceId, onDone, onCancel }: FormProps) {
   const [content, setContent] = useState(() => t('create.manual.template'));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [nameError, setNameError] = useState('');
 
   const submit = async () => {
     setBusy(true);
     setError('');
+    setNameError('');
     try {
       const skill = await teamApi.post<TeamSkillDetail>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/skills`, {
         name: name.trim(), description: description.trim(), content,
@@ -183,16 +189,24 @@ function ManualForm({ spaceId, onDone, onCancel }: FormProps) {
       toast.success(t('create.manual.created'));
       onDone(skill);
     } catch (e) {
-      setError(skillErrorText(t, e));
+      // 撞名写在名称框下面，其他错误写在底部
+      if (decodeTeamError(e).code === 'team_skill_name_taken') setNameError(skillErrorText(t, e));
+      else setError(skillErrorText(t, e));
       setBusy(false);
     }
   };
+  const emptyContent = !content.trim();
 
   return (
     <>
       <div className="flex flex-col gap-4">
-        <FormField label={t('fields.name')} hint={t('create.manual.nameHint')}>
-          {(control) => <Input {...control} autoFocus value={name} maxLength={128} onChange={setName} />}
+        <FormField label={t('fields.name')} hint={nameError ? undefined : t('create.manual.nameHint')} error={nameError}>
+          {(control) => (
+            <Input {...control} autoFocus value={name} maxLength={128} onChange={(v) => {
+              setName(v);
+              setNameError('');
+            }} />
+          )}
         </FormField>
         <FormField label={t('fields.description')}>
           {(control) => <Input {...control} value={description} onChange={setDescription} />}
@@ -205,8 +219,8 @@ function ManualForm({ spaceId, onDone, onCancel }: FormProps) {
         </FormField>
       </div>
       <ErrorLine text={error} />
-      <Footer onCancel={onCancel} submit={() => void submit()} busy={busy} disabled={!name.trim() || !content.trim()}
-        label={t('create.manual.submit')} />
+      <Footer onCancel={onCancel} submit={() => void submit()} busy={busy} disabled={!name.trim() || emptyContent || !!nameError}
+        label={t('create.manual.submit')} reason={emptyContent ? t('create.manual.contentRequired') : undefined} />
     </>
   );
 }

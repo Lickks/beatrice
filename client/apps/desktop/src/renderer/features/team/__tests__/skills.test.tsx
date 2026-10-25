@@ -110,6 +110,24 @@ describe('CreateSkillDialog', () => {
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/skills', { name: 'review', description: '', content: '# Do it' });
   });
 
+  it('puts a taken name under the name field and explains why Create is off', async () => {
+    api.post.mockRejectedValueOnce(new TeamApiError('taken', 'team_skill_name_taken', 409, {}));
+    render(<CreateSkillDialog open onOpenChange={() => {}} spaceId="s1" onCreated={() => {}} />);
+    fireEvent.click(screen.getByText('create.manual.title'));
+    const name = screen.getByLabelText('fields.name');
+    fireEvent.change(name, { target: { value: 'review' } });
+    fireEvent.click(screen.getByText('create.manual.submit'));
+    await waitFor(() => expect(name.getAttribute('aria-invalid')).toBe('true'));
+    expect(screen.getByText('errors.team_skill_name_taken').id).toBe(name.getAttribute('aria-describedby'));
+    fireEvent.change(name, { target: { value: 'review-2' } });  // 改名就清掉
+    expect(name.getAttribute('aria-invalid')).toBeNull();
+
+    expect(screen.queryByText('create.manual.contentRequired')).toBeNull();
+    fireEvent.change(screen.getByLabelText('fields.content'), { target: { value: '  ' } });
+    expect(screen.getByText('create.manual.contentRequired')).toBeTruthy();
+    expect((screen.getByText('create.manual.submit').closest('button') as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('offers overwrite / rename / skip on a name conflict and retries with the choice', async () => {
     const onCreated = vi.fn();
     api.post

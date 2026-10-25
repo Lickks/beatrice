@@ -1,6 +1,7 @@
 // Team · Skills：D-222 手动新建 skill、加支持文件、回列表；D-223 在 skill 详情里挂载 / 停用 / 卸载数字员工、删除 skill；
 // D-348 详情默认预览、「原文」里改、未保存提示与 Ctrl+S；D-349 列表写挂载员工名字、新建弹窗预填模板；D-350 挂载弹层搜索、点员工名字进员工详情；
-// D-352 详情页头就地改名称 / 描述、「挂到数字员工」、元信息定位员工列表、删除图标；D-353「保存并离开」、保存只在原文有改动时出现、预览里相对链接打开支持文件。
+// D-352 详情页头就地改名称 / 描述、「挂到数字员工」、元信息定位员工列表、删除图标；D-353「保存并离开」、保存只在原文有改动时出现、预览里相对链接打开支持文件；
+// D-354 新建弹窗撞名报在名称框下、SKILL.md 清空写明原因。
 // 团队空间、数字员工、skill 经控制面对外接口准备，收尾经接口删团队空间（skill 随空间删）和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -310,3 +311,24 @@ test(acc.case('D-353', 'skill 详情：预览里点相对链接打开支持文�
   assert.equal(fresh.files.find((f) => f.path === 'refs/a.md')?.content, 'acc 改过', '「保存并离开」没有存上');
 });
 
+test(acc.case('D-354', '新建 Skill 手动创建：撞名报在名称框下并标红；SKILL.md 清空时「创建」旁写明原因'), async () => {
+  const me = await login();
+  const space = await createSpace(me.token);
+  const taken = await api('POST', `/team/v1/spaces/${space.id}/skills`, { token: me.token, body: { name: accName('skill'), content: '# acc' } });
+  await go(page, `#/team/${space.id}/skills`);
+  await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
+  const dialog = page.getByRole('dialog');
+  await press(dialog.getByText('手动创建', { exact: true }));
+  const name = dialog.getByLabel('名称', { exact: true });
+  await name.fill(taken.name);
+  await press(dialog.getByRole('button', { name: '创建', exact: true }));
+  await until(async () => (await name.getAttribute('aria-invalid')) === 'true', '撞名后名称框没有标红');
+  const describedBy = await name.getAttribute('aria-describedby');
+  const errorText = await page.evaluate((ids) => ids.split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(''), describedBy);
+  assert.ok(errorText.includes('本团队空间已经有同名 Skill'), `名称框下没有撞名报错：${errorText}`);
+
+  await dialog.getByLabel('SKILL.md', { exact: true }).fill('');
+  await seen(dialog.getByText('SKILL.md 不能为空', { exact: true }), 'SKILL.md 清空后「创建」旁没写原因');
+  assert.ok(await dialog.getByRole('button', { name: '创建', exact: true }).isDisabled(), 'SKILL.md 清空了还能创建');
+  await press(dialog.getByRole('button', { name: '关闭', exact: true }));
+});

@@ -47,7 +47,8 @@
       "contentPlaceholder": "適用場景、開始前檢查什麼、執行步驟、結果怎麼提交……",
       "submit": "創建",
       "created": "已創建 Skill",
-      "template": "## 適用場景\n\n什麼時候用這個 Skill。\n\n## 開始前檢查\n\n- \n\n## 執行步驟\n\n1. \n\n## 交付形式\n\n結果以什麼形式提交。\n\n## 何時停下確認\n\n遇到哪些情況先停下來問人。\n"
+      "template": "## 適用場景\n\n什麼時候用這個 Skill。\n\n## 開始前檢查\n\n- \n\n## 執行步驟\n\n1. \n\n## 交付形式\n\n結果以什麼形式提交。\n\n## 何時停下確認\n\n遇到哪些情況先停下來問人。\n",
+      "contentRequired": "SKILL.md 不能為空"
     },
     "local": {
       "title": "從本機導入",

@@ -47,7 +47,8 @@
       "contentPlaceholder": "When to use this skill, what to check first, the steps, how to deliver results…",
       "submit": "Create",
       "created": "Skill created",
-      "template": "## When to use\n\nWhen this skill applies.\n\n## Check before starting\n\n- \n\n## Steps\n\n1. \n\n## Deliverable\n\nHow results should be handed in.\n\n## When to stop and ask\n\nSituations where the agent should stop and check with a person.\n"
+      "template": "## When to use\n\nWhen this skill applies.\n\n## Check before starting\n\n- \n\n## Steps\n\n1. \n\n## Deliverable\n\nHow results should be handed in.\n\n## When to stop and ask\n\nSituations where the agent should stop and check with a person.\n",
+      "contentRequired": "SKILL.md can't be empty"
     },
     "local": {
       "title": "Import from this computer",
