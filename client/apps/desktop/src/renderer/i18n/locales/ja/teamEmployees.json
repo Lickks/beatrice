@@ -34,9 +34,9 @@
     "private": "Only me",
     "members": "Specific people",
     "space": "Entire team space",
-    "privateHint": "Only the owner can run it. Team space owners and admins can see and manage it, but not run it.",
-    "membersHint": "The owner and the people selected below can run it.",
-    "spaceHint": "Every member of this team space can run it.",
+    "privateHint": "オーナーだけが作業させられます。",
+    "membersHint": "オーナーと選んだメンバーが作業させられます。",
+    "spaceHint": "チームスペースの全員が作業させられます。",
     "noMembers": "No other members in this team space yet.",
     "ownerOnly": "Only the owner can change Access.",
     "sectionHint": "誰がこの社員に作業させ、接続された機能を使えるかを決めます。"
@@ -110,14 +110,14 @@
     "modelLoadFailed": "Couldn't load the model catalog. Try again later.",
     "effortNeedsModel": "Pick a model first.",
     "skills": "Skills",
-    "skillsHint": "Pick team space skills for it. You can change them later on the Skills tab.",
-    "skillsEmpty": "No skills in this team space yet. You can add them on the Skills tab later.",
+    "skillsHint": "Pick team space skills for it. You can change them later on the Skills & MCP tab.",
+    "skillsEmpty": "No skills in this team space yet. You can add them on the Skills & MCP tab later.",
     "nameTaken": "このチームスペースには「{{name}}」というデジタル社員がすでにいます。別の名前にしてください。"
   },
   "tabs": {
     "overview": "Overview",
     "instructions": "Instructions",
-    "skills": "Skills",
+    "skills": "Skills と MCP",
     "env": "Environment",
     "ssh": "SSH hosts",
     "settings": "Settings",
@@ -165,8 +165,8 @@
     "mcpHint": "JSON object of extra MCP servers. May contain tokens; only the owner and team space owners/admins can see it.",
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
     "mcpInvalid": "MCP configuration must be a JSON object.",
-    "unsaved": "Unsaved changes",
-    "nameTaken": "名前が重複しています。変更すると保存できます"
+    "nameTaken": "名前が重複しています。変更すると保存できます",
+    "unsavedCount": "未保存の変更が {{count}} 件あります"
   },
   "transfer": {
     "title": "Transfer {{name}}",

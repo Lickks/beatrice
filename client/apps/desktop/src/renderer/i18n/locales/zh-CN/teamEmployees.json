@@ -34,9 +34,9 @@
     "private": "仅自己",
     "members": "指定成员",
     "space": "整个团队空间",
-    "privateHint": "只有所有者能让它干活。团队空间 owner / admin 看得见、能管理，但不能让它干活。",
-    "membersHint": "所有者和下面选中的成员能让它干活。",
-    "spaceHint": "团队空间里所有成员都能让它干活。",
+    "privateHint": "只有所有者能让它干活。",
+    "membersHint": "所有者和选中的成员能让它干活。",
+    "spaceHint": "团队空间里的人都能让它干活。",
     "noMembers": "团队空间里还没有其他成员。",
     "ownerOnly": "只有所有者能改谁能用。",
     "sectionHint": "决定谁能让它干活、用它连着的能力。"
@@ -110,14 +110,14 @@
     "modelLoadFailed": "模型目录读取失败，稍后再试。",
     "effortNeedsModel": "先选模型。",
     "skills": "Skills",
-    "skillsHint": "从团队空间里挑它要用的 skill，建好后也能在 Skills 页签里改。",
-    "skillsEmpty": "团队空间里还没有 skill，建好后可以在 Skills 页签添加。",
+    "skillsHint": "从团队空间里挑它要用的 Skill，建好后也能在「Skills 与 MCP」页签里改。",
+    "skillsEmpty": "团队空间里还没有 Skill，建好后可以在「Skills 与 MCP」页签添加。",
     "nameTaken": "这个团队空间里已经有叫「{{name}}」的数字员工了，换个名字吧。"
   },
   "tabs": {
     "overview": "概览",
     "instructions": "指令",
-    "skills": "Skills",
+    "skills": "Skills 与 MCP",
     "env": "环境变量",
     "ssh": "SSH 主机",
     "settings": "设置",
@@ -165,8 +165,8 @@
     "mcpHint": "额外 MCP server 的 JSON 对象。可能含令牌，只有所有者和团队空间 owner / admin 能看到。",
     "mcpRedacted": "已配置（仅所有者和团队空间 owner / admin 可见）。",
     "mcpInvalid": "MCP 配置必须是 JSON 对象。",
-    "unsaved": "有未保存的修改",
-    "nameTaken": "名称重复，改一下才能保存"
+    "nameTaken": "名称重复，改一下才能保存",
+    "unsavedCount": "有 {{count}} 项改动未保存"
   },
   "transfer": {
     "title": "转交 {{name}}",

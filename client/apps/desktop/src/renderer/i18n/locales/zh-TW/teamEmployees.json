@@ -31,12 +31,12 @@
     "runningOf": "執行中 {{n}} / {{max}}"
   },
   "access": {
-    "private": "仅自己",
+    "private": "僅自己",
     "members": "指定成員",
     "space": "整個團隊空間",
-    "privateHint": "只有所有者能讓它干活。團隊空間 owner / admin 看得见、能管理，但不能讓它干活。",
-    "membersHint": "所有者和下面選中的成員能讓它干活。",
-    "spaceHint": "團隊空間里所有成員都能讓它干活。",
+    "privateHint": "只有擁有者能讓它做事。",
+    "membersHint": "擁有者和選中的成員能讓它做事。",
+    "spaceHint": "團隊空間裡的人都能讓它做事。",
     "noMembers": "團隊空間里還沒有其他成員。",
     "ownerOnly": "只有所有者能改誰能用。",
     "sectionHint": "決定誰能讓它做事、使用它連著的能力。"
@@ -110,14 +110,14 @@
     "modelLoadFailed": "模型目錄讀取失敗，稍後再試。",
     "effortNeedsModel": "先選模型。",
     "skills": "Skills",
-    "skillsHint": "從團隊空間裡挑它要用的 skill，建好後也能在 Skills 頁籤裡改。",
-    "skillsEmpty": "團隊空間裡還沒有 skill，建好後可以在 Skills 頁籤新增。",
+    "skillsHint": "從團隊空間裡挑它要用的 Skill，建好後也能在「Skills 與 MCP」頁籤裡改。",
+    "skillsEmpty": "團隊空間裡還沒有 Skill，建好後可以在「Skills 與 MCP」頁籤新增。",
     "nameTaken": "這個團隊空間裡已經有叫「{{name}}」的數位員工了，換個名字吧。"
   },
   "tabs": {
     "overview": "概覽",
     "instructions": "指令",
-    "skills": "Skills",
+    "skills": "Skills 與 MCP",
     "env": "環境變量",
     "ssh": "SSH 主機",
     "settings": "設置",
@@ -165,8 +165,8 @@
     "mcpHint": "額外 MCP server 的 JSON 對象。可能含令牌，只有所有者和團隊空間 owner / admin 能看到。",
     "mcpRedacted": "已配置（仅所有者和團隊空間 owner / admin 可见）。",
     "mcpInvalid": "MCP 配置必須是 JSON 對象。",
-    "unsaved": "有未儲存的修改",
-    "nameTaken": "名稱重複，改一下才能儲存"
+    "nameTaken": "名稱重複，改一下才能儲存",
+    "unsavedCount": "有 {{count}} 項修改未儲存"
   },
   "transfer": {
     "title": "轉交 {{name}}",

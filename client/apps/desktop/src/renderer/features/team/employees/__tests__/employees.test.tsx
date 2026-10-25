@@ -311,6 +311,8 @@ describe('EmployeesPage', () => {
 describe('EmployeeDetailPage', () => {
   it('hides environment and SSH from people who cannot manage it', async () => {
     routes({
+      '/team/v1/employees/e1/skills': [],
+      '/team/v1/employees/e1/local-skills': [],
       '/team/v1/employees/e1': emp({ can_manage: false, is_owner: false, mcp_config: null, mcp_config_redacted: true }),
       '/team/v1/spaces/s1/runs': [],
       '/team/v1/spaces/s1/members': MEMBERS,
@@ -327,7 +329,7 @@ describe('EmployeeDetailPage', () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.instructions' }));
     expect(screen.queryByRole('textbox', { name: 'form.instructions' })).toBeNull();
-    fireEvent.click(screen.getByRole('tab', { name: 'tabs.settings' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.skills' }));
     expect(screen.getByText('settings.mcpRedacted')).toBeTruthy();
   });
 
@@ -498,7 +500,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect((await screen.findByRole('status')).textContent).toBe('common.saved');
   });
 
-  it('谁能用 saves from its own card; the page save keeps access out and neither wipes the other', async () => {
+  it('settings saves everything, 谁能用 included, from one sticky bar that counts the changes', async () => {
     routes({
       '/team/v1/employees/e1': emp({}),
       '/team/v1/spaces/s1/runs': [],
@@ -509,23 +511,83 @@ describe('EmployeeDetailPage · runs and actions', () => {
     api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => emp({ ...body }));
     at('/team/s1/employees/e1');
     fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+    expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
     const access = screen.getByRole('region', { name: 'form.access' });
-    const accessSave = within(access).getByRole('button', { name: 'common.save' }) as HTMLButtonElement;
-    expect(accessSave.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Renamed' } });
     fireEvent.click(within(access).getByRole('radio', { name: 'access.space' }));
-    fireEvent.click(accessSave);
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', { access: 'space', access_members: [] }));
-    await waitFor(() => expect(within(access).getByRole('status').textContent).toBe('common.saved'));
-    expect((screen.getByLabelText('form.name') as HTMLInputElement).value).toBe('Renamed');
-    expect(within(access).getByRole('radio', { name: 'access.space' }).getAttribute('aria-checked')).toBe('true');
-    const pageSave = screen.getAllByRole('button', { name: 'common.save' }).find((b) => !access.contains(b))!;
-    fireEvent.click(pageSave);
-    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
-    const body = api.patch.mock.calls[1][1];
-    expect(body.name).toBe('Renamed');
-    expect(body).not.toHaveProperty('access');
-    expect(body).not.toHaveProperty('access_members');
+    expect(within(access).queryByRole('button', { name: 'common.save' })).toBeNull();
+    expect(screen.getByText('settings.unsavedCount')).toBeTruthy();
+    const save = screen.getByRole('button', { name: 'common.save' });
+    await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(save);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    const body = api.patch.mock.calls[0][1];
+    expect(body).toMatchObject({ name: 'Renamed', access: 'space', access_members: [] });
+    expect(body).not.toHaveProperty('instructions');
+    expect(body).not.toHaveProperty('mcp_config');
+    expect((await screen.findByRole('status')).textContent).toBe('common.saved');
+  });
+
+  it('a space admin who is not the owner saves without touching 谁能用', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({ is_owner: false }),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/employees': [emp({})],
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => emp({ is_owner: false, ...body }));
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+    fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Renamed' } });
+    const save = screen.getByRole('button', { name: 'common.save' });
+    await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(save);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    expect(api.patch.mock.calls[0][1]).not.toHaveProperty('access');
+    expect(api.patch.mock.calls[0][1]).not.toHaveProperty('access_members');
+  });
+
+  it('MCP config lives on the Skills & MCP tab with its own save', async () => {
+    routes({
+      '/team/v1/employees/e1/skills': [],
+      '/team/v1/employees/e1/local-skills': [],
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+    });
+    api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => emp({ ...body }));
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+    expect(screen.queryByRole('textbox', { name: 'settings.mcp' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.skills' }));
+    const card = screen.getByRole('region', { name: 'settings.mcp' });
+    const save = within(card).getByRole('button', { name: 'common.save' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    const box = within(card).getByRole('textbox', { name: 'settings.mcp' });
+    fireEvent.change(box, { target: { value: '[1]' } });
+    fireEvent.click(save);
+    expect(await within(card).findByText('settings.mcpInvalid')).toBeTruthy();
+    expect(api.patch).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: '{"mcpServers":{}}' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', { mcp_config: { mcpServers: {} } }));
+  });
+
+  it('an archived employee says so under the header and restores from there', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({ archived_at: '2026-10-02T00:00:00Z' }),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    api.post.mockResolvedValue(emp({}));
+    at('/team/s1/employees/e1');
+    expect(await screen.findByText('detail.archivedBanner')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'actions.assign' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'actions.restore' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e1/restore'));
   });
 
   it('flags a rename that clashes with another employee and keeps save off', async () => {
@@ -542,8 +604,11 @@ describe('EmployeeDetailPage · runs and actions', () => {
     fireEvent.change(name, { target: { value: 'Other' } });
     expect(await screen.findByText('form.nameTaken')).toBeTruthy();
     expect(screen.getByText('settings.nameTaken')).toBeTruthy();
-    const access = screen.getByRole('region', { name: 'form.access' });
-    const pageSave = screen.getAllByRole('button', { name: 'common.save' }).find((b) => !access.contains(b)) as HTMLButtonElement;
+    const pageSave = screen.getByRole('button', { name: 'common.save' }) as HTMLButtonElement;
+    expect(pageSave.disabled).toBe(true);
+    // 只差大小写、首尾空格也算重名，和服务端一样
+    fireEvent.change(name, { target: { value: ' other ' } });
+    await waitFor(() => expect(screen.getByText('form.nameTaken')).toBeTruthy());
     expect(pageSave.disabled).toBe(true);
     // 改回自己的名字不算重名
     fireEvent.change(name, { target: { value: 'Reviewer' } });
@@ -560,7 +625,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
       '/team/v1/spaces/s1/members': MEMBERS,
     });
     at('/team/s1/employees/e1');
-    const card = await screen.findByRole('region', { name: 'tabs.skills' });
+    const card = await screen.findByRole('region', { name: 'form.skills' });
     expect(within(card).getByText('1')).toBeTruthy();
     fireEvent.click(within(card).getByRole('button', { name: 'review' }));
     expect(screen.getByRole('tab', { name: 'tabs.skills' }).getAttribute('aria-selected')).toBe('true');

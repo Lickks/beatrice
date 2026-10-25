@@ -1,5 +1,5 @@
 /**
- * 数字员工详情的 Skills 页签（照 Multica agents/components/tabs/skills-tab + skill-add-dialog）：
+ * 数字员工详情「Skills 与 MCP」页签的 Skills 部分（照 Multica agents/components/tabs/skills-tab + skill-add-dialog）：
  * 已挂的团队空间 skill 与启用开关、卸载；「添加 Skill」从团队空间里挑没挂的。
  * 下面是它工位里自带的 skill（~/.claude/skills、~/.codex/skills、~/.agents/skills），可以对这个数字员工停用。
  * 能不能改看 `canManage`（数字员工所有者、空间 owner/admin，即员工视图的 can_manage）；改动从下一次运行生效。

@@ -1,9 +1,9 @@
 /**
- * 数字员工详情页各页签：概览（开场建议）、指令、环境变量、SSH 主机、设置（「运行」在 EmployeeRuns，Skills 在 skills/EmployeeSkillsTab）。
+ * 数字员工详情页各页签：概览（开场建议）、指令、MCP 配置、环境变量、SSH 主机、设置（「运行」在 EmployeeRuns，Skills 在 skills/EmployeeSkillsTab）。
  * 都放在 Solo 设置页那种卡片里，卡片头放标题、说明和「添加」，「保存」在卡片底部右侧；没改动时按不了，存好后按钮旁写 2 秒「已保存」。
- * 设置页签里「谁能用」照 Multica agent-access-settings 自带一个「保存」，其余分区共用页底的「保存」。
+ * 设置页签整页一个吸底保存条；MCP 配置在「Skills 与 MCP」页签（McpCard）。
  * 报错只显示中文，服务端原文放 title。
- * 指令、设置有没保存的修改时通过 `onDirtyChange` 告诉详情页，离开前由详情页问「放弃修改 / 继续编辑」。
+ * 指令、MCP、设置有没保存的修改时通过 `onDirtyChange` 告诉详情页，离开前由详情页问「放弃修改 / 继续编辑」。
  */
 import { Check, Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -38,7 +38,7 @@ import {
   type SpaceMember,
   type TeamEmployee,
 } from './types';
-import { useNameTaken } from './useEmployees';
+import { sameName, useNameTaken } from './useEmployees';
 
 export type DetailTab = 'overview' | 'runs' | 'instructions' | 'skills' | 'env' | 'ssh' | 'settings';
 
@@ -322,15 +322,86 @@ export function SshTab({ employee }: { employee: TeamEmployee }) {
 }
 
 const mcpText = (e: TeamEmployee) => (e.mcp_config ? JSON.stringify(e.mcp_config, null, 2) : '{}');
-/** 「谁能用」那张卡片管的两项（指定成员以外的档不看名单） */
+
+/** MCP 配置（放在「Skills 与 MCP」页签 Skills 下面）：一张卡片、底部一个「保存」。看不到的人只显示「已配置」。 */
+export function McpCard({
+  employee,
+  onSaved,
+  onDirtyChange,
+}: {
+  employee: TeamEmployee;
+  onSaved: (e: TeamEmployee) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
+  const { t } = useTranslation('teamEmployees');
+  const editable = Boolean(employee.can_manage) && !employee.archived_at && employee.mcp_config !== null;
+  const stored = mcpText(employee);
+  const [text, setText] = useState(stored);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<EmployeeError | null>(null);
+  const [saved, markSaved] = useJustSaved();
+  const dirty = editable && text !== stored;
+  useReportDirty(dirty, onDirtyChange);
+  useEffect(() => setText(stored), [stored]);
+  const save = async () => {
+    setError(null);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text || '{}');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+    } catch {
+      return setError({ text: t('settings.mcpInvalid'), raw: '' });
+    }
+    setBusy(true);
+    try {
+      onSaved(await employeeApi.update(employee.id, { mcp_config: parsed }));
+      markSaved();
+    } catch (e) {
+      setError(employeeError(t, e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className={SETTINGS_CARD_CLASS} aria-label={t('settings.mcp')}>
+      <CardHead title={t('settings.mcp')} hint={t('settings.mcpHint')} />
+      <div className="border-t border-[var(--settings-theme-card-border)] px-4 py-3">
+        {employee.mcp_config === null ? (
+          <p className="text-13 text-[var(--text-secondary)]">{employee.mcp_config_redacted ? t('settings.mcpRedacted') : t('detail.none')}</p>
+        ) : (
+          <Textarea
+            value={text}
+            onChange={setText}
+            rows={8}
+            disabled={!editable}
+            className={cn(FIELD_CLASS, 'font-mono text-12')}
+            aria-label={t('settings.mcp')}
+          />
+        )}
+      </div>
+      {editable && (
+        <div className="border-t border-[var(--settings-theme-card-border)] px-4 py-3">
+          <SaveBar dirty={dirty} busy={busy} saved={saved} error={error} onSave={() => void save()} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** 「谁能用」算一项（指定成员以外的档不看名单） */
 const accessKey = (d: EmployeeDraft) => JSON.stringify([d.access, d.access === 'members' ? [...d.access_members].sort() : []]);
-/** 页底「保存」管的其余各项 */
-const restKey = (d: EmployeeDraft) => JSON.stringify({ ...d, access: '', access_members: [] });
+/** 设置页签里除「谁能用」以外各算一项的字段 */
+const SETTING_FIELDS = ['name', 'avatar', 'description', 'starters', 'engine', 'model', 'effort', 'max_concurrent', 'memory_enabled'] as const;
+
+/** 改了几项：每个字段算一项，「谁能用」（档 + 名单）合起来算一项 */
+function changedCount(draft: EmployeeDraft, base: EmployeeDraft, withAccess: boolean): number {
+  const n = SETTING_FIELDS.filter((k) => JSON.stringify(draft[k]) !== JSON.stringify(base[k])).length;
+  return n + (withAccess && accessKey(draft) !== accessKey(base) ? 1 : 0);
+}
 
 /**
- * 设置：身份、运行（引擎 / 模型 / 思考强度 / 并发 / 记忆）、谁能用、MCP 分组。
- * 「谁能用」自带「保存」只存这两项（只有所有者能改）；页底「保存」存其余各项。改名重名时名称框标红、按不了保存。
- * MCP 对看不到的人只显示「已配置」。
+ * 设置：身份、运行（引擎 / 模型 / 思考强度 / 并发 / 记忆）、谁能用。整页只有一个保存：有改动时页底吸着一条
+ * 「有 N 项改动未保存 · 保存」，一次存下全部改动（谁能用只有所有者能改，别人存时不带它）。改名重名时名称框标红、按不了保存。
  */
 export function SettingsTab({
   employee,
@@ -347,22 +418,18 @@ export function SettingsTab({
   const editable = Boolean(employee.can_manage) && !employee.archived_at;
   const accessEditable = editable && Boolean(employee.is_owner);
   const [draft, setDraft] = useState<EmployeeDraft>(() => draftOf(employee));
-  const [mcp, setMcp] = useState(() => mcpText(employee));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<EmployeeError | null>(null);
-  const [accessBusy, setAccessBusy] = useState(false);
-  const [accessError, setAccessError] = useState<EmployeeError | null>(null);
   const [serverTaken, setServerTaken] = useState('');
   const nameRef = useRef<HTMLInputElement>(null);
   const nameTaken =
-    useNameTaken(employee.space_id, draft.name, employee.id) || (!!serverTaken && serverTaken === draft.name.trim());
+    useNameTaken(employee.space_id, draft.name, employee.id) || (!!serverTaken && sameName(serverTaken, draft.name));
 
-  // 员工有了新版本（一张卡片刚保存，或别处改了它）：只换掉没改过的字段，不冲掉另一张卡片还没保存的修改
+  // 员工有了新版本（别的页签刚保存，或别处改了它）：只换掉没改过的字段，不冲掉还没保存的修改
   const prev = useRef(employee);
   useEffect(() => {
     const before = draftOf(prev.current) as unknown as Record<string, unknown>;
     const after = draftOf(employee) as unknown as Record<string, unknown>;
-    const beforeMcp = mcpText(prev.current);
     prev.current = employee;
     setDraft((d) => {
       const cur = d as unknown as Record<string, unknown>;
@@ -370,39 +437,27 @@ export function SettingsTab({
       for (const k of Object.keys(after)) if (JSON.stringify(cur[k]) === JSON.stringify(before[k])) next[k] = after[k];
       return next as unknown as EmployeeDraft;
     });
-    setMcp((m) => (m === beforeMcp ? mcpText(employee) : m));
   }, [employee]);
 
   const patch = (p: Partial<EmployeeDraft>) => setDraft((d) => ({ ...d, ...p }));
-  const base = draftOf(employee);
-  const dirty = editable && (restKey(draft) !== restKey(base) || mcp !== mcpText(employee));
-  const accessDirty = accessEditable && accessKey(draft) !== accessKey(base);
+  const changed = editable ? changedCount(draft, draftOf(employee), accessEditable) : 0;
+  const dirty = changed > 0;
   const [saved, markSaved] = useJustSaved();
-  const [accessSaved, markAccessSaved] = useJustSaved();
-  useReportDirty(dirty || accessDirty, onDirtyChange);
+  useReportDirty(dirty, onDirtyChange);
 
   const save = async () => {
     setError(null);
     if (!draft.name.trim()) return setError({ text: t('create.needName'), raw: '' });
     const body = draftPayload(draft);
     delete body.instructions; // 指令在「指令」页签单独保存
-    delete body.access; // 谁能用在自己的卡片里保存
-    delete body.access_members;
-    if (employee.mcp_config !== null) {
-      try {
-        const parsed = JSON.parse(mcp || '{}');
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
-        body.mcp_config = parsed;
-      } catch {
-        setError({ text: t('settings.mcpInvalid'), raw: '' });
-        return;
-      }
+    if (!accessEditable) {
+      delete body.access;
+      delete body.access_members;
     }
     setBusy(true);
     try {
       const next = await employeeApi.update(employee.id, body);
-      setDraft((d) => ({ ...draftOf(next), access: d.access, access_members: d.access_members }));
-      setMcp(mcpText(next));
+      setDraft(draftOf(next));
       onSaved(next);
       markSaved();
     } catch (e) {
@@ -415,24 +470,6 @@ export function SettingsTab({
       }
     } finally {
       setBusy(false);
-    }
-  };
-
-  const saveAccess = async () => {
-    setAccessBusy(true);
-    setAccessError(null);
-    try {
-      const next = await employeeApi.update(employee.id, {
-        access: draft.access,
-        access_members: draft.access === 'members' ? draft.access_members : [],
-      });
-      setDraft((d) => ({ ...d, access: next.access, access_members: next.access_members ?? [] }));
-      onSaved(next);
-      markAccessSaved();
-    } catch (e) {
-      setAccessError(employeeError(t, e));
-    } finally {
-      setAccessBusy(false);
     }
   };
 
@@ -462,39 +499,24 @@ export function SettingsTab({
           disabled={!accessEditable}
           onChange={patch}
         />
-        {accessEditable && (
-          <div className="px-4 py-3">
-            <SaveBar dirty={accessDirty} busy={accessBusy} saved={accessSaved} error={accessError} onSave={() => void saveAccess()} />
-          </div>
-        )}
       </FormSection>
-      <FormSection title={t('settings.mcp')} hint={t('settings.mcpHint')}>
-        <div className="px-4 py-3.5">
-          {employee.mcp_config === null ? (
-            <p className="text-13 text-[var(--text-secondary)]">
-              {employee.mcp_config_redacted ? t('settings.mcpRedacted') : t('detail.none')}
-            </p>
-          ) : (
-            <Textarea
-              value={mcp}
-              onChange={setMcp}
-              rows={8}
-              disabled={!editable}
-              className={cn(FIELD_CLASS, 'font-mono text-12')}
-              aria-label={t('settings.mcp')}
-            />
-          )}
+      {editable && (dirty || saved || error) && (
+        <div className="sticky bottom-3 z-10 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] px-4 py-2.5 shadow-lg">
+          <SaveBar
+            dirty={dirty && !nameTaken}
+            busy={busy}
+            saved={saved}
+            error={error}
+            note={
+              nameTaken ? (
+                <span className="text-[var(--error-fg)]">{t('settings.nameTaken')}</span>
+              ) : dirty ? (
+                t('settings.unsavedCount', { count: changed })
+              ) : undefined
+            }
+            onSave={() => void save()}
+          />
         </div>
-      </FormSection>
-      {editable && (
-        <SaveBar
-          dirty={dirty && !nameTaken}
-          busy={busy}
-          saved={saved}
-          error={error}
-          note={nameTaken ? <span className="text-[var(--error-fg)]">{t('settings.nameTaken')}</span> : dirty ? t('settings.unsaved') : undefined}
-          onSave={() => void save()}
-        />
       )}
     </div>
   );

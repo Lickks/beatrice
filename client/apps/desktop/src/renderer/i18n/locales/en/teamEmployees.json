@@ -34,9 +34,9 @@
     "private": "Only me",
     "members": "Specific people",
     "space": "Entire team space",
-    "privateHint": "Only the owner can run it. Team space owners and admins can see and manage it, but not run it.",
-    "membersHint": "The owner and the people selected below can run it.",
-    "spaceHint": "Every member of this team space can run it.",
+    "privateHint": "Only the owner can run it.",
+    "membersHint": "The owner and selected people can run it.",
+    "spaceHint": "Everyone in the team space can run it.",
     "noMembers": "No other members in this team space yet.",
     "ownerOnly": "Only the owner can change Access.",
     "sectionHint": "Who can run this employee and use its connected capabilities."
@@ -110,14 +110,14 @@
     "modelLoadFailed": "Couldn't load the model catalog. Try again later.",
     "effortNeedsModel": "Pick a model first.",
     "skills": "Skills",
-    "skillsHint": "Pick team space skills for it. You can change them later on the Skills tab.",
-    "skillsEmpty": "No skills in this team space yet. You can add them on the Skills tab later.",
+    "skillsHint": "Pick team space skills for it. You can change them later on the Skills & MCP tab.",
+    "skillsEmpty": "No skills in this team space yet. You can add them on the Skills & MCP tab later.",
     "nameTaken": "This team space already has a digital employee named \"{{name}}\". Pick another name."
   },
   "tabs": {
     "overview": "Overview",
     "instructions": "Instructions",
-    "skills": "Skills",
+    "skills": "Skills & MCP",
     "env": "Environment",
     "ssh": "SSH hosts",
     "settings": "Settings",
@@ -165,8 +165,8 @@
     "mcpHint": "JSON object of extra MCP servers. May contain tokens; only the owner and team space owners/admins can see it.",
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
     "mcpInvalid": "MCP configuration must be a JSON object.",
-    "unsaved": "Unsaved changes",
-    "nameTaken": "Name already taken — change it to save"
+    "nameTaken": "Name already taken — change it to save",
+    "unsavedCount": "Unsaved changes: {{count}}"
   },
   "transfer": {
     "title": "Transfer {{name}}",

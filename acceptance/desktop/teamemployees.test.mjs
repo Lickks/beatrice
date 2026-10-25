@@ -1,7 +1,8 @@
 // Team · 数字员工：D-207 手动新建 + 登记 SSH 主机；D-208 AI 起草后修改保存；D-209 Access 指定成员；D-210 转交所有者；
 // D-307 顶栏「对话 / 分配任务 / ⋯」；D-308 概览「进行中 / 最近完成」与「运行」页签；D-314 新建起点页与表单默认值；
 // D-315 指令页签直接改、保留换行；D-331「运行」页签的任务 / 对话链接；D-332 未保存提醒与「已保存」；
-// D-333 新建时定好头像、勾 Skills；D-334 详情标题区；D-340 名称重名（新建、改名）。
+// D-333 新建时定好头像、勾 Skills；D-334 详情标题区；D-340 名称重名（新建、改名）；D-344 设置页一个吸底保存、MCP 在「Skills 与 MCP」；
+// D-345 归档横幅与「恢复」、已归档列表；D-346 重名不分大小写；D-347 未保存确认框 Ctrl+Enter 是继续编辑。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
@@ -208,7 +209,7 @@ test(acc.case('D-209', 'Access 设为指定成员后，名单里的成员能看�
   await press(page.getByRole('tab', { name: '设置', exact: true }));
   await press(page.getByRole('radio', { name: '指定成员', exact: true }));
   await page.getByRole('checkbox', { name: new RegExp(listed.username) }).check();
-  await press(page.getByRole('region', { name: '谁能用', exact: true }).getByRole('button', { name: '保存', exact: true }));
+  await press(page.getByRole('button', { name: '保存', exact: true }));
 
   const seen = await waitFor(async () => {
     const r = await api('GET', `/team/v1/employees/${emp.id}`, { token: listed.token });
@@ -464,7 +465,7 @@ test(acc.case('D-333', '新建时头像一开始就定好，Skills 能直接勾'
   assert.equal(emp.avatar, `icon:${icon}`, '建好后的头像不是表单里选中的那个');
   assert.deepEqual(emp.skills.map((s) => s.id), [skill.id], '建好后没有挂上勾选的 skill');
 
-  await press(page.getByRole('tab', { name: 'Skills', exact: true }));
+  await press(page.getByRole('tab', { name: 'Skills 与 MCP', exact: true }));
   await seen(page.getByRole('region', { name: '团队空间 Skill', exact: true }).getByText(skill.name, { exact: true }), '详情 Skills 页签没有这个 skill');
 });
 
@@ -583,4 +584,39 @@ test(acc.case('D-345', '归档的数字员工：列表工作负载写「—」�
   await waitFor(async () => !(await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).archived_at, '点「恢复」后服务端还是归档');
   await seen(page.getByRole('button', { name: '分配任务', exact: true }), '恢复后没有「分配任务」');
   assert.equal(await page.getByText('已归档：不能被分配或 @，历史记录保留。', { exact: true }).count(), 0, '恢复后横幅还在');
+});
+
+test(acc.case('D-344', '设置页签整页一个吸底保存，谁能用一起存；MCP 配置在「Skills 与 MCP」页签'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id);
+  const name = accName('emp');
+
+  await openDetail(space, emp);
+  await press(page.getByRole('tab', { name: '设置', exact: true }));
+  await page.getByLabel('名称', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '保存', exact: true }).count(), 0, '没改动时设置页就有「保存」');
+  assert.equal(await page.getByText('MCP 配置', { exact: true }).count(), 0, '设置页签里还有 MCP 配置');
+  await page.getByLabel('名称', { exact: true }).fill(name);
+  await press(page.getByRole('radio', { name: '整个团队空间', exact: true }));
+  await seen(page.getByText('有 2 项改动未保存', { exact: true }), '页底没有写「有 2 项改动未保存」');
+  assert.equal(
+    await page.getByRole('region', { name: '谁能用', exact: true }).getByRole('button', { name: '保存', exact: true }).count(),
+    0,
+    '「谁能用」卡片里还有单独的「保存」',
+  );
+  await press(page.getByRole('button', { name: '保存', exact: true }));
+  await seen(page.getByRole('status').getByText('已保存', { exact: true }), '保存后没有「已保存」');
+  const saved = await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token });
+  assert.equal(saved.name, name, '名称没有保存到服务端');
+  assert.equal(saved.access, 'space', '谁能用没有一起保存到服务端');
+
+  await press(page.getByRole('tab', { name: 'Skills 与 MCP', exact: true }));
+  const mcp = page.getByRole('region', { name: 'MCP 配置', exact: true });
+  await mcp.getByRole('textbox', { name: 'MCP 配置', exact: true }).fill('{"mcpServers":{}}');
+  await press(mcp.getByRole('button', { name: '保存', exact: true }));
+  await waitFor(
+    async () => JSON.stringify((await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).mcp_config) === '{"mcpServers":{}}',
+    'MCP 配置没有保存到服务端',
+  );
 });

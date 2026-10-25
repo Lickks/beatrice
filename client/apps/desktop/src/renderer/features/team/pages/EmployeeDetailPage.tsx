@@ -1,9 +1,10 @@
 /**
  * 数字员工详情（照 Multica agent-detail-page）：标题区左边头像、名字 + 带底色的工作状态（运行中 n / 并发上限）、描述、
  * 元信息一行（引擎 · 模型 · 谁能用 · 所有者 · 更新时间），右边「对话」+ 实心「分配任务」+「⋯」（编辑 / 复制 / 转交所有者 / 归档）；
- * 页签（概览、运行、指令、Skills、环境变量、SSH 主机、设置）同一个最大宽度；右侧属性栏只放标题区没有的字段、可以收起，
- * 下面照 Multica Agent 卡列出挂了几个 Skill、叫什么，点了去 Skills 页签。
- * 指令、设置有没保存的修改时，切页签或离开页面先问「放弃修改 / 继续编辑」。按 can_manage 控制可编辑。
+ * 页签（概览、运行、指令、Skills 与 MCP、环境变量、SSH 主机、设置）同一个最大宽度；右侧属性栏只放标题区没有的字段、可以收起，
+ * 下面照 Multica Agent 卡列出挂了几个 Skill、叫什么，点了去「Skills 与 MCP」页签。
+ * 已归档时标题区下面一条横幅说明归档意味着什么，右侧「恢复」。
+ * 指令、MCP、设置有没保存的修改时，切页签或离开页面先问：主按钮（Ctrl+Enter）是「继续编辑」，「放弃修改」是次要按钮。按 can_manage 控制可编辑。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { Archive, Bot, Clock3, MessageSquare, Plus, UserRound } from 'lucide-react';
@@ -24,7 +25,7 @@ import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { AccessBadge, EmployeeMenu, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
 import { RunsOverview, RunsTab } from '../employees/EmployeeRuns';
-import { EnvTab, InstructionsTab, SettingsTab, SshTab, StartersCard, TAB_BODY, type DetailTab } from '../employees/EmployeeTabs';
+import { EnvTab, InstructionsTab, McpCard, SettingsTab, SshTab, StartersCard, TAB_BODY, type DetailTab } from '../employees/EmployeeTabs';
 import { ENGINE_LABEL, employeeApi, workloadOf, type EmployeeRun, type SpaceMember, type TeamEmployee } from '../employees/types';
 import { isEmployeeEvent, useSpaceMembers } from '../employees/useEmployees';
 import { isSkillOrEmployeeEvent } from '../skills/skills';
@@ -265,7 +266,12 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           )}
           {tab === 'runs' && <RunsTab runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} />}
           {tab === 'instructions' && <InstructionsTab employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />}
-          {tab === 'skills' && <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={manage} />}
+          {tab === 'skills' && (
+            <>
+              <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={manage} />
+              <McpCard employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />
+            </>
+          )}
           {tab === 'env' && manage && <EnvTab employee={employee} />}
           {tab === 'ssh' && manage && <SshTab employee={employee} />}
           {tab === 'settings' && <SettingsTab employee={employee} members={members} onSaved={setEmployee} onDirtyChange={setDirty} />}
@@ -321,13 +327,13 @@ function Properties({ employee, onOpenSkills }: { employee: TeamEmployee; onOpen
           <span className="break-all font-mono text-12">{employee.username}</span>
         </Prop>
         <Prop label={t('detail.created')}>{new Date(employee.created_at).toLocaleDateString()}</Prop>
-        <section aria-label={t('tabs.skills')} className="mt-2 border-t border-[var(--settings-theme-card-border)] pt-3">
+        <section aria-label={t('form.skills')} className="mt-2 border-t border-[var(--settings-theme-card-border)] pt-3">
           <button
             type="button"
             onClick={onOpenSkills}
             className="flex w-full items-center justify-between gap-2 pb-1 text-left text-14 font-medium text-[var(--settings-section-title)] hover:underline"
           >
-            {t('tabs.skills')}
+            {t('form.skills')}
             <span className="text-12 font-normal tabular-nums text-[var(--text-secondary)]">{skills.length}</span>
           </button>
           {skills.length === 0 ? (
