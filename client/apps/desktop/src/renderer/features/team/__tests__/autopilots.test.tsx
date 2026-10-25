@@ -191,6 +191,28 @@ describe('AutopilotsPage', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'page.tabWakeups' }));
     expect(await screen.findByTestId('workspace-wakeups')).toBeTruthy();
   });
+
+  it('keeps the header count on the wakeups tab', async () => {
+    serve({
+      '/team/v1/spaces/s1/autopilots': [autopilot()],
+      '/team/v1/spaces/s1/wakeups?scope=active&offset=0&limit=50': { wakeups: [], total: 0, counts: { active: 0, paused: 0, ended: 0 } },
+    });
+    render(<MemoryRouter initialEntries={['/?tab=wakeups']}><AutopilotsPage /></MemoryRouter>);
+    expect(await screen.findByTestId('workspace-wakeups')).toBeTruthy();
+    expect(await screen.findByText('page.count')).toBeTruthy();
+  });
+
+  it('folds executor and schedule under the name and keeps only the switch on a narrow window', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    serve({ '/team/v1/spaces/s1/autopilots': [autopilot()] });
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    const row = (await screen.findByText('Digest')).closest('tr')!;
+    expect(row.querySelectorAll('td')).toHaveLength(3);
+    expect(within(row).getByText(/Bot ·/).textContent).toContain('schedule.describe.at');
+    expect(within(row).queryByText('mode.run_only')).toBeNull();
+    expect(within(row).queryByText('status.active')).toBeNull();
+    expect(within(row).getByRole('switch', { name: 'page.toggleStatus' })).toBeTruthy();
+  });
 });
 
 function renderDetail() {
@@ -272,6 +294,30 @@ describe('AutopilotDetailPage', () => {
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/autopilots/a1'));
     expect(confirm).toHaveBeenCalled();
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/team/s1/autopilots'));
+  });
+});
+
+describe('AutopilotDetailPage run history', () => {
+  const failed = { id: 'r1', source: 'manual', status: 'failed', run_id: 'x', run_status: 'failed', issue_id: 'i1',
+    issue_identifier: 'UX-18', issue_title: 'Check', triggered_at: '2026-10-24T00:00:00Z',
+    failure_reason: "Cloning into 'repo'... fatal: unable to access", failure_code: 'environment_prepare_failed' };
+
+  it('says why a run failed in the task page wording and keeps the raw error on hover', async () => {
+    serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [failed] });
+    renderDetail();
+    const reason = await screen.findByText('environment_prepare_failed');
+    expect(reason.getAttribute('title')).toBe(failed.failure_reason);
+    expect(screen.queryByText(failed.failure_reason)).toBeNull();
+    expect(screen.getByRole('columnheader', { name: 'runs.reason' })).toBeTruthy();
+  });
+
+  it('moves the reason under the issue on a narrow window', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [failed] });
+    renderDetail();
+    const reason = await screen.findByText('environment_prepare_failed');
+    expect(reason.closest('td')!.textContent).toContain('UX-18');
+    expect(screen.queryByRole('columnheader', { name: 'runs.reason' })).toBeNull();
   });
 });
 

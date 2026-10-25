@@ -1,9 +1,11 @@
 /**
  * 自动化列表（照 Multica autopilots-page）：页头照 Solo 自动化页（⚡、大标题、「共 N 条」、右侧深色「新建自动化」）；
  * 页签「自动化 | 唤醒」；表格放在 Solo 设置卡片里：名称 | 执行者 | 触发器 | 模式 | 状态 | 上次运行 | 下次运行 | 创建者 | 创建时间。
- * 触发器列写类型和人话（「时间表 · 每年 1 月 1 日 09:00」），状态列是可直接切换的开关 + 带颜色的「启用 / 已暂停」。
- * 窗口窄于 1100（Team 共用的 useNarrowWindow）时收起上次运行、创建者、创建时间，其余列收窄；单元格不折行，放不下用省略号。
- * 没有自动化时给 6 个模板和「从空白开始」。收到 `autopilot:*` / `reset` 重取。「唤醒」页签是 `wakeups/WorkspaceWakeups`。
+ * 触发器列写类型和人话（「时间表 · 每年 1 月 1 日 09:00」），状态列是可直接切换的开关 + 带颜色的「启用 / 已暂停」，
+ * 时间列是「10月26日 05:49」短格式。窗口窄于 1100（Team 共用的 useNarrowWindow）时只留 名称 | 状态开关 | 下次运行，
+ * 名称下面第二行小字写「执行者 · 时间表」；单元格不折行，放不下用省略号。
+ * 没有自动化时给 6 个模板和「从空白开始」。收到 `autopilot:*` / `reset` 重取。「唤醒」页签是 `wakeups/WorkspaceWakeups`，
+ * 页头「共 N 条」跟着当前页签走。
  */
 import { Plus, Zap } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -19,7 +21,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { AutopilotDialog, TemplateGrid, usePickerData, type Template } from '../autopilots/AutopilotDialog';
-import { autopilotErrorText, autopilotPath, autopilotsPath, formatDateTime, scheduleSummary, STATUS_TEXT, type Autopilot } from '../autopilots/autopilotData';
+import { autopilotErrorText, autopilotPath, autopilotsPath, formatShortDateTime, scheduleSummary, STATUS_TEXT, type Autopilot } from '../autopilots/autopilotData';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { teamPath, useTeamSpaceId } from '../nav';
@@ -31,12 +33,14 @@ import { WorkspaceWakeups } from '../wakeups/WorkspaceWakeups';
 type Tab = 'autopilots' | 'wakeups';
 type Col = 'name' | 'assignee' | 'trigger' | 'mode' | 'status' | 'lastRun' | 'nextRun' | 'creator' | 'created';
 
+/** 时间列按「2027年1月1日 09:00」的宽度给 */
 const COL_WIDTH: Record<Exclude<Col, 'name'>, number> = {
-  assignee: 140, trigger: 200, mode: 80, status: 100, lastRun: 140, nextRun: 140, creator: 100, created: 100,
+  assignee: 140, trigger: 200, mode: 80, status: 100, lastRun: 140, nextRun: 140, creator: 100, created: 140,
 };
-/** 窄窗口收起这三列、其余收窄：侧栏展开、窗口 900 宽时也不横向滚动 */
-const NARROW_HIDDEN = new Set<Col>(['lastRun', 'creator', 'created']);
-const NARROW_WIDTH: Partial<Record<Col, number>> = { assignee: 100, trigger: 130, mode: 64, status: 84, nextRun: 112 };
+const ALL_COLS: Col[] = ['name', 'assignee', 'trigger', 'mode', 'status', 'lastRun', 'nextRun', 'creator', 'created'];
+/** 窄窗口：名称（第二行写执行者 · 时间表）占大半，状态只留开关 */
+const NARROW_COLS: Col[] = ['name', 'status', 'nextRun'];
+const NARROW_WIDTH: Partial<Record<Col, number>> = { status: 64 };
 
 export function AutopilotsPage() {
   const { t, i18n } = useTranslation('teamAutopilots');
@@ -49,6 +53,7 @@ export function AutopilotsPage() {
   const pickers = usePickerData(spaceId, employees, members, space?.name);
   const [rows, setRows] = useState<Autopilot[] | null>(null);
   const [dialog, setDialog] = useState<{ template: Template | null } | null>(null);
+  const [wakeupCount, setWakeupCount] = useState<number | null>(null);
   const narrow = useNarrowWindow();
 
   const load = useCallback(() => {
@@ -76,24 +81,39 @@ export function AutopilotsPage() {
     }
     load();
   };
+  const triggerParts = (a: Autopilot) => {
+    const kinds = [...new Set(a.triggers.map((tr) => t(`triggerKind.${tr.kind}`)))].join(' · ');
+    const schedule = a.triggers.find((tr) => tr.kind === 'schedule');
+    return { kinds, summary: schedule ? scheduleSummary(t, schedule.cron_expression, null) : '' };
+  };
+  /** 窄窗口名称下的第二行：有时间表写人话，否则写触发器类型 */
+  const triggerLine = (a: Autopilot) => {
+    if (!a.triggers.length) return t('page.noTrigger');
+    const { kinds, summary } = triggerParts(a);
+    return summary || kinds;
+  };
   const triggerCell = (a: Autopilot) => {
     if (!a.triggers.length) return <span className="text-muted-foreground">{t('page.noTrigger')}</span>;
-    const kinds = [...new Set(a.triggers.map((tr) => tr.kind))];
-    const schedule = a.triggers.find((tr) => tr.kind === 'schedule');
-    const summary = schedule ? scheduleSummary(t, schedule.cron_expression, null) : '';
+    const { kinds, summary } = triggerParts(a);
     return (
       <span className="flex min-w-0 items-center gap-1.5" title={summary || undefined}>
-        <span className="shrink-0">{kinds.map((k) => t(`triggerKind.${k}`)).join(' · ')}</span>
+        <span className="shrink-0">{kinds}</span>
         {summary && <span className="min-w-0 truncate text-muted-foreground">{summary}</span>}
       </span>
     );
   };
 
   const empty = rows !== null && rows.length === 0;
-  const cols = (['name', 'assignee', 'trigger', 'mode', 'status', 'lastRun', 'nextRun', 'creator', 'created'] as Col[])
-    .filter((c) => !narrow || !NARROW_HIDDEN.has(c));
+  const cols = narrow ? NARROW_COLS : ALL_COLS;
   const colWidth = (c: Exclude<Col, 'name'>) => (narrow ? NARROW_WIDTH[c] : undefined) ?? COL_WIDTH[c];
-  const minWidth = cols.reduce((sum, c) => sum + (c === 'name' ? (narrow ? 110 : 160) : colWidth(c)), 0);
+  const minWidth = cols.reduce((sum, c) => sum + (c === 'name' ? (narrow ? 220 : 160) : colWidth(c)), 0);
+  const assigneeText = (a: Autopilot) => (
+    <>
+      {a.assignee_name}
+      {a.assignee_type === 'squad' && <span className="ml-1 text-11 text-muted-foreground">{t('page.squadTag')}</span>}
+    </>
+  );
+  const count = tab === 'autopilots' ? rows?.length : wakeupCount;
   const td = 'truncate whitespace-nowrap px-3 py-2.5';
   const newButton = (
     <Button variant="cta" size="md" compact onClick={() => setDialog({ template: null })}>
@@ -106,7 +126,7 @@ export function AutopilotsPage() {
     <TeamPage
       title={t('page.title')}
       icon={Zap}
-      count={rows !== null && tab === 'autopilots' ? t('page.count', { count: rows.length }) : undefined}
+      count={count != null ? t('page.count', { count }) : undefined}
       actions={!(tab === 'autopilots' && empty) && newButton}
     >
       <div className="flex flex-col gap-3 px-6 py-4">
@@ -123,7 +143,7 @@ export function AutopilotsPage() {
         {tab === 'wakeups' ? (
           <>
             <p className="text-12 text-muted-foreground">{t('page.wakeupsHint')}</p>
-            <WorkspaceWakeups />
+            <WorkspaceWakeups onTotal={setWakeupCount} />
           </>
         ) : empty ? (
           <div className="flex flex-col items-center px-5 py-12">
@@ -149,13 +169,15 @@ export function AutopilotsPage() {
               <tbody>
                 {(rows ?? []).map((a) => {
                   const cell: Record<Col, React.ReactNode> = {
-                    name: <span className="font-medium" title={a.title}>{a.title}</span>,
-                    assignee: (
-                      <span title={a.assignee_name}>
-                        {a.assignee_name}
-                        {a.assignee_type === 'squad' && <span className="ml-1 text-11 text-muted-foreground">{t('page.squadTag')}</span>}
+                    name: narrow ? (
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate font-medium" title={a.title}>{a.title}</span>
+                        <span className="truncate text-12 text-muted-foreground">
+                          {assigneeText(a)} · {triggerLine(a)}
+                        </span>
                       </span>
-                    ),
+                    ) : <span className="font-medium" title={a.title}>{a.title}</span>,
+                    assignee: <span title={a.assignee_name}>{assigneeText(a)}</span>,
                     trigger: triggerCell(a),
                     mode: t(`mode.${a.execution_mode}`),
                     status: (
@@ -168,13 +190,15 @@ export function AutopilotsPage() {
                               onCheckedChange={(on: boolean) => void setStatus(a, on)} />
                           </span>
                         )}
-                        <span className={STATUS_TEXT[a.status] ?? 'text-muted-foreground'}>{t(`status.${a.status}`)}</span>
+                        {(!narrow || a.status === 'archived') && (
+                          <span className={STATUS_TEXT[a.status] ?? 'text-muted-foreground'}>{t(`status.${a.status}`)}</span>
+                        )}
                       </span>
                     ),
-                    lastRun: a.last_run_at ? formatDateTime(a.last_run_at, i18n.language) : '--',
-                    nextRun: a.next_run_at ? formatDateTime(a.next_run_at, i18n.language) : '--',
+                    lastRun: a.last_run_at ? formatShortDateTime(a.last_run_at, i18n.language) : '--',
+                    nextRun: a.next_run_at ? formatShortDateTime(a.next_run_at, i18n.language) : '--',
                     creator: a.creator_name,
-                    created: new Date(a.created_at).toLocaleDateString(i18n.language),
+                    created: formatShortDateTime(a.created_at, i18n.language),
                   };
                   return (
                     <tr key={a.id} onClick={() => open(a.id)}
