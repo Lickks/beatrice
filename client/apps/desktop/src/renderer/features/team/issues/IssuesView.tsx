@@ -5,7 +5,7 @@
  * 任务页、我的任务、项目详情共用（项目详情传 fixed={{ project: [id] }}；只有任务页传 savedViews 开视图条）。
  * 显示配置见 issue-views/viewConfig.ts，存 localStorage；选中保存的视图时以视图的配置为准、改了可再保存。
  */
-import { ChartGantt, ChevronDown, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, SearchX, Table2 } from 'lucide-react';
+import { ChartGantt, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, SearchX, Table2 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -18,7 +18,7 @@ import { decodeTeamError } from '../api';
 import { EmptyState } from '../inbox/EmptyState';
 import { BatchToolbar } from '../issue-views/BatchToolbar';
 import { DisplayMenu } from '../issue-views/DisplayMenu';
-import { DateFilterMenu, FilterChipsBar, PropertyFilterMenu, WorkingToggle } from '../issue-views/FilterExtras';
+import { DateFilterMenu, FilterButton, FilterChipsBar, PropertyFilterMenu, WorkingToggle } from '../issue-views/FilterExtras';
 import { IssueGanttView } from '../issue-views/IssueGanttView';
 import { IssueSwimlaneView } from '../issue-views/IssueSwimlaneView';
 import { IssueTableView } from '../issue-views/IssueTableView';
@@ -49,21 +49,6 @@ import type { TeamIssue } from './types';
 import { type IssueFilters, type MyIssuesScope, useIssues, useWorkingRuns } from './useIssues';
 
 const MODE_ICONS: Record<ViewMode, typeof List> = { list: List, board: KanbanSquare, table: Table2, swimlane: Rows3, gantt: ChartGantt };
-
-/** 工具栏上的一个筛选维度：生效时换成实底（具体值在下面的筛选条里看、清） */
-function FilterButton({ label, active, menu = false }: { label: string; active: boolean; menu?: boolean }) {
-  return (
-    <span
-      className={cn(
-        'inline-flex h-7 items-center gap-0.5 rounded-md px-2 text-xs',
-        active ? 'bg-[var(--surface-chip)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
-      )}
-    >
-      {label}
-      {menu && <ChevronDown className="h-3 w-3 text-[var(--text-tertiary)]" aria-hidden />}
-    </span>
-  );
-}
 
 /**
  * 工具栏一行放不下就收起（返回 true）。`ref` 是左边那组（展开时不换行、溢出裁掉），量它溢出了多少；
@@ -326,8 +311,8 @@ export function IssuesView({
   const shownColumns = allColumns.filter((s) => (statusFilter.length ? statusFilter.includes(s.key) : !hidden.has(s.key)));
   const shownIssues = statusFilter.length ? issues : issues.filter((i) => !hidden.has(i.status));
   const display = { card: config.card, propertyIds: config.card_property_ids };
-  // 列表 / 看板 / 泳道不显示被隐藏状态的任务：计数和底部提示都按这个算
-  const hidesStatuses = config.mode === 'list' || config.mode === 'board' || config.mode === 'swimlane';
+  // 列表 / 看板 / 泳道 / 表格不显示被隐藏状态的任务（列表和表格条数一致）：计数和底部提示都按这个算
+  const hidesStatuses = config.mode !== 'gantt';
   const hiddenIssues = hidesStatuses ? issues.length - shownIssues.length : 0;
   const hiddenKeys = [...new Set(issues.filter((i) => !shownIssues.includes(i)).map((i) => i.status))];
   const manual = config.sort === 'position';
@@ -360,7 +345,7 @@ export function IssuesView({
       case 'table':
         return (
           <IssueTableView
-            issues={issues}
+            issues={shownIssues}
             config={config}
             onConfig={patch}
             onOpen={open}

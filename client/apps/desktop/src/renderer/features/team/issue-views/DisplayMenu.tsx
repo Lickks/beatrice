@@ -289,8 +289,8 @@ export function DisplayMenu({
             ))}
           </Section>
         )}
-        {cards && (
-          <Section title={config.mode === 'list' ? t('display.shownStatuses') : t('display.hiddenColumns')}>
+        {(cards || config.mode === 'table') && (
+          <Section title={config.mode === 'board' || config.mode === 'swimlane' ? t('display.hiddenColumns') : t('display.shownStatuses')}>
             {columns.map((s) => (
               <Check
                 key={s.key}

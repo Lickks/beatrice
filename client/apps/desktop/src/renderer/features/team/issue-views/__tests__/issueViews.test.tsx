@@ -428,7 +428,7 @@ describe('WorkingToggle', () => {
     fireEvent.click(button);
     expect(onChange).toHaveBeenCalledWith(true);
     rerender(<WorkingToggle on={false} onChange={onChange} employees={[{ id: 'e1', name: 'Bot' }]} />);
-    expect(button.textContent).toBe('Bfilter.workingCount');
+    expect(button.textContent).toBe('filter.workingCount');
     expect(button.querySelector('.session-status-breathing')).not.toBeNull();
     expect(button.innerHTML).toContain('text-[var(--warning-accent)]');
   });
@@ -449,7 +449,8 @@ describe('IssueBoardView cards', () => {
     const card = document.querySelector('[data-issue-id="a"]') as HTMLElement;
     const badge = card.querySelector('[data-testid="working-badge"]') as HTMLElement;
     expect(badge.getAttribute('title')).toBe('working.who');
-    expect(badge.textContent).toBe('Bworking.badge');
+    expect(badge.textContent).toBe('working.badge');
+    expect(badge.querySelector('svg')).not.toBeNull(); // 数字员工头像是机器人，不是首字母
     expect(badge.className).toContain('warning-accent');
     expect(badge.querySelector('.session-status-breathing')).not.toBeNull();
     expect(card.textContent).toContain('Alice');
@@ -744,6 +745,23 @@ describe('IssuesView list groups and empty state', () => {
     await screen.findByText('title c');
     await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(2, false));
     expect(screen.queryByText('hidden.show')).toBeNull();
+  });
+
+  it('the table hides the same statuses as the list, so both count the same', async () => {
+    get.mockResolvedValue({ issues: [issue('a'), issue('c', { status: 'cancelled', status_category: 'closed' })], total: 2 });
+    localStorage.setItem('team.issues.view.s-table', JSON.stringify({ mode: 'table' }));
+    const onTotal = vi.fn();
+    render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-table" onTotal={onTotal} />
+      </MemoryRouter>,
+    );
+    await screen.findByRole('table');
+    await screen.findByText('title a');
+    expect(screen.queryByText('title c')).toBeNull();
+    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1, false));
+    fireEvent.click(screen.getByText('hidden.show'));
+    await screen.findByText('title c');
   });
 
   it('narrow toolbar: one row, status / priority / assignee go into 「筛选」, search is an icon; 「全部任务」 only with saved views', async () => {
