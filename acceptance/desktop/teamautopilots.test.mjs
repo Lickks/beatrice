@@ -284,3 +284,91 @@ test(acc.case('D-367', '自动化详情有「自动化 ›」面包屑，暂停�
   await until(async () => (await upcoming.count()) === 5 && /约 \d+ 个月后$/.test((await upcoming.first().innerText()).trim())
     && /约 \d+ 年后$/.test((await upcoming.last().innerText()).trim()), '「接下来」没有换算成「约 N 个月 / 年后」');
 });
+
+// D-372 列表短时间、窄视口两行、唤醒页签人话与计数；D-373 运行历史的失败原因用任务页文案（每周档）。
+import { WEEKLY } from './desktop.mjs';
+
+/** 把页面视口模拟成 width × height 跑 fn（只改渲染视口，不动 dev 窗口本身），跑完还原。 */
+async function withViewport(width, height, fn) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
+    await fn();
+  } finally {
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await cdp.detach();
+  }
+}
+
+test(acc.case('D-372', '自动化列表时间用短格式，窄视口名称下写执行者和时间表、状态只留开关；唤醒页签规则写人话、页头计数跟着页签'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
+    token: me.token,
+    body: { title: accName('ap'), description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee',
+      assignee_id: emp.id, execution_mode: 'run_only',
+      triggers: [{ kind: 'schedule', cron_expression: '0 9 1 1 *', timezone: 'Asia/Shanghai' }] },
+  });
+  cleanups.push(() => api('DELETE', `/team/v1/autopilots/${ap.id}`, { token: me.token }));
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: accName('issue') } });
+  const wakeups = `/team/v1/issues/${issue.id}/wakeups`;
+  await api('POST', wakeups, { token: me.token, body: { employee_id: emp.id, instruction: 'acc-年度检查', kind: 'cron',
+    cron_expression: '0 9 1 1 *', timezone: 'Asia/Shanghai' } });
+  await api('POST', wakeups, { token: me.token, body: { employee_id: emp.id, instruction: 'acc-每小时看看', kind: 'every',
+    interval_seconds: 3600 } });
+
+  await go(page, `#/team/${space.id}/autopilots`);
+  const row = page.getByRole('row').filter({ hasText: ap.title });
+  await withViewport(1400, 900, async () => {
+    await row.waitFor();
+    await until(async () => (await row.getByRole('cell').count()) === 9, '宽视口列表不是 9 列');
+    const cells = (await row.getByRole('cell').allInnerTexts()).map((x) => x.trim());
+    assert.match(cells[6], /^(\d{4}年)?1月1日 09:00$/, `下次运行不是短格式：${cells[6]}`);
+    assert.match(cells[8], /^\d{1,2}月\d{1,2}日 \d{2}:\d{2}$/, `创建时间不是「10月26日 05:49」格式：${cells[8]}`);
+  });
+  await withViewport(900, 800, async () => {
+    await until(async () => (await row.getByRole('cell').count()) === 3, '窄视口列表没有收成 名称 / 状态 / 下次运行 三列');
+    const name = await row.getByRole('cell').first().innerText();
+    assert.ok(name.includes(ap.title) && name.includes(`${emp.name} · 每年 1 月 1 日 09:00`), `名称下没有「执行者 · 时间表」：${name}`);
+    assert.equal(await row.getByText('仅运行', { exact: true }).count(), 0, '窄视口还显示模式');
+    assert.equal(await row.getByText('启用', { exact: true }).count(), 0, '窄视口状态还带文字');
+    await seen(row.getByRole('switch'), '窄视口状态列没有开关');
+  });
+
+  await seen(page.getByText('共 1 条', { exact: true }), '自动化页签页头没有「共 1 条」');
+  await press(page.getByRole('radio', { name: '唤醒', exact: true }));
+  const inventory = await api('GET', `/team/v1/spaces/${space.id}/wakeups?scope=active`, { token: me.token });
+  assert.equal(inventory.total, 2, `唤醒清单不是 2 条：${inventory.total}`);
+  await seen(page.getByText('共 2 条', { exact: true }), '唤醒页签页头没有跟着变成「共 2 条」');
+  const rule = page.getByTestId('wakeup-inventory-row').filter({ hasText: '每年' });
+  await seen(rule.getByText('每年 1 月 1 日 09:00 · 上海', { exact: true }), '唤醒规则列没有写成人话');
+  assert.ok(!(await rule.innerText()).includes('0 9 1 1 *'), '唤醒规则列还露出 cron 原文');
+});
+
+test(acc.case('D-373', '运行历史的失败原因用任务页同一套文案，原始报错在悬停里'), { skip: !WEEKLY && '每周档' }, async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token: me.token, body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    token: me.token, body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
+    token: me.token,
+    body: { title: accName('ap'), description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee',
+      assignee_id: emp.id, execution_mode: 'create_issue', project_id: project.id },
+  });
+  cleanups.push(() => stopRuns(me.token, ap.id));
+  await api('POST', `/team/v1/autopilots/${ap.id}/trigger`, { token: me.token });
+  const failed = await until(async () => {
+    const [row] = await api('GET', `/team/v1/autopilots/${ap.id}/runs`, { token: me.token });
+    return row?.status === 'failed' && row;
+  }, '仓库拉不下来，自动化运行却一直没有失败', 300_000);
+  assert.equal(failed.failure_code, 'environment_prepare_failed', `失败分类不对：${failed.failure_code}`);
+
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  const history = page.getByRole('region', { name: '运行历史', exact: true });
+  const reason = history.getByText(/^工作环境准备失败：多半是克隆仓库失败/);
+  await seen(reason, '运行历史的原因没有用任务页的失败文案');
+  assert.equal(await reason.getAttribute('title'), failed.failure_reason, '悬停里不是原始报错');
+  assert.ok(!(await history.innerText()).includes('fatal:'), '运行历史还直接显示 git 原始报错');
+});

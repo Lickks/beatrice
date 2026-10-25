@@ -229,6 +229,7 @@ def test_run_only_mode_and_sync_from_task() -> None:
     with e.h.ctx.session() as s:  # 可重试的原因也不重试
         assert runs.fail(s, s.get(tm.TeamRun, task.id), "timeout", "boom") is None
     assert e.runs(ap["id"])[0]["status"] == "failed" and e.runs(ap["id"])[0]["failure_reason"] == "boom"
+    assert e.runs(ap["id"])[0]["failure_code"] == "timeout"
     second = e.call("POST", f"/autopilots/{ap['id']}/trigger")
     with e.h.ctx.session() as s:
         runs._set_status(s, s.get(tm.TeamRun, second["run_id"]), "completed", result_output="all good")
@@ -269,6 +270,9 @@ def test_create_issue_run_follows_issue_and_task() -> None:
     with e.h.ctx.session() as s:
         runs.fail(s, s.get(tm.TeamRun, retry_id), "agent_error.unknown", "crashed")
     assert e.runs(ap["id"])[0]["status"] == "failed" and e.runs(ap["id"])[0]["failure_reason"] == "crashed"
+    # 失败分类取任务上最后一次失败的运行（客户端用任务页同一套文案）；不是任务运行失败的没有分类
+    assert e.runs(ap["id"])[0]["failure_code"] == "agent_error.unknown"
+    assert e.runs(ap["id"])[1]["failure_code"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -695,3 +699,12 @@ def test_employee_adds_trigger_to_existing_autopilot() -> None:
     assert r.status_code == 200, r.text
     assert r.json()["result"]["for_reply"]["schedules"][0]["schedule"] == "工作日 09:00（UTC）"
     assert e.call("GET", f"/autopilots/{ap['id']}")["triggers"][0]["cron_expression"] == "0 9 * * 1-5"
+
+
+def test_tool_descriptions_route_automation_requests_to_autopilot_create() -> None:
+    """说「自动化 / 定时 / 每年」又没指定已有任务时走建自动化；唤醒只挂在已有任务上，且回复说清它不是自动化。"""
+    e = Env()
+    tools = {t.name: t.description for t in e.h.ctx.tools.all()}
+    assert "每年" in tools["autopilot_create"] and "not `issue_create` + `issue_wakeup_create`" in tools["autopilot_create"]
+    wake = tools["issue_wakeup_create"]
+    assert "EXISTING issue" in wake and "call `autopilot_create` instead" in wake and "for_reply.text" in wake

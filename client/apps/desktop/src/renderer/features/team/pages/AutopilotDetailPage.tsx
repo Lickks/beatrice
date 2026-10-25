@@ -1,7 +1,8 @@
 /**
  * 自动化详情（照 Multica autopilot-detail-page）：标题行「自动化 › 名称」+ 启用开关 + 带颜色的状态（启用绿、已暂停黄），右侧描边
  * 「编辑」和深色「立即运行」；下面每个分区都是「13px 加粗标题 + 和触发器同款的卡片」：属性（两列，数字员工代建的写「X（代 Y 创建）」）、
- * Runbook（标题字号封顶）、触发器、运行历史（空时卡片里一行灰字）、Webhook 投递、规则版本（暂停 / 恢复分开写）、协作者、
+ * Runbook（标题字号封顶）、触发器、运行历史（空时卡片里一行灰字；原因用任务页同一套失败文案、原始报错在悬停里，
+ * 窄窗口原因折到任务列第二行）、Webhook 投递、规则版本（暂停 / 恢复分开写）、协作者、
  * 红色的危险操作（删除 = 归档）。收到本自动化的 `autopilot:*` 或 `reset` 重取。
  */
 import { ChevronRight, Pencil, Play, Plus, X } from 'lucide-react';
@@ -25,7 +26,7 @@ import {
   CARD,
   DELIVERY_ONLY,
   FIELD_LABEL,
-  formatDateTime,
+  formatShortDateTime,
   GROUP_TITLE,
   STATUS_TEXT,
   type Autopilot,
@@ -40,6 +41,7 @@ import { ActorAvatar, OptionsPicker } from '../issues/pickers';
 import { TeamMarkdown } from '../issues/mentions';
 import { useSpace } from '../spaces/useSpace';
 import { useEmployees } from '../squads/squadData';
+import { useNarrowWindow } from '../useNarrowWindow';
 
 /** 分区：13px 加粗标题 + 卡片（和触发器卡片同款） */
 function Section({ title, children, danger = false, bare = false }: {
@@ -97,6 +99,8 @@ const STATUS_TONE: Record<string, string> = {
 
 export function AutopilotDetailPage() {
   const { t, i18n } = useTranslation('teamAutopilots');
+  const { t: tRuns } = useTranslation('teamRuns');
+  const narrow = useNarrowWindow();
   const { confirm } = useConfirmDialog();
   const navigate = useNavigate();
   const spaceId = useTeamSpaceId();
@@ -182,6 +186,13 @@ export function AutopilotDetailPage() {
   };
 
   const history = runs.filter((r) => !DELIVERY_ONLY.has(r.status));
+  /** 任务运行失败的用任务页那套文案（「工作环境准备失败：多半是克隆仓库失败…」），其余照原因原文 */
+  const reasonText = (r: AutopilotRun) => {
+    if (!r.failure_code) return r.failure_reason ?? '';
+    const label = tRuns(`failure.${r.failure_code}`, { defaultValue: r.failure_code });
+    const hint = tRuns(`failureHint.${r.failure_code}`, { defaultValue: '' });
+    return hint ? `${label}：${hint}` : label;
+  };
   const deliveries = runs.filter((r) => r.source === 'webhook');
   const grantable = members.filter((m) => m.kind !== 'ai' && m.user_id !== ap.created_by
     && !ap.collaborators.some((c) => c.user_id === m.user_id));
@@ -276,18 +287,18 @@ export function AutopilotDetailPage() {
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-[var(--settings-theme-card-border)] text-left text-12 text-muted-foreground">
-                    {(['source', 'time', 'status', 'target', 'reason'] as const)
-                      .map((c) => <th key={c} className="px-3 py-2 font-normal">{t(`runs.${c}`)}</th>)}
+                    {(['source', 'time', 'status', 'target', ...(narrow ? [] : ['reason' as const])] as const)
+                      .map((c) => <th key={c} className="whitespace-nowrap px-3 py-2 font-normal">{t(`runs.${c}`)}</th>)}
                   </tr>
                 </thead>
                 <tbody>
                   {history.map((r) => (
                     <tr key={r.id} className="border-b border-[var(--settings-theme-card-border)] text-13 last:border-b-0">
-                      <td className="px-3 py-2">{t(`source.${r.source}`)}</td>
+                      <td className="whitespace-nowrap px-3 py-2">{t(`source.${r.source}`)}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-12 text-muted-foreground">
-                        {formatDateTime(r.triggered_at, i18n.language)}
+                        {formatShortDateTime(r.triggered_at, i18n.language)}
                       </td>
-                      <td className={cn('px-3 py-2 text-12', STATUS_TONE[r.status])}>{t(`runStatus.${r.status}`)}</td>
+                      <td className={cn('whitespace-nowrap px-3 py-2 text-12', STATUS_TONE[r.status])}>{t(`runStatus.${r.status}`)}</td>
                       <td className="px-3 py-2 text-12">
                         {r.issue_id ? (
                           <button type="button" className="hover:underline"
@@ -297,10 +308,15 @@ export function AutopilotDetailPage() {
                         ) : r.run_id ? (
                           <span title={r.result ?? undefined}>{t('runs.run', { status: r.run_status ?? '' })}</span>
                         ) : '--'}
+                        {narrow && reasonText(r) && (
+                          <p className="mt-0.5 line-clamp-2 text-muted-foreground" title={r.failure_reason ?? ''}>{reasonText(r)}</p>
+                        )}
                       </td>
-                      <td className="max-w-[280px] truncate px-3 py-2 text-12 text-muted-foreground" title={r.failure_reason ?? ''}>
-                        {r.failure_reason ?? ''}
-                      </td>
+                      {!narrow && (
+                        <td className="max-w-[280px] truncate px-3 py-2 text-12 text-muted-foreground" title={r.failure_reason ?? ''}>
+                          {reasonText(r)}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -315,7 +331,7 @@ export function AutopilotDetailPage() {
               <ul className="-my-1.5 flex flex-col divide-y divide-[var(--settings-theme-card-border)] text-12">
                 {deliveries.map((d) => (
                   <li key={d.id} className="flex flex-wrap items-center gap-x-3 py-1.5">
-                    <span className="whitespace-nowrap text-muted-foreground">{formatDateTime(d.triggered_at, i18n.language)}</span>
+                    <span className="whitespace-nowrap text-muted-foreground">{formatShortDateTime(d.triggered_at, i18n.language)}</span>
                     <span className="font-mono">{d.event}</span>
                     <span className={STATUS_TONE[d.status]}>{t(`runStatus.${d.status}`)}</span>
                     {d.dedupe_key && <span className="text-muted-foreground">{t('detail.dedupeKey', { key: d.dedupe_key })}</span>}
@@ -339,7 +355,7 @@ export function AutopilotDetailPage() {
             <ul className="flex flex-col gap-1.5 text-13">
               {(ap.rule_versions ?? []).map((v) => (
                 <li key={v.id} className="flex flex-wrap gap-x-3">
-                  <span className="whitespace-nowrap text-12 text-muted-foreground">{formatDateTime(v.created_at, i18n.language)}</span>
+                  <span className="whitespace-nowrap text-12 text-muted-foreground">{formatShortDateTime(v.created_at, i18n.language)}</span>
                   <span>{versionActor(v)}</span>
                   <span className="text-muted-foreground">{versionLabel(v)}</span>
                 </li>

@@ -257,6 +257,30 @@ def wakeup_view(session: Session, w: tm.TeamWakeup, *, instruction: bool = True)
     return out
 
 
+def wakeup_reply(session: Session, w: tm.TeamWakeup) -> dict[str, Any]:
+    """员工回复用的人话：唤醒挂在哪个任务（可点）、什么时候叫醒谁，并说明它不是自动化。"""
+    from awb_cp.team.autopilots import DEFAULT_TZ, describe_schedule, format_local, tz_city
+    from awb_cp.team.issues import identifier
+
+    issue = session.get(tm.TeamIssue, w.issue_id)
+    link = f"[{identifier(session, issue)}](mention://issue/{w.issue_id})" if issue is not None else ""
+    tz = w.timezone or DEFAULT_TZ
+    secs = int(w.interval_seconds or 0)
+    if w.kind == "cron" and w.cron_expression:
+        when = describe_schedule(w.cron_expression, tz)
+    elif w.kind == "every" and secs:
+        when = "每小时" if secs == 3600 else f"每 {secs // 3600} 小时" if secs % 3600 == 0 else f"每 {round(secs / 60)} 分钟"
+    elif w.kind == "at" and w.next_fire_at:
+        when = f"{format_local(w.next_fire_at, tz)}（{tz_city(tz)}）"
+    else:
+        when = "条件满足时"
+    name = _employee_name(session, w.employee_id)
+    return {
+        "issue_link": link, "employee": name, "when": when,
+        "text": f"已在任务 {link} 上设了唤醒，{when}叫醒 {name}；这不是自动化，不会出现在自动化列表里。",
+    }
+
+
 def _publish(session: Session, event: str, w: tm.TeamWakeup) -> None:
     payload = {"issue_id": w.issue_id, "wakeup_id": w.id}
     if event != "wakeup:deleted":
@@ -1826,26 +1850,33 @@ def _register_tools(ctx: TeamContext, service: WakeupService) -> None:
                                "person in between, or when it starts more than 12 runs in an hour.",
         }
 
-    @tool("issue_wakeup_create", "Persist an event, condition or time wakeup on the issue, then finish the current "
-          "run; the platform starts an ordinary run when it fires. Events default to once; every/cron use "
-          "continuous. Use one until_* argument instead of event for a platform-checked condition. To wait for a "
-          "person to comment: event comment.created, filter_actor_type member, filter_actor_id USER_ID.",
+    reply_rule = (" After it succeeds, tell the user exactly `for_reply.text` (it links the issue and says this is "
+                  "not an automation); never call a wakeup an automation / 自动化.")
+
+    @tool("issue_wakeup_create", "Persist an event, condition or time wakeup on an EXISTING issue, then finish the "
+          "current run; the platform starts an ordinary run when it fires. Only for reminders / check-backs tied to "
+          "that issue (\"remind me at …\", \"come back when CI finishes\"). NOT for automations: when the user asks "
+          "for an automation or scheduled / recurring work (自动化、定时、每天、每周、每月、每年, every day …) and "
+          "names no existing issue, call `autopilot_create` instead, and never create an issue just to hang a "
+          "wakeup on it. Events default to once; every/cron use continuous. Use one until_* argument instead of "
+          "event for a platform-checked condition. To wait for a person to comment: event comment.created, "
+          "filter_actor_type member, filter_actor_id USER_ID." + reply_rule,
           config, ("issue_id", "instruction"))
     def create_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = issue_of(session, c, ident, args)
         w = service.save(session, issue, principal=ident.originator_user_id, source_run_id=ident.run_id,
                          body=_tool_body(session, c, ident, issue, args))
-        return wakeup_view(session, w)
+        return {**wakeup_view(session, w), "for_reply": wakeup_reply(session, w)}
 
     @tool("issue_wakeup_update", "Replace a wakeup's complete configuration (same arguments as create); "
-          "re-enables it and withdraws old unclaimed inputs.", {**config, "wakeup_id": wakeup_p},
+          "re-enables it and withdraws old unclaimed inputs." + reply_rule, {**config, "wakeup_id": wakeup_p},
           ("issue_id", "wakeup_id", "instruction"))
     def update_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         issue = issue_of(session, c, ident, args)
         w = service.save(session, issue, principal=ident.originator_user_id, source_run_id=ident.run_id,
                          body=_tool_body(session, c, ident, issue, {k: v for k, v in args.items() if k != "wakeup_id"}),
                          existing_id=args["wakeup_id"])
-        return wakeup_view(session, w)
+        return {**wakeup_view(session, w), "for_reply": wakeup_reply(session, w)}
 
     @tool("issue_wakeup_list", "List the issue's wakeups.", {"issue_id": issue_p}, ("issue_id",))
     def list_fn(session: Session, c: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:

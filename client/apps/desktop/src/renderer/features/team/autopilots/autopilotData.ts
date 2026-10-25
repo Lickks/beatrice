@@ -103,6 +103,8 @@ export interface AutopilotRun {
   dedupe_key: string | null;
   event: string;
   failure_reason: string | null;
+  /** 失败的任务运行的失败分类（environment_prepare_failed …），没有就是 null */
+  failure_code?: string | null;
   triggered_at: string;
   completed_at: string | null;
 }
@@ -169,6 +171,16 @@ export function autopilotErrorText(t: TFunction, error: unknown): string {
 
 export function formatDateTime(value: string | null | undefined, lang: string): string {
   return value ? new Date(value).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+}
+
+/** 列表、运行历史用的短格式「10月26日 05:49」，不在今年才带年份 */
+export function formatShortDateTime(value: string | null | undefined, lang: string): string {
+  if (!value) return '';
+  const d = new Date(value);
+  return d.toLocaleString(lang, {
+    ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }),
+    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
 }
 
 // ---------------------------------------------------------------------------

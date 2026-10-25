@@ -426,6 +426,17 @@ def autopilot_view(session: Session, ap: tm.TeamAutopilot, viewer_id: str | None
     return view
 
 
+def _failure_code(session: Session, row: tm.TeamAutopilotRun, task: tm.TeamRun | None) -> str | None:
+    """失败的那次任务运行的失败分类（environment_prepare_failed …），客户端据此用任务页同一套文案。"""
+    if row.status != "failed":
+        return None
+    if row.issue_id:
+        task = session.scalars(select(tm.TeamRun).where(
+            tm.TeamRun.issue_id == row.issue_id, tm.TeamRun.status == "failed")
+            .order_by(tm.TeamRun.created_at.desc()).limit(1)).first() or task
+    return task.failure_reason if task is not None else None
+
+
 def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> dict[str, Any]:
     issue = session.get(tm.TeamIssue, row.issue_id) if row.issue_id else None
     issues = ctx.services.get("issues")
@@ -447,6 +458,7 @@ def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> di
         "event": row.event,
         "trigger_payload": row.trigger_payload_json,
         "failure_reason": row.failure_reason,
+        "failure_code": _failure_code(session, row, task),
         "replayed_from": row.replayed_from_id,
         "triggered_at": row.triggered_at,
         "completed_at": row.completed_at,
@@ -1349,7 +1361,10 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
         return autopilot_view(session, svc.get(session, args["autopilot_id"], ident.space_id))
 
     @tool("autopilot_create", "Create an autopilot together with its triggers in ONE call (multica autopilot create + "
-          "trigger-add). Acts with your owner's permissions. An autopilot without a trigger never runs by itself: when "
+          "trigger-add). Use it whenever the user asks for an automation or scheduled / recurring work (自动化、定时、"
+          "每天、每周、每月、每年, every day …) and names no existing issue — not `issue_create` + `issue_wakeup_create`; "
+          "wakeups are only for reminders on an existing issue. Acts with your owner's permissions. An autopilot "
+          "without a trigger never runs by itself: when "
           "the user gives a time or a recurrence, pass it as a schedule trigger here (cron + timezone, default "
           f"{DEFAULT_TZ}); pass a webhook trigger when they want an external system to start it." + reply_rule,
           {**common, "triggers": _p("array", "Triggers to create with the autopilot", items=trigger_schema)},

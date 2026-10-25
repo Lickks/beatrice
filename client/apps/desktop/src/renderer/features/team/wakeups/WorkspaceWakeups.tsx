@@ -28,7 +28,8 @@ function kindLabel(t: (k: string) => string, row: InventoryRow): string {
   return t(row.kind === 'at' ? 'inventory.at' : 'inventory.event');
 }
 
-export function WorkspaceWakeups() {
+/** onTotal：当前范围共几条（自动化页页头「共 N 条」跟着它走） */
+export function WorkspaceWakeups({ onTotal }: { onTotal?: (total: number) => void } = {}) {
   const { t } = useTranslation('teamWakeups');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
@@ -57,6 +58,9 @@ export function WorkspaceWakeups() {
   useTeamEvents((e) => {
     if (e.type === 'reset' || e.type.startsWith('wakeup:')) load();
   });
+  useEffect(() => {
+    if (data) onTotal?.(data.total);
+  }, [data, onTotal]);
 
   const rows = data?.wakeups ?? [];
   const selectable = rows.filter((r) => r.enabled && !r.system_rule);
