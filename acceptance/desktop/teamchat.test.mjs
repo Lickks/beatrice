@@ -1,5 +1,7 @@
 // Team · 对话：D-230 新建对话、开场建议、置顶 / 项目上下文 / 归档 / 删除；D-231 运行状态、排队编辑、停止、回复；
-// D-358 空空间去创建数字员工；D-359 输入框底栏（+ 菜单、项目 chip、员工 · 引擎）；D-360 列表「回复中…」、回复上方「已工作」就地展开、回复用时与复制。
+// D-358 空空间去创建数字员工；D-359 输入框底栏（+ 菜单、项目 chip、员工 · 引擎）；D-360 列表「回复中…」、回复上方「已工作」就地展开、回复用时与复制；
+// D-362 窄窗口列表头「新建对话 +」不被窗口关闭钮盖住；D-363 对话菜单四项、重命名焦点、直接删除；D-364 归档写在输入框里、右下「取消归档」；
+// D-365 空空间主区只有「先创建一个数字员工」；D-366 发送即清空、运行状态贴在输入框上方。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
@@ -72,6 +74,29 @@ async function until(pred, label, timeoutMs = 10_000) {
 }
 
 const input = () => page.getByRole('textbox', { name: '消息', exact: true });
+const ARCHIVED_TEXT = '对话已归档，只读。取消归档后可以继续发送。';
+const MENU_ITEMS = ['置顶', '重命名', '归档', '删除'];
+const menuItems = async () => (await page.getByRole('menuitem').allTextContents()).map((s) => s.trim());
+
+/** 把页面视口模拟成 width × height 跑 fn（只改渲染视口，不动 dev 窗口本身），跑完还原。 */
+async function withViewport(width, height, fn) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
+    await fn();
+  } finally {
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await cdp.detach();
+  }
+}
+
+/** 经接口给数字员工建一个有标题的对话并打开。 */
+async function openChat(space, emp, title) {
+  const chat = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id, title } });
+  await go(page, `#/team/${space.id}/chat?session=${chat.id}`);
+  await page.locator(`[data-chat-id="${chat.id}"]`).waitFor();
+  return chat;
+}
 const chatsOf = (space) => api('GET', `/team/v1/spaces/${space.id}/chats?status=all`);
 
 /** 没有数字员工的团队空间；收尾删空间。 */
@@ -122,7 +147,7 @@ test(acc.case('D-230', '对话：新建选员工、开场建议只填输入框�
 
   await page.getByRole('button', { name: '对话操作', exact: true }).click(); // radix 菜单在 pointerdown 时打开并把页面其余部分设为 aria-hidden，用真实点击
   await press(page.getByRole('menuitem', { name: '归档', exact: true }));
-  await page.getByText('对话已归档，只读。取消归档后可以继续发送。').waitFor();
+  await until(async () => (await input().getAttribute('placeholder')) === ARCHIVED_TEXT, '归档后没有显示「对话已归档，只读」');
   assert.ok(await input().isDisabled(), '归档后输入框应不可用');
 
   await press(page.getByRole('button', { name: /^已归档/ }));
@@ -217,3 +242,116 @@ test(acc.case('D-360', '对话：列表行「回复中…」、回复上方「�
   assert.equal(await row.getByText('回复中…', { exact: true }).count(), 0, '回复完列表行还在「回复中…」');
 });
 
+
+test(acc.case('D-362', '对话：窄窗口只显示列表时，「新建对话 +」紧跟「对话」标题，中心点点到的是它自己'), async () => {
+  const space = await emptySpace();
+  await withViewport(900, 800, async () => {
+    await go(page, `#/team/${space.id}/chat`);
+    const plus = page.getByRole('button', { name: '新建对话', exact: true }).first();
+    await plus.waitFor();
+    const hit = await plus.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const title = el.previousElementSibling;
+      return {
+        self: el.contains(top),
+        what: top ? top.outerHTML.slice(0, 160) : null,
+        title: title?.textContent,
+        gap: title ? r.left - title.getBoundingClientRect().right : null,
+      };
+    });
+    assert.ok(hit.self, `900 宽下「新建对话 +」中心点命中的是别的元素：${hit.what}`);
+    assert.equal(hit.title, '对话', '「新建对话 +」左边不是「对话」标题');
+    assert.ok(hit.gap >= 6 && hit.gap <= 10, `「新建对话 +」离标题应约 8px，实际 ${hit.gap}`);
+  });
+});
+
+test(acc.case('D-363', '对话：头部和列表行菜单都是置顶 / 重命名 / 归档 / 删除；重命名焦点进输入框，未归档也能直接删'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const chat = await openChat(space, emp, 'acc-旧标题');
+  const header = page.locator('header').filter({ has: page.getByRole('button', { name: '对话操作', exact: true }) });
+  const title = header.locator('[data-chat-title]');
+  const employee = header.locator('[data-chat-employee]');
+  assert.equal(await title.textContent(), 'acc-旧标题');
+  assert.equal(await employee.textContent(), emp.name);
+  const [tb, eb] = [await title.boundingBox(), await employee.boundingBox()];
+  assert.ok(Math.abs(tb.y + tb.height / 2 - (eb.y + eb.height / 2)) < 4, '头部标题和员工名不在同一行');
+
+  await page.getByRole('button', { name: '对话操作', exact: true }).click(); // radix 菜单在 pointerdown 时打开，用真实点击
+  await page.getByRole('menuitem').first().waitFor();
+  assert.deepEqual(await menuItems(), MENU_ITEMS, '头部菜单应是置顶 / 重命名 / 归档 / 删除');
+  await press(page.getByRole('menuitem', { name: '重命名', exact: true }));
+  const rename = header.getByRole('textbox', { name: '重命名', exact: true });
+  await until(
+    async () => rename.evaluate((el) => document.activeElement === el && el.selectionStart === 0 && el.selectionEnd === el.value.length),
+    '点「重命名」后焦点没有进标题输入框并全选',
+  );
+  await page.keyboard.type('acc-c-renamed'); // 含 c：全局「C 新建任务」不该被触发
+  assert.equal(await page.getByRole('dialog').count(), 0, '在改名输入框里打字弹出了别的对话框');
+  await page.keyboard.press('Enter');
+  await until(async () => (await api('GET', `/team/v1/chats/${chat.id}`)).title === 'acc-c-renamed', '新标题没有保存到服务端');
+  await title.getByText('acc-c-renamed', { exact: true }).waitFor();
+
+  const row = page.locator(`[data-chat-id="${chat.id}"]`);
+  await row.getByRole('button', { name: /的更多操作$/ }).click(); // radix 菜单在 pointerdown 时打开，用真实点击
+  await page.getByRole('menuitem').first().waitFor();
+  assert.deepEqual(await menuItems(), MENU_ITEMS, '列表行菜单应是置顶 / 重命名 / 归档 / 删除');
+  await press(page.getByRole('menuitem', { name: '删除', exact: true }));
+  await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
+  await row.waitFor({ state: 'detached' });
+  assert.deepEqual(await chatsOf(space), [], '服务端还留着删掉的对话');
+});
+
+test(acc.case('D-364', '对话：归档后原因写在输入框里，输入框右下「取消归档」恢复发送'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const chat = await openChat(space, emp, 'acc-归档');
+  await page.getByRole('button', { name: '对话操作', exact: true }).click(); // radix 菜单在 pointerdown 时打开，用真实点击
+  await press(page.getByRole('menuitem', { name: '归档', exact: true }));
+  await until(async () => (await input().getAttribute('placeholder')) === ARCHIVED_TEXT, '归档后输入框占位没写「对话已归档，只读」');
+  assert.ok(await input().isDisabled(), '归档后输入框应不可用');
+  const composer = page.locator('[data-chat-composer]');
+  assert.equal(await composer.getByRole('button', { name: '发送', exact: true }).count(), 0, '归档后不该还有发送钮');
+  await press(composer.getByRole('button', { name: '取消归档', exact: true }));
+  await until(async () => !(await input().isDisabled()), '取消归档后输入框没有恢复');
+  assert.match(await input().getAttribute('placeholder'), /^给 .+ 发消息…$/);
+  assert.equal((await api('GET', `/team/v1/chats/${chat.id}`)).status, 'active', '服务端对话没有取消归档');
+});
+
+test(acc.case('D-365', '对话：空空间主区只有「先创建一个数字员工，才能开始对话。」和「去创建数字员工」'), async () => {
+  const space = await emptySpace();
+  await withViewport(1400, 900, async () => {
+    await go(page, `#/team/${space.id}/chat`);
+    const main = page.locator('[data-chat-main-empty]');
+    await main.getByText('先创建一个数字员工，才能开始对话。', { exact: true }).waitFor();
+    assert.equal(await main.getByRole('button', { name: '新建对话', exact: true }).count(), 0, '主区不该再让人「新建对话」');
+    await press(main.getByRole('button', { name: '去创建数字员工', exact: true }));
+    await until(async () => page.url().includes(`/team/${space.id}/employees?new=1`), '没有进到新建数字员工页');
+  });
+});
+
+test(acc.case('D-366', '对话：发送后输入框立刻清空、先出自己的气泡；跑的时候运行状态一直在输入框正上方'), weekly, async () => {
+  const { space, emp } = await spaceWithEmployee();
+  await startChat(space, emp);
+  const text = 'acc 依次运行 sleep 3、date、sleep 3、whoami，每个命令单独调用一次工具，最后只回复 acc-live-done';
+  await input().fill(text);
+  await press(page.getByRole('button', { name: '发送', exact: true }));
+  assert.equal(await input().inputValue(), '', '按下发送后输入框没有立刻清空');
+  await page.locator('[data-role="user"]').getByText(text).waitFor({ timeout: 2_000 });
+
+  const status = page.getByRole('status', { name: '运行状态' });
+  const composer = page.locator('[data-chat-composer]');
+  await status.waitFor({ timeout: 60_000 });
+  const reply = page.locator('[data-role="assistant"]').filter({ hasText: 'acc-live-done' });
+  let samples = 0;
+  while (!(await reply.count()) && (await status.count())) {
+    const [s, c] = [await status.boundingBox().catch(() => null), await composer.boundingBox()];
+    if (s && c) {
+      samples += 1;
+      const gap = c.y - (s.y + s.height);
+      assert.ok(gap >= -1 && gap <= 80, `运行状态没有贴在输入框正上方（状态底边到输入框顶边 ${gap}px）`);
+    }
+    await page.waitForTimeout(1_000);
+  }
+  assert.ok(samples > 0, '一直没采到运行状态的位置');
+  await reply.waitFor({ timeout: 300_000 });
+});
