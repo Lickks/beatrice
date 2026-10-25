@@ -543,7 +543,7 @@ export function CreateIssueDialog({
               onClick={() => void submit()}
             >
               <span>{agent ? t('quick.submit') : t('create.submit')}</span>
-              <kbd aria-hidden className="rounded border border-current/30 px-1 font-sans text-[11px] opacity-70">
+              <kbd aria-hidden className="rounded border border-current/50 px-1 font-sans text-[11px] opacity-90">
                 {SUBMIT_KEYS}
               </kbd>
             </Button>
