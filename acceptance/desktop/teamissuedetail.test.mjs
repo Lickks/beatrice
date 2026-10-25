@@ -145,7 +145,6 @@ test(acc.case('D-273', '执行记录：状态胶囊、事件数，团队工具�
   await openIssue(space, issue);
 
   const log = page.getByRole('region', { name: '执行日志' });
-  await press(log.getByRole('button', { name: /显示历史运行/ }));
   await press(log.locator(`[data-run-id="${run.id}"]`).getByRole('button', { name: '查看记录', exact: true }));
   const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });
   await dialog.locator('[data-status="completed"]').getByText('已完成').waitFor();
