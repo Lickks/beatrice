@@ -478,12 +478,13 @@ describe('IssueBoardView cards', () => {
     expect((document.querySelector('[data-issue-id="a"]') as HTMLElement).textContent).not.toContain('Apollo');
   });
 
-  it('tints every status column faintly with its own colour (Multica)', () => {
+  it('every status column has the same neutral background; the status colour stays on the header icon', () => {
     render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} />);
     const col = (key: string) => document.querySelector(`section[data-status="${key}"]`) as HTMLElement;
-    expect(col('in_progress').style.getPropertyValue('--col-tint')).toBe('#f90');
-    expect(col('todo').style.getPropertyValue('--col-tint')).toBe('#999');
-    expect(col('in_progress').className).toContain('var(--col-tint)_7%');
+    for (const key of ['todo', 'in_progress']) {
+      expect(col(key).className).toContain('bg-[var(--surface-hover-soft)]');
+      expect(col(key).className).not.toContain('col-tint');
+    }
   });
 
   it('columns share the width when they fit; otherwise a whole number of columns fills the view and the rest scrolls', () => {
