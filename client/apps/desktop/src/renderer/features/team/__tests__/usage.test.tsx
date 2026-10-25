@@ -86,8 +86,11 @@ describe('UsagePage', () => {
     fireEvent.click(within(board).getByRole('button', { name: /leaderboard.cost/ }));
     expect(names()).toEqual(['leaderboard.restricted', 'Coder']);
 
-    // 悬停柱子即时出浮层
+    // 趋势默认看 Tokens（照 Multica）；悬停柱子即时出浮层
+    expect(screen.getByRole('radio', { name: 'trend.tokens' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.pointerEnter(screen.getAllByTestId('usage-bar')[29]);
+    expect(screen.getByTestId('usage-bar-tooltip').textContent).toContain(today);
+    fireEvent.click(screen.getByRole('radio', { name: 'trend.cost' }));
     expect(screen.getByTestId('usage-bar-tooltip').textContent).toContain('$3.50');
 
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'page.project' }), { key: 'ArrowDown', code: 'ArrowDown' });

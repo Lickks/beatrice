@@ -2,7 +2,7 @@
  * 用量（照 Multica dashboard-page）：页签「用量 | 错误」+ 时间范围 + 项目筛选。
  * 用量页：概览 KPI（费用、tokens、运行时长、运行数）、趋势卡（按天/按周 × 费用/tokens/时长/运行）、按数字员工排行；
  * 错误页：失败 KPI、按天失败、按原因、按数字员工（行点进数字员工详情）。看不见的私有数字员工合并成「受限」一行。
- * 卡片、KPI 小块、柱图、下拉都照 Solo 设置 → 用量历史的样式。费用全为 0 而有 tokens 时写「未计价」，趋势默认看 Tokens。
+ * 卡片、KPI 小块、柱图、下拉都照 Solo 设置 → 用量历史的样式。费用全为 0 而有 tokens 时写「未计价」；趋势默认看 Tokens（照 Multica）。
  * 收到运行结束事件或 `reset` 时重取。
  */
 import { ArrowDown, ArrowUp, BarChart3, Lock, RefreshCw } from 'lucide-react';
@@ -215,9 +215,9 @@ function UsageTab({ data, days, loading }: { data: Data; days: TimeRange; loadin
     );
   }
 
-  // 有 tokens 但费用全是 0：模型没配单价（照 Multica 按 0 计）。费用写「未计价」，趋势默认看 Tokens。
+  // 有 tokens 但费用全是 0：模型没配单价（照 Multica 按 0 计），费用写「未计价」并说明原因。趋势默认看 Tokens（照 Multica）。
   const unpriced = totals.cost_usd === 0 && totalTokens(totals) > 0;
-  const metric: Metric = picked ?? (unpriced ? 'tokens' : 'cost');
+  const metric: Metric = picked ?? 'tokens';
   const format = (m: Metric, v: number) =>
     m === 'cost' ? fmtCost(v) : m === 'tokens' ? fmtTokens(v) : m === 'time' ? fmtDuration(t, v) : String(v);
 
