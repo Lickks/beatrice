@@ -32,8 +32,15 @@ describe('TeamPage 属性栏', () => {
     expect(screen.queryByRole('button', { name: 'settings.properties' })).toBeNull();
   });
 
-  it('窄页面收起属性栏，点开关才浮出来', () => {
+  it('中等宽度的页面属性栏收窄到 240px，仍然常驻', () => {
     observeWidth(900);
+    render(<TeamPage title="t" aside={<div>props</div>}>body</TeamPage>);
+    expect(screen.getByText('props').closest('aside')?.className).toContain('w-[240px]');
+    expect(screen.queryByRole('button', { name: 'settings.properties' })).toBeNull();
+  });
+
+  it('窄页面收起属性栏，点开关才浮出来', () => {
+    observeWidth(700);
     render(<TeamPage title="t" aside={<div>props</div>}>body</TeamPage>);
     expect(screen.queryByText('props')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'settings.properties' }));

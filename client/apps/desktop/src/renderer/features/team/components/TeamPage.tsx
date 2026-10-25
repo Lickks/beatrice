@@ -7,9 +7,11 @@
  *
  * `aside` 给了就在右侧放一个固定宽度、可滚动的属性面板（任务详情的属性栏就用它）。
  * 列表页传 `icon`（和可选的 `count`）时页头照 Solo 自动化页：68px 高、图标 + 大标题 + 灰色计数。
- * 页面宽度不到 ASIDE_MIN_PAGE 时属性栏收起，标题行右侧给一个「属性」开关，打开后浮在正文右侧。
+ * 页面宽度不到 ASIDE_WIDE_PAGE 时属性栏收窄到 240px；不到 ASIDE_MIN_PAGE 时收起，标题行右侧给一个「属性」开关，
+ * 打开后浮在正文右侧。收件箱这种「列表 + 详情」在常见窗口宽度下也能直接看到属性和执行日志。
  */
-const ASIDE_MIN_PAGE = 1000;
+const ASIDE_WIDE_PAGE = 1000;
+const ASIDE_MIN_PAGE = 760;
 import { PanelRight, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -39,16 +41,17 @@ export function TeamPage({
   const isMac = window.electronAPI?.platform === 'darwin';
   const { t } = useTranslation('team');
   const rootRef = useRef<HTMLDivElement>(null);
-  const [narrow, setNarrow] = useState(false);
+  const [pageWidth, setPageWidth] = useState(Number.POSITIVE_INFINITY);
   const [asideOpen, setAsideOpen] = useState(false);
   useEffect(() => {
     const el = rootRef.current;
     if (!aside || !el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < ASIDE_MIN_PAGE));
+    const ro = new ResizeObserver(([entry]) => setPageWidth(entry.contentRect.width));
     ro.observe(el);
     return () => ro.disconnect();
   }, [aside]);
-  const docked = aside && !narrow;
+  const docked = aside && pageWidth >= ASIDE_MIN_PAGE;
+  const asideWidth = pageWidth >= ASIDE_WIDE_PAGE ? 'w-[320px]' : 'w-[240px]';
   return (
     <div ref={rootRef} className="relative flex h-full min-w-0 flex-1">
       <div className={cn('flex min-w-0 flex-1 flex-col', pane && 'team-pane')}>
@@ -106,7 +109,7 @@ export function TeamPage({
         </aside>
       )}
       {docked && (
-        <aside className="team-pane flex w-[320px] shrink-0 flex-col border-l border-[var(--border-default)]">
+        <aside className={cn('team-pane flex shrink-0 flex-col border-l border-[var(--border-default)]', asideWidth)}>
           <div className={cn('shrink-0', Icon ? (isMac ? 'h-[68px]' : 'h-[114px]') : 'h-[46px]')} style={WINDOW_DRAG_STYLE} />
           <div className="min-h-0 flex-1 overflow-auto">{aside}</div>
         </aside>
