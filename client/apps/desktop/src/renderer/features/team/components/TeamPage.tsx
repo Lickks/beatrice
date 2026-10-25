@@ -6,8 +6,11 @@
  *   </TeamPage>
  *
  * `aside` 给了就在右侧放一个固定宽度、可滚动的属性面板（任务详情的属性栏就用它）。
+ * 页面宽度不到 ASIDE_MIN_PAGE 时属性栏收起，标题行右侧给一个「属性」开关，打开后浮在正文右侧。
  */
-import type { ReactNode } from 'react';
+const ASIDE_MIN_PAGE = 1000;
+import { PanelRight } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -26,27 +29,58 @@ export function TeamPage({
 }) {
   // Windows 的 min/max/close 浮在右上角（TeamLayout），标题行给它让位。
   const isMac = window.electronAPI?.platform === 'darwin';
+  const { t } = useTranslation('team');
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  const [asideOpen, setAsideOpen] = useState(false);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!aside || !el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < ASIDE_MIN_PAGE));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [aside]);
+  const docked = aside && !narrow;
   return (
-    <div className="flex h-full min-w-0 flex-1">
+    <div ref={rootRef} className="relative flex h-full min-w-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
         <header
           className={cn(
             // 导航收起时左上角的侧栏 / 菜单按钮浮在这里，--team-chrome-inset 由 TeamLayout 给出让位宽度。
             'flex h-[46px] shrink-0 items-center gap-2 border-b border-[var(--border-default)] pl-[calc(1rem+var(--team-chrome-inset,0px))] pr-4',
-            !isMac && !aside && 'pr-36',
+            !isMac && !docked && 'pr-36',
           )}
           style={WINDOW_DRAG_STYLE}
         >
           <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
-          {actions && (
+          {(actions || (aside && !docked)) && (
             <div className="flex shrink-0 items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
               {actions}
+              {aside && !docked && (
+                <button
+                  type="button"
+                  aria-pressed={asideOpen}
+                  onClick={() => setAsideOpen((v) => !v)}
+                  className={cn(
+                    'flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
+                    asideOpen && 'bg-[var(--surface-hover)] text-foreground',
+                  )}
+                >
+                  <PanelRight size={14} strokeWidth={1.8} />
+                  {t('settings.properties')}
+                </button>
+              )}
             </div>
           )}
         </header>
         <div className="min-h-0 flex-1 overflow-auto">{children}</div>
       </div>
-      {aside && (
+      {aside && !docked && asideOpen && (
+        <aside className="absolute bottom-0 right-0 top-[46px] z-20 flex w-[320px] flex-col overflow-auto border-l border-[var(--border-default)] bg-[var(--surface)] shadow-lg">
+          {aside}
+        </aside>
+      )}
+      {docked && (
         <aside className="flex w-[320px] shrink-0 flex-col border-l border-[var(--border-default)]">
           <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />
           <div className="min-h-0 flex-1 overflow-auto">{aside}</div>
