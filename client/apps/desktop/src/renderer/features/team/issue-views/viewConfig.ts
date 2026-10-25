@@ -99,7 +99,7 @@ export interface ViewConfig {
   filters: ViewFilters;
   sort: IssueSort;
   direction: 'asc' | 'desc';
-  /** 看板分列（列表始终按状态分组，照 Multica） */
+  /** 列表 / 看板的分组；和排序分开存，改分组不动排序（见 effectiveSort） */
   grouping: BoardGrouping;
   swimlane: SwimlaneGrouping;
   columns: TableColumn[];
@@ -109,7 +109,7 @@ export interface ViewConfig {
   /** 表格里子任务缩进在父任务下面（父任务也在结果里时） */
   table_hierarchy: boolean;
   card: Record<CardProp, boolean>;
-  /** 卡片属性默认值的版本：2 起「项目」默认不显示（照 Multica），旧配置读进来时把项目关掉 */
+  /** 卡片属性默认值的版本：2 起「项目」默认不显示（照 Multica），3 起「描述」默认显示一行摘要；旧配置读进来时按新默认补上 */
   card_version: number;
   /** 卡片上显示值的自定义属性 */
   card_property_ids: string[];
@@ -133,7 +133,7 @@ export const DEFAULT_CONFIG: ViewConfig = {
   table_hierarchy: true,
   card: {
     priority: true,
-    description: false,
+    description: true,
     assignee: true,
     startDate: false,
     dueDate: true,
@@ -141,7 +141,7 @@ export const DEFAULT_CONFIG: ViewConfig = {
     labels: false,
     childProgress: true,
   },
-  card_version: 2,
+  card_version: 3,
   card_property_ids: [],
   show_sub_issues: true,
   // 照 Multica DEFAULT_HIDDEN_STATUSES：已取消默认不占一列
@@ -155,16 +155,16 @@ const keyed = <T extends string>(v: unknown, plain: string[], d: T): T =>
   typeof v === 'string' && (plain.includes(v) || v.startsWith('property:')) ? (v as T) : d;
 
 /**
- * 手动排序只对按状态分列有意义：换成别的分组时改按创建时间倒序（照 Multica normalizeSortForGrouping）。
+ * 实际按什么排：手动排序只对按状态分组的列表 / 看板有意义，别的分组下按创建时间倒序。
+ * 分组和排序分开存（Multica 改分组时把存的排序也改掉），所以切回按状态分组还是用户选的「手动」。
  */
-export function normalizeSort(
-  grouping: BoardGrouping,
-  sort: IssueSort,
-  direction: 'asc' | 'desc',
-): Pick<ViewConfig, 'sort' | 'direction'> {
-  return grouping !== 'status' && sort === 'position'
-    ? { sort: 'created_at', direction: 'desc' }
-    : { sort, direction };
+export function effectiveSort(c: Pick<ViewConfig, 'mode' | 'grouping' | 'sort' | 'direction'>): Pick<ViewConfig, 'sort' | 'direction'> {
+  return manualIgnored(c) ? { sort: 'created_at', direction: 'desc' } : { sort: c.sort, direction: c.direction };
+}
+
+/** 选了「手动」但当前分组下用不上（显示菜单在排序旁提示一句） */
+export function manualIgnored(c: Pick<ViewConfig, 'mode' | 'grouping' | 'sort'>): boolean {
+  return c.sort === 'position' && c.grouping !== 'status' && (c.mode === 'list' || c.mode === 'board');
 }
 
 /** 存储 / 保存的视图里的配置可能缺字段或来自旧版本：逐项补默认值。 */
@@ -181,11 +181,8 @@ export function normalizeConfig(raw: unknown): ViewConfig {
     mode: pick(c.mode, VIEW_MODES, DEFAULT_CONFIG.mode),
     tab: pick(c.tab, ['all', 'members', 'employees'] as ScopeTab[], 'all'),
     filters: c.filters && typeof c.filters === 'object' ? c.filters : {},
-    ...normalizeSort(
-      grouping,
-      typeof c.sort === 'string' ? c.sort : DEFAULT_CONFIG.sort,
-      c.direction === 'desc' ? 'desc' : 'asc',
-    ),
+    sort: typeof c.sort === 'string' ? c.sort : DEFAULT_CONFIG.sort,
+    direction: c.direction === 'desc' ? 'desc' : 'asc',
     grouping,
     swimlane: pick(c.swimlane, SWIMLANE_GROUPINGS, DEFAULT_CONFIG.swimlane),
     // 标题列必有、在最前
@@ -195,9 +192,14 @@ export function normalizeConfig(raw: unknown): ViewConfig {
     ),
     table_grouping: keyed<TableGrouping>(c.table_grouping, TABLE_GROUPINGS, 'none'),
     table_hierarchy: c.table_hierarchy !== false,
-    // 版本 1 的「项目」是默认开着的，没人特意选过：按新默认关掉
-    card: { ...DEFAULT_CONFIG.card, ...(c.card ?? {}), ...(c.card_version === 2 ? {} : { project: false }) },
-    card_version: 2,
+    // 版本 1 的「项目」是默认开着的、版本 2 以前的「描述」是默认关着的，都没人特意选过：按新默认改
+    card: {
+      ...DEFAULT_CONFIG.card,
+      ...(c.card ?? {}),
+      ...((c.card_version ?? 1) < 2 ? { project: false } : {}),
+      ...((c.card_version ?? 1) < 3 ? { description: true } : {}),
+    },
+    card_version: 3,
     card_property_ids: Array.isArray(c.card_property_ids) ? c.card_property_ids : [],
     show_sub_issues: c.show_sub_issues !== false,
     hidden_statuses: Array.isArray(c.hidden_statuses)
@@ -224,8 +226,7 @@ export function configToFilters(c: ViewConfig): IssueFilters {
     assignee_types:
       c.tab === 'members' ? ['member'] : c.tab === 'employees' ? ['employee', 'squad'] : undefined,
     parent_id: c.show_sub_issues ? undefined : 'none',
-    sort: c.sort,
-    direction: c.direction,
+    ...effectiveSort(c),
   };
 }
 

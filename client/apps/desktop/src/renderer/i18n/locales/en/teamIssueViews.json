@@ -63,7 +63,8 @@
     "hierarchy": "Hierarchy",
     "hierarchyHint": "Show sub-issues indented under their parent",
     "rowProperties": "Show in rows",
-    "shownStatuses": "Statuses shown"
+    "shownStatuses": "Statuses shown",
+    "manualIgnored": "Sorted by creation time in this grouping; manual order comes back when grouped by status"
   },
   "card": {
     "priority": "Priority",
@@ -74,7 +75,8 @@
     "project": "Project",
     "labels": "Labels",
     "childProgress": "Sub-issue progress",
-    "updatedAgo": "Updated {{time}}"
+    "updatedAgo": "Updated {{time}}",
+    "unassigned": "Unassigned"
   },
   "swimlane": {
     "by": {
@@ -129,7 +131,11 @@
     "workingCount_one": "{{count}} agent working",
     "workingCount_other": "{{count}} agents working",
     "workingIdle": "Agents working 0",
-    "workingHint": "Only issues an agent is working on"
+    "workingHint": "Only issues an agent is working on",
+    "failed": "Run failed",
+    "failedCount_one": "{{count}} run failed",
+    "failedCount_other": "{{count}} runs failed",
+    "failedHint": "Only issues whose latest run failed"
   },
   "batch": {
     "label": "Bulk actions",

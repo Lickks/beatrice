@@ -249,3 +249,18 @@ export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = [
   'waiting_local_directory',
   'running',
 ];
+
+export function isActiveRun(run: TeamRun): boolean {
+  return ACTIVE_RUN_STATUSES.includes(run.status);
+}
+
+/**
+ * 最近一次运行失败、且没有在跑的运行时返回它：之后成功过或正在跑就不算失败。
+ * 详情页标题下红条、执行日志默认展开历史，任务页卡片 / 行的「运行失败」都看它。
+ */
+export function latestFailedRun(runs: TeamRun[]): TeamRun | null {
+  if (runs.some(isActiveRun)) return null;
+  // 没有时间的（老数据 / 测试桩）保持接口给的顺序（新的在前）
+  const latest = [...runs].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))[0];
+  return latest?.status === 'failed' ? latest : null;
+}

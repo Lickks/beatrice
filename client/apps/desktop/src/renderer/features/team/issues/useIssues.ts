@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { qs, teamApi } from '../api';
 import { useTeamEvents } from '../events';
-import type { TeamIssue } from './types';
+import { latestFailedRun, type TeamIssue, type TeamRun } from './types';
 
 /** 属性筛选的运算符（照 Multica PropertyFilterOp）：contains 比文本 / 链接，gt…lte 比数字，before / after 比日期 */
 export type PropertyFilterOp = 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'before' | 'after';
@@ -203,5 +203,36 @@ export function useWorkingRuns(spaceId: string): WorkingRuns {
       byIssue.set(r.issue_id, names);
     }
     return { byIssue, employees: [...employees].map(([id, name]) => ({ id, name })) };
+  }, [runs]);
+}
+
+/**
+ * 运行失败的任务（issue_id → 最近一次失败的运行）：取团队空间最近 500 次运行按任务分组，判定和详情页红条一样（latestFailedRun）。
+ * 任务页卡片 / 行的「运行失败」、工具栏「运行失败 N」、项目详情的「N 条任务运行失败」都看它。运行换状态时重拉。
+ */
+export function useFailedRuns(spaceId: string): Map<string, TeamRun> {
+  const [runs, setRuns] = useState<TeamRun[]>([]);
+  const load = useCallback(() => {
+    if (!spaceId) return;
+    // ponytail: 只看最近 500 次运行，更早失败、之后没再跑过的任务会漏；要全量就让服务端按任务给最近一次运行
+    teamApi
+      .get<TeamRun[]>(`/team/v1/spaces/${spaceId}/runs?limit=500`)
+      .then((r) => setRuns(Array.isArray(r) ? r : []))
+      .catch(() => setRuns([]));
+  }, [spaceId]);
+  useEffect(load, [load]);
+  useTeamEvents((e) => {
+    // 只在运行换状态时重拉（run:message 是流式消息，太频繁）
+    if (e.type === 'reset' || (e.type.startsWith('run:') && e.type !== 'run:message')) load();
+  });
+  return useMemo(() => {
+    const byIssue = new Map<string, TeamRun[]>();
+    for (const r of runs) if (r.issue_id) byIssue.set(r.issue_id, [...(byIssue.get(r.issue_id) ?? []), r]);
+    const failed = new Map<string, TeamRun>();
+    for (const [id, list] of byIssue) {
+      const run = latestFailedRun(list);
+      if (run) failed.set(id, run);
+    }
+    return failed;
   }, [runs]);
 }
