@@ -2,6 +2,8 @@
  * Team 左侧导航、切换器、命令面板共用的小件：导航行样式（与 Solo SidebarTopNav 同款胶囊行）、
  * 未读数徽标、空间头像。
  */
+import { User } from 'lucide-react';
+
 import { cn } from '@/lib/utils';
 
 import type { TeamSpace } from './useTeamSpaces';
@@ -50,6 +52,15 @@ export function SpaceAvatar({ space }: { space: Pick<TeamSpace, 'id' | 'name' | 
       style={{ backgroundColor: spaceColor(space.id) }}
     >
       {space.icon || space.name.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+/** 「个人」占同一个头像位：中性底色的人形图标，和空间头像一样大。 */
+export function SoloAvatar() {
+  return (
+    <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-md bg-[var(--surface-chip)] text-[var(--sidebar-nav-text)]">
+      <User size={13} strokeWidth={2} />
     </span>
   );
 }

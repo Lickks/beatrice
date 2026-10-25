@@ -2,7 +2,7 @@
  * 左上角的模式切换器：Solo（个人）+ 我加入的团队空间 + 「新建团队空间」。
  * 切模式和切团队是同一个动作。它显示哪个模式，就把哪个模式记为「上次所在」。
  */
-import { Check, ChevronDown, Plus, User } from 'lucide-react';
+import { Check, ChevronDown, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -19,9 +19,9 @@ import { AttentionDot } from '@/components/sidebar/AttentionDot';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 
-import { modeHomePath, modeSpaceId, saveMode, teamMode, type AppMode } from './modeStore';
+import { modeSpaceId, resolveModePath, saveMode, saveRoute, teamMode, type AppMode } from './modeStore';
 import { teamPath } from './nav';
-import { SpaceAvatar, UnreadBadge } from './NavBits';
+import { SoloAvatar, SpaceAvatar, UnreadBadge } from './NavBits';
 import { CreateSpaceDialog } from './pages/CreateSpaceDialog';
 import { useTeamSpaces, type TeamSpacesState } from './useTeamSpaces';
 
@@ -34,7 +34,7 @@ function samePageIn(pathname: string, spaceId: string): string {
 export function ModeSwitcher({ current, state }: { current: AppMode; state: TeamSpacesState }) {
   const { t } = useTranslation('team');
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { dataOwnerId } = useAuth();
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -42,12 +42,14 @@ export function ModeSwitcher({ current, state }: { current: AppMode; state: Team
 
   const currentSpaceId = modeSpaceId(current);
   const currentSpace = state.spaces.find((s) => s.id === currentSpaceId);
-  // 绿点提示「别处有待处理」：Solo 看全部团队空间；在团队空间里只看其他空间（本空间的数在收件箱那行）
-  const otherUnread = Object.entries(state.unread).some(([id, n]) => id !== currentSpaceId && n > 0);
+  // 绿点 = 「其他团队空间有待处理」（两种模式同一个意思）：本空间的数在收件箱那行，菜单每行有各自的数
+  const otherUnread = Object.entries(state.unread).reduce((sum, [id, n]) => sum + (id !== currentSpaceId && n > 0 ? n : 0), 0);
 
-  const go = (mode: AppMode, path = modeHomePath(mode)) => {
+  /** 切模式：先记下当前位置，再回到目标模式上次所在的页面；没去过就用 `fallback`。 */
+  const go = (mode: AppMode, fallback?: string) => {
+    saveRoute(dataOwnerId, current, `${pathname}${search}`);
     saveMode(dataOwnerId, mode);
-    navigate(path);
+    void resolveModePath(dataOwnerId, mode, fallback).then((path) => navigate(path));
   };
 
   return (
@@ -59,25 +61,29 @@ export function ModeSwitcher({ current, state }: { current: AppMode; state: Team
             aria-label={t('switcher.label')}
             className={cn(
               'flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-sm text-[var(--sidebar-nav-text)]',
-              'transition-colors hover:bg-titlebar-button-hover focus-visible:outline-none',
+              'transition-colors hover:bg-titlebar-button-hover data-[state=open]:bg-titlebar-button-hover focus-visible:outline-none',
             )}
           >
             {currentSpaceId ? (
               <SpaceAvatar space={currentSpace ?? { id: currentSpaceId, name: '?', icon: null }} />
             ) : (
-              <User size={15} strokeWidth={1.8} className="shrink-0" />
+              <SoloAvatar />
             )}
             <span className="truncate font-medium">
               {currentSpaceId ? (currentSpace?.name ?? t('switcher.team')) : t('switcher.solo')}
             </span>
-            {otherUnread && <AttentionDot className="shrink-0" />}
+            {otherUnread > 0 && (
+              <span className="flex shrink-0" title={t('switcher.pendingElsewhere', { count: otherUnread })}>
+                <AttentionDot />
+              </span>
+            )}
             <ChevronDown size={13} className="shrink-0 text-muted-foreground" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-56">
           <DropdownMenuItem onSelect={() => go('solo')}>
-            <User size={15} strokeWidth={1.8} className="mr-2 shrink-0" />
-            <span className="flex-1 truncate">{t('switcher.solo')}</span>
+            <SoloAvatar />
+            <span className="ml-2 flex-1 truncate">{t('switcher.solo')}</span>
             {current === 'solo' && <Check size={14} className="ml-2 shrink-0" />}
           </DropdownMenuItem>
           <DropdownMenuSeparator />

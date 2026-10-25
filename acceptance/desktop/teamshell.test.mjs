@@ -1,5 +1,6 @@
 // Team 外壳：D-201 切换器与团队布局；D-202 回到上次所在模式；D-203 个人模式下看得到各团队空间待处理数量；
-// D-259 导航收起、新建任务入口、分组折叠和账号栏；D-260 在团队空间之间切换时停在同类页面。
+// D-259 导航收起、新建任务入口、分组折叠和账号栏；D-260 在团队空间之间切换时停在同类页面；
+// D-276 切模式回到各自上次的页面，记的任务被删了就回收件箱。
 // 团队空间、成员、任务都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -170,7 +171,8 @@ test(acc.case('D-259', '团队导航：收起 / Ctrl+B 展开、「新建任务�
   const toggle = page.getByRole('button', { name: '切换侧边栏', exact: true });
   const work = teamNav().getByRole('button', { name: '工作', exact: true });
   try {
-    await seen(teamNav().getByRole('link', { name: /^设置，当前用户：/ }), '导航底部没有账号栏');
+    // 账号栏在「团队导航」地标外面（不算导航项，D-201 只数导航链接）
+    await seen(page.getByRole('link', { name: /^设置，当前用户：/ }), '导航底部没有账号栏');
 
     await press(toggle);
     await teamNav().waitFor({ state: 'hidden' });
@@ -211,4 +213,35 @@ test(acc.case('D-260', '在团队空间 A 的任务页从切换器换到团队�
   await openSwitcher();
   await press(page.getByRole('menuitem', { name: new RegExp(b.name) }));
   await waitHash((h) => h === `#/team/${b.id}/issues`, '换到另一个团队空间后不在任务页');
+});
+
+test(acc.case('D-276', '切模式回到各自上次的页面：Solo 自动化页 ↔ 团队空间任务详情；任务删掉后切回落到收件箱'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: accName('issue') } });
+  let issueGone = false;
+  cleanups.push(() => (issueGone ? undefined : api('DELETE', `/team/v1/issues/${issue.id}`, { token: me.token })));
+  const switchTo = async (name) => {
+    await openSwitcher();
+    await press(page.getByRole('menuitem', name === '个人' ? { name, exact: true } : { name: new RegExp(name) }));
+  };
+
+  await freshSolo();
+  await go(page, '#/cc-agent/scheduled');
+  await switcher().waitFor();
+  await enterSpace(space); // 没进过的团队空间落在收件箱
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  await teamNav().waitFor();
+
+  await switchTo('个人');
+  await waitHash((h) => h === '#/cc-agent/scheduled', '切回个人没有回到自动化页');
+  await switchTo(space.name);
+  await waitHash((h) => h === `#/team/${space.id}/issues/${issue.id}`, '切回团队空间没有回到那个任务');
+
+  await api('DELETE', `/team/v1/issues/${issue.id}`, { token: me.token });
+  issueGone = true;
+  await switchTo('个人');
+  await waitHash((h) => h.startsWith('#/cc-agent'), '切回个人失败');
+  await switchTo(space.name);
+  await waitHash((h) => h === `#/team/${space.id}/inbox`, '记的任务删了，切回来应落在收件箱');
 });

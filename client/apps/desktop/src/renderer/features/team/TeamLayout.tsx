@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
 import { ChromeActions } from '@/components/layout/ChromeActions';
 import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeometry';
@@ -34,7 +34,10 @@ import { UserInfoSection } from '@/components/sidebar/UserInfoSection';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { SectionCollapse } from '@/features/cc-agent/sidebar/SectionCollapse';
 import { SessionOrdinalBadgeKbd } from '@/features/cc-agent/sidebar/sessionOrdinalBadges';
+import { useAuth } from '@/contexts/AuthContext';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
+import { useSidebarResize } from '@/hooks/useSidebarResize';
+import { readPanelCollapsed, writePanelCollapsed } from '@/layout/collapsePrefs';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from './api';
@@ -42,7 +45,7 @@ import { commentDrafts } from './comments/drafts';
 import { useTeamEvents } from './events';
 import { useInboxBanner } from './inbox/useInboxBanner';
 import { ModeSwitcher } from './ModeSwitcher';
-import { teamMode } from './modeStore';
+import { saveRoute, teamMode } from './modeStore';
 import { teamPath, useTeamSpaceId } from './nav';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
 import { NewIssueDialog, TeamSearch } from './search/TeamSearch';
@@ -108,8 +111,6 @@ function NavRow({ to, icon: Icon, label, count = 0 }: { to: string; icon: Lucide
   );
 }
 
-const NAV_WIDTH = 240;
-const COLLAPSED_KEY = 'team.nav.collapsed.v1';
 const GROUPS_KEY = 'team.nav.closedGroups.v1';
 
 function readStored<T>(key: string, fallback: T): T {
@@ -129,12 +130,12 @@ function writeStored(key: string, value: unknown) {
   }
 }
 
-/** 导航收起（Solo 同款按钮、Ctrl/⌘B、mac 菜单「切换侧边栏」）；状态本机记住。 */
+/** 导航收起（Solo 同款按钮、Ctrl/⌘B、mac 菜单「切换侧边栏」）；和 Solo 侧栏共用一份收起状态，切模式时侧栏不变样。 */
 function useNavCollapsed(): [boolean, () => void] {
-  const [collapsed, setCollapsed] = useState(() => readStored(COLLAPSED_KEY, false));
+  const [collapsed, setCollapsed] = useState(() => readPanelCollapsed('session-list', {}, false));
   const toggle = useCallback(() => {
     setCollapsed((prev) => {
-      writeStored(COLLAPSED_KEY, !prev);
+      writePanelCollapsed('session-list', {}, !prev);
       return !prev;
     });
   }, []);
@@ -165,23 +166,36 @@ function useClosedGroups(): [Set<string>, (group: string) => void] {
   return [closed, toggle];
 }
 
-function NavGroup({ label, closed, onToggle, children }: { label: string; closed: boolean; onToggle: () => void; children: ReactNode }) {
+function NavGroup({
+  label,
+  closed,
+  onToggle,
+  hasCurrent,
+  children,
+}: {
+  label: string;
+  closed: boolean;
+  onToggle: () => void;
+  /** 当前页在这个分组里：收起时标题加深并带一个点，看得出自己在哪 */
+  hasCurrent: boolean;
+  children: ReactNode;
+}) {
   const Chevron = closed ? ChevronRight : ChevronDown;
+  const marked = closed && hasCurrent;
   return (
     <div>
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={!closed}
-        className="group/nav-group flex h-6 items-center gap-1 px-3 text-sm font-medium leading-5 text-[var(--sidebar-list-muted)] transition-colors hover:text-[var(--sidebar-nav-text)]"
+        className={cn(
+          'flex h-6 w-full items-center gap-1 px-3 text-sm font-medium leading-5 transition-colors hover:text-[var(--sidebar-nav-text)]',
+          marked ? 'text-[var(--sidebar-nav-text)]' : 'text-[var(--sidebar-list-muted)]',
+        )}
       >
         {label}
-        <Chevron
-          size={13}
-          strokeWidth={2}
-          aria-hidden
-          className={cn('shrink-0 transition-opacity', !closed && 'opacity-0 group-hover/nav-group:opacity-100 group-focus-visible/nav-group:opacity-100')}
-        />
+        <Chevron size={13} strokeWidth={2} aria-hidden className="shrink-0" />
+        {marked && <span aria-hidden className="ml-auto size-1.5 shrink-0 rounded-full bg-[var(--sidebar-nav-text)]" />}
       </button>
       <SectionCollapse collapsed={closed}>
         <div className="space-y-0.5 pt-1">{children}</div>
@@ -244,10 +258,14 @@ function useCommentDraftCleanup() {
 export function TeamLayout() {
   const { t } = useTranslation('team');
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const { dataOwnerId } = useAuth();
   const spaceId = useTeamSpaceId();
   const spaces = useTeamSpaces();
   const pins = useTeamPins(spaceId);
   const [collapsed, toggleCollapsed] = useNavCollapsed();
+  // 宽度和 Solo 侧栏共用（同一个存档、同一套上下限），拖哪边两边一起变
+  const { width, isDragging, handleDragStart, resetWidth } = useSidebarResize();
   const [closedGroups, toggleGroup] = useClosedGroups();
   const [creatingIssue, setCreatingIssue] = useState(false);
   const openCreateIssue = useCallback(() => setCreatingIssue(true), []);
@@ -258,6 +276,9 @@ export function TeamLayout() {
   // ChromeActions 钉在窗口左上角（mac 让红绿灯），切换器紧跟其后，与 Solo 侧栏顶行同一位置
   const chromeLeft = isMac ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft : CHROME_ACTIONS_GEOMETRY.defaultLeft;
   const chromeRight = chromeLeft + CHROME_ACTIONS_GEOMETRY.clusterWidth;
+
+  // 记住在这个团队空间里看到哪了，切走再切回、重开桌面都回到这里
+  useEffect(() => saveRoute(dataOwnerId, teamMode(spaceId), `${pathname}${search}`), [dataOwnerId, spaceId, pathname, search]);
 
   // 已不在这个团队空间（被移出 / 空间删除）就回 Solo；取列表失败时不动。
   useEffect(() => {
@@ -276,16 +297,21 @@ export function TeamLayout() {
         count={item.page === 'inbox' ? spaces.unread[spaceId] : undefined}
       />
     ));
+  const isCurrent = (page: string) => pathname.startsWith(teamPath(spaceId, page));
 
   return (
     <div className="relative flex h-screen bg-content-area text-foreground">
-      <div
+      {/* aside.bg-sidebar：和 Solo 侧栏吃同一套背景规则（CINDY 主题半透明、开壁纸时透明，见 globals.css）。
+          只为套样式用 aside，不当地标；地标是里面带名字的「团队导航」 */}
+      <aside
+        role="none"
         aria-hidden={collapsed || undefined}
         className={cn(
-          'shrink-0 overflow-hidden bg-sidebar transition-[width] duration-[250ms] ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:duration-0',
+          'relative shrink-0 overflow-hidden bg-sidebar',
+          !isDragging && 'transition-[width] duration-[250ms] ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:duration-0',
           !collapsed && 'border-r border-sidebar-border',
         )}
-        style={{ width: collapsed ? 0 : NAV_WIDTH }}
+        style={{ width: collapsed ? 0 : width }}
       >
         {/* 定宽内容层：收起时只被裁掉并淡出，不跟着宽度重排（同 Solo Sidebar） */}
         <div
@@ -293,9 +319,9 @@ export function TeamLayout() {
             'flex h-full flex-col transition-[opacity,visibility] duration-200 ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:duration-0',
             collapsed ? 'invisible opacity-0' : 'visible opacity-100',
           )}
-          style={{ width: NAV_WIDTH }}
+          style={{ width }}
         >
-          {/* 账号栏放在导航（complementary）外面：它不是团队导航的一项 */}
+          {/* 账号栏放在「团队导航」外面：它不是导航的一项 */}
           <aside aria-label={t('nav.ariaLabel')} className="flex min-h-0 flex-1 flex-col">
             <div className="flex h-[46px] shrink-0 items-center pr-2" style={WINDOW_DRAG_STYLE}>
               <div className="flex min-w-0 items-center" style={{ ...WINDOW_NO_DRAG_STYLE, marginLeft: chromeRight + 4 }}>
@@ -321,14 +347,24 @@ export function TeamLayout() {
               {TEAM_NAV.map(({ group, items }, index) => (
                 <div key={group ?? 'personal'} className="flex flex-col gap-4">
                   {group ? (
-                    <NavGroup label={t(`nav.groups.${group}`)} closed={closedGroups.has(group)} onToggle={() => toggleGroup(group)}>
+                    <NavGroup
+                      label={t(`nav.groups.${group}`)}
+                      closed={closedGroups.has(group)}
+                      onToggle={() => toggleGroup(group)}
+                      hasCurrent={items.some((item) => isCurrent(item.page))}
+                    >
                       {navRows(items)}
                     </NavGroup>
                   ) : (
                     <div className="space-y-0.5">{navRows(items)}</div>
                   )}
                   {index === 0 && pins.length > 0 && (
-                    <NavGroup label={t('nav.groups.pinned')} closed={closedGroups.has('pinned')} onToggle={() => toggleGroup('pinned')}>
+                    <NavGroup
+                      label={t('nav.groups.pinned')}
+                      closed={closedGroups.has('pinned')}
+                      onToggle={() => toggleGroup('pinned')}
+                      hasCurrent={pins.some((pin) => `${pathname}${search}` === teamPath(spaceId, pinPath(pin)))}
+                    >
                       {pins.map((pin) => (
                         <NavRow key={pin.id} to={teamPath(spaceId, pinPath(pin))} icon={Pin} label={pin.title || pin.item_id} />
                       ))}
@@ -342,7 +378,18 @@ export function TeamLayout() {
           </aside>
           <UserInfoSection isCollapsed={false} />
         </div>
-      </div>
+        {/* 拖边框改宽度，双击还原（同 Solo） */}
+        {!collapsed && (
+          <div
+            aria-hidden
+            className="group/handle absolute right-0 top-0 z-10 h-full w-[4px] cursor-col-resize"
+            onPointerDown={handleDragStart}
+            onDoubleClick={resetWidth}
+          >
+            <div className="absolute right-0 top-0 h-full w-px bg-transparent transition-colors group-hover/handle:bg-sidebar-action-icon" />
+          </div>
+        )}
+      </aside>
 
       <main
         className="flex min-w-0 flex-1 overflow-hidden"

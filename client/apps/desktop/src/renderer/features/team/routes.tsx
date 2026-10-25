@@ -2,12 +2,13 @@
  * Team 路由表：`#/team/:spaceId/<页面>`，挂在 router 里与 MainLayout 平级。
  * 页面文件都在 `pages/`，各项只改自己的页面文件。
  */
-import { Navigate, type RouteObject } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Navigate, useNavigate, type RouteObject } from 'react-router-dom';
 
 import { RouteErrorFallback } from '@/components/error/RouteErrorFallback';
 import { useAuth } from '@/contexts/AuthContext';
 
-import { loadMode, modeHomePath } from './modeStore';
+import { loadMode, modeHomePath, resolveModePath } from './modeStore';
 import { AutopilotDetailPage } from './pages/AutopilotDetailPage';
 import { AutopilotsPage } from './pages/AutopilotsPage';
 import { ChatPage } from './pages/ChatPage';
@@ -59,8 +60,19 @@ export const teamRoute: RouteObject = {
   ],
 };
 
-/** `/`：回到上次所在的模式（打开桌面、退出全局设置都走这里）。 */
+/** `/`：回到上次所在的模式（打开桌面、退出全局设置都走这里）；团队空间回到上次看的页面。 */
 export function ModeIndexRedirect() {
   const { dataOwnerId } = useAuth();
-  return <Navigate to={modeHomePath(loadMode(dataOwnerId))} replace />;
+  const navigate = useNavigate();
+  const mode = loadMode(dataOwnerId);
+  useEffect(() => {
+    if (mode === 'solo') return;
+    let alive = true;
+    void resolveModePath(dataOwnerId, mode).then((path) => alive && navigate(path, { replace: true }));
+    return () => {
+      alive = false;
+    };
+  }, [dataOwnerId, mode, navigate]);
+  // Solo 照旧回会话区（Solo 自己管停在哪）
+  return mode === 'solo' ? <Navigate to={modeHomePath(mode)} replace /> : null;
 }

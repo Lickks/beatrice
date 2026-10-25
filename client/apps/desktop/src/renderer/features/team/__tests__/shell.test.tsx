@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
@@ -21,7 +21,7 @@ vi.mock('../api', () => ({ teamApi: { get } }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 
 import { ModeSwitcher } from '../ModeSwitcher';
-import { loadMode } from '../modeStore';
+import { loadMode, loadRoute, saveRoute, teamMode } from '../modeStore';
 import { spaceColor, UnreadBadge } from '../NavBits';
 import { TeamLayout } from '../TeamLayout';
 import type { TeamSpacesState } from '../useTeamSpaces';
@@ -34,6 +34,10 @@ class ResizeObserverStub {
 
 function Where() {
   return <div data-testid="where">{useLocation().pathname}</div>;
+}
+
+function TeamSwitcher({ state }: { state: TeamSpacesState }) {
+  return <ModeSwitcher current={teamMode(useParams().spaceId ?? '')} state={state} />;
 }
 
 function respond(routes: Record<string, unknown>) {
@@ -126,7 +130,7 @@ describe('ModeSwitcher', () => {
     );
     openMenu();
     fireEvent.click(await screen.findByRole('menuitem', { name: /Infra/ }));
-    expect(screen.getByTestId('where').textContent).toBe('/team/s2/inbox');
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s2/inbox'));
     expect(loadMode('u1')).toBe('team:s2');
   });
 
@@ -139,7 +143,36 @@ describe('ModeSwitcher', () => {
     );
     openMenu();
     fireEvent.click(await screen.findByRole('menuitem', { name: /Infra/ }));
-    expect(screen.getByTestId('where').textContent).toBe('/team/s2/issues');
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s2/issues'));
+  });
+
+  it('switching back restores where I was in each mode, and falls back when the remembered page is gone', async () => {
+    saveRoute('u1', teamMode('s2'), '/team/s2/issues/i7');
+    render(
+      <MemoryRouter initialEntries={['/cc-agent/sess-1?x=1']}>
+        <Routes>
+          <Route
+            path="/team/:spaceId/*"
+            element={<><TeamSwitcher state={state()} /><Where /></>}
+          />
+          <Route path="*" element={<><ModeSwitcher current="solo" state={state()} /><Where /></>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const where = () => screen.getByTestId('where').textContent;
+    respond({ '/team/v1/issues/i7': { id: 'i7' } });
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Infra/ }));
+    await waitFor(() => expect(where()).toBe('/team/s2/issues/i7'));
+
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'switcher.solo' }));
+    await waitFor(() => expect(where()).toBe('/cc-agent/sess-1'));
+
+    respond({ '/team/v1/issues/i7': new Error('404') });
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Infra/ }));
+    await waitFor(() => expect(where()).toBe('/team/s2/inbox'));
   });
 
   it('shows the attention dot only for pending items in other spaces', () => {
@@ -149,14 +182,15 @@ describe('ModeSwitcher', () => {
       </MemoryRouter>,
     );
     const trigger = () => container.querySelector('button[aria-label="switcher.label"]')!;
-    const dots = () => trigger().querySelectorAll('span[aria-hidden]').length;
-    const withOwnOnly = dots();
+    const dots = () => trigger().querySelectorAll('span[title]').length;
+    expect(dots()).toBe(0);
     rerender(
       <MemoryRouter>
         <ModeSwitcher current="team:s1" state={state({ unread: { s1: 3, s2: 1 } })} />
       </MemoryRouter>,
     );
-    expect(dots()).toBe(withOwnOnly + 1);
+    expect(dots()).toBe(1);
+    expect(trigger().querySelector('span[title]')?.getAttribute('title')).toBe('switcher.pendingElsewhere');
   });
 });
 
@@ -242,6 +276,18 @@ describe('TeamLayout', () => {
     expect(work.getAttribute('aria-expanded')).toBe('true');
     fireEvent.click(work);
     expect(work.getAttribute('aria-expanded')).toBe('false');
+    // 当前「任务」页在收起的「工作」里：标题带点；「AI 团队」收起时没有
+    expect(work.querySelectorAll('span[aria-hidden]').length).toBe(1);
+    const aiTeam = screen.getByRole('button', { name: 'nav.groups.aiTeam' });
+    fireEvent.click(aiTeam);
+    expect(aiTeam.querySelectorAll('span[aria-hidden]').length).toBe(0);
+  });
+
+  it('remembers the page per space so `/` returns to it', async () => {
+    respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': {}, '/team/v1/spaces/s1/pins': [] });
+    renderAt('/team/s1/projects?tab=x');
+    await act(async () => {});
+    expect(loadRoute('u1', teamMode('s1'))).toBe('/team/s1/projects?tab=x');
   });
 
   it('hides pins on failure and falls back to Solo when I am no longer in the space', async () => {
