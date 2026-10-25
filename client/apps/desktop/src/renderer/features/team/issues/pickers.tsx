@@ -2,8 +2,8 @@
  * 任务属性的选择器：状态、优先级、负责人、标签（可新建）、项目、日期、阶段、自定义属性。
  * 都是「按钮 + 弹出列表」，值由调用方持有；字典从 useIssueCatalog() 取。
  */
-import { Check, CircleUser, Copy, CornerDownRight, FolderKanban, Plus, Tag, Users, X } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { CalendarDays, CalendarPlus, Check, CircleUser, Copy, CornerDownRight, FolderKanban, Plus, Tag, Users, X } from 'lucide-react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -89,7 +89,7 @@ export function OptionsPicker({
             }}
           />
         )}
-        <div role="listbox" aria-label={ariaLabel} className="max-h-72 overflow-auto">
+        <div role="listbox" aria-label={ariaLabel} className="max-h-[min(24rem,60vh)] overflow-auto">
           {shown.map((o) => {
             const header = o.group && o.group !== lastGroup ? o.group : null;
             lastGroup = o.group;
@@ -413,18 +413,28 @@ export function LabelDot({ color }: { color: string }) {
   return <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />;
 }
 
-export function LabelChips({ labels }: { labels: TeamLabel[] }) {
+/** 标签 chip；给了 `max` 就单行显示前 max 个，其余收成「+N」（悬停看全部） */
+export function LabelChips({ labels, max }: { labels: TeamLabel[]; max?: number }) {
+  const shown = max === undefined ? labels : labels.slice(0, max);
+  const rest = labels.length - shown.length;
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-1">
-      {labels.map((l) => (
+    <span
+      className={cn('flex min-w-0 items-center gap-1', max === undefined ? 'flex-wrap' : 'flex-nowrap overflow-hidden')}
+      title={rest > 0 ? labels.map((l) => l.name).join('、') : undefined}
+    >
+      {shown.map((l) => (
         <span
           key={l.id}
-          className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] px-1.5 text-xs"
+          className={cn(
+            'inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] px-1.5 text-xs',
+            max !== undefined && 'min-w-0 max-w-32 shrink',
+          )}
         >
           <LabelDot color={l.color} />
-          {l.name}
+          <span className="truncate">{l.name}</span>
         </span>
       ))}
+      {rest > 0 && <span className="shrink-0 text-xs text-[var(--text-tertiary)]">+{rest}</span>}
     </span>
   );
 }
@@ -539,6 +549,59 @@ export function DateField({
       />
       {value && (
         <button type="button" aria-label={t('action.clear')} onClick={() => onChange(null)}>
+          <X className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
+        </button>
+      )}
+    </span>
+  );
+}
+
+/**
+ * 日期 chip（和「无项目 / 无标签」同款）：没填时显示「开始日期」之类的名字，点开是系统日历浮层（原生 date 输入的 showPicker），
+ * 填了显示日期，旁边的 × 清掉。
+ */
+export function DateChip({
+  value,
+  onChange,
+  label,
+  start = false,
+}: {
+  value: string | null;
+  onChange: (v: string | null) => void;
+  label: string;
+  /** 开始日期用带「+」的日历图标，截止日期用普通日历 */
+  start?: boolean;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const input = useRef<HTMLInputElement>(null);
+  const Icon = start ? CalendarPlus : CalendarDays;
+  return (
+    <span className="relative inline-flex items-center">
+      <PropertyButton
+        aria-label={label}
+        title={label}
+        icon={<Icon className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />}
+        label={value ?? undefined}
+        placeholder={label}
+        onClick={() => {
+          try {
+            input.current?.showPicker();
+          } catch {
+            input.current?.focus();
+          }
+        }}
+      />
+      <input
+        ref={input}
+        type="date"
+        tabIndex={-1}
+        aria-hidden
+        className="pointer-events-none absolute inset-0 opacity-0"
+        value={value ?? ''}
+        onChange={(e) => onChange(e.target.value || null)}
+      />
+      {value && (
+        <button type="button" aria-label={t('action.clear')} className="ml-0.5" onClick={() => onChange(null)}>
           <X className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
         </button>
       )}

@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../issues/catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from '../issues/icons';
+import { SELECTED } from '../issues/IssueViews';
 import {
   ActorAvatar,
   AssigneePicker,
@@ -327,7 +328,7 @@ export function IssueTableView({
           />
         );
       case 'labels':
-        return <LabelChips labels={issue.labels} />;
+        return <LabelChips labels={issue.labels} max={2} />;
       case 'project':
         return (
           <span className="truncate">
@@ -363,7 +364,7 @@ export function IssueTableView({
   return (
     <div className="h-full overflow-auto">
       <table
-        className="table-fixed border-collapse text-sm"
+        className="min-w-full table-fixed border-collapse text-sm"
         style={{ width: 32 + columns.reduce((sum, c) => sum + widthOf(c), 0) }}
         aria-label={t('mode.table')}
       >
@@ -372,6 +373,8 @@ export function IssueTableView({
           {columns.map((col) => (
             <col key={col} style={{ width: widthOf(col) }} />
           ))}
+          {/* 末尾的空列吃掉多出来的宽度：表格铺满，各列仍是设定的宽度 */}
+          <col />
         </colgroup>
         <thead className="sticky top-0 z-[1] bg-[var(--surface)]">
           <tr className="border-b border-[var(--border-default)] text-left text-xs text-[var(--text-secondary)]">
@@ -453,6 +456,7 @@ export function IssueTableView({
                 </th>
               );
             })}
+            <th aria-hidden />
           </tr>
         </thead>
         <tbody>
@@ -465,7 +469,7 @@ export function IssueTableView({
                   data-group={group.key}
                   className="h-8 border-b border-[var(--border-default)] bg-[var(--surface-hover-soft)]"
                 >
-                  <td colSpan={columns.length + 1} className="px-2">
+                  <td colSpan={columns.length + 2} className="px-2">
                     <button
                       type="button"
                       aria-expanded={!folded}
@@ -484,9 +488,10 @@ export function IssueTableView({
                   key={row.issue.id}
                   data-issue-id={row.issue.id}
                   data-depth={row.depth}
+                  data-selected={selected.has(row.issue.id) || undefined}
                   className={cn(
-                    'h-9 border-b border-[var(--border-default)] hover:bg-[var(--surface-hover)]',
-                    selected.has(row.issue.id) && 'bg-[var(--surface-hover-soft)]',
+                    'h-9 border-b border-[var(--border-default)]',
+                    selected.has(row.issue.id) ? SELECTED : 'hover:bg-[var(--surface-hover)]',
                   )}
                 >
                   <td className="px-2">
@@ -502,6 +507,7 @@ export function IssueTableView({
                       <div className="flex min-w-0 items-center">{cell(row, col)}</div>
                     </td>
                   ))}
+                  <td aria-hidden />
                 </tr>
               )),
             ];

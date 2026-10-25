@@ -102,7 +102,7 @@ import { BatchToolbar } from '../BatchToolbar';
 import { FilterChipsBar } from '../FilterExtras';
 import { ganttBars, ticks, dayNumber } from '../IssueGanttView';
 import { buildLanes } from '../IssueSwimlaneView';
-import { groupColumns, IssueBoardView } from '../../issues/IssueViews';
+import { groupColumns, IssueBoardView, IssueListView } from '../../issues/IssueViews';
 import { hierarchyRows, IssueTableView, moveColumn, tableGroups } from '../IssueTableView';
 import {
   activeDimensions,
@@ -377,6 +377,69 @@ describe('IssueBoardView grouped by assignee', () => {
   });
 });
 
+describe('IssueListView', () => {
+  it('collapses empty groups by default, keeps the full title on hover, and creates in a group', () => {
+    const onCreate = vi.fn();
+    const long = 'a very long title '.repeat(10).trim();
+    const { container } = render(
+      <IssueListView
+        issues={[issue('a', { title: long, project_id: 'pr1' })]}
+        onOpen={() => {}}
+        onCreate={onCreate}
+        display={{ card: { project: true } }}
+      />,
+    );
+    const toggles = [...container.querySelectorAll('section header button[aria-expanded]')];
+    expect(toggles.map((b) => b.getAttribute('aria-expanded'))).toEqual(['true', 'false', 'false']);
+    expect(screen.getByTitle(long)).toBeTruthy();
+    expect(screen.getByTitle('Apollo')).toBeTruthy();
+    fireEvent.click(toggles[1]);
+    expect(toggles[1].getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(container.querySelector('section[data-status="in_progress"] [aria-label="group.add"]') as HTMLElement);
+    expect(onCreate).toHaveBeenCalledWith({ status: 'in_progress' });
+  });
+
+  it('groups by assignee like the board does', () => {
+    const { container } = render(
+      <IssueListView
+        issues={[issue('a'), issue('b', { assignee_type: 'member', assignee_id: 'u1' })]}
+        onOpen={() => {}}
+        grouping="assignee"
+      />,
+    );
+    expect([...container.querySelectorAll('section[data-group]')].map((el) => el.getAttribute('data-group'))).toEqual([
+      'member:u1',
+      'none',
+    ]);
+  });
+});
+
+describe('IssueBoardView cards', () => {
+  it('shows who works on it, the assignee name at the bottom, and the project only across projects', () => {
+    const busy = issue('a', { assignee_type: 'member', assignee_id: 'u1', project_id: 'pr1' });
+    const props = { onOpen: () => {}, onMove: () => {}, reorderable: false, display: { card: { assignee: true, project: true } } };
+    const { rerender } = render(
+      <IssueBoardView {...props} issues={[busy, issue('b', { project_id: 'pr1' })]} marks={{ working: new Map([['a', ['Bot']]]) }} />,
+    );
+    const card = document.querySelector('[data-issue-id="a"]') as HTMLElement;
+    expect(card.querySelector('[data-testid="working-badge"]')?.getAttribute('title')).toBe('working.who');
+    expect(card.textContent).toContain('Alice');
+    expect(card.textContent).not.toContain('Apollo');
+    rerender(<IssueBoardView {...props} issues={[busy, issue('b')]} marks={{ selected: new Set(['a']) }} />);
+    expect(card.textContent).toContain('Apollo');
+    expect(card.querySelector('[data-testid="working-badge"]')).toBeNull();
+    expect(card.getAttribute('data-selected')).toBe('true');
+  });
+
+  it('keeps empty columns with "+" and hides a status column from its menu', () => {
+    const onCreate = vi.fn();
+    render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} onCreate={onCreate} onHideStatus={() => {}} />);
+    expect(document.querySelectorAll('section[data-status]').length).toBe(3);
+    fireEvent.click(document.querySelector('section[data-status="todo"] [aria-label="group.add"]') as HTMLElement);
+    expect(onCreate).toHaveBeenCalledWith({ status: 'todo' });
+  });
+});
+
 describe('IssueTableView', () => {
   it('sorts from the header, selects rows, and renders custom property values', () => {
     const onConfig = vi.fn();
@@ -613,6 +676,16 @@ describe('IssuesView list groups and empty state', () => {
     expect([...container.querySelectorAll('section[data-status]')].map((el) => el.getAttribute('data-status'))).toEqual(['in_progress']);
     fireEvent.click(screen.getByText('title a'));
     expect(screen.getByTestId('from').textContent).toBe('/team/s1/my-issues?scope=created');
+  });
+
+  it('Esc clears the selection', async () => {
+    get.mockResolvedValue({ issues: [issue('a')], total: 1 });
+    renderView();
+    await screen.findByText('title a');
+    fireEvent.click(screen.getByLabelText('selectIssue'));
+    await screen.findByText('batch.selected');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText('batch.selected')).toBeNull());
   });
 
   it('shows the given empty state only when there are no issues and no filters', async () => {

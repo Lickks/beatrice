@@ -71,7 +71,8 @@
     "dueDate": "Due date",
     "project": "Project",
     "labels": "Labels",
-    "childProgress": "Sub-issue progress"
+    "childProgress": "Sub-issue progress",
+    "updatedAgo": "Updated {{time}}"
   },
   "swimlane": {
     "by": {
@@ -121,7 +122,10 @@
       "contains": "{{value}} を含む",
       "before": "{{value}} より前",
       "after": "{{value}} より後"
-    }
+    },
+    "label": "Filter",
+    "workingCount_one": "{{count}} agent working",
+    "workingCount_other": "{{count}} agents working"
   },
   "batch": {
     "label": "Bulk actions",
@@ -144,5 +148,14 @@
   "table": {
     "toggleChildren": "サブタスクを開閉",
     "resize": "「{{column}}」列の幅を変更"
+  },
+  "working": {
+    "badge": "Working",
+    "who": "{{names}} working on it"
+  },
+  "group": {
+    "add": "New issue in “{{name}}”",
+    "menu": "“{{name}}” column actions",
+    "hide": "Hide column"
   }
 }

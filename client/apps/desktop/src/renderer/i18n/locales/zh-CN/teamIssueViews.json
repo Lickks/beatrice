@@ -71,7 +71,8 @@
     "dueDate": "截止日期",
     "project": "项目",
     "labels": "标签",
-    "childProgress": "子任务进度"
+    "childProgress": "子任务进度",
+    "updatedAgo": "{{time}}更新"
   },
   "swimlane": {
     "by": {
@@ -121,7 +122,9 @@
       "contains": "包含 {{value}}",
       "before": "早于 {{value}}",
       "after": "晚于 {{value}}"
-    }
+    },
+    "label": "筛选",
+    "workingCount_other": "{{count}} 个数字员工在工作"
   },
   "batch": {
     "label": "批量操作",
@@ -144,5 +147,14 @@
   "table": {
     "toggleChildren": "展开 / 收起子任务",
     "resize": "调整「{{column}}」列宽"
+  },
+  "working": {
+    "badge": "工作中",
+    "who": "{{names}} 正在处理"
+  },
+  "group": {
+    "add": "在「{{name}}」里新建任务",
+    "menu": "「{{name}}」列操作",
+    "hide": "隐藏此列"
   }
 }

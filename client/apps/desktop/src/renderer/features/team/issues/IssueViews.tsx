@@ -1,12 +1,14 @@
 /**
- * 任务的列表视图（照 Multica list-view：始终按状态分组，空的状态也占一组）与看板视图。
- * 看板照 Multica board-view：按状态（拖拽改状态、手动排序时列内拖拽改 position）、负责人、项目或单选属性分列，
- * 拖到别的列就把这一项改成那一列的值。看板用原生拖放：SortableList 只支持单列重排，跨列移动用不上。
+ * 任务的列表视图与看板视图（照 Multica list-view / board-view），两者共用「分组」：按状态（工作流的列）、负责人、
+ * 项目或单选属性分组。列表的组可折叠，空组默认收起；看板拖到别的列就把这一项改成那一列的值，
+ * 按状态分列且手动排序时列内拖拽改 position。看板用原生拖放：SortableList 只支持单列重排，跨列移动用不上。
  */
-import { CalendarDays, CalendarPlus, FolderKanban } from 'lucide-react';
-import { useState, type DragEvent, type ReactNode } from 'react';
+import { CalendarDays, CalendarPlus, ChevronRight, FolderKanban, MoreHorizontal, Plus } from 'lucide-react';
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { formatRelative } from '@/hooks/useRelativeTime';
 import { cn } from '@/lib/utils';
 
 import { ChildProgress, PropertyValue } from '../issue-views/display';
@@ -16,27 +18,11 @@ import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { ActorAvatar, LabelChips, LabelDot, useStatusLabel } from './pickers';
 import type { TeamIssue, TeamProperty, TeamStatus } from './types';
 
-function AssigneeBadge({ issue }: { issue: TeamIssue }) {
-  const catalog = useIssueCatalog();
-  if (!issue.assignee_type) return null;
-  const name = catalog.actorName(issue.assignee_type, issue.assignee_id);
-  return (
-    <span title={name} className="inline-flex shrink-0">
-      <ActorAvatar name={name} type={issue.assignee_type} className="h-5 w-5 text-[11px]" />
-    </span>
-  );
-}
+/** 选中的行 / 卡片：浅底 + 细描边（悬停时保持选中色，照 Multica「选中态在悬停时仍可辨认」） */
+export const SELECTED = 'bg-[var(--surface-chip)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--accent-emphasis)_35%,transparent)]';
 
-function DueDate({ value, start = false }: { value: string | null; start?: boolean }) {
-  if (!value) return null;
-  const Icon = start ? CalendarPlus : CalendarDays;
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1 text-xs text-[var(--text-tertiary)]">
-      <Icon className="h-3 w-3" />
-      {value}
-    </span>
-  );
-}
+/** 刚新建的任务：短暂高亮一下，方便在列表里找到 */
+const HIGHLIGHT = 'bg-[color-mix(in_srgb,var(--remote-status-ready)_18%,transparent)]';
 
 /** 卡片 / 行上显示哪些属性（照 Multica CardProperties）；不给按默认。 */
 export interface CardDisplay {
@@ -47,35 +33,68 @@ export interface CardDisplay {
 
 const DEFAULT_DISPLAY: CardDisplay = { card: { priority: true, assignee: true, dueDate: true, labels: true } };
 
-function ProjectBadge({ id }: { id: string | null }) {
+/** 视图上和任务一起显示的运行时信息：谁在干活、选中了哪些、刚建的是哪条 */
+export interface IssueMarks {
+  /** 任务 id → 正在运行的数字员工名字 */
+  working?: Map<string, string[]>;
+  selected?: Set<string>;
+  highlightId?: string | null;
+}
+
+function DueDate({ value, start = false, className }: { value: string | null; start?: boolean; className?: string }) {
+  if (!value) return null;
+  const Icon = start ? CalendarPlus : CalendarDays;
+  return (
+    <span className={cn('inline-flex shrink-0 items-center gap-1 text-xs text-[var(--text-tertiary)]', className)}>
+      <Icon className="h-3 w-3" />
+      {value}
+    </span>
+  );
+}
+
+function ProjectBadge({ id, className }: { id: string | null; className?: string }) {
   const project = useIssueCatalog().projects.find((p) => p.id === id);
   if (!project) return null;
   return (
-    <span className="inline-flex min-w-0 shrink items-center gap-1 text-xs text-[var(--text-tertiary)]">
-      {project.icon ? <span>{project.icon}</span> : <FolderKanban className="h-3 w-3" />}
+    <span
+      className={cn('inline-flex min-w-0 max-w-[200px] shrink items-center gap-1 text-xs text-[var(--text-tertiary)]', className)}
+      title={project.title}
+    >
+      {project.icon ? <span className="shrink-0">{project.icon}</span> : <FolderKanban className="h-3 w-3 shrink-0" />}
       <span className="truncate">{project.title}</span>
     </span>
   );
 }
 
-function CardProperties({ issue, display }: { issue: TeamIssue; display: CardDisplay }) {
+function CustomProps({ issue, display }: { issue: TeamIssue; display: CardDisplay }) {
   const catalog = useIssueCatalog();
   const props = (display.propertyIds ?? [])
     .map((id) => catalog.properties.find((p) => p.id === id))
     .filter((p): p is NonNullable<typeof p> => !!p && issue.properties?.[p.id] !== undefined);
   return (
     <>
-      {display.card.project && <ProjectBadge id={issue.project_id} />}
-      {display.card.labels && issue.labels.length > 0 && <LabelChips labels={issue.labels} />}
-      {display.card.childProgress && <ChildProgress issue={issue} />}
-      {display.card.startDate && <DueDate value={issue.start_date} start />}
-      {display.card.dueDate && <DueDate value={issue.due_date} />}
       {props.map((p) => (
-        <span key={p.id} className="inline-flex max-w-40 items-center gap-1 text-xs text-[var(--text-tertiary)]" title={p.name}>
+        <span key={p.id} className="inline-flex max-w-40 shrink-0 items-center gap-1 text-xs text-[var(--text-tertiary)]" title={p.name}>
           <PropertyValue property={p} issue={issue} />
         </span>
       ))}
     </>
+  );
+}
+
+/** 「工作中」小标（照 Multica issue-agent-activity-indicator）：有数字员工正在跑这条任务时显示，悬停看是谁 */
+function WorkingBadge({ names }: { names?: string[] }) {
+  const { t } = useTranslation('teamIssueViews');
+  if (!names?.length) return null;
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--text-secondary)]"
+      title={t('working.who', { names: names.join('、') })}
+      data-testid="working-badge"
+    >
+      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--remote-status-ready)]" aria-hidden />
+      {t('working.badge')}
+    </span>
   );
 }
 
@@ -114,96 +133,169 @@ export function IssueListView({
   onOpen,
   ordered,
   display,
-  selected,
+  grouping = 'status',
+  marks = {},
   onSelect,
+  onCreate,
 }: {
   issues: TeamIssue[];
   onOpen: (issue: TeamIssue) => void;
   /** 分组顺序（工作流的列）；没给按状态库分类 */
   ordered?: TeamStatus[];
   display?: CardDisplay;
+  grouping?: BoardGrouping;
+  marks?: IssueMarks;
   /** 给了就在行首显示勾选框（批量操作） */
-  selected?: Set<string>;
   onSelect?: (ids: string[], on: boolean) => void;
+  /** 给了就在组标题上放「+」：在这一组里新建（带上这一组的状态 / 负责人 / 项目） */
+  onCreate?: (defaults: Record<string, unknown>) => void;
 }) {
-  const catalog = useIssueCatalog();
-  const label = useStatusLabel();
-  const groups = columnsFor(catalog.statuses, issues, ordered).map((s) => ({
-    status: s,
-    issues: issues.filter((i) => i.status === s.key),
-  }));
+  const { t } = useTranslation('teamIssueViews');
+  const { columns, effective } = useGroups(issues, grouping, ordered);
+  // 用户点过的组按点的来；没点过的：有任务展开、空组收起
+  const [open, setOpen] = useState<Record<string, boolean>>({});
   return (
     <div role="list" className="pb-6">
-      {groups.map((g) => (
-        <section key={g.status.key} data-status={g.status.key}>
-          <header className="sticky top-0 z-[1] flex items-center gap-2 bg-[var(--surface)] px-4 py-1.5 text-xs font-medium text-[var(--text-secondary)]">
-            <StatusIcon status={g.status} />
-            {label(g.status)}
-            <span className="text-[var(--text-tertiary)]">{g.issues.length}</span>
-          </header>
-          {g.issues.map((issue) => (
-            <IssueRow
-              key={issue.id}
-              issue={issue}
-              onOpen={onOpen}
-              display={display}
-              selected={selected?.has(issue.id)}
-              onSelect={onSelect && ((on) => onSelect([issue.id], on))}
-            />
-          ))}
-        </section>
-      ))}
+      {columns.map((col) => {
+        const rows = issues.filter(col.has);
+        const expanded = open[col.key] ?? rows.length > 0;
+        const defaults = createDefaults(col);
+        return (
+          <section key={col.key} data-status={col.status} data-group={col.status === undefined ? col.key : undefined}>
+            <header className="group/header sticky top-0 z-[1] flex h-8 items-center gap-1 bg-[var(--surface)] pl-2 pr-3 text-xs font-medium text-[var(--text-secondary)]">
+              <button
+                type="button"
+                aria-expanded={expanded}
+                className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
+                onClick={() => setOpen((o) => ({ ...o, [col.key]: !expanded }))}
+              >
+                <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)] transition-transform', expanded && 'rotate-90')} />
+                {col.header}
+                <span className="text-[var(--text-tertiary)]">{rows.length}</span>
+              </button>
+              {onCreate && defaults && (
+                <button
+                  type="button"
+                  aria-label={t('group.add', { name: col.name })}
+                  title={t('group.add', { name: col.name })}
+                  className="flex h-6 w-6 items-center justify-center rounded-md opacity-0 hover:bg-[var(--surface-hover)] focus:opacity-100 group-hover/header:opacity-100"
+                  onClick={() => onCreate(defaults)}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </header>
+            {expanded &&
+              rows.map((issue) => (
+                <IssueRow
+                  key={issue.id}
+                  issue={issue}
+                  onOpen={onOpen}
+                  display={display}
+                  hideProject={effective === 'project'}
+                  working={marks.working?.get(issue.id)}
+                  selected={marks.selected?.has(issue.id)}
+                  highlight={marks.highlightId === issue.id}
+                  onSelect={onSelect && ((on) => onSelect([issue.id], on))}
+                />
+              ))}
+          </section>
+        );
+      })}
     </div>
   );
 }
 
+/**
+ * 一行任务。顺序固定：优先级｜编号｜状态｜标题｜项目｜子任务进度｜日期｜负责人。
+ * 标题至少留 240px、单行省略、悬停看全文；项目最宽 200px，窗口窄于 1100px 只留图标和前几个字，再窄就不显示；
+ * 截止日期和负责人占固定宽度靠右，上下行对得齐。
+ */
 export function IssueRow({
   issue,
   onOpen,
   display = DEFAULT_DISPLAY,
+  hideProject = false,
+  working,
   selected,
+  highlight,
   onSelect,
 }: {
   issue: TeamIssue;
   onOpen: (issue: TeamIssue) => void;
   display?: CardDisplay;
+  /** 已经按项目分组时不再重复显示项目 */
+  hideProject?: boolean;
+  working?: string[];
   selected?: boolean;
+  highlight?: boolean;
   onSelect?: (on: boolean) => void;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const catalog = useIssueCatalog();
+  const card = display.card;
+  const assignee = issue.assignee_type ? catalog.actorName(issue.assignee_type, issue.assignee_id) : '';
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (highlight) ref.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [highlight]);
   return (
     <div
+      ref={ref}
       role="listitem"
       data-issue-id={issue.id}
+      data-selected={selected || undefined}
       className={cn(
-        'group flex h-9 w-full items-center border-b border-[var(--border-default)] text-sm hover:bg-[var(--surface-hover)]',
-        selected && 'bg-[var(--surface-hover-soft)]',
+        'group flex h-9 w-full items-center border-b border-[var(--border-default)] text-sm transition-colors duration-700',
+        selected ? SELECTED : 'hover:bg-[var(--surface-hover)]',
+        highlight && HIGHLIGHT,
       )}
     >
       {onSelect && (
         <input
           type="checkbox"
           aria-label={t('selectIssue', { id: issue.identifier })}
-          className={cn('ml-3 shrink-0', !selected && 'opacity-0 group-hover:opacity-100 focus:opacity-100')}
+          className={cn('ml-3 shrink-0', !selected && 'opacity-0 focus:opacity-100 group-hover:opacity-100')}
           checked={!!selected}
           onChange={(e) => onSelect(e.target.checked)}
         />
       )}
       <button
         type="button"
-        className={cn('flex h-full min-w-0 flex-1 items-center gap-2 pr-4 text-left', onSelect ? 'pl-2' : 'pl-4')}
+        className={cn('flex h-full min-w-0 flex-1 items-center gap-2 overflow-hidden pr-4 text-left', onSelect ? 'pl-2' : 'pl-4')}
         onClick={() => onOpen(issue)}
       >
-        {display.card.priority && <PriorityIcon priority={issue.priority} />}
+        {card.priority && <PriorityIcon priority={issue.priority} />}
         <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
         <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
-        <span className="min-w-0 flex-1 truncate">{issue.title}</span>
-        <WakeupCardCue issue={issue} />
-        <span className="hidden min-w-0 shrink items-center gap-2 md:flex">
-          <CardProperties issue={issue} display={display} />
+        <span className="min-w-[240px] flex-1 truncate" title={issue.title}>
+          {issue.title}
         </span>
-        {display.card.assignee && <AssigneeBadge issue={issue} />}
+        <WorkingBadge names={working} />
+        <WakeupCardCue issue={issue} />
+        {card.project && !hideProject && (
+          <ProjectBadge id={issue.project_id} className="max-[1100px]:max-w-[8em] max-[860px]:hidden" />
+        )}
+        {card.labels && issue.labels.length > 0 && (
+          <span className="hidden max-w-[220px] min-[1100px]:flex">
+            <LabelChips labels={issue.labels} max={2} />
+          </span>
+        )}
+        <span className="hidden items-center gap-2 min-[1100px]:flex">
+          <CustomProps issue={issue} display={display} />
+        </span>
+        {card.childProgress && <ChildProgress issue={issue} />}
+        {card.startDate && <DueDate value={issue.start_date} start />}
+        {card.dueDate && (
+          <span className="flex w-[88px] shrink-0 justify-end">
+            <DueDate value={issue.due_date} />
+          </span>
+        )}
+        {card.assignee && (
+          <span className="flex w-5 shrink-0 justify-end" title={assignee || undefined}>
+            {issue.assignee_type && <ActorAvatar name={assignee} type={issue.assignee_type} className="h-5 w-5 text-[11px]" />}
+          </span>
+        )}
       </button>
     </div>
   );
@@ -328,39 +420,19 @@ export function groupColumns(
   ];
 }
 
-export function IssueBoardView({
-  issues,
-  onOpen,
-  onMove,
-  onPatch,
-  grouping = 'status',
-  reorderable,
-  ordered,
-  display,
-}: {
-  issues: TeamIssue[];
-  onOpen: (issue: TeamIssue) => void;
-  display?: CardDisplay;
-  /** 拖到某列某处：status 变了就是改状态；reorderable 时带 position */
-  onMove: (issue: TeamIssue, status: string, position: number | undefined) => void;
-  /** 非状态分组时拖到别的列：按那一列的值改（负责人 / 项目 / 属性） */
-  onPatch?: (issue: TeamIssue, patch: Record<string, unknown>) => void;
-  grouping?: BoardGrouping;
-  /** 列内能否拖拽排序（只在「手动排序」且按状态分列时） */
-  reorderable: boolean;
-  /** 列（工作流的列）；没给按状态库分类 */
-  ordered?: TeamStatus[];
-}) {
+/** 分组的列（列表的组 / 看板的列）；属性分组指向的属性没了（归档 / 删除 / 不是单选）就退回按状态（照 Multica） */
+function useGroups(
+  issues: TeamIssue[],
+  grouping: BoardGrouping,
+  ordered?: TeamStatus[],
+): { columns: BoardColumn[]; effective: BoardGrouping } {
   const { t } = useTranslation('teamIssues');
   const tv = useTranslation('teamIssueViews').t;
   const catalog = useIssueCatalog();
   const label = useStatusLabel();
-  const [dragId, setDragId] = useState<string | null>(null);
-  const [hover, setHover] = useState<{ status: string; index: number } | null>(null);
   const property = grouping.startsWith('property:')
     ? catalog.properties.find((p) => `property:${p.id}` === grouping && p.type === 'select')
     : undefined;
-  // 属性分组指向的属性没了（归档 / 删除 / 不是单选）就退回按状态（照 Multica）
   const effective: BoardGrouping = grouping.startsWith('property:') && !property ? 'status' : grouping;
   const columns: BoardColumn[] =
     effective === 'status'
@@ -386,6 +458,54 @@ export function IssueBoardView({
             noValue: tv('filter.noValue'),
           },
         });
+  return { columns, effective };
+}
+
+/** 在某一组里新建时预填的值；按属性分组的组新建对话框填不了，不给 */
+function createDefaults(col: BoardColumn): Record<string, unknown> | null {
+  if (col.status !== undefined) return { status: col.status };
+  if (!col.patch || 'properties' in col.patch) return null;
+  return col.patch;
+}
+
+export function IssueBoardView({
+  issues,
+  onOpen,
+  onMove,
+  onPatch,
+  grouping = 'status',
+  reorderable,
+  ordered,
+  display,
+  marks = {},
+  onCreate,
+  onHideStatus,
+}: {
+  issues: TeamIssue[];
+  onOpen: (issue: TeamIssue) => void;
+  display?: CardDisplay;
+  /** 拖到某列某处：status 变了就是改状态；reorderable 时带 position */
+  onMove: (issue: TeamIssue, status: string, position: number | undefined) => void;
+  /** 非状态分组时拖到别的列：按那一列的值改（负责人 / 项目 / 属性） */
+  onPatch?: (issue: TeamIssue, patch: Record<string, unknown>) => void;
+  grouping?: BoardGrouping;
+  /** 列内能否拖拽排序（只在「手动排序」且按状态分列时） */
+  reorderable: boolean;
+  /** 列（工作流的列）；没给按状态库分类 */
+  ordered?: TeamStatus[];
+  marks?: IssueMarks;
+  /** 给了就在列头放「+」：在这一列新建 */
+  onCreate?: (defaults: Record<string, unknown>) => void;
+  /** 给了就在状态列的「…」菜单里放「隐藏此列」 */
+  onHideStatus?: (status: string) => void;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const tv = useTranslation('teamIssueViews').t;
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [hover, setHover] = useState<{ status: string; index: number } | null>(null);
+  const { columns, effective } = useGroups(issues, grouping, ordered);
+  // 卡片上的项目：已经按项目分列、或看到的任务都在同一个项目里时不重复显示
+  const crossProject = effective !== 'project' && new Set(issues.map((i) => i.project_id)).size > 1;
 
   const drop = (col: BoardColumn, column: TeamIssue[], index: number) => {
     const issue = issues.find((i) => i.id === dragId);
@@ -411,6 +531,7 @@ export function IssueBoardView({
         const column = issues.filter(col.has);
         if (col.status !== undefined) column.sort((a, b) => a.position - b.position);
         const key = col.key;
+        const defaults = createDefaults(col);
         const over = (index: number) => (e: DragEvent) => {
           if (!dragId) return;
           e.preventDefault();
@@ -433,9 +554,37 @@ export function IssueBoardView({
               drop(col, column, hover?.status === key ? hover.index : column.length);
             }}
           >
-            <header className="flex items-center gap-2 px-3 py-2 text-xs font-medium text-[var(--text-secondary)]">
+            <header className="group/col flex h-9 items-center gap-2 pl-3 pr-1.5 text-xs font-medium text-[var(--text-secondary)]">
               {col.header}
               <span className="text-[var(--text-tertiary)]">{column.length}</span>
+              <span className="flex-1" />
+              {onHideStatus && col.status !== undefined && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={tv('group.menu', { name: col.name })}
+                      className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
+                    >
+                      <MoreHorizontal className="h-3.5 w-3.5" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => onHideStatus(col.status as string)}>{tv('group.hide')}</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+              {onCreate && defaults && (
+                <button
+                  type="button"
+                  aria-label={tv('group.add', { name: col.name })}
+                  title={tv('group.add', { name: col.name })}
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
+                  onClick={() => onCreate(defaults)}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              )}
             </header>
             <div className="flex min-h-[60px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
               {column.map((issue, index) => (
@@ -446,6 +595,11 @@ export function IssueBoardView({
                   <IssueCard
                     issue={issue}
                     display={display}
+                    showProject={crossProject}
+                    showAssignee={effective !== 'assignee'}
+                    working={marks.working?.get(issue.id)}
+                    selected={marks.selected?.has(issue.id)}
+                    highlight={marks.highlightId === issue.id}
                     dragging={dragId === issue.id}
                     onOpen={onOpen}
                     onDragStart={() => setDragId(issue.id)}
@@ -467,9 +621,18 @@ export function IssueBoardView({
   );
 }
 
+/**
+ * 看板卡片（照 Multica board-card）：第一行优先级 + 编号，右边「工作中」；标题两行省略；
+ * 项目（跨项目时）/ 标签 / 自定义属性一行；底部左边负责人头像 + 全名，右边日期、子任务进度，都没有时显示更新时间。
+ */
 function IssueCard({
   issue,
   display = DEFAULT_DISPLAY,
+  showProject,
+  showAssignee,
+  working,
+  selected,
+  highlight,
   dragging,
   onOpen,
   onDragStart,
@@ -477,16 +640,35 @@ function IssueCard({
 }: {
   issue: TeamIssue;
   display?: CardDisplay;
+  showProject: boolean;
+  showAssignee: boolean;
+  working?: string[];
+  selected?: boolean;
+  highlight?: boolean;
   dragging: boolean;
   onOpen: (issue: TeamIssue) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
 }) {
+  const { t } = useTranslation('teamIssueViews');
+  const common = useTranslation().t;
+  const catalog = useIssueCatalog();
+  const card = display.card;
+  const assignee = card.assignee && showAssignee && issue.assignee_type && issue.assignee_id
+    ? { type: issue.assignee_type, name: catalog.actorName(issue.assignee_type, issue.assignee_id) }
+    : null;
+  const progress = card.childProgress && (issue.child_progress?.total ?? 0) > 0;
+  const start = card.startDate && issue.start_date;
+  const due = card.dueDate && issue.due_date;
+  const updated = Date.parse(issue.updated_at);
+  const project = card.project && showProject && issue.project_id;
+  const labels = card.labels && issue.labels.length > 0;
   return (
     <button
       type="button"
       draggable
       data-issue-id={issue.id}
+      data-selected={selected || undefined}
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', issue.id);
@@ -495,24 +677,49 @@ function IssueCard({
       onDragEnd={onDragEnd}
       onClick={() => onOpen(issue)}
       className={cn(
-        'flex w-full flex-col gap-1.5 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] p-2.5 text-left text-sm hover:bg-[var(--surface-hover)]',
+        'flex w-full flex-col gap-1.5 rounded-md border border-[var(--border-default)] p-2.5 text-left text-sm transition-colors duration-700',
+        selected ? SELECTED : 'bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)]',
+        highlight && HIGHLIGHT,
         dragging && 'opacity-40',
       )}
     >
       <span className="flex items-center gap-1.5 text-xs text-[var(--text-tertiary)]">
-        {display.card.priority && <PriorityIcon priority={issue.priority} />}
+        {card.priority && <PriorityIcon priority={issue.priority} />}
         {issue.identifier}
         <span className="flex-1" />
-        {display.card.assignee && <AssigneeBadge issue={issue} />}
+        <WorkingBadge names={working} />
       </span>
-      <span className="line-clamp-2">{issue.title}</span>
-      {display.card.description && issue.description && (
+      <span className="line-clamp-2 font-medium" title={issue.title}>
+        {issue.title}
+      </span>
+      {card.description && issue.description && (
         <span className="line-clamp-2 text-xs text-[var(--text-tertiary)]">{issue.description}</span>
       )}
-      <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
-        <CardProperties issue={issue} display={display} />
-      </span>
+      {(project || labels || (display.propertyIds?.length ?? 0) > 0) && (
+        <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
+          {project && <ProjectBadge id={issue.project_id} className="max-w-full" />}
+          {labels && <LabelChips labels={issue.labels} max={2} />}
+          <CustomProps issue={issue} display={display} />
+        </span>
+      )}
       <WakeupCardCue issue={issue} />
+      <span className="flex min-h-5 items-center gap-2 text-xs text-[var(--text-tertiary)]">
+        {assignee && (
+          <span className="flex min-w-0 items-center gap-1.5 text-[var(--text-secondary)]">
+            <ActorAvatar name={assignee.name} type={assignee.type} className="h-5 w-5 text-[11px]" />
+            <span className="truncate">{assignee.name}</span>
+          </span>
+        )}
+        <span className="flex-1" />
+        {start && <DueDate value={issue.start_date} start />}
+        {due && <DueDate value={issue.due_date} />}
+        {progress && <ChildProgress issue={issue} />}
+        {!start && !due && !progress && !Number.isNaN(updated) && (
+          <span className="shrink-0" title={issue.updated_at}>
+            {t('card.updatedAgo', { time: formatRelative(updated, Date.now(), common) })}
+          </span>
+        )}
+      </span>
     </button>
   );
 }

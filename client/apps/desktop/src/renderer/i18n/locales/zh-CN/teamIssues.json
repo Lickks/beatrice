@@ -75,10 +75,13 @@
     "close": "关闭"
   },
   "runConfirm": {
-    "title": "现在开始执行？",
-    "description": "{{name}} 会立即开始处理这个任务。选「暂不开始」只保存负责人，不启动这次运行。",
     "start": "开始",
-    "suppress": "暂不开始"
+    "suppress": "暂不开始",
+    "titleAssign": "确认指派？",
+    "titlePromote": "现在开始处理？",
+    "assign": "将这个任务指派给 {{name}}，符合运行条件时会立即开始处理。选「暂不开始」只保存负责人，不启动这次运行。",
+    "assignBatch": "将 {{count}} 个任务指派给 {{name}}，符合运行条件时会立即开始处理。选「暂不开始」只保存负责人，不启动这次运行。",
+    "promote": "把任务移出待规划，符合运行条件时 {{name}} 会立即开始处理。选「暂不开始」只改状态，不启动这次运行。"
   },
   "page": {
     "issues": "任务",
@@ -107,7 +110,8 @@
   "list": {
     "total": "共 {{count}} 个任务",
     "empty": "还没有任务，新建一个开始吧。",
-    "noMatch": "没有符合筛选条件的任务。"
+    "noMatch": "没有符合筛选条件的任务。",
+    "count": "共 {{count}} 条"
   },
   "sort": {
     "label": "排序",
@@ -133,7 +137,15 @@
     "title": "新建任务",
     "titlePlaceholder": "任务标题",
     "descriptionPlaceholder": "添加描述（支持 Markdown）…",
-    "submit": "创建任务"
+    "submit": "创建任务",
+    "subtitle": "只有标题必填，其余属性可以之后再补。",
+    "expand": "展开",
+    "collapse": "收起",
+    "preview": "预览",
+    "edit": "编辑",
+    "another": "继续创建",
+    "done": "已创建 {{id}}",
+    "open": "查看"
   },
   "parent": {
     "none": "无父任务"
