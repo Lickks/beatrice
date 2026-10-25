@@ -874,6 +874,58 @@ describe('IssuesView list groups and empty state', () => {
     expect(screen.queryByText('hidden.show')).toBeNull();
   });
 
+  it('while searching only the status groups with hits are listed', async () => {
+    get.mockImplementation(async (path: string) =>
+      String(path).includes('q=')
+        ? { issues: [issue('a')], total: 1 }
+        : { issues: [issue('a'), issue('b', { status: 'in_progress', status_category: 'started' })], total: 2 },
+    );
+    const { container } = render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-search" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('title b');
+    const groups = () => [...container.querySelectorAll('section[data-status]')].map((el) => el.getAttribute('data-status'));
+    expect(groups()).toEqual(['todo', 'in_progress']);
+    fireEvent.click(screen.getByRole('button', { name: 'filter.search' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'filter.search' }), { target: { value: 'title a' } });
+    await waitFor(() => expect(screen.queryByText('title b')).toBeNull());
+    expect(groups()).toEqual(['todo']);
+  });
+
+  it('the batch bar sits above the 「hidden」 footer instead of covering it', async () => {
+    get.mockResolvedValue({ issues: [issue('a'), issue('c', { status: 'cancelled', status_category: 'closed' })], total: 2 });
+    render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-batch-footer" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('title a');
+    fireEvent.click(screen.getByLabelText('selectIssue'));
+    expect((await screen.findByRole('toolbar', { name: 'batch.label' })).className).toContain('bottom-11');
+    fireEvent.click(screen.getByText('hidden.show'));
+    await screen.findByText('title c');
+    expect(screen.getByRole('toolbar', { name: 'batch.label' }).className).toContain('bottom-4');
+  });
+
+  it('「display」 uses the app switch, not a native checkbox', async () => {
+    get.mockResolvedValue({ issues: [issue('a')], total: 1 });
+    localStorage.setItem('team.issues.view.s-display', JSON.stringify({ mode: 'board' }));
+    render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-display" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('title a');
+    fireEvent.click(screen.getByRole('button', { name: 'display.label' }));
+    const collapse = await screen.findByRole('switch', { name: 'display.collapseEmpty' });
+    expect(document.querySelector('[role="dialog"] input[type="checkbox"]')).toBeNull();
+    expect(collapse.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(screen.getByText('display.collapseEmpty'));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'display.collapseEmpty' }).getAttribute('aria-checked')).toBe('true'));
+  });
+
   it('the table hides the same statuses as the list, so both count the same', async () => {
     get.mockResolvedValue({ issues: [issue('a'), issue('c', { status: 'cancelled', status_category: 'closed' })], total: 2 });
     localStorage.setItem('team.issues.view.s-table', JSON.stringify({ mode: 'table' }));

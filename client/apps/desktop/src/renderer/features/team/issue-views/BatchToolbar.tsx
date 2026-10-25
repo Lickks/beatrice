@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { isAgentAssignee, useIssueCatalog } from '../issues/catalog';
@@ -24,12 +25,15 @@ export function BatchToolbar({
   selected,
   onClear,
   onDone,
+  className,
 }: {
   spaceId: string;
   selected: string[];
   onClear: () => void;
   /** 写完（成功或部分成功）后：重取列表 */
   onDone: () => void;
+  /** 页面底部有提示栏时往上让（IssuesView 给 bottom-11），不压住「取消隐藏」 */
+  className?: string;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const catalog = useIssueCatalog();
@@ -97,7 +101,10 @@ export function BatchToolbar({
     <div
       role="toolbar"
       aria-label={t('batch.label')}
-      className="absolute bottom-4 left-1/2 z-[5] flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1 shadow-lg"
+      className={cn(
+        'absolute bottom-4 left-1/2 z-[5] flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1 shadow-lg',
+        className,
+      )}
     >
       <span className="px-1 text-xs font-medium">
         {t('batch.selected', { count })}

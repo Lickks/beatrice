@@ -1,4 +1,4 @@
-// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277 ~ D-293、D-309 ~ D-313、D-324。
+// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277 ~ D-293、D-309 ~ D-313、D-324、D-337。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
@@ -623,4 +623,46 @@ test(acc.case('D-324', '任务页工具栏：视图是带文字的下拉（底�
   await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await page.getByText(`已删除 ${issue.identifier}`, { exact: true }).waitFor();
   assert.ok(!page.url().includes(issue.id), '删除后没有回到任务页');
+});
+
+test(acc.case('D-337', '保存的视图在视图下拉里、工具栏不多一组页签；搜索时只列命中的状态分组；「显示」里是开关'), async () => {
+  const space = await createSpace();
+  const todo = await createIssue(space, { status: 'todo' });
+  const doing = await createIssue(space, { status: 'in_progress' });
+  const name = accName('view');
+  const view = await api('POST', `/team/v1/spaces/${space.id}/issue-views`, {
+    body: { name, shared: false, config: { scope: 'issues', mode: 'board' } },
+  });
+  cleanups.unshift(() => api('DELETE', `/team/v1/issue-views/${view.id}`));
+  await go(page, `#/team/${space.id}/issues`);
+  await page.locator(`[data-issue-id="${todo.id}"]`).waitFor();
+  assert.equal(await page.getByRole('tab', { name: '全部任务', exact: true }).count(), 0, '工具栏上又多出「全部任务」页签');
+  assert.equal(await page.getByRole('tab', { name, exact: true }).count(), 0, '保存的视图还是工具栏上的页签');
+
+  await viewMenu().click();
+  await page.getByRole('menuitemradio', { name: '全部任务', exact: true }).waitFor();
+  await press(page.getByRole('menuitemradio', { name, exact: true }));
+  await page.getByRole('button', { name: '视图：看板', exact: true }).waitFor();
+  assert.ok((await viewMenu().textContent()).includes(name), '视图按钮上没写当前视图名');
+  await viewMenu().click();
+  await page.getByRole('menuitem', { name: '保存当前视图…', exact: true }).waitFor();
+  await page.getByRole('menuitem', { name: '管理视图…', exact: true }).waitFor();
+  await press(page.getByRole('menuitemradio', { name: '全部任务', exact: true }));
+  await until(async () => !page.url().includes('view='), '选「全部任务」后还停在保存的视图上');
+  await chooseMode('列表');
+
+  const search = page.getByRole('textbox', { name: '搜索标题或编号', exact: true });
+  await page.keyboard.press('/');
+  await search.fill(todo.title);
+  await page.locator(`[data-issue-id="${doing.id}"]`).waitFor({ state: 'detached' });
+  await page.locator('section[data-status="todo"]').locator(`[data-issue-id="${todo.id}"]`).waitFor();
+  for (const status of ['backlog', 'in_progress', 'done'])
+    assert.equal(await page.locator(`section[data-status="${status}"]`).count(), 0, `搜索时还列着没有命中的「${status}」分组`);
+  await search.press('Escape');
+  await page.locator(`[data-issue-id="${doing.id}"]`).waitFor();
+
+  await press(page.getByRole('button', { name: '显示', exact: true }));
+  await page.getByRole('switch', { name: '显示子任务', exact: true }).waitFor();
+  assert.equal(await page.locator('[data-radix-popper-content-wrapper] input[type="checkbox"]').count(), 0, '「显示」里还有浏览器自带的复选框');
+  await page.keyboard.press('Escape');
 });

@@ -428,6 +428,8 @@ export function IssuesView({
   const hidden = new Set(config.hidden_statuses);
   const shownColumns = allColumns.filter((s) => (statusFilter.length ? statusFilter.includes(s.key) : !hidden.has(s.key)));
   const shownIssues = statusFilter.length ? base : base.filter((i) => !hidden.has(i.status));
+  // 搜索时只列命中的状态（不留一串「待规划 0」把结果夹在中间）；一条都没搜到时列表出「没有匹配」，看板照常留空列
+  const viewColumns = q && shownIssues.length ? shownColumns.filter((s) => shownIssues.some((i) => i.status === s.key)) : shownColumns;
   const display = { card: config.card, propertyIds: config.card_property_ids };
   // 列表 / 看板 / 泳道 / 表格不显示被隐藏状态的任务（列表和表格条数一致）：计数和底部提示都按这个算
   const hidesStatuses = config.mode !== 'gantt';
@@ -454,7 +456,7 @@ export function IssuesView({
             onPatch={(i, p) => void edit(i, p)}
             grouping={config.grouping}
             reorderable={manual}
-            ordered={shownColumns}
+            ordered={viewColumns}
             display={display}
             marks={marks}
             onCreate={onCreate}
@@ -483,7 +485,7 @@ export function IssuesView({
             by={config.swimlane}
             onOpen={open}
             onMove={(i, st, pos) => void move(i, st, pos)}
-            ordered={shownColumns}
+            ordered={viewColumns}
             display={display}
           />
         );
@@ -494,7 +496,7 @@ export function IssuesView({
           <IssueListView
             issues={shownIssues}
             onOpen={open}
-            ordered={shownColumns}
+            ordered={viewColumns}
             display={display}
             grouping={config.grouping}
             marks={marks}
@@ -551,6 +553,8 @@ export function IssuesView({
 
   // 看板没有任务时也留着空列（能看出有哪些状态、能在列里新建）
   const showEmpty = !loading && base.length === 0 && config.mode !== 'board';
+  /** 底部「已隐藏 N 条…取消隐藏」；有它时批量操作条往上让 */
+  const hiddenFooter = hiddenIssues > 0 && !showEmpty;
   // 显示的条数：不含被隐藏的状态；只看运行失败时按本地筛出来的算
   const shownTotal = (failedOn ? base.length : total) - hiddenIssues;
   useEffect(() => {
@@ -702,7 +706,7 @@ export function IssuesView({
           renderView()
         )}
       </div>
-      {hiddenIssues > 0 && !showEmpty && (
+      {hiddenFooter && (
         <p className="flex shrink-0 items-center gap-1 border-t border-[var(--border-default)] px-4 py-1.5 text-xs text-[var(--text-secondary)]">
           {tv('hidden.count', {
             count: hiddenIssues,
@@ -717,7 +721,13 @@ export function IssuesView({
           </button>
         </p>
       )}
-      <BatchToolbar spaceId={spaceId} selected={[...selected]} onClear={() => setSelected(new Set())} onDone={refresh} />
+      <BatchToolbar
+        spaceId={spaceId}
+        selected={[...selected]}
+        onClear={() => setSelected(new Set())}
+        onDone={refresh}
+        className={hiddenFooter ? 'bottom-11' : undefined}
+      />
       {savedViews && (
         <SaveViewDialog spaceId={spaceId} open={savingView} onOpenChange={setSavingView} config={config} onSaved={onSaved} />
       )}
