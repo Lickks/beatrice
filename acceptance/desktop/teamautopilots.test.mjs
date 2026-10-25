@@ -1,5 +1,6 @@
 // Team · 自动化：D-234 从模板建自动化（时间表预览、列表行、页签）；D-235 详情页的 Webhook、立即运行、暂停、协作者、删除；
-// D-361 新建弹窗里选模板、每年的时间表和人话预览、改过后 Esc 先确认、「添加 Webhook」先配置再生成。
+// D-361 新建弹窗里选模板、每年的时间表和人话预览、改过后 Esc 先确认、「添加 Webhook」先配置再生成；D-367 面包屑、暂停态、
+// 规则版本的暂停 / 恢复、默认时区和时区常用组、远期运行的「约 N 个月 / 年后」。
 // 团队空间、数字员工、临时号经控制面对外接口准备；自动化触发出来的运行立刻经接口停掉，收尾删空间、删 AI 账号和临时号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -231,3 +232,55 @@ test(acc.case('D-361', '新建自动化弹窗：列表不空也能选模板，�
   await seen(row.getByText(/^每年 3 月 15 日 08:30/), '列表行的触发器没有人话描述');
 });
 
+
+test(acc.case('D-367', '自动化详情有「自动化 ›」面包屑，暂停时触发器写「自动化已暂停」、规则版本分开写暂停 / 恢复；新建弹窗时区默认上海、常用组置顶，远的运行写「约 N 个月 / 年后」'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
+    token: me.token,
+    body: { title: accName('ap'), description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee',
+      assignee_id: emp.id, execution_mode: 'run_only',
+      triggers: [{ kind: 'schedule', cron_expression: '0 9 * * *', timezone: 'Asia/Shanghai' }] },
+  });
+  cleanups.push(() => api('DELETE', `/team/v1/autopilots/${ap.id}`, { token: me.token }));
+
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  const title = page.getByRole('heading', { level: 1 });
+  await title.getByText(ap.title, { exact: true }).waitFor();
+  await press(title.getByRole('button', { name: '自动化', exact: true }));
+  await until(async () => (await hash()).endsWith(`/team/${space.id}/autopilots`), '点面包屑没有回到列表');
+
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  const triggers = page.getByRole('region', { name: '触发器' });
+  await seen(triggers.getByText(/^下次：/), '启用时触发器没有下次运行时间');
+  const versions = page.getByRole('region', { name: '规则版本' }).getByRole('listitem');
+  await press(page.getByRole('switch', { name: '启用自动化', exact: true }));
+  await triggers.getByText('自动化已暂停', { exact: true }).waitFor();
+  assert.equal(await triggers.getByText(/^下次：/).count(), 0, '暂停后触发器还显示下次运行');
+  await until(async () => (await versions.first().innerText()).includes('暂停'), '规则版本最新一条没写「暂停」');
+  await press(page.getByRole('switch', { name: '启用自动化', exact: true }));
+  await until(async () => (await versions.first().innerText()).includes('恢复'), '规则版本最新一条没写「恢复」');
+
+  await go(page, `#/team/${space.id}/autopilots`);
+  await press(page.getByRole('button', { name: '新建自动化', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '新建自动化' });
+  const zone = dialog.getByRole('button', { name: '时区', exact: true });
+  const zoneText = await zone.innerText();
+  assert.ok(zoneText.includes('上海') && zoneText.includes('GMT+8'), `时区默认不是上海：${zoneText}`);
+  await press(zone);
+  const list = page.getByRole('listbox', { name: '时区' });
+  const head = (await list.innerText()).split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 12).join('|');
+  assert.ok(head.startsWith('当前选中') && head.includes('常用') && head.indexOf('常用') < head.indexOf('东京')
+    && head.includes('纽约'), `时区下拉顶部不对：${head}`);
+  await press(list.getByRole('option').first()); // 选回当前的上海，收起下拉、表单不变
+  await list.waitFor({ state: 'detached' });
+
+  await press(dialog.getByRole('button', { name: '重复', exact: true }));
+  await press(page.getByRole('option', { name: '每年', exact: true }));
+  const month = ((new Date().getMonth() + 3) % 12) + 1;
+  await press(dialog.getByRole('button', { name: '月份', exact: true }));
+  await press(page.getByRole('option', { name: `${month} 月`, exact: true }));
+  const upcoming = dialog.getByLabel('接下来', { exact: true }).getByRole('listitem');
+  await until(async () => (await upcoming.count()) === 5 && /约 \d+ 个月后$/.test((await upcoming.first().innerText()).trim())
+    && /约 \d+ 年后$/.test((await upcoming.last().innerText()).trim()), '「接下来」没有换算成「约 N 个月 / 年后」');
+});
