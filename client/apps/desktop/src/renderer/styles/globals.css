@@ -2231,6 +2231,14 @@ html[data-wallpaper-active='true'] .sticky[class~='bg-[var(--surface)]'] {
 html[data-wallpaper-active='true'] .team-pane {
   background-color: color-mix(in srgb, var(--surface) 72%, transparent);
 }
+/* A sticky header inside a pane stacks the same veil on its canvas copy so it matches the rows. */
+html[data-wallpaper-active='true'] .team-pane .sticky[class~='bg-[var(--surface)]'] {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--surface) 72%, transparent), color-mix(in srgb, var(--surface) 72%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--surface) var(--app-wallpaper-veil), transparent), color-mix(in srgb, var(--surface) var(--app-wallpaper-veil), transparent)),
+    var(--app-wallpaper-image);
+  background-size: auto, auto, cover;
+}
 html[data-wallpaper-active='true'] .wallpaper-composer-fade {
   mask-image: linear-gradient(transparent, currentColor);
 }

@@ -21,6 +21,7 @@ export function TeamPage({
   title,
   icon: Icon,
   count,
+  pane = false,
   actions,
   aside,
   children,
@@ -28,6 +29,8 @@ export function TeamPage({
   title: ReactNode;
   icon?: LucideIcon;
   count?: ReactNode;
+  /** 主栏（标题行 + 正文）垫 team-pane 底，开壁纸时正文读得清 */
+  pane?: boolean;
   actions?: ReactNode;
   aside?: ReactNode;
   children?: ReactNode;
@@ -48,7 +51,7 @@ export function TeamPage({
   const docked = aside && !narrow;
   return (
     <div ref={rootRef} className="relative flex h-full min-w-0 flex-1">
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={cn('flex min-w-0 flex-1 flex-col', pane && 'team-pane')}>
         <header
           className={cn(
             // 导航收起时左上角的侧栏 / 菜单按钮浮在这里，--team-chrome-inset 由 TeamLayout 给出让位宽度。

@@ -168,7 +168,7 @@ export function Toast({ item, message }: ToastProps) {
               toast.dismiss(item.id);
             }
           }}
-          className="ml-1 h-auto min-h-7 max-w-[40%] whitespace-normal [overflow-wrap:anywhere] py-1"
+          className="ml-1 h-auto min-h-7 shrink-0 whitespace-nowrap py-1"
         >
           {item.action.label}
         </Button>

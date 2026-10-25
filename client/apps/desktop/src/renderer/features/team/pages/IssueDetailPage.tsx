@@ -214,6 +214,7 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
 
   return (
     <TeamPage
+      pane
       title={breadcrumb}
       aside={aside}
       actions={
@@ -261,8 +262,7 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
         </>
       }
     >
-      {/* 开壁纸时正文垫一层半透明底（和属性栏同一层），评论框也在这层底上 */}
-      <div className="team-pane min-h-full">
+      <div className="min-h-full">
         <div className="mx-auto max-w-3xl px-6 py-4">
           {(working.length > 0 || queued.length > 0) && (
             <div
