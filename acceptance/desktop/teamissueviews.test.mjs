@@ -50,6 +50,19 @@ async function chooseMode(name) {
   await viewMenu().click(); // radix 菜单用真实点击打开
   await press(page.getByRole('menuitemradio', { name, exact: true }));
 }
+/** 保存的视图在视图下拉里（全部任务 / 个人 / 团队）：点开下拉选一个 */
+async function chooseView(name) {
+  await viewMenu().click();
+  await press(page.getByRole('menuitemradio', { name, exact: true }));
+}
+/** 视图下拉里这个视图是否是选中的（看完关掉下拉） */
+async function viewSelected(name) {
+  await viewMenu().click();
+  const item = page.getByRole('menuitemradio', { name, exact: true });
+  const on = (await item.count()) === 1 && (await item.getAttribute('aria-checked')) === 'true';
+  await page.keyboard.press('Escape');
+  return on;
+}
 
 before(async () => {
   ({ page } = await app());
@@ -147,14 +160,13 @@ test(acc.case('D-240', '保存视图：保存、切回、改了再保存、改�
   await dialog.getByRole('textbox', { name: '视图名称' }).fill(name);
   await dialog.getByRole('checkbox', { name: '共享给团队' }).check();
   await press(dialog.getByRole('button', { name: '保存', exact: true }));
-  const viewTab = page.getByRole('tab', { name, exact: true });
-  await until(async () => (await viewTab.getAttribute('aria-selected')) === 'true', '保存后视图没有被选中');
+  await until(async () => viewSelected(name), '保存后视图没有被选中');
   const views = await api('GET', `/team/v1/spaces/${space.id}/issue-views`);
   const saved = views.find((v) => v.name === name);
   assert.ok(saved?.shared, '视图没有共享');
 
-  await press(page.getByRole('tab', { name: '全部任务', exact: true }));
-  await press(viewTab);
+  await chooseView('全部任务');
+  await chooseView(name);
   await until(async () => (await page.getByRole('button', { name: '视图：看板', exact: true }).count()) === 1, '打开视图没回到看板');
   await page.locator(`[data-issue-id="${high.id}"]`).waitFor();
   assert.equal(await page.locator(`[data-issue-id="${low.id}"]`).count(), 0, '视图里不该有低优先级任务');
@@ -175,11 +187,10 @@ test(acc.case('D-240', '保存视图：保存、切回、改了再保存、改�
   await row.getByRole('button', { name: '取消置顶', exact: true }).waitFor();
   await press(manage.getByRole('button', { name: '关闭', exact: true }));
 
-  await press(page.getByRole('tab', { name: '全部任务', exact: true }));
+  await chooseView('全部任务');
   const pinned = page.getByRole('navigation').getByRole('link', { name: renamed, exact: true });
   await press(pinned);
-  await until(async () => (await page.getByRole('tab', { name: renamed, exact: true }).getAttribute('aria-selected')) === 'true',
-    '点侧栏置顶没有打开这个视图');
+  await until(async () => viewSelected(renamed), '点侧栏置顶没有打开这个视图');
 
   await viewMenu().click();
   await press(page.getByRole('menuitem', { name: '管理视图…', exact: true }));
@@ -187,7 +198,12 @@ test(acc.case('D-240', '保存视图：保存、切回、改了再保存、改�
   await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await manage.locator(`[data-view-id="${saved.id}"]`).waitFor({ state: 'detached' });
   await press(manage.getByRole('button', { name: '关闭', exact: true }));
-  await page.getByRole('tab', { name: renamed, exact: true }).waitFor({ state: 'detached' });
+  await until(async () => {
+    await viewMenu().click();
+    const gone = (await page.getByRole('menuitemradio', { name: renamed, exact: true }).count()) === 0;
+    await page.keyboard.press('Escape');
+    return gone;
+  }, '删掉的视图还在视图下拉里');
   await pinned.waitFor({ state: 'detached' });
 });
 

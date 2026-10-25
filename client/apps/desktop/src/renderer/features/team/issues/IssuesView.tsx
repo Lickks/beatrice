@@ -1,8 +1,8 @@
 /**
- * 任务页主体：一行工具栏（照 Multica issues-header：左边保存的视图页签（有保存的视图才出）、「全部 / 成员 / 数字员工」、
+ * 任务页主体：一行工具栏（照 Multica issues-header：左边「全部 / 成员 / 数字员工」、
  * 搜索（放大镜，点开或按 / 原地展开）、运行状态胶囊「1 工作中 · 1 失败」；右边「筛选」（状态 / 优先级 / 负责人 / 创建者 / 项目 /
- * 标签 / 日期 / 属性都在浮层里）、显示、带文字的视图下拉「看板 ▾」（底部「保存当前视图…」「管理视图…」）；一行放不下时筛选、显示、
- * 视图下拉只留图标）、筛选条、视图本身（列表 / 看板 / 表格 / 泳道 / 甘特）、
+ * 标签 / 日期 / 属性都在浮层里）、显示、带文字的视图下拉「看板 ▾」（下面是保存的视图「全部任务 / 个人 / 团队」，最底下「保存当前视图…」
+ * 「管理视图…」；选中保存的视图时按钮上写视图名）；一行放不下时筛选、显示、视图下拉只留图标）、筛选条、视图本身（列表 / 看板 / 表格 / 泳道 / 甘特）、
  * 被隐藏状态的提示、多选批量操作。卡片 / 行上的「运行失败」点开是那次运行的执行记录。
  * 任务页、我的任务、项目详情共用（项目详情传 fixed={{ project: [id] }}；只有任务页传 savedViews 开视图条）。
  * 显示配置见 issue-views/viewConfig.ts，存 localStorage；选中保存的视图时以视图的配置为准、改了可再保存。
@@ -33,7 +33,7 @@ import { DateFilterMenu, FilterButton, FilterChipsBar, PropertyFilterMenu, RunsC
 import { IssueGanttView } from '../issue-views/IssueGanttView';
 import { IssueSwimlaneView } from '../issue-views/IssueSwimlaneView';
 import { IssueTableView } from '../issue-views/IssueTableView';
-import { ManageViewsDialog, type SavedView, SaveViewDialog, useSavedViews, ViewActions, ViewTabs } from '../issue-views/SavedViews';
+import { ManageViewsDialog, type SavedView, SavedViewItems, SaveViewDialog, useSavedViews, ViewActions } from '../issue-views/SavedViews';
 import {
   activeDimensions,
   configToFilters,
@@ -66,22 +66,23 @@ const RunTranscriptDialog = lazy(() => import('./detail/ExecutionLog').then((m) 
 const MODE_ICONS: Record<ViewMode, typeof List> = { list: List, board: KanbanSquare, table: Table2, swimlane: Rows3, gantt: ChartGantt };
 
 /**
- * 视图下拉（照 Multica 的「Board ▾」）：按钮写着当前视图，点开选列表 / 看板 / 表格 / 泳道 / 甘特；
- * 任务页底部再有「保存当前视图…」（选中视图改过时是「另存为新视图…」）和「管理视图…」。
+ * 视图下拉（照 Multica 的「Board ▾」）：按钮写着当前视图（选中保存的视图时是「视图名 · 看板」），点开选列表 / 看板 / 表格 / 泳道 / 甘特；
+ * 任务页下面再列保存的视图（有才出），最底下始终有「保存当前视图…」，有保存的视图时再加「管理视图…」。
  */
 function ViewMenu({
   mode,
   onMode,
   compact,
+  saved,
   onSaveView,
-  saveAs,
   onManage,
 }: {
   mode: ViewMode;
   onMode: (m: ViewMode) => void;
   compact: boolean;
+  /** 保存的视图（只有任务页给） */
+  saved?: { views: SavedView[]; active: SavedView | null; onSelect: (id: string | null) => void };
   onSaveView?: () => void;
-  saveAs: boolean;
   onManage?: () => void;
 }) {
   const { t } = useTranslation('teamIssues');
@@ -89,21 +90,22 @@ function ViewMenu({
   const label = (v: ViewMode) => (v === 'list' || v === 'board' ? t(`view.${v}`) : tv(`mode.${v}`));
   const Icon = MODE_ICONS[mode];
   const name = `${t('view.label')}：${label(mode)}`;
+  const text = saved?.active ? `${saved.active.name} · ${label(mode)}` : label(mode);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
           aria-label={name}
-          title={compact ? name : undefined}
-          className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--border-default)] px-2 text-xs hover:bg-[var(--surface-hover)]"
+          title={compact || saved?.active ? text : undefined}
+          className="flex h-7 min-w-0 shrink-0 items-center gap-1 rounded-md border border-[var(--border-default)] px-2 text-xs hover:bg-[var(--surface-hover)]"
         >
-          <Icon className="h-3.5 w-3.5" />
-          {!compact && label(mode)}
+          <Icon className="h-3.5 w-3.5 shrink-0" />
+          {!compact && <span className="max-w-48 truncate">{text}</span>}
           <ChevronDown className="h-3 w-3 text-[var(--text-tertiary)]" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="z-[10001] w-48">
+      <DropdownMenuContent align="end" className="z-[10001] w-56">
         <DropdownMenuRadioGroup value={mode} onValueChange={(v) => onMode(v as ViewMode)}>
           {(Object.keys(MODE_ICONS) as ViewMode[]).map((v) => {
             const ItemIcon = MODE_ICONS[v];
@@ -115,8 +117,9 @@ function ViewMenu({
             );
           })}
         </DropdownMenuRadioGroup>
+        {saved && <SavedViewItems views={saved.views} activeId={saved.active?.id ?? null} onSelect={saved.onSelect} />}
         {(onSaveView || onManage) && <DropdownMenuSeparator />}
-        {onSaveView && <DropdownMenuItem onSelect={onSaveView}>{tv(saveAs ? 'saveAsMenu' : 'saveViewMenu')}</DropdownMenuItem>}
+        {onSaveView && <DropdownMenuItem onSelect={onSaveView}>{tv('saveViewMenu')}</DropdownMenuItem>}
         {onManage && <DropdownMenuItem onSelect={onManage}>{tv('manageMenu')}</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -558,15 +561,6 @@ export function IssuesView({
     <div className="relative flex h-full flex-col">
       <div className="flex items-center gap-2 border-b border-[var(--border-default)] px-4 py-2">
         <div ref={toolbarRef} className={cn('flex min-w-0 flex-1 items-center gap-1.5', compact ? 'flex-wrap' : 'overflow-hidden')}>
-          {/* 「全部任务」只在有保存的视图时出：不然它和「全部」是一个意思 */}
-          {savedViews && saved.views.length > 0 && (
-            <>
-              <div className={compact ? 'min-w-0' : 'shrink-0'}>
-                <ViewTabs views={saved.views} activeId={activeView?.id ?? null} onSelect={selectView} />
-              </div>
-              <span className="mx-1 h-4 w-px shrink-0 bg-[var(--border-default)]" aria-hidden />
-            </>
-          )}
           {!scope && (
             <div role="tablist" className="mr-1 flex shrink-0 items-center gap-1">
               {(['all', 'members', 'employees'] as ScopeTab[]).map((s) => (
@@ -659,8 +653,8 @@ export function IssuesView({
             mode={config.mode}
             onMode={(mode) => patch({ mode })}
             compact={compact}
-            saveAs={!!activeView}
-            onSaveView={savedViews && (!activeView || dirty) ? () => setSavingView(true) : undefined}
+            saved={savedViews ? { views: saved.views, active: activeView, onSelect: selectView } : undefined}
+            onSaveView={savedViews ? () => setSavingView(true) : undefined}
             onManage={savedViews && saved.views.length > 0 ? () => setManaging(true) : undefined}
           />
         </div>

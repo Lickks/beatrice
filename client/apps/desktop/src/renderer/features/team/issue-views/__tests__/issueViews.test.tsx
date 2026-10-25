@@ -790,17 +790,18 @@ describe('IssuesView with saved views', () => {
     await waitFor(() =>
       expect(get.mock.calls.some(([p]) => String(p).includes('priority=high'))).toBe(true),
     );
-    expect(screen.getByRole('tab', { name: 'Mine' }).getAttribute('aria-selected')).toBe('true');
-    // 视图是一个带文字的下拉，底部有「管理视图…」；没改过不用另存
-    openMenu(screen.getByRole('button', { name: 'view.label：mode.table' }));
+    // 工具栏上没有视图页签；视图下拉的按钮写着视图名，下拉里列着保存的视图（选中的打勾），底部始终有「保存当前视图…」和「管理视图…」
+    expect(screen.queryByRole('tab', { name: 'Mine' })).toBeNull();
+    const trigger = screen.getByRole('button', { name: 'view.label：mode.table' });
+    expect(trigger.textContent).toBe('Mine · mode.table');
+    openMenu(trigger);
+    expect(screen.getByRole('menuitemradio', { name: 'Mine' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('menuitemradio', { name: 'all' }).getAttribute('aria-checked')).toBe('false');
     expect(screen.getByRole('menuitem', { name: 'manageMenu' })).toBeTruthy();
-    expect(screen.queryByRole('menuitem', { name: 'saveAsMenu' })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: 'saveViewMenu' })).toBeTruthy();
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'mode.gantt' }));
-    // 改了配置 → 出现「保存」，下拉里有「另存为新视图…」
+    // 改了配置 → 出现「保存」
     await screen.findByText('save');
-    openMenu(screen.getByRole('button', { name: 'view.label：mode.gantt' }));
-    expect(screen.getByRole('menuitem', { name: 'saveAsMenu' })).toBeTruthy();
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     patch.mockResolvedValue({
       id: 'v1',
       space_id: 's1',

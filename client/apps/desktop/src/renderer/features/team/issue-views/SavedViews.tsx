@@ -1,6 +1,6 @@
 /**
  * 保存的视图（照 Multica view-bar / save-view-dialog / manage-views-dialog）：
- * 视图条（全部任务 + 个人视图 + 团队视图）、保存 / 另存为、管理（改名、共享、置顶、删除）。
+ * 视图下拉里的视图列表（全部任务 + 个人视图 + 团队视图）、保存 / 保存当前视图、管理（改名、共享、置顶、删除）。
  * 个人视图只有自己看得见；共享视图成员都看得见，创建者或 owner/admin 能改。收到 `issue_view:*` / `pin:*` 重取。
  * 改视图带上读到的 `revision`（照 Multica）：别人先改了服务端回 409，提示重新打开再改。
  */
@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
@@ -95,10 +96,13 @@ export function useCanManageView(): (view: SavedView) => boolean {
 }
 
 // ---------------------------------------------------------------------------
-// 视图条：页签（全部任务 + 个人 + 团队）放工具栏左边；「保存」放右边，另存为 / 管理在视图下拉里
+// 视图下拉里的「保存的视图」一组（全部任务 + 个人 + 团队）；「保存」放工具栏右边，保存当前视图 / 管理也在视图下拉里
 // ---------------------------------------------------------------------------
 
-export function ViewTabs({
+/** 「全部任务」在单选组里的值（视图 id 不会是它） */
+const ALL = '__all';
+
+export function SavedViewItems({
   views,
   activeId,
   onSelect,
@@ -109,38 +113,32 @@ export function ViewTabs({
 }) {
   const { t } = useTranslation('teamIssueViews');
   const me = useIssueCatalog().me;
+  // 没有保存的视图时不出：不然「全部任务」和「全部」是一个意思
+  if (!views.length) return null;
   const personal = views.filter((v) => !v.shared && v.user_id === me?.user_id);
   const team = views.filter((v) => v.shared);
-  const tab = (id: string | null, label: string, shared = false) => (
-    <button
-      key={id ?? 'all'}
-      type="button"
-      role="tab"
-      aria-selected={activeId === id}
-      className={cn(
-        'flex h-7 max-w-48 shrink-0 items-center gap-1 rounded-md px-2 text-xs',
-        activeId === id
-          ? 'bg-[var(--surface-chip)] font-medium'
-          : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
-      )}
-      onClick={() => onSelect(id)}
-    >
-      {shared && <Users className="h-3 w-3 shrink-0" aria-hidden />}
-      <span className="truncate">{label}</span>
-    </button>
+  const item = (v: SavedView) => (
+    <DropdownMenuRadioItem key={v.id} value={v.id} title={v.name}>
+      {v.shared && <Users className="mr-2 h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" aria-hidden />}
+      <span className="truncate">{v.name}</span>
+    </DropdownMenuRadioItem>
   );
+  const group = (label: string) => <DropdownMenuLabel className="pb-0.5 pt-1 font-normal">{label}</DropdownMenuLabel>;
   return (
-    <div className="flex min-w-0 items-center gap-1 overflow-x-auto" role="tablist" aria-label={t('bar')}>
-      {tab(null, t('all'))}
-      {personal.length > 0 && <span className="ml-1 shrink-0 text-xs text-[var(--text-tertiary)]">{t('personal')}</span>}
-      {personal.map((v) => tab(v.id, v.name))}
-      {team.length > 0 && <span className="ml-1 shrink-0 text-xs text-[var(--text-tertiary)]">{t('team')}</span>}
-      {team.map((v) => tab(v.id, v.name, true))}
-    </div>
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuRadioGroup value={activeId ?? ALL} onValueChange={(v) => onSelect(v === ALL ? null : v)} aria-label={t('bar')}>
+        <DropdownMenuRadioItem value={ALL}>{t('all')}</DropdownMenuRadioItem>
+        {personal.length > 0 && group(t('personal'))}
+        {personal.map(item)}
+        {team.length > 0 && group(t('team'))}
+        {team.map(item)}
+      </DropdownMenuRadioGroup>
+    </>
   );
 }
 
-/** 选中的视图改过了、自己能改：「保存」写回这个视图。另存为、管理在视图下拉里（任务页 ViewMenu）。 */
+/** 选中的视图改过了、自己能改：「保存」写回这个视图。保存当前视图、管理在视图下拉里（任务页 ViewMenu）。 */
 export function ViewActions({
   views,
   activeId,
