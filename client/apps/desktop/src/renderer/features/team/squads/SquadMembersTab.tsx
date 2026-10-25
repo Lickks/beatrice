@@ -14,8 +14,6 @@ import { Input } from '@/components/ui/input';
 import { formatRelative } from '@/hooks/useRelativeTime';
 import { cn } from '@/lib/utils';
 
-import { CreateEmployeeDialog } from '../employees/CreateEmployeeDialog';
-import { useSpaceMembers } from '../employees/useEmployees';
 import { ActorAvatar } from '../issues/pickers';
 import { teamPath } from '../nav';
 import type { SpaceMember } from '../spaces/useSpace';
@@ -89,7 +87,6 @@ export function SquadMembersTab({
   const common = useTranslation().t;
   const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
-  const [creatingEmployee, setCreatingEmployee] = useState(false);
   const statusOf = new Map(statuses.map((s) => [`${s.member_type}:${s.member_id}`, s]));
 
   return (
@@ -101,7 +98,7 @@ export function SquadMembersTab({
         </div>
         {canManage && (
           <>
-            <Button size="sm" variant="secondary" compact onClick={() => setCreatingEmployee(true)}>
+            <Button size="sm" variant="secondary" compact onClick={() => navigate(`${teamPath(squad.space_id, 'employees')}?new=1&squad=${encodeURIComponent(squad.id)}`)}>
               <Plus size={14} />
               {t('members.createEmployee')}
             </Button>
@@ -198,31 +195,6 @@ export function SquadMembersTab({
         existing={new Set(members.map((m) => `${m.member_type}:${m.member_id}`))}
         onAdd={onAdd}
       />
-      {creatingEmployee && (
-        <NewEmployeeDialog
-          spaceId={squad.space_id}
-          onClose={() => setCreatingEmployee(false)}
-          onCreated={(id) => void onAdd('employee', id, '')}
-        />
-      )}
     </div>
-  );
-}
-
-/** 「新建数字员工」：数字员工页同一个新建弹窗，建好直接加进小队（Multica Create Agent 带 ?squad=）。 */
-function NewEmployeeDialog({ spaceId, onClose, onCreated }: {
-  spaceId: string;
-  onClose: () => void;
-  onCreated: (employeeId: string) => void;
-}) {
-  const members = useSpaceMembers(spaceId);
-  return (
-    <CreateEmployeeDialog
-      open
-      onOpenChange={(open) => !open && onClose()}
-      spaceId={spaceId}
-      members={members}
-      onSaved={(employee) => onCreated(employee.id)}
-    />
   );
 }

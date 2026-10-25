@@ -5,14 +5,14 @@
 import { ArrowLeft, ChevronRight, FilePlus2, Sparkles } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
-import { decodeTeamError } from '../api';
+import { decodeTeamError, teamApi } from '../api';
 import { TeamPage } from '../components/TeamPage';
 import { EmployeeForm, EngineSwitch, FIELD_CLASS, FormSection, Field } from '../employees/EmployeeForm';
 import { EMPTY_DRAFT, draftPayload, employeeApi, type EmployeeDraft, type Engine } from '../employees/types';
@@ -33,7 +33,9 @@ export function CreateEmployeePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const back = () => navigate(teamPath(spaceId, 'employees'));
+  // 从小队详情的「新建数字员工」进来时带 ?squad=：建好直接入队并回到小队（照 Multica Create Agent）
+  const squadId = new URLSearchParams(useLocation().search).get('squad');
+  const back = () => navigate(teamPath(spaceId, squadId ? `squads/${squadId}` : 'employees'));
   const patch = (p: Partial<EmployeeDraft>) => setDraft((d) => ({ ...d, ...p }));
   const go = (next: Step) => {
     setError('');
@@ -66,6 +68,13 @@ export function CreateEmployeePage() {
     setError('');
     try {
       const saved = await employeeApi.create(spaceId, draftPayload(draft));
+      if (squadId) {
+        await teamApi
+          .post(`/team/v1/squads/${encodeURIComponent(squadId)}/members`, { member_type: 'employee', member_id: saved.id, role: '' })
+          .catch(() => {});
+        navigate(teamPath(spaceId, `squads/${squadId}`), { replace: true });
+        return;
+      }
       navigate(teamPath(spaceId, `employees/${saved.id}`), { replace: true });
     } catch (e) {
       setError(decodeTeamError(e).message);
