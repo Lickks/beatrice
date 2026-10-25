@@ -129,7 +129,7 @@ export function ConfirmDialog({
     <span
       aria-hidden
       data-keys={submitKeys}
-      className="ml-1.5 rounded border border-current/50 px-1 font-sans text-[11px] opacity-90 after:content-[attr(data-keys)]"
+      className="ml-2 rounded border border-current/60 px-1.5 py-px font-sans text-xs after:content-[attr(data-keys)]"
     />
   );
   // describeContent 用:让 aria-describedby 覆盖整个「description + content」滚动区。
