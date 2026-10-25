@@ -1,7 +1,7 @@
 /**
- * 项目属性的选择器（和任务属性同一套「按钮 + 弹出列表」）：状态（带状态圈）、优先级、负责人、图标。
+ * 项目属性的选择器（和任务属性同一套「按钮 + 弹出列表」）：状态（带状态圈）、优先级、负责人、图标；项目图标本身（ProjectIcon）。
  */
-import { CircleUser } from 'lucide-react';
+import { CircleUser, Folder } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -92,12 +92,21 @@ export function LeadPicker({ actors, value, onChange, trigger }: { actors: Actor
   );
 }
 
-const PROJECT_ICONS = ['📁', '🚀', '🎯', '🧩', '🛠️', '🧪', '📦', '📝', '📊', '🔧', '💡', '🔬', '🖥️', '📱', '🌐', '🔒', '⚙️', '🎨', '📚', '🧠', '⚡', '🐞', '✅', '⭐'];
+const PROJECT_ICONS = ['', '🚀', '🎯', '🧩', '🛠️', '🧪', '📦', '📝', '📊', '🔧', '💡', '🔬', '🖥️', '📱', '🌐', '🔒', '⚙️', '🎨', '📚', '🧠', '⚡', '🐞', '✅', '⭐'];
 
-/** 项目图标：图标按钮，点开选一个（照 Multica 的 emoji 选择）。 */
+/** 没选过图标（含早先默认写进去的 📁）就和 Solo 侧栏项目同款单色线框文件夹；选了 emoji 才显示 emoji。 */
+const customIcon = (value: string) => (value && value !== '📁' ? value : '');
+
+export function ProjectIcon({ value, size = 15 }: { value: string; size?: number }) {
+  const icon = customIcon(value);
+  return icon ? <>{icon}</> : <Folder size={size} strokeWidth={1.8} className="shrink-0 text-[var(--sidebar-list-muted)]" />;
+}
+
+/** 项目图标：图标按钮，点开选一个（照 Multica 的 emoji 选择；第一格是默认的线框文件夹）。 */
 export function ProjectIconPicker({ value, onChange, size = 'md' }: { value: string; onChange: (icon: string) => void; size?: 'md' | 'lg' }) {
   const { t } = useTranslation('teamProjects');
   const [open, setOpen] = useState(false);
+  const current = customIcon(value);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -110,27 +119,27 @@ export function ProjectIconPicker({ value, onChange, size = 'md' }: { value: str
             size === 'lg' ? 'h-9 w-9 text-2xl' : 'h-8 w-8 text-lg',
           )}
         >
-          {value || '📁'}
+          <ProjectIcon value={value} size={size === 'lg' ? 22 : 18} />
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="z-[10001] w-auto p-1.5">
         <div role="listbox" aria-label={t('field.icon')} className="grid grid-cols-8 gap-0.5">
           {PROJECT_ICONS.map((icon) => (
             <button
-              key={icon}
+              key={icon || 'default'}
               type="button"
               role="option"
-              aria-selected={icon === (value || '📁')}
+              aria-selected={icon === current}
               className={cn(
                 'flex h-8 w-8 items-center justify-center rounded-md text-lg hover:bg-[var(--surface-hover)]',
-                icon === (value || '📁') && 'bg-[var(--surface-chip)]',
+                icon === current && 'bg-[var(--surface-chip)]',
               )}
               onClick={() => {
                 onChange(icon);
                 setOpen(false);
               }}
             >
-              {icon}
+              <ProjectIcon value={icon} size={18} />
             </button>
           ))}
         </div>

@@ -1,9 +1,9 @@
 /**
- * 项目页面共用的小控件：模态框、带标签的字段、进度条、属性行、长地址中间省略（选择器在 ./pickers）。
+ * 项目页面共用的小控件：模态框、带标签的字段、进度条、属性行、长地址按「/」换行（选择器在 ./pickers）。
  * NativeSelect 只给团队设置页的代码设置用。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import type { ReactNode, SelectHTMLAttributes } from 'react';
+import { Fragment, type ReactNode, type SelectHTMLAttributes } from 'react';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { cn } from '@/lib/utils';
@@ -88,13 +88,21 @@ export function PropRow({ label, children }: { label: ReactNode; children: React
   );
 }
 
-/** 长地址 / 路径单行显示：中间省略，结尾（仓库名、ref、最后一级目录）留着；悬停看全文。 */
-export function MiddleTruncate({ text, tail = 20, className }: { text: string; tail?: number; className?: string }) {
-  const cut = text.length > tail + 8 ? text.length - tail : text.length;
+/** 长地址 / 路径完整显示：优先在「/」后面换行（不会把仓库名从中间断开），悬停看全文。 */
+export function WrapPath({ text, className }: { text: string; className?: string }) {
+  const parts = text.split('/');
   return (
-    <span className={cn('flex min-w-0', className)} title={text}>
-      <span className="min-w-0 truncate">{text.slice(0, cut)}</span>
-      <span className="shrink-0 whitespace-pre">{text.slice(cut)}</span>
+    <span className={cn('block break-words', className)} title={text}>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {part}
+          {i < parts.length - 1 && (
+            <>
+              /<wbr />
+            </>
+          )}
+        </Fragment>
+      ))}
     </span>
   );
 }

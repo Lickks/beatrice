@@ -1,6 +1,7 @@
 // Team · 项目与资源：D-211 新建项目并挂 Git 资源；D-212 本机文件夹上传成 AWB 资源；D-213 挂 SSH 资源、显示原地模式；
 // D-299 项目详情任务区是看板、列里新建归本项目；D-300 运行失败在项目层面露出；D-301 移除资源先确认；
-// D-302 行菜单与 Solo 同说法、就地重命名；D-303 工作流下拉只有一个 Default。
+// D-302 行菜单与 Solo 同说法、就地重命名；D-303 工作流下拉只有一个 Default（中文界面叫「默认工作流」）；
+// D-304 拉取失败标在资源卡上、失败浮层写具体原因；D-305 属性栏收起给看板让宽度；D-306 没填名称的资源用仓库名当标题。
 // 团队空间、数字员工经控制面 /team/v1 对外接口准备，收尾整个删掉（项目、资源、上传的文件随之删除）。
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -80,7 +81,7 @@ test(acc.case('D-211', '新建项目时挂 Git 仓库：进到项目详情，资
   await res.waitFor();
   await res.getByLabel('Git 地址', { exact: true }).fill('https://gitlab.example.com/acc/app.git');
   await res.getByLabel('分支、tag 或 commit（可选）', { exact: true }).fill('main');
-  await press(res.getByRole('button', { name: '保存', exact: true }));
+  await press(res.getByRole('button', { name: '完成', exact: true }));
   await res.waitFor({ state: 'detached' });
   await seen(create.getByText('https://gitlab.example.com/acc/app.git @ main'), '建项目弹窗里没列出待加的资源');
   await press(create.getByRole('button', { name: '创建', exact: true }));
@@ -88,7 +89,7 @@ test(acc.case('D-211', '新建项目时挂 Git 仓库：进到项目详情，资
   await page.waitForFunction((t) => /#\/team\/[^/]+\/projects\/tpj_/.test(location.hash) && document.body.innerText.includes(t), title);
   const card = resourceCard('https://gitlab.example.com/acc/app.git @ main');
   await card.waitFor();
-  assert.match(await card.innerText(), /AWB · Git/);
+  assert.match(await card.innerText(), /Git 仓库/);
   assert.equal((await card.getByTestId('resource-mode').innerText()).trim(), '并行');
 
   await go(page, `#/team/${space.id}/projects`);
@@ -110,7 +111,7 @@ test(acc.case('D-212', '从本机文件夹上传：资源显示文件夹名和�
   });
   const card = resourceCard(folderName);
   await card.waitFor();
-  assert.match(await card.innerText(), /AWB · 上传/);
+  assert.match(await card.innerText(), /文件夹/);
   assert.equal((await card.getByTestId('resource-mode').innerText()).trim(), '原地');
 
   const [res] = await api('GET', `/team/v1/projects/${project.id}/resources`);
@@ -253,9 +254,85 @@ test(acc.case('D-303', '同时打开几次工作流列表后，项目的工作�
   await go(page, `#/team/${fresh.id}/projects/${project.id}`);
   await page.getByRole('heading', { name: new RegExp(project.title) }).waitFor();
   await press(page.getByRole('button', { name: '选择工作流', exact: true }));
-  const defaults = page.getByRole('menuitem').filter({ hasText: 'Default' });
+  const defaults = page.getByRole('menuitem').filter({ hasText: '默认工作流' });
   await defaults.first().waitFor();
   assert.equal(await defaults.count(), 1, '工作流下拉里有不止一个 Default');
   assert.match(await defaults.innerText(), new RegExp(`用于：.*${project.title}`));
   await page.keyboard.press('Escape');
+});
+
+test(acc.case('D-304', '资源拉不下来：资源卡标红写「最近一次拉取失败：地址无法解析」，失败浮层写同一个具体原因'), weekly, async () => {
+  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+  });
+  cleanups.push(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: emp.username });
+  });
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    body: { kind: 'ssh', ref: { host_id: 'acc-host', dir: '/data/acc-fine' } },
+  });
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    body: { title: accName('issue'), status: 'todo', project_id: project.id, assignee_type: 'employee', assignee_id: emp.id },
+  });
+  const run = await until(async () => {
+    const [latest] = [...(await api('GET', `/team/v1/issues/${issue.id}/runs`))].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return latest && ['completed', 'failed', 'cancelled'].includes(latest.status) && latest;
+  }, '运行没有结束', 300_000);
+  assert.equal(run.status, 'failed', `仓库拉不下来，运行却是 ${run.status}`);
+
+  await openProject(project);
+  const reason = '地址无法解析（acc-unreachable.invalid）';
+  const broken = resourceCard('broken');
+  await broken.getByTestId('resource-failure').getByText(`最近一次拉取失败：${reason}`, { exact: true }).waitFor();
+  assert.equal(await resourceCard('/data/acc-fine').getByTestId('resource-failure').count(), 0, '没坏的 SSH 资源也被标了拉取失败');
+  await press(broken.getByTestId('resource-failure').getByRole('button', { name: '编辑', exact: true }));
+  await dialog('编辑资源').waitFor();
+  await page.keyboard.press('Escape');
+
+  await press(page.getByTestId('project-failed-runs'));
+  const row = page.getByRole('dialog').getByRole('button', { name: new RegExp(issue.identifier) });
+  assert.match(await row.innerText(), new RegExp(reason.replace(/[()（）]/g, '.')));
+  await page.keyboard.press('Escape');
+});
+
+test(acc.case('D-305', '项目详情点「收起属性栏」→ 右栏收起、标题下留进度；重新打开还是收起；点「展开属性栏」恢复'), async () => {
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.example.com/acc/fold.git' } },
+  });
+  await openProject(project);
+  const card = resourceCard('fold.git');
+  await card.waitFor();
+  try {
+    await press(page.getByRole('button', { name: '收起属性栏', exact: true }));
+    await card.waitFor({ state: 'detached' });
+    assert.match(await page.getByTestId('project-summary').innerText(), /0\/0/);
+
+    await openProject(project);
+    await page.getByTestId('project-summary').waitFor();
+    assert.equal(await card.count(), 0, '重新打开项目后属性栏又展开了');
+  } finally {
+    const expand = page.getByRole('button', { name: '展开属性栏', exact: true });
+    if (await expand.count()) await press(expand);
+  }
+  await card.waitFor();
+  assert.equal(await page.getByTestId('project-summary').count(), 0);
+});
+
+test(acc.case('D-306', '没填名称的 Git 资源：卡片标题是仓库名，类型写「Git 仓库」不带 AWB，下面是完整地址'), async () => {
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  const url = 'https://gitlab.example.com/acc-group/very-long-subgroup-name/acc-ux-trial.git';
+  await api('POST', `/team/v1/projects/${project.id}/resources`, { body: { kind: 'awb', ref: { source: 'git', git_url: url } } });
+  await openProject(project);
+  const card = resourceCard('acc-ux-trial');
+  await card.getByTitle('acc-ux-trial', { exact: true }).waitFor();
+  const text = await card.innerText();
+  assert.match(text, /Git 仓库/);
+  assert.doesNotMatch(text, /AWB/);
+  assert.ok(text.replace(/\s+/g, '').includes(url), `卡片上没有完整地址：${text}`);
 });

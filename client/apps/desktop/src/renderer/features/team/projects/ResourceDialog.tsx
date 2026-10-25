@@ -69,18 +69,25 @@ export function ResourceDialog({
   );
 }
 
-/** 资源表单本体（类型、地址 / 文件夹 / 主机目录、名称、模式说明 + 取消 / 保存）：弹窗里用，新建项目时直接嵌在对话框里。 */
+/**
+ * 资源表单本体（类型、地址 / 文件夹 / 主机目录、名称、模式说明 + 取消 / 保存）：弹窗里用，新建项目时直接嵌在对话框里
+ * （那里按钮叫「移除此资源 / 完成」，和对话框底部的「取消 / 创建」分开）。
+ */
 export function ResourceForm({
   spaceId,
   initial,
   onSubmit,
   onDone,
+  cancelLabel,
+  submitLabel,
 }: {
   spaceId: string;
   initial?: TeamProjectResource;
   onSubmit: (input: ResourceInput) => Promise<void>;
   /** 取消或保存成功后 */
   onDone: () => void;
+  cancelLabel?: string;
+  submitLabel?: string;
 }) {
   const { t } = useTranslation('teamProjects');
   const ref = initial?.ref;
@@ -213,10 +220,10 @@ export function ResourceForm({
       {error && <p className="mt-2 text-sm text-[var(--error-fg)]">{error}</p>}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="secondary" size="sm" onClick={onDone}>
-          {t('action.cancel')}
+          {cancelLabel ?? t('action.cancel')}
         </Button>
         <Button variant="primary" size="sm" disabled={!input || busy} loading={busy} onClick={() => void submit()}>
-          {t('action.save')}
+          {submitLabel ?? t('action.save')}
         </Button>
       </div>
     </>
@@ -245,7 +252,7 @@ export function ModeBadge({ input, withHint = false }: { input: ResourceInput; w
   );
 }
 
-/** 资源一行的主文案：AWB·Git 地址+ref、AWB·上传、AWB·空目录、SSH·主机+目录。 */
+/** 资源的类型名和完整地址：Git 地址+ref、上传的文件夹名、空目录、SSH 主机:目录。 */
 export function resourceSummary(res: ResourceInput, t: (key: string) => string): { kind: string; detail: string } {
   const ref = res.ref as Record<string, string>;
   if (res.kind === 'ssh') return { kind: t('resource.kind.ssh'), detail: `${ref.host_label || ref.host_id}:${ref.dir}` };

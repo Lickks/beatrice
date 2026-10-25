@@ -1,7 +1,8 @@
 /**
- * 项目详情右栏的资源区：列出资源（类型、单行地址 / 目录、模式徽标），添加、编辑、移除（移除先确认，和删除项目同款确认框）。
+ * 项目详情右栏的资源区：列出资源（标题 = 名称或仓库名 / 目录名、类型、完整地址、模式徽标），添加、编辑、移除（移除先确认，和删除项目同款确认框）。
+ * 某个资源导致运行在准备工作环境时失败（近似判断见 resourceFailure），卡片标红并在底部写「最近一次拉取失败：原因」和「编辑」。
  */
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { AlertCircle, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -9,20 +10,26 @@ import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 
 import { teamApi } from '../api';
-import { MiddleTruncate } from './controls';
-import type { ResourceInput, TeamProjectResource } from './model';
+import { cn } from '@/lib/utils';
+
+import type { TeamRun } from '../issues/types';
+import { WrapPath } from './controls';
+import { type ResourceInput, type TeamProjectResource, resourceFailure, resourceTitle, runErrorDetail } from './model';
 import { ModeBadge, ResourceDialog, resourceSummary } from './ResourceDialog';
 
 export function ResourcesSection({
   spaceId,
   projectId,
   resources,
+  failedRuns,
   onChanged,
   onError,
 }: {
   spaceId: string;
   projectId: string;
   resources: TeamProjectResource[];
+  /** 项目里各任务最近一次失败的运行 */
+  failedRuns: TeamRun[];
   onChanged: () => void;
   onError: (message: string) => void;
 }) {
@@ -65,13 +72,22 @@ export function ResourcesSection({
       <ul className="space-y-2">
         {resources.map((res) => {
           const { kind, detail } = resourceSummary(res, t);
-          const named = res.label && res.label !== detail;
+          const title = resourceTitle(res) || kind;
+          const failure = resourceFailure(res, failedRuns);
           return (
-            <li key={res.id} className="rounded-lg border border-[var(--border-default)] px-2.5 py-2" data-testid="project-resource">
+            <li
+              key={res.id}
+              className={cn(
+                'rounded-lg border px-2.5 py-2',
+                failure ? 'border-[color-mix(in_srgb,var(--error-fg)_45%,transparent)]' : 'border-[var(--border-default)]',
+              )}
+              data-testid="project-resource"
+            >
               <div className="flex items-center gap-1.5">
-                <span className="truncate text-sm">{named ? res.label : kind}</span>
-                {named && <span className="shrink-0 text-xs text-[var(--text-secondary)]">{kind}</span>}
-                <span className="flex-1" />
+                <span className="min-w-0 flex-1 truncate text-sm font-medium" title={title}>
+                  {title}
+                </span>
+                {title !== kind && <span className="shrink-0 text-xs text-[var(--text-secondary)]">{kind}</span>}
                 <ModeBadge input={res} />
                 <button
                   type="button"
@@ -87,12 +103,23 @@ export function ResourcesSection({
                   aria-label={t('resource.remove')}
                   title={t('resource.remove')}
                   className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-                  onClick={() => void remove(res, res.label || detail)}
+                  onClick={() => void remove(res, title)}
                 >
                   <Trash2 size={12} />
                 </button>
               </div>
-              <MiddleTruncate text={detail} className="mt-0.5 font-mono text-xs text-[var(--text-secondary)]" />
+              {detail && detail !== title && <WrapPath text={detail} className="mt-0.5 font-mono text-xs text-[var(--text-secondary)]" />}
+              {failure && (
+                <div className="mt-1.5 flex items-start gap-1 text-xs text-[var(--error-fg)]" data-testid="resource-failure">
+                  <AlertCircle size={12} className="mt-0.5 shrink-0" />
+                  <span className="min-w-0 flex-1" title={failure.error ?? undefined}>
+                    {t('resource.lastFailure', { reason: runErrorDetail(failure.error, t) })}
+                  </span>
+                  <button type="button" className="shrink-0 font-medium hover:underline" onClick={() => setEditing(res)}>
+                    {t('action.edit')}
+                  </button>
+                </div>
+              )}
             </li>
           );
         })}

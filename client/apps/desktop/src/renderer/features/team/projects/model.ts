@@ -159,3 +159,54 @@ export function useFailedRuns(spaceId: string): Map<string, TeamRun> {
     return new Map([...latest].filter(([, r]) => r.status === 'failed'));
   }, [runs]);
 }
+
+type Translate = (key: string, opts?: Record<string, unknown>) => string;
+
+/** 运行报错（多是 git / ssh 的 stderr）挑一句人看得懂的：常见几种翻成白话，其余取最后一行 fatal / error。 */
+export function runErrorDetail(error: string | null | undefined, t: Translate): string {
+  if (!error) return '';
+  const host = /could not resolve host(?:name)?[:\s]+([^\s'":]+)/i.exec(error);
+  if (host) return t('failure.resolveHost', { host: host[1] });
+  if (/authentication failed|permission denied|could not read username|returned error: 403/i.test(error)) return t('failure.auth');
+  if (/repository not found|does not appear to be a git repository|returned error: 404/i.test(error)) return t('failure.notFound');
+  if (/timed out/i.test(error)) return t('failure.timeout');
+  const lines = error.split('\n').map((l) => l.trim()).filter(Boolean);
+  const line = [...lines].reverse().find((l) => /^(fatal|error):/i.test(l)) ?? lines[lines.length - 1] ?? '';
+  return line.replace(/^(fatal|error):\s*/i, '').slice(0, 200);
+}
+
+const gitRef = (res: ResourceInput) => ('source' in res.ref && res.ref.source === 'git' ? res.ref : null);
+
+/** Git 地址里的主机（https://host/… 或 git@host:…）。 */
+export function gitHost(url: string): string {
+  return (/^[a-z+]+:\/\/(?:[^@/]+@)?([^/:]+)/i.exec(url) ?? /^(?:[^@/]+@)?([^:/]+):/.exec(url))?.[1] ?? '';
+}
+
+/** 没填名称时的卡片标题：Git 取仓库名，SSH 取最后一级目录，上传 / 空目录没有（用类型名）。 */
+export function resourceTitle(res: ResourceInput): string {
+  if (res.label) return res.label;
+  const git = gitRef(res);
+  if (git) return git.git_url.replace(/\/+$/, '').replace(/\.git$/, '').split(/[/:]/).pop() ?? '';
+  if (res.kind === 'ssh' && 'dir' in res.ref) return res.ref.dir.replace(/\/+$/, '').split('/').pop() ?? '';
+  return '';
+}
+
+/**
+ * 这个资源最近一次「准备工作环境」失败的运行（服务端不按资源记拉取结果，这里近似）：
+ * 只看项目里各任务最近一次失败、原因是 environment_prepare_failed 的运行，报错原文里出现这个资源的
+ * Git 地址（去掉结尾 .git）、或「Could not resolve host: <这个资源的主机>」、或 SSH 目录，就算它。
+ */
+export function resourceFailure(res: ResourceInput, runs: TeamRun[]): TeamRun | undefined {
+  const git = gitRef(res);
+  const matches = (error: string) => {
+    if (git) {
+      const host = gitHost(git.git_url);
+      const resolve = /could not resolve host(?:name)?[:\s]+([^\s'":]+)/i.exec(error)?.[1];
+      return error.includes(git.git_url.replace(/\.git$/, '')) || (!!host && resolve === host);
+    }
+    return res.kind === 'ssh' && 'dir' in res.ref && !!res.ref.dir && error.includes(res.ref.dir);
+  };
+  return runs
+    .filter((r) => r.failure_reason === 'environment_prepare_failed' && r.error && matches(r.error))
+    .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))[0];
+}

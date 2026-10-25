@@ -61,9 +61,10 @@
     "descriptionHint": "プロジェクトのコンテキストとして、このプロジェクト内のすべての実行でデジタル社員に渡されます。",
     "noDescription": "説明はありません",
     "notFound": "プロジェクトが存在しないか、削除されました。",
-    "renameHint": "クリックして名前を変更",
     "failedRuns_one": "{{count}} 件のタスクの実行に失敗",
-    "failedRuns_other": "{{count}} 件のタスクの実行に失敗"
+    "failedRuns_other": "{{count}} 件のタスクの実行に失敗",
+    "showProperties": "プロパティを表示",
+    "hideProperties": "プロパティを隠す"
   },
   "resource": {
     "title": "リソース",
@@ -90,14 +91,17 @@
     "dirHint": "リモートマシン上の絶対パス。",
     "label": "名前（任意）",
     "kind": {
-      "git": "AWB · Git",
-      "upload": "AWB · アップロード",
-      "empty": "AWB · 空",
-      "ssh": "SSH"
+      "git": "Git リポジトリ",
+      "upload": "フォルダー",
+      "empty": "空のフォルダー",
+      "ssh": "SSH ディレクトリ"
     },
     "type": "リソースの種類",
     "removeTitle": "リソース「{{name}}」を削除しますか？",
-    "removeHint": "以降の実行ではこのリソースは使われません。元に戻せないため、使う場合は再度追加してください。"
+    "removeHint": "以降の実行ではこのリソースは使われません。元に戻せないため、使う場合は再度追加してください。",
+    "lastFailure": "前回の取得に失敗：{{reason}}",
+    "discard": "このリソースを削除",
+    "done": "完了"
   },
   "mode": {
     "worktree": "並列",
@@ -108,5 +112,11 @@
   "create": {
     "titlePlaceholder": "プロジェクト名",
     "descriptionPlaceholder": "このプロジェクトで何を達成しますか？"
+  },
+  "failure": {
+    "resolveHost": "ホストを解決できません（{{host}}）",
+    "auth": "アクセス権がありません",
+    "notFound": "リポジトリが見つからないかアクセス権がありません",
+    "timeout": "接続がタイムアウトしました"
   }
 }

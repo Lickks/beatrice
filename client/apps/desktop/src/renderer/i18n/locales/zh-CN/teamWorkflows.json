@@ -4,7 +4,7 @@
     "save": "保存",
     "close": "关闭"
   },
-  "defaultName": "Default",
+  "defaultName": "默认工作流",
   "listSeparator": "、",
   "errors": {
     "generic": "操作失败，请重试。",

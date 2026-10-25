@@ -40,6 +40,7 @@ vi.mock('../issues/catalog', async (orig) => ({
 import { ProjectDetailPage } from '../pages/ProjectDetailPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
+import { resourceFailure, resourceTitle, runErrorDetail } from '../projects/model';
 import { ResourceDialog } from '../projects/ResourceDialog';
 
 const PROJECT = {
@@ -76,7 +77,10 @@ function respond(role = 'owner', extra: Record<string, unknown> = {}) {
     // 接口按创建时间倒序：i1 最新一次失败；i2 先失败后又成功，不算
     '/team/v1/spaces/s1/runs?limit=500': [
       { id: 'run3', issue_id: 'i2', status: 'completed', employee_name: 'Eve', failure_reason: null, error: null },
-      { id: 'run2', issue_id: 'i1', status: 'failed', employee_name: 'Eve', failure_reason: 'environment_prepare_failed', error: 'Could not resolve host' },
+      {
+        id: 'run2', issue_id: 'i1', status: 'failed', employee_name: 'Eve', failure_reason: 'environment_prepare_failed',
+        error: "Cloning into 'chip'...\nfatal: unable to access 'https://gitlab.x/chip.git/': Could not resolve host: gitlab.x",
+      },
       { id: 'run1', issue_id: 'i2', status: 'failed', employee_name: 'Eve', failure_reason: 'process_failure', error: null },
     ],
     ...extra,
@@ -210,6 +214,14 @@ describe('ProjectDetailPage', () => {
     expect(screen.getAllByTestId('resource-mode').map((n) => n.textContent)).toEqual(['mode.worktree', 'mode.in_place']);
     expect(screen.getByTitle('https://gitlab.x/chip.git @ main')).toBeTruthy();
     expect(screen.getByTitle('eda1:/data/chip')).toBeTruthy();
+    // 没填名称：标题取仓库名 / 最后一级目录，类型名不带 AWB
+    const [git, ssh] = screen.getAllByTestId('project-resource');
+    expect(within(git).getByTitle('chip').textContent).toBe('chip');
+    expect(within(git).getByText('resource.kind.git')).toBeTruthy();
+    expect(within(ssh).getByTitle('chip').textContent).toBe('chip');
+    // 报错里是这个 Git 仓库的地址：只有它标红，写最近一次拉取失败
+    expect(within(git).getByTestId('resource-failure').textContent).toContain('resource.lastFailure');
+    expect(within(ssh).queryByTestId('resource-failure')).toBeNull();
     expect(screen.getByText('detail.descriptionHint')).toBeTruthy();
     // 普通成员看不到删除
     expect(screen.queryByLabelText('action.deleteProject')).toBeNull();
@@ -217,6 +229,7 @@ describe('ProjectDetailPage', () => {
     // i1 最近一次运行失败，i2 失败后又跑成功了
     fireEvent.click(await screen.findByTestId('project-failed-runs'));
     expect(await screen.findByText('Eve · failure.environment_prepare_failed')).toBeTruthy();
+    expect(screen.getByText('failure.resolveHost')).toBeTruthy();
     expect(screen.queryByText('DRC')).toBeNull();
     fireEvent.click(screen.getByText('RTL'));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');
@@ -235,7 +248,9 @@ describe('ProjectDetailPage', () => {
     respond('owner');
     api.patch.mockImplementation(async (_p: string, body: Record<string, unknown>) => ({ ...PROJECT, ...body }));
     renderAt('/team/s1/projects/p1');
-    fireEvent.click(await screen.findByRole('button', { name: 'Tapeout' }));
+    // 单行省略，悬停看全名
+    expect((await screen.findByRole('button', { name: 'Tapeout' })).getAttribute('title')).toBe('Tapeout');
+    fireEvent.click(screen.getByRole('button', { name: 'Tapeout' }));
     const input = screen.getByLabelText('field.title');
     fireEvent.change(input, { target: { value: 'Tapeout v2' } });
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -259,6 +274,22 @@ describe('ProjectDetailPage', () => {
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/project-resources/r1'));
   });
 
+  it('folds the properties sidebar (remembered), keeping progress and failed runs under the title', async () => {
+    respond('member');
+    localStorage.removeItem('team.project.aside');
+    renderAt('/team/s1/projects/p1');
+    await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
+    expect(screen.queryByTestId('project-summary')).toBeNull();
+    fireEvent.click(screen.getByLabelText('detail.hideProperties'));
+    expect(screen.queryByTestId('project-resource')).toBeNull();
+    expect(screen.getByTestId('project-summary')).toBeTruthy();
+    expect(await screen.findByTestId('project-failed-runs')).toBeTruthy();
+    expect(localStorage.getItem('team.project.aside')).toBe('0');
+    fireEvent.click(screen.getByLabelText('detail.showProperties'));
+    await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
+    expect(localStorage.getItem('team.project.aside')).toBe('1');
+  });
+
   it('lets owners delete after confirming', async () => {
     respond('owner');
     api.del.mockResolvedValue({ deleted: true });
@@ -280,7 +311,9 @@ describe('CreateProjectDialog', () => {
     const form = screen.getByRole('group', { name: 'resource.add' });
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     fireEvent.change(within(form).getByLabelText('resource.gitUrl'), { target: { value: 'https://gitlab.x/chip.git' } });
-    fireEvent.click(within(form).getByText('action.save'));
+    // 内嵌表单的按钮和对话框底部的「取消 / 创建」分开叫
+    expect(within(form).getByText('resource.discard')).toBeTruthy();
+    fireEvent.click(within(form).getByText('resource.done'));
     await waitFor(() => expect(screen.queryByRole('group', { name: 'resource.add' })).toBeNull());
     expect(screen.getByTitle('https://gitlab.x/chip.git')).toBeTruthy();
     fireEvent.click(screen.getByText('action.create'));
@@ -341,5 +374,43 @@ describe('ResourceDialog', () => {
         ref: { host_id: 'eda1', dir: '/data/chip', host_label: 'Eve · eve@10.0.0.5' },
       }),
     );
+  });
+});
+
+describe('project resource helpers', () => {
+  const t = (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k);
+  const git = (git_url: string, label = '') => ({ kind: 'awb' as const, ref: { source: 'git' as const, git_url }, label });
+  const run = (error: string, extra: Record<string, unknown> = {}) =>
+    ({ id: 'r', issue_id: 'i', status: 'failed', failure_reason: 'environment_prepare_failed', error, created_at: '2026-10-01', ...extra }) as never;
+
+  it('titles a resource by its label, else the repo or directory name', () => {
+    expect(resourceTitle(git('https://gitlab.x/acc/acc-ux-trial.git'))).toBe('acc-ux-trial');
+    expect(resourceTitle(git('git@gitlab.x:acc/app.git'))).toBe('app');
+    expect(resourceTitle(git('https://gitlab.x/acc/app.git', '主仓库'))).toBe('主仓库');
+    expect(resourceTitle({ kind: 'ssh', ref: { host_id: 'h', dir: '/srv/acc-demo/' } })).toBe('acc-demo');
+    expect(resourceTitle({ kind: 'awb', ref: { source: 'empty' } })).toBe('');
+  });
+
+  it('turns git errors into a short reason', () => {
+    expect(runErrorDetail("fatal: unable to access 'https://a.invalid/x.git/': Could not resolve host: a.invalid", t)).toBe(
+      'failure.resolveHost:{"host":"a.invalid"}',
+    );
+    expect(runErrorDetail('ssh: Could not resolve hostname b.invalid: Name or service not known', t)).toBe('failure.resolveHost:{"host":"b.invalid"}');
+    expect(runErrorDetail('remote: HTTP Basic: Access denied\nfatal: Authentication failed for x', t)).toBe('failure.auth');
+    expect(runErrorDetail("Cloning into 'x'...\nfatal: something odd happened\n", t)).toBe('something odd happened');
+    expect(runErrorDetail(null, t)).toBe('');
+  });
+
+  it('pins a prepare failure on the resource whose url or host the error names', () => {
+    const broken = git('https://a.invalid/acc/broken.git');
+    const ok = git('https://gitlab.x/acc/ok.git');
+    const resolve = run("fatal: unable to access 'https://a.invalid/acc/broken.git/': Could not resolve host: a.invalid");
+    expect(resourceFailure(broken, [resolve])).toBe(resolve);
+    expect(resourceFailure(ok, [resolve])).toBeUndefined();
+    const notFound = run("fatal: repository 'https://gitlab.x/acc/ok/' not found");
+    expect(resourceFailure(ok, [notFound])).toBe(notFound);
+    // 别的失败原因（数字员工自己出错）不算到资源头上
+    expect(resourceFailure(broken, [run('Could not resolve host: a.invalid', { failure_reason: 'agent_error.unknown' })])).toBeUndefined();
+    expect(resourceFailure({ kind: 'ssh', ref: { host_id: 'h', dir: '/srv/x' } }, [run('cd: /srv/x: No such file or directory')])).toBeTruthy();
   });
 });

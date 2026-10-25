@@ -61,9 +61,10 @@
     "descriptionHint": "Provided to digital employees as project context on every run in this project.",
     "noDescription": "No description",
     "notFound": "This project does not exist or was deleted.",
-    "renameHint": "Click to rename",
     "failedRuns_one": "{{count}} issue failed to run",
-    "failedRuns_other": "{{count}} issues failed to run"
+    "failedRuns_other": "{{count}} issues failed to run",
+    "showProperties": "Show properties",
+    "hideProperties": "Hide properties"
   },
   "resource": {
     "title": "Resources",
@@ -90,14 +91,17 @@
     "dirHint": "Absolute path on the remote machine.",
     "label": "Label (optional)",
     "kind": {
-      "git": "AWB · Git",
-      "upload": "AWB · Upload",
-      "empty": "AWB · Empty",
-      "ssh": "SSH"
+      "git": "Git repo",
+      "upload": "Folder",
+      "empty": "Empty folder",
+      "ssh": "SSH folder"
     },
     "type": "Resource type",
     "removeTitle": "Remove resource \"{{name}}\"?",
-    "removeHint": "Future runs no longer get this resource. This cannot be undone; add it again to use it."
+    "removeHint": "Future runs no longer get this resource. This cannot be undone; add it again to use it.",
+    "lastFailure": "Last fetch failed: {{reason}}",
+    "discard": "Remove this resource",
+    "done": "Done"
   },
   "mode": {
     "worktree": "Parallel",
@@ -108,5 +112,11 @@
   "create": {
     "titlePlaceholder": "Project name",
     "descriptionPlaceholder": "What should this project achieve?"
+  },
+  "failure": {
+    "resolveHost": "Can't resolve host ({{host}})",
+    "auth": "No access",
+    "notFound": "Repository not found or no access",
+    "timeout": "Connection timed out"
   }
 }

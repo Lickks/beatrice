@@ -4,7 +4,7 @@
     "save": "保存",
     "close": "關閉"
   },
-  "defaultName": "Default",
+  "defaultName": "預設工作流程",
   "listSeparator": "、",
   "errors": {
     "generic": "操作失敗，請重試。",

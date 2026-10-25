@@ -29,7 +29,7 @@ import { ActorAvatar } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { ProgressBar } from '../projects/controls';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
-import { ProjectStatusIcon } from '../projects/pickers';
+import { ProjectIcon, ProjectStatusIcon } from '../projects/pickers';
 import { type TeamProject, actorName, canDeleteProject, usePinnedProjects, useSpaceActors } from '../projects/model';
 
 /** 表格宽度不到这些值时收起次要列 */
@@ -204,7 +204,9 @@ export function ProjectsPage() {
                         >
                           <td className="w-full max-w-0 py-2 pr-2">
                             <span className="flex min-w-0 items-center gap-2">
-                              <span className="w-5 shrink-0 text-center">{p.icon || '📁'}</span>
+                              <span className="flex w-5 shrink-0 justify-center">
+                                <ProjectIcon value={p.icon} />
+                              </span>
                               {renaming === p.id ? (
                                 <RenameInput initial={p.title} label={t('field.title')} onDone={(title) => void rename(p, title)} />
                               ) : (

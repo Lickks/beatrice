@@ -1,9 +1,10 @@
 /**
- * 项目详情（照 Multica project-detail）：顶栏是「项目」（点回列表，不重复项目名）+ 置顶 / 删除图标按钮；主栏是图标按钮 + 大号标题（点了才编辑）
- * 和项目内任务（任务页同一个 IssuesView，限定本项目，默认看板，显示配置按项目单存）；
- * 右栏卡片：属性（状态、优先级、负责人、起止日期、工作流）、进度（含「N 条任务运行失败」）、描述（进执行上下文）、资源。
+ * 项目详情（照 Multica project-detail）：顶栏是「项目」（点回列表，不重复项目名）+ 置顶 / 删除 / 属性栏开关；主栏是图标按钮 + 单行大号标题
+ * （超长省略、悬停看全名、点了才编辑）和项目内任务（任务页同一个 IssuesView，限定本项目，默认看板，显示配置按项目单存）；
+ * 右栏卡片：属性（状态、优先级、负责人、起止日期、工作流）、进度（含「N 条任务运行失败」和具体原因）、描述（进执行上下文）、资源（拉取失败的标红）。
+ * 属性栏可以收起给看板让宽度（照 Multica 的 PanelRight，记住开合）；收起时标题下面留进度和「N 条任务运行失败」。
  */
-import { AlertCircle, Pin, Trash2 } from 'lucide-react';
+import { AlertCircle, PanelRight, Pin, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -14,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Textarea } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { TeamPage } from '../components/TeamPage';
@@ -31,6 +33,8 @@ import {
   canDeleteProject,
   leadKey,
   parseLeadKey,
+  resourceFailure,
+  runErrorDetail,
   useFailedRuns,
   usePinnedProjects,
   useSpaceActors,
@@ -40,6 +44,16 @@ import { ResourcesSection } from '../projects/ResourcesSection';
 import { ProjectWorkflowRow } from '../workflows/ProjectWorkflowRow';
 
 type ProjectIssue = Pick<TeamIssue, 'id' | 'identifier' | 'title'>;
+
+/** 属性栏开合（所有项目共用一个偏好，照 Multica 记在本机）；默认展开。 */
+const ASIDE_KEY = 'team.project.aside';
+function readAsideOpen(): boolean {
+  try {
+    return localStorage.getItem(ASIDE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
 
 /** 右栏一组：和 Solo 设置页同款不透明圆角卡片。 */
 function Card({ title, extra, children }: { title?: ReactNode; extra?: ReactNode; children: ReactNode }) {
@@ -56,7 +70,7 @@ function Card({ title, extra, children }: { title?: ReactNode; extra?: ReactNode
   );
 }
 
-/** 大号标题：平时是纯文本（长名字整段换行），点一下才变成输入框；回车 / 失焦保存，Esc 放弃。 */
+/** 大号标题：平时是单行纯文本（超长省略，悬停看全名），点一下才变成输入框；回车 / 失焦保存，Esc 放弃。 */
 function ProjectTitle({ title, onSave }: { title: string; onSave: (title: string) => void }) {
   const { t } = useTranslation('teamProjects');
   const [draft, setDraft] = useState<string | null>(null);
@@ -85,8 +99,8 @@ function ProjectTitle({ title, onSave }: { title: string; onSave: (title: string
     <h2 className="min-w-0 flex-1 text-xl font-semibold leading-snug">
       <button
         type="button"
-        title={t('detail.renameHint')}
-        className="-mx-1.5 max-w-full cursor-text break-words rounded-md px-1.5 text-left [overflow-wrap:anywhere] hover:bg-[var(--surface-hover)]"
+        title={title}
+        className="-mx-1.5 block max-w-full cursor-text truncate rounded-md px-1.5 text-left hover:bg-[var(--surface-hover)]"
         onClick={() => setDraft(title)}
       >
         {title}
@@ -95,8 +109,18 @@ function ProjectTitle({ title, onSave }: { title: string; onSave: (title: string
   );
 }
 
-/** 「N 条任务运行失败」：点开列出这些任务和失败原因，点一条进任务详情。 */
-function FailedIssues({ issues, runs, onOpen }: { issues: ProjectIssue[]; runs: Map<string, TeamRun>; onOpen: (id: string) => void }) {
+/** 「N 条任务运行失败」：点开列出这些任务、失败原因和报错里的具体原因（如「地址无法解析」），点一条进任务详情。 */
+function FailedIssues({
+  issues,
+  runs,
+  onOpen,
+  className,
+}: {
+  issues: ProjectIssue[];
+  runs: Map<string, TeamRun>;
+  onOpen: (id: string) => void;
+  className?: string;
+}) {
   const { t } = useTranslation('teamProjects');
   const tr = useTranslation('teamRuns').t;
   const failed = issues.filter((i) => runs.has(i.id));
@@ -110,16 +134,17 @@ function FailedIssues({ issues, runs, onOpen }: { issues: ProjectIssue[]; runs: 
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="mt-2 flex items-center gap-1.5 rounded-md text-xs text-[var(--error-fg)] hover:underline"
+          className={cn('flex items-center gap-1.5 rounded-md text-xs text-[var(--error-fg)] hover:underline', className)}
           data-testid="project-failed-runs"
         >
           <AlertCircle size={13} />
           {t('detail.failedRuns', { count: failed.length })}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="z-[10001] w-72 p-1">
+      <PopoverContent align="start" className="z-[10001] w-80 p-1">
         {failed.map((issue) => {
           const run = runs.get(issue.id)!;
+          const detail = runErrorDetail(run.error, t);
           return (
             <button
               key={issue.id}
@@ -131,9 +156,14 @@ function FailedIssues({ issues, runs, onOpen }: { issues: ProjectIssue[]; runs: 
                 <span className="shrink-0 text-xs tabular-nums text-[var(--text-secondary)]">{issue.identifier}</span>
                 <span className="min-w-0 truncate">{issue.title}</span>
               </span>
-              <span className="w-full truncate text-xs text-[var(--error-fg)]" title={run.error ?? undefined}>
+              <span className="w-full truncate text-xs text-[var(--error-fg)]">
                 {run.employee_name} · {reason(run)}
               </span>
+              {detail && (
+                <span className="line-clamp-2 w-full break-words text-xs text-[var(--text-secondary)]" title={run.error ?? undefined}>
+                  {detail}
+                </span>
+              )}
             </button>
           );
         })}
@@ -160,7 +190,18 @@ export function ProjectDetailPage() {
   const [description, setDescription] = useState('');
   const [error, setError] = useState('');
   const [missing, setMissing] = useState(false);
+  const [asideOpen, setAsideOpen] = useState(readAsideOpen);
   const fixed = useMemo(() => ({ project: [projectId] }), [projectId]);
+  const projectFailed = useMemo(() => issues.flatMap((i) => failedRuns.get(i.id) ?? []), [issues, failedRuns]);
+  const toggleAside = () => {
+    const next = !asideOpen;
+    setAsideOpen(next);
+    try {
+      localStorage.setItem(ASIDE_KEY, next ? '1' : '0');
+    } catch {
+      // 存不下就只管这一次
+    }
+  };
 
   const loadProject = useCallback(() => {
     teamApi
@@ -303,7 +344,7 @@ export function ProjectDetailPage() {
       </Card>
       <Card title={t('field.progress')}>
         <ProgressBar done={project.done_count} total={project.issue_count} wide />
-        <FailedIssues issues={issues} runs={failedRuns} onOpen={openIssue} />
+        <FailedIssues issues={issues} runs={failedRuns} onOpen={openIssue} className="mt-2" />
       </Card>
       <Card
         title={t('field.description')}
@@ -350,6 +391,7 @@ export function ProjectDetailPage() {
           spaceId={spaceId}
           projectId={projectId}
           resources={resources}
+          failedRuns={projectFailed}
           onChanged={() => {
             loadResources();
             loadProject();
@@ -392,9 +434,26 @@ export function ProjectDetailPage() {
                 <Trash2 size={14} />
               </Button>
             )}
+            <Button
+              variant="secondary"
+              tone="quiet"
+              size="sm"
+              compact
+              className="relative"
+              aria-label={asideOpen ? t('detail.hideProperties') : t('detail.showProperties')}
+              title={asideOpen ? t('detail.hideProperties') : t('detail.showProperties')}
+              aria-pressed={asideOpen}
+              onClick={toggleAside}
+            >
+              <PanelRight size={14} />
+              {/* 收起时有资源拉取失败，开关上点个红点 */}
+              {!asideOpen && resources.some((r) => resourceFailure(r, projectFailed)) && (
+                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--error-fg)]" />
+              )}
+            </Button>
           </>
         }
-        aside={aside}
+        aside={asideOpen ? aside : undefined}
       >
         <div className="flex h-full flex-col">
           <div className="flex shrink-0 items-start gap-2 px-5 pb-2 pt-4">
@@ -403,6 +462,14 @@ export function ProjectDetailPage() {
               <ProjectTitle title={project.title} onSave={(title) => void update({ title })} />
             </div>
           </div>
+          {!asideOpen && (
+            <div className="flex shrink-0 items-center gap-4 px-5 pb-2" data-testid="project-summary">
+              <div className="w-48">
+                <ProgressBar done={project.done_count} total={project.issue_count} wide />
+              </div>
+              <FailedIssues issues={issues} runs={failedRuns} onOpen={openIssue} />
+            </div>
+          )}
           {error && <p className="px-5 pb-1 text-sm text-[var(--error-fg)]">{error}</p>}
           <div className="min-h-0 flex-1">
             <IssuesView

@@ -61,9 +61,10 @@
     "descriptionHint": "會作為專案上下文提供給數位員工，專案內的每次執行都會帶上。",
     "noDescription": "暫無描述",
     "notFound": "專案不存在或已被刪除。",
-    "renameHint": "點擊修改名稱",
     "failedRuns_one": "{{count}} 個任務執行失敗",
-    "failedRuns_other": "{{count}} 個任務執行失敗"
+    "failedRuns_other": "{{count}} 個任務執行失敗",
+    "showProperties": "展開屬性欄",
+    "hideProperties": "收合屬性欄"
   },
   "resource": {
     "title": "資源",
@@ -90,14 +91,17 @@
     "dirHint": "遠端機器上的絕對路徑。",
     "label": "名稱（選填）",
     "kind": {
-      "git": "AWB · Git",
-      "upload": "AWB · 上傳",
-      "empty": "AWB · 空目錄",
-      "ssh": "SSH"
+      "git": "Git 倉庫",
+      "upload": "資料夾",
+      "empty": "空目錄",
+      "ssh": "SSH 目錄"
     },
     "type": "資源類型",
     "removeTitle": "移除資源「{{name}}」？",
-    "removeHint": "之後的執行不再帶上這個資源。移除後無法復原，要用就重新新增。"
+    "removeHint": "之後的執行不再帶上這個資源。移除後無法復原，要用就重新新增。",
+    "lastFailure": "最近一次拉取失敗：{{reason}}",
+    "discard": "移除此資源",
+    "done": "完成"
   },
   "mode": {
     "worktree": "並行",
@@ -108,5 +112,11 @@
   "create": {
     "titlePlaceholder": "專案名稱",
     "descriptionPlaceholder": "這個專案要做成什麼？"
+  },
+  "failure": {
+    "resolveHost": "位址無法解析（{{host}}）",
+    "auth": "沒有存取權限",
+    "notFound": "倉庫不存在或沒有權限",
+    "timeout": "連線逾時"
   }
 }

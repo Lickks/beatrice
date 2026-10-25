@@ -61,9 +61,10 @@
     "descriptionHint": "会作为项目上下文提供给数字员工，项目内的每次执行都会带上。",
     "noDescription": "暂无描述",
     "notFound": "项目不存在或已被删除。",
-    "renameHint": "点击修改名称",
     "failedRuns_one": "{{count}} 条任务运行失败",
-    "failedRuns_other": "{{count}} 条任务运行失败"
+    "failedRuns_other": "{{count}} 条任务运行失败",
+    "showProperties": "展开属性栏",
+    "hideProperties": "收起属性栏"
   },
   "resource": {
     "title": "资源",
@@ -90,14 +91,17 @@
     "dirHint": "远程机器上的绝对路径。",
     "label": "名称（可选）",
     "kind": {
-      "git": "AWB · Git",
-      "upload": "AWB · 上传",
-      "empty": "AWB · 空目录",
-      "ssh": "SSH"
+      "git": "Git 仓库",
+      "upload": "文件夹",
+      "empty": "空目录",
+      "ssh": "SSH 目录"
     },
     "type": "资源类型",
     "removeTitle": "移除资源「{{name}}」？",
-    "removeHint": "之后的运行不再带上这个资源。移除后不能恢复，要用就重新添加。"
+    "removeHint": "之后的运行不再带上这个资源。移除后不能恢复，要用就重新添加。",
+    "lastFailure": "最近一次拉取失败：{{reason}}",
+    "discard": "移除此资源",
+    "done": "完成"
   },
   "mode": {
     "worktree": "并行",
@@ -108,5 +112,11 @@
   "create": {
     "titlePlaceholder": "项目名称",
     "descriptionPlaceholder": "这个项目要做成什么？"
+  },
+  "failure": {
+    "resolveHost": "地址无法解析（{{host}}）",
+    "auth": "没有访问权限",
+    "notFound": "仓库不存在或没有权限",
+    "timeout": "连接超时"
   }
 }

@@ -61,9 +61,10 @@
     "descriptionHint": "프로젝트 컨텍스트로서 이 프로젝트의 모든 실행에서 디지털 직원에게 전달됩니다.",
     "noDescription": "설명 없음",
     "notFound": "프로젝트가 없거나 삭제되었습니다.",
-    "renameHint": "클릭하여 이름 변경",
     "failedRuns_one": "작업 {{count}}개 실행 실패",
-    "failedRuns_other": "작업 {{count}}개 실행 실패"
+    "failedRuns_other": "작업 {{count}}개 실행 실패",
+    "showProperties": "속성 표시",
+    "hideProperties": "속성 숨기기"
   },
   "resource": {
     "title": "리소스",
@@ -90,14 +91,17 @@
     "dirHint": "원격 머신의 절대 경로.",
     "label": "이름 (선택)",
     "kind": {
-      "git": "AWB · Git",
-      "upload": "AWB · 업로드",
-      "empty": "AWB · 빈 폴더",
-      "ssh": "SSH"
+      "git": "Git 저장소",
+      "upload": "폴더",
+      "empty": "빈 폴더",
+      "ssh": "SSH 디렉터리"
     },
     "type": "리소스 유형",
     "removeTitle": "리소스 \"{{name}}\"을(를) 제거할까요?",
-    "removeHint": "이후 실행에는 이 리소스가 포함되지 않습니다. 되돌릴 수 없으니 필요하면 다시 추가하세요."
+    "removeHint": "이후 실행에는 이 리소스가 포함되지 않습니다. 되돌릴 수 없으니 필요하면 다시 추가하세요.",
+    "lastFailure": "최근 가져오기 실패: {{reason}}",
+    "discard": "이 리소스 제거",
+    "done": "완료"
   },
   "mode": {
     "worktree": "병렬",
@@ -108,5 +112,11 @@
   "create": {
     "titlePlaceholder": "프로젝트 이름",
     "descriptionPlaceholder": "이 프로젝트로 무엇을 이루려 하나요?"
+  },
+  "failure": {
+    "resolveHost": "호스트를 확인할 수 없음({{host}})",
+    "auth": "접근 권한 없음",
+    "notFound": "저장소가 없거나 권한 없음",
+    "timeout": "연결 시간 초과"
   }
 }

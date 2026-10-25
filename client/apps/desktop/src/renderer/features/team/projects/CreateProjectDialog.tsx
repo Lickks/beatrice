@@ -1,6 +1,7 @@
 /**
- * 新建项目（照 Multica 建项目对话框，版式和「新建任务」一致）：图标按钮 + 大号名称、描述，
- * 一行属性按钮（状态、优先级、负责人、起止日期），资源直接在对话框里添加（不再叠第二层弹窗）。
+ * 新建项目（照 Multica 建项目对话框，遮罩、宽度、标题区、底栏和「新建任务」一致）：图标按钮 + 大号名称、描述，
+ * 一行属性按钮（状态、优先级、负责人、起止日期），资源直接在对话框里添加（不再叠第二层弹窗；
+ * 内嵌表单的按钮叫「移除此资源 / 完成」，和底部「取消 / 创建」分开）。Ctrl/⌘ + 回车创建。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { Plus, X } from 'lucide-react';
@@ -14,10 +15,12 @@ import { Textarea } from '@/components/ui/input';
 import { teamApi } from '../api';
 import { DialogHeader } from '../issues/DialogHeader';
 import { DateChip } from '../issues/pickers';
-import { MiddleTruncate } from './controls';
+import { WrapPath } from './controls';
 import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from './pickers';
-import { type Actor, type ProjectPriority, type ProjectStatus, type ResourceInput, type TeamProject, parseLeadKey } from './model';
+import { type Actor, type ProjectPriority, type ProjectStatus, type ResourceInput, type TeamProject, parseLeadKey, resourceTitle } from './model';
 import { ModeBadge, ResourceForm, resourceSummary } from './ResourceDialog';
+
+const SUBMIT_KEYS = window.electronAPI?.platform === 'darwin' ? '⌘ ↵' : 'Ctrl ↵';
 
 export function CreateProjectDialog({
   open,
@@ -91,11 +94,14 @@ export function CreateProjectDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
         <Dialog.Content
-          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[85vh] w-[640px] max-w-[calc(100vw-32px)] flex-col"
+          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[80vh] w-[760px] max-w-[calc(100vw-32px)] flex-col"
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit();
+          }}
         >
-          <DialogHeader title={t('page.new')} />
+          <DialogHeader title={t('page.new')} subtitle={t('page.emptyHint')} />
           <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-6 pb-3">
             <div className="flex items-center gap-2">
               <ProjectIconPicker value={icon} onChange={setIcon} />
@@ -132,10 +138,16 @@ export function CreateProjectDialog({
               <ul className="space-y-1">
                 {resources.map((res, i) => {
                   const { kind, detail } = resourceSummary(res, t);
+                  const title = resourceTitle(res);
                   return (
                     <li key={i} className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] px-2.5 py-1.5 text-sm">
-                      <span className="shrink-0 text-xs text-[var(--text-secondary)]">{kind}</span>
-                      <MiddleTruncate text={detail} className="flex-1 font-mono text-xs" />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          {title && <span className="truncate font-medium">{title}</span>}
+                          <span className="shrink-0 text-xs text-[var(--text-secondary)]">{kind}</span>
+                        </span>
+                        {detail && detail !== title && <WrapPath text={detail} className="font-mono text-xs text-[var(--text-secondary)]" />}
+                      </span>
                       <ModeBadge input={res} />
                       <button
                         type="button"
@@ -156,6 +168,8 @@ export function CreateProjectDialog({
                   spaceId={spaceId}
                   onSubmit={async (input) => setResources((list) => [...list, input])}
                   onDone={() => setAddingResource(false)}
+                  cancelLabel={t('resource.discard')}
+                  submitLabel={t('resource.done')}
                 />
               </div>
             )}
@@ -169,11 +183,21 @@ export function CreateProjectDialog({
           </div>
           <div className="flex shrink-0 items-center justify-end gap-2 px-5 pb-4 pt-2">
             {error && <span className="mr-auto text-xs text-[var(--error-fg)]">{error}</span>}
-            <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
+            <Button variant="secondary" size="md" onClick={() => onOpenChange(false)}>
               {t('action.cancel')}
             </Button>
-            <Button variant="cta" size="sm" disabled={!title.trim() || busy} loading={busy} onClick={() => void submit()}>
-              {t('action.create')}
+            <Button
+              variant="cta"
+              size="md"
+              aria-label={t('action.create')}
+              disabled={!title.trim() || busy}
+              loading={busy}
+              onClick={() => void submit()}
+            >
+              <span>{t('action.create')}</span>
+              <kbd aria-hidden className="rounded border border-current/50 px-1 font-sans text-[11px] opacity-90">
+                {SUBMIT_KEYS}
+              </kbd>
             </Button>
           </div>
         </Dialog.Content>
