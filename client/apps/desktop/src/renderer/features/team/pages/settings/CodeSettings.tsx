@@ -21,9 +21,9 @@ import { TeamApiError, teamApi } from '../../api';
 import { useTeamEvents } from '../../events';
 import type { TeamStatus } from '../../issues/types';
 import { useTeamSpaceId } from '../../nav';
-import { NativeSelect } from '../../projects/controls';
 import { useSpace } from '../../spaces/useSpace';
 import type { VcsConnection } from '../../vcs/types';
+import { TeamSelect } from './TeamSelect';
 
 /** 合并能改到的分类与其内置状态；blocked 不算（合并不会把任务阻塞）。 */
 const TARGET_CATEGORIES = [
@@ -259,24 +259,17 @@ export function CodeSettings() {
               <div className="text-13 font-medium">{t('code.mergeStatus')}</div>
               <div className="mt-0.5 text-12 text-muted-foreground">{t('code.mergeStatusDesc')}</div>
             </div>
-            <NativeSelect
+            <TeamSelect
               className="w-44"
-              aria-label={t('code.mergeStatus')}
+              ariaLabel={t('code.mergeStatus')}
               value={mergeValue}
               disabled={!canManage || busy !== null}
-              onChange={(e) => e.target.value !== mergeValue && void saveSettings({ pr_merge_status: e.target.value })}
-            >
-              <option value="none">{t('code.mergeNone')}</option>
-              {groups.map((g) => (
-                <optgroup key={g.category} label={t(`code.category.${g.category}`)}>
-                  {g.options.map((o) => (
-                    <option key={o.key} value={o.key}>
-                      {o.name}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </NativeSelect>
+              onValueChange={(v) => v !== mergeValue && void saveSettings({ pr_merge_status: v })}
+              options={[
+                { value: 'none', label: t('code.mergeNone') },
+                ...groups.flatMap((g) => g.options.map((o) => ({ value: o.key, label: o.name, group: t(`code.category.${g.category}`) }))),
+              ]}
+            />
           </div>
         </div>
       </Section>

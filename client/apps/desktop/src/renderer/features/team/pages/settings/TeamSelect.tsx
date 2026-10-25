@@ -20,18 +20,38 @@ export function TeamSelect<V extends string>({
   id?: string;
   value: V;
   onValueChange: (value: V) => void;
-  options: { value: V; label: string }[];
+  /** 给了 group 的按出现顺序分组，组名做小标题（替原生 optgroup） */
+  options: { value: V; label: string; group?: string }[];
   ariaLabel: string;
   disabled?: boolean;
   className?: string;
   /** sm 跟 28px 高的分段控件并排用 */
   size?: 'sm' | 'md';
 }) {
+  const item = (o: { value: V; label: string }) => (
+    <Select.Item
+      key={o.value}
+      value={o.value}
+      title={o.label}
+      data-value={o.value}
+      className={cn(
+        'flex h-9 w-full cursor-pointer select-none items-center justify-between gap-3 rounded-[8px] px-3 text-left text-13 outline-none transition-colors',
+        'text-[var(--settings-input-text)] data-[highlighted]:bg-[var(--settings-menu-bg-hover)]',
+        'data-[state=checked]:bg-[var(--settings-menu-bg-selected)] data-[state=checked]:text-[var(--settings-menu-text-selected)]',
+      )}
+    >
+      <Select.ItemText className="min-w-0 truncate">{o.label}</Select.ItemText>
+      <Select.ItemIndicator>
+        <Check size={16} className="shrink-0 text-[var(--settings-theme-icon-active)]" />
+      </Select.ItemIndicator>
+    </Select.Item>
+  );
   return (
     <Select.Root value={value} onValueChange={(v) => onValueChange(v as V)} disabled={disabled}>
       <Select.Trigger
         id={id}
         aria-label={ariaLabel}
+        data-value={value}
         className={cn(
           'flex max-w-full shrink-0 items-center justify-between gap-2 rounded-full border px-3 text-13 outline-none transition-colors',
           size === 'sm' ? 'h-7' : 'h-9',
@@ -59,26 +79,30 @@ export function TeamSelect<V extends string>({
           )}
         >
           <Select.Viewport className="flex flex-col gap-[2px]">
-            {options.map((o) => (
-              <Select.Item
-                key={o.value}
-                value={o.value}
-                title={o.label}
-                className={cn(
-                  'flex h-9 w-full cursor-pointer select-none items-center justify-between gap-3 rounded-[8px] px-3 text-left text-13 outline-none transition-colors',
-                  'text-[var(--settings-input-text)] data-[highlighted]:bg-[var(--settings-menu-bg-hover)]',
-                  'data-[state=checked]:bg-[var(--settings-menu-bg-selected)] data-[state=checked]:text-[var(--settings-menu-text-selected)]',
-                )}
-              >
-                <Select.ItemText className="min-w-0 truncate">{o.label}</Select.ItemText>
-                <Select.ItemIndicator>
-                  <Check size={16} className="shrink-0 text-[var(--settings-theme-icon-active)]" />
-                </Select.ItemIndicator>
-              </Select.Item>
-            ))}
+            {groupsOf(options).map(([group, items]) =>
+              group ? (
+                <Select.Group key={group}>
+                  <Select.Label className="px-3 pb-1 pt-2 text-12 text-[var(--text-tertiary)]">{group}</Select.Label>
+                  {items.map(item)}
+                </Select.Group>
+              ) : (
+                items.map(item)
+              ),
+            )}
           </Select.Viewport>
         </Select.Content>
       </Select.Portal>
     </Select.Root>
   );
+}
+
+/** 相邻同组的选项归在一起；没有 group 的单独成段、不出小标题。 */
+function groupsOf<T extends { group?: string }>(options: T[]): [string | undefined, T[]][] {
+  const out: [string | undefined, T[]][] = [];
+  for (const o of options) {
+    const last = out[out.length - 1];
+    if (last && last[0] === o.group) last[1].push(o);
+    else out.push([o.group, [o]]);
+  }
+  return out;
 }
