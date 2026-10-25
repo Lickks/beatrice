@@ -1,4 +1,4 @@
-// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271。
+// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277、D-278。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -190,3 +190,66 @@ test(acc.case('D-271', '看板卡片底部是负责人全名、空列也在、�
   await page.locator('body').press('Escape');
   await bar.waitFor({ state: 'detached' });
 });
+
+test(acc.case('D-277', '新建任务的描述：「- 」变成项目符号、没有「预览」；建好后留在原页面提示「已创建 · 查看」'), async () => {
+  const space = await createSpace();
+  await go(page, `#/team/${space.id}/issues`);
+  const before = page.url();
+  // 左侧导航的「新建任务」（命令面板同一个弹窗）
+  await press(page.getByRole('complementary', { name: '团队导航', exact: true }).getByRole('button', { name: '新建任务', exact: true }));
+  const dialog = createDialog();
+  const title = accName('issue');
+  await dialog.getByLabel('标题', { exact: true }).fill(title);
+  const editor = dialog.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
+  await press(editor);
+  await page.keyboard.type('目标：');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('- 写清楚');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('两条');
+  await until(async () => (await editor.locator('ul > li').count()) === 2, '描述里「- 」没有变成两项的项目符号列表');
+  assert.equal(await dialog.getByRole('button', { name: '预览', exact: true }).count(), 0, '还有「预览」开关');
+
+  await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+  const [created] = await until(async () => {
+    const list = await findIssues(space, title);
+    return list.length && list;
+  }, `任务「${title}」没建出来`);
+  assert.equal(created.description, '目标：\n- 写清楚\n- 两条', '存下来的描述不是 Markdown 列表');
+  const toast = page.getByText(`已创建 ${created.identifier}`, { exact: true });
+  await toast.waitFor();
+  assert.equal(page.url(), before, '建好后离开了任务页');
+  await press(page.getByRole('button', { name: '查看', exact: true }));
+  await until(async () => page.url().includes(`/issues/${created.id}`), '点提示里的「查看」没有进入任务详情');
+});
+
+test(acc.case('D-278', '新建任务的草稿：再打开时标题全选、可「丢弃草稿」'), async () => {
+  const space = await createSpace();
+  await go(page, `#/team/${space.id}/issues`);
+  const title = accName('issue');
+  await press(newIssueButton());
+  const input = createDialog().getByLabel('标题', { exact: true });
+  assert.equal(await createDialog().getByRole('button', { name: '丢弃草稿', exact: true }).count(), 0, '没有草稿时也有「丢弃草稿」');
+  await input.fill(title);
+  await page.keyboard.press('Escape');
+  await createDialog().waitFor({ state: 'detached' });
+
+  await press(newIssueButton());
+  await until(async () => (await input.inputValue()) === title, '再打开时草稿标题不在');
+  await until(
+    async () => input.evaluate((el) => el.selectionStart === 0 && el.selectionEnd === el.value.length),
+    '再打开时草稿标题没有全选',
+  );
+  await page.keyboard.type('换一个');
+  assert.equal(await input.inputValue(), '换一个', '接着打字接在了旧草稿后面');
+  await press(createDialog().getByRole('button', { name: '丢弃草稿', exact: true }));
+  assert.equal(await input.inputValue(), '', '丢弃草稿后标题没清空');
+  await createDialog().getByRole('button', { name: '丢弃草稿', exact: true }).waitFor({ state: 'detached' });
+  await page.keyboard.press('Escape');
+  await createDialog().waitFor({ state: 'detached' });
+  await press(newIssueButton());
+  assert.equal(await input.inputValue(), '', '丢弃后再打开又出现了草稿');
+  await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
+});
+

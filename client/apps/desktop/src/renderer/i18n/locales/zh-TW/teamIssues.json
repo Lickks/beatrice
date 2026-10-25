@@ -142,11 +142,10 @@
     "subtitle": "只有標題必填，其餘屬性可以之後再補。",
     "expand": "展開",
     "collapse": "收起",
-    "preview": "預覽",
-    "edit": "編輯",
     "another": "繼續建立",
     "done": "已建立 {{id}}",
-    "open": "查看"
+    "open": "查看",
+    "discardDraft": "捨棄草稿"
   },
   "parent": {
     "none": "無父任務"

@@ -4,10 +4,13 @@
  * 退格整块删；其余是纯文字，Enter 换行、Shift+Enter 软换行。进出都是 Markdown：一段一行，提及是
  * `[@名字](mention://…)`，粘贴 / 插入带结构化提及的 Markdown 时变成 chip。
  *
+ * `lists` 打开后（新建任务的描述用）：行首「- 」「1. 」变成真正的列表（复用 Solo 输入框的列表节点，Enter 续下一项、
+ * 空项 Enter / 退格退出），``` 围起来的代码行用等宽字体；进出仍是 Markdown。
+ *
  *   <CommentEditor ref={editor} initial={md} label="写评论…" onChange={setMd} onTrigger={setTrigger} onKeyDown={keys} />
  *   editor.current?.replace(trigger.from, trigger.to, '[@Eve](mention://employee/e1) ');
  */
-import { Node, type JSONContent } from '@tiptap/core';
+import { Extension, Node, type JSONContent } from '@tiptap/core';
 import Document from '@tiptap/extension-document';
 import HardBreak from '@tiptap/extension-hard-break';
 import History from '@tiptap/extension-history';
@@ -15,10 +18,20 @@ import Paragraph from '@tiptap/extension-paragraph';
 import Placeholder from '@tiptap/extension-placeholder';
 import Text from '@tiptap/extension-text';
 import { Slice, type Fragment, type Node as PMNode } from '@tiptap/pm/model';
-import { TextSelection } from '@tiptap/pm/state';
-import type { EditorView } from '@tiptap/pm/view';
+import { Plugin, TextSelection } from '@tiptap/pm/state';
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type NodeViewProps } from '@tiptap/react';
 import { forwardRef, useImperativeHandle, useRef } from 'react';
+
+import {
+  ComposerBulletList,
+  ComposerListItem,
+  ComposerOrderedList,
+  handleStructuredListBackspace,
+  handleStructuredListBreak,
+} from '@/components/new-chat/ComposerListNodes';
+import { normalizeComposerDocumentJSON } from '@/lib/composerListDocument';
+import { cn } from '@/lib/utils';
 
 import { MENTION_RE, mentionMarkdown, type MentionKind } from '../issues/mentions';
 import { detectSlash } from '../quick-actions/useQuickActionSlash';
@@ -75,9 +88,9 @@ export const TeamMention = Node.create({
   addNodeView: () => ReactNodeViewRenderer(MentionView),
 });
 
-/** Markdown → 编辑器文档：一行一段，结构化提及变成 chip 节点 */
-export function markdownToDoc(md: string): JSONContent {
-  return {
+/** Markdown → 编辑器文档：一行一段，结构化提及变成 chip 节点；`lists` 时行首列表标记变成列表节点 */
+export function markdownToDoc(md: string, lists = false): JSONContent {
+  const doc: JSONContent = {
     type: 'doc',
     content: md.split('\n').map((line) => {
       const content: JSONContent[] = [];
@@ -91,6 +104,27 @@ export function markdownToDoc(md: string): JSONContent {
       return content.length ? { type: 'paragraph', content } : { type: 'paragraph' };
     }),
   };
+  return lists ? normalizeComposerDocumentJSON(doc) : doc;
+}
+
+const isList = (node: PMNode) => node.type.name === 'bulletList' || node.type.name === 'orderedList';
+
+/** 列表节点 → Markdown（`- ` / `1. `，嵌套按标记宽度缩进） */
+function listToMarkdown(list: PMNode, indent: string): string {
+  const lines: string[] = [];
+  const start = Number(list.attrs.start) || 1;
+  list.forEach((item, _offset, index) => {
+    const marker = list.type.name === 'orderedList' ? `${start + index}. ` : '- ';
+    const pad = indent + ' '.repeat(marker.length);
+    let first = true;
+    item.forEach((child) => {
+      if (child.isTextblock) {
+        lines.push((first ? indent + marker : pad) + fragmentToMarkdown(child.content));
+        first = false;
+      } else if (isList(child)) lines.push(listToMarkdown(child, pad));
+    });
+  });
+  return lines.join('\n');
 }
 
 /** 编辑器内容（整篇或复制出去的一段）→ Markdown */
@@ -99,6 +133,7 @@ export function fragmentToMarkdown(fragment: Fragment): string {
   let blocks = 0;
   fragment.forEach((node: PMNode) => {
     if (node.isTextblock) out.push((blocks++ ? '\n' : '') + fragmentToMarkdown(node.content));
+    else if (isList(node)) out.push((blocks++ ? '\n' : '') + listToMarkdown(node, ''));
     else if (node.isText) out.push(node.text ?? '');
     else if (node.type.name === 'hardBreak') out.push('\n');
     else if (node.type.name === MENTION_NODE) out.push(mentionMarkdown(node.attrs.kind, node.attrs.id, node.attrs.label));
@@ -128,12 +163,38 @@ function triggerAt(view: EditorView): ComposerTrigger | null {
   return slash ? { char: '/', query: slash.query, from: $from.start() + slash.from, to: $from.pos } : null;
 }
 
-function insertMarkdown(view: EditorView, from: number, to: number, md: string) {
-  const doc = view.state.schema.nodeFromJSON(markdownToDoc(md));
+function insertMarkdown(view: EditorView, from: number, to: number, md: string, lists = false) {
+  const doc = view.state.schema.nodeFromJSON(markdownToDoc(md, lists));
   const tr = view.state.tr.replace(from, to, new Slice(doc.content, 1, 1));
   tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(to)));
   view.dispatch(tr.scrollIntoView());
 }
+
+const FENCE_RE = /^ {0,3}(```|~~~)/;
+
+/** ``` 围起来的行（含围栏行）用等宽字体：只看顶层段落，围栏不闭合时一直到文末 */
+const CodeFenceLines = Extension.create({
+  name: 'teamCodeFenceLines',
+  addProseMirrorPlugins: () => [
+    new Plugin({
+      props: {
+        decorations: (state) => {
+          const decos: Decoration[] = [];
+          let open = false;
+          state.doc.forEach((node, pos) => {
+            if (node.type.name !== 'paragraph') return;
+            const fence = FENCE_RE.test(node.textContent);
+            if (open || fence) decos.push(Decoration.node(pos, pos + node.nodeSize, { class: 'font-mono text-[13px]' }));
+            if (fence) open = !open;
+          });
+          return DecorationSet.create(state.doc, decos);
+        },
+      },
+    }),
+  ],
+});
+
+const LIST_EXTENSIONS = [ComposerListItem, ComposerBulletList, ComposerOrderedList, CodeFenceLines];
 
 export const CommentEditor = forwardRef<
   CommentEditorHandle,
@@ -146,29 +207,54 @@ export const CommentEditor = forwardRef<
     onTrigger: (trigger: ComposerTrigger | null) => void;
     /** 返回 true 表示处理掉了（弹层选择、发送等） */
     onKeyDown: (event: KeyboardEvent) => boolean;
+    /** 列表和代码行（见文件头） */
+    lists?: boolean;
+    /** 换掉默认的高度和内边距（默认是评论框的样子） */
+    className?: string;
   }
->(function CommentEditor({ initial, label, autoFocus, onChange, onTrigger, onKeyDown }, ref) {
+>(function CommentEditor({ initial, label, autoFocus, onChange, onTrigger, onKeyDown, lists = false, className }, ref) {
   const handlers = useRef({ onChange, onTrigger, onKeyDown });
   handlers.current = { onChange, onTrigger, onKeyDown };
 
   const editor = useEditor({
     autofocus: autoFocus ? 'end' : false,
-    extensions: [Document, Paragraph, Text, HardBreak, History, Placeholder.configure({ placeholder: label }), TeamMention],
-    content: markdownToDoc(initial),
+    extensions: [
+      Document,
+      Paragraph,
+      Text,
+      HardBreak,
+      History,
+      Placeholder.configure({ placeholder: label }),
+      TeamMention,
+      ...(lists ? LIST_EXTENSIONS : []),
+    ],
+    content: markdownToDoc(initial, lists),
     editorProps: {
       attributes: {
         role: 'textbox',
         'aria-multiline': 'true',
         'aria-label': label,
-        class: 'max-h-[40vh] min-h-[72px] w-full overflow-y-auto whitespace-pre-wrap break-words p-3 text-sm outline-none',
+        class: cn(
+          'w-full whitespace-pre-wrap break-words text-sm outline-none',
+          lists && '[&_li>p]:my-0 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5',
+          className ?? 'max-h-[40vh] min-h-[72px] overflow-y-auto p-3',
+        ),
       },
-      handleKeyDown: (_view, event) => handlers.current.onKeyDown(event),
+      handleKeyDown: (view, event) => {
+        if (handlers.current.onKeyDown(event)) return true;
+        if (!lists || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return false;
+        if (event.key === 'Enter' && !event.shiftKey) return handleStructuredListBreak(view);
+        if (event.key === 'Backspace') return handleStructuredListBackspace(view);
+        return false;
+      },
       clipboardTextSerializer: (slice) => fragmentToMarkdown(slice.content),
       handlePaste: (view, event) => {
         const text = event.clipboardData?.getData('text/plain') ?? '';
-        if (!new RegExp(MENTION_RE.source).test(text)) return false;
+        // 带结构化提及的、或（lists 时）带列表行的多行文本按 Markdown 插入；其余交给默认粘贴
+        const listRows = lists && /^\s*([-+*]|\d+[.)])\s/m.test(text);
+        if (!listRows && !new RegExp(MENTION_RE.source).test(text)) return false;
         const { from, to } = view.state.selection;
-        insertMarkdown(view, from, to, text);
+        insertMarkdown(view, from, to, text, lists);
         return true;
       },
     },
@@ -185,7 +271,7 @@ export const CommentEditor = forwardRef<
     () => ({
       replace(from, to, md) {
         if (!editor) return;
-        insertMarkdown(editor.view, from, to, md);
+        insertMarkdown(editor.view, from, to, md, lists);
         editor.view.focus();
       },
       clear() {

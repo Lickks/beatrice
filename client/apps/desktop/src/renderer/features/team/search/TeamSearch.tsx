@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils';
 
 import { qs, teamApi } from '../api';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
+import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import type { StatusCategory } from '../issues/types';
@@ -109,17 +110,12 @@ export function partitionResults(r: SearchResult, query: string) {
 
 const ICON = 'h-4 w-4 shrink-0 text-[var(--text-tertiary)]';
 
-/** 新建任务弹窗，建好进详情（命令面板和左侧导航「新建任务」共用）。 */
+/** 新建任务弹窗，建好提示「已创建 · 查看」、留在当前页（命令面板和左侧导航「新建任务」共用）。 */
 export function NewIssueDialog({ spaceId, onClose }: { spaceId: string; onClose: () => void }) {
-  const navigate = useNavigate();
+  const onCreated = useIssueCreatedToast(spaceId);
   return (
     <IssueCatalogProvider spaceId={spaceId}>
-      <CreateIssueDialog
-        spaceId={spaceId}
-        open
-        onOpenChange={(v) => !v && onClose()}
-        onCreated={(issue) => navigate(teamPath(spaceId, `issues/${issue.id}`))}
-      />
+      <CreateIssueDialog spaceId={spaceId} open onOpenChange={(v) => !v && onClose()} onCreated={onCreated} />
     </IssueCatalogProvider>
   );
 }

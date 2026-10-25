@@ -1,12 +1,15 @@
 /**
- * 新建任务对话框（版式照 Solo「创建自动化」，行为照 Multica create-issue）：标题、描述（Markdown，随内容增高，可预览）、
- * 状态、优先级、负责人、项目、父任务、阶段、日期、标签、附件。右上角展开 / 关闭；底部「继续创建」开关、Ctrl+Enter 创建。
- * 派给数字员工 / 小队且不在 backlog 时，提交前弹「开始 / 暂不开始」。
- * `defaults` 预填（看板某列、子任务的父任务、项目详情的项目）；不带预填打开时恢复上次没提交的草稿（Esc / 关掉不丢）。
+ * 新建任务对话框（版式照 Solo「创建自动化」，行为照 Multica create-issue）：标题、描述（和评论同一个编辑器：「- 」成列表、
+ * 代码行等宽）、状态、优先级、负责人、项目、父任务、阶段、日期、标签、附件。
+ * 标题和描述在同一个滚动区，弹窗随内容长高，到视口 80% 后整体滚；属性行和按钮固定在底部。
+ * 右上角展开 / 关闭；底部「继续创建」开关、Ctrl+Enter 创建。派给数字员工 / 小队且不在 backlog 时，提交前弹「开始 / 暂不开始」。
+ * `defaults` 预填（看板某列、子任务的父任务、项目详情的项目）；不带预填打开时恢复上次没提交的草稿（Esc / 关掉不丢），
+ * 有草稿时标题全选、旁边给「丢弃草稿」，接着打字不会接在旧草稿后面。
+ * 建好后由调用方提示（`useIssueCreatedToast`：「已创建 UX-n · 查看」），留在当前页面。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { GitBranch, Maximize2, Minimize2, X } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { GitBranch, Maximize2, Minimize2 } from 'lucide-react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -17,6 +20,7 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { AttachmentDraft, type UploadedBlob } from './attachments';
 import { useIssueCatalog } from './catalog';
+import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
 import {
   AssigneePicker,
   DateChip,
@@ -62,8 +66,8 @@ const EMPTY: IssueDraft = {
   label_ids: [],
 };
 
-// 预览才用得到 Markdown 渲染器，按需加载，不把它拖进每个引用新建对话框的页面
-const TeamMarkdown = lazy(() => import('./mentions').then((m) => ({ default: m.TeamMarkdown })));
+// 编辑器连带 Markdown 渲染器（提及解析在 mentions 里），按需加载，不拖进每个引用新建对话框的页面（命令面板、侧栏）
+const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
 
 const SUBMIT_KEYS = window.electronAPI?.platform === 'darwin' ? '⌘ ↵' : 'Ctrl ↵';
 
@@ -125,18 +129,42 @@ export function CreateIssueDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
-  const [preview, setPreview] = useState(false);
   const [another, setAnother] = useState(false);
+  /** 打开时恢复了草稿：标题旁给「丢弃草稿」 */
+  const [restored, setRestored] = useState(false);
+  /** 换一份描述（打开、丢弃草稿、继续创建）时重建编辑器 */
+  const [editorKey, setEditorKey] = useState(0);
+  const titleRef = useRef<HTMLInputElement | null>(null);
+  /**
+   * 恢复了草稿要全选标题。弹窗内容比打开晚一拍才挂上（挂上时不会再走这里的 effect），
+   * 所以输入框挂上时和之后每次渲染都看一眼：里面已经是草稿标题了就选中。
+   */
+  const selectTitle = useRef(false);
+  const trySelectTitle = (el: HTMLInputElement | null) => {
+    if (selectTitle.current && el && el.value === draft.title) {
+      selectTitle.current = false;
+      el.select();
+    }
+  };
+  const titleInput = (el: HTMLInputElement | null) => {
+    titleRef.current = el;
+    trySelectTitle(el);
+  };
+  useLayoutEffect(() => trySelectTitle(titleRef.current));
   /** 不带预填打开的才记草稿（子任务、看板某列这类带预填的不覆盖它） */
   const keepDraft = useRef(false);
 
   useEffect(() => {
     if (open) {
       keepDraft.current = !defaults || Object.keys(defaults).length === 0;
-      setDraft(keepDraft.current ? (drafts.get(spaceId) ?? EMPTY) : { ...EMPTY, ...defaults });
+      const saved = keepDraft.current ? drafts.get(spaceId) : undefined;
+      setDraft(saved ?? { ...EMPTY, ...defaults });
+      setRestored(!!saved && !!(saved.title || saved.description));
       setFiles([]);
       setError(null);
-      setPreview(false);
+      setEditorKey((k) => k + 1);
+      // 恢复了草稿就全选标题：直接打字是换掉它，不是接在后面
+      selectTitle.current = !!saved?.title;
     }
     // defaults 只在打开时取一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -149,6 +177,13 @@ export function CreateIssueDialog({
       return next;
     });
   const set = <K extends keyof IssueDraft>(key: K, value: IssueDraft[K]) => update({ [key]: value } as Partial<IssueDraft>);
+  const discard = () => {
+    drafts.delete(spaceId);
+    setDraft({ ...EMPTY, ...defaults });
+    setRestored(false);
+    setEditorKey((k) => k + 1);
+    titleRef.current?.focus();
+  };
 
   const submit = async () => {
     if (!draft.title.trim() || busy) return;
@@ -169,11 +204,13 @@ export function CreateIssueDialog({
       if (suppress) body.suppress_run = true;
       const issue = await teamApi.post<TeamIssue>(`/team/v1/spaces/${spaceId}/issues`, body);
       drafts.delete(spaceId);
+      setRestored(false);
       if (another) {
         // 继续创建：留着属性，清掉标题、描述和附件
         update({ title: '', description: '' });
         setFiles([]);
-        setPreview(false);
+        setEditorKey((k) => k + 1);
+        titleRef.current?.focus();
       } else {
         onOpenChange(false);
       }
@@ -191,8 +228,8 @@ export function CreateIssueDialog({
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
         <Dialog.Content
           className={cn(
-            'modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-w-[calc(100vw-32px)] flex-col',
-            expanded ? 'max-h-[92vh] w-[960px]' : 'max-h-[85vh] w-[680px]',
+            'modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[80vh] max-w-[calc(100vw-32px)] flex-col',
+            expanded ? 'w-[960px]' : 'w-[760px]',
           )}
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
@@ -200,75 +237,55 @@ export function CreateIssueDialog({
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit();
           }}
         >
-          <header className="flex shrink-0 items-start gap-2 pb-2 pl-6 pr-4 pt-5">
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <Dialog.Title className="text-[22px] font-normal leading-tight text-[var(--msg-assistant-text)]">
-                {t('create.title')}
-              </Dialog.Title>
-              <p className="text-sm text-[var(--cmd-palette-item-meta)]">{t('create.subtitle')}</p>
-            </div>
-            <button
-              type="button"
-              aria-label={expanded ? t('create.collapse') : t('create.expand')}
-              title={expanded ? t('create.collapse') : t('create.expand')}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--cmd-palette-item-meta)] hover:bg-[var(--confirm-btn-secondary-hover)]"
-              onClick={() => setExpanded((v) => !v)}
-            >
-              {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-            </button>
-            <Dialog.Close asChild>
+          <DialogHeader
+            title={t('create.title')}
+            subtitle={t('create.subtitle')}
+            extra={
               <button
                 type="button"
-                aria-label={t('action.close')}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--cmd-palette-item-meta)] hover:bg-[var(--confirm-btn-secondary-hover)]"
+                aria-label={expanded ? t('create.collapse') : t('create.expand')}
+                title={expanded ? t('create.collapse') : t('create.expand')}
+                className={DIALOG_ICON_BUTTON}
+                onClick={() => setExpanded((v) => !v)}
               >
-                <X size={16} />
+                {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
               </button>
-            </Dialog.Close>
-          </header>
-          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-6 pb-2">
-            <input
-              autoFocus
-              aria-label={t('field.title')}
-              placeholder={t('create.titlePlaceholder')}
-              className="bg-transparent py-1 text-lg font-medium outline-none"
-              value={draft.title}
-              onChange={(e) => set('title', e.target.value)}
-            />
-            <div className="relative">
-              {draft.description.trim() && (
+            }
+          />
+          {/* 标题和描述同一个滚动区：描述长了整块一起滚，开头不会被滚出去 */}
+          <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-6 pb-3">
+            <div className="flex items-center gap-2">
+              <input
+                ref={titleInput}
+                autoFocus
+                aria-label={t('field.title')}
+                placeholder={t('create.titlePlaceholder')}
+                className="min-w-0 flex-1 bg-transparent py-1 text-lg font-medium outline-none placeholder:text-[var(--chat-input-placeholder-subtle)]"
+                value={draft.title}
+                onChange={(e) => set('title', e.target.value)}
+              />
+              {restored && (
                 <button
                   type="button"
-                  aria-pressed={preview}
-                  className="absolute right-0 top-0 z-[1] h-6 rounded-full px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-                  onClick={() => setPreview((v) => !v)}
+                  className="h-6 shrink-0 rounded-full px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                  onClick={discard}
                 >
-                  {preview ? t('create.edit') : t('create.preview')}
+                  {t('create.discardDraft')}
                 </button>
               )}
-              {preview ? (
-                <div
-                  className={cn('overflow-y-auto pr-12 text-sm', expanded ? 'min-h-[320px]' : 'min-h-[120px]')}
-                  onDoubleClick={() => setPreview(false)}
-                >
-                  <Suspense fallback={null}>
-                    <TeamMarkdown content={draft.description} />
-                  </Suspense>
-                </div>
-              ) : (
-                <textarea
-                  aria-label={t('field.description')}
-                  placeholder={t('create.descriptionPlaceholder')}
-                  // 随内容增高，到上限再滚动
-                  className={cn(
-                    'w-full resize-none bg-transparent pr-12 text-sm leading-relaxed outline-none [field-sizing:content]',
-                    expanded ? 'min-h-[320px] max-h-[60vh]' : 'min-h-[120px] max-h-[45vh]',
-                  )}
-                  value={draft.description}
-                  onChange={(e) => set('description', e.target.value)}
-                />
-              )}
             </div>
+            <Suspense fallback={<div className={expanded ? 'min-h-[320px]' : 'min-h-[120px]'} />}>
+              <CommentEditor
+                key={editorKey}
+                lists
+                initial={draft.description}
+                label={t('create.descriptionPlaceholder')}
+                className={expanded ? 'min-h-[320px]' : 'min-h-[120px]'}
+                onChange={(md) => set('description', md)}
+                onTrigger={() => {}}
+                onKeyDown={() => false}
+              />
+            </Suspense>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
             <StatusPicker value={draft.status} projectId={draft.project_id} onChange={(v) => set('status', v)} />

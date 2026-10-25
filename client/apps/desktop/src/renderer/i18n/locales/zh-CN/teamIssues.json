@@ -142,11 +142,10 @@
     "subtitle": "只有标题必填，其余属性可以之后再补。",
     "expand": "展开",
     "collapse": "收起",
-    "preview": "预览",
-    "edit": "编辑",
     "another": "继续创建",
     "done": "已创建 {{id}}",
-    "open": "查看"
+    "open": "查看",
+    "discardDraft": "丢弃草稿"
   },
   "parent": {
     "none": "无父任务"

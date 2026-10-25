@@ -17,6 +17,7 @@ import { TeamPage } from '../components/TeamPage';
 import { EmptyState } from '../inbox/EmptyState';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
+import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssuesView } from '../issues/IssuesView';
 import type { MyIssuesScope } from '../issues/useIssues';
 import { useTeamSpaceId } from '../nav';
@@ -32,6 +33,7 @@ export function MyIssuesPage() {
   const raw = params.get('scope') as MyIssuesScope | null;
   const scope: MyIssuesScope = raw && SCOPES.includes(raw) ? raw : 'assigned';
   const [creating, setCreating] = useState(false);
+  const onCreated = useIssueCreatedToast(spaceId);
   const [total, setTotal] = useState<number | null>(null);
   const onTotal = useCallback((n: number) => setTotal(n), []);
   const setScope = (s: MyIssuesScope) =>
@@ -92,6 +94,7 @@ export function MyIssuesPage() {
         open={creating}
         onOpenChange={setCreating}
         defaults={scope === 'assigned' && me ? { assignee_type: 'member', assignee_id: me.id } : undefined}
+        onCreated={onCreated}
       />
     </IssueCatalogProvider>
   );

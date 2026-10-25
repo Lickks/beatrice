@@ -142,11 +142,10 @@
     "subtitle": "Only the title is required; fill in the rest later.",
     "expand": "Expand",
     "collapse": "Collapse",
-    "preview": "Preview",
-    "edit": "Edit",
     "another": "Create another",
     "done": "Created {{id}}",
-    "open": "Open"
+    "open": "Open",
+    "discardDraft": "Discard draft"
   },
   "parent": {
     "none": "No parent"

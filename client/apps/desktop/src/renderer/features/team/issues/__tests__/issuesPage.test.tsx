@@ -5,9 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { post, get, confirmThree } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), confirmThree: vi.fn() }));
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
+  // 描述编辑器按需加载时会连带初始化 i18n
+  initReactI18next: { type: '3rdParty', init: () => {} },
+}));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, patch: vi.fn() } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: () => null }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirmThree }) }));
 vi.mock('../../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u1', username: 'alice', display_name: 'Alice' }) }));
@@ -153,17 +158,26 @@ describe('CreateIssueDialog', () => {
 });
 
 describe('CreateIssueDialog drafts', () => {
-  it('keeps an unsent draft after closing and offers "create another"', async () => {
+  it('keeps an unsent draft, lets it be discarded, and offers "create another"', async () => {
     const { rerender } = render(<CreateIssueDialog spaceId="s-draft" open onOpenChange={() => {}} />);
+    expect(screen.queryByText('create.discardDraft')).toBeNull();
+    expect(await screen.findByRole('textbox', { name: 'create.descriptionPlaceholder' }, { timeout: 5000 })).toBeTruthy();
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Half done' } });
-    fireEvent.change(screen.getByLabelText('field.description'), { target: { value: '- one' } });
     rerender(<CreateIssueDialog spaceId="s-draft" open={false} onOpenChange={() => {}} />);
     rerender(<CreateIssueDialog spaceId="s-draft" open onOpenChange={() => {}} />);
-    expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe('Half done');
-    fireEvent.click(screen.getByText('create.preview'));
-    expect(screen.queryByLabelText('field.description')).toBeNull();
+    const title = screen.getByLabelText('field.title') as HTMLInputElement;
+    expect(title.value).toBe('Half done');
+    // 恢复的草稿标题全选：接着打字是换掉，不是接在后面
+    await waitFor(() => expect([title.selectionStart, title.selectionEnd]).toEqual([0, 'Half done'.length]));
+    fireEvent.click(screen.getByText('create.discardDraft'));
+    expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe('');
+    expect(screen.queryByText('create.discardDraft')).toBeNull();
+    rerender(<CreateIssueDialog spaceId="s-draft" open={false} onOpenChange={() => {}} />);
+    rerender(<CreateIssueDialog spaceId="s-draft" open onOpenChange={() => {}} />);
+    expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe('');
 
     // 带预填打开（看板某列、子任务）不拿草稿
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Kept' } });
     rerender(<CreateIssueDialog spaceId="s-draft" open={false} onOpenChange={() => {}} />);
     rerender(<CreateIssueDialog spaceId="s-draft" open onOpenChange={() => {}} defaults={{ status: 'backlog' }} />);
     expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe('');
