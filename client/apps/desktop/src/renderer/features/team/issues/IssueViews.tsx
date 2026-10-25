@@ -272,7 +272,7 @@ export function IssueRow({
         {card.priority && <PriorityIcon priority={issue.priority} />}
         <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
         <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
-        <span className="min-w-[240px] flex-1 truncate" title={issue.title}>
+        <span className="min-w-[120px] flex-1 truncate" title={issue.title}>
           {issue.title}
         </span>
         <WorkingBadge names={working} />
