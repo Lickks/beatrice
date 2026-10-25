@@ -14,6 +14,8 @@ import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
+import { SETTINGS_CARD_CLASS, SETTINGS_SECTION_TITLE_CLASS } from '@/components/settings/settingsRowClasses';
+import { cn } from '@/lib/utils';
 
 import { TeamApiError, teamApi } from '../../api';
 import { useTeamEvents } from '../../events';
@@ -39,7 +41,7 @@ function Section({ title, description, children }: { title: string; description?
   return (
     <section className="flex flex-col gap-3">
       <div>
-        <h2 className="text-sm font-medium">{title}</h2>
+        <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{title}</h3>
         {description && <p className="mt-1 text-13 text-muted-foreground">{description}</p>}
       </div>
       {children}
@@ -160,11 +162,11 @@ export function CodeSettings() {
   const mergeValue = offered || statuses.length === 0 ? stored : 'none';
 
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-8 p-6">
+    <div className="flex flex-col gap-8">
       <Section title={t('code.hostingTitle')} description={t('code.hostingDesc')}>
         {!canManage && <p className="text-13 text-muted-foreground">{t('code.readOnly')}</p>}
         {connections.length > 0 && (
-          <ul className="divide-y divide-[var(--border-default)] rounded-xl border border-[var(--border-default)]">
+          <ul className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
             {connections.map((conn) => (
               <li key={conn.id} className="flex items-center gap-3 px-4 py-3" data-testid="vcs-connection">
                 <div className="min-w-0 flex-1">
@@ -212,7 +214,7 @@ export function CodeSettings() {
           </div>
         )}
         {canManage && (
-          <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-default)] p-4">
+          <div className={cn(SETTINGS_CARD_CLASS, 'flex flex-col gap-3 p-4')}>
             <div className="text-13 font-medium">{connections.length ? t('code.connectAnother') : t('code.connectTitle')}</div>
             <FormField label={t('code.instanceUrl')}>
               {(control) => (
@@ -239,7 +241,7 @@ export function CodeSettings() {
       </Section>
 
       <Section title={t('code.linkingTitle')}>
-        <div className="divide-y divide-[var(--border-default)] rounded-xl border border-[var(--border-default)]">
+        <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
           <div className="flex items-center gap-4 px-4 py-3">
             <div className="min-w-0 flex-1">
               <div className="text-13 font-medium">{t('code.autoLink')}</div>

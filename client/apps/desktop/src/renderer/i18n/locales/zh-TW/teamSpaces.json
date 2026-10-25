@@ -68,7 +68,8 @@
     "deleteButton": "刪除",
     "deleteConfirmTitle": "確定刪除這個團隊空間？",
     "deleteConfirmDesc": "「{{name}}」裡的一切將對所有成員永久刪除。",
-    "deleteTypeLabel": "輸入「{{name}}」以確認"
+    "deleteTypeLabel": "輸入「{{name}}」以確認",
+    "details": "空間資訊"
   },
   "members": {
     "title": "成員（{{count}}）",

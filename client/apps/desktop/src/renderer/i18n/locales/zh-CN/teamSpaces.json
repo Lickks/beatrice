@@ -68,7 +68,8 @@
     "deleteButton": "删除",
     "deleteConfirmTitle": "确定删除这个团队空间？",
     "deleteConfirmDesc": "「{{name}}」里的一切将对所有成员永久删除。",
-    "deleteTypeLabel": "输入「{{name}}」以确认"
+    "deleteTypeLabel": "输入「{{name}}」以确认",
+    "details": "空间信息"
   },
   "members": {
     "title": "成员（{{count}}）",

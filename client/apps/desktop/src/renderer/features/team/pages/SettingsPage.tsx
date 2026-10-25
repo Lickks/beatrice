@@ -1,6 +1,21 @@
 /**
  * 团队空间设置：`?tab=` 分区，每个分区一个文件（pages/settings/*），各项只改自己的分区文件。
+ * 左侧导航照 Multica 分组（工作区 / 任务与工作流 / 个人 / 连接），每项带 Solo 设置导航同款线性图标；
+ * 窗口窄时导航收成顶部横向页签。所有分区共用一个居中的内容宽度，顶部是分区大标题，
+ * 分区内的小节标题用 Solo 设置的分区标题样式（SETTINGS_SECTION_TITLE_CLASS）。
  */
+import {
+  AlarmClock,
+  Bell,
+  FolderGit2,
+  ListPlus,
+  Settings2,
+  Tags,
+  Users,
+  Workflow,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react';
 import type { ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
@@ -9,6 +24,7 @@ import { cn } from '@/lib/utils';
 
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS } from '../NavBits';
 import { TeamPage } from '../components/TeamPage';
+import { useNarrowWindow } from '../useNarrowWindow';
 import { CodeSettings } from './settings/CodeSettings';
 import { GeneralSettings } from './settings/GeneralSettings';
 import { LabelsSettings } from './settings/LabelsSettings';
@@ -19,43 +35,92 @@ import { QuickActionsSettings } from './settings/QuickActionsSettings';
 import { WakeupsSettings } from './settings/WakeupsSettings';
 import { WorkflowsSettings } from './settings/WorkflowsSettings';
 
-export const SETTINGS_TABS: { id: string; Component: ComponentType }[] = [
-  { id: 'general', Component: GeneralSettings },
-  { id: 'members', Component: MembersSettings },
-  { id: 'labels', Component: LabelsSettings },
-  { id: 'properties', Component: PropertiesSettings },
-  { id: 'workflows', Component: WorkflowsSettings },
-  { id: 'quick-actions', Component: QuickActionsSettings },
-  { id: 'wakeups', Component: WakeupsSettings },
-  { id: 'notifications', Component: NotificationsSettings },
-  { id: 'code', Component: CodeSettings },
+interface SettingsTab {
+  id: string;
+  icon: LucideIcon;
+  Component: ComponentType;
+}
+
+export const SETTINGS_GROUPS: { id: string; tabs: SettingsTab[] }[] = [
+  {
+    id: 'workspace',
+    tabs: [
+      { id: 'general', icon: Settings2, Component: GeneralSettings },
+      { id: 'members', icon: Users, Component: MembersSettings },
+    ],
+  },
+  {
+    id: 'issues',
+    tabs: [
+      { id: 'workflows', icon: Workflow, Component: WorkflowsSettings },
+      { id: 'wakeups', icon: AlarmClock, Component: WakeupsSettings },
+      { id: 'labels', icon: Tags, Component: LabelsSettings },
+      { id: 'properties', icon: ListPlus, Component: PropertiesSettings },
+      { id: 'quick-actions', icon: Zap, Component: QuickActionsSettings },
+    ],
+  },
+  { id: 'personal', tabs: [{ id: 'notifications', icon: Bell, Component: NotificationsSettings }] },
+  { id: 'connections', tabs: [{ id: 'code', icon: FolderGit2, Component: CodeSettings }] },
 ];
+
+export const SETTINGS_TABS = SETTINGS_GROUPS.flatMap((g) => g.tabs);
 
 export function SettingsPage() {
   const { t } = useTranslation('team');
   const [params, setParams] = useSearchParams();
+  const narrow = useNarrowWindow();
   const active = SETTINGS_TABS.find((tab) => tab.id === params.get('tab')) ?? SETTINGS_TABS[0];
+  const select = (id: string) => setParams({ tab: id }, { replace: true });
+
+  const item = (tab: SettingsTab, compact = false) => {
+    const selected = tab.id === active.id;
+    return (
+      <button
+        key={tab.id}
+        type="button"
+        aria-current={selected ? 'page' : undefined}
+        onClick={() => select(tab.id)}
+        className={cn(
+          // 和左侧主导航同一种行与选中态（选中项悬停不变浅，白字不会看不见）
+          NAV_ROW_CLASS,
+          compact && 'w-auto shrink-0 whitespace-nowrap',
+          selected && NAV_ROW_ACTIVE_CLASS,
+        )}
+      >
+        <tab.icon size={15} strokeWidth={1.8} aria-hidden className="shrink-0" />
+        <span className="truncate">{t(`settings.${tab.id}`)}</span>
+      </button>
+    );
+  };
+
   return (
     <TeamPage title={t('nav.settings')}>
-      <div className="flex h-full">
-        <nav className="w-48 shrink-0 space-y-0.5 border-r border-[var(--border-default)] p-2">
-          {SETTINGS_TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setParams({ tab: tab.id }, { replace: true })}
-              className={cn(
-                // 和左侧主导航同一种行与选中态（选中项悬停不变浅，白字不会看不见）
-                NAV_ROW_CLASS,
-                tab.id === active.id && NAV_ROW_ACTIVE_CLASS,
-              )}
-            >
-              {t(`settings.${tab.id}`)}
-            </button>
-          ))}
-        </nav>
-        <div className="min-w-0 flex-1 overflow-auto">
-          <active.Component />
+      <div className={cn('flex h-full', narrow && 'flex-col')}>
+        {narrow ? (
+          <nav aria-label={t('nav.settings')}
+            className="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--border-default)] px-4 py-2">
+            {SETTINGS_TABS.map((tab) => item(tab, true))}
+          </nav>
+        ) : (
+          <nav aria-label={t('nav.settings')}
+            className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-default)] p-2">
+            {SETTINGS_GROUPS.map((group) => (
+              <div key={group.id} role="group" aria-label={t(`settings.groups.${group.id}`)} className="mb-3 last:mb-0">
+                <div className="px-3 pb-1 pt-2 text-12 font-medium text-[var(--text-tertiary)]">
+                  {t(`settings.groups.${group.id}`)}
+                </div>
+                <div className="flex flex-col gap-0.5">{group.tabs.map((tab) => item(tab))}</div>
+              </div>
+            ))}
+          </nav>
+        )}
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+          <div key={active.id} className="mx-auto w-full max-w-[880px] animate-fade-in px-6 pb-16 pt-6">
+            <h2 className="mb-5 text-20 font-semibold leading-[1.2] text-[var(--text-primary)]">
+              {t(`settings.${active.id}`)}
+            </h2>
+            <active.Component />
+          </div>
         </div>
       </div>
     </TeamPage>

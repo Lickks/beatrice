@@ -10,6 +10,8 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
+import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
+import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
 import { useTeamSpaceId } from '../../nav';
@@ -38,12 +40,9 @@ export function WakeupsSettings() {
   };
 
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-4 p-6">
-      <div>
-        <h2 className="text-sm font-medium">{t('settings.title')}</h2>
-        <p className="mt-1 text-13 text-muted-foreground">{t('settings.description')}</p>
-      </div>
-      <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-default)] p-4">
+    <div className="flex flex-col gap-4">
+      <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('settings.description')}</p>
+      <div className={cn(SETTINGS_CARD_CLASS, 'flex flex-col gap-3 p-4')}>
         <div className="flex items-center gap-4">
           <div className="min-w-0 flex-1">
             <div className="text-13 font-medium">{t('settings.child_done')}</div>

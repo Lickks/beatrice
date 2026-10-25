@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
+import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
@@ -142,11 +143,8 @@ export function QuickActionsSettings() {
   };
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-4 p-6">
-      <div>
-        <h2 className="text-sm font-medium">{t('page.title')}</h2>
-        <p className="mt-1 text-13 text-muted-foreground">{t('page.description')}</p>
-      </div>
+    <div className="flex flex-col gap-4">
+      <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('page.description')}</p>
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
@@ -158,7 +156,7 @@ export function QuickActionsSettings() {
           {t('page.new')}
         </Button>
       </div>
-      <div className="overflow-hidden rounded-lg border border-[var(--border-default)]">
+      <div className={cn(SETTINGS_CARD_CLASS, 'overflow-hidden')}>
         <table className="w-full table-fixed">
           <thead>
             <tr className="border-b border-[var(--border-default)] text-left text-12 text-muted-foreground">

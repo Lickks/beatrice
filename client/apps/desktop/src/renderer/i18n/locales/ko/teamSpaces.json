@@ -68,7 +68,8 @@
     "deleteButton": "Delete",
     "deleteConfirmTitle": "Delete this team space?",
     "deleteConfirmDesc": "Everything in “{{name}}” will be permanently deleted for all members.",
-    "deleteTypeLabel": "Type “{{name}}” to confirm"
+    "deleteTypeLabel": "Type “{{name}}” to confirm",
+    "details": "Space details"
   },
   "members": {
     "title": "Members ({{count}})",
