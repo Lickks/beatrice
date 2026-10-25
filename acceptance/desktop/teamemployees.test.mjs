@@ -1,7 +1,7 @@
 // Team · 数字员工：D-207 手动新建 + 登记 SSH 主机；D-208 AI 起草后修改保存；D-209 Access 指定成员；D-210 转交所有者；
 // D-307 顶栏「对话 / 分配任务 / ⋯」；D-308 概览「进行中 / 最近完成」与「运行」页签；D-314 新建起点页与表单默认值；
 // D-315 指令页签直接改、保留换行；D-331「运行」页签的任务 / 对话链接；D-332 未保存提醒与「已保存」；
-// D-333 新建时定好头像、勾 Skills；D-334 详情标题区。
+// D-333 新建时定好头像、勾 Skills；D-334 详情标题区；D-340 名称重名（新建、改名）。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
@@ -208,7 +208,7 @@ test(acc.case('D-209', 'Access 设为指定成员后，名单里的成员能看�
   await press(page.getByRole('tab', { name: '设置', exact: true }));
   await press(page.getByRole('radio', { name: '指定成员', exact: true }));
   await page.getByRole('checkbox', { name: new RegExp(listed.username) }).check();
-  await press(page.getByRole('button', { name: '保存', exact: true }));
+  await press(page.getByRole('region', { name: '谁能用', exact: true }).getByRole('button', { name: '保存', exact: true }));
 
   const seen = await waitFor(async () => {
     const r = await api('GET', `/team/v1/employees/${emp.id}`, { token: listed.token });
@@ -455,7 +455,7 @@ test(acc.case('D-333', '新建时头像一开始就定好，Skills 能直接勾'
   await seen(picked, '头像一栏没有选中的图标');
   assert.equal(await picked.count(), 1, '头像一栏选中的不止一个');
   const icon = await picked.getAttribute('aria-label');
-  await page.getByRole('group', { name: 'Skills', exact: true }).getByRole('checkbox', { name: new RegExp(skill.name) }).check();
+  await page.getByRole('group', { name: 'Skills', exact: true }).getByRole('switch', { name: new RegExp(skill.name) }).check();
   await page.getByLabel('名称', { exact: true }).fill(name);
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
@@ -465,7 +465,7 @@ test(acc.case('D-333', '新建时头像一开始就定好，Skills 能直接勾'
   assert.deepEqual(emp.skills.map((s) => s.id), [skill.id], '建好后没有挂上勾选的 skill');
 
   await press(page.getByRole('tab', { name: 'Skills', exact: true }));
-  await seen(page.getByText(skill.name, { exact: true }), '详情 Skills 页签没有这个 skill');
+  await seen(page.getByRole('region', { name: '团队空间 Skill', exact: true }).getByText(skill.name, { exact: true }), '详情 Skills 页签没有这个 skill');
 });
 
 test(acc.case('D-334', '详情标题区写状态、引擎和模型、谁能用、所有者，属性栏不重复'), async () => {
@@ -488,4 +488,37 @@ test(acc.case('D-334', '详情标题区写状态、引擎和模型、谁能用�
   await press(page.getByRole('tab', { name: '设置', exact: true }));
   await seen(page.getByRole('heading', { name: '谁能用', exact: true }), '设置页签没有「谁能用」');
   assert.equal(await page.getByText('Access', { exact: true }).count(), 0, '页面上还有英文「Access」');
+});
+
+test(acc.case('D-340', '名称和团队空间里已有的数字员工（含已归档）重名时，新建和改名都标红、按不了'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const old = await createEmployee(me.token, space.id);
+  await must('POST', `/team/v1/employees/${old.id}/archive`, { token: me.token });
+  const other = await createEmployee(me.token, space.id);
+  const taken = `这个团队空间里已经有叫「${old.name}」的数字员工了，换个名字吧。`;
+
+  await openEmployees(space);
+  await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  await press(page.getByText('从空白开始', { exact: true }));
+  const nameInput = page.getByLabel('名称', { exact: true });
+  await nameInput.fill(old.name);
+  await seen(page.getByText(taken, { exact: true }), '名称框下没有写重名');
+  assert.equal(await nameInput.getAttribute('aria-invalid'), 'true', '名称框没有标成出错');
+  await seen(page.getByText('名称重复，改一下才能创建', { exact: true }), '底栏没有写为什么按不了');
+  const submit = page.getByRole('button', { name: '创建', exact: true });
+  assert.equal(await submit.isDisabled(), true, '重名时还能点创建');
+  const name = accName('emp');
+  await nameInput.fill(name);
+  await waitFor(async () => !(await submit.isDisabled()), '换了名字后创建还是按不了');
+  await press(submit);
+  const id = await employeeIdFromHash(space);
+  aiUsers.push((await must('GET', `/team/v1/employees/${id}`, { token: me.token })).username);
+
+  await openDetail(space, other);
+  await press(page.getByRole('tab', { name: '设置', exact: true }));
+  await page.getByLabel('名称', { exact: true }).fill(old.name);
+  await seen(page.getByText(taken, { exact: true }), '改名重名时名称框下没有写原因');
+  assert.equal(await page.getByRole('button', { name: '保存', exact: true }).last().isDisabled(), true, '改名重名时还能保存');
+  assert.equal((await must('GET', `/team/v1/employees/${other.id}`, { token: me.token })).name, other.name, '重名的名字被存上了');
 });

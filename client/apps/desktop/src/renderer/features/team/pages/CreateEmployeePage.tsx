@@ -1,10 +1,12 @@
 /**
- * 新建数字员工（照 Multica create-agent 页）：先选起点（从空白开始 / 让 AI 起草，后者标「推荐」），
+ * 新建数字员工（照 Multica create-agent 页）：先选起点（从空白开始 / 让 AI 起草，后者标「推荐」、描边加浅底），
  * 两条路最后都落到同一张分区表单，人改完再创建；底栏固定、垫卡片底色，主按钮实心在最右，按不了时旁边写还缺什么。
+ * 名称重名（输入时比对，或服务端仍报重名）时名称框标红、按不了创建，服务端报重名还会滚回名称框并聚焦；
+ * 底栏只放中文报错，服务端原文放在 title 里。
  * 一打开就随机定一个预设头像，表单里预览的就是建好后的头像。
  */
 import { ArrowLeft, ChevronRight, FilePlus2, Sparkles } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -13,12 +15,21 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
-import { decodeTeamError, teamApi } from '../api';
+import { teamApi } from '../api';
 import { TeamPage } from '../components/TeamPage';
 import { randomAvatar } from '../employees/EmployeeAvatar';
-import { EmployeeForm, EngineSwitch, FIELD_CLASS, FormSection, Field } from '../employees/EmployeeForm';
+import {
+  EmployeeForm,
+  EngineSwitch,
+  FIELD_CLASS,
+  FormSection,
+  Field,
+  employeeError,
+  isNameTaken,
+  type EmployeeError,
+} from '../employees/EmployeeForm';
 import { EMPTY_DRAFT, draftPayload, employeeApi, type EmployeeDraft, type Engine } from '../employees/types';
-import { useSpaceMembers } from '../employees/useEmployees';
+import { useNameTaken, useSpaceMembers } from '../employees/useEmployees';
 import { teamPath, useTeamSpaceId } from '../nav';
 
 type Step = 'choose' | 'ai' | 'form';
@@ -33,20 +44,25 @@ export function CreateEmployeePage() {
   const [idea, setIdea] = useState('');
   const [ideaEngine, setIdeaEngine] = useState<Engine>('claude');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<EmployeeError | null>(null);
+  /** 服务端说重名的那个名字（本地列表里看不到的员工也可能撞名） */
+  const [serverTaken, setServerTaken] = useState('');
+  const nameRef = useRef<HTMLInputElement>(null);
+  const nameTaken = useNameTaken(spaceId, draft.name) || (!!serverTaken && serverTaken === draft.name.trim());
+  const fail = (e: unknown) => setError(employeeError(t, e));
 
   // 从小队详情的「新建数字员工」进来时带 ?squad=：建好直接入队并回到小队（照 Multica Create Agent）
   const squadId = new URLSearchParams(useLocation().search).get('squad');
   const back = () => navigate(teamPath(spaceId, squadId ? `squads/${squadId}` : 'employees'));
   const patch = (p: Partial<EmployeeDraft>) => setDraft((d) => ({ ...d, ...p }));
   const go = (next: Step) => {
-    setError('');
+    setError(null);
     setStep(next);
   };
 
   const generate = async () => {
     setBusy(true);
-    setError('');
+    setError(null);
     try {
       const out = await employeeApi.draft(spaceId, idea.trim(), ideaEngine);
       setDraft((d) => ({
@@ -61,7 +77,7 @@ export function CreateEmployeePage() {
       }));
       setStep('form');
     } catch (e) {
-      setError(decodeTeamError(e).message);
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -69,7 +85,7 @@ export function CreateEmployeePage() {
 
   const create = async () => {
     setBusy(true);
-    setError('');
+    setError(null);
     try {
       const saved = await employeeApi.create(spaceId, draftPayload(draft));
       if (squadId) {
@@ -81,12 +97,16 @@ export function CreateEmployeePage() {
       }
       navigate(teamPath(spaceId, `employees/${saved.id}`), { replace: true });
     } catch (e) {
-      setError(decodeTeamError(e).message);
       setBusy(false);
+      if (!isNameTaken(e)) return fail(e);
+      setServerTaken(draft.name.trim());
+      nameRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      nameRef.current?.focus({ preventScroll: true });
     }
   };
 
   const missingName = !draft.name.trim();
+  const blocked = step === 'form' && (missingName || nameTaken);
 
   return (
     <TeamPage
@@ -140,7 +160,7 @@ export function CreateEmployeePage() {
           )}
           {step === 'form' && (
             <div className="mx-auto max-w-3xl px-6 py-6">
-              <EmployeeForm spaceId={spaceId} value={draft} members={members} onChange={patch} />
+              <EmployeeForm spaceId={spaceId} value={draft} members={members} nameTaken={nameTaken} nameRef={nameRef} onChange={patch} />
             </div>
           )}
         </div>
@@ -149,9 +169,15 @@ export function CreateEmployeePage() {
             <Button variant="secondary" size="md" compact className="mr-auto" onClick={() => go('choose')} disabled={busy}>
               {t('create.back')}
             </Button>
-            {error && <p className="min-w-0 flex-1 truncate text-right text-sm text-[var(--error-fg)]" title={error}>{error}</p>}
-            {!error && step === 'form' && missingName && (
-              <span className="text-12 text-[var(--text-secondary)]">{t('create.needName')}</span>
+            {error && (
+              <p role="alert" className="min-w-0 flex-1 truncate text-right text-sm text-[var(--error-fg)]" title={error.raw}>
+                {error.text}
+              </p>
+            )}
+            {!error && blocked && (
+              <span className={cn('text-12', nameTaken && !missingName ? 'text-[var(--error-fg)]' : 'text-[var(--text-secondary)]')}>
+                {missingName ? t('create.needName') : t('create.nameTaken')}
+              </span>
             )}
             <Button variant="secondary" size="md" compact onClick={back} disabled={busy}>
               {t('common.cancel')}
@@ -161,7 +187,7 @@ export function CreateEmployeePage() {
                 {t('create.generate')}
               </Button>
             ) : (
-              <Button variant="cta" size="md" compact onClick={() => void create()} disabled={missingName || busy} loading={busy}>
+              <Button variant="cta" size="md" compact onClick={() => void create()} disabled={blocked || busy} loading={busy}>
                 {t('create.submit')}
               </Button>
             )}

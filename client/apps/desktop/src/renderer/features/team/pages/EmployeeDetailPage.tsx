@@ -1,7 +1,8 @@
 /**
  * 数字员工详情（照 Multica agent-detail-page）：标题区左边头像、名字 + 带底色的工作状态（运行中 n / 并发上限）、描述、
  * 元信息一行（引擎 · 模型 · 谁能用 · 所有者 · 更新时间），右边「对话」+ 实心「分配任务」+「⋯」（编辑 / 复制 / 转交所有者 / 归档）；
- * 页签（概览、运行、指令、Skills、环境变量、SSH 主机、设置）同一个最大宽度；右侧属性栏只放标题区没有的字段、可以收起。
+ * 页签（概览、运行、指令、Skills、环境变量、SSH 主机、设置）同一个最大宽度；右侧属性栏只放标题区没有的字段、可以收起，
+ * 下面照 Multica Agent 卡列出挂了几个 Skill、叫什么，点了去 Skills 页签。
  * 指令、设置有没保存的修改时，切页签或离开页面先问「放弃修改 / 继续编辑」。按 can_manage 控制可编辑。
  */
 import * as Dialog from '@radix-ui/react-dialog';
@@ -26,6 +27,7 @@ import { RunsOverview, RunsTab } from '../employees/EmployeeRuns';
 import { EnvTab, InstructionsTab, SettingsTab, SshTab, StartersCard, TAB_BODY, type DetailTab } from '../employees/EmployeeTabs';
 import { ENGINE_LABEL, employeeApi, workloadOf, type EmployeeRun, type SpaceMember, type TeamEmployee } from '../employees/types';
 import { isEmployeeEvent, useSpaceMembers } from '../employees/useEmployees';
+import { isSkillOrEmployeeEvent } from '../skills/skills';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
@@ -106,7 +108,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   useEffect(load, [load]);
   useEffect(() => setTab('overview'), [employeeId]);
   useTeamEvents((e) => {
-    if (isEmployeeEvent(e.type)) load();
+    if (isEmployeeEvent(e.type) || isSkillOrEmployeeEvent(e.type)) load();
   });
   const actions = useEmployeeActions(spaceId, load);
   const back = () => navigate(teamPath(spaceId, 'employees'));
@@ -149,7 +151,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           </span>
         </span>
       }
-      aside={<Properties employee={employee} />}
+      aside={<Properties employee={employee} onOpenSkills={() => switchTab('skills')} />}
       asideCollapseKey="team.employeeDetail.asideHidden"
     >
       <header className="flex flex-wrap items-start gap-x-6 gap-y-3 px-6 pt-6">
@@ -285,10 +287,11 @@ function Prop({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** 属性栏：标题区已经写了模型、谁能用、所有者，这里不再重复 */
-function Properties({ employee }: { employee: TeamEmployee }) {
+/** 属性栏：标题区已经写了模型、谁能用、所有者，这里不再重复；下面一块是挂了哪些 Skill */
+function Properties({ employee, onOpenSkills }: { employee: TeamEmployee; onOpenSkills: () => void }) {
   const { t } = useTranslation('teamEmployees');
   const { t: tc } = useTranslation();
+  const skills = employee.skills ?? [];
   return (
     <div className="p-3">
       <div className={cn(SETTINGS_CARD_CLASS, 'px-4 py-3')}>
@@ -303,6 +306,38 @@ function Properties({ employee }: { employee: TeamEmployee }) {
           <span className="break-all font-mono text-12">{employee.username}</span>
         </Prop>
         <Prop label={t('detail.created')}>{new Date(employee.created_at).toLocaleDateString()}</Prop>
+        <section aria-label={t('tabs.skills')} className="mt-2 border-t border-[var(--settings-theme-card-border)] pt-3">
+          <button
+            type="button"
+            onClick={onOpenSkills}
+            className="flex w-full items-center justify-between gap-2 pb-1 text-left text-14 font-medium text-[var(--settings-section-title)] hover:underline"
+          >
+            {t('tabs.skills')}
+            <span className="text-12 font-normal tabular-nums text-[var(--text-secondary)]">{skills.length}</span>
+          </button>
+          {skills.length === 0 ? (
+            <p className="py-1 text-12 text-[var(--text-secondary)]">{t('detail.noSkills')}</p>
+          ) : (
+            <ul className="flex flex-col">
+              {skills.map((s) => (
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    onClick={onOpenSkills}
+                    title={s.name}
+                    className={cn(
+                      'w-full truncate py-1 text-left text-13 hover:underline',
+                      s.enabled ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]',
+                    )}
+                  >
+                    {s.name}
+                    {!s.enabled && <span className="ml-1.5 text-12">{t('detail.skillOff')}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
     </div>
   );

@@ -1,12 +1,14 @@
 /**
  * 数字员工配置的字段组件（新建页、详情「设置」页签共用）。
  * 照 Multica create-agent：分区卡片（身份 / 行为与能力 / 运行 / 谁能用），每行左边名称、右边控件，窄了上下叠。
- * 新建时「行为与能力」里能直接勾团队空间的 skill（照 Multica skill-multi-select）。
+ * 新建时「行为与能力」里能直接挑团队空间的 skill（照 Multica skill-multi-select），一行一个开关。
+ * 名称在空间里重名时（归档的也算）框变红、框下写原因，新建页 / 设置页据此按不了创建 / 保存。
  * 模型直接用 Solo 新建会话的模型选择器（Beatrice Server 目录，和 Solo 同一份），思考强度用 Solo 同一套档位名。
  * 没有权限档：数字员工执行一律放行。
  */
-import { Check, Plus, Trash2, Upload } from 'lucide-react';
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import type { TFunction } from 'i18next';
+import { Plus, Trash2, Upload } from 'lucide-react';
+import { useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ModelSelector } from '@/components/new-chat/ModelSelector';
@@ -18,6 +20,7 @@ import { Switch } from '@/components/ui/switch';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { cn } from '@/lib/utils';
 
+import { decodeTeamError } from '../api';
 import { useTeamResource, type TeamSkill } from '../skills/skills';
 import { ACCESS_ICON, ACCESS_LEVELS } from './EmployeeBits';
 import { AVATAR_ICONS, EmployeeAvatar } from './EmployeeAvatar';
@@ -37,18 +40,35 @@ import {
 /** 上传头像的上限：存成 data URL 放在配置里，别太大 */
 const MAX_AVATAR_BYTES = 256 * 1024;
 
+/** 模型面板（6 行列表 + 搜索、默认项）约 340px，再加新建页底栏约 64px */
+const MODEL_PANEL_ROOM = 420;
+
 /** 单行、多行输入同一种 8px 圆角和半透明底，压在卡片上不发白 */
 export const FIELD_CLASS = 'rounded-lg bg-[color-mix(in_srgb,var(--surface-elevated)_55%,transparent)]';
+
+/** 报错：`text` 是给人看的中文，`raw` 是服务端原文（只放 title，不直接摆给用户） */
+export interface EmployeeError {
+  text: string;
+  raw: string;
+}
+
+/** 服务端报错按 code 翻成中文；没有对应的就给一句通用的 */
+export function employeeError(t: TFunction, error: unknown): EmployeeError {
+  const e = decodeTeamError(error);
+  return { text: t(`errors.${e.code}`, { defaultValue: t('errors.generic') }), raw: e.message };
+}
+
+export const isNameTaken = (error: unknown) => decodeTeamError(error).code === 'team_employee_name_taken';
 
 /** 分区：卡片外是标题和一句说明，卡片里一行一个字段 */
 export function FormSection({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
-    <section className="flex flex-col gap-2">
+    <section className="flex flex-col gap-2" aria-label={title}>
       <div>
         <h2 className="text-14 font-medium text-[var(--settings-section-title)]">{title}</h2>
         {hint && <p className={SETTINGS_ROW_HINT_CLASS}>{hint}</p>}
       </div>
-      <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>{children}</div>
+      <div className={cn(SETTINGS_CARD_CLASS, 'overflow-hidden divide-y divide-[var(--settings-theme-card-border)]')}>{children}</div>
     </section>
   );
 }
@@ -225,6 +245,13 @@ export function EngineModelFields({
     () => catalog.capabilities?.availableModels.find((m) => m.id === model)?.efforts ?? [],
     [catalog.capabilities, model],
   );
+  // 下面放不下面板（还要让出底栏）就往上弹，不盖住「创建」/「保存」；列表限 6 行，多了在里面滚
+  const [side, setSide] = useState<'top' | 'bottom'>('bottom');
+  const pickSide = (el: HTMLElement) => {
+    const { top, bottom } = el.getBoundingClientRect();
+    const below = window.innerHeight - bottom;
+    setSide(below < MODEL_PANEL_ROOM && top > below ? 'top' : 'bottom');
+  };
   const effortOptions = [
     { value: '', label: t('form.effortDefault') },
     ...(effort && !efforts.includes(effort) ? [effort] : []).concat(efforts).map((e) => ({
@@ -238,14 +265,19 @@ export function EngineModelFields({
         <EngineSwitch value={engine} disabled={disabled} onChange={(e) => e !== engine && onChange({ engine: e, model: '', effort: '' })} />
       </Field>
       <Field label={t('form.model')} hint={catalog.error ? t('form.modelLoadFailed') : t('form.modelHint')}>
-        <div className="max-w-[420px]">
+        <div
+          className="max-w-[420px]"
+          onPointerDownCapture={(e) => pickSide(e.currentTarget)}
+          onKeyDownCapture={(e) => pickSide(e.currentTarget)}
+        >
           <ModelSelector
             modelId={model}
             effort=""
             vendorKey={engine === 'codex' ? 'codex' : 'cc'}
             providersOverride={catalog.providers}
             triggerVariant="field"
-            popoverSide="bottom"
+            popoverSide={side}
+            maxVisibleModelRows={6}
             configurationEnabled={false}
             disabled={disabled || catalog.loading}
             ariaContext={t('form.model')}
@@ -278,7 +310,10 @@ export function EngineModelFields({
   );
 }
 
-/** Access 三档：带图标和说明的单选列表；指定成员时在下面勾人（所有者本来就能用，不列）。 */
+/**
+ * 谁能用三档：标准单选（未选中是描边圆圈，选中是实心圆点），每档一行带图标和说明，直接作为卡片里的行；
+ * 指定成员时下面再一行勾人（所有者本来就能用，不列）。
+ */
 export function AccessPicker({
   access,
   members,
@@ -299,8 +334,8 @@ export function AccessPicker({
   const toggle = (id: string) =>
     onChange({ access_members: selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id] });
   return (
-    <div className="flex flex-col gap-2">
-      <div role="radiogroup" aria-label={t('form.access')} className="flex flex-col overflow-hidden rounded-lg border border-[var(--settings-theme-card-border)]">
+    <>
+      <div role="radiogroup" aria-label={t('form.access')} className="flex flex-col divide-y divide-[var(--settings-theme-card-border)]">
         {ACCESS_LEVELS.map((a) => {
           const Icon = ACCESS_ICON[a];
           const on = access === a;
@@ -314,25 +349,23 @@ export function AccessPicker({
               aria-describedby={`access-${a}-hint`}
               disabled={disabled}
               onClick={() => onChange({ access: a })}
-              className={cn(
-                'flex items-center gap-3 border-b border-[var(--settings-theme-card-border)] px-3 py-2.5 text-left last:border-b-0 disabled:cursor-not-allowed disabled:opacity-60',
-                on ? 'bg-[var(--surface-hover)]' : 'enabled:hover:bg-[var(--surface-hover)]',
-              )}
+              className="flex items-center gap-3 px-4 py-3 text-left enabled:hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
             >
+              {/* 未选中圈用 --text-secondary 描边：浅色、深色底上对比度都在 3:1 以上 */}
               <span
                 className={cn(
-                  'flex size-4 shrink-0 items-center justify-center rounded-full border',
-                  on ? 'border-[var(--text-primary)] bg-[var(--text-primary)] text-[var(--surface)]' : 'border-[var(--border-strong,var(--border-default))]',
+                  'flex size-4 shrink-0 items-center justify-center rounded-full border-[1.5px]',
+                  on ? 'border-[var(--text-primary)]' : 'border-[var(--text-secondary)]',
                 )}
                 aria-hidden
               >
-                {on && <Check size={10} strokeWidth={3} />}
+                {on && <span className="size-2 rounded-full bg-[var(--text-primary)]" />}
               </span>
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]" aria-hidden>
-                <Icon size={14} strokeWidth={1.8} />
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]" aria-hidden>
+                <Icon size={15} strokeWidth={1.8} />
               </span>
               <span className="flex min-w-0 flex-col">
-                <span id={`access-${a}-label`} className="text-13 font-medium text-[var(--text-primary)]">
+                <span id={`access-${a}-label`} className="text-14 font-medium text-[var(--text-primary)]">
                   {t(`access.${a}`)}
                 </span>
                 <span id={`access-${a}-hint`} className="text-12 text-[var(--text-secondary)]">
@@ -344,23 +377,25 @@ export function AccessPicker({
         })}
       </div>
       {access === 'members' && (
-        <div className="flex max-h-48 flex-col overflow-auto rounded-lg border border-[var(--settings-theme-card-border)]">
-          {candidates.length === 0 && <span className="p-2 text-xs text-[var(--text-secondary)]">{t('access.noMembers')}</span>}
-          {candidates.map((m) => (
-            <label key={m.user_id} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-[var(--surface-hover)]">
-              <input
-                type="checkbox"
-                checked={selected.includes(m.user_id)}
-                disabled={disabled}
-                onChange={() => toggle(m.user_id)}
-              />
-              <span className="truncate">{m.display_name || m.username}</span>
-              <span className="truncate text-xs text-[var(--text-secondary)]">{m.username}</span>
-            </label>
-          ))}
+        <div className="px-4 py-3">
+          <div className="flex max-h-48 flex-col overflow-auto rounded-lg border border-[var(--settings-theme-card-border)]">
+            {candidates.length === 0 && <span className="p-2 text-xs text-[var(--text-secondary)]">{t('access.noMembers')}</span>}
+            {candidates.map((m) => (
+              <label key={m.user_id} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-[var(--surface-hover)]">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(m.user_id)}
+                  disabled={disabled}
+                  onChange={() => toggle(m.user_id)}
+                />
+                <span className="truncate">{m.display_name || m.username}</span>
+                <span className="truncate text-xs text-[var(--text-secondary)]">{m.username}</span>
+              </label>
+            ))}
+          </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -394,17 +429,22 @@ export function ConcurrencyInput({
   );
 }
 
-/** 身份三项：头像、名称、描述（描述带计数）。 */
+/** 身份三项：头像、名称、描述（描述带计数）。`nameTaken` 时名称框变红、框下写原因。 */
 export function IdentityFields({
   value,
   disabled,
+  nameTaken,
+  nameRef,
   onChange,
 }: {
   value: Pick<EmployeeDraft, 'avatar' | 'name' | 'description'>;
   disabled?: boolean;
+  nameTaken?: boolean;
+  nameRef?: Ref<HTMLInputElement>;
   onChange: (patch: Partial<EmployeeDraft>) => void;
 }) {
   const { t } = useTranslation('teamEmployees');
+  const nameErrorId = useId();
   return (
     <>
       <Field label={t('form.avatar')}>
@@ -419,8 +459,16 @@ export function IdentityFields({
           ariaLabel={t('form.name')}
           maxLength={128}
           disabled={disabled}
+          inputRef={nameRef}
+          error={nameTaken}
+          aria-describedby={nameTaken ? nameErrorId : undefined}
           inputClassName={FIELD_CLASS}
         />
+        {nameTaken && (
+          <p id={nameErrorId} role="alert" className="mt-1.5 text-12 text-[var(--error-fg)]">
+            {t('form.nameTaken', { name: value.name.trim() })}
+          </p>
+        )}
       </Field>
       <Field label={t('form.description')} hint={t('form.descriptionHint')}>
         <Textarea
@@ -468,7 +516,7 @@ export function RuntimeFields({
   );
 }
 
-/** 新建时挑团队空间的 skill：勾选列表，建好后在 Skills 页签还能改 */
+/** 新建时挑团队空间的 skill：一行一个，名称说明在左、开关在右，点整行切换；建好后在 Skills 页签还能改 */
 export function SkillChecklist({
   spaceId,
   selected,
@@ -486,17 +534,28 @@ export function SkillChecklist({
   if (!loading && skills.length === 0) return <p className="text-13 text-[var(--text-secondary)]">{t('form.skillsEmpty')}</p>;
   const toggle = (id: string) => onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   return (
-    <div role="group" aria-label={t('form.skills')} className="flex max-h-56 flex-col overflow-auto rounded-lg border border-[var(--settings-theme-card-border)]">
+    <div
+      role="group"
+      aria-label={t('form.skills')}
+      className="flex max-h-64 flex-col divide-y divide-[var(--settings-theme-card-border)] overflow-auto rounded-lg border border-[var(--settings-theme-card-border)]"
+    >
       {skills.map((s) => (
-        <label key={s.id} className="flex cursor-pointer items-start gap-2 px-3 py-2 hover:bg-[var(--surface-hover)]">
-          <input type="checkbox" className="mt-0.5" checked={selected.includes(s.id)} onChange={() => toggle(s.id)} />
-          <span className="min-w-0">
-            <span className="block truncate text-13 font-medium text-[var(--text-primary)]">{s.name}</span>
-            {s.description && <span className="block truncate text-12 text-[var(--text-secondary)]">{s.description}</span>}
-          </span>
-        </label>
+        <SkillRow key={s.id} skill={s} checked={selected.includes(s.id)} onToggle={() => toggle(s.id)} />
       ))}
     </div>
+  );
+}
+
+function SkillRow({ skill, checked, onToggle }: { skill: TeamSkill; checked: boolean; onToggle: () => void }) {
+  const id = useId();
+  return (
+    <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-[var(--surface-hover)]">
+      <span id={id} className="min-w-0 flex-1">
+        <span className="block truncate text-13 font-medium text-[var(--text-primary)]">{skill.name}</span>
+        {skill.description && <span className="block truncate text-12 text-[var(--text-secondary)]">{skill.description}</span>}
+      </span>
+      <Switch checked={checked} onCheckedChange={onToggle} aria-labelledby={id} />
+    </label>
   );
 }
 
@@ -505,18 +564,22 @@ export function EmployeeForm({
   spaceId,
   value,
   members,
+  nameTaken,
+  nameRef,
   onChange,
 }: {
   spaceId: string;
   value: EmployeeDraft;
   members: SpaceMember[];
+  nameTaken?: boolean;
+  nameRef?: Ref<HTMLInputElement>;
   onChange: (patch: Partial<EmployeeDraft>) => void;
 }) {
   const { t } = useTranslation('teamEmployees');
   return (
     <div className="flex flex-col gap-6">
       <FormSection title={t('form.sectionIdentity')} hint={t('form.sectionIdentityHint')}>
-        <IdentityFields value={value} onChange={onChange} />
+        <IdentityFields value={value} nameTaken={nameTaken} nameRef={nameRef} onChange={onChange} />
       </FormSection>
       <FormSection title={t('form.sectionBehavior')} hint={t('form.sectionBehaviorHint')}>
         <Field label={t('form.instructions')} hint={t('form.instructionsHint')} stack>
@@ -540,9 +603,7 @@ export function EmployeeForm({
         <RuntimeFields value={value} onChange={onChange} />
       </FormSection>
       <FormSection title={t('form.access')}>
-        <div className="px-4 py-3.5">
-          <AccessPicker access={value.access} members={members} selected={value.access_members} onChange={onChange} />
-        </div>
+        <AccessPicker access={value.access} members={members} selected={value.access_members} onChange={onChange} />
       </FormSection>
     </div>
   );

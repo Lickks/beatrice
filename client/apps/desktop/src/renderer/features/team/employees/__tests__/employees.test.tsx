@@ -49,6 +49,7 @@ import { EmployeeDetailPage } from '../../pages/EmployeeDetailPage';
 import { avatarFallback } from '../EmployeeAvatar';
 import { plainSummary, splitRuns } from '../EmployeeRuns';
 import { EmployeesPage } from '../../pages/EmployeesPage';
+import { TeamApiError } from '../../api';
 import { employeeSshCall, workloadOf, type TeamEmployee } from '../types';
 
 class ResizeObserverStub {
@@ -229,7 +230,7 @@ describe('EmployeesPage', () => {
     expect(picked).toHaveLength(1);
     fireEvent.click(picked[0]);
     expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(1);
-    fireEvent.click(await screen.findByRole('checkbox', { name: /review/ }));
+    fireEvent.click(await screen.findByRole('switch', { name: /review/ }));
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Bot' } });
     expect(submit.disabled).toBe(false);
     expect(screen.queryByText('create.needName')).toBeNull();
@@ -238,6 +239,47 @@ describe('EmployeesPage', () => {
     const body = api.post.mock.calls[0][1];
     expect(body.avatar).toBe(`icon:${picked[0].getAttribute('aria-label')}`);
     expect(body.skill_ids).toEqual(['sk1']);
+  });
+
+  it('flags a name already used in the space (archived too), blocks create, and lands a server-side clash on the name field', async () => {
+    routes({
+      '/team/v1/spaces/s1/employees': [emp({ id: 'e5', name: 'Taken', archived_at: '2026-10-01T00:00:00Z' })],
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/skills': [],
+    });
+    api.post.mockRejectedValue(
+      new TeamApiError("a digital employee named 'Hidden' already exists in this team space", 'team_employee_name_taken', 409),
+    );
+    at('/team/s1/employees?new');
+    fireEvent.click(await screen.findByText('create.blank'));
+    const name = screen.getByLabelText('form.name') as HTMLInputElement;
+    const submit = screen.getByRole('button', { name: 'create.submit' }) as HTMLButtonElement;
+    fireEvent.change(name, { target: { value: 'Taken ' } });
+    expect(await screen.findByText('form.nameTaken')).toBeTruthy();
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('create.nameTaken')).toBeTruthy();
+    expect(submit.disabled).toBe(true);
+    // 本地看不到的员工撞名：服务端报重名，同一句提示回到名称框，不露英文原文
+    fireEvent.change(name, { target: { value: 'Hidden' } });
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    expect(await screen.findByText('form.nameTaken')).toBeTruthy();
+    expect(document.activeElement).toBe(name);
+    expect(submit.disabled).toBe(true);
+    expect(screen.queryByText(/already exists/)).toBeNull();
+  });
+
+  it('shows server errors in Chinese with the raw message only as a tooltip', async () => {
+    routes({ '/team/v1/spaces/s1/employees': [], '/team/v1/spaces/s1/members': MEMBERS, '/team/v1/spaces/s1/skills': [] });
+    api.post.mockRejectedValue(new TeamApiError('your account has no home execution node', 'team_no_home_node', 400));
+    at('/team/s1/employees?new');
+    fireEvent.click(await screen.findByText('create.blank'));
+    fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Bot' } });
+    fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('errors.team_no_home_node');
+    expect(alert.getAttribute('title')).toBe('your account has no home execution node');
   });
 
   it('filters by engine from a pill menu and hides owner / access columns when narrow', async () => {
@@ -445,6 +487,74 @@ describe('EmployeeDetailPage · runs and actions', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', { instructions: '第一行\n第二行' }));
     expect(screen.queryByRole('button', { name: 'actions.edit' })).toBeNull();
     expect((await screen.findByRole('status')).textContent).toBe('common.saved');
+  });
+
+  it('谁能用 saves from its own card; the page save keeps access out and neither wipes the other', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/employees': [emp({})],
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => emp({ ...body }));
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+    const access = screen.getByRole('region', { name: 'form.access' });
+    const accessSave = within(access).getByRole('button', { name: 'common.save' }) as HTMLButtonElement;
+    expect(accessSave.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Renamed' } });
+    fireEvent.click(within(access).getByRole('radio', { name: 'access.space' }));
+    fireEvent.click(accessSave);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', { access: 'space', access_members: [] }));
+    await waitFor(() => expect(within(access).getByRole('status').textContent).toBe('common.saved'));
+    expect((screen.getByLabelText('form.name') as HTMLInputElement).value).toBe('Renamed');
+    expect(within(access).getByRole('radio', { name: 'access.space' }).getAttribute('aria-checked')).toBe('true');
+    const pageSave = screen.getAllByRole('button', { name: 'common.save' }).find((b) => !access.contains(b))!;
+    fireEvent.click(pageSave);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
+    const body = api.patch.mock.calls[1][1];
+    expect(body.name).toBe('Renamed');
+    expect(body).not.toHaveProperty('access');
+    expect(body).not.toHaveProperty('access_members');
+  });
+
+  it('flags a rename that clashes with another employee and keeps save off', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/employees': [emp({}), emp({ id: 'e2', name: 'Other' })],
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+    const name = screen.getByLabelText('form.name');
+    fireEvent.change(name, { target: { value: 'Other' } });
+    expect(await screen.findByText('form.nameTaken')).toBeTruthy();
+    expect(screen.getByText('settings.nameTaken')).toBeTruthy();
+    const access = screen.getByRole('region', { name: 'form.access' });
+    const pageSave = screen.getAllByRole('button', { name: 'common.save' }).find((b) => !access.contains(b)) as HTMLButtonElement;
+    expect(pageSave.disabled).toBe(true);
+    // 改回自己的名字不算重名
+    fireEvent.change(name, { target: { value: 'Reviewer' } });
+    await waitFor(() => expect(screen.queryByText('form.nameTaken')).toBeNull());
+  });
+
+  it('lists its skills in the properties card and jumps to the Skills tab', async () => {
+    routes({
+      '/team/v1/employees/e1/skills': [],
+      '/team/v1/employees/e1/local-skills': [],
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+      '/team/v1/employees/e1': emp({ skills: [{ id: 'sk1', name: 'review', description: '', enabled: true }] }),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+    });
+    at('/team/s1/employees/e1');
+    const card = await screen.findByRole('region', { name: 'tabs.skills' });
+    expect(within(card).getByText('1')).toBeTruthy();
+    fireEvent.click(within(card).getByRole('button', { name: 'review' }));
+    expect(screen.getByRole('tab', { name: 'tabs.skills' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('asks before leaving instructions with unsaved changes', async () => {

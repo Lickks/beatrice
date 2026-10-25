@@ -38,7 +38,8 @@
     "membersHint": "The owner and the people selected below can run it.",
     "spaceHint": "Every member of this team space can run it.",
     "noMembers": "No other members in this team space yet.",
-    "ownerOnly": "Only the owner can change Access."
+    "ownerOnly": "Only the owner can change Access.",
+    "sectionHint": "누가 이 직원에게 일을 시키고 연결된 기능을 쓸 수 있는지 정합니다."
   },
   "actions": {
     "more": "More actions",
@@ -70,7 +71,8 @@
     "chooseHint": "Fill in every field yourself, or describe it in a sentence and let AI draft one for you to edit.",
     "recommended": "Recommended",
     "continue": "Continue",
-    "needName": "Enter a name to create it"
+    "needName": "Enter a name to create it",
+    "nameTaken": "이름이 중복됩니다. 바꿔야 만들 수 있습니다"
   },
   "form": {
     "name": "Name",
@@ -109,7 +111,8 @@
     "effortNeedsModel": "Pick a model first.",
     "skills": "Skills",
     "skillsHint": "Pick team space skills for it. You can change them later on the Skills tab.",
-    "skillsEmpty": "No skills in this team space yet. You can add them on the Skills tab later."
+    "skillsEmpty": "No skills in this team space yet. You can add them on the Skills tab later.",
+    "nameTaken": "이 팀 스페이스에 이미 「{{name}}」(이)라는 디지털 직원이 있습니다. 다른 이름을 쓰세요."
   },
   "tabs": {
     "overview": "Overview",
@@ -131,7 +134,9 @@
     "created": "Created",
     "noDescription": "No description",
     "properties": "Properties",
-    "updated": "Updated {{when}}"
+    "updated": "Updated {{when}}",
+    "noSkills": "아직 연결된 Skill이 없습니다.",
+    "skillOff": "(꺼짐)"
   },
   "runKind": {
     "issue": "Task",
@@ -159,7 +164,8 @@
     "mcpHint": "JSON object of extra MCP servers. May contain tokens; only the owner and team space owners/admins can see it.",
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
     "mcpInvalid": "MCP configuration must be a JSON object.",
-    "unsaved": "Unsaved changes"
+    "unsaved": "Unsaved changes",
+    "nameTaken": "이름이 중복됩니다. 바꿔야 저장할 수 있습니다"
   },
   "transfer": {
     "title": "Transfer {{name}}",
@@ -219,5 +225,20 @@
     "body": "Your changes here haven't been saved and will be lost if you leave.",
     "discard": "Discard changes",
     "keep": "Keep editing"
+  },
+  "errors": {
+    "generic": "실패했습니다. 잠시 후 다시 시도하세요.",
+    "team_employee_name_taken": "이 팀 스페이스에 같은 이름의 디지털 직원이 이미 있습니다. 다른 이름을 쓰세요.",
+    "team_no_home_node": "계정에 아직 실행 노드가 배정되지 않았습니다. 관리자에게 문의하세요.",
+    "team_employee_access_invalid": "「사용할 수 있는 사람」에서 고른 사람이 이 팀 스페이스에 없습니다. 새로고침 후 다시 고르세요.",
+    "team_employee_access_owner_only": "사용할 수 있는 사람은 소유자만 바꿀 수 있습니다.",
+    "team_employee_manage_forbidden": "이 직원은 소유자와 팀 스페이스 owner / admin만 바꿀 수 있습니다.",
+    "team_employee_draft_invalid": "AI 초안을 읽지 못했습니다. 다시 시도하거나 직접 입력하세요.",
+    "team_employee_invalid": "입력한 항목 중 잘못된 것이 있습니다. 확인 후 다시 시도하세요.",
+    "team_employee_engine_invalid": "엔진은 Claude Code 또는 Codex만 고를 수 있습니다.",
+    "team_employee_env_invalid": "변수 이름에는 영문자, 숫자, 밑줄만 쓸 수 있고 값은 텍스트여야 합니다.",
+    "team_employee_env_reserved": "이 변수는 시스템이 설정하므로 덮어쓸 수 없습니다.",
+    "team_skill_not_found": "고른 skill이 더 이상 팀 스페이스에 없습니다. 새로고침 후 다시 고르세요.",
+    "team_employee_not_found": "이 디지털 직원이 없거나 볼 권한이 없습니다."
   }
 }

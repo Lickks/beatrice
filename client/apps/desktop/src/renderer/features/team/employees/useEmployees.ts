@@ -29,6 +29,26 @@ export function useSpaceMembers(spaceId: string): SpaceMember[] {
   return members;
 }
 
+/**
+ * 名称在团队空间里是不是已经被占了（归档的也算，和服务端 `_check_name_free` 一样）；输入停 300ms 再比。
+ * 只能比自己看得到的员工，看不到的撞名由服务端 `team_employee_name_taken` 兜底。`selfId` 是改名时的自己。
+ */
+export function useNameTaken(spaceId: string, name: string, selfId?: string): boolean {
+  const [employees, setEmployees] = useState<TeamEmployee[]>([]);
+  const [settled, setSettled] = useState(name.trim());
+  useEffect(() => {
+    employeeApi
+      .list(spaceId, true)
+      .then((list) => setEmployees(Array.isArray(list) ? list : []))
+      .catch(() => setEmployees([]));
+  }, [spaceId]);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(name.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [name]);
+  return Boolean(settled) && employees.some((e) => e.name === settled && e.id !== selfId);
+}
+
 export function useEmployees(spaceId: string) {
   const [employees, setEmployees] = useState<TeamEmployee[]>([]);
   const [activeRuns, setActiveRuns] = useState<EmployeeRun[]>([]);

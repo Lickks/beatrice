@@ -38,7 +38,8 @@
     "membersHint": "The owner and the people selected below can run it.",
     "spaceHint": "Every member of this team space can run it.",
     "noMembers": "No other members in this team space yet.",
-    "ownerOnly": "Only the owner can change Access."
+    "ownerOnly": "Only the owner can change Access.",
+    "sectionHint": "誰がこの社員に作業させ、接続された機能を使えるかを決めます。"
   },
   "actions": {
     "more": "More actions",
@@ -70,7 +71,8 @@
     "chooseHint": "Fill in every field yourself, or describe it in a sentence and let AI draft one for you to edit.",
     "recommended": "Recommended",
     "continue": "Continue",
-    "needName": "Enter a name to create it"
+    "needName": "Enter a name to create it",
+    "nameTaken": "名前が重複しています。変更すると作成できます"
   },
   "form": {
     "name": "Name",
@@ -109,7 +111,8 @@
     "effortNeedsModel": "Pick a model first.",
     "skills": "Skills",
     "skillsHint": "Pick team space skills for it. You can change them later on the Skills tab.",
-    "skillsEmpty": "No skills in this team space yet. You can add them on the Skills tab later."
+    "skillsEmpty": "No skills in this team space yet. You can add them on the Skills tab later.",
+    "nameTaken": "このチームスペースには「{{name}}」というデジタル社員がすでにいます。別の名前にしてください。"
   },
   "tabs": {
     "overview": "Overview",
@@ -131,7 +134,9 @@
     "created": "Created",
     "noDescription": "No description",
     "properties": "Properties",
-    "updated": "Updated {{when}}"
+    "updated": "Updated {{when}}",
+    "noSkills": "Skill はまだありません。",
+    "skillOff": "（無効）"
   },
   "runKind": {
     "issue": "Task",
@@ -159,7 +164,8 @@
     "mcpHint": "JSON object of extra MCP servers. May contain tokens; only the owner and team space owners/admins can see it.",
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
     "mcpInvalid": "MCP configuration must be a JSON object.",
-    "unsaved": "Unsaved changes"
+    "unsaved": "Unsaved changes",
+    "nameTaken": "名前が重複しています。変更すると保存できます"
   },
   "transfer": {
     "title": "Transfer {{name}}",
@@ -219,5 +225,20 @@
     "body": "Your changes here haven't been saved and will be lost if you leave.",
     "discard": "Discard changes",
     "keep": "Keep editing"
+  },
+  "errors": {
+    "generic": "うまくいきませんでした。しばらくしてからもう一度お試しください。",
+    "team_employee_name_taken": "このチームスペースには同じ名前のデジタル社員がすでにいます。別の名前にしてください。",
+    "team_no_home_node": "アカウントに実行ノードがまだ割り当てられていません。管理者に連絡してください。",
+    "team_employee_access_invalid": "「利用できる人」で選んだ人がこのチームスペースにいません。再読み込みして選び直してください。",
+    "team_employee_access_owner_only": "利用できる人を変更できるのはオーナーだけです。",
+    "team_employee_manage_forbidden": "この社員を変更できるのはオーナーとチームスペースの owner / admin だけです。",
+    "team_employee_draft_invalid": "AI の下書きを読み取れませんでした。もう一度試すか、自分で入力してください。",
+    "team_employee_invalid": "入力に誤りがあります。確認してもう一度お試しください。",
+    "team_employee_engine_invalid": "エンジンは Claude Code か Codex を選んでください。",
+    "team_employee_env_invalid": "変数名には英数字とアンダースコアだけ使えます。値はテキストにしてください。",
+    "team_employee_env_reserved": "この変数はシステムが設定するため上書きできません。",
+    "team_skill_not_found": "選んだ skill はもうチームスペースにありません。再読み込みして選び直してください。",
+    "team_employee_not_found": "このデジタル社員は存在しないか、表示する権限がありません。"
   }
 }

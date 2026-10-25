@@ -38,7 +38,8 @@
     "membersHint": "The owner and the people selected below can run it.",
     "spaceHint": "Every member of this team space can run it.",
     "noMembers": "No other members in this team space yet.",
-    "ownerOnly": "Only the owner can change Access."
+    "ownerOnly": "Only the owner can change Access.",
+    "sectionHint": "Who can run this employee and use its connected capabilities."
   },
   "actions": {
     "more": "More actions",
@@ -70,7 +71,8 @@
     "chooseHint": "Fill in every field yourself, or describe it in a sentence and let AI draft one for you to edit.",
     "recommended": "Recommended",
     "continue": "Continue",
-    "needName": "Enter a name to create it"
+    "needName": "Enter a name to create it",
+    "nameTaken": "Name already taken — change it to create"
   },
   "form": {
     "name": "Name",
@@ -109,7 +111,8 @@
     "effortNeedsModel": "Pick a model first.",
     "skills": "Skills",
     "skillsHint": "Pick team space skills for it. You can change them later on the Skills tab.",
-    "skillsEmpty": "No skills in this team space yet. You can add them on the Skills tab later."
+    "skillsEmpty": "No skills in this team space yet. You can add them on the Skills tab later.",
+    "nameTaken": "This team space already has a digital employee named \"{{name}}\". Pick another name."
   },
   "tabs": {
     "overview": "Overview",
@@ -131,7 +134,9 @@
     "created": "Created",
     "noDescription": "No description",
     "properties": "Properties",
-    "updated": "Updated {{when}}"
+    "updated": "Updated {{when}}",
+    "noSkills": "No skills assigned.",
+    "skillOff": "(off)"
   },
   "runKind": {
     "issue": "Task",
@@ -159,7 +164,8 @@
     "mcpHint": "JSON object of extra MCP servers. May contain tokens; only the owner and team space owners/admins can see it.",
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
     "mcpInvalid": "MCP configuration must be a JSON object.",
-    "unsaved": "Unsaved changes"
+    "unsaved": "Unsaved changes",
+    "nameTaken": "Name already taken — change it to save"
   },
   "transfer": {
     "title": "Transfer {{name}}",
@@ -219,5 +225,20 @@
     "body": "Your changes here haven't been saved and will be lost if you leave.",
     "discard": "Discard changes",
     "keep": "Keep editing"
+  },
+  "errors": {
+    "generic": "That didn't work. Try again in a moment.",
+    "team_employee_name_taken": "This team space already has a digital employee with that name. Pick another name.",
+    "team_no_home_node": "Your account has no execution node yet. Contact your admin.",
+    "team_employee_access_invalid": "Someone picked under \"Who can use\" is not in this team space. Refresh and pick again.",
+    "team_employee_access_owner_only": "Only the owner can change who can use it.",
+    "team_employee_manage_forbidden": "Only the owner and team space owners / admins can change this employee.",
+    "team_employee_draft_invalid": "The AI draft could not be read. Try again or fill in the form yourself.",
+    "team_employee_invalid": "One of the fields is not valid. Check it and try again.",
+    "team_employee_engine_invalid": "The engine must be Claude Code or Codex.",
+    "team_employee_env_invalid": "Variable names may only use letters, digits and underscores; values must be text.",
+    "team_employee_env_reserved": "This variable is set by the system and cannot be overridden.",
+    "team_skill_not_found": "A selected skill is no longer in this team space. Refresh and pick again.",
+    "team_employee_not_found": "This digital employee does not exist, or you cannot see it."
   }
 }

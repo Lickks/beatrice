@@ -38,7 +38,8 @@
     "membersHint": "所有者和下面選中的成員能讓它干活。",
     "spaceHint": "團隊空間里所有成員都能讓它干活。",
     "noMembers": "團隊空間里還沒有其他成員。",
-    "ownerOnly": "只有所有者能改誰能用。"
+    "ownerOnly": "只有所有者能改誰能用。",
+    "sectionHint": "決定誰能讓它做事、使用它連著的能力。"
   },
   "actions": {
     "more": "更多操作",
@@ -70,7 +71,8 @@
     "chooseHint": "自己一項項填好，或者用一句話描述，讓 AI 先起草一份給你改。",
     "recommended": "推薦",
     "continue": "繼續",
-    "needName": "填寫名稱後才能建立"
+    "needName": "填寫名稱後才能建立",
+    "nameTaken": "名稱重複，改一下才能建立"
   },
   "form": {
     "name": "名稱",
@@ -109,7 +111,8 @@
     "effortNeedsModel": "先選模型。",
     "skills": "Skills",
     "skillsHint": "從團隊空間裡挑它要用的 skill，建好後也能在 Skills 頁籤裡改。",
-    "skillsEmpty": "團隊空間裡還沒有 skill，建好後可以在 Skills 頁籤新增。"
+    "skillsEmpty": "團隊空間裡還沒有 skill，建好後可以在 Skills 頁籤新增。",
+    "nameTaken": "這個團隊空間裡已經有叫「{{name}}」的數位員工了，換個名字吧。"
   },
   "tabs": {
     "overview": "概覽",
@@ -131,7 +134,9 @@
     "created": "創建時間",
     "noDescription": "沒有描述",
     "properties": "屬性",
-    "updated": "更新於 {{when}}"
+    "updated": "更新於 {{when}}",
+    "noSkills": "還沒有掛 Skill。",
+    "skillOff": "（已停用）"
   },
   "runKind": {
     "issue": "任務",
@@ -159,7 +164,8 @@
     "mcpHint": "額外 MCP server 的 JSON 對象。可能含令牌，只有所有者和團隊空間 owner / admin 能看到。",
     "mcpRedacted": "已配置（仅所有者和團隊空間 owner / admin 可见）。",
     "mcpInvalid": "MCP 配置必須是 JSON 對象。",
-    "unsaved": "有未儲存的修改"
+    "unsaved": "有未儲存的修改",
+    "nameTaken": "名稱重複，改一下才能儲存"
   },
   "transfer": {
     "title": "轉交 {{name}}",
@@ -219,5 +225,20 @@
     "body": "這裡改的內容還沒儲存，離開後就沒了。",
     "discard": "放棄修改",
     "keep": "繼續編輯"
+  },
+  "errors": {
+    "generic": "沒有成功，請稍後再試。",
+    "team_employee_name_taken": "這個團隊空間裡已經有同名的數位員工了，換個名字吧。",
+    "team_no_home_node": "你的帳號還沒有分配執行節點，請聯絡管理員。",
+    "team_employee_access_invalid": "「誰能用」裡選的人不在這個團隊空間裡，重新整理後再選。",
+    "team_employee_access_owner_only": "只有擁有者能改誰能用。",
+    "team_employee_manage_forbidden": "只有擁有者和團隊空間 owner / admin 能改這名數位員工。",
+    "team_employee_draft_invalid": "AI 草稿沒讀出來，再試一次，或自己填寫。",
+    "team_employee_invalid": "有一項填得不對，檢查後再試。",
+    "team_employee_engine_invalid": "引擎只能選 Claude Code 或 Codex。",
+    "team_employee_env_invalid": "環境變數名稱只能用字母、數字和底線，值必須是文字。",
+    "team_employee_env_reserved": "這個環境變數由系統設定，不能覆蓋。",
+    "team_skill_not_found": "勾選的 Skill 已經不在團隊空間裡了，重新整理後再選。",
+    "team_employee_not_found": "這名數位員工不存在，或你看不到它。"
   }
 }

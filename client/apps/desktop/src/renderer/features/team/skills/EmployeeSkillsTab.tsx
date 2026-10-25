@@ -102,7 +102,7 @@ export function EmployeeSkillsTab({ spaceId, employeeId, canManage }: {
 
 const LIST_CLASS = 'divide-y divide-[var(--settings-theme-card-border)] border-t border-[var(--settings-theme-card-border)]';
 
-function CardHead({ title, hint, children }: { title: string; hint: string; children?: ReactNode }) {
+export function CardHead({ title, hint, children }: { title: string; hint: string; children?: ReactNode }) {
   return (
     <div className="flex items-start gap-3 px-4 pb-3 pt-3.5">
       <div className="min-w-0 flex-1">
