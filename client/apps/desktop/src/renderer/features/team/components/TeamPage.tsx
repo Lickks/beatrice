@@ -9,6 +9,7 @@
  * 列表页传 `icon`（和可选的 `count`）时页头照 Solo 自动化页：68px 高、图标 + 大标题 + 灰色计数。
  * 页面宽度不到 ASIDE_WIDE_PAGE 时属性栏收窄到 240px；不到 ASIDE_MIN_PAGE 时收起，标题行右侧给一个「属性」开关，
  * 打开后浮在正文右侧。收件箱这种「列表 + 详情」在常见窗口宽度下也能直接看到属性和执行日志。
+ * 属性栏没打开时 `asideBadge` 在「属性」开关上标红点（栏里有出错的东西）；`asideOpenRequest` 每变一次就把属性栏打开。
  */
 import { PanelRight, type LucideIcon } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -36,6 +37,8 @@ export function TeamPage({
   aside,
   asideCollapseKey,
   asideMinPage = ASIDE_MIN_PAGE,
+  asideBadge = false,
+  asideOpenRequest,
   children,
 }: {
   title: ReactNode;
@@ -49,6 +52,10 @@ export function TeamPage({
   asideCollapseKey?: string;
   /** 页面宽度不到它时属性栏收进标题行的「属性」开关；正文本身要宽（如看板）的页面调大 */
   asideMinPage?: number;
+  /** 属性栏没打开时在「属性」开关上标红点，提示栏里有要看的问题（如项目资源拉取失败） */
+  asideBadge?: boolean;
+  /** 每变一次（非 0）就打开属性栏：放得下就常驻（并记住），放不下就浮出来 */
+  asideOpenRequest?: number;
   children?: ReactNode;
 }) {
   // Windows 的 min/max/close 浮在右上角（TeamLayout），标题行给它让位。
@@ -85,6 +92,17 @@ export function TeamPage({
       return !v;
     });
   };
+  useEffect(() => {
+    if (!asideOpenRequest) return;
+    if (!fits) return setAsideOpen(true);
+    setHidden(false);
+    try {
+      if (asideCollapseKey) localStorage.setItem(asideCollapseKey, '0');
+    } catch {
+      /* 存不了就只在本次生效 */
+    }
+  }, [asideOpenRequest]); // eslint-disable-line react-hooks/exhaustive-deps
+  const asideShown = fits ? docked : asideOpen;
   const asideWidth = pageWidth >= ASIDE_WIDE_PAGE ? 'w-[320px]' : 'w-[240px]';
   return (
     // 标题行横跨正文和属性栏（照 Multica），属性栏从标题行下面开始，不再顶到窗口按钮旁
@@ -121,15 +139,22 @@ export function TeamPage({
             {showToggle && (
               <button
                 type="button"
-                aria-pressed={fits ? docked : asideOpen}
+                aria-pressed={asideShown}
                 onClick={toggleAside}
                 className={cn(
-                  'flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
-                  (fits ? docked : asideOpen) && 'bg-[var(--surface-hover)] text-foreground',
+                  'relative flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
+                  asideShown && 'bg-[var(--surface-hover)] text-foreground',
                 )}
               >
                 <PanelRight size={14} strokeWidth={1.8} />
                 {t('settings.properties')}
+                {asideBadge && !asideShown && (
+                  <span
+                    aria-hidden
+                    data-testid="aside-badge"
+                    className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--error-fg)]"
+                  />
+                )}
               </button>
             )}
           </div>

@@ -63,6 +63,27 @@ describe('TeamPage 手动收起属性栏', () => {
   });
 });
 
+describe('TeamPage 属性栏红点与打开请求', () => {
+  it('属性栏没打开时红点在开关上；asideOpenRequest 变了就浮出属性栏，红点消失', () => {
+    observeWidth(700);
+    const { rerender } = render(<TeamPage title="t" asideBadge aside={<div>props</div>}>body</TeamPage>);
+    expect(screen.getByTestId('aside-badge')).toBeTruthy();
+    rerender(<TeamPage title="t" asideBadge asideOpenRequest={1} aside={<div>props</div>}>body</TeamPage>);
+    expect(screen.getByText('props')).toBeTruthy();
+    expect(screen.queryByTestId('aside-badge')).toBeNull();
+  });
+
+  it('宽页面手动收起后，asideOpenRequest 把它重新常驻并记住', () => {
+    observeWidth(1400);
+    localStorage.setItem('acc.aside', '1');
+    const { rerender } = render(<TeamPage title="t" asideCollapseKey="acc.aside" aside={<div>props</div>}>body</TeamPage>);
+    expect(screen.queryByText('props')).toBeNull();
+    rerender(<TeamPage title="t" asideCollapseKey="acc.aside" asideOpenRequest={1} aside={<div>props</div>}>body</TeamPage>);
+    expect(screen.getByText('props')).toBeTruthy();
+    expect(localStorage.getItem('acc.aside')).toBe('0');
+  });
+});
+
 describe('TeamPage 列表页头', () => {
   it('给了 icon 就显示大标题和计数', () => {
     observeWidth(1400);

@@ -4,7 +4,8 @@
  * （任务页同一个 IssuesView，限定本项目，默认看板、空列折叠成竖条，显示配置按项目单存）；
  * 右栏卡片：属性（状态、优先级、负责人、起止日期、工作流）、进度（含「N 条任务运行失败」和具体原因）、描述（进执行上下文）、资源（拉取失败的标红）。
  * 属性栏用 TeamPage 的「属性」开关收起（记住开合）；页面不够宽（ASIDE_MIN_PAGE）时默认收起、点开浮在右侧，
- * 让看板一屏放得下；收起时标题下面留进度和「N 条任务运行失败」。
+ * 让看板一屏放得下；收起时标题下面留进度和「N 条任务运行失败」，有运行失败时「属性」开关上标红点；
+ * 失败是某个资源拉不下来时，点「N 条任务运行失败」直接打开属性栏、滚到那张标红的资源卡（能看到原因和「编辑」）。
  */
 import { AlertCircle, Pin } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -36,6 +37,7 @@ import {
   canDeleteProject,
   leadKey,
   parseLeadKey,
+  resourceFailure,
   runErrorDetail,
   usePinnedProjects,
   useSpaceActors,
@@ -119,16 +121,21 @@ function ProjectTitle({
   );
 }
 
-/** 「N 条任务运行失败」：点开列出这些任务、失败原因和报错里的具体原因（如「地址无法解析」），点一条进任务详情。 */
+/**
+ * 「N 条任务运行失败」：点开列出这些任务、失败原因和报错里的具体原因（如「地址无法解析」），点一条进任务详情。
+ * 给了 onClick 就不弹列表，点了交给调用方（属性栏收起时用来打开属性栏、定位到出错的资源卡）。
+ */
 function FailedIssues({
   issues,
   runs,
   onOpen,
+  onClick,
   className,
 }: {
   issues: ProjectIssue[];
   runs: Map<string, TeamRun>;
   onOpen: (id: string) => void;
+  onClick?: () => void;
   className?: string;
 }) {
   const { t } = useTranslation('teamProjects');
@@ -139,18 +146,21 @@ function FailedIssues({
     const code = run.failure_reason ?? 'agent_error.unknown';
     return tr(`failure.${code}`, { defaultValue: code });
   };
+  const trigger = (
+    <button
+      type="button"
+      className={cn('flex items-center gap-1.5 rounded-md text-xs text-[var(--error-fg)] hover:underline', className)}
+      data-testid="project-failed-runs"
+      onClick={onClick}
+    >
+      <AlertCircle size={13} />
+      {t('detail.failedRuns', { count: failed.length })}
+    </button>
+  );
+  if (onClick) return trigger;
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className={cn('flex items-center gap-1.5 rounded-md text-xs text-[var(--error-fg)] hover:underline', className)}
-          data-testid="project-failed-runs"
-        >
-          <AlertCircle size={13} />
-          {t('detail.failedRuns', { count: failed.length })}
-        </button>
-      </PopoverTrigger>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent align="start" className="z-[10001] w-80 p-1">
         {failed.map((issue) => {
           const run = runs.get(issue.id)!;
@@ -203,6 +213,9 @@ export function ProjectDetailPage() {
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const fixed = useMemo(() => ({ project: [projectId] }), [projectId]);
   const projectFailed = useMemo(() => issues.flatMap((i) => failedRuns.get(i.id) ?? []), [issues, failedRuns]);
+  const failingResource = useMemo(() => resources.find((r) => resourceFailure(r, projectFailed)), [resources, projectFailed]);
+  /** 要打开属性栏并滚到的资源卡；n 每点一次加一，重复点也会再滚一次 */
+  const [focusResource, setFocusResource] = useState<{ id: string; n: number } | null>(null);
 
   const loadProject = useCallback(() => {
     teamApi
@@ -393,6 +406,7 @@ export function ProjectDetailPage() {
           projectId={projectId}
           resources={resources}
           failedRuns={projectFailed}
+          focus={focusResource}
           onChanged={() => {
             loadResources();
             loadProject();
@@ -434,6 +448,8 @@ export function ProjectDetailPage() {
         aside={aside}
         asideCollapseKey={ASIDE_HIDDEN_KEY}
         asideMinPage={ASIDE_MIN_PAGE}
+        asideBadge={projectFailed.length > 0}
+        asideOpenRequest={focusResource?.n}
       >
         <div className="flex h-full flex-col">
           <div className="flex shrink-0 items-start gap-2 px-5 pb-2 pt-4">
@@ -447,7 +463,14 @@ export function ProjectDetailPage() {
               <div className="w-48">
                 <ProgressBar done={project.done_count} total={project.issue_count} wide />
               </div>
-              <FailedIssues issues={issues} runs={failedRuns} onOpen={openIssue} />
+              <FailedIssues
+                issues={issues}
+                runs={failedRuns}
+                onOpen={openIssue}
+                onClick={
+                  failingResource && (() => setFocusResource((f) => ({ id: failingResource.id, n: (f?.n ?? 0) + 1 })))
+                }
+              />
             </div>
           </WhenAsideHidden>
           {error && <p className="px-5 pb-1 text-sm text-[var(--error-fg)]">{error}</p>}

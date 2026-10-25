@@ -358,6 +358,24 @@ describe('ProjectDetailPage', () => {
     expect(localStorage.getItem('team.project.asideHidden')).toBe('0');
   });
 
+  it('folded sidebar: red dot on 「properties」; clicking the failed runs reopens it at the failing resource card', async () => {
+    respond('member');
+    localStorage.setItem('team.project.asideHidden', '1');
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    renderAt('/team/s1/projects/p1');
+    const failed = await screen.findByTestId('project-failed-runs');
+    expect(await screen.findByTestId('aside-badge')).toBeTruthy();
+    fireEvent.click(failed);
+    const cards = await screen.findAllByTestId('project-resource');
+    expect(screen.queryByTestId('aside-badge')).toBeNull();
+    expect(screen.queryByTestId('project-summary')).toBeNull();
+    // r1 是拉不下来的 Git 仓库，定位到它
+    expect(scrolled.mock.contexts[0]).toBe(cards[0]);
+    expect(cards[0].className).toContain('ring-2');
+    expect(localStorage.getItem('team.project.asideHidden')).toBe('0');
+  });
+
   it('lets owners delete after confirming', async () => {
     respond('owner');
     api.del.mockResolvedValue({ deleted: true });

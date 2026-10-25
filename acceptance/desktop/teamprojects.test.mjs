@@ -4,7 +4,8 @@
 // D-304 拉取失败标在资源卡上、失败浮层写具体原因；D-305 属性栏收起给看板让宽度；D-306 没填名称的资源用仓库名当标题；
 // D-325 看板空列折叠成竖条；D-326 空项目「待办」列引导新建第一条任务；D-327 详情页头「置顶 + ⋮」菜单与列表行同一份；
 // D-328 编辑资源也有四种类型、跨 AWB / SSH 换类型；D-329 项目行标「运行失败 N」、编辑资源把出问题的字段标红；
-// D-338 新建项目时填好的资源不点「完成」也随「创建」提交，Git 地址格式不对时「创建」按不了。
+// D-338 新建项目时填好的资源不点「完成」也随「创建」提交，Git 地址格式不对时「创建」按不了；
+// D-339 属性栏收起时「属性」上标红点，点「N 条任务运行失败」打开属性栏并定位到出错的资源卡。
 // 团队空间、数字员工经控制面 /team/v1 对外接口准备，收尾整个删掉（项目、资源、上传的文件随之删除）。
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -488,4 +489,45 @@ test(acc.case('D-338', '新建项目：Git 地址格式不对时标红、「创�
 
   await page.waitForFunction((t) => /#\/team\/[^/]+\/projects\/tpj_/.test(location.hash) && document.body.innerText.includes(t), title);
   await resourceCard(url).waitFor();
+});
+
+test(acc.case('D-339', '属性栏收起时「属性」上有红点；点「1 条任务运行失败」→ 属性栏打开，出错的资源卡在眼前'), weekly, async () => {
+  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+  });
+  cleanups.push(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: emp.username });
+  });
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    body: { title: accName('issue'), status: 'todo', project_id: project.id, assignee_type: 'employee', assignee_id: emp.id },
+  });
+  const run = await until(async () => {
+    const [latest] = [...(await api('GET', `/team/v1/issues/${issue.id}/runs`))].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return latest && ['completed', 'failed', 'cancelled'].includes(latest.status) && latest;
+  }, '运行没有结束', 300_000);
+  assert.equal(run.status, 'failed', `仓库拉不下来，运行却是 ${run.status}`);
+
+  await openProject(project);
+  const props = page.getByRole('button', { name: '属性', exact: true });
+  const badge = props.getByTestId('aside-badge');
+  try {
+    if ((await props.getAttribute('aria-pressed')) === 'true') await press(props);
+    await badge.waitFor();
+    await press(page.getByTestId('project-summary').getByTestId('project-failed-runs'));
+    const failure = resourceCard('broken').getByTestId('resource-failure');
+    await failure.getByText(/^最近一次拉取失败：/).waitFor();
+    await failure.getByRole('button', { name: '编辑', exact: true }).waitFor();
+    assert.ok(await failure.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= window.innerHeight;
+    }), '出错的资源卡不在可视区里');
+    assert.equal(await badge.count(), 0, '属性栏打开了，红点还在');
+  } finally {
+    if ((await props.getAttribute('aria-pressed')) === 'false') await press(props);
+  }
 });

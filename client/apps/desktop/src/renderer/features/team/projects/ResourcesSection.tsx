@@ -1,10 +1,10 @@
 /**
  * 项目详情右栏的资源区：列出资源（标题 = 名称或仓库名 / 目录名、类型、完整地址、模式徽标），添加、编辑、移除（移除先确认，和删除项目同款确认框）。
  * 某个资源导致运行在准备工作环境时失败（近似判断见 resourceFailure），卡片标红并在底部写「最近一次拉取失败：原因」和「编辑」；
- * 编辑对话框里把出问题的字段标红。
+ * 编辑对话框里把出问题的字段标红。给了 focus 就把那张卡滚到可视区中间、描一圈边闪 2 秒（从「N 条任务运行失败」跳过来）。
  */
 import { AlertCircle, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -23,6 +23,7 @@ export function ResourcesSection({
   projectId,
   resources,
   failedRuns,
+  focus,
   onChanged,
   onError,
 }: {
@@ -31,6 +32,8 @@ export function ResourcesSection({
   resources: TeamProjectResource[];
   /** 项目里各任务最近一次失败的运行 */
   failedRuns: TeamRun[];
+  /** 要定位的资源；n 变了就再定位一次 */
+  focus?: { id: string; n: number } | null;
   onChanged: () => void;
   onError: (message: string) => void;
 }) {
@@ -38,6 +41,15 @@ export function ResourcesSection({
   const confirm = useOptionalConfirmDialog();
   const [editing, setEditing] = useState<TeamProjectResource | null>(null);
   const [adding, setAdding] = useState(false);
+  const focusRef = useRef<HTMLLIElement>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focus) return;
+    focusRef.current?.scrollIntoView?.({ block: 'center' });
+    setFlash(focus.id);
+    const h = setTimeout(() => setFlash(null), 2000);
+    return () => clearTimeout(h);
+  }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async (input: ResourceInput) => {
     if (editing && editing.kind === input.kind) {
@@ -83,9 +95,11 @@ export function ResourcesSection({
           return (
             <li
               key={res.id}
+              ref={res.id === focus?.id ? focusRef : undefined}
               className={cn(
-                'rounded-lg border px-2.5 py-2',
+                'rounded-lg border px-2.5 py-2 transition-shadow',
                 failure ? 'border-[color-mix(in_srgb,var(--error-fg)_45%,transparent)]' : 'border-[var(--border-default)]',
+                flash === res.id && 'ring-2 ring-[color-mix(in_srgb,var(--error-fg)_45%,transparent)]',
               )}
               data-testid="project-resource"
             >
