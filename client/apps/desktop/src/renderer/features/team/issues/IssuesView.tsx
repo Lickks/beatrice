@@ -183,6 +183,7 @@ function MultiFilter({
   return (
     <OptionsPicker
       multiple
+      side="right"
       ariaLabel={label}
       options={options}
       selected={value}
