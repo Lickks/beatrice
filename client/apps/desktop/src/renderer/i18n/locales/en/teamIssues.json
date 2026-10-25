@@ -261,7 +261,9 @@
     "collapse": "Collapse",
     "expandComment": "Expand comment",
     "collapseComment": "Collapse comment",
-    "expandFull": "Show all"
+    "expandFull": "Show all",
+    "systemTag": "Run error",
+    "retryRun": "Retry run"
   },
   "mention": {
     "label": "Mention",

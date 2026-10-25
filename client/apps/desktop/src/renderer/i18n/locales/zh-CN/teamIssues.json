@@ -261,7 +261,9 @@
     "collapse": "收起",
     "expandComment": "展开评论",
     "collapseComment": "收起评论",
-    "expandFull": "展开全文"
+    "expandFull": "展开全文",
+    "systemTag": "运行报错",
+    "retryRun": "重试这次运行"
   },
   "mention": {
     "label": "提及",

@@ -1,6 +1,6 @@
 // Team · 任务详情（桌面）：D-272 运行失败上浮（标题下红条、执行日志展开、执行记录只一个错误块、失败运行不算交付物）；
 // D-273 执行记录弹窗（状态胶囊、事件数、团队工具人话、只看工具）；D-274 长标题 / 多标签 / 长评论 / 评论框吸底；
-// D-275 @ 紧跟中文标点也弹候选、空 @ 列出最近看过的任务；D-294 标签增删记进动态。
+// D-275 @ 紧跟中文标点也弹候选、空 @ 列出最近看过的任务；D-294 标签增删记进动态；D-295 运行报错评论标成「运行报错」可重试。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
@@ -319,4 +319,25 @@ test(acc.case('D-294', '标签增删记进动态：同一人连着加一个、�
     return rows.length === 2 && rows;
   }, '服务端没有记下两条标签动态');
   assert.deepEqual(changes[0].details.names, { [a.id]: a.name, [b.id]: b.name }, '标签动态没带当时的标签名');
+});
+
+test(acc.case('D-295', '运行失败留下的报错评论标成「运行报错」，可以重试这次运行'), weekly, async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space);
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  const issue = await createIssue(space, { status: 'todo', project_id: project.id, assignee_type: 'employee', assignee_id: emp.id });
+  const run = await finishedRun(issue);
+  assert.equal(run.status, 'failed', `仓库拉不下来，运行却是 ${run.status}`);
+  await openIssue(space, issue);
+
+  const tag = page.locator('[data-system-comment]').first();
+  await tag.waitFor();
+  assert.equal((await tag.innerText()).trim(), '运行报错');
+  const card = page.locator('[data-comment-id]').filter({ has: page.locator('[data-system-comment]') }).first();
+  assert.ok((await card.innerText()).includes(emp.name), '报错评论不在数字员工名下');
+  await press(card.getByRole('button', { name: '重试这次运行', exact: true }));
+  await until(async () => (await runsOf(issue)).some((r) => r.id !== run.id), '点了重试没有新运行', 60_000);
 });

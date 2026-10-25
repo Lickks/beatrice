@@ -15,6 +15,7 @@ import {
   ChevronRight,
   MessageSquareReply,
   MoreHorizontal,
+  RotateCcw,
   SmilePlus,
   Star,
   Tag,
@@ -489,7 +490,9 @@ function CommentCard({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(comment.content);
   const [error, setError] = useState<string | null>(null);
-  const long = isLongComment(comment.content);
+  // 时间线里 `type` 是条目种类（comment），评论自己的类型在 comment_type
+  const kind = (comment as Partial<CommentEntry>).comment_type ?? comment.type;
+  const long = kind !== 'system' && isLongComment(comment.content);
   const [open, setOpen] = useState(!long);
   const me = catalog.me;
   const isMine = comment.author_type === 'member' && comment.author_id === me?.user_id;
@@ -498,6 +501,8 @@ function CommentCard({
   const canDelete = isMine || isAdmin;
   const isRoot = comment.id === root.id;
   const isConclusion = root.conclusion_comment_id === comment.id;
+  /** 运行失败时系统替数字员工记下的报错（照 Multica system comment）：标成「运行报错」、原文用等宽小字，带重试 */
+  const system = kind === 'system';
   const name = comment.author_type === 'system' ? t('activity.system') : catalog.actorName(comment.author_type, comment.author_id);
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -541,8 +546,13 @@ function CommentCard({
         )}
         <Avatar type={comment.author_type} id={comment.author_id} name={name} size={24} working={working} />
         <span className="min-w-0 truncate text-sm font-medium text-[var(--text-primary)]">{name}</span>
-        {comment.type === 'progress_update' && (
+        {kind === 'progress_update' && (
           <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1 text-[var(--text-secondary)]">{t('comment.progress')}</span>
+        )}
+        {system && (
+          <span className="shrink-0 rounded bg-[var(--error-bg)] px-1 text-[var(--error-fg)]" data-system-comment>
+            {t('comment.systemTag')}
+          </span>
         )}
         {isConclusion && (
           <span className="flex shrink-0 items-center gap-0.5 text-[var(--text-secondary)]">
@@ -658,7 +668,23 @@ function CommentCard({
           </div>
         ) : (
           <>
-            {open ? (
+            {system ? (
+              <div data-comment-content={comment.id}>
+                <pre className="mt-1 whitespace-pre-wrap break-words rounded-md bg-[var(--surface-chip)] px-2 py-1.5 font-mono text-xs text-[var(--text-secondary)]">
+                  {comment.content}
+                </pre>
+                {comment.source_run_id && (
+                  <button
+                    type="button"
+                    className="mt-1 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    onClick={() => void act(() => teamApi.post(`/team/v1/runs/${comment.source_run_id}/retry`))}
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    {t('comment.retryRun')}
+                  </button>
+                )}
+              </div>
+            ) : open ? (
               // 正文和 Solo 消息正文同一档字号（TeamMarkdown 自带 text-sm，这里覆盖它的外层）
               <div data-comment-content={comment.id} className="mt-0.5 text-[var(--text-primary)] [&>div]:text-15 [&>div]:leading-[1.6]">
                 <TeamMarkdown content={comment.content} />

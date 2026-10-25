@@ -261,7 +261,9 @@
     "collapse": "收起",
     "expandComment": "展開評論",
     "collapseComment": "收起評論",
-    "expandFull": "展開全文"
+    "expandFull": "展開全文",
+    "systemTag": "執行報錯",
+    "retryRun": "重試這次執行"
   },
   "mention": {
     "label": "提及",
