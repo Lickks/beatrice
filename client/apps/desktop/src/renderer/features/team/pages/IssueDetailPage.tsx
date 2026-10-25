@@ -392,8 +392,8 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
               onChanged={detail.loadTimeline}
             />
           </section>
-          {/* 评论框吸在中栏底部（照 Multica），长时间线里不用先滚到底再写 */}
-          <div className="sticky bottom-0 z-10 pb-4 pt-3">
+          {/* 评论框吸在中栏底部（照 Multica），长时间线里不用先滚到底再写；垫底色（开壁纸时全局样式换成壁纸画布），下面滚过的评论不会从框底下露出来 */}
+          <div className="sticky bottom-0 z-10 bg-[var(--surface)] pb-4 pt-3">
             <CommentComposer issue={issue} runs={detail.runs} onSent={detail.loadTimeline} />
           </div>
         </div>
