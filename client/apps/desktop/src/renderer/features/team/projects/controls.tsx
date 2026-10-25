@@ -65,12 +65,12 @@ export function NativeSelect({ className, ...props }: SelectHTMLAttributes<HTMLS
   );
 }
 
-/** 进度条：底轨用边框色（浅色壁纸上也看得见），条和数字左对齐。 */
+/** 进度条：底轨比边框深一级（三级文字色压淡，卡片上也看得清），条和数字左对齐。 */
 export function ProgressBar({ done, total, wide = false }: { done: number; total: number; wide?: boolean }) {
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
   return (
     <div className="flex items-center gap-2" title={`${done}/${total}`}>
-      <div className={cn('h-1.5 overflow-hidden rounded-full bg-[var(--border-default)]', wide ? 'min-w-0 flex-1' : 'w-16 shrink-0')}>
+      <div className={cn('h-1.5 overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--text-tertiary)_55%,transparent)]', wide ? 'min-w-0 flex-1' : 'w-16 shrink-0')}>
         <div className="h-full rounded-full bg-[var(--accent-cta-bg)]" style={{ width: `${pct}%` }} />
       </div>
       <span className="shrink-0 text-xs tabular-nums text-[var(--text-secondary)]">

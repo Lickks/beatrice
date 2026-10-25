@@ -1,6 +1,6 @@
 /**
  * 项目列表（照 Multica projects-page）：页头照 Solo 自动化页（图标、大标题、个数、右侧「新建项目」），整栏垫 team-pane；
- * 表格（名称 | 优先级 | 状态 | 进度 | 负责人 | 任务数 | 创建时间），窄了先收起创建时间、任务数，再窄收起负责人；
+ * 表格放在和 Solo 设置页同款的不透明卡片里（壁纸上也读得清），列为（名称 | 优先级 | 状态 | 进度 | 负责人 | 任务数 | 创建时间），窄了先收起创建时间、任务数，再窄收起负责人；
  * 名称后面标出运行信号：红色「运行失败 N」、「N 个在工作」（不用点进去就知道哪个项目出了问题、哪个有人在干活）；
  * 搜索；行菜单（ProjectMenu，和详情页头同一份）和 Solo 侧栏项目菜单同一套说法；没有项目时是图标 + 「新建项目」。
  */
@@ -212,18 +212,18 @@ export function ProjectsPage() {
             {loaded && projects.length === 0 ? (
               <p className="py-12 text-center text-sm text-[var(--text-secondary)]">{t('page.noMatch')}</p>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="min-h-0 overflow-auto rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-[var(--border-default)] text-left text-xs text-[var(--text-secondary)]">
-                      <th className="py-2 pr-2 font-normal">{t('field.title')}</th>
+                      <th className="py-2 pl-4 pr-2 font-normal">{t('field.title')}</th>
                       <th className={th}>{t('field.priority')}</th>
                       <th className={th}>{t('field.status')}</th>
                       <th className={th}>{t('field.progress')}</th>
                       {showLead && <th className={th}>{t('field.lead')}</th>}
                       {showMeta && <th className={th}>{t('field.issues')}</th>}
                       {showMeta && <th className={th}>{t('field.createdAt')}</th>}
-                      <th className="w-8" />
+                      <th className="w-10" />
                     </tr>
                   </thead>
                   <tbody>
@@ -232,10 +232,10 @@ export function ProjectsPage() {
                       return (
                         <tr
                           key={p.id}
-                          className="group cursor-pointer border-b border-[var(--border-default)] hover:bg-[var(--surface-hover)]"
+                          className="group cursor-pointer border-b border-[var(--border-default)] last:border-b-0 hover:bg-[var(--surface-hover)]"
                           onClick={() => renaming !== p.id && navigate(teamPath(spaceId, `projects/${p.id}`))}
                         >
-                          <td className="w-full max-w-0 py-2 pr-2">
+                          <td className="w-full max-w-0 py-2 pl-4 pr-2">
                             <span className="flex min-w-0 items-center gap-2">
                               <span className="flex w-5 shrink-0 justify-center">
                                 <ProjectIcon value={p.icon} />
@@ -280,7 +280,7 @@ export function ProjectsPage() {
                           )}
                           {showMeta && <td className={`${td} tabular-nums`}>{p.issue_count}</td>}
                           {showMeta && <td className={`${td} text-[var(--text-secondary)]`}>{new Date(p.created_at).toLocaleDateString()}</td>}
-                          <td className="pr-1" onClick={(e) => e.stopPropagation()}>
+                          <td className="pr-2" onClick={(e) => e.stopPropagation()}>
                             <ProjectMenu
                               pinned={pinned.has(p.id)}
                               onRename={() => setRenaming(p.id)}
