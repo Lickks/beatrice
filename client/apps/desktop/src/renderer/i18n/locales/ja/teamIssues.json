@@ -75,10 +75,13 @@
     "close": "Close"
   },
   "runConfirm": {
-    "title": "Start work now?",
-    "description": "{{name}} will start working on this issue right away. Choose “Not now” to keep the assignment without starting a run.",
     "start": "Start",
-    "suppress": "Not now"
+    "suppress": "Not now",
+    "titleAssign": "Confirm assignment?",
+    "titlePromote": "Start work now?",
+    "assign": "Assign this issue to {{name}}. They'll start right away if the run conditions are met. Choose “Not now” to keep the assignment without starting a run.",
+    "assignBatch": "Assign {{count}} issues to {{name}}. They'll start right away if the run conditions are met. Choose “Not now” to keep the assignment without starting a run.",
+    "promote": "Move this issue out of the backlog. {{name}} will start right away if the run conditions are met. Choose “Not now” to change the status without starting a run."
   },
   "page": {
     "issues": "Issues",
@@ -107,7 +110,8 @@
   "list": {
     "total": "{{count}} issues",
     "empty": "No issues yet. Create one to get started.",
-    "noMatch": "No issues match the current filters."
+    "noMatch": "No issues match the current filters.",
+    "count": "{{count}} issues"
   },
   "sort": {
     "label": "Sort",
@@ -133,7 +137,15 @@
     "title": "New issue",
     "titlePlaceholder": "Issue title",
     "descriptionPlaceholder": "Add a description (Markdown)…",
-    "submit": "Create issue"
+    "submit": "Create issue",
+    "subtitle": "Only the title is required; fill in the rest later.",
+    "expand": "Expand",
+    "collapse": "Collapse",
+    "preview": "Preview",
+    "edit": "Edit",
+    "another": "Create another",
+    "done": "Created {{id}}",
+    "open": "Open"
   },
   "parent": {
     "none": "No parent"

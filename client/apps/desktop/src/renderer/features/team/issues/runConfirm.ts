@@ -1,9 +1,13 @@
 /**
- * 「开始 / 暂不开始」确认窗（照 Multica assigning-issues）：
- * - 分配给数字员工 / 小队，且任务不在 backlog → 问
- * - 负责人已是数字员工 / 小队，把任务从 backlog 移到非 backlog、非终态 → 问
- * 选「暂不开始」= 这次写入带 suppress_run:true；取消 = 不写。
+ * 「开始 / 暂不开始」确认窗（照 Multica run-confirm）：
+ * - 分配给数字员工 / 小队，且任务不在 backlog → 问「确认指派？」
+ * - 负责人已是数字员工 / 小队，把任务从 backlog 移到非 backlog、非终态 → 问「现在开始处理？」
+ * 正文点名交给谁（加粗）。只有两个按钮：「暂不开始」= 这次写入带 suppress_run:true；「开始」= 照常写；
+ * 右上角 × / Esc = 什么都不写。
  */
+import * as AlertDialog from '@radix-ui/react-alert-dialog';
+import { X } from 'lucide-react';
+import { createElement as h } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
@@ -33,18 +37,42 @@ export function needsRunConfirm(
 
 export type RunChoice = 'start' | 'suppress' | null;
 
+/** assign = 这次写入换了负责人；promote = 负责人没变、把任务移出 backlog */
+export type RunConfirmMode = 'assign' | 'promote';
+
 /** 返回一个弹窗函数；没有 ConfirmDialogProvider 时直接当「开始」。 */
-export function useRunConfirm(): (agentName: string) => Promise<RunChoice> {
+export function useRunConfirm(): (agentName: string, mode?: RunConfirmMode, count?: number) => Promise<RunChoice> {
   const { t } = useTranslation('teamIssues');
   const dialog = useOptionalConfirmDialog();
-  return async (agentName) => {
+  return async (agentName, mode = 'assign', count = 1) => {
     if (!dialog) return 'start';
+    const key = mode === 'promote' ? 'runConfirm.promote' : count > 1 ? 'runConfirm.assignBatch' : 'runConfirm.assign';
+    // 名字两边的占位符拆开，名字单独加粗（各语言名字在句中的位置不同）
+    const [before, after = ''] = t(key, { name: '\u0000', count }).split('\u0000');
+    const content = h(
+      'p',
+      { className: 'text-base text-[var(--confirm-desc)]' },
+      before,
+      h('strong', { className: 'font-semibold text-[var(--confirm-title)]' }, agentName),
+      after,
+      // 共享确认窗没有右上角关闭：放一个 Cancel 原语（定位到弹窗右上角），点它和 Esc 一样什么都不写
+      h(
+        AlertDialog.Cancel,
+        {
+          'aria-label': t('action.close'),
+          className:
+            'absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-full text-[var(--confirm-desc)] hover:bg-[var(--confirm-btn-secondary-hover)]',
+        },
+        h(X, { size: 16 }),
+      ),
+    );
     const result = await dialog.confirmThree({
-      title: t('runConfirm.title'),
-      description: t('runConfirm.description', { name: agentName }),
+      title: t(mode === 'promote' ? 'runConfirm.titlePromote' : 'runConfirm.titleAssign'),
+      content,
+      describeContent: true,
       confirmText: t('runConfirm.start'),
       tertiaryText: t('runConfirm.suppress'),
-      cancelText: t('action.cancel'),
+      showCancel: false,
       autoFocusConfirm: true,
     });
     return result === 'confirm' ? 'start' : result === 'tertiary' ? 'suppress' : null;
@@ -77,7 +105,8 @@ export function useIssueWriter(): (
     };
     let suppress = false;
     if (needsRunConfirm(issue, next, (k) => catalog.status(k)?.category)) {
-      const choice = await ask(catalog.actorName(next.assignee_type, next.assignee_id));
+      const assigneeChanged = next.assignee_type !== issue.assignee_type || next.assignee_id !== issue.assignee_id;
+      const choice = await ask(catalog.actorName(next.assignee_type, next.assignee_id), assigneeChanged ? 'assign' : 'promote');
       if (!choice) return null;
       suppress = choice === 'suppress';
     }

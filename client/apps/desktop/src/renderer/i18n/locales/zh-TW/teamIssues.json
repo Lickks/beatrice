@@ -75,10 +75,13 @@
     "close": "關閉"
   },
   "runConfirm": {
-    "title": "現在開始執行？",
-    "description": "{{name}} 會立即開始處理這個任務。選「暫不開始」只保存負責人，不啟動這次運行。",
     "start": "開始",
-    "suppress": "暫不開始"
+    "suppress": "暫不開始",
+    "titleAssign": "確認指派？",
+    "titlePromote": "現在開始處理？",
+    "assign": "將這個任務指派給 {{name}}，符合運行條件時會立即開始處理。選「暫不開始」只保存負責人，不啟動這次運行。",
+    "assignBatch": "將 {{count}} 個任務指派給 {{name}}，符合運行條件時會立即開始處理。選「暫不開始」只保存負責人，不啟動這次運行。",
+    "promote": "把任務移出待規劃，符合運行條件時 {{name}} 會立即開始處理。選「暫不開始」只改狀態，不啟動這次運行。"
   },
   "page": {
     "issues": "任務",
@@ -107,7 +110,8 @@
   "list": {
     "total": "共 {{count}} 個任務",
     "empty": "還沒有任務，新建一個開始吧。",
-    "noMatch": "沒有符合篩選條件的任務。"
+    "noMatch": "沒有符合篩選條件的任務。",
+    "count": "共 {{count}} 條"
   },
   "sort": {
     "label": "排序",
@@ -133,7 +137,15 @@
     "title": "新建任務",
     "titlePlaceholder": "任務標題",
     "descriptionPlaceholder": "添加描述（支持 Markdown）…",
-    "submit": "創建任務"
+    "submit": "創建任務",
+    "subtitle": "只有標題必填，其餘屬性可以之後再補。",
+    "expand": "展開",
+    "collapse": "收起",
+    "preview": "預覽",
+    "edit": "編輯",
+    "another": "繼續建立",
+    "done": "已建立 {{id}}",
+    "open": "查看"
   },
   "parent": {
     "none": "無父任務"

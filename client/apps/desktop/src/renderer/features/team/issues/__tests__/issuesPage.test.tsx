@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { post, get, confirmThree } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), confirmThree: vi.fn() }));
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (k: string) => k }),
+  initReactI18next: { type: '3rdParty', init: () => {} },
+}));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, patch: vi.fn() } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
@@ -148,6 +151,53 @@ describe('CreateIssueDialog', () => {
     fireEvent.click(screen.getByText('create.submit'));
     await waitFor(() => expect(post).toHaveBeenCalled());
     expect(confirmThree).not.toHaveBeenCalled();
+    expect(post.mock.calls[0][1]).not.toHaveProperty('suppress_run');
+  });
+});
+
+describe('CreateIssueDialog drafts', () => {
+  it('keeps an unsent draft after closing and offers "create another"', async () => {
+    const { rerender } = render(<CreateIssueDialog spaceId="s-draft" open onOpenChange={() => {}} />);
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Half done' } });
+    fireEvent.change(screen.getByLabelText('field.description'), { target: { value: '- one' } });
+    rerender(<CreateIssueDialog spaceId="s-draft" open={false} onOpenChange={() => {}} />);
+    rerender(<CreateIssueDialog spaceId="s-draft" open onOpenChange={() => {}} />);
+    expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe('Half done');
+    fireEvent.click(screen.getByText('create.preview'));
+    expect(screen.queryByLabelText('field.description')).toBeNull();
+
+    // 带预填打开（看板某列、子任务）不拿草稿
+    rerender(<CreateIssueDialog spaceId="s-draft" open={false} onOpenChange={() => {}} />);
+    rerender(<CreateIssueDialog spaceId="s-draft" open onOpenChange={() => {}} defaults={{ status: 'backlog' }} />);
+    expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe('');
+
+    // 继续创建：建好后对话框不关，标题清空，属性留着
+    const onOpenChange = vi.fn();
+    post.mockResolvedValue(issue('n', 'backlog', 0));
+    rerender(<CreateIssueDialog spaceId="s-draft" open onOpenChange={onOpenChange} defaults={{ status: 'backlog' }} />);
+    fireEvent.click(screen.getByRole('switch', { name: 'create.another' }));
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'First' } });
+    fireEvent.click(screen.getByText('create.submit'));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    await waitFor(() => expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe(''));
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+});
+
+describe('run confirm', () => {
+  it('names the assignee and offers only "not now" and "start"', async () => {
+    confirmThree.mockResolvedValue('confirm');
+    post.mockResolvedValue(issue('n', 'todo', 0));
+    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} defaults={{ assignee_type: 'employee', assignee_id: 'e1' }} />);
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Go' } });
+    fireEvent.click(screen.getByText('create.submit'));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(confirmThree.mock.calls[0][0]).toMatchObject({
+      title: 'runConfirm.titleAssign',
+      confirmText: 'runConfirm.start',
+      tertiaryText: 'runConfirm.suppress',
+      showCancel: false,
+    });
     expect(post.mock.calls[0][1]).not.toHaveProperty('suppress_run');
   });
 });
