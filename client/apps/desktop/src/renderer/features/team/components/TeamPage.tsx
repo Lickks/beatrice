@@ -52,14 +52,16 @@ export function TeamPage({
   return (
     <div ref={rootRef} className="relative flex h-full min-w-0 flex-1">
       <div className={cn('flex min-w-0 flex-1 flex-col', pane && 'team-pane')}>
+        {/* 列表页头照 Solo：Windows 上窗口按钮单独一行标题栏，页头在它下面（mac 由页头自己承担拖拽） */}
+        {Icon && !isMac && <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />}
         <header
           className={cn(
             // 导航收起时左上角的侧栏 / 菜单按钮浮在这里，--team-chrome-inset 由 TeamLayout 给出让位宽度。
             'flex shrink-0 items-center border-b',
             Icon
-              ? 'min-h-[68px] gap-3 border-[var(--cmd-palette-border)] py-4 pl-[calc(1.5rem+var(--team-chrome-inset,0px))] pr-6'
+              ? cn('min-h-[68px] gap-3 border-[var(--cmd-palette-border)] py-4 pr-6', isMac ? 'pl-[calc(1.5rem+var(--team-chrome-inset,0px))]' : 'pl-6')
               : 'h-[46px] gap-2 border-[var(--border-default)] pl-[calc(1rem+var(--team-chrome-inset,0px))] pr-4',
-            !isMac && !docked && 'pr-36',
+            !isMac && !docked && !Icon && 'pr-36',
           )}
           style={WINDOW_DRAG_STYLE}
         >
@@ -105,7 +107,7 @@ export function TeamPage({
       )}
       {docked && (
         <aside className="team-pane flex w-[320px] shrink-0 flex-col border-l border-[var(--border-default)]">
-          <div className={cn('shrink-0', Icon ? 'h-[68px]' : 'h-[46px]')} style={WINDOW_DRAG_STYLE} />
+          <div className={cn('shrink-0', Icon ? (isMac ? 'h-[68px]' : 'h-[114px]') : 'h-[46px]')} style={WINDOW_DRAG_STYLE} />
           <div className="min-h-0 flex-1 overflow-auto">{aside}</div>
         </aside>
       )}
