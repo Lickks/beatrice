@@ -1,6 +1,6 @@
 // Team · 项目与资源：D-211 新建项目并挂 Git 资源；D-212 本机文件夹上传成 AWB 资源；D-213 挂 SSH 资源、显示原地模式；
-// D-294 项目详情任务区是看板、列里新建归本项目；D-295 运行失败在项目层面露出；D-296 移除资源先确认；
-// D-297 行菜单与 Solo 同说法、就地重命名；D-298 工作流下拉只有一个 Default。
+// D-299 项目详情任务区是看板、列里新建归本项目；D-300 运行失败在项目层面露出；D-301 移除资源先确认；
+// D-302 行菜单与 Solo 同说法、就地重命名；D-303 工作流下拉只有一个 Default。
 // 团队空间、数字员工经控制面 /team/v1 对外接口准备，收尾整个删掉（项目、资源、上传的文件随之删除）。
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -155,7 +155,7 @@ async function until(pred, label, timeoutMs = 15_000) {
   assert.fail(label);
 }
 
-test(acc.case('D-294', '项目详情任务区默认看板，「待办」列里新建的任务属于这个项目'), async () => {
+test(acc.case('D-299', '项目详情任务区默认看板，「待办」列里新建的任务属于这个项目'), async () => {
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue'), status: 'todo', project_id: project.id } });
   await openProject(project);
@@ -175,7 +175,7 @@ test(acc.case('D-294', '项目详情任务区默认看板，「待办」列里�
   await todo.locator(`[data-issue-id="${created.id}"]`).waitFor();
 });
 
-test(acc.case('D-295', '任务运行失败后，项目详情进度下写「1 条任务运行失败」，点开能进到那条任务'), weekly, async () => {
+test(acc.case('D-300', '任务运行失败后，项目详情进度下写「1 条任务运行失败」，点开能进到那条任务'), weekly, async () => {
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
     body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
   });
@@ -206,7 +206,7 @@ test(acc.case('D-295', '任务运行失败后，项目详情进度下写「1 条
   await page.waitForFunction((id) => location.hash.endsWith(`/issues/${id}`), issue.id);
 });
 
-test(acc.case('D-296', '移除资源先确认：取消后资源还在，确认后消失'), async () => {
+test(acc.case('D-301', '移除资源先确认：取消后资源还在，确认后消失'), async () => {
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await api('POST', `/team/v1/projects/${project.id}/resources`, {
     body: { kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.example.com/acc/keep.git' } },
@@ -227,7 +227,7 @@ test(acc.case('D-296', '移除资源先确认：取消后资源还在，确认�
   assert.equal((await api('GET', `/team/v1/projects/${project.id}/resources`)).length, 0);
 });
 
-test(acc.case('D-297', '项目行菜单是「重命名项目 / 置顶项目 / 删除项目」，重命名就地改名'), async () => {
+test(acc.case('D-302', '项目行菜单是「重命名项目 / 置顶项目 / 删除项目」，重命名就地改名'), async () => {
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await go(page, `#/team/${space.id}/projects`);
   const row = page.getByRole('row').filter({ hasText: project.title });
@@ -244,7 +244,7 @@ test(acc.case('D-297', '项目行菜单是「重命名项目 / 置顶项目 / �
   await openProject({ ...project, title: renamed });
 });
 
-test(acc.case('D-298', '同时打开几次工作流列表后，项目的工作流下拉里只有一个 Default，写着用于这个项目'), async () => {
+test(acc.case('D-303', '同时打开几次工作流列表后，项目的工作流下拉里只有一个 Default，写着用于这个项目'), async () => {
   const name = accName('team');
   const fresh = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   cleanups.push(() => api('DELETE', `/team/v1/spaces/${fresh.id}`));
