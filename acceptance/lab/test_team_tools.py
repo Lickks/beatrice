@@ -232,3 +232,59 @@ def test_deleting_employee_mid_run_leaves_no_home_behind(cp: Cp, me: Node, engin
         assert on_node(node_id, f"id -u {unix_user} >/dev/null 2>&1 && echo left || echo gone") == "gone"
     finally:
         must(team("DELETE", f"/spaces/{sid}", me), "删团队空间")
+
+
+def quick_create_outcome(node: Node, sid: str, emp: dict[str, Any], timeout: float = RUN_TIMEOUT) -> dict[str, Any]:
+    """等「用数字员工创建」的结局进收件箱（中途自动重试的也算，等最终那条）。"""
+    deadline, items = time.time() + timeout, []
+    while time.time() < deadline:
+        items = [i for i in must(team("GET", f"/spaces/{sid}/inbox", node), "读收件箱")
+                 if i["type"].startswith("quick_create_") and i["details"].get("employee_id") == emp["id"]]
+        if items:
+            return items[0]
+        time.sleep(3)
+    raise AssertionError(f"{timeout:.0f}s 内收件箱没有快速创建的结果: {items!r:.400}")
+
+
+@pytest.mark.case("W-99")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_quick_create_employee_files_the_issue(cp: Cp, me: Node, engine: str) -> None:
+    secret = acc_name("w99")
+    with team_space(cp, me, engine) as (sid, emp):
+        prompt = f"Track a follow-up: write a short checklist for {secret}. Priority high."
+        r = team("POST", f"/spaces/{sid}/issues/quick-create", me, {"employee_id": emp["id"], "prompt": prompt})
+        assert r.status == 202, f"{r.status} {r.body!r:.400}"
+        run_id = r.result["run_id"]
+        item = quick_create_outcome(me, sid, emp)
+        assert item["type"] == "quick_create_done", f"没建出任务: {item!r:.600}"
+        issue = must(team("GET", f"/issues/{item['issue_id']}", me), "读任务")
+        assert (issue["creator_type"], issue["creator_id"]) == ("employee", emp["id"])
+        assert (issue["assignee_type"], issue["assignee_id"]) == ("employee", emp["id"])
+        assert issue["origin_type"] == "quick_create" and secret in (issue["title"] + issue["description"])
+        assert item["details"]["original_prompt"] == prompt and item["details"]["identifier"] == issue["identifier"]
+        assert must(team("GET", f"/runs/{run_id}", me), "读运行")["kind"] == "quick_create"
+        subs = must(team("GET", f"/issues/{issue['id']}/subscribers", me), "列订阅者")
+        assert any(s["user_id"] == item["recipient_id"] and s["reason"] == "creator" for s in subs), subs
+
+
+@pytest.mark.case("W-100")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_quick_create_tool_error_lands_as_failed(cp: Cp, me: Node, engine: str) -> None:
+    with team_space(cp, me, engine) as (sid, emp):
+        prompt = (f"Create an issue titled {acc_name('w100')} with due_date set to exactly `not-a-date` "
+                  "(pass that literal string, do not fix it).")
+        r = team("POST", f"/spaces/{sid}/issues/quick-create", me, {"employee_id": emp["id"], "prompt": prompt})
+        assert r.status == 202, f"{r.status} {r.body!r:.400}"
+        item = quick_create_outcome(me, sid, emp)
+        assert item["type"] == "quick_create_failed", f"不该建出任务: {item!r:.600}"
+        assert item["issue_id"] is None and item["severity"] == "action_required" and item["body"]
+        assert item["details"]["original_prompt"] == prompt
+        assert not must(team("GET", f"/spaces/{sid}/issues", me), "列任务")["issues"]
+        # 不选员工、员工和小队都给 → 400，接口当场拒
+        assert team("POST", f"/spaces/{sid}/issues/quick-create", me, {"prompt": "x"}).status == 400
+        assert team("POST", f"/spaces/{sid}/issues/quick-create", me,
+                    {"prompt": "x", "employee_id": emp["id"], "squad_id": "x"}).status == 400

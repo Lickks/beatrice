@@ -275,3 +275,40 @@ test(acc.case('D-279', '页头条数不算隐藏的「已取消」，底部写�
   assert.ok(!(await card.innerText()).includes(project.title), '看板卡片默认显示了项目名');
   await press(modeRadio('列表'));
 });
+
+test(acc.case('D-281', '新建任务切到「用数字员工创建」：写一段话交给数字员工，提示已交给它；下次打开记住模式，可切回手动'), async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space);
+  await go(page, `#/team/${space.id}/issues`);
+  const agentDialog = () => page.getByRole('dialog', { name: '用数字员工创建' });
+  try {
+    await press(newIssueButton());
+    await createDialog().getByLabel('标题', { exact: true }).waitFor();
+    await press(createDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
+    const dialog = agentDialog();
+    await dialog.waitFor();
+    assert.equal(await dialog.getByLabel('标题', { exact: true }).count(), 0, '数字员工模式下还有标题框');
+    const actor = dialog.getByRole('button', { name: '由谁创建', exact: true });
+    await until(async () => (await actor.innerText()).includes(emp.name), '没有默认选上这位数字员工');
+    const words = accName('quick');
+    await press(dialog.getByRole('textbox', { name: /^告诉数字员工要做什么/ }));
+    await page.keyboard.type(`记一条跟进：${words}`);
+    await press(dialog.getByRole('button', { name: '交给数字员工', exact: true }));
+    await dialog.waitFor({ state: 'detached' });
+    await page.getByText(`已交给 ${emp.name} 处理，完成后在收件箱通知你`, { exact: true }).waitFor();
+    await until(async () => {
+      const runs = await api('GET', `/team/v1/spaces/${space.id}/runs?employee_id=${emp.id}`);
+      return runs.some((r) => r.kind === 'quick_create');
+    }, '服务端没有排出这次「用数字员工创建」的运行');
+
+    await press(newIssueButton());
+    await agentDialog().waitFor();
+    await press(agentDialog().getByRole('button', { name: '切换到手动填写', exact: true }));
+    await createDialog().getByLabel('标题', { exact: true }).waitFor();
+    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
+    await createDialog().waitFor({ state: 'detached' });
+  } finally {
+    // 失败时也把模式放回手动，免得后面的新建任务用例打开就是数字员工模式
+    await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
+  }
+});
