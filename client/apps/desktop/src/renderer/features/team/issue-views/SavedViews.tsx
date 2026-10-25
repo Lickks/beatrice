@@ -5,7 +5,7 @@
  * 改视图带上读到的 `revision`（照 Multica）：别人先改了服务端回 409，提示重新打开再改。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { BookmarkPlus, Pin, PinOff, Settings2, Trash2, Users } from 'lucide-react';
+import { Pin, PinOff, Trash2, Users } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -95,7 +95,7 @@ export function useCanManageView(): (view: SavedView) => boolean {
 }
 
 // ---------------------------------------------------------------------------
-// 视图条：页签（全部任务 + 个人 + 团队）和操作（保存 / 另存为 / 管理）分开放，任务页把它们并进筛选行两端
+// 视图条：页签（全部任务 + 个人 + 团队）放工具栏左边；「保存」放右边，另存为 / 管理在视图下拉里
 // ---------------------------------------------------------------------------
 
 export function ViewTabs({
@@ -140,29 +140,22 @@ export function ViewTabs({
   );
 }
 
+/** 选中的视图改过了、自己能改：「保存」写回这个视图。另存为、管理在视图下拉里（任务页 ViewMenu）。 */
 export function ViewActions({
-  spaceId,
   views,
   activeId,
   dirty,
   config,
   onSaved,
-  onManage,
-  compact = false,
 }: {
-  spaceId: string;
   views: SavedView[];
   activeId: string | null;
   dirty: boolean;
   config: ViewConfig;
   onSaved: (view: SavedView) => void;
-  onManage: () => void;
-  /** 工具栏放不下时「保存视图」只留图标 */
-  compact?: boolean;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const canManage = useCanManageView();
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const viewError = useViewError();
   const active = views.find((v) => v.id === activeId) ?? null;
@@ -185,31 +178,6 @@ export function ViewActions({
           {t('save')}
         </Button>
       )}
-      {(!active || dirty) && (
-        <Button
-          variant="secondary"
-          tone="quiet"
-          size="xs"
-          compact
-          aria-label={active ? t('saveAs') : t('saveView')}
-          title={compact ? (active ? t('saveAs') : t('saveView')) : undefined}
-          onClick={() => setSaving(true)}
-        >
-          {compact ? <BookmarkPlus className="h-3.5 w-3.5" /> : active ? t('saveAs') : t('saveView')}
-        </Button>
-      )}
-      {views.length > 0 && (
-        <button
-          type="button"
-          aria-label={t('manage')}
-          title={t('manage')}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]"
-          onClick={onManage}
-        >
-          <Settings2 className="h-3.5 w-3.5" />
-        </button>
-      )}
-      <SaveViewDialog spaceId={spaceId} open={saving} onOpenChange={setSaving} config={config} onSaved={onSaved} />
     </>
   );
 }

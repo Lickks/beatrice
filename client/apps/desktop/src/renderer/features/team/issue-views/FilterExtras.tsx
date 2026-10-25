@@ -1,12 +1,13 @@
 /**
  * 任务筛选的补充（照 Multica issues-header / filter-chips-bar）：「筛选」浮层里一维一行的入口、自定义属性筛选、日期筛选、
- * 「N 个数字员工在工作」「运行失败 N」快捷开关，以及把生效的筛选逐维显示成 chip、可单独清除的筛选条。
+ * 运行状态胶囊（「1 工作中 · 1 失败」），以及把生效的筛选逐维显示成 chip、可单独清除的筛选条。
  * 文本 / 链接 / 数字 / 日期属性照 Multica：选运算符（是、包含、> ≥ < ≤、早于 / 晚于）填一个值，回车或离开输入框生效，「无值」另算一个候选。
  */
 import { AlertTriangle, Bot, Check, ChevronRight, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
@@ -298,18 +299,16 @@ export function DateFilterMenu({
 /**
  * 「有数字员工在工作」快捷筛选（照 Multica workspace-agent-working-chip）：有员工正在跑时是浅橙底胶囊 +
  * 叠放头像 +「N 个数字员工在工作」，和卡片上的「工作中」同一种颜色；没人时置灰写「数字员工工作中 0」，仍可点来筛。
+ * 任务页工具栏只在没人工作、也没有运行失败时用它（见 RunsChip）。
  */
 export function WorkingToggle({
   on,
   onChange,
   employees = [],
-  compact = false,
 }: {
   on: boolean;
   onChange: (v: boolean) => void;
   employees?: { id: string; name: string }[];
-  /** 工具栏放不下时只留图标和人数 */
-  compact?: boolean;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const busy = employees.length > 0;
@@ -344,43 +343,85 @@ export function WorkingToggle({
         ) : (
           <Bot className="h-3 w-3" />
         )}
-        {compact ? employees.length : text}
+        {text}
       </span>
     </button>
   );
 }
 
 /**
- * 「运行失败 N」快捷筛选：最近一次运行失败的任务有几条（之后成功过或正在跑的不算），0 条时不显示。
- * 红色和卡片上的「运行失败」标签同一套；点了只看这几条。
+ * 运行状态胶囊（照 Multica workspace-agent-working-chip，并把「运行失败」并进来）：「1 工作中 · 1 失败」一个胶囊，
+ * 点开分别只看工作中 / 运行失败的任务（运行失败只算最近一次运行失败的）。都没有时退回置灰的「数字员工工作中 0」，点了直接筛。
  */
-export function FailedToggle({
-  on,
-  onChange,
-  count,
+export function RunsChip({
+  employees,
+  failedCount,
+  working,
+  onWorking,
+  failed,
+  onFailed,
   compact = false,
 }: {
-  on: boolean;
-  onChange: (v: boolean) => void;
-  count: number;
-  /** 工具栏放不下时只留图标和条数 */
+  employees: { id: string; name: string }[];
+  failedCount: number;
+  working: boolean;
+  onWorking: (v: boolean) => void;
+  failed: boolean;
+  onFailed: (v: boolean) => void;
+  /** 工具栏放不下时不放头像，文字照留 */
   compact?: boolean;
 }) {
   const { t } = useTranslation('teamIssueViews');
-  if (!count) return null;
-  const text = t('filter.failedCount', { count });
+  if (!employees.length && !failedCount) return <WorkingToggle on={working} onChange={onWorking} />;
+  const parts = [
+    employees.length > 0 && t('filter.runsWorking', { count: employees.length }),
+    failedCount > 0 && t('filter.runsFailed', { count: failedCount }),
+  ].filter(Boolean);
+  const on = working || failed;
   return (
-    <button type="button" aria-pressed={on} aria-label={`${text}，${t('filter.failedHint')}`} title={t('filter.failedHint')} onClick={() => onChange(!on)}>
-      <span
-        className={cn(
-          chipClass(on),
-          !on && 'border-transparent bg-[var(--error-bg)] font-medium text-[var(--error-fg)]',
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={parts.join(' · ')}
+          title={employees.length ? employees.map((e) => e.name).join('、') : t('filter.failedHint')}
+          className={cn(chipClass(on), !on && 'border-transparent bg-[var(--surface-chip)]', 'font-medium')}
+        >
+          {employees.length > 0 && (
+            <span className="inline-flex items-center gap-1 text-[var(--warning-accent)]">
+              <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
+              {!compact && (
+                <span className="flex -space-x-1" aria-hidden>
+                  {employees.slice(0, 3).map((e) => (
+                    <ActorAvatar key={e.id} name={e.name} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
+                  ))}
+                </span>
+              )}
+              {parts[0]}
+            </span>
+          )}
+          {employees.length > 0 && failedCount > 0 && <span className="text-[var(--text-tertiary)]">·</span>}
+          {failedCount > 0 && (
+            <span className="inline-flex items-center gap-1 text-[var(--error-fg)]">
+              <AlertTriangle className="h-3 w-3" aria-hidden />
+              {parts[parts.length - 1]}
+            </span>
+          )}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="z-[10001] w-60">
+        {employees.length > 0 && (
+          <DropdownMenuCheckboxItem checked={working} onCheckedChange={(v) => onWorking(v === true)} title={t('filter.workingHint')}>
+            {t('filter.workingCount', { count: employees.length })}
+          </DropdownMenuCheckboxItem>
         )}
-      >
-        <AlertTriangle className="h-3 w-3" aria-hidden />
-        {compact ? count : text}
-      </span>
-    </button>
+        {failedCount > 0 && (
+          <DropdownMenuCheckboxItem checked={failed} onCheckedChange={(v) => onFailed(v === true)} title={t('filter.failedHint')}>
+            {t('filter.failedCount', { count: failedCount })}
+          </DropdownMenuCheckboxItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

@@ -96,7 +96,8 @@ test(acc.case('D-214', '看板：把卡片拖到另一列即改状态'), async (
   const space = await createSpace();
   const issue = await createIssue(space, { status: 'todo' });
   await go(page, `#/team/${space.id}/issues`);
-  await press(page.getByRole('radio', { name: '看板', exact: true }));
+  await page.getByRole('button', { name: /^视图：/ }).click(); // 视图在下拉里，radix 菜单用真实点击打开
+  await press(page.getByRole('menuitemradio', { name: '看板', exact: true }));
   const card = page.locator(`[data-issue-id="${issue.id}"]`);
   const column = page.getByRole('region', { name: '进行中', exact: true });
   // 附着 CDP 时 dragTo 的鼠标序列触发不了原生 HTML5 拖放，按拖放事件派发（共用一个 DataTransfer）

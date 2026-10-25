@@ -117,6 +117,11 @@ import {
   sortForColumn,
 } from '../viewConfig';
 
+/** radix 下拉在 pointerdown 时打开 */
+function openMenu(trigger: HTMLElement) {
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+}
+
 function issue(id: string, extra: Partial<TeamIssue> = {}): TeamIssue {
   return {
     id,
@@ -478,12 +483,13 @@ describe('IssueBoardView cards', () => {
     expect((document.querySelector('[data-issue-id="a"]') as HTMLElement).textContent).not.toContain('Apollo');
   });
 
-  it('tints every status column faintly with its own colour (Multica)', () => {
+  it('every status column has the same neutral background; the status colour stays on the header icon', () => {
     render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} />);
     const col = (key: string) => document.querySelector(`section[data-status="${key}"]`) as HTMLElement;
-    expect(col('in_progress').style.getPropertyValue('--col-tint')).toBe('#f90');
-    expect(col('todo').style.getPropertyValue('--col-tint')).toBe('#999');
-    expect(col('in_progress').className).toContain('var(--col-tint)_7%');
+    for (const key of ['todo', 'in_progress']) {
+      expect(col(key).className).toContain('bg-[var(--surface-hover-soft)]');
+      expect(col(key).className).not.toContain('col-tint');
+    }
   });
 
   it('columns share the width when they fit; otherwise a whole number of columns fills the view and the rest scrolls', () => {
@@ -739,9 +745,16 @@ describe('IssuesView with saved views', () => {
       expect(get.mock.calls.some(([p]) => String(p).includes('priority=high'))).toBe(true),
     );
     expect(screen.getByRole('tab', { name: 'Mine' }).getAttribute('aria-selected')).toBe('true');
-    // 改了配置 → 出现「保存」
-    fireEvent.click(screen.getByRole('radio', { name: 'mode.gantt' }));
+    // 视图是一个带文字的下拉，底部有「管理视图…」；没改过不用另存
+    openMenu(screen.getByRole('button', { name: 'view.label：mode.table' }));
+    expect(screen.getByRole('menuitem', { name: 'manageMenu' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'saveAsMenu' })).toBeNull();
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'mode.gantt' }));
+    // 改了配置 → 出现「保存」，下拉里有「另存为新视图…」
     await screen.findByText('save');
+    openMenu(screen.getByRole('button', { name: 'view.label：mode.gantt' }));
+    expect(screen.getByRole('menuitem', { name: 'saveAsMenu' })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     patch.mockResolvedValue({
       id: 'v1',
       space_id: 's1',
@@ -807,10 +820,10 @@ describe('IssuesView list groups and empty state', () => {
     );
     await screen.findByText('title a');
     expect(screen.queryByText('title c')).toBeNull();
-    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1, false));
+    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1));
     fireEvent.click(screen.getByText('hidden.show'));
     await screen.findByText('title c');
-    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(2, false));
+    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(2));
     expect(screen.queryByText('hidden.show')).toBeNull();
   });
 
@@ -826,7 +839,7 @@ describe('IssuesView list groups and empty state', () => {
     await screen.findByRole('table');
     await screen.findByText('title a');
     expect(screen.queryByText('title c')).toBeNull();
-    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1, false));
+    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1));
     fireEvent.click(screen.getByText('hidden.show'));
     await screen.findByText('title c');
   });
@@ -852,6 +865,8 @@ describe('IssuesView list groups and empty state', () => {
       expect(screen.getByRole('button', { name: 'filter.property' })).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'filter.search' }));
       expect(screen.getByRole('textbox', { name: 'filter.search' })).toBeTruthy();
+      // 窄了视图下拉只留图标，名字还在
+      expect(screen.getByRole('button', { name: 'view.label：view.list' }).textContent).toBe('');
     } finally {
       sw.mockRestore();
       cw.mockRestore();
@@ -879,11 +894,31 @@ describe('IssuesView list groups and empty state', () => {
       expect(screen.getByRole('button', { name })).toBeTruthy();
     // 行上负责人前面是红色「运行失败」
     expect(document.querySelector('[data-issue-id="a"] [data-failed-run-tag="r1"]')).not.toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: /filter\.failedCount/ }));
+    // 运行状态并成一个胶囊，点开再选「运行失败」
+    openMenu(await screen.findByRole('button', { name: 'filter.runsFailed' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /filter\.failedCount/ }));
     await waitFor(() => expect(screen.queryByText('title b')).toBeNull());
     expect(screen.getByText('title a')).toBeTruthy();
-    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1, false));
+    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1));
     expect(document.querySelector('[data-filter-chip="failed"]')).not.toBeNull();
+  });
+
+  it('search is a magnifier that / opens in place; Esc clears and folds it back', async () => {
+    get.mockImplementation(async (path: string) => (path.includes('/runs') ? [] : { issues: [issue('a')], total: 1 }));
+    render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-search" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('title a');
+    expect(screen.queryByRole('textbox', { name: 'filter.search' })).toBeNull();
+    // 没人工作、也没失败：还是那个置灰的「数字员工工作中 0」
+    expect(screen.getByRole('button', { name: /filter\.workingHint/ }).textContent).toBe('filter.workingIdle');
+    fireEvent.keyDown(document.body, { key: '/' });
+    const input = await screen.findByRole('textbox', { name: 'filter.search' });
+    fireEvent.change(input, { target: { value: 'abc' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'filter.search' })).toBeNull();
   });
 
   it('a failure stops counting once a later run succeeded or one is running', () => {

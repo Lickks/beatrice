@@ -135,7 +135,11 @@
     "failed": "Run failed",
     "failedCount_one": "{{count}} run failed",
     "failedCount_other": "{{count}} runs failed",
-    "failedHint": "Only issues whose latest run failed"
+    "failedHint": "Only issues whose latest run failed",
+    "runsWorking_one": "{{count}} working",
+    "runsWorking_other": "{{count}} working",
+    "runsFailed_one": "{{count}} failed",
+    "runsFailed_other": "{{count}} failed"
   },
   "batch": {
     "label": "Bulk actions",
@@ -172,5 +176,8 @@
     "count_one": "{{count}} issue in “{{names}}” hidden",
     "count_other": "{{count}} issues in “{{names}}” hidden",
     "show": "Unhide"
-  }
+  },
+  "saveViewMenu": "Save current view…",
+  "saveAsMenu": "Save as new view…",
+  "manageMenu": "Manage views…"
 }

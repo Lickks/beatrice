@@ -14,6 +14,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
 import { AnnotatableDescription } from '../comments/AnnotatableDescription';
@@ -263,6 +264,8 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
               if (!ok) return;
               try {
                 await teamApi.del(`/team/v1/issues/${issue.id}`);
+                // 和「已创建 UX-n」同一种提示条
+                toast.success(t('detail.deleted', { id: issue.identifier }));
                 navigate(teamPath(spaceId, 'issues'));
               } catch (e) {
                 setNotice(decodeTeamError(e).message);

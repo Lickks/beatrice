@@ -4,7 +4,7 @@
  * 按状态分列且手动排序时列内拖拽改 position。看板用原生拖放：SortableList 只支持单列重排，跨列移动用不上。
  */
 import { AlertTriangle, CalendarDays, CalendarPlus, ChevronRight, FolderKanban, MoreHorizontal, Plus } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -391,8 +391,6 @@ interface BoardColumn {
   header: ReactNode;
   /** 状态列：拖进来改状态（可列内排序）；其它列：拖进来按 patch 改 */
   status?: string;
-  /** 状态列的颜色：看板列铺一层很淡的这个颜色（进行中暖黄、待验收浅绿、完成浅蓝、受阻浅红，灰色的就是中性灰） */
-  tint?: string;
   patch?: Record<string, unknown>;
   has: (issue: TeamIssue) => boolean;
 }
@@ -509,7 +507,6 @@ function useGroups(
           key: s.key,
           name: label(s),
           status: s.key,
-          tint: s.color || undefined,
           header: (
             <>
               <StatusIcon status={s} />
@@ -642,15 +639,13 @@ export function IssueBoardView({
             data-status={col.status}
             data-group={col.status === undefined ? key : undefined}
             aria-label={col.name}
-            // 照 Multica：每一列按状态颜色铺一层很淡的底，只在列底区分、不压卡片；深色下底色更容易和壁纸融在一起，加一圈细边
-            style={{ ...(col.tint ? { '--col-tint': col.tint } : {}), ...(colWidth ? { width: colWidth } : {}) } as CSSProperties}
+            // 列底一律中性色（照 Multica），状态色只在列头图标上；深色下底色更容易和壁纸融在一起，加一圈细边
+            style={colWidth ? { width: colWidth } : undefined}
             className={cn(
               'flex shrink-0 snap-start flex-col rounded-lg border border-transparent dark:border-[var(--border-default)]',
               // 放得下就各列均分（最宽 288）；放不下由 useFittedColumnWidth 给定宽度，右边缘正好切在两列之间
               !colWidth && 'min-w-[220px] max-w-72 flex-1 basis-0',
-              col.tint
-                ? 'bg-[color-mix(in_srgb,var(--col-tint)_7%,var(--surface-hover-soft))] dark:bg-[color-mix(in_srgb,var(--col-tint)_12%,var(--surface-hover-soft))]'
-                : 'bg-[var(--surface-hover-soft)]',
+              'bg-[var(--surface-hover-soft)]',
               hover?.status === key && 'ring-1 ring-[var(--border-default)]',
             )}
             onDragOver={over(column.length)}

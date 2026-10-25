@@ -133,7 +133,9 @@
     "workingHint": "只看有数字员工在工作的任务",
     "failed": "运行失败",
     "failedCount_other": "运行失败 {{count}}",
-    "failedHint": "只看最近一次运行失败的任务"
+    "failedHint": "只看最近一次运行失败的任务",
+    "runsWorking_other": "{{count}} 工作中",
+    "runsFailed_other": "{{count}} 失败"
   },
   "batch": {
     "label": "批量操作",
@@ -169,5 +171,8 @@
   "hidden": {
     "count_other": "已隐藏 {{count}} 条「{{names}}」的任务",
     "show": "取消隐藏"
-  }
+  },
+  "saveViewMenu": "保存当前视图…",
+  "saveAsMenu": "另存为新视图…",
+  "manageMenu": "管理视图…"
 }

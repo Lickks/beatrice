@@ -111,9 +111,10 @@
   },
   "list": {
     "total": "{{count}} issues",
-    "empty": "No issues yet. Create one to get started.",
+    "empty": "No issues yet",
     "noMatch": "No issues match the current filters.",
-    "count": "{{count}} issues"
+    "count": "{{count}} issues",
+    "emptyHint": "メンバーや AI 社員に割り当てて、進捗はここで確認できます。"
   },
   "sort": {
     "label": "Sort",
@@ -181,12 +182,13 @@
     "unpin": "Unpin",
     "delete": "Delete issue",
     "deleteTitle": "Delete this issue?",
-    "deleteDescription": "The issue, its comments, attachments and records are removed permanently, and unfinished runs are cancelled. To stop work but keep the record, set the status to Cancelled instead.",
+    "deleteDescription": "This cannot be undone. To just stop it, set the status to Cancelled.",
     "working": "{{names}} is working",
     "queued": "{{names}} is queued",
     "editDescription": "Edit description",
     "activity": "Activity",
-    "addSubIssueInline": "Add sub-issue"
+    "addSubIssueInline": "Add sub-issue",
+    "deleted": "Deleted {{id}}"
   },
   "activity": {
     "system": "System",

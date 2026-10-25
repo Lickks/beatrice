@@ -111,9 +111,10 @@
   },
   "list": {
     "total": "共 {{count}} 個任務",
-    "empty": "還沒有任務，新建一個開始吧。",
+    "empty": "還沒有任務",
     "noMatch": "沒有符合篩選條件的任務。",
-    "count": "共 {{count}} 條"
+    "count": "共 {{count}} 條",
+    "emptyHint": "分配給成員或數位員工，進展都記在這裡。"
   },
   "sort": {
     "label": "排序",
@@ -181,12 +182,13 @@
     "unpin": "取消置頂",
     "delete": "刪除任務",
     "deleteTitle": "刪除這個任務？",
-    "deleteDescription": "任務及其評論、附件和關聯記錄會被永久刪除，未結束的運行會被取消。只是不再繼續的話，把狀態改成「已取消」即可保留記錄。",
+    "deleteDescription": "刪除後無法恢復，只想停掉的話把狀態改為「已取消」。",
     "working": "{{names}} 在工作",
     "queued": "{{names}} 排隊中",
     "editDescription": "編輯描述",
     "activity": "動態",
-    "addSubIssueInline": "新增子任務"
+    "addSubIssueInline": "新增子任務",
+    "deleted": "已刪除 {{id}}"
   },
   "activity": {
     "system": "系統",
