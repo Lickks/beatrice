@@ -3,9 +3,12 @@
     "title": "项目",
     "new": "新建项目",
     "search": "搜索项目",
-    "empty": "还没有项目。项目把相关任务组织在一个目标下。",
+    "empty": "还没有项目",
     "noMatch": "没有匹配的项目",
-    "rowMenu": "项目操作"
+    "rowMenu": "项目操作",
+    "emptyHint": "项目把相关任务组织在一个目标下，并告诉数字员工去哪个仓库或目录干活。",
+    "count_one": "{{count}} 个项目",
+    "count_other": "{{count}} 个项目"
   },
   "field": {
     "title": "名称",
@@ -47,19 +50,20 @@
     "delete": "删除",
     "deleteTitle": "删除项目「{{name}}」？",
     "deleteHint": "其中的任务会保留在团队空间里，只是不再属于这个项目；项目的描述、状态和资源会被永久删除。",
-    "pin": "固定到侧边栏",
-    "unpin": "取消固定",
-    "edit": "编辑"
+    "pin": "置顶项目",
+    "unpin": "取消置顶项目",
+    "edit": "编辑",
+    "rename": "重命名项目",
+    "deleteProject": "删除项目"
   },
   "detail": {
     "properties": "属性",
     "descriptionHint": "会作为项目上下文提供给数字员工，项目内的每次执行都会带上。",
     "noDescription": "暂无描述",
     "notFound": "项目不存在或已被删除。",
-    "issues": "任务",
-    "newIssue": "新建任务",
-    "newIssuePlaceholder": "任务标题",
-    "noIssues": "项目里还没有任务"
+    "renameHint": "点击修改名称",
+    "failedRuns_one": "{{count}} 条任务运行失败",
+    "failedRuns_other": "{{count}} 条任务运行失败"
   },
   "resource": {
     "title": "资源",
@@ -91,12 +95,18 @@
       "empty": "AWB · 空目录",
       "ssh": "SSH"
     },
-    "type": "资源类型"
+    "type": "资源类型",
+    "removeTitle": "移除资源「{{name}}」？",
+    "removeHint": "之后的运行不再带上这个资源。移除后不能恢复，要用就重新添加。"
   },
   "mode": {
     "worktree": "并行",
     "in_place": "原地",
     "worktreeHint": "每个任务一个 worktree，分支 agent/<数字员工>/<任务>，多个运行可以同时进行。",
     "in_placeHint": "直接在目录里干活，同一时间只跑一次，后到的排队。"
+  },
+  "create": {
+    "titlePlaceholder": "项目名称",
+    "descriptionPlaceholder": "这个项目要做成什么？"
   }
 }

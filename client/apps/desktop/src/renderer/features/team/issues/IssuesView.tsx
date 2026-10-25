@@ -26,6 +26,7 @@ import { ManageViewsDialog, type SavedView, useSavedViews, ViewActions, ViewTabs
 import {
   activeDimensions,
   configToFilters,
+  DEFAULT_CONFIG,
   loadConfig,
   normalizeConfig,
   normalizeSort,
@@ -115,6 +116,8 @@ export function IssuesView({
   onCreate,
   onTotal,
   highlightId,
+  storageKey,
+  defaultMode,
 }: {
   spaceId: string;
   scope?: MyIssuesScope;
@@ -133,6 +136,10 @@ export function IssuesView({
   highlightId?: string | null;
   /** 开视图条（保存的视图）；选中的视图 id 在地址的 `?view=` 上（侧栏置顶的视图也走它） */
   savedViews?: boolean;
+  /** 显示配置单独存一份（项目详情按项目存，不和任务页互相改） */
+  storageKey?: string;
+  /** 还没存过配置时的视图（项目详情默认看板，照 Multica） */
+  defaultMode?: ViewMode;
 }) {
   const { t } = useTranslation('teamIssues');
   const tv = useTranslation('teamIssueViews').t;
@@ -141,8 +148,11 @@ export function IssuesView({
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
   const write = useIssueWriter();
-  const viewKey = `team.issues.view.${spaceId}${scope ? `.${scope}` : ''}`;
-  const [config, setConfig] = useState<ViewConfig>(() => loadConfig(viewKey));
+  const viewKey = storageKey ?? `team.issues.view.${spaceId}${scope ? `.${scope}` : ''}`;
+  const [config, setConfig] = useState<ViewConfig>(() => {
+    const c = loadConfig(viewKey);
+    return c === DEFAULT_CONFIG && defaultMode ? { ...c, mode: defaultMode } : c;
+  });
   const [search, setSearch] = useState('');
   /** 收起时搜索只是个放大镜，点开才是输入框 */
   const [searchOpen, setSearchOpen] = useState(false);

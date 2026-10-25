@@ -3,9 +3,12 @@
     "title": "프로젝트",
     "new": "새 프로젝트",
     "search": "프로젝트 검색",
-    "empty": "아직 프로젝트가 없습니다. 프로젝트는 관련 작업을 하나의 목표로 묶습니다.",
+    "empty": "아직 프로젝트가 없습니다",
     "noMatch": "일치하는 프로젝트가 없습니다",
-    "rowMenu": "프로젝트 작업"
+    "rowMenu": "프로젝트 작업",
+    "emptyHint": "프로젝트는 관련 작업을 하나의 목표로 묶고 디지털 직원이 어느 저장소나 디렉터리에서 일할지 알려 줍니다.",
+    "count_one": "프로젝트 {{count}}개",
+    "count_other": "프로젝트 {{count}}개"
   },
   "field": {
     "title": "이름",
@@ -47,19 +50,20 @@
     "delete": "삭제",
     "deleteTitle": "프로젝트 \"{{name}}\"을(를) 삭제할까요?",
     "deleteHint": "작업은 팀 스페이스에 남고 프로젝트와의 연결만 해제됩니다. 설명, 상태, 리소스는 영구 삭제됩니다.",
-    "pin": "사이드바에 고정",
-    "unpin": "고정 해제",
-    "edit": "편집"
+    "pin": "프로젝트 고정",
+    "unpin": "프로젝트 고정 해제",
+    "edit": "편집",
+    "rename": "프로젝트 이름 변경",
+    "deleteProject": "프로젝트 삭제"
   },
   "detail": {
     "properties": "속성",
     "descriptionHint": "프로젝트 컨텍스트로서 이 프로젝트의 모든 실행에서 디지털 직원에게 전달됩니다.",
     "noDescription": "설명 없음",
     "notFound": "프로젝트가 없거나 삭제되었습니다.",
-    "issues": "작업",
-    "newIssue": "새 작업",
-    "newIssuePlaceholder": "작업 제목",
-    "noIssues": "이 프로젝트에는 아직 작업이 없습니다"
+    "renameHint": "클릭하여 이름 변경",
+    "failedRuns_one": "작업 {{count}}개 실행 실패",
+    "failedRuns_other": "작업 {{count}}개 실행 실패"
   },
   "resource": {
     "title": "리소스",
@@ -91,12 +95,18 @@
       "empty": "AWB · 빈 폴더",
       "ssh": "SSH"
     },
-    "type": "리소스 유형"
+    "type": "리소스 유형",
+    "removeTitle": "리소스 \"{{name}}\"을(를) 제거할까요?",
+    "removeHint": "이후 실행에는 이 리소스가 포함되지 않습니다. 되돌릴 수 없으니 필요하면 다시 추가하세요."
   },
   "mode": {
     "worktree": "병렬",
     "in_place": "제자리",
     "worktreeHint": "작업마다 브랜치 agent/<디지털 직원>/<작업>의 worktree를 만들어 여러 실행을 동시에 진행할 수 있습니다.",
     "in_placeHint": "폴더에서 직접 작업합니다. 한 번에 하나만 실행되고 나중 실행은 대기합니다."
+  },
+  "create": {
+    "titlePlaceholder": "프로젝트 이름",
+    "descriptionPlaceholder": "이 프로젝트로 무엇을 이루려 하나요?"
   }
 }

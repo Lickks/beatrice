@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,9 +18,28 @@ vi.mock('../api', () => ({
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
+const confirmFn = vi.hoisted(() => vi.fn(async () => true));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirm: confirmFn }) }));
+// 任务区就是任务页的 IssuesView（它自己的用例在 issue-views/__tests__），这里只看项目详情怎么接它
+const issuesViewProps = vi.hoisted(() => ({ current: null as null | Record<string, unknown> }));
+vi.mock('../issues/IssuesView', () => ({
+  IssuesView: (props: Record<string, unknown>) => {
+    issuesViewProps.current = props;
+    return <div data-testid="issues-view" />;
+  },
+}));
+vi.mock('../issues/CreateIssueDialog', () => ({
+  CreateIssueDialog: ({ open, defaults }: { open: boolean; defaults?: Record<string, unknown> }) =>
+    open ? <div data-testid="create-issue">{JSON.stringify(defaults)}</div> : null,
+}));
+vi.mock('../issues/catalog', async (orig) => ({
+  ...(await orig<typeof import('../issues/catalog')>()),
+  IssueCatalogProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
 
 import { ProjectDetailPage } from '../pages/ProjectDetailPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
+import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 import { ResourceDialog } from '../projects/ResourceDialog';
 
 const PROJECT = {
@@ -54,6 +73,12 @@ function respond(role = 'owner', extra: Record<string, unknown> = {}) {
       total: 2,
     },
     '/team/v1/employees/e1/ssh-hosts': [{ id: 'eda1', host: '10.0.0.5', user: 'eve' }],
+    // 接口按创建时间倒序：i1 最新一次失败；i2 先失败后又成功，不算
+    '/team/v1/spaces/s1/runs?limit=500': [
+      { id: 'run3', issue_id: 'i2', status: 'completed', employee_name: 'Eve', failure_reason: null, error: null },
+      { id: 'run2', issue_id: 'i1', status: 'failed', employee_name: 'Eve', failure_reason: 'environment_prepare_failed', error: 'Could not resolve host' },
+      { id: 'run1', issue_id: 'i2', status: 'failed', employee_name: 'Eve', failure_reason: 'process_failure', error: null },
+    ],
     ...extra,
   };
   api.get.mockImplementation(async (path: string) => {
@@ -77,6 +102,9 @@ function renderAt(path: string) {
 
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
+  confirmFn.mockReset();
+  confirmFn.mockResolvedValue(true);
+  issuesViewProps.current = null;
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     platform: 'linux',
     showOpenDirectoryDialog: vi.fn(async () => ({ canceled: false, path: 'C:\\work\\chip-proj' })),
@@ -94,6 +122,7 @@ describe('ProjectsPage', () => {
     expect(screen.getByText('1/3')).toBeTruthy();
     expect(await screen.findByText('Eve')).toBeTruthy();
     expect(screen.getByText('status.in_progress')).toBeTruthy();
+    expect(screen.getByText('field.createdAt')).toBeTruthy();
 
     api.get.mockImplementation(async (path: string) => (path.includes('?q=chip') ? [] : []));
     fireEvent.change(screen.getByLabelText('page.search'), { target: { value: 'chip' } });
@@ -107,70 +136,161 @@ describe('ProjectsPage', () => {
     fireEvent.click(await screen.findByText('Tapeout'));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects/p1');
   });
+
+  it('shows an icon and a 「new project」 button when there are no projects', async () => {
+    respond('owner', { '/team/v1/spaces/s1/projects': [] });
+    renderAt('/team/s1/projects');
+    expect(await screen.findByText('page.empty')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /page\.new/ }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('hides created-at and issue count when narrow, then the lead when narrower', async () => {
+    let width = 700;
+    const g = globalThis as unknown as { ResizeObserver: unknown };
+    const saved = g.ResizeObserver;
+    g.ResizeObserver = class {
+      constructor(private cb: (e: Array<{ contentRect: { width: number } }>) => void) {}
+      observe() {
+        this.cb([{ contentRect: { width } }]);
+      }
+      disconnect() {}
+    };
+    try {
+      respond();
+      const { unmount } = renderAt('/team/s1/projects');
+      expect(await screen.findByText('Tapeout')).toBeTruthy();
+      expect(screen.queryByText('field.createdAt')).toBeNull();
+      expect(screen.queryByText('field.issues')).toBeNull();
+      expect(screen.getByText('field.lead')).toBeTruthy();
+      unmount();
+      width = 500;
+      renderAt('/team/s1/projects');
+      expect(await screen.findByText('Tapeout')).toBeTruthy();
+      expect(screen.queryByText('field.lead')).toBeNull();
+    } finally {
+      g.ResizeObserver = saved;
+    }
+  });
+
+  it('row menu says 置顶 / 重命名 / 删除 like Solo; rename edits the name in place', async () => {
+    respond('owner');
+    api.patch.mockResolvedValue({ ...PROJECT, title: 'Tapeout 2' });
+    renderAt('/team/s1/projects');
+    await screen.findByText('Tapeout');
+    fireEvent.keyDown(screen.getByLabelText('page.rowMenu'), { key: 'Enter' });
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual([
+      'action.rename',
+      'action.pin',
+      'action.deleteProject',
+    ]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'action.rename' }));
+    const input = await screen.findByLabelText('field.title');
+    fireEvent.change(input, { target: { value: 'Tapeout 2' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { title: 'Tapeout 2' }));
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects');
+  });
 });
 
 describe('ProjectDetailPage', () => {
-  it('shows grouped issues, resources with mode badges, and creates an issue in the project', async () => {
+  it('embeds the issues view for this project (board by default, its own saved display), resources and failed runs', async () => {
     respond('member');
     renderAt('/team/s1/projects/p1');
-    expect(await screen.findByText('RTL')).toBeTruthy();
-    expect(screen.getByText('Todo · 1')).toBeTruthy();
-    expect(screen.getByText('Done · 1')).toBeTruthy();
+    expect(await screen.findByTestId('issues-view')).toBeTruthy();
+    expect(issuesViewProps.current).toMatchObject({
+      spaceId: 's1',
+      fixed: { project: ['p1'] },
+      storageKey: 'team.issues.view.s1.project.p1',
+      defaultMode: 'board',
+    });
+    // 顶栏只有「项目」面包屑，项目名是正文里的大标题
+    expect(screen.getByRole('heading', { name: 'Tapeout' }).tagName).toBe('H2');
     await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
     expect(screen.getAllByTestId('resource-mode').map((n) => n.textContent)).toEqual(['mode.worktree', 'mode.in_place']);
-    expect(screen.getByText('https://gitlab.x/chip.git @ main')).toBeTruthy();
-    expect(screen.getByText('eda1:/data/chip')).toBeTruthy();
+    expect(screen.getByTitle('https://gitlab.x/chip.git @ main')).toBeTruthy();
+    expect(screen.getByTitle('eda1:/data/chip')).toBeTruthy();
     expect(screen.getByText('detail.descriptionHint')).toBeTruthy();
     // 普通成员看不到删除
-    expect(screen.queryByLabelText('action.delete')).toBeNull();
+    expect(screen.queryByLabelText('action.deleteProject')).toBeNull();
 
-    api.post.mockResolvedValue({ id: 'i3' });
-    fireEvent.change(screen.getByLabelText('detail.newIssue'), { target: { value: 'LVS' } });
-    fireEvent.submit(screen.getByLabelText('detail.newIssue').closest('form')!);
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues', { title: 'LVS', project_id: 'p1' }),
-    );
-
+    // i1 最近一次运行失败，i2 失败后又跑成功了
+    fireEvent.click(await screen.findByTestId('project-failed-runs'));
+    expect(await screen.findByText('Eve · failure.environment_prepare_failed')).toBeTruthy();
+    expect(screen.queryByText('DRC')).toBeNull();
     fireEvent.click(screen.getByText('RTL'));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1');
   });
 
-  it('groups issues by the project workflow columns, shows the workflow and squad assignees', async () => {
-    const st = (key: string, name: string, category: string) => ({ id: key, key, name, category, is_system: false, position: 0, archived_at: null });
-    const step = (status_key: string) => ({ status_key, handler: { type: 'none' }, instructions: '' });
-    respond('member', {
-      '/team/v1/projects/p1': { ...PROJECT, workflow_id: 'wf1' },
-      '/team/v1/spaces/s1/projects': [{ ...PROJECT, workflow_id: 'wf1' }],
-      '/team/v1/spaces/s1/statuses': [st('todo', 'Todo', 'unstarted'), st('review', 'Review', 'started'), st('done', 'Done', 'done')],
-      '/team/v1/spaces/s1/workflows': {
-        workflows: [{ id: 'wf1', name: 'Flow', is_default: false, steps: [step('todo'), step('review'), step('done')], project_ids: ['p1'] }],
-      },
-      '/team/v1/spaces/s1/squads': [{ id: 'sq1', name: 'Core' }],
-      '/team/v1/spaces/s1/issues?project=p1': {
-        issues: [
-          { id: 'i2', identifier: 'S-2', title: 'DRC', status: 'done', status_name: 'Done', priority: 'none', assignee_type: null, assignee_id: null },
-          { id: 'i3', identifier: 'S-3', title: 'LEC', status: 'review', status_name: 'Review', priority: 'none', assignee_type: 'squad', assignee_id: 'sq1' },
-          { id: 'i1', identifier: 'S-1', title: 'RTL', status: 'todo', status_name: 'Todo', priority: 'none', assignee_type: 'employee', assignee_id: 'e1' },
-        ],
-        total: 3,
-      },
-    });
+  it('new issue from a board column is filed in this project', async () => {
+    respond('member');
     renderAt('/team/s1/projects/p1');
-    expect(await screen.findByText('Flow')).toBeTruthy();
-    await waitFor(() => expect(screen.getAllByText(/ · 1$/).map((n) => n.textContent)).toEqual(['Todo · 1', 'Review · 1', 'Done · 1']));
-    expect(await screen.findByText('Core')).toBeTruthy();
+    await screen.findByTestId('issues-view');
+    const onCreate = issuesViewProps.current!.onCreate as (d: Record<string, unknown>) => void;
+    act(() => onCreate({ status: 'in_review' }));
+    expect(JSON.parse(screen.getByTestId('create-issue').textContent!)).toEqual({ status: 'in_review', project_id: 'p1' });
   });
 
-  it('lets owners delete and edits properties through PATCH', async () => {
+  it('title is plain text until clicked; properties use pickers and PATCH', async () => {
     respond('owner');
-    api.patch.mockResolvedValue({ ...PROJECT, status: 'paused' });
+    api.patch.mockImplementation(async (_p: string, body: Record<string, unknown>) => ({ ...PROJECT, ...body }));
+    renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Tapeout' }));
+    const input = screen.getByLabelText('field.title');
+    fireEvent.change(input, { target: { value: 'Tapeout v2' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { title: 'Tapeout v2' }));
+
+    fireEvent.click(screen.getAllByLabelText('field.status')[0]);
+    fireEvent.click(await screen.findByRole('option', { name: 'status.paused' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { status: 'paused' }));
+  });
+
+  it('asks before removing a resource', async () => {
+    respond('member');
     api.del.mockResolvedValue({ deleted: true });
     renderAt('/team/s1/projects/p1');
-    fireEvent.change(await screen.findByLabelText('field.status'), { target: { value: 'paused' } });
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { status: 'paused' }));
-    fireEvent.click(await screen.findByLabelText('action.delete'));
+    await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
+    confirmFn.mockResolvedValueOnce(false);
+    fireEvent.click(screen.getAllByLabelText('resource.remove')[0]);
+    await waitFor(() => expect(confirmFn).toHaveBeenCalledTimes(1));
+    expect(api.del).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByLabelText('resource.remove')[0]);
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/project-resources/r1'));
+  });
+
+  it('lets owners delete after confirming', async () => {
+    respond('owner');
+    api.del.mockResolvedValue({ deleted: true });
+    renderAt('/team/s1/projects/p1');
+    fireEvent.click(await screen.findByLabelText('action.deleteProject'));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/projects/p1'));
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects'));
+  });
+});
+
+describe('CreateProjectDialog', () => {
+  it('adds a resource inside the dialog (no second dialog) and creates the project with it', async () => {
+    respond();
+    api.post.mockResolvedValue({ ...PROJECT, id: 'p9' });
+    const onCreated = vi.fn();
+    render(<CreateProjectDialog open onOpenChange={() => {}} spaceId="s1" actors={[]} onCreated={onCreated} />);
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
+    fireEvent.click(screen.getByRole('button', { name: /resource\.add/ }));
+    const form = screen.getByRole('group', { name: 'resource.add' });
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    fireEvent.change(within(form).getByLabelText('resource.gitUrl'), { target: { value: 'https://gitlab.x/chip.git' } });
+    fireEvent.click(within(form).getByText('action.save'));
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'resource.add' })).toBeNull());
+    expect(screen.getByTitle('https://gitlab.x/chip.git')).toBeTruthy();
+    fireEvent.click(screen.getByText('action.create'));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/team/v1/spaces/s1/projects',
+        expect.objectContaining({ title: 'Chip', status: 'planned', resources: [{ kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.x/chip.git' } }] }),
+      ),
+    );
+    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p9' }));
   });
 });
 

@@ -367,9 +367,16 @@ def validate(name: str, description: str, steps: list[dict[str, Any]], is_defaul
 # ---------------------------------------------------------------------------
 
 
+def _default_rows(session: Session, space_id: str) -> list[tm.TeamWorkflow]:
+    return list(session.scalars(select(tm.TeamWorkflow)
+                                .where(tm.TeamWorkflow.space_id == space_id, tm.TeamWorkflow.is_default.is_(True))
+                                .order_by(tm.TeamWorkflow.created_at, tm.TeamWorkflow.id)))
+
+
 def _default_row(session: Session, space_id: str) -> tm.TeamWorkflow | None:
-    return session.scalar(select(tm.TeamWorkflow).where(tm.TeamWorkflow.space_id == space_id,
-                                                        tm.TeamWorkflow.is_default.is_(True)))
+    """最早存的那行 Default。两个请求同时第一次用到时可能各存了一行，一律认最早的（ensure_default 会删掉多余的）。"""
+    rows = _default_rows(session, space_id)
+    return rows[0] if rows else None
 
 
 def default_for(session: Session, space_id: str) -> Flow:
@@ -379,9 +386,14 @@ def default_for(session: Session, space_id: str) -> Flow:
 
 def ensure_default(session: Session, space_id: str) -> tm.TeamWorkflow:
     """Multica EnsureDefault：第一次用到时存一行 Default，列出内置状态 + 没被命名工作流占用的启用中自定义状态。"""
-    row = _default_row(session, space_id)
-    if row is not None:
-        return row
+    rows = _default_rows(session, space_id)
+    if rows:
+        # ponytail: 没有唯一约束挡并发首建，靠这里事后去重；项目用 Default 时 workflow_id 存的是空，删掉多余的行不影响项目
+        for extra in rows[1:]:
+            session.delete(extra)
+        if len(rows) > 1:
+            session.flush()
+        return rows[0]
     claimed: set[str] = set()
     for steps in session.scalars(select(tm.TeamWorkflow.steps_json).where(tm.TeamWorkflow.space_id == space_id)):
         claimed |= {str((s or {}).get("status_key")) for s in (steps or [])}
@@ -726,7 +738,8 @@ def _register_issue_effects(ctx: TeamContext) -> None:
 def _projects_by_workflow(session: Session, space_id: str) -> dict[str, list[str]]:
     rows = list(session.scalars(select(tm.TeamWorkflow).where(tm.TeamWorkflow.space_id == space_id)))
     known = {r.id for r in rows}
-    default_id = next((r.id for r in rows if r.is_default), "")
+    default = _default_row(session, space_id)
+    default_id = default.id if default else ""
     out: dict[str, list[str]] = {}
     for pid, wid in session.execute(select(tm.TeamProject.id, tm.TeamProject.workflow_id)
                                     .where(tm.TeamProject.space_id == space_id).order_by(tm.TeamProject.created_at)):

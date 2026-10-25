@@ -1,17 +1,23 @@
 /**
- * 新建项目：名称、图标、描述、状态、优先级、负责人、起止日期，可同时加资源（照 Multica 建项目对话框）。
+ * 新建项目（照 Multica 建项目对话框，版式和「新建任务」一致）：图标按钮 + 大号名称、描述，
+ * 一行属性按钮（状态、优先级、负责人、起止日期），资源直接在对话框里添加（不再叠第二层弹窗）。
  */
+import * as Dialog from '@radix-ui/react-dialog';
 import { Plus, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
-import { Input, Textarea } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/input';
 
 import { teamApi } from '../api';
-import { DateInput, Field, LeadSelect, PrioritySelect, ProjectDialog, StatusSelect } from './controls';
-import { type Actor, type ResourceInput, type TeamProject, parseLeadKey } from './model';
-import { ModeBadge, ResourceDialog, resourceSummary } from './ResourceDialog';
+import { DialogHeader } from '../issues/DialogHeader';
+import { DateChip } from '../issues/pickers';
+import { MiddleTruncate } from './controls';
+import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from './pickers';
+import { type Actor, type ProjectPriority, type ProjectStatus, type ResourceInput, type TeamProject, parseLeadKey } from './model';
+import { ModeBadge, ResourceForm, resourceSummary } from './ResourceDialog';
 
 export function CreateProjectDialog({
   open,
@@ -30,8 +36,8 @@ export function CreateProjectDialog({
   const [title, setTitle] = useState('');
   const [icon, setIcon] = useState('');
   const [description, setDescription] = useState('');
-  const [status, setStatus] = useState('planned');
-  const [priority, setPriority] = useState('none');
+  const [status, setStatus] = useState<ProjectStatus>('planned');
+  const [priority, setPriority] = useState<ProjectPriority>('none');
   const [lead, setLead] = useState('');
   const [startDate, setStartDate] = useState<string | null>(null);
   const [dueDate, setDueDate] = useState<string | null>(null);
@@ -51,10 +57,12 @@ export function CreateProjectDialog({
     setStartDate(null);
     setDueDate(null);
     setResources([]);
+    setAddingResource(false);
     setError('');
   }, [open]);
 
   const submit = async () => {
+    if (!title.trim() || busy) return;
     setBusy(true);
     setError('');
     try {
@@ -79,91 +87,97 @@ export function CreateProjectDialog({
   };
 
   return (
-    <>
-      <ProjectDialog
-        open={open}
-        onOpenChange={onOpenChange}
-        title={t('page.new')}
-        width={560}
-        footer={
-          <>
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
+        <Dialog.Content
+          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[85vh] w-[640px] max-w-[calc(100vw-32px)] flex-col"
+          style={WINDOW_NO_DRAG_STYLE}
+          aria-describedby={undefined}
+        >
+          <DialogHeader title={t('page.new')} />
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-6 pb-3">
+            <div className="flex items-center gap-2">
+              <ProjectIconPicker value={icon} onChange={setIcon} />
+              <input
+                autoFocus
+                aria-label={t('field.title')}
+                placeholder={t('create.titlePlaceholder')}
+                className="min-w-0 flex-1 bg-transparent py-1 text-lg font-medium outline-none placeholder:text-[var(--chat-input-placeholder-subtle)]"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submit();
+                }}
+              />
+            </div>
+            <Textarea
+              value={description}
+              onChange={setDescription}
+              rows={3}
+              aria-label={t('field.description')}
+              placeholder={t('create.descriptionPlaceholder')}
+            />
+            <p className="text-xs text-[var(--text-secondary)]">{t('detail.descriptionHint')}</p>
+
+            <div className="mt-2 flex items-center justify-between">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">{t('resource.title')}</span>
+              {!addingResource && (
+                <Button variant="secondary" size="xs" compact onClick={() => setAddingResource(true)}>
+                  <Plus size={12} /> {t('resource.add')}
+                </Button>
+              )}
+            </div>
+            {resources.length > 0 && (
+              <ul className="space-y-1">
+                {resources.map((res, i) => {
+                  const { kind, detail } = resourceSummary(res, t);
+                  return (
+                    <li key={i} className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] px-2.5 py-1.5 text-sm">
+                      <span className="shrink-0 text-xs text-[var(--text-secondary)]">{kind}</span>
+                      <MiddleTruncate text={detail} className="flex-1 font-mono text-xs" />
+                      <ModeBadge input={res} />
+                      <button
+                        type="button"
+                        aria-label={t('action.remove')}
+                        className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        onClick={() => setResources((list) => list.filter((_, j) => j !== i))}
+                      >
+                        <X size={14} />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {addingResource && (
+              <div role="group" aria-label={t('resource.add')} className="rounded-lg border border-[var(--border-default)] p-3">
+                <ResourceForm
+                  spaceId={spaceId}
+                  onSubmit={async (input) => setResources((list) => [...list, input])}
+                  onDone={() => setAddingResource(false)}
+                />
+              </div>
+            )}
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
+            <ProjectStatusPicker value={status} onChange={setStatus} />
+            <ProjectPriorityPicker value={priority} onChange={setPriority} />
+            <LeadPicker actors={actors} value={lead} onChange={setLead} />
+            <DateChip start label={t('field.startDate')} value={startDate} onChange={setStartDate} />
+            <DateChip label={t('field.dueDate')} value={dueDate} onChange={setDueDate} />
+          </div>
+          <div className="flex shrink-0 items-center justify-end gap-2 px-5 pb-4 pt-2">
+            {error && <span className="mr-auto text-xs text-[var(--error-fg)]">{error}</span>}
             <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
               {t('action.cancel')}
             </Button>
-            <Button variant="primary" size="sm" disabled={!title.trim() || busy} loading={busy} onClick={() => void submit()}>
+            <Button variant="cta" size="sm" disabled={!title.trim() || busy} loading={busy} onClick={() => void submit()}>
               {t('action.create')}
             </Button>
-          </>
-        }
-      >
-        <div className="flex gap-2">
-          <div className="w-16">
-            <Field label={t('field.icon')}>
-              <Input value={icon} onChange={setIcon} size="md" placeholder="📁" ariaLabel={t('field.icon')} />
-            </Field>
           </div>
-          <div className="min-w-0 flex-1">
-            <Field label={t('field.title')}>
-              <Input value={title} onChange={setTitle} size="md" ariaLabel={t('field.title')} autoFocus />
-            </Field>
-          </div>
-        </div>
-        <Field label={t('field.description')} hint={t('detail.descriptionHint')}>
-          <Textarea value={description} onChange={setDescription} rows={3} aria-label={t('field.description')} />
-        </Field>
-        <div className="grid grid-cols-2 gap-x-3">
-          <Field label={t('field.status')}>
-            <StatusSelect value={status} onChange={setStatus} />
-          </Field>
-          <Field label={t('field.priority')}>
-            <PrioritySelect value={priority} onChange={setPriority} />
-          </Field>
-          <Field label={t('field.lead')}>
-            <LeadSelect actors={actors} value={lead} onChange={setLead} />
-          </Field>
-          <div />
-          <Field label={t('field.startDate')}>
-            <DateInput value={startDate} onChange={setStartDate} ariaLabel={t('field.startDate')} />
-          </Field>
-          <Field label={t('field.dueDate')}>
-            <DateInput value={dueDate} onChange={setDueDate} ariaLabel={t('field.dueDate')} />
-          </Field>
-        </div>
-
-        <div className="mb-1 flex items-center justify-between">
-          <span className="text-xs text-muted-foreground">{t('resource.title')}</span>
-          <Button variant="secondary" size="xs" compact onClick={() => setAddingResource(true)}>
-            <Plus size={12} /> {t('resource.add')}
-          </Button>
-        </div>
-        <ul className="space-y-1">
-          {resources.map((res, i) => {
-            const { kind, detail } = resourceSummary(res, t);
-            return (
-              <li key={i} className="flex items-center gap-2 rounded-md border border-[var(--border-default)] px-2 py-1 text-sm">
-                <span className="shrink-0 text-xs text-muted-foreground">{kind}</span>
-                <span className="min-w-0 flex-1 truncate">{detail}</span>
-                <ModeBadge input={res} />
-                <button
-                  type="button"
-                  aria-label={t('action.remove')}
-                  className="text-muted-foreground hover:text-[var(--text-primary)]"
-                  onClick={() => setResources((list) => list.filter((_, j) => j !== i))}
-                >
-                  <X size={14} />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        {error && <p className="mt-2 text-sm text-[var(--error-fg)]">{error}</p>}
-      </ProjectDialog>
-      <ResourceDialog
-        open={addingResource}
-        onOpenChange={setAddingResource}
-        spaceId={spaceId}
-        onSubmit={async (input) => setResources((list) => [...list, input])}
-      />
-    </>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

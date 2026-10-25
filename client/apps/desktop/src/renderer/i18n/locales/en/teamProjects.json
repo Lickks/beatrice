@@ -3,9 +3,12 @@
     "title": "Projects",
     "new": "New project",
     "search": "Search projects",
-    "empty": "No projects yet. A project groups related issues under one goal.",
+    "empty": "No projects yet",
     "noMatch": "No matching projects",
-    "rowMenu": "Project actions"
+    "rowMenu": "Project actions",
+    "emptyHint": "Projects group related issues under one goal and tell digital employees which repo or directory to work in.",
+    "count_one": "{{count}} project",
+    "count_other": "{{count}} projects"
   },
   "field": {
     "title": "Name",
@@ -47,19 +50,20 @@
     "delete": "Delete",
     "deleteTitle": "Delete project \"{{name}}\"?",
     "deleteHint": "Its issues stay in the team space and are no longer linked to a project. The description, status and resources are deleted permanently.",
-    "pin": "Pin to sidebar",
-    "unpin": "Unpin",
-    "edit": "Edit"
+    "pin": "Pin project",
+    "unpin": "Unpin project",
+    "edit": "Edit",
+    "rename": "Rename project",
+    "deleteProject": "Delete project"
   },
   "detail": {
     "properties": "Properties",
     "descriptionHint": "Provided to digital employees as project context on every run in this project.",
     "noDescription": "No description",
     "notFound": "This project does not exist or was deleted.",
-    "issues": "Issues",
-    "newIssue": "New issue",
-    "newIssuePlaceholder": "Issue title",
-    "noIssues": "No issues in this project yet"
+    "renameHint": "Click to rename",
+    "failedRuns_one": "{{count}} issue failed to run",
+    "failedRuns_other": "{{count}} issues failed to run"
   },
   "resource": {
     "title": "Resources",
@@ -91,12 +95,18 @@
       "empty": "AWB · Empty",
       "ssh": "SSH"
     },
-    "type": "Resource type"
+    "type": "Resource type",
+    "removeTitle": "Remove resource \"{{name}}\"?",
+    "removeHint": "Future runs no longer get this resource. This cannot be undone; add it again to use it."
   },
   "mode": {
     "worktree": "Parallel",
     "in_place": "In place",
     "worktreeHint": "Each issue gets its own worktree on branch agent/<digital employee>/<issue>; runs can go in parallel.",
     "in_placeHint": "Runs work directly in the folder; only one run at a time, later runs wait."
+  },
+  "create": {
+    "titlePlaceholder": "Project name",
+    "descriptionPlaceholder": "What should this project achieve?"
   }
 }

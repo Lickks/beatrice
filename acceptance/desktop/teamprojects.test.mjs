@@ -1,16 +1,19 @@
-// Team · 项目与资源：D-211 新建项目并挂 Git 资源；D-212 本机文件夹上传成 AWB 资源；D-213 挂 SSH 资源、显示原地模式。
-// 团队空间经控制面 /team/v1 对外接口准备，收尾整个删掉（项目、资源、上传的文件随之删除）。
+// Team · 项目与资源：D-211 新建项目并挂 Git 资源；D-212 本机文件夹上传成 AWB 资源；D-213 挂 SSH 资源、显示原地模式；
+// D-294 项目详情任务区是看板、列里新建归本项目；D-295 运行失败在项目层面露出；D-296 移除资源先确认；
+// D-297 行菜单与 Solo 同说法、就地重命名；D-298 工作流下拉只有一个 Default。
+// 团队空间、数字员工经控制面 /team/v1 对外接口准备，收尾整个删掉（项目、资源、上传的文件随之删除）。
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, presetOpenDialog, press, seen, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, presetOpenDialog, press, seen, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
 let space;
 const cleanups = [];
+const weekly = { skip: !WEEKLY && '每周档' };
 
 async function api(method, apiPath, { token = me?.token, body } = {}) {
   const res = await fetch(`${CP_URL}${apiPath}`, {
@@ -73,7 +76,7 @@ test(acc.case('D-211', '新建项目时挂 Git 仓库：进到项目详情，资
   await create.getByLabel('名称', { exact: true }).fill(title);
   await create.getByLabel('描述', { exact: true }).fill('acc 项目目标');
   await press(create.getByRole('button', { name: '添加资源' }));
-  const res = dialog('添加资源');
+  const res = create.getByRole('group', { name: '添加资源' });
   await res.waitFor();
   await res.getByLabel('Git 地址', { exact: true }).fill('https://gitlab.example.com/acc/app.git');
   await res.getByLabel('分支、tag 或 commit（可选）', { exact: true }).fill('main');
@@ -140,4 +143,119 @@ test(acc.case('D-213', '挂 SSH 资源：显示「主机:目录」和「原地�
   await resourceCard('acc-host:/data/acc-other').waitFor();
   const [res] = await api('GET', `/team/v1/projects/${project.id}/resources`);
   assert.equal(res.ref.dir, '/data/acc-other');
+});
+
+async function until(pred, label, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const v = await pred();
+    if (v) return v;
+    await page.waitForTimeout(500);
+  }
+  assert.fail(label);
+}
+
+test(acc.case('D-294', '项目详情任务区默认看板，「待办」列里新建的任务属于这个项目'), async () => {
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue'), status: 'todo', project_id: project.id } });
+  await openProject(project);
+  assert.equal(await page.getByRole('heading', { level: 1, name: new RegExp(project.title) }).count(), 0, '顶栏又显示了一遍项目名');
+  const todo = page.getByRole('region', { name: '待办', exact: true });
+  await todo.locator(`[data-issue-id="${issue.id}"]`).waitFor();
+
+  const title = accName('issue');
+  await press(todo.getByRole('button', { name: '在「待办」里新建任务', exact: true }));
+  const create = page.getByRole('dialog', { name: '新建任务' });
+  await create.getByLabel('标题', { exact: true }).fill(title);
+  await press(create.getByRole('button', { name: '创建任务', exact: true }));
+  const created = await until(async () => {
+    const r = await api('GET', `/team/v1/spaces/${space.id}/issues?project=${project.id}`);
+    return r.issues.find((i) => i.title === title);
+  }, '在项目里新建的任务没有归到这个项目');
+  await todo.locator(`[data-issue-id="${created.id}"]`).waitFor();
+});
+
+test(acc.case('D-295', '任务运行失败后，项目详情进度下写「1 条任务运行失败」，点开能进到那条任务'), weekly, async () => {
+  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+  });
+  cleanups.push(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: emp.username });
+  });
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    body: { title: accName('issue'), status: 'todo', project_id: project.id, assignee_type: 'employee', assignee_id: emp.id },
+  });
+  const run = await until(async () => {
+    const [latest] = [...(await api('GET', `/team/v1/issues/${issue.id}/runs`))].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return latest && ['completed', 'failed', 'cancelled'].includes(latest.status) && latest;
+  }, '运行没有结束', 300_000);
+  assert.equal(run.status, 'failed', `仓库拉不下来，运行却是 ${run.status}`);
+
+  await openProject(project);
+  const failed = page.getByTestId('project-failed-runs');
+  assert.equal((await failed.innerText()).trim(), '1 条任务运行失败');
+  await press(failed);
+  const row = page.getByRole('dialog').getByRole('button', { name: new RegExp(issue.identifier) });
+  assert.match(await row.innerText(), new RegExp(`${emp.name} · `));
+  await press(row);
+  await page.waitForFunction((id) => location.hash.endsWith(`/issues/${id}`), issue.id);
+});
+
+test(acc.case('D-296', '移除资源先确认：取消后资源还在，确认后消失'), async () => {
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.example.com/acc/keep.git' } },
+  });
+  await openProject(project);
+  const card = resourceCard('https://gitlab.example.com/acc/keep.git');
+  await press(card.getByRole('button', { name: '移除资源', exact: true }));
+  const confirm = page.getByRole('alertdialog');
+  await confirm.getByText(/^移除资源「.*」？$/).waitFor();
+  await press(confirm.getByRole('button', { name: '取消', exact: true }));
+  await confirm.waitFor({ state: 'detached' });
+  assert.equal((await api('GET', `/team/v1/projects/${project.id}/resources`)).length, 1, '点了取消资源却被删了');
+  await card.waitFor();
+
+  await press(card.getByRole('button', { name: '移除资源', exact: true }));
+  await press(page.getByRole('alertdialog').getByRole('button', { name: '移除', exact: true }));
+  await card.waitFor({ state: 'detached' });
+  assert.equal((await api('GET', `/team/v1/projects/${project.id}/resources`)).length, 0);
+});
+
+test(acc.case('D-297', '项目行菜单是「重命名项目 / 置顶项目 / 删除项目」，重命名就地改名'), async () => {
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await go(page, `#/team/${space.id}/projects`);
+  const row = page.getByRole('row').filter({ hasText: project.title });
+  await press(row.getByRole('button', { name: '项目操作', exact: true }));
+  const items = await page.getByRole('menuitem').allInnerTexts();
+  assert.deepEqual(items.map((x) => x.trim()), ['重命名项目', '置顶项目', '删除项目']);
+  await press(page.getByRole('menuitem', { name: '重命名项目', exact: true }));
+  const renamed = accName('proj');
+  const input = page.getByRole('main').getByRole('textbox', { name: '名称', exact: true });
+  await input.fill(renamed);
+  await input.press('Enter');
+  await page.getByRole('cell', { name: new RegExp(renamed) }).waitFor();
+  assert.equal((await api('GET', `/team/v1/projects/${project.id}`)).title, renamed);
+  await openProject({ ...project, title: renamed });
+});
+
+test(acc.case('D-298', '同时打开几次工作流列表后，项目的工作流下拉里只有一个 Default，写着用于这个项目'), async () => {
+  const name = accName('team');
+  const fresh = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
+  cleanups.push(() => api('DELETE', `/team/v1/spaces/${fresh.id}`));
+  const project = await api('POST', `/team/v1/spaces/${fresh.id}/projects`, { body: { title: accName('proj') } });
+  await Promise.all(Array.from({ length: 5 }, () => api('GET', `/team/v1/spaces/${fresh.id}/workflows`)));
+  await go(page, `#/team/${fresh.id}/projects/${project.id}`);
+  await page.getByRole('heading', { name: new RegExp(project.title) }).waitFor();
+  await press(page.getByRole('button', { name: '选择工作流', exact: true }));
+  const defaults = page.getByRole('menuitem').filter({ hasText: 'Default' });
+  await defaults.first().waitFor();
+  assert.equal(await defaults.count(), 1, '工作流下拉里有不止一个 Default');
+  assert.match(await defaults.innerText(), new RegExp(`用于：.*${project.title}`));
+  await page.keyboard.press('Escape');
 });
