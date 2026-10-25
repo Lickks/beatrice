@@ -17,6 +17,7 @@ import {
   MoreHorizontal,
   SmilePlus,
   Star,
+  Tag,
 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -187,6 +188,20 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
         return t('activity.duplicateAdded', { who, identifier: val(d.duplicate_identifier) });
       case 'duplicate_removed':
         return t('activity.duplicateRemoved', { who, identifier: val(d.duplicate_identifier) });
+      case 'labels_changed': {
+        // 合并后的起点 / 终点比出增删；名字优先用现在的，标签删了用当时记下的
+        const from = (e.details.from as string[] | undefined) ?? [];
+        const to = (e.details.to as string[] | undefined) ?? [];
+        const recorded = (e.details.names as Record<string, string> | undefined) ?? {};
+        const names = (ids: string[]) =>
+          ids.map((id) => catalog.labels.find((l) => l.id === id)?.name ?? recorded[id] ?? '…').join('、');
+        const added = to.filter((id) => !from.includes(id));
+        const removed = from.filter((id) => !to.includes(id));
+        if (added.length && removed.length) return t('activity.labelsChanged', { who, added: names(added), removed: names(removed) });
+        return added.length
+          ? t('activity.labelsAdded', { who, names: names(added) })
+          : t('activity.labelsRemoved', { who, names: names(removed) });
+      }
       case 'employee_owner_transferred':
         return t('activity.ownerTransferred', {
           who,
@@ -257,6 +272,8 @@ export function coalesceActivities(entries: ActivityEntry[]): ActivityRow[] {
     const first = row.entry.details;
     const details: Record<string, unknown> = { ...e.details };
     for (const k of ['from', 'from_id', 'from_type']) if (k in first) details[k] = first[k];
+    // 标签动态带当时的标签名：合并后保留每一条记下的
+    if (first.names || details.names) details.names = { ...(first.names as object), ...(details.names as object) };
     row.entry = { ...e, details };
     row.count += 1;
   }
@@ -280,6 +297,8 @@ function activityIcon(entry: ActivityEntry, catalog: ReturnType<typeof useIssueC
       return <CalendarClock className="h-4 w-4 text-[var(--text-secondary)]" />;
     case 'due_date_changed':
       return <Calendar className="h-4 w-4 text-[var(--text-secondary)]" />;
+    case 'labels_changed':
+      return <Tag className="h-4 w-4 text-[var(--text-secondary)]" />;
     default:
       if (entry.action.startsWith('wakeup_')) return <AlarmClock className="h-4 w-4 text-[var(--text-secondary)]" />;
       return null;

@@ -234,7 +234,10 @@
     "duplicateRemoved": "{{who}} 取消了 {{identifier}} 对这个任务的重复标记",
     "count": "{{count}} 条动态",
     "showOlder": "展开更早 {{count}} 条动态",
-    "coalesced": "×{{count}}"
+    "coalesced": "×{{count}}",
+    "labelsAdded": "{{who}} 添加了标签 {{names}}",
+    "labelsRemoved": "{{who}} 移除了标签 {{names}}",
+    "labelsChanged": "{{who}} 添加了标签 {{added}}，移除了标签 {{removed}}"
   },
   "comment": {
     "placeholder": "写评论…（@ 提及，Ctrl+Enter 发送）",

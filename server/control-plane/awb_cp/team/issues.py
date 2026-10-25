@@ -606,6 +606,13 @@ def _record_changes(session: Session, issue: tm.TeamIssue, prev: dict[str, Any],
                                  "to_type": issue.assignee_type, "to_id": issue.assignee_id})
     if "description" in changes:
         rec("description_updated", {})
+    if "labels" in changes:
+        # Multica 不记标签增删；我们记一条，带当时的标签名（标签之后改名、删除，动态里仍写得出）
+        now = sorted(session.scalars(select(tm.TeamIssueLabel.label_id).where(tm.TeamIssueLabel.issue_id == issue.id)))
+        ids = set(prev["labels"]) | set(now)
+        names = dict(session.execute(select(tm.TeamLabel.id, tm.TeamLabel.name).where(tm.TeamLabel.id.in_(ids)))
+                     .tuples().all()) if ids else {}
+        rec("labels_changed", {"from": prev["labels"], "to": now, "names": names})
 
 
 def _record_duplicate_mark(session: Session, issue: tm.TeamIssue, prev: dict[str, Any], actor_type: str,

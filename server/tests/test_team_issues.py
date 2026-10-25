@@ -167,6 +167,10 @@ def test_labels_and_properties_validation() -> None:
     kinds = [ev["type"] for ev in e.events()]
     assert "issue_labels:changed" in kinds and "label:created" in kinds
     assert e.req("DELETE", f"/issues/{issue['id']}/labels/{lid}").json()["result"]["labels"] == []
+    acts = [a for a in e.req("GET", f"/issues/{issue['id']}/timeline").json()["result"]["entries"]
+            if a.get("action") == "labels_changed"]
+    assert [(a["details"]["from"], a["details"]["to"]) for a in acts] == [([], [lid]), ([lid], [])]
+    assert acts[0]["details"]["names"] == {lid: "bug"} and acts[0]["actor_id"] == e.alice["id"]
 
     # 属性定义：只有 owner/admin
     body = {"name": "Severity", "type": "select",

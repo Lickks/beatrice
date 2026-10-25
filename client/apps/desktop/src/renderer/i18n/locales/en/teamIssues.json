@@ -234,7 +234,10 @@
     "duplicateRemoved": "{{who}} unmarked {{identifier}} as a duplicate of this issue",
     "count": "{{count}} activities",
     "showOlder": "Show {{count}} more activities",
-    "coalesced": "×{{count}}"
+    "coalesced": "×{{count}}",
+    "labelsAdded": "{{who}} added label {{names}}",
+    "labelsRemoved": "{{who}} removed label {{names}}",
+    "labelsChanged": "{{who}} added label {{added}} and removed {{removed}}"
   },
   "comment": {
     "placeholder": "Leave a comment… (@ to mention, Ctrl+Enter to send)",

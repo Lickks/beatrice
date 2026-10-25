@@ -234,7 +234,10 @@
     "duplicateRemoved": "{{who}} 取消了 {{identifier}} 對這個任務的重複標記",
     "count": "{{count}} 條動態",
     "showOlder": "展開更早 {{count}} 條動態",
-    "coalesced": "×{{count}}"
+    "coalesced": "×{{count}}",
+    "labelsAdded": "{{who}} 新增了標籤 {{names}}",
+    "labelsRemoved": "{{who}} 移除了標籤 {{names}}",
+    "labelsChanged": "{{who}} 新增了標籤 {{added}}，移除了標籤 {{removed}}"
   },
   "comment": {
     "placeholder": "寫評論…（@ 提及，Ctrl+Enter 發送）",

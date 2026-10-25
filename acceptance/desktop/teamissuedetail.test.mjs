@@ -1,6 +1,7 @@
 // Team · 任务详情（桌面）：D-272 运行失败上浮（标题下红条、执行日志展开、执行记录只一个错误块、失败运行不算交付物）；
 // D-273 执行记录弹窗（状态胶囊、事件数、团队工具人话、只看工具）；D-274 长标题 / 多标签 / 长评论 / 评论框吸底；
-// D-275 @ 紧跟中文标点也弹候选、空 @ 列出最近看过的任务。团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉。
+// D-275 @ 紧跟中文标点也弹候选、空 @ 列出最近看过的任务；D-294 标签增删记进动态。
+// 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
 
@@ -289,4 +290,33 @@ test(acc.case('D-286', '执行日志：最近一次运行直接平铺，更早�
   await press(log.getByRole('button', { name: '显示历史运行（1）', exact: true }));
   await log.locator(`[data-run-id="${first.id}"]`).waitFor();
   await log.getByRole('button', { name: '收起历史运行', exact: true }).waitFor();
+});
+
+test(acc.case('D-294', '标签增删记进动态：同一人连着加一个、去一个合成一行'), async () => {
+  const space = await createSpace();
+  const label = (n) => api('POST', `/team/v1/spaces/${space.id}/labels`, { body: { name: accName(n), color: '#3b82f6' } });
+  const a = await label('labela');
+  const b = await label('labelb');
+  const issue = await createIssue(space, { label_ids: [a.id] });
+  await openIssue(space, issue);
+
+  const props = page.getByRole('region', { name: '属性' });
+  await press(props.getByRole('button', { name: '标签', exact: true }));
+  const list = page.getByRole('listbox', { name: '标签' });
+  await press(list.getByRole('option', { name: b.name }));
+  await list.getByRole('option', { name: b.name, selected: true }).waitFor();
+  await press(list.getByRole('option', { name: a.name }));
+  await list.getByRole('option', { name: a.name, selected: false }).waitFor();
+  await page.keyboard.press('Escape');
+
+  await page
+    .locator('[data-activity="labels_changed"]')
+    .getByText(`添加了标签 ${b.name}，移除了标签 ${a.name}`)
+    .waitFor();
+  const changes = await until(async () => {
+    const { entries } = await api('GET', `/team/v1/issues/${issue.id}/timeline`);
+    const rows = entries.filter((e) => e.action === 'labels_changed');
+    return rows.length === 2 && rows;
+  }, '服务端没有记下两条标签动态');
+  assert.deepEqual(changes[0].details.names, { [a.id]: a.name, [b.id]: b.name }, '标签动态没带当时的标签名');
 });
