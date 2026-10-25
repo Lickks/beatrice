@@ -2,11 +2,11 @@
  * 自动化列表（照 Multica autopilots-page）：页头照 Solo 自动化页（⚡、大标题、「共 N 条」、右侧深色「新建自动化」）；
  * 页签「自动化 | 唤醒」；表格放在 Solo 设置卡片里：名称 | 执行者 | 触发器 | 模式 | 状态 | 上次运行 | 下次运行 | 创建者 | 创建时间。
  * 触发器列写类型和人话（「时间表 · 每年 1 月 1 日 09:00」），状态列是可直接切换的开关 + 带颜色的「启用 / 已暂停」。
- * 卡片窄了先收起创建者、创建时间、上次运行，再窄收起下次运行；单元格不折行，放不下用省略号。
+ * 窗口窄于 1100（Team 共用的 useNarrowWindow）时收起上次运行、创建者、创建时间，其余列收窄；单元格不折行，放不下用省略号。
  * 没有自动化时给 6 个模板和「从空白开始」。收到 `autopilot:*` / `reset` 重取。「唤醒」页签是 `wakeups/WorkspaceWakeups`。
  */
 import { Plus, Zap } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -24,32 +24,19 @@ import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { useSpace } from '../spaces/useSpace';
+import { useNarrowWindow } from '../useNarrowWindow';
 import { useEmployees } from '../squads/squadData';
 import { WorkspaceWakeups } from '../wakeups/WorkspaceWakeups';
 
 type Tab = 'autopilots' | 'wakeups';
 type Col = 'name' | 'assignee' | 'trigger' | 'mode' | 'status' | 'lastRun' | 'nextRun' | 'creator' | 'created';
 
-/** 卡片宽度不到这个值时收起创建者、创建时间、上次运行 */
-const WIDE_TABLE = 1000;
-/** 再窄收起下次运行 */
-const MID_TABLE = 720;
 const COL_WIDTH: Record<Exclude<Col, 'name'>, number> = {
   assignee: 140, trigger: 200, mode: 80, status: 100, lastRun: 140, nextRun: 140, creator: 100, created: 100,
 };
-
-function useWidth() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(Number.POSITIVE_INFINITY);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return { ref, width };
-}
+/** 窄窗口收起这三列、其余收窄：侧栏展开、窗口 900 宽时也不横向滚动 */
+const NARROW_HIDDEN = new Set<Col>(['lastRun', 'creator', 'created']);
+const NARROW_WIDTH: Partial<Record<Col, number>> = { assignee: 100, trigger: 130, mode: 64, status: 84, nextRun: 112 };
 
 export function AutopilotsPage() {
   const { t, i18n } = useTranslation('teamAutopilots');
@@ -62,7 +49,7 @@ export function AutopilotsPage() {
   const pickers = usePickerData(spaceId, employees, members, space?.name);
   const [rows, setRows] = useState<Autopilot[] | null>(null);
   const [dialog, setDialog] = useState<{ template: Template | null } | null>(null);
-  const { ref, width } = useWidth();
+  const narrow = useNarrowWindow();
 
   const load = useCallback(() => {
     teamApi
@@ -103,11 +90,10 @@ export function AutopilotsPage() {
   };
 
   const empty = rows !== null && rows.length === 0;
-  const hidden = new Set<Col>(width < WIDE_TABLE ? ['lastRun', 'creator', 'created'] : []);
-  if (width < MID_TABLE) hidden.add('nextRun');
   const cols = (['name', 'assignee', 'trigger', 'mode', 'status', 'lastRun', 'nextRun', 'creator', 'created'] as Col[])
-    .filter((c) => !hidden.has(c));
-  const minWidth = cols.reduce((sum, c) => sum + (c === 'name' ? 160 : COL_WIDTH[c]), 0);
+    .filter((c) => !narrow || !NARROW_HIDDEN.has(c));
+  const colWidth = (c: Exclude<Col, 'name'>) => (narrow ? NARROW_WIDTH[c] : undefined) ?? COL_WIDTH[c];
+  const minWidth = cols.reduce((sum, c) => sum + (c === 'name' ? (narrow ? 110 : 160) : colWidth(c)), 0);
   const td = 'truncate whitespace-nowrap px-3 py-2.5';
   const newButton = (
     <Button variant="cta" size="md" compact onClick={() => setDialog({ template: null })}>
@@ -123,7 +109,7 @@ export function AutopilotsPage() {
       count={rows !== null && tab === 'autopilots' ? t('page.count', { count: rows.length }) : undefined}
       actions={!(tab === 'autopilots' && empty) && newButton}
     >
-      <div ref={ref} className="flex flex-col gap-3 px-6 py-4">
+      <div className="flex flex-col gap-3 px-6 py-4">
         <SegmentedControl
           aria-label={t('page.tabs')}
           value={tab}
@@ -153,7 +139,7 @@ export function AutopilotsPage() {
           <div className={cn(SETTINGS_CARD_CLASS, 'overflow-x-auto')}>
             <table className="w-full table-fixed" style={{ minWidth }}>
               <colgroup>
-                {cols.map((c) => <col key={c} style={c === 'name' ? undefined : { width: COL_WIDTH[c] }} />)}
+                {cols.map((c) => <col key={c} style={c === 'name' ? undefined : { width: colWidth(c) }} />)}
               </colgroup>
               <thead>
                 <tr className="border-b border-[var(--settings-theme-card-border)] text-left text-12 text-muted-foreground">

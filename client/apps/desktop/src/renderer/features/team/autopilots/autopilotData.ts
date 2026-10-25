@@ -60,6 +60,9 @@ export interface Autopilot {
   collaborators: Person[];
   created_by: string;
   creator_name: string;
+  /** 数字员工在对话里代建的：是哪名员工（创建者仍是它的主人） */
+  created_via_employee_id?: string | null;
+  created_via_employee_name?: string | null;
   triggers: AutopilotTrigger[];
   next_run_at: string | null;
   last_run_at: string | null;
@@ -75,9 +78,13 @@ export interface Autopilot {
 export interface RuleVersion {
   id: string;
   created_at: string;
-  actor_type: 'member' | 'system';
+  actor_type: 'member' | 'system' | 'employee';
   actor_name: string;
+  /** 员工代主人操作时的主人 */
+  on_behalf_of_name?: string | null;
   changed: string[];
+  /** 改完之后的执行方、状态、模式 */
+  config_summary?: { status?: AutopilotStatus };
 }
 
 export interface AutopilotRun {
@@ -130,13 +137,30 @@ export const STATUS_TEXT: Record<string, string> = {
 
 export const DEFAULT_TIMEZONE = 'Asia/Shanghai';
 
+/** Windows「北京，重庆，香港特别行政区，乌鲁木齐」等报出来的同一时区，统一成上海 */
+const SHANGHAI_ALIASES = new Set(['Asia/Hong_Kong', 'Asia/Macau', 'Asia/Chongqing', 'Asia/Chungking', 'Asia/Harbin', 'PRC']);
+
+/** 时区下拉「常用」组（照 Multica 的常用城市，中文城市名在 tzCity） */
+export const COMMON_TIMEZONES = [
+  'Asia/Shanghai', 'UTC', 'Asia/Tokyo', 'America/New_York', 'Europe/London', 'America/Los_Angeles', 'Asia/Singapore',
+  'Asia/Seoul',
+];
+
 export function localTimezone(): string {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_TIMEZONE;
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_TIMEZONE;
+    return SHANGHAI_ALIASES.has(tz) ? DEFAULT_TIMEZONE : tz;
   } catch {
     return DEFAULT_TIMEZONE;
   }
 }
+
+/** 页面里的分组标题（属性、触发器、触发方式、时间表……）：比字段名大一号、加粗，拉开层级 */
+export const GROUP_TITLE = 'text-13 font-semibold tracking-wide text-[var(--text-primary)]';
+/** 分组里的字段名 */
+export const FIELD_LABEL = 'text-12 text-[var(--text-secondary)]';
+/** 详情页各分区的卡片（和触发器卡片同款） */
+export const CARD = 'rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]';
 
 export function autopilotErrorText(t: TFunction, error: unknown): string {
   const e = decodeTeamError(error);
@@ -338,11 +362,17 @@ export function scheduleSummary(t: TFunction, cron: string | null, tz: string | 
   return tz ? `${human} · ${timezoneCity(t, tz)}` : human;
 }
 
-/** 距现在多久（「67 天后」「3 小时 20 分后」），照 Multica countdown。 */
+/** 距现在多久（「3 小时 20 分后」「12 天 4 小时后」，超过 30 天「约 2 个月后」「约 4 年后」），照 Multica countdown。 */
 export function countdown(t: TFunction, iso: string, now = Date.now()): string {
   const mins = Math.floor((new Date(iso).getTime() - now) / 60_000);
   if (mins < 1) return t('schedule.countdown.lessThanMinute');
   const days = Math.floor(mins / 1440);
+  if (days > 30) {
+    const months = Math.round(days / 30.44);
+    return months < 12
+      ? t('schedule.countdown.months', { count: months })
+      : t('schedule.countdown.years', { count: Math.round(days / 365.25) });
+  }
   const hours = Math.floor((mins % 1440) / 60);
   if (days > 0) return t('schedule.countdown.days', { days, hours });
   if (hours > 0) return t('schedule.countdown.hours', { hours, minutes: mins % 60 });

@@ -262,6 +262,73 @@ def next_run(trigger: tm.TeamAutopilotTrigger, after: datetime | None = None) ->
     return iso(hit[0]) if hit else None
 
 
+#: 时区的中文城市名（和桌面 tzCity 同一份），其余取 IANA 最后一段
+TZ_CITY = {"Asia/Shanghai": "上海", "Asia/Hong_Kong": "香港", "Asia/Taipei": "台北", "Asia/Tokyo": "东京",
+           "Asia/Seoul": "首尔", "Asia/Singapore": "新加坡", "Europe/London": "伦敦", "America/New_York": "纽约",
+           "America/Los_Angeles": "洛杉矶", "UTC": "UTC"}
+_STEP = re.compile(r"\*(?:/(\d+))?")
+
+
+def tz_city(tz: str) -> str:
+    return TZ_CITY.get(tz) or tz.rsplit("/", 1)[-1].replace("_", " ")
+
+
+def _day_list(field: str) -> str | None:
+    """cron 星期段 → 「周一至周五」「周一、周三」（连着三天以上说区间，照桌面 dayList）。"""
+    days: set[int] = set()
+    for part in field.split(","):
+        m = re.fullmatch(r"(\d)(?:-(\d))?", part)
+        if not m or int(m[2] or m[1]) > 7 or int(m[1]) > int(m[2] or m[1]):
+            return None
+        days.update(d % 7 for d in range(int(m[1]), int(m[2] or m[1]) + 1))
+    names, out, ds = "日一二三四五六", [], sorted(days)
+    i = 0
+    while i < len(ds):
+        j = i
+        while j + 1 < len(ds) and ds[j + 1] == ds[j] + 1:
+            j += 1
+        out += [f"周{names[ds[i]]}至周{names[ds[j]]}"] if ds[j] - ds[i] >= 2 else [f"周{names[d]}" for d in ds[i:j + 1]]
+        i = j + 1
+    return "、".join(out)
+
+
+def describe_schedule(expr: str, tz: str) -> str:
+    """时间表的人话：「每年 1 月 1 日 09:00（上海）」「工作日 09:00（上海）」「每 2 小时（第 0 分）（上海）」；
+    超出这套说法的 cron 原样给出。"""
+    f = expr.split()
+    if len(f) != 5:
+        return f"cron {expr}（{tz_city(tz)}）"
+    mi, ho, dom, mon, dow = f
+    every = False
+    if mi.isdigit() and ho.isdigit():
+        clock = f"{int(ho):02d}:{int(mi):02d}"
+    elif mi.isdigit() and (m := _STEP.fullmatch(ho)):
+        every, n = True, int(m[1] or 1)
+        clock = f"每小时第 {int(mi)} 分" if n == 1 else f"每 {n} 小时（第 {int(mi)} 分）"
+    elif ho == "*" and (m := _STEP.fullmatch(mi)):
+        every, n = True, int(m[1] or 1)
+        clock = "每分钟" if n == 1 else f"每 {n} 分钟"
+    else:
+        clock = ""
+    days = None
+    if dom == "*" and mon == "*":
+        days = "每天" if dow == "*" else "工作日" if dow == "1-5" else (f"每{d}" if (d := _day_list(dow)) else None)
+    elif dom.isdigit() and dow == "*":
+        days = f"每月 {int(dom)} 日" if mon == "*" else f"每年 {int(mon)} 月 {int(dom)} 日" if mon.isdigit() else None
+    if not clock or not days:
+        return f"cron {expr}（{tz_city(tz)}）"
+    text = clock if every and days == "每天" else f"{days} {clock}"
+    return f"{text}（{tz_city(tz)}）"
+
+
+def format_local(at: str | None, tz: str) -> str | None:
+    """「2027 年 1 月 1 日 09:00」，按触发器时区。"""
+    if not at:
+        return None
+    t = _local(at, tz)
+    return f"{t.year} 年 {t.month} 月 {t.day} 日 {t:%H:%M}"
+
+
 # ---------------------------------------------------------------------------
 # 权限与视图
 # ---------------------------------------------------------------------------
@@ -325,6 +392,7 @@ def autopilot_view(session: Session, ap: tm.TeamAutopilot, viewer_id: str | None
         .order_by(tm.TeamAutopilotRun.created_at.desc()).limit(1)).first()
     project = session.get(tm.TeamProject, ap.project_id) if ap.project_id else None
     people = lambda ids: [{"user_id": uid, "name": display_name(session, uid)} for uid in ids or []]  # noqa: E731
+    via = _created_via_employee(session, ap)
     view = {
         "id": ap.id,
         "space_id": ap.space_id,
@@ -343,6 +411,8 @@ def autopilot_view(session: Session, ap: tm.TeamAutopilot, viewer_id: str | None
         "collaborators": people(ap.collaborator_ids_json),
         "created_by": ap.created_by,
         "creator_name": display_name(session, ap.created_by),
+        "created_via_employee_id": via,
+        "created_via_employee_name": _assignee_name(session, ACTOR_EMPLOYEE, via) if via else None,
         "triggers": triggers,
         "next_run_at": upcoming[0] if upcoming and ap.status == "active" else None,
         "last_run_at": ap.last_run_at,
@@ -397,13 +467,28 @@ def _publish_run(session: Session, ap: tm.TeamAutopilot, row: tm.TeamAutopilotRu
             space_id=ap.space_id)
 
 
-def _record_version(session: Session, ap: tm.TeamAutopilot, user_id: str | None, changed: list[str]) -> None:
-    """配置摘要照 Multica autopilotRuleConfigSummary：执行方、状态、模式，不存 Runbook。``user_id`` 为空是系统。"""
+def _record_version(session: Session, ap: tm.TeamAutopilot, user_id: str | None, changed: list[str], *,
+                    via_employee: str | None = None) -> None:
+    """配置摘要照 Multica autopilotRuleConfigSummary：执行方、状态、模式，不存 Runbook。``user_id`` 为空是系统。
+
+    数字员工代主人操作时 actor 记员工、``on_behalf_of`` 记主人（详情的「X（代 Y 创建）」从这里推出）。"""
     summary = {"assignee_type": ap.assignee_type, "assignee_id": ap.assignee_id, "status": ap.status,
                "execution_mode": ap.execution_mode}
-    record_activity(session, space_id=ap.space_id, issue_id=None, actor_type=ACTOR_MEMBER if user_id else ACTOR_SYSTEM,
-                    actor_id=user_id or "", action=RULE_VERSION_ACTION,
-                    details={"autopilot_id": ap.id, "changed": changed, "config_summary": summary})
+    details: dict[str, Any] = {"autopilot_id": ap.id, "changed": changed, "config_summary": summary}
+    actor_type, actor_id = (ACTOR_MEMBER, user_id) if user_id else (ACTOR_SYSTEM, "")
+    if via_employee:
+        actor_type, actor_id, details["on_behalf_of"] = ACTOR_EMPLOYEE, via_employee, user_id
+    record_activity(session, space_id=ap.space_id, issue_id=None, actor_type=actor_type, actor_id=actor_id,
+                    action=RULE_VERSION_ACTION, details=details)
+
+
+def _created_via_employee(session: Session, ap: tm.TeamAutopilot) -> str | None:
+    """数字员工代建的自动化：建它那条规则版本的 actor 是员工（只有新建时会记员工）。"""
+    # ponytail: 每条自动化查一次空间里员工记的版本行（量小）；多了就给 team_autopilots 加 created_by_type 列
+    rows = session.scalars(select(tm.TeamActivity).where(
+        tm.TeamActivity.space_id == ap.space_id, tm.TeamActivity.issue_id.is_(None),
+        tm.TeamActivity.action == RULE_VERSION_ACTION, tm.TeamActivity.actor_type == ACTOR_EMPLOYEE))
+    return next((row.actor_id for row in rows if (row.details_json or {}).get("autopilot_id") == ap.id), None)
 
 
 def rule_versions(session: Session, ap: tm.TeamAutopilot, limit: int = 20) -> list[dict[str, Any]]:
@@ -416,7 +501,10 @@ def rule_versions(session: Session, ap: tm.TeamAutopilot, limit: int = 20) -> li
         d = row.details_json or {}
         if d.get("autopilot_id") == ap.id:
             out.append({"id": row.id, "created_at": row.created_at, "actor_type": row.actor_type, "actor_id": row.actor_id,
-                        "actor_name": display_name(session, row.actor_id), "changed": d.get("changed") or [],
+                        "actor_name": _assignee_name(session, ACTOR_EMPLOYEE, row.actor_id)
+                        if row.actor_type == ACTOR_EMPLOYEE else display_name(session, row.actor_id),
+                        "changed": d.get("changed") or [],
+                        "on_behalf_of_name": display_name(session, d.get("on_behalf_of")) or None,
                         "config_summary": d.get("config_summary") or {}})
             if len(out) >= limit:
                 break
@@ -513,7 +601,8 @@ class AutopilotService:
     # CRUD
     # ------------------------------------------------------------------
 
-    def create(self, session: Session, space_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    def create(self, session: Session, space_id: str, user_id: str, body: dict[str, Any], *,
+               via_employee: str | None = None) -> dict[str, Any]:
         title = str(body.get("title") or "").strip()
         if not title:
             raise _bad("title is required")
@@ -535,8 +624,9 @@ class AutopilotService:
         session.add(ap)
         session.flush()
         created = [self.add_trigger(session, ap, user_id, t, publish_event=False) for t in body.get("triggers") or []]
-        _record_version(session, ap, user_id, list(VERSIONED))
-        _touch(session, ap, "autopilot:created", actor_type=ACTOR_MEMBER, actor_id=user_id)
+        _record_version(session, ap, user_id, list(VERSIONED), via_employee=via_employee)
+        _touch(session, ap, "autopilot:created", actor_type=ACTOR_EMPLOYEE if via_employee else ACTOR_MEMBER,
+               actor_id=via_employee or user_id)
         view = autopilot_view(session, ap, user_id)
         # 新建的 webhook 触发器把一次性明文带回去
         secrets_by_id = {t["id"]: t for t in created if t.get("webhook_token")}
@@ -1188,6 +1278,53 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
 
         return deco
 
+    trigger_schema = {
+        "type": "object", "additionalProperties": False, "required": ["kind"],
+        "properties": {
+            "kind": _p("string", "schedule (runs on a cron) or webhook (runs when an external system POSTs to its URL)",
+                       enum=["schedule", "webhook"]),
+            "cron": _p("string", "Schedule only: standard 5-field cron in the trigger's timezone, e.g. '0 9 1 1 *' "
+                                 "for every Jan 1 at 09:00, '0 9 * * 1-5' for weekdays at 09:00"),
+            "timezone": _p("string", f"Schedule only: IANA timezone, default {DEFAULT_TZ}"),
+            "label": _p("string", "Optional label"),
+        },
+    }
+
+    def trigger_body(t: dict[str, Any]) -> dict[str, Any]:
+        if t["kind"] == "schedule" and not t.get("cron"):
+            raise TeamError("triggers[].cron is required for a schedule trigger", "INVALID_ARGS")
+        if t["kind"] == "webhook" and (t.get("cron") or t.get("timezone")):
+            raise TeamError("triggers[].cron / timezone are only valid for a schedule trigger", "INVALID_ARGS")
+        body = {"kind": t["kind"], "label": t.get("label", "")}
+        return {**body, "cron_expression": t["cron"], "timezone": t.get("timezone") or DEFAULT_TZ} \
+            if t["kind"] == "schedule" else body
+
+    def webhook_url(path: str) -> str:
+        base = str(getattr(ctx.settings, "public_base_url", "") or "").rstrip("/")
+        return base + path
+
+    def for_reply(view: dict[str, Any]) -> dict[str, Any]:
+        """员工写回复用的人话：名称链接、执行者、模式、时间表与首次运行、Webhook 地址。"""
+        schedules = [{"schedule": describe_schedule(t["cron_expression"], t["timezone"]),
+                      "first_run": format_local(t["next_run_at"], t["timezone"]) if view["status"] == "active" else None}
+                     for t in view["triggers"] if t["kind"] == "schedule"]
+        return {
+            "link": f"[{view['title'].replace('[', '').replace(']', '')}](mention://autopilot/{view['id']})",
+            "executor": view["assignee_name"] + ("（小队）" if view["assignee_type"] == ACTOR_SQUAD else ""),
+            "mode": {"create_issue": "创建任务", "run_only": "仅运行"}[view["execution_mode"]],
+            "status": {"active": "启用", "paused": "已暂停", "archived": "已删除"}[view["status"]],
+            "schedules": schedules,
+            "webhook_urls": [webhook_url(t["webhook_path"]) for t in view["triggers"] if t.get("webhook_path")],
+            "has_trigger": bool(view["triggers"]),
+        }
+
+    reply_rule = (
+        " After it succeeds, answer the user with ONE short paragraph in their language, built only from `for_reply`, "
+        "e.g. 已创建自动化 <for_reply.link>：执行者 X，创建任务模式，每年 1 月 1 日 09:00（上海）运行，首次 2027 年 1 月 1 日 09:00。"
+        " Paste for_reply.link as-is (it renders as the autopilot's clickable name). If for_reply.webhook_urls is "
+        "non-empty, give each URL once and say it is shown only now. Never mention tool names, field names, ids, "
+        "cron expressions or internal status words.")
+
     def body_from(session: Session, ident: RunIdentity, args: dict[str, Any]) -> dict[str, Any]:
         body: dict[str, Any] = {k: args[k] for k in ("title", "description", "issue_title_template") if k in args}
         if "mode" in args:
@@ -1211,13 +1348,28 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
     def autopilot_get(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         return autopilot_view(session, svc.get(session, args["autopilot_id"], ident.space_id))
 
-    @tool("autopilot_create", "Create an autopilot (multica autopilot create). Acts with your owner's permissions; "
-          "add triggers from the Beatrice autopilot page.", common, ("title", "mode"))
+    @tool("autopilot_create", "Create an autopilot together with its triggers in ONE call (multica autopilot create + "
+          "trigger-add). Acts with your owner's permissions. An autopilot without a trigger never runs by itself: when "
+          "the user gives a time or a recurrence, pass it as a schedule trigger here (cron + timezone, default "
+          f"{DEFAULT_TZ}); pass a webhook trigger when they want an external system to start it." + reply_rule,
+          {**common, "triggers": _p("array", "Triggers to create with the autopilot", items=trigger_schema)},
+          ("title", "mode"))
     def autopilot_create(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         body = body_from(session, ident, args)
         if "assignee_id" not in body:
             raise TeamError("employee or squad is required", "INVALID_ARGS")
-        return svc.create(session, ident.space_id, _owner(session, ident), body)
+        body["triggers"] = [trigger_body(t) for t in args.get("triggers") or []]
+        view = svc.create(session, ident.space_id, _owner(session, ident), body, via_employee=ident.employee_id)
+        return {**view, "for_reply": for_reply(view)}
+
+    @tool("autopilot_trigger_add", "Add a schedule or webhook trigger to an existing autopilot (multica autopilot "
+          "trigger-add)." + reply_rule, {"autopilot_id": ap_ref, **trigger_schema["properties"]}, ("autopilot_id", "kind"))
+    def autopilot_trigger_add(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        ap = svc.get(session, args["autopilot_id"], ident.space_id)
+        added = svc.add_trigger(session, ap, _owner(session, ident), trigger_body(args))
+        view = autopilot_view(session, ap)
+        view["triggers"] = [{**t, **added} if t["id"] == added["id"] else t for t in view["triggers"]]
+        return {**view, "for_reply": for_reply(view)}
 
     @tool("autopilot_update", "Update an autopilot (multica autopilot update). Allowed when your owner may edit it.",
           {"autopilot_id": ap_ref, **common, "status": _p("string", "New status", enum=["active", "paused"]),

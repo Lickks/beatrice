@@ -2,7 +2,8 @@
  * 自动化详情的「触发器」区（照 Multica trigger-row / webhook-url-field / webhook-event-filter-section）：
  * 时间表行显示人话（「每年 1 月 1 日 09:00 · 上海」）、小号 cron（✎ 编辑）、下次运行，可启停、删除；「添加 Webhook」先弹配置（事件过滤、
  * 签名密钥），保存后才生成 URL；Webhook 行显示遮挡的 URL（显示 / 复制 / 重新生成）、
- * 事件过滤、签名密钥。控制面只存 token 哈希，完整 URL 只在创建 / 重新生成后的这次打开里能看到。
+ * 事件过滤、签名密钥。控制面只存 token 哈希，完整 URL 在创建 / 重新生成后、本次打开 Beatrice 期间能看到。
+ * 整条自动化暂停时触发器卡片整体置灰，开关旁写「自动化已暂停」（触发器自己的开关不变）。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { Clock, Copy, Eye, EyeOff, Pencil, Plus, RefreshCw, Trash2, Webhook } from 'lucide-react';
@@ -15,13 +16,16 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { DialogHeader } from '../issues/DialogHeader';
 import {
   autopilotErrorText,
   autopilotPath,
+  CARD,
   formatDateTime,
+  GROUP_TITLE,
   knownToken,
   localTimezone,
   rememberTokens,
@@ -256,6 +260,7 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
   const [scheduleFor, setScheduleFor] = useState<AutopilotTrigger | 'new' | null>(null);
   const [addingWebhook, setAddingWebhook] = useState(false);
   const canWrite = Boolean(autopilot.can_write) && autopilot.status !== 'archived';
+  const paused = autopilot.status === 'paused';
   const base = `${autopilotPath(autopilot.id)}/triggers`;
 
   const act = async (fn: () => Promise<unknown>, success?: string) => {
@@ -290,7 +295,7 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
   return (
     <section aria-label={t('detail.triggers')} className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
-        <h2 className="flex-1 text-13 font-medium">{t('detail.triggers')}</h2>
+        <h2 className={cn('flex-1', GROUP_TITLE)}>{t('detail.triggers')}</h2>
         {canWrite && (
           <>
             <Button size="xs" variant="secondary" onClick={() => setScheduleFor('new')}>
@@ -302,17 +307,21 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
           </>
         )}
       </div>
-      {autopilot.triggers.length === 0 && <p className="text-12 text-muted-foreground">{t('triggers.empty')}</p>}
+      {autopilot.triggers.length === 0 && (
+        <p className={cn(CARD, 'px-4 py-5 text-center text-13 text-muted-foreground')}>{t('triggers.empty')}</p>
+      )}
       {autopilot.triggers.map((tr) => {
         const Icon = tr.kind === 'schedule' ? Clock : Webhook;
         return (
           <div key={tr.id} role="group" aria-label={t(`triggerKind.${tr.kind}`)}
-            className="flex gap-3 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3">
+            className={cn(CARD, 'flex gap-3 p-3', paused && 'opacity-60')}>
             <Icon size={15} className="mt-0.5 shrink-0 text-[var(--text-secondary)]" />
             <div className="flex min-w-0 flex-1 flex-col gap-2">
               <div className="flex items-center gap-2 text-13">
                 <span className="min-w-0 flex-1 truncate font-medium">{t(`triggerKind.${tr.kind}`)}</span>
-                {!tr.enabled && <span className="text-11 text-muted-foreground">{t('triggers.disabled')}</span>}
+                {paused
+                  ? <span className="text-12 text-[var(--warning-fg)]">{t('triggers.autopilotPaused')}</span>
+                  : !tr.enabled && <span className="text-12 text-muted-foreground">{t('triggers.disabled')}</span>}
                 <Switch checked={tr.enabled} disabled={!canWrite} aria-label={t('triggers.enabled')}
                   onCheckedChange={(enabled: boolean) => void act(() => teamApi.patch(`${base}/${tr.id}`, { enabled }))} />
                 {canWrite && (
@@ -323,15 +332,15 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
               </div>
               {tr.kind === 'schedule' && (
                 <div className="-mt-1 flex flex-col gap-0.5 text-12 text-muted-foreground">
-                  <span className="text-13 text-[var(--text-primary)]">{scheduleSummary(t, tr.cron_expression, tr.timezone)}</span>
+                  <span className="text-14 text-[var(--text-primary)]">{scheduleSummary(t, tr.cron_expression, tr.timezone)}</span>
                   {canWrite ? (
                     <button type="button" aria-label={t('triggers.editSchedule')} title={t('triggers.editSchedule')} onClick={() => setScheduleFor(tr)}
-                      className="group flex w-fit items-center gap-1.5 font-mono text-11 hover:text-[var(--text-primary)]">
+                      className="group flex w-fit items-center gap-1.5 font-mono text-12 tracking-normal hover:text-[var(--text-primary)]">
                       {tr.cron_expression}
                       <Pencil size={11} className="opacity-60 group-hover:opacity-100" />
                     </button>
-                  ) : <span className="font-mono text-11">{tr.cron_expression}</span>}
-                  {tr.next_run_at && <span>{t('triggers.next', { date: formatDateTime(tr.next_run_at, i18n.language) })}</span>}
+                  ) : <span className="font-mono text-12 tracking-normal">{tr.cron_expression}</span>}
+                  {tr.next_run_at && !paused && <span>{t('triggers.next', { date: formatDateTime(tr.next_run_at, i18n.language) })}</span>}
                 </div>
               )}
               {tr.kind === 'webhook' && (

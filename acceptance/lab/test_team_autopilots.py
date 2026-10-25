@@ -1,6 +1,6 @@
-"""Team · 自动化：W-61 ~ W-64。只经控制面 /team/v1 和公开 webhook 入口 /team/hooks/autopilots/<token>。
+"""Team · 自动化：W-61 ~ W-64、W-101。只经控制面 /team/v1 和公开 webhook 入口 /team/hooks/autopilots/<token>。
 
-自动化触发出来的运行断言完立刻停掉，不让数字员工在节点上真跑。
+自动化触发出来的运行断言完立刻停掉，不让数字员工在节点上真跑；W-101 等数字员工在对话里真跑完（[双]）。
 """
 
 from __future__ import annotations
@@ -16,7 +16,9 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from lab import CP_URL, Cp, Node, acc_name, http
+from test_team_chat import new_chat, send, wait_reply
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
+from test_team_tools import ENGINES, team_space
 
 UNFINISHED = ("deferred", "queued", "dispatched", "running", "waiting_local_directory")
 
@@ -196,3 +198,31 @@ def test_schedule_trigger(cp: Cp, me: Node) -> None:
             assert len(planned) == len(set(planned)), "同一个计划时刻派了不止一次"
         finally:
             stop_runs(me, ap["id"])
+
+
+@pytest.mark.case("W-101")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_creates_scheduled_autopilot_in_chat(cp: Cp, me: Node, engine: str) -> None:
+    title = acc_name("ap-chat")
+    with team_space(cp, me, engine) as (sid, emp):
+        cid = new_chat(me, sid, emp)["id"]
+        send(me, cid, f"帮我建一个自动化：每年 1 月 1 日 09:00（上海），由你来跑，名字叫 {title}，"
+                      "输出模式用创建任务，Runbook 写“验收用例，什么都不用做”。")
+        reply = wait_reply(me, cid, 1)
+        assert not reply["failure_reason"], reply
+        made = [a for a in must(team("GET", f"/spaces/{sid}/autopilots", me), "列自动化") if a["title"] == title]
+        assert len(made) == 1, made
+        ap = must(team("GET", f"/autopilots/{made[0]['id']}", me), "读自动化")
+        assert (ap["assignee_id"], ap["execution_mode"]) == (emp["id"], "create_issue")
+        sched = [(t["cron_expression"], t["timezone"], t["enabled"], bool(t["next_run_at"]))
+                 for t in ap["triggers"] if t["kind"] == "schedule"]
+        assert sched == [("0 9 1 1 *", "Asia/Shanghai", True, True)], ap["triggers"]
+        assert (ap["created_by"], ap["created_via_employee_id"]) == (my_id(me, sid), emp["id"])
+        first = ap["rule_versions"][-1]
+        assert (first["actor_type"], first["actor_name"]) == ("employee", emp["name"]) and first["on_behalf_of_name"]
+        text = reply["content"]
+        assert "1 月 1 日" in text.replace("1月1日", "1 月 1 日") and "09:00" in text, text
+        for word in ("tap_", "next_run_at", "autopilot_create", "cron"):
+            assert word not in text, (word, text)
