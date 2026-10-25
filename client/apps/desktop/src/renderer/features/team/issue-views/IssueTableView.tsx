@@ -170,10 +170,11 @@ const NARROW_TITLE = 240;
 const NARROW_COMPACT = 96;
 
 /**
- * 横向滚动时固定在左边的格子（勾选列 left 0、标题列 left 32）：底色是页面底色上叠这一行的悬停 / 选中色（行上的 --row-bg），
- * 滚过去的格子不会从下面透出来，悬停 / 选中时和整行同色。
+ * 横向滚动时固定在左边的格子（勾选列 left 0、标题列 left 32）：底色是页面底色，再用内阴影叠这一行的悬停 / 选中色（行上的 --row-bg），
+ * 滚过去的格子不会从下面透出来，悬停 / 选中时和整行同色。不用 background-image 叠：开壁纸时全局样式会把 sticky 格子的
+ * background-image 换成壁纸画布，叠的那层就没了，标题格悬停时比同一行别的格子白一截。
  */
-const STICKY_CELL = 'sticky z-[1] bg-[var(--surface)] bg-[linear-gradient(var(--row-bg),var(--row-bg))]';
+const STICKY_CELL = 'sticky z-[1] bg-[var(--surface)] [box-shadow:inset_0_0_0_9999px_var(--row-bg)]';
 
 /** 窗口是否窄于 1100px（跟着窗口大小变） */
 function useNarrow(): boolean {

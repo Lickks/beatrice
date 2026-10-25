@@ -848,6 +848,8 @@ describe('IssueTableView', () => {
       expect(row.className).toContain('[--row-bg:var(--chat-input-chip-bg)]');
       expect((row.children[0] as HTMLElement).className).toContain('sticky');
       expect((row.children[1] as HTMLElement).className).toContain('sticky');
+      // 固定格子的悬停 / 选中色用内阴影叠（开壁纸时全局样式会换掉 background-image），和同一行别的格子一样
+      expect((row.children[1] as HTMLElement).className).toContain('[box-shadow:inset_0_0_0_9999px_var(--row-bg)]');
       // 只有完全看不见的「截止日期」算进提示；左边不出「‹」（标题列固定着）
       const more = screen.getByRole('button', { name: 'group.more' });
       expect(more.className).toContain('rounded-full');
