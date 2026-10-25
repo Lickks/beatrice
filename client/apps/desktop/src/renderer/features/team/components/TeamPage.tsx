@@ -10,6 +10,7 @@
  * 页面宽度不到 ASIDE_WIDE_PAGE 时属性栏收窄（默认 240px）；不到 ASIDE_MIN_PAGE 时收起，标题行右侧给一个「属性」开关，
  * 打开后浮在正文右侧，正文盖一层遮罩，点遮罩收回。收件箱这种「列表 + 详情」在常见窗口宽度下也能直接看到属性和执行日志。
  * 属性栏没打开时 `asideBadge` 在「属性」开关上标红点（栏里有出错的东西）；`asideOpenRequest` 每变一次就把属性栏打开。
+ * 页面右边还停靠着别的栏（任务页「问员工」）时传 `windowInset={false}`：标题行右缘不在窗口按钮底下，不用给它让位。
  */
 import { PanelRight, type LucideIcon } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -41,6 +42,7 @@ export function TeamPage({
   asideNarrowWidth = 240,
   asideBadge = false,
   asideOpenRequest,
+  windowInset = true,
   children,
 }: {
   title: ReactNode;
@@ -61,6 +63,8 @@ export function TeamPage({
   asideBadge?: boolean;
   /** 每变一次（非 0）就打开属性栏：放得下就常驻（并记住），放不下就浮出来 */
   asideOpenRequest?: number;
+  /** Windows 上标题行右侧给窗口按钮让位；右边另有停靠栏时关掉 */
+  windowInset?: boolean;
   children?: ReactNode;
 }) {
   // Windows 的 min/max/close 浮在右上角（TeamLayout），标题行给它让位。
@@ -121,7 +125,7 @@ export function TeamPage({
           Icon
             ? cn('min-h-[68px] gap-3 border-[var(--cmd-palette-border)] py-4 pr-6', isMac ? 'pl-[calc(1.5rem+var(--team-chrome-inset,0px))]' : 'pl-6')
             : 'h-[46px] gap-2 border-[var(--border-default)] pl-[calc(1rem+var(--team-chrome-inset,0px))] pr-4',
-          !isMac && !Icon && 'pr-36',
+          !isMac && !Icon && windowInset && 'pr-36',
         )}
         style={WINDOW_DRAG_STYLE}
       >

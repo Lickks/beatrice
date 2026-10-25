@@ -305,6 +305,8 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
       aside={aside}
       // 对话开着时属性栏收进「属性」按钮（点了浮出来），任务详情 + 对话两栏
       asideMinPage={chatOpen ? Number.POSITIVE_INFINITY : undefined}
+      // 对话停靠在右边时窗口按钮在对话栏头上，任务头部不用让位，工具栏多出 144px
+      windowInset={!(chatOpen && chatDocked)}
       actions={
         <>
           <button

@@ -97,6 +97,17 @@ describe('TeamPage 属性栏红点与打开请求', () => {
   });
 });
 
+describe('TeamPage 窗口按钮让位', () => {
+  it('Windows 上标题行右侧给窗口按钮让位；windowInset={false} 时不让', () => {
+    observeWidth(1400);
+    vi.stubGlobal('electronAPI', { platform: 'win32' });
+    const { container, rerender } = render(<TeamPage title="t">body</TeamPage>);
+    expect(container.querySelector('header')?.className).toContain('pr-36');
+    rerender(<TeamPage title="t" windowInset={false}>body</TeamPage>);
+    expect(container.querySelector('header')?.className).not.toContain('pr-36');
+  });
+});
+
 describe('TeamPage 列表页头', () => {
   it('给了 icon 就显示大标题和计数', () => {
     observeWidth(1400);
