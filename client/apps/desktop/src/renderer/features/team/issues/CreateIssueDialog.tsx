@@ -1,6 +1,6 @@
 /**
- * 新建任务对话框（版式照 Solo「创建自动化」，行为照 Multica create-issue）：标题、描述（和评论同一个编辑器：「- 」成列表、
- * 代码行等宽）、状态、优先级、负责人、项目、父任务、阶段、日期、标签、附件。
+ * 新建任务对话框（版式照 Solo「创建自动化」，行为照 Multica create-issue）：标题、描述（和评论同一个编辑器的所见即所得模式：
+ * 列表、代码块、行内代码，存下来的 Markdown 和详情页渲染一致，见 comments/richMarkdown）、状态、优先级、负责人、项目、父任务、阶段、日期、标签、附件。
  * 标题和描述在同一个滚动区，弹窗随内容长高，到视口 80% 后整体滚；属性行和按钮固定在底部。
  * 右上角展开 / 关闭；底部「继续创建」开关、Ctrl+Enter 创建。派给数字员工 / 小队且不在 backlog 时，提交前弹「开始 / 暂不开始」。
  * `defaults` 预填（看板某列、子任务的父任务、项目详情的项目）；不带预填打开时恢复上次没提交的草稿（Esc / 关掉不丢），
@@ -9,7 +9,8 @@
  *
  * 底部可切到「用数字员工创建」（Multica Create with agent）：一个大输入框写要做什么、选数字员工或小队，
  * 提交给 `issues/quick-create`，由它起标题、填属性；结果进收件箱。默认手动，记住上次切到的模式；
- * 两种模式互切时带过去已写的内容、负责人、项目、优先级、截止日期。从看板某列打开（预填了状态）总是手动。
+ * 两种模式互切时带过去已写的内容、项目、优先级、截止日期；手动选的负责人带去当「由谁创建」，反过来不带：手动模式的负责人
+ * 只能是手动选的（默认无负责人），不会因为在数字员工模式里转了一圈就悄悄派给数字员工。从看板某列打开（预填了状态）总是手动。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeftRight, GitBranch, Maximize2, Minimize2 } from 'lucide-react';
@@ -302,7 +303,7 @@ export function CreateIssueDialog({
     if (keepDraft.current) prompts.set(spaceId, md);
   };
 
-  /** 两种模式互切：已写的内容和负责人带过去（对面已有内容就不覆盖） */
+  /** 两种模式互切：已写的内容带过去（对面已有内容就不覆盖）；手动的负责人可以带去当「由谁创建」，反过来不带 */
   const switchMode = (next: CreateMode) => {
     if (next === 'agent') {
       if (!prompt.trim()) editPrompt([draft.title.trim(), draft.description.trim()].filter(Boolean).join('\n\n'));
@@ -310,10 +311,7 @@ export function CreateIssueDialog({
         setActor({ type: draft.assignee_type, id: draft.assignee_id });
       }
     } else {
-      const patch: Partial<IssueDraft> = {};
-      if (!draft.description.trim() && prompt.trim()) patch.description = prompt;
-      if (!draft.assignee_id && actor) Object.assign(patch, { assignee_type: actor.type, assignee_id: actor.id });
-      if (Object.keys(patch).length) update(patch);
+      if (!draft.description.trim() && prompt.trim()) update({ description: prompt });
     }
     writeStored(MODE_KEY, next);
     setError(null);
@@ -545,7 +543,7 @@ export function CreateIssueDialog({
               onClick={() => void submit()}
             >
               <span>{agent ? t('quick.submit') : t('create.submit')}</span>
-              <kbd aria-hidden className="rounded border border-current/30 px-1 font-sans text-[11px] opacity-70">
+              <kbd aria-hidden className="rounded border border-current/50 px-1 font-sans text-[11px] opacity-90">
                 {SUBMIT_KEYS}
               </kbd>
             </Button>

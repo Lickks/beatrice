@@ -2,7 +2,7 @@
  * 任务属性的选择器：状态、优先级、负责人、标签（可新建）、项目、日期、阶段、自定义属性。
  * 都是「按钮 + 弹出列表」，值由调用方持有；字典从 useIssueCatalog() 取。
  */
-import { CalendarDays, CalendarPlus, Check, CircleUser, Copy, CornerDownRight, FolderKanban, Plus, Tag, Users, X } from 'lucide-react';
+import { Bot, CalendarDays, CalendarPlus, Check, CircleUser, Copy, CornerDownRight, FolderKanban, Plus, Tag, Users, X } from 'lucide-react';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -180,6 +180,7 @@ export function useStatusLabel(): (status: TeamStatus | undefined, key?: string)
   };
 }
 
+/** 负责人 / 执行者头像：成员是圆的、写名字首字；数字员工是方的机器人，小队是方的人群，一眼和成员分开 */
 export function ActorAvatar({ name, type, className }: { name: string; type?: string | null; className?: string }) {
   return (
     <span
@@ -191,7 +192,13 @@ export function ActorAvatar({ name, type, className }: { name: string; type?: st
       )}
       aria-hidden
     >
-      {type === 'squad' ? <Users className="h-2.5 w-2.5" /> : (name || '?').slice(0, 1).toUpperCase()}
+      {type === 'squad' ? (
+        <Users className="h-2.5 w-2.5" />
+      ) : type === 'employee' ? (
+        <Bot className="h-2.5 w-2.5" />
+      ) : (
+        (name || '?').slice(0, 1).toUpperCase()
+      )}
     </span>
   );
 }

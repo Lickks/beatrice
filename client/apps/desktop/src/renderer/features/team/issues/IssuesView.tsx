@@ -1,11 +1,12 @@
 /**
- * 任务页主体：一行工具栏（保存的视图页签、范围页签、常用筛选 + 「筛选」浮层里的次要维度、在工作、搜索；右边保存视图、显示、视图切换）、
+ * 任务页主体：一行工具栏（保存的视图页签（有保存的视图才出）、范围页签、常用筛选 + 「筛选」浮层里的次要维度、在工作、搜索；
+ * 右边保存视图、显示、视图切换；一行放不下时常用筛选也收进「筛选」，搜索、在工作、保存视图、显示收成图标）、
  * 筛选条、视图本身（列表 / 看板 / 表格 / 泳道 / 甘特）、被隐藏状态的提示、多选批量操作。
  * 任务页、我的任务、项目详情共用（项目详情传 fixed={{ project: [id] }}；只有任务页传 savedViews 开视图条）。
  * 显示配置见 issue-views/viewConfig.ts，存 localStorage；选中保存的视图时以视图的配置为准、改了可再保存。
  */
-import { ChartGantt, ChevronDown, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, SearchX, Table2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChartGantt, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, SearchX, Table2 } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -17,7 +18,7 @@ import { decodeTeamError } from '../api';
 import { EmptyState } from '../inbox/EmptyState';
 import { BatchToolbar } from '../issue-views/BatchToolbar';
 import { DisplayMenu } from '../issue-views/DisplayMenu';
-import { DateFilterMenu, FilterChipsBar, PropertyFilterMenu, WorkingToggle } from '../issue-views/FilterExtras';
+import { DateFilterMenu, FilterButton, FilterChipsBar, PropertyFilterMenu, WorkingToggle } from '../issue-views/FilterExtras';
 import { IssueGanttView } from '../issue-views/IssueGanttView';
 import { IssueSwimlaneView } from '../issue-views/IssueSwimlaneView';
 import { IssueTableView } from '../issue-views/IssueTableView';
@@ -49,19 +50,32 @@ import { type IssueFilters, type MyIssuesScope, useIssues, useWorkingRuns } from
 
 const MODE_ICONS: Record<ViewMode, typeof List> = { list: List, board: KanbanSquare, table: Table2, swimlane: Rows3, gantt: ChartGantt };
 
-/** 工具栏上的一个筛选维度：生效时换成实底（具体值在下面的筛选条里看、清） */
-function FilterButton({ label, active, menu = false }: { label: string; active: boolean; menu?: boolean }) {
-  return (
-    <span
-      className={cn(
-        'inline-flex h-7 items-center gap-0.5 rounded-md px-2 text-xs',
-        active ? 'bg-[var(--surface-chip)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
-      )}
-    >
-      {label}
-      {menu && <ChevronDown className="h-3 w-3 text-[var(--text-tertiary)]" aria-hidden />}
-    </span>
-  );
+/**
+ * 工具栏一行放不下就收起（返回 true）。`ref` 是左边那组（展开时不换行、溢出裁掉），量它溢出了多少；
+ * 记下整行（它的父元素，宽度不随收起变）展开要多宽，整行够宽了再展开。每次渲染和整行尺寸变化时都量一次。
+ */
+function useCompactToolbar(ref: RefObject<HTMLElement | null>): boolean {
+  const [compact, setCompact] = useState(false);
+  const need = useRef(0);
+  const check = useRef(() => {});
+  check.current = () => {
+    const el = ref.current;
+    const row = el?.parentElement;
+    if (!el || !row) return;
+    if (!compact && el.scrollWidth > el.clientWidth + 1) {
+      need.current = row.clientWidth + el.scrollWidth - el.clientWidth;
+      setCompact(true);
+    } else if (compact && row.clientWidth >= need.current) setCompact(false);
+  };
+  useLayoutEffect(() => check.current());
+  useEffect(() => {
+    const row = ref.current?.parentElement;
+    if (!row || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => check.current());
+    ro.observe(row);
+    return () => ro.disconnect();
+  }, [ref]);
+  return compact;
 }
 
 function MultiFilter({
@@ -130,6 +144,10 @@ export function IssuesView({
   const viewKey = `team.issues.view.${spaceId}${scope ? `.${scope}` : ''}`;
   const [config, setConfig] = useState<ViewConfig>(() => loadConfig(viewKey));
   const [search, setSearch] = useState('');
+  /** 收起时搜索只是个放大镜，点开才是输入框 */
+  const [searchOpen, setSearchOpen] = useState(false);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const compact = useCompactToolbar(toolbarRef);
   const [q, setQ] = useState('');
   const [working, setWorking] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -293,8 +311,8 @@ export function IssuesView({
   const shownColumns = allColumns.filter((s) => (statusFilter.length ? statusFilter.includes(s.key) : !hidden.has(s.key)));
   const shownIssues = statusFilter.length ? issues : issues.filter((i) => !hidden.has(i.status));
   const display = { card: config.card, propertyIds: config.card_property_ids };
-  // 列表 / 看板 / 泳道不显示被隐藏状态的任务：计数和底部提示都按这个算
-  const hidesStatuses = config.mode === 'list' || config.mode === 'board' || config.mode === 'swimlane';
+  // 列表 / 看板 / 泳道 / 表格不显示被隐藏状态的任务（列表和表格条数一致）：计数和底部提示都按这个算
+  const hidesStatuses = config.mode !== 'gantt';
   const hiddenIssues = hidesStatuses ? issues.length - shownIssues.length : 0;
   const hiddenKeys = [...new Set(issues.filter((i) => !shownIssues.includes(i)).map((i) => i.status))];
   const manual = config.sort === 'position';
@@ -327,7 +345,7 @@ export function IssuesView({
       case 'table':
         return (
           <IssueTableView
-            issues={issues}
+            issues={shownIssues}
             config={config}
             onConfig={patch}
             onOpen={open}
@@ -366,9 +384,9 @@ export function IssuesView({
     }
   };
 
-  // 常用维度平铺；创建者、项目、标签、日期收进「筛选」浮层
-  const moreDims = (['creator', 'project', 'label', 'date'] as const).filter((k) =>
-    k === 'date' ? !!(filters.date?.from || filters.date?.to) : (filters[k]?.length ?? 0) > 0,
+  // 常用维度平铺（收起时也进「筛选」）；创建者、项目、标签、日期收进「筛选」浮层
+  const moreDims = activeDimensions(filters).filter(
+    (d) => compact || d === 'creator' || d === 'project' || d === 'label' || d === 'date',
   ).length;
   const mainFilters = (
     <>
@@ -425,16 +443,19 @@ export function IssuesView({
 
   return (
     <div className="relative flex h-full flex-col">
-      <div className="flex items-start gap-2 border-b border-[var(--border-default)] px-4 py-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-          {savedViews && (
+      <div className="flex items-center gap-2 border-b border-[var(--border-default)] px-4 py-2">
+        <div ref={toolbarRef} className={cn('flex min-w-0 flex-1 items-center gap-1.5', compact ? 'flex-wrap' : 'overflow-hidden')}>
+          {/* 「全部任务」只在有保存的视图时出：不然它和「全部」是一个意思 */}
+          {savedViews && saved.views.length > 0 && (
             <>
-              <ViewTabs views={saved.views} activeId={activeView?.id ?? null} onSelect={selectView} />
+              <div className={compact ? 'min-w-0' : 'shrink-0'}>
+                <ViewTabs views={saved.views} activeId={activeView?.id ?? null} onSelect={selectView} />
+              </div>
               <span className="mx-1 h-4 w-px shrink-0 bg-[var(--border-default)]" aria-hidden />
             </>
           )}
           {!scope && (
-            <div role="tablist" className="mr-1 flex items-center gap-1">
+            <div role="tablist" className="mr-1 flex shrink-0 items-center gap-1">
               {(['all', 'members', 'employees'] as ScopeTab[]).map((s) => (
                 <button
                   key={s}
@@ -452,9 +473,9 @@ export function IssuesView({
               ))}
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-0.5">
+          <div className="flex shrink-0 items-center gap-0.5">
             <Filter className="mr-1 h-3.5 w-3.5 text-[var(--text-tertiary)]" aria-hidden />
-            {mainFilters}
+            {!compact && mainFilters}
             <Popover>
               <PopoverTrigger asChild>
                 <button type="button" aria-label={tv('filter.label')}>
@@ -466,21 +487,38 @@ export function IssuesView({
                 </button>
               </PopoverTrigger>
               <PopoverContent align="start" className="z-[10001] flex w-56 flex-col items-start gap-0.5 p-1.5">
+                {compact && mainFilters}
                 {moreFilters}
               </PopoverContent>
             </Popover>
           </div>
-          <WorkingToggle on={working} onChange={setWorking} employees={workingRuns.employees} />
-          <label className="flex h-7 items-center gap-1 rounded-md border border-[var(--border-default)] px-2">
-            <Search className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
-            <input
+          <span className="shrink-0">
+            <WorkingToggle on={working} onChange={setWorking} employees={workingRuns.employees} compact={compact} />
+          </span>
+          {compact && !searchOpen && !search ? (
+            <button
+              type="button"
               aria-label={t('filter.search')}
-              placeholder={t('filter.search')}
-              className="w-32 bg-transparent text-xs outline-none"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
+              title={t('filter.search')}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
+              onClick={() => setSearchOpen(true)}
+            >
+              <Search className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <label className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--border-default)] px-2">
+              <Search className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
+              <input
+                aria-label={t('filter.search')}
+                placeholder={t('filter.search')}
+                className="w-32 bg-transparent text-xs outline-none"
+                autoFocus={searchOpen}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onBlur={() => setSearchOpen(false)}
+              />
+            </label>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {!onTotal && <span className="mr-1 whitespace-nowrap text-xs text-[var(--text-secondary)]">{t('list.total', { count: total - hiddenIssues })}</span>}
@@ -493,10 +531,11 @@ export function IssuesView({
               config={config}
               onSaved={onSaved}
               onManage={() => setManaging(true)}
+              compact={compact}
             />
           )}
           {toolbarExtra}
-          <DisplayMenu config={config} onConfig={patch} columns={allColumns} />
+          <DisplayMenu config={config} onConfig={patch} columns={allColumns} compact={compact} />
           <div role="radiogroup" aria-label={t('view.label')} className="flex items-center rounded-md border border-[var(--border-default)]">
             {(Object.keys(MODE_ICONS) as ViewMode[]).map((v) => {
               const Icon = MODE_ICONS[v];

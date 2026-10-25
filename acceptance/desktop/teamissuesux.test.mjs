@@ -312,3 +312,118 @@ test(acc.case('D-281', '新建任务切到「用数字员工创建」：写一�
     await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
   }
 });
+
+/** 描述里的块结构：段落、列表项、代码块各一条（列表项里的 <p> 不另算），再加行内代码 */
+const descriptionShape = (locator) =>
+  locator.evaluate((root) => {
+    const blocks = [...root.querySelectorAll('p, li, pre')]
+      .filter((el) => !(el.tagName === 'P' && el.parentElement?.tagName === 'LI'))
+      .map((el) => `${el.tagName.toLowerCase()}:${(el.tagName === 'LI' ? (el.firstChild?.textContent ?? '') : el.textContent ?? '').trim()}`);
+    const codes = [...root.querySelectorAll('code')].filter((el) => !el.closest('pre')).map((el) => `code:${el.textContent}`);
+    return [...blocks, ...codes];
+  });
+
+test(acc.case('D-291', '新建任务的描述所见即所得：列表、段落、代码块、行内代码存下来和详情页一致'), async () => {
+  const space = await createSpace();
+  await go(page, `#/team/${space.id}/issues`);
+  await press(newIssueButton());
+  const dialog = createDialog();
+  const title = accName('issue');
+  await dialog.getByLabel('标题', { exact: true }).fill(title);
+  const editor = dialog.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
+  await press(editor);
+  const enter = async (n = 1) => {
+    for (let i = 0; i < n; i++) await page.keyboard.press('Enter');
+  };
+  await page.keyboard.type('要检查：');
+  await enter();
+  await page.keyboard.type('- 列表视图');
+  await enter();
+  await page.keyboard.type('- 看板拖拽');
+  await enter(2);
+  await page.keyboard.type('命令示例：`bun run`');
+  await enter();
+  await page.keyboard.type('第二段');
+  await enter();
+  await page.keyboard.type('```');
+  await enter();
+  await page.keyboard.type('git fetch');
+  await enter(3);
+  await page.keyboard.type('收尾');
+
+  const expected = ['p:要检查：', 'li:列表视图', 'li:看板拖拽', 'p:命令示例：bun run', 'p:第二段', 'pre:git fetch', 'p:收尾', 'code:bun run'];
+  assert.deepEqual(await descriptionShape(editor), expected, '弹窗里的描述结构不对');
+  assert.equal(await editor.locator('ul ul').count(), 0, '列表项里又打「- 」多出了一层圆点');
+
+  await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+  const [created] = await until(async () => {
+    const list = await findIssues(space, title);
+    return list.length && list;
+  }, `任务「${title}」没建出来`);
+  assert.equal(
+    created.description,
+    '要检查：\n- 列表视图\n- 看板拖拽\n\n命令示例：`bun run`\n\n第二段\n\n```\ngit fetch\n```\n\n收尾',
+    '存下来的描述 Markdown 不对',
+  );
+  await go(page, `#/team/${space.id}/issues/${created.id}`);
+  const description = page.getByRole('button', { name: '编辑描述', exact: true });
+  await description.locator('pre').waitFor();
+  assert.deepEqual(await descriptionShape(description), expected, '详情页描述的结构和弹窗里不一样');
+});
+
+test(acc.case('D-292', '新建任务：在「用数字员工创建」里转一圈再切回手动，负责人仍是「无负责人」'), async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space);
+  await go(page, `#/team/${space.id}/issues`);
+  const agentDialog = () => page.getByRole('dialog', { name: '用数字员工创建' });
+  const assignee = () => createDialog().getByRole('button', { name: '负责人', exact: true });
+  const toManual = async () => {
+    await press(agentDialog().getByRole('button', { name: '切换到手动填写', exact: true }));
+    await assignee().waitFor();
+    assert.ok((await assignee().innerText()).includes('无负责人'), `切回手动后负责人变成了：${await assignee().innerText()}`);
+  };
+  try {
+    await press(newIssueButton());
+    await assignee().waitFor();
+    assert.ok((await assignee().innerText()).includes('无负责人'), '新建任务默认负责人不是「无负责人」');
+    await press(createDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
+    const actor = agentDialog().getByRole('button', { name: '由谁创建', exact: true });
+    await until(async () => (await actor.innerText()).includes(emp.name), '数字员工模式没有默认选上这位数字员工');
+    await toManual();
+
+    await press(createDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
+    await agentDialog().waitFor();
+    await page.keyboard.press('Escape');
+    await agentDialog().waitFor({ state: 'detached' });
+    await press(newIssueButton());
+    await agentDialog().waitFor();
+    await toManual();
+    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
+    await createDialog().waitFor({ state: 'detached' });
+  } finally {
+    await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
+  }
+});
+
+test(acc.case('D-293', '没有保存的视图时不出「全部任务」，没人干活时在工作写 0；表格也隐藏「已取消」，条数和列表一致'), async () => {
+  const space = await createSpace();
+  const todo = await createIssue(space, { status: 'todo' });
+  const cancelled = await createIssue(space, { status: 'cancelled' });
+  await go(page, `#/team/${space.id}/issues`);
+  await page.locator(`[data-issue-id="${todo.id}"]`).waitFor();
+  const main = page.getByRole('main');
+  assert.equal(await page.getByRole('tab', { name: '全部任务', exact: true }).count(), 0, '没有保存的视图也出了「全部任务」');
+  await main.getByRole('button', { name: /只看有数字员工在工作的任务/ }).getByText('数字员工工作中 0', { exact: true }).waitFor();
+
+  await press(modeRadio('表格'));
+  const table = page.getByRole('table', { name: '表格' });
+  await table.locator(`[data-issue-id="${todo.id}"]`).waitFor();
+  assert.equal(await table.locator(`[data-issue-id="${cancelled.id}"]`).count(), 0, '表格里列出了已取消的任务');
+  await main.getByText('共 1 条', { exact: true }).waitFor();
+  await main.getByText('已隐藏 1 条「已取消」的任务', { exact: true }).waitFor();
+  await press(main.getByRole('button', { name: '取消隐藏', exact: true }));
+  await table.locator(`[data-issue-id="${cancelled.id}"]`).waitFor();
+  await main.getByText('共 2 条', { exact: true }).waitFor();
+  await press(modeRadio('列表'));
+});

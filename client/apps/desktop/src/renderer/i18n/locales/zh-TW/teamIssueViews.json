@@ -126,7 +126,9 @@
       "after": "晚於 {{value}}"
     },
     "label": "篩選",
-    "workingCount_other": "{{count}} 個數位員工在工作"
+    "workingCount_other": "{{count}} 個數位員工在工作",
+    "workingIdle": "數位員工工作中 0",
+    "workingHint": "只看有數位員工在工作的任務"
   },
   "batch": {
     "label": "批次操作",

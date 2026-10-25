@@ -99,7 +99,7 @@ import { issueQuery } from '../../issues/useIssues';
 import { IssuesView } from '../../issues/IssuesView';
 import type { TeamIssue } from '../../issues/types';
 import { BatchToolbar } from '../BatchToolbar';
-import { FilterChipsBar } from '../FilterExtras';
+import { FilterChipsBar, WorkingToggle } from '../FilterExtras';
 import { ganttBars, ticks, dayNumber } from '../IssueGanttView';
 import { buildLanes } from '../IssueSwimlaneView';
 import { groupColumns, IssueBoardView, IssueListView } from '../../issues/IssueViews';
@@ -417,6 +417,23 @@ describe('IssueListView', () => {
   });
 });
 
+describe('WorkingToggle', () => {
+  it('greys out with a 0 when nobody works, stays clickable; turns the running orange with a breathing dot when someone does', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<WorkingToggle on={false} onChange={onChange} />);
+    const button = screen.getByRole('button');
+    expect(button.textContent).toBe('filter.workingIdle');
+    expect(button.getAttribute('aria-label')).toContain('filter.workingHint');
+    expect(button.innerHTML).toContain('text-[var(--text-tertiary)]');
+    fireEvent.click(button);
+    expect(onChange).toHaveBeenCalledWith(true);
+    rerender(<WorkingToggle on={false} onChange={onChange} employees={[{ id: 'e1', name: 'Bot' }]} />);
+    expect(button.textContent).toBe('filter.workingCount');
+    expect(button.querySelector('.session-status-breathing')).not.toBeNull();
+    expect(button.innerHTML).toContain('text-[var(--warning-accent)]');
+  });
+});
+
 describe('IssueBoardView cards', () => {
   it('shows who works on it with their avatar, the assignee name at the bottom, and the project only when asked', () => {
     const busy = issue('a', { assignee_type: 'member', assignee_id: 'u1', project_id: 'pr1' });
@@ -432,7 +449,10 @@ describe('IssueBoardView cards', () => {
     const card = document.querySelector('[data-issue-id="a"]') as HTMLElement;
     const badge = card.querySelector('[data-testid="working-badge"]') as HTMLElement;
     expect(badge.getAttribute('title')).toBe('working.who');
-    expect(badge.textContent).toBe('Bworking.badge');
+    expect(badge.textContent).toBe('working.badge');
+    expect(badge.querySelector('svg')).not.toBeNull(); // 数字员工头像是机器人，不是首字母
+    expect(badge.className).toContain('warning-accent');
+    expect(badge.querySelector('.session-status-breathing')).not.toBeNull();
     expect(card.textContent).toContain('Alice');
     expect(card.textContent).not.toContain('Apollo');
     rerender(
@@ -725,6 +745,49 @@ describe('IssuesView list groups and empty state', () => {
     await screen.findByText('title c');
     await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(2, false));
     expect(screen.queryByText('hidden.show')).toBeNull();
+  });
+
+  it('the table hides the same statuses as the list, so both count the same', async () => {
+    get.mockResolvedValue({ issues: [issue('a'), issue('c', { status: 'cancelled', status_category: 'closed' })], total: 2 });
+    localStorage.setItem('team.issues.view.s-table', JSON.stringify({ mode: 'table' }));
+    const onTotal = vi.fn();
+    render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-table" onTotal={onTotal} />
+      </MemoryRouter>,
+    );
+    await screen.findByRole('table');
+    await screen.findByText('title a');
+    expect(screen.queryByText('title c')).toBeNull();
+    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1, false));
+    fireEvent.click(screen.getByText('hidden.show'));
+    await screen.findByText('title c');
+  });
+
+  it('narrow toolbar: one row, status / priority / assignee go into 「筛选」, search is an icon; 「全部任务」 only with saved views', async () => {
+    get.mockImplementation(async (path: string) =>
+      path.includes('/issue-views') || path.includes('/pins') ? [] : { issues: [issue('a')], total: 1 },
+    );
+    // 工具栏左边那组内容 900 宽、只有 500 可用
+    const sw = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900);
+    const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
+    try {
+      render(
+        <MemoryRouter>
+          <IssuesView spaceId="s-narrow" savedViews />
+        </MemoryRouter>,
+      );
+      await screen.findByText('title a');
+      expect(screen.queryByRole('tablist', { name: 'bar' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'field.priority' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'filter.label' }));
+      expect(await screen.findByRole('button', { name: 'field.priority' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'filter.search' }));
+      expect(screen.getByRole('textbox', { name: 'filter.search' })).toBeTruthy();
+    } finally {
+      sw.mockRestore();
+      cw.mockRestore();
+    }
   });
 
   it('shows the given empty state only when there are no issues and no filters', async () => {

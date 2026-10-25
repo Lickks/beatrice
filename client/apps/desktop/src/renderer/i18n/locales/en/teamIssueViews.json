@@ -127,7 +127,9 @@
     },
     "label": "Filter",
     "workingCount_one": "{{count}} agent working",
-    "workingCount_other": "{{count}} agents working"
+    "workingCount_other": "{{count}} agents working",
+    "workingIdle": "Agents working 0",
+    "workingHint": "Only issues an agent is working on"
   },
   "batch": {
     "label": "Bulk actions",
