@@ -96,7 +96,7 @@
     "subscribers": "訂閱者",
     "subscribersHint": "每次跑出來的任務默認訂閱",
     "trigger": "觸發方式",
-    "webhookHint": "保存後會生成一個 Webhook URL，向它 POST 任意 JSON 即可觸發。完整地址只顯示一次。",
+    "webhookHint": "儲存後會產生一個 Webhook URL，向它 POST 任意 JSON 即可觸發。完整位址在詳情頁可以查看、複製，重新啟動 Beatrice 後要重新產生才能再看到。",
     "autoRunHint": "保存後會自動運行，直到暫停。",
     "create": "創建自動化",
     "created": "已創建自動化",
@@ -199,8 +199,14 @@
       "lessThanMinute": "不到 1 分鐘後",
       "days": "{{days}} 天 {{hours}} 小時後",
       "hours": "{{hours}} 小時 {{minutes}} 分後",
-      "minutes": "{{minutes}} 分鐘後"
-    }
+      "minutes": "{{minutes}} 分鐘後",
+      "months": "約 {{count}} 個月後",
+      "years": "約 {{count}} 年後"
+    },
+    "tzCurrent": "目前選取",
+    "tzCommon": "常用",
+    "tzAll": "全部時區",
+    "preview": "預覽"
   },
   "webhook": {
     "url": "Webhook URL",
@@ -210,7 +216,7 @@
     "copied": "已複製 Webhook URL",
     "copyFailed": "複製失敗",
     "rotate": "重新生成 URL",
-    "onlyOnce": "完整地址只在刚創建或重新生成後顯示；需要時請重新生成。",
+    "onlyOnce": "完整位址只在建立或重新產生後、本次開啟 Beatrice 期間可見；需要時請重新產生。",
     "filters": "事件過濾",
     "filtersHint": "每行一個事件名和可選的 action；任意一行命中即運行，全部留空则接收所有事件。",
     "filterEvent": "事件名",
@@ -228,7 +234,7 @@
     "rotateDescription": "当前 URL 将立即失效。所有調用它的外部系統都需要更新為新 URL。继续吗？",
     "rotateConfirm": "重新生成",
     "rotated": "Webhook URL 已重新生成",
-    "dialogHint": "先設定好再儲存，儲存後才產生 Webhook URL，完整位址只顯示一次。",
+    "dialogHint": "先設定好再儲存，儲存後才產生 Webhook URL。完整位址在本次開啟 Beatrice 期間可以隨時查看、複製，重新啟動後要看就重新產生。",
     "secretOptional": "選填。設定後請求必須帶 X-Hub-Signature-256；不設定則只憑 URL 驗證。"
   },
   "triggers": {
@@ -246,7 +252,8 @@
     "delete": "刪除觸發器",
     "next": "下次：{{date}}",
     "saved": "已保存時間表",
-    "editSchedule": "編輯時間表"
+    "editSchedule": "編輯時間表",
+    "autopilotPaused": "自動化已暫停"
   },
   "detail": {
     "triggers": "觸發器",
@@ -285,7 +292,14 @@
     "ruleStatus": "啟用狀態",
     "systemActor": "系統",
     "statusSwitch": "啟用自動化",
-    "versionCreated": "新建"
+    "versionCreated": "新建",
+    "createdVia": "{{employee}}（代 {{creator}} 建立）",
+    "onBehalf": "{{employee}}（代 {{creator}}）",
+    "versionStatus": {
+      "active": "恢復",
+      "paused": "暫停",
+      "archived": "刪除"
+    }
   },
   "runs": {
     "source": "來源",

@@ -96,7 +96,7 @@
     "subscribers": "Subscribers",
     "subscribersHint": "Members subscribed to every issue this autopilot creates",
     "trigger": "Trigger",
-    "webhookHint": "After saving, a webhook URL is generated. POST any JSON to it to run this autopilot. The full URL is shown only once.",
+    "webhookHint": "Saving generates a webhook URL; POST any JSON to it to trigger. You can view and copy the full URL on the detail page until Beatrice restarts; after that, regenerate it to see it again.",
     "autoRunHint": "Runs automatically after saving until paused.",
     "create": "Create autopilot",
     "created": "Autopilot created",
@@ -199,8 +199,14 @@
       "lessThanMinute": "in under a minute",
       "days": "in {{days}}d {{hours}}h",
       "hours": "in {{hours}}h {{minutes}}m",
-      "minutes": "in {{minutes}}m"
-    }
+      "minutes": "in {{minutes}}m",
+      "months": "in about {{count}} mo",
+      "years": "in about {{count}} yr"
+    },
+    "tzCurrent": "Selected",
+    "tzCommon": "Common",
+    "tzAll": "All time zones",
+    "preview": "Preview"
   },
   "webhook": {
     "url": "Webhook URL",
@@ -210,7 +216,7 @@
     "copied": "Webhook URL copied",
     "copyFailed": "Copy failed",
     "rotate": "Regenerate URL",
-    "onlyOnce": "The full URL is shown only right after it is created or regenerated. Regenerate it if you need it again.",
+    "onlyOnce": "The full URL is visible only after creating or regenerating it, until Beatrice restarts. Regenerate it if you need it again.",
     "filters": "Event filters",
     "filtersHint": "Each row is an event name with optional actions; any row matching runs the autopilot. Leave empty to accept all events.",
     "filterEvent": "Event name",
@@ -228,7 +234,7 @@
     "rotateDescription": "The current URL stops working immediately. Every external system calling it must be updated. Continue?",
     "rotateConfirm": "Regenerate",
     "rotated": "Webhook URL regenerated",
-    "dialogHint": "Configure it first. The webhook URL is generated when you save, and the full URL is shown only once.",
+    "dialogHint": "Configure it first. The webhook URL is generated when you save; you can view and copy the full URL until Beatrice restarts, then regenerate it to see it again.",
     "secretOptional": "Optional. When set, requests must carry X-Hub-Signature-256; otherwise the URL alone authenticates."
   },
   "triggers": {
@@ -246,7 +252,8 @@
     "delete": "Delete trigger",
     "next": "Next: {{date}}",
     "saved": "Schedule saved",
-    "editSchedule": "Edit schedule"
+    "editSchedule": "Edit schedule",
+    "autopilotPaused": "Autopilot paused"
   },
   "detail": {
     "triggers": "Triggers",
@@ -285,7 +292,14 @@
     "ruleStatus": "상태",
     "systemActor": "시스템",
     "statusSwitch": "Enable autopilot",
-    "versionCreated": "Created"
+    "versionCreated": "Created",
+    "createdVia": "{{employee}} (on behalf of {{creator}})",
+    "onBehalf": "{{employee}} (on behalf of {{creator}})",
+    "versionStatus": {
+      "active": "Resumed",
+      "paused": "Paused",
+      "archived": "Deleted"
+    }
   },
   "runs": {
     "source": "Source",

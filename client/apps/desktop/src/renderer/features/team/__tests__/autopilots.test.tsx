@@ -29,7 +29,7 @@ vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
-import { describeSchedule, fromCron, rememberTokens, toCron } from '../autopilots/autopilotData';
+import { countdown, describeSchedule, fromCron, localTimezone, rememberTokens, toCron } from '../autopilots/autopilotData';
 import { AutopilotDetailPage } from '../pages/AutopilotDetailPage';
 import { AutopilotsPage } from '../pages/AutopilotsPage';
 
@@ -102,6 +102,27 @@ describe('schedule mapping', () => {
     expect(describeSchedule(t, '0 9 * * 1-3')).toContain('schedule.describe.range');
     expect(describeSchedule(t, '*/15 * * * *')).toBe('schedule.describe.everyMinutes{"n":15}');
     expect(describeSchedule(t, '0 9 1-7 * 1')).toBeNull();
+  });
+});
+
+describe('countdown and default timezone', () => {
+  const t = ((k: string, o?: Record<string, unknown>) => `${k}${o ? JSON.stringify(o) : ''}`) as never;
+  const now = Date.parse('2026-10-25T00:00:00Z');
+  const later = (days: number) => new Date(now + days * 86_400_000 + 60_000).toISOString();
+
+  it('says days up to 30 days, then about N months, then about N years', () => {
+    expect(countdown(t, later(12), now)).toBe('schedule.countdown.days{"days":12,"hours":0}');
+    expect(countdown(t, later(67), now)).toBe('schedule.countdown.months{"count":2}');
+    expect(countdown(t, later(1528), now)).toBe('schedule.countdown.years{"count":4}');
+  });
+
+  it('defaults to Shanghai when Windows reports the Hong Kong flavour of GMT+8', () => {
+    const spy = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions');
+    spy.mockReturnValue({ timeZone: 'Asia/Hong_Kong' } as never);
+    expect(localTimezone()).toBe('Asia/Shanghai');
+    spy.mockReturnValue({ timeZone: 'Europe/Berlin' } as never);
+    expect(localTimezone()).toBe('Europe/Berlin');
+    spy.mockRestore();
   });
 });
 
@@ -211,6 +232,35 @@ describe('AutopilotDetailPage', () => {
     renderDetail();
     expect(await screen.findByText('webhook.onlyOnce')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'webhook.copy' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('shows the employee who created it, pause / resume versions, a crumb back and a greyed paused trigger', async () => {
+    serve({
+      '/team/v1/autopilots/a1': autopilot({
+        status: 'paused', created_via_employee_id: 'e1', created_via_employee_name: 'Bot',
+        rule_versions: [
+          { id: 'v3', created_at: '2026-10-03T00:00:00Z', actor_type: 'member', actor_name: 'BOB', changed: ['status'],
+            config_summary: { status: 'paused' } },
+          { id: 'v2', created_at: '2026-10-02T00:00:00Z', actor_type: 'member', actor_name: 'BOB', changed: ['status'],
+            config_summary: { status: 'active' } },
+          { id: 'v1', created_at: '2026-10-01T00:00:00Z', actor_type: 'employee', actor_name: 'Bot', on_behalf_of_name: 'BOB',
+            changed: ['assignee_type', 'assignee_id', 'status', 'execution_mode', 'description', 'issue_title_template'] },
+        ],
+      }),
+      '/team/v1/autopilots/a1/runs': [],
+    });
+    renderDetail();
+    expect(await screen.findByText('detail.createdVia')).toBeTruthy();
+    const versions = screen.getByRole('region', { name: 'detail.versions' });
+    expect(within(versions).getByText('detail.versionStatus.paused')).toBeTruthy();
+    expect(within(versions).getByText('detail.versionStatus.active')).toBeTruthy();
+    expect(within(versions).getByText('detail.onBehalf')).toBeTruthy();
+    const triggers = screen.getByRole('region', { name: 'detail.triggers' });
+    expect(within(triggers).getByText('triggers.autopilotPaused')).toBeTruthy();
+    expect(within(triggers).queryByText(/triggers\.next/)).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'detail.history' })).getByText('detail.noRuns')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'page.title' }));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/autopilots');
   });
 
   it('deletes after confirming and goes back to the list', async () => {

@@ -1,25 +1,28 @@
 /**
- * 时间表编辑器（照 Multica schedule-editor）：时间「定时 / 间隔」分段 + 时间框；重复（每天 / 工作日 / 每周几天 / 每月 / 每年 /
- * 自定义 cron）用 Solo 同款胶囊下拉，每周是星期 chip；时区选择器显示「上海 GMT+8」。
- * 底下预览卡：人话描述、小号 cron（✎ 直接改 cron）、控制面 cron 预览给的「接下来」几次和距现在多久。
+ * 时间表编辑器（照 Multica schedule-editor）：小标题「时间 / 重复 / 时区」下面是满宽的 14px 控件——时间「定时 / 间隔」分段 +
+ * 时间框（等宽数字）；重复（每天 / 工作日 / 每周几天 / 每月 / 每年 / 自定义 cron）下拉，每周是星期 chip、每月 / 每年再给日期、月份；
+ * 时区下拉顶部是「当前选中」「常用」两组（中文城市名），下面才是全部 IANA 时区。
+ * 底下「预览」卡：人话描述、12px 等宽 cron（✎ 直接改 cron）、控制面 cron 预览给的「接下来」几次和距现在多久。
  */
-import { Clock, Globe, Pencil } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, Clock, Globe, Pencil } from 'lucide-react';
+import { forwardRef, useEffect, useMemo, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { ChipButton } from '@/features/scheduler/components/ScheduleChips';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
-import { OptionsPicker } from '../issues/pickers';
+import { OptionsPicker, type PickerOption } from '../issues/pickers';
 import {
+  COMMON_TIMEZONES,
   countdown,
   cronPreviewPath,
   describeSchedule,
+  FIELD_LABEL,
   formatDateTime,
   fromCron,
+  GROUP_TITLE,
   timezoneCity,
   timezoneOffset,
   toCron,
@@ -46,23 +49,48 @@ function timezones(): string[] {
   }
 }
 
-export function SectionLabel({ children, hint }: { children: React.ReactNode; hint?: React.ReactNode }) {
+/** 一组的标题（执行者、触发方式、时间表、预览）：13px 加粗 */
+export function GroupLabel({ children, hint }: { children: ReactNode; hint?: ReactNode }) {
   return (
-    <div className="mb-1.5 flex items-baseline gap-2">
-      <span className="text-xs text-[var(--cmd-palette-item-meta)]">{children}</span>
-      {hint && <span className="text-xs text-[var(--text-tertiary)]">{hint}</span>}
+    <div className="mb-2 flex items-baseline gap-2">
+      <span className={GROUP_TITLE}>{children}</span>
+      {hint && <span className="text-12 text-[var(--text-tertiary)]">{hint}</span>}
     </div>
   );
 }
+
+/** 组里的字段名（时间、重复、时区）：12px 灰字 */
+export function FieldLabel({ children }: { children: ReactNode }) {
+  return <div className={cn('mb-1.5', FIELD_LABEL)}>{children}</div>;
+}
+
+/** 满宽的下拉框外观（和 Input 同一套边框、底色），给 OptionsPicker 当触发器 */
+export const FieldButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<'button'> & {
+  icon?: ReactNode;
+  label: ReactNode;
+  trailing?: ReactNode;
+  placeholder?: boolean;
+}>(function FieldButton({ icon, label, trailing, placeholder = false, className, ...rest }, ref) {
+  return (
+    <button ref={ref} type="button" {...rest}
+      className={cn('flex h-9 w-full min-w-0 items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-left text-14 text-[var(--text-primary)] transition-colors hover:border-[var(--text-tertiary-stone)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-soft)]',
+        className)}>
+      {icon && <span className="flex shrink-0 text-[var(--text-secondary)]">{icon}</span>}
+      <span className={cn('min-w-0 flex-1 truncate', placeholder && 'text-[var(--text-placeholder)]')}>{label}</span>
+      {trailing && <span className="shrink-0 text-12 text-[var(--text-tertiary)]">{trailing}</span>}
+      <ChevronDown size={14} className="shrink-0 text-[var(--text-tertiary)]" />
+    </button>
+  );
+});
 
 /** HH:MM 文本框（不用系统时间控件）：输入合法才生效，失焦时回到当前值。 */
 function TimeField({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   return (
-    <div className="relative w-28">
-      <Clock size={13} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />
-      <Input size="sm" mono aria-label={label} value={draft} maxLength={5} inputClassName="pl-8" placeholder="09:00"
+    <div className="relative w-full">
+      <Clock size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />
+      <Input size="md" aria-label={label} value={draft} maxLength={5} inputClassName="pl-9 text-14 tabular-nums" placeholder="09:00"
         onChange={(v) => {
           setDraft(v);
           const m = TIME_RE.exec(v.trim());
@@ -80,7 +108,7 @@ function NumberField({ value, min, max, label, onChange }: {
   const [draft, setDraft] = useState(String(value));
   useEffect(() => setDraft(String(value)), [value]);
   return (
-    <Input size="sm" mono className="w-16" inputMode="numeric" aria-label={label} value={draft}
+    <Input size="md" className="w-16 shrink-0" inputClassName="text-14 tabular-nums" inputMode="numeric" aria-label={label} value={draft}
       onChange={(v) => {
         setDraft(v);
         const n = Number(v);
@@ -90,20 +118,20 @@ function NumberField({ value, min, max, label, onChange }: {
   );
 }
 
-function Pick<T extends string | number>({ label, value, options, onChange, text, searchable = false }: {
+function Pick<T extends string | number>({ label, value, options, onChange, text, className }: {
   label: string;
   value: T;
   options: T[];
   onChange: (v: T) => void;
   text: (v: T) => string;
-  searchable?: boolean;
+  className?: string;
 }) {
   return (
-    <OptionsPicker ariaLabel={label} searchable={searchable} width="w-44"
+    <OptionsPicker ariaLabel={label} searchable={false} width="w-44"
       options={options.map((o) => ({ value: String(o), label: text(o) }))}
       selected={[String(value)]}
       onSelect={(v) => onChange((typeof value === 'number' ? Number(v) : v) as T)}
-      trigger={<ChipButton variant="pill" className="max-w-full" label={text(value)} />} />
+      trigger={<FieldButton className={className} label={text(value)} />} />
   );
 }
 
@@ -116,15 +144,21 @@ export function ScheduleEditor({ spaceId, value, onChange }: {
   const [parts, setParts] = useState<ScheduleParts>(() => fromCron(value.cron));
   const [editCron, setEditCron] = useState(false);
   const [preview, setPreview] = useState<{ runs: string[]; error: string }>({ runs: [], error: '' });
-  const zones = useMemo(() => {
-    const all = timezones();
-    return all.includes(value.timezone) ? all : [value.timezone, ...all];
-  }, [value.timezone]);
-  const zoneOptions = useMemo(() => zones.map((z) => {
-    const city = timezoneCity(t, z);
-    return { value: z, label: city === z.split('/').pop()?.replace(/_/g, ' ') ? z : `${city} ${z}`,
-      trailing: <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{timezoneOffset(z)}</span> };
-  }), [zones, t]);
+  const zoneOptions = useMemo(() => {
+    const option = (z: string, group: string): PickerOption => {
+      const city = timezoneCity(t, z);
+      const plain = city === (z.split('/').pop()?.replace(/_/g, ' ') ?? z);
+      return { value: z, group, label: plain ? z : `${city} ${z}`,
+        trailing: <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{timezoneOffset(z)}</span> };
+    };
+    // 当前选中、常用两组置顶；全部时区里不再重复它们，搜城市名也只出一条
+    const pinned = [value.timezone, ...COMMON_TIMEZONES.filter((z) => z !== value.timezone)];
+    return [
+      option(value.timezone, t('schedule.tzCurrent')),
+      ...pinned.slice(1).map((z) => option(z, t('schedule.tzCommon'))),
+      ...timezones().filter((z) => !pinned.includes(z)).map((z) => option(z, t('schedule.tzAll'))),
+    ];
+  }, [value.timezone, t]);
 
   const update = (patch: Partial<ScheduleParts>) => {
     const next = { ...parts, ...patch };
@@ -157,31 +191,32 @@ export function ScheduleEditor({ spaceId, value, onChange }: {
   const custom = parts.repeat === 'custom';
   const human = describeSchedule(t, value.cron);
   const showCronInput = custom || editCron;
+  const dated = parts.repeat === 'monthly' || parts.repeat === 'yearly';
   return (
     <div className="flex flex-col gap-4">
       {!custom && (
         <div>
-          <SectionLabel>{t('schedule.time')}</SectionLabel>
+          <FieldLabel>{t('schedule.time')}</FieldLabel>
           <SegmentedControl aria-label={t('schedule.timeKind')} value={parts.timeKind} fullWidth
             onValueChange={(timeKind) => update({ timeKind })}
             options={[{ value: 'at', label: t('schedule.at') }, { value: 'every', label: t('schedule.every') }]} />
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-13">
+          <div className="mt-2 flex items-center gap-2 text-14">
             {parts.timeKind === 'at' ? (
               <TimeField label={t('schedule.time')} value={parts.time} onChange={(time) => update({ time })} />
             ) : (
               <>
-                <span>{t('schedule.everyPrefix')}</span>
+                <span className="shrink-0">{t('schedule.everyPrefix')}</span>
                 <NumberField label={t('schedule.interval')} value={parts.interval} min={1}
                   max={parts.unit === 'hours' ? 23 : 59} onChange={(interval) => update({ interval })} />
                 <Pick label={t('schedule.unit')} value={parts.unit} options={['hours', 'minutes'] as ('hours' | 'minutes')[]}
-                  text={(u) => t(`schedule.units.${u}`)}
+                  className="w-24 shrink-0" text={(u) => t(`schedule.units.${u}`)}
                   onChange={(unit) => update({ unit, interval: Math.min(parts.interval, unit === 'hours' ? 23 : 59) })} />
                 {parts.unit === 'hours' && (
                   <>
-                    <span>{t('schedule.atMinute')}</span>
+                    <span className="shrink-0">{t('schedule.atMinute')}</span>
                     <NumberField label={t('schedule.minute')} value={parts.minute} min={0} max={59}
                       onChange={(minute) => update({ minute })} />
-                    <span>{t('schedule.minuteSuffix')}</span>
+                    <span className="shrink-0">{t('schedule.minuteSuffix')}</span>
                   </>
                 )}
               </>
@@ -190,28 +225,26 @@ export function ScheduleEditor({ spaceId, value, onChange }: {
         </div>
       )}
       <div>
-        <SectionLabel>{t('schedule.repeat')}</SectionLabel>
-        <div className="flex flex-wrap items-center gap-2">
-          <Pick label={t('schedule.repeat')} value={parts.repeat} options={REPEATS} text={(m) => t(`schedule.modes.${m}`)}
-            onChange={(repeat) => (repeat === 'custom' ? setParts({ ...parts, repeat }) : update({ repeat }))} />
-          {(parts.repeat === 'monthly' || parts.repeat === 'yearly') && (
-            <>
-              {parts.repeat === 'yearly' && (
-                <Pick label={t('schedule.month')} value={parts.month} options={Array.from({ length: 12 }, (_, i) => i + 1)}
-                  text={(m) => t('schedule.monthOption', { month: m })} onChange={(month) => update({ month })} />
-              )}
-              <Pick label={t('schedule.monthDay')} value={parts.monthDay} options={Array.from({ length: 31 }, (_, i) => i + 1)}
-                text={(d) => t('schedule.monthDayOption', { day: d })} onChange={(monthDay) => update({ monthDay })} />
-            </>
-          )}
-        </div>
+        <FieldLabel>{t('schedule.repeat')}</FieldLabel>
+        <Pick label={t('schedule.repeat')} value={parts.repeat} options={REPEATS} text={(m) => t(`schedule.modes.${m}`)}
+          onChange={(repeat) => (repeat === 'custom' ? setParts({ ...parts, repeat }) : update({ repeat }))} />
+        {dated && (
+          <div className="mt-2 flex gap-2">
+            {parts.repeat === 'yearly' && (
+              <Pick label={t('schedule.month')} value={parts.month} options={Array.from({ length: 12 }, (_, i) => i + 1)}
+                className="flex-1" text={(m) => t('schedule.monthOption', { month: m })} onChange={(month) => update({ month })} />
+            )}
+            <Pick label={t('schedule.monthDay')} value={parts.monthDay} options={Array.from({ length: 31 }, (_, i) => i + 1)}
+              className="flex-1" text={(d) => t('schedule.monthDayOption', { day: d })} onChange={(monthDay) => update({ monthDay })} />
+          </div>
+        )}
         {parts.repeat === 'weekly' && (
           <div role="group" aria-label={t('schedule.weekday')} className="mt-2 flex gap-1">
             {WEEK.map((d) => {
               const on = parts.weekdays.includes(d);
               return (
                 <button key={d} type="button" aria-pressed={on} aria-label={t(`schedule.days.${d}`)}
-                  className={cn('h-8 flex-1 rounded-full border text-12 transition-colors',
+                  className={cn('h-9 flex-1 rounded-full border text-13 transition-colors',
                     on ? 'border-[var(--confirm-btn-secondary-border)] bg-[var(--chat-input-chip-bg)] font-medium text-[var(--msg-assistant-text)]'
                       : 'border-[var(--cmd-palette-border)] text-[var(--cmd-palette-item-meta)] hover:text-[var(--msg-assistant-text)]')}
                   onClick={() => {
@@ -226,50 +259,50 @@ export function ScheduleEditor({ spaceId, value, onChange }: {
         )}
       </div>
       <div>
-        <SectionLabel>{t('schedule.timezone')}</SectionLabel>
-        <OptionsPicker ariaLabel={t('schedule.timezone')} width="w-72" options={zoneOptions} selected={[value.timezone]}
+        <FieldLabel>{t('schedule.timezone')}</FieldLabel>
+        <OptionsPicker ariaLabel={t('schedule.timezone')} width="w-80" options={zoneOptions} selected={[value.timezone]}
           onSelect={(timezone) => onChange({ ...value, timezone })}
-          trigger={
-            <ChipButton variant="pill" className="max-w-full" icon={<Globe size={13} />}
-              label={`${timezoneCity(t, value.timezone)} ${timezoneOffset(value.timezone)}`.trim()} />
-          } />
+          trigger={<FieldButton icon={<Globe size={14} />} label={timezoneCity(t, value.timezone)} trailing={timezoneOffset(value.timezone)} />} />
       </div>
-      <div className="flex flex-col gap-2 rounded-xl bg-[var(--surface-hover-soft)] p-3 text-13">
-        {human && (
-          <div className="flex items-center gap-1.5 font-medium">
-            <Clock size={13} className="shrink-0 text-[var(--text-secondary)]" />
-            {human}
-          </div>
-        )}
-        {showCronInput ? (
-          <div className="flex flex-col gap-1">
-            <Input size="sm" mono value={value.cron} aria-label={t('schedule.cron')} placeholder="0 9 * * 1-5"
-              autoFocus={editCron} onChange={setCron} onBlur={() => setEditCron(false)} />
-            <span className="text-11 text-muted-foreground">{t('schedule.cronHint')}</span>
-          </div>
-        ) : (
-          <button type="button" className="group flex w-fit items-center gap-1.5 font-mono text-12 text-muted-foreground hover:text-[var(--text-primary)]"
-            aria-label={t('schedule.editCron')} title={t('schedule.editCron')} onClick={() => setEditCron(true)}>
-            {value.cron}
-            <Pencil size={11} className="opacity-60 group-hover:opacity-100" />
-          </button>
-        )}
-        <div aria-label={t('schedule.next')} className="text-12">
-          <div className="mb-1 text-muted-foreground">{t('schedule.next')}</div>
-          {preview.error ? (
-            <p className="text-[var(--error-fg)]" role="alert">{preview.error}</p>
-          ) : (
-            <ul className={cn('flex flex-col gap-0.5', !preview.runs.length && 'text-muted-foreground')}>
-              {preview.runs.length
-                ? preview.runs.map((r) => (
-                  <li key={r} className="flex gap-3">
-                    <span className="tabular-nums">{formatDateTime(r, i18n.language)}</span>
-                    <span className="text-[var(--text-tertiary)]">{countdown(t, r)}</span>
-                  </li>
-                ))
-                : <li>{t('schedule.noPreview')}</li>}
-            </ul>
+      <div>
+        <GroupLabel>{t('schedule.preview')}</GroupLabel>
+        <div className="flex flex-col gap-2 rounded-xl bg-[var(--surface-hover-soft)] p-3 text-14">
+          {human && (
+            <div className="flex items-center gap-1.5 font-medium">
+              <Clock size={14} className="shrink-0 text-[var(--text-secondary)]" />
+              {human}
+            </div>
           )}
+          {showCronInput ? (
+            <div className="flex flex-col gap-1">
+              <Input size="sm" mono value={value.cron} aria-label={t('schedule.cron')} placeholder="0 9 * * 1-5"
+                autoFocus={editCron} onChange={setCron} onBlur={() => setEditCron(false)} />
+              <span className="text-11 text-muted-foreground">{t('schedule.cronHint')}</span>
+            </div>
+          ) : (
+            <button type="button" className="group flex w-fit items-center gap-1.5 font-mono text-12 tracking-normal text-muted-foreground hover:text-[var(--text-primary)]"
+              aria-label={t('schedule.editCron')} title={t('schedule.editCron')} onClick={() => setEditCron(true)}>
+              {value.cron}
+              <Pencil size={11} className="opacity-60 group-hover:opacity-100" />
+            </button>
+          )}
+          <div aria-label={t('schedule.next')} className="text-13">
+            <div className={cn('mb-1', FIELD_LABEL)}>{t('schedule.next')}</div>
+            {preview.error ? (
+              <p className="text-[var(--error-fg)]" role="alert">{preview.error}</p>
+            ) : (
+              <ul className={cn('flex flex-col gap-0.5', !preview.runs.length && 'text-muted-foreground')}>
+                {preview.runs.length
+                  ? preview.runs.map((r) => (
+                    <li key={r} className="flex gap-3">
+                      <span className="tabular-nums">{formatDateTime(r, i18n.language)}</span>
+                      <span className="text-[var(--text-tertiary)]">{countdown(t, r)}</span>
+                    </li>
+                  ))
+                  : <li>{t('schedule.noPreview')}</li>}
+              </ul>
+            )}
+          </div>
         </div>
       </div>
     </div>

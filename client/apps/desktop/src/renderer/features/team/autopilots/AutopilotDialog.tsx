@@ -2,6 +2,7 @@
  * 新建 / 编辑自动化（照 Multica autopilot-dialog 的两栏）：顶部 ⚡「新建自动化 · 周期性的 AI 工作 › 空间」+ 新建时
  * 「空白 / 模板」分段 + ×；左栏大号名称 + 占满高度的 Runbook（和新建任务同一个 Markdown 编辑器）；右栏独立滚动：执行者、
  * 关联项目、输出模式、任务标题模板、订阅者（创建任务模式），新建时再选触发方式（时间表 / Webhook）和时间表。
+ * 右栏分组标题 13px 加粗、组内字段名 12px 灰字，控件满宽、14px 正文。
  * 底栏固定：「⚡ 保存后会自动运行，直到暂停」+ 取消 / 创建。改过表单后 Esc、点遮罩、× 先问「放弃未保存的修改？」。
  * 从模板进入时，空间里只有一个能用的数字员工就直接选上。触发器的后续增删改在详情页。
  */
@@ -28,7 +29,6 @@ import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { ChipButton } from '@/features/scheduler/components/ScheduleChips';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
@@ -48,7 +48,7 @@ import {
   type ExecutionMode,
   type TemplateId,
 } from './autopilotData';
-import { ScheduleEditor, SectionLabel, type ScheduleValue } from './ScheduleEditor';
+import { FieldButton, GroupLabel, ScheduleEditor, type ScheduleValue } from './ScheduleEditor';
 
 const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
 
@@ -321,7 +321,7 @@ export function AutopilotDialog({
                   )}
                 </div>
                 <div className="shrink-0 px-6">
-                  <SectionLabel hint={t('dialog.runbookHint')}>{t('dialog.runbook')}</SectionLabel>
+                  <GroupLabel hint={t('dialog.runbookHint')}>{t('dialog.runbook')}</GroupLabel>
                 </div>
                 <div className="flex min-h-[220px] flex-1 flex-col px-6 pb-6">
                   <div role="group" aria-label={t('dialog.runbook')}
@@ -336,11 +336,11 @@ export function AutopilotDialog({
 
               <aside className="flex w-full shrink-0 flex-col gap-5 bg-[var(--surface-hover-soft)] px-5 py-5 md:w-[340px] md:overflow-y-auto lg:w-[380px]">
                 <div>
-                  <SectionLabel>{t('dialog.assignee')}</SectionLabel>
+                  <GroupLabel>{t('dialog.assignee')}</GroupLabel>
                   <OptionsPicker ariaLabel={t('dialog.assignee')} options={assigneeOptions} selected={[form.assignee]}
                     width="w-72" onSelect={(v) => set('assignee', v)}
                     trigger={
-                      <ChipButton variant="pill" className="max-w-full" active={!!form.assignee}
+                      <FieldButton placeholder={!assigneeName}
                         icon={aType === 'squad' ? <ActorAvatar name={assigneeName ?? ''} type="squad" />
                           : selectedEmployee ? employeeAvatar(selectedEmployee) : undefined}
                         label={assigneeName || t('dialog.assigneePlaceholder')} />
@@ -351,16 +351,16 @@ export function AutopilotDialog({
                 </div>
 
                 <div>
-                  <SectionLabel>{t('dialog.project')}</SectionLabel>
+                  <GroupLabel>{t('dialog.project')}</GroupLabel>
                   <OptionsPicker ariaLabel={t('dialog.project')} width="w-72" selected={[form.projectId || 'none']}
                     options={[{ value: 'none', label: t('dialog.noProject') }, ...data.projects.map((p) => ({ value: p.id, label: p.title }))]}
                     onSelect={(v) => set('projectId', v === 'none' ? '' : v)}
-                    trigger={<ChipButton variant="pill" className="max-w-full" active={!!project} icon={<FolderKanban size={13} />}
+                    trigger={<FieldButton placeholder={!project} icon={<FolderKanban size={14} />}
                       label={project?.title ?? t('dialog.noProject')} />} />
                 </div>
 
                 <div>
-                  <SectionLabel>{t('dialog.outputMode')}</SectionLabel>
+                  <GroupLabel>{t('dialog.outputMode')}</GroupLabel>
                   <SegmentedControl aria-label={t('dialog.outputMode')} value={form.mode} onValueChange={(v) => set('mode', v)}
                     fullWidth options={[
                       { value: 'create_issue', label: t('mode.create_issue') },
@@ -372,12 +372,12 @@ export function AutopilotDialog({
                 {form.mode === 'create_issue' && (
                   <>
                     <div>
-                      <SectionLabel hint={t('dialog.titleTemplateHint')}>{t('dialog.titleTemplate')}</SectionLabel>
-                      <Input size="sm" aria-label={t('dialog.titleTemplate')} value={form.titleTemplate} maxLength={256}
+                      <GroupLabel hint={t('dialog.titleTemplateHint')}>{t('dialog.titleTemplate')}</GroupLabel>
+                      <Input size="md" inputClassName="text-14" aria-label={t('dialog.titleTemplate')} value={form.titleTemplate} maxLength={256}
                         placeholder={t('dialog.titleTemplatePlaceholder')} onChange={(v) => set('titleTemplate', v)} />
                     </div>
                     <div>
-                      <SectionLabel hint={t('dialog.subscribersHint')}>{t('dialog.subscribers')}</SectionLabel>
+                      <GroupLabel hint={t('dialog.subscribersHint')}>{t('dialog.subscribers')}</GroupLabel>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {subscribed.map((m) => (
                           <span key={m.user_id}
@@ -408,18 +408,21 @@ export function AutopilotDialog({
                 )}
 
                 {!editing && (
-                  <div className="flex flex-col gap-4">
+                  <div className="flex flex-col gap-5">
                     <div>
-                      <SectionLabel>{t('dialog.trigger')}</SectionLabel>
+                      <GroupLabel>{t('dialog.trigger')}</GroupLabel>
                       <SegmentedControl aria-label={t('dialog.trigger')} value={form.kind} onValueChange={(v) => set('kind', v)}
                         fullWidth options={[
                           { value: 'schedule', label: t('triggerKind.schedule') },
                           { value: 'webhook', label: t('triggerKind.webhook') },
                         ]} />
                     </div>
-                    {form.kind === 'schedule'
-                      ? <ScheduleEditor spaceId={spaceId} value={form.schedule} onChange={(v) => set('schedule', v)} />
-                      : <p className="rounded-xl bg-[var(--surface-elevated)] px-3 py-2 text-12 text-muted-foreground">{t('dialog.webhookHint')}</p>}
+                    {form.kind === 'schedule' ? (
+                      <div>
+                        <GroupLabel>{t('triggerKind.schedule')}</GroupLabel>
+                        <ScheduleEditor spaceId={spaceId} value={form.schedule} onChange={(v) => set('schedule', v)} />
+                      </div>
+                    ) : <p className="rounded-xl bg-[var(--surface-elevated)] px-3 py-2 text-13 text-muted-foreground">{t('dialog.webhookHint')}</p>}
                   </div>
                 )}
               </aside>

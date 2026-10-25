@@ -96,7 +96,7 @@
     "subscribers": "订阅者",
     "subscribersHint": "每次跑出来的任务默认订阅",
     "trigger": "触发方式",
-    "webhookHint": "保存后会生成一个 Webhook URL，向它 POST 任意 JSON 即可触发。完整地址只显示一次。",
+    "webhookHint": "保存后会生成一个 Webhook URL，向它 POST 任意 JSON 即可触发。完整地址在详情页可以查看、复制，重启 Beatrice 后要重新生成才能再看到。",
     "autoRunHint": "保存后会自动运行，直到暂停。",
     "create": "创建自动化",
     "created": "已创建自动化",
@@ -199,8 +199,14 @@
       "lessThanMinute": "不到 1 分钟后",
       "days": "{{days}} 天 {{hours}} 小时后",
       "hours": "{{hours}} 小时 {{minutes}} 分后",
-      "minutes": "{{minutes}} 分钟后"
-    }
+      "minutes": "{{minutes}} 分钟后",
+      "months": "约 {{count}} 个月后",
+      "years": "约 {{count}} 年后"
+    },
+    "tzCurrent": "当前选中",
+    "tzCommon": "常用",
+    "tzAll": "全部时区",
+    "preview": "预览"
   },
   "webhook": {
     "url": "Webhook URL",
@@ -210,7 +216,7 @@
     "copied": "已复制 Webhook URL",
     "copyFailed": "复制失败",
     "rotate": "重新生成 URL",
-    "onlyOnce": "完整地址只在刚创建或重新生成后显示；需要时请重新生成。",
+    "onlyOnce": "完整地址只在创建或重新生成后、本次打开 Beatrice 期间可见；需要时请重新生成。",
     "filters": "事件过滤",
     "filtersHint": "每行一个事件名和可选的 action；任意一行命中即运行，全部留空则接收所有事件。",
     "filterEvent": "事件名",
@@ -228,7 +234,7 @@
     "rotateDescription": "当前 URL 将立即失效。所有调用它的外部系统都需要更新为新 URL。继续吗？",
     "rotateConfirm": "重新生成",
     "rotated": "Webhook URL 已重新生成",
-    "dialogHint": "先配置好再保存，保存后才生成 Webhook URL，完整地址只显示一次。",
+    "dialogHint": "先配置好再保存，保存后才生成 Webhook URL。完整地址在本次打开 Beatrice 期间可以随时查看、复制，重启后要看就重新生成。",
     "secretOptional": "可选。配置后请求必须带 X-Hub-Signature-256；不配置则只凭 URL 鉴权。"
   },
   "triggers": {
@@ -246,7 +252,8 @@
     "delete": "删除触发器",
     "next": "下次：{{date}}",
     "saved": "已保存时间表",
-    "editSchedule": "编辑时间表"
+    "editSchedule": "编辑时间表",
+    "autopilotPaused": "自动化已暂停"
   },
   "detail": {
     "triggers": "触发器",
@@ -285,7 +292,14 @@
     "ruleStatus": "启用状态",
     "systemActor": "系统",
     "statusSwitch": "启用自动化",
-    "versionCreated": "新建"
+    "versionCreated": "新建",
+    "createdVia": "{{employee}}（代 {{creator}} 创建）",
+    "onBehalf": "{{employee}}（代 {{creator}}）",
+    "versionStatus": {
+      "active": "恢复",
+      "paused": "暂停",
+      "archived": "删除"
+    }
   },
   "runs": {
     "source": "来源",

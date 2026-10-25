@@ -2,14 +2,17 @@
  * 空间唤醒清单（照 Multica autopilots/components/workspace-wakeups.tsx），自动化页的「唤醒」页签：
  * 范围 进行中 / 已暂停 / 已结束；列 规则 / 任务 / 触发 / 目标 / 来源 / 状态 / 运行状态 / 近 7 天运行；
  * 只能批量停用当前页勾选的、开着的规则（逐条调停用接口，失败的保留勾选可重试）。每 10 秒轮询一次。
+ * 范围是表格上方的筛选 chip（和任务列表同款），表格和「自动化」页签是同一种卡片表格。
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
+import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 
 import { qs, teamApi } from '../api';
 import { useTeamEvents } from '../events';
@@ -93,9 +96,9 @@ export function WorkspaceWakeups() {
   };
 
   return (
-    <div className="flex flex-col gap-3 p-4" data-testid="workspace-wakeups">
+    <div className="flex flex-col gap-3" data-testid="workspace-wakeups">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex rounded-lg border border-[var(--border-default)] p-0.5" role="tablist">
+        <div className="flex items-center gap-1" role="tablist">
           {SCOPES.map((s) => (
             <button
               key={s}
@@ -107,7 +110,8 @@ export function WorkspaceWakeups() {
                 setOffset(0);
                 setSelected(new Set());
               }}
-              className={`rounded-md px-2.5 py-1 text-12 ${scope === s ? 'bg-[var(--surface-hover)] font-medium' : 'text-[var(--text-secondary)]'}`}
+              className={cn('h-7 rounded-md px-2 text-xs',
+                scope === s ? 'bg-[var(--surface-chip)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]')}
             >
               {t(`inventory.scopes.${s}`)} <span className="tabular-nums text-[var(--text-tertiary)]">{data?.counts[s] ?? 0}</span>
             </button>
@@ -127,12 +131,14 @@ export function WorkspaceWakeups() {
         )}
       </div>
       {failed && <p className="text-13 text-[var(--error-fg)]">{t('inventory.load_error')}</p>}
-      {data && rows.length === 0 && !failed && <p className="py-8 text-center text-13 text-[var(--text-tertiary)]">{t('inventory.empty')}</p>}
+      {data && rows.length === 0 && !failed && (
+        <p className={cn(SETTINGS_CARD_CLASS, 'py-8 text-center text-13 text-[var(--text-tertiary)]')}>{t('inventory.empty')}</p>
+      )}
       {rows.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border border-[var(--border-default)]">
-          <table className="w-full text-12">
-            <thead className="text-left text-[var(--text-tertiary)]">
-              <tr className="border-b border-[var(--border-default)]">
+        <div className={cn(SETTINGS_CARD_CLASS, 'overflow-x-auto')}>
+          <table className="w-full text-13">
+            <thead className="text-left text-12 text-muted-foreground">
+              <tr className="border-b border-[var(--settings-theme-card-border)]">
                 <th className="w-8 px-3 py-2">
                   <input
                     type="checkbox"
@@ -142,20 +148,21 @@ export function WorkspaceWakeups() {
                     onChange={(e) => setSelected(new Set(e.target.checked ? selectable.map((r) => r.id) : []))}
                   />
                 </th>
-                <th className="px-2 py-2 font-normal">{t('inventory.rule')}</th>
-                <th className="px-2 py-2 font-normal">{t('inventory.issue')}</th>
-                <th className="px-2 py-2 font-normal">{t('inventory.trigger')}</th>
-                <th className="px-2 py-2 font-normal">{t('inventory.target')}</th>
-                <th className="px-2 py-2 font-normal">{t('inventory.source')}</th>
-                <th className="px-2 py-2 font-normal">{t('inventory.state')}</th>
-                <th className="px-2 py-2 font-normal">{t('inventory.run_state')}</th>
-                <th className="px-2 py-2 text-right font-normal">{t('inventory.runs_7d')}</th>
+                <th className="whitespace-nowrap px-3 py-2 font-normal">{t('inventory.rule')}</th>
+                <th className="whitespace-nowrap px-3 py-2 font-normal">{t('inventory.issue')}</th>
+                <th className="whitespace-nowrap px-3 py-2 font-normal">{t('inventory.trigger')}</th>
+                <th className="whitespace-nowrap px-3 py-2 font-normal">{t('inventory.target')}</th>
+                <th className="whitespace-nowrap px-3 py-2 font-normal">{t('inventory.source')}</th>
+                <th className="whitespace-nowrap px-3 py-2 font-normal">{t('inventory.state')}</th>
+                <th className="whitespace-nowrap px-3 py-2 font-normal">{t('inventory.run_state')}</th>
+                <th className="whitespace-nowrap px-3 py-2 text-right font-normal">{t('inventory.runs_7d')}</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={row.id} className="border-b border-[var(--border-default)] last:border-0" data-testid="wakeup-inventory-row">
-                  <td className="px-3 py-2">
+                <tr key={row.id} className="border-b border-[var(--settings-theme-card-border)] last:border-0 hover:bg-[var(--surface-hover)]"
+                  data-testid="wakeup-inventory-row">
+                  <td className="px-3 py-2.5">
                     <input
                       type="checkbox"
                       aria-label={t('inventory.select_row', { issue: row.issue_identifier, agent: row.employee_name })}
@@ -164,12 +171,12 @@ export function WorkspaceWakeups() {
                       onChange={(e) => toggle(row.id, e.target.checked)}
                     />
                   </td>
-                  <td className="max-w-[240px] px-2 py-2">
+                  <td className="max-w-[240px] px-3 py-2.5">
                     <span className="line-clamp-2">
                       {row.system_rule ? t('system.title_all') : describeTrigger(t, row)}
                     </span>
                   </td>
-                  <td className="max-w-[220px] px-2 py-2">
+                  <td className="max-w-[220px] px-3 py-2.5">
                     <button
                       type="button"
                       className="truncate text-left hover:underline"
@@ -178,18 +185,18 @@ export function WorkspaceWakeups() {
                       <span className="text-[var(--text-tertiary)]">{row.issue_identifier}</span> {row.issue_title}
                     </button>
                   </td>
-                  <td className="px-2 py-2">{kindLabel(t, row)}</td>
-                  <td className="px-2 py-2">
+                  <td className="whitespace-nowrap px-3 py-2.5">{kindLabel(t, row)}</td>
+                  <td className="whitespace-nowrap px-3 py-2.5">
                     {row.system_rule
                       ? row.employee_name
                         ? t('inventory.assignee_target', { name: row.employee_name })
                         : t('inventory.no_target')
                       : row.employee_name}
                   </td>
-                  <td className="px-2 py-2">{t(`inventory.sources.${row.source}`)}</td>
-                  <td className="px-2 py-2">{t(`rule_states.${wakeupState(row, !row.issue_open)}`)}</td>
-                  <td className="px-2 py-2">{row.run_status ? t(`run_states.${row.run_status}`) : t('no_run')}</td>
-                  <td className="px-2 py-2 text-right tabular-nums">{row.runs_7d}</td>
+                  <td className="whitespace-nowrap px-3 py-2.5">{t(`inventory.sources.${row.source}`)}</td>
+                  <td className="whitespace-nowrap px-3 py-2.5">{t(`rule_states.${wakeupState(row, !row.issue_open)}`)}</td>
+                  <td className="whitespace-nowrap px-3 py-2.5">{row.run_status ? t(`run_states.${row.run_status}`) : t('no_run')}</td>
+                  <td className="px-3 py-2.5 text-right tabular-nums">{row.runs_7d}</td>
                 </tr>
               ))}
             </tbody>
