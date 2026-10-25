@@ -9,7 +9,14 @@
     "archived": "Archived",
     "pinnedGroup": "Pinned",
     "recent": "Recent",
-    "empty": "No chats yet. Start one with a digital employee."
+    "empty": "No chats yet. Start one with a digital employee.",
+    "typing": "Replying…",
+    "you": "You: ",
+    "noMessages": "No messages yet",
+    "failed": "Reply failed",
+    "noEmployees": "This space has no AI employees yet",
+    "createEmployee": "Create an AI employee",
+    "back": "Back to chats"
   },
   "menu": {
     "rename": "Rename",
@@ -18,7 +25,8 @@
     "archive": "Archive",
     "unarchive": "Unarchive",
     "delete": "Delete",
-    "viewEmployee": "View digital employee"
+    "viewEmployee": "View digital employee",
+    "deleteHint": "To delete: archive it, then delete it under “Archived” at the bottom of the list"
   },
   "delete": {
     "title": "Delete this chat?",
@@ -30,11 +38,18 @@
   },
   "message": {
     "stopped": "Stopped.",
-    "elapsed": "{{seconds}}s"
+    "replied": "Replied in {{duration}}",
+    "copy": "Copy reply",
+    "copied": "Copied"
   },
   "status": {
     "label": "Run status",
     "details": "View details"
+  },
+  "steps": {
+    "loading": "Loading steps…",
+    "none": "No intermediate steps in this turn",
+    "full": "Full run log"
   },
   "stage": {
     "retrying": "Retrying",
@@ -57,9 +72,9 @@
     "menu": "Chat actions",
     "messages": "Messages",
     "loadOlder": "Load earlier messages",
-    "emptyTitle": "Chat privately with {{name}}. Only you can see this conversation.",
     "notFound": "This chat does not exist or is not yours.",
-    "pick": "Pick a chat on the left, or start a new one."
+    "pick": "Pick a chat on the left, or start a new one.",
+    "emptyHint": "A private chat. Only you can see it."
   },
   "project": {
     "label": "Project context",
@@ -94,9 +109,14 @@
   },
   "input": {
     "label": "Message",
-    "placeholder": "Message {{name}}… (Enter to send, Shift+Enter for a new line)",
+    "placeholder": "Message {{name}}…",
     "disabled": "Sending is not available",
     "stop": "Stop",
-    "send": "Send"
+    "send": "Send",
+    "add": "Add",
+    "attach": "Attachment",
+    "uploading": "Uploading…",
+    "removeProject": "Remove project context",
+    "removeAttachment": "Remove {{name}}"
   }
 }

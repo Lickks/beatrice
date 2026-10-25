@@ -21,7 +21,7 @@ vi.mock('../../nav', async (orig) => ({ ...(await orig<typeof import('../../nav'
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 
 import { ChatPage } from '../../pages/ChatPage';
-import { groupChats, pickStage, type TeamChat } from '../model';
+import { formatChatTime, groupChats, pickStage, toPreview, type TeamChat } from '../model';
 
 class ResizeObserverStub {
   observe() {}
@@ -35,7 +35,7 @@ const chat = (id: string, extra: Partial<TeamChat> = {}): TeamChat => ({
   pinned_at: null, has_unread: false, unread_count: 0, last_message: null, created_at: '2026-10-01T00:00:00Z',
   updated_at: '2026-10-01T00:00:00Z', ...extra,
 });
-const emp = { id: 'e1', name: 'Eve', avatar: '', can_invoke: true, archived_at: null, starters: [] as { label: string; prompt: string }[] };
+const emp = { id: 'e1', name: 'Eve', avatar: '', engine: 'codex', can_invoke: true, archived_at: null, starters: [] as { label: string; prompt: string }[] };
 const msg = (id: string, role: 'user' | 'assistant', content: string, runId: string | null, extra = {}) => ({
   id, chat_id: 'c1', role, content, run_id: runId, failure_reason: null, elapsed_ms: null,
   created_at: '2026-10-01T00:00:00Z', attachments: [], ...extra,
@@ -47,6 +47,7 @@ function serve(extra: Record<string, unknown>) {
     '/team/v1/spaces/s1/employees?include_archived=true': [emp],
     '/team/v1/spaces/s1/projects': [{ id: 'p1', title: 'Chip' }],
     '/team/v1/spaces/s1/chats?status=all': [],
+    '/team/v1/spaces/s1/chats/pending': [],
     ...extra,
   };
   api.get.mockImplementation(async (path: string) => {
@@ -68,6 +69,7 @@ function renderAt(url: string) {
     <MemoryRouter initialEntries={[url]}>
       <Routes>
         <Route path="/team/:spaceId/chat" element={<><ChatPage /><Where /></>} />
+        <Route path="/team/:spaceId/employees" element={<Where />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -105,6 +107,20 @@ describe('chat model', () => {
     const m = (type: string, tool: string | null = null) => ({ run_id: 'r', seq: 1, type, tool, call_id: null, content: null, input: null, output: null });
     expect(pickStage('running', [m('tool_use', 'Bash'), m('tool_result')])).toEqual({ stage: 'thinking', tool: 'command', toolName: 'Bash' });
     expect(pickStage('running', [m('text')]).stage).toBe('typing');
+  });
+});
+
+describe('chat list helpers', () => {
+  it('collapses markdown into a one-line preview', () => {
+    expect(toPreview('# Title\n\n```js\nx()\n```\n**bold** `code`  next')).toBe('Title bold code next');
+  });
+
+  it('formats list times like an IM: clock today, month/day this year, full date before', () => {
+    const now = new Date(2026, 9, 25, 15, 0);
+    expect(formatChatTime(new Date(2026, 9, 25, 9, 5).toISOString(), 'en-US', now)).toMatch(/09:05/);
+    expect(formatChatTime(new Date(2026, 2, 3).toISOString(), 'en-US', now)).toBe('3/3');
+    expect(formatChatTime(new Date(2025, 2, 3).toISOString(), 'en-US', now)).toBe('3/3/2025');
+    expect(formatChatTime('bad', 'en-US', now)).toBe('');
   });
 });
 
@@ -199,4 +215,107 @@ describe('ChatPage', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: 'hi', attachment_ids: [] }));
     expect(location).toBe('/team/s1/chat?session=c1');
   });
+
+  it('list rows show the last message, a typing line while running, and an unread dot', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [
+        chat('c1', { last_message: { role: 'user', content: '**hello**\nthere', failure_reason: null, created_at: '2026-10-01T00:00:00Z' } }),
+        chat('c2', { has_unread: true, last_message: { role: 'assistant', content: 'done', failure_reason: null, created_at: '2026-10-01T00:00:00Z' } }),
+        chat('c3', { last_message: { role: 'assistant', content: 'x', failure_reason: 'timeout', created_at: '2026-10-01T00:00:00Z' } }),
+      ],
+      '/team/v1/spaces/s1/chats/pending': [{ run_id: 'r1', status: 'running', chat_id: 'c2' }],
+    });
+    const { container } = renderAt('/team/s1/chat');
+    const row = (id: string) => container.querySelector(`[data-chat-id="${id}"]`) as HTMLElement;
+    await waitFor(() => expect(row('c2').querySelector('[data-chat-typing]')).toBeTruthy());
+    expect(within(row('c1')).getByText('list.youhello there')).toBeTruthy();
+    expect(within(row('c2')).getByText('list.typing')).toBeTruthy();
+    expect(within(row('c2')).getByLabelText('list.unread')).toBeTruthy();
+    expect(within(row('c3')).getByText('list.failed')).toBeTruthy();
+  });
+
+  it('a space without usable employees says so and links to creating one', async () => {
+    serve({ '/team/v1/spaces/s1/employees?include_archived=true': [] });
+    renderAt('/team/s1/chat');
+    expect(await screen.findByText('list.noEmployees')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'list.createEmployee' })[0]);
+    await waitFor(() => expect(location).toBe('/team/s1/employees?new=1'));
+  });
+
+  it('the composer footer shows employee · engine, and the + menu attaches a project', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'hi', 'r1')], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    api.patch.mockImplementation(async (_path: string, body: { project_id: string | null }) => chat('c1', body));
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    await screen.findByText('hi');
+    const identity = container.querySelector('[data-chat-identity]') as HTMLElement; // 底栏只读「员工名 · 引擎」
+    expect(identity.textContent).toBe('Eve·Codex');
+    fireEvent.click(screen.getByRole('button', { name: 'input.add' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'project.label' }));
+    fireEvent.click(within(await screen.findByRole('listbox', { name: 'project.label' })).getByRole('option', { name: 'Chip' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/chats/c1', { project_id: 'p1' }));
+  });
+
+  it('a finished reply has a collapsed steps row above, loaded on expand, and a replied-in footer with copy', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1', { project_id: 'p1' })],
+      '/team/v1/chats/c1/messages?limit=50': {
+        messages: [msg('m1', 'user', 'hi', 'r1'), msg('m2', 'assistant', 'final answer', 'r1', { elapsed_ms: 12_000 })],
+        has_more: false,
+        next_cursor: null,
+      },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    api.get.mockClear();
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    expect(await screen.findByText('final answer')).toBeTruthy();
+    expect(container.querySelector('[data-chat-project="p1"]')).toBeTruthy();
+    const reply = container.querySelector('[data-role="assistant"]') as HTMLElement;
+    expect(within(reply).getByText('message.replied')).toBeTruthy();
+    expect(within(reply).getByRole('button', { name: 'message.copy' })).toBeTruthy();
+    expect(api.get).not.toHaveBeenCalledWith('/team/v1/runs/r1/messages?after=0');
+    fireEvent.click(within(reply).getByRole('button', { expanded: false }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/runs/r1/messages?after=0'));
+    expect(await within(reply).findByText('steps.none')).toBeTruthy();
+    // 用户气泡是 Solo 的实底气泡
+    expect(container.querySelector('[data-role="user"] .bg-\\[var\\(--msg-user-bg\\)\\]')).toBeTruthy();
+  });
+
+  it('while a turn runs the send button turns into stop, and back to send once there is text (queued follow-up)', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'first', 'r1')], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: 'r1', status: 'running', queued: [] },
+    });
+    renderAt('/team/s1/chat?session=c1');
+    expect(await screen.findByRole('button', { name: 'input.stop' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'input.send' })).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'input.label' }), { target: { value: 'more' } });
+    expect(screen.getByRole('button', { name: 'input.send' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'input.stop' })).toBeNull();
+  });
+
+  it('narrow windows show one pane: the list, or the chat with a back button', async () => {
+    const mm = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) => ({ matches: query === '(max-width: 1099px)', addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList,
+    );
+    try {
+      serve({
+        '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+        '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'hi', null)], has_more: false, next_cursor: null },
+        '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+      });
+      renderAt('/team/s1/chat?session=c1');
+      fireEvent.click(await screen.findByRole('button', { name: 'list.back' }));
+      await waitFor(() => expect(location).toBe('/team/s1/chat'));
+      expect(screen.queryByRole('textbox', { name: 'input.label' })).toBeNull();
+      expect(screen.getByText('Chat c1')).toBeTruthy();
+    } finally {
+      mm.mockRestore();
+    }
+  });
 });
+

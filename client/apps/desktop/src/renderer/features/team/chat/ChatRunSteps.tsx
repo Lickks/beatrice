@@ -1,0 +1,190 @@
+/**
+ * 一轮回复的过程，用 Solo 会话同一个「已工作 Ns ›」工作组（WorkGroupBlock）就地展开（Multica「N steps」）：
+ * 运行中是「正在工作…」加最近几步的实时预览；结束后折叠在回复上方，点开才去取这一轮的执行记录。
+ * 「完整执行记录」仍可打开执行记录弹窗（筛选、时间轴、复制全部）。
+ */
+import { Check, Copy } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
+
+import { CHAT_ICON_BUTTON_CLASS } from '@/components/chat/chatChrome';
+import { WorkGroupBlock, type WorkGroupChild } from '@/components/chat/WorkGroupBlock';
+import { Spinner } from '@/components/ui/spinner';
+import type { ChatMessage as MakerMessage } from '@/lib/makerChatStore';
+import { formatSessionDuration } from '@/lib/sessionDurationFormat';
+import { cn } from '@/lib/utils';
+
+import { buildTranscript, summarizeTeamResult, type TranscriptItem } from '../issues/detail/ExecutionLog';
+import { TeamMarkdown } from '../issues/mentions';
+import type { TeamRunMessage } from '../issues/types';
+import { chatApi, pickStage, type ChatPending } from './model';
+
+const blockId = (runId: string) => `team-chat-run:${runId}`;
+const norm = (s: string | null | undefined) => (s ?? '').trim();
+
+/** 回复正文和 Solo 一样 15px / 1.6 行高 */
+export function ReplyMarkdown({ content }: { content: string }) {
+  return (
+    <div className="min-w-0 [&>div]:text-15 [&>div]:leading-[1.6]">
+      <TeamMarkdown content={content} />
+    </div>
+  );
+}
+
+/** 执行记录事件 → 工作组子项：相邻的工具合成一段，思考一行，中间说的话、报错原样放。 */
+function workChildren(items: TranscriptItem[], runId: string, running: boolean, t: TFunction): WorkGroupChild[] {
+  const out: WorkGroupChild[] = [];
+  for (const item of items) {
+    const clientId = `${blockId(runId)}:${item.seq}`;
+    if (item.kind === 'tool') {
+      const message = { clientId, role: 'tool_use', content: '', toolName: item.toolName, toolInput: item.input } as MakerMessage;
+      let group = out.at(-1);
+      if (group?.kind !== 'tools') {
+        group = { kind: 'tools', key: clientId, toolCalls: [], resultMap: new Map(), settledIds: new Set() };
+        out.push(group);
+      }
+      group.toolCalls.push(message);
+      if (item.output != null) group.resultMap.set(clientId, item.team ? summarizeTeamResult(item.output, t) : item.output);
+      if (item.output != null || !running) group.settledIds.add(clientId);
+    } else if (item.kind === 'thinking') {
+      out.push({ kind: 'thinking', key: clientId, message: { clientId, role: 'thinking', content: item.content ?? '' } as MakerMessage });
+    } else {
+      const content = item.content ?? '';
+      out.push({
+        kind: 'rendered',
+        key: clientId,
+        renderNode: () =>
+          item.kind === 'error' ? (
+            <p className="whitespace-pre-wrap break-words text-sm text-[var(--error-fg)]">{content}</p>
+          ) : (
+            <ReplyMarkdown content={content} />
+          ),
+      });
+    }
+  }
+  return out;
+}
+
+function Note({ children, onMount }: { children: ReactNode; onMount?: () => void }) {
+  useEffect(() => onMount?.(), [onMount]);
+  return <div className="flex items-center gap-1.5 px-2 py-1 text-13 text-[var(--text-tertiary)]">{children}</div>;
+}
+
+/** 结束了的一轮：回复上方的「已工作 Ns ›」，展开时才取执行记录（回复正文本身不再重复列出）。 */
+export function ReplySteps({
+  runId,
+  durationMs,
+  reply,
+  onDetails,
+}: {
+  runId: string;
+  durationMs?: number;
+  reply: string;
+  onDetails: (runId: string) => void;
+}) {
+  const { t } = useTranslation('teamRuns');
+  const { t: tc } = useTranslation('teamChat');
+  const [items, setItems] = useState<TranscriptItem[] | null>(null);
+  const [load] = useState(() => () => {
+    chatApi
+      .runMessages(runId)
+      .then((list) => setItems(buildTranscript(Array.isArray(list) ? list : [], null, t).filter((i) => !(i.kind === 'text' && norm(i.content) === norm(reply)))))
+      .catch(() => setItems([]));
+  });
+  const children = useMemo<WorkGroupChild[]>(() => {
+    if (items === null) {
+      return [{ kind: 'rendered', key: 'loading', renderNode: () => <Note onMount={load}><Spinner size={12} />{tc('steps.loading')}</Note> }];
+    }
+    const details: WorkGroupChild = {
+      kind: 'rendered',
+      key: 'details',
+      renderNode: () => (
+        <button type="button" className="self-start px-2 text-13 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]" onClick={() => onDetails(runId)}>
+          {tc('steps.full')}
+        </button>
+      ),
+    };
+    if (!items.length) return [{ kind: 'rendered', key: 'none', renderNode: () => <Note>{tc('steps.none')}</Note> }, details];
+    return [...workChildren(items, runId, false, t), details];
+  }, [items, load, onDetails, runId, t, tc]);
+  return <WorkGroupBlock blockId={blockId(runId)} durationMs={durationMs} childItems={children} />;
+}
+
+/** 正在跑的一轮：工作组实时预览 + 已经说出来的话 + 当前阶段和「查看详情」。 */
+export function LiveSteps({
+  pending,
+  runMessages,
+  onDetails,
+}: {
+  pending: ChatPending;
+  runMessages: TeamRunMessage[];
+  onDetails: () => void;
+}) {
+  const { t } = useTranslation('teamRuns');
+  const { t: tc } = useTranslation('teamChat');
+  const runId = pending.run_id ?? '';
+  const { stage, tool, toolName } = pickStage(pending.status, runMessages);
+  const items = useMemo(() => buildTranscript(runMessages, null, t), [runMessages, t]);
+  // 最后一个动作之后说的话就是正在写的回复，放在工作组下面
+  let cut = items.length;
+  while (cut > 0 && items[cut - 1].kind === 'text') cut -= 1;
+  const work = items.slice(0, cut);
+  const said = items.slice(cut);
+  const children = workChildren(work, runId, true, t);
+  const started = Date.parse(pending.started_at ?? pending.created_at ?? '');
+  return (
+    <div className="flex flex-col gap-2" role="status" aria-label={tc('status.label')}>
+      {work.length > 0 && (
+        <WorkGroupBlock blockId={blockId(runId)} isStreaming startedAtMs={Number.isNaN(started) ? undefined : started} childItems={children} />
+      )}
+      {said.map((i) => (
+        <ReplyMarkdown key={i.seq} content={i.content ?? ''} />
+      ))}
+      <div className="flex items-center gap-1.5 text-13 text-[var(--msg-tool-card-chevron)]">
+        {work.length === 0 && <Spinner size={14} />}
+        <span data-stage={stage}>
+          {tc(`stage.${stage}`)}
+          {tool ? ` · ${tc(`tool.${tool}`, { name: toolName })}` : ''}
+          {stage === 'waiting' && pending.wait_reason ? ` · ${pending.wait_reason}` : ''}
+        </span>
+        <button type="button" className="ml-1 hover:text-[var(--text-secondary)]" onClick={onDetails}>
+          {tc('status.details')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** 回复下方：「回复用时 Ns」+ 复制（Multica「Replied in 23s · Copy」）。 */
+export function ReplyFooter({ elapsedMs, text }: { elapsedMs: number | null; text: string }) {
+  const { t } = useTranslation('teamChat');
+  const { t: common } = useTranslation();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const h = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(h);
+  }, [copied]);
+  return (
+    <div className="flex items-center gap-1 text-12 text-[var(--text-tertiary)]">
+      {elapsedMs != null && <span>{t('message.replied', { duration: formatSessionDuration(elapsedMs, common) })}</span>}
+      {text && (
+        <button
+          type="button"
+          aria-label={copied ? t('message.copied') : t('message.copy')}
+          title={copied ? t('message.copied') : t('message.copy')}
+          className={cn(CHAT_ICON_BUTTON_CLASS, 'h-6 w-6 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]')}
+          onClick={() =>
+            void navigator.clipboard
+              ?.writeText(text)
+              .then(() => setCopied(true))
+              .catch(() => {})
+          }
+        >
+          {copied ? <Check size={14} /> : <Copy size={14} />}
+        </button>
+      )}
+    </div>
+  );
+}

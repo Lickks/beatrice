@@ -23,6 +23,11 @@ export interface TeamChat {
   updated_at: string;
 }
 
+export interface ChatProject {
+  id: string;
+  title: string;
+}
+
 export interface ChatMessage {
   id: string;
   chat_id: string;
@@ -60,6 +65,9 @@ export interface MessagesPage {
 
 export const chatApi = {
   list: (spaceId: string) => teamApi.get<TeamChat[]>(`/team/v1/spaces/${spaceId}/chats?status=all`),
+  /** 这个空间里我的对话中还没结束的运行（列表行上的「回复中…」） */
+  pendingAll: (spaceId: string) =>
+    teamApi.get<{ run_id: string; status: string; chat_id: string }[]>(`/team/v1/spaces/${spaceId}/chats/pending`),
   create: (spaceId: string, body: { employee_id: string; title?: string; project_id?: string | null }) =>
     teamApi.post<TeamChat>(`/team/v1/spaces/${spaceId}/chats`, body),
   get: (id: string) => teamApi.get<TeamChat>(`/team/v1/chats/${id}`),
@@ -92,6 +100,24 @@ export function groupChats(chats: TeamChat[]): { pinned: TeamChat[]; recent: Tea
     recent: active.filter((c) => !c.pinned).sort(byRecent),
     archived: chats.filter((c) => c.status === 'archived').sort(byRecent),
   };
+}
+
+/** 列表行第二行的预览：Markdown / 多行收成一行（照 Multica chat-thread-list toPreview）。 */
+export function toPreview(content: string): string {
+  return content
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[#*`>~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** 列表行时间（照 Multica formatChatTime）：今天写钟点，今年写月/日，更早写完整日期。 */
+export function formatChatTime(iso: string, locale: string, now = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString(locale, { month: 'numeric', day: 'numeric' });
+  return d.toLocaleDateString(locale);
 }
 
 export type Stage = 'retrying' | 'queued' | 'waiting' | 'starting' | 'thinking' | 'typing';

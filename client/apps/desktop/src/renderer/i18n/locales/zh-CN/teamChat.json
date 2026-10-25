@@ -9,7 +9,14 @@
     "archived": "已归档",
     "pinnedGroup": "置顶",
     "recent": "最近",
-    "empty": "还没有对话，选一个数字员工开始吧。"
+    "empty": "还没有对话，选一个数字员工开始吧。",
+    "typing": "回复中…",
+    "you": "你：",
+    "noMessages": "还没有消息",
+    "failed": "回复失败",
+    "noEmployees": "这个空间还没有数字员工",
+    "createEmployee": "去创建数字员工",
+    "back": "返回对话列表"
   },
   "menu": {
     "rename": "重命名",
@@ -18,7 +25,8 @@
     "archive": "归档",
     "unarchive": "取消归档",
     "delete": "删除",
-    "viewEmployee": "查看数字员工"
+    "viewEmployee": "查看数字员工",
+    "deleteHint": "要删除：先归档，再到列表底部「已归档」里删除"
   },
   "delete": {
     "title": "删除这个对话？",
@@ -30,11 +38,18 @@
   },
   "message": {
     "stopped": "已停止。",
-    "elapsed": "{{seconds}} 秒"
+    "replied": "回复用时 {{duration}}",
+    "copy": "复制回复",
+    "copied": "已复制"
   },
   "status": {
     "label": "运行状态",
     "details": "查看详情"
+  },
+  "steps": {
+    "loading": "正在读取步骤…",
+    "none": "这一轮没有中间步骤",
+    "full": "完整执行记录"
   },
   "stage": {
     "retrying": "正在重试",
@@ -57,9 +72,9 @@
     "menu": "对话操作",
     "messages": "消息",
     "loadOlder": "加载更早的消息",
-    "emptyTitle": "和 {{name}} 私下对话，只有你能看到。",
     "notFound": "这个对话不存在或不属于你。",
-    "pick": "在左边选一个对话，或新建一个。"
+    "pick": "在左边选一个对话，或新建一个。",
+    "emptyHint": "私下对话，只有你能看到。"
   },
   "project": {
     "label": "项目上下文",
@@ -94,9 +109,14 @@
   },
   "input": {
     "label": "消息",
-    "placeholder": "给 {{name}} 发消息…（Enter 发送，Shift+Enter 换行）",
+    "placeholder": "给 {{name}} 发消息…",
     "disabled": "当前不能发送",
     "stop": "停止",
-    "send": "发送"
+    "send": "发送",
+    "add": "添加",
+    "attach": "附件",
+    "uploading": "正在上传…",
+    "removeProject": "移除项目上下文",
+    "removeAttachment": "移除 {{name}}"
   }
 }

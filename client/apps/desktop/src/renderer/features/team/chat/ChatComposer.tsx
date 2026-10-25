@@ -1,0 +1,255 @@
+/**
+ * 对话输入框：外观照 Solo 会话的 composer（ChatInput）——实底卡片、1px 边框、12px 圆角、聚焦描边，
+ * 底栏左边「+」（附件、项目上下文，照 Multica chat-add-menu），挂了项目在「+」旁显示项目 chip；
+ * 右边只读的「数字员工 · 引擎」和同一个圆形发送钮（SendButton），运行中且输入框空着时原位变停止。
+ * Solo 的 ChatInput 和本机会话逻辑绑得太深，这里复用它的 token、class 和 SendButton，不复用整个组件。
+ */
+import { ChevronRight, FolderKanban, Paperclip, Plus, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { agentOptionOf } from '@/components/new-chat/agentOptions';
+import { SendButton } from '@/components/new-chat/SendButton';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useAutoResize } from '@/hooks/useAutoResize';
+import { cn } from '@/lib/utils';
+
+import { decodeTeamError } from '../api';
+import { ENGINE_LABEL, type Engine } from '../employees/types';
+import { uploadFiles, type UploadedBlob } from '../issues/attachments';
+import { OptionsPicker } from '../issues/pickers';
+import type { ChatProject } from './model';
+
+/** 底栏的胶囊按钮：静息无框，悬停浮出外框（同 Solo composer 的「+」和模型选择） */
+const PILL =
+  'flex h-[30px] shrink-0 items-center rounded-full border border-transparent bg-transparent text-[var(--composer-pill-icon,#3C3F43)] transition-colors dark:text-[var(--composer-pill-icon,#D9D9D9)] hover:border-[var(--border-default)] hover:bg-[var(--composer-pill-bg,#FCFCFC)] dark:hover:bg-[var(--composer-pill-bg,#393838)] disabled:cursor-not-allowed disabled:opacity-50';
+const MENU_ROW = 'flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-[var(--surface-hover)] disabled:opacity-50';
+/** 数字员工的引擎 → Solo 引擎小标 */
+const VENDOR: Record<Engine, 'cc' | 'codex'> = { claude: 'cc', codex: 'codex' };
+/** 占位符里的名字太长就截断，占位符保持一行 */
+const NAME_MAX = 16;
+
+export function ChatComposer({
+  spaceId,
+  value,
+  onChange,
+  attachments,
+  onAttachments,
+  name,
+  engine,
+  disabled,
+  running,
+  sending,
+  error,
+  projects,
+  projectId,
+  onProject,
+  onSend,
+  onStop,
+  autoFocus,
+}: {
+  spaceId: string;
+  value: string;
+  onChange: (v: string) => void;
+  attachments: UploadedBlob[];
+  onAttachments: (v: UploadedBlob[]) => void;
+  name: string;
+  engine?: Engine;
+  /** 归档、没权限等：整框只读 */
+  disabled: boolean;
+  /** 有一轮正在跑 */
+  running: boolean;
+  sending: boolean;
+  error: string | null;
+  projects: ChatProject[];
+  projectId: string | null;
+  onProject: (projectId: string | null) => void;
+  onSend: () => void;
+  onStop: () => void;
+  autoFocus?: boolean;
+}) {
+  const { t } = useTranslation('teamChat');
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const composing = useRef(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  useAutoResize(textarea, value, 240);
+
+  const project = projects.find((p) => p.id === projectId);
+  const shortName = name.length > NAME_MAX ? `${name.slice(0, NAME_MAX)}…` : name;
+  const empty = !value.trim();
+  // 运行中输入框空着 = 停止；有字 = 发出去排队（照 Multica SubmitButton）
+  const stopMode = running && empty;
+  const Mark = engine ? agentOptionOf(VENDOR[engine]).Mark : null;
+  const shownError = error ?? uploadError;
+
+  const pickFiles = async (files: File[]) => {
+    if (!files.length) return;
+    setUploading(true);
+    try {
+      onAttachments([...attachments, ...(await uploadFiles(spaceId, files))]);
+      setUploadError(null);
+    } catch (e) {
+      setUploadError(decodeTeamError(e).message);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div
+      className="flex min-h-[86px] w-full flex-col rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-[11px] pb-[6px] pt-[11px] transition-colors focus-within:border-[var(--chat-input-border-focus)]"
+      data-chat-composer
+    >
+      {attachments.length > 0 && (
+        <div className="mb-1.5 flex flex-wrap gap-1.5">
+          {attachments.map((b) => (
+            <span
+              key={b.id}
+              className="inline-flex max-w-[240px] items-center gap-1 rounded-full border border-[var(--chat-input-chip-border)] bg-[var(--chat-input-chip-bg)] py-0.5 pl-2 pr-1 text-12 text-[var(--chat-input-chip-text)]"
+            >
+              <Paperclip size={12} className="shrink-0 text-[var(--chat-input-chip-icon)]" />
+              <span className="min-w-0 truncate" title={b.filename}>
+                {b.filename}
+              </span>
+              <button
+                type="button"
+                aria-label={t('input.removeAttachment', { name: b.filename })}
+                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-hover)]"
+                onClick={() => onAttachments(attachments.filter((x) => x.id !== b.id))}
+              >
+                <X size={11} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <textarea
+        ref={textarea}
+        rows={1}
+        autoFocus={autoFocus}
+        aria-label={t('input.label')}
+        className="block min-h-[22px] w-full flex-1 resize-none bg-transparent text-15 leading-[1.467] text-[var(--chat-input-text)] outline-none placeholder:text-[var(--chat-input-placeholder)] disabled:cursor-not-allowed"
+        placeholder={disabled ? t('input.disabled') : t('input.placeholder', { name: shortName })}
+        disabled={disabled}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onCompositionStart={() => (composing.current = true)}
+        onCompositionEnd={() => (composing.current = false)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !composing.current) {
+            e.preventDefault();
+            if (!empty) onSend();
+          }
+        }}
+      />
+      <div className="mt-[2px] flex min-w-0 select-none items-center gap-1">
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            void pickFiles(files);
+          }}
+        />
+        <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label={t('input.add')}
+              title={t('input.add')}
+              className={cn(PILL, 'w-[30px] justify-center', menuOpen && 'border-[var(--border-default)] bg-[var(--composer-pill-bg,#FCFCFC)] dark:bg-[var(--composer-pill-bg,#393838)]')}
+            >
+              <Plus size={14} />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent side="top" align="start" className="z-[10001] w-56 p-1">
+            <button
+              type="button"
+              className={MENU_ROW}
+              disabled={uploading}
+              onClick={() => {
+                setMenuOpen(false);
+                fileInput.current?.click();
+              }}
+            >
+              <Paperclip size={14} className="shrink-0 text-[var(--text-secondary)]" />
+              <span className="min-w-0 flex-1 truncate">{uploading ? t('input.uploading') : t('input.attach')}</span>
+            </button>
+            <OptionsPicker
+              ariaLabel={t('project.label')}
+              side="right"
+              options={[{ value: 'none', label: t('project.none') }, ...projects.map((p) => ({ value: p.id, label: p.title }))]}
+              selected={[projectId ?? 'none']}
+              onSelect={(v) => {
+                setMenuOpen(false);
+                onProject(v === 'none' ? null : v);
+              }}
+              trigger={
+                <button type="button" aria-label={t('project.label')} className={MENU_ROW}>
+                  <FolderKanban size={14} className="shrink-0 text-[var(--text-secondary)]" />
+                  <span className="min-w-0 flex-1 truncate">{t('project.label')}</span>
+                  <ChevronRight size={14} className="shrink-0 text-[var(--text-tertiary)]" />
+                </button>
+              }
+            />
+          </PopoverContent>
+        </Popover>
+        {project && (
+          <span
+            className="flex h-[26px] min-w-0 max-w-[200px] items-center gap-1 rounded-full border border-[var(--chat-input-chip-border)] bg-[var(--chat-input-chip-bg)] pl-2 pr-1 text-12 text-[var(--chat-input-chip-text)]"
+            data-chat-project={project.id}
+            title={`${t('project.label')}：${project.title}`}
+          >
+            <FolderKanban size={12} className="shrink-0 text-[var(--chat-input-chip-icon)]" />
+            <span className="min-w-0 truncate">{project.title}</span>
+            {!disabled && (
+              <button
+                type="button"
+                aria-label={t('input.removeProject')}
+                title={t('input.removeProject')}
+                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-hover)]"
+                onClick={() => onProject(null)}
+              >
+                <X size={11} />
+              </button>
+            )}
+          </span>
+        )}
+        <span className="min-w-0 flex-1 truncate px-1 text-12 text-[var(--error-fg)]" title={shownError ?? undefined}>
+          {shownError}
+        </span>
+        {name && (
+          <span
+            className="flex h-[30px] min-w-0 max-w-[45%] items-center gap-1 px-2.5 text-13"
+            title={engine ? `${name} · ${ENGINE_LABEL[engine]}` : name}
+            data-chat-identity
+          >
+            {Mark && <Mark size={12} className="shrink-0 text-[var(--composer-pill-icon,#3C3F43)] dark:text-[var(--composer-pill-icon,#D9D9D9)]" />}
+            <span className="min-w-0 truncate text-[var(--text-primary)]">{name}</span>
+            {engine && (
+              <>
+                <span className="shrink-0 text-[var(--model-trigger-meta)]" aria-hidden>
+                  ·
+                </span>
+                <span className="shrink-0 text-[var(--model-trigger-meta)]">{ENGINE_LABEL[engine]}</span>
+              </>
+            )}
+          </span>
+        )}
+        <SendButton
+          isStreaming={stopMode}
+          ariaLabel={stopMode ? t('input.stop') : t('input.send')}
+          disabled={stopMode ? false : empty || sending || uploading || disabled}
+          onClick={stopMode ? onStop : onSend}
+        />
+      </div>
+    </div>
+  );
+}
