@@ -1,10 +1,11 @@
 /**
- * 小队详情（照 Multica squad-detail-page）：页头「小队 › 名称」，右侧危险色「归档」。
- * 左侧一张卡片：48px 头像（可换）、名称（点了就地改）、描述（点了就地改），分隔线下是队长 / 成员 / 创建者 / 时间；
+ * 小队详情（照 Multica squad-detail-page）：页头和小队列表同款（图标 + 大标题），标题是「小队 › 名称」，点「小队」回列表；
+ * 页头最右「⋯」菜单里是红字「归档小队」。
+ * 左侧一张卡片：48px 头像（可换）、名称（点了就地改）、描述（点了就地改，Esc 放弃、点别处保存），分隔线下是队长 / 成员 / 创建者 / 时间；
  * 右侧一张卡片，页签「成员 | 指引」。宽度不够时两张卡片上下排。
  * 收到本小队的 `squad:*`、`run:*`、`employee:*` 或 `reset` 重取。
  */
-import { Archive, ChevronRight } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, Users } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -12,6 +13,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Textarea } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -128,19 +130,23 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
 
   const crumb = (leaf?: ReactNode) => (
     <span className="flex min-w-0 items-center gap-1.5">
-      <button type="button" className="shrink-0 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+      <button type="button" className="shrink-0 font-normal text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
         style={WINDOW_NO_DRAG_STYLE} onClick={() => navigate(teamPath(spaceId, 'squads'))}>
         {t('page.title')}
       </button>
-      {leaf && <ChevronRight size={14} className="shrink-0 text-[var(--text-tertiary)]" />}
+      {leaf && <ChevronRight size={16} className="shrink-0 text-[var(--text-tertiary)]" />}
       {leaf}
     </span>
   );
 
   if (missing) {
-    return <TeamPage title={crumb()}><p className="p-6 text-13 text-[var(--text-secondary)]">{t('detail.notFound')}</p></TeamPage>;
+    return (
+      <TeamPage title={crumb()} icon={Users}>
+        <p className="p-6 text-13 text-[var(--text-secondary)]">{t('detail.notFound')}</p>
+      </TeamPage>
+    );
   }
-  if (!squad) return <TeamPage title={crumb()} />;
+  if (!squad) return <TeamPage title={crumb()} icon={Users} />;
 
   const canManage = Boolean(squad.can_manage) && !squad.archived_at;
   const dirty = instructions !== null && instructions !== squad.instructions;
@@ -159,6 +165,12 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
   const patch = (body: Record<string, unknown>, success: string) => run(() => teamApi.patch(base, body), success);
   const memberPath = (m: SquadMember) =>
     `${base}/members/${encodeURIComponent(m.member_type)}/${encodeURIComponent(m.member_id)}`;
+
+  const saveDesc = () => {
+    if (descDraft === null) return;
+    if (descDraft === squad.description) setDescDraft(null);
+    else void patch({ description: descDraft }, t('detail.saved')).then((ok) => ok && setDescDraft(null));
+  };
 
   const archive = async () => {
     const ok = await confirm({
@@ -192,20 +204,30 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
 
   return (
     <TeamPage
+      icon={Users}
       title={crumb(
         <>
-          <SquadAvatar avatar={squad.avatar} name={squad.name} size={18} />
-          <span className="truncate">{squad.name}</span>
+          <span className="truncate" title={squad.name}>{squad.name}</span>
           {squad.archived_at && (
-            <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1.5 text-11 font-normal">{t('detail.archived')}</span>
+            <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1.5 py-0.5 text-11 font-normal text-[var(--text-secondary)]">
+              {t('detail.archived')}
+            </span>
           )}
         </>,
       )}
       actions={canManage && (
-        <Button size="sm" variant="secondary" tone="danger" compact onClick={() => void archive()}>
-          <Archive size={14} />
-          {t('archive.action')}
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="sm" variant="secondary" tone="quiet" compact aria-label={t('detail.menu')}>
+              <MoreHorizontal size={16} />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive()}>
+              {t('detail.archiveSquad')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
     >
       <div className="flex min-h-full flex-col gap-4 p-4 lg:h-full lg:flex-row lg:p-6">
@@ -244,15 +266,20 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
                   <p className="whitespace-pre-wrap text-13 text-[var(--text-secondary)]">{squad.description}</p>
                 ) : null
               ) : (
-                <div className="flex flex-col gap-2">
+                // 焦点离开整块（不是挪到「取消 / 保存」上）就保存；Esc 放弃
+                <div className="flex flex-col gap-2" onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) saveDesc();
+                }}>
                   <Textarea rows={4} autoFocus value={descDraft} onChange={setDescDraft} aria-label={t('detail.description')}
-                    placeholder={t('detail.descriptionPlaceholder')} />
+                    placeholder={t('detail.descriptionPlaceholder')} onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        setDescDraft(null);
+                      }
+                    }} />
                   <div className="flex justify-end gap-2">
                     <Button size="xs" variant="secondary" onClick={() => setDescDraft(null)}>{t('common.cancel')}</Button>
-                    <Button size="xs" variant="cta" onClick={() => void patch({ description: descDraft }, t('detail.saved'))
-                      .then((ok) => ok && setDescDraft(null))}>
-                      {t('common.save')}
-                    </Button>
+                    <Button size="xs" variant="cta" onClick={saveDesc}>{t('common.save')}</Button>
                   </div>
                 </div>
               )}

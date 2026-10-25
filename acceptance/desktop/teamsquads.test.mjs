@@ -1,5 +1,6 @@
 // Team · 小队：D-224 小队列表新建与归档；D-225 小队详情的成员与指引；D-320 新建时多选成员；
-// D-321 移出成员要确认；D-322「已归档」筛选；D-323 在小队详情里新建数字员工并入队。
+// D-321 移出成员要确认；D-322「已归档」筛选；D-323 在小队详情里新建数字员工并入队；
+// D-335 详情页头「⋯」里归档小队；D-336 成员名字进员工详情、描述 Esc 放弃 / 点别处保存。
 // 团队空间、数字员工经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -245,4 +246,52 @@ test(acc.case('D-323', '在小队详情里新建数字员工，建好直接成�
   const members = await api('GET', `/team/v1/squads/${squad.id}/members`, { token: me.token });
   assert.ok(members.some((m) => m.member_id === created.id), '新数字员工没有加进小队');
   assert.ok((await hash()).endsWith(`/squads/${squad.id}`), '建完离开了小队详情');
+});
+
+test(acc.case('D-335', '小队详情页头和列表同款，归档收在页头「⋯」里，确认后回到列表'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emps: [lead] } = await spaceWithEmployees(me.token, 1);
+  const name = accName('squad');
+  const squad = await api('POST', `/team/v1/spaces/${space.id}/squads`, { token: me.token, body: { name, leader_id: lead.id } });
+  await go(page, `#/team/${space.id}/squads/${squad.id}`);
+  const header = page.locator('header').filter({ hasText: name });
+  await seen(header.getByRole('button', { name: '小队', exact: true }), '页头没有回到「小队」的入口');
+  assert.equal(await page.getByRole('button', { name: '归档', exact: true }).count(), 0, '页头还有单独的「归档」按钮');
+
+  await press(header.getByRole('button', { name: '小队操作', exact: true }));
+  await press(page.getByRole('menuitem', { name: '归档小队', exact: true }));
+  const confirmBox = page.getByRole('alertdialog');
+  await confirmBox.getByText('此操作无法撤销').first().waitFor({ timeout: 5_000 });
+  await press(confirmBox.getByRole('button', { name: '归档', exact: true }));
+  await until(async () => (await hash()).endsWith(`/team/${space.id}/squads`), '归档后没有回到小队列表');
+  const left = await api('GET', `/team/v1/spaces/${space.id}/squads`, { token: me.token });
+  assert.ok(!left.some((s) => s.id === squad.id), '服务端列表里还有归档的小队');
+});
+
+test(acc.case('D-336', '小队成员名字点了进数字员工详情；描述按 Esc 放弃，点别处自动保存'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emps: [lead] } = await spaceWithEmployees(me.token, 1);
+  const squad = await api('POST', `/team/v1/spaces/${space.id}/squads`, {
+    token: me.token, body: { name: accName('squad'), leader_id: lead.id, description: 'acc-原描述' },
+  });
+  const description = async () => (await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token })).description;
+  await go(page, `#/team/${space.id}/squads/${squad.id}`);
+  await page.getByRole('listitem', { name: lead.name }).waitFor();
+
+  await press(page.getByRole('button', { name: '描述', exact: true }));
+  const box = page.getByRole('textbox', { name: '描述', exact: true });
+  await box.fill('acc-不要的描述');
+  await box.press('Escape');
+  await box.waitFor({ state: 'detached' });
+  await seen(page.getByText('acc-原描述', { exact: true }), 'Esc 后没有回到原描述');
+  assert.equal(await description(), 'acc-原描述', 'Esc 后服务端描述被改了');
+
+  await press(page.getByRole('button', { name: '描述', exact: true }));
+  await box.fill('acc-新描述');
+  await press(page.getByRole('tab', { name: '成员', exact: true }));
+  await box.waitFor({ state: 'detached' });
+  await until(async () => (await description()) === 'acc-新描述', '点别处后描述没有保存到服务端');
+
+  await press(page.getByRole('listitem', { name: lead.name }).getByRole('button', { name: lead.name, exact: true }));
+  await until(async () => (await hash()).endsWith(`/employees/${lead.id}`), '点成员名字没有进入数字员工详情');
 });

@@ -110,7 +110,9 @@
     "description": "Description",
     "descriptionEmpty": "Add a description",
     "descriptionPlaceholder": "What is this squad responsible for?",
-    "changeAvatar": "Change avatar"
+    "changeAvatar": "Change avatar",
+    "menu": "Squad actions",
+    "archiveSquad": "Archive squad"
   },
   "tabs": {
     "members": "Members",

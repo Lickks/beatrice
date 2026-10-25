@@ -110,7 +110,9 @@
     "description": "描述",
     "descriptionEmpty": "添加描述",
     "descriptionPlaceholder": "这个小队负责什么？",
-    "changeAvatar": "更换头像"
+    "changeAvatar": "更换头像",
+    "menu": "小队操作",
+    "archiveSquad": "归档小队"
   },
   "tabs": {
     "members": "成员",

@@ -110,7 +110,9 @@
     "description": "描述",
     "descriptionEmpty": "添加描述",
     "descriptionPlaceholder": "這個小隊負責什麼？",
-    "changeAvatar": "更換頭像"
+    "changeAvatar": "更換頭像",
+    "menu": "小隊操作",
+    "archiveSquad": "歸檔小隊"
   },
   "tabs": {
     "members": "成員",

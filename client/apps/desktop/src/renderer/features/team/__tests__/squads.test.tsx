@@ -237,6 +237,51 @@ describe('SquadDetailPage', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/squads/q1', { instructions: 'DB → Worker' }));
   });
 
+  it('archives from the header menu, edits the description inline and links members', async () => {
+    serve('member', routes({
+      '/team/v1/squads/q1/members/status': [
+        { member_type: 'employee', member_id: 'e-lead', status: 'idle', active_issues: [],
+          last_active_at: new Date(Date.now() - 3 * 60_000).toISOString() },
+        { member_type: 'employee', member_id: 'e-w', status: 'working', last_active_at: null,
+          active_issues: [{ issue_id: 'i1', identifier: 'CHIP-3', title: 'Fix', issue_status: 'in_progress' }] },
+      ],
+    }));
+    api.patch.mockResolvedValue({});
+    api.del.mockResolvedValue({});
+    renderIt();
+    const leader = await screen.findByRole('listitem', { name: 'Lead' });
+    // 空闲成员第三行是「最近活跃」，工作中的成员是在办任务（整行点了进任务）
+    expect(within(leader).getByText('members.lastActive')).toBeTruthy();
+    const worker = screen.getByRole('listitem', { name: 'Worker' });
+    expect(within(worker).queryByText('members.lastActive')).toBeNull();
+    fireEvent.click(within(worker).getByRole('button', { name: /CHIP-3/ }));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/issues/i1');
+    // 数字员工名字点了进员工详情
+    fireEvent.click(within(worker).getByRole('button', { name: 'Worker' }));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/employees/e-w');
+
+    // 描述：Esc 放弃，点别处保存
+    fireEvent.click(screen.getByRole('button', { name: 'detail.description' }));
+    let box = screen.getByRole('textbox', { name: 'detail.description' });
+    fireEvent.change(box, { target: { value: 'drop me' } });
+    fireEvent.keyDown(box, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'detail.description' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'detail.description' }));
+    box = screen.getByRole('textbox', { name: 'detail.description' });
+    fireEvent.change(box, { target: { value: 'Ships the desktop' } });
+    fireEvent.blur(box, { relatedTarget: document.body });
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/squads/q1', { description: 'Ships the desktop' }));
+    expect(api.patch).toHaveBeenCalledTimes(1);
+
+    // 归档收在页头「⋯」里，确认后回到列表
+    expect(screen.queryByRole('button', { name: 'archive.action' })).toBeNull();
+    openMenu('detail.menu');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'detail.archiveSquad' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/squads/q1'));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'archive.title', confirmVariant: 'destructive' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/team/s1/squads'));
+  });
+
   it('archived squad is read-only', async () => {
     serve('member', routes({
       '/team/v1/squads/q1': squad('q1', 'Core', 'u-bob', { can_manage: true, archived_at: '2026-10-02T00:00:00Z' }),
@@ -244,6 +289,6 @@ describe('SquadDetailPage', () => {
     renderIt();
     expect(await screen.findByText('detail.archived')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'members.add' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'archive.action' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'detail.menu' })).toBeNull();
   });
 });

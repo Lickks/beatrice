@@ -1,7 +1,7 @@
 /**
  * 小队详情·成员页签（照 Multica SquadMembersTab）：标题行右侧「新建数字员工」「添加成员」；每个成员一张卡片：
- * 第一行名字、类型、队长徽标、状态点，第二行角色（能管理的人点了就地改，没填时是淡色「添加角色」），
- * 第三行在办任务 / 最近活跃。设为队长、移出小队、查看数字员工收在行内「⋯」菜单。
+ * 第一行名字（数字员工点了进员工详情）、类型、队长徽标、状态点，第二行角色（能管理的人点了就地改，没填时是淡色「添加角色」），
+ * 第三行在办任务（状态图标 + 编号 + 标题，整行点了进任务）/ 最近活跃。设为队长、移出小队、查看数字员工收在行内「⋯」菜单。
  */
 import { Crown, MoreHorizontal, Plus, UserPlus } from 'lucide-react';
 import { useState } from 'react';
@@ -14,6 +14,8 @@ import { Input } from '@/components/ui/input';
 import { formatRelative } from '@/hooks/useRelativeTime';
 import { cn } from '@/lib/utils';
 
+import { useIssueCatalog } from '../issues/catalog';
+import { StatusIcon } from '../issues/icons';
 import { ActorAvatar } from '../issues/pickers';
 import { teamPath } from '../nav';
 import type { SpaceMember } from '../spaces/useSpace';
@@ -86,6 +88,7 @@ export function SquadMembersTab({
   const { t } = useTranslation('teamSquads');
   const common = useTranslation().t;
   const navigate = useNavigate();
+  const catalog = useIssueCatalog();
   const [adding, setAdding] = useState(false);
   const statusOf = new Map(statuses.map((s) => [`${s.member_type}:${s.member_id}`, s]));
 
@@ -119,6 +122,7 @@ export function SquadMembersTab({
           const lastActive = st?.last_active_at && st.status !== 'working' ? Date.parse(st.last_active_at) : NaN;
           const canLead = canManage && isEmployee && !isLeader && st?.status !== 'archived';
           const canRemove = canManage && !isLeader;
+          const employeePath = teamPath(squad.space_id, `employees/${m.member_id}`);
           return (
             <li key={`${m.member_type}:${m.member_id}`} aria-label={m.name}
               className="flex items-start gap-3 rounded-lg border border-[var(--settings-theme-card-border)] p-3">
@@ -126,7 +130,14 @@ export function SquadMembersTab({
                 className="h-8 w-8 text-12" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span className="truncate text-13 font-medium text-[var(--text-primary)]">{m.name}</span>
+                  {isEmployee ? (
+                    <button type="button" className="truncate text-13 font-medium text-[var(--text-primary)] hover:underline"
+                      onClick={() => navigate(employeePath)}>
+                      {m.name}
+                    </button>
+                  ) : (
+                    <span className="truncate text-13 font-medium text-[var(--text-primary)]">{m.name}</span>
+                  )}
                   <span className="text-12 text-[var(--text-tertiary)]">{t(`memberType.${m.member_type}`)}</span>
                   {isLeader && (
                     <span className="inline-flex items-center gap-0.5 rounded bg-[var(--warning-bg-soft)] px-1.5 py-px text-11 font-medium text-[var(--warning-fg)]">
@@ -144,10 +155,11 @@ export function SquadMembersTab({
                 <RoleEditor role={isLeader && m.role === 'leader' ? '' : m.role} editable={canManage}
                   label={t('members.roleLabel', { name: m.name })} onSave={(role) => onRole(m, role)} />
                 {issue && (
-                  <div className="mt-1 flex min-w-0 items-center gap-1 text-12 text-[var(--text-secondary)]">
-                    <button type="button" className="flex min-w-0 items-center gap-1 hover:text-[var(--text-primary)]"
+                  <div className="mt-1 flex min-w-0 items-center gap-1.5 text-12 text-[var(--text-secondary)]">
+                    <button type="button" className="flex min-w-0 items-center gap-1.5 hover:text-[var(--text-primary)] hover:underline"
                       onClick={() => navigate(teamPath(squad.space_id, `issues/${issue.issue_id}`))}>
-                      <span className="shrink-0 font-mono text-11">{issue.identifier}</span>
+                      <StatusIcon status={catalog.status(issue.issue_status)} className="h-3 w-3" />
+                      <span className="shrink-0">{issue.identifier}</span>
                       <span className="truncate">{issue.title}</span>
                     </button>
                     {extra > 0 && <span className="shrink-0">· {t('members.moreIssues', { count: extra })}</span>}
@@ -168,7 +180,7 @@ export function SquadMembersTab({
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     {isEmployee && (
-                      <DropdownMenuItem onSelect={() => navigate(teamPath(squad.space_id, `employees/${m.member_id}`))}>
+                      <DropdownMenuItem onSelect={() => navigate(employeePath)}>
                         {t('members.viewEmployee')}
                       </DropdownMenuItem>
                     )}
