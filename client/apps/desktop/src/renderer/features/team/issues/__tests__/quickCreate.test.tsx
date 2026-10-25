@@ -94,6 +94,23 @@ describe('create with a digital employee', () => {
     expect(localStorage.getItem('beatrice.team.createIssueMode')).toBe('manual');
   });
 
+  it('switching to the employee mode and back never makes that employee the manual assignee', () => {
+    const { rerender } = render(<CreateIssueDialog spaceId="s-assignee" open onOpenChange={() => {}} />);
+    const assignee = () => screen.getByRole('button', { name: 'field.assignee' }).textContent;
+    expect(assignee()).toContain('assignee.none');
+    // 数字员工模式默认选上 Eve，切回手动：负责人仍是无
+    toAgentWith('x');
+    expect(screen.getByRole('button', { name: 'quick.actor' }).textContent).toContain('Eve');
+    fireEvent.click(screen.getByText('quick.toManual'));
+    expect(assignee()).toContain('assignee.none');
+    // 停在数字员工模式关掉，下次打开再切回手动：也不串
+    fireEvent.click(screen.getByText('quick.toAgent'));
+    rerender(<CreateIssueDialog spaceId="s-assignee" open={false} onOpenChange={() => {}} />);
+    rerender(<CreateIssueDialog spaceId="s-assignee" open onOpenChange={() => {}} />);
+    fireEvent.click(screen.getByText('quick.toManual'));
+    expect(assignee()).toContain('assignee.none');
+  });
+
   it('shows why an unavailable employee cannot take it and keeps the dialog open', async () => {
     post.mockRejectedValue(new TeamApiError('offline', 'agent_unavailable', 422));
     const onOpenChange = vi.fn();

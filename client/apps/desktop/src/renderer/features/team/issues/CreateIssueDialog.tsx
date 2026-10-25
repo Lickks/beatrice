@@ -9,7 +9,8 @@
  *
  * 底部可切到「用数字员工创建」（Multica Create with agent）：一个大输入框写要做什么、选数字员工或小队，
  * 提交给 `issues/quick-create`，由它起标题、填属性；结果进收件箱。默认手动，记住上次切到的模式；
- * 两种模式互切时带过去已写的内容、负责人、项目、优先级、截止日期。从看板某列打开（预填了状态）总是手动。
+ * 两种模式互切时带过去已写的内容、项目、优先级、截止日期；手动选的负责人带去当「由谁创建」，反过来不带：手动模式的负责人
+ * 只能是手动选的（默认无负责人），不会因为在数字员工模式里转了一圈就悄悄派给数字员工。从看板某列打开（预填了状态）总是手动。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeftRight, GitBranch, Maximize2, Minimize2 } from 'lucide-react';
@@ -302,7 +303,7 @@ export function CreateIssueDialog({
     if (keepDraft.current) prompts.set(spaceId, md);
   };
 
-  /** 两种模式互切：已写的内容和负责人带过去（对面已有内容就不覆盖） */
+  /** 两种模式互切：已写的内容带过去（对面已有内容就不覆盖）；手动的负责人可以带去当「由谁创建」，反过来不带 */
   const switchMode = (next: CreateMode) => {
     if (next === 'agent') {
       if (!prompt.trim()) editPrompt([draft.title.trim(), draft.description.trim()].filter(Boolean).join('\n\n'));
@@ -310,10 +311,7 @@ export function CreateIssueDialog({
         setActor({ type: draft.assignee_type, id: draft.assignee_id });
       }
     } else {
-      const patch: Partial<IssueDraft> = {};
-      if (!draft.description.trim() && prompt.trim()) patch.description = prompt;
-      if (!draft.assignee_id && actor) Object.assign(patch, { assignee_type: actor.type, assignee_id: actor.id });
-      if (Object.keys(patch).length) update(patch);
+      if (!draft.description.trim() && prompt.trim()) update({ description: prompt });
     }
     writeStored(MODE_KEY, next);
     setError(null);

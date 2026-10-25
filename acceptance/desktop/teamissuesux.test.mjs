@@ -1,4 +1,4 @@
-// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277 ~ D-281、D-291。
+// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277 ~ D-281、D-291 ~ D-292。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -372,3 +372,36 @@ test(acc.case('D-291', '新建任务的描述所见即所得：列表、段落�
   assert.deepEqual(await descriptionShape(description), expected, '详情页描述的结构和弹窗里不一样');
 });
 
+test(acc.case('D-292', '新建任务：在「用数字员工创建」里转一圈再切回手动，负责人仍是「无负责人」'), async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space);
+  await go(page, `#/team/${space.id}/issues`);
+  const agentDialog = () => page.getByRole('dialog', { name: '用数字员工创建' });
+  const assignee = () => createDialog().getByRole('button', { name: '负责人', exact: true });
+  const toManual = async () => {
+    await press(agentDialog().getByRole('button', { name: '切换到手动填写', exact: true }));
+    await assignee().waitFor();
+    assert.ok((await assignee().innerText()).includes('无负责人'), `切回手动后负责人变成了：${await assignee().innerText()}`);
+  };
+  try {
+    await press(newIssueButton());
+    await assignee().waitFor();
+    assert.ok((await assignee().innerText()).includes('无负责人'), '新建任务默认负责人不是「无负责人」');
+    await press(createDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
+    const actor = agentDialog().getByRole('button', { name: '由谁创建', exact: true });
+    await until(async () => (await actor.innerText()).includes(emp.name), '数字员工模式没有默认选上这位数字员工');
+    await toManual();
+
+    await press(createDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
+    await agentDialog().waitFor();
+    await page.keyboard.press('Escape');
+    await agentDialog().waitFor({ state: 'detached' });
+    await press(newIssueButton());
+    await agentDialog().waitFor();
+    await toManual();
+    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
+    await createDialog().waitFor({ state: 'detached' });
+  } finally {
+    await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
+  }
+});
