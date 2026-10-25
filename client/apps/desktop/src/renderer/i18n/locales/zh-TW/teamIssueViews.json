@@ -21,6 +21,7 @@
   "delete": "刪除",
   "deleteTitle": "刪除視圖？",
   "deleteDescription": "「{{name}}」會對所有能看到它的人刪除。",
+  "deletePersonalDescription": "「{{name}}」刪除後無法恢復。",
   "empty": "還沒有保存的視圖。",
   "close": "關閉",
   "selectAll": "全選",

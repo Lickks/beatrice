@@ -868,3 +868,34 @@ test(acc.case('D-355', '运行状态胶囊点开：工作中列出谁在做哪�
   await press(page.locator('[data-filter-chip="priority"]').getByRole('button'));
 });
 
+test(acc.case('D-356', '删个人视图的确认框写「删除后无法恢复」，删共享视图仍写「会对所有能看到它的人删除」'), async () => {
+  const space = await createSpace();
+  await createIssue(space, { status: 'todo' });
+  const view = async (shared) => {
+    const v = await api('POST', `/team/v1/spaces/${space.id}/issue-views`, {
+      body: { name: accName('view'), shared, config: { scope: 'issues', mode: 'list' } },
+    });
+    cleanups.unshift(() => api('DELETE', `/team/v1/issue-views/${v.id}`));
+    return v;
+  };
+  const personal = await view(false);
+  const shared = await view(true);
+  await go(page, `#/team/${space.id}/issues`);
+  await viewMenu().click();
+  await press(page.getByRole('menuitem', { name: '管理视图…', exact: true }));
+  const manage = page.getByRole('dialog', { name: '管理视图' });
+  for (const [v, text] of [
+    [personal, `「${personal.name}」删除后无法恢复。`],
+    [shared, `「${shared.name}」会对所有能看到它的人删除。`],
+  ]) {
+    await press(manage.locator(`[data-view-id="${v.id}"]`).getByRole('button', { name: '删除', exact: true }));
+    const confirm = page.getByRole('alertdialog');
+    await confirm.getByText(text, { exact: true }).waitFor();
+    await press(confirm.getByRole('button', { name: '取消', exact: true }));
+    await confirm.waitFor({ state: 'detached' });
+  }
+  await manage.locator(`[data-view-id="${personal.id}"]`).waitFor();
+  await manage.locator(`[data-view-id="${shared.id}"]`).waitFor();
+  await press(manage.getByRole('button', { name: '关闭', exact: true }));
+});
+

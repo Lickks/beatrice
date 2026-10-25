@@ -21,6 +21,7 @@
   "delete": "Delete",
   "deleteTitle": "Delete view?",
   "deleteDescription": "\"{{name}}\" will be deleted for everyone who can see it.",
+  "deletePersonalDescription": "\"{{name}}\" will be deleted. This cannot be undone.",
   "empty": "No saved views yet.",
   "close": "Close",
   "selectAll": "Select all",

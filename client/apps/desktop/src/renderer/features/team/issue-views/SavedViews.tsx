@@ -401,7 +401,8 @@ export function ManageViewsDialog({
                   const okToDelete = dialog
                     ? await dialog.confirm({
                         title: t('deleteTitle'),
-                        description: t('deleteDescription', { name: v.name }),
+                        // 只有自己看得到的视图不吓人说「对所有人删除」
+                        description: t(v.shared ? 'deleteDescription' : 'deletePersonalDescription', { name: v.name }),
                         confirmText: t('delete'),
                         cancelText: t('cancel'),
                         confirmVariant: 'destructive',
