@@ -107,8 +107,6 @@ export function ResourcesSection({
                 <span className="min-w-0 flex-1 truncate text-sm font-medium" title={title}>
                   {title}
                 </span>
-                {title !== kind && <span className="shrink-0 text-xs text-[var(--text-secondary)]">{kind}</span>}
-                <ModeBadge input={res} />
                 <button
                   type="button"
                   aria-label={t('resource.edit')}
@@ -128,7 +126,14 @@ export function ResourcesSection({
                   <Trash2 size={12} />
                 </button>
               </div>
-              {detail && detail !== title && <WrapPath text={detail} className="mt-0.5 font-mono text-xs text-[var(--text-secondary)]" />}
+              {/* 首行只放名称和操作，类型、模式和地址排在第二行（地址太长就接着往下折） */}
+              <div className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">
+                {title !== kind && <span className="mr-1.5">{kind}</span>}
+                <span className="mr-1.5 inline-flex align-middle">
+                  <ModeBadge input={res} />
+                </span>
+                {detail && detail !== title && <WrapPath text={detail} className="inline font-mono" />}
+              </div>
               {failure && (
                 <div className="mt-1.5 flex items-start gap-1 text-xs text-[var(--error-fg)]" data-testid="resource-failure">
                   <AlertCircle size={12} className="mt-0.5 shrink-0" />

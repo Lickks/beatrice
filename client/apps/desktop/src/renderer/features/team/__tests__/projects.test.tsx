@@ -148,6 +148,9 @@ describe('ProjectsPage', () => {
     // i1 最近一次运行失败，i2 有 Eve 在跑
     expect((await screen.findByTestId('project-row-failed')).textContent).toBe('page.failed');
     expect((await screen.findByTestId('project-row-working')).getAttribute('title')).toBe('page.workingHint');
+    // 徽标跟在状态后面，名称列只放名字
+    expect(screen.getByTestId('project-row-failed').closest('td')?.textContent).toContain('status.');
+    expect(screen.getByText('Tapeout').closest('td')?.querySelector('[data-testid^="project-row-"]')).toBeNull();
   });
 
   it('opens the project when a row is clicked', async () => {
@@ -235,6 +238,11 @@ describe('ProjectDetailPage', () => {
     const [git, ssh] = screen.getAllByTestId('project-resource');
     expect(within(git).getByTitle('chip').textContent).toBe('chip');
     expect(within(git).getByText('resource.kind.git')).toBeTruthy();
+    // 首行只放名称和操作；类型、模式和地址在第二行
+    const firstRow = within(git).getByTitle('chip').parentElement!;
+    expect(within(firstRow).queryByTestId('resource-mode')).toBeNull();
+    expect(within(firstRow).queryByText('resource.kind.git')).toBeNull();
+    expect(within(git).getByTestId('resource-mode').closest('div')?.textContent).toContain('https://gitlab.x/chip.git');
     expect(within(ssh).getByTitle('chip').textContent).toBe('chip');
     // 报错里是这个 Git 仓库的地址：只有它标红，写最近一次拉取失败
     expect(within(git).getByTestId('resource-failure').textContent).toContain('resource.lastFailure');
