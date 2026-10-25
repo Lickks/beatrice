@@ -24,6 +24,8 @@ export interface ConfirmOptions {
   cancelText?: string;
   /** 主按钮变体;destructive 走语义 destructive token(见 ConfirmDialogProps)。 */
   confirmVariant?: 'default' | 'destructive';
+  /** 第三按钮的色调;danger = 红字(如「放弃修改」)。见 ConfirmDialogProps.tertiaryTone。 */
+  tertiaryTone?: 'danger';
   /** 主按钮文字前的小图标(见 ConfirmDialogProps.confirmIcon)。 */
   confirmIcon?: ReactNode;
   /** 让屏幕阅读器开场朗读覆盖 content 清单(见 ConfirmDialogProps.describeContent)。 */
@@ -293,6 +295,7 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
           describeContent={currentItem.options.describeContent}
           showCancel={currentItem.options.showCancel}
           tertiaryText={currentItem.options.tertiaryText}
+          tertiaryTone={currentItem.options.tertiaryTone}
           autoFocusConfirm={currentItem.options.autoFocusConfirm}
           dontShowAgainLabel={
             currentItem.options.dontShowAgainKey

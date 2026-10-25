@@ -38,6 +38,8 @@ export interface ConfirmDialogProps {
   /** 可选的第三按钮(如「不保存」)。设了即渲染,在 confirm/cancel 之间。
    *  典型场景:文件未保存时关闭 tab → 保存(primary) / 不保存(tertiary) / 取消(secondary)。 */
   tertiaryText?: string;
+  /** 第三按钮的色调:danger = 红字(主按钮是「继续编辑」、第三按钮是「放弃修改」这类)。 */
+  tertiaryTone?: 'danger';
   /** 设了就在底部加一个"下次不再提示"复选框,onConfirm 携带勾选状态回传。 */
   dontShowAgainLabel?: string;
   /**
@@ -104,6 +106,7 @@ export function ConfirmDialog({
   cancelText,
   showCancel = true,
   tertiaryText,
+  tertiaryTone,
   dontShowAgainLabel,
   checkboxDefaultChecked = false,
   autoFocusConfirm,
@@ -370,6 +373,7 @@ export function ConfirmDialog({
                   <Button
                     size="lg"
                     variant="secondary"
+                    tone={tertiaryTone}
                     disabled={loading}
                     onClick={() => onTertiary?.()}
                     palette="confirmation"
@@ -438,6 +442,7 @@ export function ConfirmDialog({
                     palette="confirmation"
                     size="lg"
                     type="button"
+                    tone={tertiaryTone}
                     disabled={loading}
                     onClick={() => onTertiary?.()}
                     className="min-w-[96px] whitespace-nowrap"

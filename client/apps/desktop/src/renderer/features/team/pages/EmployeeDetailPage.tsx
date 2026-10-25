@@ -61,6 +61,7 @@ function useDiscardGuard(dirty: boolean) {
         description: t('unsaved.body'),
         confirmText: t('unsaved.keep'),
         tertiaryText: t('unsaved.discard'),
+        tertiaryTone: 'danger',
         showCancel: false,
         autoFocusConfirm: true,
       })) === 'tertiary',
