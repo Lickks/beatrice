@@ -124,10 +124,13 @@ export function ConfirmDialog({
   // ponytail: 按当前路由判断，Team 外也要这样时改成 prop / context
   const inTeam = window.location.hash.startsWith('#/team/');
   const submitKeys = window.electronAPI?.platform === 'darwin' ? '⌘ ↵' : 'Ctrl ↵';
+  // 快捷键写在 ::after 里：不进按钮的 innerText / 可访问名，按按钮文字找按钮的地方照旧
   const submitHint = inTeam && !loading && (
-    <kbd aria-hidden className="ml-1.5 rounded border border-current/50 px-1 font-sans text-[11px] opacity-90">
-      {submitKeys}
-    </kbd>
+    <span
+      aria-hidden
+      data-keys={submitKeys}
+      className="ml-1.5 rounded border border-current/50 px-1 font-sans text-[11px] opacity-90 after:content-[attr(data-keys)]"
+    />
   );
   // describeContent 用:让 aria-describedby 覆盖整个「description + content」滚动区。
   const bodyId = useId();
