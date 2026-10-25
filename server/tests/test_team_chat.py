@@ -298,3 +298,20 @@ def test_chat_tools_only_read_current_chat() -> None:
     node(h, f"runs/{run_id}/complete", {"output": "see file"})
     reply = api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice)["messages"][-1]
     assert reply["role"] == "assistant" and [a["filename"] for a in reply["attachments"]] == ["r.txt"]
+
+
+def test_space_runs_include_only_own_chat_runs_when_asked() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    mine = new_chat(h, x, title="排查测试")
+    my_run = api(h, "POST", f"/v1/chats/{mine['id']}/messages", x.alice, {"content": "q"})["run_id"]
+    theirs = new_chat(h, x, x.bob)
+    their_run = api(h, "POST", f"/v1/chats/{theirs['id']}/messages", x.bob, {"content": "q"})["run_id"]
+    base = f"/v1/spaces/tsp/runs?employee_id={x.emp}"
+    # 默认不列私聊运行（任务页等旧调用方不变）
+    assert api(h, "GET", base, x.alice) == []
+    rows = api(h, "GET", f"{base}&include_chats=true", x.alice)
+    assert [(r["id"], r["kind"], r["chat_title"]) for r in rows] == [(my_run, "chat", "排查测试")]
+    assert [r["id"] for r in api(h, "GET", f"{base}&include_chats=true", x.bob)] == [their_run]
+    # 管理员也看不到别人的私聊运行
+    assert api(h, "GET", f"{base}&include_chats=true", x.carol) == []

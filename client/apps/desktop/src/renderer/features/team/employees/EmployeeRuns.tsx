@@ -1,8 +1,9 @@
 /**
  * 数字员工在干什么、干过什么（照 Multica agent 详情的 Now / Recent work + Work 页签）：
  * 概览顶上「进行中」「最近完成」两张卡片；「运行」页签列出全部运行，可按状态筛。
- * 每行：任务编号 + 标题（拿不到任务时用触发摘要，提及换成名字）、状态标签、触发方式、耗时、时间；
- * 整行点开是这次运行的执行记录（复用任务详情的执行记录弹窗），另有一个箭头去任务页。
+ * 每行：任务编号 + 标题（私聊运行用对话标题；都拿不到时用触发摘要，提及换成名字）、状态标签、触发方式、耗时、时间；
+ * 整行点开是这次运行的执行记录（复用任务详情的执行记录弹窗）；标题本身是链接，去任务页或那段对话。
+ * 私聊运行只列当前用户自己的（接口 include_chats）。
  */
 import { ArrowUpRight, ScrollText } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -73,6 +74,7 @@ function useIssueBriefs(runs: EmployeeRun[]): Map<string, IssueBrief> {
 
 function runTitle(run: EmployeeRun, issue: IssueBrief | undefined, t: TFunction): string {
   if (issue) return issue.title;
+  if (run.chat_title) return run.chat_title;
   const summary = plainSummary(run.trigger_summary ?? '');
   return summary || t(`runKind.${run.kind}`, { defaultValue: run.kind });
 }
@@ -126,18 +128,29 @@ export function RunStatusTag({ status }: { status: string }) {
   );
 }
 
-function IssueLink({ spaceId, issueId }: { spaceId: string; issueId: string | null }) {
+/** 这次运行干活的地方：任务页，或私聊那段对话；都没有（快速创建等）就是 null */
+export function runTarget(run: EmployeeRun, spaceId: string): string | null {
+  if (run.issue_id) return teamPath(spaceId, `issues/${encodeURIComponent(run.issue_id)}`);
+  if (run.chat_id) {
+    return teamPath(spaceId, `chat?session=${encodeURIComponent(run.chat_id)}&employee=${encodeURIComponent(run.employee_id)}`);
+  }
+  return null;
+}
+
+function TargetArrow({ spaceId, run }: { spaceId: string; run: EmployeeRun }) {
   const { t } = useTranslation('teamEmployees');
   const navigate = useNavigate();
-  if (!issueId) return null;
+  const target = runTarget(run, spaceId);
+  if (!target) return null;
+  const label = run.issue_id ? t('runs.openIssue') : t('runs.openChat');
   return (
     <button
       type="button"
-      aria-label={t('runs.openIssue')}
-      title={t('runs.openIssue')}
+      aria-label={label}
+      title={label}
       onClick={(e) => {
         e.stopPropagation();
-        navigate(teamPath(spaceId, `issues/${issueId}`));
+        navigate(target);
       }}
       className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] opacity-0 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100"
     >
@@ -183,7 +196,7 @@ function RunListRow({
           <span>{fmt.when(run)}</span>
         </span>
       </button>
-      <IssueLink spaceId={spaceId} issueId={run.issue_id} />
+      <TargetArrow spaceId={spaceId} run={run} />
     </li>
   );
 }
@@ -265,7 +278,11 @@ const FILTERS: Record<RunFilter, (run: EmployeeRun) => boolean> = {
   completed: (run) => run.status === 'completed',
 };
 
-/** 「运行」页签：全部运行，按状态筛；列为任务 · 状态 · 触发方式 · 耗时 · tokens · 时间 · 查看记录。 */
+/** 窗口窄于这个宽度时，「触发方式」「Tokens」两列收到任务标题下面一行（和概览两行写法一样） */
+const WIDE = 'min-[1100px]:table-cell';
+
+/** 「运行」页签：全部运行，按状态筛；列为任务 · 状态 · 触发方式 · 耗时 · tokens · 时间 · 查看记录。
+ * 任务标题是链接（去任务页或那段对话），整行点开执行记录；任务列至少 220px、标题最多两行。 */
 export function RunsTab({
   runs,
   loaded,
@@ -279,12 +296,14 @@ export function RunsTab({
 }) {
   const { t } = useTranslation('teamEmployees');
   const { t: tr } = useTranslation('teamRuns');
+  const navigate = useNavigate();
   const fmt = useRunFormat();
   const [filter, setFilter] = useState<RunFilter>('all');
   const shown = useMemo(() => runs.filter(FILTERS[filter]), [runs, filter]);
   const briefs = useIssueBriefs(shown);
   const th = 'whitespace-nowrap px-3 py-2 text-left font-normal';
   const td = 'whitespace-nowrap px-3 py-2.5';
+  const tokens = (run: EmployeeRun) => (run.usage ? fmtTokens(totalTokens(run.usage)) : '—');
   return (
     <div className="flex flex-col gap-3">
       <SegmentedControl<RunFilter>
@@ -308,11 +327,11 @@ export function RunsTab({
           <table className="w-full text-13">
             <thead>
               <tr className="border-b border-[var(--settings-theme-card-border)] text-12 text-[var(--text-secondary)]">
-                <th className={cn(th, 'pl-4')}>{t('runs.col.issue')}</th>
+                <th className={cn(th, 'min-w-[220px] pl-4')}>{t('runs.col.issue')}</th>
                 <th className={th}>{t('runs.col.status')}</th>
-                <th className={th}>{t('runs.col.trigger')}</th>
+                <th className={cn(th, 'hidden', WIDE)}>{t('runs.col.trigger')}</th>
                 <th className={th}>{t('runs.col.duration')}</th>
-                <th className={th}>{t('runs.col.tokens')}</th>
+                <th className={cn(th, 'hidden', WIDE)}>{t('runs.col.tokens')}</th>
                 <th className={th}>{t('runs.col.time')}</th>
                 <th className={cn(th, 'pr-4')} />
               </tr>
@@ -321,45 +340,61 @@ export function RunsTab({
               {shown.map((run) => {
                 const issue = run.issue_id ? briefs.get(run.issue_id) : undefined;
                 const title = runTitle(run, issue, t);
+                const target = runTarget(run, spaceId);
                 return (
                   <tr
                     key={run.id}
                     data-run-id={run.id}
                     onClick={() => onOpen(run)}
+                    title={t('runs.openTranscript')}
                     className="group cursor-pointer border-b border-[var(--settings-theme-card-border)] last:border-b-0 hover:bg-[var(--surface-hover)]"
                   >
-                    <td className="w-full max-w-0 py-2.5 pl-4 pr-3">
-                      <span className="flex min-w-0 items-center gap-2">
-                        {issue && <span className="shrink-0 font-mono text-12 text-[var(--text-secondary)]">{issue.identifier}</span>}
-                        <span className="truncate" title={title}>
-                          {title}
-                        </span>
+                    <td className="w-full min-w-[220px] py-2.5 pl-4 pr-3">
+                      <span className="flex min-w-0 items-start gap-2">
+                        {issue && <span className="shrink-0 pt-px font-mono text-12 text-[var(--text-secondary)]">{issue.identifier}</span>}
+                        {target ? (
+                          <a
+                            href={`#${target}`}
+                            title={title}
+                            data-run-link
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              navigate(target);
+                            }}
+                            className="line-clamp-2 min-w-0 break-words text-[var(--text-primary)] underline-offset-2 hover:underline"
+                          >
+                            {title}
+                          </a>
+                        ) : (
+                          <span className="line-clamp-2 min-w-0 break-words" title={title}>
+                            {title}
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-0.5 block text-12 text-[var(--text-secondary)] min-[1100px]:hidden">
+                        {fmt.trigger(run)} · {tokens(run)} tokens
                       </span>
                     </td>
                     <td className={td}>
                       <RunStatusTag status={run.status} />
                     </td>
-                    <td className={cn(td, 'text-[var(--text-secondary)]')}>{fmt.trigger(run)}</td>
+                    <td className={cn(td, 'hidden text-[var(--text-secondary)]', WIDE)}>{fmt.trigger(run)}</td>
                     <td className={cn(td, 'tabular-nums text-[var(--text-secondary)]')}>{fmt.duration(run)}</td>
-                    <td className={cn(td, 'tabular-nums text-[var(--text-secondary)]')}>
-                      {run.usage ? fmtTokens(totalTokens(run.usage)) : '—'}
-                    </td>
+                    <td className={cn(td, 'hidden tabular-nums text-[var(--text-secondary)]', WIDE)}>{tokens(run)}</td>
                     <td className={cn(td, 'text-[var(--text-secondary)]')}>{fmt.when(run)}</td>
                     <td className="py-2.5 pl-3 pr-4">
-                      <span className="flex items-center justify-end gap-1">
-                        <IssueLink spaceId={spaceId} issueId={run.issue_id} />
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpen(run);
-                          }}
-                          className="flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-12 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                        >
-                          <ScrollText size={13} />
-                          {tr('transcript')}
-                        </button>
-                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpen(run);
+                        }}
+                        className="ml-auto flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-12 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                      >
+                        <ScrollText size={13} />
+                        {tr('transcript')}
+                      </button>
                     </td>
                   </tr>
                 );
@@ -371,4 +406,3 @@ export function RunsTab({
     </div>
   );
 }
-

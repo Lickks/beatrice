@@ -200,7 +200,8 @@
       "duration": "Duration",
       "tokens": "Tokens",
       "time": "Time"
-    }
+    },
+    "openChat": "Open chat"
   },
   "instructions": {
     "markdownNote": "Markdown is supported."

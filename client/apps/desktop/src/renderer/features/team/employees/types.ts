@@ -64,8 +64,10 @@ export interface SpaceMember {
   kind: 'human' | 'ai';
 }
 
-/** 运行（runs.py run_view）：执行记录弹窗直接用它，另带这次的 token 用量。 */
+/** 运行（runs.py run_view）：执行记录弹窗直接用它，另带这次的 token 用量；私聊运行带对话 id 和标题。 */
 export type EmployeeRun = TeamRun & {
+  chat_id?: string | null;
+  chat_title?: string;
   usage?: { input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_creation_tokens: number };
 };
 
@@ -168,9 +170,9 @@ export const employeeApi = {
     ),
   members: (spaceId: string) => teamApi.get<SpaceMember[]>(`/team/v1/spaces/${spaceId}/members`),
   activeRuns: (spaceId: string) => teamApi.get<EmployeeRun[]>(`/team/v1/spaces/${spaceId}/runs?status=active&limit=500`),
-  /** 这名员工最近的运行（不含私聊），最新在前 */
+  /** 这名员工最近的运行，最新在前；私聊只带当前用户自己的 */
   runs: (spaceId: string, employeeId: string) =>
-    teamApi.get<EmployeeRun[]>(`/team/v1/spaces/${spaceId}/runs?employee_id=${employeeId}&limit=100`),
+    teamApi.get<EmployeeRun[]>(`/team/v1/spaces/${spaceId}/runs?employee_id=${employeeId}&limit=100&include_chats=true`),
   getEnv: (id: string) => teamApi.get<{ env: Record<string, string> }>(`/team/v1/employees/${id}/env`),
   putEnv: (id: string, env: Record<string, string>) =>
     teamApi.put<{ env: Record<string, string> }>(`/team/v1/employees/${id}/env`, { env }),

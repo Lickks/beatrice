@@ -20,7 +20,7 @@ import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Query, Request
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -1058,11 +1058,18 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         employee_id: str | None = Query(default=None),
         status: str | None = Query(default=None),
         limit: int = Query(default=100, le=500),
+        include_chats: bool = Query(default=False),
         user: dict = Depends(current_user),
     ) -> Any:
+        """空间里的运行。私聊运行默认不列；``include_chats`` 时带上当前用户自己发起的私聊运行（附 ``chat_title``），别人的私聊照旧不露。"""
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            q = select(tm.TeamRun).where(tm.TeamRun.space_id == space_id, tm.TeamRun.chat_id.is_(None))
+            q = select(tm.TeamRun).where(tm.TeamRun.space_id == space_id)
+            if include_chats:
+                mine = select(tm.TeamChat.id).where(tm.TeamChat.space_id == space_id, tm.TeamChat.user_id == user["id"])
+                q = q.where(or_(tm.TeamRun.chat_id.is_(None), tm.TeamRun.chat_id.in_(mine)))
+            else:
+                q = q.where(tm.TeamRun.chat_id.is_(None))
             if employee_id:
                 q = q.where(tm.TeamRun.employee_id == employee_id)
             if status == "active":
@@ -1070,7 +1077,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             elif status:
                 q = q.where(tm.TeamRun.status == status)
             rows = session.scalars(q.order_by(tm.TeamRun.created_at.desc()).limit(limit)).all()
-            return ok([run_view(session, r) for r in rows])
+            views = [run_view(session, r) for r in rows]
+            if include_chats:
+                titles = {c.id: c.title for c in session.scalars(
+                    select(tm.TeamChat).where(tm.TeamChat.id.in_({r.chat_id for r in rows if r.chat_id})))}
+                for v in views:
+                    if v["chat_id"]:
+                        v["chat_title"] = titles.get(v["chat_id"], "")
+            return ok(views)
 
     def _visible_run(session: Session, run_id: str, user_id: str) -> tm.TeamRun:
         run = session.get(tm.TeamRun, run_id)

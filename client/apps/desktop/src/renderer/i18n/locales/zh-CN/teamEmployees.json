@@ -200,7 +200,8 @@
       "duration": "耗时",
       "tokens": "Tokens",
       "time": "时间"
-    }
+    },
+    "openChat": "打开对话"
   },
   "instructions": {
     "markdownNote": "支持 Markdown。"
