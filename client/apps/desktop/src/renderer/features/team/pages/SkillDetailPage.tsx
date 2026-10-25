@@ -589,6 +589,7 @@ function SkillAside({ skill, spaceId, onChanged, onSaved }: {
           {attachable.length > 0 && (
             <OptionsPicker
               align="end"
+              width="w-80"
               selected={[]}
               ariaLabel={t('detail.attach')}
               trigger={<Button size="xs" variant="secondary">{t('detail.attach')}</Button>}

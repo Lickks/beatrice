@@ -48,6 +48,7 @@ export function OptionsPicker({
   onSearchChange,
   align = 'start',
   side,
+  width = 'w-64',
 }: {
   trigger: ReactNode;
   options: PickerOption[];
@@ -62,6 +63,8 @@ export function OptionsPicker({
   align?: 'start' | 'end' | 'center';
   /** 嵌在别的菜单里当二级菜单时传 'right'，从父菜单侧边展开、不盖住父菜单（多选照 Multica 选完不关，方便连选） */
   side?: 'right' | 'bottom';
+  /** 浮层宽度（Tailwind 宽度类），长名字列表（如挂载员工）给宽一点 */
+  width?: string;
 }) {
   const { t } = useTranslation('teamIssues');
   const [open, setOpen] = useState(false);
@@ -80,7 +83,7 @@ export function OptionsPicker({
       <PopoverTrigger asChild aria-label={ariaLabel}>
         {trigger}
       </PopoverTrigger>
-      <PopoverContent align={align} side={side} className="z-[10001] w-64 p-1" onClick={(e) => e.stopPropagation()}>
+      <PopoverContent align={align} side={side} className={cn('z-[10001] p-1', width)} onClick={(e) => e.stopPropagation()}>
         {searchable && (
           <input
             autoFocus
