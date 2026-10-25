@@ -148,7 +148,8 @@
     "done": "已创建 {{id}}",
     "open": "查看",
     "discardDraft": "丢弃草稿",
-    "restored": "已恢复上次没提交的草稿"
+    "restored": "已恢复上次没提交的草稿",
+    "restoredAt": "· {{time}}保存"
   },
   "quick": {
     "title": "用数字员工创建",

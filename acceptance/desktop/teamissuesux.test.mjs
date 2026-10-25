@@ -1,5 +1,5 @@
 // Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277 ~ D-293、D-309 ~ D-313、D-324、D-337。
-// 以及 D-341（看板两边的滚动按钮）。
+// 以及 D-341（看板两边的滚动按钮）、D-342（新建任务两种模式共用一份草稿）。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
@@ -708,5 +708,48 @@ test(acc.case('D-341', '看板右边还有列时右缘是圆形「›」，不�
     await back.waitFor({ state: 'detached' });
   } finally {
     await chooseMode('列表');
+  }
+});
+
+test(acc.case('D-342', '新建任务两种模式共用一份草稿：丢弃一起清掉，恢复时写保存时间；没写字的草稿不记状态'), async () => {
+  const space = await createSpace();
+  await createEmployee(space); // 数字员工模式要有人可选
+  await go(page, `#/team/${space.id}/issues`);
+  const agentDialog = () => page.getByRole('dialog', { name: '用数字员工创建' });
+  const promptBox = () => agentDialog().getByRole('textbox', { name: /^告诉数字员工要做什么/ });
+  const restored = (dialog) => dialog.getByText('已恢复上次没提交的草稿', { exact: true });
+  try {
+    await press(newIssueButton());
+    const title = accName('issue');
+    await createDialog().getByLabel('标题', { exact: true }).fill(title);
+    await press(createDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
+    await until(async () => (await promptBox().innerText()).includes(title), '切到数字员工模式后那段话里没有刚填的标题');
+    await page.keyboard.press('Escape');
+    await agentDialog().waitFor({ state: 'detached' });
+
+    await press(newIssueButton());
+    await restored(agentDialog()).waitFor();
+    await agentDialog().getByText(/^· .+保存$/).waitFor();
+    await press(agentDialog().getByRole('button', { name: '丢弃草稿', exact: true }));
+    await restored(agentDialog()).waitFor({ state: 'detached' });
+    assert.equal((await promptBox().innerText()).trim(), '', '丢弃后那段话还在');
+    await press(agentDialog().getByRole('button', { name: '切换到手动填写', exact: true }));
+    assert.equal(await createDialog().getByLabel('标题', { exact: true }).inputValue(), '', '在数字员工模式丢弃草稿后，手动那边的标题还在');
+    await page.keyboard.press('Escape');
+    await createDialog().waitFor({ state: 'detached' });
+    await press(newIssueButton());
+    assert.equal(await restored(createDialog()).count(), 0, '丢弃后再打开又写着已恢复');
+
+    const status = createDialog().getByRole('button', { name: '状态', exact: true });
+    await press(status);
+    await press(page.getByRole('option', { name: /^已完成/ }));
+    await until(async () => (await status.innerText()).includes('已完成'), '状态没选上「已完成」');
+    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
+    await createDialog().waitFor({ state: 'detached' });
+    await press(newIssueButton());
+    await until(async () => (await status.innerText()).includes('待办'), '没写字的草稿把上次选的「已完成」带到了下一次');
+    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
+  } finally {
+    await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
   }
 });

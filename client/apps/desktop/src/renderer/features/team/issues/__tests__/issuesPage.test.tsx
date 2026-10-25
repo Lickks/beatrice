@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ReactElement } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -182,7 +183,7 @@ describe('CreateIssueDialog drafts', () => {
     rerender(<CreateIssueDialog spaceId="s-draft" open onOpenChange={() => {}} defaults={{ status: 'backlog' }} />);
     expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe('');
 
-    // 继续创建：建好后对话框不关，标题清空，属性留着
+    // 继续创建：建好后对话框不关，标题清空，打开时的预填留着
     const onOpenChange = vi.fn();
     post.mockResolvedValue(issue('n', 'backlog', 0));
     rerender(<CreateIssueDialog spaceId="s-draft" open onOpenChange={onOpenChange} defaults={{ status: 'backlog' }} />);
@@ -192,6 +193,62 @@ describe('CreateIssueDialog drafts', () => {
     await waitFor(() => expect(post).toHaveBeenCalled());
     await waitFor(() => expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe(''));
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+});
+
+describe('CreateIssueDialog shared draft', () => {
+  const reopen = (rerender: (ui: ReactElement) => void, spaceId: string) => {
+    rerender(<CreateIssueDialog spaceId={spaceId} open={false} onOpenChange={() => {}} />);
+    rerender(<CreateIssueDialog spaceId={spaceId} open onOpenChange={() => {}} />);
+  };
+
+  it('both modes share one draft: discarding or creating clears both, and the hint says when it was saved', async () => {
+    localStorage.removeItem('beatrice.team.createIssueMode');
+    const { rerender } = render(<CreateIssueDialog spaceId="s-shared" open onOpenChange={() => {}} />);
+    await screen.findByRole('textbox', { name: 'create.descriptionPlaceholder' }, { timeout: 5000 });
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Old idea' } });
+    // 切到数字员工模式：标题带过去成了那段话
+    fireEvent.click(screen.getByText('quick.toAgent'));
+    expect((await screen.findByRole('textbox', { name: 'quick.placeholder' })).textContent).toContain('Old idea');
+    reopen(rerender, 's-shared');
+    expect(screen.getByText('create.restored')).toBeTruthy();
+    expect(screen.getByText('create.restoredAt')).toBeTruthy();
+    // 在数字员工模式里丢弃：切回手动，标题也没了；再打开没有草稿
+    fireEvent.click(screen.getByText('create.discardDraft'));
+    expect(screen.queryByText('create.restored')).toBeNull();
+    fireEvent.click(screen.getByText('quick.toManual'));
+    expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe('');
+    reopen(rerender, 's-shared');
+    expect(screen.queryByText('create.restored')).toBeNull();
+    expect((screen.getByLabelText('field.title') as HTMLInputElement).value).toBe('');
+
+    // 手动建好：数字员工模式那边也不再冒出旧的那段话
+    fireEvent.click(screen.getByText('quick.toAgent'));
+    await screen.findByRole('textbox', { name: 'quick.placeholder' });
+    fireEvent.click(screen.getByText('quick.toManual'));
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Ship it' } });
+    post.mockResolvedValue(issue('n', 'todo', 0));
+    fireEvent.click(screen.getByText('create.submit'));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    reopen(rerender, 's-shared');
+    expect(screen.queryByText('create.restored')).toBeNull();
+    fireEvent.click(screen.getByText('quick.toAgent'));
+    expect((await screen.findByRole('textbox', { name: 'quick.placeholder' })).textContent).not.toContain('Ship it');
+    localStorage.removeItem('beatrice.team.createIssueMode');
+  });
+
+  it('a draft with no words is not restored, so a status picked last time does not stick', async () => {
+    const { rerender } = render(<CreateIssueDialog spaceId="s-status" open onOpenChange={() => {}} />);
+    await screen.findByRole('textbox', { name: 'create.descriptionPlaceholder' }, { timeout: 5000 });
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'x' } });
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: '' } });
+    reopen(rerender, 's-status');
+    expect(screen.queryByText('create.restored')).toBeNull();
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Fresh' } });
+    post.mockResolvedValue(issue('n', 'todo', 0));
+    fireEvent.click(screen.getByText('create.submit'));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post.mock.calls[0][1]).toMatchObject({ status: 'todo', title: 'Fresh' });
   });
 });
 

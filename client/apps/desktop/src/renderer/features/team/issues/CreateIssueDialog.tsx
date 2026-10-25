@@ -4,9 +4,11 @@
  * 标题和描述在同一个滚动区，弹窗随内容长高，到视口 80% 后整体滚；属性行和按钮固定在底部。
  * 右上角展开 / 关闭；底部「继续创建」开关、Ctrl+Enter 创建。派给数字员工 / 小队且不在 backlog 时，提交前弹「开始 / 暂不开始」。
  * `defaults` 预填（看板某列、子任务的父任务、项目详情的项目）；不带预填打开时恢复上次没提交的草稿：照 Multica 没有「取消」，
- * 右上角 × / Esc 关掉就是存草稿；再打开时顶部写「已恢复上次没提交的草稿」、旁边「丢弃草稿」，标题全选，接着打字不会接在旧草稿后面。
- * 两种模式各有各的草稿（手动的标题 / 描述，数字员工模式的那段话）。
- * 建好后由调用方提示（`useIssueCreatedToast`：「已创建 UX-n · 查看」），留在当前页面。
+ * 右上角 × / Esc 关掉就是存草稿；再打开时顶部写「已恢复上次没提交的草稿 · 40 分钟前保存」、旁边「丢弃草稿」，标题全选，接着打字不会接在旧草稿后面。
+ * 两种模式是同一份草稿（照 Multica draft-store：手动的标题 / 描述 / 属性和数字员工模式的那段话存在一起）：「丢弃草稿」和建好都两边一起清掉。
+ * 草稿里没写字（标题、描述、那段话都空）就不恢复，重新从「待办」开始：只改过状态 / 负责人的空草稿不会悄悄带到下一次。
+ * 建好后由调用方提示（`useIssueCreatedToast`：「已创建 UX-n · 查看」），留在当前页面。开「继续创建」时照 Multica resetForNextIssue：
+ * 只留负责人（和打开时的预填），状态回到「待办」、其余属性清空。
  *
  * 底部可切到「用数字员工创建」（Multica Create with agent）：一个大输入框写要做什么、选数字员工或小队，
  * 提交给 `issues/quick-create`，由它起标题、填属性；结果进收件箱。默认手动，记住上次切到的模式；
@@ -21,6 +23,7 @@ import { useTranslation } from 'react-i18next';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -80,10 +83,16 @@ const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) =>
 
 const SUBMIT_KEYS = window.electronAPI?.platform === 'darwin' ? '⌘ ↵' : 'Ctrl ↵';
 
-/** 每个团队空间一份没提交的草稿（只在内存里，重启客户端就没了） */
-const drafts = new Map<string, IssueDraft>();
-/** 「用数字员工创建」没提交的那段话，同上 */
-const prompts = new Map<string, string>();
+/** 每个团队空间一份没提交的草稿，两种模式共用（只在内存里，重启客户端就没了）；savedAt 是最后一次改动的时间 */
+interface SpaceDraft {
+  manual: IssueDraft | null;
+  prompt: string;
+  savedAt: number;
+}
+const drafts = new Map<string, SpaceDraft>();
+const saveDraft = (spaceId: string, patch: Partial<Omit<SpaceDraft, 'savedAt'>>) =>
+  drafts.set(spaceId, { manual: null, prompt: '', ...drafts.get(spaceId), ...patch, savedAt: Date.now() });
+const hasWords = (d: SpaceDraft | undefined) => !!(d && (d.manual?.title.trim() || d.manual?.description.trim() || d.prompt.trim()));
 
 type CreateMode = 'manual' | 'agent';
 type QuickActor = { type: 'employee' | 'squad'; id: string };
@@ -202,6 +211,7 @@ export function CreateIssueDialog({
   onCreated?: (issue: TeamIssue) => void;
 }) {
   const { t } = useTranslation('teamIssues');
+  const common = useTranslation().t;
   const catalog = useIssueCatalog();
   const ask = useRunConfirm();
   const [draft, setDraft] = useState<IssueDraft>({ ...EMPTY, ...defaults });
@@ -210,9 +220,8 @@ export function CreateIssueDialog({
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [another, setAnother] = useState(false);
-  /** 打开时恢复了草稿（手动模式的标题 / 描述、数字员工模式的那段话各算各的）：顶部提示 +「丢弃草稿」 */
-  const [restored, setRestored] = useState(false);
-  const [restoredPrompt, setRestoredPrompt] = useState(false);
+  /** 打开时恢复了草稿：草稿最后改动的时间（顶部提示 +「丢弃草稿」）；没恢复是 null */
+  const [restoredAt, setRestoredAt] = useState<number | null>(null);
   /** 换一份描述（打开、丢弃草稿、继续创建）时重建编辑器 */
   const [editorKey, setEditorKey] = useState(0);
   const titleRef = useRef<HTMLInputElement | null>(null);
@@ -266,9 +275,13 @@ export function CreateIssueDialog({
   useEffect(() => {
     if (open) {
       keepDraft.current = !defaults || Object.keys(defaults).length === 0;
-      const saved = keepDraft.current ? drafts.get(spaceId) : undefined;
+      const kept = keepDraft.current ? drafts.get(spaceId) : undefined;
+      // 没写字的草稿不恢复（也不留着）：只改过状态之类的不该带到下一次
+      const restore = hasWords(kept) ? kept : undefined;
+      if (keepDraft.current && !restore) drafts.delete(spaceId);
+      const saved = restore?.manual ?? undefined;
       setDraft(saved ?? { ...EMPTY, ...defaults });
-      setRestored(!!saved && !!(saved.title || saved.description));
+      setRestoredAt(restore ? restore.savedAt : null);
       setFiles([]);
       setError(null);
       setEditorKey((k) => k + 1);
@@ -276,9 +289,7 @@ export function CreateIssueDialog({
       selectTitle.current = !!saved?.title;
       // 预填了状态（看板某列）的只能手动填；其余按上次切到的模式
       setMode(!defaults?.status && readStored(MODE_KEY) === 'agent' ? 'agent' : 'manual');
-      const savedPrompt = (keepDraft.current && prompts.get(spaceId)) || '';
-      setPrompt(savedPrompt);
-      setRestoredPrompt(!!savedPrompt.trim());
+      setPrompt(restore?.prompt ?? '');
       const a = (saved ?? defaults)?.assignee_type;
       const aid = (saved ?? defaults)?.assignee_id;
       setActor((a === 'employee' || a === 'squad') && aid ? { type: a, id: aid } : null);
@@ -290,27 +301,23 @@ export function CreateIssueDialog({
   const update = (patch: Partial<IssueDraft>) =>
     setDraft((d) => {
       const next = { ...d, ...patch };
-      if (keepDraft.current) drafts.set(spaceId, next);
+      if (keepDraft.current) saveDraft(spaceId, { manual: next });
       return next;
     });
   const set = <K extends keyof IssueDraft>(key: K, value: IssueDraft[K]) => update({ [key]: value } as Partial<IssueDraft>);
+  /** 「丢弃草稿」：两种模式的一起清掉 */
   const discard = () => {
-    if (mode === 'agent') {
-      prompts.delete(spaceId);
-      setPrompt('');
-      setRestoredPrompt(false);
-    } else {
-      drafts.delete(spaceId);
-      setDraft({ ...EMPTY, ...defaults });
-      setRestored(false);
-      titleRef.current?.focus();
-    }
+    drafts.delete(spaceId);
+    setPrompt('');
+    setDraft({ ...EMPTY, ...defaults });
+    setRestoredAt(null);
+    if (mode === 'manual') titleRef.current?.focus();
     setEditorKey((k) => k + 1);
   };
 
   const editPrompt = (md: string) => {
     setPrompt(md);
-    if (keepDraft.current) prompts.set(spaceId, md);
+    if (keepDraft.current) saveDraft(spaceId, { prompt: md });
   };
 
   /** 两种模式互切：已写的内容带过去（对面已有内容就不覆盖）；手动的负责人可以带去当「由谁创建」，反过来不带 */
@@ -344,10 +351,8 @@ export function CreateIssueDialog({
       });
       writeStored(actorKey(spaceId), JSON.stringify(actor));
       toast.success(t('quick.sent', { name: catalog.actorName(actor.type, actor.id) }), { duration: 5000 });
-      prompts.delete(spaceId);
       drafts.delete(spaceId);
-      setRestored(false);
-      setRestoredPrompt(false);
+      setRestoredAt(null);
       if (another) {
         setPrompt('');
         setFiles([]);
@@ -389,10 +394,11 @@ export function CreateIssueDialog({
       if (suppress) body.suppress_run = true;
       const issue = await teamApi.post<TeamIssue>(`/team/v1/spaces/${spaceId}/issues`, body);
       drafts.delete(spaceId);
-      setRestored(false);
+      setPrompt('');
+      setRestoredAt(null);
       if (another) {
-        // 继续创建：留着属性，清掉标题、描述和附件
-        update({ title: '', description: '' });
+        // 继续创建（照 Multica resetForNextIssue）：只留负责人和打开时的预填，状态回到待办、其余清空
+        setDraft({ ...EMPTY, ...defaults, assignee_type: draft.assignee_type, assignee_id: draft.assignee_id });
         setFiles([]);
         setEditorKey((k) => k + 1);
         titleRef.current?.focus();
@@ -408,7 +414,6 @@ export function CreateIssueDialog({
   };
 
   const agent = mode === 'agent';
-  const showRestored = agent ? restoredPrompt : restored;
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -440,10 +445,13 @@ export function CreateIssueDialog({
               </button>
             }
           />
-          {showRestored && (
+          {restoredAt !== null && (
             <div className="flex shrink-0 items-center gap-1.5 px-6 pb-1 text-xs text-[var(--text-secondary)]" role="status">
               <History className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              {t('create.restored')}
+              <span>{t('create.restored')}</span>
+              <span className="text-[var(--text-tertiary)]" title={formatAbsolute(new Date(restoredAt).toISOString())}>
+                {t('create.restoredAt', { time: formatRelative(restoredAt, Date.now(), common) })}
+              </span>
               <button
                 type="button"
                 className="h-6 shrink-0 rounded-full px-2 text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"

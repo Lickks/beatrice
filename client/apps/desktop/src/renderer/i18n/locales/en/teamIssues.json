@@ -148,7 +148,8 @@
     "done": "Created {{id}}",
     "open": "Open",
     "discardDraft": "Discard draft",
-    "restored": "Restored your unsent draft"
+    "restored": "Restored your unsent draft",
+    "restoredAt": "· saved {{time}}"
   },
   "quick": {
     "title": "Create with a digital employee",
