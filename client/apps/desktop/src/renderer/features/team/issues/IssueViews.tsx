@@ -562,12 +562,15 @@ const STRIP_WIDTH = 44;
 const COLUMN_CLASS = 'min-w-[220px] max-w-[300px] flex-1 basis-0';
 const SCROLLBAR_CLASS = '[&::-webkit-scrollbar]:h-3 [&::-webkit-scrollbar-thumb]:bg-[var(--msg-scrollbar-hover)]';
 
-/** 渐隐宽度：盖住圆形按钮（32px + 右边 8px）再多一点 */
+/** 按钮占的那条边（32px 圆形按钮 + 离边 8px）：这一条里内容完全隐去，按钮不压在卡片上 */
+const EDGE = 40;
+/** 按钮那条边往里再渐隐这么宽 */
 const FADE = 48;
 
 /**
  * 横向滚动区两边的提示（看板、表格共用）：右边还有内容时右缘渐隐 + 垂直居中的 32px 圆形「›」，左边滚过一段后左缘对称出「‹」。
- * 渐隐用 mask（不是叠色块：壁纸 / 深浅色下都对，也不挡下面的按钮），按钮不透明、悬停只加深。
+ * 渐隐用 mask（不是叠色块：壁纸 / 深浅色下都对，也不挡下面的按钮）：按钮所在的最外 40px 内容完全隐去、再往里 48px 渐隐，
+ * 按钮落在空出来的边上、不压着卡片；按钮不透明、悬停只加深。
  * 「›」的提示写右边完全看不见的那几项（`items` 选出的元素和 `names` 一一对应，半露的不算）；点了平滑滚到头。
  * 每次渲染、滚动、尺寸变化时都量一次；打开总是从最左边看起。`left: false` 时只管右边（表格的标题列固定在左边，左缘不渐隐）。
  */
@@ -611,13 +614,15 @@ export function useScrollEdges(
     };
   }, [ref]);
 
+  const leftStops = `transparent ${EDGE}px, black ${EDGE + FADE}px`;
+  const rightStops = `black calc(100% - ${EDGE + FADE}px), transparent calc(100% - ${EDGE}px)`;
   const mask =
     edges.left && edges.right
-      ? `linear-gradient(to right, transparent, black ${FADE}px, black calc(100% - ${FADE}px), transparent)`
+      ? `linear-gradient(to right, ${leftStops}, ${rightStops})`
       : edges.right
-        ? `linear-gradient(to right, black calc(100% - ${FADE}px), transparent)`
+        ? `linear-gradient(to right, ${rightStops})`
         : edges.left
-          ? `linear-gradient(to right, transparent, black ${FADE}px)`
+          ? `linear-gradient(to right, ${leftStops})`
           : undefined;
   const scroll = (to: 'left' | 'right') => {
     const el = ref.current;
