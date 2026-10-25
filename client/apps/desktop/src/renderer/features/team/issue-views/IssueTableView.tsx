@@ -5,7 +5,7 @@
  * 勾选列和标题列横向滚动时固定在左边（窄窗口标题列收到 240，没拖过的状态、优先级列收到 96）；右边还有列时和看板一样右缘渐隐 + 圆形「›」（useScrollEdges）。
  */
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from 'lucide-react';
-import { useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react';
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -26,6 +26,7 @@ import {
 import type { ActorType, TeamIssue, TeamProperty, TeamStatus } from '../issues/types';
 import { ChildProgress, PropertyValue } from './display';
 import { sortForColumn, type TableColumn, type TableGrouping, type ViewConfig } from './viewConfig';
+import { useNarrowWindow } from '../useNarrowWindow';
 
 export type IssueEdit = (
   issue: TeamIssue,
@@ -164,7 +165,6 @@ export function useColumnLabel(): (col: TableColumn) => string {
       : t(`column.${col}`);
 }
 
-const NARROW_QUERY = '(max-width: 1099px)';
 /** 窄窗口下标题列宽；状态、优先级没拖过宽度时收到 96，让负责人不用横向滚动就看得到 */
 const NARROW_TITLE = 240;
 const NARROW_COMPACT = 96;
@@ -176,17 +176,6 @@ const NARROW_COMPACT = 96;
  */
 const STICKY_CELL = 'sticky z-[1] bg-[var(--surface)] [box-shadow:inset_0_0_0_9999px_var(--row-bg)]';
 
-/** 窗口是否窄于 1100px（跟着窗口大小变） */
-function useNarrow(): boolean {
-  return useSyncExternalStore(
-    (fn) => {
-      const mq = window.matchMedia?.(NARROW_QUERY);
-      mq?.addEventListener('change', fn);
-      return () => mq?.removeEventListener('change', fn);
-    },
-    () => window.matchMedia?.(NARROW_QUERY).matches ?? false,
-  );
-}
 
 export function IssueTableView({
   issues,
@@ -211,7 +200,7 @@ export function IssueTableView({
   const statusLabel = useStatusLabel();
   const ti = useTranslation('teamIssues').t;
   const props = new Map(catalog.properties.map((p) => [p.id, p]));
-  const narrow = useNarrow();
+  const narrow = useNarrowWindow();
   // 已归档 / 删掉的属性列不显示；窗口窄时先让出标签列，负责人等不用横向滚动就看得到
   const columns = config.columns.filter(
     (c) => (!c.startsWith('property:') || props.has(c.slice('property:'.length))) && !(narrow && c === 'labels'),

@@ -25,7 +25,7 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
@@ -53,6 +53,7 @@ import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
 import { NewIssueDialog, TeamSearch } from './search/TeamSearch';
 import { useTeamMe } from './useTeamMe';
 import { useTeamSpaces } from './useTeamSpaces';
+import { useNarrowWindow } from './useNarrowWindow';
 
 interface NavItem {
   page: string;
@@ -116,21 +117,10 @@ function NavRow({ to, icon: Icon, label, count = 0 }: { to: string; icon: Lucide
 const GROUPS_KEY = 'team.nav.closedGroups.v1';
 
 /** 窄窗口：导航让出宽度给两栏页面 */
-const NARROW_QUERY = '(max-width: 1099px)';
 const NARROW_NAV_WIDTH = 240;
 /** 收起时顶栏上那个只显示头像的切换器：28px 按钮 + 4px 间距 */
 const COMPACT_SWITCHER_WIDTH = 32;
 
-function useNarrowWindow(): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      const mq = window.matchMedia?.(NARROW_QUERY);
-      mq?.addEventListener('change', onChange);
-      return () => mq?.removeEventListener('change', onChange);
-    },
-    () => window.matchMedia?.(NARROW_QUERY).matches ?? false,
-  );
-}
 
 function readStored<T>(key: string, fallback: T): T {
   try {

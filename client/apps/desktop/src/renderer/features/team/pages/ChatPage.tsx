@@ -4,7 +4,7 @@
  * 窗口窄于 1100 时只放一栏：没打开对话时是列表，打开了是对话窗，头部「←」回到列表。
  */
 import { MessageSquarePlus } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -19,19 +19,9 @@ import { chatApi, type ChatProject, type TeamChat } from '../chat/model';
 import { employeeApi, type TeamEmployee } from '../employees/types';
 import { useTeamEvents } from '../events';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { useNarrowWindow } from '../useNarrowWindow';
 
-const NARROW_QUERY = '(max-width: 1099px)';
 
-function useNarrowWindow(): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      const mq = window.matchMedia?.(NARROW_QUERY);
-      mq?.addEventListener('change', onChange);
-      return () => mq?.removeEventListener('change', onChange);
-    },
-    () => window.matchMedia?.(NARROW_QUERY).matches ?? false,
-  );
-}
 
 export function ChatPage() {
   const { t } = useTranslation('teamChat');
