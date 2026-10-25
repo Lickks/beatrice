@@ -3,8 +3,8 @@
  * 主栏是图标按钮 + 单行大号标题（超长省略、悬停看全名、点了或菜单「重命名项目」才编辑）和项目内任务
  * （任务页同一个 IssuesView，限定本项目，默认看板、空列折叠成竖条，显示配置按项目单存）；
  * 右栏卡片：属性（状态、优先级、负责人、起止日期、工作流）、进度（含「N 条任务运行失败」和具体原因）、描述（进执行上下文）、资源（拉取失败的标红）。
- * 属性栏用 TeamPage 的「属性」开关收起（记住开合）；页面不够宽（ASIDE_MIN_PAGE）时默认收起、点开浮在右侧，
- * 让看板一屏放得下；收起时标题下面留进度和「N 条任务运行失败」，有运行失败时「属性」开关上标红点；
+ * 属性栏用 TeamPage 的「属性」开关收起（记住开合）；页面够宽（ASIDE_MIN_PAGE）时默认常驻、把看板往左挤（看板放不下的列靠右缘「›」和滚动条），
+ * 不够宽时默认收起、点开浮在右侧（正文盖遮罩，点遮罩收回）；收起时标题下面留进度和「N 条任务运行失败」，有运行失败时「属性」开关上标红点；
  * 失败是某个资源拉不下来时，点「N 条任务运行失败」直接打开属性栏、滚到那张标红的资源卡（能看到原因和「编辑」）。
  */
 import { AlertCircle, Pin } from 'lucide-react';
@@ -52,10 +52,11 @@ type ProjectIssue = Pick<TeamIssue, 'id' | 'identifier' | 'title'>;
 /** 手动收起属性栏（所有项目共用一个偏好，照 Multica 记在本机） */
 const ASIDE_HIDDEN_KEY = 'team.project.asideHidden';
 /**
- * 页面（不含左侧导航）宽到这个值才常驻属性栏：看板 3 列有任务（260）+ 3 条折叠的空列（44）+ 间距 + 属性栏 320，
- * 1700 宽的窗口正好放下；再窄属性栏收进「属性」开关，看板不用横向滚动就看得到所有列。
+ * 页面（不含左侧导航）宽到这个值就常驻属性栏（照 Multica 的停靠栏）：1600 宽的窗口带 360 的侧栏（页面 1240）也常驻，
+ * 资源和描述不用多点一次；再窄才收进「属性」开关。页面不到 ASIDE_WIDE_PAGE 时属性栏收到 288，多给看板一点。
  */
-const ASIDE_MIN_PAGE = 1340;
+const ASIDE_MIN_PAGE = 1100;
+const ASIDE_WIDE_PAGE = 1400;
 
 /** 右栏一组：和 Solo 设置页同款不透明圆角卡片。 */
 function Card({ title, extra, children }: { title?: ReactNode; extra?: ReactNode; children: ReactNode }) {
@@ -448,6 +449,8 @@ export function ProjectDetailPage() {
         aside={aside}
         asideCollapseKey={ASIDE_HIDDEN_KEY}
         asideMinPage={ASIDE_MIN_PAGE}
+        asideWidePage={ASIDE_WIDE_PAGE}
+        asideNarrowWidth={288}
         asideBadge={projectFailed.length > 0}
         asideOpenRequest={focusResource?.n}
       >

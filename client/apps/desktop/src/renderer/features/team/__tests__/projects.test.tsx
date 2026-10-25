@@ -366,6 +366,38 @@ describe('ProjectDetailPage', () => {
     expect(localStorage.getItem('team.project.asideHidden')).toBe('0');
   });
 
+  it('docks the sidebar (288 wide) from a 1100 page, pushing the board; narrower it floats over a scrim that closes it', async () => {
+    let width = 1240; // 1600 宽的窗口减去 360 的侧栏
+    const g = globalThis as unknown as { ResizeObserver: unknown };
+    const saved = g.ResizeObserver;
+    g.ResizeObserver = class {
+      constructor(private cb: (e: Array<{ contentRect: { width: number } }>) => void) {}
+      observe() {
+        this.cb([{ contentRect: { width } }]);
+      }
+      disconnect() {}
+    };
+    try {
+      respond('member');
+      localStorage.removeItem('team.project.asideHidden');
+      const { unmount } = renderAt('/team/s1/projects/p1');
+      await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
+      const aside = screen.getAllByTestId('project-resource')[0].closest('aside')!;
+      expect(aside.style.width).toBe('288px');
+      expect(aside.className).not.toContain('absolute');
+      unmount();
+
+      width = 1000;
+      renderAt('/team/s1/projects/p1');
+      fireEvent.click(await screen.findByRole('button', { name: 'settings.properties' }));
+      await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
+      fireEvent.click(screen.getByTestId('aside-scrim'));
+      expect(screen.queryByTestId('project-resource')).toBeNull();
+    } finally {
+      g.ResizeObserver = saved;
+    }
+  });
+
   it('folded sidebar: red dot on 「properties」; clicking the failed runs reopens it at the failing resource card', async () => {
     respond('member');
     localStorage.setItem('team.project.asideHidden', '1');

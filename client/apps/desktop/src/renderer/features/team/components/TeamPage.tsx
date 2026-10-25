@@ -7,8 +7,8 @@
  *
  * `aside` 给了就在右侧放一个固定宽度、可滚动的属性面板（任务详情的属性栏就用它）。
  * 列表页传 `icon`（和可选的 `count`）时页头照 Solo 自动化页：68px 高、图标 + 大标题 + 灰色计数。
- * 页面宽度不到 ASIDE_WIDE_PAGE 时属性栏收窄到 240px；不到 ASIDE_MIN_PAGE 时收起，标题行右侧给一个「属性」开关，
- * 打开后浮在正文右侧。收件箱这种「列表 + 详情」在常见窗口宽度下也能直接看到属性和执行日志。
+ * 页面宽度不到 ASIDE_WIDE_PAGE 时属性栏收窄（默认 240px）；不到 ASIDE_MIN_PAGE 时收起，标题行右侧给一个「属性」开关，
+ * 打开后浮在正文右侧，正文盖一层遮罩，点遮罩收回。收件箱这种「列表 + 详情」在常见窗口宽度下也能直接看到属性和执行日志。
  * 属性栏没打开时 `asideBadge` 在「属性」开关上标红点（栏里有出错的东西）；`asideOpenRequest` 每变一次就把属性栏打开。
  */
 import { PanelRight, type LucideIcon } from 'lucide-react';
@@ -37,6 +37,8 @@ export function TeamPage({
   aside,
   asideCollapseKey,
   asideMinPage = ASIDE_MIN_PAGE,
+  asideWidePage = ASIDE_WIDE_PAGE,
+  asideNarrowWidth = 240,
   asideBadge = false,
   asideOpenRequest,
   children,
@@ -52,6 +54,9 @@ export function TeamPage({
   asideCollapseKey?: string;
   /** 页面宽度不到它时属性栏收进标题行的「属性」开关；正文本身要宽（如看板）的页面调大 */
   asideMinPage?: number;
+  /** 页面宽度到它时属性栏 320px，不到时收窄成 asideNarrowWidth */
+  asideWidePage?: number;
+  asideNarrowWidth?: number;
   /** 属性栏没打开时在「属性」开关上标红点，提示栏里有要看的问题（如项目资源拉取失败） */
   asideBadge?: boolean;
   /** 每变一次（非 0）就打开属性栏：放得下就常驻（并记住），放不下就浮出来 */
@@ -103,7 +108,7 @@ export function TeamPage({
     }
   }, [asideOpenRequest]); // eslint-disable-line react-hooks/exhaustive-deps
   const asideShown = fits ? docked : asideOpen;
-  const asideWidth = pageWidth >= ASIDE_WIDE_PAGE ? 'w-[320px]' : 'w-[240px]';
+  const asideWidth = pageWidth >= asideWidePage ? 320 : asideNarrowWidth;
   return (
     // 标题行横跨正文和属性栏（照 Multica），属性栏从标题行下面开始，不再顶到窗口按钮旁
     <div ref={rootRef} className={cn('flex h-full min-w-0 flex-1 flex-col', pane && 'team-pane')}>
@@ -165,12 +170,20 @@ export function TeamPage({
           <AsideDockedContext.Provider value={!aside || docked}>{children}</AsideDockedContext.Provider>
         </div>
         {aside && !fits && asideOpen && (
+          <div
+            aria-hidden
+            data-testid="aside-scrim"
+            className="modal-scrim absolute inset-0 z-10"
+            onClick={() => setAsideOpen(false)}
+          />
+        )}
+        {aside && !fits && asideOpen && (
           <aside className="absolute inset-y-0 right-0 z-20 flex w-[320px] flex-col overflow-auto border-l border-[var(--border-default)] bg-[var(--surface)] shadow-lg">
             {aside}
           </aside>
         )}
         {docked && (
-          <aside className={cn('flex shrink-0 flex-col overflow-auto border-l border-[var(--border-default)]', asideWidth)}>
+          <aside className="flex shrink-0 flex-col overflow-auto border-l border-[var(--border-default)]" style={{ width: asideWidth }}>
             {aside}
           </aside>
         )}

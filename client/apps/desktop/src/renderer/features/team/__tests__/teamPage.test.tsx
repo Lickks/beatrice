@@ -35,16 +35,29 @@ describe('TeamPage 属性栏', () => {
   it('中等宽度的页面属性栏收窄到 240px，仍然常驻', () => {
     observeWidth(900);
     render(<TeamPage title="t" aside={<div>props</div>}>body</TeamPage>);
-    expect(screen.getByText('props').closest('aside')?.className).toContain('w-[240px]');
+    expect(screen.getByText('props').closest('aside')?.style.width).toBe('240px');
     expect(screen.queryByRole('button', { name: 'settings.properties' })).toBeNull();
   });
 
-  it('窄页面收起属性栏，点开关才浮出来', () => {
+  it('窄页面收起属性栏，点开关才浮出来，正文盖遮罩，点遮罩收回', () => {
     observeWidth(700);
     render(<TeamPage title="t" aside={<div>props</div>}>body</TeamPage>);
     expect(screen.queryByText('props')).toBeNull();
+    expect(screen.queryByTestId('aside-scrim')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'settings.properties' }));
     expect(screen.getByText('props')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('aside-scrim'));
+    expect(screen.queryByText('props')).toBeNull();
+  });
+
+  it('页面可以调收窄的宽度和分界', () => {
+    observeWidth(1240);
+    render(
+      <TeamPage title="t" asideWidePage={1400} asideNarrowWidth={288} aside={<div>props</div>}>
+        body
+      </TeamPage>,
+    );
+    expect(screen.getByText('props').closest('aside')?.style.width).toBe('288px');
   });
 });
 
