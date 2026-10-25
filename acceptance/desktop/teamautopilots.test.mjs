@@ -1,5 +1,5 @@
 // Team · 自动化：D-234 从模板建自动化（时间表预览、列表行、页签）；D-235 详情页的 Webhook、立即运行、暂停、协作者、删除；
-// D-358 新建弹窗里选模板、每年的时间表和人话预览、改过后 Esc 先确认、「添加 Webhook」先配置再生成。
+// D-361 新建弹窗里选模板、每年的时间表和人话预览、改过后 Esc 先确认、「添加 Webhook」先配置再生成。
 // 团队空间、数字员工、临时号经控制面对外接口准备；自动化触发出来的运行立刻经接口停掉，收尾删空间、删 AI 账号和临时号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -167,7 +167,7 @@ test(acc.case('D-235', '自动化详情：Webhook URL 遮挡与显示、立即�
   assert.ok(!left.some((a) => a.id === ap.id), '服务端列表里还有删除的自动化');
 });
 
-test(acc.case('D-358', '新建自动化弹窗：列表不空也能选模板，每年的时间表有人话预览，改过后 Esc 先确认；Webhook 先配置再生成'), async () => {
+test(acc.case('D-361', '新建自动化弹窗：列表不空也能选模板，每年的时间表有人话预览，改过后 Esc 先确认；Webhook 先配置再生成'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const first = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
