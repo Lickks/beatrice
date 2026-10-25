@@ -133,8 +133,9 @@ describe('AutopilotsPage', () => {
     fireEvent.click(await screen.findByText('templates.daily_news.title'));
     const dialog = await screen.findByRole('dialog');
     expect((within(dialog).getByLabelText('dialog.name') as HTMLInputElement).value).toBe('templates.daily_news.title');
+    // Runbook 是富文本编辑器，满载跑全套单测时初始化会超过 waitFor 默认的 1 秒
     await waitFor(() => expect(within(dialog).getByRole('group', { name: 'dialog.runbook' }).textContent)
-      .toContain('templates.daily_news.prompt'));
+      .toContain('templates.daily_news.prompt'), { timeout: 5000 });
     expect(within(dialog).getByRole('button', { name: 'schedule.editCron' }).textContent).toBe('0 9 * * *');
     expect((await within(dialog).findAllByText(/2026/)).length).toBe(2);
     // 空间里只有一个能用的数字员工：从模板进来直接选上

@@ -191,9 +191,3 @@ export function TeamPage({
     </div>
   );
 }
-
-/** 占位页正文，由各项替换成真实页面。 */
-export function TeamPlaceholder() {
-  const { t } = useTranslation('team');
-  return <p className="p-6 text-sm text-muted-foreground">{t('placeholder')}</p>;
-}
