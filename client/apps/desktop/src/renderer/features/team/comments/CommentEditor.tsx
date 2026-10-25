@@ -142,6 +142,28 @@ function triggerAt(view: EditorView): ComposerTrigger | null {
   return slash ? { char: '/', query: slash.query, from: $from.start() + slash.from, to: $from.pos } : null;
 }
 
+const LIST_LINE = /^\s*([-+*]|\d+[.)])\s/;
+const FENCE_LINE = /^ {0,3}(```|~~~)/;
+
+/**
+ * 粘贴「一行一段」的纯文本（需求、清单）：代码围栏外，下一行既不是列表行也不缩进时补一个空行，
+ * 普通行各自成段，列表在下一条普通行处结束（不然「设计：」会被并进上一个列表项）。
+ */
+export function paragraphize(text: string): string {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const out: string[] = [];
+  let fenced = false;
+  lines.forEach((line, i) => {
+    out.push(line);
+    if (FENCE_LINE.test(line)) fenced = !fenced;
+    const next = lines[i + 1];
+    if (fenced || next === undefined || !line.trim() || !next.trim()) return;
+    if (LIST_LINE.test(next) || /^\s/.test(next)) return;
+    out.push('');
+  });
+  return out.join('\n');
+}
+
 function insertMarkdown(view: EditorView, from: number, to: number, md: string, lists = false) {
   const { content } = view.state.schema.nodeFromJSON(markdownToDoc(md, lists));
   // 首尾是段落就接进光标所在的段落；列表、代码块整块插入
@@ -209,10 +231,11 @@ export const CommentEditor = forwardRef<
       handlePaste: (view, event) => {
         const text = event.clipboardData?.getData('text/plain') ?? '';
         // 带结构化提及的、或（lists 时）带列表行 / 代码的文本按 Markdown 插入；其余交给默认粘贴
-        const markdown = lists && /^\s*([-+*]|\d+[.)])\s|^ {0,3}(```|~~~)|`[^`\n]+`/m.test(text);
+        // 多行纯文本（lists 时）也按段落插入，见 paragraphize
+        const markdown = lists && (text.includes('\n') || /^\s*([-+*]|\d+[.)])\s|^ {0,3}(```|~~~)|`[^`\n]+`/m.test(text));
         if (!markdown && !new RegExp(MENTION_RE.source).test(text)) return false;
         const { from, to } = view.state.selection;
-        insertMarkdown(view, from, to, text, lists);
+        insertMarkdown(view, from, to, lists ? paragraphize(text) : text, lists);
         return true;
       },
     },
