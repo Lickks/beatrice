@@ -1,4 +1,5 @@
-// Team · 小队：D-224 小队列表新建与归档；D-225 小队详情的成员与指引。
+// Team · 小队：D-224 小队列表新建与归档；D-225 小队详情的成员与指引；D-320 新建时多选成员；
+// D-321 移出成员要确认；D-322「已归档」筛选；D-323 在小队详情里新建数字员工并入队。
 // 团队空间、数字员工经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -71,6 +72,12 @@ async function until(pred, label, timeoutMs = 10_000) {
   assert.fail(label);
 }
 
+/** 新建小队弹窗里的队长选择器：点开、点那个数字员工 */
+async function pickLeader(dialog, name) {
+  await press(dialog.getByRole('button', { name: '队长', exact: true }));
+  await press(page.getByRole('listbox', { name: '队长' }).getByRole('option', { name }));
+}
+
 test(acc.case('D-224', '小队列表：新建小队选队长，表格出现这一行；行菜单归档后消失'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emps: [lead] } = await spaceWithEmployees(me.token, 1);
@@ -79,7 +86,7 @@ test(acc.case('D-224', '小队列表：新建小队选队长，表格出现这�
   await press(page.getByRole('button', { name: '新建小队', exact: true }));
   const dialog = page.getByRole('dialog', { name: '创建小队' });
   await dialog.getByLabel('名称', { exact: true }).fill(name);
-  await dialog.getByLabel('队长', { exact: true }).selectOption({ label: lead.name });
+  await pickLeader(dialog, lead.name);
   await press(dialog.getByRole('button', { name: '创建小队', exact: true }));
   await until(async () => /\/squads\/[^/]+$/.test(await hash()), '建好后没有进入小队详情');
 
@@ -119,7 +126,8 @@ test(acc.case('D-225', '小队详情：队长标记、添加成员带角色、�
   const workerRow = page.getByRole('listitem', { name: worker.name });
   await workerRow.getByText('acc-后端').waitFor();
 
-  await press(workerRow.getByRole('button', { name: `把 ${worker.name} 设为小队负责人` }));
+  await press(workerRow.getByRole('button', { name: `${worker.name} 的操作` }));
+  await press(page.getByRole('menuitem', { name: '设为队长', exact: true }));
   await workerRow.getByText('队长', { exact: true }).waitFor();
   const updated = await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token });
   assert.equal(updated.leader_id, worker.id, '服务端队长没有换成新成员');
@@ -130,4 +138,111 @@ test(acc.case('D-225', '小队详情：队长标记、添加成员带角色、�
   await press(page.getByRole('button', { name: '保存', exact: true }));
   await until(async () => (await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token })).instructions
     === 'acc：数据库相关派给后端', '指引没有保存到服务端');
+});
+
+test(acc.case('D-320', '新建小队时在弹窗里多选成员，建好就是完整的小队'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emps: [lead, worker] } = await spaceWithEmployees(me.token, 2);
+  const name = accName('squad');
+  await go(page, `#/team/${space.id}/squads`);
+  await press(page.getByRole('button', { name: '新建小队', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '创建小队' });
+  await dialog.getByLabel('名称', { exact: true }).fill(name);
+  await pickLeader(dialog, lead.name);
+  await press(dialog.getByRole('button', { name: '成员（可选）', exact: true }));
+  const picker = page.getByRole('listbox', { name: '成员（可选）' });
+  await press(picker.getByRole('option', { name: worker.name }));
+  await press(picker.getByRole('option', { name: new RegExp(USER, 'i') }));
+  await page.keyboard.press('Escape');
+  await picker.waitFor({ state: 'detached' });
+  await press(dialog.getByRole('button', { name: '创建小队', exact: true }));
+  await until(async () => /\/squads\/[^/]+$/.test(await hash()), '建好后没有进入小队详情');
+
+  await page.getByRole('listitem', { name: lead.name }).waitFor();
+  await page.getByRole('listitem', { name: worker.name }).waitFor();
+  const squadId = decodeURIComponent((await hash()).split('/').pop());
+  const members = await api('GET', `/team/v1/squads/${squadId}/members`, { token: me.token });
+  assert.deepEqual(members.map((m) => m.member_type).sort(), ['employee', 'employee', 'member'], '服务端成员不是队长 + 数字员工 + 我');
+  assert.ok(members.some((m) => m.member_id === worker.id), '服务端成员里没有勾选的数字员工');
+});
+
+test(acc.case('D-321', '移出小队成员要先确认，取消不删'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emps: [lead, worker] } = await spaceWithEmployees(me.token, 2);
+  const squad = await api('POST', `/team/v1/spaces/${space.id}/squads`, {
+    token: me.token, body: { name: accName('squad'), leader_id: lead.id },
+  });
+  await api('POST', `/team/v1/squads/${squad.id}/members`, {
+    token: me.token, body: { member_type: 'employee', member_id: worker.id, role: '' },
+  });
+  await go(page, `#/team/${space.id}/squads/${squad.id}`);
+  const workerRow = page.getByRole('listitem', { name: worker.name });
+  await workerRow.waitFor();
+
+  const removeVia = async () => {
+    await press(workerRow.getByRole('button', { name: `${worker.name} 的操作` }));
+    await press(page.getByRole('menuitem', { name: '移出小队', exact: true }));
+    const box = page.getByRole('alertdialog');
+    await box.getByText(`把 ${worker.name} 移出小队？`).first().waitFor({ timeout: 5_000 });
+    return box;
+  };
+  const inSquad = async () => (await api('GET', `/team/v1/squads/${squad.id}/members`, { token: me.token }))
+    .some((m) => m.member_id === worker.id);
+
+  let box = await removeVia();
+  await press(box.getByRole('button', { name: '取消', exact: true }));
+  await box.waitFor({ state: 'detached' });
+  await seen(workerRow, '取消后成员不见了');
+  assert.ok(await inSquad(), '取消后服务端把成员删了');
+
+  box = await removeVia();
+  await press(box.getByRole('button', { name: '移出', exact: true }));
+  await workerRow.waitFor({ state: 'detached' });
+  assert.ok(!(await inSquad()), '确认后服务端成员里还有他');
+});
+
+test(acc.case('D-322', '归档的小队在「已归档」里找得回来，详情只读'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emps: [lead] } = await spaceWithEmployees(me.token, 1);
+  const name = accName('squad');
+  const squad = await api('POST', `/team/v1/spaces/${space.id}/squads`, { token: me.token, body: { name, leader_id: lead.id } });
+  await api('DELETE', `/team/v1/squads/${squad.id}`, { token: me.token });
+
+  await go(page, `#/team/${space.id}/squads`);
+  await press(page.getByRole('radio', { name: /全部/ }));
+  await page.getByRole('radio', { name: /已归档 1/ }).waitFor();
+  assert.equal(await page.getByRole('row').filter({ hasText: name }).count(), 0, '「全部」里还有归档的小队');
+  await press(page.getByRole('radio', { name: /已归档/ }));
+  const row = page.getByRole('row').filter({ hasText: name });
+  await row.waitFor();
+  await seen(row.getByText('已归档', { exact: true }), '归档的小队那行没有「已归档」标记');
+  await press(row.getByText(name, { exact: true }));
+  await until(async () => (await hash()).endsWith(`/squads/${squad.id}`), '点归档的小队没有进入详情');
+  await seen(page.locator('header').getByText('已归档', { exact: true }), '详情页头没有「已归档」标记');
+  await page.getByRole('listitem', { name: lead.name }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '添加成员', exact: true }).count(), 0, '归档的小队还能添加成员');
+  assert.equal(await page.getByRole('button', { name: '归档', exact: true }).count(), 0, '归档的小队还有「归档」按钮');
+});
+
+test(acc.case('D-323', '在小队详情里新建数字员工，建好直接成为小队成员'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emps } = await spaceWithEmployees(me.token, 1);
+  const squad = await api('POST', `/team/v1/spaces/${space.id}/squads`, {
+    token: me.token, body: { name: accName('squad'), leader_id: emps[0].id },
+  });
+  const name = accName('emp');
+  await go(page, `#/team/${space.id}/squads/${squad.id}`);
+  await page.getByRole('listitem', { name: emps[0].name }).waitFor();
+  await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  await press(page.getByText('从空白开始', { exact: true }));
+  await page.getByLabel('名称', { exact: true }).fill(name);
+  await press(page.getByRole('radio', { name: 'Claude Code', exact: true }));
+  await press(page.getByRole('button', { name: '创建', exact: true }));
+  const created = await until(async () => (await api('GET', `/team/v1/spaces/${space.id}/employees`, { token: me.token }))
+    .find((e) => e.name === name), '数字员工没有建出来');
+  emps.push(created);
+  await page.getByRole('listitem', { name }).waitFor({ timeout: 10_000 });
+  const members = await api('GET', `/team/v1/squads/${squad.id}/members`, { token: me.token });
+  assert.ok(members.some((m) => m.member_id === created.id), '新数字员工没有加进小队');
+  assert.ok((await hash()).endsWith(`/squads/${squad.id}`), '建完离开了小队详情');
 });

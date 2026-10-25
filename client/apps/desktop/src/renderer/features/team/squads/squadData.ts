@@ -58,6 +58,9 @@ export interface TeamEmployeeLite {
   archived_at: string | null;
 }
 
+/** 小队页的卡片底，和 Solo 设置卡片同底色、同圆角 */
+export const SQUAD_CARD = 'rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]';
+
 export const squadsPath = (spaceId: string) => `/team/v1/spaces/${encodeURIComponent(spaceId)}/squads`;
 export const squadPath = (squadId: string) => `/team/v1/squads/${encodeURIComponent(squadId)}`;
 

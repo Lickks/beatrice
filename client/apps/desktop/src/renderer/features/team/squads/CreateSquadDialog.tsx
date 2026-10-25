@@ -1,8 +1,10 @@
 /**
- * 新建小队（照 Multica create-squad）：名称、描述、队长（数字员工）、头像。
- * 普通成员的队长候选只有自己能调用的数字员工，owner/admin 可选全部。
+ * 新建小队（照 Multica create-squad）：头像、名称、描述、队长（数字员工，自绘可搜索选择器）、成员（可多选，可选）。
+ * 普通成员的队长 / 成员候选只有自己能调用的数字员工，owner/admin 可选全部。
+ * 服务端建小队只收队长，选了的成员在建好后逐个加进去，个别失败会提示，小队照样建好。
  */
 import * as Dialog from '@radix-ui/react-dialog';
+import { ChevronDown, UserPlus } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -10,10 +12,18 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { FormField } from '@/components/ui/form-field';
 import { Input, Textarea } from '@/components/ui/input';
+import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
+import { DialogHeader } from '../issues/DialogHeader';
+import { ActorAvatar, OptionsPicker, type PickerOption } from '../issues/pickers';
+import type { SpaceMember } from '../spaces/useSpace';
 import { readAvatarFile, SquadAvatar } from './SquadAvatar';
-import { squadErrorText, squadsPath, type Squad, type TeamEmployeeLite } from './squadData';
+import { squadErrorText, squadPath, squadsPath, type Squad, type TeamEmployeeLite } from './squadData';
+
+const FIELD_BOX =
+  'flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 py-1.5 text-left text-13 hover:bg-[var(--surface-hover)]';
 
 export function CreateSquadDialog({
   open,
@@ -21,20 +31,24 @@ export function CreateSquadDialog({
   spaceId,
   myId,
   leaders,
+  members,
   onCreated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   spaceId: string;
   myId: string;
-  /** 可选的队长（已按权限过滤） */
+  /** 可选的队长 / 数字员工成员（已按权限过滤） */
   leaders: TeamEmployeeLite[];
+  /** 团队空间成员（真人可以作为小队成员） */
+  members: SpaceMember[];
   onCreated: (squad: Squad) => void;
 }) {
   const { t } = useTranslation('teamSquads');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [leaderId, setLeaderId] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
   const [avatar, setAvatar] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -44,16 +58,41 @@ export function CreateSquadDialog({
     setName('');
     setDescription('');
     setLeaderId('');
+    setPicked([]);
     setAvatar('');
     setError('');
   };
 
-  const mine = leaders.filter((e) => e.owner_id === myId);
-  const others = leaders.filter((e) => e.owner_id !== myId);
+  const leader = leaders.find((e) => e.id === leaderId);
+  const employeeOption = (e: TeamEmployeeLite, group: string): PickerOption => ({
+    value: `employee:${e.id}`,
+    label: e.name,
+    group,
+    icon: <ActorAvatar name={e.name} type="employee" id={e.id} className="h-5 w-5 text-10" />,
+  });
+  const leaderOptions = [
+    ...leaders.filter((e) => e.owner_id === myId).map((e) => employeeOption(e, t('create.myEmployees'))),
+    ...leaders.filter((e) => e.owner_id !== myId).map((e) => employeeOption(e, t('create.spaceEmployees'))),
+  ];
+  const memberOptions: PickerOption[] = [
+    ...members
+      .filter((m) => m.kind !== 'ai')
+      .map((m) => {
+        const label = m.display_name || m.username;
+        return {
+          value: `member:${m.user_id}`,
+          label,
+          group: t('addMember.members'),
+          icon: <ActorAvatar name={label} className="h-5 w-5 text-10" />,
+        };
+      }),
+    ...leaders.filter((e) => e.id !== leaderId).map((e) => employeeOption(e, t('addMember.employees'))),
+  ];
+  const labelOf = (value: string) => memberOptions.find((o) => o.value === value);
   const canSubmit = !busy && name.trim() !== '' && leaderId !== '';
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const submit = async (event?: FormEvent) => {
+    event?.preventDefault();
     if (!canSubmit) return;
     setBusy(true);
     setError('');
@@ -61,6 +100,14 @@ export function CreateSquadDialog({
       const squad = await teamApi.post<Squad>(squadsPath(spaceId), {
         name: name.trim(), description, leader_id: leaderId, avatar,
       });
+      for (const value of picked) {
+        const [type, ...rest] = value.split(':');
+        try {
+          await teamApi.post(`${squadPath(squad.id)}/members`, { member_type: type, member_id: rest.join(':'), role: '' });
+        } catch (e) {
+          toast.error(t('create.memberFailed', { name: labelOf(value)?.label ?? value, error: squadErrorText(t, e) }));
+        }
+      }
       reset();
       onOpenChange(false);
       onCreated(squad);
@@ -79,57 +126,105 @@ export function CreateSquadDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
         <Dialog.Content
-          className="modal-panel fixed inset-0 z-[10000] m-auto h-fit w-[480px] max-w-[calc(100vw-32px)] p-5"
+          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[85vh] w-[520px] max-w-[calc(100vw-32px)] flex-col"
           style={WINDOW_NO_DRAG_STYLE}
+          aria-describedby={undefined}
         >
-          <Dialog.Title className="text-lg font-medium">{t('create.title')}</Dialog.Title>
-          <Dialog.Description className="mt-1 text-13 text-muted-foreground">{t('create.description')}</Dialog.Description>
-          <form className="mt-4 flex flex-col gap-4" onSubmit={submit}>
-            <div className="flex items-end gap-3">
-              <button type="button" className="rounded-md" aria-label={t('create.avatar')}
-                onClick={() => fileRef.current?.click()}>
-                <SquadAvatar avatar={avatar} name={name || '?'} size={40} />
-              </button>
-              <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = '';
-                if (file) void readAvatarFile(file).then(setAvatar).catch(() => setError(t('errors.avatar')));
-              }} />
-              <FormField label={t('create.name')} className="min-w-0 flex-1">
+          <DialogHeader title={t('create.title')} subtitle={t('create.description')} />
+          <form className="flex min-h-0 flex-col" onSubmit={submit}>
+            <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 pb-2 pt-2">
+              <div className="flex items-end gap-3">
+                <button type="button" className="rounded-md" aria-label={t('create.avatar')}
+                  onClick={() => fileRef.current?.click()}>
+                  <SquadAvatar avatar={avatar} name={name} size={40} />
+                </button>
+                <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) void readAvatarFile(file).then(setAvatar).catch(() => setError(t('errors.avatar')));
+                }} />
+                <FormField label={t('create.name')} className="min-w-0 flex-1">
+                  {(control) => (
+                    <Input {...control} autoFocus value={name} maxLength={128} placeholder={t('create.namePlaceholder')}
+                      onChange={setName} />
+                  )}
+                </FormField>
+              </div>
+              <FormField label={t('create.descriptionLabel')}>
                 {(control) => (
-                  <Input {...control} autoFocus value={name} maxLength={128} placeholder={t('create.namePlaceholder')}
-                    onChange={setName} />
+                  <Textarea {...control} rows={2} value={description} placeholder={t('create.descriptionPlaceholder')}
+                    onChange={setDescription} />
                 )}
               </FormField>
+              <FormField label={t('create.leader')} hint={t('create.leaderHint')}>
+                {(control) => leaders.length === 0 ? (
+                  <p id={control.id} className="rounded-lg border border-dashed border-[var(--border-default)] px-3 py-2 text-13 text-[var(--text-secondary)]">
+                    {t('create.noEmployees')}
+                  </p>
+                ) : (
+                  <OptionsPicker
+                    ariaLabel={t('create.leader')}
+                    options={leaderOptions}
+                    selected={[`employee:${leaderId}`]}
+                    onSelect={(value) => {
+                      const id = value.slice('employee:'.length);
+                      setLeaderId(id);
+                      setPicked((list) => list.filter((v) => v !== value));
+                    }}
+                    trigger={(
+                      <button type="button" id={control.id} aria-describedby={control['aria-describedby']} className={FIELD_BOX}>
+                        {leader
+                          ? <ActorAvatar name={leader.name} type="employee" id={leader.id} className="h-5 w-5 text-10" />
+                          : <UserPlus size={15} className="shrink-0 text-[var(--text-tertiary)]" />}
+                        <span className={cn('min-w-0 flex-1 truncate', !leader && 'text-[var(--text-tertiary)]')}>
+                          {leader?.name ?? t('create.leaderPlaceholder')}
+                        </span>
+                        <ChevronDown size={14} className="shrink-0 text-[var(--text-tertiary)]" />
+                      </button>
+                    )}
+                  />
+                )}
+              </FormField>
+              <FormField label={t('create.members')} hint={t('create.membersHint')}>
+                {(control) => (
+                  <OptionsPicker
+                    multiple
+                    ariaLabel={t('create.members')}
+                    options={memberOptions}
+                    selected={picked}
+                    onSelect={(value) =>
+                      setPicked((list) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value]))}
+                    trigger={(
+                      <button type="button" id={control.id} aria-describedby={control['aria-describedby']} className={FIELD_BOX}>
+                        {picked.length === 0 ? (
+                          <>
+                            <UserPlus size={15} className="shrink-0 text-[var(--text-tertiary)]" />
+                            <span className="min-w-0 flex-1 truncate text-[var(--text-tertiary)]">{t('create.membersPlaceholder')}</span>
+                          </>
+                        ) : (
+                          <span className="flex min-w-0 flex-1 flex-wrap gap-1">
+                            {picked.map((value) => {
+                              const option = labelOf(value);
+                              return (
+                                <span key={value} className="inline-flex max-w-40 items-center gap-1 rounded-full bg-[var(--surface-chip)] py-0.5 pl-0.5 pr-2 text-12">
+                                  {option?.icon}
+                                  <span className="truncate">{option?.label ?? value}</span>
+                                </span>
+                              );
+                            })}
+                          </span>
+                        )}
+                        <ChevronDown size={14} className="shrink-0 text-[var(--text-tertiary)]" />
+                      </button>
+                    )}
+                  />
+                )}
+              </FormField>
+              {error && <p className="text-13 text-[var(--error-fg)]" role="alert">{error}</p>}
             </div>
-            <FormField label={t('create.descriptionLabel')}>
-              {(control) => (
-                <Textarea {...control} rows={2} value={description} placeholder={t('create.descriptionPlaceholder')}
-                  onChange={setDescription} />
-              )}
-            </FormField>
-            <FormField label={t('create.leader')} hint={t('create.leaderHint')}>
-              {(control) => (
-                <select id={control.id} aria-describedby={control['aria-describedby']} value={leaderId} onChange={(e) => setLeaderId(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-13">
-                  <option value="">{leaders.length ? t('create.leaderPlaceholder') : t('create.noEmployees')}</option>
-                  {mine.length > 0 && (
-                    <optgroup label={t('create.myEmployees')}>
-                      {mine.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-                    </optgroup>
-                  )}
-                  {others.length > 0 && (
-                    <optgroup label={t('create.spaceEmployees')}>
-                      {others.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-                    </optgroup>
-                  )}
-                </select>
-              )}
-            </FormField>
-            {error && <p className="text-13 text-[var(--error-fg)]" role="alert">{error}</p>}
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
-              <Button type="submit" variant="primary" disabled={!canSubmit} loading={busy}>{t('create.submit')}</Button>
+            <div className="flex shrink-0 justify-end gap-2 px-6 pb-5 pt-3">
+              <Button type="button" variant="secondary" size="md" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
+              <Button type="submit" variant="cta" size="md" disabled={!canSubmit} loading={busy}>{t('create.submit')}</Button>
             </div>
           </form>
         </Dialog.Content>
