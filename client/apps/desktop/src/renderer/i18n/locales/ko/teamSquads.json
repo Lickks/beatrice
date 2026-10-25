@@ -3,19 +3,27 @@
     "title": "Squads",
     "new": "New Squad",
     "scope": "Scope",
-    "empty": "No squads yet.",
-    "rowMenu": "Actions for {{name}}"
+    "empty": "No squads yet",
+    "rowMenu": "Actions for {{name}}",
+    "emptyHint": "A squad has a leader digital employee who coordinates its members. Assign an issue to the squad and the leader decides who takes it.",
+    "count_one": "{{count}} squad",
+    "count_other": "{{count}} squads",
+    "archivedEmpty": "No archived squads",
+    "mineEmpty": "You haven't created a squad yet."
   },
   "scope": {
     "mine": "Mine",
-    "all": "All"
+    "all": "All",
+    "archived": "Archived"
   },
   "table": {
     "name": "Squad",
     "leader": "Leader",
     "members": "Members",
     "creator": "Created by",
-    "created": "Created"
+    "created": "Created",
+    "memberCount_one": "{{count}} member",
+    "memberCount_other": "{{count}} members"
   },
   "archive": {
     "action": "Archive",
@@ -39,7 +47,11 @@
     "myEmployees": "My digital employees",
     "spaceEmployees": "Team space digital employees",
     "submit": "Create Squad",
-    "created": "Squad created"
+    "created": "Squad created",
+    "members": "Members (optional)",
+    "membersHint": "Pick several at once; you can change them later on the squad page.",
+    "membersPlaceholder": "Select team space members or digital employees",
+    "memberFailed": "Couldn't add {{name}} to the squad: {{error}}"
   },
   "common": {
     "cancel": "Cancel",
@@ -61,15 +73,19 @@
     "count_other": "{{count}} members in this squad",
     "add": "Add Member",
     "leader": "Leader",
-    "roleEmpty": "Add role…",
+    "roleEmpty": "Add role",
     "rolePlaceholder": "Role (e.g. Reviewer)",
     "roleLabel": "Role of {{name}}",
     "moreIssues": "and {{count}} more",
     "lastActive": "last active {{time}}",
-    "makeLeader": "Make squad leader",
-    "makeLeaderOf": "Make {{name}} the squad leader",
+    "makeLeader": "Make leader",
     "remove": "Remove from squad",
-    "removeOf": "Remove {{name}} from squad"
+    "createEmployee": "New digital employee",
+    "menu": "Actions for {{name}}",
+    "viewEmployee": "View digital employee",
+    "removeTitle": "Remove {{name}} from the squad?",
+    "removeDescription": "{{name}} will no longer get work from the leader of \"{{squad}}\". You can add them back later.",
+    "removeConfirm": "Remove"
   },
   "memberType": {
     "employee": "Digital employee",
@@ -93,7 +109,8 @@
     "updated": "Updated",
     "description": "Description",
     "descriptionEmpty": "Add a description",
-    "descriptionPlaceholder": "What is this squad responsible for?"
+    "descriptionPlaceholder": "What is this squad responsible for?",
+    "changeAvatar": "Change avatar"
   },
   "tabs": {
     "members": "Members",

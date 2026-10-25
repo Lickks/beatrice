@@ -25,6 +25,7 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 import { CreateSquadDialog } from '../squads/CreateSquadDialog';
 import { SquadDetailPage } from '../pages/SquadDetailPage';
 import { SquadsPage } from '../pages/SquadsPage';
+import type { SpaceMember } from '../spaces/useSpace';
 
 class ResizeObserverStub {
   observe() {}
@@ -57,8 +58,8 @@ function serve(role: string, routes: Record<string, unknown>) {
   });
 }
 
-function openMenu(name: string) {
-  const trigger = screen.getByRole('button', { name });
+function openMenu(name: string, scope: Pick<typeof screen, 'getByRole'> = screen) {
+  const trigger = scope.getByRole('button', { name });
   fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
   if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(trigger, { key: 'Enter' });
 }
@@ -76,16 +77,22 @@ afterEach(() => {
 });
 
 describe('SquadsPage', () => {
-  it('lists squads, filters mine, and lets the creator archive after confirming', async () => {
+  it('lists squads, filters mine / archived, and lets the creator archive after confirming', async () => {
     serve('member', {
-      '/team/v1/spaces/s1/squads': [squad('q1', 'Mine', 'u-bob'), squad('q2', 'Theirs', 'u-alice')],
+      '/team/v1/spaces/s1/squads?include_archived=true': [squad('q1', 'Mine', 'u-bob'), squad('q2', 'Theirs', 'u-alice'),
+        squad('q3', 'Old', 'u-bob', { archived_at: '2026-10-02T00:00:00Z' })],
       '/team/v1/spaces/s1/employees': [],
     });
     api.del.mockResolvedValue({});
     render(<MemoryRouter><SquadsPage /></MemoryRouter>);
     expect(await screen.findByText('Theirs')).toBeTruthy();
+    expect(screen.queryByText('Old')).toBeNull();
     // 只有自己建的那行有菜单（普通成员）
     expect(screen.getAllByRole('button', { name: 'page.rowMenu' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('radio', { name: /scope.archived/ }));
+    expect(await screen.findByText('Old')).toBeTruthy();
+    expect(screen.queryByText('Mine')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'page.rowMenu' })).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: /scope.mine/ }));
     await waitFor(() => expect(screen.queryByText('Theirs')).toBeNull());
     openMenu('page.rowMenu');
@@ -95,24 +102,49 @@ describe('SquadsPage', () => {
     fireEvent.click(screen.getByText('Mine'));
     expect(navigate).toHaveBeenCalledWith('/team/s1/squads/q1');
   });
+
+  it('shows an explained empty state with a create button when there are no squads', async () => {
+    serve('member', { '/team/v1/spaces/s1/squads?include_archived=true': [], '/team/v1/spaces/s1/employees': [] });
+    render(<MemoryRouter><SquadsPage /></MemoryRouter>);
+    expect(await screen.findByText('page.emptyHint')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'page.new' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'page.new' }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
 });
 
 describe('CreateSquadDialog', () => {
-  it('offers only invokable leaders grouped by owner and creates the squad', async () => {
-    api.post.mockResolvedValue(squad('q9', 'Core', 'u-bob'));
+  it('picks a leader and extra members in the dialog, then adds the members after creating', async () => {
+    api.post.mockImplementation(async (path: string) => (path.endsWith('/squads') ? squad('q9', 'Core', 'u-bob') : {}));
     const onCreated = vi.fn();
     render(<CreateSquadDialog open onOpenChange={() => {}} spaceId="s1" myId="u-bob" onCreated={onCreated}
+      members={[member('alice', 'owner') as SpaceMember]}
       leaders={[emp('e1', 'Mine', 'u-bob'), emp('e2', 'Shared', 'u-alice')]} />);
-    const select = screen.getByLabelText('create.leader');
-    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(
-      ['create.leaderPlaceholder', 'Mine', 'Shared']);
     expect(screen.getByRole('button', { name: 'create.submit' })).toHaveProperty('disabled', true);
     fireEvent.change(screen.getByLabelText('create.name'), { target: { value: ' Core ' } });
-    fireEvent.change(select, { target: { value: 'e2' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'create.leader' }));
+    const leaders = await screen.findByRole('listbox', { name: 'create.leader' });
+    expect(within(leaders).getAllByRole('option').map((o) => o.textContent)).toEqual(['Mine', 'Shared']);
+    expect(within(leaders).getByText('create.myEmployees')).toBeTruthy();
+    fireEvent.click(within(leaders).getByRole('option', { name: 'Shared' }));
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'create.leader' })).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'create.members' }));
+    const extra = await screen.findByRole('listbox', { name: 'create.members' });
+    // 队长不在成员候选里
+    expect(within(extra).getAllByRole('option').map((o) => o.querySelector('.truncate')?.textContent)).toEqual(['ALICE', 'Mine']);
+    fireEvent.click(within(extra).getByRole('option', { name: 'ALICE' }));
+    fireEvent.click(within(extra).getByRole('option', { name: 'Mine' }));
+    fireEvent.keyDown(extra, { key: 'Escape' });
+
     fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
-    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/squads',
-      { name: 'Core', description: '', leader_id: 'e2', avatar: '' });
+    expect(api.post.mock.calls).toEqual([
+      ['/team/v1/spaces/s1/squads', { name: 'Core', description: '', leader_id: 'e2', avatar: '' }],
+      ['/team/v1/squads/q9/members', { member_type: 'member', member_id: 'u-alice', role: '' }],
+      ['/team/v1/squads/q9/members', { member_type: 'employee', member_id: 'e1', role: '' }],
+    ]);
   });
 });
 
@@ -143,10 +175,18 @@ describe('SquadDetailPage', () => {
     renderIt();
     const leader = await screen.findByRole('listitem', { name: 'Lead' });
     expect(within(leader).getByText('members.leader')).toBeTruthy();
-    expect(within(leader).queryByRole('button', { name: 'members.removeOf' })).toBeNull();
+    // 队长没填角色时是「添加角色」链接，不是占位
+    expect(within(leader).getByRole('button', { name: 'members.roleLabel' }).textContent).toBe('members.roleEmpty');
+    openMenu('members.menu', within(leader));
+    expect(await screen.findByRole('menuitem', { name: 'members.viewEmployee' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'members.remove' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'members.makeLeader' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     const worker = screen.getByRole('listitem', { name: 'Worker' });
     expect(within(worker).getByText('status.working')).toBeTruthy();
-    expect(within(worker).getByText('CHIP-3 Fix')).toBeTruthy();
+    expect(within(worker).getByText('CHIP-3')).toBeTruthy();
+    expect(within(worker).getByText('Fix')).toBeTruthy();
 
     fireEvent.click(within(worker).getByRole('button', { name: 'members.roleLabel' }));
     const input = within(worker).getByRole('textbox', { name: 'members.roleLabel' });
@@ -155,9 +195,17 @@ describe('SquadDetailPage', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/squads/q1/members/employee/e-w',
       { role: 'backend' }));
 
-    fireEvent.click(within(worker).getByRole('button', { name: 'members.makeLeaderOf' }));
+    openMenu('members.menu', within(worker));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'members.makeLeader' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/squads/q1', { leader_id: 'e-w' }));
-    fireEvent.click(within(worker).getByRole('button', { name: 'members.removeOf' }));
+    // 移出要先确认：取消就不删
+    confirm.mockResolvedValueOnce(false);
+    openMenu('members.menu', within(worker));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'members.remove' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'members.removeTitle' })));
+    expect(api.del).not.toHaveBeenCalled();
+    openMenu('members.menu', within(worker));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'members.remove' }));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/squads/q1/members/employee/e-w'));
 
     // 添加成员：已在队里的不出现，调用不了的私有员工不出现（普通成员）

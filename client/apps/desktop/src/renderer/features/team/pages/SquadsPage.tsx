@@ -1,9 +1,11 @@
 /**
- * 小队列表（照 Multica squads-page）：小队（头像 + 名称 + 描述）| 队长 | 成员 | 创建者 | 创建时间，
- * 「我的 / 全部」切换，新建小队，行菜单归档（创建者与 owner/admin）。收到 `squad:*` / `reset` 重取。
+ * 小队列表（照 Multica squads-page）：页头照 Solo 自动化页（图标 + 标题 + 共 N 个 + 深色「新建小队」），
+ * 「我的 / 全部 / 已归档」切换，表格放在设置卡片同款底上：小队（头像 + 名称 + 描述）| 队长 | 成员（头像叠放 + N 人）|
+ * 创建者 | 创建时间；页面窄时收起创建者、创建时间两列。没有小队时是带说明的空状态。行菜单归档（创建者与 owner/admin）。
+ * 收到 `squad:*` / `reset` 重取。
  */
-import { MoreHorizontal, Plus } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Archive, MoreHorizontal, Plus, Users } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -16,6 +18,9 @@ import { toast } from '@/lib/toast';
 import { teamApi } from '../api';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
+import { EmptyState } from '../inbox/EmptyState';
+import { IssueCatalogProvider } from '../issues/catalog';
+import { ActorAvatar } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { CreateSquadDialog } from '../squads/CreateSquadDialog';
 import { SquadAvatar } from '../squads/SquadAvatar';
@@ -24,20 +29,32 @@ import {
   squadErrorText,
   squadPath,
   squadsPath,
+  SQUAD_CARD,
   useEmployees,
   useSquadViewer,
   wireable,
   type Squad,
 } from '../squads/squadData';
 
-type Scope = 'mine' | 'all';
+type Scope = 'mine' | 'all' | 'archived';
+
+/** 表格宽度不到这个数时收起「创建者」「创建时间」（900 宽窗口、侧栏展开时） */
+const SHOW_META_WIDTH = 720;
 
 export function SquadsPage() {
+  const spaceId = useTeamSpaceId();
+  return (
+    <IssueCatalogProvider spaceId={spaceId}>
+      <SquadsList spaceId={spaceId} />
+    </IssueCatalogProvider>
+  );
+}
+
+function SquadsList({ spaceId }: { spaceId: string }) {
   const { t, i18n } = useTranslation('teamSquads');
   const { confirm } = useConfirmDialog();
   const navigate = useNavigate();
-  const spaceId = useTeamSpaceId();
-  const { myId, isAdmin } = useSquadViewer(spaceId);
+  const { myId, isAdmin, members } = useSquadViewer(spaceId);
   const employees = useEmployees(spaceId);
   const [squads, setSquads] = useState<Squad[] | null>(null);
   const [scope, setScope] = useState<Scope>('all');
@@ -45,7 +62,7 @@ export function SquadsPage() {
 
   const load = useCallback(() => {
     teamApi
-      .get<Squad[]>(squadsPath(spaceId))
+      .get<Squad[]>(`${squadsPath(spaceId)}?include_archived=true`)
       .then((rows) => setSquads(Array.isArray(rows) ? rows : []))
       .catch((error) => {
         setSquads([]);
@@ -57,9 +74,26 @@ export function SquadsPage() {
     if (e.type === 'reset' || (e.type.startsWith('squad:') && e.space_id === spaceId)) load();
   });
 
-  const all = squads ?? [];
-  const mine = useMemo(() => all.filter((s) => myId && s.creator_id === myId), [all, myId]);
-  const rows = scope === 'mine' ? mine : all;
+  const lists = useMemo(() => {
+    const all = (squads ?? []).filter((s) => !s.archived_at);
+    return {
+      all,
+      mine: all.filter((s) => myId && s.creator_id === myId),
+      archived: (squads ?? []).filter((s) => s.archived_at),
+    };
+  }, [squads, myId]);
+  const rows = lists[scope];
+  const none = squads !== null && lists.all.length === 0 && lists.archived.length === 0;
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(Number.POSITIVE_INFINITY);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [none]);
+  const showMeta = width >= SHOW_META_WIDTH;
 
   const archive = async (squad: Squad) => {
     const ok = await confirm({
@@ -78,111 +112,158 @@ export function SquadsPage() {
     }
   };
 
+  const newButton = (size: 'sm' | 'md') => (
+    <Button variant="cta" size={size} compact onClick={() => setCreating(true)}>
+      <Plus className="h-3.5 w-3.5" />
+      {t('page.new')}
+    </Button>
+  );
+  const th = 'whitespace-nowrap px-3 py-2 font-normal';
+
   return (
     <TeamPage
       title={t('page.title')}
-      actions={(
-        <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
-          <Plus size={14} className="mr-1" />
-          {t('page.new')}
-        </Button>
-      )}
+      icon={Users}
+      count={squads !== null ? t('page.count', { count: lists.all.length }) : undefined}
+      actions={!none && newButton('md')}
     >
-      <div className="flex flex-col gap-3 p-4">
-        <SegmentedControl
-          aria-label={t('page.scope')}
-          value={scope}
-          onValueChange={setScope}
-          options={[
-            { value: 'mine', label: `${t('scope.mine')} ${mine.length}` },
-            { value: 'all', label: `${t('scope.all')} ${all.length}` },
-          ]}
-          className="self-start"
-        />
-        {squads !== null && rows.length === 0 ? (
-          <p className="py-10 text-center text-13 text-muted-foreground">{t('page.empty')}</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-[var(--border-default)] text-left text-12 text-muted-foreground">
-                  <th className="py-2 pr-2 font-normal">{t('table.name')}</th>
-                  <th className="py-2 pr-2 font-normal">{t('table.leader')}</th>
-                  <th className="py-2 pr-2 font-normal">{t('table.members')}</th>
-                  <th className="py-2 pr-2 font-normal">{t('table.creator')}</th>
-                  <th className="py-2 pr-2 font-normal">{t('table.created')}</th>
-                  <th className="w-10" />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((s) => {
-                  const canManage = isAdmin || s.creator_id === myId;
-                  return (
-                    <tr key={s.id} className="cursor-pointer border-b border-[var(--border-default)] hover:bg-[var(--surface-hover)]"
-                      onClick={() => navigate(teamPath(spaceId, `squads/${s.id}`))}>
-                      <td className="py-2 pr-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <SquadAvatar avatar={s.avatar} name={s.name} size={28} />
-                          <div className="min-w-0">
-                            <div className="truncate text-13 font-medium">{s.name}</div>
-                            {s.description && (
-                              <div className="truncate text-12 text-muted-foreground">{s.description}</div>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-                      <td className="py-2 pr-2">
-                        <div className="flex items-center gap-1.5 text-13">
-                          <SquadAvatar avatar={s.leader_avatar} name={s.leader_name} size={20} />
-                          <span className="truncate">{s.leader_name}</span>
-                        </div>
-                      </td>
-                      <td className="py-2 pr-2">
-                        <div className="flex items-center gap-1" title={s.member_preview.map((m) => m.name).join(', ')}>
-                          {s.member_preview.map((m) => (
-                            <SquadAvatar key={`${m.member_type}:${m.member_id}`} avatar={m.avatar} name={m.name} size={20} />
-                          ))}
-                          <span className="ml-1 text-12 text-muted-foreground">{s.member_count}</span>
-                        </div>
-                      </td>
-                      <td className="py-2 pr-2 text-13">{s.creator_name}</td>
-                      <td className="py-2 pr-2 text-12 text-muted-foreground">{formatDate(s.created_at, i18n.language)}</td>
-                      <td className="py-2 text-right" onClick={(e) => e.stopPropagation()}>
-                        {canManage && (
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button size="xs" variant="secondary" tone="quiet" compact
-                                aria-label={t('page.rowMenu', { name: s.name })}>
-                                <MoreHorizontal size={14} />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive(s)}>
-                                {t('archive.action')}
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        )}
-                      </td>
+      {none ? (
+        <EmptyState icon={Users} title={t('page.empty')} hint={t('page.emptyHint')} action={newButton('sm')} />
+      ) : (
+        <div className="flex flex-col gap-3 px-6 py-4">
+          <SegmentedControl<Scope>
+            aria-label={t('page.scope')}
+            value={scope}
+            height={28}
+            optionHeight={24}
+            onValueChange={setScope}
+            options={(['mine', 'all', 'archived'] as Scope[]).map((s) => ({
+              value: s,
+              label: `${t(`scope.${s}`)} ${lists[s].length}`,
+            }))}
+            className="self-start"
+          />
+          <div ref={boxRef} className={`${SQUAD_CARD} overflow-hidden`}>
+            {squads !== null && rows.length === 0 ? (
+              scope === 'archived' ? (
+                <EmptyState icon={Archive} title={t('page.archivedEmpty')} />
+              ) : (
+                <p className="px-4 py-10 text-center text-13 text-[var(--text-secondary)]">{t('page.mineEmpty')}</p>
+              )
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-13">
+                  <thead>
+                    <tr className="border-b border-[var(--settings-theme-card-border)] text-left text-12 text-[var(--text-secondary)]">
+                      <th className={`${th} pl-4`}>{t('table.name')}</th>
+                      <th className={th}>{t('table.leader')}</th>
+                      <th className={th}>{t('table.members')}</th>
+                      {showMeta && <th className={th}>{t('table.creator')}</th>}
+                      {showMeta && <th className={th}>{t('table.created')}</th>}
+                      <th className="w-10" />
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  </thead>
+                  <tbody>
+                    {rows.map((s) => {
+                      const canManage = !s.archived_at && (isAdmin || s.creator_id === myId);
+                      return (
+                        <tr
+                          key={s.id}
+                          className="cursor-pointer border-b border-[var(--settings-theme-card-border)] last:border-0 hover:bg-[var(--surface-hover)]"
+                          onClick={() => navigate(teamPath(spaceId, `squads/${s.id}`))}
+                        >
+                          <td className="w-full max-w-0 py-2.5 pl-4 pr-3">
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <SquadAvatar avatar={s.avatar} name={s.name} size={28} />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate font-medium text-[var(--text-primary)]">{s.name}</span>
+                                  {s.archived_at && (
+                                    <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1 text-[10px] text-[var(--text-tertiary)]">
+                                      {t('detail.archived')}
+                                    </span>
+                                  )}
+                                </div>
+                                {s.description && (
+                                  <div className="truncate text-12 text-[var(--text-secondary)]">{s.description}</div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-3">
+                            <span className="flex max-w-44 items-center gap-1.5">
+                              <ActorAvatar name={s.leader_name} type="employee" id={s.leader_id} className="h-5 w-5 text-10" />
+                              <span className="truncate">{s.leader_name}</span>
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-3">
+                            <MemberStack squad={s} label={t('table.memberCount', { count: s.member_count })} />
+                          </td>
+                          {showMeta && <td className="whitespace-nowrap px-3">{s.creator_name}</td>}
+                          {showMeta && (
+                            <td className="whitespace-nowrap px-3 text-[var(--text-secondary)]">
+                              {formatDate(s.created_at, i18n.language)}
+                            </td>
+                          )}
+                          <td className="pr-2 text-right" onClick={(e) => e.stopPropagation()}>
+                            {canManage && (
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button size="xs" variant="secondary" tone="quiet" compact
+                                    aria-label={t('page.rowMenu', { name: s.name })}>
+                                    <MoreHorizontal size={14} />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive(s)}>
+                                    {t('archive.action')}
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
       <CreateSquadDialog
         open={creating}
         onOpenChange={setCreating}
         spaceId={spaceId}
         myId={myId}
         leaders={wireable(employees, isAdmin)}
+        members={members}
         onCreated={(squad) => {
           toast.success(t('create.created'));
           navigate(teamPath(spaceId, `squads/${squad.id}`));
         }}
       />
     </TeamPage>
+  );
+}
+
+/** 成员列：前三个头像叠放，后面写「N 人」；悬停看全部名字。 */
+function MemberStack({ squad, label }: { squad: Squad; label: string }) {
+  return (
+    <span className="flex items-center gap-2" title={squad.member_preview.map((m) => m.name).join('、')}>
+      <span className="flex items-center -space-x-1.5">
+        {squad.member_preview.map((m) => (
+          <ActorAvatar
+            key={`${m.member_type}:${m.member_id}`}
+            name={m.name}
+            type={m.member_type}
+            id={m.member_id}
+            className="h-5 w-5 text-10 ring-2 ring-[var(--settings-theme-card-bg)]"
+          />
+        ))}
+      </span>
+      <span className="text-12 text-[var(--text-secondary)]">{label}</span>
+    </span>
   );
 }

@@ -10,8 +10,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
+import { DialogHeader } from '../issues/DialogHeader';
+import { ActorAvatar } from '../issues/pickers';
 import type { SpaceMember } from '../spaces/useSpace';
-import { SquadAvatar } from './SquadAvatar';
 import type { SquadMemberType, TeamEmployeeLite } from './squadData';
 
 interface Candidate {
@@ -76,7 +77,7 @@ export function AddSquadMemberDialog({
             className={cn('flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-13 hover:bg-[var(--surface-hover)]',
               picked?.id === c.id && picked.type === c.type && 'bg-[var(--surface-hover)]')}
             onClick={() => setPicked(c)}>
-            <SquadAvatar avatar={c.avatar} name={c.name} size={20} />
+            <ActorAvatar name={c.name} type={c.type} id={c.id} className="h-5 w-5 text-10" />
             <span className="truncate">{c.name}</span>
           </li>
         ))}
@@ -92,12 +93,12 @@ export function AddSquadMemberDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
         <Dialog.Content
-          className="modal-panel fixed inset-0 z-[10000] m-auto h-fit w-[440px] max-w-[calc(100vw-32px)] p-5"
+          className="modal-panel fixed inset-0 z-[10000] m-auto h-fit w-[440px] max-w-[calc(100vw-32px)]"
           style={WINDOW_NO_DRAG_STYLE}
+          aria-describedby={undefined}
         >
-          <Dialog.Title className="text-lg font-medium">{t('addMember.title')}</Dialog.Title>
-          <Dialog.Description className="mt-1 text-13 text-muted-foreground">{t('addMember.description')}</Dialog.Description>
-          <div className="mt-4 flex flex-col gap-3">
+          <DialogHeader title={t('addMember.title')} subtitle={t('addMember.description')} />
+          <div className="flex flex-col gap-3 px-6 pb-5 pt-2">
             <Input value={q} onChange={setQ} placeholder={t('addMember.search')} ariaLabel={t('addMember.search')} autoFocus />
             <div className="max-h-64 overflow-auto rounded-lg border border-[var(--border-default)] p-1">
               {section(t('addMember.members'), humans)}
@@ -109,8 +110,8 @@ export function AddSquadMemberDialog({
             <Input value={role} onChange={setRole} placeholder={t('addMember.rolePlaceholder')}
               ariaLabel={t('addMember.role')} maxLength={256} />
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
-              <Button type="button" variant="primary" disabled={!picked || busy} loading={busy} onClick={() => void submit()}>
+              <Button type="button" variant="secondary" size="md" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
+              <Button type="button" variant="cta" size="md" disabled={!picked || busy} loading={busy} onClick={() => void submit()}>
                 {t('addMember.add')}
               </Button>
             </div>

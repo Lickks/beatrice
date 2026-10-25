@@ -1,6 +1,9 @@
 /**
- * 小队 / 成员头像：data: 或 http(s) 图片直接显示，其余当作 emoji / 文字，空的取名字首字。
+ * 小队头像：data: 或 http(s) 图片直接显示，其余当作 emoji / 文字，没设时是人群图标（照 Multica）。
+ * 成员 / 数字员工的头像用 issues/pickers 的 ActorAvatar。
  */
+import { Users } from 'lucide-react';
+
 import { cn } from '@/lib/utils';
 
 export function SquadAvatar({ avatar, name, size = 24, className }: {
@@ -13,11 +16,11 @@ export function SquadAvatar({ avatar, name, size = 24, className }: {
     className);
   const style = { width: size, height: size, fontSize: Math.round(size * 0.5) };
   if (/^(data:image\/|https?:\/\/)/.test(avatar)) {
-    return <img src={avatar} alt="" className={cn(box, 'object-cover')} style={style} />;
+    return <img src={avatar} alt="" title={name} className={cn(box, 'object-cover')} style={style} />;
   }
   return (
-    <span className={cn(box, 'text-[var(--text-secondary)]')} style={style} aria-hidden>
-      {avatar || name.trim().slice(0, 1).toUpperCase()}
+    <span className={cn(box, 'text-[var(--text-secondary)]')} style={style} title={name} aria-hidden>
+      {avatar || <Users size={Math.round(size * 0.55)} strokeWidth={1.75} />}
     </span>
   );
 }

@@ -3,19 +3,27 @@
     "title": "小队",
     "new": "新建小队",
     "scope": "范围",
-    "empty": "暂无小队。",
-    "rowMenu": "{{name}} 的操作"
+    "empty": "还没有小队",
+    "rowMenu": "{{name}} 的操作",
+    "emptyHint": "小队由一名队长数字员工协调成员，任务分配给小队后由队长决定交给谁。",
+    "count_one": "共 {{count}} 个",
+    "count_other": "共 {{count}} 个",
+    "archivedEmpty": "没有已归档的小队",
+    "mineEmpty": "你还没有创建小队。"
   },
   "scope": {
     "mine": "我的",
-    "all": "全部"
+    "all": "全部",
+    "archived": "已归档"
   },
   "table": {
     "name": "小队",
     "leader": "队长",
     "members": "成员",
     "creator": "创建者",
-    "created": "创建时间"
+    "created": "创建时间",
+    "memberCount_one": "{{count}} 人",
+    "memberCount_other": "{{count}} 人"
   },
   "archive": {
     "action": "归档",
@@ -39,7 +47,11 @@
     "myEmployees": "我的数字员工",
     "spaceEmployees": "团队空间数字员工",
     "submit": "创建小队",
-    "created": "小队已创建"
+    "created": "小队已创建",
+    "members": "成员（可选）",
+    "membersHint": "可以一次选多个，建好后也能在详情里增减。",
+    "membersPlaceholder": "选择团队空间成员或数字员工",
+    "memberFailed": "没能把 {{name}} 加进小队：{{error}}"
   },
   "common": {
     "cancel": "取消",
@@ -61,15 +73,19 @@
     "count_other": "该小队有 {{count}} 名成员",
     "add": "添加成员",
     "leader": "队长",
-    "roleEmpty": "添加角色…",
+    "roleEmpty": "添加角色",
     "rolePlaceholder": "角色（例如：审查者）",
     "roleLabel": "{{name}} 的角色",
     "moreIssues": "还有 {{count}} 个",
     "lastActive": "最近活跃 {{time}}",
-    "makeLeader": "设为小队负责人",
-    "makeLeaderOf": "把 {{name}} 设为小队负责人",
-    "remove": "从小队移除",
-    "removeOf": "把 {{name}} 从小队移除"
+    "makeLeader": "设为队长",
+    "remove": "移出小队",
+    "createEmployee": "新建数字员工",
+    "menu": "{{name}} 的操作",
+    "viewEmployee": "查看数字员工",
+    "removeTitle": "把 {{name}} 移出小队？",
+    "removeDescription": "{{name}} 不再收到「{{squad}}」队长派来的任务，之后可以重新添加。",
+    "removeConfirm": "移出"
   },
   "memberType": {
     "employee": "数字员工",
@@ -93,7 +109,8 @@
     "updated": "更新时间",
     "description": "描述",
     "descriptionEmpty": "添加描述",
-    "descriptionPlaceholder": "这个小队负责什么？"
+    "descriptionPlaceholder": "这个小队负责什么？",
+    "changeAvatar": "更换头像"
   },
   "tabs": {
     "members": "成员",

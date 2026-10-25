@@ -3,19 +3,27 @@
     "title": "小隊",
     "new": "新建小隊",
     "scope": "範圍",
-    "empty": "暫無小隊。",
-    "rowMenu": "{{name}} 的操作"
+    "empty": "還沒有小隊",
+    "rowMenu": "{{name}} 的操作",
+    "emptyHint": "小隊由一名隊長數字員工協調成員，任務分配給小隊後由隊長決定交給誰。",
+    "count_one": "共 {{count}} 個",
+    "count_other": "共 {{count}} 個",
+    "archivedEmpty": "沒有已歸檔的小隊",
+    "mineEmpty": "你還沒有創建小隊。"
   },
   "scope": {
     "mine": "我的",
-    "all": "全部"
+    "all": "全部",
+    "archived": "已歸檔"
   },
   "table": {
     "name": "小隊",
     "leader": "隊長",
     "members": "成員",
     "creator": "創建者",
-    "created": "創建時間"
+    "created": "創建時間",
+    "memberCount_one": "{{count}} 人",
+    "memberCount_other": "{{count}} 人"
   },
   "archive": {
     "action": "歸檔",
@@ -39,7 +47,11 @@
     "myEmployees": "我的數字員工",
     "spaceEmployees": "團隊空間數字員工",
     "submit": "創建小隊",
-    "created": "小隊已創建"
+    "created": "小隊已創建",
+    "members": "成員（可選）",
+    "membersHint": "可以一次選多個，建好後也能在詳情裡增減。",
+    "membersPlaceholder": "選擇團隊空間成員或數字員工",
+    "memberFailed": "沒能把 {{name}} 加進小隊：{{error}}"
   },
   "common": {
     "cancel": "取消",
@@ -61,15 +73,19 @@
     "count_other": "該小隊有 {{count}} 名成員",
     "add": "添加成員",
     "leader": "隊長",
-    "roleEmpty": "添加角色…",
+    "roleEmpty": "添加角色",
     "rolePlaceholder": "角色（例如：審查者）",
     "roleLabel": "{{name}} 的角色",
     "moreIssues": "還有 {{count}} 個",
     "lastActive": "最近活躍 {{time}}",
-    "makeLeader": "設為小隊負責人",
-    "makeLeaderOf": "把 {{name}} 設為小隊負責人",
-    "remove": "從小隊移除",
-    "removeOf": "把 {{name}} 從小隊移除"
+    "makeLeader": "設為隊長",
+    "remove": "移出小隊",
+    "createEmployee": "新建數字員工",
+    "menu": "{{name}} 的操作",
+    "viewEmployee": "查看數字員工",
+    "removeTitle": "把 {{name}} 移出小隊？",
+    "removeDescription": "{{name}} 不再收到「{{squad}}」隊長派來的任務，之後可以重新添加。",
+    "removeConfirm": "移出"
   },
   "memberType": {
     "employee": "數字員工",
@@ -93,7 +109,8 @@
     "updated": "更新時間",
     "description": "描述",
     "descriptionEmpty": "添加描述",
-    "descriptionPlaceholder": "這個小隊負責什麼？"
+    "descriptionPlaceholder": "這個小隊負責什麼？",
+    "changeAvatar": "更換頭像"
   },
   "tabs": {
     "members": "成員",

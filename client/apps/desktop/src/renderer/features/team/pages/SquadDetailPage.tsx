@@ -1,11 +1,15 @@
 /**
- * 小队详情（照 Multica squad-detail-page）：左侧属性（队长 / 成员 / 创建者 / 时间、描述、归档），
- * 右侧页签「成员 | 指引」。名称可直接改。收到本小队的 `squad:*`、`run:*`、`employee:*` 或 `reset` 重取。
+ * 小队详情（照 Multica squad-detail-page）：页头「小队 › 名称」，右侧危险色「归档」。
+ * 左侧一张卡片：48px 头像（可换）、名称（点了就地改）、描述（点了就地改），分隔线下是队长 / 成员 / 创建者 / 时间；
+ * 右侧一张卡片，页签「成员 | 指引」。宽度不够时两张卡片上下排。
+ * 收到本小队的 `squad:*`、`run:*`、`employee:*` 或 `reset` 重取。
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Archive, ChevronRight } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 
+import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Textarea } from '@/components/ui/input';
@@ -15,11 +19,14 @@ import { cn } from '@/lib/utils';
 import { teamApi } from '../api';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
+import { IssueCatalogProvider } from '../issues/catalog';
+import { ActorAvatar } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
-import { SquadAvatar } from '../squads/SquadAvatar';
+import { readAvatarFile, SquadAvatar } from '../squads/SquadAvatar';
 import { SquadMembersTab } from '../squads/SquadMembersTab';
 import {
   formatDate,
+  SQUAD_CARD,
   squadErrorText,
   squadPath,
   useEmployees,
@@ -35,10 +42,10 @@ type Tab = 'members' | 'instructions';
 
 function Prop({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-center gap-2 py-1 text-13">
-      <span className="w-20 shrink-0 text-muted-foreground">{label}</span>
-      <span className="min-w-0 flex-1 truncate">{children}</span>
-    </div>
+    <>
+      <dt className="py-1 text-[var(--text-secondary)]">{label}</dt>
+      <dd className="flex min-w-0 items-center gap-1.5 py-1 text-[var(--text-primary)]">{children}</dd>
+    </>
   );
 }
 
@@ -50,11 +57,12 @@ function InlineName({ value, editable, label, onSave }: {
   onSave: (name: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const text = 'text-lg font-semibold leading-tight text-[var(--msg-assistant-text)]';
   if (!editable || draft === null) {
     return editable ? (
-      <button type="button" className="truncate text-left hover:underline" aria-label={label}
-        onClick={() => setDraft(value)}>{value}</button>
-    ) : <span className="truncate">{value}</span>;
+      <button type="button" aria-label={label} onClick={() => setDraft(value)}
+        className={cn(text, '-mx-1 self-start rounded px-1 text-left hover:bg-[var(--surface-hover)]')}>{value}</button>
+    ) : <span className={text}>{value}</span>;
   }
   const commit = () => {
     if (draft.trim() && draft.trim() !== value) onSave(draft.trim());
@@ -62,20 +70,28 @@ function InlineName({ value, editable, label, onSave }: {
   };
   return (
     <input autoFocus aria-label={label} value={draft} maxLength={128}
-      className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-[var(--surface-elevated)] px-1.5 text-sm"
+      className={cn(text, 'w-full rounded border border-[var(--border-default)] bg-[var(--surface-elevated)] px-1 outline-none')}
       onChange={(e) => setDraft(e.target.value)} onBlur={commit}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') commit();
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit();
         if (e.key === 'Escape') setDraft(null);
       }} />
   );
 }
 
 export function SquadDetailPage() {
+  const spaceId = useTeamSpaceId();
+  return (
+    <IssueCatalogProvider spaceId={spaceId}>
+      <SquadDetail spaceId={spaceId} />
+    </IssueCatalogProvider>
+  );
+}
+
+function SquadDetail({ spaceId }: { spaceId: string }) {
   const { t, i18n } = useTranslation('teamSquads');
   const { confirm } = useConfirmDialog();
   const navigate = useNavigate();
-  const spaceId = useTeamSpaceId();
   const squadId = useParams<{ squadId: string }>().squadId ?? '';
   const { isAdmin, members: spaceMembers } = useSquadViewer(spaceId);
   const employees = useEmployees(spaceId);
@@ -86,6 +102,7 @@ export function SquadDetailPage() {
   const [tab, setTab] = useState<Tab>('members');
   const [descDraft, setDescDraft] = useState<string | null>(null);
   const [instructions, setInstructions] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const base = squadPath(squadId);
   const loadStatus = useCallback(() => {
@@ -109,10 +126,21 @@ export function SquadDetailPage() {
     else if ((e.type.startsWith('run:') || e.type.startsWith('employee:')) && e.space_id === spaceId) loadStatus();
   });
 
+  const crumb = (leaf?: ReactNode) => (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <button type="button" className="shrink-0 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+        style={WINDOW_NO_DRAG_STYLE} onClick={() => navigate(teamPath(spaceId, 'squads'))}>
+        {t('page.title')}
+      </button>
+      {leaf && <ChevronRight size={14} className="shrink-0 text-[var(--text-tertiary)]" />}
+      {leaf}
+    </span>
+  );
+
   if (missing) {
-    return <TeamPage title={t('page.title')}><p className="p-6 text-13 text-muted-foreground">{t('detail.notFound')}</p></TeamPage>;
+    return <TeamPage title={crumb()}><p className="p-6 text-13 text-[var(--text-secondary)]">{t('detail.notFound')}</p></TeamPage>;
   }
-  if (!squad) return <TeamPage title={t('page.title')} />;
+  if (!squad) return <TeamPage title={crumb()} />;
 
   const canManage = Boolean(squad.can_manage) && !squad.archived_at;
   const dirty = instructions !== null && instructions !== squad.instructions;
@@ -142,6 +170,16 @@ export function SquadDetailPage() {
     if (ok && await run(() => teamApi.del(base), t('archive.success'))) navigate(teamPath(spaceId, 'squads'));
   };
 
+  const remove = async (m: SquadMember) => {
+    const ok = await confirm({
+      title: t('members.removeTitle', { name: m.name }),
+      description: t('members.removeDescription', { name: m.name, squad: squad.name }),
+      confirmText: t('members.removeConfirm'),
+      confirmVariant: 'destructive',
+    });
+    if (ok) await run(() => teamApi.del(memberPath(m)), t('toasts.memberRemoved'));
+  };
+
   const switchTab = async (next: Tab) => {
     if (next === tab) return;
     if (dirty && !(await confirm({
@@ -153,96 +191,136 @@ export function SquadDetailPage() {
   };
 
   return (
-    <TeamPage title={(
-      <span className="flex min-w-0 items-center gap-2">
-        <SquadAvatar avatar={squad.avatar} name={squad.name} size={22} />
-        <InlineName value={squad.name} editable={canManage} label={t('detail.rename')}
-          onSave={(name) => void patch({ name }, t('detail.saved'))} />
-        {squad.archived_at && <span className="rounded bg-[var(--surface-chip)] px-1.5 text-11">{t('detail.archived')}</span>}
-      </span>
-    )}>
-      <div className="flex h-full min-h-0">
-        <aside className="w-[280px] shrink-0 overflow-auto border-r border-[var(--border-default)] p-4">
-          <div className="mb-2 text-12 font-medium text-muted-foreground">{t('detail.details')}</div>
-          <Prop label={t('detail.leader')}>
-            <span className="inline-flex items-center gap-1.5">
-              <SquadAvatar avatar={squad.leader_avatar} name={squad.leader_name} size={18} />
-              {squad.leader_name}
-            </span>
-          </Prop>
-          <Prop label={t('detail.members')}>{squad.member_count}</Prop>
-          <Prop label={t('detail.creator')}>{squad.creator_name}</Prop>
-          <Prop label={t('detail.created')}>{formatDate(squad.created_at, i18n.language)}</Prop>
-          <Prop label={t('detail.updated')}>{formatDate(squad.updated_at, i18n.language)}</Prop>
-          <div className="mb-1 mt-4 text-12 font-medium text-muted-foreground">{t('detail.description')}</div>
-          {descDraft === null ? (
-            <button type="button" disabled={!canManage} onClick={() => setDescDraft(squad.description)}
-              className={cn('w-full whitespace-pre-wrap rounded-md p-1.5 text-left text-13',
-                canManage && 'hover:bg-[var(--surface-hover)]', !squad.description && 'text-[var(--text-placeholder)]')}>
-              {squad.description || t('detail.descriptionEmpty')}
-            </button>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <Textarea rows={4} autoFocus value={descDraft} onChange={setDescDraft} aria-label={t('detail.description')}
-                placeholder={t('detail.descriptionPlaceholder')} />
-              <div className="flex justify-end gap-2">
-                <Button size="xs" variant="secondary" onClick={() => setDescDraft(null)}>{t('common.cancel')}</Button>
-                <Button size="xs" variant="primary" onClick={() => void patch({ description: descDraft }, t('detail.saved'))
-                  .then((ok) => ok && setDescDraft(null))}>
-                  {t('common.save')}
-                </Button>
-              </div>
+    <TeamPage
+      title={crumb(
+        <>
+          <SquadAvatar avatar={squad.avatar} name={squad.name} size={18} />
+          <span className="truncate">{squad.name}</span>
+          {squad.archived_at && (
+            <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1.5 text-11 font-normal">{t('detail.archived')}</span>
+          )}
+        </>,
+      )}
+      actions={canManage && (
+        <Button size="sm" variant="secondary" tone="danger" compact onClick={() => void archive()}>
+          <Archive size={14} />
+          {t('archive.action')}
+        </Button>
+      )}
+    >
+      <div className="flex min-h-full flex-col gap-4 p-4 lg:h-full lg:flex-row lg:p-6">
+        <aside className={cn(SQUAD_CARD, 'flex shrink-0 flex-col lg:w-[300px] lg:overflow-y-auto')}>
+          <div className="flex flex-col gap-3 border-b border-[var(--settings-theme-card-border)] p-5">
+            {canManage ? (
+              <>
+                <button type="button" className="self-start rounded-lg" aria-label={t('detail.changeAvatar')}
+                  title={t('detail.changeAvatar')} onClick={() => fileRef.current?.click()}>
+                  <SquadAvatar avatar={squad.avatar} name={squad.name} size={48} className="rounded-lg" />
+                </button>
+                <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) {
+                    void readAvatarFile(file)
+                      .then((avatar) => patch({ avatar }, t('detail.saved')))
+                      .catch(() => toast.error(t('errors.avatar')));
+                  }
+                }} />
+              </>
+            ) : (
+              <SquadAvatar avatar={squad.avatar} name={squad.name} size={48} className="rounded-lg" />
+            )}
+            <div className="flex min-w-0 flex-col gap-1">
+              <InlineName value={squad.name} editable={canManage} label={t('detail.rename')}
+                onSave={(name) => void patch({ name }, t('detail.saved'))} />
+              {descDraft === null ? (
+                canManage ? (
+                  <button type="button" aria-label={t('detail.description')} onClick={() => setDescDraft(squad.description)}
+                    className={cn('-mx-1 self-start whitespace-pre-wrap rounded px-1 text-left text-13 hover:bg-[var(--surface-hover)]',
+                      squad.description ? 'text-[var(--text-secondary)]' : 'text-[var(--text-tertiary)]')}>
+                    {squad.description || t('detail.descriptionEmpty')}
+                  </button>
+                ) : squad.description ? (
+                  <p className="whitespace-pre-wrap text-13 text-[var(--text-secondary)]">{squad.description}</p>
+                ) : null
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <Textarea rows={4} autoFocus value={descDraft} onChange={setDescDraft} aria-label={t('detail.description')}
+                    placeholder={t('detail.descriptionPlaceholder')} />
+                  <div className="flex justify-end gap-2">
+                    <Button size="xs" variant="secondary" onClick={() => setDescDraft(null)}>{t('common.cancel')}</Button>
+                    <Button size="xs" variant="cta" onClick={() => void patch({ description: descDraft }, t('detail.saved'))
+                      .then((ok) => ok && setDescDraft(null))}>
+                      {t('common.save')}
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-          {canManage && (
-            <Button className="mt-6 w-full" size="sm" variant="secondary" tone="danger" onClick={() => void archive()}>
-              {t('archive.action')}
-            </Button>
-          )}
+          </div>
+          <div className="px-5 py-4">
+            <div className="mb-1 text-11 font-medium text-[var(--text-tertiary)]">{t('detail.details')}</div>
+            <dl className="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-2 text-13">
+              <Prop label={t('detail.leader')}>
+                <ActorAvatar name={squad.leader_name} type="employee" id={squad.leader_id} className="h-5 w-5 text-10" />
+                <span className="truncate">{squad.leader_name}</span>
+              </Prop>
+              <Prop label={t('detail.members')}>{squad.member_count}</Prop>
+              <Prop label={t('detail.creator')}>
+                <ActorAvatar name={squad.creator_name} className="h-5 w-5 text-10" />
+                <span className="truncate">{squad.creator_name}</span>
+              </Prop>
+              <Prop label={t('detail.created')}>{formatDate(squad.created_at, i18n.language)}</Prop>
+              <Prop label={t('detail.updated')}>{formatDate(squad.updated_at, i18n.language)}</Prop>
+            </dl>
+          </div>
         </aside>
-        <div className="min-w-0 flex-1 overflow-auto p-4">
-          <div role="tablist" className="mb-4 flex gap-4 border-b border-[var(--border-default)]">
+        <section className={cn(SQUAD_CARD, 'flex min-w-0 flex-1 flex-col lg:min-h-0')}>
+          <div role="tablist" className="flex shrink-0 gap-5 border-b border-[var(--settings-theme-card-border)] px-5 pt-3">
             {(['members', 'instructions'] as const).map((k) => (
               <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => void switchTab(k)}
-                className={cn('-mb-px border-b-2 pb-2 text-13', tab === k
-                  ? 'border-[var(--text-primary)] font-medium' : 'border-transparent text-muted-foreground')}>
+                className={cn('-mb-px border-b-2 pb-2.5 text-13', tab === k
+                  ? 'border-[var(--text-primary)] font-medium text-[var(--text-primary)]'
+                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]')}>
                 {t(`tabs.${k}`)}
               </button>
             ))}
           </div>
-          {tab === 'members' ? (
-            <SquadMembersTab
-              squad={squad}
-              members={members}
-              statuses={statuses}
-              canManage={canManage}
-              spaceMembers={spaceMembers}
-              employees={wireable(employees, isAdmin)}
-              onAdd={(type: SquadMemberType, id: string, role: string) =>
-                run(() => teamApi.post(`${base}/members`, { member_type: type, member_id: id, role }), t('toasts.memberAdded'))}
-              onRemove={(m) => void run(() => teamApi.del(memberPath(m)), t('toasts.memberRemoved'))}
-              onRole={(m, role) => void run(() => teamApi.patch(memberPath(m), { role }), t('toasts.roleUpdated'))}
-              onMakeLeader={(m) => void patch({ leader_id: m.member_id }, t('toasts.leaderUpdated'))}
-            />
-          ) : (
-            <div className="flex max-w-3xl flex-col gap-3">
-              <p className="text-13 text-muted-foreground">{t('instructions.description')}</p>
-              <Textarea rows={14} value={instructions ?? squad.instructions} disabled={!canManage}
-                aria-label={t('tabs.instructions')} placeholder={t('instructions.placeholder')}
-                onChange={setInstructions} />
-              {canManage && (
-                <div className="flex items-center justify-end gap-3">
-                  {dirty && <span className="text-12 text-muted-foreground">{t('instructions.unsaved')}</span>}
-                  <Button size="sm" variant="primary" disabled={!dirty}
-                    onClick={() => void patch({ instructions }, t('toasts.instructionsSaved'))
-                      .then((ok) => ok && setInstructions(null))}>
-                    {t('common.save')}
-                  </Button>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+          <div className="min-h-0 flex-1 overflow-auto p-5">
+            {tab === 'members' ? (
+              <SquadMembersTab
+                squad={squad}
+                members={members}
+                statuses={statuses}
+                canManage={canManage}
+                spaceMembers={spaceMembers}
+                employees={wireable(employees, isAdmin)}
+                onAdd={(type: SquadMemberType, id: string, role: string) =>
+                  run(() => teamApi.post(`${base}/members`, { member_type: type, member_id: id, role }), t('toasts.memberAdded'))}
+                onRemove={(m) => void remove(m)}
+                onRole={(m, role) => void run(() => teamApi.patch(memberPath(m), { role }), t('toasts.roleUpdated'))}
+                onMakeLeader={(m) => void patch({ leader_id: m.member_id }, t('toasts.leaderUpdated'))}
+              />
+            ) : (
+              <div className="flex max-w-3xl flex-col gap-3">
+                <p className="text-13 text-[var(--text-secondary)]">{t('instructions.description')}</p>
+                <Textarea rows={14} value={instructions ?? squad.instructions} disabled={!canManage}
+                  aria-label={t('tabs.instructions')} placeholder={t('instructions.placeholder')}
+                  onChange={setInstructions} />
+                {canManage && (
+                  <div className="flex items-center justify-end gap-3">
+                    {dirty && <span className="text-12 text-[var(--text-secondary)]">{t('instructions.unsaved')}</span>}
+                    <Button size="sm" variant="cta" disabled={!dirty}
+                      onClick={() => void patch({ instructions }, t('toasts.instructionsSaved'))
+                        .then((ok) => ok && setInstructions(null))}>
+                      {t('common.save')}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
       </div>
     </TeamPage>
   );
