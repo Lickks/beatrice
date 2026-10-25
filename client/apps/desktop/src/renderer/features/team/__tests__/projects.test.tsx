@@ -40,7 +40,7 @@ vi.mock('../issues/catalog', async (orig) => ({
 import { ProjectDetailPage } from '../pages/ProjectDetailPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
-import { resourceFailure, resourceTitle, runErrorDetail } from '../projects/model';
+import { gitUrlProblem, resourceFailure, resourceTitle, runErrorDetail } from '../projects/model';
 import { ResourceDialog } from '../projects/ResourceDialog';
 
 const PROJECT = {
@@ -267,6 +267,7 @@ describe('ProjectDetailPage', () => {
     renderAt('/team/s1/projects/p1');
     // 单行省略，悬停看全名
     expect((await screen.findByRole('button', { name: 'Tapeout' })).getAttribute('title')).toBe('Tapeout');
+    expect(screen.getByRole('heading', { name: 'Tapeout' }).getAttribute('title')).toBe('Tapeout');
     fireEvent.click(screen.getByRole('button', { name: 'Tapeout' }));
     const input = screen.getByLabelText('field.title');
     fireEvent.change(input, { target: { value: 'Tapeout v2' } });
@@ -400,6 +401,32 @@ describe('CreateProjectDialog', () => {
     );
     expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p9' }));
   });
+
+  it('a resource filled in but not 「done」 is created with the project; a malformed git url blocks 「create」', async () => {
+    respond();
+    api.post.mockResolvedValue({ ...PROJECT, id: 'p9' });
+    render(<CreateProjectDialog open onOpenChange={() => {}} spaceId="s1" actors={[]} onCreated={() => {}} />);
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Chip' } });
+    fireEvent.click(screen.getByRole('button', { name: /resource\.add/ }));
+    const url = within(screen.getByRole('group', { name: 'resource.add' })).getByLabelText('resource.gitUrl');
+    const create = screen.getByRole('button', { name: 'action.create' }) as HTMLButtonElement;
+
+    fireEvent.change(url, { target: { value: 'gitlab.x/chip' } });
+    expect(screen.getByText('resource.urlProblem.invalid')).toBeTruthy();
+    expect(create.disabled).toBe(true);
+    expect(screen.queryByText('resource.pendingHint')).toBeNull();
+
+    fireEvent.change(url, { target: { value: 'git@gitlab.x:acc/chip.git' } });
+    expect(screen.queryByText('resource.urlProblem.invalid')).toBeNull();
+    expect(screen.getByText('resource.pendingHint')).toBeTruthy();
+    fireEvent.click(create);
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/team/v1/spaces/s1/projects',
+        expect.objectContaining({ resources: [{ kind: 'awb', ref: { source: 'git', git_url: 'git@gitlab.x:acc/chip.git' } }] }),
+      ),
+    );
+  });
 });
 
 describe('ResourceDialog', () => {
@@ -457,6 +484,14 @@ describe('project resource helpers', () => {
   const git = (git_url: string, label = '') => ({ kind: 'awb' as const, ref: { source: 'git' as const, git_url }, label });
   const run = (error: string, extra: Record<string, unknown> = {}) =>
     ({ id: 'r', issue_id: 'i', status: 'failed', failure_reason: 'environment_prepare_failed', error, created_at: '2026-10-01', ...extra }) as never;
+
+  it('checks git url format like the server', () => {
+    for (const ok of ['', 'https://gitlab.x/a.git', 'ssh://git@gitlab.x:22/a.git', 'git://h/a', 'git@gitlab.x:acc/a.git', 'h:a']) {
+      expect(gitUrlProblem(ok), ok).toBe('');
+    }
+    for (const bad of ['gitlab.x/a', 'ftp://h/a', 'https://', 'git@h:', 'git@:a', '-x:a', 'a b:c']) expect(gitUrlProblem(bad), bad).toBe('invalid');
+    expect(gitUrlProblem('https://me:glpat-x@gitlab.x/a.git')).toBe('token');
+  });
 
   it('titles a resource by its label, else the repo or directory name', () => {
     expect(resourceTitle(git('https://gitlab.x/acc/acc-ux-trial.git'))).toBe('acc-ux-trial');

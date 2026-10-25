@@ -6,8 +6,9 @@
  *
  * 编辑也能换成四种里的任意一种（服务端不让改 AWB / SSH，跨这两类时由调用方用新资源替换旧的）；
  * 资源最近一次拉取失败过（failure）时，把出问题的字段标红、下面写原因，改了这个字段就不再标。
+ * Git 地址格式不对（或带了令牌）时字段下面写红字，保存按钮不可点。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -17,7 +18,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { teamApi } from '../api';
 import type { TeamRun } from '../issues/types';
 import { Field, ProjectDialog } from './controls';
-import { type ResourceInput, type TeamProjectResource, resourceMode, runErrorDetail } from './model';
+import { type ResourceInput, type TeamProjectResource, gitUrlProblem, resourceMode, runErrorDetail } from './model';
 
 type Choice = 'git' | 'upload' | 'empty' | 'ssh';
 
@@ -78,7 +79,8 @@ export function ResourceDialog({
 
 /**
  * 资源表单本体（类型、地址 / 文件夹 / 主机目录、名称、模式说明 + 取消 / 保存）：弹窗里用，新建项目时直接嵌在对话框里
- * （那里按钮叫「移除此资源 / 完成」，和对话框底部的「取消 / 创建」分开）。
+ * （那里按钮叫「移除此资源 / 完成」，和对话框底部的「取消 / 创建」分开；不点「完成」，填好的资源也随「创建」一起提交，
+ * 所以用 onDraft 把当前填的资源和「地址格式不对」实时交给对话框）。
  */
 export function ResourceForm({
   spaceId,
@@ -88,6 +90,7 @@ export function ResourceForm({
   onDone,
   cancelLabel,
   submitLabel,
+  onDraft,
 }: {
   spaceId: string;
   initial?: TeamProjectResource;
@@ -97,6 +100,8 @@ export function ResourceForm({
   onDone: () => void;
   cancelLabel?: string;
   submitLabel?: string;
+  /** 每次填写变化：当前能提交的资源（没填完是 null）、Git 地址格式是否不对 */
+  onDraft?: (input: ResourceInput | null, invalid: boolean) => void;
 }) {
   const { t } = useTranslation('teamProjects');
   const ref = initial?.ref;
@@ -134,17 +139,21 @@ export function ResourceForm({
     }
   };
 
-  const build = (): ResourceInput | null => {
+  const urlProblem = choice === 'git' ? gitUrlProblem(gitUrl) : '';
+  const input = useMemo((): ResourceInput | null => {
     const base = { label: label.trim() || undefined };
-    if (choice === 'git') return gitUrl.trim() ? { ...base, kind: 'awb', ref: { source: 'git', git_url: gitUrl.trim(), ...(gitRef.trim() ? { ref: gitRef.trim() } : {}) } } : null;
+    if (choice === 'git')
+      return gitUrl.trim() && !urlProblem
+        ? { ...base, kind: 'awb', ref: { source: 'git', git_url: gitUrl.trim(), ...(gitRef.trim() ? { ref: gitRef.trim() } : {}) } }
+        : null;
     if (choice === 'upload') return blob ? { ...base, kind: 'awb', ref: { source: 'upload', blob_id: blob.id } } : null;
     if (choice === 'empty') return { ...base, kind: 'awb', ref: { source: 'empty' } };
     const host = hosts.find((h) => h.id === hostId.trim());
     return hostId.trim() && dir.trim()
       ? { ...base, kind: 'ssh', ref: { host_id: hostId.trim(), dir: dir.trim(), ...(host ? { host_label: host.label } : {}) } }
       : null;
-  };
-  const input = build();
+  }, [choice, gitUrl, gitRef, urlProblem, blob, hostId, dir, label, hosts]);
+  useEffect(() => onDraft?.(input, !!urlProblem), [input, urlProblem]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 拉取失败过：Git 标地址；SSH 解析不了主机标主机，否则标目录。改了那个字段就不再标
   const problemField = !failure ? null : initial?.kind === 'ssh' ? (/could not resolve host/i.test(failure.error ?? '') ? 'host' : 'dir') : 'gitUrl';
@@ -187,14 +196,18 @@ export function ResourceForm({
 
       {choice === 'git' && (
         <>
-          <Field label={t('resource.gitUrl')} hint={t('resource.gitHint')} error={problem('gitUrl')}>
+          <Field
+            label={t('resource.gitUrl')}
+            hint={t('resource.gitHint')}
+            error={urlProblem ? t(`resource.urlProblem.${urlProblem}`) : problem('gitUrl')}
+          >
             <Input
               value={gitUrl}
               onChange={setGitUrl}
               size="md"
               placeholder="https://gitlab.example.com/team/app.git"
               ariaLabel={t('resource.gitUrl')}
-              error={!!problem('gitUrl')}
+              error={!!urlProblem || !!problem('gitUrl')}
             />
           </Field>
           <Field label={t('resource.gitRef')}>

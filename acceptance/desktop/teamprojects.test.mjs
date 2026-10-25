@@ -3,7 +3,8 @@
 // D-302 行菜单与 Solo 同说法、就地重命名；D-303 工作流下拉只有一个 Default（中文界面叫「默认工作流」）；
 // D-304 拉取失败标在资源卡上、失败浮层写具体原因；D-305 属性栏收起给看板让宽度；D-306 没填名称的资源用仓库名当标题；
 // D-325 看板空列折叠成竖条；D-326 空项目「待办」列引导新建第一条任务；D-327 详情页头「置顶 + ⋮」菜单与列表行同一份；
-// D-328 编辑资源也有四种类型、跨 AWB / SSH 换类型；D-329 项目行标「运行失败 N」、编辑资源把出问题的字段标红。
+// D-328 编辑资源也有四种类型、跨 AWB / SSH 换类型；D-329 项目行标「运行失败 N」、编辑资源把出问题的字段标红；
+// D-338 新建项目时填好的资源不点「完成」也随「创建」提交，Git 地址格式不对时「创建」按不了。
 // 团队空间、数字员工经控制面 /team/v1 对外接口准备，收尾整个删掉（项目、资源、上传的文件随之删除）。
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -460,4 +461,31 @@ test(acc.case('D-329', '运行失败后项目行标红色「运行失败 1」；
   assert.equal(await url.getAttribute('aria-invalid'), null);
   await page.keyboard.press('Escape');
   await d.waitFor({ state: 'detached' });
+});
+
+test(acc.case('D-338', '新建项目：Git 地址格式不对时标红、「创建」按不了；填对后不点「完成」直接创建，资源也带上'), async () => {
+  const title = accName('proj');
+  const url = 'https://gitlab.example.com/acc/pending.git';
+  await go(page, `#/team/${space.id}/projects`);
+  await press(page.getByRole('button', { name: '新建项目' }).first());
+  const create = dialog('新建项目');
+  await create.waitFor();
+  await create.getByLabel('名称', { exact: true }).fill(title);
+  await press(create.getByRole('button', { name: '添加资源' }));
+  const res = create.getByRole('group', { name: '添加资源' });
+  const field = res.getByLabel('Git 地址', { exact: true });
+  const createButton = create.getByRole('button', { name: '创建', exact: true });
+
+  await field.fill('gitlab.example.com/acc/app');
+  await res.getByText(/^Git 地址格式不对/).waitFor();
+  assert.equal(await field.getAttribute('aria-invalid'), 'true', '格式不对的地址没有标红');
+  assert.ok(await createButton.isDisabled(), '地址格式不对，「创建」还能点');
+
+  await field.fill(url);
+  await res.getByText(/^Git 地址格式不对/).waitFor({ state: 'detached' });
+  await res.getByText('点「创建」时这个资源会一起添加，不用先点「完成」。', { exact: true }).waitFor();
+  await press(createButton);
+
+  await page.waitForFunction((t) => /#\/team\/[^/]+\/projects\/tpj_/.test(location.hash) && document.body.innerText.includes(t), title);
+  await resourceCard(url).waitFor();
 });

@@ -107,7 +107,12 @@
     "lastFailure": "Last fetch failed: {{reason}}",
     "discard": "Remove this resource",
     "done": "Done",
-    "replaceHint": "Saving with this type replaces the original resource with a new one."
+    "replaceHint": "Saving with this type replaces the original resource with a new one.",
+    "urlProblem": {
+      "invalid": "Not a valid Git URL: start with https://, ssh:// or git://, or use git@host:path.",
+      "token": "Don't put a password or token in the URL; digital employees fetch with their own credentials."
+    },
+    "pendingHint": "This resource is added when you click Create — no need to click Done first."
   },
   "mode": {
     "worktree": "Parallel",

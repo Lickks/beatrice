@@ -106,7 +106,7 @@ function ProjectTitle({
     );
   }
   return (
-    <h2 className="min-w-0 flex-1 text-xl font-semibold leading-snug">
+    <h2 className="min-w-0 flex-1 text-xl font-semibold leading-snug" title={title}>
       <button
         type="button"
         title={title}
