@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from awb_cp.team import models as tm
-from awb_cp.team.chat import TITLE_PROMPT, fallback_title, sanitize_title
+from awb_cp.team.chat import fallback_title, sanitize_title
 from awb_cp.team.core import iso
 from team_harness import TeamHarness
 
@@ -174,6 +174,15 @@ def test_failure_reply_only_after_retries_are_exhausted() -> None:
     assert msgs[-1]["role"] == "assistant" and msgs[-1]["failure_reason"] == "timeout"
     assert msgs[-1]["content"] == "slow again"
 
+    # 失败卡片上的「重试」：重跑这一轮，回复接在后面
+    rerun = api(h, "POST", f"/v1/runs/{retry}/retry", x.alice)["run_id"]
+    assert api(h, "GET", f"/v1/chats/{chat['id']}/pending", x.alice)["run_id"] == rerun
+    poll(h)
+    node(h, f"runs/{rerun}/start", {})
+    node(h, f"runs/{rerun}/complete", {"output": "ok"})
+    msgs = api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice)["messages"]
+    assert [(m["role"], m["content"]) for m in msgs][-2:] == [("assistant", "slow again"), ("assistant", "ok")]
+
 
 def test_stop_restores_unstarted_input_and_stopped_reply_when_output_exists() -> None:
     h = TeamHarness()
@@ -267,7 +276,7 @@ def test_llm_title_replaces_fallback_unless_renamed() -> None:
     assert svc.generate_title(chat["id"], x.emp, "claude", "旧标题", "x") is False
 
 
-def test_issue_reference_marks_chat_and_stays_out_of_title() -> None:
+def test_issue_reference_marks_chat_and_titles_it() -> None:
     h = TeamHarness(node_handler=lambda node_id, method, params: {"text": "总结任务"})
     x = setup(h)
     chat = new_chat(h, x)
@@ -280,10 +289,11 @@ def test_issue_reference_marks_chat_and_stays_out_of_title() -> None:
     view = api(h, "GET", f"/v1/chats/{chat['id']}", x.alice)
     assert view["issue_id"] == "tis16"
     assert [c["issue_id"] for c in api(h, "GET", "/v1/spaces/tsp/chats", x.alice)] == ["tis16"]
-    # 起标题看到的是「S-16 示例运行 …」，不是 mention:// 链接
-    prompt = [c for c in h.node_calls if c[1] == "team_oneshot"][0][2]["prompt"]
-    assert prompt == TITLE_PROMPT + "S-16 示例运行\n\n总结这个任务"
-    assert fallback_title(content) == "S-16 示例运行 总结这个任务"
+    # 标题就是任务引用的文字，不拼消息开头、不交给模型改写
+    assert view["title"] == "S-16 示例运行"
+    assert not [c for c in h.node_calls if c[1] == "team_oneshot"]
+    # 普通消息里的提及：起标题看到的是名字，不是 mention:// 链接
+    assert fallback_title("看看 [S-1](mention://issue/x1) 吧") == "看看 S-1 吧"
     # 引用不在开头 / 不是任务：不算
     other = new_chat(h, x)
     api(h, "POST", f"/v1/chats/{other['id']}/messages", x.alice, {"content": "看看 [S-1](mention://issue/x1)"})

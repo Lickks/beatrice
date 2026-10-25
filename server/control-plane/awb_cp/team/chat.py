@@ -22,7 +22,8 @@
 删掉、内容由桌面放回输入框（Multica draft restore）；已经产出过内容的写一条「Stopped.」回复。
 
 在任务页「问员工」发起的对话，第一条消息开头是任务引用 ``[UX-16 标题](mention://issue/<id>)``，
-对话视图据此给出 ``issue_id``（桌面列表标任务图标、任务页接着这段对话）；员工读到引用自己用 issue_get 取任务。
+对话视图据此给出 ``issue_id``（桌面列表标任务图标、任务页接着这段对话），标题直接用引用文字「UX-16 标题」；
+员工读到引用自己用 issue_get 取任务。
 """
 
 from __future__ import annotations
@@ -111,7 +112,7 @@ def sanitize_title(raw: str) -> str:
 
 
 _MENTION_RE = re.compile(r"\[@?([^\]]+)\]\(mention://[a-z]+/[0-9A-Za-z_\-]+\)")
-_LEADING_ISSUE_RE = re.compile(r"\[[^\]]+\]\(mention://issue/([0-9A-Za-z_\-]+)\)")
+_LEADING_ISSUE_RE = re.compile(r"\[([^\]]+)\]\(mention://issue/([0-9A-Za-z_\-]+)\)")
 
 
 def plain_mentions(content: str) -> str:
@@ -123,9 +124,15 @@ def fallback_title(content: str) -> str:
     return " ".join(plain_mentions(content).split())[:TITLE_FALLBACK_LEN]
 
 
-def leading_issue_id(content: str | None) -> str | None:
+def leading_issue_ref(content: str | None) -> tuple[str, str] | None:
+    """第一条消息开头的任务引用 → (任务 id, 引用文字「UX-16 标题」)。"""
     m = _LEADING_ISSUE_RE.match((content or "").lstrip())
-    return m.group(1) if m else None
+    return (m.group(2), " ".join(m.group(1).split())) if m else None
+
+
+def leading_issue_id(content: str | None) -> str | None:
+    ref = leading_issue_ref(content)
+    return ref[0] if ref else None
 
 
 # ---------------------------------------------------------------------------
@@ -337,8 +344,10 @@ class ChatService:
         message.run_id = result["run_id"]
         title_seed = None
         if not had_user_message and not chat.title:
-            chat.title = fallback_title(content)
-            title_seed = chat.title
+            # 从任务发起的对话直接用任务引用的文字（「UX-16 标题」）当标题，不再拼消息开头、也不交给模型改写
+            ref = leading_issue_ref(content)
+            chat.title = ref[1][:TITLE_MAX] if ref else fallback_title(content)
+            title_seed = None if ref else chat.title
         _touch(chat)
         view = message_views(session, [message])[0]
         _publish_chat(session, chat, "chat:message", {"chat_id": chat.id, "message": view})
