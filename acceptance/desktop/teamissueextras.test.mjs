@@ -119,7 +119,8 @@ test(acc.case('D-250', 'Ctrl+K 命令面板：空查询列出新建任务和最�
   const seen = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token, body: { title: accName('seen') } });
 
   await go(page, `#/team/${space.id}/issues/${seen.id}`);
-  await page.getByText(seen.title).first().waitFor();
+  const title = page.getByRole('textbox', { name: '标题', exact: true });
+  await until(async () => (await title.inputValue().catch(() => '')) === seen.title, '没打开刚建的任务');
   await page.keyboard.press('Control+K');
   const input = page.getByRole('combobox', { name: '输入命令或关键词搜索…' });
   await input.waitFor();
