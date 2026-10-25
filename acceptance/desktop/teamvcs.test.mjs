@@ -45,16 +45,17 @@ test(acc.case('D-238', '设置·代码：合并后状态与自动关联开关；
     await page.getByRole('heading', { name: '代码托管', exact: true }).waitFor();
   };
   await openCode();
-  const merge = page.getByLabel('MR 合并后，任务状态改为', { exact: true });
-  assert.equal(await merge.inputValue(), 'done', '合并后状态默认不是 Done');
-  await merge.selectOption('in_review');
+  const merge = page.getByRole('combobox', { name: 'MR 合并后，任务状态改为', exact: true });
+  assert.equal(await merge.getAttribute('data-value'), 'done', '合并后状态默认不是 Done');
+  await press(merge);
+  await press(page.locator('[role="option"][data-value="in_review"]'));
   const autoLink = page.getByRole('switch', { name: '自动关联 MR', exact: true });
-  await page.locator('select:enabled[aria-label="MR 合并后，任务状态改为"]').waitFor();
+  await page.locator('button:enabled[role="combobox"][aria-label="MR 合并后，任务状态改为"]').waitFor();
   await press(autoLink);
   await page.locator('[role="switch"][aria-checked="false"][aria-label="自动关联 MR"]').waitFor();
 
   await openCode();
-  assert.equal(await merge.inputValue(), 'in_review', '刷新后合并后状态没保持 In Review');
+  assert.equal(await merge.getAttribute('data-value'), 'in_review', '刷新后合并后状态没保持 In Review');
   assert.equal(await autoLink.getAttribute('aria-checked'), 'false', '刷新后自动关联不是关的');
   const saved = await api('GET', `/team/v1/spaces/${space.id}`, { token });
   assert.equal(saved.settings.pr_merge_status, 'in_review');

@@ -1,12 +1,18 @@
 /**
- * 设置·成员（照 Multica members-tab）：成员表（名字、角色、加入时间）。owner/admin 从现有真人用户里
- * 搜索添加（admin/member）、改角色、移除；涉及 owner 的操作只有 owner 能做，自己那行不给菜单。
+ * 设置·成员（照 Multica members-tab）：顶部常驻「添加成员」卡片（搜索 + 角色 + 候选逐个添加），下面成员名册
+ * （头像、名字、角色徽标、加入时间、行尾「…」菜单）。owner/admin 从现有真人用户里搜索添加（admin/member）、
+ * 改角色、移除；涉及 owner 的操作只有 owner 能做，自己那行不给菜单。
  * 没有邮件邀请：Beatrice 的用户都由管理员建好。
  */
-import { MoreHorizontal, UserPlus } from 'lucide-react';
+import { Crown, MoreHorizontal, Search, Shield, User, type LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import {
+  SETTINGS_CARD_CLASS,
+  SETTINGS_ROW_LABEL_CLASS,
+  SETTINGS_SECTION_TITLE_CLASS,
+} from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import {
@@ -17,13 +23,15 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { SegmentedControl } from '@/components/ui/segmented-control';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
+import { ActorAvatar } from '../../inbox/ActorAvatar';
 import { useTeamSpaceId } from '../../nav';
 import { spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace, type SpaceMember, type SpaceRole } from '../../spaces/useSpace';
+import { TeamSelect } from './TeamSelect';
 
 interface Candidate {
   user_id: string;
@@ -69,13 +77,18 @@ function AddMember({ spaceId, onAdded }: { spaceId: string; onAdded: () => void 
   };
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-[var(--border-default)] p-4">
-      <div className="text-13 font-medium">{t('members.addTitle')}</div>
+    <section className={cn(SETTINGS_CARD_CLASS, 'gap-3 p-4')} aria-label={t('members.addTitle')}>
+      <h3 className={SETTINGS_ROW_LABEL_CLASS}>{t('members.addTitle')}</h3>
+      {/* 照 Multica 常驻邀请卡片：一行「搜索 + 角色 + 候选」；Beatrice 没有邮件邀请，候选直接列出来逐个添加 */}
       <div className="flex flex-wrap items-center gap-2">
-        <Input className="min-w-0 flex-1" value={q} onChange={setQ} placeholder={t('members.searchPlaceholder')}
-          ariaLabel={t('members.searchPlaceholder')} />
-        <SegmentedControl
-          aria-label={t('members.roleLabel')}
+        <div className="relative min-w-0 flex-1">
+          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />
+          <Input className="w-full" inputClassName="pl-8" value={q} onChange={setQ}
+            placeholder={t('members.searchPlaceholder')} ariaLabel={t('members.searchPlaceholder')} />
+        </div>
+        <TeamSelect
+          ariaLabel={t('members.roleLabel')}
+          className="w-[120px]"
           value={role}
           onValueChange={setRole}
           options={[
@@ -84,12 +97,13 @@ function AddMember({ spaceId, onAdded }: { spaceId: string; onAdded: () => void 
           ]}
         />
       </div>
-      <ul className="max-h-60 overflow-auto">
-        {found.length === 0 && <li className="py-2 text-13 text-muted-foreground">{t('members.noCandidates')}</li>}
+      <ul className="-mx-2 max-h-52 overflow-auto">
+        {found.length === 0 && <li className="px-2 py-2 text-13 text-[var(--text-tertiary)]">{t('members.noCandidates')}</li>}
         {found.map((c) => (
-          <li key={c.user_id} className="flex items-center gap-2 py-1.5">
+          <li key={c.user_id} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-[var(--surface-hover)]">
+            <ActorAvatar type="member" name={c.display_name} />
             <span className="min-w-0 flex-1 truncate text-13">
-              {c.display_name} <span className="text-muted-foreground">@{c.username}</span>
+              {c.display_name} <span className="text-[var(--text-tertiary)]">@{c.username}</span>
             </span>
             <Button size="xs" variant="secondary" loading={adding === c.user_id} disabled={adding !== null}
               onClick={() => void add(c)}>
@@ -98,7 +112,21 @@ function AddMember({ spaceId, onAdded }: { spaceId: string; onAdded: () => void 
           </li>
         ))}
       </ul>
-    </div>
+    </section>
+  );
+}
+
+const ROLE_ICON: Record<SpaceRole, LucideIcon> = { owner: Crown, admin: Shield, member: User };
+
+/** 角色徽标：图标 + 名称（照 Multica members-tab 的 role badge）。 */
+function RoleBadge({ role }: { role: SpaceRole }) {
+  const { t } = useTranslation('teamSpaces');
+  const Icon = ROLE_ICON[role];
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-12 text-[var(--text-secondary)]">
+      <Icon size={12} strokeWidth={1.8} aria-hidden />
+      {t(`roles.${role}`)}
+    </span>
   );
 }
 
@@ -120,19 +148,24 @@ function MemberRow({
   const editable = canManage && !isSelf && (member.role !== 'owner' || isOwner);
   const roles = ROLES.filter((r) => r !== member.role && (r !== 'owner' || isOwner));
   return (
-    <tr className="border-b border-[var(--border-default)] last:border-0">
-      <td className="py-2 pr-2">
-        <div className="text-13">
-          {member.display_name}
-          {isSelf && <span className="ml-1.5 text-12 text-muted-foreground">{t('members.you')}</span>}
+    <tr className="border-b border-[var(--settings-theme-card-border)] last:border-0">
+      <td className="py-2.5 pl-4 pr-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <ActorAvatar type="member" name={member.display_name} size="lg" />
+          <div className="min-w-0">
+            <div className="truncate text-13 font-medium">
+              {member.display_name}
+              {isSelf && <span className="ml-1.5 text-12 font-normal text-[var(--text-tertiary)]">{t('members.you')}</span>}
+            </div>
+            <div className="truncate text-12 text-[var(--text-tertiary)]">@{member.username}</div>
+          </div>
         </div>
-        <div className="text-12 text-muted-foreground">@{member.username}</div>
       </td>
-      <td className="py-2 pr-2 text-13">{t(`roles.${member.role}`)}</td>
-      <td className="py-2 pr-2 text-12 text-muted-foreground">
+      <td className="w-[120px] py-2.5 pr-2"><RoleBadge role={member.role} /></td>
+      <td className="w-[120px] whitespace-nowrap py-2.5 pr-2 text-12 text-[var(--text-tertiary)]">
         {member.created_at ? new Date(member.created_at).toLocaleDateString(i18n.language) : ''}
       </td>
-      <td className="w-10 py-2 text-right">
+      <td className="w-12 py-2.5 pr-3 text-right">
         {editable && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -164,7 +197,6 @@ export function MembersSettings() {
   const { confirm } = useConfirmDialog();
   const spaceId = useTeamSpaceId();
   const { space, members, myId, refresh } = useSpace(spaceId);
-  const [adding, setAdding] = useState(false);
   if (!space) return null;
 
   const canManage = space.role === 'owner' || space.role === 'admin';
@@ -194,34 +226,30 @@ export function MembersSettings() {
   };
 
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-4 p-6">
-      <div className="flex items-center gap-2">
-        <h2 className="flex-1 text-sm font-medium">{t('members.title', { count: members.length })}</h2>
-        {canManage && (
-          <Button size="sm" variant={adding ? 'secondary' : 'primary'} onClick={() => setAdding(!adding)}>
-            <UserPlus size={14} className="mr-1" />
-            {t('members.addTitle')}
-          </Button>
-        )}
-      </div>
-      {!canManage && <p className="text-13 text-muted-foreground">{t('members.readOnly')}</p>}
-      {canManage && adding && <AddMember spaceId={spaceId} onAdded={refresh} />}
-      <table className="w-full">
-        <thead>
-          <tr className="border-b border-[var(--border-default)] text-left text-12 text-muted-foreground">
-            <th className="py-2 font-normal">{t('members.colName')}</th>
-            <th className="py-2 font-normal">{t('members.colRole')}</th>
-            <th className="py-2 font-normal">{t('members.colJoined')}</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {members.map((m) => (
-            <MemberRow key={m.user_id} member={m} isSelf={m.user_id === myId} canManage={canManage}
-              isOwner={isOwner} onChange={(member, role) => void change(member, role)} />
-          ))}
-        </tbody>
-      </table>
+    <div className="flex flex-col gap-6">
+      {!canManage && <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('members.readOnly')}</p>}
+      {canManage && <AddMember spaceId={spaceId} onAdded={refresh} />}
+      <section className="flex flex-col gap-3" aria-label={t('members.title', { count: members.length })}>
+        <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{t('members.title', { count: members.length })}</h3>
+        <div className={SETTINGS_CARD_CLASS}>
+          <table className="w-full table-fixed">
+            <thead>
+              <tr className="border-b border-[var(--settings-theme-card-border)] text-left text-12 text-[var(--text-secondary)]">
+                <th className="py-2 pl-4 font-medium">{t('members.colName')}</th>
+                <th className="w-[120px] py-2 font-medium">{t('members.colRole')}</th>
+                <th className="w-[120px] py-2 font-medium">{t('members.colJoined')}</th>
+                <th className="w-12" />
+              </tr>
+            </thead>
+            <tbody>
+              {members.map((m) => (
+                <MemberRow key={m.user_id} member={m} isSelf={m.user_id === myId} canManage={canManage}
+                  isOwner={isOwner} onChange={(member, role) => void change(member, role)} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }

@@ -36,7 +36,13 @@
     "team_user_not_found": "用戶不存在或已停用。",
     "team_role_invalid": "角色無效。",
     "team_member_not_found": "此人已不是成員。",
-    "team_space_not_found": "團隊空間不存在。"
+    "team_space_not_found": "團隊空間不存在。",
+    "team_label_exists": "已經有同名的標籤了。",
+    "team_label_invalid": "標籤名稱必填，最多 64 個字元。",
+    "team_color_invalid": "顏色無效。",
+    "team_property_invalid": "屬性設定不對：名稱必填；單選、多選至少要一個選項，選項不能重名。",
+    "team_property_limit": "啟用中的屬性最多 20 個，先封存不用的。",
+    "team_property_option_in_use": "要刪掉的選項還有任務在用，先把這些任務改掉。"
   },
   "general": {
     "title": "通用",
@@ -68,7 +74,8 @@
     "deleteButton": "刪除",
     "deleteConfirmTitle": "確定刪除這個團隊空間？",
     "deleteConfirmDesc": "「{{name}}」裡的一切將對所有成員永久刪除。",
-    "deleteTypeLabel": "輸入「{{name}}」以確認"
+    "deleteTypeLabel": "輸入「{{name}}」以確認",
+    "details": "空間資訊"
   },
   "members": {
     "title": "成員（{{count}}）",
@@ -90,5 +97,100 @@
     "colRole": "角色",
     "colJoined": "加入時間",
     "roleLabel": "角色"
+  },
+  "labels": {
+    "intro": "給任務和 Skill 分類用的標籤。兩套標籤分開管理，刪除後會從用到它的任務或 Skill 上摘掉。",
+    "scope": "標籤類型",
+    "scopes": {
+      "issue": "任務標籤",
+      "skill": "Skill 標籤"
+    },
+    "scopeHint": {
+      "issue": "任務標籤，在任務的「標籤」裡選用。",
+      "skill": "Skill 標籤，在 Skill 詳情裡選用。"
+    },
+    "search": "搜尋標籤",
+    "new": "新增標籤",
+    "colName": "名稱",
+    "colDescription": "說明",
+    "colUpdated": "更新時間",
+    "actions": "{{name}} 的操作",
+    "edit": "編輯",
+    "delete": "刪除",
+    "empty": {
+      "issue": "還沒有任務標籤",
+      "skill": "還沒有 Skill 標籤"
+    },
+    "emptyHint": "點「新增標籤」建一個，或者在任務、Skill 上選標籤時直接新建。",
+    "noResults": "沒有符合的標籤",
+    "createTitle": "新增標籤",
+    "editTitle": "編輯標籤",
+    "name": "名稱",
+    "namePlaceholder": "例如：前端",
+    "description": "說明",
+    "descriptionPlaceholder": "什麼時候用這個標籤（可選）",
+    "color": "顏色",
+    "create": "建立",
+    "save": "儲存",
+    "created": "已新增標籤「{{name}}」",
+    "saved": "標籤已儲存",
+    "deleted": "標籤已刪除",
+    "deleteConfirmTitle": "刪除標籤「{{name}}」？",
+    "deleteConfirmDesc": {
+      "issue": "會從所有用到它的任務上摘掉，無法復原。",
+      "skill": "會從所有用到它的 Skill 上摘掉，無法復原。"
+    }
+  },
+  "properties": {
+    "intro": "給任務加自訂欄位，例如嚴重程度、環境。任務詳情的屬性欄和篩選裡都能用。",
+    "adminHint": "只有擁有者和管理員能管理屬性定義。",
+    "search": "按名稱篩選",
+    "showArchived": "顯示已封存",
+    "new": "新增屬性",
+    "colName": "名稱",
+    "colType": "類型",
+    "colOptions": "選項",
+    "archivedBadge": "已封存",
+    "actions": "{{name}} 的操作",
+    "edit": "編輯",
+    "archive": "封存",
+    "restore": "恢復",
+    "empty": "還沒有屬性",
+    "emptyHint": "例如嚴重程度、環境。",
+    "noResults": "沒有符合的屬性",
+    "limit": "啟用中 {{count}}/{{max}} 個",
+    "createTitle": "新增屬性",
+    "editTitle": "編輯屬性",
+    "name": "名稱",
+    "namePlaceholder": "例如：嚴重程度",
+    "type": "類型",
+    "typeLocked": "建立後類型不可修改。",
+    "description": "說明",
+    "descriptionPlaceholder": "這個屬性的含義以及何時設定",
+    "options": "選項",
+    "optionPlaceholder": "選項名稱",
+    "optionName": "選項 {{index}}",
+    "optionColor": "換一個顏色",
+    "addOption": "新增選項",
+    "removeOption": "移除選項",
+    "create": "建立",
+    "save": "儲存",
+    "created": "已新增屬性「{{name}}」",
+    "saved": "屬性已儲存",
+    "archived": "屬性已封存",
+    "restored": "屬性已恢復",
+    "archiveConfirmTitle": "封存屬性？",
+    "archiveConfirmDesc": "「{{name}}」將從選擇器和篩選中隱藏，任務上已有的值會保留。之後可以恢復。",
+    "types": {
+      "text": "文字",
+      "number": "數字",
+      "select": "單選",
+      "multi_select": "多選",
+      "date": "日期",
+      "checkbox": "勾選",
+      "url": "連結",
+      "actor": "成員",
+      "multi_actor": "成員（多選）"
+    }
   }
 }

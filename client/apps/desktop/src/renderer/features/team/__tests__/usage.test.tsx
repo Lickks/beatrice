@@ -34,6 +34,7 @@ const today = dayKeys(1)[0];
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+  Element.prototype.scrollIntoView ??= () => {};
   api.get.mockReset();
 });
 
@@ -76,13 +77,44 @@ describe('UsagePage', () => {
     expect(screen.getByText('leaderboard.restricted')).toBeTruthy();
     expect(screen.getAllByTestId('usage-bar')).toHaveLength(30);
 
-    fireEvent.change(screen.getByLabelText('page.project'), { target: { value: 'p1' } });
+    // 按数字员工：默认按 Tokens 降序，运行、失败分两列，失败 > 0 标红
+    const board = screen.getByRole('region', { name: 'leaderboard.title' });
+    expect(within(board).getByRole('columnheader', { name: /leaderboard.tokens/ }).getAttribute('aria-sort')).toBe('descending');
+    fireEvent.click(within(board).getByRole('button', { name: /leaderboard.cost/ }));
+    const names = () => within(board).getAllByRole('row').slice(1).map((r) => r.querySelector('td span[title]')?.textContent);
+    expect(names()).toEqual(['Coder', 'leaderboard.restricted']);
+    fireEvent.click(within(board).getByRole('button', { name: /leaderboard.cost/ }));
+    expect(names()).toEqual(['leaderboard.restricted', 'Coder']);
+
+    // 趋势默认看 Tokens（照 Multica）；悬停柱子即时出浮层
+    expect(screen.getByRole('radio', { name: 'trend.tokens' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.pointerEnter(screen.getAllByTestId('usage-bar')[29]);
+    expect(screen.getByTestId('usage-bar-tooltip').textContent).toContain(today);
+    fireEvent.click(screen.getByRole('radio', { name: 'trend.cost' }));
+    expect(screen.getByTestId('usage-bar-tooltip').textContent).toContain('$3.50');
+
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'page.project' }), { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Chip' }));
     await waitFor(() => expect(api.get.mock.calls.some(([p]) => String(p).includes('project_id=p1'))).toBe(true));
 
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.errors' }));
     const reasons = await screen.findByRole('region', { name: 'errors.byReason' });
     expect(within(reasons).getByText('reasons.agent_error_unknown{"defaultValue":"agent_error.unknown"}')).toBeTruthy();
     expect(screen.getByText('25.0%')).toBeTruthy();
+  });
+});
+
+describe('UsagePage unpriced', () => {
+  it('says the cost is not priced and defaults the trend to tokens', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ input_tokens: 2000, run_count: 1 }) }];
+      return [];
+    });
+    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    expect(await screen.findByText('kpi.unpriced')).toBeTruthy();
+    expect(screen.getByText('kpi.unpricedHint')).toBeTruthy();
+    expect(screen.queryByText('$0.00')).toBeNull();
+    expect(screen.getByRole('radio', { name: 'trend.tokens' }).getAttribute('aria-checked')).toBe('true');
   });
 });
 

@@ -36,7 +36,13 @@
     "team_user_not_found": "User not found or disabled.",
     "team_role_invalid": "Invalid role.",
     "team_member_not_found": "This person is no longer a member.",
-    "team_space_not_found": "Team space not found."
+    "team_space_not_found": "Team space not found.",
+    "team_label_exists": "A label with that name already exists.",
+    "team_label_invalid": "Label name is required (up to 64 characters).",
+    "team_color_invalid": "Invalid color.",
+    "team_property_invalid": "Invalid property: a name is required, and select types need at least one option with unique names.",
+    "team_property_limit": "At most 20 active properties. Archive one you no longer use first.",
+    "team_property_option_in_use": "An option you removed is still used by issues. Change those issues first."
   },
   "general": {
     "title": "General",
@@ -68,7 +74,8 @@
     "deleteButton": "Delete",
     "deleteConfirmTitle": "Delete this team space?",
     "deleteConfirmDesc": "Everything in “{{name}}” will be permanently deleted for all members.",
-    "deleteTypeLabel": "Type “{{name}}” to confirm"
+    "deleteTypeLabel": "Type “{{name}}” to confirm",
+    "details": "Space details"
   },
   "members": {
     "title": "Members ({{count}})",
@@ -90,5 +97,100 @@
     "colRole": "Role",
     "colJoined": "Joined",
     "roleLabel": "Role"
+  },
+  "labels": {
+    "intro": "Labels categorize issues and skills. The two lists are managed separately; deleting a label removes it from everything that uses it.",
+    "scope": "Label type",
+    "scopes": {
+      "issue": "Issue labels",
+      "skill": "Skill labels"
+    },
+    "scopeHint": {
+      "issue": "An issue label, picked from an issue's Labels.",
+      "skill": "A skill label, picked on a skill's detail page."
+    },
+    "search": "Search labels",
+    "new": "New label",
+    "colName": "Name",
+    "colDescription": "Description",
+    "colUpdated": "Updated",
+    "actions": "Actions for {{name}}",
+    "edit": "Edit",
+    "delete": "Delete",
+    "empty": {
+      "issue": "No issue labels yet",
+      "skill": "No skill labels yet"
+    },
+    "emptyHint": "Create one here, or right from the label picker on an issue or skill.",
+    "noResults": "No matching labels",
+    "createTitle": "New label",
+    "editTitle": "Edit label",
+    "name": "Name",
+    "namePlaceholder": "e.g. Frontend",
+    "description": "Description",
+    "descriptionPlaceholder": "When to use this label (optional)",
+    "color": "Color",
+    "create": "Create",
+    "save": "Save",
+    "created": "Created label \"{{name}}\"",
+    "saved": "Label saved",
+    "deleted": "Label deleted",
+    "deleteConfirmTitle": "Delete label \"{{name}}\"?",
+    "deleteConfirmDesc": {
+      "issue": "It will be removed from every issue that uses it. This can't be undone.",
+      "skill": "It will be removed from every skill that uses it. This can't be undone."
+    }
+  },
+  "properties": {
+    "intro": "Custom fields for issues, such as severity or environment. They show up in the issue sidebar and in filters.",
+    "adminHint": "Only owners and admins can manage property definitions.",
+    "search": "Filter by name",
+    "showArchived": "Show archived",
+    "new": "New property",
+    "colName": "Name",
+    "colType": "Type",
+    "colOptions": "Options",
+    "archivedBadge": "Archived",
+    "actions": "Actions for {{name}}",
+    "edit": "Edit",
+    "archive": "Archive",
+    "restore": "Restore",
+    "empty": "No properties yet",
+    "emptyHint": "For example severity or environment.",
+    "noResults": "No matching properties",
+    "limit": "{{count}}/{{max}} active",
+    "createTitle": "New property",
+    "editTitle": "Edit property",
+    "name": "Name",
+    "namePlaceholder": "e.g. Severity",
+    "type": "Type",
+    "typeLocked": "The type can't be changed after creation.",
+    "description": "Description",
+    "descriptionPlaceholder": "What it means and when to set it",
+    "options": "Options",
+    "optionPlaceholder": "Option name",
+    "optionName": "Option {{index}}",
+    "optionColor": "Change color",
+    "addOption": "Add option",
+    "removeOption": "Remove option",
+    "create": "Create",
+    "save": "Save",
+    "created": "Created property \"{{name}}\"",
+    "saved": "Property saved",
+    "archived": "Property archived",
+    "restored": "Property restored",
+    "archiveConfirmTitle": "Archive property?",
+    "archiveConfirmDesc": "\"{{name}}\" will be hidden from pickers and filters; values already on issues are kept. You can restore it later.",
+    "types": {
+      "text": "Text",
+      "number": "Number",
+      "select": "Select",
+      "multi_select": "Multi-select",
+      "date": "Date",
+      "checkbox": "Checkbox",
+      "url": "URL",
+      "actor": "Person",
+      "multi_actor": "People"
+    }
   }
 }

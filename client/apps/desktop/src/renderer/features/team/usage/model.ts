@@ -146,3 +146,17 @@ export function bucketize(
 export function reasonLabel(t: TFunction, reason: string): string {
   return t(`reasons.${reason.replace(/\./g, '_')}`, { defaultValue: reason });
 }
+
+/**
+ * Y 轴刻度：max/4 取整到 1 / 2 / 2.5 / 5 / 10 档，最多 3 条（与 Solo 用量历史 UsageTokenBars 同一算法）。
+ * integer 时去掉小数刻度（运行次数这类计数）。
+ */
+export function niceTicks(max: number, integer = false): number[] {
+  if (!(max > 0)) return [];
+  const rawStep = max / 4;
+  const pow = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= rawStep) ?? 10 * pow;
+  const ticks: number[] = [];
+  for (let v = step; v <= max * 0.95 && ticks.length < 3; v += step) ticks.push(v);
+  return integer ? ticks.filter(Number.isInteger) : ticks;
+}

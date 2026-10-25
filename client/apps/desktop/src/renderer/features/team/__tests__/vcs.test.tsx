@@ -56,6 +56,7 @@ const PRS: IssuePullRequests = {
 };
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView ??= () => {};
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Object.assign(window, { electronAPI: { openExternal: vi.fn() } });
   for (const fn of Object.values(api)) fn.mockReset();
@@ -167,11 +168,12 @@ describe('CodeSettings', () => {
     api.patch.mockResolvedValue({});
     render(<CodeSettings />);
     await screen.findByText('GitLab · https://g');
-    const select = (await screen.findByLabelText('code.mergeStatus')) as HTMLSelectElement;
-    await waitFor(() => expect(select.querySelector('option[value="qa"]')).toBeTruthy());
-    expect(select.value).toBe('done');
-    expect(select.querySelector('option[value="blocked"]')).toBeNull();
-    fireEvent.change(select, { target: { value: 'qa' } });
+    const select = await screen.findByRole('combobox', { name: 'code.mergeStatus' });
+    expect(select.getAttribute('data-value')).toBe('done');
+    fireEvent.keyDown(select, { key: 'ArrowDown', code: 'ArrowDown' });
+    await waitFor(() => expect(document.querySelector('[role="option"][data-value="qa"]')).toBeTruthy());
+    expect(document.querySelector('[role="option"][data-value="blocked"]')).toBeNull();
+    fireEvent.click(document.querySelector('[role="option"][data-value="qa"]')!);
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { pr_merge_status: 'qa' } }));
     fireEvent.click(screen.getByRole('switch', { name: 'code.autoLink' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { vcs_auto_link: false } }));

@@ -35,7 +35,13 @@
     "quick-actions": "Quick actions",
     "wakeups": "Wakeups",
     "notifications": "Notifications",
-    "code": "Code"
+    "code": "Code",
+    "groups": {
+      "workspace": "Team space",
+      "issues": "Issues & workflows",
+      "personal": "Personal",
+      "connections": "Connections"
+    }
   },
   "placeholder": "This page is under construction.",
   "search": {

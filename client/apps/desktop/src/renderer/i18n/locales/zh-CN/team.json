@@ -35,7 +35,13 @@
     "quick-actions": "快捷操作",
     "wakeups": "唤醒",
     "notifications": "通知",
-    "code": "代码"
+    "code": "代码",
+    "groups": {
+      "workspace": "团队空间",
+      "issues": "任务与工作流",
+      "personal": "个人",
+      "connections": "连接"
+    }
   },
   "placeholder": "这个页面还在建设中。",
   "search": {

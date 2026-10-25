@@ -1,5 +1,5 @@
 // Team · 团队空间与成员：D-204 新建团队空间后切进去；D-205 设置·成员；D-206 设置·通用改名称和任务前缀；
-// D-289 中文名称生成 URL 时提示手动确认。
+// D-289 中文名称生成 URL 时提示手动确认；D-369 设置·标签；D-370 设置·属性；D-371 设置导航分组与窄窗口横排。
 // 临时号、任务经控制面对外接口准备，团队空间收尾经接口删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -128,7 +128,7 @@ test(acc.case('D-205', '设置·成员：搜索添加、改角色、移除；唯
   const other = await tmpAccount();
   await openSettings(space, 'members');
 
-  await press(page.getByRole('button', { name: '添加成员', exact: true }));
+  await page.getByRole('region', { name: '添加成员', exact: true }).waitFor();
   await page.getByLabel('按名字搜索 Beatrice 用户').fill(other.username);
   const candidate = page.getByRole('listitem').filter({ hasText: other.username });
   await press(candidate.getByRole('button', { name: '添加', exact: true }));
@@ -169,4 +169,100 @@ test(acc.case('D-206', '设置·通用改名称和任务前缀：切换器显示
   await until(async () => (await switcher().innerText()).includes(newName), '左上角切换器没有显示新名称');
   const after = await api('GET', `/team/v1/issues/${issue.id}`, { token: me.token });
   assert.equal(after.identifier, `ACCZ-${issue.number}`, `任务编号没有换成新前缀：${after.identifier}`);
+});
+
+/** 把页面视口模拟成 width × height 跑 fn（只改渲染视口，不动 dev 窗口本身），跑完还原。 */
+async function withViewport(width, height, fn) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
+    await fn();
+  } finally {
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await cdp.detach();
+  }
+}
+
+test(acc.case('D-369', '设置·标签：新建、改名、删除任务标签；Skill 标签分开列'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const labels = (type = 'issue') => api('GET', `/team/v1/spaces/${space.id}/labels?resource_type=${type}`, { token: me.token });
+  await openSettings(space, 'labels');
+
+  await press(page.getByRole('button', { name: '新建标签', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '新建标签' });
+  await dialog.getByLabel('名称', { exact: true }).fill('acc-标签');
+  await press(dialog.getByRole('button', { name: '#22c55e', exact: true }));
+  await press(dialog.getByRole('button', { name: '创建', exact: true }));
+  const row = () => page.getByRole('row').filter({ hasText: /acc-标签/ });
+  await row().waitFor();
+  await until(async () => (await labels()).some((l) => l.name === 'acc-标签' && l.color === '#22c55e'), '服务端没有这个颜色的任务标签');
+
+  await press(row().getByRole('button', { name: 'acc-标签 的操作', exact: true }));
+  await press(page.getByRole('menuitem', { name: '编辑', exact: true }));
+  const edit = page.getByRole('dialog', { name: '编辑标签' });
+  await edit.getByLabel('名称', { exact: true }).fill('acc-标签2');
+  await press(edit.getByRole('button', { name: '保存', exact: true }));
+  await page.getByRole('row').filter({ hasText: 'acc-标签2' }).waitFor();
+  await until(async () => (await labels()).some((l) => l.name === 'acc-标签2'), '改名没有保存到服务端');
+
+  await press(row().getByRole('button', { name: 'acc-标签2 的操作', exact: true }));
+  await press(page.getByRole('menuitem', { name: '删除', exact: true }));
+  await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
+  await row().waitFor({ state: 'detached' });
+  await until(async () => (await labels()).length === 0, '删除后服务端还有这个标签');
+
+  await press(page.getByRole('radio', { name: /^Skill 标签/ }));
+  await seen(page.getByText('还没有 Skill 标签', { exact: true }), 'Skill 标签下没有显示空状态');
+});
+
+test(acc.case('D-370', '设置·属性：新建单选属性，归档后默认不显示、打开「显示已归档」能看到'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const props = () => api('GET', `/team/v1/spaces/${space.id}/properties?include_archived=true`, { token: me.token });
+  await openSettings(space, 'properties');
+
+  await press(page.getByRole('button', { name: '新建属性', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '新建属性' });
+  await dialog.getByLabel('名称', { exact: true }).fill('acc-环境');
+  await press(dialog.getByRole('combobox', { name: '类型', exact: true }));
+  await press(page.getByRole('option', { name: '单选', exact: true }));
+  await dialog.getByLabel('选项 1', { exact: true }).fill('prod');
+  await press(dialog.getByRole('button', { name: '创建', exact: true }));
+  const row = page.getByRole('row').filter({ hasText: 'acc-环境' });
+  await row.waitFor();
+  await seen(row.getByText('单选', { exact: true }), '类型列不是「单选」');
+  await seen(row.getByText('prod', { exact: true }), '选项列没有 prod');
+  await until(async () => (await props()).some((p) => p.name === 'acc-环境' && p.type === 'select'), '服务端没有这个属性');
+
+  await press(row.getByRole('button', { name: 'acc-环境 的操作', exact: true }));
+  await press(page.getByRole('menuitem', { name: '归档', exact: true }));
+  await press(page.getByRole('alertdialog').getByRole('button', { name: '归档', exact: true }));
+  await row.waitFor({ state: 'detached' });
+  await press(page.getByRole('switch', { name: '显示已归档', exact: true }));
+  await row.waitFor();
+  await seen(row.getByText('已归档', { exact: true }), '打开「显示已归档」后这一行没有「已归档」');
+  await until(async () => Boolean((await props()).find((p) => p.name === 'acc-环境')?.archived_at), '服务端没有归档');
+});
+
+test(acc.case('D-371', '设置导航按组分、带「危险区」；窄视口时导航横排在顶部'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const nav = page.getByRole('navigation', { name: '设置', exact: true });
+  await withViewport(1400, 900, async () => {
+    await openSettings(space, 'general');
+    for (const group of ['团队空间', '任务与工作流', '个人', '连接']) {
+      await seen(nav.getByRole('group', { name: group, exact: true }), `宽视口导航没有「${group}」分组`);
+    }
+    await seen(page.getByRole('region', { name: '空间信息', exact: true }), '「通用」没有「空间信息」卡片');
+    await seen(page.getByRole('region', { name: '危险区', exact: true }), '「通用」没有单独的「危险区」');
+  });
+  await withViewport(900, 800, async () => {
+    await until(async () => (await nav.getByRole('group').count()) === 0, '窄视口导航还有分组小标题');
+    const tops = [];
+    for (const name of ['通用', '成员', '代码']) tops.push((await nav.getByRole('button', { name, exact: true }).boundingBox())?.y);
+    assert.ok(tops.every((y) => y !== undefined && Math.abs(y - tops[0]) < 2), `窄视口导航不在同一行：${tops.join(', ')}`);
+    await press(nav.getByRole('button', { name: '成员', exact: true }));
+    await seen(page.getByRole('heading', { name: '成员', exact: true }), '点「成员」后内容区大标题不是「成员」');
+  });
 });

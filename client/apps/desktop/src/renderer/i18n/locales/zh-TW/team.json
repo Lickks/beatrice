@@ -35,7 +35,13 @@
     "quick-actions": "快捷操作",
     "wakeups": "喚醒",
     "notifications": "通知",
-    "code": "程式碼"
+    "code": "程式碼",
+    "groups": {
+      "workspace": "團隊空間",
+      "issues": "任務與工作流程",
+      "personal": "個人",
+      "connections": "連線"
+    }
   },
   "placeholder": "這個頁面還在建設中。",
   "search": {

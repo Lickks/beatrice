@@ -14,14 +14,16 @@ import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
+import { SETTINGS_CARD_CLASS, SETTINGS_SECTION_TITLE_CLASS } from '@/components/settings/settingsRowClasses';
+import { cn } from '@/lib/utils';
 
 import { TeamApiError, teamApi } from '../../api';
 import { useTeamEvents } from '../../events';
 import type { TeamStatus } from '../../issues/types';
 import { useTeamSpaceId } from '../../nav';
-import { NativeSelect } from '../../projects/controls';
 import { useSpace } from '../../spaces/useSpace';
 import type { VcsConnection } from '../../vcs/types';
+import { TeamSelect } from './TeamSelect';
 
 /** 合并能改到的分类与其内置状态；blocked 不算（合并不会把任务阻塞）。 */
 const TARGET_CATEGORIES = [
@@ -39,7 +41,7 @@ function Section({ title, description, children }: { title: string; description?
   return (
     <section className="flex flex-col gap-3">
       <div>
-        <h2 className="text-sm font-medium">{title}</h2>
+        <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{title}</h3>
         {description && <p className="mt-1 text-13 text-muted-foreground">{description}</p>}
       </div>
       {children}
@@ -160,11 +162,11 @@ export function CodeSettings() {
   const mergeValue = offered || statuses.length === 0 ? stored : 'none';
 
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-8 p-6">
+    <div className="flex flex-col gap-8">
       <Section title={t('code.hostingTitle')} description={t('code.hostingDesc')}>
         {!canManage && <p className="text-13 text-muted-foreground">{t('code.readOnly')}</p>}
         {connections.length > 0 && (
-          <ul className="divide-y divide-[var(--border-default)] rounded-xl border border-[var(--border-default)]">
+          <ul className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
             {connections.map((conn) => (
               <li key={conn.id} className="flex items-center gap-3 px-4 py-3" data-testid="vcs-connection">
                 <div className="min-w-0 flex-1">
@@ -212,7 +214,7 @@ export function CodeSettings() {
           </div>
         )}
         {canManage && (
-          <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-default)] p-4">
+          <div className={cn(SETTINGS_CARD_CLASS, 'flex flex-col gap-3 p-4')}>
             <div className="text-13 font-medium">{connections.length ? t('code.connectAnother') : t('code.connectTitle')}</div>
             <FormField label={t('code.instanceUrl')}>
               {(control) => (
@@ -239,7 +241,7 @@ export function CodeSettings() {
       </Section>
 
       <Section title={t('code.linkingTitle')}>
-        <div className="divide-y divide-[var(--border-default)] rounded-xl border border-[var(--border-default)]">
+        <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
           <div className="flex items-center gap-4 px-4 py-3">
             <div className="min-w-0 flex-1">
               <div className="text-13 font-medium">{t('code.autoLink')}</div>
@@ -257,24 +259,17 @@ export function CodeSettings() {
               <div className="text-13 font-medium">{t('code.mergeStatus')}</div>
               <div className="mt-0.5 text-12 text-muted-foreground">{t('code.mergeStatusDesc')}</div>
             </div>
-            <NativeSelect
+            <TeamSelect
               className="w-44"
-              aria-label={t('code.mergeStatus')}
+              ariaLabel={t('code.mergeStatus')}
               value={mergeValue}
               disabled={!canManage || busy !== null}
-              onChange={(e) => e.target.value !== mergeValue && void saveSettings({ pr_merge_status: e.target.value })}
-            >
-              <option value="none">{t('code.mergeNone')}</option>
-              {groups.map((g) => (
-                <optgroup key={g.category} label={t(`code.category.${g.category}`)}>
-                  {g.options.map((o) => (
-                    <option key={o.key} value={o.key}>
-                      {o.name}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </NativeSelect>
+              onValueChange={(v) => v !== mergeValue && void saveSettings({ pr_merge_status: v })}
+              options={[
+                { value: 'none', label: t('code.mergeNone') },
+                ...groups.flatMap((g) => g.options.map((o) => ({ value: o.key, label: o.name, group: t(`code.category.${g.category}`) }))),
+              ]}
+            />
           </div>
         </div>
       </Section>

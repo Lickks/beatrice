@@ -8,6 +8,8 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
+import { SETTINGS_CARD_CLASS, SETTINGS_SECTION_TITLE_CLASS } from '@/components/settings/settingsRowClasses';
+import { cn } from '@/lib/utils';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -95,9 +97,9 @@ export function WorkflowsSettings() {
   const separator = t('listSeparator');
   const rows = [...data.workflows].sort((a, b) => Number(b.is_default) - Number(a.is_default));
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6">
+    <div className="flex flex-col gap-6">
       <div className="flex items-center gap-2">
-        <h2 className="flex-1 text-sm font-medium">{t('settings.title')}</h2>
+        <h3 className={cn(SETTINGS_SECTION_TITLE_CLASS, 'flex-1')}>{t('settings.title')}</h3>
         {canEdit && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -128,7 +130,7 @@ export function WorkflowsSettings() {
         )}
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-[var(--border-default)]">
+      <div className={cn(SETTINGS_CARD_CLASS, 'overflow-hidden')}>
         {rows.map((w) => {
           const used = data.projects.filter((p) => w.project_ids.includes(p.id));
           const names = used.map((p) => p.title).join(separator);
