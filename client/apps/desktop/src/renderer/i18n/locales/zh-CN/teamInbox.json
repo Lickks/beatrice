@@ -38,10 +38,11 @@
       "hours": "{{count}} 小时",
       "days": "{{count}} 天"
     },
-    "empty_hint": "有人给你分配任务、@ 你，或你订阅的任务有变化时，会出现在这里。",
+    "empty_hint": "有人分配任务、@ 你或订阅的任务变化时会出现在这里",
     "archived_hint": "归档的通知会放在这里，可以随时移回收件箱。",
     "notification_settings": "通知设置",
-    "failed_badge": "执行失败"
+    "failed_badge": "执行失败",
+    "unread": "未读"
   },
   "detail": {
     "select_prompt": "选择一条通知查看详情",
@@ -85,15 +86,6 @@
     "children_done_stage": "第 {{stage}} 阶段的子任务已全部结束",
     "children_done_total": "{{total}} 个子任务已全部结束",
     "children_done_stage_total": "第 {{stage}} 阶段的 {{total}} 个子任务已全部结束"
-  },
-  "statuses": {
-    "backlog": "待规划",
-    "todo": "待办",
-    "in_progress": "进行中",
-    "in_review": "待审阅",
-    "blocked": "受阻",
-    "done": "已完成",
-    "cancelled": "已取消"
   },
   "priorities": {
     "urgent": "紧急",
@@ -162,7 +154,7 @@
     }
   },
   "toast": {
-    "archived": "已归档",
+    "archived": "已归档，可在「已归档」中恢复",
     "undo": "撤销"
   },
   "failure": {

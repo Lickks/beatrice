@@ -13,7 +13,7 @@ export function EmptyState({ icon: Icon, title, hint, action }: { icon: LucideIc
         <Icon size={28} strokeWidth={1.5} className="text-[var(--cmd-palette-item-meta)]" />
       </div>
       <h2 className="text-base font-medium text-[var(--msg-assistant-text)]">{title}</h2>
-      {hint && <p className="max-w-sm text-13 text-[var(--cmd-palette-item-meta)]">{hint}</p>}
+      {hint && <p className="max-w-sm text-13 text-[var(--cmd-palette-item-meta)] [text-wrap:balance]">{hint}</p>}
       {action && <div className="mt-1 flex items-center gap-2">{action}</div>}
     </div>
   );

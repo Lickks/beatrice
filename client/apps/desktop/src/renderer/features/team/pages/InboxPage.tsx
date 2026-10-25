@@ -60,18 +60,22 @@ import {
 import { IssueDetailEmbed } from '../inbox/IssueDetailEmbed';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
+import { useStatusLabel } from '../issues/pickers';
 import type { StatusCategory } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
 
 type T = (key: string, opts?: Record<string, unknown>) => string;
+/** 状态 key → 状态库里的显示名（和任务详情、我的任务同一个叫法） */
+type StatusName = (key: string) => string;
+
+function useStatusName(): StatusName {
+  const catalog = useIssueCatalog();
+  const label = useStatusLabel();
+  return (key) => label(catalog.status(key), key);
+}
 
 /** 页面比这窄就放不下「列表 360 + 正文 + 属性栏 320」：选中后只显示详情 */
 const NARROW_WIDTH = 1000;
-
-function statusLabel(t: T, key: string): string {
-  const label = t(`statuses.${key}`);
-  return label === `statuses.${key}` ? key : label;
-}
 
 function priorityLabel(t: T, key: string): string {
   const label = t(`priorities.${key}`);
@@ -85,12 +89,12 @@ function shortDate(value: string, lang: string): string {
 }
 
 /** 列表第二行：这条通知说了什么（照 Multica inbox-detail-label）。 */
-export function detailLabel(t: T, item: InboxItem, lang = 'en'): string {
+export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang = 'en'): string {
   const d = item.details ?? {};
   const to = d.to != null ? String(d.to) : '';
   switch (item.type) {
     case 'status_changed':
-      return to ? `${t('labels.set_status_to')} ${statusLabel(t, to)}` : t(`types.${item.type}`);
+      return to ? `${t('labels.set_status_to')} ${statusName(to)}` : t(`types.${item.type}`);
     case 'priority_changed':
       return to ? `${t('labels.set_priority_to')} ${priorityLabel(t, to)}` : t(`types.${item.type}`);
     case 'issue_assigned':
@@ -191,6 +195,7 @@ function InboxRow({
 }) {
   const timeAgo = useTimeAgo(t);
   const catalog = useIssueCatalog();
+  const statusName = useStatusName();
   const unread = !item.read && view === 'inbox';
   const ActionIcon = view === 'archived' ? ArchiveRestore : Archive;
   const actionLabel = view === 'archived' ? t('list.unarchive_tooltip') : t('list.archive_tooltip');
@@ -225,12 +230,6 @@ function InboxRow({
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            {unread && (
-              <span
-                data-testid="inbox-unread-dot"
-                className={cn('size-1.5 shrink-0 rounded-full', selected ? 'bg-sidebar-item-active-foreground' : 'bg-primary')}
-              />
-            )}
             <span className={cn('truncate text-13', unread ? 'font-medium' : !selected && 'text-muted-foreground')}>{title}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -265,7 +264,7 @@ function InboxRow({
               </DropdownMenuContent>
             </DropdownMenu>
             {item.issue_status && (
-              <span title={statusLabel(t, item.issue_status)} className="flex shrink-0">
+              <span title={statusName(item.issue_status)} className="flex shrink-0">
                 <StatusIcon
                   status={catalog.status(item.issue_status)}
                   category={item.issue_status_category as StatusCategory | null}
@@ -290,12 +289,31 @@ function InboxRow({
             )}
             {item.issue_identifier && <span className="mr-1.5 shrink-0">{item.issue_identifier}</span>}
             <span className="truncate">
-              {item.failed ? t(`failure.${failureKind(item.failure_text)}`) : detailLabel(t, item, lang)}
+              {item.failed ? t(`failure.${failureKind(item.failure_text)}`) : detailLabel(t, item, statusName, lang)}
             </span>
           </p>
           <span className={cn('shrink-0 text-12', meta)}>{timeAgo(item.created_at)}</span>
         </div>
       </div>
+      {/* 未读：行尾状态点，同 Solo 会话列表（失败红、其余绿；选中行反白） */}
+      <span className="flex size-4 shrink-0 items-center justify-center">
+        {unread && (
+          <span
+            data-testid="inbox-unread-dot"
+            role="img"
+            aria-label={t('list.unread')}
+            title={t('list.unread')}
+            className="size-2 rounded-full"
+            style={{
+              backgroundColor: selected
+                ? 'var(--sidebar-item-active-foreground)'
+                : item.failed
+                  ? 'var(--card-status-error)'
+                  : 'var(--card-status-done)',
+            }}
+          />
+        )}
+      </span>
     </div>
   );
 }
@@ -316,6 +334,7 @@ function FilterMenu({
   t: T;
 }) {
   const count = filterCount(filters);
+  const statusName = useStatusName();
   const statuses = [...new Set(items.flatMap((i) => (i.issue_status ? [i.issue_status] : [])))];
   const priorities = ['urgent', 'high', 'medium', 'low', 'none'].filter((p) => items.some((i) => i.issue_priority === p));
   const actors = new Map<string, InboxItem>();
@@ -346,6 +365,8 @@ function FilterMenu({
           onCheckedChange={() => setFilters({ ...filters, unreadOnly: !filters.unreadOnly })}
           onSelect={(e) => e.preventDefault()}
         >
+          {/* 勾选框外框常显：没勾时也看得出这一项能勾（勾号由菜单项自己画在框里） */}
+          <span aria-hidden className="absolute left-2 size-3.5 rounded-[4px] border border-muted-foreground/60" />
           {t('filters.unread_only')}
         </DropdownMenuCheckboxItem>
         <DropdownMenuSeparator />
@@ -359,7 +380,7 @@ function FilterMenu({
                 onCheckedChange={() => setFilters({ ...filters, statuses: toggle(filters.statuses, s) })}
                 onSelect={(e) => e.preventDefault()}
               >
-                <span className="flex-1">{statusLabel(t, s)}</span>
+                <span className="flex-1">{statusName(s)}</span>
                 <span className="ml-3 text-12 text-muted-foreground">{countOf((i) => i.issue_status === s)}</span>
               </DropdownMenuCheckboxItem>
             ))}
@@ -441,7 +462,6 @@ function InboxBody() {
   const [selectedKey, setSelectedKey] = useState('');
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
-  const isMac = window.electronAPI?.platform === 'darwin';
   const [params] = useSearchParams();
   const urlIssue = params.get('issue') ?? '';
   const urlView: InboxView = params.get('view') === 'archived' ? 'archived' : 'inbox';
@@ -486,6 +506,8 @@ function InboxBody() {
   const visible = useMemo(() => filterItems(grouped, filters), [grouped, filters]);
   const selected = visible.find((i) => groupKey(i) === selectedKey) ?? null;
   const blank = loaded && grouped.length === 0;
+  const statusName = useStatusName();
+  const selectedLabel = selected ? detailLabel(t, selected, statusName, i18n?.language) : '';
   const detailOnly = narrow && !!selected?.issue_id;
 
   // 选中项滚进可见区（从任务页返回、横幅点开、上下键时）
@@ -613,13 +635,13 @@ function InboxBody() {
       <div
         className={cn(
           'flex flex-col',
-          // 空的时候列表占满整页，右边不再另放一个空状态
-          blank ? 'min-w-0 flex-1' : 'w-[360px] shrink-0 border-r border-[var(--border-default)]',
+          // 开壁纸时列表栏垫一层半透明底（和属性栏同一层），灰字不被壁纸吃掉
+          'team-pane w-[360px] shrink-0 border-r border-[var(--border-default)]',
           detailOnly && 'hidden',
         )}
       >
         <header
-          className={cn('flex h-[46px] shrink-0 items-center gap-1 border-b border-[var(--border-default)] pr-2', blank && !isMac && 'pr-36')}
+          className="flex h-[46px] shrink-0 items-center gap-1 border-b border-[var(--border-default)] pr-2"
           // 团队导航收起时左上角浮着侧栏 / 菜单按钮，标题给它们让位
           style={{ ...WINDOW_DRAG_STYLE, paddingLeft: 'calc(1rem + var(--team-chrome-inset, 0px))' }}
         >
@@ -699,27 +721,28 @@ function InboxBody() {
         )}
       </div>
 
-      {!blank && (
-        // 列表在左边时详情不贴窗口左缘，不用给收起导航后浮着的按钮让位
-        <div className="flex min-w-0 flex-1" style={detailOnly ? undefined : ({ '--team-chrome-inset': '0px' } as CSSProperties)}>
-          {selected?.issue_id ? (
-            <IssueDetailEmbed
-              key={selected.issue_id}
-              issueId={selected.issue_id}
-              returnTo={returnTo}
-              onBack={detailOnly ? () => setSelectedKey('') : undefined}
-            />
-          ) : (
-            <div className="flex min-w-0 flex-1 flex-col">
-              <div className={cn('h-[46px] shrink-0', !isMac && 'pr-36')} style={WINDOW_DRAG_STYLE} />
-              <div className="flex flex-1 flex-col items-center justify-center text-muted-foreground">
-                <Inbox size={40} strokeWidth={1.3} className="mb-3 opacity-50" />
-                <p className="text-13">{selected ? detailLabel(t, selected, i18n?.language) : t('detail.select_prompt')}</p>
+      {/* 列表在左边时详情不贴窗口左缘，不用给收起导航后浮着的按钮让位 */}
+      <div className="flex min-w-0 flex-1" style={detailOnly ? undefined : ({ '--team-chrome-inset': '0px' } as CSSProperties)}>
+        {selected?.issue_id ? (
+          <IssueDetailEmbed
+            key={selected.issue_id}
+            issueId={selected.issue_id}
+            returnTo={returnTo}
+            onBack={detailOnly ? () => setSelectedKey('') : undefined}
+          />
+        ) : (
+          <div className="team-pane flex min-w-0 flex-1 flex-col">
+            <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />
+            {/* 收件箱 / 已归档整个是空的：空状态只在列表栏里放一份，这里留白 */}
+            {!blank && (
+              <div className="flex flex-1 flex-col items-center justify-center text-[var(--text-secondary)]">
+                <Inbox size={40} strokeWidth={1.3} className="mb-3 opacity-60" />
+                <p className="text-13">{selected ? selectedLabel : t('detail.select_prompt')}</p>
               </div>
-            </div>
-          )}
-        </div>
-      )}
+            )}
+          </div>
+        )}
+      </div>
 
       {menu && (
         <DropdownMenu open onOpenChange={(open) => !open && setMenu(null)}>

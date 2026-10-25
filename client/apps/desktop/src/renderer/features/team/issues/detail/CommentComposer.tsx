@@ -268,7 +268,8 @@ export function CommentComposer({
 
   return (
     <div
-      className="relative rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] transition-colors focus-within:border-[var(--chat-input-border-focus)]"
+      // 开壁纸时不再是一块不透明白底：半透明 + 毛玻璃，和正文区的底融在一起（滚到下面的时间线被虚化）
+      className="relative rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] transition-colors focus-within:border-[var(--chat-input-border-focus)] [html[data-wallpaper-active=true]_&]:bg-[color-mix(in_srgb,var(--chat-input-bg)_55%,transparent)] [html[data-wallpaper-active=true]_&]:backdrop-blur-md"
       data-comment-draft={draftKey}
     >
       <ReplyAnnotations draftKey={draftKey} annotations={annotations} disabled={busy} />

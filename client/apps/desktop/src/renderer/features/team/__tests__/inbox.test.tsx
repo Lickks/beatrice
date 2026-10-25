@@ -17,7 +17,11 @@ vi.mock('../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u-alice', username: 'a
 vi.mock('@/lib/toast', () => ({ toast: toasts }));
 vi.mock('../issues/catalog', () => ({
   IssueCatalogProvider: ({ children }: { children: ReactNode }) => children,
-  useIssueCatalog: () => ({ status: (key: string) => (key === 'todo' ? { key, category: 'unstarted', color: '#999' } : undefined) }),
+  useIssueCatalog: () => ({
+    status: (key: string) =>
+      key === 'todo' ? { key, name: 'Todo', category: 'unstarted', color: '#999', is_system: true }
+        : key === 'in_review' ? { key, name: '待验收', category: 'started', color: '#0a0', is_system: false } : undefined,
+  }),
 }));
 vi.mock('../events', () => ({
   useTeamEvents: (h: (e: { type: string }) => void) => {
@@ -96,14 +100,15 @@ describe('inbox model', () => {
   it('describes each notification type', () => {
     const t = (k: string, o?: Record<string, unknown>) =>
       o ? `${k}(${Object.values(o).join(',')})` : k === 'statuses.done' ? 'Done' : k;
-    expect(detailLabel(t, item({ type: 'status_changed', details: { to: 'done' } }))).toBe('labels.set_status_to Done');
-    expect(detailLabel(t, item({ type: 'status_changed', details: { to: 'custom_x' } }))).toBe('labels.set_status_to custom_x');
-    expect(detailLabel(t, item({ type: 'assignee_changed', details: { new_assignee_name: 'Bob' } }))).toBe('labels.assigned_to(Bob)');
-    expect(detailLabel(t, item({ type: 'new_comment', body: 'hello\nworld' }))).toBe('hello world');
-    expect(detailLabel(t, item({ type: 'reaction_added', details: { emoji: '👍', comment_id: 'c' } }))).toBe('labels.reacted_to_comment(👍)');
-    expect(detailLabel(t, item({ type: 'task_failed' }))).toBe('task_failed'); // 没译文时退回类型名
-    expect(detailLabel(t, item({ type: 'children_done', details: { total: 1 } }))).toBe('labels.children_done_total(1)');
-    expect(detailLabel(t, item({ type: 'children_done', details: { stage: 2, total: 3 } }))).toBe('labels.children_done_stage_total(2,3)');
+    const name = (k: string) => (k === 'done' ? 'Done' : k);
+    expect(detailLabel(t, item({ type: 'status_changed', details: { to: 'done' } }), name)).toBe('labels.set_status_to Done');
+    expect(detailLabel(t, item({ type: 'status_changed', details: { to: 'custom_x' } }), name)).toBe('labels.set_status_to custom_x');
+    expect(detailLabel(t, item({ type: 'assignee_changed', details: { new_assignee_name: 'Bob' } }), name)).toBe('labels.assigned_to(Bob)');
+    expect(detailLabel(t, item({ type: 'new_comment', body: 'hello\nworld' }), name)).toBe('hello world');
+    expect(detailLabel(t, item({ type: 'reaction_added', details: { emoji: '👍', comment_id: 'c' } }), name)).toBe('labels.reacted_to_comment(👍)');
+    expect(detailLabel(t, item({ type: 'task_failed' }), name)).toBe('task_failed'); // 没译文时退回类型名
+    expect(detailLabel(t, item({ type: 'children_done', details: { total: 1 } }), name)).toBe('labels.children_done_total(1)');
+    expect(detailLabel(t, item({ type: 'children_done', details: { stage: 2, total: 3 } }), name)).toBe('labels.children_done_stage_total(2,3)');
   });
 
   it('marks a group whose latest run failed and keeps the error report for the summary', () => {
@@ -260,6 +265,16 @@ describe('InboxPage layout & recovery', () => {
     fireEvent.click(screen.getByRole('button', { name: 'list.archived_title' }));
     await screen.findByText('list.archived_empty');
     expect(screen.queryByText('list.empty')).toBeNull();
+    // 空状态还在左边的列表栏里（列表栏不消失、不铺满整页）
+    expect(screen.getByText('list.archived_empty').closest('.team-pane')?.className).toContain('w-[360px]');
+  });
+
+  it('names statuses the way the status library does and puts the unread dot at the row end', async () => {
+    api.get.mockResolvedValue([item({ id: 'n1', type: 'status_changed', details: { to: 'in_review' } })]);
+    renderAt();
+    const row = await screen.findByTestId('inbox-row');
+    expect(row.textContent).toContain('labels.set_status_to 待验收');
+    expect(row.lastElementChild?.querySelector('[data-testid="inbox-unread-dot"]')).not.toBeNull();
   });
 
   it('on a narrow page the opened issue replaces the list and "back" returns to it', async () => {

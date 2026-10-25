@@ -117,11 +117,16 @@ function RunRow({
           {t(`status.${run.status}`, { defaultValue: run.status })}
         </span>
       </div>
+      {/* 失败原因单独一行，不和时间、操作按钮挤在一起折行 */}
+      {failed && (
+        <div className="pl-6 text-xs text-[var(--error-fg)]" title={`${failed.label}（${failed.code}）`}>
+          {failed.label}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-x-1 pl-6 text-xs text-[var(--text-secondary)]">
-        <span className="min-w-0 flex-1 break-words" title={failed ? `${failed.label}（${failed.code}）` : undefined}>
+        <span className="min-w-0 flex-1 truncate">
           {when(run, i18n.language)}
           {run.status === 'cancelled' && run.cancelled_by_name ? ` · ${t('cancelledBy', { name: run.cancelled_by_name })}` : ''}
-          {failed && <span className="text-[var(--error-fg)]"> · {failed.label}</span>}
         </span>
         {active && (
           <button

@@ -38,10 +38,11 @@
       "hours": "{{count}}h",
       "days": "{{count}}d"
     },
-    "empty_hint": "Assignments, @mentions and changes on issues you subscribe to show up here.",
+    "empty_hint": "Assignments, @mentions and changes on subscribed issues show up here",
     "archived_hint": "Archived notifications live here; you can move them back any time.",
     "notification_settings": "Notification settings",
-    "failed_badge": "Failed"
+    "failed_badge": "Failed",
+    "unread": "Unread"
   },
   "detail": {
     "select_prompt": "Select a notification to view details",
@@ -85,15 +86,6 @@
     "children_done_stage": "All sub-issues in stage {{stage}} finished",
     "children_done_total": "All {{total}} sub-issues finished",
     "children_done_stage_total": "All {{total}} sub-issues in stage {{stage}} finished"
-  },
-  "statuses": {
-    "backlog": "Backlog",
-    "todo": "Todo",
-    "in_progress": "In Progress",
-    "in_review": "In Review",
-    "blocked": "Blocked",
-    "done": "Done",
-    "cancelled": "Cancelled"
   },
   "priorities": {
     "urgent": "Urgent",
@@ -162,7 +154,7 @@
     }
   },
   "toast": {
-    "archived": "Archived",
+    "archived": "Archived — restore it from Archived",
     "undo": "Undo"
   },
   "failure": {

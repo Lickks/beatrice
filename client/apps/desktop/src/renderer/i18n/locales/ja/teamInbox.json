@@ -38,10 +38,11 @@
       "hours": "{{count}} 時間",
       "days": "{{count}} 日"
     },
-    "empty_hint": "タスクの割り当て、@メンション、購読中のタスクの変更がここに届きます。",
+    "empty_hint": "割り当て、@メンション、購読中タスクの変更がここに届きます",
     "archived_hint": "アーカイブした通知はここに残り、いつでも受信トレイに戻せます。",
     "notification_settings": "通知設定",
-    "failed_badge": "実行失敗"
+    "failed_badge": "実行失敗",
+    "unread": "未読"
   },
   "detail": {
     "select_prompt": "通知を選択して詳細を表示",
@@ -85,15 +86,6 @@
     "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終了",
     "children_done_total": "{{total}} 件のサブタスクがすべて終了",
     "children_done_stage_total": "ステージ {{stage}} の {{total}} 件のサブタスクがすべて終了"
-  },
-  "statuses": {
-    "backlog": "バックログ",
-    "todo": "未着手",
-    "in_progress": "進行中",
-    "in_review": "レビュー中",
-    "blocked": "ブロック中",
-    "done": "完了",
-    "cancelled": "キャンセル"
   },
   "priorities": {
     "urgent": "緊急",
@@ -162,7 +154,7 @@
     }
   },
   "toast": {
-    "archived": "アーカイブしました",
+    "archived": "アーカイブしました。「アーカイブ済み」から戻せます",
     "undo": "元に戻す"
   },
   "failure": {
