@@ -198,6 +198,19 @@ describe('Timeline workflow & quick actions', () => {
     expect(screen.getByText('activity.squadEvaluatedReason|Eve|activity.someone|activity.evalOutcome.no_action|already done')).toBeTruthy();
   });
 
+  it('describes the sub-issue wakeup rule with the progress at the time it fired', () => {
+    render(
+      <Timeline
+        issue={ISSUE}
+        entries={[activity('w', 'wakeup_triggered', { rule: 'child_done', total: 1, outcome: 'notified' }, undefined, { actor_type: 'system', actor_id: '' })]}
+        runs={[]}
+        supplements={{}}
+        onChanged={() => {}}
+      />,
+    );
+    expect(screen.getByText('activity.wakeupTriggered|system.title_all · system.progress|1|1')).toBeTruthy();
+  });
+
   it('renders quick-action comments as a collapsed card', () => {
     render(
       <Timeline

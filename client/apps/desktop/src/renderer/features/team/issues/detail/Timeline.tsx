@@ -75,7 +75,11 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
     const val = (v: string | null | undefined) => v || t('activity.empty');
     const wakeup = () => {
       const w = e.details.wakeup as Wakeup | undefined;
-      return w ? describeTrigger(tw, w, catalog.actorName) : '';
+      if (w) return describeTrigger(tw, w, catalog.actorName);
+      // 系统规则「子任务结束时唤醒负责人」只记了当时的进度，没有 wakeup 对象
+      if (d.rule !== 'child_done') return '';
+      const title = d.stage ? tw('system.title_stage', { stage: d.stage }) : tw('system.title_all');
+      return d.total ? `${title} · ${tw('system.progress', { done: d.total, total: d.total })}` : title;
     };
     switch (e.action) {
       case 'created':

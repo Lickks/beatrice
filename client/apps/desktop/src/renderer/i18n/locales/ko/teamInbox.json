@@ -37,11 +37,14 @@
       "minutes": "{{count}}분",
       "hours": "{{count}}시간",
       "days": "{{count}}일"
-    }
+    },
+    "empty_hint": "작업 배정, @멘션, 구독한 작업의 변경 사항이 여기에 표시됩니다.",
+    "archived_hint": "보관한 알림은 여기에 있으며 언제든 받은편지함으로 되돌릴 수 있습니다.",
+    "notification_settings": "알림 설정",
+    "failed_badge": "실행 실패"
   },
   "detail": {
     "select_prompt": "알림을 선택하면 자세히 볼 수 있습니다",
-    "empty": "받은편지함이 비어 있습니다",
     "open_issue": "작업 열기"
   },
   "types": {
@@ -79,7 +82,9 @@
     "removed_due_date": "마감일 삭제",
     "reacted_to_comment": "내 댓글에 {{emoji}} 반응",
     "reacted_to_issue": "내 작업에 {{emoji}} 반응",
-    "children_done_stage": "{{stage}}단계 하위 작업이 모두 종료됨"
+    "children_done_stage": "{{stage}}단계 하위 작업이 모두 종료됨",
+    "children_done_total": "하위 작업 {{total}}개가 모두 종료됨",
+    "children_done_stage_total": "{{stage}}단계 하위 작업 {{total}}개가 모두 종료됨"
   },
   "statuses": {
     "backlog": "백로그",
@@ -155,5 +160,17 @@
       "description": "Show system notifications when Beatrice is in the background.",
       "label": "Show system notifications"
     }
+  },
+  "toast": {
+    "archived": "보관됨",
+    "undo": "실행 취소"
+  },
+  "failure": {
+    "model_api": "모델 서비스 오류",
+    "rate_limit": "모델 호출이 제한됨",
+    "auth": "인증 실패, 자격 증명을 확인하세요",
+    "repo": "저장소를 가져오지 못함",
+    "timeout": "실행 시간 초과",
+    "generic": "실행 실패, 작업 활동에서 자세히 보기"
   }
 }

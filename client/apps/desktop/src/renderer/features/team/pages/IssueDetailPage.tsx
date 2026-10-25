@@ -1,14 +1,16 @@
 /**
  * 任务详情（照 Multica issue-detail）：
- * - 头部：面包屑（项目 › 编号）、订阅、置顶、删除
+ * - 头部：面包屑（[来处 ›] 项目 › 编号）、订阅、置顶、删除。从收件箱 / 我的任务点进来（路由 state.from）时
+ *   面包屑前多一个「收件箱」/「我的任务」，点了后退回去（那边从地址恢复选中和页签）
  * - 主栏：「<数字员工> 在工作」状态条、标题与描述编辑（revision 冲突时提示）、子任务（按阶段）、时间线、评论框
  * - 右栏（Multica 顺序）：属性、快捷操作、唤醒、重复、Pull requests、交付物、执行日志、用量、创建者与时间
  */
-import { Pin, PinOff, Trash2 } from 'lucide-react';
+import { ChevronLeft, Pin, PinOff, Trash2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
+import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 
 import { decodeTeamError, teamApi } from '../api';
@@ -60,10 +62,29 @@ function usePin(spaceId: string, issueId: string) {
   return { pinned: Boolean(pin), toggle };
 }
 
-function DetailBody({ issueId, extraActions }: { issueId: string; extraActions?: ReactNode }) {
+interface BackLink {
+  label: string;
+  onClick: () => void;
+}
+
+/** 从哪个列表页点进来的：收件箱 / 我的任务（路由 state.from 是那一页带选中的地址） */
+function useBackLink(back: BackLink | undefined): BackLink | undefined {
+  const { t } = useTranslation('teamIssues');
+  const { t: ti } = useTranslation('teamInbox');
+  const navigate = useNavigate();
+  const from = (useLocation().state as { from?: unknown } | null)?.from;
+  if (back) return back;
+  if (typeof from !== 'string') return undefined;
+  const page = from.split('?')[0];
+  const label = page.endsWith('/inbox') ? ti('page.title') : page.endsWith('/my-issues') ? t('page.myIssues') : '';
+  return label ? { label, onClick: () => navigate(-1) } : undefined;
+}
+
+function DetailBody({ issueId, extraActions, back }: { issueId: string; extraActions?: ReactNode; back?: BackLink }) {
   const { t, i18n } = useTranslation('teamIssues');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
+  const backLink = useBackLink(back);
   const catalog = useIssueCatalog();
   const dialog = useOptionalConfirmDialog();
   const write = useIssueWriter();
@@ -129,11 +150,26 @@ function DetailBody({ issueId, extraActions }: { issueId: string; extraActions?:
 
   const breadcrumb = (
     <span className="flex min-w-0 items-center gap-1">
+      {backLink && (
+        <>
+          <button
+            type="button"
+            className="-ml-1 flex shrink-0 items-center gap-0.5 rounded-md px-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            style={WINDOW_NO_DRAG_STYLE}
+            onClick={backLink.onClick}
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            {backLink.label}
+          </button>
+          <span className="text-[var(--text-tertiary)]">›</span>
+        </>
+      )}
       {project && (
         <>
           <button
             type="button"
             className="truncate text-[var(--text-secondary)] hover:underline"
+            style={WINDOW_NO_DRAG_STYLE}
             onClick={() => navigate(teamPath(spaceId, `projects/${project.id}`))}
           >
             {project.title}
@@ -315,13 +351,15 @@ function DetailBody({ issueId, extraActions }: { issueId: string; extraActions?:
   );
 }
 
-/** `extraActions`：嵌在别处（收件箱）时追加到头部右侧的按钮。 */
-export function IssueDetailPage({ extraActions }: { extraActions?: ReactNode } = {}) {
+/**
+ * 嵌在别处（收件箱）时：`extraActions` 追加到头部右侧；`back` 在面包屑最前放一个返回（窄窗口回到通知列表）。
+ */
+export function IssueDetailPage({ extraActions, back }: { extraActions?: ReactNode; back?: BackLink } = {}) {
   const spaceId = useTeamSpaceId();
   const { issueId = '' } = useParams<{ issueId: string }>();
   return (
     <IssueCatalogProvider spaceId={spaceId}>
-      <DetailBody key={issueId} issueId={issueId} extraActions={extraActions} />
+      <DetailBody key={issueId} issueId={issueId} extraActions={extraActions} back={back} />
     </IssueCatalogProvider>
   );
 }

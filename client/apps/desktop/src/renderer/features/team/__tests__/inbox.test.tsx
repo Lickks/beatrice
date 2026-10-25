@@ -1,17 +1,24 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const events = vi.hoisted(() => ({ handler: null as null | ((e: { type: string; space_id?: string; payload?: unknown }) => void) }));
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
+const resize = vi.hoisted(() => ({ width: 1600 }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o?.name ? `${k}:${o.name}` : k), i18n: { language: 'en' } }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:alice' } }) }));
 vi.mock('../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u-alice', username: 'alice', display_name: 'alice' }) }));
-vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: toasts }));
+vi.mock('../issues/catalog', () => ({
+  IssueCatalogProvider: ({ children }: { children: ReactNode }) => children,
+  useIssueCatalog: () => ({ status: (key: string) => (key === 'todo' ? { key, category: 'unstarted', color: '#999' } : undefined) }),
+}));
 vi.mock('../events', () => ({
   useTeamEvents: (h: (e: { type: string }) => void) => {
     events.handler = h;
@@ -20,19 +27,28 @@ vi.mock('../events', () => ({
 vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1', teamPath: (s: string, p = 'inbox') => `/team/${s}/${p}` }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../pages/IssueDetailPage', () => ({
-  IssueDetailPage: () => {
+  IssueDetailPage: ({ back, extraActions }: { back?: { label: string; onClick: () => void }; extraActions?: ReactNode }) => {
     const { issueId, spaceId } = useParams();
-    return <div data-testid="issue-detail">{`${spaceId}/${issueId}`}</div>;
+    return (
+      <div>
+        <div data-testid="issue-detail">{`${spaceId}/${issueId}`}</div>
+        {back && <button onClick={back.onClick}>{`back:${back.label}`}</button>}
+        {extraActions}
+      </div>
+    );
   },
 }));
 
-import { groupByIssue, filterItems, EMPTY_FILTERS, type InboxItem } from '../inbox/inboxModel';
+import { groupByIssue, failureKind, filterItems, EMPTY_FILTERS, type InboxItem } from '../inbox/inboxModel';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { InboxPage, detailLabel } from '../pages/InboxPage';
 import { NotificationsSettings } from '../pages/settings/NotificationsSettings';
 
 class ResizeObserverStub {
-  observe() {}
+  constructor(private cb: (entries: { contentRect: { width: number } }[]) => void) {}
+  observe() {
+    this.cb([{ contentRect: { width: resize.width } }]);
+  }
   unobserve() {}
   disconnect() {}
 }
@@ -48,6 +64,8 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
+  for (const fn of Object.values(toasts)) fn.mockReset();
+  resize.width = 1600;
   api.post.mockResolvedValue({});
   api.put.mockResolvedValue({});
 });
@@ -84,6 +102,23 @@ describe('inbox model', () => {
     expect(detailLabel(t, item({ type: 'new_comment', body: 'hello\nworld' }))).toBe('hello world');
     expect(detailLabel(t, item({ type: 'reaction_added', details: { emoji: '👍', comment_id: 'c' } }))).toBe('labels.reacted_to_comment(👍)');
     expect(detailLabel(t, item({ type: 'task_failed' }))).toBe('task_failed'); // 没译文时退回类型名
+    expect(detailLabel(t, item({ type: 'children_done', details: { total: 1 } }))).toBe('labels.children_done_total(1)');
+    expect(detailLabel(t, item({ type: 'children_done', details: { stage: 2, total: 3 } }))).toBe('labels.children_done_stage_total(2,3)');
+  });
+
+  it('marks a group whose latest run failed and keeps the error report for the summary', () => {
+    const [failed, ok] = groupByIssue([
+      item({ id: 'f', type: 'task_failed', actor_type: 'employee', created_at: '2026-10-24T10:00:00Z' }),
+      item({ id: 'r', type: 'new_comment', actor_type: 'employee', body: "Cloning into 'repo'...\nfatal: unable to access", created_at: '2026-10-24T10:00:01Z' }),
+      item({ id: 'g', issue_id: 'i2', type: 'task_failed', created_at: '2026-10-24T08:00:00Z' }),
+      item({ id: 'h', issue_id: 'i2', type: 'task_completed', created_at: '2026-10-24T09:00:00Z' }),
+    ]);
+    expect(failed).toMatchObject({ id: 'r', failed: true });
+    expect(failureKind(failed.failure_text)).toBe('repo');
+    expect(ok.failed).toBeUndefined();
+    expect(failureKind("API Error: 500 invalid character '<' looking for beginning of value")).toBe('model_api');
+    expect(failureKind('429 Too Many Requests')).toBe('rate_limit');
+    expect(failureKind('something odd')).toBe('generic');
   });
 });
 
@@ -166,6 +201,93 @@ describe('InboxPage', () => {
     events.handler?.({ type: 'inbox:new', space_id: 's1' });
     events.handler?.({ type: 'inbox:new', space_id: 'other' });
     await waitFor(() => expect(api.get.mock.calls.length).toBe(calls + 1));
+  });
+});
+
+describe('InboxPage layout & recovery', () => {
+  function IssueRoute() {
+    const navigate = useNavigate();
+    const { state } = useLocation();
+    return (
+      <div>
+        <p data-testid="from">{(state as { from?: string } | null)?.from ?? ''}</p>
+        <button onClick={() => navigate(-1)}>go-back</button>
+      </div>
+    );
+  }
+  const renderAt = (url = '/team/s1/inbox') =>
+    render(
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
+          <Route path="/team/:spaceId/issues/:issueId" element={<IssueRoute />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+  it('selected row uses the Solo active colors; failed runs get a badge and a plain-language reason', async () => {
+    api.get.mockResolvedValue([
+      item({ id: 'n1', read: true }),
+      item({ id: 'f', issue_id: 'i2', issue_title: 'Broken', type: 'task_failed', actor_type: 'employee', created_at: '2026-10-24T09:00:00Z' }),
+      item({ id: 'r', issue_id: 'i2', issue_title: 'Broken', type: 'new_comment', actor_type: 'employee', body: 'API Error: 500', created_at: '2026-10-24T09:00:01Z' }),
+    ]);
+    renderAt();
+    const rows = await screen.findAllByTestId('inbox-row');
+    fireEvent.click(rows[0]);
+    expect(rows[0].className).toContain('text-sidebar-item-active-foreground');
+    expect(rows[1].className).not.toContain('bg-sidebar-item-active');
+    expect(within(rows[1]).getByTestId('inbox-failed-badge').textContent).toBe('list.failed_badge');
+    expect(rows[1].textContent).toContain('failure.model_api');
+    expect(rows[1].textContent).not.toContain('API Error');
+  });
+
+  it('archiving offers undo, which unarchives after the archive lands', async () => {
+    api.get.mockResolvedValue([item({ id: 'n1', read: true })]);
+    renderAt();
+    const row = await screen.findByTestId('inbox-row');
+    fireEvent.click(within(row).getByRole('button', { name: 'list.archive_tooltip' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/n1/archive'));
+    expect(toasts.info).toHaveBeenCalledWith('toast.archived', expect.objectContaining({ action: expect.objectContaining({ label: 'toast.undo' }) }));
+    toasts.info.mock.calls[0][1].action.onClick();
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/n1/unarchive'));
+  });
+
+  it('an empty inbox is one centered empty state; the archived view has its own empty text', async () => {
+    api.get.mockResolvedValue([]);
+    renderAt();
+    await screen.findByText('list.empty');
+    expect(screen.queryByText('detail.select_prompt')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'list.archived_title' }));
+    await screen.findByText('list.archived_empty');
+    expect(screen.queryByText('list.empty')).toBeNull();
+  });
+
+  it('on a narrow page the opened issue replaces the list and "back" returns to it', async () => {
+    resize.width = 800;
+    api.get.mockResolvedValue([item({ id: 'n1', read: true })]);
+    renderAt();
+    const row = await screen.findByTestId('inbox-row');
+    expect(row.closest('.hidden')).toBeNull();
+    fireEvent.click(row);
+    expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i1');
+    expect(row.closest('.hidden')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'back:page.title' }));
+    expect(screen.getByTestId('inbox-row').closest('.hidden')).toBeNull();
+    expect(screen.queryByTestId('issue-detail')).toBeNull();
+  });
+
+  it('"open issue" remembers the selection so going back restores it', async () => {
+    api.get.mockResolvedValue([item({ id: 'n1', read: true }), item({ id: 'n3', issue_id: 'i2', issue_title: 'Other', read: true })]);
+    renderAt();
+    const rows = await screen.findAllByTestId('inbox-row');
+    fireEvent.click(rows[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'detail.open_issue' }));
+    expect(screen.getByTestId('from').textContent).toBe('/team/s1/inbox?issue=i2');
+    fireEvent.click(screen.getByRole('button', { name: 'go-back' }));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('inbox-row').find((r) => r.getAttribute('aria-current'))?.textContent).toContain('Other'),
+    );
+    expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2');
   });
 });
 

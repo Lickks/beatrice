@@ -37,11 +37,14 @@
       "minutes": "{{count}} 分鐘",
       "hours": "{{count}} 小時",
       "days": "{{count}} 天"
-    }
+    },
+    "empty_hint": "有人給你分配任務、@ 你，或你訂閱的任務有變化時，會出現在這裡。",
+    "archived_hint": "歸檔的通知會放在這裡，可以隨時移回收件箱。",
+    "notification_settings": "通知設定",
+    "failed_badge": "執行失敗"
   },
   "detail": {
     "select_prompt": "選擇一條通知查看詳情",
-    "empty": "收件箱為空",
     "open_issue": "在任務頁打開"
   },
   "types": {
@@ -79,7 +82,9 @@
     "removed_due_date": "移除了截止日期",
     "reacted_to_comment": "用 {{emoji}} 回應了你的評論",
     "reacted_to_issue": "用 {{emoji}} 回應了你的任務",
-    "children_done_stage": "第 {{stage}} 階段的子任務已全部結束"
+    "children_done_stage": "第 {{stage}} 階段的子任務已全部結束",
+    "children_done_total": "{{total}} 個子任務已全部結束",
+    "children_done_stage_total": "第 {{stage}} 階段的 {{total}} 個子任務已全部結束"
   },
   "statuses": {
     "backlog": "待規劃",
@@ -155,5 +160,17 @@
       "description": "Beatrice 在背景時顯示系統通知。",
       "label": "顯示系統通知"
     }
+  },
+  "toast": {
+    "archived": "已歸檔",
+    "undo": "復原"
+  },
+  "failure": {
+    "model_api": "模型服務出錯",
+    "rate_limit": "模型呼叫被限流",
+    "auth": "驗證失敗，請檢查憑證",
+    "repo": "倉庫拉取失敗",
+    "timeout": "執行逾時",
+    "generic": "執行失敗，詳情見任務動態"
   }
 }
