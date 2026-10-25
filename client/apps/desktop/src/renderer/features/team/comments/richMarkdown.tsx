@@ -5,7 +5,7 @@
  *   提及 chip 变成编辑器节点；标题、引用、表格这些编辑器没有的块原样留成文字，保存时不丢。
  * - 写：块和块之间空一行（段落、列表、代码块各自独立，不会被并进上一个列表项或上一段；段落下面紧跟的列表只换一行，
  *   渲染一样），Shift+Enter 是 `  \n` 硬换行。
- * - 输入：「```」回车或「```语言 」变代码块，代码块里回车换行、末尾连按两次回车或 ↓ 出来、开头退格变回段落；
+ * - 输入：空段落里再回车不再多出空段（段落之间本来就空一行，存下来也是一行）；「```」回车或「```语言 」变代码块，代码块里回车换行、末尾连按两次回车或 ↓ 出来、开头退格变回段落；
  *   `文字` 打完右边的反引号就变行内代码；已经在列表项里再打「- 」「1. 」只吞掉标记，不会多出一层「• •」。
  */
 import { Extension, InputRule, Mark, markInputRule, Node, textblockTypeInputRule, type JSONContent } from '@tiptap/core';
@@ -112,9 +112,9 @@ const SwallowListMarker = Extension.create({
 
 export const RICH_EXTENSIONS = [CodeBlock, InlineCode, SwallowListMarker];
 
-/** 编辑器根节点上的块间距和列表样式，和详情页渲染（MarkdownRenderer 的 p / ul / ol）同一档 */
+/** 编辑器根节点上的字号、行高、块间距和列表样式，和 Solo 消息正文（15px / 1.6）、详情页渲染（MarkdownRenderer 的 p / ul / ol）同一档 */
 export const RICH_EDITOR_CLASS =
-  '[&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-2 [&_li>p]:my-0 [&_li+li]:mt-1 ' +
+  'text-15 leading-[1.6] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-2 [&_li>p]:my-0 [&_li+li]:mt-1 ' +
   '[&_ul]:my-2 [&_ul]:ml-6 [&_ul]:list-disc [&_ol]:my-2 [&_ol]:ml-6 [&_ol]:list-decimal';
 
 // ---------------------------------------------------------------- 按键
@@ -145,6 +145,10 @@ export function richKeyDown(view: EditorView, event: KeyboardEvent): boolean {
       return true;
     }
     return false;
+  }
+  // 空段落里再按回车不再多出一个空段：段落之间本来就隔着一行，多出的空段存成 Markdown 时会被去掉，弹窗里看到的就和存下来的不一样
+  if (event.key === 'Enter' && !event.shiftKey && empty && $from.depth === 1 && $from.parent.type.name === 'paragraph' && $from.parent.content.size === 0) {
+    return true;
   }
   if (event.key === 'Enter' && !event.shiftKey && atEnd && $from.parent.type.name === 'paragraph') {
     const m = /^```([\w+#-]*)$/.exec($from.parent.textContent);

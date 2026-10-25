@@ -3,8 +3,9 @@
  * 列表、代码块、行内代码，存下来的 Markdown 和详情页渲染一致，见 comments/richMarkdown）、状态、优先级、负责人、项目、父任务、阶段、日期、标签、附件。
  * 标题和描述在同一个滚动区，弹窗随内容长高，到视口 80% 后整体滚；属性行和按钮固定在底部。
  * 右上角展开 / 关闭；底部「继续创建」开关、Ctrl+Enter 创建。派给数字员工 / 小队且不在 backlog 时，提交前弹「开始 / 暂不开始」。
- * `defaults` 预填（看板某列、子任务的父任务、项目详情的项目）；不带预填打开时恢复上次没提交的草稿（Esc / 关掉不丢），
- * 有草稿时标题全选、旁边给「丢弃草稿」，接着打字不会接在旧草稿后面。
+ * `defaults` 预填（看板某列、子任务的父任务、项目详情的项目）；不带预填打开时恢复上次没提交的草稿：照 Multica 没有「取消」，
+ * 右上角 × / Esc 关掉就是存草稿；再打开时顶部写「已恢复上次没提交的草稿」、旁边「丢弃草稿」，标题全选，接着打字不会接在旧草稿后面。
+ * 两种模式各有各的草稿（手动的标题 / 描述，数字员工模式的那段话）。
  * 建好后由调用方提示（`useIssueCreatedToast`：「已创建 UX-n · 查看」），留在当前页面。
  *
  * 底部可切到「用数字员工创建」（Multica Create with agent）：一个大输入框写要做什么、选数字员工或小队，
@@ -13,7 +14,7 @@
  * 只能是手动选的（默认无负责人），不会因为在数字员工模式里转了一圈就悄悄派给数字员工。从看板某列打开（预填了状态）总是手动。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowLeftRight, GitBranch, Maximize2, Minimize2 } from 'lucide-react';
+import { ArrowLeftRight, GitBranch, History, Maximize2, Minimize2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -209,8 +210,9 @@ export function CreateIssueDialog({
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [another, setAnother] = useState(false);
-  /** 打开时恢复了草稿：标题旁给「丢弃草稿」 */
+  /** 打开时恢复了草稿（手动模式的标题 / 描述、数字员工模式的那段话各算各的）：顶部提示 +「丢弃草稿」 */
   const [restored, setRestored] = useState(false);
+  const [restoredPrompt, setRestoredPrompt] = useState(false);
   /** 换一份描述（打开、丢弃草稿、继续创建）时重建编辑器 */
   const [editorKey, setEditorKey] = useState(0);
   const titleRef = useRef<HTMLInputElement | null>(null);
@@ -274,7 +276,9 @@ export function CreateIssueDialog({
       selectTitle.current = !!saved?.title;
       // 预填了状态（看板某列）的只能手动填；其余按上次切到的模式
       setMode(!defaults?.status && readStored(MODE_KEY) === 'agent' ? 'agent' : 'manual');
-      setPrompt((keepDraft.current && prompts.get(spaceId)) || '');
+      const savedPrompt = (keepDraft.current && prompts.get(spaceId)) || '';
+      setPrompt(savedPrompt);
+      setRestoredPrompt(!!savedPrompt.trim());
       const a = (saved ?? defaults)?.assignee_type;
       const aid = (saved ?? defaults)?.assignee_id;
       setActor((a === 'employee' || a === 'squad') && aid ? { type: a, id: aid } : null);
@@ -291,11 +295,17 @@ export function CreateIssueDialog({
     });
   const set = <K extends keyof IssueDraft>(key: K, value: IssueDraft[K]) => update({ [key]: value } as Partial<IssueDraft>);
   const discard = () => {
-    drafts.delete(spaceId);
-    setDraft({ ...EMPTY, ...defaults });
-    setRestored(false);
+    if (mode === 'agent') {
+      prompts.delete(spaceId);
+      setPrompt('');
+      setRestoredPrompt(false);
+    } else {
+      drafts.delete(spaceId);
+      setDraft({ ...EMPTY, ...defaults });
+      setRestored(false);
+      titleRef.current?.focus();
+    }
     setEditorKey((k) => k + 1);
-    titleRef.current?.focus();
   };
 
   const editPrompt = (md: string) => {
@@ -337,6 +347,7 @@ export function CreateIssueDialog({
       prompts.delete(spaceId);
       drafts.delete(spaceId);
       setRestored(false);
+      setRestoredPrompt(false);
       if (another) {
         setPrompt('');
         setFiles([]);
@@ -397,6 +408,7 @@ export function CreateIssueDialog({
   };
 
   const agent = mode === 'agent';
+  const showRestored = agent ? restoredPrompt : restored;
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -428,16 +440,30 @@ export function CreateIssueDialog({
               </button>
             }
           />
+          {showRestored && (
+            <div className="flex shrink-0 items-center gap-1.5 px-6 pb-1 text-xs text-[var(--text-secondary)]" role="status">
+              <History className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              {t('create.restored')}
+              <button
+                type="button"
+                className="h-6 shrink-0 rounded-full px-2 text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                onClick={discard}
+              >
+                {t('create.discardDraft')}
+              </button>
+            </div>
+          )}
           {agent ? (
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-3">
-              <Suspense fallback={<div className={expanded ? 'min-h-[360px]' : 'min-h-[180px]'} />}>
+              {/* 至少三行高、随内容长高（照 Multica：一句话时弹窗不留大块空白） */}
+              <Suspense fallback={<div className={expanded ? 'min-h-[360px]' : 'min-h-[80px]'} />}>
                 <CommentEditor
                   key={`agent-${editorKey}`}
                   lists
                   autoFocus
                   initial={prompt}
                   label={t('quick.placeholder')}
-                  className={expanded ? 'min-h-[360px]' : 'min-h-[180px]'}
+                  className={expanded ? 'min-h-[360px]' : 'min-h-[80px]'}
                   onChange={editPrompt}
                   onTrigger={() => {}}
                   onKeyDown={() => false}
@@ -457,15 +483,6 @@ export function CreateIssueDialog({
                   value={draft.title}
                   onChange={(e) => set('title', e.target.value)}
                 />
-                {restored && (
-                  <button
-                    type="button"
-                    className="h-6 shrink-0 rounded-full px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                    onClick={discard}
-                  >
-                    {t('create.discardDraft')}
-                  </button>
-                )}
               </div>
               <Suspense fallback={<div className={expanded ? 'min-h-[320px]' : 'min-h-[120px]'} />}>
                 <CommentEditor
@@ -531,9 +548,6 @@ export function CreateIssueDialog({
               <Switch checked={another} onCheckedChange={setAnother} aria-label={t('create.another')} />
               {t('create.another')}
             </label>
-            <Button variant="secondary" size="md" onClick={() => onOpenChange(false)}>
-              {t('action.cancel')}
-            </Button>
             <Button
               variant="cta"
               size="md"

@@ -1,7 +1,7 @@
 /**
  * 项目与项目资源：类型、常量、共用数据钩子（接口见 server/control-plane/awb_cp/team/projects.py）。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { teamApi } from '../api';
 import { useTeamEvents } from '../events';
@@ -132,32 +132,6 @@ export function usePinnedProjects(spaceId: string): { pinned: Map<string, string
     [pinned, refresh, spaceId],
   );
   return { pinned, toggle };
-}
-
-/**
- * 最近一次运行失败的任务（issue_id → 那次运行）：取团队空间最近 500 次运行（接口按创建时间倒序），每个任务只看最新一次。
- * 项目详情据此写「N 条任务运行失败」。
- */
-export function useFailedRuns(spaceId: string): Map<string, TeamRun> {
-  const [runs, setRuns] = useState<TeamRun[]>([]);
-  const load = useCallback(() => {
-    if (!spaceId) return;
-    // ponytail: 只看最近 500 次运行，更早失败、之后没再跑过的任务会漏；要全量就让服务端按项目给失败任务
-    teamApi
-      .get<TeamRun[]>(`/team/v1/spaces/${spaceId}/runs?limit=500`)
-      .then((r) => setRuns(Array.isArray(r) ? r : []))
-      .catch(() => setRuns([]));
-  }, [spaceId]);
-  useEffect(load, [load]);
-  useTeamEvents((e) => {
-    // 只在运行换状态时重拉（run:message 是流式消息，太频繁）
-    if (e.type === 'reset' || (e.type.startsWith('run:') && e.type !== 'run:message')) load();
-  });
-  return useMemo(() => {
-    const latest = new Map<string, TeamRun>();
-    for (const r of runs) if (r.issue_id && !latest.has(r.issue_id)) latest.set(r.issue_id, r);
-    return new Map([...latest].filter(([, r]) => r.status === 'failed'));
-  }, [runs]);
 }
 
 type Translate = (key: string, opts?: Record<string, unknown>) => string;

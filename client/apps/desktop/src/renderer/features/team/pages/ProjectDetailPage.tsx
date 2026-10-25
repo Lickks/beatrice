@@ -24,6 +24,7 @@ import { IssueCatalogProvider } from '../issues/catalog';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { IssuesView } from '../issues/IssuesView';
 import { DateField } from '../issues/pickers';
+import { useFailedRuns } from '../issues/useIssues';
 import type { TeamIssue, TeamRun } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { ProgressBar, PropRow } from '../projects/controls';
@@ -35,7 +36,6 @@ import {
   parseLeadKey,
   resourceFailure,
   runErrorDetail,
-  useFailedRuns,
   usePinnedProjects,
   useSpaceActors,
 } from '../projects/model';

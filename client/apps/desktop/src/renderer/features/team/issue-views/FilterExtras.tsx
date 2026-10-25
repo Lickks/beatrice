@@ -1,9 +1,9 @@
 /**
- * 任务筛选的补充（照 Multica issues-header / filter-chips-bar）：自定义属性筛选、日期筛选、「有数字员工在工作」快捷开关，
- * 以及把生效的筛选逐维显示成 chip、可单独清除的筛选条。
+ * 任务筛选的补充（照 Multica issues-header / filter-chips-bar）：「筛选」浮层里一维一行的入口、自定义属性筛选、日期筛选、
+ * 「N 个数字员工在工作」「运行失败 N」快捷开关，以及把生效的筛选逐维显示成 chip、可单独清除的筛选条。
  * 文本 / 链接 / 数字 / 日期属性照 Multica：选运算符（是、包含、> ≥ < ≤、早于 / 晚于）填一个值，回车或离开输入框生效，「无值」另算一个候选。
  */
-import { Bot, Check, ChevronDown, X } from 'lucide-react';
+import { AlertTriangle, Bot, Check, ChevronRight, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -51,17 +51,20 @@ function chipClass(on: boolean) {
   );
 }
 
-/** 一个筛选维度的入口（工具栏上、「筛选」菜单里同一个样子）：纯文字，生效时换成实底（具体值在下面的筛选条里看、清） */
-export function FilterButton({ label, active, menu = false }: { label: string; active: boolean; menu?: boolean }) {
+/**
+ * 「筛选」浮层里一个维度的入口（照 Multica 筛选菜单的一行）：名字、生效了几项、›，点开是这个维度的选项；
+ * 具体值在下面的筛选条里看、清。外层按钮的可访问名就是维度名（不带数字）。
+ */
+export function FilterButton({ label, count = 0 }: { label: string; count?: number }) {
   return (
-    <span
-      className={cn(
-        'inline-flex h-7 items-center gap-0.5 rounded-md px-2 text-xs',
-        active ? 'bg-[var(--surface-chip)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
+    <span className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-sm hover:bg-[var(--surface-hover)]">
+      <span className={cn('min-w-0 flex-1 truncate text-left', count > 0 && 'font-medium')}>{label}</span>
+      {count > 0 && (
+        <span className="rounded-full bg-[var(--surface-chip)] px-1.5 text-xs tabular-nums" aria-hidden>
+          {count}
+        </span>
       )}
-    >
-      {label}
-      {menu && <ChevronDown className="h-3 w-3 text-[var(--text-tertiary)]" aria-hidden />}
+      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" aria-hidden />
     </span>
   );
 }
@@ -186,8 +189,8 @@ export function PropertyFilterMenu({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" aria-label={t('filter.property')}>
-          <FilterButton label={count > 0 ? `${t('filter.property')} · ${count}` : t('filter.property')} active={count > 0} />
+        <button type="button" aria-label={t('filter.property')} className="w-full">
+          <FilterButton label={t('filter.property')} count={count} />
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -238,8 +241,8 @@ export function DateFilterMenu({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" aria-label={t('filter.date')}>
-          <FilterButton label={t('filter.date')} active={on} />
+        <button type="button" aria-label={t('filter.date')} className="w-full">
+          <FilterButton label={t('filter.date')} count={on ? 1 : 0} />
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -293,7 +296,8 @@ export function DateFilterMenu({
 }
 
 /**
- * 「有数字员工在工作」快捷筛选；有员工正在跑时换成头像 + 「N 个数字员工在工作」（照 Multica workspace-agent-working-chip）。
+ * 「有数字员工在工作」快捷筛选（照 Multica workspace-agent-working-chip）：有员工正在跑时是浅橙底胶囊 +
+ * 叠放头像 +「N 个数字员工在工作」，和卡片上的「工作中」同一种颜色；没人时置灰写「数字员工工作中 0」，仍可点来筛。
  */
 export function WorkingToggle({
   on,
@@ -322,7 +326,9 @@ export function WorkingToggle({
       <span
         className={cn(
           chipClass(on),
-          busy && !on && 'border-solid font-medium text-[var(--warning-accent)]',
+          busy &&
+            !on &&
+            'border-transparent bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)] font-medium text-[var(--warning-accent)]',
           !busy && !on && 'border-transparent text-[var(--text-tertiary)]',
         )}
       >
@@ -344,18 +350,56 @@ export function WorkingToggle({
   );
 }
 
+/**
+ * 「运行失败 N」快捷筛选：最近一次运行失败的任务有几条（之后成功过或正在跑的不算），0 条时不显示。
+ * 红色和卡片上的「运行失败」标签同一套；点了只看这几条。
+ */
+export function FailedToggle({
+  on,
+  onChange,
+  count,
+  compact = false,
+}: {
+  on: boolean;
+  onChange: (v: boolean) => void;
+  count: number;
+  /** 工具栏放不下时只留图标和条数 */
+  compact?: boolean;
+}) {
+  const { t } = useTranslation('teamIssueViews');
+  if (!count) return null;
+  const text = t('filter.failedCount', { count });
+  return (
+    <button type="button" aria-pressed={on} aria-label={`${text}，${t('filter.failedHint')}`} title={t('filter.failedHint')} onClick={() => onChange(!on)}>
+      <span
+        className={cn(
+          chipClass(on),
+          !on && 'border-transparent bg-[var(--error-bg)] font-medium text-[var(--error-fg)]',
+        )}
+      >
+        <AlertTriangle className="h-3 w-3" aria-hidden />
+        {compact ? count : text}
+      </span>
+    </button>
+  );
+}
+
 /** 生效的筛选一维一个 chip（「状态：待办、进行中 ×」），点 × 单独清掉那一维。 */
 export function FilterChipsBar({
   filters,
   onChange,
   working,
   onWorking,
+  failed = false,
+  onFailed,
   onClearAll,
 }: {
   filters: ViewFilters;
   onChange: (f: ViewFilters) => void;
   working: boolean;
   onWorking: (v: boolean) => void;
+  failed?: boolean;
+  onFailed?: (v: boolean) => void;
   /** 给了就在末尾放「清除筛选」 */
   onClearAll?: () => void;
 }) {
@@ -365,7 +409,7 @@ export function FilterChipsBar({
   const statusLabel = useStatusLabel();
   const operatorText = useOperatorText();
   const dims = activeDimensions(filters);
-  if (!dims.length && !working) return null;
+  if (!dims.length && !working && !failed) return null;
 
   const actor = (v: string) => {
     if (v === 'none') return ti('assignee.none');
@@ -459,6 +503,7 @@ export function FilterChipsBar({
         return chip(dim, label, text, () => onChange(clearDimension(filters, dim)));
       })}
       {working && chip('working', t('filter.working'), '', () => onWorking(false))}
+      {failed && chip('failed', t('filter.failed'), '', () => onFailed?.(false))}
       {onClearAll && (
         <button
           type="button"

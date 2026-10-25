@@ -3,8 +3,8 @@
  * 项目或单选属性分组。列表的组可折叠，空组默认收起；看板拖到别的列就把这一项改成那一列的值，
  * 按状态分列且手动排序时列内拖拽改 position。看板用原生拖放：SortableList 只支持单列重排，跨列移动用不上。
  */
-import { CalendarDays, CalendarPlus, ChevronRight, FolderKanban, MoreHorizontal, Plus } from 'lucide-react';
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { AlertTriangle, CalendarDays, CalendarPlus, ChevronRight, FolderKanban, MoreHorizontal, Plus } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -16,10 +16,10 @@ import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { useIssueCatalog } from './catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { ActorAvatar, LabelChips, LabelDot, useStatusLabel } from './pickers';
-import type { TeamIssue, TeamProperty, TeamStatus } from './types';
+import type { TeamIssue, TeamProperty, TeamRun, TeamStatus } from './types';
 
-/** 选中的行 / 卡片：浅底 + 细描边（悬停时保持选中色，照 Multica「选中态在悬停时仍可辨认」） */
-export const SELECTED = 'bg-[var(--surface-chip)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--accent-emphasis)_35%,transparent)]';
+/** 选中的行 / 卡片：和 Solo 自动化列表的选中项同一种浅色填充（悬停时保持选中色）；列表行另带圆角 */
+export const SELECTED = 'bg-[var(--chat-input-chip-bg)]';
 
 /** 刚新建的任务：短暂高亮一下，方便在列表里找到 */
 const HIGHLIGHT = 'bg-[color-mix(in_srgb,var(--remote-status-ready)_18%,transparent)]';
@@ -33,10 +33,14 @@ export interface CardDisplay {
 
 const DEFAULT_DISPLAY: CardDisplay = { card: { priority: true, assignee: true, dueDate: true, labels: true } };
 
-/** 视图上和任务一起显示的运行时信息：谁在干活、选中了哪些、刚建的是哪条 */
+/** 视图上和任务一起显示的运行时信息：谁在干活、哪些运行失败了、选中了哪些、刚建的是哪条 */
 export interface IssueMarks {
   /** 任务 id → 正在运行的数字员工名字 */
   working?: Map<string, string[]>;
+  /** 任务 id → 最近一次失败的运行（之后成功过或正在跑的不在里面） */
+  failed?: Map<string, TeamRun>;
+  /** 点「运行失败」标签：打开那次运行的执行记录 */
+  onOpenRun?: (run: TeamRun) => void;
   selected?: Set<string>;
   highlightId?: string | null;
 }
@@ -83,15 +87,15 @@ function CustomProps({ issue, display }: { issue: TeamIssue; display: CardDispla
 }
 
 /**
- * 「工作中」小标（照 Multica issue-agent-activity-indicator）：有数字员工正在跑这条任务时显示执行者头像 + 「工作中」。
- * 颜色和呼吸动效用 Solo 侧栏「运行中」那一套（--warning-accent + session-status-breathing），扫一眼就能认出来。
+ * 「工作中」标记（照 Multica issue-agent-activity-indicator）：有数字员工正在跑这条任务时显示执行者头像 + 「工作中」。
+ * 做成和列头同一字号的浅橙底胶囊（Solo 侧栏「运行中」的 --warning-accent + 呼吸点），扫一眼就能认出来。
  */
 function WorkingBadge({ names }: { names?: string[] }) {
   const { t } = useTranslation('teamIssueViews');
   if (!names?.length) return null;
   return (
     <span
-      className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--warning-accent)]"
+      className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)] pl-0.5 pr-2 text-xs font-medium text-[var(--warning-accent)]"
       title={t('working.who', { names: names.join('、') })}
       data-testid="working-badge"
     >
@@ -102,6 +106,38 @@ function WorkingBadge({ names }: { names?: string[] }) {
       </span>
       <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
       {t('working.badge')}
+    </span>
+  );
+}
+
+/**
+ * 红色「⚠ 运行失败」标签：悬停是失败原因（和详情页红条同一句），点它打开那次运行的执行记录（没给 onOpen 就跟着点进任务详情）。
+ * 卡片 / 行本身是按钮，这里用 role=button 的 span，点它不触发外层。
+ */
+export function FailedRunTag({ run, onOpen }: { run?: TeamRun; onOpen?: (run: TeamRun) => void }) {
+  const { t } = useTranslation('teamRuns');
+  if (!run) return null;
+  const reason = t(`failure.${run.failure_reason ?? 'agent_error.unknown'}`, { defaultValue: run.failure_reason ?? '' });
+  const open = (e: MouseEvent | KeyboardEvent) => {
+    if (!onOpen) return;
+    e.stopPropagation();
+    e.preventDefault();
+    onOpen(run);
+  };
+  return (
+    <span
+      role={onOpen ? 'button' : undefined}
+      tabIndex={onOpen ? 0 : undefined}
+      data-failed-run-tag={run.id}
+      title={t('failedBanner', { name: run.employee_name, reason })}
+      className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-[var(--error-bg)] px-1.5 text-xs font-medium text-[var(--error-fg)] hover:underline"
+      onClick={open}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') open(e);
+      }}
+    >
+      <AlertTriangle className="h-3 w-3" aria-hidden />
+      {t('failedTag')}
     </span>
   );
 }
@@ -202,6 +238,8 @@ export function IssueListView({
                   display={display}
                   hideProject={effective === 'project'}
                   working={marks.working?.get(issue.id)}
+                  failed={marks.failed?.get(issue.id)}
+                  onOpenRun={marks.onOpenRun}
                   selected={marks.selected?.has(issue.id)}
                   highlight={marks.highlightId === issue.id}
                   onSelect={onSelect && ((on) => onSelect([issue.id], on))}
@@ -215,7 +253,7 @@ export function IssueListView({
 }
 
 /**
- * 一行任务。顺序固定：优先级｜编号｜状态｜标题｜项目｜子任务进度｜日期｜负责人。
+ * 一行任务。顺序固定：优先级｜编号｜状态｜标题｜项目｜子任务进度｜日期｜运行失败｜负责人。
  * 标题至少留 240px、单行省略、悬停看全文；项目最宽 200px，窗口窄于 1100px 只留图标和前几个字，再窄就不显示；
  * 截止日期和负责人占固定宽度靠右，上下行对得齐。
  */
@@ -225,6 +263,8 @@ export function IssueRow({
   display = DEFAULT_DISPLAY,
   hideProject = false,
   working,
+  failed,
+  onOpenRun,
   selected,
   highlight,
   onSelect,
@@ -235,6 +275,8 @@ export function IssueRow({
   /** 已经按项目分组时不再重复显示项目 */
   hideProject?: boolean;
   working?: string[];
+  failed?: TeamRun;
+  onOpenRun?: (run: TeamRun) => void;
   selected?: boolean;
   highlight?: boolean;
   onSelect?: (on: boolean) => void;
@@ -253,8 +295,9 @@ export function IssueRow({
       role="listitem"
       data-issue-id={issue.id}
       data-selected={selected || undefined}
+      // 和 Solo 列表一样：行之间不画线，悬停 / 选中是圆角浅色填充
       className={cn(
-        'group flex h-9 w-full items-center border-b border-[var(--border-default)] text-sm transition-colors duration-700',
+        'group mx-1.5 flex h-9 items-center rounded-lg text-sm transition-colors duration-700',
         selected ? SELECTED : 'hover:bg-[var(--surface-hover)]',
         highlight && HIGHLIGHT,
       )}
@@ -299,6 +342,7 @@ export function IssueRow({
             <DueDate value={issue.due_date} />
           </span>
         )}
+        <FailedRunTag run={failed} onOpen={onOpenRun} />
         {card.assignee && (
           <span className="flex w-5 shrink-0 justify-end" title={assignee || undefined}>
             {issue.assignee_type && <ActorAvatar name={assignee} type={issue.assignee_type} className="h-5 w-5 text-[11px]" />}
@@ -312,6 +356,21 @@ export function IssueRow({
 // ---------------------------------------------------------------------------
 // 看板
 // ---------------------------------------------------------------------------
+
+/**
+ * 卡片上的描述摘要（照 Multica descriptionPreview）：去掉转义、图片、链接 / 提及的地址、强调和代码标记、
+ * 行首的 # > 和列表符号，压成一行。
+ */
+export function descriptionPreview(md: string): string {
+  return md
+    .replace(/\\([!-/:-@[-`{-~])/g, '$1')
+    .replace(/!\[[^\]]*\]\((?:[^()]|\([^()]*\))*\)/g, '')
+    .replace(/\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+    .replace(/[*_`~]+/g, '')
+    .replace(/^\s*(?:[>#]+|[-+]|\d+[.)])\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 /** 落到某列第 index 个位置时的新 position（夹在前后两张卡之间）。 */
 export function positionAt(column: TeamIssue[], index: number): number {
@@ -332,8 +391,8 @@ interface BoardColumn {
   header: ReactNode;
   /** 状态列：拖进来改状态（可列内排序）；其它列：拖进来按 patch 改 */
   status?: string;
-  /** 「已开始」类的状态列（不含受阻）：看板上铺一层浅色底 */
-  started?: boolean;
+  /** 状态列的颜色：看板列铺一层很淡的这个颜色（进行中暖黄、待验收浅绿、完成浅蓝、受阻浅红，灰色的就是中性灰） */
+  tint?: string;
   patch?: Record<string, unknown>;
   has: (issue: TeamIssue) => boolean;
 }
@@ -450,7 +509,7 @@ function useGroups(
           key: s.key,
           name: label(s),
           status: s.key,
-          started: s.category === 'started' && s.key !== 'blocked',
+          tint: s.color || undefined,
           header: (
             <>
               <StatusIcon status={s} />
@@ -470,6 +529,34 @@ function useGroups(
           },
         });
   return { columns, effective };
+}
+
+const MIN_COLUMN = 220;
+const COLUMN_GAP = 12;
+const BOARD_PADDING = 24;
+
+/**
+ * 看板列宽：放得下所有列时返回 null（各列 flex 均分，全部可见）；放不下时算出一个宽度，让窗口里正好放下整数列，
+ * 右边缘切在两列之间（不会只露出下一列的一角），其余横向滚动（滚动吸附到列首）。
+ */
+function useFittedColumnWidth(ref: RefObject<HTMLDivElement | null>, count: number): number | null {
+  const [width, setWidth] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      const room = el.clientWidth - BOARD_PADDING;
+      if (room <= 0) return setWidth(null);
+      const visible = Math.max(1, Math.floor((room + COLUMN_GAP) / (MIN_COLUMN + COLUMN_GAP)));
+      setWidth(count > visible ? Math.floor((room - COLUMN_GAP * (visible - 1)) / visible) : null);
+    };
+    fit();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, count]);
+  return width;
 }
 
 /** 在某一组里新建时预填的值；按属性分组的组新建对话框填不了，不给 */
@@ -515,6 +602,8 @@ export function IssueBoardView({
   const [dragId, setDragId] = useState<string | null>(null);
   const [hover, setHover] = useState<{ status: string; index: number } | null>(null);
   const { columns, effective } = useGroups(issues, grouping, ordered);
+  const boardRef = useRef<HTMLDivElement>(null);
+  const colWidth = useFittedColumnWidth(boardRef, columns.length);
 
   const drop = (col: BoardColumn, column: TeamIssue[], index: number) => {
     const issue = issues.find((i) => i.id === dragId);
@@ -535,7 +624,7 @@ export function IssueBoardView({
   };
 
   return (
-    <div className="flex h-full gap-3 overflow-x-auto p-3" aria-label={t('view.board')}>
+    <div ref={boardRef} className="flex h-full snap-x snap-proximity gap-3 overflow-x-auto scroll-px-3 p-3" aria-label={t('view.board')}>
       {columns.map((col) => {
         const column = issues.filter(col.has);
         if (col.status !== undefined) column.sort((a, b) => a.position - b.position);
@@ -553,10 +642,15 @@ export function IssueBoardView({
             data-status={col.status}
             data-group={col.status === undefined ? key : undefined}
             aria-label={col.name}
+            // 照 Multica：每一列按状态颜色铺一层很淡的底，只在列底区分、不压卡片；深色下底色更容易和壁纸融在一起，加一圈细边
+            style={{ ...(col.tint ? { '--col-tint': col.tint } : {}), ...(colWidth ? { width: colWidth } : {}) } as CSSProperties}
             className={cn(
-              'flex w-72 shrink-0 flex-col rounded-lg',
-              // 照 Multica：正在推进的列（进行中、待验收这类「已开始」且不是受阻的）铺一层很淡的暖色，只在列底区分，不压卡片
-              col.started ? 'bg-[color-mix(in_srgb,var(--warning-accent)_4%,var(--surface-hover-soft))]' : 'bg-[var(--surface-hover-soft)]',
+              'flex shrink-0 snap-start flex-col rounded-lg border border-transparent dark:border-[var(--border-default)]',
+              // 放得下就各列均分（最宽 288）；放不下由 useFittedColumnWidth 给定宽度，右边缘正好切在两列之间
+              !colWidth && 'min-w-[220px] max-w-72 flex-1 basis-0',
+              col.tint
+                ? 'bg-[color-mix(in_srgb,var(--col-tint)_7%,var(--surface-hover-soft))] dark:bg-[color-mix(in_srgb,var(--col-tint)_12%,var(--surface-hover-soft))]'
+                : 'bg-[var(--surface-hover-soft)]',
               hover?.status === key && 'ring-1 ring-[var(--border-default)]',
             )}
             onDragOver={over(column.length)}
@@ -609,6 +703,8 @@ export function IssueBoardView({
                     showProject={effective !== 'project'}
                     showAssignee={effective !== 'assignee'}
                     working={marks.working?.get(issue.id)}
+                    failed={marks.failed?.get(issue.id)}
+                    onOpenRun={marks.onOpenRun}
                     selected={marks.selected?.has(issue.id)}
                     highlight={marks.highlightId === issue.id}
                     dragging={dragId === issue.id}
@@ -633,8 +729,9 @@ export function IssueBoardView({
 }
 
 /**
- * 看板卡片（照 Multica board-card）：第一行优先级 + 编号，右边「工作中」；标题两行省略；
+ * 看板卡片（照 Multica board-card）：第一行优先级 + 编号，右边「工作中」；标题 15px 完整换行不截断；
  * 项目（跨项目时）/ 标签 / 自定义属性一行；底部左边负责人头像 + 全名，右边日期、子任务进度，都没有时显示更新时间。
+ * 最近一次运行失败的：左边 2px 红边，底部右边换成「⚠ 运行失败」标签（点它看执行记录）。
  */
 function IssueCard({
   issue,
@@ -642,6 +739,8 @@ function IssueCard({
   showProject,
   showAssignee,
   working,
+  failed,
+  onOpenRun,
   selected,
   highlight,
   dragging,
@@ -654,6 +753,8 @@ function IssueCard({
   showProject: boolean;
   showAssignee: boolean;
   working?: string[];
+  failed?: TeamRun;
+  onOpenRun?: (run: TeamRun) => void;
   selected?: boolean;
   highlight?: boolean;
   dragging: boolean;
@@ -668,6 +769,8 @@ function IssueCard({
   const assignee = card.assignee && showAssignee && issue.assignee_type && issue.assignee_id
     ? { type: issue.assignee_type, name: catalog.actorName(issue.assignee_type, issue.assignee_id) }
     : null;
+  const unassigned = card.assignee && showAssignee && !assignee;
+  const preview = card.description && issue.description ? descriptionPreview(issue.description) : '';
   const progress = card.childProgress && (issue.child_progress?.total ?? 0) > 0;
   const start = card.startDate && issue.start_date;
   const due = card.dueDate && issue.due_date;
@@ -680,6 +783,7 @@ function IssueCard({
       draggable
       data-issue-id={issue.id}
       data-selected={selected || undefined}
+      data-failed={failed ? true : undefined}
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', issue.id);
@@ -690,6 +794,7 @@ function IssueCard({
       className={cn(
         'flex w-full flex-col gap-1.5 rounded-md border border-[var(--border-default)] p-2.5 text-left text-sm transition-colors duration-700',
         selected ? SELECTED : 'bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)]',
+        failed && 'border-l-2 border-l-[var(--error-fg)]',
         highlight && HIGHLIGHT,
         dragging && 'opacity-40',
       )}
@@ -700,12 +805,8 @@ function IssueCard({
         <span className="flex-1" />
         <WorkingBadge names={working} />
       </span>
-      <span className="line-clamp-2 font-medium" title={issue.title}>
-        {issue.title}
-      </span>
-      {card.description && issue.description && (
-        <span className="line-clamp-2 text-xs text-[var(--text-tertiary)]">{issue.description}</span>
-      )}
+      <span className="break-words text-15 font-medium leading-snug">{issue.title}</span>
+      {preview && <span className="truncate text-xs text-[var(--text-secondary)]">{preview}</span>}
       {(project || labels || (display.propertyIds?.length ?? 0) > 0) && (
         <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
           {project && <ProjectBadge id={issue.project_id} className="max-w-full" />}
@@ -714,18 +815,25 @@ function IssueCard({
         </span>
       )}
       <WakeupCardCue issue={issue} />
-      <span className="flex min-h-5 items-center gap-2 text-xs text-[var(--text-tertiary)]">
+      <span className="flex min-h-5 items-center gap-2 text-xs text-[var(--text-secondary)]">
         {assignee && (
-          <span className="flex min-w-0 items-center gap-1.5 text-[var(--text-secondary)]">
+          <span className="flex min-w-0 items-center gap-1.5 text-[var(--text-primary)]">
             <ActorAvatar name={assignee.name} type={assignee.type} className="h-5 w-5 text-[11px]" />
             <span className="truncate">{assignee.name}</span>
           </span>
         )}
+        {unassigned && (
+          <span className="flex min-w-0 items-center gap-1.5 text-[var(--text-tertiary)]">
+            <span className="h-5 w-5 shrink-0 rounded-full border border-dashed border-[var(--text-tertiary)]" aria-hidden />
+            {t('card.unassigned')}
+          </span>
+        )}
         <span className="flex-1" />
-        {start && <DueDate value={issue.start_date} start />}
-        {due && <DueDate value={issue.due_date} />}
+        {start && <DueDate value={issue.start_date} start className="text-[var(--text-secondary)]" />}
+        {due && <DueDate value={issue.due_date} className="text-[var(--text-secondary)]" />}
         {progress && <ChildProgress issue={issue} />}
-        {!start && !due && !progress && !Number.isNaN(updated) && (
+        <FailedRunTag run={failed} onOpen={onOpenRun} />
+        {!failed && !start && !due && !progress && !Number.isNaN(updated) && (
           <span className="shrink-0" title={issue.updated_at}>
             {t('card.updatedAgo', { time: formatRelative(updated, Date.now(), common) })}
           </span>

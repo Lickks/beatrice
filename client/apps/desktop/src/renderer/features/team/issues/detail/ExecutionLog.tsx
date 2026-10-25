@@ -36,7 +36,7 @@ import { decodeTeamError, teamApi } from '../../api';
 import { useTeamEvents } from '../../events';
 import { TeamMarkdown } from '../mentions';
 import { ActorAvatar } from '../pickers';
-import { ACTIVE_RUN_STATUSES, type TeamRun, type TeamRunMessage } from '../types';
+import { isActiveRun, latestFailedRun, type TeamRun, type TeamRunMessage } from '../types';
 
 function when(run: TeamRun, locale: string): string {
   const iso = run.completed_at ?? run.started_at ?? run.created_at;
@@ -44,16 +44,7 @@ function when(run: TeamRun, locale: string): string {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-export function isActiveRun(run: TeamRun): boolean {
-  return ACTIVE_RUN_STATUSES.includes(run.status);
-}
-
-/** 最近一次运行失败、且没有在跑的运行时返回它（标题下红条、执行日志默认展开历史都看它） */
-export function latestFailedRun(runs: TeamRun[]): TeamRun | null {
-  if (runs.some(isActiveRun)) return null;
-  const latest = [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-  return latest?.status === 'failed' ? latest : null;
-}
+export { isActiveRun, latestFailedRun };
 
 /** 失败原因的人话 + 原因码（agent_error.xxx 只露出 xxx） */
 function useFailure() {
