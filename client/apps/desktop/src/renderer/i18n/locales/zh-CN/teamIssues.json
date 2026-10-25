@@ -181,12 +181,13 @@
     "unpin": "取消置顶",
     "delete": "删除任务",
     "deleteTitle": "删除这个任务？",
-    "deleteDescription": "任务及其评论、附件和关联记录会被永久删除，未结束的运行会被取消。只是不再继续的话，把状态改成「已取消」即可保留记录。",
+    "deleteDescription": "删除后无法恢复，只想停掉的话把状态改为「已取消」。",
     "working": "{{names}} 在工作",
     "queued": "{{names}} 排队中",
     "editDescription": "编辑描述",
     "activity": "动态",
-    "addSubIssueInline": "添加子任务"
+    "addSubIssueInline": "添加子任务",
+    "deleted": "已删除 {{id}}"
   },
   "activity": {
     "system": "系统",
