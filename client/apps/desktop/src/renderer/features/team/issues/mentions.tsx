@@ -8,9 +8,9 @@ import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 
 import { MentionChip } from '../comments/MentionChip';
 
-export type MentionKind = 'member' | 'employee' | 'squad' | 'issue' | 'all';
+export type MentionKind = 'member' | 'employee' | 'squad' | 'issue' | 'autopilot' | 'all';
 
-export const MENTION_RE = /\[@?(.+?)\]\(mention:\/\/(member|employee|squad|issue|all)\/([0-9A-Za-z_-]+)\)/g;
+export const MENTION_RE = /\[@?(.+?)\]\(mention:\/\/(member|employee|squad|issue|autopilot|all)\/([0-9A-Za-z_-]+)\)/g;
 
 export function mentionMarkdown(kind: MentionKind, id: string, label: string): string {
   const safe = label.replace(/[[\]]/g, '');
@@ -42,7 +42,7 @@ export function isNote(content: string): boolean {
 
 /** 提及换成这个前缀的 https 链接（mention:// 过不了 urlTransform），再由 renderLink 画成 chip。 */
 const CHIP_HREF = 'https://mention.beatrice.invalid/';
-const CHIP_HREF_RE = /^https:\/\/mention\.beatrice\.invalid\/(member|employee|squad|issue|all)\/([0-9A-Za-z_-]+)$/;
+const CHIP_HREF_RE = /^https:\/\/mention\.beatrice\.invalid\/(member|employee|squad|issue|autopilot|all)\/([0-9A-Za-z_-]+)$/;
 
 export function chipMentions(content: string): string {
   return content.replace(MENTION_RE, (_all, label: string, kind: string, id: string) => {

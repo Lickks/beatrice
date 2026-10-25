@@ -1,5 +1,5 @@
 /**
- * 提及 chip：成员 / 数字员工 / 小队 / 任务 / @all。数字员工 → 员工详情，小队 → 小队详情，任务 → 任务详情；
+ * 提及 chip：成员 / 数字员工 / 小队 / 任务 / 自动化 / @all。数字员工 → 员工详情，小队 → 小队详情，任务 → 任务详情，自动化 → 自动化详情；
  * 成员和 @all 只显示。已发评论（TeamMarkdown）和评论框里的提及都用它。
  * 照 Multica：人和小队显示写评论那一刻的名字（label）；任务实时取状态、编号和标题，取不到时显示 label。
  */
@@ -15,7 +15,7 @@ import type { MentionKind } from '../issues/mentions';
 import type { TeamIssue } from '../issues/types';
 import { teamPath } from '../nav';
 
-const PAGE: Partial<Record<MentionKind, string>> = { employee: 'employees', squad: 'squads', issue: 'issues' };
+const PAGE: Partial<Record<MentionKind, string>> = { employee: 'employees', squad: 'squads', issue: 'issues', autopilot: 'autopilots' };
 
 const CHIP = 'inline rounded bg-[var(--surface-chip)] px-1 py-px font-medium text-[var(--text-primary)]';
 

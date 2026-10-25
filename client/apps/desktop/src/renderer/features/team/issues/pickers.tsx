@@ -83,7 +83,7 @@ export function OptionsPicker({
       <PopoverTrigger asChild aria-label={ariaLabel}>
         {trigger}
       </PopoverTrigger>
-      <PopoverContent align={align} side={side} className={cn('z-[10001] p-1', width)} onClick={(e) => e.stopPropagation()}>
+      <PopoverContent align={align} side={side} collisionPadding={8} className={cn('z-[10001] p-1', width)} onClick={(e) => e.stopPropagation()}>
         {searchable && (
           <input
             autoFocus
@@ -96,7 +96,7 @@ export function OptionsPicker({
             }}
           />
         )}
-        <div role="listbox" aria-label={ariaLabel} className="max-h-[min(24rem,60vh)] overflow-auto">
+        <div role="listbox" aria-label={ariaLabel} className="max-h-[min(24rem,60vh,calc(var(--radix-popover-content-available-height,100vh)-3rem))] overflow-auto">
           {shown.map((o) => {
             const header = o.group && o.group !== lastGroup ? o.group : null;
             lastGroup = o.group;
