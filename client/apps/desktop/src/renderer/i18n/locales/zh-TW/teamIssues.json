@@ -87,7 +87,13 @@
   "my": {
     "assigned": "分配給我",
     "created": "我創建的",
-    "involved": "我參與的"
+    "involved": "我參與的",
+    "empty": {
+      "assigned": "還沒有分配給你的任務",
+      "created": "你還沒有建立任務",
+      "involved": "你的數位員工和小隊還沒有負責的任務"
+    },
+    "emptyHint": "新建一個任務，分配給自己或數位員工。"
   },
   "scope": {
     "all": "全部",

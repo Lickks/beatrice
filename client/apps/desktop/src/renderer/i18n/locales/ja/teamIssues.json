@@ -87,7 +87,13 @@
   "my": {
     "assigned": "Assigned to me",
     "created": "Created by me",
-    "involved": "Involving me"
+    "involved": "Involving me",
+    "empty": {
+      "assigned": "割り当てられたタスクはまだありません",
+      "created": "まだタスクを作成していません",
+      "involved": "あなたの AI 社員とチームが担当するタスクはまだありません"
+    },
+    "emptyHint": "タスクを作成して、自分か AI 社員に割り当てましょう。"
   },
   "scope": {
     "all": "All",

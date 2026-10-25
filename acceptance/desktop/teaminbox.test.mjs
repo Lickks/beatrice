@@ -173,3 +173,112 @@ test(acc.case('D-255', '离开团队空间后，那里没发出去的评论草�
   await composer.waitFor();
   assert.equal((await composer.innerText()).trim(), '', '离开团队空间后草稿还在');
 });
+
+// D-261 归档后撤销与空状态；D-262 从任务页回到收件箱恢复选中；D-263 子任务结束通知带当时的子任务数；
+// D-264 我的任务页签、按状态筛选的分组、从任务页回来；D-265 我的任务为空时新建任务。
+
+/** 临时号建 acc- 团队空间、把我拉进去，不派任务；返回 { me, other, space }。 */
+async function setupBare() {
+  const me = await login(USER, PASSWORD);
+  const username = accName('tmp').replace(/-/g, '_');
+  const created = await admin('admin_operator_create', { username, display_name: username, node_id: 'node_a' });
+  cleanups.push(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: username });
+  });
+  const other = await login(username, String(created.initial_password));
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { token: other.token, body: { name, slug: name } });
+  cleanups.push(() => api('DELETE', `/team/v1/spaces/${space.id}`, { token: other.token }));
+  await api('POST', `/team/v1/spaces/${space.id}/members`, { token: other.token, body: { user_id: me.userId, role: 'member' } });
+  return { me, other, space };
+}
+
+const createIssue = (who, space, body) =>
+  api('POST', `/team/v1/spaces/${space.id}/issues`, { token: who.token, body: { title: accName('issue'), ...body } });
+
+test(acc.case('D-261', '收件箱归档后能撤销；收件箱空了只剩一个居中空状态，已归档空了有自己的文案'), async () => {
+  const { space } = await setup();
+  await go(page, `#/team/${space.id}/inbox`);
+  await until(async () => (await rows().count()) === 1, '收件箱里没有派给我的任务');
+
+  await rows().first().hover();
+  await press(rows().first().getByRole('button', { name: '归档', exact: true }));
+  await until(async () => (await rows().count()) === 0, '归档后这一行没消失');
+  await press(page.getByRole('button', { name: '撤销', exact: true }));
+  await until(async () => (await rows().count()) === 1, '点「撤销」后这一行没回来');
+
+  await rows().first().hover();
+  await press(rows().first().getByRole('button', { name: '归档', exact: true }));
+  await until(async () => (await rows().count()) === 0, '再次归档后这一行没消失');
+  await page.getByText('暂无通知', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '通知设置', exact: true }).waitFor();
+  assert.equal(await page.getByText('选择一条通知查看详情').count(), 0, '收件箱空了右边还放着「选择一条通知」');
+
+  await press(page.getByRole('button', { name: '已归档', exact: true }));
+  await until(async () => (await rows().count()) === 1, '「已归档」里看不到它');
+  await rows().first().hover();
+  await press(rows().first().getByRole('button', { name: '取消归档', exact: true }));
+  await page.getByText('暂无已归档通知', { exact: true }).waitFor();
+  assert.equal(await page.getByText('暂无通知', { exact: true }).count(), 0, '已归档为空时显示的是收件箱的空文案');
+});
+
+test(acc.case('D-262', '收件箱「在任务页打开」后点面包屑「收件箱」回来，还选中原来那一行'), async () => {
+  const { me, other, space, issue } = await setup();
+  await createIssue(other, space, { title: accName('inbox-newer'), assignee_type: 'member', assignee_id: me.userId });
+  await go(page, `#/team/${space.id}/inbox`);
+  await until(async () => (await rows().count()) === 2, '收件箱里不是两个任务');
+  await press(rows().filter({ hasText: issue.title }));
+  await press(page.getByRole('button', { name: '在任务页打开', exact: true }));
+  await until(async () => page.url().includes(`/issues/${issue.id}`), '没有进入任务页');
+  await press(page.getByRole('button', { name: '收件箱', exact: true }));
+  await until(async () => page.url().includes('/inbox'), '点面包屑「收件箱」没回到收件箱');
+  const selected = page.locator('[data-testid="inbox-row"][aria-current="true"]');
+  await until(async () => (await selected.count()) === 1 && (await selected.innerText()).includes(issue.title), '回来后选中的不是原来那一行');
+  await page.getByText(issue.identifier, { exact: true }).first().waitFor();
+});
+
+test(acc.case('D-263', '子任务结束通知写明当时结束了几个子任务，动态里写明是哪条唤醒'), async () => {
+  const { me, other, space } = await setupBare();
+  const parent = await createIssue(other, space, { title: accName('parent'), status: 'todo', assignee_type: 'member', assignee_id: me.userId });
+  await createIssue(other, space, { title: accName('child'), parent_id: parent.id, status: 'done' });
+  await go(page, `#/team/${space.id}/inbox`);
+  const row = rows().filter({ hasText: parent.title });
+  await until(async () => (await row.count()) === 1 && (await row.innerText()).includes('1 个子任务已全部结束'), '通知没写「1 个子任务已全部结束」');
+  await press(row);
+  await page.getByText('唤醒已触发：当子任务全部结束时 · 1/1 已结束').waitFor();
+});
+
+test(acc.case('D-264', '我的任务：页签在标题旁；按状态筛选只剩那一组；点开任务后点面包屑「我的任务」回到原页签'), async () => {
+  const { me, space } = await setupBare();
+  const doing = await createIssue(me, space, { title: accName('doing'), status: 'in_progress' });
+  const todo = await createIssue(me, space, { title: accName('todo'), status: 'todo' });
+  await go(page, `#/team/${space.id}/my-issues`);
+  const heading = page.getByRole('heading', { name: /^我的任务/ });
+  await heading.getByRole('tab', { name: '我创建的', exact: true }).waitFor();
+  await press(heading.getByRole('tab', { name: '我创建的', exact: true }));
+  await page.getByText(todo.title, { exact: true }).waitFor();
+
+  await press(page.getByRole('button', { name: '状态', exact: true }));
+  await press(page.getByRole('listbox', { name: '状态' }).getByRole('option', { name: '进行中', exact: true }));
+  await page.keyboard.press('Escape');
+  await until(async () => (await page.getByText(todo.title, { exact: true }).count()) === 0, '筛「进行中」后待办任务还在');
+  const groups = await page.locator('section[data-status]').evaluateAll((els) => els.map((e) => e.getAttribute('data-status')));
+  assert.deepEqual(groups, ['in_progress'], '筛「进行中」后还列着别的状态分组');
+
+  await press(page.getByText(doing.title, { exact: true }));
+  await until(async () => page.url().includes(`/issues/${doing.id}`), '没有进入任务页');
+  await press(page.getByRole('button', { name: '我的任务', exact: true }));
+  await until(async () => page.url().includes('/my-issues'), '点面包屑「我的任务」没回去');
+  const tab = page.getByRole('tab', { name: '我创建的', exact: true });
+  await until(async () => (await tab.getAttribute('aria-selected')) === 'true', '回来后不在「我创建的」页签');
+});
+
+test(acc.case('D-265', '我的任务为空时居中提示并能直接新建任务'), async () => {
+  const { space } = await setupBare();
+  await go(page, `#/team/${space.id}/my-issues`);
+  await page.getByText('还没有分配给你的任务', { exact: true }).waitFor();
+  await press(page.getByRole('button', { name: '新建任务', exact: true }));
+  await page.getByRole('dialog', { name: '新建任务' }).waitFor();
+  await page.keyboard.press('Escape');
+});

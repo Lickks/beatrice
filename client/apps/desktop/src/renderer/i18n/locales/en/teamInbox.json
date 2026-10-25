@@ -37,11 +37,14 @@
       "minutes": "{{count}}m",
       "hours": "{{count}}h",
       "days": "{{count}}d"
-    }
+    },
+    "empty_hint": "Assignments, @mentions and changes on issues you subscribe to show up here.",
+    "archived_hint": "Archived notifications live here; you can move them back any time.",
+    "notification_settings": "Notification settings",
+    "failed_badge": "Failed"
   },
   "detail": {
     "select_prompt": "Select a notification to view details",
-    "empty": "Your inbox is empty",
     "open_issue": "Open issue"
   },
   "types": {
@@ -79,7 +82,9 @@
     "removed_due_date": "Removed due date",
     "reacted_to_comment": "Reacted {{emoji}} to your comment",
     "reacted_to_issue": "Reacted {{emoji}} to your issue",
-    "children_done_stage": "All sub-issues in stage {{stage}} finished"
+    "children_done_stage": "All sub-issues in stage {{stage}} finished",
+    "children_done_total": "All {{total}} sub-issues finished",
+    "children_done_stage_total": "All {{total}} sub-issues in stage {{stage}} finished"
   },
   "statuses": {
     "backlog": "Backlog",
@@ -155,5 +160,17 @@
       "description": "Show system notifications when Beatrice is in the background.",
       "label": "Show system notifications"
     }
+  },
+  "toast": {
+    "archived": "Archived",
+    "undo": "Undo"
+  },
+  "failure": {
+    "model_api": "Model service error",
+    "rate_limit": "Model calls rate-limited",
+    "auth": "Authentication failed, check credentials",
+    "repo": "Could not fetch the repository",
+    "timeout": "Run timed out",
+    "generic": "Run failed, see issue activity"
   }
 }

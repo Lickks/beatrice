@@ -37,11 +37,14 @@
       "minutes": "{{count}} 分钟",
       "hours": "{{count}} 小时",
       "days": "{{count}} 天"
-    }
+    },
+    "empty_hint": "有人给你分配任务、@ 你，或你订阅的任务有变化时，会出现在这里。",
+    "archived_hint": "归档的通知会放在这里，可以随时移回收件箱。",
+    "notification_settings": "通知设置",
+    "failed_badge": "执行失败"
   },
   "detail": {
     "select_prompt": "选择一条通知查看详情",
-    "empty": "收件箱为空",
     "open_issue": "在任务页打开"
   },
   "types": {
@@ -79,7 +82,9 @@
     "removed_due_date": "移除了截止日期",
     "reacted_to_comment": "用 {{emoji}} 回应了你的评论",
     "reacted_to_issue": "用 {{emoji}} 回应了你的任务",
-    "children_done_stage": "第 {{stage}} 阶段的子任务已全部结束"
+    "children_done_stage": "第 {{stage}} 阶段的子任务已全部结束",
+    "children_done_total": "{{total}} 个子任务已全部结束",
+    "children_done_stage_total": "第 {{stage}} 阶段的 {{total}} 个子任务已全部结束"
   },
   "statuses": {
     "backlog": "待规划",
@@ -155,5 +160,17 @@
       "description": "Beatrice 在后台时显示系统通知。",
       "label": "显示系统通知"
     }
+  },
+  "toast": {
+    "archived": "已归档",
+    "undo": "撤销"
+  },
+  "failure": {
+    "model_api": "模型服务出错",
+    "rate_limit": "模型调用被限流",
+    "auth": "鉴权失败，请检查凭证",
+    "repo": "仓库拉取失败",
+    "timeout": "运行超时",
+    "generic": "运行失败，详情见任务动态"
   }
 }

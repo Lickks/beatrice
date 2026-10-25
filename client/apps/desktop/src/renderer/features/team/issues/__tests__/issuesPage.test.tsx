@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { post, get, confirmThree } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), confirmThree: vi.fn() }));
@@ -9,6 +10,10 @@ vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: 
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirmThree }) }));
+vi.mock('../../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u1', username: 'alice', display_name: 'Alice' }) }));
+vi.mock('../../workflows/useIssueStatuses', () => ({
+  useIssueStatuses: () => ({ loaded: false, statuses: [], workflow: null, handlerLabel: () => '', handlerLabelFor: () => '' }),
+}));
 
 const STATUSES = [
   { id: '1', key: 'backlog', name: 'Backlog', category: 'unstarted', color: '#999', position: 0, is_system: true, archived_at: null },
@@ -34,6 +39,7 @@ vi.mock('../catalog', async (orig) => ({
   }),
 }));
 
+import { MyIssuesPage } from '../../pages/MyIssuesPage';
 import { CreateIssueDialog } from '../CreateIssueDialog';
 import { IssueBoardView, positionAt } from '../IssueViews';
 import type { TeamIssue } from '../types';
@@ -143,5 +149,35 @@ describe('CreateIssueDialog', () => {
     await waitFor(() => expect(post).toHaveBeenCalled());
     expect(confirmThree).not.toHaveBeenCalled();
     expect(post.mock.calls[0][1]).not.toHaveProperty('suppress_run');
+  });
+});
+
+describe('MyIssuesPage', () => {
+  function Search() {
+    return <p data-testid="search">{useLocation().search}</p>;
+  }
+  it('keeps the tab in ?scope= and offers "new issue" when the list is empty', async () => {
+    render(
+      <MemoryRouter initialEntries={['/team/s1/my-issues?scope=created']}>
+        <Routes>
+          <Route
+            path="/team/:spaceId/my-issues"
+            element={
+              <>
+                <MyIssuesPage />
+                <Search />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('tab', { name: 'my.created' }).getAttribute('aria-selected')).toBe('true');
+    await screen.findByText('my.empty.created');
+    fireEvent.click(screen.getByRole('tab', { name: 'my.assigned' }));
+    expect(screen.getByTestId('search').textContent).toBe('');
+    await screen.findByText('my.empty.assigned');
+    fireEvent.click(screen.getByRole('button', { name: 'create.button' }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
   });
 });

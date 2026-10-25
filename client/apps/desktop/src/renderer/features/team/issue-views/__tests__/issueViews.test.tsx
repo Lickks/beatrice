@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { post, get, patch, confirm } = vi.hoisted(() => ({
@@ -587,5 +588,35 @@ describe('IssuesView with saved views', () => {
       filters: { priority: ['high'] },
     });
     expect(patch.mock.calls[0][1].expected_revision).toBe(3);
+  });
+});
+
+describe('IssuesView list groups and empty state', () => {
+  function From() {
+    return <p data-testid="from">{String((useLocation().state as { from?: string } | null)?.from)}</p>;
+  }
+  const renderView = (empty?: ReactNode) =>
+    render(
+      <MemoryRouter initialEntries={['/team/s1/my-issues?scope=created']}>
+        <Routes>
+          <Route path="/team/:spaceId/my-issues" element={<IssuesView spaceId="s1" scope="created" empty={empty} />} />
+          <Route path="/team/:spaceId/issues/:issueId" element={<From />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+  it('filtering by status lists only those status groups, and opening an issue carries where it came from', async () => {
+    localStorage.setItem('team.issues.view.s1.created', JSON.stringify({ mode: 'list', filters: { status: ['in_progress'] } }));
+    get.mockResolvedValue({ issues: [issue('a', { status: 'in_progress', status_category: 'started' })], total: 1 });
+    const { container } = renderView();
+    await screen.findByText('title a');
+    expect([...container.querySelectorAll('section[data-status]')].map((el) => el.getAttribute('data-status'))).toEqual(['in_progress']);
+    fireEvent.click(screen.getByText('title a'));
+    expect(screen.getByTestId('from').textContent).toBe('/team/s1/my-issues?scope=created');
+  });
+
+  it('shows the given empty state only when there are no issues and no filters', async () => {
+    renderView(<p>acc-empty</p>);
+    await screen.findByText('acc-empty');
   });
 });

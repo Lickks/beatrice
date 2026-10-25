@@ -37,11 +37,14 @@
       "minutes": "{{count}} 分",
       "hours": "{{count}} 時間",
       "days": "{{count}} 日"
-    }
+    },
+    "empty_hint": "タスクの割り当て、@メンション、購読中のタスクの変更がここに届きます。",
+    "archived_hint": "アーカイブした通知はここに残り、いつでも受信トレイに戻せます。",
+    "notification_settings": "通知設定",
+    "failed_badge": "実行失敗"
   },
   "detail": {
     "select_prompt": "通知を選択して詳細を表示",
-    "empty": "受信トレイは空です",
     "open_issue": "タスクを開く"
   },
   "types": {
@@ -79,7 +82,9 @@
     "removed_due_date": "期限を削除",
     "reacted_to_comment": "あなたのコメントに {{emoji}} でリアクション",
     "reacted_to_issue": "あなたのタスクに {{emoji}} でリアクション",
-    "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終了"
+    "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終了",
+    "children_done_total": "{{total}} 件のサブタスクがすべて終了",
+    "children_done_stage_total": "ステージ {{stage}} の {{total}} 件のサブタスクがすべて終了"
   },
   "statuses": {
     "backlog": "バックログ",
@@ -155,5 +160,17 @@
       "description": "Show system notifications when Beatrice is in the background.",
       "label": "Show system notifications"
     }
+  },
+  "toast": {
+    "archived": "アーカイブしました",
+    "undo": "元に戻す"
+  },
+  "failure": {
+    "model_api": "モデルサービスのエラー",
+    "rate_limit": "モデル呼び出しが制限されました",
+    "auth": "認証に失敗しました。資格情報を確認してください",
+    "repo": "リポジトリを取得できませんでした",
+    "timeout": "実行がタイムアウトしました",
+    "generic": "実行に失敗しました。詳細はタスクのアクティビティへ"
   }
 }

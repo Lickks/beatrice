@@ -23,6 +23,10 @@ export interface InboxItem {
   issue_status: string | null;
   issue_status_category: string | null;
   issue_priority: string | null;
+  /** 合并时算出：这组里最近一次运行的结果是失败（见 groupByIssue） */
+  failed?: boolean;
+  /** 失败时的原始报错（运行失败后数字员工发的那条系统评论），用来归纳成一句人话 */
+  failure_text?: string;
 }
 
 export type InboxView = 'inbox' | 'archived';
@@ -31,7 +35,13 @@ export const groupKey = (item: InboxItem): string => item.issue_id ?? item.id;
 
 const newestFirst = (a: InboxItem, b: InboxItem) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0);
 
-/** 每个任务只留最新一条；最新一条没有 comment_id 时借组里最近的 comment_id（打开时能定位到评论）。 */
+const RUN_RESULT = new Set(['task_failed', 'task_completed', 'agent_completed']);
+
+/**
+ * 每个任务只留最新一条；最新一条没有 comment_id 时借组里最近的 comment_id（打开时能定位到评论）。
+ * 组里最近一条运行结果是 `task_failed` 时标 `failed`：失败后数字员工会再发一条报错评论，它比失败通知新，
+ * 只看最新一条就认不出这是失败。
+ */
 export function groupByIssue(items: InboxItem[]): InboxItem[] {
   const groups = new Map<string, InboxItem[]>();
   for (const item of items) {
@@ -44,11 +54,15 @@ export function groupByIssue(items: InboxItem[]): InboxItem[] {
     list.sort(newestFirst);
     const newest = list[0];
     const commentId = newest.details?.comment_id ?? list.find((i) => i.details?.comment_id)?.details.comment_id;
-    merged.push(
-      commentId && newest.details?.comment_id !== commentId
-        ? { ...newest, details: { ...newest.details, comment_id: commentId } }
-        : newest,
-    );
+    let row = commentId && newest.details?.comment_id !== commentId
+      ? { ...newest, details: { ...newest.details, comment_id: commentId } }
+      : newest;
+    const lastRun = list.find((i) => RUN_RESULT.has(i.type));
+    if (lastRun?.type === 'task_failed') {
+      const report = list.find((i) => i.type === 'new_comment' && i.actor_type === 'employee' && i.created_at >= lastRun.created_at);
+      row = { ...row, failed: true, failure_text: report?.body || lastRun.body };
+    }
+    merged.push(row);
   }
   return merged.sort(newestFirst);
 }
@@ -82,4 +96,16 @@ export function filterItems(items: InboxItem[], f: InboxFilters): InboxItem[] {
 
 export function toggle(list: string[], value: string): string[] {
   return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
+}
+
+export type FailureKind = 'model_api' | 'rate_limit' | 'auth' | 'repo' | 'timeout' | 'generic';
+
+/** 把运行报错归成一类，列表里显示人话（原始报错在任务详情的动态里）。 */
+export function failureKind(text = ''): FailureKind {
+  if (/\b429\b|rate.?limit|too many requests|quota/i.test(text)) return 'rate_limit';
+  if (/cloning into|fatal: |repository .*not found|could not read from remote|git clone/i.test(text)) return 'repo';
+  if (/\b40[13]\b|unauthori[sz]ed|forbidden|authentication|invalid.{0,10}(api.?key|token)/i.test(text)) return 'auth';
+  if (/api error|\b5\d\d\b|overloaded|invalid character '<'/i.test(text)) return 'model_api';
+  if (/timed? ?out|timeout|inactivity/i.test(text)) return 'timeout';
+  return 'generic';
 }
