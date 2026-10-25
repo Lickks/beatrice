@@ -47,6 +47,8 @@ export function OptionsPicker({
   footer,
   onSearchChange,
   align = 'start',
+  side,
+  closeOnSelect = !multiple,
 }: {
   trigger: ReactNode;
   options: PickerOption[];
@@ -59,6 +61,10 @@ export function OptionsPicker({
   footer?: (query: string, close: () => void) => ReactNode;
   onSearchChange?: (q: string) => void;
   align?: 'start' | 'end' | 'center';
+  /** 嵌在别的菜单里当二级菜单时传 'right'，从父菜单侧边展开、不盖住父菜单 */
+  side?: 'right' | 'bottom';
+  /** 多选时选完也关（二级菜单）；单选默认就关 */
+  closeOnSelect?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const [open, setOpen] = useState(false);
@@ -77,7 +83,7 @@ export function OptionsPicker({
       <PopoverTrigger asChild aria-label={ariaLabel}>
         {trigger}
       </PopoverTrigger>
-      <PopoverContent align={align} className="z-[10001] w-64 p-1" onClick={(e) => e.stopPropagation()}>
+      <PopoverContent align={align} side={side} className="z-[10001] w-64 p-1" onClick={(e) => e.stopPropagation()}>
         {searchable && (
           <input
             autoFocus
@@ -112,7 +118,7 @@ export function OptionsPicker({
                   )}
                   onClick={() => {
                     onSelect(o.value);
-                    if (!multiple) close();
+                    if (closeOnSelect) close();
                   }}
                 >
                   {o.icon}
