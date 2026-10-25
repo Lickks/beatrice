@@ -446,6 +446,36 @@ describe('IssueListView', () => {
   });
 });
 
+describe('IssueListView meta columns', () => {
+  it('run status, sub-issue progress and due date each take a fixed-width column, empty when the row has none', () => {
+    const failed = new Map([['a', { id: 'r1', employee_name: 'Bot', failure_reason: 'timeout' } as TeamRun]]);
+    const { container } = render(
+      <IssueListView
+        issues={[issue('a'), issue('b', { due_date: '2026-11-15', child_progress: { done: 1, total: 4 } } as Partial<TeamIssue>)]}
+        onOpen={() => {}}
+        display={{ card: { dueDate: true, childProgress: true } }}
+        marks={{ failed }}
+      />,
+    );
+    const slot = (id: string) => container.querySelector(`[data-issue-id="${id}"] [data-testid="row-run"]`) as HTMLElement;
+    expect(slot('a').className).toContain('w-[104px]');
+    expect(slot('a').querySelector('[data-failed-run-tag="r1"]')).not.toBeNull();
+    // 没失败的行也留着同宽的空位，后面的进度、日期上下对齐
+    expect(slot('b').className).toContain('w-[104px]');
+    expect(slot('b').textContent).toBe('');
+    const after = (id: string) => [...(slot(id).parentElement?.children ?? [])].slice([...(slot(id).parentElement?.children ?? [])].indexOf(slot(id)) + 1);
+    expect(after('a').map((el) => (el as HTMLElement).className.match(/w-\[\d+px\]/)?.[0])).toEqual(['w-[72px]', 'w-[88px]']);
+    expect(after('b')[0].textContent).toBe('1/4');
+    // 进度条轨道是不透明的底色（列表直接压在壁纸上也看得见），和看板卡片同一个组件
+    expect(after('b')[0].innerHTML).toContain('bg-[color-mix(in_srgb,var(--text-primary)_14%,var(--surface-elevated))]');
+  });
+
+  it('no run column when nothing in the list runs or failed', () => {
+    const { container } = render(<IssueListView issues={[issue('a')]} onOpen={() => {}} />);
+    expect(container.querySelector('[data-testid="row-run"]')).toBeNull();
+  });
+});
+
 describe('WorkingToggle', () => {
   it('greys out with a 0 when nobody works, stays clickable; turns the running orange with a breathing dot when someone does', () => {
     const onChange = vi.fn();

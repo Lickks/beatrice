@@ -198,6 +198,7 @@ export function IssueListView({
   const { columns, effective } = useGroups(issues, grouping, ordered);
   // 用户点过的组按点的来；没点过的：有任务展开、空组收起
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const runColumn = issues.some((i) => marks.working?.has(i.id) || marks.failed?.has(i.id));
   return (
     <div role="list" className="pb-6">
       {columns.map((col) => {
@@ -238,6 +239,7 @@ export function IssueListView({
                   display={display}
                   hideProject={effective === 'project'}
                   hideAssignee={effective === 'assignee'}
+                  runColumn={runColumn}
                   working={marks.working?.get(issue.id)}
                   failed={marks.failed?.get(issue.id)}
                   onOpenRun={marks.onOpenRun}
@@ -254,9 +256,9 @@ export function IssueListView({
 }
 
 /**
- * 一行任务。顺序固定：优先级｜编号｜状态｜标题｜项目｜子任务进度｜日期｜运行失败｜负责人。
- * 标题至少留 240px、单行省略、悬停看全文；项目最宽 200px，窗口窄于 1100px 只留图标和前几个字，再窄就不显示；
- * 截止日期和负责人占固定宽度靠右，上下行对得齐。
+ * 一行任务。顺序固定：优先级｜编号｜状态｜标题｜项目｜标签｜开始日期｜运行状态｜子任务进度｜截止日期｜负责人。
+ * 标题至少留 120px、单行省略、悬停看全文；项目最宽 200px，窗口窄于 1100px 只留图标和前几个字，再窄就不显示；
+ * 标题右边的元信息各占一列固定宽度、靠右，这一行没有就留空位，上下行对得齐。运行状态那一列只在列表里有任务在工作 / 运行失败时留（`runColumn`）。
  */
 export function IssueRow({
   issue,
@@ -264,6 +266,7 @@ export function IssueRow({
   display = DEFAULT_DISPLAY,
   hideProject = false,
   hideAssignee = false,
+  runColumn = false,
   working,
   failed,
   onOpenRun,
@@ -278,6 +281,8 @@ export function IssueRow({
   hideProject?: boolean;
   /** 已经按负责人分组时不再重复显示负责人头像 */
   hideAssignee?: boolean;
+  /** 给运行状态（工作中 / 运行失败）留一列固定宽度，没有的行留空位 */
+  runColumn?: boolean;
   working?: string[];
   failed?: TeamRun;
   onOpenRun?: (run: TeamRun) => void;
@@ -326,7 +331,6 @@ export function IssueRow({
         <span className="min-w-[120px] flex-1 truncate" title={issue.title}>
           {issue.title}
         </span>
-        <WorkingBadge names={working} />
         <WakeupCardCue issue={issue} />
         {card.project && !hideProject && (
           <ProjectBadge id={issue.project_id} className="max-[1100px]:max-w-[8em] max-[860px]:hidden" />
@@ -339,14 +343,27 @@ export function IssueRow({
         <span className="hidden items-center gap-2 min-[1100px]:flex">
           <CustomProps issue={issue} display={display} />
         </span>
-        {card.childProgress && <ChildProgress issue={issue} />}
-        {card.startDate && <DueDate value={issue.start_date} start />}
+        {card.startDate && (
+          <span className="flex w-[88px] shrink-0 justify-end">
+            <DueDate value={issue.start_date} start />
+          </span>
+        )}
+        {(runColumn || !!working?.length || !!failed) && (
+          <span className={cn('flex shrink-0 justify-end', runColumn && 'w-[104px]')} data-testid="row-run">
+            <WorkingBadge names={working} />
+            <FailedRunTag run={failed} onOpen={onOpenRun} />
+          </span>
+        )}
+        {card.childProgress && (
+          <span className="flex w-[72px] shrink-0 justify-end">
+            <ChildProgress issue={issue} />
+          </span>
+        )}
         {card.dueDate && (
           <span className="flex w-[88px] shrink-0 justify-end">
             <DueDate value={issue.due_date} />
           </span>
         )}
-        <FailedRunTag run={failed} onOpen={onOpenRun} />
         {card.assignee && !hideAssignee && (
           <span className="flex w-5 shrink-0 justify-end" title={assignee || undefined}>
             {issue.assignee_type && <ActorAvatar name={assignee} type={issue.assignee_type} className="h-5 w-5 text-[11px]" />}

@@ -39,7 +39,7 @@ export function PropertyValue({ property, issue }: { property: TeamProperty; iss
   return text ? <span className="truncate">{text}</span> : null;
 }
 
-/** 「1/3」+ 细进度条；没有子任务不显示。 */
+/** 「1/3」+ 细进度条；没有子任务不显示。轨道是不透明的底色，列表行直接压在壁纸上时也看得见（和看板卡片上一样）。 */
 export function ChildProgress({ issue }: { issue: TeamIssue }) {
   const p = issue.child_progress;
   if (!p || p.total === 0) return null;
@@ -48,7 +48,7 @@ export function ChildProgress({ issue }: { issue: TeamIssue }) {
       className="inline-flex shrink-0 items-center gap-1 text-xs text-[var(--text-tertiary)]"
       title={`${p.done}/${p.total}`}
     >
-      <span className="h-1 w-8 overflow-hidden rounded bg-[var(--surface-chip)]">
+      <span className="h-1 w-8 overflow-hidden rounded bg-[color-mix(in_srgb,var(--text-primary)_14%,var(--surface-elevated))]">
         <span
           className="block h-full bg-[var(--accent-cta-bg)]"
           style={{ width: `${(p.done / p.total) * 100}%` }}
