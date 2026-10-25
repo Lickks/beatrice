@@ -4,7 +4,8 @@
     "solo": "Solo",
     "team": "Team",
     "spaces": "Team spaces",
-    "createSpace": "New team space"
+    "createSpace": "New team space",
+    "pendingElsewhere": "{{count}} pending in other team spaces"
   },
   "nav": {
     "ariaLabel": "Team navigation",
