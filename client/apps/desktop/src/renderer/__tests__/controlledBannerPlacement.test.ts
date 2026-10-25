@@ -21,7 +21,7 @@ describe('controlled banner placement', () => {
     expect(sessionViewSource).toContain('showControlledBanner?: boolean;');
     expect(sessionViewSource).toContain('showControlledBanner = false');
     expect(sessionViewSource).toContain(
-      'const showComposerControlledBanner = ownsRoute || showControlledBanner;',
+      'const showComposerControlledBanner = viewVisible && (ownsRoute || showControlledBanner);',
     );
     expect(sessionViewSource).toContain(
       'const hasControlledBanner = showComposerControlledBanner && controlledBy.length > 0;',
@@ -30,20 +30,22 @@ describe('controlled banner placement', () => {
       'const controlledBannerCollapsed = useComposerCollapsed(sessionId ?? null);',
     );
     expect(sessionViewSource).toContain(
-      'const showExpandedControlledBanner = hasControlledBanner && !controlledBannerCollapsed;',
+      'const showCenteredControlledBanner = hasControlledBanner && !controlledBannerCollapsed;',
     );
     expect(sessionViewSource).toContain('placement="composer"');
     expect(sessionViewSource).toContain('sessionId={sessionId ?? null}');
     expect(sessionViewSource).toContain('rightLeadingSlot={');
     expect(sessionViewSource).toContain('hasControlledBanner && controlledBannerCollapsed ? (');
-    expect(sessionViewSource).toContain(
-      '{(!pendingPlanReview || (hasControlledBanner && controlledBannerCollapsed)) && (',
-    );
+    // 伙伴与普通任务共用 RunningStatusBar；折叠呼吸灯随 token 元数据一起显示。
+    // Suppression/independent collapsed indicator behavior is rendered through
+    // RunningStatusBar in runningStatusBarSuppression.test.tsx. Its retained
+    // exit no longer uses an outer conditional mount.
+    expect(sessionViewSource).not.toContain('<BotWorkingStatus');
     expect(sessionViewSource).toContain('suppressContent={Boolean(pendingPlanReview)}');
     expect(sessionViewSource).toContain(
       'const isHidden = suppressContent || (!showContent && !visible);',
     );
-    expect(sessionViewSource).toContain('{showExpandedControlledBanner && (');
+    expect(sessionViewSource).toContain('{showCenteredControlledBanner && (');
     expect(sessionViewSource).toContain('rightLeadingSlot?: ReactNode;');
     expect(sessionViewSource).toContain('{rightLeadingSlot}');
     expect(sessionViewSource).toContain('data-running-status-meta="true"');
@@ -52,17 +54,11 @@ describe('controlled banner placement', () => {
 
   it('keeps only the collapsed breathing light anchored before token metadata', () => {
     expect(sessionViewSource).toContain('const CONTROLLED_BANNER_MAX_WIDTH = 420;');
-    expect(sessionViewSource).toContain('const CONTROLLED_BANNER_WIDTH_RATIO = 0.5;');
     expect(sessionViewSource).toContain(
-      'function getControlledBannerMaxWidth(inputWidth?: number): number',
+      'const controlledBannerMaxWidth = `min(${inputHalfWidth}, ${CONTROLLED_BANNER_MAX_WIDTH}px)`;',
     );
-    expect(sessionViewSource).toContain('(inputWidth - 16) * CONTROLLED_BANNER_WIDTH_RATIO');
-    expect(sessionViewSource).toContain(
-      'const controlledBannerMaxWidth = getControlledBannerMaxWidth(inputWidth);',
-    );
-    expect(sessionViewSource).toContain(
-      'if (!rightLeadingSlot && (suppressContent || (isHidden && !ratePanelPinned))) return null;',
-    );
+    // The same production render test verifies no row remains after suppression
+    // without an indicator, while allowing the occupied space to close first.
     expect(controlledBannerSource).toContain("placement?: 'floating' | 'inline' | 'composer';");
     expect(controlledBannerSource).toContain(
       'className="pointer-events-auto flex min-w-0 max-w-full shrink justify-end"',
@@ -129,14 +125,14 @@ describe('controlled banner placement', () => {
   });
 
   it('caps the right-aligned composer chip without changing the input width', () => {
-    expect(controlledBannerSource).toContain('maxWidth?: number;');
+    expect(controlledBannerSource).toContain("maxWidth?: CSSProperties['maxWidth'];");
     expect(controlledBannerSource).toContain('style={maxWidth == null ? undefined : { maxWidth }}');
     expect(sessionViewSource).toContain('maxWidth={controlledBannerMaxWidth}');
   });
 
   it('opts in only route-owned chat views, not Worker panes or embedded doc rails', () => {
     expect(sessionViewSource).toContain(
-      'const showComposerControlledBanner = ownsRoute || showControlledBanner;',
+      'const showComposerControlledBanner = viewVisible && (ownsRoute || showControlledBanner);',
     );
     expect(routeSource).not.toContain('<CCAgentSessionView');
     expect(routeSource).not.toContain('showControlledBanner');
@@ -147,13 +143,8 @@ describe('controlled banner placement', () => {
     expect(workerPanelSource).not.toContain('showControlledBanner');
   });
 
-  it('suppresses the global floating fallback on legacy Orca redirect pages', () => {
-    expect(mainLayoutSource).toContain(
-      'function hasInlineControlledBannerPath(pathname: string): boolean',
-    );
-    expect(mainLayoutSource).toContain(
-      "return parts.length === 3 && parts[1] === 'orca' && parts[2] !== 'new';",
-    );
-    expect(mainLayoutSource).toContain('{!hasInlineControlledBanner && <ControlledBanner />}');
+  it('always mounts the global fallback so loading and unavailable routes retain a control notice', () => {
+    expect(mainLayoutSource).toContain('<ControlledBanner />');
+    expect(mainLayoutSource).not.toContain('hasInlineControlledBannerPath');
   });
 });

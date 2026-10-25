@@ -152,7 +152,7 @@ describe('MarkdownRenderer — math 接线 source contract', () => {
       'normalizeMathDelimiters(repairedContent, { preserveLineCount: emitSourceLines })',
     );
     expect(source).toContain(
-      'streamFade ? repairStreamingMarkdown(throttledContent) : throttledContent',
+      'streamFade && isStreaming ? repairStreamingMarkdown(throttledContent) : throttledContent',
     );
   });
 

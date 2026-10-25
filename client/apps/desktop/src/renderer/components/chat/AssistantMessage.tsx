@@ -6,8 +6,8 @@
  * F-MSG-1: assistant message styling (left-aligned, no bubble)
  * F-MSG-2: Markdown rendering
  * message-actions V1.2: hover-revealed bar below the markdown body, left-aligned,
- *   order [copy][fork][more][time][cost]. Streaming messages do NOT mount the bar (per spec
- *   "流式期间不挂载"); 且仅当父层标记本消息为 turn 收尾正文(showActionBar)
+ *   order [copy][fork][more][time][cost]. Streaming messages reserve the bar's height,
+ *   without mounting its actions; 且仅当父层标记本消息为 turn 收尾正文(showActionBar)
  *   时才挂载 —— 任务执行过程中的中间句没有操作行。The bar
  *   owns its own fade lifecycle (see MessageActionBar) so this component
  *   only tracks raw hover state.
@@ -39,6 +39,7 @@
 import { useConversationMessageBackend } from './ConversationMessageBackend';
 import { CHAT_BODY_CLASS } from './chatChrome';
 import { hasRichAnswer, richAnswerText } from '@cindy/maker-shared/rich-answer';
+import { Collapse } from '@/components/ui/collapse';
 import { memo, useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2, TriangleAlert } from 'lucide-react';
@@ -426,30 +427,38 @@ export const AssistantMessage = memo(function AssistantMessage({
           </div>
         )}
       </div>
-      {/* Streaming → bar not mounted at all (V1.2 验收 "流式期间不挂载");
-          非 turn 收尾正文(showActionBar=false)同样不挂,消息流保持紧凑 */}
+      {/* 流式期间保留操作栏高度但不挂载操作(V1.2「流式期间不挂载」),
+          避免完成时才出现的一行把消息流整体顶跳;非 turn 收尾正文同样只有高度。 */}
       {backend && messageClientId ? backend.renderAttachments?.(messageClientId) : null}
-      {!isStreaming && showActionBar && (
-        <MessageActionBar
-          createdAt={createdAt}
-          copyText={richAnswerText(content)}
-          copyLinkText={messageDeepLink}
-          align="left"
-          hovered={hovered}
-          onFork={canFork ? backendActions?.fork ?? handleFork : undefined}
-          onAddToChat={messageDeepLink ? handleAddToChat : undefined}
-          onShareAsImage={handleShareAsImage}
-          onRewind={backendActions?.rewind ? () => void backendActions.rewind!() : undefined}
-          onDelete={backend ? backendActions?.delete : currentSessionId && messageClientId ? handleDelete : undefined}
-          turnMoney={turnMoney}
-          turnCostUsd={turnCostUsd}
-          turnCostIsEstimate={turnCostIsEstimate}
-          userTurnMoney={userTurnMoney}
-          userTurnCostUsd={userTurnCostUsd}
-          userTurnCostIsEstimate={userTurnCostIsEstimate}
-          turnUsageDetails={userTurnUsageDetails ?? turnUsageDetails}
-        />
-      )}
+      <div className="-mt-1.5">
+        <Collapse open={isStreaming || showActionBar}>
+          <div className="pt-1.5">
+            <div className="min-h-6">
+              {!isStreaming && showActionBar && (
+                <MessageActionBar
+                  createdAt={createdAt}
+                  copyText={richAnswerText(content)}
+                  copyLinkText={messageDeepLink}
+                  align="left"
+                  hovered={hovered}
+                  onFork={canFork ? backendActions?.fork ?? handleFork : undefined}
+                  onAddToChat={messageDeepLink ? handleAddToChat : undefined}
+                  onShareAsImage={handleShareAsImage}
+                  onRewind={backendActions?.rewind ? () => void backendActions.rewind!() : undefined}
+                  onDelete={backend ? backendActions?.delete : currentSessionId && messageClientId ? handleDelete : undefined}
+                  turnMoney={turnMoney}
+                  turnCostUsd={turnCostUsd}
+                  turnCostIsEstimate={turnCostIsEstimate}
+                  userTurnMoney={userTurnMoney}
+                  userTurnCostUsd={userTurnCostUsd}
+                  userTurnCostIsEstimate={userTurnCostIsEstimate}
+                  turnUsageDetails={userTurnUsageDetails ?? turnUsageDetails}
+                />
+              )}
+            </div>
+          </div>
+        </Collapse>
+      </div>
     </div>
   );
 });

@@ -1,5 +1,7 @@
 import { scrollRangeIntoView } from '@/lib/scrollRangeIntoView';
 import { animateFocusScroll } from './animateFocusScroll';
+import { useMessageEntrance } from './useMessageEntrance';
+import { useSmoothMessageFollow } from './useSmoothMessageFollow';
 import { MessageViewport, type MessageViewportApi } from './MessageViewport';
 import { PAGE_TEXT_NAVIGATION_EVENT } from '@/lib/pageTextAccess';
 /**
@@ -2596,6 +2598,8 @@ export interface MessageStreamItemContext extends WorkGroupRenderContext {
   latestInlinePlanKey?: string | null;
   onOpenForkOrigin?: () => void;
   ghostCardSnapshot?: ReturnType<typeof getGhostCardSnapshot>;
+  /** 挂到既有消息行上做新消息入场动画(不新增 DOM 层)。 */
+  enterMessage?: (node: HTMLDivElement | null, key: string) => void;
 }
 
 /** One dispatcher for every viewport and for expanded work-group children. */
@@ -2608,7 +2612,7 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
     subagentModelByToolUseId, userTurnUsageDetailsByAssistantId, conversation,
     shareSelectionActive = false, highlightMessageClientId, lastMessageClientId,
     latestInlinePlanBelongsToActiveTurn, latestInlinePlanKey, onOpenForkOrigin,
-    ghostCardSnapshot,
+    ghostCardSnapshot, enterMessage,
   } = context;
                     if (item.type === 'fork_origin') {
                       return (
@@ -2796,6 +2800,7 @@ export function MessageStreamItem({ item, context }: { item: RenderItem; context
                     return (
                       <div
                         key={item.key}
+                        ref={enterMessage ? (node) => enterMessage(node, item.key) : undefined}
                         data-render-item-key={item.key}
                         data-message-client-id={msg.clientId}
                         data-message-id={msg.clientId}
@@ -2948,6 +2953,7 @@ function CompleteMessageStream({
   const contentRef = useRef<HTMLDivElement>(null);
   /** 渲染 item 的内层 flex 容器；按 data-render-item-key 定位，异步卡片可不占 DOM。 */
   const itemsRef = useRef<HTMLDivElement>(null);
+  const followMessageBottom = useSmoothMessageFollow(scrollRef, itemsRef);
 
   // ── 切会话恢复浏览位置(默认常开) ──
   // 父组件用 key={sessionId} 重挂载本组件,所以这里在 mount 时一次性读取快照即可:
@@ -3172,6 +3178,12 @@ function CompleteMessageStream({
     [ungroupedRenderItems, isSessionStreaming, forkOrigin, workGroupProjection],
   );
   const renderMetadataItems = renderMetadataProjection(allRenderItems);
+  const entranceSignature = allRenderItems.flatMap(item => item.type === 'message'
+    && (item.message.role === 'user' || item.message.role === 'assistant') && !item.message.systemCardType
+    && (item.message.content.trim().length > 0 || item.message.images?.length || item.message.files?.length)
+    ? [item.key] : []).join('\0');
+  const entranceKeys = useMemo(() => entranceSignature ? entranceSignature.split('\0') : [], [entranceSignature]);
+  const enterMessage = useMessageEntrance(entranceKeys, !isLoadingMore && (!historySnapshot || historySnapshot.ready));
   const latestInlinePlan = useMemo(() => {
     for (let index = allRenderItems.length - 1; index >= 0; index -= 1) {
       const item = allRenderItems[index];
@@ -4807,7 +4819,7 @@ function CompleteMessageStream({
     if (scrollbarDragStartTopRef.current != null) return;
     const generation = beginProgrammaticScroll();
     suppressScrollbarActivation(el);
-    el.scrollTop = el.scrollHeight;
+    followMessageBottom();
     // Layout effects already flush their state updates before paint. Observer
     // and input callbacks need an explicit commit before the next scroll event.
     if (fromLayout) reconcileMessageViewport();
@@ -4820,7 +4832,7 @@ function CompleteMessageStream({
         refreshViewportAnchor();
       }
     });
-  }, [beginProgrammaticScroll, finishProgrammaticScroll, refreshViewportAnchor, reconcileMessageViewport, syncMessageViewport]);
+  }, [beginProgrammaticScroll, finishProgrammaticScroll, refreshViewportAnchor, reconcileMessageViewport, syncMessageViewport, followMessageBottom]);
   pinToBottomRef.current = pinToBottom;
 
   // Composer send is an explicit "show me the result" intent. Don't wait for
@@ -6079,6 +6091,8 @@ function CompleteMessageStream({
                 className="relative mx-auto w-full pt-7"
                 style={{
                   paddingBottom: resolvedBottomPadding,
+                  // The visual follow transform must not enlarge the native scroll range.
+                  overflow: 'clip',
                   // Match the input overlay's width so chat content + input box
                   // share the same horizontal bounds. Falls back to 880 only if
                   // the parent forgot to pass contentWidth.
@@ -6138,7 +6152,7 @@ function CompleteMessageStream({
                     return <MessageStreamItem key={item.key} item={item} context={{
                       ...workGroupRenderContext, shareSelectionActive, highlightMessageClientId,
                       lastMessageClientId, latestInlinePlanBelongsToActiveTurn, latestInlinePlanKey,
-                      onOpenForkOrigin, ghostCardSnapshot,
+                      onOpenForkOrigin, ghostCardSnapshot, enterMessage,
                     }} />;
                   })}
                 </div>}</MessageViewport>
