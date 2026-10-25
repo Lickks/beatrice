@@ -351,7 +351,8 @@ export function WorkingToggle({
 
 /**
  * 运行状态胶囊（照 Multica workspace-agent-working-chip，并把「运行失败」并进来）：「1 工作中 · 1 失败」一个胶囊，
- * 点开分别只看工作中 / 运行失败的任务（运行失败只算最近一次运行失败的）。都没有时退回置灰的「数字员工工作中 0」，点了直接筛。
+ * 点开分别只看工作中 / 运行失败的任务（运行失败只算最近一次运行失败的）；只有失败一类时点胶囊直接切换「只看运行失败」。
+ * 都没有时退回置灰的「数字员工工作中 0」，点了直接筛。
  */
 export function RunsChip({
   employees,
@@ -378,37 +379,42 @@ export function RunsChip({
     failedCount > 0 && t('filter.runsFailed', { count: failedCount }),
   ].filter(Boolean);
   const on = working || failed;
+  const onlyFailed = !employees.length;
+  const chip = (
+    <button
+      type="button"
+      aria-pressed={onlyFailed ? failed : undefined}
+      onClick={onlyFailed ? () => onFailed(!failed) : undefined}
+      aria-label={parts.join(' · ')}
+      title={employees.length ? employees.map((e) => e.name).join('、') : t('filter.failedHint')}
+      className={cn(chipClass(on), !on && 'border-transparent bg-[var(--surface-chip)]', 'font-medium')}
+    >
+      {employees.length > 0 && (
+        <span className="inline-flex items-center gap-1 text-[var(--warning-accent)]">
+          <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
+          {!compact && (
+            <span className="flex -space-x-1" aria-hidden>
+              {employees.slice(0, 3).map((e) => (
+                <ActorAvatar key={e.id} name={e.name} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
+              ))}
+            </span>
+          )}
+          {parts[0]}
+        </span>
+      )}
+      {employees.length > 0 && failedCount > 0 && <span className="text-[var(--text-tertiary)]">·</span>}
+      {failedCount > 0 && (
+        <span className="inline-flex items-center gap-1 text-[var(--error-fg)]">
+          <AlertTriangle className="h-3 w-3" aria-hidden />
+          {parts[parts.length - 1]}
+        </span>
+      )}
+    </button>
+  );
+  if (onlyFailed) return chip;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={parts.join(' · ')}
-          title={employees.length ? employees.map((e) => e.name).join('、') : t('filter.failedHint')}
-          className={cn(chipClass(on), !on && 'border-transparent bg-[var(--surface-chip)]', 'font-medium')}
-        >
-          {employees.length > 0 && (
-            <span className="inline-flex items-center gap-1 text-[var(--warning-accent)]">
-              <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
-              {!compact && (
-                <span className="flex -space-x-1" aria-hidden>
-                  {employees.slice(0, 3).map((e) => (
-                    <ActorAvatar key={e.id} name={e.name} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
-                  ))}
-                </span>
-              )}
-              {parts[0]}
-            </span>
-          )}
-          {employees.length > 0 && failedCount > 0 && <span className="text-[var(--text-tertiary)]">·</span>}
-          {failedCount > 0 && (
-            <span className="inline-flex items-center gap-1 text-[var(--error-fg)]">
-              <AlertTriangle className="h-3 w-3" aria-hidden />
-              {parts[parts.length - 1]}
-            </span>
-          )}
-        </button>
-      </DropdownMenuTrigger>
+      <DropdownMenuTrigger asChild>{chip}</DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="z-[10001] w-60">
         {employees.length > 0 && (
           <DropdownMenuCheckboxItem checked={working} onCheckedChange={(v) => onWorking(v === true)} title={t('filter.workingHint')}>

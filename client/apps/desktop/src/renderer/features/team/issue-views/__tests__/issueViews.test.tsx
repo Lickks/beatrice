@@ -1083,9 +1083,12 @@ describe('IssuesView list groups and empty state', () => {
       expect(screen.getByRole('button', { name })).toBeTruthy();
     // 行上负责人前面是红色「运行失败」
     expect(document.querySelector('[data-issue-id="a"] [data-failed-run-tag="r1"]')).not.toBeNull();
-    // 运行状态并成一个胶囊，点开再选「运行失败」
-    openMenu(await screen.findByRole('button', { name: 'filter.runsFailed' }));
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /filter\.failedCount/ }));
+    // 只有失败一类：点胶囊直接切换「只看运行失败」，不弹只有一项的下拉
+    const chip = await screen.findByRole('button', { name: 'filter.runsFailed' });
+    expect(chip.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(chip);
+    expect(screen.queryByRole('menuitemcheckbox')).toBeNull();
+    expect(chip.getAttribute('aria-pressed')).toBe('true');
     await waitFor(() => expect(screen.queryByText('title b')).toBeNull());
     expect(screen.getByText('title a')).toBeTruthy();
     await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1));

@@ -495,8 +495,7 @@ test(acc.case('D-310', '运行失败：列表行和看板卡片标「运行失�
   await row.locator(`[data-failed-run-tag="${run.id}"]`).getByText('运行失败', { exact: true }).waitFor();
   assert.equal(await page.locator(`[data-issue-id="${ok.id}"] [data-failed-run-tag]`).count(), 0, '没失败的任务也标了运行失败');
 
-  await page.getByRole('button', { name: /1 失败$/ }).click(); // 运行状态并成一个胶囊，点开再选
-  await press(page.getByRole('menuitemcheckbox', { name: /^运行失败 1/ }));
+  await page.getByRole('button', { name: /1 失败$/ }).click(); // 只有失败一类时点胶囊直接只看运行失败
   await page.locator(`[data-issue-id="${ok.id}"]`).waitFor({ state: 'detached' });
   await page.locator('[data-filter-chip="failed"]').waitFor();
   await page.getByRole('main').getByText('共 1 条', { exact: true }).waitFor();
