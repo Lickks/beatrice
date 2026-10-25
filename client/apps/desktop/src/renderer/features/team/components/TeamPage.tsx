@@ -101,7 +101,7 @@ export function TeamPage({
         </aside>
       )}
       {docked && (
-        <aside className="flex w-[320px] shrink-0 flex-col border-l border-[var(--border-default)]">
+        <aside className="team-pane flex w-[320px] shrink-0 flex-col border-l border-[var(--border-default)]">
           <div className={cn('shrink-0', Icon ? 'h-[68px]' : 'h-[46px]')} style={WINDOW_DRAG_STYLE} />
           <div className="min-h-0 flex-1 overflow-auto">{aside}</div>
         </aside>

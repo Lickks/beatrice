@@ -2226,6 +2226,11 @@ html[data-wallpaper-active='true'] .sticky[class~='bg-[var(--surface)]'] {
   background-repeat: no-repeat;
   background-attachment: fixed;
 }
+/* Team reading panes (inbox list, property aside) keep a veil over the wallpaper so
+   secondary text stays legible, like Solo's settings cards. */
+html[data-wallpaper-active='true'] .team-pane {
+  background-color: color-mix(in srgb, var(--surface) 72%, transparent);
+}
 html[data-wallpaper-active='true'] .wallpaper-composer-fade {
   mask-image: linear-gradient(transparent, currentColor);
 }
