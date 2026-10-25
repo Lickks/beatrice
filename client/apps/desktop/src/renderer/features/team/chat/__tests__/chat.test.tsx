@@ -21,7 +21,8 @@ vi.mock('../../nav', async (orig) => ({ ...(await orig<typeof import('../../nav'
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 
 import { ChatPage } from '../../pages/ChatPage';
-import { formatChatTime, groupChats, pickStage, toPreview, type TeamChat } from '../model';
+import { IssueChatDock } from '../IssueChatDock';
+import { formatChatTime, groupChats, pickStage, splitIssueRef, toPreview, withIssueRef, type TeamChat } from '../model';
 
 class ResizeObserverStub {
   observe() {}
@@ -31,11 +32,12 @@ class ResizeObserverStub {
 
 const chat = (id: string, extra: Partial<TeamChat> = {}): TeamChat => ({
   id, space_id: 's1', employee_id: 'e1', employee_name: 'Eve', employee_avatar: '', employee_archived: false,
-  can_invoke: true, user_id: 'u1', title: `Chat ${id}`, project_id: null, status: 'active', pinned: false,
+  can_invoke: true, user_id: 'u1', title: `Chat ${id}`, project_id: null, issue_id: null, status: 'active', pinned: false,
   pinned_at: null, has_unread: false, unread_count: 0, last_message: null, created_at: '2026-10-01T00:00:00Z',
   updated_at: '2026-10-01T00:00:00Z', ...extra,
 });
-const emp = { id: 'e1', name: 'Eve', avatar: '', engine: 'codex', can_invoke: true, archived_at: null, starters: [] as { label: string; prompt: string }[] };
+const emp = { id: 'e1', name: 'Eve', avatar: '', engine: 'codex', can_invoke: true, archived_at: null, description: '', starters: [] as { label: string; prompt: string }[] };
+const emp2 = { ...emp, id: 'e2', name: 'Max', engine: 'claude' };
 const msg = (id: string, role: 'user' | 'assistant', content: string, runId: string | null, extra = {}) => ({
   id, chat_id: 'c1', role, content, run_id: runId, failure_reason: null, elapsed_ms: null,
   created_at: '2026-10-01T00:00:00Z', attachments: [], ...extra,
@@ -113,6 +115,14 @@ describe('chat model', () => {
 describe('chat list helpers', () => {
   it('collapses markdown into a one-line preview', () => {
     expect(toPreview('# Title\n\n```js\nx()\n```\n**bold** `code`  next')).toBe('Title bold code next');
+    expect(toPreview('[UX-16 Demo](mention://issue/i16)\n\nsum it up')).toBe('UX-16 Demo sum it up');
+  });
+
+  it('puts the issue reference in front of the first message and splits it back out', () => {
+    const content = withIssueRef({ id: 'i16', identifier: 'UX-16', title: 'Demo [x]' }, 'sum it up');
+    expect(content).toBe('[UX-16 Demo x](mention://issue/i16)\n\nsum it up');
+    expect(splitIssueRef(content)).toEqual({ ref: { id: 'i16', label: 'UX-16 Demo x' }, text: 'sum it up' });
+    expect(splitIssueRef('plain [UX-1](mention://issue/i1)').ref).toBeNull();
   });
 
   it('formats list times like an IM: clock today, month/day this year, full date before', () => {
@@ -329,8 +339,13 @@ describe('ChatPage', () => {
 
   it('a space without usable employees says so and links to creating one', async () => {
     serve({ '/team/v1/spaces/s1/employees?include_archived=true': [] });
-    renderAt('/team/s1/chat');
+    const { container } = renderAt('/team/s1/chat');
     expect(await screen.findByText('list.noEmployees')).toBeTruthy();
+    // 列表只有一行灰字，去创建的按钮只在主区；「+」置灰并说明要先创建员工
+    const list = container.querySelector('[data-chat-list-empty]') as HTMLElement;
+    expect(list.textContent).toBe('list.noEmployees');
+    expect(screen.getAllByRole('button', { name: 'list.createEmployee' })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'list.new' }).getAttribute('title')).toBe('list.needEmployee');
     // 主区只有「先创建一个数字员工」一个空状态，不再让人「新建对话」
     expect(await screen.findByText('window.noEmployees')).toBeTruthy();
     expect(screen.queryByText('window.pick')).toBeNull();
@@ -347,8 +362,12 @@ describe('ChatPage', () => {
     api.patch.mockImplementation(async (_path: string, body: { project_id: string | null }) => chat('c1', body));
     const { container } = renderAt('/team/s1/chat?session=c1');
     await screen.findByText('hi');
-    const identity = container.querySelector('[data-chat-identity]') as HTMLElement; // 底栏只读「员工名 · 引擎」
+    const identity = container.querySelector('[data-chat-identity]') as HTMLElement; // 底栏员工 pill「员工名 · 引擎」
     expect(identity.textContent).toBe('Eve·Codex');
+    // 对话已经建好：pill 置灰，不能再换员工
+    const pill = container.querySelector('[data-chat-employee-pill]') as HTMLElement;
+    expect(pill.dataset.chatEmployeePill).toBe('locked');
+    expect(pill.getAttribute('title')).toBe('input.employeeLocked');
     fireEvent.click(screen.getByRole('button', { name: 'input.add' }));
     fireEvent.click(await screen.findByRole('button', { name: 'project.label' }));
     fireEvent.click(within(await screen.findByRole('listbox', { name: 'project.label' })).getByRole('option', { name: 'Chip' }));
@@ -419,5 +438,96 @@ describe('ChatPage', () => {
       mm.mockRestore();
     }
   });
+
+  it('a new chat can switch employee from the composer pill before the first message, keeping the draft', async () => {
+    serve({ '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2] });
+    renderAt('/team/s1/chat?employee=e1');
+    const pill = await screen.findByRole('button', { name: 'input.switchEmployee' });
+    const textbox = () => screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
+    fireEvent.change(textbox(), { target: { value: 'keep me' } });
+    fireEvent.click(pill);
+    fireEvent.click(within(await screen.findByRole('listbox', { name: 'input.switchEmployee' })).getByRole('option', { name: /Max/ }));
+    await waitFor(() => expect(location).toBe('/team/s1/chat?employee=e2'));
+    expect(textbox().value).toBe('keep me');
+    expect(document.querySelector('[data-chat-identity]')?.textContent).toBe('Max·Claude Code');
+  });
+
+  it('the running line names the employee and counts the seconds waited', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'first', 'r1')], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: 'r1', status: 'running', created_at: new Date(Date.now() - 12_000).toISOString(), queued: [] },
+    });
+    renderAt('/team/s1/chat?session=c1');
+    const status = await screen.findByRole('status', { name: 'status.label' });
+    expect(within(status).getByText('Eve')).toBeTruthy();
+    await waitFor(() => expect(status.querySelector('[data-waited]')?.textContent).toMatch(/^· 1[23]s$/));
+  });
+
+  it('chats started from an issue show a task icon in the list and the issue chip above the first bubble', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1', { issue_id: 'i16' })],
+      '/team/v1/chats/c1/messages?limit=50': {
+        messages: [msg('m1', 'user', '[UX-16 Demo](mention://issue/i16)\n\nsum it up', null)],
+        has_more: false,
+        next_cursor: null,
+      },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    expect(await screen.findByText('sum it up')).toBeTruthy();
+    expect(container.querySelector('[data-chat-id="c1"] [data-chat-issue]')).toBeTruthy();
+    const bubble = container.querySelector('[data-role="user"]') as HTMLElement;
+    expect(bubble.querySelector('[data-chat-issue-ref="i16"]')?.textContent).toBe('UX-16 Demo');
+  });
 });
 
+describe('IssueChatDock', () => {
+  const issue = { id: 'i16', identifier: 'UX-16', title: 'Demo', assignee_type: 'employee', assignee_id: 'e2', project_id: null } as never;
+
+  function renderDock() {
+    return render(
+      <MemoryRouter initialEntries={['/team/s1/issues/i16']}>
+        <Routes>
+          <Route path="/team/:spaceId/issues/:issueId" element={<><IssueChatDock issue={issue} onClose={() => {}} /><Where /></>} />
+          <Route path="/team/:spaceId/chat" element={<Where />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  it('defaults to the assignee and sends the first message with the issue reference', async () => {
+    serve({ '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2] });
+    api.post.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1/chats') return chat('c9', { employee_id: 'e2', title: '' });
+      if (path === '/team/v1/chats/c9/messages') return { message: msg('m1', 'user', 'x', 'r1'), run_id: 'r1', queued: false };
+      throw new Error(`unexpected post ${path}`);
+    });
+    const { container } = renderDock();
+    const input = (await screen.findByRole('textbox', { name: 'input.label' })) as HTMLTextAreaElement;
+    expect(container.querySelector('[data-chat-identity]')?.textContent).toBe('Max·Claude Code');
+    expect(container.querySelector('[data-chat-issue-ref="i16"]')?.textContent).toContain('UX-16');
+    fireEvent.change(input, { target: { value: 'sum it up' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c9/messages', {
+        content: '[UX-16 Demo](mention://issue/i16)\n\nsum it up',
+        attachment_ids: [],
+      }),
+    );
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/chats', { employee_id: 'e2', project_id: null });
+  });
+
+  it('picks up the latest chat about this issue and opens it in the chat page', async () => {
+    serve({
+      '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2],
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1', { issue_id: 'i16' }), chat('c2')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'earlier', null)], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    renderDock();
+    expect(await screen.findByText('earlier')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'dock.expand' }));
+    await waitFor(() => expect(location).toBe('/team/s1/chat?session=c1'));
+  });
+});

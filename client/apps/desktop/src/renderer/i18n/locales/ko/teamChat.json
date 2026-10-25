@@ -9,14 +9,16 @@
     "archived": "Archived",
     "pinnedGroup": "Pinned",
     "recent": "Recent",
-    "empty": "No chats yet. Start one with a digital employee.",
+    "empty": "아직 대화가 없습니다",
     "typing": "Replying…",
     "you": "You: ",
     "noMessages": "No messages yet",
     "failed": "Reply failed",
     "noEmployees": "This space has no AI employees yet",
     "createEmployee": "Create an AI employee",
-    "back": "Back to chats"
+    "back": "Back to chats",
+    "needEmployee": "먼저 디지털 직원을 만드세요",
+    "issueChat": "작업 관련 대화"
   },
   "menu": {
     "rename": "Rename",
@@ -116,6 +118,16 @@
     "attach": "Attachment",
     "uploading": "Uploading…",
     "removeProject": "Remove project context",
-    "removeAttachment": "Remove {{name}}"
+    "removeAttachment": "Remove {{name}}",
+    "switchEmployee": "디지털 직원 전환",
+    "employeeLocked": "이 대화는 이 직원에게 연결되어 있습니다",
+    "removeIssueRef": "작업 참조 제거"
+  },
+  "dock": {
+    "title": "직원에게 묻기",
+    "new": "새 대화",
+    "expand": "대화 페이지에서 열기",
+    "close": "닫기",
+    "resize": "드래그하여 너비 조정"
   }
 }

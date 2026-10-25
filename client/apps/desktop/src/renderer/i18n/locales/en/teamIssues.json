@@ -193,7 +193,9 @@
     "editDescription": "Edit description",
     "activity": "Activity",
     "addSubIssueInline": "Add sub-issue",
-    "deleted": "Deleted {{id}}"
+    "deleted": "Deleted {{id}}",
+    "askEmployee": "Ask",
+    "askEmployeeHint": "Privately ask a digital employee about this issue"
   },
   "activity": {
     "system": "System",

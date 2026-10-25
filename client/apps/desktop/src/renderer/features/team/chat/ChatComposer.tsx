@@ -1,32 +1,37 @@
 /**
  * 对话输入框：外观照 Solo 会话的 composer（ChatInput）——实底卡片、1px 边框、12px 圆角、聚焦描边，
- * 底栏左边「+」（附件、项目上下文，照 Multica chat-add-menu），挂了项目在「+」旁显示项目 chip；
- * 右边只读的「数字员工 · 引擎」和同一个圆形发送钮（SendButton），运行中且输入框空着时原位变停止。
+ * 底栏左边「+」（附件、项目上下文，照 Multica chat-add-menu），挂了项目 / 带着任务引用时在「+」旁显示 chip；
+ * 右边是 Solo 同款带边框的员工 pill（头像 + 名字 · 引擎 + ▾）：第一条消息前点开换员工，之后置灰、tooltip 写「对话已绑定此员工」；
+ * 再右边是同一个圆形发送钮（SendButton），运行中且输入框空着时原位变停止。
  * 不能发送时（归档、没权限…）原因写在输入框占位里，能解开的（取消归档）按钮放在右下角发送钮的位置。
  * Solo 的 ChatInput 和本机会话逻辑绑得太深，这里复用它的 token、class 和 SendButton，不复用整个组件。
  */
-import { ChevronRight, FolderKanban, Paperclip, Plus, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, FolderKanban, ListTodo, Paperclip, Plus, X } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { agentOptionOf } from '@/components/new-chat/agentOptions';
 import { SendButton } from '@/components/new-chat/SendButton';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useAutoResize } from '@/hooks/useAutoResize';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
-import { ENGINE_LABEL, type Engine } from '../employees/types';
+import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import { ENGINE_LABEL, type Engine, type TeamEmployee } from '../employees/types';
 import { uploadFiles, type UploadedBlob } from '../issues/attachments';
 import { OptionsPicker } from '../issues/pickers';
-import type { ChatProject } from './model';
+import type { ChatProject, IssueRef } from './model';
 
 /** 底栏的胶囊按钮：静息无框，悬停浮出外框（同 Solo composer 的「+」和模型选择） */
 const PILL =
   'flex h-[30px] shrink-0 items-center rounded-full border border-transparent bg-transparent text-[var(--composer-pill-icon,#3C3F43)] transition-colors dark:text-[var(--composer-pill-icon,#D9D9D9)] hover:border-[var(--border-default)] hover:bg-[var(--composer-pill-bg,#FCFCFC)] dark:hover:bg-[var(--composer-pill-bg,#393838)] disabled:cursor-not-allowed disabled:opacity-50';
 const MENU_ROW = 'flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-[var(--surface-hover)] disabled:opacity-50';
-/** 数字员工的引擎 → Solo 引擎小标 */
-const VENDOR: Record<Engine, 'cc' | 'codex'> = { claude: 'cc', codex: 'codex' };
+/** 「+」旁的项目 / 任务引用 chip */
+const CHIP =
+  'flex h-[26px] min-w-0 max-w-[200px] items-center gap-1 rounded-full border border-[var(--chat-input-chip-border)] bg-[var(--chat-input-chip-bg)] pl-2 pr-1 text-12 text-[var(--chat-input-chip-text)]';
+/** 员工 pill：Solo composer 选引擎 / 模型的那颗常驻外框的胶囊 */
+const EMPLOYEE_PILL =
+  'flex h-[30px] min-w-0 max-w-[45%] items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--composer-pill-bg,#FCFCFC)] pl-1.5 pr-2 text-13 dark:bg-[var(--composer-pill-bg,#393838)]';
 /** 占位符里的名字太长就截断（不加省略号，句尾已经有一个），占位符保持一行 */
 const NAME_MAX = 16;
 
@@ -37,7 +42,15 @@ export function ChatComposer({
   attachments,
   onAttachments,
   name,
+  avatar,
   engine,
+  employeeId,
+  employees,
+  onPickEmployee,
+  issueRef,
+  onRemoveIssueRef,
+  menuSide = 'top',
+  tall = false,
   disabled,
   disabledText,
   action,
@@ -57,7 +70,20 @@ export function ChatComposer({
   attachments: UploadedBlob[];
   onAttachments: (v: UploadedBlob[]) => void;
   name: string;
+  avatar: string;
   engine?: Engine;
+  employeeId?: string;
+  /** 员工 pill 下拉里能换的数字员工 */
+  employees: TeamEmployee[];
+  /** 给了 = 还能换员工（第一条消息前）；没给 = 对话已绑定员工，pill 置灰 */
+  onPickEmployee?: (employeeId: string) => void;
+  /** 第一条消息带上的任务引用 */
+  issueRef?: IssueRef | null;
+  onRemoveIssueRef?: () => void;
+  /** 「+」菜单往哪边弹：新对话页输入框上面有员工说明，往下弹不盖住它 */
+  menuSide?: 'top' | 'bottom';
+  /** 新对话页：和 Solo 新会话页一样高 */
+  tall?: boolean;
   /** 归档、没权限等：整框只读 */
   disabled: boolean;
   /** 只读时占位里写的原因 */
@@ -89,7 +115,6 @@ export function ChatComposer({
   const empty = !value.trim();
   // 运行中输入框空着 = 停止；有字 = 发出去排队（照 Multica SubmitButton）
   const stopMode = running && empty;
-  const Mark = engine ? agentOptionOf(VENDOR[engine]).Mark : null;
   const shownError = error ?? uploadError;
 
   const pickFiles = async (files: File[]) => {
@@ -107,7 +132,10 @@ export function ChatComposer({
 
   return (
     <div
-      className="flex min-h-[86px] w-full flex-col rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-[11px] pb-[6px] pt-[11px] transition-colors focus-within:border-[var(--chat-input-border-focus)]"
+      className={cn(
+        'flex w-full flex-col rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-[11px] pb-[6px] pt-[11px] transition-colors focus-within:border-[var(--chat-input-border-focus)]',
+        tall ? 'min-h-[140px]' : 'min-h-[86px]',
+      )}
       data-chat-composer
     >
       {attachments.length > 0 && (
@@ -176,7 +204,7 @@ export function ChatComposer({
               <Plus size={14} />
             </button>
           </PopoverTrigger>
-          <PopoverContent side="top" align="start" className="z-[10001] w-56 p-1">
+          <PopoverContent side={menuSide} align="start" className="z-[10001] w-56 p-1">
             <button
               type="button"
               className={MENU_ROW}
@@ -208,9 +236,27 @@ export function ChatComposer({
             />
           </PopoverContent>
         </Popover>
+        {issueRef && (
+          <span className={CHIP} data-chat-issue-ref={issueRef.id} title={`${issueRef.identifier} ${issueRef.title}`}>
+            <ListTodo size={12} className="shrink-0 text-[var(--chat-input-chip-icon)]" />
+            <span className="shrink-0">{issueRef.identifier}</span>
+            <span className="min-w-0 truncate">{issueRef.title}</span>
+            {onRemoveIssueRef && (
+              <button
+                type="button"
+                aria-label={t('input.removeIssueRef')}
+                title={t('input.removeIssueRef')}
+                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-hover)]"
+                onClick={onRemoveIssueRef}
+              >
+                <X size={11} />
+              </button>
+            )}
+          </span>
+        )}
         {project && (
           <span
-            className="flex h-[26px] min-w-0 max-w-[200px] items-center gap-1 rounded-full border border-[var(--chat-input-chip-border)] bg-[var(--chat-input-chip-bg)] pl-2 pr-1 text-12 text-[var(--chat-input-chip-text)]"
+            className={CHIP}
             data-chat-project={project.id}
             title={`${t('project.label')}：${project.title}`}
           >
@@ -232,24 +278,7 @@ export function ChatComposer({
         <span className="min-w-0 flex-1 truncate px-1 text-12 text-[var(--error-fg)]" title={shownError ?? undefined}>
           {shownError}
         </span>
-        {name && (
-          <span
-            className="flex h-[30px] min-w-0 max-w-[45%] items-center gap-1 px-2.5 text-13"
-            title={engine ? `${name} · ${ENGINE_LABEL[engine]}` : name}
-            data-chat-identity
-          >
-            {Mark && <Mark size={12} className="shrink-0 text-[var(--composer-pill-icon,#3C3F43)] dark:text-[var(--composer-pill-icon,#D9D9D9)]" />}
-            <span className="min-w-0 truncate text-[var(--text-primary)]">{name}</span>
-            {engine && (
-              <>
-                <span className="shrink-0 text-[var(--model-trigger-meta)]" aria-hidden>
-                  ·
-                </span>
-                <span className="shrink-0 text-[var(--model-trigger-meta)]">{ENGINE_LABEL[engine]}</span>
-              </>
-            )}
-          </span>
-        )}
+        {name && <EmployeePill {...{ name, avatar, engine, employeeId, employees, onPickEmployee }} />}
         {disabled && action ? (
           action
         ) : (
@@ -262,5 +291,73 @@ export function ChatComposer({
         )}
       </div>
     </div>
+  );
+}
+
+function EmployeePill({
+  name,
+  avatar,
+  engine,
+  employeeId,
+  employees,
+  onPickEmployee,
+}: {
+  name: string;
+  avatar: string;
+  engine?: Engine;
+  employeeId?: string;
+  employees: TeamEmployee[];
+  onPickEmployee?: (employeeId: string) => void;
+}) {
+  const { t } = useTranslation('teamChat');
+  const body = (
+    <>
+      <EmployeeAvatar avatar={avatar} name={name} size={18} />
+      <span className="flex min-w-0 items-center gap-1" data-chat-identity>
+        <span className="min-w-0 truncate text-[var(--text-primary)]">{name}</span>
+        {engine && (
+          <>
+            <span className="shrink-0 text-[var(--model-trigger-meta)]" aria-hidden>
+              ·
+            </span>
+            <span className="shrink-0 text-[var(--model-trigger-meta)]">{ENGINE_LABEL[engine]}</span>
+          </>
+        )}
+      </span>
+      <ChevronDown size={12} className="shrink-0 text-[var(--model-trigger-meta)]" />
+    </>
+  );
+  if (!onPickEmployee) {
+    // 发出第一条后对话绑定了员工：保持 pill 外观但置灰
+    return (
+      <span className={cn(EMPLOYEE_PILL, 'cursor-default opacity-60')} title={t('input.employeeLocked')} data-chat-employee-pill="locked">
+        {body}
+      </span>
+    );
+  }
+  return (
+    <OptionsPicker
+      ariaLabel={t('input.switchEmployee')}
+      align="end"
+      width="w-72"
+      options={employees.map((e) => ({
+        value: e.id,
+        label: e.name,
+        icon: <EmployeeAvatar avatar={e.avatar} name={e.name} size={18} />,
+        trailing: <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{ENGINE_LABEL[e.engine]}</span>,
+      }))}
+      selected={employeeId ? [employeeId] : []}
+      onSelect={onPickEmployee}
+      trigger={
+        <button
+          type="button"
+          title={t('input.switchEmployee')}
+          className={cn(EMPLOYEE_PILL, 'transition-colors hover:bg-[var(--surface-hover)]')}
+          data-chat-employee-pill="open"
+        >
+          {body}
+        </button>
+      }
+    />
   );
 }

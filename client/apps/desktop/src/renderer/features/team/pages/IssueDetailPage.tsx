@@ -1,13 +1,14 @@
 /**
  * 任务详情（照 Multica issue-detail）：
- * - 头部：面包屑（[来处 ›] 项目 › 编号）、订阅、置顶、删除。从收件箱 / 我的任务点进来（路由 state.from）时
+ * - 头部：面包屑（[来处 ›] 项目 › 编号）、问员工、订阅、置顶、删除。从收件箱 / 我的任务点进来（路由 state.from）时
  *   面包屑前多一个「收件箱」/「我的任务」，点了后退回去（那边从地址恢复选中和页签）
  * - 主栏：「<数字员工> 在工作」状态条、标题（多行自动增高）、属性栏收起时的紧凑属性条（状态、优先级、负责人、最近一次运行）、
  *   最近一次运行失败的红条、描述编辑（和新建任务同一个所见即所得编辑器；revision 冲突时提示）、子任务（按阶段）、
  *   时间线、吸在底部的评论框
  * - 右栏（Multica 顺序）：属性、快捷操作、唤醒、重复、合并请求、交付物、执行日志、用量、创建者与时间
+ * - 「问员工」打开后，最右边再停靠一栏和数字员工的私下对话（chat/IssueChatDock），正文跟着变窄
  */
-import { ChevronLeft, Pin, PinOff, Trash2 } from 'lucide-react';
+import { ChevronLeft, MessageCircle, Pin, PinOff, Trash2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -15,8 +16,10 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { IssueChatDock } from '../chat/IssueChatDock';
 import { AnnotatableDescription } from '../comments/AnnotatableDescription';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { SubscribeButton } from '../inbox/SubscribeButton';
@@ -101,6 +104,7 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
   const [editingDesc, setEditingDesc] = useState(false);
   const [desc, setDesc] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
   const workingIds = useMemo(
     () => new Set(detail.runs.filter((r) => r.status === 'running').map((r) => r.employee_id)),
     [detail.runs],
@@ -226,13 +230,26 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
     </div>
   );
 
-  return (
+  const page = (
     <TeamPage
       pane
       title={breadcrumb}
       aside={aside}
       actions={
         <>
+          <button
+            type="button"
+            aria-pressed={chatOpen}
+            title={t('detail.askEmployeeHint')}
+            className={cn(
+              'flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
+              chatOpen && 'bg-[var(--surface-hover)] text-foreground',
+            )}
+            onClick={() => setChatOpen((v) => !v)}
+          >
+            <MessageCircle size={14} strokeWidth={1.8} />
+            {t('detail.askEmployee')}
+          </button>
           <WakeupHeaderChip
             issueId={issue.id}
             onOpen={() => document.getElementById(WAKEUPS_SECTION_ID)?.scrollIntoView({ block: 'nearest' })}
@@ -399,6 +416,13 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
         </div>
       </div>
     </TeamPage>
+  );
+  // 一直包一层，开关「问员工」时任务页不重挂（滚动位置、正在编辑的描述都留着）
+  return (
+    <div className="flex h-full min-w-0 flex-1">
+      {page}
+      {chatOpen && <IssueChatDock issue={issue} onClose={() => setChatOpen(false)} />}
+    </div>
   );
 }
 

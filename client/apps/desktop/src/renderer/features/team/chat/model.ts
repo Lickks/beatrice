@@ -1,5 +1,6 @@
 /** 对话（第 17 项）的接口形状与纯逻辑。接口见 server/control-plane/awb_cp/team/chat.py。 */
 import { qs, teamApi } from '../api';
+import { MENTION_RE, mentionMarkdown } from '../issues/mentions';
 import type { TeamAttachment, TeamRun, TeamRunMessage } from '../issues/types';
 
 export interface TeamChat {
@@ -13,6 +14,8 @@ export interface TeamChat {
   user_id: string;
   title: string;
   project_id: string | null;
+  /** 第一条消息开头带了任务引用（在任务页「问员工」发起的对话） */
+  issue_id: string | null;
   status: 'active' | 'archived';
   pinned: boolean;
   pinned_at: string | null;
@@ -102,9 +105,29 @@ export function groupChats(chats: TeamChat[]): { pinned: TeamChat[]; recent: Tea
   };
 }
 
-/** 列表行第二行的预览：Markdown / 多行收成一行（照 Multica chat-thread-list toPreview）。 */
+/** 带着任务问员工时，第一条消息开头的任务引用（服务端 chat_view 按同一格式认出 issue_id）。 */
+export interface IssueRef {
+  id: string;
+  identifier: string;
+  title: string;
+}
+
+export function withIssueRef(ref: IssueRef, text: string): string {
+  return `${mentionMarkdown('issue', ref.id, `${ref.identifier} ${ref.title}`)}\n\n${text}`;
+}
+
+const LEADING_ISSUE_RE = /^\[([^\]]+)\]\(mention:\/\/issue\/([0-9A-Za-z_-]+)\)\s*/;
+
+/** 拆出消息开头的任务引用：气泡里画成任务 chip，后面是正文。 */
+export function splitIssueRef(content: string): { ref: { id: string; label: string } | null; text: string } {
+  const m = LEADING_ISSUE_RE.exec(content);
+  return m ? { ref: { id: m[2], label: m[1] }, text: content.slice(m[0].length) } : { ref: null, text: content };
+}
+
+/** 列表行第二行的预览：提及换成名字，Markdown / 多行收成一行（照 Multica chat-thread-list toPreview）。 */
 export function toPreview(content: string): string {
   return content
+    .replace(MENTION_RE, '$1')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/[#*`>~]/g, '')
     .replace(/\s+/g, ' ')

@@ -193,7 +193,9 @@
     "editDescription": "编辑描述",
     "activity": "动态",
     "addSubIssueInline": "添加子任务",
-    "deleted": "已删除 {{id}}"
+    "deleted": "已删除 {{id}}",
+    "askEmployee": "问员工",
+    "askEmployeeHint": "带着这个任务私下问数字员工"
   },
   "activity": {
     "system": "系统",

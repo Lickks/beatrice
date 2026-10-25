@@ -9,14 +9,16 @@
     "archived": "Archived",
     "pinnedGroup": "Pinned",
     "recent": "Recent",
-    "empty": "No chats yet. Start one with a digital employee.",
+    "empty": "まだチャットはありません",
     "typing": "Replying…",
     "you": "You: ",
     "noMessages": "No messages yet",
     "failed": "Reply failed",
     "noEmployees": "This space has no AI employees yet",
     "createEmployee": "Create an AI employee",
-    "back": "Back to chats"
+    "back": "Back to chats",
+    "needEmployee": "先にデジタル社員を作成してください",
+    "issueChat": "タスクについてのチャット"
   },
   "menu": {
     "rename": "Rename",
@@ -116,6 +118,16 @@
     "attach": "Attachment",
     "uploading": "Uploading…",
     "removeProject": "Remove project context",
-    "removeAttachment": "Remove {{name}}"
+    "removeAttachment": "Remove {{name}}",
+    "switchEmployee": "デジタル社員を切り替え",
+    "employeeLocked": "このチャットはこの社員に紐づいています",
+    "removeIssueRef": "タスク参照を削除"
+  },
+  "dock": {
+    "title": "社員に聞く",
+    "new": "新しいチャット",
+    "expand": "チャットページで開く",
+    "close": "閉じる",
+    "resize": "ドラッグして幅を調整"
   }
 }

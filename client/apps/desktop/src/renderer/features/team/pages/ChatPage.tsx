@@ -5,7 +5,7 @@
  * 空间里还没有能对话的数字员工时，主区只放一个「先创建一个数字员工」的空状态。
  */
 import { Bot, MessageSquarePlus } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -13,16 +13,12 @@ import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/win
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
 import { ChatThreadList, NewChatButton } from '../chat/ChatThreadList';
 import { ChatWindow } from '../chat/ChatWindow';
-import { chatApi, type ChatProject, type TeamChat } from '../chat/model';
-import { employeeApi, type TeamEmployee } from '../employees/types';
-import { useTeamEvents } from '../events';
+import { chatApi } from '../chat/model';
+import { rememberEmployee, usableEmployees, useChatData } from '../chat/useChatData';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { useNarrowWindow } from '../useNarrowWindow';
-
-
 
 export function ChatPage() {
   const { t } = useTranslation('teamChat');
@@ -31,68 +27,12 @@ export function ChatPage() {
   const [params, setParams] = useSearchParams();
   const sessionId = params.get('session');
   const employeeParam = params.get('employee');
-  const [chats, setChats] = useState<TeamChat[]>([]);
-  const [employees, setEmployees] = useState<TeamEmployee[]>([]);
-  const [employeesLoaded, setEmployeesLoaded] = useState(false);
-  const [running, setRunning] = useState<ReadonlySet<string>>(new Set());
-  const [projects, setProjects] = useState<ChatProject[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const { chats, setChats, employees, employeesLoaded, running, projects, loaded, loadChats } = useChatData(spaceId);
   const narrow = useNarrowWindow();
   // 新对话发出第一条后换成真对话时沿用新对话的 key，对话窗不重挂（不闪回开场页、乐观气泡留着）；
   // 每次新开一个新对话换一代 key
   const [draftGen, setDraftGen] = useState(0);
   const [adopted, setAdopted] = useState<{ id: string; key: string } | null>(null);
-
-  const loadChats = useCallback(() => {
-    chatApi
-      .list(spaceId)
-      .then((list) => setChats(Array.isArray(list) ? list : []))
-      .catch(() => {})
-      .finally(() => setLoaded(true));
-  }, [spaceId]);
-  const loadEmployees = useCallback(() => {
-    employeeApi
-      .list(spaceId)
-      .then((list) => setEmployees(Array.isArray(list) ? list : []))
-      .catch(() => {})
-      .finally(() => setEmployeesLoaded(true));
-  }, [spaceId]);
-  const loadRunning = useCallback(() => {
-    chatApi
-      .pendingAll(spaceId)
-      .then((list) => setRunning(new Set((Array.isArray(list) ? list : []).map((r) => r.chat_id))))
-      .catch(() => {});
-  }, [spaceId]);
-  const loadProjects = useCallback(() => {
-    teamApi
-      .get<ChatProject[]>(`/team/v1/spaces/${spaceId}/projects`)
-      .then((list) => setProjects(Array.isArray(list) ? list : []))
-      .catch(() => {});
-  }, [spaceId]);
-
-  useEffect(() => {
-    loadChats();
-    loadEmployees();
-    loadProjects();
-    loadRunning();
-  }, [loadChats, loadEmployees, loadProjects, loadRunning]);
-
-  useTeamEvents((e) => {
-    const p = (e.payload ?? {}) as Record<string, unknown>;
-    if (e.type === 'reset') {
-      loadChats();
-      loadEmployees();
-      loadProjects();
-      loadRunning();
-    } else if (e.type.startsWith('chat:')) {
-      loadChats();
-      loadRunning();
-    } else if (e.type.startsWith('run:') && e.type !== 'run:message' && p.chat_id) loadRunning();
-    else if (e.type.startsWith('employee:') || e.type.startsWith('member:')) {
-      loadEmployees();
-      loadChats();
-    } else if (e.type.startsWith('project:')) loadProjects();
-  });
 
   const active = useMemo(() => chats.find((c) => c.id === sessionId) ?? null, [chats, sessionId]);
   const employeeId = active?.employee_id ?? employeeParam;
@@ -110,15 +50,17 @@ export function ChatPage() {
     setDraftGen((g) => g + 1);
     open({ employee: id });
   };
-  const draftKey = `new:${employeeParam}:${draftGen}`;
+  // 新对话里换员工不重挂对话窗（输入框里的字留着）
+  const draftKey = `new:${draftGen}`;
   const windowKey = active ? (adopted?.id === active.id ? adopted.key : active.id) : draftKey;
-  const noEmployees = employeesLoaded && !employees.some((e) => !e.archived_at && e.can_invoke);
+  const noEmployees = employeesLoaded && !usableEmployees(employees).length;
 
   return (
     <div className="flex h-full min-w-0 flex-1">
       <aside
         className={cn(
-          'flex shrink-0 flex-col border-r border-[var(--border-default)]',
+          // team-pane：开壁纸时列表垫一层和收件箱列表一样的半透明底，窄窗口铺满时行文字不直接压在壁纸上
+          'team-pane flex shrink-0 flex-col border-r border-[var(--border-default)]',
           narrow ? (showWindow ? 'hidden' : 'min-w-0 flex-1 border-r-0') : 'w-[280px]',
         )}
       >
@@ -146,6 +88,8 @@ export function ChatPage() {
           spaceId={spaceId}
           chat={active}
           employee={employee}
+          employees={employees}
+          onPickEmployee={(id) => open({ employee: id })}
           projects={projects}
           onCreate={(projectId) =>
             chatApi.create(spaceId, { employee_id: employeeParam ?? '', project_id: projectId }).then((c) => {
@@ -155,6 +99,7 @@ export function ChatPage() {
             })
           }
           onSent={(c) => {
+            rememberEmployee(spaceId, c.employee_id);
             if (c.id !== sessionId) open({ session: c.id, employee: c.employee_id });
             loadChats();
           }}

@@ -193,7 +193,9 @@
     "editDescription": "編輯描述",
     "activity": "動態",
     "addSubIssueInline": "新增子任務",
-    "deleted": "已刪除 {{id}}"
+    "deleted": "已刪除 {{id}}",
+    "askEmployee": "問員工",
+    "askEmployeeHint": "帶著這個任務私下問數位員工"
   },
   "activity": {
     "system": "系統",

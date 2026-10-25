@@ -1,6 +1,7 @@
 /**
  * 一轮回复的过程，用 Solo 会话同一个「已工作 Ns ›」工作组（WorkGroupBlock）就地展开（Multica「N steps」）：
- * 运行中是「正在工作…」加最近几步的实时预览；结束后折叠在回复上方，点开才去取这一轮的执行记录。
+ * 运行中是「正在工作…」加最近几步的实时预览，下面一行「<员工头像> 员工名 思考中 · 12s」（已等秒数，照 Multica「Typing · 15s」）；
+ * 结束后折叠在回复上方，点开才去取这一轮的执行记录。
  * 「完整执行记录」仍可打开执行记录弹窗（筛选、时间轴、复制全部）。
  */
 import { Check, Copy } from 'lucide-react';
@@ -15,6 +16,7 @@ import type { ChatMessage as MakerMessage } from '@/lib/makerChatStore';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
+import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { buildTranscript, summarizeTeamResult, type TranscriptItem } from '../issues/detail/ExecutionLog';
 import { TeamMarkdown } from '../issues/mentions';
 import type { TeamRunMessage } from '../issues/types';
@@ -111,14 +113,28 @@ export function ReplySteps({
   return <WorkGroupBlock blockId={blockId(runId)} durationMs={durationMs} childItems={children} />;
 }
 
-/** 正在跑的一轮：工作组实时预览 + 已经说出来的话 + 当前阶段和「查看详情」。 */
+/** 发出后已经等了几秒，每秒走一次 */
+function useWaitedSeconds(since: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const h = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(h);
+  }, []);
+  return Math.max(0, Math.floor((now - since) / 1000));
+}
+
+/** 正在跑的一轮：工作组实时预览 + 已经说出来的话 + 谁在回、当前阶段、已等秒数和「查看详情」。 */
 export function LiveSteps({
   pending,
   runMessages,
+  name,
+  avatar,
   onDetails,
 }: {
   pending: ChatPending;
   runMessages: TeamRunMessage[];
+  name: string;
+  avatar: string;
   onDetails: () => void;
 }) {
   const { t } = useTranslation('teamRuns');
@@ -133,6 +149,9 @@ export function LiveSteps({
   const said = items.slice(cut);
   const children = workChildren(work, runId, true, t);
   const started = Date.parse(pending.started_at ?? pending.created_at ?? '');
+  const [mountedAt] = useState(() => Date.now());
+  const queuedAt = Date.parse(pending.created_at ?? pending.started_at ?? '');
+  const waited = useWaitedSeconds(Number.isNaN(queuedAt) ? mountedAt : queuedAt);
   return (
     <div className="flex flex-col gap-2" role="status" aria-label={tc('status.label')}>
       {work.length > 0 && (
@@ -141,12 +160,23 @@ export function LiveSteps({
       {said.map((i) => (
         <ReplyMarkdown key={i.seq} content={i.content ?? ''} />
       ))}
-      <div className="flex items-center gap-1.5 text-13 text-[var(--msg-tool-card-chevron)]">
+      <div className="flex min-w-0 items-center gap-1.5 text-13 text-[var(--msg-tool-card-chevron)]">
+        {name && (
+          <>
+            <EmployeeAvatar avatar={avatar} name={name} size={18} />
+            <span className="min-w-0 max-w-[200px] truncate font-medium text-[var(--text-secondary)]" title={name}>
+              {name}
+            </span>
+          </>
+        )}
         {work.length === 0 && <Spinner size={14} />}
-        <span data-stage={stage}>
+        <span data-stage={stage} className="shrink-0">
           {tc(`stage.${stage}`)}
           {tool ? ` · ${tc(`tool.${tool}`, { name: toolName })}` : ''}
           {stage === 'waiting' && pending.wait_reason ? ` · ${pending.wait_reason}` : ''}
+        </span>
+        <span className="shrink-0 tabular-nums" data-waited>
+          · {waited}s
         </span>
         <button type="button" className="ml-1 hover:text-[var(--text-secondary)]" onClick={onDetails}>
           {tc('status.details')}

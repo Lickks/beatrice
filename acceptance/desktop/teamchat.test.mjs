@@ -2,6 +2,7 @@
 // D-358 空空间去创建数字员工；D-359 输入框底栏（+ 菜单、项目 chip、员工 · 引擎）；D-360 列表「回复中…」、回复上方「已工作」就地展开、回复用时与复制；
 // D-362 窄窗口列表头「新建对话 +」不被窗口关闭钮盖住；D-363 对话菜单四项、重命名焦点、直接删除；D-364 归档写在输入框里、右下「取消归档」；
 // D-365 空空间主区只有「先创建一个数字员工」；D-366 发送即清空、运行状态贴在输入框上方。
+// D-372 任务页「问员工」停靠分栏、任务引用、列表任务图标；D-373 员工能读到引用任务的描述；D-374 员工 pill 换员工、运行行写员工名和秒数。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
@@ -43,6 +44,24 @@ async function spaceWithEmployee() {
     body: { name: accName('emp'), engine: 'claude', access: 'space' },
   });
   return { space, emp };
+}
+
+/** 团队空间 + 两个可调用的数字员工；收尾先删空间，再删两个 AI 账号。 */
+async function spaceWithTwoEmployees() {
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
+  const emps = [];
+  cleanups.push(async () => {
+    await api('DELETE', `/team/v1/spaces/${space.id}`);
+    for (const emp of emps) {
+      await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+      await admin('admin_operator_delete', { name: emp.username });
+    }
+  });
+  for (let i = 0; i < 2; i += 1) {
+    emps.push(await api('POST', `/team/v1/spaces/${space.id}/employees`, { body: { name: accName('emp'), engine: 'claude', access: 'space' } }));
+  }
+  return { space, a: emps[0], b: emps[1] };
 }
 
 before(async () => {
@@ -354,4 +373,77 @@ test(acc.case('D-366', '对话：发送后输入框立刻清空、先出自己�
   }
   assert.ok(samples > 0, '一直没采到运行状态的位置');
   await reply.waitFor({ timeout: 300_000 });
+});
+
+const dock = () => page.getByRole('complementary', { name: '问员工', exact: true });
+const askButton = () => page.getByRole('button', { name: '问员工', exact: true });
+
+test(acc.case('D-372', '对话：任务页「问员工」在右侧停靠分栏打开，默认负责人、带任务引用，列表标任务图标'), async () => {
+  const { space, b } = await spaceWithTwoEmployees();
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    body: { title: accName('ask'), status: 'backlog', assignee_type: 'employee', assignee_id: b.id, suppress_run: true },
+  });
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  await askButton().waitFor();
+  assert.equal(await dock().count(), 0, '没点「问员工」时不该有对话分栏');
+  await press(askButton());
+  await dock().waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0, '「问员工」应是停靠分栏，不是浮层');
+  await page.getByRole('textbox', { name: '标题', exact: true }).waitFor(); // 任务正文还在
+  const identity = dock().locator('[data-chat-identity]');
+  assert.ok((await identity.textContent()).startsWith(b.name), '默认员工不是任务负责人');
+  await dock().locator(`[data-chat-issue-ref="${issue.id}"]`).getByText(issue.identifier).waitFor();
+
+  await dock().getByRole('textbox', { name: '消息', exact: true }).fill('acc-问员工');
+  await press(dock().getByRole('button', { name: '发送', exact: true }));
+  await dock().locator('[data-role="user"]').getByText('acc-问员工').waitFor();
+  await dock().locator(`[data-role="user"] [data-chat-issue-ref="${issue.id}"]`).waitFor();
+  const chat = await until(async () => (await chatsOf(space)).find((c) => c.issue_id === issue.id), '服务端对话没有记下任务');
+  assert.equal(chat.employee_id, b.id, '对话员工不是任务负责人');
+
+  await press(dock().getByRole('button', { name: '关闭', exact: true }));
+  await dock().waitFor({ state: 'detached' });
+  await press(askButton());
+  await dock().locator('[data-role="user"]').getByText('acc-问员工').waitFor();
+
+  await go(page, `#/team/${space.id}/chat`);
+  await page.locator(`[data-chat-id="${chat.id}"] [data-chat-issue]`).waitFor();
+});
+
+test(acc.case('D-373', '对话：带着任务问员工，员工能读到任务描述'), weekly, async () => {
+  const { space } = await spaceWithEmployee();
+  const secret = accName('暗号');
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    body: { title: accName('secret'), status: 'backlog', description: `这个任务的暗号是 ${secret}。` },
+  });
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  await press(askButton());
+  await dock().getByRole('textbox', { name: '消息', exact: true }).fill('这个任务描述里的暗号是什么？只回复暗号本身');
+  await press(dock().getByRole('button', { name: '发送', exact: true }));
+  await dock().locator('[data-role="assistant"]').getByText(secret).first().waitFor({ timeout: 300_000 });
+});
+
+test(acc.case('D-374', '对话：新对话用员工 pill 换员工、草稿留着；发出后 pill 置灰，运行行写员工名和秒数'), async () => {
+  const { space, a, b } = await spaceWithTwoEmployees();
+  await startChat(space, a);
+  await input().fill('acc-保留');
+  const pill = page.locator('[data-chat-employee-pill]');
+  assert.ok((await pill.locator('[data-chat-identity]').textContent()).startsWith(a.name));
+  await press(page.getByRole('button', { name: '切换数字员工', exact: true }));
+  await press(page.getByRole('listbox', { name: '切换数字员工' }).getByRole('option', { name: new RegExp(b.name) }));
+  await until(async () => (await pill.locator('[data-chat-identity]').textContent()).startsWith(b.name), 'pill 没有换成 B');
+  assert.equal(await input().getAttribute('placeholder'), `给 ${b.name} 发消息…`);
+  assert.equal(await input().inputValue(), 'acc-保留', '换员工后输入框里的字没了');
+
+  await press(page.getByRole('button', { name: '发送', exact: true }));
+  const status = page.getByRole('status', { name: '运行状态' });
+  await status.waitFor({ timeout: 60_000 });
+  const line = await status.textContent();
+  assert.ok(line.includes(b.name) && /· \d+s/.test(line), `运行行没写员工名和秒数：${line}`);
+  await until(async () => (await pill.getAttribute('data-chat-employee-pill')) === 'locked', '发出后 pill 没有置灰');
+  assert.equal(await pill.getAttribute('title'), '对话已绑定此员工');
+  await pill.click();
+  assert.equal(await page.getByRole('listbox', { name: '切换数字员工' }).count(), 0, '绑定后点 pill 不该弹出员工列表');
+  const chat = await until(async () => (await chatsOf(space))[0], '发送后服务端没有建出对话');
+  assert.equal(chat.employee_id, b.id, '对话员工不是换过去的 B');
 });

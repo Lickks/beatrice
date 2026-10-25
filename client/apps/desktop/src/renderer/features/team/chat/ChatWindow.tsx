@@ -1,12 +1,14 @@
 /**
- * 对话窗（照 Multica chat-window）：头部一行「标题 · 数字员工」+「…」菜单 → 消息列表（回复上方「已工作 Ns ›」就地展开步骤、
+ * 对话窗（照 Multica chat-window）：头部一行「标题 · 数字员工 ···」（员工描述在 tooltip 里）→ 消息列表（回复上方「已工作 Ns ›」就地展开步骤、
  * 回复下方「回复用时 Ns」+ 复制；运行中是工作组实时预览 + 阶段 +「查看详情」，用户没往上翻就一直贴底）→ 排在后面的消息
  * → 输入框（ChatComposer：附件、项目上下文、发送 / 停止；不能发送的原因写在占位里）。发送时输入框立刻清空、先放上自己的气泡。
  * 还没发过消息时照 Solo 新会话：头像和说明、居中的输入框、下面一列开场建议，点了只填进输入框。
  * 停止一轮还没产出内容的运行，那条消息回到输入框（Multica draft restore）。
+ * 第一条消息前输入框右下的员工 pill 能换员工；带着任务问员工时第一条消息开头带上任务引用，气泡里画成任务 chip。
+ * 对话页和任务页「问员工」分栏都用它（分栏的「新对话 / 在对话页打开 / 关闭」经 headerActions 放在头部右侧）。
  */
 import { ArrowLeft, Bot, MessageSquareText, MoreHorizontal, Pencil, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -15,6 +17,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { MentionChip } from '../comments/MentionChip';
 import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { TeamEmployee } from '../employees/types';
@@ -24,18 +27,35 @@ import type { TeamRun, TeamRunMessage } from '../issues/types';
 import { ChatComposer } from './ChatComposer';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { LiveSteps, ReplyFooter, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
-import { chatApi, FALLBACK_STARTERS, type ChatMessage, type ChatPending, type ChatProject, type TeamChat } from './model';
+import {
+  chatApi,
+  FALLBACK_STARTERS,
+  splitIssueRef,
+  withIssueRef,
+  type ChatMessage,
+  type ChatPending,
+  type ChatProject,
+  type IssueRef,
+  type TeamChat,
+} from './model';
+import { usableEmployees } from './useChatData';
 
 function MessageBubble({ m, onDetails }: { m: ChatMessage; onDetails: (runId: string) => void }) {
   const { t } = useTranslation('teamChat');
   const { t: tRuns } = useTranslation('teamRuns');
   if (m.role === 'user') {
-    // Solo 的用户气泡：实底卡片、细边框、12px 圆角、15px 正文
+    // Solo 的用户气泡：实底卡片、细边框、12px 圆角、15px 正文；开头的任务引用画成气泡上方的任务 chip
+    const { ref, text } = splitIssueRef(m.content);
     return (
       <div className="flex justify-end" data-message-id={m.id} data-role="user">
         <div className="flex max-w-[min(488px,85%)] flex-col items-end gap-2">
+          {ref && (
+            <span className="max-w-full truncate text-13" data-chat-issue-ref={ref.id}>
+              <MentionChip kind="issue" id={ref.id} label={ref.label} />
+            </span>
+          )}
           <div className="min-w-0 max-w-full whitespace-pre-wrap rounded-xl border border-[var(--msg-user-border)] bg-[var(--msg-user-bg)] px-4 py-3 text-15 leading-[1.6] text-[var(--msg-user-text)] [overflow-wrap:anywhere]">
-            {m.content}
+            {text}
           </div>
           <AttachmentCards attachments={m.attachments} />
         </div>
@@ -69,16 +89,25 @@ export function ChatWindow({
   spaceId,
   chat,
   employee,
+  employees,
+  onPickEmployee,
+  issueRef,
   projects,
   onCreate,
   onSent,
   onDeleted,
   onOpenEmployee,
   onBack,
+  headerActions,
 }: {
   spaceId: string;
   chat: TeamChat | null;
   employee: TeamEmployee | undefined;
+  employees: TeamEmployee[];
+  /** 还没有对话（新对话）时，输入框右下的员工 pill 换员工 */
+  onPickEmployee: (employeeId: string) => void;
+  /** 带着任务问员工：第一条消息开头带上这个任务的引用 */
+  issueRef?: IssueRef;
   projects: ChatProject[];
   /** 还没有对话时（新建）第一条消息发送前建对话 */
   onCreate: (projectId: string | null) => Promise<TeamChat>;
@@ -87,6 +116,8 @@ export function ChatWindow({
   onOpenEmployee: (employeeId: string) => void;
   /** 窄窗口里对话列表收起时，头部的「返回对话列表」 */
   onBack?: () => void;
+  /** 头部最右侧的附加按钮（任务页分栏的新对话 / 在对话页打开 / 关闭） */
+  headerActions?: ReactNode;
 }) {
   const { t } = useTranslation('teamChat');
   const chatId = chat?.id ?? null;
@@ -103,6 +134,7 @@ export function ChatWindow({
   const [renaming, setRenaming] = useState(false);
   /** 刚发出、服务端还没回的那条（乐观气泡） */
   const [optimistic, setOptimistic] = useState<string | null>(null);
+  const [ref, setRef] = useState<IssueRef | null>(issueRef ?? null);
   const scroller = useRef<HTMLDivElement>(null);
   /** 用户没往上翻：内容长高（新消息、实时步骤）时贴底 */
   const stuck = useRef(true);
@@ -138,6 +170,8 @@ export function ChatWindow({
   }, [headRun]);
 
   const empty = messages.length === 0 && !headRun && !optimistic;
+  /** 任务引用只跟着第一条消息走 */
+  const firstRef = empty ? ref : null;
   useEffect(() => {
     const el = scroller.current;
     const content = el?.firstElementChild;
@@ -193,6 +227,7 @@ export function ChatWindow({
   const send = async () => {
     const content = input.trim();
     if (!content || sending || blocked) return;
+    const body = firstRef ? withIssueRef(firstRef, content) : content;
     const files = attachments;
     setSending(true);
     setInput('');
@@ -200,10 +235,10 @@ export function ChatWindow({
     setError(null);
     stuck.current = true;
     // 有一轮在跑时这条会进「排队中的消息」，不放气泡
-    if (!headRun) setOptimistic(content);
+    if (!headRun) setOptimistic(body);
     try {
       const target = chat ?? (await onCreate(draftProject));
-      const res = await chatApi.send(target.id, content, files.map((a) => a.id));
+      const res = await chatApi.send(target.id, body, files.map((a) => a.id));
       if (!res.queued) setMessages((list) => (list.some((m) => m.id === res.message.id) ? list : [...list, res.message]));
       if (chat) reload();
       onSent(target);
@@ -273,7 +308,15 @@ export function ChatWindow({
       attachments={attachments}
       onAttachments={setAttachments}
       name={name}
+      avatar={avatar}
       engine={employee?.engine}
+      employeeId={empId}
+      employees={usableEmployees(employees)}
+      onPickEmployee={chat ? undefined : onPickEmployee}
+      issueRef={firstRef}
+      onRemoveIssueRef={() => setRef(null)}
+      menuSide={empty ? 'bottom' : 'top'}
+      tall={empty}
       disabled={Boolean(blocked)}
       disabledText={blocked ? t(`blocked.${blocked}`, { name }) : undefined}
       action={
@@ -317,8 +360,8 @@ export function ChatWindow({
           </button>
         )}
         {empId ? <EmployeeAvatar avatar={avatar} name={name} size={24} /> : <Bot size={18} />}
-        {/* 一行「标题 · 数字员工」（Solo 会话头部也是一行），员工名单独截断，点它去员工详情 */}
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
+        {/* 一行「标题 · 数字员工 ···」（Solo 会话头部也是一行，「···」紧跟在后面），员工名单独截断、描述放 tooltip，点它去员工详情 */}
+        <div className={cn('flex min-w-0 items-center gap-1.5 text-sm', renaming && 'flex-1')}>
           {renaming && chat ? (
             <RenameInput
               className="w-full flex-1"
@@ -340,10 +383,10 @@ export function ChatWindow({
               </span>
               <button
                 type="button"
-                title={name}
+                title={employee?.description ? `${name}\n${employee.description}` : name}
                 style={WINDOW_NO_DRAG_STYLE}
                 disabled={!empId}
-                className="min-w-0 max-w-[45%] shrink-0 truncate text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] disabled:cursor-default"
+                className="min-w-0 max-w-[240px] shrink-0 truncate text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] disabled:cursor-default"
                 onClick={() => empId && onOpenEmployee(empId)}
                 data-chat-employee
               >
@@ -368,6 +411,12 @@ export function ChatWindow({
                 </button>
               }
             />
+          </div>
+        )}
+        <div className="min-w-0 flex-1" />
+        {headerActions && (
+          <div className="flex shrink-0 items-center gap-0.5" style={WINDOW_NO_DRAG_STYLE}>
+            {headerActions}
           </div>
         )}
       </header>
@@ -433,7 +482,15 @@ export function ChatWindow({
                   onDetails={openDetails}
                 />
               )}
-              {pending?.run_id && <LiveSteps pending={pending} runMessages={runMessages} onDetails={() => openDetails(pending.run_id!)} />}
+              {pending?.run_id && (
+                <LiveSteps
+                  pending={pending}
+                  runMessages={runMessages}
+                  name={name}
+                  avatar={avatar}
+                  onDetails={() => openDetails(pending.run_id!)}
+                />
+              )}
             </div>
           </div>
 

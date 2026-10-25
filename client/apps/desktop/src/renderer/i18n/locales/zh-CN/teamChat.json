@@ -9,14 +9,16 @@
     "archived": "已归档",
     "pinnedGroup": "置顶",
     "recent": "最近",
-    "empty": "还没有对话，选一个数字员工开始吧。",
+    "empty": "还没有对话",
     "typing": "回复中…",
     "you": "你：",
     "noMessages": "还没有消息",
     "failed": "回复失败",
     "noEmployees": "这个空间还没有数字员工",
     "createEmployee": "去创建数字员工",
-    "back": "返回对话列表"
+    "back": "返回对话列表",
+    "needEmployee": "先创建数字员工",
+    "issueChat": "关于任务的对话"
   },
   "menu": {
     "rename": "重命名",
@@ -116,6 +118,16 @@
     "attach": "附件",
     "uploading": "正在上传…",
     "removeProject": "移除项目上下文",
-    "removeAttachment": "移除 {{name}}"
+    "removeAttachment": "移除 {{name}}",
+    "switchEmployee": "切换数字员工",
+    "employeeLocked": "对话已绑定此员工",
+    "removeIssueRef": "移除任务引用"
+  },
+  "dock": {
+    "title": "问员工",
+    "new": "新对话",
+    "expand": "在对话页打开",
+    "close": "关闭",
+    "resize": "拖动调整宽度"
   }
 }

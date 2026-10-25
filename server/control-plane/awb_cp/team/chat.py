@@ -20,11 +20,15 @@
 
 停止走 ``POST /team/v1/runs/{id}/cancel``：发起人停掉一轮还没产出任何执行记录的运行时，那条用户消息
 删掉、内容由桌面放回输入框（Multica draft restore）；已经产出过内容的写一条「Stopped.」回复。
+
+在任务页「问员工」发起的对话，第一条消息开头是任务引用 ``[UX-16 标题](mention://issue/<id>)``，
+对话视图据此给出 ``issue_id``（桌面列表标任务图标、任务页接着这段对话）；员工读到引用自己用 issue_get 取任务。
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from typing import Any
 
@@ -67,12 +71,14 @@ PAGE_DEFAULT = 50
 PAGE_MAX = 200
 STOPPED = "Stopped."
 
-#: Multica chatTitleSystemPrompt 原文
+#: Multica chatTitleSystemPrompt，加了「沿用原句关键词、只做必要缩短」两条（「只回复 OK」不能变成「回复 OK」）
 TITLE_PROMPT = """You write a very short title that summarizes the topic of a chat conversation, given the user's opening message.
 
 Rules:
 - Output ONLY the title text — nothing else, no explanation.
 - Keep it short: a few words, ideally under 8, never a full sentence.
+- Reuse the user's own key words. Only shorten; never reword, and never drop words that change the meaning (such as "only", "don't", "not", numbers or names).
+- If the message is already short enough to be a title, return it unchanged.
 - Write the title in the SAME language as the user's message, and in no other.
 - Do NOT wrap the title in quotes or brackets.
 - Do NOT prefix it with a label such as "Title:", in any language.
@@ -104,8 +110,22 @@ def sanitize_title(raw: str) -> str:
     return s[:TITLE_MAX].strip()
 
 
+_MENTION_RE = re.compile(r"\[@?([^\]]+)\]\(mention://[a-z]+/[0-9A-Za-z_\-]+\)")
+_LEADING_ISSUE_RE = re.compile(r"\[[^\]]+\]\(mention://issue/([0-9A-Za-z_\-]+)\)")
+
+
+def plain_mentions(content: str) -> str:
+    """提及换成名字（起标题用，不让 mention:// 链接进标题）。"""
+    return _MENTION_RE.sub(r"\1", content)
+
+
 def fallback_title(content: str) -> str:
-    return " ".join(content.split())[:TITLE_FALLBACK_LEN]
+    return " ".join(plain_mentions(content).split())[:TITLE_FALLBACK_LEN]
+
+
+def leading_issue_id(content: str | None) -> str | None:
+    m = _LEADING_ISSUE_RE.match((content or "").lstrip())
+    return m.group(1) if m else None
 
 
 # ---------------------------------------------------------------------------
@@ -141,6 +161,9 @@ def chat_view(session: Session, chat: tm.TeamChat) -> dict[str, Any]:
     if chat.last_read_at:
         unread_q = unread_q.where(tm.TeamChatMessage.created_at > chat.last_read_at)
     unread = int(session.scalar(unread_q) or 0)
+    first = session.scalar(select(tm.TeamChatMessage.content).where(
+        tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.role == "user")
+        .order_by(tm.TeamChatMessage.created_at, tm.TeamChatMessage.id).limit(1))
     return {
         "id": chat.id,
         "space_id": chat.space_id,
@@ -153,6 +176,7 @@ def chat_view(session: Session, chat: tm.TeamChat) -> dict[str, Any]:
         "user_id": chat.user_id,
         "title": chat.title,
         "project_id": chat.project_id,
+        "issue_id": leading_issue_id(first),
         "status": chat.status,
         "pinned": bool(chat.pinned_at),
         "pinned_at": chat.pinned_at,
@@ -654,7 +678,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         seed = result.pop("title_seed")
         if seed:
             title, employee_id, engine = seed
-            service.generate_title_async(chat_id, employee_id, engine, title, content)
+            service.generate_title_async(chat_id, employee_id, engine, title, plain_mentions(content))
         return ok(result)
 
     @router.get("/v1/chats/{chat_id}/messages")

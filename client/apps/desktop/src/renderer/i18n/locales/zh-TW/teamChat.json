@@ -9,14 +9,16 @@
     "archived": "已歸檔",
     "pinnedGroup": "置頂",
     "recent": "最近",
-    "empty": "還沒有對話，選一個數字員工開始吧。",
+    "empty": "還沒有對話",
     "typing": "回覆中…",
     "you": "你：",
     "noMessages": "還沒有消息",
     "failed": "回覆失敗",
     "noEmployees": "這個空間還沒有數字員工",
     "createEmployee": "去建立數字員工",
-    "back": "返回對話列表"
+    "back": "返回對話列表",
+    "needEmployee": "先建立數位員工",
+    "issueChat": "關於任務的對話"
   },
   "menu": {
     "rename": "重命名",
@@ -116,6 +118,16 @@
     "attach": "附件",
     "uploading": "正在上傳…",
     "removeProject": "移除項目上下文",
-    "removeAttachment": "移除 {{name}}"
+    "removeAttachment": "移除 {{name}}",
+    "switchEmployee": "切換數位員工",
+    "employeeLocked": "對話已綁定此員工",
+    "removeIssueRef": "移除任務引用"
+  },
+  "dock": {
+    "title": "問員工",
+    "new": "新對話",
+    "expand": "在對話頁開啟",
+    "close": "關閉",
+    "resize": "拖曳調整寬度"
   }
 }

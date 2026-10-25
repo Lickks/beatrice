@@ -1,11 +1,12 @@
 /**
  * 对话列表（照 Multica chat-thread-list + new-chat-button）：置顶 / 最近两组，已归档收在底部入口里单独一屏；
- * 每行两行：标题 + 时间，最后一条消息预览（在跑时换成转圈「回复中…」），未读圆点；
+ * 每行两行：标题 + 时间（在任务页「问员工」发起的对话标题前有任务小图标），最后一条消息预览（在跑时换成转圈「回复中…」），未读圆点；
+ * 选中行和侧栏选中项一样加深底色，左边一条强调色竖条；
  * 悬停「…」菜单（ChatActionsMenu）：置顶、重命名、归档 / 取消归档、删除。
  * 列表头「对话」标题右边紧跟「新建对话 +」；列表单独占满窗口时标题行右侧给窗口控制区让位。
- * 空间里还没有能对话的数字员工时，新建入口写明并给「去创建数字员工」。
+ * 空间里还没有能对话的数字员工时，列表只写一行灰字，「+」置灰（tooltip「先创建数字员工」），点开写明原因并给「去创建数字员工」。
  */
-import { Archive, ArrowLeft, Bot, MoreHorizontal, Pin, Plus } from 'lucide-react';
+import { Archive, ArrowLeft, Bot, ListTodo, MoreHorizontal, Pin, Plus } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -21,6 +22,7 @@ import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import { OptionsPicker } from '../issues/pickers';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { chatApi, formatChatTime, groupChats, toPreview, type TeamChat } from './model';
+import { usableEmployees } from './useChatData';
 
 /** 空间里没有能对话的数字员工：写明原因，给去创建的入口 */
 export function NoEmployees({ onCreateEmployee }: { onCreateEmployee: () => void }) {
@@ -51,18 +53,22 @@ export function NewChatButton({
   trigger?: ReactNode;
 }) {
   const { t } = useTranslation('teamChat');
-  const usable = employees.filter((e) => !e.archived_at && e.can_invoke);
+  const usable = usableEmployees(employees);
+  const none = loaded && !usable.length;
   const button = trigger ?? (
     <button
       type="button"
       aria-label={t('list.new')}
-      title={t('list.new')}
-      className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+      title={none ? t('list.needEmployee') : t('list.new')}
+      className={cn(
+        'flex h-7 w-7 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]',
+        none ? 'text-[var(--text-tertiary)] opacity-60' : 'text-[var(--text-secondary)]',
+      )}
     >
       <Plus size={15} strokeWidth={1.8} />
     </button>
   );
-  if (loaded && !usable.length) {
+  if (none) {
     return (
       <Popover>
         <PopoverTrigger asChild>{button}</PopoverTrigger>
@@ -157,7 +163,9 @@ export function ChatThreadList({
         aria-current={chat.id === activeId ? 'true' : undefined}
         className={cn(
           'group relative flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2',
-          chat.id === activeId ? 'bg-[var(--surface-chip)]' : 'hover:bg-[var(--surface-hover)]',
+          chat.id === activeId
+            ? 'bg-[var(--surface-chip)] shadow-[inset_0_0_0_1px_var(--border-default)] before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-[var(--accent-cta-bg)]'
+            : 'hover:bg-[var(--surface-hover)]',
         )}
         onClick={() => onSelect(chat)}
         onKeyDown={(e) => e.key === 'Enter' && onSelect(chat)}
@@ -175,8 +183,11 @@ export function ChatThreadList({
                 }}
               />
             ) : (
-              <span className={cn('min-w-0 flex-1 truncate text-sm', unread ? 'font-semibold' : 'font-medium')} title={title}>
-                {title}
+              <span className={cn('flex min-w-0 flex-1 items-center gap-1 text-sm', unread ? 'font-semibold' : 'font-medium')} title={title}>
+                {chat.issue_id && (
+                  <ListTodo size={13} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('list.issueChat')} data-chat-issue />
+                )}
+                <span className="min-w-0 truncate">{title}</span>
               </span>
             )}
             {chat.pinned && !archived && <Pin size={11} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('list.pinned')} />}
@@ -237,12 +248,12 @@ export function ChatThreadList({
             {groups.pinned.map(row)}
             {groups.recent.length > 0 && header(t('list.recent'))}
             {groups.recent.map(row)}
-            {chats.length === 0 &&
-              (employeesLoaded && !employees.some((e) => !e.archived_at && e.can_invoke) ? (
-                <NoEmployees onCreateEmployee={onCreateEmployee} />
-              ) : (
-                <p className="px-2 py-4 text-xs text-[var(--text-tertiary)]">{t('list.empty')}</p>
-              ))}
+            {/* 空着只写一行灰字；没有员工时去创建的入口只在主区和「+」里 */}
+            {chats.length === 0 && (
+              <p className="px-2 py-4 text-xs text-[var(--text-tertiary)]" data-chat-list-empty>
+                {employeesLoaded && !usableEmployees(employees).length ? t('list.noEmployees') : t('list.empty')}
+              </p>
+            )}
           </>
         )}
       </div>

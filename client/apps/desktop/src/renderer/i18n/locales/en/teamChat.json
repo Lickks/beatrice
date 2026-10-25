@@ -9,14 +9,16 @@
     "archived": "Archived",
     "pinnedGroup": "Pinned",
     "recent": "Recent",
-    "empty": "No chats yet. Start one with a digital employee.",
+    "empty": "No chats yet",
     "typing": "Replying…",
     "you": "You: ",
     "noMessages": "No messages yet",
     "failed": "Reply failed",
     "noEmployees": "This space has no AI employees yet",
     "createEmployee": "Create an AI employee",
-    "back": "Back to chats"
+    "back": "Back to chats",
+    "needEmployee": "Create a digital employee first",
+    "issueChat": "Chat about an issue"
   },
   "menu": {
     "rename": "Rename",
@@ -116,6 +118,16 @@
     "attach": "Attachment",
     "uploading": "Uploading…",
     "removeProject": "Remove project context",
-    "removeAttachment": "Remove {{name}}"
+    "removeAttachment": "Remove {{name}}",
+    "switchEmployee": "Switch digital employee",
+    "employeeLocked": "This chat is bound to this employee",
+    "removeIssueRef": "Remove issue reference"
+  },
+  "dock": {
+    "title": "Ask an employee",
+    "new": "New chat",
+    "expand": "Open in Chat",
+    "close": "Close",
+    "resize": "Drag to resize"
   }
 }

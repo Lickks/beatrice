@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from awb_cp.team import models as tm
-from awb_cp.team.chat import fallback_title, sanitize_title
+from awb_cp.team.chat import TITLE_PROMPT, fallback_title, sanitize_title
 from awb_cp.team.core import iso
 from team_harness import TeamHarness
 
@@ -265,6 +265,29 @@ def test_llm_title_replaces_fallback_unless_renamed() -> None:
     assert calls and calls[0][2]["user_id"] == x.emp and calls[0][2]["engine"] == "claude"
     # 期间被手动改名：不覆盖
     assert svc.generate_title(chat["id"], x.emp, "claude", "旧标题", "x") is False
+
+
+def test_issue_reference_marks_chat_and_stays_out_of_title() -> None:
+    h = TeamHarness(node_handler=lambda node_id, method, params: {"text": "总结任务"})
+    x = setup(h)
+    chat = new_chat(h, x)
+    assert chat["issue_id"] is None
+    content = "[S-16 示例运行](mention://issue/tis16)\n\n总结这个任务"
+    api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": content})
+    for t in __import__("threading").enumerate():
+        if t.name == "team-chat-title":
+            t.join(5)
+    view = api(h, "GET", f"/v1/chats/{chat['id']}", x.alice)
+    assert view["issue_id"] == "tis16"
+    assert [c["issue_id"] for c in api(h, "GET", "/v1/spaces/tsp/chats", x.alice)] == ["tis16"]
+    # 起标题看到的是「S-16 示例运行 …」，不是 mention:// 链接
+    prompt = [c for c in h.node_calls if c[1] == "team_oneshot"][0][2]["prompt"]
+    assert prompt == TITLE_PROMPT + "S-16 示例运行\n\n总结这个任务"
+    assert fallback_title(content) == "S-16 示例运行 总结这个任务"
+    # 引用不在开头 / 不是任务：不算
+    other = new_chat(h, x)
+    api(h, "POST", f"/v1/chats/{other['id']}/messages", x.alice, {"content": "看看 [S-1](mention://issue/x1)"})
+    assert api(h, "GET", f"/v1/chats/{other['id']}", x.alice)["issue_id"] is None
 
 
 def test_sanitize_title() -> None:
