@@ -26,7 +26,7 @@ export function IssuesPage() {
           </Button>
         }
       >
-        <IssuesView spaceId={spaceId} savedViews />
+        <IssuesView key={spaceId} spaceId={spaceId} savedViews />
       </TeamPage>
       <CreateIssueDialog spaceId={spaceId} open={creating} onOpenChange={setCreating} />
     </IssueCatalogProvider>

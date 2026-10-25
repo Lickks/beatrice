@@ -40,7 +40,7 @@ export function MyIssuesPage() {
           </div>
         }
       >
-        <IssuesView key={scope} spaceId={spaceId} scope={scope} />
+        <IssuesView key={`${spaceId}.${scope}`} spaceId={spaceId} scope={scope} />
       </TeamPage>
     </IssueCatalogProvider>
   );
