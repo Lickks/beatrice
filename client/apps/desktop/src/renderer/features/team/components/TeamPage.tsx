@@ -31,7 +31,7 @@ export function TeamPage({
   title,
   icon: Icon,
   count,
-  pane = false,
+  pane = true,
   actions,
   aside,
   asideCollapseKey,
@@ -40,7 +40,7 @@ export function TeamPage({
   title: ReactNode;
   icon?: LucideIcon;
   count?: ReactNode;
-  /** 主栏（标题行 + 正文）垫 team-pane 底，开壁纸时正文读得清 */
+  /** 主栏（标题行 + 正文）垫 team-pane 底，开壁纸时正文读得清；默认开，所有 Team 页一个底 */
   pane?: boolean;
   actions?: ReactNode;
   aside?: ReactNode;
