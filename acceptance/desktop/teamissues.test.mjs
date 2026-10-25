@@ -116,7 +116,8 @@ test(acc.case('D-215', '新建任务派给数字员工：弹「开始 / 暂不�
 
   async function createVia(choice) {
     const title = accName('issue');
-    await press(page.getByRole('button', { name: '新建任务', exact: true }));
+    // 左侧导航也有「新建任务」，这里点的是任务页里的按钮
+    await press(page.getByRole('main').getByRole('button', { name: '新建任务', exact: true }));
     const dialog = page.getByRole('dialog', { name: '新建任务' });
     await dialog.getByLabel('标题', { exact: true }).fill(title);
     await press(dialog.getByRole('button', { name: '负责人', exact: true }));

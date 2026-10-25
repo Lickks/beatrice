@@ -1,11 +1,16 @@
 /**
  * Team 模式整页布局（router 里与 MainLayout 平级）：左侧导航照 Multica，中间是当前页面。
  * 右侧属性栏由页面自己通过 `<TeamPage aside={...}>` 放。
+ *
+ * 左上角的「收起侧栏 + 菜单」用 Solo 同一个 ChromeActions，Ctrl/⌘B 同样收起导航。收起后按钮浮在
+ * 页面标题行左端，`<main>` 上的 `--team-chrome-inset` 给出这段按钮占的宽度，页面标题行据此让位。
  */
 import {
   BarChart3,
   BookOpenText,
   Bot,
+  ChevronDown,
+  ChevronRight,
   CircleUser,
   FolderKanban,
   Inbox,
@@ -13,18 +18,23 @@ import {
   MessageSquare,
   Pin,
   Settings,
+  SquarePen,
   Users,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 
-import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
-import { MenuButton } from '@/components/title-bar/MenuButton';
-import { WindowControls } from '@/components/title-bar/WindowControls';
+import { ChromeActions } from '@/components/layout/ChromeActions';
 import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeometry';
+import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { UserInfoSection } from '@/components/sidebar/UserInfoSection';
+import { WindowControls } from '@/components/title-bar/WindowControls';
+import { SectionCollapse } from '@/features/cc-agent/sidebar/SectionCollapse';
+import { SessionOrdinalBadgeKbd } from '@/features/cc-agent/sidebar/sessionOrdinalBadges';
+import { useAppShortcut } from '@/hooks/useAppShortcut';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from './api';
@@ -34,7 +44,8 @@ import { useInboxBanner } from './inbox/useInboxBanner';
 import { ModeSwitcher } from './ModeSwitcher';
 import { teamMode } from './modeStore';
 import { teamPath, useTeamSpaceId } from './nav';
-import { TeamSearch } from './search/TeamSearch';
+import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
+import { NewIssueDialog, TeamSearch } from './search/TeamSearch';
 import { useTeamMe } from './useTeamMe';
 import { useTeamSpaces } from './useTeamSpaces';
 
@@ -83,19 +94,117 @@ interface TeamPinItem {
   title?: string;
 }
 
-const ROW_CLASS =
-  'flex h-8 w-full items-center gap-2.5 rounded-full px-3 text-sm font-normal text-[var(--sidebar-nav-text)] transition-colors hover:bg-sidebar-item-hover';
-const ROW_ACTIVE_CLASS =
-  'bg-sidebar-item-active font-medium text-sidebar-item-active-foreground shadow-[inset_0_0_0_1px_var(--sidebar-item-active-border)] hover:bg-sidebar-item-active';
-
-function NavRow({ to, icon: Icon, label, count }: { to: string; icon: LucideIcon; label: string; count?: number }) {
+function NavRow({ to, icon: Icon, label, count = 0 }: { to: string; icon: LucideIcon; label: string; count?: number }) {
   return (
-    <NavLink to={to} className={({ isActive }) => cn(ROW_CLASS, isActive && ROW_ACTIVE_CLASS)}>
-      <Icon size={15} strokeWidth={1.8} className="shrink-0" />
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {count != null && count > 0 && <span className="text-11 tabular-nums text-muted-foreground">{count}</span>}
+    <NavLink to={to} className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS)}>
+      {({ isActive }) => (
+        <>
+          <Icon size={15} strokeWidth={1.8} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+          <UnreadBadge count={count} inverted={isActive} />
+        </>
+      )}
     </NavLink>
   );
+}
+
+const NAV_WIDTH = 240;
+const COLLAPSED_KEY = 'team.nav.collapsed.v1';
+const GROUPS_KEY = 'team.nav.closedGroups.v1';
+
+function readStored<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : (JSON.parse(raw) as T);
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStored(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // 存不下只影响下次打开时的展开状态
+  }
+}
+
+/** 导航收起（Solo 同款按钮、Ctrl/⌘B、mac 菜单「切换侧边栏」）；状态本机记住。 */
+function useNavCollapsed(): [boolean, () => void] {
+  const [collapsed, setCollapsed] = useState(() => readStored(COLLAPSED_KEY, false));
+  const toggle = useCallback(() => {
+    setCollapsed((prev) => {
+      writeStored(COLLAPSED_KEY, !prev);
+      return !prev;
+    });
+  }, []);
+  // 富文本编辑器里的 Ctrl/⌘B 留给加粗
+  useAppShortcut('toggle-sidebar', (e) => {
+    if ((e.target as HTMLElement | null)?.isContentEditable) return false;
+    toggle();
+    return true;
+  });
+  useEffect(
+    () => window.electronAPI?.onApplicationMenuCommand?.((command) => command === 'toggle-sidebar' && toggle()),
+    [toggle],
+  );
+  return [collapsed, toggle];
+}
+
+/** 分组标题点一下收起（照 Solo 侧栏「置顶」段头）；收起的分组本机记住。 */
+function useClosedGroups(): [Set<string>, (group: string) => void] {
+  const [closed, setClosed] = useState(() => new Set(readStored<string[]>(GROUPS_KEY, [])));
+  const toggle = useCallback((group: string) => {
+    setClosed((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(group)) next.add(group);
+      writeStored(GROUPS_KEY, [...next]);
+      return next;
+    });
+  }, []);
+  return [closed, toggle];
+}
+
+function NavGroup({ label, closed, onToggle, children }: { label: string; closed: boolean; onToggle: () => void; children: ReactNode }) {
+  const Chevron = closed ? ChevronRight : ChevronDown;
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={!closed}
+        className="group/nav-group flex h-6 items-center gap-1 px-3 text-sm font-medium leading-5 text-[var(--sidebar-list-muted)] transition-colors hover:text-[var(--sidebar-nav-text)]"
+      >
+        {label}
+        <Chevron
+          size={13}
+          strokeWidth={2}
+          aria-hidden
+          className={cn('shrink-0 transition-opacity', !closed && 'opacity-0 group-hover/nav-group:opacity-100 group-focus-visible/nav-group:opacity-100')}
+        />
+      </button>
+      <SectionCollapse collapsed={closed}>
+        <div className="space-y-0.5 pt-1">{children}</div>
+      </SectionCollapse>
+    </div>
+  );
+}
+
+const isTyping = (el: EventTarget | null) =>
+  el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+
+/** 照 Multica：不在输入框里时按 C 新建任务；有弹窗、菜单开着时不抢。 */
+function useCreateIssueKey(open: () => void) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'c' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.isComposing) return;
+      if (isTyping(e.target) || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      e.preventDefault();
+      open();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
 }
 
 /** 置顶项的页面：任务 / 项目详情；保存的视图打开任务页并选中它。 */
@@ -138,9 +247,17 @@ export function TeamLayout() {
   const spaceId = useTeamSpaceId();
   const spaces = useTeamSpaces();
   const pins = useTeamPins(spaceId);
+  const [collapsed, toggleCollapsed] = useNavCollapsed();
+  const [closedGroups, toggleGroup] = useClosedGroups();
+  const [creatingIssue, setCreatingIssue] = useState(false);
+  const openCreateIssue = useCallback(() => setCreatingIssue(true), []);
+  useCreateIssueKey(openCreateIssue);
   useInboxBanner();
   useCommentDraftCleanup();
   const isMac = window.electronAPI?.platform === 'darwin';
+  // ChromeActions 钉在窗口左上角（mac 让红绿灯），切换器紧跟其后，与 Solo 侧栏顶行同一位置
+  const chromeLeft = isMac ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft : CHROME_ACTIONS_GEOMETRY.defaultLeft;
+  const chromeRight = chromeLeft + CHROME_ACTIONS_GEOMETRY.clusterWidth;
 
   // 已不在这个团队空间（被移出 / 空间删除）就回 Solo；取列表失败时不动。
   useEffect(() => {
@@ -149,84 +266,101 @@ export function TeamLayout() {
     }
   }, [navigate, spaceId, spaces.loaded, spaces.spaces]);
 
+  const navRows = (items: NavItem[]) =>
+    items.map((item) => (
+      <NavRow
+        key={item.page}
+        to={teamPath(spaceId, item.page)}
+        icon={item.icon}
+        label={t(`nav.${item.label}`)}
+        count={item.page === 'inbox' ? spaces.unread[spaceId] : undefined}
+      />
+    ));
+
   return (
     <div className="relative flex h-screen bg-content-area text-foreground">
-      <aside
-        aria-label={t('nav.ariaLabel')}
-        className="flex w-[240px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar"
+      <div
+        aria-hidden={collapsed || undefined}
+        className={cn(
+          'shrink-0 overflow-hidden bg-sidebar transition-[width] duration-[250ms] ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:duration-0',
+          !collapsed && 'border-r border-sidebar-border',
+        )}
+        style={{ width: collapsed ? 0 : NAV_WIDTH }}
       >
-        <div className="flex h-[46px] shrink-0 items-center gap-1 pr-2" style={WINDOW_DRAG_STYLE}>
-          <div
-            className="flex min-w-0 flex-1 items-center gap-1"
-            style={{
-              ...WINDOW_NO_DRAG_STYLE,
-              marginLeft: isMac ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft : CHROME_ACTIONS_GEOMETRY.defaultLeft,
-            }}
-          >
-            <MenuButton />
-            <ModeSwitcher current={teamMode(spaceId)} state={spaces} />
-          </div>
-        </div>
-
-        <div className="shrink-0 px-2 pb-2">
-          <TeamSearch
-            spaceId={spaceId}
-            pages={[...TEAM_NAV.flatMap((g) => g.items), ...TEAM_NAV_FOOTER]}
-            spaces={spaces.spaces}
-            unread={spaces.unread}
-          />
-        </div>
-
-        <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-2">
-          {TEAM_NAV.map(({ group, items }, index) => (
-            <div key={group ?? 'personal'}>
-              {group && <div className="px-3 pb-1 text-12 font-medium text-muted-foreground">{t(`nav.groups.${group}`)}</div>}
-              <div className="space-y-0.5">
-                {items.map((item) => (
-                  <NavRow
-                    key={item.page}
-                    to={teamPath(spaceId, item.page)}
-                    icon={item.icon}
-                    label={t(`nav.${item.label}`)}
-                    count={item.page === 'inbox' ? spaces.unread[spaceId] : undefined}
-                  />
-                ))}
+        {/* 定宽内容层：收起时只被裁掉并淡出，不跟着宽度重排（同 Solo Sidebar） */}
+        <div
+          className={cn(
+            'flex h-full flex-col transition-[opacity,visibility] duration-200 ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:duration-0',
+            collapsed ? 'invisible opacity-0' : 'visible opacity-100',
+          )}
+          style={{ width: NAV_WIDTH }}
+        >
+          {/* 账号栏放在导航（complementary）外面：它不是团队导航的一项 */}
+          <aside aria-label={t('nav.ariaLabel')} className="flex min-h-0 flex-1 flex-col">
+            <div className="flex h-[46px] shrink-0 items-center pr-2" style={WINDOW_DRAG_STYLE}>
+              <div className="flex min-w-0 items-center" style={{ ...WINDOW_NO_DRAG_STYLE, marginLeft: chromeRight + 4 }}>
+                <ModeSwitcher current={teamMode(spaceId)} state={spaces} />
               </div>
-              {index === 0 && pins.length > 0 && (
-                <div className="mt-4">
-                  <div className="px-3 pb-1 text-12 font-medium text-muted-foreground">{t('nav.groups.pinned')}</div>
-                  <div className="space-y-0.5">
-                    {pins.map((pin) => (
-                      <NavRow
-                        key={pin.id}
-                        to={teamPath(spaceId, pinPath(pin))}
-                        icon={Pin}
-                        label={pin.title || pin.item_id}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
-          ))}
-        </nav>
 
-        <div className="space-y-0.5 border-t border-sidebar-border p-2">
-          {TEAM_NAV_FOOTER.map((item) => (
-            <NavRow key={item.page} to={teamPath(spaceId, item.page)} icon={item.icon} label={t(`nav.${item.label}`)} />
-          ))}
+            <div className="shrink-0 space-y-0.5 px-3 pb-2 pt-1">
+              <TeamSearch
+                spaceId={spaceId}
+                pages={[...TEAM_NAV.flatMap((g) => g.items), ...TEAM_NAV_FOOTER]}
+                spaces={spaces.spaces}
+                unread={spaces.unread}
+              />
+              <button type="button" className={NAV_ROW_CLASS} onClick={openCreateIssue} aria-keyshortcuts="C">
+                <SquarePen size={15} strokeWidth={1.8} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate text-left">{t('search.commands.newIssue')}</span>
+                <SessionOrdinalBadgeKbd label="C" />
+              </button>
+            </div>
+
+            <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pb-2">
+              {TEAM_NAV.map(({ group, items }, index) => (
+                <div key={group ?? 'personal'} className="flex flex-col gap-4">
+                  {group ? (
+                    <NavGroup label={t(`nav.groups.${group}`)} closed={closedGroups.has(group)} onToggle={() => toggleGroup(group)}>
+                      {navRows(items)}
+                    </NavGroup>
+                  ) : (
+                    <div className="space-y-0.5">{navRows(items)}</div>
+                  )}
+                  {index === 0 && pins.length > 0 && (
+                    <NavGroup label={t('nav.groups.pinned')} closed={closedGroups.has('pinned')} onToggle={() => toggleGroup('pinned')}>
+                      {pins.map((pin) => (
+                        <NavRow key={pin.id} to={teamPath(spaceId, pinPath(pin))} icon={Pin} label={pin.title || pin.item_id} />
+                      ))}
+                    </NavGroup>
+                  )}
+                </div>
+              ))}
+            </nav>
+
+            <div className="space-y-0.5 border-t border-sidebar-border px-3 pt-2">{navRows(TEAM_NAV_FOOTER)}</div>
+          </aside>
+          <UserInfoSection isCollapsed={false} />
         </div>
-      </aside>
+      </div>
 
-      <main className="flex min-w-0 flex-1 overflow-hidden">
+      <main
+        className="flex min-w-0 flex-1 overflow-hidden"
+        style={{ '--team-chrome-inset': collapsed ? `${chromeRight}px` : '0px' } as CSSProperties}
+      >
         <Outlet />
       </main>
+
+      {/* 排在页面之后：它的 no-drag 才能盖过页面标题行的拖拽区（见 windowDrag.tsx） */}
+      <ChromeActions isSidebarCollapsed={collapsed} onToggleSidebar={toggleCollapsed} />
 
       {!isMac && (
         <div className="absolute right-0 top-0 z-50 flex h-[46px] items-center pr-2" style={WINDOW_NO_DRAG_STYLE}>
           <WindowControls />
         </div>
       )}
+
+      {creatingIssue && <NewIssueDialog spaceId={spaceId} onClose={() => setCreatingIssue(false)} />}
     </div>
   );
 }

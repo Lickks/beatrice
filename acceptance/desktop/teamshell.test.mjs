@@ -1,4 +1,5 @@
-// Team 外壳：D-201 切换器与团队布局；D-202 回到上次所在模式；D-203 个人模式下看得到各团队空间待处理数量。
+// Team 外壳：D-201 切换器与团队布局；D-202 回到上次所在模式；D-203 个人模式下看得到各团队空间待处理数量；
+// D-259 导航收起、新建任务入口、分组折叠和账号栏；D-260 在团队空间之间切换时停在同类页面。
 // 团队空间、成员、任务都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -158,4 +159,56 @@ test(acc.case('D-203', '个人模式下切换器里看得到团队空间的待�
   }
   assert.equal(badge(text, space), '1', `团队空间旁没有显示待处理数量 1：${text}`);
   await page.keyboard.press('Escape');
+});
+
+test(acc.case('D-259', '团队导航：收起 / Ctrl+B 展开、「新建任务」和 C 键打开新建窗口、分组可折叠、底部有账号栏'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  await freshSolo();
+  await enterSpace(space);
+
+  const toggle = page.getByRole('button', { name: '切换侧边栏', exact: true });
+  const work = teamNav().getByRole('button', { name: '工作', exact: true });
+  try {
+    await seen(teamNav().getByRole('link', { name: /^设置，当前用户：/ }), '导航底部没有账号栏');
+
+    await press(toggle);
+    await teamNav().waitFor({ state: 'hidden' });
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+B' : 'Control+B');
+    await teamNav().waitFor();
+
+    const dialog = page.getByRole('dialog', { name: '新建任务' });
+    await press(teamNav().getByRole('button', { name: '新建任务', exact: true }));
+    await seen(dialog, '点导航「新建任务」没有弹出新建窗口');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+    await page.keyboard.press('c');
+    await seen(dialog, '按 C 没有弹出新建窗口');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+
+    await press(work);
+    await teamNav().getByRole('link', { name: '项目', exact: true }).waitFor({ state: 'detached' });
+    await press(work);
+    await seen(teamNav().getByRole('link', { name: '项目', exact: true }), '再点「工作」后分组没有展开');
+  } finally {
+    // 收起状态和分组折叠都记在本机，放回展开
+    if ((await toggle.getAttribute('aria-expanded').catch(() => 'true')) === 'false') await press(toggle);
+    if ((await work.getAttribute('aria-expanded').catch(() => 'true')) === 'false') await press(work);
+  }
+});
+
+test(acc.case('D-260', '在团队空间 A 的任务页从切换器换到团队空间 B → 进到 B 的任务页'), async () => {
+  const me = await login(USER, PASSWORD);
+  const a = await createSpace(me.token);
+  const b = await createSpace(me.token);
+  await freshSolo();
+  await enterSpace(a);
+
+  await press(teamNav().getByRole('link', { name: '任务', exact: true }));
+  await waitHash((h) => h === `#/team/${a.id}/issues`, '点「任务」没有进任务页');
+  await openSwitcher();
+  await press(page.getByRole('menuitem', { name: new RegExp(b.name) }));
+  await waitHash((h) => h === `#/team/${b.id}/issues`, '换到另一个团队空间后不在任务页');
 });
