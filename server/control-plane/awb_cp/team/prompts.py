@@ -255,9 +255,14 @@ def _available_commands(f: _Facts) -> str:
         "link.\n"
     )
     out += (
+        "- `autopilot_create {title, mode, employee | squad, [description], [triggers]}` — create an automation. "
+        "Whenever the user asks for an automation or scheduled / recurring work (自动化、定时、每天、每周、每月、每年, "
+        "every day …) and names no existing issue, use this with a schedule trigger — never `issue_create` plus a "
+        "wakeup. See `list_tools {\"category\": \"autopilot\"}`.\n"
         "- `issue_wakeup_create` / `issue_wakeup_list` / `issue_wakeup_get` / `issue_wakeup_update` / "
         "`issue_wakeup_disable` / `issue_wakeup_trigger` / `issue_wakeup_delete` / `issue_wakeup_runs` / "
         "`issue_wakeup_events` — persist an event, condition or time wakeup on this issue, then finish the current run. "
+        "Wakeups are reminders / check-backs on an existing issue, not automations. "
         "When the platform can check the fact itself, use a condition (`until_status`, `until_pr: \"checks\"`, "
         "`until_children_done`, `until_issue`) so no run starts before it holds. PR conditions watch only PRs linked "
         "to this exact issue; `until_pr: \"checks\"` also requires server-side CI snapshots. Check the rule's "

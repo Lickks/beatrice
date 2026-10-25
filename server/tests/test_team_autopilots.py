@@ -695,3 +695,12 @@ def test_employee_adds_trigger_to_existing_autopilot() -> None:
     assert r.status_code == 200, r.text
     assert r.json()["result"]["for_reply"]["schedules"][0]["schedule"] == "工作日 09:00（UTC）"
     assert e.call("GET", f"/autopilots/{ap['id']}")["triggers"][0]["cron_expression"] == "0 9 * * 1-5"
+
+
+def test_tool_descriptions_route_automation_requests_to_autopilot_create() -> None:
+    """说「自动化 / 定时 / 每年」又没指定已有任务时走建自动化；唤醒只挂在已有任务上，且回复说清它不是自动化。"""
+    e = Env()
+    tools = {t.name: t.description for t in e.h.ctx.tools.all()}
+    assert "每年" in tools["autopilot_create"] and "not `issue_create` + `issue_wakeup_create`" in tools["autopilot_create"]
+    wake = tools["issue_wakeup_create"]
+    assert "EXISTING issue" in wake and "call `autopilot_create` instead" in wake and "for_reply.text" in wake

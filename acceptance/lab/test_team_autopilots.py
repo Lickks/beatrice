@@ -226,3 +226,26 @@ def test_employee_creates_scheduled_autopilot_in_chat(cp: Cp, me: Node, engine: 
         assert "1 月 1 日" in text.replace("1月1日", "1 月 1 日") and "09:00" in text, text
         for word in ("tap_", "next_run_at", "autopilot_create", "cron"):
             assert word not in text, (word, text)
+
+
+@pytest.mark.case("W-102")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_chat_automation_request_is_not_turned_into_a_wakeup(cp: Cp, me: Node, engine: str) -> None:
+    """换一种说法（「建一个自动化，名字叫 X：每年…，让 <员工> 检查…」）也建成自动化，不建任务 + 唤醒。"""
+    title = acc_name("ap-chat2")
+    with team_space(cp, me, engine) as (sid, emp):
+        cid = new_chat(me, sid, emp)["id"]
+        send(me, cid, f"建一个自动化，名字叫 {title}：每年 1 月 1 日 09:00（上海时间），让 {emp['name']} 检查一遍项目依赖"
+                      "有没有过期的，结果写在任务评论里，不要改代码。这是验收用例，建好就行。")
+        reply = wait_reply(me, cid, 1)
+        assert not reply["failure_reason"], reply
+        made = [a for a in must(team("GET", f"/spaces/{sid}/autopilots", me), "列自动化") if a["title"] == title]
+        assert len(made) == 1, made
+        ap = must(team("GET", f"/autopilots/{made[0]['id']}", me), "读自动化")
+        sched = [(t["cron_expression"], t["timezone"], t["enabled"]) for t in ap["triggers"] if t["kind"] == "schedule"]
+        assert sched == [("0 9 1 1 *", "Asia/Shanghai", True)], ap["triggers"]
+        wakeups = must(team("GET", f"/spaces/{sid}/wakeups?scope=active", me), "列空间唤醒")
+        assert wakeups["total"] == 0, wakeups
+        assert "唤醒" not in reply["content"], reply["content"]

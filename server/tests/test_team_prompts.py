@@ -146,6 +146,9 @@ def test_brief_gating_without_context_or_project_and_per_kind() -> None:
     for absent in ("## Comment Formatting", "## Instruction Precedence", "## Mentions", "## Sub-issue Creation"):
         assert f"\n{absent}\n" not in chat
     assert "This is a chat session. Your reply is delivered directly to the chat window" in chat
+    # 对话里说「自动化 / 每年…」要走建自动化，不是建任务再挂唤醒
+    assert "use this with a schedule trigger — never `issue_create` plus a wakeup" in chat
+    assert "Wakeups are reminders / check-backs on an existing issue, not automations." in chat
 
     qc = build(h, x, add_run(h, x, kind="quick_create", issue_id=None, context_json={"quick_create_prompt": "x"}))["brief"]
     assert "**This task was triggered by quick-create.** There is NO existing Beatrice issue." in qc

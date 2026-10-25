@@ -1349,7 +1349,10 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
         return autopilot_view(session, svc.get(session, args["autopilot_id"], ident.space_id))
 
     @tool("autopilot_create", "Create an autopilot together with its triggers in ONE call (multica autopilot create + "
-          "trigger-add). Acts with your owner's permissions. An autopilot without a trigger never runs by itself: when "
+          "trigger-add). Use it whenever the user asks for an automation or scheduled / recurring work (自动化、定时、"
+          "每天、每周、每月、每年, every day …) and names no existing issue — not `issue_create` + `issue_wakeup_create`; "
+          "wakeups are only for reminders on an existing issue. Acts with your owner's permissions. An autopilot "
+          "without a trigger never runs by itself: when "
           "the user gives a time or a recurrence, pass it as a schedule trigger here (cron + timezone, default "
           f"{DEFAULT_TZ}); pass a webhook trigger when they want an external system to start it." + reply_rule,
           {**common, "triggers": _p("array", "Triggers to create with the autopilot", items=trigger_schema)},

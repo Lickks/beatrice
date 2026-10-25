@@ -97,6 +97,11 @@ describe('wakeup model', () => {
     expect(describeTrigger(t, rule())).toBe('conditions.comment_created(agent_subject)');
     expect(describeTrigger(t, rule({ kind: 'every', interval_seconds: 3600 }))).toBe('hourly');
     expect(describeTrigger(t, rule({ kind: 'cron', cron_expression: '0 9 * * *' }))).toBe('daily');
+    // 其余 cron 和自动化页同一套人话（不再是「0 9 1 1 * · Asia/Shanghai」原文）
+    const yearly = describeTrigger(t, rule({ kind: 'cron', cron_expression: '0 9 1 1 *', timezone: 'Asia/Shanghai' }));
+    expect(yearly).toContain('schedule.describe.yearly(1,1,teamAutopilots)');
+    expect(yearly).not.toContain('0 9 1 1 *');
+    expect(describeTrigger(t, rule({ kind: 'cron', cron_expression: '0 9 1-7 * 1', timezone: 'UTC' }))).toBe('0 9 1-7 * 1 · UTC');
     expect(describeTrigger(t, rule({ event_types: ['task.completed', 'task.failed', 'task.cancelled'], filter_employee_name: 'Bot' })))
       .toBe('conditions.run_end(Bot)');
     expect(describeTrigger(t, rule({ event_types: ['task.failed'], filter_employee_name: 'Bot' })))

@@ -574,3 +574,21 @@ def test_wakeup_summaries_and_paused() -> None:
         {"issue_id": b, "id": paused["id"], "employee_id": e.emp, "paused_reason": "loop"}]
     outsider = e.h.add_user("zed")
     assert e.call("GET", f"/spaces/{e.space}/wakeup-summaries", outsider).status_code == 404
+
+
+def test_tool_reply_says_wakeup_is_not_an_autopilot() -> None:
+    e = Env()
+    i = e.issue()["id"]
+    token, _ = e.run_token(i)
+    r = e.tool(token, "issue_wakeup_create", {"issue_id": i, "kind": "cron", "cron": "0 9 1 1 *",
+                                              "timezone": "Asia/Shanghai", "instruction": "check deps"})
+    assert r.status_code == 200, r.text
+    reply = r.json()["result"]["for_reply"]
+    assert reply["issue_link"] == f"[ACM-1](mention://issue/{i})"
+    assert reply["when"] == "每年 1 月 1 日 09:00（上海）"
+    assert reply["text"] == (f"已在任务 [ACM-1](mention://issue/{i}) 上设了唤醒，每年 1 月 1 日 09:00（上海）叫醒 "
+                             f"{reply['employee']}；这不是自动化，不会出现在自动化列表里。")
+    every = e.tool(token, "issue_wakeup_create", {"issue_id": i, "every": "1h", "kind": "every", "instruction": "poll"})
+    assert every.json()["result"]["for_reply"]["when"] == "每小时"
+    cond = e.tool(token, "issue_wakeup_create", {"issue_id": i, "until_status": "in_review", "instruction": "review"})
+    assert cond.json()["result"]["for_reply"]["when"] == "条件满足时"

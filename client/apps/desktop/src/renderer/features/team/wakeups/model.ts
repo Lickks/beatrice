@@ -4,6 +4,8 @@
  */
 import type { TFunction } from 'i18next';
 
+import { describeSchedule, scheduleSummary } from '../autopilots/autopilotData';
+
 export type WakeupKind = 'event' | 'at' | 'every' | 'cron';
 export type WakeupSource = 'member' | 'employee' | 'system';
 
@@ -232,7 +234,11 @@ export function describeTrigger(t: TFunction, w: Wakeup, names: Names = () => ''
   if (w.kind === 'cron') {
     if (w.cron_expression === '0 9 * * *') return t('daily');
     if (w.cron_expression === '0 9 * * 1-5') return t('weekdays');
-    return `${w.cron_expression} · ${w.timezone}`;
+    // 其余和自动化页同一套人话（「每年 1 月 1 日 09:00 · 上海」），超出人话模型的 cron 原样给出
+    const ta = ((key: string, opts?: Record<string, unknown>) => t(key, { ...opts, ns: 'teamAutopilots' })) as TFunction;
+    return describeSchedule(ta, w.cron_expression)
+      ? scheduleSummary(ta, w.cron_expression, w.timezone)
+      : `${w.cron_expression} · ${w.timezone}`;
   }
   if (w.kind === 'at') return w.next_fire_at ? t('at_time', { time: formatTime(w.next_fire_at) }) : t('scheduled_time');
   const events = w.event_types ?? [];
