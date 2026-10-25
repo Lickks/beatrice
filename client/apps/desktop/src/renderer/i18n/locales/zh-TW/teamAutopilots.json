@@ -9,7 +9,10 @@
     "emptyHint": "為數字員工安排週期性工作。從模板選一個，或從空白開始。",
     "startBlank": "從空白開始",
     "noTrigger": "無觸發器",
-    "squadTag": "（小隊）"
+    "squadTag": "（小隊）",
+    "count": "共 {{count}} 條",
+    "toggleStatus": "啟用「{{title}}」",
+    "wakeupsHint": "喚醒是數字員工在任務裡自己設的「到點 / 有人回覆時叫醒我」。這裡列出整個空間的喚醒規則；「等待觸發」表示還沒到點或還沒等到事件，沒有負責的數字員工的規則不會喚醒任何人。"
   },
   "table": {
     "name": "名称",
@@ -72,10 +75,10 @@
     "editTitle": "編輯自動化",
     "subtitle": "週期性的 AI 工作",
     "name": "名称",
-    "namePlaceholder": "自動化名称",
+    "namePlaceholder": "給這個自動化起個名字",
     "runbook": "Runbook",
     "runbookHint": "執行者每次運行時读取",
-    "runbookPlaceholder": "# 目標\n你希望數字員工完成什么？\n\n# 上下文\n這是給谁的？有什么約束？\n\n# 步驟\n1. ...\n2. ...",
+    "runbookPlaceholder": "寫下目標、上下文和步驟，支援清單和程式碼區塊",
     "assignee": "執行者",
     "assigneePlaceholder": "選擇數字員工或小隊",
     "employees": "數字員工",
@@ -97,7 +100,19 @@
     "autoRunHint": "保存後會自動運行，直到暫停。",
     "create": "創建自動化",
     "created": "已創建自動化",
-    "updated": "已更新自動化"
+    "updated": "已更新自動化",
+    "start": "從空白或模板開始",
+    "blank": "空白",
+    "fromTemplate": "模板",
+    "templateHint": "選一個模板，名稱、Runbook 和時間表會幫你填好，之後都能改。",
+    "close": "關閉",
+    "titleRequired": "請填寫自動化名稱。",
+    "assigneeRequired": "請選擇執行的數字員工或小隊。",
+    "addSubscriber": "新增訂閱者",
+    "removeSubscriber": "移除訂閱者 {{name}}",
+    "discardTitle": "放棄未儲存的修改？",
+    "discardDescription": "關掉後，這次填寫的名稱、Runbook 和設定都不會儲存。",
+    "discardConfirm": "放棄"
   },
   "common": {
     "cancel": "取消",
@@ -118,7 +133,6 @@
     "monthDayOption": "{{day}} 日",
     "time": "時間",
     "minute": "分鐘",
-    "minuteOption": "第 {{minute}} 分",
     "cron": "Cron",
     "timezone": "時区",
     "cronHint": "標准 5 字段 cron（分 時 日 月 星期），時区用 Asia/Shanghai 這樣的 IANA 名称。",
@@ -130,8 +144,8 @@
       "weekdays": "工作日",
       "weekly": "每週",
       "monthly": "每月",
-      "hourly": "每小時",
-      "custom": "自定義 cron"
+      "custom": "自訂 cron",
+      "yearly": "每年"
     },
     "days": {
       "0": "週日",
@@ -143,11 +157,49 @@
       "6": "週六"
     },
     "describe": {
-      "daily": "每天 {{time}}",
-      "weekdays": "工作日 {{time}}",
-      "weekly": "每{{day}} {{time}}",
-      "monthly": "每月 {{day}} 日 {{time}}",
-      "hourly": "每小時的第 {{minute}} 分"
+      "daily": "每天",
+      "weekdays": "工作日",
+      "weekly": "每{{days}}",
+      "monthly": "每月 {{day}} 日",
+      "yearly": "每年 {{month}} 月 {{day}} 日",
+      "at": "{{days}} {{time}}",
+      "every": "{{days}} {{every}}",
+      "everyMinute": "每分鐘",
+      "everyMinutes": "每 {{n}} 分鐘",
+      "everyHour": "每小時第 {{minute}} 分",
+      "everyHours": "每 {{n}} 小時（第 {{minute}} 分）",
+      "range": "{{from}}至{{to}}",
+      "join": "、"
+    },
+    "timeKind": "定時或間隔",
+    "at": "定時",
+    "every": "間隔",
+    "everyPrefix": "每",
+    "interval": "間隔",
+    "unit": "間隔單位",
+    "units": {
+      "hours": "小時",
+      "minutes": "分鐘"
+    },
+    "atMinute": "的第",
+    "minuteSuffix": "分",
+    "month": "月份",
+    "monthOption": "{{month}} 月",
+    "editCron": "編輯 cron",
+    "daysShort": {
+      "0": "日",
+      "1": "一",
+      "2": "二",
+      "3": "三",
+      "4": "四",
+      "5": "五",
+      "6": "六"
+    },
+    "countdown": {
+      "lessThanMinute": "不到 1 分鐘後",
+      "days": "{{days}} 天 {{hours}} 小時後",
+      "hours": "{{hours}} 小時 {{minutes}} 分後",
+      "minutes": "{{minutes}} 分鐘後"
     }
   },
   "webhook": {
@@ -175,7 +227,9 @@
     "rotateTitle": "重新生成 Webhook URL",
     "rotateDescription": "当前 URL 将立即失效。所有調用它的外部系統都需要更新為新 URL。继续吗？",
     "rotateConfirm": "重新生成",
-    "rotated": "Webhook URL 已重新生成"
+    "rotated": "Webhook URL 已重新生成",
+    "dialogHint": "先設定好再儲存，儲存後才產生 Webhook URL，完整位址只顯示一次。",
+    "secretOptional": "選填。設定後請求必須帶 X-Hub-Signature-256；不設定則只憑 URL 驗證。"
   },
   "triggers": {
     "scheduleDialog": "時間表",
@@ -189,10 +243,10 @@
     "empty": "未配置觸發器。添加一個時間表讓它自動運行。",
     "disabled": "已禁用",
     "enabled": "啟用",
-    "edit": "編輯",
     "delete": "刪除觸發器",
     "next": "下次：{{date}}",
-    "saved": "已保存時間表"
+    "saved": "已保存時間表",
+    "editSchedule": "編輯時間表"
   },
   "detail": {
     "triggers": "觸發器",
@@ -205,8 +259,6 @@
     "deleted": "已刪除自動化",
     "paused": "已暫停自動化",
     "resumed": "已啟用自動化",
-    "pause": "暫停",
-    "resume": "啟用",
     "edit": "編輯",
     "runNow": "立即運行",
     "autoPaused": "最近的運行大多失敗，系統已自動暫停。修複原因後可重新啟用。",
@@ -231,7 +283,9 @@
     "replayed": "已重放這次投遞",
     "versions": "規則版本",
     "ruleStatus": "啟用狀態",
-    "systemActor": "系統"
+    "systemActor": "系統",
+    "statusSwitch": "啟用自動化",
+    "versionCreated": "新建"
   },
   "runs": {
     "source": "來源",
@@ -262,8 +316,18 @@
     "remove": "移除 {{name}}",
     "revoked": "已移除訪問權限",
     "add": "添加成員",
-    "pick": "選擇成員",
     "granted": "已授予訪問權限",
     "ownerNote": "創建者和团隊空間 owner / admin 始終拥有訪問權限。"
+  },
+  "tzCity": {
+    "Asia_Shanghai": "上海",
+    "Asia_Hong_Kong": "香港",
+    "Asia_Taipei": "台北",
+    "Asia_Tokyo": "東京",
+    "Asia_Seoul": "首爾",
+    "Asia_Singapore": "新加坡",
+    "Europe_London": "倫敦",
+    "America_New_York": "紐約",
+    "America_Los_Angeles": "洛杉磯"
   }
 }

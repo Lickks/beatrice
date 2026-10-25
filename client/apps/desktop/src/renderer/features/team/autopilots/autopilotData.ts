@@ -122,6 +122,12 @@ export const TEMPLATES = [
 ] as const;
 export type TemplateId = (typeof TEMPLATES)[number]['id'];
 
+/** 状态文字的颜色：启用绿、暂停黄，其余灰（列表和详情页头共用） */
+export const STATUS_TEXT: Record<string, string> = {
+  active: 'text-[var(--diff-add-fg)]',
+  paused: 'text-[var(--warning-fg)]',
+};
+
 export const DEFAULT_TIMEZONE = 'Asia/Shanghai';
 
 export function localTimezone(): string {
@@ -176,62 +182,169 @@ export function useControlPlaneUrl(): string {
 }
 
 // ---------------------------------------------------------------------------
-// 时间表：常用选项 ↔ 5 段 cron
+// 时间表（照 Multica schedule-editor/model + cron-mapping + describe，多一档「每年」）：
+// 时间 = 定时（HH:MM）或间隔（每 N 小时的第 M 分 / 每 N 分钟）；重复 = 每天 / 工作日 / 每周几天 / 每月 / 每年。
+// 超出这套模型的 cron 记为 custom，原样保留、只显示 cron。
 // ---------------------------------------------------------------------------
 
-export type ScheduleMode = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'hourly' | 'custom';
+export type RepeatKind = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly' | 'custom';
 
 export interface ScheduleParts {
-  mode: ScheduleMode;
+  repeat: RepeatKind;
+  timeKind: 'at' | 'every';
   time: string; // HH:MM
-  weekday: number; // 0=周日
+  interval: number; // 小时 1-23 / 分钟 1-59
+  unit: 'hours' | 'minutes';
+  minute: number; // 每 N 小时的第几分
+  weekdays: number[]; // 0=周日，升序去重
   monthDay: number;
-  minute: number;
+  month: number; // 1-12
 }
+
+export const DEFAULT_PARTS: ScheduleParts = {
+  repeat: 'daily', timeKind: 'at', time: '09:00', interval: 1, unit: 'hours', minute: 0, weekdays: [1], monthDay: 1, month: 1,
+};
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
+/** 星期集合 → cron 第 5 段：连着的两天以上写成区间（1-5），其余逗号分隔。 */
+function dowField(days: number[]): string {
+  const sorted = [...new Set(days)].sort((a, b) => a - b);
+  const out: string[] = [];
+  for (let i = 0; i < sorted.length; ) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j += 1;
+    out.push(j > i ? `${sorted[i]}-${sorted[j]}` : String(sorted[i]));
+    i = j + 1;
+  }
+  return out.join(',') || '1';
+}
+
+function parseDow(field: string): number[] | null {
+  const days = new Set<number>();
+  for (const part of field.split(',')) {
+    const m = /^(\d)(?:-(\d))?$/.exec(part);
+    if (!m) return null;
+    const lo = Number(m[1]);
+    const hi = m[2] === undefined ? lo : Number(m[2]);
+    if (lo > hi || hi > 7) return null;
+    for (let d = lo; d <= hi; d += 1) days.add(d % 7);
+  }
+  return [...days].sort((a, b) => a - b);
+}
+
 export function toCron(p: ScheduleParts): string {
+  if (p.repeat === 'custom') return '';
   const [h, m] = p.time.split(':').map((x) => Number.parseInt(x, 10) || 0);
-  switch (p.mode) {
-    case 'daily': return `${m} ${h} * * *`;
-    case 'weekdays': return `${m} ${h} * * 1-5`;
-    case 'weekly': return `${m} ${h} * * ${p.weekday}`;
-    case 'monthly': return `${m} ${h} ${p.monthDay} * *`;
-    case 'hourly': return `${p.minute} * * * *`;
-    default: return '';
-  }
+  const every = (n: number) => (n === 1 ? '*' : `*/${n}`);
+  const clock = p.timeKind === 'at' ? `${m} ${h}`
+    : p.unit === 'minutes' ? `${every(p.interval)} *` : `${p.minute} ${every(p.interval)}`;
+  const days = {
+    daily: '* * *',
+    weekdays: '* * 1-5',
+    weekly: `* * ${dowField(p.weekdays)}`,
+    monthly: `${p.monthDay} * *`,
+    yearly: `${p.monthDay} ${p.month} *`,
+  }[p.repeat];
+  return `${clock} ${days}`;
 }
 
-/** 能归到常用选项的 cron 拆回去；别的一律 custom。 */
+/** 能归进这套模型的 cron 拆开；别的 repeat = custom。 */
 export function fromCron(cron: string): ScheduleParts {
-  const base: ScheduleParts = { mode: 'custom', time: '09:00', weekday: 1, monthDay: 1, minute: 0 };
+  const custom: ScheduleParts = { ...DEFAULT_PARTS, repeat: 'custom' };
   const f = cron.trim().split(/\s+/);
-  if (f.length !== 5) return base;
+  if (f.length !== 5) return custom;
   const [mi, ho, dom, mon, dow] = f;
-  const num = (x: string) => Number.parseInt(x, 10);
-  if (/^\d+$/.test(mi) && ho === '*' && dom === '*' && mon === '*' && dow === '*') {
-    return { ...base, mode: 'hourly', minute: num(mi) };
+  const int = (x: string, lo: number, hi: number) => (/^\d+$/.test(x) && +x >= lo && +x <= hi ? +x : null);
+  const step = (x: string, hi: number) => (x === '*' ? 1 : /^\*\/\d+$/.test(x) ? int(x.slice(2), 1, hi) : null);
+  const out: ScheduleParts = { ...DEFAULT_PARTS };
+  const minute = int(mi, 0, 59);
+  const hour = int(ho, 0, 23);
+  if (minute !== null && hour !== null) {
+    out.time = `${pad(hour)}:${pad(minute)}`;
+    out.minute = minute;
+  } else if (minute !== null && step(ho, 23) !== null) {
+    Object.assign(out, { timeKind: 'every', unit: 'hours', interval: step(ho, 23), minute });
+  } else if (ho === '*' && step(mi, 59) !== null) {
+    Object.assign(out, { timeKind: 'every', unit: 'minutes', interval: step(mi, 59) });
+  } else {
+    return custom;
   }
-  if (!/^\d+$/.test(mi) || !/^\d+$/.test(ho) || mon !== '*') return base;
-  const time = `${pad(num(ho))}:${pad(num(mi))}`;
-  if (dom === '*' && dow === '*') return { ...base, mode: 'daily', time };
-  if (dom === '*' && dow === '1-5') return { ...base, mode: 'weekdays', time };
-  if (dom === '*' && /^[0-6]$/.test(dow)) return { ...base, mode: 'weekly', time, weekday: num(dow) };
-  if (/^\d+$/.test(dom) && dow === '*') return { ...base, mode: 'monthly', time, monthDay: num(dom) };
-  return base;
+  const day = int(dom, 1, 31);
+  if (dom === '*' && mon === '*' && dow === '*') out.repeat = 'daily';
+  else if (dom === '*' && mon === '*' && dow === '1-5') out.repeat = 'weekdays';
+  else if (dom === '*' && mon === '*' && parseDow(dow)) Object.assign(out, { repeat: 'weekly', weekdays: parseDow(dow) });
+  else if (day !== null && mon === '*' && dow === '*') Object.assign(out, { repeat: 'monthly', monthDay: day });
+  else if (day !== null && int(mon, 1, 12) !== null && dow === '*') {
+    Object.assign(out, { repeat: 'yearly', monthDay: day, month: int(mon, 1, 12) });
+  } else return custom;
+  return out;
 }
 
-/** 列表 / 详情里的一句话描述。 */
-export function describeCron(t: TFunction, cron: string | null): string {
-  if (!cron) return '';
-  const p = fromCron(cron);
-  switch (p.mode) {
-    case 'daily': return t('schedule.describe.daily', { time: p.time });
-    case 'weekdays': return t('schedule.describe.weekdays', { time: p.time });
-    case 'weekly': return t('schedule.describe.weekly', { day: t(`schedule.days.${p.weekday}`), time: p.time });
-    case 'monthly': return t('schedule.describe.monthly', { day: p.monthDay, time: p.time });
-    case 'hourly': return t('schedule.describe.hourly', { minute: p.minute });
-    default: return cron;
+/** 一周几天的说法：连着三天以上说「周一至周五」，其余「周一、周三」（Multica formatDayList）。 */
+function dayList(t: TFunction, days: number[]): string {
+  const name = (d: number) => t(`schedule.days.${d}`);
+  const parts: string[] = [];
+  const sorted = [...new Set(days)].sort((a, b) => a - b);
+  for (let i = 0; i < sorted.length; ) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j += 1;
+    if (sorted[j] - sorted[i] >= 2) parts.push(t('schedule.describe.range', { from: name(sorted[i]), to: name(sorted[j]) }));
+    else for (let d = i; d <= j; d += 1) parts.push(name(sorted[d]));
+    i = j + 1;
   }
+  return parts.join(t('schedule.describe.join'));
+}
+
+/** 时间表的人话（「每年 1 月 1 日 09:00」「每周一 09:00」「每 2 小时（第 0 分）」）；超出模型的 cron 返回 null。 */
+export function describeSchedule(t: TFunction, cron: string | null): string | null {
+  if (!cron) return null;
+  const p = fromCron(cron);
+  if (p.repeat === 'custom') return null;
+  const days = {
+    daily: t('schedule.describe.daily'),
+    weekdays: t('schedule.describe.weekdays'),
+    weekly: t('schedule.describe.weekly', { days: dayList(t, p.weekdays) }),
+    monthly: t('schedule.describe.monthly', { day: p.monthDay }),
+    yearly: t('schedule.describe.yearly', { month: p.month, day: p.monthDay }),
+  }[p.repeat];
+  if (p.timeKind === 'at') return t('schedule.describe.at', { days, time: p.time });
+  const every = p.unit === 'minutes'
+    ? t(p.interval === 1 ? 'schedule.describe.everyMinute' : 'schedule.describe.everyMinutes', { n: p.interval })
+    : t(p.interval === 1 ? 'schedule.describe.everyHour' : 'schedule.describe.everyHours', { n: p.interval, minute: pad(p.minute) });
+  return p.repeat === 'daily' ? every : t('schedule.describe.every', { days, every });
+}
+
+/** 时区的城市名（「上海」）：常见几个有译名，其余取 IANA 最后一段（照 Multica cityLabel）。 */
+export function timezoneCity(t: TFunction, tz: string): string {
+  if (!tz || tz === 'UTC') return tz || 'UTC';
+  return t(`tzCity.${tz.replace(/\//g, '_')}`, { defaultValue: tz.split('/').pop()?.replace(/_/g, ' ') ?? tz });
+}
+
+/** 「GMT+8」这样的偏移 */
+export function timezoneOffset(tz: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'shortOffset' })
+      .formatToParts(new Date()).find((x) => x.type === 'timeZoneName')?.value ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/** 触发器 / 列表里的一句话：人话 + 时区城市；超出模型时退回 cron 本身。 */
+export function scheduleSummary(t: TFunction, cron: string | null, tz: string | null): string {
+  const human = describeSchedule(t, cron);
+  if (!human) return cron ?? '';
+  return tz ? `${human} · ${timezoneCity(t, tz)}` : human;
+}
+
+/** 距现在多久（「67 天后」「3 小时 20 分后」），照 Multica countdown。 */
+export function countdown(t: TFunction, iso: string, now = Date.now()): string {
+  const mins = Math.floor((new Date(iso).getTime() - now) / 60_000);
+  if (mins < 1) return t('schedule.countdown.lessThanMinute');
+  const days = Math.floor(mins / 1440);
+  const hours = Math.floor((mins % 1440) / 60);
+  if (days > 0) return t('schedule.countdown.days', { days, hours });
+  if (hours > 0) return t('schedule.countdown.hours', { hours, minutes: mins % 60 });
+  return t('schedule.countdown.minutes', { minutes: mins });
 }

@@ -1,15 +1,16 @@
 /**
- * 自动化详情（照 Multica autopilot-detail-page）：头部 暂停 / 启用、编辑、立即运行；属性；触发器；运行历史；
- * Webhook 投递；协作者（管理访问）；危险操作（删除 = 归档）。收到本自动化的 `autopilot:*` 或 `reset` 重取。
+ * 自动化详情（照 Multica autopilot-detail-page）：标题旁是启用开关 + 带颜色的状态（启用绿、已暂停黄），右侧「编辑」和深色
+ * 「立即运行」；属性（两列）；Runbook 单独一段（标题字号封顶）；触发器；运行历史；Webhook 投递；规则版本；协作者（成员选择器）；
+ * 红色的危险操作（删除 = 归档）。收到本自动化的 `autopilot:*` 或 `reset` 重取。
  */
-import { Pause, Play, X } from 'lucide-react';
+import { Play, Plus, X } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 
-import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -21,6 +22,7 @@ import {
   canReplay,
   DELIVERY_ONLY,
   formatDateTime,
+  STATUS_TEXT,
   type Autopilot,
   type AutopilotRun,
 } from '../autopilots/autopilotData';
@@ -28,12 +30,15 @@ import { TriggersSection } from '../autopilots/TriggersSection';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { teamPath, useTeamSpaceId } from '../nav';
-import { useEmployees, useSquadViewer } from '../squads/squadData';
+import { ActorAvatar, OptionsPicker } from '../issues/pickers';
+import { TeamMarkdown } from '../issues/mentions';
+import { useSpace } from '../spaces/useSpace';
+import { useEmployees } from '../squads/squadData';
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, children, danger = false }: { title: string; children: ReactNode; danger?: boolean }) {
   return (
     <section aria-label={title} className="flex flex-col gap-2">
-      <h2 className="text-13 font-medium">{title}</h2>
+      <h2 className={cn('text-13 font-medium', danger && 'text-[var(--error-fg)]')}>{title}</h2>
       {children}
     </section>
   );
@@ -41,18 +46,25 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 function Prop({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-start gap-2 py-1 text-13">
-      <span className="w-24 shrink-0 text-muted-foreground">{label}</span>
-      <span className="min-w-0 flex-1">{children}</span>
+    <div className="flex min-w-0 flex-col gap-0.5 text-13">
+      <span className="text-12 text-muted-foreground">{label}</span>
+      <span className="min-w-0 truncate">{children}</span>
     </div>
   );
 }
+
+/** Runbook 里的 Markdown 标题封顶到正文大小，不把页面撑开 */
+const RUNBOOK_CLASS = '[&_h1]:!my-2 [&_h1]:!text-[15px] [&_h1]:!font-semibold [&_h2]:!my-2 [&_h2]:!text-[14px] [&_h2]:!font-semibold '
+  + '[&_h3]:!text-[14px] [&_h4]:!text-[14px]';
 
 /** 规则版本里改动的字段 → 属性区的文案 key */
 const VERSION_FIELD: Record<string, string> = {
   assignee_type: 'assignee', assignee_id: 'assignee', status: 'ruleStatus', description: 'runbook',
   execution_mode: 'outputMode', issue_title_template: 'titleTemplate', triggers: 'triggers',
 };
+
+/** 新建那一版把这些字段全记成「改了」，显示成「新建」 */
+const CREATED_FIELDS = 6;
 
 const STATUS_TONE: Record<string, string> = {
   completed: 'text-[var(--success-fg)]',
@@ -68,15 +80,14 @@ export function AutopilotDetailPage() {
   const navigate = useNavigate();
   const spaceId = useTeamSpaceId();
   const autopilotId = useParams<{ autopilotId: string }>().autopilotId ?? '';
-  const { members } = useSquadViewer(spaceId);
+  const { space, members } = useSpace(spaceId);
   const employees = useEmployees(spaceId);
-  const pickers = usePickerData(spaceId, employees, members);
+  const pickers = usePickerData(spaceId, employees, members, space?.name);
   const [ap, setAp] = useState<Autopilot | null>(null);
   const [missing, setMissing] = useState(false);
   const [runs, setRuns] = useState<AutopilotRun[]>([]);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [grantee, setGrantee] = useState('');
 
   const base = autopilotPath(autopilotId);
   const load = useCallback(() => {
@@ -142,63 +153,75 @@ export function AutopilotDetailPage() {
   const grantable = members.filter((m) => m.kind !== 'ai' && m.user_id !== ap.created_by
     && !ap.collaborators.some((c) => c.user_id === m.user_id));
 
+  const versionLabel = (v: { changed: string[] }) => (v.changed.length >= CREATED_FIELDS
+    ? t('detail.versionCreated')
+    : [...new Set(v.changed.map((f) => t(`detail.${VERSION_FIELD[f] ?? 'properties'}`)))].join('、'));
+
   return (
     <TeamPage
       title={(
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 items-center gap-2.5">
           <span className="truncate">{ap.title}</span>
-          <span className={cn('rounded px-1.5 text-11', ap.status === 'active'
-            ? 'bg-[var(--success-bg)] text-[var(--success-fg)]' : 'bg-[var(--surface-chip)]')}>
+          {!archived && (
+            <Switch checked={ap.status === 'active'} disabled={!canWrite || busy} aria-label={t('detail.statusSwitch')}
+              onCheckedChange={(on: boolean) => void act(() => teamApi.patch(base, { status: on ? 'active' : 'paused' }),
+                on ? t('detail.resumed') : t('detail.paused'))} />
+          )}
+          <span className={cn('shrink-0 text-12 font-normal', STATUS_TEXT[ap.status] ?? 'text-muted-foreground')}>
             {t(`status.${ap.status}`)}
           </span>
         </span>
       )}
       actions={canWrite ? (
         <>
-          <Button size="sm" variant="secondary" disabled={busy}
-            onClick={() => void act(() => teamApi.patch(base, { status: ap.status === 'active' ? 'paused' : 'active' }),
-              ap.status === 'active' ? t('detail.paused') : t('detail.resumed'))}>
-            {ap.status === 'active' ? <Pause size={14} className="mr-1" /> : <Play size={14} className="mr-1" />}
-            {ap.status === 'active' ? t('detail.pause') : t('detail.resume')}
-          </Button>
-          <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>{t('detail.edit')}</Button>
-          <Button size="sm" variant="primary" disabled={busy || ap.status !== 'active'} onClick={() => void runNow()}>
-            {t('detail.runNow')}
+          <Button size="md" variant="secondary" compact onClick={() => setEditing(true)}>{t('detail.edit')}</Button>
+          <Button size="md" variant="cta" compact disabled={busy || ap.status !== 'active'} onClick={() => void runNow()}>
+            <Play className="h-3.5 w-3.5" />{t('detail.runNow')}
           </Button>
         </>
       ) : undefined}
     >
-      <div className="flex max-w-4xl flex-col gap-6 p-4">
+      <div className="mx-auto flex max-w-4xl flex-col gap-7 px-6 py-5">
         {ap.pause_reason === 'auto_paused_high_failure_rate' && ap.status === 'paused' && (
           <p role="alert" className="rounded-md bg-[var(--error-bg)] px-3 py-2 text-13 text-[var(--error-fg)]">
             {t('detail.autoPaused')}
           </p>
         )}
         <Section title={t('detail.properties')}>
-          <Prop label={t('detail.assignee')}>
-            {ap.assignee_name}
-            {ap.assignee_type === 'squad' && <span className="ml-1 text-11 text-muted-foreground">{t('page.squadTag')}</span>}
-          </Prop>
-          <Prop label={t('detail.creator')}>{ap.creator_name}</Prop>
-          <Prop label={t('detail.outputMode')}>{t(`mode.${ap.execution_mode}`)}</Prop>
-          {ap.execution_mode === 'create_issue' && ap.issue_title_template && (
-            <Prop label={t('detail.titleTemplate')}><span className="font-mono text-12">{ap.issue_title_template}</span></Prop>
-          )}
-          <Prop label={t('detail.project')}>{ap.project_title ?? t('dialog.noProject')}</Prop>
-          <Prop label={t('detail.subscribers')}>
-            {ap.subscribers.length ? ap.subscribers.map((s) => s.name).join('、') : t('detail.none')}
-          </Prop>
-          <Prop label={t('detail.runbook')}>
-            {ap.description
-              ? <div className="text-13"><MarkdownRenderer content={ap.description} workingDir="" /></div>
-              : <span className="text-muted-foreground">{t('detail.none')}</span>}
-          </Prop>
+          <div className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
+            <Prop label={t('detail.assignee')}>
+              <span className="inline-flex max-w-full items-center gap-1.5">
+                <ActorAvatar name={ap.assignee_name} type={ap.assignee_type} id={ap.assignee_id} />
+                <span className="truncate">{ap.assignee_name}</span>
+                {ap.assignee_type === 'squad' && <span className="text-11 text-muted-foreground">{t('page.squadTag')}</span>}
+              </span>
+            </Prop>
+            <Prop label={t('detail.creator')}>{ap.creator_name}</Prop>
+            <Prop label={t('detail.outputMode')}>{t(`mode.${ap.execution_mode}`)}</Prop>
+            <Prop label={t('detail.project')}>{ap.project_title ?? t('dialog.noProject')}</Prop>
+            {ap.execution_mode === 'create_issue' && ap.issue_title_template && (
+              <Prop label={t('detail.titleTemplate')}><span className="font-mono text-12">{ap.issue_title_template}</span></Prop>
+            )}
+            <Prop label={t('detail.subscribers')}>
+              {ap.subscribers.length ? ap.subscribers.map((s) => s.name).join('、') : t('detail.none')}
+            </Prop>
+          </div>
+        </Section>
+
+        <Section title={t('detail.runbook')}>
+          {ap.description
+            ? <div className={RUNBOOK_CLASS}><TeamMarkdown content={ap.description} /></div>
+            : <span className="text-13 text-muted-foreground">{t('detail.none')}</span>}
         </Section>
 
         <TriggersSection autopilot={ap} spaceId={spaceId} onChanged={load} />
 
         <Section title={t('detail.history')}>
-          {history.length === 0 ? <p className="text-12 text-muted-foreground">{t('detail.noRuns')}</p> : (
+          {history.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-[var(--settings-theme-card-border)] py-6 text-center text-12 text-muted-foreground">
+              {t('detail.noRuns')}
+            </p>
+          ) : (
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead>
@@ -268,9 +291,7 @@ export function AutopilotDetailPage() {
                 <li key={v.id} className="flex flex-wrap gap-x-3">
                   <span className="whitespace-nowrap text-muted-foreground">{formatDateTime(v.created_at, i18n.language)}</span>
                   <span>{v.actor_type === 'system' ? t('detail.systemActor') : v.actor_name}</span>
-                  <span className="text-muted-foreground">
-                    {[...new Set(v.changed.map((f) => t(`detail.${VERSION_FIELD[f] ?? 'properties'}`)))].join('、')}
-                  </span>
+                  <span className="text-muted-foreground">{versionLabel(v)}</span>
                 </li>
               ))}
             </ul>
@@ -283,6 +304,7 @@ export function AutopilotDetailPage() {
           <ul className="flex flex-col gap-1">
             {ap.collaborators.map((c) => (
               <li key={c.user_id} className="flex items-center gap-2 text-13">
+                <ActorAvatar name={c.name} />
                 <span className="flex-1">{c.name}</span>
                 {ap.can_manage_access && !archived && (
                   <button type="button" aria-label={t('access.remove', { name: c.name })}
@@ -296,27 +318,25 @@ export function AutopilotDetailPage() {
             ))}
           </ul>
           {ap.can_manage_access && !archived && (
-            <div className="flex items-center gap-2">
-              <select aria-label={t('access.add')} value={grantee} onChange={(e) => setGrantee(e.target.value)}
-                className="h-8 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 text-13">
-                <option value="">{t('access.pick')}</option>
-                {grantable.map((m) => <option key={m.user_id} value={m.user_id}>{m.display_name || m.username}</option>)}
-              </select>
-              <Button size="xs" variant="secondary" disabled={!grantee}
-                onClick={() => void act(() => teamApi.post(`${base}/collaborators`, { user_id: grantee }), t('access.granted'))
-                  .then((ok) => ok && setGrantee(''))}>
-                {t('access.add')}
-              </Button>
-            </div>
+            <OptionsPicker ariaLabel={t('access.add')} width="w-64"
+              options={grantable.map((m) => ({ value: m.user_id, label: m.display_name || m.username,
+                icon: <ActorAvatar name={m.display_name || m.username} /> }))}
+              selected={[]}
+              onSelect={(userId) => void act(() => teamApi.post(`${base}/collaborators`, { user_id: userId }), t('access.granted'))}
+              trigger={
+                <Button size="sm" variant="secondary" compact className="self-start" disabled={busy || grantable.length === 0}>
+                  <Plus className="h-3.5 w-3.5" />{t('access.add')}
+                </Button>
+              } />
           )}
           <p className="text-11 text-muted-foreground">{t('access.ownerNote')}</p>
         </Section>
 
         {canWrite && (
-          <Section title={t('detail.danger')}>
-            <div className="flex items-center gap-3 rounded-lg border border-[var(--border-default)] p-3">
+          <Section title={t('detail.danger')} danger>
+            <div className="flex items-center gap-3 rounded-xl border border-[color-mix(in_srgb,var(--error-fg)_35%,transparent)] p-3">
               <p className="flex-1 text-12 text-muted-foreground">{t('detail.deleteHint')}</p>
-              <Button size="sm" variant="secondary" tone="danger" onClick={() => void remove()}>{t('detail.delete')}</Button>
+              <Button size="sm" variant="secondary" tone="danger-surface" onClick={() => void remove()}>{t('detail.delete')}</Button>
             </div>
           </Section>
         )}

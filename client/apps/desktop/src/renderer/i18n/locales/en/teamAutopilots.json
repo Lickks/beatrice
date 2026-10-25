@@ -9,7 +9,10 @@
     "emptyHint": "Schedule recurring work for your digital employees. Pick a template or start from scratch.",
     "startBlank": "Start from scratch",
     "noTrigger": "No trigger",
-    "squadTag": "(squad)"
+    "squadTag": "(squad)",
+    "count": "{{count}} total",
+    "toggleStatus": "Enable “{{title}}”",
+    "wakeupsHint": "Wakeups are “wake me at a time / when someone replies” rules that digital employees set on their own issues. This lists every wakeup rule in the space; “Waiting” means the time or event hasn't come yet, and a rule with no responsible digital employee wakes no one."
   },
   "table": {
     "name": "Name",
@@ -72,10 +75,10 @@
     "editTitle": "Edit autopilot",
     "subtitle": "Recurring AI work",
     "name": "Name",
-    "namePlaceholder": "Autopilot name",
+    "namePlaceholder": "Name this autopilot",
     "runbook": "Runbook",
     "runbookHint": "Read by the executor on every run",
-    "runbookPlaceholder": "# Goal\nWhat should the employee get done?\n\n# Context\nWho is it for? Any constraints?\n\n# Steps\n1. ...\n2. ...",
+    "runbookPlaceholder": "Write the goal, context and steps. Lists and code blocks work.",
     "assignee": "Executor",
     "assigneePlaceholder": "Pick a digital employee or squad",
     "employees": "Digital employees",
@@ -97,7 +100,19 @@
     "autoRunHint": "Runs automatically after saving until paused.",
     "create": "Create autopilot",
     "created": "Autopilot created",
-    "updated": "Autopilot updated"
+    "updated": "Autopilot updated",
+    "start": "Start blank or from a template",
+    "blank": "Blank",
+    "fromTemplate": "Template",
+    "templateHint": "Pick a template to prefill the name, runbook and schedule. You can change everything afterwards.",
+    "close": "Close",
+    "titleRequired": "Enter a name for the autopilot.",
+    "assigneeRequired": "Choose a digital employee or squad to run it.",
+    "addSubscriber": "Add subscriber",
+    "removeSubscriber": "Remove subscriber {{name}}",
+    "discardTitle": "Discard unsaved changes?",
+    "discardDescription": "The name, runbook and settings you entered won't be saved.",
+    "discardConfirm": "Discard"
   },
   "common": {
     "cancel": "Cancel",
@@ -118,7 +133,6 @@
     "monthDayOption": "Day {{day}}",
     "time": "Time",
     "minute": "Minute",
-    "minuteOption": "at :{{minute}}",
     "cron": "Cron",
     "timezone": "Timezone",
     "cronHint": "Standard 5-field cron (minute hour day month weekday), IANA timezone such as Asia/Shanghai.",
@@ -128,10 +142,10 @@
     "modes": {
       "daily": "Every day",
       "weekdays": "Weekdays",
-      "weekly": "Every week",
-      "monthly": "Every month",
-      "hourly": "Every hour",
-      "custom": "Custom cron"
+      "weekly": "Weekly",
+      "monthly": "Monthly",
+      "custom": "Custom cron",
+      "yearly": "Yearly"
     },
     "days": {
       "0": "Sunday",
@@ -143,11 +157,49 @@
       "6": "Saturday"
     },
     "describe": {
-      "daily": "Every day at {{time}}",
-      "weekdays": "Weekdays at {{time}}",
-      "weekly": "Every {{day}} at {{time}}",
-      "monthly": "Day {{day}} of every month at {{time}}",
-      "hourly": "Every hour at :{{minute}}"
+      "daily": "Every day",
+      "weekdays": "Weekdays",
+      "weekly": "Every {{days}}",
+      "monthly": "Monthly on day {{day}}",
+      "yearly": "Yearly on {{month}}/{{day}}",
+      "at": "{{days}} at {{time}}",
+      "every": "{{every}} · {{days}}",
+      "everyMinute": "Every minute",
+      "everyMinutes": "Every {{n}} minutes",
+      "everyHour": "Every hour at :{{minute}}",
+      "everyHours": "Every {{n}} hours at :{{minute}}",
+      "range": "{{from}}–{{to}}",
+      "join": ", "
+    },
+    "timeKind": "At a time or at an interval",
+    "at": "At a time",
+    "every": "At an interval",
+    "everyPrefix": "Every",
+    "interval": "Interval",
+    "unit": "Interval unit",
+    "units": {
+      "hours": "hours",
+      "minutes": "minutes"
+    },
+    "atMinute": "at minute",
+    "minuteSuffix": "",
+    "month": "Month",
+    "monthOption": "Month {{month}}",
+    "editCron": "Edit cron",
+    "daysShort": {
+      "0": "S",
+      "1": "M",
+      "2": "T",
+      "3": "W",
+      "4": "T",
+      "5": "F",
+      "6": "S"
+    },
+    "countdown": {
+      "lessThanMinute": "in under a minute",
+      "days": "in {{days}}d {{hours}}h",
+      "hours": "in {{hours}}h {{minutes}}m",
+      "minutes": "in {{minutes}}m"
     }
   },
   "webhook": {
@@ -175,7 +227,9 @@
     "rotateTitle": "Regenerate webhook URL",
     "rotateDescription": "The current URL stops working immediately. Every external system calling it must be updated. Continue?",
     "rotateConfirm": "Regenerate",
-    "rotated": "Webhook URL regenerated"
+    "rotated": "Webhook URL regenerated",
+    "dialogHint": "Configure it first. The webhook URL is generated when you save, and the full URL is shown only once.",
+    "secretOptional": "Optional. When set, requests must carry X-Hub-Signature-256; otherwise the URL alone authenticates."
   },
   "triggers": {
     "scheduleDialog": "Schedule",
@@ -189,10 +243,10 @@
     "empty": "No triggers. Add a schedule to run it automatically.",
     "disabled": "Disabled",
     "enabled": "Enabled",
-    "edit": "Edit",
     "delete": "Delete trigger",
     "next": "Next: {{date}}",
-    "saved": "Schedule saved"
+    "saved": "Schedule saved",
+    "editSchedule": "Edit schedule"
   },
   "detail": {
     "triggers": "Triggers",
@@ -205,8 +259,6 @@
     "deleted": "Autopilot deleted",
     "paused": "Autopilot paused",
     "resumed": "Autopilot resumed",
-    "pause": "Pause",
-    "resume": "Resume",
     "edit": "Edit",
     "runNow": "Run now",
     "autoPaused": "Paused automatically because most recent runs failed. Fix the cause, then resume.",
@@ -231,7 +283,9 @@
     "replayed": "Delivery replayed",
     "versions": "Rule versions",
     "ruleStatus": "Status",
-    "systemActor": "System"
+    "systemActor": "System",
+    "statusSwitch": "Enable autopilot",
+    "versionCreated": "Created"
   },
   "runs": {
     "source": "Source",
@@ -262,8 +316,8 @@
     "remove": "Remove {{name}}",
     "revoked": "Access removed",
     "add": "Add member",
-    "pick": "Pick a member",
     "granted": "Access granted",
     "ownerNote": "The creator and team space owners / admins always have access."
-  }
+  },
+  "tzCity": {}
 }

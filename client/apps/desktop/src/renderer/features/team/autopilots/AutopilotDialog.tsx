@@ -1,18 +1,40 @@
 /**
- * 新建 / 编辑自动化（照 Multica autopilot-dialog）：名称、Runbook、执行者（数字员工 / 小队）、关联项目、输出模式、
- * 任务标题模板（创建任务模式）、订阅者；新建时再选触发方式（时间表 / Webhook）。触发器的后续增删改在详情页。
+ * 新建 / 编辑自动化（照 Multica autopilot-dialog 的两栏）：顶部 ⚡「新建自动化 · 周期性的 AI 工作 › 空间」+ 新建时
+ * 「空白 / 模板」分段 + ×；左栏大号名称 + 占满高度的 Runbook（和新建任务同一个 Markdown 编辑器）；右栏独立滚动：执行者、
+ * 关联项目、输出模式、任务标题模板、订阅者（创建任务模式），新建时再选触发方式（时间表 / Webhook）和时间表。
+ * 底栏固定：「⚡ 保存后会自动运行，直到暂停」+ 取消 / 创建。改过表单后 Esc、点遮罩、× 先问「放弃未保存的修改？」。
+ * 从模板进入时，空间里只有一个能用的数字员工就直接选上。触发器的后续增删改在详情页。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { useEffect, useState, type FormEvent } from 'react';
+import {
+  BarChart3,
+  Bug,
+  ChevronRight,
+  FileSearch,
+  FolderKanban,
+  GitPullRequest,
+  Newspaper,
+  Plus,
+  Shield,
+  X,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
-import { FormField } from '@/components/ui/form-field';
-import { Input, Textarea } from '@/components/ui/input';
+import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { ChipButton } from '@/features/scheduler/components/ScheduleChips';
+import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
+import { DIALOG_ICON_BUTTON } from '../issues/DialogHeader';
+import { ActorAvatar, OptionsPicker } from '../issues/pickers';
+import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { SpaceMember } from '../spaces/useSpace';
 import type { TeamEmployeeLite } from '../squads/squadData';
 import {
@@ -21,21 +43,58 @@ import {
   autopilotsPath,
   localTimezone,
   rememberTokens,
+  TEMPLATES,
   type Autopilot,
   type ExecutionMode,
   type TemplateId,
 } from './autopilotData';
-import { ScheduleEditor, type ScheduleValue } from './ScheduleEditor';
+import { ScheduleEditor, SectionLabel, type ScheduleValue } from './ScheduleEditor';
+
+const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
+
+export const TEMPLATE_ICONS: Record<TemplateId, LucideIcon> = {
+  daily_news: Newspaper,
+  pr_review: GitPullRequest,
+  bug_triage: Bug,
+  weekly_progress: BarChart3,
+  dependency_audit: Shield,
+  documentation_check: FileSearch,
+};
+
+export type Template = (typeof TEMPLATES)[number];
+
+/** 模板卡片网格：列表空状态和新建弹窗「模板」页共用 */
+export function TemplateGrid({ onPick, className }: { onPick: (tpl: Template) => void; className?: string }) {
+  const { t } = useTranslation('teamAutopilots');
+  return (
+    <div className={cn('grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3', className)}>
+      {TEMPLATES.map((tpl) => {
+        const Icon = TEMPLATE_ICONS[tpl.id];
+        return (
+          <button key={tpl.id} type="button" onClick={() => onPick(tpl)}
+            className="flex items-start gap-3 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3 text-left transition-colors hover:bg-[var(--surface-hover)]">
+            <Icon size={18} className="mt-0.5 shrink-0 text-muted-foreground" />
+            <div className="min-w-0">
+              <div className="text-13 font-medium">{t(`templates.${tpl.id}.title`)}</div>
+              <div className="mt-0.5 line-clamp-2 text-12 text-muted-foreground">{t(`templates.${tpl.id}.summary`)}</div>
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 export interface PickerData {
   employees: TeamEmployeeLite[];
   squads: { id: string; name: string }[];
   projects: { id: string; title: string }[];
   members: SpaceMember[];
+  spaceName: string;
 }
 
 /** 执行者、项目、成员目录；收到 reset 之外不需要实时。 */
-export function usePickerData(spaceId: string, employees: TeamEmployeeLite[], members: SpaceMember[]): PickerData {
+export function usePickerData(spaceId: string, employees: TeamEmployeeLite[], members: SpaceMember[], spaceName = ''): PickerData {
   const [squads, setSquads] = useState<PickerData['squads']>([]);
   const [projects, setProjects] = useState<PickerData['projects']>([]);
   useEffect(() => {
@@ -43,11 +102,27 @@ export function usePickerData(spaceId: string, employees: TeamEmployeeLite[], me
     teamApi.get<PickerData['squads']>(`${base}/squads`).then((r) => setSquads(Array.isArray(r) ? r : [])).catch(() => setSquads([]));
     teamApi.get<PickerData['projects']>(`${base}/projects`).then((r) => setProjects(Array.isArray(r) ? r : [])).catch(() => setProjects([]));
   }, [spaceId]);
-  return { employees, squads, projects, members: members.filter((m) => m.kind !== 'ai') };
+  return { employees, squads, projects, members: members.filter((m) => m.kind !== 'ai'), spaceName };
 }
 
 type TriggerKind = 'schedule' | 'webhook';
-const selectCls = 'h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-13';
+
+interface Form {
+  title: string;
+  runbook: string;
+  assignee: string;
+  projectId: string;
+  mode: ExecutionMode;
+  titleTemplate: string;
+  subscribers: string[];
+  kind: TriggerKind;
+  schedule: ScheduleValue;
+}
+
+const blank = (): Form => ({
+  title: '', runbook: '', assignee: '', projectId: '', mode: 'create_issue', titleTemplate: '', subscribers: [],
+  kind: 'schedule', schedule: { cron: '0 9 * * *', timezone: localTimezone() },
+});
 
 export function AutopilotDialog({
   open,
@@ -64,57 +139,93 @@ export function AutopilotDialog({
   data: PickerData;
   /** 给了就是编辑 */
   editing?: Autopilot | null;
-  template?: { id: TemplateId; cron: string } | null;
+  /** 从列表空状态的模板卡片打开 */
+  template?: Template | null;
   onSaved: (autopilot: Autopilot) => void;
 }) {
   const { t } = useTranslation('teamAutopilots');
-  const [title, setTitle] = useState('');
-  const [runbook, setRunbook] = useState('');
-  const [assignee, setAssignee] = useState('');
-  const [projectId, setProjectId] = useState('');
-  const [mode, setMode] = useState<ExecutionMode>('create_issue');
-  const [titleTemplate, setTitleTemplate] = useState('');
-  const [subscribers, setSubscribers] = useState<string[]>([]);
-  const [kind, setKind] = useState<TriggerKind>('schedule');
-  const [schedule, setSchedule] = useState<ScheduleValue>({ cron: '0 9 * * *', timezone: localTimezone() });
+  const { confirm } = useConfirmDialog();
+  const [form, setForm] = useState<Form>(blank);
+  const [view, setView] = useState<'blank' | 'templates'>('blank');
+  /** 换一份 Runbook（打开、选模板）时重建编辑器 */
+  const [editorKey, setEditorKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [showErrors, setShowErrors] = useState(false);
+  const initial = useRef('');
+  const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }));
+
+  const invocable = data.employees.filter((e) => e.can_invoke !== false);
+  const fromTemplate = (tpl: Template, base: Form): Form => ({
+    ...base,
+    title: t(`templates.${tpl.id}.title`),
+    runbook: t(`templates.${tpl.id}.prompt`),
+    schedule: { ...base.schedule, cron: tpl.cron },
+    assignee: base.assignee || (invocable.length === 1 && data.squads.length === 0 ? `employee:${invocable[0].id}` : ''),
+  });
 
   useEffect(() => {
     if (!open) return;
     setError('');
+    setShowErrors(false);
+    setView('blank');
+    let next: Form;
     if (editing) {
-      setTitle(editing.title);
-      setRunbook(editing.description);
-      setAssignee(`${editing.assignee_type}:${editing.assignee_id}`);
-      setProjectId(editing.project_id ?? '');
-      setMode(editing.execution_mode);
-      setTitleTemplate(editing.issue_title_template ?? '');
-      setSubscribers(editing.subscribers.map((s) => s.user_id));
+      next = {
+        ...blank(),
+        title: editing.title,
+        runbook: editing.description,
+        assignee: `${editing.assignee_type}:${editing.assignee_id}`,
+        projectId: editing.project_id ?? '',
+        mode: editing.execution_mode,
+        titleTemplate: editing.issue_title_template ?? '',
+        subscribers: editing.subscribers.map((s) => s.user_id),
+      };
+    } else {
+      next = template ? fromTemplate(template, blank()) : blank();
+    }
+    setForm(next);
+    initial.current = JSON.stringify(next);
+    setEditorKey((k) => k + 1);
+    // 只在打开时取初值；数字员工列表晚到不重置已填的表单
+  }, [open, editing, template]);
+
+  const dirty = JSON.stringify(form) !== initial.current;
+  const close = async () => {
+    if (busy) return;
+    if (dirty && !(await confirm({
+      title: t('dialog.discardTitle'), description: t('dialog.discardDescription'),
+      confirmText: t('dialog.discardConfirm'), confirmVariant: 'destructive',
+    }))) return;
+    onOpenChange(false);
+  };
+  const guard = (event: Event) => {
+    event.preventDefault();
+    void close();
+  };
+
+  const pickTemplate = (tpl: Template) => {
+    setForm((f) => fromTemplate(tpl, f));
+    setEditorKey((k) => k + 1);
+    setView('blank');
+  };
+
+  const titleMissing = form.title.trim() === '';
+  const assigneeMissing = form.assignee === '';
+  const scheduleMissing = !editing && form.kind === 'schedule' && !form.schedule.cron.trim();
+
+  const submit = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (busy) return;
+    if (titleMissing || assigneeMissing || scheduleMissing) {
+      setShowErrors(true);
       return;
     }
-    setTitle(template ? t(`templates.${template.id}.title`) : '');
-    setRunbook(template ? t(`templates.${template.id}.prompt`) : '');
-    setAssignee('');
-    setProjectId('');
-    setMode('create_issue');
-    setTitleTemplate('');
-    setSubscribers([]);
-    setKind('schedule');
-    setSchedule({ cron: template?.cron ?? '0 9 * * *', timezone: localTimezone() });
-  }, [open, editing, template, t]);
-
-  const invocable = data.employees.filter((e) => e.can_invoke !== false);
-  const canSubmit = !busy && title.trim() !== '' && assignee !== '' && (editing || kind === 'webhook' || schedule.cron.trim());
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!canSubmit) return;
-    const [assigneeType, assigneeId] = assignee.split(':');
+    const [assigneeType, assigneeId] = form.assignee.split(':');
     const body: Record<string, unknown> = {
-      title: title.trim(), description: runbook, assignee_type: assigneeType, assignee_id: assigneeId,
-      project_id: projectId || null, execution_mode: mode, issue_title_template: titleTemplate,
-      subscriber_ids: subscribers,
+      title: form.title.trim(), description: form.runbook, assignee_type: assigneeType, assignee_id: assigneeId,
+      project_id: form.projectId || null, execution_mode: form.mode, issue_title_template: form.titleTemplate,
+      subscriber_ids: form.subscribers,
     };
     setBusy(true);
     setError('');
@@ -123,9 +234,9 @@ export function AutopilotDialog({
       if (editing) {
         saved = await teamApi.patch<Autopilot>(autopilotPath(editing.id), body);
       } else {
-        body.triggers = [kind === 'schedule'
-          ? { kind, cron_expression: schedule.cron.trim(), timezone: schedule.timezone.trim() }
-          : { kind }];
+        body.triggers = [form.kind === 'schedule'
+          ? { kind: form.kind, cron_expression: form.schedule.cron.trim(), timezone: form.schedule.timezone.trim() }
+          : { kind: form.kind }];
         saved = await teamApi.post<Autopilot>(autopilotsPath(spaceId), body);
         rememberTokens(saved.triggers);
       }
@@ -138,111 +249,198 @@ export function AutopilotDialog({
     }
   };
 
+  const [aType, aId] = form.assignee ? form.assignee.split(':') : ['', ''];
+  const assigneeName = aType === 'squad'
+    ? data.squads.find((s) => s.id === aId)?.name
+    : data.employees.find((e) => e.id === aId)?.name ?? (editing ? editing.assignee_name : undefined);
+  const employeeAvatar = (e: TeamEmployeeLite) => <EmployeeAvatar avatar={e.avatar || ''} name={e.name} size={16} />;
+  const assigneeOptions = [
+    ...invocable.map((e) => ({ value: `employee:${e.id}`, label: e.name, group: t('dialog.employees'), icon: employeeAvatar(e) })),
+    ...data.squads.map((s) => ({ value: `squad:${s.id}`, label: s.name, group: t('dialog.squads'),
+      icon: <ActorAvatar name={s.name} type="squad" /> })),
+  ];
+  const selectedEmployee = aType === 'employee' ? data.employees.find((e) => e.id === aId) : undefined;
+  const project = data.projects.find((p) => p.id === form.projectId);
+  const memberName = (m: SpaceMember) => m.display_name || m.username;
+  const subscribed = data.members.filter((m) => form.subscribers.includes(m.user_id));
+  const formId = 'team-autopilot-form';
+
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root open={open} onOpenChange={(v) => (v ? onOpenChange(true) : void close())}>
       <Dialog.Portal>
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
         <Dialog.Content
-          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[calc(100vh-48px)] w-[640px] max-w-[calc(100vw-32px)] flex-col p-5"
+          aria-describedby={undefined}
+          onEscapeKeyDown={guard}
+          onPointerDownOutside={guard}
+          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-[min(750px,calc(100vh-48px))] w-[1070px] max-w-[calc(100vw-32px)] flex-col overflow-hidden"
           style={WINDOW_NO_DRAG_STYLE}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit();
+          }}
         >
-          <Dialog.Title className="text-lg font-medium">{editing ? t('dialog.editTitle') : t('dialog.createTitle')}</Dialog.Title>
-          <Dialog.Description className="mt-1 text-13 text-muted-foreground">{t('dialog.subtitle')}</Dialog.Description>
-          <form className="mt-4 flex min-h-0 flex-col gap-4 overflow-auto pr-1" onSubmit={submit}>
-            <FormField label={t('dialog.name')}>
-              {(control) => (
-                <Input {...control} autoFocus value={title} maxLength={256} placeholder={t('dialog.namePlaceholder')}
-                  onChange={setTitle} />
-              )}
-            </FormField>
-            <FormField label={t('dialog.runbook')} hint={t('dialog.runbookHint')}>
-              {(control) => (
-                <Textarea {...control} rows={8} value={runbook} placeholder={t('dialog.runbookPlaceholder')}
-                  onChange={setRunbook} />
-              )}
-            </FormField>
-            <div className="grid grid-cols-2 gap-3">
-              <FormField label={t('dialog.assignee')}>
-                {(control) => (
-                  <select id={control.id} aria-describedby={control['aria-describedby']} className={selectCls}
-                    value={assignee} onChange={(e) => setAssignee(e.target.value)}>
-                    <option value="">{t('dialog.assigneePlaceholder')}</option>
-                    {invocable.length > 0 && (
-                      <optgroup label={t('dialog.employees')}>
-                        {invocable.map((e) => <option key={e.id} value={`employee:${e.id}`}>{e.name}</option>)}
-                      </optgroup>
-                    )}
-                    {data.squads.length > 0 && (
-                      <optgroup label={t('dialog.squads')}>
-                        {data.squads.map((s) => <option key={s.id} value={`squad:${s.id}`}>{s.name}</option>)}
-                      </optgroup>
-                    )}
-                  </select>
-                )}
-              </FormField>
-              <FormField label={t('dialog.project')}>
-                {(control) => (
-                  <select id={control.id} aria-describedby={control['aria-describedby']} className={selectCls}
-                    value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-                    <option value="">{t('dialog.noProject')}</option>
-                    {data.projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
-                  </select>
-                )}
-              </FormField>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <span className="text-13 font-medium">{t('dialog.outputMode')}</span>
-              <SegmentedControl aria-label={t('dialog.outputMode')} value={mode} onValueChange={setMode}
-                className="self-start" options={[
-                  { value: 'create_issue', label: t('mode.create_issue') },
-                  { value: 'run_only', label: t('mode.run_only') },
-                ]} />
-              <span className="text-12 text-muted-foreground">{t(`dialog.modeHint.${mode}`)}</span>
-            </div>
-            {mode === 'create_issue' && (
-              <FormField label={t('dialog.titleTemplate')} hint={t('dialog.titleTemplateHint')}>
-                {(control) => (
-                  <Input {...control} value={titleTemplate} maxLength={256} placeholder={t('dialog.titleTemplatePlaceholder')}
-                    onChange={setTitleTemplate} />
-                )}
-              </FormField>
+          <header className="flex shrink-0 items-center gap-2 border-b border-[var(--border-default)] py-2.5 pl-5 pr-3 text-13">
+            <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--surface-chip)]">
+              <Zap size={13} className="text-[var(--text-primary)]" />
+            </span>
+            <Dialog.Title className="shrink-0 font-medium text-[var(--msg-assistant-text)]">
+              {editing ? t('dialog.editTitle') : t('dialog.createTitle')}
+            </Dialog.Title>
+            <span className="min-w-0 truncate text-[var(--cmd-palette-item-meta)]">· {t('dialog.subtitle')}</span>
+            {data.spaceName && (
+              <>
+                <ChevronRight size={13} className="shrink-0 text-[var(--text-tertiary)]" />
+                <span className="min-w-0 truncate text-[var(--cmd-palette-item-meta)]">{data.spaceName}</span>
+              </>
             )}
-            <fieldset className="flex flex-col gap-1.5">
-              <legend className="mb-1 text-13 font-medium">{t('dialog.subscribers')}</legend>
-              <span className="text-12 text-muted-foreground">{t('dialog.subscribersHint')}</span>
-              <div className="flex max-h-28 flex-wrap gap-x-4 gap-y-1 overflow-auto">
-                {data.members.map((m) => (
-                  <label key={m.user_id} className="flex items-center gap-1.5 text-13">
-                    <input type="checkbox" checked={subscribers.includes(m.user_id)}
-                      onChange={(e) => setSubscribers((cur) => e.target.checked
-                        ? [...cur, m.user_id] : cur.filter((x) => x !== m.user_id))} />
-                    {m.display_name || m.username}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
+            <span className="flex-1" />
             {!editing && (
-              <div className="flex flex-col gap-2">
-                <span className="text-13 font-medium">{t('dialog.trigger')}</span>
-                <SegmentedControl aria-label={t('dialog.trigger')} value={kind} onValueChange={setKind}
-                  className="self-start" options={[
-                    { value: 'schedule', label: t('triggerKind.schedule') },
-                    { value: 'webhook', label: t('triggerKind.webhook') },
-                  ]} />
-                {kind === 'schedule'
-                  ? <ScheduleEditor spaceId={spaceId} value={schedule} onChange={setSchedule} />
-                  : <p className="text-12 text-muted-foreground">{t('dialog.webhookHint')}</p>}
-              </div>
+              <SegmentedControl aria-label={t('dialog.start')} value={view} onValueChange={setView} className="shrink-0"
+                options={[{ value: 'blank', label: t('dialog.blank') }, { value: 'templates', label: t('dialog.fromTemplate') }]} />
             )}
-            {error && <p className="text-13 text-[var(--error-fg)]" role="alert">{error}</p>}
-            <div className="flex items-center justify-end gap-2">
-              {!editing && <span className="mr-auto text-12 text-muted-foreground">{t('dialog.autoRunHint')}</span>}
-              <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
-              <Button type="submit" variant="primary" disabled={!canSubmit} loading={busy}>
-                {editing ? t('common.save') : t('dialog.create')}
-              </Button>
+            <button type="button" aria-label={t('dialog.close')} className={DIALOG_ICON_BUTTON} onClick={() => void close()}>
+              <X size={16} />
+            </button>
+          </header>
+
+          {view === 'templates' ? (
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+              <p className="mb-3 text-13 text-muted-foreground">{t('dialog.templateHint')}</p>
+              <TemplateGrid onPick={pickTemplate} />
             </div>
-          </form>
+          ) : (
+            <form id={formId} noValidate onSubmit={submit}
+              className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden">
+              <div className="flex min-h-0 min-w-0 flex-none flex-col border-b border-[var(--border-default)] md:flex-1 md:border-b-0 md:border-r">
+                <div className="shrink-0 px-6 pb-3 pt-5">
+                  <input autoFocus aria-label={t('dialog.name')} value={form.title} maxLength={256}
+                    placeholder={t('dialog.namePlaceholder')} onChange={(e) => set('title', e.target.value)}
+                    className="w-full bg-transparent text-[22px] font-semibold leading-tight text-[var(--msg-assistant-text)] outline-none placeholder:text-[var(--text-placeholder)]" />
+                  {showErrors && titleMissing && (
+                    <p role="alert" className="mt-1.5 text-12 text-[var(--error-fg)]">{t('dialog.titleRequired')}</p>
+                  )}
+                </div>
+                <div className="shrink-0 px-6">
+                  <SectionLabel hint={t('dialog.runbookHint')}>{t('dialog.runbook')}</SectionLabel>
+                </div>
+                <div className="flex min-h-[220px] flex-1 flex-col px-6 pb-6">
+                  <div role="group" aria-label={t('dialog.runbook')}
+                    className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] px-4 py-3 focus-within:border-[var(--settings-source-meta)]">
+                    <Suspense fallback={<div className="min-h-[180px]" />}>
+                      <CommentEditor key={editorKey} lists initial={form.runbook} label={t('dialog.runbookPlaceholder')}
+                        className="min-h-[180px]" onChange={(md) => set('runbook', md)} onTrigger={() => {}} onKeyDown={() => false} />
+                    </Suspense>
+                  </div>
+                </div>
+              </div>
+
+              <aside className="flex w-full shrink-0 flex-col gap-5 bg-[var(--surface-hover-soft)] px-5 py-5 md:w-[340px] md:overflow-y-auto lg:w-[380px]">
+                <div>
+                  <SectionLabel>{t('dialog.assignee')}</SectionLabel>
+                  <OptionsPicker ariaLabel={t('dialog.assignee')} options={assigneeOptions} selected={[form.assignee]}
+                    width="w-72" onSelect={(v) => set('assignee', v)}
+                    trigger={
+                      <ChipButton variant="pill" className="max-w-full" active={!!form.assignee}
+                        icon={aType === 'squad' ? <ActorAvatar name={assigneeName ?? ''} type="squad" />
+                          : selectedEmployee ? employeeAvatar(selectedEmployee) : undefined}
+                        label={assigneeName || t('dialog.assigneePlaceholder')} />
+                    } />
+                  {showErrors && assigneeMissing && (
+                    <p role="alert" className="mt-1.5 text-12 text-[var(--error-fg)]">{t('dialog.assigneeRequired')}</p>
+                  )}
+                </div>
+
+                <div>
+                  <SectionLabel>{t('dialog.project')}</SectionLabel>
+                  <OptionsPicker ariaLabel={t('dialog.project')} width="w-72" selected={[form.projectId || 'none']}
+                    options={[{ value: 'none', label: t('dialog.noProject') }, ...data.projects.map((p) => ({ value: p.id, label: p.title }))]}
+                    onSelect={(v) => set('projectId', v === 'none' ? '' : v)}
+                    trigger={<ChipButton variant="pill" className="max-w-full" active={!!project} icon={<FolderKanban size={13} />}
+                      label={project?.title ?? t('dialog.noProject')} />} />
+                </div>
+
+                <div>
+                  <SectionLabel>{t('dialog.outputMode')}</SectionLabel>
+                  <SegmentedControl aria-label={t('dialog.outputMode')} value={form.mode} onValueChange={(v) => set('mode', v)}
+                    fullWidth options={[
+                      { value: 'create_issue', label: t('mode.create_issue') },
+                      { value: 'run_only', label: t('mode.run_only') },
+                    ]} />
+                  <p className="mt-1.5 text-12 text-muted-foreground">{t(`dialog.modeHint.${form.mode}`)}</p>
+                </div>
+
+                {form.mode === 'create_issue' && (
+                  <>
+                    <div>
+                      <SectionLabel hint={t('dialog.titleTemplateHint')}>{t('dialog.titleTemplate')}</SectionLabel>
+                      <Input size="sm" aria-label={t('dialog.titleTemplate')} value={form.titleTemplate} maxLength={256}
+                        placeholder={t('dialog.titleTemplatePlaceholder')} onChange={(v) => set('titleTemplate', v)} />
+                    </div>
+                    <div>
+                      <SectionLabel hint={t('dialog.subscribersHint')}>{t('dialog.subscribers')}</SectionLabel>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {subscribed.map((m) => (
+                          <span key={m.user_id}
+                            className="inline-flex h-7 items-center gap-1.5 rounded-full bg-[var(--chat-input-chip-bg)] pl-1.5 pr-1 text-12">
+                            <ActorAvatar name={memberName(m)} />
+                            {memberName(m)}
+                            <button type="button" aria-label={t('dialog.removeSubscriber', { name: memberName(m) })}
+                              className="rounded-full p-0.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
+                              onClick={() => set('subscribers', form.subscribers.filter((x) => x !== m.user_id))}>
+                              <X size={12} />
+                            </button>
+                          </span>
+                        ))}
+                        <OptionsPicker ariaLabel={t('dialog.addSubscriber')} multiple width="w-64"
+                          selected={form.subscribers}
+                          options={data.members.map((m) => ({ value: m.user_id, label: memberName(m), icon: <ActorAvatar name={memberName(m)} /> }))}
+                          onSelect={(id) => set('subscribers', form.subscribers.includes(id)
+                            ? form.subscribers.filter((x) => x !== id) : [...form.subscribers, id])}
+                          trigger={
+                            <button type="button"
+                              className="inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-[var(--cmd-palette-border)] px-2.5 text-12 text-[var(--cmd-palette-item-meta)] hover:text-[var(--msg-assistant-text)]">
+                              <Plus size={12} />{t('dialog.addSubscriber')}
+                            </button>
+                          } />
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {!editing && (
+                  <div className="flex flex-col gap-4">
+                    <div>
+                      <SectionLabel>{t('dialog.trigger')}</SectionLabel>
+                      <SegmentedControl aria-label={t('dialog.trigger')} value={form.kind} onValueChange={(v) => set('kind', v)}
+                        fullWidth options={[
+                          { value: 'schedule', label: t('triggerKind.schedule') },
+                          { value: 'webhook', label: t('triggerKind.webhook') },
+                        ]} />
+                    </div>
+                    {form.kind === 'schedule'
+                      ? <ScheduleEditor spaceId={spaceId} value={form.schedule} onChange={(v) => set('schedule', v)} />
+                      : <p className="rounded-xl bg-[var(--surface-elevated)] px-3 py-2 text-12 text-muted-foreground">{t('dialog.webhookHint')}</p>}
+                  </div>
+                )}
+              </aside>
+            </form>
+          )}
+
+          <footer className="flex shrink-0 items-center gap-2 border-t border-[var(--border-default)] px-5 py-3">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 text-12 text-muted-foreground">
+              {!editing && form.kind === 'schedule' && (
+                <>
+                  <Zap size={13} className="shrink-0 text-[var(--warning-fg)]" />
+                  <span className="truncate">{t('dialog.autoRunHint')}</span>
+                </>
+              )}
+            </div>
+            {error && <span role="alert" className="min-w-0 truncate text-12 text-[var(--error-fg)]">{error}</span>}
+            <Button type="button" variant="secondary" size="md" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
+            <Button type="submit" form={formId} variant="cta" size="md" loading={busy} disabled={view === 'templates'}>
+              {editing ? t('common.save') : t('dialog.create')}
+            </Button>
+          </footer>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
