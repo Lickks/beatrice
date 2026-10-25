@@ -178,7 +178,7 @@ export function ViewBar({
         </Button>
       )}
       {(!active || dirty) && (
-        <Button variant="secondary" size="xs" onClick={() => setSaving(true)}>
+        <Button variant="secondary" tone="quiet" size="xs" compact onClick={() => setSaving(true)}>
           {active ? t('saveAs') : t('saveView')}
         </Button>
       )}

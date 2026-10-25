@@ -11,7 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../issues/catalog';
-import { useStatusLabel } from '../issues/pickers';
+import { ActorAvatar, useStatusLabel } from '../issues/pickers';
 import type { PropertyType, TeamProperty } from '../issues/types';
 import type { PropertyFilterOp, PropertyFilterValue } from '../issues/useIssues';
 import { propertyText } from './display';
@@ -284,13 +284,38 @@ export function DateFilterMenu({
   );
 }
 
-export function WorkingToggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+/**
+ * 「有数字员工在工作」快捷筛选；有员工正在跑时换成头像 + 「N 个数字员工在工作」（照 Multica workspace-agent-working-chip）。
+ */
+export function WorkingToggle({
+  on,
+  onChange,
+  employees = [],
+}: {
+  on: boolean;
+  onChange: (v: boolean) => void;
+  employees?: { id: string; name: string }[];
+}) {
   const { t } = useTranslation('teamIssueViews');
+  const busy = employees.length > 0;
   return (
-    <button type="button" aria-pressed={on} onClick={() => onChange(!on)}>
-      <span className={chipClass(on)}>
-        <Bot className="h-3 w-3" />
-        {t('filter.working')}
+    <button
+      type="button"
+      aria-pressed={on}
+      title={busy ? employees.map((e) => e.name).join('、') : undefined}
+      onClick={() => onChange(!on)}
+    >
+      <span className={cn(chipClass(on), busy && !on && 'border-solid')}>
+        {busy ? (
+          <span className="flex -space-x-1" aria-hidden>
+            {employees.slice(0, 3).map((e) => (
+              <ActorAvatar key={e.id} name={e.name} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
+            ))}
+          </span>
+        ) : (
+          <Bot className="h-3 w-3" />
+        )}
+        {busy ? t('filter.workingCount', { count: employees.length }) : t('filter.working')}
       </span>
     </button>
   );
@@ -302,11 +327,14 @@ export function FilterChipsBar({
   onChange,
   working,
   onWorking,
+  onClearAll,
 }: {
   filters: ViewFilters;
   onChange: (f: ViewFilters) => void;
   working: boolean;
   onWorking: (v: boolean) => void;
+  /** 给了就在末尾放「清除筛选」 */
+  onClearAll?: () => void;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const ti = useTranslation('teamIssues').t;
@@ -408,6 +436,15 @@ export function FilterChipsBar({
         return chip(dim, label, text, () => onChange(clearDimension(filters, dim)));
       })}
       {working && chip('working', t('filter.working'), '', () => onWorking(false))}
+      {onClearAll && (
+        <button
+          type="button"
+          className="h-6 rounded-full px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          onClick={onClearAll}
+        >
+          {ti('filter.reset')}
+        </button>
+      )}
     </div>
   );
 }

@@ -2,7 +2,7 @@
  * 任务列表数据：`useIssues(spaceId, filters)`，收到 `issue:*` / `issue_labels:changed` / `reset` 时重取。
  * `scope` 给了就走「我的任务」接口（assigned / created / involved）。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { qs, teamApi } from '../api';
 import { useTeamEvents } from '../events';
@@ -154,4 +154,54 @@ export function useIssues(
   }, []);
 
   return { issues, total, loading, error, refresh, patchLocal };
+}
+
+/** 正在干活的数字员工：任务 id → 在跑的员工名字，外加在跑的员工（去重）。 */
+export interface WorkingRuns {
+  byIssue: Map<string, string[]>;
+  employees: { id: string; name: string }[];
+}
+
+interface RunningRun {
+  issue_id: string | null;
+  employee_id: string;
+  employee_name: string;
+}
+
+/**
+ * 团队空间里 status=running 的运行（照 Multica：只算 running，排队 / 已派发不算，和 `working=true` 筛选同口径）。
+ * 收到 `run:*` / `reset` 时重取（300ms 内合并）。
+ */
+export function useWorkingRuns(spaceId: string): WorkingRuns {
+  const [runs, setRuns] = useState<RunningRun[]>([]);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const load = useCallback(() => {
+    if (!spaceId) return;
+    teamApi
+      .get<RunningRun[]>(`/team/v1/spaces/${spaceId}/runs?status=running&limit=500`)
+      .then((r) => setRuns(Array.isArray(r) ? r : []))
+      .catch(() => setRuns([]));
+  }, [spaceId]);
+  useEffect(load, [load]);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+  useTeamEvents((e) => {
+    if (e.space_id && e.space_id !== spaceId) return;
+    if (e.type !== 'reset' && !e.type.startsWith('run:')) return;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(load, 300);
+  });
+  return useMemo(() => {
+    const byIssue = new Map<string, string[]>();
+    const employees = new Map<string, string>();
+    for (const r of runs) {
+      employees.set(r.employee_id, r.employee_name);
+      if (!r.issue_id) continue;
+      const names = byIssue.get(r.issue_id) ?? [];
+      if (!names.includes(r.employee_name)) names.push(r.employee_name);
+      byIssue.set(r.issue_id, names);
+    }
+    return { byIssue, employees: [...employees].map(([id, name]) => ({ id, name })) };
+  }, [runs]);
 }

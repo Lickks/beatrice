@@ -1,8 +1,9 @@
 /**
  * 「显示」菜单（照 Multica issues-header 的 display 面板 + hidden-columns-panel）：
- * 看板分组、表格分组与层级、显示子任务、卡片属性（看板 / 列表 / 泳道）、隐藏的状态列、表格列、泳道分组。
+ * 分组（列表 / 看板共用）、表格分组与层级、泳道分组、排序（字段 + 方向）、显示子任务、卡片属性（看板 / 列表 / 泳道）、
+ * 隐藏的状态列、表格列。
  */
-import { SlidersVertical } from 'lucide-react';
+import { ChevronDown, SlidersVertical } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -11,8 +12,9 @@ import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
-import { useStatusLabel } from '../issues/pickers';
+import { OptionsPicker, useStatusLabel } from '../issues/pickers';
 import type { TeamStatus } from '../issues/types';
+import type { IssueSort } from '../issues/useIssues';
 import { useColumnLabel } from './IssueTableView';
 import {
   CARD_PROPS,
@@ -24,6 +26,8 @@ import {
   type ViewConfig,
 } from './viewConfig';
 import type { BoardGrouping } from '../issues/IssueViews';
+
+const SORTS: IssueSort[] = ['position', 'priority', 'status', 'created_at', 'updated_at', 'due_date', 'start_date', 'title'];
 
 function Check({
   checked,
@@ -97,8 +101,11 @@ export function DisplayMenu({
   columns: TeamStatus[];
 }) {
   const { t } = useTranslation('teamIssueViews');
+  const ti = useTranslation('teamIssues').t;
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
+  const sortLabel = (s: string) =>
+    s.startsWith('property:') ? (catalog.properties.find((p) => `property:${p.id}` === s)?.name ?? s) : ti(`sort.${s}`);
   const columnLabel = useColumnLabel();
   const cards = config.mode === 'board' || config.mode === 'list' || config.mode === 'swimlane';
   const allColumns: TableColumn[] = [
@@ -122,7 +129,7 @@ export function DisplayMenu({
         className="z-[10001] max-h-[70vh] w-72 overflow-auto p-1"
         aria-label={t('display.label')}
       >
-        {config.mode === 'board' && (
+        {(config.mode === 'board' || config.mode === 'list') && (
           <Section title={t('display.grouping')}>
             {/* 照 Multica：状态 / 负责人 / 项目，外加单选属性 */}
             <Radios<BoardGrouping>
@@ -193,6 +200,41 @@ export function DisplayMenu({
             </div>
           </Section>
         )}
+        <Section title={ti('sort.label')}>
+          <div className="flex items-center gap-1 px-2 py-1">
+            <OptionsPicker
+              searchable={false}
+              align="start"
+              ariaLabel={ti('sort.label')}
+              options={[
+                // 手动排序只在按状态分组时有（照 Multica sortOptionsForView）
+                ...SORTS.filter((s) => s !== 'position' || config.grouping === 'status').map((s) => ({ value: s, label: ti(`sort.${s}`) })),
+                ...catalog.properties.map((p) => ({ value: `property:${p.id}`, label: p.name, group: t('sort.properties') })),
+              ]}
+              selected={[config.sort]}
+              onSelect={(v) => onConfig({ sort: v as IssueSort })}
+              trigger={
+                <button
+                  type="button"
+                  className="flex h-7 min-w-0 flex-1 items-center justify-between gap-1 rounded-md border border-[var(--border-default)] px-2 text-xs hover:bg-[var(--surface-hover)]"
+                >
+                  <span className="truncate">{sortLabel(config.sort)}</span>
+                  <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-tertiary)]" />
+                </button>
+              }
+            />
+            {config.sort !== 'position' && (
+              <button
+                type="button"
+                aria-label={ti('sort.direction')}
+                className="h-7 shrink-0 rounded-md border border-[var(--border-default)] px-2 text-xs hover:bg-[var(--surface-hover)]"
+                onClick={() => onConfig({ direction: config.direction === 'desc' ? 'asc' : 'desc' })}
+              >
+                {ti(`sort.${config.direction}`)}
+              </button>
+            )}
+          </div>
+        </Section>
         <Check
           checked={config.show_sub_issues}
           onChange={() => onConfig({ show_sub_issues: !config.show_sub_issues })}
