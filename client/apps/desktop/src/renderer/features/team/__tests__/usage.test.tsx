@@ -100,7 +100,7 @@ describe('IssueUsageSection', () => {
     });
     render(<IssueUsageSection issueId="i1" />);
     expect(await screen.findByText('$0.75')).toBeTruthy();
-    expect(screen.queryByText(/issue.unpriced/)).toBeNull();
+    expect(screen.getByText('$0.75').getAttribute('title')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /issue.title/ }));
     const list = screen.getByRole('list', { name: 'issue.runs' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(3);
@@ -110,7 +110,7 @@ describe('IssueUsageSection', () => {
 });
 
 describe('IssueUsageSection unpriced models', () => {
-  it('says which models have no price on file', async () => {
+  it('says which models have no price on file in the cost tooltip', async () => {
     api.get.mockResolvedValue({
       issue_id: 'i1',
       totals: { ...totals({ run_count: 1, input_tokens: 500 }), all_run_count: 1 },
@@ -120,7 +120,8 @@ describe('IssueUsageSection unpriced models', () => {
       unpriced_models: ['gw-a', 'gw-b'],
     });
     render(<IssueUsageSection issueId="i1" />);
-    expect(await screen.findByText('issue.unpriced{"models":"gw-a, gw-b"}')).toBeTruthy();
+    const cost = await screen.findByText('$0.00');
+    expect(cost.getAttribute('title')).toBe('issue.unpriced{"models":"gw-a, gw-b"}');
   });
 });
 

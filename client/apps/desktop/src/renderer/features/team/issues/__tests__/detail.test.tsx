@@ -40,7 +40,7 @@ import { TeamApiError } from '../../api';
 import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { mentionQueryAt } from '../../comments/CommentEditor';
 import { CommentComposer, linkIssueRefs } from '../detail/CommentComposer';
-import { buildTranscript, ExecutionLog, FailedRunBanner, latestFailedRun, RunTranscriptDialog } from '../detail/ExecutionLog';
+import { buildTranscript, ExecutionLog, FailedRunBanner, latestFailedRun, RunTranscriptDialog, summarizeTeamResult } from '../detail/ExecutionLog';
 import { mergeHandoffs, Timeline } from '../detail/Timeline';
 import { displayMentions, parseMentions } from '../mentions';
 import type { TeamComment, TeamIssue, TeamRun, TeamRunMessage, TimelineEntry } from '../types';
@@ -432,5 +432,31 @@ describe('run transcript', () => {
     );
     expect(document.querySelector('[data-failed-run="bad"]')?.textContent).toContain('failedBanner|Eve|failure.timeout');
     expect(document.querySelector('[data-run-id="bad"]')).toBeTruthy();
+  });
+});
+
+describe('run log layout', () => {
+  it('shows the latest run flat, keeps older ones under the history toggle, and says "hide" once open', () => {
+    render(
+      <ExecutionLog
+        runs={[
+          run({ id: 'old', status: 'completed', created_at: '2026-10-24T08:00:00Z' }),
+          run({ id: 'new', status: 'completed', created_at: '2026-10-24T09:00:00Z' }),
+        ]}
+        onChanged={() => {}}
+      />,
+    );
+    expect(document.querySelector('[data-run-id="new"]')).toBeTruthy();
+    expect(document.querySelector('[data-run-id="old"]')).toBeNull();
+    fireEvent.click(screen.getByText('history|1'));
+    expect(document.querySelector('[data-run-id="old"]')).toBeTruthy();
+    expect(screen.getByText('hideHistory')).toBeTruthy();
+  });
+
+  it('turns a team tool result into one readable line', () => {
+    expect(summarizeTeamResult('{"id":"tcmt_504e1234567890abcdef","author_id":"x","revision":1}', ft)).toBe('teamTool.result.done');
+    expect(summarizeTeamResult('{"ok":true,"data":{"issues":[{},{}]}}', ft)).toBe('teamTool.result.list');
+    expect(summarizeTeamResult('{"ok":false,"error":"nope"}', ft)).toBe('teamTool.result.failed');
+    expect(summarizeTeamResult('plain text', ft)).toBe('plain text');
   });
 });

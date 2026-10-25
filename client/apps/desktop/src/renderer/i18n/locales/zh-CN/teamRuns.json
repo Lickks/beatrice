@@ -151,6 +151,16 @@
       "skills": "技能",
       "attachment": "附件",
       "repo": "仓库"
+    },
+    "result": {
+      "done": "完成 · {{key}}",
+      "list": "返回 {{count}} 条",
+      "ok": "完成",
+      "failed": "失败：{{error}}"
     }
-  }
+  },
+  "hideHistory": "收起历史运行",
+  "rawData": "查看原始数据",
+  "eventIndex": "第 {{n}} 个事件",
+  "failedTag": "运行失败"
 }

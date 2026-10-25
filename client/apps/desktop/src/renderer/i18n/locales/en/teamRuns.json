@@ -151,6 +151,16 @@
       "skills": "skills",
       "attachment": "attachment",
       "repo": "repository"
+    },
+    "result": {
+      "done": "Done · {{key}}",
+      "list": "Returned {{count}}",
+      "ok": "Done",
+      "failed": "Failed: {{error}}"
     }
-  }
+  },
+  "hideHistory": "Hide past runs",
+  "rawData": "Raw data",
+  "eventIndex": "Event {{n}}",
+  "failedTag": "Run failed"
 }

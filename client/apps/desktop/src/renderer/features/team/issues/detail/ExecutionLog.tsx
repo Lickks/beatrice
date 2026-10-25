@@ -10,7 +10,7 @@
  * 文字走 TeamMarkdown。失败运行顶部只放一个错误块（原因、处理建议、重试），事件里同一段报错不再重复。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { AlertCircle, ArrowDownUp, ChevronDown, ChevronRight, Copy, ListFilter, RotateCcw, ScrollText, Square, X } from 'lucide-react';
+import { ArrowDownUp, ChevronDown, ChevronRight, Copy, ListFilter, RotateCcw, ScrollText, Square, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -18,6 +18,7 @@ import type { TFunction } from 'i18next';
 import { AgentActionRow } from '@/components/chat/AgentActionRow';
 import { ThinkingCard } from '@/components/chat/ThinkingCard';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import {
   DropdownMenu,
@@ -25,6 +26,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { ErrorNotice } from '@/components/ui/error-notice';
 import type { ChatMessage } from '@/lib/makerChatStore';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { toast } from '@/lib/toast';
@@ -84,6 +86,14 @@ function useRunAction(onChanged: () => void) {
 
 const LINK_BUTTON = 'flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 hover:bg-[var(--surface-hover)]';
 
+/** 运行耗时（还在跑的算到现在；没开始的不算） */
+function runDuration(run: TeamRun): number | null {
+  const start = Date.parse(run.started_at ?? '');
+  if (Number.isNaN(start)) return null;
+  const end = run.completed_at ? Date.parse(run.completed_at) : Date.now();
+  return Number.isNaN(end) ? null : Math.max(0, end - start);
+}
+
 function RunRow({
   run,
   onTranscript,
@@ -94,12 +104,14 @@ function RunRow({
   onChanged: () => void;
 }) {
   const { t, i18n } = useTranslation('teamRuns');
+  const { t: tc } = useTranslation();
   const dialog = useOptionalConfirmDialog();
   const failure = useFailure();
   const { error, call } = useRunAction(onChanged);
   const active = isActiveRun(run);
   const retryable = run.status === 'failed' || run.status === 'cancelled';
   const failed = run.status === 'failed' ? failure(run.failure_reason) : null;
+  const took = runDuration(run);
   return (
     <div className="group py-1.5" data-run-id={run.id} data-run-status={run.status}>
       <div className="flex items-center gap-2 text-xs">
@@ -117,17 +129,18 @@ function RunRow({
           {t(`status.${run.status}`, { defaultValue: run.status })}
         </span>
       </div>
-      {/* 失败原因单独一行，不和时间、操作按钮挤在一起折行 */}
+      {/* 时间、失败原因、操作各占一行，窄栏里也不在词中间折行 */}
+      <div className="truncate pl-6 text-xs text-[var(--text-secondary)]">
+        {when(run, i18n.language)}
+        {took != null && ` · ${t('meta.took', { duration: formatSessionDuration(took, tc) })}`}
+        {run.status === 'cancelled' && run.cancelled_by_name ? ` · ${t('cancelledBy', { name: run.cancelled_by_name })}` : ''}
+      </div>
       {failed && (
-        <div className="pl-6 text-xs text-[var(--error-fg)]" title={`${failed.label}（${failed.code}）`}>
+        <div className="pl-6 text-xs text-[var(--error-fg)]" title={failed.code}>
           {failed.label}
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-x-1 pl-6 text-xs text-[var(--text-secondary)]">
-        <span className="min-w-0 flex-1 truncate">
-          {when(run, i18n.language)}
-          {run.status === 'cancelled' && run.cancelled_by_name ? ` · ${t('cancelledBy', { name: run.cancelled_by_name })}` : ''}
-        </span>
+      <div className="-ml-1 flex flex-wrap items-center gap-x-1 pl-6 text-xs text-[var(--text-secondary)]">
         {active && (
           <button
             type="button"
@@ -150,49 +163,52 @@ function RunRow({
             {t('stop')}
           </button>
         )}
+        <button type="button" aria-label={t('transcript')} className={LINK_BUTTON} onClick={() => onTranscript(run)}>
+          <ScrollText className="h-3 w-3" />
+          {t('transcript')}
+        </button>
         {retryable && (
           <button type="button" aria-label={t('retry')} className={LINK_BUTTON} onClick={() => void call(`/team/v1/runs/${run.id}/retry`)}>
             <RotateCcw className="h-3 w-3" />
             {t('retry')}
           </button>
         )}
-        <button type="button" aria-label={t('transcript')} className={LINK_BUTTON} onClick={() => onTranscript(run)}>
-          <ScrollText className="h-3 w-3" />
-          {t('transcript')}
-        </button>
       </div>
       {error && <div className="pl-6 text-xs text-[var(--error-fg)]">{error}</div>}
     </div>
   );
 }
 
+const newestFirstOrder = (a: TeamRun, b: TeamRun) => b.created_at.localeCompare(a.created_at);
+
+/**
+ * 进行中的运行和最近一次运行直接平铺（看日志不用先点开），更早的收在「显示历史运行（N）」下，展开后变「收起历史运行」。
+ */
 export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: () => void }) {
   const { t } = useTranslation('teamRuns');
-  const failedLast = Boolean(latestFailedRun(runs));
-  const [showHistory, setShowHistory] = useState(failedLast);
+  const [showHistory, setShowHistory] = useState(false);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
-  // 最近一次运行刚失败时把历史展开（之后用户收起就不再强制）
-  useEffect(() => {
-    if (failedLast) setShowHistory(true);
-  }, [failedLast]);
-  const active = runs.filter(isActiveRun);
-  const past = runs.filter((r) => !isActiveRun(r));
+  const active = runs.filter(isActiveRun).sort(newestFirstOrder);
+  const ended = runs.filter((r) => !isActiveRun(r)).sort(newestFirstOrder);
+  const shown = active.length ? active : ended.slice(0, 1);
+  const past = active.length ? ended : ended.slice(1);
   return (
     <section className="border-t border-[var(--border-default)] px-4 py-3" aria-label={t('title')}>
       <h2 className="mb-1 text-xs font-medium text-[var(--text-secondary)]">{t('title')}</h2>
       {runs.length === 0 && <p className="text-xs text-[var(--text-secondary)]">{t('empty')}</p>}
-      {active.map((r) => (
+      {shown.map((r) => (
         <RunRow key={r.id} run={r} onTranscript={setTranscript} onChanged={onChanged} />
       ))}
       {past.length > 0 && (
         <>
           <button
             type="button"
-            className="flex items-center gap-1 py-1 text-xs text-[var(--text-secondary)] hover:underline"
+            aria-expanded={showHistory}
+            className="flex items-center gap-1 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             onClick={() => setShowHistory((v) => !v)}
           >
             {showHistory ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-            {t('history', { count: past.length })}
+            {showHistory ? t('hideHistory') : t('history', { count: past.length })}
           </button>
           {showHistory && past.map((r) => <RunRow key={r.id} run={r} onTranscript={setTranscript} onChanged={onChanged} />)}
         </>
@@ -202,7 +218,10 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
   );
 }
 
-/** 任务标题下方的红色状态条：最近一次运行失败时显示原因、查看记录、重试 */
+/**
+ * 任务标题下方的失败卡片（和 Solo 输入框上方的错误卡片同一个 ErrorNotice）：原因人话 + 处理建议，
+ * 「查看记录」「重试」，报错原文收在「错误详情」里。
+ */
 export function FailedRunBanner({ runs, onChanged }: { runs: TeamRun[]; onChanged: () => void }) {
   const { t } = useTranslation('teamRuns');
   const failure = useFailure();
@@ -212,27 +231,36 @@ export function FailedRunBanner({ runs, onChanged }: { runs: TeamRun[]; onChange
   if (!run) return null;
   const f = failure(run.failure_reason);
   return (
-    <div
-      role="alert"
-      data-failed-run={run.id}
-      className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-1.5 text-xs text-[var(--error-fg)]"
-    >
-      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-      <span className="min-w-0 flex-1 break-words">
-        {t('failedBanner', { name: run.employee_name, reason: f.label })}
-        <span className="ml-1 font-mono opacity-80">{f.code}</span>
-        {error && <span className="ml-2">{error}</span>}
-      </span>
-      <button type="button" className={LINK_BUTTON} onClick={() => setTranscript(run)}>
-        <ScrollText className="h-3 w-3" />
-        {t('transcript')}
-      </button>
-      <button type="button" className={LINK_BUTTON} onClick={() => void call(`/team/v1/runs/${run.id}/retry`)}>
-        <RotateCcw className="h-3 w-3" />
-        {t('retry')}
-      </button>
+    <>
+      <ErrorNotice
+        role="alert"
+        data-failed-run={run.id}
+        className="mt-2"
+        message={<span title={f.code}>{t('failedBanner', { name: run.employee_name, reason: f.label })}</span>}
+        description={
+          <>
+            {f.hint}
+            {/* 原因码给排查用：放在建议后面、弱化显示（悬停原因也能看到） */}
+            <span className="ml-1 font-mono text-[11px] text-[var(--text-tertiary)]">{f.code}</span>
+            {error && <span className="ml-2 text-[var(--error-fg)]">{error}</span>}
+          </>
+        }
+        details={run.error ?? undefined}
+        actions={
+          <>
+            <Button size="sm" compact tone="quiet" onClick={() => setTranscript(run)}>
+              <ScrollText size={12} />
+              {t('transcript')}
+            </Button>
+            <Button size="sm" compact tone="quiet" onClick={() => void call(`/team/v1/runs/${run.id}/retry`)}>
+              <RotateCcw size={12} />
+              {t('retry')}
+            </Button>
+          </>
+        }
+      />
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onChanged} />
-    </div>
+    </>
   );
 }
 
@@ -250,6 +278,8 @@ export interface TranscriptItem {
   input?: unknown;
   output?: string | null;
   content?: string;
+  /** 团队工具：结果显示人话摘要，原始数据收在「查看原始数据」 */
+  team?: boolean;
 }
 
 const TEAM_CALL_TOOL = new Set(['mcp__beatrice_team__call_tool', 'mcp:beatrice_team:call_tool']);
@@ -281,7 +311,7 @@ export function teamToolLabel(name: string, t: TFunction): string {
  * Codex 的 shell → exec、`server.tool` → `mcp:server:tool`；团队 MCP 的 call_tool 拆开成
  * `mcp__团队__查看任务 UX-16`（行上显示「调用 团队 · 查看任务 UX-16」），输入换成真正的参数。
  */
-export function normalizeTool(tool: string, input: unknown, t: TFunction): { toolName: string; input: unknown } {
+export function normalizeTool(tool: string, input: unknown, t: TFunction): { toolName: string; input: unknown; team?: boolean } {
   let name = tool;
   if (name === 'shell') name = 'exec';
   else if (/^[\w-]+\.[\w.-]+$/.test(name) && !name.startsWith('mcp')) name = `mcp:${name.replace('.', ':')}`;
@@ -292,10 +322,45 @@ export function normalizeTool(tool: string, input: unknown, t: TFunction): { too
     const args = record(inp.args) ?? {};
     const key = KEY_ARGS.map((k) => args[k]).find((v): v is string => typeof v === 'string' && Boolean(v) && !UUID_RE.test(v));
     const label = teamToolLabel(inp.name, t) + (key ? ` ${key.length > 40 ? `${key.slice(0, 40)}…` : key}` : '');
-    return { toolName: `mcp__${server}__${label}`, input: args };
+    return { toolName: `mcp__${server}__${label}`, input: args, team: true };
   }
   return { toolName: name, input };
 }
+
+const shortId = (v: string) => (v.length > 20 ? `${v.slice(0, 12)}…` : v);
+
+/** 团队工具的返回（整条服务端记录的 JSON）→ 一句人话：「完成 · UX-16」「返回 3 条」「失败：…」 */
+export function summarizeTeamResult(output: string, t: TFunction): string {
+  let v: unknown;
+  try {
+    v = JSON.parse(output);
+    // MCP 原样包装：[{type:'text', text:'{...}'}]
+    if (Array.isArray(v) && v.length && v.every((x) => record(x)?.type === 'text')) {
+      v = JSON.parse(v.map((x) => String((x as { text?: unknown }).text ?? '')).join(''));
+    }
+  } catch {
+    return output.length > 200 ? `${output.slice(0, 200)}…` : output;
+  }
+  const o = record(v);
+  if (o?.ok === false) return t('teamTool.result.failed', { error: String(o.error ?? o.code ?? '') });
+  const body = o && 'data' in o ? o.data : v;
+  const b = record(body);
+  const list = Array.isArray(body) ? body : b ? Object.values(b).find(Array.isArray) : undefined;
+  const key = b ? ['identifier', 'title', 'name', 'id'].map((k) => b[k]).find((x): x is string => typeof x === 'string' && Boolean(x)) : undefined;
+  if (key) return t('teamTool.result.done', { key: shortId(key) });
+  if (list) return t('teamTool.result.list', { count: list.length });
+  return t('teamTool.result.ok');
+}
+
+const pretty = (v: unknown) => {
+  if (v == null) return '';
+  if (typeof v !== 'string') return JSON.stringify(v, null, 2);
+  try {
+    return JSON.stringify(JSON.parse(v), null, 2);
+  } catch {
+    return v;
+  }
+};
 
 const norm = (s: string | null | undefined) => (s ?? '').trim();
 
@@ -357,27 +422,62 @@ const time = (iso?: string) => {
   return Number.isNaN(ms) ? null : ms;
 };
 
+const KIND_BADGE: Record<TranscriptKind, string> = {
+  tool: 'bg-[color-mix(in_srgb,var(--info-700)_14%,transparent)] text-[var(--info-700)]',
+  thinking: 'bg-[var(--surface-chip)] text-[var(--text-secondary)]',
+  text: 'bg-[color-mix(in_srgb,var(--diff-add-fg)_16%,transparent)] text-[var(--diff-add-fg)]',
+  error: 'bg-[var(--error-bg)] text-[var(--error-fg)]',
+};
+
 type Filter = 'all' | 'tools' | 'errors';
 
-function TranscriptRow({ item, runId, active, nextAt }: { item: TranscriptItem; runId: string; active: boolean; nextAt?: string }) {
+function TranscriptRow({
+  item,
+  index,
+  blockKey,
+  active,
+  nextAt,
+}: {
+  item: TranscriptItem;
+  /** 第几个事件（从 1 连续编号，和头部「N 个事件」对得上） */
+  index: number;
+  /** 这次打开弹窗的前缀：思考块每次打开都从折叠开始 */
+  blockKey: string;
+  active: boolean;
+  nextAt?: string;
+}) {
+  const { t, i18n } = useTranslation('teamRuns');
+  const [open, setOpen] = useState(false);
   const start = time(item.at);
   const end = time(nextAt);
   const body = (() => {
     if (item.kind === 'tool') {
-      const message = { clientId: `team-run:${runId}:${item.seq}`, role: 'tool_use', content: '', toolName: item.toolName, toolInput: item.input } as ChatMessage;
+      const message = { clientId: `${blockKey}:${item.seq}`, role: 'tool_use', content: '', toolName: item.toolName, toolInput: item.input } as ChatMessage;
+      const result = item.output == null ? undefined : item.team ? summarizeTeamResult(item.output, t) : item.output;
       return (
-        <AgentActionRow
-          message={message}
-          toolResult={item.output ?? undefined}
-          showRawCommand
-          status={item.output == null && active ? 'running' : 'done'}
-        />
+        <div
+          // 行展开时（AgentActionRow 自己管展开）下面才露出「查看原始数据」
+          onClick={(e) => {
+            const btn = (e.target as Element).closest('button[aria-expanded]');
+            if (btn && !btn.closest('details')) setOpen(btn.getAttribute('aria-expanded') !== 'true');
+          }}
+        >
+          <AgentActionRow message={message} toolResult={result} showRawCommand status={item.output == null && active ? 'running' : 'done'} />
+          {item.team && open && (
+            <details className="mx-2 mb-1 text-xs text-[var(--text-secondary)]" data-raw>
+              <summary className="cursor-pointer select-none py-0.5 hover:text-[var(--text-primary)]">{t('rawData')}</summary>
+              <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--surface-chip)] p-2 font-mono text-[11px]">
+                {[pretty(item.input), pretty(item.output)].filter(Boolean).join('\n\n')}
+              </pre>
+            </details>
+          )}
+        </div>
       );
     }
     if (item.kind === 'thinking') {
       return (
         <ThinkingCard
-          blockKey={`team-run:${runId}:${item.seq}`}
+          blockKey={`${blockKey}:${item.seq}`}
           content={item.content ?? ''}
           durationMs={start != null && end != null ? Math.max(0, end - start) : undefined}
         />
@@ -387,18 +487,22 @@ function TranscriptRow({ item, runId, active, nextAt }: { item: TranscriptItem; 
       return <p className="whitespace-pre-wrap break-words px-2 text-sm text-[var(--error-fg)]">{item.content}</p>;
     }
     return (
-      <div className="px-2">
+      <div className="px-2 [&>div]:text-15 [&>div]:leading-[1.6]">
         <TeamMarkdown content={item.content ?? ''} />
       </div>
     );
   })();
+  const tip = [t('eventIndex', { n: index }), start != null && new Date(start).toLocaleTimeString(i18n.language)].filter(Boolean).join(' · ');
   return (
     <li className="flex items-start gap-2 py-0.5" data-seq={item.seq} data-type={item.kind}>
-      <div className="min-w-0 flex-1">{body}</div>
-      <span className="shrink-0 pt-1 font-mono text-[11px] tabular-nums text-[var(--text-tertiary)]">
-        #{item.seq}
-        {start != null && ` ${new Date(start).toLocaleTimeString()}`}
+      {/* 类型徽标（照 Multica task-transcript）；第几个事件、时间放悬停提示 */}
+      <span
+        className={cn('mt-[3px] w-10 shrink-0 rounded px-1 py-px text-center text-[11px] font-medium leading-4', KIND_BADGE[item.kind])}
+        title={tip}
+      >
+        {t(`kind.${item.kind}`)}
       </span>
+      <div className="min-w-0 flex-1">{body}</div>
     </li>
   );
 }
@@ -423,6 +527,8 @@ export function RunTranscriptDialog({
   const { error: retryError, call } = useRunAction(() => onChanged?.());
   const listRef = useRef<HTMLUListElement>(null);
   const runId = run?.id;
+  /** 每次打开换一个前缀：思考块、工具行的展开状态不跨打开保留，一律从折叠开始 */
+  const blockKey = useMemo(() => `team-run:${runId}:${Date.now()}`, [runId]);
 
   const loadDetail = useCallback(() => {
     if (!runId) return;
@@ -477,7 +583,7 @@ export function RunTranscriptDialog({
   });
   const copyAll = () =>
     void navigator.clipboard
-      ?.writeText(items.map((i) => `#${i.seq} [${t(`kind.${i.kind}`)}]\n${itemText(i)}`).join('\n\n'))
+      ?.writeText(items.map((it, i) => `#${i + 1} [${t(`kind.${it.kind}`)}]\n${itemText(it)}`).join('\n\n'))
       .then(() => toast.success(t('copied')))
       .catch(() => {});
   const seek = (seq: number) => {
@@ -497,7 +603,8 @@ export function RunTranscriptDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
         <Dialog.Content
-          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-[80vh] w-[860px] max-w-[calc(100vw-32px)] flex-col gap-2 p-4"
+          // 高度跟着内容（事件少、没有事件时不留大片空白），最多 80vh
+          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[80vh] w-[860px] max-w-[calc(100vw-32px)] flex-col gap-2 p-4"
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
         >
@@ -522,6 +629,8 @@ export function RunTranscriptDialog({
           </div>
           <div className="flex flex-wrap items-center gap-1 text-xs text-[var(--text-secondary)]">
             <span className="mr-auto">{meta.join(' · ')}</span>
+            {items.length > 0 && (
+              <>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button type="button" className={cn(toolButton, filter !== 'all' && 'text-[var(--text-primary)]')}>
@@ -541,10 +650,12 @@ export function RunTranscriptDialog({
               <ArrowDownUp className="h-3.5 w-3.5" />
               {newestFirst ? t('newestFirst') : t('oldestFirst')}
             </button>
-            <button type="button" className={toolButton} disabled={!items.length} onClick={copyAll}>
+            <button type="button" className={toolButton} onClick={copyAll}>
               <Copy className="h-3.5 w-3.5" />
               {t('copyAll')}
             </button>
+              </>
+            )}
           </div>
           {items.length > 0 && (
             <div className="flex h-2 w-full gap-px overflow-hidden rounded-full" role="group" aria-label={t('timeline')}>
@@ -552,8 +663,8 @@ export function RunTranscriptDialog({
                 <button
                   key={item.seq}
                   type="button"
-                  aria-label={`#${item.seq} ${t(`kind.${item.kind}`)}`}
-                  title={`#${item.seq} ${t(`kind.${item.kind}`)}`}
+                  aria-label={`${t('eventIndex', { n: i + 1 })} ${t(`kind.${item.kind}`)}`}
+                  title={`${t('eventIndex', { n: i + 1 })} ${t(`kind.${item.kind}`)}`}
                   className={cn('h-full min-w-[3px] basis-0 hover:opacity-100', KIND_TONE[item.kind])}
                   style={{ flexGrow: spans[i] }}
                   onClick={() => seek(item.seq)}
@@ -562,43 +673,48 @@ export function RunTranscriptDialog({
             </div>
           )}
           {failed && (
-            <div role="alert" className="rounded-md border border-[var(--error-border)] bg-[var(--error-bg)] p-3 text-xs" data-failure={failed.code}>
-              <div className="flex items-start gap-2">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--error-fg)]" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-[var(--error-fg)]">
-                    {failed.label}
-                    <span className="ml-2 font-mono text-xs font-normal opacity-80">{failed.code}</span>
-                  </div>
-                  {failed.hint && <div className="mt-0.5 text-[var(--text-secondary)]">{failed.hint}</div>}
-                </div>
-                <button
-                  type="button"
-                  className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--error-border)] px-2 text-[var(--error-fg)] hover:bg-[var(--surface-hover)]"
+            // 和 Solo 的错误卡片同一个组件：原因人话（原因码在悬停提示里）、处理建议、重试、报错原文
+            <ErrorNotice
+              role="alert"
+              data-failure={failed.code}
+              message={<span title={failed.code}>{failed.label}</span>}
+              description={failed.hint || undefined}
+              actions={
+                <Button
+                  size="sm"
+                  compact
+                  tone="quiet"
                   onClick={async () => {
                     if (await call(`/team/v1/runs/${view.id}/retry`)) onClose();
                   }}
                 >
-                  <RotateCcw className="h-3 w-3" />
+                  <RotateCcw size={12} />
                   {t('retry')}
-                </button>
-              </div>
+                </Button>
+              }
+            >
               {view.error && (
-                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-[var(--error-fg)]">{view.error}</pre>
+                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-[var(--surface-chip)] p-2 font-mono text-[11px] text-[var(--text-secondary)]">
+                  {view.error}
+                </pre>
               )}
-              {retryError && <div className="mt-1 text-[var(--error-fg)]">{retryError}</div>}
-            </div>
+              {retryError && <div className="mt-1 text-xs text-[var(--error-fg)]">{retryError}</div>}
+            </ErrorNotice>
           )}
-          <ul ref={listRef} className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto" aria-label={t('transcript')}>
-            {shown.map((item) => (
-              <TranscriptRow
-                key={item.seq}
-                item={item}
-                runId={view.id}
-                active={active}
-                nextAt={items[items.indexOf(item) + 1]?.at ?? view.completed_at ?? undefined}
-              />
-            ))}
+          <ul ref={listRef} className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto empty:hidden" aria-label={t('transcript')}>
+            {shown.map((item) => {
+              const i = items.indexOf(item);
+              return (
+                <TranscriptRow
+                  key={item.seq}
+                  item={item}
+                  index={i + 1}
+                  blockKey={blockKey}
+                  active={active}
+                  nextAt={items[i + 1]?.at ?? view.completed_at ?? undefined}
+                />
+              );
+            })}
             {items.length === 0 && !failed && (
               <li className="py-4 text-xs text-[var(--text-secondary)]">{active ? t('waiting') : t('noMessages')}</li>
             )}
