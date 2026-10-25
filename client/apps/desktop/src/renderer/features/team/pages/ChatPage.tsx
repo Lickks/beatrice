@@ -1,9 +1,10 @@
 /**
  * 对话页（照 Multica chat-page 两栏）：左边对话列表 + 新建，右边对话窗。
  * 路由 `chat?session=<对话 id>&employee=<数字员工 id>`：只有 employee 时是新对话，第一条消息发出时才建。
- * 窗口窄于 1100 时只放一栏：没打开对话时是列表，打开了是对话窗，头部「←」回到列表。
+ * 窗口窄于 1100 时只放一栏：没打开对话时是列表（标题行给窗口控制区让位），打开了是对话窗，头部「←」回到列表。
+ * 空间里还没有能对话的数字员工时，主区只放一个「先创建一个数字员工」的空状态。
  */
-import { MessageSquarePlus } from 'lucide-react';
+import { Bot, MessageSquarePlus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -37,6 +38,10 @@ export function ChatPage() {
   const [projects, setProjects] = useState<ChatProject[]>([]);
   const [loaded, setLoaded] = useState(false);
   const narrow = useNarrowWindow();
+  // 新对话发出第一条后换成真对话时沿用新对话的 key，对话窗不重挂（不闪回开场页、乐观气泡留着）；
+  // 每次新开一个新对话换一代 key
+  const [draftGen, setDraftGen] = useState(0);
+  const [adopted, setAdopted] = useState<{ id: string; key: string } | null>(null);
 
   const loadChats = useCallback(() => {
     chatApi
@@ -101,6 +106,13 @@ export function ChatPage() {
 
   const showWindow = Boolean(active || (employeeParam && !sessionId));
   const createEmployee = () => navigate(`${teamPath(spaceId, 'employees')}?new=1`);
+  const startNew = (id: string) => {
+    setDraftGen((g) => g + 1);
+    open({ employee: id });
+  };
+  const draftKey = `new:${employeeParam}:${draftGen}`;
+  const windowKey = active ? (adopted?.id === active.id ? adopted.key : active.id) : draftKey;
+  const noEmployees = employeesLoaded && !employees.some((e) => !e.archived_at && e.can_invoke);
 
   return (
     <div className="flex h-full min-w-0 flex-1">
@@ -119,8 +131,9 @@ export function ChatPage() {
           employeesLoaded={employeesLoaded}
           running={running}
           onSelect={(c) => open({ session: c.id, employee: c.employee_id })}
-          onNew={(id) => open({ employee: id })}
+          onNew={startNew}
           onCreateEmployee={createEmployee}
+          windowInset={narrow && window.electronAPI?.platform !== 'darwin'}
           onDeleted={(id) => {
             setChats((list) => list.filter((c) => c.id !== id));
             if (id === sessionId) open({});
@@ -129,13 +142,14 @@ export function ChatPage() {
       </aside>
       {showWindow ? (
         <ChatWindow
-          key={active?.id ?? `new:${employeeParam}`}
+          key={windowKey}
           spaceId={spaceId}
           chat={active}
           employee={employee}
           projects={projects}
           onCreate={(projectId) =>
             chatApi.create(spaceId, { employee_id: employeeParam ?? '', project_id: projectId }).then((c) => {
+              setAdopted({ id: c.id, key: draftKey });
               setChats((list) => [c, ...list.filter((x) => x.id !== c.id)]);
               return c;
             })
@@ -158,20 +172,33 @@ export function ChatPage() {
             <div
               className="flex w-full max-w-sm flex-col items-center gap-3 rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-6 py-8 text-center"
               style={WINDOW_NO_DRAG_STYLE}
+              data-chat-main-empty
             >
-              <MessageSquarePlus size={28} strokeWidth={1.6} className="text-[var(--text-secondary)]" />
-              <p className="text-sm text-[var(--text-secondary)]">{sessionId ? t('window.notFound') : t('window.pick')}</p>
-              <NewChatButton
-                employees={employees}
-                loaded={employeesLoaded}
-                onPick={(id) => open({ employee: id })}
-                onCreateEmployee={createEmployee}
-                trigger={
-                  <Button variant="cta" size="sm" compact>
-                    {t('list.new')}
+              {noEmployees && !sessionId ? (
+                <>
+                  <Bot size={28} strokeWidth={1.6} className="text-[var(--text-secondary)]" />
+                  <p className="text-sm text-[var(--text-secondary)]">{t('window.noEmployees')}</p>
+                  <Button variant="cta" size="sm" compact onClick={createEmployee}>
+                    {t('list.createEmployee')}
                   </Button>
-                }
-              />
+                </>
+              ) : (
+                <>
+                  <MessageSquarePlus size={28} strokeWidth={1.6} className="text-[var(--text-secondary)]" />
+                  <p className="text-sm text-[var(--text-secondary)]">{sessionId ? t('window.notFound') : t('window.pick')}</p>
+                  <NewChatButton
+                    employees={employees}
+                    loaded={employeesLoaded}
+                    onPick={startNew}
+                    onCreateEmployee={createEmployee}
+                    trigger={
+                      <Button variant="cta" size="sm" compact>
+                        {t('list.new')}
+                      </Button>
+                    }
+                  />
+                </>
+              )}
             </div>
           )}
         </div>

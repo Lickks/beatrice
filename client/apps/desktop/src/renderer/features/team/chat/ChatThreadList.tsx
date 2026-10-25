@@ -1,22 +1,15 @@
 /**
  * 对话列表（照 Multica chat-thread-list + new-chat-button）：置顶 / 最近两组，已归档收在底部入口里单独一屏；
  * 每行两行：标题 + 时间，最后一条消息预览（在跑时换成转圈「回复中…」），未读圆点；
- * 悬停菜单可重命名、置顶、归档 / 取消归档、删除（删除要确认，只在已归档里）。
+ * 悬停「…」菜单（ChatActionsMenu）：置顶、重命名、归档 / 取消归档、删除。
+ * 列表头「对话」标题右边紧跟「新建对话 +」；列表单独占满窗口时标题行右侧给窗口控制区让位。
  * 空间里还没有能对话的数字员工时，新建入口写明并给「去创建数字员工」。
  */
-import { Archive, ArchiveRestore, ArrowLeft, Bot, MoreHorizontal, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-react';
+import { Archive, ArrowLeft, Bot, MoreHorizontal, Pin, Plus } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
-import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/lib/toast';
@@ -26,6 +19,7 @@ import { decodeTeamError } from '../api';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import { OptionsPicker } from '../issues/pickers';
+import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { chatApi, formatChatTime, groupChats, toPreview, type TeamChat } from './model';
 
 /** 空间里没有能对话的数字员工：写明原因，给去创建的入口 */
@@ -95,26 +89,6 @@ export function NewChatButton({
   );
 }
 
-function RenameInput({ initial, onDone }: { initial: string; onDone: (title: string | null) => void }) {
-  const { t } = useTranslation('teamChat');
-  const [value, setValue] = useState(initial);
-  return (
-    <input
-      autoFocus
-      aria-label={t('menu.rename')}
-      className="min-w-0 flex-1 rounded border border-[var(--border-default)] bg-transparent px-1 text-sm outline-none"
-      value={value}
-      onChange={(e) => setValue(e.target.value)}
-      onClick={(e) => e.stopPropagation()}
-      onBlur={() => onDone(value.trim() && value.trim() !== initial ? value.trim() : null)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur();
-        if (e.key === 'Escape') onDone(null);
-      }}
-    />
-  );
-}
-
 export function ChatThreadList({
   chats,
   activeId,
@@ -125,6 +99,7 @@ export function ChatThreadList({
   onNew,
   onDeleted,
   onCreateEmployee,
+  windowInset = false,
 }: {
   chats: TeamChat[];
   activeId: string | null;
@@ -136,9 +111,10 @@ export function ChatThreadList({
   onNew: (employeeId: string) => void;
   onDeleted: (chatId: string) => void;
   onCreateEmployee: () => void;
+  /** 列表单独占满窗口（窄窗口）：标题行右侧给 Windows 的最小化 / 最大化 / 关闭让位 */
+  windowInset?: boolean;
 }) {
   const { t, i18n } = useTranslation('teamChat');
-  const { confirm } = useConfirmDialog();
   const [view, setView] = useState<'history' | 'archived'>('history');
   const [renaming, setRenaming] = useState<string | null>(null);
   const groups = groupChats(chats);
@@ -153,20 +129,6 @@ export function ChatThreadList({
     } catch (e) {
       toast.error(decodeTeamError(e).message);
     }
-  };
-
-  const remove = async (chat: TeamChat) => {
-    const ok = await confirm({
-      title: t('delete.title'),
-      description: t('delete.description', { title: chat.title || t('untitled') }),
-      confirmText: t('delete.confirm'),
-      confirmVariant: 'destructive',
-    });
-    if (!ok) return;
-    await run(async () => {
-      await chatApi.remove(chat.id);
-      onDeleted(chat.id);
-    });
   };
 
   const row = (chat: TeamChat) => {
@@ -205,6 +167,7 @@ export function ChatThreadList({
           <div className="flex items-center gap-1.5">
             {renaming === chat.id ? (
               <RenameInput
+                className="flex-1"
                 initial={chat.title}
                 onDone={(next) => {
                   setRenaming(null);
@@ -226,8 +189,11 @@ export function ChatThreadList({
             {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-cta-bg)]" aria-label={t('list.unread')} />}
           </div>
         </div>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
+        <ChatActionsMenu
+          chat={chat}
+          onRename={() => setRenaming(chat.id)}
+          onDeleted={onDeleted}
+          trigger={
             <button
               type="button"
               aria-label={t('list.menu', { title })}
@@ -236,28 +202,8 @@ export function ChatThreadList({
             >
               <MoreHorizontal size={14} />
             </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="max-w-64" onClick={(e) => e.stopPropagation()}>
-            <DropdownMenuItem onSelect={() => setRenaming(chat.id)}>
-              <Pencil size={14} /> {t('menu.rename')}
-            </DropdownMenuItem>
-            {!archived && (
-              <DropdownMenuItem onSelect={() => void run(() => chatApi.pin(chat.id, !chat.pinned))}>
-                {chat.pinned ? <PinOff size={14} /> : <Pin size={14} />} {chat.pinned ? t('menu.unpin') : t('menu.pin')}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem onSelect={() => void run(() => chatApi.archive(chat.id, !archived))}>
-              {archived ? <ArchiveRestore size={14} /> : <Archive size={14} />} {archived ? t('menu.unarchive') : t('menu.archive')}
-            </DropdownMenuItem>
-            {archived ? (
-              <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void remove(chat)}>
-                <Trash2 size={14} /> {t('menu.delete')}
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuLabel className="text-xs font-normal text-[var(--text-tertiary)]">{t('menu.deleteHint')}</DropdownMenuLabel>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+          }
+        />
       </div>
     );
   };
@@ -266,7 +212,7 @@ export function ChatThreadList({
 
   return (
     <div className="flex h-full min-h-0 flex-col" aria-label={t('list.title')}>
-      <div className="flex h-10 shrink-0 items-center gap-1 px-3">
+      <div className={cn('flex h-10 shrink-0 items-center gap-2 px-3', windowInset && 'pr-36')}>
         {view === 'archived' ? (
           <button
             type="button"
@@ -277,7 +223,7 @@ export function ChatThreadList({
           </button>
         ) : (
           <>
-            <span className="min-w-0 flex-1 truncate text-sm font-medium">{t('list.title')}</span>
+            <span className="min-w-0 truncate text-sm font-medium">{t('list.title')}</span>
             <NewChatButton employees={employees} loaded={employeesLoaded} onPick={onNew} onCreateEmployee={onCreateEmployee} />
           </>
         )}

@@ -2,10 +2,11 @@
  * 对话输入框：外观照 Solo 会话的 composer（ChatInput）——实底卡片、1px 边框、12px 圆角、聚焦描边，
  * 底栏左边「+」（附件、项目上下文，照 Multica chat-add-menu），挂了项目在「+」旁显示项目 chip；
  * 右边只读的「数字员工 · 引擎」和同一个圆形发送钮（SendButton），运行中且输入框空着时原位变停止。
+ * 不能发送时（归档、没权限…）原因写在输入框占位里，能解开的（取消归档）按钮放在右下角发送钮的位置。
  * Solo 的 ChatInput 和本机会话逻辑绑得太深，这里复用它的 token、class 和 SendButton，不复用整个组件。
  */
 import { ChevronRight, FolderKanban, Paperclip, Plus, X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { agentOptionOf } from '@/components/new-chat/agentOptions';
@@ -26,7 +27,7 @@ const PILL =
 const MENU_ROW = 'flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-[var(--surface-hover)] disabled:opacity-50';
 /** 数字员工的引擎 → Solo 引擎小标 */
 const VENDOR: Record<Engine, 'cc' | 'codex'> = { claude: 'cc', codex: 'codex' };
-/** 占位符里的名字太长就截断，占位符保持一行 */
+/** 占位符里的名字太长就截断（不加省略号，句尾已经有一个），占位符保持一行 */
 const NAME_MAX = 16;
 
 export function ChatComposer({
@@ -38,6 +39,8 @@ export function ChatComposer({
   name,
   engine,
   disabled,
+  disabledText,
+  action,
   running,
   sending,
   error,
@@ -57,6 +60,10 @@ export function ChatComposer({
   engine?: Engine;
   /** 归档、没权限等：整框只读 */
   disabled: boolean;
+  /** 只读时占位里写的原因 */
+  disabledText?: string;
+  /** 只读时替换发送钮的按钮（如「取消归档」） */
+  action?: ReactNode;
   /** 有一轮正在跑 */
   running: boolean;
   sending: boolean;
@@ -78,7 +85,7 @@ export function ChatComposer({
   useAutoResize(textarea, value, 240);
 
   const project = projects.find((p) => p.id === projectId);
-  const shortName = name.length > NAME_MAX ? `${name.slice(0, NAME_MAX)}…` : name;
+  const shortName = name.slice(0, NAME_MAX);
   const empty = !value.trim();
   // 运行中输入框空着 = 停止；有字 = 发出去排队（照 Multica SubmitButton）
   const stopMode = running && empty;
@@ -132,7 +139,7 @@ export function ChatComposer({
         autoFocus={autoFocus}
         aria-label={t('input.label')}
         className="block min-h-[22px] w-full flex-1 resize-none bg-transparent text-15 leading-[1.467] text-[var(--chat-input-text)] outline-none placeholder:text-[var(--chat-input-placeholder)] disabled:cursor-not-allowed"
-        placeholder={disabled ? t('input.disabled') : t('input.placeholder', { name: shortName })}
+        placeholder={disabled ? (disabledText ?? t('input.disabled')) : t('input.placeholder', { name: shortName })}
         disabled={disabled}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -243,12 +250,16 @@ export function ChatComposer({
             )}
           </span>
         )}
-        <SendButton
-          isStreaming={stopMode}
-          ariaLabel={stopMode ? t('input.stop') : t('input.send')}
-          disabled={stopMode ? false : empty || sending || uploading || disabled}
-          onClick={stopMode ? onStop : onSend}
-        />
+        {disabled && action ? (
+          action
+        ) : (
+          <SendButton
+            isStreaming={stopMode}
+            ariaLabel={stopMode ? t('input.stop') : t('input.send')}
+            disabled={stopMode ? false : empty || sending || uploading || disabled}
+            onClick={stopMode ? onStop : onSend}
+          />
+        )}
       </div>
     </div>
   );

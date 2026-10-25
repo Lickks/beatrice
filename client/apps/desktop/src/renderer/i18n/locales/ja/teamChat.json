@@ -24,9 +24,7 @@
     "unpin": "Unpin",
     "archive": "Archive",
     "unarchive": "Unarchive",
-    "delete": "Delete",
-    "viewEmployee": "View digital employee",
-    "deleteHint": "To delete: archive it, then delete it under “Archived” at the bottom of the list"
+    "delete": "Delete"
   },
   "delete": {
     "title": "Delete this chat?",
@@ -74,7 +72,8 @@
     "loadOlder": "Load earlier messages",
     "notFound": "This chat does not exist or is not yours.",
     "pick": "Pick a chat on the left, or start a new one.",
-    "emptyHint": "A private chat. Only you can see it."
+    "emptyHint": "A private chat. Only you can see it.",
+    "noEmployees": "会話を始めるには、まずデジタル社員を作成してください。"
   },
   "project": {
     "label": "Project context",
@@ -95,7 +94,7 @@
       "prompt": "Review what you know about my team space and recommend a useful first action."
     }
   },
-  "banner": {
+  "blocked": {
     "archived": "This chat is archived and read-only. Unarchive it to keep chatting.",
     "employeeArchived": "{{name}} has been archived and can no longer take messages.",
     "noAccess": "You no longer have permission to work with {{name}}.",

@@ -1,16 +1,16 @@
 /**
- * 对话窗（照 Multica chat-window）：头部（数字员工、菜单）→ 消息列表（回复上方「已工作 Ns ›」就地展开步骤、
- * 回复下方「回复用时 Ns」+ 复制；运行中是工作组实时预览 + 阶段 +「查看详情」）→ 横幅 → 排在后面的消息 → 输入框
- * （ChatComposer：附件、项目上下文、发送 / 停止）。还没发过消息时照 Solo 新会话：头像和说明、居中的输入框、
- * 下面一列开场建议，点了只填进输入框。停止一轮还没产出内容的运行，那条消息回到输入框（Multica draft restore）。
+ * 对话窗（照 Multica chat-window）：头部一行「标题 · 数字员工」+「…」菜单 → 消息列表（回复上方「已工作 Ns ›」就地展开步骤、
+ * 回复下方「回复用时 Ns」+ 复制；运行中是工作组实时预览 + 阶段 +「查看详情」，用户没往上翻就一直贴底）→ 排在后面的消息
+ * → 输入框（ChatComposer：附件、项目上下文、发送 / 停止；不能发送的原因写在占位里）。发送时输入框立刻清空、先放上自己的气泡。
+ * 还没发过消息时照 Solo 新会话：头像和说明、居中的输入框、下面一列开场建议，点了只填进输入框。
+ * 停止一轮还没产出内容的运行，那条消息回到输入框（Multica draft restore）。
  */
-import { Archive, ArchiveRestore, ArrowLeft, Bot, MessageSquareText, MoreHorizontal, Pencil, Trash2, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, Bot, MessageSquareText, MoreHorizontal, Pencil, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
-import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Button } from '@/components/ui/button';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -22,17 +22,9 @@ import { AttachmentCards, type UploadedBlob } from '../issues/attachments';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import type { TeamRun, TeamRunMessage } from '../issues/types';
 import { ChatComposer } from './ChatComposer';
+import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { LiveSteps, ReplyFooter, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
 import { chatApi, FALLBACK_STARTERS, type ChatMessage, type ChatPending, type ChatProject, type TeamChat } from './model';
-
-function Banner({ children, action }: { children: ReactNode; action?: ReactNode }) {
-  return (
-    <div role="status" className="mb-2 flex items-center gap-2 rounded-md bg-[var(--surface-chip)] px-3 py-2 text-xs">
-      <span className="min-w-0 flex-1">{children}</span>
-      {action}
-    </div>
-  );
-}
 
 function MessageBubble({ m, onDetails }: { m: ChatMessage; onDetails: (runId: string) => void }) {
   const { t } = useTranslation('teamChat');
@@ -97,7 +89,6 @@ export function ChatWindow({
   onBack?: () => void;
 }) {
   const { t } = useTranslation('teamChat');
-  const { confirm } = useConfirmDialog();
   const chatId = chat?.id ?? null;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -110,7 +101,11 @@ export function ChatWindow({
   const [draftProject, setDraftProject] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
   const [renaming, setRenaming] = useState(false);
-  const bottom = useRef<HTMLDivElement>(null);
+  /** 刚发出、服务端还没回的那条（乐观气泡） */
+  const [optimistic, setOptimistic] = useState<string | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  /** 用户没往上翻：内容长高（新消息、实时步骤）时贴底 */
+  const stuck = useRef(true);
   const headRun = pending?.run_id ?? null;
 
   const loadMessages = useCallback(async () => {
@@ -142,9 +137,18 @@ export function ChatWindow({
     if (headRun) chatApi.runMessages(headRun).then((list) => setRunMessages(Array.isArray(list) ? list : [])).catch(() => {});
   }, [headRun]);
 
+  const empty = messages.length === 0 && !headRun && !optimistic;
   useEffect(() => {
-    bottom.current?.scrollIntoView?.({ block: 'end' });
-  }, [messages.length, pending?.run_id]);
+    const el = scroller.current;
+    const content = el?.firstElementChild;
+    if (!el || !content || typeof ResizeObserver === 'undefined') return;
+    const follow = new ResizeObserver(() => {
+      if (stuck.current) el.scrollTop = el.scrollHeight;
+    });
+    follow.observe(el);
+    follow.observe(content);
+    return () => follow.disconnect();
+  }, [empty]);
 
   useTeamEvents((e) => {
     if (!chatId) return;
@@ -181,28 +185,36 @@ export function ChatWindow({
           ? 'noAccess'
           : null;
 
+  const restore = (contents: string[]) => {
+    const text = contents.filter(Boolean).join('\n\n');
+    if (text) setInput((prev) => (prev.trim() ? `${text}\n\n${prev}` : text));
+  };
+
   const send = async () => {
     const content = input.trim();
     if (!content || sending || blocked) return;
+    const files = attachments;
     setSending(true);
+    setInput('');
+    setAttachments([]);
+    setError(null);
+    stuck.current = true;
+    // 有一轮在跑时这条会进「排队中的消息」，不放气泡
+    if (!headRun) setOptimistic(content);
     try {
       const target = chat ?? (await onCreate(draftProject));
-      await chatApi.send(target.id, content, attachments.map((a) => a.id));
-      setInput('');
-      setAttachments([]);
-      setError(null);
+      const res = await chatApi.send(target.id, content, files.map((a) => a.id));
+      if (!res.queued) setMessages((list) => (list.some((m) => m.id === res.message.id) ? list : [...list, res.message]));
       if (chat) reload();
       onSent(target);
     } catch (e) {
       setError(decodeTeamError(e).message);
+      restore([content]);
+      setAttachments((now) => [...files, ...now]);
     } finally {
+      setOptimistic(null);
       setSending(false);
     }
-  };
-
-  const restore = (contents: string[]) => {
-    const text = contents.filter(Boolean).join('\n\n');
-    if (text) setInput((prev) => (prev.trim() ? `${text}\n\n${prev}` : text));
   };
 
   const stop = async () => {
@@ -237,20 +249,6 @@ export function ChatWindow({
     }
   };
 
-  const remove = async () => {
-    if (!chat) return;
-    const ok = await confirm({
-      title: t('delete.title'),
-      description: t('delete.description', { title: chat.title || t('untitled') }),
-      confirmText: t('delete.confirm'),
-      confirmVariant: 'destructive',
-    });
-    if (ok) await act(async () => {
-      await chatApi.remove(chat.id);
-      onDeleted(chat.id);
-    });
-  };
-
   const projectId = chat ? chat.project_id : draftProject;
   const setProject = (next: string | null) => {
     if (!chat) setDraftProject(next);
@@ -263,7 +261,6 @@ export function ChatWindow({
   const shownStarters = starters.length
     ? starters
     : FALLBACK_STARTERS.map((k) => ({ label: t(`starters.${k}.label`), prompt: t(`starters.${k}.prompt`) }));
-  const empty = messages.length === 0 && !headRun;
   const openDetails = (runId: string) =>
     setTranscript({ id: runId, employee_name: name, status: 'running', created_at: '' } as unknown as TeamRun);
   const title = chat ? chat.title || t('untitled') : t('window.newChat');
@@ -278,6 +275,14 @@ export function ChatWindow({
       name={name}
       engine={employee?.engine}
       disabled={Boolean(blocked)}
+      disabledText={blocked ? t(`blocked.${blocked}`, { name }) : undefined}
+      action={
+        blocked === 'archived' && chat ? (
+          <Button variant="cta" size="sm" compact onClick={() => void act(() => chatApi.archive(chat.id, false))}>
+            {t('menu.unarchive')}
+          </Button>
+        ) : undefined
+      }
       running={Boolean(headRun)}
       sending={sending}
       error={error}
@@ -286,22 +291,8 @@ export function ChatWindow({
       onProject={setProject}
       onSend={() => void send()}
       onStop={() => void stop()}
-      autoFocus={empty}
+      autoFocus={!blocked}
     />
-  );
-
-  const banner = blocked && (
-    <Banner
-      action={
-        blocked === 'archived' && chat ? (
-          <button type="button" className="font-medium hover:underline" onClick={() => void act(() => chatApi.archive(chat.id, false))}>
-            {t('menu.unarchive')}
-          </button>
-        ) : undefined
-      }
-    >
-      {t(`banner.${blocked}`, { name })}
-    </Banner>
   );
 
   return (
@@ -326,37 +317,48 @@ export function ChatWindow({
           </button>
         )}
         {empId ? <EmployeeAvatar avatar={avatar} name={name} size={24} /> : <Bot size={18} />}
-        <div className="min-w-0 flex-1">
+        {/* 一行「标题 · 数字员工」（Solo 会话头部也是一行），员工名单独截断，点它去员工详情 */}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
           {renaming && chat ? (
-            <input
-              autoFocus
-              aria-label={t('menu.rename')}
-              style={WINDOW_NO_DRAG_STYLE}
-              defaultValue={chat.title}
-              className="w-full rounded border border-[var(--border-default)] bg-transparent px-1 text-sm outline-none"
-              onBlur={(e) => {
+            <RenameInput
+              className="w-full flex-1"
+              initial={chat.title}
+              onDone={(next) => {
                 setRenaming(false);
-                const next = e.currentTarget.value.trim();
-                if (next && next !== chat.title) void act(() => chatApi.update(chat.id, { title: next }));
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur();
-                if (e.key === 'Escape') setRenaming(false);
+                if (next) void act(() => chatApi.update(chat.id, { title: next }));
               }}
             />
           ) : (
-            <div className="truncate text-sm font-medium" title={title}>
+            <span className="min-w-0 truncate font-medium" title={title} data-chat-title>
               {title}
-            </div>
+            </span>
           )}
-          <div className="truncate text-xs text-[var(--text-tertiary)]" title={name}>
-            {name}
-          </div>
+          {name && !renaming && (
+            <>
+              <span aria-hidden className="shrink-0 text-[var(--text-tertiary)]">
+                ·
+              </span>
+              <button
+                type="button"
+                title={name}
+                style={WINDOW_NO_DRAG_STYLE}
+                disabled={!empId}
+                className="min-w-0 max-w-[45%] shrink-0 truncate text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] disabled:cursor-default"
+                onClick={() => empId && onOpenEmployee(empId)}
+                data-chat-employee
+              >
+                {name}
+              </button>
+            </>
+          )}
         </div>
         {chat && (
           <div className="flex shrink-0 items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
+            <ChatActionsMenu
+              chat={chat}
+              onRename={() => setRenaming(true)}
+              onDeleted={onDeleted}
+              trigger={
                 <button
                   type="button"
                   aria-label={t('window.menu')}
@@ -364,27 +366,8 @@ export function ChatWindow({
                 >
                   <MoreHorizontal size={15} />
                 </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="max-w-64">
-                <DropdownMenuItem onSelect={() => setRenaming(true)}>
-                  <Pencil size={14} /> {t('menu.rename')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => onOpenEmployee(chat.employee_id)}>
-                  <Bot size={14} /> {t('menu.viewEmployee')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void act(() => chatApi.archive(chat.id, chat.status !== 'archived'))}>
-                  {chat.status === 'archived' ? <ArchiveRestore size={14} /> : <Archive size={14} />}{' '}
-                  {chat.status === 'archived' ? t('menu.unarchive') : t('menu.archive')}
-                </DropdownMenuItem>
-                {chat.status === 'archived' ? (
-                  <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void remove()}>
-                    <Trash2 size={14} /> {t('menu.delete')}
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuLabel className="text-xs font-normal text-[var(--text-tertiary)]">{t('menu.deleteHint')}</DropdownMenuLabel>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+              }
+            />
           </div>
         )}
       </header>
@@ -405,7 +388,6 @@ export function ChatWindow({
                 <p className="text-sm text-[var(--text-secondary)]">{t('window.emptyHint')}</p>
               </div>
             </div>
-            {banner}
             {composer}
             {!blocked && (
               <div className="mt-4 flex flex-col items-start gap-px">
@@ -427,7 +409,15 @@ export function ChatWindow({
         </div>
       ) : (
         <>
-          <div className="min-h-0 flex-1 overflow-auto px-4 py-4" aria-label={t('window.messages')}>
+          <div
+            ref={scroller}
+            className="min-h-0 flex-1 overflow-auto px-4 py-4"
+            aria-label={t('window.messages')}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+            }}
+          >
             <div className="mx-auto flex max-w-3xl flex-col gap-5">
               {cursor && (
                 <button type="button" className="self-center text-xs text-[var(--text-tertiary)] hover:underline" onClick={() => void loadOlder()}>
@@ -437,14 +427,18 @@ export function ChatWindow({
               {messages.map((m) => (
                 <MessageBubble key={m.id} m={m} onDetails={openDetails} />
               ))}
+              {optimistic && (
+                <MessageBubble
+                  m={{ id: 'optimistic', chat_id: chatId ?? '', role: 'user', content: optimistic, run_id: null, failure_reason: null, elapsed_ms: null, created_at: '', attachments: [] }}
+                  onDetails={openDetails}
+                />
+              )}
               {pending?.run_id && <LiveSteps pending={pending} runMessages={runMessages} onDetails={() => openDetails(pending.run_id!)} />}
-              <div ref={bottom} />
             </div>
           </div>
 
           <div className="shrink-0 px-4 pb-4">
             <div className="mx-auto max-w-3xl">
-              {banner}
               {pending && pending.queued.length > 0 && (
                 <div className="mb-2 rounded-md border border-[var(--border-default)] bg-[var(--chat-input-bg)]" aria-label={t('queue.title')}>
                   <div className="flex items-center px-3 py-1.5 text-xs text-[var(--text-tertiary)]">
