@@ -176,8 +176,8 @@
     "firstTask": "Create your first issue here",
     "more_one": "{{count}} more column: {{names}}",
     "more_other": "{{count}} more columns: {{names}}",
-    "moreShort_one": "{{count}} more column",
-    "moreShort_other": "{{count}} more columns"
+    "scrollRight": "Scroll right",
+    "scrollLeft": "Back to the start"
   },
   "hidden": {
     "count_one": "{{count}} issue in “{{names}}” hidden",

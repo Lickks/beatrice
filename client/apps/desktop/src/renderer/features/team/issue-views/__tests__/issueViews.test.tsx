@@ -486,46 +486,64 @@ describe('IssueBoardView cards', () => {
     expect((document.querySelector('[data-issue-id="a"]') as HTMLElement).textContent).not.toContain('Apollo');
   });
 
-  it('tints each status column very faintly with its colour (4% light, 2% dark); the count takes the colour too', () => {
+  it('tints each status column very faintly with its colour (4% light, 2% dark); the count stays neutral', () => {
     render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} />);
     const col = (key: string) => document.querySelector(`section[data-status="${key}"]`) as HTMLElement;
     expect(col('in_progress').style.getPropertyValue('--col-tint')).toBe('#f90');
     expect(col('in_progress').className).toContain('var(--col-tint)_4%,var(--surface-hover-soft)');
     expect(col('in_progress').className).toContain('dark:bg-[color-mix(in_srgb,var(--col-tint)_2%');
     const count = [...col('in_progress').querySelectorAll('header span')].find((e) => e.textContent === '0') as HTMLElement;
-    expect(count.style.color).toBe('rgb(255, 153, 0)');
+    expect(count.style.color).toBe('');
+    expect(count.className).toContain('text-[var(--text-tertiary)]');
   });
 
-  it('columns share the width (220–300); with columns off to the right the edge fades and a 「more」 pill scrolls to them', () => {
-    // 600 宽、列首每 400 一列：第一列完整，第二、三列在右边窗口外
+  it('columns share the width (220–300); off-screen columns get an edge fade and a round 「›」 off the header row, then 「‹」 on the left', () => {
+    // 看板 600 宽、列每 400 一列（宽 260）：第一列完整，第二列半露，第三列完全在外面
     const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
-    const ow = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(260);
-    const ol = vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
-      return [...(this.parentElement?.children ?? [])].indexOf(this) * 400;
-    });
+    const sw = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(1072);
     let left = 0;
     const sl = vi.spyOn(HTMLElement.prototype, 'scrollLeft', 'get').mockImplementation(() => left);
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const i = [...(this.parentElement?.children ?? [])].indexOf(this);
+      const x = this.getAttribute('aria-label') === 'view.board' ? 0 : 12 + i * 400 - left;
+      const w = this.getAttribute('aria-label') === 'view.board' ? 600 : 260;
+      return { left: x, right: x + w, top: 0, bottom: 0, width: w, height: 0, x, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
     try {
-      render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} />);
+      render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} onCreate={() => {}} />);
       const board = screen.getByLabelText('view.board');
       expect((document.querySelector('section[data-status="todo"]') as HTMLElement).className).toContain('min-w-[220px] max-w-[300px] flex-1 basis-0');
       expect(board.className).toContain('[&::-webkit-scrollbar-thumb]:bg-[var(--msg-scrollbar-hover)]');
-      // 两列在外面：胶囊写「还有 2 列」
+      // 「›」：圆形 32px、不透明、悬停只加深；不在任何列头里；提示只算完全看不见的那一列
       const more = screen.getByRole('button', { name: 'group.more' });
-      expect(more.textContent).toBe('group.moreShort');
+      expect(more.className).toContain('h-8 w-8');
+      expect(more.className).toContain('rounded-full');
+      expect(more.className).toContain('top-1/2');
+      expect(more.className).toContain('bg-[var(--surface-elevated)]');
+      expect(more.className).not.toMatch(/hover:bg-\[var\(--surface-hover\)\]/);
+      expect(more.closest('section, header')).toBeNull();
+      expect(board.contains(more)).toBe(false);
+      expect(screen.queryByRole('button', { name: 'group.scrollLeft' })).toBeNull();
       const scrollTo = vi.fn();
       board.scrollTo = scrollTo as unknown as typeof board.scrollTo;
       fireEvent.click(more);
-      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }));
-      // 滚到底：都露出来了，胶囊收起（渐隐跟着它：jsdom 不认 mask-image，量不到）
-      left = 2000;
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ left: 1072, behavior: 'smooth' }));
+      // 滚到底：右边的收起，左边出「‹」，点了回到最左
+      left = 472;
       fireEvent.scroll(board);
       expect(screen.queryByRole('button', { name: 'group.more' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'group.scrollRight' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'group.scrollLeft' }));
+      expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 0, behavior: 'smooth' }));
+      // 只有半露的列：还是有「›」，提示写「向右滚动」
+      left = 300;
+      fireEvent.scroll(board);
+      expect(screen.getByRole('button', { name: 'group.scrollRight' })).toBeTruthy();
     } finally {
       cw.mockRestore();
-      ow.mockRestore();
-      ol.mockRestore();
+      sw.mockRestore();
       sl.mockRestore();
+      rect.mockRestore();
     }
   });
 
@@ -588,7 +606,9 @@ describe('IssueBoardView cards', () => {
     expect(onOpen).not.toHaveBeenCalled();
     const other = document.querySelector('[data-issue-id="b"]') as HTMLElement;
     expect(other.querySelector('[data-failed-run-tag]')).toBeNull();
-    expect(other.textContent).toContain('card.updatedAgo');
+    // 更新时间只写短格式，「x 更新」放在悬停提示里，给负责人名留出宽度
+    expect(other.textContent).not.toContain('card.updatedAgo');
+    expect(other.querySelector('[title="card.updatedAgo"]')).not.toBeNull();
   });
 
   it('keeps empty columns with "+" and hides a status column from its menu', () => {
@@ -651,6 +671,68 @@ describe('IssueTableView', () => {
     fireEvent.dragOver(status, { dataTransfer });
     fireEvent.drop(status, { dataTransfer });
     expect(onConfig).toHaveBeenCalledWith({ columns: ['title', 'priority', 'status'] });
+  });
+
+  it('keeps the checkbox and title columns stuck on the left; off-screen columns get the board\'s fade and 「›」', () => {
+    const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
+    const sw = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900);
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const col = this.getAttribute('data-column');
+      const x = col === 'due_date' ? 700 : col === 'assignee' ? 450 : 0;
+      return { left: x, right: x + (col ? 150 : 500), top: 0, bottom: 0, width: 150, height: 0, x, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    try {
+      render(
+        <IssueTableView
+          issues={[issue('a')]}
+          config={{ ...DEFAULT_CONFIG, columns: ['title', 'status', 'assignee', 'due_date'] }}
+          onConfig={() => {}}
+          onOpen={() => {}}
+          onEdit={() => {}}
+          selected={new Set(['a'])}
+          onSelect={() => {}}
+        />,
+      );
+      const title = document.querySelector('th[data-column="title"]') as HTMLElement;
+      expect(title.className).toContain('sticky');
+      expect(title.className).toContain('left-8');
+      expect(title.getAttribute('draggable')).toBe('false');
+      expect((document.querySelector('th[data-column="status"]') as HTMLElement).className).not.toContain('sticky');
+      const row = document.querySelector('tr[data-issue-id="a"]') as HTMLElement;
+      expect(row.className).toContain('[--row-bg:var(--chat-input-chip-bg)]');
+      expect((row.children[0] as HTMLElement).className).toContain('sticky');
+      expect((row.children[1] as HTMLElement).className).toContain('sticky');
+      // 只有完全看不见的「截止日期」算进提示；左边不出「‹」（标题列固定着）
+      const more = screen.getByRole('button', { name: 'group.more' });
+      expect(more.className).toContain('rounded-full');
+      expect(screen.queryByRole('button', { name: 'group.scrollLeft' })).toBeNull();
+    } finally {
+      cw.mockRestore();
+      sw.mockRestore();
+      rect.mockRestore();
+    }
+  });
+
+  it('narrow windows shrink the title column to 240', () => {
+    const mm = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (q: string) => ({ matches: q.includes('1099'), addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList,
+    );
+    try {
+      render(
+        <IssueTableView
+          issues={[issue('a')]}
+          config={{ ...DEFAULT_CONFIG, columns: ['title', 'status'] }}
+          onConfig={() => {}}
+          onOpen={() => {}}
+          onEdit={() => {}}
+          selected={new Set()}
+          onSelect={() => {}}
+        />,
+      );
+      expect((document.querySelectorAll('colgroup col')[1] as HTMLElement).style.width).toBe('240px');
+    } finally {
+      mm.mockRestore();
+    }
   });
 
   it('groups rows and indents sub-issues, both collapsible', () => {
@@ -907,6 +989,10 @@ describe('IssuesView list groups and empty state', () => {
     fireEvent.click(screen.getByText('hidden.show'));
     await screen.findByText('title c');
     expect(screen.getByRole('toolbar', { name: 'batch.label' }).className).toContain('bottom-4');
+    // 有选中项时列表底部留出批量条的高度
+    expect(screen.getByTestId('issues-body').className).toContain('pb-16');
+    fireEvent.click(screen.getByLabelText('selectIssue', { selector: '[data-issue-id="a"] input' }));
+    await waitFor(() => expect(screen.getByTestId('issues-body').className).not.toContain('pb-16'));
   });
 
   it('「display」 uses the app switch, not a native checkbox', async () => {
@@ -924,6 +1010,10 @@ describe('IssuesView list groups and empty state', () => {
     expect(collapse.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(screen.getByText('display.collapseEmpty'));
     await waitFor(() => expect(screen.getByRole('switch', { name: 'display.collapseEmpty' }).getAttribute('aria-checked')).toBe('true'));
+    // 不超出窗口：最高视口高减 24px，里面滚
+    const panel = screen.getByRole('dialog', { name: 'display.label' });
+    expect(panel.style.maxHeight).toContain('calc(100vh - 24px)');
+    expect(panel.className).toContain('overflow-auto');
   });
 
   it('the table hides the same statuses as the list, so both count the same', async () => {

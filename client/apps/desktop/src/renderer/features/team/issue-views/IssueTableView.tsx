@@ -2,16 +2,17 @@
  * 表格视图（照 Multica table-view）：列可选、表头点按排序、拖表头换列序（标题列固定在最前）、拖表头右缘改列宽、
  * 行首勾选、状态 / 优先级 / 负责人列内直接改；可按状态 / 负责人 / 项目 / 单选或勾选属性分组（组可折叠），
  * 开「层级」时子任务缩进在父任务下面（父任务也在结果里才算，照 Multica 的 membership 规则），父任务可折叠。
+ * 勾选列和标题列横向滚动时固定在左边（窄窗口标题列收到 240）；右边还有列时和看板一样右缘渐隐 + 圆形「›」（useScrollEdges）。
  */
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from 'lucide-react';
-import { useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react';
+import { useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../issues/catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from '../issues/icons';
-import { SELECTED } from '../issues/IssueViews';
+import { SELECTED, useScrollEdges } from '../issues/IssueViews';
 import {
   ActorAvatar,
   AssigneePicker,
@@ -164,6 +165,14 @@ export function useColumnLabel(): (col: TableColumn) => string {
 }
 
 const NARROW_QUERY = '(max-width: 1099px)';
+/** 窄窗口下标题列宽 */
+const NARROW_TITLE = 240;
+
+/**
+ * 横向滚动时固定在左边的格子（勾选列 left 0、标题列 left 32）：底色是页面底色上叠这一行的悬停 / 选中色（行上的 --row-bg），
+ * 滚过去的格子不会从下面透出来，悬停 / 选中时和整行同色。
+ */
+const STICKY_CELL = 'sticky z-[1] bg-[var(--surface)] bg-[linear-gradient(var(--row-bg),var(--row-bg))]';
 
 /** 窗口是否窄于 1100px（跟着窗口大小变） */
 function useNarrow(): boolean {
@@ -218,7 +227,14 @@ export function IssueTableView({
     else next.add(key);
     return next;
   };
-  const widthOf = (col: TableColumn) => (live?.col === col ? live.width : columnWidth(config, col));
+  const widthOf = (col: TableColumn) =>
+    live?.col === col
+      ? live.width
+      : col === 'title' && narrow
+        ? Math.min(NARROW_TITLE, columnWidth(config, col))
+        : columnWidth(config, col);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const edges = useScrollEdges(scrollRef, columns.map(columnLabel), 'thead th[data-column]', { left: false });
 
   /** 拖表头右缘：拖动中只改本地宽度，松手才写进配置 */
   const startResize = (col: TableColumn) => (e: ReactPointerEvent) => {
@@ -381,158 +397,164 @@ export function IssueTableView({
   };
 
   return (
-    <div className="h-full overflow-auto">
-      <table
-        className="min-w-full table-fixed border-collapse text-sm"
-        style={{ width: 32 + columns.reduce((sum, c) => sum + widthOf(c), 0) }}
-        aria-label={t('mode.table')}
-      >
-        <colgroup>
-          <col style={{ width: 32 }} />
-          {columns.map((col) => (
-            <col key={col} style={{ width: widthOf(col) }} />
-          ))}
-          {/* 末尾的空列吃掉多出来的宽度：表格铺满，各列仍是设定的宽度 */}
-          <col />
-        </colgroup>
-        <thead className="sticky top-0 z-[1] bg-[var(--surface)]">
-          <tr className="border-b border-[var(--border-default)] text-left text-xs text-[var(--text-secondary)]">
-            <th className="w-8 px-2">
-              <input
-                type="checkbox"
-                aria-label={t('selectAll')}
-                checked={allOn}
-                onChange={(e) =>
-                  onSelect(
-                    issues.map((i) => i.id),
-                    e.target.checked,
-                  )
-                }
-              />
-            </th>
-            {columns.map((col) => {
-              const next = sortForColumn(config, col);
-              const active = next && config.sort === next.sort;
-              const movable = col !== 'title';
-              return (
-                <th
-                  key={col}
-                  data-column={col}
-                  draggable={movable}
-                  onDragStart={(e) => {
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('text/plain', col);
-                    setDragCol(col);
-                  }}
-                  onDragEnd={() => setDragCol(null)}
-                  onDragOver={(e) => {
-                    if (dragCol && movable) e.preventDefault();
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (dragCol) onConfig({ columns: moveColumn(config.columns, dragCol, col) });
-                    setDragCol(null);
-                  }}
-                  className={cn(
-                    'relative overflow-hidden whitespace-nowrap px-2 py-1.5 font-medium',
-                    movable && 'cursor-grab',
-                    dragCol === col && 'opacity-50',
-                  )}
-                >
-                  {next ? (
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 hover:text-[var(--text-primary)]"
-                      aria-sort={
-                        active
-                          ? config.direction === 'asc'
-                            ? 'ascending'
-                            : 'descending'
-                          : undefined
-                      }
-                      onClick={() => onConfig(next)}
-                    >
-                      {columnLabel(col)}
-                      {active &&
-                        (config.direction === 'asc' ? (
-                          <ArrowUp className="h-3 w-3" />
-                        ) : (
-                          <ArrowDown className="h-3 w-3" />
-                        ))}
-                    </button>
-                  ) : (
-                    columnLabel(col)
-                  )}
-                  <span
-                    role="separator"
-                    aria-orientation="vertical"
-                    aria-label={t('table.resize', { column: columnLabel(col) })}
-                    className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize hover:bg-[var(--border-default)]"
-                    draggable={false}
-                    onDragStart={(e) => e.preventDefault()}
-                    onPointerDown={startResize(col)}
-                  />
-                </th>
-              );
-            })}
-            <th aria-hidden />
-          </tr>
-        </thead>
-        <tbody>
-          {groups.flatMap((group) => {
-            const folded = !!group && collapsedGroups.has(group.key);
-            return [
-              group && (
-                <tr
-                  key={`group:${group.key}`}
-                  data-group={group.key}
-                  className="h-8 border-b border-[var(--border-default)] bg-[var(--surface-hover-soft)]"
-                >
-                  <td colSpan={columns.length + 2} className="px-2">
-                    <button
-                      type="button"
-                      aria-expanded={!folded}
-                      className="flex items-center gap-1.5 text-xs font-medium"
-                      onClick={() => setCollapsedGroups((c) => flip(c, group.key))}
-                    >
-                      {folded ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                      {group.label}
-                      <span className="font-normal text-[var(--text-tertiary)]">{group.issues.length}</span>
-                    </button>
-                  </td>
-                </tr>
-              ),
-              ...(folded ? [] : rowsOf(group ? group.issues : issues)).map((row) => (
-                <tr
-                  key={row.issue.id}
-                  data-issue-id={row.issue.id}
-                  data-depth={row.depth}
-                  data-selected={selected.has(row.issue.id) || undefined}
-                  className={cn(
-                    'h-9 border-b border-[var(--border-default)]',
-                    selected.has(row.issue.id) ? SELECTED : 'hover:bg-[var(--surface-hover)]',
-                  )}
-                >
-                  <td className="px-2">
-                    <input
-                      type="checkbox"
-                      aria-label={t('selectIssue', { id: row.issue.identifier })}
-                      checked={selected.has(row.issue.id)}
-                      onChange={(e) => onSelect([row.issue.id], e.target.checked)}
+    <div className="relative h-full">
+      <div ref={scrollRef} className="h-full overflow-auto" style={edges.style}>
+        <table
+          className="min-w-full table-fixed border-collapse text-sm"
+          style={{ width: 32 + columns.reduce((sum, c) => sum + widthOf(c), 0) }}
+          aria-label={t('mode.table')}
+        >
+          <colgroup>
+            <col style={{ width: 32 }} />
+            {columns.map((col) => (
+              <col key={col} style={{ width: widthOf(col) }} />
+            ))}
+            {/* 末尾的空列吃掉多出来的宽度：表格铺满，各列仍是设定的宽度 */}
+            <col />
+          </colgroup>
+          <thead className="sticky top-0 z-[2] bg-[var(--surface)]">
+            <tr className="border-b border-[var(--border-default)] text-left text-xs text-[var(--text-secondary)] [--row-bg:transparent]">
+              <th className={cn('left-0 w-8 px-2', STICKY_CELL)}>
+                <input
+                  type="checkbox"
+                  aria-label={t('selectAll')}
+                  checked={allOn}
+                  onChange={(e) =>
+                    onSelect(
+                      issues.map((i) => i.id),
+                      e.target.checked,
+                    )
+                  }
+                />
+              </th>
+              {columns.map((col) => {
+                const next = sortForColumn(config, col);
+                const active = next && config.sort === next.sort;
+                const movable = col !== 'title';
+                return (
+                  <th
+                    key={col}
+                    data-column={col}
+                    draggable={movable}
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', col);
+                      setDragCol(col);
+                    }}
+                    onDragEnd={() => setDragCol(null)}
+                    onDragOver={(e) => {
+                      if (dragCol && movable) e.preventDefault();
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragCol) onConfig({ columns: moveColumn(config.columns, dragCol, col) });
+                      setDragCol(null);
+                    }}
+                    className={cn(
+                      'overflow-hidden whitespace-nowrap px-2 py-1.5 font-medium',
+                      movable ? 'relative cursor-grab' : cn('left-8', STICKY_CELL),
+                      dragCol === col && 'opacity-50',
+                    )}
+                  >
+                    {next ? (
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 hover:text-[var(--text-primary)]"
+                        aria-sort={
+                          active
+                            ? config.direction === 'asc'
+                              ? 'ascending'
+                              : 'descending'
+                            : undefined
+                        }
+                        onClick={() => onConfig(next)}
+                      >
+                        {columnLabel(col)}
+                        {active &&
+                          (config.direction === 'asc' ? (
+                            <ArrowUp className="h-3 w-3" />
+                          ) : (
+                            <ArrowDown className="h-3 w-3" />
+                          ))}
+                      </button>
+                    ) : (
+                      columnLabel(col)
+                    )}
+                    <span
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={t('table.resize', { column: columnLabel(col) })}
+                      className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize hover:bg-[var(--border-default)]"
+                      draggable={false}
+                      onDragStart={(e) => e.preventDefault()}
+                      onPointerDown={startResize(col)}
                     />
-                  </td>
-                  {columns.map((col) => (
-                    <td key={col} className="max-w-0 overflow-hidden px-2">
-                      <div className="flex min-w-0 items-center">{cell(row, col)}</div>
+                  </th>
+                );
+              })}
+              <th aria-hidden />
+            </tr>
+          </thead>
+          <tbody>
+            {groups.flatMap((group) => {
+              const folded = !!group && collapsedGroups.has(group.key);
+              return [
+                group && (
+                  <tr
+                    key={`group:${group.key}`}
+                    data-group={group.key}
+                    className="h-8 border-b border-[var(--border-default)] bg-[var(--surface-hover-soft)]"
+                  >
+                    <td colSpan={columns.length + 2} className="px-2">
+                      <button
+                        type="button"
+                        aria-expanded={!folded}
+                        // 横向滚动时组名跟着标题列留在左边
+                        className="sticky left-2 flex items-center gap-1.5 text-xs font-medium"
+                        onClick={() => setCollapsedGroups((c) => flip(c, group.key))}
+                      >
+                        {folded ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                        {group.label}
+                        <span className="font-normal text-[var(--text-tertiary)]">{group.issues.length}</span>
+                      </button>
                     </td>
-                  ))}
-                  <td aria-hidden />
-                </tr>
-              )),
-            ];
-          })}
-        </tbody>
-      </table>
+                  </tr>
+                ),
+                ...(folded ? [] : rowsOf(group ? group.issues : issues)).map((row) => (
+                  <tr
+                    key={row.issue.id}
+                    data-issue-id={row.issue.id}
+                    data-depth={row.depth}
+                    data-selected={selected.has(row.issue.id) || undefined}
+                    className={cn(
+                      'h-9 border-b border-[var(--border-default)]',
+                      selected.has(row.issue.id)
+                        ? cn(SELECTED, '[--row-bg:var(--chat-input-chip-bg)]')
+                        : '[--row-bg:transparent] hover:bg-[var(--surface-hover)] hover:[--row-bg:var(--surface-hover)]',
+                    )}
+                  >
+                    <td className={cn('left-0 px-2', STICKY_CELL)}>
+                      <input
+                        type="checkbox"
+                        aria-label={t('selectIssue', { id: row.issue.identifier })}
+                        checked={selected.has(row.issue.id)}
+                        onChange={(e) => onSelect([row.issue.id], e.target.checked)}
+                      />
+                    </td>
+                    {columns.map((col) => (
+                      <td key={col} className={cn('max-w-0 overflow-hidden px-2', col === 'title' && cn('left-8', STICKY_CELL))}>
+                        <div className="flex min-w-0 items-center">{cell(row, col)}</div>
+                      </td>
+                    ))}
+                    <td aria-hidden />
+                  </tr>
+                )),
+              ];
+            })}
+          </tbody>
+        </table>
+      </div>
+      {edges.overlay}
     </div>
   );
 }

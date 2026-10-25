@@ -137,9 +137,10 @@ export function DisplayMenu({
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        // 弹层不超出窗口（Radix 给出向下还剩多少高），超出部分在弹层里滚，底部渐隐提示下面还有
-        className="z-[10001] max-h-[min(70vh,var(--radix-popover-content-available-height))] w-72 overflow-auto p-1 pb-0"
-        collisionPadding={8}
+        // 弹层不超出窗口：最高视口高减 24px，也不超过 Radix 给出的向下剩余高度；超出部分在弹层里滚，底部渐隐提示下面还有
+        className="z-[10001] w-72 overflow-auto p-1 pb-0"
+        style={{ maxHeight: 'min(calc(100vh - 24px), var(--radix-popover-content-available-height))' }}
+        collisionPadding={12}
         aria-label={t('display.label')}
       >
         {(config.mode === 'board' || config.mode === 'list') && (
@@ -317,7 +318,7 @@ export function DisplayMenu({
             ))}
           </Section>
         )}
-        <div className="pointer-events-none sticky bottom-0 -mx-1 h-5 bg-[linear-gradient(to_top,hsl(var(--popover)),transparent)]" aria-hidden />
+        <div className="pointer-events-none sticky bottom-0 -mx-1 h-6 bg-[linear-gradient(to_top,hsl(var(--popover)),transparent)]" aria-hidden />
       </PopoverContent>
     </Popover>
   );

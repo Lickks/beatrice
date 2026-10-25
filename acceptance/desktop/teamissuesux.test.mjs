@@ -1,4 +1,5 @@
 // Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277 ~ D-293、D-309 ~ D-313、D-324、D-337。
+// 以及 D-341（看板两边的滚动按钮）。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
@@ -665,4 +666,47 @@ test(acc.case('D-337', '保存的视图在视图下拉里、工具栏不多一�
   await page.getByRole('switch', { name: '显示子任务', exact: true }).waitFor();
   assert.equal(await page.locator('[data-radix-popper-content-wrapper] input[type="checkbox"]').count(), 0, '「显示」里还有浏览器自带的复选框');
   await page.keyboard.press('Escape');
+});
+
+test(acc.case('D-341', '看板右边还有列时右缘是圆形「›」，不盖住列头的「+」；滚到最右后左缘出「‹」'), async () => {
+  const space = await createSpace();
+  const todo = await createIssue(space, { status: 'todo' });
+  await go(page, `#/team/${space.id}/issues`);
+  await page.locator(`[data-issue-id="${todo.id}"]`).waitFor();
+  try {
+    await chooseMode('看板');
+    const board = page.locator('div[aria-label="看板"]');
+    await board.locator(`[data-issue-id="${todo.id}"]`).waitFor();
+    // 看得见的每一列：列头「+」中心点上就是它自己，没被别的按钮盖住
+    const covered = await board.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return [...el.querySelectorAll('section header button[aria-label^="在「"]')]
+        .filter((b) => {
+          const r = b.getBoundingClientRect();
+          if (r.left < box.left || r.right > box.right) return false;
+          return !b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        })
+        .map((b) => b.getAttribute('aria-label'));
+    });
+    assert.deepEqual(covered, [], `列头的「+」被盖住：${covered}`);
+
+    const more = page.getByTestId('board-more');
+    const back = page.getByTestId('scroll-left');
+    if (!(await board.evaluate((el) => el.scrollWidth > el.clientWidth + 1))) {
+      assert.equal(await more.count(), 0, '所有列都放得下时还有「›」');
+      return; // 窗口够宽，后半段由组件单测覆盖
+    }
+    await more.waitFor();
+    assert.equal(await more.locator('xpath=ancestor::header').count(), 0, '「›」还在列头里');
+    assert.match(await more.getAttribute('title'), /^(还有 \d+ 列：|向右滚动$)/, '「›」的悬停提示不对');
+    assert.equal(await back.count(), 0, '还在最左边就有「‹」');
+    await more.click(); // 真实点击：被盖住会点不到
+    await until(async () => board.evaluate((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1), '点「›」后看板没滚到最右');
+    await more.waitFor({ state: 'detached' });
+    await back.click();
+    await until(async () => board.evaluate((el) => el.scrollLeft <= 1), '点「‹」后看板没回到最左');
+    await back.waitFor({ state: 'detached' });
+  } finally {
+    await chooseMode('列表');
+  }
 });

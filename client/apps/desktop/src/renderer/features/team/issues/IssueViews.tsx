@@ -3,12 +3,12 @@
  * 项目或单选属性分组。列表的组可折叠，空组默认收起；看板拖到别的列就把这一项改成那一列的值，
  * 按状态分列且手动排序时列内拖拽改 position。看板用原生拖放：SortableList 只支持单列重排，跨列移动用不上。
  */
-import { AlertTriangle, CalendarDays, CalendarPlus, ChevronRight, FolderKanban, MoreHorizontal, Plus } from 'lucide-react';
+import { AlertTriangle, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, FolderKanban, MoreHorizontal, Plus } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { formatRelative } from '@/hooks/useRelativeTime';
+import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
 import { cn } from '@/lib/utils';
 
 import { ChildProgress, PropertyValue } from '../issue-views/display';
@@ -391,7 +391,7 @@ interface BoardColumn {
   header: ReactNode;
   /** 状态列：拖进来改状态（可列内排序）；其它列：拖进来按 patch 改 */
   status?: string;
-  /** 状态列的颜色：列底铺一层极淡的它（照 Multica），列头图标和计数也用它 */
+  /** 状态列的颜色：列底铺一层极淡的它（照 Multica）；计数和 Multica、Solo 一样是中性灰 */
   tint?: string;
   patch?: Record<string, unknown>;
   has: (issue: TeamIssue) => boolean;
@@ -541,32 +541,44 @@ const STRIP_WIDTH = 44;
 const COLUMN_CLASS = 'min-w-[220px] max-w-[300px] flex-1 basis-0';
 const SCROLLBAR_CLASS = '[&::-webkit-scrollbar]:h-3 [&::-webkit-scrollbar-thumb]:bg-[var(--msg-scrollbar-hover)]';
 
-/** 右边缘 32px 渐隐：还有列在窗口外时提示能往右滚。用 mask 而不是叠色块，壁纸 / 深浅色下都对 */
-const FADE_RIGHT = 'linear-gradient(to right, black calc(100% - 32px), transparent)';
-const FADE_STYLE: CSSProperties = { WebkitMaskImage: FADE_RIGHT, maskImage: FADE_RIGHT };
+/** 渐隐宽度：盖住圆形按钮（32px + 右边 8px）再多一点 */
+const FADE = 48;
 
 /**
- * 看板里右边没完整露出来的列的 key（子元素和 keys 一一对应）。每次渲染、横向滚动、看板尺寸变化时都量一次。
- * 看板本身要 relative，子元素的 offsetLeft 才是相对它算的。
+ * 横向滚动区两边的提示（看板、表格共用）：右边还有内容时右缘渐隐 + 垂直居中的 32px 圆形「›」，左边滚过一段后左缘对称出「‹」。
+ * 渐隐用 mask（不是叠色块：壁纸 / 深浅色下都对，也不挡下面的按钮），按钮不透明、悬停只加深。
+ * 「›」的提示写右边完全看不见的那几项（`items` 选出的元素和 `names` 一一对应，半露的不算）；点了平滑滚到头。
+ * 每次渲染、滚动、尺寸变化时都量一次；打开总是从最左边看起。`left: false` 时只管右边（表格的标题列固定在左边，左缘不渐隐）。
  */
-function useColumnsOffRight(ref: RefObject<HTMLDivElement | null>, keys: string[]): string[] {
-  const [rest, setRest] = useState<string[]>([]);
+export function useScrollEdges(
+  ref: RefObject<HTMLElement | null>,
+  names: string[],
+  items: string,
+  { left: withLeft = true }: { left?: boolean } = {},
+): { style: CSSProperties | undefined; overlay: ReactNode } {
+  const tv = useTranslation('teamIssueViews').t;
+  const [edges, setEdges] = useState({ left: false, right: false, hidden: [] as string[] });
   const check = useRef(() => {});
   check.current = () => {
     const el = ref.current;
     if (!el) return;
-    const right = el.scrollLeft + el.clientWidth;
-    const next = keys.filter((_, i) => {
-      const c = el.children[i] as HTMLElement | undefined;
-      return !!c && c.offsetLeft + c.offsetWidth > right + 1;
-    });
-    setRest((prev) => (prev.join('\n') === next.join('\n') ? prev : next));
+    const box = el.getBoundingClientRect();
+    const hidden = [...el.querySelectorAll<HTMLElement>(items)]
+      .map((c, i) => (c.getBoundingClientRect().left >= box.right - 1 ? names[i] : undefined))
+      .filter((n): n is string => !!n);
+    const next = {
+      left: withLeft && el.scrollLeft > 1,
+      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 1,
+      hidden,
+    };
+    setEdges((prev) =>
+      prev.left === next.left && prev.right === next.right && prev.hidden.join('\n') === hidden.join('\n') ? prev : next,
+    );
   };
   useLayoutEffect(() => check.current());
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    // 打开总是从第一列看起：不沿用上次的横向滚动位置
     el.scrollLeft = 0;
     const onChange = () => check.current();
     el.addEventListener('scroll', onChange, { passive: true });
@@ -577,7 +589,53 @@ function useColumnsOffRight(ref: RefObject<HTMLDivElement | null>, keys: string[
       ro?.disconnect();
     };
   }, [ref]);
-  return rest;
+
+  const mask =
+    edges.left && edges.right
+      ? `linear-gradient(to right, transparent, black ${FADE}px, black calc(100% - ${FADE}px), transparent)`
+      : edges.right
+        ? `linear-gradient(to right, black calc(100% - ${FADE}px), transparent)`
+        : edges.left
+          ? `linear-gradient(to right, transparent, black ${FADE}px)`
+          : undefined;
+  const scroll = (to: 'left' | 'right') => {
+    const el = ref.current;
+    el?.scrollTo?.({ left: to === 'left' ? 0 : el.scrollWidth, behavior: 'smooth' });
+  };
+  const button = (side: 'left' | 'right') => {
+    const label =
+      side === 'left'
+        ? tv('group.scrollLeft')
+        : edges.hidden.length
+          ? tv('group.more', { count: edges.hidden.length, names: edges.hidden.join('、') })
+          : tv('group.scrollRight');
+    const Icon = side === 'left' ? ChevronLeft : ChevronRight;
+    return (
+      <button
+        type="button"
+        aria-label={label}
+        title={label}
+        data-testid={side === 'left' ? 'scroll-left' : 'board-more'}
+        className={cn(
+          'absolute top-1/2 z-[2] flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] shadow-sm',
+          'hover:bg-[color-mix(in_srgb,var(--text-primary)_8%,var(--surface-elevated))] hover:text-[var(--text-primary)]',
+          side === 'left' ? 'left-2' : 'right-2',
+        )}
+        onClick={() => scroll(side)}
+      >
+        <Icon className="h-4 w-4" aria-hidden />
+      </button>
+    );
+  };
+  return {
+    style: mask ? { WebkitMaskImage: mask, maskImage: mask } : undefined,
+    overlay: (
+      <>
+        {edges.left && button('left')}
+        {edges.right && button('right')}
+      </>
+    ),
+  };
 }
 
 /** 在某一组里新建时预填的值；按属性分组的组新建对话框填不了，不给 */
@@ -637,9 +695,7 @@ export function IssueBoardView({
   );
   const expand = (key: string) => setExpanded((s) => new Set(s).add(key));
   const boardRef = useRef<HTMLDivElement>(null);
-  const offKeys = useColumnsOffRight(boardRef, columns.map((c) => c.key));
-  const offRight = columns.filter((c) => offKeys.includes(c.key));
-  const moreHint = tv('group.more', { count: offRight.length, names: offRight.map((c) => c.name).join('、') });
+  const edges = useScrollEdges(boardRef, columns.map((c) => c.name), ':scope > *');
 
   const drop = (col: BoardColumn, column: TeamIssue[], index: number) => {
     const issue = issues.find((i) => i.id === dragId);
@@ -661,11 +717,10 @@ export function IssueBoardView({
 
   return (
     <div className="relative h-full">
-      {/* 右边还有列时右缘渐隐 + 「已完成 1 ›」/「还有 N 列 ›」小胶囊，点了滚过去 */}
       <div
         ref={boardRef}
-        className={cn('relative flex h-full gap-3 overflow-x-auto p-3', SCROLLBAR_CLASS)}
-        style={offRight.length ? FADE_STYLE : undefined}
+        className={cn('flex h-full gap-3 overflow-x-auto p-3', SCROLLBAR_CLASS)}
+        style={edges.style}
         aria-label={t('view.board')}
       >
         {columns.map((col) => {
@@ -728,9 +783,7 @@ export function IssueBoardView({
             >
               <header className="group/col flex h-9 items-center gap-2 pl-3 pr-1.5 text-xs font-medium text-[var(--text-secondary)]">
                 {col.header}
-                <span className="text-[var(--text-tertiary)]" style={col.tint ? { color: col.tint } : undefined}>
-                  {column.length}
-                </span>
+                <span className="text-[var(--text-tertiary)]">{column.length}</span>
                 <span className="flex-1" />
                 {onHideStatus && col.status !== undefined && (
                   <DropdownMenu>
@@ -807,31 +860,14 @@ export function IssueBoardView({
           );
         })}
       </div>
-      {offRight.length > 0 && (
-        <button
-          type="button"
-          aria-label={moreHint}
-          title={moreHint}
-          data-testid="board-more"
-          className="absolute right-3 top-[18px] z-[2] flex h-6 items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] pl-2.5 pr-1.5 text-xs font-medium text-[var(--text-secondary)] shadow-sm hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-          onClick={() => {
-            const el = boardRef.current;
-            el?.scrollTo?.({ left: el.scrollWidth, behavior: 'smooth' });
-          }}
-        >
-          {offRight.length === 1
-            ? `${offRight[0].name} ${issues.filter(offRight[0].has).length}`
-            : tv('group.moreShort', { count: offRight.length })}
-          <ChevronRight className="h-3.5 w-3.5" aria-hidden />
-        </button>
-      )}
+      {edges.overlay}
     </div>
   );
 }
 
 /**
  * 看板卡片（照 Multica board-card）：第一行优先级 + 编号，右边「工作中」；标题 15px 最多 3 行、超出省略（悬停看全文），描述摘要 1 行，卡片高度大致一样；
- * 项目（跨项目时）/ 标签 / 自定义属性一行；底部左边负责人头像 + 全名，右边日期、子任务进度，都没有时显示更新时间。
+ * 项目（跨项目时）/ 标签 / 自定义属性一行；底部左边负责人头像 + 全名（占满剩下的宽度），右边日期、子任务进度，都没有时显示更新时间（「48 分钟前」，悬停看具体时间）。
  * 最近一次运行失败的：左边 2px 红边，底部右边换成「⚠ 运行失败」标签（点它看执行记录）。
  */
 function IssueCard({
@@ -919,26 +955,27 @@ function IssueCard({
       )}
       <WakeupCardCue issue={issue} />
       <span className="flex min-h-5 items-center gap-2 text-xs text-[var(--text-secondary)]">
+        {/* 负责人占满左边剩下的宽度（常见长度的员工名看得全），右边的日期 / 时间只占自己那点 */}
         {assignee && (
-          <span className="flex min-w-0 items-center gap-1.5 text-[var(--text-primary)]">
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[var(--text-primary)]" title={assignee.name}>
             <ActorAvatar name={assignee.name} type={assignee.type} className="h-5 w-5 text-[11px]" />
             <span className="truncate">{assignee.name}</span>
           </span>
         )}
         {unassigned && (
-          <span className="flex min-w-0 items-center gap-1.5 text-[var(--text-tertiary)]">
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[var(--text-tertiary)]">
             <span className="h-5 w-5 shrink-0 rounded-full border border-dashed border-[var(--text-tertiary)]" aria-hidden />
             {t('card.unassigned')}
           </span>
         )}
-        <span className="flex-1" />
+        {!assignee && !unassigned && <span className="flex-1" />}
         {start && <DueDate value={issue.start_date} start className="text-[var(--text-secondary)]" />}
         {due && <DueDate value={issue.due_date} className="text-[var(--text-secondary)]" />}
         {progress && <ChildProgress issue={issue} />}
         <FailedRunTag run={failed} onOpen={onOpenRun} />
         {!failed && !start && !due && !progress && !Number.isNaN(updated) && (
-          <span className="shrink-0" title={issue.updated_at}>
-            {t('card.updatedAgo', { time: formatRelative(updated, Date.now(), common) })}
+          <span className="shrink-0 text-[var(--text-tertiary)]" title={t('card.updatedAgo', { time: formatAbsolute(issue.updated_at) })}>
+            {formatRelative(updated, Date.now(), common)}
           </span>
         )}
       </span>

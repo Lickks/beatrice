@@ -673,7 +673,8 @@ export function IssuesView({
         onClearAll={clearFilters}
       />
       {error && <p className="px-4 py-1 text-xs text-[var(--error-fg)]">{error}</p>}
-      <div className="min-h-0 flex-1 overflow-auto">
+      {/* 有选中项时底部留出批量操作条的高度，最后一行不被它压住 */}
+      <div className={cn('min-h-0 flex-1 overflow-auto', selected.size > 0 && 'pb-16')} data-testid="issues-body">
         {showEmpty ? (
           hasFilters ? (
             <EmptyState
