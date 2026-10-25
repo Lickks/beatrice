@@ -282,3 +282,11 @@ test(acc.case('D-265', '我的任务为空时居中提示并能直接新建任�
   await page.getByRole('dialog', { name: '新建任务' }).waitFor();
   await page.keyboard.press('Escape');
 });
+
+test(acc.case('D-280', '状态变更通知里的状态名和任务里显示的一致'), async () => {
+  const { other, space, issue } = await setup();
+  await api('PATCH', `/team/v1/issues/${issue.id}`, { token: other.token, body: { status: 'in_review' } });
+  await go(page, `#/team/${space.id}/inbox`);
+  const row = rows().filter({ hasText: issue.title });
+  await until(async () => (await row.count()) === 1 && (await row.innerText()).includes('状态设为 待验收'), '通知没写「状态设为 待验收」');
+});
