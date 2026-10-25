@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { teamApi } from '../api';
 import { useTeamEvents } from '../events';
+import type { TeamRun } from '../issues/types';
 
 export const PROJECT_STATUSES = ['planned', 'in_progress', 'paused', 'completed', 'cancelled'] as const;
 export const PROJECT_PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'] as const;
