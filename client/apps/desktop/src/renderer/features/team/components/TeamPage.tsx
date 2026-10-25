@@ -10,6 +10,13 @@
  * 页面宽度不到 ASIDE_WIDE_PAGE 时属性栏收窄到 240px；不到 ASIDE_MIN_PAGE 时收起，标题行右侧给一个「属性」开关，
  * 打开后浮在正文右侧。收件箱这种「列表 + 详情」在常见窗口宽度下也能直接看到属性和执行日志。
  */
+import { PanelRight, type LucideIcon } from 'lucide-react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { cn } from '@/lib/utils';
+
 const ASIDE_WIDE_PAGE = 1000;
 const ASIDE_MIN_PAGE = 760;
 
@@ -19,12 +26,6 @@ const AsideDockedContext = createContext(true);
 export function WhenAsideHidden({ children }: { children: ReactNode }) {
   return useContext(AsideDockedContext) ? null : <>{children}</>;
 }
-import { PanelRight, type LucideIcon } from 'lucide-react';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useTranslation } from 'react-i18next';
-
-import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
-import { cn } from '@/lib/utils';
 
 export function TeamPage({
   title,
