@@ -405,3 +405,25 @@ test(acc.case('D-292', '新建任务：在「用数字员工创建」里转一�
     await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
   }
 });
+
+test(acc.case('D-293', '没有保存的视图时不出「全部任务」，没人干活时在工作写 0；表格也隐藏「已取消」，条数和列表一致'), async () => {
+  const space = await createSpace();
+  const todo = await createIssue(space, { status: 'todo' });
+  const cancelled = await createIssue(space, { status: 'cancelled' });
+  await go(page, `#/team/${space.id}/issues`);
+  await page.locator(`[data-issue-id="${todo.id}"]`).waitFor();
+  const main = page.getByRole('main');
+  assert.equal(await page.getByRole('tab', { name: '全部任务', exact: true }).count(), 0, '没有保存的视图也出了「全部任务」');
+  await main.getByRole('button', { name: /只看有数字员工在工作的任务/ }).getByText('数字员工工作中 0', { exact: true }).waitFor();
+
+  await press(modeRadio('表格'));
+  const table = page.getByRole('table', { name: '表格' });
+  await table.locator(`[data-issue-id="${todo.id}"]`).waitFor();
+  assert.equal(await table.locator(`[data-issue-id="${cancelled.id}"]`).count(), 0, '表格里列出了已取消的任务');
+  await main.getByText('共 1 条', { exact: true }).waitFor();
+  await main.getByText('已隐藏 1 条「已取消」的任务', { exact: true }).waitFor();
+  await press(main.getByRole('button', { name: '取消隐藏', exact: true }));
+  await table.locator(`[data-issue-id="${cancelled.id}"]`).waitFor();
+  await main.getByText('共 2 条', { exact: true }).waitFor();
+  await press(modeRadio('列表'));
+});
