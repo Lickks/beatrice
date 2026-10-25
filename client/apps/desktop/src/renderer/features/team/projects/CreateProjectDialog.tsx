@@ -1,7 +1,8 @@
 /**
  * 新建项目（照 Multica 建项目对话框，遮罩、宽度、标题区、底栏和「新建任务」一致）：图标按钮 + 大号名称、描述，
  * 一行属性按钮（状态、优先级、负责人、起止日期），资源直接在对话框里添加（不再叠第二层弹窗；
- * 内嵌表单的按钮叫「移除此资源 / 完成」，和底部「取消 / 创建」分开）。Ctrl/⌘ + 回车创建。
+ * 内嵌表单的按钮叫「移除此资源 / 完成」，和底部「取消 / 创建」分开）。表单里填好、没点「完成」的资源也随「创建」一起提交，
+ * 表单下面写明这一点；Git 地址格式不对时「创建」不可点。Ctrl/⌘ + 回车创建。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { Plus, X } from 'lucide-react';
@@ -46,6 +47,8 @@ export function CreateProjectDialog({
   const [dueDate, setDueDate] = useState<string | null>(null);
   const [resources, setResources] = useState<ResourceInput[]>([]);
   const [addingResource, setAddingResource] = useState(false);
+  /** 内嵌表单里填着、还没点「完成」的资源，和它的 Git 地址格式是否不对 */
+  const [draft, setDraft] = useState<{ input: ResourceInput | null; invalid: boolean }>({ input: null, invalid: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -63,9 +66,11 @@ export function CreateProjectDialog({
     setAddingResource(false);
     setError('');
   }, [open]);
+  const pending = addingResource ? draft : { input: null, invalid: false };
+  const canCreate = !!title.trim() && !busy && !pending.invalid;
 
   const submit = async () => {
-    if (!title.trim() || busy) return;
+    if (!canCreate) return;
     setBusy(true);
     setError('');
     try {
@@ -78,7 +83,7 @@ export function CreateProjectDialog({
         ...parseLeadKey(lead),
         start_date: startDate,
         due_date: dueDate,
-        resources,
+        resources: pending.input ? [...resources, pending.input] : resources,
       });
       onOpenChange(false);
       onCreated(project);
@@ -170,7 +175,9 @@ export function CreateProjectDialog({
                   onDone={() => setAddingResource(false)}
                   cancelLabel={t('resource.discard')}
                   submitLabel={t('resource.done')}
+                  onDraft={(input, invalid) => setDraft({ input, invalid })}
                 />
+                {draft.input && <p className="mt-2 text-xs text-[var(--text-secondary)]">{t('resource.pendingHint')}</p>}
               </div>
             )}
           </div>
@@ -190,7 +197,7 @@ export function CreateProjectDialog({
               variant="cta"
               size="md"
               aria-label={t('action.create')}
-              disabled={!title.trim() || busy}
+              disabled={!canCreate}
               loading={busy}
               onClick={() => void submit()}
             >

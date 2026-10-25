@@ -107,7 +107,12 @@
     "lastFailure": "最近一次拉取失败：{{reason}}",
     "discard": "移除此资源",
     "done": "完成",
-    "replaceHint": "换成这种类型后，保存会用新资源替换原来的资源。"
+    "replaceHint": "换成这种类型后，保存会用新资源替换原来的资源。",
+    "urlProblem": {
+      "invalid": "Git 地址格式不对：要以 https://、ssh://、git:// 开头，或写成 git@主机:路径。",
+      "token": "地址里不能带密码或令牌，数字员工拉取时用它自己的凭据。"
+    },
+    "pendingHint": "点「创建」时这个资源会一起添加，不用先点「完成」。"
   },
   "mode": {
     "worktree": "并行",

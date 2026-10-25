@@ -157,6 +157,28 @@ export function gitHost(url: string): string {
   return (/^[a-z+]+:\/\/(?:[^@/]+@)?([^/:]+)/i.exec(url) ?? /^(?:[^@/]+@)?([^:/]+):/.exec(url))?.[1] ?? '';
 }
 
+/**
+ * Git 地址的格式问题（和服务端 projects.valid_git_url 同口径）：'' = 没填或合法；'invalid' = 不是 http(s) / ssh / git URL
+ * 也不是 `user@host:path`；'token' = 地址里带了密码 / 令牌（服务端会拒）。
+ */
+export function gitUrlProblem(raw: string): '' | 'invalid' | 'token' {
+  const url = raw.trim();
+  if (!url) return '';
+  if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]/i.test(url)) {
+    try {
+      const u = new URL(url);
+      if (!['http:', 'https:', 'ssh:', 'git:'].includes(u.protocol) || !u.hostname) return 'invalid';
+      return u.password ? 'token' : '';
+    } catch {
+      return 'invalid';
+    }
+  }
+  if (/\s/.test(url) || url.includes('://') || url.startsWith('-')) return 'invalid';
+  const colon = url.indexOf(':');
+  const at = url.indexOf('@');
+  return colon > 0 && colon < url.length - 1 && at < colon && colon > at + 1 ? '' : 'invalid';
+}
+
 /** 没填名称时的卡片标题：Git 取仓库名，SSH 取最后一级目录，上传 / 空目录没有（用类型名）。 */
 export function resourceTitle(res: ResourceInput): string {
   if (res.label) return res.label;

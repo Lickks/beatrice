@@ -107,7 +107,12 @@
     "lastFailure": "最近一次拉取失敗：{{reason}}",
     "discard": "移除此資源",
     "done": "完成",
-    "replaceHint": "換成這種類型後，儲存會用新資源取代原來的資源。"
+    "replaceHint": "換成這種類型後，儲存會用新資源取代原來的資源。",
+    "urlProblem": {
+      "invalid": "Git 位址格式不對：要以 https://、ssh://、git:// 開頭，或寫成 git@主機:路徑。",
+      "token": "位址裡不能帶密碼或權杖，數位員工拉取時用它自己的憑證。"
+    },
+    "pendingHint": "點「建立」時這個資源會一起新增，不用先點「完成」。"
   },
   "mode": {
     "worktree": "並行",
