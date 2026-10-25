@@ -149,7 +149,10 @@
     "open": "Open",
     "discardDraft": "Discard draft",
     "restored": "Restored your unsent draft",
-    "restoredAt": "· saved {{time}}"
+    "restoredAt": "· saved {{time}}",
+    "pending": "You have an unsubmitted draft ({{time}})",
+    "restoreDraft": "Restore",
+    "discard": "Discard"
   },
   "quick": {
     "title": "디지털 직원으로 생성",

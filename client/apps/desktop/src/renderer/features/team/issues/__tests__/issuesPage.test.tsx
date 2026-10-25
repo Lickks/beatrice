@@ -237,6 +237,74 @@ describe('CreateIssueDialog shared draft', () => {
     localStorage.removeItem('beatrice.team.createIssueMode');
   });
 
+  it('words written in the other mode are not filled in on their own: a banner offers restore / discard', async () => {
+    // jsdom 的 Range 没有量尺寸的方法：带字的编辑器自动聚焦时 prosemirror 要滚到光标处
+    const proto = Range.prototype as unknown as Record<string, unknown>;
+    const stubbed = !proto.getClientRects;
+    if (stubbed) {
+      proto.getClientRects = () => [];
+      proto.getBoundingClientRect = () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 });
+    }
+    try {
+      // 那段话只在数字员工模式里有字：手动写标题 → 切过去带成那段话 → 切回手动把标题删掉
+      const seed = async (spaceId: string, rerender?: (ui: ReactElement) => void) => {
+        localStorage.removeItem('beatrice.team.createIssueMode');
+        if (rerender) rerender(<CreateIssueDialog spaceId={spaceId} open onOpenChange={() => {}} />);
+        await screen.findByRole('textbox', { name: 'create.descriptionPlaceholder' }, { timeout: 5000 });
+        fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Old idea' } });
+        fireEvent.click(screen.getByText('quick.toAgent'));
+        await screen.findByRole('textbox', { name: 'quick.placeholder' });
+        fireEvent.click(screen.getByText('quick.toManual'));
+        fireEvent.change(screen.getByLabelText('field.title'), { target: { value: '' } });
+      };
+      const description = () => screen.getByRole('textbox', { name: 'create.descriptionPlaceholder' });
+
+      // 手动模式打开：描述是空的，顶部是提示条；点「恢复」才带进描述
+      const { rerender } = render(<CreateIssueDialog spaceId="s-cross" open onOpenChange={() => {}} />);
+      await seed('s-cross');
+      reopen(rerender, 's-cross');
+      expect(screen.getByText('create.pending')).toBeTruthy();
+      expect(screen.queryByText('create.restored')).toBeNull();
+      expect((await screen.findByRole('textbox', { name: 'create.descriptionPlaceholder' })).textContent).toBe('');
+      fireEvent.click(screen.getByText('create.restoreDraft'));
+      expect(screen.queryByText('create.pending')).toBeNull();
+      await waitFor(() => expect(description().textContent).toContain('Old idea'));
+
+      // 不理提示条直接写新标题：提示条消失，旧的那段话不要了，切到数字员工模式带过去的是新标题
+      rerender(<CreateIssueDialog spaceId="s-cross2" open={false} onOpenChange={() => {}} />);
+      await seed('s-cross2', rerender);
+      reopen(rerender, 's-cross2');
+      expect(screen.getByText('create.pending')).toBeTruthy();
+      fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'New idea' } });
+      await waitFor(() => expect(screen.queryByText('create.pending')).toBeNull());
+      fireEvent.click(screen.getByText('quick.toAgent'));
+      const box = await screen.findByRole('textbox', { name: 'quick.placeholder' });
+      expect(box.textContent).toContain('New idea');
+      expect(box.textContent).not.toContain('Old idea');
+
+      // 数字员工模式恢复的那段话一个字没改就切到手动：不带进描述，顶部换成提示条；「丢弃」两边一起清掉
+      rerender(<CreateIssueDialog spaceId="s-cross3" open={false} onOpenChange={() => {}} />);
+      await seed('s-cross3', rerender);
+      fireEvent.click(screen.getByText('quick.toAgent'));
+      await screen.findByRole('textbox', { name: 'quick.placeholder' });
+      reopen(rerender, 's-cross3');
+      expect(screen.getByText('create.restored')).toBeTruthy();
+      fireEvent.click(screen.getByText('quick.toManual'));
+      expect(screen.getByText('create.pending')).toBeTruthy();
+      expect((await screen.findByRole('textbox', { name: 'create.descriptionPlaceholder' })).textContent).toBe('');
+      fireEvent.click(screen.getByText('create.discard'));
+      expect(screen.queryByText('create.pending')).toBeNull();
+      fireEvent.click(screen.getByText('quick.toAgent'));
+      expect((await screen.findByRole('textbox', { name: 'quick.placeholder' })).textContent).toBe('');
+    } finally {
+      localStorage.removeItem('beatrice.team.createIssueMode');
+      if (stubbed) {
+        delete proto.getClientRects;
+        delete proto.getBoundingClientRect;
+      }
+    }
+  }, 20000);
+
   it('a draft with no words is not restored, so a status picked last time does not stick', async () => {
     const { rerender } = render(<CreateIssueDialog spaceId="s-status" open onOpenChange={() => {}} />);
     await screen.findByRole('textbox', { name: 'create.descriptionPlaceholder' }, { timeout: 5000 });

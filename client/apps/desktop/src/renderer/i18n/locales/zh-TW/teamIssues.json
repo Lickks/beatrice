@@ -149,7 +149,10 @@
     "open": "查看",
     "discardDraft": "捨棄草稿",
     "restored": "已恢復上次沒提交的草稿",
-    "restoredAt": "· {{time}}儲存"
+    "restoredAt": "· {{time}}儲存",
+    "pending": "有一份未送出的草稿（{{time}}）",
+    "restoreDraft": "還原",
+    "discard": "捨棄"
   },
   "quick": {
     "title": "用數位員工建立",

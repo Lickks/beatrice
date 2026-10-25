@@ -6,6 +6,8 @@
  * `defaults` 预填（看板某列、子任务的父任务、项目详情的项目）；不带预填打开时恢复上次没提交的草稿：照 Multica 没有「取消」，
  * 右上角 × / Esc 关掉就是存草稿；再打开时顶部写「已恢复上次没提交的草稿 · 40 分钟前保存」、旁边「丢弃草稿」，标题全选，接着打字不会接在旧草稿后面。
  * 两种模式是同一份草稿（照 Multica draft-store：手动的标题 / 描述 / 属性和数字员工模式的那段话存在一起）：「丢弃草稿」和建好都两边一起清掉。
+ * 恢复出来的字只在写它的那种模式里自动填上：打开时当前模式这边没字、另一种模式那边有字，或者没改过恢复的内容就切到另一种模式，
+ * 都不自动带过去，顶部换成一条「有一份未提交的草稿（40 分钟前）[恢复] [丢弃]」；点「恢复」才带进当前模式，不理它直接写就当重新开始、旧的那份不要了。
  * 草稿里没写字（标题、描述、那段话都空）就不恢复，重新从「待办」开始：只改过状态 / 负责人的空草稿不会悄悄带到下一次。
  * 建好后由调用方提示（`useIssueCreatedToast`：「已创建 UX-n · 查看」），留在当前页面。开「继续创建」时照 Multica resetForNextIssue：
  * 只留负责人（和打开时的预填），状态回到「待办」、其余属性清空。
@@ -92,7 +94,8 @@ interface SpaceDraft {
 const drafts = new Map<string, SpaceDraft>();
 const saveDraft = (spaceId: string, patch: Partial<Omit<SpaceDraft, 'savedAt'>>) =>
   drafts.set(spaceId, { manual: null, prompt: '', ...drafts.get(spaceId), ...patch, savedAt: Date.now() });
-const hasWords = (d: SpaceDraft | undefined) => !!(d && (d.manual?.title.trim() || d.manual?.description.trim() || d.prompt.trim()));
+const manualWords = (d: IssueDraft | null | undefined) => !!(d?.title.trim() || d?.description.trim());
+const hasWords = (d: SpaceDraft | undefined) => !!(d && (manualWords(d.manual) || d.prompt.trim()));
 
 type CreateMode = 'manual' | 'agent';
 type QuickActor = { type: 'employee' | 'squad'; id: string };
@@ -222,6 +225,10 @@ export function CreateIssueDialog({
   const [another, setAnother] = useState(false);
   /** 打开时恢复了草稿：草稿最后改动的时间（顶部提示 +「丢弃草稿」）；没恢复是 null */
   const [restoredAt, setRestoredAt] = useState<number | null>(null);
+  /** 恢复的字写在另一种模式里、没自动带进当前模式：顶部提示条「有一份未提交的草稿 [恢复] [丢弃]」（草稿最后改动的时间）；没有是 null */
+  const [pendingAt, setPendingAt] = useState<number | null>(null);
+  /** 打开时恢复的那份草稿：切模式时用来判断要带过去的字是不是原样没改过 */
+  const restoredRef = useRef<SpaceDraft | null>(null);
   /** 换一份描述（打开、丢弃草稿、继续创建）时重建编辑器 */
   const [editorKey, setEditorKey] = useState(0);
   const titleRef = useRef<HTMLInputElement | null>(null);
@@ -280,15 +287,20 @@ export function CreateIssueDialog({
       const restore = hasWords(kept) ? kept : undefined;
       if (keepDraft.current && !restore) drafts.delete(spaceId);
       const saved = restore?.manual ?? undefined;
+      // 预填了状态（看板某列）的只能手动填；其余按上次切到的模式
+      const startMode: CreateMode = !defaults?.status && readStored(MODE_KEY) === 'agent' ? 'agent' : 'manual';
+      // 字都写在另一种模式里：先不带过来，顶部问一句
+      const elsewhere = !!restore && !(startMode === 'agent' ? restore.prompt.trim() : manualWords(saved));
+      restoredRef.current = restore ?? null;
       setDraft(saved ?? { ...EMPTY, ...defaults });
       setRestoredAt(restore ? restore.savedAt : null);
+      setPendingAt(restore && elsewhere ? restore.savedAt : null);
       setFiles([]);
       setError(null);
       setEditorKey((k) => k + 1);
       // 恢复了草稿就全选标题：直接打字是换掉它，不是接在后面
-      selectTitle.current = !!saved?.title;
-      // 预填了状态（看板某列）的只能手动填；其余按上次切到的模式
-      setMode(!defaults?.status && readStored(MODE_KEY) === 'agent' ? 'agent' : 'manual');
+      selectTitle.current = !!saved?.title && !elsewhere;
+      setMode(startMode);
       setPrompt(restore?.prompt ?? '');
       const a = (saved ?? defaults)?.assignee_type;
       const aid = (saved ?? defaults)?.assignee_id;
@@ -308,9 +320,11 @@ export function CreateIssueDialog({
   /** 「丢弃草稿」：两种模式的一起清掉 */
   const discard = () => {
     drafts.delete(spaceId);
+    restoredRef.current = null;
     setPrompt('');
     setDraft({ ...EMPTY, ...defaults });
     setRestoredAt(null);
+    setPendingAt(null);
     if (mode === 'manual') titleRef.current?.focus();
     setEditorKey((k) => k + 1);
   };
@@ -320,15 +334,59 @@ export function CreateIssueDialog({
     if (keepDraft.current) saveDraft(spaceId, { prompt: md });
   };
 
-  /** 两种模式互切：已写的内容带过去（对面已有内容就不覆盖）；手动的负责人可以带去当「由谁创建」，反过来不带 */
-  const switchMode = (next: CreateMode) => {
-    if (next === 'agent') {
+  /** 把另一种模式里写的字带进 `into` 这边（这边已有内容就不覆盖） */
+  const carry = (into: CreateMode) => {
+    if (into === 'agent') {
       if (!prompt.trim()) editPrompt([draft.title.trim(), draft.description.trim()].filter(Boolean).join('\n\n'));
-      if (!actor && (draft.assignee_type === 'employee' || draft.assignee_type === 'squad') && draft.assignee_id) {
-        setActor({ type: draft.assignee_type, id: draft.assignee_id });
-      }
+    } else if (!draft.description.trim() && prompt.trim()) {
+      update({ description: prompt });
+    }
+  };
+
+  /** 提示条上的「恢复」：把另一种模式里的字带进当前模式 */
+  const restorePending = () => {
+    carry(mode);
+    setPendingAt(null);
+    setEditorKey((k) => k + 1);
+  };
+
+  // 提示条还在、却在当前模式里写起了新的：旧草稿另一种模式那边的字不要了（不然切过去又冒出来）
+  const ownWords = mode === 'agent' ? !!prompt.trim() : manualWords(draft);
+  useEffect(() => {
+    if (pendingAt === null || !ownWords) return;
+    setPendingAt(null);
+    setRestoredAt(null);
+    restoredRef.current = null;
+    if (mode === 'agent') {
+      const manual = { ...draft, title: '', description: '' };
+      setDraft(manual);
+      if (keepDraft.current) saveDraft(spaceId, { manual });
     } else {
-      if (!draft.description.trim() && prompt.trim()) update({ description: prompt });
+      setPrompt('');
+      if (keepDraft.current) saveDraft(spaceId, { prompt: '' });
+    }
+    // 只在开始写的那一下处理
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAt, ownWords]);
+
+  /**
+   * 两种模式互切：这次写的内容带过去（对面已有内容就不覆盖）；恢复出来、一个字没改的不带，顶部换成「有一份未提交的草稿」。
+   * 手动的负责人可以带去当「由谁创建」，反过来不带。
+   */
+  const switchMode = (next: CreateMode) => {
+    const snap = restoredRef.current;
+    const untouched =
+      !!snap &&
+      (next === 'agent'
+        ? draft.title === (snap.manual?.title ?? '') && draft.description === (snap.manual?.description ?? '')
+        : prompt === snap.prompt);
+    const targetWords = next === 'agent' ? !!prompt.trim() : manualWords(draft);
+    const sourceWords = next === 'agent' ? manualWords(draft) : !!prompt.trim();
+    if (targetWords) setPendingAt(null);
+    else if (untouched && sourceWords) setPendingAt(restoredAt ?? snap?.savedAt ?? Date.now());
+    else carry(next);
+    if (next === 'agent' && !actor && (draft.assignee_type === 'employee' || draft.assignee_type === 'squad') && draft.assignee_id) {
+      setActor({ type: draft.assignee_type, id: draft.assignee_id });
     }
     writeStored(MODE_KEY, next);
     setError(null);
@@ -353,6 +411,7 @@ export function CreateIssueDialog({
       toast.success(t('quick.sent', { name: catalog.actorName(actor.type, actor.id) }), { duration: 5000 });
       drafts.delete(spaceId);
       setRestoredAt(null);
+      setPendingAt(null);
       if (another) {
         setPrompt('');
         setFiles([]);
@@ -396,6 +455,7 @@ export function CreateIssueDialog({
       drafts.delete(spaceId);
       setPrompt('');
       setRestoredAt(null);
+      setPendingAt(null);
       if (another) {
         // 继续创建（照 Multica resetForNextIssue）：只留负责人和打开时的预填，状态回到待办、其余清空
         setDraft({ ...EMPTY, ...defaults, assignee_type: draft.assignee_type, assignee_id: draft.assignee_id });
@@ -445,7 +505,24 @@ export function CreateIssueDialog({
               </button>
             }
           />
-          {restoredAt !== null && (
+          {pendingAt !== null ? (
+            <div
+              className="mx-6 mb-2 flex shrink-0 items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-hover-soft)] py-1.5 pl-3 pr-1.5 text-xs text-[var(--text-primary)]"
+              role="status"
+              data-testid="pending-draft"
+            >
+              <History className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" aria-hidden />
+              <span className="min-w-0 flex-1 truncate" title={formatAbsolute(new Date(pendingAt).toISOString())}>
+                {t('create.pending', { time: formatRelative(pendingAt, Date.now(), common) })}
+              </span>
+              <Button variant="secondary" size="xs" compact onClick={restorePending}>
+                {t('create.restoreDraft')}
+              </Button>
+              <Button variant="secondary" size="xs" compact tone="quiet" onClick={discard}>
+                {t('create.discard')}
+              </Button>
+            </div>
+          ) : restoredAt !== null && (
             <div className="flex shrink-0 items-center gap-1.5 px-6 pb-1 text-xs text-[var(--text-secondary)]" role="status">
               <History className="h-3.5 w-3.5 shrink-0" aria-hidden />
               <span>{t('create.restored')}</span>

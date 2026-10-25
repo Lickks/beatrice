@@ -1,5 +1,5 @@
 // Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277 ~ D-293、D-309 ~ D-313、D-324、D-337。
-// 以及 D-341（看板两边的滚动按钮）、D-342（新建任务两种模式共用一份草稿）。
+// 以及 D-341（看板两边的滚动按钮）、D-342（新建任务两种模式共用一份草稿）、D-351（另一种模式写的草稿先问再恢复）。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
@@ -748,6 +748,49 @@ test(acc.case('D-342', '新建任务两种模式共用一份草稿：丢弃一�
     await press(newIssueButton());
     await until(async () => (await status.innerText()).includes('待办'), '没写字的草稿把上次选的「已完成」带到了下一次');
     await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
+  } finally {
+    await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
+  }
+});
+
+test(acc.case('D-351', '新建任务：另一种模式里写的草稿不自动填进来，顶部提示条「有一份未提交的草稿」点「恢复」才带进描述'), async () => {
+  const space = await createSpace();
+  await createEmployee(space); // 数字员工模式要有人可选
+  await go(page, `#/team/${space.id}/issues`);
+  const agentDialog = () => page.getByRole('dialog', { name: '用数字员工创建' });
+  const promptBox = () => agentDialog().getByRole('textbox', { name: /^告诉数字员工要做什么/ });
+  const description = () => createDialog().getByRole('textbox', { name: /^添加描述/ });
+  const pending = () => createDialog().getByText(/^有一份未提交的草稿（.+）$/);
+  const restored = (dialog) => dialog.getByText('已恢复上次没提交的草稿', { exact: true });
+  const text = `记一条跟进：${accName('quick')}`;
+  try {
+    await press(newIssueButton());
+    await press(createDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
+    await press(promptBox());
+    await page.keyboard.type(text);
+    await page.keyboard.press('Escape');
+    await agentDialog().waitFor({ state: 'detached' });
+
+    // 恢复出来的那段话一个字没改就切到手动：不带进描述，顶部换成提示条
+    await press(newIssueButton());
+    await restored(agentDialog()).waitFor();
+    await press(agentDialog().getByRole('button', { name: '切换到手动填写', exact: true }));
+    await pending().waitFor();
+    assert.equal(await restored(createDialog()).count(), 0, '提示条和「已恢复」同时出现');
+    assert.equal((await description().innerText()).trim(), '', '恢复的那段话被自动填进了描述');
+    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
+    await createDialog().waitFor({ state: 'detached' });
+
+    // 手动模式打开、字只在数字员工模式那边：还是提示条；点「恢复」才带进描述
+    await press(newIssueButton());
+    await pending().waitFor();
+    assert.equal((await description().innerText()).trim(), '', '打开时那段话被自动填进了描述');
+    await press(createDialog().getByRole('button', { name: '恢复', exact: true }));
+    await pending().waitFor({ state: 'detached' });
+    await until(async () => (await description().innerText()).includes(text), '点「恢复」后描述里没有那段话');
+    await press(createDialog().getByRole('button', { name: '丢弃草稿', exact: true }));
+    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
+    await createDialog().waitFor({ state: 'detached' });
   } finally {
     await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
   }
