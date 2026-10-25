@@ -259,6 +259,7 @@ test(acc.case('D-264', '我的任务：页签在标题旁；按状态筛选只�
   await press(heading.getByRole('tab', { name: '我创建的', exact: true }));
   await page.getByText(todo.title, { exact: true }).waitFor();
 
+  await press(page.getByRole('button', { name: '筛选', exact: true }));
   await press(page.getByRole('button', { name: '状态', exact: true }));
   await press(page.getByRole('listbox', { name: '状态' }).getByRole('option', { name: '进行中', exact: true }));
   await page.keyboard.press('Escape');
