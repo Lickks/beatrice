@@ -87,7 +87,13 @@
   "my": {
     "assigned": "Assigned to me",
     "created": "Created by me",
-    "involved": "Involving me"
+    "involved": "Involving me",
+    "empty": {
+      "assigned": "아직 배정된 작업이 없습니다",
+      "created": "아직 만든 작업이 없습니다",
+      "involved": "내 AI 직원과 팀이 맡은 작업이 아직 없습니다"
+    },
+    "emptyHint": "작업을 만들어 자신이나 AI 직원에게 배정하세요."
   },
   "scope": {
     "all": "All",

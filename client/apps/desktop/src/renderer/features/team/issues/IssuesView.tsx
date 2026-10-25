@@ -7,7 +7,7 @@
 import { ArrowDownUp, ChartGantt, Filter, KanbanSquare, List, Rows3, Search, Table2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { cn } from '@/lib/utils';
 
@@ -103,17 +103,21 @@ export function IssuesView({
   fixed,
   toolbarExtra,
   savedViews = false,
+  empty,
 }: {
   spaceId: string;
   scope?: MyIssuesScope;
   fixed?: Partial<IssueFilters>;
   toolbarExtra?: ReactNode;
+  /** 一个任务都没有（且没筛选）时显示的空状态；不给就是一行提示 */
+  empty?: ReactNode;
   /** 开视图条（保存的视图）；选中的视图 id 在地址的 `?view=` 上（侧栏置顶的视图也走它） */
   savedViews?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const tv = useTranslation('teamIssueViews').t;
   const navigate = useNavigate();
+  const location = useLocation();
   const catalog = useIssueCatalog();
   const statusLabel = useStatusLabel();
   const write = useIssueWriter();
@@ -198,7 +202,9 @@ export function IssuesView({
   const setFilters = (f: ViewFilters) => setConfig((c) => ({ ...c, filters: f }));
   const setFilter = <K extends keyof ViewFilters>(key: K, value: ViewFilters[K]) =>
     setConfig((c) => ({ ...c, filters: { ...c.filters, [key]: value } }));
-  const open = (issue: TeamIssue) => navigate(teamPath(spaceId, `issues/${issue.id}`));
+  // 带上来处：任务详情面包屑前出「我的任务」可点回（地址里带着页签）
+  const open = (issue: TeamIssue) =>
+    navigate(teamPath(spaceId, `issues/${issue.id}`), { state: { from: location.pathname + location.search } });
   const onSelect = (ids: string[], on: boolean) =>
     setSelected((s) => {
       const next = new Set(s);
@@ -262,9 +268,11 @@ export function IssuesView({
   const hasFilters = activeDimensions(filters).length > 0 || !!q || working;
   // 看板 / 列表 / 泳道的状态列：工作流的列（没有就按状态库分类），去掉隐藏的列及其任务
   const allColumns = ordered ?? groupStatuses(catalog.statuses).flatMap((g) => g.statuses);
+  // 按状态筛选时只列筛中的状态（照 Multica：显式筛选优先于隐藏的列），不留一串 0 条的空分组
+  const statusFilter = filters.status ?? [];
   const hidden = new Set(config.hidden_statuses);
-  const shownColumns = allColumns.filter((s) => !hidden.has(s.key));
-  const shownIssues = issues.filter((i) => !hidden.has(i.status));
+  const shownColumns = allColumns.filter((s) => (statusFilter.length ? statusFilter.includes(s.key) : !hidden.has(s.key)));
+  const shownIssues = statusFilter.length ? issues : issues.filter((i) => !hidden.has(i.status));
   const display = { card: config.card, propertyIds: config.card_property_ids };
   const sortLabel = (s: string) =>
     s.startsWith('property:') ? (catalog.properties.find((p) => `property:${p.id}` === s)?.name ?? s) : t(`sort.${s}`);
@@ -477,7 +485,11 @@ export function IssuesView({
       {error && <p className="px-4 py-1 text-xs text-[var(--error-fg)]">{error}</p>}
       <div className="min-h-0 flex-1 overflow-auto">
         {!loading && issues.length === 0 ? (
-          <p className="p-6 text-sm text-[var(--text-tertiary)]">{hasFilters ? t('list.noMatch') : t('list.empty')}</p>
+          !hasFilters && empty ? (
+            empty
+          ) : (
+            <p className="p-6 text-sm text-[var(--text-tertiary)]">{hasFilters ? t('list.noMatch') : t('list.empty')}</p>
+          )
         ) : (
           renderView()
         )}

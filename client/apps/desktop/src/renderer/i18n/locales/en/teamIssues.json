@@ -87,7 +87,13 @@
   "my": {
     "assigned": "Assigned to me",
     "created": "Created by me",
-    "involved": "Involving me"
+    "involved": "Involving me",
+    "empty": {
+      "assigned": "Nothing is assigned to you yet",
+      "created": "You haven't created any issues yet",
+      "involved": "Your agents and squads have no issues yet"
+    },
+    "emptyHint": "Create an issue and assign it to yourself or an agent."
   },
   "scope": {
     "all": "All",
