@@ -212,7 +212,7 @@ test(acc.case('D-275', '@ 紧跟中文标点也弹候选；空 @ 列出最近看
   assert.ok((await composer().innerText()).startsWith('总结差异，@'), '提及没插在中文标点后面');
 });
 
-test(acc.case('D-281', '动态折叠：两条评论之间的一段动态折成「N 条动态」，同一人短时间改同一字段合并成一行 ×N，改回原值的不显示'), async () => {
+test(acc.case('D-284', '动态折叠：两条评论之间的一段动态折成「N 条动态」，同一人短时间改同一字段合并成一行 ×N，改回原值的不显示'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, { status: 'todo' });
   await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { priority: 'urgent' } });
@@ -241,7 +241,7 @@ test(acc.case('D-281', '动态折叠：两条评论之间的一段动态折成�
   assert.equal(await page.locator('[data-activity="priority_changed"]').count(), 1, '展开后应只有评论前那次改优先级');
 });
 
-test(acc.case('D-282', '评论框和回复框 @ 数字员工：显示「<名字> 发送后开始工作」，点开列出名单和原因；提及候选标明是数字员工'), async () => {
+test(acc.case('D-285', '评论框和回复框 @ 数字员工：显示「<名字> 发送后开始工作」，点开列出名单和原因；提及候选标明是数字员工'), async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
   const issue = await createIssue(space, {});
@@ -270,7 +270,7 @@ test(acc.case('D-282', '评论框和回复框 @ 数字员工：显示「<名字>
   await thread.getByRole('button', { name: `${emp.name} 发送后开始工作` }).waitFor();
 });
 
-test(acc.case('D-283', '执行日志：最近一次运行直接平铺，更早的收在「显示历史运行」，展开后按钮变「收起历史运行」'), weekly, async () => {
+test(acc.case('D-286', '执行日志：最近一次运行直接平铺，更早的收在「显示历史运行」，展开后按钮变「收起历史运行」'), weekly, async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
   const issue = await createIssue(space, { status: 'todo', assignee_type: 'employee', assignee_id: emp.id });
