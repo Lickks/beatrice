@@ -1256,6 +1256,8 @@ body.resizing-pane [data-ghost-webview] {
 /* F-MSG-2: Code highlight theme imports — moved to top of file (CSS @import must precede all other statements) */
 
 :root {
+  /* Button tone="danger" 用 --text-danger，主题里没有这个角色，落到状态色 error-fg（不然危险按钮字不红） */
+  --text-danger: var(--error-fg);
   /* Light theme highlight.js styles are the default (imported globally at top of file) */
   --model-budget-gradient: linear-gradient(
     90deg,
