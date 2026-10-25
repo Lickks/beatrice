@@ -152,7 +152,8 @@
     "restoredAt": "· {{time}}保存",
     "pending": "有一份未提交的草稿（{{time}}）",
     "restoreDraft": "恢复",
-    "discard": "丢弃"
+    "discard": "丢弃",
+    "draftSaved": "已存为草稿，下次新建时带出来"
   },
   "quick": {
     "title": "用数字员工创建",

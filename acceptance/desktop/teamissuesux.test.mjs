@@ -899,3 +899,22 @@ test(acc.case('D-356', '删个人视图的确认框写「删除后无法恢复�
   await press(manage.getByRole('button', { name: '关闭', exact: true }));
 });
 
+test(acc.case('D-357', 'Esc 关掉写了字的新建任务提示「已存为草稿」，丢弃后再关不提示'), async () => {
+  const space = await createSpace();
+  await go(page, `#/team/${space.id}/issues`);
+  await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
+  const saved = page.getByText('已存为草稿，下次新建时带出来', { exact: true });
+  await press(newIssueButton());
+  await createDialog().getByLabel('标题', { exact: true }).fill(accName('issue'));
+  await page.keyboard.press('Escape');
+  await createDialog().waitFor({ state: 'detached' });
+  await saved.waitFor();
+  await saved.waitFor({ state: 'detached' });
+
+  await press(newIssueButton());
+  await press(createDialog().getByRole('button', { name: '丢弃草稿', exact: true }));
+  await page.keyboard.press('Escape');
+  await createDialog().waitFor({ state: 'detached' });
+  await page.waitForTimeout(500);
+  assert.equal(await saved.count(), 0, '丢弃草稿后关掉还提示已存为草稿');
+});

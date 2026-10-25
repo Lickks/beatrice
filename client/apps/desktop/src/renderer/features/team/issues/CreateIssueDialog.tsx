@@ -476,7 +476,14 @@ export function CreateIssueDialog({
   const agent = mode === 'agent';
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(v) => {
+        // Esc / × 关掉时写了字的内容留成草稿：提示一声，免得以为丢了或者不知道下次会带出来
+        if (!v && keepDraft.current && hasWords(drafts.get(spaceId))) toast.success(t('create.draftSaved'));
+        onOpenChange(v);
+      }}
+    >
       <Dialog.Portal>
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
         <Dialog.Content

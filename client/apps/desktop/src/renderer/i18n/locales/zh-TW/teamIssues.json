@@ -152,7 +152,8 @@
     "restoredAt": "· {{time}}儲存",
     "pending": "有一份未送出的草稿（{{time}}）",
     "restoreDraft": "還原",
-    "discard": "捨棄"
+    "discard": "捨棄",
+    "draftSaved": "已存為草稿，下次新建時帶出來"
   },
   "quick": {
     "title": "用數位員工建立",

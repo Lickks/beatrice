@@ -152,7 +152,8 @@
     "restoredAt": "· saved {{time}}",
     "pending": "You have an unsubmitted draft ({{time}})",
     "restoreDraft": "Restore",
-    "discard": "Discard"
+    "discard": "Discard",
+    "draftSaved": "Saved as a draft for next time"
   },
   "quick": {
     "title": "デジタル社員で作成",
