@@ -44,7 +44,12 @@ async function until(pred, label, timeoutMs = 15_000) {
   assert.fail(label);
 }
 
-const modeRadio = (name) => page.getByRole('radio', { name, exact: true });
+/** 视图在一个带文字的下拉里（「看板 ▾」）：点开再选 */
+const viewMenu = () => page.getByRole('button', { name: /^视图：/ });
+async function chooseMode(name) {
+  await viewMenu().click(); // radix 菜单用真实点击打开
+  await press(page.getByRole('menuitemradio', { name, exact: true }));
+}
 
 before(async () => {
   ({ page } = await app());
@@ -73,7 +78,7 @@ test(acc.case('D-239', '表格：选列、表头排序、列内改状态、批�
   const b = await createIssue(space, { title: 'acc-b' });
   const c = await createIssue(space, { title: 'acc-c' });
   await go(page, `#/team/${space.id}/issues`);
-  await press(modeRadio('表格'));
+  await chooseMode('表格');
   const table = page.getByRole('table', { name: '表格' });
   await table.waitFor();
 
@@ -107,9 +112,9 @@ test(acc.case('D-239', '表格：选列、表头排序、列内改状态、批�
   await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await table.locator(`[data-issue-id="${c.id}"]`).waitFor({ state: 'detached' });
 
-  await press(modeRadio('泳道'));
+  await chooseMode('泳道');
   await page.locator('[data-lane="none"]').getByText('无负责人').waitFor();
-  await press(modeRadio('甘特'));
+  await chooseMode('甘特');
   await page.getByRole('button', { name: `${a.identifier} 2026-01-05 → 2026-01-09` }).waitFor();
   await page.getByRole('list', { name: '没有日期' }).locator(`[data-issue-id="${b.id}"]`).waitFor();
 
@@ -118,7 +123,7 @@ test(acc.case('D-239', '表格：选列、表头排序、列内改状态、批�
   await chip.waitFor();
   await press(chip.getByRole('button'));
   await chip.waitFor({ state: 'detached' });
-  await press(modeRadio('列表'));
+  await chooseMode('列表');
 });
 
 test(acc.case('D-240', '保存视图：保存、切回、改了再保存、改名置顶、从侧栏打开、删除'), async () => {
@@ -133,10 +138,11 @@ test(acc.case('D-240', '保存视图：保存、切回、改了再保存、改�
   await press(page.getByRole('option', { name: '高', exact: true }));
   await page.keyboard.press('Escape');
   await page.locator(`[data-issue-id="${low.id}"]`).waitFor({ state: 'detached' });
-  await press(modeRadio('看板'));
+  await chooseMode('看板');
 
   const name = accName('view');
-  await press(page.getByRole('button', { name: '保存视图', exact: true }));
+  await viewMenu().click();
+  await press(page.getByRole('menuitem', { name: '保存当前视图…', exact: true }));
   const dialog = page.getByRole('dialog', { name: '保存视图' });
   await dialog.getByRole('textbox', { name: '视图名称' }).fill(name);
   await dialog.getByRole('checkbox', { name: '共享给团队' }).check();
@@ -149,17 +155,18 @@ test(acc.case('D-240', '保存视图：保存、切回、改了再保存、改�
 
   await press(page.getByRole('tab', { name: '全部任务', exact: true }));
   await press(viewTab);
-  await until(async () => (await modeRadio('看板').getAttribute('aria-checked')) === 'true', '打开视图没回到看板');
+  await until(async () => (await page.getByRole('button', { name: '视图：看板', exact: true }).count()) === 1, '打开视图没回到看板');
   await page.locator(`[data-issue-id="${high.id}"]`).waitFor();
   assert.equal(await page.locator(`[data-issue-id="${low.id}"]`).count(), 0, '视图里不该有低优先级任务');
 
-  await press(modeRadio('列表'));
+  await chooseMode('列表');
   await press(page.getByRole('button', { name: '保存', exact: true }));
   await until(async () => (await api('GET', `/team/v1/spaces/${space.id}/issue-views`)).find((v) => v.id === saved.id)?.config.mode === 'list',
     '点「保存」后服务端视图的模式没变成列表');
 
   const renamed = accName('view');
-  await press(page.getByRole('button', { name: '管理视图', exact: true }));
+  await viewMenu().click();
+  await press(page.getByRole('menuitem', { name: '管理视图…', exact: true }));
   const manage = page.getByRole('dialog', { name: '管理视图' });
   const row = manage.locator(`[data-view-id="${saved.id}"]`);
   await row.getByRole('textbox', { name: '视图名称' }).fill(renamed);
@@ -174,7 +181,8 @@ test(acc.case('D-240', '保存视图：保存、切回、改了再保存、改�
   await until(async () => (await page.getByRole('tab', { name: renamed, exact: true }).getAttribute('aria-selected')) === 'true',
     '点侧栏置顶没有打开这个视图');
 
-  await press(page.getByRole('button', { name: '管理视图', exact: true }));
+  await viewMenu().click();
+  await press(page.getByRole('menuitem', { name: '管理视图…', exact: true }));
   await press(manage.locator(`[data-view-id="${saved.id}"]`).getByRole('button', { name: '删除', exact: true }));
   await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await manage.locator(`[data-view-id="${saved.id}"]`).waitFor({ state: 'detached' });
@@ -207,7 +215,7 @@ test(acc.case('D-246', '看板按负责人 / 单选属性分列，拖到别的�
   const mine = await createIssue(space, { assignee_type: 'member', assignee_id: me.userId });
   const loose = await createIssue(space, {});
   await go(page, `#/team/${space.id}/issues`);
-  await press(modeRadio('看板'));
+  await chooseMode('看板');
   await chooseInDisplay('分组', '负责人');
   const myColumn = page.locator(`[data-group="member:${me.userId}"]`);
   await myColumn.locator(`[data-issue-id="${mine.id}"]`).waitFor();
@@ -224,7 +232,7 @@ test(acc.case('D-246', '看板按负责人 / 单选属性分列，拖到别的�
   await until(async () => (await getIssue(mine)).properties?.[prop.id] === prod.id, '拖到 prod 列后属性没变成 prod');
   await prodColumn.locator(`[data-issue-id="${mine.id}"]`).waitFor();
   await chooseInDisplay('分组', '状态');
-  await press(modeRadio('列表'));
+  await chooseMode('列表');
 });
 
 test(acc.case('D-247', '表格：拖表头改列宽、拖表头换列序、子任务缩进可折叠、按状态分组可折叠'), async () => {
@@ -233,7 +241,7 @@ test(acc.case('D-247', '表格：拖表头改列宽、拖表头换列序、子�
   const kid = await createIssue(space, { title: 'acc-kid', parent_id: parent.id });
   const busy = await createIssue(space, { title: 'acc-busy', status: 'in_progress' });
   await go(page, `#/team/${space.id}/issues`);
-  await press(modeRadio('表格'));
+  await chooseMode('表格');
   const table = page.getByRole('table', { name: '表格' });
   await table.waitFor();
 
@@ -264,7 +272,7 @@ test(acc.case('D-247', '表格：拖表头改列宽、拖表头换列序、子�
   await table.locator(`[data-issue-id="${busy.id}"]`).waitFor();
   await press(started.getByRole('button'));
   await table.locator(`[data-issue-id="${busy.id}"]`).waitFor({ state: 'detached' });
-  await press(modeRadio('列表'));
+  await chooseMode('列表');
 });
 
 test(acc.case('D-248', '属性筛选：数字属性选「>」填 3 回车 → 只剩大于 3 的，筛选条显示「> 3」'), async () => {

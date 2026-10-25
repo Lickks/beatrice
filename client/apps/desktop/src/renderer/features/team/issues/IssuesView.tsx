@@ -1,17 +1,27 @@
 /**
- * 任务页主体：一行工具栏（照 Multica issues-header：左边保存的视图页签（有保存的视图才出）、「全部 / 成员 / 数字员工」、搜索、
- * 「N 个数字员工在工作」「运行失败 N」；右边保存视图、「筛选」（状态 / 优先级 / 负责人 / 创建者 / 项目 / 标签 / 日期 / 属性都在浮层里）、
- * 显示、视图切换；一行放不下时搜索、在工作、筛选、显示收成图标）、筛选条、视图本身（列表 / 看板 / 表格 / 泳道 / 甘特）、
+ * 任务页主体：一行工具栏（照 Multica issues-header：左边保存的视图页签（有保存的视图才出）、「全部 / 成员 / 数字员工」、
+ * 搜索（放大镜，点开或按 / 原地展开）、运行状态胶囊「1 工作中 · 1 失败」；右边「筛选」（状态 / 优先级 / 负责人 / 创建者 / 项目 /
+ * 标签 / 日期 / 属性都在浮层里）、显示、带文字的视图下拉「看板 ▾」（底部「保存当前视图…」「管理视图…」）；一行放不下时筛选、显示、
+ * 视图下拉只留图标）、筛选条、视图本身（列表 / 看板 / 表格 / 泳道 / 甘特）、
  * 被隐藏状态的提示、多选批量操作。卡片 / 行上的「运行失败」点开是那次运行的执行记录。
  * 任务页、我的任务、项目详情共用（项目详情传 fixed={{ project: [id] }}；只有任务页传 savedViews 开视图条）。
  * 显示配置见 issue-views/viewConfig.ts，存 localStorage；选中保存的视图时以视图的配置为准、改了可再保存。
  */
-import { ChartGantt, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, SearchX, Table2 } from 'lucide-react';
+import { ChartGantt, ChevronDown, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, SearchX, Table2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
@@ -19,11 +29,11 @@ import { decodeTeamError } from '../api';
 import { EmptyState } from '../inbox/EmptyState';
 import { BatchToolbar } from '../issue-views/BatchToolbar';
 import { DisplayMenu } from '../issue-views/DisplayMenu';
-import { DateFilterMenu, FailedToggle, FilterButton, FilterChipsBar, PropertyFilterMenu, WorkingToggle } from '../issue-views/FilterExtras';
+import { DateFilterMenu, FilterButton, FilterChipsBar, PropertyFilterMenu, RunsChip } from '../issue-views/FilterExtras';
 import { IssueGanttView } from '../issue-views/IssueGanttView';
 import { IssueSwimlaneView } from '../issue-views/IssueSwimlaneView';
 import { IssueTableView } from '../issue-views/IssueTableView';
-import { ManageViewsDialog, type SavedView, useSavedViews, ViewActions, ViewTabs } from '../issue-views/SavedViews';
+import { ManageViewsDialog, type SavedView, SaveViewDialog, useSavedViews, ViewActions, ViewTabs } from '../issue-views/SavedViews';
 import {
   activeDimensions,
   configToFilters,
@@ -54,6 +64,82 @@ import { type IssueFilters, type MyIssuesScope, useFailedRuns, useIssues, useWor
 const RunTranscriptDialog = lazy(() => import('./detail/ExecutionLog').then((m) => ({ default: m.RunTranscriptDialog })));
 
 const MODE_ICONS: Record<ViewMode, typeof List> = { list: List, board: KanbanSquare, table: Table2, swimlane: Rows3, gantt: ChartGantt };
+
+/**
+ * 视图下拉（照 Multica 的「Board ▾」）：按钮写着当前视图，点开选列表 / 看板 / 表格 / 泳道 / 甘特；
+ * 任务页底部再有「保存当前视图…」（选中视图改过时是「另存为新视图…」）和「管理视图…」。
+ */
+function ViewMenu({
+  mode,
+  onMode,
+  compact,
+  onSaveView,
+  saveAs,
+  onManage,
+}: {
+  mode: ViewMode;
+  onMode: (m: ViewMode) => void;
+  compact: boolean;
+  onSaveView?: () => void;
+  saveAs: boolean;
+  onManage?: () => void;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const tv = useTranslation('teamIssueViews').t;
+  const label = (v: ViewMode) => (v === 'list' || v === 'board' ? t(`view.${v}`) : tv(`mode.${v}`));
+  const Icon = MODE_ICONS[mode];
+  const name = `${t('view.label')}：${label(mode)}`;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={name}
+          title={compact ? name : undefined}
+          className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--border-default)] px-2 text-xs hover:bg-[var(--surface-hover)]"
+        >
+          <Icon className="h-3.5 w-3.5" />
+          {!compact && label(mode)}
+          <ChevronDown className="h-3 w-3 text-[var(--text-tertiary)]" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="z-[10001] w-48">
+        <DropdownMenuRadioGroup value={mode} onValueChange={(v) => onMode(v as ViewMode)}>
+          {(Object.keys(MODE_ICONS) as ViewMode[]).map((v) => {
+            const ItemIcon = MODE_ICONS[v];
+            return (
+              <DropdownMenuRadioItem key={v} value={v}>
+                <ItemIcon className="mr-2 h-3.5 w-3.5 text-[var(--text-tertiary)]" aria-hidden />
+                {label(v)}
+              </DropdownMenuRadioItem>
+            );
+          })}
+        </DropdownMenuRadioGroup>
+        {(onSaveView || onManage) && <DropdownMenuSeparator />}
+        {onSaveView && <DropdownMenuItem onSelect={onSaveView}>{tv(saveAs ? 'saveAsMenu' : 'saveViewMenu')}</DropdownMenuItem>}
+        {onManage && <DropdownMenuItem onSelect={onManage}>{tv('manageMenu')}</DropdownMenuItem>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** 不在输入框里时按 / 打开搜索（照 Multica）；有弹窗 / 浮层开着时不抢 */
+function useSlashToSearch(open: () => void) {
+  const ref = useRef(open);
+  ref.current = open;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest?.('input,textarea,select,[contenteditable="true"],[contenteditable=""]')) return;
+      if (document.querySelector('[role="dialog"],[role="alertdialog"],[data-radix-popper-content-wrapper]')) return;
+      e.preventDefault();
+      ref.current();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+}
 
 /**
  * 工具栏一行放不下就收起（返回 true）。`ref` 是左边那组（展开时不换行、溢出裁掉），量它溢出了多少；
@@ -155,8 +241,9 @@ export function IssuesView({
     return c === DEFAULT_CONFIG && defaultMode ? { ...c, mode: defaultMode } : c;
   });
   const [search, setSearch] = useState('');
-  /** 收起时搜索只是个放大镜，点开才是输入框 */
+  /** 搜索平时只是个放大镜，点开（或按 /）原地展开成输入框；有搜索词时一直展开 */
   const [searchOpen, setSearchOpen] = useState(false);
+  useSlashToSearch(() => setSearchOpen(true));
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const compact = useCompactToolbar(toolbarRef);
   const [q, setQ] = useState('');
@@ -167,6 +254,7 @@ export function IssuesView({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [managing, setManaging] = useState(false);
+  const [savingView, setSavingView] = useState(false);
   const [pendingMove, setPendingMove] = useState<{ issue: TeamIssue; status: string; position: number | undefined } | null>(null);
   // 列跟随工作流：限定在一个项目时用它的工作流，否则 Default
   const flow = useIssueStatuses(spaceId, fixed?.project?.length === 1 ? fixed.project[0] : null);
@@ -491,11 +579,11 @@ export function IssuesView({
               ))}
             </div>
           )}
-          {compact && !searchOpen && !search ? (
+          {!searchOpen && !search ? (
             <button
               type="button"
               aria-label={t('filter.search')}
-              title={t('filter.search')}
+              title={`${t('filter.search')}（/）`}
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
               onClick={() => setSearchOpen(true)}
             >
@@ -508,33 +596,35 @@ export function IssuesView({
                 aria-label={t('filter.search')}
                 placeholder={t('filter.search')}
                 className="w-32 bg-transparent text-xs outline-none"
-                autoFocus={searchOpen}
+                autoFocus
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onBlur={() => setSearchOpen(false)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape') return;
+                  e.preventDefault();
+                  setSearch('');
+                  setSearchOpen(false);
+                }}
               />
             </label>
           )}
           <span className="shrink-0">
-            <WorkingToggle on={working} onChange={setWorking} employees={workingRuns.employees} compact={compact} />
-          </span>
-          <span className="shrink-0">
-            <FailedToggle on={failedOn} onChange={setFailedOnly} count={failedCount} compact={compact} />
+            <RunsChip
+              employees={workingRuns.employees}
+              failedCount={failedCount}
+              working={working}
+              onWorking={setWorking}
+              failed={failedOn}
+              onFailed={setFailedOnly}
+              compact={compact}
+            />
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {!onTotal && <span className="mr-1 whitespace-nowrap text-xs text-[var(--text-secondary)]">{t('list.total', { count: shownTotal })}</span>}
           {savedViews && (
-            <ViewActions
-              spaceId={spaceId}
-              views={saved.views}
-              activeId={activeView?.id ?? null}
-              dirty={dirty}
-              config={config}
-              onSaved={onSaved}
-              onManage={() => setManaging(true)}
-              compact
-            />
+            <ViewActions views={saved.views} activeId={activeView?.id ?? null} dirty={dirty} config={config} onSaved={onSaved} />
           )}
           {toolbarExtra}
           <Popover>
@@ -558,29 +648,14 @@ export function IssuesView({
             </PopoverContent>
           </Popover>
           <DisplayMenu config={config} onConfig={patch} columns={allColumns} compact={compact} />
-          <div role="radiogroup" aria-label={t('view.label')} className="flex items-center rounded-md border border-[var(--border-default)]">
-            {(Object.keys(MODE_ICONS) as ViewMode[]).map((v) => {
-              const Icon = MODE_ICONS[v];
-              const label = v === 'list' || v === 'board' ? t(`view.${v}`) : tv(`mode.${v}`);
-              return (
-                <button
-                  key={v}
-                  type="button"
-                  role="radio"
-                  aria-checked={config.mode === v}
-                  aria-label={label}
-                  title={label}
-                  className={cn(
-                    'flex h-7 w-8 items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
-                    config.mode === v && 'bg-[var(--surface-chip)] text-[var(--text-primary)]',
-                  )}
-                  onClick={() => patch({ mode: v })}
-                >
-                  <Icon className="h-4 w-4" />
-                </button>
-              );
-            })}
-          </div>
+          <ViewMenu
+            mode={config.mode}
+            onMode={(mode) => patch({ mode })}
+            compact={compact}
+            saveAs={!!activeView}
+            onSaveView={savedViews && (!activeView || dirty) ? () => setSavingView(true) : undefined}
+            onManage={savedViews && saved.views.length > 0 ? () => setManaging(true) : undefined}
+          />
         </div>
       </div>
       <FilterChipsBar
@@ -642,6 +717,9 @@ export function IssuesView({
         </p>
       )}
       <BatchToolbar spaceId={spaceId} selected={[...selected]} onClear={() => setSelected(new Set())} onDone={refresh} />
+      {savedViews && (
+        <SaveViewDialog spaceId={spaceId} open={savingView} onOpenChange={setSavingView} config={config} onSaved={onSaved} />
+      )}
       {savedViews && (
         <ManageViewsDialog
           spaceId={spaceId}
