@@ -175,7 +175,8 @@ describe('MembersSettings', () => {
     serve('owner', [member('alice', 'owner')], [{ user_id: 'u-carol', username: 'carol', display_name: 'Carol' }]);
     api.post.mockResolvedValue({});
     render(<MembersSettings />);
-    fireEvent.click(await screen.findByRole('button', { name: 'members.addTitle' }));
+    // 常驻的添加卡片：不用先点按钮展开
+    expect(await screen.findByRole('region', { name: 'members.addTitle' })).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'members.add' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(
       '/team/v1/spaces/s1/members', { user_id: 'u-carol', role: 'member' }));
@@ -185,7 +186,7 @@ describe('MembersSettings', () => {
     serve('member', [member('owner1', 'owner'), member('alice', 'member')]);
     render(<MembersSettings />);
     expect(await screen.findByText('members.readOnly')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'members.addTitle' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'members.addTitle' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'members.actions' })).toBeNull();
   });
 });

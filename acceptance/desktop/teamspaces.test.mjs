@@ -128,7 +128,7 @@ test(acc.case('D-205', '设置·成员：搜索添加、改角色、移除；唯
   const other = await tmpAccount();
   await openSettings(space, 'members');
 
-  await press(page.getByRole('button', { name: '添加成员', exact: true }));
+  await page.getByRole('region', { name: '添加成员', exact: true }).waitFor();
   await page.getByLabel('按名字搜索 Beatrice 用户').fill(other.username);
   const candidate = page.getByRole('listitem').filter({ hasText: other.username });
   await press(candidate.getByRole('button', { name: '添加', exact: true }));
