@@ -1,15 +1,15 @@
 /**
  * 多选后的批量操作条（照 Multica batch-action-toolbar）：改状态 / 优先级 / 负责人、删除（二次确认）。
  * 走 `POST /issues/batch`、`/issues/batch-delete`，服务端只回改成的条数；少于选中数就显示「已更新 n/m 条」。
- * 结果提示浮在操作条上方、3 秒后消失，不撑宽操作条；Esc 清除选择由 IssuesView 处理。
+ * 结果用 Solo 同一套提示条（lib/toast，和「已创建 UX-n · 查看」同一个位置和样子）；Esc 清除选择由 IssuesView 处理。
  * 派给数字员工 / 小队时照常问「开始 / 暂不开始」，选暂不开始整批带 suppress_run。
  */
-import { Check, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Trash2, X } from 'lucide-react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { cn } from '@/lib/utils';
+import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
 import { isAgentAssignee, useIssueCatalog } from '../issues/catalog';
@@ -36,12 +36,6 @@ export function BatchToolbar({
   const ask = useRunConfirm();
   const dialog = useOptionalConfirmDialog();
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
-  useEffect(() => {
-    if (!message) return;
-    const h = setTimeout(() => setMessage(null), 3000);
-    return () => clearTimeout(h);
-  }, [message]);
   if (!selected.length) return null;
   const count = selected.length;
 
@@ -62,13 +56,11 @@ export function BatchToolbar({
         `/team/v1/spaces/${spaceId}/issues/batch`,
         { issue_ids: selected, fields, ...(suppress ? { suppress_run: true } : {}) },
       );
-      setMessage({
-        text: updated < count ? t('batch.partial', { updated, count }) : t('batch.updated', { count }),
-        ok: updated === count,
-      });
+      if (updated < count) toast.warning(t('batch.partial', { updated, count }));
+      else toast.success(t('batch.updated', { count }), { duration: 3000 });
       onDone();
     } catch (e) {
-      setMessage({ text: decodeTeamError(e).message, ok: false });
+      toast.error(decodeTeamError(e).message);
     } finally {
       setBusy(false);
     }
@@ -91,11 +83,11 @@ export function BatchToolbar({
         `/team/v1/spaces/${spaceId}/issues/batch-delete`,
         { issue_ids: selected },
       );
-      setMessage({ text: t('batch.deleted', { count: deleted }), ok: true });
+      toast.success(t('batch.deleted', { count: deleted }), { duration: 3000 });
       onClear();
       onDone();
     } catch (e) {
-      setMessage({ text: decodeTeamError(e).message, ok: false });
+      toast.error(decodeTeamError(e).message);
     } finally {
       setBusy(false);
     }
@@ -152,20 +144,6 @@ export function BatchToolbar({
         <Trash2 className="h-3.5 w-3.5" />
         {t('batch.delete')}
       </button>
-      {message && (
-        <span
-          role="status"
-          className={cn(
-            'absolute bottom-full left-1/2 mb-3 flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3 py-1.5 text-13 font-medium shadow-lg',
-            message.ok
-              ? 'bg-[var(--accent-cta-bg-pure)] text-[var(--accent-pure-cta-fg)]'
-              : 'bg-[hsl(var(--destructive))] text-[var(--accent-pure-cta-fg)]',
-          )}
-        >
-          {message.ok && <Check className="h-3.5 w-3.5" aria-hidden />}
-          {message.text}
-        </span>
-      )}
     </div>
   );
 }

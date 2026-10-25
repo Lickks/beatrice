@@ -17,6 +17,7 @@ vi.mock('../../api', async (orig) => ({
   teamApi: { post, get, patch, del: vi.fn() },
 }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useOptionalConfirmDialog: () => ({ confirm, confirmThree: vi.fn() }),
@@ -96,6 +97,8 @@ vi.mock('../../issues/catalog', async (orig) => ({
 }));
 
 import { issueQuery } from '../../issues/useIssues';
+import { toast } from '@/lib/toast';
+
 import { IssuesView } from '../../issues/IssuesView';
 import type { TeamIssue } from '../../issues/types';
 import { BatchToolbar } from '../BatchToolbar';
@@ -638,7 +641,8 @@ describe('BatchToolbar', () => {
         fields: { priority: 'high' },
       }),
     );
-    await screen.findByText('batch.partial');
+    // 结果走 Solo 同一套提示条
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('batch.partial'));
   });
 });
 
