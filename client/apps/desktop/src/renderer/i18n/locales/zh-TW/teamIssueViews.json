@@ -63,7 +63,8 @@
     "hierarchy": "層級",
     "hierarchyHint": "子任務縮排顯示在父任務下面",
     "rowProperties": "行內顯示",
-    "shownStatuses": "顯示的狀態"
+    "shownStatuses": "顯示的狀態",
+    "manualIgnored": "此分組下按建立時間排列；切回按狀態分組還是手動"
   },
   "card": {
     "priority": "優先級",
@@ -74,7 +75,8 @@
     "project": "項目",
     "labels": "標籤",
     "childProgress": "子任務進度",
-    "updatedAgo": "{{time}}更新"
+    "updatedAgo": "{{time}}更新",
+    "unassigned": "未分配"
   },
   "swimlane": {
     "by": {
@@ -128,7 +130,10 @@
     "label": "篩選",
     "workingCount_other": "{{count}} 個數位員工在工作",
     "workingIdle": "數位員工工作中 0",
-    "workingHint": "只看有數位員工在工作的任務"
+    "workingHint": "只看有數位員工在工作的任務",
+    "failed": "運行失敗",
+    "failedCount_other": "運行失敗 {{count}}",
+    "failedHint": "只看最近一次運行失敗的任務"
   },
   "batch": {
     "label": "批次操作",

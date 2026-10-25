@@ -1,11 +1,12 @@
-// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271。
+// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277 ~ D-293、D-309 ~ D-313。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
 const cleanups = [];
+const weekly = { skip: !WEEKLY && '每周档' };
 
 async function api(method, path, { token = me?.token, body } = {}) {
   const res = await fetch(`${CP_URL}${path}`, {
@@ -426,4 +427,157 @@ test(acc.case('D-293', '没有保存的视图时不出「全部任务」，没�
   await table.locator(`[data-issue-id="${cancelled.id}"]`).waitFor();
   await main.getByText('共 2 条', { exact: true }).waitFor();
   await press(modeRadio('列表'));
+});
+
+test(acc.case('D-309', '工具栏照 Multica：筛选维度都在「筛选」里；看板卡片有描述摘要、没负责人写「未分配」；改分组不改排序'), async () => {
+  const space = await createSpace();
+  const high = await createIssue(space, { priority: 'high', description: '**先**看 `日志`' });
+  const low = await createIssue(space, { priority: 'low' });
+  await go(page, `#/team/${space.id}/issues`);
+  await page.locator(`[data-issue-id="${low.id}"]`).waitFor();
+  const main = page.getByRole('main');
+
+  assert.equal(await main.getByRole('button', { name: '优先级', exact: true }).count(), 0, '工具栏上还平铺着「优先级」');
+  await press(page.getByRole('button', { name: '筛选', exact: true }));
+  for (const name of ['状态', '优先级', '负责人', '创建者', '项目', '标签', '日期']) {
+    await page.getByRole('button', { name, exact: true }).waitFor();
+  }
+  await press(page.getByRole('button', { name: '优先级', exact: true }));
+  await press(page.getByRole('option', { name: '高', exact: true }));
+  await page.keyboard.press('Escape');
+  await page.locator(`[data-issue-id="${low.id}"]`).waitFor({ state: 'detached' });
+  await page.locator('[data-filter-chip="priority"]').waitFor();
+  await press(page.locator('[data-filter-chip="priority"]').getByRole('button'));
+  await page.locator(`[data-issue-id="${low.id}"]`).waitFor();
+
+  await press(modeRadio('看板'));
+  const card = page.locator(`[data-issue-id="${high.id}"]`);
+  await card.getByText('先看 日志', { exact: true }).waitFor();
+  await card.getByText('未分配', { exact: true }).waitFor();
+  await press(modeRadio('列表'));
+
+  const sortButton = () => page.getByRole('button', { name: '排序', exact: true });
+  await press(page.getByRole('button', { name: '显示', exact: true }));
+  assert.ok((await sortButton().innerText()).includes('手动'), '默认排序不是「手动」');
+  await press(page.getByRole('radiogroup', { name: '分组', exact: true }).getByRole('radio', { name: '负责人', exact: true }));
+  assert.ok((await sortButton().innerText()).includes('手动'), '改按负责人分组后排序被改掉了');
+  await page.getByText(/^此分组下按创建时间排列/).waitFor();
+  await press(page.getByRole('radiogroup', { name: '分组', exact: true }).getByRole('radio', { name: '状态', exact: true }));
+  assert.ok((await sortButton().innerText()).includes('手动'), '切回按状态分组后排序不是「手动」');
+  await page.getByText(/^此分组下按创建时间排列/).waitFor({ state: 'detached' });
+  await page.keyboard.press('Escape');
+});
+
+test(acc.case('D-310', '运行失败：列表行和看板卡片标「运行失败」，点开是执行记录；工具栏「运行失败 1」只看这条'), weekly, async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space);
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  const ok = await createIssue(space, { status: 'todo' });
+  const broken = await createIssue(space, { status: 'todo', project_id: project.id, assignee_type: 'employee', assignee_id: emp.id });
+  const run = await until(async () => {
+    const runs = await api('GET', `/team/v1/issues/${broken.id}/runs`);
+    const [latest] = [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return latest && ['completed', 'failed', 'cancelled'].includes(latest.status) && latest;
+  }, '运行没有结束', 300_000);
+  assert.equal(run.status, 'failed', `仓库拉不下来，运行却是 ${run.status}`);
+
+  await go(page, `#/team/${space.id}/issues`);
+  const row = page.locator(`[data-issue-id="${broken.id}"]`);
+  await row.locator(`[data-failed-run-tag="${run.id}"]`).getByText('运行失败', { exact: true }).waitFor();
+  assert.equal(await page.locator(`[data-issue-id="${ok.id}"] [data-failed-run-tag]`).count(), 0, '没失败的任务也标了运行失败');
+
+  await press(page.getByRole('button', { name: /^运行失败 1/ }));
+  await page.locator(`[data-issue-id="${ok.id}"]`).waitFor({ state: 'detached' });
+  await page.locator('[data-filter-chip="failed"]').waitFor();
+  await page.getByRole('main').getByText('共 1 条', { exact: true }).waitFor();
+
+  await press(modeRadio('看板'));
+  const card = page.locator(`[data-issue-id="${broken.id}"]`);
+  await card.locator(`[data-failed-run-tag="${run.id}"]`).waitFor();
+  assert.equal(await card.getAttribute('data-failed'), 'true', '卡片没有红色左边');
+  assert.ok(!(await card.innerText()).includes('更新'), '运行失败的卡片底部还写着更新时间');
+  await press(card.locator(`[data-failed-run-tag="${run.id}"]`));
+  const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });
+  await dialog.locator('[data-status="failed"]').waitFor();
+  assert.ok(!page.url().includes(`/issues/${broken.id}`), '点「运行失败」进了任务详情，没打开执行记录');
+  await press(dialog.getByRole('button', { name: '关闭', exact: true }));
+  await press(page.locator('[data-filter-chip="failed"]').getByRole('button'));
+  await press(modeRadio('列表'));
+});
+
+test(acc.case('D-311', '新建任务没有「取消」，关掉即存草稿；再打开顶部写「已恢复上次没提交的草稿」，两种模式各自可丢弃'), async () => {
+  const space = await createSpace();
+  await createEmployee(space); // 数字员工模式要有人可选
+  await go(page, `#/team/${space.id}/issues`);
+  const agentDialog = () => page.getByRole('dialog', { name: '用数字员工创建' });
+  const restored = (dialog) => dialog.getByText('已恢复上次没提交的草稿', { exact: true });
+  try {
+    await press(newIssueButton());
+    const title = accName('issue');
+    await createDialog().getByLabel('标题', { exact: true }).fill(title);
+    assert.equal(await createDialog().getByRole('button', { name: '取消', exact: true }).count(), 0, '新建任务还有「取消」');
+    assert.equal(await restored(createDialog()).count(), 0, '没有草稿时也写着已恢复');
+    await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
+    await createDialog().waitFor({ state: 'detached' });
+
+    await press(newIssueButton());
+    await restored(createDialog()).waitFor();
+    assert.equal(await createDialog().getByLabel('标题', { exact: true }).inputValue(), title, '关掉再打开草稿标题没了');
+    await press(createDialog().getByRole('button', { name: '丢弃草稿', exact: true }));
+    await restored(createDialog()).waitFor({ state: 'detached' });
+
+    await press(createDialog().getByRole('button', { name: '用数字员工创建', exact: true }));
+    await agentDialog().getByRole('button', { name: '由谁创建', exact: true }).waitFor();
+    assert.equal(await agentDialog().getByRole('button', { name: '取消', exact: true }).count(), 0, '用数字员工创建还有「取消」');
+    await press(agentDialog().getByRole('textbox', { name: /^告诉数字员工要做什么/ }));
+    await page.keyboard.type(`记一条跟进：${accName('quick')}`);
+    await page.keyboard.press('Escape');
+    await agentDialog().waitFor({ state: 'detached' });
+
+    await press(newIssueButton());
+    await restored(agentDialog()).waitFor();
+    await press(agentDialog().getByRole('button', { name: '丢弃草稿', exact: true }));
+    await restored(agentDialog()).waitFor({ state: 'detached' });
+    assert.equal((await agentDialog().getByRole('textbox', { name: /^告诉数字员工要做什么/ }).innerText()).trim(), '', '丢弃后那段话还在');
+    await press(agentDialog().getByRole('button', { name: '关闭', exact: true }));
+  } finally {
+    await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
+  }
+});
+
+test(acc.case('D-312', '动态合并两次不同的状态变更时写出中间经过的状态'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, { status: 'todo' });
+  await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { status: 'in_progress' } });
+  await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { status: 'backlog' } });
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  const status = page.locator('[data-activity="status_changed"]');
+  await status.getByText('把状态从「待办」改为「待规划」（中间经过「进行中」）').waitFor();
+  assert.equal(await status.count(), 1, '两次改状态没有合成一行');
+});
+
+test(acc.case('D-313', '新建任务描述：空段落里再回车不多出空段，存下来和弹窗里一样是两段'), async () => {
+  const space = await createSpace();
+  await go(page, `#/team/${space.id}/issues`);
+  await press(newIssueButton());
+  const dialog = createDialog();
+  const title = accName('issue');
+  await dialog.getByLabel('标题', { exact: true }).fill(title);
+  const editor = dialog.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
+  await press(editor);
+  await page.keyboard.type('第一段');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Enter');
+  await page.keyboard.type('第二段');
+  assert.equal(await editor.locator('p').count(), 2, '描述里多出了空段');
+  assert.equal(await editor.evaluate((el) => getComputedStyle(el).fontSize), '15px', '描述正文不是 15px');
+  await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+  const [created] = await until(async () => {
+    const list = await findIssues(space, title);
+    return list.length && list;
+  }, `任务「${title}」没建出来`);
+  assert.equal(created.description, '第一段\n\n第二段', '存下来的描述不对');
 });

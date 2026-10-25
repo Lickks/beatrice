@@ -17,6 +17,7 @@ vi.mock('../../api', async (orig) => ({
   teamApi: { post, get, patch, del: vi.fn() },
 }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useOptionalConfirmDialog: () => ({ confirm, confirmThree: vi.fn() }),
@@ -96,19 +97,22 @@ vi.mock('../../issues/catalog', async (orig) => ({
 }));
 
 import { issueQuery } from '../../issues/useIssues';
+import { toast } from '@/lib/toast';
+
 import { IssuesView } from '../../issues/IssuesView';
-import type { TeamIssue } from '../../issues/types';
+import { latestFailedRun, type TeamIssue, type TeamRun } from '../../issues/types';
 import { BatchToolbar } from '../BatchToolbar';
 import { FilterChipsBar, WorkingToggle } from '../FilterExtras';
 import { ganttBars, ticks, dayNumber } from '../IssueGanttView';
 import { buildLanes } from '../IssueSwimlaneView';
-import { groupColumns, IssueBoardView, IssueListView } from '../../issues/IssueViews';
+import { descriptionPreview, groupColumns, IssueBoardView, IssueListView } from '../../issues/IssueViews';
 import { hierarchyRows, IssueTableView, moveColumn, tableGroups } from '../IssueTableView';
 import {
   activeDimensions,
   clearDimension,
   configToFilters,
   DEFAULT_CONFIG,
+  manualIgnored,
   normalizeConfig,
   sortForColumn,
 } from '../viewConfig';
@@ -164,6 +168,9 @@ describe('viewConfig', () => {
     // 旧版存下的「项目」默认开着：按新默认关掉；新版存的照用户选的
     expect(normalizeConfig({ card: { project: true } }).card.project).toBe(false);
     expect(normalizeConfig({ card: { project: true }, card_version: 2 }).card.project).toBe(true);
+    // 版本 3 起描述默认显示一行摘要：旧版存的「描述」关着是默认值，打开；版本 3 存的关着就是用户关的
+    expect(normalizeConfig({ card: { description: false }, card_version: 2 }).card.description).toBe(true);
+    expect(normalizeConfig({ card: { description: false }, card_version: 3 }).card.description).toBe(false);
   });
 
   it('turns the config into list query filters', () => {
@@ -228,12 +235,17 @@ describe('viewConfig', () => {
     expect(q).toContain('property=p2%3A__none__');
   });
 
-  it('drops manual order when the board is grouped by something other than status (Multica)', () => {
-    expect(normalizeConfig({ grouping: 'assignee', sort: 'position' })).toMatchObject({
-      grouping: 'assignee',
-      sort: 'created_at',
-      direction: 'desc',
-    });
+  it('keeps grouping and sort apart: a non-status grouping sorts by creation time but remembers manual order', () => {
+    const grouped = normalizeConfig({ mode: 'list', grouping: 'assignee', sort: 'position' });
+    expect(grouped).toMatchObject({ grouping: 'assignee', sort: 'position' });
+    expect(configToFilters(grouped)).toMatchObject({ sort: 'created_at', direction: 'desc' });
+    expect(manualIgnored(grouped)).toBe(true);
+    // 切回按状态分组：还是手动
+    const back = { ...grouped, grouping: 'status' as const };
+    expect(configToFilters(back)).toMatchObject({ sort: 'position', direction: 'asc' });
+    expect(manualIgnored(back)).toBe(false);
+    // 表格不看列表 / 看板的分组
+    expect(configToFilters({ ...grouped, mode: 'table' })).toMatchObject({ sort: 'position' });
     expect(normalizeConfig({ grouping: 'bogus' }).grouping).toBe('status');
     expect(normalizeConfig({ grouping: 'property:p1' }).grouping).toBe('property:p1');
     expect(normalizeConfig({}).table_hierarchy).toBe(true);
@@ -466,11 +478,65 @@ describe('IssueBoardView cards', () => {
     expect((document.querySelector('[data-issue-id="a"]') as HTMLElement).textContent).not.toContain('Apollo');
   });
 
-  it('tints the started columns except blocked', () => {
+  it('tints every status column faintly with its own colour (Multica)', () => {
     render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} />);
-    const tinted = (key: string) => (document.querySelector(`section[data-status="${key}"]`) as HTMLElement).className.includes('warning-accent');
-    expect(tinted('in_progress')).toBe(true);
-    expect(tinted('todo')).toBe(false);
+    const col = (key: string) => document.querySelector(`section[data-status="${key}"]`) as HTMLElement;
+    expect(col('in_progress').style.getPropertyValue('--col-tint')).toBe('#f90');
+    expect(col('todo').style.getPropertyValue('--col-tint')).toBe('#999');
+    expect(col('in_progress').className).toContain('var(--col-tint)_7%');
+  });
+
+  it('columns share the width when they fit; otherwise a whole number of columns fills the view and the rest scrolls', () => {
+    const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(724);
+    try {
+      const { unmount } = render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} />);
+      const col = () => document.querySelector('section[data-status="todo"]') as HTMLElement;
+      expect(col().className).toContain('flex-1');
+      expect(col().style.width).toBe('');
+      unmount();
+      // 500 宽只放得下两列：每列 (500-24-12)/2 = 232，第三列从右边缘外开始
+      cw.mockReturnValue(500);
+      render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} />);
+      expect(col().style.width).toBe('232px');
+      expect(col().className).not.toContain('flex-1');
+    } finally {
+      cw.mockRestore();
+    }
+  });
+
+  it('cards: running badge, a description line, 「unassigned」 when nobody owns it, and a red failed tag that opens the run', () => {
+    const onOpen = vi.fn();
+    const onOpenRun = vi.fn();
+    const failed = { id: 'r1', issue_id: 'a', status: 'failed', employee_name: 'Bot', failure_reason: 'timeout' } as unknown as TeamRun;
+    render(
+      <IssueBoardView
+        issues={[
+          issue('a', { description: '**先** 看 [@Eve](mention://employee/e1) 的 `日志`\n- 第二行', updated_at: '2026-01-02T00:00:00Z' }),
+          issue('b', { updated_at: '2026-01-02T00:00:00Z' }),
+        ]}
+        onOpen={onOpen}
+        onMove={() => {}}
+        reorderable={false}
+        display={{ card: { assignee: true, description: true } }}
+        marks={{ failed: new Map([['a', failed]]), onOpenRun }}
+      />,
+    );
+    const card = document.querySelector('[data-issue-id="a"]') as HTMLElement;
+    expect(card.textContent).toContain('先 看 @Eve 的 日志 第二行');
+    expect(card.textContent).toContain('card.unassigned');
+    expect(card.getAttribute('data-failed')).toBe('true');
+    expect(card.className).toContain('border-l-2');
+    // 运行失败时底部不再写「x 分钟前更新」
+    expect(card.textContent).not.toContain('card.updatedAgo');
+    const tag = card.querySelector('[data-failed-run-tag="r1"]') as HTMLElement;
+    expect(tag.textContent).toBe('failedTag');
+    expect(tag.getAttribute('title')).toBe('failedBanner');
+    fireEvent.click(tag);
+    expect(onOpenRun).toHaveBeenCalledWith(failed);
+    expect(onOpen).not.toHaveBeenCalled();
+    const other = document.querySelector('[data-issue-id="b"]') as HTMLElement;
+    expect(other.querySelector('[data-failed-run-tag]')).toBeNull();
+    expect(other.textContent).toContain('card.updatedAgo');
   });
 
   it('keeps empty columns with "+" and hides a status column from its menu', () => {
@@ -638,7 +704,8 @@ describe('BatchToolbar', () => {
         fields: { priority: 'high' },
       }),
     );
-    await screen.findByText('batch.partial');
+    // 结果走 Solo 同一套提示条
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('batch.partial'));
   });
 });
 
@@ -782,12 +849,53 @@ describe('IssuesView list groups and empty state', () => {
       expect(screen.queryByRole('button', { name: 'field.priority' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'filter.label' }));
       expect(await screen.findByRole('button', { name: 'field.priority' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'filter.property' })).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'filter.search' }));
       expect(screen.getByRole('textbox', { name: 'filter.search' })).toBeTruthy();
     } finally {
       sw.mockRestore();
       cw.mockRestore();
     }
+  });
+
+  it('puts every filter dimension in 「筛选」, and 「运行失败 N」 shows only when some issue failed and filters to them', async () => {
+    get.mockImplementation(async (path: string) => {
+      if (path.includes('/runs?limit=500'))
+        return [{ id: 'r1', issue_id: 'a', status: 'failed', employee_name: 'Bot', failure_reason: 'timeout', created_at: '2026-01-02T00:00:00Z' }];
+      if (path.includes('/runs')) return [];
+      return { issues: [issue('a'), issue('b')], total: 2 };
+    });
+    const onTotal = vi.fn();
+    render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-failed" onTotal={onTotal} />
+      </MemoryRouter>,
+    );
+    await screen.findByText('title b');
+    // 工具栏上不再平铺状态 / 优先级这些入口，都在「筛选」里一维一行
+    expect(screen.queryByRole('button', { name: 'field.status' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'filter.label' }));
+    for (const name of ['field.status', 'field.priority', 'field.assignee', 'field.creator', 'field.project', 'field.labels', 'filter.date', 'filter.property'])
+      expect(screen.getByRole('button', { name })).toBeTruthy();
+    // 行上负责人前面是红色「运行失败」
+    expect(document.querySelector('[data-issue-id="a"] [data-failed-run-tag="r1"]')).not.toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: /filter\.failedCount/ }));
+    await waitFor(() => expect(screen.queryByText('title b')).toBeNull());
+    expect(screen.getByText('title a')).toBeTruthy();
+    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1, false));
+    expect(document.querySelector('[data-filter-chip="failed"]')).not.toBeNull();
+  });
+
+  it('a failure stops counting once a later run succeeded or one is running', () => {
+    const r = (id: string, status: string, created_at: string) => ({ id, status, created_at }) as unknown as TeamRun;
+    const failed = r('f', 'failed', '2026-01-01T00:00:00Z');
+    expect(latestFailedRun([failed])?.id).toBe('f');
+    expect(latestFailedRun([failed, r('ok', 'completed', '2026-01-02T00:00:00Z')])).toBeNull();
+    expect(latestFailedRun([failed, r('live', 'running', '2026-01-02T00:00:00Z')])).toBeNull();
+  });
+
+  it('card description preview drops Markdown marks, images and link targets', () => {
+    expect(descriptionPreview('# 标题\n> 引用 ![图](x.png) [链接](https://a.b/(c))')).toBe('标题 引用 链接');
   });
 
   it('shows the given empty state only when there are no issues and no filters', async () => {

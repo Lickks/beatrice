@@ -109,4 +109,20 @@ describe('CommentEditor lists（任务描述）', () => {
       'code:bun run',
     ]);
   });
+
+  it('Enter in an empty paragraph adds no blank paragraph, so the editor shows what gets saved', async () => {
+    let md = '';
+    const { container } = render(
+      <CommentEditor lists initial="" label="desc" onChange={(v) => (md = v)} onTrigger={() => {}} onKeyDown={() => false} />,
+    );
+    const dom = await waitFor(() => {
+      const el = container.querySelector('[aria-label="desc"]') as (HTMLElement & { editor?: { view: EditorView } }) | null;
+      if (!el?.editor) throw new Error('editor not ready');
+      return el;
+    });
+    act(() => type(dom.editor!.view, '第一段\n\n\n第二段'));
+    expect(md).toBe('第一段\n\n第二段');
+    expect(shape(dom)).toEqual(['p:第一段', 'p:第二段']);
+    expect(dom.className).toContain('text-15');
+  });
 });

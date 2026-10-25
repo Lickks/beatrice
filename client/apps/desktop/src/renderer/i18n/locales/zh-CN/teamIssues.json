@@ -81,9 +81,9 @@
     "suppress": "暂不开始",
     "titleAssign": "确认指派？",
     "titlePromote": "现在开始处理？",
-    "assign": "指派给 {{name}} 后，点「开始」它会马上开始处理（符合运行条件时）；点「暂不开始」只保存负责人，不启动这次运行。",
-    "assignBatch": "把 {{count}} 个任务指派给 {{name}} 后，点「开始」它会马上开始处理（符合运行条件时）；点「暂不开始」只保存负责人，不启动这次运行。",
-    "promote": "把任务移出待规划后，点「开始」{{name}} 会马上开始处理（符合运行条件时）；点「暂不开始」只改状态，不启动这次运行。"
+    "assign": "指派给 {{name}}，符合运行条件时会马上开始。",
+    "assignBatch": "把 {{count}} 个任务指派给 {{name}}，符合运行条件时会马上开始。",
+    "promote": "移出待规划后，{{name}} 在符合运行条件时会马上开始。"
   },
   "page": {
     "issues": "任务",
@@ -146,7 +146,8 @@
     "another": "继续创建",
     "done": "已创建 {{id}}",
     "open": "查看",
-    "discardDraft": "丢弃草稿"
+    "discardDraft": "丢弃草稿",
+    "restored": "已恢复上次没提交的草稿"
   },
   "quick": {
     "title": "用数字员工创建",
@@ -239,7 +240,8 @@
     "coalesced": "×{{count}}",
     "labelsAdded": "{{who}} 添加了标签 {{names}}",
     "labelsRemoved": "{{who}} 移除了标签 {{names}}",
-    "labelsChanged": "{{who}} 添加了标签 {{added}}，移除了标签 {{removed}}"
+    "labelsChanged": "{{who}} 添加了标签 {{added}}，移除了标签 {{removed}}",
+    "via": "（中间经过「{{names}}」）"
   },
   "comment": {
     "placeholder": "写评论…（@ 提及，Ctrl+Enter 发送）",

@@ -81,9 +81,9 @@
     "suppress": "暫不開始",
     "titleAssign": "確認指派？",
     "titlePromote": "現在開始處理？",
-    "assign": "指派給 {{name}} 後，點「開始」它會馬上開始處理（符合運行條件時）；點「暫不開始」只保存負責人，不啟動這次運行。",
-    "assignBatch": "把 {{count}} 個任務指派給 {{name}} 後，點「開始」它會馬上開始處理（符合運行條件時）；點「暫不開始」只保存負責人，不啟動這次運行。",
-    "promote": "把任務移出待規劃後，點「開始」{{name}} 會馬上開始處理（符合運行條件時）；點「暫不開始」只改狀態，不啟動這次運行。"
+    "assign": "指派給 {{name}}，符合運行條件時會馬上開始。",
+    "assignBatch": "把 {{count}} 個任務指派給 {{name}}，符合運行條件時會馬上開始。",
+    "promote": "移出待規劃後，{{name}} 在符合運行條件時會馬上開始。"
   },
   "page": {
     "issues": "任務",
@@ -146,7 +146,8 @@
     "another": "繼續建立",
     "done": "已建立 {{id}}",
     "open": "查看",
-    "discardDraft": "捨棄草稿"
+    "discardDraft": "捨棄草稿",
+    "restored": "已恢復上次沒提交的草稿"
   },
   "quick": {
     "title": "用數位員工建立",
@@ -239,7 +240,8 @@
     "coalesced": "×{{count}}",
     "labelsAdded": "{{who}} 新增了標籤 {{names}}",
     "labelsRemoved": "{{who}} 移除了標籤 {{names}}",
-    "labelsChanged": "{{who}} 新增了標籤 {{added}}，移除了標籤 {{removed}}"
+    "labelsChanged": "{{who}} 新增了標籤 {{added}}，移除了標籤 {{removed}}",
+    "via": "（中間經過「{{names}}」）"
   },
   "comment": {
     "placeholder": "寫評論…（@ 提及，Ctrl+Enter 發送）",

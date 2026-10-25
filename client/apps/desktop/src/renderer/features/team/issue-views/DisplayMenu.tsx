@@ -18,6 +18,7 @@ import type { IssueSort } from '../issues/useIssues';
 import { useColumnLabel } from './IssueTableView';
 import {
   CARD_PROPS,
+  manualIgnored,
   SWIMLANE_GROUPINGS,
   SYSTEM_COLUMNS,
   toggleIn,
@@ -131,8 +132,8 @@ export function DisplayMenu({
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        // 弹层不超出窗口（Radix 给出向下还剩多少高），超出部分在弹层里滚
-        className="z-[10001] max-h-[min(70vh,var(--radix-popover-content-available-height))] w-72 overflow-auto p-1"
+        // 弹层不超出窗口（Radix 给出向下还剩多少高），超出部分在弹层里滚，底部渐隐提示下面还有
+        className="z-[10001] max-h-[min(70vh,var(--radix-popover-content-available-height))] w-72 overflow-auto p-1 pb-0"
         collisionPadding={8}
         aria-label={t('display.label')}
       >
@@ -214,8 +215,8 @@ export function DisplayMenu({
               align="start"
               ariaLabel={ti('sort.label')}
               options={[
-                // 手动排序只在按状态分组时有（照 Multica sortOptionsForView）
-                ...SORTS.filter((s) => s !== 'position' || config.grouping === 'status').map((s) => ({ value: s, label: ti(`sort.${s}`) })),
+                // 「手动」一直在：别的分组下用不上时下面提示一句，切回按状态分组还是手动（分组和排序分开存）
+                ...SORTS.map((s) => ({ value: s, label: ti(`sort.${s}`) })),
                 ...catalog.properties.map((p) => ({ value: `property:${p.id}`, label: p.name, group: t('sort.properties') })),
               ]}
               selected={[config.sort]}
@@ -241,6 +242,7 @@ export function DisplayMenu({
               </button>
             )}
           </div>
+          {manualIgnored(config) && <p className="px-2 pb-1 text-xs text-[var(--text-tertiary)]">{t('display.manualIgnored')}</p>}
         </Section>
         <Check
           checked={config.show_sub_issues}
@@ -305,6 +307,7 @@ export function DisplayMenu({
             ))}
           </Section>
         )}
+        <div className="pointer-events-none sticky bottom-0 -mx-1 h-5 bg-gradient-to-t from-popover to-transparent" aria-hidden />
       </PopoverContent>
     </Popover>
   );

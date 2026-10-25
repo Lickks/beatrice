@@ -1,12 +1,13 @@
 /**
- * 任务页主体：一行工具栏（保存的视图页签（有保存的视图才出）、范围页签、常用筛选 + 「筛选」浮层里的次要维度、在工作、搜索；
- * 右边保存视图、显示、视图切换；一行放不下时常用筛选也收进「筛选」，搜索、在工作、保存视图、显示收成图标）、
- * 筛选条、视图本身（列表 / 看板 / 表格 / 泳道 / 甘特）、被隐藏状态的提示、多选批量操作。
+ * 任务页主体：一行工具栏（照 Multica issues-header：左边保存的视图页签（有保存的视图才出）、「全部 / 成员 / 数字员工」、搜索、
+ * 「N 个数字员工在工作」「运行失败 N」；右边保存视图、「筛选」（状态 / 优先级 / 负责人 / 创建者 / 项目 / 标签 / 日期 / 属性都在浮层里）、
+ * 显示、视图切换；一行放不下时搜索、在工作、筛选、显示收成图标）、筛选条、视图本身（列表 / 看板 / 表格 / 泳道 / 甘特）、
+ * 被隐藏状态的提示、多选批量操作。卡片 / 行上的「运行失败」点开是那次运行的执行记录。
  * 任务页、我的任务、项目详情共用（项目详情传 fixed={{ project: [id] }}；只有任务页传 savedViews 开视图条）。
  * 显示配置见 issue-views/viewConfig.ts，存 localStorage；选中保存的视图时以视图的配置为准、改了可再保存。
  */
 import { ChartGantt, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, SearchX, Table2 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -18,7 +19,7 @@ import { decodeTeamError } from '../api';
 import { EmptyState } from '../inbox/EmptyState';
 import { BatchToolbar } from '../issue-views/BatchToolbar';
 import { DisplayMenu } from '../issue-views/DisplayMenu';
-import { DateFilterMenu, FilterButton, FilterChipsBar, PropertyFilterMenu, WorkingToggle } from '../issue-views/FilterExtras';
+import { DateFilterMenu, FailedToggle, FilterButton, FilterChipsBar, PropertyFilterMenu, WorkingToggle } from '../issue-views/FilterExtras';
 import { IssueGanttView } from '../issue-views/IssueGanttView';
 import { IssueSwimlaneView } from '../issue-views/IssueSwimlaneView';
 import { IssueTableView } from '../issue-views/IssueTableView';
@@ -27,9 +28,9 @@ import {
   activeDimensions,
   configToFilters,
   DEFAULT_CONFIG,
+  effectiveSort,
   loadConfig,
   normalizeConfig,
-  normalizeSort,
   sameConfig,
   saveConfig,
   toggleIn,
@@ -46,8 +47,11 @@ import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { IssueBoardView, IssueListView } from './IssueViews';
 import { ActorAvatar, type HandoffChoice, LabelDot, OptionsPicker, PRIORITIES, type PickerOption, useStatusLabel } from './pickers';
 import { useIssueWriter } from './runConfirm';
-import type { TeamIssue } from './types';
-import { type IssueFilters, type MyIssuesScope, useIssues, useWorkingRuns } from './useIssues';
+import type { TeamIssue, TeamRun } from './types';
+import { type IssueFilters, type MyIssuesScope, useFailedRuns, useIssues, useWorkingRuns } from './useIssues';
+
+// 执行记录弹窗连带 Solo 的消息组件，点「运行失败」时才加载
+const RunTranscriptDialog = lazy(() => import('./detail/ExecutionLog').then((m) => ({ default: m.RunTranscriptDialog })));
 
 const MODE_ICONS: Record<ViewMode, typeof List> = { list: List, board: KanbanSquare, table: Table2, swimlane: Rows3, gantt: ChartGantt };
 
@@ -98,8 +102,8 @@ function MultiFilter({
       selected={value}
       onSelect={(v) => onChange(value.includes(v) ? value.filter((x) => x !== v) : [...value, v])}
       trigger={
-        <button type="button">
-          <FilterButton label={label} active={value.length > 0} />
+        <button type="button" className="w-full">
+          <FilterButton label={label} count={value.length} />
         </button>
       }
     />
@@ -160,6 +164,9 @@ export function IssuesView({
   const compact = useCompactToolbar(toolbarRef);
   const [q, setQ] = useState('');
   const [working, setWorking] = useState(false);
+  /** 「运行失败 N」快捷筛选：只看最近一次运行失败的任务（在本地筛） */
+  const [failedOnly, setFailedOnly] = useState(false);
+  const [transcript, setTranscript] = useState<TeamRun | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [managing, setManaging] = useState(false);
@@ -219,6 +226,7 @@ export function IssuesView({
   );
   const { issues, total, loading, refresh, patchLocal } = useIssues(spaceId, effective, { scope });
   const workingRuns = useWorkingRuns(spaceId);
+  const failedRuns = useFailedRuns(spaceId);
 
   // Esc 清掉多选（照 Multica）；弹窗 / 浮层开着时 Esc 先归它们
   useEffect(() => {
@@ -241,17 +249,20 @@ export function IssuesView({
     });
   }, [issues]);
 
-  const patch = (p: Partial<ViewConfig>) =>
-    setConfig((c) => {
-      const next = { ...c, ...p };
-      return { ...next, ...normalizeSort(next.grouping, next.sort, next.direction) };
-    });
+  // 分组和排序分开存：改分组不动排序，实际按什么排见 effectiveSort
+  const patch = (p: Partial<ViewConfig>) => setConfig((c) => ({ ...c, ...p }));
   const setFilters = (f: ViewFilters) => setConfig((c) => ({ ...c, filters: f }));
   const setFilter = <K extends keyof ViewFilters>(key: K, value: ViewFilters[K]) =>
     setConfig((c) => ({ ...c, filters: { ...c.filters, [key]: value } }));
   // 带上来处：任务详情面包屑前出「我的任务」可点回（地址里带着页签）
   const open = (issue: TeamIssue) =>
     navigate(teamPath(spaceId, `issues/${issue.id}`), { state: { from: location.pathname + location.search } });
+  // 「运行失败」标签：打开那次运行的执行记录；弹窗加载不了（离线取不到分包）就进任务详情看执行日志
+  const openRun = (run: TeamRun) =>
+    void import('./detail/ExecutionLog').then(
+      () => setTranscript(run),
+      () => run.issue_id && navigate(teamPath(spaceId, `issues/${run.issue_id}`), { state: { from: location.pathname + location.search } }),
+    );
   const onSelect = (ids: string[], on: boolean) =>
     setSelected((s) => {
       const next = new Set(s);
@@ -312,25 +323,30 @@ export function IssuesView({
   ];
 
   const filters = config.filters;
-  const hasFilters = activeDimensions(filters).length > 0 || !!q || working;
+  const failedCount = issues.filter((i) => failedRuns.has(i.id)).length;
+  const failedOn = failedOnly && failedCount > 0;
+  const hasFilters = activeDimensions(filters).length > 0 || !!q || working || failedOn;
+  // 「运行失败」只看最近一次运行失败的（本地筛，没有失败的了就自动不筛）
+  const base = failedOn ? issues.filter((i) => failedRuns.has(i.id)) : issues;
   // 看板 / 列表 / 泳道的状态列：工作流的列（没有就按状态库分类），去掉隐藏的列及其任务
   const allColumns = ordered ?? groupStatuses(catalog.statuses).flatMap((g) => g.statuses);
   // 按状态筛选时只列筛中的状态（照 Multica：显式筛选优先于隐藏的列），不留一串 0 条的空分组
   const statusFilter = filters.status ?? [];
   const hidden = new Set(config.hidden_statuses);
   const shownColumns = allColumns.filter((s) => (statusFilter.length ? statusFilter.includes(s.key) : !hidden.has(s.key)));
-  const shownIssues = statusFilter.length ? issues : issues.filter((i) => !hidden.has(i.status));
+  const shownIssues = statusFilter.length ? base : base.filter((i) => !hidden.has(i.status));
   const display = { card: config.card, propertyIds: config.card_property_ids };
   // 列表 / 看板 / 泳道 / 表格不显示被隐藏状态的任务（列表和表格条数一致）：计数和底部提示都按这个算
   const hidesStatuses = config.mode !== 'gantt';
-  const hiddenIssues = hidesStatuses ? issues.length - shownIssues.length : 0;
-  const hiddenKeys = [...new Set(issues.filter((i) => !shownIssues.includes(i)).map((i) => i.status))];
-  const manual = config.sort === 'position';
-  const marks = { working: workingRuns.byIssue, selected, highlightId };
+  const hiddenIssues = hidesStatuses ? base.length - shownIssues.length : 0;
+  const hiddenKeys = [...new Set(base.filter((i) => !shownIssues.includes(i)).map((i) => i.status))];
+  const manual = effectiveSort(config).sort === 'position';
+  const marks = { working: workingRuns.byIssue, failed: failedRuns, onOpenRun: openRun, selected, highlightId };
   const hideStatus = (key: string) => patch({ hidden_statuses: toggleIn(config.hidden_statuses, key) });
   const clearFilters = () => {
     setSearch('');
     setWorking(false);
+    setFailedOnly(false);
     setFilters({});
   };
 
@@ -368,7 +384,7 @@ export function IssuesView({
         return (
           <IssueSwimlaneView
             issues={shownIssues}
-            allIssues={issues}
+            allIssues={base}
             by={config.swimlane}
             onOpen={open}
             onMove={(i, st, pos) => void move(i, st, pos)}
@@ -377,7 +393,7 @@ export function IssuesView({
           />
         );
       case 'gantt':
-        return <IssueGanttView issues={issues} zoom={config.gantt_zoom} onZoom={(gantt_zoom) => patch({ gantt_zoom })} onOpen={open} />;
+        return <IssueGanttView issues={base} zoom={config.gantt_zoom} onZoom={(gantt_zoom) => patch({ gantt_zoom })} onOpen={open} />;
       default:
         return (
           <IssueListView
@@ -394,11 +410,9 @@ export function IssuesView({
     }
   };
 
-  // 常用维度平铺（收起时也进「筛选」）；创建者、项目、标签、日期收进「筛选」浮层
-  const moreDims = activeDimensions(filters).filter(
-    (d) => compact || d === 'creator' || d === 'project' || d === 'label' || d === 'date',
-  ).length;
-  const mainFilters = (
+  // 所有维度都在「筛选」浮层里一维一行（照 Multica），生效的条件在下面的筛选条里看、清
+  const filterCount = activeDimensions(filters).length;
+  const filterMenu = (
     <>
       <MultiFilter
         label={t('field.status')}
@@ -418,11 +432,6 @@ export function IssuesView({
       {scope !== 'assigned' && (
         <MultiFilter label={t('field.assignee')} value={filters.assignee ?? []} onChange={(v) => setFilter('assignee', v)} options={actorOptions(true)} />
       )}
-      <PropertyFilterMenu value={filters.property} onChange={(v) => setFilter('property', v)} />
-    </>
-  );
-  const moreFilters = (
-    <>
       {scope !== 'created' && (
         <MultiFilter label={t('field.creator')} value={filters.creator ?? []} onChange={(v) => setFilter('creator', v)} options={actorOptions(false)} />
       )}
@@ -441,15 +450,18 @@ export function IssuesView({
         options={catalog.labels.map((l) => ({ value: l.id, label: l.name, icon: <LabelDot color={l.color} /> }))}
       />
       <DateFilterMenu value={filters.date} onChange={(v) => setFilter('date', v)} />
+      <PropertyFilterMenu value={filters.property} onChange={(v) => setFilter('property', v)} />
     </>
   );
 
   // 看板没有任务时也留着空列（能看出有哪些状态、能在列里新建）
-  const showEmpty = !loading && issues.length === 0 && config.mode !== 'board';
+  const showEmpty = !loading && base.length === 0 && config.mode !== 'board';
+  // 显示的条数：不含被隐藏的状态；只看运行失败时按本地筛出来的算
+  const shownTotal = (failedOn ? base.length : total) - hiddenIssues;
   const emptyWithCreate = showEmpty && !hasFilters && !empty && !!onCreate;
   useEffect(() => {
-    if (!loading) onTotal?.(total - hiddenIssues, emptyWithCreate);
-  }, [loading, total, hiddenIssues, emptyWithCreate, onTotal]);
+    if (!loading) onTotal?.(shownTotal, emptyWithCreate);
+  }, [loading, shownTotal, emptyWithCreate, onTotal]);
 
   return (
     <div className="relative flex h-full flex-col">
@@ -483,28 +495,6 @@ export function IssuesView({
               ))}
             </div>
           )}
-          <div className="flex shrink-0 items-center gap-0.5">
-            <Filter className="mr-1 h-3.5 w-3.5 text-[var(--text-tertiary)]" aria-hidden />
-            {!compact && mainFilters}
-            <Popover>
-              <PopoverTrigger asChild>
-                <button type="button" aria-label={tv('filter.label')}>
-                  <FilterButton
-                    label={moreDims ? `${tv('filter.label')} · ${moreDims}` : tv('filter.label')}
-                    active={moreDims > 0}
-                    menu
-                  />
-                </button>
-              </PopoverTrigger>
-              <PopoverContent align="start" className="z-[10001] flex w-56 flex-col items-start gap-0.5 p-1.5">
-                {compact && mainFilters}
-                {moreFilters}
-              </PopoverContent>
-            </Popover>
-          </div>
-          <span className="shrink-0">
-            <WorkingToggle on={working} onChange={setWorking} employees={workingRuns.employees} compact={compact} />
-          </span>
           {compact && !searchOpen && !search ? (
             <button
               type="button"
@@ -529,9 +519,15 @@ export function IssuesView({
               />
             </label>
           )}
+          <span className="shrink-0">
+            <WorkingToggle on={working} onChange={setWorking} employees={workingRuns.employees} compact={compact} />
+          </span>
+          <span className="shrink-0">
+            <FailedToggle on={failedOn} onChange={setFailedOnly} count={failedCount} compact={compact} />
+          </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {!onTotal && <span className="mr-1 whitespace-nowrap text-xs text-[var(--text-secondary)]">{t('list.total', { count: total - hiddenIssues })}</span>}
+          {!onTotal && <span className="mr-1 whitespace-nowrap text-xs text-[var(--text-secondary)]">{t('list.total', { count: shownTotal })}</span>}
           {savedViews && (
             <ViewActions
               spaceId={spaceId}
@@ -541,10 +537,30 @@ export function IssuesView({
               config={config}
               onSaved={onSaved}
               onManage={() => setManaging(true)}
-              compact={compact}
+              compact
             />
           )}
           {toolbarExtra}
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                aria-label={tv('filter.label')}
+                title={compact ? tv('filter.label') : undefined}
+                className={cn(
+                  'flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]',
+                  filterCount > 0 && 'bg-[var(--surface-chip)] font-medium',
+                )}
+              >
+                <Filter className="h-3.5 w-3.5" />
+                {!compact && tv('filter.label')}
+                {filterCount > 0 && <span className="tabular-nums">{filterCount}</span>}
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="z-[10001] flex w-56 flex-col p-1" aria-label={tv('filter.label')}>
+              {filterMenu}
+            </PopoverContent>
+          </Popover>
           <DisplayMenu config={config} onConfig={patch} columns={allColumns} compact={compact} />
           <div role="radiogroup" aria-label={t('view.label')} className="flex items-center rounded-md border border-[var(--border-default)]">
             {(Object.keys(MODE_ICONS) as ViewMode[]).map((v) => {
@@ -571,7 +587,15 @@ export function IssuesView({
           </div>
         </div>
       </div>
-      <FilterChipsBar filters={filters} onChange={setFilters} working={working} onWorking={setWorking} onClearAll={clearFilters} />
+      <FilterChipsBar
+        filters={filters}
+        onChange={setFilters}
+        working={working}
+        onWorking={setWorking}
+        failed={failedOn}
+        onFailed={setFailedOnly}
+        onClearAll={clearFilters}
+      />
       {error && <p className="px-4 py-1 text-xs text-[var(--error-fg)]">{error}</p>}
       <div className="min-h-0 flex-1 overflow-auto">
         {showEmpty ? (
@@ -633,6 +657,11 @@ export function IssuesView({
             if (id === activeId) selectView(null);
           }}
         />
+      )}
+      {transcript && (
+        <Suspense fallback={null}>
+          <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} />
+        </Suspense>
       )}
       <WorkflowHandoffConfirm
         spaceId={spaceId}

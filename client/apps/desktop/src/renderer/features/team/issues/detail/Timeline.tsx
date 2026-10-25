@@ -94,6 +94,11 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
     const d = e.details as Record<string, string | null | undefined>;
     const who = actor(e.actor_type, e.actor_id);
     const val = (v: string | null | undefined) => v || t('activity.empty');
+    // 合并的几次改动中间经过的值（「待办」→「进行中」→「待规划」合成一行时写出「进行中」）
+    const via = (label: (v: string) => string) => {
+      const steps = (e.details.via as string[] | undefined) ?? [];
+      return steps.length ? t('activity.via', { names: steps.map(label).join('」→「') }) : '';
+    };
     const wakeup = () => {
       const w = e.details.wakeup as Wakeup | undefined;
       if (w) return describeTrigger(tw, w, catalog.actorName);
@@ -107,13 +112,13 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
       case 'created':
         return t('activity.created', { who });
       case 'status_changed':
-        return t('activity.status', { who, from: status(d.from), to: status(d.to) });
+        return t('activity.status', { who, from: status(d.from), to: status(d.to) }) + via(status);
       case 'workflow_handoff':
         return d.to_id
           ? t('activity.workflowHandoff', { who, status: status(d.status), to: catalog.actorName(d.to_type, d.to_id) || t('activity.someone') })
           : t('activity.workflowStatus', { who, status: status(d.status) });
       case 'priority_changed':
-        return t('activity.priority', { who, from: t(`priority.${d.from}`), to: t(`priority.${d.to}`) });
+        return t('activity.priority', { who, from: t(`priority.${d.from}`), to: t(`priority.${d.to}`) }) + via((p) => t(`priority.${p}`));
       case 'assignee_changed':
         return d.to_id
           ? t('activity.assignee', { who, to: catalog.actorName(d.to_type, d.to_id) || t('activity.someone') })
@@ -212,7 +217,7 @@ const NEVER_COALESCE = new Set([
 ]);
 
 export interface ActivityRow {
-  /** 合并后的动态：时间、终值取最后一条，起点（from）取第一条 */
+  /** 合并后的动态：时间、终值取最后一条，起点（from）取第一条；改状态 / 优先级的中间值记在 details.via */
   entry: ActivityEntry;
   count: number;
 }
@@ -227,6 +232,9 @@ function netNoop(row: ActivityRow): boolean {
   if ('from_id' in d || 'to_id' in d) return same(d.from_id, d.to_id) && same(d.from_type, d.to_type);
   return false;
 }
+
+/** 合并时记下中间值的动作：「待办 → 进行中」再「进行中 → 待规划」写成「从待办改为待规划（中间经过进行中）」，不丢中间那一步 */
+const VIA_ACTIONS = new Set(['status_changed', 'priority_changed']);
 
 /**
  * 一段连续动态 → 显示的行：同一人同一动作、离上一次不超过 5 分钟的合并成一行（×N），
@@ -251,6 +259,7 @@ export function coalesceActivities(entries: ActivityEntry[]): ActivityRow[] {
     const first = row.entry.details;
     const details: Record<string, unknown> = { ...e.details };
     for (const k of ['from', 'from_id', 'from_type']) if (k in first) details[k] = first[k];
+    if (VIA_ACTIONS.has(e.action)) details.via = [...((first.via as unknown[] | undefined) ?? []), first.to];
     // 标签动态带当时的标签名：合并后保留每一条记下的
     if (first.names || details.names) details.names = { ...(first.names as object), ...(details.names as object) };
     row.entry = { ...e, details };

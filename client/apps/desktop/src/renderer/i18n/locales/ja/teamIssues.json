@@ -81,9 +81,9 @@
     "suppress": "Not now",
     "titleAssign": "Confirm assignment?",
     "titlePromote": "Start work now?",
-    "assign": "Assign this issue to {{name}}. Choose “Start” and they begin right away if the run conditions are met; choose “Not now” to keep the assignment without starting a run.",
-    "assignBatch": "Assign {{count}} issues to {{name}}. Choose “Start” and they begin right away if the run conditions are met; choose “Not now” to keep the assignment without starting a run.",
-    "promote": "Move this issue out of the backlog. Choose “Start” and {{name}} begins right away if the run conditions are met; choose “Not now” to change the status without starting a run."
+    "assign": "Assign this issue to {{name}}. They’ll start right away if the run conditions are met.",
+    "assignBatch": "Assign {{count}} issues to {{name}}. They’ll start right away if the run conditions are met.",
+    "promote": "Move this issue out of the backlog. {{name}} starts right away if the run conditions are met."
   },
   "page": {
     "issues": "Issues",
@@ -146,7 +146,8 @@
     "another": "Create another",
     "done": "Created {{id}}",
     "open": "Open",
-    "discardDraft": "Discard draft"
+    "discardDraft": "Discard draft",
+    "restored": "Restored your unsent draft"
   },
   "quick": {
     "title": "デジタル社員で作成",
@@ -239,7 +240,8 @@
     "coalesced": "×{{count}}",
     "labelsAdded": "{{who}} added label {{names}}",
     "labelsRemoved": "{{who}} removed label {{names}}",
-    "labelsChanged": "{{who}} added label {{added}} and removed {{removed}}"
+    "labelsChanged": "{{who}} added label {{added}} and removed {{removed}}",
+    "via": " (via {{names}})"
   },
   "comment": {
     "placeholder": "Leave a comment… (@ to mention, Ctrl+Enter to send)",

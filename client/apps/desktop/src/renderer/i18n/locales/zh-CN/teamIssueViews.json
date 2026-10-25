@@ -63,7 +63,8 @@
     "hierarchy": "层级",
     "hierarchyHint": "子任务缩进显示在父任务下面",
     "rowProperties": "行内显示",
-    "shownStatuses": "显示的状态"
+    "shownStatuses": "显示的状态",
+    "manualIgnored": "此分组下按创建时间排列；切回按状态分组还是手动"
   },
   "card": {
     "priority": "优先级",
@@ -74,7 +75,8 @@
     "project": "项目",
     "labels": "标签",
     "childProgress": "子任务进度",
-    "updatedAgo": "{{time}}更新"
+    "updatedAgo": "{{time}}更新",
+    "unassigned": "未分配"
   },
   "swimlane": {
     "by": {
@@ -128,7 +130,10 @@
     "label": "筛选",
     "workingCount_other": "{{count}} 个数字员工在工作",
     "workingIdle": "数字员工工作中 0",
-    "workingHint": "只看有数字员工在工作的任务"
+    "workingHint": "只看有数字员工在工作的任务",
+    "failed": "运行失败",
+    "failedCount_other": "运行失败 {{count}}",
+    "failedHint": "只看最近一次运行失败的任务"
   },
   "batch": {
     "label": "批量操作",

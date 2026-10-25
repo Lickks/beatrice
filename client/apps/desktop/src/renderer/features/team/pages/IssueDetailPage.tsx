@@ -355,7 +355,8 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
                 role="button"
                 tabIndex={0}
                 aria-label={t('detail.editDescription')}
-                className="block w-full cursor-text rounded-md p-1 text-left hover:bg-[var(--surface-hover-soft)]"
+                // 正文和编辑器（richMarkdown）、Solo 消息正文同一档：15px / 1.6
+                className="block w-full cursor-text rounded-md p-1 text-left hover:bg-[var(--surface-hover-soft)] [&_[data-comment-content]>div]:text-15 [&_[data-comment-content]>div]:leading-[1.6]"
                 onClick={(e) => {
                   // 点链接 / 提及，或刚拖选完文字（要批注）时不进编辑
                   if ((e.target as HTMLElement).closest('a, [role="link"]') || window.getSelection()?.toString().trim()) return;

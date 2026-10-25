@@ -467,6 +467,17 @@ describe('activity folding', () => {
     ]);
   });
 
+  it('keeps the middle step when two different status changes are merged', () => {
+    const [row] = coalesceActivities([
+      act1('s1', 'status_changed', { from: 'todo', to: 'in_progress' }, '2026-10-24T09:00:00Z'),
+      act1('s2', 'status_changed', { from: 'in_progress', to: 'backlog' }, '2026-10-24T09:01:00Z'),
+    ]);
+    expect(row.count).toBe(2);
+    expect(row.entry.details).toMatchObject({ from: 'todo', to: 'backlog', via: ['in_progress'] });
+    render(<Timeline issue={ISSUE} entries={[act1('s1', 'status_changed', { from: 'todo', to: 'in_progress' }, '2026-10-24T09:00:00Z'), act1('s2', 'status_changed', { from: 'in_progress', to: 'backlog' }, '2026-10-24T09:01:00Z')]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(document.querySelector('[data-activity="status_changed"]')?.textContent).toContain('activity.via');
+  });
+
   it('folds a run of activities between two comments into one "N activities" line; the last run stays open', () => {
     const entries: TimelineEntry[] = [
       act1('c', 'created', {}, '2026-10-24T08:00:00Z'),
