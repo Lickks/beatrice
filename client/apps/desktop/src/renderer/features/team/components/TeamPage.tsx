@@ -34,6 +34,7 @@ export function TeamPage({
   pane = false,
   actions,
   aside,
+  asideCollapseKey,
   children,
 }: {
   title: ReactNode;
@@ -43,6 +44,8 @@ export function TeamPage({
   pane?: boolean;
   actions?: ReactNode;
   aside?: ReactNode;
+  /** 给了就在宽窗口也常驻「属性」开关，手动收起的状态按这个键记在本机 */
+  asideCollapseKey?: string;
   children?: ReactNode;
 }) {
   // Windows 的 min/max/close 浮在右上角（TeamLayout），标题行给它让位。
@@ -58,7 +61,27 @@ export function TeamPage({
     ro.observe(el);
     return () => ro.disconnect();
   }, [aside]);
-  const docked = aside && pageWidth >= ASIDE_MIN_PAGE;
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return Boolean(asideCollapseKey) && localStorage.getItem(asideCollapseKey!) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const fits = Boolean(aside) && pageWidth >= ASIDE_MIN_PAGE;
+  const docked = fits && !hidden;
+  const showToggle = Boolean(aside) && (!fits || Boolean(asideCollapseKey));
+  const toggleAside = () => {
+    if (!fits) return setAsideOpen((v) => !v);
+    setHidden((v) => {
+      try {
+        localStorage.setItem(asideCollapseKey!, v ? '0' : '1');
+      } catch {
+        /* 存不了就只在本次生效 */
+      }
+      return !v;
+    });
+  };
   const asideWidth = pageWidth >= ASIDE_WIDE_PAGE ? 'w-[320px]' : 'w-[240px]';
   return (
     <div ref={rootRef} className="relative flex h-full min-w-0 flex-1">
@@ -89,17 +112,17 @@ export function TeamPage({
           ) : (
             <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
           )}
-          {(actions || (aside && !docked)) && (
+          {(actions || showToggle) && (
             <div className="flex shrink-0 items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
               {actions}
-              {aside && !docked && (
+              {showToggle && (
                 <button
                   type="button"
-                  aria-pressed={asideOpen}
-                  onClick={() => setAsideOpen((v) => !v)}
+                  aria-pressed={fits ? docked : asideOpen}
+                  onClick={toggleAside}
                   className={cn(
                     'flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
-                    asideOpen && 'bg-[var(--surface-hover)] text-foreground',
+                    (fits ? docked : asideOpen) && 'bg-[var(--surface-hover)] text-foreground',
                   )}
                 >
                   <PanelRight size={14} strokeWidth={1.8} />
@@ -110,10 +133,10 @@ export function TeamPage({
           )}
         </header>
         <div className="min-h-0 flex-1 overflow-auto">
-          <AsideDockedContext.Provider value={!aside || Boolean(docked)}>{children}</AsideDockedContext.Provider>
+          <AsideDockedContext.Provider value={!aside || docked}>{children}</AsideDockedContext.Provider>
         </div>
       </div>
-      {aside && !docked && asideOpen && (
+      {aside && !fits && asideOpen && (
         <aside className="absolute bottom-0 right-0 top-[46px] z-20 flex w-[320px] flex-col overflow-auto border-l border-[var(--border-default)] bg-[var(--surface)] shadow-lg">
           {aside}
         </aside>

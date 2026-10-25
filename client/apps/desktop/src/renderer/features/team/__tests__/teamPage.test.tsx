@@ -48,6 +48,21 @@ describe('TeamPage 属性栏', () => {
   });
 });
 
+describe('TeamPage 手动收起属性栏', () => {
+  it('给了 asideCollapseKey 时宽窗口也有开关，收起后记在本机', () => {
+    observeWidth(1400);
+    localStorage.removeItem('acc.aside');
+    render(<TeamPage title="t" asideCollapseKey="acc.aside" aside={<div>props</div>}>body</TeamPage>);
+    expect(screen.getByText('props')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'settings.properties' }));
+    expect(screen.queryByText('props')).toBeNull();
+    expect(localStorage.getItem('acc.aside')).toBe('1');
+    cleanup();
+    render(<TeamPage title="t" asideCollapseKey="acc.aside" aside={<div>props</div>}>body</TeamPage>);
+    expect(screen.queryByText('props')).toBeNull();
+  });
+});
+
 describe('TeamPage 列表页头', () => {
   it('给了 icon 就显示大标题和计数', () => {
     observeWidth(1400);
