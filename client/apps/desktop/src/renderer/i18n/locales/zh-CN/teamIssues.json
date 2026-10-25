@@ -33,7 +33,8 @@
     "updatedAt": "更新时间",
     "title": "标题",
     "description": "描述",
-    "attachments": "附件"
+    "attachments": "附件",
+    "notSet": "未设置"
   },
   "priority": {
     "urgent": "紧急",

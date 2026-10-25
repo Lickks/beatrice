@@ -427,8 +427,9 @@ export function LabelChips({ labels, max }: { labels: TeamLabel[]; max?: number 
           key={l.id}
           className={cn(
             'inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] px-1.5 text-xs',
-            max !== undefined && 'min-w-0 max-w-32 shrink',
+            max === undefined ? 'min-w-0 max-w-full' : 'min-w-0 max-w-32 shrink',
           )}
+          title={l.name}
         >
           <LabelDot color={l.color} />
           <span className="truncate">{l.name}</span>
@@ -528,6 +529,7 @@ export function ProjectPicker({
 // 日期、阶段（原生控件）
 // ---------------------------------------------------------------------------
 
+/** 属性栏里的日期：没填显示灰字「未设置」，点开是日历浮层（和 DateChip 同一个控件）。 */
 export function DateField({
   value,
   onChange,
@@ -538,22 +540,7 @@ export function DateField({
   ariaLabel: string;
 }) {
   const { t } = useTranslation('teamIssues');
-  return (
-    <span className="flex items-center gap-1">
-      <input
-        type="date"
-        aria-label={ariaLabel}
-        className="h-7 rounded-md bg-transparent px-1.5 text-sm hover:bg-[var(--surface-hover)]"
-        value={value ?? ''}
-        onChange={(e) => onChange(e.target.value || null)}
-      />
-      {value && (
-        <button type="button" aria-label={t('action.clear')} onClick={() => onChange(null)}>
-          <X className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
-        </button>
-      )}
-    </span>
-  );
+  return <DateChip value={value} onChange={onChange} label={ariaLabel} placeholder={t('field.notSet')} />;
 }
 
 /**
@@ -564,11 +551,14 @@ export function DateChip({
   value,
   onChange,
   label,
+  placeholder,
   start = false,
 }: {
   value: string | null;
   onChange: (v: string | null) => void;
   label: string;
+  /** 没填时显示的字，默认就是 label */
+  placeholder?: string;
   /** 开始日期用带「+」的日历图标，截止日期用普通日历 */
   start?: boolean;
 }) {
@@ -582,7 +572,7 @@ export function DateChip({
         title={label}
         icon={<Icon className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />}
         label={value ?? undefined}
-        placeholder={label}
+        placeholder={placeholder ?? label}
         onClick={() => {
           try {
             input.current?.showPicker();

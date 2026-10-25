@@ -33,7 +33,8 @@
     "updatedAt": "Updated",
     "title": "Title",
     "description": "Description",
-    "attachments": "Attachments"
+    "attachments": "Attachments",
+    "notSet": "未設定"
   },
   "priority": {
     "urgent": "Urgent",
