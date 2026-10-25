@@ -136,7 +136,8 @@
     "properties": "屬性",
     "updated": "更新於 {{when}}",
     "noSkills": "還沒有掛 Skill。",
-    "skillOff": "（已停用）"
+    "skillOff": "（已停用）",
+    "archivedBanner": "已封存：不能被指派或 @，歷史紀錄保留。"
   },
   "runKind": {
     "issue": "任務",

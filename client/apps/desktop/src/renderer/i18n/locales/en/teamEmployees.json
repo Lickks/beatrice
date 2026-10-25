@@ -136,7 +136,8 @@
     "properties": "Properties",
     "updated": "Updated {{when}}",
     "noSkills": "No skills assigned.",
-    "skillOff": "(off)"
+    "skillOff": "(off)",
+    "archivedBanner": "Archived: it can't be assigned or @mentioned. History is kept."
   },
   "runKind": {
     "issue": "Task",

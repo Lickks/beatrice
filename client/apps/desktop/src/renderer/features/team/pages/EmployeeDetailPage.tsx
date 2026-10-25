@@ -6,7 +6,7 @@
  * 指令、设置有没保存的修改时，切页签或离开页面先问「放弃修改 / 继续编辑」。按 can_manage 控制可编辑。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Bot, Clock3, MessageSquare, Plus, UserRound } from 'lucide-react';
+import { Archive, Bot, Clock3, MessageSquare, Plus, UserRound } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker, useNavigate, useParams } from 'react-router-dom';
@@ -226,6 +226,17 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           />
         </div>
       </header>
+      {archived && (
+        <div className="mx-6 mt-4 flex max-w-5xl flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--surface-chip)] px-4 py-2.5 text-13 text-[var(--text-primary)]">
+          <Archive size={14} className="shrink-0 text-[var(--text-secondary)]" aria-hidden />
+          <span className="min-w-0 flex-1">{t('detail.archivedBanner')}</span>
+          {manage && (
+            <Button variant="secondary" size="sm" compact onClick={() => void actions.restore(employee)}>
+              {t('actions.restore')}
+            </Button>
+          )}
+        </div>
+      )}
       <nav role="tablist" className="mt-4 flex gap-1 overflow-x-auto border-b border-[var(--border-default)] px-6">
         {tabs.map((id) => (
           <button

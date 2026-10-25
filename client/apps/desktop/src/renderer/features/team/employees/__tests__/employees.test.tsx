@@ -171,6 +171,10 @@ describe('EmployeesPage', () => {
     fireEvent.click(screen.getByRole('tab', { name: /scope.archived/ }));
     expect(screen.getByText('Old')).toBeTruthy();
     expect(screen.queryByText('Mine')).toBeNull();
+    // 已归档的不算工作负载
+    const row = screen.getByText('Old').closest('[role="row"]') as HTMLElement;
+    expect(within(row).getByText('—')).toBeTruthy();
+    expect(within(row).queryByText('workload.idle')).toBeNull();
   });
 
   it('drafts with AI, lets the user edit, then creates with the edited values', async () => {

@@ -136,7 +136,8 @@
     "properties": "Properties",
     "updated": "Updated {{when}}",
     "noSkills": "Skill はまだありません。",
-    "skillOff": "（無効）"
+    "skillOff": "（無効）",
+    "archivedBanner": "アーカイブ済み：割り当てや @ はできません。履歴は残ります。"
   },
   "runKind": {
     "issue": "Task",

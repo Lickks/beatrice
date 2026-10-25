@@ -561,3 +561,26 @@ test(acc.case('D-347', '指令改了没保存就离开，确认框按 Ctrl+Enter
     '点「放弃修改」后没有切到概览',
   );
 });
+
+test(acc.case('D-345', '归档的数字员工：列表工作负载写「—」、页头个数跟页签走；详情有归档横幅，点「恢复」就恢复'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id);
+  await must('POST', `/team/v1/employees/${emp.id}/archive`, { token: me.token });
+
+  await openEmployees(space);
+  await press(page.getByRole('tab', { name: /^已归档/ }));
+  const row = page.getByRole('row').filter({ hasText: emp.name });
+  await seen(row.getByText('—', { exact: true }), '已归档这一行的工作负载不是「—」');
+  assert.equal(await row.getByText('空闲', { exact: true }).count(), 0, '已归档这一行还写「空闲」');
+  await seen(page.getByText('1 个', { exact: true }), '「已归档」页签下页头个数不是 1 个');
+  await press(page.getByRole('tab', { name: /^全部/ }));
+  await seen(page.getByText('0 个', { exact: true }), '「全部」页签下页头个数没跟着变成 0 个');
+
+  await openDetail(space, emp);
+  await seen(page.getByText('已归档：不能被分配或 @，历史记录保留。', { exact: true }), '详情没有归档横幅');
+  await press(page.getByRole('button', { name: '恢复', exact: true }));
+  await waitFor(async () => !(await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).archived_at, '点「恢复」后服务端还是归档');
+  await seen(page.getByRole('button', { name: '分配任务', exact: true }), '恢复后没有「分配任务」');
+  assert.equal(await page.getByText('已归档：不能被分配或 @，历史记录保留。', { exact: true }).count(), 0, '恢复后横幅还在');
+});

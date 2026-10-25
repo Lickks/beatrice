@@ -1,7 +1,7 @@
 /**
  * 数字员工列表（照 Multica agents-page）：页头照 Solo 自动化页（图标、大标题、个数、右侧「新建数字员工」）；
  * 范围（我的 / 全部 / 已归档）、搜索、引擎 / Access 筛选胶囊；表格放在 Solo 设置页那种卡片里，
- * 每行头像 + 名称、工作负载、所有者、引擎 / 模型、Access、行菜单。窄了先收起所有者和 Access，「⋯」始终在最右。
+ * 每行头像 + 名称、工作负载（已归档的写「—」）、所有者、引擎 / 模型、Access、行菜单；页头个数跟当前范围走。窄了先收起所有者和 Access，「⋯」始终在最右。
  * 一个都没有时是图标 + 一句话 + 「新建数字员工」。`?new` 时是新建页（CreateEmployeePage）。
  */
 import { Bot, Plus, Search } from 'lucide-react';
@@ -97,7 +97,7 @@ function EmployeeList() {
   );
 
   return (
-    <TeamPage title={t('title')} icon={Bot} count={loaded ? t('count', { count: counts.all }) : undefined} actions={!empty && newButton}>
+    <TeamPage title={t('title')} icon={Bot} count={loaded ? t('count', { count: counts[scope] }) : undefined} actions={!empty && newButton}>
       <div ref={ref} className="flex h-full flex-col gap-3 px-6 py-4">
         {empty ? (
           <EmptyState icon={Bot} title={t('emptyTitle')} hint={t('empty')} action={newButton} />
@@ -189,7 +189,11 @@ function EmployeeList() {
                     </span>
                   </span>
                   <span role="cell">
-                    <WorkloadBadge {...workloadOf(activeRuns, e.id)} />
+                    {e.archived_at ? (
+                      <span className="text-xs text-[var(--text-tertiary)]">—</span>
+                    ) : (
+                      <WorkloadBadge {...workloadOf(activeRuns, e.id)} />
+                    )}
                   </span>
                   {wide && (
                     <span role="cell" className="truncate text-xs text-[var(--text-secondary)]" title={e.owner_name}>
