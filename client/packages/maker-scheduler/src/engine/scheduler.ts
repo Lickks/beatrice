@@ -1569,6 +1569,9 @@ export class Scheduler extends EventEmitter {
   }
 
   private async deleteUnlocked(id: string, opts?: { exemptRunId?: string }): Promise<void> {
+    const schedule = await this.storage.get(id);
+    // 本仓没有上游 bot 来源的 schedule,只保留「不存在就报 not-found」这一半。
+    if (!schedule) throw new Error(`Schedule not found: ${id}`);
     // 先中断 in-flight,等它们 settle,再删 schedule 行。否则被删 schedule 名下的
     // in-flight run 会继续跑到底(原行为),用户点删除后看到的是"还在跑"。
     // abort + 等待逻辑见 abortInflightAndWait。
