@@ -231,7 +231,10 @@
     "duplicateUnmarkedTo": "{{who}} 取消了这个任务对 {{identifier}} 的重复标记，并移至「{{status}}」",
     "duplicateUnmarkedDeleted": "移除了重复标记，{{identifier}} 已被删除",
     "duplicateAdded": "{{who}} 把 {{identifier}} 标记为这个任务的重复",
-    "duplicateRemoved": "{{who}} 取消了 {{identifier}} 对这个任务的重复标记"
+    "duplicateRemoved": "{{who}} 取消了 {{identifier}} 对这个任务的重复标记",
+    "count": "{{count}} 条动态",
+    "showOlder": "展开更早 {{count}} 条动态",
+    "coalesced": "×{{count}}"
   },
   "comment": {
     "placeholder": "写评论…（@ 提及，Ctrl+Enter 发送）",
@@ -254,15 +257,33 @@
     "showReplies": "展开其余 {{count}} 条回复",
     "collapse": "收起",
     "expandComment": "展开评论",
-    "collapseComment": "收起评论"
+    "collapseComment": "收起评论",
+    "expandFull": "展开全文"
   },
   "mention": {
     "label": "提及",
-    "all": "通知所有成员"
+    "all": "通知所有成员",
+    "kind": {
+      "member": "成员",
+      "employee": "数字员工",
+      "squad": "小队"
+    }
   },
   "preview": {
     "label": "触发预览",
-    "willStart": "将开始工作："
+    "willStartOne": "{{name}} 发送后开始工作",
+    "willStartMany": "发送后 {{count}} 个数字员工开始工作",
+    "noneStart": "发送后不叫醒数字员工",
+    "title": "发送后开始工作",
+    "hint": "取消勾选的这次不叫醒",
+    "blockedTitle": "不会开始",
+    "source": {
+      "issue_assignee": "任务负责人",
+      "mention": "被 @",
+      "mention_squad_leader": "小队被 @，由队长接",
+      "thread_parent": "回复它的评论",
+      "conversation_continuation": "接着之前的对话"
+    }
   },
   "outcome": {
     "label": "触发结果",

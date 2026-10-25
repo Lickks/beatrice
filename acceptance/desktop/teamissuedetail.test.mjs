@@ -145,7 +145,6 @@ test(acc.case('D-273', '执行记录：状态胶囊、事件数，团队工具�
   await openIssue(space, issue);
 
   const log = page.getByRole('region', { name: '执行日志' });
-  await press(log.getByRole('button', { name: /显示历史运行/ }));
   await press(log.locator(`[data-run-id="${run.id}"]`).getByRole('button', { name: '查看记录', exact: true }));
   const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });
   await dialog.locator('[data-status="completed"]').getByText('已完成').waitFor();
@@ -211,4 +210,83 @@ test(acc.case('D-275', '@ 紧跟中文标点也弹候选；空 @ 列出最近看
   await pick(list.getByRole('option', { name: new RegExp(emp.name) }));
   await composer().locator('[data-mention="employee"]').getByText(`@${emp.name}`).waitFor();
   assert.ok((await composer().innerText()).startsWith('总结差异，@'), '提及没插在中文标点后面');
+});
+
+test(acc.case('D-281', '动态折叠：两条评论之间的一段动态折成「N 条动态」，同一人短时间改同一字段合并成一行 ×N，改回原值的不显示'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, { status: 'todo' });
+  await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { priority: 'urgent' } });
+  await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { due_date: '2030-01-01' } });
+  await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: '/note acc-分隔评论' } });
+  await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { status: 'in_progress' } });
+  await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { status: 'in_review' } });
+  await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { priority: 'low' } });
+  await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { priority: 'urgent' } });
+  await openIssue(space, issue);
+
+  // 评论前那段（建任务、改优先级、改截止日期）折成一行
+  const folded = page.getByRole('button', { name: /^\d+ 条动态$/ }).first();
+  await folded.waitFor();
+  assert.equal(await folded.getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.locator('[data-activity="created"]').count(), 0, '评论前的动态没有折起来');
+  // 最后一段默认展开：两次改状态合成一行 ×2，优先级改回原值的不显示
+  const status = page.locator('[data-activity="status_changed"]');
+  await status.getByText('把状态从「待办」改为「待验收」').waitFor();
+  assert.equal(await status.count(), 1, '两次改状态没有合并成一行');
+  assert.ok((await status.innerText()).includes('×2'), '合并的那一行没写 ×2');
+  assert.equal(await page.locator('[data-activity="priority_changed"]').count(), 0, '改回原值的优先级还在显示');
+
+  await press(folded);
+  await page.locator('[data-activity="created"]').waitFor();
+  assert.equal(await page.locator('[data-activity="priority_changed"]').count(), 1, '展开后应只有评论前那次改优先级');
+});
+
+test(acc.case('D-282', '评论框和回复框 @ 数字员工：显示「<名字> 发送后开始工作」，点开列出名单和原因；提及候选标明是数字员工'), async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space);
+  const issue = await createIssue(space, {});
+  const root = await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: '/note acc-讨论' } });
+  await openIssue(space, issue);
+
+  await composer().pressSequentially(`@${emp.name.slice(0, 8)}`);
+  const option = page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) });
+  await option.waitFor();
+  assert.ok((await option.innerText()).includes('数字员工'), '提及候选没标出是数字员工');
+  await pick(option);
+  const bottom = page.locator(`[data-comment-draft="${space.id}:new:${issue.id}"]`);
+  const chip = bottom.getByRole('button', { name: `${emp.name} 发送后开始工作` });
+  await chip.waitFor();
+  await press(chip);
+  const pop = page.getByRole('dialog', { name: '发送后开始工作' });
+  await pop.getByText(emp.name, { exact: true }).waitFor();
+  await pop.getByText('被 @', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+
+  const thread = page.locator(`[data-thread="${root.id}"]`);
+  await press(thread.getByRole('button', { name: '回复…', exact: true }));
+  const reply = thread.getByRole('textbox', { name: '回复…' });
+  await reply.pressSequentially(`@${emp.name.slice(0, 8)}`);
+  await pick(page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) }));
+  await thread.getByRole('button', { name: `${emp.name} 发送后开始工作` }).waitFor();
+});
+
+test(acc.case('D-283', '执行日志：最近一次运行直接平铺，更早的收在「显示历史运行」，展开后按钮变「收起历史运行」'), weekly, async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space);
+  const issue = await createIssue(space, { status: 'todo', assignee_type: 'employee', assignee_id: emp.id });
+  const first = await until(async () => (await runsOf(issue))[0], '派活后没有运行', 60_000);
+  await api('POST', `/team/v1/runs/${first.id}/cancel`);
+  await until(async () => (await runsOf(issue)).find((r) => r.id === first.id && r.status === 'cancelled'), '第一次运行没停下', 60_000);
+  await api('POST', `/team/v1/runs/${first.id}/retry`);
+  const second = await until(async () => (await runsOf(issue)).find((r) => r.id !== first.id), '重试没有新运行', 60_000);
+  await api('POST', `/team/v1/runs/${second.id}/cancel`);
+  await until(async () => (await runsOf(issue)).every((r) => r.status === 'cancelled'), '第二次运行没停下', 60_000);
+  await openIssue(space, issue);
+
+  const log = page.getByRole('region', { name: '执行日志' });
+  await log.locator(`[data-run-id="${second.id}"]`).getByRole('button', { name: '查看记录', exact: true }).waitFor();
+  assert.equal(await log.locator(`[data-run-id="${first.id}"]`).count(), 0, '更早的运行没有收进历史');
+  await press(log.getByRole('button', { name: '显示历史运行（1）', exact: true }));
+  await log.locator(`[data-run-id="${first.id}"]`).waitFor();
+  await log.getByRole('button', { name: '收起历史运行', exact: true }).waitFor();
 });

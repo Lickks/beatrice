@@ -22,7 +22,7 @@ import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { CommentComposer } from '../issues/detail/CommentComposer';
 import { DeliverablesSection } from '../issues/detail/DeliverablesSection';
 import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
-import { ExecutionLog, FailedRunBanner, isActiveRun } from '../issues/detail/ExecutionLog';
+import { ExecutionLog, FailedRunBanner, isActiveRun, latestFailedRun } from '../issues/detail/ExecutionLog';
 import { IssueProperties } from '../issues/detail/IssueProperties';
 import { SubIssues } from '../issues/detail/SubIssues';
 import { Timeline } from '../issues/detail/Timeline';
@@ -186,7 +186,12 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
 
   const aside = (
     <div>
-      <IssueProperties issue={issue} parent={parent} onChange={(p, handoff) => void change(p, handoff)} />
+      <IssueProperties
+        issue={issue}
+        parent={parent}
+        runFailed={Boolean(latestFailedRun(detail.runs))}
+        onChange={(p, handoff) => void change(p, handoff)}
+      />
       <QuickActionsSection spaceId={spaceId} issueId={issue.id} />
       <WakeupsSection
         issueId={issue.id}

@@ -231,7 +231,10 @@
     "duplicateUnmarkedTo": "{{who}} unmarked this issue as a duplicate of {{identifier}} and moved it to {{status}}",
     "duplicateUnmarkedDeleted": "Removed the duplicate mark, {{identifier}} was deleted",
     "duplicateAdded": "{{who}} marked {{identifier}} as a duplicate of this issue",
-    "duplicateRemoved": "{{who}} unmarked {{identifier}} as a duplicate of this issue"
+    "duplicateRemoved": "{{who}} unmarked {{identifier}} as a duplicate of this issue",
+    "count": "{{count}} activities",
+    "showOlder": "Show {{count}} more activities",
+    "coalesced": "×{{count}}"
   },
   "comment": {
     "placeholder": "Leave a comment… (@ to mention, Ctrl+Enter to send)",
@@ -254,15 +257,33 @@
     "showReplies": "Show {{count}} more replies",
     "collapse": "Collapse",
     "expandComment": "Expand comment",
-    "collapseComment": "Collapse comment"
+    "collapseComment": "Collapse comment",
+    "expandFull": "Show all"
   },
   "mention": {
     "label": "Mention",
-    "all": "Notify every member"
+    "all": "Notify every member",
+    "kind": {
+      "member": "Member",
+      "employee": "Employee",
+      "squad": "Squad"
+    }
   },
   "preview": {
     "label": "Trigger preview",
-    "willStart": "Will start:"
+    "willStartOne": "{{name}} will start when sent",
+    "willStartMany": "{{count}} employees will start when sent",
+    "noneStart": "No employee will start",
+    "title": "Will start when sent",
+    "hint": "Untick to skip this time",
+    "blockedTitle": "Won't start",
+    "source": {
+      "issue_assignee": "Assignee",
+      "mention": "@mention",
+      "mention_squad_leader": "Squad leader",
+      "thread_parent": "Reply to its comment",
+      "conversation_continuation": "Continues the conversation"
+    }
   },
   "outcome": {
     "label": "Trigger results",

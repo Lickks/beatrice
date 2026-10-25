@@ -37,6 +37,8 @@ export function IssueUsageSection({ issueId }: { issueId: string }) {
   const ended = usage.runs.filter((r) => ['completed', 'failed', 'cancelled'].includes(r.status));
   const max = Math.max(0, ...ended.map((r) => r.cost_usd));
   let running = 0;
+  // 没配单价的模型：费用按 0 计，说明放在金额的悬停提示里
+  const unpriced = usage.unpriced_models.length ? t('issue.unpriced', { models: usage.unpriced_models.join(', ') }) : undefined;
 
   return (
     <section className="border-t border-[var(--border-default)] px-4 py-3" aria-label={t('issue.title')}>
@@ -44,7 +46,13 @@ export function IssueUsageSection({ issueId }: { issueId: string }) {
         className="mb-1 flex w-full items-center gap-1 text-xs font-medium text-[var(--text-secondary)]">
         {t('issue.title')}
         <ChevronRight className={cn('h-3 w-3 transition-transform', open && 'rotate-90')} />
-        <span className="ml-auto font-normal tabular-nums text-[var(--text-primary)]">{fmtCost(totals.cost_usd)}</span>
+        <span
+          className={cn('ml-auto font-normal tabular-nums text-[var(--text-primary)]', unpriced && 'cursor-help underline decoration-dotted underline-offset-2')}
+          title={unpriced}
+          data-unpriced={unpriced ? '' : undefined}
+        >
+          {fmtCost(totals.cost_usd)}
+        </span>
       </button>
       <div className="text-xs text-[var(--text-tertiary)]">
         {t('issue.summary', {
@@ -53,9 +61,6 @@ export function IssueUsageSection({ issueId }: { issueId: string }) {
           time: fmtDuration(t, totals.total_seconds),
         })}
       </div>
-      {usage.unpriced_models.length > 0 && (
-        <p className="mt-1 text-xs text-[var(--text-tertiary)]">{t('issue.unpriced', { models: usage.unpriced_models.join(', ') })}</p>
-      )}
       {open && (
         <ol className="mt-2 flex flex-col gap-1.5" aria-label={t('issue.runs')}>
           {ended.map((r, i) => {

@@ -40,8 +40,8 @@ import { TeamApiError } from '../../api';
 import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { mentionQueryAt } from '../../comments/CommentEditor';
 import { CommentComposer, linkIssueRefs } from '../detail/CommentComposer';
-import { buildTranscript, ExecutionLog, FailedRunBanner, latestFailedRun, RunTranscriptDialog } from '../detail/ExecutionLog';
-import { mergeHandoffs, Timeline } from '../detail/Timeline';
+import { buildTranscript, ExecutionLog, FailedRunBanner, latestFailedRun, RunTranscriptDialog, summarizeTeamResult } from '../detail/ExecutionLog';
+import { coalesceActivities, mergeHandoffs, Timeline } from '../detail/Timeline';
 import { displayMentions, parseMentions } from '../mentions';
 import type { TeamComment, TeamIssue, TeamRun, TeamRunMessage, TimelineEntry } from '../types';
 import type { TFunction } from 'i18next';
@@ -305,7 +305,7 @@ describe('CommentComposer steer', () => {
     );
     render(<CommentComposer issue={ISSUE} runs={[run({ id: 'q', status: 'queued' })]} />);
     typeInto('comment.placeholder', 'go [@Eve](mention://employee/e1)');
-    await screen.findByText('preview.willStart', {}, { timeout: 2000 });
+    await screen.findByText('preview.willStartOne|Eve', {}, { timeout: 2000 });
     expect(screen.queryByLabelText('steer.option|Eve')).toBeNull();
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
@@ -432,5 +432,92 @@ describe('run transcript', () => {
     );
     expect(document.querySelector('[data-failed-run="bad"]')?.textContent).toContain('failedBanner|Eve|failure.timeout');
     expect(document.querySelector('[data-run-id="bad"]')).toBeTruthy();
+  });
+});
+
+describe('activity folding', () => {
+  type Activity = Extract<TimelineEntry, { type: 'activity' }>;
+  const act1 = (id: string, action: string, details: Record<string, unknown>, at: string, actor = 'u1'): Activity => ({
+    type: 'activity', id, issue_id: 'i1', actor_type: 'member', actor_id: actor, action, details, created_at: at,
+  });
+
+  it('merges repeated edits of one field by one person within 5 minutes and drops round trips', () => {
+    const rows = coalesceActivities([
+      act1('p1', 'priority_changed', { from: 'urgent', to: 'low' }, '2026-10-24T09:00:00Z'),
+      act1('s1', 'status_changed', { from: 'todo', to: 'in_progress' }, '2026-10-24T09:01:00Z'),
+      act1('p2', 'priority_changed', { from: 'low', to: 'urgent' }, '2026-10-24T09:02:00Z'),
+      act1('s2', 'status_changed', { from: 'in_progress', to: 'in_review' }, '2026-10-24T09:03:00Z'),
+      act1('s3', 'status_changed', { from: 'in_review', to: 'done' }, '2026-10-24T09:30:00Z'),
+      act1('o1', 'status_changed', { from: 'done', to: 'todo' }, '2026-10-24T09:31:00Z', 'u2'),
+    ]);
+    // 优先级紧急 → 低 → 紧急：整行不显示；状态 todo → in_review 合成一行 ×2；30 分钟后那次、别人改的各自一行
+    expect(rows.map((r) => `${r.entry.id}:${r.count}:${String(r.entry.details.from)}>${String(r.entry.details.to)}`)).toEqual([
+      's2:2:todo>in_review',
+      's3:1:in_review>done',
+      'o1:1:done>todo',
+    ]);
+  });
+
+  it('folds a run of activities between two comments into one "N activities" line; the last run stays open', () => {
+    const entries: TimelineEntry[] = [
+      act1('c', 'created', {}, '2026-10-24T08:00:00Z'),
+      act1('a', 'assignee_changed', { to_type: 'member', to_id: 'u1' }, '2026-10-24T08:10:00Z'),
+      act1('d', 'due_date_changed', { to: '2026-11-01' }, '2026-10-24T08:20:00Z'),
+      comment({ id: 'k1', thread_root_id: 'k1', created_at: '2026-10-24T09:00:00Z' }),
+      act1('t', 'title_changed', { to: 'x' }, '2026-10-24T10:00:00Z'),
+      act1('u', 'description_updated', {}, '2026-10-24T10:10:00Z'),
+    ];
+    render(<Timeline issue={ISSUE} entries={entries} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(document.querySelector('[data-activity="created"]')).toBeNull();
+    expect(document.querySelector('[data-activity="title_changed"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /activity\.count\|3/ }));
+    expect(document.querySelector('[data-activity="created"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /activity\.count\|3/ }));
+    expect(document.querySelector('[data-activity="created"]')).toBeNull();
+  });
+});
+
+describe('run log layout', () => {
+  it('shows the latest run flat, keeps older ones under the history toggle, and says "hide" once open', () => {
+    render(
+      <ExecutionLog
+        runs={[
+          run({ id: 'old', status: 'completed', created_at: '2026-10-24T08:00:00Z' }),
+          run({ id: 'new', status: 'completed', created_at: '2026-10-24T09:00:00Z' }),
+        ]}
+        onChanged={() => {}}
+      />,
+    );
+    expect(document.querySelector('[data-run-id="new"]')).toBeTruthy();
+    expect(document.querySelector('[data-run-id="old"]')).toBeNull();
+    fireEvent.click(screen.getByText('history|1'));
+    expect(document.querySelector('[data-run-id="old"]')).toBeTruthy();
+    expect(screen.getByText('hideHistory')).toBeTruthy();
+  });
+
+  it('turns a team tool result into one readable line', () => {
+    expect(summarizeTeamResult('{"id":"tcmt_504e1234567890abcdef","author_id":"x","revision":1}', ft)).toBe('teamTool.result.done');
+    expect(summarizeTeamResult('{"ok":true,"data":{"issues":[{},{}]}}', ft)).toBe('teamTool.result.list');
+    expect(summarizeTeamResult('{"ok":false,"error":"nope"}', ft)).toBe('teamTool.result.failed');
+    expect(summarizeTeamResult('plain text', ft)).toBe('plain text');
+  });
+});
+
+describe('trigger preview chip', () => {
+  it('says who will start and lists each employee with the reason; unticking skips it', async () => {
+    post.mockImplementation(async (path: string) =>
+      path.endsWith('/trigger-preview') ? { employees: [{ id: 'e1', name: 'Eve', source: 'mention', reason: '' }], blocked: [] } : { id: 'c12' },
+    );
+    render(<CommentComposer issue={ISSUE} runs={[]} parentId="root1" />);
+    typeInto('comment.replyPlaceholder', 'go [@Eve](mention://employee/e1)');
+    const chip = await screen.findByText('preview.willStartOne|Eve', {}, { timeout: 2000 });
+    fireEvent.click(chip);
+    expect(await screen.findByText(/^preview.source.mention/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
+    });
+    const send = post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments');
+    expect(send?.[1]).toMatchObject({ parent_id: 'root1', suppress_employee_ids: ['e1'] });
   });
 });

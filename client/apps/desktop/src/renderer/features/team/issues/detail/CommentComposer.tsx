@@ -7,11 +7,12 @@
  * 输入框是富文本编辑器（comments/CommentEditor，照 Multica）：提及是整块的 chip，发送时是结构化链接，任务 chip 可点开任务。
  * 草稿（正文 + 批注）存本机，刷新可恢复；有批注时上方显示批注计数，发送时拼成引用 + 意见 + 整体回复。
  */
-import { AtSign, Check, Zap } from 'lucide-react';
+import { AlertTriangle, AtSign, Check, ChevronDown, Zap } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { SendButton } from '@/components/new-chat/SendButton';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
@@ -19,6 +20,7 @@ import { composeAnnotatedReply, hasReplyIntent } from '../../comments/annotation
 import { commentDrafts, draftKeys, useCommentDraft } from '../../comments/drafts';
 import { CommentEditor, type CommentEditorHandle, type ComposerTrigger } from '../../comments/CommentEditor';
 import { ReplyAnnotations } from '../../comments/ReplyAnnotations';
+import { EmployeeAvatar } from '../../employees/EmployeeAvatar';
 import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
 import { recentIssues } from '../../search/recentIssues';
 import { AttachmentDraft, type UploadedBlob } from '../attachments';
@@ -67,6 +69,101 @@ export async function linkIssueRefs(content: string, prefix: string, spaceId: st
   );
   return content.replace(re, (all, lead: string, ref: string) =>
     ids.has(ref) ? `${lead}${mentionMarkdown('issue', ids.get(ref) as string, ref)}` : all,
+  );
+}
+
+/**
+ * 触发预览（照 Multica comment-trigger-chips）：一个 chip 写「<名字> 发送后开始工作」或「发送后 N 个数字员工开始工作」，
+ * 点开列出每个数字员工和原因（被 @、任务负责人…），取消勾选的这次不叫醒；被挡下的 @ 也列出来写明原因。
+ */
+function TriggerPreview({
+  preview,
+  suppressed,
+  onToggle,
+}: {
+  preview: Preview;
+  suppressed: Set<string>;
+  onToggle: (id: string, on: boolean) => void;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const starting = preview.employees.filter((e) => !suppressed.has(e.id));
+  const label = !starting.length
+    ? t('preview.noneStart')
+    : starting.length === 1
+      ? t('preview.willStartOne', { name: starting[0].name })
+      : t('preview.willStartMany', { count: starting.length });
+  const avatar = (id: string, name: string) => (
+    <EmployeeAvatar avatar={catalog.employees.find((e) => e.id === id)?.avatar || 'icon:bot'} name={name} size={16} />
+  );
+  const blockedName = (b: Preview['blocked'][number]) =>
+    catalog.actorName(b.target_type === 'squad' ? 'squad' : 'employee', b.target_id) || b.target_id;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 px-2 pb-1 text-xs" aria-label={t('preview.label')}>
+      {preview.employees.length > 0 && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="flex h-6 max-w-full items-center gap-1.5 rounded-md px-1.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] aria-expanded:bg-[var(--surface-hover)]"
+              data-trigger-preview={starting.length}
+            >
+              <span className="flex shrink-0 -space-x-1">
+                {(starting.length ? starting : preview.employees).slice(0, 4).map((e) => (
+                  <span key={e.id} className="rounded-md ring-1 ring-[var(--surface-elevated)]">
+                    {avatar(e.id, e.name)}
+                  </span>
+                ))}
+              </span>
+              <span className="truncate">{label}</span>
+              <ChevronDown className="h-3 w-3 shrink-0" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="z-[10001] w-72 p-1" aria-label={t('preview.title')}>
+            <div className="px-2 pb-1 pt-1.5 text-xs text-[var(--text-secondary)]">{t('preview.title')}</div>
+            {preview.employees.map((e) => {
+              const on = !suppressed.has(e.id);
+              return (
+                <label
+                  key={e.id}
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-[var(--surface-hover)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--focus-ring)]"
+                  title={e.reason}
+                >
+                  <input type="checkbox" className="sr-only" checked={on} onChange={(ev) => onToggle(e.id, ev.target.checked)} />
+                  <span
+                    aria-hidden
+                    className={cn(
+                      'flex h-4 w-4 shrink-0 items-center justify-center rounded border',
+                      on ? 'border-transparent bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)]' : 'border-[var(--text-tertiary)]',
+                    )}
+                  >
+                    {on && <Check className="h-3 w-3" />}
+                  </span>
+                  {avatar(e.id, e.name)}
+                  <span className={cn('min-w-0 flex-1 truncate', !on && 'text-[var(--text-tertiary)] line-through')}>{e.name}</span>
+                  <span className="shrink-0 text-xs text-[var(--text-tertiary)]">
+                    {t(`preview.source.${e.source}`, { defaultValue: e.source })}
+                  </span>
+                </label>
+              );
+            })}
+            <div className="px-2 pb-1 pt-1 text-xs text-[var(--text-tertiary)]">{t('preview.hint')}</div>
+          </PopoverContent>
+        </Popover>
+      )}
+      {preview.blocked.map((b) => (
+        <span
+          key={b.target_id}
+          className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[var(--error-fg)]"
+          title={t('preview.blockedTitle')}
+        >
+          <AlertTriangle className="h-3 w-3 shrink-0" />
+          {blockedName(b)}
+          {' · '}
+          {t(`outcome.reason.${b.reason_code}`, { defaultValue: b.reason_code })}
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -300,9 +397,18 @@ export function CommentComposer({
                 insertMention(o);
               }}
             >
-              {o.kind === 'all' ? <AtSign className="h-4 w-4" /> : o.kind === 'issue' ? null : <ActorAvatar name={o.label} type={o.kind} />}
+              {o.kind === 'all' ? (
+                <AtSign className="h-4 w-4" />
+              ) : o.kind === 'issue' ? null : o.kind === 'employee' ? (
+                <EmployeeAvatar avatar={catalog.employees.find((e) => e.id === o.id)?.avatar || 'icon:bot'} name={o.label} size={16} />
+              ) : (
+                <ActorAvatar name={o.label} type={o.kind} />
+              )}
               <span className={cn('truncate', o.kind === 'issue' ? 'shrink-0 font-mono text-xs' : 'min-w-0')}>{o.kind === 'issue' ? o.label : `@${o.label}`}</span>
-              {o.hint && <span className="ml-auto min-w-0 truncate text-xs text-[var(--text-tertiary)]">{o.hint}</span>}
+              {/* 右边写清是成员、数字员工还是小队（不可用时写原因） */}
+              {(o.hint || o.kind === 'member' || o.kind === 'employee' || o.kind === 'squad') && (
+                <span className="ml-auto min-w-0 truncate text-xs text-[var(--text-tertiary)]">{o.hint ?? t(`mention.kind.${o.kind}`)}</span>
+              )}
             </button>
           ))}
         </div>
@@ -329,45 +435,18 @@ export function CommentComposer({
         </div>
       )}
       {preview && (preview.employees.length > 0 || preview.blocked.length > 0) && (
-        <div className="flex flex-wrap items-center gap-1.5 px-3 pb-1 text-xs" aria-label={t('preview.label')}>
-          <span className="text-[var(--text-secondary)]">{t('preview.willStart')}</span>
-          {preview.employees.map((e) => (
-            // 点 chip 切换要不要叫醒它；复选框只留给读屏
-            <label
-              key={e.id}
-              className={cn(
-                'flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--focus-ring)]',
-                suppressed.has(e.id)
-                  ? 'border-dashed border-[var(--border-default)] text-[var(--text-tertiary)] line-through'
-                  : 'border-transparent bg-[var(--surface-chip)] text-[var(--text-primary)]',
-              )}
-              title={e.reason}
-            >
-              {!suppressed.has(e.id) && <Check className="h-3 w-3" />}
-              <input
-                type="checkbox"
-                className="sr-only"
-                checked={!suppressed.has(e.id)}
-                onChange={(ev) =>
-                  setSuppressed((s) => {
-                    const n = new Set(s);
-                    if (ev.target.checked) n.delete(e.id);
-                    else n.add(e.id);
-                    return n;
-                  })
-                }
-              />
-              {e.name}
-            </label>
-          ))}
-          {preview.blocked.map((b) => (
-            <span key={b.target_id} className="rounded-full px-2 py-0.5 text-[var(--error-fg)]">
-              {catalog.actorName(b.target_type === 'squad' ? 'squad' : 'employee', b.target_id) || b.target_id}
-              {' · '}
-              {t(`outcome.reason.${b.reason_code}`, { defaultValue: b.reason_code })}
-            </span>
-          ))}
-        </div>
+        <TriggerPreview
+          preview={preview}
+          suppressed={suppressed}
+          onToggle={(id, on) =>
+            setSuppressed((cur) => {
+              const n = new Set(cur);
+              if (on) n.delete(id);
+              else n.add(id);
+              return n;
+            })
+          }
+        />
       )}
       {steerRun && (
         <label className="flex items-center gap-1.5 px-3 pb-1 text-xs text-[var(--text-secondary)]">

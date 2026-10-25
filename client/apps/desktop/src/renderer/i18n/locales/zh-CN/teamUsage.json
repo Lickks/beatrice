@@ -73,7 +73,7 @@
     "runs": "这个任务上的运行",
     "cumulative": "累计 {{cost}}",
     "inFlight": "还有 {{count}} 次运行未结束",
-    "unpriced": "{{models}} 没有维护价格，token 已计入，费用未计入。"
+    "unpriced": "{{models}} 未配置单价，费用按 0 计"
   },
   "employee": {
     "title": "用量",

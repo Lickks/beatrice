@@ -216,8 +216,7 @@ test(acc.case('D-218', '执行日志：运行状态与执行记录实时更新�
 
   await press(log.locator('[data-run-status="running"]').getByRole('button', { name: '停止', exact: true }));
   await press(page.getByRole('alertdialog').getByRole('button', { name: '停止', exact: true }));
-  // 停下的运行收进「显示历史运行」
-  await press(log.getByRole('button', { name: /显示历史运行/ }), { retries: 10 });
+  // 停下的运行是最近一次，直接显示在执行日志里
   await log.locator('[data-run-status="cancelled"]').first().waitFor({ timeout: 30_000 });
   await page.locator('[data-activity="run_cancelled"]').getByText(`停止了 ${emp.name} 的运行`).waitFor();
 });

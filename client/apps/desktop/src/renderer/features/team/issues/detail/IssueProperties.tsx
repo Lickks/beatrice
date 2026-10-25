@@ -4,6 +4,8 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
+import { cn } from '@/lib/utils';
+
 import { teamPath } from '../../nav';
 import { useIssueCatalog } from '../catalog';
 import {
@@ -22,10 +24,11 @@ import {
 import type { TeamIssue } from '../types';
 import { MarkDuplicateDialog } from './DuplicatesSection';
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+function Row({ label, children, top }: { label: string; children: ReactNode; top?: boolean }) {
   return (
-    <div className="flex min-h-8 items-center gap-2">
-      <span className="w-20 shrink-0 text-xs text-[var(--text-secondary)]">{label}</span>
+    // 值会换成多行时（标签）字段名和第一行对齐，不悬在中间
+    <div className={cn('flex min-h-8 gap-2', top ? 'items-start' : 'items-center')}>
+      <span className={cn('w-20 shrink-0 text-xs text-[var(--text-secondary)]', top && 'pt-2')}>{label}</span>
       <div className="flex min-w-0 flex-1 items-center">{children}</div>
     </div>
   );
@@ -34,14 +37,18 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 export function IssueProperties({
   issue,
   parent,
+  runFailed,
   onChange,
 }: {
   issue: TeamIssue;
   parent: TeamIssue | null;
+  /** 最近一次运行失败（状态旁加红色「运行失败」小标） */
+  runFailed?: boolean;
   /** 改某几个字段（由页面负责确认窗、乐观更新和冲突处理）；改状态经过了工作流交接确认时带 handoff */
   onChange: (patch: Record<string, unknown>, handoff?: HandoffChoice) => void;
 }) {
   const { t } = useTranslation('teamIssues');
+  const { t: tr } = useTranslation('teamRuns');
   const catalog = useIssueCatalog();
   const navigate = useNavigate();
   const properties = catalog.properties.filter((p) => !p.archived_at);
@@ -58,6 +65,11 @@ export function IssueProperties({
           onMarkDuplicate={() => setMarkingDuplicate(true)}
           isDuplicate={Boolean(issue.duplicate_of)}
         />
+        {runFailed && (
+          <span className="ml-1 shrink-0 rounded bg-[var(--error-bg)] px-1.5 py-px text-xs text-[var(--error-fg)]" data-run-failed-tag>
+            {tr('failedTag')}
+          </span>
+        )}
         <MarkDuplicateDialog
           issue={issue}
           open={markingDuplicate}
@@ -89,7 +101,7 @@ export function IssueProperties({
       <Row label={t('field.dueDate')}>
         <DateField ariaLabel={t('field.dueDate')} value={issue.due_date} onChange={(due_date) => onChange({ due_date })} />
       </Row>
-      <Row label={t('field.labels')}>
+      <Row label={t('field.labels')} top>
         {/* 标签多时按行换行、行高跟着撑开（默认的值按钮是固定一行高，标签会溢出压到上下行） */}
         <LabelPicker
           value={issue.labels.map((l) => l.id)}
