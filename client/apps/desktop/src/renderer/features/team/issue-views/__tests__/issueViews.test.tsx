@@ -102,7 +102,7 @@ import { toast } from '@/lib/toast';
 import { IssuesView } from '../../issues/IssuesView';
 import { latestFailedRun, type TeamIssue, type TeamRun } from '../../issues/types';
 import { BatchToolbar } from '../BatchToolbar';
-import { FilterChipsBar, WorkingToggle } from '../FilterExtras';
+import { FilterChipsBar, RunsChip, WorkingToggle } from '../FilterExtras';
 import { ganttBars, ticks, dayNumber } from '../IssueGanttView';
 import { buildLanes } from '../IssueSwimlaneView';
 import { descriptionPreview, groupColumns, IssueBoardView, IssueListView } from '../../issues/IssueViews';
@@ -460,6 +460,74 @@ describe('WorkingToggle', () => {
     expect(button.textContent).toBe('filter.workingCount');
     expect(button.querySelector('.session-status-breathing')).not.toBeNull();
     expect(button.innerHTML).toContain('text-[var(--warning-accent)]');
+  });
+});
+
+describe('RunsChip', () => {
+  const run = (id: string, extra: Partial<TeamRun> = {}) =>
+    ({ id, employee_name: 'Bot', failure_reason: 'timeout', error: 'fatal: boom\nmore', ...extra }) as TeamRun;
+  const emp = (n: number) => ({ id: `e${n}`, name: `Bot${n}` });
+
+  it('stacks up to 3 working avatars then 「+N」; the popover lists who works on what and what failed, rows open the issue', async () => {
+    const onOpenIssue = vi.fn();
+    const onOpenRun = vi.fn();
+    const onWorking = vi.fn();
+    const onFailed = vi.fn();
+    const startedAt = new Date(Date.now() - 3 * 60_000).toISOString();
+    render(
+      <RunsChip
+        workingRows={[
+          { issue: issue('a'), employees: [emp(1), emp(2)], startedAt },
+          { issue: issue('b'), employees: [emp(3), emp(4)], startedAt: null },
+        ]}
+        failedRows={[{ issue: issue('c'), run: run('r1') }]}
+        filtered
+        working={false}
+        onWorking={onWorking}
+        failed={false}
+        onFailed={onFailed}
+        onOpenIssue={onOpenIssue}
+        onOpenRun={onOpenRun}
+      />,
+    );
+    const chip = screen.getByRole('button', { name: 'filter.runsWorking · filter.runsFailed · filter.runsScopeNote' });
+    const avatars = chip.querySelector('[data-testid="runs-avatars"]') as HTMLElement;
+    expect(avatars.querySelectorAll('[data-avatar="employee"]')).toHaveLength(3);
+    expect(avatars.textContent).toBe('+1');
+    fireEvent.click(chip);
+    const pop = await screen.findByRole('dialog', { name: 'filter.runsTitle' });
+    expect(pop.textContent).toContain('filter.runsScopeFiltered');
+    const working = pop.querySelectorAll('[data-run-row="working"]');
+    expect(working).toHaveLength(2);
+    expect(working[0].textContent).toContain('Bot1、Bot2');
+    expect(working[0].textContent).toContain('S-a');
+    expect(working[0].textContent).toContain('title a');
+    expect(working[0].querySelector('[title="filter.runsElapsed"]')).not.toBeNull();
+    fireEvent.click(working[1]);
+    expect(onOpenIssue).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }));
+    const failedRow = pop.querySelector('[data-run-row="failed"]') as HTMLElement;
+    expect(failedRow.textContent).toContain('title c');
+    // 失败原因：原因码的人话 + 报错里挑出来的那一句
+    expect(failedRow.textContent).toContain('failure.timeout：boom');
+    fireEvent.click(screen.getByRole('button', { name: 'filter.runsLog' }));
+    expect(onOpenRun).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1' }));
+    fireEvent.click(failedRow.querySelector('button') as HTMLElement);
+    expect(onOpenIssue).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'c' }));
+    // 每段右边「只看这些」切换只看这一类
+    const only = screen.getAllByRole('button', { name: 'filter.runsOnly' });
+    fireEvent.click(only[0]);
+    expect(onWorking).toHaveBeenCalledWith(true);
+    fireEvent.click(only[1]);
+    expect(onFailed).toHaveBeenCalledWith(true);
+  });
+
+  it('nothing running or failed: falls back to the greyed 「0」 toggle; not narrowed: no 「current filter」 note', () => {
+    const props = { working: false, onWorking: () => {}, failed: false, onFailed: () => {}, onOpenIssue: () => {}, onOpenRun: () => {} };
+    const { rerender } = render(<RunsChip workingRows={[]} failedRows={[]} {...props} />);
+    expect(screen.getByRole('button').textContent).toBe('filter.workingIdle');
+    rerender(<RunsChip workingRows={[{ issue: issue('a'), employees: [emp(1)], startedAt: null }]} failedRows={[]} {...props} />);
+    expect(screen.getByRole('button').getAttribute('aria-label')).toBe('filter.runsWorking');
+    expect(screen.getByRole('button').textContent).not.toContain('filter.runsScopeNote');
   });
 });
 
@@ -1164,6 +1232,29 @@ describe('IssuesView list groups and empty state', () => {
     expect(screen.getByText('title a')).toBeTruthy();
     await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1));
     expect(document.querySelector('[data-filter-chip="failed"]')).not.toBeNull();
+  });
+
+  it('the runs chip only counts issues in the current list: a run on an issue filtered out is not counted', async () => {
+    get.mockImplementation(async (path: string) => {
+      if (path.includes('/runs?status=running'))
+        return [
+          { issue_id: 'a', employee_id: 'e1', employee_name: 'Bot', started_at: '2026-01-02T00:00:00Z' },
+          { issue_id: 'z', employee_id: 'e2', employee_name: 'Other' },
+        ];
+      if (path.includes('/runs')) return [];
+      return { issues: [issue('a'), issue('b')], total: 2 };
+    });
+    render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-runs" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('title b');
+    const chip = await screen.findByRole('button', { name: 'filter.runsWorking' });
+    expect(chip.querySelectorAll('[data-testid="runs-avatars"] [data-avatar="employee"]')).toHaveLength(1);
+    fireEvent.click(chip);
+    const rows = (await screen.findByRole('dialog', { name: 'filter.runsTitle' })).querySelectorAll('[data-run-row="working"]');
+    expect([...rows].map((r) => r.textContent)).toEqual([expect.stringContaining('title a')]);
   });
 
   it('search is a magnifier that / opens in place; Esc clears and folds it back', async () => {

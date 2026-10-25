@@ -140,7 +140,15 @@
     "runsWorking_one": "{{count}} working",
     "runsWorking_other": "{{count}} working",
     "runsFailed_one": "{{count}} failed",
-    "runsFailed_other": "{{count}} failed"
+    "runsFailed_other": "{{count}} failed",
+    "runsScopeNote": "current filter",
+    "runsScopeFiltered": "Counting only issues in the current filter",
+    "runsTitle": "Run status",
+    "runsWorkingSection": "Working",
+    "runsFailedSection": "Run failed",
+    "runsOnly": "Only these",
+    "runsLog": "Transcript",
+    "runsElapsed": "Running for {{time}}"
   },
   "batch": {
     "label": "Bulk actions",

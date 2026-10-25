@@ -156,16 +156,18 @@ export function useIssues(
   return { issues, total, loading, error, refresh, patchLocal };
 }
 
-/** 正在干活的数字员工：任务 id → 在跑的员工名字，外加在跑的员工（去重）。 */
+/** 正在干活的数字员工：任务 id → 在跑的员工名字 / 在跑的运行，外加在跑的员工（去重）。 */
 export interface WorkingRuns {
   byIssue: Map<string, string[]>;
+  runsByIssue: Map<string, RunningRun[]>;
   employees: { id: string; name: string }[];
 }
 
-interface RunningRun {
+export interface RunningRun {
   issue_id: string | null;
   employee_id: string;
   employee_name: string;
+  started_at?: string | null;
 }
 
 /**
@@ -194,6 +196,7 @@ export function useWorkingRuns(spaceId: string): WorkingRuns {
   });
   return useMemo(() => {
     const byIssue = new Map<string, string[]>();
+    const runsByIssue = new Map<string, RunningRun[]>();
     const employees = new Map<string, string>();
     for (const r of runs) {
       employees.set(r.employee_id, r.employee_name);
@@ -201,8 +204,9 @@ export function useWorkingRuns(spaceId: string): WorkingRuns {
       const names = byIssue.get(r.issue_id) ?? [];
       if (!names.includes(r.employee_name)) names.push(r.employee_name);
       byIssue.set(r.issue_id, names);
+      runsByIssue.set(r.issue_id, [...(runsByIssue.get(r.issue_id) ?? []), r]);
     }
-    return { byIssue, employees: [...employees].map(([id, name]) => ({ id, name })) };
+    return { byIssue, runsByIssue, employees: [...employees].map(([id, name]) => ({ id, name })) };
   }, [runs]);
 }
 

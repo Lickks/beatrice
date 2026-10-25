@@ -7,14 +7,15 @@ import { AlertTriangle, Bot, Check, ChevronRight, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../issues/catalog';
 import { ActorAvatar, useStatusLabel } from '../issues/pickers';
-import type { PropertyType, TeamProperty } from '../issues/types';
+import type { PropertyType, TeamIssue, TeamProperty, TeamRun } from '../issues/types';
 import type { PropertyFilterOp, PropertyFilterValue } from '../issues/useIssues';
+import { runErrorDetail } from '../projects/model';
 import { propertyText } from './display';
 import {
   activeDimensions,
@@ -349,35 +350,63 @@ export function WorkingToggle({
   );
 }
 
+/** 运行状态弹层「工作中」的一行：哪条任务、谁在跑、最早那次运行什么时候开始的（算已运行多久） */
+export interface WorkingRow {
+  issue: TeamIssue;
+  employees: { id: string; name: string }[];
+  startedAt: string | null;
+}
+
+/** 运行状态弹层「运行失败」的一行：哪条任务、最近一次失败的运行 */
+export interface FailedRow {
+  issue: TeamIssue;
+  run: TeamRun;
+}
+
 /**
- * 运行状态胶囊（照 Multica workspace-agent-working-chip，并把「运行失败」并进来）：「1 工作中 · 1 失败」一个胶囊，
- * 点开分别只看工作中 / 运行失败的任务（运行失败只算最近一次运行失败的）；只有失败一类时点胶囊直接切换「只看运行失败」。
+ * 运行状态胶囊（照 Multica workspace-agent-working-chip，并把「运行失败」并进来）：「头像 1 工作中 · ⚠ 1 失败」一个胶囊，
+ * 头像叠最多 3 个、再多写「+N」。两个数都只算当前列表里的任务（照 Multica：跟着页签和筛选走），筛选过时胶囊上注明「当前筛选」。
+ * 有人在工作时点开是两段列表：「工作中」每行员工 + 任务 + 已运行多久，「运行失败」每行任务 + 失败原因 + 执行记录，
+ * 点行进任务详情；每段右边「只看这些」切换只看这一类。只有失败一类时点胶囊直接切换「只看运行失败」。
  * 都没有时退回置灰的「数字员工工作中 0」，点了直接筛。
  */
 export function RunsChip({
-  employees,
-  failedCount,
+  workingRows,
+  failedRows,
+  filtered = false,
   working,
   onWorking,
   failed,
   onFailed,
+  onOpenIssue,
+  onOpenRun,
   compact = false,
 }: {
-  employees: { id: string; name: string }[];
-  failedCount: number;
+  workingRows: WorkingRow[];
+  failedRows: FailedRow[];
+  /** 列表经过页签 / 筛选 / 搜索收窄了：胶囊和弹层注明「当前筛选」 */
+  filtered?: boolean;
   working: boolean;
   onWorking: (v: boolean) => void;
   failed: boolean;
   onFailed: (v: boolean) => void;
-  /** 工具栏放不下时不放头像，文字照留 */
+  onOpenIssue: (issue: TeamIssue) => void;
+  onOpenRun: (run: TeamRun) => void;
+  /** 工具栏放不下时不放头像和注明，计数照留 */
   compact?: boolean;
 }) {
   const { t } = useTranslation('teamIssueViews');
+  const tc = useTranslation().t;
+  const tr = useTranslation('teamRuns').t;
+  const tp = useTranslation('teamProjects').t;
+  const employees = [...new Map(workingRows.flatMap((r) => r.employees).map((e) => [e.id, e])).values()];
+  const failedCount = failedRows.length;
   if (!employees.length && !failedCount) return <WorkingToggle on={working} onChange={onWorking} />;
   const parts = [
     employees.length > 0 && t('filter.runsWorking', { count: employees.length }),
     failedCount > 0 && t('filter.runsFailed', { count: failedCount }),
   ].filter(Boolean);
+  const note = filtered ? t('filter.runsScopeNote') : '';
   const on = working || failed;
   const onlyFailed = !employees.length;
   const chip = (
@@ -385,7 +414,7 @@ export function RunsChip({
       type="button"
       aria-pressed={onlyFailed ? failed : undefined}
       onClick={onlyFailed ? () => onFailed(!failed) : undefined}
-      aria-label={parts.join(' · ')}
+      aria-label={[...parts, note].filter(Boolean).join(' · ')}
       title={employees.length ? employees.map((e) => e.name).join('、') : t('filter.failedHint')}
       className={cn(chipClass(on), !on && 'border-transparent bg-[var(--surface-chip)]', 'font-medium')}
     >
@@ -393,10 +422,15 @@ export function RunsChip({
         <span className="inline-flex items-center gap-1 text-[var(--warning-accent)]">
           <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
           {!compact && (
-            <span className="flex -space-x-1" aria-hidden>
+            <span className="flex items-center -space-x-1" aria-hidden data-testid="runs-avatars">
               {employees.slice(0, 3).map((e) => (
-                <ActorAvatar key={e.id} name={e.name} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
+                <ActorAvatar key={e.id} name={e.name} type="employee" id={e.id} className="ring-1 ring-[var(--surface-elevated)]" />
               ))}
+              {employees.length > 3 && (
+                <span className="relative inline-flex h-4 min-w-4 items-center justify-center rounded-md bg-[var(--surface-chip)] px-0.5 text-[10px] tabular-nums text-[var(--text-secondary)] ring-1 ring-[var(--surface-elevated)]">
+                  +{employees.length - 3}
+                </span>
+              )}
             </span>
           )}
           {parts[0]}
@@ -409,25 +443,111 @@ export function RunsChip({
           {parts[parts.length - 1]}
         </span>
       )}
+      {note && !compact && <span className="font-normal text-[var(--text-tertiary)]">· {note}</span>}
     </button>
   );
   if (onlyFailed) return chip;
+
+  const section = (label: string, count: number, pressed: boolean, toggle: () => void, rows: ReactNode) => (
+    <section aria-label={label} className="py-1">
+      <header className="flex h-7 items-center gap-2 px-2 text-xs font-medium text-[var(--text-secondary)]">
+        {label}
+        <span className="tabular-nums text-[var(--text-tertiary)]">{count}</span>
+        <span className="flex-1" />
+        <button
+          type="button"
+          aria-pressed={pressed}
+          className={cn(
+            'h-6 rounded-md px-1.5 font-normal hover:bg-[var(--surface-hover)]',
+            pressed ? 'bg-[var(--surface-chip)] text-[var(--text-primary)]' : 'text-[var(--text-secondary)]',
+          )}
+          onClick={toggle}
+        >
+          {pressed && <Check className="mr-0.5 inline h-3 w-3" aria-hidden />}
+          {t('filter.runsOnly')}
+        </button>
+      </header>
+      {rows}
+    </section>
+  );
+  const ROW = 'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--surface-hover)]';
+  const elapsed = (at: string | null) => {
+    const start = Date.parse(at ?? '');
+    return Number.isNaN(start) ? '' : formatSessionDuration(Math.max(0, Date.now() - start), tc);
+  };
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>{chip}</DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="z-[10001] w-60">
-        {employees.length > 0 && (
-          <DropdownMenuCheckboxItem checked={working} onCheckedChange={(v) => onWorking(v === true)} title={t('filter.workingHint')}>
-            {t('filter.workingCount', { count: employees.length })}
-          </DropdownMenuCheckboxItem>
+    <Popover>
+      <PopoverTrigger asChild>{chip}</PopoverTrigger>
+      <PopoverContent align="start" className="z-[10001] max-h-[70vh] w-96 overflow-y-auto p-1" aria-label={t('filter.runsTitle')}>
+        {note && <p className="px-2 pt-1 text-xs text-[var(--text-tertiary)]">{t('filter.runsScopeFiltered')}</p>}
+        {section(
+          t('filter.runsWorkingSection'),
+          workingRows.length,
+          working,
+          () => onWorking(!working),
+          workingRows.map((row) => {
+            const time = elapsed(row.startedAt);
+            return (
+              <button key={row.issue.id} type="button" className={ROW} data-run-row="working" onClick={() => onOpenIssue(row.issue)}>
+                <span className="flex shrink-0 -space-x-1" aria-hidden>
+                  {row.employees.slice(0, 2).map((e) => (
+                    <ActorAvatar key={e.id} name={e.name} type="employee" id={e.id} className="h-5 w-5 text-[11px] ring-1 ring-[var(--surface-elevated)]" />
+                  ))}
+                </span>
+                <span className="max-w-[8em] shrink-0 truncate text-xs font-medium">{row.employees.map((e) => e.name).join('、')}</span>
+                <span className="shrink-0 text-xs tabular-nums text-[var(--text-tertiary)]">{row.issue.identifier}</span>
+                <span className="min-w-0 flex-1 truncate" title={row.issue.title}>
+                  {row.issue.title}
+                </span>
+                {time && (
+                  <span className="shrink-0 text-xs tabular-nums text-[var(--text-tertiary)]" title={t('filter.runsElapsed', { time })}>
+                    {time}
+                  </span>
+                )}
+              </button>
+            );
+          }),
         )}
         {failedCount > 0 && (
-          <DropdownMenuCheckboxItem checked={failed} onCheckedChange={(v) => onFailed(v === true)} title={t('filter.failedHint')}>
-            {t('filter.failedCount', { count: failedCount })}
-          </DropdownMenuCheckboxItem>
+          <>
+            <div className="mx-2 border-t border-[var(--border-default)]" />
+            {section(
+              t('filter.runsFailedSection'),
+              failedCount,
+              failed,
+              () => onFailed(!failed),
+              failedRows.map(({ issue, run }) => {
+                const code = run.failure_reason ?? 'agent_error.unknown';
+                const detail = runErrorDetail(run.error, tp);
+                const reason = `${tr(`failure.${code}`, { defaultValue: code })}${detail ? `：${detail}` : ''}`;
+                return (
+                  <div key={issue.id} className="flex items-center gap-1 rounded-md pr-1 hover:bg-[var(--surface-hover)]" data-run-row="failed">
+                    <button type="button" className={cn(ROW, 'flex-col items-start gap-0.5 hover:bg-transparent')} onClick={() => onOpenIssue(issue)}>
+                      <span className="flex w-full min-w-0 items-center gap-2">
+                        <span className="shrink-0 text-xs tabular-nums text-[var(--text-tertiary)]">{issue.identifier}</span>
+                        <span className="min-w-0 truncate" title={issue.title}>
+                          {issue.title}
+                        </span>
+                      </span>
+                      <span className="w-full truncate text-xs text-[var(--error-fg)]" title={run.error ?? reason}>
+                        {reason}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="h-6 shrink-0 rounded-md px-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-chip)] hover:text-[var(--text-primary)]"
+                      onClick={() => onOpenRun(run)}
+                    >
+                      {t('filter.runsLog')}
+                    </button>
+                  </div>
+                );
+              }),
+            )}
+          </>
         )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </PopoverContent>
+    </Popover>
   );
 }
 

@@ -1,6 +1,6 @@
 /**
  * 任务页主体：一行工具栏（照 Multica issues-header：左边「全部 / 成员 / 数字员工」、
- * 搜索（放大镜，点开或按 / 原地展开）、运行状态胶囊「1 工作中 · 1 失败」；右边「筛选」（状态 / 优先级 / 负责人 / 创建者 / 项目 /
+ * 搜索（放大镜，点开或按 / 原地展开）、运行状态胶囊「1 工作中 · 1 失败」（只数当前列表，点开列出是谁在做哪条、哪条失败了）；右边「筛选」（状态 / 优先级 / 负责人 / 创建者 / 项目 /
  * 标签 / 日期 / 属性都在浮层里）、显示、带文字的视图下拉「看板 ▾」（下面是保存的视图「全部任务 / 个人 / 团队」，最底下「保存当前视图…」
  * 「管理视图…」；选中保存的视图时按钮上写视图名）；一行放不下时筛选、显示、视图下拉只留图标）、筛选条、视图本身（列表 / 看板 / 表格 / 泳道 / 甘特）、
  * 被隐藏状态的提示、多选批量操作。卡片 / 行上的「运行失败」点开是那次运行的执行记录。
@@ -415,17 +415,32 @@ export function IssuesView({
   ];
 
   const filters = config.filters;
-  const failedCount = issues.filter((i) => failedRuns.has(i.id)).length;
+  // 按状态筛选时只列筛中的状态（照 Multica：显式筛选优先于隐藏的列），不留一串 0 条的空分组
+  const statusFilter = filters.status ?? [];
+  const hidden = new Set(config.hidden_statuses);
+  // 运行状态胶囊只数当前列表里看得到的任务（照 Multica：跟着页签、筛选、搜索走），看到「1 工作中」就能在列表里找到那条
+  const listed = statusFilter.length ? issues : issues.filter((i) => !hidden.has(i.status));
+  const workingRows = listed.flatMap((issue) => {
+    const runs = workingRuns.runsByIssue.get(issue.id);
+    if (!runs?.length) return [];
+    const employees = [...new Map(runs.map((r) => [r.employee_id, { id: r.employee_id, name: r.employee_name }])).values()];
+    const startedAt = runs.map((r) => r.started_at ?? '').filter(Boolean).sort()[0] ?? null;
+    return [{ issue, employees, startedAt }];
+  });
+  const failedRows = listed.flatMap((issue) => {
+    const run = failedRuns.get(issue.id);
+    return run ? [{ issue, run }] : [];
+  });
+  const failedCount = failedRows.length;
   const failedOn = failedOnly && failedCount > 0;
   const hasFilters = activeDimensions(filters).length > 0 || !!q || working || failedOn;
+  /** 页签 / 筛选 / 搜索收窄了列表：运行状态胶囊注明「当前筛选」 */
+  const narrowed = activeDimensions(filters).length > 0 || !!q || config.tab !== 'all';
   const collapseEmpty = config.collapse_empty ?? collapseEmptyDefault;
   // 「运行失败」只看最近一次运行失败的（本地筛，没有失败的了就自动不筛）
   const base = failedOn ? issues.filter((i) => failedRuns.has(i.id)) : issues;
   // 看板 / 列表 / 泳道的状态列：工作流的列（没有就按状态库分类），去掉隐藏的列及其任务
   const allColumns = ordered ?? groupStatuses(catalog.statuses).flatMap((g) => g.statuses);
-  // 按状态筛选时只列筛中的状态（照 Multica：显式筛选优先于隐藏的列），不留一串 0 条的空分组
-  const statusFilter = filters.status ?? [];
-  const hidden = new Set(config.hidden_statuses);
   const shownColumns = allColumns.filter((s) => (statusFilter.length ? statusFilter.includes(s.key) : !hidden.has(s.key)));
   const shownIssues = statusFilter.length ? base : base.filter((i) => !hidden.has(i.status));
   // 搜索时只列命中的状态（不留一串「待规划 0」把结果夹在中间）；一条都没搜到时列表出「没有匹配」，看板照常留空列
@@ -616,12 +631,15 @@ export function IssuesView({
           )}
           <span className="shrink-0">
             <RunsChip
-              employees={workingRuns.employees}
-              failedCount={failedCount}
+              workingRows={workingRows}
+              failedRows={failedRows}
+              filtered={narrowed}
               working={working}
               onWorking={setWorking}
               failed={failedOn}
               onFailed={setFailedOnly}
+              onOpenIssue={open}
+              onOpenRun={openRun}
               compact={compact}
             />
           </span>

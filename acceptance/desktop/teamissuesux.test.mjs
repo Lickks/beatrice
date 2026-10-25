@@ -1,5 +1,6 @@
 // Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277 ~ D-293、D-309 ~ D-313、D-324、D-337。
 // 以及 D-341（看板两边的滚动按钮）、D-342（新建任务两种模式共用一份草稿）、D-351（另一种模式写的草稿先问再恢复）。
+// D-355（运行状态胶囊点开列出谁在做哪条、哪条失败，计数跟着筛选走）、D-356（删个人视图的确认文案）、D-357（Esc 关新建任务提示已存草稿）。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
@@ -795,3 +796,75 @@ test(acc.case('D-351', '新建任务：另一种模式里写的草稿不自动�
     await page.evaluate(() => localStorage.setItem('beatrice.team.createIssueMode', 'manual'));
   }
 });
+
+/** 经接口把这个团队空间里还在排队 / 运行的运行都停掉 */
+async function stopActiveRuns(space) {
+  const runs = await api('GET', `/team/v1/spaces/${space.id}/runs?status=active&limit=500`);
+  for (const r of runs) await api('POST', `/team/v1/runs/${r.id}/cancel`);
+}
+
+async function latestRun(issue) {
+  const runs = await api('GET', `/team/v1/issues/${issue.id}/runs`);
+  return [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+}
+
+test(acc.case('D-355', '运行状态胶囊点开：工作中列出谁在做哪条、运行失败列出哪条，点行进详情；计数跟着筛选走'), weekly, async () => {
+  const space = await createSpace();
+  const failer = await createEmployee(space);
+  const worker = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '收到任何任务都先用 Bash 执行 `sleep 120`，结束后只回复 OK，不做别的。' },
+  });
+  cleanups.unshift(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: worker.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: worker.username });
+  });
+  cleanups.unshift(() => stopActiveRuns(space));
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  const broken = await createIssue(space, { status: 'todo', priority: 'high', project_id: project.id, assignee_type: 'employee', assignee_id: failer.id });
+  const failedRun = await until(async () => {
+    const run = await latestRun(broken);
+    return run && ['completed', 'failed', 'cancelled'].includes(run.status) && run;
+  }, '运行没有结束', 300_000);
+  assert.equal(failedRun.status, 'failed', `仓库拉不下来，运行却是 ${failedRun.status}`);
+  const busy = await createIssue(space, { status: 'todo', assignee_type: 'employee', assignee_id: worker.id });
+  await until(async () => (await latestRun(busy))?.status === 'running', '第二位数字员工的运行没开始', 300_000);
+
+  await go(page, `#/team/${space.id}/issues`);
+  const main = page.getByRole('main');
+  const chip = main.getByRole('button', { name: '1 工作中 · 1 失败', exact: true });
+  await chip.waitFor();
+  assert.equal(await chip.getByTestId('runs-avatars').locator('[data-avatar="employee"]').count(), 1, '胶囊上的头像不是一个');
+  await chip.click();
+  const popover = page.getByRole('dialog', { name: '运行状态' });
+  const workingRow = popover.locator('[data-run-row="working"]');
+  await workingRow.filter({ hasText: busy.identifier }).waitFor();
+  const workingText = await workingRow.innerText();
+  assert.ok(workingText.includes(worker.name) && workingText.includes(busy.title), `「工作中」那一行没写员工和任务：${workingText}`);
+  assert.equal(await workingRow.locator('[title^="已运行 "]').count(), 1, '「工作中」那一行没写已运行多久');
+  const failedRow = popover.locator('[data-run-row="failed"]');
+  assert.ok((await failedRow.innerText()).includes(broken.identifier), '「运行失败」那一行不是失败的任务');
+  await press(failedRow.getByRole('button', { name: '执行记录', exact: true }));
+  const transcript = page.getByRole('dialog', { name: new RegExp(`${failer.name} · 执行记录`) });
+  await transcript.locator('[data-status="failed"]').waitFor();
+  await press(transcript.getByRole('button', { name: '关闭', exact: true }));
+  if (await popover.isVisible()) await page.keyboard.press('Escape');
+  await popover.waitFor({ state: 'detached' });
+  await chip.click();
+  await press(workingRow.filter({ hasText: busy.identifier }));
+  await until(async () => page.url().includes(`/issues/${busy.id}`), '点「工作中」那一行没进任务详情');
+
+  await go(page, `#/team/${space.id}/issues`);
+  await page.locator(`[data-issue-id="${busy.id}"]`).waitFor();
+  await press(page.getByRole('button', { name: '筛选', exact: true }));
+  await press(page.getByRole('button', { name: '优先级', exact: true }));
+  await press(page.getByRole('option', { name: '高', exact: true }));
+  await page.keyboard.press('Escape');
+  await page.locator(`[data-issue-id="${busy.id}"]`).waitFor({ state: 'detached' });
+  await main.getByRole('button', { name: '1 失败 · 当前筛选', exact: true }).waitFor();
+  assert.equal(await main.getByRole('button', { name: /工作中/ }).count(), 0, '筛掉了在工作的任务，胶囊还写着工作中');
+  await press(page.locator('[data-filter-chip="priority"]').getByRole('button'));
+});
+

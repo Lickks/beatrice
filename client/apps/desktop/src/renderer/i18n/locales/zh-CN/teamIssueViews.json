@@ -136,7 +136,15 @@
     "failedCount_other": "运行失败 {{count}}",
     "failedHint": "只看最近一次运行失败的任务",
     "runsWorking_other": "{{count}} 工作中",
-    "runsFailed_other": "{{count}} 失败"
+    "runsFailed_other": "{{count}} 失败",
+    "runsScopeNote": "当前筛选",
+    "runsScopeFiltered": "只算当前筛选出的任务",
+    "runsTitle": "运行状态",
+    "runsWorkingSection": "工作中",
+    "runsFailedSection": "运行失败",
+    "runsOnly": "只看这些",
+    "runsLog": "执行记录",
+    "runsElapsed": "已运行 {{time}}"
   },
   "batch": {
     "label": "批量操作",
