@@ -160,6 +160,7 @@
   "failure": {
     "model_api": "Model service error",
     "rate_limit": "Model calls rate-limited",
+    "quota": "Model quota exhausted — ask an admin to top up or switch the model group",
     "auth": "Authentication failed, check credentials",
     "repo": "Could not fetch the repository",
     "timeout": "Run timed out",

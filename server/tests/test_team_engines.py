@@ -189,3 +189,8 @@ def test_classify_error() -> None:
     assert classify_error("API Error: 529 overloaded") == "agent_error.provider_capacity_or_rate_limit"
     assert classify_error("socket hang up") == "agent_error.provider_network"
     assert classify_error("weird") == "agent_error.unknown"
+    # 余额不足带着 403：归额度不足，不是认证失败
+    assert classify_error("Failed to authenticate. API Error: 403 Insufficient account balance") == "agent_error.provider_quota_limit"
+    assert classify_error("403 余额不足") == "agent_error.provider_quota_limit"
+    assert classify_error("API Error: 403 forbidden") == "agent_error.provider_auth_or_access"
+    assert classify_error("401 invalid x-api-key") == "agent_error.provider_auth_or_access"

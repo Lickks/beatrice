@@ -98,11 +98,15 @@ export function toggle(list: string[], value: string): string[] {
   return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
 }
 
-export type FailureKind = 'model_api' | 'rate_limit' | 'auth' | 'repo' | 'timeout' | 'generic';
+export type FailureKind = 'model_api' | 'rate_limit' | 'quota' | 'auth' | 'repo' | 'timeout' | 'generic';
 
-/** 把运行报错归成一类，列表里显示人话（原始报错在任务详情的动态里）。 */
+/**
+ * 把运行报错归成一类，列表里显示人话（原始报错在任务详情的动态里）。
+ * 余额 / 额度不足常带着 403 回来，先认额度（和执行节点 classify_error 的 provider_quota_limit 同一口径）。
+ */
 export function failureKind(text = ''): FailureKind {
-  if (/\b429\b|rate.?limit|too many requests|quota/i.test(text)) return 'rate_limit';
+  if (/quota|\b402\b|account balance|insufficient balance|credit balance|余额|额度/i.test(text)) return 'quota';
+  if (/\b429\b|rate.?limit|too many requests/i.test(text)) return 'rate_limit';
   if (/cloning into|fatal: |repository .*not found|could not read from remote|git clone/i.test(text)) return 'repo';
   if (/\b40[13]\b|unauthori[sz]ed|forbidden|authentication|invalid.{0,10}(api.?key|token)/i.test(text)) return 'auth';
   if (/api error|\b5\d\d\b|overloaded|invalid character '<'/i.test(text)) return 'model_api';

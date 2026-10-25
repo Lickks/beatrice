@@ -123,7 +123,7 @@
     "agent_error_provider_auth_or_access": "模型服務認證失敗",
     "agent_error_provider_capacity_or_rate_limit": "模型服務限流",
     "agent_error_provider_network": "模型服務網絡錯誤",
-    "agent_error_provider_quota_limit": "模型服務額度用完",
+    "agent_error_provider_quota_limit": "模型額度不足",
     "agent_error_provider_server_error": "模型服務出錯"
   }
 }

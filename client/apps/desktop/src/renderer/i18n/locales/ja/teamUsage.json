@@ -123,7 +123,7 @@
     "agent_error_provider_auth_or_access": "Provider auth error",
     "agent_error_provider_capacity_or_rate_limit": "Provider rate limited",
     "agent_error_provider_network": "Provider network error",
-    "agent_error_provider_quota_limit": "Provider quota exhausted",
+    "agent_error_provider_quota_limit": "Model quota exhausted",
     "agent_error_provider_server_error": "Provider server error"
   }
 }

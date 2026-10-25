@@ -73,9 +73,12 @@ class EngineError(RuntimeError):
 def classify_error(text: str) -> str:
     """把引擎报错归到 Multica 的 agent_error.* 原因码（决定能不能自动重试）。"""
     low = (text or "").lower()
+    # 余额 / 额度不足常带着 403 回来（「403 Insufficient account balance」），先认额度，免得让人去查凭证
+    if any(k in low for k in ("quota", "402", "account balance", "insufficient balance", "credit balance", "余额", "额度")):
+        return "agent_error.provider_quota_limit"
     if any(k in low for k in ("401", "403", "authentication", "unauthorized", "forbidden", "oauth")):
         return "agent_error.provider_auth_or_access"
-    if any(k in low for k in ("quota", "402", "insufficient", "credit")):
+    if "insufficient" in low:
         return "agent_error.provider_quota_limit"
     if any(k in low for k in ("429", "529", "overloaded", "rate limit", "rate_limit", "capacity")):
         return "agent_error.provider_capacity_or_rate_limit"

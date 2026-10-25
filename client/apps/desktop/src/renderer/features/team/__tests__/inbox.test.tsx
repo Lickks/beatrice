@@ -125,6 +125,8 @@ describe('inbox model', () => {
     expect(failureKind("API Error: 500 invalid character '<' looking for beginning of value")).toBe('model_api');
     expect(failureKind('429 Too Many Requests')).toBe('rate_limit');
     expect(failureKind('something odd')).toBe('generic');
+    expect(failureKind('Failed to authenticate. API Error: 403 Insufficient account balance')).toBe('quota');
+    expect(failureKind('API Error: 403 forbidden')).toBe('auth');
   });
 });
 
