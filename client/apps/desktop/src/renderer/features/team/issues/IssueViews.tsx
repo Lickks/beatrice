@@ -555,8 +555,8 @@ export function IssueBoardView({
             aria-label={col.name}
             className={cn(
               'flex w-72 shrink-0 flex-col rounded-lg',
-              // 照 Multica：正在推进的列（进行中、待验收这类「已开始」且不是受阻的）铺一层暖色，一眼看出活在哪
-              col.started ? 'bg-[color-mix(in_srgb,var(--warning-accent)_9%,var(--surface-hover-soft))]' : 'bg-[var(--surface-hover-soft)]',
+              // 照 Multica：正在推进的列（进行中、待验收这类「已开始」且不是受阻的）铺一层很淡的暖色，只在列底区分，不压卡片
+              col.started ? 'bg-[color-mix(in_srgb,var(--warning-accent)_4%,var(--surface-hover-soft))]' : 'bg-[var(--surface-hover-soft)]',
               hover?.status === key && 'ring-1 ring-[var(--border-default)]',
             )}
             onDragOver={over(column.length)}
