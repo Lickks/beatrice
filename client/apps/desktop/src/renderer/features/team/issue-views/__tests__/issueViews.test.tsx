@@ -808,10 +808,10 @@ describe('IssuesView list groups and empty state', () => {
     );
     await screen.findByText('title a');
     expect(screen.queryByText('title c')).toBeNull();
-    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1, false));
+    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1));
     fireEvent.click(screen.getByText('hidden.show'));
     await screen.findByText('title c');
-    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(2, false));
+    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(2));
     expect(screen.queryByText('hidden.show')).toBeNull();
   });
 
@@ -827,7 +827,7 @@ describe('IssuesView list groups and empty state', () => {
     await screen.findByRole('table');
     await screen.findByText('title a');
     expect(screen.queryByText('title c')).toBeNull();
-    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1, false));
+    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1));
     fireEvent.click(screen.getByText('hidden.show'));
     await screen.findByText('title c');
   });

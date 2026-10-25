@@ -131,11 +131,8 @@ export function IssuesView({
   empty?: ReactNode;
   /** 给了就在列表组标题、看板列头放「+」，空状态带「新建任务」：在那一组里新建（预填组的值） */
   onCreate?: (defaults: Record<string, unknown>) => void;
-  /**
-   * 给了就把条数交给页面显示在标题旁（工具栏不再显示）：是当前视图实际显示的条数，不含被隐藏的状态；
-   * `empty` 为 true 时页面正显示带「新建任务」的空状态，页头的新建按钮可以收起
-   */
-  onTotal?: (shown: number, empty: boolean) => void;
+  /** 给了就把条数交给页面显示在标题旁（工具栏不再显示）：是当前视图实际显示的条数，不含被隐藏的状态 */
+  onTotal?: (shown: number) => void;
   /** 刚建好的任务：滚到它并短暂高亮 */
   highlightId?: string | null;
   /** 开视图条（保存的视图）；选中的视图 id 在地址的 `?view=` 上（侧栏置顶的视图也走它） */
@@ -458,10 +455,9 @@ export function IssuesView({
   const showEmpty = !loading && base.length === 0 && config.mode !== 'board';
   // 显示的条数：不含被隐藏的状态；只看运行失败时按本地筛出来的算
   const shownTotal = (failedOn ? base.length : total) - hiddenIssues;
-  const emptyWithCreate = showEmpty && !hasFilters && !empty && !!onCreate;
   useEffect(() => {
-    if (!loading) onTotal?.(shownTotal, emptyWithCreate);
-  }, [loading, shownTotal, emptyWithCreate, onTotal]);
+    if (!loading) onTotal?.(shownTotal);
+  }, [loading, shownTotal, onTotal]);
 
   return (
     <div className="relative flex h-full flex-col">

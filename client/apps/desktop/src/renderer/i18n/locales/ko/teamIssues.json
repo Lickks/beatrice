@@ -111,9 +111,10 @@
   },
   "list": {
     "total": "{{count}} issues",
-    "empty": "No issues yet. Create one to get started.",
+    "empty": "No issues yet",
     "noMatch": "No issues match the current filters.",
-    "count": "{{count}} issues"
+    "count": "{{count}} issues",
+    "emptyHint": "멤버나 AI 직원에게 배정하고, 진행 상황은 여기서 확인하세요."
   },
   "sort": {
     "label": "Sort",

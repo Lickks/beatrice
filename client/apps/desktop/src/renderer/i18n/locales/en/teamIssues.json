@@ -111,9 +111,10 @@
   },
   "list": {
     "total": "{{count}} issues",
-    "empty": "No issues yet. Create one to get started.",
+    "empty": "No issues yet",
     "noMatch": "No issues match the current filters.",
-    "count": "{{count}} issues"
+    "count": "{{count}} issues",
+    "emptyHint": "Assign them to members or agents and track progress here."
   },
   "sort": {
     "label": "Sort",
