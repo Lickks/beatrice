@@ -539,7 +539,8 @@ export function CreateIssueDialog({
             </div>
           )}
           {agent ? (
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-3">
+            // 和说明行之间留 16px（标题区底下 8px + 这里 8px），贴进来的长需求不会像说明的下半句
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-3 pt-2">
               {/* 至少三行高、随内容长高（照 Multica：一句话时弹窗不留大块空白） */}
               <Suspense fallback={<div className={expanded ? 'min-h-[360px]' : 'min-h-[80px]'} />}>
                 <CommentEditor
