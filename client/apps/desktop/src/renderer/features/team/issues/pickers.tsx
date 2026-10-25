@@ -10,7 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
-import { AVATAR_ICONS } from '../employees/EmployeeAvatar';
+import { AVATAR_ICONS, avatarFallback } from '../employees/EmployeeAvatar';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { useIssueCatalog } from './catalog';
@@ -200,11 +200,10 @@ export function ActorAvatar({
   className?: string;
 }) {
   const catalog = useIssueCatalog();
-  const avatar =
-    type === 'employee'
-      ? catalog.employees.find((e) => (id ? e.id === id : e.name === name))?.avatar || 'icon:bot'
-      : '';
-  const Icon = avatar.startsWith('icon:') ? AVATAR_ICONS[avatar.slice(5)] : undefined;
+  const avatar = type === 'employee' ? catalog.employees.find((e) => (id ? e.id === id : e.name === name))?.avatar || '' : '';
+  // 数字员工没设头像时和员工页同一个兜底（按名字取图标和底色），同一个员工到处长得一样
+  const fallback = type === 'employee' && !avatar ? avatarFallback(name) : null;
+  const Icon = fallback ? AVATAR_ICONS[fallback.icon] : avatar.startsWith('icon:') ? AVATAR_ICONS[avatar.slice(5)] : undefined;
   return (
     <span
       className={cn(
@@ -215,6 +214,7 @@ export function ActorAvatar({
       )}
       aria-hidden
       data-avatar={type || 'member'}
+      style={fallback ? { background: `hsl(${fallback.hue} 70% 55% / 0.18)`, color: `hsl(${fallback.hue} 55% 48%)` } : undefined}
     >
       {type === 'squad' ? (
         <Users className="h-[62%] w-[62%]" />

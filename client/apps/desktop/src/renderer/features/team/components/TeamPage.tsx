@@ -84,69 +84,69 @@ export function TeamPage({
   };
   const asideWidth = pageWidth >= ASIDE_WIDE_PAGE ? 'w-[320px]' : 'w-[240px]';
   return (
-    <div ref={rootRef} className="relative flex h-full min-w-0 flex-1">
-      <div className={cn('flex min-w-0 flex-1 flex-col', pane && 'team-pane')}>
-        {/* 列表页头照 Solo：Windows 上窗口按钮单独一行标题栏，页头在它下面（mac 由页头自己承担拖拽） */}
-        {Icon && !isMac && <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />}
-        <header
-          className={cn(
-            // 导航收起时左上角的侧栏 / 菜单按钮浮在这里，--team-chrome-inset 由 TeamLayout 给出让位宽度。
-            'flex shrink-0 items-center border-b',
-            Icon
-              ? cn('min-h-[68px] gap-3 border-[var(--cmd-palette-border)] py-4 pr-6', isMac ? 'pl-[calc(1.5rem+var(--team-chrome-inset,0px))]' : 'pl-6')
-              : 'h-[46px] gap-2 border-[var(--border-default)] pl-[calc(1rem+var(--team-chrome-inset,0px))] pr-4',
-            !isMac && !docked && !Icon && 'pr-36',
-          )}
-          style={WINDOW_DRAG_STYLE}
-        >
-          {Icon ? (
-            <div className="flex min-w-0 flex-1 items-center gap-3">
-              <Icon size={18} strokeWidth={1.75} className="shrink-0 text-[var(--settings-section-desc)]" />
-              <div className="flex min-w-0 items-baseline gap-2.5">
-                <h1 className="truncate text-lg font-medium leading-none text-[var(--msg-assistant-text)]">{title}</h1>
-                {count != null && (
-                  <span className="shrink-0 text-xs leading-none text-[var(--cmd-palette-item-meta)]">{count}</span>
-                )}
-              </div>
-            </div>
-          ) : (
-            <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
-          )}
-          {(actions || showToggle) && (
-            <div className="flex shrink-0 items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
-              {actions}
-              {showToggle && (
-                <button
-                  type="button"
-                  aria-pressed={fits ? docked : asideOpen}
-                  onClick={toggleAside}
-                  className={cn(
-                    'flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
-                    (fits ? docked : asideOpen) && 'bg-[var(--surface-hover)] text-foreground',
-                  )}
-                >
-                  <PanelRight size={14} strokeWidth={1.8} />
-                  {t('settings.properties')}
-                </button>
+    // 标题行横跨正文和属性栏（照 Multica），属性栏从标题行下面开始，不再顶到窗口按钮旁
+    <div ref={rootRef} className={cn('flex h-full min-w-0 flex-1 flex-col', pane && 'team-pane')}>
+      {/* 列表页头照 Solo：Windows 上窗口按钮单独一行标题栏，页头在它下面（mac 由页头自己承担拖拽） */}
+      {Icon && !isMac && <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />}
+      <header
+        className={cn(
+          // 导航收起时左上角的侧栏 / 菜单按钮浮在这里，--team-chrome-inset 由 TeamLayout 给出让位宽度。
+          'flex shrink-0 items-center border-b',
+          Icon
+            ? cn('min-h-[68px] gap-3 border-[var(--cmd-palette-border)] py-4 pr-6', isMac ? 'pl-[calc(1.5rem+var(--team-chrome-inset,0px))]' : 'pl-6')
+            : 'h-[46px] gap-2 border-[var(--border-default)] pl-[calc(1rem+var(--team-chrome-inset,0px))] pr-4',
+          !isMac && !Icon && 'pr-36',
+        )}
+        style={WINDOW_DRAG_STYLE}
+      >
+        {Icon ? (
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <Icon size={18} strokeWidth={1.75} className="shrink-0 text-[var(--settings-section-desc)]" />
+            <div className="flex min-w-0 items-baseline gap-2.5">
+              <h1 className="truncate text-lg font-medium leading-none text-[var(--msg-assistant-text)]">{title}</h1>
+              {count != null && (
+                <span className="shrink-0 text-xs leading-none text-[var(--cmd-palette-item-meta)]">{count}</span>
               )}
             </div>
-          )}
-        </header>
-        <div className="min-h-0 flex-1 overflow-auto">
+          </div>
+        ) : (
+          <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
+        )}
+        {(actions || showToggle) && (
+          <div className="flex shrink-0 items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
+            {actions}
+            {showToggle && (
+              <button
+                type="button"
+                aria-pressed={fits ? docked : asideOpen}
+                onClick={toggleAside}
+                className={cn(
+                  'flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
+                  (fits ? docked : asideOpen) && 'bg-[var(--surface-hover)] text-foreground',
+                )}
+              >
+                <PanelRight size={14} strokeWidth={1.8} />
+                {t('settings.properties')}
+              </button>
+            )}
+          </div>
+        )}
+      </header>
+      <div className="relative flex min-h-0 flex-1">
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto">
           <AsideDockedContext.Provider value={!aside || docked}>{children}</AsideDockedContext.Provider>
         </div>
+        {aside && !fits && asideOpen && (
+          <aside className="absolute inset-y-0 right-0 z-20 flex w-[320px] flex-col overflow-auto border-l border-[var(--border-default)] bg-[var(--surface)] shadow-lg">
+            {aside}
+          </aside>
+        )}
+        {docked && (
+          <aside className={cn('flex shrink-0 flex-col overflow-auto border-l border-[var(--border-default)]', asideWidth)}>
+            {aside}
+          </aside>
+        )}
       </div>
-      {aside && !fits && asideOpen && (
-        <aside className="absolute bottom-0 right-0 top-[46px] z-20 flex w-[320px] flex-col overflow-auto border-l border-[var(--border-default)] bg-[var(--surface)] shadow-lg">
-          {aside}
-        </aside>
-      )}
-      {docked && (
-        <aside className={cn('team-pane flex shrink-0 flex-col border-l border-[var(--border-default)]', asideWidth)}>
-          <div className={cn('shrink-0', Icon ? (isMac ? 'h-[68px]' : 'h-[114px]') : 'h-[46px]')} style={WINDOW_DRAG_STYLE} />
-          <div className="min-h-0 flex-1 overflow-auto">{aside}</div>
-        </aside>
-      )}
     </div>
   );
 }
