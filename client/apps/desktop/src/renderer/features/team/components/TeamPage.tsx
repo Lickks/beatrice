@@ -31,7 +31,8 @@ export function TeamPage({
       <div className="flex min-w-0 flex-1 flex-col">
         <header
           className={cn(
-            'flex h-[46px] shrink-0 items-center gap-2 border-b border-[var(--border-default)] px-4',
+            // 导航收起时左上角的侧栏 / 菜单按钮浮在这里，--team-chrome-inset 由 TeamLayout 给出让位宽度。
+            'flex h-[46px] shrink-0 items-center gap-2 border-b border-[var(--border-default)] pl-[calc(1rem+var(--team-chrome-inset,0px))] pr-4',
             !isMac && !aside && 'pr-36',
           )}
           style={WINDOW_DRAG_STYLE}

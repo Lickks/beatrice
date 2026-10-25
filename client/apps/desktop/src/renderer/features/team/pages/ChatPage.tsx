@@ -78,7 +78,8 @@ export function ChatPage() {
   return (
     <div className="flex h-full min-w-0 flex-1">
       <aside className="flex w-[280px] shrink-0 flex-col border-r border-[var(--border-default)]">
-        <div className="h-[6px] shrink-0" style={WINDOW_DRAG_STYLE} />
+        {/* 导航收起时左上角按钮浮在这里，拖拽条加高到标题行高度让位 */}
+        <div className="h-[max(6px,min(46px,var(--team-chrome-inset,0px)))] shrink-0" style={WINDOW_DRAG_STYLE} />
         <ChatThreadList
           chats={chats}
           activeId={active?.id ?? null}
