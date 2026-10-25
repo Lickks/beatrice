@@ -12,8 +12,15 @@
  */
 const ASIDE_WIDE_PAGE = 1000;
 const ASIDE_MIN_PAGE = 760;
+
+const AsideDockedContext = createContext(true);
+
+/** 属性栏收起（没常驻在右侧）时才渲染 children，比如任务详情标题下的紧凑属性条 */
+export function WhenAsideHidden({ children }: { children: ReactNode }) {
+  return useContext(AsideDockedContext) ? null : <>{children}</>;
+}
 import { PanelRight, type LucideIcon } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -101,7 +108,9 @@ export function TeamPage({
             </div>
           )}
         </header>
-        <div className="min-h-0 flex-1 overflow-auto">{children}</div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <AsideDockedContext.Provider value={!aside || Boolean(docked)}>{children}</AsideDockedContext.Provider>
+        </div>
       </div>
       {aside && !docked && asideOpen && (
         <aside className="absolute bottom-0 right-0 top-[46px] z-20 flex w-[320px] flex-col overflow-auto border-l border-[var(--border-default)] bg-[var(--surface)] shadow-lg">
