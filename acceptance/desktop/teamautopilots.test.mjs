@@ -285,7 +285,7 @@ test(acc.case('D-367', '自动化详情有「自动化 ›」面包屑，暂停�
     && /约 \d+ 年后$/.test((await upcoming.last().innerText()).trim()), '「接下来」没有换算成「约 N 个月 / 年后」');
 });
 
-// D-372 列表短时间、窄视口两行、唤醒页签人话与计数；D-373 运行历史的失败原因用任务页文案（每周档）。
+// D-375 列表短时间、窄视口两行、唤醒页签人话与计数；D-376 运行历史的失败原因用任务页文案（每周档）。
 import { WEEKLY } from './desktop.mjs';
 
 /** 把页面视口模拟成 width × height 跑 fn（只改渲染视口，不动 dev 窗口本身），跑完还原。 */
@@ -300,7 +300,7 @@ async function withViewport(width, height, fn) {
   }
 }
 
-test(acc.case('D-372', '自动化列表时间用短格式，窄视口名称下写执行者和时间表、状态只留开关；唤醒页签规则写人话、页头计数跟着页签'), async () => {
+test(acc.case('D-375', '自动化列表时间用短格式，窄视口名称下写执行者和时间表、状态只留开关；唤醒页签规则写人话、页头计数跟着页签'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
@@ -345,7 +345,7 @@ test(acc.case('D-372', '自动化列表时间用短格式，窄视口名称下�
   assert.ok(!(await rule.innerText()).includes('0 9 1 1 *'), '唤醒规则列还露出 cron 原文');
 });
 
-test(acc.case('D-373', '运行历史的失败原因用任务页同一套文案，原始报错在悬停里'), { skip: !WEEKLY && '每周档' }, async () => {
+test(acc.case('D-376', '运行历史的失败原因用任务页同一套文案，原始报错在悬停里'), { skip: !WEEKLY && '每周档' }, async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token: me.token, body: { title: accName('proj') } });
