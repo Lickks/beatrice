@@ -8,6 +8,7 @@ import { Check, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export function TeamSelect<V extends string>({
+  id,
   value,
   onValueChange,
   options,
@@ -16,6 +17,7 @@ export function TeamSelect<V extends string>({
   className,
   size = 'md',
 }: {
+  id?: string;
   value: V;
   onValueChange: (value: V) => void;
   options: { value: V; label: string }[];
@@ -28,6 +30,7 @@ export function TeamSelect<V extends string>({
   return (
     <Select.Root value={value} onValueChange={(v) => onValueChange(v as V)} disabled={disabled}>
       <Select.Trigger
+        id={id}
         aria-label={ariaLabel}
         className={cn(
           'flex max-w-full shrink-0 items-center justify-between gap-2 rounded-full border px-3 text-13 outline-none transition-colors',

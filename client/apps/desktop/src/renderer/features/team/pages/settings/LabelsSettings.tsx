@@ -1,5 +1,283 @@
-import { TeamPlaceholder } from '../../components/TeamPage';
+/**
+ * 设置·标签（照 Multica labels-tab + label-manager）：「任务标签 / Skill 标签」两套目录分开管；
+ * 搜索、新建，表格每行色点 + 名称、说明、更新时间，行尾「…」编辑（名称、说明、颜色）/ 删除（确认后从所有任务或 Skill 上摘掉）。
+ * 任何成员都能管（照 Multica，服务端同样只要求是成员）。
+ */
+import * as Dialog from '@radix-ui/react-dialog';
+import { Check, MoreHorizontal, Pencil, Plus, Search, Tag, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
+import { Button } from '@/components/ui/button';
+import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { FormField } from '@/components/ui/form-field';
+import { Input, Textarea } from '@/components/ui/input';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
+
+import { teamApi } from '../../api';
+import { LABEL_COLORS, LabelDot } from '../../issues/pickers';
+import { DialogHeader } from '../../issues/DialogHeader';
+import { useTeamSpaceId } from '../../nav';
+import { useTeamResource } from '../../skills/skills';
+import { spaceErrorText } from '../../spaces/spaceForm';
+
+type Scope = 'issue' | 'skill';
+
+interface Label {
+  id: string;
+  name: string;
+  color: string;
+  description: string;
+  updated_at: string;
+}
+
+interface Draft {
+  name: string;
+  description: string;
+  color: string;
+}
+
+function LabelDialog({
+  open,
+  label,
+  scope,
+  onOpenChange,
+  onSubmit,
+}: {
+  open: boolean;
+  label: Label | null;
+  scope: Scope;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (draft: Draft) => Promise<boolean>;
+}) {
+  const { t } = useTranslation('teamSpaces');
+  const [draft, setDraft] = useState<Draft>({ name: '', description: '', color: LABEL_COLORS[3] });
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (open) setDraft(label ? { name: label.name, description: label.description, color: label.color } : { name: '', description: '', color: LABEL_COLORS[3] });
+  }, [open, label]);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!draft.name.trim() || busy) return;
+    setBusy(true);
+    const ok = await onSubmit({ ...draft, name: draft.name.trim(), description: draft.description.trim() });
+    setBusy(false);
+    if (ok) onOpenChange(false);
+  };
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
+        <Dialog.Content
+          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[90vh] w-[480px] max-w-[calc(100vw-32px)] flex-col overflow-auto"
+          style={WINDOW_NO_DRAG_STYLE}
+          aria-describedby={undefined}
+        >
+          <DialogHeader
+            title={label ? t('labels.editTitle') : t('labels.createTitle')}
+            subtitle={t(`labels.scopeHint.${scope}`)}
+          />
+          <form className="flex flex-col gap-4 px-6 pb-5 pt-2" onSubmit={(e) => void submit(e)}>
+            <FormField label={t('labels.name')}>
+              {(control) => (
+                <Input {...control} autoFocus value={draft.name} maxLength={64} placeholder={t('labels.namePlaceholder')}
+                  onChange={(name) => setDraft({ ...draft, name })} />
+              )}
+            </FormField>
+            <FormField label={t('labels.description')}>
+              {(control) => (
+                <Textarea {...control} rows={2} value={draft.description} maxLength={256}
+                  placeholder={t('labels.descriptionPlaceholder')} onChange={(description) => setDraft({ ...draft, description })} />
+              )}
+            </FormField>
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-2 text-13 font-medium text-[var(--settings-section-title)]">{t('labels.color')}</legend>
+              <div className="flex flex-wrap gap-2">
+                {LABEL_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-label={c}
+                    aria-pressed={draft.color === c}
+                    onClick={() => setDraft({ ...draft, color: c })}
+                    className="flex size-7 items-center justify-center rounded-full outline-none ring-offset-2 ring-offset-[var(--surface-elevated)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-soft)]"
+                    style={{ backgroundColor: c }}
+                  >
+                    {draft.color === c && <Check size={14} className="text-white" strokeWidth={2.5} />}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+            <div className="mt-1 flex justify-end gap-2">
+              <Dialog.Close asChild>
+                <Button variant="secondary">{t('common.cancel')}</Button>
+              </Dialog.Close>
+              <Button type="submit" variant="cta" disabled={!draft.name.trim()} loading={busy}>
+                {label ? t('labels.save') : t('labels.create')}
+              </Button>
+            </div>
+          </form>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
 
 export function LabelsSettings() {
-  return <TeamPlaceholder />;
+  const { t, i18n } = useTranslation('teamSpaces');
+  const { confirm } = useConfirmDialog();
+  const spaceId = useTeamSpaceId();
+  const [scope, setScope] = useState<Scope>('issue');
+  const [query, setQuery] = useState('');
+  const [dialog, setDialog] = useState<{ label: Label | null } | null>(null);
+  const issue = useTeamResource<Label[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/labels?resource_type=issue`, [],
+    (type) => type.startsWith('label:'));
+  const skill = useTeamResource<Label[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/labels?resource_type=skill`, [],
+    (type) => type.startsWith('label:'));
+  const current = scope === 'issue' ? issue : skill;
+  const labels = Array.isArray(current.data) ? current.data : [];
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? labels.filter((l) => l.name.toLowerCase().includes(q) || (l.description ?? '').toLowerCase().includes(q)) : labels;
+  }, [labels, query]);
+  const count = (r: { data: Label[] }) => (Array.isArray(r.data) ? r.data.length : 0);
+
+  const save = async (draft: Draft): Promise<boolean> => {
+    try {
+      if (dialog?.label) await teamApi.patch(`/team/v1/labels/${encodeURIComponent(dialog.label.id)}`, draft);
+      else await teamApi.post(`/team/v1/spaces/${encodeURIComponent(spaceId)}/labels`, { ...draft, resource_type: scope });
+      toast.success(dialog?.label ? t('labels.saved') : t('labels.created', { name: draft.name }));
+      current.refresh();
+      return true;
+    } catch (error) {
+      toast.error(spaceErrorText(t, error));
+      return false;
+    }
+  };
+
+  const remove = async (label: Label) => {
+    const ok = await confirm({
+      title: t('labels.deleteConfirmTitle', { name: label.name }),
+      description: t(`labels.deleteConfirmDesc.${scope}`),
+      confirmText: t('labels.delete'),
+      confirmVariant: 'destructive',
+    });
+    if (!ok) return;
+    try {
+      await teamApi.del(`/team/v1/labels/${encodeURIComponent(label.id)}`);
+      toast.success(t('labels.deleted'));
+      current.refresh();
+    } catch (error) {
+      toast.error(spaceErrorText(t, error));
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('labels.intro')}</p>
+      <SegmentedControl
+        aria-label={t('labels.scope')}
+        value={scope}
+        onValueChange={(v) => {
+          setScope(v);
+          setQuery('');
+        }}
+        options={(['issue', 'skill'] as const).map((s) => ({
+          value: s,
+          label: `${t(`labels.scopes.${s}`)} ${count(s === 'issue' ? issue : skill)}`,
+        }))}
+        className="self-start"
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />
+          <Input className="w-full max-w-sm" inputClassName="pl-8" value={query} onChange={setQuery}
+            placeholder={t('labels.search')} ariaLabel={t('labels.search')} />
+        </div>
+        <Button size="sm" variant="cta" onClick={() => setDialog({ label: null })}>
+          <Plus size={14} className="mr-1" />
+          {t('labels.new')}
+        </Button>
+      </div>
+      <div className={cn(SETTINGS_CARD_CLASS, 'overflow-hidden')}>
+        {rows.length > 0 && (
+          <table className="w-full table-fixed">
+            <thead>
+              <tr className="border-b border-[var(--settings-theme-card-border)] text-left text-12 text-[var(--text-secondary)]">
+                <th className="w-[34%] px-4 py-2 font-medium">{t('labels.colName')}</th>
+                <th className="px-3 py-2 font-medium">{t('labels.colDescription')}</th>
+                <th className="w-28 px-3 py-2 font-medium">{t('labels.colUpdated')}</th>
+                <th className="w-12" />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((l) => (
+                <tr key={l.id} className="border-b border-[var(--settings-theme-card-border)] last:border-0">
+                  <td className="px-4 py-2.5">
+                    <span className="flex min-w-0 items-center gap-2.5 text-13 font-medium">
+                      <LabelDot color={l.color} />
+                      <span className="truncate" title={l.name}>{l.name}</span>
+                    </span>
+                  </td>
+                  <td className="px-3 py-2.5 text-13 text-[var(--text-secondary)]">
+                    <span className="block truncate" title={l.description || undefined}>{l.description || '—'}</span>
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5 text-12 text-[var(--text-tertiary)]">
+                    {l.updated_at ? new Date(l.updated_at).toLocaleDateString(i18n.language) : ''}
+                  </td>
+                  <td className="py-2.5 pr-3 text-right">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('labels.actions', { name: l.name })}>
+                          <MoreHorizontal size={14} />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => setDialog({ label: l })}>
+                          <Pencil size={14} className="mr-2" />
+                          {t('labels.edit')}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void remove(l)}>
+                          <Trash2 size={14} className="mr-2" />
+                          {t('labels.delete')}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {!current.loading && rows.length === 0 && (
+          <div className="px-4 py-10 text-center">
+            <Tag size={20} className="mx-auto text-[var(--text-tertiary)]" />
+            <p className="mt-2 text-13 font-medium">{query ? t('labels.noResults') : t(`labels.empty.${scope}`)}</p>
+            {!query && <p className="mx-auto mt-1 max-w-sm text-12 text-[var(--text-tertiary)]">{t('labels.emptyHint')}</p>}
+          </div>
+        )}
+      </div>
+      <LabelDialog
+        open={dialog !== null}
+        label={dialog?.label ?? null}
+        scope={scope}
+        onOpenChange={(open) => !open && setDialog(null)}
+        onSubmit={save}
+      />
+    </div>
+  );
 }

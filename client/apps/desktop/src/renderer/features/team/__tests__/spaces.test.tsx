@@ -20,7 +20,9 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 import { TeamApiError } from '../api';
 import { CreateSpaceDialog } from '../pages/CreateSpaceDialog';
 import { GeneralSettings } from '../pages/settings/GeneralSettings';
+import { LabelsSettings } from '../pages/settings/LabelsSettings';
 import { MembersSettings } from '../pages/settings/MembersSettings';
+import { PropertiesSettings } from '../pages/settings/PropertiesSettings';
 import { nameToSlug, normalizePrefix, prefixFromSlug } from '../spaces/spaceForm';
 
 class ResizeObserverStub {
@@ -188,5 +190,97 @@ describe('MembersSettings', () => {
     expect(await screen.findByText('members.readOnly')).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'members.addTitle' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'members.actions' })).toBeNull();
+  });
+});
+
+describe('LabelsSettings', () => {
+  const issueLabels = [{ id: 'l1', name: 'bug', color: '#ef4444', description: '缺陷', updated_at: '2026-10-01T00:00:00Z' }];
+  const skillLabels = [{ id: 'l2', name: 'infra', color: '#3b82f6', description: '', updated_at: '2026-10-01T00:00:00Z' }];
+  beforeEach(() => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1/labels?resource_type=issue') return issueLabels;
+      if (path === '/team/v1/spaces/s1/labels?resource_type=skill') return skillLabels;
+      throw new Error(`unexpected ${path}`);
+    });
+  });
+
+  it('lists issue labels, switches to skill labels, and creates one in the current list', async () => {
+    api.post.mockResolvedValue({});
+    render(<LabelsSettings />);
+    expect(await screen.findByText('bug')).toBeTruthy();
+    expect(screen.queryByText('infra')).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: /labels.scopes.skill/ }));
+    expect(await screen.findByText('infra')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'labels.new' }));
+    fireEvent.change(await screen.findByLabelText('labels.name'), { target: { value: ' ops ' } });
+    fireEvent.click(screen.getByRole('button', { name: '#22c55e' }));
+    fireEvent.click(screen.getByRole('button', { name: 'labels.create' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/labels',
+      { name: 'ops', description: '', color: '#22c55e', resource_type: 'skill' }));
+  });
+
+  it('renames and deletes a label from the row menu', async () => {
+    api.patch.mockResolvedValue({});
+    api.del.mockResolvedValue({});
+    render(<LabelsSettings />);
+    await screen.findByText('bug');
+    openMenu('labels.actions');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'labels.edit' }));
+    const name = await screen.findByLabelText('labels.name');
+    expect(name).toHaveProperty('value', 'bug');
+    fireEvent.change(name, { target: { value: 'defect' } });
+    fireEvent.click(screen.getByRole('button', { name: 'labels.save' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/labels/l1',
+      { name: 'defect', description: '缺陷', color: '#ef4444' }));
+
+    openMenu('labels.actions');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'labels.delete' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/labels/l1'));
+    expect(confirm).toHaveBeenCalled();
+  });
+});
+
+describe('PropertiesSettings', () => {
+  const props = [
+    { id: 'p1', space_id: 's1', name: 'Severity', type: 'select', description: '', position: 1, archived_at: null,
+      config: { options: [{ id: 'o1', name: 'High', color: '#ef4444' }] } },
+    { id: 'p2', space_id: 's1', name: 'Old', type: 'text', description: '', position: 2, archived_at: '2026-10-01T00:00:00Z', config: {} },
+  ];
+  const serveProps = (role: string) => api.get.mockImplementation(async (path: string) => {
+    if (path === '/team/v1/spaces/s1') return { ...SPACE, role };
+    if (path === '/team/v1/spaces/s1/members') return [member('alice', role)];
+    if (path === '/team/v1/spaces/s1/properties?include_archived=true') return props;
+    throw new Error(`unexpected ${path}`);
+  });
+
+  it('an admin creates a select property with options; archived ones show on demand', async () => {
+    serveProps('admin');
+    api.post.mockResolvedValue({});
+    render(<PropertiesSettings />);
+    expect(await screen.findByText('Severity')).toBeTruthy();
+    expect(screen.getByText('High')).toBeTruthy();
+    expect(screen.queryByText('Old')).toBeNull();
+    fireEvent.click(screen.getByRole('switch', { name: 'properties.showArchived' }));
+    expect(screen.getByText('Old')).toBeTruthy();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'properties.new' }));
+    fireEvent.change(await screen.findByLabelText('properties.name'), { target: { value: 'Env' } });
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'properties.type' }), { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: 'properties.types.select' }));
+    fireEvent.change(screen.getByLabelText('properties.optionName'), { target: { value: 'prod' } });
+    fireEvent.click(screen.getByRole('button', { name: 'properties.create' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/properties', {
+      name: 'Env', description: '', type: 'select', config: { options: [{ name: 'prod', color: '#ef4444' }] },
+    }));
+  });
+
+  it('a member sees the list read-only', async () => {
+    serveProps('member');
+    render(<PropertiesSettings />);
+    expect(await screen.findByText('Severity')).toBeTruthy();
+    await screen.findByText(/properties.adminHint/);
+    expect(screen.queryByRole('button', { name: 'properties.new' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'properties.actions' })).toBeNull();
   });
 });
