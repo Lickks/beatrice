@@ -398,12 +398,7 @@ export function WorkGroupBlock({
           <span className="text-14 text-[var(--msg-tool-card-chevron)] truncate min-w-0 translate-y-[1px]">
             {summaryText}
           </span>
-          <div className="flex-1" />
-          {isStreaming && startedAtMs !== undefined && (
-            <span className="font-mono text-12 text-[var(--msg-tool-card-chevron)]">
-              {formatDuration(elapsedMs, t)}
-            </span>
-          )}
+          {/* 展开箭头紧跟文字（照 Multica「› 4 steps」），不放到行尾，一眼看得出这一行能展开 */}
           {canToggle && (
             <ChevronRight
               size={14}
@@ -413,6 +408,12 @@ export function WorkGroupBlock({
                 effectiveExpanded && 'rotate-90',
               )}
             />
+          )}
+          <div className="flex-1" />
+          {isStreaming && startedAtMs !== undefined && (
+            <span className="font-mono text-12 text-[var(--msg-tool-card-chevron)]">
+              {formatDuration(elapsedMs, t)}
+            </span>
           )}
         </button>
 
