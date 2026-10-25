@@ -91,7 +91,7 @@
   "my": {
     "assigned": "Assigned to me",
     "created": "Created by me",
-    "involved": "Involving me",
+    "involved": "自分の AI 社員とチーム",
     "empty": {
       "assigned": "割り当てられたタスクはまだありません",
       "created": "まだタスクを作成していません",

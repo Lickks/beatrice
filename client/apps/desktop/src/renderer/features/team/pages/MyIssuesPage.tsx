@@ -1,16 +1,17 @@
 /**
- * 我的任务：分配给我 / 我创建的 / 我参与的（我的数字员工或我所在小队负责的）。
- * 页签紧跟标题，选中的页签在地址 `?scope=` 上（从任务详情返回时还在原页签）。
+ * 我的任务：分配给我 / 我创建的 / 我的数字员工和小队（我的数字员工或我所在小队负责的，对应 Multica「我的智能体和小队」）。
+ * 标题旁是任务数和 Solo 同款分段页签，选中的页签在地址 `?scope=` 上（从任务详情返回时还在原页签）。
+ * 列表区开壁纸时垫一层半透明底（team-pane），行和分组叠在同一层底上。
  * 一个任务都没有时居中空状态 + 「新建任务」（在「分配给我」里新建默认分给自己）。
  */
 import { ListTodo, Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 
 import { TeamPage } from '../components/TeamPage';
 import { EmptyState } from '../inbox/EmptyState';
@@ -31,6 +32,8 @@ export function MyIssuesPage() {
   const raw = params.get('scope') as MyIssuesScope | null;
   const scope: MyIssuesScope = raw && SCOPES.includes(raw) ? raw : 'assigned';
   const [creating, setCreating] = useState(false);
+  const [total, setTotal] = useState<number | null>(null);
+  const onTotal = useCallback((n: number) => setTotal(n), []);
   const setScope = (s: MyIssuesScope) =>
     setParams(
       (p) => {
@@ -42,47 +45,47 @@ export function MyIssuesPage() {
     );
   const title = (
     <span className="flex min-w-0 items-center gap-3">
-      <span className="shrink-0">{t('page.myIssues')}</span>
-      <span role="tablist" className="flex min-w-0 items-center gap-0.5 font-normal" style={WINDOW_NO_DRAG_STYLE}>
-        {SCOPES.map((s) => (
-          <button
-            key={s}
-            type="button"
-            role="tab"
-            aria-selected={scope === s}
-            className={cn(
-              'h-7 shrink-0 rounded-md px-2 text-xs',
-              scope === s ? 'bg-[var(--surface-chip)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
-            )}
-            onClick={() => setScope(s)}
-          >
-            {t(`my.${s}`)}
-          </button>
-        ))}
+      <span className="flex shrink-0 items-baseline gap-2">
+        {t('page.myIssues')}
+        {total !== null && <span className="text-xs font-normal text-[var(--text-tertiary)]">{t('list.count', { count: total })}</span>}
       </span>
+      <SegmentedControl
+        role="tablist"
+        aria-label={t('page.myIssues')}
+        value={scope}
+        options={SCOPES.map((s) => ({ value: s, label: t(`my.${s}`) }))}
+        onValueChange={setScope}
+        height={30}
+        optionHeight={26}
+        className="font-normal"
+        style={WINDOW_NO_DRAG_STYLE}
+      />
     </span>
   );
   return (
     <IssueCatalogProvider spaceId={spaceId}>
       <TeamPage title={title}>
-        <IssuesView
-          key={`${spaceId}.${scope}`}
-          spaceId={spaceId}
-          scope={scope}
-          empty={
-            <EmptyState
-              icon={ListTodo}
-              title={t(`my.empty.${scope}`)}
-              hint={t('my.emptyHint')}
-              action={
-                <Button variant="primary" size="sm" compact onClick={() => setCreating(true)}>
-                  <Plus className="h-3.5 w-3.5" />
-                  {t('create.button')}
-                </Button>
-              }
-            />
-          }
-        />
+        <div className="team-pane h-full">
+          <IssuesView
+            key={`${spaceId}.${scope}`}
+            spaceId={spaceId}
+            scope={scope}
+            onTotal={onTotal}
+            empty={
+              <EmptyState
+                icon={ListTodo}
+                title={t(`my.empty.${scope}`)}
+                hint={t('my.emptyHint')}
+                action={
+                  <Button variant="primary" size="sm" compact onClick={() => setCreating(true)}>
+                    <Plus className="h-3.5 w-3.5" />
+                    {t('create.button')}
+                  </Button>
+                }
+              />
+            }
+          />
+        </div>
       </TeamPage>
       <CreateIssueDialog
         spaceId={spaceId}

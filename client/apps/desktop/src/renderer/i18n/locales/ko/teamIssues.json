@@ -91,7 +91,7 @@
   "my": {
     "assigned": "Assigned to me",
     "created": "Created by me",
-    "involved": "Involving me",
+    "involved": "내 AI 직원과 팀",
     "empty": {
       "assigned": "아직 배정된 작업이 없습니다",
       "created": "아직 만든 작업이 없습니다",

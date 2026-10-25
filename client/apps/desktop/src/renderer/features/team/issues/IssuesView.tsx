@@ -367,8 +367,9 @@ export function IssuesView({
         label={t('field.status')}
         value={filters.status ?? []}
         onChange={(v) => setFilter('status', v)}
+        // 按分类排好序，但不加分类小标题：「进行中」「已完成」既是分类又是状态名，加了像列了两遍
         options={groupStatuses(catalog.statuses).flatMap((g) =>
-          g.statuses.map((s) => ({ value: s.key, label: statusLabel(s), icon: <StatusIcon status={s} />, group: t(`category.${g.category}`) })),
+          g.statuses.map((s) => ({ value: s.key, label: statusLabel(s), icon: <StatusIcon status={s} /> })),
         )}
       />
       <MultiFilter
