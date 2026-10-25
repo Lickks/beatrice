@@ -52,7 +52,8 @@
   },
   "label": {
     "create": "Create label “{{name}}”",
-    "none": "No labels"
+    "none": "No labels",
+    "showLess": "Show less"
   },
   "project": {
     "none": "No project"
@@ -183,7 +184,8 @@
     "working": "{{names}} is working",
     "queued": "{{names}} is queued",
     "editDescription": "Edit description",
-    "activity": "Activity"
+    "activity": "Activity",
+    "addSubIssueInline": "Add sub-issue"
   },
   "activity": {
     "system": "System",

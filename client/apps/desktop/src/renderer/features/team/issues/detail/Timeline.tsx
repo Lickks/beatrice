@@ -31,13 +31,13 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { formatRelative } from '@/hooks/useRelativeTime';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
 import { draftKeys, useCommentDraft } from '../../comments/drafts';
 import { useCommentAnnotations } from '../../comments/useCommentAnnotations';
 import { QuickActionCommentCard } from '../../quick-actions/QuickActionCommentCard';
-import { EmployeeAvatar } from '../../employees/EmployeeAvatar';
 import { describeTrigger, type Wakeup } from '../../wakeups/model';
 import { AttachmentCards } from '../attachments';
 import { useIssueCatalog } from '../catalog';
@@ -51,37 +51,15 @@ export const QUICK_EMOJI = ['👍', '❤️', '🎉', '😄', '👀', '🚀'];
 
 type CommentEntry = Extract<TimelineEntry, { type: 'comment' }>;
 
-function timeLabel(iso: string, locale?: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
-
-/**
- * 时间线头像：数字员工用员工头像（没设头像时用机器人图标），正在这个任务上运行的加绿点；人是圆形首字。
- */
-function Avatar({ type, id, name, size, working }: { type: string; id: string; name: string; size: number; working?: boolean }) {
-  const catalog = useIssueCatalog();
-  if (type !== 'employee') {
-    return (
-      <ActorAvatar
-        name={name}
-        type={type}
-        className={size >= 24 ? 'h-6 w-6 text-xs' : undefined}
-      />
-    );
-  }
-  const avatar = catalog.employees.find((e) => e.id === id)?.avatar || 'icon:bot';
-  return (
-    <span className="relative inline-flex shrink-0" data-avatar="employee">
-      <EmployeeAvatar avatar={avatar} name={name} size={size} />
-      {working && (
-        <span
-          className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-[var(--surface-elevated)] bg-[var(--diff-add-fg)]"
-          aria-hidden
-        />
-      )}
-    </span>
-  );
+/** 当天的写相对时间（「5 分钟前」，和 Solo 侧栏一样），更早的写「10月25日 14:52」；悬停看完整时间由调用方给 title */
+function useTimeLabel(): (iso: string) => string {
+  const { t, i18n } = useTranslation();
+  return (iso) => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    if (d.toDateString() === new Date().toDateString()) return formatRelative(d.getTime(), Date.now(), t);
+    return d.toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -310,12 +288,13 @@ function ActivityLine({ row }: { row: ActivityRow }) {
   const { t, i18n } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const sentence = useActivitySentence();
+  const timeLabel = useTimeLabel();
   const { entry, count } = row;
   const name = entry.actor_type === 'system' ? t('activity.system') : catalog.actorName(entry.actor_type, entry.actor_id);
   return (
     <div className="flex items-center gap-2 py-1 text-13 text-[var(--text-secondary)]" data-activity={entry.action}>
       <span className="flex w-4 shrink-0 justify-center">
-        {activityIcon(entry, catalog) ?? <Avatar type={entry.actor_type} id={entry.actor_id} name={name} size={16} />}
+        {activityIcon(entry, catalog) ?? <ActorAvatar type={entry.actor_type} id={entry.actor_id} name={name} />}
       </span>
       <span className="min-w-0 flex-1">{sentence(entry)}</span>
       {count > 1 && (
@@ -324,7 +303,7 @@ function ActivityLine({ row }: { row: ActivityRow }) {
         </span>
       )}
       <span className="shrink-0" title={new Date(entry.created_at).toLocaleString(i18n.language)}>
-        {timeLabel(entry.created_at, i18n.language)}
+        {timeLabel(entry.created_at)}
       </span>
     </div>
   );
@@ -487,6 +466,7 @@ function CommentCard({
   const { t, i18n } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const dialog = useOptionalConfirmDialog();
+  const timeLabel = useTimeLabel();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(comment.content);
   const [error, setError] = useState<string | null>(null);
@@ -544,7 +524,7 @@ function CommentCard({
             <ChevronRight className={cn('h-4 w-4 transition-transform', open && 'rotate-90')} />
           </button>
         )}
-        <Avatar type={comment.author_type} id={comment.author_id} name={name} size={24} working={working} />
+        <ActorAvatar type={comment.author_type} id={comment.author_id} name={name} working={working} className="h-6 w-6 text-xs" />
         <span className="min-w-0 truncate text-sm font-medium text-[var(--text-primary)]">{name}</span>
         {kind === 'progress_update' && (
           <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1 text-[var(--text-secondary)]">{t('comment.progress')}</span>
@@ -561,7 +541,7 @@ function CommentCard({
           </span>
         )}
         <span className="shrink-0 text-[var(--text-secondary)]" title={new Date(comment.created_at).toLocaleString(i18n.language)}>
-          {timeLabel(comment.created_at, i18n.language)}
+          {timeLabel(comment.created_at)}
         </span>
         {comment.updated_at !== comment.created_at && comment.revision > 1 && (
           <span className="shrink-0 text-[var(--text-secondary)]">{t('comment.edited')}</span>

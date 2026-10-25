@@ -1,6 +1,6 @@
 {
   "pr": {
-    "title": "Pull requests",
+    "title": "合併請求",
     "empty": "還沒有關聯的合併請求。",
     "link": "關聯 MR",
     "linkPlaceholder": "貼上 GitLab MR 鏈接",

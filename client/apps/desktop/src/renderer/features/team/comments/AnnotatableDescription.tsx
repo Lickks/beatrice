@@ -20,7 +20,11 @@ export function AnnotatableDescription({ issue }: { issue: TeamIssue }) {
   const annotate = useCommentAnnotations({ draftKey: draftKeys.new(issue.space_id, issue.id), sources, forComment: true });
   return (
     <div ref={annotate.cardRef as RefObject<HTMLDivElement>} {...annotate.captureProps}>
-      <div data-comment-content={sourceId}>
+      {/* 任务列表复选框：16px、和正文行高对齐，用产品的强调色（和 Solo 确认框里的复选框同一种写法） */}
+      <div
+        data-comment-content={sourceId}
+        className="[&_input[type=checkbox]]:mr-1.5 [&_input[type=checkbox]]:size-4 [&_input[type=checkbox]]:align-[-3px] [&_input[type=checkbox]]:accent-[var(--text-primary)]"
+      >
         <TeamMarkdown content={issue.description} />
       </div>
       {/* 浮层是 portal，但 React 事件仍会冒泡到外面「点击编辑描述」的容器 */}

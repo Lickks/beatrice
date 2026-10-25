@@ -1,6 +1,6 @@
 {
   "pr": {
-    "title": "Pull requests",
+    "title": "合并请求",
     "empty": "还没有关联的合并请求。",
     "link": "关联 MR",
     "linkPlaceholder": "粘贴 GitLab MR 链接",

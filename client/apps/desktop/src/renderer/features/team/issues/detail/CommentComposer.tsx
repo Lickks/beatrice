@@ -20,7 +20,6 @@ import { composeAnnotatedReply, hasReplyIntent } from '../../comments/annotation
 import { commentDrafts, draftKeys, useCommentDraft } from '../../comments/drafts';
 import { CommentEditor, type CommentEditorHandle, type ComposerTrigger } from '../../comments/CommentEditor';
 import { ReplyAnnotations } from '../../comments/ReplyAnnotations';
-import { EmployeeAvatar } from '../../employees/EmployeeAvatar';
 import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
 import { recentIssues } from '../../search/recentIssues';
 import { AttachmentDraft, type UploadedBlob } from '../attachments';
@@ -93,9 +92,7 @@ function TriggerPreview({
     : starting.length === 1
       ? t('preview.willStartOne', { name: starting[0].name })
       : t('preview.willStartMany', { count: starting.length });
-  const avatar = (id: string, name: string) => (
-    <EmployeeAvatar avatar={catalog.employees.find((e) => e.id === id)?.avatar || 'icon:bot'} name={name} size={16} />
-  );
+  const avatar = (id: string, name: string) => <ActorAvatar name={name} type="employee" id={id} />;
   const blockedName = (b: Preview['blocked'][number]) =>
     catalog.actorName(b.target_type === 'squad' ? 'squad' : 'employee', b.target_id) || b.target_id;
   return (
@@ -365,8 +362,8 @@ export function CommentComposer({
 
   return (
     <div
-      // 开壁纸时不再是一块不透明白底：半透明 + 毛玻璃，和正文区的底融在一起（滚到下面的时间线被虚化）
-      className="relative rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] transition-colors focus-within:border-[var(--chat-input-border-focus)] [html[data-wallpaper-active=true]_&]:bg-[color-mix(in_srgb,var(--chat-input-bg)_55%,transparent)] [html[data-wallpaper-active=true]_&]:backdrop-blur-md"
+      // 和 Solo 输入框同一个容器：不透明底、12px 圆角、聚焦描边（开壁纸也不发灰，不像禁用）
+      className="relative rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] transition-colors focus-within:border-[var(--chat-input-border-focus)]"
       data-comment-draft={draftKey}
     >
       <ReplyAnnotations draftKey={draftKey} annotations={annotations} disabled={busy} />
@@ -399,15 +396,20 @@ export function CommentComposer({
             >
               {o.kind === 'all' ? (
                 <AtSign className="h-4 w-4" />
-              ) : o.kind === 'issue' ? null : o.kind === 'employee' ? (
-                <EmployeeAvatar avatar={catalog.employees.find((e) => e.id === o.id)?.avatar || 'icon:bot'} name={o.label} size={16} />
-              ) : (
-                <ActorAvatar name={o.label} type={o.kind} />
+              ) : o.kind === 'issue' ? null : (
+                <ActorAvatar name={o.label} type={o.kind} id={o.id} />
               )}
-              <span className={cn('truncate', o.kind === 'issue' ? 'shrink-0 font-mono text-xs' : 'min-w-0')}>{o.kind === 'issue' ? o.label : `@${o.label}`}</span>
-              {/* 右边写清是成员、数字员工还是小队（不可用时写原因） */}
+              <span className={cn('truncate', o.kind === 'issue' ? 'shrink-0 font-mono text-xs' : 'min-w-0 flex-1')}>{o.kind === 'issue' ? o.label : `@${o.label}`}</span>
+              {/* 右边写清是成员、数字员工还是小队（不可用时写原因）；类型列不让长名字挤掉，任务标题可以截 */}
               {(o.hint || o.kind === 'member' || o.kind === 'employee' || o.kind === 'squad') && (
-                <span className="ml-auto min-w-0 truncate text-xs text-[var(--text-tertiary)]">{o.hint ?? t(`mention.kind.${o.kind}`)}</span>
+                <span
+                  className={cn(
+                    'ml-auto truncate text-xs text-[var(--text-tertiary)]',
+                    o.kind === 'issue' ? 'min-w-0' : 'shrink-0 max-w-[45%]',
+                  )}
+                >
+                  {o.hint ?? t(`mention.kind.${o.kind}`)}
+                </span>
               )}
             </button>
           ))}

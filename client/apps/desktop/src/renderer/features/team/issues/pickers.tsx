@@ -2,7 +2,7 @@
  * 任务属性的选择器：状态、优先级、负责人、标签（可新建）、项目、日期、阶段、自定义属性。
  * 都是「按钮 + 弹出列表」，值由调用方持有；字典从 useIssueCatalog() 取。
  */
-import { Bot, CalendarDays, CalendarPlus, Check, CircleUser, Copy, CornerDownRight, FolderKanban, Plus, Tag, Users, X } from 'lucide-react';
+import { CalendarDays, CalendarPlus, Check, CircleUser, Copy, CornerDownRight, FolderKanban, Plus, Tag, Users, X } from 'lucide-react';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
+import { AVATAR_ICONS } from '../employees/EmployeeAvatar';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { useIssueCatalog } from './catalog';
@@ -180,24 +181,55 @@ export function useStatusLabel(): (status: TeamStatus | undefined, key?: string)
   };
 }
 
-/** 负责人 / 执行者头像：成员是圆的、写名字首字；数字员工是方的机器人，小队是方的人群，一眼和成员分开 */
-export function ActorAvatar({ name, type, className }: { name: string; type?: string | null; className?: string }) {
+/**
+ * 人 / 数字员工 / 小队的头像（整个 Team 统一用这一个，一眼分得开）：人是圆形首字；数字员工用员工页设的头像（预设图标或上传的图，
+ * 没设时机器人图标），`working` 时右下角加绿点（正在这个任务上运行）；小队是人群图标。尺寸由 className 定（默认 16px）。
+ */
+export function ActorAvatar({
+  name,
+  type,
+  id,
+  working,
+  className,
+}: {
+  name: string;
+  type?: string | null;
+  /** 数字员工 id（不给就按名字找头像） */
+  id?: string | null;
+  working?: boolean;
+  className?: string;
+}) {
+  const catalog = useIssueCatalog();
+  const avatar =
+    type === 'employee'
+      ? catalog.employees.find((e) => (id ? e.id === id : e.name === name))?.avatar || 'icon:bot'
+      : '';
+  const Icon = avatar.startsWith('icon:') ? AVATAR_ICONS[avatar.slice(5)] : undefined;
   return (
     <span
       className={cn(
-        'inline-flex h-4 w-4 shrink-0 items-center justify-center text-[10px] font-medium',
+        'relative inline-flex h-4 w-4 shrink-0 items-center justify-center text-[10px] font-medium',
         type === 'employee' || type === 'squad' ? 'rounded-md' : 'rounded-full',
         'bg-[var(--surface-chip)] text-[var(--text-secondary)]',
         className,
       )}
       aria-hidden
+      data-avatar={type || 'member'}
     >
       {type === 'squad' ? (
-        <Users className="h-2.5 w-2.5" />
-      ) : type === 'employee' ? (
-        <Bot className="h-2.5 w-2.5" />
+        <Users className="h-[62%] w-[62%]" />
+      ) : avatar.startsWith('data:image/') ? (
+        <img src={avatar} alt="" className="h-full w-full rounded-[inherit] object-cover" />
+      ) : Icon ? (
+        <Icon className="h-[62%] w-[62%]" strokeWidth={1.8} />
       ) : (
         (name || '?').slice(0, 1).toUpperCase()
+      )}
+      {working && (
+        <span
+          className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-[var(--surface-elevated)] bg-[var(--diff-add-fg)]"
+          data-working
+        />
       )}
     </span>
   );
@@ -372,7 +404,7 @@ export function AssigneePicker({
       value: `employee:${e.id}`,
       label: e.name,
       group: t('assignee.employees'),
-      icon: <ActorAvatar name={e.name} type="employee" />,
+      icon: <ActorAvatar name={e.name} type="employee" id={e.id} />,
       disabled: e.can_invoke === false,
       hint: e.can_invoke === false ? t('assignee.noAccess') : undefined,
     });
@@ -402,7 +434,7 @@ export function AssigneePicker({
       trigger={
         trigger ?? (
           <PropertyButton
-            icon={type ? <ActorAvatar name={name} type={type} /> : <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" />}
+            icon={type ? <ActorAvatar name={name} type={type} id={id} /> : <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" />}
             label={name}
             placeholder={t('assignee.none')}
           />

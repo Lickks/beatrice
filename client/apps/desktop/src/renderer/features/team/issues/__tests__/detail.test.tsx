@@ -40,7 +40,16 @@ import { TeamApiError } from '../../api';
 import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { mentionQueryAt } from '../../comments/CommentEditor';
 import { CommentComposer, linkIssueRefs } from '../detail/CommentComposer';
-import { buildTranscript, ExecutionLog, FailedRunBanner, latestFailedRun, RunTranscriptDialog, summarizeTeamResult } from '../detail/ExecutionLog';
+import {
+  buildTranscript,
+  ExecutionLog,
+  FailedRunBanner,
+  LatestRunChip,
+  latestFailedRun,
+  RunTranscriptDialog,
+  summarizeTeamResult,
+} from '../detail/ExecutionLog';
+import { PropertyStrip } from '../detail/IssueProperties';
 import { coalesceActivities, mergeHandoffs, Timeline } from '../detail/Timeline';
 import { displayMentions, parseMentions } from '../mentions';
 import type { TeamComment, TeamIssue, TeamRun, TeamRunMessage, TimelineEntry } from '../types';
@@ -474,6 +483,86 @@ describe('activity folding', () => {
     expect(document.querySelector('[data-activity="created"]')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /activity\.count\|3/ }));
     expect(document.querySelector('[data-activity="created"]')).toBeNull();
+  });
+});
+
+describe('label activity, run chip and system comments', () => {
+  const lab = (id: string, from: string[], to: string[], names: Record<string, string>, at: string): TimelineEntry => ({
+    type: 'activity', id, issue_id: 'i1', actor_type: 'member', actor_id: 'u1', action: 'labels_changed',
+    details: { from, to, names }, created_at: at,
+  });
+
+  it('records label adds in one merged line with the names, and drops an add-then-remove', () => {
+    render(
+      <Timeline
+        issue={ISSUE}
+        entries={[
+          lab('l1', [], ['a'], { a: 'bug' }, '2026-10-24T09:00:00Z'),
+          lab('l2', ['a'], ['a', 'b'], { a: 'bug', b: 'ui' }, '2026-10-24T09:01:00Z'),
+        ]}
+        runs={[]}
+        supplements={{}}
+        onChanged={() => {}}
+      />,
+    );
+    expect(screen.getByText('activity.labelsAdded|Alice|bug、ui')).toBeTruthy();
+    cleanup();
+    const rows = coalesceActivities([
+      lab('l1', [], ['a'], { a: 'bug' }, '2026-10-24T09:00:00Z'),
+      lab('l2', ['a'], [], { a: 'bug' }, '2026-10-24T09:01:00Z'),
+    ] as Parameters<typeof coalesceActivities>[0]);
+    expect(rows).toEqual([]);
+  });
+
+  it('shows the latest run as one chip that opens the transcript; a failed one offers retry', async () => {
+    get.mockResolvedValue({ run: run({ id: 'r1' }), messages: [] });
+    render(<LatestRunChip runs={[run({ id: 'r1', status: 'completed', started_at: '2026-10-24T09:00:00Z', completed_at: '2026-10-24T09:01:19Z' })]} onChanged={() => {}} />);
+    const chip = document.querySelector('[data-latest-run="completed"]') as HTMLElement;
+    expect(chip.textContent).toContain('status.completed');
+    expect(chip.textContent).toContain('transcript');
+    cleanup();
+    post.mockResolvedValue({});
+    render(<LatestRunChip runs={[run({ id: 'r2', status: 'failed' })]} onChanged={() => {}} />);
+    expect(document.querySelector('[data-latest-run="failed"]')?.textContent).toContain('failedTag');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /retry/ }));
+    });
+    expect(post).toHaveBeenCalledWith('/team/v1/runs/r2/retry');
+  });
+
+  it('the compact property strip shows status, priority, the assignee with a running dot, and the latest run', () => {
+    get.mockResolvedValue([]);
+    const issue = { ...ISSUE, status: 'todo', priority: 'high', labels: [], assignee_type: 'employee', assignee_id: 'e1' } as unknown as TeamIssue;
+    render(
+      <PropertyStrip
+        issue={issue}
+        runs={[run({ id: 'r1', status: 'running', started_at: '2026-10-24T09:00:00Z' })]}
+        onChange={() => {}}
+        onRunsChanged={() => {}}
+      />,
+    );
+    const strip = document.querySelector('[data-property-strip]') as HTMLElement;
+    expect(strip.textContent).toContain('Eve');
+    expect(strip.querySelector('[data-avatar="employee"] [data-working]')).toBeTruthy();
+    expect(strip.querySelector('[data-latest-run="running"]')).toBeTruthy();
+  });
+
+  it('marks the error a failed run left under the employee as a run error, with retry', async () => {
+    post.mockResolvedValue({});
+    render(
+      <Timeline
+        issue={ISSUE}
+        entries={[comment({ id: 'k1', thread_root_id: 'k1', author_type: 'employee', author_id: 'e1', type: 'system', content: 'fatal: x', source_run_id: 'r9' })]}
+        runs={[]}
+        supplements={{}}
+        onChanged={() => {}}
+      />,
+    );
+    expect(document.querySelector('[data-system-comment]')?.textContent).toBe('comment.systemTag');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'comment.retryRun' }));
+    });
+    expect(post).toHaveBeenCalledWith('/team/v1/runs/r9/retry');
   });
 });
 

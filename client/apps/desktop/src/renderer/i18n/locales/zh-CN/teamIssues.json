@@ -52,7 +52,8 @@
   },
   "label": {
     "create": "新建标签「{{name}}」",
-    "none": "无标签"
+    "none": "无标签",
+    "showLess": "收起"
   },
   "project": {
     "none": "无项目"
@@ -183,7 +184,8 @@
     "working": "{{names}} 在工作",
     "queued": "{{names}} 排队中",
     "editDescription": "编辑描述",
-    "activity": "动态"
+    "activity": "动态",
+    "addSubIssueInline": "添加子任务"
   },
   "activity": {
     "system": "系统",

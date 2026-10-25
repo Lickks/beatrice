@@ -1,4 +1,7 @@
-/** 子任务列表：按阶段分组（阶段 1、2…，未分阶段的最后），显示每组完成数，可新建子任务。 */
+/**
+ * 子任务列表：按阶段分组（阶段 1、2…，未分阶段的最后），显示每组完成数，可新建子任务。
+ * 还没有子任务时照 Multica 只在描述下放一个「＋ 添加子任务」文字按钮。
+ */
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,13 +21,34 @@ export function SubIssues({ issue, data }: { issue: TeamIssue; data: ChildrenRes
   const total = data.groups.reduce((n, g) => n + g.total, 0);
   const closed = data.groups.reduce((n, g) => n + g.closed, 0);
   const lastStage = [...data.groups].reverse().find((g) => g.stage !== null)?.stage ?? null;
+  const dialog = (
+    <CreateIssueDialog
+      spaceId={issue.space_id}
+      open={creating}
+      onOpenChange={setCreating}
+      defaults={{ parent_id: issue.id, project_id: issue.project_id, stage: lastStage }}
+    />
+  );
+  if (total === 0) {
+    return (
+      <div className="mt-2">
+        <button
+          type="button"
+          className="flex h-7 items-center gap-1 rounded-md px-1 text-13 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          onClick={() => setCreating(true)}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          {t('detail.addSubIssueInline')}
+        </button>
+        {dialog}
+      </div>
+    );
+  }
   return (
     <section aria-label={t('detail.subIssues')} className="mt-6">
       <header className="flex items-center gap-2 pb-1">
         <h2 className="text-sm font-medium">{t('detail.subIssues')}</h2>
-        {total > 0 && (
-          <span className="text-xs text-[var(--text-tertiary)]">{t('detail.progress', { closed, total })}</span>
-        )}
+        <span className="text-xs text-[var(--text-tertiary)]">{t('detail.progress', { closed, total })}</span>
         <span className="flex-1" />
         <button
           type="button"
@@ -55,12 +79,7 @@ export function SubIssues({ issue, data }: { issue: TeamIssue; data: ChildrenRes
           </div>
         </div>
       ))}
-      <CreateIssueDialog
-        spaceId={issue.space_id}
-        open={creating}
-        onOpenChange={setCreating}
-        defaults={{ parent_id: issue.id, project_id: issue.project_id, stage: lastStage }}
-      />
+      {dialog}
     </section>
   );
 }

@@ -10,7 +10,7 @@
  * 文字走 TeamMarkdown。失败运行顶部只放一个错误块（原因、处理建议、重试），事件里同一段报错不再重复。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowDownUp, ChevronDown, ChevronRight, Copy, ListFilter, RotateCcw, ScrollText, Square, X } from 'lucide-react';
+import { AlertCircle, ArrowDownUp, Check, ChevronDown, ChevronRight, Copy, ListFilter, RotateCcw, ScrollText, Square, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -115,7 +115,7 @@ function RunRow({
   return (
     <div className="group py-1.5" data-run-id={run.id} data-run-status={run.status}>
       <div className="flex items-center gap-2 text-xs">
-        <ActorAvatar name={run.employee_name} type="employee" />
+        <ActorAvatar name={run.employee_name} type="employee" id={run.employee_id} working={run.status === 'running'} />
         <span className="min-w-0 flex-1 truncate">
           <span className="font-medium">{run.employee_name}</span>
           <span className="text-[var(--text-secondary)]"> · {t(`trigger.${run.trigger_source}`, { defaultValue: run.trigger_source })}</span>
@@ -261,6 +261,62 @@ export function FailedRunBanner({ runs, onChanged }: { runs: TeamRun[]; onChange
       />
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onChanged} />
     </>
+  );
+}
+
+/**
+ * 属性栏收起时标题下属性条最右边的运行 chip：最近一次运行（有在跑的取在跑的）的状态 · 耗时 · 查看记录，点了打开执行记录；
+ * 失败时红色「运行失败」，旁边「重试」。
+ */
+export function LatestRunChip({ runs, onChanged }: { runs: TeamRun[]; onChanged: () => void }) {
+  const { t } = useTranslation('teamRuns');
+  const { t: tc } = useTranslation();
+  const [transcript, setTranscript] = useState<TeamRun | null>(null);
+  const { error, call } = useRunAction(onChanged);
+  const run = runs.filter(isActiveRun).sort(newestFirstOrder)[0] ?? [...runs].sort(newestFirstOrder)[0];
+  if (!run) return null;
+  const failed = run.status === 'failed';
+  const took = runDuration(run);
+  return (
+    <span
+      className={cn(
+        'flex h-6 min-w-0 shrink items-center rounded-full border px-1 text-xs',
+        failed
+          ? 'border-transparent bg-[var(--error-bg)] text-[var(--error-fg)]'
+          : 'border-[var(--border-default)] text-[var(--text-secondary)]',
+      )}
+      data-latest-run={run.status}
+      title={error ?? undefined}
+    >
+      <button
+        type="button"
+        className="flex min-w-0 items-center gap-1 rounded-full px-1 hover:text-[var(--text-primary)]"
+        onClick={() => setTranscript(run)}
+      >
+        {failed ? (
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+        ) : run.status === 'completed' ? (
+          <Check className="h-3.5 w-3.5 shrink-0 text-[var(--diff-add-fg)]" />
+        ) : run.status === 'running' ? (
+          <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--diff-add-fg)]" aria-hidden />
+        ) : null}
+        <span className="truncate">
+          {failed ? t('failedTag') : t(`status.${run.status}`, { defaultValue: run.status })}
+          {!failed && took != null && ` · ${formatSessionDuration(took, tc)}`}
+          {!failed && ` · ${t('transcript')}`}
+        </span>
+      </button>
+      {failed && (
+        <button
+          type="button"
+          className="flex shrink-0 items-center gap-0.5 rounded-full px-1 hover:underline"
+          onClick={() => void call(`/team/v1/runs/${run.id}/retry`)}
+        >
+          · {t('retry')}
+        </button>
+      )}
+      <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onChanged} />
+    </span>
   );
 }
 
@@ -612,7 +668,7 @@ export function RunTranscriptDialog({
             <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs font-medium', statusTone)} data-status={view.status}>
               {t(`status.${view.status}`, { defaultValue: view.status })}
             </span>
-            <ActorAvatar name={view.employee_name} type="employee" className="h-5 w-5" />
+            <ActorAvatar name={view.employee_name} type="employee" id={view.employee_id} working={view.status === 'running'} className="h-5 w-5" />
             <Dialog.Title aria-label={t('transcriptTitle', { name: view.employee_name })} className="min-w-0 truncate text-sm font-medium">
               {view.employee_name}
               {view.trigger_source && (

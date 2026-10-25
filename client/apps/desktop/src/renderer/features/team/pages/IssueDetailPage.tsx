@@ -2,12 +2,13 @@
  * 任务详情（照 Multica issue-detail）：
  * - 头部：面包屑（[来处 ›] 项目 › 编号）、订阅、置顶、删除。从收件箱 / 我的任务点进来（路由 state.from）时
  *   面包屑前多一个「收件箱」/「我的任务」，点了后退回去（那边从地址恢复选中和页签）
- * - 主栏：「<数字员工> 在工作」状态条、标题（多行自动增高）、最近一次运行失败的红条、描述编辑（revision 冲突时提示）、
- *   子任务（按阶段）、时间线、吸在底部的评论框
- * - 右栏（Multica 顺序）：属性、快捷操作、唤醒、重复、Pull requests、交付物、执行日志、用量、创建者与时间
+ * - 主栏：「<数字员工> 在工作」状态条、标题（多行自动增高）、属性栏收起时的紧凑属性条（状态、优先级、负责人、最近一次运行）、
+ *   最近一次运行失败的红条、描述编辑（和新建任务同一个所见即所得编辑器；revision 冲突时提示）、子任务（按阶段）、
+ *   时间线、吸在底部的评论框
+ * - 右栏（Multica 顺序）：属性、快捷操作、唤醒、重复、合并请求、交付物、执行日志、用量、创建者与时间
  */
 import { ChevronLeft, Pin, PinOff, Trash2 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
@@ -23,7 +24,7 @@ import { CommentComposer } from '../issues/detail/CommentComposer';
 import { DeliverablesSection } from '../issues/detail/DeliverablesSection';
 import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
 import { ExecutionLog, FailedRunBanner, isActiveRun, latestFailedRun } from '../issues/detail/ExecutionLog';
-import { IssueProperties } from '../issues/detail/IssueProperties';
+import { IssueProperties, PropertyStrip } from '../issues/detail/IssueProperties';
 import { SubIssues } from '../issues/detail/SubIssues';
 import { Timeline } from '../issues/detail/Timeline';
 import { useIssueDetail } from '../issues/detail/useIssueDetail';
@@ -37,6 +38,24 @@ import { IssueUsageSection } from '../usage/IssueUsageSection';
 import { PullRequestsSection } from '../vcs/PullRequestsSection';
 import { WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
 import { WAKEUPS_SECTION_ID, WakeupsSection } from '../wakeups/WakeupsSection';
+
+const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
+
+/** 和 TeamPage 收起属性栏的宽度一致：页面窄于它时属性栏收起，标题下改放紧凑属性条 */
+const ASIDE_MIN_PAGE = 760;
+
+/** 量整页（含右栏）的宽度：callback ref 挂在包住 TeamPage 的那层上 */
+function usePageWidth() {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(Number.POSITIVE_INFINITY);
+  useEffect(() => {
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el]);
+  return { ref: setEl, width };
+}
 
 interface PinRow {
   id: string;
@@ -97,6 +116,11 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
   const [editingDesc, setEditingDesc] = useState(false);
   const [desc, setDesc] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const page = usePageWidth();
+  const workingIds = useMemo(
+    () => new Set(detail.runs.filter((r) => r.status === 'running').map((r) => r.employee_id)),
+    [detail.runs],
+  );
 
   useEffect(() => {
     if (issue) setTitle(issue.title);
@@ -169,8 +193,8 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
         <>
           <button
             type="button"
-            // 窄窗口也至少留 6 个字再省略
-            className="min-w-[6em] truncate text-[var(--text-secondary)] hover:underline"
+            // 窄了只截项目名，任务编号永远完整
+            className="min-w-0 truncate text-[var(--text-secondary)] hover:underline"
             title={project.title}
             style={WINDOW_NO_DRAG_STYLE}
             onClick={() => navigate(teamPath(spaceId, `projects/${project.id}`))}
@@ -180,7 +204,7 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
           <span className="text-[var(--text-tertiary)]">›</span>
         </>
       )}
-      <span className="shrink-0">{issue.identifier}</span>
+      <span className="shrink-0 whitespace-nowrap">{issue.identifier}</span>
     </span>
   );
 
@@ -190,6 +214,7 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
         issue={issue}
         parent={parent}
         runFailed={Boolean(latestFailedRun(detail.runs))}
+        working={workingIds}
         onChange={(p, handoff) => void change(p, handoff)}
       />
       <QuickActionsSection spaceId={spaceId} issueId={issue.id} />
@@ -218,154 +243,178 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
   );
 
   return (
-    <TeamPage
-      pane
-      title={breadcrumb}
-      aside={aside}
-      actions={
-        <>
-          <WakeupHeaderChip
-            issueId={issue.id}
-            onOpen={() => document.getElementById(WAKEUPS_SECTION_ID)?.scrollIntoView({ block: 'nearest' })}
-          />
-          <SubscribeButton issueId={issue.id} />
-          <button
-            type="button"
-            aria-label={pinned ? t('detail.unpin') : t('detail.pin')}
-            title={pinned ? t('detail.unpin') : t('detail.pin')}
-            className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
-            onClick={() => void togglePin().catch((e) => setNotice(decodeTeamError(e).message))}
-          >
-            {pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
-          </button>
-          <button
-            type="button"
-            aria-label={t('detail.delete')}
-            title={t('detail.delete')}
-            className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
-            onClick={async () => {
-              const ok = dialog
-                ? await dialog.confirm({
-                    title: t('detail.deleteTitle'),
-                    description: t('detail.deleteDescription'),
-                    confirmText: t('action.delete'),
-                    confirmVariant: 'destructive',
-                  })
-                : true;
-              if (!ok) return;
-              try {
-                await teamApi.del(`/team/v1/issues/${issue.id}`);
-                navigate(teamPath(spaceId, 'issues'));
-              } catch (e) {
-                setNotice(decodeTeamError(e).message);
-              }
-            }}
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
-          {extraActions}
-        </>
-      }
-    >
-      <div className="min-h-full">
-        <div className="mx-auto max-w-3xl px-6 py-4">
-          {(working.length > 0 || queued.length > 0) && (
-            <div
-              className="mb-3 flex items-center gap-2 rounded-md bg-[var(--surface-chip)] px-3 py-1.5 text-xs"
-              role="status"
-              data-working={working.length > 0 || undefined}
+    // 包一层量整页宽度（TeamPage 不往外说属性栏收没收）
+    <div ref={page.ref} className="flex h-full min-w-0 flex-1">
+      <TeamPage
+        pane
+        title={breadcrumb}
+        aside={aside}
+        actions={
+          <>
+            <WakeupHeaderChip
+              issueId={issue.id}
+              onOpen={() => document.getElementById(WAKEUPS_SECTION_ID)?.scrollIntoView({ block: 'nearest' })}
+            />
+            <SubscribeButton issueId={issue.id} working={workingIds} />
+            <button
+              type="button"
+              aria-label={pinned ? t('detail.unpin') : t('detail.pin')}
+              title={pinned ? t('detail.unpin') : t('detail.pin')}
+              className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+              onClick={() => void togglePin().catch((e) => setNotice(decodeTeamError(e).message))}
             >
-              <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--accent-cta-bg)]" aria-hidden />
-              {working.length > 0
-                ? t('detail.working', { names: [...new Set(working.map((r) => r.employee_name))].join('、') })
-                : t('detail.queued', { names: [...new Set(queued.map((r) => r.employee_name))].join('、') })}
-            </div>
-          )}
-          {notice && <p className="mb-2 text-xs text-[var(--error-fg)]">{notice}</p>}
-          {/* 标题随内容自动增高、整段换行（Enter 保存，不插换行） */}
-          <textarea
-            aria-label={t('field.title')}
-            rows={1}
-            className="w-full resize-none bg-transparent text-xl font-semibold outline-none [field-sizing:content]"
-            value={title}
-            onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))}
-            onBlur={saveTitle}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                (e.target as HTMLTextAreaElement).blur();
-              }
-            }}
-          />
-          <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
-          <div className="mt-3">
-            {editingDesc ? (
-              <div className="flex flex-col gap-1">
-                <textarea
-                  autoFocus
-                  aria-label={t('field.description')}
-                  className="min-h-[160px] w-full rounded-md border border-[var(--border-default)] bg-transparent p-2 text-sm outline-none"
-                  value={desc}
-                  onChange={(e) => setDesc(e.target.value)}
-                />
-                <div className="flex justify-end gap-1">
-                  <button type="button" className="h-7 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]" onClick={() => setEditingDesc(false)}>
-                    {t('action.cancel')}
-                  </button>
-                  <button
-                    type="button"
-                    className="h-7 rounded-md bg-[var(--accent-cta-bg)] px-2 text-xs text-[var(--accent-pure-cta-fg)]"
-                    onClick={() => void saveDesc()}
-                  >
-                    {t('action.save')}
-                  </button>
-                </div>
-              </div>
-            ) : (
+              {pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              aria-label={t('detail.delete')}
+              title={t('detail.delete')}
+              className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+              onClick={async () => {
+                const ok = dialog
+                  ? await dialog.confirm({
+                      title: t('detail.deleteTitle'),
+                      description: t('detail.deleteDescription'),
+                      confirmText: t('action.delete'),
+                      confirmVariant: 'destructive',
+                    })
+                  : true;
+                if (!ok) return;
+                try {
+                  await teamApi.del(`/team/v1/issues/${issue.id}`);
+                  navigate(teamPath(spaceId, 'issues'));
+                } catch (e) {
+                  setNotice(decodeTeamError(e).message);
+                }
+              }}
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+            {extraActions}
+          </>
+        }
+      >
+        <div className="min-h-full">
+          <div className="mx-auto max-w-3xl px-6 py-4">
+            {(working.length > 0 || queued.length > 0) && (
               <div
-                role="button"
-                tabIndex={0}
-                aria-label={t('detail.editDescription')}
-                className="block w-full cursor-text rounded-md p-1 text-left hover:bg-[var(--surface-hover-soft)]"
-                onClick={(e) => {
-                  // 点链接 / 提及，或刚拖选完文字（要批注）时不进编辑
-                  if ((e.target as HTMLElement).closest('a, [role="link"]') || window.getSelection()?.toString().trim()) return;
-                  setDesc(issue.description);
-                  setEditingDesc(true);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && e.target === e.currentTarget) {
-                    setDesc(issue.description);
-                    setEditingDesc(true);
-                  }
-                }}
+                className="mb-3 flex items-center gap-2 rounded-md bg-[var(--surface-chip)] px-3 py-1.5 text-xs"
+                role="status"
+                data-working={working.length > 0 || undefined}
               >
-                {issue.description ? (
-                  <AnnotatableDescription issue={issue} />
-                ) : (
-                  <span className="text-sm text-[var(--text-tertiary)]">{t('create.descriptionPlaceholder')}</span>
-                )}
+                <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--accent-cta-bg)]" aria-hidden />
+                {working.length > 0
+                  ? t('detail.working', { names: [...new Set(working.map((r) => r.employee_name))].join('、') })
+                  : t('detail.queued', { names: [...new Set(queued.map((r) => r.employee_name))].join('、') })}
               </div>
             )}
-          </div>
-          <SubIssues issue={issue} data={detail.children} />
-          <section className="mt-8" aria-label={t('detail.activity')}>
-            <h2 className="mb-2 text-sm font-medium">{t('detail.activity')}</h2>
-            <Timeline
-              issue={issue}
-              entries={detail.entries}
-              runs={detail.runs}
-              supplements={detail.supplements}
-              onChanged={detail.loadTimeline}
+            {notice && <p className="mb-2 text-xs text-[var(--error-fg)]">{notice}</p>}
+            {/* 标题随内容自动增高、整段换行（Enter 保存，不插换行） */}
+            <textarea
+              aria-label={t('field.title')}
+              rows={1}
+              className="w-full resize-none bg-transparent text-xl font-semibold outline-none [field-sizing:content]"
+              value={title}
+              onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))}
+              onBlur={saveTitle}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  (e.target as HTMLTextAreaElement).blur();
+                }
+              }}
             />
-          </section>
-          {/* 评论框吸在中栏底部（照 Multica），长时间线里不用先滚到底再写 */}
-          <div className="sticky bottom-0 z-10 pb-4 pt-3">
-            <CommentComposer issue={issue} runs={detail.runs} onSent={detail.loadTimeline} />
+            {page.width < ASIDE_MIN_PAGE && (
+              <PropertyStrip issue={issue} runs={detail.runs} onChange={(p, handoff) => void change(p, handoff)} onRunsChanged={detail.loadRuns} />
+            )}
+            <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
+            <div className="mt-3">
+              {editingDesc ? (
+                <div className="flex flex-col gap-1">
+                  {/* 和新建任务的描述同一个所见即所得编辑器；Ctrl/Cmd+Enter 保存，Esc 取消 */}
+                  <div className="rounded-md border border-[var(--border-default)] bg-[var(--chat-input-bg)] focus-within:border-[var(--chat-input-border-focus)]">
+                    <Suspense fallback={<div className="min-h-[160px]" />}>
+                      <CommentEditor
+                        lists
+                        autoFocus
+                        initial={desc}
+                        label={t('field.description')}
+                        className="max-h-[60vh] min-h-[160px] overflow-y-auto p-2"
+                        onChange={setDesc}
+                        onTrigger={() => {}}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                            void saveDesc();
+                            return true;
+                          }
+                          if (e.key === 'Escape') {
+                            setEditingDesc(false);
+                            return true;
+                          }
+                          return false;
+                        }}
+                      />
+                    </Suspense>
+                  </div>
+                  <div className="flex justify-end gap-1">
+                    <button type="button" className="h-7 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]" onClick={() => setEditingDesc(false)}>
+                      {t('action.cancel')}
+                    </button>
+                    <button
+                      type="button"
+                      className="h-7 rounded-md bg-[var(--accent-cta-bg)] px-2 text-xs text-[var(--accent-pure-cta-fg)]"
+                      onClick={() => void saveDesc()}
+                    >
+                      {t('action.save')}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  role="button"
+                  tabIndex={0}
+                  aria-label={t('detail.editDescription')}
+                  className="block w-full cursor-text rounded-md p-1 text-left hover:bg-[var(--surface-hover-soft)]"
+                  onClick={(e) => {
+                    // 点链接 / 提及，或刚拖选完文字（要批注）时不进编辑
+                    if ((e.target as HTMLElement).closest('a, [role="link"]') || window.getSelection()?.toString().trim()) return;
+                    setDesc(issue.description);
+                    setEditingDesc(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && e.target === e.currentTarget) {
+                      setDesc(issue.description);
+                      setEditingDesc(true);
+                    }
+                  }}
+                >
+                  {issue.description ? (
+                    <AnnotatableDescription issue={issue} />
+                  ) : (
+                    <span className="text-sm text-[var(--text-tertiary)]">{t('create.descriptionPlaceholder')}</span>
+                  )}
+                </div>
+              )}
+            </div>
+            <SubIssues issue={issue} data={detail.children} />
+            <section className="mt-8" aria-label={t('detail.activity')}>
+              <h2 className="mb-2 text-sm font-medium">{t('detail.activity')}</h2>
+              <Timeline
+                issue={issue}
+                entries={detail.entries}
+                runs={detail.runs}
+                supplements={detail.supplements}
+                onChanged={detail.loadTimeline}
+              />
+            </section>
+            {/* 评论框吸在中栏底部（照 Multica），长时间线里不用先滚到底再写 */}
+            <div className="sticky bottom-0 z-10 pb-4 pt-3">
+              <CommentComposer issue={issue} runs={detail.runs} onSent={detail.loadTimeline} />
+            </div>
           </div>
         </div>
-      </div>
-    </TeamPage>
+      </TeamPage>
+    </div>
   );
 }
 

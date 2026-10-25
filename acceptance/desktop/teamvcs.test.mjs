@@ -62,7 +62,7 @@ test(acc.case('D-238', '设置·代码：合并后状态与自动关联开关；
 
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token, body: { title: 'acc-mr' } });
   await go(page, `#/team/${space.id}/issues/${issue.id}`);
-  const section = page.getByRole('region', { name: 'Pull requests', exact: true });
+  const section = page.getByRole('region', { name: '合并请求', exact: true });
   await section.getByText('还没有关联的合并请求。', { exact: true }).waitFor();
   await press(section.getByRole('button', { name: '关联 MR', exact: true }));
   await page.getByPlaceholder('粘贴 GitLab MR 链接').fill('http://gitlab.acc/acc/app/-/merge_requests/1');

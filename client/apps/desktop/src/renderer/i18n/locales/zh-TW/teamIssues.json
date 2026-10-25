@@ -52,7 +52,8 @@
   },
   "label": {
     "create": "新建標籤「{{name}}」",
-    "none": "無標籤"
+    "none": "無標籤",
+    "showLess": "收起"
   },
   "project": {
     "none": "無項目"
@@ -183,7 +184,8 @@
     "working": "{{names}} 在工作",
     "queued": "{{names}} 排隊中",
     "editDescription": "編輯描述",
-    "activity": "動態"
+    "activity": "動態",
+    "addSubIssueInline": "新增子任務"
   },
   "activity": {
     "system": "系統",

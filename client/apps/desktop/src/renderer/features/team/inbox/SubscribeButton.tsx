@@ -2,9 +2,11 @@
  * 任务详情头部的订阅控件（照 Multica issue-detail 订阅区）：订阅 / 取消订阅（有子任务时可选「连同子任务」），
  * 订阅者头像组，点开可勾选成员与数字员工的订阅。订阅者列表没取到之前不显示按钮，免得点出反效果。
  *
- *   <SubscribeButton issueId={issue.id} />
+ * 头像和任务详情其他地方同一个 ActorAvatar（数字员工用员工头像，`working` 里的加绿点）。
+ *
+ *   <SubscribeButton issueId={issue.id} working={runningEmployeeIds} />
  */
-import { Check, Users } from 'lucide-react';
+import { Bell, BellOff, Check, Users } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -18,7 +20,7 @@ import { teamApi } from '../api';
 import { useTeamEvents } from '../events';
 import { useTeamSpaceId } from '../nav';
 import { useSpace } from '../spaces/useSpace';
-import { ActorAvatar } from './ActorAvatar';
+import { ActorAvatar } from '../issues/pickers';
 
 export interface IssueSubscriber {
   issue_id: string;
@@ -36,9 +38,20 @@ interface EmployeeLite {
 }
 
 const ACTION_CLASS =
-  'h-6 rounded-md border border-[var(--border-default)] px-2 text-12 text-muted-foreground transition-colors hover:bg-sidebar-item-hover hover:text-foreground disabled:opacity-50';
+  'flex h-6 items-center rounded-md border border-[var(--border-default)] px-2 text-12 text-muted-foreground transition-colors hover:bg-sidebar-item-hover hover:text-foreground disabled:opacity-50 max-[900px]:px-1.5';
 
-export function SubscribeButton({ issueId }: { issueId: string }) {
+/** 窗口窄于 900 时收成图标（顶栏给面包屑里的任务编号让位） */
+function ActionLabel({ text, subscribed }: { text: string; subscribed: boolean }) {
+  const Icon = subscribed ? BellOff : Bell;
+  return (
+    <>
+      <span className="max-[900px]:hidden">{text}</span>
+      <Icon size={13} className="hidden max-[900px]:block" aria-hidden />
+    </>
+  );
+}
+
+export function SubscribeButton({ issueId, working }: { issueId: string; working?: Set<string> }) {
   const { t } = useTranslation('teamInbox');
   const spaceId = useTeamSpaceId();
   const { members, myId } = useSpace(spaceId);
@@ -113,7 +126,7 @@ export function SubscribeButton({ issueId }: { issueId: string }) {
         >
           {on && <Check size={11} strokeWidth={3} />}
         </span>
-        <ActorAvatar type={type} name={name} size="sm" />
+        <ActorAvatar type={type} id={id} name={name} working={working?.has(id)} className="h-5 w-5 text-10" />
         <span className="min-w-0 flex-1 truncate">{name}</span>
       </button>
     );
@@ -127,15 +140,23 @@ export function SubscribeButton({ issueId }: { issueId: string }) {
             type="button"
             className={ACTION_CLASS}
             disabled={pending || !myId}
+            aria-label={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
+            title={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
             onClick={() => void call(isSubscribed ? 'unsubscribe' : 'subscribe')}
           >
-            {isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
+            <ActionLabel text={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')} subscribed={isSubscribed} />
           </button>
         ) : (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" className={ACTION_CLASS} disabled={pending || !myId}>
-                {t('subscribe.unsubscribe')}
+              <button
+                type="button"
+                className={ACTION_CLASS}
+                disabled={pending || !myId}
+                aria-label={t('subscribe.unsubscribe')}
+                title={t('subscribe.unsubscribe')}
+              >
+                <ActionLabel text={t('subscribe.unsubscribe')} subscribed />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
@@ -160,8 +181,10 @@ export function SubscribeButton({ issueId }: { issueId: string }) {
                   <ActorAvatar
                     key={s.user_id}
                     type={s.user_type}
+                    id={s.user_id}
                     name={s.name}
-                    className="ring-2 ring-[var(--surface-elevated,var(--background))]"
+                    working={working?.has(s.user_id)}
+                    className="h-6 w-6 text-11 ring-2 ring-[var(--surface-elevated,var(--background))]"
                   />
                 ))}
                 {subscribers.length > 4 && (

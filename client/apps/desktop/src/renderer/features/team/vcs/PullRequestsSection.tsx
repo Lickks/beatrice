@@ -1,5 +1,5 @@
 /**
- * 任务侧栏「Pull requests」区（照 Multica pull-requests-section / pull-request-list）：关联的 GitLab MR，
+ * 任务侧栏「合并请求」区（照 Multica pull-requests-section / pull-request-list）：关联的 GitLab MR，
  * 合并后会把任务改成什么，以及两个例外——粘贴 MR 链接手动关联、此任务合并后不改状态。
  * 行上 ⋯ 移除关联（之后不再自动关联回来）。收到本任务相关的 `pull_request:*`、本任务的 `issue:updated` 或
  * `reset` 时重取。
