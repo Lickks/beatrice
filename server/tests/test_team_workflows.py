@@ -183,6 +183,22 @@ def test_workflow_crud_and_default() -> None:
     assert flows["Delivery"]["project_ids"] == [project]
 
 
+def test_duplicate_default_rows_collapse_to_the_oldest() -> None:
+    """两个请求同时第一次用到 Default 时可能各存一行：列表只留最早的那行，项目算在它名下，多余的那行被删掉。"""
+    e = Env()
+    project = e.project()
+    (first,) = e.req("GET", f"/spaces/{e.space}/workflows")["workflows"]
+    with e.h.ctx.session() as s:
+        row = s.get(tm.TeamWorkflow, first["id"])
+        s.add(tm.TeamWorkflow(id="twf_dup", space_id=e.space, name="Default", description="",
+                              initial_status_key=row.initial_status_key, steps_json=row.steps_json, is_default=True,
+                              created_at="9999-01-01T00:00:00Z", updated_at="9999-01-01T00:00:00Z"))
+    defaults = [w for w in e.req("GET", f"/spaces/{e.space}/workflows")["workflows"] if w["is_default"]]
+    assert [(w["id"], w["project_ids"]) for w in defaults] == [(first["id"], [project])]
+    with e.h.ctx.session() as s:
+        assert s.get(tm.TeamWorkflow, "twf_dup") is None
+
+
 def test_project_switch_mapping_and_edit_mapping() -> None:
     e = Env()
     wf = e.workflow([{"status_key": "in_progress"}], name="Lean")
