@@ -1,6 +1,7 @@
 /**
  * Team 用量 / 设置里的下拉：照 Solo 设置「显示语言」那套 Radix Select 写法（胶囊触发器、圆角浮层、勾选标记），
- * 不用原生 <select>。选项文字过长时在触发器和浮层里都截断，悬停看全称。
+ * 不用原生 <select>。浮层宽取 max(触发器宽, 240px)、最多 360px；选项和触发器里的已选项都单行截断，悬停看全称。
+ * Radix 的 ItemText 会吞掉 className，截断要套在外层 span 上。
  */
 import * as Select from '@radix-ui/react-select';
 import { Check, ChevronDown } from 'lucide-react';
@@ -40,8 +41,10 @@ export function TeamSelect<V extends string>({
         'data-[state=checked]:bg-[var(--settings-menu-bg-selected)] data-[state=checked]:text-[var(--settings-menu-text-selected)]',
       )}
     >
-      <Select.ItemText className="min-w-0 truncate">{o.label}</Select.ItemText>
-      <Select.ItemIndicator>
+      <span className="min-w-0 flex-1 truncate">
+        <Select.ItemText>{o.label}</Select.ItemText>
+      </span>
+      <Select.ItemIndicator className="shrink-0">
         <Check size={16} className="shrink-0 text-[var(--settings-theme-icon-active)]" />
       </Select.ItemIndicator>
     </Select.Item>
@@ -60,7 +63,7 @@ export function TeamSelect<V extends string>({
           className,
         )}
       >
-        <span className="min-w-0 truncate text-left">
+        <span className="min-w-0 flex-1 truncate text-left">
           <Select.Value />
         </span>
         <Select.Icon asChild>
@@ -74,7 +77,7 @@ export function TeamSelect<V extends string>({
           align="end"
           sideOffset={6}
           className={cn(
-            'z-[10010] max-h-[18rem] w-[var(--radix-select-trigger-width)] min-w-[200px] max-w-[320px] overflow-y-auto rounded-xl p-2',
+            'z-[10010] max-h-[18rem] w-[max(var(--radix-select-trigger-width),240px)] max-w-[360px] overflow-y-auto rounded-xl p-2',
             'border border-[var(--settings-input-border)] bg-[var(--settings-theme-card-bg)] shadow-[var(--shadow-menu)]',
           )}
         >

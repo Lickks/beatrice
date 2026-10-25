@@ -6,6 +6,8 @@ import type { TFunction } from 'i18next';
 
 import { formatCompactTokens, formatUsd } from '@/lib/usageFormat';
 
+import type { TeamRun } from '../issues/types';
+
 export const RESTRICTED = '__restricted__';
 export const TIME_RANGES = [1, 7, 30, 90, 180] as const;
 export type TimeRange = (typeof TIME_RANGES)[number];
@@ -63,6 +65,14 @@ export interface RunUsage {
   cache_creation_tokens: number;
 }
 
+/** 用量页「错误」下钻：失败的运行（运行视图 + 任务编号 / 标题 + 归类后的原因，口径同 failures 两张表） */
+export type FailedRun = TeamRun & {
+  chat_id?: string | null;
+  reason: string;
+  issue_identifier: string | null;
+  issue_title: string | null;
+};
+
 export interface IssueUsage {
   issue_id: string;
   totals: UsageTotals & { all_run_count: number };
@@ -92,12 +102,13 @@ export const totalTokens = (u: Pick<UsageTotals, 'input_tokens' | 'output_tokens
 export const fmtCost = (n: number) => formatUsd(n);
 export const fmtTokens = (n: number) => formatCompactTokens(n);
 
-/** 1h 5m / 12m / 不到 1 分钟 */
+/** 「1 小时 5 分钟」「12 分钟」「<1 分钟」；0 写「—」（同 Solo 用量历史的零值）。 */
 export function fmtDuration(t: TFunction, seconds: number): string {
-  if (seconds < 60) return seconds > 0 ? t('duration.lessThanMinute') : '0m';
+  if (!(seconds > 0)) return '—';
+  if (seconds < 60) return t('duration.lessThanMinute');
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
-  return h ? `${h}h ${m}m` : `${m}m`;
+  return h ? t('duration.hoursMinutes', { h, m }) : t('duration.minutes', { m });
 }
 
 export function sumTotals(rows: UsageTotals[]): UsageTotals {

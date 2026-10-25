@@ -12,6 +12,9 @@ Multica 在客户端算，我们在服务端算好下发），表里没有的模
 - ``GET /team/v1/spaces/{id}/usage/by-employee?…``        按数字员工排行
 - ``GET /team/v1/spaces/{id}/usage/failures/daily?…``     按天 × 结果（``status`` + ``failure_reason``）
 - ``GET /team/v1/spaces/{id}/usage/failures/by-employee?…`` 按数字员工 × 结果
+- ``GET /team/v1/spaces/{id}/usage/failures/runs?…``        失败的运行（最新在前，最多 200 条）：运行视图 + 任务编号、标题、
+  归类后的 ``reason``（同上两张表的口径），用量页「错误」点原因 / 数字员工时列出来。查看者看不见的数字员工、
+  别人的私聊运行不列
 
 ``days`` 默认 30、最多 365。按员工的两张表里，查看者看不见的数字员工（私有、不在名单）合并成
 ``employee_id = "__restricted__"`` 一行（照 Multica ``__restricted_agents__``）：不丢行，排行加起来仍等于总数。
@@ -42,6 +45,7 @@ from awb_cp.team.core import (
     user_dependency,
 )
 from awb_cp.team.pricing import price, run_cost
+from awb_cp.team.runs import run_view
 
 RESTRICTED = "__restricted__"
 TERMINAL = ("completed", "failed", "cancelled")
@@ -202,6 +206,26 @@ def failures_by_employee(session: Session, runs: list[tm.TeamRun], space_id: str
     return rows
 
 
+FAILED_RUNS_LIMIT = 200
+
+
+def failed_runs(session: Session, runs: list[tm.TeamRun], space_id: str, user_id: str) -> list[dict[str, Any]]:
+    failed = [r for r in runs if r.status == "failed"]
+    hidden = restricted_ids(session, space_id, user_id, (r.employee_id for r in failed))
+    chats = {r.chat_id for r in failed if r.chat_id}
+    mine = set(session.scalars(select(tm.TeamChat.id).where(tm.TeamChat.id.in_(chats), tm.TeamChat.user_id == user_id))) if chats else set()
+    shown = [r for r in failed if r.employee_id not in hidden and (not r.chat_id or r.chat_id in mine)]
+    shown.sort(key=lambda r: (_ended_at(r), r.id), reverse=True)
+    space = session.get(tm.TeamSpace, space_id)
+    rows = []
+    for run in shown[:FAILED_RUNS_LIMIT]:
+        issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
+        rows.append({**run_view(session, run), "reason": _outcome(run)[1],
+                     "issue_identifier": f"{space.issue_prefix}-{issue.number}" if issue and space else None,
+                     "issue_title": issue.title if issue else None})
+    return rows
+
+
 def unpriced_models(runs: Iterable[tm.TeamRun]) -> list[str]:
     return sorted({r.model for r in runs if r.model and price(r.model) is None
                    and any(getattr(r, f) for f in TOKEN_FIELDS)})
@@ -266,3 +290,4 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     space_route("by-employee", lambda s, runs, sid, uid, zone: by_employee(s, runs, sid, uid))
     space_route("failures/daily", lambda s, runs, sid, uid, zone: failures_daily(runs, zone))
     space_route("failures/by-employee", lambda s, runs, sid, uid, zone: failures_by_employee(s, runs, sid, uid))
+    space_route("failures/runs", lambda s, runs, sid, uid, zone: failed_runs(s, runs, sid, uid))

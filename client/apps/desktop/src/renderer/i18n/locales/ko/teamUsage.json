@@ -4,7 +4,8 @@
     "refresh": "Refresh",
     "range": "Time range",
     "project": "Project",
-    "allProjects": "All projects"
+    "allProjects": "All projects",
+    "clearProject": "프로젝트 필터 지우기"
   },
   "tabs": {
     "usage": "Usage",
@@ -48,11 +49,15 @@
     "restrictedHint": "Private employees you can't see are combined into one row so the totals still add up.",
     "deleted": "Deleted employee",
     "archived": "Archived",
-    "failed": "Failed"
+    "failed": "Failed",
+    "openEmployee": "AI 직원 상세 열기"
   },
   "empty": {
     "title": "No usage yet",
-    "body": "Cost, tokens and run time appear here once digital employees finish runs in this team space."
+    "body": "Cost, tokens and run time appear here once digital employees finish runs in this team space.",
+    "projectTitle": "선택한 기간에 이 프로젝트의 실행이 없습니다",
+    "projectBody": "기간을 바꾸거나 '전체 프로젝트'로 돌아가 전체 사용량을 확인하세요.",
+    "showAll": "전체 프로젝트 보기"
   },
   "errors": {
     "failed": "Failed runs · {{count}}d",
@@ -66,10 +71,20 @@
     "colFailed": "Failed",
     "colRuns": "Runs",
     "colRunsHint": "Finished runs in this period",
-    "openEmployee": "Open the employee to see its runs"
+    "pickHint": "원인이나 AI 직원 행을 클릭하면 아래에 실패한 실행이 표시됩니다.",
+    "showRuns": "실패한 실행 보기",
+    "runsTitle": "실패한 실행 · {{filter}}",
+    "closeRuns": "실패한 실행 닫기",
+    "runsHidden": "볼 수 없는 AI 직원이나 다른 사람의 대화에 속한 실행 {{count}}개는 표시하지 않았습니다.",
+    "runsEmpty": "이 실패한 실행은 모두 볼 수 없습니다(비공개 AI 직원 또는 다른 사람의 대화).",
+    "noIssue": "작업 밖의 실행",
+    "openRun": "작업 열기",
+    "transcript": "실행 기록"
   },
   "duration": {
-    "lessThanMinute": "<1m"
+    "lessThanMinute": "1분 미만",
+    "minutes": "{{m}}분",
+    "hoursMinutes": "{{h}}시간 {{m}}분"
   },
   "status": {
     "completed": "Completed",

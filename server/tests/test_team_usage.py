@@ -154,6 +154,41 @@ def test_failures_daily_classifies_outcomes() -> None:
         ("cancelled", "cancelled", 1)}
 
 
+def test_failed_runs_list_for_drilldown() -> None:
+    """「错误」页签点原因 / 数字员工时列的失败运行：最新在前、带任务编号和归类后的原因；看不见的员工、别人的私聊不列。"""
+    e = Env()
+    emp = e.employee(name="Bot")
+    secret = e.employee(e.alice, access="private", name="Secret")
+    project = e.project()
+    in_project, other = e.issue(project), e.issue()
+    e.run(emp, in_project)
+    old = e.run(emp, in_project, status="failed", reason="environment_prepare_failed", ago=timedelta(hours=3))
+    new = e.run(emp, other, status="failed", ago=timedelta(hours=1))
+    hidden = e.run(secret, other, status="failed", reason="agent_error.timeout")
+    e.run(emp, other, status="failed", ago=timedelta(days=40))
+    with e.h.ctx.session() as s:
+        for cid, owner in (("chat_alice", e.alice), ("chat_bob", e.bob)):
+            s.add(tm.TeamChat(id=cid, space_id=e.space, employee_id=emp, user_id=owner["id"], created_at=iso(), updated_at=iso()))
+    alice_chat, bob_chat = e.run(emp, None, status="failed"), e.run(emp, None, status="failed")
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, alice_chat).chat_id = "chat_alice"
+        s.get(tm.TeamRun, bob_chat).chat_id = "chat_bob"
+
+    rows = e.call("GET", f"/spaces/{e.space}/usage/failures/runs")
+    assert {r["id"] for r in rows} == {old, new, hidden, alice_chat}
+    by_id = {r["id"]: r for r in rows}
+    assert (by_id[new]["reason"], by_id[new]["failure_reason"]) == ("unclassified", None)
+    assert by_id[old]["reason"] == "environment_prepare_failed"
+    assert by_id[old]["issue_identifier"].endswith("-1") and by_id[old]["issue_title"] == "T"
+    assert by_id[alice_chat]["issue_identifier"] is None
+    assert [r["id"] for r in rows].index(new) < [r["id"] for r in rows].index(old)
+    # 普通成员看不到私有员工的运行，也看不到别人的私聊
+    assert {r["id"] for r in e.call("GET", f"/spaces/{e.space}/usage/failures/runs", e.bob)} == {old, new, bob_chat}
+    # 跟其余几张表一样按项目筛
+    assert [r["id"] for r in e.call("GET", f"/spaces/{e.space}/usage/failures/runs", params={"project_id": project})] == [old]
+    assert e.raw("GET", f"/spaces/{e.space}/usage/failures/runs", e.outsider).status_code in (403, 404)
+
+
 def test_employee_usage_visibility() -> None:
     e = Env()
     emp = e.employee(name="Bot")

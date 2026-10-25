@@ -4,7 +4,8 @@
     "refresh": "刷新",
     "range": "時間範圍",
     "project": "項目",
-    "allProjects": "全部項目"
+    "allProjects": "全部項目",
+    "clearProject": "清除專案篩選，看全部專案"
   },
   "tabs": {
     "usage": "用量",
@@ -48,11 +49,15 @@
     "restrictedHint": "你看不到的私有數字員工合並成一行，排行加起來仍等於總數。",
     "deleted": "已刪除的數字員工",
     "archived": "已歸檔",
-    "failed": "失敗"
+    "failed": "失敗",
+    "openEmployee": "打開數位員工詳情"
   },
   "empty": {
     "title": "還沒有用量",
-    "body": "數字員工在這個團隊空間裡跑完運行後，費用、Tokens 和運行時長會顯示在這裡。"
+    "body": "數字員工在這個團隊空間裡跑完運行後，費用、Tokens 和運行時長會顯示在這裡。",
+    "projectTitle": "這個專案在所選時間內沒有執行",
+    "projectBody": "換個時間範圍，或回到「全部專案」看整個團隊空間的用量。",
+    "showAll": "看全部專案"
   },
   "errors": {
     "failed": "失敗運行 · {{count}} 天",
@@ -66,10 +71,20 @@
     "colFailed": "失敗",
     "colRuns": "運行",
     "colRunsHint": "這段時間已結束的運行數",
-    "openEmployee": "打開數字員工，查看它的運行記錄"
+    "pickHint": "點一行原因或數位員工，在下面列出對應的失敗執行。",
+    "showRuns": "列出這些失敗的執行",
+    "runsTitle": "失敗的執行 · {{filter}}",
+    "closeRuns": "收起失敗的執行",
+    "runsHidden": "另有 {{count}} 次執行屬於你看不到的數位員工或別人的對話，沒有列出。",
+    "runsEmpty": "這些失敗的執行你都看不到（屬於私有數位員工或別人的對話）。",
+    "noIssue": "不在任務上的執行",
+    "openRun": "打開任務",
+    "transcript": "執行記錄"
   },
   "duration": {
-    "lessThanMinute": "不到 1 分鐘"
+    "lessThanMinute": "<1 分鐘",
+    "minutes": "{{m}} 分鐘",
+    "hoursMinutes": "{{h}} 小時 {{m}} 分鐘"
   },
   "status": {
     "completed": "已完成",

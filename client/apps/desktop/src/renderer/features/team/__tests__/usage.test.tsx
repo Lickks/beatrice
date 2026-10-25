@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn() }));
@@ -13,12 +13,16 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
+vi.mock('../issues/detail/ExecutionLog', () => ({
+  RunTranscriptDialog: ({ run }: { run: { id: string } | null }) => (run ? <div role="dialog">transcript {run.id}</div> : null),
+}));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
 import { UsagePage } from '../pages/UsagePage';
+import { TeamSelect } from '../pages/settings/TeamSelect';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
 import { IssueUsageSection } from '../usage/IssueUsageSection';
-import { bucketize, dayKeys, RESTRICTED } from '../usage/model';
+import { bucketize, dayKeys, fmtDuration, RESTRICTED } from '../usage/model';
 
 class ResizeObserverStub {
   observe() {}
@@ -49,6 +53,36 @@ describe('usage model', () => {
     expect([keys[0], keys[13]]).toEqual(['2026-10-11', '2026-10-24']);
     const weekly = bucketize(keys, (k) => (k === '2026-10-24' ? 5 : 1), 'weekly');
     expect(weekly.map((b) => [b.key, b.value])).toEqual([['2026-10-11', 7], ['2026-10-18', 11]]);
+  });
+});
+
+describe('usage formats', () => {
+  it('writes durations in words and a dash for zero', () => {
+    const t = ((k: string, o?: Record<string, unknown>) => (o ? `${k}${JSON.stringify(o)}` : k)) as never;
+    expect(fmtDuration(t, 0)).toBe('—');
+    expect(fmtDuration(t, 30)).toBe('duration.lessThanMinute');
+    expect(fmtDuration(t, 150)).toBe('duration.minutes{"m":2}');
+    expect(fmtDuration(t, 3900)).toBe('duration.hoursMinutes{"h":1,"m":5}');
+  });
+});
+
+describe('TeamSelect', () => {
+  it('keeps a very long option on one line and the panel at least 240px wide', async () => {
+    const long = 'acc-ux-超长项目名用来检查项目列表、侧栏、任务详情里的项目选择器怎么截断 A very long project title for truncation checks';
+    render(
+      <TeamSelect size="sm" className="w-[180px]" ariaLabel="pick" value="a" onValueChange={() => {}}
+        options={[{ value: 'a', label: '全部' }, { value: 'long', label: long }]} />,
+    );
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'pick' }), { key: 'ArrowDown', code: 'ArrowDown' });
+    const option = await screen.findByRole('option', { name: long });
+    expect(option.getAttribute('title')).toBe(long);
+    // 选项文字套在单行截断的 span 里（Radix ItemText 自己不收 className）
+    const text = within(option).getByText(long);
+    expect(text.parentElement?.className).toContain('truncate');
+    expect(option.className).toContain('h-9');
+    const panel = option.closest('[data-radix-popper-content-wrapper] > *') ?? option.closest('[role="listbox"]')?.parentElement;
+    expect(panel?.className).toContain('w-[max(var(--radix-select-trigger-width),240px)]');
+    expect(panel?.className).toContain('max-w-[360px]');
   });
 });
 
@@ -96,6 +130,11 @@ describe('UsagePage', () => {
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'page.project' }), { key: 'ArrowDown', code: 'ArrowDown' });
     fireEvent.click(await screen.findByRole('option', { name: 'Chip' }));
     await waitFor(() => expect(api.get.mock.calls.some(([p]) => String(p).includes('project_id=p1'))).toBe(true));
+    // 选了项目旁边有「×」，点了回到全部项目
+    api.get.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'page.clearProject' }));
+    await waitFor(() => expect(api.get.mock.calls.some(([p]) => String(p).includes('usage/daily') && !String(p).includes('project_id'))).toBe(true));
+    expect(screen.queryByRole('button', { name: 'page.clearProject' })).toBeNull();
 
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.errors' }));
     const reasons = await screen.findByRole('region', { name: 'errors.byReason' });
@@ -115,6 +154,106 @@ describe('UsagePage unpriced', () => {
     expect(screen.getByText('kpi.unpricedHint')).toBeTruthy();
     expect(screen.queryByText('$0.00')).toBeNull();
     expect(screen.getByRole('radio', { name: 'trend.tokens' }).getAttribute('aria-checked')).toBe('true');
+  });
+});
+
+describe('UsagePage project filter', () => {
+  it('says the project has no runs and offers all projects', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1/projects') return [{ id: 'p1', title: 'Quiet' }];
+      if (path.startsWith('/team/v1/spaces/s1/usage/daily') && !path.includes('project_id')) return [{ date: today, ...totals({ input_tokens: 10, run_count: 1 }) }];
+      return [];
+    });
+    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    await screen.findByText('kpi.unpriced');
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'page.project' }), { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Quiet' }));
+    expect(await screen.findByText('empty.projectTitle')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'empty.showAll' }));
+    expect(await screen.findByText('kpi.unpriced')).toBeTruthy();
+  });
+
+  it('never shows $0.00 when nothing is priced, even without tokens', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ run_count: 2, failed_count: 2 }) }];
+      if (path.startsWith('/team/v1/spaces/s1/usage/by-employee')) return [
+        { employee_id: 'e1', name: 'Coder', avatar: '', archived: false, ...totals({ run_count: 2, failed_count: 2 }) },
+      ];
+      return [];
+    });
+    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    await screen.findByText('Coder');
+    expect(screen.queryByText('$0.00')).toBeNull();
+    expect(screen.queryByText('kpi.unpriced')).toBeNull();
+  });
+});
+
+describe('UsagePage drill-down', () => {
+  it('opens the employee from the leaderboard and lists failed runs for a reason', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ input_tokens: 100, run_count: 3, failed_count: 2 }) }];
+      if (path.startsWith('/team/v1/spaces/s1/usage/by-employee')) return [
+        { employee_id: 'e1', name: 'Coder', avatar: '', archived: false, ...totals({ input_tokens: 100, run_count: 3, failed_count: 2 }) },
+      ];
+      if (path.startsWith('/team/v1/spaces/s1/usage/failures/daily')) return [
+        { date: today, status: 'completed', failure_reason: '', run_count: 1 },
+        { date: today, status: 'failed', failure_reason: 'environment_prepare_failed', run_count: 2 },
+      ];
+      if (path.startsWith('/team/v1/spaces/s1/usage/failures/by-employee')) return [
+        { employee_id: 'e1', name: 'Coder', status: 'failed', failure_reason: 'environment_prepare_failed', run_count: 2 },
+      ];
+      if (path.startsWith('/team/v1/spaces/s1/usage/failures/runs')) return [
+        { id: 'r1', employee_id: 'e1', employee_name: 'Coder', issue_id: 'i1', issue_identifier: 'UX-7', issue_title: 'Broken repo',
+          reason: 'environment_prepare_failed', status: 'failed', created_at: '2026-10-20T00:00:00Z', completed_at: '2026-10-20T00:01:00Z' },
+      ];
+      if (path.startsWith('/team/v1/runs/')) return [];
+      return [];
+    });
+    const { container } = render(
+      <MemoryRouter initialEntries={['/team/s1/usage']}>
+        <Routes>
+          <Route path="/team/:spaceId/usage" element={<UsagePage />} />
+          <Route path="/team/:spaceId/issues/:issueId" element={<p>issue page</p>} />
+          <Route path="/team/:spaceId/employees/:employeeId" element={<p>employee page</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const board = await screen.findByRole('region', { name: 'leaderboard.title' });
+    expect(within(board).getAllByRole('row')[1].getAttribute('title')).toBe('leaderboard.openEmployee');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.errors' }));
+    const reasons = await screen.findByRole('region', { name: 'errors.byReason' });
+    fireEvent.click(within(reasons).getAllByRole('row')[1]);
+    const runs = await screen.findByRole('region', { name: /errors.runsTitle/ });
+    expect(runs.textContent).toContain('UX-7');
+    expect(runs.textContent).toContain('Broken repo');
+    // 两次失败只看得到一次：写明另有 1 次没列出
+    expect(runs.textContent).toContain('errors.runsHidden{"count":1}');
+    fireEvent.click(within(runs).getByRole('button', { name: /errors.transcript/ }));
+    expect(screen.getByRole('dialog').textContent).toContain('transcript r1');
+    fireEvent.click(within(runs).getByRole('button', { name: /Broken repo/ }));
+    expect(await screen.findByText('issue page')).toBeTruthy();
+    expect(container.textContent).not.toContain('errors.runsTitle');
+  });
+
+  it('opens the employee detail from a leaderboard row', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/team/v1/spaces/s1/usage/by-employee')) return [
+        { employee_id: 'e1', name: 'Coder', avatar: '', archived: false, ...totals({ input_tokens: 100, run_count: 1 }) },
+      ];
+      if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ input_tokens: 100, run_count: 1 }) }];
+      return [];
+    });
+    render(
+      <MemoryRouter initialEntries={['/team/s1/usage']}>
+        <Routes>
+          <Route path="/team/:spaceId/usage" element={<UsagePage />} />
+          <Route path="/team/:spaceId/employees/:employeeId" element={<p>employee page</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByText('Coder'));
+    expect(await screen.findByText('employee page')).toBeTruthy();
   });
 });
 

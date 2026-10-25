@@ -4,7 +4,8 @@
     "refresh": "Refresh",
     "range": "Time range",
     "project": "Project",
-    "allProjects": "All projects"
+    "allProjects": "All projects",
+    "clearProject": "プロジェクトの絞り込みを解除"
   },
   "tabs": {
     "usage": "Usage",
@@ -48,11 +49,15 @@
     "restrictedHint": "Private employees you can't see are combined into one row so the totals still add up.",
     "deleted": "Deleted employee",
     "archived": "Archived",
-    "failed": "Failed"
+    "failed": "Failed",
+    "openEmployee": "AI 社員の詳細を開く"
   },
   "empty": {
     "title": "No usage yet",
-    "body": "Cost, tokens and run time appear here once digital employees finish runs in this team space."
+    "body": "Cost, tokens and run time appear here once digital employees finish runs in this team space.",
+    "projectTitle": "選択した期間、このプロジェクトでの実行はありません",
+    "projectBody": "期間を変えるか、「すべてのプロジェクト」に戻ってワークスペース全体を確認してください。",
+    "showAll": "すべてのプロジェクトを表示"
   },
   "errors": {
     "failed": "Failed runs · {{count}}d",
@@ -66,10 +71,20 @@
     "colFailed": "Failed",
     "colRuns": "Runs",
     "colRunsHint": "Finished runs in this period",
-    "openEmployee": "Open the employee to see its runs"
+    "pickHint": "原因か AI 社員の行をクリックすると、該当する失敗した実行を下に表示します。",
+    "showRuns": "失敗した実行を表示",
+    "runsTitle": "失敗した実行 · {{filter}}",
+    "closeRuns": "失敗した実行を閉じる",
+    "runsHidden": "ほかに表示できない AI 社員や他人のチャットの実行が {{count}} 件あり、表示していません。",
+    "runsEmpty": "これらの失敗した実行はすべて表示できません（非公開の AI 社員または他人のチャット）。",
+    "noIssue": "タスク外の実行",
+    "openRun": "タスクを開く",
+    "transcript": "実行ログ"
   },
   "duration": {
-    "lessThanMinute": "<1m"
+    "lessThanMinute": "1 分未満",
+    "minutes": "{{m}} 分",
+    "hoursMinutes": "{{h}} 時間 {{m}} 分"
   },
   "status": {
     "completed": "Completed",
