@@ -26,13 +26,14 @@ const WORKLOAD_DOT: Record<Workload, string> = {
   idle: 'bg-[var(--remote-status-disconnected)]',
 };
 
-const WORKLOAD_TAG: Record<Workload, string> = {
-  working: 'bg-[color-mix(in_srgb,var(--msg-link)_14%,transparent)] text-[var(--msg-link)]',
-  queued: 'bg-[color-mix(in_srgb,var(--remote-status-progress)_14%,transparent)] text-[var(--remote-status-progress)]',
-  idle: 'bg-[var(--surface-chip)] text-[var(--text-secondary)]',
+/** 详情标题旁：点和字同色，空闲用次级文字色（比三级灰深，白底上看得清），运行中蓝、排队橙 */
+const WORKLOAD_TONE: Record<Workload, { dot: string; text: string }> = {
+  working: { dot: 'bg-[var(--msg-link)]', text: 'text-[var(--msg-link)]' },
+  queued: { dot: 'bg-[var(--remote-status-progress)]', text: 'text-[var(--remote-status-progress)]' },
+  idle: { dot: 'bg-[var(--text-secondary)]', text: 'text-[var(--text-secondary)]' },
 };
 
-/** 工作负载。列表里是圆点 + 小字；详情标题旁传 `limit` 是带底色的标签（空闲灰、运行中蓝，写「运行中 n / 并发上限」）。 */
+/** 工作负载。列表里是圆点 + 小字；详情标题旁传 `limit` 是大一号的「● 空闲」/「● 运行中 n / 并发上限」（照 Multica「● Online · Idle」）。 */
 export function WorkloadBadge({ state, running, queued, limit }: { state: Workload; running: number; queued: number; limit?: number }) {
   const { t } = useTranslation('teamEmployees');
   const text =
@@ -47,8 +48,9 @@ export function WorkloadBadge({ state, running, queued, limit }: { state: Worklo
     return (
       <span
         data-workload={state}
-        className={cn('inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-12 font-medium', WORKLOAD_TAG[state])}
+        className={cn('inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-13 font-medium', WORKLOAD_TONE[state].text)}
       >
+        <span className={cn('size-2 shrink-0 rounded-full', WORKLOAD_TONE[state].dot)} aria-hidden />
         {text}
       </span>
     );

@@ -122,17 +122,18 @@ export function CreateEmployeePage() {
       <div className="flex h-full flex-col">
         <div className="min-h-0 flex-1 overflow-auto">
           {step === 'choose' && (
-            <div className="mx-auto flex max-w-3xl flex-col items-center px-6 py-14 text-center">
-              <span className="text-11 uppercase tracking-wider text-[var(--text-secondary)]">{t('create.title')}</span>
-              <h2 className="mt-2 text-24 font-semibold text-[var(--settings-section-title)]">{t('create.chooseTitle')}</h2>
-              <p className="mt-2 max-w-lg text-13 text-[var(--text-secondary)] [text-wrap:balance]">{t('create.chooseHint')}</p>
-              <div className="mt-8 grid w-full gap-4 sm:grid-cols-2">
+            <div className="mx-auto flex min-h-full max-w-3xl flex-col items-center justify-center px-6 py-10 pb-[12vh] text-center">
+              <span className="text-12 uppercase tracking-wider text-[var(--text-secondary)]">{t('create.title')}</span>
+              <h2 className="mt-2 text-28 font-semibold text-[var(--settings-section-title)]">{t('create.chooseTitle')}</h2>
+              <p className="mt-3 max-w-lg text-14 leading-relaxed text-[var(--text-secondary)] [text-wrap:balance]">{t('create.chooseHint')}</p>
+              <div className="mt-10 grid w-full gap-4 sm:grid-cols-2">
                 <ChoiceCard icon={<FilePlus2 size={18} />} title={t('create.blank')} body={t('create.blankHint')} onClick={() => go('form')} />
                 <ChoiceCard
                   icon={<Sparkles size={18} />}
                   title={t('create.ai')}
                   body={t('create.aiHint')}
                   badge={t('create.recommended')}
+                  featured
                   onClick={() => go('ai')}
                 />
               </div>
@@ -203,12 +204,15 @@ function ChoiceCard({
   title,
   body,
   badge,
+  featured,
   onClick,
 }: {
   icon: ReactNode;
   title: string;
   body: string;
   badge?: string;
+  /** 推荐的那张：描边加深、垫一层浅底，和另一张一眼分得开 */
+  featured?: boolean;
   onClick: () => void;
 }) {
   const { t } = useTranslation('teamEmployees');
@@ -218,18 +222,21 @@ function ChoiceCard({
       onClick={onClick}
       className={cn(
         SETTINGS_CARD_CLASS,
-        'group relative flex h-full flex-col items-start gap-3 p-5 text-left transition-colors hover:border-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]',
+        'group relative flex h-full flex-col items-start gap-3 p-6 text-left transition-colors hover:bg-[var(--surface-hover)]',
+        featured
+          ? 'border-[var(--text-tertiary)] bg-[color-mix(in_srgb,var(--surface-hover)_45%,var(--settings-theme-card-bg))] hover:border-[var(--text-secondary)]'
+          : 'hover:border-[var(--text-tertiary)]',
       )}
     >
       {badge && (
-        <span className="absolute right-4 top-4 rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-11 font-medium text-[var(--text-secondary)]">
+        <span className="absolute right-4 top-4 rounded-full bg-[var(--surface-chip)] px-2.5 py-0.5 text-12 font-medium text-[var(--text-primary)]">
           {badge}
         </span>
       )}
-      <span className="flex size-10 items-center justify-center rounded-lg bg-[var(--surface-chip)] text-[var(--text-secondary)]">{icon}</span>
-      <span className="text-15 font-medium text-[var(--settings-section-title)]">{title}</span>
-      <span className="flex-1 text-13 leading-relaxed text-[var(--text-secondary)]">{body}</span>
-      <span className="flex items-center gap-0.5 text-13 font-medium text-[var(--text-primary)]">
+      <span className="flex size-11 items-center justify-center rounded-lg bg-[var(--surface-chip)] text-[var(--text-secondary)]">{icon}</span>
+      <span className="mt-2 text-18 font-semibold text-[var(--settings-section-title)]">{title}</span>
+      <span className="flex-1 text-14 leading-relaxed text-[var(--text-secondary)]">{body}</span>
+      <span className="mt-2 flex items-center gap-0.5 text-14 font-medium text-[var(--text-primary)]">
         {t('create.continue')}
         <ChevronRight size={14} className="transition-transform group-hover:translate-x-0.5" />
       </span>
