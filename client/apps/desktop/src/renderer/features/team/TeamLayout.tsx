@@ -2,8 +2,10 @@
  * Team 模式整页布局（router 里与 MainLayout 平级）：左侧导航照 Multica，中间是当前页面。
  * 右侧属性栏由页面自己通过 `<TeamPage aside={...}>` 放。
  *
- * 左上角的「收起侧栏 + 菜单」用 Solo 同一个 ChromeActions，Ctrl/⌘B 同样收起导航。收起后按钮浮在
- * 页面标题行左端，`<main>` 上的 `--team-chrome-inset` 给出这段按钮占的宽度，页面标题行据此让位。
+ * 左上角的「收起侧栏 + 菜单」用 Solo 同一个 ChromeActions，Ctrl/⌘B 同样收起导航。收起后按钮和一个只显示头像的
+ * 切换器浮在页面标题行左端，`<main>` 上的 `--team-chrome-inset` 给出这段占的宽度，页面标题行据此让位。
+ *
+ * 窗口窄于 1100px 时导航最宽只占 240px（只在 Team 里：收件箱、任务详情是两栏，主区要留够）。
  */
 import {
   BarChart3,
@@ -23,7 +25,7 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
@@ -113,6 +115,23 @@ function NavRow({ to, icon: Icon, label, count = 0 }: { to: string; icon: Lucide
 
 const GROUPS_KEY = 'team.nav.closedGroups.v1';
 
+/** 窄窗口：导航让出宽度给两栏页面 */
+const NARROW_QUERY = '(max-width: 1099px)';
+const NARROW_NAV_WIDTH = 240;
+/** 收起时顶栏上那个只显示头像的切换器：28px 按钮 + 4px 间距 */
+const COMPACT_SWITCHER_WIDTH = 32;
+
+function useNarrowWindow(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const mq = window.matchMedia?.(NARROW_QUERY);
+      mq?.addEventListener('change', onChange);
+      return () => mq?.removeEventListener('change', onChange);
+    },
+    () => window.matchMedia?.(NARROW_QUERY).matches ?? false,
+  );
+}
+
 function readStored<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -170,18 +189,18 @@ function NavGroup({
   label,
   closed,
   onToggle,
-  hasCurrent,
+  current,
   children,
 }: {
   label: string;
   closed: boolean;
   onToggle: () => void;
-  /** 当前页在这个分组里：收起时标题加深并带一个点，看得出自己在哪 */
-  hasCurrent: boolean;
+  /** 当前页在这个分组里时是它的名字：收起后标题换成选中样式，右侧写出当前页，看得出自己在哪 */
+  current?: string;
   children: ReactNode;
 }) {
   const Chevron = closed ? ChevronRight : ChevronDown;
-  const marked = closed && hasCurrent;
+  const marked = closed && !!current;
   return (
     <div>
       <button
@@ -189,13 +208,20 @@ function NavGroup({
         onClick={onToggle}
         aria-expanded={!closed}
         className={cn(
-          'flex h-6 w-full items-center gap-1 px-3 text-sm font-medium leading-5 transition-colors hover:text-[var(--sidebar-nav-text)]',
-          marked ? 'text-[var(--sidebar-nav-text)]' : 'text-[var(--sidebar-list-muted)]',
+          'flex h-6 w-full items-center gap-1 rounded-full px-3 text-sm font-medium leading-5 transition-colors',
+          marked
+            ? NAV_ROW_ACTIVE_CLASS
+            : 'text-[var(--sidebar-list-muted)] hover:text-[var(--sidebar-nav-text)]',
         )}
       >
         {label}
         <Chevron size={13} strokeWidth={2} aria-hidden className="shrink-0" />
-        {marked && <span aria-hidden className="ml-auto size-1.5 shrink-0 rounded-full bg-[var(--sidebar-nav-text)]" />}
+        {/* 名字不进按钮的可访问名，「工作」按钮叫什么不随当前页变 */}
+        {marked && (
+          <span aria-hidden className="ml-auto min-w-0 truncate font-normal">
+            {current}
+          </span>
+        )}
       </button>
       <SectionCollapse collapsed={closed}>
         <div className="space-y-0.5 pt-1">{children}</div>
@@ -265,7 +291,10 @@ export function TeamLayout() {
   const pins = useTeamPins(spaceId);
   const [collapsed, toggleCollapsed] = useNavCollapsed();
   // 宽度和 Solo 侧栏共用（同一个存档、同一套上下限），拖哪边两边一起变
-  const { width, isDragging, handleDragStart, resetWidth } = useSidebarResize();
+  const { width: savedWidth, isDragging, handleDragStart, resetWidth } = useSidebarResize();
+  // 窄窗口只是临时压窄，不改存档；压窄时不给拖（拖的起点是存档宽度，会跳）
+  const narrow = useNarrowWindow();
+  const width = narrow ? Math.min(savedWidth, NARROW_NAV_WIDTH) : savedWidth;
   const [closedGroups, toggleGroup] = useClosedGroups();
   const [creatingIssue, setCreatingIssue] = useState(false);
   const openCreateIssue = useCallback(() => setCreatingIssue(true), []);
@@ -297,7 +326,11 @@ export function TeamLayout() {
         count={item.page === 'inbox' ? spaces.unread[spaceId] : undefined}
       />
     ));
-  const isCurrent = (page: string) => pathname.startsWith(teamPath(spaceId, page));
+  const currentIn = (items: NavItem[]) => {
+    const item = items.find((i) => pathname.startsWith(teamPath(spaceId, i.page)));
+    return item && t(`nav.${item.label}`);
+  };
+  const currentPin = pins.find((pin) => `${pathname}${search}` === teamPath(spaceId, pinPath(pin)));
 
   return (
     <div className="relative flex h-screen bg-content-area text-foreground">
@@ -351,7 +384,7 @@ export function TeamLayout() {
                       label={t(`nav.groups.${group}`)}
                       closed={closedGroups.has(group)}
                       onToggle={() => toggleGroup(group)}
-                      hasCurrent={items.some((item) => isCurrent(item.page))}
+                      current={currentIn(items)}
                     >
                       {navRows(items)}
                     </NavGroup>
@@ -363,7 +396,7 @@ export function TeamLayout() {
                       label={t('nav.groups.pinned')}
                       closed={closedGroups.has('pinned')}
                       onToggle={() => toggleGroup('pinned')}
-                      hasCurrent={pins.some((pin) => `${pathname}${search}` === teamPath(spaceId, pinPath(pin)))}
+                      current={currentPin && (currentPin.title || currentPin.item_id)}
                     >
                       {pins.map((pin) => (
                         <NavRow key={pin.id} to={teamPath(spaceId, pinPath(pin))} icon={Pin} label={pin.title || pin.item_id} />
@@ -379,7 +412,7 @@ export function TeamLayout() {
           <UserInfoSection isCollapsed={false} />
         </div>
         {/* 拖边框改宽度，双击还原（同 Solo） */}
-        {!collapsed && (
+        {!collapsed && !narrow && (
           <div
             aria-hidden
             className="group/handle absolute right-0 top-0 z-10 h-full w-[4px] cursor-col-resize"
@@ -393,13 +426,18 @@ export function TeamLayout() {
 
       <main
         className="flex min-w-0 flex-1 overflow-hidden"
-        style={{ '--team-chrome-inset': collapsed ? `${chromeRight}px` : '0px' } as CSSProperties}
+        style={{ '--team-chrome-inset': collapsed ? `${chromeRight + COMPACT_SWITCHER_WIDTH}px` : '0px' } as CSSProperties}
       >
         <Outlet />
       </main>
 
       {/* 排在页面之后：它的 no-drag 才能盖过页面标题行的拖拽区（见 windowDrag.tsx） */}
       <ChromeActions isSidebarCollapsed={collapsed} onToggleSidebar={toggleCollapsed} />
+      {collapsed && (
+        <div className="absolute top-0 z-20 flex h-[46px] items-center" style={{ ...WINDOW_NO_DRAG_STYLE, left: chromeRight + 4 }}>
+          <ModeSwitcher compact current={teamMode(spaceId)} state={spaces} />
+        </div>
+      )}
 
       {!isMac && (
         <div className="absolute right-0 top-0 z-50 flex h-[46px] items-center pr-2" style={WINDOW_NO_DRAG_STYLE}>

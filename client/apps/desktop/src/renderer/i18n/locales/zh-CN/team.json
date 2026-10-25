@@ -5,7 +5,7 @@
     "team": "团队",
     "spaces": "团队空间",
     "createSpace": "新建团队空间",
-    "pendingElsewhere": "其他团队空间有 {{count}} 条待处理"
+    "unreadInSpace": "{{name}} {{count}} 条未读"
   },
   "nav": {
     "ariaLabel": "团队导航",

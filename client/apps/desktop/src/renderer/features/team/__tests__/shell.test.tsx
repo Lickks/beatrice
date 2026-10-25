@@ -175,22 +175,51 @@ describe('ModeSwitcher', () => {
     await waitFor(() => expect(where()).toBe('/team/s2/inbox'));
   });
 
-  it('shows the attention dot only for pending items in other spaces', () => {
+  it('the button counts unread in other spaces (9+), with a tooltip line per space', async () => {
     const { container, rerender } = render(
       <MemoryRouter>
         <ModeSwitcher current="team:s1" state={state()} />
       </MemoryRouter>,
     );
     const trigger = () => container.querySelector('button[aria-label="switcher.label"]')!;
-    const dots = () => trigger().querySelectorAll('span[title]').length;
-    expect(dots()).toBe(0);
+    expect(trigger().textContent).toBe('CChip');
     rerender(
       <MemoryRouter>
-        <ModeSwitcher current="team:s1" state={state({ unread: { s1: 3, s2: 1 } })} />
+        <ModeSwitcher current="solo" state={state({ unread: { s1: 3, s2: 8 } })} />
       </MemoryRouter>,
     );
-    expect(dots()).toBe(1);
-    expect(trigger().querySelector('span[title]')?.getAttribute('title')).toBe('switcher.pendingElsewhere');
+    expect(trigger().textContent).toBe('switcher.solo9+');
+    fireEvent.focus(trigger());
+    expect((await screen.findByRole('tooltip')).textContent).toBe('switcher.unreadInSpace\nswitcher.unreadInSpace');
+  });
+
+  it('a space with unread opens its inbox instead of the remembered page', async () => {
+    saveRoute('u1', teamMode('s1'), '/team/s1/projects');
+    saveRoute('u1', teamMode('s2'), '/team/s2/projects');
+    render(
+      <MemoryRouter initialEntries={['/cc-agent']}>
+        <ModeSwitcher current="solo" state={state()} />
+        <Where />
+      </MemoryRouter>,
+    );
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Chip/ }));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s1/inbox'));
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Infra/ }));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team/s2/projects'));
+  });
+
+  it('compact shows only the avatar and puts the name in the tooltip', async () => {
+    const { container } = render(
+      <MemoryRouter>
+        <ModeSwitcher compact current="team:s2" state={state()} />
+      </MemoryRouter>,
+    );
+    const trigger = container.querySelector('button[aria-label="switcher.label"]')!;
+    expect(trigger.textContent).toBe('I3');
+    fireEvent.focus(trigger);
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Infra\nswitcher.unreadInSpace');
   });
 });
 
@@ -200,6 +229,8 @@ describe('UnreadBadge / spaceColor', () => {
     expect(container.textContent).toBe('');
     rerender(<UnreadBadge count={120} />);
     expect(container.textContent).toBe('99+');
+    rerender(<UnreadBadge count={12} max={9} />);
+    expect(container.textContent).toBe('9+');
     expect(container.firstElementChild?.className).toContain('accent-cta-bg-pure');
     rerender(<UnreadBadge count={3} inverted />);
     expect(container.firstElementChild?.className).toContain('bg-[var(--sidebar-item-active-foreground)]');
@@ -263,8 +294,13 @@ describe('TeamLayout', () => {
     expect(nav()).toBeTruthy();
     expect(nav()!.contains(screen.getByTestId('account-bar'))).toBe(false);
 
+    expect(screen.getAllByRole('button', { name: 'switcher.label' })).toHaveLength(1);
     fireEvent.keyDown(window, { key: 'b', code: 'KeyB', ctrlKey: true });
     expect(nav()).toBeNull();
+    // 收起后顶栏留一个只有头像的切换器（侧栏里那个 aria-hidden 了），页面标题行多让出它的宽度
+    const compact = screen.getByRole('button', { name: 'switcher.label' });
+    await waitFor(() => expect(compact.textContent).toBe('C'));
+    expect(document.querySelector('main')!.style.getPropertyValue('--team-chrome-inset')).toBe('100px');
     expect(screen.getByRole('button', { name: 'contentHeader.toggleSidebar' }).getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(screen.getByRole('button', { name: 'contentHeader.toggleSidebar' }));
     expect(nav()).toBeTruthy();
@@ -276,11 +312,28 @@ describe('TeamLayout', () => {
     expect(work.getAttribute('aria-expanded')).toBe('true');
     fireEvent.click(work);
     expect(work.getAttribute('aria-expanded')).toBe('false');
-    // 当前「任务」页在收起的「工作」里：标题带点；「AI 团队」收起时没有
-    expect(work.querySelectorAll('span[aria-hidden]').length).toBe(1);
+    // 当前「任务」页在收起的「工作」里：标题换成选中样式并写出「任务」；「AI 团队」收起时没有
+    expect(work.className).toContain('bg-sidebar-item-active');
+    expect(work.textContent).toBe('nav.groups.worknav.issues');
     const aiTeam = screen.getByRole('button', { name: 'nav.groups.aiTeam' });
     fireEvent.click(aiTeam);
-    expect(aiTeam.querySelectorAll('span[aria-hidden]').length).toBe(0);
+    expect(aiTeam.className).not.toContain('bg-sidebar-item-active');
+    expect(aiTeam.textContent).toBe('nav.groups.aiTeam');
+  });
+
+  it('caps the navigation at 240px in a narrow window without touching the saved width', async () => {
+    respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': {}, '/team/v1/spaces/s1/pins': [] });
+    localStorage.setItem('sidebar-width', '351');
+    const wide = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ ...wide(query), matches: query === '(max-width: 1099px)' })) as typeof window.matchMedia;
+    try {
+      const { container } = renderAt('/team/s1/inbox');
+      await act(async () => {});
+      expect((container.querySelector('aside') as HTMLElement).style.width).toBe('240px');
+      expect(localStorage.getItem('sidebar-width')).toBe('351');
+    } finally {
+      window.matchMedia = wide;
+    }
   });
 
   it('remembers the page per space so `/` returns to it', async () => {

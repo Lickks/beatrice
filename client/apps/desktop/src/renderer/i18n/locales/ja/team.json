@@ -5,7 +5,7 @@
     "team": "Team",
     "spaces": "Team spaces",
     "createSpace": "New team space",
-    "pendingElsewhere": "{{count}} pending in other team spaces"
+    "unreadInSpace": "{{name}}: {{count}} unread"
   },
   "nav": {
     "ariaLabel": "Team navigation",

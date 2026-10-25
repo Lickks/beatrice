@@ -15,9 +15,19 @@ export const NAV_ROW_ACTIVE_CLASS =
 
 /**
  * 未读数徽标：实心胶囊，强调色底（同 CTA 按钮）。放在选中行上时 `inverted` 反过来用行的前景色当底、
- * 行底色当字，对比度跟行文字一样。0 不显示，超过 99 显示 99+。
+ * 行底色当字，对比度跟行文字一样。0 不显示，超过 `max`（默认 99）显示 `max+`。
  */
-export function UnreadBadge({ count, inverted = false, className }: { count: number; inverted?: boolean; className?: string }) {
+export function UnreadBadge({
+  count,
+  inverted = false,
+  max = 99,
+  className,
+}: {
+  count: number;
+  inverted?: boolean;
+  max?: number;
+  className?: string;
+}) {
   if (!(count > 0)) return null;
   return (
     <span
@@ -29,7 +39,7 @@ export function UnreadBadge({ count, inverted = false, className }: { count: num
         className,
       )}
     >
-      {count > 99 ? '99+' : count}
+      {count > max ? `${max}+` : count}
     </span>
   );
 }

@@ -1,6 +1,7 @@
 // Team 外壳：D-201 切换器与团队布局；D-202 回到上次所在模式；D-203 个人模式下看得到各团队空间待处理数量；
 // D-259 导航收起、新建任务入口、分组折叠和账号栏；D-260 在团队空间之间切换时停在同类页面；
-// D-276 切模式回到各自上次的页面，记的任务被删了就回收件箱。
+// D-276 切模式回到各自上次的页面，记的任务被删了就回收件箱；D-287 切换按钮上的未读数，点有未读的空间进收件箱；
+// D-288 导航收起后顶栏的头像切换按钮；D-290 收起的分组标题标出当前页。
 // 团队空间、成员、任务都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -22,6 +23,17 @@ async function api(method, path, { token, body } = {}) {
 async function login(username, password) {
   const r = await api('POST', '/auth/login', { body: { username, password } });
   return { token: String(r.node_token), userId: String(r.user.id) };
+}
+
+/** 临时号：建好、登录，收尾清掉。 */
+async function tempUser() {
+  const username = accName('tmp').replace(/-/g, '_');
+  const created = await admin('admin_operator_create', { username, display_name: username, node_id: 'node_a' });
+  cleanups.push(async () => {
+    await admin('admin_operator_node_data_cleanup', { name: username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: username });
+  });
+  return login(username, String(created.initial_password));
 }
 
 async function createSpace(token) {
@@ -244,4 +256,90 @@ test(acc.case('D-276', '切模式回到各自上次的页面：Solo 自动化页
   await waitHash((h) => h.startsWith('#/cc-agent'), '切回个人失败');
   await switchTo(space.name);
   await waitHash((h) => h === `#/team/${space.id}/inbox`, '记的任务删了，切回来应落在收件箱');
+});
+
+test(acc.case('D-287', '个人模式切换按钮上显示团队空间未读数并有悬停提示；点有未读的空间直接进收件箱'), async () => {
+  const me = await login(USER, PASSWORD);
+  const other = await tempUser();
+  const space = await createSpace(other.token);
+  await api('POST', `/team/v1/spaces/${space.id}/members`, { token: other.token, body: { user_id: me.userId, role: 'member' } });
+
+  await freshSolo();
+  await enterSpace(space);
+  await press(teamNav().getByRole('link', { name: '项目', exact: true }));
+  await waitHash((h) => h === `#/team/${space.id}/projects`, '点「项目」没有进项目页');
+  await openSwitcher();
+  await press(page.getByRole('menuitem', { name: '个人', exact: true }));
+  await waitHash((h) => h.startsWith('#/cc-agent'), '点了「个人」没有回到个人界面');
+
+  // 公用账号在别的团队空间可能本来就有未读：按钮上的数是总数，比派任务前多 1
+  const buttonCount = async () => (await switcher().innerText()).replace(/\s+/g, '').replace('个人', '');
+  await freshSolo();
+  await page.waitForTimeout(2000); // 等切换器取完空间列表和未读数
+  const beforeText = await buttonCount();
+  const before = beforeText === '9+' ? 9 : Number(beforeText || 0);
+  const expected = before + 1 > 9 ? '9+' : String(before + 1);
+  await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    token: other.token,
+    body: { title: 'acc-待我处理', assignee_type: 'member', assignee_id: me.userId },
+  });
+  await freshSolo();
+  const deadline = Date.now() + 15_000;
+  let count = '';
+  while (Date.now() < deadline) {
+    count = await buttonCount();
+    if (count === expected) break;
+    await page.waitForTimeout(1000);
+  }
+  assert.equal(count, expected, `切换按钮上的未读数应从 ${before} 变成 ${expected}`);
+  await switcher().hover();
+  await seen(page.getByRole('tooltip').filter({ hasText: `${space.name} 1 条未读` }).first(), '悬停切换按钮没有逐个空间列出未读');
+  await page.mouse.move(600, 400);
+
+  await openSwitcher();
+  await press(page.getByRole('menuitem', { name: new RegExp(space.name) }));
+  await waitHash((h) => h === `#/team/${space.id}/inbox`, '点有未读的团队空间应进收件箱，而不是上次的「项目」页');
+});
+
+test(acc.case('D-288', '团队导航收起后，左上角仍有只显示头像的切换按钮，能切回个人'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  await freshSolo();
+  await enterSpace(space);
+
+  const toggle = page.getByRole('button', { name: '切换侧边栏', exact: true });
+  try {
+    await press(toggle);
+    await teamNav().waitFor({ state: 'hidden' });
+    await seen(switcher(), '导航收起后找不到切换按钮');
+    const text = (await switcher().innerText()).trim();
+    assert.ok(!text.includes(space.name), `收起后的切换按钮应只显示头像：${text}`);
+    await openSwitcher();
+    await press(page.getByRole('menuitem', { name: '个人', exact: true }));
+    await waitHash((h) => h.startsWith('#/cc-agent'), '从收起后的切换按钮点「个人」没有回到个人界面');
+  } finally {
+    // 收起状态个人和团队共用、记在本机，放回展开
+    if ((await toggle.getAttribute('aria-expanded').catch(() => 'true')) === 'false') await press(toggle);
+  }
+});
+
+test(acc.case('D-290', '收起「工作」分组时当前在「任务」页：标题变成选中样式并写出「任务」'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  await freshSolo();
+  await enterSpace(space);
+
+  await press(teamNav().getByRole('link', { name: '任务', exact: true }));
+  await waitHash((h) => h === `#/team/${space.id}/issues`, '点「任务」没有进任务页');
+  const work = teamNav().getByRole('button', { name: '工作', exact: true });
+  const plainBg = await work.evaluate((el) => getComputedStyle(el).backgroundColor);
+  try {
+    await press(work);
+    await teamNav().getByRole('link', { name: '任务', exact: true }).waitFor({ state: 'detached' });
+    assert.equal((await work.innerText()).replace(/\s+/g, ''), '工作任务', '收起的「工作」标题没有写出当前页「任务」');
+    assert.notEqual(await work.evaluate((el) => getComputedStyle(el).backgroundColor), plainBg, '收起的「工作」标题没有选中底色');
+  } finally {
+    if ((await work.getAttribute('aria-expanded').catch(() => 'true')) === 'false') await press(work);
+  }
+  assert.equal((await work.innerText()).trim(), '工作', '展开后标题应恢复成「工作」');
 });
