@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
+const dialog = vi.hoisted(() => ({ confirm: null as null | ((o: { confirmText?: string }) => Promise<boolean>) }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
@@ -13,6 +14,9 @@ vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('@/components/settings/AwbRemoteHostsSection', () => ({ AwbRemoteHostsSection: () => <div>ssh-hosts</div> }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({
+  useOptionalConfirmDialog: () => (dialog.confirm ? { confirm: dialog.confirm } : null),
+}));
 vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
   useAwbRemoteCatalog: (_host: unknown, agent: string) => ({
     providers: [],
@@ -81,6 +85,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
+  dialog.confirm = null;
 });
 
 afterEach(() => {
@@ -93,15 +98,19 @@ function openMenu(trigger: HTMLElement) {
   if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(trigger, { key: 'Enter' });
 }
 
+/** 详情页用 useBlocker 拦「有没保存的修改就离开」，要数据路由 */
 function at(path: string) {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/team/:spaceId/employees" element={<EmployeesPage />} />
-        <Route path="/team/:spaceId/employees/:employeeId" element={<EmployeeDetailPage />} />
-      </Routes>
-    </MemoryRouter>,
+  const router = createMemoryRouter(
+    [
+      { path: '/team/:spaceId/employees', element: <EmployeesPage /> },
+      { path: '/team/:spaceId/employees/:employeeId', element: <EmployeeDetailPage /> },
+      { path: '/team/:spaceId/issues/:issueId', element: <div>issue-page</div> },
+      { path: '/team/:spaceId/chat', element: <div>chat-page</div> },
+    ],
+    { initialEntries: [path] },
   );
+  render(<RouterProvider router={router} />);
+  return router;
 }
 
 describe('workloadOf', () => {
@@ -202,7 +211,9 @@ describe('EmployeesPage', () => {
       '/team/v1/spaces/s1/employees': [],
       '/team/v1/spaces/s1/runs': [],
       '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/skills': [{ id: 'sk1', name: 'review', description: 'Review code' }],
     });
+    api.post.mockImplementation(async (_path: string, body: Record<string, unknown>) => emp({ ...(body as Partial<TeamEmployee>), id: 'e9' }));
     at('/team/s1/employees');
     expect(await screen.findByText('emptyTitle')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /new/ }));
@@ -213,9 +224,20 @@ describe('EmployeesPage', () => {
     expect(screen.getByRole('button', { name: 'form.model' })).toBeTruthy();
     expect(submit.disabled).toBe(true);
     expect(screen.getByText('create.needName')).toBeTruthy();
+    // 一打开就定好一个预设头像（选中态），建好后就是它
+    const picked = screen.getAllByRole('button', { pressed: true });
+    expect(picked).toHaveLength(1);
+    fireEvent.click(picked[0]);
+    expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(1);
+    fireEvent.click(await screen.findByRole('checkbox', { name: /review/ }));
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Bot' } });
     expect(submit.disabled).toBe(false);
     expect(screen.queryByText('create.needName')).toBeNull();
+    fireEvent.click(submit);
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    const body = api.post.mock.calls[0][1];
+    expect(body.avatar).toBe(`icon:${picked[0].getAttribute('aria-label')}`);
+    expect(body.skill_ids).toEqual(['sk1']);
   });
 
   it('filters by engine from a pill menu and hides owner / access columns when narrow', async () => {
@@ -321,7 +343,8 @@ describe('EmployeeDetailPage · runs and actions', () => {
     const now = await screen.findByRole('region', { name: 'runs.now' });
     expect(await within(now).findByText('UX-9')).toBeTruthy();
     expect(within(now).getByText('演示 sleep')).toBeTruthy();
-    expect(screen.getByText('workload.working')).toBeTruthy();
+    // 标题旁是带底色的「运行中 n / 并发上限」
+    expect(screen.getByText('workload.runningOf').getAttribute('data-workload')).toBe('working');
     const recent = screen.getByRole('region', { name: 'runs.recent' });
     // 失败的那条没有任务：标题是触发摘要，提及换成名字，不露出 mention:// 链接
     expect(within(recent).getByText('@Reviewer 看一下 登录页')).toBeTruthy();
@@ -345,6 +368,43 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect(screen.getByText(/^1\.5k$/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('radio', { name: /runs.filters.failed/ }));
     expect([...document.querySelectorAll('tr[data-run-id]')].map((r) => r.getAttribute('data-run-id'))).toEqual(['r-fail']);
+  });
+
+  it('runs tab: task title links to the issue, own chat runs link to the chat, the row opens the transcript', async () => {
+    const chatRun = {
+      id: 'r-chat', employee_id: 'e1', employee_name: 'Reviewer', issue_id: null, chat_id: 'c1', chat_title: '排查测试', kind: 'chat',
+      status: 'completed', trigger_source: 'chat', trigger_summary: null, created_at: '2026-10-25T10:00:00Z',
+      started_at: '2026-10-25T10:00:00Z', completed_at: '2026-10-25T10:01:00Z',
+    };
+    routes({
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': [chatRun, ...RUNS],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/issues/i1': { id: 'i1', identifier: 'UX-9', title: '演示 sleep' },
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    const router = at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.runs' }));
+    expect(api.get).toHaveBeenCalledWith(expect.stringContaining('include_chats=true'));
+    const chatRow = document.querySelector('tr[data-run-id="r-chat"]') as HTMLElement;
+    // 窄窗口时收起的「触发方式 · tokens」在标题下一行
+    expect(chatRow.textContent).toContain('trigger.chat · — tokens');
+    fireEvent.click(within(chatRow).getByText('排查测试'));
+    expect(screen.queryByRole('dialog', { name: 'transcript' })).toBeNull();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/team/s1/chat'));
+    expect(router.state.location.search).toBe('?session=c1&employee=e1');
+
+    await router.navigate('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.runs' }));
+    const done = await waitFor(() => {
+      const row = document.querySelector('tr[data-run-id="r-done"]') as HTMLElement;
+      within(row).getByText('演示 sleep');
+      return row;
+    });
+    fireEvent.click(within(done).getByText('trigger.assign'));
+    expect((await screen.findByRole('dialog', { name: 'transcript' })).textContent).toBe('r-done');
+    fireEvent.click(within(done).getByText('演示 sleep'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/team/s1/issues/i1'));
   });
 
   it('assign work opens a new issue with this employee as assignee; edit jumps to settings', async () => {
@@ -384,6 +444,37 @@ describe('EmployeeDetailPage · runs and actions', () => {
     fireEvent.click(save);
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', { instructions: '第一行\n第二行' }));
     expect(screen.queryByRole('button', { name: 'actions.edit' })).toBeNull();
+    expect((await screen.findByRole('status')).textContent).toBe('common.saved');
+  });
+
+  it('asks before leaving instructions with unsaved changes', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({ instructions: '第一行' }),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    const answers = [false, true];
+    const asked: string[] = [];
+    dialog.confirm = async (o) => {
+      asked.push(o.confirmText ?? '');
+      return answers.shift()!;
+    };
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.instructions' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'form.instructions' }), { target: { value: '改了没存' } });
+    // 「继续编辑」：留在指令页，改动还在
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.overview' }));
+    await waitFor(() => expect(asked).toEqual(['unsaved.discard']));
+    expect((screen.getByRole('textbox', { name: 'form.instructions' }) as HTMLTextAreaElement).value).toBe('改了没存');
+    // 「放弃修改」：切走
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.overview' }));
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'tabs.overview' }).getAttribute('aria-selected')).toBe('true'));
+    expect(asked).toHaveLength(2);
+    // 没改动时不问
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.settings' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.runs' }));
+    expect(asked).toHaveLength(2);
   });
 });
 

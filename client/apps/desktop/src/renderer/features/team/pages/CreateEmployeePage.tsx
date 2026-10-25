@@ -1,6 +1,7 @@
 /**
  * 新建数字员工（照 Multica create-agent 页）：先选起点（从空白开始 / 让 AI 起草，后者标「推荐」），
- * 两条路最后都落到同一张分区表单，人改完再创建；底栏固定，主按钮实心在最右，按不了时旁边写还缺什么。
+ * 两条路最后都落到同一张分区表单，人改完再创建；底栏固定、垫卡片底色，主按钮实心在最右，按不了时旁边写还缺什么。
+ * 一打开就随机定一个预设头像，表单里预览的就是建好后的头像。
  */
 import { ArrowLeft, ChevronRight, FilePlus2, Sparkles } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
@@ -14,6 +15,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { TeamPage } from '../components/TeamPage';
+import { randomAvatar } from '../employees/EmployeeAvatar';
 import { EmployeeForm, EngineSwitch, FIELD_CLASS, FormSection, Field } from '../employees/EmployeeForm';
 import { EMPTY_DRAFT, draftPayload, employeeApi, type EmployeeDraft, type Engine } from '../employees/types';
 import { useSpaceMembers } from '../employees/useEmployees';
@@ -27,7 +29,7 @@ export function CreateEmployeePage() {
   const navigate = useNavigate();
   const members = useSpaceMembers(spaceId);
   const [step, setStep] = useState<Step>('choose');
-  const [draft, setDraft] = useState<EmployeeDraft>(EMPTY_DRAFT);
+  const [draft, setDraft] = useState<EmployeeDraft>(() => ({ ...EMPTY_DRAFT, avatar: randomAvatar() }));
   const [idea, setIdea] = useState('');
   const [ideaEngine, setIdeaEngine] = useState<Engine>('claude');
   const [busy, setBusy] = useState(false);
@@ -47,14 +49,16 @@ export function CreateEmployeePage() {
     setError('');
     try {
       const out = await employeeApi.draft(spaceId, idea.trim(), ideaEngine);
-      setDraft({
+      setDraft((d) => ({
         ...EMPTY_DRAFT,
+        avatar: d.avatar,
+        skill_ids: d.skill_ids,
         name: out.name,
         description: out.description,
         instructions: out.instructions,
         starters: out.starters ?? [],
         engine: ideaEngine,
-      });
+      }));
       setStep('form');
     } catch (e) {
       setError(decodeTeamError(e).message);
@@ -136,12 +140,12 @@ export function CreateEmployeePage() {
           )}
           {step === 'form' && (
             <div className="mx-auto max-w-3xl px-6 py-6">
-              <EmployeeForm value={draft} members={members} onChange={patch} />
+              <EmployeeForm spaceId={spaceId} value={draft} members={members} onChange={patch} />
             </div>
           )}
         </div>
         {step !== 'choose' && (
-          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[var(--border-default)] px-6 py-3">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-6 py-3">
             <Button variant="secondary" size="md" compact className="mr-auto" onClick={() => go('choose')} disabled={busy}>
               {t('create.back')}
             </Button>

@@ -125,7 +125,8 @@
     "localTitle": "工位內建的 Skill",
     "localIntro": "這個數位員工工位裡原本就有的 skill（~/.claude/skills、~/.codex/skills、~/.agents/skills）。關掉後從下一次執行起對它隱藏。",
     "localEmpty": "工位裡沒有內建的 skill",
-    "localEnabled": "啟用 {{name}}"
+    "localEnabled": "啟用 {{name}}",
+    "title": "團隊空間 Skill"
   },
   "errors": {
     "generic": "出了點問題，請重試。",

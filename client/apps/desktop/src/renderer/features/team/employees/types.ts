@@ -102,6 +102,8 @@ export interface EmployeeDraft {
   access_members: string[];
   memory_enabled: boolean;
   max_concurrent: number;
+  /** 只在新建时带：一起挂上的团队空间 skill */
+  skill_ids?: string[];
 }
 
 /** 新建默认 Claude Code，模型、思考强度跟引擎默认 */
@@ -118,6 +120,7 @@ export const EMPTY_DRAFT: EmployeeDraft = {
   access_members: [],
   memory_enabled: true,
   max_concurrent: 6,
+  skill_ids: [],
 };
 
 export function draftOf(employee: TeamEmployee): EmployeeDraft {

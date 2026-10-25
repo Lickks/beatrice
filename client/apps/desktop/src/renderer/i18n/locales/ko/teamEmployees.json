@@ -3,7 +3,7 @@
   "new": "New digital employee",
   "search": "Search digital employees",
   "archived": "Archived",
-  "empty": "No digital employees yet. Create one to assign it tasks, @mention it, or chat with it.",
+  "empty": "Create one to assign it tasks, @mention it, or chat with it.",
   "noMatches": "No digital employees match the current filters.",
   "scope": {
     "label": "Scope",
@@ -27,7 +27,8 @@
   "workload": {
     "working": "Working {{n}}",
     "queued": "Queued {{n}}",
-    "idle": "Idle"
+    "idle": "Idle",
+    "runningOf": "Running {{n}} / {{max}}"
   },
   "access": {
     "private": "Only me",
@@ -103,10 +104,12 @@
     "sectionBehavior": "Behavior & capabilities",
     "sectionBehaviorHint": "How it works, and where others start a conversation with it.",
     "sectionRuntime": "Runtime",
-    "accessHint": "Who can put it to work.",
     "modelHint": "Same model catalog as a new Solo session.",
     "modelLoadFailed": "Couldn't load the model catalog. Try again later.",
-    "effortNeedsModel": "Pick a model first."
+    "effortNeedsModel": "Pick a model first.",
+    "skills": "Skills",
+    "skillsHint": "Pick team space skills for it. You can change them later on the Skills tab.",
+    "skillsEmpty": "No skills in this team space yet. You can add them on the Skills tab later."
   },
   "tabs": {
     "overview": "Overview",
@@ -127,7 +130,8 @@
     "account": "Account",
     "created": "Created",
     "noDescription": "No description",
-    "properties": "Properties"
+    "properties": "Properties",
+    "updated": "Updated {{when}}"
   },
   "runKind": {
     "issue": "Task",
@@ -209,5 +213,11 @@
   "usage": {
     "chartRuns": "Runs per day",
     "runsOnDay": "{{count}} runs"
+  },
+  "unsaved": {
+    "title": "Discard unsaved changes?",
+    "body": "Your changes here haven't been saved and will be lost if you leave.",
+    "discard": "Discard changes",
+    "keep": "Keep editing"
   }
 }

@@ -3,7 +3,7 @@
   "new": "新建數字員工",
   "search": "搜索數字員工",
   "archived": "已歸檔",
-  "empty": "還沒有數字員工。新建一個，就能給它分配任務、在评論里 @它，或直接和它對話。",
+  "empty": "新建一個，就能給它分配任務、在評論裡 @它，或直接和它對話。",
   "noMatches": "沒有符合当前篩選的數字員工。",
   "scope": {
     "label": "范围",
@@ -14,20 +14,21 @@
   "filter": {
     "engine": "引擎",
     "anyEngine": "全部引擎",
-    "access": "Access",
-    "anyAccess": "全部 Access"
+    "access": "誰能用",
+    "anyAccess": "全部使用權限"
   },
   "columns": {
     "employee": "數字員工",
     "workload": "工作負載",
     "owner": "所有者",
     "engine": "引擎 / 模型",
-    "access": "Access"
+    "access": "誰能用"
   },
   "workload": {
     "working": "工作中 {{n}}",
     "queued": "排隊中 {{n}}",
-    "idle": "空閒"
+    "idle": "空閒",
+    "runningOf": "執行中 {{n}} / {{max}}"
   },
   "access": {
     "private": "仅自己",
@@ -37,7 +38,7 @@
     "membersHint": "所有者和下面選中的成員能讓它干活。",
     "spaceHint": "團隊空間里所有成員都能讓它干活。",
     "noMembers": "團隊空間里還沒有其他成員。",
-    "ownerOnly": "Access 只有所有者能改。"
+    "ownerOnly": "只有所有者能改誰能用。"
   },
   "actions": {
     "more": "更多操作",
@@ -94,7 +95,7 @@
     "modelDefault": "引擎默認",
     "effort": "思考強度",
     "effortDefault": "默認",
-    "access": "Access",
+    "access": "誰能用",
     "memory": "記憶",
     "concurrency": "並發上限",
     "descriptionPlaceholder": "它負責什麼？",
@@ -103,10 +104,12 @@
     "sectionBehavior": "行為與能力",
     "sectionBehaviorHint": "它怎麼做事，別人和它對話時從哪裡開始。",
     "sectionRuntime": "執行",
-    "accessHint": "誰能讓它做事。",
     "modelHint": "和 Solo 新建工作階段同一份模型目錄。",
     "modelLoadFailed": "模型目錄讀取失敗，稍後再試。",
-    "effortNeedsModel": "先選模型。"
+    "effortNeedsModel": "先選模型。",
+    "skills": "Skills",
+    "skillsHint": "從團隊空間裡挑它要用的 skill，建好後也能在 Skills 頁籤裡改。",
+    "skillsEmpty": "團隊空間裡還沒有 skill，建好後可以在 Skills 頁籤新增。"
   },
   "tabs": {
     "overview": "概覽",
@@ -127,7 +130,8 @@
     "account": "帳號",
     "created": "創建時間",
     "noDescription": "沒有描述",
-    "properties": "屬性"
+    "properties": "屬性",
+    "updated": "更新於 {{when}}"
   },
   "runKind": {
     "issue": "任務",
@@ -161,7 +165,7 @@
     "title": "轉交 {{name}}",
     "to": "新所有者",
     "pick": "選擇團隊空間成員",
-    "body": "只改所有者。它的工位、記憶、額度、環境變量（如 GitLab 令牌）、SSH 主機和 Access 都保持不變。",
+    "body": "只改所有者。它的工位、記憶、額度、環境變數（如 GitLab 令牌）、SSH 主機和使用權限都保持不變。",
     "confirm": "确認轉交",
     "done": "已轉交所有者"
   },
@@ -209,5 +213,11 @@
   "usage": {
     "chartRuns": "每日執行次數",
     "runsOnDay": "{{count}} 次執行"
+  },
+  "unsaved": {
+    "title": "放棄未儲存的修改？",
+    "body": "這裡改的內容還沒儲存，離開後就沒了。",
+    "discard": "放棄修改",
+    "keep": "繼續編輯"
   }
 }

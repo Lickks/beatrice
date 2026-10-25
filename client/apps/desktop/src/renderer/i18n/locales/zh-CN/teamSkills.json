@@ -125,7 +125,8 @@
     "localTitle": "工位自带的 Skill",
     "localIntro": "这个数字员工工位里本来就有的 skill（~/.claude/skills、~/.codex/skills、~/.agents/skills）。关掉后从下一次运行起对它隐藏。",
     "localEmpty": "工位里没有自带的 skill",
-    "localEnabled": "启用 {{name}}"
+    "localEnabled": "启用 {{name}}",
+    "title": "团队空间 Skill"
   },
   "errors": {
     "generic": "出了点问题，请重试。",

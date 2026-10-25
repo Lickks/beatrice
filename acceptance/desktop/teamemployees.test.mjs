@@ -1,6 +1,7 @@
 // Team · 数字员工：D-207 手动新建 + 登记 SSH 主机；D-208 AI 起草后修改保存；D-209 Access 指定成员；D-210 转交所有者；
 // D-307 顶栏「对话 / 分配任务 / ⋯」；D-308 概览「进行中 / 最近完成」与「运行」页签；D-314 新建起点页与表单默认值；
-// D-315 指令页签直接改、保留换行。
+// D-315 指令页签直接改、保留换行；D-331「运行」页签的任务 / 对话链接；D-332 未保存提醒与「已保存」；
+// D-333 新建时定好头像、勾 Skills；D-334 详情标题区。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
@@ -360,4 +361,131 @@ test(acc.case('D-315', '指令页签直接在大框里改，保存后换行还�
   await openDetail(space, emp);
   await press(page.getByRole('tab', { name: '指令', exact: true }));
   await waitFor(async () => (await page.getByRole('textbox', { name: '指令', exact: true }).inputValue()) === next, '重新打开后换行没了');
+});
+
+/** 经接口把这名员工还在排队 / 运行的运行都停掉（拉不下仓库的运行通常已经失败，停不了的忽略）。 */
+async function stopRuns(token, spaceId, empId) {
+  const runs = await must('GET', `/team/v1/spaces/${spaceId}/runs?employee_id=${empId}&include_chats=true`, { token });
+  for (const r of runs) {
+    if (['queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory'].includes(r.status)) {
+      await api('POST', `/team/v1/runs/${r.id}/cancel`, { token });
+    }
+  }
+}
+
+test(acc.case('D-331', '「运行」页签的任务标题和私聊对话标题都能点回干活的地方'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id);
+  const project = await must('POST', `/team/v1/spaces/${space.id}/projects`, { token: me.token, body: { title: accName('proj') } });
+  await must('POST', `/team/v1/projects/${project.id}/resources`, {
+    token: me.token,
+    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  const title = accName('issue');
+  const issue = await must('POST', `/team/v1/spaces/${space.id}/issues`, {
+    token: me.token,
+    body: { title, status: 'todo', project_id: project.id, assignee_type: 'employee', assignee_id: emp.id },
+  });
+  const chatTitle = accName('chat');
+  const chat = await must('POST', `/team/v1/spaces/${space.id}/chats`, {
+    token: me.token, body: { employee_id: emp.id, project_id: project.id, title: chatTitle },
+  });
+  cleanups.push(() => must('DELETE', `/team/v1/chats/${chat.id}`, { token: me.token }));
+  cleanups.push(() => stopRuns(me.token, space.id, emp.id));
+  await must('POST', `/team/v1/chats/${chat.id}/messages`, { token: me.token, body: { content: '只回复 OK' } });
+
+  await openDetail(space, emp);
+  await press(page.getByRole('tab', { name: '运行', exact: true }));
+  const chatRow = page.locator('tr[data-run-id]', { hasText: chatTitle }).first();
+  await seen(chatRow, '「运行」页签没有私聊对话那一行', 15_000);
+  assert.ok((await chatRow.innerText()).includes('对话'), '私聊那一行的触发方式不是「对话」');
+  const issueRow = page.locator('tr[data-run-id]', { hasText: issue.identifier }).first();
+  await seen(issueRow, '「运行」页签没有任务那一行', 15_000);
+  assert.ok((await issueRow.innerText()).includes(title), '任务那一行没有任务标题');
+
+  await press(chatRow.getByRole('link', { name: chatTitle }));
+  await waitFor(async () => (await hash()).startsWith(`#/team/${space.id}/chat?session=${chat.id}`), '点对话标题没有进到这段对话');
+
+  await openDetail(space, emp);
+  await press(page.getByRole('tab', { name: '运行', exact: true }));
+  await press(page.locator('tr[data-run-id]', { hasText: issue.identifier }).first().getByRole('link', { name: title }));
+  await waitFor(async () => (await hash()) === `#/team/${space.id}/issues/${issue.id}`, '点任务标题没有进到任务详情');
+});
+
+test(acc.case('D-332', '指令改了没保存就离开会先问，保存后按钮旁写「已保存」'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id, { instructions: 'acc 原文' });
+
+  await openDetail(space, emp);
+  await press(page.getByRole('tab', { name: '指令', exact: true }));
+  const box = page.getByRole('textbox', { name: '指令', exact: true });
+  await box.fill('acc 改过');
+  await press(page.getByRole('tab', { name: '概览', exact: true }));
+  await press(page.getByRole('button', { name: '继续编辑', exact: true }));
+  assert.equal(await page.getByRole('tab', { name: '指令', exact: true }).getAttribute('aria-selected'), 'true', '点「继续编辑」后离开了指令页');
+  assert.equal(await box.inputValue(), 'acc 改过', '点「继续编辑」后改的内容没了');
+
+  await press(page.getByRole('button', { name: '保存', exact: true }));
+  await seen(page.getByRole('status').getByText('已保存', { exact: true }), '保存后按钮旁没有「已保存」');
+  await waitFor(async () => (await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).instructions === 'acc 改过', '没有保存到服务端');
+
+  await box.fill('acc 不要了');
+  await press(page.getByRole('tab', { name: '概览', exact: true }));
+  await press(page.getByRole('button', { name: '放弃修改', exact: true }));
+  await waitFor(
+    async () => (await page.getByRole('tab', { name: '概览', exact: true }).getAttribute('aria-selected')) === 'true',
+    '点「放弃修改」后没有切到概览',
+  );
+  await press(page.getByRole('tab', { name: '指令', exact: true }));
+  await waitFor(async () => (await page.getByRole('textbox', { name: '指令', exact: true }).inputValue()) === 'acc 改过', '放弃后指令不是保存过的内容');
+});
+
+test(acc.case('D-333', '新建时头像一开始就定好，Skills 能直接勾'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const skill = await must('POST', `/team/v1/spaces/${space.id}/skills`, { token: me.token, body: { name: accName('skill'), content: '# acc' } });
+  const name = accName('emp');
+
+  await openEmployees(space);
+  await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  await press(page.getByText('从空白开始', { exact: true }));
+  const picked = page.getByRole('group', { name: '头像', exact: true }).locator('button[aria-pressed="true"]');
+  await seen(picked, '头像一栏没有选中的图标');
+  assert.equal(await picked.count(), 1, '头像一栏选中的不止一个');
+  const icon = await picked.getAttribute('aria-label');
+  await page.getByRole('group', { name: 'Skills', exact: true }).getByRole('checkbox', { name: new RegExp(skill.name) }).check();
+  await page.getByLabel('名称', { exact: true }).fill(name);
+  await press(page.getByRole('button', { name: '创建', exact: true }));
+  const id = await employeeIdFromHash(space);
+  const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
+  aiUsers.push(emp.username);
+  assert.equal(emp.avatar, `icon:${icon}`, '建好后的头像不是表单里选中的那个');
+  assert.deepEqual(emp.skills.map((s) => s.id), [skill.id], '建好后没有挂上勾选的 skill');
+
+  await press(page.getByRole('tab', { name: 'Skills', exact: true }));
+  await seen(page.getByText(skill.name, { exact: true }), '详情 Skills 页签没有这个 skill');
+});
+
+test(acc.case('D-334', '详情标题区写状态、引擎和模型、谁能用、所有者，属性栏不重复'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id);
+
+  await openDetail(space, emp);
+  const head = page.locator('header', { has: page.getByRole('heading', { name: emp.name, level: 2 }) });
+  await seen(head.getByText('空闲', { exact: true }), '名字旁没有「空闲」');
+  for (const text of ['Claude Code · 引擎默认', '仅自己', `所有者：${emp.owner_name}`]) {
+    await seen(head.getByText(text, { exact: true }), `标题区没有「${text}」`);
+  }
+  await seen(head.getByText(/^更新于 /), '标题区没有更新时间');
+  await seen(head.getByRole('button', { name: '分配任务', exact: true }), '「分配任务」不在标题区');
+  const aside = page.getByRole('complementary');
+  for (const label of ['模型', '谁能用', '所有者']) {
+    assert.equal(await aside.getByText(label, { exact: true }).count(), 0, `属性栏还有「${label}」`);
+  }
+  await press(page.getByRole('tab', { name: '设置', exact: true }));
+  await seen(page.getByRole('heading', { name: '谁能用', exact: true }), '设置页签没有「谁能用」');
+  assert.equal(await page.getByText('Access', { exact: true }).count(), 0, '页面上还有英文「Access」');
 });

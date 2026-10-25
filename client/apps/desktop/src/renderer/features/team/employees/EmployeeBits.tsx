@@ -26,14 +26,33 @@ const WORKLOAD_DOT: Record<Workload, string> = {
   idle: 'bg-[var(--remote-status-disconnected)]',
 };
 
-export function WorkloadBadge({ state, running, queued }: { state: Workload; running: number; queued: number }) {
+const WORKLOAD_TAG: Record<Workload, string> = {
+  working: 'bg-[color-mix(in_srgb,var(--msg-link)_14%,transparent)] text-[var(--msg-link)]',
+  queued: 'bg-[color-mix(in_srgb,var(--remote-status-progress)_14%,transparent)] text-[var(--remote-status-progress)]',
+  idle: 'bg-[var(--surface-chip)] text-[var(--text-secondary)]',
+};
+
+/** 工作负载。列表里是圆点 + 小字；详情标题旁传 `limit` 是带底色的标签（空闲灰、运行中蓝，写「运行中 n / 并发上限」）。 */
+export function WorkloadBadge({ state, running, queued, limit }: { state: Workload; running: number; queued: number; limit?: number }) {
   const { t } = useTranslation('teamEmployees');
   const text =
     state === 'working'
-      ? t('workload.working', { n: running })
+      ? limit
+        ? t('workload.runningOf', { n: running, max: limit })
+        : t('workload.working', { n: running })
       : state === 'queued'
         ? t('workload.queued', { n: queued })
         : t('workload.idle');
+  if (limit) {
+    return (
+      <span
+        data-workload={state}
+        className={cn('inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-12 font-medium', WORKLOAD_TAG[state])}
+      >
+        {text}
+      </span>
+    );
+  }
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-[var(--text-secondary)]">
       <span className={cn('size-1.5 shrink-0 rounded-full', WORKLOAD_DOT[state])} aria-hidden />

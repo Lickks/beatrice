@@ -125,7 +125,8 @@
     "localTitle": "Skills in its workspace",
     "localIntro": "Skills that already sit in this digital employee's workspace (~/.claude/skills, ~/.codex/skills, ~/.agents/skills). Turn one off to hide it from this employee from the next run.",
     "localEmpty": "No skills in its workspace",
-    "localEnabled": "Enable {{name}}"
+    "localEnabled": "Enable {{name}}",
+    "title": "Team space skills"
   },
   "errors": {
     "generic": "Something went wrong. Try again.",

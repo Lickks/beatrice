@@ -1,9 +1,10 @@
 /**
  * 数字员工详情页各页签：概览（开场建议）、指令、环境变量、SSH 主机、设置（「运行」在 EmployeeRuns，Skills 在 skills/EmployeeSkillsTab）。
- * 都放在 Solo 设置页那种卡片里；能改的页签只有一个「保存」，没改动时按不了。
+ * 都放在 Solo 设置页那种卡片里；能改的页签只有一个「保存」，没改动时按不了，存好后按钮旁写 2 秒「已保存」。
+ * 指令、设置有没保存的修改时通过 `onDirtyChange` 告诉详情页，离开前由详情页问「放弃修改 / 继续编辑」。
  */
-import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Check, Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
@@ -11,7 +12,6 @@ import { AwbRemoteHostsSection } from '@/components/settings/AwbRemoteHostsSecti
 import { SETTINGS_CARD_CLASS, SETTINGS_ROW_HINT_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
-import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
@@ -28,19 +28,42 @@ import {
 
 export type DetailTab = 'overview' | 'runs' | 'instructions' | 'skills' | 'env' | 'ssh' | 'settings';
 
-/** 页签正文的统一宽度 */
-export const TAB_BODY = 'flex max-w-3xl flex-col gap-5';
+/** 页签正文：各页签同一个最大宽度（详情页外层再套一次，「运行」「Skills」也一样宽） */
+export const TAB_BODY = 'flex w-full max-w-5xl flex-col gap-5';
 
-/** 卡片底部的操作行：说明 / 报错在左，主按钮实心在最右 */
+/** 存好后亮 2 秒「已保存」 */
+function useJustSaved(): [boolean, () => void] {
+  const [on, setOn] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const mark = () => {
+    setOn(true);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setOn(false), 2000);
+  };
+  return [on, mark];
+}
+
+/** 把「有没保存的修改」报给详情页；页签卸载时清掉 */
+function useReportDirty(dirty: boolean, onDirtyChange?: (dirty: boolean) => void) {
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+}
+
+/** 卡片底部的操作行：说明 / 报错在左，「已保存」和实心主按钮在最右 */
 function SaveBar({
   dirty,
   busy,
+  saved,
   error,
   note,
   onSave,
 }: {
   dirty: boolean;
   busy: boolean;
+  saved?: boolean;
   error?: string;
   note?: ReactNode;
   onSave: () => void;
@@ -52,6 +75,12 @@ function SaveBar({
         <p className="min-w-0 flex-1 text-sm text-[var(--error-fg)]">{error}</p>
       ) : (
         <span className="min-w-0 flex-1 text-12 text-[var(--text-secondary)]">{note}</span>
+      )}
+      {saved && !dirty && (
+        <span role="status" className="flex items-center gap-1 text-12 text-[var(--text-secondary)]">
+          <Check size={13} />
+          {t('common.saved')}
+        </span>
       )}
       <Button variant="cta" size="md" compact onClick={onSave} disabled={!dirty || busy} loading={busy}>
         {t('common.save')}
@@ -82,18 +111,29 @@ export function StartersCard({ employee }: { employee: TeamEmployee }) {
 }
 
 /** 指令：能管理的人直接在大框里改，一个「保存」；其他人看按 Markdown 渲染、保留换行的正文。 */
-export function InstructionsTab({ employee, onSaved }: { employee: TeamEmployee; onSaved: (e: TeamEmployee) => void }) {
+export function InstructionsTab({
+  employee,
+  onSaved,
+  onDirtyChange,
+}: {
+  employee: TeamEmployee;
+  onSaved: (e: TeamEmployee) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const { t } = useTranslation('teamEmployees');
   const [text, setText] = useState(employee.instructions);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [saved, markSaved] = useJustSaved();
+  const dirty = Boolean(employee.can_manage) && text !== employee.instructions;
+  useReportDirty(dirty, onDirtyChange);
   useEffect(() => setText(employee.instructions), [employee.instructions]);
   const save = async () => {
     setBusy(true);
     setError('');
     try {
       onSaved(await employeeApi.update(employee.id, { instructions: text }));
-      toast.success(t('common.saved'));
+      markSaved();
     } catch (e) {
       setError(decodeTeamError(e).message);
     } finally {
@@ -105,7 +145,7 @@ export function InstructionsTab({ employee, onSaved }: { employee: TeamEmployee;
       <div className={TAB_BODY}>
         <section className={cn(SETTINGS_CARD_CLASS, 'px-4 py-3.5')} aria-label={t('form.instructions')}>
           {employee.instructions ? (
-            <div className="text-13 leading-relaxed">
+            <div className="text-15 leading-[1.6]">
               <MarkdownRenderer content={keepLineBreaks(employee.instructions)} workingDir="" allowPrivilegedLinks={false} />
             </div>
           ) : (
@@ -117,7 +157,7 @@ export function InstructionsTab({ employee, onSaved }: { employee: TeamEmployee;
   }
   return (
     <div className={TAB_BODY}>
-      <section className="flex flex-col gap-2">
+      <section className={cn(SETTINGS_CARD_CLASS, 'gap-3 px-4 py-3.5')} aria-label={t('form.instructions')}>
         <div>
           <h2 className="text-14 font-medium text-[var(--settings-section-title)]">{t('form.instructions')}</h2>
           <p className={SETTINGS_ROW_HINT_CLASS}>{t('form.instructionsHint')}</p>
@@ -125,13 +165,13 @@ export function InstructionsTab({ employee, onSaved }: { employee: TeamEmployee;
         <Textarea
           value={text}
           onChange={setText}
-          rows={20}
+          rows={18}
           aria-label={t('form.instructions')}
           placeholder={t('form.instructionsPlaceholder')}
-          className={cn(FIELD_CLASS, 'min-h-[320px] resize-y text-13 leading-relaxed')}
+          className={cn(FIELD_CLASS, 'min-h-[320px] resize-y text-15 leading-[1.6]')}
         />
+        <SaveBar dirty={dirty} busy={busy} saved={saved} error={error} note={t('instructions.markdownNote')} onSave={() => void save()} />
       </section>
-      <SaveBar dirty={text !== employee.instructions} busy={busy} error={error} note={t('instructions.markdownNote')} onSave={() => void save()} />
     </div>
   );
 }
@@ -148,6 +188,7 @@ export function EnvTab({ employee }: { employee: TeamEmployee }) {
   const [saved, setSaved] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [justSaved, markSaved] = useJustSaved();
   const toRows = (env: Record<string, string> | undefined) => Object.entries(env ?? {}).map(([key, value]) => ({ key, value, shown: false }));
   const asMap = (list: EnvRow[]) => Object.fromEntries(list.filter((r) => r.key.trim()).map((r) => [r.key.trim(), r.value]));
   useEffect(() => {
@@ -167,7 +208,7 @@ export function EnvTab({ employee }: { employee: TeamEmployee }) {
       const out = await employeeApi.putEnv(employee.id, asMap(rows ?? []));
       setRows(toRows(out.env));
       setSaved(JSON.stringify(out.env ?? {}));
-      toast.success(t('common.saved'));
+      markSaved();
     } catch (e) {
       setError(decodeTeamError(e).message);
     } finally {
@@ -236,7 +277,7 @@ export function EnvTab({ employee }: { employee: TeamEmployee }) {
         )}
       </section>
       {rows !== null && (
-        <SaveBar dirty={JSON.stringify(asMap(rows)) !== saved} busy={busy} error={error} onSave={() => void save()} />
+        <SaveBar dirty={JSON.stringify(asMap(rows)) !== saved} busy={busy} saved={justSaved} error={error} onSave={() => void save()} />
       )}
       {rows === null && error && <p className="text-sm text-[var(--error-fg)]">{error}</p>}
     </div>
@@ -264,10 +305,12 @@ export function SettingsTab({
   employee,
   members,
   onSaved,
+  onDirtyChange,
 }: {
   employee: TeamEmployee;
   members: SpaceMember[];
   onSaved: (e: TeamEmployee) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { t } = useTranslation('teamEmployees');
   const editable = Boolean(employee.can_manage) && !employee.archived_at;
@@ -280,7 +323,9 @@ export function SettingsTab({
     setMcp(mcpText(employee));
   }, [employee]);
   const patch = (p: Partial<EmployeeDraft>) => setDraft((d) => ({ ...d, ...p }));
-  const dirty = JSON.stringify(draft) !== JSON.stringify(draftOf(employee)) || mcp !== mcpText(employee);
+  const dirty = editable && (JSON.stringify(draft) !== JSON.stringify(draftOf(employee)) || mcp !== mcpText(employee));
+  const [saved, markSaved] = useJustSaved();
+  useReportDirty(dirty, onDirtyChange);
 
   const save = async () => {
     setError('');
@@ -305,7 +350,7 @@ export function SettingsTab({
     setBusy(true);
     try {
       onSaved(await employeeApi.update(employee.id, body));
-      toast.success(t('common.saved'));
+      markSaved();
     } catch (e) {
       setError(decodeTeamError(e).message);
     } finally {
@@ -330,7 +375,7 @@ export function SettingsTab({
       <FormSection title={t('form.sectionRuntime')}>
         <RuntimeFields value={draft} disabled={!editable} onChange={patch} />
       </FormSection>
-      <FormSection title={t('form.access')} hint={employee.is_owner ? t('form.accessHint') : t('access.ownerOnly')}>
+      <FormSection title={t('form.access')} hint={employee.is_owner ? undefined : t('access.ownerOnly')}>
         <div className="px-4 py-3.5">
           <AccessPicker
             access={draft.access}
@@ -360,7 +405,9 @@ export function SettingsTab({
           )}
         </div>
       </FormSection>
-      {editable && <SaveBar dirty={dirty} busy={busy} error={error} note={dirty ? t('settings.unsaved') : undefined} onSave={() => void save()} />}
+      {editable && (
+        <SaveBar dirty={dirty} busy={busy} saved={saved} error={error} note={dirty ? t('settings.unsaved') : undefined} onSave={() => void save()} />
+      )}
     </div>
   );
 }

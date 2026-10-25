@@ -1,6 +1,7 @@
 /**
  * 数字员工配置的字段组件（新建页、详情「设置」页签共用）。
- * 照 Multica create-agent：分区卡片（身份 / 行为与能力 / 运行 / Access），每行左边名称、右边控件，窄了上下叠。
+ * 照 Multica create-agent：分区卡片（身份 / 行为与能力 / 运行 / 谁能用），每行左边名称、右边控件，窄了上下叠。
+ * 新建时「行为与能力」里能直接勾团队空间的 skill（照 Multica skill-multi-select）。
  * 模型直接用 Solo 新建会话的模型选择器（Beatrice Server 目录，和 Solo 同一份），思考强度用 Solo 同一套档位名。
  * 没有权限档：数字员工执行一律放行。
  */
@@ -17,6 +18,7 @@ import { Switch } from '@/components/ui/switch';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { cn } from '@/lib/utils';
 
+import { useTeamResource, type TeamSkill } from '../skills/skills';
 import { ACCESS_ICON, ACCESS_LEVELS } from './EmployeeBits';
 import { AVATAR_ICONS, EmployeeAvatar } from './EmployeeAvatar';
 import {
@@ -88,7 +90,7 @@ export function AvatarPicker({ value, name, onChange }: { value: string; name: s
     reader.readAsDataURL(file);
   };
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div role="group" aria-label={t('form.avatar')} className="flex flex-wrap items-center gap-1.5">
       <EmployeeAvatar avatar={value} name={name || '?'} size={36} />
       <span className="mx-1 h-6 w-px bg-[var(--border-default)]" />
       {Object.entries(AVATAR_ICONS).map(([key, Icon]) => (
@@ -97,7 +99,7 @@ export function AvatarPicker({ value, name, onChange }: { value: string; name: s
           type="button"
           aria-label={key}
           aria-pressed={value === `icon:${key}`}
-          onClick={() => onChange(value === `icon:${key}` ? '' : `icon:${key}`)}
+          onClick={() => onChange(`icon:${key}`)}
           className={cn(
             'flex size-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
             value === `icon:${key}` && 'bg-[var(--surface-chip)] text-[var(--text-primary)]',
@@ -466,12 +468,46 @@ export function RuntimeFields({
   );
 }
 
-/** 新建表单：身份 / 行为与能力 / 运行 / Access 四个分区。 */
+/** 新建时挑团队空间的 skill：勾选列表，建好后在 Skills 页签还能改 */
+export function SkillChecklist({
+  spaceId,
+  selected,
+  onChange,
+}: {
+  spaceId: string;
+  selected: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const { t } = useTranslation('teamEmployees');
+  const { data, loading } = useTeamResource<TeamSkill[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/skills`, [], (type) =>
+    type.startsWith('skill:'),
+  );
+  const skills = Array.isArray(data) ? data : [];
+  if (!loading && skills.length === 0) return <p className="text-13 text-[var(--text-secondary)]">{t('form.skillsEmpty')}</p>;
+  const toggle = (id: string) => onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+  return (
+    <div role="group" aria-label={t('form.skills')} className="flex max-h-56 flex-col overflow-auto rounded-lg border border-[var(--settings-theme-card-border)]">
+      {skills.map((s) => (
+        <label key={s.id} className="flex cursor-pointer items-start gap-2 px-3 py-2 hover:bg-[var(--surface-hover)]">
+          <input type="checkbox" className="mt-0.5" checked={selected.includes(s.id)} onChange={() => toggle(s.id)} />
+          <span className="min-w-0">
+            <span className="block truncate text-13 font-medium text-[var(--text-primary)]">{s.name}</span>
+            {s.description && <span className="block truncate text-12 text-[var(--text-secondary)]">{s.description}</span>}
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/** 新建表单：身份 / 行为与能力 / 运行 / 谁能用四个分区。 */
 export function EmployeeForm({
+  spaceId,
   value,
   members,
   onChange,
 }: {
+  spaceId: string;
   value: EmployeeDraft;
   members: SpaceMember[];
   onChange: (patch: Partial<EmployeeDraft>) => void;
@@ -490,8 +526,11 @@ export function EmployeeForm({
             aria-label={t('form.instructions')}
             placeholder={t('form.instructionsPlaceholder')}
             rows={10}
-            className={cn(FIELD_CLASS, 'text-13 leading-relaxed')}
+            className={cn(FIELD_CLASS, 'text-15 leading-[1.6]')}
           />
+        </Field>
+        <Field label={t('form.skills')} hint={t('form.skillsHint')} stack>
+          <SkillChecklist spaceId={spaceId} selected={value.skill_ids ?? []} onChange={(skill_ids) => onChange({ skill_ids })} />
         </Field>
         <Field label={t('form.starters')} hint={t('form.startersHint')} stack>
           <StartersEditor value={value.starters} onChange={(starters) => onChange({ starters })} />
@@ -500,7 +539,7 @@ export function EmployeeForm({
       <FormSection title={t('form.sectionRuntime')}>
         <RuntimeFields value={value} onChange={onChange} />
       </FormSection>
-      <FormSection title={t('form.access')} hint={t('form.accessHint')}>
+      <FormSection title={t('form.access')}>
         <div className="px-4 py-3.5">
           <AccessPicker access={value.access} members={members} selected={value.access_members} onChange={onChange} />
         </div>

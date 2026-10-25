@@ -1,17 +1,19 @@
 /**
- * 数字员工详情（照 Multica agent-detail-page）：顶栏「对话」+ 实心「分配任务」+「⋯」（编辑 / 复制 / 转交所有者 / 归档）；
- * 头部头像、名字旁的工作状态、描述、所有者；页签（概览、运行、指令、Skills、环境变量、SSH 主机、设置）；
- * 右侧属性栏放在卡片里、可以收起。概览最上面是「进行中」「最近完成」，点一行看那次的执行记录。按 can_manage 控制可编辑。
+ * 数字员工详情（照 Multica agent-detail-page）：标题区左边头像、名字 + 带底色的工作状态（运行中 n / 并发上限）、描述、
+ * 元信息一行（引擎 · 模型 · 谁能用 · 所有者 · 更新时间），右边「对话」+ 实心「分配任务」+「⋯」（编辑 / 复制 / 转交所有者 / 归档）；
+ * 页签（概览、运行、指令、Skills、环境变量、SSH 主机、设置）同一个最大宽度；右侧属性栏只放标题区没有的字段、可以收起。
+ * 指令、设置有没保存的修改时，切页签或离开页面先问「放弃修改 / 继续编辑」。按 can_manage 控制可编辑。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { MessageSquare, Plus } from 'lucide-react';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Bot, Clock3, MessageSquare, Plus, UserRound } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useBlocker, useNavigate, useParams } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
+import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -40,8 +42,36 @@ export function EmployeeDetailPage() {
   );
 }
 
-function EmployeeDetail({ spaceId }: { spaceId: string }) {
+/** 有没保存的修改时问一句；没有确认框（测试 / 外层没挂 provider）就直接放行 */
+function useDiscardGuard(dirty: boolean) {
   const { t } = useTranslation('teamEmployees');
+  const confirm = useOptionalConfirmDialog();
+  const ask = useCallback(
+    async () =>
+      !dirty ||
+      !confirm ||
+      confirm.confirm({
+        title: t('unsaved.title'),
+        description: t('unsaved.body'),
+        confirmText: t('unsaved.discard'),
+        cancelText: t('unsaved.keep'),
+        confirmVariant: 'destructive',
+      }),
+    [confirm, dirty, t],
+  );
+  // 离开这个页面（点侧栏、去任务页、换一名员工）
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  const latest = useRef(blocker);
+  latest.current = blocker;
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    void ask().then((ok) => (ok ? latest.current.proceed?.() : latest.current.reset?.()));
+  }, [blocker.state]); // 只在刚被拦下时问一次
+  return ask;
+}
+
+function EmployeeDetail({ spaceId }: { spaceId: string }) {
+  const { t, i18n } = useTranslation('teamEmployees');
   const { employeeId = '' } = useParams<{ employeeId: string }>();
   const navigate = useNavigate();
   const members = useSpaceMembers(spaceId);
@@ -50,9 +80,11 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const [runsLoaded, setRunsLoaded] = useState(false);
   const [missing, setMissing] = useState(false);
   const [tab, setTab] = useState<DetailTab>('overview');
+  const [dirty, setDirty] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [transferring, setTransferring] = useState(false);
   const [transcript, setTranscript] = useState<EmployeeRun | null>(null);
+  const askDiscard = useDiscardGuard(dirty);
 
   const load = useCallback(() => {
     employeeApi
@@ -78,6 +110,15 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   });
   const actions = useEmployeeActions(spaceId, load);
   const back = () => navigate(teamPath(spaceId, 'employees'));
+  const switchTab = (next: DetailTab) => {
+    if (next === tab) return;
+    const go = () => {
+      setDirty(false);
+      setTab(next);
+    };
+    if (!dirty) return go();
+    void askDiscard().then((ok) => ok && go());
+  };
 
   if (missing || !employee) {
     return (
@@ -91,6 +132,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const archived = Boolean(employee.archived_at);
   const invocable = Boolean(employee.can_invoke) && !archived;
   const tabs: DetailTab[] = ['overview', 'runs', 'instructions', 'skills', ...(manage ? (['env', 'ssh'] as DetailTab[]) : []), 'settings'];
+  const updated = new Date(employee.updated_at);
 
   return (
     <TeamPage
@@ -107,8 +149,52 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           </span>
         </span>
       }
-      actions={
-        <>
+      aside={<Properties employee={employee} />}
+      asideCollapseKey="team.employeeDetail.asideHidden"
+    >
+      <header className="flex flex-wrap items-start gap-x-6 gap-y-3 px-6 pt-6">
+        <div className="flex min-w-0 flex-1 basis-[420px] items-start gap-4">
+          <EmployeeAvatar avatar={employee.avatar} name={employee.name} size={52} />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              <h2 className="min-w-0 truncate text-20 font-semibold text-[var(--settings-section-title)]" title={employee.name}>
+                {employee.name}
+              </h2>
+              {archived ? (
+                <span className="shrink-0 rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-12 font-medium text-[var(--text-secondary)]">
+                  {t('archived')}
+                </span>
+              ) : (
+                <WorkloadBadge {...workloadOf(runs, employee.id)} limit={employee.max_concurrent} />
+              )}
+            </div>
+            <p className={cn('text-13', employee.description ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>
+              {employee.description || t('detail.noDescription')}
+            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-12 text-[var(--text-secondary)]">
+              <span className="inline-flex min-w-0 items-center gap-1">
+                <Bot size={13} className="shrink-0" aria-hidden />
+                <span className="truncate">
+                  {ENGINE_LABEL[employee.engine]} · {employee.model || t('form.modelDefault')}
+                </span>
+              </span>
+              <AccessBadge access={employee.access} />
+              <span className="inline-flex items-center gap-1">
+                <UserRound size={12} className="shrink-0" aria-hidden />
+                <span>{t('detail.ownedBy', { name: employee.owner_name })}</span>
+              </span>
+              {!Number.isNaN(updated.getTime()) && (
+                <span className="inline-flex items-center gap-1">
+                  <Clock3 size={12} className="shrink-0" aria-hidden />
+                  {t('detail.updated', {
+                    when: updated.toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+                  })}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
           {invocable && (
             <>
               <Button
@@ -129,33 +215,11 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           <EmployeeMenu
             employee={employee}
             actions={actions}
-            onEdit={() => setTab('settings')}
+            onEdit={() => switchTab('settings')}
             onTransfer={() => setTransferring(true)}
           />
-        </>
-      }
-      aside={<Properties employee={employee} />}
-      asideCollapseKey="team.employeeDetail.asideHidden"
-    >
-      <div className="flex min-w-0 items-start gap-4 px-6 pt-6">
-        <EmployeeAvatar avatar={employee.avatar} name={employee.name} size={52} />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="truncate text-20 font-semibold text-[var(--settings-section-title)]" title={employee.name}>
-              {employee.name}
-            </span>
-            {archived ? (
-              <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1.5 text-xs text-[var(--text-secondary)]">{t('archived')}</span>
-            ) : (
-              <WorkloadBadge {...workloadOf(runs, employee.id)} />
-            )}
-          </div>
-          <p className={cn('text-13', employee.description ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>
-            {employee.description || t('detail.noDescription')}
-          </p>
-          <span className="text-12 text-[var(--text-secondary)]">{t('detail.ownedBy', { name: employee.owner_name })}</span>
         </div>
-      </div>
+      </header>
       <nav role="tablist" className="mt-4 flex gap-1 overflow-x-auto border-b border-[var(--border-default)] px-6">
         {tabs.map((id) => (
           <button
@@ -163,7 +227,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
             type="button"
             role="tab"
             aria-selected={tab === id}
-            onClick={() => setTab(id)}
+            onClick={() => switchTab(id)}
             className={cn(
               '-mb-px shrink-0 border-b-2 px-2.5 py-2 text-sm text-[var(--text-secondary)]',
               tab === id ? 'border-[var(--text-primary)] font-medium text-[var(--text-primary)]' : 'border-transparent hover:text-[var(--text-primary)]',
@@ -174,19 +238,21 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
         ))}
       </nav>
       <div className="px-6 py-5">
-        {tab === 'overview' && (
-          <div className={TAB_BODY}>
-            <RunsOverview runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} onShowAll={() => setTab('runs')} />
-            <StartersCard employee={employee} />
-            <EmployeeUsageCard employeeId={employee.id} />
-          </div>
-        )}
-        {tab === 'runs' && <RunsTab runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} />}
-        {tab === 'instructions' && <InstructionsTab employee={employee} onSaved={setEmployee} />}
-        {tab === 'skills' && <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={manage} />}
-        {tab === 'env' && manage && <EnvTab employee={employee} />}
-        {tab === 'ssh' && manage && <SshTab employee={employee} />}
-        {tab === 'settings' && <SettingsTab employee={employee} members={members} onSaved={setEmployee} />}
+        <div className={TAB_BODY}>
+          {tab === 'overview' && (
+            <>
+              <RunsOverview runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} onShowAll={() => setTab('runs')} />
+              <StartersCard employee={employee} />
+              <EmployeeUsageCard employeeId={employee.id} />
+            </>
+          )}
+          {tab === 'runs' && <RunsTab runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} />}
+          {tab === 'instructions' && <InstructionsTab employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />}
+          {tab === 'skills' && <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={manage} />}
+          {tab === 'env' && manage && <EnvTab employee={employee} />}
+          {tab === 'ssh' && manage && <SshTab employee={employee} />}
+          {tab === 'settings' && <SettingsTab employee={employee} members={members} onSaved={setEmployee} onDirtyChange={setDirty} />}
+        </div>
       </div>
 
       {assigning && (
@@ -219,6 +285,7 @@ function Prop({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** 属性栏：标题区已经写了模型、谁能用、所有者，这里不再重复 */
 function Properties({ employee }: { employee: TeamEmployee }) {
   const { t } = useTranslation('teamEmployees');
   const { t: tc } = useTranslation();
@@ -226,12 +293,7 @@ function Properties({ employee }: { employee: TeamEmployee }) {
     <div className="p-3">
       <div className={cn(SETTINGS_CARD_CLASS, 'px-4 py-3')}>
         <h2 className="pb-1 text-14 font-medium text-[var(--settings-section-title)]">{t('detail.properties')}</h2>
-        <Prop label={t('columns.owner')}>{employee.owner_name}</Prop>
-        <Prop label={t('form.access')}>
-          <AccessBadge access={employee.access} />
-        </Prop>
         <Prop label={t('form.engine')}>{ENGINE_LABEL[employee.engine]}</Prop>
-        <Prop label={t('form.model')}>{employee.model || t('form.modelDefault')}</Prop>
         <Prop label={t('form.effort')}>
           {employee.effort ? tc(`effortLevels.${employee.effort}`, { defaultValue: employee.effort }) : t('form.effortDefault')}
         </Prop>
