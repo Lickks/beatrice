@@ -7,6 +7,7 @@ import { useSearchParams } from 'react-router-dom';
 
 import { cn } from '@/lib/utils';
 
+import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS } from '../NavBits';
 import { TeamPage } from '../components/TeamPage';
 import { CodeSettings } from './settings/CodeSettings';
 import { GeneralSettings } from './settings/GeneralSettings';
@@ -44,8 +45,9 @@ export function SettingsPage() {
               type="button"
               onClick={() => setParams({ tab: tab.id }, { replace: true })}
               className={cn(
-                'flex h-8 w-full items-center rounded-md px-3 text-sm transition-colors hover:bg-sidebar-item-hover',
-                tab.id === active.id && 'bg-sidebar-item-active font-medium text-sidebar-item-active-foreground',
+                // 和左侧主导航同一种行与选中态（选中项悬停不变浅，白字不会看不见）
+                NAV_ROW_CLASS,
+                tab.id === active.id && NAV_ROW_ACTIVE_CLASS,
               )}
             >
               {t(`settings.${tab.id}`)}
