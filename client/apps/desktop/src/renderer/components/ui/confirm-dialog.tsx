@@ -305,7 +305,14 @@ export function ConfirmDialog({
               </div>
             )}
             {presentation === 'standard' ? (
-              <div className="mt-6 flex shrink-0 flex-wrap justify-end gap-2.5">
+              <div
+                className={cn(
+                  'mt-6 flex shrink-0 flex-wrap gap-2.5',
+                  // Team 模式照 Multica：主按钮放最右（次按钮在左）；Solo 维持原样。
+                  // ponytail: 按当前路由判断，Team 外也要这样时改成 prop / context
+                  window.location.hash.startsWith('#/team/') ? 'flex-row-reverse justify-start' : 'justify-end',
+                )}
+              >
                 <AlertDialog.Action asChild>
                   <Button
                     ref={confirmBtnRef}
@@ -355,7 +362,14 @@ export function ConfirmDialog({
                 )}
               </div>
             ) : (
-              <div className="mt-6 flex shrink-0 flex-wrap justify-end gap-2.5">
+              <div
+                className={cn(
+                  'mt-6 flex shrink-0 flex-wrap gap-2.5',
+                  // Team 模式照 Multica：主按钮放最右（次按钮在左）；Solo 维持原样。
+                  // ponytail: 按当前路由判断，Team 外也要这样时改成 prop / context
+                  window.location.hash.startsWith('#/team/') ? 'flex-row-reverse justify-start' : 'justify-end',
+                )}
+              >
                 <AlertDialog.Action asChild>
                   <Button
                     variant="cta"
