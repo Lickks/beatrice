@@ -4,10 +4,11 @@
  * 隐藏的状态列、表格列。
  */
 import { ChevronDown, SlidersVertical } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../issues/catalog';
@@ -39,10 +40,14 @@ function Check({
   onChange: () => void;
   children: ReactNode;
 }) {
+  const id = useId();
+  // 和 Solo 设置页一样：文字在左、开关在右（应用里的开关组件，不用浏览器自带的蓝色复选框）；点整行都能切
   return (
     <label className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-[var(--surface-hover)]">
-      <input type="checkbox" checked={checked} onChange={onChange} />
-      <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">{children}</span>
+      <span id={id} className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
+        {children}
+      </span>
+      <Switch checked={checked} onCheckedChange={onChange} aria-labelledby={id} />
     </label>
   );
 }

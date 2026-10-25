@@ -356,7 +356,7 @@ test(acc.case('D-325', '项目详情看板的空列收成竖条，点开展开�
   await inProgress.waitFor();
 
   await press(page.getByRole('button', { name: '显示', exact: true }));
-  await page.getByRole('checkbox', { name: '折叠空列', exact: true }).uncheck();
+  await page.getByRole('switch', { name: '折叠空列', exact: true }).uncheck();
   await page.keyboard.press('Escape');
   await page.getByRole('region', { name: '待验收', exact: true }).waitFor();
   assert.equal(await page.locator('[data-collapsed]').count(), 0, '关掉「折叠空列」后还有竖条');

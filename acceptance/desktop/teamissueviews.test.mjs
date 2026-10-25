@@ -96,7 +96,7 @@ test(acc.case('D-239', '表格：选列、表头排序、列内改状态、批�
   await table.waitFor();
 
   await press(page.getByRole('button', { name: '显示', exact: true }));
-  await page.getByRole('checkbox', { name: '编号', exact: true }).check();
+  await page.getByRole('switch', { name: '编号', exact: true }).check();
   await page.keyboard.press('Escape');
   await table.getByRole('columnheader', { name: '编号' }).waitFor();
 

@@ -181,7 +181,7 @@ test(acc.case('D-271', '看板卡片底部是负责人全名、空列也在、�
   await press(page.getByRole('menuitem', { name: '隐藏此列', exact: true }));
   await done.waitFor({ state: 'detached' });
   await press(page.getByRole('button', { name: '显示', exact: true }));
-  await page.getByRole('checkbox', { name: '已完成', exact: true }).check();
+  await page.getByRole('switch', { name: '已完成', exact: true }).check();
   await page.keyboard.press('Escape');
   await done.waitFor();
 
