@@ -6,7 +6,7 @@
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { GitBranch, Maximize2, Minimize2, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -28,7 +28,6 @@ import {
   StageField,
   StatusPicker,
 } from './pickers';
-import { TeamMarkdown } from './mentions';
 import { needsRunConfirm, useRunConfirm } from './runConfirm';
 import type { ActorType, IssuePriority, TeamIssue } from './types';
 import { useIssues } from './useIssues';
@@ -62,6 +61,9 @@ const EMPTY: IssueDraft = {
   due_date: null,
   label_ids: [],
 };
+
+// 预览才用得到 Markdown 渲染器，按需加载，不把它拖进每个引用新建对话框的页面
+const TeamMarkdown = lazy(() => import('./mentions').then((m) => ({ default: m.TeamMarkdown })));
 
 const SUBMIT_KEYS = window.electronAPI?.platform === 'darwin' ? '⌘ ↵' : 'Ctrl ↵';
 
@@ -249,7 +251,9 @@ export function CreateIssueDialog({
                   className={cn('overflow-y-auto pr-12 text-sm', expanded ? 'min-h-[320px]' : 'min-h-[120px]')}
                   onDoubleClick={() => setPreview(false)}
                 >
-                  <TeamMarkdown content={draft.description} />
+                  <Suspense fallback={null}>
+                    <TeamMarkdown content={draft.description} />
+                  </Suspense>
                 </div>
               ) : (
                 <textarea
