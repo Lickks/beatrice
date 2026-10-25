@@ -35,6 +35,7 @@ export function TeamPage({
   actions,
   aside,
   asideCollapseKey,
+  asideMinPage = ASIDE_MIN_PAGE,
   children,
 }: {
   title: ReactNode;
@@ -46,6 +47,8 @@ export function TeamPage({
   aside?: ReactNode;
   /** 给了就在宽窗口也常驻「属性」开关，手动收起的状态按这个键记在本机 */
   asideCollapseKey?: string;
+  /** 页面宽度不到它时属性栏收进标题行的「属性」开关；正文本身要宽（如看板）的页面调大 */
+  asideMinPage?: number;
   children?: ReactNode;
 }) {
   // Windows 的 min/max/close 浮在右上角（TeamLayout），标题行给它让位。
@@ -68,7 +71,7 @@ export function TeamPage({
       return false;
     }
   });
-  const fits = Boolean(aside) && pageWidth >= ASIDE_MIN_PAGE;
+  const fits = Boolean(aside) && pageWidth >= asideMinPage;
   const docked = fits && !hidden;
   const showToggle = Boolean(aside) && (!fits || Boolean(asideCollapseKey));
   const toggleAside = () => {
