@@ -238,7 +238,9 @@
     "deleteDescription": "刪除後無法恢復。有回復時回復會保留，這裡顯示「評論已刪除」。",
     "resolvedBy": "{{who}} 已解決",
     "showReplies": "展開其餘 {{count}} 條回復",
-    "collapse": "收起"
+    "collapse": "收起",
+    "expandComment": "展開評論",
+    "collapseComment": "收起評論"
   },
   "mention": {
     "label": "提及",

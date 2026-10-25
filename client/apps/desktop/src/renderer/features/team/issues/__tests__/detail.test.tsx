@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { post, get, del } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), del: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
+  // 执行记录复用 Solo 的工具行，它那条依赖链会初始化 i18n
+  initReactI18next: { type: '3rdParty', init: () => {} },
   useTranslation: () => ({
     t: (k: string, o?: Record<string, unknown>) => (o ? `${k}|${Object.values(o).filter((v) => typeof v !== 'object').join('|')}` : k),
     i18n: { language: 'en' },
@@ -38,10 +40,11 @@ import { TeamApiError } from '../../api';
 import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { mentionQueryAt } from '../../comments/CommentEditor';
 import { CommentComposer, linkIssueRefs } from '../detail/CommentComposer';
-import { ExecutionLog } from '../detail/ExecutionLog';
+import { buildTranscript, ExecutionLog, FailedRunBanner, latestFailedRun, RunTranscriptDialog } from '../detail/ExecutionLog';
 import { mergeHandoffs, Timeline } from '../detail/Timeline';
 import { displayMentions, parseMentions } from '../mentions';
-import type { TeamComment, TeamIssue, TeamRun, TimelineEntry } from '../types';
+import type { TeamComment, TeamIssue, TeamRun, TeamRunMessage, TimelineEntry } from '../types';
+import type { TFunction } from 'i18next';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
 
@@ -121,6 +124,11 @@ describe('mentions', () => {
     expect(displayMentions(text)).toBe('hi **@Eve** and @plain and **ACM-2**');
     expect(mentionQueryAt('ping @Ev', 8)).toEqual([5, 'Ev']);
     expect(mentionQueryAt('mail a@b', 8)).toBeNull();
+    // 紧跟中文 / 中文标点也能弹候选；紧跟 chip、链接不弹
+    expect(mentionQueryAt('总结差异，@', 6)).toEqual([5, '']);
+    expect(mentionQueryAt('请@前端', 4)).toEqual([1, '前端']);
+    expect(mentionQueryAt('\ufffc@x', 3)).toBeNull();
+    expect(mentionQueryAt('http://u@h', 10)).toBeNull();
   });
 
   it('turns plain issue identifiers into issue mentions', async () => {
@@ -329,5 +337,100 @@ describe('ExecutionLog', () => {
     });
     expect(post).toHaveBeenCalledWith('/team/v1/runs/old/retry');
     expect(onChanged).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Timeline long comments', () => {
+  it('folds a long comment to a one-line preview with an expand arrow left of the author', () => {
+    const long = Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n');
+    render(<Timeline issue={ISSUE} entries={[comment({ id: 'big', thread_root_id: 'big', content: long })]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(document.querySelector('[data-comment-content="big"]')).toBeNull();
+    expect(document.querySelector('[data-comment-preview="big"]')?.textContent).toContain('line 0 line 1');
+    fireEvent.click(screen.getByRole('button', { name: 'comment.expandComment' }));
+    expect(document.querySelector('[data-comment-content="big"]')).toBeTruthy();
+  });
+});
+
+const DICT: Record<string, string> = {
+  teamServer: '团队',
+  'teamTool.verb.get': '查看',
+  'teamTool.noun.issue': '任务',
+  'teamTool.phrase': '{{verb}}{{noun}}',
+  'teamTool.joiner': '',
+};
+const ft = ((k: string, o?: Record<string, string>) =>
+  (DICT[k] ?? o?.defaultValue ?? k).replace(/{{(\w+)}}/g, (_: string, n: string) => o?.[n] ?? '')) as unknown as TFunction;
+const msg = (over: Partial<TeamRunMessage>): TeamRunMessage => ({ run_id: 'r', seq: 1, type: 'text', tool: null, call_id: null, content: null, input: null, output: null, ...over });
+
+describe('run transcript', () => {
+  it('pairs tool calls with results and turns team call_tool into a readable action', () => {
+    const items = buildTranscript(
+      [
+        msg({ seq: 1, type: 'thinking', content: 'plan' }),
+        msg({ seq: 2, type: 'tool_use', tool: 'mcp__beatrice_team__call_tool', call_id: 'c1', input: { name: 'issue_get', args: { issue_id: 'UX-16' } } }),
+        msg({ seq: 3, type: 'tool_result', call_id: 'c1', output: '{"ok":true}' }),
+        msg({ seq: 4, type: 'tool_use', tool: 'shell', call_id: 'c2', input: { command: 'ls' } }),
+        msg({ seq: 5, type: 'text', content: 'done' }),
+      ],
+      run({ status: 'completed', result_output: 'done' }),
+      ft,
+    );
+    expect(items.map((i) => i.kind)).toEqual(['thinking', 'tool', 'tool', 'text']);
+    expect(items[1]).toMatchObject({ toolName: 'mcp__团队__查看任务 UX-16', input: { issue_id: 'UX-16' }, output: '{"ok":true}' });
+    expect(items[2].toolName).toBe('exec');
+  });
+
+  it('shows the run error once: no duplicate text / error events, and appends a final output that was not streamed', () => {
+    const err = 'API Error: 500 boom';
+    const items = buildTranscript(
+      [msg({ seq: 1, type: 'text', content: err }), msg({ seq: 2, type: 'error', content: err }), msg({ seq: 3, type: 'error', content: 'other' }), msg({ seq: 4, type: 'error', content: 'other' })],
+      run({ status: 'failed', error: err, result_output: 'partial' }),
+      ft,
+    );
+    expect(items.map((i) => `${i.kind}:${i.content}`)).toEqual(['error:other', 'text:partial']);
+  });
+
+  it('opens with one failure block and no empty-state line for a run that failed before any event', async () => {
+    const failed = run({ id: 'f1', status: 'failed', failure_reason: 'environment_prepare_failed', error: 'fatal: clone failed' });
+    get.mockImplementation(async (path: string) => (path.endsWith('/messages?after=0') ? [] : failed));
+    render(<RunTranscriptDialog run={failed} onClose={() => {}} />);
+    const alert = await screen.findByRole('alert');
+    expect(alert.getAttribute('data-failure')).toBe('environment_prepare_failed');
+    expect(alert.textContent).toContain('fatal: clone failed');
+    expect(screen.queryByText('noMessages')).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'transcriptTitle|Eve' })).toBeTruthy();
+  });
+
+  it('renders events with the Solo tool row / thinking block and filters to tools only', async () => {
+    const done = run({ id: 'd1', status: 'completed', started_at: '2026-10-24T10:00:00Z', completed_at: '2026-10-24T10:01:05Z' });
+    get.mockImplementation(async (path: string) =>
+      path.endsWith('/messages?after=0')
+        ? [
+            msg({ seq: 1, type: 'thinking', content: 'plan', created_at: '2026-10-24T10:00:01Z' }),
+            msg({ seq: 2, type: 'tool_use', tool: 'mcp__beatrice_team__call_tool', call_id: 'c1', input: { name: 'issue_get', args: { issue_id: 'UX-1' } } }),
+            msg({ seq: 3, type: 'tool_result', call_id: 'c1', output: 'ok' }),
+            msg({ seq: 4, type: 'text', content: '**done**' }),
+          ]
+        : done,
+    );
+    render(<RunTranscriptDialog run={done} onClose={() => {}} />);
+    await waitFor(() => expect(document.querySelectorAll('[data-seq]').length).toBe(3));
+    expect(document.querySelector('[data-type="thinking"] [aria-expanded="false"]')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('mcp__beatrice_team__call_tool');
+    expect(document.body.textContent).toContain('meta.events|3');
+  });
+
+  it('flags the latest failed run under the title and opens the history in the execution log', () => {
+    const runs = [run({ id: 'ok', status: 'completed', created_at: '2026-10-24T09:00:00Z' }), run({ id: 'bad', status: 'failed', failure_reason: 'timeout' })];
+    expect(latestFailedRun(runs)?.id).toBe('bad');
+    expect(latestFailedRun([...runs, run({ id: 'live' })])).toBeNull();
+    render(
+      <>
+        <FailedRunBanner runs={runs} onChanged={() => {}} />
+        <ExecutionLog runs={runs} onChanged={() => {}} />
+      </>,
+    );
+    expect(document.querySelector('[data-failed-run="bad"]')?.textContent).toContain('failedBanner|Eve|failure.timeout');
+    expect(document.querySelector('[data-run-id="bad"]')).toBeTruthy();
   });
 });

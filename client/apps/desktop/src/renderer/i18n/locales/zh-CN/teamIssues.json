@@ -238,7 +238,9 @@
     "deleteDescription": "删除后无法恢复。有回复时回复会保留，这里显示「评论已删除」。",
     "resolvedBy": "{{who}} 已解决",
     "showReplies": "展开其余 {{count}} 条回复",
-    "collapse": "收起"
+    "collapse": "收起",
+    "expandComment": "展开评论",
+    "collapseComment": "收起评论"
   },
   "mention": {
     "label": "提及",

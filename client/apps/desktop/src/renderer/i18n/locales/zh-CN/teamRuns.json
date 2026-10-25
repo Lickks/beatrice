@@ -12,9 +12,6 @@
   "oldestFirst": "最早在前",
   "close": "关闭",
   "noMessages": "还没有记录",
-  "result": "最终输出",
-  "showDetail": "详情",
-  "hideDetail": "收起",
   "cancelledBy": "{{name}} 停止",
   "status": {
     "deferred": "已延后",
@@ -48,14 +45,112 @@
     "timeout": "超时",
     "queued_expired": "排队过期",
     "iteration_limit": "轮次上限",
-    "provider_rejected": "模型服务报错"
+    "provider_rejected": "模型服务报错",
+    "agent_error": {
+      "provider_server_error": "模型服务端错误",
+      "provider_network": "连不上模型服务",
+      "provider_capacity_or_rate_limit": "模型服务繁忙或限流",
+      "provider_quota_limit": "模型额度用完",
+      "provider_auth_or_access": "模型服务认证失败",
+      "context_overflow": "上下文超长",
+      "model_not_found_or_unavailable": "模型不可用",
+      "process_failure": "数字员工进程异常退出",
+      "unknown": "未知错误"
+    },
+    "environment_prepare_failed": "工作环境准备失败"
   },
-  "message": {
-    "text": "文本",
+  "waiting": "等待数字员工开始…",
+  "copyAll": "复制全部",
+  "copied": "已复制执行记录",
+  "timeline": "时间轴",
+  "failedBanner": "{{name}} 运行失败：{{reason}}",
+  "meta": {
+    "started": "开始于 {{time}}",
+    "took": "耗时 {{duration}}",
+    "events": "{{count}} 个事件"
+  },
+  "filter": {
+    "label": "筛选",
+    "all": "全部事件",
+    "tools": "只看工具",
+    "errors": "只看错误",
+    "empty": "没有符合筛选的事件"
+  },
+  "kind": {
+    "tool": "工具",
     "thinking": "思考",
-    "tool_use": "工具调用",
-    "tool_result": "工具结果",
-    "error": "错误",
-    "system": "系统"
+    "text": "回复",
+    "error": "错误"
+  },
+  "failureHint": {
+    "agent_error": {
+      "provider_server_error": "通常是暂时的，稍后重试。",
+      "provider_network": "检查执行节点的网络后重试。",
+      "provider_capacity_or_rate_limit": "稍等一会再重试。",
+      "provider_quota_limit": "联系管理员充值或换一个模型。",
+      "provider_auth_or_access": "联系管理员检查模型凭证。",
+      "context_overflow": "精简任务描述，或拆成子任务后重试。",
+      "model_not_found_or_unavailable": "在数字员工设置里换一个模型。",
+      "process_failure": "重试；反复出现请把记录发给管理员。",
+      "unknown": "看下方报错原文判断原因。"
+    },
+    "environment_prepare_failed": "多半是克隆仓库失败，检查项目里的仓库地址和访问权限。",
+    "runtime_offline": "执行节点离线，等它恢复后重试。",
+    "runtime_recovery": "执行节点重启打断了运行，重试即可。",
+    "timeout": "运行太久被停下，拆小任务后重试。",
+    "queued_expired": "排队太久没轮到，重试即可。",
+    "iteration_limit": "轮次用完了，把任务拆小或补充说明后重试。",
+    "provider_rejected": "模型服务拒绝了请求，稍后重试。"
+  },
+  "teamServer": "团队",
+  "teamTool": {
+    "phrase": "{{verb}}{{noun}}",
+    "joiner": "",
+    "listTools": "查看可用工具",
+    "name": {
+      "issue_status": "修改任务状态",
+      "project_status": "修改项目状态",
+      "issue_children": "查看子任务",
+      "issue_runs": "查看任务的运行",
+      "issue_run_messages": "查看执行记录",
+      "issue_usage": "查看任务用量",
+      "issue_cancel_task": "停止运行",
+      "employee_runs": "查看员工的运行",
+      "repo_checkout": "检出仓库"
+    },
+    "verb": {
+      "list": "列出",
+      "search": "搜索",
+      "get": "查看",
+      "create": "新建",
+      "update": "更新",
+      "assign": "分配",
+      "add": "添加",
+      "delete": "删除",
+      "remove": "移除",
+      "set": "设置",
+      "unset": "清除",
+      "resolve": "解决",
+      "unresolve": "重开",
+      "rerun": "重新运行",
+      "download": "下载",
+      "upload": "上传",
+      "checkout": "检出"
+    },
+    "noun": {
+      "issue": "任务",
+      "comment": "评论",
+      "label": "标签",
+      "metadata": "元数据",
+      "property": "属性",
+      "project": "项目",
+      "resource": "资源",
+      "space": "空间",
+      "member": "成员",
+      "employee": "数字员工",
+      "skills": "技能",
+      "attachment": "附件",
+      "repo": "仓库"
+    }
   }
 }

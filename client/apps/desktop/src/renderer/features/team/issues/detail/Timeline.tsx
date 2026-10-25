@@ -27,7 +27,7 @@ import { QuickActionCommentCard } from '../../quick-actions/QuickActionCommentCa
 import { describeTrigger, type Wakeup } from '../../wakeups/model';
 import { AttachmentCards } from '../attachments';
 import { useIssueCatalog } from '../catalog';
-import { TeamMarkdown } from '../mentions';
+import { displayMentions, TeamMarkdown } from '../mentions';
 import { ActorAvatar, useStatusLabel } from '../pickers';
 import type { ActivityEntry, TeamComment, TeamIssue, TeamReaction, TeamRun, TeamSupplement, TimelineEntry } from '../types';
 import { CommentComposer } from './CommentComposer';
@@ -164,7 +164,7 @@ function ActivityLine({ entry }: { entry: ActivityEntry }) {
     <div className="flex items-center gap-2 py-1 pl-1 text-xs text-[var(--text-secondary)]" data-activity={entry.action}>
       <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text-tertiary)]" aria-hidden />
       <span className="min-w-0 flex-1">{sentence(entry)}</span>
-      <span className="shrink-0 text-[var(--text-tertiary)]">{timeLabel(entry.created_at, i18n.language)}</span>
+      <span className="shrink-0 text-[var(--text-secondary)]">{timeLabel(entry.created_at, i18n.language)}</span>
     </div>
   );
 }
@@ -235,6 +235,20 @@ export function EmojiPicker({ onPick, trigger }: { onPick: (emoji: string) => vo
   );
 }
 
+/** 超过这么长的评论默认折叠成一行预览（作者名左边的箭头展开） */
+const LONG_COMMENT_CHARS = 1500;
+const LONG_COMMENT_LINES = 24;
+
+export function isLongComment(content: string): boolean {
+  return content.length > LONG_COMMENT_CHARS || content.split('\n').length > LONG_COMMENT_LINES;
+}
+
+const previewText = (content: string) =>
+  displayMentions(content)
+    .replace(/[#*>`_~|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 const SUPPLEMENT_TONE: Record<TeamSupplement['status'], string> = {
   pending: 'text-[var(--text-tertiary)]',
   delivering: 'text-[var(--text-tertiary)]',
@@ -261,6 +275,8 @@ function CommentCard({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(comment.content);
   const [error, setError] = useState<string | null>(null);
+  const long = isLongComment(comment.content);
+  const [open, setOpen] = useState(!long);
   const me = catalog.me;
   const isMine = comment.author_type === 'member' && comment.author_id === me?.user_id;
   const isAdmin = me?.role === 'owner' || me?.role === 'admin';
@@ -296,8 +312,20 @@ function CommentCard({
   return (
     <div className="group py-1.5" data-comment-id={comment.id}>
       <div className="flex items-center gap-2 text-xs">
+        {long && (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={open ? t('comment.collapseComment') : t('comment.expandComment')}
+            title={open ? t('comment.collapseComment') : t('comment.expandComment')}
+            className="rounded p-0.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+            onClick={() => setOpen((v) => !v)}
+          >
+            <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-90')} />
+          </button>
+        )}
         <ActorAvatar name={name} type={comment.author_type} className="h-5 w-5" />
-        <span className="font-medium text-[var(--text-primary)]">{name}</span>
+        <span className="shrink-0 font-medium text-[var(--text-primary)]">{name}</span>
         {comment.type === 'progress_update' && (
           <span className="rounded bg-[var(--surface-chip)] px-1 text-[var(--text-secondary)]">{t('comment.progress')}</span>
         )}
@@ -307,11 +335,22 @@ function CommentCard({
             {t('comment.conclusion')}
           </span>
         )}
-        <span className="text-[var(--text-tertiary)]">{timeLabel(comment.created_at, i18n.language)}</span>
+        <span className="shrink-0 text-[var(--text-secondary)]">{timeLabel(comment.created_at, i18n.language)}</span>
         {comment.updated_at !== comment.created_at && comment.revision > 1 && (
-          <span className="text-[var(--text-tertiary)]">{t('comment.edited')}</span>
+          <span className="shrink-0 text-[var(--text-secondary)]">{t('comment.edited')}</span>
         )}
-        <span className="flex-1" />
+        {open ? (
+          <span className="flex-1" />
+        ) : (
+          <button
+            type="button"
+            className="min-w-0 flex-1 truncate text-left text-[var(--text-secondary)]"
+            onClick={() => setOpen(true)}
+            data-comment-preview={comment.id}
+          >
+            {previewText(comment.content)}
+          </button>
+        )}
         <span className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
           {onReply && (
             <button type="button" aria-label={t('comment.reply')} title={t('comment.reply')} className="rounded p-1 hover:bg-[var(--surface-hover)]" onClick={onReply}>
@@ -410,9 +449,11 @@ function CommentCard({
             </div>
           </div>
         ) : (
-          <div data-comment-content={comment.id}>
-            <TeamMarkdown content={comment.content} />
-          </div>
+          open && (
+            <div data-comment-content={comment.id}>
+              <TeamMarkdown content={comment.content} />
+            </div>
+          )
         )}
         <AttachmentCards attachments={comment.attachments} />
         <Reactions reactions={comment.reactions} meId={me?.user_id} onToggle={(e, mine) => void react(e, mine)} />
@@ -534,7 +575,7 @@ function Thread({
         !root.deleted_at && (
           <button
             type="button"
-            className="ml-7 py-1 text-xs text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
+            className="ml-7 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             onClick={() => setReplying(true)}
           >
             {t('comment.replyPlaceholder')}

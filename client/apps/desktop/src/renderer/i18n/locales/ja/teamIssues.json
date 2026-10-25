@@ -238,7 +238,9 @@
     "deleteDescription": "This cannot be undone. If it has replies, the replies stay and this spot shows “Comment deleted”.",
     "resolvedBy": "Resolved by {{who}}",
     "showReplies": "Show {{count}} more replies",
-    "collapse": "Collapse"
+    "collapse": "Collapse",
+    "expandComment": "Expand comment",
+    "collapseComment": "Collapse comment"
   },
   "mention": {
     "label": "Mention",
