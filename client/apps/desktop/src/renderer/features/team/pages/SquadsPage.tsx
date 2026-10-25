@@ -1,6 +1,6 @@
 /**
  * 小队列表（照 Multica squads-page）：页头照 Solo 自动化页（图标 + 标题 + 共 N 个 + 深色「新建小队」），
- * 「我的 / 全部 / 已归档」切换，表格放在设置卡片同款底上：小队（头像 + 名称 + 描述）| 队长 | 成员（头像叠放 + N 人）|
+ * 「我的 / 全部 / 已归档」切换（页头的「共 N 个」跟着当前切换），表格放在设置卡片同款底上：小队（头像 + 名称 + 描述）| 队长 | 成员（圆形头像叠放 + N 人）|
  * 创建者 | 创建时间；页面窄时收起创建者、创建时间两列。没有小队时是带说明的空状态。行菜单归档（创建者与 owner/admin）。
  * 收到 `squad:*` / `reset` 重取。
  */
@@ -124,7 +124,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
     <TeamPage
       title={t('page.title')}
       icon={Users}
-      count={squads !== null ? t('page.count', { count: lists.all.length }) : undefined}
+      count={squads !== null ? t('page.count', { count: rows.length }) : undefined}
       actions={!none && newButton('md')}
     >
       {none ? (
@@ -248,19 +248,16 @@ function SquadsList({ spaceId }: { spaceId: string }) {
   );
 }
 
-/** 成员列：前三个头像叠放，后面写「N 人」；悬停看全部名字。 */
+/** 成员列：前三个圆形头像叠放（垫卡片底色、2px 底色描边，半透明的头像底不会透出下面那个），后面写「N 人」；悬停看全部名字。 */
 function MemberStack({ squad, label }: { squad: Squad; label: string }) {
   return (
     <span className="flex items-center gap-2" title={squad.member_preview.map((m) => m.name).join('、')}>
       <span className="flex items-center -space-x-1.5">
         {squad.member_preview.map((m) => (
-          <ActorAvatar
-            key={`${m.member_type}:${m.member_id}`}
-            name={m.name}
-            type={m.member_type}
-            id={m.member_id}
-            className="h-5 w-5 text-10 ring-2 ring-[var(--settings-theme-card-bg)]"
-          />
+          <span key={`${m.member_type}:${m.member_id}`}
+            className="inline-flex rounded-full bg-[var(--settings-theme-card-bg)] ring-2 ring-[var(--settings-theme-card-bg)]">
+            <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} className="h-6 w-6 rounded-full text-10" />
+          </span>
         ))}
       </span>
       <span className="text-12 text-[var(--text-secondary)]">{label}</span>

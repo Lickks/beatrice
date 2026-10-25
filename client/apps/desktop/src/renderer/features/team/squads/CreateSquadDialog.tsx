@@ -22,8 +22,9 @@ import type { SpaceMember } from '../spaces/useSpace';
 import { readAvatarFile, SquadAvatar } from './SquadAvatar';
 import { squadErrorText, squadPath, squadsPath, type Squad, type TeamEmployeeLite } from './squadData';
 
+/** 队长 / 成员选择器的触发框，和名称输入框（Input lg + ivory 底，Solo 弹窗里的输入框）同高、同底、同胶囊圆角 */
 const FIELD_BOX =
-  'flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 py-1.5 text-left text-13 hover:bg-[var(--surface-hover)]';
+  'flex min-h-[var(--size-input-lg)] w-full min-w-0 items-center gap-2 rounded-[20px] border border-[var(--border-default)] bg-[var(--settings-input-bg)] px-[var(--space-input-lg)] py-1.5 text-left text-14 hover:border-[var(--text-tertiary-stone)]';
 
 export function CreateSquadDialog({
   open,
@@ -133,27 +134,27 @@ export function CreateSquadDialog({
           <DialogHeader title={t('create.title')} subtitle={t('create.description')} />
           <form className="flex min-h-0 flex-col" onSubmit={submit}>
             <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 pb-2 pt-2">
-              <div className="flex items-end gap-3">
-                <button type="button" className="rounded-md" aria-label={t('create.avatar')}
-                  onClick={() => fileRef.current?.click()}>
-                  <SquadAvatar avatar={avatar} name={name} size={40} />
-                </button>
-                <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (file) void readAvatarFile(file).then(setAvatar).catch(() => setError(t('errors.avatar')));
-                }} />
-                <FormField label={t('create.name')} className="min-w-0 flex-1">
-                  {(control) => (
-                    <Input {...control} autoFocus value={name} maxLength={128} placeholder={t('create.namePlaceholder')}
-                      onChange={setName} />
-                  )}
-                </FormField>
-              </div>
+              <FormField label={t('create.name')}>
+                {(control) => (
+                  <div className="flex items-center gap-3">
+                    <button type="button" className="shrink-0 rounded-md" aria-label={t('create.avatar')}
+                      onClick={() => fileRef.current?.click()}>
+                      <SquadAvatar avatar={avatar} name={name} size={40} />
+                    </button>
+                    <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) void readAvatarFile(file).then(setAvatar).catch(() => setError(t('errors.avatar')));
+                    }} />
+                    <Input {...control} autoFocus surface="ivory" className="min-w-0 flex-1" value={name} maxLength={128}
+                      placeholder={t('create.namePlaceholder')} onChange={setName} />
+                  </div>
+                )}
+              </FormField>
               <FormField label={t('create.descriptionLabel')}>
                 {(control) => (
-                  <Textarea {...control} rows={2} value={description} placeholder={t('create.descriptionPlaceholder')}
-                    onChange={setDescription} />
+                  <Textarea {...control} rows={2} surface="ivory" value={description}
+                    placeholder={t('create.descriptionPlaceholder')} onChange={setDescription} />
                 )}
               </FormField>
               <FormField label={t('create.leader')} hint={t('create.leaderHint')}>
