@@ -65,7 +65,7 @@ export const OPEN_FOLDER_FLAG = '--open-folder';
 export const OPEN_SHARE_FILE_FLAG = '--open-share-file';
 
 export type DeepLinkPayload =
-  | { type: 'session'; id: string; messageClientId?: string }
+  | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
   | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
   | { type: 'project'; workingDir: string }
   /**
@@ -118,11 +118,13 @@ export function parseDeepLink(url: string): DeepLinkPayload | null {
   }
   if (!decoded) return null;
   if (type === 'session') {
-    // session 深链支持消息锚点 `?message=<clientId>`(其余 type 维持剥 query 语义)。
-    const messageClientId = parseSessionMessageParam(rawValue);
-    return messageClientId
-      ? { type: 'session', id: decoded, messageClientId }
-      : { type: 'session', id: decoded };
+    const messageClientId = parseSessionQueryParam(rawValue, 'message');
+    const deviceId = parseSessionQueryParam(rawValue, 'device');
+    return {
+      type: 'session', id: decoded,
+      ...(messageClientId ? { messageClientId } : {}),
+      ...(deviceId ? { deviceId } : {}),
+    };
   }
   if (type === 'project') {
     return { type: 'project', workingDir: decoded };
@@ -151,10 +153,10 @@ function parseTeamChatDeepLink(raw: string): DeepLinkPayload | null {
 }
 
 /**
- * 从 session 深链的原始 value(`<id>?message=...#...`)里抽 `message` 参数。
+ * 从 session 深链的原始 value 里抽消息锚点或设备归属。
  * 值为空 / 解码失败 → null(锚点非法不拖累 sessionId 本身的解析)。
  */
-function parseSessionMessageParam(rawValue: string): string | null {
+function parseSessionQueryParam(rawValue: string, key: 'message' | 'device'): string | null {
   const hashIdx = rawValue.indexOf('#');
   const noHash = hashIdx >= 0 ? rawValue.slice(0, hashIdx) : rawValue;
   const queryIdx = noHash.indexOf('?');
@@ -162,7 +164,7 @@ function parseSessionMessageParam(rawValue: string): string | null {
   const query = noHash.slice(queryIdx + 1);
   for (const pair of query.split('&')) {
     const eqIdx = pair.indexOf('=');
-    if (eqIdx <= 0 || pair.slice(0, eqIdx) !== 'message') continue;
+    if (eqIdx <= 0 || pair.slice(0, eqIdx) !== key) continue;
     const rawParam = pair.slice(eqIdx + 1);
     if (!rawParam) return null;
     try {
@@ -189,6 +191,16 @@ export function buildSessionDeepLink(
 ): string {
   const device = opts?.deviceId ? `?device=${encodeURIComponent(opts.deviceId)}` : '';
   return `${URL_PREFIX}session/${encodeURIComponent(sessionId)}${device}`;
+}
+
+/** History tools use qualified ids for remote tasks; links always name the owning computer. */
+export function buildHistorySessionDeepLink(sessionKey: string, localDeviceId: string): string {
+  const separator = sessionKey.indexOf('::');
+  const deviceId = separator < 0 ? localDeviceId : sessionKey.slice(0, separator);
+  const sessionId = separator < 0 ? sessionKey : sessionKey.slice(separator + 2);
+  return buildSessionDeepLink(sessionId, {
+    deviceId: deviceId === 'local' ? localDeviceId : deviceId,
+  });
 }
 
 /** 带消息锚点(`?message=<clientId>`)的会话深链,与 renderer 侧实现等价镜像。 */

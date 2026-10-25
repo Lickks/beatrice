@@ -2866,7 +2866,7 @@ interface ElectronAPI {
   onDeepLinkNavigate: (
     callback: (
       payload:
-        | { type: 'session'; id: string; messageClientId?: string }
+        | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
         | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
         | { type: 'project'; workingDir: string }
         | { type: 'new-session'; workingDir: string }
@@ -2882,7 +2882,7 @@ interface ElectronAPI {
    * Feishu OAuth 后能继续消费当时的"点击意图"。
    */
   takePendingDeepLink: () => Promise<
-    | { type: 'session'; id: string; messageClientId?: string }
+    | { type: 'session'; id: string; deviceId?: string; messageClientId?: string }
     | { type: 'team-chat'; spaceId: string; chatId: string; messageClientId?: string }
     | { type: 'project'; workingDir: string }
     | { type: 'new-session'; workingDir: string }

@@ -91,6 +91,7 @@ const D_LIST_TOOLS =
   '传 category=control → 会话控制工具(标题/归档、本人排队消息编辑撤回、same-turn 插话、优雅停止、运行探针);' +
   '传 category=history → 只读查询本地数据库聊天历史' +
   '(list_workdirs / list_sessions / list_session_queue / get_chat_history 按元数据捞, search_chat_history 按内容语义找),' +
+  '任务元数据附带可直接引用的 sessionUrl(用 [任务标题](sessionUrl) 链接给用户);' +
   '用于让用户基于自己的对话历史组织 memory / 知识库;' +
   '传 category=handoff → 把消息投递到一个【已知 session】, 或为外部业务对象(issue / jira / pr)新建专属 session' +
   '(send_to_session, 供 skill 绑定业务对象路由用)。' +
