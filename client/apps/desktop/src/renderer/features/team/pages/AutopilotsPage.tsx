@@ -1,44 +1,55 @@
 /**
- * 自动化列表（照 Multica autopilots-page）：页签「自动化 | 唤醒」；表格 名称 | 执行者 | 触发器 | 模式 | 状态 |
- * 上次运行 | 下次运行 | 创建者 | 创建时间；没有自动化时给 6 个模板和「从空白开始」。收到 `autopilot:*` / `reset` 重取。
- * 「唤醒」页签是 `wakeups/WorkspaceWakeups`。
+ * 自动化列表（照 Multica autopilots-page）：页头照 Solo 自动化页（⚡、大标题、「共 N 条」、右侧深色「新建自动化」）；
+ * 页签「自动化 | 唤醒」；表格放在 Solo 设置卡片里：名称 | 执行者 | 触发器 | 模式 | 状态 | 上次运行 | 下次运行 | 创建者 | 创建时间。
+ * 触发器列写类型和人话（「时间表 · 每年 1 月 1 日 09:00」），状态列是可直接切换的开关 + 带颜色的「启用 / 已暂停」。
+ * 卡片窄了先收起创建者、创建时间、上次运行，再窄收起下次运行；单元格不折行，放不下用省略号。
+ * 没有自动化时给 6 个模板和「从空白开始」。收到 `autopilot:*` / `reset` 重取。「唤醒」页签是 `wakeups/WorkspaceWakeups`。
  */
-import { BarChart3, Bug, FileSearch, GitPullRequest, Newspaper, Plus, Shield, Zap, type LucideIcon } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { Plus, Zap } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
+import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
-import { AutopilotDialog, usePickerData } from '../autopilots/AutopilotDialog';
-import {
-  autopilotErrorText,
-  autopilotsPath,
-  formatDateTime,
-  TEMPLATES,
-  type Autopilot,
-  type TemplateId,
-} from '../autopilots/autopilotData';
+import { AutopilotDialog, TemplateGrid, usePickerData, type Template } from '../autopilots/AutopilotDialog';
+import { autopilotErrorText, autopilotPath, autopilotsPath, formatDateTime, scheduleSummary, STATUS_TEXT, type Autopilot } from '../autopilots/autopilotData';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { teamPath, useTeamSpaceId } from '../nav';
-import { useEmployees, useSquadViewer } from '../squads/squadData';
+import { useSpace } from '../spaces/useSpace';
+import { useEmployees } from '../squads/squadData';
 import { WorkspaceWakeups } from '../wakeups/WorkspaceWakeups';
 
-const TEMPLATE_ICONS: Record<TemplateId, LucideIcon> = {
-  daily_news: Newspaper,
-  pr_review: GitPullRequest,
-  bug_triage: Bug,
-  weekly_progress: BarChart3,
-  dependency_audit: Shield,
-  documentation_check: FileSearch,
+type Tab = 'autopilots' | 'wakeups';
+type Col = 'name' | 'assignee' | 'trigger' | 'mode' | 'status' | 'lastRun' | 'nextRun' | 'creator' | 'created';
+
+/** 卡片宽度不到这个值时收起创建者、创建时间、上次运行 */
+const WIDE_TABLE = 1000;
+/** 再窄收起下次运行 */
+const MID_TABLE = 720;
+const COL_WIDTH: Record<Exclude<Col, 'name'>, number> = {
+  assignee: 140, trigger: 200, mode: 80, status: 100, lastRun: 140, nextRun: 140, creator: 100, created: 100,
 };
 
-type Tab = 'autopilots' | 'wakeups';
+function useWidth() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(Number.POSITIVE_INFINITY);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return { ref, width };
+}
 
 export function AutopilotsPage() {
   const { t, i18n } = useTranslation('teamAutopilots');
@@ -46,11 +57,12 @@ export function AutopilotsPage() {
   const spaceId = useTeamSpaceId();
   const [params, setParams] = useSearchParams();
   const tab: Tab = params.get('tab') === 'wakeups' ? 'wakeups' : 'autopilots';
-  const { members } = useSquadViewer(spaceId);
+  const { space, members } = useSpace(spaceId);
   const employees = useEmployees(spaceId);
-  const pickers = usePickerData(spaceId, employees, members);
+  const pickers = usePickerData(spaceId, employees, members, space?.name);
   const [rows, setRows] = useState<Autopilot[] | null>(null);
-  const [dialog, setDialog] = useState<{ template: (typeof TEMPLATES)[number] | null } | null>(null);
+  const [dialog, setDialog] = useState<{ template: Template | null } | null>(null);
+  const { ref, width } = useWidth();
 
   const load = useCallback(() => {
     teamApi
@@ -67,21 +79,51 @@ export function AutopilotsPage() {
   });
 
   const open = (id: string) => navigate(teamPath(spaceId, `autopilots/${id}`));
-  const triggerSummary = (a: Autopilot) => {
-    const kinds = [...new Set(a.triggers.map((tr) => tr.kind))];
-    return kinds.length ? kinds.map((k) => t(`triggerKind.${k}`)).join(' · ') : t('page.noTrigger');
+  const setStatus = async (a: Autopilot, active: boolean) => {
+    setRows((list) => list?.map((x) => (x.id === a.id ? { ...x, status: active ? 'active' : 'paused' } : x)) ?? list);
+    try {
+      await teamApi.patch(autopilotPath(a.id), { status: active ? 'active' : 'paused' });
+      toast.success(active ? t('detail.resumed') : t('detail.paused'));
+    } catch (error) {
+      toast.error(autopilotErrorText(t, error));
+    }
+    load();
   };
+  const triggerCell = (a: Autopilot) => {
+    if (!a.triggers.length) return <span className="text-muted-foreground">{t('page.noTrigger')}</span>;
+    const kinds = [...new Set(a.triggers.map((tr) => tr.kind))];
+    const schedule = a.triggers.find((tr) => tr.kind === 'schedule');
+    const summary = schedule ? scheduleSummary(t, schedule.cron_expression, null) : '';
+    return (
+      <span className="flex min-w-0 items-center gap-1.5" title={summary || undefined}>
+        <span className="shrink-0">{kinds.map((k) => t(`triggerKind.${k}`)).join(' · ')}</span>
+        {summary && <span className="min-w-0 truncate text-muted-foreground">{summary}</span>}
+      </span>
+    );
+  };
+
+  const empty = rows !== null && rows.length === 0;
+  const hidden = new Set<Col>(width < WIDE_TABLE ? ['lastRun', 'creator', 'created'] : []);
+  if (width < MID_TABLE) hidden.add('nextRun');
+  const cols = (['name', 'assignee', 'trigger', 'mode', 'status', 'lastRun', 'nextRun', 'creator', 'created'] as Col[])
+    .filter((c) => !hidden.has(c));
+  const minWidth = cols.reduce((sum, c) => sum + (c === 'name' ? 160 : COL_WIDTH[c]), 0);
+  const td = 'truncate whitespace-nowrap px-3 py-2.5';
+  const newButton = (
+    <Button variant="cta" size="md" compact onClick={() => setDialog({ template: null })}>
+      <Plus className="h-3.5 w-3.5" />
+      {t('page.new')}
+    </Button>
+  );
 
   return (
     <TeamPage
       title={t('page.title')}
-      actions={tab === 'autopilots' ? (
-        <Button size="sm" variant="primary" onClick={() => setDialog({ template: null })}>
-          <Plus size={14} className="mr-1" />{t('page.new')}
-        </Button>
-      ) : undefined}
+      icon={Zap}
+      count={rows !== null && tab === 'autopilots' ? t('page.count', { count: rows.length }) : undefined}
+      actions={!(tab === 'autopilots' && empty) && newButton}
     >
-      <div className="flex flex-col gap-3 p-4">
+      <div ref={ref} className="flex flex-col gap-3 px-6 py-4">
         <SegmentedControl
           aria-label={t('page.tabs')}
           value={tab}
@@ -93,69 +135,73 @@ export function AutopilotsPage() {
           className="self-start"
         />
         {tab === 'wakeups' ? (
-          <WorkspaceWakeups />
-        ) : rows !== null && rows.length === 0 ? (
+          <>
+            <p className="text-12 text-muted-foreground">{t('page.wakeupsHint')}</p>
+            <WorkspaceWakeups />
+          </>
+        ) : empty ? (
           <div className="flex flex-col items-center px-5 py-12">
             <Zap className="mb-3 h-10 w-10 text-muted-foreground" />
             <p className="text-14">{t('page.emptyTitle')}</p>
             <p className="mb-6 mt-1 text-12 text-muted-foreground">{t('page.emptyHint')}</p>
-            <div className="grid w-full max-w-3xl grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {TEMPLATES.map((tpl) => {
-                const Icon = TEMPLATE_ICONS[tpl.id];
-                return (
-                  <button key={tpl.id} type="button" onClick={() => setDialog({ template: tpl })}
-                    className="flex items-start gap-3 rounded-lg border border-[var(--border-default)] p-3 text-left transition-colors hover:bg-[var(--surface-hover)]">
-                    <Icon size={18} className="mt-0.5 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0">
-                      <div className="text-13 font-medium">{t(`templates.${tpl.id}.title`)}</div>
-                      <div className="mt-0.5 line-clamp-2 text-12 text-muted-foreground">{t(`templates.${tpl.id}.summary`)}</div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-            <Button size="sm" variant="secondary" className="mt-4" onClick={() => setDialog({ template: null })}>
-              <Plus size={14} className="mr-1" />{t('page.startBlank')}
+            <TemplateGrid className="max-w-3xl" onPick={(tpl) => setDialog({ template: tpl })} />
+            <Button variant="cta" size="md" compact className="mt-4" onClick={() => setDialog({ template: null })}>
+              <Plus className="h-3.5 w-3.5" />{t('page.startBlank')}
             </Button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full">
+          <div className={cn(SETTINGS_CARD_CLASS, 'overflow-x-auto')}>
+            <table className="w-full table-fixed" style={{ minWidth }}>
+              <colgroup>
+                {cols.map((c) => <col key={c} style={c === 'name' ? undefined : { width: COL_WIDTH[c] }} />)}
+              </colgroup>
               <thead>
-                <tr className="border-b border-[var(--border-default)] text-left text-12 text-muted-foreground">
-                  {(['name', 'assignee', 'trigger', 'mode', 'status', 'lastRun', 'nextRun', 'creator', 'created'] as const)
-                    .map((c) => <th key={c} className="whitespace-nowrap py-2 pr-3 font-normal">{t(`table.${c}`)}</th>)}
+                <tr className="border-b border-[var(--settings-theme-card-border)] text-left text-12 text-muted-foreground">
+                  {cols.map((c) => <th key={c} className="truncate whitespace-nowrap px-3 py-2 font-normal">{t(`table.${c}`)}</th>)}
                 </tr>
               </thead>
               <tbody>
-                {(rows ?? []).map((a) => (
-                  <tr key={a.id} onClick={() => open(a.id)}
-                    className="cursor-pointer border-b border-[var(--border-default)] text-13 hover:bg-[var(--surface-hover)]">
-                    <td className="max-w-[280px] truncate py-2 pr-3 font-medium">{a.title}</td>
-                    <td className="py-2 pr-3">
-                      {a.assignee_name}
-                      {a.assignee_type === 'squad' && <span className="ml-1 text-11 text-muted-foreground">{t('page.squadTag')}</span>}
-                    </td>
-                    <td className="py-2 pr-3 text-12">{triggerSummary(a)}</td>
-                    <td className="py-2 pr-3 text-12">{t(`mode.${a.execution_mode}`)}</td>
-                    <td className="py-2 pr-3">
-                      <span className={cn('rounded px-1.5 text-11',
-                        a.status === 'active' ? 'bg-[var(--success-bg)] text-[var(--success-fg)]' : 'bg-[var(--surface-chip)]')}>
-                        {t(`status.${a.status}`)}
+                {(rows ?? []).map((a) => {
+                  const cell: Record<Col, React.ReactNode> = {
+                    name: <span className="font-medium" title={a.title}>{a.title}</span>,
+                    assignee: (
+                      <span title={a.assignee_name}>
+                        {a.assignee_name}
+                        {a.assignee_type === 'squad' && <span className="ml-1 text-11 text-muted-foreground">{t('page.squadTag')}</span>}
                       </span>
-                    </td>
-                    <td className="whitespace-nowrap py-2 pr-3 text-12 text-muted-foreground">
-                      {a.last_run_at ? formatDateTime(a.last_run_at, i18n.language) : '--'}
-                    </td>
-                    <td className="whitespace-nowrap py-2 pr-3 text-12 text-muted-foreground">
-                      {a.next_run_at ? formatDateTime(a.next_run_at, i18n.language) : '--'}
-                    </td>
-                    <td className="py-2 pr-3 text-12">{a.creator_name}</td>
-                    <td className="whitespace-nowrap py-2 pr-3 text-12 text-muted-foreground">
-                      {new Date(a.created_at).toLocaleDateString(i18n.language)}
-                    </td>
-                  </tr>
-                ))}
+                    ),
+                    trigger: triggerCell(a),
+                    mode: t(`mode.${a.execution_mode}`),
+                    status: (
+                      <span className="flex items-center gap-2">
+                        {a.status !== 'archived' && (
+                          // 开关在可点的行里：点它只切状态，不进详情
+                          <span className="inline-flex" onClick={(e) => e.stopPropagation()}>
+                            <Switch checked={a.status === 'active'} disabled={!a.can_write}
+                              aria-label={t('page.toggleStatus', { title: a.title })}
+                              onCheckedChange={(on: boolean) => void setStatus(a, on)} />
+                          </span>
+                        )}
+                        <span className={STATUS_TEXT[a.status] ?? 'text-muted-foreground'}>{t(`status.${a.status}`)}</span>
+                      </span>
+                    ),
+                    lastRun: a.last_run_at ? formatDateTime(a.last_run_at, i18n.language) : '--',
+                    nextRun: a.next_run_at ? formatDateTime(a.next_run_at, i18n.language) : '--',
+                    creator: a.creator_name,
+                    created: new Date(a.created_at).toLocaleDateString(i18n.language),
+                  };
+                  return (
+                    <tr key={a.id} onClick={() => open(a.id)}
+                      className="cursor-pointer border-b border-[var(--settings-theme-card-border)] text-13 last:border-b-0 hover:bg-[var(--surface-hover)]">
+                      {cols.map((c) => (
+                        <td key={c} className={cn(td, ['lastRun', 'nextRun', 'created'].includes(c) && 'text-12 text-muted-foreground',
+                          ['mode', 'creator'].includes(c) && 'text-12')}>
+                          {cell[c]}
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

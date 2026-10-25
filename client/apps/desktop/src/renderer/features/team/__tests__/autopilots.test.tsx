@@ -14,6 +14,8 @@ const i18n = vi.hoisted(() => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => i18n,
+  // 胶囊下拉（Solo ScheduleChips）那条 import 链会初始化 i18n
+  initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 vi.mock('react-router-dom', async (orig) => ({
   ...(await orig<typeof import('react-router-dom')>()),
@@ -27,7 +29,7 @@ vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
-import { fromCron, rememberTokens, toCron } from '../autopilots/autopilotData';
+import { describeSchedule, fromCron, rememberTokens, toCron } from '../autopilots/autopilotData';
 import { AutopilotDetailPage } from '../pages/AutopilotDetailPage';
 import { AutopilotsPage } from '../pages/AutopilotsPage';
 
@@ -83,12 +85,23 @@ afterEach(() => {
 });
 
 describe('schedule mapping', () => {
-  it('round-trips common schedules and leaves the rest as custom cron', () => {
-    for (const cron of ['30 9 * * *', '0 10 * * 1-5', '0 17 * * 1', '0 8 15 * *', '5 * * * *']) {
+  it('round-trips structured schedules (yearly and intervals too) and leaves the rest as custom cron', () => {
+    for (const cron of ['30 9 * * *', '0 10 * * 1-5', '0 17 * * 1', '0 9 * * 1,3', '0 8 15 * *', '0 9 1 1 *', '5 * * * *',
+      '0 */2 * * *', '*/30 * * * *', '* * * * *']) {
       expect(toCron(fromCron(cron))).toBe(cron);
     }
-    expect(fromCron('*/30 * * * *').mode).toBe('custom');
-    expect(fromCron('0 9 * * 1,3').mode).toBe('custom');
+    expect(fromCron('0 9 1 1 *')).toMatchObject({ repeat: 'yearly', month: 1, monthDay: 1, time: '09:00' });
+    expect(fromCron('0 9 1-7 * 1').repeat).toBe('custom');
+    expect(fromCron('0 9 * * MON').repeat).toBe('custom');
+  });
+
+  it('reads a schedule back in plain words', () => {
+    const t = ((k: string, o?: Record<string, unknown>) => `${k}${o ? JSON.stringify(o) : ''}`) as never;
+    expect(describeSchedule(t, '0 9 1 1 *')).toBe(
+      'schedule.describe.at{"days":"schedule.describe.yearly{\\"month\\":1,\\"day\\":1}","time":"09:00"}');
+    expect(describeSchedule(t, '0 9 * * 1-3')).toContain('schedule.describe.range');
+    expect(describeSchedule(t, '*/15 * * * *')).toBe('schedule.describe.everyMinutes{"n":15}');
+    expect(describeSchedule(t, '0 9 1-7 * 1')).toBeNull();
   });
 });
 
@@ -99,10 +112,12 @@ describe('AutopilotsPage', () => {
     fireEvent.click(await screen.findByText('templates.daily_news.title'));
     const dialog = await screen.findByRole('dialog');
     expect((within(dialog).getByLabelText('dialog.name') as HTMLInputElement).value).toBe('templates.daily_news.title');
-    expect((within(dialog).getByLabelText('dialog.runbook') as HTMLTextAreaElement).value).toBe('templates.daily_news.prompt');
-    expect((within(dialog).getByLabelText('schedule.cron') as HTMLInputElement).value).toBe('0 9 * * *');
+    await waitFor(() => expect(within(dialog).getByRole('group', { name: 'dialog.runbook' }).textContent)
+      .toContain('templates.daily_news.prompt'));
+    expect(within(dialog).getByRole('button', { name: 'schedule.editCron' }).textContent).toBe('0 9 * * *');
     expect((await within(dialog).findAllByText(/2026/)).length).toBe(2);
-    fireEvent.change(within(dialog).getByLabelText('dialog.assignee'), { target: { value: 'employee:e1' } });
+    // 空间里只有一个能用的数字员工：从模板进来直接选上
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'dialog.assignee' }).textContent).toContain('Bot'));
     fireEvent.click(within(dialog).getByRole('radio', { name: 'mode.run_only' }));
     api.post.mockImplementationOnce(async () => autopilot());
     fireEvent.click(within(dialog).getByRole('button', { name: 'dialog.create' }));
@@ -114,6 +129,31 @@ describe('AutopilotsPage', () => {
     });
   });
 
+  it('builds a yearly schedule from the repeat picker and asks before throwing away edits', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': [autopilot()] });
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /page\.new/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'schedule.repeat' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'schedule.modes.yearly' }));
+    expect(within(dialog).getByRole('button', { name: 'schedule.editCron' }).textContent).toBe('0 9 1 1 *');
+    fireEvent.change(within(dialog).getByLabelText('schedule.time'), { target: { value: '18:30' } });
+    expect(within(dialog).getByRole('button', { name: 'schedule.editCron' }).textContent).toBe('30 18 1 1 *');
+
+    // 没填名称和执行者时创建不提交，就地提示
+    fireEvent.click(within(dialog).getByRole('button', { name: 'dialog.create' }));
+    expect(await within(dialog).findByText('dialog.titleRequired')).toBeTruthy();
+    expect(within(dialog).getByText('dialog.assigneeRequired')).toBeTruthy();
+    expect(api.post.mock.calls.some(([p]) => p === '/team/v1/spaces/s1/autopilots')).toBe(false);
+
+    confirm.mockResolvedValueOnce(false);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'dialog.discardTitle' })));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('lists autopilots and has an autopilots / wakeups tab switch', async () => {
     serve({ '/team/v1/spaces/s1/autopilots': [autopilot()] });
     render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
@@ -121,6 +161,11 @@ describe('AutopilotsPage', () => {
     expect(within(row).getByText('Bot')).toBeTruthy();
     expect(within(row).getByText('mode.run_only')).toBeTruthy();
     expect(within(row).getByText('status.active')).toBeTruthy();
+    expect(within(row).getByText('triggerKind.schedule')).toBeTruthy();
+    api.patch.mockResolvedValue({});
+    fireEvent.click(within(row).getByRole('switch', { name: 'page.toggleStatus' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/autopilots/a1', { status: 'paused' }));
+    expect(navigate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('radio', { name: 'page.tabWakeups' }));
     expect(await screen.findByTestId('workspace-wakeups')).toBeTruthy();
   });
@@ -155,7 +200,7 @@ describe('AutopilotDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'detail.runNow' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/autopilots/a1/trigger'));
     api.patch.mockResolvedValue({});
-    fireEvent.click(screen.getByRole('button', { name: 'detail.pause' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'detail.statusSwitch' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/autopilots/a1', { status: 'paused' }));
   });
 
@@ -199,5 +244,23 @@ describe('AutopilotDetailPage deliveries', () => {
     expect(buttons).toHaveLength(1);
     fireEvent.click(buttons[0]);
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/autopilots/a1/runs/d1/replay'));
+  });
+});
+
+describe('AutopilotDetailPage webhook trigger', () => {
+  it('configures filters and a signing secret before the URL is generated', async () => {
+    serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [] });
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: 'triggers.addWebhook' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(api.post).not.toHaveBeenCalledWith('/team/v1/autopilots/a1/triggers', expect.anything());
+    fireEvent.click(within(dialog).getByRole('button', { name: /webhook\.addFilter/ }));
+    fireEvent.change(within(dialog).getByLabelText('webhook.filterEvent'), { target: { value: 'push' } });
+    fireEvent.change(within(dialog).getByLabelText('webhook.secret'), { target: { value: 'a-very-long-secret' } });
+    api.post.mockImplementationOnce(async () => ({ id: 'tr3', kind: 'webhook', webhook_token: 'awt_x' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/autopilots/a1/triggers', {
+      kind: 'webhook', event_filters: [{ event: 'push' }], signing_secret: 'a-very-long-secret',
+    }));
   });
 });

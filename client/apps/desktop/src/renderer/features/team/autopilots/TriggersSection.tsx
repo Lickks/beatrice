@@ -1,10 +1,11 @@
 /**
  * 自动化详情的「触发器」区（照 Multica trigger-row / webhook-url-field / webhook-event-filter-section）：
- * 时间表行显示描述、时区、下次运行，可启停、编辑、删除；Webhook 行显示遮挡的 URL（显示 / 复制 / 重新生成）、
+ * 时间表行显示人话（「每年 1 月 1 日 09:00 · 上海」）、小号 cron（✎ 编辑）、下次运行，可启停、删除；「添加 Webhook」先弹配置（事件过滤、
+ * 签名密钥），保存后才生成 URL；Webhook 行显示遮挡的 URL（显示 / 复制 / 重新生成）、
  * 事件过滤、签名密钥。控制面只存 token 哈希，完整 URL 只在创建 / 重新生成后的这次打开里能看到。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Copy, Eye, EyeOff, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Clock, Copy, Eye, EyeOff, Pencil, Plus, RefreshCw, Trash2, Webhook } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -16,14 +17,15 @@ import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
+import { DialogHeader } from '../issues/DialogHeader';
 import {
   autopilotErrorText,
   autopilotPath,
-  describeCron,
   formatDateTime,
   knownToken,
   localTimezone,
   rememberTokens,
+  scheduleSummary,
   useControlPlaneUrl,
   WEBHOOK_PATH,
   type Autopilot,
@@ -78,46 +80,107 @@ export function WebhookUrlField({ trigger, canWrite, onRotate }: {
   );
 }
 
+type FilterRow = { event: string; actions: string };
+const toRows = (v: EventFilter[]): FilterRow[] => v.map((f) => ({ event: f.event, actions: (f.actions ?? []).join(', ') }));
+const fromRows = (rows: FilterRow[]): EventFilter[] => rows.filter((r) => r.event.trim()).map((r) => {
+  const actions = r.actions.split(',').map((a) => a.trim()).filter(Boolean);
+  return { event: r.event.trim(), ...(actions.length ? { actions } : {}) };
+});
+
+/** 事件过滤的几行输入（详情里的 Webhook 卡片和「添加 Webhook」弹窗共用） */
+function FilterRows({ rows, disabled, onChange }: { rows: FilterRow[]; disabled: boolean; onChange: (rows: FilterRow[]) => void }) {
+  const { t } = useTranslation('teamAutopilots');
+  return (
+    <>
+      {rows.map((r, i) => (
+        <div key={i} className="flex items-center gap-2">
+          <Input size="sm" className="min-w-0 flex-1" value={r.event} disabled={disabled} aria-label={t('webhook.filterEvent')}
+            placeholder="workflow_run" onChange={(event) => onChange(rows.map((x, j) => (j === i ? { ...x, event } : x)))} />
+          <Input size="sm" className="min-w-0 flex-1" value={r.actions} disabled={disabled} aria-label={t('webhook.filterActions')}
+            placeholder="completed, failed" onChange={(actions) => onChange(rows.map((x, j) => (j === i ? { ...x, actions } : x)))} />
+          {!disabled && (
+            <button type="button" className={iconBtn} aria-label={t('webhook.removeFilter')}
+              onClick={() => onChange(rows.filter((_, j) => j !== i))}>
+              <Trash2 size={14} />
+            </button>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
 function EventFilters({ value, disabled, onSave }: {
   value: EventFilter[];
   disabled: boolean;
   onSave: (filters: EventFilter[]) => Promise<boolean>;
 }) {
   const { t } = useTranslation('teamAutopilots');
-  const toRows = (v: EventFilter[]) => v.map((f) => ({ event: f.event, actions: (f.actions ?? []).join(', ') }));
   const [rows, setRows] = useState(() => toRows(value));
   const dirty = JSON.stringify(rows) !== JSON.stringify(toRows(value));
-  const save = () => onSave(rows.filter((r) => r.event.trim()).map((r) => {
-    const actions = r.actions.split(',').map((a) => a.trim()).filter(Boolean);
-    return { event: r.event.trim(), ...(actions.length ? { actions } : {}) };
-  }));
   return (
     <div className="flex flex-col gap-1.5">
       <div className="text-12 font-medium text-muted-foreground">{t('webhook.filters')}</div>
       <p className="text-11 text-muted-foreground">{t('webhook.filtersHint')}</p>
-      {rows.map((r, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <Input size="sm" className="min-w-0 flex-1" value={r.event} disabled={disabled} aria-label={t('webhook.filterEvent')}
-            placeholder="workflow_run" onChange={(event) => setRows(rows.map((x, j) => (j === i ? { ...x, event } : x)))} />
-          <Input size="sm" className="min-w-0 flex-1" value={r.actions} disabled={disabled} aria-label={t('webhook.filterActions')}
-            placeholder="completed, failed" onChange={(actions) => setRows(rows.map((x, j) => (j === i ? { ...x, actions } : x)))} />
-          {!disabled && (
-            <button type="button" className={iconBtn} aria-label={t('webhook.removeFilter')}
-              onClick={() => setRows(rows.filter((_, j) => j !== i))}>
-              <Trash2 size={14} />
-            </button>
-          )}
-        </div>
-      ))}
+      <FilterRows rows={rows} disabled={disabled} onChange={setRows} />
       {!disabled && (
         <div className="flex gap-2">
           <Button size="xs" variant="secondary" onClick={() => setRows([...rows, { event: '', actions: '' }])}>
             <Plus size={12} className="mr-1" />{t('webhook.addFilter')}
           </Button>
-          {dirty && <Button size="xs" variant="primary" onClick={() => void save()}>{t('common.save')}</Button>}
+          {dirty && <Button size="xs" variant="primary" onClick={() => void onSave(fromRows(rows))}>{t('common.save')}</Button>}
         </div>
       )}
     </div>
+  );
+}
+
+/** 「添加 Webhook」先配置（事件过滤、签名密钥），点保存才生成 URL */
+function WebhookDialog({ open, onOpenChange, onSubmit }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (body: { event_filters: EventFilter[]; signing_secret?: string }) => Promise<boolean>;
+}) {
+  const { t } = useTranslation('teamAutopilots');
+  const [rows, setRows] = useState<FilterRow[]>([]);
+  const [secret, setSecret] = useState('');
+  const [busy, setBusy] = useState(false);
+  const secretBad = secret.length > 0 && secret.length < 16;
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
+        <Dialog.Content aria-describedby={undefined}
+          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[calc(100vh-48px)] w-[560px] max-w-[calc(100vw-32px)] flex-col overflow-hidden"
+          style={WINDOW_NO_DRAG_STYLE}>
+          <DialogHeader title={t('triggers.addWebhook')} subtitle={t('webhook.dialogHint')} />
+          <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 pb-2 pt-2">
+            <div className="flex flex-col gap-1.5">
+              <div className="text-12 font-medium text-muted-foreground">{t('webhook.filters')}</div>
+              <p className="text-11 text-muted-foreground">{t('webhook.filtersHint')}</p>
+              <FilterRows rows={rows} disabled={false} onChange={setRows} />
+              <Button size="xs" variant="secondary" className="self-start" onClick={() => setRows([...rows, { event: '', actions: '' }])}>
+                <Plus size={12} className="mr-1" />{t('webhook.addFilter')}
+              </Button>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <div className="text-12 font-medium text-muted-foreground">{t('webhook.secret')}</div>
+              <p className="text-11 text-muted-foreground">{t('webhook.secretOptional')}</p>
+              <Input size="sm" secret value={secret} aria-label={t('webhook.secret')} error={secretBad}
+                placeholder={t('webhook.secretPlaceholder')} onChange={setSecret} secretTipContentClassName="z-[10001]" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 px-6 pb-5 pt-3">
+            <Button variant="secondary" size="md" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
+            <Button variant="cta" size="md" loading={busy} disabled={secretBad} onClick={() => {
+              setBusy(true);
+              void onSubmit({ event_filters: fromRows(rows), ...(secret ? { signing_secret: secret } : {}) })
+                .then((ok) => ok && onOpenChange(false)).finally(() => setBusy(false));
+            }}>{t('common.save')}</Button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
@@ -163,13 +226,16 @@ function ScheduleDialog({ open, onOpenChange, spaceId, initial, onSubmit }: {
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
-        <Dialog.Content className="modal-panel fixed inset-0 z-[10000] m-auto h-fit w-[560px] max-w-[calc(100vw-32px)] p-5"
+        <Dialog.Content aria-describedby={undefined}
+          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[calc(100vh-48px)] w-[480px] max-w-[calc(100vw-32px)] flex-col overflow-hidden"
           style={WINDOW_NO_DRAG_STYLE}>
-          <Dialog.Title className="mb-3 text-lg font-medium">{t('triggers.scheduleDialog')}</Dialog.Title>
-          <ScheduleEditor spaceId={spaceId} value={value} onChange={setValue} />
-          <div className="mt-4 flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
-            <Button variant="primary" loading={busy} disabled={!value.cron.trim()} onClick={() => {
+          <DialogHeader title={t('triggers.scheduleDialog')} />
+          <div className="min-h-0 overflow-y-auto px-6 pb-2 pt-2">
+            <ScheduleEditor spaceId={spaceId} value={value} onChange={setValue} />
+          </div>
+          <div className="flex justify-end gap-2 px-6 pb-5 pt-3">
+            <Button variant="secondary" size="md" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
+            <Button variant="cta" size="md" loading={busy} disabled={!value.cron.trim()} onClick={() => {
               setBusy(true);
               void onSubmit(value).then((ok) => ok && onOpenChange(false)).finally(() => setBusy(false));
             }}>{t('common.save')}</Button>
@@ -188,6 +254,7 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
   const { t, i18n } = useTranslation('teamAutopilots');
   const { confirm } = useConfirmDialog();
   const [scheduleFor, setScheduleFor] = useState<AutopilotTrigger | 'new' | null>(null);
+  const [addingWebhook, setAddingWebhook] = useState(false);
   const canWrite = Boolean(autopilot.can_write) && autopilot.status !== 'archived';
   const base = `${autopilotPath(autopilot.id)}/triggers`;
 
@@ -229,55 +296,58 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
             <Button size="xs" variant="secondary" onClick={() => setScheduleFor('new')}>
               <Plus size={12} className="mr-1" />{t('triggers.addSchedule')}
             </Button>
-            <Button size="xs" variant="secondary" onClick={() => void act(() => teamApi.post(base, { kind: 'webhook' }),
-              t('triggers.webhookAdded'))}>
+            <Button size="xs" variant="secondary" onClick={() => setAddingWebhook(true)}>
               <Plus size={12} className="mr-1" />{t('triggers.addWebhook')}
             </Button>
           </>
         )}
       </div>
       {autopilot.triggers.length === 0 && <p className="text-12 text-muted-foreground">{t('triggers.empty')}</p>}
-      {autopilot.triggers.map((tr) => (
-        <div key={tr.id} role="group" aria-label={t(`triggerKind.${tr.kind}`)}
-          className="flex flex-col gap-3 rounded-lg border border-[var(--border-default)] p-3">
-          <div className="flex items-center gap-2 text-13">
-            <span className="rounded bg-[var(--surface-chip)] px-1.5 text-11">{t(`triggerKind.${tr.kind}`)}</span>
-            {tr.kind === 'schedule' ? (
-              <span className="min-w-0 flex-1 truncate">
-                {describeCron(t, tr.cron_expression)}
-                <span className="ml-2 font-mono text-12 text-muted-foreground">{tr.cron_expression}</span>
-                <span className="ml-2 text-12 text-muted-foreground">{tr.timezone}</span>
-              </span>
-            ) : <span className="flex-1" />}
-            {!tr.enabled && <span className="text-11 text-muted-foreground">{t('triggers.disabled')}</span>}
-            <Switch checked={tr.enabled} disabled={!canWrite} aria-label={t('triggers.enabled')}
-              onCheckedChange={(enabled: boolean) => void act(() => teamApi.patch(`${base}/${tr.id}`, { enabled }))} />
-            {canWrite && tr.kind === 'schedule' && (
-              <Button size="xs" variant="secondary" tone="quiet" onClick={() => setScheduleFor(tr)}>{t('triggers.edit')}</Button>
-            )}
-            {canWrite && (
-              <button type="button" className={iconBtn} aria-label={t('triggers.delete')} onClick={() => void remove(tr)}>
-                <Trash2 size={14} />
-              </button>
-            )}
+      {autopilot.triggers.map((tr) => {
+        const Icon = tr.kind === 'schedule' ? Clock : Webhook;
+        return (
+          <div key={tr.id} role="group" aria-label={t(`triggerKind.${tr.kind}`)}
+            className="flex gap-3 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3">
+            <Icon size={15} className="mt-0.5 shrink-0 text-[var(--text-secondary)]" />
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <div className="flex items-center gap-2 text-13">
+                <span className="min-w-0 flex-1 truncate font-medium">{t(`triggerKind.${tr.kind}`)}</span>
+                {!tr.enabled && <span className="text-11 text-muted-foreground">{t('triggers.disabled')}</span>}
+                <Switch checked={tr.enabled} disabled={!canWrite} aria-label={t('triggers.enabled')}
+                  onCheckedChange={(enabled: boolean) => void act(() => teamApi.patch(`${base}/${tr.id}`, { enabled }))} />
+                {canWrite && (
+                  <button type="button" className={iconBtn} aria-label={t('triggers.delete')} onClick={() => void remove(tr)}>
+                    <Trash2 size={14} />
+                  </button>
+                )}
+              </div>
+              {tr.kind === 'schedule' && (
+                <div className="-mt-1 flex flex-col gap-0.5 text-12 text-muted-foreground">
+                  <span className="text-13 text-[var(--text-primary)]">{scheduleSummary(t, tr.cron_expression, tr.timezone)}</span>
+                  {canWrite ? (
+                    <button type="button" aria-label={t('triggers.editSchedule')} title={t('triggers.editSchedule')} onClick={() => setScheduleFor(tr)}
+                      className="group flex w-fit items-center gap-1.5 font-mono text-11 hover:text-[var(--text-primary)]">
+                      {tr.cron_expression}
+                      <Pencil size={11} className="opacity-60 group-hover:opacity-100" />
+                    </button>
+                  ) : <span className="font-mono text-11">{tr.cron_expression}</span>}
+                  {tr.next_run_at && <span>{t('triggers.next', { date: formatDateTime(tr.next_run_at, i18n.language) })}</span>}
+                </div>
+              )}
+              {tr.kind === 'webhook' && (
+                <>
+                  <WebhookUrlField trigger={tr} canWrite={canWrite} onRotate={() => void rotate(tr)} />
+                  <EventFilters value={tr.event_filters} disabled={!canWrite}
+                    onSave={(event_filters) => act(() => teamApi.patch(`${base}/${tr.id}`, { event_filters }), t('webhook.filtersSaved'))} />
+                  <SigningSecret trigger={tr} disabled={!canWrite}
+                    onSave={(signing_secret) => act(() => teamApi.put(`${base}/${tr.id}/signing-secret`, { signing_secret }),
+                      t('webhook.secretSaved'))} />
+                </>
+              )}
+            </div>
           </div>
-          {tr.kind === 'schedule' && tr.next_run_at && (
-            <p className="text-12 text-muted-foreground">
-              {t('triggers.next', { date: formatDateTime(tr.next_run_at, i18n.language) })}
-            </p>
-          )}
-          {tr.kind === 'webhook' && (
-            <>
-              <WebhookUrlField trigger={tr} canWrite={canWrite} onRotate={() => void rotate(tr)} />
-              <EventFilters value={tr.event_filters} disabled={!canWrite}
-                onSave={(event_filters) => act(() => teamApi.patch(`${base}/${tr.id}`, { event_filters }), t('webhook.filtersSaved'))} />
-              <SigningSecret trigger={tr} disabled={!canWrite}
-                onSave={(signing_secret) => act(() => teamApi.put(`${base}/${tr.id}/signing-secret`, { signing_secret }),
-                  t('webhook.secretSaved'))} />
-            </>
-          )}
-        </div>
-      ))}
+        );
+      })}
       {scheduleFor && (
         <ScheduleDialog open onOpenChange={(open) => !open && setScheduleFor(null)} spaceId={spaceId}
           initial={{ cron: editing?.cron_expression ?? '0 9 * * *', timezone: editing?.timezone ?? localTimezone() }}
@@ -285,6 +355,10 @@ export function TriggersSection({ autopilot, spaceId, onChanged }: {
             ? teamApi.patch(`${base}/${editing.id}`, { cron_expression: v.cron.trim(), timezone: v.timezone.trim() })
             : teamApi.post(base, { kind: 'schedule', cron_expression: v.cron.trim(), timezone: v.timezone.trim() })),
           t('triggers.saved'))} />
+      )}
+      {addingWebhook && (
+        <WebhookDialog open onOpenChange={(open) => !open && setAddingWebhook(false)}
+          onSubmit={(body) => act(() => teamApi.post(base, { kind: 'webhook', ...body }), t('triggers.webhookAdded'))} />
       )}
     </section>
   );
