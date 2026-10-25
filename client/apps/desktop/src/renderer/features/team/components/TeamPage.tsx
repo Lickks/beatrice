@@ -161,7 +161,7 @@ export function TeamPage({
         )}
       </header>
       <div className="relative flex min-h-0 flex-1">
-        <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
           <AsideDockedContext.Provider value={!aside || docked}>{children}</AsideDockedContext.Provider>
         </div>
         {aside && !fits && asideOpen && (
