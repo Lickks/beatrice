@@ -29,10 +29,10 @@ export function parseMentions(content: string): { kind: MentionKind; id: string;
   return out;
 }
 
-/** 渲染前把提及换成加粗文字（任务提及保留编号）。 */
+/** 渲染前把提及换成加粗文字（任务、自动化提及不加 @）。 */
 export function displayMentions(content: string): string {
   return content.replace(MENTION_RE, (_all, label: string, kind: string) =>
-    kind === 'issue' ? `**${label}**` : `**@${label.replace(/^@/, '')}**`,
+    kind === 'issue' || kind === 'autopilot' ? `**${label}**` : `**@${label.replace(/^@/, '')}**`,
   );
 }
 
@@ -46,7 +46,8 @@ const CHIP_HREF_RE = /^https:\/\/mention\.beatrice\.invalid\/(member|employee|sq
 
 export function chipMentions(content: string): string {
   return content.replace(MENTION_RE, (_all, label: string, kind: string, id: string) => {
-    const text = kind === 'issue' ? label : `@${label.replace(/^@/, '')}`;
+    // 任务、自动化是东西不是人，不加 @
+    const text = kind === 'issue' || kind === 'autopilot' ? label : `@${label.replace(/^@/, '')}`;
     return `[${text}](${CHIP_HREF}${kind}/${id})`;
   });
 }

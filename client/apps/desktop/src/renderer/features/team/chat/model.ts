@@ -128,6 +128,7 @@ export function splitIssueRef(content: string): { ref: { id: string; label: stri
 export function toPreview(content: string): string {
   return content
     .replace(MENTION_RE, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/[#*`>~]/g, '')
     .replace(/\s+/g, ' ')
