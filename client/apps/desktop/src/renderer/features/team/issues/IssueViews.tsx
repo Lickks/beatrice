@@ -4,7 +4,7 @@
  * 按状态分列且手动排序时列内拖拽改 position。看板用原生拖放：SortableList 只支持单列重排，跨列移动用不上。
  */
 import { AlertTriangle, CalendarDays, CalendarPlus, ChevronRight, FolderKanban, MoreHorizontal, Plus } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -391,6 +391,8 @@ interface BoardColumn {
   header: ReactNode;
   /** 状态列：拖进来改状态（可列内排序）；其它列：拖进来按 patch 改 */
   status?: string;
+  /** 状态列的颜色：列底铺一层极淡的它（照 Multica），列头图标和计数也用它 */
+  tint?: string;
   patch?: Record<string, unknown>;
   has: (issue: TeamIssue) => boolean;
 }
@@ -507,6 +509,7 @@ function useGroups(
           key: s.key,
           name: label(s),
           status: s.key,
+          tint: s.color || undefined,
           header: (
             <>
               <StatusIcon status={s} />
@@ -528,35 +531,53 @@ function useGroups(
   return { columns, effective };
 }
 
-const COLUMN_WIDTH = 260;
 /** 折叠的空列（竖条）宽 */
 const STRIP_WIDTH = 44;
-const COLUMN_GAP = 12;
-const BOARD_PADDING = 24;
 
 /**
- * 看板列宽：放得下所有列时每列 260（靠左排，照 Multica 定宽列）；放不下时算出一个宽度，让窗口里正好放下整数列，
- * 右边缘切在两列之间（不会只露出下一列的一角），其余横向滚动（滚动吸附到列首）。折叠成竖条的空列先扣掉。
- * 量不到宽度（还没布局）时返回 null，各列 flex 均分。
+ * 列宽：非空列按可用宽度均分（220～300，任务页和项目详情一样），均分后不到 220 才横向滚动。
+ * 滚动条常显（滑块实色，不跟全局的自动隐藏）。
  */
-function useFittedColumnWidth(ref: RefObject<HTMLDivElement | null>, count: number, strips: number): number | null {
-  const [width, setWidth] = useState<number | null>(null);
-  useLayoutEffect(() => {
+const COLUMN_CLASS = 'min-w-[220px] max-w-[300px] flex-1 basis-0';
+const SCROLLBAR_CLASS = '[&::-webkit-scrollbar]:h-3 [&::-webkit-scrollbar-thumb]:bg-[var(--msg-scrollbar-hover)]';
+
+/** 右边缘 32px 渐隐：还有列在窗口外时提示能往右滚。用 mask 而不是叠色块，壁纸 / 深浅色下都对 */
+const FADE_RIGHT = 'linear-gradient(to right, black calc(100% - 32px), transparent)';
+const FADE_STYLE: CSSProperties = { WebkitMaskImage: FADE_RIGHT, maskImage: FADE_RIGHT };
+
+/**
+ * 看板里右边没完整露出来的列的 key（子元素和 keys 一一对应）。每次渲染、横向滚动、看板尺寸变化时都量一次。
+ * 看板本身要 relative，子元素的 offsetLeft 才是相对它算的。
+ */
+function useColumnsOffRight(ref: RefObject<HTMLDivElement | null>, keys: string[]): string[] {
+  const [rest, setRest] = useState<string[]>([]);
+  const check = useRef(() => {});
+  check.current = () => {
     const el = ref.current;
     if (!el) return;
-    const fit = () => {
-      const room = el.clientWidth - BOARD_PADDING - strips * (STRIP_WIDTH + COLUMN_GAP);
-      if (el.clientWidth <= 0 || room <= 0) return setWidth(null);
-      const visible = Math.max(1, Math.floor((room + COLUMN_GAP) / (COLUMN_WIDTH + COLUMN_GAP)));
-      setWidth(count > visible ? Math.floor((room - COLUMN_GAP * (visible - 1)) / visible) : COLUMN_WIDTH);
+    const right = el.scrollLeft + el.clientWidth;
+    const next = keys.filter((_, i) => {
+      const c = el.children[i] as HTMLElement | undefined;
+      return !!c && c.offsetLeft + c.offsetWidth > right + 1;
+    });
+    setRest((prev) => (prev.join('\n') === next.join('\n') ? prev : next));
+  };
+  useLayoutEffect(() => check.current());
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // 打开总是从第一列看起：不沿用上次的横向滚动位置
+    el.scrollLeft = 0;
+    const onChange = () => check.current();
+    el.addEventListener('scroll', onChange, { passive: true });
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(onChange);
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', onChange);
+      ro?.disconnect();
     };
-    fit();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(fit);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [ref, count, strips]);
-  return width;
+  }, [ref]);
+  return rest;
 }
 
 /** 在某一组里新建时预填的值；按属性分组的组新建对话框填不了，不给 */
@@ -616,7 +637,9 @@ export function IssueBoardView({
   );
   const expand = (key: string) => setExpanded((s) => new Set(s).add(key));
   const boardRef = useRef<HTMLDivElement>(null);
-  const colWidth = useFittedColumnWidth(boardRef, columns.length - collapsed.size, collapsed.size);
+  const offKeys = useColumnsOffRight(boardRef, columns.map((c) => c.key));
+  const offRight = columns.filter((c) => offKeys.includes(c.key));
+  const moreHint = tv('group.more', { count: offRight.length, names: offRight.map((c) => c.name).join('、') });
 
   const drop = (col: BoardColumn, column: TeamIssue[], index: number) => {
     const issue = issues.find((i) => i.id === dragId);
@@ -637,148 +660,177 @@ export function IssueBoardView({
   };
 
   return (
-    <div ref={boardRef} className="flex h-full snap-x snap-proximity gap-3 overflow-x-auto scroll-px-3 p-3" aria-label={t('view.board')}>
-      {columns.map((col) => {
-        const column = issues.filter(col.has);
-        if (col.status !== undefined) column.sort((a, b) => a.position - b.position);
-        const key = col.key;
-        const defaults = createDefaults(col);
-        const over = (index: number) => (e: DragEvent) => {
-          if (!dragId) return;
-          e.preventDefault();
-          e.stopPropagation();
-          if (hover?.status !== key || hover.index !== index) setHover({ status: key, index });
-        };
-        if (collapsed.has(key)) {
+    <div className="relative h-full">
+      {/* 右边还有列时右缘渐隐 + 「已完成 1 ›」/「还有 N 列 ›」小胶囊，点了滚过去 */}
+      <div
+        ref={boardRef}
+        className={cn('relative flex h-full gap-3 overflow-x-auto p-3', SCROLLBAR_CLASS)}
+        style={offRight.length ? FADE_STYLE : undefined}
+        aria-label={t('view.board')}
+      >
+        {columns.map((col) => {
+          const column = issues.filter(col.has);
+          if (col.status !== undefined) column.sort((a, b) => a.position - b.position);
+          const key = col.key;
+          const defaults = createDefaults(col);
+          const over = (index: number) => (e: DragEvent) => {
+            if (!dragId) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (hover?.status !== key || hover.index !== index) setHover({ status: key, index });
+          };
+          if (collapsed.has(key)) {
+            return (
+              <button
+                key={key}
+                type="button"
+                data-status={col.status}
+                data-group={col.status === undefined ? key : undefined}
+                data-collapsed
+                aria-label={tv('group.expand', { name: col.name })}
+                title={tv('group.expand', { name: col.name })}
+                style={{ width: STRIP_WIDTH }}
+                className="flex shrink-0 flex-col items-center gap-2 rounded-lg border border-transparent bg-[var(--surface-hover-soft)] py-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] dark:border-[var(--border-default)]"
+                onClick={() => expand(key)}
+                // 拖着卡片经过就展开，好放进去
+                onDragOver={(e) => {
+                  if (!dragId) return;
+                  e.preventDefault();
+                  expand(key);
+                }}
+              >
+                <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)] [writing-mode:vertical-rl]">{col.header}</span>
+                <span className="text-[var(--text-tertiary)]">0</span>
+              </button>
+            );
+          }
           return (
-            <button
+            <section
               key={key}
-              type="button"
               data-status={col.status}
               data-group={col.status === undefined ? key : undefined}
-              data-collapsed
-              aria-label={tv('group.expand', { name: col.name })}
-              title={tv('group.expand', { name: col.name })}
-              style={{ width: STRIP_WIDTH }}
-              className="flex shrink-0 snap-start flex-col items-center gap-2 rounded-lg border border-transparent bg-[var(--surface-hover-soft)] py-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] dark:border-[var(--border-default)]"
-              onClick={() => expand(key)}
-              // 拖着卡片经过就展开，好放进去
-              onDragOver={(e) => {
-                if (!dragId) return;
+              aria-label={col.name}
+              // 照 Multica：中性底上铺一层极淡的状态色（浅色 4%、深色 2%），一眼分出状态又不成色块；深色下加一圈细边
+              style={col.tint ? ({ '--col-tint': col.tint } as CSSProperties) : undefined}
+              className={cn(
+                'flex flex-col rounded-lg border border-transparent dark:border-[var(--border-default)]',
+                COLUMN_CLASS,
+                col.tint
+                  ? 'bg-[color-mix(in_srgb,var(--col-tint)_4%,var(--surface-hover-soft))] dark:bg-[color-mix(in_srgb,var(--col-tint)_2%,var(--surface-hover-soft))]'
+                  : 'bg-[var(--surface-hover-soft)]',
+                hover?.status === key && 'ring-1 ring-[var(--border-default)]',
+              )}
+              onDragOver={over(column.length)}
+              onDrop={(e) => {
                 e.preventDefault();
-                expand(key);
+                drop(col, column, hover?.status === key ? hover.index : column.length);
               }}
             >
-              <span className="inline-flex items-center gap-1.5 [writing-mode:vertical-rl]">{col.header}</span>
-              <span className="text-[var(--text-tertiary)]">0</span>
-            </button>
-          );
-        }
-        return (
-          <section
-            key={key}
-            data-status={col.status}
-            data-group={col.status === undefined ? key : undefined}
-            aria-label={col.name}
-            // 列底一律中性色（照 Multica），状态色只在列头图标上；深色下底色更容易和壁纸融在一起，加一圈细边
-            style={colWidth ? { width: colWidth } : undefined}
-            className={cn(
-              'flex shrink-0 snap-start flex-col rounded-lg border border-transparent dark:border-[var(--border-default)]',
-              // 列宽由 useFittedColumnWidth 给（放得下 260，放不下让右边缘切在两列之间）；还没量到宽度时各列均分
-              !colWidth && 'min-w-[220px] max-w-72 flex-1 basis-0',
-              'bg-[var(--surface-hover-soft)]',
-              hover?.status === key && 'ring-1 ring-[var(--border-default)]',
-            )}
-            onDragOver={over(column.length)}
-            onDrop={(e) => {
-              e.preventDefault();
-              drop(col, column, hover?.status === key ? hover.index : column.length);
-            }}
-          >
-            <header className="group/col flex h-9 items-center gap-2 pl-3 pr-1.5 text-xs font-medium text-[var(--text-secondary)]">
-              {col.header}
-              <span className="text-[var(--text-tertiary)]">{column.length}</span>
-              <span className="flex-1" />
-              {onHideStatus && col.status !== undefined && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={tv('group.menu', { name: col.name })}
-                      className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
-                    >
-                      <MoreHorizontal className="h-3.5 w-3.5" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem onSelect={() => onHideStatus(col.status as string)}>{tv('group.hide')}</DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-              {onCreate && defaults && (
-                <button
-                  type="button"
-                  aria-label={tv('group.add', { name: col.name })}
-                  title={tv('group.add', { name: col.name })}
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
-                  onClick={() => onCreate(defaults)}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </header>
-            <div className="flex min-h-[60px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
-              {key === firstKey && column.length === 0 && defaults && (
-                <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-[var(--text-secondary)]">
-                  {tv('group.firstTask')}
+              <header className="group/col flex h-9 items-center gap-2 pl-3 pr-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                {col.header}
+                <span className="text-[var(--text-tertiary)]" style={col.tint ? { color: col.tint } : undefined}>
+                  {column.length}
+                </span>
+                <span className="flex-1" />
+                {onHideStatus && col.status !== undefined && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={tv('group.menu', { name: col.name })}
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
+                      >
+                        <MoreHorizontal className="h-3.5 w-3.5" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => onHideStatus(col.status as string)}>{tv('group.hide')}</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+                {onCreate && defaults && (
                   <button
                     type="button"
-                    className="flex h-7 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                    onClick={() => onCreate?.(defaults)}
+                    aria-label={tv('group.add', { name: col.name })}
+                    title={tv('group.add', { name: col.name })}
+                    className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
+                    onClick={() => onCreate(defaults)}
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    {t('create.button')}
                   </button>
-                </div>
-              )}
-              {column.map((issue, index) => (
-                <div key={issue.id} onDragOver={over(index)}>
-                  {hover?.status === key && hover.index === index && dragId !== issue.id && col.status !== undefined && (
-                    <div className="mb-2 h-0.5 rounded bg-[var(--accent-cta-bg)]" />
-                  )}
-                  <IssueCard
-                    issue={issue}
-                    display={display}
-                    showProject={effective !== 'project'}
-                    showAssignee={effective !== 'assignee'}
-                    working={marks.working?.get(issue.id)}
-                    failed={marks.failed?.get(issue.id)}
-                    onOpenRun={marks.onOpenRun}
-                    selected={marks.selected?.has(issue.id)}
-                    highlight={marks.highlightId === issue.id}
-                    dragging={dragId === issue.id}
-                    onOpen={onOpen}
-                    onDragStart={() => setDragId(issue.id)}
-                    onDragEnd={() => {
-                      setDragId(null);
-                      setHover(null);
-                    }}
-                  />
-                </div>
-              ))}
-              {hover?.status === key && hover.index === column.length && col.status !== undefined && (
-                <div className="h-0.5 rounded bg-[var(--accent-cta-bg)]" />
-              )}
-            </div>
-          </section>
-        );
-      })}
+                )}
+              </header>
+              <div className="flex min-h-[60px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
+                {key === firstKey && column.length === 0 && defaults && (
+                  <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-[var(--text-secondary)]">
+                    {tv('group.firstTask')}
+                    <button
+                      type="button"
+                      className="flex h-7 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                      onClick={() => onCreate?.(defaults)}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {t('create.button')}
+                    </button>
+                  </div>
+                )}
+                {column.map((issue, index) => (
+                  <div key={issue.id} onDragOver={over(index)}>
+                    {hover?.status === key && hover.index === index && dragId !== issue.id && col.status !== undefined && (
+                      <div className="mb-2 h-0.5 rounded bg-[var(--accent-cta-bg)]" />
+                    )}
+                    <IssueCard
+                      issue={issue}
+                      display={display}
+                      showProject={effective !== 'project'}
+                      showAssignee={effective !== 'assignee'}
+                      working={marks.working?.get(issue.id)}
+                      failed={marks.failed?.get(issue.id)}
+                      onOpenRun={marks.onOpenRun}
+                      selected={marks.selected?.has(issue.id)}
+                      highlight={marks.highlightId === issue.id}
+                      dragging={dragId === issue.id}
+                      onOpen={onOpen}
+                      onDragStart={() => setDragId(issue.id)}
+                      onDragEnd={() => {
+                        setDragId(null);
+                        setHover(null);
+                      }}
+                    />
+                  </div>
+                ))}
+                {hover?.status === key && hover.index === column.length && col.status !== undefined && (
+                  <div className="h-0.5 rounded bg-[var(--accent-cta-bg)]" />
+                )}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+      {offRight.length > 0 && (
+        <button
+          type="button"
+          aria-label={moreHint}
+          title={moreHint}
+          data-testid="board-more"
+          className="absolute right-3 top-[18px] z-[2] flex h-6 items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] pl-2.5 pr-1.5 text-xs font-medium text-[var(--text-secondary)] shadow-sm hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          onClick={() => {
+            const el = boardRef.current;
+            el?.scrollTo?.({ left: el.scrollWidth, behavior: 'smooth' });
+          }}
+        >
+          {offRight.length === 1
+            ? `${offRight[0].name} ${issues.filter(offRight[0].has).length}`
+            : tv('group.moreShort', { count: offRight.length })}
+          <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      )}
     </div>
   );
 }
 
 /**
- * 看板卡片（照 Multica board-card）：第一行优先级 + 编号，右边「工作中」；标题 15px 完整换行不截断；
+ * 看板卡片（照 Multica board-card）：第一行优先级 + 编号，右边「工作中」；标题 15px 最多 3 行、超出省略（悬停看全文），描述摘要 1 行，卡片高度大致一样；
  * 项目（跨项目时）/ 标签 / 自定义属性一行；底部左边负责人头像 + 全名，右边日期、子任务进度，都没有时显示更新时间。
  * 最近一次运行失败的：左边 2px 红边，底部右边换成「⚠ 运行失败」标签（点它看执行记录）。
  */
@@ -854,7 +906,9 @@ function IssueCard({
         <span className="flex-1" />
         <WorkingBadge names={working} />
       </span>
-      <span className="break-words text-15 font-medium leading-snug">{issue.title}</span>
+      <span className="line-clamp-3 break-words text-15 font-medium leading-snug" title={issue.title}>
+        {issue.title}
+      </span>
       {preview && <span className="truncate text-xs text-[var(--text-secondary)]">{preview}</span>}
       {(project || labels || (display.propertyIds?.length ?? 0) > 0) && (
         <span className="flex flex-wrap items-center gap-1.5 empty:hidden">

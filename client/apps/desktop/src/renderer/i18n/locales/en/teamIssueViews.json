@@ -173,7 +173,11 @@
     "menu": "“{{name}}” column actions",
     "hide": "Hide column",
     "expand": "Expand “{{name}}” (no issues)",
-    "firstTask": "Create your first issue here"
+    "firstTask": "Create your first issue here",
+    "more_one": "{{count}} more column: {{names}}",
+    "more_other": "{{count}} more columns: {{names}}",
+    "moreShort_one": "{{count}} more column",
+    "moreShort_other": "{{count}} more columns"
   },
   "hidden": {
     "count_one": "{{count}} issue in “{{names}}” hidden",

@@ -486,33 +486,50 @@ describe('IssueBoardView cards', () => {
     expect((document.querySelector('[data-issue-id="a"]') as HTMLElement).textContent).not.toContain('Apollo');
   });
 
-  it('every status column has the same neutral background; the status colour stays on the header icon', () => {
+  it('tints each status column very faintly with its colour (4% light, 2% dark); the count takes the colour too', () => {
     render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} />);
     const col = (key: string) => document.querySelector(`section[data-status="${key}"]`) as HTMLElement;
-    for (const key of ['todo', 'in_progress']) {
-      expect(col(key).className).toContain('bg-[var(--surface-hover-soft)]');
-      expect(col(key).className).not.toContain('col-tint');
-    }
+    expect(col('in_progress').style.getPropertyValue('--col-tint')).toBe('#f90');
+    expect(col('in_progress').className).toContain('var(--col-tint)_4%,var(--surface-hover-soft)');
+    expect(col('in_progress').className).toContain('dark:bg-[color-mix(in_srgb,var(--col-tint)_2%');
+    const count = [...col('in_progress').querySelectorAll('header span')].find((e) => e.textContent === '0') as HTMLElement;
+    expect(count.style.color).toBe('rgb(255, 153, 0)');
   });
 
-  it('columns are 260 wide when they all fit; otherwise a whole number of columns fills the view and the rest scrolls', () => {
-    const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+  it('columns share the width (220–300); with columns off to the right the edge fades and a 「more」 pill scrolls to them', () => {
+    // 600 宽、列首每 400 一列：第一列完整，第二、三列在右边窗口外
+    const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
+    const ow = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(260);
+    const ol = vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
+      return [...(this.parentElement?.children ?? [])].indexOf(this) * 400;
+    });
+    let left = 0;
+    const sl = vi.spyOn(HTMLElement.prototype, 'scrollLeft', 'get').mockImplementation(() => left);
     try {
-      const { unmount } = render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} />);
-      const col = () => document.querySelector('section[data-status="todo"]') as HTMLElement;
-      expect(col().style.width).toBe('260px');
-      unmount();
-      // 600 宽只放得下两列：每列 (600-24-12)/2 = 282，第三列从右边缘外开始
-      cw.mockReturnValue(600);
       render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} />);
-      expect(col().style.width).toBe('282px');
-      expect(col().className).not.toContain('flex-1');
+      const board = screen.getByLabelText('view.board');
+      expect((document.querySelector('section[data-status="todo"]') as HTMLElement).className).toContain('min-w-[220px] max-w-[300px] flex-1 basis-0');
+      expect(board.className).toContain('[&::-webkit-scrollbar-thumb]:bg-[var(--msg-scrollbar-hover)]');
+      // 两列在外面：胶囊写「还有 2 列」
+      const more = screen.getByRole('button', { name: 'group.more' });
+      expect(more.textContent).toBe('group.moreShort');
+      const scrollTo = vi.fn();
+      board.scrollTo = scrollTo as unknown as typeof board.scrollTo;
+      fireEvent.click(more);
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }));
+      // 滚到底：都露出来了，胶囊收起（渐隐跟着它：jsdom 不认 mask-image，量不到）
+      left = 2000;
+      fireEvent.scroll(board);
+      expect(screen.queryByRole('button', { name: 'group.more' })).toBeNull();
     } finally {
       cw.mockRestore();
+      ow.mockRestore();
+      ol.mockRestore();
+      sl.mockRestore();
     }
   });
 
-  it('collapse empty columns: empty ones become a 44px strip that expands on click, and their width goes to the others', () => {
+  it('collapse empty columns: empty ones become a 44px strip that expands on click', () => {
     const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
     try {
       render(<IssueBoardView issues={[issue('a')]} onOpen={() => {}} onMove={() => {}} reorderable={false} collapseEmpty />);
@@ -521,8 +538,6 @@ describe('IssueBoardView cards', () => {
       expect(strip.getAttribute('aria-label')).toBe('group.expand');
       expect(strip.textContent).toContain('0');
       expect(document.querySelector('[data-collapsed][data-status="cancelled"]')).not.toBeNull();
-      // 两条竖条扣掉后只剩一列有任务的，照常 260
-      expect((document.querySelector('section[data-status="todo"]') as HTMLElement).style.width).toBe('260px');
       fireEvent.click(strip);
       expect(document.querySelector('section[data-status="in_progress"]')).not.toBeNull();
       expect(document.querySelector('[data-collapsed][data-status="in_progress"]')).toBeNull();

@@ -169,7 +169,9 @@
     "menu": "「{{name}}」欄操作",
     "hide": "隱藏此欄",
     "expand": "展開「{{name}}」欄（沒有任務）",
-    "firstTask": "在這裡新建第一條任務"
+    "firstTask": "在這裡新建第一條任務",
+    "more_other": "還有 {{count}} 欄：{{names}}",
+    "moreShort_other": "還有 {{count}} 欄"
   },
   "hidden": {
     "count_other": "已隱藏 {{count}} 條「{{names}}」的任務",

@@ -169,7 +169,9 @@
     "menu": "「{{name}}」列操作",
     "hide": "隐藏此列",
     "expand": "展开「{{name}}」列（没有任务）",
-    "firstTask": "在这里新建第一条任务"
+    "firstTask": "在这里新建第一条任务",
+    "more_other": "还有 {{count}} 列：{{names}}",
+    "moreShort_other": "还有 {{count}} 列"
   },
   "hidden": {
     "count_other": "已隐藏 {{count}} 条「{{names}}」的任务",
