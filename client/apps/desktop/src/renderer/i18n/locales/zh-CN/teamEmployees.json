@@ -25,8 +25,8 @@
     "access": "Access"
   },
   "workload": {
-    "working": "处理中（{{n}}）",
-    "queued": "排队中（{{n}}）",
+    "working": "工作中 {{n}}",
+    "queued": "排队中 {{n}}",
     "idle": "空闲"
   },
   "access": {
@@ -50,11 +50,12 @@
     "archived": "已归档",
     "restored": "已恢复",
     "archiveConfirmTitle": "归档 {{name}}？",
-    "archiveConfirmBody": "归档后不能再被分配或 @，排队中和进行中的运行都会取消。历史记录保留，之后可以恢复。"
+    "archiveConfirmBody": "归档后不能再被分配或 @，排队中和进行中的运行都会取消。历史记录保留，之后可以恢复。",
+    "chat": "对话",
+    "assign": "分配任务"
   },
   "create": {
     "title": "新建数字员工",
-    "editTitle": "编辑数字员工",
     "blank": "从空白开始",
     "blankHint": "已经清楚它的职责，想自己填写每一项。",
     "ai": "让 AI 起草",
@@ -63,7 +64,12 @@
     "aiPlaceholder": "例如：审查前端合并请求，只看 React 正确性和可访问性，只在评论里给结论，不改代码。",
     "generate": "生成草稿",
     "back": "上一步",
-    "submit": "创建"
+    "submit": "创建",
+    "chooseTitle": "你想怎么开始？",
+    "chooseHint": "自己一项项填好，或者用一句话描述，让 AI 先起草一份给你改。",
+    "recommended": "推荐",
+    "continue": "继续",
+    "needName": "填写名称后才能创建"
   },
   "form": {
     "name": "名称",
@@ -90,7 +96,17 @@
     "effortDefault": "默认",
     "access": "Access",
     "memory": "记忆",
-    "concurrency": "并发上限"
+    "concurrency": "并发上限",
+    "descriptionPlaceholder": "它负责什么？",
+    "sectionIdentity": "身份",
+    "sectionIdentityHint": "起一个好认的名字，用一句话说清它做什么。",
+    "sectionBehavior": "行为与能力",
+    "sectionBehaviorHint": "它怎么干活，别人和它对话时从哪里开始。",
+    "sectionRuntime": "运行",
+    "accessHint": "谁能让它干活。",
+    "modelHint": "和 Solo 新建会话同一份模型目录。",
+    "modelLoadFailed": "模型目录读取失败，稍后再试。",
+    "effortNeedsModel": "先选模型。"
   },
   "tabs": {
     "overview": "概览",
@@ -98,31 +114,20 @@
     "skills": "Skills",
     "env": "环境变量",
     "ssh": "SSH 主机",
-    "settings": "设置"
+    "settings": "设置",
+    "runs": "运行"
   },
   "detail": {
     "back": "返回数字员工",
     "notFound": "这名数字员工不存在，或你看不到它。",
     "ownedBy": "所有者：{{name}}",
-    "description": "描述",
     "none": "无",
     "noStarters": "没有对话开场建议。",
-    "runtime": "引擎与模型",
-    "recentRuns": "最近运行",
-    "noRuns": "还没有运行。",
     "noInstructions": "还没有指令。",
     "account": "账号",
-    "created": "创建时间"
-  },
-  "runStatus": {
-    "queued": "排队中",
-    "deferred": "已推迟",
-    "dispatched": "已领取",
-    "running": "进行中",
-    "waiting_local_directory": "等待中",
-    "completed": "已完成",
-    "failed": "失败",
-    "cancelled": "已取消"
+    "created": "创建时间",
+    "noDescription": "没有描述",
+    "properties": "属性"
   },
   "runKind": {
     "issue": "任务",
@@ -137,7 +142,8 @@
     "show": "显示值",
     "hide": "隐藏值",
     "remove": "删除变量",
-    "add": "添加变量"
+    "add": "添加变量",
+    "empty": "还没有环境变量。"
   },
   "ssh": {
     "hint": "它做 SSH 项目时能连的主机，存在 Server 上它自己的 ~/.ssh 里。账号用那台机器给它开的，不要用你自己的。"
@@ -148,7 +154,8 @@
     "mcp": "MCP 配置",
     "mcpHint": "额外 MCP server 的 JSON 对象。可能含令牌，只有所有者和团队空间 owner / admin 能看到。",
     "mcpRedacted": "已配置（仅所有者和团队空间 owner / admin 可见）。",
-    "mcpInvalid": "MCP 配置必须是 JSON 对象。"
+    "mcpInvalid": "MCP 配置必须是 JSON 对象。",
+    "unsaved": "有未保存的修改"
   },
   "transfer": {
     "title": "转交 {{name}}",
@@ -165,5 +172,41 @@
     "loading": "加载中…",
     "on": "开",
     "off": "关"
+  },
+  "count": "{{count}} 个",
+  "emptyTitle": "还没有数字员工",
+  "runs": {
+    "now": "进行中",
+    "nowCount": "{{count}} 个",
+    "nowEmpty": "现在没有在跑的工作。",
+    "recent": "最近完成",
+    "recentEmpty": "还没有完成过工作。",
+    "showAll": "查看全部 {{count}} 次",
+    "openIssue": "打开任务",
+    "openTranscript": "查看执行记录",
+    "filter": "按状态筛选",
+    "filters": {
+      "all": "全部",
+      "active": "进行中",
+      "failed": "失败",
+      "completed": "已完成"
+    },
+    "noMatch": "没有符合筛选的运行。",
+    "empty": "还没有运行。",
+    "col": {
+      "issue": "任务",
+      "status": "状态",
+      "trigger": "触发方式",
+      "duration": "耗时",
+      "tokens": "Tokens",
+      "time": "时间"
+    }
+  },
+  "instructions": {
+    "markdownNote": "支持 Markdown。"
+  },
+  "usage": {
+    "chartRuns": "每日运行次数",
+    "runsOnDay": "{{count}} 次运行"
   }
 }

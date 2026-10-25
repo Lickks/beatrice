@@ -25,8 +25,8 @@
     "access": "Access"
   },
   "workload": {
-    "working": "Working ({{n}})",
-    "queued": "Queued ({{n}})",
+    "working": "Working {{n}}",
+    "queued": "Queued {{n}}",
     "idle": "Idle"
   },
   "access": {
@@ -50,11 +50,12 @@
     "archived": "Archived",
     "restored": "Restored",
     "archiveConfirmTitle": "Archive {{name}}?",
-    "archiveConfirmBody": "It can no longer be assigned or @mentioned, and its queued and running runs are cancelled. History is kept and you can restore it later."
+    "archiveConfirmBody": "It can no longer be assigned or @mentioned, and its queued and running runs are cancelled. History is kept and you can restore it later.",
+    "chat": "Chat",
+    "assign": "Assign work"
   },
   "create": {
     "title": "New digital employee",
-    "editTitle": "Edit digital employee",
     "blank": "Start blank",
     "blankHint": "You already know what it should do and want to fill in every field yourself.",
     "ai": "Draft with AI",
@@ -63,7 +64,12 @@
     "aiPlaceholder": "e.g. Review front-end merge requests for React and accessibility issues, comment only, never push code.",
     "generate": "Generate draft",
     "back": "Back",
-    "submit": "Create"
+    "submit": "Create",
+    "chooseTitle": "How would you like to start?",
+    "chooseHint": "Fill in every field yourself, or describe it in a sentence and let AI draft one for you to edit.",
+    "recommended": "Recommended",
+    "continue": "Continue",
+    "needName": "Enter a name to create it"
   },
   "form": {
     "name": "Name",
@@ -90,7 +96,17 @@
     "effortDefault": "Default",
     "access": "Access",
     "memory": "Memory",
-    "concurrency": "Max concurrent runs"
+    "concurrency": "Max concurrent runs",
+    "descriptionPlaceholder": "What does it do?",
+    "sectionIdentity": "Identity",
+    "sectionIdentityHint": "Give it a recognizable name and a one-line purpose.",
+    "sectionBehavior": "Behavior & capabilities",
+    "sectionBehaviorHint": "How it works, and where others start a conversation with it.",
+    "sectionRuntime": "Runtime",
+    "accessHint": "Who can put it to work.",
+    "modelHint": "Same model catalog as a new Solo session.",
+    "modelLoadFailed": "Couldn't load the model catalog. Try again later.",
+    "effortNeedsModel": "Pick a model first."
   },
   "tabs": {
     "overview": "Overview",
@@ -98,31 +114,20 @@
     "skills": "Skills",
     "env": "Environment",
     "ssh": "SSH hosts",
-    "settings": "Settings"
+    "settings": "Settings",
+    "runs": "Runs"
   },
   "detail": {
     "back": "Back to digital employees",
     "notFound": "This digital employee doesn't exist or you can't see it.",
     "ownedBy": "Owner: {{name}}",
-    "description": "Description",
     "none": "None",
     "noStarters": "No conversation starters.",
-    "runtime": "Engine and model",
-    "recentRuns": "Recent runs",
-    "noRuns": "No runs yet.",
     "noInstructions": "No instructions yet.",
     "account": "Account",
-    "created": "Created"
-  },
-  "runStatus": {
-    "queued": "Queued",
-    "deferred": "Deferred",
-    "dispatched": "Dispatched",
-    "running": "Running",
-    "waiting_local_directory": "Waiting",
-    "completed": "Completed",
-    "failed": "Failed",
-    "cancelled": "Cancelled"
+    "created": "Created",
+    "noDescription": "No description",
+    "properties": "Properties"
   },
   "runKind": {
     "issue": "Task",
@@ -137,7 +142,8 @@
     "show": "Show value",
     "hide": "Hide value",
     "remove": "Remove variable",
-    "add": "Add variable"
+    "add": "Add variable",
+    "empty": "No environment variables yet."
   },
   "ssh": {
     "hint": "Hosts it can reach for SSH projects, stored in its own ~/.ssh on the server. Use the account that machine created for it, not your own."
@@ -148,7 +154,8 @@
     "mcp": "MCP configuration",
     "mcpHint": "JSON object of extra MCP servers. May contain tokens; only the owner and team space owners/admins can see it.",
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
-    "mcpInvalid": "MCP configuration must be a JSON object."
+    "mcpInvalid": "MCP configuration must be a JSON object.",
+    "unsaved": "Unsaved changes"
   },
   "transfer": {
     "title": "Transfer {{name}}",
@@ -165,5 +172,41 @@
     "loading": "Loading…",
     "on": "On",
     "off": "Off"
+  },
+  "count": "{{count}}",
+  "emptyTitle": "No digital employees yet",
+  "runs": {
+    "now": "In progress",
+    "nowCount": "{{count}}",
+    "nowEmpty": "Nothing running right now.",
+    "recent": "Recently finished",
+    "recentEmpty": "Hasn't finished anything yet.",
+    "showAll": "View all {{count}}",
+    "openIssue": "Open issue",
+    "openTranscript": "View transcript",
+    "filter": "Filter by status",
+    "filters": {
+      "all": "All",
+      "active": "In progress",
+      "failed": "Failed",
+      "completed": "Completed"
+    },
+    "noMatch": "No runs match this filter.",
+    "empty": "No runs yet.",
+    "col": {
+      "issue": "Issue",
+      "status": "Status",
+      "trigger": "Trigger",
+      "duration": "Duration",
+      "tokens": "Tokens",
+      "time": "Time"
+    }
+  },
+  "instructions": {
+    "markdownNote": "Markdown is supported."
+  },
+  "usage": {
+    "chartRuns": "Runs per day",
+    "runsOnDay": "{{count}} runs"
   }
 }

@@ -1,0 +1,374 @@
+/**
+ * 数字员工在干什么、干过什么（照 Multica agent 详情的 Now / Recent work + Work 页签）：
+ * 概览顶上「进行中」「最近完成」两张卡片；「运行」页签列出全部运行，可按状态筛。
+ * 每行：任务编号 + 标题（拿不到任务时用触发摘要，提及换成名字）、状态标签、触发方式、耗时、时间；
+ * 整行点开是这次运行的执行记录（复用任务详情的执行记录弹窗），另有一个箭头去任务页。
+ */
+import { ArrowUpRight, ScrollText } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
+import { useNavigate } from 'react-router-dom';
+
+import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { formatSessionDuration } from '@/lib/sessionDurationFormat';
+import { cn } from '@/lib/utils';
+
+import { teamApi } from '../api';
+import { MENTION_RE } from '../issues/mentions';
+import { ACTIVE_RUN_STATUSES } from '../issues/types';
+import { teamPath } from '../nav';
+import { fmtTokens, totalTokens } from '../usage/model';
+import type { EmployeeRun } from './types';
+
+/** 概览「最近完成」最多列几条，更多去「运行」页签 */
+const RECENT_LIMIT = 8;
+
+export const isActive = (run: EmployeeRun) => ACTIVE_RUN_STATUSES.includes(run.status);
+
+/** 进行中：运行中在前，同档按创建时间；最近完成：按结束时间倒序 */
+export function splitRuns(runs: EmployeeRun[]): { active: EmployeeRun[]; done: EmployeeRun[] } {
+  const rank = (r: EmployeeRun) => (r.status === 'running' ? 0 : r.status === 'dispatched' || r.status === 'waiting_local_directory' ? 1 : 2);
+  const active = runs.filter(isActive).sort((a, b) => rank(a) - rank(b) || a.created_at.localeCompare(b.created_at));
+  const done = runs
+    .filter((r) => !isActive(r))
+    .sort((a, b) => (b.completed_at ?? b.created_at).localeCompare(a.completed_at ?? a.created_at));
+  return { active, done };
+}
+
+/** 提及链接换成「@名字」，换行压成空格：一行能看懂 */
+export function plainSummary(text: string): string {
+  return text
+    .replace(MENTION_RE, (_all, label: string, kind: string) => (kind === 'issue' ? label : `@${label.replace(/^@/, '')}`))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+interface IssueBrief {
+  identifier: string;
+  title: string;
+}
+
+/** 运行涉及的任务编号和标题（逐个取，取过的不再取；看不到的任务就不显示编号） */
+function useIssueBriefs(runs: EmployeeRun[]): Map<string, IssueBrief> {
+  const [briefs, setBriefs] = useState<Map<string, IssueBrief>>(new Map());
+  const ids = useMemo(() => [...new Set(runs.map((r) => r.issue_id).filter((id): id is string => Boolean(id)))], [runs]);
+  useEffect(() => {
+    let alive = true;
+    // ponytail: 一个任务一次 GET，运行列表最多 100 条；要更快时让 runs 接口直接带上任务编号和标题
+    for (const id of ids) {
+      if (briefs.has(id)) continue;
+      teamApi
+        .get<IssueBrief>(`/team/v1/issues/${encodeURIComponent(id)}`)
+        .then((issue) => alive && setBriefs((m) => new Map(m).set(id, { identifier: issue.identifier, title: issue.title })))
+        .catch(() => {});
+    }
+    return () => {
+      alive = false;
+    };
+  }, [ids]); // 只在任务集合变化时补取，briefs 不进依赖
+  return briefs;
+}
+
+function runTitle(run: EmployeeRun, issue: IssueBrief | undefined, t: TFunction): string {
+  if (issue) return issue.title;
+  const summary = plainSummary(run.trigger_summary ?? '');
+  return summary || t(`runKind.${run.kind}`, { defaultValue: run.kind });
+}
+
+export function runDurationMs(run: EmployeeRun): number | null {
+  const start = Date.parse(run.started_at ?? '');
+  if (Number.isNaN(start)) return null;
+  const end = run.completed_at ? Date.parse(run.completed_at) : Date.now();
+  return Number.isNaN(end) ? null : Math.max(0, end - start);
+}
+
+function useRunFormat() {
+  const { t: tr, i18n } = useTranslation('teamRuns');
+  const { t: tc } = useTranslation();
+  return {
+    duration: (run: EmployeeRun) => {
+      const ms = runDurationMs(run);
+      return ms == null ? '—' : formatSessionDuration(ms, tc);
+    },
+    when: (run: EmployeeRun) => {
+      const d = new Date(run.completed_at ?? run.started_at ?? run.created_at);
+      return Number.isNaN(d.getTime())
+        ? ''
+        : d.toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    },
+    trigger: (run: EmployeeRun) => tr(`trigger.${run.trigger_source}`, { defaultValue: run.trigger_source }),
+  };
+}
+
+const STATUS_TONE: Record<string, string> = {
+  running: 'text-[var(--remote-status-ready)] bg-[color-mix(in_srgb,var(--remote-status-ready)_14%,transparent)]',
+  dispatched: 'text-[var(--remote-status-ready)] bg-[color-mix(in_srgb,var(--remote-status-ready)_14%,transparent)]',
+  waiting_local_directory: 'text-[var(--remote-status-progress)] bg-[color-mix(in_srgb,var(--remote-status-progress)_14%,transparent)]',
+  queued: 'text-[var(--remote-status-progress)] bg-[color-mix(in_srgb,var(--remote-status-progress)_14%,transparent)]',
+  deferred: 'text-[var(--remote-status-progress)] bg-[color-mix(in_srgb,var(--remote-status-progress)_14%,transparent)]',
+  failed: 'text-[var(--error-fg)] bg-[color-mix(in_srgb,var(--error-fg)_12%,transparent)]',
+};
+
+export function RunStatusTag({ status }: { status: string }) {
+  const { t } = useTranslation('teamRuns');
+  return (
+    <span
+      data-run-status={status}
+      className={cn(
+        'inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-11 font-medium',
+        STATUS_TONE[status] ?? 'bg-[var(--surface-chip)] text-[var(--text-secondary)]',
+      )}
+    >
+      {t(`status.${status}`, { defaultValue: status })}
+    </span>
+  );
+}
+
+function IssueLink({ spaceId, issueId }: { spaceId: string; issueId: string | null }) {
+  const { t } = useTranslation('teamEmployees');
+  const navigate = useNavigate();
+  if (!issueId) return null;
+  return (
+    <button
+      type="button"
+      aria-label={t('runs.openIssue')}
+      title={t('runs.openIssue')}
+      onClick={(e) => {
+        e.stopPropagation();
+        navigate(teamPath(spaceId, `issues/${issueId}`));
+      }}
+      className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] opacity-0 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100"
+    >
+      <ArrowUpRight size={14} />
+    </button>
+  );
+}
+
+function RunListRow({
+  run,
+  issue,
+  spaceId,
+  onOpen,
+}: {
+  run: EmployeeRun;
+  issue: IssueBrief | undefined;
+  spaceId: string;
+  onOpen: (run: EmployeeRun) => void;
+}) {
+  const { t } = useTranslation('teamEmployees');
+  const fmt = useRunFormat();
+  const title = runTitle(run, issue, t);
+  return (
+    <li className="group flex items-center gap-2 px-4 hover:bg-[var(--surface-hover)]" data-run-id={run.id}>
+      <button
+        type="button"
+        onClick={() => onOpen(run)}
+        title={t('runs.openTranscript')}
+        className="flex min-w-0 flex-1 flex-col gap-1 py-2.5 text-left"
+      >
+        <span className="flex min-w-0 items-center gap-2 text-13">
+          {issue && <span className="shrink-0 font-mono text-12 text-[var(--text-secondary)]">{issue.identifier}</span>}
+          <span className="truncate text-[var(--text-primary)]" title={title}>
+            {title}
+          </span>
+        </span>
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-12 text-[var(--text-secondary)]">
+          <RunStatusTag status={run.status} />
+          <span>{fmt.trigger(run)}</span>
+          <span aria-hidden>·</span>
+          <span>{fmt.duration(run)}</span>
+          <span aria-hidden>·</span>
+          <span>{fmt.when(run)}</span>
+        </span>
+      </button>
+      <IssueLink spaceId={spaceId} issueId={run.issue_id} />
+    </li>
+  );
+}
+
+function RunCard({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
+  return (
+    <section className={SETTINGS_CARD_CLASS} aria-label={title}>
+      <div className="flex items-baseline gap-2 px-4 pb-2 pt-3.5">
+        <h2 className="text-14 font-medium text-[var(--settings-section-title)]">{title}</h2>
+        {subtitle && <span className="text-12 text-[var(--text-secondary)]">{subtitle}</span>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function EmptyLine({ children }: { children: ReactNode }) {
+  return <p className="px-4 pb-4 text-13 text-[var(--text-secondary)]">{children}</p>;
+}
+
+/** 概览顶上两张卡片：进行中、最近完成。 */
+export function RunsOverview({
+  runs,
+  loaded,
+  spaceId,
+  onOpen,
+  onShowAll,
+}: {
+  runs: EmployeeRun[];
+  loaded: boolean;
+  spaceId: string;
+  onOpen: (run: EmployeeRun) => void;
+  onShowAll: () => void;
+}) {
+  const { t } = useTranslation('teamEmployees');
+  const { active, done } = useMemo(() => splitRuns(runs), [runs]);
+  const recent = done.slice(0, RECENT_LIMIT);
+  const briefs = useIssueBriefs(useMemo(() => [...active, ...recent], [active, recent]));
+  const list = (items: EmployeeRun[]) => (
+    <ul className="divide-y divide-[var(--settings-theme-card-border)] border-t border-[var(--settings-theme-card-border)]">
+      {items.map((run) => (
+        <RunListRow key={run.id} run={run} issue={run.issue_id ? briefs.get(run.issue_id) : undefined} spaceId={spaceId} onOpen={onOpen} />
+      ))}
+    </ul>
+  );
+  return (
+    <>
+      <RunCard title={t('runs.now')} subtitle={active.length ? t('runs.nowCount', { count: active.length }) : undefined}>
+        {active.length ? list(active) : <EmptyLine>{loaded ? t('runs.nowEmpty') : t('common.loading')}</EmptyLine>}
+      </RunCard>
+      <RunCard title={t('runs.recent')}>
+        {recent.length ? (
+          <>
+            {list(recent)}
+            {done.length > recent.length && (
+              <button
+                type="button"
+                onClick={onShowAll}
+                className="w-full border-t border-[var(--settings-theme-card-border)] px-4 py-2 text-left text-12 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                {t('runs.showAll', { count: done.length })}
+              </button>
+            )}
+          </>
+        ) : (
+          <EmptyLine>{loaded ? t('runs.recentEmpty') : t('common.loading')}</EmptyLine>
+        )}
+      </RunCard>
+    </>
+  );
+}
+
+type RunFilter = 'all' | 'active' | 'failed' | 'completed';
+
+const FILTERS: Record<RunFilter, (run: EmployeeRun) => boolean> = {
+  all: () => true,
+  active: isActive,
+  failed: (run) => run.status === 'failed',
+  completed: (run) => run.status === 'completed',
+};
+
+/** 「运行」页签：全部运行，按状态筛；列为任务 · 状态 · 触发方式 · 耗时 · tokens · 时间 · 查看记录。 */
+export function RunsTab({
+  runs,
+  loaded,
+  spaceId,
+  onOpen,
+}: {
+  runs: EmployeeRun[];
+  loaded: boolean;
+  spaceId: string;
+  onOpen: (run: EmployeeRun) => void;
+}) {
+  const { t } = useTranslation('teamEmployees');
+  const { t: tr } = useTranslation('teamRuns');
+  const fmt = useRunFormat();
+  const [filter, setFilter] = useState<RunFilter>('all');
+  const shown = useMemo(() => runs.filter(FILTERS[filter]), [runs, filter]);
+  const briefs = useIssueBriefs(shown);
+  const th = 'whitespace-nowrap px-3 py-2 text-left font-normal';
+  const td = 'whitespace-nowrap px-3 py-2.5';
+  return (
+    <div className="flex flex-col gap-3">
+      <SegmentedControl<RunFilter>
+        aria-label={t('runs.filter')}
+        value={filter}
+        height={30}
+        optionHeight={24}
+        className="self-start"
+        options={(Object.keys(FILTERS) as RunFilter[]).map((f) => ({
+          value: f,
+          label: `${t(`runs.filters.${f}`)} ${runs.filter(FILTERS[f]).length}`,
+        }))}
+        onValueChange={setFilter}
+      />
+      <div className={cn(SETTINGS_CARD_CLASS, 'overflow-x-auto')}>
+        {shown.length === 0 ? (
+          <p className="px-4 py-8 text-center text-13 text-[var(--text-secondary)]">
+            {!loaded ? t('common.loading') : runs.length ? t('runs.noMatch') : t('runs.empty')}
+          </p>
+        ) : (
+          <table className="w-full text-13">
+            <thead>
+              <tr className="border-b border-[var(--settings-theme-card-border)] text-12 text-[var(--text-secondary)]">
+                <th className={cn(th, 'pl-4')}>{t('runs.col.issue')}</th>
+                <th className={th}>{t('runs.col.status')}</th>
+                <th className={th}>{t('runs.col.trigger')}</th>
+                <th className={th}>{t('runs.col.duration')}</th>
+                <th className={th}>{t('runs.col.tokens')}</th>
+                <th className={th}>{t('runs.col.time')}</th>
+                <th className={cn(th, 'pr-4')} />
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((run) => {
+                const issue = run.issue_id ? briefs.get(run.issue_id) : undefined;
+                const title = runTitle(run, issue, t);
+                return (
+                  <tr
+                    key={run.id}
+                    data-run-id={run.id}
+                    onClick={() => onOpen(run)}
+                    className="group cursor-pointer border-b border-[var(--settings-theme-card-border)] last:border-b-0 hover:bg-[var(--surface-hover)]"
+                  >
+                    <td className="w-full max-w-0 py-2.5 pl-4 pr-3">
+                      <span className="flex min-w-0 items-center gap-2">
+                        {issue && <span className="shrink-0 font-mono text-12 text-[var(--text-secondary)]">{issue.identifier}</span>}
+                        <span className="truncate" title={title}>
+                          {title}
+                        </span>
+                      </span>
+                    </td>
+                    <td className={td}>
+                      <RunStatusTag status={run.status} />
+                    </td>
+                    <td className={cn(td, 'text-[var(--text-secondary)]')}>{fmt.trigger(run)}</td>
+                    <td className={cn(td, 'tabular-nums text-[var(--text-secondary)]')}>{fmt.duration(run)}</td>
+                    <td className={cn(td, 'tabular-nums text-[var(--text-secondary)]')}>
+                      {run.usage ? fmtTokens(totalTokens(run.usage)) : '—'}
+                    </td>
+                    <td className={cn(td, 'text-[var(--text-secondary)]')}>{fmt.when(run)}</td>
+                    <td className="py-2.5 pl-3 pr-4">
+                      <span className="flex items-center justify-end gap-1">
+                        <IssueLink spaceId={spaceId} issueId={run.issue_id} />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpen(run);
+                          }}
+                          className="flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-12 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                        >
+                          <ScrollText size={13} />
+                          {tr('transcript')}
+                        </button>
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+

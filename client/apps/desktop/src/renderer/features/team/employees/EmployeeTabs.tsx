@@ -1,179 +1,137 @@
-/** 数字员工详情页各页签：概览、指令、环境变量、SSH 主机、设置（Skills 页签在 skills/EmployeeSkillsTab）。 */
+/**
+ * 数字员工详情页各页签：概览（开场建议）、指令、环境变量、SSH 主机、设置（「运行」在 EmployeeRuns，Skills 在 skills/EmployeeSkillsTab）。
+ * 都放在 Solo 设置页那种卡片里；能改的页签只有一个「保存」，没改动时按不了。
+ */
 import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { AwbRemoteHostsSection } from '@/components/settings/AwbRemoteHostsSection';
+import { SETTINGS_CARD_CLASS, SETTINGS_ROW_HINT_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
-import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
-import { teamPath } from '../nav';
-import { AccessBadge, WorkloadBadge } from './EmployeeBits';
-import { AccessPicker, ConcurrencyInput, Field } from './EmployeeForm';
+import { AccessPicker, FIELD_CLASS, Field, FormSection, IdentityFields, RuntimeFields, StartersEditor } from './EmployeeForm';
 import {
-  ENGINE_LABEL,
+  draftOf,
+  draftPayload,
   employeeApi,
   employeeSshCall,
-  type Access,
-  type EmployeeRun,
+  type EmployeeDraft,
   type SpaceMember,
   type TeamEmployee,
-  workloadOf,
 } from './types';
 
-export type DetailTab = 'overview' | 'instructions' | 'skills' | 'env' | 'ssh' | 'settings';
+export type DetailTab = 'overview' | 'runs' | 'instructions' | 'skills' | 'env' | 'ssh' | 'settings';
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-2">
-      <h3 className="text-xs font-medium text-[var(--text-secondary)]">{title}</h3>
-      {children}
-    </section>
-  );
-}
+/** 页签正文的统一宽度 */
+export const TAB_BODY = 'flex max-w-3xl flex-col gap-5';
 
-const fail = (e: unknown) => toast.error(decodeTeamError(e).message);
-
-export function OverviewTab({
-  employee,
-  spaceId,
-  activeRuns,
-  members,
+/** 卡片底部的操作行：说明 / 报错在左，主按钮实心在最右 */
+function SaveBar({
+  dirty,
+  busy,
+  error,
+  note,
+  onSave,
 }: {
-  employee: TeamEmployee;
-  spaceId: string;
-  activeRuns: EmployeeRun[];
-  members: SpaceMember[];
+  dirty: boolean;
+  busy: boolean;
+  error?: string;
+  note?: ReactNode;
+  onSave: () => void;
 }) {
   const { t } = useTranslation('teamEmployees');
-  const navigate = useNavigate();
-  const [runs, setRuns] = useState<EmployeeRun[]>([]);
-  useEffect(() => {
-    employeeApi
-      .runs(spaceId, employee.id)
-      .then((list) => setRuns(Array.isArray(list) ? list : []))
-      .catch(() => setRuns([]));
-  }, [spaceId, employee.id, activeRuns]);
-  const names = useMemo(() => new Map(members.map((m) => [m.user_id, m.display_name || m.username])), [members]);
   return (
-    <div className="flex max-w-3xl flex-col gap-6">
-      <Section title={t('detail.description')}>
-        <p className="text-sm text-[var(--text-primary)]">{employee.description || t('detail.none')}</p>
-      </Section>
-      <Section title={t('form.starters')}>
-        {employee.starters.length === 0 ? (
-          <p className="text-sm text-[var(--text-tertiary)]">{t('detail.noStarters')}</p>
-        ) : (
-          <ul className="flex flex-col gap-1.5">
-            {employee.starters.map((s, i) => (
-              <li key={i} className="rounded-md border border-[var(--border-default)] px-3 py-2">
-                <div className="text-sm font-medium">{s.label}</div>
-                <div className="text-xs text-[var(--text-tertiary)]">{s.prompt}</div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
-      <Section title={t('detail.runtime')}>
-        <p className="text-sm">
-          {ENGINE_LABEL[employee.engine]} · {employee.model || t('form.modelDefault')}
-          {employee.effort && ` · ${employee.effort}`}
-        </p>
-      </Section>
-      <Section title={t('form.access')}>
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <AccessBadge access={employee.access} />
-          {employee.access === 'members' &&
-            employee.access_members.map((id) => (
-              <span key={id} className="rounded bg-[var(--surface-chip)] px-1.5 py-0.5 text-xs">
-                {names.get(id) ?? id}
-              </span>
-            ))}
-        </div>
-      </Section>
-      <Section title={t('columns.workload')}>
-        <WorkloadBadge {...workloadOf(activeRuns, employee.id)} />
-      </Section>
-      <Section title={t('detail.recentRuns')}>
-        {runs.length === 0 ? (
-          <p className="text-sm text-[var(--text-tertiary)]">{t('detail.noRuns')}</p>
-        ) : (
-          <ul className="flex flex-col divide-y divide-[var(--border-default)] rounded-md border border-[var(--border-default)]">
-            {runs.map((run) => (
-              <li key={run.id}>
-                <button
-                  type="button"
-                  disabled={!run.issue_id}
-                  onClick={() => run.issue_id && navigate(teamPath(spaceId, `issues/${run.issue_id}`))}
-                  className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm enabled:hover:bg-[var(--surface-hover)]"
-                >
-                  <span className="w-24 shrink-0 text-xs text-[var(--text-secondary)]">{t(`runStatus.${run.status}`, run.status)}</span>
-                  <span className="min-w-0 flex-1 truncate">{run.trigger_summary || t(`runKind.${run.kind}`, run.kind)}</span>
-                  <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{new Date(run.created_at).toLocaleString()}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
+    <div className="flex items-center justify-end gap-3">
+      {error ? (
+        <p className="min-w-0 flex-1 text-sm text-[var(--error-fg)]">{error}</p>
+      ) : (
+        <span className="min-w-0 flex-1 text-12 text-[var(--text-secondary)]">{note}</span>
+      )}
+      <Button variant="cta" size="md" compact onClick={onSave} disabled={!dirty || busy} loading={busy}>
+        {t('common.save')}
+      </Button>
     </div>
   );
 }
 
+/** 单个换行也换行显示（Markdown 默认会把它当空格） */
+const keepLineBreaks = (text: string) => text.replace(/([^\n])\n(?=[^\n])/g, '$1  \n');
+
+export function StartersCard({ employee }: { employee: TeamEmployee }) {
+  const { t } = useTranslation('teamEmployees');
+  if (employee.starters.length === 0) return null;
+  return (
+    <section className={SETTINGS_CARD_CLASS} aria-label={t('form.starters')}>
+      <h2 className="px-4 pb-2 pt-3.5 text-14 font-medium text-[var(--settings-section-title)]">{t('form.starters')}</h2>
+      <ul className="divide-y divide-[var(--settings-theme-card-border)] border-t border-[var(--settings-theme-card-border)]">
+        {employee.starters.map((s, i) => (
+          <li key={i} className="px-4 py-2.5">
+            <div className="text-13 font-medium text-[var(--text-primary)]">{s.label}</div>
+            <div className="text-12 text-[var(--text-secondary)]">{s.prompt}</div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** 指令：能管理的人直接在大框里改，一个「保存」；其他人看按 Markdown 渲染、保留换行的正文。 */
 export function InstructionsTab({ employee, onSaved }: { employee: TeamEmployee; onSaved: (e: TeamEmployee) => void }) {
   const { t } = useTranslation('teamEmployees');
-  const [editing, setEditing] = useState(false);
   const [text, setText] = useState(employee.instructions);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   useEffect(() => setText(employee.instructions), [employee.instructions]);
   const save = async () => {
     setBusy(true);
+    setError('');
     try {
       onSaved(await employeeApi.update(employee.id, { instructions: text }));
-      setEditing(false);
       toast.success(t('common.saved'));
     } catch (e) {
-      fail(e);
+      setError(decodeTeamError(e).message);
     } finally {
       setBusy(false);
     }
   };
-  return (
-    <div className="flex max-w-3xl flex-col gap-3">
-      <p className="text-xs text-[var(--text-tertiary)]">{t('form.instructionsHint')}</p>
-      {editing ? (
-        <>
-          <Textarea value={text} onChange={setText} rows={18} className="font-mono text-xs" aria-label={t('form.instructions')} />
-          <div className="flex gap-2">
-            <Button size="sm" onClick={() => void save()} loading={busy}>
-              {t('common.save')}
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => (setEditing(false), setText(employee.instructions))}>
-              {t('common.cancel')}
-            </Button>
-          </div>
-        </>
-      ) : (
-        <>
+  if (!employee.can_manage) {
+    return (
+      <div className={TAB_BODY}>
+        <section className={cn(SETTINGS_CARD_CLASS, 'px-4 py-3.5')} aria-label={t('form.instructions')}>
           {employee.instructions ? (
-            <div className="rounded-md border border-[var(--border-default)] p-3 text-sm">
-              <MarkdownRenderer content={employee.instructions} workingDir="" />
+            <div className="text-13 leading-relaxed">
+              <MarkdownRenderer content={keepLineBreaks(employee.instructions)} workingDir="" allowPrivilegedLinks={false} />
             </div>
           ) : (
-            <p className="text-sm text-[var(--text-tertiary)]">{t('detail.noInstructions')}</p>
+            <p className="text-13 text-[var(--text-secondary)]">{t('detail.noInstructions')}</p>
           )}
-          {employee.can_manage && (
-            <Button size="sm" variant="secondary" className="self-start" onClick={() => setEditing(true)}>
-              {t('actions.edit')}
-            </Button>
-          )}
-        </>
-      )}
+        </section>
+      </div>
+    );
+  }
+  return (
+    <div className={TAB_BODY}>
+      <section className="flex flex-col gap-2">
+        <div>
+          <h2 className="text-14 font-medium text-[var(--settings-section-title)]">{t('form.instructions')}</h2>
+          <p className={SETTINGS_ROW_HINT_CLASS}>{t('form.instructionsHint')}</p>
+        </div>
+        <Textarea
+          value={text}
+          onChange={setText}
+          rows={20}
+          aria-label={t('form.instructions')}
+          placeholder={t('form.instructionsPlaceholder')}
+          className={cn(FIELD_CLASS, 'min-h-[320px] resize-y text-13 leading-relaxed')}
+        />
+      </section>
+      <SaveBar dirty={text !== employee.instructions} busy={busy} error={error} note={t('instructions.markdownNote')} onSave={() => void save()} />
     </div>
   );
 }
@@ -187,12 +145,18 @@ interface EnvRow {
 export function EnvTab({ employee }: { employee: TeamEmployee }) {
   const { t } = useTranslation('teamEmployees');
   const [rows, setRows] = useState<EnvRow[] | null>(null);
+  const [saved, setSaved] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const toRows = (env: Record<string, string> | undefined) => Object.entries(env ?? {}).map(([key, value]) => ({ key, value, shown: false }));
+  const asMap = (list: EnvRow[]) => Object.fromEntries(list.filter((r) => r.key.trim()).map((r) => [r.key.trim(), r.value]));
   useEffect(() => {
     employeeApi
       .getEnv(employee.id)
-      .then(({ env }) => setRows(Object.entries(env ?? {}).map(([key, value]) => ({ key, value, shown: false }))))
+      .then(({ env }) => {
+        setRows(toRows(env));
+        setSaved(JSON.stringify(env ?? {}));
+      })
       .catch((e) => setError(decodeTeamError(e).message));
   }, [employee.id]);
   const set = (i: number, patch: Partial<EnvRow>) => setRows((r) => (r ?? []).map((row, j) => (i === j ? { ...row, ...patch } : row)));
@@ -200,9 +164,9 @@ export function EnvTab({ employee }: { employee: TeamEmployee }) {
     setBusy(true);
     setError('');
     try {
-      const env = Object.fromEntries((rows ?? []).filter((r) => r.key.trim()).map((r) => [r.key.trim(), r.value]));
-      const out = await employeeApi.putEnv(employee.id, env);
-      setRows(Object.entries(out.env ?? {}).map(([key, value]) => ({ key, value, shown: false })));
+      const out = await employeeApi.putEnv(employee.id, asMap(rows ?? []));
+      setRows(toRows(out.env));
+      setSaved(JSON.stringify(out.env ?? {}));
       toast.success(t('common.saved'));
     } catch (e) {
       setError(decodeTeamError(e).message);
@@ -211,66 +175,70 @@ export function EnvTab({ employee }: { employee: TeamEmployee }) {
     }
   };
   return (
-    <div className="flex max-w-3xl flex-col gap-3">
-      <p className="text-xs text-[var(--text-tertiary)]">{t('env.hint')}</p>
-      {rows === null && !error && <p className="text-sm text-[var(--text-tertiary)]">{t('common.loading')}</p>}
-      {(rows ?? []).map((row, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <Input
-            size="sm"
-            mono
-            value={row.key}
-            onChange={(v) => set(i, { key: v })}
-            placeholder="GITLAB_TOKEN"
-            ariaLabel={t('env.key')}
-            className="w-56"
-          />
-          <Input
-            size="sm"
-            mono
-            type={row.shown ? 'text' : 'password'}
-            value={row.value}
-            onChange={(v) => set(i, { value: v })}
-            ariaLabel={t('env.value')}
-            className="min-w-0 flex-1"
-          />
-          <Button
-            variant="secondary"
-            tone="quiet"
-            size="xs"
-            aria-label={row.shown ? t('env.hide') : t('env.show')}
-            onClick={() => set(i, { shown: !row.shown })}
-          >
-            {row.shown ? <EyeOff size={13} /> : <Eye size={13} />}
-          </Button>
-          <Button
-            variant="secondary"
-            tone="quiet"
-            size="xs"
-            aria-label={t('env.remove')}
-            onClick={() => setRows((r) => (r ?? []).filter((_, j) => j !== i))}
-          >
-            <Trash2 size={13} />
-          </Button>
-        </div>
-      ))}
-      {rows !== null && (
-        <div className="flex gap-2">
+    <div className={TAB_BODY}>
+      <p className={SETTINGS_ROW_HINT_CLASS}>{t('env.hint')}</p>
+      <section className={cn(SETTINGS_CARD_CLASS, 'flex flex-col gap-2 px-4 py-3.5')} aria-label={t('tabs.env')}>
+        {rows === null && !error && <p className="text-13 text-[var(--text-secondary)]">{t('common.loading')}</p>}
+        {rows !== null && rows.length === 0 && <p className="text-13 text-[var(--text-secondary)]">{t('env.empty')}</p>}
+        {(rows ?? []).map((row, i) => (
+          <div key={i} className="flex items-center gap-2">
+            <Input
+              size="sm"
+              mono
+              value={row.key}
+              onChange={(v) => set(i, { key: v })}
+              placeholder="GITLAB_TOKEN"
+              ariaLabel={t('env.key')}
+              className="w-56"
+              inputClassName={FIELD_CLASS}
+            />
+            <Input
+              size="sm"
+              mono
+              type={row.shown ? 'text' : 'password'}
+              value={row.value}
+              onChange={(v) => set(i, { value: v })}
+              ariaLabel={t('env.value')}
+              className="min-w-0 flex-1"
+              inputClassName={FIELD_CLASS}
+            />
+            <Button
+              variant="secondary"
+              tone="quiet"
+              size="xs"
+              aria-label={row.shown ? t('env.hide') : t('env.show')}
+              onClick={() => set(i, { shown: !row.shown })}
+            >
+              {row.shown ? <EyeOff size={13} /> : <Eye size={13} />}
+            </Button>
+            <Button
+              variant="secondary"
+              tone="quiet"
+              size="xs"
+              aria-label={t('env.remove')}
+              onClick={() => setRows((r) => (r ?? []).filter((_, j) => j !== i))}
+            >
+              <Trash2 size={13} />
+            </Button>
+          </div>
+        ))}
+        {rows !== null && (
           <Button
             variant="secondary"
             size="sm"
             compact
+            className="self-start"
             onClick={() => setRows((r) => [...(r ?? []), { key: '', value: '', shown: true }])}
           >
             <Plus size={13} />
             {t('env.add')}
           </Button>
-          <Button size="sm" onClick={() => void save()} loading={busy}>
-            {t('common.save')}
-          </Button>
-        </div>
+        )}
+      </section>
+      {rows !== null && (
+        <SaveBar dirty={JSON.stringify(asMap(rows)) !== saved} busy={busy} error={error} onSave={() => void save()} />
       )}
-      {error && <p className="text-sm text-[var(--error-fg)]">{error}</p>}
+      {rows === null && error && <p className="text-sm text-[var(--error-fg)]">{error}</p>}
     </div>
   );
 }
@@ -279,13 +247,19 @@ export function SshTab({ employee }: { employee: TeamEmployee }) {
   const { t } = useTranslation('teamEmployees');
   const call = useMemo(() => employeeSshCall(employee.id), [employee.id]);
   return (
-    <div className="flex max-w-3xl flex-col gap-3">
-      <p className="text-xs text-[var(--text-tertiary)]">{t('ssh.hint')}</p>
+    <div className={TAB_BODY}>
+      <p className={SETTINGS_ROW_HINT_CLASS}>{t('ssh.hint')}</p>
       <AwbRemoteHostsSection call={call} allowBrowse={false} />
     </div>
   );
 }
 
+const mcpText = (e: TeamEmployee) => (e.mcp_config ? JSON.stringify(e.mcp_config, null, 2) : '{}');
+
+/**
+ * 设置：身份、运行（引擎 / 模型 / 思考强度 / 并发 / 记忆）、Access、MCP 分组，底部一个「保存」管整页。
+ * Access 只有所有者能改；MCP 对看不到的人只显示「已配置」。
+ */
 export function SettingsTab({
   employee,
   members,
@@ -296,28 +270,27 @@ export function SettingsTab({
   onSaved: (e: TeamEmployee) => void;
 }) {
   const { t } = useTranslation('teamEmployees');
-  const editable = Boolean(employee.can_manage);
-  const [access, setAccess] = useState<Access>(employee.access);
-  const [accessMembers, setAccessMembers] = useState<string[]>(employee.access_members);
-  const [memory, setMemory] = useState(employee.memory_enabled);
-  const [concurrency, setConcurrency] = useState(employee.max_concurrent);
-  const [mcp, setMcp] = useState(employee.mcp_config ? JSON.stringify(employee.mcp_config, null, 2) : '{}');
+  const editable = Boolean(employee.can_manage) && !employee.archived_at;
+  const [draft, setDraft] = useState<EmployeeDraft>(() => draftOf(employee));
+  const [mcp, setMcp] = useState(() => mcpText(employee));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
-    setAccess(employee.access);
-    setAccessMembers(employee.access_members);
-    setMemory(employee.memory_enabled);
-    setConcurrency(employee.max_concurrent);
-    setMcp(employee.mcp_config ? JSON.stringify(employee.mcp_config, null, 2) : '{}');
+    setDraft(draftOf(employee));
+    setMcp(mcpText(employee));
   }, [employee]);
+  const patch = (p: Partial<EmployeeDraft>) => setDraft((d) => ({ ...d, ...p }));
+  const dirty = JSON.stringify(draft) !== JSON.stringify(draftOf(employee)) || mcp !== mcpText(employee);
 
   const save = async () => {
     setError('');
-    const body: Record<string, unknown> = { memory_enabled: memory, max_concurrent: concurrency };
-    if (employee.is_owner) {
-      body.access = access;
-      body.access_members = access === 'members' ? accessMembers : [];
+    if (!draft.name.trim()) return setError(t('create.needName'));
+    const body = draftPayload(draft);
+    delete body.instructions; // 指令在「指令」页签单独保存
+    if (!employee.is_owner) {
+      // Access 只有所有者能改；管理员保存时不带这两项
+      delete body.access;
+      delete body.access_members;
     }
     if (employee.mcp_config !== null) {
       try {
@@ -341,50 +314,53 @@ export function SettingsTab({
   };
 
   return (
-    <div className="flex max-w-3xl flex-col gap-5">
-      <Field label={t('form.access')} hint={!employee.is_owner ? t('access.ownerOnly') : undefined}>
-        <AccessPicker
-          access={access}
-          members={members}
-          selected={accessMembers}
-          ownerId={employee.owner_id}
-          disabled={!employee.is_owner}
-          onChange={(p) => {
-            if (p.access) setAccess(p.access);
-            if (p.access_members) setAccessMembers(p.access_members);
-          }}
-        />
-      </Field>
-      <label className="flex items-center gap-2 text-sm">
-        <Switch checked={memory} disabled={!editable} onCheckedChange={setMemory} aria-label={t('form.memory')} />
-        {t('form.memory')}
-        <span className="text-xs text-[var(--text-tertiary)]">{t('settings.memoryHint')}</span>
-      </label>
-      <Field label={t('form.concurrency')} hint={t('settings.concurrencyHint')}>
-        <ConcurrencyInput value={concurrency} disabled={!editable} onChange={setConcurrency} />
-      </Field>
-      <Field label={t('settings.mcp')} hint={t('settings.mcpHint')}>
-        {employee.mcp_config === null ? (
-          <p className="text-sm text-[var(--text-tertiary)]">
-            {employee.mcp_config_redacted ? t('settings.mcpRedacted') : t('detail.none')}
-          </p>
-        ) : (
-          <Textarea
-            value={mcp}
-            onChange={setMcp}
-            rows={8}
-            disabled={!editable}
-            className="font-mono text-xs"
-            aria-label={t('settings.mcp')}
+    <div className={TAB_BODY}>
+      <FormSection title={t('form.sectionIdentity')}>
+        <IdentityFields value={draft} disabled={!editable} onChange={patch} />
+        <Field label={t('form.starters')} hint={t('form.startersHint')} stack>
+          {editable ? (
+            <StartersEditor value={draft.starters} onChange={(starters) => patch({ starters })} />
+          ) : (
+            <p className="text-13 text-[var(--text-secondary)]">
+              {draft.starters.length ? draft.starters.map((s) => s.label).join(' · ') : t('detail.noStarters')}
+            </p>
+          )}
+        </Field>
+      </FormSection>
+      <FormSection title={t('form.sectionRuntime')}>
+        <RuntimeFields value={draft} disabled={!editable} onChange={patch} />
+      </FormSection>
+      <FormSection title={t('form.access')} hint={employee.is_owner ? t('form.accessHint') : t('access.ownerOnly')}>
+        <div className="px-4 py-3.5">
+          <AccessPicker
+            access={draft.access}
+            members={members}
+            selected={draft.access_members}
+            ownerId={employee.owner_id}
+            disabled={!employee.is_owner || !editable}
+            onChange={patch}
           />
-        )}
-      </Field>
-      {editable && (
-        <Button size="sm" className="self-start" onClick={() => void save()} loading={busy}>
-          {t('common.save')}
-        </Button>
-      )}
-      {error && <p className="text-sm text-[var(--error-fg)]">{error}</p>}
+        </div>
+      </FormSection>
+      <FormSection title={t('settings.mcp')} hint={t('settings.mcpHint')}>
+        <div className="px-4 py-3.5">
+          {employee.mcp_config === null ? (
+            <p className="text-13 text-[var(--text-secondary)]">
+              {employee.mcp_config_redacted ? t('settings.mcpRedacted') : t('detail.none')}
+            </p>
+          ) : (
+            <Textarea
+              value={mcp}
+              onChange={setMcp}
+              rows={8}
+              disabled={!editable}
+              className={cn(FIELD_CLASS, 'font-mono text-12')}
+              aria-label={t('settings.mcp')}
+            />
+          )}
+        </div>
+      </FormSection>
+      {editable && <SaveBar dirty={dirty} busy={busy} error={error} note={dirty ? t('settings.unsaved') : undefined} onSave={() => void save()} />}
     </div>
   );
 }

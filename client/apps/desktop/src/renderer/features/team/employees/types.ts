@@ -1,5 +1,6 @@
 /** 数字员工（第 2 项）的接口形状与小工具。接口见 server/control-plane/awb_cp/team/employees.py。 */
 import { teamApi } from '../api';
+import type { TeamRun } from '../issues/types';
 
 export type Engine = 'claude' | 'codex';
 export type Access = 'private' | 'members' | 'space';
@@ -63,31 +64,10 @@ export interface SpaceMember {
   kind: 'human' | 'ai';
 }
 
-export interface EmployeeRun {
-  id: string;
-  employee_id: string;
-  issue_id: string | null;
-  kind: string;
-  status: string;
-  trigger_summary?: string | null;
-  failure_reason?: string | null;
-  created_at: string;
-  completed_at?: string | null;
-}
-
-export interface ModelOption {
-  id: string;
-  display_name: string;
-  efforts: string[];
-  default_effort: string;
-}
-
-export interface ModelCatalog {
-  engine: Engine;
-  models: ModelOption[];
-  default_model: string;
-  error?: string | null;
-}
+/** 运行（runs.py run_view）：执行记录弹窗直接用它，另带这次的 token 用量。 */
+export type EmployeeRun = TeamRun & {
+  usage?: { input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_creation_tokens: number };
+};
 
 export type Workload = 'working' | 'queued' | 'idle';
 
@@ -95,7 +75,7 @@ const RUNNING = new Set(['dispatched', 'running', 'waiting_local_directory']);
 const QUEUED = new Set(['queued', 'deferred']);
 
 /** 由活动运行算工作负载：有在跑的 = 处理中，只有排队的 = 排队中，否则空闲。 */
-export function workloadOf(runs: EmployeeRun[], employeeId: string): { state: Workload; running: number; queued: number } {
+export function workloadOf(runs: { employee_id: string; status: string }[], employeeId: string): { state: Workload; running: number; queued: number } {
   let running = 0;
   let queued = 0;
   for (const run of runs) {
@@ -113,7 +93,7 @@ export interface EmployeeDraft {
   description: string;
   instructions: string;
   starters: Starter[];
-  engine: Engine | '';
+  engine: Engine;
   model: string;
   effort: string;
   access: Access;
@@ -122,13 +102,14 @@ export interface EmployeeDraft {
   max_concurrent: number;
 }
 
+/** 新建默认 Claude Code，模型、思考强度跟引擎默认 */
 export const EMPTY_DRAFT: EmployeeDraft = {
   name: '',
   avatar: '',
   description: '',
   instructions: '',
   starters: [],
-  engine: '',
+  engine: 'claude',
   model: '',
   effort: '',
   access: 'private',
@@ -185,14 +166,11 @@ export const employeeApi = {
       `/team/v1/spaces/${spaceId}/employees/draft`,
       { description, engine },
     ),
-  models: (spaceId: string, engine: Engine, employeeId?: string) =>
-    teamApi.get<ModelCatalog>(
-      `/team/v1/spaces/${spaceId}/models?engine=${engine}${employeeId ? `&employee_id=${employeeId}` : ''}`,
-    ),
   members: (spaceId: string) => teamApi.get<SpaceMember[]>(`/team/v1/spaces/${spaceId}/members`),
   activeRuns: (spaceId: string) => teamApi.get<EmployeeRun[]>(`/team/v1/spaces/${spaceId}/runs?status=active&limit=500`),
+  /** 这名员工最近的运行（不含私聊），最新在前 */
   runs: (spaceId: string, employeeId: string) =>
-    teamApi.get<EmployeeRun[]>(`/team/v1/spaces/${spaceId}/runs?employee_id=${employeeId}&limit=20`),
+    teamApi.get<EmployeeRun[]>(`/team/v1/spaces/${spaceId}/runs?employee_id=${employeeId}&limit=100`),
   getEnv: (id: string) => teamApi.get<{ env: Record<string, string> }>(`/team/v1/employees/${id}/env`),
   putEnv: (id: string, env: Record<string, string>) =>
     teamApi.put<{ env: Record<string, string> }>(`/team/v1/employees/${id}/env`, { env }),

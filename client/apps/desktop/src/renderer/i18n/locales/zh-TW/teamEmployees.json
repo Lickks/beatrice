@@ -25,8 +25,8 @@
     "access": "Access"
   },
   "workload": {
-    "working": "處理中（{{n}}）",
-    "queued": "排隊中（{{n}}）",
+    "working": "工作中 {{n}}",
+    "queued": "排隊中 {{n}}",
     "idle": "空閒"
   },
   "access": {
@@ -50,11 +50,12 @@
     "archived": "已歸檔",
     "restored": "已恢復",
     "archiveConfirmTitle": "歸檔 {{name}}？",
-    "archiveConfirmBody": "歸檔後不能再被分配或 @，排隊中和進行中的運行都会取消。歷史記錄保留，之後可以恢復。"
+    "archiveConfirmBody": "歸檔後不能再被分配或 @，排隊中和進行中的運行都会取消。歷史記錄保留，之後可以恢復。",
+    "chat": "對話",
+    "assign": "分配任務"
   },
   "create": {
     "title": "新建數字員工",
-    "editTitle": "編輯數字員工",
     "blank": "从空白開始",
     "blankHint": "已经清楚它的职责，想自己填寫每一項。",
     "ai": "讓 AI 起草",
@@ -63,7 +64,12 @@
     "aiPlaceholder": "例如：審查前端合並请求，只看 React 正确性和可访问性，只在评論里給結論，不改代碼。",
     "generate": "生成草稿",
     "back": "上一步",
-    "submit": "創建"
+    "submit": "創建",
+    "chooseTitle": "你想怎麼開始？",
+    "chooseHint": "自己一項項填好，或者用一句話描述，讓 AI 先起草一份給你改。",
+    "recommended": "推薦",
+    "continue": "繼續",
+    "needName": "填寫名稱後才能建立"
   },
   "form": {
     "name": "名稱",
@@ -90,7 +96,17 @@
     "effortDefault": "默認",
     "access": "Access",
     "memory": "記憶",
-    "concurrency": "並發上限"
+    "concurrency": "並發上限",
+    "descriptionPlaceholder": "它負責什麼？",
+    "sectionIdentity": "身分",
+    "sectionIdentityHint": "起一個好認的名字，用一句話說清它做什麼。",
+    "sectionBehavior": "行為與能力",
+    "sectionBehaviorHint": "它怎麼做事，別人和它對話時從哪裡開始。",
+    "sectionRuntime": "執行",
+    "accessHint": "誰能讓它做事。",
+    "modelHint": "和 Solo 新建工作階段同一份模型目錄。",
+    "modelLoadFailed": "模型目錄讀取失敗，稍後再試。",
+    "effortNeedsModel": "先選模型。"
   },
   "tabs": {
     "overview": "概覽",
@@ -98,31 +114,20 @@
     "skills": "Skills",
     "env": "環境變量",
     "ssh": "SSH 主機",
-    "settings": "設置"
+    "settings": "設置",
+    "runs": "執行"
   },
   "detail": {
     "back": "返回數字員工",
     "notFound": "這名數字員工不存在，或你看不到它。",
     "ownedBy": "所有者：{{name}}",
-    "description": "描述",
     "none": "無",
     "noStarters": "沒有對話開场建议。",
-    "runtime": "引擎與模型",
-    "recentRuns": "最近運行",
-    "noRuns": "還沒有運行。",
     "noInstructions": "還沒有指令。",
     "account": "帳號",
-    "created": "創建時間"
-  },
-  "runStatus": {
-    "queued": "排隊中",
-    "deferred": "已推遲",
-    "dispatched": "已領取",
-    "running": "進行中",
-    "waiting_local_directory": "等待中",
-    "completed": "已完成",
-    "failed": "失敗",
-    "cancelled": "已取消"
+    "created": "創建時間",
+    "noDescription": "沒有描述",
+    "properties": "屬性"
   },
   "runKind": {
     "issue": "任務",
@@ -137,7 +142,8 @@
     "show": "顯示值",
     "hide": "隱藏值",
     "remove": "刪除變量",
-    "add": "添加變量"
+    "add": "添加變量",
+    "empty": "還沒有環境變數。"
   },
   "ssh": {
     "hint": "它做 SSH 項目時能連的主機，存在 Server 上它自己的 ~/.ssh 里。帳號用那台機器給它開的，不要用你自己的。"
@@ -148,7 +154,8 @@
     "mcp": "MCP 配置",
     "mcpHint": "額外 MCP server 的 JSON 對象。可能含令牌，只有所有者和團隊空間 owner / admin 能看到。",
     "mcpRedacted": "已配置（仅所有者和團隊空間 owner / admin 可见）。",
-    "mcpInvalid": "MCP 配置必須是 JSON 對象。"
+    "mcpInvalid": "MCP 配置必須是 JSON 對象。",
+    "unsaved": "有未儲存的修改"
   },
   "transfer": {
     "title": "轉交 {{name}}",
@@ -165,5 +172,41 @@
     "loading": "加載中…",
     "on": "開",
     "off": "關"
+  },
+  "count": "{{count}} 個",
+  "emptyTitle": "還沒有數字員工",
+  "runs": {
+    "now": "進行中",
+    "nowCount": "{{count}} 個",
+    "nowEmpty": "現在沒有在跑的工作。",
+    "recent": "最近完成",
+    "recentEmpty": "還沒有完成過工作。",
+    "showAll": "查看全部 {{count}} 次",
+    "openIssue": "開啟任務",
+    "openTranscript": "查看執行記錄",
+    "filter": "依狀態篩選",
+    "filters": {
+      "all": "全部",
+      "active": "進行中",
+      "failed": "失敗",
+      "completed": "已完成"
+    },
+    "noMatch": "沒有符合篩選的執行。",
+    "empty": "還沒有執行。",
+    "col": {
+      "issue": "任務",
+      "status": "狀態",
+      "trigger": "觸發方式",
+      "duration": "耗時",
+      "tokens": "Tokens",
+      "time": "時間"
+    }
+  },
+  "instructions": {
+    "markdownNote": "支援 Markdown。"
+  },
+  "usage": {
+    "chartRuns": "每日執行次數",
+    "runsOnDay": "{{count}} 次執行"
   }
 }

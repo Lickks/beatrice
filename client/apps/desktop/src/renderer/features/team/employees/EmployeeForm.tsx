@@ -1,18 +1,23 @@
 /**
- * 数字员工配置表单（新建、编辑共用），以及详情页「设置」也用到的几个字段组件。
- * 照 Multica create-agent：名称、头像、描述、指令、对话开场建议、运行（这里是引擎 + 模型 + 思考强度）、Access。
+ * 数字员工配置的字段组件（新建页、详情「设置」页签共用）。
+ * 照 Multica create-agent：分区卡片（身份 / 行为与能力 / 运行 / Access），每行左边名称、右边控件，窄了上下叠。
+ * 模型直接用 Solo 新建会话的模型选择器（Beatrice Server 目录，和 Solo 同一份），思考强度用 Solo 同一套档位名。
  * 没有权限档：数字员工执行一律放行。
  */
-import { Plus, Trash2, Upload } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Check, Plus, Trash2, Upload } from 'lucide-react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { ModelSelector } from '@/components/new-chat/ModelSelector';
+import { SETTINGS_CARD_CLASS, SETTINGS_ROW_HINT_CLASS, SETTINGS_ROW_LABEL_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Switch } from '@/components/ui/switch';
+import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { cn } from '@/lib/utils';
 
+import { ACCESS_ICON, ACCESS_LEVELS } from './EmployeeBits';
 import { AVATAR_ICONS, EmployeeAvatar } from './EmployeeAvatar';
 import {
   ENGINE_LABEL,
@@ -20,11 +25,9 @@ import {
   MAX_CONCURRENT,
   MAX_STARTERS,
   MIN_CONCURRENT,
-  employeeApi,
   type Access,
   type EmployeeDraft,
   type Engine,
-  type ModelOption,
   type SpaceMember,
   type Starter,
 } from './types';
@@ -32,15 +35,41 @@ import {
 /** 上传头像的上限：存成 data URL 放在配置里，别太大 */
 const MAX_AVATAR_BYTES = 256 * 1024;
 
-export const selectClass =
-  'h-8 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 text-sm text-[var(--text-primary)] outline-none disabled:opacity-60';
+/** 单行、多行输入同一种 8px 圆角和半透明底，压在卡片上不发白 */
+export const FIELD_CLASS = 'rounded-lg bg-[color-mix(in_srgb,var(--surface-elevated)_55%,transparent)]';
 
-export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+/** 分区：卡片外是标题和一句说明，卡片里一行一个字段 */
+export function FormSection({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-xs font-medium text-[var(--text-secondary)]">{label}</span>
-      {children}
-      {hint && <span className="text-xs text-[var(--text-tertiary)]">{hint}</span>}
+    <section className="flex flex-col gap-2">
+      <div>
+        <h2 className="text-14 font-medium text-[var(--settings-section-title)]">{title}</h2>
+        {hint && <p className={SETTINGS_ROW_HINT_CLASS}>{hint}</p>}
+      </div>
+      <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>{children}</div>
+    </section>
+  );
+}
+
+/** 卡片里的一行：左边名称 + 说明，右边控件；`stack` 时控件另起一行占满（指令、开场建议这种大块）。 */
+export function Field({
+  label,
+  hint,
+  stack,
+  children,
+}: {
+  label: string;
+  hint?: ReactNode;
+  stack?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className={cn('flex flex-col gap-2 px-4 py-3.5', !stack && 'sm:grid sm:grid-cols-[minmax(0,200px)_minmax(0,1fr)] sm:items-start sm:gap-4')}>
+      <div className="flex min-w-0 flex-col gap-0.5 sm:pt-1.5">
+        <span className={SETTINGS_ROW_LABEL_CLASS}>{label}</span>
+        {hint && <span className={SETTINGS_ROW_HINT_CLASS}>{hint}</span>}
+      </div>
+      <div className="min-w-0">{children}</div>
     </div>
   );
 }
@@ -60,7 +89,7 @@ export function AvatarPicker({ value, name, onChange }: { value: string; name: s
   };
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <EmployeeAvatar avatar={value} name={name} size={36} />
+      <EmployeeAvatar avatar={value} name={name || '?'} size={36} />
       <span className="mx-1 h-6 w-px bg-[var(--border-default)]" />
       {Object.entries(AVATAR_ICONS).map(([key, Icon]) => (
         <button
@@ -68,7 +97,7 @@ export function AvatarPicker({ value, name, onChange }: { value: string; name: s
           type="button"
           aria-label={key}
           aria-pressed={value === `icon:${key}`}
-          onClick={() => onChange(`icon:${key}`)}
+          onClick={() => onChange(value === `icon:${key}` ? '' : `icon:${key}`)}
           className={cn(
             'flex size-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
             value === `icon:${key}` && 'bg-[var(--surface-chip)] text-[var(--text-primary)]',
@@ -100,7 +129,7 @@ export function StartersEditor({ value, onChange }: { value: Starter[]; onChange
   return (
     <div className="flex flex-col gap-2">
       {value.map((starter, i) => (
-        <div key={i} className="flex items-start gap-2 rounded-md border border-[var(--border-default)] p-2">
+        <div key={i} className="flex items-start gap-2">
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <Input
               size="sm"
@@ -109,6 +138,7 @@ export function StartersEditor({ value, onChange }: { value: Starter[]; onChange
               placeholder={t('form.starterLabel')}
               ariaLabel={t('form.starterLabel')}
               maxLength={80}
+              inputClassName={FIELD_CLASS}
             />
             <Textarea
               value={starter.prompt}
@@ -116,6 +146,7 @@ export function StartersEditor({ value, onChange }: { value: Starter[]; onChange
               placeholder={t('form.starterPrompt')}
               aria-label={t('form.starterPrompt')}
               rows={2}
+              className={FIELD_CLASS}
             />
           </div>
           <Button
@@ -147,98 +178,105 @@ export function StartersEditor({ value, onChange }: { value: Starter[]; onChange
   );
 }
 
-/** 引擎（必选）+ 模型（Server 模型目录）+ 思考强度。换引擎清掉模型和强度：模型按引擎分桶。 */
+export function EngineSwitch({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: Engine;
+  disabled?: boolean;
+  onChange: (engine: Engine) => void;
+}) {
+  const { t } = useTranslation('teamEmployees');
+  return (
+    <SegmentedControl<Engine>
+      aria-label={t('form.engine')}
+      value={value}
+      disabled={disabled}
+      options={ENGINES.map((e) => ({ value: e, label: ENGINE_LABEL[e] }))}
+      onValueChange={onChange}
+    />
+  );
+}
+
+/**
+ * 引擎 + 模型 + 思考强度。模型目录是 Beatrice Server 给当前账号的那份（和 Solo 新建会话同一份，新建、编辑都一样）；
+ * 换引擎清掉模型和强度（模型按引擎分桶），换模型清掉强度。
+ */
 export function EngineModelFields({
-  spaceId,
-  employeeId,
   engine,
   model,
   effort,
   disabled,
   onChange,
 }: {
-  spaceId: string;
-  employeeId?: string;
-  engine: Engine | '';
+  engine: Engine;
   model: string;
   effort: string;
   disabled?: boolean;
   onChange: (patch: { engine?: Engine; model?: string; effort?: string }) => void;
 }) {
   const { t } = useTranslation('teamEmployees');
-  const [models, setModels] = useState<ModelOption[]>([]);
-  const [modelError, setModelError] = useState('');
-  useEffect(() => {
-    if (!engine) return;
-    let alive = true;
-    setModelError('');
-    employeeApi
-      .models(spaceId, engine, employeeId)
-      .then((catalog) => {
-        if (!alive) return;
-        setModels(catalog?.models ?? []);
-        if (catalog?.error) setModelError(String(catalog.error));
-      })
-      .catch((e: Error) => alive && (setModels([]), setModelError(e.message)));
-    return () => {
-      alive = false;
-    };
-  }, [spaceId, employeeId, engine]);
-  const efforts = models.find((m) => m.id === model)?.efforts ?? [];
+  const { t: tc } = useTranslation();
+  const catalog = useAwbRemoteCatalog(undefined, engine === 'codex' ? 'codex' : 'claude-code');
+  const efforts = useMemo(
+    () => catalog.capabilities?.availableModels.find((m) => m.id === model)?.efforts ?? [],
+    [catalog.capabilities, model],
+  );
+  const effortOptions = [
+    { value: '', label: t('form.effortDefault') },
+    ...(effort && !efforts.includes(effort) ? [effort] : []).concat(efforts).map((e) => ({
+      value: e,
+      label: tc(`effortLevels.${e}`, { defaultValue: e }),
+    })),
+  ];
   return (
-    <div className="flex flex-col gap-3">
+    <>
       <Field label={t('form.engine')}>
-        <SegmentedControl<Engine>
-          aria-label={t('form.engine')}
-          value={engine || null}
-          disabled={disabled}
-          options={ENGINES.map((e) => ({ value: e, label: ENGINE_LABEL[e] }))}
-          onValueChange={(e) => e !== engine && onChange({ engine: e, model: '', effort: '' })}
+        <EngineSwitch value={engine} disabled={disabled} onChange={(e) => e !== engine && onChange({ engine: e, model: '', effort: '' })} />
+      </Field>
+      <Field label={t('form.model')} hint={catalog.error ? t('form.modelLoadFailed') : t('form.modelHint')}>
+        <div className="max-w-[420px]">
+          <ModelSelector
+            modelId={model}
+            effort=""
+            vendorKey={engine === 'codex' ? 'codex' : 'cc'}
+            providersOverride={catalog.providers}
+            triggerVariant="field"
+            popoverSide="bottom"
+            configurationEnabled={false}
+            disabled={disabled || catalog.loading}
+            ariaContext={t('form.model')}
+            unknownModelLabel={(id) => id}
+            fallbackOption={{
+              active: !model,
+              label: t('form.modelDefault'),
+              onSelect: () => onChange({ model: '', effort: '' }),
+            }}
+            onModelChange={(id) => {
+              if (id !== model) onChange({ model: id, effort: '' });
+            }}
+            onEffortChange={() => undefined}
+            onProviderChange={(_provider, id) => {
+              if (id && id !== model) onChange({ model: id, effort: '' });
+            }}
+          />
+        </div>
+      </Field>
+      <Field label={t('form.effort')} hint={model ? undefined : t('form.effortNeedsModel')}>
+        <SegmentedControl<string>
+          aria-label={t('form.effort')}
+          value={effort}
+          disabled={disabled || !model}
+          options={effortOptions}
+          onValueChange={(e) => onChange({ effort: e })}
         />
       </Field>
-      {engine && (
-        <div className="grid grid-cols-2 gap-3">
-          <Field label={t('form.model')} hint={modelError || undefined}>
-            <select
-              aria-label={t('form.model')}
-              className={selectClass}
-              value={model}
-              disabled={disabled}
-              onChange={(e) => onChange({ model: e.target.value, effort: '' })}
-            >
-              <option value="">{t('form.modelDefault')}</option>
-              {model && !models.some((m) => m.id === model) && <option value={model}>{model}</option>}
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.display_name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label={t('form.effort')}>
-            <select
-              aria-label={t('form.effort')}
-              className={selectClass}
-              value={effort}
-              disabled={disabled || !efforts.length}
-              onChange={(e) => onChange({ effort: e.target.value })}
-            >
-              <option value="">{t('form.effortDefault')}</option>
-              {effort && !efforts.includes(effort) && <option value={effort}>{effort}</option>}
-              {efforts.map((e) => (
-                <option key={e} value={e}>
-                  {e}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 
-/** Access 三档；指定成员时从团队空间真人成员里多选（所有者本来就能用，不列）。 */
+/** Access 三档：带图标和说明的单选列表；指定成员时在下面勾人（所有者本来就能用，不列）。 */
 export function AccessPicker({
   access,
   members,
@@ -260,19 +298,54 @@ export function AccessPicker({
     onChange({ access_members: selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id] });
   return (
     <div className="flex flex-col gap-2">
-      <SegmentedControl<Access>
-        aria-label={t('form.access')}
-        value={access}
-        disabled={disabled}
-        options={(['private', 'members', 'space'] as Access[]).map((a) => ({ value: a, label: t(`access.${a}`) }))}
-        onValueChange={(a) => onChange({ access: a })}
-      />
-      <span className="text-xs text-[var(--text-tertiary)]">{t(`access.${access}Hint`)}</span>
+      <div role="radiogroup" aria-label={t('form.access')} className="flex flex-col overflow-hidden rounded-lg border border-[var(--settings-theme-card-border)]">
+        {ACCESS_LEVELS.map((a) => {
+          const Icon = ACCESS_ICON[a];
+          const on = access === a;
+          return (
+            <button
+              key={a}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              aria-labelledby={`access-${a}-label`}
+              aria-describedby={`access-${a}-hint`}
+              disabled={disabled}
+              onClick={() => onChange({ access: a })}
+              className={cn(
+                'flex items-center gap-3 border-b border-[var(--settings-theme-card-border)] px-3 py-2.5 text-left last:border-b-0 disabled:cursor-not-allowed disabled:opacity-60',
+                on ? 'bg-[var(--surface-hover)]' : 'enabled:hover:bg-[var(--surface-hover)]',
+              )}
+            >
+              <span
+                className={cn(
+                  'flex size-4 shrink-0 items-center justify-center rounded-full border',
+                  on ? 'border-[var(--text-primary)] bg-[var(--text-primary)] text-[var(--surface)]' : 'border-[var(--border-strong,var(--border-default))]',
+                )}
+                aria-hidden
+              >
+                {on && <Check size={10} strokeWidth={3} />}
+              </span>
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]" aria-hidden>
+                <Icon size={14} strokeWidth={1.8} />
+              </span>
+              <span className="flex min-w-0 flex-col">
+                <span id={`access-${a}-label`} className="text-13 font-medium text-[var(--text-primary)]">
+                  {t(`access.${a}`)}
+                </span>
+                <span id={`access-${a}-hint`} className="text-12 text-[var(--text-secondary)]">
+                  {t(`access.${a}Hint`)}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
       {access === 'members' && (
-        <div className="flex max-h-40 flex-col overflow-auto rounded-md border border-[var(--border-default)]">
-          {candidates.length === 0 && <span className="p-2 text-xs text-[var(--text-tertiary)]">{t('access.noMembers')}</span>}
+        <div className="flex max-h-48 flex-col overflow-auto rounded-lg border border-[var(--settings-theme-card-border)]">
+          {candidates.length === 0 && <span className="p-2 text-xs text-[var(--text-secondary)]">{t('access.noMembers')}</span>}
           {candidates.map((m) => (
-            <label key={m.user_id} className="flex cursor-pointer items-center gap-2 px-2 py-1.5 text-sm hover:bg-[var(--surface-hover)]">
+            <label key={m.user_id} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-[var(--surface-hover)]">
               <input
                 type="checkbox"
                 checked={selected.includes(m.user_id)}
@@ -280,7 +353,7 @@ export function AccessPicker({
                 onChange={() => toggle(m.user_id)}
               />
               <span className="truncate">{m.display_name || m.username}</span>
-              <span className="truncate text-xs text-[var(--text-tertiary)]">{m.username}</span>
+              <span className="truncate text-xs text-[var(--text-secondary)]">{m.username}</span>
             </label>
           ))}
         </div>
@@ -311,32 +384,30 @@ export function ConcurrencyInput({
         const n = Math.round(Number(e.target.value));
         if (Number.isFinite(n)) onChange(Math.min(MAX_CONCURRENT, Math.max(MIN_CONCURRENT, n)));
       }}
-      className={cn(selectClass, 'w-24')}
+      className={cn(
+        FIELD_CLASS,
+        'h-8 w-24 border border-[var(--border-default)] px-3 text-13 outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-60',
+      )}
     />
   );
 }
 
-export function EmployeeForm({
-  spaceId,
-  employeeId,
+/** 身份三项：头像、名称、描述（描述带计数）。 */
+export function IdentityFields({
   value,
-  members,
-  ownerId,
-  accessLocked,
+  disabled,
   onChange,
 }: {
-  spaceId: string;
-  employeeId?: string;
-  value: EmployeeDraft;
-  members: SpaceMember[];
-  ownerId?: string;
-  /** 非所有者编辑时 Access 只读（照 Multica：Access 只有所有者能改） */
-  accessLocked?: boolean;
+  value: Pick<EmployeeDraft, 'avatar' | 'name' | 'description'>;
+  disabled?: boolean;
   onChange: (patch: Partial<EmployeeDraft>) => void;
 }) {
   const { t } = useTranslation('teamEmployees');
   return (
-    <div className="flex flex-col gap-4">
+    <>
+      <Field label={t('form.avatar')}>
+        <AvatarPicker value={value.avatar} name={value.name} onChange={(avatar) => onChange({ avatar })} />
+      </Field>
       <Field label={t('form.name')}>
         <Input
           size="md"
@@ -345,65 +416,95 @@ export function EmployeeForm({
           placeholder={t('form.namePlaceholder')}
           ariaLabel={t('form.name')}
           maxLength={128}
+          disabled={disabled}
+          inputClassName={FIELD_CLASS}
         />
-      </Field>
-      <Field label={t('form.avatar')}>
-        <AvatarPicker value={value.avatar} name={value.name} onChange={(avatar) => onChange({ avatar })} />
       </Field>
       <Field label={t('form.description')} hint={t('form.descriptionHint')}>
-        <Input
-          size="md"
+        <Textarea
           value={value.description}
           onChange={(v) => onChange({ description: v })}
-          ariaLabel={t('form.description')}
+          aria-label={t('form.description')}
+          placeholder={t('form.descriptionPlaceholder')}
           maxLength={255}
+          rows={2}
+          disabled={disabled}
+          className={FIELD_CLASS}
+        />
+        <span className="mt-1 block text-right text-11 tabular-nums text-[var(--text-secondary)]">{value.description.length} / 255</span>
+      </Field>
+    </>
+  );
+}
+
+/** 运行：引擎、模型、思考强度、并发、记忆。 */
+export function RuntimeFields({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: Pick<EmployeeDraft, 'engine' | 'model' | 'effort' | 'max_concurrent' | 'memory_enabled'>;
+  disabled?: boolean;
+  onChange: (patch: Partial<EmployeeDraft>) => void;
+}) {
+  const { t } = useTranslation('teamEmployees');
+  return (
+    <>
+      <EngineModelFields engine={value.engine} model={value.model} effort={value.effort} disabled={disabled} onChange={onChange} />
+      <Field label={t('form.concurrency')} hint={t('settings.concurrencyHint')}>
+        <ConcurrencyInput value={value.max_concurrent} disabled={disabled} onChange={(max_concurrent) => onChange({ max_concurrent })} />
+      </Field>
+      <Field label={t('form.memory')} hint={t('settings.memoryHint')}>
+        <Switch
+          checked={value.memory_enabled}
+          disabled={disabled}
+          onCheckedChange={(memory_enabled: boolean) => onChange({ memory_enabled })}
+          aria-label={t('form.memory')}
         />
       </Field>
-      <Field label={t('form.instructions')} hint={t('form.instructionsHint')}>
-        <Textarea
-          value={value.instructions}
-          onChange={(v) => onChange({ instructions: v })}
-          aria-label={t('form.instructions')}
-          placeholder={t('form.instructionsPlaceholder')}
-          rows={8}
-          className="font-mono text-xs"
-        />
-      </Field>
-      <Field label={t('form.starters')} hint={t('form.startersHint')}>
-        <StartersEditor value={value.starters} onChange={(starters) => onChange({ starters })} />
-      </Field>
-      <EngineModelFields
-        spaceId={spaceId}
-        employeeId={employeeId}
-        engine={value.engine}
-        model={value.model}
-        effort={value.effort}
-        onChange={onChange}
-      />
-      <Field label={t('form.access')} hint={accessLocked ? t('access.ownerOnly') : undefined}>
-        <AccessPicker
-          access={value.access}
-          members={members}
-          selected={value.access_members}
-          ownerId={ownerId}
-          disabled={accessLocked}
-          onChange={onChange}
-        />
-      </Field>
-      <div className="flex flex-wrap items-center gap-6">
-        <label className="flex items-center gap-2 text-sm">
-          <Switch
-            checked={value.memory_enabled}
-            onCheckedChange={(memory_enabled: boolean) => onChange({ memory_enabled })}
-            aria-label={t('form.memory')}
+    </>
+  );
+}
+
+/** 新建表单：身份 / 行为与能力 / 运行 / Access 四个分区。 */
+export function EmployeeForm({
+  value,
+  members,
+  onChange,
+}: {
+  value: EmployeeDraft;
+  members: SpaceMember[];
+  onChange: (patch: Partial<EmployeeDraft>) => void;
+}) {
+  const { t } = useTranslation('teamEmployees');
+  return (
+    <div className="flex flex-col gap-6">
+      <FormSection title={t('form.sectionIdentity')} hint={t('form.sectionIdentityHint')}>
+        <IdentityFields value={value} onChange={onChange} />
+      </FormSection>
+      <FormSection title={t('form.sectionBehavior')} hint={t('form.sectionBehaviorHint')}>
+        <Field label={t('form.instructions')} hint={t('form.instructionsHint')} stack>
+          <Textarea
+            value={value.instructions}
+            onChange={(v) => onChange({ instructions: v })}
+            aria-label={t('form.instructions')}
+            placeholder={t('form.instructionsPlaceholder')}
+            rows={10}
+            className={cn(FIELD_CLASS, 'text-13 leading-relaxed')}
           />
-          {t('form.memory')}
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          {t('form.concurrency')}
-          <ConcurrencyInput value={value.max_concurrent} onChange={(max_concurrent) => onChange({ max_concurrent })} />
-        </label>
-      </div>
+        </Field>
+        <Field label={t('form.starters')} hint={t('form.startersHint')} stack>
+          <StartersEditor value={value.starters} onChange={(starters) => onChange({ starters })} />
+        </Field>
+      </FormSection>
+      <FormSection title={t('form.sectionRuntime')}>
+        <RuntimeFields value={value} onChange={onChange} />
+      </FormSection>
+      <FormSection title={t('form.access')} hint={t('form.accessHint')}>
+        <div className="px-4 py-3.5">
+          <AccessPicker access={value.access} members={members} selected={value.access_members} onChange={onChange} />
+        </div>
+      </FormSection>
     </div>
   );
 }

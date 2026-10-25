@@ -13,8 +13,37 @@ vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('@/components/settings/AwbRemoteHostsSection', () => ({ AwbRemoteHostsSection: () => <div>ssh-hosts</div> }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
+  useAwbRemoteCatalog: (_host: unknown, agent: string) => ({
+    providers: [],
+    capabilities: { availableModels: [{ id: `${agent}-m`, efforts: ['medium', 'high'] }] },
+    loading: false,
+    error: null,
+  }),
+}));
+// Solo 的模型选择器自己读本机供应商；这里换成一个按钮，点了选 `<引擎>-m`
+vi.mock('@/components/new-chat/ModelSelector', () => ({
+  ModelSelector: ({ modelId, vendorKey, onModelChange }: { modelId: string; vendorKey: string; onModelChange: (id: string) => void }) => (
+    <button type="button" aria-label="form.model" onClick={() => onModelChange(`${vendorKey === 'codex' ? 'codex' : 'claude-code'}-m`)}>
+      {modelId || 'default'}
+    </button>
+  ),
+}));
+vi.mock('../../issues/catalog', () => ({ IssueCatalogProvider: ({ children }: { children: unknown }) => children }));
+vi.mock('../../issues/CreateIssueDialog', () => ({
+  CreateIssueDialog: ({ defaults }: { defaults: Record<string, unknown> }) => (
+    <div role="dialog" aria-label="create-issue">
+      {JSON.stringify(defaults)}
+    </div>
+  ),
+}));
+vi.mock('../../issues/detail/ExecutionLog', () => ({
+  RunTranscriptDialog: ({ run }: { run: { id: string } | null }) => (run ? <div role="dialog" aria-label="transcript">{run.id}</div> : null),
+}));
 
 import { EmployeeDetailPage } from '../../pages/EmployeeDetailPage';
+import { avatarFallback } from '../EmployeeAvatar';
+import { plainSummary, splitRuns } from '../EmployeeRuns';
 import { EmployeesPage } from '../../pages/EmployeesPage';
 import { employeeSshCall, workloadOf, type TeamEmployee } from '../types';
 
@@ -58,6 +87,11 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+function openMenu(trigger: HTMLElement) {
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(trigger, { key: 'Enter' });
+}
 
 function at(path: string) {
   return render(
@@ -129,18 +163,18 @@ describe('EmployeesPage', () => {
       '/team/v1/spaces/s1/employees': [],
       '/team/v1/spaces/s1/runs': [],
       '/team/v1/spaces/s1/members': MEMBERS,
-      '/team/v1/spaces/s1/models': { engine: 'codex', models: [{ id: 'gpt-x', display_name: 'GPT X', efforts: ['low'], default_effort: 'low' }], default_model: 'gpt-x' },
-      '/team/v1/employees/new': emp({ id: 'new' }),
+      '/team/v1/employees/e9': emp({ id: 'e9' }),
     });
     api.post.mockImplementation(async (path: string, body: Record<string, unknown>) => {
       if (path.endsWith('/employees/draft')) {
         return { name: 'PR 审查', description: '审 PR', instructions: '只审不改', starters: [{ label: '审查', prompt: '审一下' }] };
       }
-      if (path.endsWith('/employees')) return emp({ id: 'new', ...(body as Partial<TeamEmployee>) });
+      if (path.endsWith('/employees')) return emp({ ...(body as Partial<TeamEmployee>), id: 'e9' });
       throw new Error(path);
     });
     at('/team/s1/employees');
-    fireEvent.click(await screen.findByRole('button', { name: /new/ }));
+    await screen.findByText('emptyTitle');
+    fireEvent.click(screen.getByRole('button', { name: /new/ }));
     fireEvent.click(await screen.findByText('create.ai'));
     fireEvent.change(screen.getByLabelText('create.aiDescribe'), { target: { value: '帮我审 PR' } });
     fireEvent.click(screen.getByRole('radio', { name: 'Codex' }));
@@ -151,30 +185,53 @@ describe('EmployeesPage', () => {
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees/draft', { description: '帮我审 PR', engine: 'codex' });
     fireEvent.change(name, { target: { value: 'PR 审查员' } });
     fireEvent.click(screen.getByRole('radio', { name: 'access.space' }));
+    fireEvent.click(screen.getByRole('button', { name: 'form.model' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'effortLevels.high' }));
     fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees', expect.anything()));
     const body = api.post.mock.calls.find(([p]) => p === '/team/v1/spaces/s1/employees')![1];
     expect(body).toMatchObject({
-      name: 'PR 审查员', engine: 'codex', access: 'space', access_members: [], instructions: '只审不改',
-      starters: [{ label: '审查', prompt: '审一下' }],
+      name: 'PR 审查员', engine: 'codex', model: 'codex-m', effort: 'high', access: 'space', access_members: [],
+      instructions: '只审不改', starters: [{ label: '审查', prompt: '审一下' }],
     });
+    await screen.findByRole('tab', { name: 'tabs.overview' });
   });
 
-  it('manual create needs a name and an engine', async () => {
+  it('manual create starts on Claude Code and only waits for a name', async () => {
     routes({
       '/team/v1/spaces/s1/employees': [],
       '/team/v1/spaces/s1/runs': [],
       '/team/v1/spaces/s1/members': MEMBERS,
-      '/team/v1/spaces/s1/models': { engine: 'claude', models: [], default_model: '' },
     });
     at('/team/s1/employees');
-    fireEvent.click(await screen.findByRole('button', { name: /new/ }));
-    fireEvent.click(await screen.findByText('create.blank'));
+    expect(await screen.findByText('emptyTitle')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /new/ }));
+    expect(await screen.findByText('create.recommended')).toBeTruthy();
+    fireEvent.click(screen.getByText('create.blank'));
     const submit = screen.getByRole('button', { name: 'create.submit' }) as HTMLButtonElement;
-    fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Bot' } });
+    expect(screen.getByRole('radio', { name: 'Claude Code' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('button', { name: 'form.model' })).toBeTruthy();
     expect(submit.disabled).toBe(true);
-    fireEvent.click(screen.getByRole('radio', { name: 'Claude Code' }));
+    expect(screen.getByText('create.needName')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Bot' } });
     expect(submit.disabled).toBe(false);
+    expect(screen.queryByText('create.needName')).toBeNull();
+  });
+
+  it('filters by engine from a pill menu and hides owner / access columns when narrow', async () => {
+    routes({
+      '/team/v1/spaces/s1/employees': [emp({ id: 'e1', name: 'Claudy' }), emp({ id: 'e2', name: 'Codexy', engine: 'codex' })],
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+    });
+    at('/team/s1/employees');
+    await screen.findByText('Claudy');
+    expect(screen.getByText('Codexy').getAttribute('title')).toBe('Codexy');
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toContain('columns.owner');
+    openMenu(screen.getByRole('button', { name: 'filter.engine' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Codex' }));
+    expect(screen.queryByText('Claudy')).toBeNull();
+    expect(screen.getByText('Codexy')).toBeTruthy();
   });
 });
 
@@ -189,7 +246,14 @@ describe('EmployeeDetailPage', () => {
     await screen.findByRole('tab', { name: 'tabs.overview' });
     expect(screen.queryByRole('tab', { name: 'tabs.env' })).toBeNull();
     expect(screen.queryByRole('tab', { name: 'tabs.ssh' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /actions.transfer/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'actions.assign' })).toBeTruthy();
+    openMenu(screen.getByRole('button', { name: 'actions.more' }));
+    expect(await screen.findByRole('menuitem', { name: /actions.copy/ })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: /actions.transfer/ })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /actions.archive/ })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('tab', { name: 'tabs.instructions' }));
+    expect(screen.queryByRole('textbox', { name: 'form.instructions' })).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.settings' }));
     expect(screen.getByText('settings.mcpRedacted')).toBeTruthy();
   });
@@ -206,8 +270,10 @@ describe('EmployeeDetailPage', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'tabs.env' }));
     const value = (await screen.findByDisplayValue('glpat-secret')) as HTMLInputElement;
     expect(value.type).toBe('password');
+    const save = screen.getByRole('button', { name: 'common.save' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
     fireEvent.change(value, { target: { value: 'glpat-new' } });
-    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    fireEvent.click(save);
     await waitFor(() =>
       expect(api.put).toHaveBeenCalledWith('/team/v1/employees/e1/env', { env: { GITLAB_TOKEN: 'glpat-new' } }),
     );
@@ -221,12 +287,125 @@ describe('EmployeeDetailPage', () => {
     });
     api.post.mockResolvedValue(emp({ owner_id: 'u2', owner_name: 'Bob', is_owner: false }));
     at('/team/s1/employees/e1');
-    fireEvent.click(await screen.findByRole('button', { name: /actions.transfer/ }));
+    openMenu(await screen.findByRole('button', { name: 'actions.more' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /actions.transfer/ }));
     const dialog = await screen.findByRole('dialog');
     const select = within(dialog).getByLabelText('transfer.to') as HTMLSelectElement;
     expect(Array.from(select.options).map((o) => o.value)).toEqual(['', 'u2']);
     fireEvent.change(select, { target: { value: 'u2' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'transfer.confirm' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e1/transfer', { owner_id: 'u2' }));
+  });
+});
+
+describe('EmployeeDetailPage · runs and actions', () => {
+  const RUNS = [
+    { id: 'r-run', employee_id: 'e1', employee_name: 'Reviewer', issue_id: 'i1', kind: 'issue', status: 'running', trigger_source: 'mention',
+      trigger_summary: null, created_at: '2026-10-25T09:00:00Z', started_at: '2026-10-25T09:00:00Z', completed_at: null },
+    { id: 'r-fail', employee_id: 'e1', employee_name: 'Reviewer', issue_id: null, kind: 'issue', status: 'failed', trigger_source: 'assign',
+      trigger_summary: '[@Reviewer](mention://employee/e1) 看一下\n登录页', created_at: '2026-10-25T08:00:00Z',
+      started_at: '2026-10-25T08:00:00Z', completed_at: '2026-10-25T08:15:11Z', usage: { input_tokens: 1000, output_tokens: 500, cache_read_tokens: 0, cache_creation_tokens: 0 } },
+    { id: 'r-done', employee_id: 'e1', employee_name: 'Reviewer', issue_id: 'i1', kind: 'issue', status: 'completed', trigger_source: 'assign',
+      trigger_summary: null, created_at: '2026-10-25T07:00:00Z', started_at: '2026-10-25T07:00:00Z', completed_at: '2026-10-25T07:01:00Z' },
+  ];
+
+  it('shows what it is doing now and what it finished, opens the transcript from a row', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': RUNS,
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/issues/i1': { id: 'i1', identifier: 'UX-9', title: '演示 sleep' },
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    at('/team/s1/employees/e1');
+    const now = await screen.findByRole('region', { name: 'runs.now' });
+    expect(await within(now).findByText('UX-9')).toBeTruthy();
+    expect(within(now).getByText('演示 sleep')).toBeTruthy();
+    expect(screen.getByText('workload.working')).toBeTruthy();
+    const recent = screen.getByRole('region', { name: 'runs.recent' });
+    // 失败的那条没有任务：标题是触发摘要，提及换成名字，不露出 mention:// 链接
+    expect(within(recent).getByText('@Reviewer 看一下 登录页')).toBeTruthy();
+    expect(within(recent).queryByText(/mention:\/\//)).toBeNull();
+    expect(recent.querySelector('[data-run-status="failed"]')).toBeTruthy();
+    fireEvent.click(within(recent).getByText('@Reviewer 看一下 登录页'));
+    expect((await screen.findByRole('dialog', { name: 'transcript' })).textContent).toBe('r-fail');
+  });
+
+  it('lists every run on the runs tab and filters failed ones', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': RUNS,
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/issues/i1': { id: 'i1', identifier: 'UX-9', title: '演示 sleep' },
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.runs' }));
+    expect(document.querySelectorAll('tr[data-run-id]')).toHaveLength(3);
+    expect(screen.getByText(/^1\.5k$/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /runs.filters.failed/ }));
+    expect([...document.querySelectorAll('tr[data-run-id]')].map((r) => r.getAttribute('data-run-id'))).toEqual(['r-fail']);
+  });
+
+  it('assign work opens a new issue with this employee as assignee; edit jumps to settings', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('button', { name: 'actions.assign' }));
+    expect(JSON.parse((await screen.findByRole('dialog', { name: 'create-issue' })).textContent!)).toEqual({
+      assignee_type: 'employee',
+      assignee_id: 'e1',
+    });
+    openMenu(screen.getByRole('button', { name: 'actions.more' }));
+    const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent);
+    expect(items).toEqual(['actions.edit', 'actions.copy', 'actions.transfer', 'actions.archive']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'actions.edit' }));
+    expect(screen.getByRole('tab', { name: 'tabs.settings' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('edits instructions in place with a single save', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({ instructions: '第一行' }),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    api.patch.mockResolvedValue(emp({ instructions: '第一行\n第二行' }));
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.instructions' }));
+    const box = screen.getByRole('textbox', { name: 'form.instructions' });
+    const save = screen.getByRole('button', { name: 'common.save' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(box, { target: { value: '第一行\n第二行' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', { instructions: '第一行\n第二行' }));
+    expect(screen.queryByRole('button', { name: 'actions.edit' })).toBeNull();
+  });
+});
+
+describe('employee helpers', () => {
+  it('gives same-prefix names different fallback avatars', () => {
+    const a = avatarFallback('acc-ux-前端助手');
+    const b = avatarFallback('acc-ux-后端工程师');
+    expect(a).not.toEqual(b);
+    expect(avatarFallback('acc-ux-前端助手')).toEqual(a);
+  });
+
+  it('puts running before queued and sorts finished runs newest first', () => {
+    const run = (id: string, status: string, created: string, completed: string | null = null) =>
+      ({ id, status, created_at: created, completed_at: completed }) as never;
+    const { active, done } = splitRuns([
+      run('q', 'queued', '1'),
+      run('r', 'running', '2'),
+      run('old', 'completed', '0', '2026-10-01'),
+      run('new', 'failed', '0', '2026-10-02'),
+    ]);
+    expect(active.map((r: { id: string }) => r.id)).toEqual(['r', 'q']);
+    expect(done.map((r: { id: string }) => r.id)).toEqual(['new', 'old']);
+    expect(plainSummary('[@A](mention://member/u1) 和 [UX-1](mention://issue/i1)\n看看')).toBe('@A 和 UX-1 看看');
   });
 });

@@ -1,0 +1,200 @@
+/**
+ * 新建数字员工（照 Multica create-agent 页）：先选起点（从空白开始 / 让 AI 起草，后者标「推荐」），
+ * 两条路最后都落到同一张分区表单，人改完再创建；底栏固定，主按钮实心在最右，按不了时旁边写还缺什么。
+ */
+import { ArrowLeft, ChevronRight, FilePlus2, Sparkles } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
+
+import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
+
+import { decodeTeamError } from '../api';
+import { TeamPage } from '../components/TeamPage';
+import { EmployeeForm, EngineSwitch, FIELD_CLASS, FormSection, Field } from '../employees/EmployeeForm';
+import { EMPTY_DRAFT, draftPayload, employeeApi, type EmployeeDraft, type Engine } from '../employees/types';
+import { useSpaceMembers } from '../employees/useEmployees';
+import { teamPath, useTeamSpaceId } from '../nav';
+
+type Step = 'choose' | 'ai' | 'form';
+
+export function CreateEmployeePage() {
+  const { t } = useTranslation('teamEmployees');
+  const spaceId = useTeamSpaceId();
+  const navigate = useNavigate();
+  const members = useSpaceMembers(spaceId);
+  const [step, setStep] = useState<Step>('choose');
+  const [draft, setDraft] = useState<EmployeeDraft>(EMPTY_DRAFT);
+  const [idea, setIdea] = useState('');
+  const [ideaEngine, setIdeaEngine] = useState<Engine>('claude');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const back = () => navigate(teamPath(spaceId, 'employees'));
+  const patch = (p: Partial<EmployeeDraft>) => setDraft((d) => ({ ...d, ...p }));
+  const go = (next: Step) => {
+    setError('');
+    setStep(next);
+  };
+
+  const generate = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const out = await employeeApi.draft(spaceId, idea.trim(), ideaEngine);
+      setDraft({
+        ...EMPTY_DRAFT,
+        name: out.name,
+        description: out.description,
+        instructions: out.instructions,
+        starters: out.starters ?? [],
+        engine: ideaEngine,
+      });
+      setStep('form');
+    } catch (e) {
+      setError(decodeTeamError(e).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const create = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const saved = await employeeApi.create(spaceId, draftPayload(draft));
+      navigate(teamPath(spaceId, `employees/${saved.id}`), { replace: true });
+    } catch (e) {
+      setError(decodeTeamError(e).message);
+      setBusy(false);
+    }
+  };
+
+  const missingName = !draft.name.trim();
+
+  return (
+    <TeamPage
+      pane
+      title={
+        <span className="flex min-w-0 items-center gap-2">
+          <Button variant="secondary" tone="quiet" size="xs" aria-label={t('detail.back')} onClick={back}>
+            <ArrowLeft size={14} />
+          </Button>
+          <span className="truncate">{t('create.title')}</span>
+        </span>
+      }
+    >
+      <div className="flex h-full flex-col">
+        <div className="min-h-0 flex-1 overflow-auto">
+          {step === 'choose' && (
+            <div className="mx-auto flex max-w-3xl flex-col items-center px-6 py-14 text-center">
+              <span className="text-11 uppercase tracking-wider text-[var(--text-secondary)]">{t('create.title')}</span>
+              <h2 className="mt-2 text-24 font-semibold text-[var(--settings-section-title)]">{t('create.chooseTitle')}</h2>
+              <p className="mt-2 max-w-lg text-13 text-[var(--text-secondary)] [text-wrap:balance]">{t('create.chooseHint')}</p>
+              <div className="mt-8 grid w-full gap-4 sm:grid-cols-2">
+                <ChoiceCard icon={<FilePlus2 size={18} />} title={t('create.blank')} body={t('create.blankHint')} onClick={() => go('form')} />
+                <ChoiceCard
+                  icon={<Sparkles size={18} />}
+                  title={t('create.ai')}
+                  body={t('create.aiHint')}
+                  badge={t('create.recommended')}
+                  onClick={() => go('ai')}
+                />
+              </div>
+            </div>
+          )}
+          {step === 'ai' && (
+            <div className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-6">
+              <FormSection title={t('create.ai')} hint={t('create.aiHint')}>
+                <Field label={t('create.aiDescribe')} stack>
+                  <Textarea
+                    value={idea}
+                    onChange={setIdea}
+                    rows={5}
+                    aria-label={t('create.aiDescribe')}
+                    placeholder={t('create.aiPlaceholder')}
+                    maxLength={2000}
+                    className={FIELD_CLASS}
+                  />
+                </Field>
+                <Field label={t('form.engine')}>
+                  <EngineSwitch value={ideaEngine} onChange={setIdeaEngine} />
+                </Field>
+              </FormSection>
+            </div>
+          )}
+          {step === 'form' && (
+            <div className="mx-auto max-w-3xl px-6 py-6">
+              <EmployeeForm value={draft} members={members} onChange={patch} />
+            </div>
+          )}
+        </div>
+        {step !== 'choose' && (
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[var(--border-default)] px-6 py-3">
+            <Button variant="secondary" size="md" compact className="mr-auto" onClick={() => go('choose')} disabled={busy}>
+              {t('create.back')}
+            </Button>
+            {error && <p className="min-w-0 flex-1 truncate text-right text-sm text-[var(--error-fg)]" title={error}>{error}</p>}
+            {!error && step === 'form' && missingName && (
+              <span className="text-12 text-[var(--text-secondary)]">{t('create.needName')}</span>
+            )}
+            <Button variant="secondary" size="md" compact onClick={back} disabled={busy}>
+              {t('common.cancel')}
+            </Button>
+            {step === 'ai' ? (
+              <Button variant="cta" size="md" compact onClick={() => void generate()} disabled={!idea.trim() || busy} loading={busy}>
+                {t('create.generate')}
+              </Button>
+            ) : (
+              <Button variant="cta" size="md" compact onClick={() => void create()} disabled={missingName || busy} loading={busy}>
+                {t('create.submit')}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </TeamPage>
+  );
+}
+
+function ChoiceCard({
+  icon,
+  title,
+  body,
+  badge,
+  onClick,
+}: {
+  icon: ReactNode;
+  title: string;
+  body: string;
+  badge?: string;
+  onClick: () => void;
+}) {
+  const { t } = useTranslation('teamEmployees');
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        SETTINGS_CARD_CLASS,
+        'group relative flex h-full flex-col items-start gap-3 p-5 text-left transition-colors hover:border-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]',
+      )}
+    >
+      {badge && (
+        <span className="absolute right-4 top-4 rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-11 font-medium text-[var(--text-secondary)]">
+          {badge}
+        </span>
+      )}
+      <span className="flex size-10 items-center justify-center rounded-lg bg-[var(--surface-chip)] text-[var(--text-secondary)]">{icon}</span>
+      <span className="text-15 font-medium text-[var(--settings-section-title)]">{title}</span>
+      <span className="flex-1 text-13 leading-relaxed text-[var(--text-secondary)]">{body}</span>
+      <span className="flex items-center gap-0.5 text-13 font-medium text-[var(--text-primary)]">
+        {t('create.continue')}
+        <ChevronRight size={14} className="transition-transform group-hover:translate-x-0.5" />
+      </span>
+    </button>
+  );
+}

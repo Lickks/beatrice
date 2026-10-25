@@ -1,5 +1,5 @@
-/** 列表与详情共用的小块：工作负载、Access 标签、行操作（复制 / 归档 / 恢复）。 */
-import { Archive, ArchiveRestore, Copy, Globe, Lock, MoreHorizontal, Users } from 'lucide-react';
+/** 列表与详情共用的小块：工作负载、Access 标签、筛选胶囊、行菜单与详情「⋯」菜单（编辑 / 复制 / 转交 / 归档 / 恢复）。 */
+import { Archive, ArchiveRestore, Check, ChevronDown, Copy, Globe, Lock, MoreHorizontal, Pencil, UserRoundCog, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -9,8 +9,10 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -33,23 +35,67 @@ export function WorkloadBadge({ state, running, queued }: { state: Workload; run
         ? t('workload.queued', { n: queued })
         : t('workload.idle');
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-      <span className={cn('size-1.5 rounded-full', WORKLOAD_DOT[state])} aria-hidden />
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-[var(--text-secondary)]">
+      <span className={cn('size-1.5 shrink-0 rounded-full', WORKLOAD_DOT[state])} aria-hidden />
       {text}
     </span>
   );
 }
 
-const ACCESS_ICON: Record<Access, typeof Lock> = { private: Lock, members: Users, space: Globe };
+export const ACCESS_ICON: Record<Access, typeof Lock> = { private: Lock, members: Users, space: Globe };
+export const ACCESS_LEVELS: Access[] = ['private', 'members', 'space'];
 
 export function AccessBadge({ access }: { access: Access }) {
   const { t } = useTranslation('teamEmployees');
   const Icon = ACCESS_ICON[access];
   return (
-    <span className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)]">
-      <Icon size={12} strokeWidth={1.8} />
+    <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-[var(--text-secondary)]">
+      <Icon size={12} strokeWidth={1.8} className="shrink-0" />
       {t(`access.${access}`)}
     </span>
+  );
+}
+
+/** 筛选胶囊：和范围切换同一种圆角按钮，点开是菜单；选中非「全部」时按钮写出当前值。 */
+export function FilterMenu<T extends string>({
+  label,
+  allLabel,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  allLabel: string;
+  value: T | '';
+  options: { value: T; label: string }[];
+  onChange: (v: T | '') => void;
+}) {
+  const current = options.find((o) => o.value === value);
+  const item = (v: T | '', text: string) => (
+    <DropdownMenuItem key={v || '__all'} className={MENU_ITEM_CLASS} onSelect={() => onChange(v)}>
+      <span className="min-w-0 flex-1 truncate">{text}</span>
+      {value === v && <Check size={14} className="shrink-0" />}
+    </DropdownMenuItem>
+  );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="secondary"
+          size="sm"
+          compact
+          aria-label={label}
+          className={cn('font-normal', current && 'text-[var(--text-primary)]')}
+        >
+          {current ? current.label : allLabel}
+          <ChevronDown size={13} className="text-[var(--text-tertiary)]" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-[160px]">
+        {item('', allLabel)}
+        {options.map((o) => item(o.value, o.label))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -88,47 +134,78 @@ export function useEmployeeActions(spaceId: string, onChanged?: () => void) {
   };
 }
 
-export function EmployeeRowMenu({
+/**
+ * 「⋯」菜单。列表行：复制、归档 / 恢复；详情顶栏另有编辑、转交所有者（给了回调才出现）。
+ * 归档放最后、红字。
+ */
+export function EmployeeMenu({
   employee,
   actions,
+  onEdit,
+  onTransfer,
+  triggerClassName,
 }: {
   employee: TeamEmployee;
   actions: ReturnType<typeof useEmployeeActions>;
+  onEdit?: () => void;
+  onTransfer?: () => void;
+  triggerClassName?: string;
 }) {
   const { t } = useTranslation('teamEmployees');
   const archived = Boolean(employee.archived_at);
+  const manage = Boolean(employee.can_manage);
+  const items = [
+    manage && !archived && onEdit && (
+      <DropdownMenuItem key="edit" className={MENU_ITEM_CLASS} onSelect={onEdit}>
+        <Pencil size={14} />
+        {t('actions.edit')}
+      </DropdownMenuItem>
+    ),
+    !archived && (
+      <DropdownMenuItem key="copy" className={MENU_ITEM_CLASS} onSelect={() => void actions.copy(employee)}>
+        <Copy size={14} />
+        {t('actions.copy')}
+      </DropdownMenuItem>
+    ),
+    manage && onTransfer && (
+      <DropdownMenuItem key="transfer" className={MENU_ITEM_CLASS} onSelect={onTransfer}>
+        <UserRoundCog size={14} />
+        {t('actions.transfer')}
+      </DropdownMenuItem>
+    ),
+    manage && archived && (
+      <DropdownMenuItem key="restore" className={MENU_ITEM_CLASS} onSelect={() => void actions.restore(employee)}>
+        <ArchiveRestore size={14} />
+        {t('actions.restore')}
+      </DropdownMenuItem>
+    ),
+  ].filter(Boolean);
+  const archiveItem = manage && !archived && (
+    <DropdownMenuItem variant="danger" className={MENU_ITEM_CLASS} onSelect={() => void actions.archive(employee)}>
+      <Archive size={14} />
+      {t('actions.archive')}
+    </DropdownMenuItem>
+  );
+  if (items.length === 0 && !archiveItem) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
           variant="secondary"
           tone="quiet"
-          size="xs"
+          size="sm"
+          compact
           aria-label={t('actions.more')}
+          className={cn('px-1.5', triggerClassName)}
           onClick={(e) => e.stopPropagation()}
         >
-          <MoreHorizontal size={14} />
+          <MoreHorizontal size={15} />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-        {!archived && (
-          <DropdownMenuItem onSelect={() => void actions.copy(employee)}>
-            <Copy size={14} />
-            {t('actions.copy')}
-          </DropdownMenuItem>
-        )}
-        {employee.can_manage && !archived && (
-          <DropdownMenuItem onSelect={() => void actions.archive(employee)}>
-            <Archive size={14} />
-            {t('actions.archive')}
-          </DropdownMenuItem>
-        )}
-        {employee.can_manage && archived && (
-          <DropdownMenuItem onSelect={() => void actions.restore(employee)}>
-            <ArchiveRestore size={14} />
-            {t('actions.restore')}
-          </DropdownMenuItem>
-        )}
+      <DropdownMenuContent align="end" className="min-w-[160px]" onClick={(e) => e.stopPropagation()}>
+        {items}
+        {archiveItem && items.length > 0 && <DropdownMenuSeparator />}
+        {archiveItem}
       </DropdownMenuContent>
     </DropdownMenu>
   );
