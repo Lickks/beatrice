@@ -6,7 +6,18 @@
  * 评论文字可选中批注（comments/useCommentAnnotations），批注进这条讨论的回复草稿。
  * 时间线一次全取（照 Multica 不分页）。
  */
-import { CheckCircle2, ChevronDown, ChevronRight, MessageSquareReply, MoreHorizontal, SmilePlus, Star } from 'lucide-react';
+import {
+  AlarmClock,
+  Calendar,
+  CalendarClock,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  MessageSquareReply,
+  MoreHorizontal,
+  SmilePlus,
+  Star,
+} from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -24,9 +35,11 @@ import { decodeTeamError, teamApi } from '../../api';
 import { draftKeys, useCommentDraft } from '../../comments/drafts';
 import { useCommentAnnotations } from '../../comments/useCommentAnnotations';
 import { QuickActionCommentCard } from '../../quick-actions/QuickActionCommentCard';
+import { EmployeeAvatar } from '../../employees/EmployeeAvatar';
 import { describeTrigger, type Wakeup } from '../../wakeups/model';
 import { AttachmentCards } from '../attachments';
 import { useIssueCatalog } from '../catalog';
+import { PriorityIcon, StatusIcon } from '../icons';
 import { displayMentions, TeamMarkdown } from '../mentions';
 import { ActorAvatar, useStatusLabel } from '../pickers';
 import type { ActivityEntry, TeamComment, TeamIssue, TeamReaction, TeamRun, TeamSupplement, TimelineEntry } from '../types';
@@ -39,6 +52,34 @@ type CommentEntry = Extract<TimelineEntry, { type: 'comment' }>;
 function timeLabel(iso: string, locale?: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+/**
+ * 时间线头像：数字员工用员工头像（没设头像时用机器人图标），正在这个任务上运行的加绿点；人是圆形首字。
+ */
+function Avatar({ type, id, name, size, working }: { type: string; id: string; name: string; size: number; working?: boolean }) {
+  const catalog = useIssueCatalog();
+  if (type !== 'employee') {
+    return (
+      <ActorAvatar
+        name={name}
+        type={type}
+        className={size >= 24 ? 'h-6 w-6 text-xs' : undefined}
+      />
+    );
+  }
+  const avatar = catalog.employees.find((e) => e.id === id)?.avatar || 'icon:bot';
+  return (
+    <span className="relative inline-flex shrink-0" data-avatar="employee">
+      <EmployeeAvatar avatar={avatar} name={name} size={size} />
+      {working && (
+        <span
+          className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-[var(--surface-elevated)] bg-[var(--diff-add-fg)]"
+          aria-hidden
+        />
+      )}
+    </span>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -78,7 +119,8 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
       if (w) return describeTrigger(tw, w, catalog.actorName);
       // 系统规则「子任务结束时唤醒负责人」只记了当时的进度，没有 wakeup 对象
       if (d.rule !== 'child_done') return '';
-      const title = d.stage ? tw('system.title_stage', { stage: d.stage }) : tw('system.title_all');
+      // 阶段号可能是 0；进度是触发那一刻的（右栏唤醒区显示的是现在的进度）
+      const title = e.details.stage != null ? tw('system.title_stage', { stage: d.stage }) : tw('system.title_all');
       return d.total ? `${title} · ${tw('system.progress', { done: d.total, total: d.total })}` : title;
     };
     switch (e.action) {
@@ -157,14 +199,164 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
   };
 }
 
-function ActivityLine({ entry }: { entry: ActivityEntry }) {
-  const { i18n } = useTranslation('teamIssues');
+/** 同一人对同一字段的连续修改在这段时间内合并成一行（照 Multica 合并，窗口按评审放宽到 5 分钟） */
+export const COALESCE_MS = 5 * 60 * 1000;
+/** 每条都带不同对象 / 审计信息的动态不合并（照 Multica NEVER_COALESCE_ACTIONS） */
+const NEVER_COALESCE = new Set([
+  'created',
+  'workflow_handoff',
+  'run_cancelled',
+  'squad_leader_evaluated',
+  'wakeup_created',
+  'wakeup_triggered',
+  'wakeup_timed_out',
+  'wakeup_paused',
+  'duplicate_marked',
+  'duplicate_unmarked',
+  'duplicate_added',
+  'duplicate_removed',
+]);
+
+export interface ActivityRow {
+  /** 合并后的动态：时间、终值取最后一条，起点（from）取第一条 */
+  entry: ActivityEntry;
+  count: number;
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** 改了又改回去（紧急 → 低 → 紧急）：合并后起点和终点一样 */
+function netNoop(row: ActivityRow): boolean {
+  if (row.count < 2) return false;
+  const d = row.entry.details;
+  if ('from' in d && 'to' in d) return same(d.from, d.to);
+  if ('from_id' in d || 'to_id' in d) return same(d.from_id, d.to_id) && same(d.from_type, d.to_type);
+  return false;
+}
+
+/**
+ * 一段连续动态 → 显示的行：同一人同一动作、离上一次不超过 5 分钟的合并成一行（×N），
+ * 合并后终值等于起点的整行不显示。
+ */
+export function coalesceActivities(entries: ActivityEntry[]): ActivityRow[] {
+  const rows: ActivityRow[] = [];
+  for (const e of entries) {
+    const row = NEVER_COALESCE.has(e.action)
+      ? undefined
+      : rows.findLast(
+          (r) =>
+            r.entry.action === e.action &&
+            r.entry.actor_type === e.actor_type &&
+            r.entry.actor_id === e.actor_id &&
+            Math.abs(Date.parse(e.created_at) - Date.parse(r.entry.created_at)) <= COALESCE_MS,
+        );
+    if (!row) {
+      rows.push({ entry: e, count: 1 });
+      continue;
+    }
+    const first = row.entry.details;
+    const details: Record<string, unknown> = { ...e.details };
+    for (const k of ['from', 'from_id', 'from_type']) if (k in first) details[k] = first[k];
+    row.entry = { ...e, details };
+    row.count += 1;
+  }
+  return rows.filter((r) => !netNoop(r));
+}
+
+/** 动态行左边的图标：改状态 / 优先级 / 日期 / 唤醒用对应图标，其余用操作人头像（照 Multica） */
+function activityIcon(entry: ActivityEntry, catalog: ReturnType<typeof useIssueCatalog>): ReactNode {
+  const d = entry.details as Record<string, string | undefined>;
+  const status = (key?: string) => <StatusIcon status={catalog.status(key ?? '')} className="h-4 w-4" />;
+  switch (entry.action) {
+    case 'status_changed':
+      return d.to ? status(d.to) : null;
+    case 'workflow_handoff':
+      return status(d.status);
+    case 'duplicate_marked':
+      return <StatusIcon category="closed" className="h-4 w-4" />;
+    case 'priority_changed':
+      return d.to ? <PriorityIcon priority={d.to} className="h-4 w-4" /> : null;
+    case 'start_date_changed':
+      return <CalendarClock className="h-4 w-4 text-[var(--text-secondary)]" />;
+    case 'due_date_changed':
+      return <Calendar className="h-4 w-4 text-[var(--text-secondary)]" />;
+    default:
+      if (entry.action.startsWith('wakeup_')) return <AlarmClock className="h-4 w-4 text-[var(--text-secondary)]" />;
+      return null;
+  }
+}
+
+function ActivityLine({ row }: { row: ActivityRow }) {
+  const { t, i18n } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
   const sentence = useActivitySentence();
+  const { entry, count } = row;
+  const name = entry.actor_type === 'system' ? t('activity.system') : catalog.actorName(entry.actor_type, entry.actor_id);
   return (
-    <div className="flex items-center gap-2 py-1 pl-1 text-xs text-[var(--text-secondary)]" data-activity={entry.action}>
-      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text-tertiary)]" aria-hidden />
+    <div className="flex items-center gap-2 py-1 text-13 text-[var(--text-secondary)]" data-activity={entry.action}>
+      <span className="flex w-4 shrink-0 justify-center">
+        {activityIcon(entry, catalog) ?? <Avatar type={entry.actor_type} id={entry.actor_id} name={name} size={16} />}
+      </span>
       <span className="min-w-0 flex-1">{sentence(entry)}</span>
-      <span className="shrink-0 text-[var(--text-secondary)]">{timeLabel(entry.created_at, i18n.language)}</span>
+      {count > 1 && (
+        <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1.5 text-xs font-medium tabular-nums" data-coalesced={count}>
+          {t('activity.coalesced', { count })}
+        </span>
+      )}
+      <span className="shrink-0" title={new Date(entry.created_at).toLocaleString(i18n.language)}>
+        {timeLabel(entry.created_at, i18n.language)}
+      </span>
+    </div>
+  );
+}
+
+/** 最后一段动态展开时最多直接显示这么多行，更早的收在「展开更早 N 条动态」后面（照 Multica） */
+const LAST_BLOCK_VISIBLE = 8;
+
+/**
+ * 两条评论之间的一段动态（照 Multica ActivityBlock）：两行以上时默认折成一行「› N 条动态」，
+ * 最后一段默认展开（回答「刚刚发生了什么」）。
+ */
+function ActivityBlock({
+  rows,
+  expanded,
+  onToggle,
+  trailing,
+}: {
+  rows: ActivityRow[];
+  expanded: boolean;
+  onToggle: () => void;
+  trailing: boolean;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const [showOlder, setShowOlder] = useState(false);
+  const toggleClass = 'flex items-center gap-1.5 py-1 text-13 text-[var(--text-secondary)] hover:text-[var(--text-primary)]';
+  if (rows.length === 1) return <ActivityLine row={rows[0]} />;
+  if (!expanded) {
+    return (
+      <button type="button" aria-expanded={false} className={toggleClass} onClick={onToggle} data-activity-block>
+        <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+        {t('activity.count', { count: rows.length })}
+      </button>
+    );
+  }
+  const hidden = trailing && !showOlder ? Math.max(0, rows.length - LAST_BLOCK_VISIBLE) : 0;
+  return (
+    <div data-activity-block>
+      {hidden > 0 ? (
+        <button type="button" className={toggleClass} onClick={() => setShowOlder(true)}>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+          {t('activity.showOlder', { count: hidden })}
+        </button>
+      ) : (
+        <button type="button" aria-expanded className={toggleClass} onClick={onToggle}>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+          {t('activity.count', { count: rows.length })}
+        </button>
+      )}
+      {rows.slice(hidden).map((r) => (
+        <ActivityLine key={r.entry.id} row={r} />
+      ))}
     </div>
   );
 }
@@ -260,12 +452,15 @@ function CommentCard({
   comment,
   root,
   supplement,
+  working,
   onReply,
   onChanged,
 }: {
   comment: TeamComment;
   root: TeamComment;
   supplement?: TeamSupplement;
+  /** 作者是数字员工、且正在这个任务上运行（头像加绿点） */
+  working?: boolean;
   onReply?: () => void;
   onChanged: () => void;
 }) {
@@ -310,65 +505,59 @@ function CommentCard({
     );
   }
   return (
-    <div className="group py-1.5" data-comment-id={comment.id}>
-      <div className="flex items-center gap-2 text-xs">
+    <div className="group py-2" data-comment-id={comment.id}>
+      {/* 头部照 Multica：头像 + 作者 + 时间，右边「…」常驻，回复 / 表情悬停出现 */}
+      <div className="flex min-w-0 items-center gap-2 text-xs">
         {long && (
           <button
             type="button"
             aria-expanded={open}
             aria-label={open ? t('comment.collapseComment') : t('comment.expandComment')}
             title={open ? t('comment.collapseComment') : t('comment.expandComment')}
-            className="rounded p-0.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+            className="-ml-1 rounded p-0.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
             onClick={() => setOpen((v) => !v)}
           >
-            <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-90')} />
+            <ChevronRight className={cn('h-4 w-4 transition-transform', open && 'rotate-90')} />
           </button>
         )}
-        <ActorAvatar name={name} type={comment.author_type} className="h-5 w-5" />
-        <span className="shrink-0 font-medium text-[var(--text-primary)]">{name}</span>
+        <Avatar type={comment.author_type} id={comment.author_id} name={name} size={24} working={working} />
+        <span className="min-w-0 truncate text-sm font-medium text-[var(--text-primary)]">{name}</span>
         {comment.type === 'progress_update' && (
-          <span className="rounded bg-[var(--surface-chip)] px-1 text-[var(--text-secondary)]">{t('comment.progress')}</span>
+          <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1 text-[var(--text-secondary)]">{t('comment.progress')}</span>
         )}
         {isConclusion && (
-          <span className="flex items-center gap-0.5 text-[var(--text-secondary)]">
+          <span className="flex shrink-0 items-center gap-0.5 text-[var(--text-secondary)]">
             <Star className="h-3 w-3" />
             {t('comment.conclusion')}
           </span>
         )}
-        <span className="shrink-0 text-[var(--text-secondary)]">{timeLabel(comment.created_at, i18n.language)}</span>
+        <span className="shrink-0 text-[var(--text-secondary)]" title={new Date(comment.created_at).toLocaleString(i18n.language)}>
+          {timeLabel(comment.created_at, i18n.language)}
+        </span>
         {comment.updated_at !== comment.created_at && comment.revision > 1 && (
           <span className="shrink-0 text-[var(--text-secondary)]">{t('comment.edited')}</span>
         )}
-        {open ? (
-          <span className="flex-1" />
-        ) : (
-          <button
-            type="button"
-            className="min-w-0 flex-1 truncate text-left text-[var(--text-secondary)]"
-            onClick={() => setOpen(true)}
-            data-comment-preview={comment.id}
-          >
-            {previewText(comment.content)}
-          </button>
-        )}
-        <span className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-          {onReply && (
-            <button type="button" aria-label={t('comment.reply')} title={t('comment.reply')} className="rounded p-1 hover:bg-[var(--surface-hover)]" onClick={onReply}>
-              <MessageSquareReply className="h-3.5 w-3.5" />
-            </button>
-          )}
-          <EmojiPicker
-            onPick={(e) => void react(e, comment.reactions.some((r) => r.emoji === e && r.actor_id === me?.user_id))}
-            trigger={
-              <button type="button" aria-label={t('comment.react')} className="rounded p-1 hover:bg-[var(--surface-hover)]">
-                <SmilePlus className="h-3.5 w-3.5" />
+        <span className="flex-1" />
+        <span className="flex shrink-0 items-center gap-0.5 text-[var(--text-secondary)]">
+          <span className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+            {onReply && (
+              <button type="button" aria-label={t('comment.reply')} title={t('comment.reply')} className="rounded p-1 hover:bg-[var(--surface-hover)]" onClick={onReply}>
+                <MessageSquareReply className="h-3.5 w-3.5" />
               </button>
-            }
-          />
+            )}
+            <EmojiPicker
+              onPick={(e) => void react(e, comment.reactions.some((r) => r.emoji === e && r.actor_id === me?.user_id))}
+              trigger={
+                <button type="button" aria-label={t('comment.react')} className="rounded p-1 hover:bg-[var(--surface-hover)]">
+                  <SmilePlus className="h-3.5 w-3.5" />
+                </button>
+              }
+            />
+          </span>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button type="button" aria-label={t('comment.more')} className="rounded p-1 hover:bg-[var(--surface-hover)]">
-                <MoreHorizontal className="h-3.5 w-3.5" />
+                <MoreHorizontal className="h-4 w-4" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="z-[10001]">
@@ -420,7 +609,7 @@ function CommentCard({
           </DropdownMenu>
         </span>
       </div>
-      <div className="pl-7">
+      <div className="pl-8">
         {editing ? (
           <div className="mt-1 flex flex-col gap-1">
             <textarea
@@ -449,11 +638,28 @@ function CommentCard({
             </div>
           </div>
         ) : (
-          open && (
-            <div data-comment-content={comment.id}>
-              <TeamMarkdown content={comment.content} />
-            </div>
-          )
+          <>
+            {open ? (
+              // 正文和 Solo 消息正文同一档字号（TeamMarkdown 自带 text-sm，这里覆盖它的外层）
+              <div data-comment-content={comment.id} className="mt-0.5 text-[var(--text-primary)] [&>div]:text-15 [&>div]:leading-[1.6]">
+                <TeamMarkdown content={comment.content} />
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="mt-0.5 block w-full text-left text-15 leading-[1.6] text-[var(--text-secondary)]"
+                onClick={() => setOpen(true)}
+              >
+                <span className="line-clamp-2" data-comment-preview={comment.id}>
+                  {previewText(comment.content)}
+                </span>
+                <span className="mt-1 inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]">
+                  {t('comment.expandFull')}
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </span>
+              </button>
+            )}
+          </>
         )}
         <AttachmentCards attachments={comment.attachments} />
         <Reactions reactions={comment.reactions} meId={me?.user_id} onToggle={(e, mine) => void react(e, mine)} />
@@ -474,6 +680,7 @@ function Thread({
   replies,
   issue,
   runs,
+  working,
   supplements,
   onChanged,
 }: {
@@ -481,6 +688,8 @@ function Thread({
   replies: TeamComment[];
   issue: TeamIssue;
   runs: TeamRun[];
+  /** 正在这个任务上运行的数字员工 id */
+  working: Set<string>;
   supplements: Record<string, TeamSupplement>;
   onChanged: () => void;
 }) {
@@ -515,6 +724,7 @@ function Thread({
         comment={c}
         root={root}
         supplement={supplements[c.id]}
+        working={c.author_type === 'employee' && working.has(c.author_id)}
         onReply={() => setReplying(true)}
         onChanged={onChanged}
       />
@@ -524,10 +734,9 @@ function Thread({
       ref={annotate.cardRef}
       {...annotate.captureProps}
       className={cn(
-        'my-2',
-        // 快捷操作卡片自带边框
-        !root.quick_action_id && 'rounded-lg border border-[var(--border-default)] px-3 py-1',
-        resolved && 'bg-[var(--surface-hover-soft)]',
+        'my-3',
+        // 和 Solo 用户气泡同一个不透明表面（开壁纸也读得清）；快捷操作卡片自带边框
+        !root.quick_action_id && 'rounded-xl border border-[var(--msg-user-border)] bg-[var(--msg-user-bg)] px-4 py-1',
       )}
       data-thread={root.id}
       data-resolved={resolved || undefined}
@@ -539,11 +748,14 @@ function Thread({
         </div>
       )}
       {card(root)}
-      {replies.length > 0 && <div className="ml-7 border-l border-[var(--border-default)] pl-3">{shown.map(card)}</div>}
+      {/* 回复缩进到正文起点，条与条之间一道分隔线 */}
+      {shown.length > 0 && (
+        <div className="ml-8 divide-y divide-[var(--border-default)] border-t border-[var(--border-default)]">{shown.map(card)}</div>
+      )}
       {hidden > 0 && (
         <button
           type="button"
-          className="ml-7 flex items-center gap-1 py-1 text-xs text-[var(--text-secondary)] hover:underline"
+          className="ml-8 flex items-center gap-1 py-1 text-xs text-[var(--text-secondary)] hover:underline"
           onClick={() => setExpanded(true)}
         >
           <ChevronRight className="h-3 w-3" />
@@ -551,13 +763,13 @@ function Thread({
         </button>
       )}
       {resolved && expanded && (
-        <button type="button" className="ml-7 flex items-center gap-1 py-1 text-xs text-[var(--text-secondary)] hover:underline" onClick={() => setExpanded(false)}>
+        <button type="button" className="ml-8 flex items-center gap-1 py-1 text-xs text-[var(--text-secondary)] hover:underline" onClick={() => setExpanded(false)}>
           <ChevronDown className="h-3 w-3" />
           {t('comment.collapse')}
         </button>
       )}
       {replying ? (
-        <div className="ml-7 pb-2">
+        <div className="ml-8 pb-2">
           <CommentComposer
             issue={issue}
             runs={runs}
@@ -575,7 +787,7 @@ function Thread({
         !root.deleted_at && (
           <button
             type="button"
-            className="ml-7 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            className="ml-8 py-1.5 text-13 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             onClick={() => setReplying(true)}
           >
             {t('comment.replyPlaceholder')}
@@ -585,6 +797,28 @@ function Thread({
       {annotate.popup}
     </article>
   );
+}
+
+type Block = { kind: 'activities'; id: string; rows: ActivityRow[] } | { kind: 'thread'; root: CommentEntry };
+
+/** 时间线 → 段：评论线程各自一段，两条评论之间的动态合成一段（回复在线程里，不打断动态段） */
+export function timelineBlocks(entries: TimelineEntry[]): Block[] {
+  const blocks: Block[] = [];
+  let run: ActivityEntry[] = [];
+  const flush = () => {
+    const rows = coalesceActivities(run);
+    if (rows.length) blocks.push({ kind: 'activities', id: run[0].id, rows });
+    run = [];
+  };
+  for (const e of mergeHandoffs(entries)) {
+    if (e.type === 'activity') run.push(e);
+    else if (e.id === e.thread_root_id) {
+      flush();
+      blocks.push({ kind: 'thread', root: e });
+    }
+  }
+  flush();
+  return blocks;
 }
 
 export function Timeline({
@@ -600,23 +834,38 @@ export function Timeline({
   supplements: Record<string, TeamSupplement>;
   onChanged: () => void;
 }) {
-  const comments = entries.filter((e): e is CommentEntry => e.type === 'comment');
+  /** 用户点过的动态段：id → 展开 / 收起（没点过的按默认：最后一段展开，其余收起） */
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const replies = new Map<string, TeamComment[]>();
-  for (const c of comments) {
-    if (c.id !== c.thread_root_id) replies.set(c.thread_root_id, [...(replies.get(c.thread_root_id) ?? []), c]);
+  for (const c of entries) {
+    if (c.type === 'comment' && c.id !== c.thread_root_id) replies.set(c.thread_root_id, [...(replies.get(c.thread_root_id) ?? []), c]);
   }
+  const blocks = useMemo(() => timelineBlocks(entries), [entries]);
+  const lastActivities = blocks.findLast((b) => b.kind === 'activities')?.id;
+  const working = useMemo(() => new Set(runs.filter((r) => r.status === 'running').map((r) => r.employee_id)), [runs]);
   return (
     <div role="feed">
-      {mergeHandoffs(entries).map((e) => {
-        if (e.type === 'activity') return <ActivityLine key={e.id} entry={e} />;
-        if (e.id !== e.thread_root_id) return null;
+      {blocks.map((b) => {
+        if (b.kind === 'activities') {
+          const expanded = toggled[b.id] ?? b.id === lastActivities;
+          return (
+            <ActivityBlock
+              key={b.id}
+              rows={b.rows}
+              expanded={expanded}
+              trailing={b.id === lastActivities}
+              onToggle={() => setToggled((m) => ({ ...m, [b.id]: !expanded }))}
+            />
+          );
+        }
         return (
           <Thread
-            key={e.id}
-            root={e}
-            replies={replies.get(e.id) ?? []}
+            key={b.root.id}
+            root={b.root}
+            replies={replies.get(b.root.id) ?? []}
             issue={issue}
             runs={runs}
+            working={working}
             supplements={supplements}
             onChanged={onChanged}
           />

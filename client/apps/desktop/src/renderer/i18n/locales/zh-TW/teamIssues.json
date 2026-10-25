@@ -217,7 +217,10 @@
     "duplicateUnmarkedTo": "{{who}} 取消了這個任務對 {{identifier}} 的重複標記，並移至「{{status}}」",
     "duplicateUnmarkedDeleted": "移除了重複標記，{{identifier}} 已被刪除",
     "duplicateAdded": "{{who}} 把 {{identifier}} 標記為這個任務的重複",
-    "duplicateRemoved": "{{who}} 取消了 {{identifier}} 對這個任務的重複標記"
+    "duplicateRemoved": "{{who}} 取消了 {{identifier}} 對這個任務的重複標記",
+    "count": "{{count}} 條動態",
+    "showOlder": "展開更早 {{count}} 條動態",
+    "coalesced": "×{{count}}"
   },
   "comment": {
     "placeholder": "寫評論…（@ 提及，Ctrl+Enter 發送）",
@@ -240,15 +243,33 @@
     "showReplies": "展開其餘 {{count}} 條回復",
     "collapse": "收起",
     "expandComment": "展開評論",
-    "collapseComment": "收起評論"
+    "collapseComment": "收起評論",
+    "expandFull": "展開全文"
   },
   "mention": {
     "label": "提及",
-    "all": "通知所有成員"
+    "all": "通知所有成員",
+    "kind": {
+      "member": "成員",
+      "employee": "數位員工",
+      "squad": "小隊"
+    }
   },
   "preview": {
     "label": "觸發預覽",
-    "willStart": "將開始工作："
+    "willStartOne": "{{name}} 送出後開始工作",
+    "willStartMany": "送出後 {{count}} 個數位員工開始工作",
+    "noneStart": "送出後不叫醒數位員工",
+    "title": "送出後開始工作",
+    "hint": "取消勾選的這次不叫醒",
+    "blockedTitle": "不會開始",
+    "source": {
+      "issue_assignee": "任務負責人",
+      "mention": "被 @",
+      "mention_squad_leader": "小隊被 @，由隊長接",
+      "thread_parent": "回覆它的評論",
+      "conversation_continuation": "接著之前的對話"
+    }
   },
   "outcome": {
     "label": "觸發結果",
