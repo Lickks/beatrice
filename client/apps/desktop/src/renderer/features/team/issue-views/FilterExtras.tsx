@@ -298,24 +298,36 @@ export function WorkingToggle({
 }) {
   const { t } = useTranslation('teamIssueViews');
   const busy = employees.length > 0;
+  const text = busy ? t('filter.workingCount', { count: employees.length }) : t('filter.workingIdle');
   return (
     <button
       type="button"
       aria-pressed={on}
-      title={busy ? employees.map((e) => e.name).join('、') : undefined}
+      aria-label={`${text}，${t('filter.workingHint')}`}
+      title={busy ? employees.map((e) => e.name).join('、') : t('filter.workingHint')}
       onClick={() => onChange(!on)}
     >
-      <span className={cn(chipClass(on), busy && !on && 'border-solid')}>
+      {/* 有人在跑：Solo「运行中」的橙色和呼吸点；没人时置灰，仍可点来筛 */}
+      <span
+        className={cn(
+          chipClass(on),
+          busy && !on && 'border-solid font-medium text-[var(--warning-accent)]',
+          !busy && !on && 'border-transparent text-[var(--text-tertiary)]',
+        )}
+      >
         {busy ? (
-          <span className="flex -space-x-1" aria-hidden>
-            {employees.slice(0, 3).map((e) => (
-              <ActorAvatar key={e.id} name={e.name} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
-            ))}
-          </span>
+          <>
+            <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
+            <span className="flex -space-x-1" aria-hidden>
+              {employees.slice(0, 3).map((e) => (
+                <ActorAvatar key={e.id} name={e.name} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
+              ))}
+            </span>
+          </>
         ) : (
           <Bot className="h-3 w-3" />
         )}
-        {busy ? t('filter.workingCount', { count: employees.length }) : t('filter.working')}
+        {text}
       </span>
     </button>
   );

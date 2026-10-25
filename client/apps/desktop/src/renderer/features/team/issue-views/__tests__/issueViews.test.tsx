@@ -99,7 +99,7 @@ import { issueQuery } from '../../issues/useIssues';
 import { IssuesView } from '../../issues/IssuesView';
 import type { TeamIssue } from '../../issues/types';
 import { BatchToolbar } from '../BatchToolbar';
-import { FilterChipsBar } from '../FilterExtras';
+import { FilterChipsBar, WorkingToggle } from '../FilterExtras';
 import { ganttBars, ticks, dayNumber } from '../IssueGanttView';
 import { buildLanes } from '../IssueSwimlaneView';
 import { groupColumns, IssueBoardView, IssueListView } from '../../issues/IssueViews';
@@ -417,6 +417,23 @@ describe('IssueListView', () => {
   });
 });
 
+describe('WorkingToggle', () => {
+  it('greys out with a 0 when nobody works, stays clickable; turns the running orange with a breathing dot when someone does', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<WorkingToggle on={false} onChange={onChange} />);
+    const button = screen.getByRole('button');
+    expect(button.textContent).toBe('filter.workingIdle');
+    expect(button.getAttribute('aria-label')).toContain('filter.workingHint');
+    expect(button.innerHTML).toContain('text-[var(--text-tertiary)]');
+    fireEvent.click(button);
+    expect(onChange).toHaveBeenCalledWith(true);
+    rerender(<WorkingToggle on={false} onChange={onChange} employees={[{ id: 'e1', name: 'Bot' }]} />);
+    expect(button.textContent).toBe('Bfilter.workingCount');
+    expect(button.querySelector('.session-status-breathing')).not.toBeNull();
+    expect(button.innerHTML).toContain('text-[var(--warning-accent)]');
+  });
+});
+
 describe('IssueBoardView cards', () => {
   it('shows who works on it with their avatar, the assignee name at the bottom, and the project only when asked', () => {
     const busy = issue('a', { assignee_type: 'member', assignee_id: 'u1', project_id: 'pr1' });
@@ -433,6 +450,8 @@ describe('IssueBoardView cards', () => {
     const badge = card.querySelector('[data-testid="working-badge"]') as HTMLElement;
     expect(badge.getAttribute('title')).toBe('working.who');
     expect(badge.textContent).toBe('Bworking.badge');
+    expect(badge.className).toContain('warning-accent');
+    expect(badge.querySelector('.session-status-breathing')).not.toBeNull();
     expect(card.textContent).toContain('Alice');
     expect(card.textContent).not.toContain('Apollo');
     rerender(

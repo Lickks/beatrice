@@ -82,13 +82,16 @@ function CustomProps({ issue, display }: { issue: TeamIssue; display: CardDispla
   );
 }
 
-/** 「工作中」小标（照 Multica issue-agent-activity-indicator）：有数字员工正在跑这条任务时显示执行者头像 + 「工作中」 */
+/**
+ * 「工作中」小标（照 Multica issue-agent-activity-indicator）：有数字员工正在跑这条任务时显示执行者头像 + 「工作中」。
+ * 颜色和呼吸动效用 Solo 侧栏「运行中」那一套（--warning-accent + session-status-breathing），扫一眼就能认出来。
+ */
 function WorkingBadge({ names }: { names?: string[] }) {
   const { t } = useTranslation('teamIssueViews');
   if (!names?.length) return null;
   return (
     <span
-      className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--text-secondary)]"
+      className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--warning-accent)]"
       title={t('working.who', { names: names.join('、') })}
       data-testid="working-badge"
     >
@@ -97,7 +100,8 @@ function WorkingBadge({ names }: { names?: string[] }) {
           <ActorAvatar key={n} name={n} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
         ))}
       </span>
-      <span className="animate-pulse">{t('working.badge')}</span>
+      <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
+      {t('working.badge')}
     </span>
   );
 }
