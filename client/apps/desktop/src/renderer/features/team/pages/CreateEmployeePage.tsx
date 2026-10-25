@@ -29,7 +29,7 @@ import {
   type EmployeeError,
 } from '../employees/EmployeeForm';
 import { EMPTY_DRAFT, draftPayload, employeeApi, type EmployeeDraft, type Engine } from '../employees/types';
-import { useNameTaken, useSpaceMembers } from '../employees/useEmployees';
+import { sameName, useNameTaken, useSpaceMembers } from '../employees/useEmployees';
 import { teamPath, useTeamSpaceId } from '../nav';
 
 type Step = 'choose' | 'ai' | 'form';
@@ -48,7 +48,7 @@ export function CreateEmployeePage() {
   /** 服务端说重名的那个名字（本地列表里看不到的员工也可能撞名） */
   const [serverTaken, setServerTaken] = useState('');
   const nameRef = useRef<HTMLInputElement>(null);
-  const nameTaken = useNameTaken(spaceId, draft.name) || (!!serverTaken && serverTaken === draft.name.trim());
+  const nameTaken = useNameTaken(spaceId, draft.name) || (!!serverTaken && sameName(serverTaken, draft.name));
   const fail = (e: unknown) => setError(employeeError(t, e));
 
   // 从小队详情的「新建数字员工」进来时带 ?squad=：建好直接入队并回到小队（照 Multica Create Agent）

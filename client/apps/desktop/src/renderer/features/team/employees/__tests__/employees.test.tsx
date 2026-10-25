@@ -255,7 +255,7 @@ describe('EmployeesPage', () => {
     fireEvent.click(await screen.findByText('create.blank'));
     const name = screen.getByLabelText('form.name') as HTMLInputElement;
     const submit = screen.getByRole('button', { name: 'create.submit' }) as HTMLButtonElement;
-    fireEvent.change(name, { target: { value: 'Taken ' } });
+    fireEvent.change(name, { target: { value: ' TAKEN ' } });
     expect(await screen.findByText('form.nameTaken')).toBeTruthy();
     expect(name.getAttribute('aria-invalid')).toBe('true');
     expect(screen.getByText('create.nameTaken')).toBeTruthy();

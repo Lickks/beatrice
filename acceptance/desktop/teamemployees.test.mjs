@@ -522,3 +522,18 @@ test(acc.case('D-340', '名称和团队空间里已有的数字员工（含已�
   assert.equal(await page.getByRole('button', { name: '保存', exact: true }).last().isDisabled(), true, '改名重名时还能保存');
   assert.equal((await must('GET', `/team/v1/employees/${other.id}`, { token: me.token })).name, other.name, '重名的名字被存上了');
 });
+
+test(acc.case('D-346', '名称只差大小写、首尾空格也算重名，输入时当场标红'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const old = await createEmployee(me.token, space.id);
+
+  await openEmployees(space);
+  await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  await press(page.getByText('从空白开始', { exact: true }));
+  const nameInput = page.getByLabel('名称', { exact: true });
+  await nameInput.fill(` ${old.name.toUpperCase()} `);
+  await seen(page.getByText(`这个团队空间里已经有叫「${old.name.toUpperCase()}」的数字员工了，换个名字吧。`, { exact: true }), '大写名字没有当场提示重名');
+  assert.equal(await page.getByRole('button', { name: '创建', exact: true }).isDisabled(), true, '大写重名时还能点创建');
+  await press(page.getByRole('button', { name: '取消', exact: true }));
+});
