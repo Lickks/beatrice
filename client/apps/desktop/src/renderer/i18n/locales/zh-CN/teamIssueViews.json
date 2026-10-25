@@ -61,7 +61,9 @@
       "project": "项目"
     },
     "hierarchy": "层级",
-    "hierarchyHint": "子任务缩进显示在父任务下面"
+    "hierarchyHint": "子任务缩进显示在父任务下面",
+    "rowProperties": "行内显示",
+    "shownStatuses": "显示的状态"
   },
   "card": {
     "priority": "优先级",
@@ -156,5 +158,9 @@
     "add": "在「{{name}}」里新建任务",
     "menu": "「{{name}}」列操作",
     "hide": "隐藏此列"
+  },
+  "hidden": {
+    "count_other": "已隐藏 {{count}} 条「{{names}}」的任务",
+    "show": "取消隐藏"
   }
 }

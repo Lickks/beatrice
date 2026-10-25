@@ -109,6 +109,8 @@ export interface ViewConfig {
   /** 表格里子任务缩进在父任务下面（父任务也在结果里时） */
   table_hierarchy: boolean;
   card: Record<CardProp, boolean>;
+  /** 卡片属性默认值的版本：2 起「项目」默认不显示（照 Multica），旧配置读进来时把项目关掉 */
+  card_version: number;
   /** 卡片上显示值的自定义属性 */
   card_property_ids: string[];
   show_sub_issues: boolean;
@@ -135,10 +137,11 @@ export const DEFAULT_CONFIG: ViewConfig = {
     assignee: true,
     startDate: false,
     dueDate: true,
-    project: true,
+    project: false,
     labels: false,
     childProgress: true,
   },
+  card_version: 2,
   card_property_ids: [],
   show_sub_issues: true,
   // 照 Multica DEFAULT_HIDDEN_STATUSES：已取消默认不占一列
@@ -192,7 +195,9 @@ export function normalizeConfig(raw: unknown): ViewConfig {
     ),
     table_grouping: keyed<TableGrouping>(c.table_grouping, TABLE_GROUPINGS, 'none'),
     table_hierarchy: c.table_hierarchy !== false,
-    card: { ...DEFAULT_CONFIG.card, ...(c.card ?? {}) },
+    // 版本 1 的「项目」是默认开着的，没人特意选过：按新默认关掉
+    card: { ...DEFAULT_CONFIG.card, ...(c.card ?? {}), ...(c.card_version === 2 ? {} : { project: false }) },
+    card_version: 2,
     card_property_ids: Array.isArray(c.card_property_ids) ? c.card_property_ids : [],
     show_sub_issues: c.show_sub_issues !== false,
     hidden_statuses: Array.isArray(c.hidden_statuses)

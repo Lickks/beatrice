@@ -61,7 +61,9 @@
       "project": "プロジェクト"
     },
     "hierarchy": "階層",
-    "hierarchyHint": "サブタスクを親タスクの下にインデント表示"
+    "hierarchyHint": "サブタスクを親タスクの下にインデント表示",
+    "rowProperties": "Show in rows",
+    "shownStatuses": "Statuses shown"
   },
   "card": {
     "priority": "Priority",
@@ -157,5 +159,10 @@
     "add": "New issue in “{{name}}”",
     "menu": "“{{name}}” column actions",
     "hide": "Hide column"
+  },
+  "hidden": {
+    "count_one": "{{count}} issue in “{{names}}” hidden",
+    "count_other": "{{count}} issues in “{{names}}” hidden",
+    "show": "Unhide"
   }
 }

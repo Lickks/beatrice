@@ -161,6 +161,9 @@ describe('viewConfig', () => {
       labels: true,
       priority: true,
     });
+    // 旧版存下的「项目」默认开着：按新默认关掉；新版存的照用户选的
+    expect(normalizeConfig({ card: { project: true } }).card.project).toBe(false);
+    expect(normalizeConfig({ card: { project: true }, card_version: 2 }).card.project).toBe(true);
   });
 
   it('turns the config into list query filters', () => {
@@ -415,20 +418,39 @@ describe('IssueListView', () => {
 });
 
 describe('IssueBoardView cards', () => {
-  it('shows who works on it, the assignee name at the bottom, and the project only across projects', () => {
+  it('shows who works on it with their avatar, the assignee name at the bottom, and the project only when asked', () => {
     const busy = issue('a', { assignee_type: 'member', assignee_id: 'u1', project_id: 'pr1' });
-    const props = { onOpen: () => {}, onMove: () => {}, reorderable: false, display: { card: { assignee: true, project: true } } };
+    const props = { onOpen: () => {}, onMove: () => {}, reorderable: false };
     const { rerender } = render(
-      <IssueBoardView {...props} issues={[busy, issue('b', { project_id: 'pr1' })]} marks={{ working: new Map([['a', ['Bot']]]) }} />,
+      <IssueBoardView
+        {...props}
+        issues={[busy, issue('b', { project_id: 'pr1' })]}
+        display={{ card: { assignee: true, project: false } }}
+        marks={{ working: new Map([['a', ['Bot']]]) }}
+      />,
     );
     const card = document.querySelector('[data-issue-id="a"]') as HTMLElement;
-    expect(card.querySelector('[data-testid="working-badge"]')?.getAttribute('title')).toBe('working.who');
+    const badge = card.querySelector('[data-testid="working-badge"]') as HTMLElement;
+    expect(badge.getAttribute('title')).toBe('working.who');
+    expect(badge.textContent).toBe('Bworking.badge');
     expect(card.textContent).toContain('Alice');
     expect(card.textContent).not.toContain('Apollo');
-    rerender(<IssueBoardView {...props} issues={[busy, issue('b')]} marks={{ selected: new Set(['a']) }} />);
+    rerender(
+      <IssueBoardView {...props} issues={[busy]} display={{ card: { assignee: true, project: true } }} marks={{ selected: new Set(['a']) }} />,
+    );
     expect(card.textContent).toContain('Apollo');
     expect(card.querySelector('[data-testid="working-badge"]')).toBeNull();
     expect(card.getAttribute('data-selected')).toBe('true');
+    // 按项目分列时卡片上不再重复项目
+    rerender(<IssueBoardView {...props} issues={[busy]} grouping="project" display={{ card: { project: true } }} />);
+    expect((document.querySelector('[data-issue-id="a"]') as HTMLElement).textContent).not.toContain('Apollo');
+  });
+
+  it('tints the started columns except blocked', () => {
+    render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} />);
+    const tinted = (key: string) => (document.querySelector(`section[data-status="${key}"]`) as HTMLElement).className.includes('warning-accent');
+    expect(tinted('in_progress')).toBe(true);
+    expect(tinted('todo')).toBe(false);
   });
 
   it('keeps empty columns with "+" and hides a status column from its menu', () => {
@@ -686,6 +708,23 @@ describe('IssuesView list groups and empty state', () => {
     await screen.findByText('batch.selected');
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByText('batch.selected')).toBeNull());
+  });
+
+  it('counts only what is shown and offers to unhide the hidden cancelled issues', async () => {
+    get.mockResolvedValue({ issues: [issue('a'), issue('c', { status: 'cancelled', status_category: 'closed' })], total: 2 });
+    const onTotal = vi.fn();
+    render(
+      <MemoryRouter>
+        <IssuesView spaceId="s-hidden" onTotal={onTotal} />
+      </MemoryRouter>,
+    );
+    await screen.findByText('title a');
+    expect(screen.queryByText('title c')).toBeNull();
+    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(1, false));
+    fireEvent.click(screen.getByText('hidden.show'));
+    await screen.findByText('title c');
+    await waitFor(() => expect(onTotal).toHaveBeenLastCalledWith(2, false));
+    expect(screen.queryByText('hidden.show')).toBeNull();
   });
 
   it('shows the given empty state only when there are no issues and no filters', async () => {

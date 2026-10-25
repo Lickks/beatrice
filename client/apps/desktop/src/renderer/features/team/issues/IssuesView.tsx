@@ -1,10 +1,10 @@
 /**
- * 任务页主体：视图条（保存的视图）、范围页签、筛选（含自定义属性 / 日期 / 在工作；窗口窄时属性筛选收进「筛选」）、
- * 筛选条、显示设置（分组、排序、卡片属性等）、列表 / 看板 / 表格 / 泳道 / 甘特切换 + 视图本身 + 多选批量操作。
+ * 任务页主体：一行工具栏（保存的视图页签、范围页签、常用筛选 + 「筛选」浮层里的次要维度、在工作、搜索；右边保存视图、显示、视图切换）、
+ * 筛选条、视图本身（列表 / 看板 / 表格 / 泳道 / 甘特）、被隐藏状态的提示、多选批量操作。
  * 任务页、我的任务、项目详情共用（项目详情传 fixed={{ project: [id] }}；只有任务页传 savedViews 开视图条）。
  * 显示配置见 issue-views/viewConfig.ts，存 localStorage；选中保存的视图时以视图的配置为准、改了可再保存。
  */
-import { ChartGantt, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, SearchX, Table2 } from 'lucide-react';
+import { ChartGantt, ChevronDown, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, SearchX, Table2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -21,7 +21,7 @@ import { DateFilterMenu, FilterChipsBar, PropertyFilterMenu, WorkingToggle } fro
 import { IssueGanttView } from '../issue-views/IssueGanttView';
 import { IssueSwimlaneView } from '../issue-views/IssueSwimlaneView';
 import { IssueTableView } from '../issue-views/IssueTableView';
-import { ManageViewsDialog, type SavedView, useSavedViews, ViewBar } from '../issue-views/SavedViews';
+import { ManageViewsDialog, type SavedView, useSavedViews, ViewActions, ViewTabs } from '../issue-views/SavedViews';
 import {
   activeDimensions,
   configToFilters,
@@ -50,15 +50,16 @@ import { type IssueFilters, type MyIssuesScope, useIssues, useWorkingRuns } from
 const MODE_ICONS: Record<ViewMode, typeof List> = { list: List, board: KanbanSquare, table: Table2, swimlane: Rows3, gantt: ChartGantt };
 
 /** 工具栏上的一个筛选维度：生效时换成实底（具体值在下面的筛选条里看、清） */
-function FilterButton({ label, active }: { label: string; active: boolean }) {
+function FilterButton({ label, active, menu = false }: { label: string; active: boolean; menu?: boolean }) {
   return (
     <span
       className={cn(
-        'inline-flex h-7 items-center rounded-md px-2 text-xs',
+        'inline-flex h-7 items-center gap-0.5 rounded-md px-2 text-xs',
         active ? 'bg-[var(--surface-chip)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
       )}
     >
       {label}
+      {menu && <ChevronDown className="h-3 w-3 text-[var(--text-tertiary)]" aria-hidden />}
     </span>
   );
 }
@@ -109,8 +110,11 @@ export function IssuesView({
   empty?: ReactNode;
   /** 给了就在列表组标题、看板列头放「+」，空状态带「新建任务」：在那一组里新建（预填组的值） */
   onCreate?: (defaults: Record<string, unknown>) => void;
-  /** 给了就把任务总数交给页面显示在标题旁，工具栏不再显示 */
-  onTotal?: (total: number) => void;
+  /**
+   * 给了就把条数交给页面显示在标题旁（工具栏不再显示）：是当前视图实际显示的条数，不含被隐藏的状态；
+   * `empty` 为 true 时页面正显示带「新建任务」的空状态，页头的新建按钮可以收起
+   */
+  onTotal?: (shown: number, empty: boolean) => void;
   /** 刚建好的任务：滚到它并短暂高亮 */
   highlightId?: string | null;
   /** 开视图条（保存的视图）；选中的视图 id 在地址的 `?view=` 上（侧栏置顶的视图也走它） */
@@ -187,9 +191,6 @@ export function IssuesView({
   );
   const { issues, total, loading, refresh, patchLocal } = useIssues(spaceId, effective, { scope });
   const workingRuns = useWorkingRuns(spaceId);
-  useEffect(() => {
-    if (!loading) onTotal?.(total);
-  }, [loading, total, onTotal]);
 
   // Esc 清掉多选（照 Multica）；弹窗 / 浮层开着时 Esc 先归它们
   useEffect(() => {
@@ -292,6 +293,10 @@ export function IssuesView({
   const shownColumns = allColumns.filter((s) => (statusFilter.length ? statusFilter.includes(s.key) : !hidden.has(s.key)));
   const shownIssues = statusFilter.length ? issues : issues.filter((i) => !hidden.has(i.status));
   const display = { card: config.card, propertyIds: config.card_property_ids };
+  // 列表 / 看板 / 泳道不显示被隐藏状态的任务：计数和底部提示都按这个算
+  const hidesStatuses = config.mode === 'list' || config.mode === 'board' || config.mode === 'swimlane';
+  const hiddenIssues = hidesStatuses ? issues.length - shownIssues.length : 0;
+  const hiddenKeys = [...new Set(issues.filter((i) => !shownIssues.includes(i)).map((i) => i.status))];
   const manual = config.sort === 'position';
   const marks = { working: workingRuns.byIssue, selected, highlightId };
   const hideStatus = (key: string) => patch({ hidden_statuses: toggleIn(config.hidden_statuses, key) });
@@ -361,7 +366,11 @@ export function IssuesView({
     }
   };
 
-  const filterButtons = (
+  // 常用维度平铺；创建者、项目、标签、日期收进「筛选」浮层
+  const moreDims = (['creator', 'project', 'label', 'date'] as const).filter((k) =>
+    k === 'date' ? !!(filters.date?.from || filters.date?.to) : (filters[k]?.length ?? 0) > 0,
+  ).length;
+  const mainFilters = (
     <>
       <MultiFilter
         label={t('field.status')}
@@ -381,6 +390,11 @@ export function IssuesView({
       {scope !== 'assigned' && (
         <MultiFilter label={t('field.assignee')} value={filters.assignee ?? []} onChange={(v) => setFilter('assignee', v)} options={actorOptions(true)} />
       )}
+      <PropertyFilterMenu value={filters.property} onChange={(v) => setFilter('property', v)} />
+    </>
+  );
+  const moreFilters = (
+    <>
       {scope !== 'created' && (
         <MultiFilter label={t('field.creator')} value={filters.creator ?? []} onChange={(v) => setFilter('creator', v)} options={actorOptions(false)} />
       )}
@@ -398,30 +412,27 @@ export function IssuesView({
         onChange={(v) => setFilter('label', v)}
         options={catalog.labels.map((l) => ({ value: l.id, label: l.name, icon: <LabelDot color={l.color} /> }))}
       />
-      <PropertyFilterMenu value={filters.property} onChange={(v) => setFilter('property', v)} />
       <DateFilterMenu value={filters.date} onChange={(v) => setFilter('date', v)} />
     </>
   );
 
   // 看板没有任务时也留着空列（能看出有哪些状态、能在列里新建）
   const showEmpty = !loading && issues.length === 0 && config.mode !== 'board';
+  const emptyWithCreate = showEmpty && !hasFilters && !empty && !!onCreate;
+  useEffect(() => {
+    if (!loading) onTotal?.(total - hiddenIssues, emptyWithCreate);
+  }, [loading, total, hiddenIssues, emptyWithCreate, onTotal]);
 
   return (
     <div className="relative flex h-full flex-col">
-      {savedViews && (
-        <ViewBar
-          spaceId={spaceId}
-          views={saved.views}
-          activeId={activeView?.id ?? null}
-          dirty={dirty}
-          config={config}
-          onSelect={selectView}
-          onSaved={onSaved}
-          onManage={() => setManaging(true)}
-        />
-      )}
       <div className="flex items-start gap-2 border-b border-[var(--border-default)] px-4 py-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          {savedViews && (
+            <>
+              <ViewTabs views={saved.views} activeId={activeView?.id ?? null} onSelect={selectView} />
+              <span className="mx-1 h-4 w-px shrink-0 bg-[var(--border-default)]" aria-hidden />
+            </>
+          )}
           {!scope && (
             <div role="tablist" className="mr-1 flex items-center gap-1">
               {(['all', 'members', 'employees'] as ScopeTab[]).map((s) => (
@@ -441,38 +452,49 @@ export function IssuesView({
               ))}
             </div>
           )}
-          {/* 宽窗口平铺各筛选维度；窄于 1000px 收进一个「筛选」浮层（两份同时只渲染得出一份：浮层不开不挂载） */}
-          <div className="hidden flex-wrap items-center gap-0.5 min-[1000px]:flex">
+          <div className="flex flex-wrap items-center gap-0.5">
             <Filter className="mr-1 h-3.5 w-3.5 text-[var(--text-tertiary)]" aria-hidden />
-            {filterButtons}
+            {mainFilters}
+            <Popover>
+              <PopoverTrigger asChild>
+                <button type="button" aria-label={tv('filter.label')}>
+                  <FilterButton
+                    label={moreDims ? `${tv('filter.label')} · ${moreDims}` : tv('filter.label')}
+                    active={moreDims > 0}
+                    menu
+                  />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="z-[10001] flex w-56 flex-col items-start gap-0.5 p-1.5">
+                {moreFilters}
+              </PopoverContent>
+            </Popover>
           </div>
-          <Popover>
-            <PopoverTrigger asChild>
-              <button type="button" className="min-[1000px]:hidden">
-                <FilterButton
-                  label={activeDimensions(filters).length ? `${tv('filter.label')} · ${activeDimensions(filters).length}` : tv('filter.label')}
-                  active={activeDimensions(filters).length > 0}
-                />
-              </button>
-            </PopoverTrigger>
-            <PopoverContent align="start" className="z-[10001] flex w-72 flex-wrap gap-1 p-2">
-              {filterButtons}
-            </PopoverContent>
-          </Popover>
           <WorkingToggle on={working} onChange={setWorking} employees={workingRuns.employees} />
           <label className="flex h-7 items-center gap-1 rounded-md border border-[var(--border-default)] px-2">
             <Search className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
             <input
               aria-label={t('filter.search')}
               placeholder={t('filter.search')}
-              className="w-36 bg-transparent text-xs outline-none"
+              className="w-32 bg-transparent text-xs outline-none"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </label>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {!onTotal && <span className="mr-1 whitespace-nowrap text-xs text-[var(--text-secondary)]">{t('list.total', { count: total })}</span>}
+          {!onTotal && <span className="mr-1 whitespace-nowrap text-xs text-[var(--text-secondary)]">{t('list.total', { count: total - hiddenIssues })}</span>}
+          {savedViews && (
+            <ViewActions
+              spaceId={spaceId}
+              views={saved.views}
+              activeId={activeView?.id ?? null}
+              dirty={dirty}
+              config={config}
+              onSaved={onSaved}
+              onManage={() => setManaging(true)}
+            />
+          )}
           {toolbarExtra}
           <DisplayMenu config={config} onConfig={patch} columns={allColumns} />
           <div role="radiogroup" aria-label={t('view.label')} className="flex items-center rounded-md border border-[var(--border-default)]">
@@ -487,10 +509,13 @@ export function IssuesView({
                   aria-checked={config.mode === v}
                   aria-label={label}
                   title={label}
-                  className={cn('flex h-7 w-7 items-center justify-center', config.mode === v && 'bg-[var(--surface-chip)]')}
+                  className={cn(
+                    'flex h-7 w-8 items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                    config.mode === v && 'bg-[var(--surface-chip)] text-[var(--text-primary)]',
+                  )}
                   onClick={() => patch({ mode: v })}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-4 w-4" />
                 </button>
               );
             })}
@@ -532,6 +557,21 @@ export function IssuesView({
           renderView()
         )}
       </div>
+      {hiddenIssues > 0 && !showEmpty && (
+        <p className="flex shrink-0 items-center gap-1 border-t border-[var(--border-default)] px-4 py-1.5 text-xs text-[var(--text-secondary)]">
+          {tv('hidden.count', {
+            count: hiddenIssues,
+            names: hiddenKeys.map((k) => statusLabel(catalog.status(k), k)).join('、'),
+          })}
+          <button
+            type="button"
+            className="rounded px-1 font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+            onClick={() => patch({ hidden_statuses: config.hidden_statuses.filter((k) => !hiddenKeys.includes(k)) })}
+          >
+            {tv('hidden.show')}
+          </button>
+        </p>
+      )}
       <BatchToolbar spaceId={spaceId} selected={[...selected]} onClear={() => setSelected(new Set())} onDone={refresh} />
       {savedViews && (
         <ManageViewsDialog

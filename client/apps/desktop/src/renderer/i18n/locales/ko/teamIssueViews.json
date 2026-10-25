@@ -61,7 +61,9 @@
       "project": "프로젝트"
     },
     "hierarchy": "계층",
-    "hierarchyHint": "하위 작업을 상위 작업 아래에 들여쓰기"
+    "hierarchyHint": "하위 작업을 상위 작업 아래에 들여쓰기",
+    "rowProperties": "Show in rows",
+    "shownStatuses": "Statuses shown"
   },
   "card": {
     "priority": "Priority",
@@ -157,5 +159,10 @@
     "add": "New issue in “{{name}}”",
     "menu": "“{{name}}” column actions",
     "hide": "Hide column"
+  },
+  "hidden": {
+    "count_one": "{{count}} issue in “{{names}}” hidden",
+    "count_other": "{{count}} issues in “{{names}}” hidden",
+    "show": "Unhide"
   }
 }

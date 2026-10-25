@@ -4,7 +4,7 @@
  * 开「层级」时子任务缩进在父任务下面（父任务也在结果里才算，照 Multica 的 membership 规则），父任务可折叠。
  */
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from 'lucide-react';
-import { useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -163,6 +163,20 @@ export function useColumnLabel(): (col: TableColumn) => string {
       : t(`column.${col}`);
 }
 
+const NARROW_QUERY = '(max-width: 1099px)';
+
+/** 窗口是否窄于 1100px（跟着窗口大小变） */
+function useNarrow(): boolean {
+  return useSyncExternalStore(
+    (fn) => {
+      const mq = window.matchMedia?.(NARROW_QUERY);
+      mq?.addEventListener('change', fn);
+      return () => mq?.removeEventListener('change', fn);
+    },
+    () => window.matchMedia?.(NARROW_QUERY).matches ?? false,
+  );
+}
+
 export function IssueTableView({
   issues,
   config,
@@ -186,10 +200,13 @@ export function IssueTableView({
   const statusLabel = useStatusLabel();
   const ti = useTranslation('teamIssues').t;
   const props = new Map(catalog.properties.map((p) => [p.id, p]));
-  // 已归档 / 删掉的属性列不显示
+  const narrow = useNarrow();
+  // 已归档 / 删掉的属性列不显示；窗口窄时先让出标签列，负责人等不用横向滚动就看得到
   const columns = config.columns.filter(
-    (c) => !c.startsWith('property:') || props.has(c.slice('property:'.length)),
+    (c) => (!c.startsWith('property:') || props.has(c.slice('property:'.length))) && !(narrow && c === 'labels'),
   );
+  // 没单独开「编号」列时，编号显示在标题前（和列表、看板一样认得出是哪条）
+  const inlineId = !columns.includes('identifier');
   const allOn = issues.length > 0 && issues.every((i) => selected.has(i.id));
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [collapsedParents, setCollapsedParents] = useState<Set<string>>(new Set());
@@ -276,9 +293,11 @@ export function IssueTableView({
             ) : (
               row.depth > 0 && <span className="w-[18px] shrink-0" />
             )}
+            {inlineId && <span className="w-14 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>}
             <button
               type="button"
               className="min-w-0 flex-1 truncate text-left hover:underline"
+              title={issue.title}
               onClick={() => onOpen(issue)}
             >
               {issue.title}

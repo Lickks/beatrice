@@ -61,7 +61,9 @@
       "project": "專案"
     },
     "hierarchy": "層級",
-    "hierarchyHint": "子任務縮排顯示在父任務下面"
+    "hierarchyHint": "子任務縮排顯示在父任務下面",
+    "rowProperties": "行內顯示",
+    "shownStatuses": "顯示的狀態"
   },
   "card": {
     "priority": "優先級",
@@ -156,5 +158,9 @@
     "add": "在「{{name}}」裡新建任務",
     "menu": "「{{name}}」欄操作",
     "hide": "隱藏此欄"
+  },
+  "hidden": {
+    "count_other": "已隱藏 {{count}} 條「{{names}}」的任務",
+    "show": "取消隱藏"
   }
 }

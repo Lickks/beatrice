@@ -82,7 +82,7 @@ function CustomProps({ issue, display }: { issue: TeamIssue; display: CardDispla
   );
 }
 
-/** 「工作中」小标（照 Multica issue-agent-activity-indicator）：有数字员工正在跑这条任务时显示，悬停看是谁 */
+/** 「工作中」小标（照 Multica issue-agent-activity-indicator）：有数字员工正在跑这条任务时显示执行者头像 + 「工作中」 */
 function WorkingBadge({ names }: { names?: string[] }) {
   const { t } = useTranslation('teamIssueViews');
   if (!names?.length) return null;
@@ -92,8 +92,12 @@ function WorkingBadge({ names }: { names?: string[] }) {
       title={t('working.who', { names: names.join('、') })}
       data-testid="working-badge"
     >
-      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--remote-status-ready)]" aria-hidden />
-      {t('working.badge')}
+      <span className="flex -space-x-1" aria-hidden>
+        {names.slice(0, 3).map((n) => (
+          <ActorAvatar key={n} name={n} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
+        ))}
+      </span>
+      <span className="animate-pulse">{t('working.badge')}</span>
     </span>
   );
 }
@@ -324,6 +328,8 @@ interface BoardColumn {
   header: ReactNode;
   /** 状态列：拖进来改状态（可列内排序）；其它列：拖进来按 patch 改 */
   status?: string;
+  /** 「已开始」类的状态列（不含受阻）：看板上铺一层浅色底 */
+  started?: boolean;
   patch?: Record<string, unknown>;
   has: (issue: TeamIssue) => boolean;
 }
@@ -440,6 +446,7 @@ function useGroups(
           key: s.key,
           name: label(s),
           status: s.key,
+          started: s.category === 'started' && s.key !== 'blocked',
           header: (
             <>
               <StatusIcon status={s} />
@@ -504,8 +511,6 @@ export function IssueBoardView({
   const [dragId, setDragId] = useState<string | null>(null);
   const [hover, setHover] = useState<{ status: string; index: number } | null>(null);
   const { columns, effective } = useGroups(issues, grouping, ordered);
-  // 卡片上的项目：已经按项目分列、或看到的任务都在同一个项目里时不重复显示
-  const crossProject = effective !== 'project' && new Set(issues.map((i) => i.project_id)).size > 1;
 
   const drop = (col: BoardColumn, column: TeamIssue[], index: number) => {
     const issue = issues.find((i) => i.id === dragId);
@@ -545,7 +550,9 @@ export function IssueBoardView({
             data-group={col.status === undefined ? key : undefined}
             aria-label={col.name}
             className={cn(
-              'flex w-72 shrink-0 flex-col rounded-lg bg-[var(--surface-hover-soft)]',
+              'flex w-72 shrink-0 flex-col rounded-lg',
+              // 照 Multica：正在推进的列（进行中、待验收这类「已开始」且不是受阻的）铺一层暖色，一眼看出活在哪
+              col.started ? 'bg-[color-mix(in_srgb,var(--warning-accent)_9%,var(--surface-hover-soft))]' : 'bg-[var(--surface-hover-soft)]',
               hover?.status === key && 'ring-1 ring-[var(--border-default)]',
             )}
             onDragOver={over(column.length)}
@@ -595,7 +602,7 @@ export function IssueBoardView({
                   <IssueCard
                     issue={issue}
                     display={display}
-                    showProject={crossProject}
+                    showProject={effective !== 'project'}
                     showAssignee={effective !== 'assignee'}
                     working={marks.working?.get(issue.id)}
                     selected={marks.selected?.has(issue.id)}

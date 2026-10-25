@@ -126,7 +126,9 @@ export function DisplayMenu({
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className="z-[10001] max-h-[70vh] w-72 overflow-auto p-1"
+        // 弹层不超出窗口（Radix 给出向下还剩多少高），超出部分在弹层里滚
+        className="z-[10001] max-h-[min(70vh,var(--radix-popover-content-available-height))] w-72 overflow-auto p-1"
+        collisionPadding={8}
         aria-label={t('display.label')}
       >
         {(config.mode === 'board' || config.mode === 'list') && (
@@ -257,7 +259,7 @@ export function DisplayMenu({
           </Section>
         )}
         {cards && (
-          <Section title={t('display.cardProperties')}>
+          <Section title={config.mode === 'list' ? t('display.rowProperties') : t('display.cardProperties')}>
             {CARD_PROPS.filter(
               (k) => config.mode === 'board' || config.mode === 'swimlane' || k !== 'description',
             ).map((k) => (
@@ -283,7 +285,7 @@ export function DisplayMenu({
           </Section>
         )}
         {cards && (
-          <Section title={t('display.hiddenColumns')}>
+          <Section title={config.mode === 'list' ? t('display.shownStatuses') : t('display.hiddenColumns')}>
             {columns.map((s) => (
               <Check
                 key={s.key}

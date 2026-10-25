@@ -1,4 +1,4 @@
-// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277、D-278。
+// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277 ~ D-279。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -253,3 +253,25 @@ test(acc.case('D-278', '新建任务的草稿：再打开时标题全选、可�
   await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
 });
 
+test(acc.case('D-279', '页头条数不算隐藏的「已取消」，底部写着隐藏了几条、可取消隐藏；看板卡片默认不显示项目'), async () => {
+  const space = await createSpace();
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  const todo = await createIssue(space, { status: 'todo', project_id: project.id });
+  const cancelled = await createIssue(space, { status: 'cancelled' });
+  await go(page, `#/team/${space.id}/issues`);
+  await page.locator(`[data-issue-id="${todo.id}"]`).waitFor();
+  const main = page.getByRole('main');
+  await main.getByText('共 1 条', { exact: true }).waitFor();
+  assert.equal(await page.locator(`[data-issue-id="${cancelled.id}"]`).count(), 0, '已取消的任务默认就显示了');
+  await main.getByText('已隐藏 1 条「已取消」的任务', { exact: true }).waitFor();
+  await press(main.getByRole('button', { name: '取消隐藏', exact: true }));
+  await page.locator(`[data-issue-id="${cancelled.id}"]`).waitFor();
+  await main.getByText('共 2 条', { exact: true }).waitFor();
+  await main.getByText('已隐藏 1 条「已取消」的任务', { exact: true }).waitFor({ state: 'detached' });
+
+  await press(modeRadio('看板'));
+  const card = page.locator(`[data-issue-id="${todo.id}"]`);
+  await card.waitFor();
+  assert.ok(!(await card.innerText()).includes(project.title), '看板卡片默认显示了项目名');
+  await press(modeRadio('列表'));
+});

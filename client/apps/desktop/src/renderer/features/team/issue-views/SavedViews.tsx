@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { useTeamEvents } from '../events';
 import { useIssueCatalog } from '../issues/catalog';
+import { DialogHeader } from '../issues/DialogHeader';
 import type { ViewConfig } from './viewConfig';
 
 export interface SavedView {
@@ -94,48 +95,22 @@ export function useCanManageView(): (view: SavedView) => boolean {
 }
 
 // ---------------------------------------------------------------------------
-// 视图条
+// 视图条：页签（全部任务 + 个人 + 团队）和操作（保存 / 另存为 / 管理）分开放，任务页把它们并进筛选行两端
 // ---------------------------------------------------------------------------
 
-export function ViewBar({
-  spaceId,
+export function ViewTabs({
   views,
   activeId,
-  dirty,
-  config,
   onSelect,
-  onSaved,
-  onManage,
 }: {
-  spaceId: string;
   views: SavedView[];
   activeId: string | null;
-  dirty: boolean;
-  config: ViewConfig;
   onSelect: (id: string | null) => void;
-  onSaved: (view: SavedView) => void;
-  onManage: () => void;
 }) {
   const { t } = useTranslation('teamIssueViews');
-  const canManage = useCanManageView();
   const me = useIssueCatalog().me;
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const viewError = useViewError();
-  const active = views.find((v) => v.id === activeId) ?? null;
   const personal = views.filter((v) => !v.shared && v.user_id === me?.user_id);
   const team = views.filter((v) => v.shared);
-
-  const update = async () => {
-    if (!active) return;
-    try {
-      onSaved(await patchView(active, { config: { ...config, scope: ISSUES_SCOPE } }));
-      setError(null);
-    } catch (e) {
-      setError(viewError(e));
-    }
-  };
-
   const tab = (id: string | null, label: string, shared = false) => (
     <button
       key={id ?? 'all'}
@@ -154,26 +129,56 @@ export function ViewBar({
       <span className="truncate">{label}</span>
     </button>
   );
+  return (
+    <div className="flex min-w-0 items-center gap-1 overflow-x-auto" role="tablist" aria-label={t('bar')}>
+      {tab(null, t('all'))}
+      {personal.length > 0 && <span className="ml-1 shrink-0 text-xs text-[var(--text-tertiary)]">{t('personal')}</span>}
+      {personal.map((v) => tab(v.id, v.name))}
+      {team.length > 0 && <span className="ml-1 shrink-0 text-xs text-[var(--text-tertiary)]">{t('team')}</span>}
+      {team.map((v) => tab(v.id, v.name, true))}
+    </div>
+  );
+}
+
+export function ViewActions({
+  spaceId,
+  views,
+  activeId,
+  dirty,
+  config,
+  onSaved,
+  onManage,
+}: {
+  spaceId: string;
+  views: SavedView[];
+  activeId: string | null;
+  dirty: boolean;
+  config: ViewConfig;
+  onSaved: (view: SavedView) => void;
+  onManage: () => void;
+}) {
+  const { t } = useTranslation('teamIssueViews');
+  const canManage = useCanManageView();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const viewError = useViewError();
+  const active = views.find((v) => v.id === activeId) ?? null;
+
+  const update = async () => {
+    if (!active) return;
+    try {
+      onSaved(await patchView(active, { config: { ...config, scope: ISSUES_SCOPE } }));
+      setError(null);
+    } catch (e) {
+      setError(viewError(e));
+    }
+  };
 
   return (
-    <div
-      className="flex items-center gap-1 overflow-x-auto border-b border-[var(--border-default)] px-4 py-1.5"
-      role="tablist"
-      aria-label={t('bar')}
-    >
-      {tab(null, t('all'))}
-      {personal.length > 0 && (
-        <span className="ml-2 shrink-0 text-xs text-[var(--text-tertiary)]">{t('personal')}</span>
-      )}
-      {personal.map((v) => tab(v.id, v.name))}
-      {team.length > 0 && (
-        <span className="ml-2 shrink-0 text-xs text-[var(--text-tertiary)]">{t('team')}</span>
-      )}
-      {team.map((v) => tab(v.id, v.name, true))}
-      <span className="flex-1" />
+    <>
       {error && <span className="shrink-0 text-xs text-[var(--error-fg)]">{error}</span>}
       {active && dirty && canManage(active) && (
-        <Button variant="secondary" size="xs" onClick={() => void update()}>
+        <Button variant="secondary" size="xs" compact onClick={() => void update()}>
           {t('save')}
         </Button>
       )}
@@ -193,14 +198,8 @@ export function ViewBar({
           <Settings2 className="h-3.5 w-3.5" />
         </button>
       )}
-      <SaveViewDialog
-        spaceId={spaceId}
-        open={saving}
-        onOpenChange={setSaving}
-        config={config}
-        onSaved={onSaved}
-      />
-    </div>
+      <SaveViewDialog spaceId={spaceId} open={saving} onOpenChange={setSaving} config={config} onSaved={onSaved} />
+    </>
   );
 }
 
@@ -208,31 +207,31 @@ export function ViewBar({
 // 保存
 // ---------------------------------------------------------------------------
 
+/** 和新建任务同一套弹窗：大标题 + 一句说明 + 右上角 ×，正文和底部按钮 */
 function Modal({
   open,
   onOpenChange,
   title,
+  subtitle,
   children,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   title: string;
+  subtitle?: string;
   children: React.ReactNode;
 }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay
-          className="modal-scrim fixed inset-0 z-[10000]"
-          style={WINDOW_NO_DRAG_STYLE}
-        />
+        <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
         <Dialog.Content
-          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[85vh] w-[480px] max-w-[calc(100vw-32px)] flex-col gap-3 p-4"
+          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[80vh] w-[520px] max-w-[calc(100vw-32px)] flex-col"
           style={WINDOW_NO_DRAG_STYLE}
           aria-describedby={undefined}
         >
-          <Dialog.Title className="text-sm font-medium">{title}</Dialog.Title>
-          {children}
+          <DialogHeader title={title} subtitle={subtitle} />
+          <div className="flex min-h-0 flex-col gap-3 px-6 pb-5 pt-2">{children}</div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -282,13 +281,13 @@ export function SaveViewDialog({
     }
   };
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title={t('saveTitle')}>
+    <Modal open={open} onOpenChange={onOpenChange} title={t('saveTitle')} subtitle={t('saveHint')}>
       <input
         autoFocus
         aria-label={t('name')}
         placeholder={t('namePlaceholder')}
         maxLength={80}
-        className="h-8 rounded-md border border-[var(--border-default)] bg-transparent px-2 text-sm outline-none"
+        className="h-10 rounded-full border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] px-4 text-sm outline-none placeholder:text-[var(--chat-input-placeholder-subtle)]"
         value={name}
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => {
@@ -299,15 +298,16 @@ export function SaveViewDialog({
         <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />
         {t('shareWithTeam')}
       </label>
-      <p className="text-xs text-[var(--text-tertiary)]">{t('saveHint')}</p>
-      <div className="flex items-center justify-end gap-2">
+      <div className="mt-2 flex items-center justify-end gap-2">
         {error && <span className="mr-auto text-xs text-[var(--error-fg)]">{error}</span>}
-        <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
+        <Button variant="secondary" size="md" onClick={() => onOpenChange(false)}>
           {t('cancel')}
         </Button>
+        {/* 没填名字时主按钮淡到 30%，和能点的黑色一眼分开 */}
         <Button
-          variant="primary"
-          size="sm"
+          variant="cta"
+          size="md"
+          className="disabled:opacity-30"
           disabled={!name.trim()}
           loading={busy}
           onClick={() => void submit()}
@@ -444,12 +444,7 @@ export function ManageViewsDialog({
         })}
         {views.length === 0 && <p className="text-sm text-[var(--text-tertiary)]">{t('empty')}</p>}
       </div>
-      <div className="flex items-center justify-end gap-2">
-        {error && <span className="mr-auto text-xs text-[var(--error-fg)]">{error}</span>}
-        <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
-          {t('close')}
-        </Button>
-      </div>
+      {error && <span className="text-xs text-[var(--error-fg)]">{error}</span>}
     </Modal>
   );
 }

@@ -4,11 +4,12 @@
  * 结果提示浮在操作条上方、3 秒后消失，不撑宽操作条；Esc 清除选择由 IssuesView 处理。
  * 派给数字员工 / 小队时照常问「开始 / 暂不开始」，选暂不开始整批带 suppress_run。
  */
-import { Trash2, X } from 'lucide-react';
+import { Check, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { isAgentAssignee, useIssueCatalog } from '../issues/catalog';
@@ -35,7 +36,7 @@ export function BatchToolbar({
   const ask = useRunConfirm();
   const dialog = useOptionalConfirmDialog();
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
   useEffect(() => {
     if (!message) return;
     const h = setTimeout(() => setMessage(null), 3000);
@@ -61,12 +62,13 @@ export function BatchToolbar({
         `/team/v1/spaces/${spaceId}/issues/batch`,
         { issue_ids: selected, fields, ...(suppress ? { suppress_run: true } : {}) },
       );
-      setMessage(
-        updated < count ? t('batch.partial', { updated, count }) : t('batch.updated', { count }),
-      );
+      setMessage({
+        text: updated < count ? t('batch.partial', { updated, count }) : t('batch.updated', { count }),
+        ok: updated === count,
+      });
       onDone();
     } catch (e) {
-      setMessage(decodeTeamError(e).message);
+      setMessage({ text: decodeTeamError(e).message, ok: false });
     } finally {
       setBusy(false);
     }
@@ -89,11 +91,11 @@ export function BatchToolbar({
         `/team/v1/spaces/${spaceId}/issues/batch-delete`,
         { issue_ids: selected },
       );
-      setMessage(t('batch.deleted', { count: deleted }));
+      setMessage({ text: t('batch.deleted', { count: deleted }), ok: true });
       onClear();
       onDone();
     } catch (e) {
-      setMessage(decodeTeamError(e).message);
+      setMessage({ text: decodeTeamError(e).message, ok: false });
     } finally {
       setBusy(false);
     }
@@ -153,9 +155,15 @@ export function BatchToolbar({
       {message && (
         <span
           role="status"
-          className="absolute bottom-full left-1/2 mb-2 -translate-x-1/2 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1 text-xs text-[var(--text-secondary)] shadow-md"
+          className={cn(
+            'absolute bottom-full left-1/2 mb-3 flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3 py-1.5 text-13 font-medium shadow-lg',
+            message.ok
+              ? 'bg-[var(--accent-cta-bg-pure)] text-[var(--accent-pure-cta-fg)]'
+              : 'bg-[hsl(var(--destructive))] text-[var(--accent-pure-cta-fg)]',
+          )}
         >
-          {message}
+          {message.ok && <Check className="h-3.5 w-3.5" aria-hidden />}
+          {message.text}
         </span>
       )}
     </div>
