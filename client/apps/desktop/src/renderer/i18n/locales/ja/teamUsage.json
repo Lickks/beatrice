@@ -20,7 +20,10 @@
     "time": "Run time · {{count}}d",
     "timeHint": "{{runs}} runs",
     "runs": "Runs · {{count}}d",
-    "runsHint": "{{failed}} failed · {{issues}} issues"
+    "runsHint": "{{failed}} failed · {{issues}} issues",
+    "title": "Overview",
+    "unpriced": "Not priced",
+    "unpricedHint": "The models used have no price configured, so cost counts as 0. Use Tokens and run time instead."
   },
   "trend": {
     "title": "Trend",
@@ -40,11 +43,12 @@
     "cost": "Cost",
     "tokens": "Tokens",
     "time": "Run time",
-    "runs": "Runs (failed)",
+    "runs": "Runs",
     "restricted": "Restricted employees",
     "restrictedHint": "Private employees you can't see are combined into one row so the totals still add up.",
     "deleted": "Deleted employee",
-    "archived": "Archived"
+    "archived": "Archived",
+    "failed": "Failed"
   },
   "empty": {
     "title": "No usage yet",
@@ -57,7 +61,12 @@
     "trend": "Failed runs over time",
     "byReason": "By reason",
     "byEmployee": "By digital employee",
-    "none": "No failures in this period."
+    "none": "No failures in this period.",
+    "colReason": "Reason",
+    "colFailed": "Failed",
+    "colRuns": "Runs",
+    "colRunsHint": "Finished runs in this period",
+    "openEmployee": "Open the employee to see its runs"
   },
   "duration": {
     "lessThanMinute": "<1m"

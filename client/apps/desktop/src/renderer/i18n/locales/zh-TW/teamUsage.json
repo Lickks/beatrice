@@ -20,7 +20,10 @@
     "time": "運行時長 · {{count}} 天",
     "timeHint": "{{runs}} 次運行",
     "runs": "運行 · {{count}} 天",
-    "runsHint": "失敗 {{failed}} · 涉及 {{issues}} 個任務"
+    "runsHint": "失敗 {{failed}} · 涉及 {{issues}} 個任務",
+    "title": "概覽",
+    "unpriced": "未計價",
+    "unpricedHint": "用到的模型沒有設定單價，費用按 0 計；用量看 Tokens 和運行時長。"
   },
   "trend": {
     "title": "趨勢",
@@ -40,11 +43,12 @@
     "cost": "費用",
     "tokens": "Tokens",
     "time": "運行時長",
-    "runs": "運行（失敗）",
+    "runs": "運行",
     "restricted": "受限的數字員工",
     "restrictedHint": "你看不到的私有數字員工合並成一行，排行加起來仍等於總數。",
     "deleted": "已刪除的數字員工",
-    "archived": "已歸檔"
+    "archived": "已歸檔",
+    "failed": "失敗"
   },
   "empty": {
     "title": "還沒有用量",
@@ -57,7 +61,12 @@
     "trend": "失敗趨勢",
     "byReason": "按原因",
     "byEmployee": "按數字員工",
-    "none": "這段時間沒有失敗。"
+    "none": "這段時間沒有失敗。",
+    "colReason": "原因",
+    "colFailed": "失敗",
+    "colRuns": "運行",
+    "colRunsHint": "這段時間已結束的運行數",
+    "openEmployee": "打開數字員工，查看它的運行記錄"
   },
   "duration": {
     "lessThanMinute": "不到 1 分鐘"

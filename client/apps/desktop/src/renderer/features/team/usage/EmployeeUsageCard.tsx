@@ -57,7 +57,7 @@ export function EmployeeUsageCard({ employeeId }: { employeeId: string }) {
       )}
       {Boolean(totals?.run_count) && (
         <div className="mt-3">
-          <BarChart ariaLabel={te('usage.chartRuns')} height={64} format={(n) => te('usage.runsOnDay', { count: n })}
+          <BarChart ariaLabel={te('usage.chartRuns')} height={64} integer format={(n) => te('usage.runsOnDay', { count: n })}
             buckets={bucketize(keys, (k) => byDate.get(k) ?? 0, 'daily')} />
         </div>
       )}
