@@ -62,33 +62,44 @@ export function ResourceDialog({
   onSubmit: (input: ResourceInput) => Promise<void>;
 }) {
   const { t } = useTranslation('teamProjects');
+  return (
+    <ProjectDialog open={open} onOpenChange={onOpenChange} title={initial ? t('resource.edit') : t('resource.add')}>
+      <ResourceForm spaceId={spaceId} initial={initial} onSubmit={onSubmit} onDone={() => onOpenChange(false)} />
+    </ProjectDialog>
+  );
+}
+
+/** 资源表单本体（类型、地址 / 文件夹 / 主机目录、名称、模式说明 + 取消 / 保存）：弹窗里用，新建项目时直接嵌在对话框里。 */
+export function ResourceForm({
+  spaceId,
+  initial,
+  onSubmit,
+  onDone,
+}: {
+  spaceId: string;
+  initial?: TeamProjectResource;
+  onSubmit: (input: ResourceInput) => Promise<void>;
+  /** 取消或保存成功后 */
+  onDone: () => void;
+}) {
+  const { t } = useTranslation('teamProjects');
+  const ref = initial?.ref;
   const [choice, setChoice] = useState<Choice>(initialChoice(initial));
-  const [gitUrl, setGitUrl] = useState('');
-  const [gitRef, setGitRef] = useState('');
-  const [blob, setBlob] = useState<{ id: string; name: string } | null>(null);
-  const [hostId, setHostId] = useState('');
-  const [dir, setDir] = useState('');
-  const [label, setLabel] = useState('');
+  const [gitUrl, setGitUrl] = useState(str(ref, 'git_url'));
+  const [gitRef, setGitRef] = useState(str(ref, 'ref'));
+  const [blob, setBlob] = useState<{ id: string; name: string } | null>(
+    str(ref, 'blob_id') ? { id: str(ref, 'blob_id'), name: initial?.label ?? '' } : null,
+  );
+  const [hostId, setHostId] = useState(str(ref, 'host_id'));
+  const [dir, setDir] = useState(str(ref, 'dir'));
+  const [label, setLabel] = useState(initial?.label ?? '');
   const [hosts, setHosts] = useState<HostCandidate[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!open) return;
-    const ref = initial?.ref;
-    setChoice(initialChoice(initial));
-    setGitUrl(str(ref, 'git_url'));
-    setGitRef(str(ref, 'ref'));
-    setBlob(str(ref, 'blob_id') ? { id: str(ref, 'blob_id'), name: initial?.label ?? '' } : null);
-    setHostId(str(ref, 'host_id'));
-    setDir(str(ref, 'dir'));
-    setLabel(initial?.label ?? '');
-    setError('');
-  }, [open, initial]);
-
-  useEffect(() => {
-    if (open && choice === 'ssh') void loadHostCandidates(spaceId).then(setHosts);
-  }, [open, choice, spaceId]);
+    if (choice === 'ssh') void loadHostCandidates(spaceId).then(setHosts);
+  }, [choice, spaceId]);
 
   const pickFolder = async () => {
     setError('');
@@ -125,7 +136,7 @@ export function ResourceDialog({
     setError('');
     try {
       await onSubmit(input);
-      onOpenChange(false);
+      onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -136,21 +147,7 @@ export function ResourceDialog({
   const choices: Choice[] = initial ? (initial.kind === 'ssh' ? ['ssh'] : ['git', 'upload', 'empty']) : ['git', 'upload', 'empty', 'ssh'];
 
   return (
-    <ProjectDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title={initial ? t('resource.edit') : t('resource.add')}
-      footer={
-        <>
-          <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
-            {t('action.cancel')}
-          </Button>
-          <Button variant="primary" size="sm" disabled={!input || busy} loading={busy} onClick={() => void submit()}>
-            {t('action.save')}
-          </Button>
-        </>
-      }
-    >
+    <>
       {choices.length > 1 && (
         <div className="mb-3">
           <SegmentedControl<Choice>
@@ -214,7 +211,15 @@ export function ResourceDialog({
 
       {input && <ModeBadge input={input} withHint />}
       {error && <p className="mt-2 text-sm text-[var(--error-fg)]">{error}</p>}
-    </ProjectDialog>
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="secondary" size="sm" onClick={onDone}>
+          {t('action.cancel')}
+        </Button>
+        <Button variant="primary" size="sm" disabled={!input || busy} loading={busy} onClick={() => void submit()}>
+          {t('action.save')}
+        </Button>
+      </div>
+    </>
   );
 }
 
@@ -222,16 +227,20 @@ export function ResourceDialog({
 export function ModeBadge({ input, withHint = false }: { input: ResourceInput; withHint?: boolean }) {
   const { t } = useTranslation('teamProjects');
   const mode = resourceMode(input);
+  const badge = (
+    <span
+      className="inline-flex shrink-0 items-center rounded-full border border-[var(--border-default)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]"
+      title={t(`mode.${mode}Hint`)}
+      data-testid="resource-mode"
+    >
+      {t(`mode.${mode}`)}
+    </span>
+  );
+  if (!withHint) return badge;
   return (
     <div className="mt-1">
-      <span
-        className="inline-flex items-center rounded-full border border-[var(--border-default)] px-2 py-0.5 text-[11px] text-muted-foreground"
-        title={t(`mode.${mode}Hint`)}
-        data-testid="resource-mode"
-      >
-        {t(`mode.${mode}`)}
-      </span>
-      {withHint && <p className="mt-1 text-xs text-muted-foreground">{t(`mode.${mode}Hint`)}</p>}
+      {badge}
+      <p className="mt-1 text-xs text-[var(--text-secondary)]">{t(`mode.${mode}Hint`)}</p>
     </div>
   );
 }

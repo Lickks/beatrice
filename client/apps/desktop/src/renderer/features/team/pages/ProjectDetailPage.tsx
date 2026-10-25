@@ -1,45 +1,145 @@
 /**
- * 项目详情（照 Multica project-detail）：头部（图标、名称、置顶、删除）；主栏是项目内任务（按项目工作流的列分组），
- * 可就地新建任务；右栏是属性（含工作流）、进度、描述（进执行上下文）与资源。
+ * 项目详情（照 Multica project-detail）：顶栏是「项目」（点回列表，不重复项目名）+ 置顶 / 删除图标按钮；主栏是图标按钮 + 大号标题（点了才编辑）
+ * 和项目内任务（任务页同一个 IssuesView，限定本项目，默认看板，显示配置按项目单存）；
+ * 右栏卡片：属性（状态、优先级、负责人、起止日期、工作流）、进度（含「N 条任务运行失败」）、描述（进执行上下文）、资源。
  */
-import { Pin, PinOff, Plus, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Pin, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
+import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { Input, Textarea } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 import { teamApi } from '../api';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
+import { IssueCatalogProvider } from '../issues/catalog';
+import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
+import { IssuesView } from '../issues/IssuesView';
+import { DateField } from '../issues/pickers';
+import type { TeamIssue, TeamRun } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
-import { DateInput, Field, LeadSelect, PrioritySelect, ProgressBar, StatusSelect } from '../projects/controls';
+import { ProgressBar, PropRow } from '../projects/controls';
 import {
   type TeamProject,
   type TeamProjectResource,
-  actorName,
   canDeleteProject,
   leadKey,
   parseLeadKey,
+  useFailedRuns,
   usePinnedProjects,
   useSpaceActors,
 } from '../projects/model';
+import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from '../projects/pickers';
 import { ResourcesSection } from '../projects/ResourcesSection';
 import { ProjectWorkflowRow } from '../workflows/ProjectWorkflowRow';
-import { useIssueStatuses } from '../workflows/useIssueStatuses';
 
-interface ProjectIssue {
-  id: string;
-  identifier: string;
-  title: string;
-  status: string;
-  status_name?: string;
-  priority: string;
-  assignee_type: string | null;
-  assignee_id: string | null;
+type ProjectIssue = Pick<TeamIssue, 'id' | 'identifier' | 'title'>;
+
+/** 右栏一组：和 Solo 设置页同款不透明圆角卡片。 */
+function Card({ title, extra, children }: { title?: ReactNode; extra?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3.5">
+      {(title || extra) && (
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h3 className="text-xs font-medium text-[var(--text-secondary)]">{title}</h3>
+          {extra}
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+/** 大号标题：平时是纯文本（长名字整段换行），点一下才变成输入框；回车 / 失焦保存，Esc 放弃。 */
+function ProjectTitle({ title, onSave }: { title: string; onSave: (title: string) => void }) {
+  const { t } = useTranslation('teamProjects');
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    const next = draft?.trim();
+    setDraft(null);
+    if (next && next !== title) onSave(next);
+  };
+  if (draft !== null) {
+    return (
+      <input
+        autoFocus
+        aria-label={t('field.title')}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit();
+          if (e.key === 'Escape') setDraft(null);
+        }}
+        className="-mx-1.5 min-w-0 flex-1 rounded-md bg-[var(--surface-elevated)] px-1.5 text-xl font-semibold outline-none ring-1 ring-[var(--border-default)]"
+      />
+    );
+  }
+  return (
+    <h2 className="min-w-0 flex-1 text-xl font-semibold leading-snug">
+      <button
+        type="button"
+        title={t('detail.renameHint')}
+        className="-mx-1.5 max-w-full cursor-text break-words rounded-md px-1.5 text-left [overflow-wrap:anywhere] hover:bg-[var(--surface-hover)]"
+        onClick={() => setDraft(title)}
+      >
+        {title}
+      </button>
+    </h2>
+  );
+}
+
+/** 「N 条任务运行失败」：点开列出这些任务和失败原因，点一条进任务详情。 */
+function FailedIssues({ issues, runs, onOpen }: { issues: ProjectIssue[]; runs: Map<string, TeamRun>; onOpen: (id: string) => void }) {
+  const { t } = useTranslation('teamProjects');
+  const tr = useTranslation('teamRuns').t;
+  const failed = issues.filter((i) => runs.has(i.id));
+  if (!failed.length) return null;
+  const reason = (run: TeamRun) => {
+    const code = run.failure_reason ?? 'agent_error.unknown';
+    return tr(`failure.${code}`, { defaultValue: code });
+  };
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="mt-2 flex items-center gap-1.5 rounded-md text-xs text-[var(--error-fg)] hover:underline"
+          data-testid="project-failed-runs"
+        >
+          <AlertCircle size={13} />
+          {t('detail.failedRuns', { count: failed.length })}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="z-[10001] w-72 p-1">
+        {failed.map((issue) => {
+          const run = runs.get(issue.id)!;
+          return (
+            <button
+              key={issue.id}
+              type="button"
+              className="flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-[var(--surface-hover)]"
+              onClick={() => onOpen(issue.id)}
+            >
+              <span className="flex w-full min-w-0 items-center gap-2 text-sm">
+                <span className="shrink-0 text-xs tabular-nums text-[var(--text-secondary)]">{issue.identifier}</span>
+                <span className="min-w-0 truncate">{issue.title}</span>
+              </span>
+              <span className="w-full truncate text-xs text-[var(--error-fg)]" title={run.error ?? undefined}>
+                {run.employee_name} · {reason(run)}
+              </span>
+            </button>
+          );
+        })}
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 export function ProjectDetailPage() {
@@ -50,25 +150,23 @@ export function ProjectDetailPage() {
   const confirm = useOptionalConfirmDialog();
   const { actors, role } = useSpaceActors(spaceId);
   const { pinned, toggle } = usePinnedProjects(spaceId);
-  const { statuses } = useIssueStatuses(spaceId, projectId);
+  const failedRuns = useFailedRuns(spaceId);
   const [project, setProject] = useState<TeamProject | null>(null);
   const [resources, setResources] = useState<TeamProjectResource[]>([]);
   const [issues, setIssues] = useState<ProjectIssue[]>([]);
-  const [title, setTitle] = useState('');
-  const [icon, setIcon] = useState('');
-  const [newIssue, setNewIssue] = useState('');
+  const [creating, setCreating] = useState<Partial<IssueDraft> | null>(null);
+  const [created, setCreated] = useState<string | null>(null);
   const [editingDescription, setEditingDescription] = useState(false);
   const [description, setDescription] = useState('');
   const [error, setError] = useState('');
   const [missing, setMissing] = useState(false);
+  const fixed = useMemo(() => ({ project: [projectId] }), [projectId]);
 
   const loadProject = useCallback(() => {
     teamApi
       .get<TeamProject>(`/team/v1/projects/${projectId}`)
       .then((p) => {
         setProject(p);
-        setTitle(p.title);
-        setIcon(p.icon);
         setMissing(false);
       })
       .catch(() => setMissing(true));
@@ -79,6 +177,7 @@ export function ProjectDetailPage() {
       .then((list) => setResources(Array.isArray(list) ? list : []))
       .catch(() => setResources([]));
   }, [projectId]);
+  // 只给「N 条任务运行失败」用（编号、标题）；任务区自己取数
   const loadIssues = useCallback(() => {
     if (!spaceId) return;
     teamApi
@@ -92,6 +191,12 @@ export function ProjectDetailPage() {
     loadResources();
     loadIssues();
   }, [loadProject, loadResources, loadIssues]);
+
+  useEffect(() => {
+    if (!created) return;
+    const h = setTimeout(() => setCreated(null), 2000);
+    return () => clearTimeout(h);
+  }, [created]);
 
   useTeamEvents((e) => {
     const payload = (e.payload ?? {}) as { project_id?: string; project?: { id?: string } };
@@ -125,27 +230,6 @@ export function ProjectDetailPage() {
     [projectId],
   );
 
-  /** 按工作流的列排；不在列里的状态（切换工作流前留下的）排在后面 */
-  const grouped = useMemo(() => {
-    const groups = new Map<string, ProjectIssue[]>();
-    for (const issue of issues) groups.set(issue.status, [...(groups.get(issue.status) ?? []), issue]);
-    const order = statuses.map((s) => s.key);
-    const rank = (s: string) => (order.includes(s) ? order.indexOf(s) : order.length);
-    return [...groups.entries()].sort(([a], [b]) => rank(a) - rank(b));
-  }, [issues, statuses]);
-
-  const createIssue = async () => {
-    if (!newIssue.trim()) return;
-    try {
-      await teamApi.post(`/team/v1/spaces/${spaceId}/issues`, { title: newIssue.trim(), project_id: projectId });
-      setNewIssue('');
-      loadIssues();
-      loadProject();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
-
   const remove = async () => {
     if (!project) return;
     const ok = confirm
@@ -165,60 +249,69 @@ export function ProjectDetailPage() {
     }
   };
 
+  const breadcrumb = (
+    <span className="flex items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
+      <button
+        type="button"
+        className="rounded px-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+        onClick={() => navigate(teamPath(spaceId, 'projects'))}
+      >
+        {t('page.title')}
+      </button>
+    </span>
+  );
+
   if (missing) {
     return (
-      <TeamPage title={t('page.title')}>
-        <p className="p-6 text-sm text-muted-foreground">{t('detail.notFound')}</p>
+      <TeamPage title={breadcrumb} pane>
+        <p className="p-6 text-sm text-[var(--text-secondary)]">{t('detail.notFound')}</p>
       </TeamPage>
     );
   }
-  if (!project) return <TeamPage title={t('page.title')} />;
+  if (!project) return <TeamPage title={breadcrumb} pane />;
 
   const isPinned = pinned.has(project.id);
+  const openIssue = (id: string) => navigate(teamPath(spaceId, `issues/${id}`));
   const aside = (
-    <div>
-      <section className="border-b border-[var(--border-default)] p-4">
-        <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t('detail.properties')}</h3>
-        <Field label={t('field.status')}>
-          <StatusSelect value={project.status} onChange={(v) => void update({ status: v })} />
-        </Field>
-        <Field label={t('field.priority')}>
-          <PrioritySelect value={project.priority} onChange={(v) => void update({ priority: v })} />
-        </Field>
-        <Field label={t('field.lead')}>
-          <LeadSelect actors={actors} value={leadKey(project.lead_type, project.lead_id)} onChange={(k) => void update(parseLeadKey(k))} />
-        </Field>
-        <div className="mb-3">
-          <ProjectWorkflowRow
-            spaceId={spaceId}
-            project={{
-              id: project.id,
-              title: project.title,
-              lead_type: project.lead_type,
-              lead_id: project.lead_id,
-              workflow_id: project.workflow_id ?? null,
-            }}
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-x-2">
-          <Field label={t('field.startDate')}>
-            <DateInput value={project.start_date} onChange={(v) => void update({ start_date: v })} ariaLabel={t('field.startDate')} />
-          </Field>
-          <Field label={t('field.dueDate')}>
-            <DateInput value={project.due_date} onChange={(v) => void update({ due_date: v })} ariaLabel={t('field.dueDate')} />
-          </Field>
-        </div>
-      </section>
-      <section className="border-b border-[var(--border-default)] p-4">
-        <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t('field.progress')}</h3>
-        <ProgressBar done={project.done_count} total={project.issue_count} />
-      </section>
-      <section className="border-b border-[var(--border-default)] p-4">
-        <div className="mb-1 flex items-center justify-between">
-          <h3 className="text-xs font-medium text-muted-foreground">{t('field.description')}</h3>
-          {!editingDescription && (
+    <div className="space-y-3 p-3">
+      <Card title={t('detail.properties')}>
+        <PropRow label={t('field.status')}>
+          <ProjectStatusPicker value={project.status} onChange={(v) => void update({ status: v })} />
+        </PropRow>
+        <PropRow label={t('field.priority')}>
+          <ProjectPriorityPicker value={project.priority} onChange={(v) => void update({ priority: v })} />
+        </PropRow>
+        <PropRow label={t('field.lead')}>
+          <LeadPicker actors={actors} value={leadKey(project.lead_type, project.lead_id)} onChange={(k) => void update(parseLeadKey(k))} />
+        </PropRow>
+        <PropRow label={t('field.startDate')}>
+          <DateField value={project.start_date} onChange={(v) => void update({ start_date: v })} ariaLabel={t('field.startDate')} />
+        </PropRow>
+        <PropRow label={t('field.dueDate')}>
+          <DateField value={project.due_date} onChange={(v) => void update({ due_date: v })} ariaLabel={t('field.dueDate')} />
+        </PropRow>
+        <ProjectWorkflowRow
+          spaceId={spaceId}
+          project={{
+            id: project.id,
+            title: project.title,
+            lead_type: project.lead_type,
+            lead_id: project.lead_id,
+            workflow_id: project.workflow_id ?? null,
+          }}
+        />
+      </Card>
+      <Card title={t('field.progress')}>
+        <ProgressBar done={project.done_count} total={project.issue_count} wide />
+        <FailedIssues issues={issues} runs={failedRuns} onOpen={openIssue} />
+      </Card>
+      <Card
+        title={t('field.description')}
+        extra={
+          !editingDescription && (
             <Button
               variant="secondary"
+              tone="quiet"
               size="xxs"
               compact
               onClick={() => {
@@ -228,9 +321,9 @@ export function ProjectDetailPage() {
             >
               {t('action.edit')}
             </Button>
-          )}
-        </div>
-        <p className="mb-2 text-xs text-muted-foreground">{t('detail.descriptionHint')}</p>
+          )
+        }
+      >
         {editingDescription ? (
           <>
             <Textarea value={description} onChange={setDescription} rows={6} aria-label={t('field.description')} autoFocus />
@@ -238,11 +331,7 @@ export function ProjectDetailPage() {
               <Button variant="secondary" size="xs" onClick={() => setEditingDescription(false)}>
                 {t('action.cancel')}
               </Button>
-              <Button
-                variant="primary"
-                size="xs"
-                onClick={() => void update({ description }).then(() => setEditingDescription(false))}
-              >
+              <Button variant="primary" size="xs" onClick={() => void update({ description }).then(() => setEditingDescription(false))}>
                 {t('action.save')}
               </Button>
             </div>
@@ -252,108 +341,89 @@ export function ProjectDetailPage() {
             <MarkdownRenderer content={project.description} workingDir="" />
           </div>
         ) : (
-          <p className="text-sm text-muted-foreground">{t('detail.noDescription')}</p>
+          <p className="text-sm text-[var(--text-secondary)]">{t('detail.noDescription')}</p>
         )}
-      </section>
-      <ResourcesSection
-        spaceId={spaceId}
-        projectId={projectId}
-        resources={resources}
-        onChanged={() => {
-          loadResources();
-          loadProject();
-        }}
-        onError={setError}
-      />
+        <p className="mt-2 text-xs text-[var(--text-secondary)]">{t('detail.descriptionHint')}</p>
+      </Card>
+      <Card>
+        <ResourcesSection
+          spaceId={spaceId}
+          projectId={projectId}
+          resources={resources}
+          onChanged={() => {
+            loadResources();
+            loadProject();
+          }}
+          onError={setError}
+        />
+      </Card>
     </div>
   );
 
   return (
-    <TeamPage
-      title={
-        <span className="flex items-center gap-2">
-          <span>{project.icon || '📁'}</span>
-          <span className="truncate">{project.title}</span>
-        </span>
-      }
-      actions={
-        <>
-          <Button
-            variant="secondary"
-            size="sm"
-            compact
-            aria-label={isPinned ? t('action.unpin') : t('action.pin')}
-            onClick={() => void toggle(project.id).catch((e: Error) => setError(e.message))}
-          >
-            {isPinned ? <PinOff size={14} /> : <Pin size={14} />}
-          </Button>
-          {canDeleteProject(role) && (
-            <Button variant="secondary" tone="danger" size="sm" compact aria-label={t('action.delete')} onClick={() => void remove()}>
-              <Trash2 size={14} />
+    <IssueCatalogProvider spaceId={spaceId}>
+      <TeamPage
+        title={breadcrumb}
+        pane
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              tone="quiet"
+              size="sm"
+              compact
+              aria-label={isPinned ? t('action.unpin') : t('action.pin')}
+              title={isPinned ? t('action.unpin') : t('action.pin')}
+              aria-pressed={isPinned}
+              onClick={() => void toggle(project.id).catch((e: Error) => setError(e.message))}
+            >
+              <Pin size={14} fill={isPinned ? 'currentColor' : 'none'} />
             </Button>
-          )}
-        </>
-      }
-      aside={aside}
-    >
-      <div className="p-4">
-        <div className="mb-4 flex items-center gap-2">
-          <div className="w-14">
-            <Input value={icon} onChange={setIcon} onBlur={() => icon !== project.icon && void update({ icon })} size="md" ariaLabel={t('field.icon')} placeholder="📁" />
+            {canDeleteProject(role) && (
+              <Button
+                variant="secondary"
+                tone="quiet"
+                size="sm"
+                compact
+                aria-label={t('action.deleteProject')}
+                title={t('action.deleteProject')}
+                onClick={() => void remove()}
+              >
+                <Trash2 size={14} />
+              </Button>
+            )}
+          </>
+        }
+        aside={aside}
+      >
+        <div className="flex h-full flex-col">
+          <div className="flex shrink-0 items-start gap-2 px-5 pb-2 pt-4">
+            <ProjectIconPicker value={project.icon} onChange={(icon) => void update({ icon })} size="lg" />
+            <div className="flex min-h-9 min-w-0 flex-1 items-center">
+              <ProjectTitle title={project.title} onSave={(title) => void update({ title })} />
+            </div>
           </div>
-          <Input
-            className="min-w-0 flex-1"
-            value={title}
-            onChange={setTitle}
-            onBlur={() => (title.trim() && title !== project.title ? void update({ title }) : setTitle(project.title))}
-            size="md"
-            ariaLabel={t('field.title')}
-          />
-        </div>
-        {error && <p className="mb-2 text-sm text-[var(--error-fg)]">{error}</p>}
-
-        <div className="mb-2 flex items-center gap-2">
-          <h2 className="flex-1 text-sm font-medium">
-            {t('detail.issues')} <span className="text-muted-foreground">{issues.length}</span>
-          </h2>
-        </div>
-        <form
-          className="mb-4 flex items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void createIssue();
-          }}
-        >
-          <Input className="min-w-0 flex-1" value={newIssue} onChange={setNewIssue} size="md" placeholder={t('detail.newIssuePlaceholder')} ariaLabel={t('detail.newIssue')} />
-          <Button type="submit" variant="secondary" size="sm" disabled={!newIssue.trim()}>
-            <Plus size={14} /> {t('detail.newIssue')}
-          </Button>
-        </form>
-
-        {issues.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">{t('detail.noIssues')}</p>}
-        {grouped.map(([status, list]) => (
-          <div key={status} className="mb-4">
-            <h3 className="mb-1 text-xs font-medium text-muted-foreground">
-              {list[0].status_name || status} · {list.length}
-            </h3>
-            <ul>
-              {list.map((issue) => (
-                <li key={issue.id}>
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--surface-hover)]"
-                    onClick={() => navigate(teamPath(spaceId, `issues/${issue.id}`))}
-                  >
-                    <span className="w-16 shrink-0 text-xs tabular-nums text-muted-foreground">{issue.identifier}</span>
-                    <span className="min-w-0 flex-1 truncate">{issue.title}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground">{actorName(actors, issue.assignee_type, issue.assignee_id)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+          {error && <p className="px-5 pb-1 text-sm text-[var(--error-fg)]">{error}</p>}
+          <div className="min-h-0 flex-1">
+            <IssuesView
+              key={projectId}
+              spaceId={spaceId}
+              fixed={fixed}
+              storageKey={`team.issues.view.${spaceId}.project.${projectId}`}
+              defaultMode="board"
+              onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
+              highlightId={created}
+            />
           </div>
-        ))}
-      </div>
-    </TeamPage>
+        </div>
+      </TeamPage>
+      <CreateIssueDialog
+        spaceId={spaceId}
+        open={creating !== null}
+        onOpenChange={(open) => !open && setCreating(null)}
+        defaults={{ ...creating, project_id: projectId }}
+        onCreated={(issue) => setCreated(issue.id)}
+      />
+    </IssueCatalogProvider>
   );
 }

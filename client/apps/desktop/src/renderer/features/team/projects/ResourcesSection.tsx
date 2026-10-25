@@ -1,13 +1,15 @@
 /**
- * 项目详情右栏的资源区：列出资源（类型、地址 / 目录、模式徽标），添加、编辑、删除。
+ * 项目详情右栏的资源区：列出资源（类型、单行地址 / 目录、模式徽标），添加、编辑、移除（移除先确认，和删除项目同款确认框）。
  */
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
+import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 
 import { teamApi } from '../api';
+import { MiddleTruncate } from './controls';
 import type { ResourceInput, TeamProjectResource } from './model';
 import { ModeBadge, ResourceDialog, resourceSummary } from './ResourceDialog';
 
@@ -25,6 +27,7 @@ export function ResourcesSection({
   onError: (message: string) => void;
 }) {
   const { t } = useTranslation('teamProjects');
+  const confirm = useOptionalConfirmDialog();
   const [editing, setEditing] = useState<TeamProjectResource | null>(null);
   const [adding, setAdding] = useState(false);
 
@@ -34,27 +37,47 @@ export function ResourcesSection({
     onChanged();
   };
 
+  const remove = async (res: TeamProjectResource, name: string) => {
+    const ok = confirm
+      ? await confirm.confirm({
+          title: t('resource.removeTitle', { name }),
+          description: t('resource.removeHint'),
+          confirmText: t('action.remove'),
+          confirmVariant: 'destructive',
+        })
+      : true;
+    if (!ok) return;
+    await teamApi
+      .del(`/team/v1/project-resources/${res.id}`)
+      .then(onChanged)
+      .catch((e: Error) => onError(e.message));
+  };
+
   return (
-    <section className="border-b border-[var(--border-default)] p-4">
+    <section>
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="text-xs font-medium text-muted-foreground">{t('resource.title')}</h3>
+        <h3 className="text-xs font-medium text-[var(--text-secondary)]">{t('resource.title')}</h3>
         <Button variant="secondary" size="xs" compact onClick={() => setAdding(true)}>
           <Plus size={12} /> {t('resource.add')}
         </Button>
       </div>
-      {resources.length === 0 && <p className="text-xs text-muted-foreground">{t('resource.none')}</p>}
+      {resources.length === 0 && <p className="text-xs text-[var(--text-secondary)]">{t('resource.none')}</p>}
       <ul className="space-y-2">
         {resources.map((res) => {
           const { kind, detail } = resourceSummary(res, t);
+          const named = res.label && res.label !== detail;
           return (
-            <li key={res.id} className="group rounded-md border border-[var(--border-default)] p-2" data-testid="project-resource">
-              <div className="flex items-center gap-1">
-                <span className="text-xs text-muted-foreground">{kind}</span>
+            <li key={res.id} className="rounded-lg border border-[var(--border-default)] px-2.5 py-2" data-testid="project-resource">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-sm">{named ? res.label : kind}</span>
+                {named && <span className="shrink-0 text-xs text-[var(--text-secondary)]">{kind}</span>}
                 <span className="flex-1" />
+                <ModeBadge input={res} />
                 <button
                   type="button"
                   aria-label={t('resource.edit')}
-                  className="rounded p-0.5 text-muted-foreground hover:bg-[var(--surface-hover)]"
+                  title={t('resource.edit')}
+                  className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
                   onClick={() => setEditing(res)}
                 >
                   <Pencil size={12} />
@@ -62,21 +85,14 @@ export function ResourcesSection({
                 <button
                   type="button"
                   aria-label={t('resource.remove')}
-                  className="rounded p-0.5 text-muted-foreground hover:bg-[var(--surface-hover)]"
-                  onClick={() =>
-                    void teamApi
-                      .del(`/team/v1/project-resources/${res.id}`)
-                      .then(onChanged)
-                      .catch((e: Error) => onError(e.message))
-                  }
+                  title={t('resource.remove')}
+                  className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                  onClick={() => void remove(res, res.label || detail)}
                 >
                   <Trash2 size={12} />
                 </button>
               </div>
-              <div className="break-all text-sm" title={detail}>
-                {res.label && res.label !== detail ? `${res.label} · ${detail}` : detail}
-              </div>
-              <ModeBadge input={res} />
+              <MiddleTruncate text={detail} className="mt-0.5 font-mono text-xs text-[var(--text-secondary)]" />
             </li>
           );
         })}

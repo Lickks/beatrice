@@ -3,9 +3,12 @@
     "title": "專案",
     "new": "新建專案",
     "search": "搜尋專案",
-    "empty": "還沒有專案。專案把相關任務組織在一個目標下。",
+    "empty": "還沒有專案",
     "noMatch": "沒有符合的專案",
-    "rowMenu": "專案操作"
+    "rowMenu": "專案操作",
+    "emptyHint": "專案把相關任務組織在一個目標下，並告訴數位員工去哪個倉庫或目錄工作。",
+    "count_one": "{{count}} 個專案",
+    "count_other": "{{count}} 個專案"
   },
   "field": {
     "title": "名稱",
@@ -47,19 +50,20 @@
     "delete": "刪除",
     "deleteTitle": "刪除專案「{{name}}」？",
     "deleteHint": "其中的任務會保留在團隊空間裡，只是不再屬於這個專案；專案的描述、狀態和資源會被永久刪除。",
-    "pin": "固定到側邊欄",
-    "unpin": "取消固定",
-    "edit": "編輯"
+    "pin": "置頂專案",
+    "unpin": "取消置頂專案",
+    "edit": "編輯",
+    "rename": "重新命名專案",
+    "deleteProject": "刪除專案"
   },
   "detail": {
     "properties": "屬性",
     "descriptionHint": "會作為專案上下文提供給數位員工，專案內的每次執行都會帶上。",
     "noDescription": "暫無描述",
     "notFound": "專案不存在或已被刪除。",
-    "issues": "任務",
-    "newIssue": "新建任務",
-    "newIssuePlaceholder": "任務標題",
-    "noIssues": "專案裡還沒有任務"
+    "renameHint": "點擊修改名稱",
+    "failedRuns_one": "{{count}} 個任務執行失敗",
+    "failedRuns_other": "{{count}} 個任務執行失敗"
   },
   "resource": {
     "title": "資源",
@@ -91,12 +95,18 @@
       "empty": "AWB · 空目錄",
       "ssh": "SSH"
     },
-    "type": "資源類型"
+    "type": "資源類型",
+    "removeTitle": "移除資源「{{name}}」？",
+    "removeHint": "之後的執行不再帶上這個資源。移除後無法復原，要用就重新新增。"
   },
   "mode": {
     "worktree": "並行",
     "in_place": "原地",
     "worktreeHint": "每個任務一個 worktree，分支 agent/<數位員工>/<任務>，多個執行可以同時進行。",
     "in_placeHint": "直接在目錄裡工作，同一時間只跑一次，後到的排隊。"
+  },
+  "create": {
+    "titlePlaceholder": "專案名稱",
+    "descriptionPlaceholder": "這個專案要做成什麼？"
   }
 }

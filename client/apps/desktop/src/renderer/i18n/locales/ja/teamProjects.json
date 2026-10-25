@@ -3,9 +3,12 @@
     "title": "プロジェクト",
     "new": "新規プロジェクト",
     "search": "プロジェクトを検索",
-    "empty": "プロジェクトはまだありません。プロジェクトは関連するタスクを一つの目標にまとめます。",
+    "empty": "プロジェクトはまだありません",
     "noMatch": "一致するプロジェクトはありません",
-    "rowMenu": "プロジェクトの操作"
+    "rowMenu": "プロジェクトの操作",
+    "emptyHint": "プロジェクトは関連するタスクを 1 つの目標にまとめ、デジタル社員がどのリポジトリやディレクトリで作業するかを伝えます。",
+    "count_one": "{{count}} 件のプロジェクト",
+    "count_other": "{{count}} 件のプロジェクト"
   },
   "field": {
     "title": "名前",
@@ -47,19 +50,20 @@
     "delete": "削除",
     "deleteTitle": "プロジェクト「{{name}}」を削除しますか？",
     "deleteHint": "タスクはチームスペースに残り、プロジェクトとの関連だけが外れます。説明・ステータス・リソースは完全に削除されます。",
-    "pin": "サイドバーに固定",
-    "unpin": "固定を解除",
-    "edit": "編集"
+    "pin": "プロジェクトをピン留め",
+    "unpin": "ピン留めを解除",
+    "edit": "編集",
+    "rename": "プロジェクト名を変更",
+    "deleteProject": "プロジェクトを削除"
   },
   "detail": {
     "properties": "プロパティ",
     "descriptionHint": "プロジェクトのコンテキストとして、このプロジェクト内のすべての実行でデジタル社員に渡されます。",
     "noDescription": "説明はありません",
     "notFound": "プロジェクトが存在しないか、削除されました。",
-    "issues": "タスク",
-    "newIssue": "新規タスク",
-    "newIssuePlaceholder": "タスクのタイトル",
-    "noIssues": "このプロジェクトにはまだタスクがありません"
+    "renameHint": "クリックして名前を変更",
+    "failedRuns_one": "{{count}} 件のタスクの実行に失敗",
+    "failedRuns_other": "{{count}} 件のタスクの実行に失敗"
   },
   "resource": {
     "title": "リソース",
@@ -91,12 +95,18 @@
       "empty": "AWB · 空",
       "ssh": "SSH"
     },
-    "type": "リソースの種類"
+    "type": "リソースの種類",
+    "removeTitle": "リソース「{{name}}」を削除しますか？",
+    "removeHint": "以降の実行ではこのリソースは使われません。元に戻せないため、使う場合は再度追加してください。"
   },
   "mode": {
     "worktree": "並列",
     "in_place": "直接",
     "worktreeHint": "タスクごとにブランチ agent/<デジタル社員>/<タスク> の worktree を作るので、複数の実行を同時に進められます。",
     "in_placeHint": "フォルダ内で直接作業します。同時に実行できるのは一つだけで、後の実行は待機します。"
+  },
+  "create": {
+    "titlePlaceholder": "プロジェクト名",
+    "descriptionPlaceholder": "このプロジェクトで何を達成しますか？"
   }
 }

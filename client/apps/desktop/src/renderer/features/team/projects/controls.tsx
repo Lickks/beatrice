@@ -1,14 +1,12 @@
 /**
- * 项目页面共用的小控件：模态框、原生下拉、带标签的字段、状态 / 优先级 / 负责人选择。
+ * 项目页面共用的小控件：模态框、带标签的字段、进度条、属性行、长地址中间省略（选择器在 ./pickers）。
+ * NativeSelect 只给团队设置页的代码设置用。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import type { ReactNode, SelectHTMLAttributes } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { cn } from '@/lib/utils';
-
-import { type Actor, PROJECT_PRIORITIES, PROJECT_STATUSES } from './model';
 
 export function ProjectDialog({
   open,
@@ -65,78 +63,38 @@ export function NativeSelect({ className, ...props }: SelectHTMLAttributes<HTMLS
   );
 }
 
-export function DateInput({ value, onChange, ariaLabel }: { value: string | null; onChange: (v: string | null) => void; ariaLabel: string }) {
-  return (
-    <input
-      type="date"
-      aria-label={ariaLabel}
-      value={value ?? ''}
-      onChange={(e) => onChange(e.target.value || null)}
-      className="h-8 w-full rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 text-sm"
-    />
-  );
-}
-
-export function StatusSelect({ value, onChange, ariaLabel }: { value: string; onChange: (v: string) => void; ariaLabel?: string }) {
-  const { t } = useTranslation('teamProjects');
-  return (
-    <NativeSelect aria-label={ariaLabel ?? t('field.status')} value={value} onChange={(e) => onChange(e.target.value)}>
-      {PROJECT_STATUSES.map((s) => (
-        <option key={s} value={s}>
-          {t(`status.${s}`)}
-        </option>
-      ))}
-    </NativeSelect>
-  );
-}
-
-export function PrioritySelect({ value, onChange, ariaLabel }: { value: string; onChange: (v: string) => void; ariaLabel?: string }) {
-  const { t } = useTranslation('teamProjects');
-  return (
-    <NativeSelect aria-label={ariaLabel ?? t('field.priority')} value={value} onChange={(e) => onChange(e.target.value)}>
-      {PROJECT_PRIORITIES.map((p) => (
-        <option key={p} value={p}>
-          {t(`priority.${p}`)}
-        </option>
-      ))}
-    </NativeSelect>
-  );
-}
-
-export function LeadSelect({ actors, value, onChange }: { actors: Actor[]; value: string; onChange: (key: string) => void }) {
-  const { t } = useTranslation('teamProjects');
-  const group = (type: Actor['type']) => actors.filter((a) => a.type === type);
-  return (
-    <NativeSelect aria-label={t('field.lead')} value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">{t('lead.none')}</option>
-      <optgroup label={t('lead.members')}>
-        {group('member').map((a) => (
-          <option key={a.id} value={`member:${a.id}`}>
-            {a.name}
-          </option>
-        ))}
-      </optgroup>
-      <optgroup label={t('lead.employees')}>
-        {group('employee').map((a) => (
-          <option key={a.id} value={`employee:${a.id}`}>
-            {a.name}
-          </option>
-        ))}
-      </optgroup>
-    </NativeSelect>
-  );
-}
-
-export function ProgressBar({ done, total }: { done: number; total: number }) {
+/** 进度条：底轨用边框色（浅色壁纸上也看得见），条和数字左对齐。 */
+export function ProgressBar({ done, total, wide = false }: { done: number; total: number; wide?: boolean }) {
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
   return (
     <div className="flex items-center gap-2" title={`${done}/${total}`}>
-      <div className="h-1.5 w-16 overflow-hidden rounded-full bg-[var(--surface-hover)]">
+      <div className={cn('h-1.5 overflow-hidden rounded-full bg-[var(--border-default)]', wide ? 'min-w-0 flex-1' : 'w-16 shrink-0')}>
         <div className="h-full rounded-full bg-[var(--accent-cta-bg)]" style={{ width: `${pct}%` }} />
       </div>
-      <span className="text-xs tabular-nums text-muted-foreground">
+      <span className="shrink-0 text-xs tabular-nums text-[var(--text-secondary)]">
         {done}/{total}
       </span>
     </div>
+  );
+}
+
+/** 属性栏一行「标签：值」（和工作流那一行同宽对齐）。 */
+export function PropRow({ label, children }: { label: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex min-h-8 items-center gap-2 text-13">
+      <span className="w-20 shrink-0 text-[var(--text-secondary)]">{label}</span>
+      <div className="flex min-w-0 flex-1 items-center">{children}</div>
+    </div>
+  );
+}
+
+/** 长地址 / 路径单行显示：中间省略，结尾（仓库名、ref、最后一级目录）留着；悬停看全文。 */
+export function MiddleTruncate({ text, tail = 20, className }: { text: string; tail?: number; className?: string }) {
+  const cut = text.length > tail + 8 ? text.length - tail : text.length;
+  return (
+    <span className={cn('flex min-w-0', className)} title={text}>
+      <span className="min-w-0 truncate">{text.slice(0, cut)}</span>
+      <span className="shrink-0 whitespace-pre">{text.slice(cut)}</span>
+    </span>
   );
 }
