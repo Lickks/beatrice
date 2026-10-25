@@ -8,6 +8,8 @@
 - ``GET    /team/v1/spaces/{id}/issues``         列表（筛选、排序、分页，见 :func:`query_issues`）→ ``{issues, total}``
 - ``GET    /team/v1/spaces/{id}/my-issues?scope=assigned|created|involved`` 同上，限定「我的」
 - ``POST   /team/v1/spaces/{id}/issues``         新建 → issue 视图 + ``trigger_outcomes``
+- ``POST   /team/v1/spaces/{id}/issues/quick-create`` 用数字员工创建 ``{prompt, employee_id | squad_id, priority?,
+  due_date?, project_id?, parent_issue_id?, attachment_ids?}`` → 202 ``{run_id}``（见 :func:`quick_create`）
 - ``POST   /team/v1/spaces/{id}/issues/batch``   批量改 ``{issue_ids, fields, suppress_run}`` → ``{updated}``
 - ``POST   /team/v1/spaces/{id}/issues/batch-delete`` ``{issue_ids}`` → ``{deleted}``
 - ``GET    /team/v1/issues/{id}``                详情（多 ``attachments``、``reactions``）
@@ -42,6 +44,7 @@ from fastapi import APIRouter, Body, Depends, Request
 from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from awb_cp import models as cm
 from awb_cp.team import models as tm
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
@@ -716,6 +719,73 @@ def create_issue(
     return issue
 
 
+def quick_create(session: Session, ctx: TeamContext, space_id: str, user_id: str, body: dict[str, Any]) -> str:
+    """用数字员工创建（Multica QuickCreateIssue）：校验后排一次 ``quick_create`` 运行，返回运行 id。
+    数字员工用一次 ``issue_create`` 把 ``prompt`` 变成任务；结果由 inbox 写成 ``quick_create_done`` / ``_failed``。"""
+    prompt = str(body.get("prompt") or "").strip()
+    if not prompt:
+        raise _bad("prompt is required")
+    priority = str(body.get("priority") or "").strip().lower()
+    if priority and priority not in ("urgent", "high", "medium", "low"):
+        raise _bad("priority must be one of: urgent, high, medium, low")
+    due_date = _date(body.get("due_date"), "due_date")
+    agent_id, squad_id = str(body.get("employee_id") or "").strip(), str(body.get("squad_id") or "").strip()
+    if bool(agent_id) == bool(squad_id):
+        raise _bad("exactly one of employee_id or squad_id is required")
+    squad = None
+    if squad_id:
+        squad = session.get(tm.TeamSquad, squad_id)
+        if squad is None or squad.space_id != space_id:
+            raise TeamNotFound("squad not found", "team_squad_not_found")
+        if squad.archived_at:
+            raise _bad("squad is archived", "team_squad_archived")
+        agent_id = squad.leader_id
+    employee = session.get(tm.TeamEmployee, agent_id)
+    if employee is None or employee.space_id != space_id:
+        raise TeamNotFound("digital employee not found", "team_employee_not_found")
+    if employee.archived_at:
+        raise _bad("digital employee is archived", "team_employee_archived")
+    if not can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user_id):
+        raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
+    runs = ctx.services["runs"]
+    # 要它现在就跑：没有归属节点、节点失联都当场拒（Multica AgentReadiness → 422 agent_unavailable）
+    assignment = session.get(cm.UserNodeAssignment, employee.user_id)
+    if assignment is None:
+        raise TeamError("this digital employee has no execution node", "agent_unavailable", status=422,
+                        data={"reason_code": "agent_runtime_required"})
+    if runs.node_offline(assignment.node_id):
+        raise TeamError("this digital employee's execution node is offline", "agent_unavailable", status=422,
+                        data={"reason_code": "runtime_offline"})
+    project_id = str(body.get("project_id") or "").strip() or None
+    if project_id:
+        project = session.get(tm.TeamProject, project_id)
+        if project is None or project.space_id != space_id:
+            raise _bad("project not found")
+    parent_id = str(body.get("parent_issue_id") or "").strip() or None
+    if parent_id:
+        parent = session.get(tm.TeamIssue, parent_id)
+        if parent is None or parent.space_id != space_id:
+            raise _bad("parent issue not found in this team space")
+    attachment_ids = body.get("attachment_ids") or []
+    if not isinstance(attachment_ids, list):
+        raise _bad("attachment_ids must be an array of blob ids")
+    for blob_id in attachment_ids:
+        blob = session.get(tm.TeamBlob, str(blob_id))
+        if blob is None or blob.space_id != space_id:
+            raise _bad(f"attachment {blob_id} not found in this team space", "team_attachment_not_found")
+    context = {k: v for k, v in {
+        "quick_create_prompt": prompt, "requester_id": user_id, "priority": priority or None, "due_date": due_date,
+        "project_id": project_id, "parent_issue_id": parent_id,
+        "attachment_ids": [str(b) for b in attachment_ids] or None}.items() if v}
+    result = runs.enqueue(session, employee_id=employee.user_id, kind="quick_create", trigger_source="quick_create",
+                          context={**context, "trigger_summary": prompt[:200]}, originator_user_id=user_id,
+                          is_leader=squad is not None, squad_id=squad.id if squad else None)
+    if not result.get("run_id"):
+        raise TeamError("this digital employee cannot take the request right now", "agent_unavailable", status=422,
+                        data={"reason_code": result.get("reason") or "target_unavailable"})
+    return result["run_id"]
+
+
 def update_issue(
     session: Session, ctx: TeamContext, issue_id: str, *, actor_type: str, actor_id: str, fields: dict[str, Any],
     suppress_run: bool = False, run_id: str | None = None, outcomes: list[Any] | None = None,
@@ -1328,6 +1398,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                                  fields=_issue_body(body), suppress_run=bool(body.get("suppress_run")),
                                  outcomes=outcomes)
             return ok({**issue_detail(session, issue), "trigger_outcomes": outcomes})
+
+    @router.post("/v1/spaces/{space_id}/issues/quick-create", status_code=202)
+    def quick_create_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                           user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok({"run_id": quick_create(session, ctx, space_id, user["id"], body)})
 
     @router.post("/v1/spaces/{space_id}/issues/batch")
     def batch_update_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),

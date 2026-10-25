@@ -52,6 +52,7 @@ from awb_cp.team.core import (
     user_dependency,
 )
 from awb_cp.team.issues import attachment_view
+from awb_cp.team.runs import will_retry
 
 log = logging.getLogger("awb.cp.team.chat")
 
@@ -234,14 +235,6 @@ def history_page(session: Session, chat_id: str, *, before: str | None, limit: i
             "next_cursor": rows[0].id if has_more and rows else None}
 
 
-def _will_retry(run: tm.TeamRun) -> bool:
-    """和 runs.fail 的自动重试条件一致（对话运行没有「后继」判断）。"""
-    from awb_cp.team.runs import RETRYABLE, retry_ceiling
-
-    reason = run.failure_reason or ""
-    return reason in RETRYABLE and run.attempt < retry_ceiling(reason, run.max_attempts)
-
-
 def _str(value: Any, field: str, max_len: int, *, required: bool = False) -> str:
     if value is None:
         value = ""
@@ -377,7 +370,7 @@ class ChatService:
             return
         if run.status not in TERMINAL or prev_status in TERMINAL:
             return
-        if run.status == "failed" and _will_retry(run):
+        if run.status == "failed" and will_retry(run):
             return  # 失败不是最终结果，等重试那次的结局
         if run.session_id:
             chat.session_id = run.session_id

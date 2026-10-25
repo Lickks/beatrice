@@ -106,6 +106,12 @@ def retry_delay(reason: str, failed_attempt: int) -> float:
     return 0.0
 
 
+def will_retry(run: tm.TeamRun) -> bool:
+    """失败的这次会不会自动重试（和 :meth:`RunService.fail` 的条件一致；任务运行另有「已有后继」判断）。"""
+    reason = run.failure_reason or ""
+    return reason in RETRYABLE and run.attempt < retry_ceiling(reason, run.max_attempts)
+
+
 def is_trivial_done(text: str) -> bool:
     return text.strip().lower().strip(".!！。… ") in TRIVIAL_DONE
 
@@ -947,6 +953,10 @@ class RunService:
     # ------------------------------------------------------------------
     # 后台扫描：deferred 到点、超时、节点失联
     # ------------------------------------------------------------------
+
+    def node_offline(self, node_id: str | None) -> bool:
+        """节点超过 :data:`NODE_STALE_SEC` 没来长轮询。"""
+        return self._node_stale(node_id, NODE_STALE_SEC)
 
     def _node_stale(self, node_id: str | None, threshold: float) -> bool:
         if not node_id:

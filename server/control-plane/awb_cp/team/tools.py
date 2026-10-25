@@ -391,8 +391,21 @@ def issue_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict
        dict(_ISSUE_WRITE_PROPS), required=("title",))
 def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     outcomes: list[Any] = []
+    fields = _issue_fields(session, ctx, ident, args)
+    run = session.get(tm.TeamRun, ident.run_id)
+    if run is not None and run.kind == "quick_create":
+        # 快速创建：打上来源，结束时据此找到建出的任务；只许建一个（Multica CLI 的 MULTICA_QUICK_CREATE_TASK_ID）
+        made = session.scalars(select(tm.TeamIssue).where(
+            tm.TeamIssue.space_id == ident.space_id, tm.TeamIssue.origin_type == "quick_create",
+            tm.TeamIssue.origin_id == run.id)).first()
+        if made is not None:
+            raise _bad(f"this quick-create run already created issue {made.id}; do not create another")
+        fields["origin_type"], fields["origin_id"] = "quick_create", run.id
+        picked = (run.context_json or {}).get("attachment_ids") or []
+        if picked:
+            fields["attachment_ids"] = list(dict.fromkeys([*picked, *(fields.get("attachment_ids") or [])]))
     issue = _svc(ctx, "issues", "create_issue")(
-        session, ctx, space_id=ident.space_id, fields=_issue_fields(session, ctx, ident, args),
+        session, ctx, space_id=ident.space_id, fields=fields,
         run_id=ident.run_id, suppress_run=bool(args.get("no_start")), outcomes=outcomes, **_actor(ident))
     return _issue_result(session, ctx, issue, outcomes)
 

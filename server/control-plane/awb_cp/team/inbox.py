@@ -12,6 +12,8 @@
 - ``GET  /team/v1/issues/{id}/subscribers``；``POST .../subscribe|unsubscribe|unsubscribe/subtree`` ``{user_id?}``
 - ``GET|PUT /team/v1/spaces/{id}/notification-preferences`` ``{preferences: {组 | system_notifications: all|muted}}``
 
+用数字员工创建（``quick_create`` 运行）结束时给发起人写 ``quick_create_done`` / ``quick_create_failed``。
+
 服务对象 ``ctx.services["inbox"]``：:func:`notify`、:func:`subscribe`（自动订阅，不复活退订墓碑）。
 数字员工工具：``issue_subscriber_list|add|remove``。
 """
@@ -49,6 +51,7 @@ from awb_cp.team.core import (
     user_space_ids,
 )
 from awb_cp.team.mentions import Mention, parse_mentions
+from awb_cp.team.runs import will_retry
 from awb_cp.team.statuses import CATEGORY_CLOSED, CATEGORY_DONE, CATEGORY_STARTED, status_category
 
 #: 可配置的 6 个偏好组；不在表里的类型（表情、快速创建结果、自动化暂停、子任务全部结束……）始终投递
@@ -488,7 +491,44 @@ def on_reaction_added(session: Session, reaction: tm.TeamReaction, target: Any, 
            title=issue.title, actor_type=actor_type, actor_id=actor_id, details=details)
 
 
+#: 快速创建失败原因的上限（Multica maxQuickCreateFailureDetailRunes）；更长的多半是整段过程输出，不当原因展示
+QUICK_CREATE_DETAIL_MAX = 2000
+
+
+def _quick_create_outcome(session: Session, run: tm.TeamRun) -> None:
+    """快速创建运行的最终结局写给发起人（Multica notifyQuickCreateCompleted / Failed）：
+    数字员工建出了任务（``origin_type=quick_create, origin_id=运行 id``）→ ``quick_create_done`` 指向它；
+    没建出来 → ``quick_create_failed``，带原话和原因，方便改用手动填写。"""
+    if run.status == "failed" and will_retry(run):
+        return  # 还会自动重试，等那次的结局
+    ctx = run.context_json or {}
+    requester = str(ctx.get("requester_id") or run.originator_user_id or "")
+    prompt = str(ctx.get("quick_create_prompt") or "")
+    details = {"run_id": run.id, "employee_id": run.employee_id, "original_prompt": prompt}
+    issue = session.scalars(select(tm.TeamIssue).where(
+        tm.TeamIssue.space_id == run.space_id, tm.TeamIssue.origin_type == "quick_create",
+        tm.TeamIssue.origin_id == run.id)).first()
+    if issue is not None:
+        space = session.get(tm.TeamSpace, issue.space_id)
+        details.update(issue_id=issue.id, identifier=f"{space.issue_prefix if space else ''}-{issue.number}")
+        notify(session, space_id=run.space_id, recipient_id=requester, type="quick_create_done", issue_id=issue.id,
+               title=issue.title, actor_type=ACTOR_EMPLOYEE, actor_id=run.employee_id, details=details)
+        return
+    reason = ((run.result_output if run.status == "completed" else run.error) or "").strip()
+    if len(reason) > QUICK_CREATE_DETAIL_MAX:
+        reason = "数字员工的输出太长，无法安全展示失败原因，请到运行记录里查看。"
+    reason = reason or "数字员工没有建出任务。"
+    details["error"] = reason
+    notify(session, space_id=run.space_id, recipient_id=requester, type="quick_create_failed",
+           title=prompt.splitlines()[0][:200] if prompt else "用数字员工创建", body=reason,
+           severity="action_required", actor_type=ACTOR_EMPLOYEE, actor_id=run.employee_id, details=details)
+
+
 def on_run_status_changed(session: Session, run: tm.TeamRun, prev_status: str | None, **_: Any) -> None:
+    if run.kind == "quick_create":
+        if run.status in ("completed", "failed") and prev_status != run.status:
+            _quick_create_outcome(session, run)
+        return
     if run.status != "failed" or prev_status == "failed" or not run.issue_id:
         return
     issue = session.get(tm.TeamIssue, run.issue_id)

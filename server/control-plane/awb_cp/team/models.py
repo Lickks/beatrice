@@ -522,7 +522,7 @@ class TeamRun(ControlBase):
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     priority: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     #: assign / status / mention / thread_parent / conversation_continuation / issue_assignee /
-    #: mention_squad_leader / wakeup / chat / autopilot / rerun / retry / quick_action / child_done
+    #: mention_squad_leader / wakeup / chat / autopilot / rerun / retry / quick_action / child_done / quick_create
     trigger_source: Mapped[str] = mapped_column(String(32), nullable=False, default="assign")
     trigger_comment_id: Mapped[str | None] = _id(nullable=True)
     coalesced_comment_ids_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
