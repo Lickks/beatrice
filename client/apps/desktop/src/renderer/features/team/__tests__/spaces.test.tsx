@@ -266,7 +266,7 @@ describe('LabelsSettings', () => {
     render(<LabelsSettings />);
     expect(await screen.findByText('bug')).toBeTruthy();
     expect(screen.queryByText('infra')).toBeNull();
-    fireEvent.click(screen.getByRole('radio', { name: /labels.scopes.skill/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /labels.scopes.skill/ }));
     expect(await screen.findByText('infra')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'labels.new' }));

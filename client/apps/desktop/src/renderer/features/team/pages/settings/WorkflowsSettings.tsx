@@ -1,5 +1,5 @@
 /**
- * 设置·工作流（照 Multica workflows-tab）：工作流列表（Default 在最前，每行是步骤链 + 用在哪些项目），下面是状态库。
+ * 设置·工作流（照 Multica workflows-tab）：工作流列表（Default 在最前，每行是步骤链 + 用在哪些项目，一行截断、悬停看全部），下面是状态库。
  * `?workflow=<id>|new`（`&from=<id>` 复制、`&template=<模板>`）在原地打开编辑器。新建 / 编辑只有 owner/admin。
  */
 import { ChevronDown, ChevronRight, LayoutTemplate, Plus } from 'lucide-react';
@@ -103,7 +103,7 @@ export function WorkflowsSettings() {
         {canEdit && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="primary">
+              <Button size="sm" variant="cta">
                 <Plus size={14} className="mr-1" />
                 {t('settings.new')}
                 <ChevronDown size={12} className="ml-1" />
@@ -134,6 +134,9 @@ export function WorkflowsSettings() {
         {rows.map((w) => {
           const used = data.projects.filter((p) => w.project_ids.includes(p.id));
           const names = used.map((p) => p.title).join(separator);
+          const usedText = w.is_default
+            ? (used.length ? t('settings.usedByDefault', { count: used.length, names }) : t('settings.usedByDefaultNone'))
+            : (used.length ? t('settings.usedBy', { count: used.length, names }) : t('settings.noProjects'));
           return (
             <button key={w.id} type="button" onClick={() => go({ workflow: w.id, from: null, template: null })}
               className="flex w-full items-center gap-4 border-b border-[var(--border-default)] px-4 py-3.5 text-left transition-colors last:border-0 hover:bg-[var(--surface-hover)]">
@@ -143,11 +146,8 @@ export function WorkflowsSettings() {
                   {w.description && <span className="truncate text-12 text-muted-foreground">{w.description}</span>}
                 </div>
                 <StepChain workflow={w} data={data} />
-                <p className="text-12 text-muted-foreground">
-                  {w.is_default
-                    ? (used.length ? t('settings.usedByDefault', { count: used.length, names }) : t('settings.usedByDefaultNone'))
-                    : (used.length ? t('settings.usedBy', { count: used.length, names }) : t('settings.noProjects'))}
-                </p>
+                {/* 「用于 3 个项目：…」一行截断，长项目名不把卡片撑高；悬停看全部 */}
+                <p className="truncate text-12 text-muted-foreground" title={usedText}>{usedText}</p>
               </div>
               <ChevronRight aria-hidden size={16} className="shrink-0 text-muted-foreground" />
             </button>

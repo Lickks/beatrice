@@ -147,11 +147,11 @@ export function QuickActionsSettings() {
       <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('page.description')}</p>
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1">
-          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />
           <Input className="w-full max-w-sm" inputClassName="pl-8" value={query} onChange={setQuery}
             placeholder={t('page.search')} ariaLabel={t('page.search')} />
         </div>
-        <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
+        <Button size="sm" variant="cta" onClick={() => setCreating(true)}>
           <Plus size={14} className="mr-1" />
           {t('page.new')}
         </Button>

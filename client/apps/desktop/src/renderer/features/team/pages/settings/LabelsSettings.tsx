@@ -21,7 +21,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { FormField } from '@/components/ui/form-field';
 import { Input, Textarea } from '@/components/ui/input';
-import { SegmentedControl } from '@/components/ui/segmented-control';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -188,19 +187,27 @@ export function LabelsSettings() {
   return (
     <div className="flex flex-col gap-4">
       <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('labels.intro')}</p>
-      <SegmentedControl
-        aria-label={t('labels.scope')}
-        value={scope}
-        onValueChange={(v) => {
-          setScope(v);
-          setQuery('');
-        }}
-        options={(['issue', 'skill'] as const).map((s) => ({
-          value: s,
-          label: `${t(`labels.scopes.${s}`)} ${count(s === 'issue' ? issue : skill)}`,
-        }))}
-        className="self-start"
-      />
+      {/* 两套目录是两页内容，用和用量页「用量 / 错误」、员工详情同一种下划线页签 */}
+      <div role="tablist" aria-label={t('labels.scope')} className="flex gap-1 border-b border-[var(--border-default)]">
+        {(['issue', 'skill'] as const).map((s) => (
+          <button
+            key={s}
+            type="button"
+            role="tab"
+            aria-selected={scope === s}
+            onClick={() => {
+              setScope(s);
+              setQuery('');
+            }}
+            className={cn(
+              '-mb-px shrink-0 border-b-2 px-2.5 py-2 text-13 text-[var(--text-secondary)]',
+              scope === s ? 'border-[var(--text-primary)] font-medium text-[var(--text-primary)]' : 'border-transparent hover:text-[var(--text-primary)]',
+            )}
+          >
+            {`${t(`labels.scopes.${s}`)} ${count(s === 'issue' ? issue : skill)}`}
+          </button>
+        ))}
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />

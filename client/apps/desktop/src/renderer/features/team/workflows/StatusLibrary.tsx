@@ -17,7 +17,9 @@ import {
 import { FormField } from '@/components/ui/form-field';
 import { Input, Textarea } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SETTINGS_CARD_CLASS, SETTINGS_SECTION_TITLE_CLASS } from '@/components/settings/settingsRowClasses';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { CATEGORIES, type StatusCategory, type TeamStatus, type Workflow } from './model';
@@ -160,9 +162,9 @@ export function StatusLibrary({
   return (
     <section id="status-library" className="flex flex-col gap-3">
       <div className="flex items-center gap-2">
-        <h3 className="flex-1 text-sm font-medium">{t('statuses.title')}</h3>
+        <h3 className={cn(SETTINGS_SECTION_TITLE_CLASS, 'flex-1')}>{t('statuses.title')}</h3>
         {canEdit && (
-          <Button size="sm" variant="secondary"
+          <Button size="sm" variant="cta"
             onClick={() => setDraft({ name: '', category: 'started', color: DEFAULT_COLORS.started, description: '' })}>
             <Plus size={14} className="mr-1" />
             {t('statuses.add')}
@@ -173,8 +175,8 @@ export function StatusLibrary({
         const rows = statuses.filter((s) => s.category === category);
         if (!rows.length) return null;
         return (
-          <div key={category} className="overflow-hidden rounded-lg border border-[var(--border-default)]">
-            <div className="border-b border-[var(--border-default)] px-3 py-2">
+          <div key={category} className={cn(SETTINGS_CARD_CLASS, 'overflow-hidden')}>
+            <div className="border-b border-[var(--settings-theme-card-border)] px-3 py-2">
               <div className="text-13 font-medium">{t(`categories.${category}`)}</div>
               <div className="text-12 text-muted-foreground">{t(`categoryHints.${category}`)}</div>
             </div>
@@ -182,7 +184,7 @@ export function StatusLibrary({
               {rows.map((s) => {
                 const used = usage(s.key);
                 return (
-                  <li key={s.id} className="flex items-center gap-2.5 border-b border-[var(--border-default)] px-3 py-2 last:border-0">
+                  <li key={s.id} className="flex items-center gap-2.5 border-b border-[var(--settings-theme-card-border)] px-3 py-2 last:border-0">
                     <StatusDot status={s} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 text-13">

@@ -213,7 +213,7 @@ test(acc.case('D-369', '设置·标签：新建、改名、删除任务标签；
   await row().waitFor({ state: 'detached' });
   await until(async () => (await labels()).length === 0, '删除后服务端还有这个标签');
 
-  await press(page.getByRole('radio', { name: /^Skill 标签/ }));
+  await press(page.getByRole('tab', { name: /^Skill 标签/ }));
   await seen(page.getByText('还没有 Skill 标签', { exact: true }), 'Skill 标签下没有显示空状态');
 });
 
