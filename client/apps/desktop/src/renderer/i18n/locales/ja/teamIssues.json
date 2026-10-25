@@ -195,7 +195,8 @@
     "addSubIssueInline": "Add sub-issue",
     "deleted": "Deleted {{id}}",
     "askEmployee": "社員に聞く",
-    "askEmployeeHint": "このタスクについてデジタル社員に個別に聞く"
+    "askEmployeeHint": "このタスクについてデジタル社員に個別に聞く",
+    "more": "その他の操作"
   },
   "activity": {
     "system": "System",

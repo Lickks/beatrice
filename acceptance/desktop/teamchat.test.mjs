@@ -3,6 +3,8 @@
 // D-362 窄窗口列表头「新建对话 +」不被窗口关闭钮盖住；D-363 对话菜单四项、重命名焦点、直接删除；D-364 归档写在输入框里、右下「取消归档」；
 // D-365 空空间主区只有「先创建一个数字员工」；D-366 发送即清空、运行状态贴在输入框上方。
 // D-372 任务页「问员工」停靠分栏、任务引用、列表任务图标；D-373 员工能读到引用任务的描述；D-374 员工 pill 换员工、运行行写员工名和秒数。
+// D-381 「问员工」宽视口停靠两栏（属性栏收进「属性」）、窄视口浮成抽屉；D-382 从任务发起的对话标题是「编号 任务标题」；
+// D-383 对话页没选对话时直接是新对话页。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
@@ -446,4 +448,74 @@ test(acc.case('D-374', '对话：新对话用员工 pill 换员工、草稿留�
   assert.equal(await page.getByRole('listbox', { name: '切换数字员工' }).count(), 0, '绑定后点 pill 不该弹出员工列表');
   const chat = await until(async () => (await chatsOf(space))[0], '发送后服务端没有建出对话');
   assert.equal(chat.employee_id, b.id, '对话员工不是换过去的 B');
+});
+
+test(acc.case('D-381', '对话：「问员工」宽视口和任务详情并排、属性栏收进「属性」；窄视口浮成抽屉，任务详情不被挤'), async () => {
+  const { space, b } = await spaceWithTwoEmployees();
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    body: { title: accName('dock'), status: 'backlog', assignee_type: 'employee', assignee_id: b.id, suppress_run: true },
+  });
+  const titleBox = () => page.getByRole('textbox', { name: '标题', exact: true });
+  const properties = () => page.getByRole('button', { name: '属性', exact: true });
+  await withViewport(1600, 900, async () => {
+    await go(page, `#/team/${space.id}/issues/${issue.id}`);
+    await press(askButton());
+    await dock().waitFor();
+    assert.equal(await dock().getAttribute('data-issue-chat-dock'), 'docked', '宽视口下「问员工」应停靠在右侧');
+    await properties().waitFor();
+    assert.equal(await properties().getAttribute('aria-pressed'), 'false', '分栏打开时属性栏应收进「属性」按钮');
+    const [t, d] = [await titleBox().boundingBox(), await dock().boundingBox()];
+    assert.ok(t.x + t.width <= d.x + 1, '任务标题和对话分栏重叠了');
+    assert.equal((await dock().locator('header [data-chat-title]').textContent()).trim(), '新对话', '分栏头部标题不是「新对话」');
+    assert.equal(await dock().locator('header [data-chat-employee]').count(), 0, '分栏头部不该再挂员工名');
+    const identity = (await dock().locator('[data-chat-identity]').textContent()).trim();
+    assert.equal(identity, b.name, `分栏里员工 pill 应只写员工名，实际 ${identity}`);
+    await press(dock().getByRole('button', { name: '关闭', exact: true }));
+    await dock().waitFor({ state: 'detached' });
+  });
+  await withViewport(900, 800, async () => {
+    await go(page, `#/team/${space.id}/issues/${issue.id}`);
+    await press(askButton());
+    await dock().waitFor();
+    assert.equal(await dock().getAttribute('data-issue-chat-dock'), 'drawer', '窄视口下「问员工」应浮成抽屉');
+    assert.equal(await page.getByRole('dialog').count(), 0, '抽屉不该是弹窗');
+    const t = await titleBox().boundingBox();
+    assert.ok(t.width >= 400, `任务标题被挤成 ${t.width}px`);
+    const id = page.locator('h1').getByText(issue.identifier, { exact: true });
+    const visible = await id.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    });
+    assert.ok(visible, '任务编号被盖住了');
+    await press(dock().getByRole('button', { name: '关闭', exact: true }));
+    await dock().waitFor({ state: 'detached' });
+  });
+});
+
+test(acc.case('D-382', '对话：从任务发起的对话，标题就是「任务编号 任务标题」'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    body: { title: accName('title'), status: 'backlog', assignee_type: 'employee', assignee_id: emp.id, suppress_run: true },
+  });
+  const expected = `${issue.identifier} ${issue.title}`;
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  await press(askButton());
+  await dock().getByRole('textbox', { name: '消息', exact: true }).fill('acc-标题看任务');
+  await press(dock().getByRole('button', { name: '发送', exact: true }));
+  const chat = await until(async () => (await chatsOf(space)).find((c) => c.issue_id === issue.id), '服务端对话没有记下任务');
+  assert.equal(chat.title, expected, '服务端对话标题不是「任务编号 任务标题」');
+  await until(async () => (await dock().locator('header [data-chat-title]').textContent()).trim() === expected, '分栏头部标题不是任务标题');
+  await go(page, `#/team/${space.id}/chat`);
+  await page.locator(`[data-chat-id="${chat.id}"]`).getByText(expected, { exact: true }).waitFor();
+});
+
+test(acc.case('D-383', '对话：没选对话时主区直接是新对话页，不再放「在左边选一个对话」卡片'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  await withViewport(1400, 900, async () => {
+    await go(page, `#/team/${space.id}/chat`);
+    await until(async () => (await input().getAttribute('placeholder')) === `给 ${emp.name} 发消息…`, '主区不是新对话页');
+    await page.getByRole('button', { name: '你能帮我做什么？', exact: true }).waitFor();
+    assert.equal(await page.locator('[data-chat-main-empty]').count(), 0, '主区还放着空状态卡片');
+    assert.deepEqual(await chatsOf(space), [], '只打开对话页不该建出对话');
+  });
 });

@@ -195,7 +195,8 @@
     "addSubIssueInline": "添加子任务",
     "deleted": "已删除 {{id}}",
     "askEmployee": "问员工",
-    "askEmployeeHint": "带着这个任务私下问数字员工"
+    "askEmployeeHint": "带着这个任务私下问数字员工",
+    "more": "更多操作"
   },
   "activity": {
     "system": "系统",

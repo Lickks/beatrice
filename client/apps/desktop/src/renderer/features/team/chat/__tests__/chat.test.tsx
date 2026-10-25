@@ -21,6 +21,7 @@ vi.mock('../../nav', async (orig) => ({ ...(await orig<typeof import('../../nav'
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 
 import { ChatPage } from '../../pages/ChatPage';
+import { issueChatLayout } from '../../pages/IssueDetailPage';
 import { IssueChatDock } from '../IssueChatDock';
 import { formatChatTime, groupChats, pickStage, splitIssueRef, toPreview, withIssueRef, type TeamChat } from '../model';
 
@@ -464,6 +465,66 @@ describe('ChatPage', () => {
     await waitFor(() => expect(status.querySelector('[data-waited]')?.textContent).toMatch(/^· 1[23]s$/));
   });
 
+  it('with nothing picked the main pane is a new chat with the employee used last', async () => {
+    localStorage.setItem('team-chat-last-employee:s1', 'e2');
+    try {
+      serve({ '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2] });
+      const { container } = renderAt('/team/s1/chat');
+      await screen.findByRole('textbox', { name: 'input.label' });
+      expect(container.querySelector('[data-chat-identity]')?.textContent).toBe('Max·Claude Code');
+      expect(screen.getByRole('button', { name: 'starters.capabilities.label' })).toBeTruthy();
+      expect(container.querySelector('[data-chat-main-empty]')).toBeNull();
+    } finally {
+      localStorage.removeItem('team-chat-last-employee:s1');
+    }
+  });
+
+  it('a failed turn is one error card (reason, hint, raw text under details) with retry; its steps skip the error', async () => {
+    const failed = msg('m2', 'assistant', 'API Error: 403 Insufficient account balance', 'r1', {
+      failure_reason: 'agent_error.provider_quota_limit',
+    });
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'hi', 'r1'), failed], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    api.get.mockImplementation(async (path: string) => {
+      if (path in routes) return routes[path];
+      if (path === '/team/v1/runs/r1/messages?after=0')
+        return [
+          { seq: 1, type: 'tool_use', tool: 'Bash', input: { command: 'ls' } },
+          { seq: 2, type: 'error', content: 'API Error: 403 Insufficient account balance' },
+        ];
+      throw new Error(`unexpected ${path}`);
+    });
+    api.post.mockResolvedValue({ run_id: 'r2' });
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    const card = (await screen.findByRole('alert')) as HTMLElement;
+    expect(card.textContent).toContain('failure.generic · failure.agent_error.provider_quota_limit');
+    expect(card.textContent).toContain('failureHint.agent_error.provider_quota_limit');
+    expect(card.textContent).not.toContain('Insufficient account balance'); // 原文收在「错误详情」里
+    const reply = container.querySelector('[data-role="assistant"]') as HTMLElement;
+    fireEvent.click(within(reply).getAllByRole('button', { expanded: false })[0]); // 「已工作」在失败卡片上面
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/runs/r1/messages?after=0'));
+    expect(await within(reply).findByText('steps.full')).toBeTruthy();
+    expect(reply.textContent).not.toContain('Insufficient account balance'); // 展开区只列步骤，报错不重复
+    fireEvent.click(within(card).getByRole('button', { name: 'retry' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r1/retry'));
+  });
+
+  it('the header truncates the employee name first (at most 30%) so the title stays readable', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'hi', null)], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    await screen.findByText('hi');
+    const employee = container.querySelector('header [data-chat-employee]') as HTMLElement;
+    expect(employee.className).toContain('max-w-[30%]');
+    expect(employee.parentElement?.className).toContain('flex-1');
+  });
+
   it('chats started from an issue show a task icon in the list and the issue chip above the first bubble', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=all': [chat('c1', { issue_id: 'i16' })],
@@ -485,11 +546,14 @@ describe('ChatPage', () => {
 describe('IssueChatDock', () => {
   const issue = { id: 'i16', identifier: 'UX-16', title: 'Demo', assignee_type: 'employee', assignee_id: 'e2', project_id: null } as never;
 
-  function renderDock() {
+  function renderDock(drawer = false) {
     return render(
       <MemoryRouter initialEntries={['/team/s1/issues/i16']}>
         <Routes>
-          <Route path="/team/:spaceId/issues/:issueId" element={<><IssueChatDock issue={issue} onClose={() => {}} /><Where /></>} />
+          <Route
+            path="/team/:spaceId/issues/:issueId"
+            element={<><IssueChatDock issue={issue} drawer={drawer} maxWidth={600} onClose={() => {}} /><Where /></>}
+          />
           <Route path="/team/:spaceId/chat" element={<Where />} />
         </Routes>
       </MemoryRouter>,
@@ -505,7 +569,22 @@ describe('IssueChatDock', () => {
     });
     const { container } = renderDock();
     const input = (await screen.findByRole('textbox', { name: 'input.label' })) as HTMLTextAreaElement;
-    expect(container.querySelector('[data-chat-identity]')?.textContent).toBe('Max·Claude Code');
+    // 分栏里 pill 只有员工名（不带引擎），名字最宽 160px、pill 不被任务引用挤没
+    expect(container.querySelector('[data-chat-identity]')?.textContent).toBe('Max');
+    expect((container.querySelector('[data-chat-employee-pill]') as HTMLElement).className).toContain('shrink-0');
+    // 头部：新对话、标题（单行省略，新对话写「新对话」）、在对话页打开、关闭；不再挂员工名
+    const header = container.querySelector('header') as HTMLElement;
+    const title = header.querySelector('[data-chat-title]') as HTMLElement;
+    expect(title.textContent).toBe('window.newChat');
+    expect(title.className).toContain('flex-1');
+    expect(title.className).toContain('truncate');
+    expect(header.querySelector('[data-chat-employee]')).toBeNull();
+    expect(within(header).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
+      'dock.new',
+      'dock.expand',
+      'dock.close',
+    ]);
+    expect(container.querySelector('[data-issue-chat-dock]')?.getAttribute('data-issue-chat-dock')).toBe('docked');
     expect(container.querySelector('[data-chat-issue-ref="i16"]')?.textContent).toContain('UX-16');
     fireEvent.change(input, { target: { value: 'sum it up' } });
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -527,7 +606,23 @@ describe('IssueChatDock', () => {
     });
     renderDock();
     expect(await screen.findByText('earlier')).toBeTruthy();
+    expect(document.querySelector('header [data-chat-title]')?.textContent).toBe('Chat c1');
     fireEvent.click(screen.getByRole('button', { name: 'dock.expand' }));
     await waitFor(() => expect(location).toBe('/team/s1/chat?session=c1'));
+  });
+
+  it('floats as a drawer when the issue page cannot keep 480px beside it', async () => {
+    serve({ '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2] });
+    const { container } = renderDock(true);
+    await screen.findByRole('textbox', { name: 'input.label' });
+    const dock = container.querySelector('[data-issue-chat-dock]') as HTMLElement;
+    expect(dock.getAttribute('data-issue-chat-dock')).toBe('drawer');
+    expect(dock.className).toContain('absolute');
+    expect(dock.className).toContain('w-[min(560px,calc(100%-48px))]');
+    expect(screen.queryByRole('separator')).toBeNull(); // 抽屉不能拖宽
+    // 900 = 任务详情最少 480 + 对话 420：到了就停靠，不到就抽屉；任务详情窄于 720 时头部收紧
+    expect(issueChatLayout(900, 480)).toEqual({ docked: true, dockMaxWidth: 420, tight: true });
+    expect(issueChatLayout(899, 899)).toMatchObject({ docked: false, tight: false });
+    expect(issueChatLayout(1600, 1180)).toEqual({ docked: true, dockMaxWidth: 1120, tight: false });
   });
 });

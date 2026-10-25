@@ -1,6 +1,7 @@
 /**
  * 对话页（照 Multica chat-page 两栏）：左边对话列表 + 新建，右边对话窗。
  * 路由 `chat?session=<对话 id>&employee=<数字员工 id>`：只有 employee 时是新对话，第一条消息发出时才建。
+ * 什么都没选时主区直接是新对话页（默认上次发消息用的员工，没有就第一个能对话的），和 Solo 进来就是新会话一样。
  * 窗口窄于 1100 时只放一栏：没打开对话时是列表（标题行给窗口控制区让位），打开了是对话窗，头部「←」回到列表。
  * 空间里还没有能对话的数字员工时，主区只放一个「先创建一个数字员工」的空状态。
  */
@@ -16,7 +17,7 @@ import { cn } from '@/lib/utils';
 import { ChatThreadList, NewChatButton } from '../chat/ChatThreadList';
 import { ChatWindow } from '../chat/ChatWindow';
 import { chatApi } from '../chat/model';
-import { rememberEmployee, usableEmployees, useChatData } from '../chat/useChatData';
+import { lastEmployee, rememberEmployee, usableEmployees, useChatData } from '../chat/useChatData';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { useNarrowWindow } from '../useNarrowWindow';
 
@@ -35,7 +36,17 @@ export function ChatPage() {
   const [adopted, setAdopted] = useState<{ id: string; key: string } | null>(null);
 
   const active = useMemo(() => chats.find((c) => c.id === sessionId) ?? null, [chats, sessionId]);
-  const employeeId = active?.employee_id ?? employeeParam;
+  const usable = usableEmployees(employees);
+  const remembered = lastEmployee(spaceId);
+  /** 什么都没选（宽窗口）：新对话页默认的员工 */
+  const landing =
+    !sessionId && !employeeParam && !narrow
+      ? usable.some((e) => e.id === remembered)
+        ? remembered
+        : (usable[0]?.id ?? null)
+      : null;
+  const draftEmployee = employeeParam ?? landing;
+  const employeeId = active?.employee_id ?? draftEmployee;
   const employee = employees.find((e) => e.id === employeeId);
   const open = (next: { session?: string; employee?: string }) => {
     const p: Record<string, string> = {};
@@ -44,7 +55,7 @@ export function ChatPage() {
     setParams(p);
   };
 
-  const showWindow = Boolean(active || (employeeParam && !sessionId));
+  const showWindow = Boolean(active || (draftEmployee && !sessionId));
   const createEmployee = () => navigate(`${teamPath(spaceId, 'employees')}?new=1`);
   const startNew = (id: string) => {
     setDraftGen((g) => g + 1);
@@ -53,7 +64,7 @@ export function ChatPage() {
   // 新对话里换员工不重挂对话窗（输入框里的字留着）
   const draftKey = `new:${draftGen}`;
   const windowKey = active ? (adopted?.id === active.id ? adopted.key : active.id) : draftKey;
-  const noEmployees = employeesLoaded && !usableEmployees(employees).length;
+  const noEmployees = employeesLoaded && !usable.length;
 
   return (
     <div className="flex h-full min-w-0 flex-1">
@@ -92,7 +103,7 @@ export function ChatPage() {
           onPickEmployee={(id) => open({ employee: id })}
           projects={projects}
           onCreate={(projectId) =>
-            chatApi.create(spaceId, { employee_id: employeeParam ?? '', project_id: projectId }).then((c) => {
+            chatApi.create(spaceId, { employee_id: draftEmployee ?? '', project_id: projectId }).then((c) => {
               setAdopted({ id: c.id, key: draftKey });
               setChats((list) => [c, ...list.filter((x) => x.id !== c.id)]);
               return c;
@@ -112,8 +123,8 @@ export function ChatPage() {
         />
       ) : narrow ? null : (
         <div className="flex min-w-0 flex-1 items-center justify-center p-6" style={WINDOW_DRAG_STYLE}>
-          {/* 空态放在实底卡片上（开壁纸也看得清） */}
-          {loaded && (
+          {/* 空态放在实底卡片上（开壁纸也看得清）：没有员工，或地址里的对话找不到 */}
+          {((noEmployees && !sessionId) || (sessionId && loaded)) && (
             <div
               className="flex w-full max-w-sm flex-col items-center gap-3 rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-6 py-8 text-center"
               style={WINDOW_NO_DRAG_STYLE}
@@ -130,7 +141,7 @@ export function ChatPage() {
               ) : (
                 <>
                   <MessageSquarePlus size={28} strokeWidth={1.6} className="text-[var(--text-secondary)]" />
-                  <p className="text-sm text-[var(--text-secondary)]">{sessionId ? t('window.notFound') : t('window.pick')}</p>
+                  <p className="text-sm text-[var(--text-secondary)]">{t('window.notFound')}</p>
                   <NewChatButton
                     employees={employees}
                     loaded={employeesLoaded}

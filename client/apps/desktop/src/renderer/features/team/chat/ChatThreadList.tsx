@@ -2,7 +2,7 @@
  * 对话列表（照 Multica chat-thread-list + new-chat-button）：置顶 / 最近两组，已归档收在底部入口里单独一屏；
  * 每行两行：标题 + 时间（在任务页「问员工」发起的对话标题前有任务小图标），最后一条消息预览（在跑时换成转圈「回复中…」），未读圆点；
  * 选中行和侧栏选中项一样加深底色，左边一条强调色竖条；
- * 悬停「…」菜单（ChatActionsMenu）：置顶、重命名、归档 / 取消归档、删除。
+ * 悬停「…」菜单（ChatActionsMenu）：置顶、重命名、归档 / 取消归档、删除；菜单开着时行保持悬停底色，只显示「…」不显示时间。
  * 列表头「对话」标题右边紧跟「新建对话 +」；列表单独占满窗口时标题行右侧给窗口控制区让位。
  * 空间里还没有能对话的数字员工时，列表只写一行灰字，「+」置灰（tooltip「先创建数字员工」），点开写明原因并给「去创建数字员工」。
  */
@@ -165,7 +165,7 @@ export function ChatThreadList({
           'group relative flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2',
           chat.id === activeId
             ? 'bg-[var(--surface-chip)] shadow-[inset_0_0_0_1px_var(--border-default)] before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-[var(--accent-cta-bg)]'
-            : 'hover:bg-[var(--surface-hover)]',
+            : 'hover:bg-[var(--surface-hover)] has-[[aria-expanded=true]]:bg-[var(--surface-hover)]',
         )}
         onClick={() => onSelect(chat)}
         onKeyDown={(e) => e.key === 'Enter' && onSelect(chat)}
@@ -191,7 +191,7 @@ export function ChatThreadList({
               </span>
             )}
             {chat.pinned && !archived && <Pin size={11} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('list.pinned')} />}
-            <span className="shrink-0 text-11 text-[var(--text-tertiary)] group-focus-within:invisible group-hover:invisible">
+            <span className="shrink-0 text-11 text-[var(--text-tertiary)] group-focus-within:invisible group-hover:invisible group-has-[[aria-expanded=true]]:invisible">
               {formatChatTime(last?.created_at ?? chat.updated_at, i18n.language)}
             </span>
           </div>

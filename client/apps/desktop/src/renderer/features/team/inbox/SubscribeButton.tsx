@@ -40,9 +40,10 @@ interface EmployeeLite {
 const ACTION_CLASS =
   'flex h-6 items-center rounded-md border border-[var(--border-default)] px-2 text-12 text-muted-foreground transition-colors hover:bg-sidebar-item-hover hover:text-foreground disabled:opacity-50 max-[900px]:px-1.5';
 
-/** 窗口窄于 900 时收成图标（顶栏给面包屑里的任务编号让位） */
-function ActionLabel({ text, subscribed }: { text: string; subscribed: boolean }) {
+/** 窗口窄于 900 或 `compact`（任务详情头部挤）时收成图标（顶栏给面包屑里的任务编号让位） */
+function ActionLabel({ text, subscribed, compact }: { text: string; subscribed: boolean; compact: boolean }) {
   const Icon = subscribed ? BellOff : Bell;
+  if (compact) return <Icon size={13} aria-hidden />;
   return (
     <>
       <span className="max-[900px]:hidden">{text}</span>
@@ -51,7 +52,16 @@ function ActionLabel({ text, subscribed }: { text: string; subscribed: boolean }
   );
 }
 
-export function SubscribeButton({ issueId, working }: { issueId: string; working?: Set<string> }) {
+export function SubscribeButton({
+  issueId,
+  working,
+  compact = false,
+}: {
+  issueId: string;
+  working?: Set<string>;
+  /** 头部放不下时只留铃铛图标 */
+  compact?: boolean;
+}) {
   const { t } = useTranslation('teamInbox');
   const spaceId = useTeamSpaceId();
   const { members, myId } = useSpace(spaceId);
@@ -138,25 +148,29 @@ export function SubscribeButton({ issueId, working }: { issueId: string; working
         (!isSubscribed || hasChildren === false ? (
           <button
             type="button"
-            className={ACTION_CLASS}
+            className={cn(ACTION_CLASS, compact && 'px-1.5')}
             disabled={pending || !myId}
             aria-label={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
             title={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
             onClick={() => void call(isSubscribed ? 'unsubscribe' : 'subscribe')}
           >
-            <ActionLabel text={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')} subscribed={isSubscribed} />
+            <ActionLabel
+              text={isSubscribed ? t('subscribe.unsubscribe') : t('subscribe.subscribe')}
+              subscribed={isSubscribed}
+              compact={compact}
+            />
           </button>
         ) : (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                className={ACTION_CLASS}
+                className={cn(ACTION_CLASS, compact && 'px-1.5')}
                 disabled={pending || !myId}
                 aria-label={t('subscribe.unsubscribe')}
                 title={t('subscribe.unsubscribe')}
               >
-                <ActionLabel text={t('subscribe.unsubscribe')} subscribed />
+                <ActionLabel text={t('subscribe.unsubscribe')} subscribed compact={compact} />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">

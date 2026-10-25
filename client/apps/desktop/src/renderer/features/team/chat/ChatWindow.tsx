@@ -5,14 +5,17 @@
  * 还没发过消息时照 Solo 新会话：头像和说明、居中的输入框、下面一列开场建议，点了只填进输入框。
  * 停止一轮还没产出内容的运行，那条消息回到输入框（Multica draft restore）。
  * 第一条消息前输入框右下的员工 pill 能换员工；带着任务问员工时第一条消息开头带上任务引用，气泡里画成任务 chip。
- * 对话页和任务页「问员工」分栏都用它（分栏的「新对话 / 在对话页打开 / 关闭」经 headerActions 放在头部右侧）。
+ * 失败的一轮是和任务页失败卡片同一个 ErrorNotice：原因人话 + 处理建议，报错原文收在「错误详情」里；最后一条失败时带「重试」。
+ * 对话页和任务页「问员工」分栏都用它。分栏（dock）里头部只有「新对话」、标题（单行省略）和右侧的「在对话页打开 / 关闭」，
+ * 员工只在输入框的 pill 里出现（不带引擎名）。窄头部先截员工名（最多 30%），标题优先完整。
  */
-import { ArrowLeft, Bot, MessageSquareText, MoreHorizontal, Pencil, X } from 'lucide-react';
+import { ArrowLeft, Bot, MessageSquareText, MoreHorizontal, Pencil, RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
+import { ErrorNotice } from '@/components/ui/error-notice';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -22,7 +25,7 @@ import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { TeamEmployee } from '../employees/types';
 import { AttachmentCards, type UploadedBlob } from '../issues/attachments';
-import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
+import { RunTranscriptDialog, useFailure } from '../issues/detail/ExecutionLog';
 import type { TeamRun, TeamRunMessage } from '../issues/types';
 import { ChatComposer } from './ChatComposer';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
@@ -40,9 +43,19 @@ import {
 } from './model';
 import { usableEmployees } from './useChatData';
 
-function MessageBubble({ m, onDetails }: { m: ChatMessage; onDetails: (runId: string) => void }) {
+function MessageBubble({
+  m,
+  onDetails,
+  onRetry,
+}: {
+  m: ChatMessage;
+  onDetails: (runId: string) => void;
+  /** 最后一条是失败回复、没有在跑的一轮时给：重跑这一轮 */
+  onRetry?: () => void;
+}) {
   const { t } = useTranslation('teamChat');
   const { t: tRuns } = useTranslation('teamRuns');
+  const failure = useFailure();
   if (m.role === 'user') {
     // Solo 的用户气泡：实底卡片、细边框、12px 圆角、15px 正文；开头的任务引用画成气泡上方的任务 chip
     const { ref, text } = splitIssueRef(m.content);
@@ -64,16 +77,32 @@ function MessageBubble({ m, onDetails }: { m: ChatMessage; onDetails: (runId: st
   }
   const failed = Boolean(m.failure_reason);
   const stopped = m.content === 'Stopped.';
+  const f = failed ? failure(m.failure_reason) : null;
   return (
     <div className="flex min-w-0 flex-col gap-2" data-message-id={m.id} data-role="assistant">
-      {m.run_id && <ReplySteps runId={m.run_id} durationMs={m.elapsed_ms ?? undefined} reply={m.content} onDetails={onDetails} />}
-      {failed ? (
-        <div className="rounded-md bg-[var(--error-bg)] px-3 py-2 text-sm text-[var(--error-fg)]">
-          <div className="font-medium">
-            {t('failure.generic')} · {tRuns(`failure.${m.failure_reason}`, { defaultValue: m.failure_reason })}
-          </div>
-          {m.content && <p className="mt-1 whitespace-pre-wrap text-xs">{m.content}</p>}
-        </div>
+      {m.run_id && (
+        <ReplySteps runId={m.run_id} durationMs={m.elapsed_ms ?? undefined} reply={m.content} failed={failed} onDetails={onDetails} />
+      )}
+      {f ? (
+        <ErrorNotice
+          role="alert"
+          data-chat-failure={m.failure_reason}
+          message={
+            <span title={f.code}>
+              {t('failure.generic')} · {f.label}
+            </span>
+          }
+          description={f.hint || undefined}
+          details={m.content || undefined}
+          actions={
+            onRetry && (
+              <Button size="sm" compact tone="quiet" onClick={onRetry}>
+                <RotateCcw size={12} />
+                {tRuns('retry')}
+              </Button>
+            )
+          }
+        />
       ) : stopped ? (
         <p className="text-13 text-[var(--text-tertiary)]">{t('message.stopped')}</p>
       ) : (
@@ -98,6 +127,8 @@ export function ChatWindow({
   onDeleted,
   onOpenEmployee,
   onBack,
+  dock = false,
+  headerStart,
   headerActions,
 }: {
   spaceId: string;
@@ -116,7 +147,11 @@ export function ChatWindow({
   onOpenEmployee: (employeeId: string) => void;
   /** 窄窗口里对话列表收起时，头部的「返回对话列表」 */
   onBack?: () => void;
-  /** 头部最右侧的附加按钮（任务页分栏的新对话 / 在对话页打开 / 关闭） */
+  /** 任务页「问员工」分栏：头部只放标题和 headerStart / headerActions，员工 pill 不带引擎名 */
+  dock?: boolean;
+  /** 分栏头部标题左边的按钮（新对话） */
+  headerStart?: ReactNode;
+  /** 头部最右侧的附加按钮（分栏的在对话页打开 / 关闭） */
   headerActions?: ReactNode;
 }) {
   const { t } = useTranslation('teamChat');
@@ -276,6 +311,17 @@ export function ChatWindow({
     }
   };
 
+  const retry = async (runId: string) => {
+    setError(null);
+    stuck.current = true;
+    try {
+      await chatApi.retry(runId);
+      loadPending();
+    } catch (e) {
+      setError(decodeTeamError(e).message);
+    }
+  };
+
   const act = async (fn: () => Promise<unknown>) => {
     try {
       await fn();
@@ -309,7 +355,8 @@ export function ChatWindow({
       onAttachments={setAttachments}
       name={name}
       avatar={avatar}
-      engine={employee?.engine}
+      engine={dock ? undefined : employee?.engine}
+      compact={dock}
       employeeId={empId}
       employees={usableEmployees(employees)}
       onPickEmployee={chat ? undefined : onPickEmployee}
@@ -359,61 +406,76 @@ export function ChatWindow({
             <ArrowLeft size={15} />
           </button>
         )}
-        {empId ? <EmployeeAvatar avatar={avatar} name={name} size={24} /> : <Bot size={18} />}
-        {/* 一行「标题 · 数字员工 ···」（Solo 会话头部也是一行，「···」紧跟在后面），员工名单独截断、描述放 tooltip，点它去员工详情 */}
-        <div className={cn('flex min-w-0 items-center gap-1.5 text-sm', renaming && 'flex-1')}>
-          {renaming && chat ? (
-            <RenameInput
-              className="w-full flex-1"
-              initial={chat.title}
-              onDone={(next) => {
-                setRenaming(false);
-                if (next) void act(() => chatApi.update(chat.id, { title: next }));
-              }}
-            />
-          ) : (
-            <span className="min-w-0 truncate font-medium" title={title} data-chat-title>
+        {dock ? (
+          <>
+            {headerStart && (
+              <div className="flex shrink-0 items-center" style={WINDOW_NO_DRAG_STYLE}>
+                {headerStart}
+              </div>
+            )}
+            <span className="min-w-0 flex-1 truncate text-sm font-medium" title={title} data-chat-title>
               {title}
             </span>
-          )}
-          {name && !renaming && (
-            <>
-              <span aria-hidden className="shrink-0 text-[var(--text-tertiary)]">
-                ·
-              </span>
-              <button
-                type="button"
-                title={employee?.description ? `${name}\n${employee.description}` : name}
-                style={WINDOW_NO_DRAG_STYLE}
-                disabled={!empId}
-                className="min-w-0 max-w-[240px] shrink-0 truncate text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] disabled:cursor-default"
-                onClick={() => empId && onOpenEmployee(empId)}
-                data-chat-employee
-              >
-                {name}
-              </button>
-            </>
-          )}
-        </div>
-        {chat && (
-          <div className="flex shrink-0 items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
-            <ChatActionsMenu
-              chat={chat}
-              onRename={() => setRenaming(true)}
-              onDeleted={onDeleted}
-              trigger={
-                <button
-                  type="button"
-                  aria-label={t('window.menu')}
-                  className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]"
-                >
-                  <MoreHorizontal size={15} />
-                </button>
-              }
-            />
-          </div>
+          </>
+        ) : (
+          <>
+            {empId ? <EmployeeAvatar avatar={avatar} name={name} size={24} /> : <Bot size={18} />}
+            {/* 一行「标题 · 数字员工 ···」（Solo 会话头部也是一行，「···」紧跟在后面）；窄了先截员工名（最多 30%），描述放 tooltip，点它去员工详情 */}
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
+              {renaming && chat ? (
+                <RenameInput
+                  className="w-full flex-1"
+                  initial={chat.title}
+                  onDone={(next) => {
+                    setRenaming(false);
+                    if (next) void act(() => chatApi.update(chat.id, { title: next }));
+                  }}
+                />
+              ) : (
+                <span className="min-w-0 truncate font-medium" title={title} data-chat-title>
+                  {title}
+                </span>
+              )}
+              {name && !renaming && (
+                <>
+                  <span aria-hidden className="shrink-0 text-[var(--text-tertiary)]">
+                    ·
+                  </span>
+                  <button
+                    type="button"
+                    title={employee?.description ? `${name}\n${employee.description}` : name}
+                    style={WINDOW_NO_DRAG_STYLE}
+                    disabled={!empId}
+                    className="min-w-0 max-w-[30%] shrink-0 truncate text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] disabled:cursor-default"
+                    onClick={() => empId && onOpenEmployee(empId)}
+                    data-chat-employee
+                  >
+                    {name}
+                  </button>
+                </>
+              )}
+              {chat && (
+                <div className="flex shrink-0 items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
+                  <ChatActionsMenu
+                    chat={chat}
+                    onRename={() => setRenaming(true)}
+                    onDeleted={onDeleted}
+                    trigger={
+                      <button
+                        type="button"
+                        aria-label={t('window.menu')}
+                        className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]"
+                      >
+                        <MoreHorizontal size={15} />
+                      </button>
+                    }
+                  />
+                </div>
+              )}
+              {!renaming && <div className="min-w-0 flex-1" />}
+            </div>
+          </>
         )}
-        <div className="min-w-0 flex-1" />
         {headerActions && (
           <div className="flex shrink-0 items-center gap-0.5" style={WINDOW_NO_DRAG_STYLE}>
             {headerActions}
@@ -473,8 +535,17 @@ export function ChatWindow({
                   {t('window.loadOlder')}
                 </button>
               )}
-              {messages.map((m) => (
-                <MessageBubble key={m.id} m={m} onDetails={openDetails} />
+              {messages.map((m, i) => (
+                <MessageBubble
+                  key={m.id}
+                  m={m}
+                  onDetails={openDetails}
+                  onRetry={
+                    i === messages.length - 1 && m.failure_reason && m.run_id && !headRun && !blocked
+                      ? () => void retry(m.run_id!)
+                      : undefined
+                  }
+                />
               ))}
               {optimistic && (
                 <MessageBubble

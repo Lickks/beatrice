@@ -195,7 +195,8 @@
     "addSubIssueInline": "Add sub-issue",
     "deleted": "Deleted {{id}}",
     "askEmployee": "Ask",
-    "askEmployeeHint": "Privately ask a digital employee about this issue"
+    "askEmployeeHint": "Privately ask a digital employee about this issue",
+    "more": "More actions"
   },
   "activity": {
     "system": "System",

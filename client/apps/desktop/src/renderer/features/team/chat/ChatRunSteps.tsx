@@ -1,7 +1,7 @@
 /**
  * 一轮回复的过程，用 Solo 会话同一个「已工作 Ns ›」工作组（WorkGroupBlock）就地展开（Multica「N steps」）：
  * 运行中是「正在工作…」加最近几步的实时预览，下面一行「<员工头像> 员工名 思考中 · 12s」（已等秒数，照 Multica「Typing · 15s」）；
- * 结束后折叠在回复上方，点开才去取这一轮的执行记录。
+ * 结束后折叠在回复上方，点开才去取这一轮的执行记录；失败的一轮展开后只列步骤，报错只在下面的失败卡片里出现一次。
  * 「完整执行记录」仍可打开执行记录弹窗（筛选、时间轴、复制全部）。
  */
 import { Check, Copy } from 'lucide-react';
@@ -73,16 +73,19 @@ function Note({ children, onMount }: { children: ReactNode; onMount?: () => void
   return <div className="flex items-center gap-1.5 px-2 py-1 text-13 text-[var(--text-tertiary)]">{children}</div>;
 }
 
-/** 结束了的一轮：回复上方的「已工作 Ns ›」，展开时才取执行记录（回复正文本身不再重复列出）。 */
+/** 结束了的一轮：回复上方的「已工作 Ns ›」，展开时才取执行记录（回复正文、失败时的报错不再重复列出）。 */
 export function ReplySteps({
   runId,
   durationMs,
   reply,
+  failed = false,
   onDetails,
 }: {
   runId: string;
   durationMs?: number;
   reply: string;
+  /** 这一轮失败了：报错在失败卡片里，展开区不再列 */
+  failed?: boolean;
   onDetails: (runId: string) => void;
 }) {
   const { t } = useTranslation('teamRuns');
@@ -91,7 +94,13 @@ export function ReplySteps({
   const [load] = useState(() => () => {
     chatApi
       .runMessages(runId)
-      .then((list) => setItems(buildTranscript(Array.isArray(list) ? list : [], null, t).filter((i) => !(i.kind === 'text' && norm(i.content) === norm(reply)))))
+      .then((list) =>
+        setItems(
+          buildTranscript(Array.isArray(list) ? list : [], null, t).filter(
+            (i) => !(i.kind === 'text' && norm(i.content) === norm(reply)) && !(failed && i.kind === 'error'),
+          ),
+        ),
+      )
       .catch(() => setItems([]));
   });
   const children = useMemo<WorkGroupChild[]>(() => {

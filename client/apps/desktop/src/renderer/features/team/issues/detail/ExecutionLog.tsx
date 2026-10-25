@@ -46,8 +46,8 @@ function when(run: TeamRun, locale: string): string {
 
 export { isActiveRun, latestFailedRun };
 
-/** 失败原因的人话 + 原因码（agent_error.xxx 只露出 xxx） */
-function useFailure() {
+/** 失败原因的人话 + 处理建议 + 原因码（agent_error.xxx 只露出 xxx）；任务页和对话的失败卡片同一套文案 */
+export function useFailure() {
   const { t } = useTranslation('teamRuns');
   return (reason: string | null) => {
     const code = reason ?? 'agent_error.unknown';

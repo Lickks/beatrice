@@ -91,6 +91,8 @@ export const chatApi = {
   cancelQueued: (id: string, runId?: string) =>
     teamApi.del<{ cancelled: { run_id: string; content: string }[] }>(`/team/v1/chats/${id}/queued${qs({ run_id: runId })}`),
   stop: (runId: string) => teamApi.post<TeamRun>(`/team/v1/runs/${runId}/cancel`),
+  /** 重跑失败的一轮（同任务页的「重试」）：同一个员工、同一条消息 */
+  retry: (runId: string) => teamApi.post(`/team/v1/runs/${runId}/retry`),
   runMessages: (runId: string) => teamApi.get<TeamRunMessage[]>(`/team/v1/runs/${runId}/messages?after=0`),
 };
 

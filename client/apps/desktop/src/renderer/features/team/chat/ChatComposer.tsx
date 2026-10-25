@@ -2,6 +2,7 @@
  * 对话输入框：外观照 Solo 会话的 composer（ChatInput）——实底卡片、1px 边框、12px 圆角、聚焦描边，
  * 底栏左边「+」（附件、项目上下文，照 Multica chat-add-menu），挂了项目 / 带着任务引用时在「+」旁显示 chip；
  * 右边是 Solo 同款带边框的员工 pill（头像 + 名字 · 引擎 + ▾）：第一条消息前点开换员工，之后置灰、tooltip 写「对话已绑定此员工」；
+ * 任务页分栏里（compact）pill 只放头像 + 名字 + ▾，名字最宽 160px，不被任务引用 chip 挤没；
  * 再右边是同一个圆形发送钮（SendButton），运行中且输入框空着时原位变停止。
  * 不能发送时（归档、没权限…）原因写在输入框占位里，能解开的（取消归档）按钮放在右下角发送钮的位置。
  * Solo 的 ChatInput 和本机会话逻辑绑得太深，这里复用它的 token、class 和 SendButton，不复用整个组件。
@@ -51,6 +52,7 @@ export function ChatComposer({
   onRemoveIssueRef,
   menuSide = 'top',
   tall = false,
+  compact = false,
   disabled,
   disabledText,
   action,
@@ -84,6 +86,8 @@ export function ChatComposer({
   menuSide?: 'top' | 'bottom';
   /** 新对话页：和 Solo 新会话页一样高 */
   tall?: boolean;
+  /** 任务页分栏：员工 pill 不让位（名字最宽 160px），由任务引用 chip 先截 */
+  compact?: boolean;
   /** 归档、没权限等：整框只读 */
   disabled: boolean;
   /** 只读时占位里写的原因 */
@@ -278,7 +282,7 @@ export function ChatComposer({
         <span className="min-w-0 flex-1 truncate px-1 text-12 text-[var(--error-fg)]" title={shownError ?? undefined}>
           {shownError}
         </span>
-        {name && <EmployeePill {...{ name, avatar, engine, employeeId, employees, onPickEmployee }} />}
+        {name && <EmployeePill {...{ name, avatar, engine, employeeId, employees, onPickEmployee, compact }} />}
         {disabled && action ? (
           action
         ) : (
@@ -301,6 +305,7 @@ function EmployeePill({
   employeeId,
   employees,
   onPickEmployee,
+  compact,
 }: {
   name: string;
   avatar: string;
@@ -308,13 +313,15 @@ function EmployeePill({
   employeeId?: string;
   employees: TeamEmployee[];
   onPickEmployee?: (employeeId: string) => void;
+  compact: boolean;
 }) {
   const { t } = useTranslation('teamChat');
+  const pill = cn(EMPLOYEE_PILL, compact && 'max-w-none shrink-0');
   const body = (
     <>
       <EmployeeAvatar avatar={avatar} name={name} size={18} />
       <span className="flex min-w-0 items-center gap-1" data-chat-identity>
-        <span className="min-w-0 truncate text-[var(--text-primary)]">{name}</span>
+        <span className={cn('min-w-0 truncate text-[var(--text-primary)]', compact && 'max-w-[160px]')}>{name}</span>
         {engine && (
           <>
             <span className="shrink-0 text-[var(--model-trigger-meta)]" aria-hidden>
@@ -330,7 +337,7 @@ function EmployeePill({
   if (!onPickEmployee) {
     // 发出第一条后对话绑定了员工：保持 pill 外观但置灰
     return (
-      <span className={cn(EMPLOYEE_PILL, 'cursor-default opacity-60')} title={t('input.employeeLocked')} data-chat-employee-pill="locked">
+      <span className={cn(pill, 'cursor-default opacity-60')} title={t('input.employeeLocked')} data-chat-employee-pill="locked">
         {body}
       </span>
     );
@@ -352,7 +359,7 @@ function EmployeePill({
         <button
           type="button"
           title={t('input.switchEmployee')}
-          className={cn(EMPLOYEE_PILL, 'transition-colors hover:bg-[var(--surface-hover)]')}
+          className={cn(pill, 'transition-colors hover:bg-[var(--surface-hover)]')}
           data-chat-employee-pill="open"
         >
           {body}

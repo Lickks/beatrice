@@ -6,20 +6,24 @@
  *   最近一次运行失败的红条、描述编辑（和新建任务同一个所见即所得编辑器；revision 冲突时提示）、子任务（按阶段）、
  *   时间线、吸在底部的评论框
  * - 右栏（Multica 顺序）：属性、快捷操作、唤醒、重复、合并请求、交付物、执行日志、用量、创建者与时间
- * - 「问员工」打开后，最右边再停靠一栏和数字员工的私下对话（chat/IssueChatDock），正文跟着变窄
+ * - 「问员工」打开后，最右边再停靠一栏和数字员工的私下对话（chat/IssueChatDock），属性栏收进头部「属性」按钮，
+ *   成「任务详情 + 对话」两栏；放不下「任务详情 480 + 对话 420」时对话改成浮在右侧的抽屉，任务详情不被挤
+ * - 头部放不下时（页面窄于 720），置顶 / 删除收进「…」菜单、订阅收成铃铛图标，任务编号和「问员工」一直看得见
  */
-import { ChevronLeft, MessageCircle, Pin, PinOff, Trash2 } from 'lucide-react';
+import { ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
-import { IssueChatDock } from '../chat/IssueChatDock';
+import { DOCK_WIDTH, IssueChatDock } from '../chat/IssueChatDock';
 import { AnnotatableDescription } from '../comments/AnnotatableDescription';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { SubscribeButton } from '../inbox/SubscribeButton';
@@ -70,6 +74,47 @@ function usePin(spaceId: string, issueId: string) {
   return { pinned: Boolean(pin), toggle };
 }
 
+/** 任务详情最少留多宽，才和「问员工」并排停靠；不够就让对话浮成抽屉 */
+const DETAIL_MIN_WIDTH = 480;
+/** 任务详情页面窄于它时，头部的置顶 / 删除收进「…」 */
+const HEADER_TIGHT_WIDTH = 720;
+
+/**
+ * 「问员工」怎么摆：外层（任务详情 + 对话）放得下「任务详情 480 + 对话 420」就并排停靠，对话最宽到给任务详情留够 480；
+ * 放不下就浮成抽屉。任务详情本身窄于 720 时头部收紧。
+ */
+export function issueChatLayout(boxWidth: number, pageWidth: number) {
+  return {
+    docked: boxWidth >= DETAIL_MIN_WIDTH + DOCK_WIDTH,
+    dockMaxWidth: boxWidth - DETAIL_MIN_WIDTH,
+    tight: pageWidth < HEADER_TIGHT_WIDTH,
+  };
+}
+
+/** 量外层（任务详情 + 对话栏）和任务详情本身的宽度 */
+function useWidths() {
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const [widths, setWidths] = useState({ box: Number.POSITIVE_INFINITY, page: Number.POSITIVE_INFINITY });
+  useEffect(() => {
+    const page = box?.firstElementChild;
+    if (!box || !page || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      setWidths((w) => {
+        const next = { ...w };
+        for (const e of entries) {
+          if (e.target === box) next.box = e.contentRect.width;
+          else if (e.target === page) next.page = e.contentRect.width;
+        }
+        return next;
+      });
+    });
+    ro.observe(box);
+    ro.observe(page);
+    return () => ro.disconnect();
+  }, [box]);
+  return { ref: setBox, ...widths };
+}
+
 interface BackLink {
   label: string;
   onClick: () => void;
@@ -105,6 +150,7 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
   const [desc, setDesc] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
+  const widths = useWidths();
   const workingIds = useMemo(
     () => new Set(detail.runs.filter((r) => r.status === 'running').map((r) => r.employee_id)),
     [detail.runs],
@@ -159,6 +205,7 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
   const working = detail.runs.filter((r) => r.status === 'running');
   const queued = detail.runs.filter((r) => isActiveRun(r) && r.status !== 'running');
   const date = (iso: string) => new Date(iso).toLocaleString(i18n.language);
+  const { docked: chatDocked, dockMaxWidth, tight } = issueChatLayout(widths.box, widths.page);
   const category = catalog.status(issue.status)?.category ?? issue.status_category;
 
   const breadcrumb = (
@@ -195,6 +242,27 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
       <span className="shrink-0 whitespace-nowrap">{issue.identifier}</span>
     </span>
   );
+
+  const pinAction = () => void togglePin().catch((e) => setNotice(decodeTeamError(e).message));
+  const remove = async () => {
+    const ok = dialog
+      ? await dialog.confirm({
+          title: t('detail.deleteTitle'),
+          description: t('detail.deleteDescription'),
+          confirmText: t('action.delete'),
+          confirmVariant: 'destructive',
+        })
+      : true;
+    if (!ok) return;
+    try {
+      await teamApi.del(`/team/v1/issues/${issue.id}`);
+      // 和「已创建 UX-n」同一种提示条
+      toast.success(t('detail.deleted', { id: issue.identifier }));
+      navigate(teamPath(spaceId, 'issues'));
+    } catch (e) {
+      setNotice(decodeTeamError(e).message);
+    }
+  };
 
   const aside = (
     <div>
@@ -235,6 +303,8 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
       pane
       title={breadcrumb}
       aside={aside}
+      // 对话开着时属性栏收进「属性」按钮（点了浮出来），任务详情 + 对话两栏
+      asideMinPage={chatOpen ? Number.POSITIVE_INFINITY : undefined}
       actions={
         <>
           <button
@@ -254,43 +324,50 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
             issueId={issue.id}
             onOpen={() => document.getElementById(WAKEUPS_SECTION_ID)?.scrollIntoView({ block: 'nearest' })}
           />
-          <SubscribeButton issueId={issue.id} working={workingIds} />
-          <button
-            type="button"
-            aria-label={pinned ? t('detail.unpin') : t('detail.pin')}
-            title={pinned ? t('detail.unpin') : t('detail.pin')}
-            className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
-            onClick={() => void togglePin().catch((e) => setNotice(decodeTeamError(e).message))}
-          >
-            {pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
-          </button>
-          <button
-            type="button"
-            aria-label={t('detail.delete')}
-            title={t('detail.delete')}
-            className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
-            onClick={async () => {
-              const ok = dialog
-                ? await dialog.confirm({
-                    title: t('detail.deleteTitle'),
-                    description: t('detail.deleteDescription'),
-                    confirmText: t('action.delete'),
-                    confirmVariant: 'destructive',
-                  })
-                : true;
-              if (!ok) return;
-              try {
-                await teamApi.del(`/team/v1/issues/${issue.id}`);
-                // 和「已创建 UX-n」同一种提示条
-                toast.success(t('detail.deleted', { id: issue.identifier }));
-                navigate(teamPath(spaceId, 'issues'));
-              } catch (e) {
-                setNotice(decodeTeamError(e).message);
-              }
-            }}
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
+          <SubscribeButton issueId={issue.id} working={workingIds} compact={tight} />
+          {tight ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t('detail.more')}
+                  title={t('detail.more')}
+                  className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-32">
+                <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={pinAction}>
+                  {pinned ? t('detail.unpin') : t('detail.pin')}
+                </DropdownMenuItem>
+                <DropdownMenuItem className={MENU_ITEM_CLASS} variant="danger" onSelect={() => void remove()}>
+                  {t('detail.delete')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <>
+              <button
+                type="button"
+                aria-label={pinned ? t('detail.unpin') : t('detail.pin')}
+                title={pinned ? t('detail.unpin') : t('detail.pin')}
+                className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+                onClick={pinAction}
+              >
+                {pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                aria-label={t('detail.delete')}
+                title={t('detail.delete')}
+                className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+                onClick={() => void remove()}
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </>
+          )}
           {extraActions}
         </>
       }
@@ -417,11 +494,18 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
       </div>
     </TeamPage>
   );
-  // 一直包一层，开关「问员工」时任务页不重挂（滚动位置、正在编辑的描述都留着）
+  // 一直包一层，开关「问员工」时任务页不重挂（滚动位置、正在编辑的描述都留着）；第一个子元素必须是任务页（量宽度用）
   return (
-    <div className="flex h-full min-w-0 flex-1">
+    <div ref={widths.ref} className="relative flex h-full min-w-0 flex-1">
       {page}
-      {chatOpen && <IssueChatDock issue={issue} onClose={() => setChatOpen(false)} />}
+      {chatOpen && (
+        <IssueChatDock
+          issue={issue}
+          drawer={!chatDocked}
+          maxWidth={dockMaxWidth}
+          onClose={() => setChatOpen(false)}
+        />
+      )}
     </div>
   );
 }

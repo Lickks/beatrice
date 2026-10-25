@@ -73,7 +73,6 @@
     "messages": "Messages",
     "loadOlder": "Load earlier messages",
     "notFound": "This chat does not exist or is not yours.",
-    "pick": "Pick a chat on the left, or start a new one.",
     "emptyHint": "A private chat. Only you can see it.",
     "noEmployees": "대화를 시작하려면 먼저 디지털 직원을 만드세요."
   },
