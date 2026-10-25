@@ -4,7 +4,10 @@ import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
-const dialog = vi.hoisted(() => ({ confirm: null as null | ((o: { confirmText?: string }) => Promise<boolean>) }));
+const dialog = vi.hoisted(() => ({
+  confirm: null as null | ((o: { confirmText?: string }) => Promise<boolean>),
+  confirmThree: null as null | ((o: { confirmText?: string; tertiaryText?: string }) => Promise<'confirm' | 'tertiary' | 'cancel'>),
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
@@ -15,7 +18,8 @@ vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ cont
 vi.mock('@/components/settings/AwbRemoteHostsSection', () => ({ AwbRemoteHostsSection: () => <div>ssh-hosts</div> }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({
-  useOptionalConfirmDialog: () => (dialog.confirm ? { confirm: dialog.confirm } : null),
+  useOptionalConfirmDialog: () =>
+    dialog.confirm || dialog.confirmThree ? { confirm: dialog.confirm, confirmThree: dialog.confirmThree } : null,
 }));
 vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
   useAwbRemoteCatalog: (_host: unknown, agent: string) => ({
@@ -87,6 +91,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
   dialog.confirm = null;
+  dialog.confirmThree = null;
 });
 
 afterEach(() => {
@@ -557,25 +562,25 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect(screen.getByRole('tab', { name: 'tabs.skills' }).getAttribute('aria-selected')).toBe('true');
   });
 
-  it('asks before leaving instructions with unsaved changes', async () => {
+  it('asks before leaving instructions with unsaved changes; the main button keeps editing', async () => {
     routes({
       '/team/v1/employees/e1': emp({ instructions: '第一行' }),
       '/team/v1/spaces/s1/runs': [],
       '/team/v1/spaces/s1/members': MEMBERS,
       '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
     });
-    const answers = [false, true];
+    const answers: ('confirm' | 'tertiary')[] = ['confirm', 'tertiary'];
     const asked: string[] = [];
-    dialog.confirm = async (o) => {
-      asked.push(o.confirmText ?? '');
+    dialog.confirmThree = async (o) => {
+      asked.push(`${o.confirmText}|${o.tertiaryText}`);
       return answers.shift()!;
     };
     at('/team/s1/employees/e1');
     fireEvent.click(await screen.findByRole('tab', { name: 'tabs.instructions' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'form.instructions' }), { target: { value: '改了没存' } });
-    // 「继续编辑」：留在指令页，改动还在
+    // 主按钮「继续编辑」：留在指令页，改动还在
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.overview' }));
-    await waitFor(() => expect(asked).toEqual(['unsaved.discard']));
+    await waitFor(() => expect(asked).toEqual(['unsaved.keep|unsaved.discard']));
     expect((screen.getByRole('textbox', { name: 'form.instructions' }) as HTMLTextAreaElement).value).toBe('改了没存');
     // 「放弃修改」：切走
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.overview' }));

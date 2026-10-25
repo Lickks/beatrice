@@ -537,3 +537,27 @@ test(acc.case('D-346', '名称只差大小写、首尾空格也算重名，输�
   assert.equal(await page.getByRole('button', { name: '创建', exact: true }).isDisabled(), true, '大写重名时还能点创建');
   await press(page.getByRole('button', { name: '取消', exact: true }));
 });
+
+test(acc.case('D-347', '指令改了没保存就离开，确认框按 Ctrl+Enter 是「继续编辑」'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id, { instructions: 'acc 原文' });
+
+  await openDetail(space, emp);
+  await press(page.getByRole('tab', { name: '指令', exact: true }));
+  const box = page.getByRole('textbox', { name: '指令', exact: true });
+  await box.fill('acc 改过');
+  await press(page.getByRole('tab', { name: '概览', exact: true }));
+  const dialog = page.getByRole('alertdialog');
+  await seen(dialog.getByRole('button', { name: '继续编辑', exact: true }), '没有弹出未保存确认框');
+  await page.keyboard.press('Control+Enter');
+  await waitFor(async () => (await dialog.count()) === 0, '按 Ctrl+Enter 后确认框没关');
+  assert.equal(await page.getByRole('tab', { name: '指令', exact: true }).getAttribute('aria-selected'), 'true', 'Ctrl+Enter 后离开了指令页');
+  assert.equal(await box.inputValue(), 'acc 改过', 'Ctrl+Enter 后改的内容没了');
+  await press(page.getByRole('tab', { name: '概览', exact: true }));
+  await press(dialog.getByRole('button', { name: '放弃修改', exact: true }));
+  await waitFor(
+    async () => (await page.getByRole('tab', { name: '概览', exact: true }).getAttribute('aria-selected')) === 'true',
+    '点「放弃修改」后没有切到概览',
+  );
+});

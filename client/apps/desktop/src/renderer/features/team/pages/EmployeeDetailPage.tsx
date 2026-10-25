@@ -44,7 +44,10 @@ export function EmployeeDetailPage() {
   );
 }
 
-/** 有没保存的修改时问一句；没有确认框（测试 / 外层没挂 provider）就直接放行 */
+/**
+ * 有没保存的修改时问一句；没有确认框（测试 / 外层没挂 provider）就直接放行。
+ * 主按钮（Ctrl+Enter）是「继续编辑」，只有点「放弃修改」才离开；Esc、点外面也算继续编辑。
+ */
 function useDiscardGuard(dirty: boolean) {
   const { t } = useTranslation('teamEmployees');
   const confirm = useOptionalConfirmDialog();
@@ -52,13 +55,14 @@ function useDiscardGuard(dirty: boolean) {
     async () =>
       !dirty ||
       !confirm ||
-      confirm.confirm({
+      (await confirm.confirmThree({
         title: t('unsaved.title'),
         description: t('unsaved.body'),
-        confirmText: t('unsaved.discard'),
-        cancelText: t('unsaved.keep'),
-        confirmVariant: 'destructive',
-      }),
+        confirmText: t('unsaved.keep'),
+        tertiaryText: t('unsaved.discard'),
+        showCancel: false,
+        autoFocusConfirm: true,
+      })) === 'tertiary',
     [confirm, dirty, t],
   );
   // 离开这个页面（点侧栏、去任务页、换一名员工）
