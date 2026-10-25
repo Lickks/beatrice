@@ -3,7 +3,7 @@
  * 以及把生效的筛选逐维显示成 chip、可单独清除的筛选条。
  * 文本 / 链接 / 数字 / 日期属性照 Multica：选运算符（是、包含、> ≥ < ≤、早于 / 晚于）填一个值，回车或离开输入框生效，「无值」另算一个候选。
  */
-import { Bot, CalendarRange, Check, SlidersHorizontal, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -48,6 +48,21 @@ function chipClass(on: boolean) {
     on
       ? 'border-[var(--border-default)] bg-[var(--surface-chip)]'
       : 'border-dashed border-[var(--border-default)] text-[var(--text-secondary)]',
+  );
+}
+
+/** 一个筛选维度的入口（工具栏上、「筛选」菜单里同一个样子）：纯文字，生效时换成实底（具体值在下面的筛选条里看、清） */
+export function FilterButton({ label, active, menu = false }: { label: string; active: boolean; menu?: boolean }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex h-7 items-center gap-0.5 rounded-md px-2 text-xs',
+        active ? 'bg-[var(--surface-chip)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
+      )}
+    >
+      {label}
+      {menu && <ChevronDown className="h-3 w-3 text-[var(--text-tertiary)]" aria-hidden />}
+    </span>
   );
 }
 
@@ -172,11 +187,7 @@ export function PropertyFilterMenu({
     <Popover>
       <PopoverTrigger asChild>
         <button type="button" aria-label={t('filter.property')}>
-          <span className={chipClass(count > 0)}>
-            <SlidersHorizontal className="h-3 w-3" />
-            {t('filter.property')}
-            {count > 0 && <span className="text-[var(--text-tertiary)]">· {count}</span>}
-          </span>
+          <FilterButton label={count > 0 ? `${t('filter.property')} · ${count}` : t('filter.property')} active={count > 0} />
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -228,10 +239,7 @@ export function DateFilterMenu({
     <Popover>
       <PopoverTrigger asChild>
         <button type="button" aria-label={t('filter.date')}>
-          <span className={chipClass(on)}>
-            <CalendarRange className="h-3 w-3" />
-            {t('filter.date')}
-          </span>
+          <FilterButton label={t('filter.date')} active={on} />
         </button>
       </PopoverTrigger>
       <PopoverContent
