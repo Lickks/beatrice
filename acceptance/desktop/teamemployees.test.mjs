@@ -1,6 +1,6 @@
 // Team · 数字员工：D-207 手动新建 + 登记 SSH 主机；D-208 AI 起草后修改保存；D-209 Access 指定成员；D-210 转交所有者；
-// D-307 顶栏「对话 / 分配任务 / ⋯」；D-308 概览「进行中 / 最近完成」与「运行」页签；D-309 新建起点页与表单默认值；
-// D-310 指令页签直接改、保留换行。
+// D-307 顶栏「对话 / 分配任务 / ⋯」；D-308 概览「进行中 / 最近完成」与「运行」页签；D-314 新建起点页与表单默认值；
+// D-315 指令页签直接改、保留换行。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
@@ -314,7 +314,7 @@ test(acc.case('D-308', '运行失败后，员工概览的「最近完成」和�
   await seen(tableRow.getByRole('button', { name: '查看记录' }), '「运行」页签那一行没有「查看记录」');
 });
 
-test(acc.case('D-309', '新建先选起点，表单默认 Claude Code、模型和思考强度直接可见，缺名称时写明原因'), async () => {
+test(acc.case('D-314', '新建先选起点，表单默认 Claude Code、模型和思考强度直接可见，缺名称时写明原因'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const name = accName('emp');
@@ -342,7 +342,7 @@ test(acc.case('D-309', '新建先选起点，表单默认 Claude Code、模型�
   assert.equal(emp.engine, 'claude');
 });
 
-test(acc.case('D-310', '指令页签直接在大框里改，保存后换行还在'), async () => {
+test(acc.case('D-315', '指令页签直接在大框里改，保存后换行还在'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const emp = await createEmployee(me.token, space.id, { instructions: 'acc 第一行' });
