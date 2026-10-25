@@ -250,6 +250,11 @@ export function DisplayMenu({
         >
           {t('display.showSubIssues')}
         </Check>
+        {config.mode === 'board' && (
+          <Check checked={!!config.collapse_empty} onChange={() => onConfig({ collapse_empty: !config.collapse_empty })}>
+            {t('display.collapseEmpty')}
+          </Check>
+        )}
         {config.mode === 'table' && (
           <Section title={t('display.columns')}>
             {allColumns.map((col) => (

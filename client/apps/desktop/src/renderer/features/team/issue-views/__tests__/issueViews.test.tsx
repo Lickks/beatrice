@@ -166,6 +166,9 @@ describe('viewConfig', () => {
     expect(normalizeConfig({ mode: 'bogus', columns: ['status', 'title'] }).mode).toBe('list');
     expect(normalizeConfig({ columns: ['status', 'title'] }).columns).toEqual(['title', 'status']);
     expect(normalizeConfig({}).hidden_statuses).toEqual(['cancelled']);
+    // 「折叠空列」没设过就不写进配置，由页面给默认值
+    expect('collapse_empty' in normalizeConfig({})).toBe(false);
+    expect(normalizeConfig({ collapse_empty: false }).collapse_empty).toBe(false);
     expect(normalizeConfig({ card: { labels: true } }).card).toMatchObject({
       labels: true,
       priority: true,
@@ -492,22 +495,50 @@ describe('IssueBoardView cards', () => {
     }
   });
 
-  it('columns share the width when they fit; otherwise a whole number of columns fills the view and the rest scrolls', () => {
-    const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(724);
+  it('columns are 260 wide when they all fit; otherwise a whole number of columns fills the view and the rest scrolls', () => {
+    const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
     try {
       const { unmount } = render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} />);
       const col = () => document.querySelector('section[data-status="todo"]') as HTMLElement;
-      expect(col().className).toContain('flex-1');
-      expect(col().style.width).toBe('');
+      expect(col().style.width).toBe('260px');
       unmount();
-      // 500 宽只放得下两列：每列 (500-24-12)/2 = 232，第三列从右边缘外开始
-      cw.mockReturnValue(500);
+      // 600 宽只放得下两列：每列 (600-24-12)/2 = 282，第三列从右边缘外开始
+      cw.mockReturnValue(600);
       render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} />);
-      expect(col().style.width).toBe('232px');
+      expect(col().style.width).toBe('282px');
       expect(col().className).not.toContain('flex-1');
     } finally {
       cw.mockRestore();
     }
+  });
+
+  it('collapse empty columns: empty ones become a 44px strip that expands on click, and their width goes to the others', () => {
+    const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
+    try {
+      render(<IssueBoardView issues={[issue('a')]} onOpen={() => {}} onMove={() => {}} reorderable={false} collapseEmpty />);
+      const strip = document.querySelector('[data-collapsed][data-status="in_progress"]') as HTMLElement;
+      expect(strip.style.width).toBe('44px');
+      expect(strip.getAttribute('aria-label')).toBe('group.expand');
+      expect(strip.textContent).toContain('0');
+      expect(document.querySelector('[data-collapsed][data-status="cancelled"]')).not.toBeNull();
+      // 两条竖条扣掉后只剩一列有任务的，照常 260
+      expect((document.querySelector('section[data-status="todo"]') as HTMLElement).style.width).toBe('260px');
+      fireEvent.click(strip);
+      expect(document.querySelector('section[data-status="in_progress"]')).not.toBeNull();
+      expect(document.querySelector('[data-collapsed][data-status="in_progress"]')).toBeNull();
+    } finally {
+      cw.mockRestore();
+    }
+  });
+
+  it('an empty board keeps 「todo」 open with 「create your first issue here」', () => {
+    const onCreate = vi.fn();
+    render(<IssueBoardView issues={[]} onOpen={() => {}} onMove={() => {}} reorderable={false} collapseEmpty firstTask onCreate={onCreate} />);
+    const todo = document.querySelector('section[data-status="todo"]') as HTMLElement;
+    expect(todo.textContent).toContain('group.firstTask');
+    expect(document.querySelector('[data-collapsed][data-status="in_progress"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'create.button' }));
+    expect(onCreate).toHaveBeenCalledWith({ status: 'todo' });
   });
 
   it('cards: running badge, a description line, 「unassigned」 when nobody owns it, and a red failed tag that opens the run', () => {

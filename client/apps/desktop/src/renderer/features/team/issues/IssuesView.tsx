@@ -209,6 +209,7 @@ export function IssuesView({
   highlightId,
   storageKey,
   defaultMode,
+  collapseEmptyDefault = false,
 }: {
   spaceId: string;
   scope?: MyIssuesScope;
@@ -228,6 +229,8 @@ export function IssuesView({
   storageKey?: string;
   /** 还没存过配置时的视图（项目详情默认看板，照 Multica） */
   defaultMode?: ViewMode;
+  /** 看板「折叠空列」没设过时的默认值（项目详情默认开；任务页照 Multica 空列照常显示） */
+  collapseEmptyDefault?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const tv = useTranslation('teamIssueViews').t;
@@ -412,6 +415,7 @@ export function IssuesView({
   const failedCount = issues.filter((i) => failedRuns.has(i.id)).length;
   const failedOn = failedOnly && failedCount > 0;
   const hasFilters = activeDimensions(filters).length > 0 || !!q || working || failedOn;
+  const collapseEmpty = config.collapse_empty ?? collapseEmptyDefault;
   // 「运行失败」只看最近一次运行失败的（本地筛，没有失败的了就自动不筛）
   const base = failedOn ? issues.filter((i) => failedRuns.has(i.id)) : issues;
   // 看板 / 列表 / 泳道的状态列：工作流的列（没有就按状态库分类），去掉隐藏的列及其任务
@@ -452,6 +456,8 @@ export function IssuesView({
             marks={marks}
             onCreate={onCreate}
             onHideStatus={hideStatus}
+            collapseEmpty={collapseEmpty}
+            firstTask={!loading && base.length === 0 && !hasFilters}
           />
         );
       case 'table':
@@ -648,7 +654,7 @@ export function IssuesView({
               {filterMenu}
             </PopoverContent>
           </Popover>
-          <DisplayMenu config={config} onConfig={patch} columns={allColumns} compact={compact} />
+          <DisplayMenu config={{ ...config, collapse_empty: collapseEmpty }} onConfig={patch} columns={allColumns} compact={compact} />
           <ViewMenu
             mode={config.mode}
             onMode={(mode) => patch({ mode })}

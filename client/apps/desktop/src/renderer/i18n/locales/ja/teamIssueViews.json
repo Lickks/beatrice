@@ -64,7 +64,8 @@
     "hierarchyHint": "サブタスクを親タスクの下にインデント表示",
     "rowProperties": "Show in rows",
     "shownStatuses": "Statuses shown",
-    "manualIgnored": "Sorted by creation time in this grouping; manual order comes back when grouped by status"
+    "manualIgnored": "Sorted by creation time in this grouping; manual order comes back when grouped by status",
+    "collapseEmpty": "Collapse empty columns"
   },
   "card": {
     "priority": "Priority",
@@ -170,7 +171,9 @@
   "group": {
     "add": "New issue in “{{name}}”",
     "menu": "“{{name}}” column actions",
-    "hide": "Hide column"
+    "hide": "Hide column",
+    "expand": "Expand “{{name}}” (no issues)",
+    "firstTask": "Create your first issue here"
   },
   "hidden": {
     "count_one": "{{count}} issue in “{{names}}” hidden",

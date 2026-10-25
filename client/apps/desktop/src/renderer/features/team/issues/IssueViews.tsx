@@ -528,31 +528,34 @@ function useGroups(
   return { columns, effective };
 }
 
-const MIN_COLUMN = 220;
+const COLUMN_WIDTH = 260;
+/** 折叠的空列（竖条）宽 */
+const STRIP_WIDTH = 44;
 const COLUMN_GAP = 12;
 const BOARD_PADDING = 24;
 
 /**
- * 看板列宽：放得下所有列时返回 null（各列 flex 均分，全部可见）；放不下时算出一个宽度，让窗口里正好放下整数列，
- * 右边缘切在两列之间（不会只露出下一列的一角），其余横向滚动（滚动吸附到列首）。
+ * 看板列宽：放得下所有列时每列 260（靠左排，照 Multica 定宽列）；放不下时算出一个宽度，让窗口里正好放下整数列，
+ * 右边缘切在两列之间（不会只露出下一列的一角），其余横向滚动（滚动吸附到列首）。折叠成竖条的空列先扣掉。
+ * 量不到宽度（还没布局）时返回 null，各列 flex 均分。
  */
-function useFittedColumnWidth(ref: RefObject<HTMLDivElement | null>, count: number): number | null {
+function useFittedColumnWidth(ref: RefObject<HTMLDivElement | null>, count: number, strips: number): number | null {
   const [width, setWidth] = useState<number | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const fit = () => {
-      const room = el.clientWidth - BOARD_PADDING;
-      if (room <= 0) return setWidth(null);
-      const visible = Math.max(1, Math.floor((room + COLUMN_GAP) / (MIN_COLUMN + COLUMN_GAP)));
-      setWidth(count > visible ? Math.floor((room - COLUMN_GAP * (visible - 1)) / visible) : null);
+      const room = el.clientWidth - BOARD_PADDING - strips * (STRIP_WIDTH + COLUMN_GAP);
+      if (el.clientWidth <= 0 || room <= 0) return setWidth(null);
+      const visible = Math.max(1, Math.floor((room + COLUMN_GAP) / (COLUMN_WIDTH + COLUMN_GAP)));
+      setWidth(count > visible ? Math.floor((room - COLUMN_GAP * (visible - 1)) / visible) : COLUMN_WIDTH);
     };
     fit();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [ref, count]);
+  }, [ref, count, strips]);
   return width;
 }
 
@@ -575,6 +578,8 @@ export function IssueBoardView({
   marks = {},
   onCreate,
   onHideStatus,
+  collapseEmpty = false,
+  firstTask = false,
 }: {
   issues: TeamIssue[];
   onOpen: (issue: TeamIssue) => void;
@@ -593,14 +598,25 @@ export function IssueBoardView({
   onCreate?: (defaults: Record<string, unknown>) => void;
   /** 给了就在状态列的「…」菜单里放「隐藏此列」 */
   onHideStatus?: (status: string) => void;
+  /** 「显示 › 折叠空列」：没有任务的列收成一条竖条（图标 + 竖排列名 + 0），点一下或拖卡片经过时展开 */
+  collapseEmpty?: boolean;
+  /** 一条任务都还没有（且没筛选）：「待办」列（没有就第一列）里放「在这里新建第一条任务」，这一列不折叠 */
+  firstTask?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const tv = useTranslation('teamIssueViews').t;
   const [dragId, setDragId] = useState<string | null>(null);
   const [hover, setHover] = useState<{ status: string; index: number } | null>(null);
+  /** 折叠时手动展开过的空列 */
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const { columns, effective } = useGroups(issues, grouping, ordered);
+  const firstKey = firstTask && onCreate ? (columns.find((c) => c.key === 'todo') ?? columns.find((c) => createDefaults(c)))?.key : undefined;
+  const collapsed = new Set(
+    collapseEmpty ? columns.filter((c) => c.key !== firstKey && !expanded.has(c.key) && !issues.some(c.has)).map((c) => c.key) : [],
+  );
+  const expand = (key: string) => setExpanded((s) => new Set(s).add(key));
   const boardRef = useRef<HTMLDivElement>(null);
-  const colWidth = useFittedColumnWidth(boardRef, columns.length);
+  const colWidth = useFittedColumnWidth(boardRef, columns.length - collapsed.size, collapsed.size);
 
   const drop = (col: BoardColumn, column: TeamIssue[], index: number) => {
     const issue = issues.find((i) => i.id === dragId);
@@ -633,6 +649,31 @@ export function IssueBoardView({
           e.stopPropagation();
           if (hover?.status !== key || hover.index !== index) setHover({ status: key, index });
         };
+        if (collapsed.has(key)) {
+          return (
+            <button
+              key={key}
+              type="button"
+              data-status={col.status}
+              data-group={col.status === undefined ? key : undefined}
+              data-collapsed
+              aria-label={tv('group.expand', { name: col.name })}
+              title={tv('group.expand', { name: col.name })}
+              style={{ width: STRIP_WIDTH }}
+              className="flex shrink-0 snap-start flex-col items-center gap-2 rounded-lg border border-transparent bg-[var(--surface-hover-soft)] py-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] dark:border-[var(--border-default)]"
+              onClick={() => expand(key)}
+              // 拖着卡片经过就展开，好放进去
+              onDragOver={(e) => {
+                if (!dragId) return;
+                e.preventDefault();
+                expand(key);
+              }}
+            >
+              <span className="inline-flex items-center gap-1.5 [writing-mode:vertical-rl]">{col.header}</span>
+              <span className="text-[var(--text-tertiary)]">0</span>
+            </button>
+          );
+        }
         return (
           <section
             key={key}
@@ -643,7 +684,7 @@ export function IssueBoardView({
             style={colWidth ? { width: colWidth } : undefined}
             className={cn(
               'flex shrink-0 snap-start flex-col rounded-lg border border-transparent dark:border-[var(--border-default)]',
-              // 放得下就各列均分（最宽 288）；放不下由 useFittedColumnWidth 给定宽度，右边缘正好切在两列之间
+              // 列宽由 useFittedColumnWidth 给（放得下 260，放不下让右边缘切在两列之间）；还没量到宽度时各列均分
               !colWidth && 'min-w-[220px] max-w-72 flex-1 basis-0',
               'bg-[var(--surface-hover-soft)]',
               hover?.status === key && 'ring-1 ring-[var(--border-default)]',
@@ -687,6 +728,19 @@ export function IssueBoardView({
               )}
             </header>
             <div className="flex min-h-[60px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
+              {key === firstKey && column.length === 0 && defaults && (
+                <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-[var(--text-secondary)]">
+                  {tv('group.firstTask')}
+                  <button
+                    type="button"
+                    className="flex h-7 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                    onClick={() => onCreate?.(defaults)}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {t('create.button')}
+                  </button>
+                </div>
+              )}
               {column.map((issue, index) => (
                 <div key={issue.id} onDragOver={over(index)}>
                   {hover?.status === key && hover.index === index && dragId !== issue.id && col.status !== undefined && (
