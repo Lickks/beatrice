@@ -239,7 +239,8 @@
     "coalesced": "×{{count}}",
     "labelsAdded": "{{who}} added label {{names}}",
     "labelsRemoved": "{{who}} removed label {{names}}",
-    "labelsChanged": "{{who}} added label {{added}} and removed {{removed}}"
+    "labelsChanged": "{{who}} added label {{added}} and removed {{removed}}",
+    "via": " (via {{names}})"
   },
   "comment": {
     "placeholder": "Leave a comment… (@ to mention, Ctrl+Enter to send)",

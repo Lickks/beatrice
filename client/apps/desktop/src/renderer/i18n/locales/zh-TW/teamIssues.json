@@ -239,7 +239,8 @@
     "coalesced": "×{{count}}",
     "labelsAdded": "{{who}} 新增了標籤 {{names}}",
     "labelsRemoved": "{{who}} 移除了標籤 {{names}}",
-    "labelsChanged": "{{who}} 新增了標籤 {{added}}，移除了標籤 {{removed}}"
+    "labelsChanged": "{{who}} 新增了標籤 {{added}}，移除了標籤 {{removed}}",
+    "via": "（中間經過「{{names}}」）"
   },
   "comment": {
     "placeholder": "寫評論…（@ 提及，Ctrl+Enter 發送）",
