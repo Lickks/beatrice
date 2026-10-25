@@ -5,7 +5,7 @@
 import { Check, ChevronDown, Plus, User } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 import {
   DropdownMenu,
@@ -20,29 +20,21 @@ import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 
 import { modeHomePath, modeSpaceId, saveMode, teamMode, type AppMode } from './modeStore';
+import { teamPath } from './nav';
+import { SpaceAvatar, UnreadBadge } from './NavBits';
 import { CreateSpaceDialog } from './pages/CreateSpaceDialog';
-import { useTeamSpaces, type TeamSpace, type TeamSpacesState } from './useTeamSpaces';
+import { useTeamSpaces, type TeamSpacesState } from './useTeamSpaces';
 
-export function SpaceAvatar({ space }: { space: Pick<TeamSpace, 'name' | 'icon'> }) {
-  return (
-    <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-md bg-sidebar-item-active text-11 font-medium text-sidebar-item-active-foreground">
-      {space.icon || space.name.slice(0, 1).toUpperCase()}
-    </span>
-  );
-}
-
-function CountBadge({ count }: { count: number }) {
-  if (count <= 0) return null;
-  return (
-    <span className="ml-auto min-w-5 rounded-full bg-sidebar-item-hover px-1.5 text-center text-11 tabular-nums text-muted-foreground">
-      {count > 99 ? '99+' : count}
-    </span>
-  );
+/** Team 里换到另一个团队空间时停在同类页面（任务页切过去还是任务页）；详情页回到对应列表。 */
+function samePageIn(pathname: string, spaceId: string): string {
+  const page = pathname.match(/^\/team\/[^/]+\/([^/?]+)/)?.[1];
+  return teamPath(spaceId, page ?? 'inbox');
 }
 
 export function ModeSwitcher({ current, state }: { current: AppMode; state: TeamSpacesState }) {
   const { t } = useTranslation('team');
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const { dataOwnerId } = useAuth();
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -50,11 +42,12 @@ export function ModeSwitcher({ current, state }: { current: AppMode; state: Team
 
   const currentSpaceId = modeSpaceId(current);
   const currentSpace = state.spaces.find((s) => s.id === currentSpaceId);
-  const totalUnread = Object.values(state.unread).reduce((a, b) => a + (b > 0 ? b : 0), 0);
+  // 绿点提示「别处有待处理」：Solo 看全部团队空间；在团队空间里只看其他空间（本空间的数在收件箱那行）
+  const otherUnread = Object.entries(state.unread).some(([id, n]) => id !== currentSpaceId && n > 0);
 
-  const go = (mode: AppMode) => {
+  const go = (mode: AppMode, path = modeHomePath(mode)) => {
     saveMode(dataOwnerId, mode);
-    navigate(modeHomePath(mode));
+    navigate(path);
   };
 
   return (
@@ -70,16 +63,14 @@ export function ModeSwitcher({ current, state }: { current: AppMode; state: Team
             )}
           >
             {currentSpaceId ? (
-              <SpaceAvatar space={currentSpace ?? { name: '?', icon: null }} />
+              <SpaceAvatar space={currentSpace ?? { id: currentSpaceId, name: '?', icon: null }} />
             ) : (
               <User size={15} strokeWidth={1.8} className="shrink-0" />
             )}
             <span className="truncate font-medium">
               {currentSpaceId ? (currentSpace?.name ?? t('switcher.team')) : t('switcher.solo')}
             </span>
-            {!currentSpaceId && totalUnread > 0 && (
-              <AttentionDot className="shrink-0" />
-            )}
+            {otherUnread && <AttentionDot className="shrink-0" />}
             <ChevronDown size={13} className="shrink-0 text-muted-foreground" />
           </button>
         </DropdownMenuTrigger>
@@ -92,10 +83,13 @@ export function ModeSwitcher({ current, state }: { current: AppMode; state: Team
           <DropdownMenuSeparator />
           <DropdownMenuLabel>{t('switcher.spaces')}</DropdownMenuLabel>
           {state.spaces.map((space) => (
-            <DropdownMenuItem key={space.id} onSelect={() => go(teamMode(space.id))}>
+            <DropdownMenuItem
+              key={space.id}
+              onSelect={() => go(teamMode(space.id), currentSpaceId ? samePageIn(pathname, space.id) : undefined)}
+            >
               <SpaceAvatar space={space} />
               <span className="ml-2 flex-1 truncate">{space.name}</span>
-              <CountBadge count={state.unread[space.id] ?? 0} />
+              <UnreadBadge count={state.unread[space.id] ?? 0} className="ml-2" />
               {space.id === currentSpaceId && <Check size={14} className="ml-2 shrink-0" />}
             </DropdownMenuItem>
           ))}

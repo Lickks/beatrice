@@ -11,12 +11,18 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ dataOwnerId: 'u1' }) }));
 vi.mock('@/components/title-bar/MenuButton', () => ({ MenuButton: () => null }));
 vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => null }));
+vi.mock('@/components/sidebar/UserInfoSection', () => ({ UserInfoSection: () => <div data-testid="account-bar" /> }));
+vi.mock('../issues/catalog', () => ({ IssueCatalogProvider: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock('../issues/CreateIssueDialog', () => ({
+  CreateIssueDialog: ({ open }: { open: boolean }) => (open ? <div role="dialog" aria-label="create-issue" /> : null),
+}));
 vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'system', setTheme: () => {} }) }));
 vi.mock('../api', () => ({ teamApi: { get } }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 
 import { ModeSwitcher } from '../ModeSwitcher';
 import { loadMode } from '../modeStore';
+import { spaceColor, UnreadBadge } from '../NavBits';
 import { TeamLayout } from '../TeamLayout';
 import type { TeamSpacesState } from '../useTeamSpaces';
 
@@ -123,6 +129,52 @@ describe('ModeSwitcher', () => {
     expect(screen.getByTestId('where').textContent).toBe('/team/s2/inbox');
     expect(loadMode('u1')).toBe('team:s2');
   });
+
+  it('switching between spaces keeps the page type; a detail page lands on its list', async () => {
+    render(
+      <MemoryRouter initialEntries={['/team/s1/issues/i9']}>
+        <ModeSwitcher current="team:s1" state={state()} />
+        <Where />
+      </MemoryRouter>,
+    );
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Infra/ }));
+    expect(screen.getByTestId('where').textContent).toBe('/team/s2/issues');
+  });
+
+  it('shows the attention dot only for pending items in other spaces', () => {
+    const { container, rerender } = render(
+      <MemoryRouter>
+        <ModeSwitcher current="team:s1" state={state()} />
+      </MemoryRouter>,
+    );
+    const trigger = () => container.querySelector('button[aria-label="switcher.label"]')!;
+    const dots = () => trigger().querySelectorAll('span[aria-hidden]').length;
+    const withOwnOnly = dots();
+    rerender(
+      <MemoryRouter>
+        <ModeSwitcher current="team:s1" state={state({ unread: { s1: 3, s2: 1 } })} />
+      </MemoryRouter>,
+    );
+    expect(dots()).toBe(withOwnOnly + 1);
+  });
+});
+
+describe('UnreadBadge / spaceColor', () => {
+  it('hides zero, caps at 99+, and inverts on the selected row', () => {
+    const { container, rerender } = render(<UnreadBadge count={0} />);
+    expect(container.textContent).toBe('');
+    rerender(<UnreadBadge count={120} />);
+    expect(container.textContent).toBe('99+');
+    expect(container.firstElementChild?.className).toContain('accent-cta-bg-pure');
+    rerender(<UnreadBadge count={3} inverted />);
+    expect(container.firstElementChild?.className).toContain('bg-[var(--sidebar-item-active-foreground)]');
+  });
+
+  it('gives different space ids stable, distinct colors', () => {
+    expect(spaceColor('s1')).toBe(spaceColor('s1'));
+    expect(new Set(['s1', 's2', 's3', 's4'].map(spaceColor)).size).toBeGreaterThan(1);
+  });
 });
 
 describe('TeamLayout', () => {
@@ -168,6 +220,28 @@ describe('TeamLayout', () => {
     }
     expect(nav.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/team/s1/issues');
     expect(loadMode('u1')).toBe('team:s1');
+  });
+
+  it('collapses with Ctrl+B, opens new issue with C, and folds groups', async () => {
+    respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': {}, '/team/v1/spaces/s1/pins': [] });
+    renderAt('/team/s1/issues');
+    const nav = () => screen.queryByRole('complementary', { name: 'nav.ariaLabel' });
+    expect(nav()).toBeTruthy();
+    expect(nav()!.contains(screen.getByTestId('account-bar'))).toBe(false);
+
+    fireEvent.keyDown(window, { key: 'b', code: 'KeyB', ctrlKey: true });
+    expect(nav()).toBeNull();
+    expect(screen.getByRole('button', { name: 'contentHeader.toggleSidebar' }).getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: 'contentHeader.toggleSidebar' }));
+    expect(nav()).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'c' });
+    expect(await screen.findByRole('dialog', { name: 'create-issue' })).toBeTruthy();
+
+    const work = screen.getByRole('button', { name: 'nav.groups.work' });
+    expect(work.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(work);
+    expect(work.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('hides pins on failure and falls back to Solo when I am no longer in the space', async () => {

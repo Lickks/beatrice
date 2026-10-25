@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { SessionOrdinalBadgeKbd } from '@/features/cc-agent/sidebar/sessionOrdinalBadges';
 import { useTheme, type Theme } from '@/hooks/useTheme';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -21,6 +22,7 @@ import { IssueCatalogProvider } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import type { StatusCategory } from '../issues/types';
 import { teamPath } from '../nav';
+import { NAV_ROW_CLASS, UnreadBadge } from '../NavBits';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 import { useSpaceActors } from '../projects/model';
 import type { TeamSpace } from '../useTeamSpaces';
@@ -106,6 +108,21 @@ export function partitionResults(r: SearchResult, query: string) {
 }
 
 const ICON = 'h-4 w-4 shrink-0 text-[var(--text-tertiary)]';
+
+/** 新建任务弹窗，建好进详情（命令面板和左侧导航「新建任务」共用）。 */
+export function NewIssueDialog({ spaceId, onClose }: { spaceId: string; onClose: () => void }) {
+  const navigate = useNavigate();
+  return (
+    <IssueCatalogProvider spaceId={spaceId}>
+      <CreateIssueDialog
+        spaceId={spaceId}
+        open
+        onOpenChange={(v) => !v && onClose()}
+        onCreated={(issue) => navigate(teamPath(spaceId, `issues/${issue.id}`))}
+      />
+    </IssueCatalogProvider>
+  );
+}
 
 function NewProjectDialog({ spaceId, onClose }: { spaceId: string; onClose: () => void }) {
   const navigate = useNavigate();
@@ -244,11 +261,7 @@ export function TeamSearch({
         .filter((s) => s.id !== spaceId && (matchesRow(s.name, SPACE_KEYWORDS, q) || s.slug.toLowerCase().includes(q)))
         .map((s) => ({
           key: `space:${s.id}`, group: 'spaces', label: s.name, icon: <Users className={ICON} />,
-          trailing: unread[s.id] ? (
-            <span className="min-w-5 rounded-full bg-sidebar-item-hover px-1.5 text-center text-11 tabular-nums text-muted-foreground">
-              {unread[s.id]}
-            </span>
-          ) : undefined,
+          trailing: <UnreadBadge count={unread[s.id] ?? 0} />,
           run: () => navigate(teamPath(s.id, 'issues')),
         })),
       ...parts.projects.map((p) => projectItem(p, 'projects', stale)),
@@ -279,13 +292,10 @@ export function TeamSearch({
     <>
       <Dialog.Root open={open} onOpenChange={close}>
         <Dialog.Trigger asChild>
-          <button
-            type="button"
-            className="flex h-8 w-full items-center gap-2.5 rounded-full px-3 text-sm text-muted-foreground transition-colors hover:bg-sidebar-item-hover"
-          >
+          <button type="button" className={NAV_ROW_CLASS}>
             <Search size={15} strokeWidth={1.8} className="shrink-0" />
             <span className="min-w-0 flex-1 truncate text-left">{t('search.trigger')}</span>
-            <kbd className="text-11 text-muted-foreground">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+            <SessionOrdinalBadgeKbd label={isMac ? '⌘K' : 'Ctrl+K'} />
           </button>
         </Dialog.Trigger>
         <Dialog.Portal>
@@ -354,16 +364,7 @@ export function TeamSearch({
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
-      {creating === 'issue' && (
-        <IssueCatalogProvider spaceId={spaceId}>
-          <CreateIssueDialog
-            spaceId={spaceId}
-            open
-            onOpenChange={(v) => !v && setCreating(null)}
-            onCreated={(issue) => navigate(teamPath(spaceId, `issues/${issue.id}`))}
-          />
-        </IssueCatalogProvider>
-      )}
+      {creating === 'issue' && <NewIssueDialog spaceId={spaceId} onClose={() => setCreating(null)} />}
       {creating === 'project' && <NewProjectDialog spaceId={spaceId} onClose={() => setCreating(null)} />}
     </>
   );

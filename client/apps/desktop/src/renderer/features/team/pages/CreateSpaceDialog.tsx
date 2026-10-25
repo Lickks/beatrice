@@ -115,17 +115,26 @@ export function CreateSpaceDialog({
             </FormField>
             <FormField label={t('create.slug')} hint={t('create.slugHint')} error={slugError || undefined}>
               {(control) => (
-                <Input
-                  {...control}
-                  mono
-                  value={slug}
-                  maxLength={MAX_SLUG}
-                  placeholder="my-team"
-                  onChange={(value) => {
-                    slugTouched.current = true;
-                    applySlug(value.trim().toLowerCase());
-                  }}
-                />
+                <div className="relative">
+                  {/* 固定前缀提示这是地址的一段（照 Multica 的 host/ 前缀） */}
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute inset-y-0 left-[var(--space-input-lg)] z-[1] flex items-center text-14 text-[var(--text-tertiary)]"
+                  >
+                    team/
+                  </span>
+                  <Input
+                    {...control}
+                    inputClassName="pl-[calc(var(--space-input-lg)+5.5ch)]"
+                    value={slug}
+                    maxLength={MAX_SLUG}
+                    placeholder="my-team"
+                    onChange={(value) => {
+                      slugTouched.current = true;
+                      applySlug(value.trim().toLowerCase());
+                    }}
+                  />
+                </div>
               )}
             </FormField>
             <FormField
@@ -136,7 +145,6 @@ export function CreateSpaceDialog({
               {(control) => (
                 <Input
                   {...control}
-                  mono
                   className="w-40"
                   value={prefix}
                   placeholder="ACME"
@@ -153,7 +161,7 @@ export function CreateSpaceDialog({
               <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" variant="primary" disabled={!canSubmit} loading={busy}>
+              <Button type="submit" variant="cta" disabled={!canSubmit} loading={busy}>
                 {t('create.submit')}
               </Button>
             </div>
