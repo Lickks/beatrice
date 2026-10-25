@@ -4,6 +4,7 @@
   Multica memberCanWireAgent），自动成为成员（role ``leader``）；创建者与 owner/admin 可改 / 归档
 - 归档不可逆：小队承接的任务与自动化转交给原 leader（Multica TransferSquadAssignees，直接改负责人、不起运行）
 - leader 简报：``prompts.register_brief_extension``，leader 运行领取时追加 Protocol + 名册 + 小队指令
+- 每轮块：``prompts.register_turn_extension``，分配给小队的任务上 leader 拿到收尾要 @ 的验收人，其他数字员工被告知状态归 leader
 - leader 回路：``triggers.employee_comment_routes``（routeGuestSquadLeaderFallback + routeAssignedSquadLeaderFallback）
 - 数字员工工具：``squad_*``，``squad_activity`` 记录 leader 评估
 """
@@ -13,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
@@ -293,7 +294,7 @@ def set_member_role(session: Session, squad: tm.TeamSquad, user_id: str, member_
 
 def member_status(session: Session, squad: tm.TeamSquad) -> list[dict[str, Any]]:
     """Multica ListSquadMemberStatus：数字员工 working / idle / archived + 在办任务 + 最近活动；真人 status 为空。
-    Beatrice 没有运行时在线状态，不在工作即「空闲」。"""
+    Beatrice 没有运行时在线状态，不在工作即「空闲」；最近活动取在办运行的派发时间，没有就取最近一次运行的结束时间。"""
     space = session.get(tm.TeamSpace, squad.space_id)
     prefix = space.issue_prefix if space else ""
     out = []
@@ -313,7 +314,9 @@ def member_status(session: Session, squad: tm.TeamSquad) -> list[dict[str, Any]]
                     entry["active_issues"].append({"issue_id": issue.id, "identifier": f"{prefix}-{issue.number}",
                                                    "title": issue.title, "issue_status": issue.status})
             dispatched = [r.dispatched_at for r in runs if r.dispatched_at]
-            entry["last_active_at"] = max(dispatched) if dispatched else None
+            # Multica 没有在办运行时退到运行时心跳；Beatrice 没有心跳，退到最近一次结束的运行
+            entry["last_active_at"] = max(dispatched) if dispatched else session.scalar(
+                select(func.max(tm.TeamRun.completed_at)).where(tm.TeamRun.employee_id == m.member_id))
             if emp is None or emp.archived_at:
                 entry["status"] = "archived"
             else:
@@ -399,7 +402,11 @@ STATUS_OWNED = """6. **Own the parent issue status.** This issue is assigned to 
    `issue_status {issue_id, status: "in_review"}` — this responsibility is
    itself the standing instruction that authorizes that change, so do it even
    when no comment asked you to. Leave `done` to a human reviewer or
-   existing integrations (for example a PR with close intent that merges)."""
+   existing integrations (for example a PR with close intent that merges).
+   The turn that moves the parent to `in_review` is the delivery: its one
+   comment @mentions the issue's reporter for acceptance (the per-turn
+   message gives the exact mention), leads with the conclusion, then lists
+   the deliverables and anything the reporter has to decide."""
 
 STATUS_NOT_OWNED = """6. **Do NOT change this issue's status.** This issue is not assigned to your
    squad — you were pulled in by an @mention (or this is a quick-create turn,
@@ -438,7 +445,13 @@ HARD_RULES = """Hard rules:
   work, the agent runs twice in parallel (once from the mention, once
   from the assignment). Pick exactly one path: either delegate by
   @mention on this issue, or create a `todo` child issue assigned to
-  them. Never both for the same work."""
+  them. Never both for the same work.
+- Comments are read by people in the Beatrice UI. When a comment names
+  a status, write the label they see, never the raw key: 待规划 / 待办 /
+  进行中 / 待验收 / 受阻 / 已完成 / 已取消 for `backlog` / `todo` /
+  `in_progress` / `in_review` / `blocked` / `done` / `cancelled` (Backlog /
+  Todo / In Progress / In Review / Blocked / Done / Cancelled in English).
+  Status keys belong only in `issue_status` calls."""
 
 
 def _mention(name: str, mention_type: str, member_id: str) -> str:
@@ -517,6 +530,33 @@ def brief_extension(session: Session, run: tm.TeamRun) -> str | None:
     issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
     owns = issue is not None and issue.assignee_type == ACTOR_SQUAD and issue.assignee_id == squad.id
     return build_briefing(session, squad, owns)
+
+
+def turn_extension(session: Session, run: tm.TeamRun) -> str | None:
+    """分配给小队的任务：leader 每轮拿到收尾时要 @ 的验收人；其他数字员工被告知状态归 leader 管。
+    Multica 的说明里没有这两段（成员按通用规则也会改状态），这里照 Multica 小队文档「整体目标达成后由 leader 推到
+    in_review」补上；放每轮 prompt 而不是 brief，是因为任务的负责人会变。"""
+    issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
+    if issue is None or issue.assignee_type != ACTOR_SQUAD or not issue.assignee_id:
+        return None
+    squad = session.get(tm.TeamSquad, issue.assignee_id)
+    if squad is None or squad.archived_at:
+        return None
+    led = leader_squad(session, run)
+    if led is not None and led.id == squad.id:
+        reporter = issue.creator_id if issue.creator_type == ACTOR_MEMBER else run.originator_user_id
+        name = display_name(session, reporter)
+        if not name:
+            return None
+        return ("[Squad delivery]\nReporter to @mention for acceptance in the comment that moves this issue to "
+                f"`in_review`: `{_mention(name, ACTOR_MEMBER, reporter or '')}`")
+    if run.employee_id == squad.leader_id:
+        return None
+    leader = session.get(tm.TeamEmployee, squad.leader_id)
+    return (f"[Squad-owned issue]\nThis issue is assigned to the squad **{squad.name}**; its leader "
+            f"{leader.name if leader else ''} owns the issue status. Do not call `issue_status` on this issue, even "
+            "when your part completes the whole ask — post your results as a comment, and the leader moves the issue "
+            "to `in_review` once it confirms the overall goal is met.")
 
 
 # ---------------------------------------------------------------------------
@@ -741,6 +781,7 @@ def register_tools(ctx: TeamContext) -> None:
 def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
     ctx.services["prompts"].register_brief_extension(brief_extension)
+    ctx.services["prompts"].register_turn_extension(turn_extension)
     ctx.services["triggers"].employee_comment_routes.append(make_leader_route(ctx))
     register_tools(ctx)
 

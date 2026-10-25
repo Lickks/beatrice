@@ -220,9 +220,15 @@ def test_member_status() -> None:
     assert status[worker]["status"] == "working" and status[worker]["last_active_at"]
     assert status[worker]["active_issues"] == [{"issue_id": busy["id"], "identifier": busy["identifier"],
                                                 "title": "Busy", "issue_status": "todo"}]
-    assert (status[lead]["status"], status[lead]["active_issues"]) == ("idle", [])
+    assert (status[lead]["status"], status[lead]["active_issues"], status[lead]["last_active_at"]) == ("idle", [], None)
     assert status[gone]["status"] == "archived"
     assert (status[e.bob["id"]]["member_type"], status[e.bob["id"]]["status"]) == ("member", None)
+    # 空闲成员的「最近活跃」退到最近一次结束的运行
+    done = e.run(lead, e.issue(title="Old")["id"], status="completed")
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, done).completed_at = "2026-10-20T08:00:00Z"
+    status = {x["member_id"]: x for x in e.call("GET", f"/squads/{sq}/members/status", e.carol)}
+    assert (status[lead]["status"], status[lead]["last_active_at"]) == ("idle", "2026-10-20T08:00:00Z")
 
 
 def test_leader_briefing_sections_and_roster() -> None:
@@ -381,3 +387,44 @@ def test_squad_read_and_manage_tools() -> None:
     ok("squad_member_remove", {"squad_id": "Core", "member_id": worker, "type": "employee"})
     assert ok("squad_delete", {"squad_id": "Core"})["archived_at"]
     assert e.tool(token, "squad_get", {"squad_id": "nope"}).status_code == 404
+
+
+def test_squad_issue_created_active_queues_leader_now() -> None:
+    """非 backlog 的任务一建好就指派给小队，leader 立刻入队；backlog 不入队；suppress_run（演示数据）也不入队。"""
+    e = Env()
+    lead = e.employee(name="Lead")
+    sq = e.squad(lead)["id"]
+    for status in ("todo", "in_progress"):
+        issue = e.issue(assignee_type="squad", assignee_id=sq, status=status)
+        (run,) = e.runs_of(issue["id"])
+        assert (run.employee_id, run.is_leader, run.squad_id, run.status) == (lead, True, sq, "queued")
+    assert e.runs_of(e.issue(assignee_type="squad", assignee_id=sq, status="backlog")["id"]) == []
+    assert e.runs_of(e.issue(assignee_type="squad", assignee_id=sq, suppress_run=True)["id"]) == []
+
+
+def test_squad_prompts_leader_delivers_members_leave_status() -> None:
+    e = Env()
+    lead, worker = e.employee(name="Lead"), e.employee(name="Worker")
+    sq = e.squad(lead)["id"]
+    e.call("POST", f"/squads/{sq}/members", json={"member_type": "employee", "member_id": worker})
+    owned = e.issue(assignee_type="squad", assignee_id=sq, suppress_run=True)
+    plain = e.issue(suppress_run=True)
+    lead_run = e.run(lead, owned["id"], leader_of=sq)
+    worker_run = e.run(worker, owned["id"])
+    plain_run = e.run(worker, plain["id"])
+    with e.h.ctx.session() as s:
+        build = e.h.ctx.services["prompts"].build
+        brief = build(s, s.get(tm.TeamRun, lead_run))["brief"]
+        # 评论里写界面上的状态名，不露 in_review 这种键；收尾 @ 验收人
+        assert "待验收" in brief and "Status keys belong only in `issue_status` calls." in brief
+        assert "@mentions the issue's reporter for acceptance" in brief
+        prompt = build(s, s.get(tm.TeamRun, lead_run))["prompt"]
+        assert f"[Squad delivery]\nReporter to @mention for acceptance in the comment that moves this issue to " \
+            f"`in_review`: `[@Alice](mention://member/{e.alice['id']})`" in prompt
+        assert "[Squad-owned issue]" not in prompt
+        # 成员：状态归 leader，不自己推 in_review
+        prompt = build(s, s.get(tm.TeamRun, worker_run))["prompt"]
+        assert "[Squad-owned issue]\nThis issue is assigned to the squad **Delivery**; its leader Lead owns the " \
+            "issue status. Do not call `issue_status` on this issue" in prompt
+        assert "[Squad delivery]" not in prompt
+        assert "[Squad" not in build(s, s.get(tm.TeamRun, plain_run))["prompt"]
