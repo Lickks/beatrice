@@ -392,7 +392,10 @@ test(acc.case('D-385', '自动化列表「上次运行」带状态点，失败�
   const dialog = page.getByRole('dialog', { name: '新建自动化' });
   const assignee = dialog.getByRole('button', { name: '执行者', exact: true });
   await press(assignee);
-  const pickerBox = await page.getByRole('listbox', { name: '执行者' }).locator('..').boundingBox();
+  const picker = page.getByRole('listbox', { name: '执行者' }).locator('..');
+  // 弹层浮入动画带缩放，没播完量到的宽度偏小；等动画结束再量
+  await picker.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+  const pickerBox = await picker.boundingBox();
   const triggerBox = await assignee.boundingBox();
   assert.ok(Math.abs(pickerBox.width - triggerBox.width) <= 2, `执行者下拉 ${pickerBox.width}px，触发框 ${triggerBox.width}px`);
   await page.keyboard.press('Escape');
