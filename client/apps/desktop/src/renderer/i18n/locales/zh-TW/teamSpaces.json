@@ -107,15 +107,15 @@
     "roleLabel": "角色"
   },
   "labels": {
-    "intro": "給任務和 Skill 分類用的標籤。兩套標籤分開管理，刪除後會從用到它的任務或 Skill 上摘掉。",
+    "intro": "給任務和技能分類用的標籤。兩套標籤分開管理，刪除後會從用到它的任務或技能上摘掉。",
     "scope": "標籤類型",
     "scopes": {
       "issue": "任務標籤",
-      "skill": "Skill 標籤"
+      "skill": "技能標籤"
     },
     "scopeHint": {
       "issue": "任務標籤，在任務的「標籤」裡選用。",
-      "skill": "Skill 標籤，在 Skill 詳情裡選用。"
+      "skill": "技能標籤，在技能詳情裡選用。"
     },
     "search": "搜尋標籤",
     "new": "新增標籤",
@@ -127,9 +127,9 @@
     "delete": "刪除",
     "empty": {
       "issue": "還沒有任務標籤",
-      "skill": "還沒有 Skill 標籤"
+      "skill": "還沒有技能標籤"
     },
-    "emptyHint": "點「新增標籤」建一個，或者在任務、Skill 上選標籤時直接新建。",
+    "emptyHint": "點「新增標籤」建一個，或者在任務、技能上選標籤時直接新建。",
     "noResults": "沒有符合的標籤",
     "createTitle": "新增標籤",
     "editTitle": "編輯標籤",
@@ -146,7 +146,7 @@
     "deleteConfirmTitle": "刪除標籤「{{name}}」？",
     "deleteConfirmDesc": {
       "issue": "會從所有用到它的任務上摘掉，無法復原。",
-      "skill": "會從所有用到它的 Skill 上摘掉，無法復原。"
+      "skill": "會從所有用到它的技能上摘掉，無法復原。"
     }
   },
   "properties": {

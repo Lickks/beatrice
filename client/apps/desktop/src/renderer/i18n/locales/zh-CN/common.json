@@ -8972,7 +8972,7 @@
     }
   },
   "commandPalette": {
-    "projectSkillNotLoaded": "当前 Pi 任务尚未加载此项目 Skill，新任务会自动尝试加载",
+    "projectSkillNotLoaded": "当前 Pi 任务尚未加载此项目技能，新任务会自动尝试加载",
     "groupSkills": "技能",
     "groupPlugins": "插件",
     "groupApp": "应用",
@@ -9043,8 +9043,8 @@
       "statusUnknown": "未知"
     },
     "welcome": {
-      "scanning": "正在扫描本地 Skill…",
-      "emptyTitle": "本机暂无 Skill / command / Agent",
+      "scanning": "正在扫描本地技能…",
+      "emptyTitle": "本机暂无技能 / command / Agent",
       "emptyHint": "在 <code>~/.claude/{{dirs}}/</code> 下创建相应文件即可在此处看到",
       "selectPrompt": "从左侧选一个开始浏览",
       "totalCount_one": "共 {{count}} 项",
@@ -9077,7 +9077,7 @@
       "usageLoading": "统计中…",
       "usageFailed": "统计失败：{{message}}",
       "usageEmpty": "最近 30 天还没有本机使用记录",
-      "usageDiagnose": "诊断这个 Skill",
+      "usageDiagnose": "诊断这个技能",
       "usageDiagnosisStarting": "创建诊断任务…",
       "usageDiagnosisFailed": "创建诊断任务失败：{{message}}",
       "usageDiagnosisCreateSessionFailed": "创建诊断任务失败，请重试",
@@ -9127,7 +9127,7 @@
       "showMore": "展开",
       "showLess": "收起",
       "notFound": "未找到该项",
-      "scanning": "正在扫描本地 Skill…",
+      "scanning": "正在扫描本地技能…",
       "backToSkillhub": "返回 SkillHub",
       "openDirAria": "打开目录",
       "showInFolderAria": "在文件管理器中显示",
@@ -9168,7 +9168,7 @@
       "updateToVersion": "更新到 v{{version}}",
       "updateDirtyDialog": {
         "title": "丢弃本地改动并更新？",
-        "description": "将用市场 v{{version}} 替换当前本地文件夹。本地未发布改动会保留在 {{appName}} 备份目录中，但当前 Skill 会切到远端版本。",
+        "description": "将用市场 v{{version}} 替换当前本地文件夹。本地未发布改动会保留在 {{appName}} 备份目录中，但当前技能会切到远端版本。",
         "confirm": "更新并保留备份",
         "cancel": "取消"
       },
@@ -9196,7 +9196,7 @@
       "diffPanelTitleZh": "本地变更"
     },
     "market": {
-      "searchPlaceholder": "搜索 Skill / 作者 / 描述",
+      "searchPlaceholder": "搜索技能 / 作者 / 描述",
       "sortTrending": "趋势",
       "sortDownloads": "下载量",
       "sortLatest": "最近更新",
@@ -9205,7 +9205,7 @@
       "chipAll": "全部",
       "chipMine": "我的管理",
       "ownerGroupPersonal": "个人",
-      "noManagePermission": "你在该团队是只读成员，无法修改此 Skill。如需变更请联系团队管理员。",
+      "noManagePermission": "你在该团队是只读成员，无法修改此技能。如需变更请联系团队管理员。",
       "categoryAll": "全部",
       "categoryLabel": "分类：{{name}}",
       "loadFailed": "加载失败：{{error}}",
@@ -9245,10 +9245,10 @@
       "rejected": "审核未通过"
     },
     "marketPreview": {
-      "ariaLabel": "Skill 预览",
+      "ariaLabel": "技能预览",
       "errorTitle": "无法读取预览",
       "emptyTitle": "暂无可预览内容",
-      "emptyHint": "这个云端 Skill 没有返回可预览文件"
+      "emptyHint": "这个云端技能没有返回可预览文件"
     },
     "marketDetail": {
       "visibilityPublic": "XD.Inc 可见",
@@ -9259,8 +9259,8 @@
       "selectFilePrompt": "选择左侧文件查看内容"
     },
     "marketErrors": {
-      "forbidden": "没有权限操作这个 Skill",
-      "notFound": "这个 Skill 已不存在，请返回列表刷新",
+      "forbidden": "没有权限操作这个技能",
+      "notFound": "这个技能已不存在，请返回列表刷新",
       "managementApiUnavailable": "Hub 管理接口暂未就绪，请稍后再试",
       "default": "操作失败，请稍后重试"
     },
@@ -9271,7 +9271,7 @@
       "installSuccess": "{{name}} 已安装{{suffix}}",
       "installFailed": "安装失败",
       "conflictDialog": {
-        "title": "目标目录已存在同名 Skill",
+        "title": "目标目录已存在同名技能",
         "description": "会覆盖 {{path}}/{{name}} 下已有内容，旧版本会移到 {{appName}} 备份目录，原文件不会丢失。\n\n是否继续？",
         "confirm": "覆盖安装",
         "cancel": "取消"
@@ -9305,7 +9305,7 @@
       "displayNamePlaceholder": "我的技能",
       "displayNameLimit": "最多 64 字符",
       "descriptionLabel": "描述",
-      "descriptionPlaceholder": "简要描述该 Skill 的用途",
+      "descriptionPlaceholder": "简要描述该技能的用途",
       "visibilityLabel": "可见性",
       "visibilityPublicTitle": "公开",
       "visibilityPublicDesc": "全公司可见 · 默认",
@@ -9364,7 +9364,7 @@
       "publisherTeamNote": "该团队的管理员和发布者可编辑、调整共享、发版本。",
       "publisherTeamRequired": "请选择发布团队",
       "audienceLabel": "谁可以使用",
-      "audienceHint": "选中的团队和部门成员可以看到并使用此 Skill",
+      "audienceHint": "选中的团队和部门成员可以看到并使用此技能",
       "audienceOwnerTag": "发布团队",
       "audienceRequired": "请选择至少一个可见团队或部门",
       "noTeamsHint": "你不在任何团队或部门中，仅支持以个人身份公开发布",
@@ -9418,11 +9418,11 @@
       },
       "NOT_AUTHOR": {
         "title": "无权限",
-        "message": "你不是该 Skill 的作者，无法发布新版本"
+        "message": "你不是该技能的作者，无法发布新版本"
       },
       "PACK_FAILED": {
         "title": "打包失败",
-        "message": "未能完成 Skill 打包，请重试"
+        "message": "未能完成技能打包，请重试"
       },
       "OSS_OBJECT_NOT_FOUND": {
         "title": "上传文件丢失",
@@ -9478,7 +9478,7 @@
       "filesCount_other": "{{count}} 个文件 · ",
       "loading": "正在比对…",
       "noSnapshotTitle": "本地没有上次发布的快照",
-      "noSnapshotHint": "本功能上线前发布的 Skill，或者你换了机器，都会缺这份本地快照。下次发布成功后即可看到 diff。",
+      "noSnapshotHint": "本功能上线前发布的技能，或者你换了机器，都会缺这份本地快照。下次发布成功后即可看到 diff。",
       "errorTitle": "比对失败",
       "cleanTitle": "没有发现差异",
       "cleanHint": "本地文件跟上次发布完全一致。如果状态仍显示 dirty，可能是行尾差异导致的 hash 偏移。",
@@ -9510,10 +9510,10 @@
       "viewScanResult": "查看审核结果"
     },
     "marketConfirm": {
-      "publishDesc": "上架后，具备访问权限的用户可以在市场中看到并 Clone 这个 Skill。",
+      "publishDesc": "上架后，具备访问权限的用户可以在市场中看到并 Clone 这个技能。",
       "delistDesc": "下架后变为私有(仅自己可见)，不再出现在公开市场；云端发布物仍保留，可再次上架。",
       "deleteTitle": "删除 {{name}}？",
-      "deleteDesc": "删除后，{{name}} 会从市场和团队访问中消失，操作不可撤销；已安装的用户不受影响，也不会删除你本机的 Skill 文件。",
+      "deleteDesc": "删除后，{{name}} 会从市场和团队访问中消失，操作不可撤销；已安装的用户不受影响，也不会删除你本机的技能文件。",
       "deleteConfirm": "确认删除"
     },
     "visibilityEditor": {
@@ -9530,8 +9530,8 @@
       "saved": "管理可见性已保存",
       "impactPrivate": "保存后，仅你可见。",
       "impactPrivateLeavingMarket": "保存后会从公开市场下架，并转为自己可见；已通过审核的版本会保留审核通过状态。",
-      "impactPrivateTeam": "保存后转为自己可见；团队将看不到这个 Skill，也无法管理。",
-      "impactPrivateTeamLeavingMarket": "保存后会从公开市场下架，并转为自己可见；团队将看不到这个 Skill，也无法管理。已通过审核的版本会保留审核通过状态。",
+      "impactPrivateTeam": "保存后转为自己可见；团队将看不到这个技能，也无法管理。",
+      "impactPrivateTeamLeavingMarket": "保存后会从公开市场下架，并转为自己可见；团队将看不到这个技能，也无法管理。已通过审核的版本会保留审核通过状态。",
       "impactTeam": "保存后，选中的团队或部门可以看到并下载。",
       "impactTeamLeavingMarket": "保存后会从公开市场下架，只有选中的团队或部门可以看到并下载；已通过审核的版本会保留审核通过状态。",
       "impactPublic": "保存后进入公开市场；若当前已审核通过，会立即对外可见，审核状态会保留。"

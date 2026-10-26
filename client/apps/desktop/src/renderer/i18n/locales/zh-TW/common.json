@@ -8967,7 +8967,7 @@
     }
   },
   "commandPalette": {
-    "projectSkillNotLoaded": "目前的 Pi 任務尚未載入此專案 Skill，新任務會自動嘗試載入",
+    "projectSkillNotLoaded": "目前的 Pi 任務尚未載入此專案技能，新任務會自動嘗試載入",
     "groupSkills": "技能",
     "groupPlugins": "外掛",
     "groupApp": "應用",
@@ -9038,8 +9038,8 @@
       "statusUnknown": "未知"
     },
     "welcome": {
-      "scanning": "正在掃描本地 Skill…",
-      "emptyTitle": "本機暫無 Skill / command / Agent",
+      "scanning": "正在掃描本地技能…",
+      "emptyTitle": "本機暫無技能 / command / Agent",
       "emptyHint": "在 <code>~/.claude/{{dirs}}/</code> 下建立相應檔案即可在此處看到",
       "selectPrompt": "從左側選一個開始瀏覽",
       "totalCount_one": "共 {{count}} 項",
@@ -9072,7 +9072,7 @@
       "usageLoading": "統計中…",
       "usageFailed": "統計失敗：{{message}}",
       "usageEmpty": "最近 30 天還沒有本機使用記錄",
-      "usageDiagnose": "診斷這個 Skill",
+      "usageDiagnose": "診斷這個技能",
       "usageDiagnosisStarting": "建立診斷任務…",
       "usageDiagnosisFailed": "建立診斷任務失敗：{{message}}",
       "usageDiagnosisCreateSessionFailed": "建立診斷任務失敗，請重試",
@@ -9122,7 +9122,7 @@
       "showMore": "展開",
       "showLess": "收起",
       "notFound": "未找到該項",
-      "scanning": "正在掃描本地 Skill…",
+      "scanning": "正在掃描本地技能…",
       "backToSkillhub": "返回 SkillHub",
       "openDirAria": "開啟目錄",
       "showInFolderAria": "在檔案管理器中顯示",
@@ -9163,7 +9163,7 @@
       "updateToVersion": "更新到 v{{version}}",
       "updateDirtyDialog": {
         "title": "丟棄本地改動並更新？",
-        "description": "將用市場 v{{version}} 替換當前本地資料夾。本地未釋出改動會保留在 {{appName}} 備份目錄中，但當前 Skill 會切到遠端版本。",
+        "description": "將用市場 v{{version}} 替換當前本地資料夾。本地未釋出改動會保留在 {{appName}} 備份目錄中，但當前技能會切到遠端版本。",
         "confirm": "更新並保留備份",
         "cancel": "取消"
       },
@@ -9191,7 +9191,7 @@
       "diffPanelTitleZh": "本地變更"
     },
     "market": {
-      "searchPlaceholder": "搜尋 Skill / 作者 / 描述",
+      "searchPlaceholder": "搜尋技能 / 作者 / 描述",
       "sortTrending": "趨勢",
       "sortDownloads": "下載量",
       "sortLatest": "最近更新",
@@ -9200,7 +9200,7 @@
       "chipAll": "全部",
       "chipMine": "我的管理",
       "ownerGroupPersonal": "個人",
-      "noManagePermission": "你在該團隊是隻讀成員，無法修改此 Skill。如需變更請聯絡團隊管理員。",
+      "noManagePermission": "你在該團隊是隻讀成員，無法修改此技能。如需變更請聯絡團隊管理員。",
       "categoryAll": "全部",
       "categoryLabel": "分類：{{name}}",
       "loadFailed": "載入失敗：{{error}}",
@@ -9240,10 +9240,10 @@
       "rejected": "稽核未通過"
     },
     "marketPreview": {
-      "ariaLabel": "Skill 預覽",
+      "ariaLabel": "技能預覽",
       "errorTitle": "無法讀取預覽",
       "emptyTitle": "暫無可預覽內容",
-      "emptyHint": "這個雲端 Skill 沒有返回可預覽檔案"
+      "emptyHint": "這個雲端技能沒有返回可預覽檔案"
     },
     "marketDetail": {
       "visibilityPublic": "XD.Inc 可見",
@@ -9254,8 +9254,8 @@
       "selectFilePrompt": "選擇左側檔案檢視內容"
     },
     "marketErrors": {
-      "forbidden": "沒有權限操作這個 Skill",
-      "notFound": "這個 Skill 已不存在，請返回列表重新整理",
+      "forbidden": "沒有權限操作這個技能",
+      "notFound": "這個技能已不存在，請返回列表重新整理",
       "managementApiUnavailable": "Hub 管理介面暫未就緒，請稍後再試",
       "default": "操作失敗，請稍後重試"
     },
@@ -9266,7 +9266,7 @@
       "installSuccess": "{{name}} 已安裝{{suffix}}",
       "installFailed": "安裝失敗",
       "conflictDialog": {
-        "title": "目標目錄已存在同名 Skill",
+        "title": "目標目錄已存在同名技能",
         "description": "會覆蓋 {{path}}/{{name}} 下已有內容，舊版本會移到 {{appName}} 備份目錄，原檔案不會丟失。\n\n是否繼續？",
         "confirm": "覆蓋安裝",
         "cancel": "取消"
@@ -9300,7 +9300,7 @@
       "displayNamePlaceholder": "我的技能",
       "displayNameLimit": "最多 64 字元",
       "descriptionLabel": "描述",
-      "descriptionPlaceholder": "簡要描述該 Skill 的用途",
+      "descriptionPlaceholder": "簡要描述該技能的用途",
       "visibilityLabel": "可見性",
       "visibilityPublicTitle": "公開",
       "visibilityPublicDesc": "全公司可見 · 預設",
@@ -9359,7 +9359,7 @@
       "publisherTeamNote": "該團隊的管理員和釋出者可編輯、調整共享、發版本。",
       "publisherTeamRequired": "請選擇釋出團隊",
       "audienceLabel": "誰可以使用",
-      "audienceHint": "選中的團隊和部門成員可以看到並使用此 Skill",
+      "audienceHint": "選中的團隊和部門成員可以看到並使用此技能",
       "audienceOwnerTag": "釋出團隊",
       "audienceRequired": "請選擇至少一個可見團隊或部門",
       "noTeamsHint": "你不在任何團隊或部門中，僅支援以個人身份公開發布",
@@ -9413,11 +9413,11 @@
       },
       "NOT_AUTHOR": {
         "title": "無權限",
-        "message": "你不是該 Skill 的作者，無法釋出新版本"
+        "message": "你不是該技能的作者，無法釋出新版本"
       },
       "PACK_FAILED": {
         "title": "打包失敗",
-        "message": "未能完成 Skill 打包，請重試"
+        "message": "未能完成技能打包，請重試"
       },
       "OSS_OBJECT_NOT_FOUND": {
         "title": "上傳檔案丟失",
@@ -9473,7 +9473,7 @@
       "filesCount_other": "{{count}} 個檔案 · ",
       "loading": "正在比對…",
       "noSnapshotTitle": "本地沒有上次釋出的快照",
-      "noSnapshotHint": "本功能上線前釋出的 Skill，或者你換了機器，都會缺這份本地快照。下次釋出成功後即可看到 diff。",
+      "noSnapshotHint": "本功能上線前釋出的技能，或者你換了機器，都會缺這份本地快照。下次釋出成功後即可看到 diff。",
       "errorTitle": "比對失敗",
       "cleanTitle": "沒有發現差異",
       "cleanHint": "本地檔案跟上次釋出完全一致。如果狀態仍顯示 dirty，可能是行尾差異導致的 hash 偏移。",
@@ -9505,10 +9505,10 @@
       "viewScanResult": "檢視稽核結果"
     },
     "marketConfirm": {
-      "publishDesc": "上架後，具備訪問權限的使用者可以在市場中看到並 Clone 這個 Skill。",
+      "publishDesc": "上架後，具備訪問權限的使用者可以在市場中看到並 Clone 這個技能。",
       "delistDesc": "下架後變為私有(僅自己可見)，不再出現在公開市場；雲端釋出物仍保留，可再次上架。",
       "deleteTitle": "刪除 {{name}}？",
-      "deleteDesc": "刪除後，{{name}} 會從市場和團隊訪問中消失，操作不可撤銷；已安裝的使用者不受影響，也不會刪除你本機的 Skill 檔案。",
+      "deleteDesc": "刪除後，{{name}} 會從市場和團隊訪問中消失，操作不可撤銷；已安裝的使用者不受影響，也不會刪除你本機的技能檔案。",
       "deleteConfirm": "確認刪除"
     },
     "visibilityEditor": {
@@ -9525,8 +9525,8 @@
       "saved": "管理可見性已儲存",
       "impactPrivate": "儲存後，僅你可見。",
       "impactPrivateLeavingMarket": "儲存後會從公開市場下架，並轉為自己可見；已通過稽核的版本會保留稽核通過狀態。",
-      "impactPrivateTeam": "儲存後轉為自己可見；團隊將看不到這個 Skill，也無法管理。",
-      "impactPrivateTeamLeavingMarket": "儲存後會從公開市場下架，並轉為自己可見；團隊將看不到這個 Skill，也無法管理。已通過稽核的版本會保留稽核通過狀態。",
+      "impactPrivateTeam": "儲存後轉為自己可見；團隊將看不到這個技能，也無法管理。",
+      "impactPrivateTeamLeavingMarket": "儲存後會從公開市場下架，並轉為自己可見；團隊將看不到這個技能，也無法管理。已通過稽核的版本會保留稽核通過狀態。",
       "impactTeam": "儲存後，選中的團隊或部門可以看到並下載。",
       "impactTeamLeavingMarket": "儲存後會從公開市場下架，只有選中的團隊或部門可以看到並下載；已通過稽核的版本會保留稽核通過狀態。",
       "impactPublic": "儲存後進入公開市場；若當前已稽核通過，會立即對外可見，稽核狀態會保留。"

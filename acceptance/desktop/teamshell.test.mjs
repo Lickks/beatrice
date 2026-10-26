@@ -112,7 +112,7 @@ test(acc.case('D-201', '切换器列出个人、团队空间和新建；进团�
 
   await enterSpace(space);
   const links = (await teamNav().getByRole('link').allInnerTexts()).map((t) => t.trim());
-  assert.deepEqual(links, ['收件箱', '我的任务', '对话', '任务', '项目', '自动化', '数字员工', '小队', 'Skills', '用量', '设置']);
+  assert.deepEqual(links, ['收件箱', '我的任务', '对话', '任务', '项目', '自动化', '数字员工', '小队', '技能', '用量', '设置']);
   for (const group of ['工作', 'AI 团队']) {
     await seen(teamNav().getByText(group, { exact: true }), `导航里没有分组「${group}」`);
   }
