@@ -110,14 +110,18 @@ describe('RightSidebar width guard', () => {
     expect(content.style.width).toBe('');
   });
 
-  // 收起后内容层仍按展开宽排版、被 aside 裁掉：内置浏览器 webview 不被压成 0 宽，agent 截图有内容。
-  it('keeps the content laid out at the expanded width while collapsed', () => {
+  // 收起后内容层仍按展开宽排版、钉在视口内但透明：内置浏览器 webview 不被压成 0 宽、也不在视口外，agent 截图有内容。
+  it('keeps the content laid out at the expanded width, inside the viewport and transparent, while collapsed', () => {
     renderSidebar({ width: 320, isCollapsed: true });
 
     const sidebar = getSidebar();
     expect(sidebar.className).toContain('w-0');
     expect(sidebar.className).toContain('overflow-hidden');
     expect(getContent(sidebar).style.width).toBe('320px');
+    expect(getContent(sidebar).style.position).toBe('fixed');
+    expect(getContent(sidebar).style.right).toBe('0px');
+    expect(getContent(sidebar).style.opacity).toBe('0');
+    expect(getContent(sidebar).style.pointerEvents).toBe('none');
     expect(getContent(sidebar).className).toContain('invisible');
   });
 

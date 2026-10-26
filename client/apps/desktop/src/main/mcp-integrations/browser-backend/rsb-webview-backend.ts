@@ -102,6 +102,7 @@ export interface RsbWebviewBackendOptions {
 const TAB_REATTACH_TOTAL_MS = 5000;
 const TAB_REATTACH_POLL_MS = 250;
 const DEFAULT_NAVIGATION_TIMEOUT_MS = 60_000;
+const SCREENSHOT_TIMEOUT_MS = 15_000;
 const DEFAULT_DISPOSE_GRACE_MS = 1_500;
 const RESTARTING_MESSAGE =
   'embedded browser control is restarting; retry shortly. If this persists, open Settings > Automation and choose one-click recovery';
@@ -625,7 +626,21 @@ export class RsbWebviewBackend implements BrowserBackend {
     const resolved = await this.resolveTabForDirectAction(req, tabId);
     if (!resolved.ok) return resolved.result;
     return this.withTabPin(tabId, async () => {
-      const image = await resolved.wc.capturePage();
+      // A guest that produces no frames (fully outside the viewport / hidden) never resolves
+      // capturePage; fail the call instead of holding the agent's turn and the tab pin forever.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const image = await Promise.race([
+        resolved.wc.capturePage(),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), SCREENSHOT_TIMEOUT_MS);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      if (!image) {
+        return actionFailed(
+          req.action,
+          `screenshot timed out after ${SCREENSHOT_TIMEOUT_MS}ms: the page is not rendering (offscreen or hidden)`,
+        );
+      }
       // Honor `type` instead of always encoding PNG: JPEG via toJPEG(85),
       // matching the CDP path's default quality. MIME/bytes follow the buffer.
       const type = req.type === 'jpeg' ? 'jpeg' : 'png';

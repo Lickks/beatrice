@@ -113,6 +113,9 @@ describe('browserWebviewPool', () => {
     expect(parseInt(parking.style.width, 10)).toBeGreaterThanOrEqual(800);
     expect(parseInt(parking.style.height, 10)).toBeGreaterThanOrEqual(600);
     expect(parking.style.display).not.toBe('none');
+    // 视口外的 guest 不出帧，capturePage 永不返回：停车区留在视口内、靠透明藏起来。
+    expect(parseInt(parking.style.left, 10)).toBeGreaterThanOrEqual(0);
+    expect(parking.style.opacity).toBe('0');
     expect(entry.wrapper.style.visibility).toBe('visible');
   });
 

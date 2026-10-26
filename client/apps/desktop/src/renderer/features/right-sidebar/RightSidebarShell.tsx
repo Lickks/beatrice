@@ -963,11 +963,12 @@ export function RightSidebarShell({
 }
 
 /**
- * 不可见但保留布局尺寸：贴在内容区左侧外面（被内容区 overflow-hidden 裁掉，负方向溢出也滚不到），
- * 宽高与内容区相同。visibility:hidden 让里面的控件不可见、不可聚焦；webview 的池 wrapper 自己设
- * visibility:visible（见 browserWebviewPool），guest 不会因此被当成隐藏帧。
+ * 不可见但保留布局尺寸：叠在内容区原位、透明、不拦鼠标，宽高与内容区相同。
+ * 不能挪到内容区外被 overflow-hidden 裁掉：整块在视口外的 webview guest 不出帧，agent 截图
+ * （capturePage）永不返回。visibility:hidden 让里面的控件不可见、不可聚焦；webview 的池 wrapper
+ * 自己设 visibility:visible（见 browserWebviewPool），guest 不会因此被当成隐藏帧。
  */
-const OFFSTAGE_CLASS = 'pointer-events-none invisible absolute inset-y-0 right-full w-full';
+const OFFSTAGE_CLASS = 'pointer-events-none invisible absolute inset-0 opacity-0';
 
 interface PluginBodyHostProps {
   tab: TabState;

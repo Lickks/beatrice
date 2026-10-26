@@ -284,7 +284,7 @@ describe('RightSidebarShell × 工作区终端', () => {
     }
     const rsbContent = terminalHost.previousElementSibling as HTMLElement;
     expect(rsbContent.className.split(' ')).not.toContain('hidden');
-    expect(rsbContent.className).toContain('right-full');
+    expect(rsbContent.className).toContain('opacity-0');
   });
 
   it('restores the RSB highlight when a terminal is no longer shown', async () => {

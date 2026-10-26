@@ -468,6 +468,31 @@ describe('RsbWebviewBackend — direct WebContents actions', () => {
     });
   });
 
+  it('screenshot fails instead of hanging when the page never produces a frame', async () => {
+    vi.useFakeTimers();
+    try {
+      const wc = fakeWc();
+      wc.capturePageMock.mockImplementationOnce(() => new Promise(() => {}));
+      const registry = fakeRegistry(
+        [{ sessionId: 's1', tabId: 't1', webContentsId: 101 }],
+        new Map([['t1', wc]]),
+      );
+      const backend = new RsbWebviewBackend({
+        registry,
+        getActiveSessionId: () => 's1',
+        bridge: { getHostWebContents: () => null, logger: logger() },
+        logger: logger(),
+      });
+      const pending = backend.call({ action: 'screenshot', targetId: 't1' } as never);
+      await vi.advanceTimersByTimeAsync(15_000);
+      const res = await pending;
+      expect(res.ok).toBe(false);
+      expect(JSON.stringify(res)).toContain('timed out');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('screenshot honors type=jpeg with jpeg MIME and encoding', async () => {
     const wc = fakeWc();
     const registry = fakeRegistry(

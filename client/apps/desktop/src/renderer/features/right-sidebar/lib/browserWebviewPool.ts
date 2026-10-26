@@ -72,7 +72,7 @@ class BrowserWebviewPoolImpl {
 
   /**
    * pool 的"停车区" off-screen 容器 —— 没挂到任何 tab body slot 的 wrapper
-   * 暂存在这里。位置在可视区左侧外面，让节点接入 document 但用户看不见，
+   * 暂存在这里。位置在视口内但透明垫底，让节点接入 document 但用户看不见，
    * 供初始 guest 物化；移入/移出这里不保证原 guest 或页面状态保留。
    *
    * lazy 创建:首次 acquire 时才挂到 document.body。
@@ -88,9 +88,10 @@ class BrowserWebviewPoolImpl {
     div.id = POOL_CONTAINER_ID;
     // off-screen but attached：供尚无 body slot 的 wrapper 物化 guest。
     // 接入 document 不代表跨父节点搬动能保留同一个 webContents。
-    // 给常见桌面视口的尺寸而不是 1×1：停在这里的页签（如别的任务里 agent 开的）也要能截图、点击。
+    // 给常见桌面视口的尺寸而不是 1×1，并留在视口内、透明垫底：停在这里的页签（如别的任务里 agent 开的）
+    // 也要能截图、点击；挪到视口外的 guest 不出帧，capturePage 永不返回。
     div.style.cssText =
-      'position:fixed;left:-20000px;top:0;width:1280px;height:800px;pointer-events:none;';
+      'position:fixed;left:0;top:0;width:1280px;height:800px;opacity:0;z-index:-1;pointer-events:none;';
     document.body.appendChild(div);
     this.container = div;
     return div;
