@@ -3,7 +3,7 @@
  * 左侧导航照 Multica 分组（工作区 / 任务与工作流 / 个人 / 连接），每项带 Solo 设置导航同款线性图标；
  * 切页签前先问当前分区能不能走（「通用」有没保存的修改时问保存 / 放弃，见 settings/leaveGuard）。
  * 窗口窄时导航收成顶部横向页签：竖向滚轮也能横着滚，放不下时两端渐隐并出「‹ ›」（同任务看板的横向滚动提示），
- * 当前页签总滚到看得见的地方。所有分区共用一个居中的内容宽度，顶部是分区大标题，
+ * 当前页签总滚到渐隐和箭头以内。所有分区共用一个居中的内容宽度，顶部是分区大标题，
  * 分区内的小节标题用 Solo 设置的分区标题样式（SETTINGS_SECTION_TITLE_CLASS）。
  */
 import {
@@ -150,14 +150,15 @@ function TabStrip({ label, activeId, children }: { label: string; activeId: stri
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
-  // 从链接直接打开「代码」这类排在后面的页签时，它在最右边，滚过去
+  // 从链接直接打开「代码」这类排在后面的页签时，它在最右边，滚过去。nav 的 scroll-padding 等于两端渐隐的宽度
+  // （useScrollEdges 的 EDGE + FADE = 88px），滚完当前页签整个落在渐隐和「‹ ›」以内，不会只露出图标
   useEffect(() => {
     strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
   }, [activeId]);
   return (
     <div className="relative shrink-0 border-b border-[var(--border-default)]">
       <nav ref={strip} aria-label={label} style={edges.style}
-        className="flex gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        className="flex scroll-px-[88px] gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {children}
       </nav>
       {edges.overlay}

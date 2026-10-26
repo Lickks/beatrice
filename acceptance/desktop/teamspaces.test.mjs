@@ -1,6 +1,6 @@
 // Team · 团队空间与成员：D-204 新建团队空间后切进去；D-205 设置·成员；D-206 设置·通用改名称和任务前缀；
 // D-289 中文名称生成 URL 时提示手动确认；D-369 设置·标签；D-370 设置·属性；D-371 设置导航分组与窄窗口横排；
-// D-379 通用页圆形图标与未保存提示；D-380 窄窗口设置页签的滚轮横滚与两端箭头。
+// D-379 通用页圆形图标与未保存提示；D-380 窄窗口设置页签的滚轮横滚与两端箭头；D-389 窄窗口直接打开后面的页签时它露在箭头以内。
 // 临时号、任务经控制面对外接口准备，团队空间收尾经接口删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -314,5 +314,29 @@ test(acc.case('D-380', '窄窗口设置页签：滚轮能横着滚，两端有�
     await until(async () => (await nav.evaluate((el) => el.scrollLeft)) > 0, '竖向滚轮没有让页签横着滚');
     await until(() => inView('代码'), '滚到底后还是看不到「代码」');
     await seen(page.getByRole('button', { name: '回到最左边', exact: true }), '滚过之后左端没有「‹」');
+  });
+});
+
+test(acc.case('D-389', '窄窗口设置页：直接打开排在后面的页签，它整个露在两端箭头以内'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const nav = page.getByRole('navigation', { name: '设置', exact: true });
+  const clear = async (name) => {
+    const box = await nav.boundingBox();
+    const item = await nav.getByRole('button', { name, exact: true }).boundingBox();
+    if (!box || !item || item.x < box.x - 1 || item.x + item.width > box.x + box.width + 1) return false;
+    for (const arrow of ['向右滚动', '回到最左边']) {
+      const btn = page.getByRole('button', { name: arrow, exact: true });
+      const a = (await btn.isVisible()) ? await btn.boundingBox() : null;
+      if (a && a.x < item.x + item.width && item.x < a.x + a.width) return false;
+    }
+    return true;
+  };
+  await withViewport(900, 800, async () => {
+    for (const [tab, name] of [['quick-actions', '快捷操作'], ['code', '代码']]) {
+      await openSettings(space, tab);
+      await page.getByRole('heading', { name, exact: true }).waitFor();
+      await until(() => clear(name), `窄视口打开「${name}」后，它没有整个露在箭头以内`);
+    }
   });
 });
