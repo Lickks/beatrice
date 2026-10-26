@@ -37,6 +37,7 @@ import { useTeamEvents } from '../../events';
 import { TeamMarkdown } from '../mentions';
 import { ActorAvatar } from '../pickers';
 import { isActiveRun, latestFailedRun, type TeamRun, type TeamRunMessage } from '../types';
+import { RunSkillVersions } from '../../skills/RunSkillVersions';
 import { RunFailureNotice, useFailure } from './RunFailureNotice';
 
 function when(run: TeamRun, locale: string): string {
@@ -691,6 +692,7 @@ export function RunTranscriptDialog({
               </>
             )}
           </div>
+          <RunSkillVersions spaceId={view.space_id} versions={view.skill_versions} />
           {items.length > 0 && (
             <div className="flex h-2 w-full gap-px overflow-hidden rounded-full" role="group" aria-label={t('timeline')}>
               {items.map((item, i) => (

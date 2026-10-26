@@ -6,8 +6,10 @@
  * 原文里出现「保存」，Ctrl+S 也能存；切文件或离开页面先问「保存并离开 / 放弃修改 / 继续编辑」；存好后亮一下「✓ 已保存」。
  * 右侧栏是来源、标签、挂载它的数字员工（挂载 / 卸载 / 启用开关）。
  * 只有创建者和团队空间 owner/admin 能改内容；挂载看的是能不能管那个数字员工。
+ * 每次保存是一个新版本（元信息里「第 N 版」、页头「历史版本」看历史和恢复）。保存带开始编辑时的版本号，别人在这之间存过就不覆盖，
+ * 编辑区上方提示「别人刚改过，已是第 N 版」，可以重新载入。
  */
-import { BookOpenText, Check, ChevronDown, ChevronRight, FilePlus, FileText, Folder, FolderOpen, RefreshCw, Trash2, UserPlus, X } from 'lucide-react';
+import { BookOpenText, Check, ChevronDown, ChevronRight, FilePlus, FileText, Folder, FolderOpen, History, RefreshCw, Trash2, UserPlus, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker, useNavigate, useParams } from 'react-router-dom';
@@ -37,8 +39,10 @@ import {
   skillErrorText,
   skillLinkTarget,
   useTeamResource,
+  versionConflictOf,
   type TeamSkillDetail,
 } from '../skills/skills';
+import { SkillHistoryDialog } from '../skills/SkillHistoryDialog';
 import { SkillLabels } from '../skills/SkillLabels';
 
 interface EmployeeLite {
@@ -121,23 +125,44 @@ function SkillDetail({ skill, path, refresh, setData }: {
   const [saved, markSaved] = useJustSaved();
   const [refreshing, setRefreshing] = useState(false);
   const [newPath, setNewPath] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  /** 保存时撞上别人刚存的版本：服务端现在的版本号 */
+  const [conflict, setConflict] = useState<number | null>(null);
+  /** 开始编辑时的版本号：期间实时事件把页面换成了别人的新版本，保存也不会盖掉它 */
+  const editBase = useRef(skill.version);
   const leaving = useRef(false);
 
   const current = files.find((f) => f.path === selected) ?? files[0];
   const text = draft ?? current.content;
   const dirty = skill.can_manage && draft !== null && draft !== current.content;
-  const fail = (e: unknown) => toast.error(skillErrorText(t, e));
+  const fail = (e: unknown) => {
+    const version = versionConflictOf(e);
+    if (version !== null) setConflict(version);
+    else toast.error(skillErrorText(t, e));
+  };
+  const edit = (value: string) => {
+    if (draft === null) editBase.current = skill.version;
+    setDraft(value);
+  };
+  const reload = () => {
+    setDraft(null);
+    setConflict(null);
+    refresh();
+  };
 
   const save = async (): Promise<boolean> => {
     if (!dirty) return true;
     setSaving(true);
     try {
+      const expected_version = editBase.current;
       if (current.path === SKILL_MD) {
-        setData(await teamApi.put<TeamSkillDetail>(path, { content: text }));
+        setData(await teamApi.put<TeamSkillDetail>(path, { content: text, expected_version }));
       } else {
-        await teamApi.put(`${path}/files`, { path: current.path, content: text });
-        // 先就地换上新内容，免得等重取的这一下闪回旧内容
-        setData((prev) => prev && { ...prev, files: prev.files.map((f) => (f.path === current.path ? { ...f, content: text } : f)) });
+        const { version } = await teamApi.put<{ version: number }>(`${path}/files`, { path: current.path, content: text, expected_version });
+        // 先就地换上新内容和版本号，免得等重取的这一下闪回旧内容
+        setData((prev) => prev && {
+          ...prev, version, files: prev.files.map((f) => (f.path === current.path ? { ...f, content: text } : f)),
+        });
         refresh();
       }
       setDraft(null);
@@ -210,7 +235,7 @@ function SkillDetail({ skill, path, refresh, setData }: {
     if (!name) return setNewPath(null);
     if (!(await askLeave())) return;
     try {
-      await teamApi.put(`${path}/files`, { path: name, content: '' });
+      await teamApi.put(`${path}/files`, { path: name, content: '', expected_version: skill.version });
       setNewPath(null);
       refresh();
       setSelected(name);
@@ -230,7 +255,7 @@ function SkillDetail({ skill, path, refresh, setData }: {
     });
     if (!ok) return;
     try {
-      await teamApi.del(`${path}/files/${encodeURIComponent(current.id)}`);
+      await teamApi.del(`${path}/files/${encodeURIComponent(current.id)}?expected_version=${skill.version}`);
       setSelected(SKILL_MD);
       setDraft(null);
       setMode(modeFor(files[0]));
@@ -281,7 +306,7 @@ function SkillDetail({ skill, path, refresh, setData }: {
   const saveMeta = async (patch: { name?: string; description?: string }) => {
     try {
       setData(await teamApi.put<TeamSkillDetail>(path, {
-        name: patch.name ?? skill.name, description: patch.description ?? skill.description,
+        name: patch.name ?? skill.name, description: patch.description ?? skill.description, expected_version: skill.version,
       }));
     } catch (e) {
       fail(e);
@@ -368,6 +393,11 @@ function SkillDetail({ skill, path, refresh, setData }: {
             <SkillDescription description={skill.description} canEdit={skill.can_manage}
               onSave={(description) => void saveMeta({ description })} />
             <p className="flex min-w-0 flex-wrap items-center gap-x-1 text-12 text-[var(--text-secondary)]">
+              <button type="button" onClick={() => setHistoryOpen(true)}
+                className="rounded hover:text-[var(--text-primary)] hover:underline">
+                {t('history.version', { version: skill.version })}
+              </button>
+              <span aria-hidden>·</span>
               <span>{t('detail.fileCount', { count: files.length })}</span>
               <span aria-hidden>·</span>
               <button type="button" onClick={showEmployees}
@@ -383,6 +413,10 @@ function SkillDetail({ skill, path, refresh, setData }: {
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            <Button size="sm" variant="secondary" onClick={() => setHistoryOpen(true)}>
+              <History size={14} />
+              {t('history.open')}
+            </Button>
             {canRefresh && (
               <Button size="sm" variant="secondary" loading={refreshing} onClick={() => void refreshFromSource()}>
                 <RefreshCw size={14} />
@@ -406,6 +440,15 @@ function SkillDetail({ skill, path, refresh, setData }: {
             )}
           </div>
         </div>
+        {conflict !== null && (
+          <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-default)] bg-[var(--surface-elevated)] px-5 py-2 text-13">
+            <span className="min-w-0 flex-1">
+              {t('history.conflict', { version: conflict })}
+              {dirty && ` ${t('history.conflictDraft')}`}
+            </span>
+            <Button size="xs" variant="secondary" onClick={reload}>{t('history.reload')}</Button>
+          </div>
+        )}
         <div className="flex min-h-0 flex-1">
           <nav className="flex w-56 shrink-0 flex-col border-r border-[var(--border-default)]" aria-label={t('detail.files')}>
             <div className="flex items-center justify-between px-3 py-2 text-12 text-[var(--text-secondary)]">
@@ -476,7 +519,7 @@ function SkillDetail({ skill, path, refresh, setData }: {
                   )
                 ) : (
                   // 编辑区不垫白 / 黑框，直接落在面板上，和右侧属性栏一个质感
-                  <Textarea aria-label={current.path} value={text} onChange={setDraft} readOnly={!skill.can_manage}
+                  <Textarea aria-label={current.path} value={text} onChange={edit} readOnly={!skill.can_manage}
                     placeholder={skill.can_manage ? t(placeholderKey(current.path)) : undefined}
                     className="min-h-80 flex-1 resize-none rounded-none border-0 bg-transparent p-0 font-mono text-13 leading-[1.6] focus:ring-0" />
                 )}
@@ -485,6 +528,11 @@ function SkillDetail({ skill, path, refresh, setData }: {
           </section>
         </div>
       </div>
+      <SkillHistoryDialog skill={skill} open={historyOpen} onOpenChange={setHistoryOpen} onRestored={(next) => {
+        setData(next);
+        setDraft(null);
+        setConflict(null);
+      }} />
     </TeamPage>
   );
 }

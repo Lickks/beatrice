@@ -170,7 +170,9 @@
     "team_skill_file_reserved": "SKILL.md is reserved; edit the SKILL.md entry instead.",
     "team_skill_file_path_invalid": "Invalid file path.",
     "team_employee_manage_forbidden": "Only the digital employee's owner or a team space owner/admin can change its skills.",
-    "team_node_error": "The digital employee's execution node did not respond."
+    "team_node_error": "The digital employee's execution node did not respond.",
+    "skill_version_conflict": "Someone else just changed this skill. Reload and try again.",
+    "team_skill_version_not_found": "This version no longer exists."
   },
   "labels": {
     "title": "Labels",
@@ -198,5 +200,38 @@
     "keep": "Keep editing",
     "discard": "Discard changes",
     "save": "Save and leave"
+  },
+  "history": {
+    "open": "History",
+    "title": "History · {{name}}",
+    "list": "Versions",
+    "version": "Version {{version}}",
+    "current": "Current",
+    "byLegacy": "Before version history",
+    "byEmployee": "{{name}} (digital employee)",
+    "restoredFrom": "Restored from version {{version}}",
+    "size": "SKILL.md {{size}} · {{files}} supporting files",
+    "isCurrent": "This is the current version.",
+    "compare": "Changes from version {{version}} to the current version {{current}}",
+    "restore": "Restore as new version",
+    "confirm": "Save the content of version {{version}} as version {{next}}? Version {{current}} stays in history.",
+    "restoreConfirm": "Restore",
+    "restored": "Restored version {{from}} as version {{version}}",
+    "same": "Same content as the current version.",
+    "field": "{{field}}:",
+    "kind": {
+      "added": "Added since",
+      "removed": "Deleted since",
+      "changed": "Changed"
+    },
+    "conflict": "Someone else just changed this skill; it is now version {{version}}.",
+    "conflictDraft": "Your change was not saved — copy it out first if you need it, reloading discards it.",
+    "reload": "Reload"
+  },
+  "runSkills": {
+    "label": "Skills used:",
+    "item": "{{name}} v{{version}}",
+    "deleted": "Deleted skill",
+    "separator": ", "
   }
 }

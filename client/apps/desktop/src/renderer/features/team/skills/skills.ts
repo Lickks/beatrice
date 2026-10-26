@@ -27,6 +27,8 @@ export interface TeamSkill {
   created_by_name: string;
   created_at: string;
   updated_at: string;
+  /** 第 29 项：当前版本号，每次保存 +1 */
+  version: number;
   employee_count: number;
   can_manage: boolean;
   labels: SkillLabel[];
@@ -91,6 +93,78 @@ export interface ExistingSkill {
 }
 
 export type OnConflict = 'fail' | 'overwrite' | 'rename' | 'skip';
+
+/** GET /skills/{id}/versions 的一行（不带正文） */
+export interface SkillVersion {
+  skill_id: string;
+  version: number;
+  name: string;
+  /** member / employee / system（system = 有版本史之前的内容，升级时补的） */
+  created_by_type: 'member' | 'employee' | 'system';
+  created_by_id: string;
+  created_by_name: string;
+  run_id: string | null;
+  restored_from_version: number | null;
+  created_at: string;
+  content_size: number;
+  file_count: number;
+}
+
+export interface SkillSnapshot {
+  name: string;
+  description: string;
+  content: string;
+  files: { path: string; content: string }[];
+}
+
+/** GET /skills/{id}/versions/{v}：完整快照 */
+export type SkillVersionDetail = SkillVersion & SkillSnapshot;
+
+export interface SnapshotFileChange {
+  path: string;
+  kind: 'added' | 'removed' | 'changed';
+  before: string;
+  after: string;
+}
+
+export interface SnapshotChanges {
+  meta: { field: 'name' | 'description'; before: string; after: string }[];
+  files: SnapshotFileChange[];
+}
+
+/** 两份快照的差别：名称 / 描述，和 SKILL.md（排第一）+ 支持文件逐个比，没变的不列。 */
+export function snapshotChanges(from: SkillSnapshot, to: SkillSnapshot): SnapshotChanges {
+  const meta = (['name', 'description'] as const)
+    .filter((field) => from[field] !== to[field])
+    .map((field) => ({ field, before: from[field], after: to[field] }));
+  const asMap = (s: SkillSnapshot) => new Map([[SKILL_MD, s.content], ...s.files.map((f) => [f.path, f.content] as const)]);
+  const a = asMap(from);
+  const b = asMap(to);
+  const paths = [...new Set([...a.keys(), ...b.keys()])]
+    .sort((x, y) => Number(y === SKILL_MD) - Number(x === SKILL_MD) || x.localeCompare(y));
+  const files: SnapshotFileChange[] = [];
+  for (const path of paths) {
+    const before = a.get(path);
+    const after = b.get(path);
+    if (before === after) continue;
+    const kind = before === undefined ? 'added' : after === undefined ? 'removed' : 'changed';
+    files.push({ path, kind, before: before ?? '', after: after ?? '' });
+  }
+  return { meta, files };
+}
+
+/** 保存时撞上别人刚存的新版本：返回服务端现在的版本号；不是这种错误返回 null。 */
+export function versionConflictOf(error: unknown): number | null {
+  const e = decodeTeamError(error);
+  if (e.code !== 'skill_version_conflict') return null;
+  const current = (e.data as { current_version?: unknown } | undefined)?.current_version;
+  return typeof current === 'number' ? current : null;
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  return n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
 
 export const REFRESHABLE: SkillOriginType[] = ['github', 'skills_sh', 'clawhub'];
 export const SKILL_MD = 'SKILL.md';

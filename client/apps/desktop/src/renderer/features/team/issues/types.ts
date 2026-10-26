@@ -219,6 +219,8 @@ export interface TeamRun {
   completed_at: string | null;
   supplements?: TeamSupplement[];
   result_output?: string | null;
+  /** 领取时挂载的 Skill 各用了第几版 {skill_id: version}（第 29 项） */
+  skill_versions?: Record<string, number>;
 }
 
 export interface TeamSupplement {

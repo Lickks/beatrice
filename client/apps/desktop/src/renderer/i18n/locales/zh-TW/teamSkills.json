@@ -170,7 +170,9 @@
     "team_skill_file_reserved": "SKILL.md 是保留路徑，請直接編輯 SKILL.md。",
     "team_skill_file_path_invalid": "檔案路徑不合法。",
     "team_employee_manage_forbidden": "只有數字員工的所有者和團隊空間 owner/admin 能修改它的 Skill。",
-    "team_node_error": "數字員工所在的執行節點沒有響應。"
+    "team_node_error": "數字員工所在的執行節點沒有響應。",
+    "skill_version_conflict": "別人剛改過這個 Skill，重新載入後再試。",
+    "team_skill_version_not_found": "這個版本不存在。"
   },
   "labels": {
     "title": "標籤",
@@ -198,5 +200,38 @@
     "keep": "繼續編輯",
     "discard": "放棄修改",
     "save": "儲存並離開"
+  },
+  "history": {
+    "open": "歷史版本",
+    "title": "歷史版本 · {{name}}",
+    "list": "版本列表",
+    "version": "第 {{version}} 版",
+    "current": "目前",
+    "byLegacy": "有版本史之前的內容",
+    "byEmployee": "{{name}}（數位員工）",
+    "restoredFrom": "從第 {{version}} 版還原",
+    "size": "SKILL.md {{size}} · {{files}} 個支援檔案",
+    "isCurrent": "這是目前版本。",
+    "compare": "第 {{version}} 版 → 目前第 {{current}} 版的變化",
+    "restore": "還原為新版本",
+    "confirm": "把第 {{version}} 版的內容存成第 {{next}} 版？第 {{current}} 版仍留在歷史裡。",
+    "restoreConfirm": "還原",
+    "restored": "已把第 {{from}} 版還原為第 {{version}} 版",
+    "same": "和目前版本內容相同。",
+    "field": "{{field}}：",
+    "kind": {
+      "added": "之後新增",
+      "removed": "之後刪除",
+      "changed": "有改動"
+    },
+    "conflict": "別人剛改過這個 Skill，已是第 {{version}} 版。",
+    "conflictDraft": "你的修改沒有儲存；重新載入會丟掉它，需要的話先複製出來。",
+    "reload": "重新載入"
+  },
+  "runSkills": {
+    "label": "用到的 Skill：",
+    "item": "{{name}} 第 {{version}} 版",
+    "deleted": "已刪除的 Skill",
+    "separator": "、"
   }
 }
