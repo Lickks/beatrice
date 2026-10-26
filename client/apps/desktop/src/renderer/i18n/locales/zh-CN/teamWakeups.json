@@ -108,7 +108,7 @@
     "pr_merged": "当关联 PR 合并时",
     "other_done": "当 {{issue}} 完成时",
     "other_ended": "当 {{issue}} 完成或取消时",
-    "other_in_review": "当 {{issue}} 进入审核中时",
+    "other_in_review": "当 {{issue}} 进入待验收时",
     "another_issue": "另一个任务"
   },
   "paused": {
@@ -272,7 +272,7 @@
     "pr_merged": "等 PR 合并",
     "other_done": "等 {{issue}} 完成",
     "other_ended": "等 {{issue}} 结束",
-    "other_in_review": "等 {{issue}} 进入审核",
+    "other_in_review": "等 {{issue}} 进入待验收",
     "event": "等事件发生",
     "time": "{{time}} 唤醒 {{agent}}",
     "header": "{{agent}} 在{{what}}",
