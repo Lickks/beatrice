@@ -1,5 +1,5 @@
 // 技能 / 插件页的「添加」对话框：D-446 手动创建与同名覆盖；D-447 从本机复制；D-448 插件页按引擎的三种方式与 URL 报错；
-// D-449 技能详情「从来源更新」（要 Server 连得上 GitHub）。
+// D-449 技能详情「从来源更新」（要 Server 连得上 GitHub）；D-451 从本机复制多选、同名全部跳过。
 // 装到 marcus 的个人目录，收尾经节点 RPC 卸掉；D-447 在本机 ~/.agents/skills 种的 acc- 技能收尾删掉。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -122,6 +122,32 @@ test(acc.case('D-449', '记着 GitHub 来源的 acc- 技能详情页「从来源
   } finally {
     await n.rpc('skill_uninstall', { name });
     await n.rpc('skill_uninstall', { name: plain });
+  }
+});
+
+test(acc.case('D-451', '从本机复制勾三个、其中一个同名 →「全部跳过」后只装上另外两个，同名的没被覆盖'), async () => {
+  const n = await node();
+  const names = [accName('d451a'), accName('d451b'), accName('d451c')];
+  const locals = names.map((name) => path.join(os.homedir(), '.agents', 'skills', name));
+  names.forEach((name, i) => {
+    fs.mkdirSync(locals[i], { recursive: true });
+    fs.writeFileSync(path.join(locals[i], 'SKILL.md'), `---\nname: ${name}\ndescription: acc D-451 本机技能\n---\n\n# 本机版本\n`);
+  });
+  await n.must('skill_install', { skill_md: `---\nname: ${names[0]}\ndescription: acc D-451\n---\n\n# 服务端原有\n`, name: names[0] });
+  try {
+    const dialog = await openAddSkill();
+    await dialog.getByText('从本机复制', { exact: true }).click();
+    for (const name of names) await dialog.getByText(name, { exact: true }).click({ timeout: 30_000 });
+    await dialog.getByRole('button', { name: '复制 3 个' }).click();
+    await dialog.getByText(new RegExp(`个人目录里已有同名技能：「${names[0]}」`)).waitFor({ timeout: 60_000 });
+    await dialog.getByRole('button', { name: '全部跳过' }).click();
+    await page.getByText('已复制 2 个技能，跳过 1 个').first().waitFor({ timeout: 30_000 });
+    for (const name of names.slice(1)) assert.ok(await remoteSkillPath(n, name), `服务端应装上了 ${name}`);
+    const kept = (await n.must('skill_read', { path: await remoteSkillPath(n, names[0]) })).content ?? '';
+    assert.match(kept, /服务端原有/, '同名的选了跳过，不该被覆盖');
+  } finally {
+    for (const dir of locals) fs.rmSync(dir, { recursive: true, force: true });
+    for (const name of names) await n.rpc('skill_uninstall', { name });
   }
 });
 

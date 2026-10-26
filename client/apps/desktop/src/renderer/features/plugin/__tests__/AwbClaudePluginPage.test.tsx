@@ -171,4 +171,42 @@ describe('AwbClaudePluginPage', () => {
     });
     expect(setPluginEnabled).toHaveBeenCalledWith('fmt', false, 'claude-code', undefined);
   });
+
+  it('「从本机复制」能多选；同名的汇总后选「全部跳过」只装不同名的，选「全部覆盖」带 overwrite 再装', async () => {
+    listPlugins.mockResolvedValue({ plugins: [], commands: [] });
+    const awb = (globalThis as unknown as { window: { electronAPI: { awb: Record<string, ReturnType<typeof vi.fn>> } } })
+      .window.electronAPI.awb;
+    awb.listLocalPackages.mockResolvedValue([
+      { name: 'a', description: '', path: '/p/a', source: 'm' },
+      { name: 'b', description: '', path: '/p/b', source: 'm' },
+      { name: 'c', description: '', path: '/p/c', source: 'm' },
+    ]);
+    addPackage.mockImplementation(async (p: { path: string; overwrite: boolean }) =>
+      p.path === '/p/a' && !p.overwrite ? { conflict: true, name: 'a' } : { conflict: false, name: p.path.slice(3) });
+
+    render(<AwbClaudePluginPage />);
+    const pick = async () => {
+      fireEvent.click(screen.getByRole('button', { name: '添加插件' }));
+      fireEvent.click(screen.getByText('从本机复制'));
+      await waitFor(() => expect(screen.getByLabelText(/^a/)).toBeTruthy());
+      fireEvent.click(screen.getByLabelText(/^a/));
+      fireEvent.click(screen.getByLabelText(/^b/));
+      fireEvent.click(screen.getByRole('button', { name: '复制 2 个' }));
+      await waitFor(() => expect(screen.getByText(/已有同名插件：「a」/)).toBeTruthy());
+    };
+
+    await pick();
+    fireEvent.click(screen.getByRole('button', { name: '全部跳过' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('已复制 1 个插件，跳过 1 个'));
+    expect(addPackage.mock.calls.map(([p]) => [p.path, p.overwrite])).toEqual([['/p/a', false], ['/p/b', false]]);
+
+    addPackage.mockClear();
+    await pick();
+    fireEvent.click(screen.getByRole('button', { name: '全部覆盖' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('已复制 2 个插件'));
+    expect(addPackage.mock.calls.map(([p]) => [p.path, p.overwrite])).toEqual([
+      ['/p/a', false], ['/p/b', false], ['/p/a', true],
+    ]);
+  });
 });
+

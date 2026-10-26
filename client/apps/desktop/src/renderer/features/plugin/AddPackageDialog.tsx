@@ -1,7 +1,7 @@
 /**
  * 技能 / 插件页的「添加」对话框（照 Multica 新建 skill 的方式选择）：先选方式，再进对应表单。
  * 技能：手动创建 / 从本地导入 / 从 URL 导入 / 从本机复制；插件没有手动创建。
- * 装到 Server 上当前账号的个人 HOME；同名时就地问「覆盖 / 取消」。
+ * 装到 Server 上当前账号的个人 HOME；同名时就地问「覆盖 / 取消」。「从本机复制」可多选，同名的汇总后一次选「全部覆盖 / 全部跳过」。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeft, ChevronRight, Download, FolderOpen, HardDrive, Plus, X } from 'lucide-react';
@@ -84,7 +84,7 @@ export function AddPackageDialog({
     url: '从 URL 导入',
     machine: '从本机复制',
   };
-  const form = { kind, agent, onDone: done, onCancel: () => close(false) };
+  const form = { kind, agent, onDone: done, onChanged: onAdded, onCancel: () => close(false) };
 
   return (
     <Dialog.Root open={open} onOpenChange={close}>
@@ -188,7 +188,13 @@ interface FormProps {
   kind: Kind;
   agent?: Agent;
   onDone: () => void;
+  /** 装上了东西但对话框还开着（有失败要看）时刷新列表 */
+  onChanged: () => void;
   onCancel: () => void;
+}
+
+function ipcErrorText(e: unknown): string {
+  return e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e);
 }
 
 /** 安装请求 + 同名处理：节点回同名时展示「覆盖 / 取消」，覆盖就带 overwrite 重发。 */
@@ -212,7 +218,7 @@ function useAdd({ kind, agent, onDone }: FormProps) {
       toast.success(`已安装${noun} ${res.name}`);
       onDone();
     } catch (e) {
-      setError(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e));
+      setError(ipcErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -294,23 +300,92 @@ function UrlForm(props: FormProps & { hint: string; placeholder: string }) {
   );
 }
 
+interface CopyOutcome {
+  installed: string[];
+  conflicts: LocalPackage[];
+  failed: { name: string; error: string }[];
+}
+
 function MachineForm(props: FormProps & { body: string; empty: string }) {
-  const { kind, agent } = props;
+  const { kind, agent, onDone, onChanged } = props;
+  const noun = kind === 'skill' ? '技能' : '插件';
   const [list, setList] = useState<LocalPackage[] | null>(null);
   const [listError, setListError] = useState('');
-  const [picked, setPicked] = useState('');
-  const add = useAdd(props);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [conflicts, setConflicts] = useState<LocalPackage[]>([]);
+  const [failed, setFailed] = useState<CopyOutcome['failed']>([]);
+  const [done, setDone] = useState<string[]>([]);
 
   useEffect(() => {
     let live = true;
     window.electronAPI.awb
       .listLocalPackages({ kind, ...(kind === 'plugin' ? { agent } : {}) })
       .then((items) => live && setList(items))
-      .catch((e) => live && setListError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => live && setListError(ipcErrorText(e)));
     return () => {
       live = false;
     };
   }, [kind, agent]);
+
+  const toggle = (path: string) =>
+    setPicked((cur) => (cur.includes(path) ? cur.filter((p) => p !== path) : [...cur, path]));
+
+  // ponytail: 逐个装，一次一个；本机复制不走外网，量大了再并发
+  const copy = async (items: LocalPackage[], overwrite: boolean): Promise<CopyOutcome> => {
+    const out: CopyOutcome = { installed: [], conflicts: [], failed: [] };
+    for (const item of items) {
+      try {
+        const res = await window.electronAPI.awb.addPackage({
+          kind, ...(kind === 'plugin' ? { agent } : {}), source: 'local', path: item.path, overwrite,
+        });
+        if (res.conflict) out.conflicts.push(item);
+        else out.installed.push(res.name || item.name);
+      } catch (e) {
+        out.failed.push({ name: item.name, error: ipcErrorText(e) });
+      }
+    }
+    return out;
+  };
+
+  /** 一批跑完：有同名就停下来问；没有就收尾——全成功关对话框，有失败留着给人看。 */
+  const settle = (installed: string[], nextConflicts: LocalPackage[], nextFailed: CopyOutcome['failed'], skipped = 0) => {
+    setDone(installed);
+    setConflicts(nextConflicts);
+    setFailed(nextFailed);
+    if (nextConflicts.length) return;
+    // 只装了一个、没跳过也没失败时和其他添加方式一样提示「已安装」
+    const summary = installed.length === 1 && !skipped && !nextFailed.length
+      ? `已安装${noun} ${installed[0]}`
+      : [`已复制 ${installed.length} 个${noun}`, skipped ? `跳过 ${skipped} 个` : '', nextFailed.length ? `失败 ${nextFailed.length} 个` : '']
+        .filter(Boolean).join('，');
+    if (nextFailed.length) {
+      if (installed.length) {
+        toast.success(summary);
+        onChanged();
+      }
+      return;
+    }
+    toast.success(summary);
+    onDone();
+  };
+
+  const run = async (items: LocalPackage[], overwrite: boolean, prev: string[] = [], prevFailed: CopyOutcome['failed'] = []) => {
+    setBusy(true);
+    try {
+      const out = await copy(items, overwrite);
+      settle([...prev, ...out.installed], out.conflicts, [...prevFailed, ...out.failed]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const start = () => {
+    const items = (list ?? []).filter((p) => picked.includes(p.path));
+    setDone([]);
+    setFailed([]);
+    void run(items, false);
+  };
 
   return (
     <>
@@ -322,8 +397,8 @@ function MachineForm(props: FormProps & { body: string; empty: string }) {
           {list.map((p) => (
             <li key={p.path}>
               <label className="flex cursor-pointer items-start gap-2 px-3 py-2 hover:bg-[var(--surface-hover)]">
-                <input type="radio" name="local-package" className="mt-1" checked={picked === p.path}
-                  onChange={() => setPicked(p.path)} />
+                <input type="checkbox" className="mt-1" checked={picked.includes(p.path)} disabled={busy}
+                  onChange={() => toggle(p.path)} />
                 <span className="min-w-0">
                   <span className="block text-13 font-medium">{p.name}</span>
                   <span className="block truncate text-12 text-[var(--text-secondary)]">
@@ -335,10 +410,27 @@ function MachineForm(props: FormProps & { body: string; empty: string }) {
           ))}
         </ul>
       )}
-      <ErrorLine text={listError || add.error} />
-      {add.panel}
-      <Footer onCancel={props.onCancel} busy={add.busy} disabled={!picked} label="复制"
-        submit={() => void add.run({ source: 'local', path: picked })} />
+      <ErrorLine text={listError} />
+      {failed.length > 0 && (
+        <div className="mt-3 text-13 text-[var(--error-fg)]" role="alert">
+          {failed.map((f) => <p key={f.name}>{f.name}：{f.error}</p>)}
+        </div>
+      )}
+      {conflicts.length > 0 && (
+        <div className="mt-3 flex flex-col gap-2 rounded-lg border border-[var(--border-default)] p-3" role="alert">
+          <p className="text-13">
+            个人目录里已有同名{noun}：{conflicts.map((c) => `「${c.name}」`).join('、')}。覆盖后原来的内容会被替换。
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="xs" variant="secondary" disabled={busy}
+              onClick={() => void run(conflicts, true, done, failed)}>全部覆盖</Button>
+            <Button size="xs" variant="secondary" disabled={busy}
+              onClick={() => settle(done, [], failed, conflicts.length)}>全部跳过</Button>
+          </div>
+        </div>
+      )}
+      <Footer onCancel={props.onCancel} busy={busy} disabled={!picked.length || conflicts.length > 0}
+        label={picked.length > 1 ? `复制 ${picked.length} 个` : '复制'} submit={start} />
     </>
   );
 }
