@@ -180,13 +180,14 @@ describe('AutopilotsPage', () => {
     // 点「取消」和 Esc 一样先问
     confirm.mockResolvedValueOnce(false);
     fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
-    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'dialog.discardTitle' })));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'dialog.discardCreateTitle', cancelText: 'dialog.keepEditing' })));
     expect(screen.getByRole('dialog')).toBeTruthy();
     confirm.mockClear();
 
     confirm.mockResolvedValueOnce(false);
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'dialog.discardTitle' })));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'dialog.discardCreateTitle' })));
     expect(screen.getByRole('dialog')).toBeTruthy();
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

@@ -203,9 +203,9 @@ test(acc.case('D-361', '新建自动化弹窗：列表不空也能选模板，�
     '「接下来」没有写距现在多久');
 
   await page.keyboard.press('Escape');
-  const discard = page.getByRole('alertdialog').filter({ hasText: '放弃未保存的修改？' });
+  const discard = page.getByRole('alertdialog').filter({ hasText: '放弃这条自动化？' });
   await discard.waitFor();
-  await press(discard.getByRole('button', { name: '取消', exact: true }));
+  await press(discard.getByRole('button', { name: '继续编辑', exact: true }));
   await discard.waitFor({ state: 'detached' });
   assert.equal(await dialog.getByLabel('名称', { exact: true }).inputValue(), '每周进度报告', '取消放弃后表单被清空了');
 
@@ -752,7 +752,7 @@ test(acc.case('D-400', '新建自动化弹窗填了名称后点「取消」/ × 
   await go(page, `#/team/${space.id}/autopilots`);
   await page.getByText('还没有自动化', { exact: true }).waitFor();
   const dialog = page.getByRole('dialog', { name: '新建自动化' });
-  const discard = page.getByRole('alertdialog').filter({ hasText: '放弃未保存的修改？' });
+  const discard = page.getByRole('alertdialog').filter({ hasText: '放弃这条自动化？' });
 
   await press(page.getByRole('button', { name: '新建自动化', exact: true }));
   await press(dialog.getByRole('button', { name: '取消', exact: true }));
@@ -763,7 +763,7 @@ test(acc.case('D-400', '新建自动化弹窗填了名称后点「取消」/ × 
   await dialog.getByLabel('名称', { exact: true }).fill('acc-放弃确认');
   await press(dialog.getByRole('button', { name: '取消', exact: true }));
   await discard.waitFor();
-  await press(discard.getByRole('button', { name: '取消', exact: true }));
+  await press(discard.getByRole('button', { name: '继续编辑', exact: true }));
   await discard.waitFor({ state: 'detached' });
   assert.equal(await dialog.getByLabel('名称', { exact: true }).inputValue(), 'acc-放弃确认', '回到弹窗后名称没了');
 
