@@ -43,7 +43,8 @@ def goal_runs(h: TeamHarness, gid: str) -> list[tm.TeamRun]:
         return rows
 
 
-def report(h: TeamHarness, gid: str, *, change_to: float | None = None, decisions: list[str] | None = None) -> None:
+def report(h: TeamHarness, gid: str, *, change_to: float | None = None, decisions: list[str] | None = None,
+           run_id: str | None = None) -> None:
     """模拟 goals.py：可选先改关键结果，再写一条汇报并发 goal.reported。"""
     from awb_cp.team.goals import report_kr_changes
 
@@ -58,6 +59,7 @@ def report(h: TeamHarness, gid: str, *, change_to: float | None = None, decision
             kr.current_value = change_to
             s.flush()
         row = tm.TeamGoalUpdate(id=new_id("tgu"), goal_id=gid, space_id="tsp", kind="report", author_type="employee",
+                                run_id=run_id,
                                 author_id=goal.owner_id, content="", achievements="a", next_steps="n", risks="",
                                 decisions_json=decisions or [], kr_changes_json=report_kr_changes(s, goal),
                                 event="", created_at=iso())
@@ -241,3 +243,17 @@ def test_one_unmet_key_result_stuck_stalls_even_if_another_moves() -> None:
         assert goal.stalled_at and s.get(tm.TeamGoalKeyResult, f"{gid}-kr2").unchanged_reviews == 3
         update = s.scalars(select(tm.TeamGoalUpdate).where(tm.TeamGoalUpdate.event == "stalled")).one()
         assert '"sign-off items"' in update.content and "coverage" not in update.content
+
+
+def test_several_reports_in_one_run_count_as_one_review() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    gid = make_goal(h, x)
+    for _ in range(3):
+        report(h, gid, run_id="trn_same")
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamGoal, gid).unchanged_reviews == 1 and s.get(tm.TeamGoal, gid).stalled_at is None
+    report(h, gid, run_id="trn_next")
+    report(h, gid, run_id="trn_third")
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamGoal, gid).stalled_at  # 三次不同的复盘
