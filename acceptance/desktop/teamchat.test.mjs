@@ -197,6 +197,8 @@ test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详�
   await queue.waitFor({ state: 'detached' });
 
   await input().fill('');
+  // 等 sleep 真跑起来再停：一轮还没产出就停，照 Multica 是把输入还回输入框，不写「已停止。」
+  await status.locator('[data-stage]').filter({ hasText: ' · ' }).waitFor({ timeout: 120_000 });
   await press(page.getByRole('button', { name: '停止', exact: true }));
   await status.waitFor({ state: 'detached', timeout: 60_000 });
   await page.locator('[data-role="assistant"]').getByText('已停止。').waitFor({ timeout: 30_000 });

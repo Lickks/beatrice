@@ -681,6 +681,7 @@ test(acc.case('D-341', '看板右边还有列时右缘是圆形「›」，不�
   await page.locator(`[data-issue-id="${todo.id}"]`).waitFor();
   try {
     await chooseMode('看板');
+    await page.getByRole('menu').waitFor({ state: 'detached' }); // 视图菜单收起动画还盖在看板右上角
     const board = page.locator('div[aria-label="看板"]');
     await board.locator(`[data-issue-id="${todo.id}"]`).waitFor();
     // 看得见的每一列：列头「+」中心点上就是它自己，没被别的按钮盖住
