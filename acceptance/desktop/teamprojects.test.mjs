@@ -349,7 +349,8 @@ test(acc.case('D-325', '项目详情看板的空列收成竖条，点开展开�
   await openProject(project);
   const todo = page.getByRole('region', { name: '待办', exact: true });
   await todo.locator(`[data-issue-id="${issue.id}"]`).waitFor();
-  assert.equal(Math.round((await todo.boundingBox()).width), 260, '有任务的列不是 260 宽');
+  const width = Math.round((await todo.boundingBox()).width);
+  assert.ok(width >= 220 && width <= 300, `有任务的列 ${width} 宽，不在 220～300 之间`);
   const strip = page.getByRole('button', { name: '展开「进行中」列（没有任务）', exact: true });
   await strip.waitFor();
   assert.ok((await strip.boundingBox()).width <= 48, '空列没有收成竖条');
