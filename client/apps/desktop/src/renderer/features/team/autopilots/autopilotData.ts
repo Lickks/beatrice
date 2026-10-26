@@ -405,7 +405,7 @@ export function scheduleSummary(t: TFunction, cron: string | null, tz: string | 
   return tz ? `${human} · ${timezoneCity(t, tz)}` : human;
 }
 
-/** 距现在多久（「3 小时 20 分后」「12 天 4 小时后」，超过 30 天「约 2 个月后」「约 4 年后」），照 Multica countdown。 */
+/** 距现在多久（「3 小时 20 分后」「12 天 4 小时后」，零头为 0 不写：「1 天后」「2 小时后」；超过 30 天「约 2 个月后」「约 4 年后」），照 Multica countdown。 */
 export function countdown(t: TFunction, iso: string, now = Date.now()): string {
   const mins = Math.floor((new Date(iso).getTime() - now) / 60_000);
   if (mins < 1) return t('schedule.countdown.lessThanMinute');
@@ -417,7 +417,9 @@ export function countdown(t: TFunction, iso: string, now = Date.now()): string {
       : t('schedule.countdown.years', { count: Math.round(days / 365.25) });
   }
   const hours = Math.floor((mins % 1440) / 60);
-  if (days > 0) return t('schedule.countdown.days', { days, hours });
-  if (hours > 0) return t('schedule.countdown.hours', { hours, minutes: mins % 60 });
+  if (days > 0) return hours ? t('schedule.countdown.days', { days, hours }) : t('schedule.countdown.daysOnly', { days });
+  if (hours > 0) {
+    return mins % 60 ? t('schedule.countdown.hours', { hours, minutes: mins % 60 }) : t('schedule.countdown.hoursOnly', { hours });
+  }
   return t('schedule.countdown.minutes', { minutes: mins });
 }

@@ -202,7 +202,9 @@
       "hours": "in {{hours}}h {{minutes}}m",
       "minutes": "in {{minutes}}m",
       "months": "in about {{count}} mo",
-      "years": "in about {{count}} yr"
+      "years": "in about {{count}} yr",
+      "daysOnly": "in {{days}}d",
+      "hoursOnly": "in {{hours}}h"
     },
     "tzCurrent": "Selected",
     "tzCommon": "Common",

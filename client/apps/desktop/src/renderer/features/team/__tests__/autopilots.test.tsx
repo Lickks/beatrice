@@ -111,7 +111,10 @@ describe('countdown and default timezone', () => {
   const later = (days: number) => new Date(now + days * 86_400_000 + 60_000).toISOString();
 
   it('says days up to 30 days, then about N months, then about N years', () => {
-    expect(countdown(t, later(12), now)).toBe('schedule.countdown.days{"days":12,"hours":0}');
+    expect(countdown(t, later(12), now)).toBe('schedule.countdown.daysOnly{"days":12}');
+    expect(countdown(t, new Date(now + 2 * 86_400_000 + 3 * 3_600_000 + 60_000).toISOString(), now))
+      .toBe('schedule.countdown.days{"days":2,"hours":3}');
+    expect(countdown(t, new Date(now + 2 * 3_600_000 + 30_000).toISOString(), now)).toBe('schedule.countdown.hoursOnly{"hours":2}');
     expect(countdown(t, later(67), now)).toBe('schedule.countdown.months{"count":2}');
     expect(countdown(t, later(1528), now)).toBe('schedule.countdown.years{"count":4}');
   });

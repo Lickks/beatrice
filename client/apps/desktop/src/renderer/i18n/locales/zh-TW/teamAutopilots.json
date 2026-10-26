@@ -96,7 +96,7 @@
     "titleTemplatePlaceholder": "日報 {{date}}",
     "subscribers": "訂閱者",
     "subscribersHint": "每次跑出來的任務默認訂閱",
-    "trigger": "觸發方式",
+    "trigger": "觸發器",
     "webhookHint": "儲存後會產生一個 Webhook URL，向它 POST 任意 JSON 即可觸發。完整位址在詳情頁可以查看、複製，重新啟動 Beatrice 後要重新產生才能再看到。",
     "autoRunHint": "保存後會自動運行，直到暫停。",
     "create": "創建自動化",
@@ -202,7 +202,9 @@
       "hours": "{{hours}} 小時 {{minutes}} 分後",
       "minutes": "{{minutes}} 分鐘後",
       "months": "約 {{count}} 個月後",
-      "years": "約 {{count}} 年後"
+      "years": "約 {{count}} 年後",
+      "daysOnly": "{{days}} 天後",
+      "hoursOnly": "{{hours}} 小時後"
     },
     "tzCurrent": "目前選取",
     "tzCommon": "常用",

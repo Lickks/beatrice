@@ -96,7 +96,7 @@
     "titleTemplatePlaceholder": "日报 {{date}}",
     "subscribers": "订阅者",
     "subscribersHint": "每次跑出来的任务默认订阅",
-    "trigger": "触发方式",
+    "trigger": "触发器",
     "webhookHint": "保存后会生成一个 Webhook URL，向它 POST 任意 JSON 即可触发。完整地址在详情页可以查看、复制，重启 Beatrice 后要重新生成才能再看到。",
     "autoRunHint": "保存后会自动运行，直到暂停。",
     "create": "创建自动化",
@@ -202,7 +202,9 @@
       "hours": "{{hours}} 小时 {{minutes}} 分后",
       "minutes": "{{minutes}} 分钟后",
       "months": "约 {{count}} 个月后",
-      "years": "约 {{count}} 年后"
+      "years": "约 {{count}} 年后",
+      "daysOnly": "{{days}} 天后",
+      "hoursOnly": "{{hours}} 小时后"
     },
     "tzCurrent": "当前选中",
     "tzCommon": "常用",

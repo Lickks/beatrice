@@ -2,7 +2,7 @@
  * 时间表编辑器（照 Multica schedule-editor）：小标题「时间 / 重复 / 时区」下面是满宽的 14px 控件——时间「定时 / 间隔」分段 +
  * 时间框（16px 等宽数字，比其他控件大一号）；重复（每天 / 工作日 / 每周几天 / 每月 / 每年 / 自定义 cron）下拉，每周是星期 chip、每月 / 每年再给日期、月份；
  * 时区下拉顶部是「当前选中」「常用」两组（中文城市名），下面才是全部 IANA 时区。
- * 底下「预览」卡：人话描述、12px 等宽 cron（✎ 直接改 cron）、控制面 cron 预览给的「接下来」几次和距现在多久。
+ * 底下「预览」卡：人话描述、12px 等宽 cron（✎ 直接改 cron）、控制面 cron 预览给的「接下来」几次，两列「日期时间 | 距现在多久」。
  */
 import { ChevronDown, Clock, Globe, Pencil } from 'lucide-react';
 import { forwardRef, useEffect, useMemo, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
@@ -49,10 +49,17 @@ function timezones(): string[] {
   }
 }
 
-/** 一组的标题（执行者、触发方式、时间表、预览）：13px 加粗 */
-export function GroupLabel({ children, hint }: { children: ReactNode; hint?: ReactNode }) {
+/** 弹窗右栏的底色（surface-hover-soft 叠在弹窗底上），吸顶标题用它盖住滚上去的内容 */
+const ASIDE_BG = '[background:linear-gradient(var(--surface-hover-soft),var(--surface-hover-soft)),var(--confirm-bg)]';
+
+/**
+ * 一组的标题（执行者、触发器、时间表、预览）：13px 加粗。`sticky` 时在滚动的右栏里吸顶（只在本组可见时），
+ * 滚上去的控件从标题底下过，不会被栏顶切掉一半还看不出是哪一组。
+ */
+export function GroupLabel({ children, hint, sticky = false }: { children: ReactNode; hint?: ReactNode; sticky?: boolean }) {
   return (
-    <div className="mb-2 flex items-baseline gap-2">
+    <div data-sticky-label={sticky || undefined}
+      className={cn('mb-2 flex items-baseline gap-2', sticky && cn('sticky top-0 z-[2] -mx-5 -mt-2 px-5 py-2', ASIDE_BG))}>
       <span className={GROUP_TITLE}>{children}</span>
       {hint && <span className="text-12 text-[var(--text-tertiary)]">{hint}</span>}
     </div>
@@ -291,12 +298,12 @@ export function ScheduleEditor({ spaceId, value, onChange }: {
             {preview.error ? (
               <p className="text-[var(--error-fg)]" role="alert">{preview.error}</p>
             ) : (
-              <ul className={cn('flex flex-col gap-0.5', !preview.runs.length && 'text-muted-foreground')}>
+              <ul className={cn('flex flex-col gap-1 text-14', !preview.runs.length && 'text-muted-foreground')}>
                 {preview.runs.length
                   ? preview.runs.map((r) => (
-                    <li key={r} className="flex gap-3">
-                      <span className="tabular-nums">{formatDateTime(r, i18n.language)}</span>
-                      <span className="text-[var(--text-tertiary)]">{countdown(t, r)}</span>
+                    <li key={r} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3">
+                      <span className="truncate tabular-nums">{formatDateTime(r, i18n.language)}</span>
+                      <span className="text-[var(--text-secondary)]">{countdown(t, r)}</span>
                     </li>
                   ))
                   : <li>{t('schedule.noPreview')}</li>}
