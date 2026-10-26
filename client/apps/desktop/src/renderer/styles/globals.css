@@ -2215,31 +2215,14 @@ html[data-wallpaper-active='true'] :is(.wallpaper-composer-zone, .wallpaper-comp
   background-repeat: no-repeat;
   background-attachment: fixed;
 }
-/* Sticky headers (Team lists, tables) must hide rows scrolling beneath them;
-   a fixed copy of the canvas does that without an opaque band over the wallpaper. */
+/* Sticky bars (list / table / Gantt headers, detail footers, plugin top bar) are glass over the
+   wallpaper: a light surface tint plus a blur of whatever lies beneath, so rows scrolling under them stay hidden over static, blurred and moving
+   wallpapers alike. The body is opaque while a wallpaper is active, so the blur samples real
+   pixels instead of the transparent window. */
 html[data-wallpaper-active='true'] .sticky[class~='bg-[var(--surface)]'] {
-  background-color: var(--surface);
-  background-image: linear-gradient(
-    color-mix(in srgb, var(--surface) var(--app-wallpaper-veil), transparent),
-    color-mix(in srgb, var(--surface) var(--app-wallpaper-veil), transparent)
-  ), var(--app-wallpaper-image);
-  background-size: auto, cover;
-  background-position: center;
-  background-repeat: no-repeat;
-  background-attachment: fixed;
-}
-/* Team reading panes (inbox list, property aside) keep a light veil over the wallpaper so
-   secondary text stays legible, like Solo's settings cards. */
-html[data-wallpaper-active='true'] .team-pane {
-  background-color: color-mix(in srgb, var(--surface) 50%, transparent);
-}
-/* A sticky header inside a pane stacks the same veil on its canvas copy so it matches the rows. */
-html[data-wallpaper-active='true'] .team-pane .sticky[class~='bg-[var(--surface)]'] {
-  background-image:
-    linear-gradient(color-mix(in srgb, var(--surface) 50%, transparent), color-mix(in srgb, var(--surface) 50%, transparent)),
-    linear-gradient(color-mix(in srgb, var(--surface) var(--app-wallpaper-veil), transparent), color-mix(in srgb, var(--surface) var(--app-wallpaper-veil), transparent)),
-    var(--app-wallpaper-image);
-  background-size: auto, auto, cover;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  backdrop-filter: blur(20px) saturate(1.2);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
 }
 html[data-wallpaper-active='true'] .wallpaper-composer-fade {
   mask-image: linear-gradient(transparent, currentColor);
