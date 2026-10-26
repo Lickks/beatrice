@@ -185,7 +185,12 @@ describe('WakeupsSettings', () => {
     await waitFor(() =>
       expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { system_wakeup_child_done: false } }),
     );
-    fireEvent.change(screen.getByLabelText('settings.instruction'), { target: { value: 'wrap up' } });
+    const box = screen.getByLabelText('settings.instruction') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'oops' } });
+    // 取消 / 保存在「默认指令」标题行右侧；取消回到已保存的值
+    fireEvent.click(screen.getByRole('button', { name: 'settings.cancel' }));
+    expect(box.value).toBe('');
+    fireEvent.change(box, { target: { value: 'wrap up' } });
     fireEvent.click(screen.getByRole('button', { name: 'settings.save' }));
     await waitFor(() =>
       expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { system_wakeup_child_done_instruction: 'wrap up' } }),

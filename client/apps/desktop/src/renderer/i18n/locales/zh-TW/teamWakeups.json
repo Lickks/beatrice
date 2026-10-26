@@ -254,7 +254,8 @@
     "instruction": "預設指令",
     "instruction_placeholder": "留空則使用內建指令",
     "save": "儲存",
-    "save_error": "無法儲存喚醒設定。"
+    "save_error": "無法儲存喚醒設定。",
+    "cancel": "取消"
   },
   "wait": {
     "reply_from": "等 {{name}} 回覆",

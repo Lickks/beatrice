@@ -254,7 +254,8 @@
     "instruction": "Default instruction",
     "instruction_placeholder": "Leave empty to use the built-in instruction",
     "save": "Save",
-    "save_error": "Couldn't save the wakeup settings."
+    "save_error": "Couldn't save the wakeup settings.",
+    "cancel": "キャンセル"
   },
   "wait": {
     "reply_from": "waiting for {{name}} to reply",
