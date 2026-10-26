@@ -278,6 +278,7 @@ CREATE TABLE IF NOT EXISTS team_goal_key_results (
 	start_value FLOAT NOT NULL DEFAULT 0, 
 	unit VARCHAR(32) NOT NULL, 
 	position FLOAT NOT NULL DEFAULT 0, 
+	unchanged_reviews INTEGER NOT NULL DEFAULT 0, 
 	created_at VARCHAR(40) NOT NULL, 
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 

@@ -220,3 +220,23 @@ def test_issue_runs_carry_goal_context() -> None:
         assert run.goal_id == gid
         prompt = h.ctx.services["prompts"].build(s, run)["prompt"]
     assert "[Goal context]" in prompt and "Sign off module A" in prompt and "coverage: current 40 %" in prompt
+
+
+def test_one_unmet_key_result_stuck_stalls_even_if_another_moves() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    gid = make_goal(h, x)
+    with h.ctx.session() as s:
+        s.add(tm.TeamGoalKeyResult(id=f"{gid}-kr2", goal_id=gid, space_id="tsp", name="sign-off items",
+                                   comparator="gte", target_value=1, current_value=0, start_value=0, unit="",
+                                   created_at=iso(), updated_at=iso()))
+    report(h, gid, change_to=60)
+    report(h, gid, change_to=70)
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamGoal, gid).stalled_at is None
+    report(h, gid, change_to=96)  # 覆盖率达标了，但签核项连续 3 次没动
+    with h.ctx.session() as s:
+        goal = s.get(tm.TeamGoal, gid)
+        assert goal.stalled_at and s.get(tm.TeamGoalKeyResult, f"{gid}-kr2").unchanged_reviews == 3
+        update = s.scalars(select(tm.TeamGoalUpdate).where(tm.TeamGoalUpdate.event == "stalled")).one()
+        assert '"sign-off items"' in update.content and "coverage" not in update.content

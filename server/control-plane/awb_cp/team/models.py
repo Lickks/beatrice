@@ -1247,7 +1247,7 @@ class TeamGoal(ControlBase):
     plan_submitted_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     plan_confirmed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     plan_confirmed_by: Mapped[str | None] = _id(nullable=True)
-    #: 连续没有关键结果变化的复盘次数（每次进展汇报结算）
+    #: 未达标的关键结果里「连续没变的复盘次数」的最大值（每次进展汇报结算）
     unchanged_reviews: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     stalled_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     next_review_at: Mapped[str | None] = mapped_column(TS, nullable=True)
@@ -1279,6 +1279,8 @@ class TeamGoalKeyResult(ControlBase):
     start_value: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
     unit: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    #: 未达标时连续多少次复盘没变（每次进展汇报结算；达标或变了清零）
+    unchanged_reviews: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 

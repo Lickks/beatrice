@@ -255,25 +255,31 @@ class GoalReviewService:
         if goal.status != "active":
             _touch(session, goal)
             return
-        if update.kr_changes_json:
-            goal.unchanged_reviews = 0
-        else:
-            goal.unchanged_reviews = int(goal.unchanged_reviews or 0) + 1
-        if not goal.stalled_at and goal.unchanged_reviews >= max(1, int(goal.stall_threshold or 3)):
-            self.stall(session, goal)
+        # 每条未达标的关键结果各自计数：任一条连续 stall_threshold 次复盘没动就停滞（全都没动自然也算）
+        changed = {c.get("key_result_id") for c in update.kr_changes_json or []}
+        stuck: list[tm.TeamGoalKeyResult] = []
+        for kr in key_results(session, goal.id):
+            kr.unchanged_reviews = 0 if (kr_met(kr) or kr.id in changed) else int(kr.unchanged_reviews or 0) + 1
+            if kr.unchanged_reviews:
+                stuck.append(kr)
+        goal.unchanged_reviews = max((kr.unchanged_reviews for kr in stuck), default=0)
+        threshold = max(1, int(goal.stall_threshold or 3))
+        if not goal.stalled_at and goal.unchanged_reviews >= threshold:
+            self.stall(session, goal, [kr for kr in stuck if kr.unchanged_reviews >= threshold])
             return
         _touch(session, goal)
 
-    def stall(self, session: Session, goal: tm.TeamGoal) -> None:
+    def stall(self, session: Session, goal: tm.TeamGoal, krs: list[tm.TeamGoalKeyResult]) -> None:
         goal.stalled_at = iso()
         n = int(goal.unchanged_reviews or 0)
+        names = ", ".join(f"\"{kr.name}\"" for kr in krs) or "the key results"
         _system_update(session, goal, "stalled",
-                       f"Stalled: the key results did not change in the last {n} reviews. The owner will not be woken "
-                       "and cannot create new issues for this goal until someone leaves a message or lifts the stall.")
+                       f"Stalled: {names} did not move in the last {n} reviews. The owner will not be woken and "
+                       "cannot create new issues for this goal until someone leaves a message or lifts the stall.")
         self._notify(session, goal, [goal.proposer_id, *_owner_owners(session, goal)], type="goal_stalled",
                      severity="action_required", title=f"Goal \"{goal.title}\" has stalled",
-                     body=f"Key results have not moved in {n} reviews in a row. Give direction or lift the stall.",
-                     details={"goal_id": goal.id})
+                     body=f"{names} did not move in {n} reviews in a row. Give direction or lift the stall.",
+                     details={"goal_id": goal.id, "key_result_ids": [kr.id for kr in krs]})
         # 已排队、还没开跑的自动复盘作废；正在跑的让它跑完
         for run in session.scalars(select(tm.TeamRun).where(tm.TeamRun.goal_id == goal.id, tm.TeamRun.kind == "goal",
                                                            tm.TeamRun.status.in_(("queued", "deferred")))):
