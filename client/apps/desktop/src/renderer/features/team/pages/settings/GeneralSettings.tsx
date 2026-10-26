@@ -325,11 +325,15 @@ export function GeneralSettings() {
                 {soleOwner ? t('general.leaveSoleOwner') : t('general.leaveDesc')}
               </p>
             </div>
-            {/* 照 Multica：离开是普通次级按钮，不能离开时就是灰的，不再红字像能点 */}
-            <Button variant="secondary" disabled={soleOwner || busy !== null} loading={busy === 'leave'}
-              onClick={() => void leave()}>
-              {t('general.leaveButton')}
-            </Button>
+            {/* 照 Multica：离开是普通次级按钮；唯一所有者不能离开时整个变成灰底灰字（默认的半透明白底看着还能点），
+                悬停写原因（禁用的按钮收不到悬停，提示挂在外层） */}
+            <span title={soleOwner ? t('general.leaveSoleOwner') : undefined} className="shrink-0">
+              <Button variant="secondary" disabled={soleOwner || busy !== null} loading={busy === 'leave'}
+                className={cn(soleOwner && 'disabled:opacity-100 [--button-face-bg:var(--surface-chip)] [--button-face-border:transparent] text-[var(--text-tertiary)]')}
+                onClick={() => void leave()}>
+                {t('general.leaveButton')}
+              </Button>
+            </span>
           </div>
           {isOwner && (
             <>
@@ -339,7 +343,8 @@ export function GeneralSettings() {
                   <div className="text-13 font-medium text-[var(--error-fg)]">{t('general.deleteTitle')}</div>
                   <p className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>{t('general.deleteDesc')}</p>
                 </div>
-                <Button variant="secondary" tone="danger-surface" disabled={busy !== null} loading={busy === 'delete'}
+                {/* 实心红底白字：浅粉底粉字对比度不够 */}
+                <Button variant="secondary" tone="danger-solid" disabled={busy !== null} loading={busy === 'delete'}
                   onClick={() => void remove()}>
                   {t('general.deleteButton')}
                 </Button>

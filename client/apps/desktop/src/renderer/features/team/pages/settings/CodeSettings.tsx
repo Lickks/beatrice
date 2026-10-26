@@ -1,9 +1,12 @@
 /**
  * 设置·代码（照 Multica code-tab：code-vcs + pr-merge-status-row），只做 GitLab：
- * - 代码托管：连接表单（实例地址 + 需要 read_api 的令牌）、连接列表、Webhook 地址与只显示一次的密钥、轮换、断开
- * - PR 与任务联动：自动关联开关（vcs_auto_link）、「PR 合并后，任务状态改为」（pr_merge_status）
+ * - 代码托管：连接表单（实例地址 + 需要 read_api 的令牌）、连接列表、Webhook 地址与只显示一次的密钥、轮换、断开。
+ *   连不上时在出错的输入框下面写中文原因（域名解析失败 / 连接超时 / 令牌无效等，见 connectErrorText），原始报错收进「详情」
+ * - PR 与任务联动：自动关联开关（vcs_auto_link）、「PR 合并后，任务状态改为」（pr_merge_status）；还没连 GitLab 时
+ *   开关旁写「未连接 GitLab，连上后生效」
  * owner/admin 可改，成员只读。数字员工推分支、开 MR 用它自己的 GitLab 账号（员工环境变量 GITLAB_URL + GITLAB_TOKEN）。
  */
+import type { TFunction } from 'i18next';
 import { Copy, KeyRound, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -37,6 +40,42 @@ export function mergeStatusValue(settings: Record<string, unknown> | undefined):
   return typeof raw === 'string' && raw.trim() ? raw.trim().toLowerCase() : 'none';
 }
 
+export interface ConnectError {
+  /** 哪个输入框下面显示 */
+  field: 'url' | 'token';
+  message: string;
+  /** 服务端原文，收进「详情」 */
+  detail?: string;
+}
+
+/** 连接 GitLab 失败的原因归类成一句中文（服务端只给英文原文 + 错误码）。 */
+export function connectErrorText(t: TFunction, error: unknown, url: string): ConnectError {
+  if (!(error instanceof TeamApiError)) return { field: 'url', message: t('code.connectError.unknown', { url }) };
+  const detail = error.message;
+  // 只看「cannot reach GitLab at <地址>: 」后面的原因，地址里的字不参与归类
+  const raw = detail.toLowerCase().replace(/^cannot reach gitlab at \S+?: /, '');
+  if (error.code === 'team_vcs_unauthorized') return { field: 'token', message: t('code.connectError.token'), detail };
+  if (error.code === 'team_vcs_token_required') return { field: 'token', message: t('code.connectError.tokenRequired') };
+  if (error.code === 'team_vcs_instance_invalid') return { field: 'url', message: t('code.connectError.invalidUrl'), detail };
+  if (error.code !== 'team_vcs_unreachable') return { field: 'url', message: t('code.connectError.unknown', { url }), detail };
+  const http = /http (\d{3})/.exec(raw);
+  const kind =
+    /name or service not known|nodename nor servname|getaddrinfo|temporary failure in name resolution|errno -[235]\b|errno 1100[14]/.test(raw)
+      ? 'dns'
+      : /timed out|timeout/.test(raw)
+        ? 'timeout'
+        : /connection refused|errno 111\b|errno 10061/.test(raw)
+          ? 'refused'
+          : /certificate|ssl|tls/.test(raw)
+            ? 'tls'
+            : http?.[1] === '404'
+              ? 'notGitlab'
+              : http
+                ? 'http'
+                : 'unreachable';
+  return { field: 'url', message: t(`code.connectError.${kind}`, { url, code: http?.[1] }), detail };
+}
+
 function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
   return (
     <section className="flex flex-col gap-3">
@@ -68,6 +107,7 @@ export function CodeSettings() {
   const [statuses, setStatuses] = useState<TeamStatus[]>([]);
   const [revealed, setRevealed] = useState<VcsConnection | null>(null);
   const [form, setForm] = useState({ instance_url: '', access_token: '' });
+  const [connectError, setConnectError] = useState<ConnectError | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -101,8 +141,14 @@ export function CodeSettings() {
     }
   };
 
+  const edit = (patch: Partial<typeof form>) => {
+    setForm({ ...form, ...patch });
+    setConnectError(null);
+  };
+
   const connect = async () => {
     setBusy('connect');
+    setConnectError(null);
     try {
       const created = await teamApi.post<VcsConnection>(`${base}/vcs/connections`, {
         instance_url: form.instance_url.trim(),
@@ -112,7 +158,8 @@ export function CodeSettings() {
       setForm({ instance_url: '', access_token: '' });
       load();
     } catch (error) {
-      toast.error(error instanceof TeamApiError ? `${t('code.connectFailed')}：${error.message}` : t('code.connectFailed'));
+      // 不弹英文 toast：在出错的输入框下面写中文原因
+      setConnectError(connectErrorText(t, error, form.instance_url.trim()));
     } finally {
       setBusy(null);
     }
@@ -216,20 +263,23 @@ export function CodeSettings() {
         {canManage && (
           <div className={cn(SETTINGS_CARD_CLASS, 'flex flex-col gap-3 p-4')}>
             <div className="text-13 font-medium">{connections.length ? t('code.connectAnother') : t('code.connectTitle')}</div>
-            <FormField label={t('code.instanceUrl')}>
+            <FormField label={t('code.instanceUrl')} error={connectError?.field === 'url' ? connectError.message : undefined}>
               {(control) => (
                 <Input {...control} value={form.instance_url} placeholder="https://gitlab.example.com"
-                  onChange={(instance_url) => setForm({ ...form, instance_url })} />
+                  onChange={(instance_url) => edit({ instance_url })} />
               )}
             </FormField>
-            <FormField label={t('code.token')} hint={t('code.tokenHint')}>
+            {connectError?.field === 'url' && <ErrorDetail text={connectError.detail} />}
+            <FormField label={t('code.token')} hint={t('code.tokenHint')}
+              error={connectError?.field === 'token' ? connectError.message : undefined}>
               {(control) => (
                 <Input {...control} secret mono value={form.access_token}
-                  onChange={(access_token) => setForm({ ...form, access_token })} />
+                  onChange={(access_token) => edit({ access_token })} />
               )}
             </FormField>
+            {connectError?.field === 'token' && <ErrorDetail text={connectError.detail} />}
             <div className="flex justify-end">
-              <Button size="sm" loading={busy === 'connect'}
+              <Button size="sm" variant="cta" loading={busy === 'connect'}
                 disabled={!form.instance_url.trim() || !form.access_token.trim() || busy !== null}
                 onClick={() => void connect()}>
                 {t('code.connect')}
@@ -244,7 +294,14 @@ export function CodeSettings() {
         <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
           <div className="flex items-center gap-4 px-4 py-3">
             <div className="min-w-0 flex-1">
-              <div className="text-13 font-medium">{t('code.autoLink')}</div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="text-13 font-medium">{t('code.autoLink')}</span>
+                {connections.length === 0 && (
+                  <span className="rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-12 text-[var(--text-secondary)]">
+                    {t('code.notConnected')}
+                  </span>
+                )}
+              </div>
               <div className="mt-0.5 text-12 text-muted-foreground">{t('code.autoLinkDesc')}</div>
             </div>
             <Switch
@@ -274,5 +331,17 @@ export function CodeSettings() {
         </div>
       </Section>
     </div>
+  );
+}
+
+/** 连接失败的服务端原文，默认收起。 */
+function ErrorDetail({ text }: { text?: string }) {
+  const { t } = useTranslation('teamVcs');
+  if (!text) return null;
+  return (
+    <details className="-mt-1 text-12 text-[var(--text-tertiary)]">
+      <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">{t('code.connectError.detail')}</summary>
+      <pre className="mt-1 whitespace-pre-wrap break-all rounded-md bg-[var(--surface-chip)] px-2 py-1.5 font-mono">{text}</pre>
+    </details>
   );
 }

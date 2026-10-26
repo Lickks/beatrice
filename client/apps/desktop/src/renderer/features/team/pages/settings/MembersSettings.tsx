@@ -123,8 +123,8 @@ function RoleBadge({ role }: { role: SpaceRole }) {
   const { t } = useTranslation('teamSpaces');
   const Icon = ROLE_ICON[role];
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-12 text-[var(--text-secondary)]">
-      <Icon size={12} strokeWidth={1.8} aria-hidden />
+    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-13 font-medium text-[var(--text-primary)]">
+      <Icon size={13} strokeWidth={1.8} aria-hidden />
       {t(`roles.${role}`)}
     </span>
   );

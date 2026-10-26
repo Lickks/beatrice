@@ -67,7 +67,6 @@
     "token": "訪問令牌",
     "tokenHint": "需要 read_api 權限的個人（或群組 / 項目）訪問令牌。Beatrice 先用它訪問 GitLab 校驗，再保存，之後不再顯示。",
     "connect": "連接",
-    "connectFailed": "無法連接 GitLab",
     "agentCredentials": "數字員工推分支、開 MR 用它自己的 GitLab 帳號：在數字員工詳情的「環境變量」裡配 GITLAB_URL（GitLab 地址）和 GITLAB_TOKEN（它的訪問令牌），克隆這個 GitLab 上的倉庫時才會帶上令牌。",
     "linkingTitle": "MR 與任務聯動",
     "autoLink": "自動關聯 MR",
@@ -79,6 +78,21 @@
       "started": "已開始",
       "done": "已完成"
     },
-    "saveFailed": "保存失敗"
+    "saveFailed": "保存失敗",
+    "connectError": {
+      "dns": "連不上 {{url}}：網域名稱解析失敗，檢查位址是否正確",
+      "timeout": "連不上 {{url}}：連線逾時，檢查位址，以及 Beatrice Server 能不能存取這台 GitLab",
+      "refused": "連不上 {{url}}：對方拒絕連線，檢查位址和連接埠",
+      "tls": "連不上 {{url}}：憑證驗證失敗，檢查位址是否用了正確的 https 憑證",
+      "notGitlab": "{{url}} 上找不到 GitLab 介面，檢查填的是不是 GitLab 的首頁位址",
+      "http": "{{url}} 回傳了錯誤（HTTP {{code}}），稍後再試或檢查位址",
+      "unreachable": "連不上 {{url}}，檢查位址是否正確",
+      "unknown": "連接 GitLab 失敗，稍後再試",
+      "token": "權杖無效或權限不足：需要帶 read_api 權限的存取權杖",
+      "tokenRequired": "填一個存取權杖",
+      "invalidUrl": "位址格式不對，填 https://gitlab.example.com 這樣的位址",
+      "detail": "詳情"
+    },
+    "notConnected": "未連接 GitLab，連上後生效"
   }
 }

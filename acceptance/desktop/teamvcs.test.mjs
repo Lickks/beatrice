@@ -1,4 +1,5 @@
-// Team · GitLab 集成：D-238 设置·代码的合并后状态与自动关联开关；任务侧栏 Pull requests 区粘贴未镜像的 MR 链接。
+// Team · GitLab 集成：D-238 设置·代码的合并后状态与自动关联开关；任务侧栏 Pull requests 区粘贴未镜像的 MR 链接；
+// D-390 连不上 GitLab 时的中文原因与详情、未连接提示。
 // 团队空间、任务经控制面对外接口准备，团队空间收尾经接口删掉（连同其中的任务）。
 // 不连真实 GitLab：本机起不了 lab 控制面够得着的假 GitLab，MR 行的渲染由 W-74 / W-75 与组件单测覆盖。
 import assert from 'node:assert/strict';
@@ -71,4 +72,28 @@ test(acc.case('D-238', '设置·代码：合并后状态与自动关联开关；
   const alert = page.getByRole('alert').filter({ hasText: 'Beatrice 还没有收到这个 MR' });
   await alert.waitFor();
   await seen(alert, '粘贴未镜像的 MR 链接没有提示');
+});
+
+test(acc.case('D-390', '设置·代码：GitLab 连不上时在实例地址下面写中文原因、原文收进详情；没连 GitLab 时自动关联旁有提示'), async () => {
+  const token = String((await api('POST', '/auth/login', { body: { username: USER, password: PASSWORD } })).node_token);
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { token, body: { name, slug: name } });
+  cleanups.push(() => api('DELETE', `/team/v1/spaces/${space.id}`, { token }));
+
+  await go(page, `#/team/${space.id}/settings?tab=code`);
+  await page.getByRole('heading', { name: '代码托管', exact: true }).waitFor();
+  await seen(page.getByText('未连接 GitLab，连上后生效', { exact: true }), '没连 GitLab 时「自动关联 MR」旁没有提示');
+  const url = page.getByLabel('实例地址', { exact: true });
+  await url.fill('https://acc-ux.invalid');
+  await page.getByLabel('访问令牌', { exact: true }).fill('acc-token');
+  await press(page.getByRole('button', { name: '连接', exact: true }));
+  const reason = page.getByText('连不上 https://acc-ux.invalid：域名解析失败，检查地址是否正确', { exact: true });
+  await seen(reason, '连不上时实例地址下面没有中文原因');
+  const describedBy = String(await url.getAttribute('aria-describedby'));
+  assert.ok(describedBy.split(' ').includes(String(await reason.getAttribute('id'))), '中文原因没有挂在实例地址输入框上');
+  const raw = page.getByText(/cannot reach GitLab/);
+  assert.equal(await raw.isVisible(), false, '英文原文没收起来，直接露在页面上');
+  await press(page.getByText('详情', { exact: true }));
+  await seen(raw, '点「详情」看不到服务端原文');
+  assert.equal(await page.getByRole('button', { name: '断开' }).count(), 0, '连不上却建出了连接');
 });

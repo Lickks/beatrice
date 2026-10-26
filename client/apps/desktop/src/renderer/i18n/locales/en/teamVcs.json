@@ -67,7 +67,6 @@
     "token": "Access token",
     "tokenHint": "A personal (or group / project) access token with the read_api scope. Beatrice checks it against GitLab before saving and never shows it again.",
     "connect": "Connect",
-    "connectFailed": "Couldn't connect to GitLab",
     "agentCredentials": "Digital employees push branches and open merge requests with their own GitLab account: set GITLAB_URL (the GitLab address) and GITLAB_TOKEN (its access token) under Environment variables on the digital employee; the token is only sent when cloning repositories on that GitLab.",
     "linkingTitle": "Merge requests and issues",
     "autoLink": "Link merge requests automatically",
@@ -79,6 +78,21 @@
       "started": "Started",
       "done": "Done"
     },
-    "saveFailed": "Failed to save"
+    "saveFailed": "Failed to save",
+    "connectError": {
+      "dns": "Can't reach {{url}}: the host name doesn't resolve. Check the address.",
+      "timeout": "Can't reach {{url}}: the connection timed out. Check the address and that Beatrice Server can reach this GitLab.",
+      "refused": "Can't reach {{url}}: the connection was refused. Check the address and port.",
+      "tls": "Can't reach {{url}}: the certificate check failed.",
+      "notGitlab": "No GitLab API at {{url}}. Use the GitLab home page address.",
+      "http": "{{url}} returned an error (HTTP {{code}}). Try again later or check the address.",
+      "unreachable": "Can't reach {{url}}. Check the address.",
+      "unknown": "Couldn't connect to GitLab. Try again later.",
+      "token": "The token is invalid or lacks permission: it needs the read_api scope.",
+      "tokenRequired": "Enter an access token.",
+      "invalidUrl": "Enter an address like https://gitlab.example.com.",
+      "detail": "Details"
+    },
+    "notConnected": "GitLab isn't connected; this takes effect once it is"
   }
 }

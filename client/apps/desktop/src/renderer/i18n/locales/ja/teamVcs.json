@@ -67,7 +67,6 @@
     "token": "Access token",
     "tokenHint": "A personal (or group / project) access token with the read_api scope. Beatrice checks it against GitLab before saving and never shows it again.",
     "connect": "Connect",
-    "connectFailed": "Couldn't connect to GitLab",
     "agentCredentials": "Digital employees push branches and open merge requests with their own GitLab account: set GITLAB_URL (the GitLab address) and GITLAB_TOKEN (its access token) under Environment variables on the digital employee; the token is only sent when cloning repositories on that GitLab.",
     "linkingTitle": "Merge requests and issues",
     "autoLink": "Link merge requests automatically",
@@ -79,6 +78,21 @@
       "started": "Started",
       "done": "Done"
     },
-    "saveFailed": "Failed to save"
+    "saveFailed": "Failed to save",
+    "connectError": {
+      "dns": "{{url}} に接続できません：ホスト名を解決できません。アドレスを確認してください",
+      "timeout": "{{url}} に接続できません：タイムアウトしました。アドレスと、Beatrice Server からこの GitLab に届くかを確認してください",
+      "refused": "{{url}} に接続できません：接続が拒否されました。アドレスとポートを確認してください",
+      "tls": "{{url}} に接続できません：証明書の検証に失敗しました",
+      "notGitlab": "{{url}} に GitLab API が見つかりません。GitLab のトップページのアドレスを入力してください",
+      "http": "{{url}} がエラーを返しました（HTTP {{code}}）。後でもう一度試すか、アドレスを確認してください",
+      "unreachable": "{{url}} に接続できません。アドレスを確認してください",
+      "unknown": "GitLab に接続できませんでした。後でもう一度お試しください",
+      "token": "トークンが無効か権限不足です：read_api 権限のあるアクセストークンが必要です",
+      "tokenRequired": "アクセストークンを入力してください",
+      "invalidUrl": "https://gitlab.example.com のようなアドレスを入力してください",
+      "detail": "詳細"
+    },
+    "notConnected": "GitLab 未接続。接続後に有効になります"
   }
 }

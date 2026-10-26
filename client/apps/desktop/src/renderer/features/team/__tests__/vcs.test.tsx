@@ -22,7 +22,8 @@ vi.mock('../spaces/useSpace', () => ({
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
 import { TeamApiError } from '../api';
-import { CodeSettings, mergeStatusValue } from '../pages/settings/CodeSettings';
+import { CodeSettings, connectErrorText, mergeStatusValue } from '../pages/settings/CodeSettings';
+import { toast } from '@/lib/toast';
 import type { IssuePullRequests } from '../vcs/types';
 import { PullRequestsSection } from '../vcs/PullRequestsSection';
 
@@ -177,6 +178,39 @@ describe('CodeSettings', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { pr_merge_status: 'qa' } }));
     fireEvent.click(screen.getByRole('switch', { name: 'code.autoLink' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { vcs_auto_link: false } }));
+  });
+
+  it('连不上时在实例地址下面写中文原因，原文收进详情，不弹 toast；未连接时自动关联旁有提示', async () => {
+    routeGet([]);
+    api.post.mockRejectedValue(new TeamApiError(
+      'cannot reach GitLab at https://acc-ux.invalid: [Errno -2] Name or service not known', 'team_vcs_unreachable', 502));
+    render(<CodeSettings />);
+    expect(await screen.findByText('code.notConnected')).toBeTruthy();
+    const url = await screen.findByLabelText('code.instanceUrl');
+    fireEvent.change(url, { target: { value: 'https://acc-ux.invalid' } });
+    fireEvent.change(screen.getByLabelText('code.token'), { target: { value: 'glpat-x' } });
+    const connect = screen.getByRole('button', { name: 'code.connect' });
+    expect(connect.className).toContain('accent-cta');
+    fireEvent.click(connect);
+    const message = await screen.findByText('code.connectError.dns:{"url":"https://acc-ux.invalid"}');
+    expect(url.getAttribute('aria-describedby')).toContain(message.id);
+    expect(screen.getByText('code.connectError.detail').closest('details')?.textContent).toContain('[Errno -2]');
+    expect(toast.error).not.toHaveBeenCalled();
+    // 改地址后提示消失
+    fireEvent.change(url, { target: { value: 'https://g' } });
+    expect(screen.queryByText(/code.connectError.dns/)).toBeNull();
+  });
+
+  it('connectErrorText 按错误码和原文归类', () => {
+    const t = ((k: string) => k) as never;
+    const e = (msg: string, code = 'team_vcs_unreachable') => connectErrorText(t, new TeamApiError(msg, code, 502), 'https://g');
+    expect(e('cannot reach GitLab at https://timeout.example: timed out').message).toBe('code.connectError.timeout');
+    expect(e('cannot reach GitLab at https://g: [Errno 111] Connection refused').message).toBe('code.connectError.refused');
+    expect(e('cannot reach GitLab at https://g: [SSL: CERTIFICATE_VERIFY_FAILED]').message).toBe('code.connectError.tls');
+    expect(e('GitLab returned HTTP 404 for /api/v4/user').message).toBe('code.connectError.notGitlab');
+    expect(e('GitLab returned HTTP 500 for /api/v4/user').message).toBe('code.connectError.http');
+    expect(e('nope', 'team_vcs_unauthorized')).toMatchObject({ field: 'token', message: 'code.connectError.token' });
+    expect(e('bad', 'team_vcs_instance_invalid').message).toBe('code.connectError.invalidUrl');
   });
 
   it('成员只读：没有连接表单', async () => {

@@ -67,7 +67,6 @@
     "token": "访问令牌",
     "tokenHint": "需要 read_api 权限的个人（或群组 / 项目）访问令牌。Beatrice 先用它访问 GitLab 校验，再保存，之后不再显示。",
     "connect": "连接",
-    "connectFailed": "无法连接 GitLab",
     "agentCredentials": "数字员工推分支、开 MR 用它自己的 GitLab 账号：在数字员工详情的「环境变量」里配 GITLAB_URL（GitLab 地址）和 GITLAB_TOKEN（它的访问令牌），克隆这个 GitLab 上的仓库时才会带上令牌。",
     "linkingTitle": "MR 与任务联动",
     "autoLink": "自动关联 MR",
@@ -79,6 +78,21 @@
       "started": "已开始",
       "done": "已完成"
     },
-    "saveFailed": "保存失败"
+    "saveFailed": "保存失败",
+    "connectError": {
+      "dns": "连不上 {{url}}：域名解析失败，检查地址是否正确",
+      "timeout": "连不上 {{url}}：连接超时，检查地址，以及 Beatrice Server 能不能访问到这台 GitLab",
+      "refused": "连不上 {{url}}：对方拒绝连接，检查地址和端口",
+      "tls": "连不上 {{url}}：证书校验失败，检查地址是否用了正确的 https 证书",
+      "notGitlab": "{{url}} 上找不到 GitLab 接口，检查填的是不是 GitLab 的首页地址",
+      "http": "{{url}} 返回了错误（HTTP {{code}}），稍后再试或检查地址",
+      "unreachable": "连不上 {{url}}，检查地址是否正确",
+      "unknown": "连接 GitLab 失败，稍后再试",
+      "token": "令牌无效或权限不够：需要带 read_api 权限的访问令牌",
+      "tokenRequired": "填一个访问令牌",
+      "invalidUrl": "地址格式不对，填 https://gitlab.example.com 这样的地址",
+      "detail": "详情"
+    },
+    "notConnected": "未连接 GitLab，连上后生效"
   }
 }

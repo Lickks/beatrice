@@ -150,7 +150,11 @@ describe('GeneralSettings', () => {
     renderIt();
     const prefix = await screen.findByLabelText('general.prefix');
     expect(screen.getByText('general.leaveSoleOwner')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'general.leaveButton' })).toHaveProperty('disabled', true);
+    const leave = screen.getByRole('button', { name: 'general.leaveButton' });
+    expect(leave).toHaveProperty('disabled', true);
+    // 灰底灰字，悬停写原因
+    expect(leave.className).toContain('[--button-face-bg:var(--surface-chip)]');
+    expect(leave.parentElement?.getAttribute('title')).toBe('general.leaveSoleOwner');
     fireEvent.change(prefix, { target: { value: 'new' } });
     expect(screen.getByText('general.prefixWarning')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'general.save' }));
