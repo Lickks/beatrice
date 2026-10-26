@@ -152,6 +152,16 @@ CREATE TABLE IF NOT EXISTS usage_session_days (
     KEY idx_usage_sess_day_op (day, operator_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='封闭日出现过的 (日, 人, 会话)；报表会话数对窗口直接去重计数';
 
+CREATE TABLE IF NOT EXISTS usage_bindings (
+    operator_id VARCHAR(64) NOT NULL COMMENT '用户投影 ID',
+    engine VARCHAR(64) NOT NULL COMMENT '引擎：claude / codex',
+    engine_session_id VARCHAR(256) NOT NULL COMMENT '引擎会话号：Claude CLI session uuid / Codex 根 threadId',
+    session_id VARCHAR(64) NOT NULL COMMENT '归属的 Server 会话 ID',
+    created_at VARCHAR(32) NOT NULL COMMENT '绑定时间',
+    PRIMARY KEY (operator_id, engine, engine_session_id),
+    KEY idx_usage_binding_sess (session_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='有绑定的会话由 Server 从引擎调用记录自己记账，客户端上报的 token 不再计入';
+
 CREATE TABLE IF NOT EXISTS platform_settings (
     setting_key VARCHAR(128) PRIMARY KEY COMMENT '节点本地设置键',
     value_json MEDIUMTEXT NOT NULL COMMENT 'JSON 值；全局策略仍以 CP 下发为准',
@@ -160,5 +170,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点本地设置';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('execution-node', 7, UTC_TIMESTAMP())
+VALUES ('execution-node', 8, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

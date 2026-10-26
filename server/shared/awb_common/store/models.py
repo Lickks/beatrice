@@ -242,6 +242,24 @@ class ComplianceHitRow(NodeBase):
     created_at: Mapped[str] = mapped_column(String(32), nullable=False)
 
 
+class UsageBindingRow(NodeBase):
+    """引擎会话 → Server 会话的记账绑定：有绑定的会话由 Server 自己记账。
+
+    引擎会话号是 Claude CLI 的 session uuid、Codex 的根 threadId。桌面一拿到就经
+    ``usage_bind`` 报上来；节点从引擎自己的调用记录入账时按它找会话行。没绑定的
+    会话仍走客户端 ``usage_report``（旧客户端），两条路不会同时记一份。
+    """
+
+    __tablename__ = "usage_bindings"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    operator_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    engine: Mapped[str] = mapped_column(String(64), primary_key=True)
+    engine_session_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
 class PlatformSettingRow(NodeBase):
     __tablename__ = "platform_settings"
     __table_args__ = _MYSQL_TABLE_ARGS
@@ -274,6 +292,7 @@ NODE_INDEXES = (
     Index("idx_usage_tgd_day_op", UsageTurnGroupDayRow.day, UsageTurnGroupDayRow.operator_id),
     Index("idx_usage_sess_day_op", UsageSessionDayRow.day, UsageSessionDayRow.operator_id),
     Index("idx_compliance_daily_day_op", ComplianceDailyRow.day, ComplianceDailyRow.operator_id),
+    Index("idx_usage_binding_sess", UsageBindingRow.session_id),
 )
 
 # 建表不走 create_all，所以漏进这个元组的索引根本不会被建出来，而且不会报错——
