@@ -310,6 +310,8 @@
     "retrySucceeded": "重試成功",
     "retryFailedAgain": "重試又失敗了：{{reason}}",
     "failedInARow": "連續 {{count}} 次運行失敗",
+    "cloneFailed": "克隆倉庫失敗",
+    "reasonWithCause": "{{reason}}（{{cause}}）",
     "failedShort": "失敗 {{count}} 次",
     "noProject": "未關聯",
     "fix": {

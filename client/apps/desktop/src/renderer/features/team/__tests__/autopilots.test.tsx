@@ -32,7 +32,7 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 import { toast } from '@/lib/toast';
 
 import {
-  countdown, describeSchedule, failureStreak, fromCron, localTimezone, rememberTokens, toCron, type AutopilotRun,
+  countdown, describeSchedule, failureStreak, fromCron, isCloneFailure, localTimezone, rememberTokens, toCron, type AutopilotRun,
 } from '../autopilots/autopilotData';
 import { AutopilotDetailPage } from '../pages/AutopilotDetailPage';
 import { AutopilotsPage } from '../pages/AutopilotsPage';
@@ -488,6 +488,16 @@ describe('AutopilotDetailPage repair entry and links', () => {
     expect(items[0].textContent).toContain('runStatus.failed');
     expect(items[1].textContent).toContain('runStatus.running');
     expect(screen.queryByRole('button', { name: /detail\.fix/ })).toBeNull();
+  });
+});
+
+describe('clone failure', () => {
+  it('names a clone failure only for environment_prepare_failed with git output', () => {
+    expect(isCloneFailure('environment_prepare_failed',
+      "Cloning into 'repo'...\nfatal: unable to access 'https://acc-unreachable.invalid/acc/broken.git/'")).toBe(true);
+    expect(isCloneFailure('environment_prepare_failed', 'provision failed: no space left on device')).toBe(false);
+    expect(isCloneFailure('process_failure', 'fatal: bad object')).toBe(false);
+    expect(isCloneFailure('environment_prepare_failed', null)).toBe(false);
   });
 });
 

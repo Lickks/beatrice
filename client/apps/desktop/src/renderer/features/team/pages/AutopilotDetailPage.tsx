@@ -7,7 +7,8 @@
  * 可点，去数字员工 / 小队、项目详情，没关联写「未关联」）、
  * Runbook（标题字号封顶）、触发器、运行历史（空时卡片里一行灰字；时间取最近一次尝试；原因用任务页同一套失败文案、
  * 原始报错在悬停里，窄窗口任务列单行、原因只在展开行里；失败行最右是「重试」（任务页同一个重试接口，只有创建任务的有）
- * 和「查看任务」，点「重试」这一行立即变成蓝色转圈「运行中」、按钮变成禁用的「运行中…」，结束后按结果更新并 toast；
+ * 和「查看任务」，点「重试」这一行立即变成蓝色转圈「运行中」、按钮变成禁用的「运行中…」，结束后按结果更新并 toast
+ * （又失败写原因，认得出是克隆仓库出错的写「工作环境准备失败（克隆仓库失败）」）；
  * 点这一行展开中文结论 + 建议，英文原始输出收在「错误详情」里，重试过的再列出「尝试 i / n」（状态和行上同一套：失败红点、
  * 进行中蓝色转圈「运行中」）；工作环境准备失败（多半是克隆仓库失败）时结论卡和重试又失败的 toast 带修复入口：关联了项目
  * 「去项目改仓库地址」（打开项目详情 `?fix=repo`），没关联「去关联项目」（打开编辑、展开「关联项目」）；
@@ -43,6 +44,7 @@ import {
   FIELD_LABEL,
   formatShortDateTime,
   GROUP_TITLE,
+  isCloneFailure,
   RUN_DOT,
   STATUS_TEXT,
   type Autopilot,
@@ -198,9 +200,14 @@ export function AutopilotDetailPage() {
       else {
         const fix = ap && repoFix(ap, r.failure_code);
         const projectId = ap?.project_id ?? null;
-        toast.error(t('detail.retryFailedAgain', { reason: r.failure_code
+        const label = r.failure_code
           ? tRuns(`failure.${r.failure_code}`, { defaultValue: r.failure_code })
-          : failureText(t, tRuns, null, r.failure_reason) }), fix ? {
+          : failureText(t, tRuns, null, r.failure_reason);
+        // 认得出是克隆仓库出的错就写明：「工作环境准备失败（克隆仓库失败）」
+        const reason = isCloneFailure(r.failure_code, r.attempts?.at(-1)?.failure_reason ?? r.failure_reason)
+          ? t('detail.reasonWithCause', { reason: label, cause: t('detail.cloneFailed') })
+          : label;
+        toast.error(t('detail.retryFailedAgain', { reason }), fix ? {
           duration: 8000, action: { label: t(`detail.fix.${fix}`), onClick: () => openFix(fix, projectId) },
         } : undefined);
       }

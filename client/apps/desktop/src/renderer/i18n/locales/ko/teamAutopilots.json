@@ -310,6 +310,8 @@
     "retrySucceeded": "Retry succeeded",
     "retryFailedAgain": "Retry failed again: {{reason}}",
     "failedInARow": "Failed {{count}} times in a row",
+    "cloneFailed": "repository clone failed",
+    "reasonWithCause": "{{reason}} ({{cause}})",
     "failedShort": "Failed {{count}}×",
     "noProject": "연결 안 됨",
     "fix": {

@@ -579,7 +579,7 @@ test(acc.case('D-394', '窄窗口详情顶栏「编辑」只留图标、失败�
   });
 });
 
-test(acc.case('D-395', '点「重试」这一行立即「运行中」，重试又失败后 toast 原因、标「连续 2 次运行失败」、列出各次尝试，时间跟着重试走'), { skip: !WEEKLY && '每周档' }, async () => {
+test(acc.case('D-395', '点「重试」这一行立即「运行中」，重试又失败后 toast 写明克隆仓库失败、标「连续 2 次运行失败」、列出各次尝试，时间跟着重试走'), { skip: !WEEKLY && '每周档' }, async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token: me.token, body: { title: accName('proj') } });
@@ -611,7 +611,7 @@ test(acc.case('D-395', '点「重试」这一行立即「运行中」，重试�
   await tag.waitFor();
   const history = page.getByRole('region', { name: '运行历史', exact: true });
   const runRow = history.locator('tr[data-run-status]').first();
-  const toastSeen = page.getByText(/^重试又失败了：工作环境准备失败/).first()
+  const toastSeen = page.getByText(/^重试又失败了：工作环境准备失败（克隆仓库失败）/).first()
     .waitFor({ timeout: 300_000 }).then(() => true, () => false);
   await press(runRow.getByRole('button', { name: '重试', exact: true }));
   await until(async () => (await runRow.getAttribute('data-run-active')) === 'true' && (await runRow.innerText()).includes('运行中'),
@@ -619,7 +619,7 @@ test(acc.case('D-395', '点「重试」这一行立即「运行中」，重试�
   assert.ok(await runRow.getByRole('button', { name: '运行中…', exact: true }).isDisabled(), '「运行中…」还能点');
   assert.equal(await tag.count(), 0, '重试中标题行还挂着「最近一次运行失败」');
 
-  assert.ok(await toastSeen, '重试又失败了没有 toast「重试又失败了：工作环境准备失败」');
+  assert.ok(await toastSeen, '重试又失败了没有 toast「重试又失败了：工作环境准备失败（克隆仓库失败）」');
   await until(async () => (await runRow.getAttribute('data-run-active')) === null
     && (await runRow.getAttribute('data-run-status')) === 'failed', '重试失败后这一行没有回到「失败」', 30_000);
   await seen(h1.getByRole('button', { name: '连续 2 次运行失败', exact: true }), '标题行没有写「连续 2 次运行失败」');
