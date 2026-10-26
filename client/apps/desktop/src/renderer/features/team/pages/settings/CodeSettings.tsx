@@ -22,6 +22,7 @@ import { cn } from '@/lib/utils';
 
 import { TeamApiError, teamApi } from '../../api';
 import { useTeamEvents } from '../../events';
+import { useStatusLabel } from '../../issues/pickers';
 import type { TeamStatus } from '../../issues/types';
 import { useTeamSpaceId } from '../../nav';
 import { useSpace } from '../../spaces/useSpace';
@@ -100,6 +101,7 @@ async function copy(text: string, ok: string, failed: string) {
 export function CodeSettings() {
   const { t } = useTranslation('teamVcs');
   const { confirm } = useConfirmDialog();
+  const statusLabel = useStatusLabel();
   const spaceId = useTeamSpaceId();
   const { space, refresh } = useSpace(spaceId);
   const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
@@ -200,8 +202,8 @@ export function CodeSettings() {
   const groups = TARGET_CATEGORIES.map(({ category, builtIns }) => {
     const listed = statuses
       .filter((s) => s.category === category && !s.archived_at && s.key !== 'blocked')
-      .map((s) => ({ key: s.key, name: s.name }));
-    const missing = builtIns.filter((k) => !listed.some((s) => s.key === k)).map((k) => ({ key: k, name: k }));
+      .map((s) => ({ key: s.key, name: statusLabel(s) }));
+    const missing = builtIns.filter((k) => !listed.some((s) => s.key === k)).map((k) => ({ key: k, name: statusLabel(undefined, k) }));
     return { category, options: [...missing, ...listed] };
   });
   const stored = mergeStatusValue(settings);

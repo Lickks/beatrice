@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch
 const space = vi.hoisted(() => ({ role: 'owner', settings: {} as Record<string, unknown>, refresh: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => {} },
   useTranslation: () => ({
     t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k),
     i18n: { language: 'zh-CN' },

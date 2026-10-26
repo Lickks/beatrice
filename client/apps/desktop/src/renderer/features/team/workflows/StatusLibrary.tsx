@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { CATEGORIES, type StatusCategory, type TeamStatus, type Workflow } from './model';
+import { useStatusLabel } from '../issues/pickers';
 import { Modal, StatusDot, errorText } from './parts';
 
 const DEFAULT_COLORS: Record<StatusCategory, string> = {
@@ -140,6 +141,8 @@ export function StatusLibrary({
 }) {
   const { t } = useTranslation('teamWorkflows');
   const { confirm } = useConfirmDialog();
+  // 内置状态显示中文名（同任务页），旁边等宽小字是系统 key
+  const statusLabel = useStatusLabel();
   const [draft, setDraft] = useState<Draft | null>(null);
   const usage = (key: string) => workflows.filter((w) => !w.is_default && w.steps.some((s) => s.status_key === key)).length;
 
@@ -188,8 +191,8 @@ export function StatusLibrary({
                     <StatusDot status={s} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 text-13">
-                        <span className="truncate">{s.name}</span>
-                        <code className="text-12 text-muted-foreground">{s.key}</code>
+                        <span className="truncate">{statusLabel(s)}</span>
+                        <code className="font-mono text-11 text-muted-foreground">{s.key}</code>
                         {s.is_system && (
                           <span className="rounded bg-[var(--surface-chip)] px-1.5 text-11 text-muted-foreground">
                             {t('statuses.builtin')}

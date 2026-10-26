@@ -70,7 +70,8 @@ test(acc.case('D-226', '设置·工作流：新建状态出现在状态库；从
   await press(page.getByRole('button', { name: '新建工作流' }));
   await press(page.getByRole('menuitem', { name: /研发交付/ }));
   const card = (name) => page.getByRole('button', { name: new RegExp(`^${name}`) });
-  for (const name of ['In Progress', 'In Review', 'QA']) await card(name).waitFor();
+  // 内置状态显示中文名（进行中 / 待验收），自建的 QA 照原名
+  for (const name of ['进行中', '待验收', 'QA']) await card(name).waitFor();
   await press(page.getByRole('button', { name: '创建', exact: true }));
   await page.getByText('工作流已创建').first().waitFor();
   await press(page.getByRole('navigation').getByRole('button', { name: '工作流', exact: true }));
@@ -95,11 +96,11 @@ test(acc.case('D-227', '工作流编辑器：设交接给项目负责人；去�
   });
   await openWorkflows(space, `&workflow=${flow.id}`);
 
-  await press(page.getByRole('button', { name: /^Todo/ }));
+  await press(page.getByRole('button', { name: /^待办/ }));
   await press(page.getByRole('radio', { name: /交给成员/ }));
   await press(page.getByRole('button', { name: '选择成员', exact: true }));
   await press(page.getByRole('menuitem', { name: '项目负责人', exact: true }));
-  await press(page.getByRole('button', { name: /^In Review/ }));
+  await press(page.getByRole('button', { name: /^待验收/ }));
   await press(page.getByRole('button', { name: '移除列', exact: true }));
   await press(page.getByRole('button', { name: '保存', exact: true }));
 

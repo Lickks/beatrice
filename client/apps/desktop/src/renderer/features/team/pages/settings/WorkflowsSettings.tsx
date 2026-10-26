@@ -19,6 +19,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 
+import { useStatusLabel } from '../../issues/pickers';
 import { useTeamSpaceId } from '../../nav';
 import { useSpace } from '../../spaces/useSpace';
 import { WORKFLOW_TEMPLATES, handsOff, type TemplateId, type Workflow } from '../../workflows/model';
@@ -31,6 +32,7 @@ const NEW = 'new';
 
 function StepChain({ workflow, data }: { workflow: Workflow; data: WorkflowData }) {
   const { t } = useTranslation('teamWorkflows');
+  const statusLabel = useStatusLabel();
   // 侧路（blocked、closed 类）不画，链条读起来就是任务走的路
   const path = workflow.steps.filter((s) => s.status_key !== 'blocked' && data.statusOf.get(s.status_key)?.category !== 'closed');
   return (
@@ -44,7 +46,7 @@ function StepChain({ workflow, data }: { workflow: Workflow; data: WorkflowData 
             {i > 0 && <ChevronRight aria-hidden size={12} className="text-muted-foreground" />}
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-default)] px-2 py-0.5 text-12">
               <StatusDot status={s} />
-              {s?.name ?? step.status_key}
+              {statusLabel(s, step.status_key)}
               {who && <span className="text-muted-foreground">· {who}</span>}
             </span>
           </Fragment>

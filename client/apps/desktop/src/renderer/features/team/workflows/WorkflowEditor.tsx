@@ -36,6 +36,7 @@ import {
   type WorkflowStep,
 } from './model';
 import { Modal, Picker, StatusDot, StatusLabel, errorText } from './parts';
+import { useStatusLabel } from '../issues/pickers';
 import type { WorkflowData } from './useWorkflowData';
 import { WorkflowMappingDialog } from './WorkflowMappingDialog';
 
@@ -131,6 +132,7 @@ export function WorkflowEditor({
 }) {
   const { t } = useTranslation('teamWorkflows');
   const { statusOf, statuses, workflows, projects } = data;
+  const nameOf = useNameOf(statusOf);
   const saved = workflowId ? workflows.find((w) => w.id === workflowId) ?? null : null;
   const isDefault = !!saved?.is_default;
 
@@ -186,7 +188,7 @@ export function WorkflowEditor({
   const isOff = (c: Column) => 'status_key' in c && ((c.status_key === 'backlog' && !draft.backlog) ||
     (c.status_key === 'blocked' && !draft.blocked));
   const flow = targetKeys.map((k) => ({ status_key: k, next_status_key: undefined as string | undefined }));
-  const labelOf = (c: Column) => ('status_key' in c ? statusOf.get(c.status_key)?.name ?? c.status_key : c.new_name);
+  const labelOf = (c: Column) => ('status_key' in c ? nameOf(c.status_key) : c.new_name);
   const patchHandoff = (id: string, patch: Partial<Handoff>) =>
     setDraft((d) => ({ ...d, handoffs: { ...d.handoffs, [id]: { ...(d.handoffs[id] ?? NO_HANDOFF), ...patch } } }));
 
@@ -293,6 +295,7 @@ export function WorkflowEditor({
           <span className="flex h-5 items-center gap-2">
             {key ? <StatusDot status={statusOf.get(key)} /> : <Plus aria-hidden size={14} className="text-muted-foreground" />}
             <span className="min-w-0 truncate text-13 font-medium">{labelOf(c)}</span>
+            {key && <code className="shrink-0 font-mono text-11 text-muted-foreground">{key}</code>}
             {key === 'todo' && <Badge>{t('editor.start')}</Badge>}
             {!key && <Badge>{t('editor.newBadge')}</Badge>}
           </span>
@@ -303,7 +306,7 @@ export function WorkflowEditor({
                 <span className="shrink-0">{t('editor.cardHandTo')}</span>
                 <span className="min-w-0 truncate text-[var(--text-primary)]">{who}</span>
                 {step?.handler.type === 'employee' && next && (
-                  <span className="shrink-0 truncate">· {t('editor.cardThen', { status: statusOf.get(next)?.name ?? next })}</span>
+                  <span className="shrink-0 truncate">· {t('editor.cardThen', { status: nameOf(next) })}</span>
                 )}
               </>
             ) : (
@@ -447,6 +450,12 @@ export function WorkflowEditor({
   );
 }
 
+/** 状态显示名：内置状态用中文名（同任务页的 useStatusLabel），自建状态照原名；系统 key 另用等宽小字写在旁边。 */
+function useNameOf(statusOf: WorkflowData['statusOf']): (key: string) => string {
+  const label = useStatusLabel();
+  return (key) => label(statusOf.get(key), key);
+}
+
 function Badge({ children }: { children: ReactNode }) {
   return <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1.5 text-11 text-muted-foreground">{children}</span>;
 }
@@ -485,8 +494,9 @@ function StepDetail({
 }) {
   const { t } = useTranslation('teamWorkflows');
   const { statusOf } = data;
+  const nameOf = useNameOf(statusOf);
   const key = 'status_key' in column ? column.status_key : null;
-  const label = key ? statusOf.get(key)?.name ?? key : 'new_name' in column ? column.new_name : '';
+  const label = key ? nameOf(key) : 'new_name' in column ? column.new_name : '';
   const h = handoff ?? NO_HANDOFF;
   const mode = modeOf(h.handler);
   const others = targetKeys.filter((k) => k !== key);
@@ -572,7 +582,7 @@ function StepDetail({
                     {(['next', 'back'] as const).map((kind) => {
                       const field = kind === 'next' ? 'next_status_key' : 'back_status_key';
                       const unset = kind === 'next' && nextDefault
-                        ? t('handoff.nextDefault', { status: statusOf.get(nextDefault)?.name ?? nextDefault })
+                        ? t('handoff.nextDefault', { status: nameOf(nextDefault) })
                         : t('handoff.notSet');
                       return (
                         <div key={kind} className="flex min-w-0 flex-col gap-1.5">
@@ -615,6 +625,7 @@ function BriefDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation('teamWorkflows');
+  const nameOf = useNameOf(statusOf);
   const [brief, setBrief] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -628,7 +639,7 @@ function BriefDialog({
   }, [workflowId, step, t]);
   return (
     <Modal open onOpenChange={(open) => !open && onClose()} width={640}
-      title={t('handoff.previewTitle', { status: statusOf.get(step.status_key)?.name ?? step.status_key })}
+      title={t('handoff.previewTitle', { status: nameOf(step.status_key) })}
       description={t('handoff.previewDescription')}>
       <BriefBlock brief={brief} />
       <div className="flex justify-end">

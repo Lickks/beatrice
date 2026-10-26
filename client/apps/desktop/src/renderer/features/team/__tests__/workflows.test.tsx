@@ -155,7 +155,8 @@ describe('WorkflowsSettings', () => {
       .mockRejectedValueOnce(new TeamApiError('need mapping', 'workflow_status_mapping_required', 409, { plan }))
       .mockResolvedValueOnce(DELIVERY);
     render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', { name: /^IN_PROGRESS/ }));
+    // 内置状态显示中文名（statusName.*），不再是库里的英文名
+    fireEvent.click(await screen.findByRole('button', { name: /^statusName\.in_progress/ }));
     fireEvent.click(screen.getByRole('button', { name: 'editor.remove' }));
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     const confirm = await screen.findByRole('button', { name: 'mapping.confirmSaveCount' });
