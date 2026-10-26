@@ -757,6 +757,7 @@ class RunService:
             self._set_status(session, run, "completed", result_output=output, completed_at=iso())
             self._fallback_comment(session, run, output)
             self._replay_planned_comments(session, run)
+            self._after_end(session, run)
             return {"status": run.status}
 
     def report_fail(self, node_id: str, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -817,7 +818,15 @@ class RunService:
         if run.issue_id and error:
             self._post_employee_comment(session, run, error[:FALLBACK_COMMENT_MAX], ctype="system")
         self._reset_in_progress(session, run)
+        self._after_end(session, run)
         return None
+
+    def _after_end(self, session: Session, run: tm.TeamRun) -> None:
+        """运行收尾（兜底评论、跟进运行、退回状态）都做完之后再看「下一步谁推」（第 24 项），
+        不挂在 run.status_changed 上：那时跟进运行还没入队，会误判成没人推。"""
+        handoff = self.ctx.services.get("handoff")
+        if handoff is not None:
+            handoff.after_run_end(session, run)
 
     def _reset_in_progress(self, session: Session, run: tm.TeamRun) -> None:
         if not run.issue_id:
