@@ -1,0 +1,222 @@
+"""第 32 项（主 agent 部分）：唤醒负责人、复盘结算与停滞、截止提醒、兜底汇报、目标上下文。"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from types import SimpleNamespace
+
+from sqlalchemy import select
+
+from awb_cp.team import models as tm
+from awb_cp.team.core import iso, iso_after, new_id
+from team_harness import TeamHarness
+from test_team_runs import node, poll, setup
+
+
+def make_goal(h: TeamHarness, x: SimpleNamespace, *, owner_type: str = "employee", owner_id: str | None = None,
+              status: str = "active", threshold: int = 3, interval: int | None = 86400,
+              due: str | None = None) -> str:
+    gid = new_id("tgl")
+    with h.ctx.session() as s:
+        s.add(tm.TeamGoal(id=gid, space_id="tsp", title="Sign off module A", description="verify A", status=status,
+                          owner_type=owner_type, owner_id=owner_id or x.emp, proposer_id=x.alice["id"],
+                          created_by_type="member", created_by_id=x.alice["id"], due_date=due,
+                          review_interval_seconds=interval, stall_threshold=threshold, require_plan_confirm=True,
+                          plan="", created_at=iso(), updated_at=iso()))
+        s.add(tm.TeamGoalKeyResult(id=f"{gid}-kr1", goal_id=gid, space_id="tsp", name="coverage", comparator="gte",
+                                   target_value=95, current_value=40, start_value=40, unit="%", created_at=iso(),
+                                   updated_at=iso()))
+        s.get(tm.TeamIssue, "tis").goal_id = gid
+    return gid
+
+
+def wake(h: TeamHarness, gid: str, reason: str) -> str | None:
+    with h.ctx.session() as s:
+        return h.ctx.services["goal_reviews"].wake(s, s.get(tm.TeamGoal, gid), reason)
+
+
+def goal_runs(h: TeamHarness, gid: str) -> list[tm.TeamRun]:
+    with h.ctx.session() as s:
+        rows = list(s.scalars(select(tm.TeamRun).where(tm.TeamRun.goal_id == gid, tm.TeamRun.kind == "goal")
+                              .order_by(tm.TeamRun.created_at)))
+        s.expunge_all()
+        return rows
+
+
+def report(h: TeamHarness, gid: str, *, change_to: float | None = None, decisions: list[str] | None = None) -> None:
+    """模拟 goals.py：可选先改关键结果，再写一条汇报并发 goal.reported。"""
+    from awb_cp.team.goal_reviews import kr_changes_since_last_report
+
+    with h.ctx.session() as s:
+        goal = s.get(tm.TeamGoal, gid)
+        if change_to is not None:
+            kr = s.get(tm.TeamGoalKeyResult, f"{gid}-kr1")
+            s.add(tm.TeamGoalKeyResultChange(id=new_id("tgc"), goal_id=gid, key_result_id=kr.id,
+                                             prev_value=kr.current_value, value=change_to,
+                                             evidence_json=[{"type": "ci", "url": "https://ci/1"}], note="",
+                                             actor_type="employee", actor_id=goal.owner_id, created_at=iso()))
+            kr.current_value = change_to
+            s.flush()
+        row = tm.TeamGoalUpdate(id=new_id("tgu"), goal_id=gid, space_id="tsp", kind="report", author_type="employee",
+                                author_id=goal.owner_id, content="", achievements="a", next_steps="n", risks="",
+                                decisions_json=decisions or [], kr_changes_json=kr_changes_since_last_report(s, goal),
+                                event="", created_at=iso())
+        s.add(row)
+        s.flush()
+        h.ctx.bus.emit(s, "goal.reported", goal=goal, update=row, actor_type="employee", actor_id=goal.owner_id,
+                       run_id=None)
+
+
+def inbox(h: TeamHarness, kind: str) -> list[str]:
+    with h.ctx.session() as s:
+        return [i.recipient_id for i in s.scalars(select(tm.TeamInboxItem).where(tm.TeamInboxItem.type == kind))]
+
+
+def test_wake_enqueues_goal_run_and_coalesces() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    gid = make_goal(h, x)
+    first = wake(h, gid, "interval")
+    assert first and wake(h, gid, "issue_done") == first
+    [run] = goal_runs(h, gid)
+    assert run.employee_id == x.emp and run.originator_user_id == x.alice["id"]
+    assert run.context_json["goal_reasons"] == ["interval", "issue_done"]
+    assert "Scheduled review" in run.handoff_note and "completed" in run.handoff_note
+
+    # 领取：目标运行落在 team-goal-* scratch 工作区，prompt 带关键结果
+    cmds = [c for c in poll(h) if c["type"] == "run"]
+    payload = cmds[0]["run"]
+    assert payload["kind"] == "goal" and payload["workspace"]["workspace"].startswith("team-goal-")
+    assert "coverage: current 40 %" in payload["prompt"] and "goal_report_create" in payload["brief"]
+
+    # 同一目标正在跑：新的一次排队等它，不并发
+    second = wake(h, gid, "comment")
+    assert second and second != first
+    assert [c for c in poll(h) if c["type"] == "run"] == []
+
+
+def test_squad_owner_wakes_leader() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        s.add(tm.TeamSquad(id="tsq", space_id="tsp", name="Verif", leader_id=x.emp, creator_id=x.alice["id"],
+                           created_at=iso(), updated_at=iso()))
+    gid = make_goal(h, x, owner_type="squad", owner_id="tsq")
+    wake(h, gid, "created")
+    [run] = goal_runs(h, gid)
+    assert run.employee_id == x.emp and run.is_leader and run.squad_id == "tsq"
+
+
+def test_closed_or_review_goal_only_woken_by_humans() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    gid = make_goal(h, x, status="in_review")
+    assert wake(h, gid, "interval") is None
+    assert wake(h, gid, "comment") is not None
+    gid2 = make_goal(h, x, status="achieved")
+    assert wake(h, gid2, "comment") is None
+
+
+def test_stalls_after_threshold_unchanged_reviews_and_stops_auto_wakes() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, x.emp).owner_id = x.bob["id"]  # 负责人所有者 ≠ 提出人
+    gid = make_goal(h, x)
+    report(h, gid, change_to=50)  # 变了 → 计数清零
+    report(h, gid)
+    report(h, gid)
+    queued = wake(h, gid, "interval")
+    assert queued
+    report(h, gid)  # 第 3 次没变 → 停滞
+    with h.ctx.session() as s:
+        goal = s.get(tm.TeamGoal, gid)
+        assert goal.stalled_at and goal.unchanged_reviews == 3
+        assert s.get(tm.TeamRun, queued).status == "cancelled"
+        events = [u.event for u in s.scalars(select(tm.TeamGoalUpdate).where(tm.TeamGoalUpdate.kind == "system"))]
+        assert events == ["stalled"]
+    assert sorted(inbox(h, "goal_stalled")) == sorted([x.alice["id"], x.bob["id"]])
+    assert wake(h, gid, "interval") is None and wake(h, gid, "issue_done") is None
+    assert wake(h, gid, "comment") is not None  # 人留言照样叫醒（goals.py 会先清停滞）
+
+
+def test_kr_change_resets_counter_and_decisions_go_to_proposer() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    gid = make_goal(h, x, threshold=2)
+    report(h, gid)
+    report(h, gid, change_to=60, decisions=["Drop the slow regression?"])
+    with h.ctx.session() as s:
+        goal = s.get(tm.TeamGoal, gid)
+        assert goal.unchanged_reviews == 0 and goal.stalled_at is None and goal.last_review_at
+    assert inbox(h, "goal_decision") == [x.alice["id"]]
+
+
+def test_tick_interval_and_due_soon() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    soon = (date.today() + timedelta(days=2)).isoformat()
+    gid = make_goal(h, x, interval=3600, due=soon)
+    h.ctx.services["goal_reviews"].tick()  # 第一次只排上下次复盘时间
+    assert goal_runs(h, gid) == []
+    with h.ctx.session() as s:
+        s.get(tm.TeamGoal, gid).next_review_at = iso_after(-1)
+    h.ctx.services["goal_reviews"].tick()
+    assert len(goal_runs(h, gid)) == 1
+    assert inbox(h, "goal_due_soon") == [x.alice["id"]]
+    h.ctx.services["goal_reviews"].tick()
+    assert inbox(h, "goal_due_soon") == [x.alice["id"]]  # 只提醒一次
+    # 全部达标就不提醒
+    gid2 = make_goal(h, x, interval=None, due=soon)
+    with h.ctx.session() as s:
+        s.get(tm.TeamGoalKeyResult, f"{gid2}-kr1").current_value = 99
+    h.ctx.services["goal_reviews"].tick()
+    assert len(inbox(h, "goal_due_soon")) == 1
+
+
+def test_issue_done_wakes_owner_unless_self_in_goal_run() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    gid = make_goal(h, x)
+    issues = h.ctx.services["issues"]
+    rid = wake(h, gid, "created")
+    with h.ctx.session() as s:  # 负责人在本目标的复盘里自己标的 → 不叫醒自己
+        issues.update_issue(s, h.ctx, "tis", actor_type="employee", actor_id=x.emp, fields={"status": "blocked"},
+                            run_id=rid)
+        h.ctx.services["runs"].cancel(s, rid, actor_type="system", actor_id="")
+    assert [r.status for r in goal_runs(h, gid)] == ["cancelled"]
+    with h.ctx.session() as s:
+        issues.update_issue(s, h.ctx, "tis", actor_type="member", actor_id=x.alice["id"], fields={"status": "done"})
+    runs = goal_runs(h, gid)
+    assert len(runs) == 2 and runs[1].context_json["goal_reasons"] == ["issue_done"]
+
+
+def test_goal_run_without_report_gets_fallback_report() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    gid = make_goal(h, x)
+    rid = wake(h, gid, "interval")
+    poll(h)
+    node(h, f"runs/{rid}/start", {"node_session_id": "s", "work_dir": "/w"})
+    node(h, f"runs/{rid}/complete", {"output": "Reviewed; nothing moved.", "session_id": "sid"})
+    with h.ctx.session() as s:
+        reports = s.scalars(select(tm.TeamGoalUpdate).where(tm.TeamGoalUpdate.kind == "report")).all()
+        assert [r.content for r in reports] == ["Reviewed; nothing moved."] and reports[0].run_id == rid
+        assert s.get(tm.TeamGoal, gid).unchanged_reviews == 1
+    # 下一次目标运行续接同一个会话
+    rid2 = wake(h, gid, "interval")
+    payload = [c["run"] for c in poll(h) if c["type"] == "run"][0]
+    assert payload["run_id"] == rid2 and payload["resume"]["session_id"] == "sid"
+
+
+def test_issue_runs_carry_goal_context() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    gid = make_goal(h, x)
+    with h.ctx.session() as s:
+        result = h.ctx.services["runs"].enqueue(s, employee_id=x.emp, trigger_source="assign", issue_id="tis")
+    with h.ctx.session() as s:
+        run = s.get(tm.TeamRun, result["run_id"])
+        assert run.goal_id == gid
+        prompt = h.ctx.services["prompts"].build(s, run)["prompt"]
+    assert "[Goal context]" in prompt and "Sign off module A" in prompt and "coverage: current 40 %" in prompt

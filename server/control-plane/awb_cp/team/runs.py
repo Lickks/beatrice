@@ -486,6 +486,8 @@ class RunService:
                 return "same_issue"
             if run.chat_id and other.chat_id == run.chat_id:
                 return "same_chat"
+            if run.kind == "goal" and other.kind == "goal" and other.goal_id == run.goal_id:
+                return "same_goal"
         if lock_key:
             busy = session.scalar(
                 select(func.count()).select_from(tm.TeamRun).where(
@@ -607,6 +609,8 @@ class RunService:
             q = q.where(tm.TeamRun.issue_id == run.issue_id)
         elif run.chat_id:
             q = q.where(tm.TeamRun.chat_id == run.chat_id)
+        elif run.kind == "goal" and run.goal_id:
+            q = q.where(tm.TeamRun.kind == "goal", tm.TeamRun.goal_id == run.goal_id)
         else:
             return None
         for prior in session.scalars(q.order_by(tm.TeamRun.completed_at.desc()).limit(10)):
@@ -778,7 +782,7 @@ class RunService:
             reason in RETRYABLE
             and run.attempt < retry_ceiling(reason, run.max_attempts)
             and run.kind != "autopilot"
-            and (run.issue_id or run.chat_id or run.kind == "quick_create")
+            and (run.issue_id or run.chat_id or run.kind in ("quick_create", "goal"))
         )
         has_successor = bool(
             run.issue_id

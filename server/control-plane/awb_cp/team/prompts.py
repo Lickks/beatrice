@@ -80,7 +80,7 @@ class _Facts:
         self.issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
         self.chat = session.get(tm.TeamChat, run.chat_id) if run.chat_id else None
         self.ctx = dict(run.context_json or {})
-        self.kind = run.kind if run.kind in ("chat", "quick_create", "autopilot") else "issue"
+        self.kind = run.kind if run.kind in ("chat", "quick_create", "autopilot", "goal") else "issue"
         # 领取时 leader 已换人 / 小队已归档，就按普通运行处理（Multica 同样降级）
         from awb_cp.team.squads import leader_squad
 
@@ -231,7 +231,7 @@ def _available_commands(f: _Facts) -> str:
     out = _COMMANDS_INTRO + (
         "The default brief lists only the core agent loop and common issue create/update tasks; for everything else "
         "run `list_tools` (optionally `{\"category\": \"<category>\"}` — issue, comment, project, label, property, "
-        "space, employee, skill, squad, autopilot, wakeup, attachment, chat, repo).\n\n"
+        "space, employee, skill, squad, autopilot, wakeup, attachment, chat, repo, goal).\n\n"
         "### Core\n"
         "- `issue_get {issue_id}` — full issue.\n"
         "- `issue_comment_list {issue_id, [roots_only], [summary], [thread [, tail] | recent], [since]}` — thread-aware "
@@ -1143,6 +1143,10 @@ class PromptService:
             parts.append(_workflow_quick_create())
         elif kind == "autopilot":
             parts.append(_workflow_autopilot())
+        elif kind == "goal":
+            from awb_cp.team.goal_reviews import GOAL_WORKFLOW
+
+            parts.append(GOAL_WORKFLOW)
         else:
             parts.append(_workflow_issue(f, bool(f.custom_statuses())))
             if f.run.issue_id:
@@ -1150,7 +1154,12 @@ class PromptService:
         parts.append(_skills(f))
         if kind == "issue":
             parts += [_mentions(f), _attachments()]
-        parts += [_always_use_mcp(), _output(f)]
+        if kind == "goal":
+            from awb_cp.team.goal_reviews import GOAL_OUTPUT
+
+            parts += [_always_use_mcp(), GOAL_OUTPUT]
+        else:
+            parts += [_always_use_mcp(), _output(f)]
         return "".join(parts)
 
     def prompt(self, f: _Facts, resume: dict[str, Any] | None) -> str:
@@ -1161,6 +1170,10 @@ class PromptService:
             body = _wakeup_prompt(f)
         elif f.kind == "chat":
             body = _chat_prompt(f)
+        elif f.kind == "goal":
+            from awb_cp.team.goal_reviews import goal_prompt
+
+            body = goal_prompt(f.session, run)
         elif run.trigger_comment_id and run.issue_id:
             body = _comment_prompt(f, _resume_anchor(f, resume), resumed)
         elif f.kind == "autopilot":
