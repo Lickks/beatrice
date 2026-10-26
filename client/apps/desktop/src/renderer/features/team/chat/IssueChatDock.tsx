@@ -2,6 +2,7 @@
  * 任务详情右侧的「问员工」分栏：带着这个任务私下问数字员工。Multica 是任务页右下角的浮动对话面板，
  * 这里放得下时停靠成最右一栏（左边缘可拖宽），不盖住正文；放不下（任务详情留不出 480px）时浮在右侧成抽屉
  * （宽 min(560px, 100% − 48px)，左侧阴影，不挤占任务详情）。停靠还是抽屉由任务详情页量好宽度传进来。
+ * 两种形态同一种面板：实底（开壁纸也不透）+ 左边一条分隔线。
  * - 打开时接着这个任务最近一次的对话；没有就是新对话：默认员工是任务负责人（负责人是数字员工时），
  *   否则上次用过的员工，输入框右下的员工 pill 能换
  * - 第一条消息开头带上任务引用（`[UX-16 标题](mention://issue/<id>)`），员工执行时据此用 issue_get 取描述和评论；
@@ -25,6 +26,9 @@ import { lastEmployee, rememberEmployee, usableEmployees, useChatData } from './
 
 /** 停靠时的默认宽度，也是判断放不放得下用的宽度 */
 export const DOCK_WIDTH = 420;
+
+/** 停靠和抽屉同一种面板：Solo 右侧栏的实底（开壁纸也不透），左边一条分隔线 */
+const PANEL = 'flex flex-col border-l border-[var(--border-default)] bg-[var(--surface)]';
 
 const ICON_BUTTON =
   'flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
@@ -115,7 +119,7 @@ export function IssueChatDock({
           employee={employee}
           employees={employees}
           onPickEmployee={setPicked}
-          issueRef={{ id: issue.id, identifier: issue.identifier, title: issue.title }}
+          issueRef={{ id: issue.id, identifier: issue.identifier, title: issue.title, status: issue.status, status_category: issue.status_category }}
           projects={projects}
           onCreate={(projectId) =>
             chatApi.create(spaceId, { employee_id: employeeId ?? '', project_id: projectId }).then((c) => {
@@ -164,7 +168,7 @@ export function IssueChatDock({
     return (
       <aside
         aria-label={t('dock.title')}
-        className="absolute inset-y-0 right-0 z-30 flex w-[min(560px,calc(100%-48px))] flex-col border-l border-[var(--border-default)] bg-[var(--surface)] shadow-[-12px_0_32px_-8px_rgba(0,0,0,0.18)]"
+        className={cn(PANEL, 'absolute inset-y-0 right-0 z-30 w-[min(560px,calc(100%-48px))] shadow-[-12px_0_32px_-8px_rgba(0,0,0,0.18)]')}
         data-issue-chat-dock="drawer"
       >
         {body}
@@ -175,7 +179,8 @@ export function IssueChatDock({
     <aside
       aria-label={t('dock.title')}
       className={cn(
-        'team-pane relative flex h-full shrink-0 flex-col border-l border-[var(--border-default)]',
+        PANEL,
+        'relative h-full shrink-0',
         isDragging && 'cursor-col-resize select-none',
       )}
       style={{ width: Math.min(width, maxWidth) }}

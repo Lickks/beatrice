@@ -10,7 +10,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { Archive, Bot, Clock3, MessageSquare, Plus, UserRound } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useBlocker, useNavigate, useParams } from 'react-router-dom';
+import { useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
@@ -87,7 +87,10 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const [runs, setRuns] = useState<EmployeeRun[]>([]);
   const [runsLoaded, setRunsLoaded] = useState(false);
   const [missing, setMissing] = useState(false);
-  const [tab, setTab] = useState<DetailTab>('overview');
+  // `?tab=settings`：失败卡片「换模型分组」直接打开设置页签
+  const [params] = useSearchParams();
+  const landingTab: DetailTab = params.get('tab') === 'settings' ? 'settings' : 'overview';
+  const [tab, setTab] = useState<DetailTab>(landingTab);
   const [dirty, setDirty] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [transferring, setTransferring] = useState(false);
@@ -112,7 +115,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
       .finally(() => setRunsLoaded(true));
   }, [employeeId, spaceId]);
   useEffect(load, [load]);
-  useEffect(() => setTab('overview'), [employeeId]);
+  useEffect(() => setTab(landingTab), [employeeId, landingTab]);
   useTeamEvents((e) => {
     if (isEmployeeEvent(e.type) || isSkillOrEmployeeEvent(e.type)) load();
   });

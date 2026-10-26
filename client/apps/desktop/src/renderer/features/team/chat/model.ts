@@ -1,7 +1,7 @@
 /** 对话（第 17 项）的接口形状与纯逻辑。接口见 server/control-plane/awb_cp/team/chat.py。 */
 import { qs, teamApi } from '../api';
 import { MENTION_RE, mentionMarkdown } from '../issues/mentions';
-import type { TeamAttachment, TeamRun, TeamRunMessage } from '../issues/types';
+import type { StatusCategory, TeamAttachment, TeamRun, TeamRunMessage } from '../issues/types';
 
 export interface TeamChat {
   id: string;
@@ -112,6 +112,9 @@ export interface IssueRef {
   id: string;
   identifier: string;
   title: string;
+  /** 输入框里的任务 chip 画状态图标用 */
+  status?: string;
+  status_category?: StatusCategory | null;
 }
 
 export function withIssueRef(ref: IssueRef, text: string): string {

@@ -37,6 +37,7 @@ import { useTeamEvents } from '../../events';
 import { TeamMarkdown } from '../mentions';
 import { ActorAvatar } from '../pickers';
 import { isActiveRun, latestFailedRun, type TeamRun, type TeamRunMessage } from '../types';
+import { RunFailureNotice, useFailure } from './RunFailureNotice';
 
 function when(run: TeamRun, locale: string): string {
   const iso = run.completed_at ?? run.started_at ?? run.created_at;
@@ -46,18 +47,7 @@ function when(run: TeamRun, locale: string): string {
 
 export { isActiveRun, latestFailedRun };
 
-/** 失败原因的人话 + 处理建议 + 原因码（agent_error.xxx 只露出 xxx）；任务页和对话的失败卡片同一套文案 */
-export function useFailure() {
-  const { t } = useTranslation('teamRuns');
-  return (reason: string | null) => {
-    const code = reason ?? 'agent_error.unknown';
-    return {
-      code: code.replace(/^agent_error\./, ''),
-      label: t(`failure.${code}`, { defaultValue: code }),
-      hint: t(`failureHint.${code}`, { defaultValue: '' }),
-    };
-  };
-}
+export { useFailure };
 
 function useRunAction(onChanged: () => void) {
   const [error, setError] = useState<string | null>(null);
@@ -210,8 +200,8 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
 }
 
 /**
- * 任务标题下方的失败卡片（和 Solo 输入框上方的错误卡片同一个 ErrorNotice）：原因人话 + 处理建议，
- * 「查看记录」「重试」，报错原文收在「错误详情」里。
+ * 任务标题下方的失败卡片（和对话里失败的一轮同一个 RunFailureNotice）：原因人话 + 处理建议 + 原因码，
+ * 「查看记录」「重试」，额度 / 模型这类错误主按钮换成「换模型分组」或「复制给管理员」，报错原文收在「错误详情」里。
  */
 export function FailedRunBanner({ runs, onChanged }: { runs: TeamRun[]; onChanged: () => void }) {
   const { t } = useTranslation('teamRuns');
@@ -223,10 +213,13 @@ export function FailedRunBanner({ runs, onChanged }: { runs: TeamRun[]; onChange
   const f = failure(run.failure_reason);
   return (
     <>
-      <ErrorNotice
-        role="alert"
+      <RunFailureNotice
         data-failed-run={run.id}
         className="mt-2"
+        reason={run.failure_reason}
+        raw={run.error}
+        runId={run.id}
+        employee={{ id: run.employee_id, name: run.employee_name }}
         message={<span title={f.code}>{t('failedBanner', { name: run.employee_name, reason: f.label })}</span>}
         description={
           <>
@@ -236,19 +229,13 @@ export function FailedRunBanner({ runs, onChanged }: { runs: TeamRun[]; onChange
             {error && <span className="ml-2 text-[var(--error-fg)]">{error}</span>}
           </>
         }
-        details={run.error ?? undefined}
-        actions={
-          <>
-            <Button size="sm" compact tone="quiet" onClick={() => setTranscript(run)}>
-              <ScrollText size={12} />
-              {t('transcript')}
-            </Button>
-            <Button size="sm" compact tone="quiet" onClick={() => void call(`/team/v1/runs/${run.id}/retry`)}>
-              <RotateCcw size={12} />
-              {t('retry')}
-            </Button>
-          </>
+        extraActions={
+          <Button size="sm" compact tone="quiet" onClick={() => setTranscript(run)}>
+            <ScrollText size={12} />
+            {t('transcript')}
+          </Button>
         }
+        onRetry={() => void call(`/team/v1/runs/${run.id}/retry`)}
       />
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onChanged} />
     </>

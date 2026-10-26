@@ -1,7 +1,9 @@
 /**
  * 对话输入框：外观照 Solo 会话的 composer（ChatInput）——实底卡片、1px 边框、12px 圆角、聚焦描边，
- * 底栏左边「+」（附件、项目上下文，照 Multica chat-add-menu），挂了项目 / 带着任务引用时在「+」旁显示 chip；
- * 右边是 Solo 同款带边框的员工 pill（头像 + 名字 · 引擎 + ▾）：第一条消息前点开换员工，之后置灰、tooltip 写「对话已绑定此员工」；
+ * 底栏左边「+」（附件、项目上下文，照 Multica chat-add-menu），挂了项目 / 带着任务引用时在「+」旁显示 chip
+ * （任务 chip 只放状态图标 + 编号，标题在悬停提示里）；
+ * 右边是 Solo 同款带边框的员工 pill（头像 + 名字 · 引擎 + ▾，最多占底栏一半，名字先截、悬停看全名）：
+ * 第一条消息前点开换员工，之后置灰、tooltip 写「对话已绑定此员工」；
  * 任务页分栏里（compact）pill 只放头像 + 名字 + ▾，名字最宽 160px，不被任务引用 chip 挤没；
  * 再右边是同一个圆形发送钮（SendButton），运行中且输入框空着时原位变停止。
  * 不能发送时（归档、没权限…）原因写在输入框占位里，能解开的（取消归档）按钮放在右下角发送钮的位置。
@@ -20,6 +22,8 @@ import { decodeTeamError } from '../api';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { ENGINE_LABEL, type Engine, type TeamEmployee } from '../employees/types';
 import { uploadFiles, type UploadedBlob } from '../issues/attachments';
+import { useIssueCatalog } from '../issues/catalog';
+import { StatusIcon } from '../issues/icons';
 import { OptionsPicker } from '../issues/pickers';
 import type { ChatProject, IssueRef } from './model';
 
@@ -32,7 +36,7 @@ const CHIP =
   'flex h-[26px] min-w-0 max-w-[200px] items-center gap-1 rounded-full border border-[var(--chat-input-chip-border)] bg-[var(--chat-input-chip-bg)] pl-2 pr-1 text-12 text-[var(--chat-input-chip-text)]';
 /** 员工 pill：Solo composer 选引擎 / 模型的那颗常驻外框的胶囊 */
 const EMPLOYEE_PILL =
-  'flex h-[30px] min-w-0 max-w-[45%] items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--composer-pill-bg,#FCFCFC)] pl-1.5 pr-2 text-13 dark:bg-[var(--composer-pill-bg,#393838)]';
+  'flex h-[30px] min-w-0 max-w-[50%] items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--composer-pill-bg,#FCFCFC)] pl-1.5 pr-2 text-13 dark:bg-[var(--composer-pill-bg,#393838)]';
 /** 占位符里的名字太长就截断（不加省略号，句尾已经有一个），占位符保持一行 */
 const NAME_MAX = 16;
 
@@ -106,6 +110,7 @@ export function ChatComposer({
   autoFocus?: boolean;
 }) {
   const { t } = useTranslation('teamChat');
+  const catalog = useIssueCatalog();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const composing = useRef(false);
@@ -241,10 +246,14 @@ export function ChatComposer({
           </PopoverContent>
         </Popover>
         {issueRef && (
-          <span className={CHIP} data-chat-issue-ref={issueRef.id} title={`${issueRef.identifier} ${issueRef.title}`}>
-            <ListTodo size={12} className="shrink-0 text-[var(--chat-input-chip-icon)]" />
+          // 只放状态图标 + 编号（窄了也不会只剩「UX-16 示…」），完整标题在悬停提示里
+          <span className={cn(CHIP, 'shrink-0')} data-chat-issue-ref={issueRef.id} title={`${issueRef.identifier} ${issueRef.title}`}>
+            {issueRef.status || issueRef.status_category ? (
+              <StatusIcon status={catalog.status(issueRef.status ?? '')} category={issueRef.status_category} className="h-3 w-3" />
+            ) : (
+              <ListTodo size={12} className="shrink-0 text-[var(--chat-input-chip-icon)]" />
+            )}
             <span className="shrink-0">{issueRef.identifier}</span>
-            <span className="min-w-0 truncate">{issueRef.title}</span>
             {onRemoveIssueRef && (
               <button
                 type="button"
@@ -321,7 +330,9 @@ function EmployeePill({
     <>
       <EmployeeAvatar avatar={avatar} name={name} size={18} />
       <span className="flex min-w-0 items-center gap-1" data-chat-identity>
-        <span className={cn('min-w-0 truncate text-[var(--text-primary)]', compact && 'max-w-[160px]')}>{name}</span>
+        <span className={cn('min-w-0 truncate text-[var(--text-primary)]', compact && 'max-w-[160px]')} title={name}>
+          {name}
+        </span>
         {engine && (
           <>
             <span className="shrink-0 text-[var(--model-trigger-meta)]" aria-hidden>

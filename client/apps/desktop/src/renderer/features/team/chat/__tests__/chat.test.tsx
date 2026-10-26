@@ -23,6 +23,7 @@ vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api'
 import { ChatPage } from '../../pages/ChatPage';
 import { issueChatLayout } from '../../pages/IssueDetailPage';
 import { IssueChatDock } from '../IssueChatDock';
+import { parseRawError } from '../../issues/detail/RunFailureNotice';
 import { formatChatTime, groupChats, pickStage, splitIssueRef, toPreview, withIssueRef, type TeamChat } from '../model';
 
 class ResizeObserverStub {
@@ -73,6 +74,7 @@ function renderAt(url: string) {
       <Routes>
         <Route path="/team/:spaceId/chat" element={<><ChatPage /><Where /></>} />
         <Route path="/team/:spaceId/employees" element={<Where />} />
+        <Route path="/team/:spaceId/employees/:employeeId" element={<Where />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -320,7 +322,7 @@ describe('ChatPage', () => {
     expect(location).toBe('/team/s1/chat?session=c1');
   });
 
-  it('list rows show the last message, a typing line while running, and an unread dot', async () => {
+  it('list rows show the last message (kept while replying), a typing status in the time slot, and an unread dot', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=all': [
         chat('c1', { last_message: { role: 'user', content: '**hello**\nthere', failure_reason: null, created_at: '2026-10-01T00:00:00Z' } }),
@@ -334,6 +336,7 @@ describe('ChatPage', () => {
     await waitFor(() => expect(row('c2').querySelector('[data-chat-typing]')).toBeTruthy());
     expect(within(row('c1')).getByText('list.youhello there')).toBeTruthy();
     expect(within(row('c2')).getByText('list.typing')).toBeTruthy();
+    expect(within(row('c2')).getByText('done')).toBeTruthy(); // 在跑时预览照旧留着，状态在时间的位置
     expect(within(row('c2')).getByLabelText('list.unread')).toBeTruthy();
     expect(within(row('c3')).getByText('list.failed')).toBeTruthy();
   });
@@ -463,6 +466,20 @@ describe('ChatPage', () => {
     const status = await screen.findByRole('status', { name: 'status.label' });
     expect(within(status).getByText('Eve')).toBeTruthy();
     await waitFor(() => expect(status.querySelector('[data-waited]')?.textContent).toMatch(/^· 1[23]s$/));
+    const line = status.querySelector('[data-stage]')?.parentElement as HTMLElement;
+    expect(line.className).toContain('text-14'); // 和 Solo 工作组标题一样大，不再是 13px 灰字
+    expect(line.querySelector('.animate-spinner')).toBeTruthy(); // 转圈一直在
+  });
+
+  it('the waited seconds start from now when the server clock runs ahead', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'first', 'r1')], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: 'r1', status: 'running', created_at: new Date(Date.now() + 60_000).toISOString(), queued: [] },
+    });
+    renderAt('/team/s1/chat?session=c1');
+    const status = await screen.findByRole('status', { name: 'status.label' });
+    await waitFor(() => expect(status.querySelector('[data-waited]')?.textContent).toBe('· 1s'), { timeout: 2500 });
   });
 
   it('with nothing picked the main pane is a new chat with the employee used last', async () => {
@@ -480,8 +497,8 @@ describe('ChatPage', () => {
   });
 
   it('a failed turn is one error card (reason, hint, raw text under details) with retry; its steps skip the error', async () => {
-    const failed = msg('m2', 'assistant', 'API Error: 403 Insufficient account balance', 'r1', {
-      failure_reason: 'agent_error.provider_quota_limit',
+    const failed = msg('m2', 'assistant', 'API Error: 503 upstream overloaded', 'r1', {
+      failure_reason: 'agent_error.provider_server_error',
     });
     serve({
       '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
@@ -493,23 +510,99 @@ describe('ChatPage', () => {
       if (path === '/team/v1/runs/r1/messages?after=0')
         return [
           { seq: 1, type: 'tool_use', tool: 'Bash', input: { command: 'ls' } },
-          { seq: 2, type: 'error', content: 'API Error: 403 Insufficient account balance' },
+          { seq: 2, type: 'error', content: 'API Error: 503 upstream overloaded' },
         ];
       throw new Error(`unexpected ${path}`);
     });
     api.post.mockResolvedValue({ run_id: 'r2' });
     const { container } = renderAt('/team/s1/chat?session=c1');
     const card = (await screen.findByRole('alert')) as HTMLElement;
-    expect(card.textContent).toContain('failure.generic · failure.agent_error.provider_quota_limit');
-    expect(card.textContent).toContain('failureHint.agent_error.provider_quota_limit');
-    expect(card.textContent).not.toContain('Insufficient account balance'); // 原文收在「错误详情」里
+    expect(card.textContent).toContain('failure.generic · failure.agent_error.provider_server_error');
+    expect(card.textContent).toContain('failureHint.agent_error.provider_server_error');
+    expect(card.textContent).not.toContain('upstream overloaded'); // 原文收在「错误详情」里
+    expect(card.dataset.failureFix).toBe('retry');
     const reply = container.querySelector('[data-role="assistant"]') as HTMLElement;
     fireEvent.click(within(reply).getAllByRole('button', { expanded: false })[0]); // 「已工作」在失败卡片上面
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/runs/r1/messages?after=0'));
     expect(await within(reply).findByText('steps.full')).toBeTruthy();
-    expect(reply.textContent).not.toContain('Insufficient account balance'); // 展开区只列步骤，报错不重复
+    expect(reply.textContent).not.toContain('upstream overloaded'); // 展开区只列步骤，报错不重复
     fireEvent.click(within(card).getByRole('button', { name: 'retry' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r1/retry'));
+  });
+
+  const QUOTA_RAW = 'Failed to authenticate. API Error: 403 Insufficient account balance (request id: 20261026ab9d6wuRn81bF)';
+  function serveQuota(employee: typeof emp & { can_manage?: boolean }) {
+    serve({
+      '/team/v1/spaces/s1/employees?include_archived=true': [employee],
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': {
+        messages: [msg('m1', 'user', 'hi', 'r1'), msg('m2', 'assistant', QUOTA_RAW, 'r1', { failure_reason: 'agent_error.provider_quota_limit' })],
+        has_more: false,
+        next_cursor: null,
+      },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+  }
+
+  it('a quota failure without rights to the employee offers "copy for admin" first and demotes retry; details lead with a plain cause', async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const { toast } = await import('@/lib/toast');
+    serveQuota({ ...emp, can_manage: false });
+    renderAt('/team/s1/chat?session=c1');
+    const card = (await screen.findByRole('alert')) as HTMLElement;
+    expect(card.dataset.failureFix).toBe('copy');
+    const buttons = within(card).getAllByRole('button').map((b) => b.textContent);
+    expect(buttons[0]).toBe('fix.copyForAdmin'); // 主按钮在最前
+    expect(within(card).queryByRole('button', { name: 'fix.openSettings' })).toBeNull();
+    // 重试降成次要文字按钮（没有图标、不是 Button）
+    expect(within(card).getByRole('button', { name: 'retry' }).querySelector('svg')).toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: 'fix.copyForAdmin' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(String(writeText.mock.calls[0]?.[0]).split('\n')).toEqual([
+      'fix.reportEmployee',
+      'fix.reportError',
+      'fix.reportCause',
+      'fix.reportRun',
+      'fix.reportRequest',
+    ]);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('fix.copied'));
+    // 错误详情：先一句人话原因（带状态码），原文在下面
+    fireEvent.click(within(card).getByRole('button', { name: 'chat.errorBanner.networkShowRaw' }));
+    expect(card.querySelector('pre')?.textContent).toMatch(/^failureCause\.agent_error\.provider_quota_limit（403）\n\nrawError\nFailed to authenticate/);
+  });
+
+  it('a quota failure for someone who can manage the employee opens its settings tab', async () => {
+    serveQuota({ ...emp, can_manage: true });
+    renderAt('/team/s1/chat?session=c1');
+    const card = (await screen.findByRole('alert')) as HTMLElement;
+    expect(card.dataset.failureFix).toBe('settings');
+    fireEvent.click(within(card).getByRole('button', { name: 'fix.openSettings' }));
+    await waitFor(() => expect(location).toBe('/team/s1/employees/e1?tab=settings'));
+  });
+
+  it('parses the HTTP status and request id out of the raw error', () => {
+    expect(parseRawError(QUOTA_RAW)).toEqual({ status: '403', requestId: '20261026ab9d6wuRn81bF' });
+    expect(parseRawError('boom')).toEqual({ status: null, requestId: null });
+  });
+
+  it('a finished reply footer keeps the time visible and reveals copy on hover, Solo style', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': {
+        messages: [msg('m1', 'user', 'hi', 'r1'), msg('m2', 'assistant', 'final answer', 'r1', { elapsed_ms: 15_000 })],
+        has_more: false,
+        next_cursor: null,
+      },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    await screen.findByText('final answer');
+    const reply = container.querySelector('[data-role="assistant"]') as HTMLElement;
+    expect(reply.className).toContain('group/reply');
+    const copy = within(reply).getByRole('button', { name: 'message.copy' });
+    expect(copy.className).toContain('opacity-0');
+    expect(copy.className).toContain('group-hover/reply:opacity-100');
   });
 
   it('the header truncates the employee name first (at most 30%) so the title stays readable', async () => {
@@ -544,7 +637,7 @@ describe('ChatPage', () => {
 });
 
 describe('IssueChatDock', () => {
-  const issue = { id: 'i16', identifier: 'UX-16', title: 'Demo', assignee_type: 'employee', assignee_id: 'e2', project_id: null } as never;
+  const issue = { id: 'i16', identifier: 'UX-16', title: 'Demo', status: 'todo', status_category: 'unstarted', assignee_type: 'employee', assignee_id: 'e2', project_id: null } as never;
 
   function renderDock(drawer = false) {
     return render(
@@ -585,7 +678,10 @@ describe('IssueChatDock', () => {
       'dock.close',
     ]);
     expect(container.querySelector('[data-issue-chat-dock]')?.getAttribute('data-issue-chat-dock')).toBe('docked');
-    expect(container.querySelector('[data-chat-issue-ref="i16"]')?.textContent).toContain('UX-16');
+    const chip = container.querySelector('[data-chat-issue-ref="i16"]') as HTMLElement;
+    expect(chip.textContent).toBe('UX-16'); // 只放状态图标 + 编号，标题在悬停提示里
+    expect(chip.getAttribute('title')).toBe('UX-16 Demo');
+    expect(container.querySelector('[data-issue-chat-dock]')?.className).toContain('bg-[var(--surface)]');
     fireEvent.change(input, { target: { value: 'sum it up' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() =>
@@ -619,6 +715,8 @@ describe('IssueChatDock', () => {
     expect(dock.getAttribute('data-issue-chat-dock')).toBe('drawer');
     expect(dock.className).toContain('absolute');
     expect(dock.className).toContain('w-[min(560px,calc(100%-48px))]');
+    expect(dock.className).toContain('bg-[var(--surface)]'); // 和停靠时同一种实底面板
+    expect(dock.className).toContain('border-l');
     expect(screen.queryByRole('separator')).toBeNull(); // 抽屉不能拖宽
     // 900 = 任务详情最少 480 + 对话 420：到了就停靠，不到就抽屉；任务详情窄于 720 时头部收紧
     expect(issueChatLayout(900, 480)).toEqual({ docked: true, dockMaxWidth: 420, tight: true });

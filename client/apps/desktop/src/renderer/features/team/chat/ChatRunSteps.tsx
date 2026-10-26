@@ -1,6 +1,6 @@
 /**
  * 一轮回复的过程，用 Solo 会话同一个「已工作 Ns ›」工作组（WorkGroupBlock）就地展开（Multica「N steps」）：
- * 运行中是「正在工作…」加最近几步的实时预览，下面一行「<员工头像> 员工名 思考中 · 12s」（已等秒数，照 Multica「Typing · 15s」）；
+ * 运行中是「正在工作…」加最近几步的实时预览，下面一行「<员工头像> 员工名 ⟳ 思考中 · 12s」（14px 次要文字、转圈常在、秒数每秒跳，照 Multica「Typing · 15s」）；
  * 结束后折叠在回复上方，点开才去取这一轮的执行记录；失败的一轮展开后只列步骤，报错只在下面的失败卡片里出现一次。
  * 「完整执行记录」仍可打开执行记录弹窗（筛选、时间轴、复制全部）。
  */
@@ -160,7 +160,8 @@ export function LiveSteps({
   const started = Date.parse(pending.started_at ?? pending.created_at ?? '');
   const [mountedAt] = useState(() => Date.now());
   const queuedAt = Date.parse(pending.created_at ?? pending.started_at ?? '');
-  const waited = useWaitedSeconds(Number.isNaN(queuedAt) ? mountedAt : queuedAt);
+  // 服务端时钟比本机快时 created_at 在「未来」，秒数会一直停在 0：取不晚于打开时的那个
+  const waited = useWaitedSeconds(Number.isNaN(queuedAt) ? mountedAt : Math.min(queuedAt, mountedAt));
   return (
     <div className="flex flex-col gap-2" role="status" aria-label={tc('status.label')}>
       {work.length > 0 && (
@@ -169,16 +170,17 @@ export function LiveSteps({
       {said.map((i) => (
         <ReplyMarkdown key={i.seq} content={i.content ?? ''} />
       ))}
-      <div className="flex min-w-0 items-center gap-1.5 text-13 text-[var(--msg-tool-card-chevron)]">
+      {/* 和 Solo 工作组标题同为 14px 次要文字：转圈一直在，员工名、阶段、实时秒数 */}
+      <div className="flex min-w-0 items-center gap-1.5 text-14 text-[var(--text-secondary)]">
         {name && (
           <>
             <EmployeeAvatar avatar={avatar} name={name} size={18} />
-            <span className="min-w-0 max-w-[200px] truncate font-medium text-[var(--text-secondary)]" title={name}>
+            <span className="min-w-0 max-w-[200px] truncate font-medium text-[var(--text-primary)]" title={name}>
               {name}
             </span>
           </>
         )}
-        {work.length === 0 && <Spinner size={14} />}
+        <Spinner size={14} className="shrink-0 text-[var(--text-secondary)]" />
         <span data-stage={stage} className="shrink-0">
           {tc(`stage.${stage}`)}
           {tool ? ` · ${tc(`tool.${tool}`, { name: toolName })}` : ''}
@@ -187,7 +189,7 @@ export function LiveSteps({
         <span className="shrink-0 tabular-nums" data-waited>
           · {waited}s
         </span>
-        <button type="button" className="ml-1 hover:text-[var(--text-secondary)]" onClick={onDetails}>
+        <button type="button" className="ml-1 shrink-0 text-13 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]" onClick={onDetails}>
           {tc('status.details')}
         </button>
       </div>
@@ -195,7 +197,7 @@ export function LiveSteps({
   );
 }
 
-/** 回复下方：「回复用时 Ns」+ 复制（Multica「Replied in 23s · Copy」）。 */
+/** 回复下方：「回复用时 Ns」+ 复制（Multica「Replied in 23s · Copy」）；复制钮照 Solo 消息操作条，悬停这条回复时才出现。 */
 export function ReplyFooter({ elapsedMs, text }: { elapsedMs: number | null; text: string }) {
   const { t } = useTranslation('teamChat');
   const { t: common } = useTranslation();
@@ -205,15 +207,20 @@ export function ReplyFooter({ elapsedMs, text }: { elapsedMs: number | null; tex
     const h = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(h);
   }, [copied]);
+  const Icon = copied ? Check : Copy;
   return (
-    <div className="flex items-center gap-1 text-12 text-[var(--text-tertiary)]">
-      {elapsedMs != null && <span>{t('message.replied', { duration: formatSessionDuration(elapsedMs, common) })}</span>}
+    <div className="flex h-6 items-center gap-0.5 text-12 text-[var(--settings-section-desc)]">
+      {elapsedMs != null && <span className="mr-1">{t('message.replied', { duration: formatSessionDuration(elapsedMs, common) })}</span>}
       {text && (
         <button
           type="button"
           aria-label={copied ? t('message.copied') : t('message.copy')}
           title={copied ? t('message.copied') : t('message.copy')}
-          className={cn(CHAT_ICON_BUTTON_CLASS, 'h-6 w-6 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]')}
+          className={cn(
+            CHAT_ICON_BUTTON_CLASS,
+            'group/copy h-6 w-6 transition-opacity enabled:hover:bg-[var(--cmd-palette-item-hover)]',
+            copied ? 'opacity-100' : 'opacity-0 focus-visible:opacity-100 group-hover/reply:opacity-100',
+          )}
           onClick={() =>
             void navigator.clipboard
               ?.writeText(text)
@@ -221,7 +228,7 @@ export function ReplyFooter({ elapsedMs, text }: { elapsedMs: number | null; tex
               .catch(() => {})
           }
         >
-          {copied ? <Check size={14} /> : <Copy size={14} />}
+          <Icon size={14} strokeWidth={2} className="text-[var(--cmd-palette-item-meta)] group-hover/copy:text-[var(--msg-assistant-text)]" />
         </button>
       )}
     </div>

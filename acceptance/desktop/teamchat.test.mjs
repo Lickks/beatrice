@@ -5,6 +5,7 @@
 // D-372 任务页「问员工」停靠分栏、任务引用、列表任务图标；D-373 员工能读到引用任务的描述；D-374 员工 pill 换员工、运行行写员工名和秒数。
 // D-381 「问员工」宽视口停靠两栏（属性栏收进「属性」）、窄视口浮成抽屉；D-382 从任务发起的对话标题是「编号 任务标题」；
 // D-383 对话页没选对话时直接是新对话页。
+// D-391 模型类失败的卡片主按钮「换模型分组」；D-392 回复中列表行保留预览、运行行转圈计秒；D-393 「问员工」任务 chip 只写编号、停靠和抽屉同一种底色。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
@@ -517,5 +518,90 @@ test(acc.case('D-383', '对话：没选对话时主区直接是新对话页，�
     await page.getByRole('button', { name: '你能帮我做什么？', exact: true }).waitFor();
     assert.equal(await page.locator('[data-chat-main-empty]').count(), 0, '主区还放着空状态卡片');
     assert.deepEqual(await chatsOf(space), [], '只打开对话页不该建出对话');
+  });
+});
+
+const SETTINGS_FIXES = ['agent_error.model_not_found_or_unavailable', 'agent_error.provider_quota_limit', 'agent_error.provider_auth_or_access'];
+
+test(acc.case('D-391', '对话：模型类失败的卡片主按钮是「换模型分组」，重试降成文字按钮，详情先写中文原因，点了进员工设置'), weekly, async () => {
+  const { space, emp } = await spaceWithEmployee();
+  await api('PATCH', `/team/v1/employees/${emp.id}`, { body: { model: 'acc-no-such-model' } });
+  await startChat(space, emp);
+  await sendText('acc-换模型');
+  const chat = await until(async () => (await chatsOf(space))[0], '发送后服务端没有建出对话');
+  const failed = await until(
+    async () => (await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`)).messages.find((m) => m.failure_reason),
+    '这一轮一直没有失败',
+    300_000,
+  );
+  assert.ok(SETTINGS_FIXES.includes(failed.failure_reason), `lab 没造出模型类错误，实际 ${failed.failure_reason}`);
+
+  const card = page.locator('[data-role="assistant"] [role="alert"]');
+  await card.waitFor({ timeout: 30_000 });
+  const buttons = card.getByRole('button');
+  assert.equal((await buttons.first().textContent()).trim(), '换模型分组', '主按钮不是「换模型分组」');
+  const retry = card.getByRole('button', { name: '重试', exact: true });
+  assert.equal(await retry.locator('svg').count(), 0, '「重试」应是没有图标的次要文字按钮');
+  await press(card.getByRole('button', { name: '错误详情', exact: true }));
+  const detail = (await card.locator('pre').innerText()).trim();
+  assert.match(detail.split('\n')[0], /[一-龥]/, `错误详情第一行不是中文原因：${detail.slice(0, 80)}`);
+  assert.ok(detail.includes(failed.content.trim().split('\n')[0].slice(0, 30)), '错误详情里没有原始报错');
+
+  await press(card.getByRole('button', { name: '换模型分组', exact: true }));
+  await until(async () => page.url().includes(`/team/${space.id}/employees/${emp.id}?tab=settings`), '没有进到这个员工的设置');
+  await until(async () => (await page.getByRole('tab', { name: '设置', exact: true }).getAttribute('aria-selected')) === 'true', '员工详情没有停在「设置」页签');
+});
+
+test(acc.case('D-392', '对话：回复中列表行时间位置写「回复中…」、预览留着；运行行带转圈、秒数在涨'), weekly, async () => {
+  const { space, emp } = await spaceWithEmployee();
+  await startChat(space, emp);
+  await sendText('先运行 `sleep 20` 再只回复 acc-done');
+  const chat = await until(async () => (await chatsOf(space))[0], '发送后服务端没有建出对话');
+  const row = page.locator(`[data-chat-id="${chat.id}"]`);
+  await row.locator('[data-chat-typing]').getByText('回复中…', { exact: true }).waitFor({ timeout: 60_000 });
+  await row.getByText(/^你：先运行 sleep 20/).waitFor();
+
+  const status = page.getByRole('status', { name: '运行状态' });
+  await status.waitFor({ timeout: 60_000 });
+  assert.ok(await status.locator('.animate-spinner').count(), '运行行没有转圈');
+  const seconds = async () => Number((await status.locator('[data-waited]').textContent()).replace(/\D/g, ''));
+  const first = await seconds();
+  await page.waitForTimeout(3_000);
+  if (await status.count()) assert.ok((await seconds()) > first, '运行行的秒数没有在涨');
+});
+
+test(acc.case('D-393', '对话：「问员工」任务 chip 只写编号、悬停看标题；停靠和抽屉同一种不透明底色、有分隔线'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    body: { title: accName('chip'), status: 'backlog', assignee_type: 'employee', assignee_id: emp.id, suppress_run: true },
+  });
+  const look = () =>
+    dock().evaluate((el) => {
+      const s = getComputedStyle(el);
+      const bg = s.backgroundColor;
+      const alpha = bg.includes('/') ? Number(bg.split('/').pop().replace(')', '')) : bg.startsWith('rgba(') ? Number(bg.split(',').pop().replace(')', '')) : 1;
+      return { bg, alpha, border: s.borderLeftWidth };
+    });
+  let docked;
+  await withViewport(1600, 900, async () => {
+    await go(page, `#/team/${space.id}/issues/${issue.id}`);
+    await press(askButton());
+    await dock().waitFor();
+    assert.equal(await dock().getAttribute('data-issue-chat-dock'), 'docked');
+    const chip = dock().locator(`[data-chat-issue-ref="${issue.id}"]`);
+    assert.equal((await chip.innerText()).trim(), issue.identifier, '任务 chip 应只写编号');
+    assert.equal(await chip.getAttribute('title'), `${issue.identifier} ${issue.title}`, '任务 chip 悬停提示不是「编号 标题」');
+    docked = await look();
+    assert.equal(docked.alpha, 1, `停靠分栏底色不是不透明的：${docked.bg}`);
+    assert.equal(docked.border, '1px', '停靠分栏左边没有分隔线');
+    await press(dock().getByRole('button', { name: '关闭', exact: true }));
+  });
+  await withViewport(900, 800, async () => {
+    await go(page, `#/team/${space.id}/issues/${issue.id}`);
+    await press(askButton());
+    await dock().waitFor();
+    assert.equal(await dock().getAttribute('data-issue-chat-dock'), 'drawer');
+    assert.deepEqual(await look(), docked, '抽屉和停靠的面板底色 / 分隔线不一样');
+    await press(dock().getByRole('button', { name: '关闭', exact: true }));
   });
 });

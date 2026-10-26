@@ -162,5 +162,24 @@
   "hideHistory": "收起歷史運行",
   "rawData": "查看原始資料",
   "eventIndex": "第 {{n}} 個事件",
-  "failedTag": "運行失敗"
+  "failedTag": "運行失敗",
+  "failureCause": {
+    "agent_error": {
+      "provider_quota_limit": "模型閘道餘額不足",
+      "provider_auth_or_access": "模型閘道拒絕了這個員工的憑證",
+      "model_not_found_or_unavailable": "模型閘道上沒有這個模型，或它已下線"
+    }
+  },
+  "rawError": "原始報錯：",
+  "fix": {
+    "openSettings": "換模型分組",
+    "copyForAdmin": "複製給管理員",
+    "copied": "已複製，發給管理員即可",
+    "copyFailed": "複製失敗，請展開錯誤詳情手動複製",
+    "reportEmployee": "數位員工：{{name}}",
+    "reportError": "錯誤：{{label}}（{{code}}）",
+    "reportCause": "原因：{{cause}}",
+    "reportRun": "執行 id：{{id}}",
+    "reportRequest": "request id：{{id}}"
+  }
 }

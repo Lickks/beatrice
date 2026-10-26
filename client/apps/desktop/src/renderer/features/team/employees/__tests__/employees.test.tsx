@@ -309,6 +309,19 @@ describe('EmployeesPage', () => {
 });
 
 describe('EmployeeDetailPage', () => {
+  it('opens straight on the settings tab from ?tab=settings (the failure card\'s "switch model group")', async () => {
+    routes({
+      '/team/v1/employees/e1/skills': [],
+      '/team/v1/employees/e1/local-skills': [],
+      '/team/v1/employees/e1': emp({ can_manage: true }),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+    });
+    at('/team/s1/employees/e1?tab=settings');
+    const tab = await screen.findByRole('tab', { name: 'tabs.settings' });
+    expect(tab.getAttribute('aria-selected')).toBe('true');
+  });
+
   it('hides environment and SSH from people who cannot manage it', async () => {
     routes({
       '/team/v1/employees/e1/skills': [],

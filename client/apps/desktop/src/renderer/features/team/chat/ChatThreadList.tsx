@@ -1,6 +1,7 @@
 /**
  * 对话列表（照 Multica chat-thread-list + new-chat-button）：置顶 / 最近两组，已归档收在底部入口里单独一屏；
- * 每行两行：标题 + 时间（在任务页「问员工」发起的对话标题前有任务小图标），最后一条消息预览（在跑时换成转圈「回复中…」），未读圆点；
+ * 每行两行：标题 + 时间（在跑时时间的位置换成转圈「回复中…」；在任务页「问员工」发起的对话标题前有任务小图标），
+ * 最后一条消息预览（在跑时也留着），未读圆点；
  * 选中行和侧栏选中项一样加深底色，左边一条强调色竖条；
  * 悬停「…」菜单（ChatActionsMenu）：置顶、重命名、归档 / 取消归档、删除；菜单开着时行保持悬停底色，只显示「…」不显示时间。
  * 列表头「对话」标题右边紧跟「新建对话 +」；列表单独占满窗口时标题行右侧给窗口控制区让位。
@@ -142,12 +143,9 @@ export function ChatThreadList({
     const title = chat.title || t('untitled');
     const unread = chat.has_unread && chat.id !== activeId;
     const last = chat.last_message;
-    const preview = running.has(chat.id) ? (
-      <span className="flex min-w-0 items-center gap-1 text-[var(--diff-add-fg)]" data-chat-typing>
-        <Spinner size={11} />
-        <span className="truncate">{t('list.typing')}</span>
-      </span>
-    ) : last?.failure_reason ? (
+    const typing = running.has(chat.id);
+    // 在跑时预览照旧留着最后一条消息，「回复中…」放在时间的位置（照 Multica 列表：预览和状态同时看得到）
+    const preview = last?.failure_reason && !typing ? (
       <span className="block truncate text-[var(--error-fg)]">{t('list.failed')}</span>
     ) : (
       <span className={cn('block truncate', unread ? 'text-[var(--text-secondary)]' : 'text-[var(--text-tertiary)]')}>
@@ -191,9 +189,19 @@ export function ChatThreadList({
               </span>
             )}
             {chat.pinned && !archived && <Pin size={11} className="shrink-0 text-[var(--text-tertiary)]" aria-label={t('list.pinned')} />}
-            <span className="shrink-0 text-11 text-[var(--text-tertiary)] group-focus-within:invisible group-hover:invisible group-has-[[aria-expanded=true]]:invisible">
-              {formatChatTime(last?.created_at ?? chat.updated_at, i18n.language)}
-            </span>
+            {typing ? (
+              <span
+                className="flex shrink-0 items-center gap-1 text-11 text-[var(--diff-add-fg)] group-focus-within:invisible group-hover:invisible group-has-[[aria-expanded=true]]:invisible"
+                data-chat-typing
+              >
+                <Spinner size={11} />
+                {t('list.typing')}
+              </span>
+            ) : (
+              <span className="shrink-0 text-11 text-[var(--text-tertiary)] group-focus-within:invisible group-hover:invisible group-has-[[aria-expanded=true]]:invisible">
+                {formatChatTime(last?.created_at ?? chat.updated_at, i18n.language)}
+              </span>
+            )}
           </div>
           <div className="mt-0.5 flex items-center gap-1.5 text-xs">
             <div className="min-w-0 flex-1">{preview}</div>

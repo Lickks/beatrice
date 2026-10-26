@@ -1,0 +1,150 @@
+/**
+ * 运行失败卡片：任务页标题下、对话里失败的一轮、「问员工」分栏共用（和 Solo 输入框上方的错误卡片同一个 ErrorNotice）。
+ * 原因人话 + 处理建议；「错误详情」里先一句中文原因（如「模型网关余额不足（403）」），原始报错收在下面。
+ * 额度不足、模型不可用、凭证被拒这类重试也没用的错误，主按钮按权限给：能改这个员工的人「换模型分组」（打开员工设置），
+ * 不能改的「复制给管理员」（员工名、原因码、运行 id、request id）；「重试」降成次要文字按钮。其余错误照常是「重试」。
+ */
+import { Copy, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { useEffect, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
+
+import { Button } from '@/components/ui/button';
+import { ErrorNotice } from '@/components/ui/error-notice';
+import { toast } from '@/lib/toast';
+
+import { employeeApi } from '../../employees/types';
+import { teamPath, useTeamSpaceId } from '../../nav';
+
+/** 失败原因的人话 + 处理建议 + 原因码（agent_error.xxx 只露出 xxx）；任务页和对话的失败卡片同一套文案 */
+export function useFailure() {
+  const { t } = useTranslation('teamRuns');
+  return (reason: string | null) => {
+    const code = reason ?? 'agent_error.unknown';
+    return {
+      code: code.replace(/^agent_error\./, ''),
+      label: t(`failure.${code}`, { defaultValue: code }),
+      hint: t(`failureHint.${code}`, { defaultValue: '' }),
+    };
+  };
+}
+
+/** 重试也没用、要改员工模型设置或找管理员的原因码 */
+const NEEDS_SETTINGS = new Set(['provider_quota_limit', 'model_not_found_or_unavailable', 'provider_auth_or_access']);
+
+/** 报错原文里的 HTTP 状态码（「API Error: 403 …」）和 request id */
+export function parseRawError(raw: string | null | undefined): { status: string | null; requestId: string | null } {
+  const text = raw ?? '';
+  return {
+    status: /\b([45]\d{2})\b/.exec(text)?.[1] ?? null,
+    requestId: /request[\s_-]*id["'\s:=]*([\w-]{6,})/i.exec(text)?.[1] ?? null,
+  };
+}
+
+type Props = Omit<ComponentPropsWithoutRef<'div'>, 'children'> & {
+  reason: string | null;
+  raw?: string | null;
+  runId?: string | null;
+  employee: { id: string; name: string };
+  /** 能不能改这个员工；不知道时（任务页）需要时再去取 */
+  canManage?: boolean;
+  /** 标题行，默认是原因人话 */
+  message?: ReactNode;
+  /** 建议行，默认是处理建议 */
+  description?: ReactNode;
+  /** 主按钮之后、重试之前的按钮（任务页的「查看记录」） */
+  extraActions?: ReactNode;
+  onRetry?: () => void;
+};
+
+export function RunFailureNotice({ reason, raw, runId, employee, canManage, message, description, extraActions, onRetry, ...rest }: Props) {
+  const { t } = useTranslation('teamRuns');
+  const f = useFailure()(reason);
+  const key = reason ?? 'agent_error.unknown';
+  const needsSettings = NEEDS_SETTINGS.has(f.code);
+  const [manage, setManage] = useState(canManage);
+
+  useEffect(() => {
+    setManage(canManage);
+    if (canManage !== undefined || !needsSettings) return;
+    let live = true;
+    employeeApi
+      .get(employee.id)
+      .then((e) => live && setManage(Boolean(e.can_manage)))
+      .catch(() => live && setManage(false));
+    return () => {
+      live = false;
+    };
+  }, [canManage, needsSettings, employee.id]);
+
+  const { status, requestId } = parseRawError(raw);
+  const causeText = t(`failureCause.${key}`, { defaultValue: '' });
+  const cause = causeText && status ? `${causeText}（${status}）` : causeText;
+  const details = raw ? (cause ? `${cause}\n\n${t('rawError')}\n${raw}` : raw) : undefined;
+
+  const copyForAdmin = () => {
+    const lines = [
+      t('fix.reportEmployee', { name: employee.name }),
+      t('fix.reportError', { label: f.label, code: f.code }),
+      cause && t('fix.reportCause', { cause }),
+      runId && t('fix.reportRun', { id: runId }),
+      requestId && t('fix.reportRequest', { id: requestId }),
+    ].filter(Boolean);
+    void navigator.clipboard
+      ?.writeText(lines.join('\n'))
+      .then(() => toast.success(t('fix.copied')))
+      .catch(() => toast.error(t('fix.copyFailed')));
+  };
+
+  const primary =
+    !needsSettings || manage === undefined ? null : manage ? (
+      <OpenSettingsButton employeeId={employee.id} />
+    ) : (
+      <Button size="sm" compact variant="cta" onClick={copyForAdmin}>
+        <Copy size={12} />
+        {t('fix.copyForAdmin')}
+      </Button>
+    );
+
+  return (
+    <ErrorNotice
+      role="alert"
+      data-failure-fix={needsSettings ? (manage === undefined ? 'pending' : manage ? 'settings' : 'copy') : 'retry'}
+      {...rest}
+      message={message ?? <span title={f.code}>{f.label}</span>}
+      description={description ?? (f.hint || undefined)}
+      details={details}
+      actions={
+        <>
+          {primary}
+          {extraActions}
+          {onRetry &&
+            (needsSettings ? (
+              // 重试多半还是同样失败：降成次要文字按钮
+              <button type="button" className="px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline" onClick={onRetry}>
+                {t('retry')}
+              </button>
+            ) : (
+              <Button size="sm" compact tone="quiet" onClick={onRetry}>
+                <RotateCcw size={12} />
+                {t('retry')}
+              </Button>
+            ))}
+        </>
+      }
+    />
+  );
+}
+
+/** 「换模型分组」：打开这个员工的设置页签（引擎 / 模型在那里改） */
+function OpenSettingsButton({ employeeId }: { employeeId: string }) {
+  const { t } = useTranslation('teamRuns');
+  const spaceId = useTeamSpaceId();
+  const navigate = useNavigate();
+  return (
+    <Button size="sm" compact variant="cta" onClick={() => navigate(`${teamPath(spaceId, `employees/${employeeId}`)}?tab=settings`)}>
+      <SlidersHorizontal size={12} />
+      {t('fix.openSettings')}
+    </Button>
+  );
+}

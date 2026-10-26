@@ -162,5 +162,24 @@
   "hideHistory": "收起历史运行",
   "rawData": "查看原始数据",
   "eventIndex": "第 {{n}} 个事件",
-  "failedTag": "运行失败"
+  "failedTag": "运行失败",
+  "failureCause": {
+    "agent_error": {
+      "provider_quota_limit": "模型网关余额不足",
+      "provider_auth_or_access": "模型网关拒绝了这个员工的凭证",
+      "model_not_found_or_unavailable": "模型网关上没有这个模型，或它已下线"
+    }
+  },
+  "rawError": "原始报错：",
+  "fix": {
+    "openSettings": "换模型分组",
+    "copyForAdmin": "复制给管理员",
+    "copied": "已复制，发给管理员即可",
+    "copyFailed": "复制失败，请展开错误详情手动复制",
+    "reportEmployee": "数字员工：{{name}}",
+    "reportError": "错误：{{label}}（{{code}}）",
+    "reportCause": "原因：{{cause}}",
+    "reportRun": "运行 id：{{id}}",
+    "reportRequest": "request id：{{id}}"
+  }
 }

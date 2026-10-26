@@ -5,17 +5,17 @@
  * 还没发过消息时照 Solo 新会话：头像和说明、居中的输入框、下面一列开场建议，点了只填进输入框。
  * 停止一轮还没产出内容的运行，那条消息回到输入框（Multica draft restore）。
  * 第一条消息前输入框右下的员工 pill 能换员工；带着任务问员工时第一条消息开头带上任务引用，气泡里画成任务 chip。
- * 失败的一轮是和任务页失败卡片同一个 ErrorNotice：原因人话 + 处理建议，报错原文收在「错误详情」里；最后一条失败时带「重试」。
+ * 失败的一轮是和任务页同一张失败卡片（RunFailureNotice）：原因人话 + 处理建议，报错原文收在「错误详情」里；最后一条失败时带「重试」，
+ * 额度 / 模型这类重试没用的错误主按钮换成「换模型分组」（能改这个员工时）或「复制给管理员」。
  * 对话页和任务页「问员工」分栏都用它。分栏（dock）里头部只有「新对话」、标题（单行省略）和右侧的「在对话页打开 / 关闭」，
  * 员工只在输入框的 pill 里出现（不带引擎名）。窄头部先截员工名（最多 30%），标题优先完整。
  */
-import { ArrowLeft, Bot, MessageSquareText, MoreHorizontal, Pencil, RotateCcw, X } from 'lucide-react';
+import { ArrowLeft, Bot, MessageSquareText, MoreHorizontal, Pencil, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
-import { ErrorNotice } from '@/components/ui/error-notice';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -25,7 +25,8 @@ import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { TeamEmployee } from '../employees/types';
 import { AttachmentCards, type UploadedBlob } from '../issues/attachments';
-import { RunTranscriptDialog, useFailure } from '../issues/detail/ExecutionLog';
+import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
+import { RunFailureNotice, useFailure } from '../issues/detail/RunFailureNotice';
 import type { TeamRun, TeamRunMessage } from '../issues/types';
 import { ChatComposer } from './ChatComposer';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
@@ -45,16 +46,18 @@ import { usableEmployees } from './useChatData';
 
 function MessageBubble({
   m,
+  who,
   onDetails,
   onRetry,
 }: {
   m: ChatMessage;
+  /** 回这条的数字员工：失败卡片按能不能改它给「换模型分组」或「复制给管理员」 */
+  who?: { id: string; name: string; canManage: boolean };
   onDetails: (runId: string) => void;
   /** 最后一条是失败回复、没有在跑的一轮时给：重跑这一轮 */
   onRetry?: () => void;
 }) {
   const { t } = useTranslation('teamChat');
-  const { t: tRuns } = useTranslation('teamRuns');
   const failure = useFailure();
   if (m.role === 'user') {
     // Solo 的用户气泡：实底卡片、细边框、12px 圆角、15px 正文；开头的任务引用画成气泡上方的任务 chip
@@ -79,29 +82,24 @@ function MessageBubble({
   const stopped = m.content === 'Stopped.';
   const f = failed ? failure(m.failure_reason) : null;
   return (
-    <div className="flex min-w-0 flex-col gap-2" data-message-id={m.id} data-role="assistant">
+    <div className="group/reply flex min-w-0 flex-col gap-2" data-message-id={m.id} data-role="assistant">
       {m.run_id && (
         <ReplySteps runId={m.run_id} durationMs={m.elapsed_ms ?? undefined} reply={m.content} failed={failed} onDetails={onDetails} />
       )}
       {f ? (
-        <ErrorNotice
-          role="alert"
+        <RunFailureNotice
           data-chat-failure={m.failure_reason}
+          reason={m.failure_reason}
+          raw={m.content}
+          runId={m.run_id}
+          employee={{ id: who?.id ?? '', name: who?.name ?? '' }}
+          canManage={who?.canManage ?? false}
           message={
             <span title={f.code}>
               {t('failure.generic')} · {f.label}
             </span>
           }
-          description={f.hint || undefined}
-          details={m.content || undefined}
-          actions={
-            onRetry && (
-              <Button size="sm" compact tone="quiet" onClick={onRetry}>
-                <RotateCcw size={12} />
-                {tRuns('retry')}
-              </Button>
-            )
-          }
+          onRetry={onRetry}
         />
       ) : stopped ? (
         <p className="text-13 text-[var(--text-tertiary)]">{t('message.stopped')}</p>
@@ -539,6 +537,7 @@ export function ChatWindow({
                 <MessageBubble
                   key={m.id}
                   m={m}
+                  who={empId ? { id: empId, name, canManage: Boolean(employee?.can_manage) } : undefined}
                   onDetails={openDetails}
                   onRetry={
                     i === messages.length - 1 && m.failure_reason && m.run_id && !headRun && !blocked

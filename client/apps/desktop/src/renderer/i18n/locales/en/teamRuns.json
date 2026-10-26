@@ -162,5 +162,24 @@
   "hideHistory": "Hide past runs",
   "rawData": "Raw data",
   "eventIndex": "Event {{n}}",
-  "failedTag": "Run failed"
+  "failedTag": "Run failed",
+  "failureCause": {
+    "agent_error": {
+      "provider_quota_limit": "The model gateway is out of balance",
+      "provider_auth_or_access": "The model gateway rejected this employee's credentials",
+      "model_not_found_or_unavailable": "The model gateway doesn't have this model, or it was retired"
+    }
+  },
+  "rawError": "Raw error:",
+  "fix": {
+    "openSettings": "Switch model group",
+    "copyForAdmin": "Copy for admin",
+    "copied": "Copied — send it to your admin",
+    "copyFailed": "Couldn't copy. Expand the error details and copy them manually",
+    "reportEmployee": "Employee: {{name}}",
+    "reportError": "Error: {{label}} ({{code}})",
+    "reportCause": "Cause: {{cause}}",
+    "reportRun": "Run id: {{id}}",
+    "reportRequest": "Request id: {{id}}"
+  }
 }
