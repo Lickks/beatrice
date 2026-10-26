@@ -310,6 +310,7 @@
     "retrySucceeded": "重試成功",
     "retryFailedAgain": "重試又失敗了：{{reason}}",
     "failedInARow": "連續 {{count}} 次運行失敗",
+    "failedShort": "失敗 {{count}} 次",
     "noProject": "未關聯",
     "fix": {
       "repo": "去項目改倉庫地址",

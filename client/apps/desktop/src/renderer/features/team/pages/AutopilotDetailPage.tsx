@@ -1,7 +1,8 @@
 /**
  * 自动化详情（照 Multica autopilot-detail-page）：标题行「自动化 › 名称」+ 启用开关 + 带颜色的状态（启用绿、已暂停黄），
  * 上次运行失败时再挂黄色「最近一次运行失败」（重试后又失败写「连续 N 次运行失败」），点了滚到运行历史并展开那一行；
- * 右侧描边「编辑」和深色「立即运行」。窄窗口（< 1100）两个按钮和失败标签只留图标（名字在 aria-label 和悬停提示里），宽度让给标题。
+ * 右侧描边「编辑」和深色「立即运行」。窄窗口（< 1100）「编辑」只留图标、失败标签缩成「失败 N 次」（全称在 aria-label 和
+ * 悬停提示里），宽度让给标题；「立即运行」照 Multica 一直带文字。
  * 下面每个分区都是「13px 加粗标题 + 和触发器同款的卡片」：属性（两列，数字员工代建的写「X（代 Y 创建）」；执行者、关联项目
  * 可点，去数字员工 / 小队、项目详情，没关联写「未关联」）、
  * Runbook（标题字号封顶）、触发器、运行历史（空时卡片里一行灰字；时间取最近一次尝试；原因用任务页同一套失败文案、
@@ -276,6 +277,7 @@ export function AutopilotDetailPage() {
   const pendingRetry = Object.keys(retrying).length > 0;
   const streak = failureStreak(history);
   const failedLabel = streak >= 2 ? t('detail.failedInARow', { count: streak }) : t('detail.lastRunFailed');
+  const failedShort = t('detail.failedShort', { count: Math.max(streak, 1) });
   const retry = async (r: AutopilotRun) => {
     // attempts 没带回来（旧控制面）就不追结果，只发重试
     if (r.attempts) setRetrying((m) => ({ ...m, [r.id]: { at: new Date().toISOString(), attempts: r.attempts!.length } }));
@@ -333,8 +335,8 @@ export function AutopilotDetailPage() {
               <button type="button" style={WINDOW_NO_DRAG_STYLE} onClick={showLatestFailure}
                 aria-label={narrow ? failedLabel : undefined}
                 className={cn('inline-flex shrink-0 items-center gap-1 rounded-full py-0.5 text-12 font-medium text-[var(--warning-accent)] hover:brightness-95',
-                  'bg-[color-mix(in_srgb,var(--warning-accent)_16%,transparent)]', narrow ? 'px-1.5' : 'px-2')}>
-                <AlertTriangle size={12} />{!narrow && failedLabel}
+                  'bg-[color-mix(in_srgb,var(--warning-accent)_16%,transparent)] px-2')}>
+                <AlertTriangle size={12} />{narrow ? failedShort : failedLabel}
               </button>
             </Tip>
           )}
@@ -349,12 +351,9 @@ export function AutopilotDetailPage() {
               <Pencil className="h-3.5 w-3.5" />{!narrow && t('detail.edit')}
             </Button>
           </Tip>
-          <Tip text={narrow ? t('detail.runNow') : null}>
-            <Button size="md" variant="cta" compact disabled={busy || ap.status !== 'active'} onClick={() => void runNow()}
-              aria-label={narrow ? t('detail.runNow') : undefined}>
-              <Play className="h-3.5 w-3.5" />{!narrow && t('detail.runNow')}
-            </Button>
-          </Tip>
+          <Button size="md" variant="cta" compact disabled={busy || ap.status !== 'active'} onClick={() => void runNow()}>
+            <Play className="h-3.5 w-3.5" />{t('detail.runNow')}
+          </Button>
         </>
       ) : undefined}
     >

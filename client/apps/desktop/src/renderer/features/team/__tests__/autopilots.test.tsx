@@ -402,14 +402,13 @@ describe('AutopilotDetailPage run history', () => {
     expect(screen.getByText('environment_prepare_failed')).toBeTruthy();
   });
 
-  it('only keeps icons for edit / run now / last failure on a narrow window, names intact', async () => {
+  it('on a narrow window keeps edit as an icon, shortens the failure tag and keeps the run now text', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
     serve({ '/team/v1/autopilots/a1': autopilot({ last_run_status: 'failed' }), '/team/v1/autopilots/a1/runs': [failed] });
     renderDetail();
-    for (const name of ['detail.edit', 'detail.runNow', 'detail.lastRunFailed']) {
-      const button = await screen.findByRole('button', { name });
-      expect(button.textContent).toBe('');
-    }
+    expect((await screen.findByRole('button', { name: 'detail.edit' })).textContent).toBe('');
+    expect(screen.getByRole('button', { name: 'detail.lastRunFailed' }).textContent).toBe('detail.failedShort');
+    expect(screen.getByRole('button', { name: 'detail.runNow' }).textContent).toBe('detail.runNow');
   });
 
   it('shows a retry as running right away, then the new failure with every attempt and the streak', async () => {

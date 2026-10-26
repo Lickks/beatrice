@@ -501,7 +501,7 @@ test(acc.case('D-386', '失败行先给中文结论、原始报错收在「错�
   await seen(history.getByText('工作环境准备失败', { exact: true }), '重试又失败后这一行没有中文结论');
 });
 
-// D-394 窄窗口详情顶栏只留图标、列表失败写在名称下、上次运行的应用内提示、删除确认文案；D-395 重试结果回到运行历史（每周档）；
+// D-394 窄窗口详情顶栏「编辑」只留图标、失败标签缩短、列表失败写在名称下、上次运行的应用内提示、删除确认文案；D-395 重试结果回到运行历史（每周档）；
 // D-396 新建弹窗右栏小标题吸顶、「接下来」两列。
 
 /** 建一条上次运行失败（立即运行后马上停掉）的「仅运行」自动化 */
@@ -520,7 +520,7 @@ async function failedRunOnly(token, space, emp, title) {
   return ap;
 }
 
-test(acc.case('D-394', '窄窗口详情顶栏只留图标、标题露出 12 个字，列表失败写在名称下，上次运行用应用内提示，删除确认说清去向'), async () => {
+test(acc.case('D-394', '窄窗口详情顶栏「编辑」只留图标、失败标签写「失败 N 次」、「立即运行」带字，标题露出 12 个字，列表失败写在名称下，上次运行用应用内提示，删除确认说清去向'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const ap = await failedRunOnly(me.token, space, emp, `${accName('ap')}-窄窗口标题要看得清`);
@@ -536,11 +536,13 @@ test(acc.case('D-394', '窄窗口详情顶栏只留图标、标题露出 12 个�
     await until(async () => (await hash()).endsWith(`/autopilots/${ap.id}`), '点这一行没有进到详情');
 
     const h1 = page.getByRole('heading', { level: 1 });
-    for (const button of [page.getByRole('button', { name: '编辑', exact: true }),
-      page.getByRole('button', { name: '立即运行', exact: true }), h1.getByRole('button', { name: '最近一次运行失败', exact: true })]) {
-      await button.waitFor();
-      assert.equal((await button.innerText()).trim(), '', `窄窗口顶栏按钮还带文字：${await button.innerText()}`);
-    }
+    const edit = page.getByRole('button', { name: '编辑', exact: true });
+    await edit.waitFor();
+    assert.equal((await edit.innerText()).trim(), '', `窄窗口「编辑」还带文字：${await edit.innerText()}`);
+    const runNow = page.getByRole('button', { name: '立即运行', exact: true });
+    assert.equal((await runNow.innerText()).trim(), '立即运行', `窄窗口「立即运行」没有文字：${await runNow.innerText()}`);
+    const failedTag = h1.getByRole('button', { name: '最近一次运行失败', exact: true });
+    assert.equal((await failedTag.innerText()).trim(), '失败 1 次', `窄窗口失败标签不是「失败 1 次」：${await failedTag.innerText()}`);
     const title = h1.getByText(ap.title, { exact: true });
     const fits = await title.evaluate((el) => {
       const range = document.createRange();

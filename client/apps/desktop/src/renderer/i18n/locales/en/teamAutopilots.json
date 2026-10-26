@@ -310,6 +310,7 @@
     "retrySucceeded": "Retry succeeded",
     "retryFailedAgain": "Retry failed again: {{reason}}",
     "failedInARow": "Failed {{count}} times in a row",
+    "failedShort": "Failed {{count}}×",
     "noProject": "None",
     "fix": {
       "repo": "Fix repo URL in project",
