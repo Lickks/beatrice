@@ -284,20 +284,30 @@ export async function sidebarStatus(page, label) {
   throw lastError;
 }
 
+/** 右侧栏外框的宽度。量外框不量页签行：收起后里面的内容仍按展开宽排版、只是被外框裁掉。 */
+export const rightPanelWidth = (page) => page.evaluate(() =>
+  document.querySelector('[data-panel-drag-root="right-tabs"]')?.getBoundingClientRect().width ?? 0);
+
 /** 展开右侧栏（会话页右上角「展开」）。切会话后右侧栏会按该会话记住的开关状态收起 / 展开一次
  * （新会话默认收起），先等它定下来再判断。 */
 export async function expandRightPanel(page) {
-  const width = () => page.evaluate(() => document.querySelector('[data-testid="right-sidebar-tab-bar"]')?.getBoundingClientRect().width ?? 0);
   let prev = -1;
   for (let i = 0; i < 10; i += 1) {
-    const w = await width();
+    const w = await rightPanelWidth(page);
     if (w === prev) break;
     prev = w;
     await page.waitForTimeout(400);
   }
   if (prev < 100) await press(page.locator('button[aria-label="展开"]').first());
-  await page.waitForFunction(() => (document.querySelector('[data-testid="right-sidebar-tab-bar"]')?.getBoundingClientRect().width ?? 0) > 200);
+  await page.waitForFunction(() => (document.querySelector('[data-panel-drag-root="right-tabs"]')?.getBoundingClientRect().width ?? 0) > 200);
   await page.waitForTimeout(300); // 展开有 250ms 动画
+}
+
+/** 收起右侧栏（会话页右上角「收起」），等外框收到 0。 */
+export async function collapseRightPanel(page) {
+  if ((await rightPanelWidth(page)) > 0) await press(page.locator('button[aria-label="收起"][aria-expanded="true"]').first());
+  await page.waitForFunction(() => (document.querySelector('[data-panel-drag-root="right-tabs"]')?.getBoundingClientRect().width ?? 0) < 1);
+  await page.waitForTimeout(300); // 收起有 250ms 动画
 }
 
 /** 打开右侧栏的某个页签（'审查' | '文件' | ...）：已有就点它，没有就从「添加标签」菜单开。 */

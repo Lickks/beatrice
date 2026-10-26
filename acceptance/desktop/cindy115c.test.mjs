@@ -1,18 +1,21 @@
 // 上游 v0.1.108-beta..9e244c9ad 第二轮（C 档）接入：D-117 富组件回答 [双][A]、D-118 MCP 交互卡片 [A]、
 // D-120 设置「外观」栏目 [A]、D-121 取文件可取消 [A]、D-122 归档绑了自动化的任务 [A]、D-123 对话分组右键菜单 [A]、
 // D-124 右栏页签单独弹成窗口 [A]、D-125 工具结果图片 [双][A]。D-119 走不了端到端，只在清单里。
+// D-452 右栏收起时内置浏览器截图 [双][A]。
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   APP_CHECKOUT, acc, accName, after, afterEach, app, automationCell, before, chooseEngine, chooseModel, choosePermission,
-  closeMenus, currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fileRow, go, newSession,
-  node, openNewDraftForProject, openRightPanel, press, sendChatMessage, serveHtml, sessionRow, sidebarStatus, test,
-  waitSessionIdle,
+  closeMenus, collapseRightPanel, currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, fileRow, go,
+  newSession, node, openNewDraftForProject, openRightPanel, press, rightPanelWidth, sendChatMessage, serveHtml, sessionRow,
+  sidebarStatus, test, waitSessionIdle,
 } from './desktop.mjs';
 
 const FAST_MODEL = 'glm-5.3-flash';
+/** lab 网关的 Claude 通道上能出字、能看图的另一个模型（deepseek-flash 不出字）。 */
+const CLAUDE_VISION_MODEL = 'gpt-5.6-terra';
 const TOOLS = '#/settings?tab=builtin-tools';
 const slow = { timeout: 360_000 };
 let page;
@@ -68,10 +71,11 @@ async function waitTurnDone(id, timeout = 180_000) {
   await waitSessionIdle(page, id, timeout);
 }
 
-async function startSession(engine, text, { permission = '完全访问' } = {}) {
+async function startSession(engine, text, { permission = '完全访问', model } = {}) {
   await openNewDraftForProject(page, WS);
   await chooseEngine(page, engine);
-  if (engine === 'Claude') await chooseModel(page, FAST_MODEL);
+  if (model) await chooseModel(page, model);
+  else if (engine === 'Claude') await chooseModel(page, FAST_MODEL);
   await choosePermission(page, permission);
   await sendChatMessage(page, text);
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
@@ -399,7 +403,7 @@ for (const engine of ['Claude', 'Codex']) {
         const id = await startSession(engine,
           `请用 beatrice_browser 的 browser 工具：先 action=open 打开网址 ${site.url}，再用 action=focus 把这个页签切到前台，`
           + '然后 action=screenshot（targetId 用 open 返回的那个）截一张图。截完只回复 DONE。');
-        // 内置浏览器的页签画在右栏里：右栏收起时 webview 是 0×0，截到的是空图。
+        // 展开着右栏验；右栏收起时的截图由 D-452 验。
         await expandRightPanel(page);
         await waitTurnDone(id, 240_000);
         // 这一轮跑完后工具步骤收进「已工作」折叠，点开看工作详情。
@@ -408,6 +412,49 @@ for (const engine of ['Claude', 'Codex']) {
         await image.waitFor({ timeout: 30_000 });
         // 改前工作详情里只有工具返回的文字，没有图。
         await page.waitForFunction((el) => el.complete && el.naturalWidth > 0, await image.elementHandle(), { timeout: 30_000 });
+      });
+    } finally {
+      await site.close();
+    }
+  });
+}
+
+// ── D-452 右栏收起时内置浏览器截图 ───────────────────────────────────────────
+
+/** 只把 6 位数字画在 canvas 上：页面文字和 DOM 里都没有这串数字，只有截图里看得到。用大号等宽字（七段笔画模型会把 0 认成 2）。
+ * ponytail: 页面源码里有偏移过的字符码，模型硬解码源码也能读出来；够挡住「看不到图就瞎猜」，挡不住刻意解码。 */
+function canvasCodeHtml(code) {
+  const shifted = [...code].map((d) => d.charCodeAt(0) + 7).join(',');
+  return '<body style=margin:0;background:white><canvas id=c width=640 height=200></canvas><script>'
+    + "var g=c.getContext('2d');g.fillStyle='black';g.font='bold 120px monospace';"
+    + `g.fillText([${shifted}].map(function(x){return String.fromCharCode(x-7)}).join(''),30,150)`
+    + '</script></body>';
+}
+
+const stableReply = () => stream().locator(':scope > :not([data-message-placeholder])').last();
+
+for (const engine of ['Claude', 'Codex']) {
+  test(acc.case('D-452', `右栏收起后让 agent 截内置浏览器里的页面 → 说出的暗号正确，右栏仍是收起的（${engine}）`), slow, async () => {
+    const code = String(100000 + Math.floor(Math.random() * 900000));
+    const site = await serveHtml(canvasCodeHtml(code));
+    try {
+      // 右栏开合按会话记，会话在 afterEach 里删掉，右栏状态随之消失；浏览器后端由 withEmbeddedBrowser 放回。
+      await withEmbeddedBrowser(async () => {
+        const id = await startSession(engine,
+          `请用 beatrice_browser 的 browser 工具 action=open 打开这个网址：${site.url}。打开后只回复 DONE，这一轮不要截图、不要做别的。`,
+          { model: engine === 'Claude' ? CLAUDE_VISION_MODEL : undefined });
+        await waitTurnDone(id, 240_000);
+        // agent 开页签时右栏会自动展开；像用户一样把它收起来，再让 agent 截图。
+        await collapseRightPanel(page);
+        await sendChatMessage(page,
+          '请用 beatrice_browser 的 browser 工具 action=screenshot 截一张刚才打开的那个页签（targetId 用上一轮 open 返回的那个）。'
+          + '不要 open、focus、navigate，也不要用 snapshot、evaluate、extract，不要分析网址或页面源码。'
+          + '页面上画着一串 6 位数字，只能看截图来读，读出后只回复这 6 位数字。');
+        await waitTurnDone(id, 240_000);
+        const reply = (await stableReply().innerText()).trim();
+        // 改前右栏收起时 webview 是 0×0，截到空图，agent 说不出暗号。
+        assert.ok(reply.includes(code), `agent 应从截图里读出 ${code}，实际回复：${reply.slice(0, 200)}`);
+        assert.ok((await rightPanelWidth(page)) < 1, '截图不应把收起的右栏展开');
       });
     } finally {
       await site.close();

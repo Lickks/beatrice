@@ -267,7 +267,7 @@ for (const engine of ['Claude', 'Codex']) {
           + '页面上画着一串 6 位数字，只能看截图来读，不要用 snapshot、evaluate、extract，也不要分析网址或页面源码。'
           + `读出后只回复这 6 位数字。网址：${site.url}`,
           { model: engine === 'Claude' ? CLAUDE_OTHER_MODEL : undefined });
-        // 内置浏览器的页签画在右栏里：右栏收起时 webview 是 0×0，截到的是空图。
+        // 展开着右栏验；右栏收起时的截图由 D-452 验。
         await expandRightPanel(page);
         await waitTurnDone(id, 240_000);
         const reply = (await lastItem().innerText()).trim();
