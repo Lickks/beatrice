@@ -372,3 +372,125 @@ test(acc.case('D-376', '运行历史的失败原因用任务页同一套文案�
   assert.equal(await reason.getAttribute('title'), failed.failure_reason, '悬停里不是原始报错');
   assert.ok(!(await history.innerText()).includes('fatal:'), '运行历史还直接显示 git 原始报错');
 });
+
+// D-385 列表「上次运行」状态点、失败跳详情、详情「最近一次运行失败」与失败行展开；空空间页头按钮、执行者下拉同宽、模板两栏。
+// D-386 失败行的「错误详情」与「重试」（每周档：要等真实的克隆失败）。
+
+/** 元素是否整个落在视口里 */
+const inView = (locator) => locator.evaluate((el) => {
+  const r = el.getBoundingClientRect();
+  return r.top >= 0 && r.top < window.innerHeight;
+});
+
+test(acc.case('D-385', '自动化列表「上次运行」带状态点，失败点进详情有「最近一次运行失败」、失败行可展开；空空间页头有新建按钮，执行者下拉同宽，模板两栏'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+
+  await go(page, `#/team/${space.id}/autopilots`);
+  await page.getByText('还没有自动化', { exact: true }).waitFor();
+  await press(page.getByRole('button', { name: '新建自动化', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '新建自动化' });
+  const assignee = dialog.getByRole('button', { name: '执行者', exact: true });
+  await press(assignee);
+  const pickerBox = await page.getByRole('listbox', { name: '执行者' }).locator('..').boundingBox();
+  const triggerBox = await assignee.boundingBox();
+  assert.ok(Math.abs(pickerBox.width - triggerBox.width) <= 2, `执行者下拉 ${pickerBox.width}px，触发框 ${triggerBox.width}px`);
+  await page.keyboard.press('Escape');
+  await page.getByRole('listbox', { name: '执行者' }).waitFor({ state: 'detached' });
+  await press(dialog.getByRole('radio', { name: '模板', exact: true }));
+  const tops = new Set();
+  for (const title of TEMPLATE_TITLES) {
+    const box = await dialog.getByRole('button').filter({ hasText: title }).boundingBox();
+    tops.add(Math.round(box.y));
+  }
+  assert.equal(tops.size, 3, `模板卡片没有排成两栏三行：${[...tops].join(',')}`);
+  await press(dialog.getByRole('button', { name: '关闭', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+
+  const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
+    token: me.token,
+    body: { title: accName('ap'), description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee',
+      assignee_id: emp.id, execution_mode: 'run_only' },
+  });
+  cleanups.push(() => api('DELETE', `/team/v1/autopilots/${ap.id}`, { token: me.token }));
+  const run = await api('POST', `/team/v1/autopilots/${ap.id}/trigger`, { token: me.token });
+  cleanups.push(() => stopRuns(me.token, ap.id));
+  await api('POST', `/team/v1/runs/${run.run_id}/cancel`, { token: me.token }).catch(() => {});
+  await until(async () => (await api('GET', `/team/v1/autopilots/${ap.id}`, { token: me.token })).last_run_status === 'failed',
+    '停掉运行后自动化的上次运行没有变成失败', 30_000);
+
+  await go(page, `#/team/${space.id}/autopilots`);
+  const row = page.getByRole('row').filter({ hasText: ap.title });
+  await row.waitFor();
+  await seen(row.locator('[data-avatar="employee"]'), '执行者列没有头像');
+  const last = row.locator('[data-last-run="failed"]');
+  await until(async () => /^失败 · /.test((await last.innerText()).trim()), '「上次运行」没有写「失败 · 时间」');
+  const tip = await last.getAttribute('title');
+  assert.ok(/^[^\x00-\x7F]/.test(tip ?? ''), `「上次运行」悬停不是中文原因：${tip}`);
+  await press(last);
+  await until(async () => (await hash()).endsWith(`/autopilots/${ap.id}`), '点「上次运行」没有进到详情');
+  const history = page.getByRole('region', { name: '运行历史', exact: true });
+  await history.waitFor();
+  await until(() => inView(history), '从列表点进来「运行历史」不在视野里');
+  await seen(page.getByRole('heading', { level: 1 }).getByRole('button', { name: '最近一次运行失败' }), '标题行没有「最近一次运行失败」');
+
+  const failedRow = history.locator('tr[data-run-status="failed"]').first();
+  await press(failedRow.getByRole('cell').first());
+  assert.equal(await failedRow.getAttribute('aria-expanded'), 'true', '点失败行没有展开');
+  assert.equal(await failedRow.getByRole('button', { name: '重试' }).count(), 0, '仅运行的失败行不该有「重试」');
+  const detail = (await history.locator('tr[data-run-status="failed"] + tr').first().innerText()).trim();
+  assert.ok(/^[^\x00-\x7F]/.test(detail), `展开后没有先写中文原因：${detail}`);
+});
+
+test(acc.case('D-386', '失败行先给中文结论、原始报错收在「错误详情」，点「重试」后这一行回到「已创建任务」'), { skip: !WEEKLY && '每周档' }, async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token: me.token, body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    token: me.token, body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
+    token: me.token,
+    body: { title: accName('ap'), description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee',
+      assignee_id: emp.id, execution_mode: 'create_issue', project_id: project.id },
+  });
+  cleanups.push(() => api('DELETE', `/team/v1/autopilots/${ap.id}`, { token: me.token }));
+  await api('POST', `/team/v1/autopilots/${ap.id}/trigger`, { token: me.token });
+  const failed = await until(async () => {
+    const [row] = await api('GET', `/team/v1/autopilots/${ap.id}/runs`, { token: me.token });
+    return row?.status === 'failed' && row;
+  }, '仓库拉不下来，自动化运行却一直没有失败', 300_000);
+  cleanups.push(async () => { // 重试出来的运行也停掉
+    for (const run of await api('GET', `/team/v1/issues/${failed.issue_id}/runs`, { token: me.token })) {
+      if (['deferred', 'queued', 'dispatched', 'running', 'waiting_local_directory'].includes(run.status)) {
+        await api('POST', `/team/v1/runs/${run.id}/cancel`, { token: me.token });
+      }
+    }
+  });
+  assert.ok(failed.retry_run_id, '失败的运行没有给出能重试的任务运行');
+
+  await go(page, `#/team/${space.id}/autopilots`);
+  const last = page.getByRole('row').filter({ hasText: ap.title }).locator('[data-last-run="failed"]');
+  await last.waitFor();
+  assert.match((await last.innerText()).trim(), /^失败 · /);
+  assert.match(await last.getAttribute('title'), /^工作环境准备失败：多半是克隆仓库失败/, '「上次运行」悬停不是任务页的失败文案');
+  await press(last);
+  await until(async () => (await hash()).endsWith(`/issues/${failed.issue_id}`), '点「上次运行」没有打开建出的任务');
+
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  const tag = page.getByRole('heading', { level: 1 }).getByRole('button', { name: '最近一次运行失败' });
+  await press(tag);
+  const history = page.getByRole('region', { name: '运行历史', exact: true });
+  const failedRow = history.locator('tr[data-run-status="failed"]').first();
+  await until(async () => (await failedRow.getAttribute('aria-expanded')) === 'true', '点「最近一次运行失败」没有展开失败的那一行');
+  await seen(history.getByText('工作环境准备失败', { exact: true }), '展开后没有先写中文结论');
+  assert.ok(!(await history.innerText()).includes(failed.failure_reason.slice(0, 40)), '没点「错误详情」就露出了原始报错');
+  await press(history.getByRole('button', { name: '错误详情', exact: true }));
+  await until(async () => (await history.innerText()).includes(failed.failure_reason.slice(0, 40)), '点「错误详情」没有露出原始报错');
+
+  await press(failedRow.getByRole('button', { name: '重试' }));
+  const runRow = history.locator('tr[data-run-status]').first();
+  await until(async () => (await runRow.getAttribute('data-run-status')) !== 'failed'
+    && (await runRow.innerText()).includes('已创建任务'), '重试后这一行没有回到「已创建任务」', 20_000);
+  await tag.waitFor({ state: 'detached' });
+});
