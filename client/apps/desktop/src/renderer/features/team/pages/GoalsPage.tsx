@@ -35,8 +35,9 @@ function Goals({ spaceId }: { spaceId: string }) {
   const [creating, setCreating] = useState(false);
   const groups = groupGoals(goals);
   const empty = loaded && goals.length === 0;
-  const newButton = (size: 'sm' | 'md') => (
-    <Button variant="cta" size={size} compact onClick={() => setCreating(true)}>
+  // 页头按钮始终在：加载完发现是空列表时不换位置，免得刚按下的按钮被卸掉、对话框打不开
+  const newButton = (
+    <Button variant="cta" size="md" compact onClick={() => setCreating(true)}>
       <Plus className="h-3.5 w-3.5" />
       {t('page.new')}
     </Button>
@@ -47,11 +48,11 @@ function Goals({ spaceId }: { spaceId: string }) {
       title={t('page.title')}
       icon={Target}
       count={loaded ? t('page.count', { count: goals.length }) : undefined}
-      actions={!empty && newButton('md')}
+      actions={newButton}
     >
       <div className="flex flex-col gap-5 px-6 py-4">
         {error && <p className="text-sm text-[var(--error-fg)]">{error}</p>}
-        {empty && <EmptyState icon={Target} title={t('page.empty')} hint={t('page.emptyHint')} action={newButton('sm')} />}
+        {empty && <EmptyState icon={Target} title={t('page.empty')} hint={t('page.emptyHint')} />}
         {groups.map(({ status, goals: rows }) => (
           <section key={status} aria-label={t(`status.${status}`)}>
             <h2 className="mb-1.5 flex items-center gap-2 px-1 text-xs font-medium text-[var(--text-secondary)]">
