@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import os
 import time
 
@@ -602,6 +603,7 @@ def test_websocket_bridge_relays_and_redacts_over_real_unix_websocket() -> None:
             sock_path = Path(td) / "codex-control.sock"
             async with unix_serve(daemon_handler, path=str(sock_path)):
                 host = CodexHost.__new__(CodexHost)
+                host._taps, host._taps_lock = {}, threading.Lock()
                 host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
 
                 ws = _OuterWebSocket()
@@ -670,6 +672,7 @@ def test_websocket_bridge_relays_frame_larger_than_default_ws_limit() -> None:
             sock_path = Path(td) / "codex-control.sock"
             async with unix_serve(daemon_handler, path=str(sock_path)):
                 host = CodexHost.__new__(CodexHost)
+                host._taps, host._taps_lock = {}, threading.Lock()
                 host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
                 ws = _OuterWebSocket()
                 task = asyncio.create_task(host.bridge_websocket(ws, make_operator()))
@@ -927,6 +930,7 @@ def test_bridge_send_gate_blocks_create_methods_but_not_others(monkeypatch) -> N
             sock_path = Path(td) / "codex-control.sock"
             async with unix_serve(daemon_handler, path=str(sock_path)):
                 host = CodexHost.__new__(CodexHost)
+                host._taps, host._taps_lock = {}, threading.Lock()
                 host._settings = Settings()
                 host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
                 monkeypatch.setattr(
@@ -1043,6 +1047,7 @@ def test_bridge_invokes_on_refusal_for_cyber_policy_turn_failure() -> None:
             sock_path = Path(td) / "codex-control.sock"
             async with unix_serve(daemon_handler, path=str(sock_path)):
                 host = CodexHost.__new__(CodexHost)
+                host._taps, host._taps_lock = {}, threading.Lock()
                 host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
 
                 ws = _OuterWebSocket()
@@ -1085,6 +1090,7 @@ def test_websocket_bridge_raises_codex_error_when_socket_missing() -> None:
 
     async def scenario() -> None:
         host = CodexHost.__new__(CodexHost)
+        host._taps, host._taps_lock = {}, threading.Lock()
         host.ensure_daemon = lambda operator: Path("/no/such/codex-control.sock")  # type: ignore[method-assign]
         try:
             await host.bridge_websocket(_OuterWebSocket(), make_operator())
@@ -1263,6 +1269,7 @@ def _run_bridge(
             sock_path = Path(td) / "codex-control.sock"
             async with unix_serve(daemon_handler, path=str(sock_path)):
                 host = CodexHost.__new__(CodexHost)
+                host._taps, host._taps_lock = {}, threading.Lock()
                 host._settings = Settings()
                 host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
                 monkeypatch.setattr(
@@ -1948,6 +1955,7 @@ def test_bridge_declines_approval_left_unanswered(monkeypatch) -> None:
             sock_path = Path(td) / "codex-control.sock"
             async with unix_serve(daemon_handler, path=str(sock_path)):
                 host = CodexHost.__new__(CodexHost)
+                host._taps, host._taps_lock = {}, threading.Lock()
                 host._settings = Settings()
                 host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
                 ws = _OuterWebSocket()
@@ -2028,6 +2036,7 @@ def test_bridge_keeps_the_platform_token_between_node_and_daemon(monkeypatch) ->
             sock_path = Path(td) / "codex-control.sock"
             async with unix_serve(daemon_handler, path=str(sock_path)):
                 host = CodexHost.__new__(CodexHost)
+                host._taps, host._taps_lock = {}, threading.Lock()
                 host._settings = Settings()
                 host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
                 host._refreshed_tokens = lambda operator_id: platform  # type: ignore[method-assign]
