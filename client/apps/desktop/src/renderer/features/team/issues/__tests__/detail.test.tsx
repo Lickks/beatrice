@@ -439,7 +439,12 @@ describe('run transcript', () => {
         <ExecutionLog runs={runs} onChanged={() => {}} />
       </>,
     );
-    expect(document.querySelector('[data-failed-run="bad"]')?.textContent).toContain('failedBanner|Eve|failure.timeout');
+    const banner = document.querySelector('[data-failed-run="bad"]') as HTMLElement;
+    expect(banner.textContent).toContain('failedBanner|Eve|failure.timeout');
+    // 只给本地化原因，不露内部原因码（正文和悬停都不放）
+    expect(banner.querySelector('.font-mono')).toBeNull();
+    expect(banner.querySelector('[title="timeout"]')).toBeNull();
+    expect(document.querySelector('[data-run-id="bad"] [title="timeout"]')).toBeNull();
     expect(document.querySelector('[data-run-id="bad"]')).toBeTruthy();
   });
 });
