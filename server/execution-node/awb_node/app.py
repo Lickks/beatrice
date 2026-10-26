@@ -651,13 +651,23 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             live_operator_ids=lambda: live_operator_ids(ccmgr, codex_host),
         )
 
+        from awb_node.quota_stop import QuotaEnforcer
+
+        quota_enforcer = QuotaEnforcer(store, ccmgr, codex_host)
+
+        def meter_and_enforce() -> None:
+            usage_meter.scan_once()
+            if usage_meter.charged:
+                quota_enforcer.enforce(usage_meter.charged)
+
         async def usage_meter_loop() -> None:
-            """节点自己记账：把两个引擎的调用记录导进 turns（见 ``usage_meter.py``）。"""
+            """节点自己记账：把两个引擎的调用记录导进 turns（见 ``usage_meter.py``），
+            入账后额度用完的账号叫停（见 ``quota_stop.py``）。"""
             log = logging.getLogger("awb.usage_meter")
             while True:
                 await asyncio.sleep(SCAN_INTERVAL_SEC)
                 try:
-                    await asyncio.to_thread(usage_meter.scan_once)
+                    await asyncio.to_thread(meter_and_enforce)
                 except Exception:  # noqa: BLE001 — 一轮失败不该拖垮节点
                     log.exception("usage meter pass failed")
 

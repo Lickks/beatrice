@@ -93,6 +93,8 @@ export type {
   SessionListEntry,
   SessionListResult,
   SessionKillParams,
+  SessionQuotaStopParams,
+  SessionQuotaStopResult,
   ApprovalRequestParams,
   ApprovalRequestResult,
   OAuthRefreshParams,

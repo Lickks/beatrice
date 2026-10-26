@@ -51,6 +51,7 @@ import {
 import { commandExecutionDisplayInput, type CommandExecutionDisplayInput } from './command-display.js';
 import { annotateSandboxInitFailure } from './sandbox-init-failure.js';
 import { codexErrorInfoTag } from './app-server/protocol.js';
+import { AWB_QUOTA_EXCEEDED_REASON, readAwbQuotaStop } from '../shared/awb-quota-stop.js';
 import {
   formatTerminalRateLimitRetryMessage,
   TERMINAL_RATE_LIMIT_RETRY_REASON,
@@ -595,6 +596,23 @@ export function translateErrorNotification(
   // 供诊断与下游归因。**不参与上面的 errorStatus 推断** —— 那条链路上挂着
   // renderer 的 401 banner 与 auth 修复 UX, 改推断依据会连带改这些行为。
   const errorInfoTag = codexErrorInfoTag(params.error?.codexErrorInfo);
+  // Beatrice 账号额度叫停(节点推的):直接终态收尾,不走下面订阅限流 / 过载 / 重投那几条路。
+  const awbQuota = readAwbQuotaStop((params.error as { awbQuota?: unknown } | undefined)?.awbQuota);
+  if (awbQuota) {
+    queue.push({
+      type: 'error',
+      data: {
+        message: safeMessage,
+        isTerminal: true,
+        usageLimit: true,
+        reason: AWB_QUOTA_EXCEEDED_REASON,
+        ...(awbQuota.resetAt != null ? { usageResetAt: awbQuota.resetAt } : {}),
+      },
+      source: 'codex',
+    });
+    ctx.rt.samplingSegments.delete(JSON.stringify([params.threadId, params.turnId]));
+    return;
+  }
   const safeErrorData: Record<string, unknown> = {
     message: safeMessage,
     ...(errorStatus !== undefined ? { errorStatus } : {}),

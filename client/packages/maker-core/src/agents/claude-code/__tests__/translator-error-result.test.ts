@@ -864,4 +864,40 @@ describe('Claude Code translator is_error result guard', () => {
     const done = events.find((e) => e.type === 'done');
     expect((done?.data as { result?: string } | undefined)?.result).toBe('answer continues');
   });
+
+  it('Beatrice 额度叫停:带 awb_quota 的信封收成 awb_quota_exceeded,不是订阅限流', async () => {
+    const queue = createAsyncQueue<AgentEvent>();
+    const ctx = createCtx(new UsageTracker());
+    translateSdkMessage({
+      type: 'assistant', uuid: 'quota-envelope', parent_tool_use_id: null,
+      error: 'awb_quota_exceeded', awb_quota: { code: 'QUOTA_EXCEEDED', resetAt: 1_800_000_000_000 },
+      message: { content: [{ type: 'text', text: '本档 token 额度已用完（12,000 / 10,000），14:00 重置' }] },
+    }, queue, ctx);
+    translateSdkMessage({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'x' }, queue, ctx);
+    const events = await drain(queue);
+    const errors = events.filter((event) => event.type === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0].data).toEqual({
+      message: '本档 token 额度已用完（12,000 / 10,000），14:00 重置',
+      sdkError: 'awb_quota_exceeded',
+      isTerminal: true,
+      usageLimit: true,
+      reason: 'awb_quota_exceeded',
+      usageResetAt: 1_800_000_000_000,
+    });
+    expect(events.at(-1)?.type).toBe('done');
+  });
+
+  it('Beatrice 额度叫停没有重置点时不带 usageResetAt', async () => {
+    const queue = createAsyncQueue<AgentEvent>();
+    const ctx = createCtx(new UsageTracker());
+    translateSdkMessage({
+      type: 'assistant', error: 'awb_quota_exceeded', awb_quota: { code: 'QUOTA_EXCEEDED', resetAt: null },
+      message: { content: [{ type: 'text', text: '本档 token 额度已用完' }] },
+    }, queue, ctx);
+    translateSdkMessage({ type: 'result', is_error: true }, queue, ctx);
+    const error = (await drain(queue)).find((event) => event.type === 'error');
+    expect(error?.data).toMatchObject({ reason: 'awb_quota_exceeded', usageLimit: true });
+    expect(error?.data).not.toHaveProperty('usageResetAt');
+  });
 });

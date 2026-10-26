@@ -1,0 +1,217 @@
+"""账号额度用完时节点叫停在跑的 agent（awb_node.quota_stop / CodexHost.quota_stop / Team 执行器）。"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import threading
+from typing import Any
+
+import pytest
+
+from awb_common.admin import platform_settings as platset
+from awb_common.quota import token as token_quota
+from awb_common.store.types import Operator
+from awb_node import quota_stop
+from awb_node.quota_stop import QuotaEnforcer, exceeded
+from awb_node.team.engines import ClaudeTurn, TurnRequest, TurnResult
+
+
+@pytest.fixture(autouse=True)
+def _clean_quota_state():
+    env_bak = os.environ.pop("AWB_TOKEN_QUOTA_5H", None)
+    platset.configure(store=None, settings=None)
+    yield
+    platset.configure(store=None, settings=None)
+    for op_id in ("op_1", "op_2"):
+        token_quota.invalidate(op_id)
+    if env_bak is not None:
+        os.environ["AWB_TOKEN_QUOTA_5H"] = env_bak
+
+
+def _op(op_id: str = "op_1", quota: int | None = 1000) -> Operator:
+    return Operator(id=op_id, name=op_id, display_name=op_id, personal_root=f"/tmp/{op_id}",
+                    created_at="2026-01-01T00:00:00+08:00", token_quota_5h=quota)
+
+
+class _Store:
+    def __init__(self, used: int) -> None:
+        self.used = used
+
+    def token_usage_since(self, operator_id: str, since_iso: str) -> int:
+        return self.used
+
+
+def test_exceeded_reports_message_only_when_over_quota() -> None:
+    from test_token_quota import _FakeSettingStore
+
+    def check(quota: int, used: int) -> tuple[str, int | None] | None:
+        platset.configure(store=_FakeSettingStore(), settings=None)
+        token_quota.invalidate("op_1")
+        return exceeded(_op(quota=quota), _Store(used))
+
+    assert check(1000, 10) is None
+    assert check(0, 10_000) is None  # 不限额
+    hit = check(1000, 1000)
+    assert hit is not None and "额度已用完" in hit[0]
+
+
+class _CcMgr:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, dict]] = []
+
+    def request(self, operator_id: str, method: str, params: dict, *, timeout: float) -> Any:
+        self.calls.append((operator_id, method, params))
+        if method == "session/list":
+            return {"sessions": [
+                {"sessionId": "busy", "alive": True},
+                {"sessionId": "idle", "alive": True},
+                {"sessionId": "dead", "alive": False},
+                {"sessionId": "dying", "alive": True, "killing": True},
+            ]}
+        return {"stopped": params["sessionId"] == "busy"}
+
+
+class _Codex:
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def quota_stop(self, operator_id: str, message: str, reset_at: int | None) -> int:
+        self.calls.append((operator_id, message, reset_at))
+        return 2
+
+
+def test_enforcer_stops_only_over_quota_operators(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(quota_stop, "exceeded",
+                        lambda op, store: ("用完了", 1_800_000_000_000) if op.id == "op_1" else None)
+    ccmgr, codex = _CcMgr(), _Codex()
+    stopped = QuotaEnforcer(object(), ccmgr, codex).enforce([_op("op_1"), _op("op_2")])
+
+    assert stopped == 3  # Claude 一个在跑 + Codex 两个 thread
+    stop_calls = [c for c in ccmgr.calls if c[1] == "session/quotaStop"]
+    assert [c[2]["sessionId"] for c in stop_calls] == ["busy", "idle"]
+    assert stop_calls[0][2] == {"sessionId": "busy", "message": "用完了", "resetAt": 1_800_000_000_000}
+    assert all(c[0] == "op_1" for c in ccmgr.calls)
+    assert codex.calls == [("op_1", "用完了", 1_800_000_000_000)]
+
+
+def test_enforcer_survives_daemon_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(quota_stop, "exceeded", lambda op, store: ("用完了", None))
+
+    class Broken:
+        def request(self, *a: Any, **k: Any) -> Any:
+            raise RuntimeError("daemon not running")
+
+        def quota_stop(self, *a: Any) -> int:
+            raise RuntimeError("daemon not running")
+
+    assert QuotaEnforcer(object(), Broken(), Broken()).enforce([_op()]) == 0
+
+
+def test_codex_quota_stop_pushes_error_to_bridge_then_interrupts() -> None:
+    from awb_node.session.codex_host import CodexHost, _BridgeTap
+
+    host = CodexHost.__new__(CodexHost)
+    host._taps, host._taps_lock = {}, threading.Lock()
+    requests: list[tuple[str, dict]] = []
+    host.loaded_thread_states = lambda op_id: [  # type: ignore[method-assign]
+        {"threadId": "root", "turnActive": True, "parentThreadId": None},
+        {"threadId": "child", "turnActive": True, "parentThreadId": "root"},
+        {"threadId": "idle", "turnActive": False, "parentThreadId": None},
+    ]
+
+    def request(op_id: str, method: str, params: dict, **_: Any) -> Any:
+        requests.append((method, params))
+        if method == "thread/turns/list":
+            return {"data": [{"id": f"turn-{params['threadId']}", "status": "inProgress"}]}
+        return {}
+
+    host.request = request  # type: ignore[method-assign]
+
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+    sent: list[str] = []
+    other: list[str] = []
+
+    async def send(text: str) -> None:
+        sent.append(text)
+
+    async def send_other(text: str) -> None:
+        other.append(text)
+
+    host._taps["op_1"] = [_BridgeTap(loop=loop, send=send, threads={"root"}),
+                          _BridgeTap(loop=loop, send=send_other, threads={"elsewhere"})]
+    try:
+        assert host.quota_stop("op_1", "用完了", 1_800_000_000_000) == 2
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+
+    assert [m for m, _ in requests if m == "turn/interrupt"] == ["turn/interrupt"] * 2
+    assert {p["threadId"]: p["turnId"] for m, p in requests if m == "turn/interrupt"} == {
+        "root": "turn-root", "child": "turn-child"}
+    assert other == []
+    assert [json.loads(t) for t in sent] == [{
+        "method": "error",
+        "params": {"threadId": "root", "turnId": "turn-root", "willRetry": False,
+                   "error": {"message": "用完了", "awbQuota": {"code": "QUOTA_EXCEEDED", "resetAt": 1_800_000_000_000}}},
+    }]
+
+
+def test_team_claude_turn_marks_quota_stop() -> None:
+    texts: list[Any] = []
+
+    class Sink:
+        def message(self, type: str, **k: Any) -> None:  # noqa: A002
+            if type == "text":
+                texts.append(k)
+
+        def session(self, sid: str) -> None:
+            pass
+
+    turn = ClaudeTurn(ccmgr=None, operator=None, sink=Sink(),
+                      req=TurnRequest(session_key="k", cwd="/w", model="m", prompt="p", brief="", env={},
+                                      mcp_servers={}))
+    turn._handle_sdk({"type": "assistant", "error": "awb_quota_exceeded",
+                      "awb_quota": {"code": "QUOTA_EXCEEDED", "resetAt": None},
+                      "message": {"content": [{"type": "text", "text": "用完了"}]}})
+    turn._handle_sdk({"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "用完了"})
+    assert turn._result.failure_reason == "quota_exhausted"
+    assert texts == []  # 额度说明不当成员工的回复
+
+
+def test_team_runner_relabels_interrupted_run_only_when_over_quota(monkeypatch: pytest.MonkeyPatch) -> None:
+    from awb_node.team.runner import TeamRunner
+
+    runner = TeamRunner.__new__(TeamRunner)
+    runner.store = object()
+    monkeypatch.setattr(quota_stop, "exceeded", lambda op, store: None)
+    result = TurnResult(interrupted=True)
+    assert runner.quota_retry_at(_op(), result) is None
+    assert result.interrupted and result.failure_reason is None
+
+    monkeypatch.setattr(quota_stop, "exceeded", lambda op, store: ("用完了", 1_800_000_000_000))
+    assert runner.quota_retry_at(_op(), result) == 1_800_000_000_000
+    assert result.failure_reason == "quota_exhausted" and not result.interrupted and result.error == "用完了"
+
+
+def test_team_runner_skips_usage_record_for_metered_session() -> None:
+    from awb_node.team.runner import TeamRunner
+
+    calls: list[tuple] = []
+
+    class Store:
+        def session_is_metered(self, op_id: str, sid: str) -> bool:
+            return True
+
+        def sync_session_resume(self, *a: Any) -> None:
+            calls.append(("sync", *a[1:]))
+
+        def record_usage(self, *a: Any, **k: Any) -> None:
+            calls.append(("record",))
+
+    runner = TeamRunner.__new__(TeamRunner)
+    runner.store = Store()
+    runner.record_usage(_op(), "sess_1", {"engine": "claude", "run_id": "r"},
+                        TurnResult(session_id="sdk-1", usage={"input_tokens": 5}))
+    assert calls == [("sync", "sess_1", "claude", "sdk-1")]

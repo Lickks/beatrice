@@ -302,11 +302,14 @@ class UsageMeter:
         self._started = time.time()
         self._last_full = 0.0
         self._last_prune = 0.0
+        #: 上一轮新入账了用量的账号——还有东西在烧额度，额度叫停只看它们（见 ``quota_stop``）。
+        self.charged: list[Operator] = []
 
     # -- 入口 --------------------------------------------------------------
 
     def scan_once(self) -> dict[str, int]:
         totals = {"recorded": 0, "pending": 0}
+        self.charged = []
         now = time.time()
         try:
             operators = self._store.list_operators()
@@ -392,6 +395,7 @@ class UsageMeter:
                 pass
         if tokens:
             self._record_quota(op, tokens)
+            self.charged.append(op)
         return {"recorded": recorded, "pending": sum(len(v) for v in keep.values())}
 
     def _record_quota(self, op: Operator, tokens: int) -> None:

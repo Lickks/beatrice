@@ -41,6 +41,7 @@ import {
   isContextOverflowErrorMessage,
 } from '../shared/context-overflow-error.js';
 import type { UsageTracker } from '../shared/usage-tracker.js';
+import { AWB_QUOTA_EXCEEDED_REASON, readAwbQuotaStop } from '../shared/awb-quota-stop.js';
 import { isModelAccessDenied } from './model-access-error.js';
 import { attachLiveGeneration, sampleGenerationDuration } from '../shared/live-generation-snapshot.js';
 import {
@@ -99,6 +100,8 @@ export interface TurnState {
     modelAccessDenied?: boolean;
     retryAttempt?: number;
     maxRetries?: number;
+    /** Beatrice 账号额度叫停(cc-mgr 合成的信封,见 readAwbQuotaStop)。 */
+    awbQuota?: { resetAt: number | null };
   } | null;
   /**
    * 本 turn 是否由 maker 侧主动 interrupt(用户点停止 handle.abort() / upstream
@@ -1502,6 +1505,7 @@ function handleAssistant(
       .trim();
     const errorMessage = errorText || `SDK error: ${msg.error}`;
     const errorSignals = extractNonSecretErrorSignals(errorMessage);
+    const awbQuota = readAwbQuotaStop((msg as { awb_quota?: unknown }).awb_quota);
     ctx.turn.pendingApiError = {
       ...ctx.turn.pendingApiError,
       message: redactSensitiveText(errorMessage),
@@ -1512,6 +1516,7 @@ function handleAssistant(
         ? { errorStatus: errorSignals.errorStatus }
         : {}),
       ...(errorSignals.usageLimit ? { usageLimit: true } : {}),
+      ...(awbQuota ? { awbQuota } : {}),
     };
     return;
   }
@@ -2543,9 +2548,21 @@ function handleResult(
     // 隐藏必败的 Retry(原样重发必然再撞同一个 4xx)并给出压缩 / 新开会话入口;
     // 文案匹配仅作历史持久化错误行的兜底(overload reason 同款分层)。
     const overflowReason = isContextOverflowTurn ? { reason: CONTEXT_OVERFLOW_REASON } : {};
+    // Beatrice 账号额度叫停:和订阅限流分开,不带 sdkError='rate_limit' 那套,
+    // 重置时刻来自 Server,不来自 rate_limit_event。
+    const awbQuota = pendingApiError?.awbQuota;
     queue.push({
       type: 'error',
-      data: pendingApiError
+      data: awbQuota && pendingApiError
+        ? {
+            message: pendingApiError.message,
+            sdkError: pendingApiError.sdkError,
+            isTerminal: true,
+            usageLimit: true,
+            reason: AWB_QUOTA_EXCEEDED_REASON,
+            ...(awbQuota.resetAt != null ? { usageResetAt: awbQuota.resetAt } : {}),
+          }
+        : pendingApiError
         ? {
             message: errorMessage,
             sdkError: pendingApiError.sdkError,

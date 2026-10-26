@@ -249,6 +249,8 @@ export const METHODS = {
   SESSION_ATTACH: 'session/attach',
   SESSION_LIST: 'session/list',
   SESSION_KILL: 'session/kill',
+  /** AWB 节点专用:账号额度用完时停掉这个会话正在跑的轮次和后台任务(见 SessionQuotaStopParams)。 */
+  SESSION_QUOTA_STOP: 'session/quotaStop',
 
   /**
    * beatrice_issue 的 submit_feedback 转发入口。调用方不是 desktop, 而是节点上
@@ -621,6 +623,30 @@ export interface SessionListResult {
 export interface SessionKillParams {
   sessionId: string;
 }
+
+/**
+ * 额度叫停。正在跑的这一轮被打断,并以一条额度错误收尾:结果前插一条合成的
+ * assistant 错误信封(`error: 'awb_quota_exceeded'`,带 {@link AWB_QUOTA_STOP_FIELD}),
+ * 结果本身标成 is_error。后台任务逐个 stopTask。会话保留,额度恢复后照常续聊。
+ */
+export interface SessionQuotaStopParams {
+  sessionId: string;
+  /** 给用户看的中文说明(已用量、上限、重置时间)。 */
+  message: string;
+  /** 这一档的重置时刻(unix ms);Server 拿不到重置点时为 null。 */
+  resetAt: number | null;
+}
+
+export interface SessionQuotaStopResult {
+  /** false = 会话空闲、没有后台任务,什么都没停。 */
+  stopped: boolean;
+}
+
+/**
+ * 合成错误信封上的字段名:`{ code: 'QUOTA_EXCEEDED', resetAt: number | null }`。
+ * maker-core 的 claude-code translator 按同一个字面量识别「这是 Beatrice 额度叫停」。
+ */
+export const AWB_QUOTA_STOP_FIELD = 'awb_quota';
 
 /* ============================== Server → Client request shapes ============================== */
 

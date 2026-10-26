@@ -2603,3 +2603,39 @@ it('projects imageView once and retains mixed MCP media', async () => {
       processMedia: [{ kind: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' }] },
   ]);
 });
+
+describe('Beatrice 额度叫停(节点推的 error 通知)', () => {
+  it('error.awbQuota → 终态 awb_quota_exceeded,不当成订阅限流', async () => {
+    const queue = createAsyncQueue<AgentEvent>();
+    translateErrorNotification(
+      {
+        threadId: 't1',
+        turnId: 'u1',
+        willRetry: false,
+        error: {
+          message: '本档 token 额度已用完（12,000 / 10,000），14:00 重置',
+          awbQuota: { code: 'QUOTA_EXCEEDED', resetAt: 1_800_000_000_000 },
+        },
+      } as never,
+      queue,
+      makeCtx(newCodexRuntimeState()),
+    );
+    queue.end();
+    const events: AgentEvent[] = [];
+    for await (const event of queue) events.push(event);
+    expect(events).toEqual([
+      {
+        type: 'error',
+        source: 'codex',
+        data: {
+          message: '本档 token 额度已用完（12,000 / 10,000），14:00 重置',
+          isTerminal: true,
+          usageLimit: true,
+          reason: 'awb_quota_exceeded',
+          usageResetAt: 1_800_000_000_000,
+        },
+      },
+    ]);
+  });
+});
+

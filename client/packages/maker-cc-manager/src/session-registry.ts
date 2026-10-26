@@ -22,9 +22,11 @@ import type {
   SubagentModelAccessResult,
   SessionClosedNotification,
   SessionListEntry,
+  SessionQuotaStopParams,
   ClientReplacedNotification,
 } from './protocol.js';
 import {
+  AWB_QUOTA_STOP_FIELD,
   BEATRICE_HELPER_SESSION_ENV,
   BEATRICE_HELPER_SOCK_ENV,
   FILE_PREIMAGE_EVENT,
@@ -32,6 +34,7 @@ import {
   isProxyBundleInvocation,
   OPAQUE_WRITE_EVENT,
 } from './protocol.js';
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join as joinPath, resolve as resolvePath } from 'node:path';
 
@@ -246,6 +249,14 @@ interface SessionState {
   toolGuardSelectionText: string;
   /** False after an SDK result; the next accepted input starts a fresh turn. */
   toolGuardTurnActive: boolean;
+  /**
+   * SDK 正在出一轮(见过 assistant / stream_event、还没见到 result)。和
+   * toolGuardTurnActive 的区别:后台任务结束后 CLI 自己续起的一轮不经过 sendMessage,
+   * 只有这里看得见。
+   */
+  sdkTurnLive: boolean;
+  /** 额度叫停后等着这一轮的 result,到了就把它改成额度错误收尾(见 quotaStop)。 */
+  quotaStop: Omit<SessionQuotaStopParams, 'sessionId'> | null;
   /** Connected host/user/project/local MCPs that may own a colliding prefix. */
   toolGuardMcpServerNames: ReadonlySet<string>;
   /** Host-injected MCPs are non-harness sources even before SDK init. */
@@ -802,6 +813,8 @@ export class SessionRegistry {
       alive: true,
       toolGuardSelectionText: '',
       toolGuardTurnActive: false,
+      sdkTurnLive: false,
+      quotaStop: null,
       toolGuardMcpServerNames: hostMcpServerNames,
       toolGuardHostMcpServerNames: hostMcpServerNames,
       permissionMode: opts.permissionMode ?? 'acceptEdits',
@@ -926,6 +939,33 @@ export class SessionRegistry {
   async interrupt(sessionId: string): Promise<void> {
     const s = this.get(sessionId);
     await s.query.interrupt();
+  }
+
+  /**
+   * 账号额度用完:停掉正在跑的一轮和全部后台任务。这一轮的 result 到达时改写成额度
+   * 错误收尾(见 recordEvent),桌面据此显示额度提示、到点自动续跑。会话本身保留。
+   */
+  async quotaStop(
+    sessionId: string,
+    stop: Omit<SessionQuotaStopParams, 'sessionId'>,
+  ): Promise<boolean> {
+    const s = this.get(sessionId);
+    if (!s.alive || s.killing) return false;
+    const turnLive = s.toolGuardTurnActive || s.sdkTurnLive;
+    const tasks = [...s.backgroundTasks];
+    if (!turnLive && tasks.length === 0) return false;
+    if (turnLive) s.quotaStop = stop;
+    if (s.query.stopTask) {
+      for (const taskId of tasks) {
+        try {
+          await s.query.stopTask(taskId);
+        } catch (err) {
+          this.logger.warn('quota stop: stopTask threw', { sessionId, taskId, error: (err as Error).message });
+        }
+      }
+    }
+    if (turnLive) await s.query.interrupt();
+    return true;
   }
 
   /** 停止单个后台任务(desktop 用户 Stop 的确定性全停链路,SDK 老版本不支持时报错由客户端降级)。 */
@@ -1270,6 +1310,21 @@ export class SessionRegistry {
       });
     }
     trackBackgroundTask(session.backgroundTasks, message);
+    const type = (message as { type?: unknown } | null)?.type;
+    if (type === 'assistant' || type === 'stream_event') session.sdkTurnLive = true;
+    if (isSdkTurnResult(message)) {
+      session.sdkTurnLive = false;
+      const stop = session.quotaStop;
+      if (stop) {
+        session.quotaStop = null;
+        this.publishEvent(session, quotaStopEnvelope(session.sdkSessionId, stop));
+        message = quotaStopResult(message as Record<string, unknown>, stop.message);
+      }
+    }
+    this.publishEvent(session, message);
+  }
+
+  private publishEvent(session: SessionState, message: unknown): void {
     const seq = session.nextSeq++;
     session.lastSeq = seq;
     const nowMs = Date.now();
@@ -1420,6 +1475,42 @@ function isSdkInitMessage(msg: unknown): msg is {
   if (typeof msg !== 'object' || msg === null) return false;
   const m = msg as Record<string, unknown>;
   return m.type === 'system' && m.subtype === 'init' && typeof m.session_id === 'string';
+}
+
+/**
+ * 额度叫停的错误信封,形状同 SDK 的 API 错误 assistant 消息(`error` tag + 人话正文),
+ * translator 按它把这一轮收成 Beatrice 额度错误。
+ */
+function quotaStopEnvelope(
+  sdkSessionId: string | null,
+  stop: Omit<SessionQuotaStopParams, 'sessionId'>,
+): Record<string, unknown> {
+  return {
+    type: 'assistant',
+    uuid: randomUUID(),
+    session_id: sdkSessionId ?? '',
+    parent_tool_use_id: null,
+    // 不用 SDK 的 'rate_limit':那是订阅限流,桌面会走订阅那套恢复提示。
+    error: 'awb_quota_exceeded',
+    [AWB_QUOTA_STOP_FIELD]: { code: 'QUOTA_EXCEEDED', resetAt: stop.resetAt },
+    message: {
+      id: `awbquota_${randomUUID()}`,
+      type: 'message',
+      role: 'assistant',
+      model: '<synthetic>',
+      content: [{ type: 'text', text: stop.message }],
+    },
+  };
+}
+
+/** 被打断的这一轮 result 一律按出错收尾(SDK 也可能给 success),正文换成额度说明。 */
+function quotaStopResult(result: Record<string, unknown>, message: string): Record<string, unknown> {
+  return {
+    ...result,
+    is_error: true,
+    subtype: result.subtype === 'success' ? 'error_during_execution' : result.subtype,
+    result: message,
+  };
 }
 
 function isSdkTurnResult(msg: unknown): boolean {

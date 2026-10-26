@@ -54,6 +54,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -403,6 +404,17 @@ def _is_unix_socket_available() -> bool:
     return hasattr(os, "uname") or os.name == "posix"
 
 
+#: 桌面经桥开轮 / 接回 thread 的请求：记下这条桥管着哪些 thread（额度叫停时往这里推错误）。
+_CODEX_TAP_METHODS = frozenset({"thread/resume", "turn/start", "turn/steer"})
+
+
+@dataclass(eq=False)
+class _BridgeTap:
+    loop: asyncio.AbstractEventLoop
+    send: Callable[[str], Awaitable[None]]
+    threads: set[str] = field(default_factory=set)
+
+
 class CodexHost:
     """Manage per-operator codex app-server daemon processes + WebSocket bridges."""
 
@@ -420,6 +432,9 @@ class CodexHost:
         # 401 了，平台就知道「坏的是哪一张」，文件里已经换过就不必再续一次。
         self._issued_tokens: dict[str, str] = {}
         self._node_tmp = Path("/tmp")
+        # 每个 operator 当前接着的桌面桥：额度叫停时往开过这个 thread 的桥推错误。
+        self._taps: dict[str, list[_BridgeTap]] = {}
+        self._taps_lock = threading.Lock()
 
     # ------------------------------------------------------------------ #
     # Config / capability
@@ -1218,6 +1233,63 @@ class CodexHost:
         data = result.get("data")
         return [str(x) for x in data] if isinstance(data, list) else []
 
+    def quota_stop(self, operator_id: str, message: str, reset_at_ms: int | None) -> int:
+        """账号额度用完：停掉每个在跑的 thread（含子 agent），返回停掉的个数。
+
+        根 thread 先往开着它的桌面桥推一条 ``error`` 通知（``error.awbQuota`` 带重置时刻，
+        maker-core 据此收成额度错误），再 ``turn/interrupt``。子 agent 的 thread 只打断，
+        错误由父 thread 那一条报。桌面不在线时只打断。要在事件循环之外的线程里调
+        （推错误要等事件循环把帧发完）。
+        """
+        active = [t for t in self.loaded_thread_states(operator_id) if t.get("turnActive")]
+        stopped = 0
+        for thread in active:
+            thread_id = thread["threadId"]
+            try:
+                listing = self.request(
+                    operator_id,
+                    "thread/turns/list",
+                    {"threadId": thread_id, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded"},
+                )
+                turns = (listing or {}).get("data") or []
+                turn_id = str(turns[0].get("id") or "") if turns else ""
+                if not turn_id:
+                    continue
+                if not thread.get("parentThreadId"):
+                    self._push_to_taps(
+                        operator_id,
+                        thread_id,
+                        {
+                            "method": "error",
+                            "params": {
+                                "threadId": thread_id,
+                                "turnId": turn_id,
+                                "willRetry": False,
+                                "error": {
+                                    "message": message,
+                                    "awbQuota": {"code": QUOTA_EXCEEDED_CODE, "resetAt": reset_at_ms},
+                                },
+                            },
+                        },
+                    )
+                self.request(operator_id, "turn/interrupt", {"threadId": thread_id, "turnId": turn_id})
+            except CodexError as e:
+                log.warning("codex quota stop failed operator=%s thread=%s: %s", operator_id, thread_id, e)
+                continue
+            stopped += 1
+            log.info("codex quota stop operator=%s thread=%s turn=%s", operator_id, thread_id, turn_id)
+        return stopped
+
+    def _push_to_taps(self, operator_id: str, thread_id: str, frame: dict[str, Any]) -> None:
+        text = json.dumps(frame, ensure_ascii=False)
+        with self._taps_lock:
+            taps = [t for t in self._taps.get(operator_id, []) if thread_id in t.threads]
+        for tap in taps:
+            try:
+                asyncio.run_coroutine_threadsafe(tap.send(text), tap.loop).result(timeout=3.0)
+            except Exception as e:  # noqa: BLE001 — 桥刚断：桌面重连后看到的是已打断的一轮
+                log.warning("codex bridge push failed operator=%s thread=%s: %s", operator_id, thread_id, e)
+
     def rollout_path(self, operator_id: str, thread_id: str) -> Path | None:
         """这个 thread 的 rollout 文件（``sessions`` / ``archived_sessions`` 下按 threadId 结尾）。"""
         op = self._op_refs.get(operator_id)
@@ -1420,6 +1492,10 @@ class CodexHost:
         except Exception as e:  # noqa: BLE001 — surfaced as CodexError; caller (app.py) closes the WS
             raise CodexError(f"failed to connect to codex control socket: {e}", "codex_socket_unavailable") from e
 
+        tap = _BridgeTap(loop=asyncio.get_running_loop(), send=websocket.send_text)
+        with self._taps_lock:
+            self._taps.setdefault(operator.id, []).append(tap)
+
         # 等桌面应答的审批请求（key 是 JSON 化的请求 id）→ 到点代答拒绝的计时任务。
         approval_timers: dict[str, asyncio.Task[None]] = {}
         # 已由节点代答拒绝的请求：桌面迟到的应答不再转给 codex。
@@ -1556,6 +1632,10 @@ class CodexHost:
                             )
                         )
                         return
+            params = frame.get("params")
+            thread_id = params.get("threadId") if isinstance(params, dict) else None
+            if frame.get("method") in _CODEX_TAP_METHODS and isinstance(thread_id, str) and thread_id:
+                tap.threads.add(thread_id)
             if frame.get("method") in _CODEX_PATH_POLICY_METHODS:
                 resolved_path = await asyncio.to_thread(
                     resolve_operator_path,
@@ -1649,6 +1729,12 @@ class CodexHost:
         except asyncio.CancelledError:
             pass
         finally:
+            with self._taps_lock:
+                taps = self._taps.get(operator.id, [])
+                if tap in taps:
+                    taps.remove(tap)
+                if not taps:
+                    self._taps.pop(operator.id, None)
             for timer in [*approval_timers.values(), *refresh_tasks]:
                 timer.cancel()
             try:

@@ -47,6 +47,8 @@ import {
   type SessionClosedNotification,
   type SessionKillParams,
   type SessionListResult,
+  type SessionQuotaStopParams,
+  type SessionQuotaStopResult,
 } from './protocol.js';
 import { ManagerServer, type MethodHandler } from './server.js';
 import {
@@ -458,6 +460,20 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
     return { ok: true };
   };
 
+  /* --------------------------- session/quotaStop --------------------------- */
+  const sessionQuotaStop: MethodHandler = async (params) => {
+    const p = (params ?? {}) as Partial<SessionQuotaStopParams>;
+    requireString(p.sessionId, 'sessionId');
+    requireString(p.message, 'message');
+    const resetAt = typeof p.resetAt === 'number' && Number.isFinite(p.resetAt) ? p.resetAt : null;
+    try {
+      const stopped = await registry.quotaStop(p.sessionId!, { message: p.message!, resetAt });
+      return { stopped } satisfies SessionQuotaStopResult;
+    } catch (err) {
+      throw mapRegistryError(err);
+    }
+  };
+
   server.setHandler(METHODS.QUERY_START, queryStart);
   server.setHandler(METHODS.QUERY_SEND, querySend);
   server.setHandler(METHODS.QUERY_SET_MODEL, querySetModel);
@@ -562,6 +578,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
   });
   server.setHandler(METHODS.SESSION_LIST, sessionList);
   server.setHandler(METHODS.SESSION_KILL, sessionKill);
+  server.setHandler(METHODS.SESSION_QUOTA_STOP, sessionQuotaStop);
 
   return {
     getAttachedClientCtx: resolveAttachedCtx,

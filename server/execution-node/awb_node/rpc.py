@@ -179,6 +179,7 @@ class RpcRouter:
             "session_get": self.session_get,
             "session_set_resume": self.session_set_resume,
             "usage_bind": self.usage_bind,
+            "quota_status": self.quota_status,
             "workflow_progress_get": self.workflow_progress_get,
             "task_output_get": self.task_output_get,
             "transcript_list": self.transcript_list,
@@ -1464,6 +1465,19 @@ class RpcRouter:
             return self.store.bind_usage_session(ctx.operator, sid, params.get("engine_session_id"))
         except ValueError as e:
             raise RpcError(str(e), "bad_params") from e
+
+    def quota_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """本账号这一档的额度：``{limit, used, resetsAt(epoch 秒), exceeded}``。
+
+        桌面在 agent 因额度被叫停后轮询它，恢复了（到点重置 / 管理员调高上限）就自动续跑。
+        只读内存里的记账桶，不查订阅、不发网络请求。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from awb_common.quota import token as token_quota
+
+        status = token_quota.status(ctx.operator, self.store)
+        return {k: status[k] for k in ("limit", "used", "resetsAt", "exceeded")}
 
     def _operator_home(self, ctx: AuthContext) -> Path:
         """Operator personal HOME (skills default install target)."""

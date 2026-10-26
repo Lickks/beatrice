@@ -19,8 +19,9 @@ cache + 写穿），迁移/重启/换节点走冷加载重建，不需要跨进�
 
 拦截点在各引擎的桥上,拦的都是「会新建会话 / 会开一轮真正调模型」的请求:
 Claude 是 ``query/start`` / ``query/send``,Codex 是 ``thread/start`` /
-``turn/start``。超额后发不出新消息,正在跑的那一轮不打断(用量在轮次结束后才
-上报,所以允许最后一轮小幅超支)。
+``turn/start``。超额后发不出新消息。已经在跑的轮次(goal、后台子 agent、长轮)
+不经过发送,由节点每轮入账后叫停(见 ``awb_node.quota_stop``),最多超出一个入账
+间隔的用量。
 
 Codex 侧为什么连 ``thread/start`` 一起拦:那个方法凭空建 thread,而没跑过轮的
 thread 磁盘上没有 rollout,``thread/archive`` 会报 ``no rollout found`` 清不掉
