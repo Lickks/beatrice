@@ -80,6 +80,58 @@ export async function resolveAwbSessionIdForReport(
   return readAwbSessionIdBinding(desktopSessionId, known);
 }
 
+/** 本进程里已经登记过的 `sess_* + 引擎会话号`;节点不支持时整体关掉,不反复试。 */
+const boundEngineSessions = new Set<string>();
+let usageBindUnsupported = false;
+
+async function ensureUsageBound(
+  desktopSessionId: string,
+  awbSessionId: string,
+  engineSessionId: string,
+): Promise<void> {
+  const key = `${awbSessionId}\0${engineSessionId}`;
+  if (usageBindUnsupported || boundEngineSessions.has(key)) return;
+  try {
+    await createAwbNodeClient().rpc('usage_bind', {
+      session_id: awbSessionId,
+      engine_session_id: engineSessionId,
+    });
+    boundEngineSessions.add(key);
+    log.info('awb usage_bind ok', { sessionId: desktopSessionId, awbSessionId, engineSessionId });
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    if (code === 'unknown_method') usageBindUnsupported = true;
+    log.warn('awb usage_bind failed', {
+      sessionId: desktopSessionId,
+      awbSessionId,
+      code,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/**
+ * 把引擎会话号(Claude CLI session uuid / Codex threadId)登记到 Server 会话上。
+ *
+ * 登记过的会话由 Server 从引擎自己的调用记录记账:桌面关着、重启、断网,goal 这类
+ * 一跑几小时的长轮,用量都照样按调用入账;这条会话的 `usage_report` 只同步 resume
+ * 标识、不再计 token。旧节点没有 `usage_bind`,报错后本进程不再试,记账照旧靠
+ * `usage_report`。两个引擎同一个入口。Fire-and-forget,不抛。
+ */
+export function bindAwbUsageSession(desktopSessionId: string, engineSessionId: unknown): void {
+  if (usageBindUnsupported || !isReportableClaudeSessionId(engineSessionId)) return;
+  const esid = engineSessionId.trim();
+  void (async () => {
+    try {
+      if (!readAwbSessionCredentials()) return;
+      const awbSessionId = await resolveAwbSessionIdForReport(desktopSessionId);
+      if (isAwbSessionId(awbSessionId)) await ensureUsageBound(desktopSessionId, awbSessionId, esid);
+    } catch {
+      /* 登记失败不影响对话;本轮结束上报前还会再登记一次 */
+    }
+  })();
+}
+
 /**
  * Fire-and-forget. Never throws to callers.
  * Skips empty reports (all zeros / no cost).
@@ -123,6 +175,12 @@ export function reportAwbTurnUsage(payload: AwbUsageReportPayload): void {
             desktopSessionId: payload.desktopSessionId,
           });
         }
+      }
+
+      // 先登记再上报(必须等登记完):升级前开的会话在这里第一次登记,登记之后这一轮
+      // 由 Server 按调用记账、这份上报只同步 resume;顺序反了这一轮会被记两份。
+      if (awbSessionId && sdkSessionId) {
+        await ensureUsageBound(payload.desktopSessionId, awbSessionId, sdkSessionId);
       }
 
       const params = {

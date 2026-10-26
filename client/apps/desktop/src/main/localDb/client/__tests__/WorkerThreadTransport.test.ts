@@ -164,6 +164,7 @@ describe('WorkerThreadTransport', () => {
           working_dir TEXT,
           model TEXT NOT NULL,
           scheduled_model_baseline TEXT,
+          awb_session_id TEXT,
           provider_id TEXT,
           effort TEXT NOT NULL,
           permission_mode TEXT NOT NULL,

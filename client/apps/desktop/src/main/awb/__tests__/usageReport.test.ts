@@ -13,11 +13,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildAwbCodexUsageReport } from '../../maker-ipc/codexUsageReporting.js';
 
 const rpc = vi.fn();
+// usage_bind 单独一个 spy:下面原有断言只关心 usage_report。
+const bindRpc = vi.fn();
 const logWarn = vi.hoisted(() => vi.fn());
 const readAwbSessionIdBinding = vi.hoisted(() => vi.fn());
 
 vi.mock('../controlPlane.js', () => ({
-  createAwbNodeClient: () => ({ rpc }),
+  createAwbNodeClient: () => ({
+    rpc: (method: string, params: unknown) =>
+      method === 'usage_bind' ? bindRpc(method, params) : rpc(method, params),
+  }),
 }));
 vi.mock('../store.js', () => ({
   readAwbSessionCredentials: () => ({ token: 't', baseUrl: 'http://node' }),
@@ -33,18 +38,20 @@ vi.mock('../chatTransport.js', () => ({
   readAwbSessionIdBinding: (...args: unknown[]) => readAwbSessionIdBinding(...args),
 }));
 
-const { reportAwbTurnUsage } = await import('../usageReport.js');
+const { bindAwbUsageSession, reportAwbTurnUsage } = await import('../usageReport.js');
 
 // 上报入口在发 rpc 前有一次动态 import(绑定解析),单个 timer tick 排不干;
 // 连排若干个 macrotask,把 fire-and-forget 链路真正冲刷完。
 const flush = async () => {
-  for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  for (let i = 0; i < 50; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
 describe('reportAwbTurnUsage', () => {
   beforeEach(() => {
     rpc.mockReset();
     rpc.mockResolvedValue({});
+    bindRpc.mockReset();
+    bindRpc.mockResolvedValue({ metered: true });
     logWarn.mockReset();
     readAwbSessionIdBinding.mockReset();
     readAwbSessionIdBinding.mockResolvedValue('sess_default');
@@ -189,5 +196,58 @@ describe('reportAwbTurnUsage', () => {
     // 没东西可报的轮次不碰绑定链路,也不制造 warn 噪声。
     expect(readAwbSessionIdBinding).not.toHaveBeenCalled();
     expect(logWarn).not.toHaveBeenCalled();
+  });
+
+  describe('usage_bind 登记', () => {
+    it('上报前先等登记完成,两个调用按这个顺序发', async () => {
+      const order: string[] = [];
+      bindRpc.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        order.push('bind');
+        return { metered: true };
+      });
+      rpc.mockImplementation(async () => {
+        order.push('report');
+        return {};
+      });
+      reportAwbTurnUsage({
+        desktopSessionId: 's-order',
+        awbSessionId: 'sess_order',
+        sdkSessionId: '11111111-2222-3333-4444-555555555555',
+        inputTokens: 5,
+        model: 'claude-opus-5',
+      });
+      await flush();
+      expect(order).toEqual(['bind', 'report']);
+      expect(bindRpc.mock.calls[0][1]).toEqual({
+        session_id: 'sess_order',
+        engine_session_id: '11111111-2222-3333-4444-555555555555',
+      });
+    });
+
+    it('同一对只登记一次;占位号不登记', async () => {
+      readAwbSessionIdBinding.mockResolvedValue('sess_once');
+      bindAwbUsageSession('s-once', 'thread-abc');
+      await flush();
+      bindAwbUsageSession('s-once', 'thread-abc');
+      bindAwbUsageSession('s-once', '<pending>');
+      bindAwbUsageSession('s-once', 'awb:sess_once');
+      await flush();
+      expect(bindRpc).toHaveBeenCalledTimes(1);
+      expect(bindRpc.mock.calls[0][1]).toEqual({ session_id: 'sess_once', engine_session_id: 'thread-abc' });
+    });
+
+    it('登记失败不挡上报,上报照旧发出', async () => {
+      bindRpc.mockRejectedValue(Object.assign(new Error('boom'), { code: 'internal' }));
+      reportAwbTurnUsage({
+        desktopSessionId: 's-fail',
+        awbSessionId: 'sess_fail',
+        sdkSessionId: '99999999-2222-3333-4444-555555555555',
+        inputTokens: 5,
+        model: 'claude-opus-5',
+      });
+      await flush();
+      expect(rpc).toHaveBeenCalledTimes(1);
+    });
   });
 });
