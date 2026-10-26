@@ -390,6 +390,7 @@ def autopilot_view(session: Session, ap: tm.TeamAutopilot, viewer_id: str | None
     last = session.scalars(select(tm.TeamAutopilotRun).where(
         tm.TeamAutopilotRun.autopilot_id == ap.id, tm.TeamAutopilotRun.status.notin_(DELIVERY_ONLY))
         .order_by(tm.TeamAutopilotRun.created_at.desc()).limit(1)).first()
+    last_failed = _failed_task(session, last) if last else None
     project = session.get(tm.TeamProject, ap.project_id) if ap.project_id else None
     people = lambda ids: [{"user_id": uid, "name": display_name(session, uid)} for uid in ids or []]  # noqa: E731
     via = _created_via_employee(session, ap)
@@ -417,6 +418,10 @@ def autopilot_view(session: Session, ap: tm.TeamAutopilot, viewer_id: str | None
         "next_run_at": upcoming[0] if upcoming and ap.status == "active" else None,
         "last_run_at": ap.last_run_at,
         "last_run_status": last.status if last else None,
+        # 列表「上次运行」：失败时悬停给原因、点了去它的任务
+        "last_run_issue_id": last.issue_id if last else None,
+        "last_run_failure_reason": last.failure_reason if last else None,
+        "last_run_failure_code": last_failed.failure_reason if last_failed is not None else None,
         "created_at": ap.created_at,
         "updated_at": ap.updated_at,
     }
@@ -426,21 +431,24 @@ def autopilot_view(session: Session, ap: tm.TeamAutopilot, viewer_id: str | None
     return view
 
 
-def _failure_code(session: Session, row: tm.TeamAutopilotRun, task: tm.TeamRun | None) -> str | None:
-    """失败的那次任务运行的失败分类（environment_prepare_failed …），客户端据此用任务页同一套文案。"""
+def _failed_task(session: Session, row: tm.TeamAutopilotRun) -> tm.TeamRun | None:
+    """这次运行失败是因为哪次任务运行失败（创建任务模式取任务上最后一次失败的）：它的失败分类给客户端套任务页
+    同一套文案，它的 id 给运行历史的「重试」（任务页同一个 /runs/{id}/retry）。被停止、任务被改成阻塞的不算。"""
     if row.status != "failed":
         return None
     if row.issue_id:
-        task = session.scalars(select(tm.TeamRun).where(
+        return session.scalars(select(tm.TeamRun).where(
             tm.TeamRun.issue_id == row.issue_id, tm.TeamRun.status == "failed")
-            .order_by(tm.TeamRun.created_at.desc()).limit(1)).first() or task
-    return task.failure_reason if task is not None else None
+            .order_by(tm.TeamRun.created_at.desc()).limit(1)).first()
+    task = session.get(tm.TeamRun, row.run_id) if row.run_id else None
+    return task if task is not None and task.status == "failed" else None
 
 
 def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> dict[str, Any]:
     issue = session.get(tm.TeamIssue, row.issue_id) if row.issue_id else None
     issues = ctx.services.get("issues")
     task = session.get(tm.TeamRun, row.run_id) if row.run_id else None
+    failed = _failed_task(session, row)
     return {
         "id": row.id,
         "autopilot_id": row.autopilot_id,
@@ -458,7 +466,9 @@ def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> di
         "event": row.event,
         "trigger_payload": row.trigger_payload_json,
         "failure_reason": row.failure_reason,
-        "failure_code": _failure_code(session, row, task),
+        "failure_code": failed.failure_reason if failed is not None else None,
+        # 仅运行的重试不带回这条运行记录，只给创建任务的（重试落在同一个任务上）
+        "retry_run_id": failed.id if failed is not None and row.issue_id else None,
         "replayed_from": row.replayed_from_id,
         "triggered_at": row.triggered_at,
         "completed_at": row.completed_at,
@@ -978,6 +988,9 @@ class AutopilotService:
             tm.TeamAutopilotRun.issue_id == issue_id, tm.TeamAutopilotRun.status.in_(OPEN_RUN)).limit(1)).first()
 
     def on_run_status_changed(self, session: Session, run: tm.TeamRun, prev_status: str | None = None, **_: Any) -> None:
+        if prev_status is None and run.rerun_of_run_id and run.issue_id:
+            self._reopen_for_rerun(session, run.issue_id)
+            return
         if run.status not in ("completed", "failed", "cancelled"):
             return
         reason = (run.error or "").strip() or (run.failure_reason or "").strip() or "task failed"
@@ -998,6 +1011,19 @@ class AutopilotService:
             tm.TeamRun.issue_id == run.issue_id, tm.TeamRun.id != run.id, tm.TeamRun.status.in_(ACTIVE + PENDING)))
         if not retrying and not others:
             self._finish(session, row, "failed", reason)
+
+    def _reopen_for_rerun(self, session: Session, issue_id: str) -> None:
+        """有人在任务页或运行历史里点「重试」：这次失败的运行回到「已创建任务」，成败照重试的结果再算，
+        列表和详情不再挂着「失败」。"""
+        row = session.scalars(select(tm.TeamAutopilotRun).where(tm.TeamAutopilotRun.issue_id == issue_id)
+                              .order_by(tm.TeamAutopilotRun.created_at.desc()).limit(1)).first()
+        if row is None or row.status != "failed":
+            return
+        row.status, row.completed_at, row.failure_reason = "issue_created", None, None
+        ap = session.get(tm.TeamAutopilot, row.autopilot_id)
+        if ap is not None:
+            _publish_run(session, ap, row)
+            _touch(session, ap)
 
     def on_issue_updated(self, session: Session, issue: tm.TeamIssue, changes: set[str] | None = None, **_: Any) -> None:
         """SyncRunFromIssue：done / in_review → 完成；cancelled / blocked → 失败。自定义状态只认终态语义。"""

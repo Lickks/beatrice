@@ -235,6 +235,12 @@ def test_run_only_mode_and_sync_from_task() -> None:
         runs._set_status(s, s.get(tm.TeamRun, second["run_id"]), "completed", result_output="all good")
     latest = e.runs(ap["id"])[0]
     assert latest["status"] == "completed" and latest["result"] == "all good"
+    # 被停止的也记失败，但不是任务运行失败：没有失败分类，仅运行也没有「重试」
+    third = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    e.call("POST", f"/runs/{third['run_id']}/cancel")
+    stopped = e.runs(ap["id"])[0]
+    assert (stopped["status"], stopped["failure_reason"], stopped["failure_code"], stopped["retry_run_id"]) == (
+        "failed", "cancelled", None, None)
 
 
 def test_unavailable_executor_is_skipped() -> None:
@@ -273,6 +279,20 @@ def test_create_issue_run_follows_issue_and_task() -> None:
     # 失败分类取任务上最后一次失败的运行（客户端用任务页同一套文案）；不是任务运行失败的没有分类
     assert e.runs(ap["id"])[0]["failure_code"] == "agent_error.unknown"
     assert e.runs(ap["id"])[1]["failure_code"] is None
+    # 列表「上次运行」带失败原因和任务；运行历史的「重试」用任务上最后失败的那次运行
+    view = e.call("GET", f"/autopilots/{ap['id']}")
+    assert (view["last_run_status"], view["last_run_failure_code"], view["last_run_issue_id"]) == (
+        "failed", "agent_error.unknown", third["issue_id"])
+    assert e.runs(ap["id"])[0]["retry_run_id"] == retry_id and e.runs(ap["id"])[1]["retry_run_id"] is None
+    # 重试后这次运行回到「已创建任务」，重试也失败才再判失败
+    e.call("POST", f"/runs/{retry_id}/retry")
+    reopened = e.runs(ap["id"])[0]
+    assert (reopened["status"], reopened["failure_reason"], reopened["retry_run_id"]) == ("issue_created", None, None)
+    assert e.call("GET", f"/autopilots/{ap['id']}")["last_run_status"] == "issue_created"
+    with e.h.ctx.session() as s:
+        rerun = s.scalars(select(tm.TeamRun).where(tm.TeamRun.rerun_of_run_id == retry_id)).one()
+        runs.fail(s, rerun, "agent_error.unknown", "again")
+    assert e.runs(ap["id"])[0]["status"] == "failed" and e.runs(ap["id"])[0]["failure_reason"] == "again"
 
 
 # ---------------------------------------------------------------------------
