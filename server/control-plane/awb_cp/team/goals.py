@@ -432,6 +432,8 @@ def clear_stall(session: Session, ctx: TeamContext, goal: tm.TeamGoal, *, actor_
     was_stalled = bool(goal.stalled_at)
     prev = _snapshot(goal)
     changes = _assign(goal, {"stalled_at": None, "unchanged_reviews": 0})
+    for kr in session.scalars(select(tm.TeamGoalKeyResult).where(tm.TeamGoalKeyResult.goal_id == goal.id)):
+        kr.unchanged_reviews = 0
     if was_stalled:
         add_timeline(session, goal, kind="system", author_type=actor_type, author_id=actor_id, event="unstalled")
     _save(session, ctx, goal, prev, changes, actor_type=actor_type, actor_id=actor_id)

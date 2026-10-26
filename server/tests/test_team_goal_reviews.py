@@ -45,7 +45,7 @@ def goal_runs(h: TeamHarness, gid: str) -> list[tm.TeamRun]:
 
 def report(h: TeamHarness, gid: str, *, change_to: float | None = None, decisions: list[str] | None = None) -> None:
     """模拟 goals.py：可选先改关键结果，再写一条汇报并发 goal.reported。"""
-    from awb_cp.team.goal_reviews import kr_changes_since_last_report
+    from awb_cp.team.goals import report_kr_changes
 
     with h.ctx.session() as s:
         goal = s.get(tm.TeamGoal, gid)
@@ -59,7 +59,7 @@ def report(h: TeamHarness, gid: str, *, change_to: float | None = None, decision
             s.flush()
         row = tm.TeamGoalUpdate(id=new_id("tgu"), goal_id=gid, space_id="tsp", kind="report", author_type="employee",
                                 author_id=goal.owner_id, content="", achievements="a", next_steps="n", risks="",
-                                decisions_json=decisions or [], kr_changes_json=kr_changes_since_last_report(s, goal),
+                                decisions_json=decisions or [], kr_changes_json=report_kr_changes(s, goal),
                                 event="", created_at=iso())
         s.add(row)
         s.flush()

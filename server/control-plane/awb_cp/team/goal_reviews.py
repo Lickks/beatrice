@@ -130,63 +130,22 @@ def _system_update(session: Session, goal: tm.TeamGoal, event: str, content: str
     )
     session.add(row)
     session.flush()
-    publish(session, "goal_update:created", {"goal_id": goal.id, "update": _update_view(row)}, space_id=goal.space_id)
+    publish(session, "goal_update:created", {"goal_id": goal.id, "update": _update_view(session, row)}, space_id=goal.space_id)
     return row
 
 
-def _update_view(row: tm.TeamGoalUpdate) -> dict[str, Any]:
-    goals = None
-    try:
-        from awb_cp.team import goals as goals_module
+def _update_view(session: Session, row: tm.TeamGoalUpdate) -> dict[str, Any]:
+    from awb_cp.team.goals import update_view
 
-        goals = getattr(goals_module, "update_view", None)
-    except ImportError:  # pragma: no cover
-        pass
-    if goals is not None:
-        return goals(row)
-    return {"id": row.id, "goal_id": row.goal_id, "kind": row.kind, "event": row.event, "content": row.content,
-            "author_type": row.author_type, "author_id": row.author_id, "run_id": row.run_id,
-            "created_at": row.created_at}
+    return update_view(session, row)
 
 
 def _touch(session: Session, goal: tm.TeamGoal) -> None:
+    from awb_cp.team.goals import goal_view
+
     goal.revision = int(goal.revision or 1) + 1
     goal.updated_at = iso()
-    goals = None
-    try:
-        from awb_cp.team import goals as goals_module
-
-        goals = getattr(goals_module, "goal_view", None)
-    except ImportError:  # pragma: no cover
-        pass
-    view = goals(session, goal) if goals is not None else {"id": goal.id, "status": goal.status}
-    publish(session, "goal:updated", {"goal": view}, space_id=goal.space_id)
-
-
-def kr_changes_since_last_report(session: Session, goal: tm.TeamGoal, *, before: str | None = None) -> list[dict[str, Any]]:
-    """上次汇报以来每条关键结果的净变化（变回原值的不算）。"""
-    q = select(tm.TeamGoalUpdate.created_at).where(tm.TeamGoalUpdate.goal_id == goal.id,
-                                                   tm.TeamGoalUpdate.kind == "report")
-    if before:
-        q = q.where(tm.TeamGoalUpdate.created_at < before)
-    last = session.scalar(q.order_by(tm.TeamGoalUpdate.created_at.desc()).limit(1))
-    q = select(tm.TeamGoalKeyResultChange).where(tm.TeamGoalKeyResultChange.goal_id == goal.id)
-    if last:
-        q = q.where(tm.TeamGoalKeyResultChange.created_at > last)
-    first: dict[str, tm.TeamGoalKeyResultChange] = {}
-    latest: dict[str, tm.TeamGoalKeyResultChange] = {}
-    for change in session.scalars(q.order_by(tm.TeamGoalKeyResultChange.created_at)):
-        first.setdefault(change.key_result_id, change)
-        latest[change.key_result_id] = change
-    out = []
-    for kr_id, start in first.items():
-        end = latest[kr_id]
-        if abs(float(end.value) - float(start.prev_value)) < 1e-12:
-            continue
-        kr = session.get(tm.TeamGoalKeyResult, kr_id)
-        out.append({"key_result_id": kr_id, "name": kr.name if kr else "", "prev_value": start.prev_value,
-                    "value": end.value, "evidence": list(end.evidence_json or [])})
-    return out
+    publish(session, "goal:updated", {"goal": goal_view(session, goal)}, space_id=goal.space_id)
 
 
 # ---------------------------------------------------------------------------
@@ -315,6 +274,8 @@ class GoalReviewService:
                           f"{(run.failure_reason or 'failed')}")
 
     def _fallback_report(self, session: Session, run: tm.TeamRun) -> None:
+        from awb_cp.team.goals import report_kr_changes
+
         goal = session.get(tm.TeamGoal, run.goal_id)
         if goal is None or goal.status in ("achieved", "cancelled"):
             return
@@ -330,11 +291,11 @@ class GoalReviewService:
             author_id=run.employee_id, run_id=run.id,
             content=output[:FALLBACK_REPORT_MAX] or "(The review run ended without a report.)",
             achievements="", next_steps="", risks="", decisions_json=[],
-            kr_changes_json=kr_changes_since_last_report(session, goal), event="", created_at=iso(),
+            kr_changes_json=report_kr_changes(session, goal), event="", created_at=iso(),
         )
         session.add(row)
         session.flush()
-        publish(session, "goal_update:created", {"goal_id": goal.id, "update": _update_view(row)},
+        publish(session, "goal_update:created", {"goal_id": goal.id, "update": _update_view(session, row)},
                 space_id=goal.space_id, actor_type=ACTOR_EMPLOYEE, actor_id=run.employee_id)
         self.ctx.bus.emit(session, "goal.reported", goal=goal, update=row, actor_type=ACTOR_EMPLOYEE,
                           actor_id=run.employee_id, run_id=run.id)
