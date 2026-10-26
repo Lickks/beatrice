@@ -14,11 +14,16 @@
 
 额度没设上限的账号、没超额的账号零开销：判定只读内存里的记账桶。叫停之后被停的轮次
 不再产生用量，下一轮也就不再看这个账号。
+
+额度窗口跟订阅的 5 小时档对齐，边界来自订阅余量缓存。``WindowRefresher`` 让节点自己
+刷新这份缓存，不靠桌面开着去拉：重置点一过就去拿下一档，有带上限的账号在烧额度时
+按缓存的有效期续着。
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from typing import TYPE_CHECKING, Any, Iterable
 
 if TYPE_CHECKING:
@@ -92,3 +97,54 @@ class QuotaEnforcer:
         except Exception as e:  # noqa: BLE001 — daemon 没在跑 / 读不到状态，下一轮再试
             log.debug("quota stop: codex operator=%s skipped: %s", operator_id, e)
             return 0
+
+
+class WindowRefresher:
+    #: 重置点过去后强制刷新的最小间隔：订阅那边还没翻档时不至于每 10 秒打一次。
+    FORCE_GAP_SEC = 60.0
+    #: 平时续缓存的间隔，与订阅余量缓存的有效期（180 秒）一致；读模式、读凭证都要查库，
+    #: 不必每轮都问。
+    REFRESH_GAP_SEC = 180.0
+
+    def __init__(self) -> None:
+        self._last_force = float("-inf")
+        self._last_refresh = float("-inf")
+
+    def tick(self, operators: Iterable["Operator"]) -> None:
+        """每轮记账后调；``operators`` 是这一轮新入账了用量的账号。"""
+        from awb_common.quota import token as token_quota
+
+        now = time.monotonic()
+        if token_quota.reset_passed():
+            if now - self._last_force < self.FORCE_GAP_SEC:
+                return
+            self._last_force = self._last_refresh = now
+            self._refresh(force=True)
+        elif now - self._last_refresh >= self.REFRESH_GAP_SEC and any(
+            token_quota.resolved_limit(op) for op in operators
+        ):
+            self._last_refresh = now
+            self._refresh(force=False)
+        else:
+            return
+        try:
+            token_quota.current_window()  # 记下新拿到的重置点
+            token_quota.save_last_reset()
+        except Exception:  # noqa: BLE001
+            log.warning("quota window: save last reset failed", exc_info=True)
+
+    @staticmethod
+    def _refresh(*, force: bool) -> None:
+        from awb_common.engine import ENGINE_CODEX, codex_auth, engine_auth
+
+        try:
+            if engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION:
+                engine_auth.subscription_usage_snapshot(force=force)
+        except Exception:  # noqa: BLE001 — 拉不到就沿用「从上个重置点起算」
+            log.warning("quota window: claude usage refresh failed", exc_info=True)
+        try:
+            if engine_auth.get_mode(ENGINE_CODEX) == engine_auth.MODE_SUBSCRIPTION:
+                # 自带缓存有效期，重置点过了会自己重读。
+                codex_auth.usage_snapshot()
+        except Exception:  # noqa: BLE001
+            log.warning("quota window: codex usage refresh failed", exc_info=True)

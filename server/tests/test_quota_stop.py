@@ -217,3 +217,29 @@ def test_team_runner_skips_usage_record_for_metered_session() -> None:
     runner.record_usage(_op(), "sess_1", {"engine": "claude", "run_id": "r"},
                         TurnResult(session_id="sdk-1", usage={"input_tokens": 5}))
     assert calls == [("sync", "sess_1", "claude", "sdk-1")]
+
+
+def test_window_refresher_refreshes_after_reset_and_while_quota_in_use(monkeypatch: pytest.MonkeyPatch) -> None:
+    from awb_node.quota_stop import WindowRefresher
+
+    refreshed: list[bool] = []
+    monkeypatch.setattr(WindowRefresher, "_refresh", staticmethod(lambda *, force: refreshed.append(force)))
+    monkeypatch.setattr(token_quota, "save_last_reset", lambda: None)
+    clock = [1000.0]
+    monkeypatch.setattr(quota_stop.time, "monotonic", lambda: clock[0])
+    passed = [False]
+    monkeypatch.setattr(token_quota, "reset_passed", lambda: passed[0])
+    r = WindowRefresher()
+
+    r.tick([_op(quota=None)])  # 没人设上限：不拉
+    assert refreshed == []
+    r.tick([_op()])
+    r.tick([_op()])  # 180 秒内不再拉
+    assert refreshed == [False]
+
+    passed[0] = True  # 重置点过了：马上强制拉，之后至少隔 60 秒
+    r.tick([])
+    r.tick([])
+    clock[0] += 61
+    r.tick([])
+    assert refreshed == [False, True, True]

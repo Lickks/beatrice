@@ -9,8 +9,11 @@ token」（A3，Node 唯一 quota tracker）。
 用量增量在记账提交后由 ``record()`` 一次性并入；冷加载（桶不存在、窗口翻转、
 额度被改）才各做一次窗口 SUM。窗口跟共享订阅的 5 小时档对齐：先看 Claude 订阅
 快照的 ``fiveHour.resetsAt``，没有就看 Codex 订阅余量里 5 小时那一档的
-``reset_at``，两个都没有才退化成最近 5 小时滚动窗口。两个引擎共用一个桶，所以都在
-订阅模式时只能跟 Claude 那一档对齐。
+``reset_at``。订阅档是整档清零的：重置点一过、节点还没拿到下一档（缓存还没刷新，
+或者新一档要等有人发消息才开始），新一档就从最近那个重置点起算。连重置点都不知道
+（网关模式、节点刚起还没拉过订阅余量）才退化成最近 5 小时滚动窗口，起点按 10 分钟
+取整，桶在 10 分钟里保持有效。两个引擎共用一个桶，所以都在订阅模式时只能跟 Claude
+那一档对齐。订阅余量由节点自己按需刷新（见 ``awb_node.quota_stop.WindowRefresher``）。
 
 桶状态放在 platform_settings 而不是新表，是刻意的：单节点单进程内自洽（进程内
 cache + 写穿），迁移/重启/换节点走冷加载重建，不需要跨进程一致性，也就不需要
@@ -54,6 +57,13 @@ QUOTA_EXCEEDED_CODE = "QUOTA_EXCEEDED"
 #: 桶状态在 platform_settings 的 key 前缀。完整 key =
 #: ``usage.send_bucket.<operator_id>``；值 JSON：``{window_start, used, limit_ref}``。
 BUCKET_KEY_PREFIX = "usage.send_bucket."
+
+#: 滚动窗口起点的取整粒度（分钟），与节点记账的 10 分钟合并粒度一致。
+ROLLING_STEP_MIN = 10
+
+#: 最近见过的订阅重置点（epoch 秒）落在 platform_settings 的 key。
+LAST_RESET_KEY = "usage.window_last_reset"
+_last_reset = 0
 
 #: 进程内桶缓存（写穿）：send 热路径判定只读这里，不碰 SQL。
 _BUCKETS: dict[str, "_Bucket"] = {}
@@ -108,19 +118,58 @@ def current_window(snapshot: dict[str, Any] | None = None) -> tuple[str, int | N
 
     ``snapshot`` 是调用方已经拿到的 Claude 订阅快照，传进来就用它；不传只读缓存。
     Claude 那边给不出重置点（不在订阅模式 / 还没缓存）时改看 Codex 订阅余量的缓存。
-    两边都绝不为此发网络请求或起进程。都取不到就退化成最近 5 小时滚动窗口，重置
-    时刻为 None。
+    两边都绝不为此发网络请求或起进程。当前档的重置点不知道、但最近一个重置点过去
+    还不到 5 小时，就从那个点起算，重置时刻为 None。都没有才退化成滚动窗口。
     """
     now = datetime.now(_TZ)
+    now_ts = now.timestamp()
+    passed: list[int] = []
     for source in (lambda: _snapshot_resets_at(snapshot), _codex_resets_at):
         resets_at = source()
         if resets_at is None:
             continue
-        start = datetime.fromtimestamp(resets_at, _TZ) - timedelta(seconds=WINDOW_SEC)
         # 过期缓存或脏数据会把重置点推到很远的未来/过去，落在合理区间才认。
-        if start <= now < start + timedelta(seconds=WINDOW_SEC):
+        if resets_at - WINDOW_SEC <= now_ts < resets_at:
+            _remember_reset(resets_at)
+            start = datetime.fromtimestamp(resets_at - WINDOW_SEC, _TZ)
             return start.isoformat(timespec="seconds"), resets_at
-    return (now - timedelta(seconds=WINDOW_SEC)).isoformat(timespec="seconds"), None
+        passed.append(resets_at)
+    recent = [r for r in (*passed, last_reset()) if r and r <= now_ts < r + WINDOW_SEC]
+    if recent:
+        return datetime.fromtimestamp(max(recent), _TZ).isoformat(timespec="seconds"), None
+    start = now - timedelta(seconds=WINDOW_SEC)
+    start = start.replace(minute=start.minute - start.minute % ROLLING_STEP_MIN, second=0, microsecond=0)
+    return start.isoformat(timespec="seconds"), None
+
+
+def _remember_reset(resets_at: int) -> None:
+    global _last_reset
+    if resets_at > _last_reset:
+        _last_reset = resets_at
+
+
+def _persisted_reset() -> int:
+    try:
+        return int(platset._unwrap(platset._read(LAST_RESET_KEY)) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def last_reset() -> int | None:
+    """见过的最近一个重置点（进程内的和落库的取大）；节点重启后靠落库那份接上。"""
+    return max(_last_reset, _persisted_reset()) or None
+
+
+def save_last_reset() -> None:
+    """把进程内见过的最近重置点落库（节点定时调，一档最多写一次）。"""
+    if _last_reset > _persisted_reset():
+        platset._write(LAST_RESET_KEY, _last_reset, actor="quota-tracker")
+
+
+def reset_passed() -> bool:
+    """缓存里的重置点已经过去（该刷新订阅余量拿下一档了）。只读缓存。"""
+    now_ts = datetime.now(_TZ).timestamp()
+    return any(r is not None and r <= now_ts for r in (_snapshot_resets_at(None), _codex_resets_at()))
 
 
 def _snapshot_resets_at(snapshot: dict[str, Any] | None) -> int | None:

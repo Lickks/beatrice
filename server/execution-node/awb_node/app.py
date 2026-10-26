@@ -651,12 +651,14 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             live_operator_ids=lambda: live_operator_ids(ccmgr, codex_host),
         )
 
-        from awb_node.quota_stop import QuotaEnforcer
+        from awb_node.quota_stop import QuotaEnforcer, WindowRefresher
 
         quota_enforcer = QuotaEnforcer(store, ccmgr, codex_host)
+        window_refresher = WindowRefresher()
 
         def meter_and_enforce() -> None:
             usage_meter.scan_once()
+            window_refresher.tick(usage_meter.charged)
             if usage_meter.charged:
                 quota_enforcer.enforce(usage_meter.charged)
 

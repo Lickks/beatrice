@@ -87,9 +87,11 @@ def _bucket_isolation():
 
     with token_mod._BUCKET_LOCK:
         token_mod._BUCKETS.clear()
+    token_mod._last_reset = 0
     yield
     with token_mod._BUCKET_LOCK:
         token_mod._BUCKETS.clear()
+    token_mod._last_reset = 0
 
 
 def _snapshot(resets_in_sec: float) -> dict[str, Any]:
@@ -148,6 +150,54 @@ def test_window_ignores_reset_time_outside_the_window() -> None:
     assert datetime.fromisoformat(start_iso) < datetime.now(
         datetime.fromisoformat(start_iso).tzinfo
     )
+
+
+def test_rolling_window_start_is_stable_within_ten_minutes() -> None:
+    """滚动窗口起点按 10 分钟取整：桶不会每次判定都作废、重新 SUM。"""
+    start = datetime.fromisoformat(token_quota.current_window({"available": False})[0])
+    assert start.minute % 10 == 0 and start.second == 0
+
+    settings_store = _FakeSettingStore()
+    platset.configure(store=settings_store, settings=None)
+    store = _FakeStore(10)
+    op = _op(token_quota_5h=1000)
+    for _ in range(3):
+        token_quota.ensure_can_send(op, store)
+    token_quota.record(op, store, tokens=990, window_start=token_quota.current_window()[0])
+    assert len(store.calls) == 1
+    with pytest.raises(token_quota.TokenQuotaError):
+        token_quota.ensure_can_send(op, store)
+
+
+def test_window_starts_at_passed_reset_until_next_one_is_known() -> None:
+    """订阅档整档清零：缓存里的重置点刚过，新一档从它起算，不退回滚动窗口。"""
+    snap = _snapshot(-600)  # 10 分钟前重置，缓存还没刷新
+    start_iso, resets_at = token_quota.current_window(snap)
+    assert resets_at is None
+    assert int(datetime.fromisoformat(start_iso).timestamp()) == snap["fiveHour"]["resetsAt"]
+
+    # 过去超过 5 小时就不再沿用，退回滚动窗口。
+    start_iso, resets_at = token_quota.current_window(_snapshot(-(5 * 3600 + 60)))
+    assert resets_at is None and datetime.fromisoformat(start_iso).minute % 10 == 0
+
+
+def test_last_reset_survives_snapshot_without_window_and_restart() -> None:
+    """重置后订阅那边还没开新一档（快照里没有重置点）、节点重启：都从记下的重置点起算。"""
+    settings_store = _FakeSettingStore()
+    platset.configure(store=settings_store, settings=None)
+    snap = _snapshot(1)
+    token_quota.current_window(snap)  # 见过这一档
+    token_quota.save_last_reset()
+    token_quota.save_last_reset()
+    assert settings_store.set_calls == 1
+
+    time.sleep(1.1)
+    token_quota._last_reset = 0  # 节点重启
+    platset._cache_clear(token_quota.LAST_RESET_KEY)
+    start_iso, resets_at = token_quota.current_window({"available": True, "fiveHour": {"utilization": 0}})
+    assert resets_at is None
+    assert int(datetime.fromisoformat(start_iso).timestamp()) == snap["fiveHour"]["resetsAt"]
+    assert token_quota.reset_passed() is False  # 只看缓存，不看记下的那个
 
 
 def _cache_codex_usage(resets_in_sec: float, *, window_sec: int = 18000) -> int:
