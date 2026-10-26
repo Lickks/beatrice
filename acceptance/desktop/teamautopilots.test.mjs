@@ -445,7 +445,7 @@ test(acc.case('D-385', '自动化列表「上次运行」带状态点，失败�
   assert.ok(/^[^\x00-\x7F]/.test(detail), `展开后没有先写中文原因：${detail}`);
 });
 
-test(acc.case('D-386', '失败行先给中文结论、原始报错收在「错误详情」，点「重试」后这一行回到「已创建任务」'), { skip: !WEEKLY && '每周档' }, async () => {
+test(acc.case('D-386', '失败行先给中文结论、原始报错收在「错误详情」，点「重试」后这一行先「运行中」、按重试结果再显示'), { skip: !WEEKLY && '每周档' }, async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token: me.token, body: { title: accName('proj') } });
@@ -493,9 +493,12 @@ test(acc.case('D-386', '失败行先给中文结论、原始报错收在「错�
 
   await press(failedRow.getByRole('button', { name: '重试' }));
   const runRow = history.locator('tr[data-run-status]').first();
-  await until(async () => (await runRow.getAttribute('data-run-status')) !== 'failed'
-    && (await runRow.innerText()).includes('已创建任务'), '重试后这一行没有回到「已创建任务」', 20_000);
-  await tag.waitFor({ state: 'detached' });
+  await until(async () => (await runRow.getAttribute('data-run-active')) === 'true' && (await runRow.innerText()).includes('运行中'),
+    '点了「重试」这一行没有立即变成「运行中」', 2_000);
+  // 仓库照样拉不下来，重试也会失败：这一行按重试结果回到「失败」，展开处还是中文结论
+  await until(async () => (await runRow.getAttribute('data-run-active')) === null
+    && (await runRow.getAttribute('data-run-status')) === 'failed', '重试又失败后这一行没有回到「失败」', 300_000);
+  await seen(history.getByText('工作环境准备失败', { exact: true }), '重试又失败后这一行没有中文结论');
 });
 
 // D-394 窄窗口详情顶栏只留图标、列表失败写在名称下、上次运行的应用内提示、删除确认文案；D-395 重试结果回到运行历史（每周档）；
