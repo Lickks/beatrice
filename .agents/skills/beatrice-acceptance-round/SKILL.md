@@ -57,3 +57,5 @@ git fetch -q origin Beatrice && git show FETCH_HEAD:acceptance/ci/desktop_round.
 只报三块：本轮范围（几个提交、从哪到哪）、用例结果（lab / 桌面各跑了哪些文件、几过几挂）、验收清单。有挂的，在最上面一行写清挂了哪条、嫌疑提交是哪几个。
 
 定时任务里跑、而且本轮范围是空的（没有新提交）：调 `beatrice_scheduler` 的 `schedule_silence_current_run`，不打扰用户。
+
+最后把本轮验到的提交（第 1 步打印的「本轮范围」右边那个）完整写进开发工作区：`git rev-parse <本次> > "$(git rev-parse --git-common-dir)/beatrice-acceptance-round.last"`。定时任务的前置检查（`scripts/schedule-checks/beatrice-acceptance-round.mjs`）拿它和远端比，没有新提交就跳过，不启动 agent。lab 或桌面因为占用、未提交改动没跑起来的那一轮不写，下次照样会跑。
