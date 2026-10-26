@@ -18,6 +18,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from awb_node.team import gc
 from awb_node.team.engines import EngineError, TurnRequest, TurnResult, make_turn
 
 log = logging.getLogger("awb.team.runner")
@@ -186,8 +187,10 @@ class RunExecution(threading.Thread):
         branch: str | None = None
         op = None
         prepared: dict[str, Any] = {}
+        gc_dir: str | None = None
         try:
             op = self.runner.operator_for(self.payload)
+            gc_dir = self.runner.gc.enter(op, self.payload)
             prepared = self.runner.prepare_workspace(op, self.payload)
             cwd, branch = prepared["cwd"], prepared.get("branch")
             sink.work_dir = cwd
@@ -227,6 +230,8 @@ class RunExecution(threading.Thread):
         if branch and cwd and op is not None:
             self.runner.commit_leftovers(op, cwd, self.payload, repo=prepared.get("repo"), branch=branch,
                                          base_ref=prepared.get("base_ref"))
+        if gc_dir is not None:
+            self.runner.gc.leave(op, self.payload, gc_dir)
         body = {"session_id": result.session_id, "work_dir": cwd, "usage": result.usage, "branch_name": branch}
         try:
             if self.cancelled.is_set() or result.interrupted:
@@ -256,6 +261,8 @@ class TeamRunner:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        #: 第 28 项：工位回收，也是运行在用目录的登记处
+        self.gc = gc.TeamGC(settings=settings, store=store, cp=self.cp)
 
     # -- 轮询 --
 
@@ -264,9 +271,11 @@ class TeamRunner:
             return
         self._thread = threading.Thread(target=self._loop, name="team-runner", daemon=True)
         self._thread.start()
+        self.gc.start()
 
     def stop(self) -> None:
         self._stop.set()
+        self.gc.stop()
 
     def stop_operator(self, op: Any, timeout: float = 30.0) -> None:
         """删号 / 停用前调：取消这个数字员工在本节点上的运行并等线程收尾，免得收尾时按旧账号把目录建回来。"""
@@ -350,12 +359,20 @@ class TeamRunner:
 
     def _workspace(self, op: Any, name: str) -> Any:
         ws = self.store.get_workspace(op, name)
-        return ws if ws is not None else self.store.create_workspace(op, name)
+        if ws is None:
+            return self.store.create_workspace(op, name)
+        path = Path(ws.path)
+        if not path.exists() and not path.is_symlink():  # 回收（gc.py）删了目录，账本行还在
+            from awb_common.ownership import chown_path_to_operator
+
+            path.mkdir(parents=True, exist_ok=True)
+            chown_path_to_operator(path, uid=op.unix_uid, gid=op.unix_gid, mode=0o755)
+        return ws
 
     def prepare_workspace(self, op: Any, payload: dict[str, Any]) -> dict[str, Any]:
         spec = payload.get("workspace") or {}
         kind = spec.get("type") or "scratch"
-        name = str(spec.get("workspace") or f"team-run-{payload['run_id'][-12:]}")
+        name = gc.workspace_name(payload)
         self.materialize_skills(op, payload.get("skills") or [])
         self.apply_disabled_skills(op, payload.get("disabled_skills") or [])
         if kind == "git":
