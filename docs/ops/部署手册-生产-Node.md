@@ -120,6 +120,18 @@ AWB_CC_MGR_ENABLED=true
 
 管理后台「引擎更新」默认从 `registry.npmjs.org` 下载 Claude Code / Codex 的 npm 包（Codex 一个包约 160MB，10 分钟没下完判失败）。节点访问外网慢时，加一行 `AWB_ENGINE_NPM_REGISTRY=<内网 npm 镜像地址>` 指到内网镜像。
 
+节点会自动回收 Team 数字员工用完的工作目录：任务完成或取消满 24 小时删任务 worktree，运行结束满 12 小时删 `node_modules`、`.next`、`.turbo` 这类构建产物，没有记录的残留目录 72 小时后删；项目主检出和 SSH 项目目录不动。默认开启，一般不用配。要改用这些可选环境变量（时长写 `30s`、`2h`、`3d` 或秒数）：
+
+| 变量 | 默认 | 作用 |
+|---|---|---|
+| `AWB_TEAM_GC` | 开 | 写 `0` 关闭回收 |
+| `AWB_TEAM_GC_DRY_RUN` | 关 | 写 `1` 只在日志里写「would clean」，不真删，上线前可以先这样看一轮 |
+| `AWB_TEAM_GC_INTERVAL` | `2h` | 多久扫一次 |
+| `AWB_TEAM_GC_TTL` | `24h` | 任务结束后多久删 worktree |
+| `AWB_TEAM_GC_ARTIFACT_TTL` | `12h` | 运行结束后多久删构建产物 |
+| `AWB_TEAM_GC_ORPHAN_TTL` | `72h` | 没有记录的残留目录多久删 |
+| `AWB_TEAM_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo` | 当作构建产物删的目录名 |
+
 镜像里的 `ANTHROPIC_*=REPLACE-ME` 是占位符，不要拿它当现场配置；网关变量只用于开发联调，生产不要设。
 
 ### 1.6 起容器
