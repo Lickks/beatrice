@@ -360,10 +360,17 @@ export function sessionRow(page, id) {
   return page.locator(`[data-sidebar-session-row="true"][data-session-id="${id}"]`);
 }
 
-/** 删除会话（清理用）：右键 → 删除 → 确认。行不在侧栏时什么都不做。 */
+/** 删除会话（清理用）：右键 → 删除 → 确认。行收在「显示更多」里会先展开；展开后仍不在侧栏时什么都不做。 */
 export async function deleteSession(page, id) {
   await closeMenus(page);
   const row = sessionRow(page, id);
+  // 侧栏每组只显示前几条，其余收在「显示更多」里：先逐个展开再找，找不到才当作已删除。
+  for (let i = 0; i < 20 && !(await row.count()); i++) {
+    const more = page.getByRole('button', { name: '显示更多', exact: true });
+    if (!(await more.count())) break;
+    await more.first().click();
+    await page.waitForTimeout(200);
+  }
   if (!(await row.count())) return;
   await row.click({ button: 'right' });
   await page.getByRole('menuitem', { name: /^删除/ }).first().click();
