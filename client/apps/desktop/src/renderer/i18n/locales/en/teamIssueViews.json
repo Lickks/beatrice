@@ -185,7 +185,7 @@
     "more_one": "{{count}} more column: {{names}}",
     "more_other": "{{count}} more columns: {{names}}",
     "scrollRight": "Scroll right",
-    "scrollLeft": "Back to the start"
+    "scrollLeft": "Scroll left"
   },
   "hidden": {
     "count_one": "{{count}} issue in “{{names}}” hidden",

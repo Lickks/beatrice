@@ -674,15 +674,16 @@ describe('IssueBoardView cards', () => {
       expect(screen.queryByRole('button', { name: 'group.scrollLeft' })).toBeNull();
       const scrollTo = vi.fn();
       board.scrollTo = scrollTo as unknown as typeof board.scrollTo;
+      // 点一次滚一列：半露的第二列（右缘 672）整个露出到渐隐（88px）以内，不是一下滚到头
       fireEvent.click(more);
-      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ left: 1072, behavior: 'smooth' }));
-      // 滚到底：右边的收起，左边出「‹」，点了回到最左
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ left: 160, behavior: 'smooth' }));
+      // 滚到底：右边的收起，左边出「‹」，点一次往回一列：左边半露的第二列（左缘 -60）整个露出
       left = 472;
       fireEvent.scroll(board);
       expect(screen.queryByRole('button', { name: 'group.more' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'group.scrollRight' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'group.scrollLeft' }));
-      expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 0, behavior: 'smooth' }));
+      expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 324, behavior: 'smooth' }));
       // 只有半露的列：还是有「›」，提示写「向右滚动」
       left = 300;
       fireEvent.scroll(board);

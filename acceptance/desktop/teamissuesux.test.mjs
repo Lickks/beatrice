@@ -1,5 +1,5 @@
 // Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277 ~ D-293、D-309 ~ D-313、D-324、D-337。
-// 以及 D-341（看板两边的滚动按钮）、D-342（新建任务两种模式共用一份草稿）、D-351（另一种模式写的草稿先问再恢复）。
+// 以及 D-341（看板两边的滚动按钮，一次一列）、D-342（新建任务两种模式共用一份草稿）、D-351（另一种模式写的草稿先问再恢复）。
 // D-355（运行状态胶囊点开列出谁在做哪条、哪条失败，计数跟着筛选走）、D-356（删个人视图的确认文案）、D-357（Esc 关新建任务提示已存草稿）。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -674,7 +674,7 @@ test(acc.case('D-337', '保存的视图在视图下拉里、工具栏不多一�
   await page.keyboard.press('Escape');
 });
 
-test(acc.case('D-341', '看板右边还有列时右缘是圆形「›」，不盖住列头的「+」；滚到最右后左缘出「‹」'), async () => {
+test(acc.case('D-341', '看板右边还有列时右缘是圆形「›」，不盖住列头的「+」；点一次滚一列，滚到最右后左缘出「‹」，也是一次一列'), async () => {
   const space = await createSpace();
   const todo = await createIssue(space, { status: 'todo' });
   await go(page, `#/team/${space.id}/issues`);
@@ -706,12 +706,40 @@ test(acc.case('D-341', '看板右边还有列时右缘是圆形「›」，不�
     assert.equal(await more.locator('xpath=ancestor::header').count(), 0, '「›」还在列头里');
     assert.match(await more.getAttribute('title'), /^(还有 \d+ 列：|向右滚动$)/, '「›」的悬停提示不对');
     assert.equal(await back.count(), 0, '还在最左边就有「‹」');
-    await more.click(); // 真实点击：被盖住会点不到
-    await until(async () => board.evaluate((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1), '点「›」后看板没滚到最右');
-    await more.waitFor({ state: 'detached' });
-    await back.click();
-    await until(async () => board.evaluate((el) => el.scrollLeft <= 1), '点「‹」后看板没回到最左');
-    await back.waitFor({ state: 'detached' });
+    // 一次一列：每点一下滚动的距离不超过一列宽（最宽一列 + 列间距 12px，留 4px 余量），点到头「›」消失
+    const step = await board.evaluate((el) => Math.max(...[...el.querySelectorAll(':scope > *')].map((c) => c.getBoundingClientRect().width)) + 16);
+    const settled = async () => {
+      let prev = -1;
+      return until(async () => {
+        const x = await board.evaluate((el) => el.scrollLeft);
+        const still = x === prev;
+        prev = x;
+        if (!still) await page.waitForTimeout(150);
+        return still && { x };
+      }, '看板一直在滚');
+    };
+    let { x } = await settled();
+    let clicks = 0;
+    while (await more.count()) {
+      assert.ok(++clicks <= 12, '点了 12 次「›」还没滚到最右');
+      await more.click(); // 真实点击：被盖住会点不到
+      const now = (await settled()).x;
+      assert.ok(now > x, '点「›」后看板没往右滚');
+      assert.ok(now - x <= step, `点一次「›」滚了 ${now - x}px，超过一列（${step}px）`);
+      x = now;
+    }
+    assert.ok(await board.evaluate((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1), '「›」没了但看板没到最右');
+    await back.waitFor();
+    clicks = 0;
+    while (await back.count()) {
+      assert.ok(++clicks <= 12, '点了 12 次「‹」还没回到最左');
+      await back.click();
+      const now = (await settled()).x;
+      assert.ok(now < x, '点「‹」后看板没往左滚');
+      assert.ok(x - now <= step, `点一次「‹」滚了 ${x - now}px，超过一列（${step}px）`);
+      x = now;
+    }
+    assert.ok(x <= 1, '「‹」没了但看板没回到最左');
   } finally {
     await chooseMode('列表');
   }

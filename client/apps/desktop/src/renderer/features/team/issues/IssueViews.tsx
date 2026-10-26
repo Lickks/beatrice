@@ -573,7 +573,8 @@ const FADE = 48;
  * 横向滚动区两边的提示（看板、表格共用）：右边还有内容时右缘渐隐 + 垂直居中的 32px 圆形「›」，左边滚过一段后左缘对称出「‹」。
  * 渐隐用 mask（不是叠色块：壁纸 / 深浅色下都对，也不挡下面的按钮）：按钮所在的最外 40px 内容完全隐去、再往里 48px 渐隐，
  * 按钮落在空出来的边上、不压着卡片；按钮不透明、悬停只加深。
- * 「›」的提示写右边完全看不见的那几项（`items` 选出的元素和 `names` 一一对应，半露的不算）；点了平滑滚到头。
+ * 「›」的提示写右边完全看不见的那几项（`items` 选出的元素和 `names` 一一对应，半露的不算）；点一次平滑滚一项（一列）：
+ * 右边第一项没整个露出来的滚到正好露全，「‹」对称往左；`items` 一项都没有时滚到头。
  * 每次渲染、滚动、尺寸变化时都量一次；打开总是从最左边看起。`left: false` 时只管右边（表格的标题列固定在左边，左缘不渐隐）。
  */
 export function useScrollEdges(
@@ -628,7 +629,17 @@ export function useScrollEdges(
           : undefined;
   const scroll = (to: 'left' | 'right') => {
     const el = ref.current;
-    el?.scrollTo?.({ left: to === 'left' ? 0 : el.scrollWidth, behavior: 'smooth' });
+    if (!el) return;
+    const box = el.getBoundingClientRect();
+    // 两边渐隐（和按钮）占掉的那一条不算露出来
+    const inset = EDGE + FADE;
+    const rects = [...el.querySelectorAll<HTMLElement>(items)].map((c) => c.getBoundingClientRect());
+    const next =
+      to === 'right'
+        ? rects.find((r) => r.right > box.right - inset + 1)
+        : rects.findLast((r) => r.left < box.left + inset - 1);
+    const delta = !next ? null : to === 'right' ? next.right - (box.right - inset) : next.left - (box.left + inset);
+    el.scrollTo?.({ left: delta === null ? (to === 'left' ? 0 : el.scrollWidth) : el.scrollLeft + delta, behavior: 'smooth' });
   };
   const button = (side: 'left' | 'right') => {
     const label =
