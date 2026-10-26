@@ -1,7 +1,8 @@
 /**
  * 新建 / 编辑自动化（照 Multica autopilot-dialog 的两栏）：顶部 ⚡「新建自动化 · 周期性的 AI 工作 › 空间」+ 新建时
- * 「空白 / 模板」分段 + ×；左栏大号名称 + 占满高度的 Runbook（和新建任务同一个 Markdown 编辑器）；右栏独立滚动：执行者、
- * 关联项目、输出模式、任务标题模板、订阅者（创建任务模式），新建时再选触发方式（时间表 / Webhook）和时间表。
+ * 「空白 / 模板」分段 + ×（「模板」页是两栏大卡片）；左栏大号名称 + 占满高度的 Runbook（和新建任务同一个 Markdown 编辑器）；
+ * 右栏独立滚动、底部多留一截：执行者、关联项目（下拉和触发框同宽）、输出模式、任务标题模板、订阅者（创建任务模式），
+ * 新建时再选触发方式（带图标的「时间表 / Webhook」）和时间表。
  * 右栏分组标题 13px 加粗、组内字段名 12px 灰字，控件满宽、14px 正文。
  * 底栏固定：「⚡ 保存后会自动运行，直到暂停」+ 取消 / 创建。改过表单后 Esc、点遮罩、× 先问「放弃未保存的修改？」。
  * 从模板进入时，空间里只有一个能用的数字员工就直接选上。触发器的后续增删改在详情页。
@@ -11,12 +12,14 @@ import {
   BarChart3,
   Bug,
   ChevronRight,
+  Clock,
   FileSearch,
   FolderKanban,
   GitPullRequest,
   Newspaper,
   Plus,
   Shield,
+  Webhook,
   X,
   Zap,
   type LucideIcon,
@@ -41,6 +44,7 @@ import {
   autopilotErrorText,
   autopilotPath,
   autopilotsPath,
+  describeSchedule,
   localTimezone,
   rememberTokens,
   TEMPLATES,
@@ -63,20 +67,39 @@ export const TEMPLATE_ICONS: Record<TemplateId, LucideIcon> = {
 
 export type Template = (typeof TEMPLATES)[number];
 
-/** 模板卡片网格：列表空状态和新建弹窗「模板」页共用 */
-export function TemplateGrid({ onPick, className }: { onPick: (tpl: Template) => void; className?: string }) {
+/**
+ * 模板卡片网格：列表空状态和新建弹窗「模板」页共用。弹窗里（large）两栏大卡片铺满弹窗：
+ * 图标块、标题、简介，底下一行灰字写默认时间表（「每天 09:00」）。
+ */
+export function TemplateGrid({ onPick, className, large = false }: {
+  onPick: (tpl: Template) => void;
+  className?: string;
+  large?: boolean;
+}) {
   const { t } = useTranslation('teamAutopilots');
   return (
-    <div className={cn('grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3', className)}>
+    <div className={cn('grid w-full grid-cols-1 gap-3 sm:grid-cols-2', !large && 'lg:grid-cols-3', className)}>
       {TEMPLATES.map((tpl) => {
         const Icon = TEMPLATE_ICONS[tpl.id];
         return (
           <button key={tpl.id} type="button" onClick={() => onPick(tpl)}
-            className="flex items-start gap-3 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3 text-left transition-colors hover:bg-[var(--surface-hover)]">
-            <Icon size={18} className="mt-0.5 shrink-0 text-muted-foreground" />
-            <div className="min-w-0">
-              <div className="text-13 font-medium">{t(`templates.${tpl.id}.title`)}</div>
-              <div className="mt-0.5 line-clamp-2 text-12 text-muted-foreground">{t(`templates.${tpl.id}.summary`)}</div>
+            className={cn('flex items-start gap-3 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] text-left transition-colors hover:bg-[var(--surface-hover)]',
+              large ? 'min-h-[132px] p-4' : 'p-3')}>
+            {large ? (
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-chip)]">
+                <Icon size={16} className="text-[var(--text-primary)]" />
+              </span>
+            ) : <Icon size={18} className="mt-0.5 shrink-0 text-muted-foreground" />}
+            <div className={cn('min-w-0', large && 'flex h-full flex-col')}>
+              <div className={cn('font-medium', large ? 'text-14' : 'text-13')}>{t(`templates.${tpl.id}.title`)}</div>
+              <div className={cn('mt-0.5 text-muted-foreground', large ? 'line-clamp-3 text-13' : 'line-clamp-2 text-12')}>
+                {t(`templates.${tpl.id}.summary`)}
+              </div>
+              {large && (
+                <div className="mt-auto flex items-center gap-1 pt-3 text-12 text-[var(--text-tertiary)]">
+                  <Clock size={12} />{describeSchedule(t, tpl.cron)}
+                </div>
+              )}
             </div>
           </button>
         );
@@ -106,6 +129,9 @@ export function usePickerData(spaceId: string, employees: TeamEmployeeLite[], me
 }
 
 type TriggerKind = 'schedule' | 'webhook';
+
+/** 下拉弹层和触发框一样宽 */
+const TRIGGER_WIDTH = 'w-[var(--radix-popover-trigger-width)]';
 
 interface Form {
   title: string;
@@ -306,7 +332,7 @@ export function AutopilotDialog({
           {view === 'templates' ? (
             <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
               <p className="mb-3 text-13 text-muted-foreground">{t('dialog.templateHint')}</p>
-              <TemplateGrid onPick={pickTemplate} />
+              <TemplateGrid large onPick={pickTemplate} />
             </div>
           ) : (
             <form id={formId} noValidate onSubmit={submit}
@@ -334,11 +360,12 @@ export function AutopilotDialog({
                 </div>
               </div>
 
-              <aside className="flex w-full shrink-0 flex-col gap-5 bg-[var(--surface-hover-soft)] px-5 py-5 md:w-[340px] md:overflow-y-auto lg:w-[380px]">
+              {/* 底部多留一截（约底栏高度），滚到底时「接下来」最后一行不贴着底栏 */}
+              <aside className="flex w-full shrink-0 flex-col gap-5 bg-[var(--surface-hover-soft)] px-5 pb-16 pt-5 md:w-[340px] md:overflow-y-auto lg:w-[380px]">
                 <div>
                   <GroupLabel>{t('dialog.assignee')}</GroupLabel>
                   <OptionsPicker ariaLabel={t('dialog.assignee')} options={assigneeOptions} selected={[form.assignee]}
-                    width="w-72" onSelect={(v) => set('assignee', v)}
+                    width={TRIGGER_WIDTH} onSelect={(v) => set('assignee', v)}
                     trigger={
                       <FieldButton placeholder={!assigneeName}
                         icon={aType === 'squad' ? <ActorAvatar name={assigneeName ?? ''} type="squad" />
@@ -352,7 +379,7 @@ export function AutopilotDialog({
 
                 <div>
                   <GroupLabel>{t('dialog.project')}</GroupLabel>
-                  <OptionsPicker ariaLabel={t('dialog.project')} width="w-72" selected={[form.projectId || 'none']}
+                  <OptionsPicker ariaLabel={t('dialog.project')} width={TRIGGER_WIDTH} selected={[form.projectId || 'none']}
                     options={[{ value: 'none', label: t('dialog.noProject') }, ...data.projects.map((p) => ({ value: p.id, label: p.title }))]}
                     onSelect={(v) => set('projectId', v === 'none' ? '' : v)}
                     trigger={<FieldButton placeholder={!project} icon={<FolderKanban size={14} />}
@@ -413,8 +440,8 @@ export function AutopilotDialog({
                       <GroupLabel>{t('dialog.trigger')}</GroupLabel>
                       <SegmentedControl aria-label={t('dialog.trigger')} value={form.kind} onValueChange={(v) => set('kind', v)}
                         fullWidth options={[
-                          { value: 'schedule', label: t('triggerKind.schedule') },
-                          { value: 'webhook', label: t('triggerKind.webhook') },
+                          { value: 'schedule', label: <span className="inline-flex items-center gap-1.5"><Clock size={13} />{t('triggerKind.schedule')}</span> },
+                          { value: 'webhook', label: <span className="inline-flex items-center gap-1.5"><Webhook size={13} />{t('triggerKind.webhook')}</span> },
                         ]} />
                     </div>
                     {form.kind === 'schedule' ? (

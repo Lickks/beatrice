@@ -67,6 +67,10 @@ export interface Autopilot {
   next_run_at: string | null;
   last_run_at: string | null;
   last_run_status: string | null;
+  /** 上次运行建出的任务（列表点「上次运行」去这里） */
+  last_run_issue_id?: string | null;
+  last_run_failure_reason?: string | null;
+  last_run_failure_code?: string | null;
   created_at: string;
   updated_at: string;
   can_write?: boolean;
@@ -105,6 +109,8 @@ export interface AutopilotRun {
   failure_reason: string | null;
   /** 失败的任务运行的失败分类（environment_prepare_failed …），没有就是 null */
   failure_code?: string | null;
+  /** 能重试时是任务上最后失败的那次运行（走任务页同一个 /runs/{id}/retry） */
+  retry_run_id?: string | null;
   triggered_at: string;
   completed_at: string | null;
 }
@@ -163,6 +169,31 @@ export const GROUP_TITLE = 'text-13 font-semibold tracking-wide text-[var(--text
 export const FIELD_LABEL = 'text-12 text-[var(--text-secondary)]';
 /** 详情页各分区的卡片（和触发器卡片同款） */
 export const CARD = 'rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]';
+
+/** 运行状态点的颜色：完成绿、失败红、跳过灰，进行中用正文色 */
+export const RUN_DOT: Record<string, string> = {
+  completed: 'bg-[var(--diff-add-fg)]',
+  failed: 'bg-[var(--error-fg)]',
+  skipped: 'bg-[var(--text-tertiary)]',
+};
+
+/** 控制面自己写的几种失败原因（被停止、任务被改成阻塞 / 取消）→ 文案 key */
+const KNOWN_REASONS: Record<string, string> = {
+  cancelled: 'cancelled', 'issue blocked': 'issueBlocked', 'issue cancelled': 'issueCancelled', 'task failed': 'taskFailed',
+};
+
+/**
+ * 失败原因的人话：任务运行失败的用任务页那套文案（「工作环境准备失败：多半是克隆仓库失败…」），
+ * 控制面自己写的几种翻成中文，其余照原因原文。
+ */
+export function failureText(
+  t: TFunction, tRuns: TFunction, code: string | null | undefined, reason: string | null | undefined,
+): string {
+  if (!code) return reason && KNOWN_REASONS[reason] ? t(`runReason.${KNOWN_REASONS[reason]}`) : reason ?? '';
+  const label = tRuns(`failure.${code}`, { defaultValue: code });
+  const hint = tRuns(`failureHint.${code}`, { defaultValue: '' });
+  return hint ? `${label}：${hint}` : label;
+}
 
 export function autopilotErrorText(t: TFunction, error: unknown): string {
   const e = decodeTeamError(error);

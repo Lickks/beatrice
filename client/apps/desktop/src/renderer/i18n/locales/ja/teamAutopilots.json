@@ -12,7 +12,8 @@
     "squadTag": "(squad)",
     "count": "{{count}} total",
     "toggleStatus": "Enable “{{title}}”",
-    "wakeupsHint": "Wakeups are “wake me at a time / when someone replies” rules that digital employees set on their own issues. This lists every wakeup rule in the space; “Waiting” means the time or event hasn't come yet, and a rule with no responsible digital employee wakes no one."
+    "wakeupsHint": "Wakeups are “wake me at a time / when someone replies” rules that digital employees set on their own issues. This lists every wakeup rule in the space; “Waiting” means the time or event hasn't come yet, and a rule with no responsible digital employee wakes no one.",
+    "lastRunFailed": "Last run failed"
   },
   "table": {
     "name": "Name",
@@ -299,7 +300,9 @@
       "active": "Resumed",
       "paused": "Paused",
       "archived": "Deleted"
-    }
+    },
+    "lastRunFailed": "Last run failed",
+    "retried": "Retrying — follow progress in the issue"
   },
   "runs": {
     "source": "Source",
@@ -307,7 +310,9 @@
     "status": "Status",
     "target": "Issue / run",
     "reason": "Reason",
-    "run": "Run ({{status}})"
+    "run": "Run ({{status}})",
+    "actions": "Actions",
+    "viewIssue": "View issue"
   },
   "source": {
     "schedule": "Schedule",
@@ -333,5 +338,11 @@
     "granted": "Access granted",
     "ownerNote": "The creator and team space owners / admins always have access."
   },
-  "tzCity": {}
+  "tzCity": {},
+  "runReason": {
+    "cancelled": "The run was stopped",
+    "issueBlocked": "The issue was marked blocked",
+    "issueCancelled": "The issue was cancelled",
+    "taskFailed": "The issue run failed"
+  }
 }

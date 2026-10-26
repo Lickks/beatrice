@@ -192,6 +192,29 @@ describe('AutopilotsPage', () => {
     expect(await screen.findByTestId('workspace-wakeups')).toBeTruthy();
   });
 
+  it('shows the last run as status dot + time, says why it failed on hover and opens its issue', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': [autopilot({
+      last_run_at: '2026-10-24T00:00:00Z', last_run_status: 'failed', last_run_issue_id: 'i1',
+      last_run_failure_code: 'environment_prepare_failed', last_run_failure_reason: 'fatal: unable to access',
+    })] });
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    const row = (await screen.findByText('Digest')).closest('tr')!;
+    const last = row.querySelector('[data-last-run="failed"]')!;
+    expect(last.textContent).toMatch(/^runStatus\.failed · /);
+    expect(last.getAttribute('title')).toBe('environment_prepare_failed');
+    expect(row.querySelector('[data-avatar="employee"]')).toBeTruthy();
+    fireEvent.click(last);
+    expect(navigate).toHaveBeenCalledWith('/team/s1/issues/i1');
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the header "new" button on an empty space', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': [] });
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    expect(await screen.findByText('page.emptyTitle')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /page\.new/ })).toBeTruthy();
+  });
+
   it('keeps the header count on the wakeups tab', async () => {
     serve({
       '/team/v1/spaces/s1/autopilots': [autopilot()],
@@ -309,6 +332,27 @@ describe('AutopilotDetailPage run history', () => {
     expect(reason.getAttribute('title')).toBe(failed.failure_reason);
     expect(screen.queryByText(failed.failure_reason)).toBeNull();
     expect(screen.getByRole('columnheader', { name: 'runs.reason' })).toBeTruthy();
+  });
+
+  it('expands a failed run into a conclusion with the raw output folded, retries it and opens its issue', async () => {
+    serve({
+      '/team/v1/autopilots/a1': autopilot({ last_run_status: 'failed' }),
+      '/team/v1/autopilots/a1/runs': [{ ...failed, retry_run_id: 'run9' }],
+    });
+    renderDetail();
+    expect(await screen.findByRole('button', { name: /detail\.lastRunFailed/ })).toBeTruthy();
+    const row = (await screen.findByText(/UX-18/)).closest('tr')!;
+    fireEvent.click(row);
+    expect(row.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.queryByText(failed.failure_reason)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /chat\.errorBanner\.networkShowRaw/ }));
+    expect(screen.getByText(failed.failure_reason)).toBeTruthy();
+
+    api.post.mockResolvedValueOnce({ status: 'queued', run_id: 'run10' });
+    fireEvent.click(within(row).getByRole('button', { name: /retry/ }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/run9/retry'));
+    fireEvent.click(within(row).getByRole('button', { name: 'runs.viewIssue' }));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/issues/i1');
   });
 
   it('moves the reason under the issue on a narrow window', async () => {

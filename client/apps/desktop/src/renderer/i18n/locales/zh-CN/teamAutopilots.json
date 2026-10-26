@@ -12,7 +12,8 @@
     "squadTag": "（小队）",
     "count": "共 {{count}} 条",
     "toggleStatus": "启用「{{title}}」",
-    "wakeupsHint": "唤醒是数字员工在任务里自己设的「到点 / 有人回复时叫醒我」。这里列出整个空间的唤醒规则；「等待触发」表示还没到点或还没等到事件，没有负责的数字员工的规则不会唤醒任何人。"
+    "wakeupsHint": "唤醒是数字员工在任务里自己设的「到点 / 有人回复时叫醒我」。这里列出整个空间的唤醒规则；「等待触发」表示还没到点或还没等到事件，没有负责的数字员工的规则不会唤醒任何人。",
+    "lastRunFailed": "上次运行失败"
   },
   "table": {
     "name": "名称",
@@ -299,7 +300,9 @@
       "active": "恢复",
       "paused": "暂停",
       "archived": "删除"
-    }
+    },
+    "lastRunFailed": "最近一次运行失败",
+    "retried": "已重试，进度在任务里看"
   },
   "runs": {
     "source": "来源",
@@ -307,7 +310,9 @@
     "status": "状态",
     "target": "任务 / 运行",
     "reason": "原因",
-    "run": "运行（{{status}}）"
+    "run": "运行（{{status}}）",
+    "actions": "操作",
+    "viewIssue": "查看任务"
   },
   "source": {
     "schedule": "时间表",
@@ -343,5 +348,11 @@
     "Europe_London": "伦敦",
     "America_New_York": "纽约",
     "America_Los_Angeles": "洛杉矶"
+  },
+  "runReason": {
+    "cancelled": "运行被停止",
+    "issueBlocked": "任务被标成「阻塞」",
+    "issueCancelled": "任务被取消",
+    "taskFailed": "任务运行失败"
   }
 }

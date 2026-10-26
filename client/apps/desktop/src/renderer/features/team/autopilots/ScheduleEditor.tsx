@@ -1,6 +1,6 @@
 /**
  * 时间表编辑器（照 Multica schedule-editor）：小标题「时间 / 重复 / 时区」下面是满宽的 14px 控件——时间「定时 / 间隔」分段 +
- * 时间框（等宽数字）；重复（每天 / 工作日 / 每周几天 / 每月 / 每年 / 自定义 cron）下拉，每周是星期 chip、每月 / 每年再给日期、月份；
+ * 时间框（16px 等宽数字，比其他控件大一号）；重复（每天 / 工作日 / 每周几天 / 每月 / 每年 / 自定义 cron）下拉，每周是星期 chip、每月 / 每年再给日期、月份；
  * 时区下拉顶部是「当前选中」「常用」两组（中文城市名），下面才是全部 IANA 时区。
  * 底下「预览」卡：人话描述、12px 等宽 cron（✎ 直接改 cron）、控制面 cron 预览给的「接下来」几次和距现在多久。
  */
@@ -83,14 +83,14 @@ export const FieldButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRe
   );
 });
 
-/** HH:MM 文本框（不用系统时间控件）：输入合法才生效，失焦时回到当前值。 */
+/** HH:MM 文本框（不用系统时间控件），数字比其他控件大一号：输入合法才生效，失焦时回到当前值。 */
 function TimeField({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   return (
     <div className="relative w-full">
       <Clock size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />
-      <Input size="md" aria-label={label} value={draft} maxLength={5} inputClassName="pl-9 text-14 tabular-nums" placeholder="09:00"
+      <Input size="md" aria-label={label} value={draft} maxLength={5} inputClassName="pl-9 text-[16px] font-medium tracking-wide tabular-nums" placeholder="09:00"
         onChange={(v) => {
           setDraft(v);
           const m = TIME_RE.exec(v.trim());

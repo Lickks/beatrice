@@ -1,17 +1,21 @@
 /**
- * 自动化详情（照 Multica autopilot-detail-page）：标题行「自动化 › 名称」+ 启用开关 + 带颜色的状态（启用绿、已暂停黄），右侧描边
- * 「编辑」和深色「立即运行」；下面每个分区都是「13px 加粗标题 + 和触发器同款的卡片」：属性（两列，数字员工代建的写「X（代 Y 创建）」）、
+ * 自动化详情（照 Multica autopilot-detail-page）：标题行「自动化 › 名称」+ 启用开关 + 带颜色的状态（启用绿、已暂停黄），
+ * 上次运行失败时再挂黄色「最近一次运行失败」，点了滚到运行历史并展开那一行；右侧描边「编辑」和深色「立即运行」。
+ * 下面每个分区都是「13px 加粗标题 + 和触发器同款的卡片」：属性（两列，数字员工代建的写「X（代 Y 创建）」）、
  * Runbook（标题字号封顶）、触发器、运行历史（空时卡片里一行灰字；原因用任务页同一套失败文案、原始报错在悬停里，
- * 窄窗口原因折到任务列第二行）、Webhook 投递、规则版本（暂停 / 恢复分开写）、协作者、
+ * 窄窗口原因折到任务列第二行；失败行最右是「重试」（任务页同一个重试接口，只有创建任务的有）和「查看任务」，
+ * 点这一行展开中文结论 + 建议，英文原始输出收在「错误详情」里；从列表「上次运行」进来先滚到这里）、
+ * Webhook 投递、规则版本（暂停 / 恢复分开写）、协作者、
  * 红色的危险操作（删除 = 归档）。收到本自动化的 `autopilot:*` 或 `reset` 重取。
  */
-import { ChevronRight, Pencil, Play, Plus, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, Pencil, Play, Plus, RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
+import { ErrorNotice } from '@/components/ui/error-notice';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
@@ -25,6 +29,7 @@ import {
   canReplay,
   CARD,
   DELIVERY_ONLY,
+  failureText,
   FIELD_LABEL,
   formatShortDateTime,
   GROUP_TITLE,
@@ -44,15 +49,16 @@ import { useEmployees } from '../squads/squadData';
 import { useNarrowWindow } from '../useNarrowWindow';
 
 /** 分区：13px 加粗标题 + 卡片（和触发器卡片同款） */
-function Section({ title, children, danger = false, bare = false }: {
+function Section({ title, children, danger = false, bare = false, id }: {
   title: string;
   children: ReactNode;
   danger?: boolean;
   /** 内容自己带卡片（表格） */
   bare?: boolean;
+  id?: string;
 }) {
   return (
-    <section aria-label={title} className="flex flex-col gap-2">
+    <section id={id} aria-label={title} className="flex scroll-mt-4 flex-col gap-2">
       <h2 className={cn(GROUP_TITLE, danger && 'text-[var(--error-fg)]')}>{title}</h2>
       {bare ? children : (
         <div className={cn(CARD, 'flex flex-col gap-2 p-4',
@@ -89,6 +95,11 @@ const VERSION_FIELD: Record<string, string> = {
 /** 新建那一版把这些字段全记成「改了」，显示成「新建」 */
 const CREATED_FIELDS = 6;
 
+const HISTORY_ID = 'autopilot-run-history';
+
+/** 链接样式（任务名）：常驻淡下划线，悬停加深 */
+const LINK = 'underline decoration-[var(--border-default)] underline-offset-2 hover:decoration-current';
+
 const STATUS_TONE: Record<string, string> = {
   completed: 'text-[var(--success-fg)]',
   failed: 'text-[var(--error-fg)]',
@@ -113,6 +124,10 @@ export function AutopilotDetailPage() {
   const [runs, setRuns] = useState<AutopilotRun[]>([]);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** 展开了失败详情的那一行 */
+  const [expanded, setExpanded] = useState<string | null>(null);
+  /** 从列表「上次运行」点进来：滚到运行历史 */
+  const focusHistory = (useLocation().state as { focus?: string } | null)?.focus === 'history';
 
   const base = autopilotPath(autopilotId);
   const load = useCallback(() => {
@@ -126,6 +141,10 @@ export function AutopilotDetailPage() {
     teamApi.get<AutopilotRun[]>(`${base}/runs`).then((r) => setRuns(Array.isArray(r) ? r : [])).catch(() => setRuns([]));
   }, [base]);
   useEffect(load, [load]);
+  const loaded = ap !== null;
+  useEffect(() => {
+    if (focusHistory && loaded) document.getElementById(HISTORY_ID)?.scrollIntoView({ block: 'start' });
+  }, [focusHistory, loaded]);
   useTeamEvents((e) => {
     if (e.type === 'reset') load();
     else if (e.type.startsWith('autopilot:') && (e.payload as { autopilot_id?: string })?.autopilot_id === autopilotId) load();
@@ -186,13 +205,15 @@ export function AutopilotDetailPage() {
   };
 
   const history = runs.filter((r) => !DELIVERY_ONLY.has(r.status));
-  /** 任务运行失败的用任务页那套文案（「工作环境准备失败：多半是克隆仓库失败…」），其余照原因原文 */
-  const reasonText = (r: AutopilotRun) => {
-    if (!r.failure_code) return r.failure_reason ?? '';
-    const label = tRuns(`failure.${r.failure_code}`, { defaultValue: r.failure_code });
-    const hint = tRuns(`failureHint.${r.failure_code}`, { defaultValue: '' });
-    return hint ? `${label}：${hint}` : label;
+  const reasonText = (r: AutopilotRun) => failureText(t, tRuns, r.failure_code, r.failure_reason);
+  /** 页头「最近一次运行失败」：滚到运行历史并展开那一行 */
+  const showLatestFailure = () => {
+    const latest = history.find((r) => r.status === 'failed');
+    if (latest) setExpanded(latest.id);
+    document.getElementById(HISTORY_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+  const openIssue = (issueId: string) => navigate(teamPath(spaceId, `issues/${issueId}`));
+  const cols = narrow ? 5 : 6;
   const deliveries = runs.filter((r) => r.source === 'webhook');
   const grantable = members.filter((m) => m.kind !== 'ai' && m.user_id !== ap.created_by
     && !ap.collaborators.some((c) => c.user_id === m.user_id));
@@ -225,6 +246,12 @@ export function AutopilotDetailPage() {
           <span className={cn('shrink-0 text-12 font-normal', STATUS_TEXT[ap.status] ?? 'text-muted-foreground')}>
             {t(`status.${ap.status}`)}
           </span>
+          {ap.last_run_status === 'failed' && (
+            <button type="button" style={WINDOW_NO_DRAG_STYLE} onClick={showLatestFailure}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--warning-bg-soft)] px-2 py-0.5 text-11 font-medium text-[var(--warning-fg)] hover:brightness-95">
+              <AlertTriangle size={11} />{t('detail.lastRunFailed')}
+            </button>
+          )}
         </span>
       )}
       actions={canWrite ? (
@@ -279,7 +306,7 @@ export function AutopilotDetailPage() {
 
         <TriggersSection autopilot={ap} spaceId={spaceId} onChanged={load} />
 
-        <Section title={t('detail.history')} bare>
+        <Section title={t('detail.history')} bare id={HISTORY_ID}>
           {history.length === 0 ? (
             <div className={CARD}><p className={EMPTY_LINE}>{t('detail.noRuns')}</p></div>
           ) : (
@@ -289,36 +316,77 @@ export function AutopilotDetailPage() {
                   <tr className="border-b border-[var(--settings-theme-card-border)] text-left text-12 text-muted-foreground">
                     {(['source', 'time', 'status', 'target', ...(narrow ? [] : ['reason' as const])] as const)
                       .map((c) => <th key={c} className="whitespace-nowrap px-3 py-2 font-normal">{t(`runs.${c}`)}</th>)}
+                    <th aria-label={t('runs.actions')} />
                   </tr>
                 </thead>
                 <tbody>
-                  {history.map((r) => (
-                    <tr key={r.id} className="border-b border-[var(--settings-theme-card-border)] text-13 last:border-b-0">
-                      <td className="whitespace-nowrap px-3 py-2">{t(`source.${r.source}`)}</td>
-                      <td className="whitespace-nowrap px-3 py-2 text-12 text-muted-foreground">
-                        {formatShortDateTime(r.triggered_at, i18n.language)}
-                      </td>
-                      <td className={cn('whitespace-nowrap px-3 py-2 text-12', STATUS_TONE[r.status])}>{t(`runStatus.${r.status}`)}</td>
-                      <td className="px-3 py-2 text-12">
-                        {r.issue_id ? (
-                          <button type="button" className="hover:underline"
-                            onClick={() => navigate(teamPath(spaceId, `issues/${r.issue_id}`))}>
-                            {r.issue_identifier} {r.issue_title}
-                          </button>
-                        ) : r.run_id ? (
-                          <span title={r.result ?? undefined}>{t('runs.run', { status: r.run_status ?? '' })}</span>
-                        ) : '--'}
-                        {narrow && reasonText(r) && (
-                          <p className="mt-0.5 line-clamp-2 text-muted-foreground" title={r.failure_reason ?? ''}>{reasonText(r)}</p>
-                        )}
-                      </td>
-                      {!narrow && (
-                        <td className="max-w-[280px] truncate px-3 py-2 text-12 text-muted-foreground" title={r.failure_reason ?? ''}>
-                          {reasonText(r)}
+                  {history.map((r) => {
+                    const failed = r.status === 'failed';
+                    const open = failed && expanded === r.id;
+                    const toggle = () => failed && setExpanded(open ? null : r.id);
+                    return [
+                      <tr key={r.id} data-run-status={r.status} onClick={toggle} aria-expanded={failed ? open : undefined}
+                        className={cn('border-b border-[var(--settings-theme-card-border)] text-13',
+                          !open && 'last:border-b-0', failed && 'cursor-pointer hover:bg-[var(--surface-hover)]')}>
+                        <td className="whitespace-nowrap px-3 py-2">{t(`source.${r.source}`)}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-12 text-muted-foreground">
+                          {formatShortDateTime(r.triggered_at, i18n.language)}
                         </td>
-                      )}
-                    </tr>
-                  ))}
+                        <td className={cn('whitespace-nowrap px-3 py-2 text-12', STATUS_TONE[r.status])}>{t(`runStatus.${r.status}`)}</td>
+                        <td className="px-3 py-2 text-12">
+                          {r.issue_id ? (
+                            <button type="button" className={LINK}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openIssue(r.issue_id!);
+                              }}>
+                              {r.issue_identifier} {r.issue_title}
+                            </button>
+                          ) : r.run_id ? (
+                            <span title={r.result ?? undefined}>{t('runs.run', { status: r.run_status ?? '' })}</span>
+                          ) : '--'}
+                          {narrow && reasonText(r) && (
+                            <p className="mt-0.5 line-clamp-2 text-muted-foreground" title={r.failure_reason ?? ''}>{reasonText(r)}</p>
+                          )}
+                        </td>
+                        {!narrow && (
+                          <td className="max-w-[280px] px-3 py-2 text-12 text-muted-foreground">
+                            <span className="flex min-w-0 items-center gap-1">
+                              {failed && (open ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />)}
+                              <span className="truncate" title={r.failure_reason ?? ''}>{reasonText(r)}</span>
+                            </span>
+                          </td>
+                        )}
+                        <td className="whitespace-nowrap px-3 py-2 text-right">
+                          {failed && (
+                            <span className="inline-flex gap-1.5" onClick={(e) => e.stopPropagation()}>
+                              {r.retry_run_id && (
+                                <Button size="xxs" variant="secondary" disabled={busy}
+                                  onClick={() => void act(() => teamApi.post(`/team/v1/runs/${encodeURIComponent(r.retry_run_id!)}/retry`),
+                                    t('detail.retried'))}>
+                                  <RotateCcw size={11} />{tRuns('retry')}
+                                </Button>
+                              )}
+                              {r.issue_id && (
+                                <Button size="xxs" variant="secondary" onClick={() => openIssue(r.issue_id!)}>{t('runs.viewIssue')}</Button>
+                              )}
+                            </span>
+                          )}
+                        </td>
+                      </tr>,
+                      open && (
+                        <tr key={`${r.id}:detail`} className="border-b border-[var(--settings-theme-card-border)] last:border-b-0">
+                          <td colSpan={cols} className="px-3 pb-3">
+                            {/* 先给中文结论和建议，英文原始输出收在「错误详情」里 */}
+                            <ErrorNotice
+                              message={r.failure_code ? tRuns(`failure.${r.failure_code}`, { defaultValue: r.failure_code }) : reasonText(r)}
+                              description={r.failure_code ? tRuns(`failureHint.${r.failure_code}`, { defaultValue: '' }) || undefined : undefined}
+                              details={r.failure_code ? r.failure_reason ?? undefined : undefined} />
+                          </td>
+                        </tr>
+                      ),
+                    ];
+                  })}
                 </tbody>
               </table>
             </div>
