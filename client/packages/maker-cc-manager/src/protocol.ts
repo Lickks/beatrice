@@ -607,6 +607,11 @@ export interface SessionListEntry {
   turnActive: boolean;
   /** kill 窗口内(已标 killing、consume loop 尚未退出)也为 true。 */
   killing: boolean;
+  /**
+   * 还在跑的后台任务数(后台命令、后台子 agent、workflow、Monitor)。这一轮已经收尾,
+   * 但任务结束时 CLI 会自己把 agent 叫起来接着干 —— 节点回收据此不把它当空闲会话杀掉。
+   */
+  backgroundTasks: number;
 }
 
 export interface SessionListResult {

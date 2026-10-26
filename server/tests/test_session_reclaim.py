@@ -209,3 +209,88 @@ def test_real_codex_archive_failure_is_not_deleted(monkeypatch) -> None:
     assert out["evicted"] == 0
     methods = [m for _, m, _ in codex.requests]
     assert methods == ["thread/archive"], methods
+
+
+# -- 这一轮收尾了、后台还有活 ------------------------------------------------------
+
+CAP = reclaim_mod.BACKGROUND_IDLE_CAP_MS
+LATE = 10 * CAP  # 现在时刻放远，好让「超过上限」可表达
+
+
+def _scan_at(ccmgr, codex, now: int) -> dict:
+    return SessionReclaimer(ccmgr, codex).scan_once(now_ms=now)
+
+
+class FakeCodexWithRollouts(FakeCodex):
+    def __init__(self, live, rollouts: dict[str, Path]) -> None:
+        super().__init__(live)
+        self._rollouts = rollouts
+
+    def rollout_path(self, operator_id: str, thread_id: str):
+        return self._rollouts.get(thread_id)
+
+
+def test_claude_with_background_tasks_waits_until_cap(monkeypatch) -> None:
+    _patch_policy(monkeypatch)
+    busy = {**_claude("c-bg", last_ms=LATE - CAP + 1), "backgroundTasks": 1}
+    ccmgr = FakeCcMgr({"alice": [busy]})
+    assert _scan_at(ccmgr, FakeCodex({}), LATE) == {"evicted": 0}
+    busy["lastActivityAtMs"] = LATE - CAP  # 挂了 24 小时没动静：照样收，不让它永远占着
+    assert _scan_at(ccmgr, FakeCodex({}), LATE) == {"evicted": 1}
+
+
+def test_codex_parent_kept_while_subagent_thread_runs(monkeypatch) -> None:
+    _patch_policy(monkeypatch)
+    parent = _codex("x-parent", last_ms=STALE)
+    grand = _codex("x-grand", last_ms=STALE)
+    child = {**_codex("x-child", last_ms=STALE, turn_active=True), "parentThreadId": "x-parent"}
+    grandchild = {**_codex("x-gc", last_ms=STALE, turn_active=True), "parentThreadId": "x-grand"}
+    grand["parentThreadId"] = "x-root"
+    root = _codex("x-root", last_ms=STALE)
+    codex = FakeCodex({"alice": [parent, child, root, grand, grandchild]})
+    assert _scan(FakeCcMgr({}), codex) == {"evicted": 0}
+
+    child["turnActive"] = False
+    grandchild["turnActive"] = False
+    assert _scan(FakeCcMgr({}), codex) == {"evicted": 5}
+
+
+def _rollout(tmp_path: Path, name: str, *, continued: bool) -> Path:
+    import json
+
+    lines = [
+        {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}},
+        {"type": "response_item", "payload": {"type": "custom_tool_call_output", "output": "Script running with cell ID 1\nWall time 31.0 seconds\nOutput:\n"}},
+        {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}},
+    ]
+    if continued:
+        lines += [
+            {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "t2"}},
+            {"type": "response_item", "payload": {"type": "custom_tool_call_output", "output": "done\n"}},
+            {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t2"}},
+        ]
+    path = tmp_path / f"rollout-x-{name}.jsonl"
+    path.write_text("".join(json.dumps(o) + "\n" for o in lines))
+    return path
+
+
+def test_rollout_pending_yield_detection(tmp_path) -> None:
+    assert reclaim_mod.rollout_has_pending_yield(_rollout(tmp_path, "a", continued=False)) is True
+    assert reclaim_mod.rollout_has_pending_yield(_rollout(tmp_path, "b", continued=True)) is False
+    # 引用到的文案（不在行首、没有 Wall time 帧）不算。
+    quoted = tmp_path / "rollout-x-c.jsonl"
+    quoted.write_text('{"type":"response_item","payload":{"output":"grep: \\"Script running with cell ID 3\\""}}\n')
+    assert reclaim_mod.rollout_has_pending_yield(quoted) is False
+
+
+def test_codex_thread_with_pending_yield_is_kept(monkeypatch, tmp_path) -> None:
+    _patch_policy(monkeypatch)
+    rollouts = {
+        "x-yield": _rollout(tmp_path, "x-yield", continued=False),
+        "x-done": _rollout(tmp_path, "x-done", continued=True),
+    }
+    codex = FakeCodexWithRollouts(
+        {"alice": [_codex("x-yield", last_ms=STALE), _codex("x-done", last_ms=STALE)]}, rollouts
+    )
+    assert _scan(FakeCcMgr({}), codex) == {"evicted": 1}
+    assert codex.requests == [("alice", "thread/archive", {"threadId": "x-done"})]

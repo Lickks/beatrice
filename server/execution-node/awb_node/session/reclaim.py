@@ -19,12 +19,22 @@ cc-mgr、Codex 在 codex app-server——只有节点能同时看到两边,也�
 
 **绝不动正在跑一轮的会话**:Claude 的 kill 会打断用户, Codex 的 archive 会把
 mid-turn 线程摘走。两边「是否在轮内」都取各自 daemon 的状态, 而不是猜。
+
+**这一轮收尾了、后台还有活的会话也先不收**:后台命令 / 后台子 agent 跑着时不产生
+消息，按活动时间看是「空闲」，收掉就连后台任务一起杀了——Claude CLI 本来会在任务
+结束时自己把 agent 叫起来接着干。这类会话按 :data:`BACKGROUND_IDLE_CAP_MS` 回收，
+防止挂着永远不结束的进程（dev server）一直占内存。认定「后台有活」：
+- Claude: cc-mgr 按 SDK task_* 消息记的 ``backgroundTasks`` 大于 0
+- Codex: 名下还有子 agent thread 在跑；或最后一轮 yield 出去的 exec cell 还没被
+  接着处理（续跑由桌面发起，桌面不在时 thread 停在空闲，见 :func:`rollout_has_pending_yield`）
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from awb_common.admin import platform_settings as platset
@@ -38,6 +48,52 @@ log = logging.getLogger("awb.session_reclaim")
 #: 扫描间隔上限。实际间隔取 ``min(本值, 空闲时长 / 3)``:默认 30 分钟时每分钟扫一次,
 #: 管理员改了阈值最多一分钟后生效。
 SCAN_INTERVAL_MAX_S = 60.0
+
+#: 后台还有活的会话多久没动静才回收（与空闲时长设置的上限同值，24 小时）。
+BACKGROUND_IDLE_CAP_MS = platset.SESSIONS_IDLE_MS_MAX
+
+#: Codex 执行器把 exec cell 挂到后台时的状态头，与桌面
+#: ``maker-core/src/agents/codex/yielded-exec-cell.ts`` 的 ``YIELDED_EXEC_CELL_RE`` 同一份口径。
+_YIELDED_EXEC_RE = re.compile(r"(?:^|\r?\n)Script running with cell ID[ \t]+\d+(?:[ \t]+|\r?\n)Wall time[ \t]", re.I)
+#: 只看 rollout 末尾这么多字节：判断的是最后一轮。
+_ROLLOUT_TAIL_BYTES = 512 * 1024
+
+
+def rollout_has_pending_yield(path: Path) -> bool:
+    """rollout 最后一轮里有 exec cell 被挂到后台、之后没有新的一轮接手。
+
+    桌面在场时它会马上发一轮续跑（thread 变回 active，轮不到这里）；桌面不在时 thread
+    停在空闲，cell 还在跑。收掉 thread 就把 cell 一起丢了，用户回来再问也接不上。
+    """
+    import json
+    import os
+
+    from awb_node.usage_meter import _complete_lines, _read_regular
+
+    try:
+        size = os.lstat(path).st_size
+    except OSError:
+        return False
+    start = max(0, size - _ROLLOUT_TAIL_BYTES)
+    got = _read_regular(path, start, _ROLLOUT_TAIL_BYTES)
+    if got is None:
+        return False
+    lines, _ = _complete_lines(got[0])
+    if start:
+        lines = lines[1:]  # 第一行可能从半截开始
+    pending = False
+    for raw in lines:
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        payload = obj.get("payload") if isinstance(obj, dict) and isinstance(obj.get("payload"), dict) else {}
+        if obj.get("type") == "event_msg" and payload.get("type") == "task_started":
+            pending = False  # 新的一轮接手了
+        elif obj.get("type") == "response_item" and isinstance(payload.get("output"), str):
+            if _YIELDED_EXEC_RE.search(payload["output"]):
+                pending = True
+    return pending
 
 
 def scan_interval_s(idle_ms: int) -> float:
@@ -86,6 +142,7 @@ class SessionReclaimer:
                     "lastActivityMs": int(row.get("lastActivityAtMs") or 0),
                     # turnActive: 正在跑一轮 / kill 窗口内, 都不回收。
                     "turnActive": bool(row.get("turnActive")) or bool(row.get("killing")),
+                    "background": int(row.get("backgroundTasks") or 0) > 0,
                 }
             )
         return [c for c in out if c["id"]]
@@ -95,16 +152,38 @@ class SessionReclaimer:
             rows = self._codex.loaded_thread_states(operator_id)
         except Exception:  # noqa: BLE001
             return []
-        return [
+        out = [
             {
                 "engine": "codex",
                 "id": str(row.get("threadId") or ""),
                 "lastActivityMs": int(row.get("lastActivityMs") or 0),
                 "turnActive": bool(row.get("turnActive")),
+                "parent": str(row.get("parentThreadId") or ""),
+                "background": False,
             }
             for row in rows
             if row.get("threadId")
         ]
+        # 子 agent thread 在跑：它往上的每一级父 thread 都算后台有活。
+        by_id = {c["id"]: c for c in out}
+        for c in out:
+            if not c["turnActive"]:
+                continue
+            seen: set[str] = set()
+            parent = by_id.get(c["parent"])
+            while parent is not None and parent["id"] not in seen:
+                seen.add(parent["id"])
+                parent["background"] = True
+                parent = by_id.get(parent["parent"])
+        return out
+
+    def _codex_yield_pending(self, operator_id: str, thread_id: str) -> bool:
+        try:
+            path = self._codex.rollout_path(operator_id, thread_id)
+            return bool(path) and rollout_has_pending_yield(path)
+        except Exception:  # noqa: BLE001 — 判断不了就当没有，按普通空闲处理
+            log.warning("session reclaim: yield probe failed threadId=%s", thread_id, exc_info=True)
+            return False
     # ------------------------------------------------------------------ #
     # 回收动作
     # ------------------------------------------------------------------ #
@@ -176,7 +255,13 @@ class SessionReclaimer:
         evicted = 0
         for operator_id in self._live_operator_ids():
             for c in self._claude_candidates(operator_id) + self._codex_candidates(operator_id):
-                if c["turnActive"] or now - c["lastActivityMs"] < idle_ms:
+                idle_for = now - c["lastActivityMs"]
+                if c["turnActive"] or idle_for < idle_ms:
+                    continue
+                if idle_for < BACKGROUND_IDLE_CAP_MS and (
+                    c["background"]
+                    or (c["engine"] == "codex" and self._codex_yield_pending(operator_id, c["id"]))
+                ):
                     continue
                 c["operator"] = operator_id
                 if self._evict(c):

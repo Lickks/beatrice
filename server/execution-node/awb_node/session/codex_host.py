@@ -1218,6 +1218,23 @@ class CodexHost:
         data = result.get("data")
         return [str(x) for x in data] if isinstance(data, list) else []
 
+    def rollout_path(self, operator_id: str, thread_id: str) -> Path | None:
+        """这个 thread 的 rollout 文件（``sessions`` / ``archived_sessions`` 下按 threadId 结尾）。"""
+        op = self._op_refs.get(operator_id)
+        if op is None or not thread_id:
+            return None
+        home = codex_home_dir(op.personal_root)
+        suffix = f"-{thread_id}.jsonl"
+        for sub in ("sessions", "archived_sessions"):
+            top = home / sub
+            if not top.is_dir() or top.is_symlink():
+                continue
+            for dirpath, _dirs, files in os.walk(top, followlinks=False):
+                for name in files:
+                    if name.startswith("rollout-") and name.endswith(suffix):
+                        return Path(dirpath) / name
+        return None
+
     def loaded_thread_states(
         self, operator: Operator | str, *, timeout: float = 3.0
     ) -> list[dict[str, Any]]:
@@ -1318,11 +1335,14 @@ class CodexHost:
                         last_activity_ms = int(float(updated) * 1000) if updated is not None else 0
                     except (TypeError, ValueError):
                         last_activity_ms = 0
+                    parent = thread.get("parentThreadId")
                     out.append(
                         {
                             "threadId": thread_id,
                             "lastActivityMs": last_activity_ms,
                             "turnActive": bool(turn_active),
+                            # 子 agent 的 thread 才有;回收靠它别把还有子 agent 在跑的父 thread 收掉。
+                            "parentThreadId": str(parent) if parent else None,
                         }
                     )
         except CodexError:

@@ -287,6 +287,8 @@ interface SessionState {
   bufferFirstSeq: number;
   /** AWB 托管 daemon 才有:按调用记账(见 usage-meter.ts)。 */
   usageMeter: SessionUsageMeter | null;
+  /** 还在跑的后台任务 id(按 SDK task_* 系统消息维护,见 trackBackgroundTask)。 */
+  backgroundTasks: Set<string>;
 }
 
 /**
@@ -302,6 +304,22 @@ export type AttachedNotify = (
     | SessionClosedNotification
     | ClientReplacedNotification,
 ) => void;
+
+const TASK_DONE_STATUSES = new Set(['completed', 'failed', 'killed', 'stopped']);
+
+/**
+ * 按 SDK 的 task_* 系统消息维护「还在跑的后台任务」。task_started 记上,
+ * task_notification(终态)或 task_updated 改成终态时去掉。
+ */
+export function trackBackgroundTask(tasks: Set<string>, message: unknown): void {
+  const m = message as { type?: unknown; subtype?: unknown; task_id?: unknown; patch?: { status?: unknown } } | null;
+  if (!m || m.type !== 'system' || typeof m.task_id !== 'string' || !m.task_id) return;
+  if (m.subtype === 'task_started') tasks.add(m.task_id);
+  else if (m.subtype === 'task_notification') tasks.delete(m.task_id);
+  else if (m.subtype === 'task_updated' && typeof m.patch?.status === 'string') {
+    if (TASK_DONE_STATUSES.has(m.patch.status)) tasks.delete(m.task_id);
+  }
+}
 
 /* ============================== Registry ============================== */
 
@@ -800,6 +818,7 @@ export class SessionRegistry {
             cumulativeStartsAtZero: !opts.resumeSdkSessionId,
           })
         : null,
+      backgroundTasks: new Set(),
     };
     sessionRef = session;
     this.sessions.set(opts.sessionId, session);
@@ -837,6 +856,7 @@ export class SessionRegistry {
       lastActivityAtMs: s.lastActivityAtMs,
       turnActive: s.toolGuardTurnActive,
       killing: s.killing === true,
+      backgroundTasks: s.backgroundTasks.size,
     };
   }
 
@@ -1249,6 +1269,7 @@ export class SessionRegistry {
         error: (err as Error).message,
       });
     }
+    trackBackgroundTask(session.backgroundTasks, message);
     const seq = session.nextSeq++;
     session.lastSeq = seq;
     const nowMs = Date.now();
