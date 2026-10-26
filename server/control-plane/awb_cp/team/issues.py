@@ -58,6 +58,7 @@ from awb_cp.team.core import (
     TeamForbidden,
     TeamNotFound,
     can_invoke_employee,
+    display_name,
     iso,
     member_role,
     new_id,
@@ -68,19 +69,28 @@ from awb_cp.team.core import (
     require_member,
     user_dependency,
 )
-from awb_cp.team.statuses import BUILTIN_CATEGORY, CATEGORY_CLOSED, CATEGORY_DONE, PRIORITIES, PRIORITY_INT
+from awb_cp.team.statuses import (
+    BUILTIN_CATEGORY,
+    CATEGORY_CLOSED,
+    CATEGORY_DONE,
+    PRIORITIES,
+    PRIORITY_INT,
+    effective_status,
+    is_terminal,
+)
 
 #: 写任务时能给的字段（``origin_*`` 只给内部调用方：自动化、快速创建）
 ISSUE_FIELDS = (
     "title", "description", "status", "priority", "assignee_type", "assignee_id", "parent_id", "stage",
     "project_id", "start_date", "due_date", "position", "label_ids", "properties", "attachment_ids", "goal_id",
+    "unblock",
 )
 INTERNAL_FIELDS = ("origin_type", "origin_id")
 #: issue.updated 的 prev 快照里的列（外加 labels）
 TRACKED = (
     "title", "description", "status", "priority", "assignee_type", "assignee_id", "parent_id", "stage",
     "project_id", "start_date", "due_date", "position", "properties_json", "metadata_json", "duplicate_of_issue_id",
-    "goal_id",
+    "goal_id", "unblock_json",
 )
 PROPERTY_TYPES = ("text", "number", "select", "multi_select", "date", "checkbox", "url", "actor", "multi_actor")
 MAX_ACTIVE_PROPERTIES = 20
@@ -96,6 +106,14 @@ MAX_BATCH = 500
 METADATA_KEY_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$")
 MAX_METADATA_KEYS = 50
 MAX_METADATA_BYTES = 8192
+#: 第 30 项：标 blocked 时「要他做的事」的长度上限
+UNBLOCK_ASK_MAX = 2000
+UNBLOCK_REQUIRED = (
+    "setting the status to blocked must say who unblocks it and what they must do: pass unblock_owner_type "
+    "(member or employee) + unblock_owner_id (their id or name, a member or digital employee of this team space) + "
+    "unblock_ask (exactly what they must do or provide), or waiting_issue_id (the issue this one is waiting on). "
+    "A reason in a comment alone is not enough"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -205,6 +223,7 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
             "duplicate_of_issue_id": original.id if original else None,
             "duplicate_of": {"id": original.id, "identifier": f"{prefix}-{original.number}", "title": original.title,
                              "status": original.status} if original else None,
+            "unblock": unblock_view(session, issue.unblock_json),
             "first_executed_at": issue.first_executed_at,
             "last_activity_at": issue.last_activity_at,
             "created_at": issue.created_at,
@@ -220,6 +239,24 @@ def _goal_refs(session: Session, issues: list[tm.TeamIssue]) -> dict[str, dict[s
         return {}
     return {gid: {"id": gid, "title": title, "status": status} for gid, title, status in session.execute(
         select(tm.TeamGoal.id, tm.TeamGoal.title, tm.TeamGoal.status).where(tm.TeamGoal.id.in_(ids)))}
+
+
+def unblock_view(session: Session, value: Any) -> dict[str, Any] | None:
+    """blocked 时等谁、等什么，名字 / 编号现查：``{owner_type, owner_id, owner_name, ask}`` 或
+    ``{issue_id, identifier, title, status}``。"""
+    if not value:
+        return None
+    if value.get("issue_id"):
+        other = session.get(tm.TeamIssue, value["issue_id"])
+        return {"issue_id": value["issue_id"], "identifier": identifier(session, other) if other else None,
+                "title": other.title if other else "", "status": other.status if other else None}
+    owner_type, owner_id = value.get("owner_type"), value.get("owner_id")
+    if owner_type == ACTOR_EMPLOYEE:
+        emp = session.get(tm.TeamEmployee, owner_id)
+        name = emp.name if emp else ""
+    else:
+        name = display_name(session, owner_id)
+    return {"owner_type": owner_type, "owner_id": owner_id, "owner_name": name, "ask": value.get("ask") or ""}
 
 
 def live_duplicate_of(issue: tm.TeamIssue) -> str | None:
@@ -535,7 +572,71 @@ def _apply_fields(
     if issue.status != "cancelled" and issue.duplicate_of_issue_id:
         issue.duplicate_of_issue_id = None
         changes.add("duplicate_of_issue_id")
+    _apply_unblock(session, issue, f, changes, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
     return changes
+
+
+def is_blocked(session: Session, space_id: str, status: str) -> bool:
+    return effective_status(session, space_id, status) == "blocked"
+
+
+def _unblock_value(session: Session, issue: tm.TeamIssue, value: Any, *, actor_type: str, actor_id: str,
+                   run_id: str | None) -> dict[str, Any] | None:
+    """校验 ``unblock``：``{owner_type, owner_id, ask}``（本团队空间的成员 / 数字员工 + 要他做的事）或
+    ``{issue_id}``（同团队空间、还没结束的另一个任务）；``null`` / ``{}`` 清空。"""
+    if not value:
+        return None
+    if not isinstance(value, dict):
+        raise _bad("unblock must be an object")
+    waiting = str(value.get("issue_id") or "").strip()
+    owner_type = value.get("owner_type") or None
+    owner_id = str(value.get("owner_id") or "").strip()
+    ask = str(value.get("ask") or "").strip()
+    if waiting:
+        if owner_type or owner_id or ask:
+            raise _bad("unblock takes either owner_type + owner_id + ask, or issue_id, not both")
+        other = session.get(tm.TeamIssue, waiting)
+        if other is None or other.space_id != issue.space_id:
+            raise _bad("the issue this one waits on was not found in this team space")
+        if other.id == issue.id:
+            raise _bad("an issue cannot wait on itself")
+        if is_terminal(session, other.space_id, other.status):
+            raise _bad(f"{identifier(session, other)} is already {other.status}; it no longer blocks anything")
+        return {"issue_id": other.id}
+    if owner_type not in (ACTOR_MEMBER, ACTOR_EMPLOYEE) or not owner_id or not ask:
+        raise TeamError(UNBLOCK_REQUIRED, "unblock_required")
+    if owner_type == ACTOR_MEMBER:
+        if member_role(session, issue.space_id, owner_id) is None:
+            raise _bad("unblock owner is not a member of this team space")
+    else:
+        emp = session.get(tm.TeamEmployee, owner_id)
+        if emp is None or emp.space_id != issue.space_id or emp.archived_at:
+            raise _bad("unblock owner is not an active digital employee of this team space")
+        if actor_type == ACTOR_EMPLOYEE and owner_id == actor_id:
+            raise _bad("you cannot wait on yourself; name the person or digital employee who must act")
+        if not can_invoke_employee(session, emp, actor_type=actor_type, actor_id=actor_id,
+                                   originator_user_id=_run_originator(session, run_id)):
+            raise TeamForbidden("you do not have permission to ask this digital employee for work",
+                                "team_invoke_forbidden")
+    return {"owner_type": owner_type, "owner_id": owner_id, "ask": ask[:UNBLOCK_ASK_MAX]}
+
+
+def _apply_unblock(session: Session, issue: tm.TeamIssue, f: dict[str, Any], changes: set[str], *, actor_type: str,
+                   actor_id: str, run_id: str | None) -> None:
+    """第 30 项：blocked 时记下等谁、等什么，离开 blocked 清空；数字员工标 blocked 必须带上。"""
+    blocked = is_blocked(session, issue.space_id, issue.status)
+    if "unblock" in f:
+        value = _unblock_value(session, issue, f["unblock"], actor_type=actor_type, actor_id=actor_id, run_id=run_id)
+        if value is not None and not blocked:
+            raise _bad("unblock only applies when the status is blocked")
+        if blocked and value != issue.unblock_json:
+            issue.unblock_json = value
+            changes.add("unblock_json")
+    if not blocked and issue.unblock_json is not None:
+        issue.unblock_json = None
+        changes.add("unblock_json")
+    if blocked and "status" in changes and actor_type == ACTOR_EMPLOYEE and not issue.unblock_json:
+        raise TeamError(UNBLOCK_REQUIRED, "unblock_required")
 
 
 def _set_labels(session: Session, issue: tm.TeamIssue, label_ids: Any) -> bool:
@@ -619,6 +720,8 @@ def _record_changes(session: Session, issue: tm.TeamIssue, prev: dict[str, Any],
                                  "to_type": issue.assignee_type, "to_id": issue.assignee_id})
     if "description" in changes:
         rec("description_updated", {})
+    if "unblock_json" in changes and issue.unblock_json:
+        rec("blocked_on", unblock_view(session, issue.unblock_json))
     if "labels" in changes:
         # Multica 不记标签增删；我们记一条，带当时的标签名（标签之后改名、删除，动态里仍写得出）
         now = sorted(session.scalars(select(tm.TeamIssueLabel.label_id).where(tm.TeamIssueLabel.issue_id == issue.id)))
@@ -742,6 +845,9 @@ def create_issue(
                      uploader_type=actor_type, uploader_id=actor_id, run_id=run_id)
     record_activity(session, space_id=space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
                     action="created", details={})
+    if issue.unblock_json:
+        record_activity(session, space_id=space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
+                        action="blocked_on", details=unblock_view(session, issue.unblock_json))
     publish(session, "issue:created", {"issue": issue_view(session, issue), "issue_revision": int(issue.revision)},
             space_id=space_id, actor_type=actor_type, actor_id=actor_id)
     ctx.bus.emit(session, "issue.created", issue=issue, actor_type=actor_type, actor_id=actor_id,
@@ -865,6 +971,106 @@ def update_issue(
                  actor_id=actor_id, suppress_run=suppress_run, run_id=run_id,
                  outcomes=outcomes if outcomes is not None else [])
     return issue
+
+
+# ---------------------------------------------------------------------------
+# 第 30 项：标阻塞写明等谁、等什么 —— 通知解除的人；等的任务结束时提醒原负责人
+# ---------------------------------------------------------------------------
+
+
+def _actor_label(session: Session, actor_type: str | None, actor_id: str | None) -> str:
+    if actor_type == ACTOR_EMPLOYEE:
+        emp = session.get(tm.TeamEmployee, actor_id)
+        return emp.name if emp else ""
+    return display_name(session, actor_id) if actor_type == ACTOR_MEMBER else ""
+
+
+def _mention(session: Session, actor_type: str, actor_id: str) -> str:
+    name = _actor_label(session, actor_type, actor_id)
+    return f"[@{name}](mention://{actor_type}/{actor_id})" if name else ""
+
+
+def notify_unblock_owner(session: Session, ctx: TeamContext, issue: tm.TeamIssue, *, actor_type: str, actor_id: str,
+                         run_id: str | None = None, outcomes: list[Any] | None = None) -> None:
+    """任务刚标成 blocked 并写明要谁做什么：真人进收件箱（``unblock_request``，要处理），数字员工起一次运行。"""
+    u = issue.unblock_json or {}
+    owner_type, owner_id, ask = u.get("owner_type"), u.get("owner_id"), u.get("ask") or ""
+    if not owner_id:
+        return
+    ident = identifier(session, issue)
+    if owner_type == ACTOR_MEMBER:
+        inbox = ctx.services.get("inbox")
+        if inbox is not None:
+            inbox.notify(session, space_id=issue.space_id, recipient_id=owner_id, type="unblock_request",
+                         issue_id=issue.id, title=f"{ident} {issue.title} 在等你：{ask}", body=ask,
+                         severity="action_required", actor_type=actor_type, actor_id=actor_id,
+                         details={"ask": ask, "identifier": ident})
+        return
+    runs = ctx.services.get("runs")
+    if runs is None:
+        return
+    back = _mention(session, actor_type, actor_id) or "the issue's assignee"
+    note = (f"{ident} ({issue.title}) is blocked and waiting on you. "
+            f"{_actor_label(session, actor_type, actor_id) or 'Someone'} asks you to:\n\n{ask}\n\n"
+            f"Do exactly that, then post a comment on {ident} with the result and mention {back} so the work can "
+            "continue. You are not this issue's assignee: do not change its status or assignee.")
+    originator = actor_id if actor_type == ACTOR_MEMBER else _run_originator(session, run_id)
+    result = runs.enqueue(session, employee_id=owner_id, kind="issue", trigger_source="unblock_request",
+                          issue_id=issue.id, handoff_note=note, originator_user_id=originator,
+                          delegated_from_run_id=run_id if actor_type == ACTOR_EMPLOYEE else None)
+    if outcomes is not None:
+        outcomes.append({"target_type": ACTOR_EMPLOYEE, "target_id": owner_id, "status": result.get("status"),
+                         "reason_code": "unblock_request"})
+
+
+def wake_waiting_issues(session: Session, ctx: TeamContext, done: tm.TeamIssue, *, actor_type: str, actor_id: str,
+                        run_id: str | None = None) -> None:
+    """``done`` 刚结束（done / cancelled 类）：在等它的 blocked 任务，负责人是数字员工（或小队 leader）的入队一次
+    ``unblock_resolved`` 运行。按整条链最上游的人过 Access，过不了的跳过。"""
+    runs = ctx.services.get("runs")
+    if runs is None:
+        return
+    # ponytail: JSON 列跨库不好查，按团队空间里带 unblock 的任务在内存里筛；blocked 任务多了再加列
+    waiting = [i for i in session.scalars(select(tm.TeamIssue).where(
+        tm.TeamIssue.space_id == done.space_id, tm.TeamIssue.unblock_json.is_not(None)))
+        if (i.unblock_json or {}).get("issue_id") == done.id and is_blocked(session, i.space_id, i.status)]
+    originator = actor_id if actor_type == ACTOR_MEMBER else _run_originator(session, run_id)
+    done_ident, status = identifier(session, done), effective_status(session, done.space_id, done.status)
+    for issue in waiting:
+        squad = session.get(tm.TeamSquad, issue.assignee_id) if issue.assignee_type == ACTOR_SQUAD else None
+        emp_id = squad.leader_id if squad is not None else (
+            issue.assignee_id if issue.assignee_type == ACTOR_EMPLOYEE else None)
+        emp = session.get(tm.TeamEmployee, emp_id) if emp_id else None
+        if emp is None or not can_invoke_employee(session, emp, actor_type=actor_type, actor_id=actor_id,
+                                                  originator_user_id=originator):
+            continue
+        ident = identifier(session, issue)
+        note = (f"{done_ident} ({done.title}), which {ident} was blocked on, is now {status}. Check whether {ident} "
+                f"can continue: if it can, pick the work back up and move {ident} off `blocked`; if it is still "
+                "blocked, set `blocked` again with who or what it now waits on.")
+        runs.enqueue(session, employee_id=emp.user_id, kind="issue", trigger_source="unblock_resolved",
+                     issue_id=issue.id, handoff_note=note, originator_user_id=originator,
+                     is_leader=squad is not None, squad_id=squad.id if squad else None,
+                     delegated_from_run_id=run_id if actor_type == ACTOR_EMPLOYEE else None)
+
+
+def _on_issue_created_unblock(ctx: TeamContext, session: Session, issue: tm.TeamIssue, actor_type: str,
+                              actor_id: str, run_id: str | None = None, outcomes: list[Any] | None = None,
+                              **_: Any) -> None:
+    if issue.unblock_json:
+        notify_unblock_owner(session, ctx, issue, actor_type=actor_type, actor_id=actor_id, run_id=run_id,
+                             outcomes=outcomes)
+
+
+def _on_issue_updated_unblock(ctx: TeamContext, session: Session, issue: tm.TeamIssue, prev: dict[str, Any],
+                              changes: set[str], actor_type: str, actor_id: str, run_id: str | None = None,
+                              outcomes: list[Any] | None = None, **_: Any) -> None:
+    if "unblock_json" in changes and issue.unblock_json:
+        notify_unblock_owner(session, ctx, issue, actor_type=actor_type, actor_id=actor_id, run_id=run_id,
+                             outcomes=outcomes)
+    if "status" in changes and is_terminal(session, issue.space_id, issue.status) \
+            and not is_terminal(session, issue.space_id, prev.get("status") or ""):
+        wake_waiting_issues(session, ctx, issue, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
 
 
 def set_metadata(session: Session, ctx: TeamContext, issue_id: str, key: str, value: Any = None, *, delete: bool = False,
@@ -1412,6 +1618,8 @@ def _issue_body(body: dict[str, Any]) -> dict[str, Any]:
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
     ctx.services["issues"] = sys.modules[__name__]
+    ctx.bus.on("issue.created", lambda session, **kw: _on_issue_created_unblock(ctx, session, **kw))
+    ctx.bus.on("issue.updated", lambda session, **kw: _on_issue_updated_unblock(ctx, session, **kw))
     current_user = user_dependency(ctx)
 
     # ---- 任务 ----

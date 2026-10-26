@@ -546,7 +546,8 @@ def brief(
     if back := step.get("back_status_key"):
         out.append(f"Needs changes  → {_status_cmd(ident, back)}\n")
     if flow.has("blocked"):
-        out.append(f"Can't proceed  → {_status_cmd(ident, 'blocked')}, then comment why\n")
+        out.append(f"Can't proceed  → {_status_cmd(ident, 'blocked')} plus who unblocks it and what they must do "
+                   "(unblock_owner_type / unblock_owner_id / unblock_ask) or waiting_issue_id, then comment why\n")
     elif back:
         out.append("Can't proceed  → this workflow has no blocked status: comment why, then use the \"Needs changes\" "
                    "command above\n")

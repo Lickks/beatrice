@@ -483,7 +483,9 @@ def _workflow_issue(f: _Facts, has_custom_statuses: bool) -> str:
         "- The issue's work continues beyond this turn — you dispatched sub-issues, or delivered one part with more "
         "underway → `in_progress`.\n"
         "- You cannot proceed without something you are missing → `blocked`, and post a comment explaining the "
-        "blocker unless your Agent Identity forbids issue comments.\n"
+        "blocker unless your Agent Identity forbids issue comments. A blocked status must name who unblocks it and "
+        "what they must do (`unblock_owner_type` + `unblock_owner_id` + `unblock_ask`), or the issue it waits on "
+        "(`waiting_issue_id`); a reason alone is rejected.\n"
     )
     if f.leader:
         out += (

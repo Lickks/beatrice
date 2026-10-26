@@ -264,11 +264,23 @@ def _compact_issue(view: dict[str, Any]) -> dict[str, Any]:
 
 _ISSUE_REF = _p("string", "Issue identifier like S-12 (or the internal issue id)")
 _NO_START = _p("boolean", "Don't start the assignee's run for this change (Multica --no-start)")
+#: 第 30 项：标 blocked 必须写明等谁、等什么（Paperclip unblockDescriptor）
+_UNBLOCK_PROPS = {
+    "unblock_owner_type": _p("string", "With status blocked: who must act to unblock it, a member (person) or a "
+                                       "digital employee", enum=["member", "employee"]),
+    "unblock_owner_id": _p("string", "With status blocked: that member's or digital employee's id or name, in this "
+                                     "team space. A member gets an inbox request; a digital employee gets a run"),
+    "unblock_ask": _p("string", "With status blocked: exactly what they must do or provide so the issue can "
+                                "continue (one concrete request, not just the reason)"),
+    "waiting_issue_id": _p("string", "With status blocked, instead of a person: the issue (S-12 or id) this one waits "
+                                     "on. When it is done or cancelled the assignee is woken up"),
+}
 _ISSUE_WRITE_PROPS = {
     "title": _p("string", "Issue title"),
     "description": _p("string", "Markdown description. Mentions are [@Name](mention://employee|member|squad/<id>)"),
     "status": _p("string", "Status key: backlog / todo / in_progress / in_review / blocked / done / cancelled, "
-                           "or a custom status key (see space_get)"),
+                           "or a custom status key (see space_get). blocked requires unblock_owner_type + "
+                           "unblock_owner_id + unblock_ask, or waiting_issue_id"),
     "priority": _p("string", "Priority", enum=["urgent", "high", "medium", "low", "none"]),
     "assignee": _p("string", "Assignee name or id: a member, a digital employee or a squad. "
                              "Assigning a digital employee can start its run"),
@@ -281,6 +293,7 @@ _ISSUE_WRITE_PROPS = {
     "properties": _p("object", "Custom property values {property name or id: value}; null removes a value"),
     "attachment_ids": _p("array", "Blob ids returned by attachment_upload", items={"type": "string"}),
     "no_start": _NO_START,
+    **_UNBLOCK_PROPS,
 }
 _DUPLICATE_OF = _p("string", "Original issue (S-12 or id): cancel this issue as its duplicate so the original lists it "
                              "(Multica --duplicate-of). Status must be cancelled or omitted")
@@ -303,7 +316,30 @@ def _issue_fields(session: Session, ctx: TeamContext, ident: RunIdentity, args: 
         fields["properties"] = {_property(session, ident, k).id: v for k, v in args["properties"].items()}
     if args.get("duplicate_of"):
         fields["duplicate_of_issue_id"] = _issue(session, ctx, ident, args["duplicate_of"]).id
+    unblock = _unblock_fields(session, ctx, ident, args)
+    if unblock is not None:
+        fields["unblock"] = unblock
     return fields
+
+
+def _unblock_fields(session: Session, ctx: TeamContext, ident: RunIdentity,
+                    args: dict[str, Any]) -> dict[str, Any] | None:
+    """``unblock_*`` / ``waiting_issue_id`` → 服务层的 ``unblock``；名字解析成 id，其余校验在 issues.update_issue。"""
+    owner_keys = [k for k in ("unblock_owner_type", "unblock_owner_id", "unblock_ask") if args.get(k)]
+    if args.get("waiting_issue_id"):
+        if owner_keys:
+            raise _bad("give either unblock_owner_type + unblock_owner_id + unblock_ask, or waiting_issue_id, not both")
+        return {"issue_id": _issue(session, ctx, ident, args["waiting_issue_id"]).id}
+    if not owner_keys:
+        return None
+    owner_type, owner_id = args.get("unblock_owner_type"), ""
+    if args.get("unblock_owner_id"):
+        kind, owner_id = _resolve_actor(session, ident.space_id, args["unblock_owner_id"])
+        if kind not in (ACTOR_MEMBER, ACTOR_EMPLOYEE) or (owner_type and kind != owner_type):
+            raise _bad(f"unblock_owner_id {args['unblock_owner_id']!r} is a {kind}, not a "
+                       f"{owner_type or 'member or digital employee'}")
+        owner_type = kind
+    return {"owner_type": owner_type, "owner_id": owner_id, "ask": args.get("unblock_ask") or ""}
 
 
 def _issue_result(session: Session, ctx: TeamContext, issue: tm.TeamIssue, outcomes: list[Any]) -> dict[str, Any]:
@@ -410,7 +446,8 @@ def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
     return _issue_result(session, ctx, issue, outcomes)
 
 
-@_tool("issue_update", "issue", "Update issue fields; only the given fields change (multica issue update).", {
+@_tool("issue_update", "issue", "Update issue fields; only the given fields change (multica issue update). Setting "
+       "status blocked must also say who unblocks it and what they must do, or which issue it waits on.", {
     "issue_id": _ISSUE_REF, **_ISSUE_WRITE_PROPS, "position": _p("number", "Board position"),
     "duplicate_of": _DUPLICATE_OF},
     required=("issue_id",))
@@ -440,17 +477,23 @@ def issue_assign(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
     return _update(session, ctx, ident, issue, fields, args.get("no_start", False))
 
 
-@_tool("issue_status", "issue", "Change an issue's status (multica issue status).", {
+@_tool("issue_status", "issue", "Change an issue's status (multica issue status). Setting blocked must say who "
+       "unblocks it and what they must do (unblock_owner_type + unblock_owner_id + unblock_ask) or which issue it "
+       "waits on (waiting_issue_id); a blocked status with only a reason is rejected (unblock_required).", {
     "issue_id": _ISSUE_REF,
     "status": _ISSUE_WRITE_PROPS["status"],
     "no_start": _NO_START,
     "duplicate_of": _DUPLICATE_OF,
+    **_UNBLOCK_PROPS,
 }, required=("issue_id", "status"))
 def issue_status(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     issue = _issue(session, ctx, ident, args["issue_id"])
-    fields = {"status": args["status"]}
+    fields: dict[str, Any] = {"status": args["status"]}
     if args.get("duplicate_of"):
         fields["duplicate_of_issue_id"] = _issue(session, ctx, ident, args["duplicate_of"]).id
+    unblock = _unblock_fields(session, ctx, ident, args)
+    if unblock is not None:
+        fields["unblock"] = unblock
     return _update(session, ctx, ident, issue, fields, args.get("no_start", False))
 
 
