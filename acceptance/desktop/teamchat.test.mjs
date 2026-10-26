@@ -272,7 +272,7 @@ test(acc.case('D-360', '对话：列表行「回复中…」、回复上方「�
   await command.waitFor({ timeout: 30_000 });
   assert.equal(await page.getByRole('dialog').count(), 0, '展开步骤不该弹窗');
 
-  await row.getByText('acc-done').waitFor({ timeout: 30_000 });
+  await row.getByText('acc-done', { exact: true }).waitFor({ timeout: 30_000 }); // 自动起的标题里也可能带 acc-done
   assert.equal(await row.getByText('回复中…', { exact: true }).count(), 0, '回复完列表行还在「回复中…」');
 });
 
