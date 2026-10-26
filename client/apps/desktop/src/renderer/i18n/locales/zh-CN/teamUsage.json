@@ -8,7 +8,7 @@
     "clearProject": "清除项目筛选，看全部项目"
   },
   "tabs": {
-    "usage": "用量",
+    "usage": "概览",
     "errors": "错误"
   },
   "range": {
@@ -22,7 +22,7 @@
     "timeHint": "{{runs}} 次运行",
     "runs": "运行 · {{count}} 天",
     "runsHint": "失败 {{failed}} · 涉及 {{issues}} 个任务",
-    "title": "概览",
+    "title": "总计",
     "unpriced": "未计价",
     "unpricedHint": "用到的模型没有配置单价，费用按 0 计；用量看 Tokens 和运行时长。"
   },
@@ -35,7 +35,18 @@
     "cost": "费用",
     "tokens": "Tokens",
     "time": "时长",
-    "runs": "运行"
+    "runs": "运行",
+    "series": {
+      "completed": "成功",
+      "failed": "失败",
+      "cancelled": "已停止"
+    },
+    "empty": {
+      "cost": "所选时间内没有费用记录（用到的模型没配单价时费用按 0 计）",
+      "tokens": "所选时间内没有 Tokens 记录（失败的运行不计 Tokens）",
+      "time": "所选时间内没有运行时长记录",
+      "runs": "所选时间内没有运行"
+    }
   },
   "leaderboard": {
     "title": "按数字员工",
@@ -75,16 +86,33 @@
     "showRuns": "列出这些失败的运行",
     "runsTitle": "失败的运行 · {{filter}}",
     "closeRuns": "收起失败的运行",
-    "runsHidden": "另有 {{count}} 次运行属于你看不到的数字员工或别人的对话，没有列出。",
-    "runsEmpty": "这些失败的运行你都看不到（属于私有数字员工或别人的对话）。",
+    "runsHidden": "另有 {{parts}}，没有列出。",
+    "runsEmpty": "这些失败的运行都列不出来：{{parts}}。",
     "noIssue": "不在任务上的运行",
     "openRun": "打开任务",
-    "transcript": "执行记录"
+    "transcript": "执行记录",
+    "visibleOf": "可查看 {{shown}} / 共 {{total}}",
+    "hidden": {
+      "restricted_employee": "{{count}} 次属于你看不到的私有数字员工",
+      "private_chat": "{{count}} 次在别人的私有对话里",
+      "deleted_chat": "{{count}} 次在已删除的对话里",
+      "limit": "{{count}} 次较早的超出了列表上限（最多 200 条）"
+    },
+    "hiddenJoin": "、",
+    "issueDeleted": "任务已删除",
+    "chat": "对话：{{title}}",
+    "untitledChat": "未命名对话",
+    "openChat": "打开这段对话"
   },
   "duration": {
     "lessThanMinute": "<1 分钟",
     "minutes": "{{m}} 分钟",
-    "hoursMinutes": "{{h}} 小时 {{m}} 分钟"
+    "hoursMinutes": "{{h}} 小时 {{m}} 分钟",
+    "tick": {
+      "seconds": "{{n}} 秒",
+      "minutes": "{{n}} 分钟",
+      "hours": "{{n}} 小时"
+    }
   },
   "status": {
     "completed": "已完成",

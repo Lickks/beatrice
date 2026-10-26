@@ -8,7 +8,7 @@
     "clearProject": "Clear the project filter"
   },
   "tabs": {
-    "usage": "Usage",
+    "usage": "Overview",
     "errors": "Errors"
   },
   "range": {
@@ -22,7 +22,7 @@
     "timeHint": "{{runs}} runs",
     "runs": "Runs · {{count}}d",
     "runsHint": "{{failed}} failed · {{issues}} issues",
-    "title": "Overview",
+    "title": "Totals",
     "unpriced": "Not priced",
     "unpricedHint": "The models used have no price configured, so cost counts as 0. Use Tokens and run time instead."
   },
@@ -35,7 +35,18 @@
     "cost": "Cost",
     "tokens": "Tokens",
     "time": "Time",
-    "runs": "Runs"
+    "runs": "Runs",
+    "series": {
+      "completed": "Succeeded",
+      "failed": "Failed",
+      "cancelled": "Stopped"
+    },
+    "empty": {
+      "cost": "No cost recorded in this period (models without a price count as 0)",
+      "tokens": "No tokens recorded in this period (failed runs record no tokens)",
+      "time": "No run time recorded in this period",
+      "runs": "No runs in this period"
+    }
   },
   "leaderboard": {
     "title": "By digital employee",
@@ -75,16 +86,33 @@
     "showRuns": "List these failed runs",
     "runsTitle": "Failed runs · {{filter}}",
     "closeRuns": "Close the failed runs",
-    "runsHidden": "{{count}} more runs belong to AI employees or chats you can't see and aren't listed.",
-    "runsEmpty": "You can't see any of these failed runs (private AI employees or other people's chats).",
+    "runsHidden": "Not listed: {{parts}}.",
+    "runsEmpty": "None of these failed runs can be listed: {{parts}}.",
     "noIssue": "Run outside a task",
     "openRun": "Open the task",
-    "transcript": "Transcript"
+    "transcript": "Transcript",
+    "visibleOf": "{{shown}} of {{total}} viewable",
+    "hidden": {
+      "restricted_employee": "{{count}} by private AI employees you can't see",
+      "private_chat": "{{count}} in other people's private chats",
+      "deleted_chat": "{{count}} in deleted chats",
+      "limit": "{{count}} older ones past the list limit (200)"
+    },
+    "hiddenJoin": ", ",
+    "issueDeleted": "Issue deleted",
+    "chat": "Chat: {{title}}",
+    "untitledChat": "Untitled chat",
+    "openChat": "Open this chat"
   },
   "duration": {
     "lessThanMinute": "<1 min",
     "minutes": "{{m}} min",
-    "hoursMinutes": "{{h}} h {{m}} min"
+    "hoursMinutes": "{{h}} h {{m}} min",
+    "tick": {
+      "seconds": "{{n}} s",
+      "minutes": "{{n}} min",
+      "hours": "{{n}} h"
+    }
   },
   "status": {
     "completed": "Completed",

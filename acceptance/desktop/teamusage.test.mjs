@@ -1,5 +1,6 @@
 // Team · 用量（桌面）：D-237 用量页的数字卡、趋势、排行、筛选与错误页签；D-368 排行表的列、排序与趋势浮层；
-// D-377 项目筛选（长名字、清除、空项目）与排行点进员工；D-378 错误页签点原因列出失败运行、直达任务。
+// D-377 项目筛选（长名字、清除、空项目）与排行点进员工；D-378 错误页签点原因列出失败运行、直达任务；
+// D-387 点数字员工列出全部能看的失败运行、没列出的按缘由计数；D-388 页签名、趋势默认指标与全 0 说明。
 // 团队空间、数字员工、项目、任务经控制面对外接口准备，派活后马上停掉运行（一次已结束的运行）；收尾删空间和 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
@@ -196,4 +197,79 @@ test(acc.case('D-378', '用量页错误页签：点原因列出失败的运行�
   await dialog.waitFor({ state: 'detached' });
   await press(runs.getByRole('button', { name: new RegExp(issue.title) }));
   await until(async () => (await page.evaluate(() => location.hash)).includes(`/issues/${issue.id}`), '点失败的运行没有进任务详情');
+});
+
+test(acc.case('D-387', '用量页错误页签：点数字员工列出全部能看的失败运行（含对话里的），删掉的对话按缘由计数、失败数旁写可查看几次'), { skip: !WEEKLY && '每周档' }, async () => {
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
+  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+  });
+  cleanups.push(async () => {
+    await api('DELETE', `/team/v1/spaces/${space.id}`);
+    await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: emp.username });
+  });
+  // 项目挂一个拉不下来的仓库：任务和挂这个项目的对话，运行都会以「工位准备失败」结束
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    body: { title: accName('issue'), project_id: project.id, assignee_type: 'employee', assignee_id: emp.id },
+  });
+  const chat = async (title) => {
+    const c = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id, title, project_id: project.id } });
+    const sent = await api('POST', `/team/v1/chats/${c.id}/messages`, { body: { content: '只回复 OK。' } });
+    return { chat: c, runId: sent.run_id };
+  };
+  const kept = await chat(accName('chat'));
+  const doomed = await chat(accName('chat'));
+  const failed = async (id) => (await api('GET', `/team/v1/runs/${id}`)).status === 'failed';
+  await until(async () => {
+    const runs = await api('GET', `/team/v1/issues/${issue.id}/runs`);
+    return runs.some((r) => r.status === 'failed') && (await failed(kept.runId)) && (await failed(doomed.runId));
+  }, '仓库拉不下来，任务和对话的运行却没有都以失败结束', 300_000);
+  await api('DELETE', `/team/v1/chats/${doomed.chat.id}`);
+
+  await go(page, `#/team/${space.id}/usage?tab=errors`);
+  const byEmployee = page.getByRole('region', { name: '按数字员工', exact: true });
+  const row = byEmployee.getByRole('row').filter({ hasText: emp.name });
+  await seen(row.getByTitle('可查看 2 / 共 3', { exact: true }), '失败数旁没有写「可查看 2 / 共 3」');
+  await press(row);
+  const runs = page.getByRole('region', { name: `失败的运行 · ${emp.name}`, exact: true });
+  await seen(runs.getByText(issue.title, { exact: true }), '失败的运行里没有任务上的那次');
+  await seen(runs.getByText(`对话：${kept.chat.title}`, { exact: true }), '失败的运行里没有对话里的那次');
+  await seen(runs.getByText('另有 1 次在已删除的对话里，没有列出。', { exact: true }), '没写清删掉的对话里那次为什么没列出');
+  const inView = await runs.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return r.top < window.innerHeight && r.bottom > 0;
+  });
+  assert.ok(inView, '点开后失败的运行卡片不在可见区域');
+  const chatRow = runs.getByRole('listitem').filter({ hasText: `对话：${kept.chat.title}` });
+  await press(chatRow.getByRole('button', { name: '执行记录', exact: true }));
+  const dialog = page.getByRole('dialog');
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+});
+
+test(acc.case('D-388', '用量页：页签叫「概览 / 错误」；没有 Tokens 时趋势默认看第一个有数据的指标，运行按结果分色，切到 Tokens 图里写明没有记录'), async () => {
+  const { space } = await spaceWithEndedRun();
+  await go(page, `#/team/${space.id}/usage`);
+  await page.getByRole('tab', { name: '概览', exact: true }).waitFor();
+  await page.getByRole('tab', { name: '错误', exact: true }).waitFor();
+  const metric = (label) => page.getByRole('radio', { name: label, exact: true });
+  // 停掉的运行没有 Tokens、费用；跑没跑起来决定有没有时长。默认指标是 Tokens → 费用 → 时长 → 运行里第一个不为 0 的
+  const daily = await api('GET', `/team/v1/spaces/${space.id}/usage/daily?days=30`);
+  const sum = (f) => daily.reduce((n, d) => n + f(d), 0);
+  const tokens = sum((d) => d.input_tokens + d.output_tokens + d.cache_read_tokens + d.cache_creation_tokens);
+  assert.equal(tokens, 0, '停掉的运行竟然有 Tokens，造不出「Tokens 全为 0」');
+  const expected = sum((d) => d.cost_usd) > 0 ? '费用' : sum((d) => d.total_seconds) > 0 ? '时长' : '运行';
+  await until(async () => (await metric(expected).getAttribute('aria-checked')) === 'true', `Tokens 全是 0 时趋势没有默认看「${expected}」`);
+  await press(metric('运行'));
+  await seen(page.getByTestId('usage-bar-part').first(), '「运行」趋势没有按结果分段');
+  await seen(page.getByText('已停止', { exact: true }).first(), '「运行」趋势没有「已停止」图例');
+  await press(metric('Tokens'));
+  await seen(page.getByText('所选时间内没有 Tokens 记录（失败的运行不计 Tokens）', { exact: true }), 'Tokens 全是 0 时图里没有说明');
 });

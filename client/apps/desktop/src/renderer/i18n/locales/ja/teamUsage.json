@@ -8,7 +8,7 @@
     "clearProject": "プロジェクトの絞り込みを解除"
   },
   "tabs": {
-    "usage": "Usage",
+    "usage": "概要",
     "errors": "Errors"
   },
   "range": {
@@ -22,7 +22,7 @@
     "timeHint": "{{runs}} runs",
     "runs": "Runs · {{count}}d",
     "runsHint": "{{failed}} failed · {{issues}} issues",
-    "title": "Overview",
+    "title": "合計",
     "unpriced": "Not priced",
     "unpricedHint": "The models used have no price configured, so cost counts as 0. Use Tokens and run time instead."
   },
@@ -35,7 +35,18 @@
     "cost": "Cost",
     "tokens": "Tokens",
     "time": "Time",
-    "runs": "Runs"
+    "runs": "Runs",
+    "series": {
+      "completed": "成功",
+      "failed": "失敗",
+      "cancelled": "停止"
+    },
+    "empty": {
+      "cost": "この期間の費用記録はありません（単価未設定のモデルは 0 として計算）",
+      "tokens": "この期間の Tokens 記録はありません（失敗した実行は Tokens を記録しません）",
+      "time": "この期間の実行時間の記録はありません",
+      "runs": "この期間の実行はありません"
+    }
   },
   "leaderboard": {
     "title": "By digital employee",
@@ -75,16 +86,33 @@
     "showRuns": "失敗した実行を表示",
     "runsTitle": "失敗した実行 · {{filter}}",
     "closeRuns": "失敗した実行を閉じる",
-    "runsHidden": "ほかに表示できない AI 社員や他人のチャットの実行が {{count}} 件あり、表示していません。",
-    "runsEmpty": "これらの失敗した実行はすべて表示できません（非公開の AI 社員または他人のチャット）。",
+    "runsHidden": "ほかに {{parts}} は表示していません。",
+    "runsEmpty": "これらの失敗した実行は表示できません：{{parts}}。",
     "noIssue": "タスク外の実行",
     "openRun": "タスクを開く",
-    "transcript": "実行ログ"
+    "transcript": "実行ログ",
+    "visibleOf": "表示可能 {{shown}} / 全 {{total}}",
+    "hidden": {
+      "restricted_employee": "見えない非公開 AI 社員の実行 {{count}} 件",
+      "private_chat": "他人の非公開チャットの実行 {{count}} 件",
+      "deleted_chat": "削除されたチャットの実行 {{count}} 件",
+      "limit": "一覧の上限（200 件）を超えた古い実行 {{count}} 件"
+    },
+    "hiddenJoin": "、",
+    "issueDeleted": "タスクは削除済み",
+    "chat": "チャット：{{title}}",
+    "untitledChat": "無題のチャット",
+    "openChat": "このチャットを開く"
   },
   "duration": {
     "lessThanMinute": "1 分未満",
     "minutes": "{{m}} 分",
-    "hoursMinutes": "{{h}} 時間 {{m}} 分"
+    "hoursMinutes": "{{h}} 時間 {{m}} 分",
+    "tick": {
+      "seconds": "{{n}} 秒",
+      "minutes": "{{n}} 分",
+      "hours": "{{n}} 時間"
+    }
   },
   "status": {
     "completed": "Completed",

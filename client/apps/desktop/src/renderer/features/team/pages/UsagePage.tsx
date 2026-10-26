@@ -1,9 +1,13 @@
 /**
- * 用量（照 Multica dashboard-page）：页签「用量 | 错误」+ 时间范围 + 项目筛选。
- * 用量页：概览 KPI（费用、tokens、运行时长、运行数）、趋势卡（按天/按周 × 费用/tokens/时长/运行）、按数字员工排行；
- * 按数字员工的行点进员工详情。错误页：失败 KPI、按天失败、按原因、按数字员工；点原因或员工那一行，下面列出对应的失败运行
- * （任务编号 + 标题、时间、原因），点一条去任务页，「执行记录」直接打开那次运行的记录。看不见的私有数字员工合并成「受限」一行。
- * 卡片、KPI 小块、柱图、下拉都照 Solo 设置 → 用量历史的样式。费用为 0（没配单价）时一律写「未计价 / —」；趋势默认看 Tokens（照 Multica）。
+ * 用量（照 Multica dashboard-page）：页签「概览 | 错误」+ 时间范围 + 项目筛选。
+ * 概览：总计 KPI（费用、tokens、运行时长、运行数）、趋势卡（按天/按周 × 费用/tokens/时长/运行）、按数字员工排行；
+ * 按数字员工的行点进员工详情。趋势默认看所选时间内第一个有数据的指标（Tokens → 费用 → 时长 → 运行），
+ * 「运行」按成功 / 失败 / 已停止堆叠，指标全为 0 时图里写一句说明。
+ * 错误页：失败 KPI、按天失败、按原因、按数字员工；点原因或员工那一行，下面列出对应的失败运行并滚到它
+ * （任务编号 + 标题；不在任务上的写「对话：名字」或「任务已删除」），点一条去任务 / 对话，「执行记录」直接打开那次运行的记录。
+ * 列不出来的（私有数字员工、别人的私聊、已删除的对话）按缘由分别计数；失败数旁的提示写「可查看 N / 共 M」。
+ * 看不见的私有数字员工合并成「受限」一行。
+ * 卡片、KPI 小块、柱图、下拉都照 Solo 设置 → 用量历史的样式。费用为 0（没配单价）时一律写「未计价 / —」。
  * 选了项目时筛选器旁有「×」回到全部项目。收到运行结束事件或 `reset` 时重取。
  */
 import { ArrowDown, ArrowUp, BarChart3, ChevronRight, Lock, RefreshCw, ScrollText, X } from 'lucide-react';
@@ -26,9 +30,11 @@ import { TeamSelect } from './settings/TeamSelect';
 import {
   bucketize,
   dayKeys,
+  durationScale,
   fmtCost,
   fmtDuration,
   fmtTokens,
+  HIDDEN_CAUSES,
   reasonLabel,
   RESTRICTED,
   sumTotals,
@@ -38,6 +44,7 @@ import {
   type DailyUsage,
   type EmployeeUsage,
   type FailedRun,
+  type FailedRunsPage,
   type FailureByEmployee,
   type FailureDaily,
   type TimeRange,
@@ -53,10 +60,11 @@ interface Data {
   byEmployee: EmployeeUsage[];
   failuresDaily: FailureDaily[];
   failuresByEmployee: FailureByEmployee[];
-  failedRuns: FailedRun[];
+  failedRuns: FailedRunsPage;
 }
 
-const EMPTY: Data = { daily: [], byEmployee: [], failuresDaily: [], failuresByEmployee: [], failedRuns: [] };
+const NO_RUNS: FailedRunsPage = { runs: [], hidden: [] };
+const EMPTY: Data = { daily: [], byEmployee: [], failuresDaily: [], failuresByEmployee: [], failedRuns: NO_RUNS };
 const REFRESH_EVENTS = new Set(['run:completed', 'run:failed', 'run:cancelled']);
 
 function grainsFor(days: TimeRange): Grain[] {
@@ -78,7 +86,10 @@ function useUsageData(spaceId: string, days: TimeRange, projectId: string) {
       get<EmployeeUsage>('by-employee'),
       get<FailureDaily>('failures/daily'),
       get<FailureByEmployee>('failures/by-employee'),
-      get<FailedRun>('failures/runs'),
+      teamApi
+        .get<FailedRunsPage>(`${base}/failures/runs${q}`)
+        .then((r) => (r && Array.isArray(r.runs) ? { runs: r.runs, hidden: Array.isArray(r.hidden) ? r.hidden : [] } : NO_RUNS))
+        .catch(() => NO_RUNS),
     ]).then(([daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns]) => {
       setData({ daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns });
       setLoading(false);
@@ -211,6 +222,16 @@ export function UsagePage() {
 
 const metricValue = (m: Metric, u: UsageTotals | undefined) =>
   !u ? 0 : m === 'cost' ? u.cost_usd : m === 'tokens' ? totalTokens(u) : m === 'time' ? u.total_seconds : u.run_count;
+/** 默认指标的先后：Tokens（照 Multica）→ 费用 → 时长 → 运行 */
+const METRIC_ORDER: Metric[] = ['tokens', 'cost', 'time', 'runs'];
+/** 「运行」趋势按结果堆叠：成功 / 失败 / 已停止 */
+const RUN_SERIES = [
+  { id: 'completed', color: 'var(--usage-model-1)' },
+  { id: 'failed', color: 'var(--error-fg)' },
+  { id: 'cancelled', color: 'var(--text-tertiary)' },
+] as const;
+const runParts = (u: UsageTotals | undefined) =>
+  !u ? [0, 0, 0] : [Math.max(0, u.run_count - u.failed_count - u.cancelled_count), u.failed_count, u.cancelled_count];
 
 function UsageTab({ data, days, loading, filtered, onShowAll }: {
   data: Data;
@@ -246,9 +267,14 @@ function UsageTab({ data, days, loading, filtered, onShowAll }: {
   // 表格一律「—」，不出现 $0.00（筛到单个项目时也一样）。趋势默认看 Tokens（照 Multica）。
   const unpriced = totals.cost_usd === 0;
   const hasTokens = totalTokens(totals) > 0;
-  const metric: Metric = picked ?? 'tokens';
+  // 没手动选过就看所选时间内第一个有数据的指标（Tokens 优先，照 Multica），不让图只剩一排灰短横
+  const metric: Metric = picked ?? METRIC_ORDER.find((m) => metricValue(m, totals) > 0) ?? 'tokens';
   const format = (m: Metric, v: number) =>
     m === 'cost' ? (v > 0 ? fmtCost(v) : '—') : m === 'tokens' ? fmtTokens(v) : m === 'time' ? fmtDuration(t, v) : String(v);
+  const buckets = bucketize(keys, (k) => metricValue(metric, byDate.get(k)), activeGrain,
+    metric === 'runs' ? (k) => runParts(byDate.get(k)) : undefined);
+  // 时长的刻度按秒 / 分钟 / 小时取整档，不出现「<1 分钟」
+  const time = metric === 'time' ? durationScale(Math.max(0, ...buckets.map((b) => b.value))) : null;
 
   return (
     <>
@@ -258,7 +284,7 @@ function UsageTab({ data, days, loading, filtered, onShowAll }: {
             value={!unpriced ? fmtCost(totals.cost_usd) : hasTokens ? t('kpi.unpriced') : '—'}
             muted={unpriced} hint={unpriced && hasTokens ? t('kpi.unpricedHint') : undefined} />
           <Kpi label={t('kpi.tokens', { count: days })} value={hasTokens ? fmtTokens(totalTokens(totals)) : '—'}
-            hint={t('kpi.tokensHint', { input: fmtTokens(totals.input_tokens), output: fmtTokens(totals.output_tokens) })} />
+            hint={hasTokens ? t('kpi.tokensHint', { input: fmtTokens(totals.input_tokens), output: fmtTokens(totals.output_tokens) }) : undefined} />
           <Kpi label={t('kpi.time', { count: days })} value={fmtDuration(t, totals.total_seconds)}
             hint={t('kpi.timeHint', { runs: totals.run_count })} />
           <Kpi label={t('kpi.runs', { count: days })} value={totals.run_count}
@@ -283,8 +309,12 @@ function UsageTab({ data, days, loading, filtered, onShowAll }: {
         <BarChart
           ariaLabel={t('trend.title')}
           integer={metric === 'runs'}
-          buckets={bucketize(keys, (k) => metricValue(metric, byDate.get(k)), activeGrain)}
+          buckets={buckets}
           format={(v) => format(metric, v)}
+          scale={time ?? undefined}
+          tickFormat={time ? (v) => t(`duration.tick.${time.unit}`, { n: v / time.per }) : undefined}
+          series={metric === 'runs' ? RUN_SERIES.map((s) => ({ label: t(`trend.series.${s.id}`), color: s.color })) : undefined}
+          emptyText={t(`trend.empty.${metric}`)}
         />
       </Card>
       <Card title={t('leaderboard.title')} subtitle={t('range.days', { count: days })}>
@@ -400,9 +430,12 @@ function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: bool
                 className={cn(open && 'cursor-pointer outline-none hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)]')}>
                 <td className="border-b border-[var(--border-default)] py-2 text-13">
                   <EmployeeName id={r.employee_id} name={r.name} avatar={r.avatar} archived={r.archived} />
-                  <div className="ml-8 mt-1 h-1 max-w-[240px] overflow-hidden rounded-[2px] bg-[var(--surface-chip)]">
-                    <div className="h-1 rounded-[2px] bg-[var(--usage-model-1)]" style={{ width: `${share * 100}%` }} />
-                  </div>
+                  {/* 占比为 0 不画空灰条（看着像骨架屏占位） */}
+                  {share > 0 && (
+                    <div className="ml-8 mt-1 h-1 max-w-[240px] overflow-hidden rounded-[2px] bg-[var(--surface-chip)]">
+                      <div className="h-1 rounded-[2px] bg-[var(--usage-model-1)]" style={{ width: `${share * 100}%` }} />
+                    </div>
+                  )}
                 </td>
                 {showCost && (
                   <td className={NUM_TD} title={unpriced ? t('kpi.unpricedHint') : undefined}>
@@ -431,13 +464,14 @@ const Dash = () => <span className="text-[var(--text-tertiary)]">—</span>;
 
 /** 错误页签点开的那一组：某个原因，或某个数字员工 */
 type Drill = { kind: 'reason'; key: string } | { kind: 'employee'; key: string; name: string };
+const inDrill = (d: Drill) => (r: { reason: string; employee_id: string }) =>
+  d.kind === 'reason' ? r.reason === d.key : r.employee_id === d.key;
 
 function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
   const { t } = useTranslation('teamUsage');
   const grains = grainsFor(days);
   const [grain, setGrain] = useState<Grain>(grains[0]);
   const [drill, setDrill] = useState<Drill | null>(null);
-  const runsRef = useRef<HTMLElement>(null);
   const activeGrain = grains.includes(grain) ? grain : grains[0];
   const keys = useMemo(() => dayKeys(days), [days]);
 
@@ -480,10 +514,11 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
   useEffect(() => {
     if (drill && drillCount === 0) setDrill(null);
   }, [drill, drillCount]);
-  const pick = (next: Drill) => {
-    const same = drill?.kind === next.kind && drill.key === next.key;
-    setDrill(same ? null : next);
-    if (!same) requestAnimationFrame(() => runsRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }));
+  const pick = (next: Drill) => setDrill(drill?.kind === next.kind && drill.key === next.key ? null : next);
+  /** 失败数旁的提示：列不全时写「可查看 N / 共 M」 */
+  const countTitle = (group: Drill, total: number) => {
+    const shown = data.failedRuns.runs.filter(inDrill(group)).length;
+    return shown < total ? t('errors.visibleOf', { shown, total }) : undefined;
   };
   const rowProps = (next: Drill, label: string) => {
     const selected = drill?.kind === next.kind && drill.key === next.key;
@@ -522,7 +557,7 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
             height={26} optionHeight={22} options={grains.map((g) => ({ value: g, label: t(`trend.${g}`) }))} />
         )}
       >
-        <BarChart ariaLabel={t('errors.trend')} tone="error" format={String} integer
+        <BarChart ariaLabel={t('errors.trend')} tone="error" format={String} integer emptyText={t('errors.none')}
           buckets={bucketize(keys, (k) => byDate.get(k) ?? 0, activeGrain)} />
       </Card>
       {failed > 0 && !drill && <p className="-mb-1.5 text-12 text-[var(--text-tertiary)]">{t('errors.pickHint')}</p>}
@@ -550,7 +585,9 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
                           <span className="truncate" title={reason}>{label}</span>
                         </span>
                       </td>
-                      <td className={cn(td, 'pl-3 text-right tabular-nums text-[var(--error-fg)]')}>{n}</td>
+                      <td className={cn(td, 'pl-3 text-right tabular-nums text-[var(--error-fg)]')}>
+                        <span title={countTitle({ kind: 'reason', key: reason }, n)}>{n}</span>
+                      </td>
                     </tr>
                   );
                 })}
@@ -584,7 +621,9 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
                         </span>
                         {top && <div className="ml-[52px] truncate text-12 text-[var(--text-tertiary)]">{reasonLabel(t, top[0])}</div>}
                       </td>
-                      <td className={cn(td, 'pl-3 text-right tabular-nums font-medium text-[var(--error-fg)]')}>{e.failed}</td>
+                      <td className={cn(td, 'pl-3 text-right tabular-nums font-medium text-[var(--error-fg)]')}>
+                        <span title={countTitle({ kind: 'employee', key: id, name }, e.failed)}>{e.failed}</span>
+                      </td>
                       <td className={cn(td, 'pl-3 text-right tabular-nums')}>{e.total}</td>
                     </tr>
                   );
@@ -596,10 +635,9 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
       </div>
       {drill && (
         <FailedRuns
-          sectionRef={runsRef}
           title={t('errors.runsTitle', { filter: drill.kind === 'reason' ? reasonLabel(t, drill.key) : drill.name })}
-          runs={data.failedRuns.filter((r) => (drill.kind === 'reason' ? r.reason === drill.key : r.employee_id === drill.key))}
-          expected={drillCount}
+          runs={data.failedRuns.runs.filter(inDrill(drill))}
+          hidden={data.failedRuns.hidden.filter(inDrill(drill))}
           onClose={() => setDrill(null)}
         />
       )}
@@ -608,34 +646,48 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
 }
 
 /**
- * 点开的那组失败运行：任务编号 + 标题、数字员工、时间、原因；整行点去任务页（私聊运行去那段对话），
- * 「执行记录」直接打开那次运行的记录（复用任务详情的执行记录弹窗）。看不到的那几次只写个数。
+ * 点开的那组失败运行：任务编号 + 标题（不在任务上的写「对话：名字」或「任务已删除」）、数字员工、时间、原因；
+ * 整行点去任务页 / 那段对话，「执行记录」直接打开那次运行的记录（复用任务详情的执行记录弹窗）。
+ * 打开或换了一组时滚到这张卡片。列不出来的按缘由分别写个数（私有数字员工、别人的私聊、已删除的对话、超出上限）。
  */
-function FailedRuns({ sectionRef, title, runs, expected, onClose }: {
-  sectionRef: RefObject<HTMLElement | null>;
+function FailedRuns({ title, runs, hidden, onClose }: {
   title: string;
   runs: FailedRun[];
-  /** 这一组一共失败了几次（含看不到的） */
-  expected: number;
+  /** 这一组里没列出的，按缘由计数 */
+  hidden: FailedRunsPage['hidden'];
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation('teamUsage');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
+  const section = useRef<HTMLElement>(null);
   const [transcript, setTranscript] = useState<FailedRun | null>(null);
-  const hidden = Math.max(0, expected - runs.length);
+  useEffect(() => {
+    section.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [title]);
+  const parts = HIDDEN_CAUSES.map((cause) => {
+    const count = hidden.filter((h) => h.cause === cause).reduce((sum, h) => sum + h.run_count, 0);
+    return count > 0 ? t(`errors.hidden.${cause}`, { count }) : null;
+  }).filter((p): p is string => p !== null);
   const when = (r: FailedRun) => {
     const d = new Date(r.completed_at ?? r.created_at);
     return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   };
   const target = (r: FailedRun) =>
-    r.issue_id
+    r.issue_id && !r.issue_deleted
       ? teamPath(spaceId, `issues/${encodeURIComponent(r.issue_id)}`)
       : r.chat_id
         ? teamPath(spaceId, `chat?session=${encodeURIComponent(r.chat_id)}&employee=${encodeURIComponent(r.employee_id)}`)
         : null;
+  const label = (r: FailedRun) =>
+    r.issue_title ??
+    (r.issue_deleted
+      ? t('errors.issueDeleted')
+      : r.chat_id
+        ? t('errors.chat', { title: r.chat_title || t('errors.untitledChat') })
+        : t('errors.noIssue'));
   return (
-    <section ref={sectionRef} aria-label={title}
+    <section ref={section} aria-label={title}
       className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4">
       <div className="mb-3 flex items-center gap-2">
         <h2 className="min-w-0 flex-1 truncate text-14 font-medium text-[var(--text-primary)]">{title}</h2>
@@ -645,20 +697,23 @@ function FailedRuns({ sectionRef, title, runs, expected, onClose }: {
         </Button>
       </div>
       {runs.length === 0 ? (
-        <p className="text-12 text-[var(--text-tertiary)]">{t('errors.runsEmpty')}</p>
+        <p className="text-12 text-[var(--text-tertiary)]">
+          {parts.length ? t('errors.runsEmpty', { parts: parts.join(t('errors.hiddenJoin')) }) : t('errors.none')}
+        </p>
       ) : (
         <ul className="flex flex-col">
           {runs.map((r) => {
             const to = target(r);
+            const text = label(r);
             return (
               <li key={r.id} data-run-id={r.id}
                 className="flex items-center gap-3 border-b border-[var(--border-default)] py-2 text-13 last:border-0">
-                <button type="button" disabled={!to} onClick={() => to && navigate(to)} title={to ? t('errors.openRun') : undefined}
+                <button type="button" disabled={!to} onClick={() => to && navigate(to)} title={to ? t(r.issue_title ? 'errors.openRun' : 'errors.openChat') : undefined}
                   className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left enabled:hover:underline">
                   {r.issue_identifier && (
                     <span className="shrink-0 font-mono text-12 text-[var(--text-secondary)]">{r.issue_identifier}</span>
                   )}
-                  <span className="min-w-0 truncate" title={r.issue_title ?? undefined}>{r.issue_title ?? t('errors.noIssue')}</span>
+                  <span className={cn('min-w-0 truncate', !r.issue_title && 'text-[var(--text-secondary)]')} title={text}>{text}</span>
                 </button>
                 <span className="hidden max-w-[160px] shrink-0 truncate text-12 text-[var(--text-secondary)] sm:block" title={r.employee_name}>
                   {r.employee_name}
@@ -676,7 +731,9 @@ function FailedRuns({ sectionRef, title, runs, expected, onClose }: {
           })}
         </ul>
       )}
-      {hidden > 0 && runs.length > 0 && <p className="mt-2 text-12 text-[var(--text-tertiary)]">{t('errors.runsHidden', { count: hidden })}</p>}
+      {runs.length > 0 && parts.length > 0 && (
+        <p className="mt-2 text-12 text-[var(--text-tertiary)]">{t('errors.runsHidden', { parts: parts.join(t('errors.hiddenJoin')) })}</p>
+      )}
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} />
     </section>
   );

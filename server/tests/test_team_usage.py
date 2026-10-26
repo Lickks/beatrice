@@ -155,38 +155,73 @@ def test_failures_daily_classifies_outcomes() -> None:
 
 
 def test_failed_runs_list_for_drilldown() -> None:
-    """「错误」页签点原因 / 数字员工时列的失败运行：最新在前、带任务编号和归类后的原因；看不见的员工、别人的私聊不列。"""
+    """「错误」页签点原因 / 数字员工时列的失败运行：最新在前、带任务编号和归类后的原因；任务删了照样列；
+    自己的私聊带对话名。没列出的按缘由计数：看不见的员工、别人的私聊、已删除的对话。"""
     e = Env()
     emp = e.employee(name="Bot")
     secret = e.employee(e.alice, access="private", name="Secret")
     project = e.project()
-    in_project, other = e.issue(project), e.issue()
+    in_project, other, doomed = e.issue(project), e.issue(), e.issue()
     e.run(emp, in_project)
     old = e.run(emp, in_project, status="failed", reason="environment_prepare_failed", ago=timedelta(hours=3))
     new = e.run(emp, other, status="failed", ago=timedelta(hours=1))
+    gone_issue = e.run(emp, doomed, status="failed", ago=timedelta(hours=2))
+    e.call("DELETE", f"/issues/{doomed}")
     hidden = e.run(secret, other, status="failed", reason="agent_error.timeout")
     e.run(emp, other, status="failed", ago=timedelta(days=40))
     with e.h.ctx.session() as s:
         for cid, owner in (("chat_alice", e.alice), ("chat_bob", e.bob)):
-            s.add(tm.TeamChat(id=cid, space_id=e.space, employee_id=emp, user_id=owner["id"], created_at=iso(), updated_at=iso()))
-    alice_chat, bob_chat = e.run(emp, None, status="failed"), e.run(emp, None, status="failed")
+            s.add(tm.TeamChat(id=cid, space_id=e.space, employee_id=emp, user_id=owner["id"], title=f"{cid} title",
+                              created_at=iso(), updated_at=iso()))
+    alice_chat, bob_chat, gone_chat = (e.run(emp, None, status="failed") for _ in range(3))
     with e.h.ctx.session() as s:
         s.get(tm.TeamRun, alice_chat).chat_id = "chat_alice"
         s.get(tm.TeamRun, bob_chat).chat_id = "chat_bob"
+        s.get(tm.TeamRun, gone_chat).chat_id = "chat_deleted"
 
-    rows = e.call("GET", f"/spaces/{e.space}/usage/failures/runs")
-    assert {r["id"] for r in rows} == {old, new, hidden, alice_chat}
+    def get(user: dict | None = None, **params: Any) -> dict[str, Any]:
+        return e.call("GET", f"/spaces/{e.space}/usage/failures/runs", user, params=params)
+
+    out = get()
+    rows = out["runs"]
+    # 所有者：私有员工也看得见，任务删了的照样列；别人的私聊、删掉的对话不列，按缘由计数
+    assert {r["id"] for r in rows} == {old, new, gone_issue, hidden, alice_chat}
     by_id = {r["id"]: r for r in rows}
     assert (by_id[new]["reason"], by_id[new]["failure_reason"]) == ("unclassified", None)
     assert by_id[old]["reason"] == "environment_prepare_failed"
     assert by_id[old]["issue_identifier"].endswith("-1") and by_id[old]["issue_title"] == "T"
-    assert by_id[alice_chat]["issue_identifier"] is None
+    assert (by_id[gone_issue]["issue_deleted"], by_id[gone_issue]["issue_title"]) == (True, None)
+    assert by_id[old]["issue_deleted"] is False
+    assert (by_id[alice_chat]["issue_identifier"], by_id[alice_chat]["chat_title"]) == (None, "chat_alice title")
     assert [r["id"] for r in rows].index(new) < [r["id"] for r in rows].index(old)
-    # 普通成员看不到私有员工的运行，也看不到别人的私聊
-    assert {r["id"] for r in e.call("GET", f"/spaces/{e.space}/usage/failures/runs", e.bob)} == {old, new, bob_chat}
+    assert out["hidden"] == [{"employee_id": emp, "reason": "unclassified", "cause": c, "run_count": 1}
+                             for c in ("deleted_chat", "private_chat")]
+    # 列出的 + 没列出的 = failures/by-employee 里的失败数
+    failed = sum(r["run_count"] for r in e.call("GET", f"/spaces/{e.space}/usage/failures/by-employee")
+                 if r["status"] == "failed")
+    assert len(rows) + sum(h["run_count"] for h in out["hidden"]) == failed
+
+    # 普通成员看不到私有员工的运行（合并成受限计数），也看不到别人的私聊
+    bob = get(e.bob)
+    assert {r["id"] for r in bob["runs"]} == {old, new, gone_issue, bob_chat}
+    assert {(h["employee_id"], h["cause"], h["run_count"]) for h in bob["hidden"]} == {
+        (RESTRICTED, "restricted_employee", 1), (emp, "private_chat", 1), (emp, "deleted_chat", 1)}
     # 跟其余几张表一样按项目筛
-    assert [r["id"] for r in e.call("GET", f"/spaces/{e.space}/usage/failures/runs", params={"project_id": project})] == [old]
+    assert [r["id"] for r in get(project_id=project)["runs"]] == [old]
     assert e.raw("GET", f"/spaces/{e.space}/usage/failures/runs", e.outsider).status_code in (403, 404)
+
+
+def test_failed_runs_over_the_limit_are_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    from awb_cp.team import usage
+
+    monkeypatch.setattr(usage, "FAILED_RUNS_LIMIT", 2)
+    e = Env()
+    emp = e.employee(name="Bot")
+    issue = e.issue()
+    ids = [e.run(emp, issue, status="failed", ago=timedelta(hours=h)) for h in (1, 2, 3)]
+    out = e.call("GET", f"/spaces/{e.space}/usage/failures/runs")
+    assert [r["id"] for r in out["runs"]] == ids[:2]
+    assert out["hidden"] == [{"employee_id": emp, "reason": "unclassified", "cause": "limit", "run_count": 1}]
 
 
 def test_employee_usage_visibility() -> None:

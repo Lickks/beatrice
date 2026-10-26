@@ -8,7 +8,7 @@
     "clearProject": "프로젝트 필터 지우기"
   },
   "tabs": {
-    "usage": "Usage",
+    "usage": "개요",
     "errors": "Errors"
   },
   "range": {
@@ -22,7 +22,7 @@
     "timeHint": "{{runs}} runs",
     "runs": "Runs · {{count}}d",
     "runsHint": "{{failed}} failed · {{issues}} issues",
-    "title": "Overview",
+    "title": "합계",
     "unpriced": "Not priced",
     "unpricedHint": "The models used have no price configured, so cost counts as 0. Use Tokens and run time instead."
   },
@@ -35,7 +35,18 @@
     "cost": "Cost",
     "tokens": "Tokens",
     "time": "Time",
-    "runs": "Runs"
+    "runs": "Runs",
+    "series": {
+      "completed": "성공",
+      "failed": "실패",
+      "cancelled": "중지됨"
+    },
+    "empty": {
+      "cost": "이 기간에 비용 기록이 없습니다 (단가가 없는 모델은 0으로 계산)",
+      "tokens": "이 기간에 Tokens 기록이 없습니다 (실패한 실행은 Tokens를 기록하지 않음)",
+      "time": "이 기간에 실행 시간 기록이 없습니다",
+      "runs": "이 기간에 실행이 없습니다"
+    }
   },
   "leaderboard": {
     "title": "By digital employee",
@@ -75,16 +86,33 @@
     "showRuns": "실패한 실행 보기",
     "runsTitle": "실패한 실행 · {{filter}}",
     "closeRuns": "실패한 실행 닫기",
-    "runsHidden": "볼 수 없는 AI 직원이나 다른 사람의 대화에 속한 실행 {{count}}개는 표시하지 않았습니다.",
-    "runsEmpty": "이 실패한 실행은 모두 볼 수 없습니다(비공개 AI 직원 또는 다른 사람의 대화).",
+    "runsHidden": "그 밖에 {{parts}}는 표시하지 않았습니다.",
+    "runsEmpty": "이 실패한 실행은 모두 표시할 수 없습니다: {{parts}}.",
     "noIssue": "작업 밖의 실행",
     "openRun": "작업 열기",
-    "transcript": "실행 기록"
+    "transcript": "실행 기록",
+    "visibleOf": "볼 수 있음 {{shown}} / 전체 {{total}}",
+    "hidden": {
+      "restricted_employee": "볼 수 없는 비공개 AI 직원의 실행 {{count}}개",
+      "private_chat": "다른 사람의 비공개 대화 속 실행 {{count}}개",
+      "deleted_chat": "삭제된 대화 속 실행 {{count}}개",
+      "limit": "목록 한도(200개)를 넘긴 이전 실행 {{count}}개"
+    },
+    "hiddenJoin": ", ",
+    "issueDeleted": "삭제된 작업",
+    "chat": "대화: {{title}}",
+    "untitledChat": "제목 없는 대화",
+    "openChat": "이 대화 열기"
   },
   "duration": {
     "lessThanMinute": "1분 미만",
     "minutes": "{{m}}분",
-    "hoursMinutes": "{{h}}시간 {{m}}분"
+    "hoursMinutes": "{{h}}시간 {{m}}분",
+    "tick": {
+      "seconds": "{{n}}초",
+      "minutes": "{{n}}분",
+      "hours": "{{n}}시간"
+    }
   },
   "status": {
     "completed": "Completed",

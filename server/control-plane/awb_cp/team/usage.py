@@ -12,9 +12,9 @@ Multica 在客户端算，我们在服务端算好下发），表里没有的模
 - ``GET /team/v1/spaces/{id}/usage/by-employee?…``        按数字员工排行
 - ``GET /team/v1/spaces/{id}/usage/failures/daily?…``     按天 × 结果（``status`` + ``failure_reason``）
 - ``GET /team/v1/spaces/{id}/usage/failures/by-employee?…`` 按数字员工 × 结果
-- ``GET /team/v1/spaces/{id}/usage/failures/runs?…``        失败的运行（最新在前，最多 200 条）：运行视图 + 任务编号、标题、
-  归类后的 ``reason``（同上两张表的口径），用量页「错误」点原因 / 数字员工时列出来。查看者看不见的数字员工、
-  别人的私聊运行不列
+- ``GET /team/v1/spaces/{id}/usage/failures/runs?…``        ``{runs, hidden}``：查看者看得到的失败运行（最新在前，
+  最多 200 条；运行视图 + 任务编号、标题、对话名、归类后的 ``reason``，口径同上两张表），用量页「错误」点原因 /
+  数字员工时列出来；没列出的（私有数字员工、别人的私聊、已删除的对话、超出上限）按缘由计数
 
 ``days`` 默认 30、最多 365。按员工的两张表里，查看者看不见的数字员工（私有、不在名单）合并成
 ``employee_id = "__restricted__"`` 一行（照 Multica ``__restricted_agents__``）：不丢行，排行加起来仍等于总数。
@@ -207,23 +207,46 @@ def failures_by_employee(session: Session, runs: list[tm.TeamRun], space_id: str
 
 
 FAILED_RUNS_LIMIT = 200
+#: 没列出的失败运行按原因分：私有数字员工（查看者看不见）、别人的私聊、已删除的对话、超出条数上限
+HIDDEN_CAUSES = ("restricted_employee", "private_chat", "deleted_chat", "limit")
 
 
-def failed_runs(session: Session, runs: list[tm.TeamRun], space_id: str, user_id: str) -> list[dict[str, Any]]:
+def failed_runs(session: Session, runs: list[tm.TeamRun], space_id: str, user_id: str) -> dict[str, Any]:
+    """``runs``：查看者看得到的失败运行（最新在前，最多 FAILED_RUNS_LIMIT 条），任务上的带编号 / 标题（任务删了
+    ``issue_deleted``），私聊的带 ``chat_title``。``hidden``：没列出的按（员工、原因、缘由）计数，员工口径同
+    failures/by-employee（看不见的合并成 RESTRICTED），前端按点开的那组加起来，和表里的失败数对得上。
+    看得到 = 员工看得见（owner/admin 全看得见）且不是对话运行或对话是自己的（同 ``GET /runs/{id}`` 的口径）。"""
     failed = [r for r in runs if r.status == "failed"]
-    hidden = restricted_ids(session, space_id, user_id, (r.employee_id for r in failed))
-    chats = {r.chat_id for r in failed if r.chat_id}
-    mine = set(session.scalars(select(tm.TeamChat.id).where(tm.TeamChat.id.in_(chats), tm.TeamChat.user_id == user_id))) if chats else set()
-    shown = [r for r in failed if r.employee_id not in hidden and (not r.chat_id or r.chat_id in mine)]
-    shown.sort(key=lambda r: (_ended_at(r), r.id), reverse=True)
+    failed.sort(key=lambda r: (_ended_at(r), r.id), reverse=True)
+    restricted = restricted_ids(session, space_id, user_id, (r.employee_id for r in failed))
+    chats = {c.id: c for c in session.scalars(select(tm.TeamChat).where(
+        tm.TeamChat.id.in_({r.chat_id for r in failed if r.chat_id})))} if any(r.chat_id for r in failed) else {}
     space = session.get(tm.TeamSpace, space_id)
-    rows = []
-    for run in shown[:FAILED_RUNS_LIMIT]:
-        issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
-        rows.append({**run_view(session, run), "reason": _outcome(run)[1],
-                     "issue_identifier": f"{space.issue_prefix}-{issue.number}" if issue and space else None,
-                     "issue_title": issue.title if issue else None})
-    return rows
+    rows: list[dict[str, Any]] = []
+    hidden: dict[tuple[str, str, str], int] = defaultdict(int)
+    for run in failed:
+        reason = _outcome(run)[1]
+        chat = chats.get(run.chat_id) if run.chat_id else None
+        if run.employee_id in restricted:
+            cause = "restricted_employee"
+        elif run.chat_id and chat is None:
+            cause = "deleted_chat"
+        elif chat is not None and chat.user_id != user_id:
+            cause = "private_chat"
+        elif len(rows) >= FAILED_RUNS_LIMIT:
+            cause = "limit"
+        else:
+            issue = session.get(tm.TeamIssue, run.issue_id) if run.issue_id else None
+            rows.append({**run_view(session, run), "reason": reason,
+                         "issue_identifier": f"{space.issue_prefix}-{issue.number}" if issue and space else None,
+                         "issue_title": issue.title if issue else None,
+                         "issue_deleted": bool(run.issue_id) and issue is None,
+                         "chat_title": chat.title if chat else None})
+            continue
+        emp = RESTRICTED if run.employee_id in restricted else run.employee_id
+        hidden[(emp, reason, cause)] += 1
+    return {"runs": rows, "hidden": [{"employee_id": e, "reason": r, "cause": c, "run_count": n}
+                                     for (e, r, c), n in sorted(hidden.items())]}
 
 
 def unpriced_models(runs: Iterable[tm.TeamRun]) -> list[str]:

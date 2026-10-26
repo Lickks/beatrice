@@ -65,13 +65,27 @@ export interface RunUsage {
   cache_creation_tokens: number;
 }
 
-/** 用量页「错误」下钻：失败的运行（运行视图 + 任务编号 / 标题 + 归类后的原因，口径同 failures 两张表） */
+/** 用量页「错误」下钻：失败的运行（运行视图 + 任务编号 / 标题 / 对话名 + 归类后的原因，口径同 failures 两张表） */
 export type FailedRun = TeamRun & {
   chat_id?: string | null;
   reason: string;
   issue_identifier: string | null;
   issue_title: string | null;
+  /** 运行挂在任务上，但任务已经删了 */
+  issue_deleted?: boolean;
+  /** 自己的私聊运行：对话名 */
+  chat_title?: string | null;
 };
+
+/** 没列出的失败运行的缘由：私有数字员工、别人的私聊、已删除的对话、超出列表上限 */
+export type HiddenCause = 'restricted_employee' | 'private_chat' | 'deleted_chat' | 'limit';
+export const HIDDEN_CAUSES: HiddenCause[] = ['restricted_employee', 'private_chat', 'deleted_chat', 'limit'];
+
+/** `GET …/usage/failures/runs`：列出的 + 没列出的（按员工 × 原因 × 缘由计数），两者加起来等于失败数 */
+export interface FailedRunsPage {
+  runs: FailedRun[];
+  hidden: { employee_id: string; reason: string; cause: HiddenCause; run_count: number }[];
+}
 
 export interface IssueUsage {
   issue_id: string;
@@ -136,21 +150,26 @@ export interface Bucket {
   key: string;
   label: string;
   value: number;
+  /** 堆叠柱的各段（和 BarChart 的 series 一一对应），加起来等于 value */
+  parts?: number[];
 }
 
-/** 按天的值填满窗口；weekly 时每 7 天一桶（从窗口起点算），标签是该桶第一天。 */
+/** 按天的值填满窗口；weekly 时每 7 天一桶（从窗口起点算），标签是该桶第一天。给了 partsOf 就按段分别累加。 */
 export function bucketize(
   keys: string[],
   valueOf: (date: string) => number,
   grain: 'daily' | 'weekly',
+  partsOf?: (date: string) => number[],
 ): Bucket[] {
-  if (grain === 'daily') return keys.map((k) => ({ key: k, label: k.slice(5), value: valueOf(k) }));
-  const out: Bucket[] = [];
-  for (let i = 0; i < keys.length; i += 7) {
-    const chunk = keys.slice(i, i + 7);
-    out.push({ key: chunk[0], label: chunk[0].slice(5), value: chunk.reduce((s, k) => s + valueOf(k), 0) });
-  }
-  return out;
+  const chunks = grain === 'daily' ? keys.map((k) => [k]) : Array.from({ length: Math.ceil(keys.length / 7) }, (_, i) => keys.slice(i * 7, i * 7 + 7));
+  return chunks.map((chunk) => ({
+    key: chunk[0],
+    label: chunk[0].slice(5),
+    value: chunk.reduce((s, k) => s + valueOf(k), 0),
+    ...(partsOf && {
+      parts: chunk.map(partsOf).reduce((sum, p) => sum.map((v, i) => v + (p[i] ?? 0))),
+    }),
+  }));
 }
 
 /** 失败原因的显示名：已知的翻译，其余原样。 */
@@ -158,16 +177,34 @@ export function reasonLabel(t: TFunction, reason: string): string {
   return t(`reasons.${reason.replace(/\./g, '_')}`, { defaultValue: reason });
 }
 
+/** 纵轴：最高一档 top（柱高按它算）和各档刻度（不含 0）。 */
+export interface Scale {
+  top: number;
+  ticks: number[];
+}
+
 /**
- * Y 轴刻度：max/4 取整到 1 / 2 / 2.5 / 5 / 10 档，最多 3 条（与 Solo 用量历史 UsageTokenBars 同一算法）。
- * integer 时去掉小数刻度（运行次数这类计数）。
+ * 纵轴刻度 2～3 档，步长取 1 / 2 / 2.5 / 5 × 10^n（计数类只取 1 / 2 / 5 × 10^n 且至少 1），最高一档不低于最大值，
+ * 柱子不会顶出最上面的刻度。
  */
-export function niceTicks(max: number, integer = false): number[] {
-  if (!(max > 0)) return [];
-  const rawStep = max / 4;
-  const pow = Math.pow(10, Math.floor(Math.log10(rawStep)));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= rawStep) ?? 10 * pow;
-  const ticks: number[] = [];
-  for (let v = step; v <= max * 0.95 && ticks.length < 3; v += step) ticks.push(v);
-  return integer ? ticks.filter(Number.isInteger) : ticks;
+export function niceScale(max: number, integer = false): Scale {
+  if (!(max > 0)) return { top: 0, ticks: [] };
+  const raw = max / 3;
+  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
+  const steps = (integer ? [1, 2, 5, 10] : [1, 2, 2.5, 5, 10]).map((m) => m * pow);
+  let step = steps.find((v) => v >= raw) ?? 10 * pow;
+  if (integer) step = Math.max(1, Math.round(step));
+  const n = Math.max(2, Math.ceil(max / step - 1e-9));
+  const ticks = Array.from({ length: n }, (_, i) => Number(((i + 1) * step).toPrecision(12)));
+  return { top: ticks[n - 1], ticks };
+}
+
+export type DurationUnit = 'seconds' | 'minutes' | 'hours';
+
+/** 运行时长的纵轴：按最大值选秒 / 分钟 / 小时为单位取整档，刻度不会出现「<1 分钟」这种写法。 */
+export function durationScale(maxSeconds: number): Scale & { unit: DurationUnit; per: number } {
+  const [unit, per]: [DurationUnit, number] =
+    maxSeconds < 120 ? ['seconds', 1] : maxSeconds < 2 * 3600 ? ['minutes', 60] : ['hours', 3600];
+  const s = niceScale(maxSeconds / per, unit === 'seconds');
+  return { unit, per, top: s.top * per, ticks: s.ticks.map((v) => v * per) };
 }

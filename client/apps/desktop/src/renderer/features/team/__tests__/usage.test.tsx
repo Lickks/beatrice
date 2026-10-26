@@ -22,7 +22,7 @@ import { UsagePage } from '../pages/UsagePage';
 import { TeamSelect } from '../pages/settings/TeamSelect';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
 import { IssueUsageSection } from '../usage/IssueUsageSection';
-import { bucketize, dayKeys, fmtDuration, RESTRICTED } from '../usage/model';
+import { bucketize, dayKeys, durationScale, fmtDuration, niceScale, RESTRICTED } from '../usage/model';
 
 class ResizeObserverStub {
   observe() {}
@@ -53,6 +53,30 @@ describe('usage model', () => {
     expect([keys[0], keys[13]]).toEqual(['2026-10-11', '2026-10-24']);
     const weekly = bucketize(keys, (k) => (k === '2026-10-24' ? 5 : 1), 'weekly');
     expect(weekly.map((b) => [b.key, b.value])).toEqual([['2026-10-11', 7], ['2026-10-18', 11]]);
+    const parts = bucketize(keys, () => 2, 'weekly', () => [1, 1]);
+    expect(parts[0].parts).toEqual([7, 7]);
+  });
+
+  it('gives at least two ticks and a top tick no lower than the max', () => {
+    expect(niceScale(10, true)).toEqual({ top: 10, ticks: [5, 10] });
+    expect(niceScale(11, true)).toEqual({ top: 15, ticks: [5, 10, 15] });
+    expect(niceScale(1, true)).toEqual({ top: 2, ticks: [1, 2] });
+    expect(niceScale(1_800_000).top).toBeGreaterThanOrEqual(1_800_000);
+    for (const max of [0.3, 3, 7, 42, 999, 12345]) {
+      const s = niceScale(max);
+      expect(s.ticks.length).toBeGreaterThanOrEqual(2);
+      expect(s.top).toBeGreaterThanOrEqual(max);
+    }
+    expect(niceScale(0)).toEqual({ top: 0, ticks: [] });
+  });
+
+  it('puts duration ticks on whole seconds, minutes or hours', () => {
+    expect(durationScale(40)).toMatchObject({ unit: 'seconds', ticks: [20, 40] });
+    const m = durationScale(300);
+    expect(m.unit).toBe('minutes');
+    expect(m.top).toBeGreaterThanOrEqual(300);
+    expect(m.ticks.every((v) => (v / 60) % 1 === 0)).toBe(true);
+    expect(durationScale(5 * 3600).unit).toBe('hours');
   });
 });
 
@@ -202,10 +226,13 @@ describe('UsagePage drill-down', () => {
       if (path.startsWith('/team/v1/spaces/s1/usage/failures/by-employee')) return [
         { employee_id: 'e1', name: 'Coder', status: 'failed', failure_reason: 'environment_prepare_failed', run_count: 2 },
       ];
-      if (path.startsWith('/team/v1/spaces/s1/usage/failures/runs')) return [
-        { id: 'r1', employee_id: 'e1', employee_name: 'Coder', issue_id: 'i1', issue_identifier: 'UX-7', issue_title: 'Broken repo',
-          reason: 'environment_prepare_failed', status: 'failed', created_at: '2026-10-20T00:00:00Z', completed_at: '2026-10-20T00:01:00Z' },
-      ];
+      if (path.startsWith('/team/v1/spaces/s1/usage/failures/runs')) return {
+        runs: [
+          { id: 'r1', employee_id: 'e1', employee_name: 'Coder', issue_id: 'i1', issue_identifier: 'UX-7', issue_title: 'Broken repo',
+            reason: 'environment_prepare_failed', status: 'failed', created_at: '2026-10-20T00:00:00Z', completed_at: '2026-10-20T00:01:00Z' },
+        ],
+        hidden: [{ employee_id: 'e1', reason: 'environment_prepare_failed', cause: 'deleted_chat', run_count: 1 }],
+      };
       if (path.startsWith('/team/v1/runs/')) return [];
       return [];
     });
@@ -221,14 +248,18 @@ describe('UsagePage drill-down', () => {
     const board = await screen.findByRole('region', { name: 'leaderboard.title' });
     expect(within(board).getAllByRole('row')[1].getAttribute('title')).toBe('leaderboard.openEmployee');
 
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.errors' }));
     const reasons = await screen.findByRole('region', { name: 'errors.byReason' });
+    // 两次失败只列得出一次：失败数旁提示「可查看 1 / 共 2」
+    expect(within(reasons).getByTitle('errors.visibleOf{"shown":1,"total":2}').textContent).toBe('2');
     fireEvent.click(within(reasons).getAllByRole('row')[1]);
     const runs = await screen.findByRole('region', { name: /errors.runsTitle/ });
+    expect(scrolled).toHaveBeenCalled();
     expect(runs.textContent).toContain('UX-7');
     expect(runs.textContent).toContain('Broken repo');
-    // 两次失败只看得到一次：写明另有 1 次没列出
-    expect(runs.textContent).toContain('errors.runsHidden{"count":1}');
+    // 没列出的那次按真实缘由写：在已删除的对话里
+    expect(runs.textContent).toContain('errors.runsHidden{"parts":"errors.hidden.deleted_chat{\\"count\\":1}"}');
     fireEvent.click(within(runs).getByRole('button', { name: /errors.transcript/ }));
     expect(screen.getByRole('dialog').textContent).toContain('transcript r1');
     fireEvent.click(within(runs).getByRole('button', { name: /Broken repo/ }));
@@ -254,6 +285,63 @@ describe('UsagePage drill-down', () => {
     );
     fireEvent.click(await screen.findByText('Coder'));
     expect(await screen.findByText('employee page')).toBeTruthy();
+  });
+});
+
+describe('UsagePage failed runs outside issues', () => {
+  it('lists chat runs and runs on deleted issues with a label and a transcript button', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/team/v1/spaces/s1/usage/failures/by-employee')) return [
+        { employee_id: 'e1', name: 'Coder', status: 'failed', failure_reason: 'unclassified', run_count: 2 },
+      ];
+      if (path.startsWith('/team/v1/spaces/s1/usage/failures/daily')) return [
+        { date: today, status: 'failed', failure_reason: 'unclassified', run_count: 2 },
+      ];
+      if (path.startsWith('/team/v1/spaces/s1/usage/failures/runs')) return {
+        runs: [
+          { id: 'r1', employee_id: 'e1', employee_name: 'Coder', issue_id: null, chat_id: 'c1', chat_title: 'Ask me', issue_identifier: null,
+            issue_title: null, reason: 'unclassified', status: 'failed', created_at: '2026-10-20T00:00:00Z', completed_at: null },
+          { id: 'r2', employee_id: 'e1', employee_name: 'Coder', issue_id: 'gone', issue_deleted: true, issue_identifier: null,
+            issue_title: null, reason: 'unclassified', status: 'failed', created_at: '2026-10-20T00:00:00Z', completed_at: null },
+        ],
+        hidden: [],
+      };
+      return [];
+    });
+    render(<MemoryRouter initialEntries={['/team/s1/usage?tab=errors']}><UsagePage /></MemoryRouter>);
+    const byEmployee = await screen.findByRole('region', { name: 'errors.byEmployee' });
+    // 全列得出来：失败数旁不提示
+    expect(within(byEmployee).queryByTitle(/errors.visibleOf/)).toBeNull();
+    fireEvent.click(within(byEmployee).getAllByRole('row')[1]);
+    const runs = await screen.findByRole('region', { name: /errors.runsTitle/ });
+    expect(runs.textContent).toContain('errors.chat{"title":"Ask me"}');
+    expect(runs.textContent).toContain('errors.issueDeleted');
+    expect(runs.textContent).not.toContain('errors.runsHidden');
+    expect(within(runs).getAllByRole('button', { name: /errors.transcript/ })).toHaveLength(2);
+    // 任务删了点不进去，对话能点
+    const [chat, gone] = within(runs).getAllByRole('listitem').map((li) => li.querySelector('button')!);
+    expect((chat as HTMLButtonElement).disabled).toBe(false);
+    expect((gone as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('UsagePage trend', () => {
+  it('defaults to the first metric with data, stacks runs by outcome and explains an all-zero metric', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ run_count: 11, failed_count: 10 }) }];
+      return [];
+    });
+    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    await screen.findByText('kpi.runs{"count":30}');
+    // Tokens、费用、时长全是 0：默认看「运行」，按成功 / 失败分色
+    expect(screen.getByRole('radio', { name: 'trend.runs' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getAllByTestId('usage-bar-part').map((p) => p.getAttribute('data-series'))).toEqual(['trend.series.completed', 'trend.series.failed']);
+    expect(screen.getByText('trend.series.failed')).toBeTruthy();
+    expect(screen.queryByText('trend.empty.runs')).toBeNull();
+    // Tokens 卡片：大数字「—」，不再写「输入 0 · 输出 0」
+    expect(screen.queryByText(/kpi.tokensHint/)).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'trend.tokens' }));
+    expect(screen.getByText('trend.empty.tokens')).toBeTruthy();
   });
 });
 
