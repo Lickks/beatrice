@@ -15,7 +15,10 @@ vi.mock('../api', () => ({
     return parts.length ? `?${parts.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}` : '';
   },
 }));
-vi.mock('../events', () => ({ useTeamEvents: () => {} }));
+type TeamEvent = { type: string; payload?: unknown };
+/** 订阅了 Team 事件的回调（每次渲染一份，全记下来一起发；每条用例前清空） */
+const teamEvents = vi.hoisted(() => new Set<(e: { type: string; payload?: unknown }) => void>());
+vi.mock('../events', () => ({ useTeamEvents: (h: (e: TeamEvent) => void) => { teamEvents.add(h); } }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 const confirmFn = vi.hoisted(() => vi.fn(async () => true));
@@ -54,7 +57,8 @@ const RESOURCES = [
 ];
 
 function Where() {
-  return <div data-testid="where">{useLocation().pathname}</div>;
+  const { pathname, search } = useLocation();
+  return <><div data-testid="where">{pathname}</div><div data-testid="where-search">{search}</div></>;
 }
 
 function respond(role = 'owner', extra: Record<string, unknown> = {}) {
@@ -105,6 +109,7 @@ function renderAt(path: string) {
 }
 
 beforeEach(() => {
+  teamEvents.clear();
   for (const fn of Object.values(api)) fn.mockReset();
   confirmFn.mockReset();
   confirmFn.mockResolvedValue(true);
@@ -423,6 +428,29 @@ describe('ProjectDetailPage', () => {
     renderAt('/team/s1/projects/p1?fix=repo');
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByLabelText('resource.gitUrl').getAttribute('aria-invalid')).toBe('true');
+    // 参数留在地址里（验收用例按它认出是从修复入口进来的）
+    expect(screen.getByTestId('where-search').textContent).toBe('?fix=repo');
+  });
+
+  it('?fix=repo opens the editor once: closing it and refreshing resources does not reopen it', async () => {
+    respond('member');
+    // 刷新拿到的是新数组（和真接口一样），页面会重新算一遍
+    const routed = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) => {
+      const value = await routed(path);
+      return Array.isArray(value) ? [...value] : value;
+    });
+    Element.prototype.scrollIntoView = vi.fn();
+    renderAt('/team/s1/projects/p1?fix=repo');
+    fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const loads = () => api.get.mock.calls.filter(([path]) => path === '/team/v1/projects/p1/resources').length;
+    const before = loads();
+    act(() => { for (const h of [...teamEvents]) h({ type: 'project_resource:updated', payload: { project_id: 'p1' } }); });
+    await waitFor(() => expect(loads()).toBeGreaterThan(before));
+    await act(async () => {});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('where-search').textContent).toBe('?fix=repo');
   });
 
   it('lets owners delete after confirming', async () => {

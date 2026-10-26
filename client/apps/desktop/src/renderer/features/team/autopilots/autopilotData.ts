@@ -211,6 +211,14 @@ export function failureStreak(history: AutopilotRun[]): number {
   return n;
 }
 
+/**
+ * 工作环境准备失败里能认出是 git 克隆 / 拉取出的错（原文是 git 的输出），重试又失败的提示直接说「克隆仓库失败」。
+ * 失败分类只有 environment_prepare_failed 一种，只能看原文。
+ */
+export function isCloneFailure(code: string | null | undefined, raw: string | null | undefined): boolean {
+  return code === 'environment_prepare_failed' && /\bclon(e|ing)\b|\bgit\b|fatal:/i.test(raw ?? '');
+}
+
 /** 控制面自己写的几种失败原因（被停止、任务被改成阻塞 / 取消）→ 文案 key */
 const KNOWN_REASONS: Record<string, string> = {
   cancelled: 'cancelled', 'issue blocked': 'issueBlocked', 'issue cancelled': 'issueCancelled', 'task failed': 'taskFailed',

@@ -8,9 +8,9 @@
  * 失败是某个资源拉不下来时，点「N 条任务运行失败」直接打开属性栏、滚到那张标红的资源卡（能看到原因和「编辑」）。
  */
 import { AlertCircle, ChevronRight, Pin } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -219,15 +219,17 @@ export function ProjectDetailPage() {
   const failingResource = useMemo(() => resources.find((r) => resourceFailure(r, projectFailed)), [resources, projectFailed]);
   /** 要打开属性栏并滚到的资源卡；n 每点一次加一，重复点也会再滚一次 */
   const [focusResource, setFocusResource] = useState<{ id: string; n: number; edit?: boolean } | null>(null);
-  // ?fix=repo（自动化「去项目改仓库地址」）：打开属性栏，直接编辑出问题的仓库资源
-  const [search, setSearch] = useSearchParams();
+  // ?fix=repo（自动化「去项目改仓库地址」）：打开属性栏，直接编辑出问题的仓库资源。参数留在地址里，
+  // 同一次进入（location.key）只打开一次，资源列表刷新不会再弹编辑
+  const location = useLocation();
+  const fixHandled = useRef<string | null>(null);
   useEffect(() => {
-    if (search.get('fix') !== 'repo' || !resources.length) return;
+    if (fixHandled.current === location.key || new URLSearchParams(location.search).get('fix') !== 'repo') return;
     const target = failingResource ?? resources.find((r) => resourceMode(r) === 'worktree');
     if (!target) return;
+    fixHandled.current = location.key;
     setFocusResource((f) => ({ id: target.id, n: (f?.n ?? 0) + 1, edit: true }));
-    setSearch((p) => (p.delete('fix'), p), { replace: true });
-  }, [search, resources, failingResource, setSearch]);
+  }, [location.key, location.search, resources, failingResource]);
 
   const loadProject = useCallback(() => {
     teamApi

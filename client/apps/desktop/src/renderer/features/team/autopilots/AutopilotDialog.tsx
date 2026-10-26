@@ -4,7 +4,8 @@
  * 右栏独立滚动、底部多留一截：执行者、关联项目（下拉和触发框同宽）、输出模式、任务标题模板、订阅者（创建任务模式），
  * 新建时再选触发方式（带图标的「时间表 / Webhook」）和时间表。
  * 右栏分组标题 13px 加粗、组内字段名 12px 灰字，控件满宽、14px 正文。
- * 底栏固定：「⚡ 保存后会自动运行，直到暂停」+ 取消 / 创建。改过表单后点「取消」、×、Esc、点遮罩都先问「放弃未保存的修改？」。
+ * 底栏固定：「⚡ 保存后会自动运行，直到暂停」+ 取消 / 创建。改过表单后点「取消」、×、Esc、点遮罩都先问
+ * （新建「放弃这条自动化？」、编辑「放弃未保存的修改？」，次按钮「继续编辑」）。
  * 编辑时传 focus='project'（详情页「去关联项目」）打开后直接展开「关联项目」下拉。
  * 从模板进入时，空间里只有一个能用的数字员工就直接选上。触发器的后续增删改在详情页。
  */
@@ -235,8 +236,8 @@ export function AutopilotDialog({
   const close = async () => {
     if (busy) return;
     if (dirty && !(await confirm({
-      title: t('dialog.discardTitle'), description: t('dialog.discardDescription'),
-      confirmText: t('dialog.discardConfirm'), confirmVariant: 'destructive',
+      title: t(editing ? 'dialog.discardTitle' : 'dialog.discardCreateTitle'), description: t('dialog.discardDescription'),
+      confirmText: t('dialog.discardConfirm'), cancelText: t('dialog.keepEditing'), confirmVariant: 'destructive',
     }))) return;
     onOpenChange(false);
   };
