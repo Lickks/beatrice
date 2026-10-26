@@ -1,7 +1,7 @@
-"""Team · 追加 · 额度（第 25 项）：W-115 ~ W-117。只经控制面对外接口（/team/v1 与管理端 RPC）。
+"""Team · 追加 · 额度（第 25 项）：W-115 ~ W-117、W-161。只经控制面对外接口（/team/v1 与管理端 RPC）。
 
 压额度只压用例临时建的数字员工（它自己的 AI 账号），不碰 marcus 和全局默认值：改账号级额度会挡住同时在跑的别的用例。
-W-116、W-117 要数字员工先真跑完一个任务、记下用量（[双]，周档）。
+W-116、W-117 要数字员工先真跑完一个任务、记下用量；W-161 让数字员工跑到一半额度用完（[双]，周档）。
 """
 
 from __future__ import annotations
@@ -50,6 +50,13 @@ def used_tokens(node: Node, emp_id: str) -> int:
     return int(t["input_tokens"] + t["output_tokens"] + t["cache_read_tokens"] + t["cache_creation_tokens"])
 
 
+def first_ended(node: Node, issue_id: str, timeout: float = 120) -> dict[str, Any]:
+    """这个任务第一次运行的终态。额度用完会紧跟着排一条重跑，列表最前面是那条还没跑的重跑。"""
+    return until(lambda: next((r for r in runs(node, issue_id)
+                               if not r.get("retry_of_run_id") and r["status"] in ("completed", "failed", "cancelled")),
+                              None), f"运行 {timeout:.0f}s 内没结束", timeout=timeout)
+
+
 def assign(node: Node, sid: str, emp_id: str, title: str) -> dict[str, Any]:
     return must(team("POST", f"/spaces/{sid}/issues", node, {"title": title, "assignee_type": "employee",
                                                             "assignee_id": emp_id}), "建任务")
@@ -85,36 +92,71 @@ def test_quota_endpoint_reports_state_and_pct(cp: Cp, me: Node, tmp_account) -> 
 @pytest.mark.weekly
 @pytest.mark.slow(600)
 @pytest.mark.parametrize("engine", ["claude", "codex"])
-def test_window_exhausted_fails_with_reset_time_and_tells_owner_once(cp: Cp, me: Node, engine: str) -> None:
+def test_window_exhausted_fails_and_reruns_at_reset_and_tells_owner_once(cp: Cp, me: Node, engine: str) -> None:
     with finished_run(cp, me, engine) as (sid, emp, _issue_id, _run):
         set_limit(cp, emp["id"], 1)
+        issue: dict[str, Any] | None = None
+        again: dict[str, Any] | None = None
         try:
             q = until(lambda: (x := quota(me, emp["id"]))["state"] == "exhausted" and x, "压到 1 之后额度接口不是 exhausted")
             assert q["used_pct"] >= 100, q
             issue = assign(me, sid, emp["id"], "acc-quota-exhausted")
-            try:
-                run = wait_ended(me, issue["id"], timeout=120)
-            finally:
-                stop_all(me, issue["id"])
+            run = first_ended(me, issue["id"])
             assert run["status"] == "failed" and run["failure_reason"] == "quota.window_exhausted", f"{run!r:.400}"
             m = RESETS_RE.search(run["error"] or "")
             assert m, f"报错里没有 [quota.window_exhausted …]：{run['error']!r:.300}"
             if q["resets_at"]:
                 assert m.group(1) and datetime.fromisoformat(m.group(1)) == datetime.fromisoformat(q["resets_at"]), (
                     f"报错里的恢复时间和额度接口不一致：{m.group(1)} vs {q['resets_at']}")
-            time.sleep(5)
-            assert len(runs(me, issue["id"])) == 1, "额度用完不该自动重试"
+            # 额度用完照样排一条重跑，等到恢复时刻（没有恢复时刻就 15 分钟后），不占重试次数
+            retry = until(lambda: [r for r in runs(me, issue["id"]) if r.get("retry_of_run_id") == run["id"]],
+                          "额度用完后没有排上重跑")[0]
+            assert retry["status"] == "deferred" and retry["attempt"] == run["attempt"], f"{retry!r:.400}"
+            fire = datetime.fromisoformat(retry["fire_at"])
+            if m.group(1):
+                assert abs((fire - datetime.fromisoformat(m.group(1))).total_seconds()) < 5, (
+                    f"重跑时刻和恢复时间不一致：{retry['fire_at']} vs {m.group(1)}")
+            else:
+                wait = (fire - datetime.now(fire.tzinfo)).total_seconds()
+                assert 13 * 60 < wait <= 15 * 60, f"没有恢复时间时应约 15 分钟后重跑：{retry['fire_at']}"
             items = until(lambda: inbox_of(me, sid, "quota_exhausted"), "所有者收件箱没收到额度用完的通知")
             assert len(items) == 1 and items[0]["severity"] == "attention", items
-            assert "恢复" in items[0]["body"] and "充值" not in items[0]["body"] and "换模型" not in items[0]["body"], items[0]
+            assert "恢复" in items[0]["body"] and "自动重跑" in items[0]["body"], items[0]
+            assert "充值" not in items[0]["body"] and "换模型" not in items[0]["body"], items[0]
             again = assign(me, sid, emp["id"], "acc-quota-exhausted-2")
-            try:
-                assert wait_ended(me, again["id"], timeout=120)["failure_reason"] == "quota.window_exhausted"
-            finally:
-                stop_all(me, again["id"])
+            assert first_ended(me, again["id"])["failure_reason"] == "quota.window_exhausted"
             time.sleep(12)  # 等后台检查跑过
             assert len(inbox_of(me, sid, "quota_exhausted")) == 1, "同一窗口额度用完只该通知一次"
         finally:
+            for made_issue in (issue, again):
+                if made_issue:
+                    stop_all(me, made_issue["id"])  # 收掉排着的重跑
+            set_limit(cp, emp["id"], None)
+
+
+@pytest.mark.case("W-161")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_run_stopped_mid_way_when_quota_runs_out_and_reruns_at_reset(cp: Cp, me: Node, engine: str) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space", engine=engine)
+        set_limit(cp, emp["id"], 1_000)  # 开跑时没超，第一次模型调用就超
+        issue: dict[str, Any] | None = None
+        try:
+            issue = must(team("POST", f"/spaces/{sid}/issues", me, {
+                "title": "acc-quota-mid-run", "assignee_type": "employee", "assignee_id": emp["id"],
+                "description": "Run the shell command `sleep 20` six times, each as a separate command, one after "
+                               "another. Then comment DONE on this issue."}), "建任务")
+            run = first_ended(me, issue["id"], timeout=300)
+            assert run["status"] == "failed" and run["failure_reason"] == "quota.window_exhausted", f"{run!r:.400}"
+            assert RESETS_RE.search(run["error"] or ""), f"报错里没有 [quota.window_exhausted …]：{run['error']!r:.300}"
+            retry = until(lambda: [r for r in runs(me, issue["id"]) if r.get("retry_of_run_id") == run["id"]],
+                          "跑到一半被额度叫停后没有排上重跑")[0]
+            assert retry["status"] == "deferred" and retry["attempt"] == run["attempt"], f"{retry!r:.400}"
+        finally:
+            if issue:
+                stop_all(me, issue["id"])
             set_limit(cp, emp["id"], None)
 
 
