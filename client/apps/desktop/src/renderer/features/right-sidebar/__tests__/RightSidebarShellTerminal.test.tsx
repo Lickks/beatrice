@@ -277,6 +277,14 @@ describe('RightSidebarShell × 工作区终端', () => {
     // 终端那条接上标记，且内容区确实归了终端。
     expect(group.querySelector('[data-active]')).toBeTruthy();
     expect(screen.getByTestId('terminal-body').closest('.hidden')).toBeNull();
+    // RSB 内容让位给终端时不 display:none(内置浏览器要保留尺寸供 agent 截图),而是挪到可视区外。
+    let terminalHost = screen.getByTestId('terminal-body').parentElement as HTMLElement;
+    while (terminalHost.parentElement && !terminalHost.parentElement.className.includes('bg-[var(--panel-bg)]')) {
+      terminalHost = terminalHost.parentElement;
+    }
+    const rsbContent = terminalHost.previousElementSibling as HTMLElement;
+    expect(rsbContent.className.split(' ')).not.toContain('hidden');
+    expect(rsbContent.className).toContain('right-full');
   });
 
   it('restores the RSB highlight when a terminal is no longer shown', async () => {

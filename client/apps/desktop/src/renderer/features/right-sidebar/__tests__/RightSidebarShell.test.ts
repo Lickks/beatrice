@@ -356,6 +356,9 @@ describe('RightSidebarShell empty state', () => {
         expect(entry.wrapper.parentElement).toBe(slot);
         expect(slot.isConnected).toBe(true);
         expect(slot.closest('[aria-hidden="true"]')).not.toBeNull();
+        // 后台浏览器不能 display:none(webview 会成 0×0,agent 截图是空图):挪到可视区外保留尺寸。
+        expect(slot.closest('.hidden')).toBeNull();
+        expect(slot.closest('[aria-hidden="true"]')?.className).toContain('right-full');
         view.rerender(createElement(RightSidebarShell, { ...props, sessionId: 'task-a' }));
         expect(entry.wrapper.parentElement).toBe(slot);
         expect(slot.closest('[aria-hidden="true"]')).toBeNull();

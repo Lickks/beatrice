@@ -904,11 +904,10 @@ export function RightSidebarShell({
       )}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--panel-bg)]">
         {/* RSB 内容 —— 终端占用内容区时整体隐藏，但**保持挂载**：与规则 7 同理，
-            webview / 编辑器 / 文件树 expansion 不能因为看了眼终端就被重建。 */}
+            webview / 编辑器 / 文件树 expansion 不能因为看了眼终端就被重建。
+            隐藏走 OFFSTAGE 而不是 display:none：内置浏览器要保留真实尺寸供 agent 截图。 */}
         <div
-          className={
-            terminalOwnsContent ? 'hidden' : 'flex min-h-0 flex-1 flex-col overflow-hidden'
-          }
+          className={`flex min-h-0 flex-col overflow-hidden ${terminalOwnsContent ? OFFSTAGE_CLASS : 'flex-1'}`}
         >
           {/* 首次切到某 session 时 cache 尚未 hydrate(等 IPC list 回包),保留 panel
               背景而非闪 EmptyState —— EmptyState 是"真的没 tab"的 Welcome 内容。
@@ -962,6 +961,13 @@ export function RightSidebarShell({
     </div>
   );
 }
+
+/**
+ * 不可见但保留布局尺寸：贴在内容区左侧外面（被内容区 overflow-hidden 裁掉，负方向溢出也滚不到），
+ * 宽高与内容区相同。visibility:hidden 让里面的控件不可见、不可聚焦；webview 的池 wrapper 自己设
+ * visibility:visible（见 browserWebviewPool），guest 不会因此被当成隐藏帧。
+ */
+const OFFSTAGE_CLASS = 'pointer-events-none invisible absolute inset-y-0 right-full w-full';
 
 interface PluginBodyHostProps {
   tab: TabState;
@@ -1048,9 +1054,12 @@ function PluginBodyHost({
   // body / pill 两边看到的 state 形状一致。
   const hydratedState = useMemo(() => hydrateTabState(plugin, tab.state), [plugin, tab.state]);
 
+  // 内置浏览器页签不在前台时不用 display:none：那会把 webview 缩成 0×0，agent 截图拿到空图、
+  // 点击落空。挪到可视区外保留面板尺寸，guest 照常渲染；其它页签仍按 display:none 隐藏。
+  const hiddenClass = tab.kind === 'web-browser' ? OFFSTAGE_CLASS : 'hidden';
   return (
     <div
-      className={active ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}
+      className={active ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : hiddenClass}
       aria-hidden={!active || undefined}
     >
       {plugin ? (
