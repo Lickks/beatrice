@@ -344,12 +344,15 @@ describe('ChatPage', () => {
   it('a space without usable employees says so and links to creating one', async () => {
     serve({ '/team/v1/spaces/s1/employees?include_archived=true': [] });
     const { container } = renderAt('/team/s1/chat');
-    expect(await screen.findByText('list.noEmployees')).toBeTruthy();
-    // 列表只有一行灰字，去创建的按钮只在主区；「+」置灰并说明要先创建员工
+    // 列表只写「还没有对话」，去创建的按钮只在主区；「+」置灰并说明要先创建员工
+    await waitFor(() => expect(screen.getByRole('button', { name: 'list.new' }).getAttribute('title')).toBe('list.needEmployee'));
     const list = container.querySelector('[data-chat-list-empty]') as HTMLElement;
-    expect(list.textContent).toBe('list.noEmployees');
+    expect(list.textContent).toBe('list.empty');
     expect(screen.getAllByRole('button', { name: 'list.createEmployee' })).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'list.new' }).getAttribute('title')).toBe('list.needEmployee');
+    // 点「+」弹出说明和「去创建数字员工」
+    fireEvent.click(screen.getByRole('button', { name: 'list.new' }));
+    expect(await screen.findByText('list.noEmployees')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'list.createEmployee' })).toHaveLength(2);
     // 主区只有「先创建一个数字员工」一个空状态，不再让人「新建对话」
     expect(await screen.findByText('window.noEmployees')).toBeTruthy();
     expect(screen.queryByText('window.pick')).toBeNull();

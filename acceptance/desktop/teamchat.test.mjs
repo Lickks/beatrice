@@ -1,5 +1,5 @@
 // Team · 对话：D-230 新建对话、开场建议、置顶 / 项目上下文 / 归档 / 删除；D-231 运行状态、排队编辑、停止、回复；
-// D-358 空空间去创建数字员工；D-359 输入框底栏（+ 菜单、项目 chip、员工 · 引擎）；D-360 列表「回复中…」、回复上方「已工作」就地展开、回复用时与复制；
+// D-358 空空间列表「还没有对话」、「+」去创建数字员工；D-359 输入框底栏（+ 菜单、项目 chip、员工 pill 只写名字）；D-360 列表「回复中…」、回复上方「已工作」就地展开、回复用时与复制；
 // D-362 窄窗口列表头「新建对话 +」不被窗口关闭钮盖住；D-363 对话菜单四项、重命名焦点、直接删除；D-364 归档写在输入框里、右下「取消归档」；
 // D-365 空空间主区只有「先创建一个数字员工」；D-366 发送即清空、运行状态贴在输入框上方。
 // D-372 任务页「问员工」停靠分栏、任务引用、列表任务图标；D-373 员工能读到引用任务的描述；D-374 员工 pill 换员工、运行行写员工名和秒数。
@@ -208,10 +208,12 @@ test(acc.case('D-231', '对话：运行状态条与执行记录、排队消息�
   await page.locator('[data-role="assistant"]').getByText('acc-pong').waitFor({ timeout: 300_000 });
 });
 
-test(acc.case('D-358', '对话：空空间写明还没有数字员工，点「去创建数字员工」进新建页'), async () => {
+test(acc.case('D-358', '对话：空空间列表写「还没有对话」，点「+」写明还没有数字员工、点「去创建数字员工」进新建页'), async () => {
   const space = await emptySpace();
   await go(page, `#/team/${space.id}/chat`);
-  await page.getByText('这个空间还没有数字员工', { exact: true }).first().waitFor();
+  const listEmpty = page.locator('[data-chat-list-empty]');
+  await listEmpty.waitFor();
+  assert.equal((await listEmpty.textContent()).trim(), '还没有对话', '对话列表空着时应只写「还没有对话」');
   await press(page.getByRole('button', { name: '新建对话', exact: true }).first());
   await page.getByRole('dialog').getByText('这个空间还没有数字员工', { exact: true }).waitFor();
   await press(page.getByRole('dialog').getByRole('button', { name: '去创建数字员工', exact: true }));
