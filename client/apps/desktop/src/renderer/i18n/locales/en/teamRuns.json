@@ -106,7 +106,7 @@
     "iteration_limit": "Out of turns; split the issue or add details, then retry.",
     "provider_rejected": "The model provider rejected the request; retry later.",
     "quota": {
-      "window_exhausted": "It recovers on its own at that time; retry after that."
+      "window_exhausted": "This run restarts automatically once the quota resets; no need to retry."
     }
   },
   "teamServer": "team",

@@ -7,7 +7,7 @@ from typing import Any
 
 from awb_cp.team import models as tm
 from awb_cp.team.quota import parse_resets_at
-from awb_cp.team.runs import RESUME_UNSAFE, RETRYABLE
+from awb_cp.team.runs import RESUME_UNSAFE
 from team_harness import TeamHarness
 from test_team_runs import enqueue, node, poll, setup
 
@@ -121,19 +121,22 @@ def test_no_warning_when_quota_unknown() -> None:
     assert inbox(h, x.alice["id"], "quota_warning") == []
 
 
-def test_window_exhausted_not_retried_and_notifies_owner_once() -> None:
-    assert "quota.window_exhausted" not in RETRYABLE and "quota.window_exhausted" not in RESUME_UNSAFE
+def test_window_exhausted_retried_at_reset_and_notifies_owner_once() -> None:
+    assert "quota.window_exhausted" not in RESUME_UNSAFE  # 重跑接着原会话
     quota = q(1000)
     h, x = harness(quota)
     error = f"本档 token 额度已用完（1,000 / 1,000），15:00 重置 [quota.window_exhausted resets_at={R1}]"
     assert parse_resets_at(error) == R1
     finish(h, x, fail={"failure_reason": "quota.window_exhausted", "error": error})
     with h.ctx.session() as s:
-        runs = s.query(tm.TeamRun).all()
-        assert [r.status for r in runs] == ["failed"]  # 不自动重试
-        assert runs[0].failure_reason == "quota.window_exhausted"
+        failed = s.query(tm.TeamRun).filter(tm.TeamRun.status == "failed").one()
+        assert failed.failure_reason == "quota.window_exhausted"
+        retry = s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == failed.id).one()
+        assert retry.status == "deferred" and retry.attempt == failed.attempt  # 到恢复时刻重跑，不占重试次数
+        retry.status = "cancelled"  # 让下面再派的任务能直接开跑
     items = inbox(h, x.alice["id"], "quota_exhausted")
-    assert len(items) == 1 and "15:00 恢复" in items[0].body and "充值" not in items[0].body and "换模型" not in items[0].body
+    assert len(items) == 1 and "15:00 恢复" in items[0].body and "自动重跑" in items[0].body
+    assert "充值" not in items[0].body and "换模型" not in items[0].body
     finish(h, x, fail={"failure_reason": "quota.window_exhausted", "error": error})
     assert len(inbox(h, x.alice["id"], "quota_exhausted")) == 1  # 同一窗口一次
     # 已经发过用尽，同一窗口也不再补 80% 提醒

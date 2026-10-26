@@ -106,7 +106,7 @@
     "iteration_limit": "轮次用完了，把任务拆小或补充说明后重试。",
     "provider_rejected": "模型服务拒绝了请求，稍后重试。",
     "quota": {
-      "window_exhausted": "到点自动恢复，之后再重试。"
+      "window_exhausted": "额度恢复后这次运行自动重跑，不用手动重试。"
     }
   },
   "teamServer": "团队",

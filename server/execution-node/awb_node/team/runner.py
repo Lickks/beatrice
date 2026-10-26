@@ -16,7 +16,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from awb_node.team import gc
 from awb_node.team.engines import (
@@ -111,6 +111,8 @@ class MessageSink:
         self._stop = threading.Event()
         self.session_id: str | None = None
         self.work_dir: str | None = None
+        #: 拿到引擎会话号时回调（绑到 Server 会话，节点按调用记账）。
+        self.on_session: Callable[[str], None] | None = None
         self._thread = threading.Thread(target=self._loop, name=f"team-msgs-{run_id[-8:]}", daemon=True)
         self._thread.start()
 
@@ -123,6 +125,11 @@ class MessageSink:
 
     def session(self, session_id: str) -> None:
         self.session_id = session_id
+        if self.on_session is not None:
+            try:
+                self.on_session(session_id)
+            except Exception:  # noqa: BLE001 - 绑不上就在结束时按整轮记账
+                log.warning("team run %s: usage bind failed", self.run_id, exc_info=True)
         try:
             self.cp.post(f"/node/v1/runs/{self.run_id}/session", {"session_id": session_id, "work_dir": self.work_dir})
         except Exception:  # noqa: BLE001 - 结束时还会再报一次
@@ -197,6 +204,8 @@ class RunExecution(threading.Thread):
             cwd, branch = prepared["cwd"], prepared.get("branch")
             sink.work_dir = cwd
             node_session_id = self.runner.create_session(op, prepared["workspace"], self.payload)
+            sink.on_session = lambda sid, op=op, nsid=node_session_id: self.runner.store.bind_usage_session(
+                op, nsid, sid)
             self.runner.ensure_quota(op)
             if self.cancelled.is_set():
                 raise EngineError("stopped", "cancelled")
@@ -227,6 +236,11 @@ class RunExecution(threading.Thread):
         assert result is not None
         if result.session_id is None:
             result.session_id = sink.session_id
+        if op is not None and not self.cancelled.is_set() and (
+            result.failure_reason == QUOTA_WINDOW_EXHAUSTED or result.interrupted
+        ):
+            # 节点因额度叫停：Claude 的结果带着标记，Codex 只看得到这一轮被打断（runner 自己没停它）。
+            self.runner.mark_quota_stop(op, result)
         if op is not None and node_session_id:
             self.runner.record_usage(op, node_session_id, self.payload, result)
         if branch and cwd and op is not None:
@@ -526,6 +540,27 @@ class TeamRunner:
         except TokenQuotaError as error:
             raise EngineError(window_exhausted_error(str(error), current_window()[1]), QUOTA_WINDOW_EXHAUSTED) from error
 
+    def mark_quota_stop(self, op: Any, result: TurnResult) -> bool:
+        """节点因额度叫停了这次运行：把结果改成 ``quota.window_exhausted``（报错尾巴带恢复时间），
+        控制面据此排到恢复时刻重跑。返回改没改。
+
+        额度没用完就原样不动：Codex 被打断但不是额度的原因，照旧按完成处理。
+        """
+        from awb_common.quota.token import current_window
+        from awb_node.quota_stop import exceeded
+
+        try:
+            hit = exceeded(op, self.store)
+        except Exception:  # noqa: BLE001 - 判定失败就按原结果报
+            log.warning("team quota check failed", exc_info=True)
+            hit = None
+        if hit is None:
+            return False
+        result.failure_reason = QUOTA_WINDOW_EXHAUSTED
+        result.error = window_exhausted_error(hit[0], current_window()[1])
+        result.interrupted = False
+        return True
+
     def build_turn_request(self, op: Any, payload: dict[str, Any], *, cwd: str, node_session_id: str,
                            ssh: dict[str, Any] | None) -> TurnRequest:
         from awb_common.isolation import _host_bin
@@ -631,6 +666,14 @@ class TeamRunner:
         chown_path_to_operator(target, uid=op.unix_uid, gid=op.unix_gid)
 
     def record_usage(self, op: Any, node_session_id: str, payload: dict[str, Any], result: TurnResult) -> None:
+        if self.store.session_is_metered(op.id, node_session_id):
+            # 引擎会话号绑过了：用量由节点按调用记（usage_meter），这里只同步 resume 标识。
+            if result.session_id:
+                try:
+                    self.store.sync_session_resume(op, node_session_id, payload["engine"], result.session_id)
+                except Exception:  # noqa: BLE001
+                    log.exception("team run %s: resume sync failed", payload.get("run_id"))
+            return
         usage = result.usage or {}
         tokens = sum(int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_tokens",
                                                        "cache_creation_tokens"))

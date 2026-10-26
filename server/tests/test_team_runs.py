@@ -118,6 +118,40 @@ def test_retryable_failure_creates_retry_and_terminal_failure_resets_status() ->
         assert s.get(tm.TeamIssue, "tis").status == "todo"
 
 
+def test_quota_exhausted_defers_retry_to_reset_without_using_attempts() -> None:
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from awb_cp.team.core import parse_iso
+
+    h = TeamHarness()
+    x = setup(h)
+    run_id = enqueue(h, x)["run_id"]
+    poll(h)
+    node(h, f"runs/{run_id}/start", {})
+    resets = (datetime.now(ZoneInfo("Asia/Shanghai")) + timedelta(hours=1)).replace(microsecond=0)
+    node(h, f"runs/{run_id}/fail", {
+        "failure_reason": "quota.window_exhausted",
+        "error": f"本档 token 额度已用完 [quota.window_exhausted resets_at={resets.isoformat()}]"})
+    with h.ctx.session() as s:
+        retry = s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == run_id).one()
+        assert retry.status == "deferred" and retry.attempt == 1
+        assert abs(parse_iso(retry.fire_at).timestamp() - resets.timestamp()) < 5
+        assert s.get(tm.TeamIssue, "tis").status == "in_progress"
+        # 已经用过重试次数的运行，额度用完照样排上
+        retry.attempt = retry.max_attempts
+        retry.status, retry.fire_at = "queued", None
+        retry_id = retry.id
+    poll(h)
+    node(h, f"runs/{retry_id}/start", {})
+    node(h, f"runs/{retry_id}/fail", {"failure_reason": "quota.window_exhausted", "error": "x [quota.window_exhausted]"})
+    with h.ctx.session() as s:
+        again = s.query(tm.TeamRun).filter(tm.TeamRun.retry_of_run_id == retry_id).one()
+        # 没有恢复时间（滚动窗口）：15 分钟后再试
+        wait = parse_iso(again.fire_at).timestamp() - datetime.now(ZoneInfo("Asia/Shanghai")).timestamp()
+        assert again.status == "deferred" and 14 * 60 < wait <= 15 * 60
+
+
 def test_any_member_can_stop_and_node_gets_cancel() -> None:
     h = TeamHarness()
     x = setup(h, access="private")

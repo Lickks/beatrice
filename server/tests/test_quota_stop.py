@@ -176,7 +176,7 @@ def test_team_claude_turn_marks_quota_stop() -> None:
                       "awb_quota": {"code": "QUOTA_EXCEEDED", "resetAt": None},
                       "message": {"content": [{"type": "text", "text": "用完了"}]}})
     turn._handle_sdk({"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "用完了"})
-    assert turn._result.failure_reason == "quota_exhausted"
+    assert turn._result.failure_reason == "quota.window_exhausted"
     assert texts == []  # 额度说明不当成员工的回复
 
 
@@ -187,12 +187,14 @@ def test_team_runner_relabels_interrupted_run_only_when_over_quota(monkeypatch: 
     runner.store = object()
     monkeypatch.setattr(quota_stop, "exceeded", lambda op, store: None)
     result = TurnResult(interrupted=True)
-    assert runner.quota_retry_at(_op(), result) is None
+    assert runner.mark_quota_stop(_op(), result) is False
     assert result.interrupted and result.failure_reason is None
 
     monkeypatch.setattr(quota_stop, "exceeded", lambda op, store: ("用完了", 1_800_000_000_000))
-    assert runner.quota_retry_at(_op(), result) == 1_800_000_000_000
-    assert result.failure_reason == "quota_exhausted" and not result.interrupted and result.error == "用完了"
+    monkeypatch.setattr(token_quota, "current_window", lambda: ("2026-10-26T10:00:00+08:00", 1_800_000_000))
+    assert runner.mark_quota_stop(_op(), result) is True
+    assert result.failure_reason == "quota.window_exhausted" and not result.interrupted
+    assert result.error == "用完了 [quota.window_exhausted resets_at=2027-01-15T16:00:00+08:00]"
 
 
 def test_team_runner_skips_usage_record_for_metered_session() -> None:

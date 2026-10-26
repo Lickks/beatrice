@@ -106,7 +106,7 @@
     "iteration_limit": "輪次用完了，把任務拆小或補充說明後重試。",
     "provider_rejected": "模型服務拒絕了請求，稍後重試。",
     "quota": {
-      "window_exhausted": "到點自動恢復，之後再重試。"
+      "window_exhausted": "額度恢復後這次運行自動重跑，不用手動重試。"
     }
   },
   "teamServer": "團隊",

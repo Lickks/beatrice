@@ -69,6 +69,11 @@ RETRYABLE = {
     "agent_error.provider_network",
     "skill_bundle_unavailable",
 }
+#: Beatrice 账号额度用完。Multica 把额度失败交给人手动重试（要去充值）；Beatrice 的额度
+#: 到点自己重置，不用人处理，所以排到重置时刻自动重跑，也不占重试次数（ADR-0024 第 24 条）。
+QUOTA_EXHAUSTED = "quota.window_exhausted"
+#: 节点给不出重置时刻（滚动窗口）时，隔多久再试一次。
+QUOTA_RETRY_FALLBACK_SEC = 15 * 60
 #: 会污染会话、不能再续接的失败（Multica ResumeUnsafeFailure）
 RESUME_UNSAFE = {
     "iteration_limit",
@@ -109,7 +114,19 @@ def retry_delay(reason: str, failed_attempt: int) -> float:
 def will_retry(run: tm.TeamRun) -> bool:
     """失败的这次会不会自动重试（和 :meth:`RunService.fail` 的条件一致；任务运行另有「已有后继」判断）。"""
     reason = run.failure_reason or ""
+    if reason == QUOTA_EXHAUSTED:
+        return run.kind != "autopilot"
     return reason in RETRYABLE and run.attempt < retry_ceiling(reason, run.max_attempts)
+
+
+def quota_retry_delay(error: str) -> float:
+    """额度用完的重跑等到报错尾巴里的恢复时刻；没有就隔 :data:`QUOTA_RETRY_FALLBACK_SEC`。"""
+    from awb_cp.team.quota import parse_resets_at
+
+    resets = parse_iso(parse_resets_at(error))
+    if resets is None:
+        return float(QUOTA_RETRY_FALLBACK_SEC)
+    return max(1.0, resets.timestamp() - time.time())
 
 
 def is_trivial_done(text: str) -> bool:
@@ -779,9 +796,9 @@ class RunService:
     def fail(self, session: Session, run: tm.TeamRun, reason: str, error: str) -> tm.TeamRun | None:
         """失败 → 按原因自动重试；不重试时在任务里留一条报错，并把 in_progress 退回 todo。"""
         retry: tm.TeamRun | None = None
+        quota = reason == QUOTA_EXHAUSTED
         want_retry = (
-            reason in RETRYABLE
-            and run.attempt < retry_ceiling(reason, run.max_attempts)
+            (quota or (reason in RETRYABLE and run.attempt < retry_ceiling(reason, run.max_attempts)))
             and run.kind != "autopilot"
             and (run.issue_id or run.chat_id or run.kind in ("quick_create", "goal"))
         )
@@ -797,7 +814,7 @@ class RunService:
         self._set_status(session, run, "failed", failure_reason=reason, error=error[:20000] or None,
                          completed_at=iso())
         if want_retry and not has_successor:
-            delay = retry_delay(reason, run.attempt)
+            delay = quota_retry_delay(error) if quota else retry_delay(reason, run.attempt)
             retry = tm.TeamRun(
                 id=new_id("trn"), space_id=run.space_id, employee_id=run.employee_id, kind=run.kind,
                 issue_id=run.issue_id, chat_id=run.chat_id, autopilot_run_id=run.autopilot_run_id,
@@ -807,8 +824,9 @@ class RunService:
                 delivered_comment_ids_json=[], comment_thread_id=run.comment_thread_id,
                 trigger_summary=run.trigger_summary, handoff_note=run.handoff_note,
                 context_json=dict(run.context_json or {}), is_leader=run.is_leader, squad_id=run.squad_id,
-                originator_user_id=run.originator_user_id, attempt=run.attempt + 1,
-                max_attempts=retry_ceiling(reason, run.max_attempts), parent_run_id=run.id, retry_of_run_id=run.id,
+                originator_user_id=run.originator_user_id, attempt=run.attempt if quota else run.attempt + 1,
+                max_attempts=run.max_attempts if quota else retry_ceiling(reason, run.max_attempts),
+                parent_run_id=run.id, retry_of_run_id=run.id,
                 force_fresh_session=reason == "codex_semantic_inactivity", engine=run.engine, model=run.model,
                 workflow_step=run.workflow_step, issue_snapshot_json={}, result_output="",
                 work_dir=run.work_dir, fire_at=iso_after(delay) if delay else None, created_at=iso(),

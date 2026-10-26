@@ -70,7 +70,7 @@ class EngineError(RuntimeError):
         self.reason = reason
 
 
-#: Beatrice 自己的 5 小时额度用尽（不是供应商余额不足）；不自动重试、不污染会话
+#: Beatrice 自己的 5 小时额度用尽（不是供应商余额不足）；控制面排到恢复时刻重跑、不污染会话
 QUOTA_WINDOW_EXHAUSTED = "quota.window_exhausted"
 
 
@@ -153,6 +153,8 @@ class ClaudeTurn:
                        "cache_creation_tokens": 0, "cost_usd": 0.0}
         self._steered_at: float | None = None
         self._last_event_at = time.monotonic()
+        #: 节点因 Beatrice 账号额度用完叫停了这一轮（cc-mgr 合成的错误信封）。
+        self._quota_stopped = False
         self._result_seen_at: float | None = None
         self._turn_active = False
 
@@ -259,6 +261,9 @@ class ClaudeTurn:
             return
         if mtype == "assistant":
             self._result_seen_at = None
+            if message.get("error") == "awb_quota_exceeded":
+                self._quota_stopped = True
+                return
             for block in (message.get("message") or {}).get("content") or []:
                 btype = block.get("type")
                 if btype == "text" and block.get("text"):
@@ -293,7 +298,11 @@ class ClaudeTurn:
                 self._last_text = text
             if message.get("is_error") or subtype.startswith("error"):
                 detail = text if isinstance(text, str) else json.dumps(message.get("errors") or subtype)
-                reason = "iteration_limit" if subtype == "error_max_turns" else classify_error(str(detail))
+                reason = (
+                    QUOTA_WINDOW_EXHAUSTED if self._quota_stopped
+                    else "iteration_limit" if subtype == "error_max_turns"
+                    else classify_error(str(detail))
+                )
                 self._result.failure_reason = reason
                 self._result.error = str(detail)[:4000]
                 self.sink.message("error", content=str(detail)[:4000])

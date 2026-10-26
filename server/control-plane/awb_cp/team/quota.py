@@ -103,7 +103,7 @@ def alert(session: Any, ctx: TeamContext, employee: tm.TeamEmployee, *, kind: st
     when = f"，{hhmm} 恢复" if hhmm else "，稍后恢复"
     if kind == "exhausted":
         ntype, title = "quota_exhausted", f"{employee.name} 的 Beatrice 5 小时额度已用完"
-        body = f"Beatrice 5 小时额度已用完{when}。恢复前它接不了新的运行，到点自动恢复。"
+        body = f"Beatrice 5 小时额度已用完{when}。没跑完的运行到点自动重跑，恢复前它接不了新的运行。"
     else:
         pct = f"{used_pct:g}%" if used_pct is not None else f"{WARN_PCT:g}%"
         ntype, title = "quota_warning", f"{employee.name} 的 Beatrice 5 小时额度已用 {pct}"
