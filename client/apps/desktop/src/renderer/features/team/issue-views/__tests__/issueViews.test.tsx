@@ -102,6 +102,7 @@ import { toast } from '@/lib/toast';
 import { IssuesView } from '../../issues/IssuesView';
 import { latestFailedRun, type TeamIssue, type TeamRun } from '../../issues/types';
 import { BatchToolbar } from '../BatchToolbar';
+import { DisplayMenu } from '../DisplayMenu';
 import { FilterChipsBar, RunsChip, WorkingToggle } from '../FilterExtras';
 import { ganttBars, ticks, dayNumber } from '../IssueGanttView';
 import { buildLanes } from '../IssueSwimlaneView';
@@ -176,9 +177,10 @@ describe('viewConfig', () => {
     // 旧版存下的「项目」默认开着：按新默认关掉；新版存的照用户选的
     expect(normalizeConfig({ card: { project: true } }).card.project).toBe(false);
     expect(normalizeConfig({ card: { project: true }, card_version: 2 }).card.project).toBe(true);
-    // 版本 3 起描述默认显示一行摘要：旧版存的「描述」关着是默认值，打开；版本 3 存的关着就是用户关的
-    expect(normalizeConfig({ card: { description: false }, card_version: 2 }).card.description).toBe(true);
-    expect(normalizeConfig({ card: { description: false }, card_version: 3 }).card.description).toBe(false);
+    // 照 Multica 描述摘要默认不显示：版本 3 以前存的「描述」开着是当时的默认值，关掉；版本 4 存的开着就是用户开的
+    expect(normalizeConfig({}).card.description).toBe(false);
+    expect(normalizeConfig({ card: { description: true }, card_version: 3 }).card.description).toBe(false);
+    expect(normalizeConfig({ card: { description: true }, card_version: 4 }).card.description).toBe(true);
   });
 
   it('turns the config into list query filters', () => {
@@ -1185,6 +1187,26 @@ describe('IssuesView list groups and empty state', () => {
     const panel = screen.getByRole('dialog', { name: 'display.label' });
     expect(panel.style.maxHeight).toContain('calc(100vh - 24px)');
     expect(panel.className).toContain('overflow-auto');
+  });
+
+  it('sort under a non-status grouping: shows 「created」 descending instead of 「manual」, and offers no 「manual」 (Multica sortOptionsForView)', async () => {
+    const onConfig = vi.fn();
+    const { rerender } = render(<DisplayMenu config={{ ...DEFAULT_CONFIG, grouping: 'assignee' }} onConfig={onConfig} columns={[]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'display.label' }));
+    const sortButton = await screen.findByRole('button', { name: 'sort.label' });
+    expect(sortButton.textContent).toBe('sort.created_at');
+    expect(screen.queryByText('display.manualIgnored')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'sort.direction' }));
+    expect(onConfig).toHaveBeenLastCalledWith({ sort: 'created_at', direction: 'asc' });
+    fireEvent.click(sortButton);
+    expect(await screen.findByRole('option', { name: 'sort.updated_at' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: 'sort.position' })).toBeNull();
+    fireEvent.click(screen.getByRole('option', { name: 'sort.title' }));
+    expect(onConfig).toHaveBeenLastCalledWith({ sort: 'title', direction: 'desc' });
+    // 按状态分组：还是存着的「手动」，没有方向按钮
+    rerender(<DisplayMenu config={DEFAULT_CONFIG} onConfig={onConfig} columns={[]} />);
+    expect(screen.getByRole('button', { name: 'sort.label' }).textContent).toBe('sort.position');
+    expect(screen.queryByRole('button', { name: 'sort.direction' })).toBeNull();
   });
 
   it('the table hides the same statuses as the list, so both count the same', async () => {

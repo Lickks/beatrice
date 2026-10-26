@@ -432,7 +432,7 @@ test(acc.case('D-293', '没有保存的视图时不出「全部任务」，没�
   await chooseMode('列表');
 });
 
-test(acc.case('D-309', '工具栏照 Multica：筛选维度都在「筛选」里；看板卡片有描述摘要、没负责人写「未分配」；改分组不改排序'), async () => {
+test(acc.case('D-309', '工具栏照 Multica：筛选维度都在「筛选」里；看板卡片默认没有描述摘要、在「显示」里打开，没负责人写「未分配」；不按状态分组时排序显示「创建时间」、没有「手动」'), async () => {
   const space = await createSpace();
   const high = await createIssue(space, { priority: 'high', description: '**先**看 `日志`' });
   const low = await createIssue(space, { priority: 'low' });
@@ -455,19 +455,29 @@ test(acc.case('D-309', '工具栏照 Multica：筛选维度都在「筛选」里
 
   await chooseMode('看板');
   const card = page.locator(`[data-issue-id="${high.id}"]`);
-  await card.getByText('先看 日志', { exact: true }).waitFor();
   await card.getByText('未分配', { exact: true }).waitFor();
+  assert.equal(await card.getByText('先看 日志', { exact: true }).count(), 0, '看板卡片默认就显示了描述摘要');
+  await press(page.getByRole('button', { name: '显示', exact: true }));
+  await press(page.getByRole('switch', { name: '描述', exact: true }));
+  await page.keyboard.press('Escape');
+  await card.getByText('先看 日志', { exact: true }).waitFor();
   await chooseMode('列表');
 
   const sortButton = () => page.getByRole('button', { name: '排序', exact: true });
+  const grouping = () => page.getByRole('radiogroup', { name: '分组', exact: true });
   await press(page.getByRole('button', { name: '显示', exact: true }));
   assert.ok((await sortButton().innerText()).includes('手动'), '默认排序不是「手动」');
-  await press(page.getByRole('radiogroup', { name: '分组', exact: true }).getByRole('radio', { name: '负责人', exact: true }));
-  assert.ok((await sortButton().innerText()).includes('手动'), '改按负责人分组后排序被改掉了');
-  await page.getByText(/^此分组下按创建时间排列/).waitFor();
-  await press(page.getByRole('radiogroup', { name: '分组', exact: true }).getByRole('radio', { name: '状态', exact: true }));
-  assert.ok((await sortButton().innerText()).includes('手动'), '切回按状态分组后排序不是「手动」');
-  await page.getByText(/^此分组下按创建时间排列/).waitFor({ state: 'detached' });
+  await press(grouping().getByRole('radio', { name: '负责人', exact: true }));
+  await until(async () => (await sortButton().innerText()).includes('创建时间'), '按负责人分组后排序没显示成「创建时间」');
+  await page.getByRole('button', { name: '排序方向', exact: true }).getByText('降序', { exact: true }).waitFor();
+  await press(sortButton());
+  await page.getByRole('option', { name: '更新时间', exact: true }).waitFor();
+  assert.equal(await page.getByRole('option', { name: '手动', exact: true }).count(), 0, '不按状态分组时排序里还有「手动」');
+  await page.keyboard.press('Escape');
+  await page.getByRole('option', { name: '更新时间', exact: true }).waitFor({ state: 'detached' });
+  if (!(await grouping().isVisible())) await press(page.getByRole('button', { name: '显示', exact: true }));
+  await press(grouping().getByRole('radio', { name: '状态', exact: true }));
+  await until(async () => (await sortButton().innerText()).includes('手动'), '切回按状态分组后排序不是「手动」');
   await page.keyboard.press('Escape');
 });
 

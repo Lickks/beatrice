@@ -65,7 +65,6 @@
     "hierarchyHint": "Show sub-issues indented under their parent",
     "rowProperties": "Show in rows",
     "shownStatuses": "Statuses shown",
-    "manualIgnored": "Sorted by creation time in this grouping; manual order comes back when grouped by status",
     "collapseEmpty": "Collapse empty columns"
   },
   "card": {

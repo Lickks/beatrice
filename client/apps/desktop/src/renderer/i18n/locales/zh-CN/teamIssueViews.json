@@ -65,7 +65,6 @@
     "hierarchyHint": "子任务缩进显示在父任务下面",
     "rowProperties": "行内显示",
     "shownStatuses": "显示的状态",
-    "manualIgnored": "此分组下按创建时间排列；切回按状态分组还是手动",
     "collapseEmpty": "折叠空列"
   },
   "card": {

@@ -135,7 +135,8 @@ export const DEFAULT_CONFIG: ViewConfig = {
   table_hierarchy: true,
   card: {
     priority: true,
-    description: true,
+    // 照 Multica DEFAULT_CARD_PROPERTIES：描述摘要默认不显示，在「显示」里打开
+    description: false,
     assignee: true,
     startDate: false,
     dueDate: true,
@@ -143,7 +144,7 @@ export const DEFAULT_CONFIG: ViewConfig = {
     labels: false,
     childProgress: true,
   },
-  card_version: 3,
+  card_version: 4,
   card_property_ids: [],
   show_sub_issues: true,
   // 照 Multica DEFAULT_HIDDEN_STATUSES：已取消默认不占一列
@@ -164,7 +165,7 @@ export function effectiveSort(c: Pick<ViewConfig, 'mode' | 'grouping' | 'sort' |
   return manualIgnored(c) ? { sort: 'created_at', direction: 'desc' } : { sort: c.sort, direction: c.direction };
 }
 
-/** 选了「手动」但当前分组下用不上（显示菜单在排序旁提示一句） */
+/** 选了「手动」但当前分组下用不上（显示菜单里排序写成「创建时间」，选项里没有「手动」） */
 export function manualIgnored(c: Pick<ViewConfig, 'mode' | 'grouping' | 'sort'>): boolean {
   return c.sort === 'position' && c.grouping !== 'status' && (c.mode === 'list' || c.mode === 'board');
 }
@@ -194,14 +195,14 @@ export function normalizeConfig(raw: unknown): ViewConfig {
     ),
     table_grouping: keyed<TableGrouping>(c.table_grouping, TABLE_GROUPINGS, 'none'),
     table_hierarchy: c.table_hierarchy !== false,
-    // 版本 1 的「项目」是默认开着的、版本 2 以前的「描述」是默认关着的，都没人特意选过：按新默认改
+    // 版本 1 的「项目」、版本 3 的「描述」是默认开着的，没人特意选过：按新默认关掉
     card: {
       ...DEFAULT_CONFIG.card,
       ...(c.card ?? {}),
       ...((c.card_version ?? 1) < 2 ? { project: false } : {}),
-      ...((c.card_version ?? 1) < 3 ? { description: true } : {}),
+      ...((c.card_version ?? 1) < 4 ? { description: false } : {}),
     },
-    card_version: 3,
+    card_version: 4,
     card_property_ids: Array.isArray(c.card_property_ids) ? c.card_property_ids : [],
     show_sub_issues: c.show_sub_issues !== false,
     hidden_statuses: Array.isArray(c.hidden_statuses)

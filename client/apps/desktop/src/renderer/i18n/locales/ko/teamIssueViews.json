@@ -65,7 +65,6 @@
     "hierarchyHint": "하위 작업을 상위 작업 아래에 들여쓰기",
     "rowProperties": "Show in rows",
     "shownStatuses": "Statuses shown",
-    "manualIgnored": "Sorted by creation time in this grouping; manual order comes back when grouped by status",
     "collapseEmpty": "Collapse empty columns"
   },
   "card": {
