@@ -124,11 +124,12 @@ def test_ssh_fs_crud_matches_target(me: Node, ssh_host: str, ssh_upload_enabled:
         _, gone = target_sh(f"[ -e {root}/dir/keep.txt ] && echo yes || echo no")
         assert gone == "no"
 
-        # 删除非空目录 -> 被拒，内容还在
+        # 删除非空目录 -> 整个目录连内容一起没了
+        target_sh(f"mkdir -p {root}/dir/sub && echo X > {root}/dir/sub/deep.txt")
         r = _fs(me, ssh_host, "ssh_fs_delete", path=f"{root}/dir")
-        assert not r.ok
-        rc, _ = target_sh(f"[ -f {root}/dir/renamed.txt ] && echo yes")
-        assert rc == 0
+        assert r.ok, r.body
+        _, dir_gone = target_sh(f"[ -e {root}/dir ] && echo yes || echo no")
+        assert dir_gone == "no"
     finally:
         target_sh(f"rm -rf {root}")
 

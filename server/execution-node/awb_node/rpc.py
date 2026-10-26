@@ -2126,7 +2126,7 @@ class RpcRouter:
         return self._ssh_fs(ctx, "fs_rename", params, ("path", "to"))
 
     def ssh_fs_delete(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Delete a remote file, symlink, or empty directory. Never recursive."""
+        """Delete a remote file, symlink, or whole directory tree."""
         self._require_ssh_upload()
         return self._ssh_fs(ctx, "fs_delete", params, ("path",))
 

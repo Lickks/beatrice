@@ -7954,6 +7954,10 @@
         "confirm": "Delete",
         "cancel": "Cancel"
       },
+      "deleteFolder": {
+        "title": "Delete folder",
+        "description": "Delete \"{{name}}\" and everything in it? This cannot be undone."
+      },
       "deleteFailed": "Delete failed: {{message}}",
       "revealFailed": "Open failed: {{error}}",
       "renameFailed": "Rename failed: {{message}}",

@@ -7905,6 +7905,10 @@
         "confirm": "삭제",
         "cancel": "취소"
       },
+      "deleteFolder": {
+        "title": "폴더 삭제",
+        "description": "「{{name}}」와(과) 그 안의 모든 내용을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다."
+      },
       "deleteFailed": "삭제 실패: {{message}}",
       "revealFailed": "열기 실패: {{error}}",
       "renameFailed": "이름 변경 실패: {{message}}",

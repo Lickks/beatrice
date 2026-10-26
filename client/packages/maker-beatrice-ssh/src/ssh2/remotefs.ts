@@ -1047,15 +1047,11 @@ export async function renameEntry(
 }
 
 /**
- * Delete one entry: a file, a symlink, or an EMPTY directory.
+ * Delete one entry: a file, a symlink (the link, not its target), or a whole
+ * directory tree.
  *
- * Empty-only on purpose, matching the AWB workspace API ("only empty dirs in
- * MVP"). This runs against the customer's own machine with no recycle bin
- * behind it, so a recursive delete is not something to add by default.
- *
- * `rmdir` is attempted first and only diagnosed on failure: that keeps the
- * happy path at one call, while still telling the user "not empty" rather than
- * passing along SFTP's bare `Failure` when it is not.
+ * A directory goes through one `rm -rf` on the internal shell rather than an
+ * SFTP walk: a big tree would otherwise cost a round trip per entry.
  */
 export async function deleteEntry(
   pool: SshPool,
@@ -1081,16 +1077,15 @@ export async function deleteEntry(
       await sftpCall<void>((cb) => sftp.unlink(target, cb as never));
       return { path: target, type };
     }
-    try {
-      await sftpCall<void>((cb) => sftp.rmdir(target, cb as never));
-    } catch (err) {
-      const entries = await sftpCall<Array<{ filename: string }>>((cb) =>
-        sftp.readdir(target, cb as never),
-      ).catch(() => null);
-      if (entries && entries.length > 0) {
-        throw new SshDiagError('INTERNAL', `directory not empty: ${target}`);
-      }
-      throw err;
+    const run = await pool.runInternal(host, `rm -rf -- ${shellQuote(target)}`, {
+      timeoutMs: budget.timeoutMs,
+      signal: budget.signal,
+    });
+    if (run.exitCode !== 0) {
+      throw new SshDiagError(
+        'INTERNAL',
+        `failed to delete ${target}: ${run.stderr.trim() || `exit ${run.exitCode}`}`,
+      );
     }
     return { path: target, type };
   }, undefined, budget);

@@ -281,8 +281,8 @@ export async function sshRenameEntry(
 }
 
 /**
- * 远端删除。只删文件、符号链接和空目录——远端是用户自己的机器,没有回收站,
- * 递归删除不默认给。目录非空时 Server 会以「目录非空」拒绝,不会删一半。
+ * 远端删除。文件、符号链接(只删链接本身)和整棵目录;远端没有回收站,
+ * 二次确认在界面上做。
  */
 export async function sshDeleteEntry(workdir: string, relPath: string): Promise<void> {
   const scope = parseSshWorkdir(workdir);

@@ -7905,6 +7905,10 @@
         "confirm": "削除",
         "cancel": "キャンセル"
       },
+      "deleteFolder": {
+        "title": "フォルダを削除",
+        "description": "「{{name}}」とその中身をすべて削除しますか？この操作は取り消せません。"
+      },
       "deleteFailed": "削除に失敗しました：{{message}}",
       "revealFailed": "開けませんでした：{{error}}",
       "renameFailed": "名前の変更に失敗：{{message}}",

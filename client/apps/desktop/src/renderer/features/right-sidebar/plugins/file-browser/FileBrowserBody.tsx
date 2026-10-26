@@ -402,9 +402,10 @@ function FileBrowserBodyWithWorkdir({
 
   const handleDeleteEntry = useCallback(
     async (entry: DirEntry) => {
+      const copy = entry.type === 'directory' ? 'deleteFolder' : 'deleteFile';
       const ok = await confirmDialog({
-        title: t('ccAgent.workdirBrowse.deleteFile.title'),
-        description: t('ccAgent.workdirBrowse.deleteFile.description', { name: entry.name }),
+        title: t(`ccAgent.workdirBrowse.${copy}.title`),
+        description: t(`ccAgent.workdirBrowse.${copy}.description`, { name: entry.name }),
         confirmText: t('ccAgent.workdirBrowse.deleteFile.confirm'),
         cancelText: t('ccAgent.workdirBrowse.deleteFile.cancel'),
       });

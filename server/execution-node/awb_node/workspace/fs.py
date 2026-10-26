@@ -4118,14 +4118,18 @@ def fs_delete(
     if not target.exists():
         raise FsError("path not found", "fs_not_found")
     _reject_special_file(target, op="delete")
-    if target.is_dir():
-        # only empty dirs in MVP
-        try:
-            target.rmdir()
-        except OSError as e:
-            raise FsError("directory not empty", "fs_not_empty") from e
-    else:
-        target.unlink()
+    # resolve_under 已解析符号链接；删链接本身只删链接，不能把指向的目录整棵删掉。
+    clean = PurePosixPath(rel.replace("\\", "/").strip().strip("/"))
+    entry = resolve_under(root, str(clean.parent), personal_root=personal_root) / clean.name
+    try:
+        if entry.is_symlink():
+            entry.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+    except OSError as e:
+        raise FsError("failed to delete path", "fs_delete_failed") from e
     return {"path": rel, "deleted": True}
 
 

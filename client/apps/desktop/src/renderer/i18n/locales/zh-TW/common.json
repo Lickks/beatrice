@@ -7933,6 +7933,10 @@
         "confirm": "刪除",
         "cancel": "取消"
       },
+      "deleteFolder": {
+        "title": "刪除資料夾",
+        "description": "確認刪除「{{name}}」及其中的所有內容？此操作不可撤銷。"
+      },
       "deleteFailed": "刪除失敗：{{message}}",
       "revealFailed": "開啟失敗：{{error}}",
       "renameFailed": "重新命名失敗：{{message}}",
