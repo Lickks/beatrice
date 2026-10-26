@@ -17,6 +17,8 @@ description: 跑一轮 Beatrice 验收：把 lab 和本机 Beatrice-dev 更新�
 
 ### 1. lab：重建到最新，只跑改动的 lab 用例
 
+先用 `host_exec`（`shell: 'gitbash'`）看 `cat /c/Temp/beatrice-dev.lock/owner`：有内容说明有人正在本机跑桌面用例或重启 dev，那些用例连着 lab，这时重建 lab 会把它们整轮打挂。等它放锁再开始，隔几分钟看一次，等 30 分钟还占着就停下报告是谁占着。
+
 用 `beatrice_ssh` 在主机「测试服务器02」后台跑（整轮可能超过单次调用的时限）。脚本取远端最新版本，lab 检出里那份可能还是旧的：
 
 ```bash
