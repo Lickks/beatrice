@@ -754,7 +754,9 @@ class UsageMixin:
         resume_id: str | None = None,
         turn_group: str | None = None,
         engine: str | None = None,
-    ) -> dict[str, Any]:
+        turn_id: str | None = None,
+        created_at: str | None = None,
+    ) -> dict[str, Any] | None:
         """Record one product turn's model usage for an operator (cc-mgr path).
 
         ``session_id`` 是唯一鉴权关联（A2）：用户对话（``source=USER_TURN_SOURCE``）
@@ -768,12 +770,13 @@ class UsageMixin:
         有则复用。辅助调用 ``engine`` 必填——没有会话行可派生，缺了就拒绝，
         绝不默认成 claude。
 
+        ``turn_id`` / ``created_at`` 给节点自己记账用（见 ``usage_metering``）：同一笔调用
+        记录的 id 是确定的，重复导入撞主键直接返回 None，不重复记账。
+
         模型 id 落库前先剥掉网关路由后缀（见 :func:`normalize_model_id`）——客户端上报
         的是 wire 串，同一模型带不带 `[1m]` 会并存。读侧同样归一，所以这里只负责让新
         行不再制造新的两种写法；老行不用回填。
         """
-        from awb_common.resume_id import normalize_claude_resume_id, normalize_codex_resume_id
-
         model = normalize_model_id(model) if (model or "").strip() else None
 
         sess_id = (session_id or "").strip()
@@ -814,25 +817,14 @@ class UsageMixin:
         if not sess_id:
             sess_id = self._ensure_synthetic_usage_session(operator, source, engine)
 
-        normalize_resume = (
-            normalize_codex_resume_id if engine == "codex" else normalize_claude_resume_id
-        )
-        session_resume = normalize_resume(resume_id)
-        if session_resume and sess_id:
-            # 让 admin / compact 与该会话真实的 transcript 对齐。
-            prev = None
-            bound = self.get_session(operator, sess_id)
-            if bound:
-                prev = normalize_resume(bound.get("resume_id"))
-            if prev != session_resume:
-                self.update_session(sess_id, resume_id=session_resume)
+        session_resume = self.sync_session_resume(operator, sess_id, engine, resume_id)
 
         auth_mode = get_mode(engine, store=self)
-        tid = new_id("turn_")
-        now = _now()
+        tid = turn_id or new_id("turn_")
+        now = created_at or _now()
         note = usage_note(source, None, session_resume, engine)
-        with self._session() as s:
-            s.add(
+        try:
+            self._insert_turn(
                 TurnRow(
                     id=tid,
                     session_id=sess_id,
@@ -852,6 +844,10 @@ class UsageMixin:
                     auth_mode=auth_mode,
                 )
             )
+        except IntegrityError:
+            if turn_id is None:
+                raise
+            return None
         return {
             "turn_id": tid,
             "session_id": sess_id,
@@ -864,6 +860,32 @@ class UsageMixin:
             "engine": engine,
             "created_at": now,
         }
+
+    def sync_session_resume(
+        self, operator: Operator, sess_id: str, engine: str, resume_id: str | None
+    ) -> str | None:
+        """把会话行的 resume_id 对齐到引擎真实的会话号，返回归一化后的值。
+
+        让 admin / compact 与该会话真实的 transcript 对齐。
+        """
+        from awb_common.resume_id import normalize_claude_resume_id, normalize_codex_resume_id
+
+        normalize_resume = (
+            normalize_codex_resume_id if engine == "codex" else normalize_claude_resume_id
+        )
+        session_resume = normalize_resume(resume_id)
+        if session_resume and sess_id:
+            prev = None
+            bound = self.get_session(operator, sess_id)
+            if bound:
+                prev = normalize_resume(bound.get("resume_id"))
+            if prev != session_resume:
+                self.update_session(sess_id, resume_id=session_resume)
+        return session_resume
+
+    def _insert_turn(self, row: TurnRow) -> None:
+        with self._session() as s:
+            s.add(row)
 
     def _ensure_synthetic_usage_session(self, operator: Operator, source: str, engine: str) -> str:
         """辅助记账的合成桶：每 (operator, source) 一条固定标题的会话，有则复用无则创建。

@@ -228,6 +228,7 @@ async function startSessionWithStream(
 
   const streams: Array<ReturnType<typeof createControlledStream>> = [];
   const fakeQueries: Array<ReturnType<typeof createFakeQuery>> = [];
+  const prompts: unknown[] = [];
   const stream = {
     emit(message: unknown): void {
       const current = streams.at(-1);
@@ -247,8 +248,8 @@ async function startSessionWithStream(
     if (prompt && !opts?.capturePrompts) {
       void (async () => {
         try {
-          for await (const ignored of prompt) {
-            void ignored;
+          for await (const input of prompt) {
+            prompts.push(input);
           }
         } catch { /* end / abort 都算正常收尾 */ }
       })();
@@ -294,6 +295,7 @@ async function startSessionWithStream(
     fakeQueries,
     events,
     collected,
+    prompts,
   };
 }
 
@@ -623,6 +625,60 @@ describe('ClaudeCodeAgent abort stops background wake tasks', () => {
 
 
 
+
+  it('steer while only awaiting a background wake continuation is delivered at once', async () => {
+    const { handle, stream, events, prompts } = await startSessionWithStream();
+    try {
+      await handle.send({ type: 'user', content: 'spawn background work' });
+      stream.emit(taskStarted('task-agent', 'local_agent'));
+      stream.emit(turnResult('waiting for the subagent'));
+      await waitFor(() => events.some((e) => e.type === 'done'), 'foreground SDK boundary');
+      expect(handle.isTurnRunning?.()).toBe(true);
+
+      // 前台已空闲、子 agent 仍在后台跑:插话直接送进 CLI,不再报 no active turn。
+      await expect(handle.steer({ type: 'user', content: 'acc-steer-while-waiting' })).resolves.toBeUndefined();
+      await waitFor(
+        () => prompts.some((p) => JSON.stringify(p).includes('acc-steer-while-waiting')),
+        'steer pushed into SDK input',
+      );
+
+      // CLI 回应插话这一段;子 agent 还没完,产品轮次继续等它。
+      stream.emit(assistantText('answering the steer'));
+      stream.emit(turnResult('steer answered'));
+      await waitFor(() => events.filter((e) => e.type === 'done').length === 2, 'steer segment done');
+      expect(events.filter(isProductTerminal)).toHaveLength(0);
+      expect(handle.isTurnRunning?.()).toBe(true);
+
+      stream.emit(taskNotification('task-agent', 'completed'));
+      stream.emit(assistantText('automatic continuation'));
+      stream.emit(turnResult('all done'));
+      await waitFor(() => events.filter(isProductTerminal).length === 1, 'one product terminal');
+      expect(handle.isTurnRunning?.()).toBe(false);
+    } finally {
+      stream.end();
+      await handle.close().catch(() => undefined);
+    }
+  });
+
+  it('an async answer steered into an awaiting continuation does not reserve another segment', async () => {
+    const { handle, stream, events } = await startSessionWithStream();
+    try {
+      await handle.send({ type: 'user', content: 'spawn background work' });
+      stream.emit(taskStarted('task-agent', 'local_agent'));
+      stream.emit(turnResult('waiting'));
+      stream.emit(taskNotification('task-agent', 'completed'));
+      await waitFor(() => taskEvents(events).length >= 2, 'wake task completed');
+
+      await handle.steer({ type: 'user', content: 'answer' }, { [ASYNC_QUESTION_ANSWER]: true });
+      stream.emit(assistantText('using the answer'));
+      stream.emit(turnResult('answer work complete'));
+      await waitFor(() => events.filter(isProductTerminal).length === 1, 'one product terminal');
+      expect(handle.isTurnRunning?.()).toBe(false);
+    } finally {
+      stream.end();
+      await handle.close().catch(() => undefined);
+    }
+  });
 
   it('graceful stop cancels a Session send while Claude is still converting attachments', async () => {
     const { handle, stream, fakeQuery } = await startSessionWithStream();

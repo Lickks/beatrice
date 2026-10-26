@@ -1,0 +1,405 @@
+"""节点自己记账：定时把引擎自己的调用记录导进 turns 表。
+
+桌面只在一轮收尾时上报用量：桌面关着 / 重启 / 断网时结束的一轮整轮丢，goal 这类
+一跑几小时的长轮要等结束才一次性入账，期间 5 小时额度也拦不住。改为节点直接读
+两个引擎落在 Server 上的记录，按调用入账：
+
+* **Claude**：cc-mgr daemon 逐条看 SDK 消息，按调用记账后追加写
+  ``<personal_root>/state/ccmgr/usage-ledger.ndjson``（见
+  ``maker-cc-manager/src/usage-meter.ts``）。这里每轮先导上一轮改名出来的
+  ``usage-ledger.<ms>.ingest``、导完删掉，再把当前文件改名留给下一轮——daemon 每次
+  追加都是「打开-写-关」，改名那一刻正在写的那一行落进改名后的文件，下一轮才读它。
+* **Codex**：app-server 自己把每次模型调用写成 rollout 里的 ``token_usage_record``
+  （``$CODEX_HOME/sessions`` 与 ``archived_sessions``），带唯一的 ``response_id``；
+  子 agent 的记录也带根 thread（``payload.session_id``）。按文件记读到的偏移增量读。
+
+两边都按引擎会话号找绑定（``usage_bind``），每笔记录的 key 派生确定性 turn id，重复
+导入不会重复记账。还没绑定的记录先留在内存里重试，超过 :data:`PENDING_TTL_SEC`
+还没绑定就丢掉——那是旧客户端的会话，用量由它自己 ``usage_report``。
+
+这些文件在 operator 自己的目录里，节点以 root 读：只读普通文件、不跟符号链接、
+不出 operator 树，单文件每轮读取有上限。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import stat
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+from awb_common.store.types import _TZ, Operator
+
+log = logging.getLogger("awb.usage_meter")
+
+#: 扫描间隔。额度闸看的是 turns 表，间隔就是长轮里用量最多晚到多久。
+SCAN_INTERVAL_SEC = 10.0
+#: 没绑定的记录最多等多久。正常情况桌面拿到引擎会话号就绑，几秒内的事。
+PENDING_TTL_SEC = 3600.0
+#: 冷启动（节点重启，偏移丢了）时回看多久以内改过的 rollout。重复导入靠确定性 id
+#: 去重，但 turns 明细过了保留窗口会被汇总删掉，回看不能超过它。
+COLD_START_HORIZON_SEC = 7 * 86400.0
+#: 单个文件每轮最多读这么多字节，剩下的下一轮接着读。
+MAX_READ_BYTES = 32 * 1024 * 1024
+
+LEDGER_NAME = "usage-ledger.ndjson"
+LEDGER_INGEST_PREFIX = "usage-ledger."
+LEDGER_INGEST_SUFFIX = ".ingest"
+
+
+@dataclass
+class MeteredRow:
+    """一笔待入账的调用用量（两个引擎同形）。"""
+
+    key: str
+    engine: str
+    engine_session_id: str
+    created_at: str
+    model: str | None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
+    total_cost_usd: float | None = None
+    turn_group: str | None = None
+    first_seen: float = field(default_factory=time.monotonic)
+
+    @property
+    def tokens(self) -> int:
+        return self.input_tokens + self.output_tokens + self.cache_read_tokens + self.cache_creation_tokens
+
+
+def _count(v: Any) -> int:
+    try:
+        n = int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+    return n if n > 0 else 0
+
+
+def _local_iso(ts: Any) -> str | None:
+    """ISO 时间串 → 与 turns.created_at 同口径的上海时区串（报表按前 10 位取日）。"""
+    if not isinstance(ts, str) or not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(_TZ).isoformat(timespec="seconds")
+
+
+# ---------------------------------------------------------------------------
+# 安全读 operator 目录里的文件
+# ---------------------------------------------------------------------------
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        return os.path.commonpath([os.path.realpath(path), os.path.realpath(root)]) == os.path.realpath(root)
+    except ValueError:
+        return False
+
+
+def _read_regular(path: Path, offset: int, limit: int) -> tuple[bytes, int] | None:
+    """从 offset 读普通文件，不跟符号链接、不在 FIFO 上卡住。返回 (数据, 文件大小)。"""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        if offset >= st.st_size:
+            return b"", st.st_size
+        os.lseek(fd, offset, os.SEEK_SET)
+        return os.read(fd, min(limit, st.st_size - offset)), st.st_size
+    finally:
+        os.close(fd)
+
+
+def _complete_lines(data: bytes) -> tuple[list[bytes], int]:
+    """只要完整的行（最后一个换行之前），返回 (行, 消耗的字节数)。"""
+    end = data.rfind(b"\n") + 1
+    if not end:
+        return [], 0
+    return [ln for ln in data[:end].split(b"\n") if ln.strip()], end
+
+
+def _json_lines(lines: Iterable[bytes]) -> Iterable[dict[str, Any]]:
+    for ln in lines:
+        try:
+            obj = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            yield obj
+
+
+# ---------------------------------------------------------------------------
+# Claude：cc-mgr daemon 写的记账文件
+# ---------------------------------------------------------------------------
+
+
+def claude_row(obj: dict[str, Any]) -> MeteredRow | None:
+    key = obj.get("id")
+    esid = obj.get("engineSessionId")
+    created = _local_iso(obj.get("ts"))
+    if not isinstance(key, str) or not key or not isinstance(esid, str) or not esid or not created:
+        return None
+    cost = obj.get("costUsd")
+    return MeteredRow(
+        key=key,
+        engine="claude",
+        engine_session_id=esid,
+        created_at=created,
+        model=obj.get("model") if isinstance(obj.get("model"), str) and obj.get("model") else None,
+        input_tokens=_count(obj.get("input")),
+        output_tokens=_count(obj.get("output")),
+        cache_read_tokens=_count(obj.get("cacheRead")),
+        cache_creation_tokens=_count(obj.get("cacheCreate")),
+        total_cost_usd=float(cost) if isinstance(cost, (int, float)) and cost > 0 else None,
+        turn_group=obj.get("turnGroup") if isinstance(obj.get("turnGroup"), str) else None,
+    )
+
+
+def take_claude_ledger(ledger_dir: Path, personal_root: Path, now_ms: int | None = None) -> tuple[list[MeteredRow], list[Path]]:
+    """读出上一轮改名留下的记账文件，再把当前文件改名留给下一轮。
+
+    返回 (记录, 读完可以删的文件)。删文件交给调用方，入账成功之后再删。
+    """
+    rows: list[MeteredRow] = []
+    done: list[Path] = []
+    if not ledger_dir.is_dir() or ledger_dir.is_symlink() or not _inside(ledger_dir, personal_root):
+        return rows, done
+    try:
+        names = sorted(os.listdir(ledger_dir))
+    except OSError:
+        return rows, done
+    for name in names:
+        if not (name.startswith(LEDGER_INGEST_PREFIX) and name.endswith(LEDGER_INGEST_SUFFIX)):
+            continue
+        path = ledger_dir / name
+        got = _read_regular(path, 0, MAX_READ_BYTES)
+        if got is None:
+            continue
+        done.append(path)
+        if got[1] > MAX_READ_BYTES:
+            # daemon 每 30 秒每模型才写一行，正常积压几十天也到不了这个量级——超了是
+            # 被人往里灌东西，整份丢掉，不让节点把它读进内存。
+            log.warning("usage meter: oversized claude ledger dropped path=%s size=%d", path, got[1])
+            continue
+        lines, _ = _complete_lines(got[0] + b"\n")
+        rows.extend(r for r in (claude_row(o) for o in _json_lines(lines)) if r)
+    current = ledger_dir / LEDGER_NAME
+    try:
+        if stat.S_ISREG(os.lstat(current).st_mode):
+            stamp = now_ms if now_ms is not None else int(time.time() * 1000)
+            os.rename(current, ledger_dir / f"{LEDGER_INGEST_PREFIX}{stamp}{LEDGER_INGEST_SUFFIX}")
+    except FileNotFoundError:
+        pass
+    except OSError:
+        log.warning("usage meter: rotate claude ledger failed dir=%s", ledger_dir, exc_info=True)
+    return rows, done
+
+
+# ---------------------------------------------------------------------------
+# Codex：rollout 里的 token_usage_record
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class _RolloutState:
+    offset: int = 0
+    model: str | None = None
+    turn_models: dict[str, str] = field(default_factory=dict)
+
+
+def codex_rows_from_lines(objs: Iterable[dict[str, Any]], state: _RolloutState) -> list[MeteredRow]:
+    """rollout 行 → 每次模型调用一笔。模型从同文件的 ``turn_context`` 取。"""
+    out: list[MeteredRow] = []
+    for obj in objs:
+        kind = obj.get("type")
+        payload = obj.get("payload") if isinstance(obj.get("payload"), dict) else {}
+        if kind == "turn_context":
+            model = payload.get("model")
+            if isinstance(model, str) and model:
+                state.model = model
+                turn_id = payload.get("turn_id")
+                if isinstance(turn_id, str) and turn_id:
+                    state.turn_models[turn_id] = model
+            continue
+        if kind != "token_usage_record":
+            continue
+        usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+        root = payload.get("session_id") or payload.get("thread_id")
+        response_id = payload.get("response_id")
+        created = _local_iso(obj.get("timestamp"))
+        if not isinstance(root, str) or not root or not created:
+            continue
+        key = response_id if isinstance(response_id, str) and response_id else None
+        if key is None:
+            thread = payload.get("thread_id")
+            ordinal = obj.get("ordinal")
+            if not isinstance(thread, str) or ordinal is None:
+                continue
+            key = f"{thread}#{ordinal}"
+        cached = _count(usage.get("cached_input_tokens"))
+        cache_write = _count(usage.get("cache_write_input_tokens"))
+        turn_id = payload.get("turn_id") if isinstance(payload.get("turn_id"), str) else None
+        root_turn = payload.get("root_turn_id") if isinstance(payload.get("root_turn_id"), str) else None
+        out.append(
+            MeteredRow(
+                key=key,
+                engine="codex",
+                engine_session_id=root,
+                created_at=created,
+                model=state.turn_models.get(turn_id or "") or state.model,
+                # 与桌面同口径：未命中输入 = input - 命中 - 写缓存；output 已含 reasoning。
+                input_tokens=max(0, _count(usage.get("input_tokens")) - cached - cache_write),
+                output_tokens=_count(usage.get("output_tokens")),
+                cache_read_tokens=cached,
+                cache_creation_tokens=cache_write,
+                turn_group=root_turn or turn_id,
+            )
+        )
+    return out
+
+
+class UsageMeter:
+    """节点的记账扫描器。``scan_once`` 同步执行，节点在线程里定时调。"""
+
+    def __init__(self, store: Any, *, codex_home: Any, ccmgr_dir: Any) -> None:
+        self._store = store
+        # 两个回调都收 Operator，返回该 operator 的目录（Path）。
+        self._codex_home = codex_home
+        self._ccmgr_dir = ccmgr_dir
+        self._rollouts: dict[str, _RolloutState] = {}
+        self._pending: dict[str, list[MeteredRow]] = {}
+        self._started = time.time()
+
+    # -- 入口 --------------------------------------------------------------
+
+    def scan_once(self) -> dict[str, int]:
+        totals = {"recorded": 0, "pending": 0}
+        try:
+            operators = self._store.list_operators()
+        except Exception:  # noqa: BLE001 — 库读不到就本轮不动
+            log.warning("usage meter: list operators failed", exc_info=True)
+            return totals
+        for op in operators:
+            if not getattr(op, "personal_root", None):
+                continue
+            try:
+                got = self._scan_operator(op)
+            except Exception:  # noqa: BLE001 — 单个 operator 失败不拖累别人
+                log.exception("usage meter: scan failed operator=%s", op.id)
+                continue
+            totals["recorded"] += got["recorded"]
+            totals["pending"] += got["pending"]
+        return totals
+
+    # -- 单个 operator ----------------------------------------------------
+
+    def _scan_operator(self, op: Operator) -> dict[str, int]:
+        root = Path(op.personal_root)
+        rows = list(self._pending.pop(op.id, []))
+        ledger_rows, done = take_claude_ledger(Path(self._ccmgr_dir(op)), root)
+        rows.extend(ledger_rows)
+        rows.extend(self._codex_rows(op, root))
+
+        recorded_tokens = 0
+        recorded = 0
+        keep: list[MeteredRow] = []
+        now = time.monotonic()
+        for row in rows:
+            try:
+                outcome = self._store.record_metered_usage(
+                    op,
+                    key=row.key,
+                    engine=row.engine,
+                    engine_session_id=row.engine_session_id,
+                    created_at=row.created_at,
+                    model=row.model,
+                    input_tokens=row.input_tokens,
+                    output_tokens=row.output_tokens,
+                    cache_read_tokens=row.cache_read_tokens,
+                    cache_creation_tokens=row.cache_creation_tokens,
+                    total_cost_usd=row.total_cost_usd,
+                    turn_group=row.turn_group,
+                )
+            except ValueError:
+                # 绑定的会话行已经不在（账号迁移、清空）：这笔没有归属，丢掉。
+                continue
+            if outcome == "recorded":
+                recorded += 1
+                recorded_tokens += row.tokens
+            elif outcome == "unbound" and now - row.first_seen < PENDING_TTL_SEC:
+                keep.append(row)
+        if keep:
+            self._pending[op.id] = keep
+        for path in done:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        if recorded_tokens:
+            self._record_quota(op, recorded_tokens)
+        return {"recorded": recorded, "pending": len(keep)}
+
+    def _record_quota(self, op: Operator, tokens: int) -> None:
+        try:
+            from awb_common.quota.token import current_window, record
+
+            record(op, self._store, tokens=tokens, window_start=current_window()[0])
+        except Exception:  # noqa: BLE001 — 增量失败不影响记账，冷加载 SUM 本就算得对
+            pass
+
+    def _codex_rows(self, op: Operator, root: Path) -> list[MeteredRow]:
+        home = Path(self._codex_home(op))
+        out: list[MeteredRow] = []
+        horizon = self._started - COLD_START_HORIZON_SEC
+        for sub in ("sessions", "archived_sessions"):
+            top = home / sub
+            if not top.is_dir() or top.is_symlink() or not _inside(top, root):
+                continue
+            for dirpath, dirnames, filenames in os.walk(top, followlinks=False):
+                for name in filenames:
+                    if not (name.startswith("rollout-") and name.endswith(".jsonl")):
+                        continue
+                    out.extend(self._read_rollout(Path(dirpath) / name, horizon))
+        return out
+
+    def _read_rollout(self, path: Path, horizon: float) -> list[MeteredRow]:
+        # 归档会把文件从 sessions/ 挪到 archived_sessions/：按文件名（含 threadId）记偏移，
+        # 挪过去也接着读，不从头再来。
+        key = path.name
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return []
+        if not stat.S_ISREG(st.st_mode):
+            return []
+        state = self._rollouts.get(key)
+        if state is None:
+            if st.st_mtime < horizon:
+                return []
+            state = self._rollouts[key] = _RolloutState()
+        if st.st_size < state.offset:
+            # 文件被截短 / 重写：从头再读，重复的靠确定性 id 去重。
+            state.offset = 0
+        if st.st_size == state.offset:
+            return []
+        got = _read_regular(path, state.offset, MAX_READ_BYTES)
+        if got is None:
+            return []
+        lines, used = _complete_lines(got[0])
+        state.offset += used
+        return codex_rows_from_lines(_json_lines(lines), state)

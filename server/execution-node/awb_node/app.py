@@ -639,6 +639,27 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 await asyncio.sleep(codex_auth.RENEW_CHECK_SEC)
 
         asyncio.create_task(codex_login_renew_loop())
+
+        from awb_node.session.codex_host import codex_home_dir
+        from awb_node.usage_meter import SCAN_INTERVAL_SEC, UsageMeter
+
+        usage_meter = UsageMeter(
+            store,
+            codex_home=lambda op: codex_home_dir(op.personal_root),
+            ccmgr_dir=lambda op: ccmgr.socket_path(op.id, op).parent,
+        )
+
+        async def usage_meter_loop() -> None:
+            """节点自己记账：把两个引擎的调用记录导进 turns（见 ``usage_meter.py``）。"""
+            log = logging.getLogger("awb.usage_meter")
+            while True:
+                await asyncio.sleep(SCAN_INTERVAL_SEC)
+                try:
+                    await asyncio.to_thread(usage_meter.scan_once)
+                except Exception:  # noqa: BLE001 — 一轮失败不该拖垮节点
+                    log.exception("usage meter pass failed")
+
+        asyncio.create_task(usage_meter_loop())
         if str(getattr(settings, "control_plane_url", "") or ""):
             await node_agent.start()
             if os.environ.get("AWB_TEAM_RUNNER", "1") != "0":

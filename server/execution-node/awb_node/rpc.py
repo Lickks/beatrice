@@ -178,6 +178,7 @@ class RpcRouter:
             "session_create": self.session_create,
             "session_get": self.session_get,
             "session_set_resume": self.session_set_resume,
+            "usage_bind": self.usage_bind,
             "workflow_progress_get": self.workflow_progress_get,
             "task_output_get": self.task_output_get,
             "transcript_list": self.transcript_list,
@@ -1447,6 +1448,23 @@ class RpcRouter:
         self.store.update_session(sid, resume_id=resume, operator_id=ctx.operator.id)
         return {"id": sid, "resume_id": resume, "updated": True}
 
+    def usage_bind(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """把引擎会话号（Claude CLI session uuid / Codex 根 threadId）绑到会话行。
+
+        绑定之后这条会话由节点从引擎自己的调用记录记账（``awb_node.usage_meter``），
+        桌面不在场、一轮不结束也照样入账；它的 ``usage_report`` 不再计 token。桌面一拿到
+        引擎会话号就调；旧节点没有这个方法，桌面照旧靠 ``usage_report``。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        sid = str(params.get("session_id") or "").strip()
+        if not sid:
+            raise RpcError("session_id required", "bad_params")
+        try:
+            return self.store.bind_usage_session(ctx.operator, sid, params.get("engine_session_id"))
+        except ValueError as e:
+            raise RpcError(str(e), "bad_params") from e
+
     def _operator_home(self, ctx: AuthContext) -> Path:
         """Operator personal HOME (skills default install target)."""
         require_operator(ctx)
@@ -2420,6 +2438,18 @@ class RpcRouter:
             or params.get("claude_session_id")
             or params.get("claudeSessionId")
         )
+
+        if session_id and self.store.session_is_metered(ctx.operator.id, session_id):
+            # 节点自己在给这条会话记账：客户端报的这份不再计 token，只同步 resume 标识。
+            # 报上来的引擎会话号顺手绑上——它是这条会话的新进程 / 新 thread，绑上之后
+            # 节点那边暂存的调用记录才有归属。
+            sess = self.store.get_session(ctx.operator, session_id)
+            if sess:
+                engine = str(sess.get("engine") or "")
+                resume = self.store.sync_session_resume(ctx.operator, session_id, engine, resume_id)
+                if resume:
+                    self.store.bind_usage_session(ctx.operator, session_id, resume)
+            return {"recorded": False, "reason": "server_metered"}
 
         try:
             row = self.store.record_usage(

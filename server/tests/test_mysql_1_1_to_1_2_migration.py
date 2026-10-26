@@ -539,6 +539,7 @@ def test_node_v3_to_v6_preserves_existing_data(tmp_path: Path) -> None:
                 "usage_session_days",
                 "compliance_daily",
                 "platform_settings",
+                "usage_bindings",
             }
             assert {
                 "PRIMARY",

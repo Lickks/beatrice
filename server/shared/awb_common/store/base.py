@@ -18,6 +18,7 @@ from awb_common.store.settings import PlatformSettingMixin
 from awb_common.store.transfer import TransferMixin
 from awb_common.store.usage import UsageMixin
 from awb_common.store.usage_compaction import UsageCompactionMixin
+from awb_common.store.usage_metering import UsageMeteringMixin
 from awb_common.store.workspaces import WorkspaceMixin
 
 
@@ -27,6 +28,7 @@ class Store(
     WorkspaceMixin,
     SessionMixin,
     UsageMixin,
+    UsageMeteringMixin,
     ComplianceMixin,
     UsageCompactionMixin,
     PlatformSettingMixin,

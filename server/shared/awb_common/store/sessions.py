@@ -13,6 +13,7 @@ from awb_common.store.models import (
     OperatorRow,
     SessionRow,
     TurnRow,
+    UsageBindingRow,
     UsageDailyRow,
     UsageSessionDayRow,
     UsageTurnGroupDayRow,
@@ -220,6 +221,7 @@ class SessionMixin:
             hits = s.execute(
                 delete(ComplianceHitRow).where(ComplianceHitRow.operator_id == operator.id)
             ).rowcount
+            s.execute(delete(UsageBindingRow).where(UsageBindingRow.operator_id == operator.id))
             sessions = 0
             if session_ids:
                 sessions = s.execute(

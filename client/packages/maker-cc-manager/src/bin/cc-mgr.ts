@@ -453,6 +453,9 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
   const registry = new SessionRegistry({
     sdkQueryFactory,
     ccMgrSocketPath: socketPath,
+    // AWB 托管(--no-strip-env)才记账:记账文件和 socket 同在 operator 的 state 目录,
+    // Server 节点定时导入。SSH 远端的 daemon 没人读,不写。
+    ...(noStripEnv ? { usageLedgerPath: path.join(path.dirname(socketPath), 'usage-ledger.ndjson') } : {}),
     onApprovalRequest: async (sessionId: string, params: ApprovalRequestParams): Promise<ApprovalRequestResult> => {
       let ctx = getAttachedClientCtx?.(sessionId);
       if (!ctx) {

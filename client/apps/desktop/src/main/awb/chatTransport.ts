@@ -24,7 +24,9 @@ const log = createLogger('awb/chat-transport');
 
 /**
  * Durable desktop → AWB Server session binding.
- * Stored in local sessions.sdkSessionId as `awb:<serverSessionId>`.
+ * Stored in local sessions.awb_session_id. sessions.sdkSessionId 里的 `awb:<serverSessionId>`
+ * 标记是旧版只存那一列时的写法(迁移 0112 已搬到新列),读侧仍认它兜底;那一列还会被
+ * 引擎会话号覆盖,不能当绑定的真源。
  */
 const AWB_SDK_SESSION_PREFIX = 'awb:';
 
@@ -62,6 +64,7 @@ async function readDesktopAwbBinding(desktopSessionId: string): Promise<{
     const rows = await getDbClient()
       .drizzle.select({
         sdkSessionId: sessions.sdkSessionId,
+        awbSessionId: sessions.awbSessionId,
         workingDir: sessions.workingDir,
         remoteHostId: sessions.remoteHostId,
       })
@@ -73,9 +76,10 @@ async function readDesktopAwbBinding(desktopSessionId: string): Promise<{
       typeof row?.sdkSessionId === 'string' && row.sdkSessionId.trim()
         ? row.sdkSessionId.trim()
         : null;
+    const bound = typeof row?.awbSessionId === 'string' ? row.awbSessionId.trim() : '';
     return {
       sdkSessionId,
-      awbSessionId: decodeAwbSdkSessionId(sdkSessionId),
+      awbSessionId: bound || decodeAwbSdkSessionId(sdkSessionId),
       workingDir: typeof row?.workingDir === 'string' ? row.workingDir : null,
       remoteHostId: typeof row?.remoteHostId === 'string' ? row.remoteHostId : null,
     };
@@ -134,7 +138,7 @@ async function persistDesktopAwbBinding(
     // 推了侧栏「最近聊天时间」就会跳到「刚刚」。
     await getDbClient()
       .drizzle.update(sessions)
-      .set({ sdkSessionId: encoded })
+      .set({ sdkSessionId: encoded, awbSessionId })
       .where(eq(sessions.id, desktopSessionId));
     broadcastSessionPatched(desktopSessionId, { sdkSessionId: encoded });
   } catch (err) {
@@ -248,7 +252,7 @@ export type AwbSessionEngine = 'claude' | 'codex';
  *
  * Continuity contract:
  * 1. process map
- * 2. local DB sdkSessionId (`awb:<id>`) + Server session_get
+ * 2. local DB awb_session_id(旧数据兜底读 sdkSessionId 的 `awb:<id>`)+ Server session_get
  * 3. only then session_create (and persist the binding)
  *
  * `engine` 只在第 3 步(真正新建)生效,但每个调用方都必须给:Server 的

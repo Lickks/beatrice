@@ -45,6 +45,11 @@ export const sessions = sqliteTable(
       .notNull()
       .default('active'),
     sdkSessionId: text('sdk_session_id'),
+    /**
+     * AWB / ssh:// 会话绑定的 Server 会话号(`sess_*`)。单独一列:sdk_session_id 还要存
+     * 引擎自己的会话号,绑定写在那一列会被覆盖,桌面重启后就给同一个会话新建 Server 会话。
+     */
+    awbSessionId: text('awb_session_id'),
     totalTokenUsage: integer('total_token_usage').notNull().default(0),
     totalCostUsd: real('total_cost_usd').notNull().default(0),
     /** 新版区域金额；legacy total_cost_usd 仍保留为历史 USD 事实。 */

@@ -156,6 +156,13 @@ export class DesktopSessionStorage implements SessionStorage {
       if (!preserveAwbBinding) {
         updateFields.sdkSessionId = patch.sdkSessionId;
       }
+      // 引擎会话号一出来就登记给 Server(两个引擎都走这里):之后这条会话由 Server
+      // 按调用记账,桌面中途关掉、重启也不丢。
+      if (current && isAwbBackedSession(current.workDir, current.remoteHostId)) {
+        void import('../awb/usageReport.js')
+          .then(({ bindAwbUsageSession }) => bindAwbUsageSession(id, nextId))
+          .catch(() => undefined);
+      }
     }
     // DB 的 status 列 ('active'|'archived'|'deleted') 是产品归档语义, 走 IPC local-db:sessions:update,
     // 不在这里写 —— maker-core 接口已经移除了 status 字段。

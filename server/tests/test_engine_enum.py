@@ -239,6 +239,9 @@ class _StubStore:
     def get_session(self, _operator: Operator, session_id: str) -> dict[str, object] | None:
         return next((r for r in self.rows if r["id"] == session_id), None)
 
+    def session_is_metered(self, _operator_id: str, _session_id: str) -> bool:
+        return False
+
     def record_usage(self, _operator: Operator, **kwargs: object) -> dict[str, object]:
         # 忠实模拟 Store.record_usage 的鉴权契约（真实拒绝逻辑在
         # test_usage_session_binding 用真 store 验）：用户轮缺 session_id、或绑不到

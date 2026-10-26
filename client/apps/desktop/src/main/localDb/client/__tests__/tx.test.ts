@@ -24,6 +24,7 @@ CREATE TABLE sessions (
   working_dir TEXT,
   model TEXT NOT NULL DEFAULT 'claude-sonnet-4-6',
   scheduled_model_baseline TEXT,
+  awb_session_id TEXT,
   provider_id TEXT,
   effort TEXT NOT NULL DEFAULT 'high',
   permission_mode TEXT NOT NULL DEFAULT 'ask',
