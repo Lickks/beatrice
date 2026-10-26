@@ -73,13 +73,14 @@ from awb_cp.team.statuses import BUILTIN_CATEGORY, CATEGORY_CLOSED, CATEGORY_DON
 #: 写任务时能给的字段（``origin_*`` 只给内部调用方：自动化、快速创建）
 ISSUE_FIELDS = (
     "title", "description", "status", "priority", "assignee_type", "assignee_id", "parent_id", "stage",
-    "project_id", "start_date", "due_date", "position", "label_ids", "properties", "attachment_ids",
+    "project_id", "start_date", "due_date", "position", "label_ids", "properties", "attachment_ids", "goal_id",
 )
 INTERNAL_FIELDS = ("origin_type", "origin_id")
 #: issue.updated 的 prev 快照里的列（外加 labels）
 TRACKED = (
     "title", "description", "status", "priority", "assignee_type", "assignee_id", "parent_id", "stage",
     "project_id", "start_date", "due_date", "position", "properties_json", "metadata_json", "duplicate_of_issue_id",
+    "goal_id",
 )
 PROPERTY_TYPES = ("text", "number", "select", "multi_select", "date", "checkbox", "url", "actor", "multi_actor")
 MAX_ACTIVE_PROPERTIES = 20
@@ -161,6 +162,7 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
         labels[issue_id].append(label_view(label))
     originals = {o.id: o for o in session.scalars(select(tm.TeamIssue).where(
         tm.TeamIssue.id.in_({live_duplicate_of(i) for i in issues} - {None})))}
+    goals = _goal_refs(session, issues)
     spaces: dict[str, tuple[str, dict[str, tm.TeamStatus]]] = {}
     out = []
     for issue in issues:
@@ -198,6 +200,8 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
             "origin_id": issue.origin_id,
             "revision": int(issue.revision),
             "pr_auto_complete_disabled": bool(issue.pr_auto_complete_disabled),
+            "goal_id": issue.goal_id,
+            "goal": goals.get(issue.goal_id or ""),
             "duplicate_of_issue_id": original.id if original else None,
             "duplicate_of": {"id": original.id, "identifier": f"{prefix}-{original.number}", "title": original.title,
                              "status": original.status} if original else None,
@@ -207,6 +211,15 @@ def issue_views(session: Session, issues: list[tm.TeamIssue]) -> list[dict[str, 
             "updated_at": issue.updated_at,
         })
     return out
+
+
+def _goal_refs(session: Session, issues: list[tm.TeamIssue]) -> dict[str, dict[str, Any]]:
+    """第 32 项：任务视图里的 ``goal: {id, title, status}``。"""
+    ids = {i.goal_id for i in issues if i.goal_id}
+    if not ids:
+        return {}
+    return {gid: {"id": gid, "title": title, "status": status} for gid, title, status in session.execute(
+        select(tm.TeamGoal.id, tm.TeamGoal.title, tm.TeamGoal.status).where(tm.TeamGoal.id.in_(ids)))}
 
 
 def live_duplicate_of(issue: tm.TeamIssue) -> str | None:
@@ -597,7 +610,7 @@ def _record_changes(session: Session, issue: tm.TeamIssue, prev: dict[str, Any],
         changes = changes - {"status"}  # 重复动态已经说了状态去向，不再记 status_changed
     simple = (("status", "status_changed"), ("priority", "priority_changed"), ("title", "title_changed"),
               ("start_date", "start_date_changed"), ("due_date", "due_date_changed"),
-              ("project_id", "project_changed"), ("parent_id", "parent_changed"))
+              ("project_id", "project_changed"), ("parent_id", "parent_changed"), ("goal_id", "goal_changed"))
     for field, action in simple:
         if field in changes:
             rec(action, {"from": prev[field], "to": getattr(issue, field)})
@@ -680,6 +693,15 @@ def _workflow_hook(session: Session, ctx: TeamContext, issue: tm.TeamIssue, f: d
         workflows.prepare_issue_write(session, issue, f, **kw)
 
 
+def _goal_hook(session: Session, ctx: TeamContext, issue: tm.TeamIssue, f: dict[str, Any], **kw: Any) -> bool:
+    """第 32 项目标：从 ``f`` 取走 ``goal_id``、定下任务所属目标（显式 → 父任务 → 数字员工的目标运行），返回是否变了。"""
+    goals = ctx.services.get("goals")
+    if goals is None:
+        f.pop("goal_id", None)
+        return False
+    return goals.attach_issue_goal(session, issue, f, **kw)
+
+
 def create_issue(
     session: Session, ctx: TeamContext, *, space_id: str, actor_type: str, actor_id: str, fields: dict[str, Any],
     run_id: str | None = None, suppress_run: bool = False, outcomes: list[Any] | None = None,
@@ -705,6 +727,7 @@ def create_issue(
     )
     _workflow_hook(session, ctx, issue, f, is_create=True, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
     labels, attachments = f.pop("label_ids", None), f.pop("attachment_ids", None)
+    _goal_hook(session, ctx, issue, f, is_create=True, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
     _apply_fields(session, issue, f, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
     if f.get("position") is None:
         issue.position = _top_position(session, space_id, issue.status)
@@ -811,7 +834,11 @@ def update_issue(
                    stop_previous_assignee_runs=stop_previous_assignee_runs)
     labels, attachments = f.pop("label_ids", None), f.pop("attachment_ids", None)
     prev = _snapshot(session, issue)
+    goal_changed = _goal_hook(session, ctx, issue, f, is_create=False, actor_type=actor_type, actor_id=actor_id,
+                              run_id=run_id)
     changes = _apply_fields(session, issue, f, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
+    if goal_changed:
+        changes.add("goal_id")
     if duplicate_of and issue.status == "cancelled" and issue.duplicate_of_issue_id != duplicate_of:
         issue.duplicate_of_issue_id = duplicate_of
         changes.add("duplicate_of_issue_id")
@@ -963,6 +990,7 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     - ``creator``：``member:<id>,employee:<id>``
     - ``project``：项目 id 列表，含 ``none``；``label``：标签 id 列表（有任一即算）
     - ``parent_id``：父任务 id，``none`` = 只要顶层
+    - ``goal_id``：所属目标 id 列表，含 ``none``
     - ``q``：标题（各词都包含）或编号（``12`` / ``#12`` / ``ABC-12``）
     - ``property``：可重复，``<属性 id>:<值>``；同一属性多值 OR、不同属性 AND；值 ``__none__`` = 没填
       （照 Multica：select 比 option id，multi_select 含任一即算，checkbox 比 ``true``/``false``，数字按数值比）
@@ -1010,6 +1038,12 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
         conds.append(or_(*ors))
     if v := _csv(params.get("label")):
         conds.append(I.id.in_(select(tm.TeamIssueLabel.issue_id).where(tm.TeamIssueLabel.label_id.in_(v))))
+    goal_ids = _csv(params.get("goal_id"))
+    if goal_ids:
+        ors = [I.goal_id.in_([g for g in goal_ids if g != "none"])]
+        if "none" in goal_ids:
+            ors.append(I.goal_id.is_(None))
+        conds.append(or_(*ors))
     parent = params.get("parent_id")
     if parent == "none":
         conds.append(I.parent_id.is_(None))
