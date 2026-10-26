@@ -121,7 +121,8 @@
     "env": "Environment",
     "ssh": "SSH hosts",
     "settings": "Settings",
-    "runs": "Runs"
+    "runs": "Runs",
+    "history": "Change history"
   },
   "detail": {
     "back": "Back to digital employees",
@@ -241,5 +242,42 @@
     "team_employee_env_reserved": "This variable is set by the system and cannot be overridden.",
     "team_skill_not_found": "A selected skill is no longer in this team space. Refresh and pick again.",
     "team_employee_not_found": "This digital employee does not exist, or you cannot see it."
+  },
+  "revisions": {
+    "hint": "Who changed which setting and when, newest first. Environment variable and MCP values are never shown, only their names.",
+    "empty": "No configuration changes yet.",
+    "loadMore": "Load more",
+    "system": "System",
+    "byEmployee": "Changed by a digital employee via tool",
+    "changed": "changed {{field}}",
+    "envRead": "read the environment variable values",
+    "keys": "Variables",
+    "added": "Added",
+    "removed": "Removed",
+    "modified": "Changed",
+    "showDiff": "Show line-by-line diff",
+    "hideDiff": "Hide diff",
+    "openRun": "Execution log",
+    "skillOff": "(off)",
+    "fields": {
+      "name": "Name",
+      "description": "Description",
+      "instructions": "Instructions",
+      "starters": "Chat starters",
+      "engine": "Engine",
+      "model": "Model",
+      "effort": "Reasoning effort",
+      "memory_enabled": "Memory",
+      "max_concurrent": "Concurrency limit",
+      "custom_args": "Custom arguments",
+      "mcp_config": "MCP",
+      "access": "Who can use",
+      "access_members": "Selected members",
+      "owner": "Owner",
+      "custom_env": "Environment variables",
+      "skills": "Skills",
+      "runtime_skills": "Disabled workspace skills"
+    },
+    "unset": "(not set)"
   }
 }

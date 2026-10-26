@@ -121,7 +121,8 @@
     "env": "環境變量",
     "ssh": "SSH 主機",
     "settings": "設置",
-    "runs": "執行"
+    "runs": "執行",
+    "history": "改動記錄"
   },
   "detail": {
     "back": "返回數字員工",
@@ -241,5 +242,42 @@
     "team_employee_env_reserved": "這個環境變數由系統設定，不能覆蓋。",
     "team_skill_not_found": "勾選的 Skill 已經不在團隊空間裡了，重新整理後再選。",
     "team_employee_not_found": "這名數位員工不存在，或你看不到它。"
+  },
+  "revisions": {
+    "hint": "誰在什麼時候改了哪項設定，新的在上。環境變數和 MCP 從不顯示值，只顯示名字。",
+    "empty": "還沒有設定改動。",
+    "loadMore": "載入更多",
+    "system": "系統",
+    "byEmployee": "數位員工經工具修改",
+    "changed": "修改了{{field}}",
+    "envRead": "讀取了環境變數的值",
+    "keys": "變數",
+    "added": "加了",
+    "removed": "刪了",
+    "modified": "改了",
+    "showDiff": "展開逐行差異",
+    "hideDiff": "收起差異",
+    "openRun": "執行記錄",
+    "skillOff": "（已停用）",
+    "fields": {
+      "name": "名稱",
+      "description": "描述",
+      "instructions": "指令",
+      "starters": "對話開場建議",
+      "engine": "引擎",
+      "model": "模型",
+      "effort": "思考強度",
+      "memory_enabled": "記憶",
+      "max_concurrent": "並發上限",
+      "custom_args": "自訂參數",
+      "mcp_config": "MCP",
+      "access": "誰能用",
+      "access_members": "指定成員名單",
+      "owner": "擁有者",
+      "custom_env": "環境變數",
+      "skills": "Skills",
+      "runtime_skills": "停用的工位 Skill"
+    },
+    "unset": "（未設定）"
   }
 }

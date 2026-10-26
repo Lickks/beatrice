@@ -644,6 +644,45 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect(screen.getByRole('tab', { name: 'tabs.skills' }).getAttribute('aria-selected')).toBe('true');
   });
 
+  it('change history: who changed what, tool changes link to the run, env reads stand out, long text expands to a diff', async () => {
+    const base = { space_id: 's1', employee_id: 'e1', users: {}, run_id: null, run: null, action: 'update' };
+    routes({
+      '/team/v1/employees/e1/revisions': {
+        has_more: false,
+        next_cursor: null,
+        revisions: [
+          { ...base, id: 'v3', actor_type: 'member', actor_id: 'u1', actor_name: 'Alice', action: 'env_read', field: 'custom_env',
+            old: null, new: { keys: ['GITLAB_TOKEN'] }, created_at: '2026-10-26T03:00:00Z' },
+          { ...base, id: 'v2', actor_type: 'employee', actor_id: 'e2', actor_name: 'Helper', field: 'instructions', old: 'a\nb', new: 'a\nc',
+            run_id: 'r9', run: { id: 'r9', kind: 'issue', issue_id: 'i1', chat_id: null, issue_identifier: 'UX-9', issue_title: '调指令' },
+            created_at: '2026-10-26T02:00:00Z' },
+          { ...base, id: 'v1', actor_type: 'member', actor_id: 'u1', actor_name: 'Alice', field: 'model', old: 'm1', new: 'm2',
+            created_at: '2026-10-26T01:00:00Z' },
+        ],
+      },
+      '/team/v1/runs/r9': { id: 'r9' },
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.history' }));
+    const env = await screen.findByText('revisions.envRead');
+    expect(env.closest('[data-revision-action="env_read"]')?.textContent).toContain('GITLAB_TOKEN');
+    const model = document.querySelector('[data-revision-field="model"]') as HTMLElement;
+    expect(model.textContent).toContain('m1');
+    expect(model.textContent).toContain('m2');
+    const ins = document.querySelector('[data-revision-field="instructions"]') as HTMLElement;
+    expect(within(ins).getByText('revisions.byEmployee')).toBeTruthy();
+    fireEvent.click(within(ins).getByText('revisions.showDiff'));
+    expect([...ins.querySelectorAll('[data-diff]')].map((n) => n.getAttribute('data-diff'))).toEqual(['same', 'del', 'add']);
+    fireEvent.click(within(ins).getByText('revisions.openRun'));
+    expect((await screen.findByRole('dialog', { name: 'transcript' })).textContent).toBe('r9');
+    fireEvent.click(within(ins).getByText('UX-9 调指令'));
+    expect(await screen.findByText('issue-page')).toBeTruthy();
+  });
+
   it('asks before leaving instructions with unsaved changes; the main button keeps editing', async () => {
     routes({
       '/team/v1/employees/e1': emp({ instructions: '第一行' }),

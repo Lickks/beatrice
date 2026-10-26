@@ -1,7 +1,7 @@
 /**
  * 数字员工详情（照 Multica agent-detail-page）：标题区左边头像、名字 + 带底色的工作状态（运行中 n / 并发上限）、描述、
  * 元信息一行（引擎 · 模型 · 谁能用 · 所有者 · 更新时间），右边「对话」+ 实心「分配任务」+「⋯」（编辑 / 复制 / 转交所有者 / 归档）；
- * 页签（概览、运行、指令、Skills 与 MCP、环境变量、SSH 主机、设置）同一个最大宽度；右侧属性栏只放标题区没有的字段、可以收起，
+ * 页签（概览、运行、指令、Skills 与 MCP、环境变量、SSH 主机、设置、改动记录）同一个最大宽度；右侧属性栏只放标题区没有的字段、可以收起，
  * 下面照 Multica Agent 卡列出挂了几个 Skill、叫什么，点了去「Skills 与 MCP」页签。
  * 已归档时标题区下面一条横幅说明归档意味着什么，右侧「恢复」。
  * 指令、MCP、设置有没保存的修改时，切页签或离开页面先问：主按钮（Ctrl+Enter）是「继续编辑」，「放弃修改」是次要按钮。按 can_manage 控制可编辑。
@@ -24,6 +24,7 @@ import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { AccessBadge, EmployeeMenu, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
+import { RevisionsTab } from '../employees/EmployeeRevisions';
 import { RunsOverview, RunsTab } from '../employees/EmployeeRuns';
 import { EnvTab, InstructionsTab, McpCard, SettingsTab, SshTab, StartersCard, TAB_BODY, type DetailTab } from '../employees/EmployeeTabs';
 import { ENGINE_LABEL, employeeApi, workloadOf, type EmployeeRun, type SpaceMember, type TeamEmployee } from '../employees/types';
@@ -142,7 +143,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const manage = Boolean(employee.can_manage);
   const archived = Boolean(employee.archived_at);
   const invocable = Boolean(employee.can_invoke) && !archived;
-  const tabs: DetailTab[] = ['overview', 'runs', 'instructions', 'skills', ...(manage ? (['env', 'ssh'] as DetailTab[]) : []), 'settings'];
+  const tabs: DetailTab[] = ['overview', 'runs', 'instructions', 'skills', ...(manage ? (['env', 'ssh'] as DetailTab[]) : []), 'settings', 'history'];
   const updated = new Date(employee.updated_at);
 
   return (
@@ -278,6 +279,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           )}
           {tab === 'env' && manage && <EnvTab employee={employee} />}
           {tab === 'ssh' && manage && <SshTab employee={employee} />}
+          {tab === 'history' && <RevisionsTab employeeId={employee.id} spaceId={spaceId} />}
           {tab === 'settings' && <SettingsTab employee={employee} members={members} onSaved={setEmployee} onDirtyChange={setDirty} />}
         </div>
       </div>

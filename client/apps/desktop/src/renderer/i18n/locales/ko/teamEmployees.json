@@ -121,7 +121,8 @@
     "env": "Environment",
     "ssh": "SSH hosts",
     "settings": "Settings",
-    "runs": "Runs"
+    "runs": "Runs",
+    "history": "Change history"
   },
   "detail": {
     "back": "Back to digital employees",
@@ -241,5 +242,42 @@
     "team_employee_env_reserved": "이 변수는 시스템이 설정하므로 덮어쓸 수 없습니다.",
     "team_skill_not_found": "고른 skill이 더 이상 팀 스페이스에 없습니다. 새로고침 후 다시 고르세요.",
     "team_employee_not_found": "이 디지털 직원이 없거나 볼 권한이 없습니다."
+  },
+  "revisions": {
+    "hint": "Who changed which setting and when, newest first. Environment variable and MCP values are never shown, only their names.",
+    "empty": "No configuration changes yet.",
+    "loadMore": "Load more",
+    "system": "System",
+    "byEmployee": "Changed by a digital employee via tool",
+    "changed": "changed {{field}}",
+    "envRead": "read the environment variable values",
+    "keys": "Variables",
+    "added": "Added",
+    "removed": "Removed",
+    "modified": "Changed",
+    "showDiff": "Show line-by-line diff",
+    "hideDiff": "Hide diff",
+    "openRun": "Execution log",
+    "skillOff": "(off)",
+    "fields": {
+      "name": "Name",
+      "description": "Description",
+      "instructions": "Instructions",
+      "starters": "Chat starters",
+      "engine": "Engine",
+      "model": "Model",
+      "effort": "Reasoning effort",
+      "memory_enabled": "Memory",
+      "max_concurrent": "Concurrency limit",
+      "custom_args": "Custom arguments",
+      "mcp_config": "MCP",
+      "access": "Who can use",
+      "access_members": "Selected members",
+      "owner": "Owner",
+      "custom_env": "Environment variables",
+      "skills": "Skills",
+      "runtime_skills": "Disabled workspace skills"
+    },
+    "unset": "(not set)"
   }
 }

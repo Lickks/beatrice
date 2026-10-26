@@ -121,7 +121,8 @@
     "env": "Environment",
     "ssh": "SSH hosts",
     "settings": "Settings",
-    "runs": "Runs"
+    "runs": "Runs",
+    "history": "Change history"
   },
   "detail": {
     "back": "Back to digital employees",
@@ -241,5 +242,42 @@
     "team_employee_env_reserved": "この変数はシステムが設定するため上書きできません。",
     "team_skill_not_found": "選んだ skill はもうチームスペースにありません。再読み込みして選び直してください。",
     "team_employee_not_found": "このデジタル社員は存在しないか、表示する権限がありません。"
+  },
+  "revisions": {
+    "hint": "Who changed which setting and when, newest first. Environment variable and MCP values are never shown, only their names.",
+    "empty": "No configuration changes yet.",
+    "loadMore": "Load more",
+    "system": "System",
+    "byEmployee": "Changed by a digital employee via tool",
+    "changed": "changed {{field}}",
+    "envRead": "read the environment variable values",
+    "keys": "Variables",
+    "added": "Added",
+    "removed": "Removed",
+    "modified": "Changed",
+    "showDiff": "Show line-by-line diff",
+    "hideDiff": "Hide diff",
+    "openRun": "Execution log",
+    "skillOff": "(off)",
+    "fields": {
+      "name": "Name",
+      "description": "Description",
+      "instructions": "Instructions",
+      "starters": "Chat starters",
+      "engine": "Engine",
+      "model": "Model",
+      "effort": "Reasoning effort",
+      "memory_enabled": "Memory",
+      "max_concurrent": "Concurrency limit",
+      "custom_args": "Custom arguments",
+      "mcp_config": "MCP",
+      "access": "Who can use",
+      "access_members": "Selected members",
+      "owner": "Owner",
+      "custom_env": "Environment variables",
+      "skills": "Skills",
+      "runtime_skills": "Disabled workspace skills"
+    },
+    "unset": "(not set)"
   }
 }
