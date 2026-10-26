@@ -114,6 +114,9 @@ export function ErrorTailErrorBanner({
   onDiagnose,
   errorReason,
   onSilentStopContinue,
+  awbQuotaResumeAt,
+  onAwbQuotaContinueNow,
+  onAwbQuotaCancelAutoResume,
   className,
   style,
 }: {
@@ -141,6 +144,10 @@ export function ErrorTailErrorBanner({
   onDiagnose?: (error: ErrorDiagnosisSource) => void;
   errorReason?: string | null;
   onSilentStopContinue?: () => void;
+  /** 语义与 ErrorBanner 同名 prop 一致(Beatrice 额度横幅)。 */
+  awbQuotaResumeAt?: number | null;
+  onAwbQuotaContinueNow?: () => void;
+  onAwbQuotaCancelAutoResume?: () => void;
   className?: string;
   style?: React.CSSProperties;
 }) {
@@ -158,6 +165,9 @@ export function ErrorTailErrorBanner({
       onCancel={onDismiss}
       dismissOnEscape={dismissOnEscape}
       onSilentStopContinue={onSilentStopContinue}
+      awbQuotaResumeAt={awbQuotaResumeAt}
+      onAwbQuotaContinueNow={onAwbQuotaContinueNow}
+      onAwbQuotaCancelAutoResume={onAwbQuotaCancelAutoResume}
       usageLimitRecovery={usageLimitRecovery}
       agentKind={agentKind}
       remoteHostId={remoteHostId}

@@ -1034,6 +1034,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       confirmName: string;
     }): Promise<{ deleted: true; name: string }> =>
       ipcRenderer.invoke('awb:workspace-delete', params),
+    /** 取消本会话排着的 Beatrice 额度自动续跑(横幅「取消自动继续」/「立即继续」)。 */
+    cancelQuotaAutoResume: (sessionId: string): Promise<void> =>
+      ipcRenderer.invoke('awb:quota-auto-resume-cancel', sessionId),
     /**
      * Import local directory contents into a new AWB workspace (root-level files).
      * Used by "新建项目" product path: pick folder → upload → open awb://name session.

@@ -22,7 +22,9 @@ import { buildContinuationDirective, buildFirstTurnDirective } from './directive
 import { agentHandoffPending } from '../maker-ipc/agentHandoffPendingSingleton';
 import { onUiSessionIntervention } from '../maker-ipc/uiContinuationSignal';
 import { prependHandoffToUserMessage } from '../maker-ipc/agentHandoff';
+import { isAwbQuotaStopData } from '../../shared/awbQuotaError';
 import {
+  AWB_QUOTA_LAST_REASON,
   MAX_CONSECUTIVE_OVERLOAD_TURNS,
   OVERLOAD_LAST_REASON,
   OVERLOAD_RESUME_DELAY_MS,
@@ -1197,6 +1199,28 @@ export class GoalController {
     }
   }
 
+  /** 有没有「因 Beatrice 额度」挂起的目标(quotaAutoResume 据此决定要不要轮询)。 */
+  async hasAwbQuotaLimitedGoals(): Promise<boolean> {
+    if (this.disposed || this.disposing) return false;
+    const limited = await this.deps.storage.listUsageLimited();
+    return limited.some((g) => g.lastReason === AWB_QUOTA_LAST_REASON);
+  }
+
+  /**
+   * quotaAutoResume 轮询发现 Beatrice 额度恢复:续「因 Beatrice 额度」挂起的目标。
+   * 订阅限流 / 过载挂起的目标(lastReason 不同)不碰,仍等它们自己的重置时刻。
+   * 走和到点自动续同一条路(落「用量已恢复」提示 + auto resume)。
+   */
+  async resumeAwbQuotaLimitedGoals(): Promise<void> {
+    if (this.disposed || this.disposing) return;
+    const limited = await this.deps.storage.listUsageLimited();
+    for (const goal of limited) {
+      if (goal.lastReason !== AWB_QUOTA_LAST_REASON) continue;
+      this.cancelUsageResume(goal.sessionId);
+      await this.autoResumeFromUsageLimit(goal.sessionId);
+    }
+  }
+
   /** GET_GOAL_STATUS:返回当前状态扁平 payload(无 goal 返回 null)。 */
   async getStatus(sessionId: string): Promise<GoalStatusPayload | null> {
     if (this.disposed || this.disposing) return null;
@@ -1772,10 +1796,17 @@ export class GoalController {
     let usageResetAt: number | null = null;
     const reportedResetAt =
       outcome.errorKind === 'usage_limit' ? readTurnUsageResetAt(event.data) : null;
+    // Beatrice 账号额度叫停(不是订阅限流):重置时刻只认 Server 给的,账号快照是订阅的、
+    // 不查;拿不到就留 null,由 quotaAutoResume 轮询节点发现恢复后续。
+    const awbQuotaStop = status === 'usageLimited' && errored && isAwbQuotaStopData(event.data);
     // 过载改判:上游没容量与账号限流是两种恢复时机。这里用固定短窗口,不去查
     // getAccountLimit——账号并没有被限流,那个接口不会给出可用的 resetAt,查了只会
     // 让目标停在 usageLimited 等人手动 resume。
-    if (status === 'usageLimited' && outcome.errorKind === 'overload') {
+    if (awbQuotaStop) {
+      lastReason = AWB_QUOTA_LAST_REASON;
+      usageResetAt = reportedResetAt;
+      shouldFire = false;
+    } else if (status === 'usageLimited' && outcome.errorKind === 'overload') {
       usageResetAt = this.now() + OVERLOAD_RESUME_DELAY_MS;
       shouldFire = false;
     } else if (status === 'usageLimited' && reportedResetAt != null) {

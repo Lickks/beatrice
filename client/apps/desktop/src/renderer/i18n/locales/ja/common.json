@@ -6539,7 +6539,13 @@
       "diagnosePrompt": "このエラーを診断して、原因と解決方法を教えてください。\n\nエラーが起きたセッション：{{sessionUrl}}\nエラー表示：{{message}}\nエラー詳細：\n{{details}}\n\nBeatrice 自体の問題だと分かった場合は教えてください。beatrice_issue で Beatrice チームにフィードバックを送るかどうかは私が選びます。",
       "modelAccessDenied": "接続先のアカウントにはこのモデルへのアクセス権限がありません。別のモデルに切り替えるか、プロバイダーにアクセス権限を確認してください",
       "silentStopContinue": "続行",
-      "silentStopContinueTitle": "現在のタスクを続行"
+      "silentStopContinueTitle": "現在のタスクを続行",
+      "awbQuotaAutoResumeAt": "{{resetAt}} のリセット後に自動で続行します",
+      "awbQuotaAutoResumeOnRecovery": "利用可能になり次第、自動で続行します",
+      "awbQuotaContinueNow": "今すぐ続行",
+      "awbQuotaContinueNowTitle": "自動続行を待たずに現在のタスクを続行",
+      "awbQuotaCancelAutoResume": "自動続行をキャンセル",
+      "awbQuotaCancelAutoResumeTitle": "利用可能になってもこのタスクを自動で続行しない"
     },
     "backgroundActivity": {
       "status": "バックグラウンドのサブタスクが実行中、モデル使用量を消費しています…",
@@ -6915,7 +6921,8 @@
         }
       },
       "autoResumeSeparator": {
-        "label": "接続が中断されたため、自動的に再開しました"
+        "label": "接続が中断されたため、自動的に再開しました",
+        "awbQuotaLabel": "利用上限が回復したため、自動的に続行しました"
       },
       "autoResumePending": {
         "label": "再接続中",

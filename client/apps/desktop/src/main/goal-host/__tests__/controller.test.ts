@@ -15,7 +15,7 @@ import {
   type GoalCounters,
 } from '../controller';
 import { buildContinuationDirective, buildFirstTurnDirective } from '../directive';
-import { MAX_CONSECUTIVE_OVERLOAD_TURNS } from '../usageLimit';
+import { AWB_QUOTA_LAST_REASON, MAX_CONSECUTIVE_OVERLOAD_TURNS } from '../usageLimit';
 import { publishUiSessionIntervention, resetUiContinuationListenersForTest } from '../../maker-ipc/uiContinuationSignal';
 import type {
   AccountLimitInfo,
@@ -3549,6 +3549,74 @@ describe('GoalController', () => {
     expect(st?.status).toBe('usageLimited');
     expect(st?.usageResetAt).toBe(7_201_000);
     expect(h.session.sends).toHaveLength(1);
+  });
+
+  // ── Beatrice 账号额度(与订阅限流严格分开)──
+  const awbQuotaStop = (extra: Record<string, unknown> = {}) => ({
+    message: '本档 token 额度已用完（12,000 / 10,000），14:00 重置，请等待额度重置或联系管理员调整上限',
+    usageLimit: true,
+    reason: 'awb_quota_exceeded',
+    ...extra,
+  });
+
+  it.each([
+    ['claude-code', { sdkError: 'awb_quota_exceeded' }],
+    ['codex', {}],
+  ] as const)('awb quota (%s): usageLimited 标 Beatrice 额度,重置时刻只认 Server 给的', async (_engine, extra) => {
+    h.setAccountLimit({ limited: true, resetAtMs: 9_999_999 }); // 订阅快照不该被采用
+    await startGoal(h);
+    h.session.emitErrorTurn(awbQuotaStop({ ...extra, usageResetAt: 7_201_000 }));
+    await tick();
+    const st = await h.storage.get('s1');
+    expect(st?.status).toBe('usageLimited');
+    expect(st?.lastReason).toBe(AWB_QUOTA_LAST_REASON);
+    expect(st?.usageResetAt).toBe(7_201_000);
+    expect(h.session.sends).toHaveLength(1);
+  });
+
+  it('awb quota 没有 usageResetAt → usageResetAt 留空(不拿订阅快照补),等轮询续', async () => {
+    h.setAccountLimit({ limited: true, resetAtMs: 3_601_000 });
+    await startGoal(h);
+    h.session.emitErrorTurn(awbQuotaStop());
+    await tick();
+    const st = await h.storage.get('s1');
+    expect(st?.status).toBe('usageLimited');
+    expect(st?.lastReason).toBe(AWB_QUOTA_LAST_REASON);
+    expect(st?.usageResetAt).toBeNull();
+    expect(await h.controller.hasAwbQuotaLimitedGoals()).toBe(true);
+
+    await h.controller.resumeAwbQuotaLimitedGoals();
+    await tick();
+    expect((await h.storage.get('s1'))?.status).toBe('active');
+    expect(h.notices).toEqual([{ sessionId: 's1', kind: 'usage-resumed' }]);
+    expect(h.session.sends).toHaveLength(2);
+  });
+
+  it('订阅限流挂起的目标:Beatrice 额度轮询绝不提前续', async () => {
+    await h.storage.set(
+      seededGoal({ status: 'usageLimited', lastReason: 'usage limit reached', usageResetAt: 3_601_000 }),
+    );
+    expect(await h.controller.hasAwbQuotaLimitedGoals()).toBe(false);
+    await h.controller.resumeAwbQuotaLimitedGoals();
+    await tick();
+    expect((await h.storage.get('s1'))?.status).toBe('usageLimited');
+    expect(h.session.sends).toHaveLength(0);
+  });
+
+  it('两种都用完:Beatrice 恢复续上后撞订阅限流 → 交回订阅限流原逻辑', async () => {
+    h.setAccountLimit(null);
+    await startGoal(h);
+    h.session.emitErrorTurn(awbQuotaStop());
+    await tick();
+    await h.controller.resumeAwbQuotaLimitedGoals();
+    await tick();
+    h.session.emitErrorTurn({ sdkError: 'rate_limit', message: "You've hit your session limit", usageResetAt: 7_201_000 });
+    await tick();
+    const st = await h.storage.get('s1');
+    expect(st?.status).toBe('usageLimited');
+    expect(st?.lastReason).toBe('usage limit reached');
+    expect(st?.usageResetAt).toBe(7_201_000);
+    expect(await h.controller.hasAwbQuotaLimitedGoals()).toBe(false);
   });
 
   it('proactive: a would-be-continue turn flips to usageLimited when the account is limited', async () => {

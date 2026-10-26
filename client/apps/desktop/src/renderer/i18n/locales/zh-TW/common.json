@@ -6565,7 +6565,13 @@
       "diagnosePrompt": "請幫我診斷這個錯誤：找出原因，並告訴我怎麼解決。\n\n出錯任務：{{sessionUrl}}\n錯誤提示：{{message}}\n錯誤詳情：\n{{details}}\n\n如果確認是 Beatrice 本身的問題，請告訴我，我可以選擇透過 beatrice_issue 向 Beatrice 團隊提交回饋。",
       "modelAccessDenied": "目前上游帳號無權存取此模型。請切換模型，或向供應商確認模型存取權限",
       "silentStopContinue": "繼續",
-      "silentStopContinueTitle": "繼續當前任務"
+      "silentStopContinueTitle": "繼續當前任務",
+      "awbQuotaAutoResumeAt": "{{resetAt}} 重置後自動繼續",
+      "awbQuotaAutoResumeOnRecovery": "額度恢復後自動繼續",
+      "awbQuotaContinueNow": "立即繼續",
+      "awbQuotaContinueNowTitle": "現在就繼續當前任務，不等自動繼續",
+      "awbQuotaCancelAutoResume": "取消自動繼續",
+      "awbQuotaCancelAutoResumeTitle": "不再於額度恢復後自動繼續本任務"
     },
     "backgroundActivity": {
       "status": "後臺子任務執行中，模型用量仍在消耗…",
@@ -6941,7 +6947,8 @@
         }
       },
       "autoResumeSeparator": {
-        "label": "連線中斷，已自動繼續"
+        "label": "連線中斷，已自動繼續",
+        "awbQuotaLabel": "額度恢復，自動繼續"
       },
       "autoResumePending": {
         "label": "重新連線中",

@@ -132,6 +132,9 @@ export interface CcMeta {
    */
   autoResumeOutcome?: 'succeeded' | 'failed';
 
+  /** 自动续跑的来由:'awb-quota' = Beatrice 额度恢复后自动继续(分隔条换对应文案)。 */
+  autoResumeKind?: 'awb-quota';
+
   /**
    * Hook 来源元数据（IM 平台 + 用户干净原文 + 结构化 thread 上下文）。
    * hook session-runner 注入; renderer 据此渲染 Cindy 署名任务卡片
@@ -276,6 +279,11 @@ export interface Session {
    */
   activeTurnStartedAt?: number | null;
   lastTurnEndedAt?: number | null;
+  /**
+   * Beatrice 额度用完被叫停后排着的自动续跑时刻(unix ms)。null = 没排;
+   * 0 = 没有重置时刻,等额度恢复。见 main/awb/quotaAutoResume.ts。
+   */
+  awbQuotaResumeAt?: number | null;
   /**
    * worktree-parallel-sessions: 本 session 绑定的 git worktree 绝对路径（null = 无 worktree）。
    * 反范式快照——真 source of truth 是 main 进程 electron-store；DB 字段仅为 sidebar 一次性渲染优化。

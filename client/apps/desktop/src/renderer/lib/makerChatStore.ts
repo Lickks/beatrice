@@ -17059,6 +17059,7 @@ function mapServerMessages(serverMsgs: Message[]): ChatMessage[] {
                   ...(m.agentMeta.autoResumeOutcome
                     ? { outcome: m.agentMeta.autoResumeOutcome }
                     : {}),
+                  ...(m.agentMeta.autoResumeKind ? { kind: m.agentMeta.autoResumeKind } : {}),
                 },
               }
             : {}),
@@ -17082,6 +17083,7 @@ function mapServerMessages(serverMsgs: Message[]): ChatMessage[] {
           systemCardData: {
             ...(m.agentMeta.autoResumeInfo ?? {}),
             ...(m.agentMeta.autoResumeOutcome ? { outcome: m.agentMeta.autoResumeOutcome } : {}),
+            ...(m.agentMeta.autoResumeKind ? { kind: m.agentMeta.autoResumeKind } : {}),
           },
         };
       }

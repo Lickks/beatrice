@@ -523,6 +523,9 @@ import {
   registerModelVisibilitySyncIpc,
   registerMakerIpc as registerMakerCoreIpc,
   isSessionTurnPendingCompletion,
+  isSessionInTurn,
+  enqueueAwbQuotaAutoContinue,
+  resendAwbQuotaRejectedSend,
   stopOrcaIdleWatcher,
   setGoalClearObserver,
   setGoalDeferredResumeCancelObserver,
@@ -840,6 +843,7 @@ import {
 } from './maker-ipc/schedule.js';
 import { registerProjectAutomationIpc } from './maker-ipc/project-automation.js';
 import { startGoalController, getGoalController, resetGoalController, getGoalTeardownGeneration } from './goal-host/index.js';
+import { resetQuotaAutoResume, startQuotaAutoResume } from './awb/quotaAutoResume.js';
 import { startLearnHost, getLearnController, resetLearnController } from './learn-host/index.js';
 import { fetchHubSkillReference } from './learn-host/hubReference.js';
 import { registerLearnIpc, broadcastLearnEvent } from './learn-host/registerIpc.js';
@@ -995,6 +999,17 @@ async function attemptStartSchedulerOnce(): Promise<void> {
     });
   } catch (err) {
     console.error('[bootstrap-electron] startGoalController failed (non-fatal):', err);
+  }
+  // Beatrice 额度叫停后的自动续跑:紧跟 goal-host 启动(普通会话自己排,goal 交给它)。
+  try {
+    startQuotaAutoResume({
+      isSessionBusy: isSessionInTurn,
+      sendContinue: enqueueAwbQuotaAutoContinue,
+      resendRejected: resendAwbQuotaRejectedSend,
+      goals: getGoalController,
+    });
+  } catch (err) {
+    console.error('[bootstrap-electron] startQuotaAutoResume failed (non-fatal):', err);
   }
   // LearnController 同就绪点启动(maker + localDb 均 ready):内部幂等,
   // 启动时 resume 中断 run / 清理孤儿 staging。失败非致命。
@@ -1292,6 +1307,7 @@ async function teardownAuthAccountBoundary(reason: string): Promise<void> {
   // 所以第一个 await 之前先同步 dispose 掉 controller(detach listener + 清 timer),
   // 再把它排空——排空只结算旧 owner 的落盘,不会再起新的 turn。
   const goalDispose = resetGoalController();
+  resetQuotaAutoResume();
   // The boundary is already marked pending by every caller. New actions now
   // fail closed; drain an action that crossed the boundary before closing its DB.
   await waitForTurnChangeSetActions();

@@ -257,7 +257,10 @@ import { reviewChangeSetContentPaths } from '../reviewer/reviewEvidenceSafety.js
 import { enforceReviewCreateOptions } from '../reviewer/reviewSessionPolicy.js';
 import { reviewSourceIdentityMatches } from '../reviewer/reviewSourceIdentity.js';
 import { buildReviewSessionTitle } from '../reviewer/reviewSessionTitle.js';
-import { UI_ACTION_TRIGGER_PREFIX } from '@cindy/maker-shared/synthetic-trigger';
+import {
+  CONTINUE_AFTER_ERROR_PROMPT,
+  UI_ACTION_TRIGGER_PREFIX,
+} from '@cindy/maker-shared/synthetic-trigger';
 import { buildReviewFollowUpMessage, buildReviewInputSummary } from '../reviewer/reviewFollowUp.js';
 import {
   readReviewRunFromAgentMeta,
@@ -684,6 +687,11 @@ import { reconcileSessionModel } from '../awb/reconcileSessionModel.js';
 import { publishSessionModelDowngraded } from '../awb/applyModelChoiceReconcile.js';
 import { clearAwbUsageTurnGroup, takeAwbUsageTurnGroup } from '../awb/usageTurnGroup.js';
 import { reportUnreportedUsage } from '../awb/unreportedUsageReport.js';
+import {
+  noteAwbQuotaEvent,
+  noteAwbQuotaSendRejected,
+  noteAwbQuotaTurnStarted,
+} from '../awb/quotaAutoResume.js';
 import { QueuedAttachmentOwnershipRegistry } from './queuedAttachmentOwnership.js';
 import { AGENT_ISLAND_DISPLAY_CONFIG } from '../agent-island/displayConfig.js';
 import {
@@ -1937,6 +1945,59 @@ type DispatchOrcaInterAgentMessage = (
 ) => Promise<DispatchOrcaInterAgentMessageResult>;
 
 let dispatchInterAgentMessageHolder: DispatchOrcaInterAgentMessage | null = null;
+let enqueueAwbQuotaContinueHolder: ((sessionId: string) => Promise<void>) | null = null;
+
+/**
+ * Beatrice 额度恢复后的自动「继续」(main/awb/quotaAutoResume)。和用户在横幅上点「继续」
+ * 同一条路:按会话落库配置拼队列项交给输入协调器,会话没活着时由发送事务 lazy-create;
+ * 落库带 autoResume 标记,界面渲染成「额度恢复,自动继续」分隔条而不是用户气泡。
+ */
+export async function enqueueAwbQuotaAutoContinue(sessionId: string): Promise<void> {
+  if (!enqueueAwbQuotaContinueHolder) throw new Error('maker IPC not registered');
+  await enqueueAwbQuotaContinueHolder(sessionId);
+}
+
+/**
+ * 发送时被 Beatrice 额度拒掉的那条消息,额度恢复后重发原文(和横幅上点重试同一条路:
+ * 输入协调器的 retryLastError)。协调器已经没有可重发的目标时返回 false。
+ */
+export async function resendAwbQuotaRejectedSend(sessionId: string): Promise<boolean> {
+  const coordinator = agentInputCoordinatorHolder;
+  if (!coordinator) return false;
+  const projection = coordinator.getProjection(sessionId);
+  if (!projection.recovery || !projection.errorRetryText) return false;
+  await coordinator.retryLastError(sessionId);
+  return true;
+}
+
+/** 每个会话最近一次已登记的「发送被额度拒」报错,输入投影反复推送时只登记一次。 */
+const awbQuotaRejectedSendErrors = new Map<string, string>();
+
+/**
+ * 发送时被 Beatrice 额度拒(报错带 Server 的 QUOTA_EXCEEDED 信封码),且协调器留着可重发
+ * 的原文 → 排一条「额度恢复后重发」。拿不到可重发的原文就不排(横幅也不出「立即继续」)。
+ */
+function trackAwbQuotaSendRejection(projection: {
+  sessionId: string;
+  error: string | null;
+  recovery: unknown;
+  errorRetryText: string | null;
+}): void {
+  const rejected =
+    projection.error &&
+    projection.recovery &&
+    projection.errorRetryText &&
+    /\bQUOTA_EXCEEDED\b/.test(projection.error)
+      ? projection.error
+      : null;
+  if (!rejected) {
+    awbQuotaRejectedSendErrors.delete(projection.sessionId);
+    return;
+  }
+  if (awbQuotaRejectedSendErrors.get(projection.sessionId) === rejected) return;
+  awbQuotaRejectedSendErrors.set(projection.sessionId, rejected);
+  noteAwbQuotaSendRejected(projection.sessionId);
+}
 
 export async function dispatchInterAgentMessage(
   params: DispatchOrcaInterAgentMessageParams,
@@ -4057,6 +4118,14 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         interruptedTurnAutoResumeGuard.noteAttemptEvent(session.id, event.turnAttemptToken);
       }
       let attributedEvent = event;
+      if (
+        event.type === 'error' &&
+        isTerminalTurnErrorEvent(event) &&
+        isAwbBackedSession(session.workDir, session.remoteHostId)
+      ) {
+        // Beatrice 额度叫停(两个引擎同一个 reason):没有 goal 的会话排自动续跑。
+        noteAwbQuotaEvent(session.id, event);
+      }
       if (event.type === 'error' && isTerminalTurnErrorEvent(event)) {
         const eventData =
           event.data && typeof event.data === 'object' && !Array.isArray(event.data)
@@ -4193,6 +4262,8 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           noteSubagentObservationTurnStarted(session.id);
           // silent-stop 守卫:新 turn 开始 → 清 pendingResume + 记录时刻(陈旧判定)。
           silentStopAutoResumeGuard.noteTurnStarted(session.id);
+          // 会话跑起来了(用户自己发了消息,或自动续跑本身):排着的额度续跑作废。
+          noteAwbQuotaTurnStarted(session.id);
           interruptedTurnAutoResumeGuard.noteTurnStarted(session.id, {
             // A tokenless status(true) can be a delayed tail from the failed turn. It
             // must not consume the pending token of the next scheduled auto-resume.
@@ -10632,6 +10703,19 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       return orcaInterAgentDispatcher.dispatchOrEnqueueOrcaInterAgentMessage(params);
     };
   dispatchInterAgentMessageHolder = dispatchOrEnqueueOrcaInterAgentMessage;
+  enqueueAwbQuotaContinueHolder = async (sessionId) => {
+    const meta = await maker.getSessionMeta(sessionId).catch(() => null);
+    if (!meta) throw new Error(`session ${sessionId} not found`);
+    const item = await buildSessionControlInputItem({
+      targetSessionId: sessionId,
+      message: CONTINUE_AFTER_ERROR_PROMPT,
+      persistedContent: CONTINUE_AFTER_ERROR_PROMPT,
+      clientId: createId(),
+      meta,
+    });
+    await inputCoordinator.ensureQueueRestored(sessionId).catch(() => undefined);
+    inputCoordinator.enqueue(sessionId, { ...item, autoResume: true, autoResumeKind: 'awb-quota' });
+  };
 
   // Agent 选择的排队行插话 / 排序(cindy_orca 与 beatrice_helper 共用)。
   const { steerStoredControlMessage, moveStoredControlMessage } = createQueueReorderAdapter({
@@ -13220,6 +13304,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     }),
     emitProjection: (projection) => {
       broadcastToAllWindows(MAKER_PUSH.INPUT_PROJECTION, projection);
+      trackAwbQuotaSendRejection(projection);
       if (!isGoalInputBlocked(projection.sessionId)) notifyGoalIdleAfterTurnSettled(projection.sessionId);
     },
     // 意识拦截钩(订阅槽①):派发/落库前问已装钩子意识;fail-open 由

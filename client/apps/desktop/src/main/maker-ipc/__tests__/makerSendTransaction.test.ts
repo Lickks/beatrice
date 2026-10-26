@@ -359,6 +359,36 @@ describe('maker SEND transaction', () => {
     ).toEqual(expect.objectContaining({ turnAttemptToken: 7 }));
   });
 
+  it('threads the Beatrice quota auto-resume kind into persisted agentMeta', async () => {
+    // Beatrice 额度恢复后的自动「继续」:renderer 靠 autoResumeKind 把分隔条换成
+    // 「额度恢复，自动继续」,不能显示成连接中断。
+    const { deps } = createDeps();
+    const transaction = createMakerSendTransaction(deps);
+
+    await transaction.sendToAgentAccepted(
+      'session-1',
+      { type: 'user', content: 'continue' },
+      undefined,
+      {
+        persistUserMessage: {
+          clientId: 'client-1',
+          content: 'continue',
+          delivery: 'turn',
+          autoResume: true,
+          autoResumeKind: 'awb-quota',
+        },
+      },
+    );
+
+    expect(deps.createDbMessage).toHaveBeenCalledWith(
+      'session-1',
+      expect.objectContaining({
+        agentMeta: expect.objectContaining({ autoResume: true, autoResumeKind: 'awb-quota' }),
+      }),
+      undefined,
+    );
+  });
+
   it('persists the shared recovery checkpoint for manual retries too', async () => {
     const { deps } = createDeps();
     const transaction = createMakerSendTransaction(deps);

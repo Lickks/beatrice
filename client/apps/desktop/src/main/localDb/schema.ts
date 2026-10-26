@@ -50,6 +50,16 @@ export const sessions = sqliteTable(
      * 引擎自己的会话号,绑定写在那一列会被覆盖,桌面重启后就给同一个会话新建 Server 会话。
      */
     awbSessionId: text('awb_session_id'),
+    /**
+     * Beatrice 额度用完后排着的自动续跑(unix ms)。NULL = 没有;
+     * 0 = 不知道何时重置,等轮询发现额度恢复。见 main/awb/quotaAutoResume.ts。
+     */
+    awbQuotaResumeAt: integer('awb_quota_resume_at'),
+    /**
+     * 到点做什么:'continue' = 跑到一半被叫停,发一条「继续」;'resend' = 发送时被拒,
+     * 消息没送到 agent,重发那条原文。与 awbQuotaResumeAt 同生同灭。
+     */
+    awbQuotaResumeMode: text('awb_quota_resume_mode'),
     totalTokenUsage: integer('total_token_usage').notNull().default(0),
     totalCostUsd: real('total_cost_usd').notNull().default(0),
     /** 新版区域金额；legacy total_cost_usd 仍保留为历史 USD 事实。 */

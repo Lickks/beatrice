@@ -1121,6 +1121,8 @@ interface ElectronAPI {
       name: string;
       confirmName: string;
     }) => Promise<{ deleted: true; name: string }>;
+    /** 取消本会话排着的 Beatrice 额度自动续跑(横幅「取消自动继续」/「立即继续」)。 */
+    cancelQuotaAutoResume: (sessionId: string) => Promise<void>;
     importLocalFolderAsWorkspace: (params: {
       localPath: string;
       importId?: string;

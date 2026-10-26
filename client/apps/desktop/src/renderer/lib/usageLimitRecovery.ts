@@ -7,6 +7,8 @@
  * deliberately conservative because this result exposes an Automation action.
  */
 
+import { isAwbQuotaStopData } from '../../shared/awbQuotaError';
+
 export interface UsageLimitRecoveryHint {
   resetAtMs: number | null;
   /** True only when upstream explicitly identifies account-cycle exhaustion, not a generic 429. */
@@ -276,6 +278,9 @@ export function extractUsageLimitRecoveryHint(
 ): UsageLimitRecoveryHint | null {
   const root = asRecord(data);
   if (!root) return null;
+  // Beatrice 账号额度叫停也带 usageLimit:true,但它不是订阅限流:不出「到点重试 /
+  // 自动化」提示,由 ErrorBanner 的 Beatrice 额度分支与 main 的自动续跑接管。
+  if (isAwbQuotaStopData(root)) return null;
   const records = collectRecords(root);
   const text = collectText(records);
 

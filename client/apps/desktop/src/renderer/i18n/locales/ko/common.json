@@ -6539,7 +6539,13 @@
       "diagnosePrompt": "이 오류를 진단해서 원인과 해결 방법을 알려 주세요.\n\n오류가 발생한 세션: {{sessionUrl}}\n오류 메시지: {{message}}\n오류 상세:\n{{details}}\n\nBeatrice 자체의 문제로 확인되면 알려 주세요. beatrice_issue로 Beatrice 팀에 피드백을 보낼지는 제가 선택할게요.",
       "modelAccessDenied": "연결된 서비스 계정에 이 모델의 접근 권한이 없습니다. 다른 모델로 전환하거나 제공자에게 모델 접근 권한을 확인하세요",
       "silentStopContinue": "계속",
-      "silentStopContinueTitle": "현재 작업 계속"
+      "silentStopContinueTitle": "현재 작업 계속",
+      "awbQuotaAutoResumeAt": "{{resetAt}} 초기화 후 자동으로 계속합니다",
+      "awbQuotaAutoResumeOnRecovery": "다시 사용할 수 있게 되면 자동으로 계속합니다",
+      "awbQuotaContinueNow": "지금 계속",
+      "awbQuotaContinueNowTitle": "자동 계속을 기다리지 않고 현재 작업을 계속",
+      "awbQuotaCancelAutoResume": "자동 계속 취소",
+      "awbQuotaCancelAutoResumeTitle": "사용 가능해져도 이 작업을 자동으로 계속하지 않음"
     },
     "backgroundActivity": {
       "status": "백그라운드 하위 작업 실행 중, 모델 사용량을 소비하고 있습니다…",
@@ -6915,7 +6921,8 @@
         }
       },
       "autoResumeSeparator": {
-        "label": "연결이 중단되어 자동으로 재개되었습니다"
+        "label": "연결이 중단되어 자동으로 재개되었습니다",
+        "awbQuotaLabel": "사용 한도가 회복되어 자동으로 계속했습니다"
       },
       "autoResumePending": {
         "label": "다시 연결하는 중",

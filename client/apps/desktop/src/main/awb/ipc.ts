@@ -41,6 +41,7 @@ import { disposeRemoteTerminalSessions } from '../maker-ipc/terminal-handlers.js
 import { deleteRemoteWorkspaceTerminalTabs } from '../localDb/ipc/workspaceTerminalTabs.js';
 import { isDbClientNotReadyError } from '../localDb/client/current.js';
 import { createLogger } from '../logger.js';
+import { cancelQuotaAutoResume } from './quotaAutoResume.js';
 
 const log = createLogger('awb/ipc');
 
@@ -377,6 +378,15 @@ export function registerAwbIpc(): void {
     } catch (e) {
       throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
     }
+  });
+
+  /** Beatrice 额度横幅「取消自动继续」/「立即继续」:清掉本会话排着的自动续跑。 */
+  ipcMain.handle('awb:quota-auto-resume-cancel', async (event, sessionId: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    if (typeof sessionId !== 'string' || !sessionId) {
+      throwIpcError('INVALID_PARAMS', 'sessionId required');
+    }
+    await cancelQuotaAutoResume(sessionId);
   });
 
   /**

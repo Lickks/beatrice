@@ -6561,7 +6561,13 @@
       "diagnosePrompt": "请帮我诊断这个错误：找出原因，并告诉我怎么解决。\n\n出错任务：{{sessionUrl}}\n错误提示：{{message}}\n错误详情：\n{{details}}\n\n如果确认是 Beatrice 本身的问题，请告诉我，我可以选择通过 beatrice_issue 向 Beatrice 团队提交反馈。",
       "modelAccessDenied": "当前上游账号无权访问此模型。请切换模型，或向供应商确认模型访问权限",
       "silentStopContinue": "继续",
-      "silentStopContinueTitle": "继续当前任务"
+      "silentStopContinueTitle": "继续当前任务",
+      "awbQuotaAutoResumeAt": "{{resetAt}} 重置后自动继续",
+      "awbQuotaAutoResumeOnRecovery": "额度恢复后自动继续",
+      "awbQuotaContinueNow": "立即继续",
+      "awbQuotaContinueNowTitle": "现在就继续当前任务，不等自动继续",
+      "awbQuotaCancelAutoResume": "取消自动继续",
+      "awbQuotaCancelAutoResumeTitle": "不再在额度恢复后自动继续本任务"
     },
     "backgroundActivity": {
       "status": "后台子任务运行中，模型用量仍在消耗…",
@@ -6937,7 +6943,8 @@
         }
       },
       "autoResumeSeparator": {
-        "label": "连接中断，已自动继续"
+        "label": "连接中断，已自动继续",
+        "awbQuotaLabel": "额度恢复，自动继续"
       },
       "autoResumePending": {
         "label": "重新连接中",

@@ -47,6 +47,13 @@ afterEach(() => {
 });
 
 describe('SystemCard auto-resume 行', () => {
+  it('Beatrice 额度恢复后的自动继续 → 分隔条用「额度恢复，自动继续」,不说连接中断', () => {
+    render(<SystemCard cardType="auto-resume" data={{ kind: 'awb-quota' }} />);
+    expect(screen.getByRole('separator')).toBeTruthy();
+    expect(screen.getByText('chat.systemCard.autoResumeSeparator.awbQuotaLabel')).toBeTruthy();
+    expect(screen.queryByText('chat.systemCard.autoResumeSeparator.label')).toBeNull();
+  });
+
   it('无中断信息(silent-stop) → 保持分隔条形态,且用它**自己**的文案 key', () => {
     render(<SystemCard cardType="auto-resume" data={{}} />);
     expect(screen.getByRole('separator')).toBeTruthy();

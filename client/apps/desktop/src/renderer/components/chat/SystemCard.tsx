@@ -819,9 +819,14 @@ function summarizeInterruption(detail?: string): string | undefined {
  * silent-stop 行显示「已重新连接」—— 恢复了组件形态却仍然改错文案，只是把回归从
  * 组件层搬到了 i18n 层（copilot review）。
  */
-function AutoResumeSeparator() {
+function AutoResumeSeparator({ awbQuota = false }: { awbQuota?: boolean }) {
   const { t } = useTranslation();
-  const label = t('chat.systemCard.autoResumeSeparator.label');
+  // Beatrice 额度恢复后的自动继续不是连接中断,用自己的文案。
+  const label = t(
+    awbQuota
+      ? 'chat.systemCard.autoResumeSeparator.awbQuotaLabel'
+      : 'chat.systemCard.autoResumeSeparator.label',
+  );
   return (
     <div className="flex w-full items-center gap-3 py-2 select-none" role="separator" aria-label={label}>
       <div className="h-px flex-1 bg-[var(--msg-tool-card-border)]" />
@@ -1230,7 +1235,7 @@ export function SystemCard({
       return hasInterruptionContext(info) ? (
         <AutoResumeActionRow state="recorded" info={info} inFlight={autoResumeInFlight === true} />
       ) : (
-        <AutoResumeSeparator />
+        <AutoResumeSeparator awbQuota={data?.kind === 'awb-quota'} />
       );
     }
     case 'auto-resume-pending':

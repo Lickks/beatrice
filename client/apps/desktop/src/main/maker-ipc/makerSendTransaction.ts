@@ -102,6 +102,8 @@ type MakerSendOptions = {
     autoResume?: unknown;
     /** 本次自动续跑的展示信息(合进 agentMeta.autoResumeInfo,供活动行 param 位与展开详情)。 */
     autoResumeInfo?: unknown;
+    /** 自动续跑的来由(合进 agentMeta.autoResumeKind,renderer 据此换分隔条文案)。 */
+    autoResumeKind?: unknown;
     /** Manual and automatic retries share the same durable recovery handoff. */
     recoveryCheckpoint?: unknown;
     /** 队列自动来源(只写入 agentMeta,不传给 maker-core 的 turn origin)。 */
@@ -321,6 +323,7 @@ function readPersistUserMessageOption(sendOpts: MakerSendOptions): {
   delivery?: 'turn' | 'steer';
   autoResume?: boolean;
   autoResumeInfo?: Record<string, unknown>;
+  autoResumeKind?: 'awb-quota';
   recoveryCheckpoint?: Record<string, unknown>;
   origin?: Record<string, unknown>;
   shouldBroadcast?: () => boolean;
@@ -340,6 +343,7 @@ function readPersistUserMessageOption(sendOpts: MakerSendOptions): {
     ...(persist.autoResumeInfo && typeof persist.autoResumeInfo === 'object'
       ? { autoResumeInfo: persist.autoResumeInfo as Record<string, unknown> }
       : {}),
+    ...(persist.autoResumeKind === 'awb-quota' ? { autoResumeKind: 'awb-quota' as const } : {}),
     ...(persist.recoveryCheckpoint && typeof persist.recoveryCheckpoint === 'object'
       ? { recoveryCheckpoint: persist.recoveryCheckpoint as Record<string, unknown> }
       : {}),
@@ -1250,6 +1254,9 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
                         ...(persistUserMessage.autoResume ? { autoResume: true } : {}),
                         ...(persistUserMessage.autoResumeInfo
                           ? { autoResumeInfo: persistUserMessage.autoResumeInfo }
+                          : {}),
+                        ...(persistUserMessage.autoResumeKind
+                          ? { autoResumeKind: persistUserMessage.autoResumeKind }
                           : {}),
                         ...(persistUserMessage.recoveryCheckpoint
                           ? { recoveryCheckpoint: persistUserMessage.recoveryCheckpoint }

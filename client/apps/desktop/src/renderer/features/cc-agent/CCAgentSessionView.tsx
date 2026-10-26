@@ -3680,6 +3680,17 @@ export function CCAgentSessionView({
   const handleSilentStopContinue = useCallback(() => {
     continueAfterSilentStop();
   }, [continueAfterSilentStop]);
+  // Beatrice 额度横幅:排着的自动续跑在本机 main(device-link 远程会话不给取消入口)。
+  const cancelAwbQuotaAutoResume = useCallback(() => {
+    if (!sessionId || remoteDeviceId) return;
+    void window.electronAPI?.awb?.cancelQuotaAutoResume?.(sessionId).catch((err: unknown) => {
+      console.warn('[CCAgentSessionView] cancelQuotaAutoResume failed', err);
+    });
+  }, [remoteDeviceId, sessionId]);
+  const handleAwbQuotaContinueNow = useCallback(() => {
+    cancelAwbQuotaAutoResume();
+    handleSilentStopContinue();
+  }, [cancelAwbQuotaAutoResume, handleSilentStopContinue]);
 
   const handleContinueAfterUsageReset = useCallback(() => {
     if (!sessionId || !usageLimitRecovery || remoteDeviceId) return;
@@ -4624,6 +4635,12 @@ export function CCAgentSessionView({
                   onContinue={handleErrorTailContinue}
                   onDismiss={handleErrorTailDismiss}
                   onSilentStopContinue={handleSilentStopContinue}
+                  awbQuotaResumeAt={session?.awbQuotaResumeAt}
+                  onAwbQuotaContinueNow={() => {
+                    cancelAwbQuotaAutoResume();
+                    void handleErrorTailContinue();
+                  }}
+                  onAwbQuotaCancelAutoResume={remoteDeviceId ? undefined : cancelAwbQuotaAutoResume}
                   agentKind={session?.agentKind}
                   remoteHostId={session?.remoteHostId ?? undefined}
                   deviceLinkDeviceId={remoteDeviceId}
@@ -4700,6 +4717,9 @@ export function CCAgentSessionView({
                   usageLimitRecovery && !remoteDeviceId ? handleContinueAfterUsageReset : undefined
                 }
                 usageLimitRecovery={usageLimitRecovery}
+                awbQuotaResumeAt={session?.awbQuotaResumeAt}
+                onAwbQuotaContinueNow={handleAwbQuotaContinueNow}
+                onAwbQuotaCancelAutoResume={remoteDeviceId ? undefined : cancelAwbQuotaAutoResume}
                 onCancel={handleDismissError}
                 agentKind={session?.agentKind}
                 remoteHostId={session?.remoteHostId ?? undefined}

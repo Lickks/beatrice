@@ -10,12 +10,15 @@
  * - 远端 codex 401 / Missing bearer:识别为 auth.json 缺失,换上"同步登录态"按钮 +
  *   友好文案。点击同步成功后 Retry 按钮重新出现,用户自行点击重发。
  *   (auth 缺失场景 Retry 立刻重发等于撞同一个 401,所以同步前先把 Retry 隐藏。)
+ * - Beatrice 账号额度用完(shared/awbQuotaError):正文是 Server 原话(剥掉内部码),排着自动
+ *   续跑时下面补一行「几点重置后 / 额度恢复后自动继续」;按钮「立即继续」/「取消自动继续」,
+ *   不给普通 Retry,也不出订阅限流的提示和动作。
  */
 
 import { useEffect, useRef, useState } from 'react';
 import { isCodexResumeNotReadyProjectionError } from '@cindy/maker-shared/agent-input-projection';
 import { parseAgentErrorCode, parseQuotaRejection } from '@cindy/maker-shared/error-redaction';
-import { AlertCircle, Check, Split, Play, RotateCcw, RefreshCw, Timer, Wallet } from 'lucide-react';
+import { AlertCircle, Check, Split, Play, RotateCcw, RefreshCw, Timer, TimerOff, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { useTranslation } from 'react-i18next';
@@ -45,6 +48,7 @@ import {
   CLAUDE_SUBSCRIPTION_OPUS_PLAN_MISMATCH_REASON,
 } from '../../../shared/claudeGatewayError';
 import { MODEL_UNAVAILABLE_REASON } from '../../../shared/modelUnavailableError';
+import { AWB_QUOTA_EXCEEDED_REASON, isAwbQuotaError } from '../../../shared/awbQuotaError';
 import { isPiImageInputUnsupportedError } from '../../../shared/inputError';
 import type { ErrorDiagnosisSource } from '@/lib/errorDiagnosisPrompt';
 
@@ -64,6 +68,19 @@ interface ErrorBannerProps {
   onContinueAfterUsageReset?: () => void;
   /** 已识别的账号用量限制及恢复时间；用于替换上游 429 JSON 为可读提示。 */
   usageLimitRecovery?: UsageLimitRecoveryHint | null;
+  /**
+   * 本会话排着的 Beatrice 额度自动续跑(sessions.awb_quota_resume_at):null / undefined =
+   * 没排,0 = 没有重置时刻、等额度恢复,> 0 = 重置时刻(unix ms)。
+   */
+  awbQuotaResumeAt?: number | null;
+  /**
+   * Beatrice 额度横幅「立即继续」(跑到一半被叫停):清掉排着的续跑并发一条「继续」。
+   * 发送时被拒的那条消息根本没送到 agent,「立即继续」改为清掉排程后经 onRetry 重发原文,
+   * 拿不到 retryText 就不出这个按钮。
+   */
+  onAwbQuotaContinueNow?: () => void;
+  /** Beatrice 额度横幅「取消自动继续」:只清掉排着的续跑。 */
+  onAwbQuotaCancelAutoResume?: () => void;
   /** 当前 session 的 agent kind。codex 的 401 / Missing bearer 必须 hide Retry,
    *  否则 retry 撞同一个 in-memory auth retry-loop 产生重复失败 turn。 */
   agentKind?: 'cc' | 'codex' | 'pi';
@@ -125,6 +142,9 @@ export function ErrorBanner({
   onSilentStopContinue,
   onContinueAfterUsageReset,
   usageLimitRecovery,
+  awbQuotaResumeAt,
+  onAwbQuotaContinueNow,
+  onAwbQuotaCancelAutoResume,
   agentKind,
   remoteHostId,
   deviceLinkDeviceId,
@@ -247,7 +267,13 @@ export function ErrorBanner({
   // 时刻的快照),不用会话当前的 providerId —— 报错后切换 provider / 恢复历史错误
   // 时两者会分叉,用当前值会误判来源。来源不明确(null)或非 xd 的错误一个字都不改
   // (保持原始上游文案与既有交互):没有可跳的余额页时,给按钮点不出结果比不给更糟。
+  // Beatrice 账号额度用完(Server 叫停 / 发送被拒)。和 Claude / ChatGPT 订阅限流是两回事:
+  // 这里优先于下面所有订阅限流的提示与动作,原样重发会撞同一个闸,所以也不给 Retry。
+  const isAwbQuotaStop = isAwbQuotaError(error, errorReason);
+  // 跑到一半被叫停(结构化 reason)→「继续」;否则是发送被拒 / 历史行 → 重发原文。
+  const isAwbQuotaMidRunStop = errorReason === AWB_QUOTA_EXCEEDED_REASON;
   const isGatewayQuotaExhausted =
+    !isAwbQuotaStop &&
     (errorSourceProviderId?.trim() || null) === 'xd' &&
     Boolean(onViewBalance) &&
     isQuotaExhaustedErrorMessage(error);
@@ -344,7 +370,9 @@ export function ErrorBanner({
     usageLimitRecovery?.planType?.toLowerCase() ?? '',
   );
   const canContinueAfterUsageReset =
-    Boolean(onContinueAfterUsageReset) && (agentKind !== 'codex' || isCodexUsageLimitError);
+    !isAwbQuotaStop &&
+    Boolean(onContinueAfterUsageReset) &&
+    (agentKind !== 'codex' || isCodexUsageLimitError);
   // Retry 的显示条件与网络错误文案必须共用同一个判定。外部发起的 turn（例如
   // scheduler / goal）失败时没有安全的 recovery target，errorRetryText 会是 null；
   // 此时不能一边隐藏按钮，一边仍提示用户“点击重试”。
@@ -359,6 +387,7 @@ export function ErrorBanner({
   // 订阅套餐错误保留 Retry：用户重新连接 Anthropic 后可从当前错误卡片重试；
   // Gateway 错误则隐藏 Retry，改走切换到 Claude.ai 的明确恢复动作。
   const hideRetry =
+    isAwbQuotaStop ||
     isSilentStopExhausted ||
     isClaudeGatewayOpusPlanMismatch ||
     isModelUnavailable ||
@@ -378,7 +407,10 @@ export function ErrorBanner({
   // else 兜底里翻转的标志, 而不是另写一遍条件取反，保证原始错误只在通用回退时展开。
   let displayError: string;
   let hasSpecialGuidance = true;
-  if (quotaRejectionHint) {
+  if (isAwbQuotaStop) {
+    // Server 给的就是给用户看的原话(用量 / 几点重置 / 找谁调上限),只剥掉外层内部码。
+    displayError = quotaRejectionHint ?? error;
+  } else if (quotaRejectionHint) {
     displayError = quotaRejectionHint;
   } else if (remoteGuidance) {
     // 方括号错误码比下面各个具体条件更贴近实际失败原因(如传输失败可能带 HTTP 502
@@ -508,6 +540,28 @@ export function ErrorBanner({
   const showUnwrappedRaw = !hasSpecialGuidance;
   // 网络类与过载类的原始错误折叠可查:友好文案替换了原文,但排障(端口/URL/
   // errno/上游原话)仍需要原文,由 ErrorNotice 的「错误详情」展开。
+  // 排着自动续跑时补一行状态;取消后不显示。
+  const awbQuotaAutoResumeLine =
+    !isAwbQuotaStop || awbQuotaResumeAt == null
+      ? null
+      : awbQuotaResumeAt > 0
+        ? t('chat.errorBanner.awbQuotaAutoResumeAt', {
+            resetAt: new Intl.DateTimeFormat(i18n?.resolvedLanguage ?? i18n?.language, {
+              hour: '2-digit',
+              minute: '2-digit',
+              hourCycle: 'h23',
+            }).format(new Date(awbQuotaResumeAt)),
+          })
+        : t('chat.errorBanner.awbQuotaAutoResumeOnRecovery');
+  const awbQuotaRetryText = isAwbQuotaStop && !isAwbQuotaMidRunStop ? (retryText ?? null) : null;
+  const handleAwbQuotaContinueNow = isAwbQuotaMidRunStop
+    ? onAwbQuotaContinueNow
+    : awbQuotaRetryText
+      ? () => {
+          onAwbQuotaCancelAutoResume?.();
+          onRetry(awbQuotaRetryText);
+        }
+      : undefined;
   const canShowErrorDetails =
     isNetworkishError ||
     isOverloadError ||
@@ -602,9 +656,10 @@ export function ErrorBanner({
       style={style}
       message={displayError}
       description={
-        showInvalidEncryptedContentRecovery && onForkStripEncrypted
+        awbQuotaAutoResumeLine ??
+        (showInvalidEncryptedContentRecovery && onForkStripEncrypted
           ? t('chat.errorBanner.readableHistoryRecoveryDescription')
-          : undefined
+          : undefined)
       }
       details={canShowErrorDetails ? error : undefined}
       onDiagnose={
@@ -708,6 +763,31 @@ export function ErrorBanner({
             >
               <Play size={12} />
               {t('chat.errorBanner.silentStopContinue')}
+            </Button>
+          )}
+          {isAwbQuotaStop && handleAwbQuotaContinueNow && (
+            <Button
+              size="sm"
+              compact
+              type="button"
+              onClick={handleAwbQuotaContinueNow}
+              title={t('chat.errorBanner.awbQuotaContinueNowTitle')}
+            >
+              <Play size={12} />
+              {t('chat.errorBanner.awbQuotaContinueNow')}
+            </Button>
+          )}
+          {isAwbQuotaStop && awbQuotaResumeAt != null && onAwbQuotaCancelAutoResume && (
+            <Button
+              size="sm"
+              compact
+              variant="secondary"
+              type="button"
+              onClick={onAwbQuotaCancelAutoResume}
+              title={t('chat.errorBanner.awbQuotaCancelAutoResumeTitle')}
+            >
+              <TimerOff size={12} />
+              {t('chat.errorBanner.awbQuotaCancelAutoResume')}
             </Button>
           )}
           {canContinueAfterUsageReset && onContinueAfterUsageReset && (

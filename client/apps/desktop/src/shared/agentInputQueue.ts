@@ -291,6 +291,11 @@ export interface AgentInputQueuedMessage {
    * 一起透传到落库 agentMeta，供「已重新连接」活动行的展开详情用。
    */
   autoResumeInfo?: AutoResumeInfo;
+  /**
+   * 自动续跑的来由。缺省 = 连接中断 / 空响应那两套;'awb-quota' = Beatrice 额度恢复后
+   * 自动继续(main/awb/quotaAutoResume.ts),renderer 据此把分隔条换成对应文案。
+   */
+  autoResumeKind?: 'awb-quota';
   /** Bounded, durable handoff state shared by manual and automatic recovery. */
   recoveryCheckpoint?: RecoveryCheckpoint;
   /**

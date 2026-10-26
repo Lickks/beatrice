@@ -235,6 +235,7 @@ export interface AgentInputSendOpts {
      */
     autoResume?: boolean;
     autoResumeInfo?: AutoResumeInfo;
+    autoResumeKind?: AgentInputQueuedMessage['autoResumeKind'];
     recoveryCheckpoint?: RecoveryCheckpoint;
     /**
      * 仅写入 user 行的 agentMeta,不传给 maker-core。Orca 等自动队列来源没有
@@ -4020,6 +4021,7 @@ export class AgentInputCoordinator {
             // host 靠它跳过额度充值(见 AgentInputQueuedMessage.autoResume)。
             ...(head.autoResume ? { autoResume: true } : {}),
             ...(head.autoResumeInfo ? { autoResumeInfo: head.autoResumeInfo } : {}),
+            ...(head.autoResumeKind ? { autoResumeKind: head.autoResumeKind } : {}),
             ...(head.recoveryCheckpoint ? { recoveryCheckpoint: head.recoveryCheckpoint } : {}),
             ...(head.origin ? { origin: head.origin } : {}),
             shouldBroadcast: () => this.isTurnGenerationCurrent(sessionId, active),

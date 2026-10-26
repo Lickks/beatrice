@@ -6568,7 +6568,13 @@
       "diagnosePrompt": "Please diagnose this error: find the cause and tell me how to fix it.\n\nSession: {{sessionUrl}}\nError: {{message}}\nDetails:\n{{details}}\n\nIf you find it's a problem with Beatrice itself, let me know so I can choose whether to send feedback to the Beatrice team (via beatrice_issue).",
       "modelAccessDenied": "The upstream account cannot access this model. Select another model or check its access with the provider",
       "silentStopContinue": "Continue",
-      "silentStopContinueTitle": "Continue the current task"
+      "silentStopContinueTitle": "Continue the current task",
+      "awbQuotaAutoResumeAt": "Continues automatically after the reset at {{resetAt}}",
+      "awbQuotaAutoResumeOnRecovery": "Continues automatically once usage is available again",
+      "awbQuotaContinueNow": "Continue now",
+      "awbQuotaContinueNowTitle": "Continue the current task now instead of waiting",
+      "awbQuotaCancelAutoResume": "Cancel auto-continue",
+      "awbQuotaCancelAutoResumeTitle": "Don't continue this task automatically when usage is available again"
     },
     "backgroundActivity": {
       "status": "Background subtasks running, still consuming model usage…",
@@ -6944,7 +6950,8 @@
         }
       },
       "autoResumeSeparator": {
-        "label": "Connection interrupted — resumed automatically"
+        "label": "Connection interrupted — resumed automatically",
+        "awbQuotaLabel": "Usage available again — continued automatically"
       },
       "autoResumePending": {
         "label": "Reconnecting",

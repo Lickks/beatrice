@@ -139,4 +139,19 @@ describe('usage limit recovery detection', () => {
       extractUsageLimitRecoveryHint({ message: 'insufficient_quota: add billing credits' }, NOW),
     ).toBeNull();
   });
+  it('Beatrice 账号额度叫停不是订阅限流:两个引擎都不给「到点重试」提示', () => {
+    const base = {
+      message: '本档 token 额度已用完（12,000 / 10,000），14:00 重置，请等待额度重置或联系管理员调整上限',
+      isTerminal: true,
+      usageLimit: true,
+      reason: 'awb_quota_exceeded',
+      usageResetAt: NOW + 3_600_000,
+    };
+    expect(extractUsageLimitRecoveryHint({ ...base, sdkError: 'awb_quota_exceeded' }, NOW)).toBeNull();
+    expect(extractUsageLimitRecoveryHint(base, NOW)).toBeNull();
+    // 订阅限流照旧识别。
+    expect(
+      extractUsageLimitRecoveryHint({ sdkError: 'rate_limit', usageLimit: true, usageResetAt: NOW + 60_000 }, NOW),
+    ).toEqual({ resetAtMs: NOW + 60_000 });
+  });
 });

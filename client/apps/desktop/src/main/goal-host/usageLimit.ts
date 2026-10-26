@@ -97,3 +97,12 @@ export const MAX_CONSECUTIVE_OVERLOAD_TURNS = 3;
  * lastReason 不会，所以判据以它为准。
  */
 export const OVERLOAD_LAST_REASON = 'model service at capacity';
+
+/**
+ * Beatrice 账号额度用完、被 Server 叫停时写入的 lastReason。
+ *
+ * 和订阅(Claude / ChatGPT)限流共用 usageLimited 状态,但恢复来源不同:这一档靠
+ * Server 给的重置时刻,或 main/awb/quotaAutoResume 轮询节点发现额度恢复。轮询只续
+ * lastReason 是它的目标,订阅限流挂起的目标绝不能被它提前续。
+ */
+export const AWB_QUOTA_LAST_REASON = 'beatrice quota exceeded';
