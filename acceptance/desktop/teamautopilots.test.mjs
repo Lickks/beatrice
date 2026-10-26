@@ -100,7 +100,7 @@ test(acc.case('D-234', '自动化：空状态 6 个模板，从「每日新闻�
   await press(page.getByRole('option', { name: '每天', exact: true }));
   await dialog.getByLabel('时间', { exact: true }).fill('09:00');
   const upcoming = dialog.getByLabel('接下来', { exact: true }).getByRole('listitem');
-  await until(async () => (await upcoming.count()) === 5, '「接下来」没有列出 5 个时间');
+  await until(async () => (await upcoming.count()) === 3, '「接下来」没有列出 3 个时间');
   await press(dialog.getByRole('button', { name: '创建自动化', exact: true }));
   await until(async () => /\/autopilots\/[^/]+$/.test(await hash()), '建好后没有进入详情');
   const autopilotId = (await hash()).split('/').pop();
@@ -281,7 +281,7 @@ test(acc.case('D-367', '自动化详情有「自动化 ›」面包屑，暂停�
   await press(dialog.getByRole('button', { name: '月份', exact: true }));
   await press(page.getByRole('option', { name: `${month} 月`, exact: true }));
   const upcoming = dialog.getByLabel('接下来', { exact: true }).getByRole('listitem');
-  await until(async () => (await upcoming.count()) === 5 && /约 \d+ 个月后$/.test((await upcoming.first().innerText()).trim())
+  await until(async () => (await upcoming.count()) === 3 && /约 \d+ 个月后$/.test((await upcoming.first().innerText()).trim())
     && /约 \d+ 年后$/.test((await upcoming.last().innerText()).trim()), '「接下来」没有换算成「约 N 个月 / 年后」');
 });
 
@@ -644,7 +644,7 @@ test(acc.case('D-396', '新建自动化弹窗右栏有「触发器 / 时间表 /
   }
   await seen(aside.getByText('预览', { exact: true }), '右栏缺少「预览」小标题');
   const upcoming = dialog.getByLabel('接下来', { exact: true }).getByRole('listitem');
-  await until(async () => (await upcoming.count()) === 5, '「接下来」没有列出 5 个时间');
+  await until(async () => (await upcoming.count()) === 3, '「接下来」没有列出 3 个时间');
 
   await aside.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await page.waitForTimeout(300);

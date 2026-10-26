@@ -145,6 +145,8 @@ describe('AutopilotsPage', () => {
       .toContain('templates.daily_news.prompt'), { timeout: 5000 });
     expect(within(dialog).getByRole('button', { name: 'schedule.editCron' }).textContent).toBe('0 9 * * *');
     expect((await within(dialog).findAllByText(/2026/)).length).toBe(2);
+    // 「接下来」照 Multica 只要 3 次
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/autopilots/cron-preview', expect.objectContaining({ count: 3 }));
     // 空间里只有一个能用的数字员工：从模板进来直接选上
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'dialog.assignee' }).textContent).toContain('Bot'));
     fireEvent.click(within(dialog).getByRole('radio', { name: 'mode.run_only' }));
