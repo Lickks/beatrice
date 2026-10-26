@@ -1,0 +1,152 @@
+{
+  "page": {
+    "title": "目標",
+    "new": "新增目標",
+    "count_other": "{{count}} 個目標",
+    "empty": "還沒有目標",
+    "emptyHint": "目標是要長期推進的結果。寫好關鍵結果、交給負責人，負責人會起草計畫、拆任務、定期匯報，直到達成。"
+  },
+  "status": {
+    "planning": "規劃中",
+    "active": "進行中",
+    "in_review": "待確認達成",
+    "achieved": "已達成",
+    "cancelled": "已取消"
+  },
+  "stalled": {
+    "tag": "停滯",
+    "title": "目標停滯：連續 {{n}} 次複盤關鍵結果都沒有變化",
+    "body": "負責人已暫停為它建新任務，在等你定方向。留言調整方向，或解除停滯讓它按原計畫繼續。",
+    "comment": "去留言"
+  },
+  "field": {
+    "title": "標題",
+    "description": "描述",
+    "keyResults": "關鍵結果",
+    "owner": "負責人",
+    "ownerNone": "選擇數位員工或小隊",
+    "employees": "數位員工",
+    "squads": "小隊",
+    "dueDate": "截止日期",
+    "parent": "上級目標",
+    "parentNone": "無",
+    "reviewInterval": "複盤間隔",
+    "nextReview": "下次複盤",
+    "stallThreshold": "停滯閾值",
+    "requirePlanConfirm": "開工前確認計畫",
+    "goal": "所屬目標",
+    "subGoal": "子目標",
+    "krProgressHint": "達標的關鍵結果 / 全部",
+    "status": "狀態",
+    "proposer": "提出人"
+  },
+  "create": {
+    "title": "新增目標",
+    "titlePlaceholder": "如：模組 A 驗證簽核",
+    "descriptionHint": "會進入這個目標下每次執行的執行上下文。",
+    "addKr": "新增關鍵結果",
+    "krRow": "關鍵結果 {{n}}",
+    "krNamePlaceholder": "如：功能覆蓋率",
+    "removeKr": "刪除關鍵結果",
+    "krHint": "進度看關鍵結果，不看完成了幾個任務；數位員工更新當前值必須附證據。",
+    "reviewHint": "任務結束或阻塞、有人留言時也會喚醒負責人。",
+    "stallHint": "連續這麼多次複盤關鍵結果都沒變，就停下來等你。",
+    "planConfirmHint": "負責人先起草計畫，你確認後才開工。"
+  },
+  "kr": {
+    "name": "名稱",
+    "comparator": "比較方式",
+    "target": "目標值",
+    "current": "當前值",
+    "unit": "單位",
+    "met": "已達標",
+    "notMet": "未達標"
+  },
+  "interval": {
+    "3600": "每小時",
+    "21600": "每 6 小時",
+    "86400": "每天",
+    "604800": "每週",
+    "off": "關閉"
+  },
+  "action": {
+    "cancel": "取消",
+    "create": "建立",
+    "unstall": "解除停滯",
+    "confirmPlan": "確認計畫",
+    "reopen": "退回",
+    "reopenNote": "還差什麼（可選）",
+    "achieve": "確認達成",
+    "cancelGoal": "取消目標",
+    "cancelTitle": "取消「{{name}}」？",
+    "cancelHint": "負責人不再推進它，已有任務保持原樣。"
+  },
+  "picker": {
+    "none": "無目標"
+  },
+  "detail": {
+    "notFound": "目標不存在或已刪除。",
+    "properties": "屬性",
+    "openParent": "開啟上級目標",
+    "stallCount": "{{n}} / {{threshold}} 次沒變",
+    "yes": "是",
+    "no": "否",
+    "usage": "已花額度",
+    "usageSummary": "{{runs}} 次執行 · {{tokens}} tokens",
+    "noUsage": "還沒有花費",
+    "usageHint": "這個目標及其子目標下所有執行的合計。",
+    "krMet": "關鍵結果達標 {{met}}/{{total}}",
+    "keyResults": "關鍵結果",
+    "issues": "任務",
+    "noIssues": "還沒有任務。負責人為它建的任務和這些任務的子任務會出現在這裡。",
+    "subGoals": "子目標",
+    "addSubGoal": "新增子目標",
+    "noSubGoals": "沒有子目標"
+  },
+  "plan": {
+    "title": "負責人起草的計畫",
+    "drafting": "{{name}} 還在起草計畫。",
+    "confirmHint": "確認後負責人開始拆任務幹活。",
+    "waitProposer": "等 {{name}} 確認計畫。"
+  },
+  "tree": {
+    "createdBy": "{{name}} 建",
+    "assignee": "誰在做",
+    "unassigned": "未分配"
+  },
+  "timeline": {
+    "title": "進展",
+    "comment": "留言",
+    "commentPlaceholder": "調方向、回覆待拍板的事…",
+    "commentHint": "留言會喚醒負責人，停滯時同時解除停滯。",
+    "send": "留言",
+    "system": "系統",
+    "commented": "留言",
+    "reported": "進展匯報",
+    "noKrChange": "這一輪關鍵結果沒有變化。",
+    "krChanges": "關鍵結果變化",
+    "achievements": "本輪成果",
+    "nextSteps": "下一步",
+    "risks": "風險",
+    "decisions": "待拍板"
+  },
+  "evidence": {
+    "ci": "CI 連結",
+    "attachment": "附件",
+    "comment": "評論"
+  },
+  "event": {
+    "stalled": "停滯：連續多次複盤關鍵結果沒變",
+    "unstalled": "解除停滯",
+    "plan_submitted": "負責人提交了計畫",
+    "plan_confirmed": "計畫已確認",
+    "submitted": "負責人提交達成",
+    "achieved": "已確認達成",
+    "reopened": "已退回",
+    "cancelled": "已取消",
+    "due_soon": "3 天後截止，仍有關鍵結果未達標"
+  },
+  "project": {
+    "title": "目標"
+  }
+}

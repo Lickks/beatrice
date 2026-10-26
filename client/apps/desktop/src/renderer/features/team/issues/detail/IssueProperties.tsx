@@ -1,5 +1,5 @@
 /**
- * 任务详情右侧「属性」区：状态、负责人、优先级、项目、阶段、日期、标签、自定义属性、父任务。
+ * 任务详情右侧「属性」区：状态、负责人、优先级、项目、所属目标、阶段、日期、标签、自定义属性、父任务。
  * 属性栏收起（窄窗口）时，标题下方改放一条紧凑属性条（PropertyStrip）：状态、优先级、负责人，最右是最近一次运行。
  */
 import { Tag } from 'lucide-react';
@@ -9,6 +9,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { cn } from '@/lib/utils';
 
+import { GoalPicker } from '../../goals/GoalBits';
 import { teamPath } from '../../nav';
 import { useIssueCatalog } from '../catalog';
 import {
@@ -197,6 +198,7 @@ export function IssueProperties({
 }) {
   const { t } = useTranslation('teamIssues');
   const { t: tr } = useTranslation('teamRuns');
+  const { t: tg } = useTranslation('teamGoals');
   const catalog = useIssueCatalog();
   const navigate = useNavigate();
   const properties = catalog.properties.filter((p) => !p.archived_at);
@@ -238,6 +240,9 @@ export function IssueProperties({
       </Row>
       <Row label={t('field.project')}>
         <ProjectPicker value={issue.project_id} onChange={(project_id) => onChange({ project_id })} />
+      </Row>
+      <Row label={tg('field.goal')}>
+        <GoalPicker spaceId={issue.space_id} value={issue.goal ?? null} onChange={(goal_id) => onChange({ goal_id })} />
       </Row>
       {issue.parent_id && (
         <Row label={t('field.stage')}>

@@ -271,6 +271,7 @@ describe('TeamLayout', () => {
       ['nav.myIssues', '/team/s1/my-issues'],
       ['nav.chat', '/team/s1/chat'],
       ['Tape-out', '/team/s1/issues/i9'],
+      ['nav.goals', '/team/s1/goals'],
       ['nav.issues', '/team/s1/issues'],
       ['nav.projects', '/team/s1/projects'],
       ['nav.autopilots', '/team/s1/autopilots'],

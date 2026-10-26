@@ -95,6 +95,8 @@ export interface TeamIssue {
   parent_id: string | null;
   stage: number | null;
   project_id: string | null;
+  /** 所属目标（第 32 项） */
+  goal?: { id: string; title: string; status: 'planning' | 'active' | 'in_review' | 'achieved' | 'cancelled' } | null;
   position: number;
   start_date: string | null;
   due_date: string | null;

@@ -1,0 +1,152 @@
+{
+  "page": {
+    "title": "目標",
+    "new": "新規目標",
+    "count_other": "{{count}} 件の目標",
+    "empty": "目標はまだありません",
+    "emptyHint": "目標は長期的に推し進める成果です。主要な成果と担当者を決めると、担当者が計画を立て、タスクに分け、達成まで定期的に報告します。"
+  },
+  "status": {
+    "planning": "計画中",
+    "active": "進行中",
+    "in_review": "達成確認待ち",
+    "achieved": "達成済み",
+    "cancelled": "キャンセル済み"
+  },
+  "stalled": {
+    "tag": "停滞",
+    "title": "停滞中：{{n}} 回連続で振り返っても主要な成果が変化していません",
+    "body": "担当者はこの目標の新しいタスク作成を止め、あなたの判断を待っています。コメントで方向を調整するか、停滞を解除してそのまま続行させてください。",
+    "comment": "コメントする"
+  },
+  "field": {
+    "title": "タイトル",
+    "description": "説明",
+    "keyResults": "主要な成果",
+    "owner": "担当者",
+    "ownerNone": "AI 社員またはチームを選択",
+    "employees": "AI 社員",
+    "squads": "チーム",
+    "dueDate": "期限",
+    "parent": "上位目標",
+    "parentNone": "なし",
+    "reviewInterval": "振り返り間隔",
+    "nextReview": "次回の振り返り",
+    "stallThreshold": "停滞しきい値",
+    "requirePlanConfirm": "着手前に計画を確認",
+    "goal": "目標",
+    "subGoal": "サブ目標",
+    "krProgressHint": "達成した主要な成果 / 全体",
+    "status": "ステータス",
+    "proposer": "提案者"
+  },
+  "create": {
+    "title": "新規目標",
+    "titlePlaceholder": "例：モジュール A の検証サインオフ",
+    "descriptionHint": "この目標配下のすべての実行のコンテキストに入ります。",
+    "addKr": "主要な成果を追加",
+    "krRow": "主要な成果 {{n}}",
+    "krNamePlaceholder": "例：機能カバレッジ",
+    "removeKr": "主要な成果を削除",
+    "krHint": "進捗は完了タスク数ではなく主要な成果で測ります。AI 社員が値を更新するときは証拠の添付が必要です。",
+    "reviewHint": "タスクの完了・ブロック時やコメント時にも担当者が起こされます。",
+    "stallHint": "この回数連続で主要な成果が変わらないと停滞し、あなたを待ちます。",
+    "planConfirmHint": "担当者がまず計画を作成し、あなたの確認後に着手します。"
+  },
+  "kr": {
+    "name": "名前",
+    "comparator": "比較方法",
+    "target": "目標値",
+    "current": "現在値",
+    "unit": "単位",
+    "met": "達成",
+    "notMet": "未達成"
+  },
+  "interval": {
+    "3600": "1 時間ごと",
+    "21600": "6 時間ごと",
+    "86400": "毎日",
+    "604800": "毎週",
+    "off": "オフ"
+  },
+  "action": {
+    "cancel": "キャンセル",
+    "create": "作成",
+    "unstall": "停滞を解除",
+    "confirmPlan": "計画を確定",
+    "reopen": "差し戻す",
+    "reopenNote": "まだ足りないこと（任意）",
+    "achieve": "達成を確認",
+    "cancelGoal": "目標をキャンセル",
+    "cancelTitle": "「{{name}}」をキャンセルしますか？",
+    "cancelHint": "担当者は推進をやめます。既存のタスクはそのまま残ります。"
+  },
+  "picker": {
+    "none": "目標なし"
+  },
+  "detail": {
+    "notFound": "この目標は存在しないか削除されました。",
+    "properties": "プロパティ",
+    "openParent": "上位目標を開く",
+    "stallCount": "{{n}} / {{threshold}} 回変化なし",
+    "yes": "はい",
+    "no": "いいえ",
+    "usage": "使用量",
+    "usageSummary": "{{runs}} 回の実行 · {{tokens}} tokens",
+    "noUsage": "まだ使用していません",
+    "usageHint": "この目標とサブ目標配下のすべての実行の合計です。",
+    "krMet": "主要な成果 {{met}}/{{total}} 達成",
+    "keyResults": "主要な成果",
+    "issues": "タスク",
+    "noIssues": "まだタスクはありません。担当者がこの目標のために作成したタスクとそのサブタスクがここに表示されます。",
+    "subGoals": "サブ目標",
+    "addSubGoal": "サブ目標を追加",
+    "noSubGoals": "サブ目標はありません"
+  },
+  "plan": {
+    "title": "担当者が作成した計画",
+    "drafting": "{{name}} が計画を作成中です。",
+    "confirmHint": "確認すると担当者がタスクに分けて着手します。",
+    "waitProposer": "{{name}} の計画確認待ちです。"
+  },
+  "tree": {
+    "createdBy": "{{name}} が作成",
+    "assignee": "担当",
+    "unassigned": "未割り当て"
+  },
+  "timeline": {
+    "title": "進捗",
+    "comment": "コメント",
+    "commentPlaceholder": "方向の調整や判断待ちへの回答…",
+    "commentHint": "コメントすると担当者が起こされ、停滞も解除されます。",
+    "send": "コメント",
+    "system": "システム",
+    "commented": "コメント",
+    "reported": "進捗報告",
+    "noKrChange": "このラウンドで主要な成果は変化していません。",
+    "krChanges": "主要な成果の変化",
+    "achievements": "今回の成果",
+    "nextSteps": "次のステップ",
+    "risks": "リスク",
+    "decisions": "判断が必要"
+  },
+  "evidence": {
+    "ci": "CI リンク",
+    "attachment": "添付ファイル",
+    "comment": "コメント"
+  },
+  "event": {
+    "stalled": "停滞：複数回の振り返りで主要な成果が変化なし",
+    "unstalled": "停滞を解除",
+    "plan_submitted": "担当者が計画を提出",
+    "plan_confirmed": "計画を確定",
+    "submitted": "担当者が達成を報告",
+    "achieved": "達成を確認",
+    "reopened": "差し戻し",
+    "cancelled": "キャンセル",
+    "due_soon": "3 日後が期限で、未達成の主要な成果があります"
+  },
+  "project": {
+    "title": "目標"
+  }
+}

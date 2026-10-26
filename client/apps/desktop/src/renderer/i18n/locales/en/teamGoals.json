@@ -1,0 +1,153 @@
+{
+  "page": {
+    "title": "Goals",
+    "new": "New goal",
+    "count_one": "{{count}} goal",
+    "count_other": "{{count}} goals",
+    "empty": "No goals yet",
+    "emptyHint": "A goal is a result to push toward over time. Give it key results and an owner; the owner plans, splits work into issues and reports progress until it is achieved."
+  },
+  "status": {
+    "planning": "Planning",
+    "active": "Active",
+    "in_review": "Awaiting confirmation",
+    "achieved": "Achieved",
+    "cancelled": "Cancelled"
+  },
+  "stalled": {
+    "tag": "Stalled",
+    "title": "Stalled: key results have not moved for {{n}} reviews in a row",
+    "body": "The owner has stopped creating new issues for it and is waiting for you. Leave a comment to adjust the direction, or lift the stall to let it continue as is.",
+    "comment": "Leave a comment"
+  },
+  "field": {
+    "title": "Title",
+    "description": "Description",
+    "keyResults": "Key results",
+    "owner": "Owner",
+    "ownerNone": "Pick an AI employee or squad",
+    "employees": "AI employees",
+    "squads": "Squads",
+    "dueDate": "Due date",
+    "parent": "Parent goal",
+    "parentNone": "None",
+    "reviewInterval": "Review interval",
+    "nextReview": "Next review",
+    "stallThreshold": "Stall threshold",
+    "requirePlanConfirm": "Confirm plan before starting",
+    "goal": "Goal",
+    "subGoal": "Sub-goal",
+    "krProgressHint": "Key results met / total",
+    "status": "Status",
+    "proposer": "Proposer"
+  },
+  "create": {
+    "title": "New goal",
+    "titlePlaceholder": "e.g. Module A verification sign-off",
+    "descriptionHint": "Goes into the context of every run under this goal.",
+    "addKr": "Add key result",
+    "krRow": "Key result {{n}}",
+    "krNamePlaceholder": "e.g. Functional coverage",
+    "removeKr": "Remove key result",
+    "krHint": "Progress is measured by key results, not by finished issues. AI employees must attach evidence when they update a value.",
+    "reviewHint": "The owner is also woken when an issue finishes or gets blocked, and when someone comments.",
+    "stallHint": "After this many reviews without key result changes the goal stalls and waits for you.",
+    "planConfirmHint": "The owner drafts a plan first; work starts after you confirm it."
+  },
+  "kr": {
+    "name": "Name",
+    "comparator": "Comparison",
+    "target": "Target",
+    "current": "Current",
+    "unit": "Unit",
+    "met": "Met",
+    "notMet": "Not met"
+  },
+  "interval": {
+    "3600": "Every hour",
+    "21600": "Every 6 hours",
+    "86400": "Every day",
+    "604800": "Every week",
+    "off": "Off"
+  },
+  "action": {
+    "cancel": "Cancel",
+    "create": "Create",
+    "unstall": "Lift stall",
+    "confirmPlan": "Confirm plan",
+    "reopen": "Send back",
+    "reopenNote": "What is still missing (optional)",
+    "achieve": "Confirm achieved",
+    "cancelGoal": "Cancel goal",
+    "cancelTitle": "Cancel \"{{name}}\"?",
+    "cancelHint": "The owner stops working on it. Its issues stay as they are."
+  },
+  "picker": {
+    "none": "No goal"
+  },
+  "detail": {
+    "notFound": "This goal does not exist or has been deleted.",
+    "properties": "Properties",
+    "openParent": "Open parent goal",
+    "stallCount": "{{n}} / {{threshold}} reviews unchanged",
+    "yes": "Yes",
+    "no": "No",
+    "usage": "Spent",
+    "usageSummary": "{{runs}} runs · {{tokens}} tokens",
+    "noUsage": "Nothing spent yet",
+    "usageHint": "All runs under this goal and its sub-goals.",
+    "krMet": "{{met}}/{{total}} key results met",
+    "keyResults": "Key results",
+    "issues": "Issues",
+    "noIssues": "No issues under this goal yet. Issues the owner creates for it, and their sub-issues, show up here.",
+    "subGoals": "Sub-goals",
+    "addSubGoal": "New sub-goal",
+    "noSubGoals": "No sub-goals"
+  },
+  "plan": {
+    "title": "Plan drafted by the owner",
+    "drafting": "{{name}} is still drafting the plan.",
+    "confirmHint": "After you confirm, the owner starts splitting work into issues.",
+    "waitProposer": "Waiting for {{name}} to confirm the plan."
+  },
+  "tree": {
+    "createdBy": "Created by {{name}}",
+    "assignee": "Working on it",
+    "unassigned": "Unassigned"
+  },
+  "timeline": {
+    "title": "Progress",
+    "comment": "Comment",
+    "commentPlaceholder": "Adjust the direction, answer a pending decision…",
+    "commentHint": "Commenting wakes the owner and lifts a stall.",
+    "send": "Comment",
+    "system": "System",
+    "commented": "commented",
+    "reported": "progress report",
+    "noKrChange": "No key result changed in this round.",
+    "krChanges": "Key result changes",
+    "achievements": "Done this round",
+    "nextSteps": "Next steps",
+    "risks": "Risks",
+    "decisions": "Needs your decision"
+  },
+  "evidence": {
+    "ci": "CI link",
+    "attachment": "Attachment",
+    "comment": "Comment"
+  },
+  "event": {
+    "stalled": "Stalled: key results unchanged for several reviews",
+    "unstalled": "Stall lifted",
+    "plan_submitted": "Owner submitted the plan",
+    "plan_confirmed": "Plan confirmed",
+    "submitted": "Owner submitted it as achieved",
+    "achieved": "Confirmed achieved",
+    "reopened": "Sent back",
+    "cancelled": "Cancelled",
+    "due_soon": "Due in 3 days with key results not met"
+  },
+  "project": {
+    "title": "Goals"
+  }
+}

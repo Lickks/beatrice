@@ -21,6 +21,7 @@ import {
   Pin,
   Settings,
   SquarePen,
+  Target,
   Users,
   Zap,
   type LucideIcon,
@@ -73,6 +74,7 @@ export const TEAM_NAV: { group: string | null; items: NavItem[] }[] = [
   {
     group: 'work',
     items: [
+      { page: 'goals', label: 'goals', icon: Target },
       { page: 'issues', label: 'issues', icon: ListTodo },
       { page: 'projects', label: 'projects', icon: FolderKanban },
       { page: 'autopilots', label: 'autopilots', icon: Zap },

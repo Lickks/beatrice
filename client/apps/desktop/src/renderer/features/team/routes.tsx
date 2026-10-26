@@ -14,6 +14,8 @@ import { AutopilotsPage } from './pages/AutopilotsPage';
 import { ChatPage } from './pages/ChatPage';
 import { EmployeeDetailPage } from './pages/EmployeeDetailPage';
 import { EmployeesPage } from './pages/EmployeesPage';
+import { GoalDetailPage } from './pages/GoalDetailPage';
+import { GoalsPage } from './pages/GoalsPage';
 import { InboxPage } from './pages/InboxPage';
 import { IssueDetailPage } from './pages/IssueDetailPage';
 import { IssuesPage } from './pages/IssuesPage';
@@ -41,6 +43,8 @@ export const teamRoute: RouteObject = {
         { path: 'inbox/*', element: <InboxPage /> },
         { path: 'my-issues', element: <MyIssuesPage /> },
         { path: 'chat', element: <ChatPage /> },
+        { path: 'goals', element: <GoalsPage /> },
+        { path: 'goals/:goalId', element: <GoalDetailPage /> },
         { path: 'issues', element: <IssuesPage /> },
         { path: 'issues/:issueId', element: <IssueDetailPage /> },
         { path: 'projects', element: <ProjectsPage /> },

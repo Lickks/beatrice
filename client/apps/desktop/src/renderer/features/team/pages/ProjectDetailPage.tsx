@@ -2,7 +2,7 @@
  * 项目详情（照 Multica project-detail）：顶栏是「项目」（点回列表，不重复项目名）+ 置顶 + 「⋮」（和列表行同一份菜单）+「属性」开关；
  * 主栏是图标按钮 + 单行大号标题（超长省略、悬停看全名、点了或菜单「重命名项目」才编辑）和项目内任务
  * （任务页同一个 IssuesView，限定本项目，默认看板、空列折叠成竖条，显示配置按项目单存）；
- * 右栏卡片：属性（状态、优先级、负责人、起止日期、工作流）、进度（含「N 条任务运行失败」和具体原因）、描述（进执行上下文）、资源（拉取失败的标红）。
+ * 右栏卡片：属性（状态、优先级、负责人、起止日期、工作流）、进度（含「N 条任务运行失败」和具体原因）、本项目任务挂着的目标、描述（进执行上下文）、资源（拉取失败的标红）。
  * 属性栏用 TeamPage 的「属性」开关收起（记住开合）；页面够宽（ASIDE_MIN_PAGE）时默认常驻、把看板往左挤（看板放不下的列靠右缘「›」和滚动条），
  * 不够宽时默认收起、点开浮在右侧（正文盖遮罩，点遮罩收回）；收起时标题下面留进度和「N 条任务运行失败」，有运行失败时「属性」开关上标红点；
  * 失败是某个资源拉不下来时，点「N 条任务运行失败」直接打开属性栏、滚到那张标红的资源卡（能看到原因和「编辑」）。
@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils';
 import { teamApi } from '../api';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
+import { ProjectGoals } from '../goals/ProjectGoals';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { CreateIssueDialog, type IssueDraft } from '../issues/CreateIssueDialog';
 import { IssuesView } from '../issues/IssuesView';
@@ -371,6 +372,7 @@ export function ProjectDetailPage() {
         <ProgressBar done={project.done_count} total={project.issue_count} wide />
         <FailedIssues issues={issues} runs={failedRuns} onOpen={openIssue} className="mt-2" />
       </Card>
+      <ProjectGoals spaceId={spaceId} projectId={projectId} />
       <Card
         title={t('field.description')}
         extra={

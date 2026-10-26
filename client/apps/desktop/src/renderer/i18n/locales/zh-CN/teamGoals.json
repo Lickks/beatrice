@@ -1,0 +1,152 @@
+{
+  "page": {
+    "title": "目标",
+    "new": "新建目标",
+    "count_other": "{{count}} 个目标",
+    "empty": "还没有目标",
+    "emptyHint": "目标是要长期推进的结果。写好关键结果、交给负责人，负责人会起草计划、拆任务、定期汇报，直到达成。"
+  },
+  "status": {
+    "planning": "规划中",
+    "active": "进行中",
+    "in_review": "待确认达成",
+    "achieved": "已达成",
+    "cancelled": "已取消"
+  },
+  "stalled": {
+    "tag": "停滞",
+    "title": "目标停滞：连续 {{n}} 次复盘关键结果都没有变化",
+    "body": "负责人已暂停为它建新任务，在等你定方向。留言调整方向，或解除停滞让它按原计划继续。",
+    "comment": "去留言"
+  },
+  "field": {
+    "title": "标题",
+    "description": "描述",
+    "keyResults": "关键结果",
+    "owner": "负责人",
+    "ownerNone": "选择数字员工或小队",
+    "employees": "数字员工",
+    "squads": "小队",
+    "dueDate": "截止日期",
+    "parent": "上级目标",
+    "parentNone": "无",
+    "reviewInterval": "复盘间隔",
+    "nextReview": "下次复盘",
+    "stallThreshold": "停滞阈值",
+    "requirePlanConfirm": "开工前确认计划",
+    "goal": "所属目标",
+    "subGoal": "子目标",
+    "krProgressHint": "达标的关键结果 / 全部",
+    "status": "状态",
+    "proposer": "提出人"
+  },
+  "create": {
+    "title": "新建目标",
+    "titlePlaceholder": "如：模块 A 验证签核",
+    "descriptionHint": "会进入这个目标下每次运行的执行上下文。",
+    "addKr": "添加关键结果",
+    "krRow": "关键结果 {{n}}",
+    "krNamePlaceholder": "如：功能覆盖率",
+    "removeKr": "删除关键结果",
+    "krHint": "进度看关键结果，不看完成了几个任务；数字员工更新当前值必须附证据。",
+    "reviewHint": "任务结束或阻塞、有人留言时也会唤醒负责人。",
+    "stallHint": "连续这么多次复盘关键结果都没变，就停下来等你。",
+    "planConfirmHint": "负责人先起草计划，你确认后才开工。"
+  },
+  "kr": {
+    "name": "名称",
+    "comparator": "比较方式",
+    "target": "目标值",
+    "current": "当前值",
+    "unit": "单位",
+    "met": "已达标",
+    "notMet": "未达标"
+  },
+  "interval": {
+    "3600": "每小时",
+    "21600": "每 6 小时",
+    "86400": "每天",
+    "604800": "每周",
+    "off": "关闭"
+  },
+  "action": {
+    "cancel": "取消",
+    "create": "创建",
+    "unstall": "解除停滞",
+    "confirmPlan": "确认计划",
+    "reopen": "退回",
+    "reopenNote": "还差什么（可选）",
+    "achieve": "确认达成",
+    "cancelGoal": "取消目标",
+    "cancelTitle": "取消「{{name}}」？",
+    "cancelHint": "负责人不再推进它，已有任务保持原样。"
+  },
+  "picker": {
+    "none": "无目标"
+  },
+  "detail": {
+    "notFound": "目标不存在或已删除。",
+    "properties": "属性",
+    "openParent": "打开上级目标",
+    "stallCount": "{{n}} / {{threshold}} 次没变",
+    "yes": "是",
+    "no": "否",
+    "usage": "已花额度",
+    "usageSummary": "{{runs}} 次运行 · {{tokens}} tokens",
+    "noUsage": "还没有花费",
+    "usageHint": "这个目标及其子目标下所有运行的合计。",
+    "krMet": "关键结果达标 {{met}}/{{total}}",
+    "keyResults": "关键结果",
+    "issues": "任务",
+    "noIssues": "还没有任务。负责人为它建的任务和这些任务的子任务会出现在这里。",
+    "subGoals": "子目标",
+    "addSubGoal": "新建子目标",
+    "noSubGoals": "没有子目标"
+  },
+  "plan": {
+    "title": "负责人起草的计划",
+    "drafting": "{{name}} 还在起草计划。",
+    "confirmHint": "确认后负责人开始拆任务干活。",
+    "waitProposer": "等 {{name}} 确认计划。"
+  },
+  "tree": {
+    "createdBy": "{{name}} 建",
+    "assignee": "谁在做",
+    "unassigned": "未分配"
+  },
+  "timeline": {
+    "title": "进展",
+    "comment": "留言",
+    "commentPlaceholder": "调方向、回复待拍板的事…",
+    "commentHint": "留言会唤醒负责人，停滞时同时解除停滞。",
+    "send": "留言",
+    "system": "系统",
+    "commented": "留言",
+    "reported": "进展汇报",
+    "noKrChange": "这一轮关键结果没有变化。",
+    "krChanges": "关键结果变化",
+    "achievements": "本轮成果",
+    "nextSteps": "下一步",
+    "risks": "风险",
+    "decisions": "待拍板"
+  },
+  "evidence": {
+    "ci": "CI 链接",
+    "attachment": "附件",
+    "comment": "评论"
+  },
+  "event": {
+    "stalled": "停滞：连续多次复盘关键结果没变",
+    "unstalled": "解除停滞",
+    "plan_submitted": "负责人提交了计划",
+    "plan_confirmed": "计划已确认",
+    "submitted": "负责人提交达成",
+    "achieved": "已确认达成",
+    "reopened": "已退回",
+    "cancelled": "已取消",
+    "due_soon": "3 天后截止，仍有关键结果未达标"
+  },
+  "project": {
+    "title": "目标"
+  }
+}
