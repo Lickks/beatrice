@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -222,7 +223,8 @@ def test_employee_creates_scheduled_autopilot_in_chat(cp: Cp, me: Node, engine: 
         assert (ap["created_by"], ap["created_via_employee_id"]) == (my_id(me, sid), emp["id"])
         first = ap["rule_versions"][-1]
         assert (first["actor_type"], first["actor_name"]) == ("employee", emp["name"]) and first["on_behalf_of_name"]
-        text = reply["content"]
+        # 自动化名称是 [名称](mention://autopilot/<id>) 链接，界面上只显示名称：按显示出来的文字查
+        text = re.sub(r"\[([^\]]*)\]\(mention://[^)]*\)", r"\1", reply["content"])
         assert "1 月 1 日" in text.replace("1月1日", "1 月 1 日") and "09:00" in text, text
         for word in ("tap_", "next_run_at", "autopilot_create", "cron"):
             assert word not in text, (word, text)
