@@ -64,17 +64,32 @@
 - 用例只经对外 HTTP / WS / 界面驱动，不 import 产品代码；公用账号 `marcus`，标 [临时号] 的才临时建号
 - 用例建的东西带 `acc-` 前缀，收尾放 `finally` / fixture teardown，删不掉就报错，不吞异常
 
+## 分支
+
+| 分支 | 放什么 |
+|---|---|
+| `Beatrice` | 主开发分支：两种模式共用的部分（Server、引擎、共用组件、设置）和发版 |
+| `team` | Team 模式开发 |
+| `solo` | Solo 模式开发 |
+
+- 只改某一种模式的任务从对应分支开 worktree、合回对应分支；共用部分从 `Beatrice` 开
+- `team` 和 `solo` 合回 `Beatrice` 要用户确认，确认后两条一起合，不单独合其中一条
+
+## 两种模式都要考虑
+
+动手时 Team 模式和 Solo 模式一起考虑：改到共用的组件、文案、设置、Server 接口时，查清两种模式各自从哪进、表现会怎么变，方案里写明对两边的影响，验证时两边都过一遍。只对一种模式成立的，在方案里写明另一种为什么不受影响。
+
 ## 任务走 worktree
 
-代码在 Linux 开发工作区写。主检出停在 `Beatrice` 只做集成，任何会产生 diff 的任务先开 worktree：
+代码在 Linux 开发工作区写。主检出停在 `Beatrice` 只做集成，任何会产生 diff 的任务先开 worktree（`<base>` 按上文「分支」选 `Beatrice` / `team` / `solo`）：
 
 ```bash
-git worktree add -b task/<name> .task-worktrees/<name> Beatrice
+git worktree add -b task/<name> .task-worktrees/<name> <base>
 ```
 
 - 不要用 `.beatrice-worktrees/`、`.cindy-worktrees/` 和 `beatrice/*`：那是产品托管 worktree 的目录和分支前缀，混用就分不清哪些归产品回收
 - 新 worktree 自己跑 `cd client && bun run install:deps`，不要软链主检出的 `node_modules`。依赖走内网源 `http://10.0.9.226:4873`（`~/.npmrc`），几秒装完；Linux 上装本机平台的包、跳过 node-pty 编译和 Electron 下载，只能跑类型检查和单测；会加载 `electron` 的单测借主检出的：`ELECTRON_OVERRIDE_DIST_PATH=<主检出>/client/node_modules/electron/dist`
-- 收尾：相关单测 + 涉及 package 的 `bun run --filter <包名> --if-present typecheck` → rebase 到最新 `Beatrice` → 验证 → `git merge --ff-only` 合回 → `git worktree remove` + `git branch -d task/<name>`
+- 收尾：相关单测 + 涉及 package 的 `bun run --filter <包名> --if-present typecheck` → rebase 到最新的 `<base>` → 验证 → `git merge --ff-only` 合回 → `git worktree remove` + `git branch -d task/<name>`
 - 不用 `merge --squash`；已推到远端的任务分支不 rebase，改用 `git merge`
 - 运行验证不在 worktree 里：推到 GitLab 后，本机 / 远程测试机那份检出 pull 再验；lab 和桌面 dev 都只有一套，靠上面「行为验收用例」里的锁排队
 - 交互式桌面 UI 走查用 Playwright `connectOverCDP` 附着 dev 实例，不用裸 CDP / `cdp-eval.mjs`（见 [ADR-0017](docs/adr/0017-桌面UI走查使用Playwright.md)）
