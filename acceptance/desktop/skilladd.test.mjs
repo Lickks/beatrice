@@ -1,4 +1,5 @@
-// 技能 / 插件页的「添加」对话框：D-446 手动创建与同名覆盖；D-447 从本机复制；D-448 插件页按引擎的三种方式与 URL 报错。
+// 技能 / 插件页的「添加」对话框：D-446 手动创建与同名覆盖；D-447 从本机复制；D-448 插件页按引擎的三种方式与 URL 报错；
+// D-449 技能详情「从来源更新」（要 Server 连得上 GitHub）。
 // 装到 marcus 的个人目录，收尾经节点 RPC 卸掉；D-447 在本机 ~/.agents/skills 种的 acc- 技能收尾删掉。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -94,3 +95,33 @@ test(acc.case('D-448', '插件页两个引擎的「添加插件」只有三种�
     await dialog.waitFor({ state: 'detached' });
   }
 });
+
+test(acc.case('D-449', '记着 GitHub 来源的 acc- 技能详情页「从来源更新」→ 正文换成来源上的；没来源的没有这个按钮'), async () => {
+  const n = await node();
+  const name = accName('d449');
+  const plain = accName('d449plain');
+  const md = (title) => `---\nname: ${title}\ndescription: acc D-449\n---\n\n# acc 旧内容\n`;
+  const installed = await n.must('skill_install', { skill_md: md(name), name });
+  await n.must('skill_install', { skill_md: md(plain), name: plain });
+  try {
+    const dir = installed.path.replace(/\/SKILL\.md$/i, '');
+    await n.writeOperatorFile(`${dir}/.beatrice-origin.json`, JSON.stringify({
+      type: 'github', source_url: 'https://github.com/anthropics/skills/tree/main/skills/brand-guidelines',
+    }));
+    await go(page, '#/cc-agent/new');
+    await go(page, `#/skillhub/local/skill/global/${plain}`);
+    await page.getByRole('switch', { name: `启用技能「${plain}」` }).waitFor({ timeout: 30_000 });
+    assert.equal(await page.getByRole('button', { name: '从来源更新' }).count(), 0, '没来源的技能不该有「从来源更新」');
+
+    await go(page, `#/skillhub/local/skill/global/${name}`);
+    await page.getByRole('button', { name: '从来源更新' }).click({ timeout: 30_000 });
+    await page.getByText(`已从来源更新 ${name}`).first().waitFor({ timeout: 90_000 });
+    const content = (await n.must('skill_read', { path: installed.path })).content ?? '';
+    assert.doesNotMatch(content, /acc 旧内容/, '更新后正文应换成来源上的');
+    assert.match(content, /brand/i);
+  } finally {
+    await n.rpc('skill_uninstall', { name });
+    await n.rpc('skill_uninstall', { name: plain });
+  }
+});
+

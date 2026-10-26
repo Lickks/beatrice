@@ -60,3 +60,47 @@ def test_fetch_url_then_install_into_personal_home(me: Node) -> None:
         assert any(p.get("name") == PLUGIN_NAME for p in plugins), plugins
     finally:
         me.must("plugin_uninstall", {"agent": "claude-code", "name": PLUGIN_NAME})
+
+
+def _pkg(files: dict[str, str]) -> str:
+    import base64
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+@pytest.mark.case("K-12")
+def test_lists_carry_source_url(me: Node) -> None:
+    import json
+
+    url = "https://github.com/acc/kit/tree/main/acc"
+    origin = json.dumps({"type": "github", "source_url": url})
+    with_src, plain = acc_name("srcskill"), acc_name("plainskill")
+    plugins = {"claude-code": (acc_name("srccp"), ".claude-plugin"), "codex": (acc_name("srcxp"), ".codex-plugin")}
+    installed: list[tuple[str, dict]] = []
+    try:
+        for name, extra in ((with_src, {".beatrice-origin.json": origin}), (plain, {})):
+            me.must("skill_install_package", {"archive_base64": _pkg(
+                {"SKILL.md": f"---\nname: {name}\ndescription: acc K-12\n---\n", **extra}), "name": name})
+            installed.append(("skill_uninstall", {"name": name}))
+        for agent, (name, folder) in plugins.items():
+            me.must("plugin_install_package", {"agent": agent, "archive_base64": _pkg({
+                f"{folder}/plugin.json": json.dumps({"name": name, "description": "acc K-12"}),
+                ".beatrice-origin.json": origin})})
+            installed.append(("plugin_uninstall", {"agent": agent, "name": name}))
+
+        for agent in ("claude-code", "codex"):
+            rows = {s["name"]: s for s in me.must("skill_list", {"agent": agent}).get("skills") or []}
+            assert rows[with_src].get("source_url") == url, f"{agent} 技能列表没带回来源链接: {rows[with_src]}"
+            assert "source_url" not in rows[plain], f"{agent} 没来源的技能不该带: {rows[plain]}"
+            name = plugins[agent][0]
+            row = next(p for p in me.must("plugin_list", {"agent": agent}).get("plugins") or [] if p["name"] == name)
+            assert row.get("source_url") == url, f"{agent} 插件列表没带回来源链接: {row}"
+    finally:
+        for method, params in reversed(installed):
+            me.must(method, params)

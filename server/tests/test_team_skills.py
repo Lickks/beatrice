@@ -595,7 +595,8 @@ def test_fetch_url_packs_skill_and_plugin_zip_without_storing(monkeypatch) -> No
     got = e.ok("POST", "/team/v1/skills/fetch-url", e.bob,
                {"url": "https://github.com/acme/kit/tree/main/skills/lint"})
     files = unzip(got)
-    assert got["name"] == "lint" and sorted(files) == ["SKILL.md", "rules/a.md"]
+    assert got["name"] == "lint" and sorted(files) == [".beatrice-origin.json", "SKILL.md", "rules/a.md"]
+    assert json.loads(files[".beatrice-origin.json"])["source_url"] == "https://github.com/acme/kit/tree/main/skills/lint"
     assert files["SKILL.md"].decode().startswith("---\nname: lint\n")  # 补 frontmatter，Codex 才认
     assert e.ok("GET", f"/team/v1/spaces/{e.space}/skills", e.bob) == []  # 不落库
 
@@ -603,7 +604,11 @@ def test_fetch_url_packs_skill_and_plugin_zip_without_storing(monkeypatch) -> No
     got = e.ok("POST", "/team/v1/skills/fetch-url", e.bob,
                {"url": "github.com/acme/plug", "kind": "plugin", "agent": "claude-code"})
     files = unzip(got)
-    assert got["name"] == "fmt" and sorted(files) == [".claude-plugin/plugin.json", ".mcp.json", "bin/tool"]
+    assert got["name"] == "fmt" and sorted(files) == [".beatrice-origin.json", ".claude-plugin/plugin.json", ".mcp.json",
+                                                      "bin/tool"]
+    assert json.loads(files[".beatrice-origin.json"]) == {"type": "github", "source_url": "https://github.com/acme/plug",
+                                                          "owner": "acme", "repo": "plug", "ref": "main",
+                                                          "path": "plugins/fmt"}
     assert files["bin/tool"] == b"\x00\x01\x02"
     r = e.req("POST", "/team/v1/skills/fetch-url", e.bob,
               {"url": "github.com/acme/plug/tree/main/plugins/fmt", "kind": "plugin", "agent": "codex"})

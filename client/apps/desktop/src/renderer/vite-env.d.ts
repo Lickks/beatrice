@@ -1074,6 +1074,7 @@ interface ElectronAPI {
         pluginId?: string;
         marketplace?: string;
         version?: string;
+        sourceUrl?: string;
       }>;
       commands: Array<{
         name: string;
@@ -6406,6 +6407,8 @@ interface SkillhubSkill {
   registryEntry: StoredInstall | null;
   /** 仅 AWB 个人目录里的 skill：是否开着。缺省 = 不支持开关（不显示）。 */
   cindyEnabled?: boolean;
+  /** 仅 AWB 个人目录里从 URL 导入的 skill：来源链接，详情页据此「从来源更新」。 */
+  sourceUrl?: string;
 }
 
 type SkillhubSourceStatus =

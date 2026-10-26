@@ -980,6 +980,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         pluginId?: string;
         marketplace?: string;
         version?: string;
+        sourceUrl?: string;
       }>;
       commands: Array<{
         name: string;

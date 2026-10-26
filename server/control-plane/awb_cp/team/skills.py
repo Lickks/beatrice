@@ -446,11 +446,17 @@ def _split_url(url: str) -> tuple[str, str, list[str]]:
     return normalized, host, [p for p in parsed.path.split("/") if p]
 
 
+#: Solo 从 URL 装进个人目录的技能 / 插件根上带这个文件记来源，节点列表读它，桌面据此「从来源更新」
+ORIGIN_FILE = ".beatrice-origin.json"
+
+
 def bundle_zip(bundle: Bundle) -> bytes:
     """Bundle → 根上就是 SKILL.md 的 zip，交给节点 ``skill_install_package`` 装进个人 HOME。"""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(RESERVED_PATH, ensure_frontmatter(bundle.content, bundle.name, bundle.description))
+        if bundle.origin:
+            zf.writestr(ORIGIN_FILE, json.dumps(bundle.origin, ensure_ascii=False))
         for path, content in bundle.files.items():
             zf.writestr(path, content)
     return buf.getvalue()
@@ -512,6 +518,8 @@ def fetch_plugin_url(url: str, agent: str) -> tuple[str, bytes]:
                     name = str(json.loads(body).get("name") or "").strip()
                 except (ValueError, AttributeError):
                     name = ""
+        zf.writestr(ORIGIN_FILE, json.dumps({"type": "github", "source_url": normalized, "owner": owner, "repo": repo,
+                                             "ref": ref, "path": plugin_dir}, ensure_ascii=False))
     return name or posixpath.basename(plugin_dir) or repo, buf.getvalue()
 
 

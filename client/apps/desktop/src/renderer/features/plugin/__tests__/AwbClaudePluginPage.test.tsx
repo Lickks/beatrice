@@ -144,4 +144,31 @@ describe('AwbClaudePluginPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '选择 .zip…' }));
     await waitFor(() => expect(importPlugin).toHaveBeenCalledWith({ agent: 'claude-code', mode: 'file' }));
   });
+
+  it('从 URL 导入的插件详情里有「从来源更新」：覆盖重装，原来停用的再停回去', async () => {
+    listPlugins.mockResolvedValue({
+      plugins: [{ name: 'fmt', enabled: false, sourceUrl: 'https://github.com/a/b/tree/main/fmt' }, { name: 'plain' }],
+      commands: [],
+    });
+    addPackage.mockResolvedValue({ conflict: false, name: 'fmt' });
+    const setPluginEnabled = (
+      (globalThis as unknown as { window: { electronAPI: { awb: Record<string, unknown> } } }).window
+        .electronAPI.awb as { setPluginEnabled: ReturnType<typeof vi.fn> }
+    ).setPluginEnabled;
+    setPluginEnabled.mockClear();
+
+    render(<AwbClaudePluginPage />);
+    await waitFor(() => expect(screen.getByLabelText('查看 plain 详情')).toBeTruthy());
+    fireEvent.click(screen.getByLabelText('查看 plain 详情'));
+    expect(screen.queryByRole('button', { name: '从来源更新' })).toBeNull(); // 没有来源的不显示
+    fireEvent.click(screen.getByRole('button', { name: /返回插件列表/ }));
+    fireEvent.click(screen.getByLabelText('查看 fmt 详情'));
+    fireEvent.click(screen.getByRole('button', { name: '从来源更新' }));
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('已从来源更新 fmt'));
+    expect(addPackage).toHaveBeenCalledWith({
+      kind: 'plugin', agent: 'claude-code', source: 'url', url: 'https://github.com/a/b/tree/main/fmt', overwrite: true,
+    });
+    expect(setPluginEnabled).toHaveBeenCalledWith('fmt', false, 'claude-code', undefined);
+  });
 });

@@ -77,6 +77,7 @@ export function mapAwbSkillsToSkillhub(remote: Awaited<ReturnType<typeof awbList
       ...(kind === 'skill' && scope === 'global' && typeof item.enabled === 'boolean'
         ? { cindyEnabled: item.enabled }
         : {}),
+      ...(kind === 'skill' && item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
     } satisfies Skill;
   });
 }

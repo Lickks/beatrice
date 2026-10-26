@@ -35,6 +35,7 @@ interface AwbPluginEngineState {
   // marketplace 用来消歧同名插件（平台 zip 装的 vs AI 自己装的），由列表项带下来。
   handleUninstall: (name: string, marketplace?: string) => Promise<void>;
   handleToggleEnabled: (name: string, enabled: boolean, marketplace?: string) => Promise<void>;
+  handleRefreshFromSource: (plugin: AwbDetailPlugin) => Promise<void>;
 }
 
 function useAwbPluginEngineSection(
@@ -129,7 +130,45 @@ function useAwbPluginEngineSection(
     [agent, busy, reload],
   );
 
-  return { agent, plugins, commands, loading, busy, reload, handleImport, handleUninstall, handleToggleEnabled };
+  // 重新拉来源链接覆盖安装；重装会把插件设回启用，原来停用的再停回去
+  const handleRefreshFromSource = useCallback(
+    async (plugin: AwbDetailPlugin) => {
+      if (busy || !plugin.sourceUrl) return;
+      setBusy(true);
+      try {
+        const res = await window.electronAPI.awb.addPackage({
+          kind: 'plugin',
+          agent,
+          source: 'url',
+          url: plugin.sourceUrl,
+          overwrite: true,
+        });
+        if (plugin.enabled === false) {
+          await window.electronAPI.awb.setPluginEnabled(res.name || plugin.name, false, agent, plugin.marketplace);
+        }
+        toast.success(`已从来源更新 ${res.name || plugin.name}`);
+        await reload();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : '更新失败');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [agent, busy, reload],
+  );
+
+  return {
+    agent,
+    plugins,
+    commands,
+    loading,
+    busy,
+    reload,
+    handleImport,
+    handleUninstall,
+    handleToggleEnabled,
+    handleRefreshFromSource,
+  };
 }
 
 function AwbPluginEngineSection({
@@ -283,6 +322,7 @@ export function AwbClaudePluginPage() {
         onBack={() => setSelected(null)}
         onToggleEnabled={activeSection.handleToggleEnabled}
         onUninstall={activeSection.handleUninstall}
+        onRefreshFromSource={activeSection.handleRefreshFromSource}
       />
     );
   }

@@ -182,13 +182,16 @@ export function fetchErrorText(err: unknown, kind: AddPackageKind): string {
   }
 }
 
-/** 包名交给节点从 SKILL.md / plugin.json 里取，和「从本地导入」一致。 */
+/**
+ * 包名交给节点从 SKILL.md / plugin.json 里取，和「从本地导入」一致。技能「从来源更新」带上现有目录名
+ * （`req.name`），覆盖的就是这一份；插件名必须等于 plugin.json 里的，不传。
+ */
 async function installZip(req: AddPackageRequest, agent: PluginAgent | undefined, zipBytes: Buffer) {
   if (req.kind === 'plugin') {
     await validatePluginZip(zipBytes, agent!);
     return awbInstallPluginPackage({ agent: agent!, zipBytes, overwrite: req.overwrite });
   }
-  return awbInstallSkillPackage({ zipBytes, overwrite: req.overwrite });
+  return awbInstallSkillPackage({ zipBytes, overwrite: req.overwrite, ...(req.source === 'url' && req.name ? { name: req.name } : {}) });
 }
 
 /** `seen.name` 记下已知的名字，同名冲突时给界面提示用。 */

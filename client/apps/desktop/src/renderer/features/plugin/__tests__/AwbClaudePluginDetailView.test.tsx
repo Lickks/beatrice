@@ -103,14 +103,14 @@ describe('AwbClaudePluginDetailView', () => {
     const onToggle = vi.fn();
     renderDetail({ onToggle });
     fireEvent.click(screen.getByRole('button', { name: '停用 demo-plugin' }));
-    expect(onToggle).toHaveBeenCalledWith('demo-plugin', false);
+    expect(onToggle).toHaveBeenCalledWith('demo-plugin', false, undefined);
   });
 
   it('calls onUninstall from the hero action', () => {
     const onUninstall = vi.fn();
     renderDetail({ onUninstall });
     fireEvent.click(screen.getByRole('button', { name: '卸载' }));
-    expect(onUninstall).toHaveBeenCalledWith('demo-plugin');
+    expect(onUninstall).toHaveBeenCalledWith('demo-plugin', undefined);
   });
 
   it('copies the install path', () => {

@@ -5,7 +5,7 @@
  * 全部已随列表返回，这里只做展示 + 启用/停用/卸载入口。
  * 骨架复刻原版 Ghost/Market 详情页（PluginDetailTopBar + plugin-detail-frame）。
  */
-import { Copy, Trash2, Wrench, Radio } from 'lucide-react';
+import { Copy, RefreshCw, Trash2, Wrench, Radio } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { Switch } from '@/components/ui/switch';
@@ -26,6 +26,7 @@ export interface AwbDetailPlugin {
   pluginId?: string;
   marketplace?: string;
   version?: string;
+  sourceUrl?: string;
 }
 
 export interface AwbDetailPluginCommand {
@@ -44,6 +45,8 @@ interface AwbClaudePluginDetailViewProps {
   onBack: () => void;
   onToggleEnabled: (name: string, enabled: boolean, marketplace?: string) => Promise<void>;
   onUninstall: (name: string, marketplace?: string) => Promise<void>;
+  /** 从 URL 导入的插件（带 sourceUrl）才显示「从来源更新」 */
+  onRefreshFromSource?: (plugin: AwbDetailPlugin) => Promise<void>;
 }
 
 const DETAIL_SECTION_CLASS = 'mt-10';
@@ -83,6 +86,7 @@ export function AwbClaudePluginDetailView({
   onBack,
   onToggleEnabled,
   onUninstall,
+  onRefreshFromSource,
 }: AwbClaudePluginDetailViewProps) {
   const { scrolled, onScroll } = usePluginDetailScrolled();
   const enabled = plugin.enabled !== false;
@@ -118,6 +122,9 @@ export function AwbClaudePluginDetailView({
       label: '来源',
       value: sourceLabel,
     },
+    ...(plugin.sourceUrl
+      ? [{ key: 'sourceUrl', label: '来源链接', value: plugin.sourceUrl, monospace: true, fullWidth: true }]
+      : []),
     ...(plugin.pluginId && plugin.pluginId !== plugin.name
       ? [
           {
@@ -212,6 +219,25 @@ export function AwbClaudePluginDetailView({
                   className="pointer-events-none"
                 />
               </button>
+              {plugin.sourceUrl && onRefreshFromSource ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!busy) void onRefreshFromSource(plugin);
+                  }}
+                  disabled={busy}
+                  className={cn(
+                    'inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-default)] px-4 text-13 font-medium',
+                    'text-[var(--text-primary)] transition-[background-color,transform,opacity] duration-150',
+                    'hover:bg-[var(--surface-hover-soft)] active:scale-[0.98]',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+                    'disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100',
+                  )}
+                >
+                  <RefreshCw size={15} aria-hidden="true" />
+                  从来源更新
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => {
