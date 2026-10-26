@@ -265,8 +265,14 @@ test(acc.case('D-371', '设置导航按组分、带「危险区」；900 宽视�
     for (const group of GROUPS) {
       await seen(nav.getByRole('group', { name: group, exact: true }), `900 宽视口导航没有「${group}」分组小标题`);
     }
-    const boxes = [];
-    for (const name of ['通用', '成员', '代码']) boxes.push(await nav.getByRole('button', { name, exact: true }).boundingBox());
+    // 视口刚缩窄时左侧栏还在收起动画里，整块往左移；等三项位置停稳再量
+    let boxes = [];
+    for (const deadline = Date.now() + 5000; ;) {
+      boxes = [];
+      for (const name of ['通用', '成员', '代码']) boxes.push(await nav.getByRole('button', { name, exact: true }).boundingBox());
+      if (boxes.every((b) => b && Math.abs(b.x - boxes[0].x) < 2) || Date.now() > deadline) break;
+      await page.waitForTimeout(200);
+    }
     assert.ok(boxes.every((b) => b && Math.abs(b.x - boxes[0].x) < 2), `900 宽视口导航不是竖排（左缘不齐）：${boxes.map((b) => b?.x).join(', ')}`);
     assert.ok(boxes[0].y < boxes[1].y && boxes[1].y < boxes[2].y, `900 宽视口导航不是自上而下竖排：${boxes.map((b) => b?.y).join(', ')}`);
     await press(nav.getByRole('button', { name: '成员', exact: true }));
