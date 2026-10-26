@@ -6,7 +6,6 @@
 
 名字和 slug 都不带 acc-，流水线清用例数据时不会扫到。数字员工全用 Codex（订阅模式）。
 建好后会真跑几次：两条任务、一次自动化、一条对话，用来演示执行日志和回复。
-lab 跑 Beatrice 分支时看不到 Team 模式，演示前要先把 lab 和桌面切到 team。
 """
 
 from __future__ import annotations

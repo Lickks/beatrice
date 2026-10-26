@@ -73,7 +73,8 @@
 | `solo` | Solo 模式开发 |
 
 - 只改某一种模式的任务从对应分支开 worktree、合回对应分支；共用部分从 `Beatrice` 开
-- `team` 和 `solo` 合回 `Beatrice` 要用户确认，确认后两条一起合，不单独合其中一条
+- 在 `team` / `solo` 上做完一块可验收的改动，默认合回 `Beatrice`（`git merge`，不 squash），push 后按下文「改完主动重启」拉起再交验收
+- 在 `team` / `solo` 上开新任务前，先把最新的 `Beatrice` 合进来
 
 ## 两种模式都要考虑
 
