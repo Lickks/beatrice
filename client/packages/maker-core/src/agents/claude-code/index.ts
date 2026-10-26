@@ -5993,7 +5993,13 @@ export class ClaudeCodeAgent extends BaseAgent {
           throw new Error('Claude steer cancelled before acceptance');
         }
         if (sendOpts?.logTitle !== undefined) lastSendTitle = sendOpts.logTitle;
-        if (!turnInFlight) {
+        // 前台已出 result、只在等后台 wake 任务续跑时 Query 仍活着：消息推进输入队列后
+        // CLI 立刻开一轮，由「无 send 的续跑活动」把它接成 continuation 段。Stop 进行中
+        // (interruptRequested)不放行，否则会把插话送进正在撤销的 continuation。
+        const canSteer = (): boolean =>
+          turnInFlight ||
+          (activeContinuationClaim()?.state === 'awaiting' && !turnState.interruptRequested);
+        if (!canSteer()) {
           throw new Error('No active Claude turn to steer');
         }
         log.debug('steer ▶ user message', {
@@ -6021,13 +6027,15 @@ export class ClaudeCodeAgent extends BaseAgent {
         if (sendOpts?.signal?.aborted) {
           throw new Error('Claude steer cancelled before acceptance');
         }
-        if (!turnInFlight) {
+        if (!canSteer()) {
           // Image resizing can take long enough for a fast turn to finish. Do not
           // silently route a stale "插话" into the next send path; the renderer
           // keeps the original queue/composer content and lets the user retry.
           throw new Error('No active Claude turn to steer');
         }
         warnIfRemoteDesktopAttachment(message.content, content);
+        // 等待续跑期间推进去的回答自己就会开启下一段，不能再给下一个 done 预留一段。
+        const foregroundInFlight = turnInFlight;
         // Same-turn steering deliberately does NOT call beginTurn() or emit a
         // new running status. Those are turn-start
         // side effects; doing them here would corrupt usage attribution and make
@@ -6046,7 +6054,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           // received it.
           throw new Error('No active Claude turn to steer: input queue is closed');
         }
-        if (sendOpts?.[ASYNC_QUESTION_ANSWER]) queuedAsyncAnswer = true;
+        if (sendOpts?.[ASYNC_QUESTION_ANSWER] && foregroundInFlight) queuedAsyncAnswer = true;
         appendActiveCapabilitySelectionText(
           userMessageTextForCapabilityRouting(message.content),
         );
