@@ -41,6 +41,14 @@ MODULES = (
     "inbox",
     "usage",
     "vcs",
+    # 追加建设项 24–32（ADR-0026）
+    "handoff",
+    "delegation",
+    "node_gc",
+    "revisions",
+    "goals",
+    "goal_reviews",
+    "templates",
 )
 
 

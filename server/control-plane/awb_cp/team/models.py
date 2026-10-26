@@ -123,6 +123,8 @@ class TeamEmployee(ControlBase):
     mcp_config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     #: 在它工位里自带、但本员工停用的 skill 目录名（Multica disabled_runtime_skills）
     disabled_runtime_skills_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    #: 第 25 项：已告警过的 5 小时窗口（窗口起点 ISO），同一窗口只提醒所有者一次
+    quota_alert_window: Mapped[str | None] = mapped_column(String(64), nullable=True)
     archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     archived_by: Mapped[str | None] = _id(nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
@@ -232,6 +234,7 @@ class TeamIssue(ControlBase):
         Index("idx_team_issues_assignee", "assignee_type", "assignee_id"),
         Index("idx_team_issues_parent", "parent_id"),
         Index("idx_team_issues_project", "project_id"),
+        Index("idx_team_issues_goal", "goal_id"),
         {**_TABLE_ARGS},
     )
 
@@ -268,6 +271,11 @@ class TeamIssue(ControlBase):
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("1"))
     #: 标为重复（状态同时改为 cancelled）时指向原任务
     duplicate_of_issue_id: Mapped[str | None] = _id(nullable=True)
+    #: 第 32 项：所属目标（负责人在目标运行里建的、及其子任务自动挂上；人可手动挂）
+    goal_id: Mapped[str | None] = _id(nullable=True)
+    #: 第 30 项：blocked 时等谁、等什么。{"owner_type": member|employee, "owner_id", "ask"} 或
+    #: {"issue_id"}（在等另一个任务）；离开 blocked 时清空
+    unblock_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     #: 合并 PR 后不改状态
     pr_auto_complete_disabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     first_executed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
@@ -508,18 +516,29 @@ class TeamRun(ControlBase):
         Index("idx_team_runs_issue", "issue_id", "created_at"),
         Index("idx_team_runs_status", "status", "node_id"),
         Index("idx_team_runs_chat", "chat_id"),
+        Index("idx_team_runs_goal", "goal_id"),
+        Index("idx_team_runs_handoff", "handoff_source_run_id"),
+        Index("idx_team_runs_delegated", "delegated_from_run_id"),
         {**_TABLE_ARGS},
     )
 
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
     employee_id: Mapped[str] = _id()
-    #: issue / chat / autopilot（仅运行） / quick_create
+    #: issue / chat / autopilot（仅运行） / quick_create / goal（目标的起草计划与复盘）
     kind: Mapped[str] = mapped_column(String(16), nullable=False, default="issue")
     issue_id: Mapped[str | None] = _id(nullable=True)
     chat_id: Mapped[str | None] = _id(nullable=True)
     autopilot_run_id: Mapped[str | None] = _id(nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: 第 32 项：kind=goal 时是被复盘的目标；任务运行入队时取任务的 goal_id（目标上下文与已花额度）
+    goal_id: Mapped[str | None] = _id(nullable=True)
+    #: 第 24 项：纠偏运行指向它纠的那次运行（幂等键 = (issue_id, handoff_source_run_id)）
+    handoff_source_run_id: Mapped[str | None] = _id(nullable=True)
+    #: 第 27 项：数字员工在运行 X 里分配 / @ 出来的运行指向 X（Multica delegated_from_task_id）
+    delegated_from_run_id: Mapped[str | None] = _id(nullable=True)
+    #: 第 29 项：领取时下发的 Skill 版本 {skill_id: version}
+    skill_versions_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     priority: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     #: assign / status / mention / thread_parent / conversation_continuation / issue_assignee /
     #: mention_squad_leader / wakeup / chat / autopilot / rerun / retry / quick_action / child_done / quick_create
@@ -648,6 +667,8 @@ class TeamSkill(ControlBase):
     content: Mapped[str] = mapped_column(_LONG_TEXT, nullable=False, default="")
     #: {"origin": {type, source_url, ...}}
     config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    #: 第 29 项：当前版本号，每次保存 +1，与 team_skill_versions 最新一行一致
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     created_by: Mapped[str] = _id()
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
@@ -1078,3 +1099,239 @@ class TeamIssuePullRequest(ControlBase):
     #: 移除关联后不再自动关联
     excluded: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     linked_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# 26. 数字员工配置改动记录（ADR-0026，Paperclip agent_config_revisions）
+# ---------------------------------------------------------------------------
+
+
+class TeamEmployeeRevision(ControlBase):
+    __tablename__ = "team_employee_revisions"
+    __table_args__ = (Index("idx_team_employee_revisions_emp", "employee_id", "created_at"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    employee_id: Mapped[str] = _id()
+    #: member / employee（数字员工经 employee_update 改的）/ system
+    actor_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_id: Mapped[str] = mapped_column(ID, nullable=False, default="")
+    #: actor 是数字员工时它当时那次运行
+    run_id: Mapped[str | None] = _id(nullable=True)
+    #: update（改配置）/ env_read（读环境变量的值）
+    action: Mapped[str] = mapped_column(String(16), nullable=False, default="update")
+    #: instructions / model / effort / max_concurrent / access / access_members / skills / mcp_config /
+    #: owner / custom_env（env_read 时为 custom_env）……
+    field: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: 旧值、新值；环境变量与 MCP 只记脱敏后的形态（键名 + 值是否变了），不记明文
+    old_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+    new_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# 29. Skill 版本史（ADR-0026，Paperclip company_skill_versions）
+# ---------------------------------------------------------------------------
+
+
+class TeamSkillVersion(ControlBase):
+    """每次保存一份完整快照；恢复 = 把某个旧版本的内容存成新版本。"""
+
+    __tablename__ = "team_skill_versions"
+    __table_args__ = (UniqueConstraint("skill_id", "version", name="uq_team_skill_versions"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    skill_id: Mapped[str] = _id()
+    space_id: Mapped[str] = _id()
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    content: Mapped[str] = mapped_column(_LONG_TEXT, nullable=False, default="")
+    #: [{"path", "content"}]
+    files_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    #: member / employee / system
+    created_by_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_by_id: Mapped[str] = mapped_column(ID, nullable=False, default="")
+    run_id: Mapped[str | None] = _id(nullable=True)
+    #: 由「恢复」产生时，恢复的是哪个版本
+    restored_from_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# 31. 团队模板（ADR-0026，参照 Paperclip Ready-Made Teams）
+# ---------------------------------------------------------------------------
+
+
+class TeamTemplate(ControlBase):
+    """全公司模板库。``content_json`` 是发布时的快照，凭据、SSH 主机、项目资源、记忆一律不进。"""
+
+    __tablename__ = "team_templates"
+    __table_args__ = (Index("idx_team_templates_status", "status", "updated_at"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    source_space_id: Mapped[str] = _id()
+    published_by: Mapped[str] = _id()
+    #: published / withdrawn
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="published")
+    #: {"employees": [...], "skills": [...], "squads": [...], "projects": [...], "autopilots": [...], "goals": [...]}
+    content_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    #: {"employees": n, ...} 列表卡片用
+    summary_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    install_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    withdrawn_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    withdrawn_by: Mapped[str | None] = _id(nullable=True)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamTemplateInstall(ControlBase):
+    __tablename__ = "team_template_installs"
+    __table_args__ = (Index("idx_team_template_installs_tpl", "template_id"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    template_id: Mapped[str] = _id()
+    space_id: Mapped[str] = _id()
+    installed_by: Mapped[str] = _id()
+    engine: Mapped[str] = mapped_column(String(16), nullable=False)
+    model: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    #: {"employees": {模板内 key: 新 id}, "skills": {...}, ...}
+    created_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# 32. 目标（ADR-0026，CONTEXT「目标」）
+# ---------------------------------------------------------------------------
+
+
+class TeamGoal(ControlBase):
+    """planning → active → in_review → achieved；任何时候可 cancelled。achieved 只能由人标。"""
+
+    __tablename__ = "team_goals"
+    __table_args__ = (
+        Index("idx_team_goals_space", "space_id", "status"),
+        Index("idx_team_goals_parent", "parent_id"),
+        Index("idx_team_goals_review", "status", "next_review_at"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    #: 上级目标（子目标）
+    parent_id: Mapped[str | None] = _id(nullable=True)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: planning / active / in_review / achieved / cancelled
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="planning")
+    #: employee / squad
+    owner_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    owner_id: Mapped[str] = _id()
+    #: 提出人（真人，users.id）；子目标继承上级目标的提出人
+    proposer_id: Mapped[str] = _id()
+    #: 谁建的这一行：member（人）/ employee（负责人拆子目标）
+    created_by_type: Mapped[str] = mapped_column(String(16), nullable=False, default="member")
+    created_by_id: Mapped[str] = _id()
+    due_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    #: 复盘间隔（秒），NULL = 关；默认每天
+    review_interval_seconds: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    #: 连续多少次复盘关键结果没变就标停滞
+    stall_threshold: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("3"))
+    #: 开工前要提出人确认计划
+    require_plan_confirm: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
+    #: 负责人起草的计划（Markdown）
+    plan: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    plan_submitted_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    plan_confirmed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    plan_confirmed_by: Mapped[str | None] = _id(nullable=True)
+    #: 连续没有关键结果变化的复盘次数（每次进展汇报结算）
+    unchanged_reviews: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    stalled_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    next_review_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    last_review_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    #: 截止前 3 天提醒过（只提醒一次）
+    due_reminded_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    submitted_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    achieved_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    achieved_by: Mapped[str | None] = _id(nullable=True)
+    cancelled_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    cancelled_by: Mapped[str | None] = _id(nullable=True)
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("1"))
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamGoalKeyResult(ControlBase):
+    __tablename__ = "team_goal_key_results"
+    __table_args__ = (Index("idx_team_goal_krs_goal", "goal_id"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    goal_id: Mapped[str] = _id()
+    space_id: Mapped[str] = _id()
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    #: gte（≥）/ lte（≤）/ eq（=）
+    comparator: Mapped[str] = mapped_column(String(8), nullable=False, default="gte")
+    target_value: Mapped[float] = mapped_column(Float, nullable=False)
+    current_value: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    start_value: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    unit: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamGoalKeyResultChange(ControlBase):
+    """关键结果每次改当前值一行（走势图；数字员工改必须带证据）。"""
+
+    __tablename__ = "team_goal_kr_changes"
+    __table_args__ = (
+        Index("idx_team_goal_kr_changes_kr", "key_result_id", "created_at"),
+        Index("idx_team_goal_kr_changes_goal", "goal_id", "created_at"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = _id(primary=True)
+    goal_id: Mapped[str] = _id()
+    key_result_id: Mapped[str] = _id()
+    prev_value: Mapped[float] = mapped_column(Float, nullable=False)
+    value: Mapped[float] = mapped_column(Float, nullable=False)
+    #: [{"type": "attachment", "id"} | {"type": "ci", "url"} | {"type": "comment", "id"}]
+    evidence_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    actor_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_id: Mapped[str] = mapped_column(ID, nullable=False, default="")
+    run_id: Mapped[str | None] = _id(nullable=True)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamGoalUpdate(ControlBase):
+    """目标时间线：进展汇报（report）、人的留言（comment）、系统记录（system：停滞、确认计划、达成……）。"""
+
+    __tablename__ = "team_goal_updates"
+    __table_args__ = (Index("idx_team_goal_updates_goal", "goal_id", "created_at"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    goal_id: Mapped[str] = _id()
+    space_id: Mapped[str] = _id()
+    #: report / comment / system
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    author_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    author_id: Mapped[str] = mapped_column(ID, nullable=False, default="")
+    run_id: Mapped[str | None] = _id(nullable=True)
+    #: comment / system 的正文；report 的补充说明
+    content: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: report：本轮成果、下一步、风险
+    achievements: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    next_steps: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    risks: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: report：待拍板的事 [str]，非空时推提出人收件箱
+    decisions_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    #: report：上次汇报以来的关键结果变化 [{key_result_id, name, prev_value, value, evidence}]（服务端算）
+    kr_changes_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    #: system：stalled / unstalled / plan_submitted / plan_confirmed / submitted / achieved / reopened /
+    #: cancelled / due_soon
+    event: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)

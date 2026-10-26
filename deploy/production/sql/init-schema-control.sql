@@ -323,6 +323,22 @@ CREATE TABLE IF NOT EXISTS team_comments (
 	KEY idx_team_comments_parent (parent_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_employee_revisions (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	employee_id VARCHAR(64) NOT NULL, 
+	actor_type VARCHAR(16) NOT NULL, 
+	actor_id VARCHAR(64) NOT NULL, 
+	run_id VARCHAR(64), 
+	action VARCHAR(16) NOT NULL, 
+	field VARCHAR(64) NOT NULL, 
+	old_json JSON, 
+	new_json JSON, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_employee_revisions_emp (employee_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_employee_skills (
 	employee_id VARCHAR(64) NOT NULL, 
 	skill_id VARCHAR(64) NOT NULL, 
@@ -352,6 +368,7 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	custom_args_json JSON NOT NULL, 
 	mcp_config_json JSON NOT NULL, 
 	disabled_runtime_skills_json JSON NOT NULL, 
+	quota_alert_window VARCHAR(64), 
 	archived_at VARCHAR(40), 
 	archived_by VARCHAR(64), 
 	created_at VARCHAR(40) NOT NULL, 
@@ -373,6 +390,99 @@ CREATE TABLE IF NOT EXISTS team_events (
 	PRIMARY KEY (seq), 
 	KEY idx_team_events_space (space_id, seq), 
 	KEY idx_team_events_user (user_id, seq)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_goal_key_results (
+	id VARCHAR(64) NOT NULL, 
+	goal_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	name VARCHAR(256) NOT NULL, 
+	comparator VARCHAR(8) NOT NULL, 
+	target_value FLOAT NOT NULL, 
+	current_value FLOAT NOT NULL DEFAULT 0, 
+	start_value FLOAT NOT NULL DEFAULT 0, 
+	unit VARCHAR(32) NOT NULL, 
+	position FLOAT NOT NULL DEFAULT 0, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_goal_krs_goal (goal_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_goal_kr_changes (
+	id VARCHAR(64) NOT NULL, 
+	goal_id VARCHAR(64) NOT NULL, 
+	key_result_id VARCHAR(64) NOT NULL, 
+	prev_value FLOAT NOT NULL, 
+	value FLOAT NOT NULL, 
+	evidence_json JSON NOT NULL, 
+	note TEXT NOT NULL, 
+	actor_type VARCHAR(16) NOT NULL, 
+	actor_id VARCHAR(64) NOT NULL, 
+	run_id VARCHAR(64), 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_goal_kr_changes_goal (goal_id, created_at), 
+	KEY idx_team_goal_kr_changes_kr (key_result_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_goal_updates (
+	id VARCHAR(64) NOT NULL, 
+	goal_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	kind VARCHAR(16) NOT NULL, 
+	author_type VARCHAR(16) NOT NULL, 
+	author_id VARCHAR(64) NOT NULL, 
+	run_id VARCHAR(64), 
+	content TEXT NOT NULL, 
+	achievements TEXT NOT NULL, 
+	next_steps TEXT NOT NULL, 
+	risks TEXT NOT NULL, 
+	decisions_json JSON NOT NULL, 
+	kr_changes_json JSON NOT NULL, 
+	event VARCHAR(32) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_goal_updates_goal (goal_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_goals (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	parent_id VARCHAR(64), 
+	title VARCHAR(512) NOT NULL, 
+	description TEXT NOT NULL, 
+	status VARCHAR(16) NOT NULL, 
+	owner_type VARCHAR(16) NOT NULL, 
+	owner_id VARCHAR(64) NOT NULL, 
+	proposer_id VARCHAR(64) NOT NULL, 
+	created_by_type VARCHAR(16) NOT NULL, 
+	created_by_id VARCHAR(64) NOT NULL, 
+	due_date VARCHAR(10), 
+	review_interval_seconds BIGINT, 
+	stall_threshold INTEGER NOT NULL DEFAULT 3, 
+	require_plan_confirm BOOL NOT NULL DEFAULT 1, 
+	plan TEXT NOT NULL, 
+	plan_submitted_at VARCHAR(40), 
+	plan_confirmed_at VARCHAR(40), 
+	plan_confirmed_by VARCHAR(64), 
+	unchanged_reviews INTEGER NOT NULL DEFAULT 0, 
+	stalled_at VARCHAR(40), 
+	next_review_at VARCHAR(40), 
+	last_review_at VARCHAR(40), 
+	due_reminded_at VARCHAR(40), 
+	submitted_at VARCHAR(40), 
+	achieved_at VARCHAR(40), 
+	achieved_by VARCHAR(64), 
+	cancelled_at VARCHAR(40), 
+	cancelled_by VARCHAR(64), 
+	revision BIGINT NOT NULL DEFAULT 1, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_goals_parent (parent_id), 
+	KEY idx_team_goals_review (status, next_review_at), 
+	KEY idx_team_goals_space (space_id, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_inbox (
@@ -452,6 +562,8 @@ CREATE TABLE IF NOT EXISTS team_issues (
 	origin_id VARCHAR(64), 
 	revision BIGINT NOT NULL DEFAULT 1, 
 	duplicate_of_issue_id VARCHAR(64), 
+	goal_id VARCHAR(64), 
+	unblock_json JSON, 
 	pr_auto_complete_disabled BOOL NOT NULL DEFAULT 0, 
 	first_executed_at VARCHAR(40), 
 	last_activity_at VARCHAR(40) NOT NULL, 
@@ -460,6 +572,7 @@ CREATE TABLE IF NOT EXISTS team_issues (
 	PRIMARY KEY (id), 
 	CONSTRAINT uq_team_issues_number UNIQUE (space_id, number), 
 	KEY idx_team_issues_assignee (assignee_type, assignee_id), 
+	KEY idx_team_issues_goal (goal_id), 
 	KEY idx_team_issues_parent (parent_id), 
 	KEY idx_team_issues_project (project_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -663,6 +776,10 @@ CREATE TABLE IF NOT EXISTS team_runs (
 	chat_id VARCHAR(64), 
 	autopilot_run_id VARCHAR(64), 
 	status VARCHAR(32) NOT NULL, 
+	goal_id VARCHAR(64), 
+	handoff_source_run_id VARCHAR(64), 
+	delegated_from_run_id VARCHAR(64), 
+	skill_versions_json JSON NOT NULL, 
 	priority INTEGER NOT NULL DEFAULT 0, 
 	trigger_source VARCHAR(32) NOT NULL, 
 	trigger_comment_id VARCHAR(64), 
@@ -710,7 +827,10 @@ CREATE TABLE IF NOT EXISTS team_runs (
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_runs_chat (chat_id), 
+	KEY idx_team_runs_delegated (delegated_from_run_id), 
 	KEY idx_team_runs_employee_status (employee_id, status), 
+	KEY idx_team_runs_goal (goal_id), 
+	KEY idx_team_runs_handoff (handoff_source_run_id), 
 	KEY idx_team_runs_issue (issue_id, created_at), 
 	KEY idx_team_runs_status (status, node_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -733,6 +853,25 @@ CREATE TABLE IF NOT EXISTS team_skill_labels (
 	KEY idx_team_skill_labels_label (label_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_skill_versions (
+	id VARCHAR(64) NOT NULL, 
+	skill_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	version INTEGER NOT NULL, 
+	name VARCHAR(128) NOT NULL, 
+	description TEXT NOT NULL, 
+	content MEDIUMTEXT NOT NULL, 
+	files_json JSON NOT NULL, 
+	config_json JSON NOT NULL, 
+	created_by_type VARCHAR(16) NOT NULL, 
+	created_by_id VARCHAR(64) NOT NULL, 
+	run_id VARCHAR(64), 
+	restored_from_version INTEGER, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_team_skill_versions UNIQUE (skill_id, version)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_skills (
 	id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 
@@ -740,6 +879,7 @@ CREATE TABLE IF NOT EXISTS team_skills (
 	description TEXT NOT NULL, 
 	content MEDIUMTEXT NOT NULL, 
 	config_json JSON NOT NULL, 
+	version INTEGER NOT NULL DEFAULT 1, 
 	created_by VARCHAR(64) NOT NULL, 
 	created_at VARCHAR(40) NOT NULL, 
 	updated_at VARCHAR(40) NOT NULL, 
@@ -817,6 +957,37 @@ CREATE TABLE IF NOT EXISTS team_subscribers (
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (issue_id, user_id), 
 	KEY idx_team_subscribers_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_template_installs (
+	id VARCHAR(64) NOT NULL, 
+	template_id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	installed_by VARCHAR(64) NOT NULL, 
+	engine VARCHAR(16) NOT NULL, 
+	model VARCHAR(256) NOT NULL, 
+	created_json JSON NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_template_installs_tpl (template_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_templates (
+	id VARCHAR(64) NOT NULL, 
+	name VARCHAR(128) NOT NULL, 
+	description TEXT NOT NULL, 
+	source_space_id VARCHAR(64) NOT NULL, 
+	published_by VARCHAR(64) NOT NULL, 
+	status VARCHAR(16) NOT NULL, 
+	content_json JSON NOT NULL, 
+	summary_json JSON NOT NULL, 
+	install_count INTEGER NOT NULL DEFAULT 0, 
+	withdrawn_at VARCHAR(40), 
+	withdrawn_by VARCHAR(64), 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_templates_status (status, updated_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_vcs_connections (

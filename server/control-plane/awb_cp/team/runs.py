@@ -137,6 +137,10 @@ def run_view(session: Session, run: tm.TeamRun) -> dict[str, Any]:
         "max_attempts": run.max_attempts,
         "retry_of_run_id": run.retry_of_run_id,
         "rerun_of_run_id": run.rerun_of_run_id,
+        "goal_id": run.goal_id,
+        "handoff_source_run_id": run.handoff_source_run_id,
+        "delegated_from_run_id": run.delegated_from_run_id,
+        "skill_versions": dict(run.skill_versions_json or {}),
         "engine": run.engine,
         "model": run.model,
         "branch_name": run.branch_name,
@@ -244,6 +248,9 @@ class RunService:
         rerun_of_run_id: str | None = None,
         fire_at: str | None = None,
         priority: int | None = None,
+        goal_id: str | None = None,
+        delegated_from_run_id: str | None = None,
+        handoff_source_run_id: str | None = None,
     ) -> dict[str, Any]:
         employee = session.get(tm.TeamEmployee, employee_id)
         if employee is None or employee.archived_at:
@@ -259,6 +266,8 @@ class RunService:
         if context.get("wakeup_id"):
             thread_id = str(context["wakeup_id"])
         issue = session.get(tm.TeamIssue, issue_id) if issue_id else None
+        if goal_id is None and issue is not None:
+            goal_id = issue.goal_id
         if priority is None:
             priority = PRIORITY_INT.get(issue.priority, 0) if issue else (2 if kind == "chat" else 0)
 
@@ -313,6 +322,10 @@ class RunService:
             attempt=1,
             max_attempts=int(max_attempts if max_attempts is not None else (1 if kind == "autopilot" else 2)),
             rerun_of_run_id=rerun_of_run_id,
+            goal_id=goal_id,
+            delegated_from_run_id=delegated_from_run_id,
+            handoff_source_run_id=handoff_source_run_id,
+            skill_versions_json={},
             force_fresh_session=bool(force_fresh_session),
             engine=employee.engine,
             model=employee.model or "",
@@ -546,6 +559,8 @@ class RunService:
         self._set_status(session, run, "dispatched", node_id=node_id, dispatched_at=iso(), last_seen_at=iso(),
                          wait_reason=None)
         skills = self.ctx.services.get("skills")
+        skill_payload = skills.employee_skills_payload(session, employee.user_id) if skills is not None else []
+        run.skill_versions_json = {s["skill_id"]: s["version"] for s in skill_payload if s.get("skill_id")}
         return {
             "run_id": run.id,
             "space_id": run.space_id,
@@ -562,7 +577,7 @@ class RunService:
             "prompt": built.get("prompt", ""),
             "env": dict(employee.custom_env_json or {}),
             "run_token": token,
-            "skills": skills.employee_skills_payload(session, employee.user_id) if skills is not None else [],
+            "skills": skill_payload,
             # 工位里自带、但这个数字员工停用的 skill 目录名（Multica disabled_runtime_skills），节点运行前关掉
             "disabled_skills": [str(n) for n in employee.disabled_runtime_skills_json or []],
             "memory": {"enabled": bool(employee.memory_enabled), "scope_key": spec.get("memory_scope", "")},
@@ -615,6 +630,10 @@ class RunService:
         elif run.chat_id:
             chat = session.get(tm.TeamChat, run.chat_id)
             project_id = chat.project_id if chat else None
+        elif run.kind == "goal" and run.goal_id:
+            # 目标跨项目：复盘在负责人自己的一个工作区里做，用工具看任务和资源，不进任何项目目录
+            return {"type": "scratch", "mode": "in_place", "lock": None, "workspace": f"team-goal-{run.goal_id[-12:]}",
+                    "memory_scope": "ssh:awb:awb://team-scratch"}
         projects = self.ctx.services.get("projects")
         if project_id and projects is not None:
             resources = projects.project_resources(session, project_id)
@@ -787,6 +806,8 @@ class RunService:
                 force_fresh_session=reason == "codex_semantic_inactivity", engine=run.engine, model=run.model,
                 workflow_step=run.workflow_step, issue_snapshot_json={}, result_output="",
                 work_dir=run.work_dir, fire_at=iso_after(delay) if delay else None, created_at=iso(),
+                goal_id=run.goal_id, delegated_from_run_id=run.delegated_from_run_id,
+                handoff_source_run_id=run.handoff_source_run_id, skill_versions_json={},
             )
             session.add(retry)
             session.flush()
@@ -1015,7 +1036,7 @@ class RunService:
             raise TeamForbidden("run has ended", "team_run_token_invalid")
         return RunIdentity(
             run_id=run.id, employee_id=run.employee_id, space_id=run.space_id, issue_id=run.issue_id,
-            chat_id=run.chat_id, originator_user_id=run.originator_user_id,
+            chat_id=run.chat_id, originator_user_id=run.originator_user_id, goal_id=run.goal_id,
         )
 
 

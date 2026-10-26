@@ -805,6 +805,8 @@ class SkillsService:
                 slug, n = f"{base}-{n}", n + 1
             used.add(slug)
             out.append({
+                "skill_id": skill.id,
+                "version": int(skill.version or 1),
                 "name": skill.name,
                 "slug": slug,
                 "content": ensure_frontmatter(skill.content, f"team-{slug}", skill.description or skill.name),

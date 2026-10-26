@@ -243,6 +243,8 @@ class RunIdentity:
     issue_id: str | None
     chat_id: str | None
     originator_user_id: str | None
+    #: kind=goal 的运行是被复盘的目标；任务运行是任务所属目标（第 32 项）
+    goal_id: str | None = None
 
 
 @dataclass
