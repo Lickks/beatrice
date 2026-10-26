@@ -103,7 +103,7 @@
     }
   },
   "settings": {
-    "title": "设置",
+    "title": "应用设置",
     "search": {
       "ariaLabel": "搜索设置",
       "placeholder": "搜索设置",
@@ -4649,7 +4649,7 @@
     "maximize": "最大化",
     "close": "关闭",
     "menuItems": {
-      "settings": "设置",
+      "settings": "应用设置",
       "resourceUsage": "资源用量",
       "help": "帮助",
       "issues": "问题反馈",
@@ -5502,7 +5502,7 @@
       "issues": "Issue"
     },
     "user": {
-      "settingsLink": "设置，当前用户：{{name}}",
+      "settingsLink": "应用设置，当前用户：{{name}}",
       "canaryBadge": "灰度用户",
       "regionCodeCn": "CN",
       "regionCodeDev": "Dev",

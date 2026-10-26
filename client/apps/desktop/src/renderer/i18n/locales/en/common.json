@@ -103,7 +103,7 @@
     }
   },
   "settings": {
-    "title": "Settings",
+    "title": "App settings",
     "search": {
       "ariaLabel": "Search settings",
       "placeholder": "Search settings",
@@ -4651,7 +4651,7 @@
     "maximize": "Maximize",
     "close": "Close",
     "menuItems": {
-      "settings": "Settings",
+      "settings": "App settings",
       "resourceUsage": "Resource Usage",
       "help": "Help",
       "issues": "Issues",
@@ -5504,7 +5504,7 @@
       "issues": "Issues"
     },
     "user": {
-      "settingsLink": "Settings, current user: {{name}}",
+      "settingsLink": "App settings, current user: {{name}}",
       "canaryBadge": "Canary user",
       "regionCodeCn": "CN",
       "regionCodeDev": "Dev",

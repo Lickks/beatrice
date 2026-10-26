@@ -184,7 +184,7 @@ test(acc.case('D-259', '团队导航：收起 / Ctrl+B 展开、「新建任务�
   const work = teamNav().getByRole('button', { name: '工作', exact: true });
   try {
     // 账号栏在「团队导航」地标外面（不算导航项，D-201 只数导航链接）
-    await seen(page.getByRole('link', { name: /^设置，当前用户：/ }), '导航底部没有账号栏');
+    await seen(page.getByRole('link', { name: /^应用设置，当前用户：/ }), '导航底部没有账号栏');
 
     await press(toggle);
     await teamNav().waitFor({ state: 'hidden' });
