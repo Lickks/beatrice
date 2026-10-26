@@ -32,7 +32,7 @@ WINDOW = timedelta(hours=5)
 #: 节点那边的时区（``awb_common.quota.token._TZ``），通知正文里的「几点恢复」按它写
 _TZ = ZoneInfo("Asia/Shanghai")
 _RESETS_AT_RE = re.compile(r"\[quota\.window_exhausted resets_at=([^\]\s]+)\]")
-_TERMINAL = ("completed", "failed")
+_TERMINAL = ("completed", "failed", "cancelled")
 
 
 def parse_resets_at(error: str | None) -> str | None:

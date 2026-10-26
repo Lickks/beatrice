@@ -410,14 +410,13 @@ function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: bool
 
   return (
     <div ref={box} className="overflow-x-auto">
-      <table className="w-full table-fixed border-collapse" style={{ minWidth: (narrow ? 120 + 72 * keys.length : 160 + 88 * keys.length) + 170 }}>
+      <table className="w-full table-fixed border-collapse" style={{ minWidth: (narrow ? 120 + 72 * keys.length : 160 + 88 * keys.length) }}>
         <thead>
           <tr>
             <th className="border-b border-[var(--border-default)] pb-2 text-left text-12 font-medium text-[var(--text-secondary)]">
               {t('leaderboard.employee')}
             </th>
             {keys.map(header)}
-            <th className={cn(NUM_TH, 'w-[170px] text-[var(--text-secondary)]')}>{t('leaderboard.quota')}</th>
           </tr>
         </thead>
         <tbody>
@@ -432,6 +431,12 @@ function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: bool
                 className={cn(open && 'cursor-pointer outline-none hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)]')}>
                 <td className="border-b border-[var(--border-default)] py-2 text-13">
                   <EmployeeName id={r.employee_id} name={r.name} avatar={r.avatar} archived={r.archived} />
+                  {/* 本窗口的 Beatrice 5 小时额度（第 25 项）；受限 / 已删除的行没有 */}
+                  {r.employee_id !== RESTRICTED && r.name && (
+                    <div className="ml-8 mt-0.5 truncate text-12 text-[var(--text-secondary)]" data-testid="leaderboard-quota">
+                      {t('leaderboard.quota')} <EmployeeQuotaText employeeId={r.employee_id} />
+                    </div>
+                  )}
                   {/* 占比为 0 不画空灰条（看着像骨架屏占位） */}
                   {share > 0 && (
                     <div className="ml-8 mt-1 h-1 max-w-[240px] overflow-hidden rounded-[2px] bg-[var(--surface-chip)]">
@@ -449,9 +454,6 @@ function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: bool
                 <td className={NUM_TD}>{r.run_count}</td>
                 <td className={cn(NUM_TD, r.failed_count > 0 ? 'font-medium text-[var(--error-fg)]' : 'text-[var(--text-tertiary)]')}>
                   {r.failed_count}
-                </td>
-                <td className={cn(NUM_TD, 'overflow-hidden text-ellipsis text-12')} data-testid="leaderboard-quota">
-                  {r.employee_id === RESTRICTED || !r.name ? <Dash /> : <EmployeeQuotaText employeeId={r.employee_id} />}
                 </td>
               </tr>
             );

@@ -165,3 +165,12 @@ def test_provider_quota_limit_is_not_window_exhausted() -> None:
     h, x = harness(q(10))
     finish(h, x, fail={"failure_reason": "agent_error.provider_quota_limit", "error": "403 Insufficient account balance"})
     assert inbox(h, x.alice["id"], "quota_exhausted") == []
+
+
+def test_cancelled_run_also_triggers_the_check() -> None:
+    h, x = harness(q(900))
+    run_id = enqueue(h, x)["run_id"]
+    with h.ctx.session() as s:
+        x.runs.cancel(s, run_id, actor_type="member", actor_id=x.alice["id"])
+    h.run_jobs()
+    assert len(inbox(h, x.alice["id"], "quota_warning")) == 1
