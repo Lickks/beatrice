@@ -70,7 +70,8 @@
     "quick_create_unconfirmed": "创建结果未确认",
     "autopilot_paused": "自动化已暂停",
     "autopilot_quota_exceeded": "自动化执行次数已用完",
-    "children_done": "子任务已全部结束"
+    "children_done": "子任务已全部结束",
+    "unblock_request": "在等你处理"
   },
   "labels": {
     "set_status_to": "状态设为",
@@ -85,7 +86,8 @@
     "reacted_to_issue": "用 {{emoji}} 回应了你的任务",
     "children_done_stage": "第 {{stage}} 阶段的子任务已全部结束",
     "children_done_total": "{{total}} 个子任务已全部结束",
-    "children_done_stage_total": "第 {{stage}} 阶段的 {{total}} 个子任务已全部结束"
+    "children_done_stage_total": "第 {{stage}} 阶段的 {{total}} 个子任务已全部结束",
+    "unblock_request": "等你：{{ask}}"
   },
   "priorities": {
     "urgent": "紧急",

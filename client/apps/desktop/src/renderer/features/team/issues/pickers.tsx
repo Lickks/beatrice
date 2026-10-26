@@ -390,12 +390,17 @@ export function AssigneePicker({
   onChange,
   trigger,
   allowNone = true,
+  squads = true,
+  ariaLabel,
 }: {
   type: ActorType | null;
   id: string | null;
   onChange: (type: ActorType | null, id: string | null) => void;
   trigger?: ReactNode;
   allowNone?: boolean;
+  /** 列不列小队（「等谁」只能是成员或数字员工） */
+  squads?: boolean;
+  ariaLabel?: string;
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
@@ -415,7 +420,7 @@ export function AssigneePicker({
       hint: e.can_invoke === false ? t('assignee.noAccess') : undefined,
     });
   }
-  for (const s of catalog.squads) {
+  for (const s of squads ? catalog.squads : []) {
     const blocked = squadBlocked(catalog.employees, s);
     options.push({
       value: `squad:${s.id}`,
@@ -429,7 +434,7 @@ export function AssigneePicker({
   const name = catalog.actorName(type, id);
   return (
     <OptionsPicker
-      ariaLabel={t('field.assignee')}
+      ariaLabel={ariaLabel ?? t('field.assignee')}
       options={options}
       selected={[type && id ? `${type}:${id}` : 'none']}
       onSelect={(v) => {

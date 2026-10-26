@@ -114,6 +114,8 @@ export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang 
       return d.emoji
         ? t(d.comment_id ? 'labels.reacted_to_comment' : 'labels.reacted_to_issue', { emoji: String(d.emoji) })
         : t('types.reaction_added');
+    case 'unblock_request':
+      return d.ask ? t('labels.unblock_request', { ask: String(d.ask) }) : t('types.unblock_request');
     case 'children_done': {
       // 带上触发时的子任务数：之后再加的子任务不算，免得和任务里的「1/4」对不上
       const total = d.total != null ? String(d.total) : '';

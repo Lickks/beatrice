@@ -185,6 +185,14 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
           ? t('activity.squadEvaluatedReason', { who, squad, outcome, reason: d.reason })
           : t('activity.squadEvaluated', { who, squad, outcome });
       }
+      case 'blocked_on':
+        return d.issue_id
+          ? t('activity.blockedOnIssue', { who, identifier: val(d.identifier) })
+          : t('activity.blockedOn', {
+              who,
+              name: catalog.actorName(d.owner_type, d.owner_id) || val(d.owner_name),
+              ask: val(d.ask),
+            });
       case 'duplicate_marked':
         return t('activity.duplicateMarked', { who, identifier: val(d.original_identifier) });
       case 'duplicate_unmarked':
@@ -234,6 +242,7 @@ const NEVER_COALESCE = new Set([
   'wakeup_triggered',
   'wakeup_timed_out',
   'wakeup_paused',
+  'blocked_on',
   'duplicate_marked',
   'duplicate_unmarked',
   'duplicate_added',

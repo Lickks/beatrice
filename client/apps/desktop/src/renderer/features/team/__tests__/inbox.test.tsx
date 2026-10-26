@@ -109,6 +109,7 @@ describe('inbox model', () => {
     expect(detailLabel(t, item({ type: 'reaction_added', details: { emoji: '👍', comment_id: 'c' } }), name)).toBe('labels.reacted_to_comment(👍)');
     expect(detailLabel(t, item({ type: 'task_failed' }), name)).toBe('task_failed'); // 没译文时退回类型名
     expect(detailLabel(t, item({ type: 'children_done', details: { total: 1 } }), name)).toBe('labels.children_done_total(1)');
+    expect(detailLabel(t, item({ type: 'unblock_request', details: { ask: '给密码' } }), name)).toBe('labels.unblock_request(给密码)');
     expect(detailLabel(t, item({ type: 'children_done', details: { stage: 2, total: 3 } }), name)).toBe('labels.children_done_stage_total(2,3)');
   });
 

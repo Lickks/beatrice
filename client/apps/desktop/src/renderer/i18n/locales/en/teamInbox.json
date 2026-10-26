@@ -70,7 +70,8 @@
     "quick_create_unconfirmed": "Creation result unconfirmed",
     "autopilot_paused": "Autopilot paused",
     "autopilot_quota_exceeded": "Autopilot runs used up",
-    "children_done": "All sub-issues finished"
+    "children_done": "All sub-issues finished",
+    "unblock_request": "Waiting on you"
   },
   "labels": {
     "set_status_to": "Set status to",
@@ -85,7 +86,8 @@
     "reacted_to_issue": "Reacted {{emoji}} to your issue",
     "children_done_stage": "All sub-issues in stage {{stage}} finished",
     "children_done_total": "All {{total}} sub-issues finished",
-    "children_done_stage_total": "All {{total}} sub-issues in stage {{stage}} finished"
+    "children_done_stage_total": "All {{total}} sub-issues in stage {{stage}} finished",
+    "unblock_request": "Waiting on you: {{ask}}"
   },
   "priorities": {
     "urgent": "Urgent",

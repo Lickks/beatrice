@@ -1,4 +1,5 @@
 /** 任务、评论、运行的接口形状（与控制面 awb_cp/team/issues.py、comments.py、runs.py 一致）。 */
+import type { IssueUnblock } from './unblock';
 
 export type ActorType = 'member' | 'employee' | 'squad' | 'system';
 export type IssuePriority = 'urgent' | 'high' | 'medium' | 'low' | 'none';
@@ -103,6 +104,8 @@ export interface TeamIssue {
   /** 标为重复时的原任务（只在 cancelled 时有值） */
   duplicate_of_issue_id?: string | null;
   duplicate_of?: { id: string; identifier: string; title: string; status: string } | null;
+  /** 受阻时等谁、等什么（离开受阻即清空） */
+  unblock?: IssueUnblock | null;
   last_activity_at: string;
   created_at: string;
   updated_at: string;

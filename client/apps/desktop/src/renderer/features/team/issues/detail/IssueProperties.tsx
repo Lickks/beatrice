@@ -26,6 +26,8 @@ import {
   StatusPicker,
 } from '../pickers';
 import type { TeamIssue, TeamRun } from '../types';
+import { isBlocked } from '../unblock';
+import { BlockedOnField } from './BlockedOn';
 import { MarkDuplicateDialog } from './DuplicatesSection';
 import { LatestRunChip } from './ExecutionLog';
 
@@ -180,9 +182,12 @@ export function IssueProperties({
   runFailed,
   working,
   onChange,
+  onEditUnblock,
 }: {
   issue: TeamIssue;
   parent: TeamIssue | null;
+  /** 受阻时点「在等」一行：改等谁 / 做什么 */
+  onEditUnblock?: () => void;
   /** 正在这个任务上运行的数字员工 id（负责人头像加绿点） */
   working?: Set<string>;
   /** 最近一次运行失败（状态旁加红色「运行失败」小标） */
@@ -220,6 +225,11 @@ export function IssueProperties({
           onPick={(original) => onChange({ duplicate_of_issue_id: original.id })}
         />
       </Row>
+      {isBlocked(issue.status) && (
+        <Row label={t('field.waitingOn')}>
+          <BlockedOnField issue={issue} onEdit={() => onEditUnblock?.()} />
+        </Row>
+      )}
       <Row label={t('field.assignee')}>
         <AssigneeField issue={issue} working={working} onChange={onChange} />
       </Row>

@@ -34,7 +34,8 @@
     "title": "Title",
     "description": "Description",
     "attachments": "Attachments",
-    "notSet": "설정 안 됨"
+    "notSet": "설정 안 됨",
+    "waitingOn": "Waiting on"
   },
   "priority": {
     "urgent": "Urgent",
@@ -251,7 +252,9 @@
     "labelsAdded": "{{who}} added label {{names}}",
     "labelsRemoved": "{{who}} removed label {{names}}",
     "labelsChanged": "{{who}} added label {{added}} and removed {{removed}}",
-    "via": " (via {{names}})"
+    "via": " (via {{names}})",
+    "blockedOn": "{{who}} marked this blocked, waiting on {{name}}: {{ask}}",
+    "blockedOnIssue": "{{who}} marked this blocked, waiting on {{identifier}}"
   },
   "comment": {
     "placeholder": "Leave a comment… (@ to mention, Ctrl+Enter to send)",
@@ -368,5 +371,20 @@
     "sourceChanged": "The source changed or is unavailable. Your saved quote is kept.",
     "targetDeleted": "The reply target was deleted. Remove all annotations in this draft, then annotate a remaining comment to start a new reply.",
     "selectionFailed": "Could not capture the selection. Select text within one comment or description and try again."
+  },
+  "blocked": {
+    "onOwner": "Waiting on {{name}}: {{ask}}",
+    "onIssue": "Waiting on {{identifier}}",
+    "notSet": "Not specified",
+    "dialogTitle": "{{id}} is blocked — who needs to act?",
+    "dialogHint": "Name who must act and what they need to do. They'll be notified (members in the inbox, digital employees start a run). Optional.",
+    "who": "Who",
+    "whoPlaceholder": "Pick a member or digital employee",
+    "ask": "What to do",
+    "askPlaceholder": "e.g. Share the staging database password",
+    "partial": "Fill in both who and what to notify them; otherwise skip.",
+    "skip": "Skip",
+    "clear": "Clear",
+    "confirm": "Save and notify"
   }
 }

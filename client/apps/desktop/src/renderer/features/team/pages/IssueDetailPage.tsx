@@ -32,6 +32,7 @@ import { CommentComposer } from '../issues/detail/CommentComposer';
 import { DeliverablesSection } from '../issues/detail/DeliverablesSection';
 import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
 import { ExecutionLog, FailedRunBanner, isActiveRun, latestFailedRun } from '../issues/detail/ExecutionLog';
+import { BlockedOnLine, UnblockDialog } from '../issues/detail/BlockedOn';
 import { IssueProperties, PropertyStrip } from '../issues/detail/IssueProperties';
 import { SubIssues } from '../issues/detail/SubIssues';
 import { Timeline } from '../issues/detail/Timeline';
@@ -39,6 +40,7 @@ import { useIssueDetail } from '../issues/detail/useIssueDetail';
 import type { HandoffChoice } from '../issues/pickers';
 import { useIssueWriter } from '../issues/runConfirm';
 import type { TeamIssue } from '../issues/types';
+import { promptsUnblock } from '../issues/unblock';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { QuickActionsSection } from '../quick-actions/QuickActionsSection';
 import { rememberIssue } from '../search/recentIssues';
@@ -150,6 +152,8 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
   const [desc, setDesc] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
+  /** 正在填「等谁 / 做什么」：改成受阻的那次改动（只改等谁时是空改动） */
+  const [blocking, setBlocking] = useState<{ patch: Record<string, unknown>; handoff?: HandoffChoice } | null>(null);
   const widths = useWidths();
   const workingIds = useMemo(
     () => new Set(detail.runs.filter((r) => r.status === 'running').map((r) => r.employee_id)),
@@ -189,6 +193,12 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
       detail.loadIssue();
       return null;
     }
+  };
+
+  /** 属性栏 / 属性条的改动：改成受阻先弹「等谁 / 做什么」（可跳过） */
+  const changeProps = (patch: Record<string, unknown>, handoff?: HandoffChoice) => {
+    if (promptsUnblock(issue.status, patch.status)) return setBlocking({ patch, handoff });
+    void change(patch, handoff);
   };
 
   const saveTitle = () => {
@@ -271,7 +281,19 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
         parent={parent}
         runFailed={Boolean(latestFailedRun(detail.runs))}
         working={workingIds}
-        onChange={(p, handoff) => void change(p, handoff)}
+        onChange={changeProps}
+        onEditUnblock={() => setBlocking({ patch: {} })}
+      />
+      <UnblockDialog
+        issue={issue}
+        open={blocking !== null}
+        onOpenChange={(open) => !open && setBlocking(null)}
+        onConfirm={(unblock) => {
+          const { patch, handoff } = blocking ?? { patch: {} };
+          // 只改等谁：跳过 / 清空都发 unblock: null；改成受阻时跳过就只改状态
+          const next = unblock || !('status' in patch) ? { ...patch, unblock } : patch;
+          void change(next, handoff);
+        }}
       />
       <QuickActionsSection spaceId={spaceId} issueId={issue.id} />
       <WakeupsSection
@@ -405,8 +427,9 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
             }}
           />
           <WhenAsideHidden>
-            <PropertyStrip issue={issue} runs={detail.runs} onChange={(p, handoff) => void change(p, handoff)} onRunsChanged={detail.loadRuns} />
+            <PropertyStrip issue={issue} runs={detail.runs} onChange={changeProps} onRunsChanged={detail.loadRuns} />
           </WhenAsideHidden>
+          <BlockedOnLine issue={issue} />
           <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
           <div className="mt-3">
             {editingDesc ? (

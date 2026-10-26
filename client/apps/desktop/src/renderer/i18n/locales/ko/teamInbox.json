@@ -70,7 +70,8 @@
     "quick_create_unconfirmed": "생성 결과 미확인",
     "autopilot_paused": "자동화 일시 중지",
     "autopilot_quota_exceeded": "자동화 실행 횟수 소진",
-    "children_done": "하위 작업 모두 종료"
+    "children_done": "하위 작업 모두 종료",
+    "unblock_request": "Waiting on you"
   },
   "labels": {
     "set_status_to": "상태 변경:",
@@ -85,7 +86,8 @@
     "reacted_to_issue": "내 작업에 {{emoji}} 반응",
     "children_done_stage": "{{stage}}단계 하위 작업이 모두 종료됨",
     "children_done_total": "하위 작업 {{total}}개가 모두 종료됨",
-    "children_done_stage_total": "{{stage}}단계 하위 작업 {{total}}개가 모두 종료됨"
+    "children_done_stage_total": "{{stage}}단계 하위 작업 {{total}}개가 모두 종료됨",
+    "unblock_request": "Waiting on you: {{ask}}"
   },
   "priorities": {
     "urgent": "긴급",

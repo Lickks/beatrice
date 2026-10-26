@@ -34,7 +34,8 @@
     "title": "标题",
     "description": "描述",
     "attachments": "附件",
-    "notSet": "未设置"
+    "notSet": "未设置",
+    "waitingOn": "在等"
   },
   "priority": {
     "urgent": "紧急",
@@ -251,7 +252,9 @@
     "labelsAdded": "{{who}} 添加了标签 {{names}}",
     "labelsRemoved": "{{who}} 移除了标签 {{names}}",
     "labelsChanged": "{{who}} 添加了标签 {{added}}，移除了标签 {{removed}}",
-    "via": "（中间经过「{{names}}」）"
+    "via": "（中间经过「{{names}}」）",
+    "blockedOn": "{{who}} 标为受阻，等 {{name}}：{{ask}}",
+    "blockedOnIssue": "{{who}} 标为受阻，等任务 {{identifier}}"
   },
   "comment": {
     "placeholder": "写评论…（@ 提及，Ctrl+Enter 发送）",
@@ -368,5 +371,20 @@
     "sourceChanged": "原文已更改或不可用，已保留你保存的引用。",
     "targetDeleted": "回复目标已删除。请移除此草稿中的全部批注，再选择仍存在的评论文字重新添加批注。",
     "selectionFailed": "未能获取选中文字。请在同一条评论或任务描述内重新选择后再试。"
+  },
+  "blocked": {
+    "onOwner": "等 {{name}}：{{ask}}",
+    "onIssue": "等任务 {{identifier}}",
+    "notSet": "未写明",
+    "dialogTitle": "{{id}} 受阻：在等谁？",
+    "dialogHint": "写明等谁、要他做什么，对方会收到通知（成员进收件箱，数字员工会起一次运行）。可不填。",
+    "who": "等谁",
+    "whoPlaceholder": "选择成员或数字员工",
+    "ask": "要他做什么",
+    "askPlaceholder": "例如：提供测试环境的数据库密码",
+    "partial": "等谁和要他做什么都填上才会通知对方，否则请跳过。",
+    "skip": "跳过",
+    "clear": "清除",
+    "confirm": "保存并通知"
   }
 }

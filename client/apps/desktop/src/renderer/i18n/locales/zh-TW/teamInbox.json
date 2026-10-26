@@ -70,7 +70,8 @@
     "quick_create_unconfirmed": "創建結果未確認",
     "autopilot_paused": "自動化已暫停",
     "autopilot_quota_exceeded": "自動化執行次數已用完",
-    "children_done": "子任務已全部結束"
+    "children_done": "子任務已全部結束",
+    "unblock_request": "在等你處理"
   },
   "labels": {
     "set_status_to": "狀態設為",
@@ -85,7 +86,8 @@
     "reacted_to_issue": "用 {{emoji}} 回應了你的任務",
     "children_done_stage": "第 {{stage}} 階段的子任務已全部結束",
     "children_done_total": "{{total}} 個子任務已全部結束",
-    "children_done_stage_total": "第 {{stage}} 階段的 {{total}} 個子任務已全部結束"
+    "children_done_stage_total": "第 {{stage}} 階段的 {{total}} 個子任務已全部結束",
+    "unblock_request": "等你：{{ask}}"
   },
   "priorities": {
     "urgent": "緊急",

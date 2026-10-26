@@ -70,7 +70,8 @@
     "quick_create_unconfirmed": "作成結果を確認できません",
     "autopilot_paused": "オートメーション一時停止",
     "autopilot_quota_exceeded": "オートメーションの実行回数を使い切りました",
-    "children_done": "サブタスクがすべて終了"
+    "children_done": "サブタスクがすべて終了",
+    "unblock_request": "Waiting on you"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",
@@ -85,7 +86,8 @@
     "reacted_to_issue": "あなたのタスクに {{emoji}} でリアクション",
     "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終了",
     "children_done_total": "{{total}} 件のサブタスクがすべて終了",
-    "children_done_stage_total": "ステージ {{stage}} の {{total}} 件のサブタスクがすべて終了"
+    "children_done_stage_total": "ステージ {{stage}} の {{total}} 件のサブタスクがすべて終了",
+    "unblock_request": "Waiting on you: {{ask}}"
   },
   "priorities": {
     "urgent": "緊急",
