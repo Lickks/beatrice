@@ -13,9 +13,13 @@
   （``$CODEX_HOME/sessions`` 与 ``archived_sessions``），带唯一的 ``response_id``；
   子 agent 的记录也带根 thread（``payload.session_id``）。按文件记读到的偏移增量读。
 
-两边都按引擎会话号找绑定（``usage_bind``），每笔记录的 key 派生确定性 turn id，重复
-导入不会重复记账。还没绑定的记录先留在内存里重试，超过 :data:`PENDING_TTL_SEC`
-还没绑定就丢掉——那是旧客户端的会话，用量由它自己 ``usage_report``。
+两边都按引擎会话号找绑定（``usage_bind``，一个账号一轮一次批量查），按 10 分钟累加进
+turns、按记录键去重（见 ``store/usage_metering.py``）。还没绑定的记录按会话号整组留在内存
+里，超过 :data:`PENDING_TTL_SEC` 还没绑定就整组丢掉——那是旧客户端的会话，用量由它自己
+``usage_report``。
+
+每 :data:`SCAN_INTERVAL_SEC` 只扫有 daemon 在跑的账号，全部账号每 :data:`FULL_SCAN_SEC`
+扫一遍，兜住 daemon 已经退出、记录还没读完的账号。
 
 这些文件在 operator 自己的目录里，节点以 root 读：只读普通文件、不跟符号链接、
 不出 operator 树，单文件每轮读取有上限。
@@ -41,9 +45,14 @@ log = logging.getLogger("awb.usage_meter")
 SCAN_INTERVAL_SEC = 10.0
 #: 没绑定的记录最多等多久。正常情况桌面拿到引擎会话号就绑，几秒内的事。
 PENDING_TTL_SEC = 3600.0
-#: 冷启动（节点重启，偏移丢了）时回看多久以内改过的 rollout。重复导入靠确定性 id
-#: 去重，但 turns 明细过了保留窗口会被汇总删掉，回看不能超过它。
-COLD_START_HORIZON_SEC = 7 * 86400.0
+#: 全部账号（含 daemon 没在跑的）多久扫一遍。
+FULL_SCAN_SEC = 600.0
+#: 冷启动（节点重启，偏移丢了）时回看多久以内改过的 rollout。重读的记录靠去重表跳过。
+COLD_START_HORIZON_SEC = 2 * 86400.0
+#: 去重键留多久：比回看窗口长，回看重读到的都还在表里。
+APPLIED_KEEP_SEC = 8 * 86400.0
+#: 多久清一次过期去重键。
+PRUNE_INTERVAL_SEC = 3600.0
 #: 单个文件每轮最多读这么多字节，剩下的下一轮接着读。
 MAX_READ_BYTES = 32 * 1024 * 1024
 
@@ -59,6 +68,8 @@ class MeteredRow:
     key: str
     engine: str
     engine_session_id: str
+    #: 产生这笔调用的线程：Codex 子 agent 是自己的 thread；Claude 就是会话号本身。
+    thread: str
     created_at: str
     model: str | None
     input_tokens: int = 0
@@ -159,6 +170,7 @@ def claude_row(obj: dict[str, Any]) -> MeteredRow | None:
         key=key,
         engine="claude",
         engine_session_id=esid,
+        thread=esid,
         created_at=created,
         model=obj.get("model") if isinstance(obj.get("model"), str) and obj.get("model") else None,
         input_tokens=_count(obj.get("input")),
@@ -244,11 +256,11 @@ def codex_rows_from_lines(objs: Iterable[dict[str, Any]], state: _RolloutState) 
         created = _local_iso(obj.get("timestamp"))
         if not isinstance(root, str) or not root or not created:
             continue
+        thread = payload.get("thread_id") if isinstance(payload.get("thread_id"), str) else root
         key = response_id if isinstance(response_id, str) and response_id else None
         if key is None:
-            thread = payload.get("thread_id")
             ordinal = obj.get("ordinal")
-            if not isinstance(thread, str) or ordinal is None:
+            if ordinal is None:
                 continue
             key = f"{thread}#{ordinal}"
         cached = _count(usage.get("cached_input_tokens"))
@@ -260,6 +272,7 @@ def codex_rows_from_lines(objs: Iterable[dict[str, Any]], state: _RolloutState) 
                 key=key,
                 engine="codex",
                 engine_session_id=root,
+                thread=thread,
                 created_at=created,
                 model=state.turn_models.get(turn_id or "") or state.model,
                 # 与桌面同口径：未命中输入 = input - 命中 - 写缓存；output 已含 reasoning。
@@ -276,21 +289,33 @@ def codex_rows_from_lines(objs: Iterable[dict[str, Any]], state: _RolloutState) 
 class UsageMeter:
     """节点的记账扫描器。``scan_once`` 同步执行，节点在线程里定时调。"""
 
-    def __init__(self, store: Any, *, codex_home: Any, ccmgr_dir: Any) -> None:
+    def __init__(self, store: Any, *, codex_home: Any, ccmgr_dir: Any, live_operator_ids: Any) -> None:
         self._store = store
-        # 两个回调都收 Operator，返回该 operator 的目录（Path）。
+        # 两个目录回调都收 Operator，返回该 operator 的目录（Path）。
         self._codex_home = codex_home
         self._ccmgr_dir = ccmgr_dir
+        # 返回当前有 daemon 在跑的 operator id。
+        self._live_operator_ids = live_operator_ids
         self._rollouts: dict[str, _RolloutState] = {}
-        self._pending: dict[str, list[MeteredRow]] = {}
+        #: operator id → (引擎, 引擎会话号) → 还没绑定的记录
+        self._pending: dict[str, dict[tuple[str, str], list[MeteredRow]]] = {}
         self._started = time.time()
+        self._last_full = 0.0
+        self._last_prune = 0.0
 
     # -- 入口 --------------------------------------------------------------
 
     def scan_once(self) -> dict[str, int]:
         totals = {"recorded": 0, "pending": 0}
+        now = time.time()
         try:
             operators = self._store.list_operators()
+            full = now - self._last_full >= FULL_SCAN_SEC
+            if full:
+                self._last_full = now
+            else:
+                live = set(self._live_operator_ids()) | set(self._pending)
+                operators = [op for op in operators if op.id in live]
         except Exception:  # noqa: BLE001 — 库读不到就本轮不动
             log.warning("usage meter: list operators failed", exc_info=True)
             return totals
@@ -304,45 +329,60 @@ class UsageMeter:
                 continue
             totals["recorded"] += got["recorded"]
             totals["pending"] += got["pending"]
+        if now - self._last_prune >= PRUNE_INTERVAL_SEC:
+            self._last_prune = now
+            try:
+                before = datetime.fromtimestamp(now - APPLIED_KEEP_SEC, _TZ).isoformat(timespec="seconds")
+                self._store.prune_meter_applied(before)
+            except Exception:  # noqa: BLE001
+                log.warning("usage meter: prune applied keys failed", exc_info=True)
         return totals
 
     # -- 单个 operator ----------------------------------------------------
 
     def _scan_operator(self, op: Operator) -> dict[str, int]:
-        root = Path(op.personal_root)
-        rows = list(self._pending.pop(op.id, []))
-        ledger_rows, done = take_claude_ledger(Path(self._ccmgr_dir(op)), root)
-        rows.extend(ledger_rows)
-        rows.extend(self._codex_rows(op, root))
+        from awb_common.store.usage_metering import MeteredCall
 
-        recorded_tokens = 0
-        recorded = 0
-        keep: list[MeteredRow] = []
+        root = Path(op.personal_root)
+        groups = self._pending.pop(op.id, {})
+        ledger_rows, done = take_claude_ledger(Path(self._ccmgr_dir(op)), root)
+        for row in [*ledger_rows, *self._codex_rows(op, root)]:
+            groups.setdefault((row.engine, row.engine_session_id), []).append(row)
+
+        bound = self._store.metered_session_ids(op.id, groups) if groups else {}
+        calls: list[MeteredCall] = []
+        keep: dict[tuple[str, str], list[MeteredRow]] = {}
         now = time.monotonic()
-        for row in rows:
-            try:
-                outcome = self._store.record_metered_usage(
-                    op,
-                    key=row.key,
-                    engine=row.engine,
-                    engine_session_id=row.engine_session_id,
-                    created_at=row.created_at,
-                    model=row.model,
-                    input_tokens=row.input_tokens,
-                    output_tokens=row.output_tokens,
-                    cache_read_tokens=row.cache_read_tokens,
-                    cache_creation_tokens=row.cache_creation_tokens,
-                    total_cost_usd=row.total_cost_usd,
-                    turn_group=row.turn_group,
-                )
-            except ValueError:
-                # 绑定的会话行已经不在（账号迁移、清空）：这笔没有归属，丢掉。
+        for pair, rows in groups.items():
+            session_id = bound.get(pair)
+            if session_id is None:
+                if now - min(r.first_seen for r in rows) < PENDING_TTL_SEC:
+                    keep[pair] = rows
                 continue
-            if outcome == "recorded":
-                recorded += 1
-                recorded_tokens += row.tokens
-            elif outcome == "unbound" and now - row.first_seen < PENDING_TTL_SEC:
-                keep.append(row)
+            calls.extend(
+                MeteredCall(
+                    key=r.key,
+                    session_id=session_id,
+                    engine=r.engine,
+                    engine_session_id=r.engine_session_id,
+                    thread=r.thread,
+                    created_at=r.created_at,
+                    model=r.model,
+                    input_tokens=r.input_tokens,
+                    output_tokens=r.output_tokens,
+                    cache_read_tokens=r.cache_read_tokens,
+                    cache_creation_tokens=r.cache_creation_tokens,
+                    total_cost_usd=r.total_cost_usd,
+                    turn_group=r.turn_group,
+                )
+                for r in rows
+            )
+        try:
+            recorded, tokens = self._store.ingest_metered_calls(op, calls) if calls else (0, 0)
+        except Exception:
+            # 库写失败：这批原样挂回去下一轮再试（Codex 的读取偏移已经往前走了，丢了就找不回来）。
+            self._pending[op.id] = groups
+            raise
         if keep:
             self._pending[op.id] = keep
         for path in done:
@@ -350,9 +390,9 @@ class UsageMeter:
                 os.unlink(path)
             except OSError:
                 pass
-        if recorded_tokens:
-            self._record_quota(op, recorded_tokens)
-        return {"recorded": recorded, "pending": len(keep)}
+        if tokens:
+            self._record_quota(op, tokens)
+        return {"recorded": recorded, "pending": sum(len(v) for v in keep.values())}
 
     def _record_quota(self, op: Operator, tokens: int) -> None:
         try:
@@ -361,7 +401,6 @@ class UsageMeter:
             record(op, self._store, tokens=tokens, window_start=current_window()[0])
         except Exception:  # noqa: BLE001 — 增量失败不影响记账，冷加载 SUM 本就算得对
             pass
-
     def _codex_rows(self, op: Operator, root: Path) -> list[MeteredRow]:
         home = Path(self._codex_home(op))
         out: list[MeteredRow] = []

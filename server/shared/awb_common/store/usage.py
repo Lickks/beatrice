@@ -754,9 +754,7 @@ class UsageMixin:
         resume_id: str | None = None,
         turn_group: str | None = None,
         engine: str | None = None,
-        turn_id: str | None = None,
-        created_at: str | None = None,
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, Any]:
         """Record one product turn's model usage for an operator (cc-mgr path).
 
         ``session_id`` 是唯一鉴权关联（A2）：用户对话（``source=USER_TURN_SOURCE``）
@@ -769,9 +767,6 @@ class UsageMixin:
         :data:`SYNTHETIC_USAGE_SESSION_TITLE_PREFIX` + 来源）：一次精确查找/创建，
         有则复用。辅助调用 ``engine`` 必填——没有会话行可派生，缺了就拒绝，
         绝不默认成 claude。
-
-        ``turn_id`` / ``created_at`` 给节点自己记账用（见 ``usage_metering``）：同一笔调用
-        记录的 id 是确定的，重复导入撞主键直接返回 None，不重复记账。
 
         模型 id 落库前先剥掉网关路由后缀（见 :func:`normalize_model_id`）——客户端上报
         的是 wire 串，同一模型带不带 `[1m]` 会并存。读侧同样归一，所以这里只负责让新
@@ -820,11 +815,11 @@ class UsageMixin:
         session_resume = self.sync_session_resume(operator, sess_id, engine, resume_id)
 
         auth_mode = get_mode(engine, store=self)
-        tid = turn_id or new_id("turn_")
-        now = created_at or _now()
+        tid = new_id("turn_")
+        now = _now()
         note = usage_note(source, None, session_resume, engine)
-        try:
-            self._insert_turn(
+        with self._session() as s:
+            s.add(
                 TurnRow(
                     id=tid,
                     session_id=sess_id,
@@ -844,10 +839,6 @@ class UsageMixin:
                     auth_mode=auth_mode,
                 )
             )
-        except IntegrityError:
-            if turn_id is None:
-                raise
-            return None
         return {
             "turn_id": tid,
             "session_id": sess_id,
@@ -882,10 +873,6 @@ class UsageMixin:
             if prev != session_resume:
                 self.update_session(sess_id, resume_id=session_resume)
         return session_resume
-
-    def _insert_turn(self, row: TurnRow) -> None:
-        with self._session() as s:
-            s.add(row)
 
     def _ensure_synthetic_usage_session(self, operator: Operator, source: str, engine: str) -> str:
         """辅助记账的合成桶：每 (operator, source) 一条固定标题的会话，有则复用无则创建。

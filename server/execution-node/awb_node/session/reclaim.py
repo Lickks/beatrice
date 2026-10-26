@@ -100,6 +100,19 @@ def scan_interval_s(idle_ms: int) -> float:
     return min(SCAN_INTERVAL_MAX_S, idle_ms / 3000.0)
 
 
+def live_operator_ids(*hosts: Any) -> list[str]:
+    """几个引擎 host 里当前有活 daemon 的 operator id 并集（回收、记账扫描共用）。"""
+    ids: set[str] = set()
+    for host in hosts:
+        try:
+            for row in host.status().get("daemons", []):
+                if row.get("alive") and row.get("operator"):
+                    ids.add(str(row["operator"]))
+        except Exception:  # noqa: BLE001 — 单 host 状态读不到不该让整轮失败
+            log.warning("engine host status failed", exc_info=True)
+    return sorted(ids)
+
+
 class SessionReclaimer:
     """按引擎中立策略回收两个引擎的空闲会话。纯逻辑, 无自有线程;节点启动时挂一个
     循环定时调 :meth:`scan_once`。阻塞(要走 socket/WS 往返),调用方必须放进线程。
@@ -114,16 +127,7 @@ class SessionReclaimer:
     # ------------------------------------------------------------------ #
 
     def _live_operator_ids(self) -> list[str]:
-        """两个 host 里当前有活 daemon 的 operator id 并集。"""
-        ids: set[str] = set()
-        for host in (self._ccmgr, self._codex):
-            try:
-                for row in host.status().get("daemons", []):
-                    if row.get("alive") and row.get("operator"):
-                        ids.add(str(row["operator"]))
-            except Exception:  # noqa: BLE001 — 单 host 状态读不到不该让整轮失败
-                log.warning("session reclaim: host status failed", exc_info=True)
-        return sorted(ids)
+        return live_operator_ids(self._ccmgr, self._codex)
 
     def _claude_candidates(self, operator_id: str) -> list[dict[str, Any]]:
         try:

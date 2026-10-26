@@ -15,6 +15,7 @@ if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
 from awb_common.store.models import TurnRow  # noqa: E402
+from awb_common.store.usage_metering import MeteredCall  # noqa: E402
 from awb_common.store.types import AuthContext  # noqa: E402
 from awb_node.usage_meter import (  # noqa: E402
     LEDGER_NAME,
@@ -44,33 +45,66 @@ def _turns(store) -> list[TurnRow]:
         return list(s.scalars(select(TurnRow)).all())
 
 
-def _row(store, op, *, key="k1", esid=CLI_UUID, engine="claude", tokens=100):
-    return store.record_metered_usage(
-        op,
+def _call(sid: str, *, key="k1", esid=CLI_UUID, engine="claude", thread=None, tokens=100, at="2026-10-26T10:03:00+08:00", model="claude-opus-5-5[1m]", turn_group="g1"):
+    return MeteredCall(
         key=key,
+        session_id=sid,
         engine=engine,
         engine_session_id=esid,
-        created_at="2026-10-26T10:00:00+08:00",
-        model="claude-opus-5-5[1m]",
+        thread=thread or esid,
+        created_at=at,
+        model=model,
         input_tokens=tokens,
         output_tokens=5,
+        turn_group=turn_group,
     )
 
 
-def test_unbound_until_bound_then_recorded_once(store) -> None:
+def test_bound_lookup_is_one_batch(store) -> None:
     op, sid = _setup(store, "claude")
-    assert _row(store, op) == "unbound"
-    assert store.bind_usage_session(op, sid, CLI_UUID)["metered"] is True
-    assert _row(store, op) == "recorded"
-    # 同一笔再导一次（节点重启后重读）不重复记账。
-    assert _row(store, op) == "duplicate"
-    turns = _turns(store)
-    assert len(turns) == 1
-    assert turns[0].session_id == sid and turns[0].input_tokens == 100
-    assert turns[0].created_at == "2026-10-26T10:00:00+08:00"
-    assert turns[0].model == "claude-opus-5-5"
+    assert store.metered_session_ids(op.id, {("claude", CLI_UUID)}) == {}
+    store.bind_usage_session(op, sid, CLI_UUID)
+    got = store.metered_session_ids(op.id, {("claude", CLI_UUID), ("codex", CLI_UUID), ("claude", "nope-1111")})
+    assert got == {("claude", CLI_UUID): sid}
+
+
+def test_calls_in_same_ten_minutes_fold_into_one_row_and_reingest_is_noop(store) -> None:
+    op, sid = _setup(store, "claude")
+    calls = [
+        _call(sid, key="a", at="2026-10-26T10:01:00+08:00"),
+        _call(sid, key="b", at="2026-10-26T10:09:59+08:00"),
+        _call(sid, key="c", at="2026-10-26T10:10:00+08:00"),  # 下一个 10 分钟
+    ]
+    assert store.ingest_metered_calls(op, calls) == (3, 315)
+    # 重读同一批（节点重启、记账文件重导）：一笔都不再记。
+    assert store.ingest_metered_calls(op, calls) == (0, 0)
+    # 同一段里后到的一笔累加进已有那一行。
+    assert store.ingest_metered_calls(op, [_call(sid, key="d", at="2026-10-26T10:05:00+08:00", tokens=1)]) == (1, 6)
+    turns = sorted(_turns(store), key=lambda t: t.created_at)
+    assert [(t.created_at, t.input_tokens, t.output_tokens) for t in turns] == [
+        ("2026-10-26T10:00:00+08:00", 201, 15),
+        ("2026-10-26T10:10:00+08:00", 100, 5),
+    ]
+    assert all(t.session_id == sid and t.model == "claude-opus-5-5" and t.turn_group == "g1" for t in turns)
     # 进用户口径（用量页 / 额度只认 cc-mgr 来源）。
-    assert "source=cc-mgr]" in (turns[0].note or "")
+    assert all("source=cc-mgr]" in (t.note or "") for t in turns)
+
+
+def test_codex_subagent_thread_gets_its_own_row(store) -> None:
+    op, sid = _setup(store, "codex")
+    calls = [
+        _call(sid, key="r1", esid=THREAD, engine="codex", model="gpt-6-luna"),
+        _call(sid, key="r2", esid=THREAD, engine="codex", thread="child-thread", model="gpt-6-luna"),
+    ]
+    store.ingest_metered_calls(op, calls)
+    assert len(_turns(store)) == 2
+
+
+def test_prune_drops_old_applied_keys(store) -> None:
+    op, sid = _setup(store, "claude")
+    store.ingest_metered_calls(op, [_call(sid, key="old")])
+    assert store.prune_meter_applied("2000-01-01T00:00:00+08:00") == 0
+    assert store.prune_meter_applied("2999-01-01T00:00:00+08:00") == 1
 
 
 def test_bind_rejects_placeholder_and_foreign_session(store) -> None:
@@ -90,7 +124,7 @@ def test_rebind_moves_engine_session_to_latest(store) -> None:
     sid2 = store.create_session(op, ws, title="acc2", engine="claude")["id"]
     store.bind_usage_session(op, sid, CLI_UUID)
     store.bind_usage_session(op, sid2, CLI_UUID)
-    assert store.metered_session_id(op.id, "claude", CLI_UUID) == sid2
+    assert store.metered_session_ids(op.id, {("claude", CLI_UUID)}) == {("claude", CLI_UUID): sid2}
 
 
 def _rpc(store):
@@ -114,7 +148,7 @@ def test_usage_report_on_metered_session_records_no_tokens(store) -> None:
     assert out == {"recorded": False, "reason": "server_metered"}
     assert len(_turns(store)) == 1
     # 报上来的新引擎会话号顺手绑上，resume 照旧同步。
-    assert store.metered_session_id(op.id, "claude", "99999999-2222-3333-4444-555555555555") == sid
+    assert store.metered_session_ids(op.id, {("claude", "99999999-2222-3333-4444-555555555555")})
     assert store.get_session(op, sid)["resume_id"] == "99999999-2222-3333-4444-555555555555"
 
 
@@ -186,7 +220,7 @@ def test_meter_scans_both_engines_and_waits_for_binding(store, tmp_path: Path) -
     ccmgr = root / "state" / "ccmgr"
     _write(codex_home / "sessions" / "2026" / "10" / "26" / f"rollout-x-{THREAD}.jsonl", _rollout_lines())
     _write(ccmgr / LEDGER_NAME, [_claude_line("a", 10)])
-    meter = UsageMeter(store, codex_home=lambda _op: codex_home, ccmgr_dir=lambda _op: ccmgr)
+    meter = UsageMeter(store, codex_home=lambda _op: codex_home, ccmgr_dir=lambda _op: ccmgr, live_operator_ids=lambda: [])
 
     first = meter.scan_once()
     assert first == {"recorded": 0, "pending": 1}  # codex 那笔等绑定；claude 文件刚改名
@@ -210,7 +244,7 @@ def test_meter_scans_both_engines_and_waits_for_binding(store, tmp_path: Path) -
     assert by_engine["claude"].session_id == claude_sid
 
     # 节点重启：偏移丢了，重读同一份 rollout 也不重复记账。
-    assert UsageMeter(store, codex_home=lambda _op: codex_home, ccmgr_dir=lambda _op: ccmgr).scan_once()["recorded"] == 0
+    assert UsageMeter(store, codex_home=lambda _op: codex_home, ccmgr_dir=lambda _op: ccmgr, live_operator_ids=lambda: []).scan_once()["recorded"] == 0
     with store._session() as s:
         assert s.scalar(select(func.count()).select_from(TurnRow)) == 2
 
@@ -223,8 +257,49 @@ def test_rollout_partial_last_line_waits_for_newline(store, tmp_path: Path) -> N
     lines = _rollout_lines()
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(lines[0]) + "\n" + json.dumps(lines[1]))  # 最后一行还没写完
-    meter = UsageMeter(store, codex_home=lambda _op: home, ccmgr_dir=lambda _op: home / "none")
+    meter = UsageMeter(store, codex_home=lambda _op: home, ccmgr_dir=lambda _op: home / "none", live_operator_ids=lambda: [op.id])
     assert meter.scan_once()["recorded"] == 0
     with path.open("a") as f:
         f.write("\n")
+    assert meter.scan_once()["recorded"] == 1
+
+
+def test_unbound_rows_cost_one_lookup_per_operator_per_pass(store, tmp_path: Path) -> None:
+    """旧客户端的会话一直不登记：每轮每个账号只查一次库，和挂着多少条记录无关。"""
+    op, _sid = _setup(store, "codex")
+    home = Path(op.personal_root) / "home" / "codex-home"
+    lines = []
+    for i in range(300):
+        lines.append({"type": "turn_context", "payload": {"turn_id": f"t{i}", "model": "gpt-6-luna"}})
+        lines.append(
+            {
+                "timestamp": "2026-10-26T02:00:00.000Z",
+                "type": "token_usage_record",
+                "payload": {"thread_id": THREAD, "session_id": THREAD, "turn_id": f"t{i}", "response_id": f"resp_{i}", "usage": {"input_tokens": 1}},
+            }
+        )
+    _write(home / "sessions" / f"rollout-x-{THREAD}.jsonl", lines)
+    calls = {"n": 0}
+    real = store.metered_session_ids
+
+    def counting(op_id, pairs):
+        calls["n"] += 1
+        return real(op_id, pairs)
+
+    store.metered_session_ids = counting  # type: ignore[method-assign]
+    meter = UsageMeter(store, codex_home=lambda _op: home, ccmgr_dir=lambda _op: home / "none", live_operator_ids=lambda: [])
+    for _ in range(3):
+        assert meter.scan_once()["pending"] == 300
+    assert calls["n"] == 3
+
+
+def test_idle_operators_are_only_scanned_in_the_full_pass(store, tmp_path: Path) -> None:
+    op, sid = _setup(store, "codex")
+    store.bind_usage_session(op, sid, THREAD)
+    home = Path(op.personal_root) / "home" / "codex-home"
+    meter = UsageMeter(store, codex_home=lambda _op: home, ccmgr_dir=lambda _op: home / "none", live_operator_ids=lambda: [])
+    meter.scan_once()  # 第一轮是全量
+    _write(home / "sessions" / f"rollout-x-{THREAD}.jsonl", _rollout_lines())
+    assert meter.scan_once()["recorded"] == 0  # daemon 没在跑：等全量那一轮
+    meter._last_full = 0.0
     assert meter.scan_once()["recorded"] == 1

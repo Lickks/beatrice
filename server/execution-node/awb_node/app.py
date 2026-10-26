@@ -641,12 +641,14 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         asyncio.create_task(codex_login_renew_loop())
 
         from awb_node.session.codex_host import codex_home_dir
+        from awb_node.session.reclaim import live_operator_ids
         from awb_node.usage_meter import SCAN_INTERVAL_SEC, UsageMeter
 
         usage_meter = UsageMeter(
             store,
             codex_home=lambda op: codex_home_dir(op.personal_root),
             ccmgr_dir=lambda op: ccmgr.socket_path(op.id, op).parent,
+            live_operator_ids=lambda: live_operator_ids(ccmgr, codex_host),
         )
 
         async def usage_meter_loop() -> None:

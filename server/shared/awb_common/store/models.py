@@ -260,6 +260,21 @@ class UsageBindingRow(NodeBase):
     created_at: Mapped[str] = mapped_column(String(32), nullable=False)
 
 
+class UsageMeterAppliedRow(NodeBase):
+    """节点已经入账过的引擎调用记录（去重用）。
+
+    节点按 10 分钟把调用用量累加进 turns 的同一行，累加本身不幂等；导入前先按这里的
+    键跳过已经入过账的记录，节点重启重读、记账文件重导都不会重复记。超过回看窗口的
+    键定期清掉。
+    """
+
+    __tablename__ = "usage_meter_applied"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    record_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
 class PlatformSettingRow(NodeBase):
     __tablename__ = "platform_settings"
     __table_args__ = _MYSQL_TABLE_ARGS
@@ -293,6 +308,7 @@ NODE_INDEXES = (
     Index("idx_usage_sess_day_op", UsageSessionDayRow.day, UsageSessionDayRow.operator_id),
     Index("idx_compliance_daily_day_op", ComplianceDailyRow.day, ComplianceDailyRow.operator_id),
     Index("idx_usage_binding_sess", UsageBindingRow.session_id),
+    Index("idx_usage_meter_applied_created", UsageMeterAppliedRow.created_at),
 )
 
 # 建表不走 create_all，所以漏进这个元组的索引根本不会被建出来，而且不会报错——
