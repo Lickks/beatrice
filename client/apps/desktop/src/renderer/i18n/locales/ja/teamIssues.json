@@ -93,7 +93,7 @@
   "my": {
     "assigned": "Assigned to me",
     "created": "Created by me",
-    "involved": "Involving me",
+    "involved": "My agents & squads",
     "empty": {
       "assigned": "割り当てられたタスクはまだありません",
       "created": "まだタスクを作成していません",

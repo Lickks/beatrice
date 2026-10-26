@@ -93,7 +93,7 @@
   "my": {
     "assigned": "Assigned to me",
     "created": "Created by me",
-    "involved": "Involving me",
+    "involved": "My agents & squads",
     "empty": {
       "assigned": "Nothing is assigned to you yet",
       "created": "You haven't created any issues yet",

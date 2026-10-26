@@ -244,7 +244,7 @@ test(acc.case('D-219', '插话：数字员工运行中时 @它的评论默认织
   for (const r of await runsOf(issue)) await api('POST', `/team/v1/runs/${r.id}/cancel`).catch(() => {});
 });
 
-test(acc.case('D-220', '我的任务：分配给我、我创建的、我参与的各自列出对应任务'), async () => {
+test(acc.case('D-220', '我的任务：分配给我、我创建的、我的数字员工和小队各自列出对应任务'), async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
   const assigned = await createIssue(space, { assignee_type: 'member', assignee_id: me.userId });
@@ -261,7 +261,7 @@ test(acc.case('D-220', '我的任务：分配给我、我创建的、我参与�
   await page.locator(`[data-issue-id="${mineOnly.id}"]`).waitFor();
   assert.deepEqual(new Set(await listed()), new Set([assigned.id, mineOnly.id, involved.id]), '「我创建的」应是我建的三条');
 
-  await press(page.getByRole('tab', { name: '我参与的', exact: true }));
+  await press(page.getByRole('tab', { name: '我的数字员工和小队', exact: true }));
   await page.locator(`[data-issue-id="${involved.id}"]`).waitFor();
-  assert.deepEqual(await listed(), [involved.id], '「我参与的」应只有我的数字员工负责的那条');
+  assert.deepEqual(await listed(), [involved.id], '「我的数字员工和小队」应只有我的数字员工负责的那条');
 });
