@@ -1,6 +1,6 @@
 // Team · 团队空间与成员：D-204 新建团队空间后切进去；D-205 设置·成员；D-206 设置·通用改名称和任务前缀；
-// D-289 中文名称生成 URL 时提示手动确认；D-369 设置·标签；D-370 设置·属性；D-371 设置导航分组与窄窗口横排；
-// D-379 通用页圆形图标与未保存提示；D-380 窄窗口设置页签的滚轮横滚与两端箭头；D-389 窄窗口直接打开后面的页签时它露在箭头以内。
+// D-289 中文名称生成 URL 时提示手动确认；D-369 设置·标签；D-370 设置·属性；D-371 设置导航分组、900 宽仍竖排；
+// D-379 通用页圆形图标与未保存提示；D-380 窄于 768 时导航是分组下拉；D-389 900 宽直接打开后面的分区时它在竖排导航里露出并高亮。
 // 临时号、任务经控制面对外接口准备，团队空间收尾经接口删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -72,6 +72,9 @@ async function until(pred, label, timeoutMs = 10_000) {
 }
 
 /** 进团队空间的某个设置分区（设置页按 ?tab= 切换）。 */
+/** 设置导航的四个分组（照 Multica） */
+const GROUPS = ['团队空间', '任务与工作流', '个人', '连接'];
+
 async function openSettings(space, tab) {
   await go(page, `#/team/${space.id}/settings?tab=${tab}`);
   await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
@@ -246,23 +249,26 @@ test(acc.case('D-370', '设置·属性：新建单选属性，归档后默认不
   await until(async () => Boolean((await props()).find((p) => p.name === 'acc-环境')?.archived_at), '服务端没有归档');
 });
 
-test(acc.case('D-371', '设置导航按组分、带「危险区」；窄视口时导航横排在顶部'), async () => {
+test(acc.case('D-371', '设置导航按组分、带「危险区」；900 宽视口时仍是左侧竖排导航带分组小标题'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const nav = page.getByRole('navigation', { name: '设置', exact: true });
   await withViewport(1400, 900, async () => {
     await openSettings(space, 'general');
-    for (const group of ['团队空间', '任务与工作流', '个人', '连接']) {
+    for (const group of GROUPS) {
       await seen(nav.getByRole('group', { name: group, exact: true }), `宽视口导航没有「${group}」分组`);
     }
     await seen(page.getByRole('region', { name: '空间信息', exact: true }), '「通用」没有「空间信息」卡片');
     await seen(page.getByRole('region', { name: '危险区', exact: true }), '「通用」没有单独的「危险区」');
   });
   await withViewport(900, 800, async () => {
-    await until(async () => (await nav.getByRole('group').count()) === 0, '窄视口导航还有分组小标题');
-    const tops = [];
-    for (const name of ['通用', '成员', '代码']) tops.push((await nav.getByRole('button', { name, exact: true }).boundingBox())?.y);
-    assert.ok(tops.every((y) => y !== undefined && Math.abs(y - tops[0]) < 2), `窄视口导航不在同一行：${tops.join(', ')}`);
+    for (const group of GROUPS) {
+      await seen(nav.getByRole('group', { name: group, exact: true }), `900 宽视口导航没有「${group}」分组小标题`);
+    }
+    const boxes = [];
+    for (const name of ['通用', '成员', '代码']) boxes.push(await nav.getByRole('button', { name, exact: true }).boundingBox());
+    assert.ok(boxes.every((b) => b && Math.abs(b.x - boxes[0].x) < 2), `900 宽视口导航不是竖排（左缘不齐）：${boxes.map((b) => b?.x).join(', ')}`);
+    assert.ok(boxes[0].y < boxes[1].y && boxes[1].y < boxes[2].y, `900 宽视口导航不是自上而下竖排：${boxes.map((b) => b?.y).join(', ')}`);
     await press(nav.getByRole('button', { name: '成员', exact: true }));
     await seen(page.getByRole('heading', { name: '成员', exact: true }), '点「成员」后内容区大标题不是「成员」');
   });
@@ -297,46 +303,37 @@ test(acc.case('D-379', '设置·通用：点圆形图标选表情保存；有未
   assert.equal((await remote()).description, '', '放弃的描述被存到了服务端');
 });
 
-test(acc.case('D-380', '窄窗口设置页签：滚轮能横着滚，两端有箭头'), async () => {
+test(acc.case('D-380', '窄于 768 的设置页：导航换成按分组排的下拉，选一项就切过去'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
-  const nav = page.getByRole('navigation', { name: '设置', exact: true });
-  await withViewport(900, 800, async () => {
+  await withViewport(700, 800, async () => {
     await openSettings(space, 'general');
-    await seen(page.getByRole('button', { name: '向右滚动', exact: true }), '页签放不下时右端没有「›」');
-    const inView = async (name) => {
-      const [box, item] = [await nav.boundingBox(), await nav.getByRole('button', { name, exact: true }).boundingBox()];
-      return Boolean(box && item && item.x >= box.x - 1 && item.x + item.width <= box.x + box.width + 1);
-    };
-    assert.equal(await inView('代码'), false, '窄视口一开始就看得到「代码」，测不出横滚');
-    await nav.hover();
-    await page.mouse.wheel(0, 600);
-    await until(async () => (await nav.evaluate((el) => el.scrollLeft)) > 0, '竖向滚轮没有让页签横着滚');
-    await until(() => inView('代码'), '滚到底后还是看不到「代码」');
-    await seen(page.getByRole('button', { name: '回到最左边', exact: true }), '滚过之后左端没有「‹」');
+    const picker = page.getByRole('combobox', { name: '设置', exact: true });
+    await picker.waitFor();
+    assert.equal(await page.getByRole('navigation', { name: '设置', exact: true }).count(), 0, '窄于 768 时还留着竖排导航');
+    assert.equal(await picker.inputValue(), 'general', '下拉的选中值不是当前分区「通用」');
+    assert.deepEqual(await picker.locator('optgroup').evaluateAll((gs) => gs.map((g) => g.label)), GROUPS, '下拉没有按四个分组排');
+    await picker.selectOption({ label: '代码' });
+    await seen(page.getByRole('heading', { name: '代码', exact: true }), '下拉选「代码」后内容区大标题不是「代码」');
+    await until(async () => (await picker.inputValue()) === 'code', '切到「代码」后下拉的选中值没跟着变');
   });
 });
 
-test(acc.case('D-389', '窄窗口设置页：直接打开排在后面的页签，它整个露在两端箭头以内'), async () => {
+test(acc.case('D-389', '900 宽视口直接打开排在后面的设置分区：竖排导航里它整个露出来并高亮'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const nav = page.getByRole('navigation', { name: '设置', exact: true });
-  const clear = async (name) => {
+  const shown = async (name) => {
     const box = await nav.boundingBox();
     const item = await nav.getByRole('button', { name, exact: true }).boundingBox();
-    if (!box || !item || item.x < box.x - 1 || item.x + item.width > box.x + box.width + 1) return false;
-    for (const arrow of ['向右滚动', '回到最左边']) {
-      const btn = page.getByRole('button', { name: arrow, exact: true });
-      const a = (await btn.isVisible()) ? await btn.boundingBox() : null;
-      if (a && a.x < item.x + item.width && item.x < a.x + a.width) return false;
-    }
-    return true;
+    return Boolean(box && item && item.y >= box.y - 1 && item.y + item.height <= box.y + box.height + 1);
   };
   await withViewport(900, 800, async () => {
     for (const [tab, name] of [['quick-actions', '快捷操作'], ['code', '代码']]) {
       await openSettings(space, tab);
       await page.getByRole('heading', { name, exact: true }).waitFor();
-      await until(() => clear(name), `窄视口打开「${name}」后，它没有整个露在箭头以内`);
+      await until(() => shown(name), `900 宽视口打开「${name}」后，它没有整个露在竖排导航里`);
+      assert.equal(await nav.locator('[aria-current="page"]').textContent(), name, `导航里高亮的不是「${name}」`);
     }
   });
 });
