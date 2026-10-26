@@ -41,7 +41,7 @@
     "depsTitle": "下面這些依賴沒勾上，不勾的話裝好後它們用不了：",
     "deps": {
       "employee": "數位員工「{{name}}」掛了 Skill：{{needs}}",
-      "squad": "小隊「{{name}}」的 leader：{{needs}}",
+      "squad": "小隊「{{name}}」的隊長：{{needs}}",
       "autopilot": "自動化「{{name}}」的執行方：{{needs}}",
       "goal": "目標「{{name}}」的負責人：{{needs}}"
     },

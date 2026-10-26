@@ -1,5 +1,5 @@
 /**
- * 项目详情（照 Multica project-detail）：顶栏是「项目」（点回列表，不重复项目名）+ 置顶 + 「⋮」（和列表行同一份菜单）+「属性」开关；
+ * 项目详情（照 Multica project-detail）：顶栏是面包屑「项目 › 项目名」（点「项目」回列表）+ 置顶 + 「⋮」（和列表行同一份菜单）+「属性」开关；
  * 主栏是图标按钮 + 单行大号标题（超长省略、悬停看全名、点了或菜单「重命名项目」才编辑）和项目内任务
  * （任务页同一个 IssuesView，限定本项目，默认看板、空列折叠成竖条，显示配置按项目单存）；
  * 右栏卡片：属性（状态、优先级、负责人、起止日期、工作流）、进度（含「N 条任务运行失败」和具体原因）、本项目任务挂着的目标、描述（进执行上下文）、资源（拉取失败的标红）。
@@ -7,7 +7,7 @@
  * 不够宽时默认收起、点开浮在右侧（正文盖遮罩，点遮罩收回）；收起时标题下面留进度和「N 条任务运行失败」，有运行失败时「属性」开关上标红点；
  * 失败是某个资源拉不下来时，点「N 条任务运行失败」直接打开属性栏、滚到那张标红的资源卡（能看到原因和「编辑」）。
  */
-import { AlertCircle, Pin } from 'lucide-react';
+import { AlertCircle, ChevronRight, Pin } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -317,14 +317,20 @@ export function ProjectDetailPage() {
   };
 
   const breadcrumb = (
-    <span className="flex items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
+    <span className="flex min-w-0 items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
       <button
         type="button"
-        className="rounded px-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+        className="shrink-0 rounded px-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
         onClick={() => navigate(teamPath(spaceId, 'projects'))}
       >
         {t('page.title')}
       </button>
+      {project && (
+        <>
+          <ChevronRight size={13} className="shrink-0 text-[var(--text-tertiary)]" />
+          <span className="truncate" title={project.title}>{project.title}</span>
+        </>
+      )}
     </span>
   );
 

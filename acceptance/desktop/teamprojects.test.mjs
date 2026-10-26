@@ -1,5 +1,5 @@
 // Team · 项目与资源：D-211 新建项目并挂 Git 资源；D-212 本机文件夹上传成 AWB 资源；D-213 挂 SSH 资源、显示原地模式；
-// D-299 项目详情任务区是看板、列里新建归本项目；D-300 运行失败在项目层面露出；D-301 移除资源先确认；
+// D-299 项目详情顶栏面包屑「项目 › 项目名」、任务区是看板、列里新建归本项目；D-300 运行失败在项目层面露出；D-301 移除资源先确认；
 // D-302 行菜单与 Solo 同说法、就地重命名；D-303 工作流下拉只有一个 Default（中文界面叫「默认工作流」）；
 // D-304 拉取失败标在资源卡上、失败浮层写具体原因；D-305 属性栏收起给看板让宽度；D-306 没填名称的资源用仓库名当标题；
 // D-325 看板空列折叠成竖条；D-326 空项目「待办」列引导新建第一条任务；D-327 详情页头「置顶 + ⋮」菜单与列表行同一份；
@@ -56,7 +56,7 @@ const dialog = (title) => page.getByRole('dialog').filter({ has: page.getByRole(
 
 async function openProject(project) {
   await go(page, `#/team/${space.id}/projects/${project.id}`);
-  await page.getByRole('heading', { name: new RegExp(project.title) }).waitFor();
+  await page.getByRole('heading', { level: 2, name: new RegExp(project.title) }).waitFor();
 }
 
 /** 资源区里一条资源的卡片（按文案找）。 */
@@ -160,11 +160,13 @@ async function until(pred, label, timeoutMs = 15_000) {
   assert.fail(label);
 }
 
-test(acc.case('D-299', '项目详情任务区默认看板，「待办」列里新建的任务属于这个项目'), async () => {
+test(acc.case('D-299', '项目详情顶栏面包屑「项目 › 项目名」，任务区默认看板，「待办」列里新建的任务属于这个项目'), async () => {
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue'), status: 'todo', project_id: project.id } });
   await openProject(project);
-  assert.equal(await page.getByRole('heading', { level: 1, name: new RegExp(project.title) }).count(), 0, '顶栏又显示了一遍项目名');
+  const crumb = page.getByRole('heading', { level: 1 });
+  await crumb.getByRole('button', { name: '项目', exact: true }).waitFor();
+  await seen(crumb.getByText(project.title, { exact: true }), '顶栏面包屑里没有项目名');
   const todo = page.getByRole('region', { name: '待办', exact: true });
   await todo.locator(`[data-issue-id="${issue.id}"]`).waitFor();
 
@@ -256,7 +258,7 @@ test(acc.case('D-303', '同时打开几次工作流列表后，项目的工作�
   const project = await api('POST', `/team/v1/spaces/${fresh.id}/projects`, { body: { title: accName('proj') } });
   await Promise.all(Array.from({ length: 5 }, () => api('GET', `/team/v1/spaces/${fresh.id}/workflows`)));
   await go(page, `#/team/${fresh.id}/projects/${project.id}`);
-  await page.getByRole('heading', { name: new RegExp(project.title) }).waitFor();
+  await page.getByRole('heading', { level: 2, name: new RegExp(project.title) }).waitFor();
   await press(page.getByRole('button', { name: '选择工作流', exact: true }));
   const defaults = page.getByRole('menuitem').filter({ hasText: '默认工作流' });
   await defaults.first().waitFor();

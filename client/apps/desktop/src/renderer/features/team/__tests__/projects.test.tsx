@@ -228,7 +228,8 @@ describe('ProjectDetailPage', () => {
       defaultMode: 'board',
       collapseEmptyDefault: true,
     });
-    // 顶栏只有「项目」面包屑，项目名是正文里的大标题
+    // 顶栏面包屑「项目 › 项目名」，正文里还有大号项目名
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('page.titleTapeout');
     expect(screen.getByRole('heading', { name: 'Tapeout' }).tagName).toBe('H2');
     await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
     expect(screen.getAllByTestId('resource-mode').map((n) => n.textContent)).toEqual(['mode.worktree', 'mode.in_place']);

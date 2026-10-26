@@ -118,7 +118,7 @@ function RunRow({
         {run.status === 'cancelled' && run.cancelled_by_name ? ` · ${t('cancelledBy', { name: run.cancelled_by_name })}` : ''}
       </div>
       {failed && (
-        <div className="pl-6 text-xs text-[var(--error-fg)]" title={failed.code}>
+        <div className="pl-6 text-xs text-[var(--error-fg)]">
           {failed.label}
         </div>
       )}
@@ -201,7 +201,7 @@ export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: 
 }
 
 /**
- * 任务标题下方的失败卡片（和对话里失败的一轮同一个 RunFailureNotice）：原因人话 + 处理建议 + 原因码，
+ * 任务标题下方的失败卡片（和对话里失败的一轮同一个 RunFailureNotice）：原因人话 + 处理建议（不显示内部原因码，照 Multica 只给本地化原因），
  * 「查看记录」「重试」，额度 / 模型这类错误主按钮换成「换模型分组」或「复制给管理员」，报错原文收在「错误详情」里。
  */
 export function FailedRunBanner({ runs, onChanged }: { runs: TeamRun[]; onChanged: () => void }) {
@@ -221,12 +221,10 @@ export function FailedRunBanner({ runs, onChanged }: { runs: TeamRun[]; onChange
         raw={run.error}
         runId={run.id}
         employee={{ id: run.employee_id, name: run.employee_name }}
-        message={<span title={f.code}>{t('failedBanner', { name: run.employee_name, reason: f.label })}</span>}
+        message={t('failedBanner', { name: run.employee_name, reason: f.label })}
         description={
           <>
             {f.hint}
-            {/* 原因码给排查用：放在建议后面、弱化显示（悬停原因也能看到） */}
-            <span className="ml-1 font-mono text-[11px] text-[var(--text-tertiary)]">{f.code}</span>
             {error && <span className="ml-2 text-[var(--error-fg)]">{error}</span>}
           </>
         }
@@ -709,11 +707,11 @@ export function RunTranscriptDialog({
             </div>
           )}
           {failed && (
-            // 和 Solo 的错误卡片同一个组件：原因人话（原因码在悬停提示里）、处理建议、重试、报错原文
+            // 和 Solo 的错误卡片同一个组件：原因人话、处理建议、重试、报错原文
             <ErrorNotice
               role="alert"
               data-failure={failed.code}
-              message={<span title={failed.code}>{failed.label}</span>}
+              message={failed.label}
               description={failed.hint || undefined}
               actions={
                 <Button

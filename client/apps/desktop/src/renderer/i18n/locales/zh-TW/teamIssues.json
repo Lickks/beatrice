@@ -257,6 +257,8 @@
     "labelsRemoved": "{{who}} 移除了標籤 {{names}}",
     "labelsChanged": "{{who}} 新增了標籤 {{added}}，移除了標籤 {{removed}}",
     "via": "（中間經過「{{names}}」）",
+    "reverted": "{{who}} 改了{{field}}，又改回原值",
+    "revertedVia": "{{who}} 把{{field}}改為「{{via}}」後又改回「{{to}}」",
     "blockedOn": "{{who}} 標為受阻，等 {{name}}：{{ask}}",
     "blockedOnIssue": "{{who}} 標為受阻，等任務 {{identifier}}"
   },

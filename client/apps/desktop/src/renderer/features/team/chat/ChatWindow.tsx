@@ -94,11 +94,7 @@ function MessageBubble({
           runId={m.run_id}
           employee={{ id: who?.id ?? '', name: who?.name ?? '' }}
           canManage={who?.canManage ?? false}
-          message={
-            <span title={f.code}>
-              {t('failure.generic')} · {f.label}
-            </span>
-          }
+          message={`${t('failure.generic')} · ${f.label}`}
           onRetry={onRetry}
         />
       ) : stopped ? (

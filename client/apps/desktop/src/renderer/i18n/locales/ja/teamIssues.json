@@ -257,6 +257,8 @@
     "labelsRemoved": "{{who}} removed label {{names}}",
     "labelsChanged": "{{who}} added label {{added}} and removed {{removed}}",
     "via": " (via {{names}})",
+    "reverted": "{{who}} changed {{field}} and changed it back",
+    "revertedVia": "{{who}} changed {{field}} to \"{{via}}\", then back to \"{{to}}\"",
     "blockedOn": "{{who}} marked this blocked, waiting on {{name}}: {{ask}}",
     "blockedOnIssue": "{{who}} marked this blocked, waiting on {{identifier}}"
   },
