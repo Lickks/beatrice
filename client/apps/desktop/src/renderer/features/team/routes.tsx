@@ -59,6 +59,8 @@ export const teamRoute: RouteObject = {
         { path: 'skills/:skillId', element: <SkillDetailPage /> },
         { path: 'usage', element: <UsagePage /> },
         { path: 'settings', element: <SettingsPage /> },
+        // 不认识的页面（版本切换后恢复了新版本才有的页面）回收件箱，不整页崩
+        { path: '*', element: <Navigate to="inbox" replace /> },
       ],
     },
   ],
