@@ -40,7 +40,7 @@ def test_installed_into_node_admin_handlers(tmp_path: Path) -> None:
     assert "employee_ops" in ADMIN_MODULES
     node_ops, _, _ = _setup(tmp_path)
     install_admin_handlers(node_ops)
-    assert {"team_oneshot", "team_models", "team_ssh_host_list", "team_ssh_host_add", "team_ssh_host_update",
+    assert {"team_oneshot", "team_models", "team_quota", "team_ssh_host_list", "team_ssh_host_add", "team_ssh_host_update",
             "team_ssh_host_remove", "team_ssh_host_test"} <= set(node_ops.extra_handlers)
 
 

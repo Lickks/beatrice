@@ -70,6 +70,21 @@ class EngineError(RuntimeError):
         self.reason = reason
 
 
+#: Beatrice 自己的 5 小时额度用尽（不是供应商余额不足）；不自动重试、不污染会话
+QUOTA_WINDOW_EXHAUSTED = "quota.window_exhausted"
+
+
+def window_exhausted_error(message: str, resets_at: int | None) -> str:
+    """额度用尽的报错：人话 + 可解析的尾巴 ``[quota.window_exhausted resets_at=<ISO>]``（滚动窗口没有重置点时不带）。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    tail = QUOTA_WINDOW_EXHAUSTED
+    if resets_at:
+        tail += " resets_at=" + datetime.fromtimestamp(resets_at, ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds")
+    return f"{message} [{tail}]"
+
+
 def classify_error(text: str) -> str:
     """把引擎报错归到 Multica 的 agent_error.* 原因码（决定能不能自动重试）。"""
     low = (text or "").lower()

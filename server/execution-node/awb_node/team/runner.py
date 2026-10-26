@@ -19,7 +19,9 @@ from pathlib import Path
 from typing import Any
 
 from awb_node.team import gc
-from awb_node.team.engines import EngineError, TurnRequest, TurnResult, make_turn
+from awb_node.team.engines import (
+    QUOTA_WINDOW_EXHAUSTED, EngineError, TurnRequest, TurnResult, make_turn, window_exhausted_error,
+)
 
 log = logging.getLogger("awb.team.runner")
 
@@ -515,12 +517,14 @@ class TeamRunner:
         return str(row["id"])
 
     def ensure_quota(self, op: Any) -> None:
-        from awb_common.quota.token import TokenQuotaError, ensure_can_send
+        """Beatrice 自己的 5 小时额度闸（和 Solo 同一个桶，两个引擎共用）。用尽是 ``quota.window_exhausted``，
+        和供应商余额不足（``agent_error.provider_quota_limit``）分开；报错尾巴带 ``resets_at=<ISO>``，桌面据此显示几点恢复。"""
+        from awb_common.quota.token import TokenQuotaError, current_window, ensure_can_send
 
         try:
             ensure_can_send(op, self.store)
         except TokenQuotaError as error:
-            raise EngineError(str(error), "agent_error.provider_quota_limit") from error
+            raise EngineError(window_exhausted_error(str(error), current_window()[1]), QUOTA_WINDOW_EXHAUSTED) from error
 
     def build_turn_request(self, op: Any, payload: dict[str, Any], *, cwd: str, node_session_id: str,
                            ssh: dict[str, Any] | None) -> TurnRequest:

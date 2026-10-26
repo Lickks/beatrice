@@ -49,6 +49,7 @@ MODULES = (
     "goals",
     "goal_reviews",
     "templates",
+    "quota",
 )
 
 
