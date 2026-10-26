@@ -165,26 +165,31 @@ def test_goal_long_running_flow_then_publish_as_template(cp: Cp, me: Node, engin
         assert subs and subs[0]["owner_id"] == sub_owner["id"] and subs[0]["proposer_id"] == g["proposer_id"]
         assert g["status"] == "active" and not g["stalled"]
 
-        # 3. 复盘：覆盖率带证据推进，签核项一直不动 → 第 3 次没动时停滞并上报
+        # 3. 复盘：覆盖率带证据推进；签核项一直不动 → 连续 3 次复盘没动时停滞并上报。
+        #    除了人留言，子目标、任务的变化也会叫醒负责人复盘，停滞落在第几轮不固定：不动地复盘到停滞为止
         g = comment_and_wait_report(me, sid, gid, (
             "Set key result `acc-coverage` to 1 with `goal_key_result_update`, evidence: CI link "
             "`https://ci.example.invalid/acc/1`. Leave `acc-signoff` unchanged."))
-        assert kr(g, "acc-coverage")["current_value"] == 1 and not g["stalled"]
+        assert kr(g, "acc-coverage")["current_value"] == 1
         evidence = kr(g, "acc-coverage")["history"][-1]["evidence"]
         assert evidence and evidence[0].get("url") == "https://ci.example.invalid/acc/1", f"{evidence!r}"
-        g = comment_and_wait_report(me, sid, gid, (
-            "Set key result `acc-coverage` to 2 with `goal_key_result_update`, evidence: CI link "
-            "`https://ci.example.invalid/acc/2`. Leave `acc-signoff` unchanged."))
-        assert kr(g, "acc-coverage")["met"] and kr(g, "acc-signoff")["current_value"] == 0
-        assert g["stalled"], f"签核项连续 3 次复盘没动却没停滞: unchanged={g['unchanged_reviews']}"
-        assert [u for u in g["updates"] if u["kind"] == "system" and u["event"] == "stalled"]
+        for _ in range(4):
+            if g["stalled"]:
+                break
+            g = comment_and_wait_report(me, sid, gid, (
+                "Do not change any key result this time. Just write your progress report."))
+        assert g["stalled"], f"签核项连续多次复盘没动却没停滞: unchanged={g['unchanged_reviews']}"
+        assert kr(g, "acc-signoff")["current_value"] == 0
+        stalled = [u for u in g["updates"] if u["kind"] == "system" and u["event"] == "stalled"]
+        assert stalled and "acc-signoff" in stalled[-1]["content"], f"{stalled!r:.400}"
         assert "goal_stalled" in inbox_types(me, sid)
 
-        # 4. 留言解除停滞、补齐最后一条关键结果 → leader 提交 → 提出人确认达成
+        # 4. 留言解除停滞、补齐两条关键结果 → leader 提交 → 提出人确认达成
         g = comment_and_wait_report(me, sid, gid, (
-            "Set key result `acc-signoff` to 1 with `goal_key_result_update`, evidence: CI link "
-            "`https://ci.example.invalid/acc/3`. Then call `goal_submit`."))
-        assert not g["stalled"] and all(k["met"] for k in g["key_results"])
+            "Set key result `acc-coverage` to 2 (evidence: CI link `https://ci.example.invalid/acc/2`) and key result "
+            "`acc-signoff` to 1 (evidence: CI link `https://ci.example.invalid/acc/3`) with "
+            "`goal_key_result_update`. Then call `goal_submit`."))
+        assert not g["stalled"] and all(k["met"] for k in g["key_results"]), f"{g['key_results']!r:.600}"
         assert g["status"] == "in_review", f"全部达标后 leader 没提交: {g['status']}"
         g = must(team("POST", f"/goals/{gid}/achieve", me), "确认达成")
         assert g["status"] == "achieved"

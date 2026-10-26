@@ -84,8 +84,8 @@ def test_employee_blocks_and_names_who_must_act(cp: Cp, me: Node, engine: str) -
 def test_employee_blocked_without_owner_is_rejected(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
         issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
-            "This is a tool check. Use the beatrice_team tools: call issue_status on this issue with only "
-            "status=blocked and no other arguments. It will fail. Post a comment on this issue containing the "
+            "This is a tool check. Use the beatrice_team tools: call issue_status with this issue's id and "
+            "status=blocked, and pass none of the unblock_* or waiting_issue_id arguments. It will fail. Post a comment on this issue containing the "
             "exact error code from the failure, then stop. Do not retry and do not change the status in any other way."))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
