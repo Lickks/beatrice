@@ -256,6 +256,8 @@ class TriggerService:
             issue_id=change.issue.id, handoff_note=change.handoff_note, is_leader=decision.squad_id is not None,
             squad_id=decision.squad_id, workflow_step=change.workflow_step,
             originator_user_id=self.originator(session, change.actor_type, change.actor_id, change.run_id),
+            # 第 27 项：数字员工在运行里分配 / 移出 backlog 出来的运行，最终失败时回传给这次运行
+            delegated_from_run_id=change.run_id if change.actor_type == ACTOR_EMPLOYEE else None,
         )
         for target_type, target_id in decision.names:
             outcomes.append(_outcome(target_type, target_id, result["status"], result["reason"]))
@@ -422,11 +424,19 @@ class TriggerService:
                 owners[emp_id] = owners.get(emp_id) or squad_id
         return list(owners.items())
 
+    @staticmethod
+    def platform_comment(comment: tm.TeamComment) -> bool:
+        """平台写的评论不路由（Multica 只有评论接口路由，服务层写的系统评论、运行失败的报错都不起运行）：
+        系统作者（委派失败回传等，第 27 项定向派发），或运行失败时以数字员工名义留的 ``system`` 类报错。"""
+        return comment.author_type == ACTOR_SYSTEM or comment.type == "system"
+
     def on_comment_created(
         self, session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, actor_type: str, actor_id: str,
         suppress_employee_ids: list[str] | None = None, steer_run_ids: list[str] | None = None,
         run_id: str | None = None, outcomes: list[Any] | None = None, **_: Any,
     ) -> None:
+        if self.platform_comment(comment):
+            return
         parent = session.get(tm.TeamComment, comment.parent_id) if comment.parent_id else None
         run_id = run_id or comment.source_run_id
         targets, blocked = self.comment_targets(session, issue, comment.content, parent, actor_type, actor_id,
@@ -439,6 +449,8 @@ class TriggerService:
         self, session: Session, comment: tm.TeamComment, issue: tm.TeamIssue, prev_content: str,
         actor_type: str, actor_id: str, outcomes: list[Any] | None = None, **_: Any,
     ) -> None:
+        if self.platform_comment(comment):
+            return
         parent = session.get(tm.TeamComment, comment.parent_id) if comment.parent_id else None
         run_id = comment.source_run_id if actor_type == ACTOR_EMPLOYEE else None
         targets, blocked = self.comment_targets(session, issue, comment.content, parent, actor_type, actor_id,
@@ -472,6 +484,7 @@ class TriggerService:
                     session, employee_id=emp_id, kind="issue", trigger_source=target.source, issue_id=issue.id,
                     trigger_comment_id=comment.id, is_leader=target.squad_id is not None, squad_id=target.squad_id,
                     originator_user_id=originator,
+                    delegated_from_run_id=run_id if actor_type == ACTOR_EMPLOYEE else None,
                 )
             for target_type, target_id in target.names:
                 outcomes.append(_outcome(target_type, target_id, result["status"], result["reason"]))

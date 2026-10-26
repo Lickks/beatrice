@@ -1291,6 +1291,7 @@ class WakeupService:
             result = runs.enqueue(
                 session, employee_id=emp.user_id, kind="issue", trigger_source="wakeup", issue_id=issue.id,
                 trigger_comment_id=w.parent_comment_id, handoff_note=note, originator_user_id=w.created_by,
+                delegated_from_run_id=w.source_run_id,  # 第 27 项：Multica CreateWakeupTask 的 DelegatedFromTaskID
                 context={"wakeup_id": w.id, "wakeup_revision": int(w.revision), "wakeup_evidence": evidence,
                          "wakeup_chain": chain, "trigger_summary": "Wakeup: " + w.instruction[:160]},
             )
