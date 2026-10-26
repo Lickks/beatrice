@@ -88,8 +88,18 @@ describe('CreateSpaceDialog', () => {
     expect(screen.getByLabelText('create.prefix')).toHaveProperty('value', 'ACME');
     fireEvent.change(screen.getByLabelText('create.prefix'), { target: { value: 'ae-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'new' })));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'new' }), false));
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces', { name: 'Acme Eng', slug: 'acme-eng', issue_prefix: 'AE1' });
+  });
+
+  it('can hand the new space over to the template install flow', async () => {
+    const onCreated = vi.fn();
+    api.post.mockResolvedValue({ id: 'new', name: 'Acme', slug: 'acme', role: 'owner' });
+    render(<CreateSpaceDialog open onOpenChange={() => {}} onCreated={onCreated} />);
+    fireEvent.change(screen.getByLabelText('create.name'), { target: { value: 'Acme' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /createSpace\.fromTemplate/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'new' }), true));
   });
 
   it('shows the slug error from the server next to the URL field', async () => {

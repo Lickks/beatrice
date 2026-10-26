@@ -1,0 +1,104 @@
+{
+  "loading": "Loading…",
+  "cancel": "Cancel",
+  "settings": {
+    "description": "Publish the employees, Skills, squads, projects, autopilots and goals tuned in this team space as a template that any team space in the company can install. Installing creates new copies and never touches the source space."
+  },
+  "kinds": {
+    "employee": "Employee",
+    "skill": "Skill",
+    "squad": "Squad",
+    "project": "Project",
+    "autopilot": "Autopilot",
+    "goal": "Goal"
+  },
+  "count": {
+    "employee_one": "{{count}} employee",
+    "employee_other": "{{count}} employees",
+    "skill_one": "{{count}} Skill",
+    "skill_other": "{{count}} Skills",
+    "squad_one": "{{count}} squad",
+    "squad_other": "{{count}} squads",
+    "project_one": "{{count}} project",
+    "project_other": "{{count}} projects",
+    "autopilot_one": "{{count}} autopilot",
+    "autopilot_other": "{{count}} autopilots",
+    "goal_one": "{{count}} goal",
+    "goal_other": "{{count}} goals"
+  },
+  "card": {
+    "by": "Published by {{name}}",
+    "from": "From \"{{name}}\"",
+    "installs_one": "Installed {{count}} time",
+    "installs_other": "Installed {{count}} times"
+  },
+  "publish": {
+    "section": "Publish a template",
+    "sectionHint": "Pick what to share from this team space and publish it to the company template library. It is a snapshot: later edits here do not change the template.",
+    "open": "Publish as template",
+    "title": "Publish team template",
+    "hint": "Check what goes into the template, then give it a name and description.",
+    "name": "Name",
+    "namePlaceholder": "e.g. Chip verification crew",
+    "description": "Description",
+    "descriptionPlaceholder": "What this crew does and which teams it suits",
+    "nothing": "This team space has nothing to publish yet.",
+    "needName": "Name is missing",
+    "needItems": "Check at least one item",
+    "depsTitle": "These dependencies are not checked; without them the installed copies won't work:",
+    "deps": {
+      "employee": "Employee \"{{name}}\" uses Skills: {{needs}}",
+      "squad": "Leader of squad \"{{name}}\": {{needs}}",
+      "autopilot": "Assignee of autopilot \"{{name}}\": {{needs}}",
+      "goal": "Owner of goal \"{{name}}\": {{needs}}"
+    },
+    "addDeps": "Check them too",
+    "excluded": "Never included: environment variable values (only names are kept), MCP config, GitLab tokens, SSH hosts, project resources (repos, directories) and memory. \"Specific members\" access lists are cleared.",
+    "submit": "Publish",
+    "done": "Published \"{{name}}\""
+  },
+  "library": {
+    "title": "Template library",
+    "empty": "No templates in the library yet.",
+    "install": "Install",
+    "installNeedsAdmin": "Only owners and admins of this team space can install templates into it.",
+    "withdraw": "Withdraw",
+    "withdrawTitle": "Withdraw \"{{name}}\"?",
+    "withdrawDesc": "It disappears from the library and can no longer be installed. Existing installs are not affected.",
+    "withdrawn": "Withdrew \"{{name}}\""
+  },
+  "install": {
+    "title": "Install \"{{name}}\"",
+    "pickTitle": "Install from a template",
+    "pick": "Choose",
+    "previewTitle": "Will create",
+    "previewHint": "Each item below is created as a new copy in this team space. Name clashes get a suggested name you can change.",
+    "conflict": "Name taken",
+    "renameLabel": "Rename \"{{name}}\" to",
+    "problem": {
+      "empty": "Name can't be empty",
+      "taken": "Already taken here, pick another",
+      "duplicate": "Clashes with another item in this install"
+    },
+    "runtimeTitle": "Runtime",
+    "runtimeHint": "New employees use this engine and model; you can change each one afterwards.",
+    "fixNames": "Fix the names marked in red first",
+    "back": "Pick another template",
+    "submit": "Install",
+    "doneTitle": "Installed",
+    "doneHint_one": "Created {{count}} item:",
+    "doneHint_other": "Created {{count}} items:",
+    "open": "Open",
+    "openItem": "Open \"{{name}}\"",
+    "autopilotsPaused": "Autopilots are paused; enable them on the Autopilots page when needed.",
+    "fillEnv": "Employees came with environment variable names only; fill in the values in each employee's settings.",
+    "finish": "Done"
+  },
+  "createSpace": {
+    "fromTemplate": "Install from a template after creating",
+    "fromTemplateHint": "Pick a set of employees, Skills and more from the template library for the new space"
+  },
+  "errors": {
+    "generic": "Something went wrong. Try again later."
+  }
+}

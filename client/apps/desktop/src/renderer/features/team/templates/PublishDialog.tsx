@@ -1,0 +1,225 @@
+/**
+ * 把本团队空间调好的东西发布成团队模板（只有 owner / admin 打开得到）：填名称、描述，按类勾数字员工、Skills、小队、
+ * 项目、自动化、目标。勾了的东西依赖没勾的（员工挂的 Skill、小队 leader、自动化执行员工、目标负责人）时提示并可一键补勾；
+ * 底部写明哪些东西不会进模板。
+ */
+import { ShieldOff, TriangleAlert } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { Button } from '@/components/ui/button';
+import { FormField } from '@/components/ui/form-field';
+import { Input, Textarea } from '@/components/ui/input';
+import { toast } from '@/lib/toast';
+
+import { decodeTeamError, teamApi } from '../api';
+import { Modal } from '../workflows/parts';
+import {
+  addMissing,
+  emptySelection,
+  kindField,
+  missingDeps,
+  templatesApi,
+  TEMPLATE_KINDS,
+  type Dependency,
+  type Selection,
+  type TemplateKind,
+} from './model';
+
+type Row = Record<string, unknown>;
+interface Option {
+  id: string;
+  name: string;
+}
+
+const LIST_PATH: Record<TemplateKind, string> = {
+  employee: 'employees',
+  skill: 'skills',
+  squad: 'squads',
+  project: 'projects',
+  autopilot: 'autopilots',
+  goal: 'goals',
+};
+
+const text = (v: unknown) => (typeof v === 'string' ? v : '');
+const nameOf = (r: Row) => text(r.name) || text(r.title) || text(r.id);
+
+/** 取本空间六类东西（取不到的类当空，比如目标还没上线），并算出依赖 */
+function useSpaceCatalog(spaceId: string, open: boolean) {
+  const [lists, setLists] = useState<Record<TemplateKind, Row[]> | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}`;
+    void Promise.all(
+      TEMPLATE_KINDS.map((kind) =>
+        teamApi
+          .get<Row[]>(`${base}/${LIST_PATH[kind]}`)
+          .then((rows) => (Array.isArray(rows) ? rows.filter((r) => r && !r.archived_at) : []))
+          .catch(() => []),
+      ),
+    ).then((all) => {
+      if (alive) setLists(Object.fromEntries(TEMPLATE_KINDS.map((k, i) => [k, all[i]])) as Record<TemplateKind, Row[]>);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [spaceId, open]);
+
+  return useMemo(() => {
+    const options = Object.fromEntries(
+      TEMPLATE_KINDS.map((k) => [k, (lists?.[k] ?? []).map((r) => ({ id: text(r.id), name: nameOf(r) }))]),
+    ) as Record<TemplateKind, Option[]>;
+    const employeeName = new Map(options.employee.map((o) => [o.id, o.name]));
+    const squadName = new Map(options.squad.map((o) => [o.id, o.name]));
+    const deps: Dependency[] = [];
+    const add = (kind: TemplateKind, r: Row, needs: Dependency['needs']) => {
+      const real = needs.filter((n) => n.id);
+      if (real.length) deps.push({ kind, id: text(r.id), name: nameOf(r), needs: real });
+    };
+    const employee = (id: string) => (employeeName.has(id) ? [{ kind: 'employee' as const, id, name: employeeName.get(id)! }] : []);
+    for (const r of lists?.employee ?? []) {
+      const skills = Array.isArray(r.skills) ? (r.skills as Row[]) : [];
+      add('employee', r, skills.map((s) => ({ kind: 'skill' as const, id: text(s.id), name: nameOf(s) })));
+    }
+    for (const r of lists?.squad ?? []) add('squad', r, employee(text(r.leader_id)));
+    for (const r of lists?.autopilot ?? []) if (r.assignee_type === 'employee') add('autopilot', r, employee(text(r.assignee_id)));
+    for (const r of lists?.goal ?? []) {
+      const id = text(r.owner_id);
+      if (r.owner_type === 'employee') add('goal', r, employee(id));
+      else if (r.owner_type === 'squad' && squadName.has(id)) add('goal', r, [{ kind: 'squad', id, name: squadName.get(id)! }]);
+    }
+    return { loading: !lists, options, deps };
+  }, [lists]);
+}
+
+export function PublishDialog({
+  spaceId,
+  open,
+  onOpenChange,
+  onPublished,
+}: {
+  spaceId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onPublished?: () => void;
+}) {
+  const { t } = useTranslation('teamTemplates');
+  const { loading, options, deps } = useSpaceCatalog(spaceId, open);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [selection, setSelection] = useState<Selection>(emptySelection);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const close = (next: boolean) => {
+    if (!next) {
+      setName('');
+      setDescription('');
+      setSelection(emptySelection());
+      setError('');
+    }
+    onOpenChange(next);
+  };
+
+  const missing = missingDeps(deps, selection);
+  const picked = TEMPLATE_KINDS.reduce((n, k) => n + selection[k].length, 0);
+  const blockedReason = !name.trim() ? t('publish.needName') : picked === 0 ? t('publish.needItems') : '';
+
+  const toggle = (kind: TemplateKind, id: string) =>
+    setSelection((s) => ({ ...s, [kind]: s[kind].includes(id) ? s[kind].filter((x) => x !== id) : [...s[kind], id] }));
+
+  const publish = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const body: Record<string, unknown> = { name: name.trim(), description: description.trim() };
+      for (const kind of TEMPLATE_KINDS) body[kindField(kind)] = selection[kind];
+      await templatesApi.publish(spaceId, body);
+      toast.success(t('publish.done', { name: name.trim() }));
+      onPublished?.();
+      close(false);
+    } catch (e) {
+      const err = decodeTeamError(e);
+      setError(t(`errors.${err.code}`, { defaultValue: t('errors.generic') }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open={open} onOpenChange={close} title={t('publish.title')} description={t('publish.hint')} width={640}>
+      <FormField label={t('publish.name')}>
+        {(control) => <Input {...control} autoFocus value={name} maxLength={128} placeholder={t('publish.namePlaceholder')} onChange={setName} />}
+      </FormField>
+      <FormField label={t('publish.description')}>
+        {(control) => <Textarea {...control} rows={2} value={description} maxLength={2000} placeholder={t('publish.descriptionPlaceholder')} onChange={setDescription} />}
+      </FormField>
+
+      {loading ? (
+        <p className="text-13 text-[var(--text-secondary)]">{t('loading')}</p>
+      ) : TEMPLATE_KINDS.every((k) => options[k].length === 0) ? (
+        <p className="text-13 text-[var(--text-secondary)]">{t('publish.nothing')}</p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {TEMPLATE_KINDS.filter((k) => options[k].length > 0).map((kind) => (
+            <fieldset key={kind} className="flex flex-col gap-1">
+              <legend className="mb-1 text-13 font-medium text-[var(--text-primary)]">
+                {t(`kinds.${kind}`)}
+                <span className="ml-1.5 text-12 font-normal text-[var(--text-tertiary)]">
+                  {selection[kind].length}/{options[kind].length}
+                </span>
+              </legend>
+              <div className="flex max-h-40 flex-col overflow-auto rounded-lg border border-[var(--settings-theme-card-border)]">
+                {options[kind].map((o) => (
+                  <label key={o.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 text-13 hover:bg-[var(--surface-hover)]">
+                    <input type="checkbox" checked={selection[kind].includes(o.id)} onChange={() => toggle(kind, o.id)} />
+                    <span className="min-w-0 flex-1 truncate">{o.name}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ))}
+        </div>
+      )}
+
+      {missing.length > 0 && (
+        <div role="status" data-testid="template-missing-deps" className="flex flex-col gap-1.5 rounded-lg bg-[var(--warning-bg-soft)] px-3.5 py-3 text-13">
+          <div className="flex items-center gap-1.5 font-medium text-[var(--warning-fg)]">
+            <TriangleAlert size={14} aria-hidden />
+            {t('publish.depsTitle')}
+          </div>
+          <ul className="flex flex-col gap-0.5 text-[var(--text-primary)]">
+            {missing.map((d) => (
+              <li key={`${d.kind}:${d.id}`}>
+                {t(`publish.deps.${d.kind}`, { name: d.name, needs: d.needs.map((n) => n.name).join('、') })}
+              </li>
+            ))}
+          </ul>
+          <Button size="sm" variant="secondary" className="self-start" onClick={() => setSelection((s) => addMissing(s, missing))}>
+            {t('publish.addDeps')}
+          </Button>
+        </div>
+      )}
+
+      <div className="flex gap-2 rounded-lg border border-[var(--settings-theme-card-border)] px-3.5 py-3 text-13 text-[var(--text-secondary)]">
+        <ShieldOff size={14} aria-hidden className="mt-0.5 shrink-0" />
+        <p>{t('publish.excluded')}</p>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {(error || blockedReason) && (
+          <span role={error ? 'alert' : undefined} className={error ? 'mr-auto text-13 text-[var(--error-fg)]' : 'mr-auto text-12 text-[var(--text-secondary)]'}>
+            {error || blockedReason}
+          </span>
+        )}
+        <Button variant="secondary" onClick={() => close(false)} disabled={busy}>
+          {t('cancel')}
+        </Button>
+        <Button variant="cta" onClick={() => void publish()} disabled={!!blockedReason || busy} loading={busy}>
+          {t('publish.submit')}
+        </Button>
+      </div>
+    </Modal>
+  );
+}

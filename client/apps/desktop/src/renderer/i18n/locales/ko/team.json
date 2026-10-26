@@ -29,6 +29,7 @@
   "settings": {
     "general": "General",
     "members": "Members",
+    "templates": "Templates",
     "labels": "Labels",
     "properties": "Properties",
     "workflows": "Statuses & workflows",

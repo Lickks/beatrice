@@ -1,7 +1,8 @@
 /**
  * 新建团队空间（照 Multica 新建工作区）：名称、URL slug（按名称生成、可改、建后不可改）、
  * 任务前缀（按 slug 推导、可改）。切换器里点「新建团队空间」打开；建好后调 onCreated，
- * 切换器负责刷新列表并切到新空间。
+ * 切换器负责刷新列表并切到新空间。勾了「建好后从模板安装」时 onCreated 的第二个参数为 true，
+ * 切换器直接打开新空间设置·团队模板里的安装流程。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { useRef, useState, type FormEvent } from 'react';
@@ -23,9 +24,11 @@ export function CreateSpaceDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreated: (space: TeamSpace) => void;
+  onCreated: (space: TeamSpace, fromTemplate: boolean) => void;
 }) {
   const { t } = useTranslation('teamSpaces');
+  const { t: tt } = useTranslation('teamTemplates');
+  const [fromTemplate, setFromTemplate] = useState(false);
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [prefix, setPrefix] = useState('');
@@ -45,6 +48,7 @@ export function CreateSpaceDialog({
     setSlugServerError('');
     setPrefixServerError('');
     setFormError('');
+    setFromTemplate(false);
   };
 
   const applySlug = (value: string) => {
@@ -69,9 +73,10 @@ export function CreateSpaceDialog({
         slug,
         issue_prefix: prefix,
       });
+      const install = fromTemplate;
       reset();
       onOpenChange(false);
-      onCreated(space);
+      onCreated(space, install);
     } catch (error) {
       const code = decodeTeamError(error).code;
       const text = spaceErrorText(t, error);
@@ -168,6 +173,13 @@ export function CreateSpaceDialog({
                 />
               )}
             </FormField>
+            <label className="flex cursor-pointer items-start gap-2 text-13">
+              <input type="checkbox" className="mt-0.5" checked={fromTemplate} onChange={(e) => setFromTemplate(e.target.checked)} />
+              <span>
+                <span className="block text-[var(--text-primary)]">{tt('createSpace.fromTemplate')}</span>
+                <span className="block text-12 text-[var(--text-secondary)]">{tt('createSpace.fromTemplateHint')}</span>
+              </span>
+            </label>
             {formError && <p className="text-13 text-[var(--error-fg)]" role="alert">{formError}</p>}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>

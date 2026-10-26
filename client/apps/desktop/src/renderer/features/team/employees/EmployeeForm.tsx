@@ -223,19 +223,21 @@ export function EngineSwitch({
 
 /**
  * 引擎 + 模型 + 思考强度。模型目录是 Beatrice Server 给当前账号的那份（和 Solo 新建会话同一份，新建、编辑都一样）；
- * 换引擎清掉模型和强度（模型按引擎分桶），换模型清掉强度。
+ * 换引擎清掉模型和强度（模型按引擎分桶），换模型清掉强度。`withEffort={false}` 只要引擎和模型（团队模板安装）。
  */
 export function EngineModelFields({
   engine,
   model,
   effort,
   disabled,
+  withEffort = true,
   onChange,
 }: {
   engine: Engine;
   model: string;
   effort: string;
   disabled?: boolean;
+  withEffort?: boolean;
   onChange: (patch: { engine?: Engine; model?: string; effort?: string }) => void;
 }) {
   const { t } = useTranslation('teamEmployees');
@@ -297,15 +299,17 @@ export function EngineModelFields({
           />
         </div>
       </Field>
-      <Field label={t('form.effort')} hint={model ? undefined : t('form.effortNeedsModel')}>
-        <SegmentedControl<string>
-          aria-label={t('form.effort')}
-          value={effort}
-          disabled={disabled || !model}
-          options={effortOptions}
-          onValueChange={(e) => onChange({ effort: e })}
-        />
-      </Field>
+      {withEffort && (
+        <Field label={t('form.effort')} hint={model ? undefined : t('form.effortNeedsModel')}>
+          <SegmentedControl<string>
+            aria-label={t('form.effort')}
+            value={effort}
+            disabled={disabled || !model}
+            options={effortOptions}
+            onValueChange={(e) => onChange({ effort: e })}
+          />
+        </Field>
+      )}
     </>
   );
 }

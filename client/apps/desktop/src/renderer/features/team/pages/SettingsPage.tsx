@@ -9,6 +9,7 @@
 import {
   AlarmClock,
   Bell,
+  Boxes,
   FolderGit2,
   ListPlus,
   Settings2,
@@ -35,6 +36,7 @@ import { MembersSettings } from './settings/MembersSettings';
 import { NotificationsSettings } from './settings/NotificationsSettings';
 import { PropertiesSettings } from './settings/PropertiesSettings';
 import { QuickActionsSettings } from './settings/QuickActionsSettings';
+import { TemplatesSettings } from './settings/TemplatesSettings';
 import { WakeupsSettings } from './settings/WakeupsSettings';
 import { SettingsLeaveGuardContext, type LeaveGuard } from './settings/leaveGuard';
 import { WorkflowsSettings } from './settings/WorkflowsSettings';
@@ -51,6 +53,7 @@ export const SETTINGS_GROUPS: { id: string; tabs: SettingsTab[] }[] = [
     tabs: [
       { id: 'general', icon: Settings2, Component: GeneralSettings },
       { id: 'members', icon: Users, Component: MembersSettings },
+      { id: 'templates', icon: Boxes, Component: TemplatesSettings },
     ],
   },
   {

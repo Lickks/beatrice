@@ -1,0 +1,96 @@
+{
+  "loading": "載入中…",
+  "cancel": "取消",
+  "settings": {
+    "description": "把本團隊空間調好的數位員工、Skills、小隊、專案、自動化和目標發布成模板，全公司的團隊空間都能一鍵裝上。裝就是新建，不會動來源團隊空間。"
+  },
+  "kinds": {
+    "employee": "數位員工",
+    "skill": "Skill",
+    "squad": "小隊",
+    "project": "專案",
+    "autopilot": "自動化",
+    "goal": "目標"
+  },
+  "count": {
+    "employee_other": "{{count}} 名數位員工",
+    "skill_other": "{{count}} 個 Skill",
+    "squad_other": "{{count}} 個小隊",
+    "project_other": "{{count}} 個專案",
+    "autopilot_other": "{{count}} 個自動化",
+    "goal_other": "{{count}} 個目標"
+  },
+  "card": {
+    "by": "{{name}} 發布",
+    "from": "來自「{{name}}」",
+    "installs_other": "已安裝 {{count}} 次"
+  },
+  "publish": {
+    "section": "發布模板",
+    "sectionHint": "選出本團隊空間裡要分享的東西，發布到全公司模板庫。發布的是此刻的快照，之後這裡再改不影響模板。",
+    "open": "發布為模板",
+    "title": "發布團隊模板",
+    "hint": "勾選要放進模板的東西，填好名稱和描述。",
+    "name": "名稱",
+    "namePlaceholder": "例如：晶片驗證小組",
+    "description": "描述",
+    "descriptionPlaceholder": "這套班子能做什麼、適合哪類團隊",
+    "nothing": "本團隊空間還沒有可以發布的東西。",
+    "needName": "還沒填名稱",
+    "needItems": "至少勾選一項",
+    "depsTitle": "下面這些依賴沒勾上，不勾的話裝好後它們用不了：",
+    "deps": {
+      "employee": "數位員工「{{name}}」掛了 Skill：{{needs}}",
+      "squad": "小隊「{{name}}」的 leader：{{needs}}",
+      "autopilot": "自動化「{{name}}」的執行方：{{needs}}",
+      "goal": "目標「{{name}}」的負責人：{{needs}}"
+    },
+    "addDeps": "一起勾上",
+    "excluded": "這些不會進模板：環境變數的值（只保留變數名）、MCP 配置、GitLab 權杖、SSH 主機、專案資源（倉庫、目錄）、記憶；「指定成員」的使用名單也會清空。",
+    "submit": "發布",
+    "done": "已發布「{{name}}」"
+  },
+  "library": {
+    "title": "模板庫",
+    "empty": "模板庫裡還沒有模板。",
+    "install": "安裝",
+    "installNeedsAdmin": "只有本團隊空間的所有者或管理員能把模板裝進來。",
+    "withdraw": "撤回",
+    "withdrawTitle": "撤回「{{name}}」？",
+    "withdrawDesc": "撤回後它從模板庫消失，別人不能再安裝；已經裝好的不受影響。",
+    "withdrawn": "已撤回「{{name}}」"
+  },
+  "install": {
+    "title": "安裝「{{name}}」",
+    "pickTitle": "從模板安裝",
+    "pick": "選這個",
+    "previewTitle": "將新建",
+    "previewHint": "下面每一項都會在本團隊空間新建一份。和現有的重名的，已經給了建議名，可以改。",
+    "conflict": "已有同名",
+    "renameLabel": "「{{name}}」改名為",
+    "problem": {
+      "empty": "名稱不能為空",
+      "taken": "和現有的重名，換一個",
+      "duplicate": "和本次要建的另一項重名"
+    },
+    "runtimeTitle": "執行",
+    "runtimeHint": "新建的數位員工都用這裡選的引擎和模型，裝好後可以逐個改。",
+    "fixNames": "先把標紅的名稱改好",
+    "back": "換一個模板",
+    "submit": "安裝",
+    "doneTitle": "安裝完成",
+    "doneHint_other": "新建了 {{count}} 項：",
+    "open": "打開",
+    "openItem": "打開「{{name}}」",
+    "autopilotsPaused": "自動化已暫停，需要時到自動化頁手動啟用。",
+    "fillEnv": "數位員工的環境變數只帶來了變數名，需要你到數位員工設置裡補填值。",
+    "finish": "完成"
+  },
+  "createSpace": {
+    "fromTemplate": "建好後從模板安裝",
+    "fromTemplateHint": "直接從模板庫挑一套數位員工、Skills 等裝進新團隊空間"
+  },
+  "errors": {
+    "generic": "操作失敗，請稍後再試"
+  }
+}

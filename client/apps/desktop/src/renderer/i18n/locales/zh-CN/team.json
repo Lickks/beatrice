@@ -29,6 +29,7 @@
   "settings": {
     "general": "通用",
     "members": "成员",
+    "templates": "团队模板",
     "labels": "标签",
     "properties": "属性",
     "workflows": "状态与工作流",

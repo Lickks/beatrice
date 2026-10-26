@@ -29,6 +29,7 @@
   "settings": {
     "general": "一般",
     "members": "成員",
+    "templates": "團隊模板",
     "labels": "標籤",
     "properties": "屬性",
     "workflows": "狀態與工作流程",

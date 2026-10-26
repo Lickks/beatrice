@@ -143,9 +143,9 @@ export function ModeSwitcher({
       <CreateSpaceDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        onCreated={(space) => {
+        onCreated={(space, fromTemplate) => {
           state.refresh();
-          go(teamMode(space.id));
+          go(teamMode(space.id), undefined, fromTemplate ? teamPath(space.id, 'settings?tab=templates&install=pick') : undefined);
         }}
       />
     </>

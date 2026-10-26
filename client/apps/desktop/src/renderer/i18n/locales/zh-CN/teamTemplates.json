@@ -1,0 +1,96 @@
+{
+  "loading": "加载中…",
+  "cancel": "取消",
+  "settings": {
+    "description": "把本团队空间调好的数字员工、Skills、小队、项目、自动化和目标发布成模板，全公司的团队空间都能一键装上。装就是新建，不会动来源团队空间。"
+  },
+  "kinds": {
+    "employee": "数字员工",
+    "skill": "Skill",
+    "squad": "小队",
+    "project": "项目",
+    "autopilot": "自动化",
+    "goal": "目标"
+  },
+  "count": {
+    "employee_other": "{{count}} 名数字员工",
+    "skill_other": "{{count}} 个 Skill",
+    "squad_other": "{{count}} 个小队",
+    "project_other": "{{count}} 个项目",
+    "autopilot_other": "{{count}} 个自动化",
+    "goal_other": "{{count}} 个目标"
+  },
+  "card": {
+    "by": "{{name}} 发布",
+    "from": "来自「{{name}}」",
+    "installs_other": "已安装 {{count}} 次"
+  },
+  "publish": {
+    "section": "发布模板",
+    "sectionHint": "选出本团队空间里要分享的东西，发布到全公司模板库。发布的是此刻的快照，之后这里再改不影响模板。",
+    "open": "发布为模板",
+    "title": "发布团队模板",
+    "hint": "勾选要放进模板的东西，填好名称和描述。",
+    "name": "名称",
+    "namePlaceholder": "例如：芯片验证小组",
+    "description": "描述",
+    "descriptionPlaceholder": "这套班子能做什么、适合哪类团队",
+    "nothing": "本团队空间还没有可以发布的东西。",
+    "needName": "还没填名称",
+    "needItems": "至少勾选一项",
+    "depsTitle": "下面这些依赖没勾上，不勾的话装好后它们用不了：",
+    "deps": {
+      "employee": "数字员工「{{name}}」挂了 Skill：{{needs}}",
+      "squad": "小队「{{name}}」的 leader：{{needs}}",
+      "autopilot": "自动化「{{name}}」的执行方：{{needs}}",
+      "goal": "目标「{{name}}」的负责人：{{needs}}"
+    },
+    "addDeps": "一起勾上",
+    "excluded": "这些不会进模板：环境变量的值（只保留变量名）、MCP 配置、GitLab 令牌、SSH 主机、项目资源（仓库、目录）、记忆；「指定成员」的使用名单也会清空。",
+    "submit": "发布",
+    "done": "已发布「{{name}}」"
+  },
+  "library": {
+    "title": "模板库",
+    "empty": "模板库里还没有模板。",
+    "install": "安装",
+    "installNeedsAdmin": "只有本团队空间的所有者或管理员能把模板装进来。",
+    "withdraw": "撤回",
+    "withdrawTitle": "撤回「{{name}}」？",
+    "withdrawDesc": "撤回后它从模板库消失，别人不能再安装；已经装好的不受影响。",
+    "withdrawn": "已撤回「{{name}}」"
+  },
+  "install": {
+    "title": "安装「{{name}}」",
+    "pickTitle": "从模板安装",
+    "pick": "选这个",
+    "previewTitle": "将新建",
+    "previewHint": "下面每一项都会在本团队空间新建一份。和现有的重名的，已经给了建议名，可以改。",
+    "conflict": "已有同名",
+    "renameLabel": "「{{name}}」改名为",
+    "problem": {
+      "empty": "名称不能为空",
+      "taken": "和现有的重名，换一个",
+      "duplicate": "和本次要建的另一项重名"
+    },
+    "runtimeTitle": "运行",
+    "runtimeHint": "新建的数字员工都用这里选的引擎和模型，装好后可以逐个改。",
+    "fixNames": "先把标红的名称改好",
+    "back": "换一个模板",
+    "submit": "安装",
+    "doneTitle": "安装完成",
+    "doneHint_other": "新建了 {{count}} 项：",
+    "open": "打开",
+    "openItem": "打开「{{name}}」",
+    "autopilotsPaused": "自动化已暂停，需要时到自动化页手动启用。",
+    "fillEnv": "数字员工的环境变量只带来了变量名，需要你到数字员工设置里补填值。",
+    "finish": "完成"
+  },
+  "createSpace": {
+    "fromTemplate": "建好后从模板安装",
+    "fromTemplateHint": "直接从模板库挑一套数字员工、Skills 等装进新团队空间"
+  },
+  "errors": {
+    "generic": "操作失败，请稍后再试"
+  }
+}
