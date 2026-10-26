@@ -157,3 +157,24 @@ describe('ConfirmDialog 长内容布局', () => {
     expect(flashScrollbar).not.toHaveBeenCalled();
   });
 });
+
+describe('ConfirmDialog 按钮顺序', () => {
+  afterEach(() => { window.location.hash = ''; });
+
+  it.each([
+    ['Solo', '', undefined],
+    ['Solo · standard', '', 'standard' as const],
+    ['Team', '#/team/s1/inbox', undefined],
+  ])('%s：主按钮显示在最右（DOM 首位 + row-reverse）', (_label, hash, presentation) => {
+    window.location.hash = hash;
+    render(
+      <ConfirmDialog open onOpenChange={() => {}} title="删除？" confirmText="删除" cancelText="取消" presentation={presentation} />,
+    );
+    const confirmBtn = screen.getByRole('button', { name: '删除' });
+    const row = confirmBtn.parentElement as HTMLElement;
+    expect(row.firstElementChild).toBe(confirmBtn);
+    expect(row.className).toContain('flex-row-reverse');
+    expect(row.className).toContain('justify-start');
+    expect(row.className).not.toContain('justify-end');
+  });
+});
