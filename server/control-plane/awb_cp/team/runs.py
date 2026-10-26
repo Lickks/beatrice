@@ -569,6 +569,7 @@ class RunService:
             "kind": run.kind,
             "issue_id": run.issue_id,
             "chat_id": run.chat_id,
+            "goal_id": run.goal_id,
             "employee": {"user_id": employee.user_id, "username": user.username, "name": employee.name},
             "engine": run.engine,
             "model": run.model,
