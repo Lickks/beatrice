@@ -330,12 +330,12 @@ export function ProjectDetailPage() {
 
   if (missing) {
     return (
-      <TeamPage title={breadcrumb} pane>
+      <TeamPage title={breadcrumb}>
         <p className="p-6 text-sm text-[var(--text-secondary)]">{t('detail.notFound')}</p>
       </TeamPage>
     );
   }
-  if (!project) return <TeamPage title={breadcrumb} pane />;
+  if (!project) return <TeamPage title={breadcrumb} />;
 
   const isPinned = pinned.has(project.id);
   const openIssue = (id: string) => navigate(teamPath(spaceId, `issues/${id}`));
@@ -434,7 +434,6 @@ export function ProjectDetailPage() {
     <IssueCatalogProvider spaceId={spaceId}>
       <TeamPage
         title={breadcrumb}
-        pane
         actions={
           <>
             <Button

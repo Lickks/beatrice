@@ -1,6 +1,7 @@
-// 壁纸：D-62 选内置壁纸后整个应用背后出现，恢复默认回到「无」；D-63 可见度与模糊调完切页回来仍保持。
+// 壁纸：D-62 选内置壁纸后整个应用背后出现，恢复默认回到「无」；D-63 可见度与模糊调完切页回来仍保持；
+// D-401 Team 任务列表的吸顶分组头开壁纸时是玻璃底，不开壁纸时 Team 主区不透明。
 import assert from 'node:assert/strict';
-import { acc, after, app, before, closeMenus, go, detach, test } from './desktop.mjs';
+import { acc, accName, after, app, before, closeMenus, CP_URL, go, detach, PASSWORD, press, test, USER } from './desktop.mjs';
 
 let page;
 let original;
@@ -126,5 +127,59 @@ test(acc.case('D-64', '新建任务页、插件页的内容区背后透出壁纸
     await go(page, hash);
     await page.locator(selector).first().waitFor();
     assert.deepEqual(await opaqueLayers(selector), [], `${label}内容区背后有不透明的层挡住了壁纸`);
+  }
+});
+
+/** 壁纸在设置的「外观」栏里 */
+async function openAppearance() {
+  await closeMenus(page);
+  await go(page, SETTINGS);
+  await press(page.getByRole('tab', { name: '外观' }).first());
+  await option('无').waitFor();
+}
+
+async function api(method, path, { token, body } = {}) {
+  const res = await fetch(`${CP_URL}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.error) throw new Error(`${method} ${path} 失败: ${res.status} ${JSON.stringify(json).slice(0, 300)}`);
+  return json.result;
+}
+
+test(acc.case('D-401', 'Team 任务列表的吸顶分组头开壁纸时是玻璃底，不开壁纸时 Team 主区不透明'), async () => {
+  const { node_token: token } = await api('POST', '/auth/login', { body: { username: USER, password: PASSWORD } });
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { token, body: { name, slug: name } });
+  try {
+    await api('POST', `/team/v1/spaces/${space.id}/issues`, { token, body: { title: accName('issue'), status: 'todo' } });
+    await openAppearance();
+    await option(SCENE).click();
+    await waitFor(() => htmlData('wallpaperActive'), 'true', '选了壁纸，应用背景没有切到壁纸');
+    await page.evaluate(() => window.electronAPI.appearanceSettings.setPatch({ wallpaperBlur: 3 }));
+    await waitFor(() => htmlData('wallpaperBlur'), 'true', '模糊调到 3，壁纸没有模糊');
+
+    await go(page, `#/team/${space.id}/issues`);
+    const header = page.locator('main .sticky[class~="bg-[var(--surface)]"]').first();
+    await header.waitFor();
+    const style = await header.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { image: cs.backgroundImage, filter: cs.backdropFilter, color: cs.backgroundColor };
+    });
+    assert.equal(style.image, 'none', `吸顶分组头还贴着壁纸图片：${style.image}`);
+    assert.match(style.filter, /blur\(/, `吸顶分组头背后没有模糊：${style.filter}`);
+    assert.match(style.color, /(,|\/)\s*0?\.\d+\)$/, `吸顶分组头不是半透明底：${style.color}`);
+
+    await openAppearance();
+    await option('无').click();
+    await waitFor(() => htmlData('wallpaperActive'), null, '选「无」后背景仍是壁纸');
+    await go(page, `#/team/${space.id}/issues`);
+    await header.waitFor();
+    const mainBg = await page.locator('main').first().evaluate((el) => getComputedStyle(el).backgroundColor);
+    assert.match(mainBg, /^rgb\(/, `不开壁纸时 Team 主区底色不是不透明的：${mainBg}`);
+  } finally {
+    await api('DELETE', `/team/v1/spaces/${space.id}`, { token });
   }
 });

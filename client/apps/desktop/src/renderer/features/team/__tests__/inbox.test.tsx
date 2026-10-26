@@ -291,7 +291,7 @@ describe('InboxPage layout & recovery', () => {
     await screen.findByText('list.archived_empty');
     expect(screen.queryByText('list.empty')).toBeNull();
     // 空状态还在左边的列表栏里（列表栏不消失、不铺满整页）
-    expect(screen.getByText('list.archived_empty').closest('.team-pane')?.className).toContain('w-[360px]');
+    expect(screen.getByText('list.archived_empty').closest('[class~="w-[360px]"]')).not.toBeNull();
   });
 
   it('names statuses the way the status library does and puts the unread dot at the row end', async () => {

@@ -659,8 +659,7 @@ function InboxBody() {
       <div
         className={cn(
           'flex flex-col',
-          // 开壁纸时列表栏垫一层半透明底（和属性栏同一层），灰字不被壁纸吃掉
-          'team-pane w-[360px] shrink-0 border-r border-[var(--border-default)]',
+          'w-[360px] shrink-0 border-r border-[var(--border-default)]',
           detailOnly && 'hidden',
         )}
       >
@@ -755,7 +754,7 @@ function InboxBody() {
             onBack={detailOnly ? () => setSelectedKey('') : undefined}
           />
         ) : (
-          <div className="team-pane flex min-w-0 flex-1 flex-col">
+          <div className="flex min-w-0 flex-1 flex-col">
             <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />
             {/* 收件箱 / 已归档整个是空的：空状态只在列表栏里放一份，这里留白 */}
             {!blank && (

@@ -1,7 +1,6 @@
 /**
  * 我的任务：分配给我 / 我创建的 / 我的数字员工和小队（我的数字员工或我所在小队负责的，对应 Multica「我的智能体和小队」）。
  * 标题旁是任务数和 Solo 同款分段页签，选中的页签在地址 `?scope=` 上（从任务详情返回时还在原页签）。
- * 列表区开壁纸时垫一层半透明底（team-pane），行和分组叠在同一层底上。
  * 一个任务都没有时居中空状态 + 「新建任务」（在「分配给我」里新建默认分给自己）。
  */
 import { ListTodo, Plus } from 'lucide-react';
@@ -67,7 +66,7 @@ export function MyIssuesPage() {
   return (
     <IssueCatalogProvider spaceId={spaceId}>
       <TeamPage title={title}>
-        <div className="team-pane h-full">
+        <div className="h-full">
           <IssuesView
             key={`${spaceId}.${scope}`}
             spaceId={spaceId}

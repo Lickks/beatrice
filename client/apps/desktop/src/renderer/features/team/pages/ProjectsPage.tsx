@@ -1,5 +1,5 @@
 /**
- * 项目列表（照 Multica projects-page）：页头照 Solo 自动化页（图标、大标题、个数、右侧「新建项目」），整栏垫 team-pane；
+ * 项目列表（照 Multica projects-page）：页头照 Solo 自动化页（图标、大标题、个数、右侧「新建项目」）；
  * 表格放在和 Solo 设置页同款的不透明卡片里（壁纸上也读得清），列为（名称 | 优先级 | 状态 | 进度 | 负责人 | 任务数 | 创建时间），窄了先收起创建时间、任务数，再窄收起负责人；
  * 状态后面标出运行信号：红色「运行失败 N」、「N 个在工作」（不用点进去就知道哪个项目出了问题、哪个有人在干活），名称列只放名字；
  * 搜索；行菜单（ProjectMenu，和详情页头同一份）和 Solo 侧栏项目菜单同一套说法；没有项目时是图标 + 「新建项目」。
@@ -173,7 +173,6 @@ export function ProjectsPage() {
       title={t('page.title')}
       icon={FolderKanban}
       count={loaded ? t('page.count', { count: projects.length }) : undefined}
-      pane
       actions={
         !empty && (
           <Button variant="cta" size="md" compact onClick={() => setCreating(true)}>

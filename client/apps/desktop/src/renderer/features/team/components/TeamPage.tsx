@@ -33,7 +33,6 @@ export function TeamPage({
   title,
   icon: Icon,
   count,
-  pane = true,
   actions,
   aside,
   asideCollapseKey,
@@ -48,8 +47,6 @@ export function TeamPage({
   title: ReactNode;
   icon?: LucideIcon;
   count?: ReactNode;
-  /** 主栏（标题行 + 正文）垫 team-pane 底，开壁纸时正文读得清；默认开，所有 Team 页一个底 */
-  pane?: boolean;
   actions?: ReactNode;
   aside?: ReactNode;
   /** 给了就在宽窗口也常驻「属性」开关，手动收起的状态按这个键记在本机 */
@@ -115,7 +112,7 @@ export function TeamPage({
   const asideWidth = pageWidth >= asideWidePage ? 320 : asideNarrowWidth;
   return (
     // 标题行横跨正文和属性栏（照 Multica），属性栏从标题行下面开始，不再顶到窗口按钮旁
-    <div ref={rootRef} className={cn('flex h-full min-w-0 flex-1 flex-col', pane && 'team-pane')}>
+    <div ref={rootRef} className="flex h-full min-w-0 flex-1 flex-col">
       {/* 列表页头照 Solo：Windows 上窗口按钮单独一行标题栏，页头在它下面（mac 由页头自己承担拖拽） */}
       {Icon && !isMac && <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />}
       <header

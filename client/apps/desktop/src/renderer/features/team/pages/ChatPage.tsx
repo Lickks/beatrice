@@ -70,8 +70,7 @@ export function ChatPage() {
     <div className="flex h-full min-w-0 flex-1">
       <aside
         className={cn(
-          // team-pane：开壁纸时列表垫一层和收件箱列表一样的半透明底，窄窗口铺满时行文字不直接压在壁纸上
-          'team-pane flex shrink-0 flex-col border-r border-[var(--border-default)]',
+          'flex shrink-0 flex-col border-r border-[var(--border-default)]',
           narrow ? (showWindow ? 'hidden' : 'min-w-0 flex-1 border-r-0') : 'w-[280px]',
         )}
       >
