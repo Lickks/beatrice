@@ -128,7 +128,7 @@ async function deleteTag(name) {
   await closeMenus(page);
 }
 
-/** 按标准命令重启 Beatrice-dev（和流水线部署同一条），等它回来再附着。 */
+/** 按标准命令重启 Beatrice-dev（和 AGENTS.md 里的同一条），等它回来再附着。 */
 async function restartDesktop() {
   await detach();
   execFileSync('bash', ['-lc', 'bun run restart:desktop:remote --region=global --isolated=dev'], {

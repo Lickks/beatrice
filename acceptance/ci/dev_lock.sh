@@ -1,5 +1,5 @@
 #!/bin/sh
-# 本机 Beatrice-dev 只有一份：重启它、跑桌面用例都经这把锁排队，流水线和会话手动跑一样。
+# 本机 Beatrice-dev 只有一份：重启它、跑桌面用例都经这把锁排队。
 # 用法：sh acceptance/ci/dev_lock.sh <命令...>；ACC_LOCK_OWNER 写上自己是谁（会话标题），排队的一方会看到。
 # 等满 ACC_LOCK_WAIT 秒（默认 1800）仍拿不到就 exit 75：这是「没跑」，不是失败。
 # Git Bash 没有 flock，用 mkdir 抢锁；持有进程退出或被杀，按 pid 判死后收回，不会残留。

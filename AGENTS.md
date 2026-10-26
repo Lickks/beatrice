@@ -53,12 +53,14 @@
 
 ## 行为验收用例
 
-[`acceptance/用例清单.md`](acceptance/用例清单.md) 是用户拍板的行为验收标准。push 后 GitLab 流水线：改到 Server 在远程测试机跑 lab 快档，每周日 22:00 重建 lab 跑全量；改到客户端只在用户本机拉代码并重启 `Beatrice-dev`。桌面用例不进流水线，也不跑整套快档：改到客户端时只在本机跑本次新增 / 改动的那几条（`ACC_CASE=<编号> bash acceptance/ci/desktop_test.sh acceptance/desktop/<文件>`，周档用例加 `ACC_WEEKLY=1`）。写用例的要求见[测试规范第 3.1 节](docs/guides/测试规范.md#31-验收用例的三条要求)。
+[`acceptance/用例清单.md`](acceptance/用例清单.md) 是用户拍板的行为验收标准。push 只跑几秒的清单门禁，不重建 lab、不重启桌面，也不用等流水线：会话收尾时自己重建、只跑本次相关的用例，然后交验收。整套快档每晚 01:00 定时跑，全量每周日 22:00 和发版前跑。写用例的要求见[测试规范第 3.1 节](docs/guides/测试规范.md#31-验收用例的三条要求)。
 
-- 收尾汇报附上本次 push 的流水线结果和本次新增 / 改动的用例编号，lab 快档不绿不算完成；桌面改动以相关单测通过、`Beatrice-dev` 重启成功、本次新增 / 改动的桌面用例通过为准，验收步骤交给用户
+- 改到 Server：push 后用 `beatrice_ssh` 在远程测试机跑 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh <本次新增 / 改动的用例文件或 文件::用例名>`。它重建 lab 到最新的 `Beatrice`，再在同一份检出里只跑这些 lab 用例
+- 改到客户端：本机 pull 后按下文「改完主动重启」重启 `Beatrice-dev`，只跑本次新增 / 改动的桌面用例（`ACC_CASE=<编号> bash acceptance/ci/desktop_test.sh acceptance/desktop/<文件>`，周档用例加 `ACC_WEEKLY=1`）
+- 完成标准：相关单测通过、本次新增 / 改动的用例通过、环境已拉起。收尾汇报附上这些用例编号和结果，验收步骤交给用户。每晚快档红了会列出嫌疑提交，第二天按嫌疑提交修
 - 新功能、修 bug：先在清单加行并经用户拍板，再写用例、再改代码。能走端到端的都写成用例入库，走不了的在清单那一行写明原因
 - 已入库用例的期望不改、不 skip、不放宽；认为用例错了就停下问用户
-- `Beatrice-dev` 和 lab 各有一把锁，流水线和手动跑都抢它：`desktop_test.sh`、`desktop_deploy.sh`、lab 用例（`conftest.py`）、`lab_deploy.sh` 自带，手动重启 dev 按下文「改完主动重启」的命令套 `dev_lock.sh`。手动跑时带上 `ACC_LOCK_OWNER=<会话标题>`，排队的会话就能看到是谁占着。排队是正常状态；exit 75 表示「没跑」，不是失败，不要删别人的锁
+- `Beatrice-dev` 和 lab 各有一把锁，会话和定时任务都抢它：`desktop_test.sh`、lab 用例（`conftest.py`）、`lab_deploy.sh` 自带，重启 dev 按下文「改完主动重启」的命令套 `dev_lock.sh`。lab 一直停在最新的 `Beatrice`；要在 lab 上验别的分支，整段持有锁切过去，验完切回，别长时间占着手动跑时带上 `ACC_LOCK_OWNER=<会话标题>`，排队的会话就能看到是谁占着。排队是正常状态；exit 75 表示「没跑」，不是失败，不要删别人的锁
 - 用例编号以 rebase 到最新 `Beatrice` 之后为准，撞号就顺延到下一个空号；`check_cases` 会拦清单里的重复编号
 - 用例只经对外 HTTP / WS / 界面驱动，不 import 产品代码；公用账号 `marcus`，标 [临时号] 的才临时建号
 - 用例建的东西带 `acc-` 前缀，收尾放 `finally` / fixture teardown，删不掉就报错，不吞异常
@@ -121,7 +123,7 @@ git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
 **客户端**（改了 `client/apps/desktop/**`、它引用的 `client/packages/**`、main/preload）：用 `host_exec`，`cwd` 为本机 `client` 目录，`shell: 'gitbash'`：
 
 ```bash
-ACC_LOCK_OWNER="<会话标题>" AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://10.0.9.217:8787 \
+ACC_LOCK_OWNER="<会话标题>" AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://10.0.9.217:8787 AWB_ACC_NO_BACKGROUND_THROTTLE=1 \
 sh ../acceptance/ci/dev_lock.sh bun run restart:desktop:remote --region=global --isolated=dev
 ```
 
@@ -130,7 +132,7 @@ sh ../acceptance/ci/dev_lock.sh bun run restart:desktop:remote --region=global -
 - 白屏 / chunk 404 类报错是 Vite 旧缓存，重跑上面的命令，见本地启动手册「常见问题」
 - 要复现生产链路时用 `devtest` 账号、只开新会话
 
-**Server / admin-ui**：镜像打包，restart 不生效。push 改到 Server 时流水线的 `lab-fast` 会自己重建 lab 再跑快档；要手动重建，就用 `beatrice_ssh` 在远程测试机跑 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh`。不要直接 `up --build`，它不抢 lab 锁，会把别人正在跑的用例打断。
+**Server / admin-ui**：镜像打包，restart 不生效。push 后用 `beatrice_ssh` 在远程测试机跑 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh`（带上用例参数就顺带跑，见「行为验收用例」）。不要直接 `up --build`，它不抢 lab 锁，会把别人正在跑的用例打断。
 
 ## 查 Cindy 原版
 
