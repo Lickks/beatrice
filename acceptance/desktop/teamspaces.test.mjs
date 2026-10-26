@@ -213,8 +213,8 @@ test(acc.case('D-369', '设置·标签：新建、改名、删除任务标签；
   await row().waitFor({ state: 'detached' });
   await until(async () => (await labels()).length === 0, '删除后服务端还有这个标签');
 
-  await press(page.getByRole('tab', { name: /^Skill 标签/ }));
-  await seen(page.getByText('还没有 Skill 标签', { exact: true }), 'Skill 标签下没有显示空状态');
+  await press(page.getByRole('tab', { name: /^技能标签/ }));
+  await seen(page.getByText('还没有技能标签', { exact: true }), '技能标签下没有显示空状态');
 });
 
 test(acc.case('D-370', '设置·属性：新建单选属性，归档后默认不显示、打开「显示已归档」能看到'), async () => {

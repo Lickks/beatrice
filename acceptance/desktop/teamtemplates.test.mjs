@@ -103,7 +103,7 @@ test(acc.case('D-430', 'owner 在设置·团队模板里发布模板：勾员工
   await press(dialog.getByRole('checkbox', { name: emp.name, exact: true }));
   const hint = dialog.getByTestId('template-missing-deps');
   await seen(hint, '勾了员工但没提示它挂的 Skill');
-  assert.ok((await hint.innerText()).includes(`数字员工「${emp.name}」挂了 Skill：${skill.name}`), `提示没写清员工和 Skill：${await hint.innerText()}`);
+  assert.ok((await hint.innerText()).includes(`数字员工「${emp.name}」挂了技能：${skill.name}`), `提示没写清员工和 Skill：${await hint.innerText()}`);
   await press(dialog.getByRole('button', { name: '一起勾上', exact: true }));
   await until(async () => (await hint.count()) === 0, '点「一起勾上」后提示还在');
   assert.ok(await dialog.getByRole('checkbox', { name: skill.name, exact: true }).isChecked(), 'Skill 没被勾上');
@@ -120,7 +120,7 @@ test(acc.case('D-430', 'owner 在设置·团队模板里发布模板：勾员工
   const row = card(name);
   await seen(row, '模板库里没出现刚发布的模板');
   const text = await row.innerText();
-  assert.ok(text.includes('1 名数字员工') && text.includes('1 个 Skill'), `卡片没写包含的数量：${text}`);
+  assert.ok(text.includes('1 名数字员工') && text.includes('1 个技能'), `卡片没写包含的数量：${text}`);
   assert.ok(text.includes(`来自「${space.name}」`), `卡片没写来源团队空间：${text}`);
 });
 

@@ -112,7 +112,7 @@ test(acc.case('D-421', '保存时别人刚改过：提示「已是第 N 版」�
   await api('PUT', `/team/v1/skills/${skill.id}`, { body: { content: '# acc 别人的修改' } });
   await press(page.getByRole('button', { name: '保存', exact: true }).first());
 
-  const banner = page.getByRole('alert').filter({ hasText: '别人刚改过这个 Skill，已是第 2 版' });
+  const banner = page.getByRole('alert').filter({ hasText: '别人刚改过这个技能，已是第 2 版' });
   await seen(banner, '没有提示别人刚改过');
   assert.equal((await api('GET', `/team/v1/skills/${skill.id}`)).content, '# acc 别人的修改', '别人的修改被盖掉了');
   assert.equal(await editor.inputValue(), '# acc 我的修改', '自己的草稿没了');
@@ -141,8 +141,8 @@ test(acc.case('D-422', '执行记录写着运行用的 Skill 版本'), weekly, a
   await press(log.locator(`[data-run-id="${run.id}"]`).getByRole('button', { name: '查看记录', exact: true }));
   const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });
   const line = dialog.getByTestId('run-skill-versions');
-  await seen(line, '执行记录里没有用到的 Skill');
+  await seen(line, '执行记录里没有用到的技能');
   const text = await line.innerText();
-  assert.ok(text.includes('用到的 Skill') && text.includes(`${skill.name} 第 2 版`), `写的不对：${text}`);
+  assert.ok(text.includes('用到的技能') && text.includes(`${skill.name} 第 2 版`), `写的不对：${text}`);
   await press(dialog.getByRole('button', { name: '关闭', exact: true }));
 });

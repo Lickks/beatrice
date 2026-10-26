@@ -75,7 +75,7 @@ test(acc.case('D-222', '手动新建 skill：进详情、加支持文件、列�
   const space = await createSpace(me.token);
   const name = accName('skill');
   await go(page, `#/team/${space.id}/skills`);
-  await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
+  await press(page.getByRole('button', { name: '新建技能', exact: true }).first());
   const dialog = page.getByRole('dialog');  // 选了方式后标题会换成方式名
   await press(dialog.getByText('手动创建', { exact: true }));
   await dialog.getByLabel('名称', { exact: true }).fill(name);
@@ -143,7 +143,7 @@ test(acc.case('D-223', 'skill 详情里挂载、停用、卸载数字员工，�
   await press(page.getByRole('button', { name: '删除', exact: true }));
   await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await until(async () => (await page.evaluate(() => location.hash)).endsWith('/skills'), '删除后没有回到列表');
-  await page.getByRole('button', { name: '新建 Skill', exact: true }).first().waitFor();
+  await page.getByRole('button', { name: '新建技能', exact: true }).first().waitFor();
   assert.equal(await page.getByRole('row').filter({ hasText: skill.name }).count(), 0, '删掉的 skill 还在列表里');
 });
 
@@ -182,7 +182,7 @@ test(acc.case('D-348', 'skill 详情默认看渲染好的 Markdown，「原文�
   await seen(page.getByText('acc 支持', { exact: true }), '没切到支持文件');
   await press(page.getByRole('radio', { name: '原文', exact: true }));
   await page.getByRole('textbox', { name: 'refs/a.md', exact: true }).fill('acc 不要了');
-  await press(page.getByRole('heading', { level: 1 }).getByRole('button', { name: 'Skills', exact: true }));  // 标题行的面包屑
+  await press(page.getByRole('heading', { level: 1 }).getByRole('button', { name: '技能', exact: true }));  // 标题行的面包屑
   await press(dialog.getByRole('button', { name: '放弃修改', exact: true }));
   await until(async () => (await page.evaluate(() => location.hash)).endsWith('/skills'), '放弃修改后没有回到列表');
   const fresh = await api('GET', `/team/v1/skills/${skill.id}`, { token: me.token });
@@ -200,9 +200,9 @@ test(acc.case('D-349', 'Skills 列表的「数字员工」列写挂载员工的�
   const row = page.getByRole('row').filter({ hasText: used.name });
   await seen(row.getByText(emp.name, { exact: true }), '「数字员工」列没有写挂载员工的名字');
 
-  await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
+  await press(page.getByRole('button', { name: '新建技能', exact: true }).first());
   const dialog = page.getByRole('dialog');
-  await seen(dialog.getByText('选择添加 Skill 的方式', { exact: true }), '新建弹窗标题下没有说明');
+  await seen(dialog.getByText('选择添加技能的方式', { exact: true }), '新建弹窗标题下没有说明');
   await press(dialog.getByText('手动创建', { exact: true }));
   const content = dialog.getByLabel('SKILL.md', { exact: true });
   const template = await content.inputValue();
@@ -316,7 +316,7 @@ test(acc.case('D-354', '新建 Skill 手动创建：撞名报在名称框下并�
   const space = await createSpace(me.token);
   const taken = await api('POST', `/team/v1/spaces/${space.id}/skills`, { token: me.token, body: { name: accName('skill'), content: '# acc' } });
   await go(page, `#/team/${space.id}/skills`);
-  await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
+  await press(page.getByRole('button', { name: '新建技能', exact: true }).first());
   const dialog = page.getByRole('dialog');
   await press(dialog.getByText('手动创建', { exact: true }));
   const name = dialog.getByLabel('名称', { exact: true });
@@ -325,7 +325,7 @@ test(acc.case('D-354', '新建 Skill 手动创建：撞名报在名称框下并�
   await until(async () => (await name.getAttribute('aria-invalid')) === 'true', '撞名后名称框没有标红');
   const describedBy = await name.getAttribute('aria-describedby');
   const errorText = await page.evaluate((ids) => ids.split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(''), describedBy);
-  assert.ok(errorText.includes('本团队空间已经有同名 Skill'), `名称框下没有撞名报错：${errorText}`);
+  assert.ok(errorText.includes('本团队空间已经有同名技能'), `名称框下没有撞名报错：${errorText}`);
 
   await dialog.getByLabel('SKILL.md', { exact: true }).fill('');
   await seen(dialog.getByText('SKILL.md 不能为空', { exact: true }), 'SKILL.md 清空后「创建」旁没写原因');

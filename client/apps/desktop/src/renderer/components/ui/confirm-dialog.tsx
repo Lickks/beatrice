@@ -123,7 +123,7 @@ export function ConfirmDialog({
   zIndex = 10000,
 }: ConfirmDialogProps) {
   const { t } = useTranslation();
-  // Team 模式照 Multica：主按钮在最右并带 Ctrl ↵（Ctrl+Enter 确认），右上角有 ×；Solo 维持原样。
+  // Team 模式照 Multica：主按钮带 Ctrl ↵（Ctrl+Enter 确认），右上角有 ×；Solo 没有这两样。
   // ponytail: 按当前路由判断，Team 外也要这样时改成 prop / context
   const inTeam = window.location.hash.startsWith('#/team/');
   const submitKeys = window.electronAPI?.platform === 'darwin' ? '⌘ ↵' : 'Ctrl ↵';
@@ -347,9 +347,10 @@ export function ConfirmDialog({
             {presentation === 'standard' ? (
               <div
                 className={cn(
-                  'flex shrink-0 flex-wrap gap-2.5',
+                  // DOM 里主按钮在前，row-reverse 让它显示在最右（两种模式一致）
+                  'flex shrink-0 flex-row-reverse flex-wrap justify-start gap-2.5',
                   // Team 照 Multica：按钮区和正文之间一道分隔线
-                  inTeam ? '-mx-4 mt-5 flex-row-reverse justify-start border-t border-[var(--border-default)] px-4 pt-4' : 'mt-6 justify-end',
+                  inTeam ? '-mx-4 mt-5 border-t border-[var(--border-default)] px-4 pt-4' : 'mt-6',
                 )}
               >
                 <AlertDialog.Action asChild>
@@ -405,9 +406,10 @@ export function ConfirmDialog({
             ) : (
               <div
                 className={cn(
-                  'flex shrink-0 flex-wrap gap-2.5',
+                  // DOM 里主按钮在前，row-reverse 让它显示在最右（两种模式一致）
+                  'flex shrink-0 flex-row-reverse flex-wrap justify-start gap-2.5',
                   // Team 照 Multica：按钮区和正文之间一道分隔线
-                  inTeam ? '-mx-4 mt-5 flex-row-reverse justify-start border-t border-[var(--border-default)] px-4 pt-4' : 'mt-6 justify-end',
+                  inTeam ? '-mx-4 mt-5 border-t border-[var(--border-default)] px-4 pt-4' : 'mt-6',
                 )}
               >
                 <AlertDialog.Action asChild>
