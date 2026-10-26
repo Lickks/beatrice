@@ -4,7 +4,8 @@
  * 右栏独立滚动、底部多留一截：执行者、关联项目（下拉和触发框同宽）、输出模式、任务标题模板、订阅者（创建任务模式），
  * 新建时再选触发方式（带图标的「时间表 / Webhook」）和时间表。
  * 右栏分组标题 13px 加粗、组内字段名 12px 灰字，控件满宽、14px 正文。
- * 底栏固定：「⚡ 保存后会自动运行，直到暂停」+ 取消 / 创建。改过表单后 Esc、点遮罩、× 先问「放弃未保存的修改？」。
+ * 底栏固定：「⚡ 保存后会自动运行，直到暂停」+ 取消 / 创建。改过表单后点「取消」、×、Esc、点遮罩都先问「放弃未保存的修改？」。
+ * 编辑时传 focus='project'（详情页「去关联项目」）打开后直接展开「关联项目」下拉。
  * 从模板进入时，空间里只有一个能用的数字员工就直接选上。触发器的后续增删改在详情页。
  */
 import * as Dialog from '@radix-ui/react-dialog';
@@ -157,6 +158,7 @@ export function AutopilotDialog({
   data,
   editing,
   template,
+  focus,
   onSaved,
 }: {
   open: boolean;
@@ -167,6 +169,8 @@ export function AutopilotDialog({
   editing?: Autopilot | null;
   /** 从列表空状态的模板卡片打开 */
   template?: Template | null;
+  /** 打开后直接展开这一项 */
+  focus?: 'project';
   onSaved: (autopilot: Autopilot) => void;
 }) {
   const { t } = useTranslation('teamAutopilots');
@@ -179,6 +183,7 @@ export function AutopilotDialog({
   const [error, setError] = useState('');
   const [showErrors, setShowErrors] = useState(false);
   const initial = useRef('');
+  const projectRef = useRef<HTMLButtonElement>(null);
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }));
 
   const invocable = data.employees.filter((e) => e.can_invoke !== false);
@@ -215,6 +220,16 @@ export function AutopilotDialog({
     setEditorKey((k) => k + 1);
     // 只在打开时取初值；数字员工列表晚到不重置已填的表单
   }, [open, editing, template]);
+
+  useEffect(() => {
+    if (!open || focus !== 'project') return;
+    // 等弹窗挂上、名称框 autoFocus 之后再展开「关联项目」
+    const h = requestAnimationFrame(() => {
+      projectRef.current?.focus();
+      projectRef.current?.click();
+    });
+    return () => cancelAnimationFrame(h);
+  }, [open, focus]);
 
   const dirty = JSON.stringify(form) !== initial.current;
   const close = async () => {
@@ -383,7 +398,7 @@ export function AutopilotDialog({
                   <OptionsPicker ariaLabel={t('dialog.project')} width={TRIGGER_WIDTH} selected={[form.projectId || 'none']}
                     options={[{ value: 'none', label: t('dialog.noProject') }, ...data.projects.map((p) => ({ value: p.id, label: p.title }))]}
                     onSelect={(v) => set('projectId', v === 'none' ? '' : v)}
-                    trigger={<FieldButton placeholder={!project} icon={<FolderKanban size={14} />}
+                    trigger={<FieldButton ref={projectRef} placeholder={!project} icon={<FolderKanban size={14} />}
                       label={project?.title ?? t('dialog.noProject')} />} />
                 </div>
 
@@ -467,7 +482,7 @@ export function AutopilotDialog({
               )}
             </div>
             {error && <span role="alert" className="min-w-0 truncate text-12 text-[var(--error-fg)]">{error}</span>}
-            <Button type="button" variant="secondary" size="md" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
+            <Button type="button" variant="secondary" size="md" onClick={() => void close()}>{t('common.cancel')}</Button>
             <Button type="submit" form={formId} variant="cta" size="md" loading={busy} disabled={view === 'templates'}>
               {editing ? t('common.save') : t('dialog.create')}
             </Button>

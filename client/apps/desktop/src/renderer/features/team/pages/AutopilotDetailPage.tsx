@@ -2,11 +2,15 @@
  * 自动化详情（照 Multica autopilot-detail-page）：标题行「自动化 › 名称」+ 启用开关 + 带颜色的状态（启用绿、已暂停黄），
  * 上次运行失败时再挂黄色「最近一次运行失败」（重试后又失败写「连续 N 次运行失败」），点了滚到运行历史并展开那一行；
  * 右侧描边「编辑」和深色「立即运行」。窄窗口（< 1100）两个按钮和失败标签只留图标（名字在 aria-label 和悬停提示里），宽度让给标题。
- * 下面每个分区都是「13px 加粗标题 + 和触发器同款的卡片」：属性（两列，数字员工代建的写「X（代 Y 创建）」）、
+ * 下面每个分区都是「13px 加粗标题 + 和触发器同款的卡片」：属性（两列，数字员工代建的写「X（代 Y 创建）」；执行者、关联项目
+ * 可点，去数字员工 / 小队、项目详情，没关联写「未关联」）、
  * Runbook（标题字号封顶）、触发器、运行历史（空时卡片里一行灰字；时间取最近一次尝试；原因用任务页同一套失败文案、
  * 原始报错在悬停里，窄窗口任务列单行、原因只在展开行里；失败行最右是「重试」（任务页同一个重试接口，只有创建任务的有）
  * 和「查看任务」，点「重试」这一行立即变成蓝色转圈「运行中」、按钮变成禁用的「运行中…」，结束后按结果更新并 toast；
- * 点这一行展开中文结论 + 建议，英文原始输出收在「错误详情」里，重试过的再列出「尝试 i / n」；从列表「上次运行」进来先滚到这里）、
+ * 点这一行展开中文结论 + 建议，英文原始输出收在「错误详情」里，重试过的再列出「尝试 i / n」（状态和行上同一套：失败红点、
+ * 进行中蓝色转圈「运行中」）；工作环境准备失败（多半是克隆仓库失败）时结论卡和重试又失败的 toast 带修复入口：关联了项目
+ * 「去项目改仓库地址」（打开项目详情 `?fix=repo`），没关联「去关联项目」（打开编辑、展开「关联项目」）；
+ * 宽窗口原因列最多两行不截断，窄窗口能展开的行在状态后挂 ›；从列表「上次运行」进来先滚到这里）、
  * Webhook 投递、规则版本（暂停 / 恢复分开写）、协作者、
  * 红色的危险操作（删除 = 归档）。收到本自动化的 `autopilot:*` 或 `reset` 重取。
  */
@@ -38,6 +42,7 @@ import {
   FIELD_LABEL,
   formatShortDateTime,
   GROUP_TITLE,
+  RUN_DOT,
   STATUS_TEXT,
   type Autopilot,
   type AutopilotRun,
@@ -105,11 +110,33 @@ const HISTORY_ID = 'autopilot-run-history';
 /** 链接样式（任务名）：常驻淡下划线，悬停加深 */
 const LINK = 'underline decoration-[var(--border-default)] underline-offset-2 hover:decoration-current';
 
-/** 运行中：蓝（和数字员工「工作中」同色） */
-const RUNNING_TONE = 'text-[var(--msg-link)]';
+/** 运行记录（任务运行）还没结束的状态：和行上一样显示「运行中」 */
+const IN_PROGRESS = new Set(['queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory']);
+
+/** 运行历史行和各次尝试共用的状态：失败 / 完成 / 跳过前面是状态点（和列表「上次运行」同一套），运行中是蓝色转圈 */
+function RunStatusMark({ status, label }: { status: string; label: string }) {
+  return (
+    <span className={cn('inline-flex items-center gap-1', STATUS_TONE[status])}>
+      {status === 'running'
+        ? <Spinner size={11} />
+        : RUN_DOT[status] && <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-full', RUN_DOT[status])} />}
+      {label}
+    </span>
+  );
+}
+
+type RepoFix = 'repo' | 'project';
+
+/** 工作环境准备失败（多半是克隆仓库失败）的修复入口：关联了项目去项目改仓库地址，没关联（且能改）去编辑里关联项目 */
+function repoFix(ap: Autopilot, code: string | null | undefined): RepoFix | null {
+  if (code !== 'environment_prepare_failed') return null;
+  if (ap.project_id) return 'repo';
+  return ap.can_write && ap.status !== 'archived' ? 'project' : null;
+}
 
 const STATUS_TONE: Record<string, string> = {
-  running: RUNNING_TONE,
+  // 运行中：蓝（和数字员工「工作中」同色）
+  running: 'text-[var(--msg-link)]',
   completed: 'text-[var(--success-fg)]',
   failed: 'text-[var(--error-fg)]',
   rejected: 'text-[var(--error-fg)]',
@@ -131,7 +158,8 @@ export function AutopilotDetailPage() {
   const [ap, setAp] = useState<Autopilot | null>(null);
   const [missing, setMissing] = useState(false);
   const [runs, setRuns] = useState<AutopilotRun[]>([]);
-  const [editing, setEditing] = useState(false);
+  /** 编辑弹窗；focus 给了就打开后直接展开那一项（「去关联项目」） */
+  const [editing, setEditing] = useState<{ focus?: 'project' } | null>(null);
   const [busy, setBusy] = useState(false);
   /** 展开了失败详情的那一行 */
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -153,7 +181,11 @@ export function AutopilotDetailPage() {
       .catch(() => setMissing(true));
     teamApi.get<AutopilotRun[]>(`${base}/runs`).then((r) => setRuns(Array.isArray(r) ? r : [])).catch(() => setRuns([]));
   }, [base]);
-  // 重试有结果了：又失败 toast 原因，成了 toast 成功，这一行回到按真实结果显示
+  /** 修复入口：去项目详情改仓库地址（项目页按 `?fix=repo` 打开仓库设置），或打开编辑展开「关联项目」 */
+  const openFix = (fix: RepoFix, projectId: string | null) => (fix === 'repo'
+    ? navigate(`${teamPath(spaceId, `projects/${projectId}`)}?fix=repo`)
+    : setEditing({ focus: 'project' }));
+  // 重试有结果了：又失败 toast 原因（工作环境准备失败的带修复入口），成了 toast 成功，这一行回到按真实结果显示
   useEffect(() => {
     const done = runs.filter((r) => {
       const p = retryingRef.current[r.id];
@@ -162,12 +194,19 @@ export function AutopilotDetailPage() {
     if (!done.length) return;
     for (const r of done) {
       if (r.status === 'completed') toast.success(t('detail.retrySucceeded'));
-      else toast.error(t('detail.retryFailedAgain', { reason: r.failure_code
-        ? tRuns(`failure.${r.failure_code}`, { defaultValue: r.failure_code })
-        : failureText(t, tRuns, null, r.failure_reason) }));
+      else {
+        const fix = ap && repoFix(ap, r.failure_code);
+        const projectId = ap?.project_id ?? null;
+        toast.error(t('detail.retryFailedAgain', { reason: r.failure_code
+          ? tRuns(`failure.${r.failure_code}`, { defaultValue: r.failure_code })
+          : failureText(t, tRuns, null, r.failure_reason) }), fix ? {
+          duration: 8000, action: { label: t(`detail.fix.${fix}`), onClick: () => openFix(fix, projectId) },
+        } : undefined);
+      }
     }
     setRetrying((m) => Object.fromEntries(Object.entries(m).filter(([id]) => !done.some((r) => r.id === id))));
-  }, [runs, t, tRuns]);
+    // 只在运行记录变了时看；ap 取当时的就够
+  }, [runs, t, tRuns]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(load, [load]);
   const loaded = ap !== null;
   useEffect(() => {
@@ -305,7 +344,7 @@ export function AutopilotDetailPage() {
         <>
           {/* 壁纸上默认描边几乎看不见，加深一档 */}
           <Tip text={narrow ? t('detail.edit') : null}>
-            <Button size="md" variant="secondary" compact onClick={() => setEditing(true)} aria-label={narrow ? t('detail.edit') : undefined}
+            <Button size="md" variant="secondary" compact onClick={() => setEditing({})} aria-label={narrow ? t('detail.edit') : undefined}
               className="[--button-face-border:var(--text-tertiary-stone)]">
               <Pencil className="h-3.5 w-3.5" />{!narrow && t('detail.edit')}
             </Button>
@@ -328,11 +367,12 @@ export function AutopilotDetailPage() {
         <Section title={t('detail.properties')}>
           <div className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
             <Prop label={t('detail.assignee')}>
-              <span className="inline-flex max-w-full items-center gap-1.5">
+              <button type="button" className="inline-flex max-w-full items-center gap-1.5 text-left"
+                onClick={() => navigate(teamPath(spaceId, `${ap.assignee_type === 'squad' ? 'squads' : 'employees'}/${ap.assignee_id}`))}>
                 <ActorAvatar name={ap.assignee_name} type={ap.assignee_type} id={ap.assignee_id} />
-                <span className="truncate">{ap.assignee_name}</span>
+                <span className={cn('truncate', LINK)}>{ap.assignee_name}</span>
                 {ap.assignee_type === 'squad' && <span className="text-11 text-muted-foreground">{t('page.squadTag')}</span>}
-              </span>
+              </button>
             </Prop>
             <Prop label={t('detail.creator')}>
               {ap.created_via_employee_name
@@ -340,7 +380,14 @@ export function AutopilotDetailPage() {
                 : ap.creator_name}
             </Prop>
             <Prop label={t('detail.outputMode')}>{t(`mode.${ap.execution_mode}`)}</Prop>
-            <Prop label={t('detail.project')}>{ap.project_title ?? t('dialog.noProject')}</Prop>
+            <Prop label={t('detail.project')}>
+              {ap.project_id ? (
+                <button type="button" className={cn('max-w-full truncate text-left', LINK)}
+                  onClick={() => navigate(teamPath(spaceId, `projects/${ap.project_id}`))}>
+                  {ap.project_title}
+                </button>
+              ) : <span className="text-muted-foreground">{t('detail.noProject')}</span>}
+            </Prop>
             {ap.execution_mode === 'create_issue' && ap.issue_title_template && (
               <Prop label={t('detail.titleTemplate')}><span className="font-mono text-12">{ap.issue_title_template}</span></Prop>
             )}
@@ -383,6 +430,7 @@ export function AutopilotDetailPage() {
                     const open = expandable && expanded === r.id;
                     const toggle = () => expandable && setExpanded(open ? null : r.id);
                     const status = running ? 'running' : r.status;
+                    const fix = failed ? repoFix(ap, r.failure_code) : null;
                     return [
                       <tr key={r.id} data-run-status={r.status} data-run-active={running || undefined} onClick={toggle}
                         aria-expanded={expandable ? open : undefined}
@@ -392,16 +440,19 @@ export function AutopilotDetailPage() {
                         <td className="whitespace-nowrap px-3 py-2 text-12 text-muted-foreground">
                           {formatShortDateTime(pending?.at ?? r.last_attempt_at ?? r.triggered_at, i18n.language)}
                         </td>
-                        <td className={cn('whitespace-nowrap px-3 py-2 text-12', STATUS_TONE[status])}>
+                        <td className="whitespace-nowrap px-3 py-2 text-12">
                           <span className="inline-flex items-center gap-1">
-                            {running && <Spinner size={11} />}
-                            {t(`runStatus.${status}`)}
+                            <RunStatusMark status={status} label={t(`runStatus.${status}`)} />
+                            {/* 窄窗口没有原因列，能展开的行在状态后挂 › */}
+                            {narrow && expandable && (open
+                              ? <ChevronDown size={12} className="text-muted-foreground" />
+                              : <ChevronRight size={12} className="text-muted-foreground" />)}
                           </span>
                         </td>
                         {/* 窄窗口任务列单行截断，把宽度留给它 */}
                         <td className={cn('px-3 py-2 text-12', narrow && 'w-full max-w-0')}>
                           {r.issue_id ? (
-                            <button type="button" className={cn(LINK, narrow && 'block max-w-full truncate text-left')}
+                            <button type="button" className={cn(LINK, 'text-left', narrow && 'block max-w-full truncate')}
                               title={narrow ? `${r.issue_identifier ?? ''} ${r.issue_title ?? ''}` : undefined}
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -416,10 +467,11 @@ export function AutopilotDetailPage() {
                           ) : '--'}
                         </td>
                         {!narrow && (
-                          <td className="max-w-[280px] px-3 py-2 text-12 text-muted-foreground">
-                            <span className="flex min-w-0 items-center gap-1">
-                              {expandable && (open ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />)}
-                              <span className="truncate" title={r.failure_reason ?? ''}>{reason}</span>
+                          // 原因最多两行，不截成「…」
+                          <td className="min-w-[220px] px-3 py-2 text-12 text-muted-foreground">
+                            <span className="flex min-w-0 items-start gap-1">
+                              {expandable && (open ? <ChevronDown size={12} className="mt-0.5 shrink-0" /> : <ChevronRight size={12} className="mt-0.5 shrink-0" />)}
+                              <span className="line-clamp-2" title={r.failure_reason ?? ''}>{reason}</span>
                             </span>
                           </td>
                         )}
@@ -450,7 +502,12 @@ export function AutopilotDetailPage() {
                               <ErrorNotice
                                 message={r.failure_code ? tRuns(`failure.${r.failure_code}`, { defaultValue: r.failure_code }) : reason}
                                 description={r.failure_code ? tRuns(`failureHint.${r.failure_code}`, { defaultValue: '' }) || undefined : undefined}
-                                details={r.failure_code ? r.failure_reason ?? undefined : undefined} />
+                                details={r.failure_code ? r.failure_reason ?? undefined : undefined}
+                                actions={fix && (
+                                  <Button size="sm" compact variant="secondary" onClick={() => openFix(fix, ap.project_id)}>
+                                    {t(`detail.fix.${fix}`)}
+                                  </Button>
+                                )} />
                             ) : reason && <p className="text-12 text-muted-foreground">{reason}</p>}
                             {attempts.length > 1 && (
                               <ol aria-label={t('runs.attempts')} className="mt-2 flex flex-col gap-1 text-12">
@@ -458,9 +515,11 @@ export function AutopilotDetailPage() {
                                   <li key={a.run_id} className="flex flex-wrap gap-x-1.5 text-muted-foreground">
                                     <span className="text-[var(--text-primary)]">{t('runs.attempt', { n: i + 1, total: attempts.length })}</span>
                                     <span>· {formatShortDateTime(a.at, i18n.language)}</span>
-                                    <span className={STATUS_TONE[a.status] ?? (['queued', 'deferred', 'dispatched'].includes(a.status) ? RUNNING_TONE : '')}>
-                                      · {tRuns(`status.${a.status}`, { defaultValue: a.status })}
-                                    </span>
+                                    <span>·</span>
+                                    {IN_PROGRESS.has(a.status)
+                                      ? <RunStatusMark status="running" label={t('runStatus.running')} />
+                                      : <RunStatusMark status={a.status} label={a.status === 'failed'
+                                        ? t('runStatus.failed') : tRuns(`status.${a.status}`, { defaultValue: a.status })} />}
                                     {a.failure_code && <span>· {tRuns(`failure.${a.failure_code}`, { defaultValue: a.failure_code })}</span>}
                                   </li>
                                 ))}
@@ -559,7 +618,8 @@ export function AutopilotDetailPage() {
           </Section>
         )}
       </div>
-      <AutopilotDialog open={editing} onOpenChange={setEditing} spaceId={spaceId} data={pickers} editing={ap}
+      <AutopilotDialog open={editing !== null} onOpenChange={(v) => !v && setEditing(null)} spaceId={spaceId} data={pickers}
+        editing={ap} focus={editing?.focus}
         onSaved={() => {
           toast.success(t('dialog.updated'));
           load();

@@ -175,6 +175,13 @@ describe('AutopilotsPage', () => {
     expect(within(dialog).getByText('dialog.assigneeRequired')).toBeTruthy();
     expect(api.post.mock.calls.some(([p]) => p === '/team/v1/spaces/s1/autopilots')).toBe(false);
 
+    // 点「取消」和 Esc 一样先问
+    confirm.mockResolvedValueOnce(false);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'dialog.discardTitle' })));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    confirm.mockClear();
+
     confirm.mockResolvedValueOnce(false);
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'dialog.discardTitle' })));
@@ -422,11 +429,63 @@ describe('AutopilotDetailPage run history', () => {
 
     routes['/team/v1/autopilots/a1/runs'] = [{ ...first, attempts: [attempt(0), attempt(1)], last_attempt_at: attempt(1).at }];
     answer({ status: 'queued', run_id: 'x1' });
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('detail.retryFailedAgain'));
+    // 工作环境准备失败、没关联项目：toast 带「去关联项目」
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('detail.retryFailedAgain',
+      expect.objectContaining({ action: expect.objectContaining({ label: 'detail.fix.project' }) })));
     expect(row.getAttribute('data-run-active')).toBeNull();
     expect(await screen.findByRole('button', { name: /detail\.failedInARow/ })).toBeTruthy();
     fireEvent.click(row);
     expect(within(screen.getByRole('list', { name: 'runs.attempts' })).getAllByRole('listitem')).toHaveLength(2);
+  });
+});
+
+describe('AutopilotDetailPage repair entry and links', () => {
+  const failed = { id: 'r1', source: 'manual', status: 'failed', run_id: 'x', run_status: 'failed', issue_id: 'i1',
+    issue_identifier: 'UX-18', issue_title: 'Check', triggered_at: '2026-10-24T00:00:00Z',
+    failure_reason: 'fatal: Could not resolve host', failure_code: 'environment_prepare_failed' };
+
+  it('sends a clone failure to the linked project to fix the repo URL', async () => {
+    serve({
+      '/team/v1/autopilots/a1': autopilot({ project_id: 'p1', project_title: 'Desk' }),
+      '/team/v1/autopilots/a1/runs': [failed],
+    });
+    renderDetail();
+    fireEvent.click((await screen.findByText(/UX-18/)).closest('tr')!);
+    fireEvent.click(screen.getByRole('button', { name: 'detail.fix.repo' }));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/projects/p1?fix=repo');
+    fireEvent.click(screen.getByRole('button', { name: 'Desk' }));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/projects/p1');
+    fireEvent.click(screen.getByRole('button', { name: /Bot/ }));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/employees/e1');
+  });
+
+  it('without a project offers to link one: opens edit with the project picker open', async () => {
+    serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [failed] });
+    renderDetail();
+    expect(await screen.findByText('detail.noProject')).toBeTruthy();
+    fireEvent.click((await screen.findByText(/UX-18/)).closest('tr')!);
+    fireEvent.click(screen.getByRole('button', { name: 'detail.fix.project' }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    // 「关联项目」下拉直接展开
+    expect(await screen.findByRole('option', { name: 'dialog.noProject' })).toBeTruthy();
+  });
+
+  it('offers no repair for other failures, and says running for an attempt still queued', async () => {
+    const attempt = (n: number, status: string) => ({ run_id: `x${n}`, status, at: `2026-10-24T0${n}:00:00Z`,
+      completed_at: null, failure_code: null, failure_reason: null });
+    serve({
+      '/team/v1/autopilots/a1': autopilot(),
+      '/team/v1/autopilots/a1/runs': [{ ...failed, failure_code: 'agent_error.unknown', active: true,
+        attempts: [attempt(0, 'failed'), attempt(1, 'queued')] }],
+    });
+    renderDetail();
+    const row = (await screen.findByText(/UX-18/)).closest('tr')!;
+    expect(within(row).getByText('runStatus.running')).toBeTruthy();
+    fireEvent.click(row);
+    const items = within(screen.getByRole('list', { name: 'runs.attempts' })).getAllByRole('listitem');
+    expect(items[0].textContent).toContain('runStatus.failed');
+    expect(items[1].textContent).toContain('runStatus.running');
+    expect(screen.queryByRole('button', { name: /detail\.fix/ })).toBeNull();
   });
 });
 

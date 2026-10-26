@@ -307,7 +307,12 @@
     "retrying": "运行中…",
     "retrySucceeded": "重试成功",
     "retryFailedAgain": "重试又失败了：{{reason}}",
-    "failedInARow": "连续 {{count}} 次运行失败"
+    "failedInARow": "连续 {{count}} 次运行失败",
+    "noProject": "未关联",
+    "fix": {
+      "repo": "去项目改仓库地址",
+      "project": "去关联项目"
+    }
   },
   "runs": {
     "source": "来源",

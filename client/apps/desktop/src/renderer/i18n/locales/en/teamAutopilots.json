@@ -307,7 +307,12 @@
     "retrying": "Running…",
     "retrySucceeded": "Retry succeeded",
     "retryFailedAgain": "Retry failed again: {{reason}}",
-    "failedInARow": "Failed {{count}} times in a row"
+    "failedInARow": "Failed {{count}} times in a row",
+    "noProject": "None",
+    "fix": {
+      "repo": "Fix repo URL in project",
+      "project": "Link a project"
+    }
   },
   "runs": {
     "source": "Source",

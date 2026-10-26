@@ -307,7 +307,12 @@
     "retrying": "Running…",
     "retrySucceeded": "Retry succeeded",
     "retryFailedAgain": "Retry failed again: {{reason}}",
-    "failedInARow": "Failed {{count}} times in a row"
+    "failedInARow": "Failed {{count}} times in a row",
+    "noProject": "연결 안 됨",
+    "fix": {
+      "repo": "프로젝트에서 저장소 주소 수정",
+      "project": "프로젝트 연결"
+    }
   },
   "runs": {
     "source": "Source",

@@ -307,7 +307,12 @@
     "retrying": "Running…",
     "retrySucceeded": "Retry succeeded",
     "retryFailedAgain": "Retry failed again: {{reason}}",
-    "failedInARow": "Failed {{count}} times in a row"
+    "failedInARow": "Failed {{count}} times in a row",
+    "noProject": "未関連付け",
+    "fix": {
+      "repo": "プロジェクトでリポジトリ URL を修正",
+      "project": "プロジェクトを関連付ける"
+    }
   },
   "runs": {
     "source": "Source",
