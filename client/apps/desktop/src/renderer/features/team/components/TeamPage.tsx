@@ -125,7 +125,7 @@ export function TeamPage({
           Icon
             ? cn('min-h-[68px] gap-3 border-[var(--cmd-palette-border)] py-4 pr-6', isMac ? 'pl-[calc(1.5rem+var(--team-chrome-inset,0px))]' : 'pl-6')
             : 'h-[46px] gap-2 border-[var(--border-default)] pl-[calc(1rem+var(--team-chrome-inset,0px))] pr-4',
-          !isMac && !Icon && windowInset && 'pr-36',
+          !isMac && !Icon && windowInset && 'pr-40',
         )}
         style={WINDOW_DRAG_STYLE}
       >

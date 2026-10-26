@@ -10,7 +10,7 @@
 import { AlertCircle, Pin } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -38,6 +38,7 @@ import {
   leadKey,
   parseLeadKey,
   resourceFailure,
+  resourceMode,
   runErrorDetail,
   usePinnedProjects,
   useSpaceActors,
@@ -216,7 +217,16 @@ export function ProjectDetailPage() {
   const projectFailed = useMemo(() => issues.flatMap((i) => failedRuns.get(i.id) ?? []), [issues, failedRuns]);
   const failingResource = useMemo(() => resources.find((r) => resourceFailure(r, projectFailed)), [resources, projectFailed]);
   /** 要打开属性栏并滚到的资源卡；n 每点一次加一，重复点也会再滚一次 */
-  const [focusResource, setFocusResource] = useState<{ id: string; n: number } | null>(null);
+  const [focusResource, setFocusResource] = useState<{ id: string; n: number; edit?: boolean } | null>(null);
+  // ?fix=repo（自动化「去项目改仓库地址」）：打开属性栏，直接编辑出问题的仓库资源
+  const [search, setSearch] = useSearchParams();
+  useEffect(() => {
+    if (search.get('fix') !== 'repo' || !resources.length) return;
+    const target = failingResource ?? resources.find((r) => resourceMode(r) === 'worktree');
+    if (!target) return;
+    setFocusResource((f) => ({ id: target.id, n: (f?.n ?? 0) + 1, edit: true }));
+    setSearch((p) => (p.delete('fix'), p), { replace: true });
+  }, [search, resources, failingResource, setSearch]);
 
   const loadProject = useCallback(() => {
     teamApi

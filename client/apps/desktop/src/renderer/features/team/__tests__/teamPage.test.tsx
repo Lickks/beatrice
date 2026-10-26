@@ -102,9 +102,9 @@ describe('TeamPage 窗口按钮让位', () => {
     observeWidth(1400);
     vi.stubGlobal('electronAPI', { platform: 'win32' });
     const { container, rerender } = render(<TeamPage title="t">body</TeamPage>);
-    expect(container.querySelector('header')?.className).toContain('pr-36');
+    expect(container.querySelector('header')?.className).toContain('pr-40');
     rerender(<TeamPage title="t" windowInset={false}>body</TeamPage>);
-    expect(container.querySelector('header')?.className).not.toContain('pr-36');
+    expect(container.querySelector('header')?.className).not.toContain('pr-40');
   });
 });
 

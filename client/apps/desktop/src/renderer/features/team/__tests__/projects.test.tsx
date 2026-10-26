@@ -416,6 +416,14 @@ describe('ProjectDetailPage', () => {
     expect(localStorage.getItem('team.project.asideHidden')).toBe('0');
   });
 
+  it('?fix=repo (from an autopilot failure) opens the failing git resource for editing', async () => {
+    respond('member');
+    Element.prototype.scrollIntoView = vi.fn();
+    renderAt('/team/s1/projects/p1?fix=repo');
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('resource.gitUrl').getAttribute('aria-invalid')).toBe('true');
+  });
+
   it('lets owners delete after confirming', async () => {
     respond('owner');
     api.del.mockResolvedValue({ deleted: true });

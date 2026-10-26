@@ -32,8 +32,8 @@ export function ResourcesSection({
   resources: TeamProjectResource[];
   /** 项目里各任务最近一次失败的运行 */
   failedRuns: TeamRun[];
-  /** 要定位的资源；n 变了就再定位一次 */
-  focus?: { id: string; n: number } | null;
+  /** 要定位的资源；n 变了就再定位一次；edit 时直接打开它的编辑弹窗 */
+  focus?: { id: string; n: number; edit?: boolean } | null;
   onChanged: () => void;
   onError: (message: string) => void;
 }) {
@@ -45,6 +45,7 @@ export function ResourcesSection({
   const [flash, setFlash] = useState<string | null>(null);
   useEffect(() => {
     if (!focus) return;
+    if (focus.edit) setEditing(resources.find((r) => r.id === focus.id) ?? null);
     focusRef.current?.scrollIntoView?.({ block: 'center' });
     setFlash(focus.id);
     const h = setTimeout(() => setFlash(null), 2000);
