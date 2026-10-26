@@ -142,7 +142,8 @@ test(acc.case('D-273', '执行记录：状态胶囊、事件数，团队工具�
     status: 'todo',
     assignee_type: 'employee',
     assignee_id: emp.id,
-    description: '先用团队工具查看这个任务（issue_get），然后在任务下回复 OK。不做别的。',
+    // 最后交给人验收：任务还停在待办会自动排一次「下一步检查」运行，这次运行就被收进历史里了
+    description: '先用团队工具查看这个任务（issue_get），然后在任务下回复 OK，最后把任务状态改成 in_review。不做别的。',
   });
   const run = await finishedRun(issue);
   assert.equal(run.status, 'completed', `运行没成功：${run.failure_reason} ${run.error ?? ''}`);
@@ -158,8 +159,13 @@ test(acc.case('D-273', '执行记录：状态胶囊、事件数，团队工具�
 
   await press(dialog.getByRole('button', { name: '筛选', exact: true }));
   await press(page.getByRole('menuitem', { name: '只看工具', exact: true }));
-  const types = await dialog.locator('[data-seq]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-type')));
-  assert.ok(types.length > 0 && types.every((t) => t === 'tool'), `只看工具后还有别的事件：${types.join(',')}`);
+  // 切筛选时列表先清空再重排，等它排出来再看
+  let shown = [];
+  const onlyTools = async () => {
+    shown = await dialog.locator('[data-seq]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-type')));
+    return shown.length > 0 && shown.every((t) => t === 'tool');
+  };
+  await until(onlyTools, `只看工具后还有别的事件：${shown.join(',')}`).catch(() => assert.fail(`只看工具后还有别的事件：${shown.join(',')}`));
   await press(dialog.getByRole('button', { name: '关闭', exact: true }));
 });
 

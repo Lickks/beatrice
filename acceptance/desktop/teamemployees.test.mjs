@@ -305,7 +305,8 @@ test(acc.case('D-308', '运行失败后，员工概览的「最近完成」和�
   assert.ok(text.includes('失败'), `这一行没有「失败」：${text}`);
   assert.ok(!text.includes('mention://'), `这一行露出了原始提及链接：${text}`);
   await press(row.getByRole('button').first());
-  await seen(page.getByRole('dialog').getByText('执行记录', { exact: false }), '点这一行没有打开执行记录');
+  // 执行记录弹窗的标题显示「员工 · 触发方式」，「执行记录」在它的无障碍名里
+  await seen(page.getByRole('dialog', { name: /执行记录/ }), '点这一行没有打开执行记录');
   await page.keyboard.press('Escape');
 
   await press(page.getByRole('tab', { name: '运行', exact: true }));

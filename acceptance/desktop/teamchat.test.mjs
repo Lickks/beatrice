@@ -264,7 +264,12 @@ test(acc.case('D-360', '对话：列表行「回复中…」、回复上方「�
   await reply.getByText(/^回复用时 /).waitFor();
   await reply.getByRole('button', { name: '复制回复', exact: true }).waitFor();
   await press(reply.getByRole('button', { name: /^已工作 / }));
-  await reply.getByText(/echo acc-step/).first().waitFor({ timeout: 30_000 });
+  // 模型给 Bash 写了说明时，这一步的行上显示说明，命令要点开这一步才看得到（和 Solo 一样）
+  const step = reply.locator('[data-message-client-id] button[aria-expanded]').first();
+  await step.waitFor({ timeout: 30_000 });
+  const command = reply.getByText(/echo acc-step/).first();
+  if (!(await command.isVisible()) && (await step.getAttribute('aria-expanded')) === 'false') await press(step);
+  await command.waitFor({ timeout: 30_000 });
   assert.equal(await page.getByRole('dialog').count(), 0, '展开步骤不该弹窗');
 
   await row.getByText('acc-done').waitFor({ timeout: 30_000 });
