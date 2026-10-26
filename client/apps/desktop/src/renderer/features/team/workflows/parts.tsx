@@ -13,6 +13,7 @@ import {
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { useStatusLabel } from '../issues/pickers';
 import type { TeamStatus } from './model';
 
 /** 服务端错误码有译文就用译文，否则用服务端原话（它本来就写给人看）。 */
@@ -33,10 +34,11 @@ export function StatusDot({ status, className }: { status: Pick<TeamStatus, 'col
 
 export function StatusLabel({ statusKey, statusOf }: { statusKey: string; statusOf: Map<string, TeamStatus> }) {
   const s = statusOf.get(statusKey);
+  const label = useStatusLabel();
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <StatusDot status={s} />
-      <span className="truncate">{s?.name ?? statusKey}</span>
+      <span className="truncate">{label(s, statusKey)}</span>
     </span>
   );
 }

@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 
 import type { MappingPlan, TeamStatus } from './model';
+import { useStatusLabel } from '../issues/pickers';
 import { Modal, Picker, StatusLabel } from './parts';
 
 export type MappingVariant = { kind: 'switch'; projectName: string; workflowName: string } | { kind: 'edit'; workflowName: string };
@@ -47,7 +48,8 @@ export function WorkflowMappingDialog({
   const moving = required.reduce((n, r) => n + r.issue_count, 0);
   const staying = unchanged.reduce((n, r) => n + r.issue_count, 0);
   const complete = required.every((r) => !!mapping[r.status_key]);
-  const name = (key: string) => statusOf.get(key)?.name ?? key;
+  const label = useStatusLabel();
+  const name = (key: string) => label(statusOf.get(key), key);
 
   return (
     <Modal
