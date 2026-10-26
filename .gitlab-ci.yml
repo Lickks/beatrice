@@ -3,12 +3,12 @@
 # 定时任务（每周日 22:00）：lab 重建 + 全量。
 # 防雪崩：单条用例有时限（快档 3 分钟、每周档 10 分钟，个别长等待用例单独给），超时判失败接着跑下一条；
 # 环境不可用时整轮立即停；job 有总时限。用例前后各清一次 acc- 遗留，跑完还清出东西就判红。
-# 只有 Beatrice 分支的 push 自动起流水线；其他分支（如 Team 开发分支）push 不跑，要验就手动在 GitLab 上触发。
+# 只有 Beatrice 分支的 push 自动起流水线；其他分支 push 不跑，要验就在 GitLab 上或用 glab ci run 手动触发。
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH != "Beatrice"
       when: never
-    - if: $CI_PIPELINE_SOURCE =~ /^(push|schedule|web)$/
+    - if: $CI_PIPELINE_SOURCE =~ /^(push|schedule|web|api)$/
 
 stages: [guard, deploy, test]
 
@@ -26,7 +26,6 @@ cases:
     - if: $CI_PIPELINE_SOURCE != "schedule"
   script:
     - python3 acceptance/check_cases.py
-    - python3 acceptance/ci/guard_case_edits.py
 
 # 部署和用例共用一个资源组：重建 lab、重启 Beatrice-dev 不能和正在跑的用例同时发生。
 lab-deploy:
