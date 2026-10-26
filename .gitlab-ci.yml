@@ -3,7 +3,7 @@
 # 定时任务（每周日 22:00）：lab 重建 + 全量。
 # 防雪崩：单条用例有时限（快档 3 分钟、每周档 10 分钟，个别长等待用例单独给），超时判失败接着跑下一条；
 # 环境不可用时整轮立即停；job 有总时限。用例前后各清一次 acc- 遗留，跑完还清出东西就判红。
-# 只有 Beatrice 分支的 push 自动起流水线；其他分支 push 不跑，要验就在 GitLab 上或用 glab ci run 手动触发。
+# 只有 Beatrice 分支的 push 自动起流水线；lab 只验 Beatrice，别的分支要上 lab 验，在测试机上整段持有 lab 锁切过去跑。
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH != "Beatrice"
@@ -15,11 +15,6 @@ stages: [guard, deploy, test]
 default:
   tags: [beatrice-lab]
 
-.server_paths: &server_paths
-  - server/**/*
-  - deploy/**/*
-  - client/packages/maker-*/**/*
-
 cases:
   stage: guard
   rules:
@@ -27,25 +22,24 @@ cases:
   script:
     - python3 acceptance/check_cases.py
 
-# 部署和用例共用一个资源组：重建 lab、重启 Beatrice-dev 不能和正在跑的用例同时发生。
-lab-deploy:
-  stage: deploy
+# lab 的重建和用例在同一个 job 里、整段持有 lab 锁：部署哪个提交就用哪个提交的用例测，中间插不进别人。
+# 只验最新的 Beatrice，已测绿的提交直接通过，见 lab_deploy.sh。资源组让排队的 job 不占 runner（并发只有 1）。
+# 等锁最多 3 小时（有会话长时间占着 lab 做评审），等不到就以 75 退出，记成「没跑」而不是失败。
+.lab:
   resource_group: acceptance
+  allow_failure: {exit_codes: [75]}
+  artifacts:
+    when: always
+    reports: {junit: acceptance/lab/report.xml}
+
+lab-fast:
+  extends: .lab
+  stage: test
+  timeout: 3h30m
+  variables: {ACC_SWEEP: "1", ACC_CASE_TIMEOUT: "180", ACC_LOCK_WAIT: "10800"}
   rules:
     - if: $CI_COMMIT_BRANCH != "Beatrice"
       when: never
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-    - changes: *server_paths
-  script:
-    - sh acceptance/ci/lab_deploy.sh
-
-lab-fast:
-  stage: test
-  resource_group: acceptance
-  timeout: 20m
-  variables: {ACC_SWEEP: "1", ACC_CASE_TIMEOUT: "180"}
-  needs: [{job: lab-deploy, optional: true}]
-  rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - changes:
@@ -54,25 +48,24 @@ lab-fast:
         - client/packages/maker-*/**/*
         - acceptance/lab/**/*
   script:
-    - cd acceptance/lab && ~/acc-venv/bin/python -m pytest -m "not weekly" --junitxml=report.xml
-  artifacts:
-    when: always
-    reports: {junit: acceptance/lab/report.xml}
+    - >-
+      sh acceptance/ci/lab_deploy.sh fast sh -c 'cd acceptance/lab &&
+      timeout 20m ~/acc-venv/bin/python -m pytest -m "not weekly" --junitxml="$CI_PROJECT_DIR/acceptance/lab/report.xml"'
 
-# P-04 按期望要等满 30 分钟审批超时（两个引擎各一次），每周档总时限因此放到 2 小时。
+# P-04 按期望要等满 30 分钟审批超时（两个引擎各一次），每周档用例总时限因此放到 2 小时。
 lab-weekly:
+  extends: .lab
   stage: test
-  resource_group: acceptance
-  timeout: 2h
-  variables: {ACC_SWEEP: "1", ACC_CASE_TIMEOUT: "600"}
-  needs: [{job: lab-deploy, optional: true}]
+  timeout: 5h30m
+  variables: {ACC_SWEEP: "1", ACC_CASE_TIMEOUT: "600", ACC_LOCK_WAIT: "10800"}
   rules:
+    - if: $CI_COMMIT_BRANCH != "Beatrice"
+      when: never
     - if: $CI_PIPELINE_SOURCE == "schedule"
   script:
-    - cd acceptance/lab && ~/acc-venv/bin/python -m pytest --junitxml=report.xml
-  artifacts:
-    when: always
-    reports: {junit: acceptance/lab/report.xml}
+    - >-
+      sh acceptance/ci/lab_deploy.sh weekly sh -c 'cd acceptance/lab &&
+      timeout 2h ~/acc-venv/bin/python -m pytest --junitxml="$CI_PROJECT_DIR/acceptance/lab/report.xml"'
 
 # 桌面：用户 Windows 本机的 runner，在用户登录会话里运行。app 从用户那份检出启动（Beatrice-dev），
 # 测试代码从 runner 自己的检出跑。
@@ -84,7 +77,6 @@ lab-weekly:
 desktop-deploy:
   extends: .desktop
   stage: deploy
-  resource_group: acceptance
   rules:
     - if: $CI_COMMIT_BRANCH != "Beatrice"
       when: never

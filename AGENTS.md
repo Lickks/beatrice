@@ -130,7 +130,7 @@ sh ../acceptance/ci/dev_lock.sh bun run restart:desktop:remote --region=global -
 - 白屏 / chunk 404 类报错是 Vite 旧缓存，重跑上面的命令，见本地启动手册「常见问题」
 - 要复现生产链路时用 `devtest` 账号、只开新会话
 
-**Server / admin-ui**：镜像打包，restart 不生效。push 改到 Server 时流水线的 `lab-deploy` 会自己重建；要手动重建，就用 `beatrice_ssh` 在远程测试机跑 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh`。不要直接 `up --build`，它不抢 lab 锁，会把别人正在跑的用例打断。
+**Server / admin-ui**：镜像打包，restart 不生效。push 改到 Server 时流水线的 `lab-fast` 会自己重建 lab 再跑快档；要手动重建，就用 `beatrice_ssh` 在远程测试机跑 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh`。不要直接 `up --build`，它不抢 lab 锁，会把别人正在跑的用例打断。
 
 ## 查 Cindy 原版
 
