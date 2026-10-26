@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-  acc, accName, after, app, before, closeMenus, detach, ensureFixtureProject, fileRow as row, go, node, press,
-  projectMenu, test,
+  acc, accName, after, app, before, closeMenus, detach, ensureFixtureProject, fileRow as row, go, node,
+  openNewDraftForProject, press, projectMenu, test, waitFileInRightPanel,
 } from './desktop.mjs';
 
 let page;
@@ -142,10 +142,10 @@ test(acc.case('D-445', '拖本机文件到文件夹行上松手：上传进该�
   localDirs.push(local);
   const name = `${accName('dropped')}.txt`;
   writeFileSync(path.join(local, name), 'dropped');
-  await openFiles();
-  await refresh();
+  // 拖入遮罩只在右侧栏的文件浏览器里有，「查看文件」页没有。
+  await openNewDraftForProject(page, WS);
+  await waitFileInRightPanel(page, DROP_DIR);
   const target = fileRow(DROP_DIR);
-  await target.waitFor();
 
   // 系统拖拽 Playwright 造不出来：用文件框塞一个带磁盘路径的 File，再对行派发拖拽事件。
   await page.evaluate(() => {
