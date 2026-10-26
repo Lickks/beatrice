@@ -141,29 +141,25 @@ test(acc.case('D-269', '新建任务：按 Esc 关掉再打开，标题还在；
   await createDialog().waitFor({ state: 'detached' });
 });
 
-test(acc.case('D-270', '派给数字员工的确认框：点名指派给谁，只有「暂不开始」「开始」和右上角 ×，点 × 不建任务'), async () => {
+test(acc.case('D-270', '改已有任务的负责人为数字员工才弹「确认指派？」：点名指派给谁，只有「暂不开始」「确认指派」和右上角 ×，点 × 不改'), async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
-  await go(page, `#/team/${space.id}/issues`);
-  const title = accName('issue');
-  await press(newIssueButton());
-  await createDialog().getByLabel('标题', { exact: true }).fill(title);
-  await press(createDialog().getByRole('button', { name: '负责人', exact: true }));
+  const issue = await createIssue(space, {});
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  const props = page.getByRole('region', { name: '属性', exact: true });
+  await press(props.getByRole('button', { name: '负责人', exact: true }));
   await press(page.getByRole('option', { name: new RegExp(emp.name) }));
-  await press(createDialog().getByRole('button', { name: '创建任务', exact: true }));
 
   const confirm = page.getByRole('alertdialog');
   await confirm.getByText('确认指派？', { exact: true }).waitFor();
   await confirm.locator('strong', { hasText: emp.name }).waitFor();
   const buttons = await confirm.getByRole('button').allInnerTexts();
-  assert.deepEqual(buttons.map((b) => b.trim()).filter(Boolean).sort(), ['开始', '暂不开始'].sort(), `确认框按钮不对：${buttons}`);
+  assert.deepEqual(buttons.map((b) => b.trim()).filter(Boolean).sort(), ['确认指派', '暂不开始'].sort(), `确认框按钮不对：${buttons}`);
   await confirm.getByRole('button', { name: '关闭', exact: true }).waitFor();
   await press(confirm.getByRole('button', { name: '关闭', exact: true }));
   await confirm.waitFor({ state: 'detached' });
   await page.waitForTimeout(1000);
-  assert.equal((await findIssues(space, title)).length, 0, '点了 × 却建了任务');
-  assert.ok(await createDialog().isVisible(), '点了 × 后新建对话框不该关');
-  await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
+  assert.equal((await api('GET', `/team/v1/issues/${issue.id}`)).assignee_id, null, '点了 × 却改了负责人');
 });
 
 test(acc.case('D-271', '看板卡片底部是负责人全名、空列也在、列菜单能隐藏列；列表能按负责人分组；Esc 清掉多选'), async () => {

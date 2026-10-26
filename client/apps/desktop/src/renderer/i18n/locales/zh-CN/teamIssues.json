@@ -78,7 +78,11 @@
     "close": "关闭"
   },
   "runConfirm": {
-    "start": "开始",
+    "confirmAssign": "确认指派",
+    "confirmPromote": "移动并开始",
+    "createWillStart": "创建后 {{name}} 会马上开始工作。",
+    "createWillStartSquad": "创建后 {{name}} 的队长会评估并安排任务。",
+    "createParked": "已指派，放在「{{status}}」时不会开始工作。",
     "suppress": "暂不开始",
     "titleAssign": "确认指派？",
     "titlePromote": "现在开始处理？",

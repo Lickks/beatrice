@@ -110,12 +110,12 @@ test(acc.case('D-214', '看板：把卡片拖到另一列即改状态'), async (
   await column.locator(`[data-issue-id="${issue.id}"]`).waitFor();
 });
 
-test(acc.case('D-215', '新建任务派给数字员工：弹「开始 / 暂不开始」，暂不开始不建运行，开始才建'), async () => {
+test(acc.case('D-215', '新建任务派给数字员工：不弹确认框，对话框里一行写建好后会不会开始；待办里建好就有运行，待规划里建好没有'), async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
   await go(page, `#/team/${space.id}/issues`);
 
-  async function createVia(choice) {
+  async function createVia(status) {
     const title = accName('issue');
     // 左侧导航也有「新建任务」，这里点的是任务页里的按钮
     await press(page.getByRole('main').getByRole('button', { name: '新建任务', exact: true }));
@@ -123,24 +123,29 @@ test(acc.case('D-215', '新建任务派给数字员工：弹「开始 / 暂不�
     await dialog.getByLabel('标题', { exact: true }).fill(title);
     await press(dialog.getByRole('button', { name: '负责人', exact: true }));
     await press(page.getByRole('option', { name: new RegExp(emp.name) }));
+    if (status) {
+      await press(dialog.getByRole('button', { name: '状态', exact: true }));
+      await press(page.getByRole('option', { name: new RegExp(`^${status}`) }));
+      await dialog.getByText(`已指派，放在「${status}」时不会开始工作。`, { exact: true }).waitFor();
+    } else {
+      await dialog.getByText(`创建后 ${emp.name} 会马上开始工作。`, { exact: true }).waitFor();
+    }
     await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
-    const confirm = page.getByRole('alertdialog');
-    await confirm.getByText(emp.name, { exact: false }).first().waitFor();
-    await press(confirm.getByRole('button', { name: choice, exact: true }));
     const { issues } = await until(async () => {
       const r = await api('GET', `/team/v1/spaces/${space.id}/issues?q=${encodeURIComponent(title)}`);
       return r.issues.length && r;
     }, `任务「${title}」没建出来`);
+    assert.equal(await page.getByRole('alertdialog').count(), 0, '新建任务还弹了确认框');
     assert.equal(issues[0].assignee_id, emp.id, '负责人不是这个数字员工');
     return issues[0];
   }
 
-  const parked = await createVia('暂不开始');
+  const parked = await createVia('待规划');
   await page.waitForTimeout(1500);
-  assert.equal((await runsOf(parked)).length, 0, '选了「暂不开始」却建了运行');
+  assert.equal((await runsOf(parked)).length, 0, '建在「待规划」里却建了运行');
 
-  const started = await createVia('开始');
-  await until(async () => (await runsOf(started)).length > 0, '选了「开始」却没有运行');
+  const started = await createVia();
+  await until(async () => (await runsOf(started)).length > 0, '建在「待办」里却没有运行');
   for (const r of await runsOf(started)) await api('POST', `/team/v1/runs/${r.id}/cancel`).catch(() => {});
 });
 

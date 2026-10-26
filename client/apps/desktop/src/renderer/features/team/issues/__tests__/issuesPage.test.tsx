@@ -48,6 +48,7 @@ vi.mock('../catalog', async (orig) => ({
 import { MyIssuesPage } from '../../pages/MyIssuesPage';
 import { CreateIssueDialog } from '../CreateIssueDialog';
 import { IssueBoardView, positionAt } from '../IssueViews';
+import { useIssueWriter } from '../runConfirm';
 import type { TeamIssue } from '../types';
 
 function issue(id: string, status: string, position: number): TeamIssue {
@@ -117,9 +118,16 @@ describe('IssueBoardView', () => {
 });
 
 describe('CreateIssueDialog', () => {
-  it('asks start / not now when assigning to a digital employee, and "not now" sends suppress_run', async () => {
-    confirmThree.mockResolvedValue('tertiary');
-    post.mockResolvedValue(issue('n', 'todo', 0));
+  /** 预览接口按负责人 / 状态回答会不会开始；建任务接口回 `created` */
+  function routePost(willStart: (body: Record<string, unknown>) => boolean, created: TeamIssue) {
+    post.mockImplementation(async (path: string, body: Record<string, unknown>) =>
+      path.endsWith('/trigger-preview') ? { triggers: [], total_count: willStart(body) ? 1 : 0 } : created,
+    );
+  }
+  const createCalls = () => post.mock.calls.filter(([path]) => path === '/team/v1/spaces/s1/issues');
+
+  it('assigning to a digital employee shows a one-line hint instead of a confirm and creates right away', async () => {
+    routePost((b) => b.status !== 'backlog', issue('n', 'todo', 0));
     const onCreated = vi.fn();
     render(
       <CreateIssueDialog
@@ -130,19 +138,23 @@ describe('CreateIssueDialog', () => {
         onCreated={onCreated}
       />,
     );
+    await screen.findByText('runConfirm.createWillStart');
+    expect(post).toHaveBeenCalledWith(
+      '/team/v1/spaces/s1/issues/trigger-preview',
+      expect.objectContaining({ is_create: true, status: 'todo', assignee_type: 'employee', assignee_id: 'e1' }),
+    );
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Ship it' } });
     fireEvent.click(screen.getByText('create.submit'));
-    await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(confirmThree).toHaveBeenCalledTimes(1);
-    const [path, body] = post.mock.calls[0];
-    expect(path).toBe('/team/v1/spaces/s1/issues');
-    expect(body).toMatchObject({ title: 'Ship it', assignee_type: 'employee', assignee_id: 'e1', suppress_run: true });
+    await waitFor(() => expect(createCalls()).toHaveLength(1));
+    expect(confirmThree).not.toHaveBeenCalled();
+    expect(createCalls()[0][1]).toMatchObject({ title: 'Ship it', assignee_type: 'employee', assignee_id: 'e1' });
+    expect(createCalls()[0][1]).not.toHaveProperty('suppress_run');
     expect(onCreated).toHaveBeenCalled();
   });
 
-  it('does not ask when the new issue is parked in backlog', async () => {
-    post.mockResolvedValue(issue('n', 'backlog', 0));
-    render(
+  it('says the issue won\'t start when it is parked in backlog, and shows nothing without an agent assignee', async () => {
+    routePost((b) => b.status !== 'backlog', issue('n', 'backlog', 0));
+    const { rerender } = render(
       <CreateIssueDialog
         spaceId="s1"
         open
@@ -150,13 +162,21 @@ describe('CreateIssueDialog', () => {
         defaults={{ status: 'backlog', assignee_type: 'employee', assignee_id: 'e1' }}
       />,
     );
+    await screen.findByText('runConfirm.createParked');
+    expect(screen.queryByText('runConfirm.createWillStart')).toBeNull();
     fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Later' } });
     fireEvent.click(screen.getByText('create.submit'));
-    await waitFor(() => expect(post).toHaveBeenCalled());
+    await waitFor(() => expect(createCalls()).toHaveLength(1));
     expect(confirmThree).not.toHaveBeenCalled();
-    expect(post.mock.calls[0][1]).not.toHaveProperty('suppress_run');
+
+    post.mockClear();
+    rerender(<CreateIssueDialog spaceId="s1" open={false} onOpenChange={() => {}} />);
+    rerender(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} defaults={{ status: 'todo' }} />);
+    expect(screen.queryByTestId('create-run-hint')).toBeNull();
+    expect(post).not.toHaveBeenCalled();
   });
 });
+
 
 describe('CreateIssueDialog drafts', () => {
   it('keeps an unsent draft, lets it be discarded, and offers "create another"', async () => {
@@ -321,20 +341,35 @@ describe('CreateIssueDialog shared draft', () => {
 });
 
 describe('run confirm', () => {
-  it('names the assignee and offers only "not now" and "start"', async () => {
+  function Assign({ to }: { to: string }) {
+    const write = useIssueWriter();
+    return <button type="button" onClick={() => void write(issue('a', 'todo', 0), { assignee_type: 'employee', assignee_id: to })}>go</button>;
+  }
+
+  it('changing an existing issue to a digital employee names it; the main button is "confirm assignment", the other "not now"', async () => {
     confirmThree.mockResolvedValue('confirm');
-    post.mockResolvedValue(issue('n', 'todo', 0));
-    render(<CreateIssueDialog spaceId="s1" open onOpenChange={() => {}} defaults={{ assignee_type: 'employee', assignee_id: 'e1' }} />);
-    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Go' } });
-    fireEvent.click(screen.getByText('create.submit'));
-    await waitFor(() => expect(post).toHaveBeenCalled());
+    render(<Assign to="e1" />);
+    fireEvent.click(screen.getByText('go'));
+    await waitFor(() => expect(confirmThree).toHaveBeenCalledTimes(1));
     expect(confirmThree.mock.calls[0][0]).toMatchObject({
       title: 'runConfirm.titleAssign',
-      confirmText: 'runConfirm.start',
+      confirmText: 'runConfirm.confirmAssign',
       tertiaryText: 'runConfirm.suppress',
       showCancel: false,
     });
-    expect(post.mock.calls[0][1]).not.toHaveProperty('suppress_run');
+  });
+
+  it('moving out of backlog with the same assignee asks with "move and start"', async () => {
+    confirmThree.mockResolvedValue(null);
+    function Promote() {
+      const write = useIssueWriter();
+      const parked = { ...issue('a', 'backlog', 0), assignee_type: 'employee' as const, assignee_id: 'e1' };
+      return <button type="button" onClick={() => void write(parked, { status: 'todo' })}>go</button>;
+    }
+    render(<Promote />);
+    fireEvent.click(screen.getByText('go'));
+    await waitFor(() => expect(confirmThree).toHaveBeenCalledTimes(1));
+    expect(confirmThree.mock.calls[0][0]).toMatchObject({ title: 'runConfirm.titlePromote', confirmText: 'runConfirm.confirmPromote' });
   });
 });
 

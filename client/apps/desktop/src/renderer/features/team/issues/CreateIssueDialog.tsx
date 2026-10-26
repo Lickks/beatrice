@@ -2,7 +2,8 @@
  * 新建任务对话框（版式照 Solo「创建自动化」，行为照 Multica create-issue）：标题、描述（和评论同一个编辑器的所见即所得模式：
  * 列表、代码块、行内代码，存下来的 Markdown 和详情页渲染一致，见 comments/richMarkdown）、状态、优先级、负责人、项目、父任务、阶段、日期、标签、附件。
  * 标题和描述在同一个滚动区，弹窗随内容长高，到视口 80% 后整体滚；属性行和按钮固定在底部。
- * 右上角展开 / 关闭；底部「继续创建」开关、Ctrl+Enter 创建。派给数字员工 / 小队且不在 backlog 时，提交前弹「开始 / 暂不开始」。
+ * 右上角展开 / 关闭；底部「继续创建」开关、Ctrl+Enter 创建。负责人选了数字员工 / 小队时，属性行上方一行小字说建好后会不会马上开始
+ * （照 Multica CreateRunHint：按服务端触发预览说，不弹确认、不拦提交；想先不开始就把状态放到待规划）。
  * `defaults` 预填（看板某列、子任务的父任务、项目详情的项目）；不带预填打开时恢复上次没提交的草稿：照 Multica 没有「取消」，
  * 右上角 × / Esc 关掉就是存草稿；再打开时顶部写「已恢复上次没提交的草稿 · 40 分钟前保存」、旁边「丢弃草稿」，标题全选，接着打字不会接在旧草稿后面。
  * 两种模式是同一份草稿（照 Multica draft-store：手动的标题 / 描述 / 属性和数字员工模式的那段话存在一起）：「丢弃草稿」和建好都两边一起清掉。
@@ -31,7 +32,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { AttachmentDraft, type UploadedBlob } from './attachments';
-import { useIssueCatalog } from './catalog';
+import { isAgentAssignee, useIssueCatalog } from './catalog';
 import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
 import {
   ActorAvatar,
@@ -45,8 +46,8 @@ import {
   squadBlocked,
   StageField,
   StatusPicker,
+  useStatusLabel,
 } from './pickers';
-import { needsRunConfirm, useRunConfirm } from './runConfirm';
 import type { ActorType, IssuePriority, TeamIssue } from './types';
 import { useIssues } from './useIssues';
 
@@ -117,6 +118,48 @@ function writeStored(key: string, value: string): void {
   } catch {
     // localStorage 不可用就不记
   }
+}
+
+/**
+ * 建好后会不会马上开始（照 Multica CreateRunHint）：按服务端触发预览（`issues/trigger-preview`，和写入同一套判定），
+ * 结果回来前不显示，免得先闪一句「不会开始」。
+ */
+function CreateRunHint({ spaceId, draft }: { spaceId: string; draft: IssueDraft }) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const statusLabel = useStatusLabel();
+  const { status, assignee_type: type, assignee_id: id, project_id: projectId } = draft;
+  const agentLike = isAgentAssignee(type) && !!id;
+  const [willStart, setWillStart] = useState<boolean | null>(null);
+  useEffect(() => {
+    setWillStart(null);
+    if (!agentLike) return;
+    let live = true;
+    teamApi
+      .post<{ total_count?: number }>(`/team/v1/spaces/${spaceId}/issues/trigger-preview`, {
+        is_create: true,
+        status,
+        assignee_type: type,
+        assignee_id: id,
+        project_id: projectId,
+      })
+      .then((r) => live && setWillStart((r?.total_count ?? 0) > 0))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [spaceId, agentLike, status, type, id, projectId]);
+  if (!agentLike || willStart === null) return null;
+  const name = catalog.actorName(type, id);
+  const text = !willStart
+    ? t('runConfirm.createParked', { status: statusLabel(catalog.status(status), status) })
+    : t(type === 'squad' ? 'runConfirm.createWillStartSquad' : 'runConfirm.createWillStart', { name });
+  return (
+    <div aria-live="polite" data-testid="create-run-hint" className="flex shrink-0 items-center gap-1.5 px-6 pb-1 text-xs text-[var(--text-secondary)]">
+      <ActorAvatar name={name} type={type as ActorType} />
+      <span className="truncate">{text}</span>
+    </div>
+  );
 }
 
 /** 选哪位数字员工 / 哪个小队来建（只列能让它干活的；小队按 leader 判断） */
@@ -216,7 +259,6 @@ export function CreateIssueDialog({
   const { t } = useTranslation('teamIssues');
   const common = useTranslation().t;
   const catalog = useIssueCatalog();
-  const ask = useRunConfirm();
   const [draft, setDraft] = useState<IssueDraft>({ ...EMPTY, ...defaults });
   const [files, setFiles] = useState<UploadedBlob[]>([]);
   const [busy, setBusy] = useState(false);
@@ -436,12 +478,6 @@ export function CreateIssueDialog({
   const submit = async () => {
     if (mode === 'agent') return submitQuick();
     if (!draft.title.trim() || busy) return;
-    let suppress = false;
-    if (needsRunConfirm(null, draft, (k) => catalog.status(k)?.category)) {
-      const choice = await ask(catalog.actorName(draft.assignee_type, draft.assignee_id), 'assign');
-      if (!choice) return;
-      suppress = choice === 'suppress';
-    }
     setBusy(true);
     try {
       const body: Record<string, unknown> = {
@@ -450,7 +486,6 @@ export function CreateIssueDialog({
         stage: draft.parent_id ? draft.stage : null,
         attachment_ids: files.map((f) => f.id),
       };
-      if (suppress) body.suppress_run = true;
       const issue = await teamApi.post<TeamIssue>(`/team/v1/spaces/${spaceId}/issues`, body);
       drafts.delete(spaceId);
       setPrompt('');
@@ -591,6 +626,7 @@ export function CreateIssueDialog({
               </Suspense>
             </div>
           )}
+          {!agent && <CreateRunHint spaceId={spaceId} draft={draft} />}
           {agent ? (
             <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
               <QuickActorPicker

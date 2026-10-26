@@ -2,7 +2,7 @@
  * 多选后的批量操作条（照 Multica batch-action-toolbar）：改状态 / 优先级 / 负责人、删除（二次确认）。
  * 走 `POST /issues/batch`、`/issues/batch-delete`，服务端只回改成的条数；少于选中数就显示「已更新 n/m 条」。
  * 结果用 Solo 同一套提示条（lib/toast，和「已创建 UX-n · 查看」同一个位置和样子）；Esc 清除选择由 IssuesView 处理。
- * 派给数字员工 / 小队时照常问「开始 / 暂不开始」，选暂不开始整批带 suppress_run。
+ * 派给数字员工 / 小队时照常问「确认指派 / 暂不开始」，选暂不开始整批带 suppress_run。
  */
 import { Trash2, X } from 'lucide-react';
 import { useState } from 'react';
