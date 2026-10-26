@@ -425,7 +425,7 @@ test(acc.case('D-385', '自动化列表「上次运行」带状态点，失败�
   await seen(row.locator('[data-avatar="employee"]'), '执行者列没有头像');
   const last = row.locator('[data-last-run="failed"]');
   await until(async () => /^失败 · /.test((await last.innerText()).trim()), '「上次运行」没有写「失败 · 时间」');
-  const tip = await last.getAttribute('title');
+  const tip = await last.getAttribute('aria-description');
   assert.ok(/^[^\x00-\x7F]/.test(tip ?? ''), `「上次运行」悬停不是中文原因：${tip}`);
   await press(last);
   await until(async () => (await hash()).endsWith(`/autopilots/${ap.id}`), '点「上次运行」没有进到详情');
@@ -473,7 +473,7 @@ test(acc.case('D-386', '失败行先给中文结论、原始报错收在「错�
   const last = page.getByRole('row').filter({ hasText: ap.title }).locator('[data-last-run="failed"]');
   await last.waitFor();
   assert.match((await last.innerText()).trim(), /^失败 · /);
-  assert.match(await last.getAttribute('title'), /^工作环境准备失败：多半是克隆仓库失败/, '「上次运行」悬停不是任务页的失败文案');
+  assert.match(await last.getAttribute('aria-description'), /^工作环境准备失败：多半是克隆仓库失败/, '「上次运行」悬停不是任务页的失败文案');
   await press(last);
   await until(async () => (await hash()).endsWith(`/issues/${failed.issue_id}`), '点「上次运行」没有打开建出的任务');
 
@@ -493,4 +493,174 @@ test(acc.case('D-386', '失败行先给中文结论、原始报错收在「错�
   await until(async () => (await runRow.getAttribute('data-run-status')) !== 'failed'
     && (await runRow.innerText()).includes('已创建任务'), '重试后这一行没有回到「已创建任务」', 20_000);
   await tag.waitFor({ state: 'detached' });
+});
+
+// D-394 窄窗口详情顶栏只留图标、列表失败写在名称下、上次运行的应用内提示、删除确认文案；D-395 重试结果回到运行历史（每周档）；
+// D-396 新建弹窗右栏小标题吸顶、「接下来」两列。
+
+/** 建一条上次运行失败（立即运行后马上停掉）的「仅运行」自动化 */
+async function failedRunOnly(token, space, emp, title) {
+  const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
+    token,
+    body: { title, description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee', assignee_id: emp.id,
+      execution_mode: 'run_only' },
+  });
+  cleanups.push(() => api('DELETE', `/team/v1/autopilots/${ap.id}`, { token }));
+  const run = await api('POST', `/team/v1/autopilots/${ap.id}/trigger`, { token });
+  cleanups.push(() => stopRuns(token, ap.id));
+  await api('POST', `/team/v1/runs/${run.run_id}/cancel`, { token }).catch(() => {});
+  await until(async () => (await api('GET', `/team/v1/autopilots/${ap.id}`, { token })).last_run_status === 'failed',
+    '停掉运行后自动化的上次运行没有变成失败', 30_000);
+  return ap;
+}
+
+test(acc.case('D-394', '窄窗口详情顶栏只留图标、标题露出 12 个字，列表失败写在名称下，上次运行用应用内提示，删除确认说清去向'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const ap = await failedRunOnly(me.token, space, emp, `${accName('ap')}-窄窗口标题要看得清`);
+
+  await go(page, `#/team/${space.id}/autopilots`);
+  const row = page.getByRole('row').filter({ hasText: ap.title });
+  await withViewport(900, 800, async () => {
+    await until(async () => (await row.getByRole('cell').count()) === 3, '窄视口列表没有收成三列');
+    const last = row.getByRole('cell').first().locator('[data-last-run="failed"]');
+    await until(async () => /^失败 · \d{1,2}月\d{1,2}日 \d{2}:\d{2}$/.test((await last.innerText()).trim()),
+      '窄视口名称下没有写「失败 · 时间」');
+    await press(row.getByRole('cell').last());
+    await until(async () => (await hash()).endsWith(`/autopilots/${ap.id}`), '点这一行没有进到详情');
+
+    const h1 = page.getByRole('heading', { level: 1 });
+    for (const button of [page.getByRole('button', { name: '编辑', exact: true }),
+      page.getByRole('button', { name: '立即运行', exact: true }), h1.getByRole('button', { name: '最近一次运行失败', exact: true })]) {
+      await button.waitFor();
+      assert.equal((await button.innerText()).trim(), '', `窄窗口顶栏按钮还带文字：${await button.innerText()}`);
+    }
+    const title = h1.getByText(ap.title, { exact: true });
+    const fits = await title.evaluate((el) => {
+      const range = document.createRange();
+      range.setStart(el.firstChild, 0);
+      range.setEnd(el.firstChild, 12);
+      return range.getBoundingClientRect().width <= el.getBoundingClientRect().width + 1;
+    });
+    assert.ok(fits, '窄窗口标题露不出前 12 个字');
+
+    const history = page.getByRole('region', { name: '运行历史', exact: true });
+    const failedRow = history.locator('tr[data-run-status="failed"]').first();
+    await failedRow.waitFor();
+    assert.ok(!(await failedRow.innerText()).includes('运行被停止'), '窄窗口运行历史这一行直接写了原因');
+    await press(failedRow.getByRole('cell').first());
+    await seen(history.getByText('运行被停止').first(), '窄窗口点开这一行没有原因');
+  });
+
+  await withViewport(1400, 900, async () => {
+    await go(page, `#/team/${space.id}/autopilots`);
+    const last = row.locator('[data-last-run="failed"]');
+    await last.waitFor();
+    assert.equal(await last.getAttribute('title'), null, '「上次运行」还用系统 title');
+    await last.hover();
+    await seen(page.getByRole('tooltip').filter({ hasText: '运行被停止' }).first(), '「上次运行」悬停 1.5 秒内没有应用内提示', 1_500);
+
+    await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+    await press(page.getByRole('button', { name: '删除自动化', exact: true }));
+    const confirm = page.getByRole('alertdialog');
+    await confirm.waitFor();
+    const text = await confirm.innerText();
+    assert.ok(text.includes('会从自动化列表里移除') && !text.includes('运行历史会保留'), `删除确认文案不对：${text}`);
+    await press(confirm.getByRole('button', { name: '取消', exact: true }));
+    await confirm.waitFor({ state: 'detached' });
+  });
+});
+
+test(acc.case('D-395', '点「重试」这一行立即「运行中」，重试又失败后 toast 原因、标「连续 2 次运行失败」、列出各次尝试，时间跟着重试走'), { skip: !WEEKLY && '每周档' }, async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token: me.token, body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    token: me.token, body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
+    token: me.token,
+    body: { title: accName('ap'), description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee',
+      assignee_id: emp.id, execution_mode: 'create_issue', project_id: project.id },
+  });
+  cleanups.push(() => api('DELETE', `/team/v1/autopilots/${ap.id}`, { token: me.token }));
+  await api('POST', `/team/v1/autopilots/${ap.id}/trigger`, { token: me.token });
+  const failed = await until(async () => {
+    const [row] = await api('GET', `/team/v1/autopilots/${ap.id}/runs`, { token: me.token });
+    return row?.status === 'failed' && row;
+  }, '仓库拉不下来，自动化运行却一直没有失败', 300_000);
+  cleanups.push(async () => { // 重试出来的运行也停掉
+    for (const run of await api('GET', `/team/v1/issues/${failed.issue_id}/runs`, { token: me.token })) {
+      if (['deferred', 'queued', 'dispatched', 'running', 'waiting_local_directory'].includes(run.status)) {
+        await api('POST', `/team/v1/runs/${run.id}/cancel`, { token: me.token });
+      }
+    }
+  });
+
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  const h1 = page.getByRole('heading', { level: 1 });
+  const tag = h1.getByRole('button', { name: '最近一次运行失败', exact: true });
+  await tag.waitFor();
+  const history = page.getByRole('region', { name: '运行历史', exact: true });
+  const runRow = history.locator('tr[data-run-status]').first();
+  const toastSeen = page.getByText(/^重试又失败了：工作环境准备失败/).first()
+    .waitFor({ timeout: 300_000 }).then(() => true, () => false);
+  await press(runRow.getByRole('button', { name: '重试', exact: true }));
+  await until(async () => (await runRow.getAttribute('data-run-active')) === 'true' && (await runRow.innerText()).includes('运行中'),
+    '点了「重试」这一行没有立即变成「运行中」', 2_000);
+  assert.ok(await runRow.getByRole('button', { name: '运行中…', exact: true }).isDisabled(), '「运行中…」还能点');
+  assert.equal(await tag.count(), 0, '重试中标题行还挂着「最近一次运行失败」');
+
+  assert.ok(await toastSeen, '重试又失败了没有 toast「重试又失败了：工作环境准备失败」');
+  await until(async () => (await runRow.getAttribute('data-run-active')) === null
+    && (await runRow.getAttribute('data-run-status')) === 'failed', '重试失败后这一行没有回到「失败」', 30_000);
+  await seen(h1.getByRole('button', { name: '连续 2 次运行失败', exact: true }), '标题行没有写「连续 2 次运行失败」');
+  await press(runRow.getByRole('cell').first());
+  const items = history.getByRole('list', { name: '各次尝试', exact: true }).getByRole('listitem');
+  await until(async () => (await items.count()) === 2, '展开后没有列出两次尝试');
+  const second = (await items.nth(1).innerText()).trim();
+  assert.ok(second.startsWith('尝试 2 / 2') && second.includes('失败') && second.includes('工作环境准备失败'), `第二次尝试写的是：${second}`);
+
+  const [row] = await api('GET', `/team/v1/autopilots/${ap.id}/runs`, { token: me.token });
+  assert.equal(row.attempts.length, 2, '服务端没有记下两次尝试');
+  assert.ok(row.last_attempt_at === row.attempts[1].at && row.last_attempt_at > row.triggered_at, '运行历史的时间没有换成重试的时间');
+  const view = await api('GET', `/team/v1/autopilots/${ap.id}`, { token: me.token });
+  assert.equal(view.last_run_at, row.last_attempt_at, '列表「上次运行」不是重试那次的时间');
+});
+
+test(acc.case('D-396', '新建自动化弹窗右栏有「触发器 / 时间表 / 预览」小标题，滚动时小标题吸顶，「接下来」两列'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space } = await spaceWithEmployee(me.token);
+  await go(page, `#/team/${space.id}/autopilots`);
+  await page.getByText('还没有自动化', { exact: true }).waitFor();
+  await press(page.getByRole('button', { name: '新建自动化', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '新建自动化' });
+  const aside = dialog.locator('aside');
+  for (const title of ['触发器', '时间表']) {
+    await seen(aside.locator('[data-sticky-label]').filter({ hasText: title }), `右栏缺少「${title}」小标题`);
+  }
+  await seen(aside.getByText('预览', { exact: true }), '右栏缺少「预览」小标题');
+  const upcoming = dialog.getByLabel('接下来', { exact: true }).getByRole('listitem');
+  await until(async () => (await upcoming.count()) === 5, '「接下来」没有列出 5 个时间');
+
+  await aside.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await page.waitForTimeout(300);
+  const topIsLabel = await aside.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return Boolean(document.elementFromPoint(r.left + r.width / 2, r.top + 4)?.closest('[data-sticky-label]'));
+  });
+  assert.ok(topIsLabel, '右栏滚到底后栏顶贴着的不是小标题');
+
+  for (const item of await upcoming.all()) {
+    const parts = await item.evaluate((el) => [...el.children].map((c) => ({
+      text: c.textContent.trim(), top: Math.round(c.getBoundingClientRect().top), size: getComputedStyle(c).fontSize,
+    })));
+    assert.equal(parts.length, 2, `「接下来」这一行不是两列：${JSON.stringify(parts)}`);
+    assert.ok(/\d/.test(parts[0].text) && /后$/.test(parts[1].text), `「接下来」两列不对：${JSON.stringify(parts)}`);
+    assert.ok(!/(^|\D)0 小时/.test(parts[1].text), `相对时间还写「0 小时」：${parts[1].text}`);
+    assert.equal(parts[0].top, parts[1].top, '日期和相对时间不在同一行');
+    assert.equal(parts[0].size, parts[1].size, '日期和相对时间字号不一样');
+  }
+  await press(dialog.getByRole('button', { name: '关闭', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
 });

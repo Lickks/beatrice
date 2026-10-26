@@ -1,6 +1,7 @@
 // Team · 任务详情（桌面）：D-272 运行失败上浮（标题下红条、执行日志展开、执行记录只一个错误块、失败运行不算交付物）；
 // D-273 执行记录弹窗（状态胶囊、事件数、团队工具人话、只看工具）；D-274 长标题 / 多标签 / 长评论 / 评论框吸底；
-// D-275 @ 紧跟中文标点也弹候选、空 @ 列出最近看过的任务；D-294 标签增删记进动态；D-295 运行报错评论标成「运行报错」可重试。
+// D-275 @ 紧跟中文标点也弹候选、空 @ 列出最近看过的任务；D-294 标签增删记进动态；D-295 运行报错评论标成「运行报错」可重试；
+// D-397 同样的运行报错只留一条、标 ×N，原文收在「查看日志」里。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
@@ -340,4 +341,40 @@ test(acc.case('D-295', '运行失败留下的报错评论标成「运行报错�
   assert.ok((await card.innerText()).includes(emp.name), '报错评论不在数字员工名下');
   await press(card.getByRole('button', { name: '重试这次运行', exact: true }));
   await until(async () => (await runsOf(issue)).some((r) => r.id !== run.id), '点了重试没有新运行', 60_000);
+});
+
+test(acc.case('D-397', '同一个运行报错重试几次只留一条、标 ×N，报错原文收在「查看日志」里'), weekly, async () => {
+  const space = await createSpace();
+  const emp = await createEmployee(space);
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  const issue = await createIssue(space, { status: 'todo', project_id: project.id, assignee_type: 'employee', assignee_id: emp.id });
+  const run = await finishedRun(issue);
+  assert.equal(run.status, 'failed', `仓库拉不下来，运行却是 ${run.status}`);
+  await api('POST', `/team/v1/runs/${run.id}/retry`);
+  const again = await until(async () => {
+    const rerun = (await runsOf(issue)).find((r) => r.rerun_of_run_id === run.id);
+    return rerun && ['completed', 'failed', 'cancelled'].includes(rerun.status) && rerun;
+  }, '重试没有结束', 300_000);
+  assert.equal(again.status, 'failed', `重试的运行是 ${again.status}`);
+  const errors = await until(async () => {
+    const { entries } = await api('GET', `/team/v1/issues/${issue.id}/timeline`);
+    const rows = entries.filter((e) => e.type === 'comment' && e.comment_type === 'system');
+    return rows.length === 2 && rows;
+  }, '两次失败没有各留一条运行报错');
+  assert.equal(errors[0].content.trim(), errors[1].content.trim(), '两次报错内容不一样，这条用例的前提不成立');
+
+  await openIssue(space, issue);
+  const tags = page.locator('[data-system-comment]');
+  await tags.first().waitFor();
+  assert.equal(await tags.count(), 1, '同样的运行报错没有合并成一条');
+  const card = page.locator('[data-comment-id]').filter({ has: page.locator('[data-system-comment]') });
+  assert.equal((await card.locator('[data-repeat]').innerText()).trim(), '×2', '合并后的运行报错没有标「×2」');
+  await card.getByRole('button', { name: '重试这次运行', exact: true }).waitFor();
+  const firstLine = errors[1].content.trim().split('\n')[0];
+  assert.ok(!(await card.innerText()).includes(firstLine), '没点「查看日志」就露出了报错原文');
+  await press(card.getByRole('button', { name: '查看日志', exact: true }));
+  await card.getByText(firstLine, { exact: false }).first().waitFor();
 });
