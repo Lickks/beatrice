@@ -371,12 +371,13 @@ def test_tools_act_with_owner_permissions() -> None:
     assert (created_ev["actor_type"], created_ev["actor_id"]) == ("employee", emp["id"])
 
     alice_skill = e.skill(e.alice, "alice-skill", content="secret sauce")
-    assert e.tool(token, "skill_update", {"skill_id": "alice-skill", "content": "x"}).status_code == 403
-    assert e.tool(token, "skill_files_upsert", {"skill_id": alice_skill["id"], "path": "x.md",
+    assert e.tool(token, "skill_update", {"skill_id": "alice-skill", "expected_version": 1,
+                                          "content": "x"}).status_code == 403
+    assert e.tool(token, "skill_files_upsert", {"skill_id": alice_skill["id"], "expected_version": 1, "path": "x.md",
                                                 "content": "x"}).status_code == 403
-    assert e.tool(token, "skill_update", {"skill_id": "from-ai", "description": "d"}).json()["result"][
-        "description"] == "d"
-    e.tool(token, "skill_files_upsert", {"skill_id": "from-ai", "path": "b.md", "content": "B"})
+    assert e.tool(token, "skill_update", {"skill_id": "from-ai", "expected_version": 1,
+                                          "description": "d"}).json()["result"]["description"] == "d"
+    e.tool(token, "skill_files_upsert", {"skill_id": "from-ai", "expected_version": 2, "path": "b.md", "content": "B"})
     files = e.tool(token, "skill_files_list", {"skill_id": "from-ai"}).json()["result"]["files"]
     assert [(f["path"], "content" in f) for f in files] == [("a.md", False), ("b.md", False)]
     got = e.tool(token, "skill_get", {"skill_id": "alice-skill", "with_content": True}).json()["result"]
@@ -449,3 +450,116 @@ def test_disable_runtime_local_skill_per_employee() -> None:
     assert [(x["name"], x["disabled"]) for x in listed] == [("notes", True), ("todo", True)]
     assert e.ok("PUT", path, e.alice, {"name": "notes", "enabled": True}) == {"disabled_runtime_skills": ["todo"]}
     assert e.events(e.bob, "employee:updated")
+
+
+# ---------------------------------------------------------------------------
+# 第 29 项：版本史与恢复
+# ---------------------------------------------------------------------------
+
+
+def _versions(e: Env, skill_id: str, user: dict) -> list[dict]:
+    return e.ok("GET", f"/team/v1/skills/{skill_id}/versions", user)
+
+
+def test_every_save_is_a_version_and_restore_makes_a_new_one() -> None:
+    e = Env()
+    s = e.skill(e.bob, "review", content="v1 body", files=[{"path": "a.md", "content": "A"}])
+    assert s["version"] == 1
+    base = f"/team/v1/skills/{s['id']}"
+    assert e.ok("PUT", base, e.bob, {"content": "v2 body", "expected_version": 1})["version"] == 2
+    f = e.ok("PUT", f"{base}/files", e.carol, {"path": "b.md", "content": "B"})  # admin 也能改
+    assert f["version"] == 3
+    assert e.ok("DELETE", f"{base}/files/{f['id']}?expected_version=3", e.bob)["version"] == 4
+    assert e.ok("PUT", base, e.bob, {"content": "v2 body"})["version"] == 4  # 内容没变不出新版本
+
+    listed = _versions(e, s["id"], e.alice)  # 能看 skill 的成员都能看历史
+    assert [(v["version"], v["created_by_name"], v["restored_from_version"]) for v in listed] == [
+        (4, "Bob", None), (3, "Carol", None), (2, "Bob", None), (1, "Bob", None)]
+    assert (listed[0]["content_size"], listed[0]["file_count"], "content" in listed[0]) == (7, 1, False)
+    v1 = e.ok("GET", f"{base}/versions/1", e.alice)
+    assert (v1["content"], v1["files"], v1["name"]) == ("v1 body", [{"path": "a.md", "content": "A"}], "review")
+    assert e.req("GET", f"{base}/versions/99", e.alice).status_code == 404
+    assert e.req("GET", f"{base}/versions", e.h.add_user("dave")).status_code == 404
+
+    # 带旧的 expected_version：别人刚改过，回 409 和当前版本号
+    r = e.req("PUT", base, e.bob, {"content": "stale", "expected_version": 2})
+    assert r.status_code == 409 and r.json()["code"] == "skill_version_conflict"
+    assert r.json()["data"] == {"current_version": 4}
+    assert e.req("PUT", f"{base}/files", e.bob, {"path": "c.md", "content": "C", "expected_version": 1}).status_code == 409
+
+    alice_own = e.skill(e.alice, "alice-own")
+    assert e.req("POST", f"/team/v1/skills/{alice_own['id']}/versions/1/restore", e.bob).status_code == 403
+    restored = e.ok("POST", f"{base}/versions/1/restore", e.bob, {"expected_version": 4})
+    assert (restored["version"], restored["content"], [x["path"] for x in restored["files"]]) == (5, "v1 body", ["a.md"])
+    top = _versions(e, s["id"], e.bob)[0]
+    assert (top["version"], top["restored_from_version"], top["created_by_name"]) == (5, 1, "Bob")
+    assert e.events(e.alice, "skill:updated")[-1]["payload"]["skill"]["version"] == 5
+
+    e.ok("DELETE", base, e.bob)
+    with e.h.ctx.session() as session:
+        assert session.query(tm.TeamSkillVersion).filter_by(skill_id=s["id"]).count() == 0
+
+
+def test_legacy_skill_backfills_v1_once() -> None:
+    e = Env()
+    with e.h.ctx.session() as s:  # 第 29 项之前建的 skill：version 列默认 1、没有版本行
+        s.add(tm.TeamSkill(id="tsk_old", space_id=e.space, name="old", description="d", content="old body",
+                           config_json={}, created_by=e.bob["id"], created_at="2026-01-01T00:00:00Z",
+                           updated_at="2026-01-02T00:00:00Z"))
+        s.add(tm.TeamSkillFile(id="tskf_old", skill_id="tsk_old", path="x.md", content="X", created_at=iso(),
+                               updated_at=iso()))
+    assert e.ok("GET", "/team/v1/skills/tsk_old", e.bob)["version"] == 1
+    first = _versions(e, "tsk_old", e.bob)
+    assert first == _versions(e, "tsk_old", e.bob)  # 幂等
+    assert [(v["version"], v["created_by_type"], v["created_at"]) for v in first] == [
+        (1, "system", "2026-01-02T00:00:00Z")]
+
+    # 没先读历史就直接保存：补的 v1 是改前的内容
+    with e.h.ctx.session() as s:
+        s.add(tm.TeamSkill(id="tsk_old2", space_id=e.space, name="old2", content="before", config_json={},
+                           created_by=e.bob["id"], created_at=iso(), updated_at=iso()))
+    e.ok("PUT", "/team/v1/skills/tsk_old2", e.bob, {"content": "after", "expected_version": 1})
+    assert e.ok("GET", "/team/v1/skills/tsk_old2/versions/1", e.bob)["content"] == "before"
+    assert e.ok("GET", "/team/v1/skills/tsk_old2/versions/2", e.bob)["content"] == "after"
+
+
+def test_tools_must_pass_expected_version() -> None:
+    e = Env()
+    emp = e.employee(e.bob, "Eve")
+    token = e.token(emp["id"])
+    made = e.tool(token, "skill_create", {"name": "ai-skill", "content": "one"}).json()["result"]
+    assert made["version"] == 1
+    r = e.tool(token, "skill_update", {"skill_id": "ai-skill", "content": "two"})
+    assert r.status_code == 400 and r.json()["code"] == "INVALID_ARGS" and "expected_version" in r.text
+    assert e.tool(token, "skill_files_upsert", {"skill_id": "ai-skill", "path": "a.md",
+                                                "content": "A"}).status_code == 400
+    e.ok("PUT", f"/team/v1/skills/{made['id']}", e.bob, {"content": "human"})  # 人先改了 → v2
+    r = e.tool(token, "skill_update", {"skill_id": "ai-skill", "expected_version": 1, "content": "two"})
+    assert r.status_code == 409 and r.json()["code"] == "skill_version_conflict"
+    assert r.json()["data"] == {"current_version": 2}
+    got = e.tool(token, "skill_get", {"skill_id": "ai-skill"}).json()["result"]
+    assert got["version"] == 2
+    assert e.tool(token, "skill_update", {"skill_id": "ai-skill", "expected_version": 2,
+                                          "content": "two"}).json()["result"]["version"] == 3
+    assert e.tool(token, "skill_files_upsert", {"skill_id": "ai-skill", "expected_version": 3, "path": "a.md",
+                                                "content": "A"}).json()["result"]["version"] == 4
+    listed = _versions(e, made["id"], e.alice)
+    assert [(v["version"], v["created_by_type"], v["created_by_name"]) for v in listed] == [
+        (4, "employee", "Eve"), (3, "employee", "Eve"), (2, "member", "Bob"), (1, "employee", "Eve")]
+    assert listed[0]["run_id"] and listed[0]["run_id"] == listed[3]["run_id"]
+
+
+def test_run_records_skill_versions_used() -> None:
+    e = Env()
+    emp = e.employee(e.bob, "Eve")
+    s = e.skill(e.bob, "lint", content="x")
+    e.ok("PUT", f"/team/v1/skills/{s['id']}", e.bob, {"content": "y"})
+    e.ok("POST", f"/team/v1/employees/{emp['id']}/skills/add", e.bob, {"skill_ids": [s["id"]]})
+    issue = e.ok("POST", f"/team/v1/spaces/{e.space}/issues", e.bob,
+                 {"title": "T", "assignee_type": "employee", "assignee_id": emp["id"]})
+    r = e.h.client.post("/team/node/v1/poll", json={"runs": [], "wait_sec": 0}, headers=e.h.default_node["headers"])
+    runs = [c["run"] for c in r.json()["result"]["commands"] if c["type"] == "run"]
+    assert len(runs) == 1 and runs[0]["issue_id"] == issue["id"]
+    assert [(x["skill_id"], x["version"]) for x in runs[0]["skills"]] == [(s["id"], 2)]
+    run = e.ok("GET", f"/team/v1/runs/{runs[0]['run_id']}", e.bob)
+    assert run["skill_versions"] == {s["id"]: 2}

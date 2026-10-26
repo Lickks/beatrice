@@ -16,6 +16,10 @@
 - ``GET|PUT|DELETE /team/v1/skills/{id}``                    详情（带正文、文件、挂载的数字员工）/ 改 / 删（创建者、空间 owner/admin）
 - ``POST   /team/v1/skills/{id}/refresh``                    从来源更新（GitHub / Skills.sh / ClawHub 导入的）
 - ``GET    /team/v1/skills/{id}/files``、``PUT .../files`` ``{path, content}``、``DELETE .../files/{file_id}``
+- ``GET    /team/v1/skills/{id}/versions``、``GET .../versions/{v}``、``POST .../versions/{v}/restore``  版本史（第 29 项，
+  照 Paperclip company_skill_versions）：每次保存（人、工具、导入、从来源更新、文件增删改）存一份完整快照（正文 + 全部文件
+  + config），``version += 1``；恢复 = 把 v 的内容存成新版本。改内容的写接口可带 ``expected_version``（工具必带），
+  对不上回 409 ``skill_version_conflict``
 - ``GET|PUT /team/v1/employees/{id}/skills``、``POST .../skills/add``、``PUT .../skills/{skill_id}/enabled``、
   ``DELETE .../skills/{skill_id}``                            挂载（能管这个数字员工的人）；从下一次运行生效
 
@@ -46,6 +50,7 @@ from awb_cp.team.blobs import blob_path
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
+    ACTOR_SYSTEM,
     ROLE_ADMIN,
     ROLE_OWNER,
     RunIdentity,
@@ -537,6 +542,7 @@ def skill_view(
         "created_by_name": display_name(session, row.created_by),
         "created_at": row.created_at,
         "updated_at": row.updated_at,
+        "version": int(row.version or 1),
         "employee_count": len(links),
         "labels": labels if labels is not None else _labels(session, [row.id]).get(row.id, []),
     }
@@ -556,6 +562,103 @@ def skill_view(
 def _publish(session: Session, event_type: str, row: tm.TeamSkill, actor_type: str, actor_id: str) -> None:
     payload = {"skill": skill_view(session, row)} if event_type != "skill:deleted" else {"skill_id": row.id}
     publish(session, event_type, payload, space_id=row.space_id, actor_type=actor_type, actor_id=actor_id)
+
+
+# ---------------------------------------------------------------------------
+# 版本史（第 29 项）
+# ---------------------------------------------------------------------------
+
+
+def _latest_version(session: Session, skill_id: str) -> tm.TeamSkillVersion | None:
+    return session.scalar(select(tm.TeamSkillVersion).where(tm.TeamSkillVersion.skill_id == skill_id)
+                          .order_by(tm.TeamSkillVersion.version.desc()).limit(1))
+
+
+def _snapshot(session: Session, row: tm.TeamSkill) -> dict[str, Any]:
+    return {"name": row.name, "description": row.description, "content": row.content,
+            "files_json": [{"path": f.path, "content": f.content} for f in _files(session, row.id)],
+            "config_json": row.config_json or {}}
+
+
+def ensure_history(session: Session, row: tm.TeamSkill) -> None:
+    """第 29 项之前建的 skill 没有版本行：把当前内容补成第 ``row.version`` 版（system，时间取最后修改），幂等。
+
+    必须在改内容之前调，补的才是改前的样子。
+    """
+    if _latest_version(session, row.id) is not None:
+        return
+    session.add(tm.TeamSkillVersion(id=new_id("tskv"), skill_id=row.id, space_id=row.space_id,
+                                    version=int(row.version or 1), **_snapshot(session, row),
+                                    created_by_type=ACTOR_SYSTEM, created_by_id="", created_at=row.updated_at))
+    session.flush()
+
+
+def check_version(row: tm.TeamSkill, expected: Any) -> None:
+    """带了 ``expected_version`` 就要等于当前版本：防两人（或人和数字员工）同时改、后存的盖掉先存的。"""
+    if expected is None:
+        return
+    if not isinstance(expected, int) or isinstance(expected, bool):
+        raise TeamError("expected_version must be an integer", "team_skill_invalid")
+    current = int(row.version or 1)
+    if expected != current:
+        raise TeamConflict(f"this skill was changed by someone else and is now version {current}; reload it, "
+                           "re-apply your change and pass the new expected_version", "skill_version_conflict",
+                           data={"current_version": current})
+
+
+def _save_version(session: Session, row: tm.TeamSkill, *, actor_type: str, actor_id: str, run_id: str | None = None,
+                  restored_from: int | None = None) -> None:
+    """改完内容后调：存一份完整快照、``version += 1``。内容和上一版一模一样的保存不出新版本（恢复除外）。"""
+    session.flush()
+    snap = _snapshot(session, row)
+    latest = _latest_version(session, row.id)
+    if latest is not None and restored_from is None and all(getattr(latest, k) == v for k, v in snap.items()):
+        return
+    # ponytail: 同一 skill 两个保存同时提交时撞唯一键报错（不会丢数据）；真要并发保存再改成行锁
+    row.version = (latest.version if latest is not None else 0) + 1
+    session.add(tm.TeamSkillVersion(id=new_id("tskv"), skill_id=row.id, space_id=row.space_id, version=row.version,
+                                    **snap, created_by_type=actor_type, created_by_id=actor_id or "", run_id=run_id,
+                                    restored_from_version=restored_from, created_at=iso()))
+    session.flush()
+
+
+def _actor_name(session: Session, actor_type: str, actor_id: str) -> str:
+    if actor_type == ACTOR_EMPLOYEE:
+        emp = session.get(tm.TeamEmployee, actor_id)
+        return emp.name if emp is not None else ""
+    return display_name(session, actor_id)
+
+
+def version_view(session: Session, v: tm.TeamSkillVersion, *, detail: bool = False) -> dict[str, Any]:
+    view: dict[str, Any] = {
+        "skill_id": v.skill_id, "version": v.version, "name": v.name,
+        "created_by_type": v.created_by_type, "created_by_id": v.created_by_id,
+        "created_by_name": _actor_name(session, v.created_by_type, v.created_by_id),
+        "run_id": v.run_id, "restored_from_version": v.restored_from_version, "created_at": v.created_at,
+        "content_size": len((v.content or "").encode("utf-8")), "file_count": len(v.files_json or []),
+    }
+    if detail:
+        view.update(description=v.description, content=v.content, files=list(v.files_json or []),
+                    config=v.config_json or {})
+    return view
+
+
+def _version(session: Session, row: tm.TeamSkill, version: int) -> tm.TeamSkillVersion:
+    ensure_history(session, row)
+    v = session.scalar(select(tm.TeamSkillVersion).where(tm.TeamSkillVersion.skill_id == row.id,
+                                                         tm.TeamSkillVersion.version == version))
+    if v is None:
+        raise TeamNotFound("skill version not found", "team_skill_version_not_found")
+    return v
+
+
+def restore_version(session: Session, row: tm.TeamSkill, version: int, *, actor_type: str, actor_id: str,
+                    expected_version: Any = None) -> None:
+    v = _version(session, row, version)
+    update_skill(session, row, {"name": v.name, "description": v.description, "content": v.content,
+                                "config": v.config_json or {}, "files": list(v.files_json or []),
+                                "expected_version": expected_version},
+                 actor_type=actor_type, actor_id=actor_id, restored_from=v.version)
 
 
 # ---------------------------------------------------------------------------
@@ -619,24 +722,27 @@ def _replace_files(session: Session, skill_id: str, files: dict[str, str]) -> No
 def create_skill(
     session: Session, *, space_id: str, creator_id: str, name: str, description: str = "", content: str = "",
     files: dict[str, str] | None = None, config: dict[str, Any] | None = None,
-    actor_type: str = ACTOR_MEMBER, actor_id: str = "",
+    actor_type: str = ACTOR_MEMBER, actor_id: str = "", run_id: str | None = None,
 ) -> tm.TeamSkill:
     name = _text(name, "name", MAX_NAME, required=True)
     if (existing := _name_free(session, space_id, name)) is not None:
         raise _taken(existing, creator_id)
     now = iso()
     row = tm.TeamSkill(id=new_id("tskill"), space_id=space_id, name=name, description=_text(description, "description"),
-                       content=_text(content, "content"), config_json=config or {}, created_by=creator_id,
+                       content=_text(content, "content"), config_json=config or {}, version=1, created_by=creator_id,
                        created_at=now, updated_at=now)
     session.add(row)
     _replace_files(session, row.id, files or {})
-    session.flush()
+    _save_version(session, row, actor_type=actor_type, actor_id=actor_id or creator_id, run_id=run_id)
     _publish(session, "skill:created", row, actor_type, actor_id or creator_id)
     return row
 
 
-def update_skill(session: Session, row: tm.TeamSkill, body: dict[str, Any], *, actor_type: str, actor_id: str) -> None:
-    """``name`` / ``description`` / ``content`` / ``config`` 给哪个改哪个；``files`` 给了就整体替换。"""
+def update_skill(session: Session, row: tm.TeamSkill, body: dict[str, Any], *, actor_type: str, actor_id: str,
+                 run_id: str | None = None, restored_from: int | None = None) -> None:
+    """``name`` / ``description`` / ``content`` / ``config`` 给哪个改哪个；``files`` 给了就整体替换。存成新版本。"""
+    ensure_history(session, row)
+    check_version(row, body.get("expected_version"))
     if "name" in body:
         name = _text(body["name"], "name", MAX_NAME, required=True)
         if (existing := _name_free(session, row.space_id, name, exclude=row.id)) is not None:
@@ -653,12 +759,14 @@ def update_skill(session: Session, row: tm.TeamSkill, body: dict[str, Any], *, a
     if body.get("files") is not None:
         _replace_files(session, row.id, _file_list(body["files"]))
     row.updated_at = iso()
-    session.flush()
+    _save_version(session, row, actor_type=actor_type, actor_id=actor_id, run_id=run_id, restored_from=restored_from)
     _publish(session, "skill:updated", row, actor_type, actor_id)
 
 
 def upsert_file(session: Session, row: tm.TeamSkill, path: Any, content: Any, *, actor_type: str,
-                actor_id: str) -> tm.TeamSkillFile:
+                actor_id: str, expected_version: Any = None, run_id: str | None = None) -> tm.TeamSkillFile:
+    ensure_history(session, row)
+    check_version(row, expected_version)
     clean = clean_path(path)
     if clean is None:
         raise TeamError(f"invalid file path: {path}", "team_skill_file_path_invalid")
@@ -678,9 +786,22 @@ def upsert_file(session: Session, row: tm.TeamSkill, path: Any, content: Any, *,
     else:
         f.content, f.updated_at = text, now
     row.updated_at = now
-    session.flush()
+    _save_version(session, row, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
     _publish(session, "skill:updated", row, actor_type, actor_id)
     return f
+
+
+def delete_file(session: Session, row: tm.TeamSkill, file_id: str, *, actor_type: str, actor_id: str,
+                expected_version: Any = None) -> None:
+    ensure_history(session, row)
+    check_version(row, expected_version)
+    f = session.get(tm.TeamSkillFile, file_id)
+    if f is None or f.skill_id != row.id:
+        raise TeamNotFound("file not found", "team_skill_file_not_found")
+    session.delete(f)
+    row.updated_at = iso()
+    _save_version(session, row, actor_type=actor_type, actor_id=actor_id)
+    _publish(session, "skill:updated", row, actor_type, actor_id)
 
 
 def _overwrite(session: Session, row: tm.TeamSkill, bundle: Bundle, *, rename: bool, actor_type: str,
@@ -736,6 +857,7 @@ def delete_skill(session: Session, row: tm.TeamSkill, *, actor_type: str, actor_
     session.execute(delete(tm.TeamEmployeeSkill).where(tm.TeamEmployeeSkill.skill_id == row.id))
     session.execute(delete(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == row.id))
     session.execute(delete(tm.TeamSkillLabel).where(tm.TeamSkillLabel.skill_id == row.id))
+    session.execute(delete(tm.TeamSkillVersion).where(tm.TeamSkillVersion.skill_id == row.id))
     _publish(session, "skill:deleted", row, actor_type, actor_id)
     session.delete(row)
     session.flush()
@@ -1026,21 +1148,43 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def put_file(skill_id: str, body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, skill_id, user["id"])
-            return ok(file_view(upsert_file(session, row, body.get("path"), body.get("content"),
-                                            actor_type=ACTOR_MEMBER, actor_id=user["id"])))
+            view = file_view(upsert_file(session, row, body.get("path"), body.get("content"), actor_type=ACTOR_MEMBER,
+                                         actor_id=user["id"], expected_version=body.get("expected_version")))
+            return ok({**view, "version": row.version})
 
     @router.delete("/v1/skills/{skill_id}/files/{file_id}")
-    def del_file(skill_id: str, file_id: str, user: dict = Depends(current_user)):
+    def del_file(skill_id: str, file_id: str, expected_version: int | None = None, user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, skill_id, user["id"])
-            f = session.get(tm.TeamSkillFile, file_id)
-            if f is None or f.skill_id != row.id:
-                raise TeamNotFound("file not found", "team_skill_file_not_found")
-            session.delete(f)
-            row.updated_at = iso()
-            session.flush()
-            _publish(session, "skill:updated", row, ACTOR_MEMBER, user["id"])
-            return ok({"deleted": file_id})
+            delete_file(session, row, file_id, actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                        expected_version=expected_version)
+            return ok({"deleted": file_id, "version": row.version})
+
+    # ------------------------------------------------------------------ 版本史
+
+    @router.get("/v1/skills/{skill_id}/versions")
+    def list_versions(skill_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _get(session, skill_id, user["id"])
+            ensure_history(session, row)
+            rows = session.scalars(select(tm.TeamSkillVersion).where(tm.TeamSkillVersion.skill_id == row.id)
+                                   .order_by(tm.TeamSkillVersion.version.desc()))
+            return ok([version_view(session, v) for v in rows])
+
+    @router.get("/v1/skills/{skill_id}/versions/{version}")
+    def get_version(skill_id: str, version: int, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _get(session, skill_id, user["id"])
+            return ok(version_view(session, _version(session, row, version), detail=True))
+
+    @router.post("/v1/skills/{skill_id}/versions/{version}/restore")
+    def restore(skill_id: str, version: int, body: dict[str, Any] = Body(default_factory=dict),
+                user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _managed(session, skill_id, user["id"])
+            restore_version(session, row, version, actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                            expected_version=body.get("expected_version"))
+            return ok(skill_view(session, row, user["id"], detail=True))
 
     # ------------------------------------------------------------------ 挂载
 
@@ -1105,6 +1249,9 @@ def _register_tools(ctx: TeamContext) -> None:
     skill_ref = _p("string", "Skill id or name")
     files_prop = _p("array", "Supporting files [{path, content}] (SKILL.md is reserved: use content)",
                     items={"type": "object"})
+    expected_prop = _p("integer", "The skill's current version (from skill_get / skill_list); if someone changed it "
+                       "since, the call fails with skill_version_conflict and current_version — re-read and retry",
+                       minimum=1)
 
     def tool(name: str, category: str, description: str, props: dict[str, Any], required: tuple[str, ...] = ()):
         schema: dict[str, Any] = {"type": "object", "properties": props, "additionalProperties": False}
@@ -1162,17 +1309,19 @@ def _register_tools(ctx: TeamContext) -> None:
     def skill_create(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         row = create_skill(session, space_id=ident.space_id, creator_id=owner(session, ident), name=args["name"],
                            description=args.get("description"), content=args.get("content"),
-                           files=_file_list(args.get("files")), actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id)
+                           files=_file_list(args.get("files")), actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id,
+                           run_id=ident.run_id)
         return full(session, row, True)
 
     @tool("skill_update", "skill", "Change a skill's name / description / SKILL.md; files replaces every supporting "
-          "file. Creator or team-space owner/admin only (multica skill update).",
-          {"skill_id": skill_ref, "name": _p("string", "New name"), "description": _p("string", "New description"),
-           "content": _p("string", "New SKILL.md body"), "files": files_prop}, ("skill_id",))
+          "file. Saved as a new version. Creator or team-space owner/admin only (multica skill update).",
+          {"skill_id": skill_ref, "expected_version": expected_prop, "name": _p("string", "New name"),
+           "description": _p("string", "New description"), "content": _p("string", "New SKILL.md body"),
+           "files": files_prop}, ("skill_id", "expected_version"))
     def skill_update(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         row = manageable(session, ident, args["skill_id"])
         update_skill(session, row, {k: v for k, v in args.items() if k != "skill_id"}, actor_type=ACTOR_EMPLOYEE,
-                     actor_id=ident.employee_id)
+                     actor_id=ident.employee_id, run_id=ident.run_id)
         return full(session, row, True)
 
     @tool("skill_files_list", "skill", "Supporting files of a skill (multica skill files list).",
@@ -1181,13 +1330,17 @@ def _register_tools(ctx: TeamContext) -> None:
         row = skill_of(session, ident, args["skill_id"])
         return {"files": [file_view(f, with_content=bool(args.get("with_content"))) for f in _files(session, row.id)]}
 
-    @tool("skill_files_upsert", "skill", "Create or replace one supporting file (multica skill files upsert).",
-          {"skill_id": skill_ref, "path": _p("string", "Relative path inside the skill, e.g. templates/report.md"),
-           "content": _p("string", "File content")}, ("skill_id", "path", "content"))
+    @tool("skill_files_upsert", "skill", "Create or replace one supporting file; saved as a new skill version "
+          "(multica skill files upsert).",
+          {"skill_id": skill_ref, "expected_version": expected_prop,
+           "path": _p("string", "Relative path inside the skill, e.g. templates/report.md"),
+           "content": _p("string", "File content")}, ("skill_id", "expected_version", "path", "content"))
     def skill_files_upsert(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
         row = manageable(session, ident, args["skill_id"])
-        return file_view(upsert_file(session, row, args["path"], args["content"], actor_type=ACTOR_EMPLOYEE,
-                                     actor_id=ident.employee_id))
+        view = file_view(upsert_file(session, row, args["path"], args["content"], actor_type=ACTOR_EMPLOYEE,
+                                     actor_id=ident.employee_id, expected_version=args["expected_version"],
+                                     run_id=ident.run_id))
+        return {**view, "version": row.version}
 
     def mount_tool(replace: bool) -> Callable[..., Any]:
         def handler(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
