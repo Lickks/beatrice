@@ -1,6 +1,6 @@
 /**
  * 对话窗（照 Multica chat-window）：头部一行「标题 · 数字员工 ···」（员工描述在 tooltip 里）→ 消息列表（回复上方「已工作 Ns ›」就地展开步骤、
- * 回复下方「回复用时 Ns」+ 复制；运行中是工作组实时预览 + 阶段 +「查看详情」，用户没往上翻就一直贴底）→ 排在后面的消息
+ * 回复下方「回复用时 Ns」+ 复制；运行中是工作组实时预览 + 阶段（「查看详情」跑完后在「已工作」里），用户没往上翻就一直贴底）→ 排在后面的消息
  * → 输入框（ChatComposer：附件、项目上下文、发送 / 停止；不能发送的原因写在占位里）。发送时输入框立刻清空、先放上自己的气泡。
  * 还没发过消息时照 Solo 新会话：头像和说明、居中的输入框、下面一列开场建议，点了只填进输入框。
  * 停止一轮还没产出内容的运行，那条消息回到输入框（Multica draft restore）。
@@ -557,7 +557,6 @@ export function ChatWindow({
                   runMessages={runMessages}
                   name={name}
                   avatar={avatar}
-                  onDetails={() => openDetails(pending.run_id!)}
                 />
               )}
             </div>

@@ -43,13 +43,12 @@
     "copied": "Copied"
   },
   "status": {
-    "label": "Run status",
-    "details": "View details"
+    "label": "Run status"
   },
   "steps": {
     "loading": "Loading steps…",
     "none": "No intermediate steps in this turn",
-    "full": "Full run log"
+    "details": "View details"
   },
   "stage": {
     "retrying": "Retrying",

@@ -472,6 +472,7 @@ describe('ChatPage', () => {
     const line = status.querySelector('[data-stage]')?.parentElement as HTMLElement;
     expect(line.className).toContain('text-14'); // 和 Solo 工作组标题一样大，不再是 13px 灰字
     expect(line.querySelector('.animate-spinner')).toBeTruthy(); // 转圈一直在
+    expect(line.querySelector('button')).toBeNull(); // 运行中状态行不放「查看详情」
   });
 
   it('the waited seconds start from now when the server clock runs ahead', async () => {
@@ -527,7 +528,7 @@ describe('ChatPage', () => {
     const reply = container.querySelector('[data-role="assistant"]') as HTMLElement;
     fireEvent.click(within(reply).getAllByRole('button', { expanded: false })[0]); // 「已工作」在失败卡片上面
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/runs/r1/messages?after=0'));
-    expect(await within(reply).findByText('steps.full')).toBeTruthy();
+    expect(await within(reply).findByText('steps.details')).toBeTruthy(); // 跑完了才有「查看详情」
     expect(reply.textContent).not.toContain('upstream overloaded'); // 展开区只列步骤，报错不重复
     fireEvent.click(within(card).getByRole('button', { name: 'retry' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r1/retry'));
