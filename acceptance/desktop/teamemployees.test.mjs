@@ -456,7 +456,7 @@ test(acc.case('D-333', '新建时头像一开始就定好，Skills 能直接勾'
   await seen(picked, '头像一栏没有选中的图标');
   assert.equal(await picked.count(), 1, '头像一栏选中的不止一个');
   const icon = await picked.getAttribute('aria-label');
-  await page.getByRole('group', { name: 'Skills', exact: true }).getByRole('switch', { name: new RegExp(skill.name) }).check();
+  await page.getByRole('group', { name: '技能', exact: true }).getByRole('switch', { name: new RegExp(skill.name) }).check();
   await page.getByLabel('名称', { exact: true }).fill(name);
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
@@ -465,8 +465,8 @@ test(acc.case('D-333', '新建时头像一开始就定好，Skills 能直接勾'
   assert.equal(emp.avatar, `icon:${icon}`, '建好后的头像不是表单里选中的那个');
   assert.deepEqual(emp.skills.map((s) => s.id), [skill.id], '建好后没有挂上勾选的 skill');
 
-  await press(page.getByRole('tab', { name: 'Skills 与 MCP', exact: true }));
-  await seen(page.getByRole('region', { name: '团队空间 Skill', exact: true }).getByText(skill.name, { exact: true }), '详情 Skills 页签没有这个 skill');
+  await press(page.getByRole('tab', { name: '技能与 MCP', exact: true }));
+  await seen(page.getByRole('region', { name: '团队空间技能', exact: true }).getByText(skill.name, { exact: true }), '详情 Skills 页签没有这个 skill');
 });
 
 test(acc.case('D-334', '详情标题区写状态、引擎和模型、谁能用、所有者，属性栏不重复'), async () => {
@@ -611,7 +611,7 @@ test(acc.case('D-344', '设置页签整页一个吸底保存，谁能用一起�
   assert.equal(saved.name, name, '名称没有保存到服务端');
   assert.equal(saved.access, 'space', '谁能用没有一起保存到服务端');
 
-  await press(page.getByRole('tab', { name: 'Skills 与 MCP', exact: true }));
+  await press(page.getByRole('tab', { name: '技能与 MCP', exact: true }));
   const mcp = page.getByRole('region', { name: 'MCP 配置', exact: true });
   await mcp.getByRole('textbox', { name: 'MCP 配置', exact: true }).fill('{"mcpServers":{}}');
   await press(mcp.getByRole('button', { name: '保存', exact: true }));

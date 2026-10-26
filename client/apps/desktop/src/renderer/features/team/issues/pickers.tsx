@@ -252,7 +252,7 @@ export interface HandoffChoice {
 /**
  * 状态菜单跟随任务所在项目的工作流（照 Multica status-picker）：命名工作流只列它的列、按工作流顺序，
  * 右侧写进入后交给谁；Default 照状态库分类。给了 `issue` 时，选中会交接的状态先弹交接确认，
- * 确认后 onChange 带上 `handoff`（调用方据此带 stop_previous_assignee_runs、不再弹「开始 / 暂不开始」）。
+ * 确认后 onChange 带上 `handoff`（调用方据此带 stop_previous_assignee_runs、不再弹「确认指派 / 暂不开始」）。
  */
 export function StatusPicker({
   value,

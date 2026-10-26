@@ -46,7 +46,7 @@
     "visibilityHint": "團隊操作會出現在團隊空間每個成員的任務側欄裡。",
     "visibilityMemberHint": "只有 owner 和 admin 能創建團隊操作。",
     "executor": "執行者",
-    "executorPublicHint": "團隊操作必須選所有成員都能調用的數字員工（小隊看 leader）。",
+    "executorPublicHint": "團隊操作必須選所有成員都能調用的數字員工（小隊看隊長）。",
     "target": "目標",
     "targetPlaceholder": "請選擇…",
     "noTargets": "沒有可選的目標",

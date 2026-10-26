@@ -112,7 +112,9 @@
     "removeSubscriber": "Remove subscriber {{name}}",
     "discardTitle": "Discard unsaved changes?",
     "discardDescription": "The name, runbook and settings you entered won't be saved.",
-    "discardConfirm": "Discard"
+    "discardConfirm": "Discard",
+    "discardCreateTitle": "Discard this autopilot?",
+    "keepEditing": "Keep editing"
   },
   "common": {
     "cancel": "Cancel",
@@ -308,6 +310,9 @@
     "retrySucceeded": "Retry succeeded",
     "retryFailedAgain": "Retry failed again: {{reason}}",
     "failedInARow": "Failed {{count}} times in a row",
+    "cloneFailed": "repository clone failed",
+    "reasonWithCause": "{{reason}} ({{cause}})",
+    "failedShort": "Failed {{count}}×",
     "noProject": "연결 안 됨",
     "fix": {
       "repo": "프로젝트에서 저장소 주소 수정",

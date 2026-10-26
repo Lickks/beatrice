@@ -1,12 +1,14 @@
 /**
  * 自动化详情（照 Multica autopilot-detail-page）：标题行「自动化 › 名称」+ 启用开关 + 带颜色的状态（启用绿、已暂停黄），
  * 上次运行失败时再挂黄色「最近一次运行失败」（重试后又失败写「连续 N 次运行失败」），点了滚到运行历史并展开那一行；
- * 右侧描边「编辑」和深色「立即运行」。窄窗口（< 1100）两个按钮和失败标签只留图标（名字在 aria-label 和悬停提示里），宽度让给标题。
+ * 右侧描边「编辑」和深色「立即运行」。窄窗口（< 1100）「编辑」只留图标、失败标签缩成「失败 N 次」（全称在 aria-label 和
+ * 悬停提示里），宽度让给标题；「立即运行」照 Multica 一直带文字。
  * 下面每个分区都是「13px 加粗标题 + 和触发器同款的卡片」：属性（两列，数字员工代建的写「X（代 Y 创建）」；执行者、关联项目
  * 可点，去数字员工 / 小队、项目详情，没关联写「未关联」）、
  * Runbook（标题字号封顶）、触发器、运行历史（空时卡片里一行灰字；时间取最近一次尝试；原因用任务页同一套失败文案、
  * 原始报错在悬停里，窄窗口任务列单行、原因只在展开行里；失败行最右是「重试」（任务页同一个重试接口，只有创建任务的有）
- * 和「查看任务」，点「重试」这一行立即变成蓝色转圈「运行中」、按钮变成禁用的「运行中…」，结束后按结果更新并 toast；
+ * 和「查看任务」，点「重试」这一行立即变成蓝色转圈「运行中」、按钮变成禁用的「运行中…」，结束后按结果更新并 toast
+ * （又失败写原因，认得出是克隆仓库出错的写「工作环境准备失败（克隆仓库失败）」）；
  * 点这一行展开中文结论 + 建议，英文原始输出收在「错误详情」里，重试过的再列出「尝试 i / n」（状态和行上同一套：失败红点、
  * 进行中蓝色转圈「运行中」）；工作环境准备失败（多半是克隆仓库失败）时结论卡和重试又失败的 toast 带修复入口：关联了项目
  * 「去项目改仓库地址」（打开项目详情 `?fix=repo`），没关联「去关联项目」（打开编辑、展开「关联项目」）；
@@ -42,6 +44,7 @@ import {
   FIELD_LABEL,
   formatShortDateTime,
   GROUP_TITLE,
+  isCloneFailure,
   RUN_DOT,
   STATUS_TEXT,
   type Autopilot,
@@ -197,9 +200,14 @@ export function AutopilotDetailPage() {
       else {
         const fix = ap && repoFix(ap, r.failure_code);
         const projectId = ap?.project_id ?? null;
-        toast.error(t('detail.retryFailedAgain', { reason: r.failure_code
+        const label = r.failure_code
           ? tRuns(`failure.${r.failure_code}`, { defaultValue: r.failure_code })
-          : failureText(t, tRuns, null, r.failure_reason) }), fix ? {
+          : failureText(t, tRuns, null, r.failure_reason);
+        // 认得出是克隆仓库出的错就写明：「工作环境准备失败（克隆仓库失败）」
+        const reason = isCloneFailure(r.failure_code, r.attempts?.at(-1)?.failure_reason ?? r.failure_reason)
+          ? t('detail.reasonWithCause', { reason: label, cause: t('detail.cloneFailed') })
+          : label;
+        toast.error(t('detail.retryFailedAgain', { reason }), fix ? {
           duration: 8000, action: { label: t(`detail.fix.${fix}`), onClick: () => openFix(fix, projectId) },
         } : undefined);
       }
@@ -276,6 +284,7 @@ export function AutopilotDetailPage() {
   const pendingRetry = Object.keys(retrying).length > 0;
   const streak = failureStreak(history);
   const failedLabel = streak >= 2 ? t('detail.failedInARow', { count: streak }) : t('detail.lastRunFailed');
+  const failedShort = t('detail.failedShort', { count: Math.max(streak, 1) });
   const retry = async (r: AutopilotRun) => {
     // attempts 没带回来（旧控制面）就不追结果，只发重试
     if (r.attempts) setRetrying((m) => ({ ...m, [r.id]: { at: new Date().toISOString(), attempts: r.attempts!.length } }));
@@ -333,8 +342,8 @@ export function AutopilotDetailPage() {
               <button type="button" style={WINDOW_NO_DRAG_STYLE} onClick={showLatestFailure}
                 aria-label={narrow ? failedLabel : undefined}
                 className={cn('inline-flex shrink-0 items-center gap-1 rounded-full py-0.5 text-12 font-medium text-[var(--warning-accent)] hover:brightness-95',
-                  'bg-[color-mix(in_srgb,var(--warning-accent)_16%,transparent)]', narrow ? 'px-1.5' : 'px-2')}>
-                <AlertTriangle size={12} />{!narrow && failedLabel}
+                  'bg-[color-mix(in_srgb,var(--warning-accent)_16%,transparent)] px-2')}>
+                <AlertTriangle size={12} />{narrow ? failedShort : failedLabel}
               </button>
             </Tip>
           )}
@@ -349,12 +358,9 @@ export function AutopilotDetailPage() {
               <Pencil className="h-3.5 w-3.5" />{!narrow && t('detail.edit')}
             </Button>
           </Tip>
-          <Tip text={narrow ? t('detail.runNow') : null}>
-            <Button size="md" variant="cta" compact disabled={busy || ap.status !== 'active'} onClick={() => void runNow()}
-              aria-label={narrow ? t('detail.runNow') : undefined}>
-              <Play className="h-3.5 w-3.5" />{!narrow && t('detail.runNow')}
-            </Button>
-          </Tip>
+          <Button size="md" variant="cta" compact disabled={busy || ap.status !== 'active'} onClick={() => void runNow()}>
+            <Play className="h-3.5 w-3.5" />{t('detail.runNow')}
+          </Button>
         </>
       ) : undefined}
     >

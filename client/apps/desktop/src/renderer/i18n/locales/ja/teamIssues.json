@@ -78,7 +78,11 @@
     "close": "Close"
   },
   "runConfirm": {
-    "start": "Start",
+    "confirmAssign": "Confirm assignment",
+    "confirmPromote": "Move and start",
+    "createWillStart": "{{name}} will start working right after creation.",
+    "createWillStartSquad": "{{name}}'s leader will review it and start assigning work right after creation.",
+    "createParked": "Assigned — won't start working in {{status}}.",
     "suppress": "Not now",
     "titleAssign": "Confirm assignment?",
     "titlePromote": "Start work now?",
@@ -93,7 +97,7 @@
   "my": {
     "assigned": "Assigned to me",
     "created": "Created by me",
-    "involved": "Involving me",
+    "involved": "My agents & squads",
     "empty": {
       "assigned": "割り当てられたタスクはまだありません",
       "created": "まだタスクを作成していません",
@@ -253,6 +257,8 @@
     "labelsRemoved": "{{who}} removed label {{names}}",
     "labelsChanged": "{{who}} added label {{added}} and removed {{removed}}",
     "via": " (via {{names}})",
+    "reverted": "{{who}} changed {{field}} and changed it back",
+    "revertedVia": "{{who}} changed {{field}} to \"{{via}}\", then back to \"{{to}}\"",
     "blockedOn": "{{who}} marked this blocked, waiting on {{name}}: {{ask}}",
     "blockedOnIssue": "{{who}} marked this blocked, waiting on {{identifier}}"
   },

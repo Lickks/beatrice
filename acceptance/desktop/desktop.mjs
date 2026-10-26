@@ -161,7 +161,7 @@ export async function onLoginPage(page) {
  * 所以点完要确认「退出登录」按钮真的出现了，没出现就再点一次（最多 3 次）。 */
 export async function openProfileSettings(page) {
   await go(page, '#/');
-  const avatar = page.getByRole('link', { name: /^设置，当前用户：/ }).first();
+  const avatar = page.getByRole('link', { name: /^应用设置，当前用户：/ }).first();
   await avatar.waitFor({ state: 'visible', timeout: 15_000 });
   for (let i = 0; i < 3; i += 1) {
     if (await page.getByRole('button', { name: '退出登录' }).first().isVisible().catch(() => false)) return;
@@ -170,11 +170,11 @@ export async function openProfileSettings(page) {
   }
 }
 
-/** 当前登录的是不是公用测试账号：侧栏头像的 aria-label 是「设置，当前用户：<显示名>」。
+/** 当前登录的是不是公用测试账号：侧栏头像的 aria-label 是「应用设置，当前用户：<显示名>」。
  * 上一轮用例中途失败时可能停在临时账号上（D-01/D-02），这时后面所有用例都会跑在错的账号上。 */
 async function ensureTestAccount(page) {
   if (await onLoginPage(page)) return ensureLoggedIn(page);
-  const label = await page.getByRole('link', { name: /^设置，当前用户：/ }).first()
+  const label = await page.getByRole('link', { name: /^应用设置，当前用户：/ }).first()
     .getAttribute('aria-label', { timeout: 10_000 }).catch(() => null);
   if (!label || label.endsWith(USER === 'marcus' ? 'Marcus' : USER)) return;
   await openProfileSettings(page);

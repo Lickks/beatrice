@@ -112,7 +112,9 @@
     "removeSubscriber": "移除訂閱者 {{name}}",
     "discardTitle": "放棄未儲存的修改？",
     "discardDescription": "關掉後，這次填寫的名稱、Runbook 和設定都不會儲存。",
-    "discardConfirm": "放棄"
+    "discardConfirm": "放棄",
+    "discardCreateTitle": "放棄這條自動化？",
+    "keepEditing": "繼續編輯"
   },
   "common": {
     "cancel": "取消",
@@ -308,6 +310,9 @@
     "retrySucceeded": "重試成功",
     "retryFailedAgain": "重試又失敗了：{{reason}}",
     "failedInARow": "連續 {{count}} 次運行失敗",
+    "cloneFailed": "克隆倉庫失敗",
+    "reasonWithCause": "{{reason}}（{{cause}}）",
+    "failedShort": "失敗 {{count}} 次",
     "noProject": "未關聯",
     "fix": {
       "repo": "去項目改倉庫地址",

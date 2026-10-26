@@ -2,9 +2,9 @@
  * 对话输入框：外观照 Solo 会话的 composer（ChatInput）——实底卡片、1px 边框、12px 圆角、聚焦描边，
  * 底栏左边「+」（附件、项目上下文，照 Multica chat-add-menu），挂了项目 / 带着任务引用时在「+」旁显示 chip
  * （任务 chip 只放状态图标 + 编号，标题在悬停提示里）；
- * 右边是 Solo 同款带边框的员工 pill（头像 + 名字 · 引擎 + ▾，最多占底栏一半，名字先截、悬停看全名）：
+ * 右边是 Solo 同款带边框的员工 pill（头像 + 名字 + ▾，照 Multica AgentDropdown 不写引擎；最多占底栏一半，名字先截、悬停看全名）：
  * 第一条消息前点开换员工，之后置灰、tooltip 写「对话已绑定此员工」；
- * 任务页分栏里（compact）pill 只放头像 + 名字 + ▾，名字最宽 160px，不被任务引用 chip 挤没；
+ * 任务页分栏里（compact）名字最宽 160px，不被任务引用 chip 挤没；
  * 再右边是同一个圆形发送钮（SendButton），运行中且输入框空着时原位变停止。
  * 不能发送时（归档、没权限…）原因写在输入框占位里，能解开的（取消归档）按钮放在右下角发送钮的位置。
  * Solo 的 ChatInput 和本机会话逻辑绑得太深，这里复用它的 token、class 和 SendButton，不复用整个组件。
@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
-import { ENGINE_LABEL, type Engine, type TeamEmployee } from '../employees/types';
+import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import { uploadFiles, type UploadedBlob } from '../issues/attachments';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
@@ -48,7 +48,6 @@ export function ChatComposer({
   onAttachments,
   name,
   avatar,
-  engine,
   employeeId,
   employees,
   onPickEmployee,
@@ -77,7 +76,6 @@ export function ChatComposer({
   onAttachments: (v: UploadedBlob[]) => void;
   name: string;
   avatar: string;
-  engine?: Engine;
   employeeId?: string;
   /** 员工 pill 下拉里能换的数字员工 */
   employees: TeamEmployee[];
@@ -291,7 +289,7 @@ export function ChatComposer({
         <span className="min-w-0 flex-1 truncate px-1 text-12 text-[var(--error-fg)]" title={shownError ?? undefined}>
           {shownError}
         </span>
-        {name && <EmployeePill {...{ name, avatar, engine, employeeId, employees, onPickEmployee, compact }} />}
+        {name && <EmployeePill {...{ name, avatar, employeeId, employees, onPickEmployee, compact }} />}
         {disabled && action ? (
           action
         ) : (
@@ -310,7 +308,6 @@ export function ChatComposer({
 function EmployeePill({
   name,
   avatar,
-  engine,
   employeeId,
   employees,
   onPickEmployee,
@@ -318,7 +315,6 @@ function EmployeePill({
 }: {
   name: string;
   avatar: string;
-  engine?: Engine;
   employeeId?: string;
   employees: TeamEmployee[];
   onPickEmployee?: (employeeId: string) => void;
@@ -329,18 +325,12 @@ function EmployeePill({
   const body = (
     <>
       <EmployeeAvatar avatar={avatar} name={name} size={18} />
-      <span className="flex min-w-0 items-center gap-1" data-chat-identity>
-        <span className={cn('min-w-0 truncate text-[var(--text-primary)]', compact && 'max-w-[160px]')} title={name}>
-          {name}
-        </span>
-        {engine && (
-          <>
-            <span className="shrink-0 text-[var(--model-trigger-meta)]" aria-hidden>
-              ·
-            </span>
-            <span className="shrink-0 text-[var(--model-trigger-meta)]">{ENGINE_LABEL[engine]}</span>
-          </>
-        )}
+      <span
+        className={cn('min-w-0 truncate text-[var(--text-primary)]', compact && 'max-w-[160px]')}
+        title={name}
+        data-chat-identity
+      >
+        {name}
       </span>
       <ChevronDown size={12} className="shrink-0 text-[var(--model-trigger-meta)]" />
     </>

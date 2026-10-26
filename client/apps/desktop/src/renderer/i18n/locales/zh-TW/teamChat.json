@@ -43,13 +43,12 @@
     "copied": "已複製"
   },
   "status": {
-    "label": "運行狀態",
-    "details": "查看詳情"
+    "label": "運行狀態"
   },
   "steps": {
     "loading": "正在讀取步驟…",
     "none": "這一輪沒有中間步驟",
-    "full": "完整執行記錄"
+    "details": "查看詳情"
   },
   "stage": {
     "retrying": "正在重試",

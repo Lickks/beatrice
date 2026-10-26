@@ -78,7 +78,11 @@
     "close": "关闭"
   },
   "runConfirm": {
-    "start": "开始",
+    "confirmAssign": "确认指派",
+    "confirmPromote": "移动并开始",
+    "createWillStart": "创建后 {{name}} 会马上开始工作。",
+    "createWillStartSquad": "创建后 {{name}} 的队长会评估并安排任务。",
+    "createParked": "已指派，放在「{{status}}」时不会开始工作。",
     "suppress": "暂不开始",
     "titleAssign": "确认指派？",
     "titlePromote": "现在开始处理？",
@@ -93,7 +97,7 @@
   "my": {
     "assigned": "分配给我",
     "created": "我创建的",
-    "involved": "我参与的",
+    "involved": "我的数字员工和小队",
     "empty": {
       "assigned": "还没有分配给你的任务",
       "created": "你还没有创建任务",
@@ -253,6 +257,8 @@
     "labelsRemoved": "{{who}} 移除了标签 {{names}}",
     "labelsChanged": "{{who}} 添加了标签 {{added}}，移除了标签 {{removed}}",
     "via": "（中间经过「{{names}}」）",
+    "reverted": "{{who}} 改了{{field}}，又改回原值",
+    "revertedVia": "{{who}} 把{{field}}改为「{{via}}」后又改回「{{to}}」",
     "blockedOn": "{{who}} 标为受阻，等 {{name}}：{{ask}}",
     "blockedOnIssue": "{{who}} 标为受阻，等任务 {{identifier}}"
   },

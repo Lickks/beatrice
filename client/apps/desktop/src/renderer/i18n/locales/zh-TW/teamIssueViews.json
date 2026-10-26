@@ -65,7 +65,6 @@
     "hierarchyHint": "子任務縮排顯示在父任務下面",
     "rowProperties": "行內顯示",
     "shownStatuses": "顯示的狀態",
-    "manualIgnored": "此分組下按建立時間排列；切回按狀態分組還是手動",
     "collapseEmpty": "摺疊空欄"
   },
   "card": {
@@ -181,7 +180,7 @@
     "firstTask": "在這裡新建第一條任務",
     "more_other": "還有 {{count}} 欄：{{names}}",
     "scrollRight": "向右捲動",
-    "scrollLeft": "回到最左邊"
+    "scrollLeft": "向左捲動"
   },
   "hidden": {
     "count_other": "已隱藏 {{count}} 條「{{names}}」的任務",

@@ -5,7 +5,7 @@
  * 选中行和侧栏选中项一样加深底色，左边一条强调色竖条；
  * 悬停「…」菜单（ChatActionsMenu）：置顶、重命名、归档 / 取消归档、删除；菜单开着时行保持悬停底色，只显示「…」不显示时间。
  * 列表头「对话」标题右边紧跟「新建对话 +」；列表单独占满窗口时标题行右侧给窗口控制区让位。
- * 空间里还没有能对话的数字员工时，列表只写一行灰字，「+」置灰（tooltip「先创建数字员工」），点开写明原因并给「去创建数字员工」。
+ * 列表空着只写一行灰字「还没有对话」（照 Multica no_previous，不管有没有员工）；空间里还没有能对话的数字员工时「+」置灰（tooltip「先创建数字员工」），点开写明原因并给「去创建数字员工」。
  */
 import { Archive, ArrowLeft, Bot, ListTodo, MoreHorizontal, Pin, Plus } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -256,10 +256,10 @@ export function ChatThreadList({
             {groups.pinned.map(row)}
             {groups.recent.length > 0 && header(t('list.recent'))}
             {groups.recent.map(row)}
-            {/* 空着只写一行灰字；没有员工时去创建的入口只在主区和「+」里 */}
+            {/* 空着只写一行灰字；没有员工的说明和去创建的入口只在主区和「+」里 */}
             {chats.length === 0 && (
               <p className="px-2 py-4 text-xs text-[var(--text-tertiary)]" data-chat-list-empty>
-                {employeesLoaded && !usableEmployees(employees).length ? t('list.noEmployees') : t('list.empty')}
+                {t('list.empty')}
               </p>
             )}
           </>

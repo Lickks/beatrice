@@ -1,5 +1,5 @@
 // Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277 ~ D-293、D-309 ~ D-313、D-324、D-337。
-// 以及 D-341（看板两边的滚动按钮）、D-342（新建任务两种模式共用一份草稿）、D-351（另一种模式写的草稿先问再恢复）。
+// 以及 D-341（看板两边的滚动按钮，一次一列）、D-342（新建任务两种模式共用一份草稿）、D-351（另一种模式写的草稿先问再恢复）。
 // D-355（运行状态胶囊点开列出谁在做哪条、哪条失败，计数跟着筛选走）、D-356（删个人视图的确认文案）、D-357（Esc 关新建任务提示已存草稿）。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -141,29 +141,25 @@ test(acc.case('D-269', '新建任务：按 Esc 关掉再打开，标题还在；
   await createDialog().waitFor({ state: 'detached' });
 });
 
-test(acc.case('D-270', '派给数字员工的确认框：点名指派给谁，只有「暂不开始」「开始」和右上角 ×，点 × 不建任务'), async () => {
+test(acc.case('D-270', '改已有任务的负责人为数字员工才弹「确认指派？」：点名指派给谁，只有「暂不开始」「确认指派」和右上角 ×，点 × 不改'), async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
-  await go(page, `#/team/${space.id}/issues`);
-  const title = accName('issue');
-  await press(newIssueButton());
-  await createDialog().getByLabel('标题', { exact: true }).fill(title);
-  await press(createDialog().getByRole('button', { name: '负责人', exact: true }));
+  const issue = await createIssue(space, {});
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  const props = page.getByRole('region', { name: '属性', exact: true });
+  await press(props.getByRole('button', { name: '负责人', exact: true }));
   await press(page.getByRole('option', { name: new RegExp(emp.name) }));
-  await press(createDialog().getByRole('button', { name: '创建任务', exact: true }));
 
   const confirm = page.getByRole('alertdialog');
   await confirm.getByText('确认指派？', { exact: true }).waitFor();
   await confirm.locator('strong', { hasText: emp.name }).waitFor();
   const buttons = await confirm.getByRole('button').allInnerTexts();
-  assert.deepEqual(buttons.map((b) => b.trim()).filter(Boolean).sort(), ['开始', '暂不开始'].sort(), `确认框按钮不对：${buttons}`);
+  assert.deepEqual(buttons.map((b) => b.trim()).filter(Boolean).sort(), ['确认指派', '暂不开始'].sort(), `确认框按钮不对：${buttons}`);
   await confirm.getByRole('button', { name: '关闭', exact: true }).waitFor();
   await press(confirm.getByRole('button', { name: '关闭', exact: true }));
   await confirm.waitFor({ state: 'detached' });
   await page.waitForTimeout(1000);
-  assert.equal((await findIssues(space, title)).length, 0, '点了 × 却建了任务');
-  assert.ok(await createDialog().isVisible(), '点了 × 后新建对话框不该关');
-  await press(createDialog().getByRole('button', { name: '关闭', exact: true }));
+  assert.equal((await api('GET', `/team/v1/issues/${issue.id}`)).assignee_id, null, '点了 × 却改了负责人');
 });
 
 test(acc.case('D-271', '看板卡片底部是负责人全名、空列也在、列菜单能隐藏列；列表能按负责人分组；Esc 清掉多选'), async () => {
@@ -436,7 +432,7 @@ test(acc.case('D-293', '没有保存的视图时不出「全部任务」，没�
   await chooseMode('列表');
 });
 
-test(acc.case('D-309', '工具栏照 Multica：筛选维度都在「筛选」里；看板卡片有描述摘要、没负责人写「未分配」；改分组不改排序'), async () => {
+test(acc.case('D-309', '工具栏照 Multica：筛选维度都在「筛选」里；看板卡片默认没有描述摘要、在「显示」里打开，没负责人写「未分配」；不按状态分组时排序显示「创建时间」、没有「手动」'), async () => {
   const space = await createSpace();
   const high = await createIssue(space, { priority: 'high', description: '**先**看 `日志`' });
   const low = await createIssue(space, { priority: 'low' });
@@ -459,19 +455,29 @@ test(acc.case('D-309', '工具栏照 Multica：筛选维度都在「筛选」里
 
   await chooseMode('看板');
   const card = page.locator(`[data-issue-id="${high.id}"]`);
-  await card.getByText('先看 日志', { exact: true }).waitFor();
   await card.getByText('未分配', { exact: true }).waitFor();
+  assert.equal(await card.getByText('先看 日志', { exact: true }).count(), 0, '看板卡片默认就显示了描述摘要');
+  await press(page.getByRole('button', { name: '显示', exact: true }));
+  await press(page.getByRole('switch', { name: '描述', exact: true }));
+  await page.keyboard.press('Escape');
+  await card.getByText('先看 日志', { exact: true }).waitFor();
   await chooseMode('列表');
 
   const sortButton = () => page.getByRole('button', { name: '排序', exact: true });
+  const grouping = () => page.getByRole('radiogroup', { name: '分组', exact: true });
   await press(page.getByRole('button', { name: '显示', exact: true }));
   assert.ok((await sortButton().innerText()).includes('手动'), '默认排序不是「手动」');
-  await press(page.getByRole('radiogroup', { name: '分组', exact: true }).getByRole('radio', { name: '负责人', exact: true }));
-  assert.ok((await sortButton().innerText()).includes('手动'), '改按负责人分组后排序被改掉了');
-  await page.getByText(/^此分组下按创建时间排列/).waitFor();
-  await press(page.getByRole('radiogroup', { name: '分组', exact: true }).getByRole('radio', { name: '状态', exact: true }));
-  assert.ok((await sortButton().innerText()).includes('手动'), '切回按状态分组后排序不是「手动」');
-  await page.getByText(/^此分组下按创建时间排列/).waitFor({ state: 'detached' });
+  await press(grouping().getByRole('radio', { name: '负责人', exact: true }));
+  await until(async () => (await sortButton().innerText()).includes('创建时间'), '按负责人分组后排序没显示成「创建时间」');
+  await page.getByRole('button', { name: '排序方向', exact: true }).getByText('降序', { exact: true }).waitFor();
+  await press(sortButton());
+  await page.getByRole('option', { name: '更新时间', exact: true }).waitFor();
+  assert.equal(await page.getByRole('option', { name: '手动', exact: true }).count(), 0, '不按状态分组时排序里还有「手动」');
+  await page.keyboard.press('Escape');
+  await page.getByRole('option', { name: '更新时间', exact: true }).waitFor({ state: 'detached' });
+  if (!(await grouping().isVisible())) await press(page.getByRole('button', { name: '显示', exact: true }));
+  await press(grouping().getByRole('radio', { name: '状态', exact: true }));
+  await until(async () => (await sortButton().innerText()).includes('手动'), '切回按状态分组后排序不是「手动」');
   await page.keyboard.press('Escape');
 });
 
@@ -668,7 +674,7 @@ test(acc.case('D-337', '保存的视图在视图下拉里、工具栏不多一�
   await page.keyboard.press('Escape');
 });
 
-test(acc.case('D-341', '看板右边还有列时右缘是圆形「›」，不盖住列头的「+」；滚到最右后左缘出「‹」'), async () => {
+test(acc.case('D-341', '看板右边还有列时右缘是圆形「›」，不盖住列头的「+」；点一次滚一列，滚到最右后左缘出「‹」，也是一次一列'), async () => {
   const space = await createSpace();
   const todo = await createIssue(space, { status: 'todo' });
   await go(page, `#/team/${space.id}/issues`);
@@ -700,12 +706,40 @@ test(acc.case('D-341', '看板右边还有列时右缘是圆形「›」，不�
     assert.equal(await more.locator('xpath=ancestor::header').count(), 0, '「›」还在列头里');
     assert.match(await more.getAttribute('title'), /^(还有 \d+ 列：|向右滚动$)/, '「›」的悬停提示不对');
     assert.equal(await back.count(), 0, '还在最左边就有「‹」');
-    await more.click(); // 真实点击：被盖住会点不到
-    await until(async () => board.evaluate((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1), '点「›」后看板没滚到最右');
-    await more.waitFor({ state: 'detached' });
-    await back.click();
-    await until(async () => board.evaluate((el) => el.scrollLeft <= 1), '点「‹」后看板没回到最左');
-    await back.waitFor({ state: 'detached' });
+    // 一次一列：每点一下滚动的距离不超过一列宽（最宽一列 + 列间距 12px，留 4px 余量），点到头「›」消失
+    const step = await board.evaluate((el) => Math.max(...[...el.querySelectorAll(':scope > *')].map((c) => c.getBoundingClientRect().width)) + 16);
+    const settled = async () => {
+      let prev = -1;
+      return until(async () => {
+        const x = await board.evaluate((el) => el.scrollLeft);
+        const still = x === prev;
+        prev = x;
+        if (!still) await page.waitForTimeout(150);
+        return still && { x };
+      }, '看板一直在滚');
+    };
+    let { x } = await settled();
+    let clicks = 0;
+    while (await more.count()) {
+      assert.ok(++clicks <= 12, '点了 12 次「›」还没滚到最右');
+      await more.click(); // 真实点击：被盖住会点不到
+      const now = (await settled()).x;
+      assert.ok(now > x, '点「›」后看板没往右滚');
+      assert.ok(now - x <= step, `点一次「›」滚了 ${now - x}px，超过一列（${step}px）`);
+      x = now;
+    }
+    assert.ok(await board.evaluate((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1), '「›」没了但看板没到最右');
+    await back.waitFor();
+    clicks = 0;
+    while (await back.count()) {
+      assert.ok(++clicks <= 12, '点了 12 次「‹」还没回到最左');
+      await back.click();
+      const now = (await settled()).x;
+      assert.ok(now < x, '点「‹」后看板没往左滚');
+      assert.ok(x - now <= step, `点一次「‹」滚了 ${x - now}px，超过一列（${step}px）`);
+      x = now;
+    }
+    assert.ok(x <= 1, '「‹」没了但看板没回到最左');
   } finally {
     await chooseMode('列表');
   }

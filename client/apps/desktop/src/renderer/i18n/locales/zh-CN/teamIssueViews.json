@@ -65,7 +65,6 @@
     "hierarchyHint": "子任务缩进显示在父任务下面",
     "rowProperties": "行内显示",
     "shownStatuses": "显示的状态",
-    "manualIgnored": "此分组下按创建时间排列；切回按状态分组还是手动",
     "collapseEmpty": "折叠空列"
   },
   "card": {
@@ -181,7 +180,7 @@
     "firstTask": "在这里新建第一条任务",
     "more_other": "还有 {{count}} 列：{{names}}",
     "scrollRight": "向右滚动",
-    "scrollLeft": "回到最左边"
+    "scrollLeft": "向左滚动"
   },
   "hidden": {
     "count_other": "已隐藏 {{count}} 条「{{names}}」的任务",

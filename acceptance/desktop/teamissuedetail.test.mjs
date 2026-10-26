@@ -1,10 +1,10 @@
-// Team · 任务详情（桌面）：D-272 运行失败上浮（标题下红条、执行日志展开、执行记录只一个错误块、失败运行不算交付物）；
+// Team · 任务详情（桌面）：D-272 运行失败上浮（标题下红条只写中文原因、执行日志展开、执行记录只一个错误块、失败运行不算交付物）；
 // D-273 执行记录弹窗（状态胶囊、事件数、团队工具人话、只看工具）；D-274 长标题 / 多标签 / 长评论 / 评论框吸底；
 // D-275 @ 紧跟中文标点也弹候选、空 @ 列出最近看过的任务；D-294 标签增删记进动态；D-295 运行报错评论标成「运行报错」可重试；
 // D-397 同样的运行报错只留一条、标 ×N，原文收在「查看日志」里。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -114,8 +114,10 @@ test(acc.case('D-272', '运行失败上浮：标题下红条、执行日志默�
   await openIssue(space, issue);
 
   const banner = page.locator(`[data-failed-run="${run.id}"]`);
-  await banner.getByText(`${emp.name} 运行失败`).waitFor();
-  assert.ok((await banner.innerText()).includes(run.failure_reason.replace(/^agent_error\./, '')), '红条里没有原因码');
+  await banner.getByText(`${emp.name} 运行失败：工作环境准备失败`).waitFor();
+  const code = run.failure_reason.replace(/^agent_error\./, '');
+  assert.ok(!(await banner.innerText()).includes(code), `红条里还露着内部原因码 ${code}`);
+  assert.equal(await banner.locator(`[title*="${code}"]`).count(), 0, `红条悬停提示里还露着内部原因码 ${code}`);
   const log = page.getByRole('region', { name: '执行日志' });
   await log.locator(`[data-run-id="${run.id}"][data-run-status="failed"]`).waitFor();
   assert.equal(await page.getByRole('region', { name: '交付物' }).count(), 0, '失败的运行被列成了交付物');
@@ -214,7 +216,7 @@ test(acc.case('D-275', '@ 紧跟中文标点也弹候选；空 @ 列出最近看
   assert.ok((await composer().innerText()).startsWith('总结差异，@'), '提及没插在中文标点后面');
 });
 
-test(acc.case('D-284', '动态折叠：两条评论之间的一段动态折成「N 条动态」，同一人短时间改同一字段合并成一行 ×N，改回原值的不显示'), async () => {
+test(acc.case('D-284', '动态折叠：两条评论之间的一段动态折成「N 条动态」，同一人短时间改同一字段合并成一行 ×N，改回原值的留一行灰字'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, { status: 'todo' });
   await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { priority: 'urgent' } });
@@ -231,16 +233,21 @@ test(acc.case('D-284', '动态折叠：两条评论之间的一段动态折成�
   await folded.waitFor();
   assert.equal(await folded.getAttribute('aria-expanded'), 'false');
   assert.equal(await page.locator('[data-activity="created"]').count(), 0, '评论前的动态没有折起来');
-  // 最后一段默认展开：两次改状态合成一行 ×2，优先级改回原值的不显示
+  // 最后一段默认展开：两次改状态合成一行 ×2，优先级改回原值的留一行灰字「改为「低」后又改回「紧急」」×2
   const status = page.locator('[data-activity="status_changed"]');
   await status.getByText('把状态从「待办」改为「待验收」').waitFor();
   assert.equal(await status.count(), 1, '两次改状态没有合并成一行');
   assert.ok((await status.innerText()).includes('×2'), '合并的那一行没写 ×2');
-  assert.equal(await page.locator('[data-activity="priority_changed"]').count(), 0, '改回原值的优先级还在显示');
+  const reverted = page.locator('[data-activity="priority_changed"][data-reverted]');
+  await seen(reverted.getByText('把优先级改为「低」后又改回「紧急」'), '改回原值的优先级没有留一行');
+  assert.equal(await reverted.count(), 1, '改回原值的优先级不是一行');
+  assert.ok((await reverted.innerText()).includes('×2'), '改回原值那一行没写 ×2');
+  const color = (l) => l.evaluate((el) => getComputedStyle(el).color);
+  assert.notEqual(await color(reverted), await color(status), '改回原值那一行不是灰字（和普通动态同色）');
 
   await press(folded);
   await page.locator('[data-activity="created"]').waitFor();
-  assert.equal(await page.locator('[data-activity="priority_changed"]').count(), 1, '展开后应只有评论前那次改优先级');
+  assert.equal(await page.locator('[data-activity="priority_changed"]:not([data-reverted])').count(), 1, '展开后应只有评论前那次改优先级');
 });
 
 test(acc.case('D-285', '评论框和回复框 @ 数字员工：显示「<名字> 发送后开始工作」，点开列出名单和原因；提及候选标明是数字员工'), async () => {

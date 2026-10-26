@@ -32,7 +32,7 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 import { toast } from '@/lib/toast';
 
 import {
-  countdown, describeSchedule, failureStreak, fromCron, localTimezone, rememberTokens, toCron, type AutopilotRun,
+  countdown, describeSchedule, failureStreak, fromCron, isCloneFailure, localTimezone, rememberTokens, toCron, type AutopilotRun,
 } from '../autopilots/autopilotData';
 import { AutopilotDetailPage } from '../pages/AutopilotDetailPage';
 import { AutopilotsPage } from '../pages/AutopilotsPage';
@@ -145,6 +145,8 @@ describe('AutopilotsPage', () => {
       .toContain('templates.daily_news.prompt'), { timeout: 5000 });
     expect(within(dialog).getByRole('button', { name: 'schedule.editCron' }).textContent).toBe('0 9 * * *');
     expect((await within(dialog).findAllByText(/2026/)).length).toBe(2);
+    // 「接下来」照 Multica 只要 3 次
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/autopilots/cron-preview', expect.objectContaining({ count: 3 }));
     // 空间里只有一个能用的数字员工：从模板进来直接选上
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'dialog.assignee' }).textContent).toContain('Bot'));
     fireEvent.click(within(dialog).getByRole('radio', { name: 'mode.run_only' }));
@@ -178,13 +180,14 @@ describe('AutopilotsPage', () => {
     // 点「取消」和 Esc 一样先问
     confirm.mockResolvedValueOnce(false);
     fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
-    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'dialog.discardTitle' })));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'dialog.discardCreateTitle', cancelText: 'dialog.keepEditing' })));
     expect(screen.getByRole('dialog')).toBeTruthy();
     confirm.mockClear();
 
     confirm.mockResolvedValueOnce(false);
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'dialog.discardTitle' })));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'dialog.discardCreateTitle' })));
     expect(screen.getByRole('dialog')).toBeTruthy();
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -399,14 +402,13 @@ describe('AutopilotDetailPage run history', () => {
     expect(screen.getByText('environment_prepare_failed')).toBeTruthy();
   });
 
-  it('only keeps icons for edit / run now / last failure on a narrow window, names intact', async () => {
+  it('on a narrow window keeps edit as an icon, shortens the failure tag and keeps the run now text', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
     serve({ '/team/v1/autopilots/a1': autopilot({ last_run_status: 'failed' }), '/team/v1/autopilots/a1/runs': [failed] });
     renderDetail();
-    for (const name of ['detail.edit', 'detail.runNow', 'detail.lastRunFailed']) {
-      const button = await screen.findByRole('button', { name });
-      expect(button.textContent).toBe('');
-    }
+    expect((await screen.findByRole('button', { name: 'detail.edit' })).textContent).toBe('');
+    expect(screen.getByRole('button', { name: 'detail.lastRunFailed' }).textContent).toBe('detail.failedShort');
+    expect(screen.getByRole('button', { name: 'detail.runNow' }).textContent).toBe('detail.runNow');
   });
 
   it('shows a retry as running right away, then the new failure with every attempt and the streak', async () => {
@@ -486,6 +488,16 @@ describe('AutopilotDetailPage repair entry and links', () => {
     expect(items[0].textContent).toContain('runStatus.failed');
     expect(items[1].textContent).toContain('runStatus.running');
     expect(screen.queryByRole('button', { name: /detail\.fix/ })).toBeNull();
+  });
+});
+
+describe('clone failure', () => {
+  it('names a clone failure only for environment_prepare_failed with git output', () => {
+    expect(isCloneFailure('environment_prepare_failed',
+      "Cloning into 'repo'...\nfatal: unable to access 'https://acc-unreachable.invalid/acc/broken.git/'")).toBe(true);
+    expect(isCloneFailure('environment_prepare_failed', 'provision failed: no space left on device')).toBe(false);
+    expect(isCloneFailure('process_failure', 'fatal: bad object')).toBe(false);
+    expect(isCloneFailure('environment_prepare_failed', null)).toBe(false);
   });
 });
 

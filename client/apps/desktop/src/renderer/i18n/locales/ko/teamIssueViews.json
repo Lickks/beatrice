@@ -65,7 +65,6 @@
     "hierarchyHint": "하위 작업을 상위 작업 아래에 들여쓰기",
     "rowProperties": "Show in rows",
     "shownStatuses": "Statuses shown",
-    "manualIgnored": "Sorted by creation time in this grouping; manual order comes back when grouped by status",
     "collapseEmpty": "Collapse empty columns"
   },
   "card": {
@@ -186,7 +185,7 @@
     "more_one": "{{count}} more column: {{names}}",
     "more_other": "{{count}} more columns: {{names}}",
     "scrollRight": "Scroll right",
-    "scrollLeft": "Back to the start"
+    "scrollLeft": "Scroll left"
   },
   "hidden": {
     "count_one": "{{count}} issue in “{{names}}” hidden",

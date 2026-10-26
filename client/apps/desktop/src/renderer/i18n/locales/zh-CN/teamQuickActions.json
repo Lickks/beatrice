@@ -46,7 +46,7 @@
     "visibilityHint": "团队操作会出现在团队空间每个成员的任务侧栏里。",
     "visibilityMemberHint": "只有 owner 和 admin 能创建团队操作。",
     "executor": "执行者",
-    "executorPublicHint": "团队操作必须选所有成员都能调用的数字员工（小队看 leader）。",
+    "executorPublicHint": "团队操作必须选所有成员都能调用的数字员工（小队看队长）。",
     "target": "目标",
     "targetPlaceholder": "请选择…",
     "noTargets": "没有可选的目标",

@@ -2,8 +2,9 @@
  * 「开始 / 暂不开始」确认窗（照 Multica run-confirm）：
  * - 分配给数字员工 / 小队，且任务不在 backlog → 问「确认指派？」
  * - 负责人已是数字员工 / 小队，把任务从 backlog 移到非 backlog、非终态 → 问「现在开始处理？」
- * 正文点名交给谁（加粗）。只有两个按钮：「暂不开始」= 这次写入带 suppress_run:true；「开始」= 照常写；
- * 右上角 × / Esc = 什么都不写。
+ * 正文点名交给谁（加粗）。只有两个按钮：「暂不开始」= 这次写入带 suppress_run:true；主按钮（指派时「确认指派」、移出 backlog 时
+ * 「移动并开始」）= 照常写；右上角 × / Esc = 什么都不写。
+ * 只管改已有任务（含批量）；新建任务不弹，在对话框里一行小字说会不会开始（照 Multica「No dialog, no blocking」）。
  */
 import { createElement as h } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -38,7 +39,7 @@ export type RunChoice = 'start' | 'suppress' | null;
 /** assign = 这次写入换了负责人；promote = 负责人没变、把任务移出 backlog */
 export type RunConfirmMode = 'assign' | 'promote';
 
-/** 返回一个弹窗函数；没有 ConfirmDialogProvider 时直接当「开始」。 */
+/** 返回一个弹窗函数；没有 ConfirmDialogProvider 时直接当主按钮。 */
 export function useRunConfirm(): (agentName: string, mode?: RunConfirmMode, count?: number) => Promise<RunChoice> {
   const { t } = useTranslation('teamIssues');
   const dialog = useOptionalConfirmDialog();
@@ -58,7 +59,7 @@ export function useRunConfirm(): (agentName: string, mode?: RunConfirmMode, coun
       title: t(mode === 'promote' ? 'runConfirm.titlePromote' : 'runConfirm.titleAssign'),
       content,
       describeContent: true,
-      confirmText: t('runConfirm.start'),
+      confirmText: t(mode === 'promote' ? 'runConfirm.confirmPromote' : 'runConfirm.confirmAssign'),
       tertiaryText: t('runConfirm.suppress'),
       showCancel: false,
       autoFocusConfirm: true,

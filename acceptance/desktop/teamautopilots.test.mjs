@@ -100,7 +100,7 @@ test(acc.case('D-234', '自动化：空状态 6 个模板，从「每日新闻�
   await press(page.getByRole('option', { name: '每天', exact: true }));
   await dialog.getByLabel('时间', { exact: true }).fill('09:00');
   const upcoming = dialog.getByLabel('接下来', { exact: true }).getByRole('listitem');
-  await until(async () => (await upcoming.count()) === 5, '「接下来」没有列出 5 个时间');
+  await until(async () => (await upcoming.count()) === 3, '「接下来」没有列出 3 个时间');
   await press(dialog.getByRole('button', { name: '创建自动化', exact: true }));
   await until(async () => /\/autopilots\/[^/]+$/.test(await hash()), '建好后没有进入详情');
   const autopilotId = (await hash()).split('/').pop();
@@ -203,9 +203,9 @@ test(acc.case('D-361', '新建自动化弹窗：列表不空也能选模板，�
     '「接下来」没有写距现在多久');
 
   await page.keyboard.press('Escape');
-  const discard = page.getByRole('alertdialog').filter({ hasText: '放弃未保存的修改？' });
+  const discard = page.getByRole('alertdialog').filter({ hasText: '放弃这条自动化？' });
   await discard.waitFor();
-  await press(discard.getByRole('button', { name: '取消', exact: true }));
+  await press(discard.getByRole('button', { name: '继续编辑', exact: true }));
   await discard.waitFor({ state: 'detached' });
   assert.equal(await dialog.getByLabel('名称', { exact: true }).inputValue(), '每周进度报告', '取消放弃后表单被清空了');
 
@@ -281,7 +281,7 @@ test(acc.case('D-367', '自动化详情有「自动化 ›」面包屑，暂停�
   await press(dialog.getByRole('button', { name: '月份', exact: true }));
   await press(page.getByRole('option', { name: `${month} 月`, exact: true }));
   const upcoming = dialog.getByLabel('接下来', { exact: true }).getByRole('listitem');
-  await until(async () => (await upcoming.count()) === 5 && /约 \d+ 个月后$/.test((await upcoming.first().innerText()).trim())
+  await until(async () => (await upcoming.count()) === 3 && /约 \d+ 个月后$/.test((await upcoming.first().innerText()).trim())
     && /约 \d+ 年后$/.test((await upcoming.last().innerText()).trim()), '「接下来」没有换算成「约 N 个月 / 年后」');
 });
 
@@ -392,7 +392,10 @@ test(acc.case('D-385', '自动化列表「上次运行」带状态点，失败�
   const dialog = page.getByRole('dialog', { name: '新建自动化' });
   const assignee = dialog.getByRole('button', { name: '执行者', exact: true });
   await press(assignee);
-  const pickerBox = await page.getByRole('listbox', { name: '执行者' }).locator('..').boundingBox();
+  const picker = page.getByRole('listbox', { name: '执行者' }).locator('..');
+  // 弹层浮入动画带缩放，没播完量到的宽度偏小；等动画结束再量
+  await picker.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+  const pickerBox = await picker.boundingBox();
   const triggerBox = await assignee.boundingBox();
   assert.ok(Math.abs(pickerBox.width - triggerBox.width) <= 2, `执行者下拉 ${pickerBox.width}px，触发框 ${triggerBox.width}px`);
   await page.keyboard.press('Escape');
@@ -442,7 +445,7 @@ test(acc.case('D-385', '自动化列表「上次运行」带状态点，失败�
   assert.ok(/^[^\x00-\x7F]/.test(detail), `展开后没有先写中文原因：${detail}`);
 });
 
-test(acc.case('D-386', '失败行先给中文结论、原始报错收在「错误详情」，点「重试」后这一行回到「已创建任务」'), { skip: !WEEKLY && '每周档' }, async () => {
+test(acc.case('D-386', '失败行先给中文结论、原始报错收在「错误详情」，点「重试」后这一行先「运行中」、按重试结果再显示'), { skip: !WEEKLY && '每周档' }, async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token: me.token, body: { title: accName('proj') } });
@@ -490,12 +493,15 @@ test(acc.case('D-386', '失败行先给中文结论、原始报错收在「错�
 
   await press(failedRow.getByRole('button', { name: '重试' }));
   const runRow = history.locator('tr[data-run-status]').first();
-  await until(async () => (await runRow.getAttribute('data-run-status')) !== 'failed'
-    && (await runRow.innerText()).includes('已创建任务'), '重试后这一行没有回到「已创建任务」', 20_000);
-  await tag.waitFor({ state: 'detached' });
+  await until(async () => (await runRow.getAttribute('data-run-active')) === 'true' && (await runRow.innerText()).includes('运行中'),
+    '点了「重试」这一行没有立即变成「运行中」', 2_000);
+  // 仓库照样拉不下来，重试也会失败：这一行按重试结果回到「失败」，展开处还是中文结论
+  await until(async () => (await runRow.getAttribute('data-run-active')) === null
+    && (await runRow.getAttribute('data-run-status')) === 'failed', '重试又失败后这一行没有回到「失败」', 300_000);
+  await seen(history.getByText('工作环境准备失败', { exact: true }), '重试又失败后这一行没有中文结论');
 });
 
-// D-394 窄窗口详情顶栏只留图标、列表失败写在名称下、上次运行的应用内提示、删除确认文案；D-395 重试结果回到运行历史（每周档）；
+// D-394 窄窗口详情顶栏「编辑」只留图标、失败标签缩短、列表失败写在名称下、上次运行的应用内提示、删除确认文案；D-395 重试结果回到运行历史（每周档）；
 // D-396 新建弹窗右栏小标题吸顶、「接下来」两列。
 
 /** 建一条上次运行失败（立即运行后马上停掉）的「仅运行」自动化 */
@@ -514,7 +520,7 @@ async function failedRunOnly(token, space, emp, title) {
   return ap;
 }
 
-test(acc.case('D-394', '窄窗口详情顶栏只留图标、标题露出 12 个字，列表失败写在名称下，上次运行用应用内提示，删除确认说清去向'), async () => {
+test(acc.case('D-394', '窄窗口详情顶栏「编辑」只留图标、失败标签写「失败 N 次」、「立即运行」带字，标题露出 12 个字，列表失败写在名称下，上次运行用应用内提示，删除确认说清去向'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const ap = await failedRunOnly(me.token, space, emp, `${accName('ap')}-窄窗口标题要看得清`);
@@ -530,11 +536,13 @@ test(acc.case('D-394', '窄窗口详情顶栏只留图标、标题露出 12 个�
     await until(async () => (await hash()).endsWith(`/autopilots/${ap.id}`), '点这一行没有进到详情');
 
     const h1 = page.getByRole('heading', { level: 1 });
-    for (const button of [page.getByRole('button', { name: '编辑', exact: true }),
-      page.getByRole('button', { name: '立即运行', exact: true }), h1.getByRole('button', { name: '最近一次运行失败', exact: true })]) {
-      await button.waitFor();
-      assert.equal((await button.innerText()).trim(), '', `窄窗口顶栏按钮还带文字：${await button.innerText()}`);
-    }
+    const edit = page.getByRole('button', { name: '编辑', exact: true });
+    await edit.waitFor();
+    assert.equal((await edit.innerText()).trim(), '', `窄窗口「编辑」还带文字：${await edit.innerText()}`);
+    const runNow = page.getByRole('button', { name: '立即运行', exact: true });
+    assert.equal((await runNow.innerText()).trim(), '立即运行', `窄窗口「立即运行」没有文字：${await runNow.innerText()}`);
+    const failedTag = h1.getByRole('button', { name: '最近一次运行失败', exact: true });
+    assert.equal((await failedTag.innerText()).trim(), '失败 1 次', `窄窗口失败标签不是「失败 1 次」：${await failedTag.innerText()}`);
     const title = h1.getByText(ap.title, { exact: true });
     const fits = await title.evaluate((el) => {
       const range = document.createRange();
@@ -571,7 +579,7 @@ test(acc.case('D-394', '窄窗口详情顶栏只留图标、标题露出 12 个�
   });
 });
 
-test(acc.case('D-395', '点「重试」这一行立即「运行中」，重试又失败后 toast 原因、标「连续 2 次运行失败」、列出各次尝试，时间跟着重试走'), { skip: !WEEKLY && '每周档' }, async () => {
+test(acc.case('D-395', '点「重试」这一行立即「运行中」，重试又失败后 toast 写明克隆仓库失败、标「连续 2 次运行失败」、列出各次尝试，时间跟着重试走'), { skip: !WEEKLY && '每周档' }, async () => {
   const me = await login(USER, PASSWORD);
   const { space, emp } = await spaceWithEmployee(me.token);
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token: me.token, body: { title: accName('proj') } });
@@ -603,7 +611,7 @@ test(acc.case('D-395', '点「重试」这一行立即「运行中」，重试�
   await tag.waitFor();
   const history = page.getByRole('region', { name: '运行历史', exact: true });
   const runRow = history.locator('tr[data-run-status]').first();
-  const toastSeen = page.getByText(/^重试又失败了：工作环境准备失败/).first()
+  const toastSeen = page.getByText(/^重试又失败了：工作环境准备失败（克隆仓库失败）/).first()
     .waitFor({ timeout: 300_000 }).then(() => true, () => false);
   await press(runRow.getByRole('button', { name: '重试', exact: true }));
   await until(async () => (await runRow.getAttribute('data-run-active')) === 'true' && (await runRow.innerText()).includes('运行中'),
@@ -611,7 +619,7 @@ test(acc.case('D-395', '点「重试」这一行立即「运行中」，重试�
   assert.ok(await runRow.getByRole('button', { name: '运行中…', exact: true }).isDisabled(), '「运行中…」还能点');
   assert.equal(await tag.count(), 0, '重试中标题行还挂着「最近一次运行失败」');
 
-  assert.ok(await toastSeen, '重试又失败了没有 toast「重试又失败了：工作环境准备失败」');
+  assert.ok(await toastSeen, '重试又失败了没有 toast「重试又失败了：工作环境准备失败（克隆仓库失败）」');
   await until(async () => (await runRow.getAttribute('data-run-active')) === null
     && (await runRow.getAttribute('data-run-status')) === 'failed', '重试失败后这一行没有回到「失败」', 30_000);
   await seen(h1.getByRole('button', { name: '连续 2 次运行失败', exact: true }), '标题行没有写「连续 2 次运行失败」');
@@ -641,7 +649,7 @@ test(acc.case('D-396', '新建自动化弹窗右栏有「触发器 / 时间表 /
   }
   await seen(aside.getByText('预览', { exact: true }), '右栏缺少「预览」小标题');
   const upcoming = dialog.getByLabel('接下来', { exact: true }).getByRole('listitem');
-  await until(async () => (await upcoming.count()) === 5, '「接下来」没有列出 5 个时间');
+  await until(async () => (await upcoming.count()) === 3, '「接下来」没有列出 3 个时间');
 
   await aside.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await page.waitForTimeout(300);
@@ -746,7 +754,7 @@ test(acc.case('D-400', '新建自动化弹窗填了名称后点「取消」/ × 
   await go(page, `#/team/${space.id}/autopilots`);
   await page.getByText('还没有自动化', { exact: true }).waitFor();
   const dialog = page.getByRole('dialog', { name: '新建自动化' });
-  const discard = page.getByRole('alertdialog').filter({ hasText: '放弃未保存的修改？' });
+  const discard = page.getByRole('alertdialog').filter({ hasText: '放弃这条自动化？' });
 
   await press(page.getByRole('button', { name: '新建自动化', exact: true }));
   await press(dialog.getByRole('button', { name: '取消', exact: true }));
@@ -757,7 +765,7 @@ test(acc.case('D-400', '新建自动化弹窗填了名称后点「取消」/ × 
   await dialog.getByLabel('名称', { exact: true }).fill('acc-放弃确认');
   await press(dialog.getByRole('button', { name: '取消', exact: true }));
   await discard.waitFor();
-  await press(discard.getByRole('button', { name: '取消', exact: true }));
+  await press(discard.getByRole('button', { name: '继续编辑', exact: true }));
   await discard.waitFor({ state: 'detached' });
   assert.equal(await dialog.getByLabel('名称', { exact: true }).inputValue(), 'acc-放弃确认', '回到弹窗后名称没了');
 

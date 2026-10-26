@@ -2,11 +2,11 @@
   "loading": "載入中…",
   "cancel": "取消",
   "settings": {
-    "description": "把本團隊空間調好的數位員工、Skills、小隊、專案、自動化和目標發布成模板，全公司的團隊空間都能一鍵裝上。裝就是新建，不會動來源團隊空間。"
+    "description": "把本團隊空間調好的數位員工、技能、小隊、專案、自動化和目標發布成模板，全公司的團隊空間都能一鍵裝上。裝就是新建，不會動來源團隊空間。"
   },
   "kinds": {
     "employee": "數位員工",
-    "skill": "Skill",
+    "skill": "技能",
     "squad": "小隊",
     "project": "專案",
     "autopilot": "自動化",
@@ -14,7 +14,7 @@
   },
   "count": {
     "employee_other": "{{count}} 名數位員工",
-    "skill_other": "{{count}} 個 Skill",
+    "skill_other": "{{count}} 個技能",
     "squad_other": "{{count}} 個小隊",
     "project_other": "{{count}} 個專案",
     "autopilot_other": "{{count}} 個自動化",
@@ -40,8 +40,8 @@
     "needItems": "至少勾選一項",
     "depsTitle": "下面這些依賴沒勾上，不勾的話裝好後它們用不了：",
     "deps": {
-      "employee": "數位員工「{{name}}」掛了 Skill：{{needs}}",
-      "squad": "小隊「{{name}}」的 leader：{{needs}}",
+      "employee": "數位員工「{{name}}」掛了技能：{{needs}}",
+      "squad": "小隊「{{name}}」的隊長：{{needs}}",
       "autopilot": "自動化「{{name}}」的執行方：{{needs}}",
       "goal": "目標「{{name}}」的負責人：{{needs}}"
     },
@@ -88,7 +88,7 @@
   },
   "createSpace": {
     "fromTemplate": "建好後從模板安裝",
-    "fromTemplateHint": "直接從模板庫挑一套數位員工、Skills 等裝進新團隊空間"
+    "fromTemplateHint": "直接從模板庫挑一套數位員工、技能等裝進新團隊空間"
   },
   "errors": {
     "generic": "操作失敗，請稍後再試"

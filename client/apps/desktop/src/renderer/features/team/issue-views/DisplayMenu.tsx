@@ -19,6 +19,7 @@ import type { IssueSort } from '../issues/useIssues';
 import { useColumnLabel } from './IssueTableView';
 import {
   CARD_PROPS,
+  effectiveSort,
   manualIgnored,
   SWIMLANE_GROUPINGS,
   SYSTEM_COLUMNS,
@@ -116,6 +117,8 @@ export function DisplayMenu({
   const sortLabel = (s: string) =>
     s.startsWith('property:') ? (catalog.properties.find((p) => `property:${p.id}` === s)?.name ?? s) : ti(`sort.${s}`);
   const columnLabel = useColumnLabel();
+  const sort = effectiveSort(config);
+  const manualOff = manualIgnored({ ...config, sort: 'position' });
   const cards = config.mode === 'board' || config.mode === 'list' || config.mode === 'swimlane';
   const allColumns: TableColumn[] = [
     ...SYSTEM_COLUMNS,
@@ -221,34 +224,35 @@ export function DisplayMenu({
               align="start"
               ariaLabel={ti('sort.label')}
               options={[
-                // 「手动」一直在：别的分组下用不上时下面提示一句，切回按状态分组还是手动（分组和排序分开存）
-                ...SORTS.map((s) => ({ value: s, label: ti(`sort.${s}`) })),
+                // 照 Multica sortOptionsForView：不按状态分组时没有「手动」，选着「手动」的显示实际用的「创建时间」；
+                // 存的还是「手动」，切回按状态分组照旧（分组和排序分开存，见 effectiveSort）
+                ...SORTS.filter((s) => s !== 'position' || !manualOff).map((s) => ({ value: s, label: ti(`sort.${s}`) })),
                 ...catalog.properties.map((p) => ({ value: `property:${p.id}`, label: p.name, group: t('sort.properties') })),
               ]}
-              selected={[config.sort]}
-              onSelect={(v) => onConfig({ sort: v as IssueSort })}
+              selected={[sort.sort]}
+              // 从显示着的「创建时间 降序」换别的字段时方向跟着显示的走
+              onSelect={(v) => onConfig({ sort: v as IssueSort, direction: sort.direction })}
               trigger={
                 <button
                   type="button"
                   className="flex h-7 min-w-0 flex-1 items-center justify-between gap-1 rounded-md border border-[var(--border-default)] px-2 text-xs hover:bg-[var(--surface-hover)]"
                 >
-                  <span className="truncate">{sortLabel(config.sort)}</span>
+                  <span className="truncate">{sortLabel(sort.sort)}</span>
                   <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-tertiary)]" />
                 </button>
               }
             />
-            {config.sort !== 'position' && (
+            {sort.sort !== 'position' && (
               <button
                 type="button"
                 aria-label={ti('sort.direction')}
                 className="h-7 shrink-0 rounded-md border border-[var(--border-default)] px-2 text-xs hover:bg-[var(--surface-hover)]"
-                onClick={() => onConfig({ direction: config.direction === 'desc' ? 'asc' : 'desc' })}
+                onClick={() => onConfig({ sort: sort.sort, direction: sort.direction === 'desc' ? 'asc' : 'desc' })}
               >
-                {ti(`sort.${config.direction}`)}
+                {ti(`sort.${sort.direction}`)}
               </button>
             )}
           </div>
-          {manualIgnored(config) && <p className="px-2 pb-1 text-xs text-[var(--text-tertiary)]">{t('display.manualIgnored')}</p>}
         </Section>
         <Check
           checked={config.show_sub_issues}

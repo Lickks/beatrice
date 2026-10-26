@@ -43,13 +43,12 @@
     "copied": "已复制"
   },
   "status": {
-    "label": "运行状态",
-    "details": "查看详情"
+    "label": "运行状态"
   },
   "steps": {
     "loading": "正在读取步骤…",
     "none": "这一轮没有中间步骤",
-    "full": "完整执行记录"
+    "details": "查看详情"
   },
   "stage": {
     "retrying": "正在重试",

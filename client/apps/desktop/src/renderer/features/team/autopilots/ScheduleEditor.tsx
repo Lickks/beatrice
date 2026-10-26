@@ -2,7 +2,7 @@
  * 时间表编辑器（照 Multica schedule-editor）：小标题「时间 / 重复 / 时区」下面是满宽的 14px 控件——时间「定时 / 间隔」分段 +
  * 时间框（16px 等宽数字，比其他控件大一号）；重复（每天 / 工作日 / 每周几天 / 每月 / 每年 / 自定义 cron）下拉，每周是星期 chip、每月 / 每年再给日期、月份；
  * 时区下拉顶部是「当前选中」「常用」两组（中文城市名），下面才是全部 IANA 时区。
- * 底下「预览」卡：人话描述、12px 等宽 cron（✎ 直接改 cron）、控制面 cron 预览给的「接下来」几次，两列「日期时间 | 距现在多久」。
+ * 底下「预览」卡：人话描述、12px 等宽 cron（✎ 直接改 cron）、控制面 cron 预览给的「接下来」3 次（照 Multica），两列「日期时间 | 距现在多久」。
  */
 import { ChevronDown, Clock, Globe, Pencil } from 'lucide-react';
 import { forwardRef, useEffect, useMemo, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
@@ -185,7 +185,7 @@ export function ScheduleEditor({ spaceId, value, onChange }: {
     let alive = true;
     const timer = setTimeout(() => {
       teamApi
-        .post<{ next_runs: string[] }>(cronPreviewPath(spaceId), { cron_expression: value.cron, timezone: value.timezone, count: 5 })
+        .post<{ next_runs: string[] }>(cronPreviewPath(spaceId), { cron_expression: value.cron, timezone: value.timezone, count: 3 })
         .then((r) => alive && setPreview({ runs: r.next_runs ?? [], error: '' }))
         .catch(() => alive && setPreview({ runs: [], error: t('schedule.invalid') }));
     }, 300);
