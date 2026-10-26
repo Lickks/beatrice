@@ -664,3 +664,105 @@ test(acc.case('D-396', '新建自动化弹窗右栏有「触发器 / 时间表 /
   await press(dialog.getByRole('button', { name: '关闭', exact: true }));
   await dialog.waitFor({ state: 'detached' });
 });
+
+// D-398 克隆失败的修复入口「去项目改仓库地址」（结论卡和重试又失败的提示，每周档）；D-399 属性里的执行者 / 关联项目可点、
+// 没关联写「未关联」；D-400 新建弹窗填了内容点「取消」/ × 先确认。
+
+test(acc.case('D-398', '克隆失败的结论卡和重试又失败的提示带「去项目改仓库地址」，点了进到关联项目'), { skip: !WEEKLY && '每周档' }, async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token: me.token, body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    token: me.token, body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
+    token: me.token,
+    body: { title: accName('ap'), description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee',
+      assignee_id: emp.id, execution_mode: 'create_issue', project_id: project.id },
+  });
+  cleanups.push(() => api('DELETE', `/team/v1/autopilots/${ap.id}`, { token: me.token }));
+  await api('POST', `/team/v1/autopilots/${ap.id}/trigger`, { token: me.token });
+  const failed = await until(async () => {
+    const [row] = await api('GET', `/team/v1/autopilots/${ap.id}/runs`, { token: me.token });
+    return row?.status === 'failed' && row;
+  }, '仓库拉不下来，自动化运行却一直没有失败', 300_000);
+  cleanups.push(async () => { // 重试出来的运行也停掉
+    for (const run of await api('GET', `/team/v1/issues/${failed.issue_id}/runs`, { token: me.token })) {
+      if (['deferred', 'queued', 'dispatched', 'running', 'waiting_local_directory'].includes(run.status)) {
+        await api('POST', `/team/v1/runs/${run.id}/cancel`, { token: me.token });
+      }
+    }
+  });
+  const projectHash = `/team/${space.id}/projects/${project.id}?fix=repo`;
+
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  const history = page.getByRole('region', { name: '运行历史', exact: true });
+  const runRow = history.locator('tr[data-run-status="failed"]').first();
+  await press(runRow.getByRole('cell').first());
+  const detail = history.locator('tr[data-run-status] + tr').first();
+  const fix = detail.getByRole('button', { name: '去项目改仓库地址', exact: true });
+  await fix.waitFor();
+  const [fixBox, rawBox] = await Promise.all([fix.boundingBox(),
+    detail.getByRole('button', { name: /错误详情/ }).boundingBox()]);
+  assert.ok(fixBox && rawBox && fixBox.x < rawBox.x, '「去项目改仓库地址」不在「错误详情」左边');
+  await press(fix);
+  await until(async () => (await hash()).endsWith(projectHash), '点「去项目改仓库地址」没有进到关联项目');
+
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  const toastSeen = page.getByRole('alert').filter({ hasText: /^重试又失败了：工作环境准备失败/ }).first();
+  await press(history.locator('tr[data-run-status]').first().getByRole('button', { name: '重试', exact: true }));
+  await toastSeen.waitFor({ timeout: 300_000 });
+  await press(toastSeen.getByRole('button', { name: '去项目改仓库地址', exact: true }));
+  await until(async () => (await hash()).endsWith(projectHash), '点提示上的「去项目改仓库地址」没有进到关联项目');
+});
+
+test(acc.case('D-399', '属性里执行者和关联项目可点，没关联写「未关联」'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
+    token: me.token,
+    body: { title: accName('ap'), description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee',
+      assignee_id: emp.id, execution_mode: 'run_only' },
+  });
+  cleanups.push(() => api('DELETE', `/team/v1/autopilots/${ap.id}`, { token: me.token }));
+
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  const props = page.getByRole('region', { name: '属性', exact: true });
+  await seen(props.getByText('未关联', { exact: true }), '没关联项目时没写「未关联」');
+  assert.equal(await props.getByText('不关联项目', { exact: true }).count(), 0, '属性里还写着下拉框的「不关联项目」');
+  await press(props.getByRole('button', { name: emp.name }));
+  await until(async () => (await hash()).endsWith(`/team/${space.id}/employees/${emp.id}`), '点执行者没有进到数字员工详情');
+
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token: me.token, body: { title: accName('proj') } });
+  await api('PATCH', `/team/v1/autopilots/${ap.id}`, { token: me.token, body: { project_id: project.id } });
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  await press(props.getByRole('button', { name: project.title, exact: true }));
+  await until(async () => (await hash()).endsWith(`/team/${space.id}/projects/${project.id}`), '点关联项目没有进到项目详情');
+});
+
+test(acc.case('D-400', '新建自动化弹窗填了名称后点「取消」/ × 先确认，空表单直接关'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space } = await spaceWithEmployee(me.token);
+  await go(page, `#/team/${space.id}/autopilots`);
+  await page.getByText('还没有自动化', { exact: true }).waitFor();
+  const dialog = page.getByRole('dialog', { name: '新建自动化' });
+  const discard = page.getByRole('alertdialog').filter({ hasText: '放弃未保存的修改？' });
+
+  await press(page.getByRole('button', { name: '新建自动化', exact: true }));
+  await press(dialog.getByRole('button', { name: '取消', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await discard.count(), 0, '什么都没填点「取消」也问了');
+
+  await press(page.getByRole('button', { name: '新建自动化', exact: true }));
+  await dialog.getByLabel('名称', { exact: true }).fill('acc-放弃确认');
+  await press(dialog.getByRole('button', { name: '取消', exact: true }));
+  await discard.waitFor();
+  await press(discard.getByRole('button', { name: '取消', exact: true }));
+  await discard.waitFor({ state: 'detached' });
+  assert.equal(await dialog.getByLabel('名称', { exact: true }).inputValue(), 'acc-放弃确认', '回到弹窗后名称没了');
+
+  await press(dialog.getByRole('button', { name: '关闭', exact: true }));
+  await discard.waitFor();
+  await press(discard.getByRole('button', { name: '放弃', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+});
