@@ -181,7 +181,8 @@ def test_issue_done_wakes_owner_unless_self_in_goal_run() -> None:
     issues = h.ctx.services["issues"]
     rid = wake(h, gid, "created")
     with h.ctx.session() as s:  # 负责人在本目标的复盘里自己标的 → 不叫醒自己
-        issues.update_issue(s, h.ctx, "tis", actor_type="employee", actor_id=x.emp, fields={"status": "blocked"},
+        issues.update_issue(s, h.ctx, "tis", actor_type="employee", actor_id=x.emp, fields={"status": "blocked", "unblock": {
+                                "owner_type": "member", "owner_id": x.alice["id"], "ask": "share the spec"}},
                             run_id=rid)
         h.ctx.services["runs"].cancel(s, rid, actor_type="system", actor_id="")
     assert [r.status for r in goal_runs(h, gid)] == ["cancelled"]
