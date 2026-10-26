@@ -92,7 +92,8 @@ test(acc.case('D-234', '自动化：空状态 6 个模板，从「每日新闻�
   await press(page.getByText('每日新闻摘要', { exact: true }));
   const dialog = page.getByRole('dialog', { name: '新建自动化' });
   assert.equal(await dialog.getByLabel('名称', { exact: true }).inputValue(), '每日新闻摘要');
-  assert.ok((await dialog.getByRole('group', { name: 'Runbook', exact: true }).innerText()).length > 20, 'Runbook 没有预填');
+  // 编辑器内容比对话框晚一拍渲染
+  await until(async () => (await dialog.getByRole('group', { name: 'Runbook', exact: true }).innerText()).length > 20, 'Runbook 没有预填');
   await press(dialog.getByRole('button', { name: '执行者', exact: true }));
   await press(page.getByRole('option', { name: emp.name, exact: true }));
   await press(dialog.getByRole('radio', { name: '仅运行', exact: true }));
@@ -185,7 +186,8 @@ test(acc.case('D-361', '新建自动化弹窗：列表不空也能选模板，�
   await press(dialog.getByRole('radio', { name: '模板', exact: true }));
   await press(dialog.getByText('每周进度报告', { exact: true }));
   assert.equal(await dialog.getByLabel('名称', { exact: true }).inputValue(), '每周进度报告');
-  assert.ok((await dialog.getByRole('group', { name: 'Runbook', exact: true }).innerText()).length > 20, 'Runbook 没有预填');
+  // 编辑器内容比对话框晚一拍渲染
+  await until(async () => (await dialog.getByRole('group', { name: 'Runbook', exact: true }).innerText()).length > 20, 'Runbook 没有预填');
   await until(async () => (await dialog.getByRole('button', { name: '执行者', exact: true }).innerText()).includes(emp.name),
     '空间里只有一个数字员工，从模板进来没有直接选上');
 

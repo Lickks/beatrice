@@ -267,6 +267,8 @@ test(acc.case('D-220', '我的任务：分配给我、我创建的、我的数�
   assert.deepEqual(new Set(await listed()), new Set([assigned.id, mineOnly.id, involved.id]), '「我创建的」应是我建的三条');
 
   await press(page.getByRole('tab', { name: '我的数字员工和小队', exact: true }));
+  // 点页签后上一页签的列表还会留一拍，等它换成这一页签的结果再比
+  await page.locator(`[data-issue-id="${mineOnly.id}"]`).waitFor({ state: 'detached' });
   await page.locator(`[data-issue-id="${involved.id}"]`).waitFor();
   assert.deepEqual(await listed(), [involved.id], '「我的数字员工和小队」应只有我的数字员工负责的那条');
 });

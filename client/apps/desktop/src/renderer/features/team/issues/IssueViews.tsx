@@ -855,7 +855,7 @@ export function IssueBoardView({
               <div className="flex min-h-[60px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
                 {key === firstKey && column.length === 0 && defaults && (
                   <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-[var(--text-secondary)]">
-                    {tv('group.firstTask')}
+                    <p>{tv('group.firstTask')}</p>
                     <button
                       type="button"
                       className="flex h-7 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
