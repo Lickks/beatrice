@@ -295,6 +295,44 @@ def test_create_issue_run_follows_issue_and_task() -> None:
     assert e.runs(ap["id"])[0]["status"] == "failed" and e.runs(ap["id"])[0]["failure_reason"] == "again"
 
 
+def test_retry_comes_back_to_run_history_and_list() -> None:
+    """运行历史点「重试」：这次运行马上是「在跑」、时间换成重试的时间，重试又失败了按新原因再判失败，
+    各次尝试都列出来；列表「上次运行」也取最近一次尝试。任务上 @ 出来的别的运行不算尝试。"""
+    e = Env()
+    ap = e.autopilot()
+    first = e.call("POST", f"/autopilots/{ap['id']}/trigger")
+    runs = e.h.ctx.services["runs"]
+    old = iso(datetime.now(UTC) - timedelta(minutes=9))
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, first["run_id"]).created_at = old
+        s.get(tm.TeamAutopilotRun, first["id"]).triggered_at = old
+        s.get(tm.TeamAutopilot, ap["id"]).last_run_at = old
+        runs.fail(s, s.get(tm.TeamRun, first["run_id"]), "environment_prepare_failed", "fatal: clone")
+    row = e.runs(ap["id"])[0]
+    assert (row["status"], row["active"], row["last_attempt_at"]) == ("failed", False, old)
+    assert [a["status"] for a in row["attempts"]] == ["failed"]
+
+    e.call("POST", f"/runs/{first['run_id']}/retry")
+    row = e.runs(ap["id"])[0]
+    assert (row["status"], row["active"], len(row["attempts"])) == ("issue_created", True, 2)
+    assert row["last_attempt_at"] == row["attempts"][1]["at"] > old
+    view = e.call("GET", f"/autopilots/{ap['id']}")
+    assert (view["last_run_active"], view["last_run_at"]) == (True, row["last_attempt_at"])
+
+    with e.h.ctx.session() as s:
+        rerun = s.scalars(select(tm.TeamRun).where(tm.TeamRun.rerun_of_run_id == first["run_id"])).one()
+        runs.fail(s, rerun, "environment_prepare_failed", "fatal: clone again")
+        assert runs.enqueue(s, employee_id=e.emp, trigger_source="mention", issue_id=first["issue_id"])["run_id"]
+    row = e.runs(ap["id"])[0]
+    assert (row["status"], row["active"], row["failure_code"]) == ("failed", False, "environment_prepare_failed")
+    assert [(a["status"], a["failure_code"], a["failure_reason"]) for a in row["attempts"]] == [
+        ("failed", "environment_prepare_failed", "fatal: clone"),
+        ("failed", "environment_prepare_failed", "fatal: clone again")]
+    view = e.call("GET", f"/autopilots/{ap['id']}")
+    assert (view["last_run_status"], view["last_run_active"], view["last_run_at"]) == (
+        "failed", False, row["attempts"][1]["at"])
+
+
 # ---------------------------------------------------------------------------
 # 时间表
 # ---------------------------------------------------------------------------

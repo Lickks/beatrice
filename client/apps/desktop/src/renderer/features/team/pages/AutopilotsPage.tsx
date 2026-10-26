@@ -2,9 +2,10 @@
  * 自动化列表（照 Multica autopilots-page）：页头照 Solo 自动化页（⚡、大标题、「共 N 条」、右侧深色「新建自动化」）；
  * 页签「自动化 | 唤醒」；表格放在 Solo 设置卡片里：名称 | 执行者（小头像）| 触发器 | 模式 | 状态 | 上次运行 | 下次运行 | 创建者 | 创建时间。
  * 触发器列写类型和人话（「时间表 · 每年 1 月 1 日 09:00」），状态列是可直接切换的开关 + 带颜色的「启用 / 已暂停」，
- * 时间列是「10月26日 05:49」短格式；「上次运行」前面是状态点（完成绿、失败红、跳过灰），失败写「失败 · 10月26日 07:09」，
- * 悬停给中文原因，点了去它建的任务（仅运行的去详情的运行历史）。窗口窄于 1100（Team 共用的 useNarrowWindow）时只留
- * 名称 | 状态开关 | 下次运行，名称下面第二行小字写「执行者 · 时间表」，上次失败在名称后挂红点；单元格不折行，放不下用省略号。
+ * 时间列是「10月26日 05:49」短格式；「上次运行」取最近一次尝试（重试过的按重试算），前面是状态点（完成绿、失败红、跳过灰），
+ * 失败写「失败 · 10月26日 07:09」、悬停（应用内提示）给中文原因，还在跑的是蓝色转圈「运行中」；点了去它建的任务（仅运行的去详情的运行历史）。
+ * 窗口窄于 1100（Team 共用的 useNarrowWindow）时只留 名称 | 状态开关 | 下次运行，名称下面第二行小字写「执行者 · 时间表」，
+ * 上次失败再在后面写红字「失败 · 10月26日 07:09」（不被前面的省略号挤掉）；单元格不折行，放不下用省略号。
  * 页头「新建自动化」一直在；没有自动化时再给 6 个模板和「从空白开始」。收到 `autopilot:*` / `reset` 重取。「唤醒」页签是 `wakeups/WorkspaceWakeups`，
  * 页头「共 N 条」跟着当前页签走。
  */
@@ -16,7 +17,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
+import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -92,22 +95,28 @@ export function AutopilotsPage() {
   const lastRunTip = (a: Autopilot) => (lastFailed(a)
     ? failureText(t, tRuns, a.last_run_failure_code, a.last_run_failure_reason) || t('runStatus.failed')
     : a.last_run_status ? t(`runStatus.${a.last_run_status}`) : '');
-  /** 「上次运行」列：状态点 + 时间，失败写「失败 · 10月26日 07:09」、悬停给中文原因，点了去任务 / 运行历史 */
+  /** 「上次运行」：状态点 + 时间，失败写「失败 · 10月26日 07:09」、悬停给中文原因（也放进 aria-description），点了去任务 / 运行历史 */
   const lastRunCell = (a: Autopilot) => {
     if (!a.last_run_at) return '--';
     const time = formatShortDateTime(a.last_run_at, i18n.language);
+    const tip = a.last_run_active ? t('runStatus.running') : lastRunTip(a);
     return (
-      <button type="button" title={lastRunTip(a)} data-last-run={a.last_run_status ?? ''}
-        onClick={(e) => {
-          e.stopPropagation();
-          openLastRun(a);
-        }}
-        className="flex max-w-full items-center gap-1.5 rounded hover:underline">
-        <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-full', RUN_DOT[a.last_run_status ?? ''] ?? 'bg-[var(--text-secondary)]')} />
-        <span className={cn('truncate', lastFailed(a) && 'text-[var(--error-fg)]')}>
-          {lastFailed(a) ? `${t('runStatus.failed')} · ${time}` : time}
-        </span>
-      </button>
+      <Tip text={tip || null}>
+        <button type="button" aria-description={tip || undefined} data-last-run={a.last_run_status ?? ''}
+          data-last-run-active={a.last_run_active || undefined}
+          onClick={(e) => {
+            e.stopPropagation();
+            openLastRun(a);
+          }}
+          className="flex max-w-full items-center gap-1.5 rounded hover:underline">
+          {a.last_run_active
+            ? <Spinner size={10} className="text-[var(--msg-link)]" />
+            : <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-full', RUN_DOT[a.last_run_status ?? ''] ?? 'bg-[var(--text-secondary)]')} />}
+          <span className={cn('truncate', lastFailed(a) && 'text-[var(--error-fg)]', a.last_run_active && 'text-[var(--msg-link)]')}>
+            {lastFailed(a) ? `${t('runStatus.failed')} · ${time}` : a.last_run_active ? `${t('runStatus.running')} · ${time}` : time}
+          </span>
+        </button>
+      </Tip>
     );
   };
   const setStatus = async (a: Autopilot, active: boolean) => {
@@ -210,16 +219,11 @@ export function AutopilotsPage() {
                   const cell: Record<Col, React.ReactNode> = {
                     name: narrow ? (
                       <span className="flex min-w-0 flex-col">
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate font-medium" title={a.title}>{a.title}</span>
-                          {/* 窄窗口没有「上次运行」列：上次失败在名称后挂红点，悬停给原因 */}
-                          {lastFailed(a) && (
-                            <span role="img" aria-label={t('page.lastRunFailed')} title={lastRunTip(a)}
-                              className={cn('h-2 w-2 shrink-0 rounded-full', RUN_DOT.failed)} />
-                          )}
-                        </span>
-                        <span className="truncate text-12 text-muted-foreground">
-                          {assigneeText(a)} · {triggerLine(a)}
+                        <span className="truncate font-medium" title={a.title}>{a.title}</span>
+                        <span className="flex min-w-0 items-center gap-1 text-12 text-muted-foreground">
+                          <span className="truncate">{assigneeText(a)} · {triggerLine(a)}</span>
+                          {/* 窄窗口没有「上次运行」列：上次失败写在这一行最后，不被前面的省略号挤掉 */}
+                          {lastFailed(a) && <span className="flex shrink-0 items-center gap-1">·{lastRunCell(a)}</span>}
                         </span>
                       </span>
                     ) : <span className="font-medium" title={a.title}>{a.title}</span>,

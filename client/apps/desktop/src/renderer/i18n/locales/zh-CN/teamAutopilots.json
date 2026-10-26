@@ -12,8 +12,7 @@
     "squadTag": "（小队）",
     "count": "共 {{count}} 条",
     "toggleStatus": "启用「{{title}}」",
-    "wakeupsHint": "唤醒是数字员工在任务里自己设的「到点 / 有人回复时叫醒我」。这里列出整个空间的唤醒规则；「等待触发」表示还没到点或还没等到事件，没有负责的数字员工的规则不会唤醒任何人。",
-    "lastRunFailed": "上次运行失败"
+    "wakeupsHint": "唤醒是数字员工在任务里自己设的「到点 / 有人回复时叫醒我」。这里列出整个空间的唤醒规则；「等待触发」表示还没到点或还没等到事件，没有负责的数字员工的规则不会唤醒任何人。"
   },
   "table": {
     "name": "名称",
@@ -264,7 +263,7 @@
     "runSkipped": "未运行：{{reason}}",
     "triggered": "已触发自动化",
     "deleteTitle": "删除自动化",
-    "deleteDescription": "「{{title}}」将停止后续触发，运行历史会保留。",
+    "deleteDescription": "「{{title}}」会从自动化列表里移除，不再触发。它建出的任务还在任务列表里。",
     "deleteConfirm": "删除",
     "deleted": "已删除自动化",
     "paused": "已暂停自动化",
@@ -287,7 +286,7 @@
     "noDeliveries": "暂无 Webhook 投递记录。向 Webhook URL 发送一次 POST 后会显示在这里。",
     "dedupeKey": "去重 Key {{key}}",
     "danger": "危险操作",
-    "deleteHint": "停止后续所有触发，运行历史保留。",
+    "deleteHint": "从列表移除并停止后续所有触发，已建出的任务保留在任务列表里。",
     "delete": "删除自动化",
     "replay": "重放",
     "replayed": "已重放这次投递",
@@ -304,7 +303,11 @@
       "archived": "删除"
     },
     "lastRunFailed": "最近一次运行失败",
-    "retried": "已重试，进度在任务里看"
+    "retried": "已开始重试",
+    "retrying": "运行中…",
+    "retrySucceeded": "重试成功",
+    "retryFailedAgain": "重试又失败了：{{reason}}",
+    "failedInARow": "连续 {{count}} 次运行失败"
   },
   "runs": {
     "source": "来源",
@@ -314,7 +317,9 @@
     "reason": "原因",
     "run": "运行（{{status}}）",
     "actions": "操作",
-    "viewIssue": "查看任务"
+    "viewIssue": "查看任务",
+    "attempts": "各次尝试",
+    "attempt": "尝试 {{n}} / {{total}}"
   },
   "source": {
     "schedule": "时间表",

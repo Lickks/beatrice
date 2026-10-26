@@ -29,7 +29,11 @@ vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
-import { countdown, describeSchedule, fromCron, localTimezone, rememberTokens, toCron } from '../autopilots/autopilotData';
+import { toast } from '@/lib/toast';
+
+import {
+  countdown, describeSchedule, failureStreak, fromCron, localTimezone, rememberTokens, toCron, type AutopilotRun,
+} from '../autopilots/autopilotData';
 import { AutopilotDetailPage } from '../pages/AutopilotDetailPage';
 import { AutopilotsPage } from '../pages/AutopilotsPage';
 
@@ -204,7 +208,8 @@ describe('AutopilotsPage', () => {
     const row = (await screen.findByText('Digest')).closest('tr')!;
     const last = row.querySelector('[data-last-run="failed"]')!;
     expect(last.textContent).toMatch(/^runStatus\.failed · /);
-    expect(last.getAttribute('title')).toBe('environment_prepare_failed');
+    expect(last.getAttribute('aria-description')).toBe('environment_prepare_failed');
+    expect(last.getAttribute('title')).toBeNull();
     expect(row.querySelector('[data-avatar="employee"]')).toBeTruthy();
     fireEvent.click(last);
     expect(navigate).toHaveBeenCalledWith('/team/s1/issues/i1');
@@ -238,6 +243,24 @@ describe('AutopilotsPage', () => {
     expect(within(row).queryByText('mode.run_only')).toBeNull();
     expect(within(row).queryByText('status.active')).toBeNull();
     expect(within(row).getByRole('switch', { name: 'page.toggleStatus' })).toBeTruthy();
+  });
+
+  it('writes a failed last run in red under the name on a narrow window, not just a dot', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    serve({ '/team/v1/spaces/s1/autopilots': [autopilot({ last_run_at: '2026-10-24T00:00:00Z', last_run_status: 'failed' })] });
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    const row = (await screen.findByText('Digest')).closest('tr')!;
+    const last = row.querySelector('[data-last-run="failed"]')!;
+    expect(last.closest('td')).toBe(row.querySelector('td'));
+    expect(last.textContent).toMatch(/^runStatus\.failed · /);
+  });
+
+  it('shows a retried last run as running', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': [autopilot({
+      last_run_at: '2026-10-24T00:52:00Z', last_run_status: 'issue_created', last_run_active: true })] });
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    const row = (await screen.findByText('Digest')).closest('tr')!;
+    expect(row.querySelector('[data-last-run-active]')!.textContent).toMatch(/^runStatus\.running · /);
   });
 });
 
@@ -358,13 +381,61 @@ describe('AutopilotDetailPage run history', () => {
     expect(navigate).toHaveBeenCalledWith('/team/s1/issues/i1');
   });
 
-  it('moves the reason under the issue on a narrow window', async () => {
+  it('keeps the issue on one line on a narrow window and shows the reason only when expanded', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
     serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [failed] });
     renderDetail();
-    const reason = await screen.findByText('environment_prepare_failed');
-    expect(reason.closest('td')!.textContent).toContain('UX-18');
+    const row = (await screen.findByText(/UX-18/)).closest('tr')!;
     expect(screen.queryByRole('columnheader', { name: 'runs.reason' })).toBeNull();
+    expect(screen.queryByText('environment_prepare_failed')).toBeNull();
+    fireEvent.click(row);
+    expect(screen.getByText('environment_prepare_failed')).toBeTruthy();
+  });
+
+  it('only keeps icons for edit / run now / last failure on a narrow window, names intact', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    serve({ '/team/v1/autopilots/a1': autopilot({ last_run_status: 'failed' }), '/team/v1/autopilots/a1/runs': [failed] });
+    renderDetail();
+    for (const name of ['detail.edit', 'detail.runNow', 'detail.lastRunFailed']) {
+      const button = await screen.findByRole('button', { name });
+      expect(button.textContent).toBe('');
+    }
+  });
+
+  it('shows a retry as running right away, then the new failure with every attempt and the streak', async () => {
+    const attempt = (n: number) => ({ run_id: `x${n}`, status: 'failed', at: `2026-10-24T0${n}:00:00Z`, completed_at: null,
+      failure_code: 'environment_prepare_failed', failure_reason: 'fatal' });
+    const first = { ...failed, retry_run_id: 'x0', attempts: [attempt(0)], last_attempt_at: attempt(0).at };
+    const routes: Record<string, unknown> = {
+      '/team/v1/autopilots/a1': autopilot({ last_run_status: 'failed' }), '/team/v1/autopilots/a1/runs': [first],
+    };
+    serve(routes);
+    renderDetail();
+    const row = (await screen.findByText(/UX-18/)).closest('tr')!;
+    let answer: (v: unknown) => void = () => {};
+    api.post.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    fireEvent.click(within(row).getByRole('button', { name: /retry/ }));
+    expect(row.getAttribute('data-run-active')).toBe('true');
+    expect(within(row).getByText('runStatus.running')).toBeTruthy();
+    expect((within(row).getByRole('button', { name: /detail\.retrying/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: /detail\.lastRunFailed/ })).toBeNull();
+
+    routes['/team/v1/autopilots/a1/runs'] = [{ ...first, attempts: [attempt(0), attempt(1)], last_attempt_at: attempt(1).at }];
+    answer({ status: 'queued', run_id: 'x1' });
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('detail.retryFailedAgain'));
+    expect(row.getAttribute('data-run-active')).toBeNull();
+    expect(await screen.findByRole('button', { name: /detail\.failedInARow/ })).toBeTruthy();
+    fireEvent.click(row);
+    expect(within(screen.getByRole('list', { name: 'runs.attempts' })).getAllByRole('listitem')).toHaveLength(2);
+  });
+});
+
+describe('failure streak', () => {
+  const run = (status: string, attempts?: string[]) => ({ status, attempts: attempts?.map((a) => ({ status: a })) }) as AutopilotRun;
+  it('counts failed attempts back from the latest run until something did not fail', () => {
+    expect(failureStreak([run('failed', ['failed', 'failed']), run('failed'), run('completed'), run('failed')])).toBe(3);
+    expect(failureStreak([run('failed', ['completed', 'failed']), run('failed')])).toBe(1);
+    expect(failureStreak([run('issue_created'), run('failed')])).toBe(0);
   });
 });
 

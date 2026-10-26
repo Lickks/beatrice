@@ -391,6 +391,7 @@ def autopilot_view(session: Session, ap: tm.TeamAutopilot, viewer_id: str | None
         tm.TeamAutopilotRun.autopilot_id == ap.id, tm.TeamAutopilotRun.status.notin_(DELIVERY_ONLY))
         .order_by(tm.TeamAutopilotRun.created_at.desc()).limit(1)).first()
     last_failed = _failed_task(session, last) if last else None
+    last_attempts = _attempts(session, last) if last else []
     project = session.get(tm.TeamProject, ap.project_id) if ap.project_id else None
     people = lambda ids: [{"user_id": uid, "name": display_name(session, uid)} for uid in ids or []]  # noqa: E731
     via = _created_via_employee(session, ap)
@@ -416,8 +417,10 @@ def autopilot_view(session: Session, ap: tm.TeamAutopilot, viewer_id: str | None
         "created_via_employee_name": _assignee_name(session, ACTOR_EMPLOYEE, via) if via else None,
         "triggers": triggers,
         "next_run_at": upcoming[0] if upcoming and ap.status == "active" else None,
-        "last_run_at": ap.last_run_at,
+        # 重试过的取最近一次尝试的时间（列表「上次运行」跟着重试走）
+        "last_run_at": max(filter(None, [ap.last_run_at, *(a.created_at for a in last_attempts[-1:])]), default=None),
         "last_run_status": last.status if last else None,
+        "last_run_active": _active(last, last_attempts) if last else False,
         # 列表「上次运行」：失败时悬停给原因、点了去它的任务
         "last_run_issue_id": last.issue_id if last else None,
         "last_run_failure_reason": last.failure_reason if last else None,
@@ -444,11 +447,44 @@ def _failed_task(session: Session, row: tm.TeamAutopilotRun) -> tm.TeamRun | Non
     return task if task is not None and task.status == "failed" else None
 
 
+def _attempts(session: Session, row: tm.TeamAutopilotRun) -> list[tm.TeamRun]:
+    """这次运行的各次尝试（按时间先后）：最初那次任务运行，加上从它接出去的自动重试和手动「重试」。
+    任务上别的运行（评论 @ 出来的）不算。"""
+    if not row.run_id:
+        return []
+    if not row.issue_id:
+        task = session.get(tm.TeamRun, row.run_id)
+        return [task] if task is not None else []
+    chain = {row.run_id}
+    out: list[tm.TeamRun] = []
+    for task in session.scalars(select(tm.TeamRun).where(tm.TeamRun.issue_id == row.issue_id)
+                                .order_by(tm.TeamRun.created_at, tm.TeamRun.id)):
+        if task.id in chain or task.rerun_of_run_id in chain or task.retry_of_run_id in chain:
+            chain.add(task.id)
+            out.append(task)
+    return out
+
+
+def _active(row: tm.TeamAutopilotRun, attempts: list[tm.TeamRun]) -> bool:
+    """还在跑：仅运行的是 running，创建任务的是最近一次尝试还在排队 / 在跑（重试刚点下去也算）。"""
+    if row.status not in OPEN_RUN:
+        return False
+    return row.status == "running" or bool(attempts and attempts[-1].status in PENDING + ACTIVE)
+
+
+def attempt_view(task: tm.TeamRun) -> dict[str, Any]:
+    failed = task.status == "failed"
+    return {"run_id": task.id, "status": task.status, "at": task.created_at, "completed_at": task.completed_at,
+            "failure_code": task.failure_reason if failed else None,
+            "failure_reason": ((task.error or "").strip() or None) if failed else None}
+
+
 def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> dict[str, Any]:
     issue = session.get(tm.TeamIssue, row.issue_id) if row.issue_id else None
     issues = ctx.services.get("issues")
     task = session.get(tm.TeamRun, row.run_id) if row.run_id else None
     failed = _failed_task(session, row)
+    attempts = _attempts(session, row)
     return {
         "id": row.id,
         "autopilot_id": row.autopilot_id,
@@ -473,6 +509,10 @@ def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> di
         "triggered_at": row.triggered_at,
         "completed_at": row.completed_at,
         "created_at": row.created_at,
+        # 运行历史：时间列取最近一次尝试，展开后列出各次尝试；重试刚点下去 / 还在跑的是 active
+        "attempts": [attempt_view(a) for a in attempts],
+        "last_attempt_at": attempts[-1].created_at if attempts else row.triggered_at,
+        "active": _active(row, attempts),
     }
 
 

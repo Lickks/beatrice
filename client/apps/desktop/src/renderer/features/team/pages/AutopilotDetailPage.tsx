@@ -1,15 +1,17 @@
 /**
  * 自动化详情（照 Multica autopilot-detail-page）：标题行「自动化 › 名称」+ 启用开关 + 带颜色的状态（启用绿、已暂停黄），
- * 上次运行失败时再挂黄色「最近一次运行失败」，点了滚到运行历史并展开那一行；右侧描边「编辑」和深色「立即运行」。
+ * 上次运行失败时再挂黄色「最近一次运行失败」（重试后又失败写「连续 N 次运行失败」），点了滚到运行历史并展开那一行；
+ * 右侧描边「编辑」和深色「立即运行」。窄窗口（< 1100）两个按钮和失败标签只留图标（名字在 aria-label 和悬停提示里），宽度让给标题。
  * 下面每个分区都是「13px 加粗标题 + 和触发器同款的卡片」：属性（两列，数字员工代建的写「X（代 Y 创建）」）、
- * Runbook（标题字号封顶）、触发器、运行历史（空时卡片里一行灰字；原因用任务页同一套失败文案、原始报错在悬停里，
- * 窄窗口原因折到任务列第二行；失败行最右是「重试」（任务页同一个重试接口，只有创建任务的有）和「查看任务」，
- * 点这一行展开中文结论 + 建议，英文原始输出收在「错误详情」里；从列表「上次运行」进来先滚到这里）、
+ * Runbook（标题字号封顶）、触发器、运行历史（空时卡片里一行灰字；时间取最近一次尝试；原因用任务页同一套失败文案、
+ * 原始报错在悬停里，窄窗口任务列单行、原因只在展开行里；失败行最右是「重试」（任务页同一个重试接口，只有创建任务的有）
+ * 和「查看任务」，点「重试」这一行立即变成蓝色转圈「运行中」、按钮变成禁用的「运行中…」，结束后按结果更新并 toast；
+ * 点这一行展开中文结论 + 建议，英文原始输出收在「错误详情」里，重试过的再列出「尝试 i / n」；从列表「上次运行」进来先滚到这里）、
  * Webhook 投递、规则版本（暂停 / 恢复分开写）、协作者、
  * 红色的危险操作（删除 = 归档）。收到本自动化的 `autopilot:*` 或 `reset` 重取。
  */
 import { AlertTriangle, ChevronDown, ChevronRight, Pencil, Play, Plus, RotateCcw, X } from 'lucide-react';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
@@ -17,7 +19,9 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
+import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -29,6 +33,7 @@ import {
   canReplay,
   CARD,
   DELIVERY_ONLY,
+  failureStreak,
   failureText,
   FIELD_LABEL,
   formatShortDateTime,
@@ -100,7 +105,11 @@ const HISTORY_ID = 'autopilot-run-history';
 /** 链接样式（任务名）：常驻淡下划线，悬停加深 */
 const LINK = 'underline decoration-[var(--border-default)] underline-offset-2 hover:decoration-current';
 
+/** 运行中：蓝（和数字员工「工作中」同色） */
+const RUNNING_TONE = 'text-[var(--msg-link)]';
+
 const STATUS_TONE: Record<string, string> = {
+  running: RUNNING_TONE,
   completed: 'text-[var(--success-fg)]',
   failed: 'text-[var(--error-fg)]',
   rejected: 'text-[var(--error-fg)]',
@@ -126,6 +135,10 @@ export function AutopilotDetailPage() {
   const [busy, setBusy] = useState(false);
   /** 展开了失败详情的那一行 */
   const [expanded, setExpanded] = useState<string | null>(null);
+  /** 点了「重试」还没有结果的运行：id → 点的时间、当时有几次尝试（多出一次且不在跑了就是有结果了） */
+  const [retrying, setRetrying] = useState<Record<string, { at: string; attempts: number }>>({});
+  const retryingRef = useRef(retrying);
+  retryingRef.current = retrying;
   /** 从列表「上次运行」点进来：滚到运行历史 */
   const focusHistory = (useLocation().state as { focus?: string } | null)?.focus === 'history';
 
@@ -140,6 +153,21 @@ export function AutopilotDetailPage() {
       .catch(() => setMissing(true));
     teamApi.get<AutopilotRun[]>(`${base}/runs`).then((r) => setRuns(Array.isArray(r) ? r : [])).catch(() => setRuns([]));
   }, [base]);
+  // 重试有结果了：又失败 toast 原因，成了 toast 成功，这一行回到按真实结果显示
+  useEffect(() => {
+    const done = runs.filter((r) => {
+      const p = retryingRef.current[r.id];
+      return p && (r.attempts?.length ?? 0) > p.attempts && !r.active && (r.status === 'failed' || r.status === 'completed');
+    });
+    if (!done.length) return;
+    for (const r of done) {
+      if (r.status === 'completed') toast.success(t('detail.retrySucceeded'));
+      else toast.error(t('detail.retryFailedAgain', { reason: r.failure_code
+        ? tRuns(`failure.${r.failure_code}`, { defaultValue: r.failure_code })
+        : failureText(t, tRuns, null, r.failure_reason) }));
+    }
+    setRetrying((m) => Object.fromEntries(Object.entries(m).filter(([id]) => !done.some((r) => r.id === id))));
+  }, [runs, t, tRuns]);
   useEffect(load, [load]);
   const loaded = ap !== null;
   useEffect(() => {
@@ -206,6 +234,21 @@ export function AutopilotDetailPage() {
 
   const history = runs.filter((r) => !DELIVERY_ONLY.has(r.status));
   const reasonText = (r: AutopilotRun) => failureText(t, tRuns, r.failure_code, r.failure_reason);
+  const pendingRetry = Object.keys(retrying).length > 0;
+  const streak = failureStreak(history);
+  const failedLabel = streak >= 2 ? t('detail.failedInARow', { count: streak }) : t('detail.lastRunFailed');
+  const retry = async (r: AutopilotRun) => {
+    // attempts 没带回来（旧控制面）就不追结果，只发重试
+    if (r.attempts) setRetrying((m) => ({ ...m, [r.id]: { at: new Date().toISOString(), attempts: r.attempts!.length } }));
+    try {
+      await teamApi.post(`/team/v1/runs/${encodeURIComponent(r.retry_run_id!)}/retry`);
+      toast.success(t('detail.retried'));
+    } catch (error) {
+      setRetrying(({ [r.id]: _, ...rest }) => rest);
+      toast.error(autopilotErrorText(t, error));
+    }
+    load();
+  };
   /** 页头「最近一次运行失败」：滚到运行历史并展开那一行 */
   const showLatestFailure = () => {
     const latest = history.find((r) => r.status === 'failed');
@@ -246,24 +289,33 @@ export function AutopilotDetailPage() {
           <span className={cn('shrink-0 text-12 font-normal', STATUS_TEXT[ap.status] ?? 'text-muted-foreground')}>
             {t(`status.${ap.status}`)}
           </span>
-          {ap.last_run_status === 'failed' && (
-            <button type="button" style={WINDOW_NO_DRAG_STYLE} onClick={showLatestFailure}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--warning-bg-soft)] px-2 py-0.5 text-11 font-medium text-[var(--warning-fg)] hover:brightness-95">
-              <AlertTriangle size={11} />{t('detail.lastRunFailed')}
-            </button>
+          {ap.last_run_status === 'failed' && !pendingRetry && (
+            <Tip text={narrow ? failedLabel : null}>
+              <button type="button" style={WINDOW_NO_DRAG_STYLE} onClick={showLatestFailure}
+                aria-label={narrow ? failedLabel : undefined}
+                className={cn('inline-flex shrink-0 items-center gap-1 rounded-full py-0.5 text-12 font-medium text-[var(--warning-accent)] hover:brightness-95',
+                  'bg-[color-mix(in_srgb,var(--warning-accent)_16%,transparent)]', narrow ? 'px-1.5' : 'px-2')}>
+                <AlertTriangle size={12} />{!narrow && failedLabel}
+              </button>
+            </Tip>
           )}
         </span>
       )}
       actions={canWrite ? (
         <>
           {/* 壁纸上默认描边几乎看不见，加深一档 */}
-          <Button size="md" variant="secondary" compact onClick={() => setEditing(true)}
-            className="[--button-face-border:var(--text-tertiary-stone)]">
-            <Pencil className="h-3.5 w-3.5" />{t('detail.edit')}
-          </Button>
-          <Button size="md" variant="cta" compact disabled={busy || ap.status !== 'active'} onClick={() => void runNow()}>
-            <Play className="h-3.5 w-3.5" />{t('detail.runNow')}
-          </Button>
+          <Tip text={narrow ? t('detail.edit') : null}>
+            <Button size="md" variant="secondary" compact onClick={() => setEditing(true)} aria-label={narrow ? t('detail.edit') : undefined}
+              className="[--button-face-border:var(--text-tertiary-stone)]">
+              <Pencil className="h-3.5 w-3.5" />{!narrow && t('detail.edit')}
+            </Button>
+          </Tip>
+          <Tip text={narrow ? t('detail.runNow') : null}>
+            <Button size="md" variant="cta" compact disabled={busy || ap.status !== 'active'} onClick={() => void runNow()}
+              aria-label={narrow ? t('detail.runNow') : undefined}>
+              <Play className="h-3.5 w-3.5" />{!narrow && t('detail.runNow')}
+            </Button>
+          </Tip>
         </>
       ) : undefined}
     >
@@ -321,21 +373,36 @@ export function AutopilotDetailPage() {
                 </thead>
                 <tbody>
                   {history.map((r) => {
-                    const failed = r.status === 'failed';
-                    const open = failed && expanded === r.id;
-                    const toggle = () => failed && setExpanded(open ? null : r.id);
+                    const pending = retrying[r.id];
+                    const running = Boolean(r.active || pending);
+                    const failed = r.status === 'failed' && !running;
+                    const attempts = r.attempts ?? [];
+                    const reason = running ? '' : reasonText(r);
+                    // 失败的、重试过的可以展开；窄窗口没有原因列，有原因的也能展开看
+                    const expandable = failed || attempts.length > 1 || (narrow && Boolean(reason));
+                    const open = expandable && expanded === r.id;
+                    const toggle = () => expandable && setExpanded(open ? null : r.id);
+                    const status = running ? 'running' : r.status;
                     return [
-                      <tr key={r.id} data-run-status={r.status} onClick={toggle} aria-expanded={failed ? open : undefined}
+                      <tr key={r.id} data-run-status={r.status} data-run-active={running || undefined} onClick={toggle}
+                        aria-expanded={expandable ? open : undefined}
                         className={cn('border-b border-[var(--settings-theme-card-border)] text-13',
-                          !open && 'last:border-b-0', failed && 'cursor-pointer hover:bg-[var(--surface-hover)]')}>
+                          !open && 'last:border-b-0', expandable && 'cursor-pointer hover:bg-[var(--surface-hover)]')}>
                         <td className="whitespace-nowrap px-3 py-2">{t(`source.${r.source}`)}</td>
                         <td className="whitespace-nowrap px-3 py-2 text-12 text-muted-foreground">
-                          {formatShortDateTime(r.triggered_at, i18n.language)}
+                          {formatShortDateTime(pending?.at ?? r.last_attempt_at ?? r.triggered_at, i18n.language)}
                         </td>
-                        <td className={cn('whitespace-nowrap px-3 py-2 text-12', STATUS_TONE[r.status])}>{t(`runStatus.${r.status}`)}</td>
-                        <td className="px-3 py-2 text-12">
+                        <td className={cn('whitespace-nowrap px-3 py-2 text-12', STATUS_TONE[status])}>
+                          <span className="inline-flex items-center gap-1">
+                            {running && <Spinner size={11} />}
+                            {t(`runStatus.${status}`)}
+                          </span>
+                        </td>
+                        {/* 窄窗口任务列单行截断，把宽度留给它 */}
+                        <td className={cn('px-3 py-2 text-12', narrow && 'w-full max-w-0')}>
                           {r.issue_id ? (
-                            <button type="button" className={LINK}
+                            <button type="button" className={cn(LINK, narrow && 'block max-w-full truncate text-left')}
+                              title={narrow ? `${r.issue_identifier ?? ''} ${r.issue_title ?? ''}` : undefined}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 openIssue(r.issue_id!);
@@ -343,27 +410,28 @@ export function AutopilotDetailPage() {
                               {r.issue_identifier} {r.issue_title}
                             </button>
                           ) : r.run_id ? (
-                            <span title={r.result ?? undefined}>{t('runs.run', { status: r.run_status ?? '' })}</span>
+                            <span className={cn(narrow && 'block truncate')} title={r.result ?? undefined}>
+                              {t('runs.run', { status: r.run_status ?? '' })}
+                            </span>
                           ) : '--'}
-                          {narrow && reasonText(r) && (
-                            <p className="mt-0.5 line-clamp-2 text-muted-foreground" title={r.failure_reason ?? ''}>{reasonText(r)}</p>
-                          )}
                         </td>
                         {!narrow && (
                           <td className="max-w-[280px] px-3 py-2 text-12 text-muted-foreground">
                             <span className="flex min-w-0 items-center gap-1">
-                              {failed && (open ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />)}
-                              <span className="truncate" title={r.failure_reason ?? ''}>{reasonText(r)}</span>
+                              {expandable && (open ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />)}
+                              <span className="truncate" title={r.failure_reason ?? ''}>{reason}</span>
                             </span>
                           </td>
                         )}
                         <td className="whitespace-nowrap px-3 py-2 text-right">
-                          {failed && (
+                          {(failed || running) && (
                             <span className="inline-flex gap-1.5" onClick={(e) => e.stopPropagation()}>
-                              {r.retry_run_id && (
-                                <Button size="xxs" variant="secondary" disabled={busy}
-                                  onClick={() => void act(() => teamApi.post(`/team/v1/runs/${encodeURIComponent(r.retry_run_id!)}/retry`),
-                                    t('detail.retried'))}>
+                              {running && r.issue_id ? (
+                                <Button size="xxs" variant="secondary" disabled>
+                                  <Spinner size={11} />{t('detail.retrying')}
+                                </Button>
+                              ) : failed && r.retry_run_id && (
+                                <Button size="xxs" variant="secondary" disabled={busy} onClick={() => void retry(r)}>
                                   <RotateCcw size={11} />{tRuns('retry')}
                                 </Button>
                               )}
@@ -378,10 +446,26 @@ export function AutopilotDetailPage() {
                         <tr key={`${r.id}:detail`} className="border-b border-[var(--settings-theme-card-border)] last:border-b-0">
                           <td colSpan={cols} className="px-3 pb-3">
                             {/* 先给中文结论和建议，英文原始输出收在「错误详情」里 */}
-                            <ErrorNotice
-                              message={r.failure_code ? tRuns(`failure.${r.failure_code}`, { defaultValue: r.failure_code }) : reasonText(r)}
-                              description={r.failure_code ? tRuns(`failureHint.${r.failure_code}`, { defaultValue: '' }) || undefined : undefined}
-                              details={r.failure_code ? r.failure_reason ?? undefined : undefined} />
+                            {failed ? (
+                              <ErrorNotice
+                                message={r.failure_code ? tRuns(`failure.${r.failure_code}`, { defaultValue: r.failure_code }) : reason}
+                                description={r.failure_code ? tRuns(`failureHint.${r.failure_code}`, { defaultValue: '' }) || undefined : undefined}
+                                details={r.failure_code ? r.failure_reason ?? undefined : undefined} />
+                            ) : reason && <p className="text-12 text-muted-foreground">{reason}</p>}
+                            {attempts.length > 1 && (
+                              <ol aria-label={t('runs.attempts')} className="mt-2 flex flex-col gap-1 text-12">
+                                {attempts.map((a, i) => (
+                                  <li key={a.run_id} className="flex flex-wrap gap-x-1.5 text-muted-foreground">
+                                    <span className="text-[var(--text-primary)]">{t('runs.attempt', { n: i + 1, total: attempts.length })}</span>
+                                    <span>· {formatShortDateTime(a.at, i18n.language)}</span>
+                                    <span className={STATUS_TONE[a.status] ?? (['queued', 'deferred', 'dispatched'].includes(a.status) ? RUNNING_TONE : '')}>
+                                      · {tRuns(`status.${a.status}`, { defaultValue: a.status })}
+                                    </span>
+                                    {a.failure_code && <span>· {tRuns(`failure.${a.failure_code}`, { defaultValue: a.failure_code })}</span>}
+                                  </li>
+                                ))}
+                              </ol>
+                            )}
                           </td>
                         </tr>
                       ),

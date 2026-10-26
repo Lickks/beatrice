@@ -71,6 +71,8 @@ export interface Autopilot {
   last_run_issue_id?: string | null;
   last_run_failure_reason?: string | null;
   last_run_failure_code?: string | null;
+  /** 上次运行还在跑（含刚点了「重试」） */
+  last_run_active?: boolean;
   created_at: string;
   updated_at: string;
   can_write?: boolean;
@@ -113,6 +115,21 @@ export interface AutopilotRun {
   retry_run_id?: string | null;
   triggered_at: string;
   completed_at: string | null;
+  /** 各次尝试（最初那次 + 自动重试 + 手动重试），按时间先后 */
+  attempts?: RunAttempt[];
+  /** 最近一次尝试的时间（运行历史的时间列） */
+  last_attempt_at?: string;
+  /** 还在跑（含刚点了「重试」） */
+  active?: boolean;
+}
+
+export interface RunAttempt {
+  run_id: string;
+  status: string;
+  at: string;
+  completed_at: string | null;
+  failure_code: string | null;
+  failure_reason: string | null;
 }
 
 export const autopilotsPath = (spaceId: string) => `/team/v1/spaces/${encodeURIComponent(spaceId)}/autopilots`;
@@ -176,6 +193,23 @@ export const RUN_DOT: Record<string, string> = {
   failed: 'bg-[var(--error-fg)]',
   skipped: 'bg-[var(--text-tertiary)]',
 };
+
+/**
+ * 从最近一条往前数连着失败了几次（重试过的每次尝试都算）：页头「连续 N 次运行失败」。
+ * 碰到没失败的运行、或一次没失败的尝试就停。
+ */
+export function failureStreak(history: AutopilotRun[]): number {
+  let n = 0;
+  for (const r of history) {
+    if (r.status !== 'failed') break;
+    const attempts = r.attempts?.length ? r.attempts : [{ status: 'failed' }];
+    let k = 0;
+    while (k < attempts.length && attempts[attempts.length - 1 - k].status === 'failed') k += 1;
+    n += Math.max(k, 1);
+    if (k < attempts.length) break;
+  }
+  return n;
+}
 
 /** 控制面自己写的几种失败原因（被停止、任务被改成阻塞 / 取消）→ 文案 key */
 const KNOWN_REASONS: Record<string, string> = {

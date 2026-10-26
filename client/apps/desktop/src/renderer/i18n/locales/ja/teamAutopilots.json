@@ -12,8 +12,7 @@
     "squadTag": "(squad)",
     "count": "{{count}} total",
     "toggleStatus": "Enable “{{title}}”",
-    "wakeupsHint": "Wakeups are “wake me at a time / when someone replies” rules that digital employees set on their own issues. This lists every wakeup rule in the space; “Waiting” means the time or event hasn't come yet, and a rule with no responsible digital employee wakes no one.",
-    "lastRunFailed": "Last run failed"
+    "wakeupsHint": "Wakeups are “wake me at a time / when someone replies” rules that digital employees set on their own issues. This lists every wakeup rule in the space; “Waiting” means the time or event hasn't come yet, and a rule with no responsible digital employee wakes no one."
   },
   "table": {
     "name": "Name",
@@ -264,7 +263,7 @@
     "runSkipped": "Not run: {{reason}}",
     "triggered": "Autopilot triggered",
     "deleteTitle": "Delete autopilot",
-    "deleteDescription": "\"{{title}}\" will stop running. Its run history is kept.",
+    "deleteDescription": "\"{{title}}\" will be removed from the autopilot list and stop running. Issues it created stay in the issue list.",
     "deleteConfirm": "Delete",
     "deleted": "Autopilot deleted",
     "paused": "Autopilot paused",
@@ -287,7 +286,7 @@
     "noDeliveries": "No deliveries yet. POST to the webhook URL and it will show up here.",
     "dedupeKey": "Dedupe key {{key}}",
     "danger": "Danger zone",
-    "deleteHint": "Stops all future triggers. Run history is kept.",
+    "deleteHint": "Removes it from the list and stops all future triggers. Issues it created are kept.",
     "delete": "Delete autopilot",
     "replay": "Replay",
     "replayed": "Delivery replayed",
@@ -304,7 +303,11 @@
       "archived": "Deleted"
     },
     "lastRunFailed": "Last run failed",
-    "retried": "Retrying — follow progress in the issue"
+    "retried": "Retry started",
+    "retrying": "Running…",
+    "retrySucceeded": "Retry succeeded",
+    "retryFailedAgain": "Retry failed again: {{reason}}",
+    "failedInARow": "Failed {{count}} times in a row"
   },
   "runs": {
     "source": "Source",
@@ -314,7 +317,9 @@
     "reason": "Reason",
     "run": "Run ({{status}})",
     "actions": "Actions",
-    "viewIssue": "View issue"
+    "viewIssue": "View issue",
+    "attempts": "Attempts",
+    "attempt": "Attempt {{n}} / {{total}}"
   },
   "source": {
     "schedule": "Schedule",
