@@ -344,12 +344,15 @@ describe('ChatPage', () => {
   it('a space without usable employees says so and links to creating one', async () => {
     serve({ '/team/v1/spaces/s1/employees?include_archived=true': [] });
     const { container } = renderAt('/team/s1/chat');
-    expect(await screen.findByText('list.noEmployees')).toBeTruthy();
-    // 列表只有一行灰字，去创建的按钮只在主区；「+」置灰并说明要先创建员工
+    // 列表只写「还没有对话」，去创建的按钮只在主区；「+」置灰并说明要先创建员工
+    await waitFor(() => expect(screen.getByRole('button', { name: 'list.new' }).getAttribute('title')).toBe('list.needEmployee'));
     const list = container.querySelector('[data-chat-list-empty]') as HTMLElement;
-    expect(list.textContent).toBe('list.noEmployees');
+    expect(list.textContent).toBe('list.empty');
     expect(screen.getAllByRole('button', { name: 'list.createEmployee' })).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'list.new' }).getAttribute('title')).toBe('list.needEmployee');
+    // 点「+」弹出说明和「去创建数字员工」
+    fireEvent.click(screen.getByRole('button', { name: 'list.new' }));
+    expect(await screen.findByText('list.noEmployees')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'list.createEmployee' })).toHaveLength(2);
     // 主区只有「先创建一个数字员工」一个空状态，不再让人「新建对话」
     expect(await screen.findByText('window.noEmployees')).toBeTruthy();
     expect(screen.queryByText('window.pick')).toBeNull();
@@ -357,7 +360,7 @@ describe('ChatPage', () => {
     await waitFor(() => expect(location).toBe('/team/s1/employees?new=1'));
   });
 
-  it('the composer footer shows employee · engine, and the + menu attaches a project', async () => {
+  it('the composer footer pill shows only the employee name, and the + menu attaches a project', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'hi', 'r1')], has_more: false, next_cursor: null },
@@ -366,8 +369,8 @@ describe('ChatPage', () => {
     api.patch.mockImplementation(async (_path: string, body: { project_id: string | null }) => chat('c1', body));
     const { container } = renderAt('/team/s1/chat?session=c1');
     await screen.findByText('hi');
-    const identity = container.querySelector('[data-chat-identity]') as HTMLElement; // 底栏员工 pill「员工名 · 引擎」
-    expect(identity.textContent).toBe('Eve·Codex');
+    const identity = container.querySelector('[data-chat-identity]') as HTMLElement; // 底栏员工 pill 只写员工名，不带引擎（照 Multica）
+    expect(identity.textContent).toBe('Eve');
     // 对话已经建好：pill 置灰，不能再换员工
     const pill = container.querySelector('[data-chat-employee-pill]') as HTMLElement;
     expect(pill.dataset.chatEmployeePill).toBe('locked');
@@ -453,7 +456,7 @@ describe('ChatPage', () => {
     fireEvent.click(within(await screen.findByRole('listbox', { name: 'input.switchEmployee' })).getByRole('option', { name: /Max/ }));
     await waitFor(() => expect(location).toBe('/team/s1/chat?employee=e2'));
     expect(textbox().value).toBe('keep me');
-    expect(document.querySelector('[data-chat-identity]')?.textContent).toBe('Max·Claude Code');
+    expect(document.querySelector('[data-chat-identity]')?.textContent).toBe('Max');
   });
 
   it('the running line names the employee and counts the seconds waited', async () => {
@@ -469,6 +472,7 @@ describe('ChatPage', () => {
     const line = status.querySelector('[data-stage]')?.parentElement as HTMLElement;
     expect(line.className).toContain('text-14'); // 和 Solo 工作组标题一样大，不再是 13px 灰字
     expect(line.querySelector('.animate-spinner')).toBeTruthy(); // 转圈一直在
+    expect(line.querySelector('button')).toBeNull(); // 运行中状态行不放「查看详情」
   });
 
   it('the waited seconds start from now when the server clock runs ahead', async () => {
@@ -488,7 +492,7 @@ describe('ChatPage', () => {
       serve({ '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2] });
       const { container } = renderAt('/team/s1/chat');
       await screen.findByRole('textbox', { name: 'input.label' });
-      expect(container.querySelector('[data-chat-identity]')?.textContent).toBe('Max·Claude Code');
+      expect(container.querySelector('[data-chat-identity]')?.textContent).toBe('Max');
       expect(screen.getByRole('button', { name: 'starters.capabilities.label' })).toBeTruthy();
       expect(container.querySelector('[data-chat-main-empty]')).toBeNull();
     } finally {
@@ -524,7 +528,7 @@ describe('ChatPage', () => {
     const reply = container.querySelector('[data-role="assistant"]') as HTMLElement;
     fireEvent.click(within(reply).getAllByRole('button', { expanded: false })[0]); // 「已工作」在失败卡片上面
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/runs/r1/messages?after=0'));
-    expect(await within(reply).findByText('steps.full')).toBeTruthy();
+    expect(await within(reply).findByText('steps.details')).toBeTruthy(); // 跑完了才有「查看详情」
     expect(reply.textContent).not.toContain('upstream overloaded'); // 展开区只列步骤，报错不重复
     fireEvent.click(within(card).getByRole('button', { name: 'retry' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r1/retry'));
@@ -662,7 +666,7 @@ describe('IssueChatDock', () => {
     });
     const { container } = renderDock();
     const input = (await screen.findByRole('textbox', { name: 'input.label' })) as HTMLTextAreaElement;
-    // 分栏里 pill 只有员工名（不带引擎），名字最宽 160px、pill 不被任务引用挤没
+    // 分栏里名字最宽 160px、pill 不被任务引用挤没
     expect(container.querySelector('[data-chat-identity]')?.textContent).toBe('Max');
     expect((container.querySelector('[data-chat-employee-pill]') as HTMLElement).className).toContain('shrink-0');
     // 头部：新对话、标题（单行省略，新对话写「新对话」）、在对话页打开、关闭；不再挂员工名

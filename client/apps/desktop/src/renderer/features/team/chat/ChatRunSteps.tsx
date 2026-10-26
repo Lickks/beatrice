@@ -2,7 +2,7 @@
  * 一轮回复的过程，用 Solo 会话同一个「已工作 Ns ›」工作组（WorkGroupBlock）就地展开（Multica「N steps」）：
  * 运行中是「正在工作…」加最近几步的实时预览，下面一行「<员工头像> 员工名 ⟳ 思考中 · 12s」（14px 次要文字、转圈常在、秒数每秒跳，照 Multica「Typing · 15s」）；
  * 结束后折叠在回复上方，点开才去取这一轮的执行记录；失败的一轮展开后只列步骤，报错只在下面的失败卡片里出现一次。
- * 「完整执行记录」仍可打开执行记录弹窗（筛选、时间轴、复制全部）。
+ * 「查看详情」只在跑完后出现（展开「已工作」最下面），打开执行记录弹窗（筛选、时间轴、复制全部）；运行中照 Multica 状态行不放入口。
  */
 import { Check, Copy } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -112,7 +112,7 @@ export function ReplySteps({
       key: 'details',
       renderNode: () => (
         <button type="button" className="self-start px-2 text-13 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]" onClick={() => onDetails(runId)}>
-          {tc('steps.full')}
+          {tc('steps.details')}
         </button>
       ),
     };
@@ -132,19 +132,17 @@ function useWaitedSeconds(since: number): number {
   return Math.max(0, Math.floor((now - since) / 1000));
 }
 
-/** 正在跑的一轮：工作组实时预览 + 已经说出来的话 + 谁在回、当前阶段、已等秒数和「查看详情」。 */
+/** 正在跑的一轮：工作组实时预览 + 已经说出来的话 + 谁在回、当前阶段、已等秒数。 */
 export function LiveSteps({
   pending,
   runMessages,
   name,
   avatar,
-  onDetails,
 }: {
   pending: ChatPending;
   runMessages: TeamRunMessage[];
   name: string;
   avatar: string;
-  onDetails: () => void;
 }) {
   const { t } = useTranslation('teamRuns');
   const { t: tc } = useTranslation('teamChat');
@@ -189,9 +187,6 @@ export function LiveSteps({
         <span className="shrink-0 tabular-nums" data-waited>
           · {waited}s
         </span>
-        <button type="button" className="ml-1 shrink-0 text-13 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]" onClick={onDetails}>
-          {tc('status.details')}
-        </button>
       </div>
     </div>
   );

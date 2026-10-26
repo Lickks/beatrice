@@ -1,5 +1,5 @@
-// Team · 对话：D-230 新建对话、开场建议、置顶 / 项目上下文 / 归档 / 删除；D-231 运行状态、排队编辑、停止、回复；
-// D-358 空空间去创建数字员工；D-359 输入框底栏（+ 菜单、项目 chip、员工 · 引擎）；D-360 列表「回复中…」、回复上方「已工作」就地展开、回复用时与复制；
+// Team · 对话：D-230 新建对话、开场建议、置顶 / 项目上下文 / 归档 / 删除；D-231 运行状态（跑完才有「查看详情」）、排队编辑、停止、回复；
+// D-358 空空间列表「还没有对话」、「+」去创建数字员工；D-359 输入框底栏（+ 菜单、项目 chip、员工 pill 只写名字）；D-360 列表「回复中…」、回复上方「已工作」就地展开、回复用时与复制；
 // D-362 窄窗口列表头「新建对话 +」不被窗口关闭钮盖住；D-363 对话菜单四项、重命名焦点、直接删除；D-364 归档写在输入框里、右下「取消归档」；
 // D-365 空空间主区只有「先创建一个数字员工」；D-366 发送即清空、运行状态贴在输入框上方。
 // D-372 任务页「问员工」停靠分栏、任务引用、列表任务图标；D-373 员工能读到引用任务的描述；D-374 员工 pill 换员工、运行行写员工名和秒数。
@@ -180,17 +180,14 @@ test(acc.case('D-230', '对话：新建选员工、开场建议只填输入框�
   assert.deepEqual(await chatsOf(space), [], '服务端还留着删掉的对话');
 });
 
-test(acc.case('D-231', '对话：运行状态条与执行记录、排队消息编辑回输入框、停止、收到回复'), weekly, async () => {
+test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详情」）、排队消息编辑回输入框、停止、收到回复后「查看详情」看执行记录'), weekly, async () => {
   const { space, emp } = await spaceWithEmployee();
   await startChat(space, emp);
   await sendText('先运行 `sleep 60` 再回复 OK');
 
   const status = page.getByRole('status', { name: '运行状态' });
   await status.waitFor({ timeout: 60_000 });
-  await press(status.getByRole('button', { name: '查看详情', exact: true }));
-  const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });
-  await dialog.locator('[data-seq]').first().waitFor({ timeout: 180_000 });
-  await press(dialog.getByRole('button', { name: '关闭', exact: true }));
+  assert.equal(await page.getByRole('button', { name: '查看详情', exact: true }).count(), 0, '运行中不该出现「查看详情」');
 
   await sendText('acc 第二条');
   const queue = page.locator('[aria-label="排队中的消息"]');
@@ -205,20 +202,28 @@ test(acc.case('D-231', '对话：运行状态条与执行记录、排队消息�
   await page.locator('[data-role="assistant"]').getByText('已停止。').waitFor({ timeout: 30_000 });
 
   await sendText('只回复 acc-pong');
-  await page.locator('[data-role="assistant"]').getByText('acc-pong').waitFor({ timeout: 300_000 });
+  const reply = page.locator('[data-role="assistant"]').filter({ hasText: 'acc-pong' });
+  await reply.waitFor({ timeout: 300_000 });
+  await press(reply.getByRole('button', { name: /^已工作 / }));
+  await press(reply.getByRole('button', { name: '查看详情', exact: true }));
+  const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });
+  await dialog.locator('[data-seq]').first().waitFor({ timeout: 30_000 });
+  await press(dialog.getByRole('button', { name: '关闭', exact: true }));
 });
 
-test(acc.case('D-358', '对话：空空间写明还没有数字员工，点「去创建数字员工」进新建页'), async () => {
+test(acc.case('D-358', '对话：空空间列表写「还没有对话」，点「+」写明还没有数字员工、点「去创建数字员工」进新建页'), async () => {
   const space = await emptySpace();
   await go(page, `#/team/${space.id}/chat`);
-  await page.getByText('这个空间还没有数字员工', { exact: true }).first().waitFor();
+  const listEmpty = page.locator('[data-chat-list-empty]');
+  await listEmpty.waitFor();
+  assert.equal((await listEmpty.textContent()).trim(), '还没有对话', '对话列表空着时应只写「还没有对话」');
   await press(page.getByRole('button', { name: '新建对话', exact: true }).first());
   await page.getByRole('dialog').getByText('这个空间还没有数字员工', { exact: true }).waitFor();
   await press(page.getByRole('dialog').getByRole('button', { name: '去创建数字员工', exact: true }));
   await until(async () => page.url().includes(`/team/${space.id}/employees?new=1`), '没有进到新建数字员工页');
 });
 
-test(acc.case('D-359', '对话：输入框底栏是「+」菜单、项目 chip、员工 · 引擎和圆形发送钮'), async () => {
+test(acc.case('D-359', '对话：输入框底栏是「+」菜单、项目 chip、只写员工名的员工 pill 和圆形发送钮'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await startChat(space, emp);
@@ -226,7 +231,7 @@ test(acc.case('D-359', '对话：输入框底栏是「+」菜单、项目 chip�
   const placeholder = await input().getAttribute('placeholder');
   assert.match(placeholder, /^给 .+ 发消息…$/, `占位符应是单行「给 <员工> 发消息…」，实际 ${placeholder}`);
   const identity = page.locator('[data-chat-identity]');
-  assert.equal((await identity.textContent()).replace(/\s/g, ''), `${emp.name}·ClaudeCode`.replace(/\s/g, ''), '底栏没有显示「员工名 · 引擎」');
+  assert.equal((await identity.textContent()).trim(), emp.name, '底栏员工 pill 应只写员工名、不带引擎');
 
   await press(page.getByRole('button', { name: '添加', exact: true }));
   await page.getByRole('button', { name: '附件', exact: true }).waitFor();
