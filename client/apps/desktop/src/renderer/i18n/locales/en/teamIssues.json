@@ -277,7 +277,10 @@
     "collapseComment": "Collapse comment",
     "expandFull": "Show all",
     "systemTag": "Run error",
-    "retryRun": "Retry run"
+    "retryRun": "Retry run",
+    "repeated": "The same error {{count}} times",
+    "showLog": "View log",
+    "hideLog": "Hide log"
   },
   "mention": {
     "label": "Mention",

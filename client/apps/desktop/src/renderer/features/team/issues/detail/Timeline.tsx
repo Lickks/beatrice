@@ -3,6 +3,7 @@
  * 线程：回复、解决 / 重开、把回复设为结论（一条讨论一个结论）、表情、编辑删除、墓碑「评论已删除」、附件卡片。
  * 已解决的线程折叠成「首条 + 结论」，可展开。快捷操作发出的评论折叠成一行卡片。
  * 工作流交接和同一次写入里的改状态 / 改负责人合成一句「状态改为 X，交给 Y」。
+ * 内容相同的「运行报错」（同一个失败重试几次各留一条）只留最新那条、标「×N」，报错原文默认收在「查看日志」里。
  * 评论文字可选中批注（comments/useCommentAnnotations），批注进这条讨论的回复草稿。
  * 时间线一次全取（照 Multica 不分页）。
  */
@@ -31,6 +32,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Tip } from '@/components/ui/tooltip';
 import { formatRelative } from '@/hooks/useRelativeTime';
 import { cn } from '@/lib/utils';
 
@@ -81,6 +83,28 @@ export function mergeHandoffs(entries: TimelineEntry[]): TimelineEntry[] {
       return e.action === 'assignee_changed' && e.details.to_id === h.details.to_id;
     });
   return entries.filter((e) => e.type !== 'activity' || !covered(e));
+}
+
+/**
+ * 内容相同的「运行报错」只留最新那条（有回复的不并），`repeats` 记它一共出现了几次。
+ * 同一个失败（比如克隆仓库失败）重试几次，动态区不再被同一段报错占满。
+ */
+export function mergeRepeatedRunErrors(entries: TimelineEntry[]): { entries: TimelineEntry[]; repeats: Map<string, number> } {
+  const replied = new Set(entries.filter((e) => e.type === 'comment' && e.id !== e.thread_root_id).map((e) => (e as CommentEntry).thread_root_id));
+  const isRunError = (e: TimelineEntry): e is CommentEntry =>
+    e.type === 'comment' && e.comment_type === 'system' && e.id === e.thread_root_id && !e.deleted_at && !replied.has(e.id);
+  const latest = new Map<string, CommentEntry>();
+  const count = new Map<string, number>();
+  for (const e of entries) {
+    if (!isRunError(e)) continue;
+    const key = e.content.trim();
+    latest.set(key, e);
+    count.set(key, (count.get(key) ?? 0) + 1);
+  }
+  const repeats = new Map<string, number>();
+  for (const [key, e] of latest) if (count.get(key)! > 1) repeats.set(e.id, count.get(key)!);
+  if (!repeats.size) return { entries, repeats };
+  return { entries: entries.filter((e) => !isRunError(e) || latest.get(e.content.trim()) === e), repeats };
 }
 
 export function useActivitySentence(): (entry: ActivityEntry) => string {
@@ -461,12 +485,15 @@ function CommentCard({
   root,
   supplement,
   working,
+  repeat,
   onReply,
   onChanged,
 }: {
   comment: TeamComment;
   root: TeamComment;
   supplement?: TeamSupplement;
+  /** 同样的运行报错一共几次（合并后只显示这一条） */
+  repeat?: number;
   /** 作者是数字员工、且正在这个任务上运行（头像加绿点） */
   working?: boolean;
   onReply?: () => void;
@@ -483,6 +510,7 @@ function CommentCard({
   const kind = (comment as Partial<CommentEntry>).comment_type ?? comment.type;
   const long = kind !== 'system' && isLongComment(comment.content);
   const [open, setOpen] = useState(!long);
+  const [showLog, setShowLog] = useState(false);
   const me = catalog.me;
   const isMine = comment.author_type === 'member' && comment.author_id === me?.user_id;
   const isAdmin = me?.role === 'owner' || me?.role === 'admin';
@@ -542,6 +570,11 @@ function CommentCard({
           <span className="shrink-0 rounded bg-[var(--error-bg)] px-1 text-[var(--error-fg)]" data-system-comment>
             {t('comment.systemTag')}
           </span>
+        )}
+        {system && repeat && repeat > 1 && (
+          <Tip text={t('comment.repeated', { count: repeat })}>
+            <span className="shrink-0 font-medium text-[var(--error-fg)]" data-repeat={repeat}>×{repeat}</span>
+          </Tip>
         )}
         {isConclusion && (
           <span className="flex shrink-0 items-center gap-0.5 text-[var(--text-secondary)]">
@@ -659,18 +692,32 @@ function CommentCard({
           <>
             {system ? (
               <div data-comment-content={comment.id}>
-                <pre className="mt-1 whitespace-pre-wrap break-words rounded-md bg-[var(--surface-chip)] px-2 py-1.5 font-mono text-xs text-[var(--text-secondary)]">
-                  {comment.content}
-                </pre>
-                {comment.source_run_id && (
+                {/* 原因和建议在标题下的失败卡片里，这里的报错原文（多是 git 输出）默认收起 */}
+                <div className="-ml-1.5 mt-0.5 flex flex-wrap items-center gap-1">
                   <button
                     type="button"
-                    className="mt-1 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                    onClick={() => void act(() => teamApi.post(`/team/v1/runs/${comment.source_run_id}/retry`))}
+                    aria-expanded={showLog}
+                    className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    onClick={() => setShowLog((v) => !v)}
                   >
-                    <RotateCcw className="h-3 w-3" />
-                    {t('comment.retryRun')}
+                    <ChevronRight className={cn('h-3 w-3 transition-transform', showLog && 'rotate-90')} />
+                    {showLog ? t('comment.hideLog') : t('comment.showLog')}
                   </button>
+                  {comment.source_run_id && (
+                    <button
+                      type="button"
+                      className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                      onClick={() => void act(() => teamApi.post(`/team/v1/runs/${comment.source_run_id}/retry`))}
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      {t('comment.retryRun')}
+                    </button>
+                  )}
+                </div>
+                {showLog && (
+                  <pre className="mt-1 whitespace-pre-wrap break-words rounded-md bg-[var(--surface-chip)] px-2 py-1.5 font-mono text-xs text-[var(--text-secondary)]">
+                    {comment.content}
+                  </pre>
                 )}
               </div>
             ) : open ? (
@@ -716,6 +763,7 @@ function Thread({
   runs,
   working,
   supplements,
+  repeat,
   onChanged,
 }: {
   root: TeamComment;
@@ -725,6 +773,8 @@ function Thread({
   /** 正在这个任务上运行的数字员工 id */
   working: Set<string>;
   supplements: Record<string, TeamSupplement>;
+  /** 首条是合并过的运行报错时，它一共出现了几次 */
+  repeat?: number;
   onChanged: () => void;
 }) {
   const { t } = useTranslation('teamIssues');
@@ -759,6 +809,7 @@ function Thread({
         root={root}
         supplement={supplements[c.id]}
         working={c.author_type === 'employee' && working.has(c.author_id)}
+        repeat={c.id === root.id ? repeat : undefined}
         onReply={() => setReplying(true)}
         onChanged={onChanged}
       />
@@ -874,7 +925,8 @@ export function Timeline({
   for (const c of entries) {
     if (c.type === 'comment' && c.id !== c.thread_root_id) replies.set(c.thread_root_id, [...(replies.get(c.thread_root_id) ?? []), c]);
   }
-  const blocks = useMemo(() => timelineBlocks(entries), [entries]);
+  const merged = useMemo(() => mergeRepeatedRunErrors(entries), [entries]);
+  const blocks = useMemo(() => timelineBlocks(merged.entries), [merged]);
   const lastActivities = blocks.findLast((b) => b.kind === 'activities')?.id;
   const working = useMemo(() => new Set(runs.filter((r) => r.status === 'running').map((r) => r.employee_id)), [runs]);
   return (
@@ -901,6 +953,7 @@ export function Timeline({
             runs={runs}
             working={working}
             supplements={supplements}
+            repeat={merged.repeats.get(b.root.id)}
             onChanged={onChanged}
           />
         );

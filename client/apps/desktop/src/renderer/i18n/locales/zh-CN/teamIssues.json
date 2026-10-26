@@ -277,7 +277,10 @@
     "collapseComment": "收起评论",
     "expandFull": "展开全文",
     "systemTag": "运行报错",
-    "retryRun": "重试这次运行"
+    "retryRun": "重试这次运行",
+    "repeated": "同样的报错出现了 {{count}} 次",
+    "showLog": "查看日志",
+    "hideLog": "收起日志"
   },
   "mention": {
     "label": "提及",

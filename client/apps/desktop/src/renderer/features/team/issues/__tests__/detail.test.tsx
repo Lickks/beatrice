@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { post, get, del } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), del: vi.fn() }));
@@ -574,6 +574,32 @@ describe('label activity, run chip and system comments', () => {
       fireEvent.click(screen.getByRole('button', { name: 'comment.retryRun' }));
     });
     expect(post).toHaveBeenCalledWith('/team/v1/runs/r9/retry');
+  });
+
+  it('merges identical run errors into the latest one marked ×N and folds the raw log', () => {
+    const err = (id: string, at: string, run: string, content = 'fatal: unable to access') =>
+      comment({ id, thread_root_id: id, author_type: 'employee', author_id: 'e1', type: 'system', content, source_run_id: run, created_at: at });
+    render(
+      <Timeline
+        issue={ISSUE}
+        entries={[
+          err('k1', '2026-10-24T10:00:00Z', 'r1'),
+          err('k2', '2026-10-24T10:05:00Z', 'r2'),
+          err('k3', '2026-10-24T10:06:00Z', 'r3', 'something else'),
+        ]}
+        runs={[]}
+        supplements={{}}
+        onChanged={() => {}}
+      />,
+    );
+    expect(document.querySelectorAll('[data-system-comment]')).toHaveLength(2);
+    expect(document.querySelector('[data-comment-id="k1"]')).toBeNull();
+    const merged = document.querySelector('[data-comment-id="k2"]')!;
+    expect(merged.querySelector('[data-repeat]')?.textContent).toBe('×2');
+    expect(document.querySelector('[data-comment-id="k3"] [data-repeat]')).toBeNull();
+    expect(screen.queryByText('fatal: unable to access')).toBeNull();
+    fireEvent.click(within(merged as HTMLElement).getByRole('button', { name: 'comment.showLog' }));
+    expect(screen.getByText('fatal: unable to access')).toBeTruthy();
   });
 });
 
