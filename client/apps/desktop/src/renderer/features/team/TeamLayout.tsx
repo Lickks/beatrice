@@ -414,8 +414,9 @@ export function TeamLayout() {
         )}
       </aside>
 
+      {/* 底色和 Solo 主区同一个 bg-content-area：Cindy 主题窗口是透明的，没底色时 Windows 上整块发黑；开壁纸时它自动透明 */}
       <main
-        className="flex min-w-0 flex-1 overflow-hidden"
+        className="flex min-w-0 flex-1 overflow-hidden bg-content-area"
         style={{ '--team-chrome-inset': collapsed ? `${chromeRight + COMPACT_SWITCHER_WIDTH}px` : '0px' } as CSSProperties}
       >
         <Outlet />
