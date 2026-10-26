@@ -8,9 +8,10 @@
  *    'resend',走输入协调器的重试,和横幅的重试同一条路)。拿不到可重发的原文就不排。
  *
  * 待续项落 `sessions.awb_quota_resume_at`(重置时刻 ms;没有就记 0 = 等恢复)+
- * `awb_quota_resume_mode`,桌面重启后从库里恢复,已过点立即续。到重置时刻定时续;有待续项
- * 时另外每 60 秒问一次节点 `quota_status`,恢复了就全部续(管理员调高上限、滚动窗口没有
- * 重置点)。没有待续项不轮询。会话在跑(用户自己发过消息也会先让会话跑起来)就丢掉这条;
+ * `awb_quota_resume_mode`,桌面重启后从库里恢复,已过点立即续。续不续由节点说了算:到重置
+ * 时刻(再错开 0~60 秒,免得所有人同一秒一起发)先问一次节点 `quota_status`,恢复了才续,
+ * 没恢复就转成等恢复;有待续项时另外每 60 秒问一次,恢复了就全部续(管理员调高上限、滚动
+ * 窗口没有重置点)。没有待续项不轮询。会话在跑(用户自己发过消息也会先让会话跑起来)就丢掉这条;
  * 续跑又被额度停下会再报一次,重新排上。
  *
  * goal 会话由 goal-host 自己置 usageLimited 并按 usageResetAt 续;这里的轮询发现额度
@@ -43,6 +44,9 @@ export const QUOTA_POLL_INTERVAL_MS = 60_000;
  */
 export const QUOTA_RECOVERED_RATIO = 0.9;
 
+/** 到重置时刻后再随机错开这么久:订阅全节点共用,所有人的重置时刻是同一秒。 */
+export const QUOTA_RESUME_JITTER_MS = 60_000;
+
 /** setTimeout 的 32-bit 上限,超了会被当成 1ms 立刻触发。 */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
@@ -71,6 +75,8 @@ export interface PendingQuotaResume {
 
 export interface QuotaAutoResumeDeps {
   now?: () => number;
+  /** [0, 1),错开续跑时刻用。 */
+  random?: () => number;
   logger: { info: (msg: string, meta?: object) => void; warn: (msg: string, meta?: object) => void };
   /** 库里所有排着的续跑。 */
   loadPending(): Promise<Array<{ sessionId: string } & PendingQuotaResume>>;
@@ -102,9 +108,11 @@ export class QuotaAutoResume {
   private pollUnsupported = false;
   private disposed = false;
   private readonly now: () => number;
+  private readonly random: () => number;
 
   constructor(private readonly deps: QuotaAutoResumeDeps) {
     this.now = deps.now ?? (() => Date.now());
+    this.random = deps.random ?? Math.random;
   }
 
   async start(): Promise<void> {
@@ -170,8 +178,11 @@ export class QuotaAutoResume {
     this.disarm(sessionId);
     this.pending.set(sessionId, entry);
     if (entry.resumeAt > AWB_QUOTA_RESUME_WHEN_RECOVERED) {
-      const delay = Math.min(Math.max(0, entry.resumeAt - this.now()), MAX_TIMER_DELAY_MS);
-      const timer = setTimeout(() => void this.fire(sessionId), delay);
+      const delay = Math.min(
+        Math.max(0, entry.resumeAt - this.now()) + Math.floor(this.random() * QUOTA_RESUME_JITTER_MS),
+        MAX_TIMER_DELAY_MS,
+      );
+      const timer = setTimeout(() => void this.onResetTime(sessionId), delay);
       (timer as { unref?: () => void }).unref?.();
       this.timers.set(sessionId, timer);
     }
@@ -183,6 +194,40 @@ export class QuotaAutoResume {
     if (timer) clearTimeout(timer);
     this.timers.delete(sessionId);
     this.pending.delete(sessionId);
+  }
+
+  /** 到了重置时刻:先问节点,恢复了才续;没恢复(缓存还旧、管理员调低了上限)转成等恢复。 */
+  private async onResetTime(sessionId: string): Promise<void> {
+    const entry = this.pending.get(sessionId);
+    if (this.disposed || !entry) return;
+    let exceeded = true;
+    try {
+      exceeded = (await this.deps.fetchQuotaStatus()).exceeded;
+    } catch (err) {
+      // 旧节点没有 quota_status:只能按重置时刻续。
+      if (!this.markPollUnsupported(err)) {
+        this.deps.logger.warn('awb quota status check failed at reset time', { sessionId, error: String(err) });
+      } else {
+        exceeded = false;
+      }
+    }
+    if (this.disposed || this.pending.get(sessionId) !== entry) return;
+    if (!exceeded) {
+      await this.fire(sessionId);
+      return;
+    }
+    await this.schedule(sessionId, { resumeAt: AWB_QUOTA_RESUME_WHEN_RECOVERED, mode: entry.mode });
+  }
+
+  private markPollUnsupported(err: unknown): boolean {
+    const code = (err as { code?: unknown } | null)?.code;
+    if (code !== 'unknown_method' && code !== 'method_not_found') return false;
+    if (!this.pollUnsupported) {
+      this.pollUnsupported = true;
+      this.deps.logger.info('awb quota_status unsupported; resume by reset time only');
+      this.syncPoll();
+    }
+    return true;
   }
 
   private async fire(sessionId: string): Promise<void> {
@@ -231,12 +276,7 @@ export class QuotaAutoResume {
       try {
         status = await this.deps.fetchQuotaStatus();
       } catch (err) {
-        const code = (err as { code?: unknown } | null)?.code;
-        if (code === 'unknown_method' || code === 'method_not_found') {
-          this.pollUnsupported = true;
-          this.deps.logger.info('awb quota_status unsupported; resume by reset time only');
-          this.syncPoll();
-        }
+        this.markPollUnsupported(err);
         return;
       }
       if (this.disposed || !isAwbQuotaRecovered(status)) return;

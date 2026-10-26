@@ -17,6 +17,7 @@ type AwbQuotaStatus = import('../quotaAutoResume.js').AwbQuotaStatus;
 const {
   QuotaAutoResume,
   QUOTA_POLL_INTERVAL_MS,
+  QUOTA_RESUME_JITTER_MS,
   isAwbQuotaRecovered,
 } = await import('../quotaAutoResume.js');
 const { isAwbQuotaStopData } = await import('../../../shared/awbQuotaError.js');
@@ -26,6 +27,9 @@ type Deps = ConstructorParameters<typeof QuotaAutoResume>[0];
 const NOW = 1_800_000_000_000;
 const RECOVERED = { limit: 10_000, used: 8_000, resetsAt: null, exceeded: false };
 const EXCEEDED = { limit: 10_000, used: 12_000, resetsAt: null, exceeded: true };
+const AFTER_RESET = { limit: 10_000, used: 0, resetsAt: null, exceeded: false };
+/** 节点在 t 时刻翻档:之前一直报用完。 */
+const recoversAt = (t: number) => vi.fn(async (): Promise<AwbQuotaStatus> => (Date.now() >= t ? AFTER_RESET : EXCEEDED));
 
 /** 两个引擎叫停时的 data(maker-core 翻译层产出)。 */
 const awbStop = (engine: 'claude-code' | 'codex', usageResetAt?: number) => ({
@@ -47,6 +51,7 @@ function makeDeps(overrides: Partial<Deps> = {}) {
   const db = new Map<string, { resumeAt: number; mode: 'continue' | 'resend' }>();
   const deps = {
     now: () => Date.now(),
+    random: () => 0,
     logger: { info: vi.fn(), warn: vi.fn() },
     loadPending: vi.fn(async () => [...db].map(([sessionId, e]) => ({ sessionId, ...e }))),
     savePending: vi.fn(async (id: string, entry: { resumeAt: number; mode: 'continue' | 'resend' } | null) => {
@@ -92,7 +97,7 @@ describe('isAwbQuotaRecovered', () => {
 
 describe('只 Beatrice 额度用完', () => {
   it('有重置时刻 → 落库并到点发「继续」', async () => {
-    const { deps, db } = makeDeps();
+    const { deps, db } = makeDeps({ fetchQuotaStatus: recoversAt(NOW + 60 * 60_000) });
     const q = new QuotaAutoResume(deps);
     await q.onQuotaStop('s1', NOW + 60 * 60_000);
     expect(db.get('s1')).toEqual({ resumeAt: NOW + 60 * 60_000, mode: 'continue' });
@@ -137,7 +142,7 @@ describe('只 Beatrice 额度用完', () => {
   });
 
   it('会话正在跑(用户已经自己发了)→ 丢掉这条', async () => {
-    const { deps, db } = makeDeps({ isSessionBusy: vi.fn(() => true) });
+    const { deps, db } = makeDeps({ isSessionBusy: vi.fn(() => true), fetchQuotaStatus: recoversAt(NOW + 1_000) });
     const q = new QuotaAutoResume(deps);
     await q.onQuotaStop('s1', NOW + 1_000);
     await vi.advanceTimersByTimeAsync(1_000);
@@ -159,7 +164,7 @@ describe('只 Beatrice 额度用完', () => {
   });
 
   it('续跑又被叫停 → 重新排上', async () => {
-    const { deps, db } = makeDeps();
+    const { deps, db } = makeDeps({ fetchQuotaStatus: recoversAt(NOW + 1_000) });
     const q = new QuotaAutoResume(deps);
     await q.onQuotaStop('s1', NOW + 1_000);
     await vi.advanceTimersByTimeAsync(1_000);
@@ -170,7 +175,7 @@ describe('只 Beatrice 额度用完', () => {
   });
 
   it('重启后从库里恢复:已过点立即续', async () => {
-    const { deps, db } = makeDeps();
+    const { deps, db } = makeDeps({ fetchQuotaStatus: recoversAt(NOW - 10_000) });
     db.set('s-old', { resumeAt: NOW - 10_000, mode: 'continue' });
     db.set('s-later', { resumeAt: NOW + 10_000, mode: 'continue' });
     const q = new QuotaAutoResume(deps);
@@ -180,6 +185,31 @@ describe('只 Beatrice 额度用完', () => {
     expect(deps.sendContinue).not.toHaveBeenCalledWith('s-later');
     await vi.advanceTimersByTimeAsync(10_000);
     expect(deps.sendContinue).toHaveBeenCalledWith('s-later');
+    q.dispose();
+  });
+
+  it('到点节点说还没恢复 → 不发,转成等恢复,轮询到恢复再续', async () => {
+    const { deps, db } = makeDeps({ fetchQuotaStatus: recoversAt(NOW + QUOTA_POLL_INTERVAL_MS + 1) });
+    const q = new QuotaAutoResume(deps);
+    await q.onQuotaStop('s1', NOW + 1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(deps.sendContinue).not.toHaveBeenCalled();
+    expect(db.get('s1')).toEqual({ resumeAt: 0, mode: 'continue' });
+
+    await vi.advanceTimersByTimeAsync(QUOTA_POLL_INTERVAL_MS * 2);
+    expect(deps.sendContinue).toHaveBeenCalledTimes(1);
+    expect(db.has('s1')).toBe(false);
+    q.dispose();
+  });
+
+  it('到点后随机错开 0~60 秒再续', async () => {
+    const { deps } = makeDeps({ random: () => 0.5, fetchQuotaStatus: recoversAt(NOW + 1_000) });
+    const q = new QuotaAutoResume(deps);
+    await q.onQuotaStop('s1', NOW + 1_000);
+    await vi.advanceTimersByTimeAsync(1_000 + QUOTA_RESUME_JITTER_MS / 2 - 1);
+    expect(deps.sendContinue).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(deps.sendContinue).toHaveBeenCalledWith('s1');
     q.dispose();
   });
 
