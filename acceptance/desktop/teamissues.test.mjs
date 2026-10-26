@@ -32,9 +32,9 @@ async function createSpace() {
 }
 
 /** 数字员工：Access 整个团队空间；收尾删它的 AI 账号和节点数据（删空间在它之后跑）。 */
-async function createEmployee(space) {
+async function createEmployee(space, instructions = '只回复 OK，不做别的。') {
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions },
   });
   cleanups.unshift(async () => {
     await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
@@ -207,8 +207,11 @@ test(acc.case('D-217', '解决讨论：把回复设为结论后线程折叠为�
 
 test(acc.case('D-218', '执行日志：运行状态与执行记录实时更新；任何成员可停止，动态里留痕'), weekly, async () => {
   const space = await createSpace();
-  const emp = await createEmployee(space);
-  const issue = await createIssue(space, { status: 'backlog', assignee_type: 'employee', assignee_id: emp.id });
+  // 这一轮要跑得够久，点停止时还在跑（只回 OK 的员工几秒就跑完了）
+  const emp = await createEmployee(space, '按任务描述做。');
+  const issue = await createIssue(space, {
+    status: 'backlog', assignee_type: 'employee', assignee_id: emp.id, description: '先运行 `sleep 120`，结束后回复 OK。',
+  });
   await openIssue(space, issue);
   await api('PATCH', `/team/v1/issues/${issue.id}`, { body: { status: 'todo' } });
 
@@ -229,12 +232,13 @@ test(acc.case('D-218', '执行日志：运行状态与执行记录实时更新�
 
 test(acc.case('D-219', '插话：数字员工运行中时 @它的评论默认织进当前这一轮，显示已送达'), weekly, async () => {
   const space = await createSpace();
-  const emp = await createEmployee(space);
+  // 指令不能写「只回复 OK」，否则员工不跑 sleep、这一轮在插话前就结束了；插话在 sleep 结束后的下一步送达
+  const emp = await createEmployee(space, '按任务描述做。');
   const issue = await createIssue(space, {
     status: 'todo',
     assignee_type: 'employee',
     assignee_id: emp.id,
-    description: '先运行 `sleep 90`，结束后回复 OK。',
+    description: '先运行 `sleep 40`，再运行 `sleep 40`，结束后回复 OK。',
   });
   await openIssue(space, issue);
   await page.getByRole('region', { name: '执行日志' }).locator('[data-run-status="running"]').waitFor({ timeout: 120_000 });
