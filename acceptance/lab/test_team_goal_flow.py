@@ -149,11 +149,13 @@ def test_goal_long_running_flow_then_publish_as_template(cp: Cp, me: Node, engin
         g = wait_for("leader 提交计划", when(lambda: goal(me, gid), lambda x: bool(x.get("plan_submitted_at"))))
         assert g["plan"].strip() and g["status"] == "planning"
         wait_for("计划待确认的收件箱", lambda: "goal_plan_submitted" in inbox_types(me, sid))
+        # 规划阶段 leader 可能已经写过汇报：开工那一轮要多出一份才算跑完
+        drafted = len(reports(goal(me, gid)))
         must(team("POST", f"/goals/{gid}/confirm-plan", me), "确认计划")
 
         # 2. 开工：拆出一个任务和一个子目标，任务树里看得到
         g = wait_for("开工后的第一份进展汇报",
-                     when(lambda: goal(me, gid), lambda x: bool(reports(x)) and goal_runs_idle(me, sid, gid)))
+                     when(lambda: goal(me, gid), lambda x: len(reports(x)) > drafted and goal_runs_idle(me, sid, gid)))
         made_tasks = [i for i in g["issues"] if i["title"] == task_title]
         assert made_tasks, f"任务树里没有 leader 拆出的任务: {g['issues']!r:.800}"
         task = made_tasks[0]
