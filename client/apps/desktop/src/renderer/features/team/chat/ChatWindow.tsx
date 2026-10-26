@@ -353,7 +353,6 @@ export function ChatWindow({
       onAttachments={setAttachments}
       name={name}
       avatar={avatar}
-      engine={dock ? undefined : employee?.engine}
       compact={dock}
       employeeId={empId}
       employees={usableEmployees(employees)}

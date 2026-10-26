@@ -220,7 +220,7 @@ test(acc.case('D-358', '对话：空空间列表写「还没有对话」，点�
   await until(async () => page.url().includes(`/team/${space.id}/employees?new=1`), '没有进到新建数字员工页');
 });
 
-test(acc.case('D-359', '对话：输入框底栏是「+」菜单、项目 chip、员工 · 引擎和圆形发送钮'), async () => {
+test(acc.case('D-359', '对话：输入框底栏是「+」菜单、项目 chip、只写员工名的员工 pill 和圆形发送钮'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await startChat(space, emp);
@@ -228,7 +228,7 @@ test(acc.case('D-359', '对话：输入框底栏是「+」菜单、项目 chip�
   const placeholder = await input().getAttribute('placeholder');
   assert.match(placeholder, /^给 .+ 发消息…$/, `占位符应是单行「给 <员工> 发消息…」，实际 ${placeholder}`);
   const identity = page.locator('[data-chat-identity]');
-  assert.equal((await identity.textContent()).replace(/\s/g, ''), `${emp.name}·ClaudeCode`.replace(/\s/g, ''), '底栏没有显示「员工名 · 引擎」');
+  assert.equal((await identity.textContent()).trim(), emp.name, '底栏员工 pill 应只写员工名、不带引擎');
 
   await press(page.getByRole('button', { name: '添加', exact: true }));
   await page.getByRole('button', { name: '附件', exact: true }).waitFor();
