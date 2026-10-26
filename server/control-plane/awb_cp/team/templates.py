@@ -514,12 +514,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if mine:
                 cond = or_(cond, tm.TeamTemplate.published_by == user["id"])
             rows = session.scalars(select(tm.TeamTemplate).where(cond).order_by(tm.TeamTemplate.updated_at.desc()))
-            return ok([template_view(session, r) for r in rows])
+            return ok([{**template_view(session, r), "can_withdraw": _can_withdraw(session, r, user["id"])}
+                       for r in rows])
 
     @router.get("/v1/templates/{template_id}")
     def get_template(template_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
-            return ok(template_view(session, _load(session, template_id, user["id"]), detail=True))
+            row = _load(session, template_id, user["id"])
+            return ok({**template_view(session, row, detail=True),
+                       "can_withdraw": _can_withdraw(session, row, user["id"])})
 
     @router.post("/v1/templates/{template_id}/withdraw")
     def withdraw_template(template_id: str, user: dict = Depends(current_user)):
