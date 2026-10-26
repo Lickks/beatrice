@@ -39,6 +39,12 @@ import { isReadOnlyBashCommand } from '@cindy/maker-shared/read-only-bash';
 
 import { createAsyncQueue, type AsyncQueue } from './async-queue.js';
 import { rebaseForkOntoAnchor, type ForkResumeOptions } from './fork-anchor.js';
+import {
+  appendUsageLedger,
+  FLUSH_INTERVAL_MS,
+  SessionUsageMeter,
+  type UsageLedgerRow,
+} from './usage-meter.js';
 
 /* ============================== SDK-shaped types ============================== */
 
@@ -279,6 +285,8 @@ interface SessionState {
   bufferCapacity: number;
   /** Lowest seq still present in buffer (so client can know if replay covers their sinceSeq). */
   bufferFirstSeq: number;
+  /** AWB 托管 daemon 才有:按调用记账(见 usage-meter.ts)。 */
+  usageMeter: SessionUsageMeter | null;
 }
 
 /**
@@ -381,6 +389,11 @@ export interface SessionRegistryOptions {
    * 者都不知道 (AWB 的 socket 在 operator 的 state 目录下, 由 Server 决定)。
    */
   ccMgrSocketPath?: string;
+  /**
+   * AWB 托管 daemon 的记账文件路径(operator state 目录下)。给了就按调用记账、
+   * 追加写这里,Server 节点定时导入;SSH 远端的 daemon 不给,不留没人读的文件。
+   */
+  usageLedgerPath?: string;
   logger?: {
     debug(msg: string, ctx?: Record<string, unknown>): void;
     info(msg: string, ctx?: Record<string, unknown>): void;
@@ -415,6 +428,7 @@ export class SessionRegistry {
   private readonly onSubagentModelAccessRequest?: SubagentModelAccessForwarder;
   private readonly allowDetachedOAuthRefresh: boolean;
   private readonly ccMgrSocketPath?: string;
+  private readonly usageLedgerPath?: string;
   private readonly killSettleWatchdogMs: number;
   private readonly killCloseGraceMs: number;
 
@@ -426,6 +440,7 @@ export class SessionRegistry {
     this.onSubagentModelAccessRequest = opts.onSubagentModelAccessRequest;
     this.allowDetachedOAuthRefresh = opts.allowDetachedOAuthRefresh === true;
     this.ccMgrSocketPath = opts.ccMgrSocketPath;
+    this.usageLedgerPath = opts.usageLedgerPath;
     this.killSettleWatchdogMs = opts.killSettleWatchdogMs ?? DEFAULT_KILL_SETTLE_WATCHDOG_MS;
     this.killCloseGraceMs = opts.killCloseGraceMs ?? DEFAULT_KILL_CLOSE_GRACE_MS;
     this.logger =
@@ -435,6 +450,9 @@ export class SessionRegistry {
         warn: () => undefined,
         error: () => undefined,
       };
+    if (this.usageLedgerPath) {
+      setInterval(() => this.flushUsage(), FLUSH_INTERVAL_MS).unref();
+    }
   }
 
   has(sessionId: string): boolean {
@@ -777,6 +795,11 @@ export class SessionRegistry {
       buffer: [],
       bufferCapacity: this.bufferCapacity,
       bufferFirstSeq: 1,
+      usageMeter: this.usageLedgerPath
+        ? new SessionUsageMeter((rows) => this.writeUsage(rows), {
+            cumulativeStartsAtZero: !opts.resumeSdkSessionId,
+          })
+        : null,
     };
     sessionRef = session;
     this.sessions.set(opts.sessionId, session);
@@ -842,6 +865,7 @@ export class SessionRegistry {
       );
     }
     s.lastActivityAtMs = Date.now();
+    s.usageMeter?.noteTurnStart();
     const userText = extractUserMessageText(message);
     s.toolGuardSelectionText = s.toolGuardTurnActive
       ? [s.toolGuardSelectionText, userText].filter(Boolean).join('\n')
@@ -1133,6 +1157,7 @@ export class SessionRegistry {
    * a proper aborted-turn event, U3 can read those aborts to schedule auto-retry.
    */
   shutdownAll(detail?: string): void {
+    this.flushUsage();
     for (const s of this.sessions.values()) {
       // Mark dead BEFORE notify — keeps `alive` flag consistent if notify
       // synchronously throws (we still want the registry to reflect the
@@ -1181,9 +1206,11 @@ export class SessionRegistry {
           }
         }
         // Generator returned normally — session completed.
+        session.usageMeter?.flush();
         session.alive = false;
         this.notifyClosed(session, 'completed');
       } catch (err) {
+        session.usageMeter?.flush();
         session.alive = false;
         this.logger.warn('session consume loop threw', {
           sessionId: session.sessionId,
@@ -1196,7 +1223,32 @@ export class SessionRegistry {
     session.consumeLoopDone.catch(() => undefined);
   }
 
+  private flushUsage(): void {
+    for (const s of this.sessions.values()) s.usageMeter?.flush();
+  }
+
+  private writeUsage(rows: UsageLedgerRow[]): void {
+    if (!this.usageLedgerPath) return;
+    try {
+      appendUsageLedger(this.usageLedgerPath, rows);
+    } catch (err) {
+      this.logger.warn('usage ledger append failed', {
+        path: this.usageLedgerPath,
+        rows: rows.length,
+        error: (err as Error).message,
+      });
+    }
+  }
+
   private recordEvent(session: SessionState, message: unknown): void {
+    try {
+      session.usageMeter?.observe(message);
+    } catch (err) {
+      this.logger.warn('usage meter observe threw', {
+        sessionId: session.sessionId,
+        error: (err as Error).message,
+      });
+    }
     const seq = session.nextSeq++;
     session.lastSeq = seq;
     const nowMs = Date.now();
