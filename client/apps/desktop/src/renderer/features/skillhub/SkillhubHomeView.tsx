@@ -17,6 +17,7 @@ import {
   ChevronRight,
   Download,
   Package,
+  Plus,
   SquareTerminal,
   Store,
   Upload,
@@ -44,6 +45,7 @@ import {
   type InstallTargetSkill,
 } from './components/InstallTargetPicker';
 import { SkillhubMarketPreviewPanel } from './SkillhubMarketPreviewPanel';
+import { AddPackageDialog } from '@/features/plugin/AddPackageDialog';
 
 const KIND_ICON: Record<string, LucideIcon> = {
   skill: Package,
@@ -150,6 +152,8 @@ export function SkillhubHomeView() {
   const [importTarget, setImportTarget] = useState<InstallTargetSkill | null>(null);
   const [importPickerOpen, setImportPickerOpen] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
+  // 产品模式：「添加技能」对话框（手动创建 / 本地导入 / URL / 本机复制）
+  const [adding, setAdding] = useState(false);
 
   const openLocal = (s: SkillhubSkill) => {
     // 从首页进入 = 一次全新入口:清掉旧的技能历史栈(resetHistory),并把回退落点
@@ -222,37 +226,64 @@ export function SkillhubHomeView() {
                 )}
               </p>
             </div>
-            <div className="mt-1 flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleImportSkill('folder')}
-                disabled={importBusy}
-                className={cn(
-                  'inline-flex h-9 items-center gap-2 rounded-full border border-[var(--border-default)]',
-                  'bg-[var(--surface-elevated)] px-3.5 text-12 font-medium text-[var(--text-primary)] shadow-[var(--plugin-card-shadow)]',
-                  'hover:border-[var(--text-tertiary)] hover:bg-[var(--surface-hover-soft)] active:scale-[0.98]',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
-                  'disabled:cursor-not-allowed disabled:opacity-50',
-                )}
-                aria-label={t('skillhub.home.importFolderAria')}
-              >
-                <Upload size={14} strokeWidth={1.8} aria-hidden="true" />
-                <span>{t('skillhub.home.importFolder')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleImportSkill('file')}
-                disabled={importBusy}
-                className={cn(
-                  'inline-flex h-9 items-center rounded-full border border-[var(--border-default)]',
-                  'bg-[var(--surface-elevated)] px-3 text-12 font-medium text-[var(--text-secondary)]',
-                  'hover:border-[var(--text-tertiary)] hover:bg-[var(--surface-hover-soft)]',
-                  'disabled:cursor-not-allowed disabled:opacity-50',
-                )}
-              >
-                {t('skillhub.home.importZip')}
-              </button>
-            </div>
+            {awbProduct ? (
+              <div className="mt-1 flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAdding(true)}
+                  disabled={importBusy}
+                  className={cn(
+                    'inline-flex h-9 items-center gap-2 rounded-full border border-[var(--border-default)]',
+                    'bg-[var(--surface-elevated)] px-3.5 text-12 font-medium text-[var(--text-primary)] shadow-[var(--plugin-card-shadow)]',
+                    'hover:border-[var(--text-tertiary)] hover:bg-[var(--surface-hover-soft)] active:scale-[0.98]',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+                    'disabled:cursor-not-allowed disabled:opacity-50',
+                  )}
+                >
+                  <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
+                  <span>添加技能</span>
+                </button>
+                <AddPackageDialog
+                  open={adding}
+                  onOpenChange={setAdding}
+                  kind="skill"
+                  onLocalImport={(mode) => void handleImportSkill(mode)}
+                  onAdded={() => void refreshSkillhub()}
+                />
+              </div>
+            ) : (
+              <div className="mt-1 flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleImportSkill('folder')}
+                  disabled={importBusy}
+                  className={cn(
+                    'inline-flex h-9 items-center gap-2 rounded-full border border-[var(--border-default)]',
+                    'bg-[var(--surface-elevated)] px-3.5 text-12 font-medium text-[var(--text-primary)] shadow-[var(--plugin-card-shadow)]',
+                    'hover:border-[var(--text-tertiary)] hover:bg-[var(--surface-hover-soft)] active:scale-[0.98]',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+                    'disabled:cursor-not-allowed disabled:opacity-50',
+                  )}
+                  aria-label={t('skillhub.home.importFolderAria')}
+                >
+                  <Upload size={14} strokeWidth={1.8} aria-hidden="true" />
+                  <span>{t('skillhub.home.importFolder')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleImportSkill('file')}
+                  disabled={importBusy}
+                  className={cn(
+                    'inline-flex h-9 items-center rounded-full border border-[var(--border-default)]',
+                    'bg-[var(--surface-elevated)] px-3 text-12 font-medium text-[var(--text-secondary)]',
+                    'hover:border-[var(--text-tertiary)] hover:bg-[var(--surface-hover-soft)]',
+                    'disabled:cursor-not-allowed disabled:opacity-50',
+                  )}
+                >
+                  {t('skillhub.home.importZip')}
+                </button>
+              </div>
+            )}
           </header>
 
           {/* ① Skill Hub 入口 → 完整 Market 浏览页(仅市场可见账号) */}

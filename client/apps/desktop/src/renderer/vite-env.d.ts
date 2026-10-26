@@ -1088,6 +1088,21 @@ interface ElectronAPI {
       agent: 'claude-code' | 'codex';
       mode?: 'file' | 'folder';
     }) => Promise<{ canceled: boolean; name?: string; path?: string; installed?: boolean }>;
+    listLocalPackages: (params: {
+      kind: 'skill' | 'plugin';
+      agent?: 'claude-code' | 'codex';
+    }) => Promise<Array<{ name: string; description: string; path: string; source: string }>>;
+    addPackage: (params: {
+      kind: 'skill' | 'plugin';
+      agent?: 'claude-code' | 'codex';
+      source: 'manual' | 'url' | 'local';
+      url?: string;
+      path?: string;
+      name?: string;
+      description?: string;
+      content?: string;
+      overwrite?: boolean;
+    }) => Promise<{ conflict: boolean; name: string }>;
     uninstallPlugin: (
       name: string,
       agent: 'claude-code' | 'codex',

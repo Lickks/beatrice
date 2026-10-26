@@ -23,12 +23,16 @@ vi.mock('@/lib/toast', () => ({
 }));
 
 const listPlugins = vi.fn();
+const addPackage = vi.fn();
+const importPlugin = vi.fn();
 
 beforeAll(() => {
   (globalThis as unknown as { window: Record<string, unknown> }).window.electronAPI = {
     awb: {
       listPlugins,
-      importPlugin: vi.fn(),
+      addPackage,
+      listLocalPackages: vi.fn(async () => []),
+      importPlugin,
       uninstallPlugin: vi.fn(),
       setPluginEnabled: vi.fn(),
     },
@@ -37,6 +41,8 @@ beforeAll(() => {
 
 afterEach(() => {
   listPlugins.mockReset();
+  addPackage.mockReset();
+  importPlugin.mockReset();
 });
 
 describe('AwbClaudePluginPage', () => {
@@ -104,5 +110,38 @@ describe('AwbClaudePluginPage', () => {
     await waitFor(() => {
       expect(toast.success).toHaveBeenCalledWith('已启用 pony');
     });
+  });
+
+  it('「添加插件」按当前引擎从 URL 导入；同名时问一句，点覆盖才带 overwrite 重发', async () => {
+    listPlugins.mockResolvedValue({ plugins: [], commands: [] });
+    addPackage
+      .mockResolvedValueOnce({ conflict: true, name: 'fmt' })
+      .mockResolvedValueOnce({ conflict: false, name: 'fmt' });
+
+    render(<AwbClaudePluginPage />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Codex' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加插件' }));
+    expect(screen.queryByText('手动创建')).toBeNull(); // 插件没有手动创建
+    fireEvent.click(screen.getByText('从 URL 导入'));
+    fireEvent.change(screen.getByLabelText('链接'), { target: { value: ' https://github.com/a/b ' } });
+    fireEvent.click(screen.getByRole('button', { name: '导入' }));
+
+    await waitFor(() => expect(screen.getByText(/已有同名插件「fmt」/)).toBeTruthy());
+    expect(addPackage).toHaveBeenLastCalledWith({
+      source: 'url', url: 'https://github.com/a/b', kind: 'plugin', agent: 'codex', overwrite: false,
+    });
+    fireEvent.click(screen.getByRole('button', { name: '覆盖' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('已安装插件 fmt'));
+    expect(addPackage).toHaveBeenLastCalledWith(expect.objectContaining({ agent: 'codex', overwrite: true }));
+  });
+
+  it('「从本地导入」沿用原来的选文件夹 / 压缩包流程', async () => {
+    listPlugins.mockResolvedValue({ plugins: [], commands: [] });
+    importPlugin.mockResolvedValue({ canceled: true });
+    render(<AwbClaudePluginPage />);
+    fireEvent.click(screen.getByRole('button', { name: '添加插件' }));
+    fireEvent.click(screen.getByText('从本地导入'));
+    fireEvent.click(screen.getByRole('button', { name: '选择 .zip…' }));
+    await waitFor(() => expect(importPlugin).toHaveBeenCalledWith({ agent: 'claude-code', mode: 'file' }));
   });
 });

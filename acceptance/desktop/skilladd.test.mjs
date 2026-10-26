@@ -1,0 +1,96 @@
+// 技能 / 插件页的「添加」对话框：D-446 手动创建与同名覆盖；D-447 从本机复制；D-448 插件页按引擎的三种方式与 URL 报错。
+// 装到 marcus 的个人目录，收尾经节点 RPC 卸掉；D-447 在本机 ~/.agents/skills 种的 acc- 技能收尾删掉。
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { acc, accName, after, app, before, detach, go, node, test } from './desktop.mjs';
+
+let page;
+before(async () => { ({ page } = await app()); });
+after(detach);
+
+async function openAddSkill() {
+  await go(page, '#/skillhub');
+  await page.getByRole('button', { name: '添加技能' }).click();
+  return page.getByRole('dialog');
+}
+
+async function remoteSkillPath(n, name) {
+  const rows = (await n.rpc('skill_list', { agent: 'claude-code' })).body.result?.skills ?? [];
+  return rows.find((s) => s.name === name)?.path ?? null;
+}
+
+test(acc.case('D-446', '技能页「添加技能」→ 四种方式；手动创建出现在列表里，同名再建点「覆盖」后正文换成新的'), async () => {
+  const n = await node();
+  const name = accName('d446');
+  try {
+    let dialog = await openAddSkill();
+    for (const title of ['手动创建', '从本地导入', '从 URL 导入', '从本机复制']) {
+      await dialog.getByText(title, { exact: true }).waitFor();
+    }
+    const create = async (body) => {
+      await dialog.getByText('手动创建', { exact: true }).click();
+      await dialog.getByLabel('名称').fill(name);
+      await dialog.getByLabel('描述').fill('acc D-446 手动创建的技能');
+      await dialog.getByLabel('SKILL.md').fill(body);
+      await dialog.getByRole('button', { name: '创建' }).click();
+    };
+    await create('# 第一次');
+    await page.getByText(`已安装技能 ${name}`).first().waitFor({ timeout: 30_000 });
+    await page.getByText(name, { exact: true }).first().waitFor({ timeout: 15_000 });
+
+    dialog = await openAddSkill();
+    await create('# 第二次');
+    await dialog.getByText(/个人目录里已有同名技能/).waitFor({ timeout: 30_000 });
+    await dialog.getByRole('button', { name: '覆盖' }).click();
+    await page.getByText(`已安装技能 ${name}`).first().waitFor({ timeout: 30_000 });
+    const skillPath = await remoteSkillPath(n, name);
+    assert.ok(skillPath, '服务端技能列表里应有它');
+    const content = (await n.rpc('skill_read', { path: skillPath })).body.result?.content ?? '';
+    assert.match(content, /第二次/, '覆盖后正文应是第二次填的');
+    assert.doesNotMatch(content, /第一次/);
+  } finally {
+    await n.rpc('skill_uninstall', { name });
+  }
+});
+
+test(acc.case('D-447', '本机 ~/.agents/skills 里的 acc- 技能 →「从本机复制」后出现在技能列表里'), async () => {
+  const n = await node();
+  const name = accName('d447');
+  const local = path.join(os.homedir(), '.agents', 'skills', name);
+  fs.mkdirSync(local, { recursive: true });
+  fs.writeFileSync(path.join(local, 'SKILL.md'), `---\nname: ${name}\ndescription: acc D-447 本机技能\n---\n\n# ${name}\n`);
+  try {
+    const dialog = await openAddSkill();
+    await dialog.getByText('从本机复制', { exact: true }).click();
+    await dialog.getByText(name, { exact: true }).click({ timeout: 30_000 });
+    await dialog.getByRole('button', { name: '复制' }).click();
+    await page.getByText(`已安装技能 ${name}`).first().waitFor({ timeout: 30_000 });
+    await page.getByText(name, { exact: true }).first().waitFor({ timeout: 15_000 });
+    assert.ok(await remoteSkillPath(n, name), '服务端技能列表里应有它');
+  } finally {
+    fs.rmSync(local, { recursive: true, force: true });
+    await n.rpc('skill_uninstall', { name });
+  }
+});
+
+test(acc.case('D-448', '插件页两个引擎的「添加插件」只有三种方式；URL 填 skills.sh 链接 → 提示只支持 GitHub'), async () => {
+  await go(page, '#/plugins');
+  for (const engine of ['Claude Code', 'Codex']) {
+    await page.getByRole('tab', { name: engine }).click();
+    await page.getByRole('button', { name: '添加插件' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByText(`添加 ${engine} 插件`).waitFor();
+    for (const title of ['从本地导入', '从 URL 导入', '从本机复制']) {
+      await dialog.getByText(title, { exact: true }).waitFor();
+    }
+    assert.equal(await dialog.getByText('手动创建', { exact: true }).count(), 0, `${engine} 插件不该有手动创建`);
+    await dialog.getByText('从 URL 导入', { exact: true }).click();
+    await dialog.getByLabel('链接').fill('https://skills.sh/acc/kit/acc');
+    await dialog.getByRole('button', { name: '导入' }).click();
+    await dialog.getByText('插件只支持 github.com 上的插件文件夹链接。').waitFor({ timeout: 30_000 });
+    await dialog.getByRole('button', { name: '关闭' }).click();
+    await dialog.waitFor({ state: 'detached' });
+  }
+});

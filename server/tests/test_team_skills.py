@@ -563,3 +563,52 @@ def test_run_records_skill_versions_used() -> None:
     assert [(x["skill_id"], x["version"]) for x in runs[0]["skills"]] == [(s["id"], 2)]
     run = e.ok("GET", f"/team/v1/runs/{runs[0]['run_id']}", e.bob)
     assert run["skill_versions"] == {s["id"]: 2}
+
+
+def test_fetch_url_packs_skill_and_plugin_zip_without_storing(monkeypatch) -> None:
+    """Solo「从 URL 导入」：控制面只下载、打包交回，不建团队空间 skill。"""
+    import base64
+
+    e = Env()
+    web = FakeWeb({
+        "https://api.github.com/repos/acme/kit/git/trees/main?recursive=1": GH_TREE,
+        RAW + "skills/lint/SKILL.md": "Lint body",
+        RAW + "skills/lint/rules/a.md": "rule",
+        "https://api.github.com/repos/acme/plug": {"default_branch": "main"},
+        "https://api.github.com/repos/acme/plug/git/trees/main?recursive=1": {"tree": [
+            {"path": "plugins/fmt/.claude-plugin/plugin.json", "type": "blob", "size": 20},
+            {"path": "plugins/fmt/.mcp.json", "type": "blob", "size": 2},
+            {"path": "plugins/fmt/bin/tool", "type": "blob", "size": 3},
+            {"path": "plugins/other/.codex-plugin/plugin.json", "type": "blob", "size": 2},
+            {"path": "README.md", "type": "blob", "size": 3},
+        ]},
+        "https://raw.githubusercontent.com/acme/plug/main/plugins/fmt/.claude-plugin/plugin.json": '{"name": "fmt"}',
+        "https://raw.githubusercontent.com/acme/plug/main/plugins/fmt/.mcp.json": "{}",
+        "https://raw.githubusercontent.com/acme/plug/main/plugins/fmt/bin/tool": b"\x00\x01\x02",
+    })
+    monkeypatch.setattr(sk._Fetcher, "get", lambda self, url, limit=sk.MAX_FILE_BYTES: web(self, url, limit=limit))
+
+    def unzip(result: dict) -> dict[str, bytes]:
+        zf = zipfile.ZipFile(io.BytesIO(base64.b64decode(result["archive_base64"])))
+        return {n: zf.read(n) for n in zf.namelist()}
+
+    got = e.ok("POST", "/team/v1/skills/fetch-url", e.bob,
+               {"url": "https://github.com/acme/kit/tree/main/skills/lint"})
+    files = unzip(got)
+    assert got["name"] == "lint" and sorted(files) == ["SKILL.md", "rules/a.md"]
+    assert files["SKILL.md"].decode().startswith("---\nname: lint\n")  # 补 frontmatter，Codex 才认
+    assert e.ok("GET", f"/team/v1/spaces/{e.space}/skills", e.bob) == []  # 不落库
+
+    # 插件：仓库根没有清单 → 按引擎找到唯一一个插件目录；点文件、二进制都带上
+    got = e.ok("POST", "/team/v1/skills/fetch-url", e.bob,
+               {"url": "github.com/acme/plug", "kind": "plugin", "agent": "claude-code"})
+    files = unzip(got)
+    assert got["name"] == "fmt" and sorted(files) == [".claude-plugin/plugin.json", ".mcp.json", "bin/tool"]
+    assert files["bin/tool"] == b"\x00\x01\x02"
+    r = e.req("POST", "/team/v1/skills/fetch-url", e.bob,
+              {"url": "github.com/acme/plug/tree/main/plugins/fmt", "kind": "plugin", "agent": "codex"})
+    assert r.status_code == 400 and "0 plugins" in r.json()["error"]
+    r = e.req("POST", "/team/v1/skills/fetch-url", e.bob,
+              {"url": "https://skills.sh/a/b/c", "kind": "plugin", "agent": "codex"})
+    assert r.json()["code"] == "team_skill_import_unsupported"
+    assert e.h.client.post("/team/v1/skills/fetch-url", json={"url": "github.com/acme/plug"}).status_code == 401

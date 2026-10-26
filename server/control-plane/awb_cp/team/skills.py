@@ -6,6 +6,8 @@
 - ``GET    /team/v1/spaces/{id}/skills``                     列表（不带正文）
 - ``POST   /team/v1/spaces/{id}/skills``                     手动新建 ``{name, description?, content?, files?}``
 - ``POST   /team/v1/spaces/{id}/skills/import``              导入 ``{blob_id | url, on_conflict?}``（zip/.skill 包、GitHub / Skills.sh / ClawHub）
+- ``POST   /team/v1/skills/fetch-url``                       ``{url, kind: skill|plugin, agent?}`` 只下载打包成 zip 交回，不落库；
+  给 Solo「从 URL 导入」装进个人 HOME 用（插件只认 GitHub 上带 ``.claude-plugin`` / ``.codex-plugin`` 清单的目录）
 - ``POST   /team/v1/spaces/{id}/skills/import-local``        从数字员工工位复制 ``{employee_id, path, name?, description?, on_conflict?}``
 - ``GET    /team/v1/employees/{id}/local-skills``            数字员工工位里已有的 skill（~/.claude/skills、~/.codex/skills、~/.agents/skills），
   每项带 ``disabled``
@@ -28,6 +30,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -433,14 +436,88 @@ def _from_clawhub(f: _Fetcher, url: str, parts: list[str]) -> Bundle:
     return bundle
 
 
-def fetch_url(url: str) -> Bundle:
+def _split_url(url: str) -> tuple[str, str, list[str]]:
     raw = str(url or "").strip()
     if not raw:
         raise TeamError("url required", "team_skill_import_invalid")
     normalized = raw if raw.startswith(("http://", "https://")) else f"https://{raw}"
     parsed = urllib.parse.urlsplit(normalized)
     host = (parsed.hostname or "").lower().removeprefix("www.")
-    parts = [p for p in parsed.path.split("/") if p]
+    return normalized, host, [p for p in parsed.path.split("/") if p]
+
+
+def bundle_zip(bundle: Bundle) -> bytes:
+    """Bundle → 根上就是 SKILL.md 的 zip，交给节点 ``skill_install_package`` 装进个人 HOME。"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(RESERVED_PATH, ensure_frontmatter(bundle.content, bundle.name, bundle.description))
+        for path, content in bundle.files.items():
+            zf.writestr(path, content)
+    return buf.getvalue()
+
+
+#: Claude / Codex 原生插件的清单位置（相对插件根）
+PLUGIN_MANIFESTS = {"claude-code": ".claude-plugin/plugin.json", "codex": ".codex-plugin/plugin.json"}
+MAX_PLUGIN_FILES = 1024
+
+
+def fetch_plugin_url(url: str, agent: str) -> tuple[str, bytes]:
+    """GitHub 上的一个插件目录 → (插件名, 根上就是插件的 zip)。插件带脚本、图标，二进制也要，点文件也要。"""
+    manifest = PLUGIN_MANIFESTS.get(agent)
+    if manifest is None:
+        raise TeamError("agent must be claude-code or codex", "team_skill_invalid")
+    normalized, host, parts = _split_url(url)
+    if host != "github.com":
+        raise TeamError(f"unsupported source: {host} (plugins can only be imported from github.com)",
+                        "team_skill_import_unsupported")
+    if len(parts) < 2:
+        raise TeamError("expected github.com/<owner>/<repo>[/tree/<ref>/<path>]", "team_skill_import_invalid")
+    owner, repo = parts[0], parts[1].removesuffix(".git")
+    f = _Fetcher()
+    ref, plugin_dir = (parts[3], "/".join(parts[4:]).strip("/")) if len(parts) >= 4 and parts[2] in ("tree", "blob") \
+        else (_gh_default_branch(f, owner, repo), "")
+    tree = [e for e in _gh_tree(f, owner, repo, ref) if e.get("type") == "blob"]
+    roots = sorted(str(e["path"])[: -len(manifest)].rstrip("/") for e in tree
+                   if str(e.get("path")) == manifest or str(e.get("path")).endswith(f"/{manifest}"))
+    if plugin_dir not in roots:
+        under = [r for r in roots if not plugin_dir or r.startswith(f"{plugin_dir}/")]
+        if len(under) != 1:
+            where = f"{owner}/{repo}" + (f"/{plugin_dir}" if plugin_dir else "")
+            raise TeamError(f"{where} has {len(under)} plugins with {manifest}; paste the URL of one plugin folder",
+                            "team_skill_import_invalid")
+        plugin_dir = under[0]
+    prefix = f"{plugin_dir}/" if plugin_dir else ""
+    entries = [e for e in tree if str(e["path"]).startswith(prefix)]
+    if len(entries) > MAX_PLUGIN_FILES:
+        raise TeamError(f"a plugin can have at most {MAX_PLUGIN_FILES} files", "team_skill_too_large", status=413)
+    if sum(int(e.get("size") or 0) for e in entries) > MAX_ARCHIVE_BYTES:
+        raise TeamError(f"plugin exceeds {MAX_ARCHIVE_BYTES} bytes", "team_skill_too_large", status=413)
+    raw = (f"https://raw.githubusercontent.com/{urllib.parse.quote(owner)}/{urllib.parse.quote(repo)}/"
+           f"{urllib.parse.quote(ref)}/")
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(8) as pool:
+        bodies = list(pool.map(lambda e: f.get(raw + urllib.parse.quote(str(e["path"])), limit=MAX_ARCHIVE_BYTES),
+                               entries))
+    buf = io.BytesIO()
+    name = ""
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for entry, body in zip(entries, bodies):
+            rel = clean_path(str(entry["path"])[len(prefix):])
+            if rel is None:
+                continue
+            zf.writestr(rel, body)
+            if rel == manifest:
+                try:
+                    name = str(json.loads(body).get("name") or "").strip()
+                except (ValueError, AttributeError):
+                    name = ""
+    return name or posixpath.basename(plugin_dir) or repo, buf.getvalue()
+
+
+def fetch_url(url: str) -> Bundle:
+    normalized, host, parts = _split_url(url)
+    raw = str(url or "").strip()
     f = _Fetcher()
     if host == "github.com":
         return _from_github(f, normalized, parts)
@@ -1008,6 +1085,19 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             require_member(session, space_id, user["id"])
             return ok(import_bundle(session, space_id=space_id, user_id=user["id"], bundle=bundle,
                                     on_conflict=on_conflict))
+
+    @router.post("/v1/skills/fetch-url")
+    def fetch_package(body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
+        """Solo 个人 HOME 的「从 URL 导入」：控制面下载、打成 zip 交回桌面，桌面再交给节点安装。不落库。"""
+        kind = str(body.get("kind") or "skill")
+        if kind == "plugin":
+            name, data = fetch_plugin_url(str(body.get("url") or ""), str(body.get("agent") or ""))
+        elif kind == "skill":
+            bundle = fetch_url(str(body.get("url") or ""))
+            name, data = bundle.name, bundle_zip(bundle)
+        else:
+            raise TeamError("kind must be skill or plugin", "team_skill_invalid")
+        return ok({"name": name, "archive_base64": base64.b64encode(data).decode("ascii")})
 
     @router.get("/v1/employees/{employee_id}/local-skills")
     def local_skills(employee_id: str, user: dict = Depends(current_user)):

@@ -995,6 +995,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
       mode?: 'file' | 'folder';
     }): Promise<{ canceled: boolean; name?: string; path?: string; installed?: boolean }> =>
       ipcRenderer.invoke('awb:plugin-import', params),
+    listLocalPackages: (params: {
+      kind: 'skill' | 'plugin';
+      agent?: 'claude-code' | 'codex';
+    }): Promise<Array<{ name: string; description: string; path: string; source: string }>> =>
+      ipcRenderer.invoke('awb:package-local-list', params),
+    addPackage: (params: {
+      kind: 'skill' | 'plugin';
+      agent?: 'claude-code' | 'codex';
+      source: 'manual' | 'url' | 'local';
+      url?: string;
+      path?: string;
+      name?: string;
+      description?: string;
+      content?: string;
+      overwrite?: boolean;
+    }): Promise<{ conflict: boolean; name: string }> => ipcRenderer.invoke('awb:package-add', params),
     uninstallPlugin: (
       name: string,
       agent: 'claude-code' | 'codex',
