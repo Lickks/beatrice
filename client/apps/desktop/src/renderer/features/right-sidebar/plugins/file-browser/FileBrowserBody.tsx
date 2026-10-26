@@ -821,6 +821,9 @@ function FileBrowserBodyWithWorkdir({
       onDragOver={handleFileDragOver}
       onDragLeave={handleFileDragLeave}
       onDragEnd={handleFileDragEnd}
+      // 落在文件树上的 drop 会被树 stopPropagation 掉,冒泡阶段收不到;
+      // 捕获阶段先收掉遮罩,外部拖入也不会触发 dragend。
+      onDropCapture={handleFileDragEnd}
       onDrop={handleDrop}
     >
       {/* 左 pane:正文。所有文件(包括 markdown)走 FileBodyView(CodeMirror)以保
@@ -972,6 +975,7 @@ function FileBrowserBodyWithWorkdir({
       {isDraggingFile && (
         <div
           className="pointer-events-none absolute inset-2 z-20 rounded-xl border border-dashed border-[var(--drop-overlay-border)] bg-[var(--drop-overlay-bg)]"
+          data-testid="file-browser-drop-overlay"
           aria-hidden="true"
         />
       )}
