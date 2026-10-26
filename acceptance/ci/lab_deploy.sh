@@ -33,7 +33,13 @@ if ! git diff --quiet HEAD; then
   git status --short >&2
   exit 1
 fi
-git fetch -q origin Beatrice
+# 测试机连 GitLab 偶尔认证失败（HTTP Basic: Access denied），隔几秒重试就好。
+n=0
+until git fetch -q origin Beatrice; do
+  n=$((n + 1))
+  [ "$n" -ge 3 ] && { echo "连续 3 次 git fetch 失败，没部署" >&2; exit 1; }
+  sleep 10
+done
 sha=$(git rev-parse FETCH_HEAD)
 if [ -n "$suite" ] && [ "$(cat "$locks/lab.$suite.green" 2>/dev/null)" = "$sha" ]; then
   echo "$(git rev-parse --short "$sha") 的 $suite 档已经测绿，本次直接通过"

@@ -32,11 +32,13 @@ ACC_LOCK_OWNER="验收轮" ACC_SUITE=round ACC_LOCK_WAIT=3600 nohup sh ~/.lab_de
 
 ### 2. 桌面：更新本机、重启 dev、只跑改动的桌面用例
 
-用 `host_exec`，`shell: 'gitbash'`，`cwd` 为 `D:\Document\项目管理系统\beatrice`。同样先取远端最新的脚本：
+用 `host_exec`，`shell: 'gitbash'`，`detached: true`（整轮可能超过单次调用的上限），`cwd` 为 `D:\Document\项目管理系统\beatrice`。同样先取远端最新的脚本：
 
 ```bash
-git fetch -q origin Beatrice && git show FETCH_HEAD:acceptance/ci/desktop_round.sh > /tmp/desktop_round.sh && ACC_LOCK_OWNER="验收轮" sh /tmp/desktop_round.sh
+git fetch -q origin Beatrice && git show FETCH_HEAD:acceptance/ci/desktop_round.sh > /c/Temp/desktop_round.sh && { ACC_LOCK_OWNER="验收轮" sh /c/Temp/desktop_round.sh; echo "EXIT=$?"; } > /c/Temp/acceptance-round-desktop.log 2>&1
 ```
+
+隔一两分钟用 `host_read` 看 `C:\Temp\acceptance-round-desktop.log`，直到出现 `EXIT=`。
 
 它会 pull 到最新、按标准命令重启 `Beatrice-dev`、只跑上一轮测绿之后新增 / 改动的桌面用例（周档不跑）。退出码含义同上；「本机检出有未提交改动」按上面的规矩停下报告。
 
