@@ -101,7 +101,7 @@ test(acc.case('D-224', '小队列表：新建小队选队长，表格出现这�
   await press(row.getByRole('button', { name: `${name} 的操作` }));
   await press(page.getByRole('menuitem', { name: '归档', exact: true }));
   const confirmBox = page.getByRole('alertdialog');
-  await confirmBox.getByText('将被归档，该小队当前承接的任务会转交给小队负责人。此操作无法撤销').first().waitFor({ timeout: 5_000 });
+  await confirmBox.getByText('将被归档，该小队当前承接的任务会转交给队长。此操作无法撤销').first().waitFor({ timeout: 5_000 });
   await press(confirmBox.getByRole('button', { name: '归档', exact: true }));
   await row.waitFor({ state: 'detached' });
   const left = await api('GET', `/team/v1/spaces/${space.id}/squads`, { token: me.token });

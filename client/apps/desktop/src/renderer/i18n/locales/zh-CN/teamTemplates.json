@@ -41,7 +41,7 @@
     "depsTitle": "下面这些依赖没勾上，不勾的话装好后它们用不了：",
     "deps": {
       "employee": "数字员工「{{name}}」挂了 Skill：{{needs}}",
-      "squad": "小队「{{name}}」的 leader：{{needs}}",
+      "squad": "小队「{{name}}」的队长：{{needs}}",
       "autopilot": "自动化「{{name}}」的执行方：{{needs}}",
       "goal": "目标「{{name}}」的负责人：{{needs}}"
     },
