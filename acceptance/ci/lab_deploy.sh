@@ -3,7 +3,8 @@
 #   lab_deploy.sh                       只重建
 #   lab_deploy.sh <pytest 参数…>         重建后在同一份检出里跑 acceptance/lab 的这些用例（会话收尾、每晚定时都走这里）
 # 例：ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh test_fs.py test_admin.py::test_x
-# ACC_SUITE=<档名>（每晚 / 每周定时用）：这个提交在本档已经测绿就直接通过；测红时列出上次测绿之后进来的提交。
+# ACC_SUITE=<档名>（每晚 / 每周定时、验收轮用）：这个提交在本档已经测绿就直接通过；测红时列出上次测绿之后进来的提交。
+#   ACC_SUITE=round lab_deploy.sh --changed   只跑本档上次测绿之后新增 / 改动的 lab 用例文件（验收轮用）
 set -eu
 # 重建会把 lab 检出切到别的提交，连带改掉正在执行的这份脚本；先换成临时副本再跑。
 if [ -z "${ACC_DEPLOY_COPY:-}" ]; then
@@ -57,6 +58,22 @@ for port in 8787 8789 8790; do
   done
 done
 echo "lab 已部署到 $(git rev-parse --short HEAD)"
+if [ "${1:-}" = --changed ]; then
+  shift
+  base=$(cat "$locks/lab.$suite.green" 2>/dev/null || true)
+  [ -n "$base" ] || { echo "没有 ${suite:-（未设 ACC_SUITE）} 档的上次测绿记录，算不出本轮范围" >&2; exit 1; }
+  echo "本轮范围 $(git rev-parse --short "$base")..$(git rev-parse --short "$sha")："
+  git log --oneline --no-merges "$base..$sha"
+  files=$(git diff --name-only --diff-filter=AM "$base" "$sha" -- 'acceptance/lab/test_*.py' | sed 's#^acceptance/lab/##')
+  if [ -z "$files" ]; then
+    echo "本轮没有新增 / 改动的 lab 用例"
+    echo "$sha" >"$locks/lab.$suite.green"
+    exit 0
+  fi
+  echo "本轮跑这些 lab 用例文件：" $files
+  # shellcheck disable=SC2086 —— 文件名不含空格，按词拆开传给 pytest
+  set -- $files -m "not weekly" "$@"
+fi
 [ $# -eq 0 ] && exit 0
 
 rc=0
