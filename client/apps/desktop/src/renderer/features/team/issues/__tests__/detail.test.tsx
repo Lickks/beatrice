@@ -450,7 +450,7 @@ describe('activity folding', () => {
     type: 'activity', id, issue_id: 'i1', actor_type: 'member', actor_id: actor, action, details, created_at: at,
   });
 
-  it('merges repeated edits of one field by one person within 5 minutes and drops round trips', () => {
+  it('merges repeated edits of one field by one person within 5 minutes and keeps round trips as a reverted line', () => {
     const rows = coalesceActivities([
       act1('p1', 'priority_changed', { from: 'urgent', to: 'low' }, '2026-10-24T09:00:00Z'),
       act1('s1', 'status_changed', { from: 'todo', to: 'in_progress' }, '2026-10-24T09:01:00Z'),
@@ -459,12 +459,22 @@ describe('activity folding', () => {
       act1('s3', 'status_changed', { from: 'in_review', to: 'done' }, '2026-10-24T09:30:00Z'),
       act1('o1', 'status_changed', { from: 'done', to: 'todo' }, '2026-10-24T09:31:00Z', 'u2'),
     ]);
-    // 优先级紧急 → 低 → 紧急：整行不显示；状态 todo → in_review 合成一行 ×2；30 分钟后那次、别人改的各自一行
-    expect(rows.map((r) => `${r.entry.id}:${r.count}:${String(r.entry.details.from)}>${String(r.entry.details.to)}`)).toEqual([
+    // 优先级紧急 → 低 → 紧急：留一行标 reverted；状态 todo → in_review 合成一行 ×2；30 分钟后那次、别人改的各自一行
+    expect(rows.map((r) => `${r.entry.id}:${r.count}:${String(r.entry.details.from)}>${String(r.entry.details.to)}${r.entry.details.reverted ? ':reverted' : ''}`)).toEqual([
+      'p2:2:urgent>urgent:reverted',
       's2:2:todo>in_review',
       's3:1:in_review>done',
       'o1:1:done>todo',
     ]);
+  });
+
+  it('writes a reverted priority round trip in grey with the value it passed through', () => {
+    render(<Timeline issue={ISSUE} entries={[act1('p1', 'priority_changed', { from: 'urgent', to: 'low' }, '2026-10-24T09:00:00Z'), act1('p2', 'priority_changed', { from: 'low', to: 'urgent' }, '2026-10-24T09:01:00Z')]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    const line = document.querySelector('[data-activity="priority_changed"]') as HTMLElement;
+    expect(line.dataset.reverted).toBe('true');
+    expect(line.className).toContain('text-[var(--text-tertiary)]');
+    expect(line.textContent).toContain('activity.revertedVia|Alice|field.priority|priority.low|priority.urgent');
+    expect(line.querySelector('[data-coalesced="2"]')).toBeTruthy();
   });
 
   it('keeps the middle step when two different status changes are merged', () => {
@@ -503,7 +513,7 @@ describe('label activity, run chip and system comments', () => {
     details: { from, to, names }, created_at: at,
   });
 
-  it('records label adds in one merged line with the names, and drops an add-then-remove', () => {
+  it('records label adds in one merged line with the names, and keeps an add-then-remove as a reverted line', () => {
     render(
       <Timeline
         issue={ISSUE}
@@ -518,11 +528,21 @@ describe('label activity, run chip and system comments', () => {
     );
     expect(screen.getByText('activity.labelsAdded|Alice|bug、ui')).toBeTruthy();
     cleanup();
-    const rows = coalesceActivities([
-      lab('l1', [], ['a'], { a: 'bug' }, '2026-10-24T09:00:00Z'),
-      lab('l2', ['a'], [], { a: 'bug' }, '2026-10-24T09:01:00Z'),
-    ] as Parameters<typeof coalesceActivities>[0]);
-    expect(rows).toEqual([]);
+    render(
+      <Timeline
+        issue={ISSUE}
+        entries={[
+          lab('l1', [], ['a'], { a: 'bug' }, '2026-10-24T09:00:00Z'),
+          lab('l2', ['a'], [], { a: 'bug' }, '2026-10-24T09:01:00Z'),
+        ]}
+        runs={[]}
+        supplements={{}}
+        onChanged={() => {}}
+      />,
+    );
+    const line = document.querySelector('[data-activity="labels_changed"]');
+    expect(line?.hasAttribute('data-reverted')).toBe(true);
+    expect(line?.textContent).toContain('activity.reverted|Alice|field.labels');
   });
 
   it('shows the latest run as one chip that opens the transcript; a failed one offers retry', async () => {

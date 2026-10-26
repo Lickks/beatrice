@@ -132,6 +132,15 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
       const title = e.details.stage != null ? tw('system.title_stage', { stage: d.stage }) : tw('system.title_all');
       return d.total ? `${title} · ${tw('system.progress', { done: d.total, total: d.total })}` : title;
     };
+    // 改了又改回原值：照 Multica 留一行（灰字），写清中间改成过什么
+    if (e.details.reverted) {
+      const field = REVERT_FIELD[e.action] ? t(`field.${REVERT_FIELD[e.action]}`) : e.action;
+      const steps = (e.details.via as string[] | undefined) ?? [];
+      const label = (v: string) => (e.action === 'priority_changed' ? t(`priority.${v}`) : status(v));
+      return steps.length
+        ? t('activity.revertedVia', { who, field, via: steps.map(label).join('」→「'), to: label(d.to ?? '') })
+        : t('activity.reverted', { who, field });
+    }
     switch (e.action) {
       case 'created':
         return t('activity.created', { who });
@@ -230,6 +239,19 @@ export function useActivitySentence(): (entry: ActivityEntry) => string {
   };
 }
 
+/** 改回原值那一行写的字段名 */
+const REVERT_FIELD: Record<string, string> = {
+  status_changed: 'status',
+  priority_changed: 'priority',
+  assignee_changed: 'assignee',
+  title_changed: 'title',
+  start_date_changed: 'startDate',
+  due_date_changed: 'dueDate',
+  project_changed: 'project',
+  parent_changed: 'parent',
+  labels_changed: 'labels',
+};
+
 /** 同一人对同一字段的连续修改在这段时间内合并成一行（照 Multica 合并，窗口按评审放宽到 5 分钟） */
 export const COALESCE_MS = 5 * 60 * 1000;
 /** 每条都带不同对象 / 审计信息的动态不合并（照 Multica NEVER_COALESCE_ACTIONS） */
@@ -257,7 +279,7 @@ export interface ActivityRow {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-/** 改了又改回去（紧急 → 低 → 紧急）：合并后起点和终点一样 */
+/** 改了又改回去（紧急 → 低 → 紧急）：合并后起点和终点一样，这一行标 details.reverted */
 function netNoop(row: ActivityRow): boolean {
   if (row.count < 2) return false;
   const d = row.entry.details;
@@ -271,7 +293,7 @@ const VIA_ACTIONS = new Set(['status_changed', 'priority_changed']);
 
 /**
  * 一段连续动态 → 显示的行：同一人同一动作、离上一次不超过 5 分钟的合并成一行（×N），
- * 合并后终值等于起点的整行不显示。
+ * 合并后终值等于起点的整行照 Multica 仍留着（不藏审计痕迹），标 details.reverted、灰字写「改为…后又改回…」。
  */
 export function coalesceActivities(entries: ActivityEntry[]): ActivityRow[] {
   const rows: ActivityRow[] = [];
@@ -298,7 +320,7 @@ export function coalesceActivities(entries: ActivityEntry[]): ActivityRow[] {
     row.entry = { ...e, details };
     row.count += 1;
   }
-  return rows.filter((r) => !netNoop(r));
+  return rows.map((r) => (netNoop(r) ? { ...r, entry: { ...r.entry, details: { ...r.entry.details, reverted: true } } } : r));
 }
 
 /** 动态行左边的图标：改状态 / 优先级 / 日期 / 唤醒用对应图标，其余用操作人头像（照 Multica） */
@@ -333,8 +355,13 @@ function ActivityLine({ row }: { row: ActivityRow }) {
   const timeLabel = useTimeLabel();
   const { entry, count } = row;
   const name = entry.actor_type === 'system' ? t('activity.system') : catalog.actorName(entry.actor_type, entry.actor_id);
+  const reverted = !!entry.details.reverted;
   return (
-    <div className="flex items-center gap-2 py-1 text-13 text-[var(--text-secondary)]" data-activity={entry.action}>
+    <div
+      className={cn('flex items-center gap-2 py-1 text-13', reverted ? 'text-[var(--text-tertiary)]' : 'text-[var(--text-secondary)]')}
+      data-activity={entry.action}
+      data-reverted={reverted || undefined}
+    >
       <span className="flex w-4 shrink-0 justify-center">
         {activityIcon(entry, catalog) ?? <ActorAvatar type={entry.actor_type} id={entry.actor_id} name={name} />}
       </span>
