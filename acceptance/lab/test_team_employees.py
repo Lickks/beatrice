@@ -5,6 +5,7 @@ W-05、W-08 要 docker exec，只在测试机上跑。
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import time
@@ -22,6 +23,8 @@ def operators(cp: Cp) -> list[dict[str, Any]]:
     res = cp.must("admin_operator_list")
     return res.get("operators", []) if isinstance(res, dict) else res
 
+# Team 用例建 Claude 数字员工用的模型：不填会落到网关目录第一个 deepseek-flash，lab 上常 500
+TEAM_MODEL = os.environ.get("ACC_TEAM_MODEL", "gpt-6-sol")
 TARGET_HOST = "beatrice-sshd-lab"
 TARGET_USER = "sshtest"
 TARGET_PASSWORD = "sshtest123"
@@ -52,10 +55,12 @@ def space_with_employees(cp: Cp, owner: Node) -> Iterator[tuple[str, list[dict[s
 
 
 def lab_model(owner: Node, sid: str, engine: str) -> str:
-    """和 bridge.pick_cheap_model 同口径：lab 网关上 deepseek 常 500，优先 glm / flash。"""
+    """lab 网关上 deepseek-flash 常 500：优先 TEAM_MODEL，目录里没有再挑 glm / flash。"""
     ids = [m["id"] for m in must(team("GET", f"/spaces/{sid}/models?engine={engine}", owner), "列模型")["models"]]
     if not ids:  # marcus 的模型分组可能没绑这个引擎在当前认证模式下的模型；网关两引擎同一份清单
         ids = [m["id"] for m in must(team("GET", f"/spaces/{sid}/models?engine=claude", owner), "列模型")["models"]]
+    if TEAM_MODEL in ids:
+        return TEAM_MODEL
     for hint in ("glm", "flash", "mini", "haiku"):
         for mid in ids:
             if hint in mid.lower():

@@ -3,7 +3,7 @@
 // D-443 项目详情列出本项目任务挂着的目标；D-444 规划中的目标由提出人确认计划。
 // 团队空间、数字员工、目标、任务经控制面对外接口准备，收尾先停运行，再删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -44,7 +44,7 @@ async function spaceWithEmployee(token) {
     }
   });
   emps.push(await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    token, body: { name: accName('emp'), engine: 'claude', access: 'space' },
+    token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
   }));
   return { space, emp: emps[0] };
 }

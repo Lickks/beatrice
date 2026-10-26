@@ -3,7 +3,7 @@
 // D-335 详情页头「⋯」里归档小队；D-336 成员名字进员工详情、描述 Esc 放弃 / 点别处保存。
 // 团队空间、数字员工经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -38,7 +38,7 @@ async function spaceWithEmployees(token, count) {
   });
   for (let i = 0; i < count; i += 1) {
     emps.push(await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-      token, body: { name: accName('emp'), engine: 'claude', access: 'space' },
+      token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
     }));
   }
   return { space, emps };

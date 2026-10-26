@@ -3,7 +3,7 @@
 // D-355（运行状态胶囊点开列出谁在做哪条、哪条失败，计数跟着筛选走）、D-356（删个人视图的确认文案）、D-357（Esc 关新建任务提示已存草稿）。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -36,7 +36,7 @@ async function createSpace() {
 /** 数字员工：Access 整个团队空间；收尾删它的 AI 账号和节点数据（删空间在它之后跑）。 */
 async function createEmployee(space) {
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.unshift(async () => {
     await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
@@ -847,7 +847,7 @@ test(acc.case('D-355', '运行状态胶囊点开：工作中列出谁在做哪�
   const space = await createSpace();
   const failer = await createEmployee(space);
   const worker = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '收到任何任务都先用 Bash 执行 `sleep 120`，结束后只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '收到任何任务都先用 Bash 执行 `sleep 120`，结束后只回复 OK，不做别的。' },
   });
   cleanups.unshift(async () => {
     await admin('admin_operator_node_data_cleanup', { name: worker.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });

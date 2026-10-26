@@ -1,7 +1,7 @@
 // Team · 快捷操作（桌面）：D-228 设置·快捷操作的新建、归档、删除；D-229 任务侧栏点快捷操作、时间线卡片、评论框 / 菜单。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾停掉触发的运行，删团队空间和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -28,7 +28,7 @@ async function spaceWithEmployee() {
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.push(async () => {
     await api('DELETE', `/team/v1/spaces/${space.id}`);

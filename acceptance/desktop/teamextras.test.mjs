@@ -1,7 +1,7 @@
 // Team · 补齐（桌面）：D-245 任务标题旁「在等什么」、任务列表上的唤醒小标、自动化投递「重放」。
 // 团队空间、数字员工、任务、唤醒、自动化经控制面对外接口准备，收尾经接口停运行、删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -71,7 +71,7 @@ test(acc.case('D-245', '任务标题旁显示在等什么、任务列表行上�
     }
   });
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    token: me.token, body: { name: accName('emp'), engine: 'claude', access: 'space' },
+    token: me.token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
   });
   emps.push(emp);
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: accName('wait-issue') } });

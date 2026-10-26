@@ -15,6 +15,8 @@ export const CP_URL = (process.env.ACC_CP_URL ?? 'http://10.0.9.217:8787').repla
 export const ADMIN_TOKEN = process.env.ACC_ADMIN_TOKEN ?? 'admin-docker-token';
 export const USER = process.env.ACC_USER ?? 'marcus';
 export const PASSWORD = process.env.ACC_PASSWORD ?? 'Z8fzqZy5GYxNN5GY';
+/** Team 用例建 Claude 数字员工用的模型：不填会落到网关目录第一个 deepseek-flash，lab 上常 500 */
+export const TEAM_MODEL = process.env.ACC_TEAM_MODEL ?? 'gpt-6-sol';
 export const WEEKLY = process.env.ACC_WEEKLY === '1';
 /** 单条用例的时限：到点判失败、接着跑下一条，不让一条卡住拖垮整轮。 */
 export const CASE_TIMEOUT = Number(process.env.ACC_CASE_TIMEOUT ?? (WEEKLY ? 600_000 : 180_000));

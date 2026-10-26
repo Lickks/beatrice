@@ -5,7 +5,7 @@
 // D-345 归档横幅与「恢复」、已归档列表；D-346 重名不分大小写；D-347 未保存确认框 Ctrl+Enter 是继续编辑。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -58,7 +58,7 @@ async function addMember(token, spaceId, userId) {
 /** 经接口建一个数字员工（D-209、D-210 的前置），记下 AI 账号收尾删。 */
 async function createEmployee(token, spaceId, body = {}) {
   const emp = await must('POST', `/team/v1/spaces/${spaceId}/employees`, {
-    token, body: { name: accName('emp'), engine: 'claude', ...body },
+    token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, ...body },
   });
   aiUsers.push(emp.username);
   return emp;

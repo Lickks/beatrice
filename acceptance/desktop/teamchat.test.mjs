@@ -8,7 +8,7 @@
 // D-391 模型类失败的卡片主按钮「换模型分组」；D-392 回复中列表行保留预览、运行行转圈计秒；D-393 「问员工」任务 chip 只写编号、停靠和抽屉同一种底色。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -44,7 +44,7 @@ async function spaceWithEmployee() {
     }
   });
   emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
   });
   return { space, emp };
 }
@@ -62,7 +62,7 @@ async function spaceWithTwoEmployees() {
     }
   });
   for (let i = 0; i < 2; i += 1) {
-    emps.push(await api('POST', `/team/v1/spaces/${space.id}/employees`, { body: { name: accName('emp'), engine: 'claude', access: 'space' } }));
+    emps.push(await api('POST', `/team/v1/spaces/${space.id}/employees`, { body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' } }));
   }
   return { space, a: emps[0], b: emps[1] };
 }

@@ -3,7 +3,7 @@
 // D-433 新建团队空间时勾「建好后从模板安装」直接进入安装流程。
 // 团队空间、数字员工、Skill、自动化、模板经控制面对外接口准备；收尾撤回模板、删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -93,7 +93,7 @@ test(acc.case('D-430', 'owner 在设置·团队模板里发布模板：勾员工
   const space = await createSpace(me.token);
   const skill = await api('POST', `/team/v1/spaces/${space.id}/skills`, { token: me.token, body: { name: accName('skill'), content: '# acc' } });
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    token: me.token, body: { name: accName('emp'), engine: 'claude', access: 'space', skill_ids: [skill.id] },
+    token: me.token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', skill_ids: [skill.id] },
   });
   const name = accName('tpl');
 
@@ -128,7 +128,7 @@ test(acc.case('D-431', '从模板库装进另一个团队空间：撞名改名�
   const me = await login(USER, PASSWORD);
   const source = await createSpace(me.token);
   const emp = await api('POST', `/team/v1/spaces/${source.id}/employees`, {
-    token: me.token, body: { name: accName('emp'), engine: 'claude', access: 'space' },
+    token: me.token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
   });
   const ap = await api('POST', `/team/v1/spaces/${source.id}/autopilots`, {
     token: me.token,
@@ -137,7 +137,7 @@ test(acc.case('D-431', '从模板库装进另一个团队空间：撞名改名�
   const tpl = await publish(me.token, source.id, { employee_ids: [emp.id], autopilot_ids: [ap.id] });
   const target = await createSpace(me.token);
   // 目标空间里先有一名同名数字员工，安装时就会撞名
-  await api('POST', `/team/v1/spaces/${target.id}/employees`, { token: me.token, body: { name: emp.name, engine: 'claude', access: 'space' } });
+  await api('POST', `/team/v1/spaces/${target.id}/employees`, { token: me.token, body: { name: emp.name, engine: 'claude', model: TEAM_MODEL, access: 'space' } });
   const newName = accName('emp-new');
 
   await go(page, `#/team/${target.id}/settings?tab=templates`);
@@ -185,7 +185,7 @@ test(acc.case('D-432', '撤回自己发布的模板：页内确认，取消不�
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    token: me.token, body: { name: accName('emp'), engine: 'claude', access: 'space' },
+    token: me.token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
   });
   const tpl = await publish(me.token, space.id, { employee_ids: [emp.id] });
 
@@ -210,7 +210,7 @@ test(acc.case('D-433', '新建团队空间时勾「建好后从模板安装」�
   const me = await login(USER, PASSWORD);
   const source = await createSpace(me.token);
   const emp = await api('POST', `/team/v1/spaces/${source.id}/employees`, {
-    token: me.token, body: { name: accName('emp'), engine: 'claude', access: 'space' },
+    token: me.token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
   });
   const tpl = await publish(me.token, source.id, { employee_ids: [emp.id] });
   const name = accName('team');

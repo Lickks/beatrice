@@ -1,7 +1,7 @@
 // Team · 评论体验与系统通知（桌面）：D-243 选区批注（评论「加入回复」、描述「加入评论」、草稿刷新可恢复、合并发送）；
 // D-244 提及 chip、时间线一次全取、设置·通知「系统通知」开关。团队空间、数字员工、任务、评论经控制面对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -32,7 +32,7 @@ async function createSpace() {
 
 async function createEmployee(space) {
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.unshift(async () => {
     await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });

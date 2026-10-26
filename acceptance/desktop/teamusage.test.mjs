@@ -3,7 +3,7 @@
 // D-387 点数字员工列出全部能看的失败运行、没列出的按缘由计数；D-388 页签名、趋势默认指标与全 0 说明。
 // 团队空间、数字员工、项目、任务经控制面对外接口准备，派活后马上停掉运行（一次已结束的运行）；收尾删空间和 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -62,7 +62,7 @@ async function spaceWithEndedRun() {
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.push(async () => {
     await api('DELETE', `/team/v1/spaces/${space.id}`);
@@ -165,7 +165,7 @@ test(acc.case('D-378', '用量页错误页签：点原因列出失败的运行�
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.push(async () => {
     await api('DELETE', `/team/v1/spaces/${space.id}`);
@@ -203,7 +203,7 @@ test(acc.case('D-387', '用量页错误页签：点数字员工列出全部能�
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.push(async () => {
     await api('DELETE', `/team/v1/spaces/${space.id}`);

@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, presetOpenDialog, press, seen, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, presetOpenDialog, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -184,7 +184,7 @@ test(acc.case('D-299', '项目详情顶栏面包屑「项目 › 项目名」，
 
 test(acc.case('D-300', '任务运行失败后，项目详情进度下写「1 条任务运行失败」，点开能进到那条任务'), weekly, async () => {
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.push(async () => {
     await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
@@ -269,7 +269,7 @@ test(acc.case('D-303', '同时打开几次工作流列表后，项目的工作�
 
 test(acc.case('D-304', '资源拉不下来：资源卡标红写「最近一次拉取失败：地址无法解析」，失败浮层写同一个具体原因'), weekly, async () => {
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.push(async () => {
     await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
@@ -425,7 +425,7 @@ test(acc.case('D-328', '编辑资源也有四种类型；SSH 资源换成 Git �
 
 test(acc.case('D-329', '运行失败后项目行标红色「运行失败 1」；编辑那条资源时「Git 地址」标红写原因，改了就不标'), weekly, async () => {
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.push(async () => {
     await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
@@ -496,7 +496,7 @@ test(acc.case('D-338', '新建项目：Git 地址格式不对时标红、「创�
 
 test(acc.case('D-339', '属性栏收起时「属性」上有红点；点「1 条任务运行失败」→ 属性栏打开，出错的资源卡在眼前'), weekly, async () => {
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.push(async () => {
     await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
