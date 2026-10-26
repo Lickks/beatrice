@@ -46,7 +46,8 @@ vi.mock('../pages/IssueDetailPage', () => ({
 
 import { groupByIssue, failureKind, filterItems, EMPTY_FILTERS, type InboxItem } from '../inbox/inboxModel';
 import { SubscribeButton } from '../inbox/SubscribeButton';
-import { InboxPage, detailLabel } from '../pages/InboxPage';
+import { formatResetsAt } from '../employees/EmployeeQuota';
+import { InboxPage, detailLabel, failureLabel } from '../pages/InboxPage';
 import { NotificationsSettings } from '../pages/settings/NotificationsSettings';
 
 class ResizeObserverStub {
@@ -128,6 +129,26 @@ describe('inbox model', () => {
     expect(failureKind('something odd')).toBe('generic');
     expect(failureKind('Failed to authenticate. API Error: 403 Insufficient account balance')).toBe('quota');
     expect(failureKind('API Error: 403 forbidden')).toBe('auth');
+  });
+
+  it('tells the Beatrice 5-hour quota apart from a provider balance and shows when it resets', () => {
+    const t = (k: string, o?: Record<string, unknown>) => (o ? `${k}(${Object.values(o).join(',')})` : k);
+    const iso = '2026-10-26T15:00:00+08:00';
+    const time = formatResetsAt(iso, 'en');
+    expect(time).toBeTruthy();
+    const window = `本档 token 额度已用完（1,000 / 1,000），15:00 重置 [quota.window_exhausted resets_at=${iso}]`;
+    expect(failureKind(window)).toBe('window');
+    expect(failureLabel(t, window, 'en')).toBe(`failure.window(${time})`);
+    expect(failureLabel(t, 'used up [quota.window_exhausted]', 'en')).toBe('failure.window_soon');
+    expect(failureLabel(t, '403 Insufficient account balance', 'en')).toBe('failure.quota');
+    const name = (k: string) => k;
+    expect(detailLabel(t, item({ type: 'quota_warning', issue_id: null, details: { used_pct: 85.4, resets_at: iso } }), name)).toBe(
+      `labels.quota_warning(85,${time})`,
+    );
+    expect(detailLabel(t, item({ type: 'quota_exhausted', issue_id: null, details: { used_pct: '', resets_at: iso } }), name)).toBe(
+      `labels.quota_exhausted(${time})`,
+    );
+    expect(detailLabel(t, item({ type: 'quota_exhausted', issue_id: null, details: { resets_at: '' } }), name)).toBe('labels.quota_exhausted_soon');
   });
 });
 

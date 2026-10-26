@@ -57,7 +57,11 @@
       "process_failure": "agent process exited",
       "unknown": "unknown error"
     },
-    "environment_prepare_failed": "workspace setup failed"
+    "environment_prepare_failed": "workspace setup failed",
+    "quota": {
+      "window_exhausted": "Beatrice 5-hour quota used up, resets at {{time}}",
+      "window_exhausted_soon": "Beatrice 5-hour quota used up, resets soon"
+    }
   },
   "waiting": "Waiting for the digital employee to start…",
   "copyAll": "Copy all",
@@ -100,7 +104,10 @@
     "timeout": "The run took too long; split the issue and retry.",
     "queued_expired": "It waited too long in the queue; just retry.",
     "iteration_limit": "Out of turns; split the issue or add details, then retry.",
-    "provider_rejected": "The model provider rejected the request; retry later."
+    "provider_rejected": "The model provider rejected the request; retry later.",
+    "quota": {
+      "window_exhausted": "It recovers on its own at that time; retry after that."
+    }
   },
   "teamServer": "team",
   "teamTool": {

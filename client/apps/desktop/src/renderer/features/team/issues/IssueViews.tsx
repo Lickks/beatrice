@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils';
 import { ChildProgress, PropertyValue } from '../issue-views/display';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { useIssueCatalog } from './catalog';
+import { useFailure } from './detail/RunFailureNotice';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { ActorAvatar, LabelChips, LabelDot, useStatusLabel } from './pickers';
 import type { TeamIssue, TeamProperty, TeamRun, TeamStatus } from './types';
@@ -116,8 +117,9 @@ function WorkingBadge({ names }: { names?: string[] }) {
  */
 export function FailedRunTag({ run, onOpen }: { run?: TeamRun; onOpen?: (run: TeamRun) => void }) {
   const { t } = useTranslation('teamRuns');
+  const failure = useFailure();
   if (!run) return null;
-  const reason = t(`failure.${run.failure_reason ?? 'agent_error.unknown'}`, { defaultValue: run.failure_reason ?? '' });
+  const reason = failure(run.failure_reason, run.error).label;
   const open = (e: MouseEvent | KeyboardEvent) => {
     if (!onOpen) return;
     e.stopPropagation();

@@ -279,5 +279,15 @@
       "runtime_skills": "Disabled workspace skills"
     },
     "unset": "(not set)"
+  },
+  "quota": {
+    "unknown": "Unknown",
+    "unknownHint": "Couldn't read its quota from the execution node right now",
+    "unlimited": "Unlimited",
+    "used": "{{pct}}% used",
+    "resets": "resets at {{time}}",
+    "warningHint": "Over 80% used. Once it runs out, new runs wait until the quota resets.",
+    "exhausted": "Used up, resets at {{time}}",
+    "exhaustedSoon": "Used up, resets soon"
   }
 }

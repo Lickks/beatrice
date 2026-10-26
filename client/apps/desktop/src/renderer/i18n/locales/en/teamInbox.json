@@ -71,7 +71,9 @@
     "autopilot_paused": "Autopilot paused",
     "autopilot_quota_exceeded": "Autopilot runs used up",
     "children_done": "All sub-issues finished",
-    "unblock_request": "Waiting on you"
+    "unblock_request": "Waiting on you",
+    "quota_warning": "5-hour quota running low",
+    "quota_exhausted": "5-hour quota used up"
   },
   "labels": {
     "set_status_to": "Set status to",
@@ -87,7 +89,11 @@
     "children_done_stage": "All sub-issues in stage {{stage}} finished",
     "children_done_total": "All {{total}} sub-issues finished",
     "children_done_stage_total": "All {{total}} sub-issues in stage {{stage}} finished",
-    "unblock_request": "Waiting on you: {{ask}}"
+    "unblock_request": "Waiting on you: {{ask}}",
+    "quota_warning": "{{pct}}% of the Beatrice 5-hour quota used, resets at {{time}}",
+    "quota_warning_soon": "{{pct}}% of the Beatrice 5-hour quota used",
+    "quota_exhausted": "Beatrice 5-hour quota used up, resets at {{time}}",
+    "quota_exhausted_soon": "Beatrice 5-hour quota used up, resets soon"
   },
   "priorities": {
     "urgent": "Urgent",
@@ -166,6 +172,8 @@
     "auth": "Authentication failed, check credentials",
     "repo": "Could not fetch the repository",
     "timeout": "Run timed out",
-    "generic": "Run failed, see issue activity"
+    "generic": "Run failed, see issue activity",
+    "window": "Beatrice 5-hour quota used up, resets at {{time}}",
+    "window_soon": "Beatrice 5-hour quota used up, resets soon"
   }
 }

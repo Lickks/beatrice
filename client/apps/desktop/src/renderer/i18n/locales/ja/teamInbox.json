@@ -71,7 +71,9 @@
     "autopilot_paused": "オートメーション一時停止",
     "autopilot_quota_exceeded": "オートメーションの実行回数を使い切りました",
     "children_done": "サブタスクがすべて終了",
-    "unblock_request": "Waiting on you"
+    "unblock_request": "Waiting on you",
+    "quota_warning": "5-hour quota running low",
+    "quota_exhausted": "5-hour quota used up"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",
@@ -87,7 +89,11 @@
     "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終了",
     "children_done_total": "{{total}} 件のサブタスクがすべて終了",
     "children_done_stage_total": "ステージ {{stage}} の {{total}} 件のサブタスクがすべて終了",
-    "unblock_request": "Waiting on you: {{ask}}"
+    "unblock_request": "Waiting on you: {{ask}}",
+    "quota_warning": "{{pct}}% of the Beatrice 5-hour quota used, resets at {{time}}",
+    "quota_warning_soon": "{{pct}}% of the Beatrice 5-hour quota used",
+    "quota_exhausted": "Beatrice 5-hour quota used up, resets at {{time}}",
+    "quota_exhausted_soon": "Beatrice 5-hour quota used up, resets soon"
   },
   "priorities": {
     "urgent": "緊急",
@@ -166,6 +172,8 @@
     "auth": "認証に失敗しました。資格情報を確認してください",
     "repo": "リポジトリを取得できませんでした",
     "timeout": "実行がタイムアウトしました",
-    "generic": "実行に失敗しました。詳細はタスクのアクティビティへ"
+    "generic": "実行に失敗しました。詳細はタスクのアクティビティへ",
+    "window": "Beatrice 5-hour quota used up, resets at {{time}}",
+    "window_soon": "Beatrice 5-hour quota used up, resets soon"
   }
 }

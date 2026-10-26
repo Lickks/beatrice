@@ -71,7 +71,9 @@
     "autopilot_paused": "自动化已暂停",
     "autopilot_quota_exceeded": "自动化执行次数已用完",
     "children_done": "子任务已全部结束",
-    "unblock_request": "在等你处理"
+    "unblock_request": "在等你处理",
+    "quota_warning": "5 小时额度快用完了",
+    "quota_exhausted": "5 小时额度已用完"
   },
   "labels": {
     "set_status_to": "状态设为",
@@ -87,7 +89,11 @@
     "children_done_stage": "第 {{stage}} 阶段的子任务已全部结束",
     "children_done_total": "{{total}} 个子任务已全部结束",
     "children_done_stage_total": "第 {{stage}} 阶段的 {{total}} 个子任务已全部结束",
-    "unblock_request": "等你：{{ask}}"
+    "unblock_request": "等你：{{ask}}",
+    "quota_warning": "Beatrice 5 小时额度已用 {{pct}}%，{{time}} 恢复",
+    "quota_warning_soon": "Beatrice 5 小时额度已用 {{pct}}%",
+    "quota_exhausted": "Beatrice 5 小时额度已用完，{{time}} 恢复",
+    "quota_exhausted_soon": "Beatrice 5 小时额度已用完，稍后恢复"
   },
   "priorities": {
     "urgent": "紧急",
@@ -166,6 +172,8 @@
     "auth": "鉴权失败，请检查凭证",
     "repo": "仓库拉取失败",
     "timeout": "运行超时",
-    "generic": "运行失败，详情见任务动态"
+    "generic": "运行失败，详情见任务动态",
+    "window": "Beatrice 5 小时额度已用完，{{time}} 恢复",
+    "window_soon": "Beatrice 5 小时额度已用完，稍后恢复"
   }
 }

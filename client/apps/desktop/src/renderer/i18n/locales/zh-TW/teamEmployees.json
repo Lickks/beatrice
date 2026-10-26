@@ -279,5 +279,15 @@
       "runtime_skills": "停用的工位 Skill"
     },
     "unset": "（未設定）"
+  },
+  "quota": {
+    "unknown": "未知",
+    "unknownHint": "暫時從執行節點取不到它的額度",
+    "unlimited": "不限",
+    "used": "已用 {{pct}}%",
+    "resets": "{{time}} 恢復",
+    "warningHint": "已用超過 80%。用完後，新的執行要等額度恢復才能開始。",
+    "exhausted": "已用完，{{time}} 恢復",
+    "exhaustedSoon": "已用完，稍後恢復"
   }
 }

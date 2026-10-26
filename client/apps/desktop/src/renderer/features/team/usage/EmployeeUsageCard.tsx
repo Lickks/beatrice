@@ -1,6 +1,7 @@
 /**
  * 数字员工详情的用量卡（Solo 设置页卡片底）：近 7 / 30 / 90 天的费用、tokens、运行数、运行时长，
- * 加按天运行次数柱状图；这段时间一次都没跑过就只留四个数字。这个数字员工的运行结束时重取。
+ * 加按天运行次数柱状图；这段时间一次都没跑过就只留四个数字。顶上一行是本窗口的 Beatrice 5 小时额度。
+ * 这个数字员工的运行结束时重取。
  *
  *   <EmployeeUsageCard employeeId={employee.id} />
  */
@@ -12,6 +13,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 
 import { qs, teamApi } from '../api';
+import { EmployeeQuotaText } from '../employees/EmployeeQuota';
 import { useTeamEvents } from '../events';
 import { BarChart } from './BarChart';
 import { bucketize, dayKeys, fmtCost, fmtDuration, fmtTokens, totalTokens, viewerTz, type EmployeeUsageDetail } from './model';
@@ -46,6 +48,11 @@ export function EmployeeUsageCard({ employeeId }: { employeeId: string }) {
         <h2 className="flex-1 text-14 font-medium text-[var(--settings-section-title)]">{t('employee.title')}</h2>
         <SegmentedControl aria-label={t('page.range')} value={days} onValueChange={setDays} height={26} optionHeight={22}
           options={RANGES.map((d) => ({ value: d, label: t('range.days', { count: Number(d) }) }))} />
+      </div>
+      {/* Beatrice 5 小时额度（第 25 项）：取不到写「未知」，≥80% 黄色 */}
+      <div className="mb-3 flex flex-wrap items-baseline gap-x-2 text-13" data-testid="employee-quota">
+        <span className="text-12 text-[var(--text-secondary)]">{t('employee.quota')}</span>
+        <EmployeeQuotaText employeeId={employeeId} />
       </div>
       {totals && (
         <div className="grid grid-cols-2 gap-3 text-13 sm:grid-cols-4">

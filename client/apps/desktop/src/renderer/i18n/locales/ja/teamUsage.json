@@ -61,7 +61,8 @@
     "deleted": "Deleted employee",
     "archived": "Archived",
     "failed": "Failed",
-    "openEmployee": "AI 社員の詳細を開く"
+    "openEmployee": "AI 社員の詳細を開く",
+    "quota": "5-hour quota"
   },
   "empty": {
     "title": "No usage yet",
@@ -134,7 +135,8 @@
     "runs": "Runs",
     "time": "Run time",
     "failed": "{{count}} failed",
-    "chart": "Daily cost"
+    "chart": "Daily cost",
+    "quota": "Beatrice 5-hour quota"
   },
   "reasons": {
     "cancelled": "Cancelled",
@@ -152,6 +154,7 @@
     "agent_error_provider_capacity_or_rate_limit": "Provider rate limited",
     "agent_error_provider_network": "Provider network error",
     "agent_error_provider_quota_limit": "Model quota exhausted",
-    "agent_error_provider_server_error": "Provider server error"
+    "agent_error_provider_server_error": "Provider server error",
+    "quota_window_exhausted": "Beatrice 5-hour quota used up"
   }
 }

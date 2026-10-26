@@ -13,14 +13,26 @@ import { Button } from '@/components/ui/button';
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { toast } from '@/lib/toast';
 
+import { formatResetsAt, parseQuotaResetsAt, WINDOW_EXHAUSTED } from '../../employees/EmployeeQuota';
 import { employeeApi } from '../../employees/types';
 import { teamPath, useTeamSpaceId } from '../../nav';
 
-/** 失败原因的人话 + 处理建议 + 原因码（agent_error.xxx 只露出 xxx）；任务页和对话的失败卡片同一套文案 */
+/**
+ * 失败原因的人话 + 处理建议 + 原因码（agent_error.xxx 只露出 xxx）；任务页和对话的失败卡片同一套文案。
+ * Beatrice 5 小时额度用完（`quota.window_exhausted`）从报错原文 `raw` 里取几点恢复，不给换模型 / 充值建议。
+ */
 export function useFailure() {
-  const { t } = useTranslation('teamRuns');
-  return (reason: string | null) => {
+  const { t, i18n } = useTranslation('teamRuns');
+  return (reason: string | null, raw?: string | null) => {
     const code = reason ?? 'agent_error.unknown';
+    if (code === WINDOW_EXHAUSTED) {
+      const time = formatResetsAt(parseQuotaResetsAt(raw), i18n?.language);
+      return {
+        code,
+        label: time ? t('failure.quota.window_exhausted', { time }) : t('failure.quota.window_exhausted_soon'),
+        hint: t('failureHint.quota.window_exhausted'),
+      };
+    }
     return {
       code: code.replace(/^agent_error\./, ''),
       label: t(`failure.${code}`, { defaultValue: code }),
@@ -59,7 +71,7 @@ type Props = Omit<ComponentPropsWithoutRef<'div'>, 'children'> & {
 
 export function RunFailureNotice({ reason, raw, runId, employee, canManage, message, description, extraActions, onRetry, ...rest }: Props) {
   const { t } = useTranslation('teamRuns');
-  const f = useFailure()(reason);
+  const f = useFailure()(reason, raw);
   const key = reason ?? 'agent_error.unknown';
   const needsSettings = NEEDS_SETTINGS.has(f.code);
   const [manage, setManage] = useState(canManage);

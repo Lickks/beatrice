@@ -92,7 +92,7 @@ function RunRow({
   const { error, call } = useRunAction(onChanged);
   const active = isActiveRun(run);
   const retryable = run.status === 'failed' || run.status === 'cancelled';
-  const failed = run.status === 'failed' ? failure(run.failure_reason) : null;
+  const failed = run.status === 'failed' ? failure(run.failure_reason, run.error) : null;
   const took = runDuration(run);
   return (
     <div className="group py-1.5" data-run-id={run.id} data-run-status={run.status}>
@@ -211,7 +211,7 @@ export function FailedRunBanner({ runs, onChanged }: { runs: TeamRun[]; onChange
   const { error, call } = useRunAction(onChanged);
   const run = latestFailedRun(runs);
   if (!run) return null;
-  const f = failure(run.failure_reason);
+  const f = failure(run.failure_reason, run.error);
   return (
     <>
       <RunFailureNotice
@@ -602,7 +602,7 @@ export function RunTranscriptDialog({
   if (!view) return <Dialog.Root open={false} />;
 
   const active = isActiveRun(view);
-  const failed = view.status === 'failed' ? failure(view.failure_reason) : null;
+  const failed = view.status === 'failed' ? failure(view.failure_reason, view.error) : null;
   const startMs = time(view.started_at ?? view.created_at);
   const endMs = time(view.completed_at ?? undefined) ?? (active ? Date.now() : null);
   const meta = [

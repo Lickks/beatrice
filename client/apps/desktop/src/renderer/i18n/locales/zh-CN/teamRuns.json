@@ -57,7 +57,11 @@
       "process_failure": "数字员工进程异常退出",
       "unknown": "未知错误"
     },
-    "environment_prepare_failed": "工作环境准备失败"
+    "environment_prepare_failed": "工作环境准备失败",
+    "quota": {
+      "window_exhausted": "Beatrice 5 小时额度已用完，{{time}} 恢复",
+      "window_exhausted_soon": "Beatrice 5 小时额度已用完，稍后恢复"
+    }
   },
   "waiting": "等待数字员工开始…",
   "copyAll": "复制全部",
@@ -100,7 +104,10 @@
     "timeout": "运行太久被停下，拆小任务后重试。",
     "queued_expired": "排队太久没轮到，重试即可。",
     "iteration_limit": "轮次用完了，把任务拆小或补充说明后重试。",
-    "provider_rejected": "模型服务拒绝了请求，稍后重试。"
+    "provider_rejected": "模型服务拒绝了请求，稍后重试。",
+    "quota": {
+      "window_exhausted": "到点自动恢复，之后再重试。"
+    }
   },
   "teamServer": "团队",
   "teamTool": {

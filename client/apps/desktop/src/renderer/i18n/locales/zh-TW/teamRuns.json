@@ -57,7 +57,11 @@
       "process_failure": "數位員工進程異常退出",
       "unknown": "未知錯誤"
     },
-    "environment_prepare_failed": "工作環境準備失敗"
+    "environment_prepare_failed": "工作環境準備失敗",
+    "quota": {
+      "window_exhausted": "Beatrice 5 小時額度已用完，{{time}} 恢復",
+      "window_exhausted_soon": "Beatrice 5 小時額度已用完，稍後恢復"
+    }
   },
   "waiting": "等待數位員工開始…",
   "copyAll": "複製全部",
@@ -100,7 +104,10 @@
     "timeout": "運行太久被停下，拆小任務後重試。",
     "queued_expired": "排隊太久沒輪到，重試即可。",
     "iteration_limit": "輪次用完了，把任務拆小或補充說明後重試。",
-    "provider_rejected": "模型服務拒絕了請求，稍後重試。"
+    "provider_rejected": "模型服務拒絕了請求，稍後重試。",
+    "quota": {
+      "window_exhausted": "到點自動恢復，之後再重試。"
+    }
   },
   "teamServer": "團隊",
   "teamTool": {

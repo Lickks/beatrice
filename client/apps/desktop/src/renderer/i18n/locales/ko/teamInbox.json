@@ -71,7 +71,9 @@
     "autopilot_paused": "자동화 일시 중지",
     "autopilot_quota_exceeded": "자동화 실행 횟수 소진",
     "children_done": "하위 작업 모두 종료",
-    "unblock_request": "Waiting on you"
+    "unblock_request": "Waiting on you",
+    "quota_warning": "5-hour quota running low",
+    "quota_exhausted": "5-hour quota used up"
   },
   "labels": {
     "set_status_to": "상태 변경:",
@@ -87,7 +89,11 @@
     "children_done_stage": "{{stage}}단계 하위 작업이 모두 종료됨",
     "children_done_total": "하위 작업 {{total}}개가 모두 종료됨",
     "children_done_stage_total": "{{stage}}단계 하위 작업 {{total}}개가 모두 종료됨",
-    "unblock_request": "Waiting on you: {{ask}}"
+    "unblock_request": "Waiting on you: {{ask}}",
+    "quota_warning": "{{pct}}% of the Beatrice 5-hour quota used, resets at {{time}}",
+    "quota_warning_soon": "{{pct}}% of the Beatrice 5-hour quota used",
+    "quota_exhausted": "Beatrice 5-hour quota used up, resets at {{time}}",
+    "quota_exhausted_soon": "Beatrice 5-hour quota used up, resets soon"
   },
   "priorities": {
     "urgent": "긴급",
@@ -166,6 +172,8 @@
     "auth": "인증 실패, 자격 증명을 확인하세요",
     "repo": "저장소를 가져오지 못함",
     "timeout": "실행 시간 초과",
-    "generic": "실행 실패, 작업 활동에서 자세히 보기"
+    "generic": "실행 실패, 작업 활동에서 자세히 보기",
+    "window": "Beatrice 5-hour quota used up, resets at {{time}}",
+    "window_soon": "Beatrice 5-hour quota used up, resets soon"
   }
 }

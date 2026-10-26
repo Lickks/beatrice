@@ -389,6 +389,12 @@ describe('EmployeeUsageCard', () => {
     api.get.mockResolvedValue({ employee_id: 'e1', days: 30, totals: totals({ cost_usd: 12, run_count: 5, failed_count: 2 }), daily: [] });
     render(<EmployeeUsageCard employeeId="e1" />);
     expect(await screen.findByText('$12')).toBeTruthy();
-    expect(String(api.get.mock.calls[0][0])).toContain('/team/v1/employees/e1/usage?days=30');
+    const paths = api.get.mock.calls.map((c) => String(c[0]));
+    expect(paths.some((p) => p.includes('/team/v1/employees/e1/usage?days=30'))).toBe(true);
+    // 顶上一行是 Beatrice 5 小时额度；这里回的不是额度形状 → 显示「未知」，不显示 0
+    expect(paths).toContain('/team/v1/employees/e1/quota');
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="employee-quota"] [data-quota-state]')?.textContent).toBe('quota.unknown'),
+    );
   });
 });

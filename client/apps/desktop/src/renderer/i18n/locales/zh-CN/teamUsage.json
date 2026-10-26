@@ -61,7 +61,8 @@
     "deleted": "已删除的数字员工",
     "archived": "已归档",
     "failed": "失败",
-    "openEmployee": "打开数字员工详情"
+    "openEmployee": "打开数字员工详情",
+    "quota": "5 小时额度"
   },
   "empty": {
     "title": "还没有用量",
@@ -134,7 +135,8 @@
     "runs": "运行",
     "time": "运行时长",
     "failed": "失败 {{count}}",
-    "chart": "每日费用"
+    "chart": "每日费用",
+    "quota": "Beatrice 5 小时额度"
   },
   "reasons": {
     "cancelled": "已停止",
@@ -152,6 +154,7 @@
     "agent_error_provider_capacity_or_rate_limit": "模型服务限流",
     "agent_error_provider_network": "模型服务网络错误",
     "agent_error_provider_quota_limit": "模型额度不足",
-    "agent_error_provider_server_error": "模型服务出错"
+    "agent_error_provider_server_error": "模型服务出错",
+    "quota_window_exhausted": "Beatrice 5 小时额度用完"
   }
 }

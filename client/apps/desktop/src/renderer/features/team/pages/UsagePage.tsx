@@ -23,6 +23,7 @@ import { qs, teamApi } from '../api';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import { EmployeeQuotaText } from '../employees/EmployeeQuota';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { BarChart } from '../usage/BarChart';
@@ -409,13 +410,14 @@ function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: bool
 
   return (
     <div ref={box} className="overflow-x-auto">
-      <table className="w-full table-fixed border-collapse" style={{ minWidth: (narrow ? 120 + 72 * keys.length : 160 + 88 * keys.length) }}>
+      <table className="w-full table-fixed border-collapse" style={{ minWidth: (narrow ? 120 + 72 * keys.length : 160 + 88 * keys.length) + 170 }}>
         <thead>
           <tr>
             <th className="border-b border-[var(--border-default)] pb-2 text-left text-12 font-medium text-[var(--text-secondary)]">
               {t('leaderboard.employee')}
             </th>
             {keys.map(header)}
+            <th className={cn(NUM_TH, 'w-[170px] text-[var(--text-secondary)]')}>{t('leaderboard.quota')}</th>
           </tr>
         </thead>
         <tbody>
@@ -447,6 +449,9 @@ function Leaderboard({ rows, unpriced }: { rows: EmployeeUsage[]; unpriced: bool
                 <td className={NUM_TD}>{r.run_count}</td>
                 <td className={cn(NUM_TD, r.failed_count > 0 ? 'font-medium text-[var(--error-fg)]' : 'text-[var(--text-tertiary)]')}>
                   {r.failed_count}
+                </td>
+                <td className={cn(NUM_TD, 'overflow-hidden text-ellipsis text-12')} data-testid="leaderboard-quota">
+                  {r.employee_id === RESTRICTED || !r.name ? <Dash /> : <EmployeeQuotaText employeeId={r.employee_id} />}
                 </td>
               </tr>
             );

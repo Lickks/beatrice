@@ -42,6 +42,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { useTeamEvents } from '../events';
+import { formatResetsAt, parseQuotaResetsAt } from '../employees/EmployeeQuota';
 import { ActorAvatar } from '../inbox/ActorAvatar';
 import { EmptyState } from '../inbox/EmptyState';
 import {
@@ -89,6 +90,24 @@ function shortDate(value: string, lang: string): string {
 }
 
 /** 列表第二行：这条通知说了什么（照 Multica inbox-detail-label）。 */
+/** 失败行的一句人话；Beatrice 5 小时额度用完带上几点恢复 */
+export function failureLabel(t: T, text: string | undefined, lang = 'en'): string {
+  const kind = failureKind(text);
+  if (kind !== 'window') return t(`failure.${kind}`);
+  const time = formatResetsAt(parseQuotaResetsAt(text), lang);
+  return time ? t('failure.window', { time }) : t('failure.window_soon');
+}
+
+/** 额度通知（第 25 项）：已用多少、几点恢复 */
+function quotaLabel(t: T, item: InboxItem, lang: string): string {
+  const d = item.details ?? {};
+  const time = formatResetsAt(d.resets_at != null ? String(d.resets_at) : null, lang);
+  const pct = d.used_pct !== '' && d.used_pct != null ? Math.floor(Number(d.used_pct)) : null;
+  if (item.type === 'quota_exhausted') return time ? t('labels.quota_exhausted', { time }) : t('labels.quota_exhausted_soon');
+  if (pct == null) return t('types.quota_warning');
+  return time ? t('labels.quota_warning', { pct, time }) : t('labels.quota_warning_soon', { pct });
+}
+
 export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang = 'en'): string {
   const d = item.details ?? {};
   const to = d.to != null ? String(d.to) : '';
@@ -104,6 +123,9 @@ export function detailLabel(t: T, item: InboxItem, statusName: StatusName, lang 
         : t(`types.${item.type}`);
     case 'unassigned':
       return t('labels.removed_assignee');
+    case 'quota_warning':
+    case 'quota_exhausted':
+      return quotaLabel(t, item, lang);
     case 'start_date_changed':
       return to ? t('labels.set_start_date_to', { date: shortDate(to, lang) }) : t('labels.removed_start_date');
     case 'due_date_changed':
@@ -291,7 +313,7 @@ function InboxRow({
             )}
             {item.issue_identifier && <span className="mr-1.5 shrink-0">{item.issue_identifier}</span>}
             <span className="truncate">
-              {item.failed ? t(`failure.${failureKind(item.failure_text)}`) : detailLabel(t, item, statusName, lang)}
+              {item.failed ? failureLabel(t, item.failure_text, lang) : detailLabel(t, item, statusName, lang)}
             </span>
           </p>
           <span className={cn('shrink-0 text-12', meta)}>{timeAgo(item.created_at)}</span>

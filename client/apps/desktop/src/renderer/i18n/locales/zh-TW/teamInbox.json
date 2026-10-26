@@ -71,7 +71,9 @@
     "autopilot_paused": "自動化已暫停",
     "autopilot_quota_exceeded": "自動化執行次數已用完",
     "children_done": "子任務已全部結束",
-    "unblock_request": "在等你處理"
+    "unblock_request": "在等你處理",
+    "quota_warning": "5 小時額度快用完了",
+    "quota_exhausted": "5 小時額度已用完"
   },
   "labels": {
     "set_status_to": "狀態設為",
@@ -87,7 +89,11 @@
     "children_done_stage": "第 {{stage}} 階段的子任務已全部結束",
     "children_done_total": "{{total}} 個子任務已全部結束",
     "children_done_stage_total": "第 {{stage}} 階段的 {{total}} 個子任務已全部結束",
-    "unblock_request": "等你：{{ask}}"
+    "unblock_request": "等你：{{ask}}",
+    "quota_warning": "Beatrice 5 小時額度已用 {{pct}}%，{{time}} 恢復",
+    "quota_warning_soon": "Beatrice 5 小時額度已用 {{pct}}%",
+    "quota_exhausted": "Beatrice 5 小時額度已用完，{{time}} 恢復",
+    "quota_exhausted_soon": "Beatrice 5 小時額度已用完，稍後恢復"
   },
   "priorities": {
     "urgent": "緊急",
@@ -166,6 +172,8 @@
     "auth": "驗證失敗，請檢查憑證",
     "repo": "倉庫拉取失敗",
     "timeout": "執行逾時",
-    "generic": "執行失敗，詳情見任務動態"
+    "generic": "執行失敗，詳情見任務動態",
+    "window": "Beatrice 5 小時額度已用完，{{time}} 恢復",
+    "window_soon": "Beatrice 5 小時額度已用完，稍後恢復"
   }
 }

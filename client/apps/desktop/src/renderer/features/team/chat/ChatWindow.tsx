@@ -80,7 +80,7 @@ function MessageBubble({
   }
   const failed = Boolean(m.failure_reason);
   const stopped = m.content === 'Stopped.';
-  const f = failed ? failure(m.failure_reason) : null;
+  const f = failed ? failure(m.failure_reason, m.content) : null;
   return (
     <div className="group/reply flex min-w-0 flex-col gap-2" data-message-id={m.id} data-role="assistant">
       {m.run_id && (
