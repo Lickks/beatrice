@@ -46,6 +46,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
+from awb_cp.team import revisions
 from awb_cp.team.blobs import blob_path
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
@@ -854,6 +855,7 @@ def delete_skill(session: Session, row: tm.TeamSkill, *, actor_type: str, actor_
 
     employees = [session.get(tm.TeamEmployee, e) for e in session.scalars(
         select(tm.TeamEmployeeSkill.employee_id).where(tm.TeamEmployeeSkill.skill_id == row.id))]
+    befores = {emp.user_id: revisions.skills_snapshot(session, emp.user_id) for emp in employees if emp is not None}
     session.execute(delete(tm.TeamEmployeeSkill).where(tm.TeamEmployeeSkill.skill_id == row.id))
     session.execute(delete(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == row.id))
     session.execute(delete(tm.TeamSkillLabel).where(tm.TeamSkillLabel.skill_id == row.id))
@@ -863,6 +865,8 @@ def delete_skill(session: Session, row: tm.TeamSkill, *, actor_type: str, actor_
     session.flush()
     for emp in employees:
         if emp is not None:
+            revisions.record(session, emp, actor_type=actor_type, actor_id=actor_id, changes={
+                "skills": (befores[emp.user_id], revisions.skills_snapshot(session, emp.user_id))})
             publish_employee(session, "employee:updated", emp, actor_id)
 
 
@@ -1023,8 +1027,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             raise TeamError("name and enabled (boolean) are required", "team_skill_invalid")
         with ctx.session() as session:
             emp = managed_employee(session, employee_id, user["id"])
+            before = revisions.snapshot(emp)
             current = [str(n) for n in emp.disabled_runtime_skills_json or [] if n != name]
             emp.disabled_runtime_skills_json = current if body["enabled"] else sorted([*current, name])
+            revisions.record(session, emp, actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                             changes=revisions.since(before, emp))
             emp.updated_at = iso()
             session.flush()
             publish_employee(session, "employee:updated", emp, user["id"])
@@ -1196,7 +1203,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def _mount_route(employee_id: str, user: dict, fn: Callable[[Session, tm.TeamEmployee], None]) -> Any:
         with ctx.session() as session:
             emp = managed_employee(session, employee_id, user["id"])
+            before = revisions.skills_snapshot(session, emp.user_id)
             fn(session, emp)
+            session.flush()
+            revisions.record(session, emp, actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                             changes={"skills": (before, revisions.skills_snapshot(session, emp.user_id))})
             return ok(employee_skills(session, emp.user_id))
 
     @router.put("/v1/employees/{employee_id}/skills")
@@ -1350,7 +1361,10 @@ def _register_tools(ctx: TeamContext) -> None:
                 raise TeamForbidden("only the employee's owner or a team-space owner / admin can change its skills",
                                     "team_employee_manage_forbidden")
             ids = [skill_of(session, ident, ref).id for ref in args["skill_ids"]]
+            before = revisions.skills_snapshot(session, emp.user_id)
             mount_skills(session, emp, ids, replace=replace, actor_id=user_id)
+            revisions.record(session, emp, actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id, run_id=ident.run_id,
+                             changes={"skills": (before, revisions.skills_snapshot(session, emp.user_id))})
             return {"skills": employee_skills(session, emp.user_id)}
 
         return handler

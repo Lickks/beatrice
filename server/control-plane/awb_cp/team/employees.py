@@ -34,8 +34,10 @@ from awb_common.credentials import hash_password
 from awb_cp import models as cm
 from awb_cp.control_store import iso_utc, new_id as cp_new_id
 from awb_cp.team import models as tm
+from awb_cp.team import revisions
 from awb_cp.team.core import (
     ACTOR_MEMBER,
+    ACTOR_SYSTEM,
     USER_KIND_AI,
     USER_KIND_HUMAN,
     TeamConflict,
@@ -441,15 +443,20 @@ def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
 
 def update_employee(
     session: Session, ctx: TeamContext, employee_id: str, *, actor_user_id: str, fields: dict[str, Any],
+    actor_type: str = ACTOR_MEMBER, actor_id: str | None = None, run_id: str | None = None,
 ) -> tm.TeamEmployee:
-    """跨项服务（``ctx.services["employees"]``）：改配置。权限由调用方判（can_manage_employee）。"""
+    """跨项服务（``ctx.services["employees"]``）：改配置。权限由调用方判（can_manage_employee）。
+    ``actor_*`` / ``run_id`` 进改动记录（工具 employee_update 传数字员工和它那次运行），缺省记 ``actor_user_id``。"""
     row = session.get(tm.TeamEmployee, employee_id)
     if row is None:
         raise TeamNotFound("digital employee not found", "team_employee_not_found")
     if unknown := sorted(set(fields) - SERVICE_FIELDS):
         raise TeamError(f"cannot change {', '.join(unknown)} here", "team_employee_invalid")
+    before = revisions.snapshot(row)
     if _apply_fields(session, row, fields):
         _push_after_commit(ctx, session, [row.user_id])
+    revisions.record(session, row, actor_type=actor_type, actor_id=actor_id or actor_user_id, run_id=run_id,
+                     changes=revisions.since(before, row))
     row.updated_at = iso()
     _publish(session, "employee:updated", row, actor_user_id)
     return row
@@ -586,6 +593,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                        user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
+            before = revisions.snapshot(row)
             if _apply_fields(session, row, {k: v for k, v in body.items() if k in EDITABLE_FIELDS}):
                 _push_after_commit(ctx, session, [row.user_id])
             if "access" in body or "access_members" in body:
@@ -598,6 +606,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                         raise TeamForbidden("only the employee owner can change access",
                                             "team_employee_access_owner_only")
                     row.access, row.access_members_json = access, members
+            revisions.record(session, row, actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                             changes=revisions.since(before, row))
             row.updated_at = iso()
             _publish(session, "employee:updated", row, user["id"])
             return ok(employee_view(session, row, user["id"]))
@@ -635,6 +645,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if owner_id != row.owner_id:
                 previous = row.owner_id
                 row.owner_id, row.updated_at = owner_id, iso()
+                revisions.record(session, row, actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                                 changes={"owner": (previous, owner_id)})
                 record_activity(session, space_id=row.space_id, issue_id=None, actor_type=ACTOR_MEMBER,
                                 actor_id=user["id"], action="employee_owner_transferred",
                                 details={"employee_id": row.user_id, "from_owner_id": previous,
@@ -677,8 +689,10 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def get_env(employee_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
+            env = dict(row.custom_env_json or {})
             log.info("employee %s env read by %s", row.user_id, user["id"])
-            return ok({"env": dict(row.custom_env_json or {})})
+            revisions.record_env_read(session, row, actor_type=ACTOR_MEMBER, actor_id=user["id"], keys=env)
+            return ok({"env": env})
 
     @router.put("/v1/employees/{employee_id}/env")
     def put_env(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -686,6 +700,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         env = _env(body.get("env"))
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
+            revisions.record(session, row, actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                             changes={"custom_env": (row.custom_env_json, env)})
             row.custom_env_json, row.updated_at = env, iso()
             record_activity(session, space_id=row.space_id, issue_id=None, actor_type=ACTOR_MEMBER,
                             actor_id=user["id"], action="employee_env_updated",
@@ -732,6 +748,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             members = list(row.access_members_json or [])
             if user_id in members:
                 row.access_members_json = [m for m in members if m != user_id]
+                revisions.record(session, row, actor_type=ACTOR_MEMBER if actor_id else ACTOR_SYSTEM,
+                                 actor_id=actor_id, changes={"access_members": (sorted(members),
+                                                                                sorted(row.access_members_json))})
                 row.updated_at = iso()
                 _publish(session, "employee:updated", row, actor_id)
 

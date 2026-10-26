@@ -1067,7 +1067,9 @@ def employee_update(session: Session, ctx: TeamContext, ident: RunIdentity, args
                             "team_employee_manage_forbidden")
     rename = {"conversation_starters": "starters", "thinking_level": "effort", "max_concurrent_tasks": "max_concurrent"}
     fields = {rename.get(k, k): v for k, v in args.items() if k != "employee_id"}
-    row = _svc(ctx, "employees", "update_employee")(session, ctx, target.user_id, actor_user_id=owner, fields=fields)
+    row = _svc(ctx, "employees", "update_employee")(session, ctx, target.user_id, actor_user_id=owner, fields=fields,
+                                                     actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id,
+                                                     run_id=ident.run_id)
     return employee_view(session, row)
 
 
