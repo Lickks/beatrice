@@ -12,7 +12,9 @@
  *     模型只负责脚本正文。提取失败 → 明确报错,绝不落半成品。
  *   - 落盘位置:项目任务 → `<workingDir>/scripts/schedule-checks/<name>.mjs`
  *     (随项目走、可进 git);无目录任务(对话/heartbeat)→ 注入的 fallbackDir
- *     (userData/schedule-hooks),命令用绝对路径。
+ *     (userData/schedule-hooks),命令用绝对路径。`awb://` 工作区的 hook 在 Server
+ *     上执行(见 pre-run-hook),脚本经 fs_write 写进 Server 工作区,命令用工作区相对路径;
+ *     `ssh://` 项目的 hook 无处可跑,直接拒绝。
  *   - 修改流:currentCommand 能解析出我们生成过的脚本路径且文件存在 →
  *     读入现有内容随 prompt 提交,并**覆写同一路径**(命令不变,复用无感)。
  */
@@ -23,6 +25,7 @@ import path from 'node:path';
 import type { AgentKind, Maker } from '@cindy/maker-core';
 import type { PreRunHookRunResult } from '@cindy/maker-scheduler';
 import type { UtilityTextFailure, UtilityTextResult } from '../../shared/utilityTextResult.js';
+import { parseSshProjectWorkingDir } from '../../shared/awbProfile.js';
 
 /** 生成请求的输入(IPC 层已完成参数校验)。 */
 export interface GenerateHookScriptInput {
@@ -286,6 +289,8 @@ export function stabilizeHookCommand(
   const extension = path.extname(parsed.scriptPath).toLowerCase();
   if (!parsed.extensions.has(extension)) return command;
   if (path.isAbsolute(parsed.scriptPath)) return command;
+  // awb:// 的 hook 在 Server 工作区里执行,相对路径按工作区解析,本机没有这份文件。
+  if (isAwbWorkingDir(workingDir)) return command;
   if (!workingDir?.trim()) {
     throw new Error(
       `invalid pre-run hook configuration: cannot stabilize relative script without its original working directory: ${parsed.scriptPath}`,
@@ -358,6 +363,41 @@ export function buildHookCommand(
   return `${runner} ${shellQuotePath(filePath)}`;
 }
 
+function isAwbWorkingDir(workingDir?: string): boolean {
+  return (workingDir ?? '').trim().startsWith('awb://');
+}
+
+function assertHookWorkingDirSupported(workingDir?: string): void {
+  if (parseSshProjectWorkingDir(workingDir ?? '')) {
+    throw new Error(
+      'SSH 项目的定时任务不支持前置检查脚本：项目代码在远程机器上，Server 上只有空的临时工作区，脚本没有地方跑。可以把检查写进任务的 prompt 里，或者把任务建在 Beatrice 项目里',
+    );
+  }
+}
+
+/** 修改流复用旧脚本的工作区相对路径;只认本生成器产出的 scripts/schedule-checks/ 下的 .mjs。 */
+function awbReusableScriptPath(currentCommand?: string): string | null {
+  const parsed = parseGeneratedScriptPath(currentCommand);
+  return parsed && /^scripts\/schedule-checks\/[A-Za-z0-9_\-]+\.mjs$/.test(parsed) ? parsed : null;
+}
+
+/**
+ * awb:// 工作区:脚本写进 Server 工作区(hook 也在那边跑),命令用工作区相对路径。
+ * ponytail: 同名任务的脚本会互相覆写(新建不探测同名文件);真撞上再按 fs_stat 避让。
+ */
+async function writeAwbHookScript(
+  workingDir: string,
+  slug: string,
+  currentCommand: string | undefined,
+  content: string,
+): Promise<{ command: string; filePath: string }> {
+  const relPath = awbReusableScriptPath(currentCommand) ?? `scripts/schedule-checks/${slug}.mjs`;
+  const { awbWriteFile } = await import('../awb/fsBridge.js');
+  await awbWriteFile(workingDir, relPath, content.endsWith('\n') ? content : `${content}\n`);
+  // Server 上的 node 由镜像保证,不走本机 xdt-node 探测。
+  return { command: `node ${relPath}`, filePath: `${workingDir.replace(/\/+$/, '')}/${relPath}` };
+}
+
 /**
  * 选定脚本执行方:系统 node 可用 → 'node';否则 'xdt-node'(app 自带运行时兜底)。
  * 探测异常时维持 'node' 旧行为(探测函数本身不 throw,此兜底只防测试桩异常)。
@@ -387,11 +427,24 @@ export async function generateHookScript(
     deps.requestText ??
     (await import('../utility-model/oneShotCandidates.js')).requestUtilityText;
 
+  assertHookWorkingDirSupported(input.workingDir);
+  const awb = isAwbWorkingDir(input.workingDir);
   // 修改流:解析旧脚本路径(相对命令按 workingDir 解析)并读入现有内容
   let reusePath: string | null = null;
   let currentScript: string | undefined;
   const parsed = parseGeneratedScriptPath(input.currentCommand);
-  if (parsed) {
+  const awbReuse = awb ? awbReusableScriptPath(input.currentCommand) : null;
+  if (awbReuse) {
+    try {
+      const { awbReadFile } = await import('../awb/fsBridge.js');
+      currentScript = (await awbReadFile(input.workingDir as string, awbReuse)).content.slice(
+        0,
+        CURRENT_SCRIPT_CAP,
+      );
+    } catch {
+      currentScript = undefined;
+    }
+  } else if (parsed && !awb) {
     const abs = path.isAbsolute(parsed)
       ? parsed
       : input.workingDir?.trim()
@@ -409,7 +462,7 @@ export async function generateHookScript(
 
   const prompt = buildHookScriptPrompt({
     description: input.description,
-    platform: process.platform,
+    platform: awb ? 'linux' : process.platform,
     scheduleName: input.scheduleName,
     workingDir: input.workingDir,
     currentScript,
@@ -430,6 +483,20 @@ export async function generateHookScript(
     throw new Error('hook script generation failed: response did not contain a code block');
   }
 
+  if (awb) {
+    const written = await writeAwbHookScript(
+      input.workingDir as string,
+      hookScriptSlug(input.scheduleName, input.description),
+      input.currentCommand,
+      content,
+    );
+    deps.logger?.info?.('[hook-script-generator] script written to AWB workspace', {
+      ...written,
+      modified: !!awbReuse,
+      elapsedMs: Date.now() - startedAt,
+    });
+    return { ...written, content };
+  }
   const { filePath } = resolveHookScriptPath({
     workingDir: input.workingDir,
     fallbackDir: deps.fallbackDir,
@@ -484,7 +551,22 @@ export async function installHookScript(
 ): Promise<InstallHookScriptResult> {
   let written: GenerateHookScriptResult;
   const script = input.script?.trim();
-  if (script) {
+  assertHookWorkingDirSupported(input.workingDir);
+  if (script && isAwbWorkingDir(input.workingDir)) {
+    written = {
+      ...(await writeAwbHookScript(
+        input.workingDir as string,
+        hookScriptSlug(input.scheduleName, input.description),
+        input.currentCommand,
+        script,
+      )),
+      content: script,
+    };
+    deps.logger?.info?.('[hook-script-generator] agent-authored script installed in AWB workspace', {
+      filePath: written.filePath,
+      command: written.command,
+    });
+  } else if (script) {
     // script 模式:内容由调用方提供,代码只做确定性部分。
     const parsed = parseGeneratedScriptPath(input.currentCommand);
     let reusePath: string | null = null;
