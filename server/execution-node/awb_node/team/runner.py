@@ -591,21 +591,24 @@ class TeamRunner:
         return {"pathToClaudeCodeExecutable": _resolve_absolute("AWB_CLAUDE_BIN", "claude") or "/usr/bin/claude"}
 
     def resolve_model(self, op: Any, engine: str, model: str) -> str:
-        """数字员工的模型按 Server 模型目录（按它的模型分组过滤）定：没选用目录默认；选了但目录里没有
-        （下架、隐藏、不在分组里）直接按模型不可用失败，不交给网关——网关对不认识的模型常回 500，会被当成供应商故障。
-        目录读不出来时不拦。"""
-        try:
-            from awb_common.engine.models import list_models
+        """没选模型用 Server 模型目录给这个引擎的默认（按它的模型分组过滤）；选了但整份目录里都没有（下架、隐藏、
+        根本不存在）直接按模型不可用失败，不交给网关——网关对不认识的模型常回 500，会被当成供应商故障。
+        选了的只对整份目录、不按分组过滤：员工 AI 账号的分组和所有者选模型时看到的不是一份。目录读不出来时不拦。"""
+        from awb_common.engine.models import list_models
 
-            catalog = list_models(operator=op, engine=engine)
-        except Exception:  # noqa: BLE001
-            catalog = {}
         if model:
-            ids = {str((m or {}).get("id") or "") for m in catalog.get("models") or []}
+            try:
+                ids = {str((m or {}).get("id") or "") for m in list_models(engine=engine).get("models") or []}
+            except Exception:  # noqa: BLE001
+                ids = set()
             if ids and model not in ids:
                 raise EngineError(f"model {model} is not available for {engine}",
                                   "agent_error.model_not_found_or_unavailable")
             return model
+        try:
+            catalog = list_models(operator=op, engine=engine)
+        except Exception:  # noqa: BLE001
+            catalog = {}
         default = str(catalog.get("default") or "")
         if not default:
             models = catalog.get("models") or []
