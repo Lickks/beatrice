@@ -473,6 +473,7 @@ describe('ChatPage', () => {
     expect(line.className).toContain('text-14'); // 和 Solo 工作组标题一样大，不再是 13px 灰字
     expect(line.querySelector('.animate-spinner')).toBeTruthy(); // 转圈一直在
     expect(line.querySelector('button')).toBeNull(); // 运行中状态行不放「查看详情」
+    expect(status.closest('[aria-label="window.messages"]')).toBeNull(); // 钉在输入框上方，不随消息流飘到顶上
   });
 
   it('the waited seconds start from now when the server clock runs ahead', async () => {

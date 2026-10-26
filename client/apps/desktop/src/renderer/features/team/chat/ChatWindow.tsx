@@ -30,7 +30,7 @@ import { RunFailureNotice, useFailure } from '../issues/detail/RunFailureNotice'
 import type { TeamRun, TeamRunMessage } from '../issues/types';
 import { ChatComposer } from './ChatComposer';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
-import { LiveSteps, ReplyFooter, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
+import { LiveStatus, LiveSteps, ReplyFooter, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
 import {
   chatApi,
   FALLBACK_STARTERS,
@@ -547,14 +547,7 @@ export function ChatWindow({
                   onDetails={openDetails}
                 />
               )}
-              {pending?.run_id && (
-                <LiveSteps
-                  pending={pending}
-                  runMessages={runMessages}
-                  name={name}
-                  avatar={avatar}
-                />
-              )}
+              {pending?.run_id && <LiveSteps pending={pending} runMessages={runMessages} />}
             </div>
           </div>
 
@@ -581,6 +574,7 @@ export function ChatWindow({
                   ))}
                 </div>
               )}
+              {pending?.run_id && <LiveStatus pending={pending} runMessages={runMessages} name={name} avatar={avatar} />}
               {composer}
             </div>
           </div>
