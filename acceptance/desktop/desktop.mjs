@@ -360,6 +360,18 @@ export async function chooseModel(page, model) {
   await page.getByRole('button', { name: new RegExp(`^选择模型。当前：.*${model}`) }).waitFor();
 }
 
+/** Codex 选一个声明了异步提问（目录里带 send_user_message_async）的 gpt-6 模型。lab 的 Codex 两种认证都可能处在：
+ * 订阅目录里有 gpt-6-luna（显示名 GPT-6-Luna），网关目录里没有 luna、有 gpt-6-sol。经 agent_capabilities 读当前
+ * Codex 目录，有 gpt-6-luna 就选它，没有就选 gpt-6-sol；两个都没有让用例失败。返回选中的目录条目。 */
+export async function chooseCodexGpt6Model(page) {
+  const n = await node();
+  const models = (await n.must('agent_capabilities', { agent: 'codex' })).availableModels ?? [];
+  const pick = models.find((m) => m.id === 'gpt-6-luna') ?? models.find((m) => m.id === 'gpt-6-sol');
+  assert.ok(pick, `Codex 模型目录里既没有 gpt-6-luna 也没有 gpt-6-sol，实际：${models.map((m) => m.id).join(', ')}`);
+  await chooseModel(page, pick.displayName || pick.id);
+  return pick;
+}
+
 /** 文件树里名字恰为 name 的那一行。项目是 git 仓库时行尾还带状态字母（U / M），不能按整行文字匹配。 */
 export function fileRow(page, name) {
   return page.locator('[class*="group/file-row"]').filter({ has: page.getByText(name, { exact: true }), visible: true }).first();

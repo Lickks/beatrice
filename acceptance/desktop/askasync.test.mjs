@@ -2,23 +2,17 @@
 // Claude 走 beatrice_helper 的 ask_user_question_async，Codex 走 codex 原生的 request_user_input_async。
 import assert from 'node:assert/strict';
 import {
-  acc, accName, after, app, before, chooseEngine, chooseModel, choosePermission, closeMenus, currentEngine, deleteSession,
-  detach, ensureFixtureProject, openNewDraftForProject, press, sendChatMessage, test, waitSessionIdle,
+  acc, accName, after, app, before, chooseCodexGpt6Model, chooseEngine, chooseModel, choosePermission, currentEngine,
+  deleteSession, detach, ensureFixtureProject, openNewDraftForProject, sendChatMessage, test, waitSessionIdle,
 } from './desktop.mjs';
 
-/** Claude 用出字快、照指令走的模型；Codex 用模型目录里声明了异步提问的 gpt-6-luna（订阅目录显示名是 GPT-6-Luna）。 */
+/** Claude 用出字快、照指令走的模型；Codex 用模型目录里声明了异步提问的 gpt-6 模型（订阅下是 gpt-6-luna，网关下是 gpt-6-sol）。 */
 const FAST_MODEL = 'glm-5.3-flash';
 const ENGINES = [
   { engine: 'Claude', tool: 'beatrice_helper 的 ask_user_question_async 工具', chooseModel: (p) => chooseModel(p, FAST_MODEL) },
-  { engine: 'Codex', tool: '异步提问工具 request_user_input_async', chooseModel: chooseCodexModel },
+  { engine: 'Codex', tool: '异步提问工具 request_user_input_async', chooseModel: chooseCodexGpt6Model },
 ];
 
-async function chooseCodexModel(p) {
-  await closeMenus(p);
-  await p.getByRole('button', { name: /^选择模型/ }).click();
-  await press(p.getByRole('listbox', { name: '模型列表' }).getByRole('option').filter({ hasText: /gpt-6[- ]luna/i }).first());
-  await p.getByRole('button', { name: /^选择模型。当前：.*gpt-6[- ]luna/i }).waitFor();
-}
 let page;
 let WS;
 let originalEngine;

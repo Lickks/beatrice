@@ -5,7 +5,8 @@
 // 结果核对：文件经 Server 对外接口读，模型目录经 agent_capabilities 读，其余看界面。
 import assert from 'node:assert/strict';
 import {
-  USER, acc, accName, admin, after, afterEach, app, automationCell, before, chooseEngine, chooseModel, choosePermission, closeMenus,
+  USER, acc, accName, admin, after, afterEach, app, automationCell, before, chooseCodexGpt6Model, chooseEngine, chooseModel,
+  choosePermission, closeMenus,
   currentEngine, deleteSession, detach, ensureFixtureProject, expandRightPanel, go, newSession, node,
   openNewDraftForProject, openRightPanel, press, sendChatMessage, serveHtml, sessionRow, sidebarStatus, test, waitSessionIdle,
 } from './desktop.mjs';
@@ -84,13 +85,6 @@ async function startSession(engine, text, { model, pickModel, permission = '完�
   return id;
 }
 
-/** Codex 里声明了异步提问的模型（订阅目录显示名是 GPT-6-Luna）。 */
-async function chooseLuna(p) {
-  await closeMenus(p);
-  await p.getByRole('button', { name: /^选择模型/ }).click();
-  await press(p.getByRole('listbox', { name: '模型列表' }).getByRole('option').filter({ hasText: /gpt-6[- ]luna/i }).first());
-  await p.getByRole('button', { name: /^选择模型。当前：.*gpt-6[- ]luna/i }).waitFor();
-}
 
 async function readWorkspaceFile(rel) {
   const r = await n.rpc('fs_read', { workspace: WS, path: rel });
@@ -322,7 +316,7 @@ test(acc.case('D-110', 'AskUserQuestion 问一个两行问题带工作区文件�
 
 const ASYNC = [
   { engine: 'Claude', tool: 'beatrice_helper 的 ask_user_question_async 工具' },
-  { engine: 'Codex', tool: '异步提问工具 request_user_input_async', pickModel: chooseLuna },
+  { engine: 'Codex', tool: '异步提问工具 request_user_input_async', pickModel: chooseCodexGpt6Model },
 ];
 
 for (const { engine, tool, pickModel } of ASYNC) {
