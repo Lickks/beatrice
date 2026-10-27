@@ -211,7 +211,8 @@
     "askEmployeeHint": "이 작업에 대해 디지털 직원에게 따로 묻기",
     "more": "더 보기",
     "doneEditing": "완료",
-    "reactIssue": "이슈에 반응 추가"
+    "reactIssue": "이슈에 반응 추가",
+    "subIssueDisplay": "하위 작업 행에 표시할 속성"
   },
   "activity": {
     "system": "System",

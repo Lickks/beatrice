@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { post, get, del } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), del: vi.fn() }));
@@ -51,6 +52,7 @@ import {
 } from '../detail/ExecutionLog';
 import { collectTextMatches, FindQueryProvider, type IssueFind } from '../detail/IssueFind';
 import { PropertyStrip } from '../detail/IssueProperties';
+import { loadSubIssueDisplay, SubIssues } from '../detail/SubIssues';
 import { commentTitle, minimapItems, ThreadMinimap } from '../detail/ThreadMinimap';
 import { coalesceActivities, mergeHandoffs, Timeline } from '../detail/Timeline';
 import { displayMentions, parseMentions } from '../mentions';
@@ -742,5 +744,44 @@ describe('ThreadMinimap', () => {
     rerender(<ThreadMinimap threads={[open, resolved]} scroller={scroller} />);
     expect([...document.querySelectorAll('[data-tick]')].map((e) => e.getAttribute('data-tick'))).toEqual(['thread', 'reply', 'thread']);
     expect(screen.getByRole('button', { name: 'threadNav.resolvedLabel|second' })).toBeTruthy();
+  });
+});
+
+describe('SubIssues', () => {
+  const child = (id: string, over: Partial<TeamIssue> = {}) =>
+    ({ id, space_id: 's1', identifier: id.toUpperCase(), title: `child ${id}`, status: 'todo', status_category: 'unstarted', priority: 'high', labels: [], properties: {}, ...over }) as TeamIssue;
+  const data = { issues: [child('c1'), child('c2')], groups: [{ stage: null, total: 2, closed: 0, issue_ids: ['c1', 'c2'] }] };
+
+  it('defaults every row property on and merges new keys into a stored preference', () => {
+    expect(loadSubIssueDisplay().card).toEqual({ priority: true, labels: true, childProgress: true, dueDate: true, assignee: true });
+    localStorage.setItem('team.subIssueDisplay', JSON.stringify({ card: { priority: false }, propertyIds: ['p1', 3] }));
+    expect(loadSubIssueDisplay()).toEqual({
+      card: { priority: false, labels: true, childProgress: true, dueDate: true, assignee: true },
+      propertyIds: ['p1'],
+    });
+  });
+
+  it('shows how many employees work on the children, and the display switches hide row properties and persist', async () => {
+    get.mockImplementation(async (path: string) =>
+      path.includes('/runs?status=running')
+        ? [run({ id: 'r1', issue_id: 'c1', employee_id: 'e1', employee_name: 'Eve' }), run({ id: 'r2', issue_id: 'other', employee_id: 'e2', employee_name: 'Zed' })]
+        : [],
+    );
+    render(
+      <MemoryRouter>
+        <SubIssues issue={ISSUE} data={data as never} />
+      </MemoryRouter>,
+    );
+    const chip = await screen.findByTestId('sub-issues-working');
+    expect(chip.textContent).toContain('filter.workingCount|1');
+    expect(chip.getAttribute('title')).toBe('Eve');
+    expect(screen.getAllByTestId('working-badge')).toHaveLength(1);
+    // 优先级图标是行按钮里的第一个元素（关掉后第一个是编号）
+    const leading = () => [...document.querySelectorAll('[data-issue-id] > button')].map((b) => b.firstElementChild?.tagName.toLowerCase());
+    expect(leading()).toEqual(['svg', 'svg']);
+    fireEvent.click(screen.getByRole('button', { name: 'detail.subIssueDisplay' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'card.priority' }));
+    expect(leading()).toEqual(['span', 'span']);
+    expect(JSON.parse(localStorage.getItem('team.subIssueDisplay')!).card.priority).toBe(false);
   });
 });

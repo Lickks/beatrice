@@ -211,7 +211,8 @@
     "askEmployeeHint": "Privately ask a digital employee about this issue",
     "more": "More actions",
     "doneEditing": "Done",
-    "reactIssue": "React to issue"
+    "reactIssue": "React to issue",
+    "subIssueDisplay": "Sub-issue row properties"
   },
   "activity": {
     "system": "System",

@@ -211,7 +211,8 @@
     "askEmployeeHint": "带着这个任务私下问数字员工",
     "more": "更多操作",
     "doneEditing": "完成",
-    "reactIssue": "给任务加表情"
+    "reactIssue": "给任务加表情",
+    "subIssueDisplay": "子任务行显示的属性"
   },
   "activity": {
     "system": "系统",

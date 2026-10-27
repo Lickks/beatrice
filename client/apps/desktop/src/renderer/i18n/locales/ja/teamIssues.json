@@ -211,7 +211,8 @@
     "askEmployeeHint": "このタスクについてデジタル社員に個別に聞く",
     "more": "その他の操作",
     "doneEditing": "完了",
-    "reactIssue": "Issue にリアクション"
+    "reactIssue": "Issue にリアクション",
+    "subIssueDisplay": "サブ Issue の行に表示するプロパティ"
   },
   "activity": {
     "system": "System",
