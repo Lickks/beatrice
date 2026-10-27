@@ -1,6 +1,6 @@
-"""Team · 数字员工：W-05 ~ W-09。只经控制面 /team/v1、管理端 RPC；节点上的结果 docker exec 进节点容器独立核对。
+"""Team · 数字员工：W-05 ~ W-09、W-161（删除后节点上的 Linux 用户和个人目录清掉）。只经控制面 /team/v1、管理端 RPC；节点上的结果 docker exec 进节点容器独立核对。
 
-W-05、W-08 要 docker exec，只在测试机上跑。
+W-05、W-08、W-161 要 docker exec，只在测试机上跑。
 """
 
 from __future__ import annotations
@@ -204,3 +204,32 @@ def test_admin_operator_list_marks_ai_users(cp: Cp, me: Node) -> None:
         kinds = {u["id"]: u.get("kind") for u in operators(cp)}
         assert kinds[emp["id"]] == "ai"
         assert kinds[me.login["user"]["id"]] == "human"
+
+
+@pytest.mark.case("W-161")
+def test_delete_employee_frees_its_disk_on_the_node(cp: Cp, me: Node) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made)
+        root = f"/data/operators/{emp['username']}"
+        owner = wait_owner(node_id, f"{root}/home")
+        on_node(node_id, f"head -c 2097152 /dev/zero > {root}/home/acc-blob", user=owner)
+        size = must(team("GET", f"/employees/{emp['id']}/disk-usage", me), "查磁盘占用")["bytes"]
+        assert size is not None and size >= 2 * 1024 * 1024, f"磁盘占用没算上写进去的 2 MB: {size}"
+        issue = must(team("POST", f"/spaces/{sid}/issues", me, {"title": acc_name("issue"), "assignee_type": "employee",
+                                                               "assignee_id": emp["id"]}), "建任务派给它")
+        try:
+            must(team("DELETE", f"/employees/{emp['id']}", me, timeout=600), "删数字员工")
+            made.remove(emp)  # 节点上已经删了，收尾只删控制面的 AI 账号
+            assert on_node(node_id, f"test -e {root} && echo left || echo gone") == "gone", "个人目录还在"
+            assert not on_node(node_id, f"id -u {owner} 2>/dev/null"), "Linux 用户还在"
+            assert view(me, emp).status == 404
+            listed = must(team("GET", f"/spaces/{sid}/employees?include_archived=true", me), "列员工")
+            assert emp["id"] not in [e["id"] for e in listed], "已删除的员工还在「已归档」里"
+            assert must(team("GET", f"/issues/{issue['id']}", me), "读任务")["assignee_id"] is None
+            again = new_employee(me, sid, made, name=emp["name"])
+            assert again["name"] == emp["name"], "删掉后名字没让出来"
+        finally:
+            if emp not in made:
+                cp.admin("admin_operator_delete", {"name": emp["username"]})

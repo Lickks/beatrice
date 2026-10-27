@@ -2,7 +2,8 @@
 // D-307 顶栏「对话 / 分配任务 / ⋯」；D-308 概览「进行中 / 最近完成」与「运行」页签；D-314 新建起点页与表单默认值；
 // D-315 指令页签直接改、保留换行；D-331「运行」页签的任务 / 对话链接；D-332 未保存提醒与「已保存」；
 // D-333 新建时定好头像、勾 Skills；D-334 详情标题区；D-340 名称重名（新建、改名）；D-344 设置页一个吸底保存、MCP 在「Skills 与 MCP」；
-// D-345 归档横幅与「恢复」、已归档列表；D-346 重名不分大小写；D-347 未保存确认框 Ctrl+Enter 是继续编辑。
+// D-345 归档横幅与「恢复」、已归档列表；D-346 重名不分大小写；D-347 未保存确认框 Ctrl+Enter 是继续编辑；
+// D-462 删除已归档的员工（确认框写释放多少磁盘）。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -262,7 +263,7 @@ test(acc.case('D-307', '详情顶栏是「对话」和实心「分配任务」�
   await press(header.getByRole('button', { name: '更多操作', exact: true }));
   const menu = page.getByRole('menu');
   await menu.waitFor();
-  assert.deepEqual((await menu.getByRole('menuitem').allInnerTexts()).map((t) => t.trim()), ['编辑', '复制', '转交所有者', '归档']);
+  assert.deepEqual((await menu.getByRole('menuitem').allInnerTexts()).map((t) => t.trim()), ['编辑', '复制', '转交所有者', '归档', '删除']);
   await press(menu.getByRole('menuitem', { name: '编辑', exact: true }));
   await waitFor(
     async () => (await page.getByRole('tab', { name: '设置', exact: true }).getAttribute('aria-selected')) === 'true',
@@ -620,4 +621,30 @@ test(acc.case('D-344', '设置页签整页一个吸底保存，谁能用一起�
     async () => JSON.stringify((await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).mcp_config) === '{"mcpServers":{}}',
     'MCP 配置没有保存到服务端',
   );
+});
+
+test(acc.case('D-462', '已归档的数字员工能删除：确认框写着将释放多少磁盘，删掉后「已归档」里也没有'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id);
+  await must('POST', `/team/v1/employees/${emp.id}/archive`, { token: me.token });
+
+  await openEmployees(space);
+  await press(page.getByRole('tab', { name: /^已归档/ }));
+  const row = page.getByRole('row').filter({ hasText: emp.name });
+  await press(row.getByRole('button', { name: '更多操作', exact: true }));
+  const items = (await page.getByRole('menu').getByRole('menuitem').allInnerTexts()).map((t) => t.trim());
+  assert.deepEqual(items.slice(-1), ['删除'], `已归档员工的菜单最后一项不是「删除」，实际：${items.join(' / ')}`);
+  await press(page.getByRole('menuitem', { name: '删除', exact: true }));
+  const confirmBox = page.getByRole('alertdialog');
+  await seen(confirmBox.getByText(/删除后不可恢复：服务器上它的会话记录、记忆、工作区和项目代码会全部清掉/), '确认框没写清删除的后果');
+  await seen(confirmBox.getByText(/将释放约 .+ 磁盘空间。/), '确认框没写将释放多少磁盘');
+  await press(confirmBox.getByRole('button', { name: '删除', exact: true }));
+  await row.waitFor({ state: 'detached' });
+  // 节点上已经删了，收尾只删控制面的 AI 账号
+  aiUsers.splice(aiUsers.indexOf(emp.username), 1);
+  cleanups.push(() => admin('admin_operator_delete', { name: emp.username }));
+  const listed = await must('GET', `/team/v1/spaces/${space.id}/employees?include_archived=true`, { token: me.token });
+  assert.ok(!listed.some((e) => e.id === emp.id), '服务端「已归档」列表里还有它');
+  assert.equal((await api('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).status, 404, '服务端还能读到它的详情');
 });

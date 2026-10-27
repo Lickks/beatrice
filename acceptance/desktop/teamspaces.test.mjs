@@ -1,5 +1,5 @@
 // Team · 团队空间与成员：D-204 新建团队空间后切进去；D-205 设置·成员；D-206 设置·通用改名称和任务前缀；
-// D-289 中文名称生成 URL 时提示手动确认；D-369 设置·标签；D-370 设置·属性；D-371 设置导航分组、900 宽仍竖排；
+// D-289 中文名称生成 URL 时提示手动确认；D-369 设置·标签；D-370 设置·属性；D-464 设置·属性删除；D-371 设置导航分组、900 宽仍竖排；
 // D-379 通用页圆形图标与未保存提示；D-380 窄于 768 时导航是分组下拉；D-389 900 宽直接打开后面的分区时它在竖排导航里露出并高亮。
 // 临时号、任务经控制面对外接口准备，团队空间收尾经接口删掉。
 import assert from 'node:assert/strict';
@@ -342,4 +342,22 @@ test(acc.case('D-389', '900 宽视口直接打开排在后面的设置分区：�
       assert.equal(await nav.locator('[aria-current="page"]').textContent(), name, `导航里高亮的不是「${name}」`);
     }
   });
+});
+
+test(acc.case('D-464', '设置·属性：行尾「…」→「删除」并确认，打开「显示已归档」也看不到它'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const name = accName('prop');
+  await api('POST', `/team/v1/spaces/${space.id}/properties`, { token: me.token, body: { name, type: 'text' } });
+  await openSettings(space, 'properties');
+  const row = page.getByRole('row').filter({ hasText: name });
+  await press(row.getByRole('button', { name: `${name} 的操作`, exact: true }));
+  await press(page.getByRole('menuitem', { name: '删除', exact: true }));
+  await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
+  await row.waitFor({ state: 'detached' });
+  await press(page.getByRole('switch', { name: '显示已归档', exact: true }));
+  await page.waitForTimeout(500);
+  assert.equal(await row.count(), 0, '打开「显示已归档」后删掉的属性又出现了');
+  const props = await api('GET', `/team/v1/spaces/${space.id}/properties?include_archived=true`, { token: me.token });
+  assert.ok(!props.some((p) => p.name === name), '服务端「已归档」列表里还有这个属性');
 });
