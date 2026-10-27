@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -154,22 +154,69 @@ describe('GeneralSettings', () => {
     expect(screen.getByRole('button', { name: 'general.leaveButton' })).toHaveProperty('disabled', false);
   });
 
-  it('a sole owner cannot leave; a prefix change warns and saves', async () => {
+  it('a sole owner cannot leave', async () => {
     serve('owner');
-    api.patch.mockResolvedValue({});
     renderIt();
-    const prefix = await screen.findByLabelText('general.prefix');
-    expect(screen.getByText('general.leaveSoleOwner')).toBeTruthy();
+    expect(await screen.findByText('general.leaveSoleOwner')).toBeTruthy();
     const leave = screen.getByRole('button', { name: 'general.leaveButton' });
     expect(leave).toHaveProperty('disabled', true);
     // 灰底灰字，悬停写原因
     expect(leave.className).toContain('[--button-face-bg:var(--surface-chip)]');
     expect(leave.parentElement?.getAttribute('title')).toBe('general.leaveSoleOwner');
-    fireEvent.change(prefix, { target: { value: 'new' } });
-    expect(screen.getByText('general.prefixWarning')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'general.save' }));
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith(
-      '/team/v1/spaces/s1', expect.objectContaining({ issue_prefix: 'NEW', name: 'Chip' })));
+  });
+
+  it('the prefix is read-only and changes only after confirming in the dialog', async () => {
+    serve('owner');
+    let prefix = 'CHIP';
+    const base = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) =>
+      path === '/team/v1/spaces/s1' ? { ...SPACE, role: 'owner', issue_prefix: prefix } : base(path));
+    api.patch.mockImplementation(async (_path: string, body: { issue_prefix?: string }) => {
+      if (body.issue_prefix) prefix = body.issue_prefix;
+      return {};
+    });
+    renderIt();
+    // 平时只读：页面上没有前缀输入框
+    expect(await screen.findByText('CHIP')).toBeTruthy();
+    expect(screen.queryByLabelText('general.prefixNew')).toBeNull();
+    // 先改名称不保存，改完前缀后这份未保存的修改还在
+    fireEvent.change(screen.getByLabelText('general.name'), { target: { value: 'Chip 2' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'general.prefixChange' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('general.prefixDialogDesc')).toBeTruthy();
+    expect(within(dialog).getByText('general.prefixWarning')).toBeTruthy();
+    const input = within(dialog).getByLabelText('general.prefixNew') as HTMLInputElement;
+    // 没改不能确认
+    expect(within(dialog).getByRole('button', { name: 'general.prefixConfirm' })).toHaveProperty('disabled', true);
+    fireEvent.change(input, { target: { value: 'ne-w' } });
+    expect(input.value).toBe('NEW');
+    expect(within(dialog).getByText('CHIP-123')).toBeTruthy();
+    expect(within(dialog).getByText('NEW-123')).toBeTruthy();
+    expect(api.patch).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'general.prefixConfirm' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { issue_prefix: 'NEW' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await screen.findByText('NEW')).toBeTruthy();
+    expect((screen.getByLabelText('general.name') as HTMLInputElement).value).toBe('Chip 2');
+    expect(screen.getByRole('button', { name: 'general.save' })).toHaveProperty('disabled', false);
+  });
+
+  it('cancelling the prefix dialog changes nothing; a member gets no change button', async () => {
+    serve('owner');
+    renderIt();
+    fireEvent.click(await screen.findByRole('button', { name: 'general.prefixChange' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('general.prefixNew'), { target: { value: 'zz' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.patch).not.toHaveBeenCalled();
+    cleanup();
+    serve('member');
+    renderIt();
+    expect(await screen.findByText('CHIP')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'general.prefixChange' })).toBeNull();
   });
 
   it('copies the read-only URL slug', async () => {

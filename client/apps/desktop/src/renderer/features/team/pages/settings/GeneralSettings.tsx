@@ -1,13 +1,15 @@
 /**
  * 设置·通用（照 Multica workspace-tab）：「空间信息」一张卡片分行放图标、名称、描述、上下文、URL（只读，旁边复制按钮）、任务前缀，
  * 左边名称和说明、右边控件；「取消」/「保存」（深色主按钮）在小节标题右边，改了才能按。
+ * 任务前缀平时只读，旁边「修改前缀…」开弹窗填新前缀、看清编号怎么变，确认后单独保存（照 Multica prefix dialog）。
  * 图标照 Multica Workspace logo 是右边一个圆形头像，点开选表情或写 1～2 个字（服务端图标字段存的是短文本，存不了图片）。
  * 卡片行距收紧，常见窗口高度下危险区整块在第一屏。
  * 有没保存的修改时，切设置页签（SettingsPage 的 leave guard）或离开设置页（useBlocker）先问「保存 / 放弃 / 继续编辑」。
  * owner/admin 可改，member 只读。危险区：离开（最后一个 owner 不能离开）、删除（仅 owner，输入名称确认）。
  */
+import * as Dialog from '@radix-ui/react-dialog';
 import { Copy, LogOut } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker, useNavigate } from 'react-router-dom';
 
@@ -19,8 +21,10 @@ import {
   SETTINGS_ROW_LABEL_CLASS,
   SETTINGS_SECTION_TITLE_CLASS,
 } from '@/components/settings/settingsRowClasses';
+import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { FormField } from '@/components/ui/form-field';
 import { Input, Textarea } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
@@ -28,20 +32,20 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
 import { commentDrafts } from '../../comments/drafts';
+import { DialogHeader } from '../../issues/DialogHeader';
 import { spaceColor } from '../../NavBits';
 import { useTeamSpaceId } from '../../nav';
 import { normalizePrefix, spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace, type SpaceDetail } from '../../spaces/useSpace';
 import { useSettingsLeaveGuard } from './leaveGuard';
 
-type Draft = Pick<SpaceDetail, 'icon' | 'name' | 'description' | 'context' | 'issue_prefix'>;
+type Draft = Pick<SpaceDetail, 'icon' | 'name' | 'description' | 'context'>;
 
 const draftOf = (s: SpaceDetail): Draft => ({
   icon: s.icon ?? '',
   name: s.name,
   description: s.description ?? '',
   context: s.context ?? '',
-  issue_prefix: s.issue_prefix,
 });
 
 /** 卡片里的一行：左边名称和说明，右边控件（照 Solo 设置卡片行和 Multica Workspace details）。 */
@@ -139,6 +143,71 @@ function SpaceIconPicker({ id, spaceId, name, value, disabled, onChange }: {
   );
 }
 
+/**
+ * 修改任务前缀（照 Multica prefix dialog）：填新前缀，看 `旧-123 → 新-123`，提醒外面的旧编号不会跟着改；
+ * 确认后只 PATCH 前缀，所有任务（含已完成、已取消）立即换编号。
+ */
+function PrefixDialog({ open, current, onOpenChange, onSubmit }: {
+  open: boolean;
+  current: string;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (prefix: string) => Promise<boolean>;
+}) {
+  const { t } = useTranslation('teamSpaces');
+  const [value, setValue] = useState(current);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (open) setValue(current);
+  }, [open, current]);
+  const changed = value !== '' && value !== current;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!changed || busy) return;
+    setBusy(true);
+    const ok = await onSubmit(value);
+    setBusy(false);
+    if (ok) onOpenChange(false);
+  };
+
+  return (
+    <Dialog.Root open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
+        <Dialog.Content
+          className="modal-panel fixed inset-0 z-[10000] m-auto flex h-fit max-h-[90vh] w-[440px] max-w-[calc(100vw-32px)] flex-col overflow-auto"
+          style={WINDOW_NO_DRAG_STYLE}
+          aria-describedby={undefined}
+        >
+          <DialogHeader title={t('general.prefixDialogTitle')} subtitle={t('general.prefixDialogDesc')} />
+          <form className="flex flex-col gap-4 px-6 pb-5 pt-2" onSubmit={(e) => void submit(e)}>
+            <FormField label={t('general.prefixNew')} hint={t('create.prefixRule')}>
+              {(control) => (
+                <Input {...control} autoFocus mono value={value} maxLength={10} error={value === ''}
+                  onChange={(v) => setValue(normalizePrefix(v))} />
+              )}
+            </FormField>
+            <div className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] px-3 py-2 font-mono text-13">
+              <span className="text-[var(--text-secondary)] line-through">{`${current}-123`}</span>
+              <span aria-hidden className="text-[var(--text-secondary)]">→</span>
+              <span className="font-medium">{`${value || current}-123`}</span>
+            </div>
+            <p className="text-12 leading-5 text-[var(--error-fg)]">{t('general.prefixWarning', { old: current })}</p>
+            <div className="mt-1 flex justify-end gap-2">
+              <Dialog.Close asChild>
+                <Button variant="secondary" disabled={busy}>{t('common.cancel')}</Button>
+              </Dialog.Close>
+              <Button type="submit" variant="secondary" tone="danger-solid" disabled={!changed} loading={busy}>
+                {t('general.prefixConfirm', { prefix: value || current })}
+              </Button>
+            </div>
+          </form>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
 export function GeneralSettings() {
   const { t } = useTranslation('teamSpaces');
   const navigate = useNavigate();
@@ -147,10 +216,19 @@ export function GeneralSettings() {
   const { space, members, refresh } = useSpace(spaceId);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState<'save' | 'leave' | 'delete' | null>(null);
+  const [prefixOpen, setPrefixOpen] = useState(false);
 
-  // 远端变了（自己保存或别人改）就以远端为准
+  // 远端变了（自己保存、改前缀或别人改）就以远端为准，只留下本地改过还没保存的字段
+  const lastSpace = useRef<SpaceDetail | null>(null);
   useEffect(() => {
-    if (space) setDraft(draftOf(space));
+    if (!space) return;
+    const before = lastSpace.current?.id === space.id ? draftOf(lastSpace.current) : null;
+    lastSpace.current = space;
+    setDraft((d) => {
+      const next = draftOf(space);
+      if (d && before) for (const k of Object.keys(next) as (keyof Draft)[]) if (d[k] !== before[k]) next[k] = d[k];
+      return next;
+    });
   }, [space]);
 
   const dirty = Boolean(space && draft) && (Object.keys(draft!) as (keyof Draft)[]).some((k) => draft![k] !== draftOf(space!)[k]);
@@ -203,9 +281,20 @@ export function GeneralSettings() {
   const isOwner = space.role === 'owner';
   const soleOwner = isOwner && members.filter((m) => m.role === 'owner').length <= 1;
   const original = draftOf(space);
-  const prefixChanged = draft.issue_prefix !== original.issue_prefix && draft.issue_prefix !== '';
-  const valid = draft.name.trim() !== '' && draft.issue_prefix !== '';
+  const valid = draft.name.trim() !== '';
   const set = (patch: Partial<Draft>) => setDraft({ ...draft, ...patch });
+
+  const savePrefix = async (issue_prefix: string): Promise<boolean> => {
+    try {
+      await teamApi.patch(`/team/v1/spaces/${encodeURIComponent(spaceId)}`, { issue_prefix });
+      toast.success(t('general.saved'));
+      refresh();
+      return true;
+    } catch (error) {
+      toast.error(spaceErrorText(t, error));
+      return false;
+    }
+  };
 
   const copySlug = async (slug: string) => {
     try {
@@ -314,19 +403,22 @@ export function GeneralSettings() {
             )}
           </Row>
           <Divider />
-          <Row
-            label={t('general.prefix')}
-            align="end"
-            hint={prefixChanged
-              ? t('general.prefixWarning', { old: original.issue_prefix, next: draft.issue_prefix })
-              : t('general.prefixHint', { prefix: draft.issue_prefix || original.issue_prefix })}
-          >
-            {(control) => (
-              <Input {...control} mono className="w-40" value={draft.issue_prefix} disabled={!canManage}
-                onChange={(v) => set({ issue_prefix: normalizePrefix(v) })} />
+          <Row label={t('general.prefix')} align="end" hint={t('general.prefixHint', { prefix: space.issue_prefix })}>
+            {() => (
+              <span className="flex items-center gap-3 sm:pt-1">
+                <code className="font-mono text-13 text-[var(--text-primary)]">
+                  {space.issue_prefix}
+                </code>
+                {canManage && (
+                  <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => setPrefixOpen(true)}>
+                    {t('general.prefixChange')}
+                  </Button>
+                )}
+              </span>
             )}
           </Row>
         </div>
+        <PrefixDialog open={prefixOpen} current={space.issue_prefix} onOpenChange={setPrefixOpen} onSubmit={savePrefix} />
       </section>
 
       <section className="flex flex-col gap-3" aria-label={t('general.dangerZone')}>
