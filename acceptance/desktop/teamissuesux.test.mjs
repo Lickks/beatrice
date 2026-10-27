@@ -1,4 +1,4 @@
-// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-277 ~ D-293、D-309 ~ D-313、D-324、D-337。
+// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-454（任务页默认看板）、D-277 ~ D-293、D-309 ~ D-313、D-324、D-337。
 // 以及 D-341（看板两边的滚动按钮，一次一列）、D-342（新建任务两种模式共用一份草稿）、D-351（另一种模式写的草稿先问再恢复）。
 // D-355（运行状态胶囊点开列出谁在做哪条、哪条失败，计数跟着筛选走）、D-356（删个人视图的确认文案）、D-357（Esc 关新建任务提示已存草稿）。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
@@ -99,6 +99,7 @@ test(acc.case('D-268', '列表：空分组默认收起；在分组标题「+」�
   const space = await createSpace();
   const todo = await createIssue(space, { status: 'todo' });
   await go(page, `#/team/${space.id}/issues`);
+  await chooseMode('列表');
   await page.locator(`[data-issue-id="${todo.id}"]`).waitFor();
 
   const started = page.locator('section[data-status="in_progress"]');
@@ -118,6 +119,19 @@ test(acc.case('D-268', '列表：空分组默认收起；在分组标题「+」�
   }, `任务「${title}」没建出来`);
   assert.equal(created.status, 'in_progress', '在「进行中」分组里新建的任务状态不是进行中');
   await started.locator(`[data-issue-id="${created.id}"]`).waitFor();
+});
+
+test(acc.case('D-454', '第一次打开任务页默认是看板：视图按钮写「视图：看板」，「待办」列里有这条任务；换成列表后再回来仍是列表'), async () => {
+  const space = await createSpace();
+  const todo = await createIssue(space, { status: 'todo' });
+  await go(page, `#/team/${space.id}/issues`);
+  await page.getByRole('button', { name: '视图：看板', exact: true }).waitFor();
+  await page.getByRole('region', { name: '待办', exact: true }).locator(`[data-issue-id="${todo.id}"]`).waitFor();
+
+  await chooseMode('列表');
+  await go(page, `#/team/${space.id}/my-issues`);
+  await go(page, `#/team/${space.id}/issues`);
+  await page.getByRole('button', { name: '视图：列表', exact: true }).waitFor();
 });
 
 test(acc.case('D-269', '新建任务：按 Esc 关掉再打开，标题还在；开「继续创建」建完对话框不关、标题清空'), async () => {
@@ -263,6 +277,7 @@ test(acc.case('D-279', '页头条数不算隐藏的「已取消」，底部写�
   const todo = await createIssue(space, { status: 'todo', project_id: project.id });
   const cancelled = await createIssue(space, { status: 'cancelled' });
   await go(page, `#/team/${space.id}/issues`);
+  await chooseMode('列表');
   await page.locator(`[data-issue-id="${todo.id}"]`).waitFor();
   const main = page.getByRole('main');
   await main.getByText('共 1 条', { exact: true }).waitFor();

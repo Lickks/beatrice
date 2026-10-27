@@ -52,6 +52,7 @@ export function IssuesPage() {
           key={spaceId}
           spaceId={spaceId}
           savedViews
+          defaultMode="board"
           onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
           onTotal={onTotal}
           empty={<EmptyState icon={ListTodo} title={t('list.empty')} hint={t('list.emptyHint')} />}
