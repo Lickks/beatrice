@@ -157,7 +157,7 @@ test(acc.case('D-205', '设置·成员：搜索添加、改角色、移除；唯
   assert.ok(!spaces.some((s) => s.id === space.id), '被移除的人还能看到这个团队空间');
 });
 
-test(acc.case('D-206', '设置·通用改名称和任务前缀：切换器显示新名称，任务编号换成新前缀'), async () => {
+test(acc.case('D-206', '设置·通用改名称、在弹窗里确认改任务前缀：切换器显示新名称，任务编号换成新前缀'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: 'acc-前缀' } });
@@ -165,12 +165,20 @@ test(acc.case('D-206', '设置·通用改名称和任务前缀：切换器显示
 
   const newName = `${space.name}-x`;
   await page.getByLabel('名称', { exact: true }).fill(newName);
-  await page.getByLabel('任务前缀', { exact: true }).fill('accz');
-  assert.equal(await page.getByLabel('任务前缀', { exact: true }).inputValue(), 'ACCZ', '前缀没有转成大写');
-  await seen(page.getByText('保存后所有任务立即换用新编号'), '改前缀时没有提示编号会立即更换');
   await press(page.getByRole('button', { name: '保存', exact: true }));
-
   await until(async () => (await switcher().innerText()).includes(newName), '左上角切换器没有显示新名称');
+
+  await press(page.getByRole('button', { name: '修改前缀…', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '修改任务前缀' });
+  await seen(dialog.getByText('所有任务都会重新编号'), '弹窗里没有说明已有任务编号会变');
+  await dialog.getByLabel('新前缀', { exact: true }).fill('accz');
+  assert.equal(await dialog.getByLabel('新前缀', { exact: true }).inputValue(), 'ACCZ', '前缀没有转成大写');
+  await seen(dialog.getByText('ACCZ-123', { exact: true }), '弹窗里没有预览新编号');
+  const before = await api('GET', `/team/v1/issues/${issue.id}`, { token: me.token });
+  assert.equal(before.identifier, issue.identifier, `还没确认任务编号就变了：${before.identifier}`);
+  await press(dialog.getByRole('button', { name: '修改为 ACCZ', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+
   const after = await api('GET', `/team/v1/issues/${issue.id}`, { token: me.token });
   assert.equal(after.identifier, `ACCZ-${issue.number}`, `任务编号没有换成新前缀：${after.identifier}`);
 });
