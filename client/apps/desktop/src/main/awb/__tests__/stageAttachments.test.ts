@@ -130,6 +130,11 @@ describe('isControllerLocalAttachmentRef', () => {
     ).toBe(true);
     expect(isControllerLocalAttachmentRef('/tmp/cindy-attachments/s/a.png')).toBe(true);
     expect(isControllerLocalAttachmentRef('/Users/marcus/Desktop/a.png')).toBe(true);
+    expect(
+      isControllerLocalAttachmentRef(
+        '/home/novicy/.config/Beatrice/cindy-media/blobs/e6/e63267c9.png',
+      ),
+    ).toBe(true);
   });
 
   it('does not flag workspace-relative or remote absolute paths', () => {
@@ -337,6 +342,26 @@ describe('stageAwbLocalAttachments', () => {
     // pathOrigin 声明「这个 path 在桌面本机」;改写成 Server 路径后必须撤掉,
     // 否则下游仍按本机路径解读它。
     expect(image?.pathOrigin).toBeUndefined();
+  });
+
+  // Linux 桌面的 userData 在 /home/<用户>/.config 下,不能被「/home/ = Server 路径」放行。
+  it('stages a Linux desktop cindy-media path for Codex instead of passing it through', async () => {
+    stat.mockResolvedValue(fileStat(7));
+    const localPath = '/home/novicy/.config/Beatrice/cindy-media/blobs/e6/e63267c9.png';
+
+    const result = await stageAsCodex('awb://beatrice', {
+      type: 'user',
+      content: [
+        { type: 'image', path: localPath, mimeType: 'image/png', originalName: 'shot.png', pathOrigin: 'desktop-host' },
+      ],
+    });
+
+    expect(awbUploadSourceWithContext).toHaveBeenCalledTimes(1);
+    if (typeof result === 'string' || typeof result.content === 'string') {
+      throw new Error('expected block message');
+    }
+    const image = (result.content as Array<{ type: string; path?: string }>)[0];
+    expect(image?.path).toBe('/data/operators/bob/workspaces/beatrice/uploads/shot.png');
   });
 
   it('promotes already-relative uploads path to remote abs without re-upload', async () => {

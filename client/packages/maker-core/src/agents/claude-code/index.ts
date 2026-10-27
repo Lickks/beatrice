@@ -5545,6 +5545,17 @@ export class ClaudeCodeAgent extends BaseAgent {
         if (/^[a-zA-Z]:\//.test(s) || s.startsWith('//')) return true;
         // Workspace-relative paths already staged for the remote agent.
         if (!s.startsWith('/')) return false;
+        // 桌面托管目录（Linux 的 userData 在 /home/<用户>/.config 下），先于远端根白名单判断。
+        if (
+          s.startsWith('/tmp/cindy-') ||
+          s.includes('/cindy-attachments/') ||
+          s.includes('/cindy-media/') ||
+          s.includes('/AppData/') ||
+          s.includes('/BeatriceGlobal/') ||
+          s.includes('/Cindy/')
+        ) {
+          return true;
+        }
         // Known remote roots (AWB / typical Linux remote workspaces).
         if (
           s.startsWith('/data/operators/') ||
@@ -5565,13 +5576,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         if (
           s.startsWith('/Users/') ||
           s.startsWith('/var/folders/') ||
-          s.startsWith('/private/var/folders/') ||
-          s.startsWith('/tmp/cindy-') ||
-          s.includes('/cindy-attachments/') ||
-          s.includes('/cindy-media/') ||
-          s.includes('/AppData/') ||
-          s.includes('/BeatriceGlobal/') ||
-          s.includes('/Cindy/')
+          s.startsWith('/private/var/folders/')
         ) {
           return true;
         }
