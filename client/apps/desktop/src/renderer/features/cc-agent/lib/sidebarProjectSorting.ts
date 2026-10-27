@@ -4,7 +4,7 @@ import type { FilterProjectOrder, FilterSortBy } from '../hooks/helpers/sidebarF
 import { normalizeManualProjectOrder } from '../hooks/helpers/sidebarFilterCore';
 import { compareSessionGroupsByPriority, type MainListPriorityContext } from './mainListModel';
 import { sessionCreatedMs } from './dateSessionGrouping';
-import type { ProjectNode } from './projectGrouping';
+import { withProjectSessions, type ProjectNode } from './projectGrouping';
 
 /**
  * 创建时间排序独立于活动变化;其它档位保留调用方已排好的顺序。
@@ -27,10 +27,9 @@ export function sortProjectsForSidebar(
   projectOrder: FilterProjectOrder = 'custom',
   priorityContext?: MainListPriorityContext,
 ): ProjectNode[] {
-  const withSortedSessions = projects.map((project) => ({
-    ...project,
-    sessions: sortSessionsForSidebar(project.sessions, sortBy),
-  }));
+  const withSortedSessions = projects.map((project) =>
+    withProjectSessions(project, sortSessionsForSidebar(project.sessions, sortBy)),
+  );
 
   if (projectOrder === 'custom') {
     const normalizedOrder = normalizeManualProjectOrder(
