@@ -129,6 +129,15 @@ import { scanCodexCustomizations } from './customization-scanner.js';
 import { commandExecutionDisplayInput } from './command-display.js';
 import { asyncUserInputQuestions } from './async-user-input.js';
 import {
+  codexUserAgentAtLeast,
+  supportsCodexApprovalsReviewerProtocol,
+  supportsCodexReadonlyReferenceDirs,
+  supportsCodexCapabilityRoutingProtocol,
+  supportsCodexResumeExcludeTurns,
+  supportsCodexForkExcludeTurns,
+  supportsCodexNativeTurnFork,
+} from './version-gates.js';
+import {
   dedupeCells,
   extractAliveYieldCellsFromCodexItem,
   extractSettledYieldCellIdsFromCodexItem,
@@ -392,6 +401,33 @@ function normalizeTailTurnsToDrop(value: number | undefined): number {
   return Math.max(0, Math.floor(value));
 }
 
+/**
+ * Codex app-server 对分页线程(0.153+ 的 SQLite 索引历史)拒绝 thread/rollback:
+ * JSON-RPC -32600 "paginated threads do not support thread/rollback"。原地回退
+ * 遇到它要改走 thread/fork(lastTurnId) 绕行(#4421),其它错误照常上抛。
+ */
+export function isCodexPaginatedRollbackUnsupportedError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  return /paginated threads? do(?:es)? not support thread\/rollback/i.test(message);
+}
+
+/**
+ * Codex 0.156.0 起 app-server 移除了 deprecated 的 thread/rollback(openai/codex#44915,
+ * 官方指引改用 thread/revert / thread/fork)。老客户端仍调它时 daemon 走通用未知方法
+ * 拒绝:JSON-RPC -32600 "Invalid request: unknown variant `thread/rollback`, expected
+ * one of ..."(#4994)。这类错误与分页拒绝同样意味着「原地回退不可用」,要改走
+ * thread/fork(lastTurnId) 而不是裸抛成「编辑重发失败,请重试」。
+ */
+export function isCodexRollbackMethodRemovedError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  return /unknown variant [`'"]?thread\/rollback[`'"]?/i.test(message);
+}
+
+/** thread/rollback 因分页线程或运行时已移除而不可用,都应改走原生 turn 边界 fork。 */
+export function isCodexRollbackUnavailableError(error: unknown): boolean {
+  return isCodexPaginatedRollbackUnsupportedError(error) || isCodexRollbackMethodRemovedError(error);
+}
+
 function normalizeNativeForkTurnId(value: string | undefined): string | undefined {
   const normalized = value?.trim();
   return normalized ? normalized : undefined;
@@ -595,127 +631,6 @@ function mapPermissionToCodex(
     default:
       return manualApprovalConfig;
   }
-}
-
-function codexUserAgentAtLeast(
-  userAgent: string | undefined,
-  minimum: readonly [number, number, number],
-): boolean {
-  const match = /\/(\d+)\.(\d+)\.(\d+)(?:[-+ )]|$)/.exec(userAgent ?? '');
-  if (!match) return false;
-  const version = [Number(match[1]), Number(match[2]), Number(match[3])] as const;
-  for (let i = 0; i < minimum.length; i += 1) {
-    if (version[i]! > minimum[i]!) return true;
-    if (version[i]! < minimum[i]!) return false;
-  }
-  return true;
-}
-
-/**
- * `approvalsReviewer` is verified against the app-server bundled with Codex 0.144.6.
- * Remote hosts may keep an older standalone binary across desktop upgrades, so parse the
- * initialize userAgent and conservatively omit the field unless that verified floor is met.
- */
-function supportsCodexApprovalsReviewerProtocol(userAgent: string | undefined): boolean {
-  return codexUserAgentAtLeast(userAgent, [0, 144, 6]);
-}
-
-/**
- * Runtime workspace roots and named permission profiles were verified against
- * the app-server bundled with Codex 0.144.6. Keep older remote daemons
- * fail-closed: without profiles, legacy workspace-write would make every
- * runtime root writable.
- */
-function supportsCodexReadonlyReferenceDirs(userAgent: string | undefined): boolean {
-  return supportsCodexApprovalsReviewerProtocol(userAgent);
-}
-
-/**
- * Per-thread plugin config for capability arbitration was verified against
- * Codex 0.145.0. If the host policy needs those overrides, an older daemon must
- * be rejected rather than silently starting with the downstream plugins active.
- */
-function supportsCodexCapabilityRoutingProtocol(userAgent: string | undefined): boolean {
-  return codexUserAgentAtLeast(userAgent, [0, 145, 0]);
-}
-
-/**
- * `excludeTurns` was introduced in Codex 0.125.0 and later marked experimental.
- * Older remote daemons can outlive desktop upgrades, so omit the unknown field
- * and preserve their legacy full-history resume behavior.
- */
-function supportsCodexResumeExcludeTurns(userAgent: string | undefined): boolean {
-  return codexUserAgentAtLeast(userAgent, [0, 125, 0]);
-}
-
-/**
- * ``thread/resume`` / ``thread/fork`` 撞到被 archive 的 thread —— app-server 回
- * ``-32600 ... is archived. Run `codex unarchive ...` ``。这是**预期内**的:
- * 节点侧空闲回收会对闲置 Codex 线程发 ``thread/archive``(那是唯一真正释放
- * 内存的杠杆), 桌面续聊主任务、或从它分叉辅助对话时该线程可能正躺着
- * archived。识别出来就 unarchive 再重试, 而不是把这条当致命错误弹给用户。
- *
- * 判据按文案匹配是不得已: codex 的 JSON-RPC error 没有结构化子码区分
- * "archived" 与其它 invalid request(client.ts 已把 code 折进 message)。
- */
-function isThreadArchivedError(e: unknown): boolean {
-  const message = e instanceof Error ? e.message : String(e);
-  return /\bis archived\b/i.test(message);
-}
-
-/**
- * 以 ``threadId`` 为对象的请求(resume / fork)的归档容忍封装: 撞 ``is archived``
- * 时先 best-effort unarchive 再重试一次。
- *
- * **unarchive 的报错不能当失败。** 实测 codex 0.145: ``thread/archive`` 把
- * rollout 从 ``sessions/`` 移到 ``archived_sessions/``(内存随之释放),
- * ``thread/unarchive`` 已把文件移回、恢复成功, 却回一个
- * ``thread-store internal error: failed to read unarchived thread ...``;
- * 第二发再调反而回 ``no archived rollout`` —— 反证文件确实已恢复。所以真正的
- * 成功判据只有一条: 紧随其后的重试能不能过。unarchive 的错误只记日志。
- */
-async function requestToleratingArchivedThread<T>(
-  host: AppServerHost,
-  method: typeof Method.ThreadResume | typeof Method.ThreadFork,
-  params: { threadId: string },
-  log: Logger,
-  opts?: { timeoutMs?: number },
-): Promise<T> {
-  const send = () => (opts ? host.request<T>(method, params, opts) : host.request<T>(method, params));
-  try {
-    return await send();
-  } catch (e) {
-    if (!isThreadArchivedError(e)) throw e;
-    log.info(`${method} hit archived thread; unarchiving (best-effort) then retrying`, {
-      threadId: params.threadId,
-    });
-    try {
-      await host.unarchiveThread(params.threadId);
-    } catch (unarchiveErr) {
-      log.warn(`thread/unarchive reported an error; retrying ${method} anyway`, {
-        threadId: params.threadId,
-        error: unarchiveErr instanceof Error ? unarchiveErr.message : String(unarchiveErr),
-      });
-    }
-    return await send();
-  }
-}
-
-/**
- * `thread/fork.excludeTurns` was verified against the app-server bundled with
- * Codex 0.145.0. Without it, the fork response inlines the entire source-thread
- * history in one NDJSON line — a 47MB rollout produced a 31MiB single line that
- * exceeded the client's 16MiB maxLineBytes guard and killed the whole
- * connection (2026-08-08 field incident). Older daemons keep the legacy
- * full-history fork response.
- */
-function supportsCodexForkExcludeTurns(userAgent: string | undefined): boolean {
-  return codexUserAgentAtLeast(userAgent, [0, 145, 0]);
-}
-
-/** Direct lastTurnId fork is used only together with the bounded response contract. */
-function supportsCodexNativeTurnFork(userAgent: string | undefined): boolean {
-  return supportsCodexForkExcludeTurns(userAgent);
 }
 
 const READONLY_REFERENCES_PERMISSION_PROFILE = 'cindy-readonly-references';
