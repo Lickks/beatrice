@@ -63,7 +63,7 @@ import { type IssueFilters, type MyIssuesScope, useFailedRuns, useIssues, useWor
 // 执行记录弹窗连带 Solo 的消息组件，点「运行失败」时才加载
 const RunTranscriptDialog = lazy(() => import('./detail/ExecutionLog').then((m) => ({ default: m.RunTranscriptDialog })));
 
-const MODE_ICONS: Record<ViewMode, typeof List> = { list: List, board: KanbanSquare, table: Table2, swimlane: Rows3, gantt: ChartGantt };
+const MODE_ICONS: Record<ViewMode, typeof List> = { board: KanbanSquare, list: List, table: Table2, swimlane: Rows3, gantt: ChartGantt };
 
 /**
  * 视图下拉（照 Multica 的「Board ▾」）：按钮写着当前视图（选中保存的视图时是「视图名 · 看板」），点开选列表 / 看板 / 表格 / 泳道 / 甘特；

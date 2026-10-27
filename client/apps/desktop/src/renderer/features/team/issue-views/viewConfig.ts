@@ -37,7 +37,7 @@ export type TableColumn = SystemColumn | `property:${string}`;
 /** 表格分组（照 Multica TableGrouping）：属性只能是单选或勾选 */
 export type TableGrouping = 'none' | 'status' | 'assignee' | 'project' | `property:${string}`;
 
-export const VIEW_MODES: ViewMode[] = ['list', 'board', 'table', 'swimlane', 'gantt'];
+export const VIEW_MODES: ViewMode[] = ['board', 'list', 'table', 'swimlane', 'gantt'];
 export const SWIMLANE_GROUPINGS: SwimlaneGrouping[] = ['assignee', 'project', 'parent'];
 export const GANTT_ZOOMS: GanttZoom[] = ['day', 'week', 'month'];
 export const CARD_PROPS: CardProp[] = [

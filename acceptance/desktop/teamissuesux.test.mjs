@@ -624,7 +624,8 @@ test(acc.case('D-324', '任务页工具栏：视图是带文字的下拉（底�
   await row.waitFor();
   assert.equal(await page.getByRole('radio', { name: '看板', exact: true }).count(), 0, '工具栏上还平铺着视图图标');
   await viewMenu().click();
-  for (const name of ['列表', '看板', '表格', '泳道', '甘特']) await page.getByRole('menuitemradio', { name, exact: true }).waitFor();
+  for (const name of ['看板', '列表', '表格', '泳道', '甘特']) await page.getByRole('menuitemradio', { name, exact: true }).waitFor();
+  assert.deepEqual((await page.getByRole('menuitemradio').allInnerTexts()).map((t) => t.trim()), ['看板', '列表', '表格', '泳道', '甘特'], '视图下拉的顺序不是看板、列表、表格、泳道、甘特');
   await page.getByRole('menuitem', { name: '保存当前视图…', exact: true }).waitFor();
   await press(page.getByRole('menuitemradio', { name: '看板', exact: true }));
   await page.getByRole('button', { name: '视图：看板', exact: true }).waitFor();
