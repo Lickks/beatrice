@@ -547,6 +547,7 @@ def _mentions(f: _Facts) -> str:
         "## Mentions\n\n"
         "Mention links are **side-effecting actions**:\n\n"
         f"- `[{prefix}-123](mention://issue/<issue-id>)` — clickable link (no side effect)\n"
+        "- `[Project Name](mention://project/<project-id>)` — clickable link (no side effect)\n"
         "- `[@Name](mention://member/<user-id>)` — **notifies a human**\n"
         "- `[@Name](mention://employee/<employee-id>)` — **enqueues a new run for that digital employee**\n"
         "- `[@Name](mention://squad/<squad-id>)` — **notifies the squad's human members and enqueues a new run for "
