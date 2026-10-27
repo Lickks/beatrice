@@ -101,10 +101,11 @@ describe('成员头像', () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/employees'));
     await act(async () => new Promise((r) => setTimeout(r, 0)));
     vi.useFakeTimers();
-    fireEvent.pointerEnter(screen.getByTestId('face').parentElement!);
-    expect(screen.queryByTestId('member-hover-card')).toBeNull();
+    fireEvent.mouseEnter(screen.getByTestId('face').parentElement!);
+    expect(document.querySelector('[data-hover-card="member"]')).toBeNull();
     act(() => vi.advanceTimersByTime(500));
-    const card = screen.getByTestId('member-hover-card');
+    const card = document.querySelector('[data-hover-card="member"]') as HTMLElement;
+    expect(card).toBeTruthy();
     expect(card.textContent).toContain('Alice');
     expect(card.textContent).toContain('roles.owner');
     expect(card.textContent).toContain('member.employees(3)');

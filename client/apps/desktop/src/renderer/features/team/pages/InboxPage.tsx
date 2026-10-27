@@ -394,10 +394,11 @@ function FilterMenu({
   const priorities = ['urgent', 'high', 'medium', 'low', 'none'].filter((p) =>
     facets ? p in facets.priorities || filters.priorities.includes(p) : items.some((i) => i.issue_priority === p),
   );
-  const actors = new Map<string, Pick<InboxItem, 'actor_type' | 'actor_name'>>();
+  const actors = new Map<string, Pick<InboxItem, 'actor_type' | 'actor_id' | 'actor_name'>>();
   if (facets) {
     for (const key of new Set([...filters.actors, ...Object.keys(facets.actors)])) {
-      actors.set(key, { actor_type: key.split(':')[0], actor_name: facets.actor_names[key] ?? '' });
+      const [actor_type, actor_id = null] = key.split(':');
+      actors.set(key, { actor_type, actor_id, actor_name: facets.actor_names[key] ?? '' });
     }
   }
   for (const i of facets ? [] : items) {

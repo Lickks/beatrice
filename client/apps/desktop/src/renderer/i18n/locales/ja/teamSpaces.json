@@ -232,6 +232,7 @@
   "member": {
     "breadcrumb": "メンバー",
     "unavailable": "メンバー情報を表示できません",
+    "card": "メンバーカード",
     "employees": "デジタル社員（{{count}}）",
     "moreEmployees": "ほか {{count}} 人のデジタル社員",
     "detailLink": "詳細 →",

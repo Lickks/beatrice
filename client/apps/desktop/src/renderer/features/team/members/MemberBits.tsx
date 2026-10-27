@@ -3,16 +3,16 @@
  * members/member-profile-card）。数据都从团队空间字典（IssueCatalog）取：成员名册带头像，数字员工带所有者。
  *
  *   <MemberLink userId={id}><img …/></MemberLink>           // 点头像进成员详情；在按钮、菜单项、选项里时让给外层
- *   <MemberHoverCard userId={id}>{avatar}</MemberHoverCard>  // 停 0.5 秒弹资料卡：头像、名字、角色、名下数字员工
+ *   <MemberHoverCard userId={id}>{avatar}</MemberHoverCard>  // 停 0.5 秒弹资料卡：头像、名字、角色、名下数字员工（提及成员也用这张卡）
  */
 import { Crown, Shield, User, type LucideIcon } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInRouterContext, useNavigate } from 'react-router-dom';
 
-import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
+import { HoverCard } from '../components/HoverCard';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { useIssueCatalog } from '../issues/catalog';
 import type { TeamMember } from '../issues/types';
@@ -71,33 +71,13 @@ function MemberLinkIn({ userId, children }: { userId: string; children: ReactNod
   );
 }
 
-/** 悬停资料卡：指针停 0.5 秒打开，移出头像和卡片 0.15 秒后收起；卡片不抢焦点 */
+/** 悬停资料卡（照 Multica MemberAvatarHoverCard），壳和提及卡片共用 */
 export function MemberHoverCard({ userId, children }: { userId: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-  const later = (next: boolean, ms: number) => {
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setOpen(next), ms);
-  };
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const { t } = useTranslation('teamSpaces');
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverAnchor asChild>
-        <span className="inline-flex shrink-0" onPointerEnter={() => later(true, 500)} onPointerLeave={() => later(false, 150)}>
-          {children}
-        </span>
-      </PopoverAnchor>
-      <PopoverContent
-        align="start"
-        className="w-72 p-3"
-        data-testid="member-hover-card"
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        onPointerEnter={() => window.clearTimeout(timer.current)}
-        onPointerLeave={() => later(false, 150)}
-      >
-        <MemberProfileCard userId={userId} />
-      </PopoverContent>
-    </Popover>
+    <HoverCard label={t('member.card')} card={<MemberProfileCard userId={userId} />}>
+      {children}
+    </HoverCard>
   );
 }
 
@@ -141,7 +121,7 @@ export function MemberProfileCard({ userId }: { userId: string }) {
   const name = member.display_name || member.username;
   const visible = owned.slice(0, 2);
   return (
-    <div className="flex flex-col gap-3 text-left">
+    <div className="flex flex-col gap-3 text-left" data-hover-card="member">
       <div className="flex items-center gap-3">
         <MemberFace avatar={member.avatar} name={name} className="h-10 w-10 text-15" />
         <div className="flex min-w-0 flex-1 items-center gap-1.5">

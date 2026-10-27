@@ -9,13 +9,14 @@ import { useInRouterContext, useNavigate, useParams } from 'react-router-dom';
 
 import { cn } from '@/lib/utils';
 
+import { HoverCard } from '../components/HoverCard';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import type { MentionKind } from '../issues/mentions';
 import type { TeamIssue } from '../issues/types';
 import { teamPath } from '../nav';
 import { ProjectIcon } from '../projects/pickers';
-import { HoverCard, loadIssue, mentionCard } from './MentionHoverCard';
+import { loadIssue, mentionCard } from './MentionHoverCard';
 
 export { resetMentionCacheForTest as resetIssueChipCacheForTest } from './MentionHoverCard';
 

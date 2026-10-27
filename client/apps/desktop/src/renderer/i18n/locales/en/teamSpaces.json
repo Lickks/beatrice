@@ -232,6 +232,7 @@
   "member": {
     "breadcrumb": "Members",
     "unavailable": "Member info unavailable",
+    "card": "Member card",
     "employees": "Digital employees ({{count}})",
     "moreEmployees": "{{count}} more digital employees",
     "detailLink": "Details →",

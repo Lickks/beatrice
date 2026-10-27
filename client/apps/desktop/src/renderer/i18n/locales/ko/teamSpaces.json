@@ -232,6 +232,7 @@
   "member": {
     "breadcrumb": "멤버",
     "unavailable": "멤버 정보를 표시할 수 없습니다",
+    "card": "멤버 카드",
     "employees": "디지털 직원({{count}})",
     "moreEmployees": "디지털 직원 {{count}}명 더",
     "detailLink": "자세히 →",

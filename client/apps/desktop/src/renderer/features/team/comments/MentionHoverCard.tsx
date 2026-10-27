@@ -3,13 +3,13 @@
  *
  * - 任务：编号 · 状态、优先级、完整标题、描述前两行、负责人、项目、截止日期（Multica 还有父任务、子任务进度、PR、创建者，这里不取）
  * - 项目：图标 + 名称、状态、描述前三行、负责人
- * - 数字员工：头像 + 名称、描述、所有者；成员：名字 + 角色（Multica 的成员 / 员工卡在头像上，这里挂在提及上）
+ * - 数字员工：头像 + 名称、描述、所有者；成员：和成员头像同一张资料卡（members/MemberBits MemberProfileCard）
  * - 外链（TeamMarkdown 里的 http(s) 链接）：地址 + 复制 / 打开
  *
  * 卡片内容只在打开时才挂载，打开前不发请求。
  */
 import { Copy, ExternalLink } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -17,15 +17,14 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
+import { useHoverOpen } from '../components/HoverCard';
 import { useIssueCatalog } from '../issues/catalog';
 import { PriorityIcon, StatusIcon } from '../issues/icons';
 import { ActorAvatar, useStatusLabel } from '../issues/pickers';
 import type { TeamIssue } from '../issues/types';
+import { MemberProfileCard } from '../members/MemberBits';
 import { ProjectIcon } from '../projects/pickers';
 import type { TeamProject } from '../projects/model';
-
-const SHOW_DELAY = 500;
-const HIDE_DELAY = 150;
 
 // ponytail: 同一对象 30 秒内只取一次，不跟实时事件失效；要秒级跟上改名再接 issue:updated
 const TTL_MS = 30_000;
@@ -63,45 +62,6 @@ function useLoaded<T>(load: () => Promise<T | null>, key: string): T | null | un
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   return value;
-}
-
-/** 停 0.5 秒打开、移开 0.15 秒关；移到卡片上取消关闭 */
-function useHoverOpen() {
-  const [open, setOpen] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-  const schedule = (next: boolean) => {
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setOpen(next), next ? SHOW_DELAY : HIDE_DELAY);
-  };
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  return { open, setOpen, schedule, keep: () => window.clearTimeout(timer.current) };
-}
-
-const CARD = 'z-[10001] w-80 max-w-[calc(100vw-1rem)] p-3 text-xs';
-
-export function HoverCard({ label, card, children }: { label: string; card: ReactNode; children: ReactNode }) {
-  const hover = useHoverOpen();
-  return (
-    <Popover open={hover.open} onOpenChange={hover.setOpen}>
-      <PopoverAnchor asChild>
-        <span className="inline" onMouseEnter={() => hover.schedule(true)} onMouseLeave={() => hover.schedule(false)}>
-          {children}
-        </span>
-      </PopoverAnchor>
-      <PopoverContent
-        align="start"
-        role="dialog"
-        aria-label={label}
-        className={CARD}
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        onCloseAutoFocus={(e) => e.preventDefault()}
-        onMouseEnter={hover.keep}
-        onMouseLeave={() => hover.schedule(false)}
-      >
-        {card}
-      </PopoverContent>
-    </Popover>
-  );
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -247,20 +207,6 @@ function EmployeeCard({ id, label }: { id: string; label: string }) {
   );
 }
 
-function MemberCard({ id, label }: { id: string; label: string }) {
-  const { t } = useTranslation('teamSpaces');
-  const member = useIssueCatalog().members.find((m) => m.user_id === id);
-  if (!member) return <Missing label={label} />;
-  const name = member.display_name || member.username;
-  return (
-    <div className="flex min-w-0 items-center gap-2" data-hover-card="member">
-      <ActorAvatar name={name} type="member" className="h-6 w-6 text-xs" />
-      <span className="truncate text-sm font-medium text-[var(--text-primary)]">{name}</span>
-      <span className="ml-auto shrink-0 text-[var(--text-secondary)]">{t(`roles.${member.role}`)}</span>
-    </div>
-  );
-}
-
 /** 有悬停卡片的提及种类；其余（小队、自动化、@all）只是 chip */
 export function mentionCard(kind: string, id: string, label: string): ReactNode | null {
   switch (kind) {
@@ -271,7 +217,7 @@ export function mentionCard(kind: string, id: string, label: string): ReactNode 
     case 'employee':
       return <EmployeeCard id={id} label={label} />;
     case 'member':
-      return <MemberCard id={id} label={label} />;
+      return <MemberProfileCard userId={id} />;
     default:
       return null;
   }

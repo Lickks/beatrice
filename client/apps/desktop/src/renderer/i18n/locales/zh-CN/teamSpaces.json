@@ -232,6 +232,7 @@
   "member": {
     "breadcrumb": "成员",
     "unavailable": "成员信息不可用",
+    "card": "成员资料卡",
     "employees": "数字员工（{{count}}）",
     "moreEmployees": "另有 {{count}} 个数字员工",
     "detailLink": "详情 →",

@@ -145,7 +145,7 @@ test(acc.case('D-962', '评论作者头像是 Server 上的头像，指针停上
   const face = myLink().locator(`img[src="${PNG}"]`);
   await seen(face, '评论作者头像不是 Server 上的头像', 10_000);
   await face.hover();
-  const card = page.getByTestId('member-hover-card');
+  const card = page.locator('[data-hover-card="member"]');
   await seen(card, '停在头像上没弹资料卡');
   const text = await card.innerText();
   assert.ok(text.includes('所有者') && text.includes('数字员工（1）') && text.includes(emp.name), `资料卡内容不对：${text}`);
