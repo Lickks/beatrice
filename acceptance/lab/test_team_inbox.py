@@ -1,4 +1,4 @@
-"""Team · 收件箱与订阅：W-68 ~ W-70。只经控制面 /team/v1 对外接口；通知都发给临时号，marcus 只做操作者。"""
+"""Team · 收件箱与订阅：W-68 ~ W-70、W-400。只经控制面 /team/v1 对外接口；通知都发给临时号，marcus 只做操作者。"""
 
 from __future__ import annotations
 
@@ -135,3 +135,46 @@ def test_parent_bubble_and_subtree_unsubscribe(me: Node, tmp_account) -> None:
         assert inbox(other, sid) == []
         comment(me, child["id"], f"acc {m('member', acct.user_id)}")
         assert kinds(other, sid) == ["mentioned"]
+
+
+@pytest.mark.case("W-400")
+def test_archived_pages_and_server_filters(me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with new_space(me) as space:
+        sid = space["id"]
+        add_member(me, sid, acct.user_id)
+        issues = [new_issue(me, sid, title=f"acc-arch-{n}", priority=p, assignee_type="member",
+                            assignee_id=acct.user_id) for n, p in enumerate(("high", "low", "high"))]
+        for issue in issues:
+            comment(me, issue["id"], "acc 1")
+        must(team("POST", f"/spaces/{sid}/inbox/archive-all", other), "归档全部")
+        base = f"/spaces/{sid}/inbox/archived"
+        # 按组翻页：每页 1 组、带这组的全部通知，翻完正好三组、不重复
+        seen: list[str] = []
+        cursor = ""
+        for _ in range(5):
+            page = must(team("GET", f"{base}/page?limit=1" + (f"&cursor={cursor}" if cursor else ""), other), "翻页")
+            groups = {i["issue_id"] for i in page["items"]}
+            assert len(groups) == 1 and len(page["items"]) == 2, page["items"]
+            seen += list(groups)
+            cursor = page["next_cursor"] or ""
+            assert page["has_more"] is bool(cursor)
+            if not cursor:
+                break
+        assert sorted(seen) == sorted(i["id"] for i in issues) and len(seen) == 3
+        # 筛选在服务端做、覆盖全部归档；游标换了筛选就作废
+        first = must(team("GET", f"{base}/page?limit=1", other), "第一页")
+        high = must(team("GET", f"{base}/page?priorities=high", other), "按优先级筛")
+        assert {i["issue_id"] for i in high["items"]} == {issues[0]["id"], issues[2]["id"]}
+        assert team("GET", f"{base}/page?priorities=high&cursor={first['next_cursor']}", other).status == 400
+        # 筛选计数：每一维按其他维的筛选算
+        facets = must(team("GET", f"{base}/facets?priorities=high", other), "筛选计数")
+        assert facets["priorities"] == {"high": 2, "low": 1}
+        assert sum(facets["statuses"].values()) == 2
+        assert facets["actors"] == {f"member:{my_id(me, sid)}": 2}
+        # 深链接到没翻到的那组：按 group_id 单查
+        one = must(team("GET", f"{base}/page?group_id={issues[1]['id']}", other), "单查一组")
+        assert {i["issue_id"] for i in one["items"]} == {issues[1]["id"]}
+        # 别人看不到我的归档
+        assert must(team("GET", f"{base}/page", me), "我的归档")["items"] == []

@@ -43,7 +43,10 @@
     "archived_hint": "アーカイブした通知はここに残り、いつでも受信トレイに戻せます。",
     "notification_settings": "通知設定",
     "failed_badge": "実行失敗",
-    "unread": "未読"
+    "unread": "未読",
+    "load_more": "さらに読み込む",
+    "loading_more": "読み込み中…",
+    "retry": "再試行"
   },
   "detail": {
     "select_prompt": "通知を選択して詳細を表示",
@@ -118,7 +121,8 @@
     "mark_all_read_failed": "すべて既読にできませんでした",
     "archive_all_failed": "すべてアーカイブできませんでした",
     "archive_all_read_failed": "既読をアーカイブできませんでした",
-    "archive_completed_failed": "完了分をアーカイブできませんでした"
+    "archive_completed_failed": "完了分をアーカイブできませんでした",
+    "archived_load_failed": "アーカイブ済み通知を読み込めませんでした"
   },
   "subscribe": {
     "subscribe": "購読",

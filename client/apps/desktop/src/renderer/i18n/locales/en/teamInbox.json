@@ -43,7 +43,10 @@
     "archived_hint": "Archived notifications live here; you can move them back any time.",
     "notification_settings": "Notification settings",
     "failed_badge": "Failed",
-    "unread": "Unread"
+    "unread": "Unread",
+    "load_more": "Load more",
+    "loading_more": "Loading…",
+    "retry": "Retry"
   },
   "detail": {
     "select_prompt": "Select a notification to view details",
@@ -118,7 +121,8 @@
     "mark_all_read_failed": "Failed to mark all as read",
     "archive_all_failed": "Failed to archive all",
     "archive_all_read_failed": "Failed to archive read notifications",
-    "archive_completed_failed": "Failed to archive completed"
+    "archive_completed_failed": "Failed to archive completed",
+    "archived_load_failed": "Failed to load archived notifications"
   },
   "subscribe": {
     "subscribe": "Subscribe",

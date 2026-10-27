@@ -241,7 +241,11 @@ describe('InboxPage', () => {
 
   it('archived view lists archived items and unarchives; inbox events refetch', async () => {
     api.get.mockImplementation(async (path: string) =>
-      path.endsWith('/archived') ? [item({ id: 'old', archived: true, read: false })] : [],
+      path.includes('/archived/page')
+        ? { items: [item({ id: 'old', archived: true, read: false })], next_cursor: null, has_more: false }
+        : path.includes('/archived/facets')
+          ? { statuses: {}, priorities: {}, actors: {}, actor_names: {}, unread_count: 0 }
+          : [],
     );
     renderPage();
     fireEvent.click(await screen.findByText('list.archived_title'));
@@ -252,7 +256,42 @@ describe('InboxPage', () => {
     const calls = api.get.mock.calls.length;
     events.handler?.({ type: 'inbox:new', space_id: 's1' });
     events.handler?.({ type: 'inbox:new', space_id: 'other' });
-    await waitFor(() => expect(api.get.mock.calls.length).toBe(calls + 1));
+    await waitFor(() => expect(api.get.mock.calls.length).toBe(calls + 2)); // 本页 + 筛选计数
+  });
+
+  it('archived view pages by cursor, filters on the server and counts from facets', async () => {
+    const pages: Record<string, InboxItem[]> = {
+      first: [item({ id: 'a1', issue_id: 'i-a', issue_title: 'Alpha', archived: true, read: true })],
+      c1: [item({ id: 'b1', issue_id: 'i-b', issue_title: 'Beta', archived: true, read: true })],
+    };
+    api.get.mockImplementation(async (path: string) => {
+      if (path.includes('/archived/facets')) {
+        return { statuses: { todo: 7 }, priorities: { high: 3 }, actors: { 'member:u-z': 2 }, actor_names: { 'member:u-z': 'Zed' }, unread_count: 0 };
+      }
+      if (path.includes('/archived/page')) {
+        if (path.includes('priorities=high')) return { items: [item({ id: 'h1', issue_id: 'i-h', issue_title: 'Hotel', archived: true })], next_cursor: null, has_more: false };
+        if (path.includes('cursor=c1')) return { items: pages.c1, next_cursor: null, has_more: false };
+        return { items: pages.first, next_cursor: 'c1', has_more: true };
+      }
+      return [];
+    });
+    renderPage();
+    fireEvent.click(await screen.findByText('list.archived_title'));
+    await screen.findByText('Alpha');
+    expect(screen.queryByText('Beta')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'list.load_more' }));
+    await screen.findByText('Beta');
+    expect(api.get).toHaveBeenCalledWith(expect.stringContaining('/inbox/archived/page?limit=50&cursor=c1'));
+    expect(screen.queryByRole('button', { name: 'list.load_more' })).toBeNull();
+    // 筛选菜单的计数来自服务端（全部归档），没翻到的演员也有名字
+    openMenu(screen.getByRole('button', { name: 'filters.tooltip' }));
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'filters.priority' }), { key: 'ArrowRight' });
+    const high = await screen.findByRole('menuitemcheckbox', { name: /high/ });
+    expect(high.textContent).toContain('3');
+    fireEvent.click(high);
+    await screen.findByText('Hotel');
+    expect(api.get).toHaveBeenCalledWith(expect.stringContaining('/inbox/archived/page?limit=50&priorities=high'));
+    expect(screen.queryByText('Alpha')).toBeNull();
   });
 });
 

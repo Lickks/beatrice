@@ -43,7 +43,10 @@
     "archived_hint": "歸檔的通知會放在這裡，可以隨時移回收件箱。",
     "notification_settings": "通知設定",
     "failed_badge": "執行失敗",
-    "unread": "未讀"
+    "unread": "未讀",
+    "load_more": "載入更多",
+    "loading_more": "載入中…",
+    "retry": "重試"
   },
   "detail": {
     "select_prompt": "選擇一條通知查看詳情",
@@ -118,7 +121,8 @@
     "mark_all_read_failed": "全部標為已讀失敗",
     "archive_all_failed": "歸檔全部失敗",
     "archive_all_read_failed": "歸檔已讀失敗",
-    "archive_completed_failed": "歸檔已完成失敗"
+    "archive_completed_failed": "歸檔已完成失敗",
+    "archived_load_failed": "無法載入已歸檔通知"
   },
   "subscribe": {
     "subscribe": "訂閱",

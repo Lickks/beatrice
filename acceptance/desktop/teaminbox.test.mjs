@@ -1,5 +1,6 @@
 // Team · 收件箱与订阅：D-232 收件箱列表、已读未读、归档与恢复；D-233 设置·通知关掉「评论」；
-// D-254 收件箱地址带 ?issue= 时选中那一行（系统通知横幅点开的目标）；D-255 离开团队空间清掉那里的评论草稿。
+// D-254 收件箱地址带 ?issue= 时选中那一行（系统通知横幅点开的目标）；D-255 离开团队空间清掉那里的评论草稿；
+// D-750 已归档分页加载、服务端筛选。
 // 临时号建团队空间、拉我进去、派任务和评论，都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, go, detach, PASSWORD, press, test, USER } from './desktop.mjs';
@@ -292,4 +293,41 @@ test(acc.case('D-280', '状态变更通知里的状态名和任务里显示的�
   await go(page, `#/team/${space.id}/inbox`);
   const row = rows().filter({ hasText: issue.title });
   await until(async () => (await row.count()) === 1 && (await row.innerText()).includes('状态设为 待验收'), '通知没写「状态设为 待验收」');
+});
+
+test(acc.case('D-750', '已归档滚到底加载更早的；筛选覆盖全部归档，不只已加载的那页'), async () => {
+  const { me, other, space, issue } = await setup();
+  // 最早派的那个是唯一「紧急」的，再派 51 个，一页 50 组放不下它
+  await api('PATCH', `/team/v1/issues/${issue.id}`, { token: other.token, body: { priority: 'urgent' } });
+  for (let n = 0; n < 51; n += 1) {
+    await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+      token: other.token,
+      body: { title: accName(`arch-${n}`), assignee_type: 'member', assignee_id: me.userId },
+    });
+  }
+  await api('POST', `/team/v1/spaces/${space.id}/inbox/archive-all`, { token: me.token });
+  await go(page, `#/team/${space.id}/inbox`);
+  await press(page.getByRole('button', { name: '已归档' }));
+  await until(async () => (await rows().count()) === 50, '「已归档」第一页不是 50 行');
+  assert.equal(await rows().filter({ hasText: issue.title }).count(), 0, '最早那个不该在第一页');
+
+  await rows().last().scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: /加载更多|加载中/ }).scrollIntoViewIfNeeded();
+  await until(async () => (await rows().count()) === 52, '滚到底没有加载出更早的归档', 20_000);
+  assert.equal(await page.getByRole('button', { name: '加载更多', exact: true }).count(), 0, '翻完了还显示「加载更多」');
+
+  // 回到收件箱再进来（又只剩第一页），按「紧急」筛选 → 服务端筛，翻页外的那个也出来
+  await press(page.getByRole('button', { name: '已归档' }));
+  await press(page.getByRole('button', { name: '已归档' }));
+  await until(async () => (await rows().count()) === 50, '重新进「已归档」不是第一页 50 行');
+  await press(page.getByRole('button', { name: '筛选收件箱', exact: true }));
+  const priority = page.getByRole('menuitem', { name: '优先级', exact: true });
+  await priority.hover();
+  await priority.press('ArrowRight');
+  const urgent = page.getByRole('menuitemcheckbox', { name: /紧急/ });
+  await until(async () => (await urgent.innerText()).includes('1'), '筛选菜单里「紧急」的计数不是全部归档里的 1');
+  await press(urgent);
+  await page.keyboard.press('Escape');
+  await until(async () => (await rows().count()) === 1 && (await rows().first().innerText()).includes(issue.title),
+    '按「紧急」筛选没有只列出翻页外的那个任务');
 });

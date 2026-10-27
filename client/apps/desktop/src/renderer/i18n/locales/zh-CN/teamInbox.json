@@ -43,7 +43,10 @@
     "archived_hint": "归档的通知会放在这里，可以随时移回收件箱。",
     "notification_settings": "通知设置",
     "failed_badge": "执行失败",
-    "unread": "未读"
+    "unread": "未读",
+    "load_more": "加载更多",
+    "loading_more": "加载中…",
+    "retry": "重试"
   },
   "detail": {
     "select_prompt": "选择一条通知查看详情",
@@ -118,7 +121,8 @@
     "mark_all_read_failed": "全部标为已读失败",
     "archive_all_failed": "归档全部失败",
     "archive_all_read_failed": "归档已读失败",
-    "archive_completed_failed": "归档已完成失败"
+    "archive_completed_failed": "归档已完成失败",
+    "archived_load_failed": "无法加载已归档通知"
   },
   "subscribe": {
     "subscribe": "订阅",

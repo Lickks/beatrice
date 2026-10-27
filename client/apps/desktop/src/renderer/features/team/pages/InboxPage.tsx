@@ -2,7 +2,7 @@
  * 收件箱（照 Multica inbox-page）：左侧通知列表（同一任务合并成一行、演员头像、类型文案、未读点、状态图标、筛选、
  * 右键 / 行菜单），右侧嵌所选任务的详情；目标通知（停滞、待决定、计划待确认等，没有任务）行上写目标标题，右侧嵌目标详情。选中即标已读；「标为未读」后即使开着也保持未读。
  * 运行失败的任务行带红色「执行失败」，第二行是归纳后的原因。归档后提示条可「撤销」。
- * 底部进「已归档」视图（恢复）。实时收 `inbox:*` / `issue:*` / `goal:*` 重取。
+ * 底部进「已归档」视图（恢复）：按组分页、滚到底加载更早的，筛选在服务端做、覆盖全部归档（照 Multica archived/page）。实时收 `inbox:*` / `issue:*` / `goal:*` 重取。
  * 窄窗口（页面宽度不够同时放列表、正文和属性栏）选中后只显示详情，面包屑前「收件箱」返回列表。
  * `?issue=<任务 id 或通知 id>`（`&view=archived`）选中那一项：系统通知横幅点开时带上；
  * 「在任务页打开」前也把当前选中写进地址，从任务页返回时恢复。
@@ -359,27 +359,51 @@ function InboxRow({
 // 筛选
 // ---------------------------------------------------------------------------
 
+/** 已归档的筛选计数（照 Multica archived/facets）：覆盖全部归档，不只已翻到的页 */
+interface ArchivedFacets {
+  statuses: Record<string, number>;
+  priorities: Record<string, number>;
+  actors: Record<string, number>;
+  actor_names: Record<string, string>;
+  unread_count: number;
+}
+
 function FilterMenu({
   items,
+  facets,
   filters,
   setFilters,
   t,
 }: {
   items: InboxItem[];
+  /** 已归档视图：选项和计数取服务端（列表是分页的） */
+  facets?: ArchivedFacets | null;
   filters: InboxFilters;
   setFilters: (f: InboxFilters) => void;
   t: T;
 }) {
   const count = filterCount(filters);
   const statusName = useStatusName();
-  const statuses = [...new Set(items.flatMap((i) => (i.issue_status ? [i.issue_status] : [])))];
-  const priorities = ['urgent', 'high', 'medium', 'low', 'none'].filter((p) => items.some((i) => i.issue_priority === p));
-  const actors = new Map<string, InboxItem>();
-  for (const i of items) {
+  const statuses = facets
+    ? [...new Set([...filters.statuses, ...Object.keys(facets.statuses)])]
+    : [...new Set(items.flatMap((i) => (i.issue_status ? [i.issue_status] : [])))];
+  const priorities = ['urgent', 'high', 'medium', 'low', 'none'].filter((p) =>
+    facets ? p in facets.priorities || filters.priorities.includes(p) : items.some((i) => i.issue_priority === p),
+  );
+  const actors = new Map<string, Pick<InboxItem, 'actor_type' | 'actor_name'>>();
+  if (facets) {
+    for (const key of new Set([...filters.actors, ...Object.keys(facets.actors)])) {
+      actors.set(key, { actor_type: key.split(':')[0], actor_name: facets.actor_names[key] ?? '' });
+    }
+  }
+  for (const i of facets ? [] : items) {
     const key = actorKey(i);
     if (key && !actors.has(key)) actors.set(key, i);
   }
   const countOf = (pred: (i: InboxItem) => boolean) => items.filter(pred).length;
+  const statusCount = (s: string) => (facets ? facets.statuses[s] ?? 0 : countOf((i) => i.issue_status === s));
+  const priorityCount = (p: string) => (facets ? facets.priorities[p] ?? 0 : countOf((i) => i.issue_priority === p));
+  const actorCount = (key: string) => (facets ? facets.actors[key] ?? 0 : countOf((x) => actorKey(x) === key));
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -418,7 +442,7 @@ function FilterMenu({
                 onSelect={(e) => e.preventDefault()}
               >
                 <span className="flex-1">{statusName(s)}</span>
-                <span className="ml-3 text-12 text-muted-foreground">{countOf((i) => i.issue_status === s)}</span>
+                <span className="ml-3 text-12 text-muted-foreground">{statusCount(s)}</span>
               </DropdownMenuCheckboxItem>
             ))}
           </DropdownMenuSubContent>
@@ -434,7 +458,7 @@ function FilterMenu({
                 onSelect={(e) => e.preventDefault()}
               >
                 <span className="flex-1">{priorityLabel(t, p)}</span>
-                <span className="ml-3 text-12 text-muted-foreground">{countOf((i) => i.issue_priority === p)}</span>
+                <span className="ml-3 text-12 text-muted-foreground">{priorityCount(p)}</span>
               </DropdownMenuCheckboxItem>
             ))}
           </DropdownMenuSubContent>
@@ -451,7 +475,7 @@ function FilterMenu({
               >
                 <ActorAvatar type={i.actor_type} name={i.actor_name} size="sm" className="mr-2" />
                 <span className="flex-1 truncate">{i.actor_name || t('list.system')}</span>
-                <span className="ml-3 text-12 text-muted-foreground">{countOf((x) => actorKey(x) === key)}</span>
+                <span className="ml-3 text-12 text-muted-foreground">{actorCount(key)}</span>
               </DropdownMenuCheckboxItem>
             ))}
           </DropdownMenuSubContent>
@@ -470,6 +494,23 @@ function FilterMenu({
 // ---------------------------------------------------------------------------
 // 页面
 // ---------------------------------------------------------------------------
+
+interface ArchivedPage {
+  items: InboxItem[];
+  next_cursor: string | null;
+  has_more: boolean;
+}
+
+const ARCHIVED_PAGE_SIZE = 50;
+
+function archivedFilterQuery(f: InboxFilters): string {
+  const q = new URLSearchParams({ limit: String(ARCHIVED_PAGE_SIZE) });
+  if (f.statuses.length) q.set('statuses', [...f.statuses].sort().join(','));
+  if (f.priorities.length) q.set('priorities', [...f.priorities].sort().join(','));
+  if (f.actors.length) q.set('actors', [...f.actors].sort().join(','));
+  if (f.unreadOnly) q.set('unread_only', 'true');
+  return q.toString();
+}
 
 const BULK = [
   { action: 'mark-all-read', label: 'menu.mark_all_read', icon: CheckCheck },
@@ -496,6 +537,12 @@ function InboxBody() {
   const [view, setView] = useState<InboxView>('inbox');
   const [raw, setRaw] = useState<InboxItem[]>([]);
   const [loaded, setLoaded] = useState(false);
+  /** 已归档：下一页游标（null = 翻完了）、已翻页数（实时事件重取时按这个页数重翻）、加载更多中 / 失败 */
+  const [cursor, setCursor] = useState<string | null>(null);
+  const pagesRef = useRef(1);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
+  const [facets, setFacets] = useState<ArchivedFacets | null>(null);
   const [selectedKey, setSelectedKey] = useState('');
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [menu, setMenu] = useState<{ item: InboxItem; x: number; y: number } | null>(null);
@@ -522,16 +569,76 @@ function InboxBody() {
   }, []);
 
   const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/inbox`;
+  // 已归档按组分页、在服务端筛选（照 Multica archived/page）：筛选覆盖全部归档，不只已翻到的
+  const archivedQuery = view === 'archived' ? archivedFilterQuery(filters) : '';
+  const fetchPage = useCallback(
+    (after: string | null) =>
+      teamApi.get<ArchivedPage>(
+        `${base}/archived/page?${archivedQuery}${after ? `&cursor=${encodeURIComponent(after)}` : ''}`,
+      ),
+    [base, archivedQuery],
+  );
   const refresh = useCallback(() => {
+    if (view === 'archived') {
+      // 重取已经翻过的那几页，免得实时事件一来列表缩回第一页
+      void (async () => {
+        const items: InboxItem[] = [];
+        let next: string | null = null;
+        for (let n = 0; n < pagesRef.current; n += 1) {
+          const page: ArchivedPage = await fetchPage(next);
+          items.push(...(page.items ?? []));
+          next = page.next_cursor ?? null;
+          if (!next) break;
+        }
+        setRaw(items);
+        setCursor(next);
+      })()
+        .catch(() => setLoadMoreError(true))
+        .finally(() => setLoaded(true));
+      teamApi
+        .get<ArchivedFacets>(`${base}/archived/facets?${archivedQuery}`)
+        .then((f) => setFacets(f?.statuses ? f : null), () => setFacets(null));
+      return;
+    }
     teamApi
-      .get<InboxItem[]>(view === 'archived' ? `${base}/archived` : base)
+      .get<InboxItem[]>(base)
       .then((list) => {
         setRaw(Array.isArray(list) ? list : []);
         setLoaded(true);
       })
       .catch(() => setLoaded(true));
-  }, [base, view]);
+  }, [base, view, fetchPage, archivedQuery]);
   useEffect(refresh, [refresh]);
+  const loadMore = useCallback(() => {
+    if (!cursor || loadingMore) return;
+    setLoadingMore(true);
+    setLoadMoreError(false);
+    fetchPage(cursor)
+      .then((page) => {
+        pagesRef.current += 1;
+        setRaw((list) => [...list, ...(page.items ?? [])]);
+        setCursor(page.next_cursor ?? null);
+      })
+      .catch(() => setLoadMoreError(true))
+      .finally(() => setLoadingMore(false));
+  }, [cursor, loadingMore, fetchPage]);
+  // 滚到底自动翻下一页（失败后不自动重试，等点「重试」）
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !cursor || loadMoreError || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(([entry]) => entry.isIntersecting && loadMore());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [cursor, loadMoreError, loadMore]);
+  // 深链接到还没翻到的那组（横幅、从任务页返回）：单独查这一组并进列表
+  useEffect(() => {
+    if (view !== 'archived' || !loaded || !selectedKey || raw.some((i) => groupKey(i) === selectedKey)) return;
+    teamApi
+      .get<ArchivedPage>(`${base}/archived/page?group_id=${encodeURIComponent(selectedKey)}`)
+      .then((page) => page.items?.length && setRaw((list) => [...list, ...page.items]))
+      .catch(() => undefined);
+  }, [view, loaded, selectedKey, raw, base]);
   useTeamEvents((e) => {
     if (e.type === 'reset') refresh();
     else if ((e.type.startsWith('inbox:') || e.type.startsWith('issue:') || e.type.startsWith('goal:')) && (!e.space_id || e.space_id === spaceId)) {
@@ -624,6 +731,10 @@ function InboxBody() {
     setRaw([]);
     setLoaded(false);
     setSelectedKey('');
+    setCursor(null);
+    setFacets(null);
+    setLoadMoreError(false);
+    pagesRef.current = 1;
   };
 
   /** 能恢复当前选中的收件箱地址（「在任务页打开」后返回用） */
@@ -696,7 +807,16 @@ function InboxBody() {
             <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{t('page.title')}</h1>
           )}
           <div className="flex shrink-0 items-center gap-0.5" style={WINDOW_NO_DRAG_STYLE}>
-            <FilterMenu items={grouped} filters={filters} setFilters={setFilters} t={t} />
+            <FilterMenu
+              items={grouped}
+              facets={view === 'archived' ? facets : undefined}
+              filters={filters}
+              setFilters={(f) => {
+                pagesRef.current = 1;
+                setFilters(f);
+              }}
+              t={t}
+            />
             {view === 'inbox' && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -750,6 +870,18 @@ function InboxBody() {
                 <p className="text-13">{t('filters.empty')}</p>
                 <Button variant="secondary" size="sm" compact onClick={() => setFilters(EMPTY_FILTERS)}>
                   {t('filters.clear')}
+                </Button>
+              </div>
+            )}
+            {view === 'archived' && (cursor || loadMoreError) && (
+              <div ref={sentinelRef} className="flex flex-col items-center gap-1 py-3">
+                {loadMoreError && (
+                  <p role="alert" className="text-12 text-[var(--error-fg)]">
+                    {t('errors.archived_load_failed')}
+                  </p>
+                )}
+                <Button variant="secondary" size="sm" compact disabled={loadingMore} onClick={cursor ? loadMore : refresh}>
+                  {loadingMore ? t('list.loading_more') : loadMoreError ? t('list.retry') : t('list.load_more')}
                 </Button>
               </div>
             )}
