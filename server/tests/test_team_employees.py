@@ -199,6 +199,86 @@ def test_archive_emits_bus_and_restore() -> None:
     assert _events(h, alice, "employee:restored")
 
 
+def test_delete_removes_node_account_and_clears_references() -> None:
+    """删除：先归档（取消运行），再让节点删 Linux 用户和个人目录，最后清引用、摘节点归属、名字让出来。"""
+    h = TeamHarness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    sid = _space(h, alice)
+    _add(h, alice, sid, bob)
+    emp = _emp(h, alice, sid, access="space")
+    lead = _emp(h, alice, sid, name="Lead", access="space")
+    hdr = alice["headers"]
+    squad = h.client.post(f"/team/v1/spaces/{sid}/squads", json={"name": "S", "leader_id": lead["id"]},
+                          headers=hdr).json()["result"]["id"]
+    assert h.client.post(f"/team/v1/squads/{squad}/members", json={"member_type": "employee", "member_id": emp["id"]},
+                         headers=hdr).status_code == 200
+    todo = h.client.post(f"/team/v1/spaces/{sid}/issues", json={"title": "todo", "assignee_type": "employee",
+                                                                "assignee_id": emp["id"]}, headers=hdr).json()["result"]
+    done = h.client.post(f"/team/v1/spaces/{sid}/issues", json={"title": "done", "status": "done",
+                                                                "assignee_type": "employee", "assignee_id": emp["id"]},
+                         headers=hdr).json()["result"]
+    with h.ctx.session() as session:
+        session.add(tm.TeamAutopilot(id="tap_1", space_id=sid, title="Nightly", assignee_type="employee",
+                                     assignee_id=emp["id"], created_by=alice["id"], created_at="t", updated_at="t"))
+    archived: list[str] = []
+    h.ctx.bus.on("employee.archived", lambda session, employee, **_: archived.append(employee.user_id))
+
+    assert h.client.delete(f"/team/v1/employees/{emp['id']}", headers=bob["headers"]).status_code == 403
+    r = h.client.delete(f"/team/v1/employees/{lead['id']}", headers=hdr)
+    assert (r.status_code, r.json()["code"]) == (409, "team_employee_leads_squad")
+
+    h.node_calls.clear()
+    r = h.client.delete(f"/team/v1/employees/{emp['id']}", headers=hdr)
+    assert r.status_code == 200, r.text
+    assert archived == [emp["id"]]
+    assert h.node_calls == [(h.default_node["id"], "user_delete", {"user_id": emp["id"]})]
+    assert h.store.get_user_assignment(emp["id"]) is None
+    user = h.store.get_user(emp["id"])
+    assert (user["active"], user["lifecycle"], user["display_name"]) == (False, "archived", "Reviewer")
+    get = lambda path: h.client.get(f"/team/v1{path}", headers=hdr)  # noqa: E731
+    assert [e["id"] for e in get(f"/spaces/{sid}/employees?include_archived=true").json()["result"]] == [lead["id"]]
+    assert get(f"/employees/{emp['id']}").status_code == 404
+    assert get(f"/issues/{todo['id']}").json()["result"]["assignee_id"] is None
+    assert get(f"/issues/{done['id']}").json()["result"]["assignee_id"] == emp["id"]
+    with h.ctx.session() as session:
+        assert session.get(tm.TeamAutopilot, "tap_1").status == "paused"
+        assert session.get(tm.TeamSquadMember, (squad, "employee", emp["id"])) is None
+    assert _events(h, alice, "employee:deleted")[0]["payload"] == {"employee_id": emp["id"]}
+    assert _create(h, alice, sid).status_code == 200  # 名字让出来了
+
+
+def test_delete_stops_at_archived_when_node_cleanup_fails() -> None:
+    def node(node_id: str, method: str, params: dict) -> Any:
+        if method == "user_delete":
+            raise RuntimeError("node offline")
+        return {"ok": True, "bytes": 2048}
+
+    h = TeamHarness(node_handler=node)
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    emp = _emp(h, alice, sid)
+    assert h.client.get(f"/team/v1/employees/{emp['id']}/disk-usage",
+                        headers=alice["headers"]).json()["result"] == {"bytes": 2048}
+    r = h.client.delete(f"/team/v1/employees/{emp['id']}", headers=alice["headers"])
+    assert (r.status_code, r.json()["code"]) == (502, "team_employee_node_cleanup_failed")
+    got = h.client.get(f"/team/v1/employees/{emp['id']}", headers=alice["headers"]).json()["result"]
+    assert got["archived_at"] and h.store.get_user_assignment(emp["id"]) is not None
+    h.node_handler = lambda *_: {"ok": True}
+    assert h.client.delete(f"/team/v1/employees/{emp['id']}", headers=alice["headers"]).status_code == 200
+
+
+def test_disk_usage_is_null_when_node_unreachable() -> None:
+    def node(node_id: str, method: str, params: dict) -> Any:
+        raise RuntimeError("node offline")
+
+    h = TeamHarness(node_handler=node)
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    emp = _emp(h, alice, sid)
+    assert h.client.get(f"/team/v1/employees/{emp['id']}/disk-usage",
+                        headers=alice["headers"]).json()["result"] == {"bytes": None}
+
+
 def test_copy_creates_new_ai_user_without_secrets() -> None:
     h = TeamHarness()
     alice, bob = h.add_user("alice"), h.add_user("bob")

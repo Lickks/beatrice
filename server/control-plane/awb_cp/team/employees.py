@@ -10,6 +10,8 @@ Linux 用户和工位）+ ``team_employees`` 档案。``id`` 就是它的 ``user
 - ``GET    /team/v1/employees/{id}``                           详情
 - ``PATCH  /team/v1/employees/{id}``                           改配置（所有者 / 空间 owner/admin；Access 只有所有者）
 - ``POST   /team/v1/employees/{id}/archive`` | ``/restore``     归档 / 恢复
+- ``GET    /team/v1/employees/{id}/disk-usage``                节点上它的个人目录占多少字节 ``{bytes}``（节点连不上为 null）
+- ``DELETE /team/v1/employees/{id}``                           删除：清掉节点上的 Linux 用户和个人目录，不可恢复
 - ``POST   /team/v1/employees/{id}/transfer``                  转交所有者 ``{owner_id}``（ADR-0006）
 - ``POST   /team/v1/employees/{id}/copy``                      复制 ``{name?, with_skills?}``
 - ``GET|PUT /team/v1/employees/{id}/env``                      环境变量（所有者 / 空间 owner/admin）
@@ -36,6 +38,7 @@ from awb_cp.control_store import iso_utc, new_id as cp_new_id
 from awb_cp.team import models as tm
 from awb_cp.team import revisions
 from awb_cp.team.core import (
+    ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SYSTEM,
     USER_KIND_AI,
@@ -203,10 +206,11 @@ def _skill_ids(session: Session, space_id: str, raw: Any) -> list[str]:
 
 
 def _check_name_free(session: Session, space_id: str, name: str, exclude: str | None = None) -> None:
-    # 照 Multica：空间内唯一，已归档的也占着名字
+    # 照 Multica：空间内唯一，已归档的也占着名字；删掉的让出来
     # ponytail: 库里没有唯一约束，并发同名建会都成功；要严格就给 team_employees 加 (space_id, name) 唯一索引
     row = session.scalar(select(tm.TeamEmployee.user_id).where(tm.TeamEmployee.space_id == space_id,
-                                                              tm.TeamEmployee.name == name))
+                                                              tm.TeamEmployee.name == name,
+                                                              tm.TeamEmployee.deleted_at.is_(None)))
     if row is not None and row != exclude:
         raise TeamConflict(f"a digital employee named {name!r} already exists in this team space",
                            "team_employee_name_taken")
@@ -292,7 +296,7 @@ def _publish(session: Session, event_type: str, row: tm.TeamEmployee, actor_id: 
 def _visible(session: Session, employee_id: str, user_id: str) -> tm.TeamEmployee:
     """看不见的数字员工一律 404，看不出它存在。"""
     row = session.get(tm.TeamEmployee, employee_id)
-    if row is None:
+    if row is None or row.deleted_at:
         raise TeamNotFound("digital employee not found", "team_employee_not_found")
     require_member(session, row.space_id, user_id)
     if not can_view_employee(session, row, user_id):
@@ -373,6 +377,49 @@ def _node(ctx: TeamContext, user_id: str, method: str, params: dict[str, Any], t
 # ---------------------------------------------------------------------------
 # 写入
 # ---------------------------------------------------------------------------
+
+
+def _delete(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
+    """节点已清完之后：打删除标记，没做完的任务清空负责人、它负责的自动化暂停、移出小队，AI 用户停用并摘掉
+    节点归属（心跳就不会再把它投影回节点）。评论、运行、用量里的历史照旧按 AI 用户的名字显示。"""
+    from awb_cp.team.statuses import effective_status
+
+    now = iso()
+    row.deleted_at = row.updated_at = now
+    issues_svc = ctx.services.get("issues")
+    for issue in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.assignee_type == ACTOR_EMPLOYEE,
+                                                            tm.TeamIssue.assignee_id == row.user_id)):
+        if effective_status(session, issue.space_id, issue.status) in ("done", "cancelled"):
+            continue
+        prev = {"assignee_type": issue.assignee_type, "assignee_id": issue.assignee_id}
+        issue.assignee_type = issue.assignee_id = None
+        issue.revision = int(issue.revision) + 1
+        issue.updated_at = now
+        if issues_svc is not None:
+            publish(session, "issue:updated", {"issue": issues_svc.issue_view(session, issue),
+                                               "issue_revision": int(issue.revision),
+                                               "changes": ["assignee_id", "assignee_type"], "prev": prev},
+                    space_id=issue.space_id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    for autopilot in session.scalars(select(tm.TeamAutopilot).where(
+            tm.TeamAutopilot.assignee_type == ACTOR_EMPLOYEE, tm.TeamAutopilot.assignee_id == row.user_id,
+            tm.TeamAutopilot.status == "active")):
+        autopilot.status, autopilot.updated_at = "paused", now
+        publish(session, "autopilot:updated", {"autopilot_id": autopilot.id}, space_id=autopilot.space_id,
+                actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    for member in session.scalars(select(tm.TeamSquadMember).where(
+            tm.TeamSquadMember.member_type == ACTOR_EMPLOYEE, tm.TeamSquadMember.member_id == row.user_id)):
+        squad = session.get(tm.TeamSquad, member.squad_id)
+        if squad is not None and squad.leader_id == row.user_id:
+            continue  # 已归档小队的队长：留着给历史显示
+        session.delete(member)
+    ai_user = session.get(cm.User, row.user_id)
+    if ai_user is not None and ai_user.kind == USER_KIND_AI:
+        ai_user.active, ai_user.lifecycle, ai_user.updated_at = False, "archived", iso_utc()
+    assignment = session.get(cm.UserNodeAssignment, row.user_id)
+    if assignment is not None:
+        session.delete(assignment)
+    publish(session, "employee:deleted", {"employee_id": row.user_id}, space_id=row.space_id,
+            actor_type=ACTOR_MEMBER, actor_id=actor_id)
 
 
 def _create(
@@ -514,7 +561,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                        user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            q = select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id)
+            q = select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id,
+                                              tm.TeamEmployee.deleted_at.is_(None))
             if not include_archived:
                 q = q.where(tm.TeamEmployee.archived_at.is_(None))
             rows = [r for r in session.scalars(q.order_by(tm.TeamEmployee.created_at))
@@ -629,6 +677,44 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 row.updated_at = iso()
                 _publish(session, "employee:restored", row, user["id"])
             return ok(employee_view(session, row, user["id"]))
+
+    @router.get("/v1/employees/{employee_id}/disk-usage")
+    def employee_disk_usage(employee_id: str, user: dict = Depends(current_user)):
+        """删除确认框里给「将释放约 X」。节点连不上、还没建过工位都回 null，不挡删除。"""
+        with ctx.session() as session:
+            _managed(session, employee_id, user["id"])
+        try:
+            size = _node(ctx, employee_id, "user_data_size", {}, timeout=15)
+        except TeamError:
+            return ok({"bytes": None})
+        return ok({"bytes": size.get("bytes") if isinstance(size, dict) else None})
+
+    @router.delete("/v1/employees/{employee_id}")
+    def delete_employee(employee_id: str, user: dict = Depends(current_user)):
+        """删除 = 归档（取消运行）→ 节点删 Linux 用户和个人目录 → 控制面打删除标记、清引用。
+
+        节点那步失败就停在「已归档」，磁盘没动，节点恢复后再删一次（同管理端删号的顺序）。
+        """
+        with ctx.session() as session:
+            row = _managed(session, employee_id, user["id"])
+            if leading := list(session.scalars(select(tm.TeamSquad.name).where(
+                    tm.TeamSquad.leader_id == row.user_id, tm.TeamSquad.archived_at.is_(None)))):
+                raise TeamConflict(f"this digital employee leads squad {', '.join(leading)}; "
+                                   "change the leader or delete the squad first", "team_employee_leads_squad")
+            if not row.archived_at:
+                _archive(ctx, session, row, user["id"])
+            assignment = session.get(cm.UserNodeAssignment, row.user_id)
+            node_id = assignment.node_id if assignment else ""
+        if node_id:
+            try:
+                ctx.node_call(node_id, "user_delete", {"user_id": employee_id}, timeout=600)
+            except Exception as error:  # noqa: BLE001 - 节点错误转成可读的 5xx
+                raise TeamError(f"could not clean up the execution node, the employee stays archived: {error}",
+                                "team_employee_node_cleanup_failed", status=502) from error
+        with ctx.session() as session:
+            row = session.get(tm.TeamEmployee, employee_id)
+            _delete(ctx, session, row, user["id"])
+            return ok({"id": employee_id, "deleted": True})
 
     @router.post("/v1/employees/{employee_id}/transfer")
     def transfer_employee(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),

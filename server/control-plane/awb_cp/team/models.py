@@ -127,6 +127,8 @@ class TeamEmployee(ControlBase):
     quota_alert_window: Mapped[str | None] = mapped_column(String(64), nullable=True)
     archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     archived_by: Mapped[str | None] = _id(nullable=True)
+    #: 删除 = 不可恢复，所有列表都不再出现（同时打上 archived_at，归档的拦截照样生效）；行留着给历史记录取名字
+    deleted_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
@@ -344,6 +346,8 @@ class TeamProperty(ControlBase):
     config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
     archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    #: 删除 = 不可恢复，所有列表都不再出现（同时打上 archived_at，归档的拦截照样生效）；行留着给历史记录取名字
+    deleted_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
@@ -724,6 +728,8 @@ class TeamSquad(ControlBase):
     creator_id: Mapped[str] = _id()
     archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     archived_by: Mapped[str | None] = _id(nullable=True)
+    #: 删除 = 不可恢复，所有列表都不再出现（同时打上 archived_at，归档的拦截照样生效）；行留着给历史记录取名字
+    deleted_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 

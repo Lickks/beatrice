@@ -1832,7 +1832,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def list_properties(space_id: str, request: Request, user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            q = select(tm.TeamProperty).where(tm.TeamProperty.space_id == space_id)
+            q = select(tm.TeamProperty).where(tm.TeamProperty.space_id == space_id,
+                                              tm.TeamProperty.deleted_at.is_(None))
             if request.query_params.get("include_archived") != "true":
                 q = q.where(tm.TeamProperty.archived_at.is_(None))
             rows = session.scalars(q.order_by(tm.TeamProperty.position, tm.TeamProperty.created_at))
@@ -1870,7 +1871,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         """改名、描述、选项、位置、归档（``archived: true|false``）；类型不能改。"""
         with ctx.session() as session:
             row = session.get(tm.TeamProperty, property_id)
-            if row is None:
+            if row is None or row.deleted_at:
                 raise TeamNotFound("property not found", "team_property_not_found")
             require_admin(session, row.space_id, user["id"])
             if "name" in body:
@@ -1896,3 +1897,17 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             publish(session, "property:updated", {"property": property_view(row)}, space_id=row.space_id,
                     actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(property_view(row))
+
+    @router.delete("/v1/properties/{property_id}")
+    def delete_property(property_id: str, user: dict = Depends(current_user)):
+        """删除定义（Beatrice 加的，Multica 只有归档）：打删除标记，任务上存的值不动，界面不再显示。"""
+        with ctx.session() as session:
+            row = session.get(tm.TeamProperty, property_id)
+            if row is None or row.deleted_at:
+                raise TeamNotFound("property not found", "team_property_not_found")
+            require_admin(session, row.space_id, user["id"])
+            row.deleted_at = iso()
+            row.archived_at = row.archived_at or row.deleted_at
+            publish(session, "property:deleted", {"property": property_view(row)}, space_id=row.space_id,
+                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok({"id": row.id, "deleted": True})

@@ -858,7 +858,7 @@ def issue_metadata_delete(session: Session, ctx: TeamContext, ident: RunIdentity
        "Creating or changing definitions is left to human owners / admins.",
        {"include_archived": _p("boolean", "Include archived properties")})
 def property_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
-    q = select(tm.TeamProperty).where(tm.TeamProperty.space_id == ident.space_id)
+    q = select(tm.TeamProperty).where(tm.TeamProperty.space_id == ident.space_id, tm.TeamProperty.deleted_at.is_(None))
     if not args.get("include_archived"):
         q = q.where(tm.TeamProperty.archived_at.is_(None))
     return {"properties": [_property_view(r) for r in session.scalars(q.order_by(tm.TeamProperty.position))]}
@@ -1074,7 +1074,7 @@ _EMPLOYEE_REF = _p("string", "Digital employee id or name")
 def employee_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     from awb_cp.team.employees import employee_view
 
-    q = select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == ident.space_id)
+    q = select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == ident.space_id, tm.TeamEmployee.deleted_at.is_(None))
     if not args.get("include_archived"):
         q = q.where(tm.TeamEmployee.archived_at.is_(None))
     return {"employees": [employee_view(session, r) for r in session.scalars(q.order_by(tm.TeamEmployee.created_at))]}

@@ -246,6 +246,7 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	quota_alert_window VARCHAR(64), 
 	archived_at VARCHAR(40), 
 	archived_by VARCHAR(64), 
+	deleted_at VARCHAR(40), 
 	created_at VARCHAR(40) NOT NULL, 
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (user_id), 
@@ -538,6 +539,7 @@ CREATE TABLE IF NOT EXISTS team_properties (
 	config_json JSON NOT NULL, 
 	position FLOAT NOT NULL DEFAULT 0, 
 	archived_at VARCHAR(40), 
+	deleted_at VARCHAR(40), 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_properties_space (space_id)
@@ -800,6 +802,7 @@ CREATE TABLE IF NOT EXISTS team_squads (
 	creator_id VARCHAR(64) NOT NULL, 
 	archived_at VARCHAR(40), 
 	archived_by VARCHAR(64), 
+	deleted_at VARCHAR(40), 
 	created_at VARCHAR(40) NOT NULL, 
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 

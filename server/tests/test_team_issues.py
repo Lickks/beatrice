@@ -150,6 +150,20 @@ def test_parent_cycle_stage_and_children_groups() -> None:
     assert e.patch(c3["id"], parent_id=foreign["id"]).status_code == 400
 
 
+def test_delete_property_hides_it_everywhere() -> None:
+    e = Env()
+    prop = e.req("POST", f"/spaces/{e.space}/properties", json={"name": "Points", "type": "number"}).json()["result"]
+    issue = e.create()
+    assert e.patch(issue["id"], properties={prop["id"]: 3}).status_code == 200
+    assert e.req("DELETE", f"/properties/{prop['id']}", e.bob).status_code == 403
+    assert e.req("DELETE", f"/properties/{prop['id']}").json()["result"] == {"id": prop["id"], "deleted": True}
+    assert e.req("GET", f"/spaces/{e.space}/properties?include_archived=true").json()["result"] == []
+    assert e.req("PATCH", f"/properties/{prop['id']}", json={"name": "x"}).status_code == 404
+    assert e.req("DELETE", f"/properties/{prop['id']}").status_code == 404
+    assert e.patch(issue["id"], properties={prop["id"]: 4}).json()["code"] == "team_property_archived"
+    assert "property:deleted" in [ev["type"] for ev in e.events()]
+
+
 def test_labels_and_properties_validation() -> None:
     e = Env()
     other = Env()
