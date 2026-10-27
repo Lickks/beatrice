@@ -130,7 +130,7 @@
     "readOnly": "Handoffs belong to the workflow; team space admins change them.",
     "scopeLine": "Part of the {{workflow}} workflow",
     "scopeLineShared": "Part of {{workflow}}, also used by {{projects}}",
-    "scopeMore": "{{names}} and {{count}} more",
+    "scopeMore": "{{names}} and others ({{count}} projects)",
     "scopeQuestion": "Where should this change apply?",
     "scopeAll": "All {{count}} projects using {{workflow}}",
     "scopeAllHint": "{{projects}} all use the new handoff",
