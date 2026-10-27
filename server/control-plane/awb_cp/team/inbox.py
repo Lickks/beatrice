@@ -517,6 +517,8 @@ def _quick_create_outcome(session: Session, run: tm.TeamRun) -> None:
     requester = str(ctx.get("requester_id") or run.originator_user_id or "")
     prompt = str(ctx.get("quick_create_prompt") or "")
     details = {"run_id": run.id, "employee_id": run.employee_id, "original_prompt": prompt}
+    if ctx.get("source_context_id"):
+        details["source_context_id"] = ctx["source_context_id"]  # 失败时收件箱给「保留上下文重试」
     issue = session.scalars(select(tm.TeamIssue).where(
         tm.TeamIssue.space_id == run.space_id, tm.TeamIssue.origin_type == "quick_create",
         tm.TeamIssue.origin_id == run.id)).first()

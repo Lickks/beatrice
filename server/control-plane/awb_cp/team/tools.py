@@ -405,6 +405,9 @@ def issue_search(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
 def issue_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     issue = _issue(session, ctx, ident, args["issue_id"])
     view = _svc(ctx, "issues", "issue_detail")(session, issue)
+    source_context = _svc(ctx, "source_context", "detail")(session, issue)
+    if source_context:
+        view["source_context"] = source_context
     view["assignee_name"] = _actor_name(session, issue.assignee_type, issue.assignee_id)
     view["creator_name"] = _actor_name(session, issue.creator_type, issue.creator_id)
     parent = session.get(tm.TeamIssue, issue.parent_id) if issue.parent_id else None
@@ -443,6 +446,8 @@ def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
     issue = _svc(ctx, "issues", "create_issue")(
         session, ctx, space_id=ident.space_id, fields=fields,
         run_id=ident.run_id, suppress_run=bool(args.get("no_start")), outcomes=outcomes, **_actor(ident))
+    if run is not None and run.kind == "quick_create":
+        _svc(ctx, "source_context", "attach_pending")(session, run, issue)
     return _issue_result(session, ctx, issue, outcomes)
 
 

@@ -25,6 +25,7 @@ MODULES = (
     "issues",
     "issue_views",
     "comments",
+    "source_context",
     "issue_extras",
     "events",
     "runs",

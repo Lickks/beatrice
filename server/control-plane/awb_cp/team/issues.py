@@ -12,7 +12,7 @@
   due_date?, project_id?, parent_issue_id?, attachment_ids?}`` → 202 ``{run_id}``（见 :func:`quick_create`）
 - ``POST   /team/v1/spaces/{id}/issues/batch``   批量改 ``{issue_ids, fields, suppress_run}`` → ``{updated}``
 - ``POST   /team/v1/spaces/{id}/issues/batch-delete`` ``{issue_ids}`` → ``{deleted}``
-- ``GET    /team/v1/issues/{id}``                详情（多 ``attachments``、``reactions``）
+- ``GET    /team/v1/issues/{id}``                详情（多 ``attachments``、``reactions``，从评论创建的子任务多 ``source_context``）
 - ``PATCH  /team/v1/issues/{id}``                改（只改给出的字段，``null`` 清空）→ issue 视图 + ``trigger_outcomes``；
   ``duplicate_of_issue_id`` 标为重复（状态同时改 cancelled，见 :func:`_prepare_duplicate_mark`）
 - ``DELETE /team/v1/issues/{id}``                删（任何成员）
@@ -855,9 +855,11 @@ def create_issue(
     return issue
 
 
-def quick_create(session: Session, ctx: TeamContext, space_id: str, user_id: str, body: dict[str, Any]) -> str:
+def quick_create(session: Session, ctx: TeamContext, space_id: str, user_id: str, body: dict[str, Any],
+                 extra_context: dict[str, Any] | None = None) -> str:
     """用数字员工创建（Multica QuickCreateIssue）：校验后排一次 ``quick_create`` 运行，返回运行 id。
-    数字员工用一次 ``issue_create`` 把 ``prompt`` 变成任务；结果由 inbox 写成 ``quick_create_done`` / ``_failed``。"""
+    数字员工用一次 ``issue_create`` 把 ``prompt`` 变成任务；结果由 inbox 写成 ``quick_create_done`` / ``_failed``。
+    ``extra_context``：从评论创建子任务时带上 ``source_context`` / ``source_context_id``（见 source_context）。"""
     prompt = str(body.get("prompt") or "").strip()
     if not prompt:
         raise _bad("prompt is required")
@@ -912,7 +914,7 @@ def quick_create(session: Session, ctx: TeamContext, space_id: str, user_id: str
     context = {k: v for k, v in {
         "quick_create_prompt": prompt, "requester_id": user_id, "priority": priority or None, "due_date": due_date,
         "project_id": project_id, "parent_issue_id": parent_id,
-        "attachment_ids": [str(b) for b in attachment_ids] or None}.items() if v}
+        "attachment_ids": [str(b) for b in attachment_ids] or None, **(extra_context or {})}.items() if v}
     result = runs.enqueue(session, employee_id=employee.user_id, kind="quick_create", trigger_source="quick_create",
                           context={**context, "trigger_summary": prompt[:200]}, originator_user_id=user_id,
                           is_leader=squad is not None, squad_id=squad.id if squad else None)
@@ -1825,7 +1827,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def get_issue_route(issue_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             issue, _ = load_issue_for_user(session, issue_id, user["id"])
-            return ok(issue_detail(session, issue))
+            view = issue_detail(session, issue)
+            # 从评论创建的子任务：来源快照和捕获后的变化（Multica 只在详情里给）
+            source_context = ctx.services["source_context"].detail(session, issue)
+            if source_context:
+                view["source_context"] = source_context
+            return ok(view)
 
     @router.patch("/v1/issues/{issue_id}")
     def update_issue_route(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),

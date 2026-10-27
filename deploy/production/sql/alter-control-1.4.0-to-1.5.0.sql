@@ -416,6 +416,25 @@ CREATE TABLE IF NOT EXISTS team_issue_pull_requests (
 	KEY idx_team_issue_prs_pr (pull_request_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_issue_source_contexts (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	issue_id VARCHAR(64), 
+	origin_run_id VARCHAR(64), 
+	source_issue_id VARCHAR(64) NOT NULL, 
+	anchor_comment_id VARCHAR(64) NOT NULL, 
+	captured_by_user_id VARCHAR(64) NOT NULL, 
+	snapshot_version INTEGER NOT NULL DEFAULT 1, 
+	snapshot_json JSON NOT NULL, 
+	capture_digest VARCHAR(64) NOT NULL, 
+	state VARCHAR(16) NOT NULL, 
+	captured_at VARCHAR(40) NOT NULL, 
+	attached_at VARCHAR(40), 
+	PRIMARY KEY (id), 
+	KEY idx_team_isc_issue (issue_id), 
+	KEY idx_team_isc_origin_run (origin_run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_issue_views (
 	id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 

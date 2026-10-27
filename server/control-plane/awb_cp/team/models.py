@@ -446,6 +446,35 @@ class TeamActivity(ControlBase):
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamIssueSourceContext(ControlBase):
+    """从评论创建子任务时捕获的来源上下文（Multica issue_source_context）：来源任务 + 锚点评论所在讨论到它为止的
+    只读快照。手动创建直接 attached；用数字员工创建先 pending（挂在 quick_create 运行上），它建出任务时 attached。"""
+
+    __tablename__ = "team_issue_source_contexts"
+    __table_args__ = (
+        Index("idx_team_isc_issue", "issue_id"),
+        Index("idx_team_isc_origin_run", "origin_run_id"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    issue_id: Mapped[str | None] = _id(nullable=True)
+    #: 用数字员工创建时的那次 quick_create 运行（自动 / 手动重试沿用同一条上下文）
+    origin_run_id: Mapped[str | None] = _id(nullable=True)
+    source_issue_id: Mapped[str] = _id()
+    anchor_comment_id: Mapped[str] = _id()
+    captured_by_user_id: Mapped[str] = _id()
+    snapshot_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    #: {source_issue, comment_thread, anchor_comment_id, version, captured_by_user_id, captured_at}
+    snapshot_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    capture_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: pending / attached
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    captured_at: Mapped[str] = mapped_column(TS, nullable=False)
+    attached_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+
+
 class TeamSubscriber(ControlBase):
     __tablename__ = "team_subscribers"
     __table_args__ = (Index("idx_team_subscribers_user", "user_id"), {**_TABLE_ARGS})
