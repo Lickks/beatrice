@@ -41,8 +41,7 @@ import { WindowControls } from '@/components/title-bar/WindowControls';
 import { SectionCollapse } from '@/features/cc-agent/sidebar/SectionCollapse';
 import { SessionOrdinalBadgeKbd } from '@/features/cc-agent/sidebar/sessionOrdinalBadges';
 import { useAuth } from '@/contexts/AuthContext';
-import { useAppShortcut } from '@/hooks/useAppShortcut';
-import { useBareKeyShortcut } from '@/hooks/useBareKeyShortcut';
+import { useAppShortcut, useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { useSidebarResize } from '@/hooks/useSidebarResize';
 import { readPanelCollapsed, writePanelCollapsed } from '@/layout/collapsePrefs';
 import { cn } from '@/lib/utils';
@@ -57,6 +56,7 @@ import { teamPath, useTeamSpaceId } from './nav';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
 import { NewIssueDialog, TeamSearch } from './search/TeamSearch';
 import { useTeamMe } from './useTeamMe';
+import { useTeamGlobalShortcuts, useTeamShortcut } from './useTeamShortcut';
 import { useTeamSpaces } from './useTeamSpaces';
 import { useNarrowWindow } from './useNarrowWindow';
 
@@ -295,7 +295,9 @@ export function TeamLayout() {
   const [closedGroups, toggleGroup] = useClosedGroups();
   const [creatingIssue, setCreatingIssue] = useState(false);
   const openCreateIssue = useCallback(() => setCreatingIssue(true), []);
-  useBareKeyShortcut('c', openCreateIssue);
+  useTeamShortcut('team-new-issue', openCreateIssue);
+  useTeamGlobalShortcuts(spaceId);
+  const newIssueKey = useAppShortcutDisplay('team-new-issue');
   useInboxBanner();
   useCommentDraftCleanup();
   const isMac = window.electronAPI?.platform === 'darwin';
@@ -361,10 +363,10 @@ export function TeamLayout() {
 
             {/* 顺序和行距跟 Solo 侧栏逐行对上：切换器下 14px →「新建」「搜索」，收件箱紧随其后，切模式时导航不跳 */}
             <div className="shrink-0 space-y-0.5 px-3 pb-0.5 pt-1">
-              <button type="button" className={NAV_ROW_CLASS} onClick={openCreateIssue} aria-keyshortcuts="C">
+              <button type="button" className={NAV_ROW_CLASS} onClick={openCreateIssue} aria-keyshortcuts={newIssueKey || undefined}>
                 <SquarePen size={15} strokeWidth={1.8} className="shrink-0" />
                 <span className="min-w-0 flex-1 truncate text-left">{t('search.commands.newIssue')}</span>
-                <SessionOrdinalBadgeKbd label="C" />
+                {newIssueKey && <SessionOrdinalBadgeKbd label={newIssueKey} />}
               </button>
               <TeamSearch
                 spaceId={spaceId}

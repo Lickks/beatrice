@@ -13,6 +13,7 @@
  * 页面右边还停靠着别的栏（任务页「问员工」）时传 `windowInset={false}`：标题行右缘不在窗口按钮底下，不用给它让位。
  * `asideResizeKey` 给了，常驻的属性栏左缘可拖宽（照 Multica 任务详情 260~420，正文至少留一半），宽度按这个键记在本机，双击拖柄回到默认；
  * 没拖过（或双击还原）时仍按页面宽度 320 / 收窄。`overlay` 浮在正文滚动区上（不随正文滚动，如查找条、讨论小地图），`scrollRef` 拿到正文滚动区。
+ * 有属性栏时 Ctrl/⌘/ 开关它（同「属性」开关）。
  */
 import { PanelRight, type LucideIcon } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
@@ -21,6 +22,8 @@ import { useTranslation } from 'react-i18next';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useHorizontalResize } from '@/hooks/useHorizontalResize';
 import { cn } from '@/lib/utils';
+
+import { useTeamShortcut } from '../useTeamShortcut';
 
 const ASIDE_WIDE_PAGE = 1000;
 const ASIDE_MIN_PAGE = 760;
@@ -98,18 +101,21 @@ export function TeamPage({
   });
   const fits = Boolean(aside) && pageWidth >= asideMinPage;
   const docked = fits && !hidden;
-  const showToggle = Boolean(aside) && (!fits || Boolean(asideCollapseKey));
+  // 用 Ctrl/⌘/ 收起的（没有 asideCollapseKey 的页面）也给开关，好点回来
+  const showToggle = Boolean(aside) && (!fits || Boolean(asideCollapseKey) || hidden);
   const toggleAside = () => {
     if (!fits) return setAsideOpen((v) => !v);
     setHidden((v) => {
       try {
-        localStorage.setItem(asideCollapseKey!, v ? '0' : '1');
+        if (asideCollapseKey) localStorage.setItem(asideCollapseKey, v ? '0' : '1');
       } catch {
         /* 存不了就只在本次生效 */
       }
       return !v;
     });
   };
+  // Ctrl/⌘/ 开关右侧栏（照 Multica toggleRightSidebar，可在「应用设置 → 键盘快捷键」改）
+  useTeamShortcut('team-toggle-right-sidebar', aside ? toggleAside : null);
   useEffect(() => {
     if (!asideOpenRequest) return;
     if (!fits) return setAsideOpen(true);

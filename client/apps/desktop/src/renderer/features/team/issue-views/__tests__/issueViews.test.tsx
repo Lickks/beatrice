@@ -1342,7 +1342,7 @@ describe('IssuesView list groups and empty state', () => {
     expect(screen.queryByRole('textbox', { name: 'filter.search' })).toBeNull();
     // 没人工作、也没失败：还是那个置灰的「数字员工工作中 0」
     expect(screen.getByRole('button', { name: /filter\.workingHint/ }).textContent).toBe('filter.workingIdle');
-    fireEvent.keyDown(document.body, { key: '/' });
+    fireEvent.keyDown(document.body, { key: '/', code: 'Slash' });
     const input = await screen.findByRole('textbox', { name: 'filter.search' });
     fireEvent.change(input, { target: { value: 'abc' } });
     fireEvent.keyDown(input, { key: 'Escape' });

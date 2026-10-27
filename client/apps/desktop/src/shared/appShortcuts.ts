@@ -28,9 +28,10 @@ export interface AppShortcutCombo {
 /**
  * 冲突检测域: app 与一切重叠; workdir-doc 与 browser / composer 也重叠, 因为
  * 文件预览可同屏挂载右侧浏览器和 chat rail, 且在 window capture 阶段消费快捷键。
- * 仅用于改绑冲突判定, 不做展示分组。
+ * team 只在 Team 模式的页面里生效, 只和 app、team 重叠。
+ * 仅用于改绑冲突判定, 不做展示分组 (展示分组看 group)。
  */
-export type AppShortcutScope = 'app' | 'workdir-doc' | 'browser' | 'composer';
+export type AppShortcutScope = 'app' | 'workdir-doc' | 'browser' | 'composer' | 'team';
 
 export const APP_SHORTCUT_IDS = [
   'toggle-sidebar',
@@ -60,6 +61,28 @@ export const APP_SHORTCUT_IDS = [
   'switch-session-7',
   'switch-session-8',
   'switch-session-9',
+  'team-search',
+  'team-new-issue',
+  'team-toggle-chat',
+  'team-toggle-right-sidebar',
+  'team-go-back',
+  'team-go-forward',
+  'team-search-issues',
+  'team-archive-inbox',
+  'team-inbox-prev',
+  'team-inbox-next',
+  'team-go-inbox',
+  'team-go-my-issues',
+  'team-go-chat',
+  'team-go-goals',
+  'team-go-issues',
+  'team-go-projects',
+  'team-go-autopilots',
+  'team-go-employees',
+  'team-go-squads',
+  'team-go-skills',
+  'team-go-usage',
+  'team-go-settings',
 ] as const;
 
 export type AppShortcutId = (typeof APP_SHORTCUT_IDS)[number];
@@ -97,7 +120,9 @@ export interface AppShortcutDefinition {
    * registry 之外体系的用户键位 (yieldToCombos) 撞键时, 默认组合被压制
    * (该槽位等效无绑定), 写入侧 findAppShortcutConflict 也不把它算作占用。
    * 只用于「批量占键的次要便捷槽位」(switch-session-*): 它们隐藏在设置页
-   * 之外, 用户看不到也解不开, 不让位就会一次按键双动作。save-file / ⌘, 等
+   * 之外, 用户看不到也解不开, 不让位就会一次按键双动作; 以及后加的 Team 快捷键
+   * (team-*): 升级前用户可能已把别的快捷键改绑到 ⌘J / ⌘K 等, 让位后旧绑定照旧、
+   * Team 那条在设置页显示「未设置」, 想要再自己绑。save-file / ⌘, 等
    * 惯例键虽也 hiddenInSettings 但**不得**设本字段 —— 否则用户把别的键改绑
    * 到 ⌘S 会被放行并静默丢失保存快捷键。
    */
@@ -111,6 +136,14 @@ export interface AppShortcutDefinition {
   menuBacked?: boolean;
   /** 缺省 = 全平台可用。 */
   platforms?: ReadonlyArray<'darwin' | 'win32' | 'linux'>;
+  /** 设置页分组: 缺省在「通用」卡片, 'team' 单独一张「Team」卡片。 */
+  group?: 'team';
+  /**
+   * true = 焦点在输入框里、或有弹窗 / 菜单开着时不触发 (消费端负责让路, Team 见
+   * useTeamShortcut), 所以也允许绑不带修饰键的单键 (照 Multica allowInEditable=false
+   * 的动作: C 新建任务、E 归档)。
+   */
+  allowBareKey?: boolean;
   /**
    * 平台默认组合, 支持多默认 (如 reload = mod+R 与 F5)。用户 override 时以
    * 单个 combo 整体替换整个默认列表。
@@ -136,6 +169,27 @@ function modCombo(code: string, platform: string, extra: ComboModifiers = {}): A
     ? combo(code, { ...extra, meta: true })
     : combo(code, { ...extra, ctrl: true });
 }
+
+const none = (): AppShortcutCombo[] => [];
+const TEAM_GO_PAGES = [
+  'inbox', 'my-issues', 'chat', 'goals', 'issues', 'projects', 'autopilots', 'employees', 'squads', 'skills', 'usage',
+  'settings',
+] as const;
+
+/** [id, 默认组合, allowBareKey]。各页跳转默认不绑键 (照 Multica go*), 用户自己设。 */
+const TEAM_SHORTCUTS: ReadonlyArray<[AppShortcutId, (platform: string) => AppShortcutCombo[], boolean]> = [
+  ['team-search', (p) => [modCombo('KeyK', p)], false],
+  ['team-new-issue', () => [combo('KeyC')], true],
+  ['team-toggle-chat', (p) => [modCombo('KeyJ', p)], false],
+  ['team-toggle-right-sidebar', (p) => [modCombo('Slash', p)], true],
+  ['team-go-back', (p) => [modCombo('BracketLeft', p)], true],
+  ['team-go-forward', (p) => [modCombo('BracketRight', p)], true],
+  ['team-search-issues', () => [combo('Slash')], true],
+  ['team-archive-inbox', () => [combo('KeyE')], true],
+  ['team-inbox-prev', () => [combo('ArrowUp')], true],
+  ['team-inbox-next', () => [combo('ArrowDown')], true],
+  ...TEAM_GO_PAGES.map((page): [AppShortcutId, () => AppShortcutCombo[], boolean] => [`team-go-${page}`, none, true]),
+];
 
 // 数组顺序即设置页展示顺序: 高频动作在前 (新对话 → 侧边栏 → 权限模式 →
 // 命令行 → 查找 → 缩放 → 浏览器)。hiddenInSettings 项不展示但仍正常生效。
@@ -334,6 +388,21 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
       hiddenInSettings: true,
       yieldsToUserBindings: true,
       getDefaultCombos: (platform) => [modCombo(`Digit${index + 1}`, platform)],
+    }),
+  ),
+  // Team 模式 (照 Multica packages/core/shortcuts/definitions.ts): 只在 Team 页面里生效;
+  // Solo 侧栏的 C / Ctrl+K 不走这张表, 改这里不影响 Solo。
+  ...TEAM_SHORTCUTS.map(
+    ([id, defaults, allowBareKey]): AppShortcutDefinition => ({
+      id,
+      scope: 'team',
+      group: 'team',
+      labelKey: `settings.shortcuts.items.${id}.label`,
+      descriptionKey: `settings.shortcuts.items.${id}.description`,
+      rebindable: true,
+      allowBareKey,
+      yieldsToUserBindings: true,
+      getDefaultCombos: defaults,
     }),
   ),
 ];
@@ -726,10 +795,15 @@ const SHIFT_ONLY_ALLOWED_CODES = /^(Tab|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|H
 
 /**
  * 裸键限制: 无修饰键仅允许 F1-F24; 仅 Shift 时只允许非打印键 (如 Shift+Tab);
- * 含 meta/ctrl/alt 任意一个即合法。
+ * 含 meta/ctrl/alt 任意一个即合法。allowBareKey 的条目 (输入框里不触发) 单键、
+ * Shift+键也行, 只是不能占 Tab / Enter / Esc / 空格 / 退格 (焦点切换和按钮激活要用)。
  */
-export function isAppShortcutComboBindable(comboValue: AppShortcutCombo): boolean {
+export function isAppShortcutComboBindable(
+  comboValue: AppShortcutCombo,
+  def?: Pick<AppShortcutDefinition, 'allowBareKey'>,
+): boolean {
   if (comboValue.meta || comboValue.ctrl || comboValue.alt) return true;
+  if (def?.allowBareKey) return !/^(Tab|Enter|NumpadEnter|Escape|Space|Backspace)$/.test(comboValue.code);
   if (comboValue.shift) return SHIFT_ONLY_ALLOWED_CODES.test(comboValue.code);
   return /^F([1-9]|1[0-9]|2[0-4])$/.test(comboValue.code);
 }

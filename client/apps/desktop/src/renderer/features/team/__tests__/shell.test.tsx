@@ -370,7 +370,7 @@ describe('TeamLayout', () => {
     fireEvent.click(screen.getByRole('button', { name: 'contentHeader.toggleSidebar' }));
     expect(nav()).toBeTruthy();
 
-    fireEvent.keyDown(window, { key: 'c' });
+    fireEvent.keyDown(window, { key: 'c', code: 'KeyC' });
     expect(await screen.findByRole('dialog', { name: 'create-issue' })).toBeTruthy();
 
     const work = screen.getByRole('button', { name: 'nav.groups.work' });

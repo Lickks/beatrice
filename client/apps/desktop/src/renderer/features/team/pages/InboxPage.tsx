@@ -25,6 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
+import { matchesKeyboardEvent } from '../../../../shared/appShortcuts';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import {
@@ -38,6 +39,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { getAppShortcutCombos } from '@/lib/appShortcutStore';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -66,6 +68,7 @@ import { StatusIcon } from '../issues/icons';
 import { useStatusLabel } from '../issues/pickers';
 import type { StatusCategory } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { useTeamShortcut } from '../useTeamShortcut';
 
 type T = (key: string, opts?: Record<string, unknown>) => string;
 /** 状态 key → 状态库里的显示名（和任务详情、我的任务同一个叫法） */
@@ -716,12 +719,16 @@ function InboxBody() {
     },
   };
 
+  // 选中的这条按 E 归档（已归档里是恢复，照 Multica archiveInboxItem）；焦点在输入框、有弹层时不抢
+  useTeamShortcut('team-archive-inbox', selected ? () => actions.onToggleArchive(selected) : null);
+
+  /** 列表里上下选（默认 ↑ ↓，「应用设置 → 键盘快捷键」可改） */
   const onListKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-    if (visible.length === 0) return;
+    const matches = (id: 'team-inbox-prev' | 'team-inbox-next') => getAppShortcutCombos(id).some((c) => matchesKeyboardEvent(e, c));
+    const step = matches('team-inbox-next') ? 1 : matches('team-inbox-prev') ? -1 : 0;
+    if (!step || visible.length === 0) return;
     e.preventDefault();
     const cur = visible.findIndex((i) => groupKey(i) === selectedKey);
-    const step = e.key === 'ArrowDown' ? 1 : -1;
     const next = cur < 0 ? (step === 1 ? 0 : visible.length - 1) : Math.min(Math.max(cur + step, 0), visible.length - 1);
     if (next !== cur) select(visible[next]);
   };

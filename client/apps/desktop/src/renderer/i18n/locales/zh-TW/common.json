@@ -3321,6 +3321,9 @@
       }
     },
     "shortcuts": {
+      "groups": {
+        "team": "團隊"
+      },
       "title": "鍵盤快捷鍵",
       "resetAll": "恢復全部預設",
       "reset": "恢復預設",
@@ -3443,6 +3446,94 @@
         "switch-session-9": {
           "label": "切換到第 9 個任務",
           "description": "跳轉到側邊欄第 9 個可見任務"
+        },
+        "team-search": {
+          "label": "搜尋",
+          "description": "開啟團隊空間的命令面板，搜尋任務、專案和頁面"
+        },
+        "team-new-issue": {
+          "label": "新增任務",
+          "description": "開啟新增任務視窗"
+        },
+        "team-toggle-chat": {
+          "label": "開啟或關閉對話",
+          "description": "任務詳情裡開關「問員工」，其他頁面進出「對話」"
+        },
+        "team-toggle-right-sidebar": {
+          "label": "開啟或關閉右側欄",
+          "description": "任務、專案等詳情頁的屬性欄"
+        },
+        "team-go-back": {
+          "label": "上一頁",
+          "description": "回到上一個頁面"
+        },
+        "team-go-forward": {
+          "label": "下一頁",
+          "description": "回到上一頁之前的頁面"
+        },
+        "team-search-issues": {
+          "label": "搜尋任務",
+          "description": "任務列表裡開啟搜尋框"
+        },
+        "team-archive-inbox": {
+          "label": "歸檔通知",
+          "description": "歸檔收件匣裡選取的通知（在「已歸檔」裡是復原）"
+        },
+        "team-inbox-prev": {
+          "label": "收件匣上一則",
+          "description": "收件匣列表裡選上一則"
+        },
+        "team-inbox-next": {
+          "label": "收件匣下一則",
+          "description": "收件匣列表裡選下一則"
+        },
+        "team-go-inbox": {
+          "label": "前往收件匣",
+          "description": "跳到團隊空間的「收件匣」頁，預設不綁鍵"
+        },
+        "team-go-my-issues": {
+          "label": "前往我的任務",
+          "description": "跳到團隊空間的「我的任務」頁，預設不綁鍵"
+        },
+        "team-go-chat": {
+          "label": "前往對話",
+          "description": "跳到團隊空間的「對話」頁，預設不綁鍵"
+        },
+        "team-go-goals": {
+          "label": "前往目標",
+          "description": "跳到團隊空間的「目標」頁，預設不綁鍵"
+        },
+        "team-go-issues": {
+          "label": "前往任務",
+          "description": "跳到團隊空間的「任務」頁，預設不綁鍵"
+        },
+        "team-go-projects": {
+          "label": "前往專案",
+          "description": "跳到團隊空間的「專案」頁，預設不綁鍵"
+        },
+        "team-go-autopilots": {
+          "label": "前往自動化",
+          "description": "跳到團隊空間的「自動化」頁，預設不綁鍵"
+        },
+        "team-go-employees": {
+          "label": "前往數位員工",
+          "description": "跳到團隊空間的「數位員工」頁，預設不綁鍵"
+        },
+        "team-go-squads": {
+          "label": "前往小隊",
+          "description": "跳到團隊空間的「小隊」頁，預設不綁鍵"
+        },
+        "team-go-skills": {
+          "label": "前往 Skills",
+          "description": "跳到團隊空間的「Skills」頁，預設不綁鍵"
+        },
+        "team-go-usage": {
+          "label": "前往用量",
+          "description": "跳到團隊空間的「用量」頁，預設不綁鍵"
+        },
+        "team-go-settings": {
+          "label": "前往設定",
+          "description": "跳到團隊空間的「設定」頁，預設不綁鍵"
         }
       },
       "none": "未設定",

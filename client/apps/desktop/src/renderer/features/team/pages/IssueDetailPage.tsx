@@ -336,8 +336,10 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
       }
       actions={
         <>
+          {/* Ctrl/⌘J（team-toggle-chat）点的就是它 */}
           <button
             type="button"
+            data-team-ask-employee
             aria-pressed={chatOpen}
             title={t('detail.askEmployeeHint')}
             className={cn(

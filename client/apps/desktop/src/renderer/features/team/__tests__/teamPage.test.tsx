@@ -41,6 +41,18 @@ describe('TeamPage 属性栏', () => {
     expect(screen.queryByRole('button', { name: 'settings.properties' })).toBeNull();
   });
 
+  it('Ctrl+/ 开关属性栏：宽页面收起后出「属性」开关，再按回来；输入框里不触发', () => {
+    observeWidth(1400);
+    render(<TeamPage title="t" aside={<div>props</div>}><input aria-label="box" /></TeamPage>);
+    fireEvent.keyDown(screen.getByLabelText('box'), { key: '/', code: 'Slash', ctrlKey: true });
+    expect(screen.getByText('props')).toBeTruthy();
+    fireEvent.keyDown(window, { key: '/', code: 'Slash', ctrlKey: true });
+    expect(screen.queryByText('props')).toBeNull();
+    expect(screen.getByRole('button', { name: 'settings.properties' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: '/', code: 'Slash', ctrlKey: true });
+    expect(screen.getByText('props')).toBeTruthy();
+  });
+
   it('窄页面收起属性栏，点开关才浮出来，正文盖遮罩，点遮罩收回', () => {
     observeWidth(700);
     render(<TeamPage title="t" aside={<div>props</div>}>body</TeamPage>);

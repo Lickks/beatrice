@@ -3306,6 +3306,9 @@
       }
     },
     "shortcuts": {
+      "groups": {
+        "team": "团队"
+      },
       "title": "键盘快捷键",
       "resetAll": "恢复全部默认",
       "reset": "恢复默认",
@@ -3428,6 +3431,94 @@
         "switch-session-9": {
           "label": "切换到第 9 个任务",
           "description": "跳转到侧边栏第 9 个可见任务"
+        },
+        "team-search": {
+          "label": "搜索",
+          "description": "打开团队空间的命令面板，搜任务、项目和页面"
+        },
+        "team-new-issue": {
+          "label": "新建任务",
+          "description": "打开新建任务窗口"
+        },
+        "team-toggle-chat": {
+          "label": "打开或关闭对话",
+          "description": "任务详情里开关「问员工」，其他页面进出「对话」"
+        },
+        "team-toggle-right-sidebar": {
+          "label": "打开或关闭右侧栏",
+          "description": "任务、项目等详情页的属性栏"
+        },
+        "team-go-back": {
+          "label": "后退",
+          "description": "回到上一个页面"
+        },
+        "team-go-forward": {
+          "label": "前进",
+          "description": "回到后退前的页面"
+        },
+        "team-search-issues": {
+          "label": "搜索任务",
+          "description": "任务列表里打开搜索框"
+        },
+        "team-archive-inbox": {
+          "label": "归档通知",
+          "description": "归档收件箱里选中的通知（在「已归档」里是恢复）"
+        },
+        "team-inbox-prev": {
+          "label": "收件箱上一条",
+          "description": "收件箱列表里选上一条"
+        },
+        "team-inbox-next": {
+          "label": "收件箱下一条",
+          "description": "收件箱列表里选下一条"
+        },
+        "team-go-inbox": {
+          "label": "前往收件箱",
+          "description": "跳到团队空间的「收件箱」页，默认不绑键"
+        },
+        "team-go-my-issues": {
+          "label": "前往我的任务",
+          "description": "跳到团队空间的「我的任务」页，默认不绑键"
+        },
+        "team-go-chat": {
+          "label": "前往对话",
+          "description": "跳到团队空间的「对话」页，默认不绑键"
+        },
+        "team-go-goals": {
+          "label": "前往目标",
+          "description": "跳到团队空间的「目标」页，默认不绑键"
+        },
+        "team-go-issues": {
+          "label": "前往任务",
+          "description": "跳到团队空间的「任务」页，默认不绑键"
+        },
+        "team-go-projects": {
+          "label": "前往项目",
+          "description": "跳到团队空间的「项目」页，默认不绑键"
+        },
+        "team-go-autopilots": {
+          "label": "前往自动化",
+          "description": "跳到团队空间的「自动化」页，默认不绑键"
+        },
+        "team-go-employees": {
+          "label": "前往数字员工",
+          "description": "跳到团队空间的「数字员工」页，默认不绑键"
+        },
+        "team-go-squads": {
+          "label": "前往小队",
+          "description": "跳到团队空间的「小队」页，默认不绑键"
+        },
+        "team-go-skills": {
+          "label": "前往 Skills",
+          "description": "跳到团队空间的「Skills」页，默认不绑键"
+        },
+        "team-go-usage": {
+          "label": "前往用量",
+          "description": "跳到团队空间的「用量」页，默认不绑键"
+        },
+        "team-go-settings": {
+          "label": "前往设置",
+          "description": "跳到团队空间的「设置」页，默认不绑键"
         }
       },
       "none": "未设置",

@@ -12,6 +12,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { SessionOrdinalBadgeKbd } from '@/features/cc-agent/sidebar/sessionOrdinalBadges';
+import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { useTheme, type Theme } from '@/hooks/useTheme';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -26,6 +27,7 @@ import { teamPath } from '../nav';
 import { NAV_ROW_CLASS, UnreadBadge } from '../NavBits';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 import { useSpaceActors } from '../projects/model';
+import { useTeamShortcut } from '../useTeamShortcut';
 import type { TeamSpace } from '../useTeamSpaces';
 import { recentIssues, type RecentIssue } from './recentIssues';
 
@@ -155,18 +157,9 @@ export function TeamSearch({
   const [results, setResults] = useState<{ query: string } & SearchResult>({ query: '', issues: [], projects: [] });
   const [active, setActive] = useState(0);
   const [creating, setCreating] = useState<'issue' | 'project' | null>(null);
-  const isMac = window.electronAPI?.platform === 'darwin';
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setOpen((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  useTeamShortcut('team-search', () => setOpen((v) => !v));
+  const searchKey = useAppShortcutDisplay('team-search');
 
   useEffect(() => {
     const q = query.trim();
@@ -291,7 +284,7 @@ export function TeamSearch({
           <button type="button" className={NAV_ROW_CLASS}>
             <Search size={15} strokeWidth={1.8} className="shrink-0" />
             <span className="min-w-0 flex-1 truncate text-left">{t('search.trigger')}</span>
-            <SessionOrdinalBadgeKbd label={isMac ? '⌘K' : 'Ctrl+K'} />
+            {searchKey && <SessionOrdinalBadgeKbd label={searchKey} />}
           </button>
         </Dialog.Trigger>
         <Dialog.Portal>

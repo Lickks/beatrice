@@ -3297,6 +3297,9 @@
       }
     },
     "shortcuts": {
+      "groups": {
+        "team": "チーム"
+      },
       "title": "キーボードショートカット",
       "resetAll": "すべてデフォルトに戻す",
       "reset": "デフォルトに戻す",
@@ -3419,6 +3422,94 @@
         "switch-session-9": {
           "label": "9番目のセッションに移動",
           "description": "サイドバーに表示されている9番目のセッションに移動します"
+        },
+        "team-search": {
+          "label": "検索",
+          "description": "チームスペースのコマンドパレットを開き、Issue・プロジェクト・ページを探します"
+        },
+        "team-new-issue": {
+          "label": "新しい Issue",
+          "description": "Issue 作成ダイアログを開きます"
+        },
+        "team-toggle-chat": {
+          "label": "チャットを切り替え",
+          "description": "Issue 詳細では「社員に聞く」を開閉し、それ以外ではチャットを出入りします"
+        },
+        "team-toggle-right-sidebar": {
+          "label": "右サイドバーを切り替え",
+          "description": "Issue・プロジェクトなど詳細ページのプロパティ欄"
+        },
+        "team-go-back": {
+          "label": "戻る",
+          "description": "前のページに戻ります"
+        },
+        "team-go-forward": {
+          "label": "進む",
+          "description": "戻る前のページに進みます"
+        },
+        "team-search-issues": {
+          "label": "Issue を検索",
+          "description": "Issue 一覧の検索欄を開きます"
+        },
+        "team-archive-inbox": {
+          "label": "通知をアーカイブ",
+          "description": "受信箱で選択中の通知をアーカイブします（アーカイブ済みでは元に戻します）"
+        },
+        "team-inbox-prev": {
+          "label": "前の通知",
+          "description": "受信箱の一覧で前の項目を選びます"
+        },
+        "team-inbox-next": {
+          "label": "次の通知",
+          "description": "受信箱の一覧で次の項目を選びます"
+        },
+        "team-go-inbox": {
+          "label": "受信箱へ移動",
+          "description": "チームスペースの「受信箱」に移動します（既定では未設定）"
+        },
+        "team-go-my-issues": {
+          "label": "自分の Issueへ移動",
+          "description": "チームスペースの「自分の Issue」に移動します（既定では未設定）"
+        },
+        "team-go-chat": {
+          "label": "チャットへ移動",
+          "description": "チームスペースの「チャット」に移動します（既定では未設定）"
+        },
+        "team-go-goals": {
+          "label": "目標へ移動",
+          "description": "チームスペースの「目標」に移動します（既定では未設定）"
+        },
+        "team-go-issues": {
+          "label": "Issueへ移動",
+          "description": "チームスペースの「Issue」に移動します（既定では未設定）"
+        },
+        "team-go-projects": {
+          "label": "プロジェクトへ移動",
+          "description": "チームスペースの「プロジェクト」に移動します（既定では未設定）"
+        },
+        "team-go-autopilots": {
+          "label": "自動化へ移動",
+          "description": "チームスペースの「自動化」に移動します（既定では未設定）"
+        },
+        "team-go-employees": {
+          "label": "デジタル社員へ移動",
+          "description": "チームスペースの「デジタル社員」に移動します（既定では未設定）"
+        },
+        "team-go-squads": {
+          "label": "スクワッドへ移動",
+          "description": "チームスペースの「スクワッド」に移動します（既定では未設定）"
+        },
+        "team-go-skills": {
+          "label": "スキルへ移動",
+          "description": "チームスペースの「スキル」に移動します（既定では未設定）"
+        },
+        "team-go-usage": {
+          "label": "使用量へ移動",
+          "description": "チームスペースの「使用量」に移動します（既定では未設定）"
+        },
+        "team-go-settings": {
+          "label": "設定へ移動",
+          "description": "チームスペースの「設定」に移動します（既定では未設定）"
         }
       },
       "none": "未設定",

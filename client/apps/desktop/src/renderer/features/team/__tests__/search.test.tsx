@@ -46,7 +46,7 @@ afterEach(cleanup);
 const open = async () => {
   render(<MemoryRouter><TeamSearch spaceId="s1" pages={PAGES} /></MemoryRouter>);
   act(() => {
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
   });
   return screen.findByRole('combobox');
 };
@@ -87,7 +87,7 @@ describe('TeamSearch', () => {
     fireEvent.change(input, { target: { value: 'sett' } });
     fireEvent.click(await screen.findByText('nav.settings'));
     expect(nav).toHaveBeenCalledWith('/team/s1/settings');
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
     fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'dark' } });
     fireEvent.click(await screen.findByText('search.commands.dark'));
     expect(theme.setTheme).toHaveBeenCalledWith('dark');

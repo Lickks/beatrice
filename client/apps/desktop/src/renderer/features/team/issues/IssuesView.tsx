@@ -55,6 +55,7 @@ import {
   type ViewMode,
 } from '../issue-views/viewConfig';
 import { teamPath } from '../nav';
+import { useTeamShortcut } from '../useTeamShortcut';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { ColumnHandoff } from '../workflows/ColumnHandoff';
 import { ProjectWorkflowMenu } from '../workflows/ProjectWorkflowMenu';
@@ -131,24 +132,6 @@ function ViewMenu({
       </DropdownMenuContent>
     </DropdownMenu>
   );
-}
-
-/** 不在输入框里时按 / 打开搜索（照 Multica）；有弹窗 / 浮层开着时不抢 */
-function useSlashToSearch(open: () => void) {
-  const ref = useRef(open);
-  ref.current = open;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-      const el = e.target as HTMLElement | null;
-      if (el?.closest?.('input,textarea,select,[contenteditable="true"],[contenteditable=""]')) return;
-      if (document.querySelector('[role="dialog"],[role="alertdialog"],[data-radix-popper-content-wrapper]')) return;
-      e.preventDefault();
-      ref.current();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, []);
 }
 
 /**
@@ -258,7 +241,8 @@ export function IssuesView({
   const [search, setSearch] = useState('');
   /** 搜索平时只是个放大镜，点开（或按 /）原地展开成输入框；有搜索词时一直展开 */
   const [searchOpen, setSearchOpen] = useState(false);
-  useSlashToSearch(() => setSearchOpen(true));
+  // 不在输入框里时按 /（「应用设置 → 键盘快捷键」可改）；有弹窗 / 浮层开着时不抢
+  useTeamShortcut('team-search-issues', () => setSearchOpen(true));
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const compact = useCompactToolbar(toolbarRef);
   const [q, setQ] = useState('');

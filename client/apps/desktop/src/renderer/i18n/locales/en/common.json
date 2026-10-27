@@ -3307,6 +3307,9 @@
       }
     },
     "shortcuts": {
+      "groups": {
+        "team": "Team"
+      },
       "title": "Keyboard Shortcuts",
       "resetAll": "Reset all to defaults",
       "reset": "Reset to default",
@@ -3429,6 +3432,94 @@
         "switch-session-9": {
           "label": "Go to session 9",
           "description": "Jump to the 9th visible session in the sidebar"
+        },
+        "team-search": {
+          "label": "Search",
+          "description": "Open the team space command palette to find issues, projects and pages"
+        },
+        "team-new-issue": {
+          "label": "New issue",
+          "description": "Open the new issue dialog"
+        },
+        "team-toggle-chat": {
+          "label": "Toggle chat",
+          "description": "On an issue, open or close “Ask employee”; elsewhere go to or leave Chat"
+        },
+        "team-toggle-right-sidebar": {
+          "label": "Toggle right sidebar",
+          "description": "The properties panel on issue, project and other detail pages"
+        },
+        "team-go-back": {
+          "label": "Go back",
+          "description": "Return to the previous page"
+        },
+        "team-go-forward": {
+          "label": "Go forward",
+          "description": "Go to the page you went back from"
+        },
+        "team-search-issues": {
+          "label": "Search issues",
+          "description": "Open the search box on the issue list"
+        },
+        "team-archive-inbox": {
+          "label": "Archive notification",
+          "description": "Archive the selected inbox notification (restore it in Archived)"
+        },
+        "team-inbox-prev": {
+          "label": "Previous notification",
+          "description": "Select the previous item in the inbox list"
+        },
+        "team-inbox-next": {
+          "label": "Next notification",
+          "description": "Select the next item in the inbox list"
+        },
+        "team-go-inbox": {
+          "label": "Go to Inbox",
+          "description": "Jump to Inbox in the team space; unbound by default"
+        },
+        "team-go-my-issues": {
+          "label": "Go to My issues",
+          "description": "Jump to My issues in the team space; unbound by default"
+        },
+        "team-go-chat": {
+          "label": "Go to Chat",
+          "description": "Jump to Chat in the team space; unbound by default"
+        },
+        "team-go-goals": {
+          "label": "Go to Goals",
+          "description": "Jump to Goals in the team space; unbound by default"
+        },
+        "team-go-issues": {
+          "label": "Go to Issues",
+          "description": "Jump to Issues in the team space; unbound by default"
+        },
+        "team-go-projects": {
+          "label": "Go to Projects",
+          "description": "Jump to Projects in the team space; unbound by default"
+        },
+        "team-go-autopilots": {
+          "label": "Go to Autopilots",
+          "description": "Jump to Autopilots in the team space; unbound by default"
+        },
+        "team-go-employees": {
+          "label": "Go to Digital employees",
+          "description": "Jump to Digital employees in the team space; unbound by default"
+        },
+        "team-go-squads": {
+          "label": "Go to Squads",
+          "description": "Jump to Squads in the team space; unbound by default"
+        },
+        "team-go-skills": {
+          "label": "Go to Skills",
+          "description": "Jump to Skills in the team space; unbound by default"
+        },
+        "team-go-usage": {
+          "label": "Go to Usage",
+          "description": "Jump to Usage in the team space; unbound by default"
+        },
+        "team-go-settings": {
+          "label": "Go to Settings",
+          "description": "Jump to Settings in the team space; unbound by default"
         }
       },
       "none": "Not set",
