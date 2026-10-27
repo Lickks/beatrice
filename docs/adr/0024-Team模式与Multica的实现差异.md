@@ -83,6 +83,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
 19. **Skills**：停用工位自带的 skill 和 Multica 一致（Claude 写 `skillOverrides` 加两条 `Skill(...)` 拒绝规则，Codex 写 `skills.config enabled=false`）。Multica 另对插件 skill 按插件 key 加拒绝规则，我们可停用的 skill 只来自用户级 skills 目录，没有插件 skill。
 20. **自动化**：
     - 投递记录就是自动化运行表里 `source='webhook'` 的行（Multica 单独一张投递表、由后台 worker 派发）；重放接口不按 `Idempotency-Key` 去重。
+      投递详情照 Multica 存签名结果、挑出来的请求头（签名头只记有没有）、原始请求体、回给发送方的响应码和响应体、收到次数，单条详情走 `GET /autopilots/{id}/runs/{run_id}`（Multica `/deliveries/{id}`）。没有 Multica 的「分发尝试次数」「下次分发时间」「去重来源」：我们收到就同步派发，去重键只认 `Idempotency-Key` / `X-GitHub-Delivery`。
     - 同一触发器每分钟派发超过 60 次直接回 429（Multica 先收下投递、推迟派发）。限流计数在进程内：Multica 配了 Redis 才跨实例共享，控制面单进程、不带 Redis。
     - 规则版本记在动态里（Multica 单独一张表），只给详情页列最近 20 条、带改动字段；不给运行记 `rule_version_id`、不做责任人归属。
 21. **事件唤醒**：事件名（`task.*`）、任务 metadata 键值与 `issue.metadata_changed`、头部 chip 含 `child_done` 系统规则都和 Multica 一致。剩下的差别：

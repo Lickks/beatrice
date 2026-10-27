@@ -934,6 +934,19 @@ class TeamAutopilotRun(ControlBase):
     failure_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
     #: 重放出来的投递指向原投递（Multica webhook_delivery.replayed_from_delivery_id）
     replayed_from_id: Mapped[str | None] = _id(nullable=True)
+    #: 以下是 Webhook 投递详情（照 Multica webhook_delivery），只有 source='webhook' 的行有：
+    #: 签名结果 not_required / valid / invalid / missing（重放的记 not_required）
+    signature_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    #: 挑出来的几个请求头；签名头只记有没有、不记值（Multica selectedHeadersJSON）
+    selected_headers_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+    #: 原始请求体（上限 256 KiB）
+    raw_body: Mapped[str | None] = mapped_column(_LONG_TEXT, nullable=True)
+    #: 回给发送方的响应码和响应体；重放的没有
+    response_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    response_body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: 收到几次：同一去重键再来一次 +1，同时刷新最近一次收到的时间
+    attempt_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_received_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     triggered_at: Mapped[str] = mapped_column(TS, nullable=False)
     completed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)

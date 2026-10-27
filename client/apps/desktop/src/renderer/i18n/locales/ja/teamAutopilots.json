@@ -380,5 +380,38 @@
     "deleteTitle_other": "{{count}} 件の自動化を削除しますか？",
     "deleteDescription": "自動化一覧から削除され、今後は実行されません。作成済みの Issue は Issue 一覧に残ります。",
     "deleted_other": "{{count}} 件の自動化を削除しました"
+  },
+  "delivery": {
+    "title": "配信",
+    "open": "配信の詳細 {{event}}",
+    "receivedAt": "受信",
+    "lastReceivedAt": "最終受信",
+    "attemptCount": "試行回数",
+    "responseStatus": "レスポンス",
+    "dedupeKey": "重複排除キー",
+    "replayedFrom": "再実行元",
+    "error": "エラー",
+    "rawBody": "生の本文",
+    "headers": "ヘッダー",
+    "responseBody": "レスポンス本文",
+    "noBody": "この配信は受信時にリクエスト内容を保存していません。",
+    "payload": "Webhook イベント:",
+    "copy": "コピー",
+    "copied": "コピーしました",
+    "copiedShort": "コピーしました",
+    "copyFailed": "コピーできませんでした",
+    "truncated": "[切り詰め — 全体を取得するにはコピーをクリック]",
+    "attempts": "{{count}} 回の試行",
+    "replayBadge": "再実行",
+    "signature": {
+      "not_required": "署名なし",
+      "valid": "署名は有効",
+      "invalid": "署名が無効",
+      "missing": "署名がありません"
+    },
+    "replayBlocked": {
+      "rejected": "拒否された配信は再実行できません",
+      "queued": "まだキュー待ちです。処理が落ち着いてから再実行してください"
+    }
   }
 }

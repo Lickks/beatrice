@@ -593,6 +593,45 @@ describe('AutopilotDetailPage deliveries', () => {
   });
 });
 
+describe('AutopilotDetailPage delivery detail', () => {
+  it('opens a delivery with its raw body, kept headers and response, and previews the payload in run history', async () => {
+    const hook = trigger({ id: 'tr2', kind: 'webhook', cron_expression: null, timezone: null, has_webhook_token: true,
+      webhook_token_hint: 'WXYZ' });
+    const envelope = { event: 'push', eventPayload: { ref: 'main' }, request: { receivedAt: '2026-10-24T00:00:00Z', contentType: 'application/json' } };
+    const row = { id: 'd1', source: 'webhook', event: 'push', status: 'completed', run_id: 'x', run_status: 'completed',
+      triggered_at: '2026-10-24T00:00:00Z', issue_id: null, failure_reason: null, dedupe_key: 'k1', autopilot_id: 'a1',
+      trigger_payload: envelope, signature_status: 'valid', response_status: 200, attempt_count: 2,
+      last_received_at: '2026-10-24T00:01:00Z' };
+    serve({
+      '/team/v1/autopilots/a1': autopilot({ triggers: [hook] }),
+      '/team/v1/autopilots/a1/runs': [row],
+      '/team/v1/autopilots/a1/runs/d1': { ...row, raw_body: '{"ref":"main"}', response_body: '{"status":"accepted"}',
+        selected_headers: { 'user-agent': 'curl', 'x-hub-signature-256-present': true } },
+    });
+    renderDetail();
+    // 行上带「收到 2 次」
+    fireEvent.click(await screen.findByRole('button', { name: 'delivery.open' }));
+    expect(screen.getByText('delivery.attempts')).toBeTruthy();
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.querySelector('[data-signature="valid"]')).toBeTruthy();
+    expect((await within(dialog).findByRole('region', { name: 'delivery.rawBody' })).textContent).toContain('{"ref":"main"}');
+    expect(within(dialog).getByRole('region', { name: 'delivery.headers' }).textContent).toContain('x-hub-signature-256-present');
+    expect(within(dialog).getByRole('region', { name: 'delivery.responseBody' }).textContent).toContain('accepted');
+    expect(within(dialog).getByText('application/json')).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith('/team/v1/autopilots/a1/runs/d1');
+    api.post.mockImplementation(async () => ({ id: 'd2', status: 'running' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'detail.replay' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/autopilots/a1/runs/d1/replay'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // 运行历史：Webhook 运行能展开，展开后收起的事件预览点开是 eventPayload
+    const history = screen.getByRole('region', { name: 'detail.history' });
+    fireEvent.click(within(history).getByText('source.webhook'));
+    fireEvent.click(within(history).getByRole('button', { name: /delivery\.payload/ }));
+    expect(within(history).getByText(/"ref": "main"/)).toBeTruthy();
+    expect(within(history).queryByText(/receivedAt/)).toBeNull();
+  });
+});
+
 describe('AutopilotDetailPage webhook trigger', () => {
   it('configures filters and a signing secret before the URL is generated', async () => {
     serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [] });

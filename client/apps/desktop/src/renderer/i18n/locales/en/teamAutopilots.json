@@ -382,5 +382,38 @@
     "deleteDescription": "They will be removed from the autopilot list and stop triggering. Issues they created stay in the issue list.",
     "deleted_one": "Deleted {{count}} autopilot",
     "deleted_other": "Deleted {{count}} autopilots"
+  },
+  "delivery": {
+    "title": "Delivery",
+    "open": "View delivery {{event}}",
+    "receivedAt": "Received",
+    "lastReceivedAt": "Last received",
+    "attemptCount": "Attempts",
+    "responseStatus": "Response",
+    "dedupeKey": "Dedupe key",
+    "replayedFrom": "Replayed from",
+    "error": "Error",
+    "rawBody": "Raw body",
+    "headers": "Headers",
+    "responseBody": "Response body",
+    "noBody": "This delivery arrived before request contents were kept.",
+    "payload": "Webhook event:",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copiedShort": "Copied",
+    "copyFailed": "Failed to copy",
+    "truncated": "[truncated — click Copy to get the full content]",
+    "attempts": "{{count}}× attempts",
+    "replayBadge": "Replay",
+    "signature": {
+      "not_required": "No signature",
+      "valid": "Signature valid",
+      "invalid": "Signature invalid",
+      "missing": "Signature missing"
+    },
+    "replayBlocked": {
+      "rejected": "Can't replay a rejected delivery",
+      "queued": "Still queued — replay once it settles"
+    }
   }
 }

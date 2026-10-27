@@ -390,5 +390,38 @@
     "deleteTitle_other": "刪除 {{count}} 條自動化？",
     "deleteDescription": "它們會從自動化列表裡移除，不再觸發。建出的任務還在任務列表裡。",
     "deleted_other": "已刪除 {{count}} 條自動化"
+  },
+  "delivery": {
+    "title": "投遞詳情",
+    "open": "查看投遞詳情 {{event}}",
+    "receivedAt": "接收時間",
+    "lastReceivedAt": "最近一次收到",
+    "attemptCount": "收到次數",
+    "responseStatus": "回應狀態碼",
+    "dedupeKey": "去重 Key",
+    "replayedFrom": "重放自",
+    "error": "錯誤資訊",
+    "rawBody": "原始 Body",
+    "headers": "保留的請求標頭",
+    "responseBody": "回應 Body",
+    "noBody": "這次投遞收到時還沒有保存請求內容。",
+    "payload": "Webhook 事件：",
+    "copy": "複製",
+    "copied": "已複製",
+    "copiedShort": "已複製",
+    "copyFailed": "複製失敗",
+    "truncated": "[已截斷——點擊「複製」取得完整內容]",
+    "attempts": "{{count}} 次嘗試",
+    "replayBadge": "重放",
+    "signature": {
+      "not_required": "無需簽名",
+      "valid": "簽名通過",
+      "invalid": "簽名無效",
+      "missing": "缺少簽名"
+    },
+    "replayBlocked": {
+      "rejected": "無法重放已拒絕的投遞",
+      "queued": "投遞仍在排隊，處理完成後再重放"
+    }
   }
 }

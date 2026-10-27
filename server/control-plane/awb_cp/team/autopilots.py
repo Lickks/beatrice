@@ -12,6 +12,8 @@
   每天检查一次，过去 7 天完成 + 失败 ≥ 50 次且失败率 ≥ 90% 就自动暂停并通知创建者
 - 投递重放 ``POST /team/v1/autopilots/{id}/runs/{run_id}/replay``：同样的 payload 重新派发一次（绕过去重），
   新投递的 ``replayed_from_id`` 指向原投递；签名失败、还在排队的不能重放
+- 投递详情 ``GET /team/v1/autopilots/{id}/runs/{run_id}``（照 Multica GetAutopilotDelivery）：列表那份再加上挑出来的请求头
+  （签名头只记有没有）、原始请求体、回给发送方的响应体；列表里带签名结果、响应码、收到几次（同一去重键再来 +1）
 - Webhook 限流（照 Multica ``webhook_rate_limiter.go``，都是每分钟滑动窗口，超了 429 + ``Retry-After``）：
   来源 IP 每分钟 600 次（每个请求都算）；同一 IP 每分钟 30 次「坏凭证」（token 不存在、签名不对才算，
   满了这个 IP 的所有投递都拒）；同一触发器每分钟派发 60 次
@@ -94,6 +96,9 @@ MIN_SIGNING_SECRET = 16
 OPEN_RUN = ("issue_created", "running")
 #: 运行历史里不算「运行」的投递记录
 DELIVERY_ONLY = ("ignored", "rejected")
+#: 投递详情里留的请求头（Multica selectedHeadersJSON），其余的（含 Authorization、Cookie）一律不存
+SELECTED_HEADERS = ("user-agent", "x-github-event", "x-github-delivery", "x-gitlab-event", "x-event-type",
+                    "idempotency-key")
 _TITLE_TOKEN = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")
 KNOWN_PROVIDERS = ("github", "gitlab", "bitbucket", "gitea")
 #: 每分钟上限（Multica DefaultWebhookRateLimit / DefaultWebhookIPRateLimit / DefaultWebhookAbsoluteIPRateLimit）
@@ -220,6 +225,14 @@ def verify_signature(secret: str, header: str | None, body: bytes) -> str:
         return "invalid"
     want = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
     return "valid" if hmac.compare_digest(want, header[len("sha256="):].strip().lower()) else "invalid"
+
+
+def selected_headers(headers: Any) -> dict[str, Any]:
+    """投递详情里留的几个请求头（Multica selectedHeadersJSON）：签名头只记有没有，不记值。"""
+    out: dict[str, Any] = {name: headers.get(name) for name in SELECTED_HEADERS if headers.get(name)}
+    if headers.get("x-hub-signature-256"):
+        out["x-hub-signature-256-present"] = True
+    return out
 
 
 def new_webhook_token() -> str:
@@ -506,6 +519,11 @@ def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> di
         # 仅运行的重试不带回这条运行记录，只给创建任务的（重试落在同一个任务上）
         "retry_run_id": failed.id if failed is not None and row.issue_id else None,
         "replayed_from": row.replayed_from_id,
+        # Webhook 投递：签名结果、响应码、收到几次（请求头、请求体、响应体只在单条详情里给）
+        "signature_status": row.signature_status,
+        "response_status": row.response_status,
+        "attempt_count": (row.attempt_count or 1) if row.source == "webhook" else None,
+        "last_received_at": row.last_received_at,
         "triggered_at": row.triggered_at,
         "completed_at": row.completed_at,
         "created_at": row.created_at,
@@ -514,6 +532,12 @@ def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> di
         "last_attempt_at": attempts[-1].created_at if attempts else row.triggered_at,
         "active": _active(row, attempts),
     }
+
+
+def delivery_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> dict[str, Any]:
+    """单条详情（Multica GetAutopilotDelivery）：列表那份再加上请求头、原始请求体、响应体。"""
+    return {**run_view(session, ctx, row), "selected_headers": row.selected_headers_json,
+            "raw_body": row.raw_body, "response_body": row.response_body}
 
 
 def _touch(session: Session, ap: tm.TeamAutopilot, event: str = "autopilot:updated", *, actor_type: str = ACTOR_SYSTEM,
@@ -1191,6 +1215,7 @@ class AutopilotService:
         event = str(envelope["event"])
         dedupe_key = ((headers.get("idempotency-key") or "").strip()
                       or (headers.get("x-github-delivery") or "").strip())[:256] or None
+        sig_header = headers.get("x-hub-signature-256")
         with self.lock, self.ctx.session() as session:
             trigger = session.get(tm.TeamAutopilotTrigger, trigger_id)
             ap = session.get(tm.TeamAutopilot, trigger.autopilot_id) if trigger else None
@@ -1201,10 +1226,22 @@ class AutopilotService:
                     tm.TeamAutopilotRun.trigger_id == trigger.id, tm.TeamAutopilotRun.dedupe_key == dedupe_key,
                     tm.TeamAutopilotRun.status != "rejected").order_by(tm.TeamAutopilotRun.created_at).limit(1)).first()
                 if dup is not None:
+                    # Multica：重复投递只给原投递记一次「又收到了」，响应照旧是原投递的
+                    dup.attempt_count, dup.last_received_at = (dup.attempt_count or 1) + 1, iso()
+                    _publish_run(session, ap, dup)
                     resp: dict[str, Any] = {"status": "duplicate", "delivery_id": dup.id}
                     if dup.status not in DELIVERY_ONLY:
                         resp["run_id"] = dup.id
                     return 200, resp
+            sig = verify_signature(trigger.signing_secret, sig_header, body)
+
+            def answer(row: tm.TeamAutopilotRun, status: int, resp: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+                """投递详情：签名结果、挑出来的请求头、原始请求体，以及回给发送方的响应。"""
+                row.signature_status, row.selected_headers_json = sig, selected_headers(headers)
+                row.raw_body = body.decode("utf-8", "replace")
+                row.response_status, row.response_body = status, json.dumps(resp, ensure_ascii=False)
+                row.attempt_count, row.last_received_at = 1, row.triggered_at
+                return status, resp
 
             def record(status: str, reason: str) -> tm.TeamAutopilotRun:
                 now = iso()
@@ -1217,18 +1254,19 @@ class AutopilotService:
                 _publish_run(session, ap, row)
                 return row
 
-            sig = verify_signature(trigger.signing_secret, headers.get("x-hub-signature-256"), body)
             if sig in ("missing", "invalid"):
                 reason = f"{sig}_signature"
-                return 401, {"status": "rejected", "delivery_id": record("rejected", reason).id, "reason": reason}
+                row = record("rejected", reason)
+                return answer(row, 401, {"status": "rejected", "delivery_id": row.id, "reason": reason})
             ignored = ("trigger_disabled" if not trigger.enabled else "autopilot_archived" if ap.status == "archived"
                        else "autopilot_paused" if ap.status != "active"
                        else "event_filtered" if not event_allowed(trigger.event_filters_json, envelope) else "")
             if ignored:
-                resp = {"status": "ignored", "delivery_id": record("ignored", ignored).id, "reason": ignored}
+                row = record("ignored", ignored)
+                resp = {"status": "ignored", "delivery_id": row.id, "reason": ignored}
                 if ignored == "event_filtered":
                     resp["event"] = event
-                return 200, resp
+                return answer(row, 200, resp)
             # 每触发器的额度只算真要派发的投递（Multica 在派发 worker 里扣，被忽略 / 拒收 / 重复的不算）
             retry = self.rate_limited(f"trigger:{trigger.id}")
             if retry:
@@ -1237,9 +1275,10 @@ class AutopilotService:
                                 dedupe_key=dedupe_key, event=event)
             trigger.last_fired_at = iso()
             if row.status == "skipped":
-                return 200, {"status": "skipped", "delivery_id": row.id, "run_id": row.id, "reason": row.failure_reason}
-            return 200, {"status": "accepted", "delivery_id": row.id, "run_id": row.id, "autopilot_id": ap.id,
-                         "trigger_id": trigger.id}
+                return answer(row, 200, {"status": "skipped", "delivery_id": row.id, "run_id": row.id,
+                                         "reason": row.failure_reason})
+            return answer(row, 200, {"status": "accepted", "delivery_id": row.id, "run_id": row.id,
+                                     "autopilot_id": ap.id, "trigger_id": trigger.id})
 
     def rate_limited(self, key: str, limit: int = WEBHOOK_RATE_LIMIT, *, consume: bool = True,
                      now: float | None = None) -> int:
@@ -1278,8 +1317,17 @@ class AutopilotService:
             raise _bad("trigger is disabled", "team_autopilot_trigger_disabled")
         new = self.dispatch(session, ap, source="webhook", trigger=trigger, payload=row.trigger_payload_json,
                             event=row.event, replayed_from_id=row.id)
+        # 照 Multica：重放沿用原投递的请求头和请求体，不再验签（not_required），没有回给谁的响应
+        new.signature_status, new.selected_headers_json, new.raw_body = "not_required", row.selected_headers_json, row.raw_body
+        new.attempt_count, new.last_received_at = 1, new.triggered_at
         trigger.last_fired_at = iso()
         return run_view(session, self.ctx, new)
+
+    def delivery(self, session: Session, ap: tm.TeamAutopilot, delivery_id: str) -> dict[str, Any]:
+        row = session.get(tm.TeamAutopilotRun, delivery_id)
+        if row is None or row.autopilot_id != ap.id:
+            raise TeamNotFound("run not found", "team_autopilot_run_not_found")
+        return delivery_view(session, self.ctx, row)
 
     # ------------------------------------------------------------------
     # 运行历史
@@ -1580,6 +1628,11 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             ap = svc.load(session, autopilot_id, user["id"])
             return ok(svc.runs(session, ap, limit=limit, offset=offset, source=source))
+
+    @router.get("/v1/autopilots/{autopilot_id}/runs/{run_id}")
+    def run_route(autopilot_id: str, run_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            return ok(svc.delivery(session, svc.load(session, autopilot_id, user["id"]), run_id))
 
     @router.post("/v1/autopilots/{autopilot_id}/runs/{run_id}/replay")
     def replay_route(autopilot_id: str, run_id: str, user: dict = Depends(current_user)) -> Any:

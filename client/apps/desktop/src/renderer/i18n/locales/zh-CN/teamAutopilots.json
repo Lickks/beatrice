@@ -390,5 +390,38 @@
     "deleteTitle_other": "删除 {{count}} 条自动化？",
     "deleteDescription": "它们会从自动化列表里移除，不再触发。建出的任务还在任务列表里。",
     "deleted_other": "已删除 {{count}} 条自动化"
+  },
+  "delivery": {
+    "title": "投递详情",
+    "open": "查看投递详情 {{event}}",
+    "receivedAt": "接收时间",
+    "lastReceivedAt": "最近一次收到",
+    "attemptCount": "收到次数",
+    "responseStatus": "响应状态码",
+    "dedupeKey": "去重 Key",
+    "replayedFrom": "重放自",
+    "error": "错误信息",
+    "rawBody": "原始 Body",
+    "headers": "保留的请求头",
+    "responseBody": "响应 Body",
+    "noBody": "这次投递收到时还没有保存请求内容。",
+    "payload": "Webhook 事件：",
+    "copy": "复制",
+    "copied": "已复制",
+    "copiedShort": "已复制",
+    "copyFailed": "复制失败",
+    "truncated": "[已截断——点击「复制」获取完整内容]",
+    "attempts": "{{count}} 次尝试",
+    "replayBadge": "重放",
+    "signature": {
+      "not_required": "无需签名",
+      "valid": "签名通过",
+      "invalid": "签名无效",
+      "missing": "缺少签名"
+    },
+    "replayBlocked": {
+      "rejected": "无法重放已拒绝的投递",
+      "queued": "投递仍在排队，处理完成后再重放"
+    }
   }
 }

@@ -609,6 +609,41 @@ def test_replay_delivery_bypasses_dedupe_and_refuses_rejected_or_queued() -> Non
     assert e.raw("POST", f"{base}/{replayed['id']}/replay").json()["code"] == "team_autopilot_trigger_disabled"
 
 
+def test_delivery_detail_keeps_request_response_and_attempts() -> None:
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only")
+    trig = e.webhook(ap["id"], signing_secret="s3cret-s3cret-s3cret")
+    body = json.dumps({"event": "ping", "eventPayload": {"n": 1}}).encode()
+    sig = "sha256=" + hmac.new(b"s3cret-s3cret-s3cret", body, hashlib.sha256).hexdigest()
+    headers = {"X-Hub-Signature-256": sig, "Idempotency-Key": "k", "User-Agent": "acc-agent",
+               "Authorization": "Bearer secret", "X-GitHub-Event": "ping"}
+    first = e.hook(trig["webhook_path"], raw=body, headers=headers).json()
+    assert e.hook(trig["webhook_path"], raw=body, headers=headers).json()["status"] == "duplicate"
+    rejected = e.hook(trig["webhook_path"], raw=body, headers={"X-Hub-Signature-256": "sha256=00"}).json()
+    base = f"/autopilots/{ap['id']}/runs"
+    listed = {r["id"]: r for r in e.runs(ap["id"])}
+    row = listed[first["delivery_id"]]
+    assert (row["signature_status"], row["response_status"], row["attempt_count"]) == ("valid", 200, 2)
+    assert row["last_received_at"] >= row["triggered_at"] and "raw_body" not in row  # 请求体只在详情里
+    detail = e.call("GET", f"{base}/{first['delivery_id']}")
+    assert detail["raw_body"] == body.decode()
+    # 只留白名单里的头；签名头只记有没有，Authorization 不存
+    assert detail["selected_headers"] == {"user-agent": "acc-agent", "x-github-event": "ping", "idempotency-key": "k",
+                                          "x-hub-signature-256-present": True}
+    assert json.loads(detail["response_body"]) == first
+    bad = e.call("GET", f"{base}/{rejected['delivery_id']}")
+    assert (bad["signature_status"], bad["response_status"]) == ("invalid", 401)
+    assert json.loads(bad["response_body"])["reason"] == "invalid_signature"
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, row["run_id"]).status = "completed"
+    again = e.call("POST", f"{base}/{first['delivery_id']}/replay")["id"]
+    replayed = e.call("GET", f"{base}/{again}")
+    assert (replayed["signature_status"], replayed["response_status"], replayed["response_body"]) == ("not_required", None, None)
+    assert replayed["raw_body"] == detail["raw_body"] and replayed["selected_headers"] == detail["selected_headers"]
+    assert e.raw("GET", f"{base}/{first['delivery_id']}", e.outsider).status_code in (403, 404)
+    assert e.raw("GET", f"{base}/nope").status_code == 404
+
+
 def test_rate_limiter_sliding_window_and_peek() -> None:
     svc = Env().h.ctx.services["autopilots"]
     assert all(svc.rate_limited("k", now=100.0 + i * 0.1) == 0 for i in range(60))

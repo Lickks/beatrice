@@ -13,7 +13,8 @@
  * 进行中蓝色转圈「运行中」）；工作环境准备失败（多半是克隆仓库失败）时结论卡和重试又失败的 toast 带修复入口：关联了项目
  * 「去项目改仓库地址」（打开项目详情 `?fix=repo`），没关联「去关联项目」（打开编辑、展开「关联项目」）；
  * 宽窗口原因列最多两行不截断，窄窗口能展开的行在状态后挂 ›；从列表「上次运行」进来先滚到这里）、
- * Webhook 投递、规则版本（暂停 / 恢复分开写）、协作者、
+ * Webhook 运行展开后还有收起的事件预览（照 Multica webhook-payload-preview）、
+ * Webhook 投递（行上带「重放」和收到次数，点这一行开投递详情弹窗，见 `autopilots/DeliveryDetail.tsx`）、规则版本（暂停 / 恢复分开写）、协作者、
  * 红色的危险操作（删除 = 归档）。收到本自动化的 `autopilot:*` 或 `reset` 重取。
  */
 import { AlertTriangle, ChevronDown, ChevronRight, Pencil, Play, Plus, RotateCcw, X } from 'lucide-react';
@@ -51,6 +52,7 @@ import {
   type AutopilotRun,
   type RuleVersion,
 } from '../autopilots/autopilotData';
+import { DeliveryDetailDialog, WebhookPayloadPreview } from '../autopilots/DeliveryDetail';
 import { TriggersSection } from '../autopilots/TriggersSection';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
@@ -112,6 +114,8 @@ const HISTORY_ID = 'autopilot-run-history';
 
 /** 链接样式（任务名）：常驻淡下划线，悬停加深 */
 const LINK = 'underline decoration-[var(--border-default)] underline-offset-2 hover:decoration-current';
+/** 投递行上的「重放」「N 次尝试」小标 */
+const BADGE = 'rounded-full border border-[var(--border-default)] px-1.5 text-11 text-muted-foreground';
 
 /** 运行记录（任务运行）还没结束的状态：和行上一样显示「运行中」 */
 const IN_PROGRESS = new Set(['queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory']);
@@ -166,6 +170,8 @@ export function AutopilotDetailPage() {
   const [busy, setBusy] = useState(false);
   /** 展开了失败详情的那一行 */
   const [expanded, setExpanded] = useState<string | null>(null);
+  /** 打开了详情的 Webhook 投递 */
+  const [openDelivery, setOpenDelivery] = useState<AutopilotRun | null>(null);
   /** 点了「重试」还没有结果的运行：id → 点的时间、当时有几次尝试（多出一次且不在跑了就是有结果了） */
   const [retrying, setRetrying] = useState<Record<string, { at: string; attempts: number }>>({});
   const retryingRef = useRef(retrying);
@@ -306,6 +312,7 @@ export function AutopilotDetailPage() {
   const openIssue = (issueId: string) => navigate(teamPath(spaceId, `issues/${issueId}`));
   const cols = narrow ? 5 : 6;
   const deliveries = runs.filter((r) => r.source === 'webhook');
+  const replay = (d: AutopilotRun) => act(() => teamApi.post(`${base}/runs/${encodeURIComponent(d.id)}/replay`), t('detail.replayed'));
   const grantable = members.filter((m) => m.kind !== 'ai' && m.user_id !== ap.created_by
     && !ap.collaborators.some((c) => c.user_id === m.user_id));
 
@@ -431,8 +438,9 @@ export function AutopilotDetailPage() {
                     const failed = r.status === 'failed' && !running;
                     const attempts = r.attempts ?? [];
                     const reason = running ? '' : reasonText(r);
-                    // 失败的、重试过的可以展开；窄窗口没有原因列，有原因的也能展开看
-                    const expandable = failed || attempts.length > 1 || (narrow && Boolean(reason));
+                    // 失败的、重试过的、Webhook 带事件内容的可以展开；窄窗口没有原因列，有原因的也能展开看
+                    const payload = r.source === 'webhook' && r.trigger_payload != null;
+                    const expandable = failed || attempts.length > 1 || payload || (narrow && Boolean(reason));
                     const open = expandable && expanded === r.id;
                     const toggle = () => expandable && setExpanded(open ? null : r.id);
                     const status = running ? 'running' : r.status;
@@ -531,6 +539,7 @@ export function AutopilotDetailPage() {
                                 ))}
                               </ol>
                             )}
+                            {payload && <WebhookPayloadPreview payload={r.trigger_payload} />}
                           </td>
                         </tr>
                       ),
@@ -548,15 +557,20 @@ export function AutopilotDetailPage() {
               <ul className="-my-1.5 flex flex-col divide-y divide-[var(--settings-theme-card-border)] text-12">
                 {deliveries.map((d) => (
                   <li key={d.id} className="flex flex-wrap items-center gap-x-3 py-1.5">
-                    <span className="whitespace-nowrap text-muted-foreground">{formatShortDateTime(d.triggered_at, i18n.language)}</span>
-                    <span className="font-mono">{d.event}</span>
-                    <span className={STATUS_TONE[d.status]}>{t(`runStatus.${d.status}`)}</span>
-                    {d.dedupe_key && <span className="text-muted-foreground">{t('detail.dedupeKey', { key: d.dedupe_key })}</span>}
-                    {d.failure_reason && <span className="text-muted-foreground">{d.failure_reason}</span>}
+                    {/* 点这一行看投递详情（请求体、请求头、响应） */}
+                    <button type="button" aria-label={t('delivery.open', { event: d.event })} onClick={() => setOpenDelivery(d)}
+                      className="-mx-1 flex min-w-0 flex-1 flex-wrap items-center gap-x-3 rounded px-1 text-left hover:bg-[var(--surface-hover)]">
+                      <span className="whitespace-nowrap text-muted-foreground">{formatShortDateTime(d.triggered_at, i18n.language)}</span>
+                      <span className="font-mono">{d.event}</span>
+                      <span className={STATUS_TONE[d.status]}>{t(`runStatus.${d.status}`)}</span>
+                      {d.dedupe_key && <span className="text-muted-foreground">{t('detail.dedupeKey', { key: d.dedupe_key })}</span>}
+                      {d.failure_reason && <span className="text-muted-foreground">{d.failure_reason}</span>}
+                      {d.replayed_from && <span className={BADGE}>{t('delivery.replayBadge')}</span>}
+                      {(d.attempt_count ?? 1) > 1 && <span className={BADGE}>{t('delivery.attempts', { count: d.attempt_count! })}</span>}
+                    </button>
                     {canWrite && canReplay(d) && (
-                      <Button size="xxs" variant="secondary" className="ml-auto" disabled={busy || ap.status !== 'active'}
-                        onClick={() => void act(() => teamApi.post(`${base}/runs/${encodeURIComponent(d.id)}/replay`),
-                          t('detail.replayed'))}>
+                      <Button size="xxs" variant="secondary" disabled={busy || ap.status !== 'active'}
+                        onClick={() => void replay(d)}>
                         {t('detail.replay')}
                       </Button>
                     )}
@@ -624,6 +638,8 @@ export function AutopilotDetailPage() {
           </Section>
         )}
       </div>
+      <DeliveryDetailDialog delivery={openDelivery} onOpenChange={(v) => !v && setOpenDelivery(null)} canWrite={canWrite}
+        active={ap.status === 'active'} onReplay={replay} />
       <AutopilotDialog open={editing !== null} onOpenChange={(v) => !v && setEditing(null)} spaceId={spaceId} data={pickers}
         editing={ap} focus={editing?.focus}
         onSaved={() => {
