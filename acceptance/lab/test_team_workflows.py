@@ -1,4 +1,4 @@
-"""Team · 工作流与自定义状态：W-53 ~ W-55。只经控制面 /team/v1 对外接口。
+"""Team · 工作流与自定义状态：W-53 ~ W-55、W-500（看板列头改一列交接，可只用于一个项目）。只经控制面 /team/v1 对外接口。
 
 交接出来的运行会被 lab 节点领走真跑；用例断言完立刻停掉。
 """
@@ -104,3 +104,41 @@ def test_handoff_assigns_and_starts_run(cp: Cp, me: Node) -> None:
             assert mine[reviewer]["trigger_source"] == "assign"
         finally:
             stop_all(me, issue["id"])
+
+
+def my_id(node: Node, sid: str) -> str:
+    return next(x["user_id"] for x in must(team("GET", f"/spaces/{sid}/members", node), "列成员") if x["role"] == "owner")
+
+
+def step_of(flow: dict[str, Any], key: str) -> dict[str, Any]:
+    return next(s for s in flow["steps"] if s["status_key"] == key)
+
+
+@pytest.mark.case("W-500")
+def test_column_handoff_on_workflow_or_project_copy(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, _made):
+        flow = new_workflow(me, sid, "acc-流程", [{"status_key": "in_progress"}, {"status_key": "in_review"}])
+        first, second = new_project(me, sid, title="acc-甲"), new_project(me, sid, title="acc-乙")
+        for pid in (first, second):
+            must(team("POST", f"/projects/{pid}/workflow", me, {"workflow_id": flow["id"]}), "用工作流")
+        me_id = my_id(me, sid)
+        saved = must(team("PUT", f"/workflows/{flow['id']}/handoffs/in_review", me,
+                          {"handler": {"type": "member", "id": me_id}}), "改一列交接")
+        assert step_of(saved, "in_review")["handler"] == {"type": "member", "id": me_id}
+        assert sorted(saved["project_ids"]) == sorted([first, second])
+        copy = must(team("PUT", f"/workflows/{flow['id']}/handoffs/in_progress", me,
+                         {"handler": {"type": "project_lead"}, "copy_for_project_id": second}), "只用于乙")
+        assert copy["name"] == "acc-流程 (acc-乙)" and copy["project_ids"] == [second]
+        assert step_of(copy, "in_progress")["handler"] == {"type": "project_lead"}
+        original = must(team("GET", f"/workflows/{flow['id']}", me), "读原工作流")
+        assert original["project_ids"] == [first]
+        assert step_of(original, "in_progress")["handler"] == {"type": "none"}
+        again = team("PUT", f"/workflows/{flow['id']}/handoffs/in_progress", me,
+                     {"handler": {"type": "none"}, "copy_for_project_id": second})
+        assert again.status == 409, again.body
+        default = next(w for w in must(team("GET", f"/spaces/{sid}/workflows", me), "列工作流")["workflows"]
+                       if w["is_default"])
+        assert team("PUT", f"/workflows/{default['id']}/handoffs/todo", me,
+                    {"handler": {"type": "none"}, "copy_for_project_id": first}).status == 400
+        assert team("PUT", f"/workflows/{flow['id']}/handoffs/done", me,
+                    {"handler": {"type": "member", "id": me_id}}).status == 400
