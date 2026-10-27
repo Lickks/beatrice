@@ -1,8 +1,8 @@
 /**
  * SidebarTopNav —— 侧栏顶部常驻动作/导航列表(取代原 HorizontalTabbar)。
  * ---------------------------------------------------------------------------
- * 两块同款列表行:「新建 / 搜索」,空 8px 再接「自动任务 / Plugins / 远程机器」。顺序和间距
- * 与 Team 侧栏的「新建任务 / 搜索」「收件箱…」逐行对上,切模式时导航不跳。
+ * 一列连续的同款列表行:新建 / 搜索 / 自动任务 / Plugins / 远程机器。前两行和行距
+ * 与 Team 侧栏的「新建任务 / 搜索 / 收件箱…」逐行对上,切模式时导航不跳。
  *   - 新建 / 自动任务:项目(cc-agent)视图的动作 —— 在任意视图点击都跳回项目视图并执行。
  *     新建行尾标着 C:不在输入框里时按 C 新建,与 Team 的「新建任务」同一个键。
  *   - Plugins:主视图切换(navigateToView),命中当前视图时高亮。
@@ -146,27 +146,20 @@ export function SidebarTopNav({
   // 滚动段把搜索行拆成滚动容器的直接子项:sticky 才能钉在结果列表上,
   // 不被短导航父盒的底边提前带走。输入框仍是同一份实例。
   if (section === 'scrollable') {
-    // 搜索行紧贴固定段的「新建」(间距 = pinned 段的 pb-0.5);下一块由滚动容器的 gap-2 隔开 8px。
+    // 搜索行紧贴固定段的「新建」(间距 = pinned 段的 pb-0.5),自动任务 / 插件紧随其后。
     // 滚动容器右侧常驻 12px 滚动条槽(scrollbar-gutter: stable),它就充当右内边距,这里不再加 pr,
-    // 行宽和行尾快捷键才与固定段的「新建」对齐。
+    // 行宽和行尾快捷键才与固定段的「新建」对齐。有查询时只剩搜索行,整块钉在顶部。
     return (
-      <>
-        <div
-          className={cn(
-            'pl-3',
-            !showRest && 'pb-2.5',
-            pinSearch && 'sticky top-0 z-30 bg-[var(--cmd-palette-bg)]',
-          )}
-        >
-          {searchRow}
-        </div>
-        {showRest && (
-          <div className="flex flex-col gap-0.5 pl-3 pb-2.5">
-            {automationsRow}
-            {pluginsRow}
-          </div>
+      <div
+        className={cn(
+          'flex flex-col gap-0.5 pl-3 pb-2.5',
+          pinSearch && 'sticky top-0 z-30 bg-[var(--cmd-palette-bg)]',
         )}
-      </>
+      >
+        {searchRow}
+        {automationsRow}
+        {pluginsRow}
+      </div>
     );
   }
 
@@ -198,7 +191,7 @@ export function SidebarTopNav({
         {searchRow}
       </div>
       {showScrollable && (
-        <div className="flex flex-col gap-0.5 pt-2">
+        <div className="flex flex-col gap-0.5 pt-0.5">
           {automationsRow}
           {pluginsRow}
           <MachineSwitcherMenu />

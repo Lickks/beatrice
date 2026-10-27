@@ -344,8 +344,8 @@ export function TeamLayout() {
               <ModeSwitcher current={teamMode(spaceId)} state={spaces} />
             </div>
 
-            {/* 顺序和间距跟 Solo 侧栏逐行对上：切换器下 14px →「新建」「搜索」→ 空 8px 接下一块，切模式时导航不跳 */}
-            <div className="shrink-0 space-y-0.5 px-3 pb-2 pt-1">
+            {/* 顺序和行距跟 Solo 侧栏逐行对上：切换器下 14px →「新建」「搜索」，收件箱紧随其后，切模式时导航不跳 */}
+            <div className="shrink-0 space-y-0.5 px-3 pb-0.5 pt-1">
               <button type="button" className={NAV_ROW_CLASS} onClick={openCreateIssue} aria-keyshortcuts="C">
                 <SquarePen size={15} strokeWidth={1.8} className="shrink-0" />
                 <span className="min-w-0 flex-1 truncate text-left">{t('search.commands.newIssue')}</span>
