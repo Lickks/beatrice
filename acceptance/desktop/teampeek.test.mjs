@@ -1,0 +1,229 @@
+// Team · 任务侧边预览与首次引导（补齐 Multica）：D-990 Shift+点击浮出预览、上下切换、在预览里改属性和评论；
+// D-991 空格预览、看板左右换列、打开完整页面；D-992 偏好设置改成悬浮预览；D-993 首次引导走一遍；D-994 欢迎页跳过。
+// 团队空间、任务经控制面 /team/v1 对外接口准备，收尾删掉；引导里建出来的数字员工连 AI 账号一起删；改过的「关于你」、偏好放回原值。
+import assert from 'node:assert/strict';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
+
+let page;
+let me;
+const cleanups = [];
+const aiUsers = [];
+
+async function api(method, path, { token = me?.token, body } = {}) {
+  const res = await fetch(`${CP_URL}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.error) throw new Error(`${method} ${path} 失败: ${res.status} ${JSON.stringify(json).slice(0, 300)}`);
+  return json.result;
+}
+
+async function createSpace() {
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
+  cleanups.push(() => api('DELETE', `/team/v1/spaces/${space.id}`));
+  return space;
+}
+
+const createIssue = (space, body = {}) => api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue'), ...body } });
+
+before(async () => {
+  ({ page } = await app());
+  const r = await api('POST', '/auth/login', { token: null, body: { username: USER, password: PASSWORD } });
+  me = { token: String(r.node_token) };
+});
+after(async () => {
+  const errors = [];
+  for (const fn of cleanups.reverse()) {
+    try { await fn(); } catch (error) { errors.push(error); }
+  }
+  for (const username of aiUsers) {
+    try {
+      await admin('admin_operator_node_data_cleanup', { name: username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+      await admin('admin_operator_delete', { name: username });
+    } catch (error) { errors.push(error); }
+  }
+  try {
+    if (page) await go(page, '#/cc-agent');
+  } finally {
+    await detach();
+  }
+  if (errors.length) throw new AggregateError(errors, '收尾失败');
+});
+
+const hash = () => page.evaluate(() => location.hash);
+const blur = () => page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+const preview = () => page.getByRole('complementary', { name: '任务预览', exact: true });
+const card = (issue) => page.getByRole('main').locator(`button[data-issue-id="${issue.id}"]`);
+
+async function until(pred, label, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    last = await pred();
+    if (last) return last;
+    await page.waitForTimeout(200);
+  }
+  assert.fail(label);
+}
+
+/** 预览里显示的是不是这条任务（看标题框） */
+async function previewing(issue, label) {
+  await until(async () => (await preview().count()) > 0 && (await preview().getByLabel('标题', { exact: true }).inputValue().catch(() => '')) === issue.title,
+    label ?? `预览里不是「${issue.title}」`);
+}
+
+/** 看板某一列里卡片的顺序（任务 id） */
+const columnIds = (name) =>
+  page.getByRole('region', { name, exact: true }).locator('[data-issue-id]').evaluateAll((els) => els.map((el) => el.getAttribute('data-issue-id')));
+
+async function openBoard(space, count) {
+  await go(page, `#/team/${space.id}/issues`);
+  await until(async () => (await page.getByRole('main').locator('button[data-issue-id]').count()) >= count, '任务页看板上的卡片没出来');
+}
+
+test(acc.case('D-990', '任务页看板 Shift+点击浮出预览：上下切换、在预览里改优先级和评论、Esc 关'), async () => {
+  const space = await createSpace();
+  const issues = [await createIssue(space), await createIssue(space), await createIssue(space)];
+  await openBoard(space, 3);
+  const order = (await columnIds('待办')).map((id) => issues.find((i) => i.id === id));
+  assert.equal(order.length, 3, '「待办」列不是 3 张卡');
+  const page0 = await hash();
+
+  await card(order[1]).click({ modifiers: ['Shift'] });
+  await previewing(order[1], 'Shift+点击第二张卡没有浮出它的预览');
+  await seen(preview().getByText('2 / 3', { exact: true }), '预览头部没写「2 / 3」');
+  assert.equal(await hash(), page0, 'Shift+点击后离开了任务页');
+  await page.keyboard.press('ArrowDown');
+  await previewing(order[2], '按 ↓ 没换成第三条');
+  await page.keyboard.press('k');
+  await previewing(order[1], '按 K 没回到第二条');
+
+  await press(preview().getByRole('button', { name: '优先级', exact: true }));
+  await press(page.getByRole('option', { name: '高', exact: true }));
+  await until(async () => (await api('GET', `/team/v1/issues/${order[1].id}`)).priority === 'high', '在预览里改的优先级没存到服务端');
+
+  const text = accName('comment');
+  const composer = preview().getByRole('textbox', { name: /^写评论/ });
+  await composer.pressSequentially(text);
+  await press(preview().getByRole('button', { name: '发送', exact: true }));
+  await until(async () => (await api('GET', `/team/v1/issues/${order[1].id}/comments`)).some((c) => c.content.includes(text)),
+    '在预览里发的评论没到服务端');
+
+  await blur();
+  await page.keyboard.press('Escape');
+  await until(async () => (await preview().count()) === 0, '按 Esc 预览没关');
+  assert.equal(await hash(), page0, '关预览后不在任务页了');
+});
+
+test(acc.case('D-991', '空格预览鼠标下的任务；看板左右换列；预览里打开完整页面'), async () => {
+  const space = await createSpace();
+  const todo = [await createIssue(space), await createIssue(space)];
+  const started = await createIssue(space, { status: 'in_progress' });
+  await openBoard(space, 3);
+  const firstId = (await columnIds('待办'))[0];
+  const first = todo.find((i) => i.id === firstId);
+
+  await blur();
+  await card(started).hover();
+  await page.keyboard.press('Space');
+  await previewing(started, '鼠标停在卡上按空格没有预览它');
+  await page.keyboard.press('Space');
+  await until(async () => (await preview().count()) === 0, '再按空格预览没关');
+
+  await card(first).click({ modifiers: ['Shift'] });
+  await previewing(first);
+  await page.keyboard.press('ArrowRight');
+  await previewing(started, '按 → 没换到「进行中」列那张');
+  await page.keyboard.press('h');
+  await previewing(first, '按 H 没回到「待办」列那张');
+
+  await press(preview().getByRole('button', { name: '打开完整页面', exact: true }));
+  await until(async () => (await hash()) === `#/team/${space.id}/issues/${first.id}`, '「打开完整页面」没进任务详情');
+});
+
+test(acc.case('D-992', '偏好设置选「悬浮预览」后普通点击是预览、Shift+点击进详情页；选回详情页'), async () => {
+  const space = await createSpace();
+  const [a, b] = [await createIssue(space), await createIssue(space)];
+  const choose = async (label) => {
+    await go(page, `#/team/${space.id}/settings?tab=preferences`);
+    const radio = page.getByRole('radio', { name: label, exact: true });
+    await press(radio);
+    await until(async () => (await radio.getAttribute('aria-checked')) === 'true', `没选上「${label}」`);
+  };
+  try {
+    await choose('悬浮预览');
+    await openBoard(space, 2);
+    const listPage = await hash();
+    await card(a).click();
+    await previewing(a, '选了悬浮预览后普通点击没有浮出预览');
+    assert.equal(await hash(), listPage, '选了悬浮预览后普通点击离开了任务页');
+    await card(b).click({ modifiers: ['Shift'] });
+    await until(async () => (await hash()) === `#/team/${space.id}/issues/${b.id}`, '选了悬浮预览后 Shift+点击没进详情页');
+  } finally {
+    await choose('详情页');
+  }
+  await openBoard(space, 2);
+  await card(a).click();
+  await until(async () => (await hash()) === `#/team/${space.id}/issues/${a.id}`, '选回详情页后普通点击没进详情页');
+});
+
+test(acc.case('D-993', '首次引导走一遍：关于你写进个人资料，建团队空间、数字员工、第一条任务'), async () => {
+  const original = (await api('GET', '/team/v1/me')).profile_description ?? '';
+  await api('PATCH', '/team/v1/me', { body: { profile_description: '' } });
+  cleanups.push(() => api('PATCH', '/team/v1/me', { body: { profile_description: original } }));
+
+  await go(page, '#/team-onboarding');
+  await press(page.getByRole('button', { name: '开始', exact: true }));
+  await press(page.getByRole('button', { name: '工程师 / 开发者', exact: true }));
+  await press(page.getByRole('button', { name: '让数字员工帮我写代码', exact: true }));
+  await press(page.getByRole('button', { name: '继续', exact: true }));
+
+  const dialog = page.getByRole('dialog', { name: '新建团队空间' });
+  await dialog.getByLabel('名称', { exact: true }).fill(accName('team'));
+  await press(dialog.getByRole('button', { name: '创建', exact: true }));
+  const spaceHash = await until(async () => {
+    const h = await hash();
+    return /^#\/team\/[^/]+\/employees\?new&onboarding/.test(h) && h;
+  }, '建好团队空间后没进新建数字员工页');
+  const spaceId = decodeURIComponent(spaceHash.split('/')[2]);
+  cleanups.push(() => api('DELETE', `/team/v1/spaces/${spaceId}`));
+  await seen(page.getByText('第 3 步，共 4 步 · 数字员工', { exact: false }), '新建数字员工页顶上没有引导进度');
+
+  const empName = accName('emp');
+  await press(page.getByText('从空白开始', { exact: true }));
+  await page.getByLabel('名称', { exact: true }).fill(empName);
+  await press(page.getByRole('radio', { name: 'Claude Code', exact: true }));
+  await press(page.getByRole('button', { name: '创建', exact: true }));
+  const issuesHash = await until(async () => {
+    const h = await hash();
+    return h.startsWith(`#/team/${spaceId}/issues?onboarding`) && h;
+  }, '建好数字员工后没进任务页');
+  const empId = decodeURIComponent(new URLSearchParams(issuesHash.split('?')[1]).get('assignee') ?? '');
+  aiUsers.push((await api('GET', `/team/v1/employees/${empId}`)).username);
+  await seen(page.getByText('第 4 步，共 4 步 · 第一条任务', { exact: false }), '任务页顶上没有引导进度');
+
+  const create = page.getByRole('dialog', { name: '新建任务' });
+  assert.ok((await create.getByRole('button', { name: '负责人', exact: true }).innerText()).includes(empName), '新建任务的负责人不是刚建的数字员工');
+  // 放在「待规划」里，建好不开始运行
+  await press(create.getByRole('button', { name: '状态', exact: true }));
+  await press(page.getByRole('option', { name: /^待规划/ }));
+  const title = accName('issue');
+  await create.getByLabel('标题', { exact: true }).fill(title);
+  await press(create.getByRole('button', { name: '创建任务', exact: true }));
+  await until(async () => /^#\/team\/[^/]+\/issues\/[^/?]+$/.test(await hash()), '建好第一条任务后没进它的详情页');
+  await seen(page.getByRole('main').getByLabel('标题', { exact: true }), '任务详情没出来');
+
+  const profile = await api('GET', '/team/v1/me');
+  assert.equal(profile.profile_description, '我的角色：工程师 / 开发者。我打算用团队模式：让数字员工帮我写代码。', '「关于你」没按问卷写上');
+  assert.ok(profile.onboarded_at, '走完引导服务端没记 onboarded_at');
+});
+
+test(acc.case('D-994', '首次引导欢迎页跳过：回到 Solo，记下走过了引导'), async () => {
+  await go(page, '#/team-onboarding');
+  await press(page.getByRole('button', { name: '跳过，回到个人模式', exact: true }));
+  await until(async () => (await hash()).startsWith('#/cc-agent'), '跳过后没回到 Solo 会话区');
+  assert.ok((await api('GET', '/team/v1/me')).onboarded_at, '跳过后服务端没记 onboarded_at');
+});
