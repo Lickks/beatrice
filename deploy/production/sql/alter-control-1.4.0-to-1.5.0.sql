@@ -10,6 +10,7 @@
 -- 改了什么
 --   团队协作（Team 模式）：
 --     users 新增 kind     human=真人，ai=数字员工（数字员工不能登录）；存量账号都是 human
+--     users 新增 avatar   头像 data URL，本人在个人资料里改；存量账号为 NULL（显示首字母）
 --     新增 team_* 各表    团队空间、成员、数字员工、项目、任务、评论、运行、自动化等，全部是新表
 --   不改任何存量数据，不影响登录、会话和用量。
 --
@@ -23,6 +24,14 @@ SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'users' AND COLUMN_NAME = 'kind') = 0,
     'ALTER TABLE users ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT ''human'' COMMENT ''human=真人；ai=数字员工（不可登录）'' AFTER lifecycle',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'users' AND COLUMN_NAME = 'avatar') = 0,
+    'ALTER TABLE users ADD COLUMN avatar MEDIUMTEXT NULL COMMENT ''头像 data URL，本人在个人资料里改；NULL=没设'' AFTER kind',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

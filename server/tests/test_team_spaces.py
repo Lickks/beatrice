@@ -259,3 +259,60 @@ def test_pins_personal() -> None:
     assert not [e for e in _events(h, bob) if e["type"].startswith("pin:")]
     assert {e["type"] for e in _events(h, alice) if e["type"].startswith("pin:")} == \
         {"pin:created", "pin:reordered", "pin:deleted"}
+
+
+def test_profile_name_and_avatar_reach_every_space() -> None:
+    """M2：本人改显示名、头像存 Server，名册带上，所在团队空间都收到 member:updated。"""
+    h = TeamHarness()
+    alice, bob, eve = h.add_user("alice"), h.add_user("bob"), h.add_user("eve")
+    s1, s2 = _new(h, alice, "one")["id"], _new(h, bob, "two")["id"]
+    _add(h, bob, s2, alice)
+    url = "/team/v1/me/profile"
+    got = h.client.get(url, headers=alice["headers"]).json()["result"]
+    assert got == {"id": alice["id"], "username": "alice", "display_name": "Alice", "avatar": ""}
+
+    png = "data:image/png;base64,iVBORw0KGgo="
+    r = h.client.patch(url, json={"display_name": " 爱丽丝 ", "avatar": png}, headers=alice["headers"])
+    assert r.status_code == 200, r.text
+    assert r.json()["result"]["display_name"] == "爱丽丝" and r.json()["result"]["avatar"] == png
+    for sid, viewer in ((s1, alice), (s2, bob)):
+        row = next(m for m in h.client.get(f"/team/v1/spaces/{sid}/members", headers=viewer["headers"]).json()["result"]
+                   if m["user_id"] == alice["id"])
+        assert row["display_name"] == "爱丽丝" and row["avatar"] == png
+        updated = [e for e in _events(h, viewer) if e["type"] == "member:updated" and e["space_id"] == sid]
+        assert updated and updated[-1]["payload"]["member"]["avatar"] == png
+    assert not [e for e in _events(h, eve) if e["type"] == "member:updated"]
+    # 只改传来的键；空串清头像；同值不再推事件
+    h.client.patch(url, json={"avatar": ""}, headers=alice["headers"])
+    assert h.client.get(url, headers=alice["headers"]).json()["result"] == {
+        "id": alice["id"], "username": "alice", "display_name": "爱丽丝", "avatar": ""}
+    before = len(_events(h, bob))
+    h.client.patch(url, json={"display_name": "爱丽丝"}, headers=alice["headers"])
+    assert len(_events(h, bob)) == before
+
+    def code(**body: Any) -> tuple[int, str]:
+        res = h.client.patch(url, json=body, headers=alice["headers"])
+        return res.status_code, res.json().get("code", "")
+
+    assert code(display_name=" ") == (400, "team_display_name_required")
+    assert code(display_name="x" * 101) == (400, "team_display_name_too_long")
+    assert code(avatar="https://evil.example/a.png") == (400, "team_avatar_invalid")
+    assert code(avatar="javascript:alert(1)") == (400, "team_avatar_invalid")
+    assert code(avatar="data:image/png;base64," + "A" * (256 * 1024 * 4 // 3 + 8)) == (400, "team_avatar_too_large")
+    assert h.client.get(url).status_code == 401
+
+
+def test_existing_users_table_gets_avatar_column() -> None:
+    """已经是 v14、没有 users.avatar 的库，CP 启动补上这一列，存量账号头像为空。"""
+    from sqlalchemy import create_engine, inspect, text
+
+    from awb_cp.control_store import ControlStore
+
+    engine = create_engine("sqlite://", future=True)
+    ControlStore(engine=engine).create_user(username="old", password="pw-old-123456")
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE users DROP COLUMN avatar"))
+    ControlStore(engine=engine)
+    assert "avatar" in {col["name"] for col in inspect(engine).get_columns("users")}
+    with engine.connect() as conn:
+        assert conn.scalar(text("SELECT avatar FROM users WHERE username = 'old'")) is None

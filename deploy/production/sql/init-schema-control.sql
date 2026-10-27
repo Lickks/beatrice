@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS users (
     active TINYINT(1) NOT NULL DEFAULT 1 COMMENT '1=可登录；与 lifecycle 同步',
     lifecycle VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT 'active / suspended / archived',
     kind VARCHAR(16) NOT NULL DEFAULT 'human' COMMENT 'human=真人；ai=数字员工（不可登录）',
+    avatar MEDIUMTEXT NULL COMMENT '头像 data URL，本人在个人资料里改；NULL=没设',
     model_group_id VARCHAR(64) NULL COMMENT '挂哪个模型分组；NULL=没挂组=目录全放行',
     session_epoch BIGINT NOT NULL DEFAULT 1 COMMENT '会话代数。登出/改密码/停用 +1，该用户此前签发的节点票全部作废',
     last_login_at VARCHAR(40) NULL COMMENT '最近一次成功登录时间',

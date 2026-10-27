@@ -298,6 +298,8 @@ class ControlStore:
             needs_drop_control_sessions = True
         # v14：users.kind（human / ai，数字员工）。按实际列判断，可重入。
         needs_user_kind_column = "kind" not in user_columns
+        # 同版本追加：users.avatar（本人改的头像 data URL），存量行为 NULL
+        needs_user_avatar_column = "avatar" not in user_columns
 
         if needs_override_import:
             self._import_legacy_model_overrides()
@@ -320,6 +322,12 @@ class ControlStore:
             with self._session() as session:
                 session.execute(
                     text(f"ALTER TABLE users ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT 'human'{after}")
+                )
+        if needs_user_avatar_column:
+            mysql = self.engine.dialect.name == "mysql"
+            with self._session() as session:
+                session.execute(
+                    text("ALTER TABLE users ADD COLUMN avatar " + ("MEDIUMTEXT NULL AFTER kind" if mysql else "TEXT NULL"))
                 )
         with self._session() as session:
             upsert(
