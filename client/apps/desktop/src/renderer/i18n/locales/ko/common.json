@@ -2522,7 +2522,7 @@
       "title": "메시지 입력",
       "sendShortcut": {
         "label": "{{shortcut}}로 보내기",
-        "hint": "켜면 {{shortcut}}로 메시지를 보냅니다. 끄면 Enter로 보내고 Shift+Enter로 줄을 바꿉니다.",
+        "hint": "켜면 {{shortcut}}로 메시지를 보냅니다. 끄면 Enter로 보내고 Shift+Enter로 줄을 바꿉니다. 팀 스페이스의 댓글, 답글, 대화에도 똑같이 적용됩니다.",
         "ariaLabel": "{{shortcut}}로 메시지 보내기"
       }
     },

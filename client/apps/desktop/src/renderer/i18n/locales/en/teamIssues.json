@@ -274,7 +274,7 @@
     "blockedOnIssue": "{{who}} marked this blocked, waiting on {{identifier}}"
   },
   "comment": {
-    "placeholder": "Leave a comment… (@ to mention, Ctrl+Enter to send)",
+    "placeholder": "Leave a comment… (@ to mention, {{shortcut}} to send)",
     "replyPlaceholder": "Reply…",
     "send": "Send",
     "noteHint": "/note: will not trigger any digital employee",

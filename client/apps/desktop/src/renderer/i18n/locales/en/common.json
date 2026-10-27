@@ -2532,7 +2532,7 @@
       "title": "Message input",
       "sendShortcut": {
         "label": "Use {{shortcut}} to send",
-        "hint": "When enabled, {{shortcut}} sends messages. When disabled, Enter sends messages and Shift+Enter inserts a new line.",
+        "hint": "When enabled, {{shortcut}} sends messages. When disabled, Enter sends messages and Shift+Enter inserts a new line. Comments, replies and chats in team spaces follow the same setting.",
         "ariaLabel": "Use {{shortcut}} to send messages"
       }
     },

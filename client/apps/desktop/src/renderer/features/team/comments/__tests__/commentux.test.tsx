@@ -148,7 +148,7 @@ describe('comment draft', () => {
     commentDrafts.setContent(draftKeys.new('s1', 'i1'), 'half written [@Eve](mention://employee/e1)');
     resetCommentDraftsForTest();
     const first = render(<CommentComposer issue={ISSUE} runs={[]} />);
-    const box = screen.getByLabelText('comment.placeholder') as HTMLElement & { editor: { commands: { focus: (at: 'end') => void; insertContent: (t: string) => void } } };
+    const box = screen.getByLabelText('comment.placeholder|Enter') as HTMLElement & { editor: { commands: { focus: (at: 'end') => void; insertContent: (t: string) => void } } };
     await waitFor(() => expect(box.textContent).toBe('half written @Eve'));
     expect(box.querySelector('[data-mention="employee"]')).toBeTruthy();
     act(() => {
@@ -158,7 +158,7 @@ describe('comment draft', () => {
     first.unmount();
     resetCommentDraftsForTest();
     render(<CommentComposer issue={ISSUE} runs={[]} />);
-    await waitFor(() => expect(screen.getByLabelText('comment.placeholder').textContent).toBe('half written @Eve more'));
+    await waitFor(() => expect(screen.getByLabelText('comment.placeholder|Enter').textContent).toBe('half written @Eve more'));
     expect(commentDrafts.get(draftKeys.new('s1', 'i1')).content).toBe('half written [@Eve](mention://employee/e1) more');
   });
 });

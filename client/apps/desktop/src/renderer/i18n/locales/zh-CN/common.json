@@ -2496,7 +2496,7 @@
       "title": "消息输入",
       "sendShortcut": {
         "label": "使用 {{shortcut}} 发送",
-        "hint": "开启后按 {{shortcut}} 发送消息；关闭后按 Enter 发送消息，按 Shift+Enter 换行。",
+        "hint": "开启后按 {{shortcut}} 发送消息；关闭后按 Enter 发送消息，按 Shift+Enter 换行。团队空间里的评论、回复和对话也一样。",
         "ariaLabel": "使用 {{shortcut}} 发送消息"
       }
     },

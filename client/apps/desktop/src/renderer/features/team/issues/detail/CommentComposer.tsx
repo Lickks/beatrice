@@ -13,6 +13,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { SendButton } from '@/components/new-chat/SendButton';
+import {
+  getComposerSendShortcutLabel,
+  getComposerSendShortcutPreference,
+  resolveComposerEnterIntent,
+  useComposerSendShortcutPreference,
+} from '@/hooks/useComposerSendShortcutPreference';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
@@ -186,6 +192,8 @@ export function CommentComposer({
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const editor = useRef<CommentEditorHandle>(null);
+  const sendPref = useComposerSendShortcutPreference().preference;
+  const platform = window.electronAPI?.platform;
   const draftKey = parentId ? draftKeys.reply(issue.space_id, issue.id, parentId) : draftKeys.new(issue.space_id, issue.id);
   const draft = useCommentDraft(draftKey);
   const [initial] = useState(() => commentDrafts.get(draftKey).content);
@@ -301,7 +309,7 @@ export function CommentComposer({
     if (next) editor.current?.replace(match.from, match.to, next.text);
   };
 
-  /** 弹层里上下选、Enter / Tab 选中、Esc 关；Ctrl/Cmd+Enter 发送 */
+  /** 弹层里上下选、Enter / Tab 选中、Esc 关；发送键跟随「应用设置」的发送快捷键（Enter 或 Ctrl/Cmd+Enter，照 Multica send） */
   const onKeyDown = (e: KeyboardEvent): boolean => {
     const items = mention ? options.length : slashAt ? slashItems.length : 0;
     if (items) {
@@ -319,10 +327,12 @@ export function CommentComposer({
         return true;
       }
     }
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+    const intent = resolveComposerEnterIntent(e, getComposerSendShortcutPreference(), { turnRunning: false, platform });
+    if (intent === 'queue' || intent === 'steer') {
       void send();
       return true;
     }
+    if (intent === 'ignore') return true;
     if (e.key === 'Escape' && onCancel) {
       onCancel();
       return true;
@@ -380,7 +390,7 @@ export function CommentComposer({
       <CommentEditor
         ref={editor}
         initial={initial}
-        label={parentId ? t('comment.replyPlaceholder') : t('comment.placeholder')}
+        label={parentId ? t('comment.replyPlaceholder') : t('comment.placeholder', { shortcut: getComposerSendShortcutLabel(sendPref, platform) })}
         autoFocus={autoFocus}
         onChange={(md) => {
           setMarkdown(md);

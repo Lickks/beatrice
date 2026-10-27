@@ -2511,7 +2511,7 @@
       "title": "訊息輸入",
       "sendShortcut": {
         "label": "使用 {{shortcut}} 傳送",
-        "hint": "開啟後按 {{shortcut}} 傳送訊息；關閉後按 Enter 傳送訊息，按 Shift+Enter 換行。",
+        "hint": "開啟後按 {{shortcut}} 傳送訊息；關閉後按 Enter 傳送訊息，按 Shift+Enter 換行。團隊空間裡的評論、回覆和對話也一樣。",
         "ariaLabel": "使用 {{shortcut}} 傳送訊息"
       }
     },

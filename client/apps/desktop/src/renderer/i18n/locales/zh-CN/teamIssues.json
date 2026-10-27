@@ -274,7 +274,7 @@
     "blockedOnIssue": "{{who}} 标为受阻，等任务 {{identifier}}"
   },
   "comment": {
-    "placeholder": "写评论…（@ 提及，Ctrl+Enter 发送）",
+    "placeholder": "写评论…（@ 提及，{{shortcut}} 发送）",
     "replyPlaceholder": "回复…",
     "send": "发送",
     "noteHint": "/note：不会触发任何数字员工",

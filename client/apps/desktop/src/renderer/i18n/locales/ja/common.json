@@ -2522,7 +2522,7 @@
       "title": "メッセージ入力",
       "sendShortcut": {
         "label": "{{shortcut}}で送信",
-        "hint": "オンにすると{{shortcut}}でメッセージを送信します。オフにするとEnterで送信し、Shift+Enterで改行します。",
+        "hint": "オンにすると{{shortcut}}でメッセージを送信します。オフにするとEnterで送信し、Shift+Enterで改行します。チームスペースのコメント・返信・チャットにも適用されます。",
         "ariaLabel": "{{shortcut}}でメッセージを送信"
       }
     },

@@ -37,6 +37,7 @@ vi.mock('../catalog', async (orig) => ({
   }),
 }));
 
+import { _resetComposerSendShortcutPreferenceForTests } from '@/hooks/useComposerSendShortcutPreference';
 import { TeamApiError } from '../../api';
 import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { mentionQueryAt } from '../../comments/CommentEditor';
@@ -263,7 +264,7 @@ describe('CommentComposer', () => {
       return { id: 'c9', trigger_outcomes: [{ target_type: 'employee', target_id: 'e1', status: 'queued', reason_code: 'queued' }] };
     });
     render(<CommentComposer issue={ISSUE} runs={[]} />);
-    const box = typeInto('comment.placeholder', 'hey @Ev');
+    const box = typeInto('comment.placeholder|Enter', 'hey @Ev');
     fireEvent.mouseDown(screen.getByRole('option', { name: /@Eve/ }));
     // 框里是整块的 chip，发出去是结构化提及
     await waitFor(() => expect(box.textContent).toBe('hey @Eve '));
@@ -274,6 +275,41 @@ describe('CommentComposer', () => {
     await waitFor(() => expect(document.querySelector('[data-outcome="queued"]')).toBeTruthy());
     const send = post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments');
     expect(send?.[1]).toMatchObject({ content: 'hey [@Eve](mention://employee/e1)', suppress_employee_ids: [] });
+  });
+});
+
+describe('CommentComposer 发送键跟随应用设置', () => {
+  afterEach(() => {
+    localStorage.removeItem('chat.sendShortcutPreference');
+    _resetComposerSendShortcutPreferenceForTests();
+  });
+  const sent = () => post.mock.calls.filter(([p]) => p === '/team/v1/issues/i1/comments').length;
+  const preview = async (path: string) => (path.endsWith('/trigger-preview') ? { employees: [], blocked: [] } : { id: 'c12' });
+
+  it('默认 Enter 发送，Shift+Enter 不发', async () => {
+    post.mockImplementation(preview);
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    const box = typeInto('comment.placeholder|Enter', 'hello');
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+    expect(sent()).toBe(0);
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter' });
+    });
+    await waitFor(() => expect(sent()).toBe(1));
+  });
+
+  it('设成 Ctrl+Enter 发送后，Enter 只换行', async () => {
+    localStorage.setItem('chat.sendShortcutPreference', 'modifier-enter');
+    _resetComposerSendShortcutPreferenceForTests();
+    post.mockImplementation(preview);
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    const box = typeInto('comment.placeholder|Ctrl+Enter', 'hello');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(sent()).toBe(0);
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    });
+    await waitFor(() => expect(sent()).toBe(1));
   });
 });
 
@@ -291,7 +327,7 @@ describe('CommentComposer quick actions', () => {
     });
     render(<CommentComposer issue={ISSUE} runs={[]} />);
     await waitFor(() => expect(get).toHaveBeenCalledWith(expect.stringContaining('/quick-actions')));
-    const box = typeInto('comment.placeholder', 'note /rev');
+    const box = typeInto('comment.placeholder|Enter', 'note /rev');
     const option = await screen.findByRole('option', { name: /Review/ });
     await act(async () => {
       fireEvent.mouseDown(option);
@@ -309,7 +345,7 @@ describe('CommentComposer steer', () => {
       return { id: 'c10', trigger_outcomes: [{ target_type: 'employee', target_id: 'e1', status: 'steered', reason_code: 'steered' }] };
     });
     render(<CommentComposer issue={ISSUE} runs={[run({ id: 'live', status: 'running' })]} />);
-    typeInto('comment.placeholder', '[@Eve](mention://employee/e1) also check X');
+    typeInto('comment.placeholder|Enter', '[@Eve](mention://employee/e1) also check X');
     const steer = await screen.findByLabelText('steer.option|Eve', {}, { timeout: 2000 });
     expect((steer as HTMLInputElement).checked).toBe(true);
     await act(async () => {
@@ -325,7 +361,7 @@ describe('CommentComposer steer', () => {
       path.endsWith('/trigger-preview') ? { employees: [{ id: 'e1', name: 'Eve', source: 'mention', reason: '' }], blocked: [] } : { id: 'c11' },
     );
     render(<CommentComposer issue={ISSUE} runs={[run({ id: 'q', status: 'queued' })]} />);
-    typeInto('comment.placeholder', 'go [@Eve](mention://employee/e1)');
+    typeInto('comment.placeholder|Enter', 'go [@Eve](mention://employee/e1)');
     await screen.findByText('preview.willStartOne|Eve', {}, { timeout: 2000 });
     expect(screen.queryByLabelText('steer.option|Eve')).toBeNull();
     await act(async () => {

@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next';
 import { SendButton } from '@/components/new-chat/SendButton';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useAutoResize } from '@/hooks/useAutoResize';
+import { getComposerSendShortcutPreference, resolveComposerEnterIntent } from '@/hooks/useComposerSendShortcutPreference';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
@@ -215,10 +216,15 @@ export function ChatComposer({
         onCompositionStart={() => (composing.current = true)}
         onCompositionEnd={() => (composing.current = false)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !composing.current) {
-            e.preventDefault();
-            if (!empty) onSend();
-          }
+          // 发送键跟随「应用设置」的发送快捷键（Enter 或 Ctrl/Cmd+Enter），和 Solo 输入框一致
+          if (composing.current) return;
+          const intent = resolveComposerEnterIntent(e.nativeEvent, getComposerSendShortcutPreference(), {
+            turnRunning: false,
+            platform: window.electronAPI?.platform,
+          });
+          if (intent !== 'queue' && intent !== 'steer' && intent !== 'ignore') return;
+          e.preventDefault();
+          if (intent !== 'ignore' && !empty) onSend();
         }}
       />
       <div className="mt-[2px] flex min-w-0 select-none items-center gap-1">

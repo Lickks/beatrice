@@ -274,7 +274,7 @@
     "blockedOnIssue": "{{who}} 標為受阻，等任務 {{identifier}}"
   },
   "comment": {
-    "placeholder": "寫評論…（@ 提及，Ctrl+Enter 發送）",
+    "placeholder": "寫評論…（@ 提及，{{shortcut}} 發送）",
     "replyPlaceholder": "回復…",
     "send": "發送",
     "noteHint": "/note：不會觸發任何數字員工",
