@@ -6,6 +6,7 @@
  * 按钮上的数字是「别处」团队空间的未读总数（Solo 里是全部团队空间，Team 里不算当前空间——它的数在收件箱那行），
  * 悬停逐个空间列出。菜单里当前空间只打对勾、不重复挂它的未读数。
  * 点有未读的空间直接进它的收件箱，没有未读才回上次所在的页面。
+ * 还没走过 Team 首次引导、又没有团队空间的人点「新建团队空间」进首次引导（onboarding/TeamOnboarding），其余人直接弹建空间的窗口。
  */
 import { Check, ChevronDown, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -25,9 +26,11 @@ import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 
 import { modeSpaceId, resolveModePath, saveMode, saveRoute, teamMode, type AppMode } from './modeStore';
+import { needsOnboarding, ONBOARDING_PATH } from './onboarding/OnboardingStrip';
 import { teamPath } from './nav';
 import { SpaceAvatar, UnreadBadge, UserAvatar } from './NavBits';
 import { CreateSpaceDialog } from './pages/CreateSpaceDialog';
+import { loadTeamMe } from './useTeamMe';
 import { useTeamSpaces, type TeamSpacesState } from './useTeamSpaces';
 
 /** Team 里换到另一个团队空间时停在同类页面（任务页切过去还是任务页）；详情页回到对应列表。 */
@@ -144,7 +147,15 @@ export function ModeSwitcher({
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setCreateOpen(true)}>
+          <DropdownMenuItem
+            onSelect={() => {
+              void loadTeamMe(user?.id ?? '').then((me) => {
+                if (!needsOnboarding(me, state.spaces.length)) return setCreateOpen(true);
+                saveRoute(dataOwnerId, current, `${pathname}${search}`);
+                navigate(ONBOARDING_PATH);
+              });
+            }}
+          >
             <Plus size={15} strokeWidth={1.8} className="mr-2 shrink-0" />
             {t('switcher.createSpace')}
           </DropdownMenuItem>

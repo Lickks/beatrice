@@ -54,6 +54,7 @@ import { ModeSwitcher } from './ModeSwitcher';
 import { saveRoute, teamMode } from './modeStore';
 import { teamPath, useTeamSpaceId } from './nav';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
+import { needsOnboarding, ONBOARDING_PATH } from './onboarding/OnboardingStrip';
 import { NewIssueDialog, TeamSearch } from './search/TeamSearch';
 import { useTeamMe } from './useTeamMe';
 import { useTeamGlobalShortcuts, useTeamShortcut } from './useTeamShortcut';
@@ -308,12 +309,13 @@ export function TeamLayout() {
   // 记住在这个团队空间里看到哪了，切走再切回、重开桌面都回到这里
   useEffect(() => saveRoute(dataOwnerId, teamMode(spaceId), `${pathname}${search}`), [dataOwnerId, spaceId, pathname, search]);
 
-  // 已不在这个团队空间（被移出 / 空间删除）就回 Solo；取列表失败时不动。
+  // 已不在这个团队空间（被移出 / 空间删除）就回 Solo；一个空间都不剩、又没走过首次引导的进引导。取列表失败时不动。
+  const me = useTeamMe();
   useEffect(() => {
     if (spaces.loaded && !spaces.spaces.some((s) => s.id === spaceId)) {
-      navigate('/cc-agent', { replace: true });
+      navigate(needsOnboarding(me, spaces.spaces.length) ? ONBOARDING_PATH : '/cc-agent', { replace: true });
     }
-  }, [navigate, spaceId, spaces.loaded, spaces.spaces]);
+  }, [navigate, spaceId, spaces.loaded, spaces.spaces, me]);
 
   const navRows = (items: NavItem[]) =>
     items.map((item) => (

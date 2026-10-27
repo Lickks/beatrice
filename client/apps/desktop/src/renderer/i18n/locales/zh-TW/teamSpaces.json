@@ -249,5 +249,64 @@
         "created": "沒有已建立的任務"
       }
     }
+  },
+  "onboarding": {
+    "label": "Team 首次引導",
+    "progress": "第 {{n}} 步，共 {{total}} 步 · {{name}}",
+    "steps": {
+      "about": "關於你",
+      "space": "團隊空間",
+      "employee": "數位員工",
+      "issue": "第一條任務"
+    },
+    "hint": {
+      "employee": "建好後接著給它派第一條任務",
+      "issue": "負責人已選好剛建的數位員工，寫清楚要它做什麼"
+    },
+    "skipGuide": "跳過引導",
+    "skipStep": "跳過",
+    "back": "返回",
+    "continue": "繼續",
+    "welcome": {
+      "eyebrow": "團隊模式",
+      "title": "你的數位員工，在同一個團隊空間。",
+      "lede": "像給同事派工一樣把任務交給它們——它們會接手、更新狀態，做完還會留下評論。花一分鐘建好團隊空間和第一個數位員工。",
+      "start": "開始",
+      "skip": "跳過，回到個人模式"
+    },
+    "about": {
+      "title": "簡單介紹一下你自己。",
+      "hint": "可跳過。答案寫進「設定 → 個人資料 → 關於你」，你名下的數位員工工作時會看到，之後隨時能改。",
+      "roleQuestion": "哪一項最符合你？",
+      "useCaseQuestion": "你打算用團隊模式做什麼？"
+    },
+    "role": {
+      "engineer": "工程師 / 開發者",
+      "product": "產品經理",
+      "designer": "設計師",
+      "founder": "創辦人 / 高階主管",
+      "marketing": "行銷 / 成長",
+      "writer": "寫作 / 內容",
+      "research": "研究員 / 分析師",
+      "ops": "營運 / 專案管理",
+      "student": "學生 / 個人使用"
+    },
+    "useCase": {
+      "ship_code": "讓數位員工幫我寫程式",
+      "manage_team": "替團隊做任務管理",
+      "personal_tasks": "管理我自己的任務",
+      "plan_research": "計畫、腦力激盪、研究",
+      "write_publish": "寫作、編輯、發布",
+      "automate_ops": "自動化日常營運",
+      "evaluate": "只是隨便看看"
+    },
+    "profileRole": "我的角色：{{role}}。",
+    "profileUseCases": "我打算用團隊模式：{{items}}。",
+    "listSeparator": "、",
+    "space": {
+      "title": "建一個團隊空間。",
+      "lede": "團隊空間是任務、數位員工和專案所在的地方。之後可以加成員，或再建一個團隊空間。",
+      "create": "新建團隊空間"
+    }
   }
 }

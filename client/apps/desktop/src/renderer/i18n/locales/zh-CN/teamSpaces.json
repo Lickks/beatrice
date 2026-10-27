@@ -249,5 +249,64 @@
         "created": "没有已创建的任务"
       }
     }
+  },
+  "onboarding": {
+    "label": "Team 首次引导",
+    "progress": "第 {{n}} 步，共 {{total}} 步 · {{name}}",
+    "steps": {
+      "about": "关于你",
+      "space": "团队空间",
+      "employee": "数字员工",
+      "issue": "第一条任务"
+    },
+    "hint": {
+      "employee": "建好后接着给它派第一条任务",
+      "issue": "负责人已选好刚建的数字员工，写清要它做什么"
+    },
+    "skipGuide": "跳过引导",
+    "skipStep": "跳过",
+    "back": "返回",
+    "continue": "继续",
+    "welcome": {
+      "eyebrow": "团队模式",
+      "title": "你的数字员工，在同一个团队空间。",
+      "lede": "像给同事派活一样把任务交给它们——它们会接手、更新状态，做完还会留下评论。花一分钟建好团队空间和第一个数字员工。",
+      "start": "开始",
+      "skip": "跳过，回到个人模式"
+    },
+    "about": {
+      "title": "简单介绍一下你自己。",
+      "hint": "可跳过。答案写进「设置 → 个人资料 → 关于你」，你名下的数字员工干活时会看到，之后随时能改。",
+      "roleQuestion": "哪一项最符合你？",
+      "useCaseQuestion": "你打算用团队模式做什么？"
+    },
+    "role": {
+      "engineer": "工程师 / 开发者",
+      "product": "产品经理",
+      "designer": "设计师",
+      "founder": "创始人 / 高管",
+      "marketing": "市场 / 增长",
+      "writer": "写作 / 内容",
+      "research": "研究员 / 分析师",
+      "ops": "运营 / 项目管理",
+      "student": "学生 / 个人使用"
+    },
+    "useCase": {
+      "ship_code": "让数字员工帮我写代码",
+      "manage_team": "给团队做任务管理",
+      "personal_tasks": "管理我自己的任务",
+      "plan_research": "计划、头脑风暴、调研",
+      "write_publish": "写作、编辑、发布",
+      "automate_ops": "自动化日常运营",
+      "evaluate": "只是随便看看"
+    },
+    "profileRole": "我的角色：{{role}}。",
+    "profileUseCases": "我打算用团队模式：{{items}}。",
+    "listSeparator": "、",
+    "space": {
+      "title": "建一个团队空间。",
+      "lede": "团队空间是任务、数字员工和项目所在的地方。之后可以加成员，或再建一个团队空间。",
+      "create": "新建团队空间"
+    }
   }
 }
