@@ -136,7 +136,11 @@
     "time": "Run time",
     "failed": "{{count}} failed",
     "chart": "Daily cost",
-    "quota": "Beatrice 5-hour quota"
+    "quota": "Beatrice 5-hour quota",
+    "successRate": "Success rate",
+    "successHint": "Success rate counts completed and failed runs; stopped runs are excluded.",
+    "successUnavailable": "No completed or failed runs in this period, so there is no success rate.",
+    "avgDuration": "Avg. duration"
   },
   "reasons": {
     "cancelled": "Cancelled",

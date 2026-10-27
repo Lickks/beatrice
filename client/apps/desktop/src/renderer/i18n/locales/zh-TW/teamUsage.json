@@ -136,7 +136,11 @@
     "time": "運行時長",
     "failed": "失敗 {{count}}",
     "chart": "每日費用",
-    "quota": "Beatrice 5 小時額度"
+    "quota": "Beatrice 5 小時額度",
+    "successRate": "成功率",
+    "successHint": "成功率按成功和失敗的運行計算，不包含已停止的運行。",
+    "successUnavailable": "這段時間沒有成功或失敗的運行，算不出成功率。",
+    "avgDuration": "平均耗時"
   },
   "reasons": {
     "cancelled": "已停止",
