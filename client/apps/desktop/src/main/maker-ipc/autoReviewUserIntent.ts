@@ -103,9 +103,8 @@ export function currentAutoReviewResourceIntent(content: unknown, wireText: stri
   // Queue admission carries Composer text; direct consumers may already carry
   // its agent-facing projection. Both must match this same persisted envelope.
   if (text !== wireText && projectPersistedAgentFacingUserText(value) !== wireText) return '';
-  // Pasted text still lacks a verified authored projection. Structured references,
-  // however, have validated spans: discard those spans, not the owner's adjacent request.
-  if (Array.isArray(value.pastedTextRanges) && value.pastedTextRanges.length > 0) return '';
+  // Structured references have validated spans: discard those spans, not the
+  // owner's adjacent request. Attached session transcripts are separate from value.text entirely.
   const references = readAgentInputReferences(value.agentReferences, text);
   if (Array.isArray(value.agentReferences) && references.length !== value.agentReferences.length) return '';
   const parts: string[] = [];
