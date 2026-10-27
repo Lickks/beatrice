@@ -72,6 +72,7 @@ export function MyIssuesPage() {
             spaceId={spaceId}
             scope={scope}
             storageKey={`team.issues.view.${spaceId}.my`}
+            defaultMode="board"
             onTotal={onTotal}
             empty={
               <EmptyState

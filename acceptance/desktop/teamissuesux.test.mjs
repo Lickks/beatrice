@@ -134,11 +134,10 @@ test(acc.case('D-454', '第一次打开任务页默认是看板：视图按钮�
   await page.getByRole('button', { name: '视图：列表', exact: true }).waitFor();
 });
 
-test(acc.case('D-455', '我的任务：切到看板后换「我创建的」「我的数字员工和小队」页签，视图仍是看板，换回来也是；换成列表同理'), async () => {
+test(acc.case('D-455', '我的任务：第一次打开默认是看板，换「我创建的」「我的数字员工和小队」页签，视图仍是看板，换回来也是；换成列表同理'), async () => {
   const space = await createSpace();
   await createIssue(space, { status: 'todo' });
   await go(page, `#/team/${space.id}/my-issues`);
-  await chooseMode('看板');
   await page.getByRole('button', { name: '视图：看板', exact: true }).waitFor();
   for (const tab of ['我创建的', '我的数字员工和小队', '分配给我']) {
     await press(page.getByRole('tab', { name: tab, exact: true }));

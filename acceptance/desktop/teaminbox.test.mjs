@@ -254,6 +254,8 @@ test(acc.case('D-264', '我的任务：页签在标题旁；按状态筛选只�
   const doing = await createIssue(me, space, { title: accName('doing'), status: 'in_progress' });
   const todo = await createIssue(me, space, { title: accName('todo'), status: 'todo' });
   await go(page, `#/team/${space.id}/my-issues`);
+  await page.getByRole('button', { name: /^视图：/ }).click(); // 默认是看板，这条断言的是列表分组
+  await press(page.getByRole('menuitemradio', { name: '列表', exact: true }));
   const heading = page.getByRole('heading', { name: /^我的任务/ });
   await heading.getByRole('tab', { name: '我创建的', exact: true }).waitFor();
   await press(heading.getByRole('tab', { name: '我创建的', exact: true }));
