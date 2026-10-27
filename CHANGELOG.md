@@ -20,10 +20,11 @@
 
 ### 服务端 — 2026-10-27
 
-- 截止 commit：本节记录提交（`release/1.5.0` 的 HEAD）
+- 截止 commit：`1eceb76c24`（本版记录与公告；功能截止同主线 `56ed06c78e`）
 - 上一版：`967ae3287`（1.4.0 实际打包）
-- 产物：测试机 217 `~/beatrice-lab/release-1.5.0/release/1.5.0/server/beatrice-release-1.5.0.tar.gz`（计划位置）
-- SHA256：
+- 产物：测试机 217 `~/beatrice-lab/release-1.5.0/release/1.5.0/server/beatrice-release-1.5.0.tar.gz`（744,579,627 字节）
+- SHA256：`10725a2c6536789ac5b9af1f022aa6d422d8c56848ed7add1bcb8884dc844d3e`
+- 核对：包内 13 个文件，`SHA256SUMS` 全部通过，manifest commit `1eceb76c24` 非 dirty；镜像内 Claude Code 2.1.280、Codex 0.158.0；用 `AWB_BUILD_NPM_REGISTRY=http://10.0.9.226:4873` 构建。按要求快速打包，未重跑 lab 快档和四路真实回复
 - 表结构：CP 库 v13 → v14（账号表加一列 `kind`，新建 `team_*` 前缀各表，本版不启用），Node 库 v7 → v8（新建 `usage_bindings`）；包内带三份 init 和 `alter-control-1.4.0-to-1.5.0.sql`、`alter-node-1.4.0-to-1.5.0.sql`；升级仅支持 1.4.0 → 1.5.0，三篇手册已改成这个口径。Node 库有 ALTER，Node 不走管理端一键升级
 - 镜像 pin 不变：Claude Code `2.1.280`、Codex `0.158.0`
 
@@ -39,12 +40,14 @@
 
 ### 客户端 — 2026-10-27
 
-- 截止 commit：本节记录提交（`release/1.5.0` 的 HEAD）
+- 截止 commit：`aeee46f650`（在服务端截止之后补了打包依赖 `@mixmark-io/domino`）
 - 上一版：`b1a6f7ccd`（1.4.0 实际打包）
-- 产物：`release/1.5.0/client/win32-x64/`（本机检出，计划位置）
-  - `beatrice-1.5.0-Setup.exe`（首次安装）SHA256：
-  - `beatrice-1.5.0-hotfix.zip`（热更新，管理端上传；SHA256 由管理端计算）
-  - `发版公告-1.5.0.json`
+- 产物：本机 `C:\bt-rel150\client\release\1.5.0\client\win32-x64\`（D 盘已满，worktree 放在 C 盘）
+  - `beatrice-1.5.0-Setup.exe`（首次安装，251,090,449 字节，未签名）SHA256：`e5872d892b5a717fd5f259512b99e00594686df3f194c474f93423f09ecedd34`
+  - `beatrice-1.5.0-hotfix.zip`（热更新，管理端上传；324,763,067 字节；SHA256 由管理端计算）
+  - `build-info.json`（打包提交 `aeee46f650`、Electron 42.11.12、本机库迁移到 0111）、`发版公告-1.5.0.json`
+- 验收：打包冒烟测试被本机文件加密软件拦下（迁移记录文件重命名报 `EXDEV`，与「下载失败」同类），用 `--skip-smoke` 完成打包；首轮冒烟曾拦下 `@mixmark-io/domino` 没进包（启动报找不到模块，浏览器配方依赖），补进 `forge.config.ts` 后再跑冒烟已越过模块加载。包内 drizzle 迁移 113 份齐全。**安装包没有实机装过，发布前请在一台没有加密软件的机器上装一次看能否启动**
+- 打包注意：本机内存紧时 Rust 更新器编译会 OOM，打包前先停掉 Beatrice-dev，并加 `CARGO_BUILD_JOBS=1`
 - 公告：`docs/release/发版公告-1.5.0.json`（53 条：新功能 4、改进 24、修复 25）；需配合服务端 1.5.0 使用
 - 本机库迁移：自 1.4.0 起新增，旧数据自带迁移（打包冒烟核对最新迁移号）
 
