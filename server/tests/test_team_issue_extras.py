@@ -56,8 +56,20 @@ class Env:
 def test_me() -> None:
     e = Env()
     assert e.ok("GET", "/me", e.bob) == {"id": e.bob["id"], "username": "bob", "display_name": "Bob",
-                                         "profile_description": "", "timezone": ""}
+                                         "profile_description": "", "timezone": "", "onboarded_at": None}
     assert e.h.client.get("/team/v1/me").status_code == 401
+
+
+def test_onboarding_complete_is_per_user_and_idempotent() -> None:
+    e = Env()
+    e.ok("PATCH", "/me", e.bob, json={"profile_description": "Ops"})
+    first = e.ok("POST", "/me/onboarding/complete", e.bob)
+    assert first["onboarded_at"] and first["profile_description"] == "Ops"  # 不动资料
+    assert e.ok("POST", "/me/onboarding/complete", e.bob)["onboarded_at"] == first["onboarded_at"]  # 再调不改时间
+    assert e.ok("GET", "/me", e.bob)["onboarded_at"] == first["onboarded_at"]
+    assert e.ok("GET", "/me", e.carol)["onboarded_at"] is None  # 按人存；没有资料行的人也能完成
+    assert e.ok("POST", "/me/onboarding/complete", e.carol)["onboarded_at"]
+    assert e.h.client.post("/team/v1/me/onboarding/complete").status_code == 401
 
 
 def test_me_profile_patch_only_touches_given_keys_and_validates() -> None:

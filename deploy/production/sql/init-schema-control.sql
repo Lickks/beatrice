@@ -1055,6 +1055,7 @@ CREATE TABLE IF NOT EXISTS team_user_profiles (
 	user_id VARCHAR(64) NOT NULL, 
 	profile_description TEXT NOT NULL, 
 	timezone VARCHAR(64) NOT NULL, 
+	onboarded_at VARCHAR(40), 
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

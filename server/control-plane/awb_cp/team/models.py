@@ -1122,7 +1122,7 @@ class TeamNotificationPreference(ControlBase):
 
 
 class TeamUserProfile(ControlBase):
-    """个人资料（照 Multica user.profile_description / timezone）：按人存，所有团队空间共用。"""
+    """个人资料（照 Multica user.profile_description / timezone / onboarded_at）：按人存，所有团队空间共用。"""
 
     __tablename__ = "team_user_profiles"
     __table_args__ = {**_TABLE_ARGS}
@@ -1132,6 +1132,8 @@ class TeamUserProfile(ControlBase):
     profile_description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: IANA 时区；空 = 跟随系统
     timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    #: 走完（或跳过）Team 首次引导的时间（照 Multica user.onboarded_at）；空 = 还没走过
+    onboarded_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
