@@ -300,7 +300,9 @@
     "retryRun": "重試這次執行",
     "repeated": "同樣的報錯出現了 {{count}} 次",
     "showLog": "查看日誌",
-    "hideLog": "收起日誌"
+    "hideLog": "收起日誌",
+    "copy": "複製",
+    "copied": "已複製評論內容"
   },
   "mention": {
     "label": "提及",

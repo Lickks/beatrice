@@ -300,7 +300,9 @@
     "retryRun": "重试这次运行",
     "repeated": "同样的报错出现了 {{count}} 次",
     "showLog": "查看日志",
-    "hideLog": "收起日志"
+    "hideLog": "收起日志",
+    "copy": "复制",
+    "copied": "已复制评论内容"
   },
   "mention": {
     "label": "提及",

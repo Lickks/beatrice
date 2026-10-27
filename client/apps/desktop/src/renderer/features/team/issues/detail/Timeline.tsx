@@ -36,6 +36,7 @@ import {
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Tip } from '@/components/ui/tooltip';
 import { formatRelative } from '@/hooks/useRelativeTime';
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
@@ -533,7 +534,6 @@ function CommentCard({
         : teamApi.post(`/team/v1/comments/${comment.id}/reactions`, { emoji }),
     );
 
-  const hasMenu = isRoot || !isConclusion || canEdit || canDelete || !!subIssue;
   const menuItems = (
     <>
       {isRoot ? (
@@ -556,6 +556,12 @@ function CommentCard({
       {canEdit && (
         <DropdownMenuItem onSelect={() => setEditing(true)}>{t('action.edit')}</DropdownMenuItem>
       )}
+      {/* 照 Multica 每条评论都能复制原文（Markdown）；复制链接没有：桌面端没有网页地址（ADR-0024 第 17 条） */}
+      <DropdownMenuItem
+        onSelect={() => void navigator.clipboard.writeText(comment.content).then(() => toast.success(t('comment.copied')))}
+      >
+        {t('comment.copy')}
+      </DropdownMenuItem>
       {subIssue && <DropdownMenuItem onSelect={() => subIssue(comment.id)}>{t('sourceContext.createAction')}</DropdownMenuItem>}
       {canDelete && (
         <DropdownMenuItem
@@ -589,7 +595,7 @@ function CommentCard({
       className={cn('group py-2 transition-colors', highlight)}
       data-comment-id={comment.id}
       data-highlighted={highlight ? true : undefined}
-      onContextMenu={hasMenu ? ctx.onContextMenu : undefined}
+      onContextMenu={ctx.onContextMenu}
     >
       {ctx.menu(menuItems, { className: 'z-[10001]' })}
       {/* 头部照 Multica：头像 + 作者 + 时间，右边「…」常驻，回复 / 表情悬停出现 */}

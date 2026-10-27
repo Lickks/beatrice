@@ -300,7 +300,9 @@
     "retryRun": "Retry run",
     "repeated": "The same error {{count}} times",
     "showLog": "View log",
-    "hideLog": "Hide log"
+    "hideLog": "Hide log",
+    "copy": "コピー",
+    "copied": "コメントをコピーしました"
   },
   "mention": {
     "label": "Mention",
