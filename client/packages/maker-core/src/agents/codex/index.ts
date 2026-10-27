@@ -13202,6 +13202,13 @@ export class CodexAgent extends BaseAgent {
           lastTurnId,
           excludeTurns: true,
           ...(opts.workingDir ? { cwd: opts.workingDir } : {}),
+          // 原生 fork 不继承源线程的线程级覆盖：模型 / 供应商 / 工作区在 fork 后会
+          // 回落到 host 默认值，所以这里把本次任务的运行环境重新带上。
+          ...currentThreadWorkspaceConfig(),
+          ...(threadModelProvider ? { modelProvider: threadModelProvider } : {}),
+          ...(mutableModel && mutableModel !== 'gpt-5' ? { model: mutableModel } : {}),
+          ...(mutableServiceTier !== undefined ? { serviceTier: mutableServiceTier } : {}),
+          ...(developerInstructions && !useProxyChannel ? { developerInstructions } : {}),
         };
         const forkResp = await host.request<ThreadForkResponse>(Method.ThreadFork, forkParams);
         const nextThreadId = forkResp.thread.id || previousThreadId;
