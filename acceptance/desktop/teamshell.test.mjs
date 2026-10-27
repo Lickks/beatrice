@@ -1,7 +1,8 @@
 // Team 外壳：D-201 切换器与团队布局；D-202 回到上次所在模式；D-203 个人模式下看得到各团队空间待处理数量；
 // D-259 导航收起、新建任务入口、分组折叠和账号栏；D-260 在团队空间之间切换时停在同类页面；
 // D-276 切模式回到各自上次的页面，记的任务被删了就回收件箱；D-287 切换按钮上的未读数，点有未读的空间进收件箱；
-// D-288 导航收起后顶栏的头像切换按钮；D-290 收起的分组标题标出当前页；D-465 切换器是侧栏抬头。
+// D-288 导航收起后顶栏的头像切换按钮；D-290 收起的分组标题标出当前页；D-465 切换器是侧栏抬头；
+// D-466 两种模式侧栏前几行逐行对齐；D-467 个人模式的 C / Ctrl+K 快捷键。
 // 团队空间、成员、任务都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -61,6 +62,7 @@ after(async () => {
 
 const switcher = () => page.getByRole('button', { name: '切换模式', exact: true });
 const teamNav = () => page.getByRole('complementary', { name: '团队导航', exact: true });
+const soloNav = () => page.getByRole('complementary', { name: '侧边栏导航', exact: true });
 const hash = () => page.evaluate(() => location.hash);
 
 async function waitHash(pred, label) {
@@ -351,6 +353,96 @@ test(acc.case('D-465', '切换器是侧栏抬头：标题栏下面单独一行�
   assert.equal(rowText, `${space.name[0].toUpperCase()}${space.name}`, `当前空间那一行只该有头像和名字，不挂未读数：${rowText}`);
   assert.equal(await row.locator('svg').count(), 1, '当前空间那一行应有对勾');
   await page.keyboard.press('Escape');
+});
+
+/** 行的文字（含行尾快捷键徽标），去掉空白 */
+const rowText = async (locator) => (await locator.innerText()).replace(/\s+/g, '');
+const box = async (locator) => {
+  const b = await locator.boundingBox();
+  assert.ok(b, '要量的行不在界面上');
+  return b;
+};
+
+test(acc.case('D-466', '两种模式侧栏逐行对齐：新建 C、搜索 Ctrl+K，空一段接下一块；分组箭头悬停才出现'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  await freshSolo();
+  // 鼠标别停在搜索行上，否则它会展开成输入框
+  await page.mouse.move(900, 500);
+
+  const solo = soloNav();
+  const soloNew = solo.getByRole('button', { name: '新建', exact: true });
+  const soloSearch = solo.getByRole('button', { name: '搜索', exact: true });
+  const soloAuto = solo.getByRole('button', { name: '自动化', exact: true });
+  assert.equal(await rowText(soloNew), '新建C', '个人模式「新建」行尾应标着 C');
+  assert.equal(await rowText(soloSearch.locator('..')), '搜索Ctrl+K', '个人模式「搜索」行尾应标着 Ctrl+K');
+  const sSwitch = await box(switcher());
+  const sNew = await box(soloNew);
+  const sSearch = await box(soloSearch.locator('..'));
+  const sAuto = await box(soloAuto);
+  assert.ok(sNew.y < sSearch.y && sSearch.y < sAuto.y, `个人模式应依次是新建、搜索、自动化：${sNew.y} / ${sSearch.y} / ${sAuto.y}`);
+  const soloGap = sAuto.y - (sSearch.y + sSearch.height);
+  assert.ok(soloGap >= 6, `个人模式「搜索」和「自动化」之间应空一段：只有 ${soloGap}px`);
+
+  await enterSpace(space);
+  await page.mouse.move(900, 500);
+  const nav = teamNav();
+  const teamNew = nav.getByRole('button', { name: '新建任务', exact: true });
+  const teamSearch = nav.getByRole('button', { name: '搜索', exact: true });
+  const inbox = nav.getByRole('link', { name: /收件箱/ });
+  assert.equal(await rowText(teamNew), '新建任务C', '团队模式「新建任务」行尾应标着 C');
+  assert.equal(await rowText(teamSearch), '搜索Ctrl+K', '团队模式「搜索」行尾应标着 Ctrl+K');
+  const tSwitch = await box(switcher());
+  const tNew = await box(teamNew);
+  const tSearch = await box(teamSearch);
+  const tInbox = await box(inbox);
+  assert.ok(tNew.y < tSearch.y && tSearch.y < tInbox.y, `团队模式应依次是新建任务、搜索、收件箱：${tNew.y} / ${tSearch.y} / ${tInbox.y}`);
+
+  const near = (a, b) => Math.abs(a - b) <= 1;
+  assert.ok(near(sSwitch.y + sSwitch.height, tSwitch.y + tSwitch.height), `两种模式的切换器应在同一高度：个人 ${sSwitch.y}，团队 ${tSwitch.y}`);
+  assert.ok(near(sNew.y - (sSwitch.y + sSwitch.height), tNew.y - (tSwitch.y + tSwitch.height)), `「新建」到切换器的距离应一样：个人 ${sNew.y}，团队 ${tNew.y}`);
+  assert.ok(near(sSearch.y, tSearch.y), `「搜索」应在同一高度：个人 ${sSearch.y}，团队 ${tSearch.y}`);
+  assert.ok(near(sAuto.y, tInbox.y), `「自动化」和「收件箱」应在同一高度：个人 ${sAuto.y}，团队 ${tInbox.y}`);
+
+  const work = nav.getByRole('button', { name: '工作', exact: true });
+  const arrowOpacity = () => work.locator('svg').evaluate((el) => getComputedStyle(el).opacity);
+  assert.equal(await arrowOpacity(), '0', '「工作」旁的折叠箭头平时应看不见');
+  await work.hover();
+  const deadline = Date.now() + 2_000;
+  while ((await arrowOpacity()) !== '1' && Date.now() < deadline) await page.waitForTimeout(100);
+  assert.equal(await arrowOpacity(), '1', '鼠标移到「工作」上，折叠箭头应出现');
+  await page.mouse.move(900, 500);
+});
+
+test(acc.case('D-467', '个人模式：按 C 新建，Ctrl+K 打开侧栏搜索，有查询时自动化和插件收起'), async () => {
+  await freshSolo();
+  await page.mouse.move(900, 500);
+  const solo = soloNav();
+  const blur = () => page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+
+  await blur();
+  await page.keyboard.press('c');
+  await waitHash((h) => h.startsWith('#/cc-agent/new'), '按 C 没有进新建页');
+
+  await go(page, '#/cc-agent');
+  await blur();
+  await page.keyboard.press('Control+k');
+  const input = solo.getByRole('textbox', { name: '搜索标题或内容…' });
+  await seen(input, '按 Ctrl+K 侧栏搜索框没有展开');
+  assert.equal(await input.evaluate((el) => el === document.activeElement), true, '按 Ctrl+K 后光标应在搜索框里');
+
+  const auto = solo.getByRole('button', { name: '自动化', exact: true });
+  const plugins = solo.getByRole('button', { name: '插件', exact: true });
+  try {
+    await input.fill('acc-不存在的任务');
+    await auto.waitFor({ state: 'detached', timeout: 5_000 });
+    assert.equal(await plugins.count(), 0, '有查询时「插件」应收起');
+  } finally {
+    await input.fill('');
+  }
+  await seen(auto, '清空搜索后「自动化」没有回来');
+  await seen(plugins, '清空搜索后「插件」没有回来');
+  await blur();
 });
 
 test(acc.case('D-290', '收起「工作」分组时当前在「任务」页：标题变成选中样式并写出「任务」'), async () => {
