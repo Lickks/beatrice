@@ -1,4 +1,5 @@
-"""Team · 数字员工：W-05 ~ W-09、W-161（删除后节点上的 Linux 用户和个人目录清掉）。只经控制面 /team/v1、管理端 RPC；节点上的结果 docker exec 进节点容器独立核对。
+"""Team · 数字员工：W-05 ~ W-09、W-161（删除后节点上的 Linux 用户和个人目录清掉）、W-300（没有自定义参数）、
+W-304（停止某员工的全部运行）、W-305（按现任负责人重跑）。只经控制面 /team/v1、管理端 RPC；节点上的结果 docker exec 进节点容器独立核对。
 
 W-05、W-08、W-161 要 docker exec，只在测试机上跑。
 """
@@ -233,3 +234,71 @@ def test_delete_employee_frees_its_disk_on_the_node(cp: Cp, me: Node) -> None:
         finally:
             if emp not in made:
                 cp.admin("admin_operator_delete", {"name": emp["username"]})
+
+
+@pytest.mark.case("W-300")
+def test_employee_has_no_custom_args(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, custom_args=["--dangerously-skip-permissions"])
+        assert "custom_args" not in emp, f"新建的员工还带自定义参数: {emp!r:.400}"
+        must(team("PATCH", f"/employees/{emp['id']}", me, {"custom_args": ["--x"], "description": "acc"}), "改配置")
+        got = must(view(me, emp), "读详情")
+        assert "custom_args" not in got and got["description"] == "acc"
+        fields = [r["field"] for r in must(team("GET", f"/employees/{emp['id']}/revisions", me), "读改动记录")["revisions"]]
+        assert "description" in fields and "custom_args" not in fields, fields
+
+
+def active_runs(node: Node, sid: str, emp: dict[str, Any]) -> list[dict[str, Any]]:
+    return must(team("GET", f"/spaces/{sid}/runs?employee_id={emp['id']}&status=active", node), "列进行中的运行")
+
+
+@pytest.mark.case("W-304")
+def test_cancel_all_runs_of_an_employee(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    member = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        emp = new_employee(me, sid, made, access="space", max_concurrent=1,
+                           instructions="Run the shell command `sleep 600` first, then reply OK.")
+        issues = [must(team("POST", f"/spaces/{sid}/issues", me, {
+            "title": acc_name("issue"), "assignee_type": "employee", "assignee_id": emp["id"]}), "建任务派给它")
+            for _ in range(2)]
+        assert len(active_runs(me, sid, emp)) == 2, "两条运行没有都在排队或进行中"
+        r = team("POST", f"/employees/{emp['id']}/cancel-tasks", member)
+        assert (r.status, r.code) == (403, "team_employee_manage_forbidden"), f"普通成员停了别人的员工: {r.body!r:.300}"
+        out = must(team("POST", f"/employees/{emp['id']}/cancel-tasks", me), "停止全部运行")
+        assert out == {"cancelled": 2}, out
+        assert active_runs(me, sid, emp) == []
+        for issue in issues:
+            statuses = [x["status"] for x in must(team("GET", f"/issues/{issue['id']}/runs", me), "列运行")]
+            assert statuses == ["cancelled"], f"{issue['identifier']}: {statuses}"
+            entries = must(team("GET", f"/issues/{issue['id']}/timeline", me), "读时间线")["entries"]
+            stops = [e for e in entries if e["type"] == "activity" and e["action"] == "run_cancelled"]
+            assert stops and stops[-1]["actor_id"] == me.login["user"]["id"], f"{issue['identifier']} 动态里没有停止留痕"
+        assert must(team("POST", f"/employees/{emp['id']}/cancel-tasks", me), "再停一次") == {"cancelled": 0}
+
+
+@pytest.mark.case("W-305")
+def test_rerun_issue_with_current_assignee(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    member = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        emp = new_employee(me, sid, made)  # 仅自己
+        # backlog 里分配不起运行，也从没失败过：照样能重跑
+        issue = must(team("POST", f"/spaces/{sid}/issues", me, {
+            "title": acc_name("issue"), "status": "backlog", "assignee_type": "employee", "assignee_id": emp["id"]}),
+            "建任务")
+        assert must(team("GET", f"/issues/{issue['id']}/runs", me), "列运行") == []
+        r = team("POST", f"/issues/{issue['id']}/rerun", member)
+        assert (r.status, r.code) == (403, "invocation_not_allowed"), f"别人的私有员工被重跑了: {r.body!r:.300}"
+        out = must(team("POST", f"/issues/{issue['id']}/rerun", me), "重跑")
+        try:
+            assert out["status"] == "queued" and out["run_id"], out
+            runs = must(team("GET", f"/issues/{issue['id']}/runs", me), "列运行")
+            assert [(x["id"], x["trigger_source"], x["employee_id"]) for x in runs] == [(out["run_id"], "rerun", emp["id"])]
+        finally:
+            must(team("POST", f"/runs/{out['run_id']}/cancel", me), "停掉这次运行")
+        must(team("PATCH", f"/issues/{issue['id']}", me, {"assignee_type": None, "assignee_id": None}), "清空负责人")
+        r = team("POST", f"/issues/{issue['id']}/rerun", me)
+        assert (r.status, r.code) == (409, "team_rerun_no_employee"), f"{r.status} {r.body!r:.300}"

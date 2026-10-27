@@ -1,4 +1,4 @@
-"""Team · 数字员工的工具：W-30 ~ W-33（[双]：Claude、Codex 各跑）。
+"""Team · 数字员工的工具：W-30 ~ W-33、W-301 ~ W-303（补齐的属性 / 时间线 / 自动化触发器 / Skill 工具）（[双]：Claude、Codex 各跑）。
 
 只经控制面 /team/v1 建团队空间、数字员工、任务、评论，等数字员工在节点上真跑完再读回结果；
 W-33 要 docker exec 进节点容器取 MCP 进程的令牌、从节点回环调工具，只在测试机上跑。
@@ -288,3 +288,89 @@ def test_quick_create_tool_error_lands_as_failed(cp: Cp, me: Node, engine: str) 
         assert team("POST", f"/spaces/{sid}/issues/quick-create", me, {"prompt": "x"}).status == 400
         assert team("POST", f"/spaces/{sid}/issues/quick-create", me,
                     {"prompt": "x", "employee_id": emp["id"], "squad_id": "x"}).status == 400
+
+
+@pytest.mark.case("W-301")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_manages_properties_and_reads_timeline(cp: Cp, me: Node, engine: str) -> None:
+    secret, prop = acc_name("w301"), acc_name("p")
+    with team_space(cp, me, engine) as (sid, emp):
+        issue = new_issue(me, sid)
+        must(team("PATCH", f"/issues/{issue['id']}", me, {"priority": "high"}), "改优先级")
+        must(team("PATCH", f"/issues/{issue['id']}", me, {"assignee_type": "employee", "assignee_id": emp["id"],
+                                                          "description": (
+            "Use the beatrice_team tools, in this order: 1) create a custom property named "
+            f"`{prop}` of type select with options A and B; 2) update that property so its options are A, B and C; "
+            "3) archive that property; 4) read this issue's timeline and count its priority_changed entries; "
+            f"5) post a comment on this issue whose text is exactly `{secret} <that count>`. Do nothing else.")}),
+             "派给它")
+        run = wait_run(me, issue["id"])
+        assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+        props = [p for p in must(team("GET", f"/spaces/{sid}/properties?include_archived=true", me), "列属性")
+                 if p["name"] == prop]
+        assert props, "没建出这个属性"
+        assert [o["name"] for o in props[0]["config"]["options"]] == ["A", "B", "C"], props[0]
+        assert props[0]["archived_at"], "属性没归档"
+        mine = [c["content"] for c in by_employee(me, issue["id"], emp) if secret in c["content"]]
+        assert mine and f"{secret} 1" in mine[0], f"评论里的条数不对: {mine!r:.300}"
+
+
+@pytest.mark.case("W-302")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_manages_autopilot_triggers(cp: Cp, me: Node, engine: str) -> None:
+    secret = acc_name("w302")
+    with team_space(cp, me, engine) as (sid, emp):
+        ap = must(team("POST", f"/spaces/{sid}/autopilots", me, {
+            "title": acc_name("ap"), "assignee_type": "employee", "assignee_id": emp["id"],
+            "execution_mode": "run_only", "description": "acceptance case, do nothing"}), "建自动化")
+        sched = must(team("POST", f"/autopilots/{ap['id']}/triggers", me, {
+            "kind": "schedule", "cron_expression": "0 9 1 1 *", "timezone": "Asia/Shanghai"}), "加时间表")
+        hook = must(team("POST", f"/autopilots/{ap['id']}/triggers", me, {"kind": "webhook"}), "加 Webhook")
+        issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
+            f"Use the beatrice_team tools on autopilot {ap['id']}, in this order: 1) change schedule trigger "
+            f"{sched['id']} to cron `0 10 1 1 *`; 2) rotate the URL of webhook trigger {hook['id']}; 3) post a "
+            f"comment on this issue whose text is `{secret}` followed by the new webhook URL; 4) delete the autopilot. "
+            "Do nothing else."))
+        run = wait_run(me, issue["id"])
+        assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+        got = must(team("GET", f"/autopilots/{ap['id']}", me), "读自动化")
+        assert got["status"] == "archived", got["status"]
+        cron = {t["id"]: t["cron_expression"] for t in got["triggers"]}
+        assert cron.get(sched["id"]) == "0 10 1 1 *", got["triggers"]
+        mine = [c["content"] for c in by_employee(me, issue["id"], emp) if secret in c["content"]]
+        assert mine and "/team/hooks/autopilots/awt_" in mine[0], f"评论里没有新地址: {mine!r:.300}"
+        assert hook["webhook_path"] not in mine[0], "评论里贴的还是旧地址"
+        old = http("POST", f"{CP_URL}{hook['webhook_path']}", json_body={}, timeout=30)
+        assert old.status == 404, f"旧地址还能用: {old.status}"
+
+
+@pytest.mark.case("W-303")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_labels_skills_and_deletes_files_and_skills(cp: Cp, me: Node, engine: str) -> None:
+    keep, drop, label = acc_name("sk"), acc_name("sk"), acc_name("lb")
+    with team_space(cp, me, engine) as (sid, emp):
+        kept = must(team("POST", f"/spaces/{sid}/skills", me, {
+            "name": keep, "content": "acceptance", "files": [{"path": "notes.md", "content": "x"}]}), "建 skill")
+        dropped = must(team("POST", f"/spaces/{sid}/skills", me, {"name": drop, "content": "acceptance"}), "建 skill")
+        must(team("POST", f"/spaces/{sid}/labels", me, {"name": label, "color": "#112233", "resource_type": "skill"}),
+             "建 skill 标签")
+        try:
+            issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
+                f"Use the beatrice_team tools, in this order: 1) add the skill label `{label}` to skill `{keep}`; "
+                f"2) delete the supporting file notes.md of skill `{keep}`; 3) delete skill `{drop}`. Do nothing else."))
+            run = wait_run(me, issue["id"])
+            assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+            got = must(team("GET", f"/skills/{kept['id']}", me), "读 skill")
+            assert [x["name"] for x in got["labels"]] == [label], got["labels"]
+            assert got["files"] == [], got["files"]
+            assert team("GET", f"/skills/{dropped['id']}", me).status == 404, "该删的 skill 还在"
+        finally:
+            for s in (kept, dropped):
+                r = team("DELETE", f"/skills/{s['id']}", me)
+                assert r.ok or r.status == 404, f"删 skill 失败: {r.status} {r.body!r:.300}"

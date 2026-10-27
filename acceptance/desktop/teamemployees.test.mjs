@@ -4,7 +4,7 @@
 // D-333 新建时定好头像、勾 Skills；D-334 详情标题区；D-340 名称重名（新建、改名）；D-344 设置页一个吸底保存、MCP 在「Skills 与 MCP」；
 // D-345 归档横幅与「恢复」、已归档列表；D-346 重名不分大小写；D-347 未保存确认框 Ctrl+Enter 是继续编辑；
 // D-462 删除已归档的员工（确认框写释放多少磁盘）；D-690「工作」页签；D-691 列表统计列、排序、列显隐；D-692 拼音搜索、模型筛选；
-// D-693 批量归档 / 恢复；D-694 概览成功率、平均耗时；D-695 开场建议预览与对话里的「自定义开场建议」。
+// D-693 批量归档 / 恢复；D-694 概览成功率、平均耗时；D-695 开场建议预览与对话里的「自定义开场建议」；D-600 停一次运行、停止全部运行。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -835,4 +835,49 @@ test(acc.case('D-695', '开场建议在设置页能预览，对话空状态里�
   await startChat();
   await seen(page.getByRole('button', { name: label, exact: true }), '新对话里没有刚写的建议', 15_000);
   for (const d of defaults) assert.equal(await page.getByRole('button', { name: d, exact: true }).count(), 0, `新对话里还有默认建议「${d}」`);
+});
+
+test(acc.case('D-600', '员工概览「进行中」每行能停一次运行，「⋯」里「停止全部运行」确认后把剩下的都停掉'), { skip: !WEEKLY && '每周档' }, async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  // 并发 1：第一条在跑（sleep），第二条排在后面
+  const emp = await createEmployee(me.token, space.id, {
+    access: 'space', max_concurrent: 1, instructions: '收到任务后先在 shell 里执行 sleep 600，然后只回复 OK。',
+  });
+  const issues = [];
+  for (let i = 0; i < 2; i += 1) {
+    issues.push(await must('POST', `/team/v1/spaces/${space.id}/issues`, {
+      token: me.token, body: { title: accName('issue'), status: 'todo', assignee_type: 'employee', assignee_id: emp.id },
+    }));
+  }
+  const activeRuns = async () => (await must('GET', `/team/v1/spaces/${space.id}/runs?employee_id=${emp.id}&status=active`, { token: me.token }));
+  await waitFor(async () => (await activeRuns()).length === 2, '两条运行没有都进入进行中', 60_000);
+
+  await openDetail(space, emp);
+  const now = page.getByRole('region', { name: '进行中', exact: true });
+  const stops = now.getByRole('button', { name: '停止运行', exact: true });
+  await waitFor(async () => (await stops.count()) === 2, '「进行中」两行没有各带一个「停止运行」按钮');
+  assert.equal(await page.getByRole('region', { name: '最近完成', exact: true }).getByRole('button', { name: '停止运行' }).count(), 0,
+    '「最近完成」里不该有停止按钮');
+  // 排队的那条排在最后；停掉它，执行记录不弹
+  await press(stops.last());
+  await waitFor(async () => (await stops.count()) === 1, '停掉一条后「进行中」没有少一行');
+  assert.equal(await page.getByRole('dialog', { name: /执行记录/ }).count(), 0, '点停止却打开了执行记录');
+
+  await press(page.locator('header').getByRole('button', { name: '更多操作', exact: true }));
+  await press(page.getByRole('menuitem', { name: '停止全部运行', exact: true }));
+  const confirmBox = page.getByRole('alertdialog');
+  await seen(confirmBox.getByText(/将停止 1 个进行中的运行。/), '确认框没写停几个进行中的运行');
+  await press(confirmBox.getByRole('button', { name: '停止全部运行', exact: true }));
+  await seen(now.getByText('现在没有在跑的工作。', { exact: true }), '停止全部运行后「进行中」没有清空', 30_000);
+  assert.deepEqual(await activeRuns(), [], '服务端还有进行中的运行');
+  for (const issue of issues) {
+    const runs = await must('GET', `/team/v1/issues/${issue.id}/runs`, { token: me.token });
+    assert.ok(runs.length && runs.every((r) => r.status === 'cancelled'), `${issue.identifier} 的运行没有都停掉：${runs.map((r) => r.status)}`);
+  }
+  // 没有进行中的运行了，菜单里不再有这一项
+  await press(page.locator('header').getByRole('button', { name: '更多操作', exact: true }));
+  const items = (await page.getByRole('menu').getByRole('menuitem').allInnerTexts()).map((s) => s.trim());
+  assert.ok(!items.includes('停止全部运行'), `没有运行了菜单里还有「停止全部运行」：${items.join(' / ')}`);
+  await page.keyboard.press('Escape');
 });
