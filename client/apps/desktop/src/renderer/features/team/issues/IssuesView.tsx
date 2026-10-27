@@ -4,7 +4,8 @@
  * 标签 / 日期 / 属性都在浮层里）、显示、带文字的视图下拉「看板 ▾」（下面是保存的视图「全部任务 / 个人 / 团队」，最底下「保存当前视图…」
  * 「管理视图…」；选中保存的视图时按钮上写视图名）；一行放不下时筛选、显示、视图下拉只留图标）、筛选条、视图本身（列表 / 看板 / 表格 / 泳道 / 甘特）、
  * 被隐藏状态的提示、多选批量操作。卡片 / 行上的「运行失败」点开是那次运行的执行记录。
- * 任务页、我的任务、项目详情共用（项目详情传 fixed={{ project: [id] }}；只有任务页传 savedViews 开视图条）。
+ * 任务页、我的任务、项目详情、数字员工详情「工作」页签共用（项目详情传 fixed={{ project: [id] }}，员工传 fixed 负责人 / 创建者并且 listOnly；
+ * 只有任务页传 savedViews 开视图条）。fixed 里定死的负责人 / 创建者不再出现在筛选里，定死了负责人或创建者也不出「全部 / 成员 / 数字员工」。
  * 显示配置见 issue-views/viewConfig.ts，存 localStorage；选中保存的视图时以视图的配置为准、改了可再保存。
  */
 import { ChartGantt, ChevronDown, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, SearchX, Table2 } from 'lucide-react';
@@ -212,6 +213,7 @@ export function IssuesView({
   highlightId,
   storageKey,
   defaultMode,
+  listOnly = false,
 }: {
   spaceId: string;
   scope?: MyIssuesScope;
@@ -231,6 +233,8 @@ export function IssuesView({
   storageKey?: string;
   /** 还没存过配置时的视图（项目详情默认看板，照 Multica） */
   defaultMode?: ViewMode;
+  /** 只有列表、不出视图下拉（照 Multica ActorIssuesPanel modes={["list"]}） */
+  listOnly?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const tv = useTranslation('teamIssueViews').t;
@@ -242,6 +246,7 @@ export function IssuesView({
   const viewKey = storageKey ?? `team.issues.view.${spaceId}${scope ? `.${scope}` : ''}`;
   const [config, setConfig] = useState<ViewConfig>(() => {
     const c = loadConfig(viewKey);
+    if (listOnly) return { ...c, mode: 'list' };
     return c === DEFAULT_CONFIG && defaultMode ? { ...c, mode: defaultMode } : c;
   });
   const [search, setSearch] = useState('');
@@ -538,10 +543,10 @@ export function IssuesView({
         onChange={(v) => setFilter('priority', v)}
         options={PRIORITIES.map((p) => ({ value: p, label: t(`priority.${p}`), icon: <PriorityIcon priority={p} /> }))}
       />
-      {scope !== 'assigned' && (
+      {scope !== 'assigned' && !fixed?.assignee && (
         <MultiFilter label={t('field.assignee')} value={filters.assignee ?? []} onChange={(v) => setFilter('assignee', v)} options={actorOptions(true)} />
       )}
-      {scope !== 'created' && (
+      {scope !== 'created' && !fixed?.creator && (
         <MultiFilter label={t('field.creator')} value={filters.creator ?? []} onChange={(v) => setFilter('creator', v)} options={actorOptions(false)} />
       )}
       {!fixed?.project && (
@@ -577,7 +582,7 @@ export function IssuesView({
     <div className="relative flex h-full flex-col">
       <div className="flex items-center gap-2 border-b border-[var(--border-default)] px-4 py-2">
         <div ref={toolbarRef} className={cn('flex min-w-0 flex-1 items-center gap-1.5', compact ? 'flex-wrap' : 'overflow-hidden')}>
-          {!scope && (
+          {!scope && !fixed?.assignee && !fixed?.creator && (
             <div role="tablist" className="mr-1 flex shrink-0 items-center gap-1">
               {(['all', 'members', 'employees'] as ScopeTab[]).map((s) => (
                 <button
@@ -668,14 +673,16 @@ export function IssuesView({
             </PopoverContent>
           </Popover>
           <DisplayMenu config={{ ...config, collapse_empty: collapseEmpty }} onConfig={patch} columns={allColumns} compact={compact} />
-          <ViewMenu
-            mode={config.mode}
-            onMode={(mode) => patch({ mode })}
-            compact={compact}
-            saved={savedViews ? { views: saved.views, active: activeView, onSelect: selectView } : undefined}
-            onSaveView={savedViews ? () => setSavingView(true) : undefined}
-            onManage={savedViews && saved.views.length > 0 ? () => setManaging(true) : undefined}
-          />
+          {!listOnly && (
+            <ViewMenu
+              mode={config.mode}
+              onMode={(mode) => patch({ mode })}
+              compact={compact}
+              saved={savedViews ? { views: saved.views, active: activeView, onSelect: selectView } : undefined}
+              onSaveView={savedViews ? () => setSavingView(true) : undefined}
+              onManage={savedViews && saved.views.length > 0 ? () => setManaging(true) : undefined}
+            />
+          )}
         </div>
       </div>
       <FilterChipsBar
