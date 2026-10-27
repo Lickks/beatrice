@@ -15,7 +15,8 @@
     "createdBy": "Created by",
     "updated": "Updated",
     "select": "Select {{name}}",
-    "selectAll": "Select all"
+    "selectAll": "Select all",
+    "created": "생성 시간"
   },
   "origin": {
     "manual": "Created in Beatrice",
@@ -203,15 +204,22 @@
     "none": "No labels yet"
   },
   "batch": {
-    "selected": "{{count}} selected",
-    "clear": "Clear selection",
     "update": "Update from source",
     "updateNone": "None of the selected skills came from GitHub, Skills.sh or ClawHub, or you can't manage them",
     "updateTitle": "Update {{count}} skills from source",
     "updateDesc": "Their SKILL.md and all files are downloaded again and replaced; digital employees keep them attached.",
     "updateSkipped": "{{count}} can't be updated (created by hand, copied from a workspace, or no permission) and will be skipped.",
     "updated": "Updated {{count}} skills",
-    "partial": "Updated {{count}}, {{failed}} failed"
+    "partial": "Updated {{count}}, {{failed}} failed",
+    "attached": "{{name}}에 추가했습니다",
+    "attachedAll": "모두 추가됨",
+    "attachedSome": "{{has}}/{{total}} 추가됨",
+    "attachNone": "관리할 수 있는 디지털 직원이 없습니다",
+    "deleteNoPermission": "선택한 Skill 중 삭제 권한이 없는 항목이 있습니다",
+    "deleteTitle": "Skill {{count}}개를 삭제할까요?",
+    "deleteDesc": "선택한 Skill {{count}}개가 영구 삭제되고 모든 디지털 직원에서 제거됩니다.",
+    "deleted": "Skill {{count}}개를 삭제했습니다",
+    "deletePartial": "{{count}}개 삭제, {{failed}}개 실패"
   },
   "count_one": "{{count}}",
   "count_other": "{{count}}",
@@ -254,5 +262,11 @@
     "item": "{{name}} v{{version}}",
     "deleted": "Deleted skill",
     "separator": ", "
+  },
+  "filter": {
+    "usage": "사용 상태",
+    "used": "사용 중",
+    "unused": "미사용",
+    "labels": "라벨"
   }
 }

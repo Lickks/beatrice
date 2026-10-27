@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -57,6 +57,7 @@ const DETAIL = {
 };
 
 beforeEach(() => {
+  localStorage.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
@@ -86,6 +87,76 @@ describe('SkillsPage', () => {
     expect(screen.queryByText('review')).toBeNull();
     fireEvent.click(screen.getByText('lint'));
     expect(navigate).toHaveBeenCalledWith('/team/s1/skills/sk2');
+  });
+
+  const LIST = [
+    { ...SKILL, labels: [{ id: 'l1', name: 'infra', color: '#111111' }] },
+    { ...SKILL, id: 'sk2', name: 'lint', description: '', employee_count: 0, origin: { type: 'github', source_url: 'x' },
+      updated_at: '2026-10-05T00:00:00Z', labels: [] },
+  ];
+  const STAFF = [
+    { id: 'e1', name: 'Eve', avatar: '', engine: 'claude-code', can_manage: true, archived_at: null, skills: [{ id: 'sk1' }] },
+    { id: 'e2', name: 'Bob', avatar: '', engine: 'codex', can_manage: true, archived_at: null, skills: [{ id: 'sk1' }, { id: 'sk2' }] },
+    { id: 'e3', name: 'Zoe', avatar: '', engine: 'codex', can_manage: false, archived_at: null, skills: [] },
+  ];
+  const serveList = (skills: unknown[] = LIST) =>
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/employees') ? STAFF : skills));
+  const names = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[1].querySelector('span')?.textContent);
+
+  it('filters by usage / source / employee / label and sorts (Multica skill-list-toolbar)', async () => {
+    serveList();
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    await screen.findByText('lint');
+    // 默认按更新时间倒序
+    expect(names()).toEqual(['lint', 'review']);
+    fireEvent.click(screen.getByRole('button', { name: 'table.name' }));
+    expect(names()).toEqual(['lint', 'review']);
+    fireEvent.click(screen.getByRole('button', { name: 'table.name' }));
+    expect(names()).toEqual(['review', 'lint']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'list.filter' }));
+    const panel = await screen.findByRole('dialog', { name: 'list.filter' });
+    expect(within(panel).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(
+      ['filter.usage', 'table.source', 'table.usedBy', 'table.createdBy', 'filter.labels']);
+    fireEvent.click(within(panel).getByRole('button', { name: 'filter.usage' }));
+    fireEvent.click(await screen.findByRole('option', { name: /filter\.unused/ }));
+    await waitFor(() => expect(names()).toEqual(['lint']));
+    fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));
+    await waitFor(() => expect(names()).toHaveLength(2));
+    fireEvent.click(within(panel).getByRole('button', { name: 'filter.labels' }));
+    fireEvent.click(await screen.findByRole('option', { name: /infra/ }));
+    await waitFor(() => expect(names()).toEqual(['review']));
+  });
+
+  it('batch attaches the selected skills to one employee (only the missing ones), skipping fully-attached employees', async () => {
+    serveList();
+    api.post.mockResolvedValue({});
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    await screen.findByText('lint');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'table.selectAll' }));
+    fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: 'detail.attachTo' }));
+    const options = await screen.findAllByRole('option');
+    // 只有能管的员工；Bob 两个都挂了不能选
+    expect(options.map((o) => o.textContent?.startsWith('Eve') || o.textContent?.startsWith('Bob'))).toEqual([true, true]);
+    expect((screen.getByRole('option', { name: /Bob/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('option', { name: /Eve/ }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e1/skills/add', { skill_ids: ['sk2'] }));
+  });
+
+  it('batch delete asks once and deletes one by one; disabled when any selected skill is not manageable', async () => {
+    serveList([...LIST, { ...SKILL, id: 'sk3', name: 'theirs', can_manage: false, labels: [] }]);
+    api.del.mockResolvedValue({});
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    await screen.findByText('theirs');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'table.selectAll' }));
+    const bar = screen.getByRole('toolbar');
+    expect((within(bar).getByRole('button', { name: /detail\.delete/ }) as HTMLButtonElement).disabled).toBe(true);
+    // 按更新时间倒序：lint、review、theirs
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'table.select' })[2]);
+    fireEvent.click(within(bar).getByRole('button', { name: /detail\.delete/ }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(2));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'batch.deleteTitle', confirmVariant: 'destructive' }));
+    expect(api.del.mock.calls.map((c) => c[0]).sort()).toEqual(['/team/v1/skills/sk1', '/team/v1/skills/sk2']);
   });
 
   it('shows the empty state with a create button', async () => {
@@ -502,7 +573,7 @@ describe('Skill labels, bulk update and workspace skills', () => {
     render(<MemoryRouter><SkillsPage /></MemoryRouter>);
     expect(await screen.findByText('infra')).toBeTruthy();
     fireEvent.click(screen.getByRole('checkbox', { name: 'table.selectAll' }));
-    expect(screen.getByRole('toolbar', { name: 'batch.selected' })).toBeTruthy();
+    expect(screen.getByRole('toolbar', { name: 'list.selected' })).toBeTruthy();
     fireEvent.click(screen.getByText('batch.update'));
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
     expect(api.post.mock.calls.map((c) => c[0])).toEqual(['/team/v1/skills/a/refresh', '/team/v1/skills/b/refresh']);

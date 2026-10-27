@@ -15,7 +15,8 @@
     "createdBy": "Created by",
     "updated": "Updated",
     "select": "Select {{name}}",
-    "selectAll": "Select all"
+    "selectAll": "Select all",
+    "created": "Created"
   },
   "origin": {
     "manual": "Created in Beatrice",
@@ -203,15 +204,25 @@
     "none": "No labels yet"
   },
   "batch": {
-    "selected": "{{count}} selected",
-    "clear": "Clear selection",
     "update": "Update from source",
     "updateNone": "None of the selected skills came from GitHub, Skills.sh or ClawHub, or you can't manage them",
     "updateTitle": "Update {{count}} skills from source",
     "updateDesc": "Their SKILL.md and all files are downloaded again and replaced; digital employees keep them attached.",
     "updateSkipped": "{{count}} can't be updated (created by hand, copied from a workspace, or no permission) and will be skipped.",
     "updated": "Updated {{count}} skills",
-    "partial": "Updated {{count}}, {{failed}} failed"
+    "partial": "Updated {{count}}, {{failed}} failed",
+    "attached": "Added to {{name}}",
+    "attachedAll": "Already has all",
+    "attachedSome": "Has {{has}}/{{total}}",
+    "attachNone": "No digital employees you can manage",
+    "deleteNoPermission": "Some selected skills can only be deleted by their creator or an admin",
+    "deleteTitle_one": "Delete {{count}} skill?",
+    "deleteTitle_other": "Delete {{count}} skills?",
+    "deleteDesc_one": "The selected skill will be permanently deleted and removed from every digital employee.",
+    "deleteDesc_other": "The {{count}} selected skills will be permanently deleted and removed from every digital employee.",
+    "deleted_one": "Deleted {{count}} skill",
+    "deleted_other": "Deleted {{count}} skills",
+    "deletePartial": "Deleted {{count}}, {{failed}} failed"
   },
   "count_one": "{{count}}",
   "count_other": "{{count}}",
@@ -254,5 +265,11 @@
     "item": "{{name}} v{{version}}",
     "deleted": "Deleted skill",
     "separator": ", "
+  },
+  "filter": {
+    "usage": "Usage",
+    "used": "Used",
+    "unused": "Unused",
+    "labels": "Labels"
   }
 }

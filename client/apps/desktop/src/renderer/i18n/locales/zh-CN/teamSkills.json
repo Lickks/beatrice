@@ -15,7 +15,8 @@
     "createdBy": "创建者",
     "updated": "更新时间",
     "select": "选择 {{name}}",
-    "selectAll": "全选"
+    "selectAll": "全选",
+    "created": "创建时间"
   },
   "origin": {
     "manual": "在 Beatrice 中创建",
@@ -203,15 +204,22 @@
     "none": "还没有标签"
   },
   "batch": {
-    "selected": "已选 {{count}} 项",
-    "clear": "取消选择",
     "update": "从来源更新",
     "updateNone": "选中的 Skill 都不是从 GitHub、Skills.sh 或 ClawHub 导入的，或你没有权限管理",
     "updateTitle": "从来源更新 {{count}} 个 Skill",
     "updateDesc": "重新下载并替换它们的 SKILL.md 和全部文件，数字员工的挂载保持不变。",
     "updateSkipped": "{{count}} 个不能更新（手动创建、从工位复制或没有权限），会跳过。",
     "updated": "已更新 {{count}} 个 Skill",
-    "partial": "已更新 {{count}} 个，{{failed}} 个失败"
+    "partial": "已更新 {{count}} 个，{{failed}} 个失败",
+    "attached": "已挂到 {{name}}",
+    "attachedAll": "已全部挂上",
+    "attachedSome": "已有 {{has}}/{{total}}",
+    "attachNone": "没有你能管理的数字员工",
+    "deleteNoPermission": "选中的 Skill 里有你没有权限删除的",
+    "deleteTitle": "删除 {{count}} 个 Skill？",
+    "deleteDesc": "选中的 {{count}} 个 Skill 会被永久删除，并从所有数字员工上移除。",
+    "deleted": "已删除 {{count}} 个 Skill",
+    "deletePartial": "已删除 {{count}} 个，{{failed}} 个失败"
   },
   "count_one": "{{count}} 个",
   "count_other": "{{count}} 个",
@@ -254,5 +262,11 @@
     "item": "{{name}} 第 {{version}} 版",
     "deleted": "已删除的 Skill",
     "separator": "、"
+  },
+  "filter": {
+    "usage": "使用状态",
+    "used": "已使用",
+    "unused": "未使用",
+    "labels": "标签"
   }
 }
