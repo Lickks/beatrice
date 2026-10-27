@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { formatRelative } from '@/hooks/useRelativeTime';
 import { cn } from '@/lib/utils';
 
+import { useContextMenu } from '../components/contextMenu';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import { ActorAvatar } from '../issues/pickers';
@@ -90,6 +91,9 @@ export function SquadMembersTab({
   const navigate = useNavigate();
   const catalog = useIssueCatalog();
   const [adding, setAdding] = useState(false);
+  // 成员卡片上右键弹「…」那份菜单，记住右键的是哪位
+  const ctx = useContextMenu();
+  const [menuKey, setMenuKey] = useState('');
   const statusOf = new Map(statuses.map((s) => [`${s.member_type}:${s.member_id}`, s]));
 
   return (
@@ -123,8 +127,27 @@ export function SquadMembersTab({
           const canLead = canManage && isEmployee && !isLeader && st?.status !== 'archived';
           const canRemove = canManage && !isLeader;
           const employeePath = teamPath(squad.space_id, `employees/${m.member_id}`);
+          const key = `${m.member_type}:${m.member_id}`;
+          const hasMenu = isEmployee || canRemove;
+          const items = (
+            <>
+              {isEmployee && (
+                <DropdownMenuItem onSelect={() => navigate(employeePath)}>{t('members.viewEmployee')}</DropdownMenuItem>
+              )}
+              {canLead && <DropdownMenuItem onSelect={() => onMakeLeader(m)}>{t('members.makeLeader')}</DropdownMenuItem>}
+              {canRemove && (
+                <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => onRemove(m)}>
+                  {t('members.remove')}
+                </DropdownMenuItem>
+              )}
+            </>
+          );
           return (
-            <li key={`${m.member_type}:${m.member_id}`} aria-label={m.name}
+            <li key={key} aria-label={m.name}
+              onContextMenu={hasMenu ? (e) => {
+                setMenuKey(key);
+                ctx.onContextMenu(e);
+              } : undefined}
               className="flex items-start gap-3 rounded-lg border border-[var(--settings-theme-card-border)] p-3">
               <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} working={st?.status === 'working'}
                 className="h-8 w-8 text-12" />
@@ -171,30 +194,17 @@ export function SquadMembersTab({
                   </div>
                 )}
               </div>
-              {(isEmployee || canRemove) && (
+              {hasMenu && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.menu', { name: m.name })}>
                       <MoreHorizontal size={14} />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    {isEmployee && (
-                      <DropdownMenuItem onSelect={() => navigate(employeePath)}>
-                        {t('members.viewEmployee')}
-                      </DropdownMenuItem>
-                    )}
-                    {canLead && (
-                      <DropdownMenuItem onSelect={() => onMakeLeader(m)}>{t('members.makeLeader')}</DropdownMenuItem>
-                    )}
-                    {canRemove && (
-                      <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => onRemove(m)}>
-                        {t('members.remove')}
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
+                  <DropdownMenuContent align="end">{items}</DropdownMenuContent>
                 </DropdownMenu>
               )}
+              {menuKey === key && ctx.menu(items)}
             </li>
           );
         })}

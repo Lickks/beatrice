@@ -8,7 +8,8 @@
  * - 右栏（Multica 顺序）：属性、快捷操作、唤醒、重复、合并请求、交付物、执行日志、用量、创建者与时间
  * - 「问员工」打开后，最右边再停靠一栏和数字员工的私下对话（chat/IssueChatDock），属性栏收进头部「属性」按钮，
  *   成「任务详情 + 对话」两栏；放不下「任务详情 480 + 对话 420」时对话改成浮在右侧的抽屉，任务详情不被挤
- * - 头部放不下时（页面窄于 720），置顶 / 删除收进「…」菜单、订阅收成铃铛图标，任务编号和「问员工」一直看得见
+ * - 头部最右是「…」，和列表行右键同一份任务菜单（IssueActionsMenu）；放不下时（页面窄于 720）置顶 / 删除两个按钮只留在「…」里、
+ *   订阅收成铃铛图标，任务编号和「问员工」一直看得见
  */
 import { ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -17,8 +18,6 @@ import { useNavigate, useParams } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -39,6 +38,7 @@ import { SubIssues } from '../issues/detail/SubIssues';
 import { Timeline } from '../issues/detail/Timeline';
 import { useIssueDetail } from '../issues/detail/useIssueDetail';
 import type { HandoffChoice } from '../issues/pickers';
+import { IssueActionsMenu, useIssuePin } from '../issues/IssueActionsMenu';
 import { useIssueWriter } from '../issues/runConfirm';
 import type { TeamIssue } from '../issues/types';
 import { promptsUnblock } from '../issues/unblock';
@@ -52,34 +52,9 @@ import { WAKEUPS_SECTION_ID, WakeupsSection } from '../wakeups/WakeupsSection';
 
 const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
 
-interface PinRow {
-  id: string;
-  item_type: string;
-  item_id: string;
-}
-
-function usePin(spaceId: string, issueId: string) {
-  const [pin, setPin] = useState<PinRow | null>(null);
-  useEffect(() => {
-    teamApi
-      .get<PinRow[]>(`/team/v1/spaces/${spaceId}/pins`)
-      .then((list) => setPin((list ?? []).find((p) => p.item_type === 'issue' && p.item_id === issueId) ?? null))
-      .catch(() => setPin(null));
-  }, [spaceId, issueId]);
-  const toggle = async () => {
-    if (pin) {
-      await teamApi.del(`/team/v1/pins/${pin.id}`);
-      setPin(null);
-    } else {
-      setPin(await teamApi.post<PinRow>(`/team/v1/spaces/${spaceId}/pins`, { item_type: 'issue', item_id: issueId }));
-    }
-  };
-  return { pinned: Boolean(pin), toggle };
-}
-
 /** 任务详情最少留多宽，才和「问员工」并排停靠；不够就让对话浮成抽屉 */
 const DETAIL_MIN_WIDTH = 480;
-/** 任务详情页面窄于它时，头部的置顶 / 删除收进「…」 */
+/** 任务详情页面窄于它时，头部不再平铺置顶 / 删除（「…」里有） */
 const HEADER_TIGHT_WIDTH = 720;
 
 /**
@@ -128,7 +103,7 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
   const write = useIssueWriter();
   const detail = useIssueDetail(issueId);
   const { issue, setIssue } = detail;
-  const { pinned, toggle: togglePin } = usePin(spaceId, issueId);
+  const { pinned, toggle: togglePin } = useIssuePin(spaceId, issueId);
   const [parent, setParent] = useState<TeamIssue | null>(null);
   const [title, setTitle] = useState('');
   const [editingDesc, setEditingDesc] = useState(false);
@@ -331,28 +306,7 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
             onOpen={() => document.getElementById(WAKEUPS_SECTION_ID)?.scrollIntoView({ block: 'nearest' })}
           />
           <SubscribeButton issueId={issue.id} working={workingIds} compact={tight} />
-          {tight ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={t('detail.more')}
-                  title={t('detail.more')}
-                  className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
-                >
-                  <MoreHorizontal className="h-4 w-4" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-32">
-                <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={pinAction}>
-                  {pinned ? t('detail.unpin') : t('detail.pin')}
-                </DropdownMenuItem>
-                <DropdownMenuItem className={MENU_ITEM_CLASS} variant="danger" onSelect={() => void remove()}>
-                  {t('detail.delete')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : (
+          {!tight && (
             <>
               <button
                 type="button"
@@ -374,6 +328,21 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
               </button>
             </>
           )}
+          {/* 和列表行右键同一份菜单（照 Multica）；窄了置顶 / 删除只在这里面 */}
+          <IssueActionsMenu
+            issue={issue}
+            onDeleted={() => navigate(teamPath(spaceId, 'issues'))}
+            trigger={
+              <button
+                type="button"
+                aria-label={t('detail.more')}
+                title={t('detail.more')}
+                className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+            }
+          />
           {extraActions}
         </>
       }

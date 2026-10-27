@@ -251,6 +251,16 @@ describe('ChatPage', () => {
     expect(api.patch).not.toHaveBeenCalled();
   });
 
+  it('right-clicking a chat in the list opens the same menu as 「…」', async () => {
+    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c1')] });
+    renderAt('/team/s1/chat');
+    const row = (await screen.findByRole('button', { name: 'list.menu' })).closest('[data-chat-id]') as HTMLElement;
+    fireEvent.contextMenu(row, { clientX: 5, clientY: 5 });
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['menu.pin', 'menu.rename', 'menu.archive', 'menu.delete']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'menu.rename' }));
+    expect(await screen.findByRole('textbox', { name: 'menu.rename' })).toBeTruthy();
+  });
+
   it('sending clears the input at once and shows the bubble before the server answers', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=all': [chat('c1')],

@@ -17,6 +17,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import type { ContextMenuState } from '../components/contextMenu';
 import { teamPath } from '../nav';
 import { employeeApi, type Access, type TeamEmployee, type Workload } from './types';
 
@@ -156,7 +157,7 @@ export function useEmployeeActions(spaceId: string, onChanged?: () => void) {
 }
 
 /**
- * 「⋯」菜单。列表行：复制、归档 / 恢复；详情顶栏另有编辑、转交所有者（给了回调才出现）。
+ * 「⋯」菜单。列表行：复制、归档 / 恢复，行上右键弹出的也是它（传 `ctx`）；详情顶栏另有编辑、转交所有者（给了回调才出现）。
  * 归档放最后、红字。
  */
 export function EmployeeMenu({
@@ -165,12 +166,14 @@ export function EmployeeMenu({
   onEdit,
   onTransfer,
   triggerClassName,
+  ctx,
 }: {
   employee: TeamEmployee;
   actions: ReturnType<typeof useEmployeeActions>;
   onEdit?: () => void;
   onTransfer?: () => void;
   triggerClassName?: string;
+  ctx?: ContextMenuState;
 }) {
   const { t } = useTranslation('teamEmployees');
   const archived = Boolean(employee.archived_at);
@@ -208,6 +211,14 @@ export function EmployeeMenu({
     </DropdownMenuItem>
   );
   if (items.length === 0 && !archiveItem) return null;
+  const content = (
+    <>
+      {items}
+      {archiveItem && items.length > 0 && <DropdownMenuSeparator />}
+      {archiveItem}
+    </>
+  );
+  if (ctx) return ctx.menu(content, { className: 'min-w-[160px]' });
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -224,9 +235,7 @@ export function EmployeeMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-[160px]" onClick={(e) => e.stopPropagation()}>
-        {items}
-        {archiveItem && items.length > 0 && <DropdownMenuSeparator />}
-        {archiveItem}
+        {content}
       </DropdownMenuContent>
     </DropdownMenu>
   );

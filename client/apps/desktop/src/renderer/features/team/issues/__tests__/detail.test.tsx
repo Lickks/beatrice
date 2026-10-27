@@ -176,6 +176,14 @@ describe('Timeline', () => {
     );
     expect(document.querySelector('[data-supplement="delivered"]')?.textContent).toBe('steer.status.delivered');
   });
+
+  it('right-clicking a comment opens its 「…」 menu', async () => {
+    post.mockResolvedValue({});
+    render(<Timeline issue={ISSUE} entries={[comment({ id: 'c1', thread_root_id: 'c1', content: 'hello' })]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    fireEvent.contextMenu(screen.getByText('hello'), { clientX: 5, clientY: 5 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'comment.resolve' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/team/v1/comments/c1/resolve'));
+  });
 });
 
 describe('Timeline workflow & quick actions', () => {

@@ -392,5 +392,20 @@
     "skip": "Skip",
     "clear": "Clear",
     "confirm": "Save and notify"
+  },
+  "menu": {
+    "rename": "작업 이름 변경",
+    "relations": "관계",
+    "createSubIssue": "하위 작업 만들기",
+    "setParent": "상위 작업 설정…",
+    "setParentHint": "상위 작업 선택: 이 작업이 그 아래로 이동합니다",
+    "removeParent": "상위 작업 제거",
+    "addSubIssue": "하위 작업 추가…",
+    "addSubIssueHint": "이 작업 아래로 옮길 작업 선택",
+    "markDuplicate": "중복으로 표시…",
+    "today": "오늘",
+    "tomorrow": "내일",
+    "nextWeek": "다음 주",
+    "clearDate": "날짜 지우기"
   }
 }

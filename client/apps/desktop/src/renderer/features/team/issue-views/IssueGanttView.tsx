@@ -2,12 +2,16 @@
  * 甘特视图（照 Multica gantt-view 的简化版）：有开始 / 截止日期的任务画成横条，日 / 周 / 月三档缩放；
  * 只有一个日期的画成一天；两个日期都没有的放在底部列表。
  */
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
+import { useContextMenu } from '../components/contextMenu';
+
 import { StatusIcon } from '../issues/icons';
 import { useIssueCatalog } from '../issues/catalog';
+import { IssueActionsMenu } from '../issues/IssueActionsMenu';
 import { IssueRow } from '../issues/IssueViews';
 import type { TeamIssue } from '../issues/types';
 import { GANTT_ZOOMS, type GanttZoom } from './viewConfig';
@@ -85,6 +89,10 @@ export function IssueGanttView({
   const from = Math.min(today, ...bars.map((b) => b.start)) - PAD_DAYS[zoom];
   const to = Math.max(today, ...bars.map((b) => b.end)) + PAD_DAYS[zoom];
   const width = (to - from + 1) * dw;
+  // 一张图一份右键菜单：记住右键的是哪条，取列表里最新的那份
+  const ctx = useContextMenu();
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const menuIssue = menuId ? issues.find((i) => i.id === menuId) : undefined;
 
   return (
     <div className="flex h-full flex-col" aria-label={t('mode.gantt')}>
@@ -139,6 +147,10 @@ export function IssueGanttView({
               <div
                 key={issue.id}
                 data-issue-id={issue.id}
+                onContextMenu={(e) => {
+                  setMenuId(issue.id);
+                  ctx.onContextMenu(e);
+                }}
                 className="flex h-8 items-center border-b border-[var(--border-default)] hover:bg-[var(--surface-hover)]"
               >
                 <button
@@ -188,6 +200,7 @@ export function IssueGanttView({
           </section>
         )}
       </div>
+      {menuIssue && <IssueActionsMenu issue={menuIssue} ctx={ctx} />}
     </div>
   );
 }

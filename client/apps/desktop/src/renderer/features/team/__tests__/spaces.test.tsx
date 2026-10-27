@@ -310,6 +310,12 @@ describe('LabelsSettings', () => {
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/labels/l1'));
     expect(confirm).toHaveBeenCalled();
   });
+
+  it('right-clicking a label row opens the same menu as 「…」', async () => {
+    render(<LabelsSettings />);
+    fireEvent.contextMenu(await screen.findByText('bug'), { clientX: 5, clientY: 5 });
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['labels.edit', 'labels.delete']);
+  });
 });
 
 describe('PropertiesSettings', () => {

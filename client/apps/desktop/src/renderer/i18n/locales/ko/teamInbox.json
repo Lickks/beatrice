@@ -19,6 +19,7 @@
     "empty": "필터에 맞는 알림이 없습니다"
   },
   "context_menu": {
+    "open": "열기",
     "mark_read": "읽음으로 표시",
     "mark_unread": "읽지 않음으로 표시",
     "archive": "보관",

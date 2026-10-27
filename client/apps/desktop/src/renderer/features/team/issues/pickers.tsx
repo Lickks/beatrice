@@ -49,6 +49,8 @@ export function OptionsPicker({
   align = 'start',
   side,
   width = 'w-64',
+  open: openProp,
+  onOpenChange,
 }: {
   trigger: ReactNode;
   options: PickerOption[];
@@ -65,9 +67,17 @@ export function OptionsPicker({
   side?: 'right' | 'bottom';
   /** 浮层宽度（Tailwind 宽度类），长名字列表（如挂载员工）给宽一点 */
   width?: string;
+  /** 受控打开（右键菜单里选「负责人」后由外面打开）；不给就自己管 */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useTranslation('teamIssues');
-  const [open, setOpen] = useState(false);
+  const [innerOpen, setInnerOpen] = useState(false);
+  const open = openProp ?? innerOpen;
+  const setOpen = (v: boolean) => {
+    setInnerOpen(v);
+    onOpenChange?.(v);
+  };
   const [query, setQuery] = useState('');
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -392,6 +402,8 @@ export function AssigneePicker({
   allowNone = true,
   squads = true,
   ariaLabel,
+  open,
+  onOpenChange,
 }: {
   type: ActorType | null;
   id: string | null;
@@ -401,6 +413,8 @@ export function AssigneePicker({
   /** 列不列小队（「等谁」只能是成员或数字员工） */
   squads?: boolean;
   ariaLabel?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
@@ -435,6 +449,8 @@ export function AssigneePicker({
   return (
     <OptionsPicker
       ariaLabel={ariaLabel ?? t('field.assignee')}
+      open={open}
+      onOpenChange={onOpenChange}
       options={options}
       selected={[type && id ? `${type}:${id}` : 'none']}
       onSelect={(v) => {

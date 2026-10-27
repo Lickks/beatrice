@@ -18,6 +18,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { useContextMenu } from '../components/contextMenu';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import { OptionsPicker } from '../issues/pickers';
@@ -125,6 +126,10 @@ export function ChatThreadList({
   const [view, setView] = useState<'history' | 'archived'>('history');
   const [renaming, setRenaming] = useState<string | null>(null);
   const groups = groupChats(chats);
+  // 右键弹的是「…」那份菜单：整张列表一份，记住右键的是哪条
+  const ctx = useContextMenu();
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const menuChat = menuId ? chats.find((c) => c.id === menuId) : undefined;
 
   useEffect(() => {
     if (view === 'archived' && groups.archived.length === 0) setView('history');
@@ -167,6 +172,10 @@ export function ChatThreadList({
         )}
         onClick={() => onSelect(chat)}
         onKeyDown={(e) => e.key === 'Enter' && onSelect(chat)}
+        onContextMenu={(e) => {
+          setMenuId(chat.id);
+          ctx.onContextMenu(e);
+        }}
       >
         <EmployeeAvatar avatar={chat.employee_avatar} name={chat.employee_name} size={28} />
         <div className="min-w-0 flex-1">
@@ -275,6 +284,9 @@ export function ChatThreadList({
           <span className="min-w-0 flex-1 truncate text-left font-medium">{t('list.archived')}</span>
           <span className="text-[var(--text-tertiary)]">{groups.archived.length}</span>
         </button>
+      )}
+      {menuChat && (
+        <ChatActionsMenu chat={menuChat} ctx={ctx} onRename={() => setRenaming(menuChat.id)} onDeleted={onDeleted} />
       )}
     </div>
   );

@@ -392,5 +392,20 @@
     "skip": "Skip",
     "clear": "Clear",
     "confirm": "Save and notify"
+  },
+  "menu": {
+    "rename": "タスク名を変更",
+    "relations": "関係",
+    "createSubIssue": "サブタスクを作成",
+    "setParent": "親タスクを設定…",
+    "setParentHint": "親タスクを選択：このタスクがその下に移ります",
+    "removeParent": "親タスクを外す",
+    "addSubIssue": "サブタスクを追加…",
+    "addSubIssueHint": "このタスクの下に移すタスクを選択",
+    "markDuplicate": "重複としてマーク…",
+    "today": "今日",
+    "tomorrow": "明日",
+    "nextWeek": "来週",
+    "clearDate": "日付をクリア"
   }
 }

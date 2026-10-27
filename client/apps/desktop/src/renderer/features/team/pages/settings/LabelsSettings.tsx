@@ -26,6 +26,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
 import { LABEL_COLORS, LabelDot } from '../../issues/pickers';
+import { useContextMenu } from '../../components/contextMenu';
 import { DialogHeader } from '../../issues/DialogHeader';
 import { useTeamSpaceId } from '../../nav';
 import { useTeamResource } from '../../skills/skills';
@@ -142,6 +143,22 @@ export function LabelsSettings() {
   const [scope, setScope] = useState<Scope>('issue');
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState<{ label: Label | null } | null>(null);
+  // 行上右键弹「…」那份菜单，记住右键的是哪一行
+  const ctx = useContextMenu();
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const rowMenu = (l: Label) => (
+    <>
+      <DropdownMenuItem onSelect={() => setDialog({ label: l })}>
+        <Pencil size={14} className="mr-2" />
+        {t('labels.edit')}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void remove(l)}>
+        <Trash2 size={14} className="mr-2" />
+        {t('labels.delete')}
+      </DropdownMenuItem>
+    </>
+  );
   const issue = useTeamResource<Label[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/labels?resource_type=issue`, [],
     (type) => type.startsWith('label:'));
   const skill = useTeamResource<Label[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/labels?resource_type=skill`, [],
@@ -232,7 +249,7 @@ export function LabelsSettings() {
             </thead>
             <tbody>
               {rows.map((l) => (
-                <tr key={l.id} className="border-b border-[var(--settings-theme-card-border)] last:border-0">
+                <tr key={l.id} className="border-b border-[var(--settings-theme-card-border)] last:border-0" onContextMenu={(e) => { setMenuId(l.id); ctx.onContextMenu(e); }}>
                   <td className="px-4 py-2.5">
                     <span className="flex min-w-0 items-center gap-2.5 text-13 font-medium">
                       <LabelDot color={l.color} />
@@ -252,18 +269,9 @@ export function LabelsSettings() {
                           <MoreHorizontal size={14} />
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onSelect={() => setDialog({ label: l })}>
-                          <Pencil size={14} className="mr-2" />
-                          {t('labels.edit')}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void remove(l)}>
-                          <Trash2 size={14} className="mr-2" />
-                          {t('labels.delete')}
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
+                      <DropdownMenuContent align="end">{rowMenu(l)}</DropdownMenuContent>
                     </DropdownMenu>
+                    {menuId === l.id && ctx.menu(rowMenu(l))}
                   </td>
                 </tr>
               ))}

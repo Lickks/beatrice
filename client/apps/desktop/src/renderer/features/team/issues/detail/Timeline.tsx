@@ -38,6 +38,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
 import { draftKeys, useCommentDraft } from '../../comments/drafts';
+import { useContextMenu } from '../../components/contextMenu';
 import { useCommentAnnotations } from '../../comments/useCommentAnnotations';
 import { QuickActionCommentCard } from '../../quick-actions/QuickActionCommentCard';
 import { describeTrigger, type Wakeup } from '../../wakeups/model';
@@ -547,6 +548,7 @@ function CommentCard({
   const long = kind !== 'system' && isLongComment(comment.content);
   const [open, setOpen] = useState(!long);
   const [showLog, setShowLog] = useState(false);
+  const ctx = useContextMenu();
   const me = catalog.me;
   const isMine = comment.author_type === 'member' && comment.author_id === me?.user_id;
   const isAdmin = me?.role === 'owner' || me?.role === 'admin';
@@ -574,6 +576,56 @@ function CommentCard({
         : teamApi.post(`/team/v1/comments/${comment.id}/reactions`, { emoji }),
     );
 
+  const hasMenu = isRoot || !isConclusion || canEdit || canDelete;
+  const menuItems = (
+    <>
+      {isRoot ? (
+        root.resolved_at ? (
+          <DropdownMenuItem onSelect={() => void act(() => teamApi.del(`/team/v1/comments/${root.id}/resolve`))}>
+            {t('comment.reopen')}
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem onSelect={() => void act(() => teamApi.post(`/team/v1/comments/${root.id}/resolve`))}>
+            {t('comment.resolve')}
+          </DropdownMenuItem>
+        )
+      ) : (
+        !isConclusion && (
+          <DropdownMenuItem onSelect={() => void act(() => teamApi.post(`/team/v1/comments/${comment.id}/resolve`))}>
+            {t('comment.markConclusion')}
+          </DropdownMenuItem>
+        )
+      )}
+      {canEdit && (
+        <DropdownMenuItem
+          onSelect={() => {
+            setDraft(comment.content);
+            setEditing(true);
+          }}
+        >
+          {t('action.edit')}
+        </DropdownMenuItem>
+      )}
+      {canDelete && (
+        <DropdownMenuItem
+          onSelect={async () => {
+            const ok = dialog
+              ? await dialog.confirm({
+                  title: t('comment.deleteTitle'),
+                  description: t('comment.deleteDescription'),
+                  confirmText: t('action.delete'),
+                  confirmVariant: 'destructive',
+                })
+              : true;
+            if (ok) void act(() => teamApi.del(`/team/v1/comments/${comment.id}`));
+          }}
+        >
+          {t('action.delete')}
+        </DropdownMenuItem>
+      )}
+    </>
+  );
+
   if (comment.deleted_at) {
     return (
       <div className="py-1.5 text-sm italic text-[var(--text-tertiary)]" data-comment-id={comment.id} data-deleted>
@@ -582,7 +634,8 @@ function CommentCard({
     );
   }
   return (
-    <div className="group py-2" data-comment-id={comment.id}>
+    <div className="group py-2" data-comment-id={comment.id} onContextMenu={hasMenu ? ctx.onContextMenu : undefined}>
+      {ctx.menu(menuItems, { className: 'z-[10001]' })}
       {/* 头部照 Multica：头像 + 作者 + 时间，右边「…」常驻，回复 / 表情悬停出现 */}
       <div className="flex min-w-0 items-center gap-2 text-xs">
         {long && (
@@ -648,50 +701,7 @@ function CommentCard({
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="z-[10001]">
-              {isRoot ? (
-                root.resolved_at ? (
-                  <DropdownMenuItem onSelect={() => void act(() => teamApi.del(`/team/v1/comments/${root.id}/resolve`))}>
-                    {t('comment.reopen')}
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem onSelect={() => void act(() => teamApi.post(`/team/v1/comments/${root.id}/resolve`))}>
-                    {t('comment.resolve')}
-                  </DropdownMenuItem>
-                )
-              ) : (
-                !isConclusion && (
-                  <DropdownMenuItem onSelect={() => void act(() => teamApi.post(`/team/v1/comments/${comment.id}/resolve`))}>
-                    {t('comment.markConclusion')}
-                  </DropdownMenuItem>
-                )
-              )}
-              {canEdit && (
-                <DropdownMenuItem
-                  onSelect={() => {
-                    setDraft(comment.content);
-                    setEditing(true);
-                  }}
-                >
-                  {t('action.edit')}
-                </DropdownMenuItem>
-              )}
-              {canDelete && (
-                <DropdownMenuItem
-                  onSelect={async () => {
-                    const ok = dialog
-                      ? await dialog.confirm({
-                          title: t('comment.deleteTitle'),
-                          description: t('comment.deleteDescription'),
-                          confirmText: t('action.delete'),
-                          confirmVariant: 'destructive',
-                        })
-                      : true;
-                    if (ok) void act(() => teamApi.del(`/team/v1/comments/${comment.id}`));
-                  }}
-                >
-                  {t('action.delete')}
-                </DropdownMenuItem>
-              )}
+              {menuItems}
             </DropdownMenuContent>
           </DropdownMenu>
         </span>

@@ -103,18 +103,32 @@ export function DuplicatesSection({
 }
 
 /** 照 Multica MarkDuplicateIssueModal：搜原任务，选中后 PATCH duplicate_of_issue_id（服务端同时改成 cancelled）。 */
-export function MarkDuplicateDialog({
-  issue,
-  open,
-  onOpenChange,
-  onPick,
-}: {
+export function MarkDuplicateDialog(props: {
   issue: TeamIssue;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (original: TeamIssue) => void;
 }) {
   const { t } = useTranslation('teamIssues');
+  return <IssuePickDialog {...props} title={t('relations.markDuplicate')} hint={t('relations.markDuplicateHint')} />;
+}
+
+/** 选另一个任务的弹窗（标为重复、设置父任务、添加子任务共用）：按编号或标题搜本空间的任务，不列本任务。 */
+export function IssuePickDialog({
+  issue,
+  open,
+  onOpenChange,
+  onPick,
+  title,
+  hint,
+}: {
+  issue: TeamIssue;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onPick: (picked: TeamIssue) => void;
+  title: string;
+  hint: string;
+}) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -123,10 +137,8 @@ export function MarkDuplicateDialog({
           className="modal-panel fixed inset-x-0 top-[15vh] z-[10000] mx-auto h-fit w-[480px] max-w-[calc(100vw-32px)] p-3"
           style={WINDOW_NO_DRAG_STYLE}
         >
-          <Dialog.Title className="text-sm font-medium">{t('relations.markDuplicate')}</Dialog.Title>
-          <Dialog.Description className="mb-2 text-xs text-[var(--text-tertiary)]">
-            {t('relations.markDuplicateHint')}
-          </Dialog.Description>
+          <Dialog.Title className="text-sm font-medium">{title}</Dialog.Title>
+          <Dialog.Description className="mb-2 text-xs text-[var(--text-tertiary)]">{hint}</Dialog.Description>
           {open && (
             <IssueSearchList
               spaceId={issue.space_id}

@@ -19,6 +19,7 @@
     "empty": "沒有符合篩選條件的通知"
   },
   "context_menu": {
+    "open": "開啟",
     "mark_read": "標為已讀",
     "mark_unread": "標為未讀",
     "archive": "歸檔",

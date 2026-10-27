@@ -19,6 +19,7 @@
     "empty": "No notifications match the filters"
   },
   "context_menu": {
+    "open": "Open",
     "mark_read": "Mark as read",
     "mark_unread": "Mark as unread",
     "archive": "Archive",

@@ -16,6 +16,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
+import { useContextMenu } from '../components/contextMenu';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { EmptyState } from '../inbox/EmptyState';
@@ -95,6 +96,14 @@ function SquadsList({ spaceId }: { spaceId: string }) {
   }, [none]);
   const showMeta = width >= SHOW_META_WIDTH;
 
+  // 行上右键弹「…」那份菜单：整张表一份，记住右键的是哪个小队
+  const ctx = useContextMenu();
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const archiveItem = (squad: Squad) => (
+    <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive(squad)}>
+      {t('archive.action')}
+    </DropdownMenuItem>
+  );
   const archive = async (squad: Squad) => {
     const ok = await confirm({
       title: t('archive.title'),
@@ -171,6 +180,14 @@ function SquadsList({ spaceId }: { spaceId: string }) {
                           key={s.id}
                           className="cursor-pointer border-b border-[var(--settings-theme-card-border)] last:border-0 hover:bg-[var(--surface-hover)]"
                           onClick={() => navigate(teamPath(spaceId, `squads/${s.id}`))}
+                          onContextMenu={
+                            canManage
+                              ? (e) => {
+                                  setMenuId(s.id);
+                                  ctx.onContextMenu(e);
+                                }
+                              : undefined
+                          }
                         >
                           <td className="w-full max-w-0 py-2.5 pl-4 pr-3">
                             <div className="flex min-w-0 items-center gap-2.5">
@@ -214,11 +231,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
                                     <MoreHorizontal size={14} />
                                   </Button>
                                 </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end">
-                                  <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive(s)}>
-                                    {t('archive.action')}
-                                  </DropdownMenuItem>
-                                </DropdownMenuContent>
+                                <DropdownMenuContent align="end">{archiveItem(s)}</DropdownMenuContent>
                               </DropdownMenu>
                             )}
                           </td>
@@ -232,6 +245,10 @@ function SquadsList({ spaceId }: { spaceId: string }) {
           </div>
         </div>
       )}
+      {(() => {
+        const squad = rows.find((s) => s.id === menuId);
+        return squad && ctx.menu(archiveItem(squad));
+      })()}
       <CreateSquadDialog
         open={creating}
         onOpenChange={setCreating}

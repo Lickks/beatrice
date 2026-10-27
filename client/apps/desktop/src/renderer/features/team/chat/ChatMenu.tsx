@@ -1,9 +1,9 @@
 /**
- * 对话的「…」菜单，列表行和对话头部共用一份（照 Multica：置顶 / 重命名 / 归档 / 删除，删除确认后直接删，不用先归档）。
+ * 对话的「…」菜单，列表行和对话头部共用一份；列表行右键弹出的也是它（传 `ctx`）（照 Multica：置顶 / 重命名 / 归档 / 删除，删除确认后直接删，不用先归档）。
  * 菜单行照 Solo 会话菜单（共享 DropdownMenuItem + 侧栏 MENU_ITEM_CLASS，纯文字）。
  * 「重命名」等菜单关掉、焦点不再还给「…」之后才打开输入框，输入框拿到焦点并全选。
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -20,16 +20,20 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import type { ContextMenuState } from '../components/contextMenu';
 import { chatApi, type TeamChat } from './model';
 
 export function ChatActionsMenu({
   chat,
   trigger,
+  ctx,
   onRename,
   onDeleted,
 }: {
   chat: TeamChat;
-  trigger: ReactNode;
+  /** 「…」按钮；右键时不给，传 ctx */
+  trigger?: ReactNode;
+  ctx?: ContextMenuState;
   onRename: () => void;
   onDeleted: (chatId: string) => void;
 }) {
@@ -59,35 +63,41 @@ export function ChatActionsMenu({
       });
   };
 
+  const items = (
+    <>
+      {!archived && (
+        <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void run(() => chatApi.pin(chat.id, !chat.pinned))}>
+          {chat.pinned ? t('menu.unpin') : t('menu.pin')}
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => (renameOnClose.current = true)}>
+        {t('menu.rename')}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void run(() => chatApi.archive(chat.id, !archived))}>
+        {archived ? t('menu.unarchive') : t('menu.archive')}
+      </DropdownMenuItem>
+      <DropdownMenuItem className={MENU_ITEM_CLASS} variant="danger" onSelect={() => void remove()}>
+        {t('menu.delete')}
+      </DropdownMenuItem>
+    </>
+  );
+  const contentProps = {
+    className: 'min-w-32',
+    onClick: (e: MouseEvent) => e.stopPropagation(),
+    onCloseAutoFocus: (e: Event) => {
+      if (!renameOnClose.current) return;
+      renameOnClose.current = false;
+      e.preventDefault();
+      onRename();
+    },
+  };
+  if (ctx) return ctx.menu(items, contentProps);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        className="min-w-32"
-        onClick={(e) => e.stopPropagation()}
-        onCloseAutoFocus={(e) => {
-          if (!renameOnClose.current) return;
-          renameOnClose.current = false;
-          e.preventDefault();
-          onRename();
-        }}
-      >
-        {!archived && (
-          <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void run(() => chatApi.pin(chat.id, !chat.pinned))}>
-            {chat.pinned ? t('menu.unpin') : t('menu.pin')}
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => (renameOnClose.current = true)}>
-          {t('menu.rename')}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void run(() => chatApi.archive(chat.id, !archived))}>
-          {archived ? t('menu.unarchive') : t('menu.archive')}
-        </DropdownMenuItem>
-        <DropdownMenuItem className={MENU_ITEM_CLASS} variant="danger" onSelect={() => void remove()}>
-          {t('menu.delete')}
-        </DropdownMenuItem>
+      <DropdownMenuContent align="end" {...contentProps}>
+        {items}
       </DropdownMenuContent>
     </DropdownMenu>
   );

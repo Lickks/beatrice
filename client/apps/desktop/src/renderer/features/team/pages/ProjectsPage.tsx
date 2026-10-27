@@ -14,6 +14,7 @@ import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provide
 import { Input } from '@/components/ui/input';
 
 import { qs, teamApi } from '../api';
+import { useContextMenu } from '../components/contextMenu';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { EmptyState } from '../inbox/EmptyState';
@@ -120,6 +121,9 @@ export function ProjectsPage() {
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
+  // 行上右键弹「⋮」那份菜单：整张表一份，记住右键的是哪个项目
+  const ctx = useContextMenu();
+  const [menuId, setMenuId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const { ref, width } = useWidth();
   const showMeta = width >= SHOW_META_WIDTH;
@@ -233,6 +237,10 @@ export function ProjectsPage() {
                           key={p.id}
                           className="group cursor-pointer border-b border-[var(--border-default)] last:border-b-0 hover:bg-[var(--surface-hover)]"
                           onClick={() => renaming !== p.id && navigate(teamPath(spaceId, `projects/${p.id}`))}
+                          onContextMenu={(e) => {
+                            setMenuId(p.id);
+                            ctx.onContextMenu(e);
+                          }}
                         >
                           <td className="w-full max-w-0 py-2 pl-4 pr-2">
                             <span className="flex min-w-0 items-center gap-2">
@@ -297,6 +305,20 @@ export function ProjectsPage() {
           </>
         )}
       </div>
+      {(() => {
+        const p = menuId ? projects.find((x) => x.id === menuId) : undefined;
+        return (
+          p && (
+            <ProjectMenu
+              ctx={ctx}
+              pinned={pinned.has(p.id)}
+              onRename={() => setRenaming(p.id)}
+              onTogglePin={() => void toggle(p.id).catch((e: Error) => setError(e.message))}
+              onDelete={canDeleteProject(role) ? () => void remove(p) : undefined}
+            />
+          )
+        );
+      })()}
       <CreateProjectDialog
         open={creating}
         onOpenChange={setCreating}

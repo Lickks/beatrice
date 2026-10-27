@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 
+import { useContextMenu } from '../components/contextMenu';
 import { TeamPage } from '../components/TeamPage';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { ACCESS_LEVELS, AccessBadge, EmployeeMenu, FilterMenu, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
@@ -53,6 +54,9 @@ function EmployeeList() {
   const navigate = useNavigate();
   const { employees, activeRuns, loaded, error, refresh } = useEmployees(spaceId);
   const actions = useEmployeeActions(spaceId, refresh);
+  // 行上右键弹「⋯」那份菜单：整张表一份，记住右键的是哪位
+  const ctx = useContextMenu();
+  const [menuId, setMenuId] = useState<string | null>(null);
   const [scope, setScope] = useState<Scope>('mine');
   const [search, setSearch] = useState('');
   const [engine, setEngine] = useState<Engine | ''>('');
@@ -163,6 +167,10 @@ function EmployeeList() {
                   tabIndex={0}
                   onClick={() => open(e.id)}
                   onKeyDown={(ev) => ev.key === 'Enter' && open(e.id)}
+                  onContextMenu={(ev) => {
+                    setMenuId(e.id);
+                    ctx.onContextMenu(ev);
+                  }}
                   className={cn(
                     'grid cursor-pointer items-center gap-3 border-b border-[var(--settings-theme-card-border)] px-4 py-2.5 last:border-b-0 hover:bg-[var(--surface-hover)]',
                     cols,
@@ -218,6 +226,10 @@ function EmployeeList() {
                 <p className="px-4 py-10 text-center text-sm text-[var(--text-secondary)]">{t('noMatches')}</p>
               )}
             </div>
+            {(() => {
+              const employee = rows.find((e) => e.id === menuId);
+              return employee && <EmployeeMenu employee={employee} actions={actions} ctx={ctx} />;
+            })()}
           </>
         )}
       </div>

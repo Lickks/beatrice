@@ -10,6 +10,7 @@
 import {
   Archive,
   ArchiveRestore,
+  ArrowUpRight,
   ArrowLeft,
   Check,
   CheckCheck,
@@ -171,6 +172,7 @@ function useTimeAgo(t: T) {
 // ---------------------------------------------------------------------------
 
 interface RowActions {
+  onOpen: (item: InboxItem) => void;
   onMarkRead: (item: InboxItem) => void;
   onMarkUnread: (item: InboxItem) => void;
   onToggleArchive: (item: InboxItem) => void;
@@ -179,6 +181,11 @@ interface RowActions {
 function RowMenuItems({ item, view, actions, t }: { item: InboxItem; view: InboxView; actions: RowActions; t: T }) {
   return (
     <>
+      <DropdownMenuItem onSelect={() => actions.onOpen(item)}>
+        <ArrowUpRight size={14} className="mr-2" />
+        {t('context_menu.open')}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
       {view === 'inbox' &&
         (item.read ? (
           <DropdownMenuItem onSelect={() => actions.onMarkUnread(item)}>
@@ -567,6 +574,7 @@ function InboxBody() {
   };
 
   const actions: RowActions = {
+    onOpen: select,
     onMarkRead: (item) => {
       patchLocal(item, { read: true });
       void run(`/team/v1/inbox/${encodeURIComponent(item.id)}/read`, 'errors.mark_read_failed');

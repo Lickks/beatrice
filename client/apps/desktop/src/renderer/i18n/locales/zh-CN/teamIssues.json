@@ -392,5 +392,20 @@
     "skip": "跳过",
     "clear": "清除",
     "confirm": "保存并通知"
+  },
+  "menu": {
+    "rename": "重命名任务",
+    "relations": "关系",
+    "createSubIssue": "创建子任务",
+    "setParent": "设置父任务…",
+    "setParentHint": "选择父任务：本任务会挪到它下面",
+    "removeParent": "移除父任务",
+    "addSubIssue": "添加子任务…",
+    "addSubIssueHint": "选择一个任务，把它挪到本任务下面",
+    "markDuplicate": "标为重复…",
+    "today": "今天",
+    "tomorrow": "明天",
+    "nextWeek": "下周",
+    "clearDate": "清除日期"
   }
 }

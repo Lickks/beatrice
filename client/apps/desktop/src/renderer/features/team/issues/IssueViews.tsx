@@ -11,10 +11,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
 import { cn } from '@/lib/utils';
 
+import { useContextMenu } from '../components/contextMenu';
 import { ChildProgress, PropertyValue } from '../issue-views/display';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { useIssueCatalog } from './catalog';
 import { useFailure } from './detail/RunFailureNotice';
+import { IssueActionsMenu } from './IssueActionsMenu';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { ActorAvatar, LabelChips, LabelDot, useStatusLabel } from './pickers';
 import type { TeamIssue, TeamProperty, TeamRun, TeamStatus } from './types';
@@ -297,6 +299,7 @@ export function IssueRow({
   const card = display.card;
   const assignee = issue.assignee_type ? catalog.actorName(issue.assignee_type, issue.assignee_id) : '';
   const ref = useRef<HTMLDivElement>(null);
+  const ctx = useContextMenu();
   useEffect(() => {
     if (highlight) ref.current?.scrollIntoView?.({ block: 'nearest' });
   }, [highlight]);
@@ -306,6 +309,7 @@ export function IssueRow({
       role="listitem"
       data-issue-id={issue.id}
       data-selected={selected || undefined}
+      onContextMenu={ctx.onContextMenu}
       // 和 Solo 列表一样：行之间不画线，悬停 / 选中是圆角浅色填充
       className={cn(
         'group mx-1.5 flex h-9 items-center rounded-lg text-sm transition-colors duration-700',
@@ -372,6 +376,7 @@ export function IssueRow({
           </span>
         )}
       </button>
+      <IssueActionsMenu issue={issue} ctx={ctx} />
     </div>
   );
 }
@@ -954,10 +959,13 @@ function IssueCard({
   const updated = Date.parse(issue.updated_at);
   const project = card.project && showProject && issue.project_id;
   const labels = card.labels && issue.labels.length > 0;
+  const ctx = useContextMenu();
   return (
+    <>
     <button
       type="button"
       draggable
+      onContextMenu={ctx.onContextMenu}
       data-issue-id={issue.id}
       data-selected={selected || undefined}
       data-failed={failed ? true : undefined}
@@ -1032,5 +1040,7 @@ function IssueCard({
         )}
       </span>
     </button>
+    <IssueActionsMenu issue={issue} ctx={ctx} />
+    </>
   );
 }

@@ -216,6 +216,15 @@ describe('InboxPage', () => {
     expect(screen.getAllByTestId('inbox-row').find((r) => r.getAttribute('aria-current'))?.textContent).toContain('Other');
   });
 
+  it('right-click menu opens the notification', async () => {
+    api.get.mockResolvedValue([item({ id: 'n1', read: true }), item({ id: 'n3', issue_id: 'i2', issue_title: 'Other', read: true })]);
+    renderPage();
+    const rows = await screen.findAllByTestId('inbox-row');
+    fireEvent.contextMenu(rows[1], { clientX: 10, clientY: 10 });
+    fireEvent.click(await screen.findByText('context_menu.open'));
+    await waitFor(() => expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2'));
+  });
+
   it('right-click menu marks unread and archives; header menu runs bulk actions', async () => {
     api.get.mockResolvedValue([item({ id: 'n1', read: true })]);
     renderPage();

@@ -177,6 +177,17 @@ describe('EmployeesPage', () => {
     expect(within(row).queryByText('workload.idle')).toBeNull();
   });
 
+  it('right-clicking an employee row opens the same menu as 「⋯」', async () => {
+    routes({
+      '/team/v1/spaces/s1/employees': [emp({ id: 'e1', name: 'Mine' })],
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+    });
+    at('/team/s1/employees');
+    fireEvent.contextMenu(await screen.findByText('Mine'), { clientX: 5, clientY: 5 });
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['actions.copy', 'actions.archive']);
+  });
+
   it('drafts with AI, lets the user edit, then creates with the edited values', async () => {
     routes({
       '/team/v1/spaces/s1/employees': [],

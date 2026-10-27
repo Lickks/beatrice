@@ -392,5 +392,20 @@
     "skip": "Skip",
     "clear": "Clear",
     "confirm": "Save and notify"
+  },
+  "menu": {
+    "rename": "Rename issue",
+    "relations": "Relations",
+    "createSubIssue": "Create sub-issue",
+    "setParent": "Set parent issue…",
+    "setParentHint": "Pick the parent: this issue moves under it",
+    "removeParent": "Remove parent issue",
+    "addSubIssue": "Add sub-issue…",
+    "addSubIssueHint": "Pick an issue to move under this one",
+    "markDuplicate": "Mark as duplicate…",
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "nextWeek": "Next week",
+    "clearDate": "Clear date"
   }
 }

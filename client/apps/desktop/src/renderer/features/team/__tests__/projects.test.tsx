@@ -219,6 +219,18 @@ describe('ProjectsPage', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { title: 'Tapeout 2' }));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects');
   });
+
+  it('right-clicking a project row opens the same menu as 「⋮」', async () => {
+    respond('owner');
+    renderAt('/team/s1/projects');
+    fireEvent.contextMenu(await screen.findByText('Tapeout'), { clientX: 5, clientY: 5 });
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual([
+      'action.rename',
+      'action.pin',
+      'action.deleteProject',
+    ]);
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects');
+  });
 });
 
 describe('ProjectDetailPage', () => {
