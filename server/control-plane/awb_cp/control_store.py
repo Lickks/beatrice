@@ -37,6 +37,9 @@ MIGRATION_UNFROZEN_PHASES = ("preflight", "provision", "precopy")
 #: rowcount，要么另开一个 Session 重新读，没有任何在途 ORM 实例需要保持一致。
 _NO_SYNC = {"synchronize_session": False}
 
+#: 已从 team_* ORM 删掉、启动时从旧库上删掉的列（表名, 列名, 一并删掉的改动记录字段）
+_RETIRED_TEAM_COLUMNS = (("team_employees", "custom_args_json", "custom_args"),)
+
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -348,6 +351,12 @@ class ControlStore:
                         # JSON 列在 MySQL 上不能带默认值：先按可空加，存量行由应用层的默认值兜底读
                         ddl = ddl.replace(" NOT NULL", "")
                     session.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {ddl}"))
+            # 已从 ORM 删掉的列：留着的 NOT NULL JSON 列会让 MySQL 插入失败
+            for table_name, column_name, revision_field in _RETIRED_TEAM_COLUMNS:
+                if table_name in tables and column_name in {c["name"] for c in inspector.get_columns(table_name)}:
+                    session.execute(text(f"ALTER TABLE {table_name} DROP COLUMN {column_name}"))
+                    session.execute(text("DELETE FROM team_employee_revisions WHERE field = :f"),
+                                    {"f": revision_field})
 
     def _upgrade_migration_progress(self, columns: set[str]) -> None:
         """v12→v13：迁移作业表换成按轮进度。只按实际列判断，可重入。

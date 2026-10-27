@@ -288,15 +288,15 @@ def test_copy_creates_new_ai_user_without_secrets() -> None:
         session.add(tm.TeamSkill(id="tsk_1", space_id=sid, name="review", description="", content="x",
                                  config_json={}, created_by=alice["id"], created_at="t", updated_at="t"))
     src = _emp(h, alice, sid, access="space", instructions="do", starters=[{"label": "a", "prompt": "b"}],
-               custom_env={"GITLAB_TOKEN": "t"}, mcp_config={"m": {}}, custom_args=["--x"], skill_ids=["tsk_1"],
+               custom_env={"GITLAB_TOKEN": "t"}, mcp_config={"m": {}}, skill_ids=["tsk_1"],
                model="m1", effort="high", max_concurrent=2)
     r = h.client.post(f"/team/v1/employees/{src['id']}/copy", json={}, headers=bob["headers"])
     assert r.status_code == 200, r.text
     cp = r.json()["result"]
     assert cp["id"] != src["id"] and cp["name"] == "Reviewer (copy)" and cp["owner_id"] == bob["id"]
     assert h.store.get_user(cp["id"])["kind"] == "ai"
-    assert (cp["instructions"], cp["starters"], cp["custom_args"], cp["model"], cp["effort"], cp["max_concurrent"],
-            cp["access"]) == ("do", [{"label": "a", "prompt": "b"}], ["--x"], "m1", "high", 2, "space")
+    assert (cp["instructions"], cp["starters"], cp["model"], cp["effort"], cp["max_concurrent"],
+            cp["access"]) == ("do", [{"label": "a", "prompt": "b"}], "m1", "high", 2, "space")
     assert cp["custom_env_count"] == 0 and cp["mcp_config"] == {}
     assert [s["id"] for s in cp["skills"]] == ["tsk_1"]
     nos = h.client.post(f"/team/v1/employees/{src['id']}/copy", json={"name": "Bare", "with_skills": False},

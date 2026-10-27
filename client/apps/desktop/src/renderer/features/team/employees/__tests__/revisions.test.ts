@@ -39,7 +39,6 @@ describe('revisions', () => {
       { id: 'b', name: 'review', enabled: false },
     ];
     expect(formatValue(rev({ field: 'skills' }), skills, label)).toBe('deploy, review <skillOff>');
-    expect(formatValue(rev({ field: 'custom_args' }), ['--x', '1'], label)).toBe('--x 1');
   });
 
   it('env and mcp only expose key names', () => {

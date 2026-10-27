@@ -34,7 +34,7 @@ class Env:
         with self.h.ctx.session() as s:
             s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=self.alice["id"], name=name,
                                   avatar="", engine="claude", access="space", access_members_json=[],
-                                  starters_json=[], custom_env_json={}, custom_args_json=[], mcp_config_json={},
+                                  starters_json=[], custom_env_json={}, mcp_config_json={},
                                   created_at=iso(), updated_at=iso()))
         return ai["id"]
 

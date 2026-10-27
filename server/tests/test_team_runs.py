@@ -20,7 +20,7 @@ def setup(h: TeamHarness, *, access: str = "space") -> SimpleNamespace:
             s.add(tm.TeamMember(space_id="tsp", user_id=u["id"], role=role, created_at=iso()))
         s.add(tm.TeamEmployee(user_id=emp_user["id"], space_id="tsp", owner_id=alice["id"], name="Eve", engine="claude",
                               model="m", access=access, starters_json=[], access_members_json=[], custom_env_json={"K": "v"},
-                              custom_args_json=[], mcp_config_json={}, created_at=iso(), updated_at=iso()))
+                              mcp_config_json={}, created_at=iso(), updated_at=iso()))
         s.add(tm.TeamIssue(id="tis", space_id="tsp", number=1, title="T", status="in_progress", priority="high",
                            creator_type="member", creator_id=alice["id"], properties_json={}, last_activity_at=iso(),
                            created_at=iso(), updated_at=iso(), assignee_type="employee", assignee_id=emp_user["id"]))

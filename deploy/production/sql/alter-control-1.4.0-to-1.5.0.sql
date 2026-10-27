@@ -240,7 +240,6 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	memory_enabled BOOL NOT NULL DEFAULT 1, 
 	max_concurrent INTEGER NOT NULL DEFAULT 6, 
 	custom_env_json JSON NOT NULL, 
-	custom_args_json JSON NOT NULL, 
 	mcp_config_json JSON NOT NULL, 
 	disabled_runtime_skills_json JSON NOT NULL, 
 	quota_alert_window VARCHAR(64), 
@@ -956,6 +955,16 @@ CREATE TABLE IF NOT EXISTS team_workflows (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- END TEAM TABLES
+
+-- 预发布期间已建过 team_employees 的库：删掉不再使用的自定义参数列和它的改动记录
+DELETE FROM team_employee_revisions WHERE field = 'custom_args';
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'team_employees' AND COLUMN_NAME = 'custom_args_json') > 0,
+    'ALTER TABLE team_employees DROP COLUMN custom_args_json',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 14, UTC_TIMESTAMP())

@@ -118,7 +118,6 @@ class TeamEmployee(ControlBase):
     max_concurrent: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("6"))
     #: 环境变量（如 GITLAB_TOKEN）；只有所有者和团队空间 owner/admin 能读写
     custom_env_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
-    custom_args_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     #: 额外 MCP（{name: {command,args,env}}），非所有者读到的是脱敏版
     mcp_config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     #: 在它工位里自带、但本员工停用的 skill 目录名（Multica disabled_runtime_skills）

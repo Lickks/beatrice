@@ -287,7 +287,6 @@
       "effort": "Reasoning effort",
       "memory_enabled": "Memory",
       "max_concurrent": "Concurrency limit",
-      "custom_args": "Custom arguments",
       "mcp_config": "MCP",
       "access": "Who can use",
       "access_members": "Selected members",

@@ -41,7 +41,6 @@ export interface TeamEmployee {
   access_members: string[];
   memory_enabled: boolean;
   max_concurrent: number;
-  custom_args: string[];
   custom_env_count: number;
   mcp_config: Record<string, unknown> | null;
   mcp_config_redacted: boolean;

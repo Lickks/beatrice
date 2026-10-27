@@ -365,7 +365,6 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	memory_enabled BOOL NOT NULL DEFAULT 1, 
 	max_concurrent INTEGER NOT NULL DEFAULT 6, 
 	custom_env_json JSON NOT NULL, 
-	custom_args_json JSON NOT NULL, 
 	mcp_config_json JSON NOT NULL, 
 	disabled_runtime_skills_json JSON NOT NULL, 
 	quota_alert_window VARCHAR(64), 

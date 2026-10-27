@@ -170,14 +170,6 @@ def _env(raw: Any) -> dict[str, str]:
     return out
 
 
-def _args(raw: Any) -> list[str]:
-    if raw is None:
-        return []
-    if not isinstance(raw, list) or not all(isinstance(a, str) for a in raw):
-        raise TeamError("custom_args must be a list of strings", "team_employee_invalid")
-    return list(raw)
-
-
 def _mcp(raw: Any) -> dict[str, Any]:
     if raw is None:
         return {}
@@ -266,7 +258,6 @@ def employee_view(
         "access_members": list(row.access_members_json or []),
         "memory_enabled": bool(row.memory_enabled),
         "max_concurrent": int(row.max_concurrent),
-        "custom_args": list(row.custom_args_json or []),
         "custom_env_count": len(row.custom_env_json or {}),
         "mcp_config": mcp if secrets_ok else None,
         "mcp_config_redacted": bool(mcp) and not secrets_ok,
@@ -448,10 +439,10 @@ def _archive(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id:
 
 #: PATCH 能改的配置（Access 另行处理，只有所有者能改；环境变量走 /env）
 EDITABLE_FIELDS = ("name", "avatar", "description", "instructions", "starters", "engine", "model", "effort",
-                   "memory_enabled", "max_concurrent", "custom_args", "mcp_config")
+                   "memory_enabled", "max_concurrent", "mcp_config")
 #: 给 MCP 工具（第 7 项）的 update_employee 只放这几项：Access、环境变量、MCP 留给人
 SERVICE_FIELDS = frozenset({"name", "description", "instructions", "starters", "model", "effort", "max_concurrent"})
-_COLUMNS = {"starters": "starters_json", "custom_args": "custom_args_json", "mcp_config": "mcp_config_json"}
+_COLUMNS = {"starters": "starters_json", "mcp_config": "mcp_config_json"}
 
 
 def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]) -> bool:
@@ -479,7 +470,6 @@ def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
         "effort": lambda v: _text(v, "effort", 32),
         "memory_enabled": lambda v: _bool(v, "memory_enabled"),
         "max_concurrent": lambda v: _concurrency(v if v is not None else row.max_concurrent),
-        "custom_args": _args,
         "mcp_config": _mcp,
     }
     for key, parse in parsers.items():
@@ -591,7 +581,6 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 "memory_enabled": _bool(body.get("memory_enabled", True), "memory_enabled"),
                 "max_concurrent": _concurrency(body.get("max_concurrent")),
                 "custom_env_json": _env(body.get("custom_env")),
-                "custom_args_json": _args(body.get("custom_args")),
                 "mcp_config_json": _mcp(body.get("mcp_config")),
             }
             row = _create(ctx, session, space_id=space_id, owner_id=user["id"], fields=fields,
@@ -759,7 +748,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 "engine": src.engine, "model": src.model, "effort": src.effort, "access": src.access,
                 "access_members_json": list(src.access_members_json or []),
                 "memory_enabled": bool(src.memory_enabled), "max_concurrent": int(src.max_concurrent),
-                "custom_env_json": {}, "custom_args_json": list(src.custom_args_json or []), "mcp_config_json": {},
+                "custom_env_json": {}, "mcp_config_json": {},
             }
             row = _create(ctx, session, space_id=src.space_id, owner_id=user["id"], fields=fields,
                           skill_ids=skill_ids)

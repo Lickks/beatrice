@@ -26,7 +26,7 @@ def setup(h: TeamHarness, *, context: str = "", project: bool = False, resources
         for uid, name in ((emp["id"], "Eve"), (emp2["id"], "Max")):
             s.add(tm.TeamEmployee(user_id=uid, space_id="tsp", owner_id=alice["id"], name=name, engine="claude",
                                   instructions="Write tests first.", starters_json=[], access_members_json=[],
-                                  custom_env_json={}, custom_args_json=[], mcp_config_json={}, created_at=iso(),
+                                  custom_env_json={}, mcp_config_json={}, created_at=iso(),
                                   updated_at=iso()))
         if project:
             s.add(tm.TeamProject(id="tpj", space_id="tsp", title="Chip", description="Tapeout in Q4.",

@@ -287,7 +287,6 @@
       "effort": "思考强度",
       "memory_enabled": "记忆",
       "max_concurrent": "并发上限",
-      "custom_args": "自定义参数",
       "mcp_config": "MCP",
       "access": "谁能用",
       "access_members": "指定成员名单",

@@ -440,7 +440,7 @@ def _cp_setup(h: TeamHarness) -> SimpleNamespace:
                                created_by=alice["id"], created_at=now, updated_at=now))
         s.add(tm.TeamEmployee(user_id=emp["id"], space_id="tsp", owner_id=alice["id"], name="Eve", engine="codex",
                               model="m", access="space", starters_json=[], access_members_json=[], custom_env_json={},
-                              custom_args_json=[], mcp_config_json={}, created_at=now, updated_at=now))
+                              mcp_config_json={}, created_at=now, updated_at=now))
         s.add(tm.TeamStatus(id="tst_x", space_id="tsp", key="shipped", name="Shipped", description="",
                             category="done", color="#000", is_system=False, position=9.0, created_at=now, updated_at=now))
         for iid, sid, status in (("i1", "tsp", "shipped"), ("i2", "tsp", "in_progress"), ("i3", "tsp2", "done")):
