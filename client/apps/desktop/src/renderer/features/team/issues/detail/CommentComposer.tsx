@@ -5,7 +5,8 @@
  * 发送后显示每个目标的触发结果（trigger_outcomes）。
  * `/` 菜单列出快捷操作，选中把渲染好的请求放进草稿（不直接发出）。
  * 输入框是富文本编辑器（comments/CommentEditor，照 Multica）：提及是整块的 chip，发送时是结构化链接，任务 chip 可点开任务。
- * 草稿（正文 + 批注）存本机，刷新可恢复；有批注时上方显示批注计数，发送时拼成引用 + 意见 + 整体回复。
+ * 草稿（正文 + 批注 + 已传好的附件）存本机，刷新可恢复；有批注时上方显示批注计数，发送时拼成引用 + 意见 + 整体回复。
+ * 文件可以点回形针选、拖到框上、或直接粘贴（截图），传完进草稿；还在上传时不能发送（照 Multica 上传闸）。
  */
 import { AlertTriangle, AtSign, Check, ChevronDown, Zap } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -22,7 +23,7 @@ import { CommentEditor, type CommentEditorHandle, type ComposerTrigger } from '.
 import { ReplyAnnotations } from '../../comments/ReplyAnnotations';
 import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
 import { recentIssues } from '../../search/recentIssues';
-import { AttachmentDraft, type UploadedBlob } from '../attachments';
+import { AttachmentDraft, FileDropOverlay, useFileDropZone, useUploads } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import { isNote, mentionMarkdown, type MentionKind } from '../mentions';
 import { ActorAvatar, squadBlocked } from '../pickers';
@@ -192,7 +193,15 @@ export function CommentComposer({
   const annotations = draft.annotations;
   const replyParent = draft.replyTarget?.commentId ?? parentId;
   const targetGone = Boolean(draft.replyTarget && canReplyTo && !canReplyTo(draft.replyTarget.commentId));
-  const [files, setFiles] = useState<UploadedBlob[]>([]);
+  const files = draft.attachments;
+  const uploads = useUploads(issue.space_id);
+  /** 上传期间草稿被发出 / 清空，传完的就不再落进来（drafts 代次） */
+  const attach = (picked: File[]) => {
+    const key = draftKey;
+    const generation = commentDrafts.generation(key);
+    void uploads.upload(picked).then((blobs) => commentDrafts.addAttachments(key, blobs, generation));
+  };
+  const drop = useFileDropZone(attach);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<TriggerOutcome[] | null>(null);
@@ -322,7 +331,7 @@ export function CommentComposer({
   };
 
   const triggered = (preview?.employees ?? []).filter((e) => !suppressed.has(e.id));
-  const canSend = hasReplyIntent(markdown, annotations) && !busy && !targetGone;
+  const canSend = hasReplyIntent(markdown, annotations) && !busy && !uploads.busy && !targetGone;
   /** 正在这个任务上 running、且这条评论会路由给它的运行 → 可以插话 */
   const steerRun = files.length
     ? undefined
@@ -344,7 +353,6 @@ export function CommentComposer({
       editor.current?.clear();
       setMarkdown('');
       setTrigger(null);
-      setFiles([]);
       setPreview(null);
       setSuppressed(new Set());
       setOutcomes(comment.trigger_outcomes?.length ? comment.trigger_outcomes : null);
@@ -365,7 +373,9 @@ export function CommentComposer({
       // 和 Solo 输入框同一个容器：不透明底、12px 圆角、聚焦描边（开壁纸也不发灰，不像禁用）
       className="relative rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] transition-colors focus-within:border-[var(--chat-input-border-focus)]"
       data-comment-draft={draftKey}
+      {...drop.dropZoneProps}
     >
+      {drop.isDragOver && <FileDropOverlay />}
       <ReplyAnnotations draftKey={draftKey} annotations={annotations} disabled={busy} />
       <CommentEditor
         ref={editor}
@@ -378,6 +388,7 @@ export function CommentComposer({
         }}
         onTrigger={onTrigger}
         onKeyDown={onKeyDown}
+        onFiles={attach}
       />
       {mention && options.length > 0 && (
         <div role="listbox" aria-label={t('mention.label')} className="absolute bottom-full left-2 z-[10001] mb-1 w-80 max-w-[calc(100%-16px)] rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
@@ -457,7 +468,12 @@ export function CommentComposer({
         </label>
       )}
       <div className="flex items-center gap-2 px-2 pb-2">
-        <AttachmentDraft spaceId={issue.space_id} value={files} onChange={setFiles} />
+        <AttachmentDraft
+          value={files}
+          onChange={(next) => files.filter((f) => !next.includes(f)).forEach((f) => commentDrafts.removeAttachment(draftKey, f.id))}
+          uploads={uploads}
+          onPick={attach}
+        />
         {isNote(markdown) && <span className="text-xs text-[var(--text-tertiary)]">{t('comment.noteHint')}</span>}
         <span className="flex-1" />
         {targetGone && <span className="text-xs text-[var(--error-fg)]">{t('annotation.targetDeleted')}</span>}

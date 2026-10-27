@@ -6,6 +6,7 @@ import { memo, type ReactNode } from 'react';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 
+import { fenceTitle, HtmlBlock } from '../comments/HtmlBlock';
 import { MentionChip } from '../comments/MentionChip';
 
 export type MentionKind = 'member' | 'employee' | 'squad' | 'issue' | 'autopilot' | 'all';
@@ -64,11 +65,22 @@ function nodeText(node: ReactNode): string {
   return nodeText((node as { props?: { children?: ReactNode } }).props?.children);
 }
 
-/** 团队空间里的 Markdown（描述、评论）：复用聊天的 MarkdownRenderer，不开本地路径特权。 */
+/** ```html 代码块就地渲染（comments/HtmlBlock）；其余语言走默认代码块 */
+function renderTeamCodeBlock(language: string, code: string, meta: string | null): ReactNode {
+  return language.toLowerCase() === 'html' ? <HtmlBlock html={code} title={fenceTitle(meta)} /> : null;
+}
+
+/** 团队空间里的 Markdown（描述、评论、对话）：复用聊天的 MarkdownRenderer，不开本地路径特权；```html 就地渲染（Solo 不开）。 */
 export const TeamMarkdown = memo(function TeamMarkdown({ content }: { content: string }) {
   return (
     <div className="min-w-0 text-sm">
-      <MarkdownRenderer workingDir="" content={chipMentions(content)} allowPrivilegedLinks={false} renderLink={renderMentionLink} />
+      <MarkdownRenderer
+        workingDir=""
+        content={chipMentions(content)}
+        allowPrivilegedLinks={false}
+        renderLink={renderMentionLink}
+        renderCodeBlock={renderTeamCodeBlock}
+      />
     </div>
   );
 });

@@ -1,5 +1,5 @@
 /**
- * 评论草稿（照 Multica comment-draft-store）：正文 + 批注 + 回复目标，只存在本机 localStorage，
+ * 评论草稿（照 Multica comment-draft-store）：正文 + 批注 + 回复目标 + 已传好的附件（照 Multica draft-upload），只存在本机 localStorage，
  * 按「团队空间 + 任务 + 回复目标」分键，30 天没动的丢掉。退出登录清掉全部；团队空间删了、我被移出 / 离开时清掉那个空间的。
  *
  *   const key = draftKeys.reply(spaceId, issueId, rootId);
@@ -8,6 +8,7 @@
  */
 import { useSyncExternalStore } from 'react';
 
+import type { UploadedBlob } from '../issues/attachments';
 import { MAX_REPLY_ANNOTATIONS, normalizeReplyAnnotations, type ReplyAnnotation } from './annotations';
 
 export interface CommentDraft {
@@ -16,6 +17,8 @@ export interface CommentDraft {
   annotations: ReplyAnnotation[];
   /** 回复草稿：第一条评论批注确定具体回复哪条（可以是嵌套回复） */
   replyTarget?: { commentId: string; actorName: string };
+  /** 已上传、还没随评论发出的附件；上传中的不进草稿，刷新时就没了（照 Multica 丢掉刷新前没传完的） */
+  attachments: UploadedBlob[];
   updatedAt: number;
 }
 
@@ -28,7 +31,12 @@ export const draftKeys = {
 
 const STORAGE_KEY = 'beatrice.team.commentDrafts.v1';
 const TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const EMPTY: CommentDraft = { content: '', annotations: [], updatedAt: 0 };
+const EMPTY: CommentDraft = { content: '', annotations: [], attachments: [], updatedAt: 0 };
+
+const isBlob = (b: unknown): b is UploadedBlob =>
+  typeof b === 'object' && b !== null && typeof (b as UploadedBlob).id === 'string' && typeof (b as UploadedBlob).filename === 'string';
+const isEmpty = (d: Pick<CommentDraft, 'content' | 'annotations' | 'attachments'>) =>
+  !d.content.trim() && !d.annotations.length && !d.attachments.length;
 
 function load(): Record<string, CommentDraft> {
   try {
@@ -38,8 +46,9 @@ function load(): Record<string, CommentDraft> {
     for (const [k, v] of Object.entries(raw)) {
       const annotations = normalizeReplyAnnotations(v?.annotations);
       const content = typeof v?.content === 'string' ? v.content : '';
-      if (typeof v?.updatedAt !== 'number' || v.updatedAt < cutoff || (!content.trim() && !annotations.length)) continue;
-      out[k] = { content, annotations, replyTarget: annotations.length ? v.replyTarget : undefined, updatedAt: v.updatedAt };
+      const attachments = Array.isArray(v?.attachments) ? v.attachments.filter(isBlob) : [];
+      if (typeof v?.updatedAt !== 'number' || v.updatedAt < cutoff || isEmpty({ content, annotations, attachments })) continue;
+      out[k] = { content, annotations, replyTarget: annotations.length ? v.replyTarget : undefined, attachments, updatedAt: v.updatedAt };
     }
     return out;
   } catch {
@@ -50,6 +59,8 @@ function load(): Record<string, CommentDraft> {
 let drafts: Record<string, CommentDraft> | null = null;
 const listeners = new Set<() => void>();
 const all = () => (drafts ??= load());
+/** 每清空（发出 / 丢弃）一次加一：清空前开始的上传传完后不再落进新草稿（照 Multica upload-coordinator 的代次校验） */
+const generations = new Map<string, number>();
 
 function save(map: Record<string, CommentDraft>) {
   drafts = map;
@@ -63,7 +74,7 @@ function save(map: Record<string, CommentDraft>) {
 
 function write(key: string, next: Omit<CommentDraft, 'updatedAt'>) {
   const map = { ...all() };
-  if (!next.content.trim() && !next.annotations.length) delete map[key];
+  if (isEmpty(next)) delete map[key];
   else map[key] = { ...next, replyTarget: next.annotations.length ? next.replyTarget : undefined, updatedAt: Date.now() };
   save(map);
 }
@@ -95,8 +106,21 @@ export const commentDrafts = {
     const cur = this.get(key);
     write(key, { ...cur, annotations: cur.annotations.filter((a) => a.id !== id) });
   },
+  /** 这份草稿当前的代次；上传开始时记下，传完交给 addAttachments */
+  generation: (key: string): number => generations.get(key) ?? 0,
+  /** 传好的附件进草稿；草稿在上传期间被清空过（代次变了）就丢掉 */
+  addAttachments(key: string, blobs: UploadedBlob[], generation: number) {
+    if (!blobs.length || generation !== this.generation(key)) return;
+    const cur = this.get(key);
+    write(key, { ...cur, attachments: [...cur.attachments, ...blobs] });
+  },
+  removeAttachment(key: string, id: string) {
+    const cur = this.get(key);
+    write(key, { ...cur, attachments: cur.attachments.filter((a) => a.id !== id) });
+  },
   clear(key: string) {
-    if (all()[key]) write(key, { content: '', annotations: [] });
+    generations.set(key, this.generation(key) + 1);
+    if (all()[key]) write(key, { content: '', annotations: [], attachments: [] });
   },
   /** 退出登录（照 Multica clearClientSessionData） */
   clearAll() {

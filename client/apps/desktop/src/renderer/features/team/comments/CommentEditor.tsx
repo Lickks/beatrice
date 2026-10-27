@@ -4,6 +4,8 @@
  * 退格整块删；其余是纯文字，Enter 换行、Shift+Enter 软换行。进出都是 Markdown：一段一行，提及是
  * `[@名字](mention://…)`，粘贴 / 插入带结构化提及的 Markdown 时变成 chip。
  *
+ * `onFiles` 给了时（评论、任务描述）：粘贴 / 拖进来的文件交给它上传（照 Multica extensions/file-upload 的 handlePaste / handleDrop）。
+ *
  * `lists` 打开后（新建任务的描述用）：所见即所得，和详情页渲染同一套 Markdown 规则（见 richMarkdown）：行首「- 」「1. 」变成
  * 真正的列表（复用 Solo 输入框的列表节点，Enter 续下一项、空项 Enter / 退格退出），``` 代码块、`行内代码`，段落之间空一行。
  *
@@ -32,6 +34,7 @@ import {
 } from '@/components/new-chat/ComposerListNodes';
 import { cn } from '@/lib/utils';
 
+import { dedupFiles } from '../issues/attachments';
 import { MENTION_RE, mentionMarkdown, type MentionKind } from '../issues/mentions';
 import { detectSlash } from '../quick-actions/useQuickActionSlash';
 import { MentionChip } from './MentionChip';
@@ -190,10 +193,12 @@ export const CommentEditor = forwardRef<
     lists?: boolean;
     /** 换掉默认的高度和内边距（默认是评论框的样子） */
     className?: string;
+    /** 粘贴 / 拖进来的文件（见文件头）；不给时文件粘贴、拖放走浏览器默认 */
+    onFiles?: (files: File[]) => void;
   }
->(function CommentEditor({ initial, label, autoFocus, onChange, onTrigger, onKeyDown, lists = false, className }, ref) {
-  const handlers = useRef({ onChange, onTrigger, onKeyDown });
-  handlers.current = { onChange, onTrigger, onKeyDown };
+>(function CommentEditor({ initial, label, autoFocus, onChange, onTrigger, onKeyDown, lists = false, className, onFiles }, ref) {
+  const handlers = useRef({ onChange, onTrigger, onKeyDown, onFiles });
+  handlers.current = { onChange, onTrigger, onKeyDown, onFiles };
 
   const editor = useEditor({
     autofocus: autoFocus ? 'end' : false,
@@ -229,6 +234,11 @@ export const CommentEditor = forwardRef<
       },
       clipboardTextSerializer: (slice) => (lists ? richToMarkdown(slice.content) : fragmentToMarkdown(slice.content)),
       handlePaste: (view, event) => {
+        const files = event.clipboardData?.files;
+        if (files?.length && handlers.current.onFiles) {
+          handlers.current.onFiles(dedupFiles(files));
+          return true;
+        }
         const text = event.clipboardData?.getData('text/plain') ?? '';
         // 带结构化提及的、或（lists 时）带列表行 / 代码的文本按 Markdown 插入；其余交给默认粘贴
         // 多行纯文本（lists 时）也按段落插入，见 paragraphize
@@ -236,6 +246,14 @@ export const CommentEditor = forwardRef<
         if (!markdown && !new RegExp(MENTION_RE.source).test(text)) return false;
         const { from, to } = view.state.selection;
         insertMarkdown(view, from, to, lists ? paragraphize(text) : text, lists);
+        return true;
+      },
+      handleDrop: (_view, event) => {
+        const files = (event as DragEvent).dataTransfer?.files;
+        if (!files?.length || !handlers.current.onFiles) return false;
+        // 标记已处理，外层输入框的投放区（useFileDropZone）不再传一遍
+        event.preventDefault();
+        handlers.current.onFiles(dedupFiles(files));
         return true;
       },
     },

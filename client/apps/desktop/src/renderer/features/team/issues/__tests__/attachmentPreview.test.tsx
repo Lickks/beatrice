@@ -1,0 +1,111 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const api = vi.hoisted(() => ({ readBlob: vi.fn(), openBlob: vi.fn(), mountHtml: vi.fn(), unmountHtml: vi.fn() }));
+
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
+vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock('@/components/chat/ImageLightbox', () => ({ ImageLightbox: ({ src }: { src: string }) => <div data-lightbox={src} /> }));
+vi.mock('@/features/cc-agent/workdir-browse/PdfPreview', () => ({
+  PdfPreview: ({ relPath }: { relPath: string }) => <div data-pdf={relPath} />,
+}));
+
+import { AttachmentPreview, previewKind } from '../AttachmentPreview';
+import { AttachmentCards } from '../attachments';
+import type { TeamAttachment } from '../types';
+
+const file = (filename: string, content_type = '', size_bytes = 10) => ({ blob_id: `b-${filename}`, filename, content_type, size_bytes });
+const encode = (s: string) => new TextEncoder().encode(s);
+
+beforeEach(() => {
+  Object.values(api).forEach((fn) => fn.mockReset());
+  api.mountHtml.mockResolvedValue('cindy-mcp-app://00000000-0000-0000-0000-000000000000-view/resource');
+  api.unmountHtml.mockResolvedValue(true);
+  api.openBlob.mockResolvedValue(undefined);
+  URL.createObjectURL = vi.fn(() => 'blob:acc');
+  URL.revokeObjectURL = vi.fn();
+});
+afterEach(cleanup);
+
+describe('previewKind', () => {
+  it('sorts files like Multica utils/preview', () => {
+    expect(previewKind('shot.PNG', '')).toBe('image');
+    expect(previewKind('x', 'image/webp')).toBe('image');
+    expect(previewKind('report.pdf', '')).toBe('pdf');
+    expect(previewKind('page.html', '')).toBe('html');
+    expect(previewKind('notes.md', '')).toBe('markdown');
+    expect(previewKind('main.py', '')).toBe('text');
+    expect(previewKind('pasted-text.txt', 'text/plain')).toBe('text');
+    expect(previewKind('Dockerfile', '')).toBe('text');
+    expect(previewKind('data', 'application/json')).toBe('text');
+    expect(previewKind('clip.mp4', '')).toBe('video');
+    expect(previewKind('a.zip', 'application/zip')).toBeNull();
+    expect(previewKind('a.docx', '')).toBeNull();
+  });
+});
+
+describe('AttachmentPreview', () => {
+  it('shows text in the app, with a button to open it with the system app instead', async () => {
+    api.readBlob.mockResolvedValue(encode('line 1\nline 2'));
+    render(<AttachmentPreview file={file('main.py')} onClose={() => {}} />);
+    await waitFor(() => expect(document.querySelector('[data-preview-text]')?.textContent).toBe('line 1\nline 2'));
+    expect(api.readBlob).toHaveBeenCalledWith('b-main.py');
+    fireEvent.click(screen.getByRole('button', { name: 'attachment.openExternal' }));
+    expect(api.openBlob).toHaveBeenCalledWith('b-main.py', 'main.py');
+  });
+
+  it('runs html in the isolated frame and can switch to its source', async () => {
+    api.readBlob.mockResolvedValue(encode('<h1>acc</h1>'));
+    render(<AttachmentPreview file={file('page.html', 'text/html')} onClose={() => {}} />);
+    const frame = await waitFor(() => {
+      const f = document.querySelector('[data-team-preview] iframe');
+      expect(f).toBeTruthy();
+      return f as HTMLIFrameElement;
+    });
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    // 附件不插高度桥，原样交给 main
+    expect(api.mountHtml).toHaveBeenCalledWith('<h1>acc</h1>');
+    fireEvent.click(screen.getByRole('button', { name: 'htmlBlock.source' }));
+    expect(document.querySelector('[data-preview-text]')?.textContent).toBe('<h1>acc</h1>');
+  });
+
+  it('opens images in the zoomable lightbox and pdfs in pdf.js', async () => {
+    api.readBlob.mockResolvedValue(encode('png'));
+    const { unmount } = render(<AttachmentPreview file={file('shot.png', 'image/png')} onClose={() => {}} />);
+    await waitFor(() => expect(document.querySelector('[data-lightbox="blob:acc"]')).toBeTruthy());
+    unmount();
+    render(<AttachmentPreview file={file('r.pdf', 'application/pdf')} onClose={() => {}} />);
+    await waitFor(() => expect(document.querySelector('[data-pdf="b-r.pdf"]')).toBeTruthy());
+  });
+
+  it('falls back to "open with system app" for unknown, too large and unreadable files', async () => {
+    const { unmount } = render(<AttachmentPreview file={file('a.zip', 'application/zip')} onClose={() => {}} />);
+    expect(screen.getByText('attachment.previewUnsupported')).toBeTruthy();
+    expect(api.readBlob).not.toHaveBeenCalled();
+    unmount();
+    const big = render(<AttachmentPreview file={file('huge.log', 'text/plain', 3 * 1024 * 1024)} onClose={() => {}} />);
+    expect(screen.getByText('attachment.previewTooLarge')).toBeTruthy();
+    expect(api.readBlob).not.toHaveBeenCalled();
+    big.unmount();
+    api.readBlob.mockRejectedValue(new Error('boom'));
+    render(<AttachmentPreview file={file('main.py')} onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText('attachment.previewFailed')).toBeTruthy());
+    // 说明下面一颗、右上角一颗
+    fireEvent.click(screen.getAllByRole('button', { name: 'attachment.openExternal' })[0]);
+    expect(api.openBlob).toHaveBeenCalledWith('b-main.py', 'main.py');
+  });
+
+  it('attachment cards open the preview instead of the system app', async () => {
+    api.readBlob.mockResolvedValue(encode('hello'));
+    const att = { id: 'a1', blob_id: 'b1', filename: 'notes.txt', content_type: 'text/plain', size_bytes: 5 } as TeamAttachment;
+    render(<AttachmentCards attachments={[att]} />);
+    fireEvent.click(screen.getByRole('button', { name: /notes\.txt/ }));
+    await waitFor(() => expect(document.querySelector('[data-preview-text]')?.textContent).toBe('hello'));
+    expect(api.openBlob).not.toHaveBeenCalled();
+  });
+});

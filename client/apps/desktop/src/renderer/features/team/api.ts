@@ -68,6 +68,17 @@ export const teamApi = {
       throw decodeTeamError(error);
     }
   },
+  /** 应用内预览：文件字节（超过 30 MB 报 413 team_preview_too_large） */
+  readBlob: async (blobId: string): Promise<Uint8Array> => {
+    try {
+      return await window.electronAPI.team.readBlob(blobId);
+    } catch (error) {
+      throw decodeTeamError(error);
+    }
+  },
+  /** HTML 交给隔离页托管（见 main/team/ipc.ts），返回 iframe 地址；用完 unmountHtml */
+  mountHtml: (html: string): Promise<string> => window.electronAPI.team.mountHtmlPreview(html),
+  unmountHtml: (url: string): Promise<boolean> => window.electronAPI.team.unmountHtmlPreview(url),
 };
 
 /** 拼查询串，跳过空值。 */

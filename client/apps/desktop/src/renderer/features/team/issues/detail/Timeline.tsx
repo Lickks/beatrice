@@ -766,7 +766,7 @@ function Thread({
   const draft = useCommentDraft(draftKey);
   const [expanded, setExpanded] = useState(false);
   // 刷新后有草稿就把回复框直接打开
-  const [replying, setReplying] = useState(() => Boolean(draft.content.trim() || draft.annotations.length));
+  const [replying, setReplying] = useState(() => Boolean(draft.content.trim() || draft.annotations.length || draft.attachments.length));
   const sources = useMemo(
     () =>
       [root, ...replies]

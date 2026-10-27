@@ -6,6 +6,8 @@
  * 第一条消息前点开换员工，之后置灰、tooltip 写「对话已绑定此员工」；
  * 任务页分栏里（compact）名字最宽 160px，不被任务引用 chip 挤没；
  * 再右边是同一个圆形发送钮（SendButton），运行中且输入框空着时原位变停止。
+ * 文件可以拖到框上或直接粘贴；粘贴超过 4000 字的纯文本变成 pasted-text.txt 附件（照 Multica chat-input 的 pasteAsFileThreshold），
+ * 上传失败时这段字放回输入框。
  * 不能发送时（归档、没权限…）原因写在输入框占位里，能解开的（取消归档）按钮放在右下角发送钮的位置。
  * Solo 的 ChatInput 和本机会话逻辑绑得太深，这里复用它的 token、class 和 SendButton，不复用整个组件。
  */
@@ -21,7 +23,15 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError } from '../api';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
-import { uploadFiles, type UploadedBlob } from '../issues/attachments';
+import {
+  dedupFiles,
+  FileDropOverlay,
+  PASTE_AS_FILE_THRESHOLD,
+  pastedTextFile,
+  uploadFiles,
+  useFileDropZone,
+  type UploadedBlob,
+} from '../issues/attachments';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import { OptionsPicker } from '../issues/pickers';
@@ -124,27 +134,36 @@ export function ChatComposer({
   const stopMode = running && empty;
   const shownError = error ?? uploadError;
 
-  const pickFiles = async (files: File[]) => {
-    if (!files.length) return;
+  // 上传期间输入框、附件可能又变了，传完以最新的为准
+  const latest = useRef({ value, attachments });
+  latest.current = { value, attachments };
+  const pickFiles = async (files: File[]): Promise<boolean> => {
+    if (!files.length) return false;
     setUploading(true);
     try {
-      onAttachments([...attachments, ...(await uploadFiles(spaceId, files))]);
+      const blobs = await uploadFiles(spaceId, files);
+      onAttachments([...latest.current.attachments, ...blobs]);
       setUploadError(null);
+      return true;
     } catch (e) {
       setUploadError(decodeTeamError(e).message);
+      return false;
     } finally {
       setUploading(false);
     }
   };
+  const drop = useFileDropZone((files) => void pickFiles(files), !disabled);
 
   return (
     <div
       className={cn(
-        'flex w-full flex-col rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-[11px] pb-[6px] pt-[11px] transition-colors focus-within:border-[var(--chat-input-border-focus)]',
+        'relative flex w-full flex-col rounded-[12px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-[11px] pb-[6px] pt-[11px] transition-colors focus-within:border-[var(--chat-input-border-focus)]',
         tall ? 'min-h-[140px]' : 'min-h-[86px]',
       )}
       data-chat-composer
+      {...drop.dropZoneProps}
     >
+      {drop.isDragOver && <FileDropOverlay />}
       {attachments.length > 0 && (
         <div className="mb-1.5 flex flex-wrap gap-1.5">
           {attachments.map((b) => (
@@ -178,6 +197,21 @@ export function ChatComposer({
         disabled={disabled}
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onPaste={(e) => {
+          const files = e.clipboardData?.files;
+          if (files?.length) {
+            e.preventDefault();
+            void pickFiles(dedupFiles(files));
+            return;
+          }
+          const text = e.clipboardData?.getData('text/plain') ?? '';
+          if (text.length <= PASTE_AS_FILE_THRESHOLD) return;
+          e.preventDefault();
+          void pickFiles([pastedTextFile(text)]).then((ok) => {
+            // 这段字别处没有副本，传不上去就放回输入框（照 Multica pastedTextSource）
+            if (!ok) onChange(latest.current.value + text);
+          });
+        }}
         onCompositionStart={() => (composing.current = true)}
         onCompositionEnd={() => (composing.current = false)}
         onKeyDown={(e) => {

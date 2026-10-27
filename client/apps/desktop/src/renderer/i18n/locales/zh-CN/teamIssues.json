@@ -182,7 +182,12 @@
     "uploading": "上传中…",
     "delete": "删除附件 {{name}}",
     "deleteTitle": "删除这个附件？",
-    "deleteDescription": "「{{name}}」会从这里移除，无法撤销。"
+    "deleteDescription": "「{{name}}」会从这里移除，无法撤销。",
+    "openExternal": "用系统程序打开",
+    "previewLoading": "正在加载预览…",
+    "previewUnsupported": "这种文件不能在应用里预览",
+    "previewTooLarge": "文件太大，不能在应用里预览",
+    "previewFailed": "预览加载失败"
   },
   "detail": {
     "properties": "属性",
@@ -362,7 +367,6 @@
   "deliverables": {
     "title": "交付物",
     "version": "第 {{n}} 版",
-    "openFailed": "打开文件失败",
     "copyBranch": "点击复制分支名",
     "branchCopied": "已复制分支名"
   },
@@ -420,5 +424,14 @@
     "localVersion": "你的本地版本",
     "keepLocal": "保留我的版本",
     "useServer": "使用最新版本"
+  },
+  "htmlBlock": {
+    "view": "查看方式",
+    "preview": "预览",
+    "source": "源码",
+    "fullscreen": "全屏查看",
+    "copy": "复制源码",
+    "copied": "已复制",
+    "failed": "预览加载失败"
   }
 }
