@@ -143,7 +143,8 @@ export function SidebarInlineSearch({
         'flex h-8 w-full items-center gap-2.5 rounded-full border pl-3 transition-colors',
         expanded
           ? 'border-[var(--border-default)] bg-[var(--sidebar-search-input-bg)] pr-1.5'
-          : 'border-transparent pr-3',
+          // 1px 透明边框占了位,右内边距少 1px,行尾 Ctrl+K 才与「新建」的 C 右边对齐
+          : 'border-transparent pr-[11px]',
       )}
     >
       {/* 与顶部三行同规格同色(15/1.8 + CINDY nav text)。 */}
