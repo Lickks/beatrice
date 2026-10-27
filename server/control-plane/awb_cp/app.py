@@ -113,15 +113,35 @@ _NODE_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}
 _TRANSFER_BLOCK = 1024 * 1024
 
 
+class _ReadReplyOnAbortMixin:
+    """节点中途拒收（磁盘满、校验不过）会先回错误响应再断开，这边还在发请求体，
+    只会拿到 Broken pipe。发送断了就停发、照常去读响应：真正的原因在那份响应里。
+    节点是真没回包时，读响应照样报连接断开。"""
+
+    def request(self, *args: Any, **kwargs: Any) -> None:
+        try:
+            super().request(*args, **kwargs)  # type: ignore[misc]
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
+class _TransferHTTPConnection(_ReadReplyOnAbortMixin, http.client.HTTPConnection):
+    pass
+
+
+class _TransferHTTPSConnection(_ReadReplyOnAbortMixin, http.client.HTTPSConnection):
+    pass
+
+
 class _TransferHTTPHandler(urllib.request.HTTPHandler):
     def http_open(self, req: Any) -> Any:
-        return self.do_open(functools.partial(http.client.HTTPConnection, blocksize=_TRANSFER_BLOCK), req)
+        return self.do_open(functools.partial(_TransferHTTPConnection, blocksize=_TRANSFER_BLOCK), req)
 
 
 class _TransferHTTPSHandler(urllib.request.HTTPSHandler):
     def https_open(self, req: Any) -> Any:
         return self.do_open(
-            functools.partial(http.client.HTTPSConnection, blocksize=_TRANSFER_BLOCK),
+            functools.partial(_TransferHTTPSConnection, blocksize=_TRANSFER_BLOCK),
             req,
             context=self._context,
         )
@@ -511,6 +531,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             ) from exc
         except urllib.error.URLError as exc:
             raise ControlPlaneError(f"{path} on node failed: {exc.reason}") from exc
+        except OSError as exc:  # 发送断了、读响应时节点也没回包
+            raise ControlPlaneError(f"{path} on node failed: {exc}") from exc
 
     def _node_transfer_json(node_id: str, path: str, *, body: Any = None, **query: Any) -> dict[str, Any]:
         with _node_transfer_open(node_id, path, body=body, **query) as response:
