@@ -381,6 +381,9 @@ test(acc.case('D-466', '两种模式侧栏逐行对齐：新建 C、搜索 Ctrl+
   const sSearch = await box(soloSearch.locator('..'));
   const sAuto = await box(soloAuto);
   assert.ok(sNew.y < sSearch.y && sSearch.y < sAuto.y, `个人模式应依次是新建、搜索、自动化：${sNew.y} / ${sSearch.y} / ${sAuto.y}`);
+  const right = (b) => b.x + b.width;
+  assert.ok(Math.abs(right(sNew) - right(sSearch)) <= 1 && Math.abs(right(sNew) - right(sAuto)) <= 1,
+    `个人模式「新建」「搜索」「自动化」右边缘应对齐（行尾快捷键对齐）：${right(sNew)} / ${right(sSearch)} / ${right(sAuto)}`);
   const soloGap = sAuto.y - (sSearch.y + sSearch.height);
   assert.ok(soloGap >= 6, `个人模式「搜索」和「自动化」之间应空一段：只有 ${soloGap}px`);
 
@@ -396,6 +399,7 @@ test(acc.case('D-466', '两种模式侧栏逐行对齐：新建 C、搜索 Ctrl+
   const tNew = await box(teamNew);
   const tSearch = await box(teamSearch);
   const tInbox = await box(inbox);
+  assert.ok(Math.abs(right(tNew) - right(tSearch)) <= 1, `团队模式「新建任务」「搜索」右边缘应对齐：${right(tNew)} / ${right(tSearch)}`);
   assert.ok(tNew.y < tSearch.y && tSearch.y < tInbox.y, `团队模式应依次是新建任务、搜索、收件箱：${tNew.y} / ${tSearch.y} / ${tInbox.y}`);
 
   const near = (a, b) => Math.abs(a - b) <= 1;
