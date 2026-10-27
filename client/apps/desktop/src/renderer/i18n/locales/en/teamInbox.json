@@ -46,7 +46,8 @@
   },
   "detail": {
     "select_prompt": "Select a notification to view details",
-    "open_issue": "Open issue"
+    "open_issue": "Open issue",
+    "open_goal": "Open goal"
   },
   "types": {
     "issue_assigned": "Assigned",
@@ -73,7 +74,13 @@
     "children_done": "All sub-issues finished",
     "unblock_request": "Waiting on you",
     "quota_warning": "5-hour quota running low",
-    "quota_exhausted": "5-hour quota used up"
+    "quota_exhausted": "5-hour quota used up",
+    "goal_stalled": "Goal stalled",
+    "goal_decision": "Goal needs your decision",
+    "goal_plan_submitted": "Goal plan awaiting confirmation",
+    "goal_submitted": "Goal submitted as achieved",
+    "goal_due_soon": "Goal due soon",
+    "handoff_stalled": "Still stuck after handoff"
   },
   "labels": {
     "set_status_to": "Set status to",

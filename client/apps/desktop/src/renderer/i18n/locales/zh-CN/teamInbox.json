@@ -46,7 +46,8 @@
   },
   "detail": {
     "select_prompt": "选择一条通知查看详情",
-    "open_issue": "在任务页打开"
+    "open_issue": "在任务页打开",
+    "open_goal": "在目标页打开"
   },
   "types": {
     "issue_assigned": "已分配",
@@ -73,7 +74,13 @@
     "children_done": "子任务已全部结束",
     "unblock_request": "在等你处理",
     "quota_warning": "5 小时额度快用完了",
-    "quota_exhausted": "5 小时额度已用完"
+    "quota_exhausted": "5 小时额度已用完",
+    "goal_stalled": "目标已停滞",
+    "goal_decision": "目标在等你决定",
+    "goal_plan_submitted": "目标计划待确认",
+    "goal_submitted": "目标已提交达成，待确认",
+    "goal_due_soon": "目标快到期了",
+    "handoff_stalled": "交接后仍没人推进"
   },
   "labels": {
     "set_status_to": "状态设为",

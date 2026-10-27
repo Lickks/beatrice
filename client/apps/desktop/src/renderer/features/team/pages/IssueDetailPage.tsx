@@ -13,7 +13,7 @@
 import { ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { DOCK_WIDTH, IssueChatDock } from '../chat/IssueChatDock';
 import { AnnotatableDescription } from '../comments/AnnotatableDescription';
+import { useBackLink, type BackLink } from '../components/backLink';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
@@ -115,24 +116,6 @@ function useWidths() {
     return () => ro.disconnect();
   }, [box]);
   return { ref: setBox, ...widths };
-}
-
-interface BackLink {
-  label: string;
-  onClick: () => void;
-}
-
-/** 从哪个列表页点进来的：收件箱 / 我的任务（路由 state.from 是那一页带选中的地址） */
-function useBackLink(back: BackLink | undefined): BackLink | undefined {
-  const { t } = useTranslation('teamIssues');
-  const { t: ti } = useTranslation('teamInbox');
-  const navigate = useNavigate();
-  const from = (useLocation().state as { from?: unknown } | null)?.from;
-  if (back) return back;
-  if (typeof from !== 'string') return undefined;
-  const page = from.split('?')[0];
-  const label = page.endsWith('/inbox') ? ti('page.title') : page.endsWith('/my-issues') ? t('page.myIssues') : '';
-  return label ? { label, onClick: () => navigate(-1) } : undefined;
 }
 
 function DetailBody({ issueId, extraActions, back }: { issueId: string; extraActions?: ReactNode; back?: BackLink }) {

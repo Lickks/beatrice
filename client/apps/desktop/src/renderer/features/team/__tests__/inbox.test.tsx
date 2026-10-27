@@ -44,6 +44,19 @@ vi.mock('../pages/IssueDetailPage', () => ({
   },
 }));
 
+vi.mock('../pages/GoalDetailPage', () => ({
+  GoalDetailPage: ({ back, extraActions }: { back?: { label: string; onClick: () => void }; extraActions?: ReactNode }) => {
+    const { goalId, spaceId } = useParams();
+    return (
+      <div>
+        <div data-testid="goal-detail">{`${spaceId}/${goalId}`}</div>
+        {back && <button onClick={back.onClick}>{`back:${back.label}`}</button>}
+        {extraActions}
+      </div>
+    );
+  },
+}));
+
 import { groupByIssue, failureKind, filterItems, EMPTY_FILTERS, type InboxItem } from '../inbox/inboxModel';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { formatResetsAt } from '../employees/EmployeeQuota';
@@ -245,12 +258,18 @@ describe('InboxPage layout & recovery', () => {
       </div>
     );
   }
+  function GoalRoute() {
+    const { goalId } = useParams();
+    const { state } = useLocation();
+    return <p data-testid="goal-page">{`${goalId} from ${(state as { from?: string } | null)?.from ?? ''}`}</p>;
+  }
   const renderAt = (url = '/team/s1/inbox') =>
     render(
       <MemoryRouter initialEntries={[url]}>
         <Routes>
           <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
           <Route path="/team/:spaceId/issues/:issueId" element={<IssueRoute />} />
+          <Route path="/team/:spaceId/goals/:goalId" element={<GoalRoute />} />
         </Routes>
       </MemoryRouter>,
     );
@@ -314,6 +333,25 @@ describe('InboxPage layout & recovery', () => {
     fireEvent.click(screen.getByRole('button', { name: 'back:page.title' }));
     expect(screen.getByTestId('inbox-row').closest('.hidden')).toBeNull();
     expect(screen.queryByTestId('issue-detail')).toBeNull();
+  });
+
+  it('a goal notification (no issue) shows the goal title and type, and embeds the goal detail', async () => {
+    api.get.mockResolvedValue([
+      item({
+        id: 'g1', type: 'goal_stalled', issue_id: null, title: 'Goal "Site" has stalled', issue_identifier: null,
+        issue_title: null, issue_status: null, issue_status_category: null, issue_priority: null,
+        details: { goal_id: 'tgl1' }, goal_id: 'tgl1', goal_title: 'Site', goal_status: 'active', actor_id: null, actor_type: null,
+      }),
+    ]);
+    renderAt();
+    const row = await screen.findByTestId('inbox-row');
+    expect(row.textContent).toContain('Site');
+    expect(row.textContent).not.toContain('has stalled');
+    expect(row.textContent).toContain('goal_stalled'); // 桩 t 没译文时退回类型名
+    fireEvent.click(row);
+    expect(screen.getByTestId('goal-detail').textContent).toBe('s1/tgl1');
+    fireEvent.click(screen.getByRole('button', { name: 'detail.open_goal' }));
+    expect(screen.getByTestId('goal-page').textContent).toBe('tgl1 from /team/s1/inbox?issue=g1');
   });
 
   it('"open issue" remembers the selection so going back restores it', async () => {

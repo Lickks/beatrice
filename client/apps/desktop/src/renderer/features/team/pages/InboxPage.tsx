@@ -1,8 +1,8 @@
 /**
  * 收件箱（照 Multica inbox-page）：左侧通知列表（同一任务合并成一行、演员头像、类型文案、未读点、状态图标、筛选、
- * 右键 / 行菜单），右侧嵌所选任务的详情。选中即标已读；「标为未读」后即使开着也保持未读。
+ * 右键 / 行菜单），右侧嵌所选任务的详情；目标通知（停滞、待决定、计划待确认等，没有任务）行上写目标标题，右侧嵌目标详情。选中即标已读；「标为未读」后即使开着也保持未读。
  * 运行失败的任务行带红色「执行失败」，第二行是归纳后的原因。归档后提示条可「撤销」。
- * 底部进「已归档」视图（恢复）。实时收 `inbox:*` / `issue:*` 重取。
+ * 底部进「已归档」视图（恢复）。实时收 `inbox:*` / `issue:*` / `goal:*` 重取。
  * 窄窗口（页面宽度不够同时放列表、正文和属性栏）选中后只显示详情，面包屑前「收件箱」返回列表。
  * `?issue=<任务 id 或通知 id>`（`&view=archived`）选中那一项：系统通知横幅点开时带上；
  * 「在任务页打开」前也把当前选中写进地址，从任务页返回时恢复。
@@ -58,7 +58,8 @@ import {
   type InboxItem,
   type InboxView,
 } from '../inbox/inboxModel';
-import { IssueDetailEmbed } from '../inbox/IssueDetailEmbed';
+import { GoalDetailEmbed, IssueDetailEmbed } from '../inbox/IssueDetailEmbed';
+import { GoalStatusIcon } from '../goals/GoalBits';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import { useStatusLabel } from '../issues/pickers';
@@ -223,7 +224,7 @@ function InboxRow({
   const unread = !item.read && view === 'inbox';
   const ActionIcon = view === 'archived' ? ArchiveRestore : Archive;
   const actionLabel = view === 'archived' ? t('list.unarchive_tooltip') : t('list.archive_tooltip');
-  const title = item.issue_title ?? item.title;
+  const title = item.issue_title ?? item.goal_title ?? item.title;
   const meta = selected ? 'text-sidebar-item-active-foreground/70' : 'text-muted-foreground';
   const iconButton = selected
     ? 'text-sidebar-item-active-foreground/70 hover:bg-[color-mix(in_srgb,var(--sidebar-item-active-foreground)_14%,transparent)] hover:text-sidebar-item-active-foreground'
@@ -294,6 +295,11 @@ function InboxRow({
                   category={item.issue_status_category as StatusCategory | null}
                   className={cn(!catalog.status(item.issue_status) && 'text-muted-foreground')}
                 />
+              </span>
+            )}
+            {item.goal_status && (
+              <span className="flex shrink-0">
+                <GoalStatusIcon status={item.goal_status} />
               </span>
             )}
           </div>
@@ -521,7 +527,7 @@ function InboxBody() {
   useEffect(refresh, [refresh]);
   useTeamEvents((e) => {
     if (e.type === 'reset') refresh();
-    else if ((e.type.startsWith('inbox:') || e.type.startsWith('issue:')) && (!e.space_id || e.space_id === spaceId)) {
+    else if ((e.type.startsWith('inbox:') || e.type.startsWith('issue:') || e.type.startsWith('goal:')) && (!e.space_id || e.space_id === spaceId)) {
       refresh();
     }
   });
@@ -532,7 +538,7 @@ function InboxBody() {
   const blank = loaded && grouped.length === 0;
   const statusName = useStatusName();
   const selectedLabel = selected ? detailLabel(t, selected, statusName, i18n?.language) : '';
-  const detailOnly = narrow && !!selected?.issue_id;
+  const detailOnly = narrow && !!(selected?.issue_id || selected?.goal_id);
 
   // 选中项滚进可见区（从任务页返回、横幅点开、上下键时）
   useEffect(() => {
@@ -750,6 +756,13 @@ function InboxBody() {
           <IssueDetailEmbed
             key={selected.issue_id}
             issueId={selected.issue_id}
+            returnTo={returnTo}
+            onBack={detailOnly ? () => setSelectedKey('') : undefined}
+          />
+        ) : selected?.goal_id ? (
+          <GoalDetailEmbed
+            key={selected.goal_id}
+            goalId={selected.goal_id}
             returnTo={returnTo}
             onBack={detailOnly ? () => setSelectedKey('') : undefined}
           />

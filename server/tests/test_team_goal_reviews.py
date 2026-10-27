@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from awb_cp.team import models as tm
 from awb_cp.team.core import iso, iso_after, new_id
+from awb_cp.team.inbox import item_view
 from team_harness import TeamHarness
 from test_team_runs import node, poll, setup
 
@@ -166,6 +167,13 @@ def test_tick_interval_and_due_soon() -> None:
     h.ctx.services["goal_reviews"].tick()
     assert len(goal_runs(h, gid)) == 1
     assert inbox(h, "goal_due_soon") == [x.alice["id"]]
+    # 收件箱视图带上目标标题 / 状态：没有任务的目标通知也能显示它是哪个目标
+    with h.ctx.session() as s:
+        row = s.scalar(select(tm.TeamInboxItem).where(tm.TeamInboxItem.type == "goal_due_soon"))
+        view = item_view(s, row)
+        assert (view["goal_id"], view["goal_title"], view["goal_status"]) == (gid, s.get(tm.TeamGoal, gid).title,
+                                                                             "active")
+        assert view["issue_id"] is None
     h.ctx.services["goal_reviews"].tick()
     assert inbox(h, "goal_due_soon") == [x.alice["id"]]  # 只提醒一次
     # 全部达标就不提醒

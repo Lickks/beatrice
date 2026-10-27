@@ -2,6 +2,8 @@
  * 收件箱的数据形状与纯函数（照 Multica core/inbox）：同一任务的多条通知合并成一行、筛选。
  */
 
+import type { GoalStatus } from '../goals/model';
+
 export interface InboxItem {
   id: string;
   space_id: string;
@@ -23,6 +25,10 @@ export interface InboxItem {
   issue_status: string | null;
   issue_status_category: string | null;
   issue_priority: string | null;
+  /** 目标通知（没有任务）：通知指向的目标；目标已删时为 null */
+  goal_id?: string | null;
+  goal_title?: string | null;
+  goal_status?: GoalStatus | null;
   /** 合并时算出：这组里最近一次运行的结果是失败（见 groupByIssue） */
   failed?: boolean;
   /** 失败时的原始报错（运行失败后数字员工发的那条系统评论），用来归纳成一句人话 */

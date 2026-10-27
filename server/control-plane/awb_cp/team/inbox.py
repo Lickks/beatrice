@@ -93,15 +93,19 @@ def _actor_name(session: Session, actor_type: str | None, actor_id: str | None) 
 
 
 def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool = False) -> list[dict[str, Any]]:
-    """通知视图，带任务编号 / 标题 / 状态 / 优先级（列表按任务分组、筛选用）和演员名字。"""
+    """通知视图，带任务编号 / 标题 / 状态 / 优先级（列表按任务分组、筛选用）、目标通知的目标标题 / 状态和演员名字。"""
     issue_ids = {r.issue_id for r in rows if r.issue_id}
     issues = {i.id: i for i in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.id.in_(issue_ids)))} \
         if issue_ids else {}
+    goal_ids = {str(r.details_json.get("goal_id")) for r in rows if (r.details_json or {}).get("goal_id")}
+    goals = {g.id: g for g in session.scalars(select(tm.TeamGoal).where(tm.TeamGoal.id.in_(goal_ids)))} \
+        if goal_ids else {}
     prefixes: dict[str, str] = {}
     names: dict[tuple[str | None, str | None], str] = {}
     out = []
     for r in rows:
         issue = issues.get(r.issue_id or "")
+        goal = goals.get(str((r.details_json or {}).get("goal_id") or ""))
         if issue is not None and issue.space_id not in prefixes:
             space = session.get(tm.TeamSpace, issue.space_id)
             prefixes[issue.space_id] = space.issue_prefix if space else ""
@@ -122,6 +126,9 @@ def item_views(session: Session, rows: list[tm.TeamInboxItem], *, preview: bool 
             "issue_status": issue.status if issue else None,
             "issue_status_category": status_category(session, issue.space_id, issue.status) if issue else None,
             "issue_priority": issue.priority if issue else None,
+            "goal_id": goal.id if goal else None,
+            "goal_title": goal.title if goal else None,
+            "goal_status": goal.status if goal else None,
         })
     return out
 

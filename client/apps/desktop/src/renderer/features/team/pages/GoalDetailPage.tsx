@@ -5,7 +5,7 @@
  * 右栏：属性（状态、负责人、提出人、截止、上级目标、复盘、停滞阈值、开工前确认计划）和已花额度。
  * 收到 `goal:*`、`goal_update:created`、`goal_kr:changed`、`issue:*` 或 reset 重取；本目标被删回列表。
  */
-import { AlertTriangle, CheckCircle2, ChevronRight, Target } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Target } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -19,6 +19,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
+import { useBackLink, type BackLink } from '../components/backLink';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { CreateGoalDialog } from '../goals/CreateGoalDialog';
@@ -71,16 +72,19 @@ function Section({ title, extra, children }: { title: string; extra?: ReactNode;
 
 const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—');
 
-export function GoalDetailPage() {
+/**
+ * 嵌在别处（收件箱）时：`extraActions` 追加到头部右侧；`back` 在面包屑最前放一个返回（窄窗口回到通知列表）。
+ */
+export function GoalDetailPage({ extraActions, back }: { extraActions?: ReactNode; back?: BackLink } = {}) {
   const spaceId = useTeamSpaceId();
   return (
     <IssueCatalogProvider spaceId={spaceId}>
-      <GoalDetailView spaceId={spaceId} />
+      <GoalDetailView spaceId={spaceId} extraActions={extraActions} back={back} />
     </IssueCatalogProvider>
   );
 }
 
-function GoalDetailView({ spaceId }: { spaceId: string }) {
+function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extraActions?: ReactNode; back?: BackLink }) {
   const { t } = useTranslation('teamGoals');
   const goalId = useParams<{ goalId: string }>().goalId ?? '';
   const navigate = useNavigate();
@@ -95,6 +99,7 @@ function GoalDetailView({ spaceId }: { spaceId: string }) {
   const [reopenNote, setReopenNote] = useState('');
   const [creatingSub, setCreatingSub] = useState(false);
   const commentRef = useRef<HTMLDivElement>(null);
+  const backLink = useBackLink(back);
 
   const load = useCallback(() => {
     teamApi
@@ -129,6 +134,19 @@ function GoalDetailView({ spaceId }: { spaceId: string }) {
 
   const crumb = (
     <span className="flex min-w-0 items-center gap-1.5" style={WINDOW_NO_DRAG_STYLE}>
+      {backLink && (
+        <>
+          <button
+            type="button"
+            className="-ml-1 flex shrink-0 items-center gap-0.5 rounded-md px-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            onClick={backLink.onClick}
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            {backLink.label}
+          </button>
+          <span className="text-[var(--text-tertiary)]">›</span>
+        </>
+      )}
       <button
         type="button"
         className="shrink-0 rounded px-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
@@ -209,6 +227,7 @@ function GoalDetailView({ spaceId }: { spaceId: string }) {
           {t('action.cancelGoal')}
         </Button>
       )}
+      {extraActions}
     </>
   );
 

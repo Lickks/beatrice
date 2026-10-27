@@ -46,7 +46,8 @@
   },
   "detail": {
     "select_prompt": "選擇一條通知查看詳情",
-    "open_issue": "在任務頁打開"
+    "open_issue": "在任務頁打開",
+    "open_goal": "在目標頁開啟"
   },
   "types": {
     "issue_assigned": "已分配",
@@ -73,7 +74,13 @@
     "children_done": "子任務已全部結束",
     "unblock_request": "在等你處理",
     "quota_warning": "5 小時額度快用完了",
-    "quota_exhausted": "5 小時額度已用完"
+    "quota_exhausted": "5 小時額度已用完",
+    "goal_stalled": "目標已停滯",
+    "goal_decision": "目標在等你決定",
+    "goal_plan_submitted": "目標計畫待確認",
+    "goal_submitted": "目標已提交達成，待確認",
+    "goal_due_soon": "目標快到期了",
+    "handoff_stalled": "交接後仍沒人推進"
   },
   "labels": {
     "set_status_to": "狀態設為",

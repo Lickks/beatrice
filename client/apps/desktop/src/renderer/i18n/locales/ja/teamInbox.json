@@ -46,7 +46,8 @@
   },
   "detail": {
     "select_prompt": "通知を選択して詳細を表示",
-    "open_issue": "タスクを開く"
+    "open_issue": "タスクを開く",
+    "open_goal": "目標ページで開く"
   },
   "types": {
     "issue_assigned": "割り当てられました",
@@ -73,7 +74,13 @@
     "children_done": "サブタスクがすべて終了",
     "unblock_request": "Waiting on you",
     "quota_warning": "5-hour quota running low",
-    "quota_exhausted": "5-hour quota used up"
+    "quota_exhausted": "5-hour quota used up",
+    "goal_stalled": "目標が停滞しています",
+    "goal_decision": "目標があなたの判断を待っています",
+    "goal_plan_submitted": "目標の計画が確認待ちです",
+    "goal_submitted": "目標が達成として提出されました",
+    "goal_due_soon": "目標の期限が近づいています",
+    "handoff_stalled": "引き継ぎ後も進んでいません"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",
