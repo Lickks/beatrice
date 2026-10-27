@@ -3,7 +3,7 @@
  * 能拖卡片改状态。「无 X」的泳道固定在最后；泳道可折叠。
  */
 import { ChevronDown, ChevronRight, FolderKanban } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useIssueCatalog } from '../issues/catalog';
@@ -54,7 +54,7 @@ export function IssueSwimlaneView({
   /** 找父任务标题用（父任务本身可能被隐藏列过滤掉） */
   allIssues: TeamIssue[];
   by: SwimlaneGrouping;
-  onOpen: (issue: TeamIssue) => void;
+  onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
   onMove: (issue: TeamIssue, status: string, position: number | undefined) => void;
   ordered?: TeamStatus[];
   display?: CardDisplay;

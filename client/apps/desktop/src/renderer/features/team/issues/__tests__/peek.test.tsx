@@ -1,0 +1,150 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+vi.mock('../../pages/IssueDetailPage', () => ({
+  IssueDetailBody: ({ issueId, peek }: { issueId: string; peek: { leading: unknown; trailing: unknown } }) => (
+    <div data-testid="peek-body">
+      {issueId}
+      {peek.leading as never}
+      {peek.trailing as never}
+    </div>
+  ),
+}));
+
+import { IssuePeekHost, locateInColumns, resolveIssueClick, setIssueOpenMode, useIssuePeek, useIssuePeekClick } from '../peek';
+
+const click = { button: 0, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false };
+
+describe('resolveIssueClick', () => {
+  it('opens the preferred target, Shift opens the other, modified clicks are left alone', () => {
+    expect(resolveIssueClick(click, 'page')).toBe('page');
+    expect(resolveIssueClick({ ...click, shiftKey: true }, 'page')).toBe('peek');
+    expect(resolveIssueClick(click, 'peek')).toBe('peek');
+    expect(resolveIssueClick({ ...click, shiftKey: true }, 'peek')).toBe('page');
+    expect(resolveIssueClick({ ...click, ctrlKey: true }, 'peek')).toBeNull();
+    expect(resolveIssueClick({ ...click, button: 1 }, 'page')).toBeNull();
+  });
+});
+
+describe('locateInColumns', () => {
+  it('steps within a column and sideways to the nearest non-empty column at the same row', () => {
+    const cols = [['a', 'b', 'c'], [], ['d']];
+    expect(locateInColumns(cols, 'b')).toEqual({ index: 2, total: 3, prevId: 'a', nextId: 'c', leftId: null, rightId: 'd' });
+    expect(locateInColumns(cols, 'd')).toEqual({ index: 1, total: 1, prevId: null, nextId: null, leftId: 'a', rightId: null });
+    expect(locateInColumns(cols, 'x')).toBeNull();
+  });
+});
+
+function Where() {
+  const loc = useLocation();
+  return <div data-testid="where">{loc.pathname}</div>;
+}
+
+function List({ ids, board = false }: { ids: string[]; board?: boolean }) {
+  const peek = useIssuePeek();
+  const peekClick = useIssuePeekClick(peek);
+  const rows = ids.map((id) => (
+    <div key={id} data-issue-id={id}>
+      <button type="button" data-issue-open onClick={(e) => peekClick(id, e)}>
+        open {id}
+      </button>
+    </div>
+  ));
+  return (
+    <IssuePeekHost peek={peek}>
+      {board ? (
+        <>
+          <div data-peek-column>{rows.slice(0, 2)}</div>
+          <div data-peek-column>{rows.slice(2)}</div>
+        </>
+      ) : (
+        rows
+      )}
+      <Where />
+    </IssuePeekHost>
+  );
+}
+
+function renderList(ids = ['a', 'b', 'c'], board = false) {
+  return render(
+    <MemoryRouter initialEntries={['/team/s1/issues']}>
+      <Routes>
+        <Route path="/team/:spaceId/*" element={<List ids={ids} board={board} />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+const body = () => screen.queryByTestId('peek-body')?.firstChild?.textContent ?? null;
+/** 预览的任务详情是懒加载的，等它出来 */
+const peeked = (id: string | null) => waitFor(() => expect(body()).toBe(id));
+
+beforeEach(() => setIssueOpenMode('page'));
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+describe('IssuePeekHost', () => {
+  it('Shift+click peeks, J/K and arrows step, Esc closes; a plain click is left to the page', async () => {
+    renderList();
+    expect(fireEvent.click(screen.getByText('open a'))).toBe(true); // 普通点击没被拦（调用方进详情页）
+    expect(body()).toBeNull();
+    fireEvent.click(screen.getByText('open b'), { shiftKey: true });
+    await peeked('b');
+    await screen.findByText('2 / 3');
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    await peeked('c');
+    fireEvent.keyDown(document, { key: 'k' });
+    await peeked('b');
+    fireEvent.click(screen.getByRole('button', { name: 'peek.previous' }));
+    await peeked('a');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(body()).toBeNull();
+  });
+
+  it('Shift+click on the peeked issue closes it again', async () => {
+    renderList();
+    fireEvent.click(screen.getByText('open a'), { shiftKey: true });
+    fireEvent.click(screen.getByText('open a'), { shiftKey: true });
+    expect(body()).toBeNull();
+  });
+
+  it('Space toggles the issue under the pointer, but not while typing', async () => {
+    renderList();
+    fireEvent.pointerOver(screen.getByText('open c').parentElement!);
+    fireEvent.keyDown(document.body, { key: ' ' });
+    await peeked('c');
+    fireEvent.keyDown(document.body, { key: ' ' });
+    expect(body()).toBeNull();
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: ' ' });
+    expect(body()).toBeNull();
+    input.remove();
+  });
+
+  it('steps sideways across board columns', async () => {
+    renderList(['a', 'b', 'c', 'd'], true);
+    fireEvent.click(screen.getByText('open b'), { shiftKey: true });
+    fireEvent.keyDown(document, { key: 'ArrowRight' });
+    await peeked('d');
+    fireEvent.keyDown(document, { key: 'h' });
+    await peeked('b');
+  });
+
+  it('with the peek preference a plain click peeks and Shift+click opens the page', async () => {
+    act(() => setIssueOpenMode('peek'));
+    renderList();
+    fireEvent.click(screen.getByText('open a'));
+    await peeked('a');
+    fireEvent.click(screen.getByText('open b'), { shiftKey: true });
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/b');
+  });
+});

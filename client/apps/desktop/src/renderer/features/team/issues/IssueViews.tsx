@@ -191,7 +191,7 @@ export function IssueListView({
   paging,
 }: {
   issues: TeamIssue[];
-  onOpen: (issue: TeamIssue) => void;
+  onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
   /** 分组顺序（工作流的列）；没给按状态库分类 */
   ordered?: TeamStatus[];
   display?: CardDisplay;
@@ -287,7 +287,7 @@ export function IssueRow({
   onSelect,
 }: {
   issue: TeamIssue;
-  onOpen: (issue: TeamIssue) => void;
+  onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
   display?: CardDisplay;
   /** 已经按项目分组时不再重复显示项目 */
   hideProject?: boolean;
@@ -337,7 +337,8 @@ export function IssueRow({
       <button
         type="button"
         className={cn('flex h-full min-w-0 flex-1 items-center gap-2 overflow-hidden pr-4 text-left', onSelect ? 'pl-2' : 'pl-4')}
-        onClick={() => onOpen(issue)}
+        data-issue-open
+        onClick={(e) => onOpen(issue, e)}
       >
         {card.priority && <PriorityIcon priority={issue.priority} />}
         <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
@@ -755,7 +756,7 @@ export function IssueBoardView({
   columnExtra,
 }: {
   issues: TeamIssue[];
-  onOpen: (issue: TeamIssue) => void;
+  onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
   display?: CardDisplay;
   /** 拖到某列某处：status 变了就是改状态；reorderable 时带 position */
   onMove: (issue: TeamIssue, status: string, position: number | undefined) => void;
@@ -912,7 +913,8 @@ export function IssueBoardView({
                   </button>
                 )}
               </header>
-              <div className="flex min-h-[60px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
+              {/* 侧边预览按列上下切换（issues/peek） */}
+              <div className="flex min-h-[60px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2" data-peek-column>
                 {key === firstKey && column.length === 0 && defaults && (
                   <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-[var(--text-secondary)]">
                     <p>{tv('group.firstTask')}</p>
@@ -996,7 +998,7 @@ function IssueCard({
   selected?: boolean;
   highlight?: boolean;
   dragging: boolean;
-  onOpen: (issue: TeamIssue) => void;
+  onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
 }) {
@@ -1031,7 +1033,8 @@ function IssueCard({
         onDragStart();
       }}
       onDragEnd={onDragEnd}
-      onClick={() => onOpen(issue)}
+      data-issue-open
+      onClick={(e) => onOpen(issue, e)}
       className={cn(
         'flex w-full flex-col gap-1.5 rounded-md border border-[var(--border-default)] p-2.5 text-left text-sm transition-colors duration-700',
         // 悬停底色用不透明的混色：--surface-hover 是半透明的，深色下盖在卡片上会透出列底和壁纸，看着像换了一张浅色卡

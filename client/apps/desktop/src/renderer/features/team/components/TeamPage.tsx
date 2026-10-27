@@ -14,6 +14,7 @@
  * `asideResizeKey` 给了，常驻的属性栏左缘可拖宽（照 Multica 任务详情 260~420，正文至少留一半），宽度按这个键记在本机，双击拖柄回到默认；
  * 没拖过（或双击还原）时仍按页面宽度 320 / 收窄。`overlay` 浮在正文滚动区上（不随正文滚动，如查找条、讨论小地图），`scrollRef` 拿到正文滚动区。
  * 有属性栏时 Ctrl/⌘/ 开关它（同「属性」开关）。
+ * `embedded`：页面嵌在浮层里（任务的侧边预览），标题行不当窗口拖拽区、不给窗口按钮和收起的导航让位。
  */
 import { PanelRight, type LucideIcon } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
@@ -49,6 +50,7 @@ export function TeamPage({
   asideBadge = false,
   asideOpenRequest,
   windowInset = true,
+  embedded = false,
   asideResizeKey,
   overlay,
   scrollRef,
@@ -72,6 +74,8 @@ export function TeamPage({
   asideOpenRequest?: number;
   /** Windows 上标题行右侧给窗口按钮让位；右边另有停靠栏时关掉 */
   windowInset?: boolean;
+  /** 嵌在浮层里：标题行不拖窗口、不让位 */
+  embedded?: boolean;
   /** 给了就能拖宽常驻的属性栏，宽度按这个键记在本机 */
   asideResizeKey?: string;
   /** 浮在正文滚动区上、不随它滚动的东西（自己用 absolute 定位） */
@@ -152,10 +156,10 @@ export function TeamPage({
           'flex shrink-0 items-center border-b',
           Icon
             ? cn('min-h-[68px] gap-3 border-[var(--cmd-palette-border)] py-4 pr-6', isMac ? 'pl-[calc(1.5rem+var(--team-chrome-inset,0px))]' : 'pl-6')
-            : 'h-[46px] gap-2 border-[var(--border-default)] pl-[calc(1rem+var(--team-chrome-inset,0px))] pr-4',
-          !isMac && !Icon && windowInset && 'pr-40',
+            : cn('h-[46px] gap-2 border-[var(--border-default)] pr-4', embedded ? 'pl-2' : 'pl-[calc(1rem+var(--team-chrome-inset,0px))]'),
+          !isMac && !Icon && windowInset && !embedded && 'pr-40',
         )}
-        style={WINDOW_DRAG_STYLE}
+        style={embedded ? undefined : WINDOW_DRAG_STYLE}
       >
         {Icon ? (
           <div className="flex min-w-0 flex-1 items-center gap-3">

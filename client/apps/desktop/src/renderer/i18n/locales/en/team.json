@@ -47,7 +47,8 @@
       "connections": "Connections"
     },
     "resizeAside": "Drag to resize the side panel; double-click to reset",
-    "comments": "Comments"
+    "comments": "Comments",
+    "preferences": "Preferences"
   },
   "search": {
     "trigger": "Search",

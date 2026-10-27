@@ -1,6 +1,7 @@
 /**
  * 任务详情右侧「属性」区：状态、负责人、优先级、项目、所属目标、阶段、日期、标签、自定义属性、父任务。
  * 属性栏收起（窄窗口）时，标题下方改放一条紧凑属性条（PropertyStrip）：状态、优先级、负责人，最右是最近一次运行。
+ * 侧边预览里（`full`）照 Multica IssuePropertyPills 再多项目、开始日期（有才出）、截止日期、标签。
  */
 import { Tag } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -17,6 +18,7 @@ import {
   ActorAvatar,
   AssigneePicker,
   type HandoffChoice,
+  DateChip,
   DateField,
   LabelChips,
   LabelPicker,
@@ -153,11 +155,14 @@ export function PropertyStrip({
   runs,
   onChange,
   onRunsChanged,
+  full = false,
 }: {
   issue: TeamIssue;
   runs: TeamRun[];
   onChange: (patch: Record<string, unknown>, handoff?: HandoffChoice) => void;
   onRunsChanged: () => void;
+  /** 侧边预览：没有属性栏，常用属性都放在这一条上 */
+  full?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const working = new Set(runs.filter((r) => r.status === 'running').map((r) => r.employee_id));
@@ -172,6 +177,16 @@ export function PropertyStrip({
       />
       <PriorityPicker value={issue.priority} onChange={(priority) => onChange({ priority })} />
       <AssigneeField issue={issue} working={working} onChange={onChange} className="max-w-[12em]" />
+      {full && (
+        <>
+          <ProjectPicker value={issue.project_id} onChange={(project_id) => onChange({ project_id })} />
+          {issue.start_date && (
+            <DateChip start label={t('field.startDate')} value={issue.start_date} onChange={(start_date) => onChange({ start_date })} />
+          )}
+          <DateChip label={t('field.dueDate')} value={issue.due_date} onChange={(due_date) => onChange({ due_date })} />
+          <LabelPicker value={issue.labels.map((l) => l.id)} onChange={(label_ids) => onChange({ label_ids })} />
+        </>
+      )}
       <span className="flex-1" />
       <LatestRunChip runs={runs} onChanged={onRunsChanged} />
     </div>

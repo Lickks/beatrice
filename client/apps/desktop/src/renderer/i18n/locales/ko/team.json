@@ -47,7 +47,8 @@
       "connections": "Connections"
     },
     "resizeAside": "드래그해 사이드 패널 너비 조절, 더블클릭으로 초기화",
-    "comments": "Comments"
+    "comments": "Comments",
+    "preferences": "환경설정"
   },
   "search": {
     "trigger": "Search",

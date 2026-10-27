@@ -5,7 +5,7 @@
  * 勾选列和标题列横向滚动时固定在左边（窄窗口标题列收到 240，没拖过的状态、优先级列收到 96）；右边还有列时和看板一样右缘渐隐 + 圆形「›」（useScrollEdges）。
  */
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from 'lucide-react';
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -189,7 +189,7 @@ export function IssueTableView({
   issues: TeamIssue[];
   config: ViewConfig;
   onConfig: (patch: Partial<ViewConfig>) => void;
-  onOpen: (issue: TeamIssue) => void;
+  onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
   onEdit: IssueEdit;
   selected: Set<string>;
   onSelect: (ids: string[], on: boolean) => void;
@@ -307,7 +307,8 @@ export function IssueTableView({
               type="button"
               className="min-w-0 flex-1 truncate text-left hover:underline"
               title={issue.title}
-              onClick={() => onOpen(issue)}
+              data-issue-open
+              onClick={(e) => onOpen(issue, e)}
             >
               {issue.title}
             </button>
