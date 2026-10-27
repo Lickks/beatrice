@@ -70,7 +70,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   },
   {
     key: 'session-handoff',
-    title: 'Session Handoff(把消息派给已存在的 session)',
+    title: 'Session Handoff(把消息派给已有任务)',
     oneLiner: 'skill 可读当前 sessionId,并把消息 handoff 到一个既有 session,适合把同一业务对象的二次处理路由回原上下文。',
     detail: [
       `【是什么】get_current_session_id(beatrice_helper 自省类)+ send_to_session(beatrice_helper handoff 类, 走 call_tool)配合使用。前者返回当前 ${BRAND_NAME} session 的 business id / agent_kind / working_dir, 后者把一条控制层消息投递到指定 session;目标不在内存时会自动 resume, 投递成功即返回。`,
@@ -97,7 +97,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   },
   {
     key: 'session-control',
-    title: '会话控制面(队列 / 插话 / 停止 / 运行探针)',
+    title: '任务控制面(队列 / 插话 / 停止 / 运行探针)',
     oneLiner:
       'agent 可观察客户端里任意会话的队列与运行状态，并控制自己投递的队列消息、same-turn 插话或请求优雅停止。',
     detail: [
@@ -110,8 +110,8 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   },
   {
     key: 'session-management',
-    title: '会话管理(含 Fork / Rewind / 批量归档)',
-    oneLiner: '新建 / 关闭 / 搜索会话,在历史任意点 Fork 分岔或 Rewind 重跑;agent 还能批量归档整理。',
+    title: '任务管理(含查看已归档 / Fork / Rewind / 批量整理)',
+    oneLiner: '新建、搜索、置顶、改名、移动、归档 / 取消归档、删除任务,查看已归档任务;从某条消息开新任务(Fork)或回退(Rewind);agent 可批量改名与归档。',
     detail: [
       '会话列表带搜索、按时间和工程目录组织。',
       'Fork:在任意历史消息处分裂出新会话,继承到该点为止的全部上文。',
