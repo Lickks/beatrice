@@ -172,6 +172,15 @@ describe('GeneralSettings', () => {
       '/team/v1/spaces/s1', expect.objectContaining({ issue_prefix: 'NEW', name: 'Chip' })));
   });
 
+  it('copies the read-only URL slug', async () => {
+    serve('member');
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    renderIt();
+    fireEvent.click(await screen.findByRole('button', { name: 'general.copySlug' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('chip'));
+  });
+
   it('picks an emoji icon from the round logo and saves it', async () => {
     serve('owner');
     api.patch.mockResolvedValue({});
@@ -254,6 +263,19 @@ describe('MembersSettings', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'members.add' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(
       '/team/v1/spaces/s1/members', { user_id: 'u-carol', role: 'member' }));
+  });
+
+  it('filters the roster by name or username', async () => {
+    serve('member', [member('owner1', 'owner'), member('alice', 'member'), member('bob', 'member')]);
+    render(<MembersSettings />);
+    expect(await screen.findByText('BOB')).toBeTruthy();
+    const search = screen.getByLabelText('members.filterPlaceholder');
+    fireEvent.change(search, { target: { value: ' Bo ' } });
+    expect(screen.queryByText('OWNER1')).toBeNull();
+    expect(screen.getByText('BOB')).toBeTruthy();
+    fireEvent.change(search, { target: { value: 'nobody' } });
+    expect(screen.getByText('members.noMatches')).toBeTruthy();
+    expect(screen.getByText('members.title')).toBeTruthy();
   });
 
   it('a member sees the roster read-only', async () => {

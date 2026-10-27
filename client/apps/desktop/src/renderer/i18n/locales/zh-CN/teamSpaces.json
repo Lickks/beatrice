@@ -83,7 +83,10 @@
     "unsavedTitle": "有未保存的修改",
     "unsavedBody": "「空间信息」里的修改还没保存。保存后再走，还是放弃这些修改？",
     "discard": "放弃",
-    "keepEditing": "继续编辑"
+    "keepEditing": "继续编辑",
+    "copySlug": "复制 URL",
+    "slugCopied": "已复制 URL",
+    "copyFailed": "复制失败"
   },
   "members": {
     "title": "成员（{{count}}）",
@@ -104,7 +107,9 @@
     "colName": "名字",
     "colRole": "角色",
     "colJoined": "加入时间",
-    "roleLabel": "角色"
+    "roleLabel": "角色",
+    "filterPlaceholder": "按名字搜索成员",
+    "noMatches": "没有匹配的成员。"
   },
   "labels": {
     "intro": "给任务和 Skill 分类用的标签。两套标签分开管理，删除后会从用到它的任务或 Skill 上摘掉。",

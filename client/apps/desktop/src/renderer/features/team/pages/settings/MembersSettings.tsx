@@ -1,6 +1,6 @@
 /**
  * 设置·成员（照 Multica members-tab）：顶部常驻「添加成员」卡片（搜索 + 角色 + 候选逐个添加），下面成员名册
- * （头像、名字、角色徽标、加入时间、行尾「…」菜单）。owner/admin 从现有真人用户里搜索添加（admin/member）、
+ * （头像、名字、角色徽标、加入时间、行尾「…」菜单），名册右上角按名字 / 用户名筛。owner/admin 从现有真人用户里搜索添加（admin/member）、
  * 改角色、移除；涉及 owner 的操作只有 owner 能做，自己那行不给菜单。
  * 没有邮件邀请：Beatrice 的用户都由管理员建好。
  */
@@ -196,11 +196,17 @@ export function MembersSettings() {
   const { confirm } = useConfirmDialog();
   const spaceId = useTeamSpaceId();
   const { space, members, myId, refresh } = useSpace(spaceId);
+  const [query, setQuery] = useState('');
   if (!space) return null;
 
   const canManage = space.role === 'owner' || space.role === 'admin';
   const isOwner = space.role === 'owner';
   const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/members`;
+  // 照 Multica 名册搜索：名字或用户名包含即可（Beatrice 没有邮箱）
+  const needle = query.trim().toLocaleLowerCase();
+  const visible = needle
+    ? members.filter((m) => m.display_name.toLocaleLowerCase().includes(needle) || m.username.toLocaleLowerCase().includes(needle))
+    : members;
 
   /** role 为 null 表示移除。 */
   const change = async (member: SpaceMember, role: SpaceRole | null) => {
@@ -229,7 +235,14 @@ export function MembersSettings() {
       {!canManage && <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('members.readOnly')}</p>}
       {canManage && <AddMember spaceId={spaceId} onAdded={refresh} />}
       <section className="flex flex-col gap-3" aria-label={t('members.title', { count: members.length })}>
-        <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{t('members.title', { count: members.length })}</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{t('members.title', { count: members.length })}</h3>
+          <div className="relative w-full sm:w-56">
+            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />
+            <Input className="w-full" inputClassName="pl-8" value={query} onChange={setQuery}
+              placeholder={t('members.filterPlaceholder')} ariaLabel={t('members.filterPlaceholder')} />
+          </div>
+        </div>
         <div className={SETTINGS_CARD_CLASS}>
           <table className="w-full table-fixed">
             <thead>
@@ -241,12 +254,13 @@ export function MembersSettings() {
               </tr>
             </thead>
             <tbody>
-              {members.map((m) => (
+              {visible.map((m) => (
                 <MemberRow key={m.user_id} member={m} isSelf={m.user_id === myId} canManage={canManage}
                   isOwner={isOwner} onChange={(member, role) => void change(member, role)} />
               ))}
             </tbody>
           </table>
+          {visible.length === 0 && <p className="px-4 py-6 text-center text-13 text-[var(--text-tertiary)]">{t('members.noMatches')}</p>}
         </div>
       </section>
     </div>

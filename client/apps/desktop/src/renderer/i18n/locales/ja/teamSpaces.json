@@ -83,7 +83,10 @@
     "unsavedTitle": "保存していない変更があります",
     "unsavedBody": "「スペース情報」の変更はまだ保存されていません。保存してから移動しますか、それとも破棄しますか？",
     "discard": "破棄",
-    "keepEditing": "編集を続ける"
+    "keepEditing": "編集を続ける",
+    "copySlug": "URL をコピー",
+    "slugCopied": "URL をコピーしました",
+    "copyFailed": "コピーできませんでした"
   },
   "members": {
     "title": "Members ({{count}})",
@@ -104,7 +107,9 @@
     "colName": "Name",
     "colRole": "Role",
     "colJoined": "Joined",
-    "roleLabel": "Role"
+    "roleLabel": "Role",
+    "filterPlaceholder": "名前でメンバーを検索",
+    "noMatches": "一致するメンバーはいません。"
   },
   "labels": {
     "intro": "Labels categorize issues and skills. The two lists are managed separately; deleting a label removes it from everything that uses it.",

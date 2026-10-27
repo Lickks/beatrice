@@ -83,7 +83,10 @@
     "unsavedTitle": "저장하지 않은 변경 사항이 있습니다",
     "unsavedBody": "'공간 정보'의 변경 사항이 아직 저장되지 않았습니다. 저장하고 이동할까요, 아니면 버릴까요?",
     "discard": "버리기",
-    "keepEditing": "계속 편집"
+    "keepEditing": "계속 편집",
+    "copySlug": "URL 복사",
+    "slugCopied": "URL을 복사했습니다",
+    "copyFailed": "복사하지 못했습니다"
   },
   "members": {
     "title": "Members ({{count}})",
@@ -104,7 +107,9 @@
     "colName": "Name",
     "colRole": "Role",
     "colJoined": "Joined",
-    "roleLabel": "Role"
+    "roleLabel": "Role",
+    "filterPlaceholder": "이름으로 멤버 검색",
+    "noMatches": "일치하는 멤버가 없습니다."
   },
   "labels": {
     "intro": "Labels categorize issues and skills. The two lists are managed separately; deleting a label removes it from everything that uses it.",

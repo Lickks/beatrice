@@ -1,12 +1,12 @@
 /**
- * 设置·通用（照 Multica workspace-tab）：「空间信息」一张卡片分行放图标、名称、描述、上下文、URL（只读）、任务前缀，
+ * 设置·通用（照 Multica workspace-tab）：「空间信息」一张卡片分行放图标、名称、描述、上下文、URL（只读，旁边复制按钮）、任务前缀，
  * 左边名称和说明、右边控件；「取消」/「保存」（深色主按钮）在小节标题右边，改了才能按。
  * 图标照 Multica Workspace logo 是右边一个圆形头像，点开选表情或写 1～2 个字（服务端图标字段存的是短文本，存不了图片）。
  * 卡片行距收紧，常见窗口高度下危险区整块在第一屏。
  * 有没保存的修改时，切设置页签（SettingsPage 的 leave guard）或离开设置页（useBlocker）先问「保存 / 放弃 / 继续编辑」。
  * owner/admin 可改，member 只读。危险区：离开（最后一个 owner 不能离开）、删除（仅 owner，输入名称确认）。
  */
-import { LogOut } from 'lucide-react';
+import { Copy, LogOut } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker, useNavigate } from 'react-router-dom';
@@ -207,6 +207,15 @@ export function GeneralSettings() {
   const valid = draft.name.trim() !== '' && draft.issue_prefix !== '';
   const set = (patch: Partial<Draft>) => setDraft({ ...draft, ...patch });
 
+  const copySlug = async (slug: string) => {
+    try {
+      await navigator.clipboard.writeText(slug);
+      toast.success(t('general.slugCopied'));
+    } catch {
+      toast.error(t('general.copyFailed'));
+    }
+  };
+
   const leave = async () => {
     const ok = await confirm({
       title: t('general.leaveConfirmTitle'),
@@ -294,7 +303,15 @@ export function GeneralSettings() {
           </Row>
           <Divider />
           <Row label={t('general.slug')} hint={t('general.slugHint')}>
-            {(control) => <Input {...control} mono value={space.slug} readOnly disabled onChange={() => {}} />}
+            {(control) => (
+              <div className="flex items-center gap-1">
+                <Input {...control} className="min-w-0 flex-1" mono value={space.slug} readOnly disabled onChange={() => {}} />
+                <Button size="sm" variant="secondary" tone="quiet" compact aria-label={t('general.copySlug')} title={t('general.copySlug')}
+                  onClick={() => void copySlug(space.slug)}>
+                  <Copy size={14} aria-hidden />
+                </Button>
+              </div>
+            )}
           </Row>
           <Divider />
           <Row

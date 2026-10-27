@@ -83,7 +83,10 @@
     "unsavedTitle": "You have unsaved changes",
     "unsavedBody": "Changes to the workspace details aren't saved yet. Save them first, or discard them?",
     "discard": "Discard",
-    "keepEditing": "Keep editing"
+    "keepEditing": "Keep editing",
+    "copySlug": "Copy URL",
+    "slugCopied": "URL copied",
+    "copyFailed": "Copy failed"
   },
   "members": {
     "title": "Members ({{count}})",
@@ -104,7 +107,9 @@
     "colName": "Name",
     "colRole": "Role",
     "colJoined": "Joined",
-    "roleLabel": "Role"
+    "roleLabel": "Role",
+    "filterPlaceholder": "Search members by name",
+    "noMatches": "No members match this search."
   },
   "labels": {
     "intro": "Labels categorize issues and skills. The two lists are managed separately; deleting a label removes it from everything that uses it.",
