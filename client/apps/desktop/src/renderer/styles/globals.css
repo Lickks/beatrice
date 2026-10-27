@@ -2224,6 +2224,23 @@ html[data-wallpaper-active='true'] .sticky[class~='bg-[var(--surface)]'] {
   backdrop-filter: blur(20px) saturate(1.2);
   -webkit-backdrop-filter: blur(20px) saturate(1.2);
 }
+/* Team 任务详情的评论框底座：开壁纸时不盖底色，只在背后做一层顶部渐隐的模糊，评论框周围不出现色块。 */
+.team-comment-dock {
+  background: var(--surface);
+}
+html[data-wallpaper-active='true'] .team-comment-dock {
+  background: transparent;
+}
+html[data-wallpaper-active='true'] .team-comment-dock::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  mask-image: linear-gradient(transparent, black 16px);
+}
 html[data-wallpaper-active='true'] .wallpaper-composer-fade {
   mask-image: linear-gradient(transparent, currentColor);
 }
