@@ -43,7 +43,8 @@
       "issues": "任务与工作流",
       "personal": "个人",
       "connections": "连接"
-    }
+    },
+    "resizeAside": "拖动调整右栏宽度，双击还原"
   },
   "search": {
     "trigger": "搜索",

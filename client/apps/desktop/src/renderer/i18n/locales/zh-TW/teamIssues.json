@@ -433,5 +433,10 @@
     "copy": "複製原始碼",
     "copied": "已複製",
     "failed": "預覽載入失敗"
+  },
+  "threadNav": {
+    "label": "討論導覽",
+    "replyLabel": "{{author}} 的回覆：{{title}}",
+    "resolvedLabel": "已解決：{{title}}"
   }
 }

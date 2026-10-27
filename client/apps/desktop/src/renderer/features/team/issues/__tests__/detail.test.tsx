@@ -49,7 +49,9 @@ import {
   RunTranscriptDialog,
   summarizeTeamResult,
 } from '../detail/ExecutionLog';
+import { collectTextMatches, FindQueryProvider, type IssueFind } from '../detail/IssueFind';
 import { PropertyStrip } from '../detail/IssueProperties';
+import { commentTitle, minimapItems, ThreadMinimap } from '../detail/ThreadMinimap';
 import { coalesceActivities, mergeHandoffs, Timeline } from '../detail/Timeline';
 import { displayMentions, parseMentions } from '../mentions';
 import type { TeamComment, TeamIssue, TeamRun, TeamRunMessage, TimelineEntry } from '../types';
@@ -678,5 +680,67 @@ describe('trigger preview chip', () => {
     });
     const send = post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments');
     expect(send?.[1]).toMatchObject({ parent_id: 'root1', suppress_employee_ids: ['e1'] });
+  });
+});
+
+describe('in-issue find', () => {
+  const findOn = (q: string) => ({ hitQuery: q }) as IssueFind;
+
+  it('collects case-insensitive matches in text nodes, skipping inputs and [data-find-ignore]', () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<p>Needle and needle</p><textarea>needle</textarea><div data-find-ignore><span>needle</span></div><b>NEEDLE</b>';
+    const matches = collectTextMatches(root, 'needle');
+    expect(matches.map((m) => [m.node.nodeValue, m.start])).toEqual([
+      ['Needle and needle', 0],
+      ['Needle and needle', 11],
+      ['NEEDLE', 0],
+    ]);
+    expect(collectTextMatches(root, '')).toEqual([]);
+  });
+
+  it('expands a folded long comment and a resolved thread when the hidden text matches the query', () => {
+    const long = Array.from({ length: 40 }, (_, i) => (i === 30 ? 'the Needle line' : `line ${i}`)).join('\n');
+    const entries = [
+      comment({ id: 'big', thread_root_id: 'big', content: long }),
+      comment({ id: 'root', thread_root_id: 'root', content: 'question', resolved_at: '2026-10-24T11:00:00Z', created_at: '2026-10-24T10:01:00Z' }),
+      comment({ id: 'reply', thread_root_id: 'root', parent_id: 'root', content: 'hidden needle reply', created_at: '2026-10-24T10:02:00Z' }),
+    ];
+    const ui = (q: string) => (
+      <FindQueryProvider find={findOn(q)}>
+        <Timeline issue={ISSUE} entries={entries} runs={[]} supplements={{}} onChanged={() => {}} />
+      </FindQueryProvider>
+    );
+    const { rerender } = render(ui(''));
+    expect(document.querySelector('[data-comment-content="big"]')).toBeNull();
+    expect(document.querySelector('[data-comment-id="reply"]')).toBeNull();
+    rerender(ui('needle'));
+    expect(document.querySelector('[data-comment-content="big"]')).toBeTruthy();
+    expect(document.querySelector('[data-comment-id="reply"]')).toBeTruthy();
+    // 关掉查找恢复收起
+    rerender(ui(''));
+    expect(document.querySelector('[data-comment-content="big"]')).toBeNull();
+  });
+});
+
+describe('ThreadMinimap', () => {
+  const c = (over: Partial<TeamComment>) => comment(over) as unknown as TeamComment;
+
+  it('flattens markdown to a one-line title', () => {
+    expect(commentTitle('```\ncode\n```\n\n- **Fix** the [login](http://x) bug\nmore')).toBe('Fix the login bug');
+  });
+
+  it('draws a long tick per thread and a short one per reply; resolved threads keep only the root; under 2 threads nothing', () => {
+    const open = { root: c({ id: 'a', thread_root_id: 'a', content: 'first' }), replies: [c({ id: 'a1', thread_root_id: 'a', content: 'r1' })] };
+    const resolved = {
+      root: c({ id: 'b', thread_root_id: 'b', content: 'second', resolved_at: '2026-10-24T11:00:00Z' }),
+      replies: [c({ id: 'b1', thread_root_id: 'b', content: 'r2' })],
+    };
+    expect(minimapItems([open, resolved]).map((i) => `${i.kind}:${i.comment.id}`)).toEqual(['thread:a', 'reply:a1', 'thread:b']);
+    const scroller = document.createElement('div');
+    const { rerender } = render(<ThreadMinimap threads={[open]} scroller={scroller} />);
+    expect(document.querySelector('[data-thread-minimap]')).toBeNull();
+    rerender(<ThreadMinimap threads={[open, resolved]} scroller={scroller} />);
+    expect([...document.querySelectorAll('[data-tick]')].map((e) => e.getAttribute('data-tick'))).toEqual(['thread', 'reply', 'thread']);
+    expect(screen.getByRole('button', { name: 'threadNav.resolvedLabel|second' })).toBeTruthy();
   });
 });

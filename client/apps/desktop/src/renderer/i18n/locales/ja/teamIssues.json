@@ -433,5 +433,10 @@
     "copy": "ソースをコピー",
     "copied": "コピーしました",
     "failed": "プレビューを読み込めませんでした"
+  },
+  "threadNav": {
+    "label": "スレッドナビゲーション",
+    "replyLabel": "{{author}} の返信：{{title}}",
+    "resolvedLabel": "解決済み：{{title}}"
   }
 }

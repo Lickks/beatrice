@@ -433,5 +433,10 @@
     "copy": "소스 복사",
     "copied": "복사됨",
     "failed": "미리보기를 불러오지 못했습니다"
+  },
+  "threadNav": {
+    "label": "토론 탐색",
+    "replyLabel": "{{author}}의 답글: {{title}}",
+    "resolvedLabel": "해결됨: {{title}}"
   }
 }

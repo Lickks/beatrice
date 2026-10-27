@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
 
+import { useScrollRestore } from '../components/scrollRestore';
 import { TeamPage } from '../components/TeamPage';
 
 function observeWidth(width: number) {
@@ -116,5 +118,48 @@ describe('TeamPage 列表页头', () => {
     expect(screen.getByTestId('icon')).toBeTruthy();
     expect(screen.getByRole('heading', { name: '任务' }).className).toContain('text-lg');
     expect(screen.getByText('共 3 条')).toBeTruthy();
+  });
+});
+
+describe('TeamPage 拖宽属性栏', () => {
+  it('给了 asideResizeKey 才有拖柄；本机记的宽度生效，但不超过页面一半；双击回到默认', () => {
+    observeWidth(1400);
+    localStorage.setItem('acc.asideWidth', '400');
+    render(<TeamPage title="t" aside={<div>props</div>}>body</TeamPage>);
+    expect(screen.queryByTestId('aside-resize')).toBeNull();
+    expect(screen.getByText('props').closest('aside')?.style.width).toBe('320px');
+    cleanup();
+    render(<TeamPage title="t" asideResizeKey="acc.asideWidth" aside={<div>props</div>}>body</TeamPage>);
+    expect(screen.getByText('props').closest('aside')?.style.width).toBe('400px');
+    fireEvent.doubleClick(screen.getByTestId('aside-resize'));
+    expect(screen.getByText('props').closest('aside')?.style.width).toBe('320px');
+    cleanup();
+    observeWidth(780);
+    localStorage.setItem('acc.asideWidth', '400');
+    render(<TeamPage title="t" asideResizeKey="acc.asideWidth" aside={<div>props</div>}>body</TeamPage>);
+    expect(screen.getByText('props').closest('aside')?.style.width).toBe('390px');
+  });
+});
+
+describe('useScrollRestore', () => {
+  function Scroller({ k, ready = true }: { k: string; ready?: boolean }) {
+    const [el, setEl] = useState<HTMLDivElement | null>(null);
+    useScrollRestore(k, el, ready);
+    return <div ref={setEl} data-testid="scroller" />;
+  }
+
+  it('离开时记下滚动位置，同一个 key 再挂上、内容就绪后滚回去；别的 key 从顶上开始', () => {
+    render(<Scroller k="acc:a" />);
+    const el = screen.getByTestId('scroller');
+    el.scrollTop = 240;
+    fireEvent.scroll(el);
+    cleanup();
+    render(<Scroller k="acc:b" />);
+    expect(screen.getByTestId('scroller').scrollTop).toBe(0);
+    cleanup();
+    const { rerender } = render(<Scroller k="acc:a" ready={false} />);
+    expect(screen.getByTestId('scroller').scrollTop).toBe(0);
+    rerender(<Scroller k="acc:a" />);
+    expect(screen.getByTestId('scroller').scrollTop).toBe(240);
   });
 });

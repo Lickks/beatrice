@@ -22,6 +22,8 @@ export function useIssueDetail(issueId: string) {
   const [issue, setIssue] = useState<TeamIssue | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [entries, setEntries] = useState<TimelineEntry[]>([]);
+  /** 时间线第一次取回来了（恢复滚动位置要等它） */
+  const [timelineLoaded, setTimelineLoaded] = useState(false);
   const [runs, setRuns] = useState<TeamRun[]>([]);
   const [children, setChildren] = useState<ChildrenResult>({ issues: [], groups: [] });
   /** comment_id → 插话回执（supplement:updated 实时更新） */
@@ -43,7 +45,8 @@ export function useIssueDetail(issueId: string) {
     teamApi
       .get<TimelineResult>(`/team/v1/issues/${issueId}/timeline`)
       .then((v) => setEntries(v.entries ?? []))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setTimelineLoaded(true));
   }, [issueId]);
   const loadRuns = useCallback(() => {
     teamApi
@@ -134,6 +137,7 @@ export function useIssueDetail(issueId: string) {
     setIssue,
     notFound,
     entries,
+    timelineLoaded,
     runs,
     children,
     supplements,

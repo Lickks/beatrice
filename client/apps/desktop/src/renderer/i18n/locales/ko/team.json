@@ -43,7 +43,8 @@
       "issues": "Issues & workflows",
       "personal": "Personal",
       "connections": "Connections"
-    }
+    },
+    "resizeAside": "드래그해 사이드 패널 너비 조절, 더블클릭으로 초기화"
   },
   "search": {
     "trigger": "Search",

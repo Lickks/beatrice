@@ -6,6 +6,7 @@
  * 内容相同的「运行报错」（同一个失败重试几次各留一条）只留最新那条、标「×N」，报错原文默认收在「查看日志」里。
  * 评论文字可选中批注（comments/useCommentAnnotations），批注进这条讨论的回复草稿。
  * 时间线一次全取（照 Multica 不分页）。
+ * 任务内查找（IssueFind）开着时，收起的长评论、已解决讨论里的回复、折起来的动态、运行报错原文里有查找词的跟着展开。
  */
 import {
   AlarmClock,
@@ -48,6 +49,7 @@ import { displayMentions, TeamMarkdown } from '../mentions';
 import { ActorAvatar, useStatusLabel } from '../pickers';
 import type { ActivityEntry, TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
 import { CommentComposer } from './CommentComposer';
+import { useFindHit } from './IssueFind';
 import { EmojiPicker, Reactions } from './Reactions';
 
 type CommentEntry = Extract<TimelineEntry, { type: 'comment' }>;
@@ -396,10 +398,12 @@ function ActivityBlock({
   trailing: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
+  const sentence = useActivitySentence();
   const [showOlder, setShowOlder] = useState(false);
+  const found = useFindHit(() => rows.map((r) => sentence(r.entry)));
   const toggleClass = 'flex items-center gap-1.5 py-1 text-13 text-[var(--text-secondary)] hover:text-[var(--text-primary)]';
   if (rows.length === 1) return <ActivityLine row={rows[0]} />;
-  if (!expanded) {
+  if (!expanded && !found) {
     return (
       <button type="button" aria-expanded={false} className={toggleClass} onClick={onToggle} data-activity-block>
         <ChevronRight className="h-3.5 w-3.5 shrink-0" />
@@ -407,7 +411,7 @@ function ActivityBlock({
       </button>
     );
   }
-  const hidden = trailing && !showOlder ? Math.max(0, rows.length - LAST_BLOCK_VISIBLE) : 0;
+  const hidden = trailing && !showOlder && !found ? Math.max(0, rows.length - LAST_BLOCK_VISIBLE) : 0;
   return (
     <div data-activity-block>
       {hidden > 0 ? (
@@ -482,8 +486,12 @@ function CommentCard({
   // 时间线里 `type` 是条目种类（comment），评论自己的类型在 comment_type
   const kind = (comment as Partial<CommentEntry>).comment_type ?? comment.type;
   const long = kind !== 'system' && isLongComment(comment.content);
-  const [open, setOpen] = useState(!long);
-  const [showLog, setShowLog] = useState(false);
+  const [expanded, setOpen] = useState(!long);
+  const [logShown, setShowLog] = useState(false);
+  // 查找词在收起的正文 / 报错原文里时跟着展开
+  const found = useFindHit(() => [displayMentions(comment.content)]);
+  const open = expanded || found;
+  const showLog = logShown || found;
   const ctx = useContextMenu();
   const me = catalog.me;
   const isMine = comment.author_type === 'member' && comment.author_id === me?.user_id;
@@ -582,7 +590,7 @@ function CommentCard({
             aria-label={open ? t('comment.collapseComment') : t('comment.expandComment')}
             title={open ? t('comment.collapseComment') : t('comment.expandComment')}
             className="-ml-1 rounded p-0.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-            onClick={() => setOpen((v) => !v)}
+            onClick={() => setOpen(!open)}
           >
             <ChevronRight className={cn('h-4 w-4 transition-transform', open && 'rotate-90')} />
           </button>
@@ -681,7 +689,7 @@ function CommentCard({
                     type="button"
                     aria-expanded={showLog}
                     className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                    onClick={() => setShowLog((v) => !v)}
+                    onClick={() => setShowLog(!showLog)}
                   >
                     <ChevronRight className={cn('h-3 w-3 transition-transform', showLog && 'rotate-90')} />
                     {showLog ? t('comment.hideLog') : t('comment.showLog')}
@@ -778,7 +786,9 @@ function Thread({
   const canReplyTo = (id: string) => sources.some((s) => s.id === id);
   const resolved = Boolean(root.resolved_at);
   const conclusion = replies.find((r) => r.id === root.conclusion_comment_id);
-  const shown = resolved && !expanded ? (conclusion ? [conclusion] : []) : replies;
+  // 查找词在收起的回复里时整条讨论展开
+  const found = useFindHit(() => replies.filter((r) => !r.deleted_at).map((r) => displayMentions(r.content)));
+  const shown = resolved && !expanded && !found ? (conclusion ? [conclusion] : []) : replies;
   const hidden = replies.length - shown.length;
   const card = (c: TeamComment) =>
     c.quick_action_id && !c.deleted_at ? (

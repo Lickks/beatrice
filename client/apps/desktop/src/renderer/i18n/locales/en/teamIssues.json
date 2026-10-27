@@ -433,5 +433,10 @@
     "copy": "Copy source",
     "copied": "Copied",
     "failed": "Couldn't load the preview"
+  },
+  "threadNav": {
+    "label": "Thread navigation",
+    "replyLabel": "Reply from {{author}}: {{title}}",
+    "resolvedLabel": "Resolved: {{title}}"
   }
 }

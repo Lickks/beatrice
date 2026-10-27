@@ -43,7 +43,8 @@
       "issues": "任務與工作流程",
       "personal": "個人",
       "connections": "連線"
-    }
+    },
+    "resizeAside": "拖曳調整右欄寬度，按兩下還原"
   },
   "search": {
     "trigger": "搜尋",

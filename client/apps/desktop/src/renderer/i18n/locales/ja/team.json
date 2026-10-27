@@ -43,7 +43,8 @@
       "issues": "Issues & workflows",
       "personal": "Personal",
       "connections": "Connections"
-    }
+    },
+    "resizeAside": "ドラッグでサイドパネルの幅を変更、ダブルクリックで元に戻す"
   },
   "search": {
     "trigger": "Search",

@@ -11,16 +11,20 @@
  * 打开后浮在正文右侧，正文盖一层遮罩，点遮罩收回。收件箱这种「列表 + 详情」在常见窗口宽度下也能直接看到属性和执行日志。
  * 属性栏没打开时 `asideBadge` 在「属性」开关上标红点（栏里有出错的东西）；`asideOpenRequest` 每变一次就把属性栏打开。
  * 页面右边还停靠着别的栏（任务页「问员工」）时传 `windowInset={false}`：标题行右缘不在窗口按钮底下，不用给它让位。
+ * `asideResizeKey` 给了，常驻的属性栏左缘可拖宽（照 Multica 任务详情 260~420，正文至少留一半），宽度按这个键记在本机，双击拖柄回到默认；
+ * 没拖过（或双击还原）时仍按页面宽度 320 / 收窄。`overlay` 浮在正文滚动区上（不随正文滚动，如查找条、讨论小地图），`scrollRef` 拿到正文滚动区。
  */
 import { PanelRight, type LucideIcon } from 'lucide-react';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { useHorizontalResize } from '@/hooks/useHorizontalResize';
 import { cn } from '@/lib/utils';
 
 const ASIDE_WIDE_PAGE = 1000;
 const ASIDE_MIN_PAGE = 760;
+const ASIDE_WIDTH = 320;
 
 const AsideDockedContext = createContext(true);
 
@@ -42,6 +46,9 @@ export function TeamPage({
   asideBadge = false,
   asideOpenRequest,
   windowInset = true,
+  asideResizeKey,
+  overlay,
+  scrollRef,
   children,
 }: {
   title: ReactNode;
@@ -62,6 +69,11 @@ export function TeamPage({
   asideOpenRequest?: number;
   /** Windows 上标题行右侧给窗口按钮让位；右边另有停靠栏时关掉 */
   windowInset?: boolean;
+  /** 给了就能拖宽常驻的属性栏，宽度按这个键记在本机 */
+  asideResizeKey?: string;
+  /** 浮在正文滚动区上、不随它滚动的东西（自己用 absolute 定位） */
+  overlay?: ReactNode;
+  scrollRef?: Ref<HTMLDivElement>;
   children?: ReactNode;
 }) {
   // Windows 的 min/max/close 浮在右上角（TeamLayout），标题行给它让位。
@@ -109,7 +121,20 @@ export function TeamPage({
     }
   }, [asideOpenRequest]); // eslint-disable-line react-hooks/exhaustive-deps
   const asideShown = fits ? docked : asideOpen;
-  const asideWidth = pageWidth >= asideWidePage ? 320 : asideNarrowWidth;
+  const resize = useHorizontalResize({
+    storageKey: asideResizeKey ?? 'team.asideWidth',
+    defaultWidth: ASIDE_WIDTH,
+    minWidth: 260,
+    maxWidth: 420,
+    invert: true,
+  });
+  // 拖过（宽度不是默认值）就按拖的宽度，但正文至少留一半；没拖过按页面宽度 320 / 收窄
+  const dragged = Boolean(asideResizeKey) && (resize.isDragging || resize.width !== ASIDE_WIDTH);
+  const asideWidth = dragged
+    ? Math.min(resize.width, pageWidth / 2)
+    : pageWidth >= asideWidePage
+      ? ASIDE_WIDTH
+      : asideNarrowWidth;
   return (
     // 标题行横跨正文和属性栏（照 Multica），属性栏从标题行下面开始，不再顶到窗口按钮旁
     <div ref={rootRef} className="flex h-full min-w-0 flex-1 flex-col">
@@ -166,9 +191,12 @@ export function TeamPage({
           </div>
         )}
       </header>
-      <div className="relative flex min-h-0 flex-1">
-        <div className="min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
-          <AsideDockedContext.Provider value={!aside || docked}>{children}</AsideDockedContext.Provider>
+      <div className={cn('relative flex min-h-0 flex-1', resize.isDragging && 'cursor-col-resize select-none')}>
+        <div className="relative flex min-h-0 min-w-0 flex-1">
+          <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]" data-team-page-body>
+            <AsideDockedContext.Provider value={!aside || docked}>{children}</AsideDockedContext.Provider>
+          </div>
+          {overlay}
         </div>
         {aside && !fits && asideOpen && (
           <div
@@ -184,9 +212,24 @@ export function TeamPage({
           </aside>
         )}
         {docked && (
-          <aside className="flex shrink-0 flex-col overflow-auto border-l border-[var(--border-default)]" style={{ width: asideWidth }}>
-            {aside}
-          </aside>
+          <div className="relative flex shrink-0">
+            {asideResizeKey && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t('settings.resizeAside')}
+                data-testid="aside-resize"
+                className="group/handle absolute left-0 top-0 z-10 h-full w-[4px] cursor-col-resize"
+                onPointerDown={resize.handleDragStart}
+                onDoubleClick={resize.resetWidth}
+              >
+                <div className="h-full w-px bg-transparent transition-colors group-hover/handle:bg-[var(--settings-section-desc)]" />
+              </div>
+            )}
+            <aside className="flex flex-col overflow-auto border-l border-[var(--border-default)]" style={{ width: asideWidth }}>
+              {aside}
+            </aside>
+          </div>
         )}
       </div>
     </div>

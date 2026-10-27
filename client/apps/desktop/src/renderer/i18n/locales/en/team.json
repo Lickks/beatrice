@@ -43,7 +43,8 @@
       "issues": "Issues & workflows",
       "personal": "Personal",
       "connections": "Connections"
-    }
+    },
+    "resizeAside": "Drag to resize the side panel; double-click to reset"
   },
   "search": {
     "trigger": "Search",

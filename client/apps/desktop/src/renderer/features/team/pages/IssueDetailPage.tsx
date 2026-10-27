@@ -10,6 +10,8 @@
  *   成「任务详情 + 对话」两栏；放不下「任务详情 480 + 对话 420」时对话改成浮在右侧的抽屉，任务详情不被挤
  * - 头部最右是「…」，和列表行右键同一份任务菜单（IssueActionsMenu）；放不下时（页面窄于 720）置顶 / 删除两个按钮只留在「…」里、
  *   订阅收成铃铛图标，任务编号和「问员工」一直看得见
+ * - 照 Multica：Ctrl/Cmd+F 在正文栏里查找（issues/detail/IssueFind）；正文栏右缘讨论导航小地图（ThreadMinimap）；
+ *   离开再回到这个任务时滚回上次的位置（components/scrollRestore）；右栏左缘可拖宽，宽度记在本机
  */
 import { ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -24,6 +26,7 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { DOCK_WIDTH, IssueChatDock } from '../chat/IssueChatDock';
 import { useBackLink, type BackLink } from '../components/backLink';
+import { useScrollRestore } from '../components/scrollRestore';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
@@ -33,15 +36,17 @@ import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
 import { ExecutionLog, FailedRunBanner, isActiveRun, latestFailedRun } from '../issues/detail/ExecutionLog';
 import { BlockedOnLine, UnblockDialog } from '../issues/detail/BlockedOn';
 import { IssueDescription } from '../issues/detail/IssueDescription';
+import { FindMirror, FindQueryProvider, IssueFindBar, useIssueFind } from '../issues/detail/IssueFind';
 import { IssueProperties, PropertyStrip } from '../issues/detail/IssueProperties';
 import { RevisionConflictCompare, saveTextField } from '../issues/detail/RevisionConflict';
 import { SubIssues } from '../issues/detail/SubIssues';
-import { Timeline } from '../issues/detail/Timeline';
+import { ThreadMinimap, type MinimapThread } from '../issues/detail/ThreadMinimap';
+import { mergeRepeatedRunErrors, Timeline } from '../issues/detail/Timeline';
 import { useIssueDetail } from '../issues/detail/useIssueDetail';
 import type { HandoffChoice } from '../issues/pickers';
 import { IssueActionsMenu, useIssuePin } from '../issues/IssueActionsMenu';
 import { useIssueWriter } from '../issues/runConfirm';
-import type { TeamIssue } from '../issues/types';
+import type { TeamComment, TeamIssue } from '../issues/types';
 import { promptsUnblock } from '../issues/unblock';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { QuickActionsSection } from '../quick-actions/QuickActionsSection';
@@ -55,6 +60,8 @@ import { WAKEUPS_SECTION_ID, WakeupsSection } from '../wakeups/WakeupsSection';
 const DETAIL_MIN_WIDTH = 480;
 /** 任务详情页面窄于它时，头部不再平铺置顶 / 删除（「…」里有） */
 const HEADER_TIGHT_WIDTH = 720;
+/** 标题框的字体、行高；查找时底下垫的镜像要一模一样 */
+const TITLE_CLASS = 'text-xl font-semibold';
 
 /**
  * 「问员工」怎么摆：外层（任务详情 + 对话）放得下「任务详情 480 + 对话 420」就并排停靠，对话最宽到给任务详情留够 480；
@@ -118,6 +125,24 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
     () => new Set(detail.runs.filter((r) => r.status === 'running').map((r) => r.employee_id)),
     [detail.runs],
   );
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const [findRoot, setFindRoot] = useState<HTMLDivElement | null>(null);
+  const find = useIssueFind(findRoot, scroller);
+  useScrollRestore(`issue:${issueId}`, scroller, Boolean(issue) && detail.timelineLoaded);
+  /** 小地图的讨论：和时间线同样合并掉重复的运行报错，按时间排 */
+  const threads = useMemo(() => {
+    const roots: MinimapThread[] = [];
+    const byRoot = new Map<string, MinimapThread>();
+    const comments = mergeRepeatedRunErrors(detail.entries).entries.filter((e) => e.type === 'comment') as TeamComment[];
+    for (const c of comments) {
+      if (c.id !== c.thread_root_id) continue;
+      const th = { root: c, replies: [] };
+      roots.push(th);
+      byRoot.set(c.id, th);
+    }
+    for (const c of comments) if (c.id !== c.thread_root_id) byRoot.get(c.thread_root_id)?.replies.push(c);
+    return roots;
+  }, [detail.entries]);
 
   useEffect(() => {
     if (issue && titleBase.current === null && titleConflict === null) setTitle(issue.title);
@@ -301,6 +326,14 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
       asideMinPage={chatOpen ? Number.POSITIVE_INFINITY : undefined}
       // 对话停靠在右边时窗口按钮在对话栏头上，任务头部不用让位，工具栏多出 144px
       windowInset={!(chatOpen && chatDocked)}
+      asideResizeKey="team.issueAsideWidth"
+      scrollRef={setScroller}
+      overlay={
+        <>
+          <IssueFindBar find={find} />
+          <ThreadMinimap threads={threads} scroller={scroller} />
+        </>
+      }
       actions={
         <>
           <button
@@ -362,76 +395,81 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
         </>
       }
     >
-      <div className="min-h-full">
-        <div className="mx-auto max-w-3xl px-6 py-4">
-          {(working.length > 0 || queued.length > 0) && (
-            <div
-              className="mb-3 flex items-center gap-2 rounded-md bg-[var(--surface-chip)] px-3 py-1.5 text-xs"
-              role="status"
-              data-working={working.length > 0 || undefined}
-            >
-              <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--accent-cta-bg)]" aria-hidden />
-              {working.length > 0
-                ? t('detail.working', { names: [...new Set(working.map((r) => r.employee_name))].join('、') })
-                : t('detail.queued', { names: [...new Set(queued.map((r) => r.employee_name))].join('、') })}
+      <FindQueryProvider find={find}>
+        <div ref={setFindRoot} className="min-h-full">
+          <div className="mx-auto max-w-3xl px-6 py-4">
+            {(working.length > 0 || queued.length > 0) && (
+              <div
+                className="mb-3 flex items-center gap-2 rounded-md bg-[var(--surface-chip)] px-3 py-1.5 text-xs"
+                role="status"
+                data-working={working.length > 0 || undefined}
+              >
+                <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--accent-cta-bg)]" aria-hidden />
+                {working.length > 0
+                  ? t('detail.working', { names: [...new Set(working.map((r) => r.employee_name))].join('、') })
+                  : t('detail.queued', { names: [...new Set(queued.map((r) => r.employee_name))].join('、') })}
+              </div>
+            )}
+            {notice && <p className="mb-2 text-xs text-[var(--error-fg)]">{notice}</p>}
+            {/* 标题随内容自动增高、整段换行（Enter 保存，不插换行）；查找时底下垫一层镜像画高亮 */}
+            <div className="relative">
+              <FindMirror text={title} className={TITLE_CLASS} />
+              <textarea
+                aria-label={t('field.title')}
+                rows={1}
+                className={cn('relative w-full resize-none bg-transparent outline-none [field-sizing:content]', TITLE_CLASS)}
+                value={title}
+                onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))}
+                onFocus={() => {
+                  titleBase.current ??= issue.title;
+                }}
+                onBlur={blurTitle}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    (e.target as HTMLTextAreaElement).blur();
+                  }
+                }}
+              />
             </div>
-          )}
-          {notice && <p className="mb-2 text-xs text-[var(--error-fg)]">{notice}</p>}
-          {/* 标题随内容自动增高、整段换行（Enter 保存，不插换行） */}
-          <textarea
-            aria-label={t('field.title')}
-            rows={1}
-            className="w-full resize-none bg-transparent text-xl font-semibold outline-none [field-sizing:content]"
-            value={title}
-            onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))}
-            onFocus={() => {
-              titleBase.current ??= issue.title;
-            }}
-            onBlur={blurTitle}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                (e.target as HTMLTextAreaElement).blur();
-              }
-            }}
-          />
-          {titleConflict !== null && (
-            <RevisionConflictCompare
-              className="mt-2"
-              field="title"
-              serverValue={issue.title}
-              localValue={titleConflict}
-              onUseServer={() => {
-                titleBase.current = null;
-                setTitleConflict(null);
-                setTitle(issue.title);
-              }}
-              onKeepLocal={() => void saveTitle(titleConflict, issue.title)}
-            />
-          )}
-          <WhenAsideHidden>
-            <PropertyStrip issue={issue} runs={detail.runs} onChange={changeProps} onRunsChanged={detail.loadRuns} />
-          </WhenAsideHidden>
-          <BlockedOnLine issue={issue} />
-          <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
-          <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={setNotice} />
-          <SubIssues issue={issue} data={detail.children} />
-          <section className="mt-8" aria-label={t('detail.activity')}>
-            <h2 className="mb-2 text-sm font-medium">{t('detail.activity')}</h2>
-            <Timeline
-              issue={issue}
-              entries={detail.entries}
-              runs={detail.runs}
-              supplements={detail.supplements}
-              onChanged={detail.loadTimeline}
-            />
-          </section>
-          {/* 评论框吸在中栏底部（照 Multica），长时间线里不用先滚到底再写；垫底色（开壁纸时只留一层顶部渐隐的背后模糊，不带底色，见 globals.css .team-comment-dock），下面滚过的评论不会从框底下露出来 */}
-          <div className="team-comment-dock sticky bottom-0 z-10 pb-4 pt-3">
-            <CommentComposer issue={issue} runs={detail.runs} onSent={detail.loadTimeline} />
+            {titleConflict !== null && (
+              <RevisionConflictCompare
+                className="mt-2"
+                field="title"
+                serverValue={issue.title}
+                localValue={titleConflict}
+                onUseServer={() => {
+                  titleBase.current = null;
+                  setTitleConflict(null);
+                  setTitle(issue.title);
+                }}
+                onKeepLocal={() => void saveTitle(titleConflict, issue.title)}
+              />
+            )}
+            <WhenAsideHidden>
+              <PropertyStrip issue={issue} runs={detail.runs} onChange={changeProps} onRunsChanged={detail.loadRuns} />
+            </WhenAsideHidden>
+            <BlockedOnLine issue={issue} />
+            <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
+            <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={setNotice} />
+            <SubIssues issue={issue} data={detail.children} />
+            <section className="mt-8" aria-label={t('detail.activity')}>
+              <h2 className="mb-2 text-sm font-medium">{t('detail.activity')}</h2>
+              <Timeline
+                issue={issue}
+                entries={detail.entries}
+                runs={detail.runs}
+                supplements={detail.supplements}
+                onChanged={detail.loadTimeline}
+              />
+            </section>
+            {/* 评论框吸在中栏底部（照 Multica），长时间线里不用先滚到底再写；垫底色（开壁纸时只留一层顶部渐隐的背后模糊，不带底色，见 globals.css .team-comment-dock），下面滚过的评论不会从框底下露出来 */}
+            <div className="team-comment-dock sticky bottom-0 z-10 pb-4 pt-3" data-find-ignore>
+              <CommentComposer issue={issue} runs={detail.runs} onSent={detail.loadTimeline} />
+            </div>
           </div>
         </div>
-      </div>
+      </FindQueryProvider>
     </TeamPage>
   );
   // 一直包一层，开关「问员工」时任务页不重挂（滚动位置、正在编辑的描述都留着）；第一个子元素必须是任务页（量宽度用）

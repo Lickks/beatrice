@@ -7,6 +7,7 @@
  * 任务页、我的任务、项目详情、数字员工详情「工作」页签共用（项目详情传 fixed={{ project: [id] }}，员工传 fixed 负责人 / 创建者并且 listOnly；
  * 只有任务页传 savedViews 开视图条）。fixed 里定死的负责人 / 创建者不再出现在筛选里，定死了负责人或创建者也不出「全部 / 成员 / 数字员工」。
  * 显示配置见 issue-views/viewConfig.ts，存 localStorage；选中保存的视图时以视图的配置为准、改了可再保存。
+ * 进任务详情再返回时滚回原来的位置（照 Multica list-view，按视图和显示方式分别记；看板各列自己的竖向滚动不记）。
  */
 import { ChartGantt, ChevronDown, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, SearchX, Table2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -27,6 +28,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { useScrollRestore } from '../components/scrollRestore';
 import { EmptyState } from '../inbox/EmptyState';
 import { BatchToolbar } from '../issue-views/BatchToolbar';
 import { DisplayMenu } from '../issue-views/DisplayMenu';
@@ -319,6 +321,8 @@ export function IssuesView({
     [config, q, working, fixed],
   );
   const { issues, total, loading, refresh, patchLocal } = useIssues(spaceId, effective, { scope });
+  const [body, setBody] = useState<HTMLDivElement | null>(null);
+  useScrollRestore(`issues:${viewKey}:${activeId ?? ''}:${config.mode}`, body, !loading);
   const workingRuns = useWorkingRuns(spaceId);
   const failedRuns = useFailedRuns(spaceId);
 
@@ -696,7 +700,7 @@ export function IssuesView({
       />
       {error && <p className="px-4 py-1 text-xs text-[var(--error-fg)]">{error}</p>}
       {/* 有选中项时底部留出批量操作条的高度，最后一行不被它压住 */}
-      <div className={cn('min-h-0 flex-1 overflow-auto', selected.size > 0 && 'pb-16')} data-testid="issues-body">
+      <div ref={setBody} className={cn('min-h-0 flex-1 overflow-auto', selected.size > 0 && 'pb-16')} data-testid="issues-body">
         {showEmpty ? (
           hasFilters ? (
             <EmptyState
