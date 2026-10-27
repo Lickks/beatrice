@@ -14693,5 +14693,27 @@
     "groupHint": "关闭后，经此组运行的任务使用普通模式，也适用于 Ultrafast。",
     "pending": "部分电脑尚未确认设置。请保持连接，并更新不支持此设置的组内电脑。",
     "saveFailed": "设置可能已保存，但运行中的任务尚未全部确认切换为普通模式。请检查连接后重试。"
+  },
+  "providerAccountUsage": {
+    "openDashboard": "打开 DeepSeek 用量页",
+    "deepSeek": {
+      "balanceLine": "余额 {{total}}（充值 {{toppedUp}} / 赠送 {{granted}}）",
+      "chipBalance": "余额 {{balance}}",
+      "unavailable": "DeepSeek 账户当前不可用于充值消耗，请打开用量页确认账户状态。"
+    },
+    "zhipuCodingPlan": {
+      "usage": "查看智谱套餐用量",
+      "noPlan": "这个 key 没有订阅 GLM Coding Plan（可能是按量付费账户），请在官网确认。"
+    },
+    "error": {
+      "no-credentials": "这个供应商没有可用的 API 密钥，请编辑供应商并补齐密钥。",
+      "auth": "供应商拒绝了这个 API 密钥，请检查或更换密钥后重试。",
+      "rate-limited": "供应商限制了余额查询频率，请稍后重试。",
+      "network": "Cindy 无法连接供应商，请检查网络后重试。",
+      "server": "供应商暂时无法返回余额，请稍后重试。",
+      "invalid-response": "供应商返回了无法识别的余额数据，请稍后重试。",
+      "throttled": "刚刚刷新过余额，请稍后重试。",
+      "unknown": "Cindy 无法加载供应商余额，请稍后重试。"
+    }
   }
 }

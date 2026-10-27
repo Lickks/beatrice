@@ -14700,5 +14700,27 @@
     "groupHint": "關閉後，經此組執行的任務使用普通模式，也適用於 Ultrafast。",
     "pending": "部分電腦尚未確認設定。請保持連線，並更新不支援此設定的組內電腦。",
     "saveFailed": "設定可能已儲存，但執行中的任務尚未全部確認切換為普通模式。請檢查連線後重試。"
+  },
+  "providerAccountUsage": {
+    "openDashboard": "開啟 DeepSeek 用量頁",
+    "deepSeek": {
+      "balanceLine": "餘額 {{total}}（儲值 {{toppedUp}} / 贈送 {{granted}}）",
+      "chipBalance": "餘額 {{balance}}",
+      "unavailable": "DeepSeek 帳戶目前無法用於儲值消耗，請開啟用量頁確認帳戶狀態。"
+    },
+    "zhipuCodingPlan": {
+      "usage": "查看智譜套餐用量",
+      "noPlan": "這把金鑰沒有訂閱 GLM Coding Plan（可能是按用量付費帳戶），請在官網確認。"
+    },
+    "error": {
+      "no-credentials": "這個供應商沒有可用的 API 金鑰，請編輯供應商並補齊金鑰。",
+      "auth": "供應商拒絕了這個 API 金鑰，請檢查或更換金鑰後重試。",
+      "rate-limited": "供應商限制了餘額查詢頻率，請稍後重試。",
+      "network": "Cindy 無法連線供應商，請檢查網路後重試。",
+      "server": "供應商暫時無法回傳餘額，請稍後重試。",
+      "invalid-response": "供應商回傳了無法辨識的餘額資料，請稍後重試。",
+      "throttled": "剛剛重新整理過餘額，請稍後重試。",
+      "unknown": "Cindy 無法載入供應商餘額，請稍後重試。"
+    }
   }
 }

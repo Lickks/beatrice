@@ -14746,5 +14746,27 @@
     "groupHint": "When off, all tasks routed through this group use standard speed, including Ultrafast.",
     "pending": "Some computers have not confirmed the setting. Keep them connected and update group computers that do not support this setting.",
     "saveFailed": "The setting may be saved, but some running tasks have not confirmed standard speed. Check the connection and retry."
+  },
+  "providerAccountUsage": {
+    "openDashboard": "Open DeepSeek usage dashboard",
+    "deepSeek": {
+      "balanceLine": "Balance {{total}} (topped up {{toppedUp}} / granted {{granted}})",
+      "chipBalance": "Balance {{balance}}",
+      "unavailable": "This DeepSeek account is currently not available for spending. Open the usage dashboard to check the account."
+    },
+    "zhipuCodingPlan": {
+      "usage": "View Zhipu plan usage",
+      "noPlan": "This key has no GLM Coding Plan subscription (likely a pay-as-you-go account). Check the website."
+    },
+    "error": {
+      "no-credentials": "No API key is available for this provider. Edit the provider and add the key.",
+      "auth": "The provider rejected this API key. Check or replace the key, then retry.",
+      "rate-limited": "The provider is limiting balance queries. Retry later.",
+      "network": "Cindy cannot reach the provider. Check the network and retry.",
+      "server": "The provider cannot return the balance right now. Retry later.",
+      "invalid-response": "The provider returned unreadable balance data. Retry later.",
+      "throttled": "The balance was just refreshed. Retry a bit later.",
+      "unknown": "Cindy cannot load the provider balance. Retry later."
+    }
   }
 }

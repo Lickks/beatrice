@@ -332,6 +332,7 @@ function toMainLookupHref(href: string, workingDir: string): string {
 export async function resolveLocalPathSmart(
   href: string,
   workingDir: string,
+  options: { refresh?: boolean } = {},
 ): Promise<SmartResolveResult> {
   const fallback = resolveLocalPath(href, workingDir);
   const lookupHref = toMainLookupHref(href, workingDir);
@@ -342,7 +343,7 @@ export async function resolveLocalPathSmart(
     return { status: 'none', fallbackAbsPath: fallback };
   }
   try {
-    const r = await api.resolvePath({ href: lookupHref, workingDir });
+    const r = await api.resolvePath({ href: lookupHref, workingDir, ...(options.refresh ? { refresh: true } : {}) });
     if (r.status === 'unique' && r.candidates[0]) {
       return { status: 'unique', absPath: r.candidates[0], ...(r.kind ? { kind: r.kind } : {}) };
     }
