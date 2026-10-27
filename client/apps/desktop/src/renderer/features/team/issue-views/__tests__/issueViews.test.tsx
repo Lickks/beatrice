@@ -11,7 +11,7 @@ const { post, get, patch, confirm } = vi.hoisted(() => ({
   confirm: vi.fn(),
 }));
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }), initReactI18next: { type: '3rdParty', init: () => {} } }));
 vi.mock('../../api', async (orig) => ({
   ...((await orig()) as object),
   teamApi: { post, get, patch, del: vi.fn() },

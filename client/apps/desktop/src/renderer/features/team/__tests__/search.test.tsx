@@ -9,6 +9,7 @@ const auth = vi.hoisted(() => ({ user: { id: 'awb:alice' } as { id: string } | n
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
+  initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 vi.mock('react-router-dom', async (orig) => ({ ...(await orig<typeof import('react-router-dom')>()), useNavigate: () => nav }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
