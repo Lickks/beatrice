@@ -6,6 +6,7 @@
 // D-381 「问员工」宽视口停靠两栏（属性栏收进「属性」）、窄视口浮成抽屉；D-382 从任务发起的对话标题是「编号 任务标题」；
 // D-383 对话页没选对话时直接是新对话页。
 // D-391 模型类失败的卡片主按钮「换模型分组」；D-392 回复中列表行保留预览、运行行转圈计秒；D-393 「问员工」任务 chip 只写编号、停靠和抽屉同一种底色。
+// D-752 回复下面的「后续提问」胶囊（点了发整句、重新生成）；D-753 对话列表顶部的常用员工（点头像开新对话、「+」添加、右键移出）。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -616,4 +617,54 @@ test(acc.case('D-393', '对话：「问员工」任务 chip 只写编号、悬�
     assert.deepEqual(await look(), docked, '抽屉和停靠的面板底色 / 分隔线不一样');
     await press(dock().getByRole('button', { name: '关闭', exact: true }));
   });
+});
+
+test(acc.case('D-752', '对话：回复下面出「后续提问」胶囊，悬停是整句，点了以我的名义发出去；↻ 重新生成'), weekly, async () => {
+  const { space, emp } = await spaceWithEmployee();
+  await startChat(space, emp);
+  await sendText('我想给一个 Python 项目加单元测试，用两三句话告诉我可以先从哪几步做起。');
+  const chat = await until(async () => (await chatsOf(space))[0], '发送后服务端没有建出对话');
+  const reply = page.locator('[data-role="assistant"]').first();
+  await reply.waitFor({ timeout: 300_000 });
+  const row = reply.locator('[data-chat-quick-actions]');
+  await row.getByText('后续提问', { exact: true }).waitFor({ timeout: 120_000 });
+  const pills = row.locator('[data-chat-quick-action]');
+  await until(async () => (await pills.count()) >= 1, '回复下面没有出后续提问胶囊', 120_000);
+  assert.ok((await pills.count()) <= 3, '后续提问胶囊多于 3 个');
+  const first = pills.first();
+  const prompt = await first.getAttribute('title');
+  assert.ok(prompt && prompt.trim(), '胶囊悬停提示不是要发出去的整句话');
+
+  await press(row.getByRole('button', { name: '重新生成建议', exact: true }));
+  await until(async () => (await pills.count()) >= 1 && (await row.locator('.animate-spin').count()) === 0,
+    '重新生成后胶囊没回来', 120_000);
+
+  const before = (await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`)).messages.length;
+  const sent = await row.locator('[data-chat-quick-action]').first().getAttribute('title');
+  await press(row.locator('[data-chat-quick-action]').first());
+  await until(async () => {
+    const list = (await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`)).messages;
+    return list.length > before && list.some((m) => m.role === 'user' && m.content === sent);
+  }, '点胶囊没有把它的整句话作为我的消息发出去', 30_000);
+});
+
+test(acc.case('D-753', '对话：列表顶部常用员工，「+」添加，点头像开新对话，右键「移出常用」'), async () => {
+  const { space, a, b } = await spaceWithTwoEmployees();
+  await go(page, `#/team/${space.id}/chat`);
+  const bar = page.locator('[data-chat-quick-bar]');
+  await press(bar.getByRole('button', { name: '添加常用数字员工', exact: true }));
+  await press(page.getByRole('listbox', { name: '添加常用数字员工' }).getByRole('option', { name: b.name }));
+  await bar.getByRole('button', { name: b.name, exact: true }).waitFor();
+  const pinned = await api('GET', `/team/v1/spaces/${space.id}/chat-pinned-employees`);
+  assert.deepEqual(pinned.map((p) => p.employee_id), [b.id], '服务端常用员工不是刚加的那个');
+
+  await press(bar.getByRole('button', { name: b.name, exact: true }));
+  await until(async () => page.url().includes(`employee=${b.id}`), '点常用员工头像没有开和他的新对话');
+  assert.equal((await page.locator('[data-chat-identity]').first().innerText()).trim(), b.name, '新对话的员工不是点的那个');
+  assert.equal(await bar.getByRole('button', { name: a.name, exact: true }).count(), 0, '没加的员工也出现在常用里');
+
+  await bar.getByRole('button', { name: b.name, exact: true }).click({ button: 'right' });
+  await press(page.getByRole('menuitem', { name: '移出常用', exact: true }));
+  await until(async () => (await bar.getByRole('button', { name: b.name, exact: true }).count()) === 0, '移出常用后头像还在');
+  assert.deepEqual(await api('GET', `/team/v1/spaces/${space.id}/chat-pinned-employees`), [], '服务端还留着常用员工');
 });

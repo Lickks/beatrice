@@ -1,4 +1,4 @@
-"""Team · 对话：W-58 ~ W-60。只经控制面 /team/v1 对外接口；W-60 等数字员工在节点上真跑完（[双]）。"""
+"""Team · 对话：W-58 ~ W-60、W-401、W-402。只经控制面 /team/v1 对外接口；W-60、W-401 等数字员工在节点上真跑完（[双]）。"""
 
 from __future__ import annotations
 
@@ -146,3 +146,70 @@ def test_reply_resume_and_history_tool(cp: Cp, me: Node, engine: str) -> None:
         runs = [m["run_id"] for m in messages(me, cid) if m["role"] == "assistant"]
         for run_id in runs:
             assert must(team("GET", f"/runs/{run_id}", me), "读运行")["status"] in TERMINAL
+
+
+def wait_quick_actions(node: Node, chat_id: str, message_id: str, after: int, timeout: float = 120) -> dict[str, Any]:
+    """等这条回复的 chat:quick_actions 推送（after 之后的）。"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for e in events_after(node, after):
+            if e["type"] == "chat:quick_actions" and e["payload"].get("message_id") == message_id:
+                return e["payload"]
+        time.sleep(3)
+    raise AssertionError(f"{timeout:.0f}s 内没等到回复 {message_id} 的追问建议推送")
+
+
+@pytest.mark.case("W-401")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_quick_actions_after_reply(cp: Cp, me: Node, engine: str) -> None:
+    with team_space(cp, me, engine) as (sid, emp):
+        cid = new_chat(me, sid, emp)["id"]
+        seq = head(me)
+        send(me, cid, "我想给一个 Python 项目加单元测试，用一两句话告诉我可以先从哪几步做起。")
+        reply = wait_reply(me, cid, 1)
+        assert not reply["failure_reason"], reply
+        done = [e["payload"] for e in events_after(me, seq)
+                if e["type"] == "chat:done" and e["payload"].get("run_id") == reply["run_id"]]
+        assert done and done[-1]["quick_actions_pending"] is True, done
+        pushed = wait_quick_actions(me, cid, reply["id"], seq)
+        actions = pushed["quick_actions"]
+        assert 1 <= len(actions) <= 3 and pushed["failed"] is False, pushed
+        assert all(a["label"].strip() and a["prompt"].strip() for a in actions), actions
+        assert sum(1 for a in actions if a["primary"]) == 1, actions
+        # 存在这条回复上，重开对话还在
+        assert messages(me, cid)[-1]["quick_actions"] == actions
+        # 重新生成：只能对最后一条回复，结果再推一次
+        assert team("POST", f"/chats/{cid}/quick-actions/regenerate", me, {"message_id": "nope"}).status == 409
+        seq = head(me)
+        r = team("POST", f"/chats/{cid}/quick-actions/regenerate", me, {"message_id": reply["id"]})
+        assert r.status == 202, f"{r.status} {r.body!r:.300}"
+        again = wait_quick_actions(me, cid, reply["id"], seq)
+        assert again["failed"] is False and 1 <= len(again["quick_actions"]) <= 3, again
+
+
+@pytest.mark.case("W-402")
+def test_pinned_employees(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space")
+        mine = new_employee(me, sid, made, access="private")
+        add_member(me, sid, acct.user_id)
+        base = f"/spaces/{sid}/chat-pinned-employees"
+        assert must(team("GET", base, me), "列常用员工") == []
+        must(team("POST", base, me, {"employee_id": emp["id"]}), "置顶")
+        must(team("POST", base, me, {"employee_id": mine["id"]}), "置顶")
+        must(team("POST", base, me, {"employee_id": emp["id"]}), "重复置顶")
+        assert [p["employee_id"] for p in must(team("GET", base, me), "列常用员工")] == [emp["id"], mine["id"]]
+        # 每人一组：临时号的是空的，也置顶不了调不动的「仅自己」员工
+        assert must(team("GET", base, other), "临时号列常用员工") == []
+        assert team("POST", base, other, {"employee_id": mine["id"]}).status == 404
+        must(team("POST", base, other, {"employee_id": emp["id"]}), "临时号置顶")
+        assert [p["employee_id"] for p in must(team("GET", base, other), "临时号列常用员工")] == [emp["id"]]
+        # 改成「仅自己」后，临时号的列表里不再出现；取消置顶
+        must(team("PATCH", f"/employees/{emp['id']}", me, {"access": "private"}), "改 Access")
+        assert must(team("GET", base, other), "临时号列常用员工") == []
+        must(team("DELETE", f"{base}/{mine['id']}", me), "取消置顶")
+        assert [p["employee_id"] for p in must(team("GET", base, me), "列常用员工")] == [emp["id"]]
