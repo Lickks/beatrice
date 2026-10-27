@@ -14,6 +14,7 @@ import {
   ListPlus,
   Settings2,
   Tags,
+  UserRound,
   Users,
   Workflow,
   Zap,
@@ -33,6 +34,7 @@ import { GeneralSettings } from './settings/GeneralSettings';
 import { LabelsSettings } from './settings/LabelsSettings';
 import { MembersSettings } from './settings/MembersSettings';
 import { NotificationsSettings } from './settings/NotificationsSettings';
+import { ProfileSettings } from './settings/ProfileSettings';
 import { PropertiesSettings } from './settings/PropertiesSettings';
 import { QuickActionsSettings } from './settings/QuickActionsSettings';
 import { TemplatesSettings } from './settings/TemplatesSettings';
@@ -65,7 +67,13 @@ export const SETTINGS_GROUPS: { id: string; tabs: SettingsTab[] }[] = [
       { id: 'quick-actions', icon: Zap, Component: QuickActionsSettings },
     ],
   },
-  { id: 'personal', tabs: [{ id: 'notifications', icon: Bell, Component: NotificationsSettings }] },
+  {
+    id: 'personal',
+    tabs: [
+      { id: 'profile', icon: UserRound, Component: ProfileSettings },
+      { id: 'notifications', icon: Bell, Component: NotificationsSettings },
+    ],
+  },
   { id: 'connections', tabs: [{ id: 'code', icon: FolderGit2, Component: CodeSettings }] },
 ];
 

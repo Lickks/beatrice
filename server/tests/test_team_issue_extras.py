@@ -55,8 +55,25 @@ class Env:
 
 def test_me() -> None:
     e = Env()
-    assert e.ok("GET", "/me", e.bob) == {"id": e.bob["id"], "username": "bob", "display_name": "Bob"}
+    assert e.ok("GET", "/me", e.bob) == {"id": e.bob["id"], "username": "bob", "display_name": "Bob",
+                                         "profile_description": "", "timezone": ""}
     assert e.h.client.get("/team/v1/me").status_code == 401
+
+
+def test_me_profile_patch_only_touches_given_keys_and_validates() -> None:
+    e = Env()
+    got = e.ok("PATCH", "/me", e.bob, json={"profile_description": "  Backend engineer (Go).  "})
+    assert got["profile_description"] == "Backend engineer (Go)." and got["timezone"] == ""
+    got = e.ok("PATCH", "/me", e.bob, json={"timezone": "Asia/Tokyo"})
+    assert got["profile_description"] == "Backend engineer (Go)." and got["timezone"] == "Asia/Tokyo"
+    assert e.ok("GET", "/me", e.bob)["timezone"] == "Asia/Tokyo"
+    assert e.ok("GET", "/me", e.alice)["profile_description"] == ""  # 按人存
+    assert e.ok("PATCH", "/me", e.bob, json={"timezone": ""})["timezone"] == ""  # 回到跟随系统
+    r = e.req("PATCH", "/me", e.bob, json={"timezone": "Mars/Olympus"})
+    assert r.status_code == 400 and r.json()["code"] == "team_invalid_timezone"
+    r = e.req("PATCH", "/me", e.bob, json={"profile_description": "x" * 2001})
+    assert r.status_code == 400 and r.json()["code"] == "team_profile_too_long"
+    assert e.ok("PATCH", "/me", e.bob, json={"profile_description": "x" * 2000})["profile_description"] == "x" * 2000
 
 
 def test_duplicate_mark_unmark_and_rules() -> None:

@@ -204,5 +204,16 @@
     "deleted": "已刪除屬性",
     "deleteConfirmTitle": "刪除屬性？",
     "deleteConfirmDesc": "「{{name}}」將被永久刪除，任務詳情、篩選和欄位設定中都不再顯示。此操作無法復原。"
+  },
+  "profile": {
+    "about": "關於你",
+    "aboutHint": "你名下的數位員工每次執行都會帶上這段介紹。",
+    "aboutPlaceholder": "例如：後端工程師（Go + Postgres）。喜歡簡潔的 PR，改動同時附上測試。",
+    "tooLong": "資料過長（最多 {{max}} 字元，目前 {{count}}）。",
+    "timezone": "時區",
+    "timezoneHint": "用於 Team 裡的喚醒時間、用量按天統計，以及新建自動化和喚醒的預設時區。",
+    "timezoneSystem": "跟隨系統（{{city}}）",
+    "saved": "已儲存",
+    "failed": "儲存失敗，請重試。"
   }
 }

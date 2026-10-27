@@ -204,5 +204,16 @@
     "deleted": "Property deleted",
     "deleteConfirmTitle": "Delete property?",
     "deleteConfirmDesc": "\"{{name}}\" will be permanently deleted and no longer shown in issue details, filters or columns. This can't be undone."
+  },
+  "profile": {
+    "about": "About you",
+    "aboutHint": "Included in every run of the digital employees you own.",
+    "aboutPlaceholder": "e.g. Backend engineer (Go + Postgres). Prefer terse PRs and tests alongside the change.",
+    "tooLong": "Profile is too long (max {{max}} characters; currently {{count}}).",
+    "timezone": "Time zone",
+    "timezoneHint": "Used for wakeup times and daily usage in Team, and as the default time zone for new autopilots and wakeups.",
+    "timezoneSystem": "System ({{city}})",
+    "saved": "Saved",
+    "failed": "Failed to save. Please try again."
   }
 }

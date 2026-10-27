@@ -1064,6 +1064,20 @@ class TeamNotificationPreference(ControlBase):
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamUserProfile(ControlBase):
+    """个人资料（照 Multica user.profile_description / timezone）：按人存，所有团队空间共用。"""
+
+    __tablename__ = "team_user_profiles"
+    __table_args__ = {**_TABLE_ARGS}
+
+    user_id: Mapped[str] = _id(primary=True)
+    #: 「关于你」，每次为他工作的数字员工运行时带上（prompts ``## Requesting User``）
+    profile_description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: IANA 时区；空 = 跟随系统
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 # ---------------------------------------------------------------------------
 # 22. Git 代码托管（GitLab）
 # ---------------------------------------------------------------------------

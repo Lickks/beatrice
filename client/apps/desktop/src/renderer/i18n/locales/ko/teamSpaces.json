@@ -204,5 +204,16 @@
     "deleted": "속성을 삭제했습니다",
     "deleteConfirmTitle": "속성을 삭제할까요?",
     "deleteConfirmDesc": "\"{{name}}\"이(가) 영구 삭제되어 이슈 상세, 필터, 열 설정에 더 이상 표시되지 않습니다. 되돌릴 수 없습니다."
+  },
+  "profile": {
+    "about": "내 소개",
+    "aboutHint": "내가 소유한 디지털 직원이 실행할 때마다 전달됩니다.",
+    "aboutPlaceholder": "예: Go와 Postgres를 쓰는 백엔드 엔지니어. 간결한 PR과 변경사항에 맞춘 테스트를 선호합니다.",
+    "tooLong": "프로필이 너무 깁니다(최대 {{max}}자, 현재 {{count}}자).",
+    "timezone": "시간대",
+    "timezoneHint": "Team의 웨이크업 시간과 일별 사용량, 새 오토파일럿과 웨이크업의 기본 시간대에 사용됩니다.",
+    "timezoneSystem": "시스템 따름({{city}})",
+    "saved": "저장됨",
+    "failed": "저장하지 못했습니다. 다시 시도하세요."
   }
 }

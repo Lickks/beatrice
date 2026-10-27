@@ -6,6 +6,7 @@ import type { TFunction } from 'i18next';
 import { useEffect, useState } from 'react';
 
 import { decodeTeamError } from '../api';
+import { preferredTimezone } from '../timezone';
 
 export type AutopilotStatus = 'active' | 'paused' | 'archived';
 export type ExecutionMode = 'create_issue' | 'run_only';
@@ -185,7 +186,9 @@ export const COMMON_TIMEZONES = [
   'Asia/Seoul',
 ];
 
+/** 新建自动化的默认时区：「设置 → 个人资料」里选的，没选用系统时区 */
 export function localTimezone(): string {
+  if (preferredTimezone()) return preferredTimezone();
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_TIMEZONE;
     return SHANGHAI_ALIASES.has(tz) ? DEFAULT_TIMEZONE : tz;

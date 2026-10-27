@@ -7,6 +7,7 @@ import type { TFunction } from 'i18next';
 import { formatCompactTokens, formatUsd } from '@/lib/usageFormat';
 
 import type { TeamRun } from '../issues/types';
+import { teamTimezone } from '../timezone';
 
 export const RESTRICTED = '__restricted__';
 export const TIME_RANGES = [1, 7, 30, 90, 180] as const;
@@ -104,13 +105,8 @@ export interface EmployeeUsageDetail {
   daily: DailyUsage[];
 }
 
-export function viewerTz(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  } catch {
-    return 'UTC';
-  }
-}
+/** 按哪个时区分天（照 Multica useViewingTimezone）：个人资料里选的，没选用系统时区 */
+export const viewerTz = teamTimezone;
 
 export const totalTokens = (u: Pick<UsageTotals, 'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cache_creation_tokens'>) =>
   u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_creation_tokens;
@@ -138,13 +134,11 @@ export function sumTotals(rows: UsageTotals[]): UsageTotals {
   return out;
 }
 
-/** 今天往前 days 天的日期键（查看者本地时区，升序），补齐没数据的日子。 */
+/** 今天往前 days 天的日期键（按 viewerTz 分天，升序），补齐没数据的日子。 */
 export function dayKeys(days: number, today = new Date()): string[] {
+  const [y, m, d] = today.toLocaleDateString('en-CA', { timeZone: viewerTz() }).split('-').map(Number);
   const keys: string[] = [];
-  for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
-    keys.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
-  }
+  for (let i = days - 1; i >= 0; i--) keys.push(new Date(Date.UTC(y, m - 1, d - i)).toISOString().slice(0, 10));
   return keys;
 }
 

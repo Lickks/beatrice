@@ -10,6 +10,7 @@ vi.mock('../pages/settings/GeneralSettings', () => ({ GeneralSettings: () => nul
 vi.mock('../pages/settings/LabelsSettings', () => ({ LabelsSettings: () => null }));
 vi.mock('../pages/settings/MembersSettings', () => ({ MembersSettings: () => null }));
 vi.mock('../pages/settings/NotificationsSettings', () => ({ NotificationsSettings: () => null }));
+vi.mock('../pages/settings/ProfileSettings', () => ({ ProfileSettings: () => null }));
 vi.mock('../pages/settings/PropertiesSettings', () => ({ PropertiesSettings: () => null }));
 vi.mock('../pages/settings/QuickActionsSettings', () => ({ QuickActionsSettings: () => null }));
 vi.mock('../pages/settings/TemplatesSettings', () => ({ TemplatesSettings: () => null }));

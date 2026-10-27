@@ -14,6 +14,7 @@ import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
 import { useIssueCatalog } from '../issues/catalog';
+import { teamTimezone } from '../timezone';
 import {
   buildWakeupInput,
   emptyDraft,
@@ -50,7 +51,7 @@ export function WakeupCreate({
 }) {
   const { t } = useTranslation('teamWakeups');
   const catalog = useIssueCatalog();
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const timezone = teamTimezone();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<WakeupDraft>(() => emptyDraft(defaultEmployeeId, timezone));
   const [busy, setBusy] = useState(false);

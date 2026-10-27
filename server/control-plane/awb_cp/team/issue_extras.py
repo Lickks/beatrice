@@ -3,7 +3,8 @@
 - ``GET    /team/v1/issues/{id}/duplicates``             → ``{duplicate_of, duplicates}``（照 Multica ListIssueDuplicates）
 - ``GET    /team/v1/issues/{id}/deliverables``           → ``{files:[{key, latest, versions}], branches:[...]}``
 - ``GET    /team/v1/spaces/{id}/search?q=&limit=``       → ``{issues, projects}``（见 :func:`search`）
-- ``GET    /team/v1/me``                                 → ``{id, username, display_name}``
+- ``GET    /team/v1/me``                                 → ``{id, username, display_name, profile_description, timezone}``
+- ``PATCH  /team/v1/me``                                 ← ``{profile_description?, timezone?}``（个人资料，照 Multica PATCH /api/me）
 """
 
 from __future__ import annotations
@@ -12,12 +13,13 @@ import re
 from collections import defaultdict
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Body, Depends, Request
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
-from awb_cp.team.core import TeamContext, TeamError, ok, require_member, user_dependency
+from awb_cp.team.core import TeamContext, TeamError, iso, ok, require_member, user_dependency
+from awb_cp.team.cron import CronError, zone
 from awb_cp.team.issues import (
     attachment_view,
     issue_view,
@@ -173,6 +175,32 @@ def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT) -
 
 
 # ---------------------------------------------------------------------------
+# 个人资料
+# ---------------------------------------------------------------------------
+
+#: 照 Multica MaxProfileDescriptionLen（按字符数）
+MAX_PROFILE_DESCRIPTION = 2000
+
+
+def validate_profile(body: dict[str, Any]) -> dict[str, str]:
+    patch: dict[str, str] = {}
+    if "profile_description" in body:
+        desc = str(body.get("profile_description") or "").strip()
+        if len(desc) > MAX_PROFILE_DESCRIPTION:
+            raise TeamError(f"profile_description exceeds {MAX_PROFILE_DESCRIPTION} characters", "team_profile_too_long")
+        patch["profile_description"] = desc
+    if "timezone" in body:
+        tz = str(body.get("timezone") or "").strip()
+        if tz:
+            try:
+                zone(tz)
+            except CronError as error:
+                raise TeamError("invalid timezone", "team_invalid_timezone") from error
+        patch["timezone"] = tz
+    return patch
+
+
+# ---------------------------------------------------------------------------
 # 路由
 # ---------------------------------------------------------------------------
 
@@ -180,10 +208,32 @@ def search(session: Session, space_id: str, q: str, limit: int = SEARCH_LIMIT) -
 def register(router: APIRouter, ctx: TeamContext) -> None:
     current_user = user_dependency(ctx)
 
+    def me_view(session: Session, user: dict) -> dict[str, Any]:
+        profile = session.get(tm.TeamUserProfile, user["id"])
+        return {"id": user["id"], "username": user["username"],
+                "display_name": user.get("display_name") or user["username"],
+                "profile_description": profile.profile_description if profile else "",
+                "timezone": profile.timezone if profile else ""}
+
     @router.get("/v1/me")
     def me(user: dict = Depends(current_user)):
-        return ok({"id": user["id"], "username": user["username"],
-                   "display_name": user.get("display_name") or user["username"]})
+        with ctx.session() as session:
+            return ok(me_view(session, user))
+
+    @router.patch("/v1/me")
+    def update_me(body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
+        """照 Multica PATCH /api/me：只改传来的键；timezone 传空串 = 跟随系统。"""
+        patch = validate_profile(body)
+        with ctx.session() as session:
+            profile = session.get(tm.TeamUserProfile, user["id"])
+            if profile is None:
+                profile = tm.TeamUserProfile(user_id=user["id"], profile_description="", timezone="")
+                session.add(profile)
+            for key, value in patch.items():
+                setattr(profile, key, value)
+            profile.updated_at = iso()
+            session.flush()
+            return ok(me_view(session, user))
 
     @router.get("/v1/issues/{issue_id}/duplicates")
     def list_duplicates(issue_id: str, user: dict = Depends(current_user)):

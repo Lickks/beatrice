@@ -204,5 +204,16 @@
     "deleted": "プロパティを削除しました",
     "deleteConfirmTitle": "プロパティを削除しますか？",
     "deleteConfirmDesc": "「{{name}}」は完全に削除され、Issue の詳細、フィルター、列設定に表示されなくなります。元に戻せません。"
+  },
+  "profile": {
+    "about": "自己紹介",
+    "aboutHint": "あなたが所有するデジタル社員の実行に毎回共有されます。",
+    "aboutPlaceholder": "例: Go と Postgres を使うバックエンドエンジニア。簡潔な PR と変更に合わせたテストを好みます。",
+    "tooLong": "プロフィールが長すぎます（最大 {{max}} 文字、現在 {{count}} 文字）。",
+    "timezone": "タイムゾーン",
+    "timezoneHint": "Team のウェイクアップ時刻と日別使用量、新しいオートパイロットとウェイクアップの既定タイムゾーンに使います。",
+    "timezoneSystem": "システムに従う（{{city}}）",
+    "saved": "保存済み",
+    "failed": "保存できませんでした。もう一度お試しください。"
   }
 }
