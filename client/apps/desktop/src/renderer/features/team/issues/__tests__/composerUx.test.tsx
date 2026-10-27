@@ -86,7 +86,7 @@ describe('project mentions', () => {
     post.mockResolvedValue({ employees: [], blocked: [] });
     get.mockResolvedValue({ issues: [] });
     render(<CommentComposer issue={ISSUE} runs={[]} />);
-    const box = typeInto('comment.placeholder', 'see @apo');
+    const box = typeInto('comment.placeholder|Enter', 'see @apo');
     fireEvent.mouseDown(await screen.findByRole('option', { name: /Apollo/ }));
     await waitFor(() => expect(box.querySelector('[data-mention="project"]')).toBeTruthy());
   });
@@ -96,7 +96,7 @@ describe('running employee: steer / after this turn / stop and start over', () =
   it('stops the run first, then sends without steering, when "stop and start over" is ticked', async () => {
     post.mockImplementation(async (path: string) => (path.endsWith('/trigger-preview') ? PREVIEW : { id: 'c1' }));
     render(<CommentComposer issue={ISSUE} runs={[run({})]} />);
-    typeInto('comment.placeholder', 'actually do Y');
+    typeInto('comment.placeholder|Enter', 'actually do Y');
     fireEvent.click(await screen.findByLabelText('steer.restartOption|Eve', {}, { timeout: 2000 }));
     expect((screen.getByLabelText('steer.option|Eve') as HTMLInputElement).checked).toBe(false);
     await act(async () => {
@@ -114,7 +114,7 @@ describe('running employee: steer / after this turn / stop and start over', () =
       return { id: 'c1' };
     });
     render(<CommentComposer issue={ISSUE} runs={[run({ status: 'dispatched' })]} />);
-    typeInto('comment.placeholder', 'redo');
+    typeInto('comment.placeholder|Enter', 'redo');
     // 刚领走还没跑起来：不能织进，只能停止重来或等这一轮
     fireEvent.click(await screen.findByLabelText('steer.restartOption|Eve', {}, { timeout: 2000 }));
     expect(screen.queryByLabelText('steer.option|Eve')).toBeNull();
@@ -129,7 +129,7 @@ describe('running employee: steer / after this turn / stop and start over', () =
     setComposerPrefs({ runningReply: 'after_run' });
     post.mockImplementation(async (path: string) => (path.endsWith('/trigger-preview') ? PREVIEW : { id: 'c1' }));
     render(<CommentComposer issue={ISSUE} runs={[run({})]} />);
-    typeInto('comment.placeholder', 'later is fine');
+    typeInto('comment.placeholder|Enter', 'later is fine');
     const steer = (await screen.findByLabelText('steer.option|Eve', {}, { timeout: 2000 })) as HTMLInputElement;
     expect(steer.checked).toBe(false);
     expect(screen.getByText('steer.afterRunHint|Eve')).toBeTruthy();
@@ -207,8 +207,8 @@ describe('issue identifiers turn into chips as you type', () => {
       path.startsWith('/team/v1/spaces/s1/issues?q=ACM-5') ? { issues: [{ id: 'i5', identifier: 'ACM-5' }] } : null,
     );
     render(<CommentComposer issue={ISSUE} runs={[]} />);
-    const box = typeInto('comment.placeholder', 'see ACM-5 ');
-    typeInto('comment.placeholder', 'and OTHER-2 ');
+    const box = typeInto('comment.placeholder|Enter', 'see ACM-5 ');
+    typeInto('comment.placeholder|Enter', 'and OTHER-2 ');
     await waitFor(() => expect(box.querySelector('[data-mention="issue"]')).toBeTruthy());
     // 别的前缀不查
     expect(get.mock.calls.some(([p]) => String(p).includes('OTHER-2'))).toBe(false);
