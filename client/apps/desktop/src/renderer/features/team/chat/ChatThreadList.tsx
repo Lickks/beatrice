@@ -162,7 +162,7 @@ export function ChatThreadList({
         className={cn(
           'group relative flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2',
           chat.id === activeId
-            ? 'bg-[var(--surface-chip)] shadow-[inset_0_0_0_1px_var(--border-default)] before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-[var(--accent-cta-bg)]'
+            ? 'bg-[var(--surface-chip)] shadow-[inset_0_0_0_1px_var(--border-default)]'
             : 'hover:bg-[var(--surface-hover)] has-[[aria-expanded=true]]:bg-[var(--surface-hover)]',
         )}
         onClick={() => onSelect(chat)}

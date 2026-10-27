@@ -972,7 +972,7 @@ function IssueCard({
         'flex w-full flex-col gap-1.5 rounded-md border border-[var(--border-default)] p-2.5 text-left text-sm transition-colors duration-700',
         // 悬停底色用不透明的混色：--surface-hover 是半透明的，深色下盖在卡片上会透出列底和壁纸，看着像换了一张浅色卡
         selected ? SELECTED : 'bg-[var(--surface-elevated)] hover:bg-[color-mix(in_srgb,var(--text-primary)_6%,var(--surface-elevated))]',
-        failed && 'border-l-2 border-l-[var(--error-fg)]',
+        failed && 'border-[color-mix(in_srgb,var(--error-fg)_40%,transparent)]',
         highlight && HIGHLIGHT,
         dragging && 'opacity-40',
       )}
