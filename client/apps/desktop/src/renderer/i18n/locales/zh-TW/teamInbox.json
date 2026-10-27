@@ -51,7 +51,8 @@
   "detail": {
     "select_prompt": "選擇一條通知查看詳情",
     "open_issue": "在任務頁打開",
-    "open_goal": "在目標頁開啟"
+    "open_goal": "在目標頁開啟",
+    "retry_with_context": "保留上下文重試"
   },
   "types": {
     "issue_assigned": "已分配",
@@ -122,7 +123,9 @@
     "archive_all_failed": "歸檔全部失敗",
     "archive_all_read_failed": "歸檔已讀失敗",
     "archive_completed_failed": "歸檔已完成失敗",
-    "archived_load_failed": "無法載入已歸檔通知"
+    "archived_load_failed": "無法載入已歸檔通知",
+    "source_context_retry_failed": "無法用原本的上下文重試",
+    "source_context_retry_unavailable": "這份上下文已經不能重試了，請回到來源評論重新發起。"
   },
   "subscribe": {
     "subscribe": "訂閱",
@@ -175,7 +178,8 @@
   },
   "toast": {
     "archived": "已歸檔，可在「已歸檔」中恢復",
-    "undo": "復原"
+    "undo": "復原",
+    "source_context_retry_started": "已用原本的上下文開始重試"
   },
   "failure": {
     "model_api": "模型服務出錯",

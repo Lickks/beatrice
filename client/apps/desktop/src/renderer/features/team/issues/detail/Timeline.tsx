@@ -6,6 +6,7 @@
  * 工作流交接和同一次写入里的改状态 / 改负责人合成一句「状态改为 X，交给 Y」。
  * 内容相同的「运行报错」（同一个失败重试几次各留一条）只留最新那条、标「×N」，报错原文默认收在「查看日志」里。
  * 评论文字可选中批注（comments/useCommentAnnotations），批注进这条讨论的回复草稿。
+ * 评论菜单有「从这条评论创建子任务」；从通知 / 来源快照定位到某条评论时展开它所在的折叠、高亮它（commentFocus）。
  * 时间线一次全取（照 Multica 不分页）。
  * 任务内查找（IssueFind）开着时，收起的长评论、已解决讨论里的回复、折起来的动态、运行报错原文里有查找词的跟着展开。
  */
@@ -23,7 +24,7 @@ import {
   Star,
   Tag,
 } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -50,6 +51,7 @@ import { displayMentions, TeamMarkdown } from '../mentions';
 import { ActorAvatar, useStatusLabel } from '../pickers';
 import type { ActivityEntry, TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
 import { CommentComposer } from './CommentComposer';
+import { useCommentFocus } from './commentFocus';
 import { useFindHit } from './IssueFind';
 import { EmojiPicker, Reactions } from './Reactions';
 
@@ -497,6 +499,12 @@ function CommentCard({
   const open = expanded || found;
   const showLog = logShown || found;
   const ctx = useContextMenu();
+  const focus = useCommentFocus();
+  useEffect(() => {
+    if (focus.target === comment.id) setOpen(true);
+  }, [focus.target, comment.id]);
+  const highlight = focus.highlighted === comment.id && 'rounded-md bg-[color-mix(in_srgb,var(--accent-cta-bg)_10%,transparent)]';
+  const subIssue = focus.onCreateSubIssue && kind === 'comment' ? focus.onCreateSubIssue : undefined;
   const me = catalog.me;
   const isMine = comment.author_type === 'member' && comment.author_id === me?.user_id;
   const isAdmin = me?.role === 'owner' || me?.role === 'admin';
@@ -525,7 +533,7 @@ function CommentCard({
         : teamApi.post(`/team/v1/comments/${comment.id}/reactions`, { emoji }),
     );
 
-  const hasMenu = isRoot || !isConclusion || canEdit || canDelete;
+  const hasMenu = isRoot || !isConclusion || canEdit || canDelete || !!subIssue;
   const menuItems = (
     <>
       {isRoot ? (
@@ -548,6 +556,7 @@ function CommentCard({
       {canEdit && (
         <DropdownMenuItem onSelect={() => setEditing(true)}>{t('action.edit')}</DropdownMenuItem>
       )}
+      {subIssue && <DropdownMenuItem onSelect={() => subIssue(comment.id)}>{t('sourceContext.createAction')}</DropdownMenuItem>}
       {canDelete && (
         <DropdownMenuItem
           onSelect={async () => {
@@ -570,13 +579,18 @@ function CommentCard({
 
   if (comment.deleted_at) {
     return (
-      <div className="py-1.5 text-sm italic text-[var(--text-tertiary)]" data-comment-id={comment.id} data-deleted>
+      <div className={cn('py-1.5 text-sm italic text-[var(--text-tertiary)] transition-colors', highlight)} data-comment-id={comment.id} data-deleted>
         {t('comment.deleted')}
       </div>
     );
   }
   return (
-    <div className="group py-2" data-comment-id={comment.id} onContextMenu={hasMenu ? ctx.onContextMenu : undefined}>
+    <div
+      className={cn('group py-2 transition-colors', highlight)}
+      data-comment-id={comment.id}
+      data-highlighted={highlight ? true : undefined}
+      onContextMenu={hasMenu ? ctx.onContextMenu : undefined}
+    >
       {ctx.menu(menuItems, { className: 'z-[10001]' })}
       {/* 头部照 Multica：头像 + 作者 + 时间，右边「…」常驻，回复 / 表情悬停出现 */}
       <div className="flex min-w-0 items-center gap-2 text-xs">
@@ -757,6 +771,11 @@ function Thread({
   const draftKey = draftKeys.reply(issue.space_id, issue.id, root.id);
   const draft = useCommentDraft(draftKey);
   const [expanded, setExpanded] = useState(false);
+  const { target } = useCommentFocus();
+  // 要定位的回复收在已解决的讨论里：展开
+  useEffect(() => {
+    if (root.resolved_at && target && replies.some((r) => r.id === target)) setExpanded(true);
+  }, [root.resolved_at, target, replies]);
   // 刷新后有草稿就把回复框直接打开
   const [replying, setReplying] = useState(() => Boolean(draft.content.trim() || draft.annotations.length || draft.attachments.length));
   const sources = useMemo(

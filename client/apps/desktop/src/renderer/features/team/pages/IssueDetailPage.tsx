@@ -12,11 +12,14 @@
  *   订阅收成铃铛图标，任务编号和「问员工」一直看得见
  * - 照 Multica：Ctrl/Cmd+F 在正文栏里查找（issues/detail/IssueFind）；正文栏右缘讨论导航小地图（ThreadMinimap）；
  *   离开再回到这个任务时滚回上次的位置（components/scrollRestore）；右栏左缘可拖宽，宽度记在本机
+ * - 从评论创建的子任务：标题下一行来源条（issues/detail/SourceContext），点开看来源快照
+ * - 定位评论：收件箱传 `highlightCommentId`，地址带 `?comment=<id>`（来源快照「跳转到来源评论」），时间线加载好后滚过去高亮
+ *   （issues/detail/commentFocus），这时不滚回上次的位置；评论菜单「从这条评论创建子任务」打开带来源预览的新建对话框
  */
 import { ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
@@ -31,7 +34,10 @@ import { useScrollRestore } from '../components/scrollRestore';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
+import { CreateIssueDialog } from '../issues/CreateIssueDialog';
+import { useIssueCreatedToast } from '../issues/createdToast';
 import { CommentComposer } from '../issues/detail/CommentComposer';
+import { CommentFocusContext, useCommentLanding } from '../issues/detail/commentFocus';
 import { DeliverablesSection } from '../issues/detail/DeliverablesSection';
 import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
 import { ExecutionLog, FailedRunBanner, isActiveRun, latestFailedRun } from '../issues/detail/ExecutionLog';
@@ -40,6 +46,7 @@ import { IssueDescription } from '../issues/detail/IssueDescription';
 import { FindMirror, FindQueryProvider, IssueFindBar, useIssueFind } from '../issues/detail/IssueFind';
 import { IssueProperties, PropertyStrip } from '../issues/detail/IssueProperties';
 import { RevisionConflictCompare, saveTextField } from '../issues/detail/RevisionConflict';
+import { SourceContextBadge } from '../issues/detail/SourceContext';
 import { SubIssues } from '../issues/detail/SubIssues';
 import { ThreadMinimap, type MinimapThread } from '../issues/detail/ThreadMinimap';
 import { mergeRepeatedRunErrors, Timeline } from '../issues/detail/Timeline';
@@ -100,7 +107,17 @@ function useWidths() {
   return { ref: setBox, ...widths };
 }
 
-function DetailBody({ issueId, extraActions, back }: { issueId: string; extraActions?: ReactNode; back?: BackLink }) {
+function DetailBody({
+  issueId,
+  extraActions,
+  back,
+  highlightCommentId,
+}: {
+  issueId: string;
+  extraActions?: ReactNode;
+  back?: BackLink;
+  highlightCommentId?: string;
+}) {
   const { t, i18n } = useTranslation('teamIssues');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
@@ -130,7 +147,18 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [findRoot, setFindRoot] = useState<HTMLDivElement | null>(null);
   const find = useIssueFind(findRoot, scroller);
-  useScrollRestore(`issue:${issueId}`, scroller, Boolean(issue) && detail.timelineLoaded);
+  const [params] = useSearchParams();
+  const focusTarget = highlightCommentId ?? params.get('comment');
+  const highlighted = useCommentLanding(focusTarget, Boolean(issue) && detail.timelineLoaded);
+  // 要定位评论时不滚回上次的位置（照 Multica：新的定位优先）
+  useScrollRestore(`issue:${issueId}`, scroller, Boolean(issue) && detail.timelineLoaded, Boolean(focusTarget));
+  /** 正在从这条评论创建子任务 */
+  const [subIssueFrom, setSubIssueFrom] = useState<string | null>(null);
+  const createdToast = useIssueCreatedToast(spaceId);
+  const commentFocus = useMemo(
+    () => ({ target: focusTarget, highlighted, onCreateSubIssue: setSubIssueFrom }),
+    [focusTarget, highlighted],
+  );
   /** 小地图的讨论：和时间线同样合并掉重复的运行报错，按时间排 */
   const threads = useMemo(() => {
     const roots: MinimapThread[] = [];
@@ -453,21 +481,38 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
             <WhenAsideHidden>
               <PropertyStrip issue={issue} runs={detail.runs} onChange={changeProps} onRunsChanged={detail.loadRuns} />
             </WhenAsideHidden>
+            {issue.source_context && <SourceContextBadge context={issue.source_context} parent={parent} />}
             <BlockedOnLine issue={issue} />
             <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
             <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={setNotice} />
             <SubIssues issue={issue} data={detail.children} />
             <section className="mt-8" aria-label={t('detail.activity')}>
               <h2 className="mb-2 text-sm font-medium">{t('detail.activity')}</h2>
-              <Timeline
-                issue={issue}
-                entries={detail.entries}
-                runs={detail.runs}
-                supplements={detail.supplements}
-                onChanged={detail.loadTimeline}
-              />
+              <CommentFocusContext.Provider value={commentFocus}>
+                <Timeline
+                  issue={issue}
+                  entries={detail.entries}
+                  runs={detail.runs}
+                  supplements={detail.supplements}
+                  onChanged={detail.loadTimeline}
+                />
+              </CommentFocusContext.Provider>
             </section>
-            {/* 评论框吸在中栏底部（照 Multica，设置「个人 · 评论」可关），长时间线里不用先滚到底再写；垫底色（开壁纸时只留一层顶部渐隐的背后模糊，不带底色，见 globals.css .team-comment-dock），下面滚过的评论不会从框底下露出来 */}
+            <CreateIssueDialog
+              spaceId={spaceId}
+              open={subIssueFrom !== null}
+              onOpenChange={(open) => !open && setSubIssueFrom(null)}
+              anchorCommentId={subIssueFrom ?? undefined}
+              // 照 Multica：父任务、项目、负责人取自来源任务
+              defaults={{
+                parent_id: issue.id,
+                project_id: issue.project_id,
+                assignee_type: issue.assignee_type,
+                assignee_id: issue.assignee_id,
+              }}
+              onCreated={createdToast}
+            />
+                        {/* 评论框吸在中栏底部（照 Multica，设置「个人 · 评论」可关），长时间线里不用先滚到底再写；垫底色（开壁纸时只留一层顶部渐隐的背后模糊，不带底色，见 globals.css .team-comment-dock），下面滚过的评论不会从框底下露出来 */}
             <div
               className={cn('pb-4 pt-3', composerPrefs.sticky && 'team-comment-dock sticky bottom-0 z-10')}
               data-sticky={composerPrefs.sticky || undefined}
@@ -497,14 +542,19 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
 }
 
 /**
- * 嵌在别处（收件箱）时：`extraActions` 追加到头部右侧；`back` 在面包屑最前放一个返回（窄窗口回到通知列表）。
+ * 嵌在别处（收件箱）时：`extraActions` 追加到头部右侧；`back` 在面包屑最前放一个返回（窄窗口回到通知列表）；
+ * `highlightCommentId` 是这条通知的评论，打开后滚过去高亮。
  */
-export function IssueDetailPage({ extraActions, back }: { extraActions?: ReactNode; back?: BackLink } = {}) {
+export function IssueDetailPage({
+  extraActions,
+  back,
+  highlightCommentId,
+}: { extraActions?: ReactNode; back?: BackLink; highlightCommentId?: string } = {}) {
   const spaceId = useTeamSpaceId();
   const { issueId = '' } = useParams<{ issueId: string }>();
   return (
     <IssueCatalogProvider spaceId={spaceId}>
-      <DetailBody key={issueId} issueId={issueId} extraActions={extraActions} back={back} />
+      <DetailBody key={issueId} issueId={issueId} extraActions={extraActions} back={back} highlightCommentId={highlightCommentId} />
     </IssueCatalogProvider>
   );
 }

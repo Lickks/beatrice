@@ -51,7 +51,8 @@
   "detail": {
     "select_prompt": "选择一条通知查看详情",
     "open_issue": "在任务页打开",
-    "open_goal": "在目标页打开"
+    "open_goal": "在目标页打开",
+    "retry_with_context": "保留上下文重试"
   },
   "types": {
     "issue_assigned": "已分配",
@@ -122,7 +123,9 @@
     "archive_all_failed": "归档全部失败",
     "archive_all_read_failed": "归档已读失败",
     "archive_completed_failed": "归档已完成失败",
-    "archived_load_failed": "无法加载已归档通知"
+    "archived_load_failed": "无法加载已归档通知",
+    "source_context_retry_failed": "无法用原来的上下文重试",
+    "source_context_retry_unavailable": "这份上下文已经不能重试了，请回到来源评论重新发起。"
   },
   "subscribe": {
     "subscribe": "订阅",
@@ -175,7 +178,8 @@
   },
   "toast": {
     "archived": "已归档，可在「已归档」中恢复",
-    "undo": "撤销"
+    "undo": "撤销",
+    "source_context_retry_started": "已用原来的上下文开始重试"
   },
   "failure": {
     "model_api": "模型服务出错",

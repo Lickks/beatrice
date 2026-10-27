@@ -2,6 +2,7 @@
  * 回到页面时恢复滚动位置（照 Multica use-issue-detail-scroll-restore）：滚动时按 `key` 记下 scrollTop（本次运行内、最多 100 个），
  * 同一个 key 的页面再挂上、内容就绪（`ready`）后滚回去。内容是异步长出来的（时间线、图片、列表分组），
  * 连续几帧确认停在目标位置才收手，最多试 30 帧。任务详情（每个任务一个 key）和任务列表（每个视图 + 显示方式一个 key）用它。
+ * `skipRestore`：这次挂上另有要滚去的地方（任务详情定位到某条评论），只记不滚回。
  */
 import { useLayoutEffect, useRef } from 'react';
 
@@ -14,7 +15,7 @@ function save(key: string, top: number) {
   positions.set(key, top);
 }
 
-export function useScrollRestore(key: string, el: HTMLElement | null, ready: boolean) {
+export function useScrollRestore(key: string, el: HTMLElement | null, ready: boolean, skipRestore = false) {
   const restored = useRef<string | null>(null);
 
   useLayoutEffect(() => {
@@ -30,6 +31,7 @@ export function useScrollRestore(key: string, el: HTMLElement | null, ready: boo
   useLayoutEffect(() => {
     if (!el || !ready || restored.current === key) return;
     restored.current = key;
+    if (skipRestore) return;
     const target = positions.get(key) ?? 0;
     if (target <= 1) return;
     el.scrollTop = target;
@@ -48,5 +50,5 @@ export function useScrollRestore(key: string, el: HTMLElement | null, ready: boo
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [el, key, ready]);
+  }, [el, key, ready, skipRestore]);
 }

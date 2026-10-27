@@ -6,6 +6,7 @@
  * 窄窗口（页面宽度不够同时放列表、正文和属性栏）选中后只显示详情，面包屑前「收件箱」返回列表。
  * `?issue=<任务 id 或通知 id>`（`&view=archived`）选中那一项：系统通知横幅点开时带上；
  * 「在任务页打开」前也把当前选中写进地址，从任务页返回时恢复。
+ * 评论类通知打开任务时滚到那条评论并高亮；从评论创建子任务交给数字员工失败时，右侧给「保留上下文重试」。
  */
 import {
   Archive,
@@ -43,7 +44,7 @@ import { getAppShortcutCombos } from '@/lib/appShortcutStore';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
+import { decodeTeamError, teamApi } from '../api';
 import { useTeamEvents } from '../events';
 import { formatResetsAt, parseQuotaResetsAt } from '../employees/EmployeeQuota';
 import { ActorAvatar } from '../inbox/ActorAvatar';
@@ -903,6 +904,7 @@ function InboxBody() {
           <IssueDetailEmbed
             key={selected.issue_id}
             issueId={selected.issue_id}
+            commentId={selected.details?.comment_id ? String(selected.details.comment_id) : undefined}
             returnTo={returnTo}
             onBack={detailOnly ? () => setSelectedKey('') : undefined}
           />
@@ -921,6 +923,29 @@ function InboxBody() {
               <div className="flex flex-1 flex-col items-center justify-center text-[var(--text-secondary)]">
                 <Inbox size={40} strokeWidth={1.3} className="mb-3 opacity-60" />
                 <p className="text-13">{selected ? selectedLabel : t('detail.select_prompt')}</p>
+                {/* 带来源上下文的快速创建失败：照 Multica「保留上下文重试」，原样再排一次 */}
+                {selected?.type === 'quick_create_failed' && selected.details?.source_context_id && selected.details?.run_id && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="mt-3"
+                    data-testid="retry-source-context"
+                    onClick={() =>
+                      void teamApi
+                        .post(`/team/v1/runs/${selected.details.run_id}/retry-source-context`)
+                        .then(() => toast.success(t('toast.source_context_retry_started')))
+                        .catch((e) =>
+                          toast.error(
+                            t(decodeTeamError(e).code === 'source_context_retry_unavailable'
+                              ? 'errors.source_context_retry_unavailable'
+                              : 'errors.source_context_retry_failed'),
+                          ),
+                        )
+                    }
+                  >
+                    {t('detail.retry_with_context')}
+                  </Button>
+                )}
               </div>
             )}
           </div>

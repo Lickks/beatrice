@@ -18,6 +18,10 @@
  * 提交给 `issues/quick-create`，由它起标题、填属性；结果进收件箱。默认手动，记住上次切到的模式；
  * 两种模式互切时带过去已写的内容、项目、优先级、截止日期；手动选的负责人带去当「由谁创建」，反过来不带：手动模式的负责人
  * 只能是手动选的（默认无负责人），不会因为在数字员工模式里转了一圈就悄悄派给数字员工。从看板某列打开（预填了状态）总是手动。
+ *
+ * 从评论创建子任务（`anchorCommentId`，照 Multica 从评论菜单打开 quick-create）：默认「用数字员工创建」，父任务固定是来源任务；
+ * 打开时取来源预览（detail/SourceContext 的预览卡片），两种模式都提交到 `comments/{id}/sub-issues`，带上预览的 token；
+ * 来源在预览后变了服务端回 409，这里重取预览、提示再提交一次。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeftRight, GitBranch, History, Maximize2, Minimize2 } from 'lucide-react';
@@ -34,6 +38,7 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { CreateHandoffHint } from '../workflows/CreateHandoffHint';
 import { AttachmentDraft, FileDropOverlay, useFileDropZone, useUploads, type UploadedBlob } from './attachments';
+import { SourceContextPreviewCard, useSourceContextFailure } from './detail/SourceContext';
 import { isAgentAssignee, useIssueCatalog } from './catalog';
 import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
 import {
@@ -50,7 +55,7 @@ import {
   StatusPicker,
   useStatusLabel,
 } from './pickers';
-import type { ActorType, IssuePriority, TeamIssue } from './types';
+import type { ActorType, IssuePriority, SourceContextPreview, TeamIssue } from './types';
 import { useIssues } from './useIssues';
 
 export interface IssueDraft {
@@ -251,12 +256,15 @@ export function CreateIssueDialog({
   onOpenChange,
   defaults,
   onCreated,
+  anchorCommentId,
 }: {
   spaceId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   defaults?: Partial<IssueDraft>;
   onCreated?: (issue: TeamIssue) => void;
+  /** 从这条评论创建子任务（带来源快照） */
+  anchorCommentId?: string;
 }) {
   const { t } = useTranslation('teamIssues');
   const common = useTranslation().t;
@@ -301,6 +309,35 @@ export function CreateIssueDialog({
   const [mode, setMode] = useState<CreateMode>('manual');
   const [prompt, setPrompt] = useState('');
   const [actor, setActor] = useState<QuickActor | null>(null);
+  const [source, setSource] = useState<{ preview: SourceContextPreview | null; loading: boolean; error: unknown }>({
+    preview: null,
+    loading: false,
+    error: null,
+  });
+  const sourceFailure = useSourceContextFailure();
+  const loadSource = () => {
+    if (!anchorCommentId) return;
+    setSource({ preview: null, loading: true, error: null });
+    teamApi
+      .get<SourceContextPreview>(`/team/v1/comments/${anchorCommentId}/sub-issue-preview`)
+      .then((preview) => setSource({ preview, loading: false, error: null }))
+      .catch((error) => setSource({ preview: null, loading: false, error }));
+  };
+  /** 两种模式的提交：从评论创建时都走 sub-issues，返回 null 表示没有建（错误已提示） */
+  const postSubIssue = async (body: Record<string, unknown>) => {
+    try {
+      return await teamApi.post<TeamIssue & { run_id?: string }>(`/team/v1/comments/${anchorCommentId}/sub-issues`, {
+        ...body,
+        capture_token: source.preview?.capture_token,
+      });
+    } catch (e) {
+      const err = decodeTeamError(e);
+      if (!err.code.startsWith('source_') && err.code !== 'anchor_comment_deleted') throw e;
+      if (err.code === 'source_context_changed') loadSource();
+      setError(sourceFailure(e).message);
+      return null;
+    }
+  };
 
   /** 能用的选择：没归档、自己能让它干活（小队看 leader） */
   const actorUsable = (a: QuickActor | null): a is QuickActor => {
@@ -335,8 +372,9 @@ export function CreateIssueDialog({
       const restore = hasWords(kept) ? kept : undefined;
       if (keepDraft.current && !restore) drafts.delete(spaceId);
       const saved = restore?.manual ?? undefined;
-      // 预填了状态（看板某列）的只能手动填；其余按上次切到的模式
-      const startMode: CreateMode = !defaults?.status && readStored(MODE_KEY) === 'agent' ? 'agent' : 'manual';
+      // 从评论创建默认交给数字员工（照 Multica）；预填了状态（看板某列）的只能手动填；其余按上次切到的模式
+      const startMode: CreateMode = anchorCommentId || (!defaults?.status && readStored(MODE_KEY) === 'agent') ? 'agent' : 'manual';
+      loadSource();
       // 字都写在另一种模式里：先不带过来，顶部问一句
       const elsewhere = !!restore && !(startMode === 'agent' ? restore.prompt.trim() : manualWords(saved));
       restoredRef.current = restore ?? null;
@@ -446,15 +484,19 @@ export function CreateIssueDialog({
     if (!prompt.trim() || !actorUsable(actor) || busy || uploads.busy) return;
     setBusy(true);
     try {
-      await teamApi.post(`/team/v1/spaces/${spaceId}/issues/quick-create`, {
+      const quick = {
         [actor.type === 'employee' ? 'employee_id' : 'squad_id']: actor.id,
         prompt: prompt.trim(),
         project_id: draft.project_id ?? undefined,
         priority: draft.priority !== 'none' ? draft.priority : undefined,
         due_date: draft.due_date ?? undefined,
-        parent_issue_id: draft.parent_id ?? undefined,
         attachment_ids: files.length ? files.map((f) => f.id) : undefined,
-      });
+      };
+      if (anchorCommentId) {
+        if (!(await postSubIssue({ mode: 'agent', quick_create: quick }))) return;
+      } else {
+        await teamApi.post(`/team/v1/spaces/${spaceId}/issues/quick-create`, { ...quick, parent_issue_id: draft.parent_id ?? undefined });
+      }
       writeStored(actorKey(spaceId), JSON.stringify(actor));
       toast.success(t('quick.sent', { name: catalog.actorName(actor.type, actor.id) }), { duration: 5000 });
       drafts.delete(spaceId);
@@ -492,7 +534,10 @@ export function CreateIssueDialog({
         stage: draft.parent_id ? draft.stage : null,
         attachment_ids: files.map((f) => f.id),
       };
-      const issue = await teamApi.post<TeamIssue>(`/team/v1/spaces/${spaceId}/issues`, body);
+      const issue = anchorCommentId
+        ? await postSubIssue({ mode: 'manual', issue: body })
+        : await teamApi.post<TeamIssue>(`/team/v1/spaces/${spaceId}/issues`, body);
+      if (!issue) return;
       drafts.delete(spaceId);
       setPrompt('');
       setRestoredAt(null);
@@ -636,6 +681,7 @@ export function CreateIssueDialog({
               </Suspense>
             </div>
           )}
+          {anchorCommentId && <SourceContextPreviewCard {...source} onRetry={loadSource} />}
           {!agent &&
             (draft.assignee_id ? (
               <CreateRunHint spaceId={spaceId} draft={draft} />
@@ -654,7 +700,7 @@ export function CreateIssueDialog({
               <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} />
               <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} />
               <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} />
-              {draft.parent_id && (
+              {draft.parent_id && !anchorCommentId && (
                 <ParentPicker spaceId={spaceId} value={draft.parent_id} onChange={(v) => set('parent_id', v)} enabled={open} />
               )}
             </div>
@@ -668,7 +714,10 @@ export function CreateIssueDialog({
                 onChange={(type, id) => update({ assignee_type: type, assignee_id: id })}
               />
               <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} />
-              <ParentPicker spaceId={spaceId} value={draft.parent_id} onChange={(v) => set('parent_id', v)} enabled={open} />
+              {/* 从评论创建时父任务固定是来源任务 */}
+              {!anchorCommentId && (
+                <ParentPicker spaceId={spaceId} value={draft.parent_id} onChange={(v) => set('parent_id', v)} enabled={open} />
+              )}
               {draft.parent_id && <StageField value={draft.stage} onChange={(v) => set('stage', v)} />}
               <LabelPicker value={draft.label_ids} onChange={(v) => set('label_ids', v)} />
               <DateChip start label={t('field.startDate')} value={draft.start_date} onChange={(v) => set('start_date', v)} />
@@ -696,7 +745,9 @@ export function CreateIssueDialog({
               variant="cta"
               size="md"
               aria-label={agent ? t('quick.submit') : t('create.submit')}
-              disabled={uploads.busy || (agent ? !prompt.trim() || !actorUsable(actor) : !draft.title.trim())}
+              disabled={
+                uploads.busy || (!!anchorCommentId && !source.preview) || (agent ? !prompt.trim() || !actorUsable(actor) : !draft.title.trim())
+              }
               loading={busy}
               onClick={() => void submit()}
             >
