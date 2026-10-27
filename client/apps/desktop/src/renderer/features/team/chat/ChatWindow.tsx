@@ -13,7 +13,7 @@
  * 对话页和任务页「问员工」分栏都用它。分栏（dock）里头部只有「新对话」、标题（单行省略）和右侧的「在对话页打开 / 关闭」，
  * 员工只在输入框的 pill 里出现（不带引擎名）。窄头部先截员工名（最多 30%），标题优先完整。
  */
-import { ArrowLeft, ArrowUpRight, Bot, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Settings2, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Bot, MoreHorizontal, Pencil, RotateCw, Settings2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
