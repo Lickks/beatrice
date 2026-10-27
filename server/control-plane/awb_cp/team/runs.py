@@ -54,6 +54,7 @@ from awb_cp.team.core import (
     sha256_hex,
     user_dependency,
 )
+from awb_cp.team.mcp import employee_mcp_servers
 from awb_cp.team.pricing import run_cost
 from awb_cp.team.statuses import PRIORITY_INT, effective_status
 
@@ -619,7 +620,8 @@ class RunService:
             # 工位里自带、但这个数字员工停用的 skill 目录名（Multica disabled_runtime_skills），节点运行前关掉
             "disabled_skills": [str(n) for n in employee.disabled_runtime_skills_json or []],
             "memory": {"enabled": bool(employee.memory_enabled), "scope_key": spec.get("memory_scope", "")},
-            "mcp_servers": dict(employee.mcp_config_json or {}),
+            # 分配且启用的空间库条目 + 它自己的配置（同名以自己的为准）
+            "mcp_servers": employee_mcp_servers(session, employee),
         }
 
     def _prior_session(self, session: Session, run: tm.TeamRun) -> dict[str, Any] | None:

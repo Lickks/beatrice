@@ -557,9 +557,17 @@ class TeamRunner:
             if index:
                 brief_parts.append(index)
         for name, cfg in (payload.get("mcp_servers") or {}).items():
-            if isinstance(cfg, dict) and cfg.get("command") and name not in mcp:
+            if not isinstance(cfg, dict) or name in mcp:
+                continue
+            if cfg.get("command"):
                 mcp[str(name)] = {"command": str(cfg["command"]), "args": [str(a) for a in cfg.get("args") or []],
                                   "env": {str(k): str(v) for k, v in (cfg.get("env") or {}).items()}}
+            elif cfg.get("url"):
+                # 远程（Streamable HTTP / SSE）：Codex 存成 http_headers，Multica 规范写法是 headers，两种都认
+                headers = cfg.get("headers") or cfg.get("http_headers") or {}
+                kind = str(cfg.get("type") or "").strip().lower()
+                mcp[str(name)] = {"type": "sse" if kind == "sse" else "http", "url": str(cfg["url"]),
+                                  "headers": {str(k): str(v) for k, v in headers.items()} if isinstance(headers, dict) else {}}
         if ssh and ssh.get("host_id"):
             self._bind_ssh_target(op, node_session_id, str(ssh["host_id"]), str(ssh.get("dir") or ""))
             brief_parts.append(

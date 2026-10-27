@@ -92,6 +92,7 @@ _CHILD_TABLES = (
     (tm.TeamRunSupplement, "run_id", tm.TeamRun, "id"),
     (tm.TeamSkillFile, "skill_id", tm.TeamSkill, "id"),
     (tm.TeamEmployeeSkill, "employee_id", tm.TeamEmployee, "user_id"),
+    (tm.TeamEmployeeMcpServer, "server_id", tm.TeamMcpServer, "id"),
     (tm.TeamSquadMember, "squad_id", tm.TeamSquad, "id"),
     (tm.TeamChatMessage, "chat_id", tm.TeamChat, "id"),
     (tm.TeamAutopilotTrigger, "autopilot_id", tm.TeamAutopilot, "id"),

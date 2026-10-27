@@ -54,7 +54,7 @@ class TurnRequest:
     prompt: str
     brief: str
     env: dict[str, str]
-    #: name -> {"command", "args", "env"}
+    #: name -> {"command", "args", "env"}（stdio）或 {"type": "http"|"sse", "url", "headers"}（远程）
     mcp_servers: dict[str, dict[str, Any]]
     resume_id: str | None = None
     effort: str = ""
@@ -362,8 +362,10 @@ class ClaudeTurn:
 
     def _start_query(self) -> None:
         mcp = {
-            name: {"type": "stdio", "command": cfg["command"], "args": list(cfg.get("args") or []),
-                   **({"env": dict(cfg["env"])} if cfg.get("env") else {})}
+            name: ({"type": cfg["type"], "url": cfg["url"], **({"headers": dict(cfg["headers"])} if cfg.get("headers") else {})}
+                   if cfg.get("url") else
+                   {"type": "stdio", "command": cfg["command"], "args": list(cfg.get("args") or []),
+                    **({"env": dict(cfg["env"])} if cfg.get("env") else {})})
             for name, cfg in self.req.mcp_servers.items()
         }
         params: dict[str, Any] = {
@@ -632,10 +634,16 @@ class CodexTurn:
     def _thread_params(self) -> dict[str, Any]:
         config: dict[str, Any] = {}
         for name, cfg in self.req.mcp_servers.items():
-            config[f"mcp_servers.{name}.command"] = cfg["command"]
-            config[f"mcp_servers.{name}.args"] = list(cfg.get("args") or [])
-            if cfg.get("env"):
-                config[f"mcp_servers.{name}.env"] = dict(cfg["env"])
+            if cfg.get("url"):
+                # Codex 只有 Streamable HTTP：远程条目一律写 url，请求头是 http_headers（Multica normalizeCodexMcpServerConfig）
+                config[f"mcp_servers.{name}.url"] = cfg["url"]
+                if cfg.get("headers"):
+                    config[f"mcp_servers.{name}.http_headers"] = dict(cfg["headers"])
+            else:
+                config[f"mcp_servers.{name}.command"] = cfg["command"]
+                config[f"mcp_servers.{name}.args"] = list(cfg.get("args") or [])
+                if cfg.get("env"):
+                    config[f"mcp_servers.{name}.env"] = dict(cfg["env"])
             config[f"mcp_servers.{name}.tool_timeout_sec"] = 600
         config["shell_environment_policy"] = {"set": dict(self.shell_env)}
         params: dict[str, Any] = {

@@ -736,6 +736,34 @@ class TeamEmployeeSkill(ControlBase):
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamMcpServer(ControlBase):
+    """空间级 MCP 库（Multica workspace_mcp_server）：建了不给任何数字员工，要逐个分配。"""
+
+    __tablename__ = "team_mcp_servers"
+    __table_args__ = (UniqueConstraint("space_id", "name", name="uq_team_mcp_servers_name"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    #: 一条 MCP server 配置（{command,args,env} / {type,url,headers}），带令牌，接口只写不回读
+    config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    created_by: Mapped[str] = _id()
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamEmployeeMcpServer(ControlBase):
+    """库条目分配给数字员工（Multica agent_mcp_server）；停用保留分配。"""
+
+    __tablename__ = "team_employee_mcp_servers"
+    __table_args__ = (Index("idx_team_employee_mcp_servers_server", "server_id"), {**_TABLE_ARGS})
+
+    employee_id: Mapped[str] = _id(primary=True)
+    server_id: Mapped[str] = _id(primary=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 # ---------------------------------------------------------------------------
 # 14. 小队
 # ---------------------------------------------------------------------------

@@ -215,6 +215,15 @@ CREATE TABLE IF NOT EXISTS team_comments (
 	KEY idx_team_comments_parent (parent_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_employee_mcp_servers (
+	employee_id VARCHAR(64) NOT NULL, 
+	server_id VARCHAR(64) NOT NULL, 
+	enabled BOOL NOT NULL DEFAULT 1, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (employee_id, server_id), 
+	KEY idx_team_employee_mcp_servers_server (server_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_employee_revisions (
 	id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 
@@ -500,6 +509,18 @@ CREATE TABLE IF NOT EXISTS team_labels (
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_labels_space (space_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_mcp_servers (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	name VARCHAR(128) NOT NULL, 
+	config_json JSON NOT NULL, 
+	created_by VARCHAR(64) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_team_mcp_servers_name UNIQUE (space_id, name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_members (

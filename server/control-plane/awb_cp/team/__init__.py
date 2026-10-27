@@ -33,6 +33,7 @@ MODULES = (
     "tools",
     "triggers",
     "skills",
+    "mcp",
     "squads",
     "workflows",
     "quick_actions",
