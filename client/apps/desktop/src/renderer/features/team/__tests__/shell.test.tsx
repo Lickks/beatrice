@@ -343,6 +343,15 @@ describe('TeamLayout', () => {
     expect(put).toHaveBeenCalledWith('/team/v1/spaces/s1/pins/reorder', { items: [{ id: 'p2', position: 1 }, { id: 'p1', position: 2 }] });
   });
 
+  it('mirrors the unread total of all spaces onto the taskbar badge, only once it is fetched', async () => {
+    const setTeamUnread = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('electronAPI', { notificationSetTeamUnread: setTeamUnread });
+    respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': { s1: 2, s2: 5 }, '/team/v1/spaces/s1/pins': [] });
+    renderAt('/team/s1/issues');
+    await waitFor(() => expect(setTeamUnread).toHaveBeenCalledWith(7));
+    expect(setTeamUnread).not.toHaveBeenCalledWith(0); // 挂载时的空初值不清角标
+  });
+
   it('collapses with Ctrl+B, opens new issue with C, and folds groups', async () => {
     respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': {}, '/team/v1/spaces/s1/pins': [] });
     renderAt('/team/s1/issues');

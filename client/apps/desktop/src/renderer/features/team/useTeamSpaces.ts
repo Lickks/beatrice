@@ -1,6 +1,7 @@
 /**
  * 我加入的团队空间 + 各空间待处理数量。调用失败当空（只剩 Solo 和「新建团队空间」）。
  * 收到 `space:*` / `member:*` / `inbox:*` / `reset` 时重取。
+ * 未读合计同步到任务栏 / Dock 角标（照 Multica useDesktopUnreadBadge）；没有团队空间时是 0，角标只算 Solo 会话。
  */
 import { useCallback, useEffect, useState } from 'react';
 
@@ -41,7 +42,12 @@ export function useTeamSpaces(): TeamSpacesState {
       .catch(() => setSpaces([]));
     teamApi
       .get<Record<string, number>>('/team/v1/inbox/unread-summary')
-      .then((summary) => setUnread(summary && typeof summary === 'object' ? summary : {}))
+      .then((summary) => {
+        const next = summary && typeof summary === 'object' ? summary : {};
+        setUnread(next);
+        // 只在取到时同步（挂载时的空初值、请求失败都不动角标，免得切模式时角标先清零再闪一次）
+        void window.electronAPI?.notificationSetTeamUnread?.(Object.values(next).reduce((sum, n) => sum + n, 0))?.catch(() => undefined);
+      })
       .catch(() => setUnread({}));
   }, []);
 

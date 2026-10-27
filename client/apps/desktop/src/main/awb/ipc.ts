@@ -261,6 +261,9 @@ export function registerAwbIpc(): void {
     // 产品身份（账号卡上的 operator 名字）随登出一并清掉，回到未登录卡片。
     const { clearAwbOperatorIdentity } = await import('../authManager.js');
     clearAwbOperatorIdentity();
+    // 上一个账号的 Team 收件箱未读不留在角标上（登录后外壳会重新同步）
+    const { setTeamUnreadCount } = await import('../appBadgeService.js');
+    setTeamUnreadCount(0);
     return { revoked, snapshot: snap };
   });
 

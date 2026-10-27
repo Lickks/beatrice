@@ -2770,6 +2770,8 @@ interface ElectronAPI {
   };
   /** 将对应 session 标记为需要关注，显示 Dock/taskbar app badge。 */
   notificationMarkSessionAttention: (sessionId: string) => Promise<void>;
+  /** Team 收件箱未读合计（所有团队空间），并进 Dock/taskbar app badge。 */
+  notificationSetTeamUnread?: (count: number) => Promise<void>;
   /** 用户查看对应 session 后，清除系统级 Dock/taskbar attention badge。 */
   notificationClearSessionAttention: (
     sessionId: string,

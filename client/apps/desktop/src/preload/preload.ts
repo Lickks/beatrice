@@ -3532,6 +3532,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   notificationMarkSessionAttention: (sessionId: string): Promise<void> =>
     ipcRenderer.invoke('notification:mark-session-attention', sessionId),
+  // Team 收件箱未读合计，并进任务栏 / Dock 角标
+  notificationSetTeamUnread: (count: number): Promise<void> => ipcRenderer.invoke('notification:set-team-unread', count),
   // intent:'explicit' = 用户真实看到了内容(报错 banner 聚焦驻留 / 全部标为已读等);
   // 省略或 'passive' = 导航 / 聚焦类被动信号,main 侧对未读 error 免疫(fail-safe 默认)。
   notificationClearSessionAttention: (
