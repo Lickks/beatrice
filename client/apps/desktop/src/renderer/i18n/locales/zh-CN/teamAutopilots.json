@@ -12,7 +12,14 @@
     "squadTag": "（小队）",
     "count": "共 {{count}} 条",
     "toggleStatus": "启用「{{title}}」",
-    "wakeupsHint": "唤醒是数字员工在任务里自己设的「到点 / 有人回复时叫醒我」。这里列出整个空间的唤醒规则；「等待触发」表示还没到点或还没等到事件，没有负责的数字员工的规则不会唤醒任何人。"
+    "wakeupsHint": "唤醒是数字员工在任务里自己设的「到点 / 有人回复时叫醒我」。这里列出整个空间的唤醒规则；「等待触发」表示还没到点或还没等到事件，没有负责的数字员工的规则不会唤醒任何人。",
+    "scope": "范围",
+    "scopes": {
+      "all": "全部",
+      "active": "启用",
+      "paused": "已暂停"
+    },
+    "noMatch": "没有匹配的自动化"
   },
   "table": {
     "name": "名称",
@@ -371,5 +378,17 @@
     "issueBlocked": "任务被标成「阻塞」",
     "issueCancelled": "任务被取消",
     "taskFailed": "任务运行失败"
+  },
+  "batch": {
+    "pause": "暂停",
+    "resume": "恢复",
+    "delete": "删除",
+    "noWrite": "选中的自动化你都没有修改权限",
+    "paused": "已暂停选中的自动化",
+    "resumed": "已启用选中的自动化",
+    "partial": "{{failed}} 条没改成，可能没有权限",
+    "deleteTitle": "删除 {{count}} 条自动化？",
+    "deleteDescription": "它们会从自动化列表里移除，不再触发。建出的任务还在任务列表里。",
+    "deleted": "已删除 {{count}} 条自动化"
   }
 }

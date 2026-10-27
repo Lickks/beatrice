@@ -72,6 +72,7 @@ function serve(routes: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   (window as unknown as { electronAPI: unknown }).electronAPI = { awb: { get: async () => ({ controlPlaneUrl: 'http://cp.test:8787/' }) } };
@@ -271,6 +272,65 @@ describe('AutopilotsPage', () => {
     render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
     const row = (await screen.findByText('Digest')).closest('tr')!;
     expect(row.querySelector('[data-last-run-active]')!.textContent).toMatch(/^runStatus\.running · /);
+  });
+
+  const LIST = [
+    autopilot(),
+    autopilot({ id: 'a2', title: 'Audit', status: 'paused', execution_mode: 'create_issue', assignee_type: 'squad', assignee_id: 'q1',
+      assignee_name: 'Crew', created_by: 'u-alice', creator_name: 'ALICE', last_run_at: '2026-10-20T00:00:00Z', next_run_at: null,
+      triggers: [trigger({ kind: 'webhook' })] }),
+    autopilot({ id: 'a3', title: 'Locked', can_write: false, last_run_at: '2026-10-22T00:00:00Z' }),
+  ];
+  const titles = () => screen.getAllByRole('row').slice(1).map((r) => r.querySelector('td span[title]')?.getAttribute('title'));
+
+  it('scopes all / active / paused, filters by assignee / creator / mode / trigger and sorts (Multica autopilot-list-toolbar)', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': LIST });
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    await screen.findByText('Audit');
+    // 默认按上次运行倒序，没跑过的最后
+    expect(titles()).toEqual(['Locked', 'Audit', 'Digest']);
+    // 下次运行：没有的不论方向都排最后
+    fireEvent.click(screen.getByRole('button', { name: 'table.nextRun' }));
+    expect(titles()[2]).toBe('Audit');
+    fireEvent.click(screen.getByRole('button', { name: 'table.nextRun' }));
+    expect(titles()[2]).toBe('Audit');
+    fireEvent.click(screen.getByRole('radio', { name: /page\.scopes\.paused/ }));
+    await waitFor(() => expect(titles()).toEqual(['Audit']));
+    fireEvent.click(screen.getByRole('radio', { name: /page\.scopes\.all/ }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'list.filter' }));
+    const panel = await screen.findByRole('dialog', { name: 'list.filter' });
+    expect(within(panel).getAllByRole('button').map((b) => b.textContent)).toEqual(['table.assignee', 'table.creator', 'table.mode', 'table.trigger']);
+    fireEvent.click(within(panel).getByRole('button', { name: 'table.trigger' }));
+    fireEvent.click(await screen.findByRole('option', { name: /triggerKind\.webhook/ }));
+    await waitFor(() => expect(titles()).toEqual(['Audit']));
+    fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+
+    fireEvent.click(screen.getByRole('button', { name: 'list.display' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'table.mode' }));
+    expect(screen.queryByRole('columnheader', { name: 'table.mode' })).toBeNull();
+    expect(within(screen.getAllByRole('row')[1]).getAllByRole('cell')).toHaveLength(8);
+  });
+
+  it('batch pauses / resumes / deletes the selected ones it can write, one by one', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': LIST });
+    api.patch.mockResolvedValue({});
+    api.del.mockResolvedValue({});
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    await screen.findByText('Audit');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'list.selectAll' }));
+    const bar = screen.getByRole('toolbar', { name: 'list.selected' });
+    fireEvent.click(within(bar).getByRole('button', { name: /batch\.pause/ }));
+    // 已暂停的和没写权限的不动
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    expect(api.patch).toHaveBeenCalledWith('/team/v1/autopilots/a1', { status: 'paused' });
+    fireEvent.click(within(bar).getByRole('button', { name: /batch\.resume/ }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/autopilots/a2', { status: 'active' }));
+    fireEvent.click(within(bar).getByRole('button', { name: /batch\.delete/ }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(2));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'batch.deleteTitle', confirmVariant: 'destructive' }));
+    expect(api.del.mock.calls.map((c) => c[0]).sort()).toEqual(['/team/v1/autopilots/a1', '/team/v1/autopilots/a2']);
   });
 });
 

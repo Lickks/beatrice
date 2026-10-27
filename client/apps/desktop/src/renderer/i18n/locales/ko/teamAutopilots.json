@@ -12,7 +12,14 @@
     "squadTag": "(squad)",
     "count": "{{count}} total",
     "toggleStatus": "Enable “{{title}}”",
-    "wakeupsHint": "Wakeups are “wake me at a time / when someone replies” rules that digital employees set on their own issues. This lists every wakeup rule in the space; “Waiting” means the time or event hasn't come yet, and a rule with no responsible digital employee wakes no one."
+    "wakeupsHint": "Wakeups are “wake me at a time / when someone replies” rules that digital employees set on their own issues. This lists every wakeup rule in the space; “Waiting” means the time or event hasn't come yet, and a rule with no responsible digital employee wakes no one.",
+    "scope": "범위",
+    "scopes": {
+      "all": "전체",
+      "active": "활성",
+      "paused": "일시 중지됨"
+    },
+    "noMatch": "일치하는 자동화가 없습니다"
   },
   "table": {
     "name": "Name",
@@ -361,5 +368,17 @@
     "issueBlocked": "The issue was marked blocked",
     "issueCancelled": "The issue was cancelled",
     "taskFailed": "The issue run failed"
+  },
+  "batch": {
+    "pause": "일시 중지",
+    "resume": "재개",
+    "delete": "삭제",
+    "noWrite": "선택한 자동화를 수정할 권한이 없습니다",
+    "paused": "선택한 자동화를 일시 중지했습니다",
+    "resumed": "선택한 자동화를 활성화했습니다",
+    "partial": "{{failed}}개는 변경하지 못했습니다(권한이 없을 수 있음)",
+    "deleteTitle": "자동화 {{count}}개를 삭제할까요?",
+    "deleteDescription": "자동화 목록에서 제거되고 더 이상 실행되지 않습니다. 만들어진 작업은 작업 목록에 남습니다.",
+    "deleted": "자동화 {{count}}개를 삭제했습니다"
   }
 }

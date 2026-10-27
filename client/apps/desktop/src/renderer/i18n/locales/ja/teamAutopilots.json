@@ -12,7 +12,14 @@
     "squadTag": "(squad)",
     "count": "{{count}} total",
     "toggleStatus": "Enable “{{title}}”",
-    "wakeupsHint": "Wakeups are “wake me at a time / when someone replies” rules that digital employees set on their own issues. This lists every wakeup rule in the space; “Waiting” means the time or event hasn't come yet, and a rule with no responsible digital employee wakes no one."
+    "wakeupsHint": "Wakeups are “wake me at a time / when someone replies” rules that digital employees set on their own issues. This lists every wakeup rule in the space; “Waiting” means the time or event hasn't come yet, and a rule with no responsible digital employee wakes no one.",
+    "scope": "範囲",
+    "scopes": {
+      "all": "すべて",
+      "active": "有効",
+      "paused": "一時停止中"
+    },
+    "noMatch": "一致する自動化はありません"
   },
   "table": {
     "name": "Name",
@@ -361,5 +368,17 @@
     "issueBlocked": "The issue was marked blocked",
     "issueCancelled": "The issue was cancelled",
     "taskFailed": "The issue run failed"
+  },
+  "batch": {
+    "pause": "一時停止",
+    "resume": "再開",
+    "delete": "削除",
+    "noWrite": "選択した自動化を編集する権限がありません",
+    "paused": "選択した自動化を一時停止しました",
+    "resumed": "選択した自動化を有効にしました",
+    "partial": "{{failed}} 件は変更できませんでした（権限がない可能性があります）",
+    "deleteTitle": "{{count}} 件の自動化を削除しますか？",
+    "deleteDescription": "自動化一覧から削除され、今後は実行されません。作成済みの Issue は Issue 一覧に残ります。",
+    "deleted": "{{count}} 件の自動化を削除しました"
   }
 }

@@ -8,14 +8,17 @@
  * 上次失败再在后面写红字「失败 · 10月26日 07:09」（不被前面的省略号挤掉）；单元格不折行，放不下用省略号。
  * 页头「新建自动化」一直在；没有自动化时再给 6 个模板和「从空白开始」。收到 `autopilot:*` / `reset` 重取。「唤醒」页签是 `wakeups/WorkspaceWakeups`，
  * 页头「共 N 条」跟着当前页签走。
+ * 工具条照 Multica autopilot-list-toolbar：「全部 / 启用 / 已暂停」范围，按执行者 / 创建者 / 模式 / 触发器类型筛选，「显示」里排序和列开关，表头也能点着排；
+ * 名称格最前面是勾选框（不单占一列），勾选后底部浮条照 Multica autopilot-list-actions「暂停」「恢复」「删除」，逐条调单条接口，没写权限的跳过。
  */
-import { Plus, Zap } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { Pause, Play, Plus, Trash2, Zap } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
+import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
@@ -36,6 +39,20 @@ import {
   STATUS_TEXT,
   type Autopilot,
 } from '../autopilots/autopilotData';
+import {
+  countBy,
+  countTrailing,
+  filterRows,
+  ListBatchBar,
+  ListDisplayMenu,
+  ListFilterMenu,
+  SelectBox,
+  sortRows,
+  SortTh,
+  useListView,
+  useSelection,
+  type ListView,
+} from '../components/ListToolbar';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { ActorAvatar } from '../issues/pickers';
@@ -57,9 +74,29 @@ const ALL_COLS: Col[] = ['name', 'assignee', 'trigger', 'mode', 'status', 'lastR
 const NARROW_COLS: Col[] = ['name', 'status', 'nextRun'];
 const NARROW_WIDTH: Partial<Record<Col, number>> = { status: 64 };
 
+type Scope = 'all' | 'active' | 'paused';
+type SortField = 'name' | 'lastRun' | 'nextRun' | 'created';
+type HideCol = Exclude<Col, 'name' | 'status'>;
+const SORTS: SortField[] = ['name', 'lastRun', 'nextRun', 'created'];
+const HIDEABLE: HideCol[] = ['assignee', 'trigger', 'lastRun', 'nextRun', 'mode', 'creator', 'created'];
+/** 照 Multica AUTOPILOT_SORT_DEFAULT_DIRECTION；默认显示的列沿用改版前的表格（Multica 默认藏起模式、创建者、创建时间） */
+const SORT_DIR = { name: 'asc', lastRun: 'desc', nextRun: 'asc', created: 'desc' } as const;
+const DEFAULT_VIEW: ListView<SortField, HideCol> & { scope: Scope } = { sort: 'lastRun', dir: 'desc', hidden: [], filters: {}, scope: 'all' };
+const time = (v: string | null) => (v ? Date.parse(v) : null);
+/** 没跑过的当最早；没有下次运行的不论方向都排最后（照 Multica） */
+const sortValue = (field: SortField) => (a: Autopilot): string | number | null =>
+  field === 'lastRun' ? (time(a.last_run_at) ?? 0) : field === 'nextRun' ? time(a.next_run_at) : field === 'created' ? Date.parse(a.created_at) : a.title;
+const DIMS = {
+  assignee: (a: Autopilot) => `${a.assignee_type}:${a.assignee_id}`,
+  creator: (a: Autopilot) => a.created_by,
+  mode: (a: Autopilot) => a.execution_mode,
+  trigger: (a: Autopilot) => [...new Set(a.triggers.map((tr) => tr.kind))],
+};
+
 export function AutopilotsPage() {
   const { t, i18n } = useTranslation('teamAutopilots');
   const { t: tRuns } = useTranslation('teamRuns');
+  const tl = useTranslation('team').t;
   const navigate = useNavigate();
   const spaceId = useTeamSpaceId();
   const [params, setParams] = useSearchParams();
@@ -71,6 +108,49 @@ export function AutopilotsPage() {
   const [dialog, setDialog] = useState<{ template: Template | null } | null>(null);
   const [wakeupCount, setWakeupCount] = useState<number | null>(null);
   const narrow = useNarrowWindow();
+  const { confirm } = useConfirmDialog();
+  const list = useListView<SortField, HideCol, typeof DEFAULT_VIEW>(`team.autopilots.view.${spaceId}`, DEFAULT_VIEW, SORT_DIR);
+  const { view } = list;
+  const scopeCounts = useMemo(() => {
+    const c = { all: 0, active: 0, paused: 0 };
+    for (const a of rows ?? []) {
+      c.all += 1;
+      if (a.status === 'active' || a.status === 'paused') c[a.status] += 1;
+    }
+    return c;
+  }, [rows]);
+  // 筛选选项从当前范围里没筛的那些算（照 Multica）
+  const scopeRows = useMemo(() => (rows ?? []).filter((a) => view.scope === 'all' || a.status === view.scope), [rows, view.scope]);
+  const shown = useMemo(
+    () => sortRows(filterRows(scopeRows, view.filters, DIMS), view.dir, sortValue(view.sort), (a) => a.title),
+    [scopeRows, view.filters, view.sort, view.dir],
+  );
+  const filterDims = useMemo(() => {
+    const assignees = countBy(scopeRows, DIMS.assignee);
+    const creators = countBy(scopeRows, DIMS.creator);
+    const modes = countBy(scopeRows, DIMS.mode);
+    const triggers = countBy(scopeRows, DIMS.trigger);
+    return [
+      {
+        key: 'assignee',
+        label: t('table.assignee'),
+        options: [...assignees].map(([key, n]) => {
+          const a = scopeRows.find((x) => DIMS.assignee(x) === key)!;
+          return { value: key, label: a.assignee_name, icon: <ActorAvatar name={a.assignee_name} type={a.assignee_type} id={a.assignee_id} />, trailing: countTrailing(n) };
+        }),
+      },
+      {
+        key: 'creator',
+        label: t('table.creator'),
+        options: [...creators].map(([id, n]) => ({ value: id, label: scopeRows.find((x) => x.created_by === id)?.creator_name || id, trailing: countTrailing(n) })),
+      },
+      { key: 'mode', label: t('table.mode'), options: [...modes].map(([m, n]) => ({ value: m, label: t(`mode.${m}`), trailing: countTrailing(n) })) },
+      { key: 'trigger', label: t('table.trigger'), options: [...triggers].map(([k, n]) => ({ value: k, label: t(`triggerKind.${k}`), trailing: countTrailing(n) })) },
+    ].filter((d) => d.options.length > 0);
+  }, [scopeRows, t]);
+  const sel = useSelection(shown.map((a) => a.id));
+  const picked = shown.filter((a) => sel.selected.has(a.id));
+  const writable = picked.filter((a) => a.can_write !== false);
 
   const load = useCallback(() => {
     teamApi
@@ -129,6 +209,32 @@ export function AutopilotsPage() {
     }
     load();
   };
+  /** 批量暂停 / 恢复：照 Multica useSetStatus 逐条改，已是目标状态的跳过 */
+  const setPickedStatus = async (status: 'active' | 'paused') => {
+    let failed = 0;
+    for (const a of writable) {
+      if (a.status !== status) await teamApi.patch(autopilotPath(a.id), { status }).catch(() => failed++);
+    }
+    if (failed) toast.error(t('batch.partial', { failed }));
+    else toast.success(status === 'active' ? t('batch.resumed') : t('batch.paused'));
+    load();
+  };
+  const removePicked = async () => {
+    const count = writable.length;
+    const ok = await confirm({
+      title: t('batch.deleteTitle', { count }),
+      description: t('batch.deleteDescription', { count }),
+      confirmText: t('detail.deleteConfirm'),
+      confirmVariant: 'destructive',
+    });
+    if (!ok) return;
+    let failed = 0;
+    for (const a of writable) await teamApi.del(autopilotPath(a.id)).catch(() => failed++);
+    if (failed) toast.error(t('batch.partial', { failed }));
+    else toast.success(t('batch.deleted', { count }));
+    sel.clear();
+    load();
+  };
   const triggerParts = (a: Autopilot) => {
     const kinds = [...new Set(a.triggers.map((tr) => t(`triggerKind.${tr.kind}`)))].join(' · ');
     const schedule = a.triggers.find((tr) => tr.kind === 'schedule');
@@ -152,7 +258,9 @@ export function AutopilotsPage() {
   };
 
   const empty = rows !== null && rows.length === 0;
-  const cols = narrow ? NARROW_COLS : ALL_COLS;
+  const cols = (narrow ? NARROW_COLS : ALL_COLS).filter((c) => c === 'name' || c === 'status' || list.visible(c));
+  const sortable = (c: Col): c is SortField => (SORTS as string[]).includes(c);
+  const filtered = Object.values(view.filters).some((v) => v.length > 0);
   const colWidth = (c: Exclude<Col, 'name'>) => (narrow ? NARROW_WIDTH[c] : undefined) ?? COL_WIDTH[c];
   const minWidth = cols.reduce((sum, c) => sum + (c === 'name' ? (narrow ? 220 : 160) : colWidth(c)), 0);
   const assigneeText = (a: Autopilot) => (
@@ -204,72 +312,154 @@ export function AutopilotsPage() {
             </Button>
           </div>
         ) : (
-          <div className={cn(SETTINGS_CARD_CLASS, 'overflow-x-auto')}>
-            <table className="w-full table-fixed" style={{ minWidth }}>
-              <colgroup>
-                {cols.map((c) => <col key={c} style={c === 'name' ? undefined : { width: colWidth(c) }} />)}
-              </colgroup>
-              <thead>
-                <tr className="border-b border-[var(--settings-theme-card-border)] text-left text-12 text-muted-foreground">
-                  {cols.map((c) => <th key={c} className="truncate whitespace-nowrap px-3 py-2 font-normal">{t(`table.${c}`)}</th>)}
-                </tr>
-              </thead>
-              <tbody>
-                {(rows ?? []).map((a) => {
-                  const cell: Record<Col, React.ReactNode> = {
-                    name: narrow ? (
-                      <span className="flex min-w-0 flex-col">
-                        <span className="truncate font-medium" title={a.title}>{a.title}</span>
-                        <span className="flex min-w-0 items-center gap-1 text-12 text-muted-foreground">
-                          <span className="truncate">{assigneeText(a)} · {triggerLine(a)}</span>
-                          {/* 窄窗口没有「上次运行」列：上次失败写在这一行最后，不被前面的省略号挤掉 */}
-                          {lastFailed(a) && <span className="flex shrink-0 items-center gap-1">·{lastRunCell(a)}</span>}
-                        </span>
-                      </span>
-                    ) : <span className="font-medium" title={a.title}>{a.title}</span>,
-                    assignee: (
-                      <span className="flex min-w-0 items-center gap-1.5" title={a.assignee_name}>
-                        <ActorAvatar name={a.assignee_name} type={a.assignee_type} id={a.assignee_id} />
-                        <span className="min-w-0 truncate">{assigneeText(a)}</span>
-                      </span>
-                    ),
-                    trigger: triggerCell(a),
-                    mode: t(`mode.${a.execution_mode}`),
-                    status: (
-                      <span className="flex items-center gap-2">
-                        {a.status !== 'archived' && (
-                          // 开关在可点的行里：点它只切状态，不进详情
-                          <span className="inline-flex" onClick={(e) => e.stopPropagation()}>
-                            <Switch checked={a.status === 'active'} disabled={!a.can_write}
-                              aria-label={t('page.toggleStatus', { title: a.title })}
-                              onCheckedChange={(on: boolean) => void setStatus(a, on)} />
-                          </span>
-                        )}
-                        {(!narrow || a.status === 'archived') && (
-                          <span className={STATUS_TEXT[a.status] ?? 'text-muted-foreground'}>{t(`status.${a.status}`)}</span>
-                        )}
-                      </span>
-                    ),
-                    lastRun: lastRunCell(a),
-                    nextRun: a.next_run_at ? formatShortDateTime(a.next_run_at, i18n.language) : '--',
-                    creator: a.creator_name,
-                    created: formatShortDateTime(a.created_at, i18n.language),
-                  };
-                  return (
-                    <tr key={a.id} onClick={() => open(a.id)}
-                      className="cursor-pointer border-b border-[var(--settings-theme-card-border)] text-13 last:border-b-0 hover:bg-[var(--surface-hover)]">
-                      {cols.map((c) => (
-                        <td key={c} className={cn(td, ['lastRun', 'nextRun', 'created'].includes(c) && 'text-12 text-muted-foreground',
-                          ['mode', 'creator'].includes(c) && 'text-12')}>
-                          {cell[c]}
-                        </td>
-                      ))}
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <SegmentedControl<Scope>
+                aria-label={t('page.scope')}
+                value={view.scope}
+                height={28}
+                optionHeight={24}
+                onValueChange={(scope) => list.update((v) => ({ ...v, scope }))}
+                options={(['all', 'active', 'paused'] as Scope[]).map((s) => ({ value: s, label: `${t(`page.scopes.${s}`)} ${scopeCounts[s]}` }))}
+              />
+              {filtered && (
+                <span className="text-xs tabular-nums text-muted-foreground" title={tl('list.resultTitle')}>
+                  {tl('list.resultCount', { shown: shown.length, total: scopeRows.length })}
+                </span>
+              )}
+              <div className="ml-auto flex items-center gap-1">
+                <ListFilterMenu dims={filterDims} filters={view.filters} onToggle={list.toggleFilter} onClear={list.clearFilters} />
+                <ListDisplayMenu<SortField, HideCol>
+                  sorts={SORTS.map((f) => ({ value: f, label: t(`table.${f}`) }))}
+                  sort={view.sort}
+                  dir={view.dir}
+                  onSort={list.setSort}
+                  onDir={list.setDir}
+                  columns={HIDEABLE.map((c) => ({ value: c, label: t(`table.${c}`) }))}
+                  visible={list.visible}
+                  onToggleColumn={list.toggleColumn}
+                />
+              </div>
+            </div>
+            {shown.length === 0 ? (
+              <p className="py-12 text-center text-13 text-muted-foreground">{t('page.noMatch')}</p>
+            ) : (
+              <div className={cn(SETTINGS_CARD_CLASS, 'overflow-x-auto')}>
+                <table className="w-full table-fixed" style={{ minWidth }}>
+                  <colgroup>
+                    {cols.map((c) => <col key={c} style={c === 'name' ? undefined : { width: colWidth(c) }} />)}
+                  </colgroup>
+                  <thead>
+                    <tr className="group border-b border-[var(--settings-theme-card-border)] text-left text-12 text-muted-foreground">
+                      {cols.map((c) => {
+                        const cls = 'truncate whitespace-nowrap px-3 py-2 font-normal';
+                        const head = sortable(c)
+                          ? <SortTh key={c} className={cls} label={t(`table.${c}`)} active={view.sort === c} dir={view.dir} onSort={() => list.toggleSort(c)} />
+                          : <th key={c} className={cls}>{t(`table.${c}`)}</th>;
+                        if (c !== 'name') return head;
+                        // 勾选框放在名称格里，不单占一列
+                        return (
+                          <th key={c} className={cls} aria-sort={view.sort === 'name' ? (view.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+                            <span className="flex items-center gap-2">
+                              <SelectBox checked={sel.all} indeterminate={sel.some} label={tl('list.selectAll')} onChange={sel.toggleAll} />
+                              <button type="button" onClick={() => list.toggleSort('name')} className="hover:text-[var(--text-primary)]">
+                                {t('table.name')}
+                              </button>
+                            </span>
+                          </th>
+                        );
+                      })}
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                  </thead>
+                  <tbody>
+                    {shown.map((a) => {
+                      const box = (
+                        <span className="inline-flex shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <SelectBox checked={sel.selected.has(a.id)} label={tl('list.select', { name: a.title })} onChange={() => sel.toggle(a.id)} />
+                        </span>
+                      );
+                      const cell: Record<Col, React.ReactNode> = {
+                        name: (
+                          <span className="flex min-w-0 items-center gap-2">
+                            {box}
+                            {narrow ? (
+                              <span className="flex min-w-0 flex-col">
+                                <span className="truncate font-medium" title={a.title}>{a.title}</span>
+                                <span className="flex min-w-0 items-center gap-1 text-12 text-muted-foreground">
+                                  <span className="truncate">{assigneeText(a)} · {triggerLine(a)}</span>
+                                  {/* 窄窗口没有「上次运行」列：上次失败写在这一行最后，不被前面的省略号挤掉 */}
+                                  {lastFailed(a) && <span className="flex shrink-0 items-center gap-1">·{lastRunCell(a)}</span>}
+                                </span>
+                              </span>
+                            ) : <span className="truncate font-medium" title={a.title}>{a.title}</span>}
+                          </span>
+                        ),
+                        assignee: (
+                          <span className="flex min-w-0 items-center gap-1.5" title={a.assignee_name}>
+                            <ActorAvatar name={a.assignee_name} type={a.assignee_type} id={a.assignee_id} />
+                            <span className="min-w-0 truncate">{assigneeText(a)}</span>
+                          </span>
+                        ),
+                        trigger: triggerCell(a),
+                        mode: t(`mode.${a.execution_mode}`),
+                        status: (
+                          <span className="flex items-center gap-2">
+                            {a.status !== 'archived' && (
+                              // 开关在可点的行里：点它只切状态，不进详情
+                              <span className="inline-flex" onClick={(e) => e.stopPropagation()}>
+                                <Switch checked={a.status === 'active'} disabled={!a.can_write}
+                                  aria-label={t('page.toggleStatus', { title: a.title })}
+                                  onCheckedChange={(on: boolean) => void setStatus(a, on)} />
+                              </span>
+                            )}
+                            {(!narrow || a.status === 'archived') && (
+                              <span className={STATUS_TEXT[a.status] ?? 'text-muted-foreground'}>{t(`status.${a.status}`)}</span>
+                            )}
+                          </span>
+                        ),
+                        lastRun: lastRunCell(a),
+                        nextRun: a.next_run_at ? formatShortDateTime(a.next_run_at, i18n.language) : '--',
+                        creator: a.creator_name,
+                        created: formatShortDateTime(a.created_at, i18n.language),
+                      };
+                      return (
+                        <tr key={a.id} onClick={() => open(a.id)}
+                          className="group cursor-pointer border-b border-[var(--settings-theme-card-border)] text-13 last:border-b-0 hover:bg-[var(--surface-hover)]">
+                          {cols.map((c) => (
+                            <td key={c} className={cn(td, ['lastRun', 'nextRun', 'created'].includes(c) && 'text-12 text-muted-foreground',
+                              ['mode', 'creator'].includes(c) && 'text-12')}>
+                              {cell[c]}
+                            </td>
+                          ))}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+        {tab === 'autopilots' && (
+          <ListBatchBar count={picked.length} onClear={sel.clear}>
+            {writable.some((a) => a.status === 'active') && (
+              <Button size="sm" variant="secondary" tone="quiet" onClick={() => void setPickedStatus('paused')}>
+                <Pause size={14} />
+                {t('batch.pause')}
+              </Button>
+            )}
+            {writable.some((a) => a.status === 'paused') && (
+              <Button size="sm" variant="secondary" tone="quiet" onClick={() => void setPickedStatus('active')}>
+                <Play size={14} />
+                {t('batch.resume')}
+              </Button>
+            )}
+            <Button size="sm" variant="secondary" tone="quiet" className="text-[var(--error-fg)]" disabled={writable.length === 0}
+              title={writable.length === 0 ? t('batch.noWrite') : undefined} onClick={() => void removePicked()}>
+              <Trash2 size={14} />
+              {t('batch.delete')}
+            </Button>
+          </ListBatchBar>
         )}
       </div>
       <AutopilotDialog
