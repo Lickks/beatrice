@@ -1,10 +1,12 @@
 /**
  * 评论框的富文本编辑器（照 Multica comment-input 的 ContentEditor，用已装的 Tiptap）：
- * 提及是不可拆的 chip 节点（成员 / 数字员工 / 小队 / @all 显示 `@名字`，任务显示实时的编号和标题），
+ * 提及是不可拆的 chip 节点（成员 / 数字员工 / 小队 / @all 显示 `@名字`，任务显示实时的编号和标题，项目显示图标和名称），
  * 退格整块删；其余是纯文字，Enter 换行、Shift+Enter 软换行。进出都是 Markdown：一段一行，提及是
  * `[@名字](mention://…)`，粘贴 / 插入带结构化提及的 Markdown 时变成 chip。
  *
  * `onFiles` 给了时（评论、任务描述）：粘贴 / 拖进来的文件交给它上传（照 Multica extensions/file-upload 的 handlePaste / handleDrop）。
+ *
+ * `resolveIssueRef` 给了时（评论框）：打完任务编号再敲空格 / 标点、或粘贴进编号，就地换成任务 chip（见 issueAutolink）。
  *
  * `lists` 打开后（新建任务的描述用）：所见即所得，和详情页渲染同一套 Markdown 规则（见 richMarkdown）：行首「- 」「1. 」变成
  * 真正的列表（复用 Solo 输入框的列表节点，Enter 续下一项、空项 Enter / 退格退出），``` 代码块、`行内代码`，段落之间空一行。
@@ -23,7 +25,7 @@ import { Slice, type Fragment, type Node as PMNode } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type NodeViewProps } from '@tiptap/react';
-import { forwardRef, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 
 import {
   ComposerBulletList,
@@ -35,8 +37,9 @@ import {
 import { cn } from '@/lib/utils';
 
 import { dedupFiles } from '../issues/attachments';
-import { MENTION_RE, mentionMarkdown, type MentionKind } from '../issues/mentions';
+import { MENTION_RE, mentionMarkdown, mentionText, type MentionKind } from '../issues/mentions';
 import { detectSlash } from '../quick-actions/useQuickActionSlash';
+import { issueAutolink, type IssueRefResolver } from './issueAutolink';
 import { MentionChip } from './MentionChip';
 import { RICH_EDITOR_CLASS, RICH_EXTENSIONS, richKeyDown, richMarkdownToDoc, richToMarkdown } from './richMarkdown';
 
@@ -57,13 +60,11 @@ export interface CommentEditorHandle {
   focus(): void;
 }
 
-const chipLabel = (kind: MentionKind, label: string) => (kind === 'issue' ? label : `@${label}`);
-
 function MentionView({ node }: NodeViewProps) {
   const { kind, id, label } = node.attrs as { kind: MentionKind; id: string; label: string };
   return (
     <NodeViewWrapper as="span" className="inline" contentEditable={false}>
-      <MentionChip kind={kind} id={id} label={chipLabel(kind, label)} />
+      <MentionChip kind={kind} id={id} label={mentionText(kind, label)} />
     </NodeViewWrapper>
   );
 }
@@ -85,9 +86,9 @@ export const TeamMention = Node.create({
   renderHTML: ({ node, HTMLAttributes }) => [
     'span',
     { ...HTMLAttributes, 'data-team-mention': '' },
-    chipLabel(node.attrs.kind, node.attrs.label),
+    mentionText(node.attrs.kind, node.attrs.label),
   ],
-  renderText: ({ node }) => chipLabel(node.attrs.kind, node.attrs.label),
+  renderText: ({ node }) => mentionText(node.attrs.kind, node.attrs.label),
   addNodeView: () => ReactNodeViewRenderer(MentionView),
 });
 
@@ -195,10 +196,15 @@ export const CommentEditor = forwardRef<
     className?: string;
     /** 粘贴 / 拖进来的文件（见文件头）；不给时文件粘贴、拖放走浏览器默认 */
     onFiles?: (files: File[]) => void;
+    /** 边打边把任务编号转成 chip（见文件头）；挂载时给了才启用 */
+    resolveIssueRef?: IssueRefResolver;
   }
->(function CommentEditor({ initial, label, autoFocus, onChange, onTrigger, onKeyDown, lists = false, className, onFiles }, ref) {
+>(function CommentEditor({ initial, label, autoFocus, onChange, onTrigger, onKeyDown, lists = false, className, onFiles, resolveIssueRef }, ref) {
   const handlers = useRef({ onChange, onTrigger, onKeyDown, onFiles });
   handlers.current = { onChange, onTrigger, onKeyDown, onFiles };
+  const resolver = useRef(resolveIssueRef);
+  resolver.current = resolveIssueRef;
+  const [autolink] = useState(() => (resolveIssueRef ? [issueAutolink(MENTION_NODE, resolver)] : []));
 
   const editor = useEditor({
     autofocus: autoFocus ? 'end' : false,
@@ -210,6 +216,7 @@ export const CommentEditor = forwardRef<
       History,
       Placeholder.configure({ placeholder: label }),
       TeamMention,
+      ...autolink,
       ...(lists ? LIST_EXTENSIONS : []),
     ],
     content: markdownToDoc(initial, lists),

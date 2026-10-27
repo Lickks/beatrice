@@ -19,7 +19,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
-import { MENTION_RE } from '../issues/mentions';
+import { MENTION_RE, mentionText } from '../issues/mentions';
 import { ACTIVE_RUN_STATUSES } from '../issues/types';
 import { teamPath } from '../nav';
 import { fmtTokens, totalTokens } from '../usage/model';
@@ -43,7 +43,7 @@ export function splitRuns(runs: EmployeeRun[]): { active: EmployeeRun[]; done: E
 /** 提及链接换成「@名字」，换行压成空格：一行能看懂 */
 export function plainSummary(text: string): string {
   return text
-    .replace(MENTION_RE, (_all, label: string, kind: string) => (kind === 'issue' ? label : `@${label.replace(/^@/, '')}`))
+    .replace(MENTION_RE, (_all, label: string, kind: string) => mentionText(kind, label))
     .replace(/\s+/g, ' ')
     .trim();
 }

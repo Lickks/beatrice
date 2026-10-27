@@ -1,10 +1,11 @@
 /**
- * 评论框：Markdown、@ 提及弹层（成员 / 数字员工 / 小队 / 任务 / @all，插入结构化提及）、附件、
+ * 评论框：Markdown、@ 提及弹层（成员 / 数字员工 / 小队 / 任务 / 项目 / @all，插入结构化提及）、附件、
  * `/note` 开头不触发；输入框下方是触发预览（哪些数字员工会开始工作，可取消勾选 → suppress_employee_ids），
  * 有数字员工正在这个任务上运行、且这条评论会路由给它时，提供「织进当前这一轮」（steer_run_ids）。
  * 发送后显示每个目标的触发结果（trigger_outcomes）。
  * `/` 菜单列出快捷操作，选中把渲染好的请求放进草稿（不直接发出）。
- * 输入框是富文本编辑器（comments/CommentEditor，照 Multica）：提及是整块的 chip，发送时是结构化链接，任务 chip 可点开任务。
+ * 输入框是富文本编辑器（comments/CommentEditor，照 Multica）：提及是整块的 chip，发送时是结构化链接，任务 chip 可点开任务；
+ * 打完任务编号再敲空格或标点，编号就地变成任务 chip（issueAutolink），发送时再把剩下的纯文本编号转一遍。
  * 草稿（正文 + 批注 + 已传好的附件）存本机，刷新可恢复；有批注时上方显示批注计数，发送时拼成引用 + 意见 + 整体回复。
  * 文件可以点回形针选、拖到框上、或直接粘贴（截图），传完进草稿；还在上传时不能发送（照 Multica 上传闸）。
  */
@@ -31,7 +32,8 @@ import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
 import { recentIssues } from '../../search/recentIssues';
 import { AttachmentDraft, FileDropOverlay, useFileDropZone, useUploads } from '../attachments';
 import { useIssueCatalog } from '../catalog';
-import { isNote, mentionMarkdown, type MentionKind } from '../mentions';
+import { isNote, mentionMarkdown, mentionText, type MentionKind } from '../mentions';
+import { ProjectIcon } from '../../projects/pickers';
 import { ActorAvatar, squadBlocked } from '../pickers';
 import type { TeamComment, TeamIssue, TeamRun, TriggerOutcome } from '../types';
 
@@ -53,6 +55,17 @@ interface MentionOption {
   hint?: string;
 }
 
+/** 按编号找这个团队空间里的任务；查不到 / 出错是 null */
+export async function resolveIssueRef(spaceId: string, ref: string): Promise<{ id: string; identifier: string } | null> {
+  try {
+    const res = await teamApi.get<{ issues: TeamIssue[] }>(`/team/v1/spaces/${spaceId}/issues?q=${encodeURIComponent(ref)}&limit=5`);
+    const hit = res.issues?.find((i) => i.identifier === ref);
+    return hit ? { id: hit.id, identifier: hit.identifier } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 把正文里的纯文本任务编号（如 ABC-12）换成任务提及；已在链接里的不动。 */
 export async function linkIssueRefs(content: string, prefix: string, spaceId: string): Promise<string> {
   if (!prefix) return content;
@@ -62,15 +75,8 @@ export async function linkIssueRefs(content: string, prefix: string, spaceId: st
   const ids = new Map<string, string>();
   await Promise.all(
     refs.map(async (ref) => {
-      try {
-        const res = await teamApi.get<{ issues: TeamIssue[] }>(
-          `/team/v1/spaces/${spaceId}/issues?q=${encodeURIComponent(ref)}&limit=5`,
-        );
-        const hit = res.issues?.find((i) => i.identifier === ref);
-        if (hit) ids.set(ref, hit.id);
-      } catch {
-        // 查不到就保持纯文本
-      }
+      const hit = await resolveIssueRef(spaceId, ref);
+      if (hit) ids.set(ref, hit.id);
     }),
   );
   return content.replace(re, (all, lead: string, ref: string) =>
@@ -285,9 +291,16 @@ export function CommentComposer({
     const issues = issueHits
       .filter((i) => i.id !== issue.id)
       .map((i) => ({ kind: 'issue' as const, id: i.id, label: i.identifier, hint: i.title }));
-    // 人和任务都要露出来：任务最多 4 条，其余给成员 / 数字员工 / 小队
-    const shownIssues = issues.slice(0, 4);
-    return [...all.slice(0, 12 - shownIssues.length), ...shownIssues];
+    // 项目按名字匹配，输入了才列（空 @ 只给人和最近看过的任务）
+    const projects = q
+      ? catalog.projects
+          .filter((p) => p.title.toLowerCase().includes(q))
+          .slice(0, 2)
+          .map((p) => ({ kind: 'project' as const, id: p.id, label: p.title, hint: t('mention.kind.project') }))
+      : [];
+    // 人和东西都要露出来：项目 + 任务最多 4 条，其余给成员 / 数字员工 / 小队
+    const things = [...projects, ...issues].slice(0, 4);
+    return [...all.slice(0, 12 - things.length), ...things];
   }, [mention, catalog, issueHits, issue.id, t]);
 
   const insertMention = (o: MentionOption) => {
@@ -399,6 +412,7 @@ export function CommentComposer({
         onTrigger={onTrigger}
         onKeyDown={onKeyDown}
         onFiles={attach}
+        resolveIssueRef={(ref) => (ref.startsWith(`${prefix}-`) ? resolveIssueRef(issue.space_id, ref) : Promise.resolve(null))}
       />
       {mention && options.length > 0 && (
         <div role="listbox" aria-label={t('mention.label')} className="absolute bottom-full left-2 z-[10001] mb-1 w-80 max-w-[calc(100%-16px)] rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
@@ -417,10 +431,12 @@ export function CommentComposer({
             >
               {o.kind === 'all' ? (
                 <AtSign className="h-4 w-4" />
+              ) : o.kind === 'project' ? (
+                <ProjectIcon value={catalog.projects.find((p) => p.id === o.id)?.icon ?? ''} size={15} />
               ) : o.kind === 'issue' ? null : (
                 <ActorAvatar name={o.label} type={o.kind} id={o.id} />
               )}
-              <span className={cn('truncate', o.kind === 'issue' ? 'shrink-0 font-mono text-xs' : 'min-w-0 flex-1')}>{o.kind === 'issue' ? o.label : `@${o.label}`}</span>
+              <span className={cn('truncate', o.kind === 'issue' ? 'shrink-0 font-mono text-xs' : 'min-w-0 flex-1')}>{mentionText(o.kind, o.label)}</span>
               {/* 右边写清是成员、数字员工还是小队（不可用时写原因）；类型列不让长名字挤掉，任务标题可以截 */}
               {(o.hint || o.kind === 'member' || o.kind === 'employee' || o.kind === 'squad') && (
                 <span

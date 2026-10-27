@@ -308,7 +308,8 @@
     "kind": {
       "member": "Member",
       "employee": "Employee",
-      "squad": "Squad"
+      "squad": "Squad",
+      "project": "Project"
     }
   },
   "preview": {
@@ -439,5 +440,17 @@
     "label": "토론 탐색",
     "replyLabel": "{{author}}의 답글: {{title}}",
     "resolvedLabel": "해결됨: {{title}}"
+  },
+  "hoverCard": {
+    "notFound": "Not found, or you don’t have access",
+    "unassigned": "Unassigned",
+    "lead": "Lead",
+    "issues": "Issues",
+    "issueProgress": "{{done}} / {{total}} done",
+    "owner": "Owner",
+    "link": "Link",
+    "copyLink": "Copy link",
+    "linkCopied": "Link copied",
+    "openLink": "Open in browser"
   }
 }
