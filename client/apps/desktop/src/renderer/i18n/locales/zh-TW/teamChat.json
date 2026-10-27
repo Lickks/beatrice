@@ -18,7 +18,10 @@
     "createEmployee": "去建立數字員工",
     "back": "返回對話列表",
     "needEmployee": "先建立數位員工",
-    "issueChat": "關於任務的對話"
+    "issueChat": "關於任務的對話",
+    "quickBar": "常用數位員工",
+    "addPinned": "新增常用數位員工",
+    "unpinEmployee": "移出常用"
   },
   "menu": {
     "rename": "重命名",

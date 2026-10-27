@@ -18,6 +18,9 @@
 - ``GET    /team/v1/chats/{id}/pending``                当前一轮 + 排在后面的消息
 - ``DELETE /team/v1/chats/{id}/queued?run_id=``         取消排在后面的消息（不给 run_id 就全部），返回被取消的消息内容
 - ``POST   /team/v1/chats/{id}/quick-actions/regenerate`` ``{message_id}`` → 202 ``{message_id}``，重新生成最后一条回复的追问建议
+- ``GET    /team/v1/spaces/{id}/chat-pinned-employees``  我在这个空间置顶的常用员工 ``[{employee_id, position}]``
+- ``POST   /team/v1/spaces/{id}/chat-pinned-employees``  ``{employee_id}`` 置顶（追加到末尾，最多 5 个，重复置顶幂等）
+- ``DELETE /team/v1/spaces/{id}/chat-pinned-employees/{employee_id}`` 取消置顶
 
 追问建议（照 Multica chat_quick_actions_generate.go）：一轮正常回复写下后 ``chat:done`` 带 ``quick_actions_pending``，
 提交后在后台用平台辅助模型（数字员工归属节点的 ``team_oneshot``，和起标题同一条路）按最近几条消息生成 3 个，
@@ -758,6 +761,27 @@ class ChatService:
 
 
 # ---------------------------------------------------------------------------
+# 常用员工（照 Multica chat_pinned_agent.go）
+# ---------------------------------------------------------------------------
+
+MAX_PINNED_EMPLOYEES = 5
+
+
+def _pinned(session: Session, space_id: str, user_id: str) -> list[tm.TeamChatPinnedEmployee]:
+    return list(session.scalars(select(tm.TeamChatPinnedEmployee).where(
+        tm.TeamChatPinnedEmployee.space_id == space_id, tm.TeamChatPinnedEmployee.user_id == user_id)
+        .order_by(tm.TeamChatPinnedEmployee.position, tm.TeamChatPinnedEmployee.created_at)))
+
+
+def _pinnable(session: Session, space_id: str, employee_id: str, user_id: str) -> bool:
+    """能和它对话的员工才能置顶 / 列出（归档、权限变了的置顶不再出现，照 Multica resolveChatAgentAccess）。"""
+    employee = session.get(tm.TeamEmployee, employee_id)
+    return (employee is not None and employee.space_id == space_id and not employee.archived_at
+            and can_view_employee(session, employee, user_id)
+            and can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user_id))
+
+
+# ---------------------------------------------------------------------------
 # 数字员工工具（契约第 8 节：multica chat history / thread）
 # ---------------------------------------------------------------------------
 
@@ -964,6 +988,42 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         if not service.generate_quick_actions_async(chat_id, target, refresh=True):
             raise TeamConflict("still working — try refreshing in a moment", "team_chat_quick_actions_busy")
         return ok({"message_id": target})
+
+    @router.get("/v1/spaces/{space_id}/chat-pinned-employees")
+    def list_pinned_employees(space_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok([{"employee_id": p.employee_id, "position": p.position}
+                       for p in _pinned(session, space_id, user["id"]) if _pinnable(session, space_id, p.employee_id,
+                                                                                    user["id"])])
+
+    @router.post("/v1/spaces/{space_id}/chat-pinned-employees")
+    def pin_employee(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)) -> Any:
+        employee_id = _str(body.get("employee_id"), "employee_id", 64, required=True)
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            if not _pinnable(session, space_id, employee_id, user["id"]):
+                raise TeamNotFound("digital employee not found", "team_employee_not_found")
+            existing = _pinned(session, space_id, user["id"])
+            row = next((p for p in existing if p.employee_id == employee_id), None)
+            if row is None:
+                if len(existing) >= MAX_PINNED_EMPLOYEES:
+                    raise TeamError("pinned employee limit reached", "team_chat_pin_limit")
+                row = tm.TeamChatPinnedEmployee(space_id=space_id, user_id=user["id"], employee_id=employee_id,
+                                                position=max((p.position for p in existing), default=0) + 1,
+                                                created_at=iso())
+                session.add(row)
+            return ok({"employee_id": row.employee_id, "position": row.position})
+
+    @router.delete("/v1/spaces/{space_id}/chat-pinned-employees/{employee_id}")
+    def unpin_employee(space_id: str, employee_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            row = session.get(tm.TeamChatPinnedEmployee, (space_id, user["id"], employee_id))
+            if row is not None:
+                session.delete(row)
+            return ok({"employee_id": employee_id})
 
     @router.get("/v1/chats/{chat_id}/pending")
     def get_pending(chat_id: str, user: dict = Depends(current_user)) -> Any:

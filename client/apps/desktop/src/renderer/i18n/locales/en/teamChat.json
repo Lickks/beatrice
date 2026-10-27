@@ -18,7 +18,10 @@
     "createEmployee": "Create an AI employee",
     "back": "Back to chats",
     "needEmployee": "Create a digital employee first",
-    "issueChat": "Chat about an issue"
+    "issueChat": "Chat about an issue",
+    "quickBar": "Frequent digital employees",
+    "addPinned": "Add a frequent digital employee",
+    "unpinEmployee": "Remove from frequent"
   },
   "menu": {
     "rename": "Rename",

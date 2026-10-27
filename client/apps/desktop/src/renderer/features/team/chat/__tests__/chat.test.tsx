@@ -736,6 +736,28 @@ describe('chat quick actions & quick employee bar', () => {
     expect(screen.getByRole('button', { name: '看测试' })).toBeTruthy();
   });
 
+  it('pinned employees sit above the list: click starts a new chat, + pins one, right-click unpins', async () => {
+    serve({
+      '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2],
+      '/team/v1/spaces/s1/chat-pinned-employees': [{ employee_id: 'e2', position: 1 }],
+    });
+    api.post.mockResolvedValue({ employee_id: 'e1', position: 2 });
+    api.del.mockResolvedValue({});
+    const { container } = renderAt('/team/s1/chat');
+    const bar = await waitFor(() => {
+      const el = container.querySelector('[data-chat-quick-bar]') as HTMLElement;
+      expect(within(el).getByRole('button', { name: 'Max' })).toBeTruthy();
+      return el;
+    });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Max' }));
+    await waitFor(() => expect(location).toContain('employee=e2'));
+    fireEvent.click(within(bar).getByRole('button', { name: 'list.addPinned' }));
+    fireEvent.click(within(await screen.findByRole('listbox', { name: 'list.addPinned' })).getByRole('option', { name: /Eve/ }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/chat-pinned-employees', { employee_id: 'e1' }));
+    fireEvent.contextMenu(within(bar).getByRole('button', { name: 'Max' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'list.unpinEmployee' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/spaces/s1/chat-pinned-employees/e2'));
+  });
 });
 
 describe('IssueChatDock', () => {

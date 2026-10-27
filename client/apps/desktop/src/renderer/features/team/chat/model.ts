@@ -52,6 +52,14 @@ export interface ChatQuickAction {
   primary?: boolean;
 }
 
+/** 对话页顶部的常用员工（每人每个空间一组，最多 5 个） */
+export interface ChatPinnedEmployee {
+  employee_id: string;
+  position: number;
+}
+
+export const MAX_PINNED_EMPLOYEES = 5;
+
 export interface ChatQueued {
   run_id: string;
   status: string;
@@ -106,6 +114,11 @@ export const chatApi = {
   /** 重新生成最后一条回复的追问建议；结果经 `chat:quick_actions` 推回来 */
   regenerateQuickActions: (id: string, messageId: string) =>
     teamApi.post<{ message_id: string }>(`/team/v1/chats/${id}/quick-actions/regenerate`, { message_id: messageId }),
+  pinnedEmployees: (spaceId: string) => teamApi.get<ChatPinnedEmployee[]>(`/team/v1/spaces/${spaceId}/chat-pinned-employees`),
+  pinEmployee: (spaceId: string, employeeId: string) =>
+    teamApi.post<ChatPinnedEmployee>(`/team/v1/spaces/${spaceId}/chat-pinned-employees`, { employee_id: employeeId }),
+  unpinEmployee: (spaceId: string, employeeId: string) =>
+    teamApi.del(`/team/v1/spaces/${spaceId}/chat-pinned-employees/${encodeURIComponent(employeeId)}`),
 };
 
 /** Multica chat-thread-list：置顶在前、再按最近；已归档单独一组。 */

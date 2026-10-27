@@ -5,13 +5,16 @@
  * 选中行和侧栏选中项一样加深底色，左边一条强调色竖条；
  * 悬停「…」菜单（ChatActionsMenu）：置顶、重命名、归档 / 取消归档、删除；菜单开着时行保持悬停底色，只显示「…」不显示时间。
  * 列表头「对话」标题右边紧跟「新建对话 +」；列表单独占满窗口时标题行右侧给窗口控制区让位。
+ * 标题行下面一排「常用员工」头像（照 Multica quick-agent-bar，每人每个空间存在服务端，最多 5 个）：点头像开新对话、
+ * 悬停看名字、右键「移出常用」，「+」从能对话的员工里加；空间里没有能对话的员工时整排不出现。
  * 列表空着只写一行灰字「还没有对话」（照 Multica no_previous，不管有没有员工）；空间里还没有能对话的数字员工时「+」置灰（tooltip「先创建数字员工」），点开写明原因并给「去创建数字员工」。
  */
 import { Archive, ArrowLeft, Bot, ListTodo, MoreHorizontal, Pin, Plus } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/lib/toast';
@@ -19,11 +22,12 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
 import { useContextMenu } from '../components/contextMenu';
+import { useTeamSpaceId } from '../nav';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import { OptionsPicker } from '../issues/pickers';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
-import { chatApi, formatChatTime, groupChats, toPreview, type TeamChat } from './model';
+import { chatApi, formatChatTime, groupChats, MAX_PINNED_EMPLOYEES, toPreview, type ChatPinnedEmployee, type TeamChat } from './model';
 import { usableEmployees } from './useChatData';
 
 /** 空间里没有能对话的数字员工：写明原因，给去创建的入口 */
@@ -94,6 +98,87 @@ export function NewChatButton({
       width="w-72"
       trigger={button}
     />
+  );
+}
+
+/** 常用员工：一排头像，点了开新对话（照 Multica QuickAgentBar） */
+export function QuickEmployeeBar({ employees, onStart }: { employees: TeamEmployee[]; onStart: (employeeId: string) => void }) {
+  const { t } = useTranslation('teamChat');
+  const spaceId = useTeamSpaceId();
+  const [pinned, setPinned] = useState<ChatPinnedEmployee[]>([]);
+  const ctx = useContextMenu();
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const load = useCallback(() => {
+    chatApi
+      .pinnedEmployees(spaceId)
+      .then((list) => setPinned(Array.isArray(list) ? list : []))
+      .catch(() => setPinned([]));
+  }, [spaceId]);
+  useEffect(load, [load]);
+  const change = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+    } catch (e) {
+      toast.error(decodeTeamError(e).message);
+    }
+    load();
+  };
+  const usable = usableEmployees(employees);
+  const byId = new Map(usable.map((e) => [e.id, e]));
+  const shown = pinned.map((p) => byId.get(p.employee_id)).filter((e): e is TeamEmployee => Boolean(e));
+  const addable = usable.filter((e) => !pinned.some((p) => p.employee_id === e.id));
+  const canAdd = addable.length > 0 && shown.length < MAX_PINNED_EMPLOYEES;
+  if (!usable.length || (!shown.length && !canAdd)) return null;
+  return (
+    <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 pb-1.5" aria-label={t('list.quickBar')} data-chat-quick-bar>
+      {shown.map((e) => (
+        <button
+          key={e.id}
+          type="button"
+          aria-label={e.name}
+          title={e.name}
+          className="flex size-[34px] shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          onClick={() => onStart(e.id)}
+          onContextMenu={(ev) => {
+            setMenuId(e.id);
+            ctx.onContextMenu(ev);
+          }}
+          data-chat-quick-employee={e.id}
+        >
+          <EmployeeAvatar avatar={e.avatar} name={e.name} size={32} />
+        </button>
+      ))}
+      {canAdd && (
+        <OptionsPicker
+          ariaLabel={t('list.addPinned')}
+          options={addable.map((e) => ({
+            value: e.id,
+            label: e.name,
+            icon: <EmployeeAvatar avatar={e.avatar} name={e.name} size={18} />,
+            trailing: <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{ENGINE_LABEL[e.engine]}</span>,
+          }))}
+          selected={[]}
+          onSelect={(id) => void change(() => chatApi.pinEmployee(spaceId, id))}
+          width="w-72"
+          trigger={
+            <button
+              type="button"
+              aria-label={t('list.addPinned')}
+              title={t('list.addPinned')}
+              className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-[var(--surface-hover)] text-[var(--text-tertiary)] shadow-[inset_0_0_0_1px_var(--border-default)] hover:text-[var(--text-primary)]"
+            >
+              <Plus size={15} />
+            </button>
+          }
+        />
+      )}
+      {menuId &&
+        ctx.menu(
+          <DropdownMenuItem onSelect={() => void change(() => chatApi.unpinEmployee(spaceId, menuId))}>
+            {t('list.unpinEmployee')}
+          </DropdownMenuItem>,
+        )}
+    </div>
   );
 }
 
@@ -256,6 +341,7 @@ export function ChatThreadList({
           </>
         )}
       </div>
+      {view === 'history' && <QuickEmployeeBar employees={employees} onStart={onNew} />}
       <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
         {view === 'archived' ? (
           groups.archived.map(row)

@@ -18,7 +18,10 @@
     "createEmployee": "Create an AI employee",
     "back": "Back to chats",
     "needEmployee": "先にデジタル社員を作成してください",
-    "issueChat": "タスクについてのチャット"
+    "issueChat": "タスクについてのチャット",
+    "quickBar": "よく使うデジタル社員",
+    "addPinned": "よく使うデジタル社員を追加",
+    "unpinEmployee": "よく使うから外す"
   },
   "menu": {
     "rename": "Rename",

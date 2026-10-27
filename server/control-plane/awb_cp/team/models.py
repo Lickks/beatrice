@@ -838,6 +838,19 @@ class TeamChatMessage(ControlBase):
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
+class TeamChatPinnedEmployee(ControlBase):
+    """对话页顶部的「常用员工」（照 Multica chat_pinned_agent）：每人每个团队空间一组，最多 5 个，点一下开新对话。"""
+
+    __tablename__ = "team_chat_pinned_employees"
+    __table_args__ = {**_TABLE_ARGS}
+
+    space_id: Mapped[str] = _id(primary=True)
+    user_id: Mapped[str] = _id(primary=True)
+    employee_id: Mapped[str] = _id(primary=True)
+    position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 # ---------------------------------------------------------------------------
 # 18. 自动化
 # ---------------------------------------------------------------------------

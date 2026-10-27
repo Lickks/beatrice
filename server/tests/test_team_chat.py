@@ -445,3 +445,35 @@ def test_failed_reply_gets_no_quick_actions() -> None:
     api(h, "POST", f"/v1/chats/{chat['id']}/quick-actions/regenerate", x.alice, {"message_id": reply["id"]},
         status=409)
 
+
+def test_pinned_employees_per_user_and_space() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    base = "/v1/spaces/tsp/chat-pinned-employees"
+    assert api(h, "GET", base, x.alice) == []
+    assert api(h, "POST", base, x.alice, {"employee_id": x.emp})["employee_id"] == x.emp
+    api(h, "POST", base, x.alice, {"employee_id": x.emp})  # 幂等
+    assert [p["employee_id"] for p in api(h, "GET", base, x.alice)] == [x.emp]
+    assert api(h, "GET", base, x.bob) == []  # 每人一组
+    api(h, "POST", base, x.alice, {"employee_id": "nope"}, status=404)
+    # 最多 5 个
+    extra = []
+    for n in range(5):
+        u = h.store.create_user(username=f"emp-p{n}", password="x", kind="ai")
+        with h.ctx.session() as s:
+            s.add(tm.TeamEmployee(user_id=u["id"], space_id="tsp", owner_id=x.alice["id"], name=f"E{n}",
+                                  engine="codex", model="m", access="space", starters_json=[], access_members_json=[],
+                                  custom_env_json={}, custom_args_json=[], mcp_config_json={}, created_at=iso(),
+                                  updated_at=iso()))
+        extra.append(u["id"])
+    for emp in extra[:4]:
+        api(h, "POST", base, x.alice, {"employee_id": emp})
+    assert api(h, "POST", base, x.alice, {"employee_id": extra[4]}, status=400)["code"] == "team_chat_pin_limit"
+    assert [p["employee_id"] for p in api(h, "GET", base, x.alice)] == [x.emp, *extra[:4]]
+    # 归档 / 调不动了：列表里不再出现
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, extra[0]).archived_at = iso()
+    assert extra[0] not in {p["employee_id"] for p in api(h, "GET", base, x.alice)}
+    api(h, "DELETE", f"{base}/{x.emp}", x.alice)
+    assert x.emp not in {p["employee_id"] for p in api(h, "GET", base, x.alice)}
+    api(h, "GET", "/v1/spaces/tsp/chat-pinned-employees", h.add_user("zed"), status=404)
