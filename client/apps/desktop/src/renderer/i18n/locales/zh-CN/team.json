@@ -69,5 +69,25 @@
       "currentTheme": "当前主题"
     },
     "copied": "已复制 {{identifier}}"
+  },
+  "list": {
+    "filter": "筛选",
+    "filterCount": "{{count}} 项筛选",
+    "clearFilters": "清除筛选",
+    "display": "显示",
+    "sortBy": "排序",
+    "direction": "排序方向",
+    "asc": "升序",
+    "desc": "降序",
+    "columns": "列",
+    "selected": "已选 {{count}} 项",
+    "clearSelection": "取消选择",
+    "selectAll": "全选",
+    "select": "选中 {{name}}",
+    "resultCount": "{{shown}} / {{total}}",
+    "resultTitle": "当前结果 / 全部",
+    "view": "视图",
+    "viewTable": "表格",
+    "viewCards": "卡片"
   }
 }

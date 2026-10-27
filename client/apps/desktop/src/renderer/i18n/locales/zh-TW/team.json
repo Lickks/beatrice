@@ -69,5 +69,25 @@
       "currentTheme": "目前主題"
     },
     "copied": "已複製 {{identifier}}"
+  },
+  "list": {
+    "filter": "篩選",
+    "filterCount": "{{count}} 項篩選",
+    "clearFilters": "清除篩選",
+    "display": "顯示",
+    "sortBy": "排序",
+    "direction": "排序方向",
+    "asc": "升冪",
+    "desc": "降冪",
+    "columns": "欄",
+    "selected": "已選 {{count}} 項",
+    "clearSelection": "取消選擇",
+    "selectAll": "全選",
+    "select": "選取 {{name}}",
+    "resultCount": "{{shown}} / {{total}}",
+    "resultTitle": "目前結果 / 全部",
+    "view": "檢視",
+    "viewTable": "表格",
+    "viewCards": "卡片"
   }
 }

@@ -129,5 +129,13 @@
     "auth": "No access",
     "notFound": "Repository not found or no access",
     "timeout": "Connection timed out"
+  },
+  "batch": {
+    "pin": "Pin",
+    "deleteTitle_one": "Delete {{count}} project?",
+    "deleteTitle_other": "Delete {{count}} projects?",
+    "deleted_one": "Deleted {{count}} project",
+    "deleted_other": "Deleted {{count}} projects",
+    "deletePartial": "Deleted {{count}}, {{failed}} failed"
   }
 }

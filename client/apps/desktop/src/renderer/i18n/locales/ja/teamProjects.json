@@ -129,5 +129,11 @@
     "auth": "アクセス権がありません",
     "notFound": "リポジトリが見つからないかアクセス権がありません",
     "timeout": "接続がタイムアウトしました"
+  },
+  "batch": {
+    "pin": "ピン留め",
+    "deleteTitle": "{{count}} 件のプロジェクトを削除しますか？",
+    "deleted": "{{count}} 件のプロジェクトを削除しました",
+    "deletePartial": "{{count}} 件を削除、{{failed}} 件は失敗しました"
   }
 }

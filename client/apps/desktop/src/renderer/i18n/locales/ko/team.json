@@ -69,5 +69,25 @@
       "currentTheme": "Current theme"
     },
     "copied": "Copied {{identifier}}"
+  },
+  "list": {
+    "filter": "필터",
+    "filterCount": "필터 {{count}}개",
+    "clearFilters": "필터 지우기",
+    "display": "표시",
+    "sortBy": "정렬",
+    "direction": "정렬 방향",
+    "asc": "오름차순",
+    "desc": "내림차순",
+    "columns": "열",
+    "selected": "{{count}}개 선택됨",
+    "clearSelection": "선택 해제",
+    "selectAll": "모두 선택",
+    "select": "{{name}} 선택",
+    "resultCount": "{{shown}} / {{total}}",
+    "resultTitle": "현재 결과 / 전체",
+    "view": "보기",
+    "viewTable": "표",
+    "viewCards": "카드"
   }
 }
