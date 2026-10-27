@@ -72,7 +72,7 @@
   },
   "list": {
     "filter": "필터",
-    "filterCount": "필터 {{count}}개",
+    "filterCount_other": "필터 {{count}}개",
     "clearFilters": "필터 지우기",
     "display": "표시",
     "sortBy": "정렬",
@@ -80,7 +80,7 @@
     "asc": "오름차순",
     "desc": "내림차순",
     "columns": "열",
-    "selected": "{{count}}개 선택됨",
+    "selected_other": "{{count}}개 선택됨",
     "clearSelection": "선택 해제",
     "selectAll": "모두 선택",
     "select": "{{name}} 선택",

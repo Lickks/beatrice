@@ -387,8 +387,8 @@
     "paused": "已暂停选中的自动化",
     "resumed": "已启用选中的自动化",
     "partial": "{{failed}} 条没改成，可能没有权限",
-    "deleteTitle": "删除 {{count}} 条自动化？",
+    "deleteTitle_other": "删除 {{count}} 条自动化？",
     "deleteDescription": "它们会从自动化列表里移除，不再触发。建出的任务还在任务列表里。",
-    "deleted": "已删除 {{count}} 条自动化"
+    "deleted_other": "已删除 {{count}} 条自动化"
   }
 }

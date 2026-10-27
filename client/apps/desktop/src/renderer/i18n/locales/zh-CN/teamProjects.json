@@ -132,8 +132,8 @@
   },
   "batch": {
     "pin": "置顶",
-    "deleteTitle": "删除 {{count}} 个项目？",
-    "deleted": "已删除 {{count}} 个项目",
+    "deleteTitle_other": "删除 {{count}} 个项目？",
+    "deleted_other": "已删除 {{count}} 个项目",
     "deletePartial": "已删除 {{count}} 个，{{failed}} 个失败"
   }
 }

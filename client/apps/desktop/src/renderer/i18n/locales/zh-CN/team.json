@@ -72,7 +72,7 @@
   },
   "list": {
     "filter": "筛选",
-    "filterCount": "{{count}} 项筛选",
+    "filterCount_other": "{{count}} 项筛选",
     "clearFilters": "清除筛选",
     "display": "显示",
     "sortBy": "排序",
@@ -80,7 +80,7 @@
     "asc": "升序",
     "desc": "降序",
     "columns": "列",
-    "selected": "已选 {{count}} 项",
+    "selected_other": "已选 {{count}} 项",
     "clearSelection": "取消选择",
     "selectAll": "全选",
     "select": "选中 {{name}}",

@@ -387,8 +387,8 @@
     "paused": "已暫停選取的自動化",
     "resumed": "已啟用選取的自動化",
     "partial": "{{failed}} 條沒改成，可能沒有權限",
-    "deleteTitle": "刪除 {{count}} 條自動化？",
+    "deleteTitle_other": "刪除 {{count}} 條自動化？",
     "deleteDescription": "它們會從自動化列表裡移除，不再觸發。建出的任務還在任務列表裡。",
-    "deleted": "已刪除 {{count}} 條自動化"
+    "deleted_other": "已刪除 {{count}} 條自動化"
   }
 }

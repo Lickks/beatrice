@@ -72,7 +72,7 @@
   },
   "list": {
     "filter": "篩選",
-    "filterCount": "{{count}} 項篩選",
+    "filterCount_other": "{{count}} 項篩選",
     "clearFilters": "清除篩選",
     "display": "顯示",
     "sortBy": "排序",
@@ -80,7 +80,7 @@
     "asc": "升冪",
     "desc": "降冪",
     "columns": "欄",
-    "selected": "已選 {{count}} 項",
+    "selected_other": "已選 {{count}} 項",
     "clearSelection": "取消選擇",
     "selectAll": "全選",
     "select": "選取 {{name}}",

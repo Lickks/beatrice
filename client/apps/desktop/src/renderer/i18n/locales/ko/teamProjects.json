@@ -132,8 +132,8 @@
   },
   "batch": {
     "pin": "고정",
-    "deleteTitle": "프로젝트 {{count}}개를 삭제할까요?",
-    "deleted": "프로젝트 {{count}}개를 삭제했습니다",
+    "deleteTitle_other": "프로젝트 {{count}}개를 삭제할까요?",
+    "deleted_other": "프로젝트 {{count}}개를 삭제했습니다",
     "deletePartial": "{{count}}개 삭제, {{failed}}개 실패"
   }
 }

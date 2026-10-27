@@ -216,9 +216,9 @@
     "attachedSome": "已有 {{has}}/{{total}}",
     "attachNone": "没有你能管理的数字员工",
     "deleteNoPermission": "选中的 Skill 里有你没有权限删除的",
-    "deleteTitle": "删除 {{count}} 个 Skill？",
-    "deleteDesc": "选中的 {{count}} 个 Skill 会被永久删除，并从所有数字员工上移除。",
-    "deleted": "已删除 {{count}} 个 Skill",
+    "deleteTitle_other": "删除 {{count}} 个 Skill？",
+    "deleteDesc_other": "选中的 {{count}} 个 Skill 会被永久删除，并从所有数字员工上移除。",
+    "deleted_other": "已删除 {{count}} 个 Skill",
     "deletePartial": "已删除 {{count}} 个，{{failed}} 个失败"
   },
   "count_one": "{{count}} 个",

@@ -377,8 +377,8 @@
     "paused": "選択した自動化を一時停止しました",
     "resumed": "選択した自動化を有効にしました",
     "partial": "{{failed}} 件は変更できませんでした（権限がない可能性があります）",
-    "deleteTitle": "{{count}} 件の自動化を削除しますか？",
+    "deleteTitle_other": "{{count}} 件の自動化を削除しますか？",
     "deleteDescription": "自動化一覧から削除され、今後は実行されません。作成済みの Issue は Issue 一覧に残ります。",
-    "deleted": "{{count}} 件の自動化を削除しました"
+    "deleted_other": "{{count}} 件の自動化を削除しました"
   }
 }
