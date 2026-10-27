@@ -42,7 +42,7 @@ export async function findSkillPackageRoot(selected: string): Promise<string> {
   if (st.isFile()) {
     const base = path.basename(abs);
     if (base.toLowerCase() === 'skill.md') return path.dirname(abs);
-    throw new Error('请选择技能文件夹、SKILL.md 或 zip');
+    throw new Error('请选择 Skill 文件夹、SKILL.md 或 zip');
   }
   const direct = ['SKILL.md', 'skill.md'].some((n) => fs.existsSync(path.join(abs, n)));
   if (direct) return abs;
@@ -58,7 +58,7 @@ export async function findSkillPackageRoot(selected: string): Promise<string> {
   }
   if (hits.length === 1) return hits[0];
   if (hits.length === 0) throw new Error('文件夹里没有 SKILL.md');
-  throw new Error('文件夹里有多个技能包，请选中其中一个技能目录');
+  throw new Error('文件夹里有多个 Skill 包，请选中其中一个 Skill 目录');
 }
 
 export async function findPluginPackageRoot(selected: string): Promise<string> {

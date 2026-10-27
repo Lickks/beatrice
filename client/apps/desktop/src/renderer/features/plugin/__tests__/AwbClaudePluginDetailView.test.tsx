@@ -87,7 +87,7 @@ describe('AwbClaudePluginDetailView', () => {
     expect(screen.getByText('/plugin-cmd')).toBeTruthy();
     expect(screen.getByText('plugin-skill')).toBeTruthy();
     expect(screen.getByText('命令')).toBeTruthy();
-    expect(screen.getByText('技能')).toBeTruthy();
+    expect(screen.getByText('Skill')).toBeTruthy();
   });
 
   it('shows manifest declared tools and hooks in the surface section', () => {
@@ -123,7 +123,7 @@ describe('AwbClaudePluginDetailView', () => {
 
   it('shows a hint when the plugin exports no commands', () => {
     renderDetail({ cmds: [] });
-    expect(screen.getByText('该插件未导出命令或技能。')).toBeTruthy();
+    expect(screen.getByText('该插件未导出命令或 Skill。')).toBeTruthy();
   });
 
   it('shows a disabled-state hint for commands when the plugin is off', () => {

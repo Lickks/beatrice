@@ -31,7 +31,7 @@ export function isAwbRemoteSkillTarget(): boolean {
 export function requireAwbRemoteSkillTarget(): void {
   if (isAwbRemoteSkillTarget()) return;
   if (isAwbProductModeEnabled()) {
-    throw new Error('需要先连接 AWB 才能安装技能（已取消本机安装）');
+    throw new Error('需要先连接 AWB 才能安装 Skill（已取消本机安装）');
   }
 }
 

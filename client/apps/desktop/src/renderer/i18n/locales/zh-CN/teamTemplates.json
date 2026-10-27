@@ -2,11 +2,11 @@
   "loading": "加载中…",
   "cancel": "取消",
   "settings": {
-    "description": "把本团队空间调好的数字员工、技能、小队、项目、自动化和目标发布成模板，全公司的团队空间都能一键装上。装就是新建，不会动来源团队空间。"
+    "description": "把本团队空间调好的数字员工、Skill、小队、项目、自动化和目标发布成模板，全公司的团队空间都能一键装上。装就是新建，不会动来源团队空间。"
   },
   "kinds": {
     "employee": "数字员工",
-    "skill": "技能",
+    "skill": "Skill",
     "squad": "小队",
     "project": "项目",
     "autopilot": "自动化",
@@ -14,7 +14,7 @@
   },
   "count": {
     "employee_other": "{{count}} 名数字员工",
-    "skill_other": "{{count}} 个技能",
+    "skill_other": "{{count}} 个 Skill",
     "squad_other": "{{count}} 个小队",
     "project_other": "{{count}} 个项目",
     "autopilot_other": "{{count}} 个自动化",
@@ -40,7 +40,7 @@
     "needItems": "至少勾选一项",
     "depsTitle": "下面这些依赖没勾上，不勾的话装好后它们用不了：",
     "deps": {
-      "employee": "数字员工「{{name}}」挂了技能：{{needs}}",
+      "employee": "数字员工「{{name}}」挂了 Skill：{{needs}}",
       "squad": "小队「{{name}}」的队长：{{needs}}",
       "autopilot": "自动化「{{name}}」的执行方：{{needs}}",
       "goal": "目标「{{name}}」的负责人：{{needs}}"
@@ -88,7 +88,7 @@
   },
   "createSpace": {
     "fromTemplate": "建好后从模板安装",
-    "fromTemplateHint": "直接从模板库挑一套数字员工、技能等装进新团队空间"
+    "fromTemplateHint": "直接从模板库挑一套数字员工、Skill 等装进新团队空间"
   },
   "errors": {
     "generic": "操作失败，请稍后再试"

@@ -107,15 +107,15 @@
     "roleLabel": "角色"
   },
   "labels": {
-    "intro": "给任务和技能分类用的标签。两套标签分开管理，删除后会从用到它的任务或技能上摘掉。",
+    "intro": "给任务和 Skill 分类用的标签。两套标签分开管理，删除后会从用到它的任务或 Skill 上摘掉。",
     "scope": "标签类型",
     "scopes": {
       "issue": "任务标签",
-      "skill": "技能标签"
+      "skill": "Skill 标签"
     },
     "scopeHint": {
       "issue": "任务标签，在任务的「标签」里选用。",
-      "skill": "技能标签，在技能详情里选用。"
+      "skill": "Skill 标签，在 Skill 详情里选用。"
     },
     "search": "搜索标签",
     "new": "新建标签",
@@ -127,9 +127,9 @@
     "delete": "删除",
     "empty": {
       "issue": "还没有任务标签",
-      "skill": "还没有技能标签"
+      "skill": "还没有 Skill 标签"
     },
-    "emptyHint": "点「新建标签」建一个，或者在任务、技能上选标签时直接新建。",
+    "emptyHint": "点「新建标签」建一个，或者在任务、Skill 上选标签时直接新建。",
     "noResults": "没有匹配的标签",
     "createTitle": "新建标签",
     "editTitle": "编辑标签",
@@ -146,7 +146,7 @@
     "deleteConfirmTitle": "删除标签「{{name}}」？",
     "deleteConfirmDesc": {
       "issue": "会从所有用到它的任务上摘掉，无法恢复。",
-      "skill": "会从所有用到它的技能上摘掉，无法恢复。"
+      "skill": "会从所有用到它的 Skill 上摘掉，无法恢复。"
     }
   },
   "properties": {

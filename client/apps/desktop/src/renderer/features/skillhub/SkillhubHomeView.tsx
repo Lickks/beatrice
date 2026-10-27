@@ -241,7 +241,7 @@ export function SkillhubHomeView() {
                   )}
                 >
                   <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
-                  <span>添加技能</span>
+                  <span>添加 Skill</span>
                 </button>
                 <AddPackageDialog
                   open={adding}

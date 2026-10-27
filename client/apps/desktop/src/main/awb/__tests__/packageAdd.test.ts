@@ -93,7 +93,7 @@ describe('fetchErrorText', () => {
       '插件只支持 github.com 上的插件文件夹链接。',
     );
     expect(fetchErrorText(new TeamHttpError('acme/kit has 2 skills', 'team_skill_import_invalid', 400), 'skill')).toBe(
-      '这个链接没有指向单个技能：acme/kit has 2 skills',
+      '这个链接没有指向单个Skill：acme/kit has 2 skills',
     );
     expect(fetchErrorText(new Error('boom'), 'skill')).toBe('boom');
   });

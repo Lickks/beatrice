@@ -286,7 +286,7 @@ export function AwbClaudePluginDetailView({
                       </span>
                       {command.kind ? (
                         <span className="shrink-0 rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-11 text-[var(--text-tertiary)]">
-                          {command.kind === 'command' ? '命令' : '技能'}
+                          {command.kind === 'command' ? '命令' : 'Skill'}
                         </span>
                       ) : null}
                     </div>
@@ -305,7 +305,7 @@ export function AwbClaudePluginDetailView({
                   'rounded-xl px-5 py-4 text-13 leading-5 text-[var(--text-secondary)]',
                 )}
               >
-                {enabled ? '该插件未导出命令或技能。' : '插件已停用，命令不加载。'}
+                {enabled ? '该插件未导出命令或 Skill。' : '插件已停用，命令不加载。'}
               </div>
             )}
           </div>

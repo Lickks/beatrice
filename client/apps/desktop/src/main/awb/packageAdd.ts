@@ -161,7 +161,7 @@ export function buildSkillMd(name: string, description: string, content: string)
 
 /** 控制面下载失败的错误码 → 给用户看的话；链接指错时带上服务端的原话（会说仓库里有几个）。 */
 export function fetchErrorText(err: unknown, kind: AddPackageKind): string {
-  const noun = kind === 'skill' ? '技能' : '插件';
+  const noun = kind === 'skill' ? 'Skill' : '插件';
   const code = err instanceof TeamHttpError ? err.code : '';
   const raw = err instanceof Error ? err.message : String(err);
   switch (code) {
@@ -203,7 +203,7 @@ async function install(req: AddPackageRequest, seen: { name: string }): Promise<
   if (req.source === 'manual') {
     if (req.kind !== 'skill') throw new Error('插件不支持手动创建');
     const name = req.name?.trim() ?? '';
-    if (!name) throw new Error('请填写技能名称');
+    if (!name) throw new Error('请填写 Skill 名称');
     seen.name = name;
     if (!req.content?.trim()) throw new Error('SKILL.md 内容不能为空');
     return awbInstallSkill({
@@ -229,7 +229,7 @@ async function install(req: AddPackageRequest, seen: { name: string }): Promise<
   // 不能按「目录名 = 插件名」校验目录，打成根上就是插件的 zip 后再校验
   const listed = await listLocalPackages(req.kind, agent);
   const hit = listed.find((p) => p.path === req.path);
-  if (!hit) throw new Error('本机找不到这个技能 / 插件，刷新列表后再试');
+  if (!hit) throw new Error('本机找不到这个 Skill / 插件，刷新列表后再试');
   seen.name = hit.name;
   const root = req.kind === 'skill' ? await findSkillPackageRoot(await fs.promises.realpath(hit.path)) : hit.path;
   return installZip(req, agent, await zipDirectoryContents(root));

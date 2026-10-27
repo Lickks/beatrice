@@ -109,15 +109,15 @@
     "modelHint": "和 Solo 新建会话同一份模型目录。",
     "modelLoadFailed": "模型目录读取失败，稍后再试。",
     "effortNeedsModel": "先选模型。",
-    "skills": "技能",
-    "skillsHint": "从团队空间里挑它要用的技能，建好后也能在「技能与 MCP」页签里改。",
-    "skillsEmpty": "团队空间里还没有技能，建好后可以在「技能与 MCP」页签添加。",
+    "skills": "Skills",
+    "skillsHint": "从团队空间里挑它要用的 Skill，建好后也能在「Skill 与 MCP」页签里改。",
+    "skillsEmpty": "团队空间里还没有 Skill，建好后可以在「Skill 与 MCP」页签添加。",
     "nameTaken": "这个团队空间里已经有叫「{{name}}」的数字员工了，换个名字吧。"
   },
   "tabs": {
     "overview": "概览",
     "instructions": "指令",
-    "skills": "技能与 MCP",
+    "skills": "Skill 与 MCP",
     "env": "环境变量",
     "ssh": "SSH 主机",
     "settings": "设置",
@@ -136,7 +136,7 @@
     "noDescription": "没有描述",
     "properties": "属性",
     "updated": "更新于 {{when}}",
-    "noSkills": "还没有挂技能。",
+    "noSkills": "还没有挂 Skill。",
     "skillOff": "（已停用）",
     "archivedBanner": "已归档：不能被分配或 @，历史记录保留。"
   },
@@ -240,7 +240,7 @@
     "team_employee_engine_invalid": "引擎只能选 Claude Code 或 Codex。",
     "team_employee_env_invalid": "环境变量名只能用字母、数字和下划线，值必须是文本。",
     "team_employee_env_reserved": "这个环境变量由系统设置，不能覆盖。",
-    "team_skill_not_found": "勾选的技能已经不在团队空间里了，刷新后再选。",
+    "team_skill_not_found": "勾选的 Skill 已经不在团队空间里了，刷新后再选。",
     "team_employee_not_found": "这名数字员工不存在，或你看不到它。"
   },
   "revisions": {
@@ -275,8 +275,8 @@
       "access_members": "指定成员名单",
       "owner": "所有者",
       "custom_env": "环境变量",
-      "skills": "技能",
-      "runtime_skills": "停用的工位技能"
+      "skills": "Skills",
+      "runtime_skills": "停用的工位 Skill"
     },
     "unset": "（未设置）"
   },

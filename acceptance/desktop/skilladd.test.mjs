@@ -1,6 +1,6 @@
-// 技能 / 插件页的「添加」对话框：D-446 手动创建与同名覆盖；D-447 从本机复制；D-448 插件页按引擎的三种方式与 URL 报错；
-// D-449 技能详情「从来源更新」（要 Server 连得上 GitHub）；D-451 从本机复制多选、同名全部跳过。
-// 装到 marcus 的个人目录，收尾经节点 RPC 卸掉；D-447 在本机 ~/.agents/skills 种的 acc- 技能收尾删掉。
+// Skill / 插件页的「添加」对话框：D-446 手动创建与同名覆盖；D-447 从本机复制；D-448 插件页按引擎的三种方式与 URL 报错；
+// D-449 Skill 详情「从来源更新」（要 Server 连得上 GitHub）；D-451 从本机复制多选、同名全部跳过。
+// 装到 marcus 的个人目录，收尾经节点 RPC 卸掉；D-447 在本机 ~/.agents/skills 种的 acc- Skill 收尾删掉。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,7 +13,7 @@ after(detach);
 
 async function openAddSkill() {
   await go(page, '#/skillhub');
-  await page.getByRole('button', { name: '添加技能' }).click();
+  await page.getByRole('button', { name: '添加 Skill' }).click();
   return page.getByRole('dialog');
 }
 
@@ -22,7 +22,7 @@ async function remoteSkillPath(n, name) {
   return rows.find((s) => s.name === name)?.path ?? null;
 }
 
-test(acc.case('D-446', '技能页「添加技能」→ 四种方式；手动创建出现在列表里，同名再建点「覆盖」后正文换成新的'), async () => {
+test(acc.case('D-446', 'Skill 页「添加 Skill」→ 四种方式；手动创建出现在列表里，同名再建点「覆盖」后正文换成新的'), async () => {
   const n = await node();
   const name = accName('d446');
   try {
@@ -33,21 +33,21 @@ test(acc.case('D-446', '技能页「添加技能」→ 四种方式；手动创�
     const create = async (body) => {
       await dialog.getByText('手动创建', { exact: true }).click();
       await dialog.getByLabel('名称').fill(name);
-      await dialog.getByLabel('描述').fill('acc D-446 手动创建的技能');
+      await dialog.getByLabel('描述').fill('acc D-446 手动创建的 Skill');
       await dialog.getByLabel('SKILL.md').fill(body);
       await dialog.getByRole('button', { name: '创建' }).click();
     };
     await create('# 第一次');
-    await page.getByText(`已安装技能 ${name}`).first().waitFor({ timeout: 30_000 });
+    await page.getByText(`已安装 Skill ${name}`).first().waitFor({ timeout: 30_000 });
     await page.getByText(name, { exact: true }).first().waitFor({ timeout: 15_000 });
 
     dialog = await openAddSkill();
     await create('# 第二次');
-    await dialog.getByText(/个人目录里已有同名技能/).waitFor({ timeout: 30_000 });
+    await dialog.getByText(/个人目录里已有同名 Skill/).waitFor({ timeout: 30_000 });
     await dialog.getByRole('button', { name: '覆盖' }).click();
-    await page.getByText(`已安装技能 ${name}`).first().waitFor({ timeout: 30_000 });
+    await page.getByText(`已安装 Skill ${name}`).first().waitFor({ timeout: 30_000 });
     const skillPath = await remoteSkillPath(n, name);
-    assert.ok(skillPath, '服务端技能列表里应有它');
+    assert.ok(skillPath, '服务端 Skill 列表里应有它');
     const content = (await n.rpc('skill_read', { path: skillPath })).body.result?.content ?? '';
     assert.match(content, /第二次/, '覆盖后正文应是第二次填的');
     assert.doesNotMatch(content, /第一次/);
@@ -56,20 +56,20 @@ test(acc.case('D-446', '技能页「添加技能」→ 四种方式；手动创�
   }
 });
 
-test(acc.case('D-447', '本机 ~/.agents/skills 里的 acc- 技能 →「从本机复制」后出现在技能列表里'), async () => {
+test(acc.case('D-447', '本机 ~/.agents/skills 里的 acc- Skill →「从本机复制」后出现在 Skill 列表里'), async () => {
   const n = await node();
   const name = accName('d447');
   const local = path.join(os.homedir(), '.agents', 'skills', name);
   fs.mkdirSync(local, { recursive: true });
-  fs.writeFileSync(path.join(local, 'SKILL.md'), `---\nname: ${name}\ndescription: acc D-447 本机技能\n---\n\n# ${name}\n`);
+  fs.writeFileSync(path.join(local, 'SKILL.md'), `---\nname: ${name}\ndescription: acc D-447 本机 Skill\n---\n\n# ${name}\n`);
   try {
     const dialog = await openAddSkill();
     await dialog.getByText('从本机复制', { exact: true }).click();
     await dialog.getByText(name, { exact: true }).click({ timeout: 30_000 });
     await dialog.getByRole('button', { name: '复制' }).click();
-    await page.getByText(`已安装技能 ${name}`).first().waitFor({ timeout: 30_000 });
+    await page.getByText(`已安装 Skill ${name}`).first().waitFor({ timeout: 30_000 });
     await page.getByText(name, { exact: true }).first().waitFor({ timeout: 15_000 });
-    assert.ok(await remoteSkillPath(n, name), '服务端技能列表里应有它');
+    assert.ok(await remoteSkillPath(n, name), '服务端 Skill 列表里应有它');
   } finally {
     fs.rmSync(local, { recursive: true, force: true });
     await n.rpc('skill_uninstall', { name });
@@ -96,7 +96,7 @@ test(acc.case('D-448', '插件页两个引擎的「添加插件」只有三种�
   }
 });
 
-test(acc.case('D-449', '记着 GitHub 来源的 acc- 技能详情页「从来源更新」→ 正文换成来源上的；没来源的没有这个按钮'), async () => {
+test(acc.case('D-449', '记着 GitHub 来源的 acc- Skill 详情页「从来源更新」→ 正文换成来源上的；没来源的没有这个按钮'), async () => {
   const n = await node();
   const name = accName('d449');
   const plain = accName('d449plain');
@@ -110,8 +110,8 @@ test(acc.case('D-449', '记着 GitHub 来源的 acc- 技能详情页「从来源
     }));
     await go(page, '#/cc-agent/new');
     await go(page, `#/skillhub/local/skill/global/${plain}`);
-    await page.getByRole('switch', { name: `启用技能「${plain}」` }).waitFor({ timeout: 30_000 });
-    assert.equal(await page.getByRole('button', { name: '从来源更新' }).count(), 0, '没来源的技能不该有「从来源更新」');
+    await page.getByRole('switch', { name: `启用 Skill「${plain}」` }).waitFor({ timeout: 30_000 });
+    assert.equal(await page.getByRole('button', { name: '从来源更新' }).count(), 0, '没来源的 Skill 不该有「从来源更新」');
 
     await go(page, `#/skillhub/local/skill/global/${name}`);
     await page.getByRole('button', { name: '从来源更新' }).click({ timeout: 30_000 });
@@ -131,7 +131,7 @@ test(acc.case('D-451', '从本机复制勾三个、其中一个同名 →「全�
   const locals = names.map((name) => path.join(os.homedir(), '.agents', 'skills', name));
   names.forEach((name, i) => {
     fs.mkdirSync(locals[i], { recursive: true });
-    fs.writeFileSync(path.join(locals[i], 'SKILL.md'), `---\nname: ${name}\ndescription: acc D-451 本机技能\n---\n\n# 本机版本\n`);
+    fs.writeFileSync(path.join(locals[i], 'SKILL.md'), `---\nname: ${name}\ndescription: acc D-451 本机 Skill\n---\n\n# 本机版本\n`);
   });
   await n.must('skill_install', { skill_md: `---\nname: ${names[0]}\ndescription: acc D-451\n---\n\n# 服务端原有\n`, name: names[0] });
   try {
@@ -139,9 +139,9 @@ test(acc.case('D-451', '从本机复制勾三个、其中一个同名 →「全�
     await dialog.getByText('从本机复制', { exact: true }).click();
     for (const name of names) await dialog.getByText(name, { exact: true }).click({ timeout: 30_000 });
     await dialog.getByRole('button', { name: '复制 3 个' }).click();
-    await dialog.getByText(new RegExp(`个人目录里已有同名技能：「${names[0]}」`)).waitFor({ timeout: 60_000 });
+    await dialog.getByText(new RegExp(`个人目录里已有同名 Skill：「${names[0]}」`)).waitFor({ timeout: 60_000 });
     await dialog.getByRole('button', { name: '全部跳过' }).click();
-    await page.getByText('已复制 2 个技能，跳过 1 个').first().waitFor({ timeout: 30_000 });
+    await page.getByText('已复制 2 个 Skill，跳过 1 个').first().waitFor({ timeout: 30_000 });
     for (const name of names.slice(1)) assert.ok(await remoteSkillPath(n, name), `服务端应装上了 ${name}`);
     const kept = (await n.must('skill_read', { path: await remoteSkillPath(n, names[0]) })).content ?? '';
     assert.match(kept, /服务端原有/, '同名的选了跳过，不该被覆盖');

@@ -65,7 +65,7 @@ describe('SlashCommandPalette project Skill rows', () => {
 
   it('uses the automatic loading copy without a trust or admission action', () => {
     expect(zhCNCommon.commandPalette.projectSkillNotLoaded).toBe(
-      '当前 Pi 任务尚未加载此项目技能，新任务会自动尝试加载',
+      '当前 Pi 任务尚未加载此项目 Skill，新任务会自动尝试加载',
     );
     expect(zhCNCommon.commandPalette).not.toHaveProperty('projectTrustRequired');
     expect(zhCNCommon.commandPalette).not.toHaveProperty('projectSkillConfirmAction');

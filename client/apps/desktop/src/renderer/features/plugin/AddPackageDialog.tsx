@@ -1,6 +1,6 @@
 /**
- * 技能 / 插件页的「添加」对话框（照 Multica 新建 skill 的方式选择）：先选方式，再进对应表单。
- * 技能：手动创建 / 从本地导入 / 从 URL 导入 / 从本机复制；插件没有手动创建。
+ * Skill / 插件页的「添加」对话框（照 Multica 新建 skill 的方式选择）：先选方式，再进对应表单。
+ * Skill：手动创建 / 从本地导入 / 从 URL 导入 / 从本机复制；插件没有手动创建。
  * 装到 Server 上当前账号的个人 HOME；同名时就地问「覆盖 / 取消」。「从本机复制」可多选，同名的汇总后一次选「全部覆盖 / 全部跳过」。
  */
 import * as Dialog from '@radix-ui/react-dialog';
@@ -20,23 +20,23 @@ type AddParams = Parameters<Window['electronAPI']['awb']['addPackage']>[0];
 type LocalPackage = Awaited<ReturnType<Window['electronAPI']['awb']['listLocalPackages']>>[number];
 
 const SKILL_TEMPLATE =
-  '## 适用场景\n\n什么时候用这个技能。\n\n## 开始前检查\n\n- \n\n## 执行步骤\n\n1. \n\n## 交付形式\n\n结果以什么形式提交。\n\n## 何时停下确认\n\n遇到哪些情况先停下来问人。\n';
+  '## 适用场景\n\n什么时候用这个 Skill。\n\n## 开始前检查\n\n- \n\n## 执行步骤\n\n1. \n\n## 交付形式\n\n结果以什么形式提交。\n\n## 何时停下确认\n\n遇到哪些情况先停下来问人。\n';
 
 function texts(kind: Kind, agent?: Agent) {
   const engine = agent === 'codex' ? 'Codex' : 'Claude Code';
   const manifest = agent === 'codex' ? '.codex-plugin/plugin.json' : '.claude-plugin/plugin.json';
   return kind === 'skill'
     ? {
-        noun: '技能',
-        title: '添加技能',
+        noun: 'Skill',
+        title: '添加 Skill',
         subtitle: '装到你在 Server 上的个人目录，Claude Code 和 Codex 都能用。',
         local: '选择包含 SKILL.md 的文件夹，或 .zip 压缩包。',
-        url: '从 GitHub、Skills.sh 或 ClawHub 导入已发布的技能。',
-        urlHint: '支持 github.com（某个技能文件夹）、skills.sh、clawhub.ai。需要 Server 能访问外网。',
+        url: '从 GitHub、Skills.sh 或 ClawHub 导入已发布的 Skill。',
+        urlHint: '支持 github.com（某个 Skill 文件夹）、skills.sh、clawhub.ai。需要 Server 能访问外网。',
         urlPlaceholder: 'https://github.com/owner/repo/tree/main/skills/my-skill',
-        machine: '把这台电脑上 Claude Code / Codex 已装好的技能复制一份到个人目录。',
-        machineBody: '列出这台电脑 ~/.claude/skills、~/.codex/skills、~/.agents/skills 下的技能。复制的是当时的快照，之后本机的修改不会同步。',
-        machineEmpty: '这台电脑上没有找到技能。',
+        machine: '把这台电脑上 Claude Code / Codex 已装好的 Skill 复制一份到个人目录。',
+        machineBody: '列出这台电脑 ~/.claude/skills、~/.codex/skills、~/.agents/skills 下的 Skill。复制的是当时的快照，之后本机的修改不会同步。',
+        machineEmpty: '这台电脑上没有找到 Skill。',
       }
     : {
         noun: '插件',
@@ -202,7 +202,7 @@ function useAdd({ kind, agent, onDone }: FormProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState<{ name: string; params: AddParams } | null>(null);
-  const noun = kind === 'skill' ? '技能' : '插件';
+  const noun = kind === 'skill' ? 'Skill' : '插件';
 
   const run = async (params: Omit<AddParams, 'kind' | 'agent'>, overwrite = false) => {
     const full: AddParams = { ...params, kind, ...(kind === 'plugin' ? { agent } : {}), overwrite };
@@ -308,7 +308,7 @@ interface CopyOutcome {
 
 function MachineForm(props: FormProps & { body: string; empty: string }) {
   const { kind, agent, onDone, onChanged } = props;
-  const noun = kind === 'skill' ? '技能' : '插件';
+  const noun = kind === 'skill' ? 'Skill' : '插件';
   const [list, setList] = useState<LocalPackage[] | null>(null);
   const [listError, setListError] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
