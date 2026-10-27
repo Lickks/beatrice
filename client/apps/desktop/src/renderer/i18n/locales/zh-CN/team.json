@@ -39,6 +39,7 @@
     "profile": "个人资料",
     "notifications": "通知",
     "code": "代码",
+    "mcp": "MCP 服务器",
     "groups": {
       "workspace": "团队空间",
       "issues": "任务与工作流",

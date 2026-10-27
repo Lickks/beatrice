@@ -1,0 +1,189 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
+const space = vi.hoisted(() => ({ role: 'owner' }));
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o?.name ? `${k}:${o.name}` : k), i18n: { language: 'zh-CN' } }),
+  initReactI18next: { type: '3rdParty', init: () => {} },
+}));
+vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
+vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../../nav', () => ({ useTeamSpaceId: () => 's1' }));
+vi.mock('../../spaces/useSpace', () => ({ useSpace: () => ({ space: { id: 's1', role: space.role } }) }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({
+  useOptionalConfirmDialog: () => ({ confirm: async () => true }),
+  useConfirmDialog: () => ({ confirm: async () => true }),
+}));
+
+import type { TeamEmployee } from '../../employees/types';
+import { McpSettings } from '../../pages/settings/McpSettings';
+import { EmployeeMcpTab } from '../EmployeeMcpTab';
+import { configFromForm, formCanExpress, formFromConfig } from '../McpServerDialog';
+import { listOwnMcpServers, removeOwnMcpServer, upsertOwnMcpServer } from '../mcp';
+
+function emp(over: Partial<TeamEmployee> = {}): TeamEmployee {
+  return {
+    id: 'e1', space_id: 's1', username: 'emp-a', owner_id: 'u1', owner_name: 'Alice', name: 'Reviewer', avatar: '',
+    description: '', instructions: '', starters: [], engine: 'claude', model: '', effort: '', access: 'private',
+    access_members: [], memory_enabled: true, max_concurrent: 6, custom_args: [], custom_env_count: 0,
+    mcp_config: {}, mcp_config_redacted: false, skills: [], archived_at: null, can_manage: true, is_owner: true,
+    ...over,
+  } as TeamEmployee;
+}
+
+function routes(table: Record<string, unknown>) {
+  api.get.mockImplementation(async (path: string) => {
+    if (!(path in table)) throw new Error(`unexpected GET ${path}`);
+    return table[path];
+  });
+}
+
+const LIB = [
+  { id: 'm1', space_id: 's1', name: 'gitlab', transport: 'stdio', employee_count: 0, created_at: '', updated_at: '' },
+  { id: 'm2', space_id: 's1', name: 'docs', transport: 'http', employee_count: 2, created_at: '', updated_at: '' },
+];
+
+beforeEach(() => {
+  for (const fn of Object.values(api)) fn.mockReset();
+  space.role = 'owner';
+});
+afterEach(cleanup);
+
+describe('mcp config model', () => {
+  it('reads flat and mcpServers entries, mcpServers wins, and writes back into the same container', () => {
+    const doc = { a: { command: 'flat' }, mcpServers: { a: { command: 'nested' }, b: { type: 'sse', url: 'u' } } };
+    const list = listOwnMcpServers(doc);
+    expect(list.map((s) => [s.name, s.container, s.transport, s.config.command ?? null])).toEqual([
+      ['a', 'mcpServers', 'stdio', 'nested'], ['b', 'mcpServers', 'sse', null]]);
+    expect(upsertOwnMcpServer(doc, list[1], 'c', { url: 'v' })).toEqual({
+      a: { command: 'flat' }, mcpServers: { a: { command: 'nested' }, c: { url: 'v' } } });
+    // 没有 mcpServers 的平铺文档：新加的也平铺
+    expect(upsertOwnMcpServer({ x: { command: 'y' } }, null, 'z', { command: 'w' })).toEqual({
+      x: { command: 'y' }, z: { command: 'w' } });
+    expect(upsertOwnMcpServer({ mcpServers: {} }, null, 'z', { command: 'w' })).toEqual({ mcpServers: { z: { command: 'w' } } });
+    expect(removeOwnMcpServer(doc, list[0])).toEqual({ a: { command: 'flat' }, mcpServers: { b: { type: 'sse', url: 'u' } } });
+  });
+
+  it('the form round-trips what it can express and leaves other entries to JSON', () => {
+    const http = { type: 'http', url: 'https://x', headers: { A: '1' }, timeout: 5 };
+    expect(configFromForm(formFromConfig(http))).toEqual(http);
+    const stdio = { command: 'npx', args: ['a', 'b'], env: { T: 't' } };
+    expect(configFromForm(formFromConfig(stdio))).toEqual(stdio);
+    expect(formCanExpress({ type: 'sse', url: 'u' })).toBe(false);
+    expect(formCanExpress({ type: 'websocket', url: 'u' })).toBe(false);
+    expect(formCanExpress({ url: 'u' })).toBe(true);
+  });
+});
+
+describe('EmployeeMcpTab', () => {
+  const base = (over: Record<string, unknown> = {}) => routes({
+    '/team/v1/employees/e1/mcp-servers': [{ ...LIB[0], enabled: false }],
+    '/team/v1/spaces/s1/mcp-servers': LIB,
+    '/team/v1/employees/e1/local-mcp-servers': [
+      { name: 'gitlab', transport: 'stdio', enabled: true }, { name: 'fs', transport: 'stdio', enabled: false },
+      { name: 'own', transport: 'http', enabled: true }],
+    ...over,
+  });
+
+  it('adds an own stdio server through the form and saves the whole mcp_config', async () => {
+    base();
+    api.patch.mockImplementation(async (_p: string, body: Partial<TeamEmployee>) => emp(body));
+    const onSaved = vi.fn();
+    render(<EmployeeMcpTab employee={emp({ mcp_config: { own: { url: 'https://o' } } })} onSaved={onSaved} />);
+    const card = screen.getByRole('region', { name: 'mcp.own.title' });
+    fireEvent.click(within(card).getByRole('button', { name: 'mcp.add' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'mcp.dialog.add' }));
+    expect(await within(dialog).findByText('mcp.dialog.nameRequired')).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText('mcp.dialog.name'), { target: { value: 'own' } });
+    expect(within(dialog).getByText('mcp.dialog.nameDuplicate')).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText('mcp.dialog.name'), { target: { value: 'files' } });
+    fireEvent.change(within(dialog).getByLabelText('mcp.dialog.command'), { target: { value: 'npx' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'mcp.dialog.addEnv' }));
+    fireEvent.change(within(dialog).getByLabelText('mcp.dialog.envKey'), { target: { value: 'TOKEN' } });
+    fireEvent.change(within(dialog).getByLabelText('mcp.dialog.value'), { target: { value: 's3cret' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'mcp.dialog.add' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', {
+      mcp_config: { own: { url: 'https://o' }, files: { command: 'npx', env: { TOKEN: 's3cret' } } } }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(onSaved).toHaveBeenCalled();
+  });
+
+  it('renames inline and opens a non-form entry straight in JSON', async () => {
+    base();
+    api.patch.mockImplementation(async (_p: string, body: Partial<TeamEmployee>) => emp(body));
+    render(<EmployeeMcpTab employee={emp({ mcp_config: { mcpServers: { live: { type: 'sse', url: 'u' } } } })} onSaved={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'mcp.rename live' }));
+    fireEvent.change(screen.getByLabelText('mcp.rename'), { target: { value: 'live2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'mcp.renameSave' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/employees/e1', {
+      mcp_config: { mcpServers: { live2: { type: 'sse', url: 'u' } } } }));
+    fireEvent.click(screen.getByRole('button', { name: 'mcp.editConfig live' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('tab', { name: 'mcp.dialog.jsonTab' }).getAttribute('aria-selected')).toBe('true');
+    expect((within(dialog).getByRole('tab', { name: 'mcp.dialog.formTab' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('assigned space servers toggle and remove; workspace servers are read-only with overridden badges', async () => {
+    base();
+    api.put.mockResolvedValue([{ ...LIB[0], enabled: true }]);
+    api.del.mockResolvedValue([]);
+    render(<EmployeeMcpTab employee={emp({ mcp_config: { own: { url: 'https://o' } } })} onSaved={vi.fn()} />);
+    const spaceCard = screen.getByRole('region', { name: 'mcp.space.title' });
+    const toggle = await within(spaceCard).findByRole('switch', { name: 'mcp.space.toggle:gitlab' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle);
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/employees/e1/mcp-servers/m1/enabled', { enabled: true }));
+    const local = screen.getByRole('region', { name: 'mcp.local.title' });
+    // gitlab 现在启用了 → 盖掉工位里同名的；own 是自己的 → 也盖掉；fs 在工位里关着
+    await waitFor(() => expect(within(local).getAllByText('mcp.local.overridden')).toHaveLength(2));
+    expect(within(local).getByText('mcp.local.disabled')).toBeTruthy();
+    fireEvent.click(within(spaceCard).getByRole('button', { name: 'mcp.space.remove:gitlab' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/employees/e1/mcp-servers/m1'));
+    expect(await within(spaceCard).findByText('mcp.space.noneAssigned')).toBeTruthy();
+  });
+
+  it('someone who cannot manage it sees only that it is configured and no edit buttons', async () => {
+    base();
+    render(<EmployeeMcpTab employee={emp({ mcp_config: null, mcp_config_redacted: true, can_manage: false })} onSaved={vi.fn()} />);
+    expect(screen.getByText('settings.mcpRedacted')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'mcp.add' })).toBeNull();
+    const spaceCard = screen.getByRole('region', { name: 'mcp.space.title' });
+    expect(await within(spaceCard).findByText('mcp.disabled')).toBeTruthy();
+    expect(within(spaceCard).queryByRole('switch')).toBeNull();
+  });
+});
+
+describe('McpSettings', () => {
+  it('lists the library with assignment counts and replaces a config from a blank form', async () => {
+    routes({ '/team/v1/spaces/s1/mcp-servers': LIB });
+    api.put.mockResolvedValue(LIB[1]);
+    render(<McpSettings />);
+    expect(await screen.findByText('mcp.library.unassigned')).toBeTruthy();
+    expect(screen.getByText('mcp.library.assignedCount')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'mcp.library.replace docs' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByLabelText('mcp.dialog.name')).toBeNull();
+    // 只写不回读：从空白开始，按库里的连接方式开 HTTP 表单
+    const url = within(dialog).getByLabelText('mcp.dialog.url') as HTMLInputElement;
+    expect(url.value).toBe('');
+    fireEvent.change(url, { target: { value: 'https://new' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'mcp.dialog.replace' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/spaces/s1/mcp-servers/m2', {
+      config: { type: 'http', url: 'https://new' } }));
+  });
+
+  it('members only read the library', async () => {
+    space.role = 'member';
+    routes({ '/team/v1/spaces/s1/mcp-servers': LIB });
+    render(<McpSettings />);
+    expect(await screen.findByText('gitlab')).toBeTruthy();
+    expect(screen.getByText('mcp.library.readOnly')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'mcp.add' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'mcp.remove gitlab' })).toBeNull();
+  });
+});

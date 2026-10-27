@@ -39,6 +39,7 @@
     "profile": "個人資料",
     "notifications": "通知",
     "code": "程式碼",
+    "mcp": "MCP 伺服器",
     "groups": {
       "workspace": "團隊空間",
       "issues": "任務與工作流程",

@@ -39,6 +39,7 @@
     "profile": "Profile",
     "notifications": "Notifications",
     "code": "Code",
+    "mcp": "MCP servers",
     "groups": {
       "workspace": "Team space",
       "issues": "Issues & workflows",

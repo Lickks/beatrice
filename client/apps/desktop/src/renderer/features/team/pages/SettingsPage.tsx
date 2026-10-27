@@ -13,6 +13,7 @@ import {
   FolderGit2,
   ListPlus,
   MessageSquare,
+  Server,
   Settings2,
   Tags,
   UserRound,
@@ -34,6 +35,7 @@ import { CodeSettings } from './settings/CodeSettings';
 import { CommentsSettings } from './settings/CommentsSettings';
 import { GeneralSettings } from './settings/GeneralSettings';
 import { LabelsSettings } from './settings/LabelsSettings';
+import { McpSettings } from './settings/McpSettings';
 import { MembersSettings } from './settings/MembersSettings';
 import { NotificationsSettings } from './settings/NotificationsSettings';
 import { ProfileSettings } from './settings/ProfileSettings';
@@ -77,7 +79,13 @@ export const SETTINGS_GROUPS: { id: string; tabs: SettingsTab[] }[] = [
       { id: 'comments', icon: MessageSquare, Component: CommentsSettings },
     ],
   },
-  { id: 'connections', tabs: [{ id: 'code', icon: FolderGit2, Component: CodeSettings }] },
+  {
+    id: 'connections',
+    tabs: [
+      { id: 'code', icon: FolderGit2, Component: CodeSettings },
+      { id: 'mcp', icon: Server, Component: McpSettings },
+    ],
+  },
 ];
 
 export const SETTINGS_TABS = SETTINGS_GROUPS.flatMap((g) => g.tabs);

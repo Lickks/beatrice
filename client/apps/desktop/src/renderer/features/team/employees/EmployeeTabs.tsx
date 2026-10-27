@@ -1,7 +1,7 @@
 /**
  * 数字员工详情页各页签：概览（开场建议）、指令、MCP 配置、环境变量、SSH 主机、设置（「运行」在 EmployeeRuns，Skills 在 skills/EmployeeSkillsTab）。
  * 都放在 Solo 设置页那种卡片里，卡片头放标题、说明和「添加」，「保存」在卡片底部右侧；没改动时按不了，存好后按钮旁写 2 秒「已保存」。
- * 设置页签整页一个吸底保存条；MCP 配置在「Skills 与 MCP」页签（McpCard）。
+ * 设置页签整页一个吸底保存条；「Skills 与 MCP」页签里按条管 MCP 的在 mcp/EmployeeMcpTab，McpCard 是它下面整段 JSON 的高级入口。
  * 报错只显示中文，服务端原文放 title。
  * 指令、MCP、设置有没保存的修改时通过 `onDirtyChange` 告诉详情页，离开前由详情页问「放弃修改 / 继续编辑」。
  */
@@ -324,7 +324,7 @@ export function SshTab({ employee }: { employee: TeamEmployee }) {
 
 const mcpText = (e: TeamEmployee) => (e.mcp_config ? JSON.stringify(e.mcp_config, null, 2) : '{}');
 
-/** MCP 配置（放在「Skills 与 MCP」页签 Skills 下面）：一张卡片、底部一个「保存」。看不到的人只显示「已配置」。 */
+/** 整段 JSON 的 MCP 配置（「Skills 与 MCP」页签最下面，按条增删改的列表之外的高级入口）：一张卡片、底部一个「保存」。看不到的人只显示「已配置」。 */
 export function McpCard({
   employee,
   onSaved,

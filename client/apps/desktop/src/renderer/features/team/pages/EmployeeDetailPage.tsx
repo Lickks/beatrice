@@ -37,6 +37,7 @@ import { CreateIssueDialog } from '../issues/CreateIssueDialog';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { IssuesView } from '../issues/IssuesView';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
+import { EmployeeMcpTab } from '../mcp/EmployeeMcpTab';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
@@ -280,7 +281,9 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           {tab === 'skills' && (
             <>
               <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={manage} />
-              <McpCard employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />
+              <EmployeeMcpTab employee={employee} onSaved={setEmployee} />
+              {/* 看不到配置的人在上面的卡片里已经看到「已配置」，整段 JSON 的高级入口不再重复一遍 */}
+              {employee.mcp_config !== null && <McpCard employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />}
             </>
           )}
           {tab === 'env' && manage && <EnvTab employee={employee} />}

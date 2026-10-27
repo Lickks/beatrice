@@ -8,6 +8,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }
 vi.mock('../pages/settings/CodeSettings', () => ({ CodeSettings: () => null }));
 vi.mock('../pages/settings/GeneralSettings', () => ({ GeneralSettings: () => null }));
 vi.mock('../pages/settings/LabelsSettings', () => ({ LabelsSettings: () => null }));
+vi.mock('../pages/settings/McpSettings', () => ({ McpSettings: () => null }));
 vi.mock('../pages/settings/MembersSettings', () => ({ MembersSettings: () => null }));
 vi.mock('../pages/settings/NotificationsSettings', () => ({ NotificationsSettings: () => null }));
 vi.mock('../pages/settings/ProfileSettings', () => ({ ProfileSettings: () => null }));
