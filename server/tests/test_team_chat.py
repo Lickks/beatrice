@@ -463,7 +463,7 @@ def test_pinned_employees_per_user_and_space() -> None:
         with h.ctx.session() as s:
             s.add(tm.TeamEmployee(user_id=u["id"], space_id="tsp", owner_id=x.alice["id"], name=f"E{n}",
                                   engine="codex", model="m", access="space", starters_json=[], access_members_json=[],
-                                  custom_env_json={}, custom_args_json=[], mcp_config_json={}, created_at=iso(),
+                                  custom_env_json={}, mcp_config_json={}, created_at=iso(),
                                   updated_at=iso()))
         extra.append(u["id"])
     for emp in extra[:4]:
