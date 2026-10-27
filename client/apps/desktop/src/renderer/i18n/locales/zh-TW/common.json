@@ -717,7 +717,8 @@
         "cancel": "取消",
         "syncHint": "名字和頭像儲存在你的帳號中，所有裝置同步生效。",
         "avatarInvalid": "請選擇 5MB 以內的 PNG / JPG / WebP 圖片",
-        "saveFailed": "儲存失敗，請重試"
+        "saveFailed": "儲存失敗，請重試",
+        "savedLocally": "已儲存在本機。Beatrice Server 暫時連不上，下次開啟 Beatrice 時自動同步"
       }
     },
     "help": {

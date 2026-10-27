@@ -152,6 +152,18 @@ describe('UserProfileCard copy user ID', () => {
     expect(mocks.writeText).not.toHaveBeenCalled();
   });
 
+  it('Beatrice Server 账号也能编辑资料，退出按钮还在', () => {
+    mocks.authState.user!.id = 'awb:alice';
+    mocks.authState.mode = 'local';
+    renderCard();
+
+    const [avatarButton, pencil] = screen.getAllByRole('button', { name: 'settings.userProfile.edit.open' });
+    expect(pencil).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'settings.logout.aria' })).toBeTruthy();
+    fireEvent.click(avatarButton);
+    expect(screen.getByTestId('profile-edit-dialog')).toBeTruthy();
+  });
+
   it('shows an error toast when clipboard access fails', async () => {
     mocks.writeText.mockRejectedValueOnce(new Error('clipboard denied'));
     renderCard();

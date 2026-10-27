@@ -2086,7 +2086,7 @@ interface ElectronAPI {
   profileUpdate: (params: {
     name: string | null;
     avatar: { type: 'keep' } | { type: 'set'; filePath: string } | { type: 'reset' };
-  }) => Promise<{ ok: true }>;
+  }) => Promise<{ ok: true; synced?: boolean }>;
 
   // Slack 官方 MCP(slackOfficial)已于 2026-07-15 退役(能力迁入内置意识 cindy-slack);
   // github / gitlab bridge 已于 2026-07-14 退役(GitHub 能力迁入内置意识

@@ -12,7 +12,9 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
  * 业务全在 main(profileEdit.ts):这里只收集输入并经 IPC 提交。2026-07 起
  * 资料**直写服务端**(auth-server PATCH /api/me/profile,头像先经 oss-server
  * 预签名直传),跨设备生效;保存成功后 main 重广播 auth:state-change,
- * 卡片 / 侧边栏经 AuthContext 自动刷新。
+ * 卡片 / 侧边栏经 AuthContext 自动刷新。Beatrice Server 账号(产品模式,Solo 与 Team 共用)
+ * 写 Beatrice Server(main/awb/profile.ts),团队空间里的人看到同一份;Server 连不上时
+ * 先存本机(返回 synced: false),这里提示一句。
  *
  * 头像动作三态:keep(没动)/ set(选了新图,预览用 data URL)/ reset(清除
  * 自定义头像,回落产品默认)。名字输入预填当前名字,留空 = 不改名
@@ -85,13 +87,14 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
     setSaving(true);
     try {
       const trimmed = name.trim();
-      await window.electronAPI.profileUpdate({
+      const result = await window.electronAPI.profileUpdate({
         name: trimmed === '' ? null : trimmed,
         avatar:
           avatarDraft.type === 'set'
             ? { type: 'set', filePath: avatarDraft.filePath }
             : { type: avatarDraft.type },
       });
+      if (result?.synced === false) toast.warning(t('settings.userProfile.edit.savedLocally'));
       savingRef.current = false;
       setSaving(false);
       onOpenChange(false);

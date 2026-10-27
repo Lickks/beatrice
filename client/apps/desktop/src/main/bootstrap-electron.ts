@@ -4559,7 +4559,7 @@ const registerIpcHandlers = () => {
   );
 
   // ── Profile 编辑 IPC(设置 → 用户卡片编辑;业务体在 profileEdit.ts,
-  //    资料直写 auth-server,头像经 oss-server 预签名直传) ──
+  //    云账号资料直写 auth-server,头像经 oss-server 预签名直传;AWB 账号见下方 isAwbIdentity) ──
 
   const profileEditLog = createLogger('profileEdit');
   const publicUploadLog = createLogger('serverApiClient:public-upload');
@@ -4593,8 +4593,11 @@ const registerIpcHandlers = () => {
     logWarn: (message, err) => profileEditLog.warn(message, err),
   };
 
+  // Beatrice Server 账号（产品模式的 awb: 身份）：资料存 Server（awb/profile.ts），头像缩小后以 data URL 存，
+  // Server 连不上时先存本机（返回 synced: false，界面提示）。
+  const isAwbIdentity = (): boolean => Boolean(authManager.getCurrentUserId()?.startsWith('awb:'));
   const requireCloudProfile = (): void => {
-    if (!getAppCapabilities().canUseBeatriceAccountServices) {
+    if (!isAwbIdentity() && !getAppCapabilities().canUseBeatriceAccountServices) {
       throwIpcError('PERMISSION_DENIED', 'Profile editing requires a Beatrice account.');
     }
   };
@@ -4611,7 +4614,27 @@ const registerIpcHandlers = () => {
 
   ipcMain.handle('profile:update', async (_event, params: unknown) => {
     requireCloudProfile();
-    return profileEdit.updateProfile(profileEditDeps, params);
+    if (!isAwbIdentity()) return profileEdit.updateProfile(profileEditDeps, params);
+    const { avatarDataUrl, saveAwbProfile } = await import('./awb/profile.js');
+    let synced = true;
+    await profileEdit.updateProfile(
+      {
+        ...profileEditDeps,
+        uploadAvatar: async ({ buffer, mimeType }) => ({ ok: true, publicUrl: avatarDataUrl(buffer, mimeType) }),
+        patchProfile: async ({ displayName, avatarUrl }) => {
+          try {
+            ({ synced } = await saveAwbProfile({ displayName, avatar: avatarUrl }));
+            authManager.refreshAwbOperatorProfile();
+            return { ok: true };
+          } catch (error) {
+            const e = error as { status?: number; code?: string };
+            return { ok: false, status: e.status ?? 0, ...(e.code ? { code: e.code } : {}) };
+          }
+        },
+      },
+      params,
+    );
+    return { ok: true, synced };
   });
 
   // Google OAuth 集成已于 2026-07-13 随 lizi_google 退役——Google 能力整体

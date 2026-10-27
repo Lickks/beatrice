@@ -717,7 +717,8 @@
         "cancel": "취소",
         "syncHint": "이름과 아바타는 계정에 저장되어 모든 기기에서 동기화됩니다.",
         "avatarInvalid": "5MB 이하의 PNG / JPG / WebP 이미지를 선택해 주세요",
-        "saveFailed": "저장에 실패했습니다. 다시 시도해 주세요"
+        "saveFailed": "저장에 실패했습니다. 다시 시도해 주세요",
+        "savedLocally": "이 기기에 저장했습니다. Beatrice Server에 연결할 수 없어 다음에 Beatrice를 열 때 동기화합니다"
       }
     },
     "help": {

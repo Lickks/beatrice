@@ -726,7 +726,8 @@
         "cancel": "Cancel",
         "syncHint": "Your name and avatar are saved to your account and sync across all devices.",
         "avatarInvalid": "Please choose a PNG / JPG / WebP image under 5MB",
-        "saveFailed": "Failed to save, please try again"
+        "saveFailed": "Failed to save, please try again",
+        "savedLocally": "Saved on this device. Beatrice Server can't be reached right now; it will sync the next time you open Beatrice"
       }
     },
     "help": {

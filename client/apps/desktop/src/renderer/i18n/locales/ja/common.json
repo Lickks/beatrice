@@ -717,7 +717,8 @@
         "cancel": "キャンセル",
         "syncHint": "名前とアバターはアカウントに保存され、すべてのデバイスに同期されます。",
         "avatarInvalid": "5MB 以下の PNG / JPG / WebP 画像を選択してください",
-        "saveFailed": "保存に失敗しました。もう一度お試しください"
+        "saveFailed": "保存に失敗しました。もう一度お試しください",
+        "savedLocally": "この端末に保存しました。Beatrice Server に接続できないため、次回 Beatrice を開いたときに同期します"
       }
     },
     "help": {

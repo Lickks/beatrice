@@ -105,6 +105,7 @@ import {
 import { buildSafeStorageIssueMeta } from './safeStorageIssueLog.js';
 import { createCredentialStoreHealth } from './authCredentialStoreHealth';
 import { getAwbProductMode } from '../shared/awbProductMode.js';
+import { readAwbLocalProfile, syncAwbProfile } from './awb/profile.js';
 import type { AwbSessionCredentials } from './awb/store.js';
 import { readAwbSessionCredentials } from './awb/store.js';
 
@@ -1712,14 +1713,19 @@ export function enterLocalMode(): AuthState {
   return snapshotAuthState();
 }
 
-/** 产品模式：AWB operator 合成身份（本地会话 + 管理端账号，不依赖 Cindy 云）。 */
+/**
+ * 产品模式：AWB operator 合成身份（本地会话 + 管理端账号，不依赖 Cindy 云）。
+ * 显示名、头像优先取本机存的个人资料（awb/profile.ts，和 Server 对过账），没有才用登录凭证里的显示名。
+ */
 function buildAwbOperatorUser(profile: AwbSessionCredentials): CurrentUser {
   const op = profile.operator;
+  const local = readAwbLocalProfile(profile.user);
+  const name = local?.displayName || profile.displayName || op;
   return {
     id: `awb:${op}`,
-    name: profile.displayName || op,
-    membershipDisplayName: profile.displayName || op,
-    avatar: null,
+    name,
+    membershipDisplayName: name,
+    avatar: local?.avatar || null,
     email: null,
     defaultModel: DEFAULT_MODEL,
     defaultEffort: DEFAULT_EFFORT,
@@ -1739,9 +1745,30 @@ function tryRestoreAwbOperatorIdentity(): void {
     const profile = readAwbSessionCredentials();
     if (!profile) return;
     currentUser = buildAwbOperatorUser(profile);
+    syncAwbOperatorProfile(currentUser.id);
   } catch (err) {
     log.warn('AWB operator identity restore failed', err);
   }
+}
+
+/** 进入 / 恢复 AWB 身份后和 Server 对一次个人资料，本机资料变了就重建身份并广播。 */
+function syncAwbOperatorProfile(id: string): void {
+  void syncAwbProfile().then((changed) => {
+    const profile = readAwbSessionCredentials();
+    if (!changed || !profile || currentUser?.id !== id) return;
+    currentUser = buildAwbOperatorUser(profile);
+    notifyRenderer();
+    notifyAuthListeners();
+  });
+}
+
+/** 个人资料保存后（awb/profile.ts 已写好本机那份）刷新 AWB 身份并广播。 */
+export function refreshAwbOperatorProfile(): void {
+  const profile = readAwbSessionCredentials();
+  if (!profile || !currentUser?.id.startsWith('awb:')) return;
+  currentUser = buildAwbOperatorUser(profile);
+  notifyRenderer();
+  notifyAuthListeners();
 }
 
 /** 登出 AWB：清掉合成身份（保持本地会话，回到未登录卡片）。 */

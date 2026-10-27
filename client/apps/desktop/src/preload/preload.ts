@@ -1982,7 +1982,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   authConsumeAccountDeletionRestoredNotice: (): Promise<boolean> =>
     ipcRenderer.invoke('auth:account-deletion:consume-restored-notice'),
 
-  // ── Profile 编辑(设置 → 用户卡片编辑名字 / 头像;直写服务端,跨设备生效) ──
+  // ── Profile 编辑(设置 → 用户卡片编辑名字 / 头像;直写服务端,跨设备生效。AWB 账号写 Beatrice Server) ──
   profileGetState: (): Promise<{
     name: string;
     avatarUrl: string | null;
@@ -1995,7 +1995,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   profileUpdate: (params: {
     name: string | null;
     avatar: { type: 'keep' } | { type: 'set'; filePath: string } | { type: 'reset' };
-  }): Promise<{ ok: true }> => ipcRenderer.invoke('profile:update', params),
+    // synced: false = Beatrice Server 账号的资料只存在了本机（Server 连不上），下次启动补写
+  }): Promise<{ ok: true; synced?: boolean }> => ipcRenderer.invoke('profile:update', params),
   onAuthStateChange: fanOutAuthStateChange,
   onAuthSessionExpired: fanOutAuthSessionExpired,
 
