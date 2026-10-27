@@ -432,6 +432,54 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect((await screen.findByRole('dialog', { name: 'transcript' })).textContent).toBe('r-fail');
   });
 
+  it('stops one in-progress run from its row and all of them from the 「⋯」 menu (only while it has active runs)', async () => {
+    const queued = { ...RUNS[0], id: 'r-queued', status: 'queued' };
+    routes({
+      '/team/v1/employees/e1': emp({}),
+      '/team/v1/spaces/s1/runs': [...RUNS, queued],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/issues/i1': { id: 'i1', identifier: 'UX-9', title: '演示 sleep' },
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    const confirm = vi.fn(async () => true);
+    dialog.confirm = confirm;
+    api.post.mockResolvedValue({ cancelled: 2 });
+    at('/team/s1/employees/e1');
+    const now = await screen.findByRole('region', { name: 'runs.now' });
+    // 进行中每行一个停止按钮，最近完成里没有
+    expect(within(now).getAllByRole('button', { name: 'runs.stop' })).toHaveLength(2);
+    expect(within(screen.getByRole('region', { name: 'runs.recent' })).queryByRole('button', { name: 'runs.stop' })).toBeNull();
+    fireEvent.click(within(now).getAllByRole('button', { name: 'runs.stop' })[0]);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r-run/cancel'));
+    expect(screen.queryByRole('dialog', { name: 'transcript' })).toBeNull(); // 停止不打开执行记录
+
+    openMenu(screen.getByRole('button', { name: 'actions.more' }));
+    const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent);
+    expect(items).toEqual(['actions.edit', 'actions.copy', 'actions.transfer', 'actions.stopAll', 'actions.archive', 'actions.delete']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'actions.stopAll' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e1/cancel-tasks'));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'actions.stopAllConfirmTitle',
+      description: 'actions.stopAllConfirmBodyactions.stopAllRunningNoteactions.stopAllIrreversible',
+      confirmText: 'actions.stopAll',
+    }));
+  });
+
+  it('hides 「停止全部运行」 from people who cannot manage the employee', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({ can_manage: false, is_owner: false }),
+      '/team/v1/spaces/s1/runs': RUNS,
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/issues/i1': { id: 'i1', identifier: 'UX-9', title: '演示 sleep' },
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    at('/team/s1/employees/e1');
+    const now = await screen.findByRole('region', { name: 'runs.now' });
+    expect(within(now).getByRole('button', { name: 'runs.stop' })).toBeTruthy(); // 停一次运行任何成员都能按
+    openMenu(screen.getByRole('button', { name: 'actions.more' }));
+    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).not.toContain('actions.stopAll');
+  });
+
   it('lists every run on the runs tab and filters failed ones', async () => {
     routes({
       '/team/v1/employees/e1': emp({}),

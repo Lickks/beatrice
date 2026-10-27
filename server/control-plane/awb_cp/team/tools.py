@@ -37,7 +37,6 @@ from awb_cp.team.core import (
     TeamError,
     TeamForbidden,
     TeamNotFound,
-    can_invoke_employee,
     can_manage_employee,
     display_name,
     member_role,
@@ -568,18 +567,13 @@ def issue_timeline(session: Session, ctx: TeamContext, ident: RunIdentity, args:
     return {"entries": entries, "truncated": truncated}
 
 
-@_tool("issue_rerun", "issue", "Queue a fresh run for the issue's current digital-employee assignee "
-       "(multica issue rerun).", {"issue_id": _ISSUE_REF}, required=("issue_id",))
+@_tool("issue_rerun", "issue", "Queue a fresh-session run for the issue's current assignee: the digital employee, "
+       "or the squad's leader (multica issue rerun). Its not-yet-started runs on the issue are replaced; a running one "
+       "keeps going and the new run waits behind it.", {"issue_id": _ISSUE_REF}, required=("issue_id",))
 def issue_rerun(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     issue = _issue(session, ctx, ident, args["issue_id"])
-    if issue.assignee_type != ACTOR_EMPLOYEE or not issue.assignee_id:
-        raise TeamConflict("the issue is not assigned to a digital employee", "team_rerun_no_employee")
-    emp = session.get(tm.TeamEmployee, issue.assignee_id)
-    if emp is None or not can_invoke_employee(session, emp, originator_user_id=ident.originator_user_id,
-                                              **_actor(ident)):
-        raise TeamForbidden("you do not have permission to start this digital employee", "team_invoke_forbidden")
-    return _svc(ctx, "runs", "enqueue")(session, employee_id=emp.user_id, trigger_source="rerun", issue_id=issue.id,
-                                        originator_user_id=ident.originator_user_id, force_fresh_session=True)
+    return _svc(ctx, "runs", "rerun_issue")(session, issue, originator_user_id=ident.originator_user_id,
+                                            **_actor(ident))
 
 
 @_tool("issue_cancel_task", "issue", "Stop a queued or running run (multica issue cancel-task). The stop is "

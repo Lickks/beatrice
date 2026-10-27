@@ -187,3 +187,49 @@ def test_claim_payload_carries_disabled_runtime_skills() -> None:
         s.get(tm.TeamEmployee, x.emp).disabled_runtime_skills_json = ["notes"]
     enqueue(h, x)
     assert poll(h)[0]["run"]["disabled_skills"] == ["notes"]
+
+
+def test_cancel_all_runs_of_an_employee_needs_manage_and_leaves_trail() -> None:
+    """照 Multica POST /agents/{id}/cancel-tasks：所有者或空间 owner/admin；排队、进行中的都停，各任务动态留痕。"""
+    h = TeamHarness()
+    x = setup(h)
+    running = enqueue(h, x)["run_id"]
+    poll(h)  # 领出去 → dispatched
+    c = add_comment(h, x.alice["id"])
+    queued = enqueue(h, x, trigger_source="mention", trigger_comment_id=c)["run_id"]
+    path = f"/team/v1/employees/{x.emp}/cancel-tasks"
+    assert h.client.post(path, headers=x.bob["headers"]).status_code == 403  # 普通成员管不了别人的员工
+    r = h.client.post(path, headers=x.alice["headers"])
+    assert r.status_code == 200 and r.json()["result"] == {"cancelled": 2}
+    with h.ctx.session() as s:
+        assert {s.get(tm.TeamRun, i).status for i in (running, queued)} == {"cancelled"}
+        acts = s.query(tm.TeamActivity).filter(tm.TeamActivity.action == "run_cancelled").all()
+        assert sorted(a.details_json["run_id"] for a in acts) == sorted([running, queued])
+        assert {a.actor_id for a in acts} == {x.alice["id"]}
+    assert any(cmd["type"] == "cancel" for cmd in poll(h, runs=[running]))
+    assert h.client.post(path, headers=x.alice["headers"]).json()["result"] == {"cancelled": 0}
+
+
+def test_rerun_issue_uses_current_assignee_fresh_session_and_replaces_pending() -> None:
+    """照 Multica POST /issues/{id}/rerun：不要求上次失败；现任负责人、新会话；撤掉它没开跑的，正在跑的不动。"""
+    h = TeamHarness()
+    x = setup(h, access="private")
+    pending = enqueue(h, x)["run_id"]
+    path = "/team/v1/issues/tis/rerun"
+    assert h.client.post(path, headers=x.bob["headers"]).json()["code"] == "invocation_not_allowed"  # 别人的私有员工
+    r = h.client.post(path, headers=x.alice["headers"])
+    assert r.status_code == 200, r.text
+    new = r.json()["result"]
+    assert new["status"] == "queued" and new["run_id"] != pending
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, pending).status == "cancelled"
+        run = s.get(tm.TeamRun, new["run_id"])
+        assert (run.trigger_source, run.force_fresh_session, run.originator_user_id) == ("rerun", True, x.alice["id"])
+    poll(h)  # 新运行领出去在跑：再重跑不停它，排在后面
+    again = h.client.post(path, headers=x.alice["headers"]).json()["result"]
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, new["run_id"]).status == "dispatched"
+        assert s.get(tm.TeamRun, again["run_id"]).status == "queued"
+        s.get(tm.TeamIssue, "tis").assignee_type = None
+        s.get(tm.TeamIssue, "tis").assignee_id = None
+    assert h.client.post(path, headers=x.alice["headers"]).json()["code"] == "team_rerun_no_employee"

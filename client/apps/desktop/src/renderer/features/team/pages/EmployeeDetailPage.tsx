@@ -231,6 +231,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           <EmployeeMenu
             employee={employee}
             actions={actions}
+            workload={workloadOf(runs, employee.id)}
             onEdit={() => switchTab('settings')}
             onTransfer={() => setTransferring(true)}
           />

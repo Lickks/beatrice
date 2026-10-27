@@ -165,6 +165,8 @@ export const employeeApi = {
   remove: (id: string) => teamApi.del<{ id: string; deleted: boolean }>(`/team/v1/employees/${id}`),
   diskUsage: (id: string) => teamApi.get<{ bytes: number | null }>(`/team/v1/employees/${id}/disk-usage`),
   copy: (id: string) => teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/copy`, {}),
+  cancelRuns: (id: string) => teamApi.post<{ cancelled: number }>(`/team/v1/employees/${id}/cancel-tasks`),
+  cancelRun: (runId: string) => teamApi.post<EmployeeRun>(`/team/v1/runs/${runId}/cancel`),
   transfer: (id: string, ownerId: string) =>
     teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/transfer`, { owner_id: ownerId }),
   draft: (spaceId: string, description: string, engine: Engine) =>

@@ -389,7 +389,7 @@ function EmployeeList() {
                       </span>
                     ))}
                     <span role="cell" className="flex justify-end">
-                      <EmployeeMenu employee={e} actions={actions} />
+                      <EmployeeMenu employee={e} actions={actions} workload={workloadOf(activeRuns, e.id)} />
                     </span>
                   </div>
                 );
@@ -400,7 +400,7 @@ function EmployeeList() {
             </div>
             {(() => {
               const employee = rows.find((r) => r.employee.id === menuId)?.employee;
-              return employee && <EmployeeMenu employee={employee} actions={actions} ctx={ctx} />;
+              return employee && <EmployeeMenu employee={employee} actions={actions} workload={workloadOf(activeRuns, employee.id)} ctx={ctx} />;
             })()}
             <EmployeeBatchBar selected={picked} onClear={() => setSelected(new Set())} onDone={refresh} />
           </>
