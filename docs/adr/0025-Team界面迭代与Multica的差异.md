@@ -25,6 +25,7 @@
 
 8. 长评论默认折叠；标题下失败红条，失败时执行日志默认展开；执行记录时间轴单条按类型着色；空 @ 列最近看过的任务。
 8a. 描述点一下进编辑，下面一个「完成」按钮，Esc / Ctrl+Enter 也是存完收起（Multica 描述一直是可编辑的、没有按钮）；任务本身的表情、加表情、添加附件在描述下方一行，和 Multica 同位置。
+8b. 描述、评论、对话里的 ```html 代码块和 HTML 附件：Multica 用 `<iframe sandbox="allow-scripts" srcdoc>`；我们同样 `sandbox="allow-scripts"`、不给 same-origin，但 HTML 交给 main 用 `cindy-mcp-app:` 协议托管成隔离页、带它自己的 CSP（放行内联脚本和 https 上的脚本 / 样式 / 图片，禁止联网请求、嵌套页面和表单）。原因：srcdoc iframe 继承主窗口 CSP，主窗口不许内联脚本，图表一类的 HTML 跑不起来；也不想为此放宽主窗口 CSP。PDF 附件 Multica 用 iframe 指向文件地址走 Chromium 自带查看器；我们用 Solo 文件预览同一个 pdf.js 渲染，因为主窗口 CSP 的 frame-src / object-src 不放行 blob:，不为预览开这个口子。长文本粘贴变附件和 Multica 一样只在对话输入框，评论和描述里照常粘成正文。
 9. 「问员工」：任务头部按钮，宽窗口（≥ 900）停靠右侧分栏、属性栏收进「属性」按钮，窄窗口右侧抽屉；重开接着该任务上一段对话；对话标题直接用任务引用（Multica 是右下角圆形按钮 + 浮层，显示全局当前会话，标题交模型改写）。
 
 ### 四、项目、数字员工、小队、Skills

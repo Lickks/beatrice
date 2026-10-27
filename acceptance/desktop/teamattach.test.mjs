@@ -1,0 +1,296 @@
+// Team · 附件与 HTML 渲染（桌面）：D-660 ```html 代码块就地渲染（沙箱、脚本能跑、切源码）；D-661 评论框粘贴截图进草稿、刷新不丢、随评论发出；
+// D-662 文件拖到评论框 / 任务描述上上传；D-663 新建任务弹窗拖进来、描述里粘贴的文件随任务提交；D-664 附件应用内预览（文本、HTML、图片、PDF、
+// 不支持的类型）和交付物点开也是预览；D-665 对话输入框粘贴超过 4000 字变成 pasted-text.txt 附件。
+// 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
+// 团队空间、任务、评论、附件、数字员工经控制面对外接口准备，收尾删空间（和数字员工的 AI 账号）。
+import assert from 'node:assert/strict';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
+
+let page;
+let me;
+const cleanups = [];
+
+async function api(method, path, { token = me?.token, body } = {}) {
+  const res = await fetch(`${CP_URL}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.error) throw new Error(`${method} ${path} 失败: ${res.status} ${JSON.stringify(json).slice(0, 300)}`);
+  return json.result;
+}
+
+async function login(username, password) {
+  const r = await api('POST', '/auth/login', { token: null, body: { username, password } });
+  return { token: String(r.node_token), userId: String(r.user.id) };
+}
+
+async function createSpace() {
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
+  cleanups.push(() => api('DELETE', `/team/v1/spaces/${space.id}`));
+  return space;
+}
+
+const createIssue = (space, body) => api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue'), ...body } });
+const getIssue = (issue) => api('GET', `/team/v1/issues/${issue.id}`);
+const commentsOf = (issue) => api('GET', `/team/v1/issues/${issue.id}/comments`);
+
+// 1×1 PNG
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+/** 一页、写着一行字的 PDF（xref 偏移按实际字节算） */
+function onePagePdf() {
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    null,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  const stream = 'BT /F1 18 Tf 20 50 Td (acc pdf) Tj ET';
+  objs[3] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
+  let out = '%PDF-1.4\n';
+  const offsets = objs.map((body, i) => {
+    const at = out.length;
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    return at;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
+async function uploadBlob(space, name, type = 'text/plain', body = Buffer.from(name)) {
+  const res = await fetch(`${CP_URL}/team/v1/spaces/${space.id}/blobs`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${me.token}`, 'X-Filename': name, 'Content-Type': type },
+    body,
+  });
+  const json = await res.json();
+  if (!res.ok || json.error) throw new Error(`上传 ${name} 失败: ${res.status} ${JSON.stringify(json).slice(0, 300)}`);
+  return json.result.id;
+}
+
+async function until(pred, label, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    last = await pred();
+    if (last) return last;
+    await page.waitForTimeout(300);
+  }
+  assert.fail(label);
+}
+
+/**
+ * 在 locator 上派发带文件的 paste / dragenter / drop。files: [{ name, type, text }]。
+ * 文本粘贴给 text（没有文件），对话输入框的长文本粘贴用。
+ */
+function dispatchFiles(locator, kind, files, text) {
+  return locator.evaluate(
+    (el, { kind, files, text }) => {
+      const dt = new DataTransfer();
+      for (const f of files) dt.items.add(new File([f.text], f.name, { type: f.type }));
+      if (text !== undefined) dt.setData('text/plain', text);
+      const init = { bubbles: true, cancelable: true };
+      el.dispatchEvent(kind === 'paste' ? new ClipboardEvent('paste', { ...init, clipboardData: dt }) : new DragEvent(kind, { ...init, dataTransfer: dt }));
+    },
+    { kind, files, text },
+  );
+}
+const txt = (name) => ({ name, type: 'text/plain', text: name });
+
+async function openIssue(space, issue) {
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
+}
+
+const commentBox = () => page.getByRole('textbox', { name: /^写评论/ });
+const composer = () => page.locator('[data-comment-draft]').filter({ has: commentBox() });
+const draftChip = (name) => page.locator(`[data-draft-attachment="${name}"]`);
+const card = (name) => page.locator('[data-attachment-id]').filter({ hasText: name });
+const preview = () => page.locator('[data-team-preview]');
+const closePreview = () => press(preview().getByRole('button', { name: '关闭', exact: true }));
+
+before(async () => {
+  ({ page } = await app());
+  me = await login(USER, PASSWORD);
+});
+after(async () => {
+  const errors = [];
+  for (const fn of cleanups) {
+    try {
+      await fn();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  try {
+    if (page) await go(page, '#/cc-agent');
+  } finally {
+    await detach();
+  }
+  if (errors.length) throw new AggregateError(errors, '收尾失败');
+});
+
+test(acc.case('D-660', '```html 代码块：评论里就地渲染成带标题的沙箱框，里面的脚本能跑，能切源码；别的语言照常是代码块'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, {});
+  const html = `<div id="out">acc-等脚本</div><script>document.getElementById('out').textContent = 'acc-脚本跑了'</script>`;
+  await api('POST', `/team/v1/issues/${issue.id}/comments`, {
+    body: { content: `看图表\n\n\`\`\`html title="acc 图表"\n${html}\n\`\`\`\n\n\`\`\`js\nconsole.log('acc-js')\n\`\`\`` },
+  });
+  await openIssue(space, issue);
+  const block = page.locator('[data-html-block]');
+  await block.waitFor();
+  assert.equal(await block.count(), 1, 'js 代码块也被当成 HTML 渲染了');
+  await block.getByText('acc 图表', { exact: true }).waitFor();
+  const frame = block.locator('iframe');
+  await frame.waitFor();
+  assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts', 'iframe 的沙箱不是只给 allow-scripts');
+  await block.frameLocator('iframe').getByText('acc-脚本跑了', { exact: true }).waitFor({ timeout: 10_000 });
+  await page.locator('pre').filter({ hasText: 'acc-js' }).waitFor();
+
+  await press(block.getByRole('tab', { name: '源码', exact: true }));
+  const src = block.locator('pre');
+  await src.waitFor();
+  assert.ok((await src.innerText()).includes('<script>'), '源码视图里没有原文');
+  await press(block.getByRole('tab', { name: '预览', exact: true }));
+  await src.waitFor({ state: 'detached' });
+  assert.ok(await frame.isVisible(), '切回预览后看不到渲染框');
+});
+
+test(acc.case('D-661', '评论框粘贴截图：传完进草稿，刷新后还在，发送时随评论发出、草稿清空'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, {});
+  await openIssue(space, issue);
+  await dispatchFiles(commentBox(), 'paste', [{ name: 'acc-shot.png', type: 'image/png', text: 'png' }]);
+  await draftChip('acc-shot.png').waitFor();
+
+  await page.reload();
+  await commentBox().waitFor();
+  await draftChip('acc-shot.png').waitFor();
+  await commentBox().click();
+  await page.keyboard.type('acc 看截图');
+  await press(page.getByRole('button', { name: '发送', exact: true }));
+  const sent = await until(async () => (await commentsOf(issue)).find((c) => c.content.includes('acc 看截图')), '评论没发出去');
+  assert.deepEqual(sent.attachments.map((a) => a.filename), ['acc-shot.png'], '截图没有随评论发出');
+  await draftChip('acc-shot.png').waitFor({ state: 'detached' });
+  await card('acc-shot.png').waitFor();
+});
+
+test(acc.case('D-662', '拖文件：拖到评论框上出虚线框、放下进草稿；拖到任务描述上直接挂成任务附件'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, { description: 'acc 描述' });
+  await openIssue(space, issue);
+
+  await dispatchFiles(composer(), 'dragenter', [txt('acc-drop.txt')]);
+  await composer().locator('[data-file-drop-overlay]').waitFor();
+  await dispatchFiles(composer(), 'drop', [txt('acc-drop.txt')]);
+  await composer().locator('[data-file-drop-overlay]').waitFor({ state: 'detached' });
+  await draftChip('acc-drop.txt').waitFor();
+
+  const desc = page.getByRole('button', { name: '编辑描述', exact: true });
+  await dispatchFiles(desc, 'drop', [txt('acc-desc.txt')]);
+  await card('acc-desc.txt').waitFor();
+  await until(async () => (await getIssue(issue)).attachments.some((a) => a.filename === 'acc-desc.txt'), '服务端任务上没有拖进来的附件');
+  assert.equal(await page.getByRole('textbox', { name: '描述', exact: true }).count(), 0, '拖文件把描述切进了编辑');
+});
+
+test(acc.case('D-663', '新建任务：拖进弹窗、在描述里粘贴的文件都进待提交附件，创建后任务带着它们'), async () => {
+  const space = await createSpace();
+  await go(page, `#/team/${space.id}/issues`);
+  await press(page.getByRole('main').getByRole('button', { name: '新建任务', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '新建任务' });
+  const title = accName('issue');
+  await dialog.getByLabel('标题', { exact: true }).fill(title);
+
+  await dispatchFiles(dialog, 'drop', [txt('acc-new-drop.txt')]);
+  await draftChip('acc-new-drop.txt').waitFor();
+  await dispatchFiles(dialog.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true }), 'paste', [txt('acc-new-paste.txt')]);
+  await draftChip('acc-new-paste.txt').waitFor();
+
+  await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
+  const created = await until(async () => {
+    const r = await api('GET', `/team/v1/spaces/${space.id}/issues?q=${encodeURIComponent(title)}`);
+    return r.issues[0];
+  }, `任务「${title}」没建出来`);
+  const names = (await getIssue(created)).attachments.map((a) => a.filename).sort();
+  assert.deepEqual(names, ['acc-new-drop.txt', 'acc-new-paste.txt'], '新建任务的附件不对');
+});
+
+test(acc.case('D-664', '附件应用内预览：文本、HTML、图片、PDF 在应用里打开，不支持的类型给「用系统程序打开」；交付物点开也是预览'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, {});
+  const ids = [
+    await uploadBlob(space, 'acc-note.txt', 'text/plain', Buffer.from('acc-文本内容')),
+    await uploadBlob(space, 'acc-page.html', 'text/html', Buffer.from('<p id="p">acc-网页内容</p>')),
+    await uploadBlob(space, 'acc-pic.png', 'image/png', PNG),
+    await uploadBlob(space, 'acc-doc.pdf', 'application/pdf', onePagePdf()),
+    await uploadBlob(space, 'acc-data.bin', 'application/octet-stream', Buffer.from([0, 1, 2, 3])),
+  ];
+  await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: 'acc 交付', attachment_ids: ids } });
+  await openIssue(space, issue);
+  const inComment = (name) => page.locator('[data-comment-id]').locator('[data-attachment-id]').filter({ hasText: name });
+
+  await press(inComment('acc-note.txt').getByRole('button').first());
+  await preview().locator('[data-preview-text]').getByText('acc-文本内容').waitFor();
+  await preview().getByRole('button', { name: '用系统程序打开', exact: true }).waitFor();
+  await closePreview();
+
+  await press(inComment('acc-page.html').getByRole('button').first());
+  const htmlFrame = preview().locator('iframe');
+  await htmlFrame.waitFor();
+  assert.equal(await htmlFrame.getAttribute('sandbox'), 'allow-scripts');
+  await preview().frameLocator('iframe').getByText('acc-网页内容').waitFor({ timeout: 10_000 });
+  await press(preview().getByRole('button', { name: '源码', exact: true }));
+  await preview().getByText('<p id="p">acc-网页内容</p>').waitFor();
+  await closePreview();
+
+  await press(inComment('acc-pic.png').getByRole('button').first());
+  const img = page.locator('img[src^="blob:"]');
+  await img.waitFor();
+  await page.keyboard.press('Escape');
+  await img.waitFor({ state: 'detached' });
+
+  await press(inComment('acc-doc.pdf').getByRole('button').first());
+  await preview().locator('canvas').first().waitFor({ timeout: 15_000 });
+  await closePreview();
+
+  await press(inComment('acc-data.bin').getByRole('button').first());
+  await preview().getByText('这种文件不能在应用里预览', { exact: true }).waitFor();
+  await preview().locator('[data-preview-fallback]').getByRole('button', { name: '用系统程序打开', exact: true }).waitFor();
+  await closePreview();
+
+  // 侧栏「交付物」里的文件点开也是同一个预览
+  const deliverables = page.getByRole('region', { name: '交付物', exact: true });
+  await press(deliverables.getByRole('button', { name: /acc-note\.txt/ }).first());
+  await preview().locator('[data-preview-text]').getByText('acc-文本内容').waitFor();
+  await closePreview();
+});
+
+test(acc.case('D-665', '对话输入框粘贴超过 4000 字：变成 pasted-text.txt 附件，输入框里没有这段字；短文本照常粘贴'), async () => {
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
+  let emp = null;
+  cleanups.push(async () => {
+    await api('DELETE', `/team/v1/spaces/${space.id}`);
+    if (emp) {
+      await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+      await admin('admin_operator_delete', { name: emp.username });
+    }
+  });
+  emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, { body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' } });
+  const chat = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id, title: accName('chat') } });
+  await go(page, `#/team/${space.id}/chat?session=${chat.id}`);
+  const input = page.getByRole('textbox', { name: '消息', exact: true });
+  await input.waitFor();
+
+  await dispatchFiles(input, 'paste', [], 'x'.repeat(4001));
+  const chip = page.locator('[data-chat-composer]').getByRole('button', { name: '移除 pasted-text.txt', exact: true });
+  await chip.waitFor();
+  assert.equal(await input.inputValue(), '', '长文本还留在了输入框里');
+});

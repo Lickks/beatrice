@@ -31,7 +31,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
-import { AttachmentDraft, type UploadedBlob } from './attachments';
+import { AttachmentDraft, FileDropOverlay, useFileDropZone, useUploads, type UploadedBlob } from './attachments';
 import { isAgentAssignee, useIssueCatalog } from './catalog';
 import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
 import {
@@ -261,6 +261,10 @@ export function CreateIssueDialog({
   const catalog = useIssueCatalog();
   const [draft, setDraft] = useState<IssueDraft>({ ...EMPTY, ...defaults });
   const [files, setFiles] = useState<UploadedBlob[]>([]);
+  // 选、拖进弹窗、在描述里粘贴的文件都传成附件，随任务一起提交
+  const uploads = useUploads(spaceId);
+  const attach = (picked: File[]) => void uploads.upload(picked).then((blobs) => blobs.length && setFiles((cur) => [...cur, ...blobs]));
+  const drop = useFileDropZone(attach, open);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -437,7 +441,7 @@ export function CreateIssueDialog({
   };
 
   const submitQuick = async () => {
-    if (!prompt.trim() || !actorUsable(actor) || busy) return;
+    if (!prompt.trim() || !actorUsable(actor) || busy || uploads.busy) return;
     setBusy(true);
     try {
       await teamApi.post(`/team/v1/spaces/${spaceId}/issues/quick-create`, {
@@ -477,7 +481,7 @@ export function CreateIssueDialog({
 
   const submit = async () => {
     if (mode === 'agent') return submitQuick();
-    if (!draft.title.trim() || busy) return;
+    if (!draft.title.trim() || busy || uploads.busy) return;
     setBusy(true);
     try {
       const body: Record<string, unknown> = {
@@ -531,7 +535,9 @@ export function CreateIssueDialog({
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit();
           }}
+          {...drop.dropZoneProps}
         >
+          {drop.isDragOver && <FileDropOverlay />}
           <DialogHeader
             title={agent ? t('quick.title') : t('create.title')}
             subtitle={agent ? t('quick.subtitle') : t('create.subtitle')}
@@ -595,6 +601,7 @@ export function CreateIssueDialog({
                   onChange={editPrompt}
                   onTrigger={() => {}}
                   onKeyDown={() => false}
+                  onFiles={attach}
                 />
               </Suspense>
             </div>
@@ -622,6 +629,7 @@ export function CreateIssueDialog({
                   onChange={(md) => set('description', md)}
                   onTrigger={() => {}}
                   onKeyDown={() => false}
+                  onFiles={attach}
                 />
               </Suspense>
             </div>
@@ -661,7 +669,7 @@ export function CreateIssueDialog({
             </div>
           )}
           <div className="flex shrink-0 items-center gap-2 px-5 pb-4 pt-2">
-            <AttachmentDraft spaceId={spaceId} value={files} onChange={setFiles} />
+            <AttachmentDraft value={files} onChange={setFiles} uploads={uploads} onPick={attach} />
             <span className="flex-1" />
             {error && <span className="text-xs text-[var(--error-fg)]">{error}</span>}
             <button
@@ -681,7 +689,7 @@ export function CreateIssueDialog({
               variant="cta"
               size="md"
               aria-label={agent ? t('quick.submit') : t('create.submit')}
-              disabled={agent ? !prompt.trim() || !actorUsable(actor) : !draft.title.trim()}
+              disabled={uploads.busy || (agent ? !prompt.trim() || !actorUsable(actor) : !draft.title.trim())}
               loading={busy}
               onClick={() => void submit()}
             >

@@ -182,7 +182,12 @@
     "uploading": "Uploading…",
     "delete": "Delete attachment {{name}}",
     "deleteTitle": "Delete this attachment?",
-    "deleteDescription": "\"{{name}}\" will be removed from here. This cannot be undone."
+    "deleteDescription": "\"{{name}}\" will be removed from here. This cannot be undone.",
+    "openExternal": "Open with system app",
+    "previewLoading": "Loading preview…",
+    "previewUnsupported": "This file type can't be previewed in the app",
+    "previewTooLarge": "This file is too large to preview in the app",
+    "previewFailed": "Couldn't load the preview"
   },
   "detail": {
     "properties": "Properties",
@@ -362,7 +367,6 @@
   "deliverables": {
     "title": "Deliverables",
     "version": "v{{n}}",
-    "openFailed": "Couldn't open the file",
     "copyBranch": "Click to copy the branch name",
     "branchCopied": "Branch name copied"
   },
@@ -420,5 +424,14 @@
     "localVersion": "Your local version",
     "keepLocal": "Keep my version",
     "useServer": "Use the latest version"
+  },
+  "htmlBlock": {
+    "view": "View",
+    "preview": "Preview",
+    "source": "Source",
+    "fullscreen": "Full screen",
+    "copy": "Copy source",
+    "copied": "Copied",
+    "failed": "Couldn't load the preview"
   }
 }

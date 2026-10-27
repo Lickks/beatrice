@@ -183,6 +183,28 @@ describe('IssueDescription', () => {
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/attachments/a1'));
     expect(p.onReload).toHaveBeenCalled();
   });
+
+  it('a file dropped on the description, or pasted while editing, is attached to the issue', async () => {
+    api.upload.mockResolvedValueOnce({ id: 'b3', filename: 'drop.png', size_bytes: 1, content_type: 'image/png' });
+    api.upload.mockResolvedValueOnce({ id: 'b4', filename: 'paste.png', size_bytes: 1, content_type: 'image/png' });
+    api.patch.mockResolvedValue({ ...ISSUE, revision: 4 });
+    render(<IssueDescription issue={ISSUE} {...props()} />);
+    const zone = screen.getByRole('button', { name: 'detail.editDescription' }).parentElement as HTMLElement;
+    const dataTransfer = { types: ['Files'], files: [new File(['x'], 'drop.png', { type: 'image/png' })] };
+    fireEvent.dragEnter(zone, { dataTransfer });
+    expect(zone.querySelector('[data-file-drop-overlay]')).toBeTruthy();
+    fireEvent.drop(zone, { dataTransfer });
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { attachment_ids: ['b3'] }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'detail.editDescription' }));
+    const editor = await screen.findByLabelText('field.description');
+    const paste = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
+    paste.clipboardData = { files: [new File(['y'], 'paste.png', { type: 'image/png' })], types: ['Files'], getData: () => '' };
+    act(() => {
+      editor.dispatchEvent(paste);
+    });
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { attachment_ids: ['b4'] }));
+  });
 });
 
 describe('attachment delete permission (Multica DeleteAttachment)', () => {

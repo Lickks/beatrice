@@ -1,7 +1,7 @@
 /**
  * 任务侧栏「交付物」区（照 Multica DeliverablesSection）：这个任务的评论里交付的文件（描述附件是输入，不算），
  * 同名同类型的重复上传算同一文件的新版本，只列最新版并标版本号；另列本任务运行推出的分支（失败 / 停止的运行不算）。
- * MR 在上面的合并请求区，不在这里重复。都没有时不显示。
+ * MR 在上面的合并请求区，不在这里重复。都没有时不显示。点文件是应用内预览（AttachmentPreview），右上角可以改用系统程序打开。
  * 收到本任务的 `comment:*`、`run:*`、或 `reset` 时重取。
  */
 import { GitBranch, Paperclip } from 'lucide-react';
@@ -12,6 +12,7 @@ import { toast } from '@/lib/toast';
 
 import { teamApi } from '../../api';
 import { useTeamEvents } from '../../events';
+import { AttachmentPreviewLayer } from '../attachments';
 import type { TeamAttachment } from '../types';
 
 export interface DeliverableFile {
@@ -43,6 +44,7 @@ function size(bytes: number): string {
 export function DeliverablesSection({ issueId }: { issueId: string }) {
   const { t } = useTranslation('teamIssues');
   const [data, setData] = useState<Deliverables>({ files: [], branches: [] });
+  const [preview, setPreview] = useState<TeamAttachment | null>(null);
 
   const load = useCallback(() => {
     teamApi
@@ -72,7 +74,7 @@ export function DeliverablesSection({ issueId }: { issueId: string }) {
           type="button"
           title={f.latest.filename}
           className="flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-13 hover:bg-sidebar-item-hover"
-          onClick={() => void teamApi.openBlob(f.latest.blob_id, f.latest.filename).catch(() => toast.error(t('deliverables.openFailed')))}
+          onClick={() => setPreview(f.latest)}
         >
           <Paperclip className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
           <span className="min-w-0 truncate">{f.latest.filename}</span>
@@ -102,6 +104,7 @@ export function DeliverablesSection({ issueId }: { issueId: string }) {
           <span className="ml-auto shrink-0 pl-2 text-xs text-[var(--text-tertiary)]">{b.employee_name}</span>
         </button>
       ))}
+      {preview && <AttachmentPreviewLayer file={preview} onClose={() => setPreview(null)} />}
     </section>
   );
 }

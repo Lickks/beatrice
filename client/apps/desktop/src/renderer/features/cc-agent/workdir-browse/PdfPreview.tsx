@@ -29,7 +29,7 @@
  *     不变,因此高 DPI 与超大页面都不会把内存放大到不可控。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -65,6 +65,10 @@ export interface PdfPreviewProps {
   relPath: string;
   size: number;
   mtimeMs: number;
+  /** 字节不在本机文件上时（Team 附件）由调用方给；不给时按 workdir + relPath 走 readFileBytes */
+  readBytes?: () => Promise<Uint8Array>;
+  /** 渲染失败时代替 UnrenderablePlaceholder（它按本机文件给「用系统程序打开」） */
+  fallback?: ReactNode;
 }
 
 type RenderState =
@@ -255,7 +259,9 @@ function PdfPage({ pdf, pageNumber, isVisible, onError }: PdfPageProps) {
   );
 }
 
-export function PdfPreview({ workdir, relPath, size, mtimeMs }: PdfPreviewProps) {
+export function PdfPreview({ workdir, relPath, size, mtimeMs, readBytes, fallback }: PdfPreviewProps) {
+  const readBytesRef = useRef(readBytes);
+  readBytesRef.current = readBytes;
   const { t } = useTranslation();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const pagesHostRef = useRef<HTMLDivElement>(null);
@@ -298,7 +304,9 @@ export function PdfPreview({ workdir, relPath, size, mtimeMs }: PdfPreviewProps)
         // url }) 让渲染进程 fetch xdt-file://(那需要放开 CSP connect-src)。
         // 越权 / 超上限 / 读失败时 IPC 以 IpcError reject,由下方 catch 落
         // 占位卡。详见文件头注释。
-        const { bytes } = await window.electronAPI.readFileBytes({ filePath: absPath });
+        const bytes = readBytesRef.current
+          ? await readBytesRef.current()
+          : (await window.electronAPI.readFileBytes({ filePath: absPath })).bytes;
         if (cancelled) return;
         loadingTask = pdfjs.getDocument({
           data: bytes,
@@ -409,6 +417,7 @@ export function PdfPreview({ workdir, relPath, size, mtimeMs }: PdfPreviewProps)
   }, [pdfDoc, state.kind]);
 
   if (state.kind === 'error') {
+    if (fallback) return <>{fallback}</>;
     return (
       <UnrenderablePlaceholder workdir={workdir} relPath={relPath} size={size} mtimeMs={mtimeMs} />
     );

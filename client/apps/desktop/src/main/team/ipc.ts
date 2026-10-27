@@ -5,9 +5,13 @@
  * - `team:upload`(spaceId, {filePath} | {filename, contentType, base64}) → blob 视图
  * - `team:uploadFolder`(spaceId, folderPath) → 本机文件夹打成 zip（同「导入本机文件夹」的跳过规则）传成 blob
  * - `team:openBlob`(blobId, filename)   → 下载到临时目录并用系统程序打开
+ * - `team:readBlob`(blobId)             → 文件字节（应用内预览附件用，超过 TEAM_PREVIEW_MAX_BYTES 报 413）
+ * - `team:htmlPreview:mount`(html)      → 隔离页地址：HTML 交给 MCP Apps 的 `cindy-mcp-app:` 协议托管，带自己的 CSP
+ *   （主窗口 CSP 不许内联脚本，srcdoc iframe 会继承它，图表脚本跑不起来）；`team:htmlPreview:unmount`(url) 收回
  * - `team:events:start`()               → 开实时流，之后收 `team:event`
  * - `team:notify`({title, body, route})  → 系统通知横幅；点击把发起的窗口拉到前台并推 `team:navigate`(route)
  */
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,6 +25,7 @@ import {
   packLocalFolderToZip,
 } from '../awb/folderZip.js';
 import { describeTooLarge } from '../awb/importLocalFolder.js';
+import { assertMcpAppDocumentCaller, removeMcpAppDocument, supplyMcpAppDocument } from '../mcp-apps/sandboxProtocol.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { teamEventStream } from './teamEvents.js';
 import {
@@ -34,6 +39,49 @@ import {
 } from './teamHttp.js';
 
 let registered = false;
+
+/** 应用内预览读文件的上限（PDF / 图片 / 文本）；更大的只能用系统程序打开 */
+export const TEAM_PREVIEW_MAX_BYTES = 30 * 1024 * 1024;
+
+/**
+ * 团队空间里的 HTML（```html 代码块、HTML 附件）在隔离页里跑：iframe 另加 sandbox="allow-scripts"（不给 same-origin，照 Multica），
+ * 这里的 CSP 放行内联脚本和 https 上的脚本 / 样式 / 图片（图表库常从 CDN 引），不许联网请求、嵌套页面和表单。
+ */
+export const HTML_PREVIEW_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline' 'unsafe-eval' https:",
+  "style-src 'unsafe-inline' https:",
+  'img-src data: blob: https:',
+  'media-src data: blob: https:',
+  'font-src data: https:',
+  "connect-src 'none'",
+  "frame-src 'none'",
+  "worker-src 'none'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ');
+
+/** 和 MCP Apps 文档同一个上限 */
+const HTML_PREVIEW_MAX_BYTES = 4 * 1024 * 1024;
+const HTML_PREVIEW_URL = /^cindy-mcp-app:\/\/([0-9a-f-]{36})-view\/resource$/;
+
+/** 托管一段 HTML，返回 iframe 地址；渲染进程刷新 / 关闭时 sandboxProtocol 按 caller 一并收回 */
+export function mountHtmlPreview(html: unknown, caller: string): string {
+  if (typeof html !== 'string' || Buffer.byteLength(html) > HTML_PREVIEW_MAX_BYTES) {
+    throw new TeamHttpError('html too large', 'invalid_params', 400);
+  }
+  const viewId = randomUUID();
+  supplyMcpAppDocument({ viewId, html, csp: HTML_PREVIEW_CSP, prefersBorder: false }, caller);
+  return `cindy-mcp-app://${viewId}-view/resource`;
+}
+
+export function unmountHtmlPreview(url: unknown, caller: string): void {
+  const id = typeof url === 'string' ? HTML_PREVIEW_URL.exec(url)?.[1] : undefined;
+  if (!id) return;
+  assertMcpAppDocumentCaller(id, caller);
+  removeMcpAppDocument(id);
+}
 
 /** 空文件夹也要传一个合法的 zip（只有 end-of-central-directory 记录）。 */
 const EMPTY_ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]);
@@ -146,6 +194,36 @@ export function registerTeamIpc(): void {
     } catch (error) {
       rethrow(error);
     }
+  });
+
+  ipcMain.handle('team:readBlob', async (event, blobIdRaw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    try {
+      const data = await teamDownloadBlob(typeof blobIdRaw === 'string' ? blobIdRaw : '');
+      if (data.byteLength > TEAM_PREVIEW_MAX_BYTES) throw new TeamHttpError('file too large to preview', 'team_preview_too_large', 413);
+      return new Uint8Array(data);
+    } catch (error) {
+      rethrow(error);
+    }
+  });
+
+  ipcMain.handle('team:htmlPreview:mount', (event, html: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    try {
+      return mountHtmlPreview(html, `renderer:${event.sender.id}`);
+    } catch (error) {
+      rethrow(error);
+    }
+  });
+
+  ipcMain.handle('team:htmlPreview:unmount', (event, url: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    try {
+      unmountHtmlPreview(url, `renderer:${event.sender.id}`);
+    } catch {
+      // 已经收回（渲染进程刷新时一并清掉）
+    }
+    return true;
   });
 
   ipcMain.handle('team:notify', (event, raw: unknown) => {

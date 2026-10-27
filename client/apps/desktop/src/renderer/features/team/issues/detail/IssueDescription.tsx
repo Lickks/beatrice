@@ -4,7 +4,8 @@
  *   离开页面、关窗前补存（flushPendingOnUnmount）；Ctrl/Cmd+Enter、Esc 或「完成」存完收起
  * - 你改的期间别人也改了描述：不覆盖、不丢你的版本，出「服务端版本 / 我的版本」对比二选一（RevisionConflict）
  * - 下方一行：任务本身的表情回应、加表情、加附件（Multica ReactionBar + FileUploadButton），编辑中也能加附件；
- *   再下面是描述附件卡片，上传者或 owner / admin 可删
+ *   再下面是描述附件卡片，上传者或 owner / admin 可删，点开应用内预览
+ * - 文件拖到描述区上、或在编辑中粘贴，直接挂成任务附件（照 Multica 描述编辑器 file-upload + useFileDropZone）
  */
 import { Paperclip, SmilePlus } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
@@ -12,7 +13,7 @@ import { useTranslation } from 'react-i18next';
 
 import { decodeTeamError, teamApi } from '../../api';
 import { AnnotatableDescription } from '../../comments/AnnotatableDescription';
-import { AttachmentCards, uploadFiles, useAttachmentRemoval } from '../attachments';
+import { AttachmentCards, FileDropOverlay, uploadFiles, useAttachmentRemoval, useFileDropZone } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import type { TeamIssue } from '../types';
 import { EmojiPicker, Reactions } from './Reactions';
@@ -167,9 +168,12 @@ export function IssueDescription({
     }
   };
 
+  const drop = useFileDropZone((files) => void attach(files));
+
   const reactions = issue.reactions ?? [];
   return (
-    <div className="mt-3">
+    <div className="relative mt-3 rounded-md" {...drop.dropZoneProps}>
+      {drop.isDragOver && <FileDropOverlay />}
       {editing ? (
         <div className="flex flex-col gap-1">
           {/* 和新建任务的描述同一个所见即所得编辑器；停笔自动保存，Ctrl/Cmd+Enter、Esc 存完收起 */}
@@ -183,6 +187,7 @@ export function IssueDescription({
                 label={t('field.description')}
                 className="max-h-[60vh] min-h-[160px] overflow-y-auto p-2"
                 onChange={onChange}
+                onFiles={(files) => void attach(files)}
                 onTrigger={() => {}}
                 onKeyDown={(e) => {
                   if ((e.key === 'Enter' && (e.metaKey || e.ctrlKey)) || e.key === 'Escape') {

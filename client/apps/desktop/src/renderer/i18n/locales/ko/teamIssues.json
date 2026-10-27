@@ -182,7 +182,12 @@
     "uploading": "Uploading…",
     "delete": "첨부 파일 {{name}} 삭제",
     "deleteTitle": "이 첨부 파일을 삭제할까요?",
-    "deleteDescription": "\"{{name}}\"이(가) 여기에서 제거됩니다. 되돌릴 수 없습니다."
+    "deleteDescription": "\"{{name}}\"이(가) 여기에서 제거됩니다. 되돌릴 수 없습니다.",
+    "openExternal": "시스템 앱으로 열기",
+    "previewLoading": "미리보기를 불러오는 중…",
+    "previewUnsupported": "이 형식의 파일은 앱에서 미리 볼 수 없습니다",
+    "previewTooLarge": "파일이 너무 커서 앱에서 미리 볼 수 없습니다",
+    "previewFailed": "미리보기를 불러오지 못했습니다"
   },
   "detail": {
     "properties": "Properties",
@@ -362,7 +367,6 @@
   "deliverables": {
     "title": "Deliverables",
     "version": "v{{n}}",
-    "openFailed": "Couldn't open the file",
     "copyBranch": "Click to copy the branch name",
     "branchCopied": "Branch name copied"
   },
@@ -420,5 +424,14 @@
     "localVersion": "내 로컬 버전",
     "keepLocal": "내 버전 유지",
     "useServer": "최신 버전 사용"
+  },
+  "htmlBlock": {
+    "view": "보기",
+    "preview": "미리보기",
+    "source": "소스",
+    "fullscreen": "전체 화면",
+    "copy": "소스 복사",
+    "copied": "복사됨",
+    "failed": "미리보기를 불러오지 못했습니다"
   }
 }
