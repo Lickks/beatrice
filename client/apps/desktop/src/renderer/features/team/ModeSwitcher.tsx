@@ -56,7 +56,7 @@ export function ModeSwitcher({
 
   const currentSpaceId = modeSpaceId(current);
   const currentSpace = state.spaces.find((s) => s.id === currentSpaceId);
-  const soloName = user?.name || t('switcher.solo');
+  const soloName = t('switcher.solo');
   const soloAvatar = <UserAvatar name={user?.name} avatar={user?.avatar} />;
   const currentName = currentSpaceId ? (currentSpace?.name ?? t('switcher.team')) : soloName;
   const elsewhere = state.spaces.filter((s) => s.id !== currentSpaceId && (state.unread[s.id] ?? 0) > 0);

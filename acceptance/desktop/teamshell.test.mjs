@@ -93,7 +93,7 @@ async function openSwitcher() {
   await page.getByRole('menuitem').first().waitFor();
 }
 
-/** 菜单第一项就是个人模式，显示的是我的用户名 */
+/** 菜单第一项就是个人模式，显示「个人」 */
 const soloItem = () => page.getByRole('menuitem').first();
 
 async function enterSpace(space) {
@@ -103,14 +103,14 @@ async function enterSpace(space) {
   await teamNav().waitFor();
 }
 
-test(acc.case('D-201', '切换器列出我的用户名、团队空间和新建；进团队空间换成团队布局，切回个人复原'), async () => {
+test(acc.case('D-201', '切换器列出「个人」、团队空间和新建；进团队空间换成团队布局，切回个人复原'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   await freshSolo();
 
   await openSwitcher();
   const items = await page.getByRole('menuitem').allInnerTexts();
-  assert.equal(items[0].trim(), me.name, `第一项应是我的用户名「${me.name}」：${items}`);
+  assert.equal(items[0].trim(), '个人', `第一项应是「个人」：${items}`);
   assert.equal(items.at(-1).trim(), '新建团队空间', `最后一项应是「新建团队空间」：${items}`);
   assert.ok(items.some((t) => t.includes(space.name)), `下拉里没有 ${space.name}：${items}`);
   await page.keyboard.press('Escape');
@@ -125,7 +125,7 @@ test(acc.case('D-201', '切换器列出我的用户名、团队空间和新建�
 
   await openSwitcher();
   await press(soloItem());
-  await waitHash((h) => h.startsWith('#/cc-agent'), '点了我的用户名没有回到个人界面');
+  await waitHash((h) => h.startsWith('#/cc-agent'), '点了「个人」没有回到个人界面');
   await teamNav().waitFor({ state: 'detached' });
 });
 
@@ -143,7 +143,7 @@ test(acc.case('D-202', '回到上次所在的模式'), async () => {
 
   await openSwitcher();
   await press(soloItem());
-  await waitHash((h) => h.startsWith('#/cc-agent'), '点了我的用户名没有回到个人界面');
+  await waitHash((h) => h.startsWith('#/cc-agent'), '点了「个人」没有回到个人界面');
   await go(page, '#/settings?tab=general');
   await go(page, '#/');
   await waitHash((h) => h.startsWith('#/cc-agent'), '切回个人后没有留在个人界面');
@@ -275,10 +275,10 @@ test(acc.case('D-287', '个人模式切换按钮上显示团队空间未读数�
   await waitHash((h) => h === `#/team/${space.id}/projects`, '点「项目」没有进项目页');
   await openSwitcher();
   await press(soloItem());
-  await waitHash((h) => h.startsWith('#/cc-agent'), '点了我的用户名没有回到个人界面');
+  await waitHash((h) => h.startsWith('#/cc-agent'), '点了「个人」没有回到个人界面');
 
   // 公用账号在别的团队空间可能本来就有未读：按钮上的数是总数，比派任务前多 1
-  const buttonCount = async () => (await switcher().innerText()).replace(/\s+/g, '').replace(me.name.replace(/\s+/g, ''), '');
+  const buttonCount = async () => (await switcher().innerText()).replace(/\s+/g, '').replace('个人', '');
   await freshSolo();
   await page.waitForTimeout(2000); // 等切换器取完空间列表和未读数
   const beforeText = await buttonCount();
@@ -321,14 +321,14 @@ test(acc.case('D-288', '团队导航收起后，左上角仍有只显示头像�
     assert.ok(!text.includes(space.name), `收起后的切换按钮应只显示头像：${text}`);
     await openSwitcher();
     await press(soloItem());
-    await waitHash((h) => h.startsWith('#/cc-agent'), '从收起后的切换按钮点我的用户名没有回到个人界面');
+    await waitHash((h) => h.startsWith('#/cc-agent'), '从收起后的切换按钮点「个人」没有回到个人界面');
   } finally {
     // 收起状态个人和团队共用、记在本机，放回展开
     if ((await toggle.getAttribute('aria-expanded').catch(() => 'true')) === 'false') await press(toggle);
   }
 });
 
-test(acc.case('D-465', '切换器是侧栏抬头：标题栏下面单独一行、和导航同宽；当前空间只打对勾不挂未读；个人模式显示我的用户名'), async () => {
+test(acc.case('D-465', '切换器是侧栏抬头：标题栏下面单独一行、和导航同宽；当前空间只打对勾不挂未读；个人模式显示「个人」'), async () => {
   const me = await login(USER, PASSWORD);
   const other = await tempUser();
   const space = await createSpace(other.token);
@@ -339,7 +339,7 @@ test(acc.case('D-465', '切换器是侧栏抬头：标题栏下面单独一行�
   });
 
   await freshSolo();
-  await seen(switcher().filter({ hasText: me.name }), `个人模式的切换按钮应显示我的用户名「${me.name}」`);
+  await seen(switcher().filter({ hasText: '个人' }), '个人模式的切换按钮应显示「个人」');
   await enterSpace(space);
   const btn = await switcher().boundingBox();
   const toggle = await page.getByRole('button', { name: '切换侧边栏', exact: true }).boundingBox();

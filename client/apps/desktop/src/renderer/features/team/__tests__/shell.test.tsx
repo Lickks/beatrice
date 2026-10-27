@@ -114,7 +114,7 @@ describe('ModeSwitcher', () => {
     ]);
   });
 
-  it('Solo shows the signed-in name; the current space has only a check, its unread lives on the inbox row', async () => {
+  it('Solo is labelled with its own name, not the signed-in user; the current space has only a check, its unread lives on the inbox row', async () => {
     auth.user = { name: 'marcus', avatar: null };
     const { container } = render(
       <MemoryRouter>
@@ -123,7 +123,7 @@ describe('ModeSwitcher', () => {
     );
     openMenu();
     const items = await screen.findAllByRole('menuitem');
-    expect(items.map((el) => el.textContent)).toEqual(['Mmarcus', 'CChip', 'IInfra2', 'switcher.createSpace']);
+    expect(items.map((el) => el.textContent)).toEqual(['Mswitcher.solo', 'CChip', 'IInfra2', 'switcher.createSpace']);
     expect(items[1].querySelector('svg')).not.toBeNull();
     cleanup();
     render(
@@ -131,7 +131,7 @@ describe('ModeSwitcher', () => {
         <ModeSwitcher current="solo" state={state()} />
       </MemoryRouter>,
     );
-    expect(container.ownerDocument.querySelector('button[aria-label="switcher.label"]')!.textContent).toBe('Mmarcus3');
+    expect(container.ownerDocument.querySelector('button[aria-label="switcher.label"]')!.textContent).toBe('Mswitcher.solo3');
   });
 
   it('shows only Solo and create when the space list is unavailable', async () => {
