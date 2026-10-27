@@ -103,7 +103,21 @@
     "issueDeleted": "タスクは削除済み",
     "chat": "チャット：{{title}}",
     "untitledChat": "無題のチャット",
-    "openChat": "このチャットを開く"
+    "openChat": "このチャットを開く",
+    "sortLabel": "並び順",
+    "sortFailed": "失敗数",
+    "sortRate": "失敗率",
+    "mix": "失敗の内訳",
+    "smallSample": "実行が {{count}} 回未満のため、失敗率は参考値です",
+    "class": {
+      "auth": "認証",
+      "rate_limit": "レート制限",
+      "timeout": "タイムアウト",
+      "provider": "プロバイダー",
+      "runtime": "ランタイム",
+      "agent": "Agent",
+      "other": "その他"
+    }
   },
   "duration": {
     "lessThanMinute": "1 分未満",

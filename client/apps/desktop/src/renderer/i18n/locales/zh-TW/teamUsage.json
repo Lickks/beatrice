@@ -103,7 +103,21 @@
     "issueDeleted": "任務已刪除",
     "chat": "對話：{{title}}",
     "untitledChat": "未命名對話",
-    "openChat": "開啟這段對話"
+    "openChat": "開啟這段對話",
+    "sortLabel": "按數字員工排序依據",
+    "sortFailed": "失敗數",
+    "sortRate": "失敗率",
+    "mix": "失敗構成",
+    "smallSample": "執行不足 {{count}} 次，失敗率僅供參考",
+    "class": {
+      "auth": "認證",
+      "rate_limit": "限流",
+      "timeout": "逾時",
+      "provider": "模型服務",
+      "runtime": "執行環境",
+      "agent": "數字員工",
+      "other": "其他"
+    }
   },
   "duration": {
     "lessThanMinute": "<1 分鐘",

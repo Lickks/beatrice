@@ -22,7 +22,7 @@ import { UsagePage } from '../pages/UsagePage';
 import { TeamSelect } from '../pages/settings/TeamSelect';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
 import { IssueUsageSection } from '../usage/IssueUsageSection';
-import { bucketize, dayKeys, durationScale, fmtDuration, niceScale, RESTRICTED } from '../usage/model';
+import { bucketize, dayKeys, durationScale, failureClassOf, failureMix, fmtDuration, niceScale, RESTRICTED, sortFailures } from '../usage/model';
 
 class ResizeObserverStub {
   observe() {}
@@ -164,6 +164,52 @@ describe('UsagePage', () => {
     const reasons = await screen.findByRole('region', { name: 'errors.byReason' });
     expect(within(reasons).getByText('reasons.agent_error_unknown{"defaultValue":"agent_error.unknown"}')).toBeTruthy();
     expect(screen.getByText('25.0%')).toBeTruthy();
+  });
+});
+
+describe('UsagePage failure mix and offender sort', () => {
+  it('maps reason codes to Multica failure classes and demotes small samples when ranking by rate', () => {
+    expect(failureClassOf('agent_error.provider_auth_or_access')).toBe('auth');
+    expect(failureClassOf('quota.window_exhausted')).toBe('rate_limit');
+    expect(failureClassOf('environment_prepare_failed')).toBe('runtime');
+    expect(failureClassOf('agent_error.context_overflow')).toBe('agent');
+    expect(failureClassOf('something_new')).toBe('other');
+    expect(failureMix([['timeout', 1], ['agent_error.provider_network', 2], ['agent_error.provider_server_error', 2]]))
+      .toEqual([['provider', 4], ['timeout', 1]]);
+    const rows: [string, { failed: number; total: number }][] = [['a', { failed: 5, total: 50 }], ['b', { failed: 2, total: 2 }], ['c', { failed: 4, total: 10 }]];
+    expect(sortFailures(rows, 'failed').map(([id]) => id)).toEqual(['a', 'c', 'b']);
+    expect(sortFailures(rows, 'rate').map(([id]) => id)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('shows the class mix above the reasons and re-ranks employees by rate', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1/projects') return [];
+      if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ run_count: 22, failed_count: 7 }) }];
+      if (path.startsWith('/team/v1/spaces/s1/usage/by-employee')) return [];
+      if (path.startsWith('/team/v1/spaces/s1/usage/failures/daily')) return [
+        { date: today, status: 'completed', failure_reason: '', run_count: 15 },
+        { date: today, status: 'failed', failure_reason: 'agent_error.provider_network', run_count: 4 },
+        { date: today, status: 'failed', failure_reason: 'agent_error.provider_auth_or_access', run_count: 3 },
+      ];
+      if (path.startsWith('/team/v1/spaces/s1/usage/failures/by-employee')) return [
+        { employee_id: 'e1', name: 'Busy', status: 'failed', failure_reason: 'agent_error.provider_network', run_count: 4 },
+        { employee_id: 'e1', name: 'Busy', status: 'completed', failure_reason: '', run_count: 16 },
+        { employee_id: 'e2', name: 'Flaky', status: 'failed', failure_reason: 'agent_error.provider_auth_or_access', run_count: 3 },
+        { employee_id: 'e2', name: 'Flaky', status: 'completed', failure_reason: '', run_count: 7 },
+      ];
+      if (path.startsWith('/team/v1/spaces/s1/usage/failures/runs')) return { runs: [], hidden: [] };
+      throw new Error(`unexpected ${path}`);
+    });
+    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.errors' }));
+    const mix = await screen.findByRole('list', { name: 'errors.mix' });
+    expect(within(mix).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['errors.class.provider4', 'errors.class.auth3']);
+    const card = screen.getByRole('region', { name: 'errors.byEmployee' });
+    const order = () => within(card).getAllByRole('row').slice(1).map((r) => r.querySelector('td span[title]')?.textContent);
+    expect(order()).toEqual(['Busy', 'Flaky']);
+    expect(within(card).getByText('20%')).toBeTruthy();
+    fireEvent.click(within(card).getByRole('radio', { name: 'errors.sortRate' }));
+    expect(order()).toEqual(['Flaky', 'Busy']);
   });
 });
 

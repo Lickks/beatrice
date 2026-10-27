@@ -3,7 +3,8 @@
  * 概览：总计 KPI（费用、tokens、运行时长、运行数）、趋势卡（按天/按周 × 费用/tokens/时长/运行）、按数字员工排行；
  * 按数字员工的行点进员工详情。趋势默认看所选时间内第一个有数据的指标（Tokens → 费用 → 时长 → 运行），
  * 「运行」按成功 / 失败 / 已停止堆叠，指标全为 0 时图里写一句说明。
- * 错误页：失败 KPI、按天失败、按原因、按数字员工；点原因或员工那一行，下面列出对应的失败运行并滚到它
+ * 错误页：失败 KPI、按天失败、按原因（上面是失败构成条：原因码按 Multica 归成认证 / 限流 / 超时 / 模型服务 / 运行时 / 智能体 / 其他）、
+ * 按数字员工（可切按失败数 / 失败率排，失败率不足 10 次的样本沉底）；点原因或员工那一行，下面列出对应的失败运行并滚到它
  * （任务编号 + 标题；不在任务上的写「对话：名字」或「任务已删除」），点一条去任务 / 对话，「执行记录」直接打开那次运行的记录。
  * 列不出来的（私有数字员工、别人的私聊、已删除的对话）按缘由分别计数；失败数旁的提示写「可查看 N / 共 M」。
  * 看不见的私有数字员工合并成「受限」一行。
@@ -32,18 +33,23 @@ import {
   bucketize,
   dayKeys,
   durationScale,
+  FAILURE_CLASS_COLOR,
+  failureMix,
   fmtCost,
   fmtDuration,
   fmtTokens,
   HIDDEN_CAUSES,
+  MIN_RATE_SAMPLE,
   reasonLabel,
   RESTRICTED,
+  sortFailures,
   sumTotals,
   TIME_RANGES,
   totalTokens,
   viewerTz,
   type DailyUsage,
   type EmployeeUsage,
+  type FailureClass,
   type FailedRun,
   type FailedRunsPage,
   type FailureByEmployee,
@@ -479,6 +485,7 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
   const grains = grainsFor(days);
   const [grain, setGrain] = useState<Grain>(grains[0]);
   const [drill, setDrill] = useState<Drill | null>(null);
+  const [offenderSort, setOffenderSort] = useState<'failed' | 'rate'>('failed');
   const activeGrain = grains.includes(grain) ? grain : grains[0];
   const keys = useMemo(() => dayKeys(days), [days]);
 
@@ -513,6 +520,8 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
     };
   }, [data.failuresDaily, data.failuresByEmployee]);
   const avatarOf = useMemo(() => new Map(data.byEmployee.map((e) => [e.employee_id, e.avatar])), [data.byEmployee]);
+  const offenders = useMemo(() => sortFailures(byEmployee, offenderSort), [byEmployee, offenderSort]);
+  const mix = useMemo(() => failureMix(byReason), [byReason]);
 
   // 换了时间范围 / 项目后，点开的那组没了就收起
   const drillCount = !drill ? 0 : drill.kind === 'reason'
@@ -570,6 +579,7 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
       {failed > 0 && !drill && <p className="-mb-1.5 text-12 text-[var(--text-tertiary)]">{t('errors.pickHint')}</p>}
       <div className="grid gap-3.5 lg:grid-cols-2">
         <Card title={t('errors.byReason')}>
+          {mix.length > 0 && <FailureMix mix={mix} failed={failed} />}
           {byReason.length === 0 ? (
             <p className="text-12 text-[var(--text-tertiary)]">{t('errors.none')}</p>
           ) : (
@@ -602,7 +612,14 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
             </table>
           )}
         </Card>
-        <Card title={t('errors.byEmployee')}>
+        <Card
+          title={t('errors.byEmployee')}
+          actions={byEmployee.length > 0 && (
+            <SegmentedControl aria-label={t('errors.sortLabel')} value={offenderSort} onValueChange={setOffenderSort}
+              height={26} optionHeight={22}
+              options={[{ value: 'failed', label: t('errors.sortFailed') }, { value: 'rate', label: t('errors.sortRate') }]} />
+          )}
+        >
           {byEmployee.length === 0 ? (
             <p className="text-12 text-[var(--text-tertiary)]">{t('errors.none')}</p>
           ) : (
@@ -612,10 +629,11 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
                   <th className={cn(th, 'text-left')}>{t('leaderboard.employee')}</th>
                   <th className={cn(th, 'w-[56px] pl-3 text-right')}>{t('errors.colFailed')}</th>
                   <th className={cn(th, 'w-[56px] pl-3 text-right')} title={t('errors.colRunsHint')}>{t('errors.colRuns')}</th>
+                  <th className={cn(th, 'w-[64px] pl-3 text-right', offenderSort === 'rate' && 'text-[var(--text-primary)]')}>{t('errors.rate')}</th>
                 </tr>
               </thead>
               <tbody>
-                {byEmployee.map(([id, e]) => {
+                {offenders.map(([id, e]) => {
                   const top = [...e.reasons.entries()].sort((a, b) => b[1] - a[1])[0];
                   const name = id === RESTRICTED ? t('leaderboard.restricted') : e.name || t('leaderboard.deleted');
                   const props = rowProps({ kind: 'employee', key: id, name }, name);
@@ -632,6 +650,11 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
                         <span title={countTitle({ kind: 'employee', key: id, name }, e.failed)}>{e.failed}</span>
                       </td>
                       <td className={cn(td, 'pl-3 text-right tabular-nums')}>{e.total}</td>
+                      {/* 样本不足 10 次的失败率灰着写，按失败率排时沉在后面 */}
+                      <td className={cn(td, 'pl-3 text-right tabular-nums', e.total < MIN_RATE_SAMPLE && 'text-[var(--text-tertiary)]')}
+                        title={e.total < MIN_RATE_SAMPLE ? t('errors.smallSample', { count: MIN_RATE_SAMPLE }) : undefined}>
+                        {e.total ? `${((e.failed / e.total) * 100).toFixed(0)}%` : '—'}
+                      </td>
                     </tr>
                   );
                 })}
@@ -649,6 +672,29 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
         />
       )}
     </>
+  );
+}
+
+/** 失败构成（照 Multica errors-tab ClassComposition）：一条按分类堆满 100% 的红色深浅条 + 图例，分类按次数从多到少 */
+function FailureMix({ mix, failed }: { mix: [FailureClass, number][]; failed: number }) {
+  const { t } = useTranslation('teamUsage');
+  return (
+    <div className="mb-3 flex flex-col gap-2">
+      <div className="flex h-2 w-full overflow-hidden rounded-full bg-[var(--surface-chip)]" aria-hidden>
+        {mix.map(([c, n]) => (
+          <div key={c} className="h-full" style={{ width: `${(n / failed) * 100}%`, backgroundColor: FAILURE_CLASS_COLOR[c] }} />
+        ))}
+      </div>
+      <ul aria-label={t('errors.mix')} className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        {mix.map(([c, n]) => (
+          <li key={c} className="flex items-center gap-1.5 text-12">
+            <span aria-hidden className="h-2 w-2 shrink-0 rounded-[2px]" style={{ backgroundColor: FAILURE_CLASS_COLOR[c] }} />
+            <span>{t(`errors.class.${c}`)}</span>
+            <span className="tabular-nums text-[var(--text-tertiary)]">{n}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
