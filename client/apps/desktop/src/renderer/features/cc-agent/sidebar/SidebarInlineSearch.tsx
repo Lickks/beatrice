@@ -1,5 +1,5 @@
 /**
- * SidebarInlineSearch —— SidebarTopNav 顶部导航列表的「搜索」行(排在技能之后,第 4 行)。
+ * SidebarInlineSearch —— SidebarTopNav 顶部导航列表的「搜索」行(紧跟「新建」,第 2 行)。
  * ---------------------------------------------------------------------------
  * 渲染为一条裸行(无外层 padding),融入 SidebarTopNav 的 gap-0.5 列表,与 新建/自动任务/
  * 技能 同款。两态一体、图标位置恒定:
@@ -11,6 +11,7 @@
  * 搜索状态机与结果渲染复用 useConversationSearch / SearchResultsBody(见
  * ConversationSearchBox.tsx);结果 overlay 由宿主(CCAgentSidebarUpper.ExpandedView)
  * 在其下方区域绘制。外层 wrapper 常驻挂载 → hover 进出状态稳定,不因 input 挂载/卸载抖动。
+ * Ctrl/⌘K 在任意处展开并聚焦本行(终端里不抢,留给 shell),静息态行尾标着这个键,与 Team 的搜索行一致。
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -18,6 +19,7 @@ import { Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Tip } from '@/components/ui/tooltip';
+import { SessionOrdinalBadgeKbd } from './sessionOrdinalBadges';
 import { cn } from '@/lib/utils';
 import {
   SearchFilterMenu,
@@ -102,9 +104,24 @@ export function SidebarInlineSearch({
     setForceOpen(true);
     window.setTimeout(() => inputRef.current?.focus(), 0);
   };
+  const activateRef = useRef(activate);
+  activateRef.current = activate;
+  const isMac = window.electronAPI?.platform === 'darwin';
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(isMac ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'k') return;
+      if (e.target instanceof Element && e.target.closest('.xterm')) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      e.preventDefault();
+      activateRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isMac]);
 
   return (
-    // 常驻外壳:作为 SidebarTopNav 列表的第 4 行(技能之后)。静息=导航行样式(透明、无边框,
+    // 常驻外壳:作为 SidebarTopNav 列表的第 2 行(新建之后)。静息=导航行样式(透明、无边框,
     // 与 新建/自动任务/技能 同款);展开=搜索框(elevated + Board 边框)。h-8 / pl-3 / gap-2.5 /
     // 图标 18px 两态一致;border 恒在、静息时透明 → 展开时搜索图标不位移。
     <div
@@ -223,6 +240,11 @@ export function SidebarInlineSearch({
         >
           {t('ccAgent.search.open')}
         </button>
+      )}
+      {!expanded && (
+        <span className="text-[var(--sidebar-nav-text)]">
+          <SessionOrdinalBadgeKbd label={isMac ? '⌘K' : 'Ctrl+K'} />
+        </span>
       )}
     </div>
   );

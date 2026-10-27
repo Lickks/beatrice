@@ -1439,7 +1439,7 @@ function ExpandedView({
     [projectUniverse.projects, hiddenProjectKeys, localPlatform],
   );
 
-  // 内联会话搜索:输入行在 SidebarTopNav 的第 4 行,状态经 ConversationSearchProvider 共享;
+  // 内联会话搜索:输入行在 SidebarTopNav 的第 2 行,状态经 ConversationSearchProvider 共享;
   // query 非空时同一份顶部导航 sticky 钉住,结果替换下方列表,不再用 overlay 盖输入框。
   const { search, openSignal } = useConversationSearchContext();
   const gcProjectKeys = useMemo(

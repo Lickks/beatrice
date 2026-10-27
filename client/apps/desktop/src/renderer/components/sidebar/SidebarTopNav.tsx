@@ -1,12 +1,15 @@
 /**
  * SidebarTopNav —— 侧栏顶部常驻动作/导航列表(取代原 HorizontalTabbar)。
  * ---------------------------------------------------------------------------
- * 一条同级、等权的列表行,按顺序:新建 / 自动任务 / Plugins / 搜索 / 远程机器。
+ * 两块同款列表行:「新建 / 搜索」,空 8px 再接「自动任务 / Plugins / 远程机器」。顺序和间距
+ * 与 Team 侧栏的「新建任务 / 搜索」「收件箱…」逐行对上,切模式时导航不跳。
  *   - 新建 / 自动任务:项目(cc-agent)视图的动作 —— 在任意视图点击都跳回项目视图并执行。
+ *     新建行尾标着 C:不在输入框里时按 C 新建,与 Team 的「新建任务」同一个键。
  *   - Plugins:主视图切换(navigateToView),命中当前视图时高亮。
  *   - 搜索(SidebarInlineSearch):静息态与其余行同款「🔍 搜索」;hover / 聚焦
  *     就地展开成搜索框,结果由下方功能槽(CCAgentSidebarUpper)替换列表绘制。搜索状态经
  *     ConversationSearchProvider 的 context 共享(行在此、结果在功能槽,两者是兄弟子树)。
+ *     有查询时自动任务 / Plugins 两行先收起,结果紧跟在搜索框下面。
  *   - 远程机器(MachineSwitcherMenu):末行,同款行样式的文字下拉,过滤下方会话列表
  *     的机器范围;无任何相关远程机器时组件自身 return null,不占行。
  * 去掉了原来的「项目(Bot)」标签 —— 项目即默认主视图,无单独入口。
@@ -24,6 +27,8 @@ import { useNavigate, useMatch } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
+import { useBareKeyShortcut } from '@/hooks/useBareKeyShortcut';
+import { SessionOrdinalBadgeKbd } from '@/features/cc-agent/sidebar/sessionOrdinalBadges';
 import { AttentionDot } from '@/components/sidebar/AttentionDot';
 import { useAnyGhostUnread } from '@/beatrice-brain/ghostUnreadStore';
 import { useActiveMainView } from '@/hooks/useActiveMainView';
@@ -44,10 +49,10 @@ const ROW_ACTIVE_CLASS =
 /**
  * 渲染范围。任务列表页把「新建」以外的行搬进列表滚动区(向上滚时一起滚走,
  * 对齐 Codex;2026-08-12 用户裁决),因此本组件要能分两段渲染:
- *   - 'all'(默认):五行全渲染。非 cc-agent 视图(插件页 / Skill 页等)沿用,
+ *   - 'all'(默认):全部行都渲染。非 cc-agent 视图(插件页 / Skill 页等)沿用,
  *     那些页的侧栏没有长列表,不存在滚动需求。
  *   - 'pinned':只渲染「新建」——Shell 顶部固定段。
- *   - 'scrollable':渲染其余行(自动任务 / 插件 / 搜索 / 远程机器),由 cc-agent
+ *   - 'scrollable':渲染其余行(搜索 / 自动任务 / 插件),由 cc-agent
  *     的侧栏滚动容器在列表最上方绘制。
  */
 export type SidebarTopNavSection = 'all' | 'pinned' | 'scrollable';
@@ -71,9 +76,11 @@ export function SidebarTopNav({
   // 选好「对话或选择项目」后,切到别的会话再点「新建」回来时选择被重置为默认、需要
   // 重新选。草稿页的选择由 newMakerDraft store 持久化(见 state/newMakerDraft.ts),
   // 通用新建应保留上次选择;「新建对话」等显式入口才负责清空(见 CCAgentSidebarUpper)。
-  const handleNew = () => {
+  const handleNew = useCallback(() => {
     navigate('/cc-agent/new', { state: { workspacePrompt: 'generic' } });
-  };
+  }, [navigate]);
+  // 分两段渲染时只由带「新建」行的那段挂 C 键,避免一次按键新建两回。
+  useBareKeyShortcut('c', section === 'scrollable' ? null : handleNew);
 
   // 搜索结果 overlay 只在 cc-agent 视图(CCAgentSidebarUpper)绘制;本行却在所有非 rail 视图都渲染。
   // 用户在 plugins / 设置等视图输入搜索时,先切回 cc-agent 视图,结果才有处显示(同视图为 no-op)。
@@ -81,8 +88,10 @@ export function SidebarTopNav({
 
   const showPinned = section !== 'scrollable';
   const showScrollable = section !== 'pinned';
-  const pinSearch = section === 'scrollable' && search.query.trim().length > 0;
-  const automationsRow = showScrollable ? (
+  const searching = search.query.trim().length > 0;
+  const pinSearch = section === 'scrollable' && searching;
+  const showRest = showScrollable && !searching;
+  const automationsRow = showRest ? (
     <button
       onClick={() => navigate('/cc-agent/scheduled')}
       className={cn(ROW_CLASS, onScheduleMatch && ROW_ACTIVE_CLASS)}
@@ -103,7 +112,7 @@ export function SidebarTopNav({
       <span className="leading-none">{t('ccAgent.layout.automations')}</span>
     </button>
   ) : null;
-  const pluginsRow = showScrollable ? (
+  const pluginsRow = showRest ? (
     <button
       onClick={() => navigateToView('plugins')}
       className={cn(ROW_CLASS, activeKey === 'plugins' && ROW_ACTIVE_CLASS)}
@@ -137,21 +146,24 @@ export function SidebarTopNav({
   // 滚动段把搜索行拆成滚动容器的直接子项:sticky 才能钉在结果列表上,
   // 不被短导航父盒的底边提前带走。输入框仍是同一份实例。
   if (section === 'scrollable') {
+    // 搜索行紧贴固定段的「新建」(间距 = pinned 段的 pb-0.5);下一块由滚动容器的 gap-2 隔开 8px。
     return (
       <>
-        <div className="flex flex-col gap-0.5 pr-3 pl-3">
-          {automationsRow}
-          {pluginsRow}
-        </div>
         <div
           className={cn(
-            // -mt-1.5 抵消滚动容器 gap-2,与上面两行仍保持 gap-0.5。
-            'px-3 pb-2.5 -mt-1.5',
+            'px-3',
+            !showRest && 'pb-2.5',
             pinSearch && 'sticky top-0 z-30 bg-[var(--cmd-palette-bg)]',
           )}
         >
           {searchRow}
         </div>
+        {showRest && (
+          <div className="flex flex-col gap-0.5 px-3 pb-2.5">
+            {automationsRow}
+            {pluginsRow}
+          </div>
+        )}
       </>
     );
   }
@@ -163,26 +175,33 @@ export function SidebarTopNav({
     // 让滚动段紧随其后(行距仍由滚动段容器的 gap 承担)。
     <div
       className={cn(
-        'flex flex-col gap-0.5 pt-1 pr-3 pl-3',
+        'flex flex-col pt-1 pr-3 pl-3',
         section === 'pinned' ? 'pb-0.5' : 'pb-2.5',
       )}
     >
-      {showPinned && (
-        /* 1. 新建 —— 图标 15/1.8 + meta 灰:与项目行的文件夹图标同规格同色
-          (2026-07 用户定稿,对齐 Codex;文字仍用 foreground)。 */
-        <button onClick={handleNew} className={ROW_CLASS} aria-label={t('ccAgent.layout.new')}>
-          <CirclePlus
-            size={15}
-            strokeWidth={1.8}
-            className="shrink-0 text-[var(--sidebar-nav-text)]"
-          />
-          <span className="leading-none">{t('ccAgent.layout.new')}</span>
-        </button>
+      <div className="flex flex-col gap-0.5">
+        {showPinned && (
+          /* 新建 —— 图标 15/1.8 + meta 灰:与项目行的文件夹图标同规格同色
+            (2026-07 用户定稿,对齐 Codex;文字仍用 foreground)。 */
+          <button onClick={handleNew} className={ROW_CLASS} aria-label={t('ccAgent.layout.new')} aria-keyshortcuts="C">
+            <CirclePlus
+              size={15}
+              strokeWidth={1.8}
+              className="shrink-0 text-[var(--sidebar-nav-text)]"
+            />
+            <span className="min-w-0 flex-1 truncate text-left leading-none">{t('ccAgent.layout.new')}</span>
+            <SessionOrdinalBadgeKbd label="C" />
+          </button>
+        )}
+        {searchRow}
+      </div>
+      {showScrollable && (
+        <div className="flex flex-col gap-0.5 pt-2">
+          {automationsRow}
+          {pluginsRow}
+          <MachineSwitcherMenu />
+        </div>
       )}
-      {automationsRow}
-      {pluginsRow}
-      {searchRow}
-      {showScrollable && <MachineSwitcherMenu />}
     </div>
   );
 }

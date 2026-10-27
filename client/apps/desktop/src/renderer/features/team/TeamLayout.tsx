@@ -39,6 +39,7 @@ import { SectionCollapse } from '@/features/cc-agent/sidebar/SectionCollapse';
 import { SessionOrdinalBadgeKbd } from '@/features/cc-agent/sidebar/sessionOrdinalBadges';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
+import { useBareKeyShortcut } from '@/hooks/useBareKeyShortcut';
 import { useSidebarResize } from '@/hooks/useSidebarResize';
 import { readPanelCollapsed, writePanelCollapsed } from '@/layout/collapsePrefs';
 import { cn } from '@/lib/utils';
@@ -200,14 +201,20 @@ function NavGroup({
         onClick={onToggle}
         aria-expanded={!closed}
         className={cn(
-          'flex h-6 w-full items-center gap-1 rounded-full px-3 text-sm font-medium leading-5 transition-colors',
+          'group/nav-group flex h-6 w-full items-center gap-1 rounded-full px-3 text-sm font-medium leading-5 transition-colors',
           marked
             ? NAV_ROW_ACTIVE_CLASS
             : 'text-[var(--sidebar-list-muted)] hover:text-[var(--sidebar-nav-text)]',
         )}
       >
         {label}
-        <Chevron size={13} strokeWidth={2} aria-hidden className="shrink-0" />
+        {/* 箭头和 Solo 侧栏的段头一样，鼠标移上去 / 键盘聚焦才出现 */}
+        <Chevron
+          size={13}
+          strokeWidth={2}
+          aria-hidden
+          className="shrink-0 opacity-0 transition-opacity group-hover/nav-group:opacity-100 group-focus-visible/nav-group:opacity-100"
+        />
         {/* 名字不进按钮的可访问名，「工作」按钮叫什么不随当前页变 */}
         {marked && (
           <span aria-hidden className="ml-auto min-w-0 truncate font-normal">
@@ -220,23 +227,6 @@ function NavGroup({
       </SectionCollapse>
     </div>
   );
-}
-
-const isTyping = (el: EventTarget | null) =>
-  el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
-
-/** 照 Multica：不在输入框里时按 C 新建任务；有弹窗、菜单开着时不抢。 */
-function useCreateIssueKey(open: () => void) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 'c' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.isComposing) return;
-      if (isTyping(e.target) || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
-      e.preventDefault();
-      open();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
 }
 
 /** 置顶项的页面：任务 / 项目详情；保存的视图打开任务页并选中它。 */
@@ -290,7 +280,7 @@ export function TeamLayout() {
   const [closedGroups, toggleGroup] = useClosedGroups();
   const [creatingIssue, setCreatingIssue] = useState(false);
   const openCreateIssue = useCallback(() => setCreatingIssue(true), []);
-  useCreateIssueKey(openCreateIssue);
+  useBareKeyShortcut('c', openCreateIssue);
   useInboxBanner();
   useCommentDraftCleanup();
   const isMac = window.electronAPI?.platform === 'darwin';
@@ -350,27 +340,28 @@ export function TeamLayout() {
           <aside aria-label={t('nav.ariaLabel')} className="flex min-h-0 flex-1 flex-col">
             {/* 标题栏行只留给窗口按钮（ChromeActions 浮在上面）；切换器是侧栏抬头，独占下面一行 */}
             <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />
-            <div className="shrink-0 px-3 pb-1">
+            <div className="shrink-0 px-3 pb-2.5">
               <ModeSwitcher current={teamMode(spaceId)} state={spaces} />
             </div>
 
+            {/* 顺序和间距跟 Solo 侧栏逐行对上：切换器下 14px →「新建」「搜索」→ 空 8px 接下一块，切模式时导航不跳 */}
             <div className="shrink-0 space-y-0.5 px-3 pb-2 pt-1">
+              <button type="button" className={NAV_ROW_CLASS} onClick={openCreateIssue} aria-keyshortcuts="C">
+                <SquarePen size={15} strokeWidth={1.8} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate text-left">{t('search.commands.newIssue')}</span>
+                <SessionOrdinalBadgeKbd label="C" />
+              </button>
               <TeamSearch
                 spaceId={spaceId}
                 pages={[...TEAM_NAV.flatMap((g) => g.items), ...TEAM_NAV_FOOTER]}
                 spaces={spaces.spaces}
                 unread={spaces.unread}
               />
-              <button type="button" className={NAV_ROW_CLASS} onClick={openCreateIssue} aria-keyshortcuts="C">
-                <SquarePen size={15} strokeWidth={1.8} className="shrink-0" />
-                <span className="min-w-0 flex-1 truncate text-left">{t('search.commands.newIssue')}</span>
-                <SessionOrdinalBadgeKbd label="C" />
-              </button>
             </div>
 
-            <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pb-2">
+            <nav className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 pb-2">
               {TEAM_NAV.map(({ group, items }, index) => (
-                <div key={group ?? 'personal'} className="flex flex-col gap-4">
+                <div key={group ?? 'personal'} className="flex flex-col gap-5">
                   {group ? (
                     <NavGroup
                       label={t(`nav.groups.${group}`)}

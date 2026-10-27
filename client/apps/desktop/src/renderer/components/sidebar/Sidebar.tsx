@@ -220,12 +220,12 @@ export function Sidebar({
           会话搜索状态,经 context 共享。外壳本身仍不感知搜索细节,只负责放置 Provider。 */}
         {shouldMountFeatureContent && (
           <ConversationSearchProvider>
-            {/* 顶部常驻动作/导航列表(新建 / 自动任务 / Skill / 搜索)。
+            {/* 顶部常驻动作/导航列表(新建 / 搜索 / 自动任务 / 插件)。
               取代原 HorizontalTabbar:同级等权列表行,无单独项目 Tab。
               rail（收窄）态放不下,隐藏——rail 自身承担入口;展开后回归。
               完全隐藏态 w-0 自然裁掉。 */}
             {/* 任务列表页把「新建」以外的行搬进自己的列表滚动区(向上滚一起滚走,
-              对齐 Codex);此时这里只渲染固定的「新建」。其它视图仍整块渲染五行。 */}
+              对齐 Codex);此时这里只渲染固定的「新建」。其它视图仍整块渲染全部行。 */}
             {!isRail && <SidebarTopNav section={ownsTopNavScrollableRows ? 'pinned' : 'all'} />}
 
             {/* Upper: feature-injected content slot.
