@@ -57,6 +57,7 @@
     "groups": {
       "pages": "頁面",
       "commands": "命令",
+      "members": "成員",
       "spaces": "團隊空間",
       "projects": "專案",
       "issues": "任務",

@@ -4,7 +4,7 @@
  * 改角色、移除；涉及 owner 的操作只有 owner 能做，自己那行不给菜单。
  * 没有邮件邀请：Beatrice 的用户都由管理员建好。
  */
-import { Crown, MoreHorizontal, Search, Shield, User, type LucideIcon } from 'lucide-react';
+import { MoreHorizontal, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -28,6 +28,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
 import { ActorAvatar } from '../../inbox/ActorAvatar';
+import { RoleBadge } from '../../members/MemberBits';
 import { useTeamSpaceId } from '../../nav';
 import { spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace, type SpaceMember, type SpaceRole } from '../../spaces/useSpace';
@@ -37,6 +38,7 @@ interface Candidate {
   user_id: string;
   username: string;
   display_name: string;
+  avatar?: string;
 }
 
 const ROLES: SpaceRole[] = ['owner', 'admin', 'member'];
@@ -101,7 +103,7 @@ function AddMember({ spaceId, onAdded }: { spaceId: string; onAdded: () => void 
         {found.length === 0 && <li className="px-2 py-2 text-13 text-[var(--text-tertiary)]">{t('members.noCandidates')}</li>}
         {found.map((c) => (
           <li key={c.user_id} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-[var(--surface-hover)]">
-            <ActorAvatar type="member" name={c.display_name} />
+            <ActorAvatar type="member" name={c.display_name} avatar={c.avatar} />
             <span className="min-w-0 flex-1 truncate text-13">
               {c.display_name}
             </span>
@@ -113,20 +115,6 @@ function AddMember({ spaceId, onAdded }: { spaceId: string; onAdded: () => void 
         ))}
       </ul>
     </section>
-  );
-}
-
-const ROLE_ICON: Record<SpaceRole, LucideIcon> = { owner: Crown, admin: Shield, member: User };
-
-/** 角色徽标：图标 + 名称（照 Multica members-tab 的 role badge）。 */
-function RoleBadge({ role }: { role: SpaceRole }) {
-  const { t } = useTranslation('teamSpaces');
-  const Icon = ROLE_ICON[role];
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-13 font-medium text-[var(--text-primary)]">
-      <Icon size={13} strokeWidth={1.8} aria-hidden />
-      {t(`roles.${role}`)}
-    </span>
   );
 }
 
@@ -151,7 +139,7 @@ function MemberRow({
     <tr className="border-b border-[var(--settings-theme-card-border)] last:border-0">
       <td className="py-2.5 pl-4 pr-2">
         <div className="flex min-w-0 items-center gap-2.5">
-          <ActorAvatar type="member" name={member.display_name} size="lg" />
+          <ActorAvatar type="member" id={member.user_id} name={member.display_name} avatar={member.avatar} size="lg" />
           <div className="min-w-0">
             <div className="truncate text-13 font-medium">
               {member.display_name}

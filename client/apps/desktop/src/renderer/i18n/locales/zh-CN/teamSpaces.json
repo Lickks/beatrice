@@ -224,6 +224,29 @@
     "timezoneHint": "用于 Team 里的唤醒时间、用量按天统计，以及新建自动化和唤醒的默认时区。",
     "timezoneSystem": "跟随系统（{{city}}）",
     "saved": "已保存",
-    "failed": "保存失败，请重试。"
+    "failed": "保存失败，请重试。",
+    "identity": "名字和头像",
+    "identityHint": "团队空间里的人看到的就是这个，和「应用设置 → 通用」顶部的资料卡是同一份。",
+    "edit": "编辑"
+  },
+  "member": {
+    "breadcrumb": "成员",
+    "unavailable": "成员信息不可用",
+    "employees": "数字员工（{{count}}）",
+    "moreEmployees": "另有 {{count}} 个数字员工",
+    "detailLink": "详情 →",
+    "notFound": "未找到该成员",
+    "notFoundHint": "该成员可能已经离开团队空间。",
+    "work": {
+      "label": "他的任务",
+      "assigned": "已分配",
+      "assignedHint": "分配给这个成员的任务",
+      "created": "已创建",
+      "createdHint": "这个成员创建的任务",
+      "empty": {
+        "assigned": "没有已分配的任务",
+        "created": "没有已创建的任务"
+      }
+    }
   }
 }

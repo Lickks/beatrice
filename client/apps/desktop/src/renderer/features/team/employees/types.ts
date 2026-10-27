@@ -60,6 +60,7 @@ export interface SpaceMember {
   role: 'owner' | 'admin' | 'member';
   username: string;
   display_name: string;
+  avatar?: string;
   kind: 'human' | 'ai';
 }
 

@@ -238,12 +238,15 @@ export interface TeamMember {
   role: 'owner' | 'admin' | 'member';
   username: string;
   display_name: string;
+  /** 本人在「个人资料」里设的头像 data URL；空 / 旧版 Server 没有这个字段 = 显示首字母 */
+  avatar?: string;
 }
 
 export interface TeamEmployeeLite {
   id: string;
   name: string;
   avatar: string;
+  description?: string;
   owner_id: string;
   archived_at: string | null;
   can_invoke?: boolean;

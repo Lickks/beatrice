@@ -224,6 +224,29 @@
     "timezoneHint": "Team のウェイクアップ時刻と日別使用量、新しいオートパイロットとウェイクアップの既定タイムゾーンに使います。",
     "timezoneSystem": "システムに従う（{{city}}）",
     "saved": "保存済み",
-    "failed": "保存できませんでした。もう一度お試しください。"
+    "failed": "保存できませんでした。もう一度お試しください。",
+    "identity": "名前とアバター",
+    "identityHint": "チームスペースのメンバーに表示されます。「設定 → 一般」上部のプロフィールカードと同じものです。",
+    "edit": "編集"
+  },
+  "member": {
+    "breadcrumb": "メンバー",
+    "unavailable": "メンバー情報を表示できません",
+    "employees": "デジタル社員（{{count}}）",
+    "moreEmployees": "ほか {{count}} 人のデジタル社員",
+    "detailLink": "詳細 →",
+    "notFound": "メンバーが見つかりません",
+    "notFoundHint": "このメンバーはすでにチームスペースを離れた可能性があります。",
+    "work": {
+      "label": "担当の Issue",
+      "assigned": "割り当て済み",
+      "assignedHint": "このメンバーに割り当てられた Issue",
+      "created": "作成済み",
+      "createdHint": "このメンバーが作成した Issue",
+      "empty": {
+        "assigned": "割り当て済みの Issue はありません",
+        "created": "作成した Issue はありません"
+      }
+    }
   }
 }

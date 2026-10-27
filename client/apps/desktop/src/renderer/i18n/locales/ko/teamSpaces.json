@@ -224,6 +224,29 @@
     "timezoneHint": "Team의 웨이크업 시간과 일별 사용량, 새 오토파일럿과 웨이크업의 기본 시간대에 사용됩니다.",
     "timezoneSystem": "시스템 따름({{city}})",
     "saved": "저장됨",
-    "failed": "저장하지 못했습니다. 다시 시도하세요."
+    "failed": "저장하지 못했습니다. 다시 시도하세요.",
+    "identity": "이름과 아바타",
+    "identityHint": "팀 스페이스 사람들에게 보이는 정보입니다. 「설정 → 일반」 상단의 프로필 카드와 같습니다.",
+    "edit": "편집"
+  },
+  "member": {
+    "breadcrumb": "멤버",
+    "unavailable": "멤버 정보를 표시할 수 없습니다",
+    "employees": "디지털 직원({{count}})",
+    "moreEmployees": "디지털 직원 {{count}}명 더",
+    "detailLink": "자세히 →",
+    "notFound": "멤버를 찾을 수 없습니다",
+    "notFoundHint": "이 멤버는 이미 팀 스페이스를 떠났을 수 있습니다.",
+    "work": {
+      "label": "담당 Issue",
+      "assigned": "할당됨",
+      "assignedHint": "이 멤버에게 할당된 Issue",
+      "created": "생성함",
+      "createdHint": "이 멤버가 만든 Issue",
+      "empty": {
+        "assigned": "할당된 Issue가 없습니다",
+        "created": "만든 Issue가 없습니다"
+      }
+    }
   }
 }

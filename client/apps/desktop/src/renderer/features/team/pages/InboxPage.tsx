@@ -262,7 +262,7 @@ function InboxRow({
           : 'hover:bg-sidebar-item-hover',
       )}
     >
-      <ActorAvatar type={item.actor_type} name={item.actor_name} size="lg" />
+      <ActorAvatar type={item.actor_type} id={item.actor_id} name={item.actor_name} size="lg" hoverCard />
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
@@ -477,7 +477,7 @@ function FilterMenu({
                 onCheckedChange={() => setFilters({ ...filters, actors: toggle(filters.actors, key) })}
                 onSelect={(e) => e.preventDefault()}
               >
-                <ActorAvatar type={i.actor_type} name={i.actor_name} size="sm" className="mr-2" />
+                <ActorAvatar type={i.actor_type} id={i.actor_id} name={i.actor_name} size="sm" className="mr-2" />
                 <span className="flex-1 truncate">{i.actor_name || t('list.system')}</span>
                 <span className="ml-3 text-12 text-muted-foreground">{actorCount(key)}</span>
               </DropdownMenuCheckboxItem>

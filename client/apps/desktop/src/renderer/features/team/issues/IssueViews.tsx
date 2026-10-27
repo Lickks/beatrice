@@ -380,7 +380,9 @@ export function IssueRow({
         )}
         {card.assignee && !hideAssignee && (
           <span className="flex w-5 shrink-0 justify-end" title={assignee || undefined}>
-            {issue.assignee_type && <ActorAvatar name={assignee} type={issue.assignee_type} className="h-5 w-5 text-[11px]" />}
+            {issue.assignee_type && (
+              <ActorAvatar name={assignee} type={issue.assignee_type} id={issue.assignee_id} hoverCard className="h-5 w-5 text-[11px]" />
+            )}
           </span>
         )}
       </button>
@@ -1003,7 +1005,7 @@ function IssueCard({
   const catalog = useIssueCatalog();
   const card = display.card;
   const assignee = card.assignee && showAssignee && issue.assignee_type && issue.assignee_id
-    ? { type: issue.assignee_type, name: catalog.actorName(issue.assignee_type, issue.assignee_id) }
+    ? { type: issue.assignee_type, id: issue.assignee_id, name: catalog.actorName(issue.assignee_type, issue.assignee_id) }
     : null;
   const unassigned = card.assignee && showAssignee && !assignee;
   const preview = card.description && issue.description ? descriptionPreview(issue.description) : '';
@@ -1075,7 +1077,7 @@ function IssueCard({
             title={assignee.name}
             data-testid="card-assignee"
           >
-            <ActorAvatar name={assignee.name} type={assignee.type} className="h-5 w-5 text-[11px]" />
+            <ActorAvatar name={assignee.name} type={assignee.type} id={assignee.id} hoverCard className="h-5 w-5 text-[11px]" />
             <span className="min-w-[4em] flex-1 basis-0 truncate leading-5">{assignee.name}</span>
           </span>
         )}

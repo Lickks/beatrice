@@ -57,6 +57,7 @@
     "groups": {
       "pages": "Pages",
       "commands": "Commands",
+      "members": "Members",
       "spaces": "Team spaces",
       "projects": "Projects",
       "issues": "Issues",

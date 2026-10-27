@@ -612,7 +612,7 @@ function CommentCard({
             <ChevronRight className={cn('h-4 w-4 transition-transform', open && 'rotate-90')} />
           </button>
         )}
-        <ActorAvatar type={comment.author_type} id={comment.author_id} name={name} working={working} className="h-6 w-6 text-xs" />
+        <ActorAvatar type={comment.author_type} id={comment.author_id} name={name} working={working} hoverCard className="h-6 w-6 text-xs" />
         <span className="min-w-0 truncate text-sm font-medium text-[var(--text-primary)]">{name}</span>
         {kind === 'progress_update' && (
           <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1 text-[var(--text-secondary)]">{t('comment.progress')}</span>

@@ -1,7 +1,8 @@
 /**
  * Team 布局的命令面板（照 Multica search-trigger / search-command）：侧栏顶部的入口按钮 + Cmd/Ctrl-K 弹层。
- * 组的顺序：页面、命令、团队空间（切换）、项目、任务、已取消；空查询时只有「新建任务」和最近看过的任务。
- * 页面、命令、团队空间在本地匹配（显示名包含，或别名前缀命中）；项目和任务搜 `GET /team/v1/spaces/{id}/search?q=`。
+ * 组的顺序：页面、命令、成员、团队空间（切换）、项目、任务、已取消；空查询时只有「新建任务」和最近看过的任务。
+ * 页面、命令、成员、团队空间在本地匹配（显示名包含，或别名前缀命中；成员照 Multica matchesMember，选中进成员详情）；
+ * 项目和任务搜 `GET /team/v1/spaces/{id}/search?q=`。
  * ↑↓ 选择、回车执行、Esc 关闭。
  */
 import * as Dialog from '@radix-ui/react-dialog';
@@ -18,11 +19,13 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { qs, teamApi } from '../api';
+import { employeeApi, type SpaceMember } from '../employees/types';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import type { StatusCategory } from '../issues/types';
+import { MemberFace } from '../members/MemberBits';
 import { teamPath } from '../nav';
 import { NAV_ROW_CLASS, UnreadBadge } from '../NavBits';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
@@ -87,6 +90,25 @@ const PAGE_KEYWORDS: Record<string, string[]> = {
   settings: ['settings', 'config', 'preferences', '设置', '配置'],
 };
 const SPACE_KEYWORDS = ['switch', 'workspace', 'space', '切换', '团队空间'];
+/** 照 Multica：至少 3 个字母、是这几个词的前缀时列出全部成员（另加中文「成员」） */
+const ALL_MEMBERS_KEYWORDS = ['members', 'people', 'users', 'team'];
+const MEMBER_LIMIT = 10;
+
+/** 照 Multica matchesMember：名字或用户名（Multica 是邮箱）包含，3 个字母起也认角色前缀 */
+export function matchesMember(m: SpaceMember, q: string): boolean {
+  return (
+    (m.display_name || m.username).toLowerCase().includes(q) ||
+    m.username.toLowerCase().includes(q) ||
+    (q.length >= 3 && m.role.startsWith(q))
+  );
+}
+
+export function filterMembers(members: SpaceMember[], query: string): SpaceMember[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const all = (q.length >= 3 && ALL_MEMBERS_KEYWORDS.some((k) => k.startsWith(q))) || '成员'.startsWith(q);
+  return members.filter((m) => m.kind !== 'ai' && (all || matchesMember(m, q))).slice(0, MEMBER_LIMIT);
+}
 
 /** 照 Multica matchesRow：显示名任意位置包含，别名只认前缀。 */
 export function matchesRow(label: string, keywords: string[], q: string): boolean {
@@ -157,6 +179,7 @@ export function TeamSearch({
   const [results, setResults] = useState<{ query: string } & SearchResult>({ query: '', issues: [], projects: [] });
   const [active, setActive] = useState(0);
   const [creating, setCreating] = useState<'issue' | 'project' | null>(null);
+  const [members, setMembers] = useState<SpaceMember[]>([]);
 
   useTeamShortcut('team-search', () => setOpen((v) => !v));
   const searchKey = useAppShortcutDisplay('team-search');
@@ -176,6 +199,25 @@ export function TeamSearch({
       clearTimeout(timer);
     };
   }, [open, query, spaceId]);
+
+  // 成员在本地匹配：开始输入时取一次名册（空查询不问服务端）
+  const wantMembers = open && query.trim() !== '';
+  useEffect(() => {
+    if (!wantMembers) return;
+    let alive = true;
+    void (async () => {
+      let list: unknown = [];
+      try {
+        list = await employeeApi.members(spaceId);
+      } catch {
+        // 取不到就不列成员
+      }
+      if (alive) setMembers(Array.isArray(list) ? list : []);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [wantMembers, spaceId]);
 
   const close = (next: boolean) => {
     setOpen(next);
@@ -246,6 +288,11 @@ export function TeamSearch({
         .filter((p) => matchesRow(t(`nav.${p.label}`), PAGE_KEYWORDS[p.page] ?? [], q))
         .map((p) => ({ key: `page:${p.page}`, group: 'pages', label: t(`nav.${p.label}`), icon: <p.icon className={ICON} />, run: go(p.page) })),
       ...commands.filter((c) => matchesRow(c.label, c.keywords, q)).map((c) => ({ ...c, group: 'commands' })),
+      ...filterMembers(members, q).map((m) => ({
+        key: `member:${m.user_id}`, group: 'members', label: m.display_name || m.username,
+        icon: <MemberFace avatar={m.avatar} name={m.display_name || m.username} className="h-4 w-4 text-[9px]" />,
+        run: go(`members/${encodeURIComponent(m.user_id)}`),
+      })),
       ...spaces
         .filter((s) => s.id !== spaceId && (matchesRow(s.name, SPACE_KEYWORDS, q) || s.slug.toLowerCase().includes(q)))
         .map((s) => ({
@@ -258,7 +305,7 @@ export function TeamSearch({
       ...parts.cancelledProjects.map((p) => projectItem(p, 'cancelled', stale)),
       ...parts.cancelledIssues.map((i) => issueItem(i, 'cancelled', stale)),
     ];
-  }, [open, query, results, pages, spaces, unread, spaceId, pathname, theme, setTheme, navigate, t]);
+  }, [open, query, results, pages, members, spaces, unread, spaceId, pathname, theme, setTheme, navigate, t]);
 
   useEffect(() => setActive(0), [open, query, results]);
 

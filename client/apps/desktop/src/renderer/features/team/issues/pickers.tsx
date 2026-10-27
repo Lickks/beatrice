@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { AVATAR_ICONS, avatarFallback } from '../employees/EmployeeAvatar';
+import { MemberHoverCard, MemberLink } from '../members/MemberBits';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { useIssueCatalog } from './catalog';
@@ -198,29 +199,40 @@ export function useStatusLabel(): (status: TeamStatus | undefined, key?: string)
 }
 
 /**
- * 人 / 数字员工 / 小队的头像（整个 Team 统一用这一个，一眼分得开）：人是圆形首字；数字员工用员工页设的头像（预设图标或上传的图，
- * 没设时机器人图标），`working` 时右下角加绿点（正在这个任务上运行）；小队是人群图标。尺寸由 className 定（默认 16px）。
+ * 人 / 数字员工 / 小队的头像（整个 Team 统一用这一个，一眼分得开）：人是圆形，用本人在「个人资料」里设的头像，没设时首字；
+ * 数字员工用员工页设的头像（预设图标或上传的图，没设时机器人图标），`working` 时右下角加绿点（正在这个任务上运行）；
+ * 小队是人群图标。尺寸由 className 定（默认 16px）。
+ * 给了成员 id 时照 Multica 点头像进成员详情（在按钮、菜单项里时让给外层控件），`hoverCard` 再加悬停资料卡。
  */
 export function ActorAvatar({
   name,
   type,
   id,
   working,
+  hoverCard,
   className,
 }: {
   name: string;
   type?: string | null;
-  /** 数字员工 id（不给就按名字找头像） */
+  /** 成员 / 数字员工 id（不给就按名字找头像） */
   id?: string | null;
   working?: boolean;
+  /** 成员头像悬停弹资料卡（照 Multica enableHoverCard：评论作者、负责人、列表行、收件箱） */
+  hoverCard?: boolean;
   className?: string;
 }) {
   const catalog = useIssueCatalog();
-  const avatar = type === 'employee' ? catalog.employees.find((e) => (id ? e.id === id : e.name === name))?.avatar || '' : '';
+  const human = !type || type === 'member';
+  const avatar =
+    type === 'employee'
+      ? catalog.employees.find((e) => (id ? e.id === id : e.name === name))?.avatar || ''
+      : human
+        ? catalog.members?.find((m) => (id ? m.user_id === id : (m.display_name || m.username) === name))?.avatar || ''
+        : '';
   // 数字员工没设头像时和员工页同一个兜底（按名字取图标和底色），同一个员工到处长得一样
   const fallback = type === 'employee' && !avatar ? avatarFallback(name) : null;
   const Icon = fallback ? AVATAR_ICONS[fallback.icon] : avatar.startsWith('icon:') ? AVATAR_ICONS[avatar.slice(5)] : undefined;
-  return (
+  const face = (
     <span
       className={cn(
         'relative inline-flex h-4 w-4 shrink-0 items-center justify-center text-[10px] font-medium',
@@ -249,6 +261,9 @@ export function ActorAvatar({
       )}
     </span>
   );
+  if (!human || !id) return face;
+  const linked = <MemberLink userId={id}>{face}</MemberLink>;
+  return hoverCard ? <MemberHoverCard userId={id}>{linked}</MemberHoverCard> : linked;
 }
 
 // ---------------------------------------------------------------------------
@@ -425,7 +440,7 @@ export function AssigneePicker({
   if (allowNone) options.push({ value: 'none', label: t('assignee.none'), icon: <CircleUser className="h-4 w-4" /> });
   for (const m of byUse(catalog.members, (x) => `member:${x.user_id}`)) {
     const name = m.display_name || m.username;
-    options.push({ value: `member:${m.user_id}`, label: name, group: t('assignee.members'), icon: <ActorAvatar name={name} /> });
+    options.push({ value: `member:${m.user_id}`, label: name, group: t('assignee.members'), icon: <ActorAvatar name={name} id={m.user_id} /> });
   }
   for (const e of byUse(catalog.employees.filter((x) => !x.archived_at), (x) => `employee:${x.id}`)) {
     options.push({

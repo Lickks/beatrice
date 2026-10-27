@@ -68,7 +68,7 @@ function AssigneeField({
           className={className}
           icon={
             type ? (
-              <ActorAvatar name={catalog.actorName(type, id)} type={type} id={id} working={Boolean(id && working?.has(id))} />
+              <ActorAvatar name={catalog.actorName(type, id)} type={type} id={id} working={Boolean(id && working?.has(id))} hoverCard />
             ) : undefined
           }
           label={type ? catalog.actorName(type, id) : undefined}

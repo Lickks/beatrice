@@ -377,7 +377,7 @@ export function IssueTableView({
         const name = catalog.actorName(issue.creator_type, issue.creator_id);
         return (
           <span className="flex min-w-0 items-center gap-1.5">
-            <ActorAvatar name={name} type={issue.creator_type} />
+            <ActorAvatar name={name} type={issue.creator_type} id={issue.creator_id} />
             <span className="truncate">{name}</span>
           </span>
         );

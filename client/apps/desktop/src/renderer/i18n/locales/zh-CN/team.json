@@ -57,6 +57,7 @@
     "groups": {
       "pages": "页面",
       "commands": "命令",
+      "members": "成员",
       "spaces": "团队空间",
       "projects": "项目",
       "issues": "任务",
