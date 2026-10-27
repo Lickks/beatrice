@@ -10,9 +10,10 @@
  * 看板、列表按组分页：每组先取 50 条、滚到底加载更多，组的条数按服务端全量算；表格、泳道、甘特一次最多 500 条。
  * 显示配置见 issue-views/viewConfig.ts，存 localStorage；选中保存的视图时以视图的配置为准、改了可再保存。
  * 进任务详情再返回时滚回原来的位置（照 Multica list-view，按视图和显示方式分别记；看板各列自己的竖向滚动不记）。
+ * Shift+点击任务或在任务上按空格：右侧浮出任务预览（issues/peek，照 Multica side peek）；设置里选了「悬浮预览」时普通点击也是预览。
  */
 import { ChartGantt, ChevronDown, Filter, KanbanSquare, List, ListTodo, Plus, Rows3, Search, SearchX, Table2 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -64,6 +65,7 @@ import { useIssueCatalog } from './catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { IssueBoardView, IssueListView } from './IssueViews';
 import { ActorAvatar, type HandoffChoice, LabelDot, OptionsPicker, PRIORITIES, type PickerOption, useStatusLabel } from './pickers';
+import { IssuePeekHost, useIssuePeek, useIssuePeekClick } from './peek';
 import { useIssueWriter } from './runConfirm';
 import type { TeamIssue, TeamRun } from './types';
 import { type IssueFilters, type MyIssuesScope, useFailedRuns, useIssues, useWorkingRuns } from './useIssues';
@@ -326,6 +328,8 @@ export function IssuesView({
     hiddenStatuses: grouped && !statusFilter.length ? config.hidden_statuses : undefined,
   });
   const [body, setBody] = useState<HTMLDivElement | null>(null);
+  const peek = useIssuePeek();
+  const peekClick = useIssuePeekClick(peek);
   useScrollRestore(`issues:${viewKey}:${activeId ?? ''}:${config.mode}`, body, !loading);
   const workingRuns = useWorkingRuns(spaceId);
   const failedRuns = useFailedRuns(spaceId);
@@ -356,9 +360,9 @@ export function IssuesView({
   const setFilters = (f: ViewFilters) => setConfig((c) => ({ ...c, filters: f }));
   const setFilter = <K extends keyof ViewFilters>(key: K, value: ViewFilters[K]) =>
     setConfig((c) => ({ ...c, filters: { ...c.filters, [key]: value } }));
-  // 带上来处：任务详情面包屑前出「我的任务」可点回（地址里带着页签）
-  const open = (issue: TeamIssue) =>
-    navigate(teamPath(spaceId, `issues/${issue.id}`), { state: { from: location.pathname + location.search } });
+  // 带上来处：任务详情面包屑前出「我的任务」可点回（地址里带着页签）；该开预览时交给预览
+  const open = (issue: TeamIssue, e?: MouseEvent) =>
+    peekClick(issue.id, e) || navigate(teamPath(spaceId, `issues/${issue.id}`), { state: { from: location.pathname + location.search } });
   // 「运行失败」标签：打开那次运行的执行记录；弹窗加载不了（离线取不到分包）就进任务详情看执行日志
   const openRun = (run: TeamRun) =>
     void import('./detail/ExecutionLog').then(
@@ -719,6 +723,7 @@ export function IssuesView({
       />
       {error && <p className="px-4 py-1 text-xs text-[var(--error-fg)]">{error}</p>}
       {/* 有选中项时底部留出批量操作条的高度，最后一行不被它压住 */}
+      <IssuePeekHost peek={peek}>
       <div ref={setBody} className={cn('min-h-0 flex-1 overflow-auto', selected.size > 0 && 'pb-16')} data-testid="issues-body">
         {showEmpty ? (
           hasFilters ? (
@@ -752,6 +757,7 @@ export function IssuesView({
           renderView()
         )}
       </div>
+      </IssuePeekHost>
       {hiddenFooter && (
         <p className="flex shrink-0 items-center gap-1 border-t border-[var(--border-default)] px-4 py-1.5 text-xs text-[var(--text-secondary)]">
           {tv('hidden.count', {

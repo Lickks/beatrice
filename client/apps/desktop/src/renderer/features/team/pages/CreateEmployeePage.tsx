@@ -4,6 +4,7 @@
  * 名称重名（输入时比对，或服务端仍报重名）时名称框标红、按不了创建，服务端报重名还会滚回名称框并聚焦；
  * 底栏只放中文报错，服务端原文放在 title 里。
  * 一打开就随机定一个预设头像，表单里预览的就是建好后的头像。
+ * 首次引导的第 3 步（`?onboarding`）：顶上一条引导进度，建好后去任务页派第一条任务给它。
  */
 import { ArrowLeft, ChevronRight, FilePlus2, Sparkles } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
@@ -31,6 +32,7 @@ import {
 import { EMPTY_DRAFT, draftPayload, employeeApi, type EmployeeDraft, type Engine } from '../employees/types';
 import { sameName, useNameTaken, useSpaceMembers } from '../employees/useEmployees';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { ONBOARDING_PARAM, OnboardingStrip } from '../onboarding/OnboardingStrip';
 
 type Step = 'choose' | 'ai' | 'form';
 
@@ -52,7 +54,9 @@ export function CreateEmployeePage() {
   const fail = (e: unknown) => setError(employeeError(t, e));
 
   // 从小队详情的「新建数字员工」进来时带 ?squad=：建好直接入队并回到小队（照 Multica Create Agent）
-  const squadId = new URLSearchParams(useLocation().search).get('squad');
+  const search = new URLSearchParams(useLocation().search);
+  const squadId = search.get('squad');
+  const onboarding = search.has(ONBOARDING_PARAM);
   const back = () => navigate(teamPath(spaceId, squadId ? `squads/${squadId}` : 'employees'));
   const patch = (p: Partial<EmployeeDraft>) => setDraft((d) => ({ ...d, ...p }));
   const go = (next: Step) => {
@@ -95,6 +99,7 @@ export function CreateEmployeePage() {
         navigate(teamPath(spaceId, `squads/${squadId}`), { replace: true });
         return;
       }
+      if (onboarding) return navigate(teamPath(spaceId, `issues?${ONBOARDING_PARAM}&assignee=${encodeURIComponent(saved.id)}`), { replace: true });
       navigate(teamPath(spaceId, `employees/${saved.id}`), { replace: true });
     } catch (e) {
       setBusy(false);
@@ -120,6 +125,7 @@ export function CreateEmployeePage() {
       }
     >
       <div className="flex h-full flex-col">
+        {onboarding && <OnboardingStrip step="employee" onSkip={() => navigate(teamPath(spaceId, 'employees?new'), { replace: true })} />}
         <div className="min-h-0 flex-1 overflow-auto">
           {step === 'choose' && (
             <div className="mx-auto flex min-h-full max-w-3xl flex-col items-center justify-center px-6 py-10 pb-[12vh] text-center">

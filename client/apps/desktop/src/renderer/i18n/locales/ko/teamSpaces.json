@@ -249,5 +249,65 @@
         "created": "만든 Issue가 없습니다"
       }
     }
+  },
+  "onboarding": {
+    "label": "Team 첫 안내",
+    "progress": "{{total}}단계 중 {{n}}단계 · {{name}}",
+    "steps": {
+      "about": "내 소개",
+      "space": "팀 공간",
+      "employee": "디지털 직원",
+      "issue": "첫 이슈"
+    },
+    "hint": {
+      "employee": "만든 뒤 첫 이슈를 맡겨 보세요",
+      "issue": "담당자는 방금 만든 디지털 직원입니다. 할 일을 적어 주세요"
+    },
+    "skipGuide": "안내 건너뛰기",
+    "skipStep": "건너뛰기",
+    "back": "뒤로",
+    "continue": "계속",
+    "welcome": {
+      "eyebrow": "팀 모드",
+      "title": "나의 디지털 직원이 한 팀 공간에.",
+      "lede": "동료에게 일을 맡기듯 이슈를 맡기세요. 이슈를 맡아 상태를 바꾸고, 끝나면 댓글을 남깁니다. 1분이면 팀 공간과 첫 디지털 직원을 만들 수 있습니다.",
+      "start": "시작하기",
+      "skip": "건너뛰고 개인 모드로"
+    },
+    "about": {
+      "title": "자신을 간단히 소개해 주세요.",
+      "hint": "건너뛸 수 있습니다. 답변은 '설정 → 프로필 → 내 소개'에 저장되고, 내가 소유한 디지털 직원이 작업할 때 참고합니다. 언제든 바꿀 수 있습니다.",
+      "roleQuestion": "어느 쪽에 가장 가깝나요?",
+      "useCaseQuestion": "팀 모드로 무엇을 할 계획인가요?"
+    },
+    "role": {
+      "engineer": "엔지니어 / 개발자",
+      "product": "프로덕트 매니저",
+      "designer": "디자이너",
+      "founder": "창업자 / 임원",
+      "marketing": "마케팅 / 그로스",
+      "writer": "글쓰기 / 콘텐츠",
+      "research": "연구원 / 분석가",
+      "ops": "운영 / 프로젝트 관리",
+      "student": "학생 / 개인 사용"
+    },
+    "useCase": {
+      "ship_code": "디지털 직원에게 코드 작성 맡기기",
+      "manage_team": "팀 이슈 관리",
+      "personal_tasks": "내 이슈 관리",
+      "plan_research": "계획, 브레인스토밍, 조사",
+      "write_publish": "글쓰기, 편집, 발행",
+      "automate_ops": "일상 운영 자동화",
+      "evaluate": "그냥 둘러보기"
+    },
+    "profileRole": "내 역할: {{role}}.",
+    "profileUseCases": "팀 모드로 할 일: {{items}}.",
+    "profileBoth": "내 역할: {{role}}. 팀 모드로 할 일: {{items}}.",
+    "listSeparator": ", ",
+    "space": {
+      "title": "팀 공간을 만드세요.",
+      "lede": "팀 공간은 이슈, 디지털 직원, 프로젝트가 있는 곳입니다. 멤버 추가나 다른 팀 공간 만들기는 나중에 할 수 있습니다.",
+      "create": "새 팀 공간"
+    }
   }
 }

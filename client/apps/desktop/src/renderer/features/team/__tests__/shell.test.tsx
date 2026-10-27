@@ -418,6 +418,17 @@ describe('TeamLayout', () => {
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/cc-agent'));
   });
 
+  it('opens the first-run guide instead when no space is left and I never went through it', async () => {
+    respond({
+      '/team/v1/spaces': [],
+      '/team/v1/inbox/unread-summary': {},
+      '/team/v1/spaces/s1/pins': [],
+      '/team/v1/me': { id: 'u1', username: 'u1', display_name: 'u1', onboarded_at: null },
+    });
+    renderAt('/team/s1/inbox');
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team-onboarding'));
+  });
+
   it('stays put when the space list cannot be fetched', async () => {
     respond({});
     renderAt('/team/s1/inbox');

@@ -521,5 +521,16 @@
       "after_run": "Start after this turn",
       "hint": "Only sets the default; you can still change it for each comment before sending."
     }
+  },
+  "peek": {
+    "panel": "Issue のプレビュー",
+    "previous": "前の Issue",
+    "next": "次の Issue",
+    "openFullPage": "全画面で開く",
+    "close": "プレビューを閉じる",
+    "openMode": "カードや行をクリックしたときに開く",
+    "openModeHint": "Shift を押しながらクリックするともう一方で開きます。Issue の上でスペースキーを押してもプレビューできます。",
+    "page": "詳細ページ",
+    "peek": "サイドプレビュー"
   }
 }

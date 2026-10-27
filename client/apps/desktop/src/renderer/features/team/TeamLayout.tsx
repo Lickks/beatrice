@@ -54,8 +54,9 @@ import { ModeSwitcher } from './ModeSwitcher';
 import { saveRoute, teamMode } from './modeStore';
 import { teamPath, useTeamSpaceId } from './nav';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
+import { needsOnboarding, ONBOARDING_PATH } from './onboarding/OnboardingStrip';
 import { NewIssueDialog, TeamSearch } from './search/TeamSearch';
-import { useTeamMe } from './useTeamMe';
+import { loadTeamMe, useTeamMe } from './useTeamMe';
 import { useTeamGlobalShortcuts, useTeamShortcut } from './useTeamShortcut';
 import { useTeamSpaces } from './useTeamSpaces';
 import { useNarrowWindow } from './useNarrowWindow';
@@ -282,7 +283,7 @@ export function TeamLayout() {
   const { t } = useTranslation('team');
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
-  const { dataOwnerId } = useAuth();
+  const { dataOwnerId, user } = useAuth();
   const spaceId = useTeamSpaceId();
   const spaces = useTeamSpaces();
   const { pins, reorder: reorderPins } = useTeamPins(spaceId);
@@ -308,12 +309,17 @@ export function TeamLayout() {
   // 记住在这个团队空间里看到哪了，切走再切回、重开桌面都回到这里
   useEffect(() => saveRoute(dataOwnerId, teamMode(spaceId), `${pathname}${search}`), [dataOwnerId, spaceId, pathname, search]);
 
-  // 已不在这个团队空间（被移出 / 空间删除）就回 Solo；取列表失败时不动。
+  // 已不在这个团队空间（被移出 / 空间删除）就回 Solo；一个空间都不剩、又没走过首次引导的进引导。取列表失败时不动。
   useEffect(() => {
-    if (spaces.loaded && !spaces.spaces.some((s) => s.id === spaceId)) {
-      navigate('/cc-agent', { replace: true });
-    }
-  }, [navigate, spaceId, spaces.loaded, spaces.spaces]);
+    if (!spaces.loaded || spaces.spaces.some((s) => s.id === spaceId)) return;
+    let alive = true;
+    void loadTeamMe(user?.id ?? '', true).then(
+      (me) => alive && navigate(needsOnboarding(me, spaces.spaces.length) ? ONBOARDING_PATH : '/cc-agent', { replace: true }),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [navigate, spaceId, spaces.loaded, spaces.spaces, user?.id]);
 
   const navRows = (items: NavItem[]) =>
     items.map((item) => (

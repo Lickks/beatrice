@@ -47,7 +47,8 @@
       "connections": "連線"
     },
     "resizeAside": "拖曳調整右欄寬度，按兩下還原",
-    "comments": "評論"
+    "comments": "評論",
+    "preferences": "偏好設定"
   },
   "search": {
     "trigger": "搜尋",

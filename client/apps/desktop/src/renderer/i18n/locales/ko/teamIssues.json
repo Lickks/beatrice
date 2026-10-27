@@ -521,5 +521,16 @@
       "after_run": "Start after this turn",
       "hint": "Only sets the default; you can still change it for each comment before sending."
     }
+  },
+  "peek": {
+    "panel": "이슈 미리보기",
+    "previous": "이전 이슈",
+    "next": "다음 이슈",
+    "openFullPage": "전체 페이지로 열기",
+    "close": "미리보기 닫기",
+    "openMode": "카드나 행을 클릭하면 열기",
+    "openModeHint": "Shift를 누른 채 클릭하면 다른 방식으로 엽니다. 이슈 위에서 스페이스를 눌러도 미리볼 수 있습니다.",
+    "page": "상세 페이지",
+    "peek": "사이드 미리보기"
   }
 }

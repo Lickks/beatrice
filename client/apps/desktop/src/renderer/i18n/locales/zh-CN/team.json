@@ -47,7 +47,8 @@
       "connections": "连接"
     },
     "resizeAside": "拖动调整右栏宽度，双击还原",
-    "comments": "评论"
+    "comments": "评论",
+    "preferences": "偏好设置"
   },
   "search": {
     "trigger": "搜索",

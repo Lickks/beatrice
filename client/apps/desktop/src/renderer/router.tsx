@@ -25,7 +25,7 @@ import { MakerExperimentalView } from '@/features/maker-experimental/MakerExperi
 import { SchedulerPage } from '@/features/scheduler';
 import { GhostPluginPage } from '@/features/plugin/GhostPluginPage';
 import { AwbClaudePluginPage } from '@/features/plugin/AwbClaudePluginPage';
-import { ModeIndexRedirect, teamRoute } from '@/features/team/routes';
+import { ModeIndexRedirect, teamOnboardingRoute, teamRoute } from '@/features/team/routes';
 import { isAwbProductModeEnabled } from '../shared/awbProductMode';
 
 /**
@@ -40,7 +40,8 @@ import { isAwbProductModeEnabled } from '../shared/awbProductMode';
  *         ├── MainLayout            → Solo 主功能区
  *         │    ├── /cc-agent/...    → CCAgentFeatureLayout
  *         │    └── /settings        → SettingsView（两种模式共用的全局设置）
- *         └── TeamLayout            → Team 模式 /team/:spaceId/...（features/team/routes.tsx）
+ *         ├── TeamLayout            → Team 模式 /team/:spaceId/...（features/team/routes.tsx）
+ *         └── /team-onboarding      → Team 首次引导（还没有团队空间时，整页）
  *
  * LocalDbGate 下沉在路由层：AuthProvider 在 RouterProvider 之外无法 useNavigate。
  */
@@ -169,6 +170,7 @@ export const router = createHashRouter([
             ],
           },
           teamRoute,
+          teamOnboardingRoute,
         ],
       },
     ],

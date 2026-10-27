@@ -249,5 +249,65 @@
         "created": "作成した Issue はありません"
       }
     }
+  },
+  "onboarding": {
+    "label": "Team の初回ガイド",
+    "progress": "ステップ {{n}}/{{total}} · {{name}}",
+    "steps": {
+      "about": "自己紹介",
+      "space": "チームスペース",
+      "employee": "デジタル社員",
+      "issue": "最初の Issue"
+    },
+    "hint": {
+      "employee": "作成したら最初の Issue を任せましょう",
+      "issue": "担当者は作成したデジタル社員です。やってほしいことを書いてください"
+    },
+    "skipGuide": "ガイドをスキップ",
+    "skipStep": "スキップ",
+    "back": "戻る",
+    "continue": "続ける",
+    "welcome": {
+      "eyebrow": "チームモード",
+      "title": "あなたのデジタル社員が、同じチームスペースに。",
+      "lede": "同僚に仕事を頼むように Issue を任せましょう。引き受けてステータスを更新し、終わったらコメントを残します。チームスペースと最初のデジタル社員を 1 分で用意できます。",
+      "start": "始める",
+      "skip": "スキップして個人モードに戻る"
+    },
+    "about": {
+      "title": "あなたについて教えてください。",
+      "hint": "スキップできます。回答は「設定 → プロフィール → 自己紹介」に保存され、あなたが所有するデジタル社員が作業時に参照します。後からいつでも変更できます。",
+      "roleQuestion": "最も近いものはどれですか？",
+      "useCaseQuestion": "チームモードで何をしますか？"
+    },
+    "role": {
+      "engineer": "エンジニア / 開発者",
+      "product": "プロダクトマネージャー",
+      "designer": "デザイナー",
+      "founder": "創業者 / 経営者",
+      "marketing": "マーケティング / グロース",
+      "writer": "執筆 / コンテンツ",
+      "research": "研究者 / アナリスト",
+      "ops": "運用 / プロジェクト管理",
+      "student": "学生 / 個人利用"
+    },
+    "useCase": {
+      "ship_code": "デジタル社員にコードを書いてもらう",
+      "manage_team": "チームの Issue を管理する",
+      "personal_tasks": "自分の Issue を管理する",
+      "plan_research": "計画、ブレスト、調査",
+      "write_publish": "執筆、編集、公開",
+      "automate_ops": "日常業務の自動化",
+      "evaluate": "とりあえず見てみる"
+    },
+    "profileRole": "私の役割：{{role}}。",
+    "profileUseCases": "チームモードでやりたいこと：{{items}}。",
+    "profileBoth": "私の役割：{{role}}。チームモードでやりたいこと：{{items}}。",
+    "listSeparator": "、",
+    "space": {
+      "title": "チームスペースを作成しましょう。",
+      "lede": "チームスペースは Issue、デジタル社員、プロジェクトが置かれる場所です。メンバーの追加や別のチームスペースの作成は後からできます。",
+      "create": "新しいチームスペース"
+    }
   }
 }

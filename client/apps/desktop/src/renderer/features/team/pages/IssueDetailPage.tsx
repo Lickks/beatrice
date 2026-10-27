@@ -15,6 +15,8 @@
  * - 从评论创建的子任务：标题下一行来源条（issues/detail/SourceContext），点开看来源快照
  * - 定位评论：收件箱传 `highlightCommentId`，地址带 `?comment=<id>`（来源快照「跳转到来源评论」），时间线加载好后滚过去高亮
  *   （issues/detail/commentFocus），这时不滚回上次的位置；评论菜单「从这条评论创建子任务」打开带来源预览的新建对话框
+ * - `IssueDetailBody` 的 `peek` 版是任务列表里的侧边预览（issues/peek）：照 Multica variant="peek"，没有属性栏（标题下一排属性代替）、
+ *   小地图、滚动恢复和「问员工」，置顶 / 删除只在「…」里，头部左边是预览的上下切换、右边是「打开完整页面」和关闭
  */
 import { ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -107,21 +109,30 @@ function useWidths() {
   return { ref: setBox, ...widths };
 }
 
-function DetailBody({
+/** 侧边预览里用：`leading` 放在面包屑前（上一条 / 下一条），`trailing` 放在头部最右（打开完整页面、关闭），删掉任务后调 `onDeleted` */
+export interface IssuePeekChrome {
+  leading: ReactNode;
+  trailing: ReactNode;
+  onDeleted: () => void;
+}
+
+export function IssueDetailBody({
   issueId,
   extraActions,
   back,
   highlightCommentId,
+  peek,
 }: {
   issueId: string;
   extraActions?: ReactNode;
   back?: BackLink;
   highlightCommentId?: string;
+  peek?: IssuePeekChrome;
 }) {
   const { t, i18n } = useTranslation('teamIssues');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
-  const backLink = useBackLink(back);
+  const backLink = useBackLink(peek ? undefined : back);
   const catalog = useIssueCatalog();
   const dialog = useOptionalConfirmDialog();
   const write = useIssueWriter();
@@ -150,8 +161,8 @@ function DetailBody({
   const [params] = useSearchParams();
   const focusTarget = highlightCommentId ?? params.get('comment');
   const highlighted = useCommentLanding(focusTarget, Boolean(issue) && detail.timelineLoaded);
-  // 要定位评论时不滚回上次的位置（照 Multica：新的定位优先）
-  useScrollRestore(`issue:${issueId}`, scroller, Boolean(issue) && detail.timelineLoaded, Boolean(focusTarget));
+  // 要定位评论时不滚回上次的位置（照 Multica：新的定位优先）；预览总从顶上开始（照 Multica：一瞥，不是要回来的地方），也不给完整页留位置
+  useScrollRestore(`issue:${issueId}`, peek ? null : scroller, Boolean(issue) && detail.timelineLoaded, Boolean(focusTarget));
   /** 正在从这条评论创建子任务 */
   const [subIssueFrom, setSubIssueFrom] = useState<string | null>(null);
   const createdToast = useIssueCreatedToast(spaceId);
@@ -243,11 +254,13 @@ function DetailBody({
   const working = detail.runs.filter((r) => r.status === 'running');
   const queued = detail.runs.filter((r) => isActiveRun(r) && r.status !== 'running');
   const date = (iso: string) => new Date(iso).toLocaleString(i18n.language);
-  const { docked: chatDocked, dockMaxWidth, tight } = issueChatLayout(widths.box, widths.page);
+  const { docked: chatDocked, dockMaxWidth, tight: narrowHeader } = issueChatLayout(widths.box, widths.page);
+  const tight = narrowHeader || Boolean(peek);
   const category = catalog.status(issue.status)?.category ?? issue.status_category;
 
   const breadcrumb = (
     <span className="flex min-w-0 items-center gap-1">
+      {peek?.leading}
       {backLink && (
         <>
           <button
@@ -312,17 +325,6 @@ function DetailBody({
         onChange={changeProps}
         onEditUnblock={() => setBlocking({ patch: {} })}
       />
-      <UnblockDialog
-        issue={issue}
-        open={blocking !== null}
-        onOpenChange={(open) => !open && setBlocking(null)}
-        onConfirm={(unblock) => {
-          const { patch, handoff } = blocking ?? { patch: {} };
-          // 只改等谁：跳过 / 清空都发 unblock: null；改成受阻时跳过就只改状态
-          const next = unblock || !('status' in patch) ? { ...patch, unblock } : patch;
-          void change(next, handoff);
-        }}
-      />
       <QuickActionsSection spaceId={spaceId} issueId={issue.id} />
       <WakeupsSection
         issueId={issue.id}
@@ -351,7 +353,8 @@ function DetailBody({
   const page = (
     <TeamPage
       title={breadcrumb}
-      aside={aside}
+      aside={peek ? undefined : aside}
+      embedded={Boolean(peek)}
       // 对话开着时属性栏收进「属性」按钮（点了浮出来），任务详情 + 对话两栏
       asideMinPage={chatOpen ? Number.POSITIVE_INFINITY : undefined}
       // 对话停靠在右边时窗口按钮在对话栏头上，任务头部不用让位，工具栏多出 144px
@@ -361,12 +364,13 @@ function DetailBody({
       overlay={
         <>
           <IssueFindBar find={find} />
-          <ThreadMinimap threads={threads} scroller={scroller} />
+          {!peek && <ThreadMinimap threads={threads} scroller={scroller} />}
         </>
       }
       actions={
         <>
-          {/* Ctrl/⌘J（team-toggle-chat）点的就是它 */}
+          {/* Ctrl/⌘J（team-toggle-chat）点的就是它；预览里放不下对话，不出 */}
+          {!peek && (
           <button
             type="button"
             data-team-ask-employee
@@ -381,6 +385,7 @@ function DetailBody({
             <MessageCircle size={14} strokeWidth={1.8} />
             {t('detail.askEmployee')}
           </button>
+          )}
           <WakeupHeaderChip
             issueId={issue.id}
             onOpen={() => document.getElementById(WAKEUPS_SECTION_ID)?.scrollIntoView({ block: 'nearest' })}
@@ -411,7 +416,7 @@ function DetailBody({
           {/* 和列表行右键同一份菜单（照 Multica）；窄了置顶 / 删除只在这里面 */}
           <IssueActionsMenu
             issue={issue}
-            onDeleted={() => navigate(teamPath(spaceId, 'issues'))}
+            onDeleted={() => (peek ? peek.onDeleted() : navigate(teamPath(spaceId, 'issues')))}
             trigger={
               <button
                 type="button"
@@ -424,6 +429,7 @@ function DetailBody({
             }
           />
           {extraActions}
+          {peek?.trailing}
         </>
       }
     >
@@ -478,9 +484,13 @@ function DetailBody({
                 onKeepLocal={() => void saveTitle(titleConflict, issue.title)}
               />
             )}
-            <WhenAsideHidden>
-              <PropertyStrip issue={issue} runs={detail.runs} onChange={changeProps} onRunsChanged={detail.loadRuns} />
-            </WhenAsideHidden>
+            {peek ? (
+              <PropertyStrip issue={issue} runs={detail.runs} onChange={changeProps} onRunsChanged={detail.loadRuns} full />
+            ) : (
+              <WhenAsideHidden>
+                <PropertyStrip issue={issue} runs={detail.runs} onChange={changeProps} onRunsChanged={detail.loadRuns} />
+              </WhenAsideHidden>
+            )}
             {issue.source_context && <SourceContextBadge context={issue.source_context} parent={parent} />}
             <BlockedOnLine issue={issue} />
             <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
@@ -523,6 +533,17 @@ function DetailBody({
           </div>
         </div>
       </FindQueryProvider>
+      <UnblockDialog
+        issue={issue}
+        open={blocking !== null}
+        onOpenChange={(open) => !open && setBlocking(null)}
+        onConfirm={(unblock) => {
+          const { patch, handoff } = blocking ?? { patch: {} };
+          // 只改等谁：跳过 / 清空都发 unblock: null；改成受阻时跳过就只改状态
+          const next = unblock || !('status' in patch) ? { ...patch, unblock } : patch;
+          void change(next, handoff);
+        }}
+      />
     </TeamPage>
   );
   // 一直包一层，开关「问员工」时任务页不重挂（滚动位置、正在编辑的描述都留着）；第一个子元素必须是任务页（量宽度用）
@@ -554,7 +575,7 @@ export function IssueDetailPage({
   const { issueId = '' } = useParams<{ issueId: string }>();
   return (
     <IssueCatalogProvider spaceId={spaceId}>
-      <DetailBody key={issueId} issueId={issueId} extraActions={extraActions} back={back} highlightCommentId={highlightCommentId} />
+      <IssueDetailBody key={issueId} issueId={issueId} extraActions={extraActions} back={back} highlightCommentId={highlightCommentId} />
     </IssueCatalogProvider>
   );
 }

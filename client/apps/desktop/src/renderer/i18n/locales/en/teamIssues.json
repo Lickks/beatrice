@@ -522,5 +522,16 @@
       "after_run": "Start after this turn",
       "hint": "Only sets the default; you can still change it for each comment before sending."
     }
+  },
+  "peek": {
+    "panel": "Issue preview",
+    "previous": "Previous issue",
+    "next": "Next issue",
+    "openFullPage": "Open full page",
+    "close": "Close preview",
+    "openMode": "Clicking a card or row opens",
+    "openModeHint": "Shift-click opens the other one. Press Space over an issue to preview it.",
+    "page": "Full page",
+    "peek": "Side peek"
   }
 }

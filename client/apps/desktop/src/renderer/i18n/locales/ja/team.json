@@ -47,7 +47,8 @@
       "connections": "Connections"
     },
     "resizeAside": "ドラッグでサイドパネルの幅を変更、ダブルクリックで元に戻す",
-    "comments": "Comments"
+    "comments": "Comments",
+    "preferences": "環境設定"
   },
   "search": {
     "trigger": "Search",

@@ -3,8 +3,9 @@
 - ``GET    /team/v1/issues/{id}/duplicates``             → ``{duplicate_of, duplicates}``（照 Multica ListIssueDuplicates）
 - ``GET    /team/v1/issues/{id}/deliverables``           → ``{files:[{key, latest, versions}], branches:[...]}``
 - ``GET    /team/v1/spaces/{id}/search?q=&limit=``       → ``{issues, projects}``（见 :func:`search`）
-- ``GET    /team/v1/me``                                 → ``{id, username, display_name, profile_description, timezone}``
+- ``GET    /team/v1/me``                                 → ``{id, username, display_name, profile_description, timezone, onboarded_at}``
 - ``PATCH  /team/v1/me``                                 ← ``{profile_description?, timezone?}``（个人资料，照 Multica PATCH /api/me）
+- ``POST   /team/v1/me/onboarding/complete``             → 同 GET /me（走完 / 跳过首次引导，照 Multica POST /api/me/onboarding/complete，可重入；建团队空间也会记上）
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from awb_cp.team.issues import (
     load_issue_for_user,
     status_map,
 )
+from awb_cp.team.spaces import mark_onboarded
 from awb_cp.team.statuses import CATEGORY_CLOSED, CATEGORY_DONE, CATEGORY_STARTED, CATEGORY_UNSTARTED
 
 SEARCH_LIMIT = 20
@@ -213,25 +215,38 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         return {"id": user["id"], "username": user["username"],
                 "display_name": user.get("display_name") or user["username"],
                 "profile_description": profile.profile_description if profile else "",
-                "timezone": profile.timezone if profile else ""}
+                "timezone": profile.timezone if profile else "",
+                "onboarded_at": profile.onboarded_at if profile else None}
 
     @router.get("/v1/me")
     def me(user: dict = Depends(current_user)):
         with ctx.session() as session:
             return ok(me_view(session, user))
 
+    def own_profile(session: Session, user: dict) -> tm.TeamUserProfile:
+        profile = session.get(tm.TeamUserProfile, user["id"])
+        if profile is None:
+            profile = tm.TeamUserProfile(user_id=user["id"], profile_description="", timezone="")
+            session.add(profile)
+        return profile
+
     @router.patch("/v1/me")
     def update_me(body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
         """照 Multica PATCH /api/me：只改传来的键；timezone 传空串 = 跟随系统。"""
         patch = validate_profile(body)
         with ctx.session() as session:
-            profile = session.get(tm.TeamUserProfile, user["id"])
-            if profile is None:
-                profile = tm.TeamUserProfile(user_id=user["id"], profile_description="", timezone="")
-                session.add(profile)
+            profile = own_profile(session, user)
             for key, value in patch.items():
                 setattr(profile, key, value)
             profile.updated_at = iso()
+            session.flush()
+            return ok(me_view(session, user))
+
+    @router.post("/v1/me/onboarding/complete")
+    def complete_onboarding(user: dict = Depends(current_user)):
+        """照 Multica MarkOnboardingComplete：记下第一次走完 / 跳过引导的时间，再调不改（建团队空间时也会记，见 spaces.mark_onboarded）。"""
+        with ctx.session() as session:
+            mark_onboarded(session, user["id"], iso())
             session.flush()
             return ok(me_view(session, user))
 

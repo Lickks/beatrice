@@ -9,6 +9,8 @@ import { RouteErrorFallback } from '@/components/error/RouteErrorFallback';
 import { useAuth } from '@/contexts/AuthContext';
 
 import { loadMode, modeHomePath, resolveModePath } from './modeStore';
+import { ONBOARDING_PATH } from './onboarding/OnboardingStrip';
+import { TeamOnboarding } from './onboarding/TeamOnboarding';
 import { AutopilotDetailPage } from './pages/AutopilotDetailPage';
 import { AutopilotsPage } from './pages/AutopilotsPage';
 import { ChatPage } from './pages/ChatPage';
@@ -66,6 +68,13 @@ export const teamRoute: RouteObject = {
       ],
     },
   ],
+};
+
+/** Team 首次引导（还没有团队空间、不挂 TeamLayout）：`#/team-onboarding` */
+export const teamOnboardingRoute: RouteObject = {
+  path: ONBOARDING_PATH.slice(1),
+  element: <TeamOnboarding />,
+  errorElement: <RouteErrorFallback />,
 };
 
 /** `/`：回到上次所在的模式（打开桌面、退出全局设置都走这里）；团队空间回到上次看的页面。 */

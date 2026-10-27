@@ -1,0 +1,338 @@
+/**
+ * 任务侧边预览（照 Multica issue-peek + peek-context）：在任务列表 / 看板 / 表格 / 泳道 / 甘特（任务页、我的任务、项目详情、
+ * 数字员工「工作」页签共用的 IssuesView）里，Shift+点击任务、或鼠标停在任务上按空格，任务详情浮在视图右侧，不离开当前视图就能改属性、写评论。
+ * - 「打开任务方式」偏好（设置 → 个人 → 偏好设置，存本机）：详情页 / 悬浮预览。普通点击打开选中的那种，Shift+点击打开另一种
+ * - Esc 关；J / K 或 ↑ / ↓ 换到视图里上一条 / 下一条，H / L 或 ← / → 换到看板左右列同一行；最近一次点在面板里时方向键留给面板滚动
+ * - 视图顺序直接按页面上的任务元素（`data-issue-id`）排：看板每列（`data-peek-column`）一列，其他视图整页一列。
+ *   Multica 由每个视图把顺序发布给宿主，这里读 DOM，显示的是什么顺序就是什么顺序
+ * - 预览里照 Multica：属性栏换成标题下一排属性（状态、优先级、负责人、项目、日期、标签），不出讨论小地图、不恢复滚动位置；查找（Ctrl/⌘+F）照常
+ *
+ *   const peek = useIssuePeek();
+ *   const peekClick = useIssuePeekClick(peek);  // 行的 onClick(e) 里先问它，返回 true 就是它处理了
+ *   <IssuePeekHost peek={peek}>{视图}</IssuePeekHost>
+ */
+import { ChevronDown, ChevronUp, Maximize2, X } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useLocation, useNavigate } from 'react-router-dom';
+
+import { teamPath, useTeamSpaceId } from '../nav';
+import { shortcutBlocked } from '../useTeamShortcut';
+
+// 任务详情连带执行记录（Solo 的消息组件），开预览时才加载
+const IssueDetailBody = lazy(() => import('../pages/IssueDetailPage').then((m) => ({ default: m.IssueDetailBody })));
+
+export type IssueOpenMode = 'page' | 'peek';
+
+// 照 Multica issue-opening-store：这台电脑上的个人习惯，所有团队空间共用；没选过就是详情页（老用户不变）
+const OPEN_MODE_KEY = 'team.issueOpenMode';
+const openModeListeners = new Set<() => void>();
+
+function readOpenMode(): IssueOpenMode {
+  try {
+    return localStorage.getItem(OPEN_MODE_KEY) === 'peek' ? 'peek' : 'page';
+  } catch {
+    return 'page';
+  }
+}
+
+export function setIssueOpenMode(mode: IssueOpenMode): void {
+  try {
+    localStorage.setItem(OPEN_MODE_KEY, mode);
+  } catch {
+    /* 存不了就只在本次生效 */
+  }
+  openModeListeners.forEach((fn) => fn());
+}
+
+export function useIssueOpenMode(): IssueOpenMode {
+  return useSyncExternalStore((fn) => {
+    openModeListeners.add(fn);
+    return () => openModeListeners.delete(fn);
+  }, readOpenMode);
+}
+
+/** 照 Multica resolveIssueClick：普通点击打开偏好的那种，Shift+点击另一种；Ctrl/⌘/Alt、非左键不管（null） */
+export function resolveIssueClick(
+  e: Pick<MouseEvent, 'button' | 'shiftKey' | 'metaKey' | 'ctrlKey' | 'altKey'>,
+  mode: IssueOpenMode,
+): IssueOpenMode | null {
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey) return null;
+  if (!e.shiftKey) return mode;
+  return mode === 'peek' ? 'page' : 'peek';
+}
+
+/** 页面上代表一条任务的元素；预览面板里的（子任务行）不算 */
+const TARGET = '[data-issue-id]';
+const PANEL = '[data-issue-peek]';
+
+function targetsIn(root: Element): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(TARGET)].filter((el) => !el.closest(PANEL));
+}
+
+function idsIn(root: Element): string[] {
+  return [...new Set(targetsIn(root).map((el) => el.dataset.issueId!))];
+}
+
+export interface PeekPosition {
+  index: number;
+  total: number;
+  prevId: string | null;
+  nextId: string | null;
+  leftId: string | null;
+  rightId: string | null;
+}
+
+/** 照 Multica locateInColumns：任务在第几列第几个，上下左右各是哪条（左右取最近的非空列、同一行，行数不够取最后一条） */
+export function locateInColumns(columns: readonly (readonly string[])[], id: string | null): PeekPosition | null {
+  if (!id) return null;
+  for (let c = 0; c < columns.length; c++) {
+    const column = columns[c];
+    const i = column.indexOf(id);
+    if (i === -1) continue;
+    const across = (step: 1 | -1) => {
+      for (let n = c + step; n >= 0 && n < columns.length; n += step) {
+        if (columns[n].length) return columns[n][Math.min(i, columns[n].length - 1)];
+      }
+      return null;
+    };
+    return {
+      index: i + 1,
+      total: column.length,
+      prevId: column[i - 1] ?? null,
+      nextId: column[i + 1] ?? null,
+      leftId: across(-1),
+      rightId: across(1),
+    };
+  }
+  return null;
+}
+
+/** 视图当前的顺序：有看板列按列，否则整页一列 */
+function columnsOf(host: Element): string[][] {
+  const cols = [...host.querySelectorAll('[data-peek-column]')].filter((el) => !el.closest(PANEL));
+  return cols.length ? cols.map(idsIn) : [idsIn(host)];
+}
+
+export interface IssuePeek {
+  peekId: string | null;
+  open: (id: string) => void;
+  toggle: (id: string) => void;
+  close: () => void;
+}
+
+/** 预览状态（一次一条）：放在视图的宿主组件里，交给 useIssuePeekClick 和 IssuePeekHost */
+export function useIssuePeek(): IssuePeek {
+  const [peekId, setPeekId] = useState<string | null>(null);
+  const actions = useMemo(
+    () => ({
+      open: setPeekId,
+      toggle: (id: string) => setPeekId((cur) => (cur === id ? null : id)),
+      close: () => setPeekId(null),
+    }),
+    [],
+  );
+  return useMemo(() => ({ peekId, ...actions }), [peekId, actions]);
+}
+
+/**
+ * 行 / 卡片的点击先交给它：该开预览就开（Shift+点击是显式的预览手势，再点一次关掉，和空格一样），
+ * 偏好是预览时 Shift+点击进详情页；返回 true 表示处理了，调用方别再进详情页。
+ */
+export function useIssuePeekClick(peek: IssuePeek): (id: string, e?: MouseEvent) => boolean {
+  const mode = useIssueOpenMode();
+  const navigate = useNavigate();
+  const spaceId = useTeamSpaceId();
+  const location = useLocation();
+  return useCallback(
+    (id: string, e?: MouseEvent) => {
+      if (e?.defaultPrevented) return false;
+      const target = e ? resolveIssueClick(e, mode) : mode;
+      if (target === 'peek') {
+        e?.preventDefault();
+        if (e?.shiftKey) peek.toggle(id);
+        else peek.open(id);
+        return true;
+      }
+      if (target === 'page' && e?.shiftKey) {
+        navigate(teamPath(spaceId, `issues/${id}`), { state: { from: location.pathname + location.search } });
+        return true;
+      }
+      return false;
+    },
+    [peek.open, peek.toggle, mode, navigate, spaceId, location.pathname, location.search],
+  );
+}
+
+/** 焦点在别的控件上时它自己的空格优先（按钮按下、复选框勾选）；任务的打开按钮（`data-issue-open`）除外 */
+function isControl(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('a, button, input, select, summary, [role="button"], [role="menuitem"], [role="option"], [role="tab"]') !== null;
+}
+
+function isArrowWidget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[role="tab"], [role="radio"], [role="slider"], [role="spinbutton"], select') !== null;
+}
+
+const LETTER_STEPS: Record<string, keyof PeekPosition> = { K: 'prevId', J: 'nextId', H: 'leftId', L: 'rightId' };
+const ARROW_STEPS: Record<string, keyof PeekPosition> = { ArrowUp: 'prevId', ArrowDown: 'nextId', ArrowLeft: 'leftId', ArrowRight: 'rightId' };
+
+/**
+ * 包住视图：一次只预览一条，面板浮在视图右侧（视图上方的工具条照常能用）。换视图（列表 ↔ 看板）面板不关。
+ */
+export function IssuePeekHost({ peek, children }: { peek: IssuePeek; children: ReactNode }) {
+  const { peekId, toggle } = peek;
+  const hostRef = useRef<HTMLDivElement>(null);
+  const hovered = useRef<string | null>(null);
+
+  // 空格：聚焦在任务的打开按钮上就预览它，否则预览鼠标下的那条（照 Multica，不用先 Tab 过去）
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== ' ' || e.defaultPrevented || e.repeat || e.isComposing) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || shortcutBlocked(e.target)) return;
+      const el = e.target instanceof Element ? e.target : null;
+      const focused = el?.closest('[data-issue-open]') && !el.closest(PANEL) ? el.closest<HTMLElement>(TARGET)?.dataset.issueId : null;
+      const id = focused ?? (isControl(e.target) ? null : hovered.current);
+      if (!id) return;
+      e.preventDefault();
+      toggle(id);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [toggle]);
+
+  return (
+    <div
+      ref={hostRef}
+      className="relative flex min-h-0 flex-1 flex-col"
+      data-peek-open={peekId ? '' : undefined}
+      onPointerOver={(e) => {
+        const el = (e.target as Element).closest<HTMLElement>(TARGET);
+        hovered.current = el && !el.closest(PANEL) ? (el.dataset.issueId ?? null) : null;
+      }}
+      onPointerLeave={() => {
+        hovered.current = null;
+      }}
+      // Shift+点击不顺手选中一片文字
+      onMouseDown={(e) => {
+        if (e.shiftKey && (e.target as Element).closest(TARGET) && !(e.target as Element).closest(PANEL)) e.preventDefault();
+      }}
+    >
+      {children}
+      {peekId && (
+        <>
+          {/* 正在预览的那行 / 卡片：浅品牌色底 + 左边一道竖线（照 Multica PEEKED_ROW_CLASS）；按 id 选，不用每行订阅 */}
+          <style>{`[data-issue-id=${JSON.stringify(peekId)}]:not([data-issue-peek] *){background-color:color-mix(in srgb,var(--accent-cta-bg) 8%,var(--surface));box-shadow:inset 2px 0 0 var(--accent-cta-bg)}`}</style>
+          <IssuePeekPanel key="peek" issueId={peekId} peek={peek} host={hostRef} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function IssuePeekPanel({ issueId, peek, host }: { issueId: string; peek: IssuePeek; host: RefObject<HTMLDivElement | null> }) {
+  const { t } = useTranslation('teamIssues');
+  const { open, close } = peek;
+  const navigate = useNavigate();
+  const spaceId = useTeamSpaceId();
+  const location = useLocation();
+  const panelRef = useRef<HTMLElement>(null);
+  const [position, setPosition] = useState<PeekPosition | null>(null);
+  const positionRef = useRef(position);
+  positionRef.current = position;
+
+  // 视图顺序跟着页面走：换任务、列表增删 / 重排（实时推送、加载更多）都重算
+  useEffect(() => {
+    const root = host.current;
+    if (!root) return;
+    const update = () => setPosition(locateInColumns(columnsOf(root), issueId));
+    update();
+    let raf = 0;
+    const mo = new MutationObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(update);
+    });
+    mo.observe(root, { childList: true, subtree: true });
+    return () => {
+      cancelAnimationFrame(raf);
+      mo.disconnect();
+    };
+  }, [host, issueId]);
+
+  // 预览的任务滚进视野（只在换任务时）
+  useEffect(() => {
+    const el = host.current && targetsIn(host.current).find((n) => n.dataset.issueId === issueId);
+    el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [host, issueId]);
+
+  // Esc 关、J/K/H/L 和方向键换任务。捕获阶段先拿到 Esc，免得同一下还清掉了列表的多选
+  useEffect(() => {
+    let readingPanel = false;
+    const onPointerDown = (e: PointerEvent) => {
+      readingPanel = Boolean(panelRef.current?.contains(e.target as Node));
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.isComposing) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || shortcutBlocked(e.target)) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        close();
+        return;
+      }
+      let step = LETTER_STEPS[e.key.toUpperCase()];
+      if (!step && e.key in ARROW_STEPS) {
+        const inPanel = readingPanel || Boolean(panelRef.current?.contains(e.target as Node));
+        if (inPanel || isArrowWidget(e.target)) return;
+        step = ARROW_STEPS[e.key];
+      }
+      const next = step ? (positionRef.current?.[step] as string | null | undefined) : null;
+      if (!next) return;
+      e.preventDefault();
+      open(next);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [open, close]);
+
+  const iconButton = 'flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:hover:bg-transparent';
+  const nav = (
+    <span className="flex shrink-0 items-center">
+      <button type="button" className={iconButton} aria-label={t('peek.previous')} title={`${t('peek.previous')}（K）`}
+        disabled={!position?.prevId} onClick={() => position?.prevId && open(position.prevId)}>
+        <ChevronUp className="h-4 w-4" />
+      </button>
+      <button type="button" className={iconButton} aria-label={t('peek.next')} title={`${t('peek.next')}（J）`}
+        disabled={!position?.nextId} onClick={() => position?.nextId && open(position.nextId)}>
+        <ChevronDown className="h-4 w-4" />
+      </button>
+      {position && <span className="ml-1 mr-1 text-xs tabular-nums text-[var(--text-tertiary)]">{`${position.index} / ${position.total}`}</span>}
+    </span>
+  );
+  const trailing = (
+    <>
+      <button type="button" className={iconButton} aria-label={t('peek.openFullPage')} title={t('peek.openFullPage')}
+        onClick={() => navigate(teamPath(spaceId, `issues/${issueId}`), { state: { from: location.pathname + location.search } })}>
+        <Maximize2 className="h-3.5 w-3.5" />
+      </button>
+      <button type="button" className={iconButton} aria-label={t('peek.close')} title={`${t('peek.close')}（Esc）`} onClick={close}>
+        <X className="h-4 w-4" />
+      </button>
+    </>
+  );
+
+  return (
+    <aside
+      ref={panelRef}
+      aria-label={t('peek.panel')}
+      data-issue-peek=""
+      className="absolute bottom-2 right-2 top-2 z-30 flex w-[min(520px,calc(100%-1rem))] flex-col overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--surface)] shadow-xl"
+    >
+      <Suspense fallback={null}>
+        <IssueDetailBody key={issueId} issueId={issueId} peek={{ leading: nav, trailing, onDeleted: close }} />
+      </Suspense>
+    </aside>
+  );
+}

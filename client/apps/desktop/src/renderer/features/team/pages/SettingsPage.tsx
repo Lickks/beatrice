@@ -13,6 +13,7 @@ import {
   FolderGit2,
   ListPlus,
   MessageSquare,
+  MousePointerClick,
   Server,
   Settings2,
   Tags,
@@ -38,6 +39,7 @@ import { LabelsSettings } from './settings/LabelsSettings';
 import { McpSettings } from './settings/McpSettings';
 import { MembersSettings } from './settings/MembersSettings';
 import { NotificationsSettings } from './settings/NotificationsSettings';
+import { PreferencesSettings } from './settings/PreferencesSettings';
 import { ProfileSettings } from './settings/ProfileSettings';
 import { PropertiesSettings } from './settings/PropertiesSettings';
 import { QuickActionsSettings } from './settings/QuickActionsSettings';
@@ -75,6 +77,7 @@ export const SETTINGS_GROUPS: { id: string; tabs: SettingsTab[] }[] = [
     id: 'personal',
     tabs: [
       { id: 'profile', icon: UserRound, Component: ProfileSettings },
+      { id: 'preferences', icon: MousePointerClick, Component: PreferencesSettings },
       { id: 'notifications', icon: Bell, Component: NotificationsSettings },
       { id: 'comments', icon: MessageSquare, Component: CommentsSettings },
     ],

@@ -2,7 +2,7 @@
  * 甘特视图（照 Multica gantt-view 的简化版）：有开始 / 截止日期的任务画成横条，日 / 周 / 月三档缩放；
  * 只有一个日期的画成一天；两个日期都没有的放在底部列表。
  */
-import { useState } from 'react';
+import { useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -79,7 +79,7 @@ export function IssueGanttView({
   issues: TeamIssue[];
   zoom: GanttZoom;
   onZoom: (zoom: GanttZoom) => void;
-  onOpen: (issue: TeamIssue) => void;
+  onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const catalog = useIssueCatalog();
@@ -156,7 +156,8 @@ export function IssueGanttView({
                 <button
                   type="button"
                   className="sticky left-0 z-[1] flex h-full w-[260px] shrink-0 items-center gap-2 bg-[var(--surface)] px-4 text-left text-sm"
-                  onClick={() => onOpen(issue)}
+                  data-issue-open
+                  onClick={(e) => onOpen(issue, e)}
                 >
                   <StatusIcon
                     status={catalog.status(issue.status)}
@@ -181,7 +182,8 @@ export function IssueGanttView({
                       left: (start - from) * dw,
                       width: Math.max((end - start + 1) * dw, 4),
                     }}
-                    onClick={() => onOpen(issue)}
+                    data-issue-open
+                    onClick={(e) => onOpen(issue, e)}
                   />
                 </div>
               </div>
