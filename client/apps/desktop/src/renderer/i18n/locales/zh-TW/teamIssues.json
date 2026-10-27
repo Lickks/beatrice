@@ -352,7 +352,12 @@
       "delivering": "插話：送達中…",
       "delivered": "插話：已送達",
       "failed": "插話：未送達"
-    }
+    },
+    "restartOption": "停止 {{name}} 當前這一輪，按這條重新開始",
+    "afterRunHint": "{{name}} 這一輪結束後再處理這條",
+    "attachmentNotice": "插話只支援文字，帶附件的評論會在這一輪結束後處理。",
+    "restartSend": "停止並發送",
+    "restartFailed": "沒能停止當前執行，評論還沒有發送。"
   },
   "quickAction": {
     "label": "快捷操作"
@@ -452,5 +457,15 @@
     "copyLink": "複製連結",
     "linkCopied": "連結已複製",
     "openLink": "在瀏覽器中開啟"
+  },
+  "prefs": {
+    "title": "評論",
+    "sticky": "評論欄固定在底部",
+    "runningReply": {
+      "title": "回覆正在執行的數位員工時",
+      "steer": "織進當前這一輪",
+      "after_run": "這一輪結束後開始",
+      "hint": "只決定預設選項，每條評論發送前仍可單獨修改。"
+    }
   }
 }

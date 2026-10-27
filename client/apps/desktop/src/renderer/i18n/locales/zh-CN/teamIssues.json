@@ -352,7 +352,12 @@
       "delivering": "插话：送达中…",
       "delivered": "插话：已送达",
       "failed": "插话：未送达"
-    }
+    },
+    "restartOption": "停止 {{name}} 当前这一轮，按这条重新开始",
+    "afterRunHint": "{{name}} 这一轮结束后再处理这条",
+    "attachmentNotice": "插话只支持文字，带附件的评论会在这一轮结束后处理。",
+    "restartSend": "停止并发送",
+    "restartFailed": "没能停止当前运行，评论还没有发送。"
   },
   "quickAction": {
     "label": "快捷操作"
@@ -452,5 +457,15 @@
     "copyLink": "复制链接",
     "linkCopied": "链接已复制",
     "openLink": "在浏览器中打开"
+  },
+  "prefs": {
+    "title": "评论",
+    "sticky": "评论栏固定在底部",
+    "runningReply": {
+      "title": "回复正在运行的数字员工时",
+      "steer": "织进当前这一轮",
+      "after_run": "这一轮结束后开始",
+      "hint": "只决定默认选项，每条评论发送前仍可单独修改。"
+    }
   }
 }

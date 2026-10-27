@@ -45,7 +45,8 @@
       "personal": "個人",
       "connections": "連線"
     },
-    "resizeAside": "拖曳調整右欄寬度，按兩下還原"
+    "resizeAside": "拖曳調整右欄寬度，按兩下還原",
+    "comments": "評論"
   },
   "search": {
     "trigger": "搜尋",

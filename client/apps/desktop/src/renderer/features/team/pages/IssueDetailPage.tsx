@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { DOCK_WIDTH, IssueChatDock } from '../chat/IssueChatDock';
+import { useComposerPrefs } from '../comments/composerPrefs';
 import { useBackLink, type BackLink } from '../components/backLink';
 import { useScrollRestore } from '../components/scrollRestore';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
@@ -108,6 +109,7 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
   const dialog = useOptionalConfirmDialog();
   const write = useIssueWriter();
   const detail = useIssueDetail(issueId);
+  const composerPrefs = useComposerPrefs();
   const { issue, setIssue } = detail;
   const { pinned, toggle: togglePin } = useIssuePin(spaceId, issueId);
   const [parent, setParent] = useState<TeamIssue | null>(null);
@@ -465,8 +467,12 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
                 onChanged={detail.loadTimeline}
               />
             </section>
-            {/* 评论框吸在中栏底部（照 Multica），长时间线里不用先滚到底再写；垫底色（开壁纸时只留一层顶部渐隐的背后模糊，不带底色，见 globals.css .team-comment-dock），下面滚过的评论不会从框底下露出来 */}
-            <div className="team-comment-dock sticky bottom-0 z-10 pb-4 pt-3" data-find-ignore>
+            {/* 评论框吸在中栏底部（照 Multica，设置「个人 · 评论」可关），长时间线里不用先滚到底再写；垫底色（开壁纸时只留一层顶部渐隐的背后模糊，不带底色，见 globals.css .team-comment-dock），下面滚过的评论不会从框底下露出来 */}
+            <div
+              className={cn('pb-4 pt-3', composerPrefs.sticky && 'team-comment-dock sticky bottom-0 z-10')}
+              data-sticky={composerPrefs.sticky || undefined}
+              data-find-ignore
+            >
               <CommentComposer issue={issue} runs={detail.runs} onSent={detail.loadTimeline} />
             </div>
           </div>

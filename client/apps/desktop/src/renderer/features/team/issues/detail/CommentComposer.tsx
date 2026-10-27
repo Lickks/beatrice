@@ -1,19 +1,26 @@
 /**
  * 评论框：Markdown、@ 提及弹层（成员 / 数字员工 / 小队 / 任务 / 项目 / @all，插入结构化提及）、附件、
- * `/note` 开头不触发；输入框下方是触发预览（哪些数字员工会开始工作，可取消勾选 → suppress_employee_ids），
- * 有数字员工正在这个任务上运行、且这条评论会路由给它时，提供「织进当前这一轮」（steer_run_ids）。
+ * `/note` 开头不触发；输入框下方是触发预览（哪些数字员工会开始工作，可取消勾选 → suppress_employee_ids）。
+ * 有数字员工正在这个任务上运行、且这条评论会路由给它时，照 Multica 三选一：织进当前这一轮（steer_run_ids）、
+ * 本轮结束后开始（普通触发）、停止并重新开始（先停掉那次运行再发，发送按钮变成「停止并发送」）。
+ * 默认织进还是本轮结束后由个人偏好定（comments/composerPrefs）；新评论只默认织进没有讨论的运行（分配触发的），
+ * 回复只默认织进这条讨论触发的运行（照 Multica steerTopLevelByDefault / steerThreadRunByDefault）。带附件时不能织进。
  * 发送后显示每个目标的触发结果（trigger_outcomes）。
  * `/` 菜单列出快捷操作，选中把渲染好的请求放进草稿（不直接发出）。
  * 输入框是富文本编辑器（comments/CommentEditor，照 Multica）：提及是整块的 chip，发送时是结构化链接，任务 chip 可点开任务；
  * 打完任务编号再敲空格或标点，编号就地变成任务 chip（issueAutolink），发送时再把剩下的纯文本编号转一遍。
  * 草稿（正文 + 批注 + 已传好的附件）存本机，刷新可恢复；有批注时上方显示批注计数，发送时拼成引用 + 意见 + 整体回复。
  * 文件可以点回形针选、拖到框上、或直接粘贴（截图），传完进草稿；还在上传时不能发送（照 Multica 上传闸）。
+ *
+ * `editing` 给了时是编辑已发的评论（照 Multica comments「编辑和删除」）：同一个编辑器和 @ 候选，触发预览只算新加的 @，
+ * 可取消勾选；能再加附件（已有附件在评论卡片上删）；不织进、不停止运行。按钮是「取消 / 保存」。
  */
 import { AlertTriangle, AtSign, Check, ChevronDown, Zap } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { SendButton } from '@/components/new-chat/SendButton';
+import { Button } from '@/components/ui/button';
 import {
   getComposerSendShortcutLabel,
   getComposerSendShortcutPreference,
@@ -25,6 +32,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
 import { composeAnnotatedReply, hasReplyIntent } from '../../comments/annotations';
+import { useComposerPrefs } from '../../comments/composerPrefs';
 import { commentDrafts, draftKeys, useCommentDraft } from '../../comments/drafts';
 import { CommentEditor, type CommentEditorHandle, type ComposerTrigger } from '../../comments/CommentEditor';
 import { ReplyAnnotations } from '../../comments/ReplyAnnotations';
@@ -46,7 +54,12 @@ interface PreviewEmployee {
 interface Preview {
   employees: PreviewEmployee[];
   blocked: { target_type: string; target_id: string; reason_code: string }[];
+  /** 这份预览是按哪段正文算的（还没跟上最新输入时不按它停运行，照 Multica isCurrent） */
+  body?: string;
 }
+
+/** 正在运行的数字员工收到这条评论时怎么处理（照 Multica RecipientAction 的 steer / after_run / restart） */
+type RunningAction = 'steer' | 'after_run' | 'restart';
 
 interface MentionOption {
   kind: MentionKind;
@@ -181,6 +194,7 @@ export function CommentComposer({
   issue,
   runs,
   parentId,
+  editing,
   autoFocus,
   onSent,
   onCancel,
@@ -190,6 +204,8 @@ export function CommentComposer({
   runs: TeamRun[];
   /** 讨论根；草稿按它分键，批注可以把实际回复目标定到讨论里的某条回复 */
   parentId?: string;
+  /** 正在编辑的评论（见文件头） */
+  editing?: TeamComment;
   autoFocus?: boolean;
   onSent?: (comment: TeamComment) => void;
   onCancel?: () => void;
@@ -197,12 +213,17 @@ export function CommentComposer({
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
+  const prefs = useComposerPrefs();
   const editor = useRef<CommentEditorHandle>(null);
   const sendPref = useComposerSendShortcutPreference().preference;
   const platform = window.electronAPI?.platform;
-  const draftKey = parentId ? draftKeys.reply(issue.space_id, issue.id, parentId) : draftKeys.new(issue.space_id, issue.id);
+  const draftKey = editing
+    ? draftKeys.edit(issue.space_id, issue.id, editing.id)
+    : parentId
+      ? draftKeys.reply(issue.space_id, issue.id, parentId)
+      : draftKeys.new(issue.space_id, issue.id);
   const draft = useCommentDraft(draftKey);
-  const [initial] = useState(() => commentDrafts.get(draftKey).content);
+  const [initial] = useState(() => commentDrafts.get(draftKey).content || editing?.content || '');
   const [markdown, setMarkdown] = useState(initial);
   const annotations = draft.annotations;
   const replyParent = draft.replyTarget?.commentId ?? parentId;
@@ -222,7 +243,8 @@ export function CommentComposer({
   const [preview, setPreview] = useState<Preview | null>(null);
   const [previewOff, setPreviewOff] = useState(false);
   const [suppressed, setSuppressed] = useState<Set<string>>(new Set());
-  const [steer, setSteer] = useState(true);
+  /** 这条消息单独选的处理方式；没选按偏好和所在讨论定（见文件头） */
+  const [choice, setChoice] = useState<RunningAction | null>(null);
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [active, setActive] = useState(0);
   const [issueHits, setIssueHits] = useState<TeamIssue[]>([]);
@@ -232,7 +254,11 @@ export function CommentComposer({
   const slashItems = slashAt ? quick.candidates(slashAt.query) : [];
   const prefix = issue.identifier.split('-')[0] ?? '';
 
-  useEffect(() => commentDrafts.setContent(draftKey, markdown), [draftKey, markdown]);
+  // 编辑时内容和原文一样就不存草稿（刷新后按原文打开）
+  useEffect(
+    () => commentDrafts.setContent(draftKey, editing && markdown === editing.content ? '' : markdown),
+    [draftKey, markdown, editing],
+  );
 
   // 触发预览（第 9 项；接口没上线时整块不显示）
   useEffect(() => {
@@ -244,14 +270,18 @@ export function CommentComposer({
     }
     const h = setTimeout(() => {
       teamApi
-        .post<Preview>(`/team/v1/issues/${issue.id}/comments/trigger-preview`, { content: body, parent_id: replyParent ?? null })
-        .then(setPreview)
+        .post<Preview>(`/team/v1/issues/${issue.id}/comments/trigger-preview`, {
+          content: body,
+          parent_id: editing ? editing.parent_id : (replyParent ?? null),
+          ...(editing ? { editing_comment_id: editing.id } : {}),
+        })
+        .then((p) => setPreview({ ...p, body }))
         .catch((e) => {
           if (decodeTeamError(e).status === 404) setPreviewOff(true);
         });
     }, 350);
     return () => clearTimeout(h);
-  }, [markdown, annotations, issue.id, replyParent, previewOff]);
+  }, [markdown, annotations, issue.id, replyParent, previewOff, editing]);
 
   // @ 弹层里的任务：没输入时列最近看过的，输入了就搜
   useEffect(() => {
@@ -346,8 +376,8 @@ export function CommentComposer({
       return true;
     }
     if (intent === 'ignore') return true;
-    if (e.key === 'Escape' && onCancel) {
-      onCancel();
+    if (e.key === 'Escape' && cancel) {
+      cancel();
       return true;
     }
     return false;
@@ -355,22 +385,60 @@ export function CommentComposer({
 
   const triggered = (preview?.employees ?? []).filter((e) => !suppressed.has(e.id));
   const canSend = hasReplyIntent(markdown, annotations) && !busy && !uploads.busy && !targetGone;
-  /** 正在这个任务上 running、且这条评论会路由给它的运行 → 可以插话 */
-  const steerRun = files.length
+  /** 这条评论会路由给、正在这个任务上跑（或刚领走）的运行；编辑不织进也不停止运行 */
+  const activeRun = editing
     ? undefined
-    : runs.find((r) => r.status === 'running' && triggered.some((e) => e.id === r.employee_id));
+    : runs.find((r) => (r.status === 'running' || r.status === 'dispatched') && triggered.some((e) => e.id === r.employee_id));
+  const canSteer = activeRun?.status === 'running' && !files.length;
+  const steerHere = activeRun
+    ? parentId
+      ? Boolean(activeRun.trigger_comment_id && (activeRun.trigger_comment_id === parentId || canReplyTo?.(activeRun.trigger_comment_id)))
+      : !activeRun.trigger_comment_id
+    : false;
+  const steerByDefault = activeRun?.status === 'running' && prefs.runningReply === 'steer' && steerHere;
+  const action: RunningAction | null = !activeRun
+    ? null
+    : choice && (choice !== 'steer' || canSteer)
+      ? choice
+      : canSteer && steerByDefault
+        ? 'steer'
+        : 'after_run';
+  /** 默认会织进，但带了附件只能等本轮结束（照 Multica SteerAttachmentNotice） */
+  const attachmentsBlockSteer = Boolean(files.length && steerByDefault && (choice ?? 'steer') === 'steer');
+  const activeName = activeRun ? activeRun.employee_name || catalog.actorName('employee', activeRun.employee_id) : '';
 
   const send = async () => {
     if (!canSend) return;
     setBusy(true);
     try {
-      const body = composeAnnotatedReply(await linkIssueRefs(markdown, prefix, issue.space_id), annotations);
+      const linked = await linkIssueRefs(markdown, prefix, issue.space_id);
+      if (editing) {
+        const comment = await teamApi.patch<TeamComment>(`/team/v1/comments/${editing.id}`, {
+          content: linked,
+          expected_revision: editing.revision,
+          attachment_ids: files.map((f) => f.id),
+          suppress_employee_ids: [...suppressed],
+        });
+        commentDrafts.clear(draftKey);
+        onSent?.(comment);
+        return;
+      }
+      const body = composeAnnotatedReply(linked, annotations);
+      // 停止并重新开始：先停掉那次运行再发（照 Multica useStopRunsBeforeSend）；预览还没跟上输入时不停
+      if (action === 'restart' && activeRun && preview?.body === composeAnnotatedReply(markdown, annotations)) {
+        try {
+          await teamApi.post(`/team/v1/runs/${activeRun.id}/cancel`);
+        } catch {
+          setError(t('steer.restartFailed'));
+          return;
+        }
+      }
       const comment = await teamApi.post<TeamComment>(`/team/v1/issues/${issue.id}/comments`, {
         content: body,
         parent_id: replyParent ?? null,
         attachment_ids: files.map((f) => f.id),
         suppress_employee_ids: [...suppressed],
-        steer_run_ids: steerRun && steer ? [steerRun.id] : [],
+        steer_run_ids: activeRun && action === 'steer' ? [activeRun.id] : [],
       });
       commentDrafts.clear(draftKey);
       editor.current?.clear();
@@ -378,6 +446,7 @@ export function CommentComposer({
       setTrigger(null);
       setPreview(null);
       setSuppressed(new Set());
+      setChoice(null);
       setOutcomes(comment.trigger_outcomes?.length ? comment.trigger_outcomes : null);
       setError(null);
       onSent?.(comment);
@@ -387,6 +456,13 @@ export function CommentComposer({
       setBusy(false);
     }
   };
+
+  const cancel = onCancel
+    ? () => {
+        if (editing) commentDrafts.clear(draftKey);
+        onCancel();
+      }
+    : undefined;
 
   const nameOf = (o: TriggerOutcome) =>
     catalog.actorName(o.target_type === 'squad' ? 'squad' : 'employee', o.target_id) || o.target_id;
@@ -403,7 +479,13 @@ export function CommentComposer({
       <CommentEditor
         ref={editor}
         initial={initial}
-        label={parentId ? t('comment.replyPlaceholder') : t('comment.placeholder', { shortcut: getComposerSendShortcutLabel(sendPref, platform) })}
+        label={
+          editing
+            ? t('action.edit')
+            : parentId
+              ? t('comment.replyPlaceholder')
+              : t('comment.placeholder', { shortcut: getComposerSendShortcutLabel(sendPref, platform) })
+        }
         autoFocus={autoFocus}
         onChange={(md) => {
           setMarkdown(md);
@@ -487,12 +569,33 @@ export function CommentComposer({
           }
         />
       )}
-      {steerRun && (
-        <label className="flex items-center gap-1.5 px-3 pb-1 text-xs text-[var(--text-secondary)]">
-          <input type="checkbox" className="accent-[var(--text-primary)]" checked={steer} onChange={(e) => setSteer(e.target.checked)} />
-          {t('steer.option', { name: steerRun.employee_name || catalog.actorName('employee', steerRun.employee_id) })}
-        </label>
+      {activeRun && (
+        // 两个勾选互斥，都不勾就是「本轮结束后开始」
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 pb-1 text-xs text-[var(--text-secondary)]" data-running-action={action}>
+          {canSteer && (
+            <label className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                className="accent-[var(--text-primary)]"
+                checked={action === 'steer'}
+                onChange={(e) => setChoice(e.target.checked ? 'steer' : 'after_run')}
+              />
+              {t('steer.option', { name: activeName })}
+            </label>
+          )}
+          <label className={cn('flex items-center gap-1.5', action === 'restart' && 'text-[var(--error-fg)]')}>
+            <input
+              type="checkbox"
+              className="accent-[var(--error-fg)]"
+              checked={action === 'restart'}
+              onChange={(e) => setChoice(e.target.checked ? 'restart' : 'after_run')}
+            />
+            {t('steer.restartOption', { name: activeName })}
+          </label>
+          {action === 'after_run' && <span className="text-[var(--text-tertiary)]">{t('steer.afterRunHint', { name: activeName })}</span>}
+        </div>
       )}
+      {attachmentsBlockSteer && <p className="px-3 pb-1 text-xs text-[var(--text-tertiary)]">{t('steer.attachmentNotice')}</p>}
       <div className="flex items-center gap-2 px-2 pb-2">
         <AttachmentDraft
           value={files}
@@ -504,12 +607,27 @@ export function CommentComposer({
         <span className="flex-1" />
         {targetGone && <span className="text-xs text-[var(--error-fg)]">{t('annotation.targetDeleted')}</span>}
         {error && <span className="text-xs text-[var(--error-fg)]">{error}</span>}
-        {onCancel && (
-          <button type="button" className="h-7 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]" onClick={onCancel}>
+        {cancel && (
+          <button type="button" className="h-7 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]" onClick={cancel}>
             {t('action.cancel')}
           </button>
         )}
-        <SendButton ariaLabel={t('comment.send')} disabled={!canSend} onClick={() => void send()} />
+        {editing ? (
+          <button
+            type="button"
+            className="h-7 rounded-md bg-[var(--accent-cta-bg)] px-2 text-xs text-[var(--accent-pure-cta-fg)] disabled:opacity-50"
+            disabled={!canSend}
+            onClick={() => void send()}
+          >
+            {t('action.save')}
+          </button>
+        ) : action === 'restart' ? (
+          <Button size="sm" tone="danger-solid" className="rounded-full" disabled={!canSend} onClick={() => void send()}>
+            {t('steer.restartSend')}
+          </Button>
+        ) : (
+          <SendButton ariaLabel={t('comment.send')} disabled={!canSend} onClick={() => void send()} />
+        )}
       </div>
       {outcomes && (
         <ul className="px-3 pb-2 text-xs" aria-label={t('outcome.label')}>

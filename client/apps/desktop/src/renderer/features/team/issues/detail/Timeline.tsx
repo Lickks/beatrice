@@ -1,6 +1,7 @@
 /**
  * 任务时间线：动态（一句话）与评论线程按时间排列。
  * 线程：回复、解决 / 重开、把回复设为结论（一条讨论一个结论）、表情、编辑删除、墓碑「评论已删除」、附件卡片（上传者或 owner / admin 可删）。
+ * 编辑用和发评论同一个评论框（CommentComposer editing）：@ 候选、只算新加 @ 的触发预览、能再加附件。
  * 已解决的线程折叠成「首条 + 结论」，可展开。快捷操作发出的评论折叠成一行卡片。
  * 工作流交接和同一次写入里的改状态 / 改负责人合成一句「状态改为 X，交给 Y」。
  * 内容相同的「运行报错」（同一个失败重试几次各留一条）只留最新那条、标「×N」，报错原文默认收在「查看日志」里。
@@ -460,6 +461,8 @@ const SUPPLEMENT_TONE: Record<TeamSupplement['status'], string> = {
 function CommentCard({
   comment,
   root,
+  issue,
+  runs,
   supplement,
   working,
   repeat,
@@ -468,6 +471,8 @@ function CommentCard({
 }: {
   comment: TeamComment;
   root: TeamComment;
+  issue: TeamIssue;
+  runs: TeamRun[];
   supplement?: TeamSupplement;
   /** 同样的运行报错一共几次（合并后只显示这一条） */
   repeat?: number;
@@ -481,7 +486,6 @@ function CommentCard({
   const dialog = useOptionalConfirmDialog();
   const timeLabel = useTimeLabel();
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(comment.content);
   const [error, setError] = useState<string | null>(null);
   // 时间线里 `type` 是条目种类（comment），评论自己的类型在 comment_type
   const kind = (comment as Partial<CommentEntry>).comment_type ?? comment.type;
@@ -542,14 +546,7 @@ function CommentCard({
         )
       )}
       {canEdit && (
-        <DropdownMenuItem
-          onSelect={() => {
-            setDraft(comment.content);
-            setEditing(true);
-          }}
-        >
-          {t('action.edit')}
-        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setEditing(true)}>{t('action.edit')}</DropdownMenuItem>
       )}
       {canDelete && (
         <DropdownMenuItem
@@ -653,31 +650,18 @@ function CommentCard({
       </div>
       <div className="pl-8">
         {editing ? (
-          <div className="mt-1 flex flex-col gap-1">
-            <textarea
-              aria-label={t('action.edit')}
-              className="min-h-[80px] w-full rounded-md border border-[var(--border-default)] bg-transparent p-2 text-sm outline-none"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+          <div className="mt-1">
+            <CommentComposer
+              issue={issue}
+              runs={runs}
+              editing={comment}
+              autoFocus
+              onSent={() => {
+                setEditing(false);
+                onChanged();
+              }}
+              onCancel={() => setEditing(false)}
             />
-            <div className="flex justify-end gap-1">
-              <button type="button" className="h-7 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]" onClick={() => setEditing(false)}>
-                {t('action.cancel')}
-              </button>
-              <button
-                type="button"
-                className="h-7 rounded-md bg-[var(--accent-cta-bg)] px-2 text-xs text-[var(--accent-pure-cta-fg)]"
-                disabled={!draft.trim()}
-                onClick={() =>
-                  void act(async () => {
-                    await teamApi.patch(`/team/v1/comments/${comment.id}`, { content: draft, expected_revision: comment.revision });
-                    setEditing(false);
-                  })
-                }
-              >
-                {t('action.save')}
-              </button>
-            </div>
           </div>
         ) : (
           <>
@@ -800,6 +784,8 @@ function Thread({
         key={c.id}
         comment={c}
         root={root}
+        issue={issue}
+        runs={runs}
         supplement={supplements[c.id]}
         working={c.author_type === 'employee' && working.has(c.author_id)}
         repeat={c.id === root.id ? repeat : undefined}

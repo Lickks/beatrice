@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// 评论框：@项目、边打边转任务编号、悬停卡片。
+// 评论框：编辑走同一个评论框、停止并重新开始、回复运行中员工的默认方式、@项目、边打边转任务编号、悬停卡片。
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { post, get } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
+const { post, get, patch } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), patch: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => {} },
@@ -12,7 +12,7 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, patch: vi.fn(), del: vi.fn() } }));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, patch, del: vi.fn() } }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('../catalog', async (orig) => ({
@@ -35,12 +35,14 @@ vi.mock('../catalog', async (orig) => ({
 }));
 
 import { MentionChip, resetIssueChipCacheForTest } from '../../comments/MentionChip';
+import { resetComposerPrefsForTest, setComposerPrefs } from '../../comments/composerPrefs';
 import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { CommentComposer } from '../detail/CommentComposer';
 import { chipMentions, mentionMarkdown, parseMentions } from '../mentions';
-import type { TeamIssue } from '../types';
+import type { TeamComment, TeamIssue, TeamRun } from '../types';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
+const PREVIEW = { employees: [{ id: 'e1', name: 'Eve', source: 'issue_assignee', reason: '' }], blocked: [] };
 
 function typeInto(label: string, text: string): HTMLElement {
   const el = screen.getByLabelText(label) as HTMLElement & { editor: { commands: { insertContent: (t: string) => void } } };
@@ -55,12 +57,17 @@ for (const proto of [Range.prototype, Element.prototype] as unknown as Record<st
   proto.getBoundingClientRect ??= () => rect;
 }
 
+const run = (over: Partial<TeamRun>): TeamRun =>
+  ({ id: 'live', employee_id: 'e1', employee_name: 'Eve', status: 'running', trigger_comment_id: null, ...over }) as TeamRun;
+
 beforeEach(() => {
   localStorage.clear();
   resetCommentDraftsForTest();
+  resetComposerPrefsForTest();
   resetIssueChipCacheForTest();
   post.mockReset();
   get.mockReset();
+  patch.mockReset();
   get.mockResolvedValue([]);
 });
 afterEach(cleanup);
@@ -82,6 +89,114 @@ describe('project mentions', () => {
     const box = typeInto('comment.placeholder', 'see @apo');
     fireEvent.mouseDown(await screen.findByRole('option', { name: /Apollo/ }));
     await waitFor(() => expect(box.querySelector('[data-mention="project"]')).toBeTruthy());
+  });
+});
+
+describe('running employee: steer / after this turn / stop and start over', () => {
+  it('stops the run first, then sends without steering, when "stop and start over" is ticked', async () => {
+    post.mockImplementation(async (path: string) => (path.endsWith('/trigger-preview') ? PREVIEW : { id: 'c1' }));
+    render(<CommentComposer issue={ISSUE} runs={[run({})]} />);
+    typeInto('comment.placeholder', 'actually do Y');
+    fireEvent.click(await screen.findByLabelText('steer.restartOption|Eve', {}, { timeout: 2000 }));
+    expect((screen.getByLabelText('steer.option|Eve') as HTMLInputElement).checked).toBe(false);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'steer.restartSend' }));
+    });
+    const paths = post.mock.calls.map(([p]) => p).filter((p) => !String(p).endsWith('/trigger-preview'));
+    expect(paths).toEqual(['/team/v1/runs/live/cancel', '/team/v1/issues/i1/comments']);
+    expect(post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments')?.[1]).toMatchObject({ steer_run_ids: [] });
+  });
+
+  it('keeps the draft when the run cannot be stopped', async () => {
+    post.mockImplementation(async (path: string) => {
+      if (path.endsWith('/trigger-preview')) return PREVIEW;
+      if (path.endsWith('/cancel')) throw new Error('boom');
+      return { id: 'c1' };
+    });
+    render(<CommentComposer issue={ISSUE} runs={[run({ status: 'dispatched' })]} />);
+    typeInto('comment.placeholder', 'redo');
+    // 刚领走还没跑起来：不能织进，只能停止重来或等这一轮
+    fireEvent.click(await screen.findByLabelText('steer.restartOption|Eve', {}, { timeout: 2000 }));
+    expect(screen.queryByLabelText('steer.option|Eve')).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'steer.restartSend' }));
+    });
+    expect(screen.getByText('steer.restartFailed')).toBeTruthy();
+    expect(post).not.toHaveBeenCalledWith('/team/v1/issues/i1/comments', expect.anything());
+  });
+
+  it('defaults to "after this turn" when the personal preference says so', async () => {
+    setComposerPrefs({ runningReply: 'after_run' });
+    post.mockImplementation(async (path: string) => (path.endsWith('/trigger-preview') ? PREVIEW : { id: 'c1' }));
+    render(<CommentComposer issue={ISSUE} runs={[run({})]} />);
+    typeInto('comment.placeholder', 'later is fine');
+    const steer = (await screen.findByLabelText('steer.option|Eve', {}, { timeout: 2000 })) as HTMLInputElement;
+    expect(steer.checked).toBe(false);
+    expect(screen.getByText('steer.afterRunHint|Eve')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'comment.send' }));
+    });
+    expect(post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments')?.[1]).toMatchObject({ steer_run_ids: [] });
+  });
+
+  it('a reply only steers the run its own thread started by default', async () => {
+    post.mockImplementation(async (path: string) => (path.endsWith('/trigger-preview') ? PREVIEW : { id: 'c1' }));
+    const { unmount } = render(<CommentComposer issue={ISSUE} runs={[run({ trigger_comment_id: 'other' })]} parentId="root1" />);
+    typeInto('comment.replyPlaceholder', 'hm');
+    expect(((await screen.findByLabelText('steer.option|Eve', {}, { timeout: 2000 })) as HTMLInputElement).checked).toBe(false);
+    unmount();
+    resetCommentDraftsForTest();
+    render(<CommentComposer issue={ISSUE} runs={[run({ trigger_comment_id: 'root1' })]} parentId="root1" />);
+    typeInto('comment.replyPlaceholder', 'hm');
+    expect(((await screen.findByLabelText('steer.option|Eve', {}, { timeout: 2000 })) as HTMLInputElement).checked).toBe(true);
+  });
+});
+
+describe('editing a comment', () => {
+  const comment = {
+    id: 'c7',
+    issue_id: 'i1',
+    parent_id: null,
+    content: 'old text',
+    revision: 3,
+  } as TeamComment;
+
+  it('uses the same composer: preview for the edit, extra attachments and unticked employees go with the save', async () => {
+    post.mockResolvedValue(PREVIEW);
+    patch.mockResolvedValue({ id: 'c7' });
+    const onSent = vi.fn();
+    render(<CommentComposer issue={ISSUE} runs={[run({})]} editing={comment} onSent={onSent} onCancel={() => {}} />);
+    const box = screen.getByLabelText('action.edit') as HTMLElement & {
+      editor: { commands: { focus: (at: 'end') => void; insertContent: (t: string) => void } };
+    };
+    expect(box.textContent).toBe('old text');
+    act(() => {
+      box.editor.commands.focus('end');
+      box.editor.commands.insertContent(' more');
+    });
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/team/v1/issues/i1/comments/trigger-preview', {
+        content: 'old text more',
+        parent_id: null,
+        editing_comment_id: 'c7',
+      }),
+    );
+    // 编辑不织进、不停止运行
+    await screen.findByText('preview.willStartOne|Eve');
+    expect(screen.queryByLabelText('steer.option|Eve')).toBeNull();
+    expect(screen.queryByLabelText('steer.restartOption|Eve')).toBeNull();
+    fireEvent.click(screen.getByText('preview.willStartOne|Eve'));
+    fireEvent.click(await screen.findByRole('checkbox'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'action.save' }));
+    });
+    expect(patch).toHaveBeenCalledWith('/team/v1/comments/c7', {
+      content: 'old text more',
+      expected_revision: 3,
+      attachment_ids: [],
+      suppress_employee_ids: ['e1'],
+    });
+    expect(onSent).toHaveBeenCalled();
   });
 });
 

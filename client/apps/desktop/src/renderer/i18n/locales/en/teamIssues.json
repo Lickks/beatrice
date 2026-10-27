@@ -352,7 +352,12 @@
       "delivering": "Steer: delivering…",
       "delivered": "Steer: delivered",
       "failed": "Steer: not delivered"
-    }
+    },
+    "restartOption": "Stop {{name}}’s current turn and start over with this",
+    "afterRunHint": "{{name}} handles this after the current turn",
+    "attachmentNotice": "Steering takes text only; a comment with attachments is handled after this turn.",
+    "restartSend": "Stop and send",
+    "restartFailed": "Couldn’t stop the current run; the comment wasn’t sent."
   },
   "quickAction": {
     "label": "Quick actions"
@@ -452,5 +457,15 @@
     "copyLink": "Copy link",
     "linkCopied": "Link copied",
     "openLink": "Open in browser"
+  },
+  "prefs": {
+    "title": "Comments",
+    "sticky": "Pin the comment bar to the bottom",
+    "runningReply": {
+      "title": "When replying to a running digital employee",
+      "steer": "Weave into the current turn",
+      "after_run": "Start after this turn",
+      "hint": "Only sets the default; you can still change it for each comment before sending."
+    }
   }
 }

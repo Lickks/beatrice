@@ -12,6 +12,7 @@ import {
   Boxes,
   FolderGit2,
   ListPlus,
+  MessageSquare,
   Settings2,
   Tags,
   UserRound,
@@ -30,6 +31,7 @@ import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS } from '../NavBits';
 import { TeamPage } from '../components/TeamPage';
 import { useNarrowWindow } from '../useNarrowWindow';
 import { CodeSettings } from './settings/CodeSettings';
+import { CommentsSettings } from './settings/CommentsSettings';
 import { GeneralSettings } from './settings/GeneralSettings';
 import { LabelsSettings } from './settings/LabelsSettings';
 import { MembersSettings } from './settings/MembersSettings';
@@ -72,6 +74,7 @@ export const SETTINGS_GROUPS: { id: string; tabs: SettingsTab[] }[] = [
     tabs: [
       { id: 'profile', icon: UserRound, Component: ProfileSettings },
       { id: 'notifications', icon: Bell, Component: NotificationsSettings },
+      { id: 'comments', icon: MessageSquare, Component: CommentsSettings },
     ],
   },
   { id: 'connections', tabs: [{ id: 'code', icon: FolderGit2, Component: CodeSettings }] },

@@ -1,6 +1,6 @@
 /**
  * 评论草稿（照 Multica comment-draft-store）：正文 + 批注 + 回复目标 + 已传好的附件（照 Multica draft-upload），只存在本机 localStorage，
- * 按「团队空间 + 任务 + 回复目标」分键，30 天没动的丢掉。退出登录清掉全部；团队空间删了、我被移出 / 离开时清掉那个空间的。
+ * 按「团队空间 + 任务 + 回复目标 / 正在编辑的评论」分键，30 天没动的丢掉。退出登录清掉全部；团队空间删了、我被移出 / 离开时清掉那个空间的。
  *
  *   const key = draftKeys.reply(spaceId, issueId, rootId);
  *   const draft = useCommentDraft(key);
@@ -27,6 +27,8 @@ export const draftKeys = {
   new: (spaceId: string, issueId: string) => `${spaceId}:new:${issueId}`,
   /** 某条讨论里的回复 */
   reply: (spaceId: string, issueId: string, rootId: string) => `${spaceId}:reply:${issueId}:${rootId}`,
+  /** 编辑某条已发的评论（照 Multica edit 草稿；内容和原文一样时不存） */
+  edit: (spaceId: string, issueId: string, commentId: string) => `${spaceId}:edit:${issueId}:${commentId}`,
 };
 
 const STORAGE_KEY = 'beatrice.team.commentDrafts.v1';

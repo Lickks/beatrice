@@ -45,7 +45,8 @@
       "personal": "个人",
       "connections": "连接"
     },
-    "resizeAside": "拖动调整右栏宽度，双击还原"
+    "resizeAside": "拖动调整右栏宽度，双击还原",
+    "comments": "评论"
   },
   "search": {
     "trigger": "搜索",
