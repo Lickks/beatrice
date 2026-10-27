@@ -201,7 +201,7 @@ test(acc.case('D-459', '评论和设置里的标签行右键弹「…」那份�
 
   await go(page, `#/team/${space.id}/issues/${issue.id}`);
   let menu = await rightClick(page.locator(`[data-comment-id="${comment.id}"]`).getByText(text));
-  assert.deepEqual(await itemsOf(menu), ['解决讨论', '编辑', '删除'], '评论的右键菜单项不对');
+  assert.deepEqual(await itemsOf(menu), ['解决讨论', '编辑', '复制', '从这条评论创建子任务', '删除'], '评论的右键菜单项不对');
   await press(menu.getByRole('menuitem', { name: '解决讨论', exact: true }));
   await until(async () => {
     const { entries } = await api('GET', `/team/v1/issues/${issue.id}/timeline`);
