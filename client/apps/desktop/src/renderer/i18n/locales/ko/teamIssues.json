@@ -179,7 +179,10 @@
   },
   "attachment": {
     "add": "Attach files",
-    "uploading": "Uploading…"
+    "uploading": "Uploading…",
+    "delete": "첨부 파일 {{name}} 삭제",
+    "deleteTitle": "이 첨부 파일을 삭제할까요?",
+    "deleteDescription": "\"{{name}}\"이(가) 여기에서 제거됩니다. 되돌릴 수 없습니다."
   },
   "detail": {
     "properties": "Properties",
@@ -201,7 +204,9 @@
     "deleted": "Deleted {{id}}",
     "askEmployee": "직원에게 묻기",
     "askEmployeeHint": "이 작업에 대해 디지털 직원에게 따로 묻기",
-    "more": "더 보기"
+    "more": "더 보기",
+    "doneEditing": "완료",
+    "reactIssue": "이슈에 반응 추가"
   },
   "activity": {
     "system": "System",
@@ -407,5 +412,13 @@
     "tomorrow": "내일",
     "nextWeek": "다음 주",
     "clearDate": "날짜 지우기"
+  },
+  "revision": {
+    "compareTitle": "제목이 동시에 변경되었습니다. 두 버전을 비교하세요.",
+    "compareDescription": "설명이 동시에 변경되었습니다. 두 버전을 비교하세요.",
+    "serverVersion": "서버의 최신 버전",
+    "localVersion": "내 로컬 버전",
+    "keepLocal": "내 버전 유지",
+    "useServer": "최신 버전 사용"
   }
 }

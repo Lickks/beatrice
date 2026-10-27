@@ -1,10 +1,16 @@
-/** 附件：选本机文件 → 上传成控制面 blob（拿 blob_id 再随任务 / 评论提交）；附件卡片点开走 openBlob。 */
+/**
+ * 附件：选本机文件 → 上传成控制面 blob（拿 blob_id 再随任务 / 评论提交）；附件卡片点开走 openBlob。
+ * 任务描述和评论上的附件卡片带删除（照 Multica DeleteAttachment：上传者本人或 owner / admin），只摘掉附件、不删文件本身。
+ */
 import { Paperclip, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+
 import { decodeTeamError, teamApi } from '../api';
-import type { TeamAttachment } from './types';
+import { useIssueCatalog } from './catalog';
+import type { TeamAttachment, TeamMember } from './types';
 
 export interface UploadedBlob {
   id: string;
@@ -103,22 +109,76 @@ export function AttachmentDraft({
   );
 }
 
-export function AttachmentCards({ attachments }: { attachments: TeamAttachment[] }) {
+/** 照 Multica DeleteAttachment：上传者本人，或团队空间 owner / admin */
+export function canDeleteAttachment(a: TeamAttachment, me: TeamMember | undefined): boolean {
+  if (!me) return false;
+  return (a.uploader_type === 'member' && a.uploader_id === me.user_id) || me.role === 'owner' || me.role === 'admin';
+}
+
+/** 任务 / 评论附件卡片的删除：确认后 DELETE，成功回调 onDeleted（重取），失败交给 onError */
+export function useAttachmentRemoval(onDeleted: () => void, onError: (message: string) => void) {
+  const { t } = useTranslation('teamIssues');
+  const { me } = useIssueCatalog();
+  const dialog = useOptionalConfirmDialog();
+  return {
+    canDelete: (a: TeamAttachment) => canDeleteAttachment(a, me),
+    onDelete: async (a: TeamAttachment) => {
+      const ok = dialog
+        ? await dialog.confirm({
+            title: t('attachment.deleteTitle'),
+            description: t('attachment.deleteDescription', { name: a.filename }),
+            confirmText: t('action.delete'),
+            confirmVariant: 'destructive',
+          })
+        : true;
+      if (!ok) return;
+      try {
+        await teamApi.del(`/team/v1/attachments/${a.id}`);
+        onDeleted();
+      } catch (e) {
+        onError(decodeTeamError(e).message);
+      }
+    },
+  };
+}
+
+export function AttachmentCards({
+  attachments,
+  canDelete,
+  onDelete,
+}: {
+  attachments: TeamAttachment[];
+  canDelete?: (a: TeamAttachment) => boolean;
+  onDelete?: (a: TeamAttachment) => void;
+}) {
+  const { t } = useTranslation('teamIssues');
   if (!attachments.length) return null;
   return (
     <div className="mt-1.5 flex flex-wrap gap-1.5">
       {attachments.map((a) => (
-        <button
-          key={a.id}
-          type="button"
-          className="flex max-w-[240px] items-center gap-1.5 rounded-md border border-[var(--border-default)] px-2 py-1 text-xs hover:bg-[var(--surface-hover)]"
-          onClick={() => void teamApi.openBlob(a.blob_id, a.filename)}
-          title={a.filename}
-        >
-          <Paperclip className="h-3.5 w-3.5 shrink-0" />
-          <span className="min-w-0 truncate">{a.filename}</span>
-          <span className="shrink-0 text-[var(--text-tertiary)]">{formatSize(a.size_bytes)}</span>
-        </button>
+        <span key={a.id} className="group/att flex max-w-[240px] items-center rounded-md border border-[var(--border-default)] text-xs" data-attachment-id={a.id}>
+          <button
+            type="button"
+            className="flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 hover:bg-[var(--surface-hover)]"
+            onClick={() => void teamApi.openBlob(a.blob_id, a.filename)}
+            title={a.filename}
+          >
+            <Paperclip className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 truncate">{a.filename}</span>
+            <span className="shrink-0 text-[var(--text-tertiary)]">{formatSize(a.size_bytes)}</span>
+          </button>
+          {onDelete && canDelete?.(a) && (
+            <button
+              type="button"
+              aria-label={t('attachment.delete', { name: a.filename })}
+              title={t('attachment.delete', { name: a.filename })}
+              className="mr-1 shrink-0 rounded p-0.5 text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              onClick={() => onDelete(a)}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </span>
       ))}
     </div>
   );

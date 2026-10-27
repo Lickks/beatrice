@@ -179,7 +179,10 @@
   },
   "attachment": {
     "add": "添加附件",
-    "uploading": "上傳中…"
+    "uploading": "上傳中…",
+    "delete": "刪除附件 {{name}}",
+    "deleteTitle": "刪除這個附件？",
+    "deleteDescription": "「{{name}}」會從這裡移除，無法復原。"
   },
   "detail": {
     "properties": "屬性",
@@ -201,7 +204,9 @@
     "deleted": "已刪除 {{id}}",
     "askEmployee": "問員工",
     "askEmployeeHint": "帶著這個任務私下問數位員工",
-    "more": "更多操作"
+    "more": "更多操作",
+    "doneEditing": "完成",
+    "reactIssue": "給任務加表情"
   },
   "activity": {
     "system": "系統",
@@ -407,5 +412,13 @@
     "tomorrow": "明天",
     "nextWeek": "下週",
     "clearDate": "清除日期"
+  },
+  "revision": {
+    "compareTitle": "標題存在並發修改，請比較兩個版本。",
+    "compareDescription": "描述存在並發修改，請比較兩個版本。",
+    "serverVersion": "伺服器最新版本",
+    "localVersion": "你的本地版本",
+    "keepLocal": "保留我的版本",
+    "useServer": "使用最新版本"
   }
 }
