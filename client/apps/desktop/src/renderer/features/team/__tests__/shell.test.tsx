@@ -3,8 +3,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { get, auth } = vi.hoisted(() => ({
+const { get, put, sortable, auth } = vi.hoisted(() => ({
   get: vi.fn(),
+  put: vi.fn(async () => []),
+  /** 侧栏置顶区的 SortableList：拖拽在 jsdom 里模拟不了，记下 onReorder 直接调（真组件另有 SortableList.test） */
+  sortable: { onReorder: null as null | ((ids: string[]) => void) },
   auth: { dataOwnerId: 'u1', user: null as { name: string; avatar: string | null } | null },
 }));
 
@@ -20,7 +23,15 @@ vi.mock('../issues/CreateIssueDialog', () => ({
   CreateIssueDialog: ({ open }: { open: boolean }) => (open ? <div role="dialog" aria-label="create-issue" /> : null),
 }));
 vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'system', setTheme: () => {} }) }));
-vi.mock('../api', () => ({ teamApi: { get } }));
+vi.mock('../api', () => ({ teamApi: { get, put } }));
+vi.mock('@/components/sidebar/SortableList', () => ({
+  SortableList: <T,>({ items, getId, renderItem, onReorder }: {
+    items: T[]; getId: (t: T) => string; renderItem: (t: T, i: number) => React.ReactNode; onReorder: (ids: string[]) => void;
+  }) => {
+    sortable.onReorder = onReorder;
+    return <div>{items.map((it, i) => <div key={getId(it)}>{renderItem(it, i)}</div>)}</div>;
+  },
+}));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 
 import { ModeSwitcher } from '../ModeSwitcher';
@@ -310,6 +321,26 @@ describe('TeamLayout', () => {
     }
     expect(nav.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/team/s1/issues');
     expect(loadMode('u1')).toBe('team:s1');
+  });
+
+  it('reorders pins by dragging: shows the new order at once and saves positions 1..n (Multica useReorderPins)', async () => {
+    respond({
+      '/team/v1/spaces': SPACES,
+      '/team/v1/inbox/unread-summary': {},
+      '/team/v1/spaces/s1/pins': [
+        { id: 'p1', item_type: 'issue', item_id: 'i9', title: 'Tape-out' },
+        { id: 'p2', item_type: 'project', item_id: 'pj', title: 'Wafer' },
+      ],
+    });
+    renderAt('/team/s1/issues');
+    await screen.findByText('Wafer');
+    const pinned = () => Array.from(document.querySelectorAll('a')).map((a) => a.textContent).filter((t) => t === 'Tape-out' || t === 'Wafer');
+    expect(pinned()).toEqual(['Tape-out', 'Wafer']);
+    // 置顶行是链接：不走浏览器自带的链接拖拽
+    expect(screen.getByText('Wafer').closest('a')?.getAttribute('draggable')).toBe('false');
+    act(() => sortable.onReorder!(['p2', 'p1']));
+    expect(pinned()).toEqual(['Wafer', 'Tape-out']);
+    expect(put).toHaveBeenCalledWith('/team/v1/spaces/s1/pins/reorder', { items: [{ id: 'p2', position: 1 }, { id: 'p1', position: 2 }] });
   });
 
   it('collapses with Ctrl+B, opens new issue with C, and folds groups', async () => {

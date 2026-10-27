@@ -6,6 +6,8 @@
  * 切换器浮在页面标题行左端，`<main>` 上的 `--team-chrome-inset` 给出这段占的宽度，页面标题行据此让位。
  *
  * 窗口窄于 1100px 时导航最宽只占 240px（只在 Team 里：收件箱、任务详情是两栏，主区要留够）。
+ *
+ * 「置顶」区照 Multica app-sidebar 能拖着排序（和 Solo 侧栏同一个 SortableList），松手就按新顺序存（PUT /pins/reorder）。
  */
 import {
   BarChart3,
@@ -33,6 +35,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ChromeActions } from '@/components/layout/ChromeActions';
 import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeometry';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { SortableList } from '@/components/sidebar/SortableList';
 import { UserInfoSection } from '@/components/sidebar/UserInfoSection';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { SectionCollapse } from '@/features/cc-agent/sidebar/SectionCollapse';
@@ -103,9 +106,9 @@ interface TeamPinItem {
   title?: string;
 }
 
-function NavRow({ to, icon: Icon, label, count = 0 }: { to: string; icon: LucideIcon; label: string; count?: number }) {
+function NavRow({ to, icon: Icon, label, count = 0, draggable }: { to: string; icon: LucideIcon; label: string; count?: number; draggable?: boolean }) {
   return (
-    <NavLink to={to} className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS)}>
+    <NavLink to={to} draggable={draggable} className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS)}>
       {({ isActive }) => (
         <>
           <Icon size={15} strokeWidth={1.8} className="shrink-0" />
@@ -236,7 +239,9 @@ function pinPath(pin: TeamPinItem): string {
   return `${pin.item_type === 'project' ? 'projects' : 'issues'}/${id}`;
 }
 
-function useTeamPins(spaceId: string): TeamPinItem[] {
+const pinId = (pin: TeamPinItem) => pin.id;
+
+function useTeamPins(spaceId: string): { pins: TeamPinItem[]; reorder: (ids: string[]) => void } {
   const [pins, setPins] = useState<TeamPinItem[]>([]);
   const refresh = useCallback(() => {
     teamApi
@@ -249,7 +254,17 @@ function useTeamPins(spaceId: string): TeamPinItem[] {
     // 保存的视图改名 / 删除也会改置顶的标题或把它摘掉
     if (e.type === 'reset' || ((e.type.startsWith('pin:') || e.type.startsWith('issue_view:')) && (!e.space_id || e.space_id === spaceId))) refresh();
   });
-  return pins;
+  /** 拖完先按新顺序显示，再存（照 Multica useReorderPins：位置写成 1..n）；存不上就按服务端的重取 */
+  const reorder = useCallback(
+    (ids: string[]) => {
+      setPins((prev) => ids.map((id) => prev.find((p) => p.id === id)).filter((p): p is TeamPinItem => !!p));
+      teamApi
+        .put(`/team/v1/spaces/${encodeURIComponent(spaceId)}/pins/reorder`, { items: ids.map((id, i) => ({ id, position: i + 1 })) })
+        .catch(refresh);
+    },
+    [spaceId, refresh],
+  );
+  return { pins, reorder };
 }
 
 /** 别处删了团队空间、把我移出时清掉那个空间的评论草稿（照 Multica use-realtime-sync）；自己删 / 离开在设置页里清。 */
@@ -270,7 +285,7 @@ export function TeamLayout() {
   const { dataOwnerId } = useAuth();
   const spaceId = useTeamSpaceId();
   const spaces = useTeamSpaces();
-  const pins = useTeamPins(spaceId);
+  const { pins, reorder: reorderPins } = useTeamPins(spaceId);
   const [collapsed, toggleCollapsed] = useNavCollapsed();
   // 宽度和 Solo 侧栏共用（同一个存档、同一套上下限），拖哪边两边一起变
   const { width: savedWidth, isDragging, handleDragStart, resetWidth } = useSidebarResize();
@@ -381,9 +396,17 @@ export function TeamLayout() {
                       onToggle={() => toggleGroup('pinned')}
                       current={currentPin && (currentPin.title || currentPin.item_id)}
                     >
-                      {pins.map((pin) => (
-                        <NavRow key={pin.id} to={teamPath(spaceId, pinPath(pin))} icon={Pin} label={pin.title || pin.item_id} />
-                      ))}
+                      <SortableList
+                        items={pins}
+                        getId={pinId}
+                        onReorder={reorderPins}
+                        // 默认的 filter 不让从链接起拖；置顶行整行就是链接
+                        filter="button, input, textarea, select, [data-no-drag]"
+                        className="space-y-0.5"
+                        renderItem={(pin) => (
+                          <NavRow to={teamPath(spaceId, pinPath(pin))} icon={Pin} label={pin.title || pin.item_id} draggable={false} />
+                        )}
+                      />
                     </NavGroup>
                   )}
                 </div>
