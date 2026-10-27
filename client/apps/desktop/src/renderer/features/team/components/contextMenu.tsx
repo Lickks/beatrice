@@ -26,9 +26,12 @@ export function leaveToNative(e: MouseEvent): boolean {
   return Boolean(sel && !sel.isCollapsed && sel.toString().trim() && target && sel.containsNode(target, true));
 }
 
-/** 锚在某个点上的隐形触发点（下拉菜单 / 弹出层从这里展开） */
-export function PointAnchor({ at }: { at: MenuPoint }) {
-  return <span aria-hidden className="pointer-events-none fixed size-px" style={{ left: at.x, top: at.y }} />;
+/**
+ * 锚在某个点上的隐形触发点（下拉菜单 / 弹出层从这里展开）。要放在 `*Trigger asChild` 里：
+ * ref 和其余属性必须落到 span 上，Radix 量不到它就不定位，菜单会停在窗口外面。
+ */
+export function PointAnchor({ at, ...props }: { at: MenuPoint } & ComponentProps<'span'>) {
+  return <span aria-hidden {...props} className="pointer-events-none fixed size-px" style={{ left: at.x, top: at.y }} />;
 }
 
 export function useContextMenu() {

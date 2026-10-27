@@ -67,6 +67,8 @@ describe('issue context menu', () => {
     render(<IssueRow issue={issue()} onOpen={() => {}} />);
     rightClick(document.querySelector('[data-issue-id="a"]')!);
     const menu = await screen.findByTestId('team-context-menu');
+    // 隐形锚点要拿到 Radix 给触发器的属性（含 ref），不然菜单量不到位置、停在窗口外
+    expect(document.querySelector('span.fixed.size-px[data-state="open"]')).not.toBeNull();
     for (const label of ['menu.rename', 'field.status', 'field.priority', 'field.assignee', 'field.startDate', 'field.dueDate', 'detail.pin', 'menu.relations', 'detail.delete'])
       expect(menu.textContent).toContain(label);
     fireEvent.click(screen.getByText('field.priority'));

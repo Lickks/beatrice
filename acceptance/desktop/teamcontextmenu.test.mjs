@@ -67,6 +67,10 @@ async function rightClick(locator) {
   await locator.click({ button: 'right' });
   const menu = page.getByRole('menu').last();
   await menu.waitFor();
+  // 菜单要真的出现在窗口里（锚点量不到时它停在窗口外，DOM 里却在）
+  const box = await menu.boundingBox();
+  const view = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
+  assert.ok(box && box.y >= 0 && box.x >= 0 && box.y + box.height <= view.height + 1, `右键菜单不在窗口里：${JSON.stringify(box)}`);
   return menu;
 }
 const itemsOf = async (menu) => (await menu.getByRole('menuitem').allInnerTexts()).map((s) => s.trim());
