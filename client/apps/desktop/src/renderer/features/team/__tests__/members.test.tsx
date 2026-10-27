@@ -19,6 +19,7 @@ vi.mock('react-router-dom', async (orig) => ({ ...(await orig<typeof import('rea
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:alice' } }) }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light', setTheme: vi.fn() }) }));
 vi.mock('../issues/IssuesView', () => ({
   IssuesView: ({ fixed }: { fixed: unknown }) => <div data-testid="issues" data-fixed={JSON.stringify(fixed)} />,
