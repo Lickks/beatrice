@@ -149,7 +149,7 @@ export function ModeSwitcher({
           <DropdownMenuSeparator />
           <DropdownMenuItem
             onSelect={() => {
-              void loadTeamMe(user?.id ?? '').then((me) => {
+              void loadTeamMe(user?.id ?? '', true).then((me) => {
                 if (!needsOnboarding(me, state.spaces.length)) return setCreateOpen(true);
                 saveRoute(dataOwnerId, current, `${pathname}${search}`);
                 navigate(ONBOARDING_PATH);

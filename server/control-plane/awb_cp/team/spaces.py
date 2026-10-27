@@ -112,6 +112,15 @@ _CHILD_TABLES = (
 )
 
 
+def mark_onboarded(session: Session, user_id: str, now: str) -> None:
+    """记下这个人进过 Team（照 Multica onboarded_at，可重入）：走完 / 跳过首次引导、或建了团队空间之后都不再出引导。"""
+    profile = session.get(tm.TeamUserProfile, user_id)
+    if profile is None:
+        session.add(tm.TeamUserProfile(user_id=user_id, profile_description="", timezone="", onboarded_at=now, updated_at=now))
+    elif profile.onboarded_at is None:
+        profile.onboarded_at = profile.updated_at = now
+
+
 def default_prefix(slug: str) -> str:
     """Multica defaultIssuePrefixFromSlug：slug 里的字母数字取前 4 位转大写。"""
     head = re.sub(r"[^a-zA-Z0-9]", "", slug)[:4]
@@ -302,6 +311,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 raise TeamConflict("team space slug already exists", "team_slug_taken") from error
             session.add(tm.TeamMember(space_id=space.id, user_id=user["id"], role=ROLE_OWNER, created_at=now))
             seed_builtin_statuses(session, space.id)
+            mark_onboarded(session, user["id"], now)
             # 创建者别的设备上的切换器也要出现它
             publish(session, "space:created", {"space": space_view(space, ROLE_OWNER)}, space_id=space.id,
                     user_id=user["id"], actor_type=ACTOR_MEMBER, actor_id=user["id"])

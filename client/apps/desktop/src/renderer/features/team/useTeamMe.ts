@@ -33,9 +33,9 @@ function remember(me: TeamMe | null): TeamMe | null {
   return me;
 }
 
-/** 不在组件里时取一次（同一份缓存）；`key` 是登录账号 id */
-export function loadTeamMe(key: string): Promise<TeamMe | null> {
-  if (cache?.key !== key) {
+/** 不在组件里时取一次（同一份缓存）；`key` 是登录账号 id，`fresh` 时重新问服务端（要按最新的 onboarded_at 拿主意时） */
+export function loadTeamMe(key: string, fresh = false): Promise<TeamMe | null> {
+  if (fresh || cache?.key !== key) {
     const promise = teamApi
       .get<TeamMe>('/team/v1/me')
       .catch(() => null)

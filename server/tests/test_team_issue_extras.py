@@ -72,6 +72,12 @@ def test_onboarding_complete_is_per_user_and_idempotent() -> None:
     assert e.h.client.post("/team/v1/me/onboarding/complete").status_code == 401
 
 
+def test_creating_a_team_space_counts_as_onboarded() -> None:
+    e = Env()  # alice 建了 Acme
+    assert e.ok("GET", "/me", e.alice)["onboarded_at"]
+    assert e.ok("GET", "/me", e.bob)["onboarded_at"] is None  # 只是被拉进来的不算
+
+
 def test_me_profile_patch_only_touches_given_keys_and_validates() -> None:
     e = Env()
     got = e.ok("PATCH", "/me", e.bob, json={"profile_description": "  Backend engineer (Go).  "})
