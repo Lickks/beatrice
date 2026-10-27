@@ -147,11 +147,13 @@ export function SidebarTopNav({
   // 不被短导航父盒的底边提前带走。输入框仍是同一份实例。
   if (section === 'scrollable') {
     // 搜索行紧贴固定段的「新建」(间距 = pinned 段的 pb-0.5);下一块由滚动容器的 gap-2 隔开 8px。
+    // 滚动容器右侧常驻 12px 滚动条槽(scrollbar-gutter: stable),它就充当右内边距,这里不再加 pr,
+    // 行宽和行尾快捷键才与固定段的「新建」对齐。
     return (
       <>
         <div
           className={cn(
-            'px-3',
+            'pl-3',
             !showRest && 'pb-2.5',
             pinSearch && 'sticky top-0 z-30 bg-[var(--cmd-palette-bg)]',
           )}
@@ -159,7 +161,7 @@ export function SidebarTopNav({
           {searchRow}
         </div>
         {showRest && (
-          <div className="flex flex-col gap-0.5 px-3 pb-2.5">
+          <div className="flex flex-col gap-0.5 pl-3 pb-2.5">
             {automationsRow}
             {pluginsRow}
           </div>
