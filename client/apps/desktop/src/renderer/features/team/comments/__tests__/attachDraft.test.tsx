@@ -90,7 +90,7 @@ describe('comment draft attachments', () => {
   it('a pasted screenshot uploads into the draft, survives a remount, and goes out with the comment', async () => {
     upload.mockResolvedValue(blob('b9', 'shot.png'));
     const first = render(<CommentComposer issue={ISSUE} runs={[]} />);
-    const box = screen.getByLabelText('comment.placeholder');
+    const box = screen.getByLabelText(/^comment\.placeholder/);
     const event = pasteFiles(box, [new File(['png'], 'shot.png', { type: 'image/png' })]);
     expect(event.defaultPrevented).toBe(true);
     await waitFor(() => expect(commentDrafts.get(KEY).attachments.map((a) => a.id)).toEqual(['b9']));
@@ -101,7 +101,7 @@ describe('comment draft attachments', () => {
     resetCommentDraftsForTest();
     render(<CommentComposer issue={ISSUE} runs={[]} />);
     expect(document.querySelector('[data-draft-attachment="shot.png"]')).toBeTruthy();
-    const editor = screen.getByLabelText('comment.placeholder') as HTMLElement & { editor: { commands: { insertContent: (t: string) => void } } };
+    const editor = screen.getByLabelText(/^comment\.placeholder/) as HTMLElement & { editor: { commands: { insertContent: (t: string) => void } } };
     act(() => editor.editor.commands.insertContent('see'));
     fireEvent.click(await screen.findByRole('button', { name: 'comment.send' }));
     await waitFor(() =>
