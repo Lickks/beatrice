@@ -750,6 +750,7 @@ export function IssueBoardView({
   collapseEmpty = false,
   firstTask = false,
   paging,
+  columnExtra,
 }: {
   issues: TeamIssue[];
   onOpen: (issue: TeamIssue) => void;
@@ -774,6 +775,8 @@ export function IssueBoardView({
   firstTask?: boolean;
   /** 按组分页：列头的条数、列尾的加载更多 */
   paging?: GroupPaging | null;
+  /** 状态列列头右边多放的东西（项目看板：这一列交给谁） */
+  columnExtra?: (status: string) => ReactNode;
 }) {
   const { t } = useTranslation('teamIssues');
   const tv = useTranslation('teamIssueViews').t;
@@ -878,6 +881,7 @@ export function IssueBoardView({
                 {col.header}
                 <span className="text-[var(--text-tertiary)]">{paging?.total(key) ?? column.length}</span>
                 <span className="flex-1" />
+                {col.status !== undefined && columnExtra?.(col.status)}
                 {onHideStatus && col.status !== undefined && (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>

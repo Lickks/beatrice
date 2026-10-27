@@ -1,6 +1,7 @@
 /**
  * 项目属性「工作流」（照 Multica project-workflow-row）：owner/admin 和身为项目负责人的成员可以切换，
  * 其他人只读。选了别的工作流先预演，弹映射对话框（只给新工作流里没有的状态选目标）再提交；切换不交接、不起运行。
+ * 切换逻辑（`useProjectWorkflowSwitch`）和工作流选项（`WorkflowChoiceItems`）项目看板的「工作流」菜单也用。
  *
  *   <ProjectWorkflowRow spaceId={spaceId} project={project} />
  */
@@ -24,7 +25,7 @@ import { teamPath } from '../nav';
 import { useSpace } from '../spaces/useSpace';
 import { handsOff, projectWorkflow, type MappingPlan, type TeamProjectLite, type Workflow } from './model';
 import { errorText } from './parts';
-import { useWorkflowData } from './useWorkflowData';
+import { useWorkflowData, type WorkflowData } from './useWorkflowData';
 import { WorkflowMappingDialog } from './WorkflowMappingDialog';
 
 interface PendingSwitch {
@@ -34,19 +35,11 @@ interface PendingSwitch {
   targetKeys: string[];
 }
 
-export function ProjectWorkflowRow({ spaceId, project }: { spaceId: string; project: TeamProjectLite }) {
+/** 切换项目的工作流：`choose(w)` 先预演，要映射时 `dialog` 里弹映射对话框，确认后提交。 */
+export function useProjectWorkflowSwitch(project: TeamProjectLite, data: WorkflowData) {
   const { t } = useTranslation('teamWorkflows');
-  const navigate = useNavigate();
-  const data = useWorkflowData(spaceId);
-  const { space, myId } = useSpace(spaceId);
   const [pending, setPending] = useState<PendingSwitch | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const isAdmin = space?.role === 'owner' || space?.role === 'admin';
-  const canManage = isAdmin || (project.lead_type === 'member' && !!myId && project.lead_id === myId);
-  const current = projectWorkflow(data.workflows, project);
-  const name = current ? (current.is_default ? t('defaultName') : current.name) : t('defaultName');
-  const handoffs = current ? current.steps.filter(handsOff).length : 0;
   const url = `/team/v1/projects/${encodeURIComponent(project.id)}/workflow`;
 
   const choose = async (w: Workflow) => {
@@ -82,6 +75,72 @@ export function ProjectWorkflowRow({ spaceId, project }: { spaceId: string; proj
     }
   };
 
+  const dialog = (
+    <WorkflowMappingDialog
+      plan={pending?.plan ?? null}
+      variant={{ kind: 'switch', projectName: project.title, workflowName: pending?.name ?? '' }}
+      targetKeys={pending?.targetKeys ?? []}
+      statusOf={data.statusOf}
+      pending={busy}
+      onCancel={() => setPending(null)}
+      onConfirm={(mapping) => void apply(mapping)}
+    />
+  );
+  return { choose, busy, dialog };
+}
+
+/** 下拉里的工作流选项：名称（Default 带「默认」）、几个状态、哪些项目在用，当前的打勾。 */
+export function WorkflowChoiceItems({
+  data,
+  currentId,
+  onChoose,
+}: {
+  data: WorkflowData;
+  currentId: string | undefined;
+  onChoose: (w: Workflow) => void;
+}) {
+  const { t } = useTranslation('teamWorkflows');
+  return (
+    <>
+      {data.workflows.map((w) => {
+        const usedBy = data.projects.filter((p) => w.project_ids.includes(p.id)).map((p) => p.title).join(t('listSeparator'));
+        return (
+          <DropdownMenuItem key={w.id} onSelect={() => onChoose(w)}>
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-2">
+                <span className="truncate font-medium">{w.is_default ? t('defaultName') : w.name}</span>
+                {w.is_default && (
+                  <span className="rounded bg-[var(--surface-chip)] px-1.5 text-11 text-muted-foreground">
+                    {t('project.defaultBadge')}
+                  </span>
+                )}
+              </span>
+              <span className="block text-12 text-muted-foreground">{t('settings.statuses', { count: w.steps.length })}</span>
+              <span className="block truncate text-12 text-muted-foreground">
+                {usedBy ? t('project.usedByShort', { names: usedBy }) : t('project.usedByNobody')}
+              </span>
+            </span>
+            {w.id === currentId && <Check aria-hidden size={14} className="shrink-0" />}
+          </DropdownMenuItem>
+        );
+      })}
+    </>
+  );
+}
+
+export function ProjectWorkflowRow({ spaceId, project }: { spaceId: string; project: TeamProjectLite }) {
+  const { t } = useTranslation('teamWorkflows');
+  const navigate = useNavigate();
+  const data = useWorkflowData(spaceId);
+  const { space, myId } = useSpace(spaceId);
+  const { choose, busy, dialog } = useProjectWorkflowSwitch(project, data);
+
+  const isAdmin = space?.role === 'owner' || space?.role === 'admin';
+  const canManage = isAdmin || (project.lead_type === 'member' && !!myId && project.lead_id === myId);
+  const current = projectWorkflow(data.workflows, project);
+  const name = current ? (current.is_default ? t('defaultName') : current.name) : t('defaultName');
+  const handoffs = current ? current.steps.filter(handsOff).length : 0;
+
   const label = (
     <>
       <WorkflowIcon aria-hidden size={14} className="shrink-0 text-muted-foreground" />
@@ -106,28 +165,7 @@ export function ProjectWorkflowRow({ spaceId, project }: { spaceId: string; proj
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-80">
             <DropdownMenuLabel>{t('project.pickerTitle')}</DropdownMenuLabel>
-            {data.workflows.map((w) => {
-              const usedBy = data.projects.filter((p) => w.project_ids.includes(p.id)).map((p) => p.title).join(t('listSeparator'));
-              return (
-                <DropdownMenuItem key={w.id} onSelect={() => void choose(w)}>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-2">
-                      <span className="truncate font-medium">{w.is_default ? t('defaultName') : w.name}</span>
-                      {w.is_default && (
-                        <span className="rounded bg-[var(--surface-chip)] px-1.5 text-11 text-muted-foreground">
-                          {t('project.defaultBadge')}
-                        </span>
-                      )}
-                    </span>
-                    <span className="block text-12 text-muted-foreground">{t('settings.statuses', { count: w.steps.length })}</span>
-                    <span className="block truncate text-12 text-muted-foreground">
-                      {usedBy ? t('project.usedByShort', { names: usedBy }) : t('project.usedByNobody')}
-                    </span>
-                  </span>
-                  {w.id === current?.id && <Check aria-hidden size={14} className="shrink-0" />}
-                </DropdownMenuItem>
-              );
-            })}
+            <WorkflowChoiceItems data={data} currentId={current?.id} onChoose={(w) => void choose(w)} />
             {isAdmin && (
               <>
                 <DropdownMenuSeparator />
@@ -140,15 +178,7 @@ export function ProjectWorkflowRow({ spaceId, project }: { spaceId: string; proj
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      <WorkflowMappingDialog
-        plan={pending?.plan ?? null}
-        variant={{ kind: 'switch', projectName: project.title, workflowName: pending?.name ?? '' }}
-        targetKeys={pending?.targetKeys ?? []}
-        statusOf={data.statusOf}
-        pending={busy}
-        onCancel={() => setPending(null)}
-        onConfirm={(mapping) => void apply(mapping)}
-      />
+      {dialog}
     </div>
   );
 }

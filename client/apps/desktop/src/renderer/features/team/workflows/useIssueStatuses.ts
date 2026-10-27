@@ -8,6 +8,7 @@
  * - `isAllowed(key)`：命名工作流只收它列的状态；Default 什么都收（已在旧状态上的任务照旧）
  * - `handlerLabel(key)` / `handlerActor(key)`：进入该状态会交给谁；没项目、不交接或项目负责人没设时为空
  * - `handlerLabelFor(projectId, key)`：同上，但给任意项目（跨项目的看板逐张卡用）
+ * - `data`：底下的工作流数据（看板列头的交接、工作流菜单直接用，不再各取一份）
  */
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -57,6 +58,7 @@ export function useIssueStatuses(spaceId: string, projectId: string | null | und
   const handlerLabel = useCallback((key: string) => handlerLabelFor(projectId, key), [handlerLabelFor, projectId]);
 
   return {
+    data,
     loaded: data.loaded,
     workflow,
     project,

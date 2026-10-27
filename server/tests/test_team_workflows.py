@@ -361,3 +361,41 @@ def test_brief_preview() -> None:
     assert text.startswith("This project's workflow — Flow (Proj)\n")
     assert "> Check\n> the tests\n" in text and "- `in_review` In Review — hands off to Sentinel   ← current" in text
     assert e.call("POST", f"/workflows/{wf['id']}/brief", json={"status_key": "qa"}).status_code == 400
+
+
+def test_column_handoff_saves_on_workflow_or_project_copy() -> None:
+    """照 Multica SetIssueWorkflowHandoff：看板列头改一列的交接；共用的命名工作流可只改给一个项目（复制一份）。"""
+    e = Env()
+    emp = e.employee("Sentinel")
+    wf = e.workflow([{"status_key": "in_progress"}, {"status_key": "in_review"}], name="Flow")
+    a, b = e.project(title="Alpha"), e.project(title="Beta")
+    e.use(a, wf["id"])
+    e.use(b, wf["id"])
+    body = {"handler": {"type": "employee", "id": emp}, "instructions": "Review it"}
+    saved = e.req("PUT", f"/workflows/{wf['id']}/handoffs/in_review", json=body)
+    step = next(s for s in saved["steps"] if s["status_key"] == "in_review")
+    assert step["handler"] == {"type": "employee", "id": emp} and step["instructions"] == "Review it"
+    assert sorted(saved["project_ids"]) == sorted([a, b])
+    # 只用于 Beta：原工作流不动，Beta 改用「Flow (Beta)」
+    copy = e.req("PUT", f"/workflows/{wf['id']}/handoffs/in_progress",
+                 json={"handler": {"type": "project_lead"}, "copy_for_project_id": b})
+    assert copy["name"] == "Flow (Beta)" and copy["project_ids"] == [b] and copy["id"] != wf["id"]
+    assert next(s for s in copy["steps"] if s["status_key"] == "in_progress")["handler"] == {"type": "project_lead"}
+    original = e.req("GET", f"/workflows/{wf['id']}")
+    assert original["project_ids"] == [a]
+    assert next(s for s in original["steps"] if s["status_key"] == "in_progress")["handler"] == {"type": "none"}
+    # 再复制一次重名就编号；项目没用这个工作流 → 409；Default 不能复制；不交接的列 → 400；成员 → 403
+    e.use(b, wf["id"])
+    again = e.req("PUT", f"/workflows/{wf['id']}/handoffs/in_progress",
+                  json={"handler": {"type": "none"}, "copy_for_project_id": b})
+    assert again["name"] == "Flow (Beta 2)"
+    assert e.call("PUT", f"/workflows/{wf['id']}/handoffs/in_progress",
+                  json={"handler": {"type": "none"}, "copy_for_project_id": b}).status_code == 409
+    default = next(w for w in e.req("GET", f"/spaces/{e.space}/workflows")["workflows"] if w["is_default"])
+    assert e.call("PUT", f"/workflows/{default['id']}/handoffs/todo",
+                  json={"handler": {"type": "none"}, "copy_for_project_id": b}).status_code == 400
+    assert e.call("PUT", f"/workflows/{wf['id']}/handoffs/done", json=body).status_code == 400
+    assert e.call("PUT", f"/workflows/{wf['id']}/handoffs/in_review", e.bob, json=body).status_code == 403
+    # Default 也能直接改一列
+    out = e.req("PUT", f"/workflows/{default['id']}/handoffs/todo", json={"handler": {"type": "project_lead"}})
+    assert next(s for s in out["steps"] if s["status_key"] == "todo")["handler"] == {"type": "project_lead"}

@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 
 import { GoalPicker } from '../../goals/GoalBits';
 import { teamPath } from '../../nav';
+import { IssueFlowCard } from '../../workflows/IssueFlowCard';
 import { useIssueCatalog } from '../catalog';
 import {
   ActorAvatar,
@@ -199,6 +200,7 @@ export function IssueProperties({
   const { t } = useTranslation('teamIssues');
   const { t: tr } = useTranslation('teamRuns');
   const { t: tg } = useTranslation('teamGoals');
+  const { t: tw } = useTranslation('teamWorkflows');
   const catalog = useIssueCatalog();
   const navigate = useNavigate();
   const properties = catalog.properties.filter((p) => !p.archived_at);
@@ -241,6 +243,8 @@ export function IssueProperties({
       <Row label={t('field.project')}>
         <ProjectPicker value={issue.project_id} onChange={(project_id) => onChange({ project_id })} />
       </Row>
+      <IssueFlowCard spaceId={issue.space_id} projectId={issue.project_id} currentStatus={issue.status}
+        wrap={(card) => <Row label={tw('project.label')}>{card}</Row>} />
       <Row label={tg('field.goal')}>
         <GoalPicker spaceId={issue.space_id} value={issue.goal ?? null} onChange={(goal_id) => onChange({ goal_id })} />
       </Row>

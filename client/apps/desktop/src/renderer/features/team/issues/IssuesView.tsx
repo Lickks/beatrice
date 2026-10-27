@@ -6,6 +6,7 @@
  * 被隐藏状态的提示、多选批量操作。卡片 / 行上的「运行失败」点开是那次运行的执行记录。
  * 任务页、我的任务、项目详情、数字员工详情「工作」页签共用（项目详情传 fixed={{ project: [id] }}，员工传 fixed 负责人 / 创建者并且 listOnly；
  * 只有任务页传 savedViews 开视图条）。fixed 里定死的负责人 / 创建者不再出现在筛选里，定死了负责人或创建者也不出「全部 / 成员 / 数字员工」。
+ * 项目详情（限定一个项目）另有工具栏「工作流」菜单（完整流程、切换工作流）和看板状态列列头的「交给谁」（照 Multica）。
  * 看板、列表按组分页：每组先取 50 条、滚到底加载更多，组的条数按服务端全量算；表格、泳道、甘特一次最多 500 条。
  * 显示配置见 issue-views/viewConfig.ts，存 localStorage；选中保存的视图时以视图的配置为准、改了可再保存。
  * 进任务详情再返回时滚回原来的位置（照 Multica list-view，按视图和显示方式分别记；看板各列自己的竖向滚动不记）。
@@ -55,6 +56,8 @@ import {
 } from '../issue-views/viewConfig';
 import { teamPath } from '../nav';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
+import { ColumnHandoff } from '../workflows/ColumnHandoff';
+import { ProjectWorkflowMenu } from '../workflows/ProjectWorkflowMenu';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { useIssueCatalog } from './catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
@@ -271,6 +274,9 @@ export function IssuesView({
   // 列跟随工作流：限定在一个项目时用它的工作流，否则 Default
   const flow = useIssueStatuses(spaceId, fixed?.project?.length === 1 ? fixed.project[0] : null);
   const ordered = flow.loaded && flow.statuses.length ? flow.statuses : undefined;
+  // 项目看板（照 Multica）：工具栏「工作流」菜单、状态列列头「交给谁」；改交接只有 owner/admin，切换工作流还有身为项目负责人的成员
+  const isAdmin = catalog.me?.role === 'owner' || catalog.me?.role === 'admin';
+  const canManageProject = isAdmin || (flow.project?.lead_type === 'member' && !!catalog.me && flow.project.lead_id === catalog.me.user_id);
 
   // ---- 保存的视图 ----
   const [params, setParams] = useSearchParams();
@@ -473,6 +479,11 @@ export function IssuesView({
     : [...new Set(base.filter((i) => !shownIssues.includes(i)).map((i) => i.status))];
   // 只看运行失败时条数按本地筛出来的算，不用服务端的分组条数
   const groupPaging = failedOn ? null : paging;
+  const columnHandoff = flow.project && flow.workflow && groupBy === 'status'
+    ? (status: string) => (
+        <ColumnHandoff data={flow.data} workflow={flow.workflow!} project={flow.project!} status={status} isAdmin={isAdmin} />
+      )
+    : undefined;
   const manual = effectiveSort(config).sort === 'position';
   const marks = { working: workingRuns.byIssue, failed: failedRuns, onOpenRun: openRun, selected, highlightId };
   const hideStatus = (key: string) => patch({ hidden_statuses: toggleIn(config.hidden_statuses, key) });
@@ -502,6 +513,7 @@ export function IssuesView({
             collapseEmpty={collapseEmpty}
             firstTask={!loading && base.length === 0 && !hasFilters}
             paging={groupPaging}
+            columnExtra={columnHandoff}
           />
         );
       case 'table':
@@ -675,6 +687,10 @@ export function IssuesView({
             <ViewActions views={saved.views} activeId={activeView?.id ?? null} dirty={dirty} config={config} onSaved={onSaved} />
           )}
           {toolbarExtra}
+          {flow.project && flow.workflow && (
+            <ProjectWorkflowMenu spaceId={spaceId} data={flow.data} workflow={flow.workflow} project={flow.project}
+              isAdmin={isAdmin} canManage={canManageProject} compact={compact} />
+          )}
           <Popover>
             <PopoverTrigger asChild>
               <button

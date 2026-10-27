@@ -84,7 +84,8 @@ export function Picker({
           <ChevronDown aria-hidden size={14} className="shrink-0 text-muted-foreground" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-80 overflow-y-auto">
+      {/* 盖过弹窗（z 10000）和浮层（看板列头的交接，z 10001） */}
+      <DropdownMenuContent align="start" className="z-[10002] max-h-80 overflow-y-auto">
         {options.map((o) => (
           <DropdownMenuItem key={o.value} onSelect={() => onChange(o.value)}>
             {o.label}

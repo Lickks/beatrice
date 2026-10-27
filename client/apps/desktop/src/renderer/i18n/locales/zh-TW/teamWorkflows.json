@@ -118,7 +118,20 @@
     "nextHint": "寫進處理人收到的說明裡，告訴它下一步該把狀態改成什麼。系統不會在運行結束後自動推進狀態。",
     "previewBrief": "預覽數字員工收到的說明",
     "previewTitle": "「{{status}}」這一步的說明",
-    "previewDescription": "任務進入這一步時，處理人的運行會收到這段說明。預覽不需要先保存。"
+    "previewDescription": "任務進入這一步時，處理人的運行會收到這段說明。預覽不需要先保存。",
+    "add": "交給…",
+    "title": "任務進入「{{status}}」時",
+    "saved": "交接已儲存",
+    "readOnly": "交接屬於工作流程，由團隊空間管理員修改。",
+    "scopeLine": "屬於「{{workflow}}」工作流程",
+    "scopeLineShared": "屬於「{{workflow}}」，也用於 {{projects}}",
+    "scopeMore": "{{names}} 等 {{count}} 個項目",
+    "scopeQuestion": "這次修改用在哪？",
+    "scopeAll": "用於「{{workflow}}」的 {{count}} 個項目",
+    "scopeAllHint": "{{projects}} 都按新的交接執行",
+    "scopeProject": "只用於{{project}}",
+    "scopeProjectHint": "複製一份「{{copy}}」給{{project}}用，其他項目不變",
+    "savedCopy": "已儲存到「{{workflow}}」，只有{{project}}使用"
   },
   "mapping": {
     "issues_other": "{{count}} 個任務",
@@ -213,5 +226,22 @@
         "waiting": "等待反饋"
       }
     }
+  },
+  "createHandoffHint": "建立後交給 {{name}}",
+  "handsOffTo": "交給 {{name}}",
+  "menu": {
+    "viewFlow": "查看完整流程",
+    "switch": "切換工作流程"
+  },
+  "flow": {
+    "title": "「{{workflow}}」工作流程",
+    "scopeOwn": "只有這個項目使用這個工作流程。",
+    "scopeShared_other": "{{count}} 個項目使用這個工作流程，它的交接對這些項目都生效。",
+    "noHandoffHere": "不交接"
+  },
+  "detail": {
+    "followsProject": "（跟隨項目）",
+    "cardTitle": "「{{workflow}}」· 跟隨項目「{{project}}」",
+    "cardHint": "這些欄和交接由項目的工作流程決定。"
   }
 }

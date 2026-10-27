@@ -3,7 +3,8 @@
  * 列表、代码块、行内代码，存下来的 Markdown 和详情页渲染一致，见 comments/richMarkdown）、状态、优先级、负责人、项目、父任务、阶段、日期、标签、附件。
  * 标题和描述在同一个滚动区，弹窗随内容长高，到视口 80% 后整体滚；属性行和按钮固定在底部。
  * 右上角展开 / 关闭；底部「继续创建」开关、Ctrl+Enter 创建。负责人选了数字员工 / 小队时，属性行上方一行小字说建好后会不会马上开始
- * （照 Multica CreateRunHint：按服务端触发预览说，不弹确认、不拦提交；想先不开始就把状态放到待规划）。
+ * （照 Multica CreateRunHint：按服务端触发预览说，不弹确认、不拦提交；想先不开始就把状态放到待规划）；没选负责人、项目工作流的
+ * 起始列会交给某人时，这一行写「创建后交给 X」（照 Multica WorkflowHandoffHint）。
  * `defaults` 预填（看板某列、子任务的父任务、项目详情的项目）；不带预填打开时恢复上次没提交的草稿：照 Multica 没有「取消」，
  * 右上角 × / Esc 关掉就是存草稿；再打开时顶部写「已恢复上次没提交的草稿 · 40 分钟前保存」、旁边「丢弃草稿」，标题全选，接着打字不会接在旧草稿后面。
  * 两种模式是同一份草稿（照 Multica draft-store：手动的标题 / 描述 / 属性和数字员工模式的那段话存在一起）：「丢弃草稿」和建好都两边一起清掉。
@@ -31,6 +32,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { CreateHandoffHint } from '../workflows/CreateHandoffHint';
 import { AttachmentDraft, FileDropOverlay, useFileDropZone, useUploads, type UploadedBlob } from './attachments';
 import { isAgentAssignee, useIssueCatalog } from './catalog';
 import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
@@ -634,7 +636,12 @@ export function CreateIssueDialog({
               </Suspense>
             </div>
           )}
-          {!agent && <CreateRunHint spaceId={spaceId} draft={draft} />}
+          {!agent &&
+            (draft.assignee_id ? (
+              <CreateRunHint spaceId={spaceId} draft={draft} />
+            ) : (
+              <CreateHandoffHint spaceId={spaceId} projectId={draft.project_id} status={draft.status} />
+            ))}
           {agent ? (
             <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
               <QuickActorPicker
