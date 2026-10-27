@@ -1,12 +1,12 @@
 /**
  * 新建 Skill（照 Multica create-skill-dialog）：右上角 ×、标题下一句说明，先选方式——手动创建 / 从本机导入（文件夹或 .zip / .skill）/
- * 从 URL 导入（GitHub、Skills.sh、ClawHub）/ 从数字员工工位复制。导入撞名时就地给出
- * 覆盖（仅创建者）/ 另存为新名称 / 跳过。手动创建撞名时报错写在名称框下并标红；SKILL.md 清空时「创建」旁写明原因。
+ * 从 URL 导入（GitHub、Skills.sh、ClawHub）/ 从本机复制 / 从数字员工工位复制。导入撞名时就地给出
+ * 覆盖（仅创建者）/ 另存为新名称 / 跳过；两种复制可多选，撞名的攒到一起一次处理。手动创建撞名时报错写在名称框下并标红；SKILL.md 清空时「创建」旁写明原因。
  * 字号三级：标题 18px、选项名 15px 中粗、说明 13px。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowLeft, ChevronRight, Download, FolderOpen, HardDrive, Plus, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, ChevronRight, Download, FolderOpen, HardDrive, Laptop, Plus, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -27,7 +27,7 @@ import {
   type TeamSkillDetail,
 } from './skills';
 
-type Method = 'chooser' | 'manual' | 'local' | 'url' | 'employee';
+type Method = 'chooser' | 'manual' | 'local' | 'url' | 'machine' | 'employee';
 
 interface EmployeeLite {
   id: string;
@@ -59,9 +59,10 @@ export function CreateSkillDialog({
     if (!next) setMethod('chooser');
     onOpenChange(next);
   };
-  const done = (skill: TeamSkillDetail) => {
+  /** 多选复制成功不止一个时不带 skill：只关对话框，留在列表页 */
+  const done = (skill?: TeamSkillDetail) => {
     close(false);
-    onCreated(skill);
+    if (skill) onCreated(skill);
   };
   const props = { spaceId, onDone: done, onCancel: () => close(false) };
 
@@ -102,6 +103,7 @@ export function CreateSkillDialog({
             {method === 'manual' && <ManualForm {...props} />}
             {method === 'local' && <LocalForm {...props} />}
             {method === 'url' && <UrlForm {...props} />}
+            {method === 'machine' && <MachineForm {...props} />}
             {method === 'employee' && <EmployeeForm {...props} />}
           </div>
         </Dialog.Content>
@@ -116,6 +118,7 @@ function Chooser({ onPick }: { onPick: (m: Method) => void }) {
     { key: 'manual', icon: <Plus size={16} /> },
     { key: 'local', icon: <FolderOpen size={16} /> },
     { key: 'url', icon: <Download size={16} /> },
+    { key: 'machine', icon: <Laptop size={16} /> },
     { key: 'employee', icon: <HardDrive size={16} /> },
   ];
   return (
@@ -143,7 +146,7 @@ function Chooser({ onPick }: { onPick: (m: Method) => void }) {
 
 interface FormProps {
   spaceId: string;
-  onDone: (skill: TeamSkillDetail) => void;
+  onDone: (skill?: TeamSkillDetail) => void;
   onCancel: () => void;
 }
 
@@ -354,6 +357,201 @@ function UrlForm({ spaceId, onDone, onCancel }: FormProps) {
   );
 }
 
+/** 勾选列表里的一项；key 交回 importOne 去导入 */
+interface PickItem {
+  key: string;
+  name: string;
+  sub: string;
+}
+
+interface Imported {
+  skill: TeamSkillDetail;
+  status: ImportResult['status'];
+}
+
+/**
+ * 多选复制（照 Multica 运行时导入：勾选 / 全选、逐个导入）。同名的先攒起来，一批跑完一次选
+ * 全部覆盖（都得是自己建的）/ 全部另存为新名称 / 全部跳过。全部成功就关；有失败留着给人看，列表靠 skill:* 事件自己刷新。
+ */
+function BatchCopy({ items, listError, empty, submitLabel, importOne, onDone, onCancel }: {
+  items: PickItem[] | null;
+  listError: string;
+  empty: string;
+  submitLabel: string;
+  importOne: (key: string, onConflict: OnConflict) => Promise<ImportResult>;
+  onDone: FormProps['onDone'];
+  onCancel: () => void;
+}) {
+  const { t } = useTranslation('teamSkills');
+  const [picked, setPicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [conflicts, setConflicts] = useState<{ item: PickItem; existing: ExistingSkill }[]>([]);
+  const [failed, setFailed] = useState<{ name: string; error: string }[]>([]);
+  const [done, setDone] = useState<Imported[]>([]);
+  const [skipped, setSkipped] = useState(0);
+
+  useEffect(() => setPicked([]), [items]);
+
+  const all = items ?? [];
+  const allPicked = all.length > 0 && picked.length === all.length;
+  const toggle = (key: string) => setPicked((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]));
+
+  const settle = (nextDone: Imported[], nextConflicts: typeof conflicts, nextFailed: typeof failed, nextSkipped: number) => {
+    setDone(nextDone);
+    setConflicts(nextConflicts);
+    setFailed(nextFailed);
+    setSkipped(nextSkipped);
+    if (nextConflicts.length) return;
+    const only = nextDone.length === 1 && !nextSkipped && !nextFailed.length ? nextDone[0] : undefined;
+    const summary = only
+      ? t(only.status === 'updated' ? 'import.updated' : 'import.created', { name: only.skill.name })
+      : [
+          t('copy.summary', { count: nextDone.length }),
+          nextSkipped ? t('copy.skipped', { count: nextSkipped }) : '',
+          nextFailed.length ? t('copy.failed', { count: nextFailed.length }) : '',
+        ].filter(Boolean).join(t('copy.sep'));
+    if (nextFailed.length) {
+      if (nextDone.length) toast.success(summary);
+      return;
+    }
+    toast.success(summary);
+    onDone(only?.skill);
+  };
+
+  // ponytail: 逐个导入，一次一个；量大了再并发
+  const run = async (list: PickItem[], onConflict: OnConflict, prevDone: Imported[] = [], prevFailed: typeof failed = [],
+    prevSkipped = 0) => {
+    setBusy(true);
+    const nextDone = [...prevDone];
+    const nextFailed = [...prevFailed];
+    const nextConflicts: typeof conflicts = [];
+    let nextSkipped = prevSkipped;
+    try {
+      for (const item of list) {
+        try {
+          const res = await importOne(item.key, onConflict);
+          if (res.status === 'skipped' || !res.skill) nextSkipped += 1;
+          else nextDone.push({ skill: res.skill, status: res.status });
+        } catch (e) {
+          const existing = conflictOf(e);
+          if (existing) nextConflicts.push({ item, existing });
+          else nextFailed.push({ name: item.name, error: skillErrorText(t, e) });
+        }
+      }
+      settle(nextDone, nextConflicts, nextFailed, nextSkipped);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const start = () => void run(all.filter((i) => picked.includes(i.key)), 'fail');
+  const resolve = (c: OnConflict) => void run(conflicts.map((x) => x.item), c, done, failed, skipped);
+  const canOverwrite = conflicts.every((c) => c.existing.can_overwrite);
+
+  return (
+    <>
+      {items && items.length === 0 && <p className="mt-3 text-13 text-muted-foreground">{empty}</p>}
+      {items && items.length > 0 && (
+        <div className="mt-3 rounded-lg border border-[var(--border-default)]">
+          <label className="flex cursor-pointer items-center gap-2 border-b border-[var(--border-default)] px-3 py-2">
+            <input type="checkbox" checked={allPicked} disabled={busy}
+              ref={(el) => {
+                if (el) el.indeterminate = picked.length > 0 && !allPicked;
+              }}
+              onChange={() => setPicked(allPicked ? [] : all.map((i) => i.key))} />
+            <span className="text-12 text-muted-foreground">{t('copy.selectAll', { count: all.length })}</span>
+          </label>
+          <ul className="max-h-60 overflow-auto">
+            {items.map((s) => (
+              <li key={s.key}>
+                <label className="flex cursor-pointer items-start gap-2 px-3 py-2 hover:bg-[var(--surface-hover)]">
+                  <input type="checkbox" className="mt-1" checked={picked.includes(s.key)} disabled={busy}
+                    onChange={() => toggle(s.key)} />
+                  <span className="min-w-0">
+                    <span className="block text-13 font-medium">{s.name}</span>
+                    <span className="block truncate text-12 text-muted-foreground">{s.sub}</span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <ErrorLine text={listError} />
+      {failed.length > 0 && (
+        <div className="mt-3 text-13 text-[var(--error-fg)]" role="alert">
+          {failed.map((f) => <p key={f.name}>{f.name}：{f.error}</p>)}
+        </div>
+      )}
+      {conflicts.length > 0 && (
+        <div className="mt-3 flex flex-col gap-2 rounded-lg border border-[var(--border-default)] p-3" role="alert">
+          <p className="text-13">{t('copy.conflict', { names: conflicts.map((c) => `「${c.existing.name}」`).join('、') })}</p>
+          <div className="flex flex-wrap gap-2">
+            {canOverwrite && (
+              <Button size="xs" variant="secondary" disabled={busy} onClick={() => resolve('overwrite')}>
+                {t('copy.overwriteAll')}
+              </Button>
+            )}
+            <Button size="xs" variant="secondary" disabled={busy} onClick={() => resolve('rename')}>{t('copy.renameAll')}</Button>
+            <Button size="xs" variant="secondary" disabled={busy}
+              onClick={() => settle(done, [], failed, skipped + conflicts.length)}>
+              {t('copy.skipAll')}
+            </Button>
+          </div>
+          {!canOverwrite && <p className="text-12 text-muted-foreground">{t('copy.overwriteHint')}</p>}
+        </div>
+      )}
+      <Footer onCancel={onCancel} busy={busy} disabled={!picked.length || conflicts.length > 0} submit={start}
+        label={picked.length > 1 ? t('copy.submitMany', { count: picked.length }) : submitLabel} />
+    </>
+  );
+}
+
+/** 从这台电脑的 Skill 目录复制：main 扫目录，选中的文件夹打成 zip 传成 blob 再走导入。 */
+function MachineForm({ spaceId, onDone, onCancel }: FormProps) {
+  const { t } = useTranslation('teamSkills');
+  const [items, setItems] = useState<PickItem[] | null>(null);
+  const [listError, setListError] = useState('');
+  const blobs = useRef(new Map<string, string>());
+
+  useEffect(() => {
+    let live = true;
+    window.electronAPI.awb
+      .listLocalPackages({ kind: 'skill' })
+      .then((list) => live && setItems(list.map((s) => ({
+        key: s.path, name: s.name, sub: [s.description, s.source].filter(Boolean).join(' · '),
+      }))))
+      .catch((e) => live && setListError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // 撞名重发时复用已经传上去的 blob
+  const importOne = async (folder: string, onConflict: OnConflict) => {
+    let blobId = blobs.current.get(folder);
+    if (!blobId) {
+      try {
+        blobId = ((await window.electronAPI.team.uploadFolder(spaceId, folder)) as { id: string }).id;
+      } catch (e) {
+        throw decodeTeamError(e);
+      }
+      blobs.current.set(folder, blobId);
+    }
+    return teamApi.post<ImportResult>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/skills/import`,
+      { blob_id: blobId, on_conflict: onConflict });
+  };
+
+  return (
+    <>
+      <p className="text-13 text-muted-foreground">{t('create.machine.body')}</p>
+      {items === null && !listError && <p className="mt-3 text-13 text-muted-foreground">{t('create.machine.scanning')}</p>}
+      <BatchCopy items={items} listError={listError} empty={t('create.machine.empty')} submitLabel={t('create.machine.submit')}
+        importOne={importOne} onDone={onDone} onCancel={onCancel} />
+    </>
+  );
+}
+
 function EmployeeForm({ spaceId, onDone, onCancel }: FormProps) {
   const { t } = useTranslation('teamSkills');
   const { myId } = useSpace(spaceId);
@@ -361,8 +559,6 @@ function EmployeeForm({ spaceId, onDone, onCancel }: FormProps) {
   const [employeeId, setEmployeeId] = useState('');
   const [local, setLocal] = useState<LocalSkill[] | null>(null);
   const [listError, setListError] = useState<unknown>(null);
-  const [picked, setPicked] = useState('');
-  const imp = useImport(spaceId, onDone);
 
   useEffect(() => {
     teamApi
@@ -373,7 +569,6 @@ function EmployeeForm({ spaceId, onDone, onCancel }: FormProps) {
 
   useEffect(() => {
     setLocal(null);
-    setPicked('');
     setListError(null);
     if (!employeeId) return;
     let live = true;
@@ -385,6 +580,12 @@ function EmployeeForm({ spaceId, onDone, onCancel }: FormProps) {
       live = false;
     };
   }, [employeeId]);
+
+  const items = useMemo(() => local?.map((s) => ({
+    key: s.path,
+    name: s.name,
+    sub: `${s.description || s.path} · ${t(`provider.${s.provider}`, { defaultValue: s.provider })}`,
+  })) ?? null, [local, t]);
 
   // 照 Multica：从工位复制只给数字员工的所有者
   const mine = employees.filter((e) => e.owner_id === myId);
@@ -401,29 +602,11 @@ function EmployeeForm({ spaceId, onDone, onCancel }: FormProps) {
         )}
       </FormField>
       {mine.length === 0 && <p className="mt-2 text-12 text-muted-foreground">{t('create.employee.noneOwned')}</p>}
-      {local && local.length === 0 && <p className="mt-3 text-13 text-muted-foreground">{t('create.employee.empty')}</p>}
-      {local && local.length > 0 && (
-        <ul className="mt-3 max-h-60 overflow-auto rounded-lg border border-[var(--border-default)]">
-          {local.map((s) => (
-            <li key={s.path}>
-              <label className="flex cursor-pointer items-start gap-2 px-3 py-2 hover:bg-[var(--surface-hover)]">
-                <input type="radio" name="local-skill" className="mt-1" checked={picked === s.path}
-                  onChange={() => setPicked(s.path)} />
-                <span className="min-w-0">
-                  <span className="block text-13 font-medium">{s.name}</span>
-                  <span className="block truncate text-12 text-muted-foreground">
-                    {s.description || s.path} · {t(`provider.${s.provider}`, { defaultValue: s.provider })}
-                  </span>
-                </span>
-              </label>
-            </li>
-          ))}
-        </ul>
-      )}
-      <ErrorLine text={listError ? skillErrorText(t, listError) : imp.error} />
-      {imp.panel}
-      <Footer onCancel={onCancel} busy={imp.busy} disabled={!picked} label={t('create.employee.submit')}
-        submit={() => void imp.run('import-local', { employee_id: employeeId, path: picked })} />
+      <BatchCopy items={items} listError={listError ? skillErrorText(t, listError) : ''} empty={t('create.employee.empty')}
+        submitLabel={t('create.employee.submit')} onDone={onDone} onCancel={onCancel}
+        importOne={(path, onConflict) => teamApi.post<ImportResult>(
+          `/team/v1/spaces/${encodeURIComponent(spaceId)}/skills/import-local`,
+          { employee_id: employeeId, path, on_conflict: onConflict })} />
     </>
   );
 }

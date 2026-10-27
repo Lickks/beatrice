@@ -68,6 +68,14 @@
       "submit": "Import",
       "importing": "Importing…"
     },
+    "machine": {
+      "title": "Copy from this computer",
+      "hint": "Copy a snapshot of skills already installed on this computer into the team space.",
+      "body": "Lists skills under ~/.claude/skills, ~/.codex/skills and ~/.agents/skills on this computer. A snapshot is copied; later local edits won't sync.",
+      "scanning": "Scanning…",
+      "empty": "No skills found on this computer.",
+      "submit": "Copy"
+    },
     "employee": {
       "title": "Copy from a digital employee",
       "hint": "Snapshot a skill that already exists in a digital employee's workspace.",
@@ -90,6 +98,19 @@
     "rename": "Save as a new name",
     "skip": "Skip",
     "overwriteHint": "Only its creator can overwrite it by importing."
+  },
+  "copy": {
+    "selectAll": "Select all ({{count}})",
+    "submitMany": "Copy {{count}}",
+    "summary": "Copied {{count}} skills",
+    "skipped": "skipped {{count}}",
+    "failed": "{{count}} failed",
+    "sep": ", ",
+    "conflict": "This team space already has skills named {{names}}.",
+    "overwriteAll": "Overwrite all",
+    "renameAll": "Save all under new names",
+    "skipAll": "Skip all",
+    "overwriteHint": "Some of them weren't created by you; only the creator can overwrite by import."
   },
   "detail": {
     "files": "Files",

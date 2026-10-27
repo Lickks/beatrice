@@ -1,5 +1,6 @@
 // Skill / 插件页的「添加」对话框：D-446 手动创建与同名覆盖；D-447 从本机复制；D-448 插件页按引擎的三种方式与 URL 报错；
-// D-449 Skill 详情「从来源更新」（要 Server 连得上 GitHub）；D-451 从本机复制多选、同名全部跳过。
+// D-449 Skill 详情「从来源更新」（要 Server 连得上 GitHub）；D-451 从本机复制多选、同名全部跳过；
+// D-461 从本机复制全选 / 全部取消（不真复制）。
 // 装到 marcus 的个人目录，收尾经节点 RPC 卸掉；D-447 在本机 ~/.agents/skills 种的 acc- Skill 收尾删掉。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -151,3 +152,27 @@ test(acc.case('D-451', '从本机复制勾三个、其中一个同名 →「全�
   }
 });
 
+test(acc.case('D-461', '从本机复制点「全选」→ 每一项都勾上、按钮写「复制 N 个」；再点一次全部取消'), async () => {
+  const n = await node();
+  const name = accName('d461');
+  const local = path.join(os.homedir(), '.agents', 'skills', name);
+  fs.mkdirSync(local, { recursive: true });
+  fs.writeFileSync(path.join(local, 'SKILL.md'), `---\nname: ${name}\ndescription: acc D-461 本机 Skill\n---\n\n# 本机\n`);
+  try {
+    const dialog = await openAddSkill();
+    await dialog.getByText('从本机复制', { exact: true }).click();
+    await dialog.getByText(name, { exact: true }).waitFor({ timeout: 30_000 });
+    const boxes = dialog.getByRole('list').getByRole('checkbox');
+    const total = await boxes.count();
+    const all = dialog.getByRole('checkbox', { name: `全选（${total} 个）` });
+    await all.click();
+    for (let i = 0; i < total; i += 1) assert.ok(await boxes.nth(i).isChecked(), '全选后每一项都应勾上');
+    await dialog.getByRole('button', { name: total > 1 ? `复制 ${total} 个` : '复制', exact: true }).waitFor();
+    await all.click();
+    for (let i = 0; i < total; i += 1) assert.ok(!(await boxes.nth(i).isChecked()), '再点全选应全部取消');
+    await dialog.getByRole('button', { name: '取消', exact: true }).click();
+    assert.equal(await remoteSkillPath(n, name), null, '只点全选不该装任何东西');
+  } finally {
+    fs.rmSync(local, { recursive: true, force: true });
+  }
+});

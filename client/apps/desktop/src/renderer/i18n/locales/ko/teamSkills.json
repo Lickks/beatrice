@@ -68,6 +68,14 @@
       "submit": "Import",
       "importing": "Importing…"
     },
+    "machine": {
+      "title": "이 컴퓨터에서 복사",
+      "hint": "이 컴퓨터에 설치된 스킬의 스냅샷을 팀 스페이스로 복사합니다.",
+      "body": "이 컴퓨터의 ~/.claude/skills, ~/.codex/skills, ~/.agents/skills 아래 스킬을 나열합니다. 당시 스냅샷이 복사되며 이후 로컬 수정은 동기화되지 않습니다.",
+      "scanning": "검색 중…",
+      "empty": "이 컴퓨터에서 스킬을 찾지 못했습니다.",
+      "submit": "복사"
+    },
     "employee": {
       "title": "Copy from a digital employee",
       "hint": "Snapshot a skill that already exists in a digital employee's workspace.",
@@ -90,6 +98,19 @@
     "rename": "Save as a new name",
     "skip": "Skip",
     "overwriteHint": "Only its creator can overwrite it by importing."
+  },
+  "copy": {
+    "selectAll": "모두 선택({{count}}개)",
+    "submitMany": "{{count}}개 복사",
+    "summary": "스킬 {{count}}개를 복사했습니다",
+    "skipped": "{{count}}개 건너뜀",
+    "failed": "{{count}}개 실패",
+    "sep": ", ",
+    "conflict": "이 팀 스페이스에 같은 이름의 스킬이 있습니다: {{names}}.",
+    "overwriteAll": "모두 덮어쓰기",
+    "renameAll": "모두 새 이름으로 저장",
+    "skipAll": "모두 건너뛰기",
+    "overwriteHint": "직접 만들지 않은 스킬이 있습니다. 가져오기로 덮어쓰기는 만든 사람만 할 수 있습니다."
   },
   "detail": {
     "files": "Files",

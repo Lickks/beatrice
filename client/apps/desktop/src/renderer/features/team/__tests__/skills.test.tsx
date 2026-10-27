@@ -164,6 +164,65 @@ describe('CreateSkillDialog', () => {
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/skills/import', { blob_id: 'tblob_1', on_conflict: 'fail' });
   });
 
+  it('copies several skills from this computer, with select-all and one choice for all name conflicts', async () => {
+    const onCreated = vi.fn();
+    const onOpenChange = vi.fn();
+    const uploadFolder = vi.fn(async (_space: string, folder: string) => ({ id: `blob-${folder}` }));
+    vi.stubGlobal('electronAPI', {
+      awb: { listLocalPackages: vi.fn(async () => [
+        { name: 'alpha', description: 'A', path: 'a', source: '~/.agents/skills' },
+        { name: 'beta', description: '', path: 'b', source: '~/.claude/skills' },
+        { name: 'gamma', description: '', path: 'c', source: 'Codex skills' },
+      ]) },
+      team: { uploadFolder },
+    });
+    const taken = (name: string) => new TeamApiError('taken', 'team_skill_name_taken', 409,
+      { existing_skill: { id: `old-${name}`, name, can_overwrite: true } });
+    api.post
+      .mockResolvedValueOnce({ status: 'created', skill: { ...DETAIL, name: 'alpha' } })
+      .mockRejectedValueOnce(taken('beta'))
+      .mockRejectedValueOnce(taken('gamma'))
+      .mockResolvedValueOnce({ status: 'updated', skill: { ...DETAIL, name: 'beta' } })
+      .mockResolvedValueOnce({ status: 'updated', skill: { ...DETAIL, name: 'gamma' } });
+    render(<CreateSkillDialog open onOpenChange={onOpenChange} spaceId="s1" onCreated={onCreated} />);
+    fireEvent.click(screen.getByText('create.machine.title'));
+    await screen.findByText('alpha');
+    fireEvent.click(screen.getByText('copy.selectAll'));
+    expect(screen.getAllByRole('checkbox').every((c) => (c as HTMLInputElement).checked)).toBe(true);
+    fireEvent.click(screen.getByText('copy.submitMany'));
+    expect(await screen.findByText('copy.conflict')).toBeTruthy();
+    fireEvent.click(screen.getByText('copy.overwriteAll'));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(onCreated).not.toHaveBeenCalled();  // 一次复制了好几个就留在列表页
+    expect(uploadFolder).toHaveBeenCalledTimes(3);  // 覆盖时复用已上传的 blob
+    expect(api.post).toHaveBeenLastCalledWith('/team/v1/spaces/s1/skills/import', { blob_id: 'blob-c', on_conflict: 'overwrite' });
+  });
+
+  it('skips all conflicts at once and keeps going with the rest', async () => {
+    const onOpenChange = vi.fn();
+    vi.stubGlobal('electronAPI', {
+      awb: { listLocalPackages: vi.fn(async () => [
+        { name: 'alpha', description: '', path: 'a', source: '~/.agents/skills' },
+        { name: 'beta', description: '', path: 'b', source: '~/.agents/skills' },
+      ]) },
+      team: { uploadFolder: vi.fn(async () => ({ id: 'blob' })) },
+    });
+    api.post
+      .mockRejectedValueOnce(new TeamApiError('taken', 'team_skill_name_taken', 409,
+        { existing_skill: { id: 'x', name: 'alpha', can_overwrite: false } }))
+      .mockResolvedValueOnce({ status: 'created', skill: { ...DETAIL, name: 'beta' } });
+    render(<CreateSkillDialog open onOpenChange={onOpenChange} spaceId="s1" onCreated={() => {}} />);
+    fireEvent.click(screen.getByText('create.machine.title'));
+    fireEvent.click(await screen.findByText('alpha'));
+    fireEvent.click(screen.getByText('beta'));
+    fireEvent.click(screen.getByText('copy.submitMany'));
+    expect(await screen.findByText('copy.overwriteHint')).toBeTruthy();
+    expect(screen.queryByText('copy.overwriteAll')).toBeNull();  // 有不是自己建的就不给全部覆盖
+    fireEvent.click(screen.getByText('copy.skipAll'));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(api.post).toHaveBeenCalledTimes(2);
+  });
+
   it('copies from a workspace of an employee I own', async () => {
     const onCreated = vi.fn();
     api.get.mockImplementation(async (path: string) => {
@@ -183,7 +242,7 @@ describe('CreateSkillDialog', () => {
     expect(screen.queryByText('Theirs')).toBeNull();
     fireEvent.change(select, { target: { value: 'e1' } });
     await screen.findByText('notes');
-    fireEvent.click(screen.getByRole('radio'));
+    fireEvent.click(screen.getByText('notes'));
     fireEvent.click(screen.getByText('create.employee.submit'));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/skills/import-local',

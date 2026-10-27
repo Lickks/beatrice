@@ -68,6 +68,14 @@
       "submit": "導入",
       "importing": "導入中…"
     },
+    "machine": {
+      "title": "從本機複製",
+      "hint": "把這台電腦上已經裝好的 Skill 複製一份快照到團隊空間。",
+      "body": "列出這台電腦 ~/.claude/skills、~/.codex/skills、~/.agents/skills 下的 Skill。複製的是當時的快照，之後本機的修改不會同步。",
+      "scanning": "正在掃描…",
+      "empty": "這台電腦上沒有找到 Skill。",
+      "submit": "複製"
+    },
     "employee": {
       "title": "從數字員工工位複製",
       "hint": "把數字員工工位裡已有的 Skill 複製一份快照到團隊空間。",
@@ -90,6 +98,19 @@
     "rename": "使用新名稱保存",
     "skip": "跳過",
     "overwriteHint": "通過導入覆蓋僅限它的創建者本人。"
+  },
+  "copy": {
+    "selectAll": "全選（{{count}} 個）",
+    "submitMany": "複製 {{count}} 個",
+    "summary": "已複製 {{count}} 個 Skill",
+    "skipped": "略過 {{count}} 個",
+    "failed": "失敗 {{count}} 個",
+    "sep": "，",
+    "conflict": "本團隊空間已經有同名 Skill：{{names}}。",
+    "overwriteAll": "全部覆蓋",
+    "renameAll": "全部另存為新名稱",
+    "skipAll": "全部略過",
+    "overwriteHint": "其中有不是你建立的 Skill，透過匯入覆蓋僅限建立者本人。"
   },
   "detail": {
     "files": "檔案",

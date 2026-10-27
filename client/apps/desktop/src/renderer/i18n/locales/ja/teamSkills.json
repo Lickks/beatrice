@@ -68,6 +68,14 @@
       "submit": "Import",
       "importing": "Importing…"
     },
+    "machine": {
+      "title": "このコンピューターからコピー",
+      "hint": "このコンピューターにインストール済みのスキルのスナップショットをチームスペースにコピーします。",
+      "body": "このコンピューターの ~/.claude/skills、~/.codex/skills、~/.agents/skills にあるスキルを一覧表示します。コピーされるのはその時点のスナップショットで、以後のローカルの変更は同期されません。",
+      "scanning": "スキャン中…",
+      "empty": "このコンピューターにスキルが見つかりません。",
+      "submit": "コピー"
+    },
     "employee": {
       "title": "Copy from a digital employee",
       "hint": "Snapshot a skill that already exists in a digital employee's workspace.",
@@ -90,6 +98,19 @@
     "rename": "Save as a new name",
     "skip": "Skip",
     "overwriteHint": "Only its creator can overwrite it by importing."
+  },
+  "copy": {
+    "selectAll": "すべて選択（{{count}} 件）",
+    "submitMany": "{{count}} 件をコピー",
+    "summary": "{{count}} 件のスキルをコピーしました",
+    "skipped": "{{count}} 件スキップ",
+    "failed": "{{count}} 件失敗",
+    "sep": "、",
+    "conflict": "このチームスペースには同名のスキルがあります：{{names}}。",
+    "overwriteAll": "すべて上書き",
+    "renameAll": "すべて新しい名前で保存",
+    "skipAll": "すべてスキップ",
+    "overwriteHint": "あなたが作成していないスキルが含まれています。インポートによる上書きは作成者のみ可能です。"
   },
   "detail": {
     "files": "Files",

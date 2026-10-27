@@ -328,6 +328,7 @@ function MachineForm(props: FormProps & { body: string; empty: string }) {
     };
   }, [kind, agent]);
 
+  const allPicked = !!list?.length && picked.length === list.length;
   const toggle = (path: string) =>
     setPicked((cur) => (cur.includes(path) ? cur.filter((p) => p !== path) : [...cur, path]));
 
@@ -393,22 +394,32 @@ function MachineForm(props: FormProps & { body: string; empty: string }) {
       {list === null && !listError && <p className="mt-3 text-13 text-[var(--text-secondary)]">正在扫描…</p>}
       {list && list.length === 0 && <p className="mt-3 text-13 text-[var(--text-secondary)]">{props.empty}</p>}
       {list && list.length > 0 && (
-        <ul className="mt-3 max-h-60 overflow-auto rounded-lg border border-[var(--border-default)]">
-          {list.map((p) => (
-            <li key={p.path}>
-              <label className="flex cursor-pointer items-start gap-2 px-3 py-2 hover:bg-[var(--surface-hover)]">
-                <input type="checkbox" className="mt-1" checked={picked.includes(p.path)} disabled={busy}
-                  onChange={() => toggle(p.path)} />
-                <span className="min-w-0">
-                  <span className="block text-13 font-medium">{p.name}</span>
-                  <span className="block truncate text-12 text-[var(--text-secondary)]">
-                    {p.description ? `${p.description} · ` : ''}{p.source}
+        <div className="mt-3 rounded-lg border border-[var(--border-default)]">
+          <label className="flex cursor-pointer items-center gap-2 border-b border-[var(--border-default)] px-3 py-2">
+            <input type="checkbox" checked={allPicked} disabled={busy}
+              ref={(el) => {
+                if (el) el.indeterminate = picked.length > 0 && !allPicked;
+              }}
+              onChange={() => setPicked(allPicked ? [] : list.map((p) => p.path))} />
+            <span className="text-12 text-[var(--text-secondary)]">全选（{list.length} 个）</span>
+          </label>
+          <ul className="max-h-60 overflow-auto">
+            {list.map((p) => (
+              <li key={p.path}>
+                <label className="flex cursor-pointer items-start gap-2 px-3 py-2 hover:bg-[var(--surface-hover)]">
+                  <input type="checkbox" className="mt-1" checked={picked.includes(p.path)} disabled={busy}
+                    onChange={() => toggle(p.path)} />
+                  <span className="min-w-0">
+                    <span className="block text-13 font-medium">{p.name}</span>
+                    <span className="block truncate text-12 text-[var(--text-secondary)]">
+                      {p.description ? `${p.description} · ` : ''}{p.source}
+                    </span>
                   </span>
-                </span>
-              </label>
-            </li>
-          ))}
-        </ul>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       <ErrorLine text={listError} />
       {failed.length > 0 && (

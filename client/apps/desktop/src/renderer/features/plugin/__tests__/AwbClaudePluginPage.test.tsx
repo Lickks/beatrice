@@ -208,5 +208,22 @@ describe('AwbClaudePluginPage', () => {
       ['/p/a', false], ['/p/b', false], ['/p/a', true],
     ]);
   });
+
+  it('「从本机复制」能一键全选，再点一次全部取消', async () => {
+    listPlugins.mockResolvedValue({ plugins: [], commands: [] });
+    const awb = (globalThis as unknown as { window: { electronAPI: { awb: Record<string, ReturnType<typeof vi.fn>> } } })
+      .window.electronAPI.awb;
+    awb.listLocalPackages.mockResolvedValue([
+      { name: 'a', description: '', path: '/p/a', source: 'm' },
+      { name: 'b', description: '', path: '/p/b', source: 'm' },
+    ]);
+    render(<AwbClaudePluginPage />);
+    fireEvent.click(screen.getByRole('button', { name: '添加插件' }));
+    fireEvent.click(screen.getByText('从本机复制'));
+    fireEvent.click(await screen.findByLabelText('全选（2 个）'));
+    expect(screen.getByRole('button', { name: '复制 2 个' })).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('全选（2 个）'));
+    expect((screen.getByLabelText(/^a/) as HTMLInputElement).checked).toBe(false);
+  });
 });
 
