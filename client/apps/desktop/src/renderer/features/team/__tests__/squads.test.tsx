@@ -65,6 +65,7 @@ function openMenu(name: string, scope: Pick<typeof screen, 'getByRole'> = screen
 }
 
 beforeEach(() => {
+  localStorage.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of [...Object.values(api), navigate]) fn.mockReset();
@@ -106,6 +107,38 @@ describe('SquadsPage', () => {
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ description: 'archive.description' }));
     fireEvent.click(screen.getByText('Mine'));
     expect(navigate).toHaveBeenCalledWith('/team/s1/squads/q1');
+  });
+
+  it('filters by leader / creator, sorts by name / members / created, toggles columns (Multica squads toolbar)', async () => {
+    serve('owner', {
+      '/team/v1/spaces/s1/squads?include_archived=true': [
+        squad('q1', 'Beta', 'u-bob', { member_count: 1, created_at: '2026-10-03T00:00:00Z' }),
+        squad('q2', 'Alpha', 'u-alice', { member_count: 4, leader_id: 'e-2', leader_name: 'Zed', created_at: '2026-10-01T00:00:00Z' }),
+      ],
+      '/team/v1/spaces/s1/employees': [],
+    });
+    render(<MemoryRouter><SquadsPage /></MemoryRouter>);
+    await screen.findByText('Alpha');
+    const names = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[0].textContent);
+    // 默认按名称升序
+    expect(names()).toEqual(['Alpha', 'Beta']);
+    fireEvent.click(screen.getByRole('button', { name: 'table.members' }));
+    expect(names()).toEqual(['Alpha', 'Beta']);
+    expect(screen.getByRole('columnheader', { name: 'table.members' }).getAttribute('aria-sort')).toBe('descending');
+    fireEvent.click(screen.getByRole('button', { name: 'table.members' }));
+    expect(names()).toEqual(['Beta', 'Alpha']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'list.filter' }));
+    const panel = await screen.findByRole('dialog', { name: 'list.filter' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'table.leader' }));
+    fireEvent.click(await screen.findByRole('option', { name: /Zed/ }));
+    await waitFor(() => expect(names()).toEqual(['Alpha']));
+    fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));
+    await waitFor(() => expect(names()).toHaveLength(2));
+
+    fireEvent.click(screen.getByRole('button', { name: 'list.display' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'table.creator' }));
+    expect(screen.queryByRole('columnheader', { name: 'table.creator' })).toBeNull();
   });
 
   it('shows an explained empty state with a create button when there are no squads', async () => {

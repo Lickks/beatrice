@@ -9,7 +9,8 @@
     "count_one": "{{count}} squad",
     "count_other": "{{count}} squads",
     "archivedEmpty": "No archived squads",
-    "mineEmpty": "You haven't created a squad yet."
+    "mineEmpty": "You haven't created a squad yet.",
+    "noMatch": "一致するスクワッドはありません"
   },
   "scope": {
     "mine": "Mine",

@@ -9,7 +9,8 @@
     "count_one": "共 {{count}} 个",
     "count_other": "共 {{count}} 个",
     "archivedEmpty": "没有已归档的小队",
-    "mineEmpty": "你还没有创建小队。"
+    "mineEmpty": "你还没有创建小队。",
+    "noMatch": "没有匹配的小队"
   },
   "scope": {
     "mine": "我的",

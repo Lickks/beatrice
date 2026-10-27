@@ -9,7 +9,8 @@
     "count_one": "共 {{count}} 個",
     "count_other": "共 {{count}} 個",
     "archivedEmpty": "沒有已歸檔的小隊",
-    "mineEmpty": "你還沒有創建小隊。"
+    "mineEmpty": "你還沒有創建小隊。",
+    "noMatch": "沒有符合的小隊"
   },
   "scope": {
     "mine": "我的",
