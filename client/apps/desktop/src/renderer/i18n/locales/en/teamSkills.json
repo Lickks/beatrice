@@ -267,7 +267,7 @@
     "separator": ", "
   },
   "filter": {
-    "usage": "Usage",
+    "usage": "In use",
     "used": "Used",
     "unused": "Unused",
     "labels": "Labels"
