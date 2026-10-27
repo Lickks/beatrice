@@ -103,7 +103,7 @@ function AddMember({ spaceId, onAdded }: { spaceId: string; onAdded: () => void 
           <li key={c.user_id} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-[var(--surface-hover)]">
             <ActorAvatar type="member" name={c.display_name} />
             <span className="min-w-0 flex-1 truncate text-13">
-              {c.display_name} <span className="text-[var(--text-tertiary)]">@{c.username}</span>
+              {c.display_name}
             </span>
             <Button size="xs" variant="secondary" loading={adding === c.user_id} disabled={adding !== null}
               onClick={() => void add(c)}>
@@ -157,7 +157,6 @@ function MemberRow({
               {member.display_name}
               {isSelf && <span className="ml-1.5 text-12 font-normal text-[var(--text-tertiary)]">{t('members.you')}</span>}
             </div>
-            <div className="truncate text-12 text-[var(--text-tertiary)]">@{member.username}</div>
           </div>
         </div>
       </td>

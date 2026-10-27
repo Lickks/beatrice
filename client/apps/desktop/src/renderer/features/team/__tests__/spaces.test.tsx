@@ -250,6 +250,7 @@ describe('MembersSettings', () => {
     render(<MembersSettings />);
     // 常驻的添加卡片：不用先点按钮展开
     expect(await screen.findByRole('region', { name: 'members.addTitle' })).toBeTruthy();
+    expect(screen.queryByText(/@carol/)).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: 'members.add' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(
       '/team/v1/spaces/s1/members', { user_id: 'u-carol', role: 'member' }));
@@ -259,6 +260,7 @@ describe('MembersSettings', () => {
     serve('member', [member('owner1', 'owner'), member('alice', 'member')]);
     render(<MembersSettings />);
     expect(await screen.findByText('members.readOnly')).toBeTruthy();
+    expect(screen.queryByText(/@alice/)).toBeNull();
     expect(screen.queryByRole('region', { name: 'members.addTitle' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'members.actions' })).toBeNull();
   });
