@@ -302,6 +302,7 @@
     },
     "profileRole": "My role: {{role}}.",
     "profileUseCases": "I plan to use Team mode to: {{items}}.",
+    "profileBoth": "My role: {{role}}. I plan to use Team mode to: {{items}}.",
     "listSeparator": "; ",
     "space": {
       "title": "Create a team space.",

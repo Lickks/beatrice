@@ -302,6 +302,7 @@
     },
     "profileRole": "私の役割：{{role}}。",
     "profileUseCases": "チームモードでやりたいこと：{{items}}。",
+    "profileBoth": "私の役割：{{role}}。チームモードでやりたいこと：{{items}}。",
     "listSeparator": "、",
     "space": {
       "title": "チームスペースを作成しましょう。",

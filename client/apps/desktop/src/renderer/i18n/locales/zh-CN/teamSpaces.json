@@ -302,6 +302,7 @@
     },
     "profileRole": "我的角色：{{role}}。",
     "profileUseCases": "我打算用团队模式：{{items}}。",
+    "profileBoth": "我的角色：{{role}}。我打算用团队模式：{{items}}。",
     "listSeparator": "、",
     "space": {
       "title": "建一个团队空间。",

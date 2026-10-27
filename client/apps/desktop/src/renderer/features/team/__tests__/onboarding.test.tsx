@@ -106,8 +106,9 @@ describe('TeamOnboarding', () => {
     fireEvent.click(screen.getByRole('button', { name: 'onboarding.role.engineer' }));
     fireEvent.click(screen.getByRole('button', { name: 'onboarding.useCase.ship_code' }));
     fireEvent.click(screen.getByRole('button', { name: 'onboarding.continue' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalled());
     expect(api.patch).toHaveBeenCalledWith('/team/v1/me', {
-      profile_description: 'onboarding.profileRole(onboarding.role.engineer) onboarding.profileUseCases(onboarding.useCase.ship_code)',
+      profile_description: 'onboarding.profileBoth(onboarding.role.engineer|onboarding.useCase.ship_code)',
     });
     // 建空间的窗口直接弹出来
     fireEvent.click(await screen.findByRole('button', { name: 'make space' }));
@@ -122,8 +123,8 @@ describe('TeamOnboarding', () => {
     fireEvent.click(screen.getByRole('button', { name: 'onboarding.welcome.start' }));
     fireEvent.click(screen.getByRole('button', { name: 'onboarding.role.ops' }));
     fireEvent.click(screen.getByRole('button', { name: 'onboarding.continue' }));
-    expect(api.patch).not.toHaveBeenCalled();
     await screen.findByRole('button', { name: 'make space' });
+    expect(api.patch).not.toHaveBeenCalled();
   });
 
   it('skipping on the welcome page records the guide as done and goes back to Solo', async () => {

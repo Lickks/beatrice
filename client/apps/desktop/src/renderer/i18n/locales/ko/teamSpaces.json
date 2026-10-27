@@ -302,6 +302,7 @@
     },
     "profileRole": "내 역할: {{role}}.",
     "profileUseCases": "팀 모드로 할 일: {{items}}.",
+    "profileBoth": "내 역할: {{role}}. 팀 모드로 할 일: {{items}}.",
     "listSeparator": ", ",
     "space": {
       "title": "팀 공간을 만드세요.",

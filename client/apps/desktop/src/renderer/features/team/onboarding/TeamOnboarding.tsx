@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils';
 import { saveMode, teamMode } from '../modeStore';
 import { teamPath } from '../nav';
 import { CreateSpaceDialog } from '../pages/CreateSpaceDialog';
-import { saveTeamMe, useTeamMe } from '../useTeamMe';
+import { loadTeamMe, saveTeamMe } from '../useTeamMe';
 import { finish, ONBOARDING_PARAM, Progress } from './OnboardingStrip';
 
 const ROLES = ['engineer', 'product', 'designer', 'founder', 'marketing', 'writer', 'research', 'ops', 'student'] as const;
@@ -33,13 +33,11 @@ type T = (key: string, opts?: Record<string, unknown>) => string;
 
 /** 问卷答案写成「关于你」：「我的角色：…。我打算用团队模式：…、…。」没答的那半句不写 */
 export function aboutYouText(t: T, role: string | null, useCases: string[]): string {
-  const parts: string[] = [];
-  if (role) parts.push(t('onboarding.profileRole', { role: t(`onboarding.role.${role}`) }));
-  if (useCases.length) {
-    const items = useCases.map((u) => t(`onboarding.useCase.${u}`)).join(t('onboarding.listSeparator'));
-    parts.push(t('onboarding.profileUseCases', { items }));
-  }
-  return parts.join(' ');
+  const roleName = role ? t(`onboarding.role.${role}`) : '';
+  const items = useCases.map((u) => t(`onboarding.useCase.${u}`)).join(t('onboarding.listSeparator'));
+  if (role && items) return t('onboarding.profileBoth', { role: roleName, items });
+  if (role) return t('onboarding.profileRole', { role: roleName });
+  return items ? t('onboarding.profileUseCases', { items }) : '';
 }
 
 function Chip({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: string }) {
@@ -63,8 +61,7 @@ function Chip({ selected, onClick, children }: { selected: boolean; onClick: () 
 export function TeamOnboarding() {
   const { t } = useTranslation('teamSpaces');
   const navigate = useNavigate();
-  const { dataOwnerId } = useAuth();
-  const me = useTeamMe();
+  const { dataOwnerId, user } = useAuth();
   const [step, setStep] = useState<'welcome' | 'about' | 'space'>('welcome');
   const [role, setRole] = useState<string | null>(null);
   const [useCases, setUseCases] = useState<string[]>([]);
@@ -77,8 +74,10 @@ export function TeamOnboarding() {
   const skip = () => void finish().then(() => navigate('/cc-agent', { replace: true }));
   const saveAbout = () => {
     const text = aboutYouText(t, role, useCases);
-    // 「关于你」已经写过就不覆盖（照 Multica 问卷和资料分开存，这里合成一份时以用户自己写的为准）
-    if (text && !me?.profile_description) void saveTeamMe({ profile_description: text }).catch(() => undefined);
+    // 「关于你」已经写过就不覆盖（Multica 问卷和资料分开存，这里合成一份时以用户自己写的为准）；按服务端最新的判断，别的设备可能刚写过
+    void loadTeamMe(user?.id ?? '', true).then((me) => {
+      if (text && me && !me.profile_description) return saveTeamMe({ profile_description: text });
+    }).catch(() => undefined);
     setStep('space');
   };
 
