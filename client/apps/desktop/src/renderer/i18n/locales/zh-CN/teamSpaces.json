@@ -199,6 +199,10 @@
       "url": "链接",
       "actor": "成员",
       "multi_actor": "成员（多选）"
-    }
+    },
+    "delete": "删除",
+    "deleted": "已删除属性",
+    "deleteConfirmTitle": "删除属性？",
+    "deleteConfirmDesc": "“{{name}}” 将被永久删除，任务详情、筛选和列设置里都不再显示它。此操作无法撤销。"
   }
 }

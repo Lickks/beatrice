@@ -77,7 +77,7 @@ afterEach(() => {
 });
 
 describe('SquadsPage', () => {
-  it('lists squads, filters mine / archived, and lets the creator archive after confirming', async () => {
+  it('lists squads, filters mine / archived, and lets the creator archive or delete after confirming', async () => {
     serve('member', {
       '/team/v1/spaces/s1/squads?include_archived=true': [squad('q1', 'Mine', 'u-bob'), squad('q2', 'Theirs', 'u-alice'),
         squad('q3', 'Old', 'u-bob', { archived_at: '2026-10-02T00:00:00Z' })],
@@ -92,7 +92,12 @@ describe('SquadsPage', () => {
     fireEvent.click(screen.getByRole('radio', { name: /scope.archived/ }));
     expect(await screen.findByText('Old')).toBeTruthy();
     expect(screen.queryByText('Mine')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'page.rowMenu' })).toBeNull();
+    // 已归档的只剩「删除」，删除带 permanent
+    openMenu('page.rowMenu');
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['delete.action']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'delete.action' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/squads/q3?permanent=true'));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ description: 'delete.description' }));
     fireEvent.click(screen.getByRole('radio', { name: /scope.mine/ }));
     await waitFor(() => expect(screen.queryByText('Theirs')).toBeNull());
     openMenu('page.rowMenu');
@@ -282,13 +287,18 @@ describe('SquadDetailPage', () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/team/s1/squads'));
   });
 
-  it('archived squad is read-only', async () => {
+  it('archived squad is read-only; its header menu only offers delete', async () => {
     serve('member', routes({
       '/team/v1/squads/q1': squad('q1', 'Core', 'u-bob', { can_manage: true, archived_at: '2026-10-02T00:00:00Z' }),
     }));
+    api.del.mockResolvedValue({});
     renderIt();
     expect(await screen.findByText('detail.archived')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'members.add' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'detail.menu' })).toBeNull();
+    openMenu('detail.menu');
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['delete.action']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'delete.action' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/squads/q1?permanent=true'));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/squads');
   });
 });

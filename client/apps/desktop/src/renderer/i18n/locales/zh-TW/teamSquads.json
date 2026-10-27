@@ -149,5 +149,12 @@
     "team_squad_member_invalid": "這個成員不在本團隊空間。",
     "team_squad_remove_leader": "不能移除隊長，請先把別人設為隊長。",
     "team_squad_not_found": "小隊不存在。"
+  },
+  "delete": {
+    "action": "刪除",
+    "title": "刪除這個小隊？",
+    "description": "「{{name}}」將被永久刪除，「已歸檔」中也不再顯示。尚未歸檔的會先把承接的任務轉交給隊長。此操作無法復原。",
+    "confirm": "刪除",
+    "success": "已刪除小隊"
   }
 }

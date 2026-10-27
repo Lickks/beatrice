@@ -54,7 +54,16 @@
     "archiveConfirmTitle": "歸檔 {{name}}？",
     "archiveConfirmBody": "歸檔後不能再被分配或 @，排隊中和進行中的運行都会取消。歷史記錄保留，之後可以恢復。",
     "chat": "對話",
-    "assign": "分配任務"
+    "assign": "分配任務",
+    "delete": "刪除",
+    "deleted": "已刪除",
+    "deleteConfirmTitle": "刪除 {{name}}？",
+    "deleteConfirmBody": "刪除後無法復原：伺服器上它的會話紀錄、記憶、工作區和專案程式碼會全部清除，未完成任務的負責人清空，它負責的自動化暫停。評論和執行紀錄中的歷史保留。",
+    "deleteFrees": "將釋放約 {{size}} 磁碟空間。",
+    "deleteErrors": {
+      "team_employee_leads_squad": "它仍是某個小隊的隊長，請先為小隊更換隊長或刪除小隊。",
+      "team_employee_node_cleanup_failed": "執行節點暫時無法連線，數位員工已歸檔，磁碟尚未清理，請稍後再刪除一次。"
+    }
   },
   "create": {
     "title": "新建數字員工",

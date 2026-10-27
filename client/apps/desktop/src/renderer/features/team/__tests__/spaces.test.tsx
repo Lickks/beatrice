@@ -352,6 +352,17 @@ describe('PropertiesSettings', () => {
     }));
   });
 
+  it('an admin deletes a property after confirming', async () => {
+    serveProps('admin');
+    api.del.mockResolvedValue({ id: 'p1', deleted: true });
+    render(<PropertiesSettings />);
+    expect(await screen.findByText('Severity')).toBeTruthy();
+    openMenu('properties.actions');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'properties.delete' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/properties/p1'));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'properties.deleteConfirmTitle' }));
+  });
+
   it('a member sees the list read-only', async () => {
     serveProps('member');
     render(<PropertiesSettings />);

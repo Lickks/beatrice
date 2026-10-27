@@ -185,7 +185,7 @@ describe('EmployeesPage', () => {
     });
     at('/team/s1/employees');
     fireEvent.contextMenu(await screen.findByText('Mine'), { clientX: 5, clientY: 5 });
-    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['actions.copy', 'actions.archive']);
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['actions.copy', 'actions.archive', 'actions.delete']);
   });
 
   it('drafts with AI, lets the user edit, then creates with the edited values', async () => {
@@ -350,6 +350,7 @@ describe('EmployeeDetailPage', () => {
     expect(await screen.findByRole('menuitem', { name: /actions.copy/ })).toBeTruthy();
     expect(screen.queryByRole('menuitem', { name: /actions.transfer/ })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: /actions.archive/ })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /actions.delete/ })).toBeNull();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.instructions' }));
     expect(screen.queryByRole('textbox', { name: 'form.instructions' })).toBeNull();
@@ -499,7 +500,7 @@ describe('EmployeeDetailPage · runs and actions', () => {
     });
     openMenu(screen.getByRole('button', { name: 'actions.more' }));
     const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent);
-    expect(items).toEqual(['actions.edit', 'actions.copy', 'actions.transfer', 'actions.archive']);
+    expect(items).toEqual(['actions.edit', 'actions.copy', 'actions.transfer', 'actions.archive', 'actions.delete']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'actions.edit' }));
     expect(screen.getByRole('tab', { name: 'tabs.settings' }).getAttribute('aria-selected')).toBe('true');
   });
@@ -612,6 +613,32 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect(screen.queryByRole('button', { name: 'actions.assign' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'actions.restore' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e1/restore'));
+  });
+
+  it('deletes an archived employee after confirming, showing how much disk it frees', async () => {
+    routes({
+      '/team/v1/employees/e1/disk-usage': { bytes: 3 * 1024 ** 3 },
+      '/team/v1/employees/e1': emp({ archived_at: '2026-10-02T00:00:00Z' }),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+      '/team/v1/spaces/s1/employees': [],
+    });
+    const confirm = vi.fn(async () => true);
+    dialog.confirm = confirm;
+    api.del.mockResolvedValue({ id: 'e1', deleted: true });
+    const router = at('/team/s1/employees/e1');
+    await screen.findByText('detail.archivedBanner');
+    openMenu(screen.getByRole('button', { name: 'actions.more' }));
+    const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent);
+    expect(items.slice(-1)).toEqual(['actions.delete']);
+    expect(items).not.toContain('actions.archive');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'actions.delete' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/employees/e1'));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      description: 'actions.deleteConfirmBody actions.deleteFrees', confirmText: 'actions.delete',
+    }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/team/s1/employees'));
   });
 
   it('flags a rename that clashes with another employee and keeps save off', async () => {

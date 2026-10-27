@@ -149,5 +149,12 @@
     "team_squad_member_invalid": "That member isn't in this team space.",
     "team_squad_remove_leader": "The leader can't be removed. Make someone else the leader first.",
     "team_squad_not_found": "Squad not found."
+  },
+  "delete": {
+    "action": "削除",
+    "title": "このスクワッドを削除しますか？",
+    "description": "「{{name}}」は完全に削除され、「アーカイブ済み」にも表示されなくなります。未アーカイブの場合は、担当中の Issueを先にリーダーへ引き継ぎます。元に戻せません。",
+    "confirm": "削除",
+    "success": "スクワッドを削除しました"
   }
 }

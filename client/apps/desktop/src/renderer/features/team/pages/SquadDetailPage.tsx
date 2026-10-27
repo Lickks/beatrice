@@ -172,14 +172,15 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
     else void patch({ description: descDraft }, t('detail.saved')).then((ok) => ok && setDescDraft(null));
   };
 
-  const archive = async () => {
+  const archive = async (kind: 'archive' | 'delete') => {
     const ok = await confirm({
-      title: t('archive.title'),
-      description: t('archive.description', { name: squad.name }),
-      confirmText: t('archive.confirm'),
+      title: t(`${kind}.title`),
+      description: t(`${kind}.description`, { name: squad.name }),
+      confirmText: t(`${kind}.confirm`),
       confirmVariant: 'destructive',
     });
-    if (ok && await run(() => teamApi.del(base), t('archive.success'))) navigate(teamPath(spaceId, 'squads'));
+    const path = kind === 'delete' ? `${base}?permanent=true` : base;
+    if (ok && await run(() => teamApi.del(path), t(`${kind}.success`))) navigate(teamPath(spaceId, 'squads'));
   };
 
   const remove = async (m: SquadMember) => {
@@ -215,7 +216,7 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
           )}
         </>,
       )}
-      actions={canManage && (
+      actions={squad.can_manage && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="sm" variant="secondary" tone="quiet" compact aria-label={t('detail.menu')}>
@@ -223,8 +224,13 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive()}>
-              {t('detail.archiveSquad')}
+            {!squad.archived_at && (
+              <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive('archive')}>
+                {t('detail.archiveSquad')}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive('delete')}>
+              {t('delete.action')}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

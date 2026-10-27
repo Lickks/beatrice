@@ -150,5 +150,12 @@
     "team_squad_member_invalid": "That member isn't in this team space.",
     "team_squad_remove_leader": "The leader can't be removed. Make someone else the leader first.",
     "team_squad_not_found": "Squad not found."
+  },
+  "delete": {
+    "action": "Delete",
+    "title": "Delete this squad?",
+    "description": "\"{{name}}\" will be permanently deleted and no longer shown under Archived. If it isn't archived yet, its issues are handed to the leader first. This can't be undone.",
+    "confirm": "Delete",
+    "success": "Squad deleted"
   }
 }

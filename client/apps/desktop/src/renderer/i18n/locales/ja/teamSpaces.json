@@ -199,6 +199,10 @@
       "url": "URL",
       "actor": "Person",
       "multi_actor": "People"
-    }
+    },
+    "delete": "削除",
+    "deleted": "プロパティを削除しました",
+    "deleteConfirmTitle": "プロパティを削除しますか？",
+    "deleteConfirmDesc": "「{{name}}」は完全に削除され、Issue の詳細、フィルター、列設定に表示されなくなります。元に戻せません。"
   }
 }

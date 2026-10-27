@@ -149,5 +149,12 @@
     "team_squad_member_invalid": "这个成员不在本团队空间。",
     "team_squad_remove_leader": "不能移除队长，请先把别人设为队长。",
     "team_squad_not_found": "小队不存在。"
+  },
+  "delete": {
+    "action": "删除",
+    "title": "删除这个小队？",
+    "description": "“{{name}}” 将被永久删除，「已归档」里也不再显示。没归档的会先把承接的任务转交给队长。此操作无法撤销。",
+    "confirm": "删除",
+    "success": "已删除小队"
   }
 }

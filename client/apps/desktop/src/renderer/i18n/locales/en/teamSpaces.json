@@ -199,6 +199,10 @@
       "url": "URL",
       "actor": "Person",
       "multi_actor": "People"
-    }
+    },
+    "delete": "Delete",
+    "deleted": "Property deleted",
+    "deleteConfirmTitle": "Delete property?",
+    "deleteConfirmDesc": "\"{{name}}\" will be permanently deleted and no longer shown in issue details, filters or columns. This can't be undone."
   }
 }

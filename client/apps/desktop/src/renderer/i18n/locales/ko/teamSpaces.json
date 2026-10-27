@@ -199,6 +199,10 @@
       "url": "URL",
       "actor": "Person",
       "multi_actor": "People"
-    }
+    },
+    "delete": "삭제",
+    "deleted": "속성을 삭제했습니다",
+    "deleteConfirmTitle": "속성을 삭제할까요?",
+    "deleteConfirmDesc": "\"{{name}}\"이(가) 영구 삭제되어 이슈 상세, 필터, 열 설정에 더 이상 표시되지 않습니다. 되돌릴 수 없습니다."
   }
 }

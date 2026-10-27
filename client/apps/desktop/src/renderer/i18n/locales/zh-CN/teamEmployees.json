@@ -54,7 +54,16 @@
     "archiveConfirmTitle": "归档 {{name}}？",
     "archiveConfirmBody": "归档后不能再被分配或 @，排队中和进行中的运行都会取消。历史记录保留，之后可以恢复。",
     "chat": "对话",
-    "assign": "分配任务"
+    "assign": "分配任务",
+    "delete": "删除",
+    "deleted": "已删除",
+    "deleteConfirmTitle": "删除 {{name}}？",
+    "deleteConfirmBody": "删除后不可恢复：服务器上它的会话记录、记忆、工作区和项目代码会全部清掉，没做完的任务负责人清空，它负责的自动化暂停。评论和运行记录里的历史保留。",
+    "deleteFrees": "将释放约 {{size}} 磁盘空间。",
+    "deleteErrors": {
+      "team_employee_leads_squad": "它还是某个小队的队长，先给小队换队长或删除小队。",
+      "team_employee_node_cleanup_failed": "执行节点暂时连不上，数字员工已归档，磁盘还没清，稍后再删一次。"
+    }
   },
   "create": {
     "title": "新建数字员工",

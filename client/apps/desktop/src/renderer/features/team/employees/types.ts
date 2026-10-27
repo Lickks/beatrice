@@ -163,6 +163,8 @@ export const employeeApi = {
   update: (id: string, body: Record<string, unknown>) => teamApi.patch<TeamEmployee>(`/team/v1/employees/${id}`, body),
   archive: (id: string) => teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/archive`),
   restore: (id: string) => teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/restore`),
+  remove: (id: string) => teamApi.del<{ id: string; deleted: boolean }>(`/team/v1/employees/${id}`),
+  diskUsage: (id: string) => teamApi.get<{ bytes: number | null }>(`/team/v1/employees/${id}/disk-usage`),
   copy: (id: string) => teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/copy`, {}),
   transfer: (id: string, ownerId: string) =>
     teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/transfer`, { owner_id: ownerId }),

@@ -99,22 +99,30 @@ function SquadsList({ spaceId }: { spaceId: string }) {
   // 行上右键弹「…」那份菜单：整张表一份，记住右键的是哪个小队
   const ctx = useContextMenu();
   const [menuId, setMenuId] = useState<string | null>(null);
-  const archiveItem = (squad: Squad) => (
-    <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive(squad)}>
-      {t('archive.action')}
-    </DropdownMenuItem>
+  // 没归档的：归档、删除；已归档的只剩删除
+  const rowItems = (squad: Squad) => (
+    <>
+      {!squad.archived_at && (
+        <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void remove(squad, 'archive')}>
+          {t('archive.action')}
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void remove(squad, 'delete')}>
+        {t('delete.action')}
+      </DropdownMenuItem>
+    </>
   );
-  const archive = async (squad: Squad) => {
+  const remove = async (squad: Squad, kind: 'archive' | 'delete') => {
     const ok = await confirm({
-      title: t('archive.title'),
-      description: t('archive.description', { name: squad.name }),
-      confirmText: t('archive.confirm'),
+      title: t(`${kind}.title`),
+      description: t(`${kind}.description`, { name: squad.name }),
+      confirmText: t(`${kind}.confirm`),
       confirmVariant: 'destructive',
     });
     if (!ok) return;
     try {
-      await teamApi.del(squadPath(squad.id));
-      toast.success(t('archive.success'));
+      await teamApi.del(`${squadPath(squad.id)}${kind === 'delete' ? '?permanent=true' : ''}`);
+      toast.success(t(`${kind}.success`));
       load();
     } catch (error) {
       toast.error(squadErrorText(t, error));
@@ -174,7 +182,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
                   </thead>
                   <tbody>
                     {rows.map((s) => {
-                      const canManage = !s.archived_at && (isAdmin || s.creator_id === myId);
+                      const canManage = isAdmin || s.creator_id === myId;
                       return (
                         <tr
                           key={s.id}
@@ -231,7 +239,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
                                     <MoreHorizontal size={14} />
                                   </Button>
                                 </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end">{archiveItem(s)}</DropdownMenuContent>
+                                <DropdownMenuContent align="end">{rowItems(s)}</DropdownMenuContent>
                               </DropdownMenu>
                             )}
                           </td>
@@ -247,7 +255,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
       )}
       {(() => {
         const squad = rows.find((s) => s.id === menuId);
-        return squad && ctx.menu(archiveItem(squad));
+        return squad && ctx.menu(rowItems(squad));
       })()}
       <CreateSquadDialog
         open={creating}

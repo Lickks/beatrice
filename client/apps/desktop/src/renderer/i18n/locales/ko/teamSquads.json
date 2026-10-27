@@ -149,5 +149,12 @@
     "team_squad_member_invalid": "That member isn't in this team space.",
     "team_squad_remove_leader": "The leader can't be removed. Make someone else the leader first.",
     "team_squad_not_found": "Squad not found."
+  },
+  "delete": {
+    "action": "삭제",
+    "title": "이 스쿼드를 삭제할까요?",
+    "description": "\"{{name}}\"이(가) 영구 삭제되어 '보관됨'에도 표시되지 않습니다. 보관되지 않은 경우 담당 중인 이슈를 먼저 리더에게 넘깁니다. 되돌릴 수 없습니다.",
+    "confirm": "삭제",
+    "success": "스쿼드를 삭제했습니다"
   }
 }

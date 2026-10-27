@@ -4,7 +4,7 @@
  * 服务端没有删除（照 Multica 只归档），启用中的最多 20 个。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
+import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -193,6 +193,10 @@ export function PropertiesSettings() {
         {p.archived_at ? <ArchiveRestore size={14} className="mr-2" /> : <Archive size={14} className="mr-2" />}
         {p.archived_at ? t('properties.restore') : t('properties.archive')}
       </DropdownMenuItem>
+      <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void remove(p)}>
+        <Trash2 size={14} className="mr-2" />
+        {t('properties.delete')}
+      </DropdownMenuItem>
     </>
   );
   const res = useTeamResource<TeamProperty[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/properties?include_archived=true`, [],
@@ -235,6 +239,23 @@ export function PropertiesSettings() {
     try {
       await teamApi.patch(`/team/v1/properties/${encodeURIComponent(p.id)}`, { archived });
       toast.success(archived ? t('properties.archived') : t('properties.restored'));
+      res.refresh();
+    } catch (error) {
+      toast.error(spaceErrorText(t, error));
+    }
+  };
+
+  const remove = async (p: TeamProperty) => {
+    const ok = await confirm({
+      title: t('properties.deleteConfirmTitle'),
+      description: t('properties.deleteConfirmDesc', { name: p.name }),
+      confirmText: t('properties.delete'),
+      confirmVariant: 'destructive',
+    });
+    if (!ok) return;
+    try {
+      await teamApi.del(`/team/v1/properties/${encodeURIComponent(p.id)}`);
+      toast.success(t('properties.deleted'));
       res.refresh();
     } catch (error) {
       toast.error(spaceErrorText(t, error));

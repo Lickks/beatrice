@@ -54,7 +54,16 @@
     "archiveConfirmTitle": "Archive {{name}}?",
     "archiveConfirmBody": "It can no longer be assigned or @mentioned, and its queued and running runs are cancelled. History is kept and you can restore it later.",
     "chat": "Chat",
-    "assign": "Assign work"
+    "assign": "Assign work",
+    "delete": "Delete",
+    "deleted": "Deleted",
+    "deleteConfirmTitle": "Delete {{name}}?",
+    "deleteConfirmBody": "This can't be undone: its sessions, memory, workspaces and project code on the server are wiped, unfinished issues lose their assignee, and its autopilots are paused. History in comments and runs is kept.",
+    "deleteFrees": "Frees about {{size}} of disk space.",
+    "deleteErrors": {
+      "team_employee_leads_squad": "It still leads a squad. Change the squad's leader or delete the squad first.",
+      "team_employee_node_cleanup_failed": "The execution node is unreachable. The employee is archived but its disk wasn't cleaned yet. Try deleting again later."
+    }
   },
   "create": {
     "title": "New digital employee",

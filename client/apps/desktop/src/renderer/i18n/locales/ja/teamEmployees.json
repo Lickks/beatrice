@@ -54,7 +54,16 @@
     "archiveConfirmTitle": "Archive {{name}}?",
     "archiveConfirmBody": "It can no longer be assigned or @mentioned, and its queued and running runs are cancelled. History is kept and you can restore it later.",
     "chat": "Chat",
-    "assign": "Assign work"
+    "assign": "Assign work",
+    "delete": "削除",
+    "deleted": "削除しました",
+    "deleteConfirmTitle": "{{name}} を削除しますか？",
+    "deleteConfirmBody": "元に戻せません。サーバー上のセッション履歴、メモリ、ワークスペース、プロジェクトのコードはすべて消去され、未完了の Issueは担当者が外れ、担当の自動化は一時停止されます。コメントや実行の履歴は残ります。",
+    "deleteFrees": "約 {{size}} のディスク容量が解放されます。",
+    "deleteErrors": {
+      "team_employee_leads_squad": "まだスクワッドのリーダーです。先にリーダーを変更するか、スクワッドを削除してください。",
+      "team_employee_node_cleanup_failed": "実行ノードに接続できません。デジタル社員はアーカイブ済みですが、ディスクはまだ消去されていません。後でもう一度削除してください。"
+    }
   },
   "create": {
     "title": "New digital employee",
