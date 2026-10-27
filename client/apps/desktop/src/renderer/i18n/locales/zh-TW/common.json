@@ -10530,6 +10530,7 @@
       "permissionPromptTitleWithTool": "允許 {{toolName}}？",
       "alwaysAllowForSession": "本任務總是允許",
       "networkReconnecting": "（{{attempt}}/{{maxAttempts}}）網路連線中斷，正在重新連線…",
+      "callingTool": "正在呼叫工具…",
       "newMessage": "新建訊息",
       "awaitingPlan": "等待計劃審閱",
       "deny": "拒絕",
