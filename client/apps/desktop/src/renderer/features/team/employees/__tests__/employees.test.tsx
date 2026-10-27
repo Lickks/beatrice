@@ -11,6 +11,7 @@ const dialog = vi.hoisted(() => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
+  initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
