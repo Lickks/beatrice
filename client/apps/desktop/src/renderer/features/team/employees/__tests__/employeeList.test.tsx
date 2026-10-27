@@ -321,4 +321,20 @@ describe('EmployeeDetailPage · work tab and starters preview', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'work.created' }));
     expect(JSON.parse(screen.getByTestId('issues-view').textContent ?? '').fixed).toEqual({ creator: ['employee:e1'] });
   });
+
+  it('settings previews the new-chat starters: defaults when none, the written ones once complete', async () => {
+    detailRoutes();
+    at('/team/s1/employees/e1?tab=settings&focus=starters');
+    const preview = await screen.findByRole('group', { name: 'form.startersPreview' });
+    expect(within(preview).getByText('starters.capabilities.label')).toBeTruthy();
+    expect(within(preview).getByText('form.startersPreviewDefaults')).toBeTruthy();
+    // 预览只能看，不能点
+    expect(within(preview).queryByRole('button')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /form.starterAdd/ }));
+    fireEvent.change(screen.getByLabelText('form.starterLabel'), { target: { value: 'Review PR' } });
+    expect(within(preview).getByText('starters.capabilities.label')).toBeTruthy(); // 只写了标题还不算
+    fireEvent.change(screen.getByLabelText('form.starterPrompt'), { target: { value: 'Review the open PR' } });
+    expect(within(preview).getByText('Review PR')).toBeTruthy();
+    expect(within(preview).queryByText('form.startersPreviewDefaults')).toBeNull();
+  });
 });

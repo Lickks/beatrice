@@ -92,7 +92,8 @@
     "recommend": {
       "label": "Recommend an action",
       "prompt": "Review what you know about my team space and recommend a useful first action."
-    }
+    },
+    "customize": "Customize conversation starters"
   },
   "blocked": {
     "archived": "This chat is archived and read-only. Unarchive it to keep chatting.",

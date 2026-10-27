@@ -2,7 +2,8 @@
  * 对话窗（照 Multica chat-window）：头部一行「标题 · 数字员工 ···」（员工描述在 tooltip 里）→ 消息列表（回复上方「已工作 Ns ›」就地展开步骤、
  * 回复下方「回复用时 Ns」+ 复制；运行中是工作组实时预览 + 阶段（「查看详情」跑完后在「已工作」里），用户没往上翻就一直贴底）→ 排在后面的消息
  * → 输入框（ChatComposer：附件、项目上下文、发送 / 停止；不能发送的原因写在占位里）。发送时输入框立刻清空、先放上自己的气泡。
- * 还没发过消息时照 Solo 新会话：头像和说明、居中的输入框、下面一列开场建议，点了只填进输入框。
+ * 还没发过消息时照 Solo 新会话：头像和说明、居中的输入框、下面一列开场建议，点了只填进输入框；能改这个员工的人
+ * 在建议下面多一个「自定义开场建议」，点了到员工「设置」页签的开场建议（照 Multica chat-empty-state）。
  * 停止一轮还没产出内容的运行，那条消息回到输入框（Multica draft restore）。
  * 第一条消息前输入框右下的员工 pill 能换员工；带着任务问员工时第一条消息开头带上任务引用，气泡里画成任务 chip。
  * 失败的一轮是和任务页同一张失败卡片（RunFailureNotice）：原因人话 + 处理建议，报错原文收在「错误详情」里；最后一条失败时带「重试」，
@@ -10,9 +11,10 @@
  * 对话页和任务页「问员工」分栏都用它。分栏（dock）里头部只有「新对话」、标题（单行省略）和右侧的「在对话页打开 / 关闭」，
  * 员工只在输入框的 pill 里出现（不带引擎名）。窄头部先截员工名（最多 30%），标题优先完整。
  */
-import { ArrowLeft, Bot, MessageSquareText, MoreHorizontal, Pencil, X } from 'lucide-react';
+import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
@@ -28,12 +30,13 @@ import { AttachmentCards, type UploadedBlob } from '../issues/attachments';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { RunFailureNotice, useFailure } from '../issues/detail/RunFailureNotice';
 import type { TeamRun, TeamRunMessage } from '../issues/types';
+import { teamPath } from '../nav';
 import { ChatComposer } from './ChatComposer';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { LiveStatus, LiveSteps, ReplyFooter, ReplyMarkdown, ReplySteps } from './ChatRunSteps';
+import { StarterList, useShownStarters } from './StarterList';
 import {
   chatApi,
-  FALLBACK_STARTERS,
   splitIssueRef,
   withIssueRef,
   type ChatMessage,
@@ -149,6 +152,7 @@ export function ChatWindow({
   headerActions?: ReactNode;
 }) {
   const { t } = useTranslation('teamChat');
+  const navigate = useNavigate();
   const chatId = chat?.id ?? null;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -332,10 +336,7 @@ export function ChatWindow({
   const name = chat?.employee_name ?? employee?.name ?? '';
   const avatar = chat?.employee_avatar ?? employee?.avatar ?? '';
   const empId = chat?.employee_id ?? employee?.id;
-  const starters = (employee?.starters ?? []).filter((s) => s.prompt.trim()).slice(0, 3);
-  const shownStarters = starters.length
-    ? starters
-    : FALLBACK_STARTERS.map((k) => ({ label: t(`starters.${k}.label`), prompt: t(`starters.${k}.prompt`) }));
+  const { starters: shownStarters } = useShownStarters(employee?.starters);
   const openDetails = (runId: string) =>
     setTranscript({ id: runId, employee_name: name, status: 'running', created_at: '' } as unknown as TeamRun);
   const title = chat ? chat.title || t('untitled') : t('window.newChat');
@@ -494,19 +495,18 @@ export function ChatWindow({
             </div>
             {composer}
             {!blocked && (
-              <div className="mt-4 flex flex-col items-start gap-px">
-                {shownStarters.map((s, i) => (
+              <div className="mt-4 flex flex-col items-start gap-1">
+                <StarterList starters={shownStarters} onPick={setInput} />
+                {employee?.can_manage && (
                   <button
-                    key={i}
                     type="button"
-                    title={s.prompt}
-                    className="inline-flex h-[38px] max-w-full items-center gap-2.5 rounded-full px-3 text-14 text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                    onClick={() => setInput(s.prompt)}
+                    className="inline-flex items-center gap-1.5 px-3 text-12 text-[var(--text-tertiary)] transition-colors hover:text-[var(--text-primary)]"
+                    onClick={() => navigate(teamPath(spaceId, `employees/${encodeURIComponent(empId)}?tab=settings&focus=starters`))}
                   >
-                    <MessageSquareText size={16} strokeWidth={2} className="shrink-0" />
-                    <span className="min-w-0 truncate">{s.label}</span>
+                    <Settings2 size={13} aria-hidden />
+                    {t('starters.customize')}
                   </button>
-                ))}
+                )}
               </div>
             )}
           </div>

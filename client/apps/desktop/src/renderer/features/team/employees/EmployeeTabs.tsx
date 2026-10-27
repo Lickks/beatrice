@@ -8,6 +8,7 @@
 import { Check, Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router-dom';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { AwbRemoteHostsSection } from '@/components/settings/AwbRemoteHostsSection';
@@ -422,6 +423,13 @@ export function SettingsTab({
   const [error, setError] = useState<EmployeeError | null>(null);
   const [serverTaken, setServerTaken] = useState('');
   const nameRef = useRef<HTMLInputElement>(null);
+  // 对话空状态「自定义开场建议」带 `?focus=starters` 过来：滚到开场建议
+  const startersRef = useRef<HTMLDivElement>(null);
+  const [params] = useSearchParams();
+  const focusStarters = params.get('focus') === 'starters';
+  useEffect(() => {
+    if (focusStarters) startersRef.current?.scrollIntoView({ block: 'center' });
+  }, [focusStarters]);
   const nameTaken =
     useNameTaken(employee.space_id, draft.name, employee.id) || (!!serverTaken && sameName(serverTaken, draft.name));
 
@@ -477,15 +485,17 @@ export function SettingsTab({
     <div className={TAB_BODY}>
       <FormSection title={t('form.sectionIdentity')}>
         <IdentityFields value={draft} disabled={!editable} nameTaken={editable && nameTaken} nameRef={nameRef} onChange={patch} />
-        <Field label={t('form.starters')} hint={t('form.startersHint')} stack>
-          {editable ? (
-            <StartersEditor value={draft.starters} onChange={(starters) => patch({ starters })} />
-          ) : (
-            <p className="text-13 text-[var(--text-secondary)]">
-              {draft.starters.length ? draft.starters.map((s) => s.label).join(' · ') : t('detail.noStarters')}
-            </p>
-          )}
-        </Field>
+        <div ref={startersRef}>
+          <Field label={t('form.starters')} hint={t('form.startersHint')} stack>
+            {editable ? (
+              <StartersEditor value={draft.starters} onChange={(starters) => patch({ starters })} />
+            ) : (
+              <p className="text-13 text-[var(--text-secondary)]">
+                {draft.starters.length ? draft.starters.map((s) => s.label).join(' · ') : t('detail.noStarters')}
+              </p>
+            )}
+          </Field>
+        </div>
       </FormSection>
       <FormSection title={t('form.sectionRuntime')}>
         <RuntimeFields value={draft} disabled={!editable} onChange={patch} />

@@ -162,6 +162,26 @@ describe('ChatPage', () => {
     await waitFor(() => expect(location).toBe('/team/s1/chat?session=c9&employee=e1'));
   });
 
+  it('shows only fully written starters; people who can edit the employee get 「自定义开场建议」 to its settings', async () => {
+    serve({
+      '/team/v1/spaces/s1/employees?include_archived=true': [
+        { ...emp, can_manage: true, starters: [{ label: 'Review', prompt: 'Review the PR' }, { label: '', prompt: 'half done' }] },
+      ],
+    });
+    renderAt('/team/s1/chat?employee=e1');
+    expect(await screen.findByRole('button', { name: 'Review' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'starters.capabilities.label' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'starters.customize' }));
+    await waitFor(() => expect(location).toBe('/team/s1/employees/e1?tab=settings&focus=starters'));
+  });
+
+  it('readers do not get 「自定义开场建议」', async () => {
+    serve({});
+    renderAt('/team/s1/chat?employee=e1');
+    await screen.findByRole('button', { name: 'starters.capabilities.label' });
+    expect(screen.queryByRole('button', { name: 'starters.customize' })).toBeNull();
+  });
+
   it('lists chats, opens one, and stopping an unstarted turn puts its text back in the input', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2', { pinned: true, pinned_at: '2026-10-01' }), chat('c3', { status: 'archived' })],
