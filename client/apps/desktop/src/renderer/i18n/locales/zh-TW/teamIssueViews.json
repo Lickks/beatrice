@@ -187,5 +187,9 @@
     "show": "取消隱藏"
   },
   "saveViewMenu": "儲存目前視圖…",
-  "manageMenu": "管理視圖…"
+  "manageMenu": "管理視圖…",
+  "paging": {
+    "loading": "載入中…",
+    "noMore": "沒有更多了"
+  }
 }

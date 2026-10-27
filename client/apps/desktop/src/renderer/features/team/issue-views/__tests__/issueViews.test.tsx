@@ -155,6 +155,25 @@ function issue(id: string, extra: Partial<TeamIssue> = {}): TeamIssue {
   };
 }
 
+/** 照服务端按组分页（看板 / 列表）：`hidden_status` 里的状态只计数、不返回；每组条数按全量 */
+function serveGrouped(list: TeamIssue[]) {
+  get.mockImplementation(async (path: string) => {
+    const params = new URLSearchParams(String(path).split('?')[1] ?? '');
+    const hidden = params.get('hidden_status')?.split(',') ?? [];
+    const shown = list.filter((i) => !hidden.includes(i.status));
+    if (!params.get('group_by')) return { issues: list, total: list.length };
+    const totals = new Map<string, number>();
+    for (const i of shown) totals.set(i.status, (totals.get(i.status) ?? 0) + 1);
+    return {
+      issues: shown,
+      total: shown.length,
+      groups: [...totals].map(([key, total]) => ({ key, total })),
+      hidden_total: list.length - shown.length,
+      hidden_statuses: [...new Set(list.filter((i) => hidden.includes(i.status)).map((i) => i.status))],
+    };
+  });
+}
+
 beforeEach(() => {
   for (const m of [post, get, patch, confirm]) m.mockReset();
   get.mockResolvedValue({ issues: [], total: 0 });
@@ -1114,7 +1133,7 @@ describe('IssuesView list groups and empty state', () => {
   });
 
   it('counts only what is shown and offers to unhide the hidden cancelled issues', async () => {
-    get.mockResolvedValue({ issues: [issue('a'), issue('c', { status: 'cancelled', status_category: 'closed' })], total: 2 });
+    serveGrouped([issue('a'), issue('c', { status: 'cancelled', status_category: 'closed' })]);
     const onTotal = vi.fn();
     render(
       <MemoryRouter>
@@ -1151,7 +1170,7 @@ describe('IssuesView list groups and empty state', () => {
   });
 
   it('the batch bar sits above the 「hidden」 footer instead of covering it', async () => {
-    get.mockResolvedValue({ issues: [issue('a'), issue('c', { status: 'cancelled', status_category: 'closed' })], total: 2 });
+    serveGrouped([issue('a'), issue('c', { status: 'cancelled', status_category: 'closed' })]);
     render(
       <MemoryRouter>
         <IssuesView spaceId="s-batch-footer" />
@@ -1345,5 +1364,75 @@ describe('IssuesView list groups and empty state', () => {
   it('shows the given empty state only when there are no issues and no filters', async () => {
     renderView(<p>acc-empty</p>);
     await screen.findByText('acc-empty');
+  });
+});
+
+describe('paging by group (load more)', () => {
+  /** 滚到哨兵：记下观察的元素，`reveal()` 时报它们露出来了 */
+  function stubObserver() {
+    const watched: { el: Element; cb: IntersectionObserverCallback }[] = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private cb: IntersectionObserverCallback) {}
+      observe(el: Element) {
+        watched.push({ el, cb: this.cb });
+      }
+      disconnect() {}
+    });
+    return () => {
+      for (const { el, cb } of watched.splice(0)) {
+        cb([{ isIntersecting: true, target: el } as IntersectionObserverEntry], {} as IntersectionObserver);
+      }
+    };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('headers count the whole group, columns load more at the end and say when there is no more', () => {
+    const reveal = stubObserver();
+    const loadMore = vi.fn();
+    const paging = {
+      total: (key: string) => ({ todo: 120, in_progress: 70 })[key as 'todo'],
+      hasMore: (key: string) => key === 'todo',
+      loading: () => false,
+      loadMore,
+    };
+    render(<IssueBoardView issues={[issue('a'), issue('b', { status: 'in_progress' })]} onOpen={() => {}} onMove={() => {}}
+      reorderable={false} paging={paging} />);
+    const todo = document.querySelector('section[data-status="todo"]') as HTMLElement;
+    expect(todo.querySelector('header')?.textContent).toContain('120');
+    expect(todo.querySelector('[data-testid="load-more"]')).not.toBeNull();
+    const wip = document.querySelector('section[data-status="in_progress"]') as HTMLElement;
+    expect(wip.textContent).toContain('paging.noMore');
+    reveal();
+    expect(loadMore).toHaveBeenCalledWith('todo');
+    cleanup();
+    render(<IssueListView issues={[issue('a')]} onOpen={() => {}} paging={paging} />);
+    expect(document.querySelector('section[data-status="todo"] header')?.textContent).toContain('120');
+    reveal();
+    expect(loadMore).toHaveBeenCalledTimes(2);
+  });
+
+  it('the list asks the server for the first 50 of each group, then the next page of one group', async () => {
+    const reveal = stubObserver();
+    const first = Array.from({ length: 50 }, (_, n) => issue(`t${n}`));
+    get.mockImplementation(async (path: string) => {
+      if (!String(path).includes('group_by=')) return [];
+      if (String(path).includes('group=todo')) return { issues: [issue('t50')], total: 51 };
+      return { issues: [...first, issue('w', { status: 'in_progress' })], total: 52,
+        groups: [{ key: 'todo', total: 51 }, { key: 'in_progress', total: 1 }], hidden_total: 0, hidden_statuses: [] };
+    });
+    localStorage.setItem('team.issues.view.s-paging', JSON.stringify({ mode: 'list' }));
+    render(<MemoryRouter><IssuesView spaceId="s-paging" /></MemoryRouter>);
+    await screen.findByText('title t0');
+    const listCall = get.mock.calls.map((c) => String(c[0])).find((p) => p.includes('group_by='))!;
+    expect(listCall).toContain('group_by=status');
+    expect(listCall).toContain('per_group=50');
+    expect(listCall).toContain('hidden_status=cancelled');
+    expect(document.querySelector('section[data-status="todo"] header')?.textContent).toContain('51');
+    reveal();
+    await screen.findByText('title t50');
+    const more = get.mock.calls.map((c) => String(c[0])).find((p) => p.includes('group=todo'))!;
+    expect(more).toContain('offset=50');
+    expect(more).toContain('limit=50');
+    expect(screen.getByText('list.total')).toBeTruthy();
   });
 });

@@ -1,6 +1,7 @@
 /**
  * 任务列表数据：`useIssues(spaceId, filters)`，收到 `issue:*` / `issue_labels:changed` / `reset` 时重取。
- * `scope` 给了就走「我的任务」接口（assigned / created / involved）。
+ * `scope` 给了就走「我的任务」接口（assigned / created / involved）。不分组时一次最多 500 条；
+ * 给了 `groupBy` 就按组分页（看板每列、列表每组各自滚到底加载更多，组的条数按服务端全量算）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -91,10 +92,43 @@ export function issueQuery(filters: IssueFilters, scope?: MyIssuesScope): string
 
 const REFRESH = (type: string) => type === 'reset' || type.startsWith('issue:') || type === 'issue_labels:changed';
 
+/** 按组分页时每组每页几条（照 Multica 的 50） */
+export const GROUP_PAGE = 50;
+/** 服务端一次最多给每组这么多条 */
+const GROUP_MAX = 500;
+
+/** 按组分页的状态：每组全量条数（服务端算）、各组翻到哪、正在翻哪几组 */
+export interface GroupPaging {
+  /** 这一组的全量条数；服务端没给这一组时为 undefined */
+  total: (key: string) => number | undefined;
+  hasMore: (key: string) => boolean;
+  loading: (key: string) => boolean;
+  loadMore: (key: string) => void;
+}
+
+interface Grouped {
+  totals: Map<string, number>;
+  loaded: Map<string, number>;
+  hiddenTotal: number;
+  hiddenStatuses: string[];
+}
+
+const NO_GROUPS: Grouped = { totals: new Map(), loaded: new Map(), hiddenTotal: 0, hiddenStatuses: [] };
+
 export function useIssues(
   spaceId: string,
   filters: IssueFilters,
-  options: { scope?: MyIssuesScope; enabled?: boolean } = {},
+  options: {
+    scope?: MyIssuesScope;
+    enabled?: boolean;
+    /**
+     * 给了就按组分页（照 Multica 看板 / 列表的分组分支）：`status` / `assignee` / `project` / `property:<id>`。
+     * 每组先取前 50 条，各组的条数按服务端全量算，`paging.loadMore(组)` 往后翻一页
+     */
+    groupBy?: string;
+    /** 按组分页时不进任何组、只计数的状态（「显示」里隐藏的列） */
+    hiddenStatuses?: string[];
+  } = {},
 ): {
   issues: TeamIssue[];
   total: number;
@@ -103,26 +137,53 @@ export function useIssues(
   refresh: () => void;
   /** 乐观更新：先改本地，服务端结果回来再以重取为准 */
   patchLocal: (id: string, patch: Partial<TeamIssue>) => void;
+  /** 按组分页时才有 */
+  paging: GroupPaging | null;
+  /** 按组分页时被隐藏的状态上有几条、是哪几个状态 */
+  hidden: { total: number; statuses: string[] };
 } {
-  const { scope, enabled = true } = options;
+  const { scope, enabled = true, groupBy } = options;
+  const hiddenKey = (options.hiddenStatuses ?? []).join(',');
   const query = issueQuery(filters, scope);
-  const path = `/team/v1/spaces/${spaceId}/${scope ? 'my-issues' : 'issues'}${query}`;
+  const base = `/team/v1/spaces/${spaceId}/${scope ? 'my-issues' : 'issues'}`;
+  const path = `${base}${query}`;
   const [issues, setIssues] = useState<TeamIssue[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [grouped, setGrouped] = useState<Grouped>(NO_GROUPS);
+  const [loadingGroups, setLoadingGroups] = useState<Set<string>>(new Set());
   const seq = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 重取时每组至少取到已经翻到的条数（不把翻过的页收回去）；换了筛选 / 分组就从第一页开始 */
+  const perGroup = useRef(GROUP_PAGE);
+  const shape = `${path}|${groupBy ?? ''}|${hiddenKey}`;
+  const lastShape = useRef(shape);
+  if (lastShape.current !== shape) {
+    lastShape.current = shape;
+    perGroup.current = GROUP_PAGE;
+  }
+  const groupQuery = groupBy
+    ? `&${qs({ group_by: groupBy, hidden_status: hiddenKey || undefined }).slice(1)}`
+    : '';
 
   const refresh = useCallback(() => {
     if (!spaceId || !enabled) return;
     const mine = ++seq.current;
+    const url = groupBy ? `${path}${groupQuery}&per_group=${perGroup.current}` : path;
     teamApi
-      .get<{ issues: TeamIssue[]; total: number }>(path)
+      .get<{ issues: TeamIssue[]; total: number; groups?: { key: string; total: number }[]; hidden_total?: number;
+        hidden_statuses?: string[] }>(url)
       .then((res) => {
         if (mine !== seq.current) return;
         setIssues(res.issues ?? []);
         setTotal(res.total ?? 0);
+        if (groupBy) {
+          const totals = new Map((res.groups ?? []).map((g) => [g.key, g.total]));
+          const loaded = new Map([...totals].map(([k, n]) => [k, Math.min(n, perGroup.current)]));
+          setGrouped({ totals, loaded, hiddenTotal: res.hidden_total ?? 0, hiddenStatuses: res.hidden_statuses ?? [] });
+        } else setGrouped(NO_GROUPS);
+        setLoadingGroups(new Set());
         setError(null);
       })
       .catch((e: unknown) => {
@@ -131,7 +192,7 @@ export function useIssues(
       .finally(() => {
         if (mine === seq.current) setLoading(false);
       });
-  }, [path, spaceId, enabled]);
+  }, [path, groupQuery, groupBy, spaceId, enabled]);
 
   useEffect(() => {
     setLoading(true);
@@ -153,7 +214,67 @@ export function useIssues(
     setIssues((list) => list.map((i) => (i.id === id ? { ...i, ...patch } : i)));
   }, []);
 
-  return { issues, total, loading, error, refresh, patchLocal };
+  const loadMore = useCallback(
+    (key: string) => {
+      const offset = grouped.loaded.get(key) ?? 0;
+      if (!groupBy || loadingGroups.has(key) || offset >= (grouped.totals.get(key) ?? 0)) return;
+      const mine = seq.current;
+      setLoadingGroups((s) => new Set(s).add(key));
+      const url = `${base}${issueQuery({ ...filters, limit: GROUP_PAGE, offset }, scope)}${groupQuery}&${qs({ group: key }).slice(1)}`;
+      teamApi
+        .get<{ issues: TeamIssue[]; total: number }>(url)
+        .then((res) => {
+          if (mine !== seq.current) return;
+          const page = res.issues ?? [];
+          setIssues((list) => {
+            const seen = new Set(list.map((i) => i.id));
+            return [...list, ...page.filter((i) => !seen.has(i.id))];
+          });
+          // ponytail: 重取时按翻得最深的那组给每组都取这么多（最多 500）；要每组各取各的就让服务端收按组的条数
+          perGroup.current = Math.min(GROUP_MAX, Math.max(perGroup.current, offset + page.length));
+          setGrouped((g) => ({
+            ...g,
+            loaded: new Map(g.loaded).set(key, offset + page.length),
+            totals: new Map(g.totals).set(key, res.total ?? g.totals.get(key) ?? 0),
+          }));
+        })
+        .catch((e: unknown) => {
+          if (mine === seq.current) setError(e instanceof Error ? e.message : String(e));
+        })
+        .finally(() => {
+          setLoadingGroups((s) => {
+            const next = new Set(s);
+            next.delete(key);
+            return next;
+          });
+        });
+    },
+    [base, filters, scope, groupBy, groupQuery, grouped, loadingGroups],
+  );
+
+  const paging = useMemo<GroupPaging | null>(
+    () =>
+      groupBy
+        ? {
+            total: (key) => grouped.totals.get(key),
+            hasMore: (key) => (grouped.loaded.get(key) ?? 0) < (grouped.totals.get(key) ?? 0),
+            loading: (key) => loadingGroups.has(key),
+            loadMore,
+          }
+        : null,
+    [groupBy, grouped, loadingGroups, loadMore],
+  );
+
+  return {
+    issues,
+    total,
+    loading,
+    error,
+    refresh,
+    patchLocal,
+    paging,
+    hidden: { total: grouped.hiddenTotal, statuses: grouped.hiddenStatuses },
+  };
 }
 
 /** 正在干活的数字员工：任务 id → 在跑的员工名字 / 在跑的运行，外加在跑的员工（去重）。 */

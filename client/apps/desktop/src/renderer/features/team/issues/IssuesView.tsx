@@ -6,6 +6,7 @@
  * 被隐藏状态的提示、多选批量操作。卡片 / 行上的「运行失败」点开是那次运行的执行记录。
  * 任务页、我的任务、项目详情、数字员工详情「工作」页签共用（项目详情传 fixed={{ project: [id] }}，员工传 fixed 负责人 / 创建者并且 listOnly；
  * 只有任务页传 savedViews 开视图条）。fixed 里定死的负责人 / 创建者不再出现在筛选里，定死了负责人或创建者也不出「全部 / 成员 / 数字员工」。
+ * 看板、列表按组分页：每组先取 50 条、滚到底加载更多，组的条数按服务端全量算；表格、泳道、甘特一次最多 500 条。
  * 显示配置见 issue-views/viewConfig.ts，存 localStorage；选中保存的视图时以视图的配置为准、改了可再保存。
  * 进任务详情再返回时滚回原来的位置（照 Multica list-view，按视图和显示方式分别记；看板各列自己的竖向滚动不记）。
  */
@@ -320,7 +321,20 @@ export function IssuesView({
     () => ({ ...configToFilters(config), q, working: working || undefined, ...fixed }),
     [config, q, working, fixed],
   );
-  const { issues, total, loading, refresh, patchLocal } = useIssues(spaceId, effective, { scope });
+  const filters = config.filters;
+  // 按状态筛选时只列筛中的状态（照 Multica：显式筛选优先于隐藏的列），不留一串 0 条的空分组
+  const statusFilter = filters.status ?? [];
+  // 看板、列表按组分页（照 Multica）：每列 / 每组先取 50 条、滚到底再取，条数按服务端全量算；表格、泳道、甘特仍一次最多 500 条
+  const grouped = config.mode === 'board' || config.mode === 'list';
+  const groupProperty = config.grouping.startsWith('property:')
+    ? catalog.properties.find((p) => `property:${p.id}` === config.grouping && p.type === 'select')
+    : undefined;
+  const groupBy = config.grouping.startsWith('property:') && !groupProperty ? 'status' : config.grouping;
+  const { issues, total, loading, refresh, patchLocal, paging, hidden: serverHidden } = useIssues(spaceId, effective, {
+    scope,
+    groupBy: grouped ? groupBy : undefined,
+    hiddenStatuses: grouped && !statusFilter.length ? config.hidden_statuses : undefined,
+  });
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   useScrollRestore(`issues:${viewKey}:${activeId ?? ''}:${config.mode}`, body, !loading);
   const workingRuns = useWorkingRuns(spaceId);
@@ -420,9 +434,6 @@ export function IssuesView({
       : []),
   ];
 
-  const filters = config.filters;
-  // 按状态筛选时只列筛中的状态（照 Multica：显式筛选优先于隐藏的列），不留一串 0 条的空分组
-  const statusFilter = filters.status ?? [];
   const hidden = new Set(config.hidden_statuses);
   // 运行状态胶囊只数当前列表里看得到的任务（照 Multica：跟着页签、筛选、搜索走），看到「1 工作中」就能在列表里找到那条
   const listed = statusFilter.length ? issues : issues.filter((i) => !hidden.has(i.status));
@@ -454,8 +465,14 @@ export function IssuesView({
   const display = { card: config.card, propertyIds: config.card_property_ids };
   // 列表 / 看板 / 泳道 / 表格不显示被隐藏状态的任务（列表和表格条数一致）：计数和底部提示都按这个算
   const hidesStatuses = config.mode !== 'gantt';
-  const hiddenIssues = hidesStatuses ? base.length - shownIssues.length : 0;
-  const hiddenKeys = [...new Set(base.filter((i) => !shownIssues.includes(i)).map((i) => i.status))];
+  // 按组分页时隐藏的状态由服务端只计数（列表里本来就没有它们）
+  const localHidden = hidesStatuses ? base.length - shownIssues.length : 0;
+  const hiddenIssues = localHidden + (grouped && !failedOn ? serverHidden.total : 0);
+  const hiddenKeys = grouped && !failedOn
+    ? serverHidden.statuses
+    : [...new Set(base.filter((i) => !shownIssues.includes(i)).map((i) => i.status))];
+  // 只看运行失败时条数按本地筛出来的算，不用服务端的分组条数
+  const groupPaging = failedOn ? null : paging;
   const manual = effectiveSort(config).sort === 'position';
   const marks = { working: workingRuns.byIssue, failed: failedRuns, onOpenRun: openRun, selected, highlightId };
   const hideStatus = (key: string) => patch({ hidden_statuses: toggleIn(config.hidden_statuses, key) });
@@ -484,6 +501,7 @@ export function IssuesView({
             onHideStatus={hideStatus}
             collapseEmpty={collapseEmpty}
             firstTask={!loading && base.length === 0 && !hasFilters}
+            paging={groupPaging}
           />
         );
       case 'table':
@@ -523,6 +541,7 @@ export function IssuesView({
             marks={marks}
             onSelect={onSelect}
             onCreate={onCreate}
+            paging={groupPaging}
           />
         );
     }
@@ -576,8 +595,8 @@ export function IssuesView({
   const showEmpty = !loading && base.length === 0 && config.mode !== 'board';
   /** 底部「已隐藏 N 条…取消隐藏」；有它时批量操作条往上让 */
   const hiddenFooter = hiddenIssues > 0 && !showEmpty;
-  // 显示的条数：不含被隐藏的状态；只看运行失败时按本地筛出来的算
-  const shownTotal = (failedOn ? base.length : total) - hiddenIssues;
+  // 显示的条数：不含被隐藏的状态（按组分页时服务端的 total 已经不含）；只看运行失败时按本地筛出来的算
+  const shownTotal = failedOn ? base.length - localHidden : grouped ? total : total - hiddenIssues;
   useEffect(() => {
     if (!loading) onTotal?.(shownTotal);
   }, [loading, shownTotal, onTotal]);

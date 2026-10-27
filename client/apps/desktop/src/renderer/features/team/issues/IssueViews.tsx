@@ -2,12 +2,14 @@
  * 任务的列表视图与看板视图（照 Multica list-view / board-view），两者共用「分组」：按状态（工作流的列）、负责人、
  * 项目或单选属性分组。列表的组可折叠，空组默认收起；看板拖到别的列就把这一项改成那一列的值，
  * 按状态分列且手动排序时列内拖拽改 position。看板用原生拖放：SortableList 只支持单列重排，跨列移动用不上。
+ * 给了 `paging`（按组分页）时组 / 列头的条数是服务端全量，每组 / 每列滚到底自动加载下一页（照 Multica ListLoadMoreFooter）。
  */
 import { AlertTriangle, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, FolderKanban, MoreHorizontal, Plus } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Spinner } from '@/components/ui/spinner';
 import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
 import { cn } from '@/lib/utils';
 
@@ -20,6 +22,7 @@ import { IssueActionsMenu } from './IssueActionsMenu';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { ActorAvatar, LabelChips, LabelDot, useStatusLabel } from './pickers';
 import type { TeamIssue, TeamProperty, TeamRun, TeamStatus } from './types';
+import { GROUP_PAGE, type GroupPaging } from './useIssues';
 
 /** 选中的行 / 卡片：和 Solo 自动化列表的选中项同一种浅色填充（悬停时保持选中色）；列表行另带圆角 */
 export const SELECTED = 'bg-[var(--chat-input-chip-bg)]';
@@ -185,6 +188,7 @@ export function IssueListView({
   marks = {},
   onSelect,
   onCreate,
+  paging,
 }: {
   issues: TeamIssue[];
   onOpen: (issue: TeamIssue) => void;
@@ -197,6 +201,8 @@ export function IssueListView({
   onSelect?: (ids: string[], on: boolean) => void;
   /** 给了就在组标题上放「+」：在这一组里新建（带上这一组的状态 / 负责人 / 项目） */
   onCreate?: (defaults: Record<string, unknown>) => void;
+  /** 按组分页：组标题的条数、组尾的加载更多 */
+  paging?: GroupPaging | null;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const { columns, effective } = useGroups(issues, grouping, ordered);
@@ -207,7 +213,8 @@ export function IssueListView({
     <div role="list" className="pb-6">
       {columns.map((col) => {
         const rows = issues.filter(col.has);
-        const expanded = open[col.key] ?? rows.length > 0;
+        const count = paging?.total(col.key) ?? rows.length;
+        const expanded = open[col.key] ?? count > 0;
         const defaults = createDefaults(col);
         return (
           <section key={col.key} data-status={col.status} data-group={col.status === undefined ? col.key : undefined}>
@@ -220,7 +227,7 @@ export function IssueListView({
               >
                 <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)] transition-transform', expanded && 'rotate-90')} />
                 {col.header}
-                <span className="text-[var(--text-tertiary)]">{rows.length}</span>
+                <span className="text-[var(--text-tertiary)]">{count}</span>
               </button>
               {onCreate && defaults && (
                 <button
@@ -252,6 +259,7 @@ export function IssueListView({
                   onSelect={onSelect && ((on) => onSelect([issue.id], on))}
                 />
               ))}
+            {expanded && <LoadMoreFooter paging={paging} groupKey={col.key} />}
           </section>
         );
       })}
@@ -682,6 +690,44 @@ export function useScrollEdges(
   };
 }
 
+/**
+ * 一组 / 一列的尾巴（照 Multica ListLoadMoreFooter + InfiniteScrollSentinel）：还有没加载的就放一个哨兵，滚到它
+ * （提前 100px）自动加载下一页，加载中写「加载中…」；翻过页的组到底写「没有更多了」；一页就装下的什么都不放。
+ * 一页加载完哨兵还露着（列很高）时接着加载。
+ */
+function LoadMoreFooter({ paging, groupKey }: { paging?: GroupPaging | null; groupKey: string }) {
+  const tv = useTranslation('teamIssueViews').t;
+  const ref = useRef<HTMLDivElement>(null);
+  const more = !!paging?.hasMore(groupKey);
+  const busy = !!paging?.loading(groupKey);
+  const load = useRef(() => {});
+  load.current = () => paging?.loadMore(groupKey);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !more || busy || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(([entry]) => entry?.isIntersecting && load.current(), { rootMargin: '100px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [more, busy]);
+  if (!paging) return null;
+  if (more) {
+    return (
+      <div ref={ref} data-testid="load-more" className="flex min-h-8 items-center justify-center gap-1.5 py-2 text-xs text-[var(--text-tertiary)]">
+        {busy && (
+          <>
+            <Spinner className="h-3 w-3" />
+            {tv('paging.loading')}
+          </>
+        )}
+      </div>
+    );
+  }
+  if ((paging.total(groupKey) ?? 0) > GROUP_PAGE) {
+    return <div className="py-2 text-center text-xs text-[var(--text-tertiary)]">{tv('paging.noMore')}</div>;
+  }
+  return null;
+}
+
 /** 在某一组里新建时预填的值；按属性分组的组新建对话框填不了，不给 */
 function createDefaults(col: BoardColumn): Record<string, unknown> | null {
   if (col.status !== undefined) return { status: col.status };
@@ -703,6 +749,7 @@ export function IssueBoardView({
   onHideStatus,
   collapseEmpty = false,
   firstTask = false,
+  paging,
 }: {
   issues: TeamIssue[];
   onOpen: (issue: TeamIssue) => void;
@@ -725,6 +772,8 @@ export function IssueBoardView({
   collapseEmpty?: boolean;
   /** 一条任务都还没有（且没筛选）：「待办」列（没有就第一列）里放「在这里新建第一条任务」，这一列不折叠 */
   firstTask?: boolean;
+  /** 按组分页：列头的条数、列尾的加载更多 */
+  paging?: GroupPaging | null;
 }) {
   const { t } = useTranslation('teamIssues');
   const tv = useTranslation('teamIssueViews').t;
@@ -827,7 +876,7 @@ export function IssueBoardView({
             >
               <header className="group/col flex h-9 items-center gap-2 pl-3 pr-1.5 text-xs font-medium text-[var(--text-secondary)]">
                 {col.header}
-                <span className="text-[var(--text-tertiary)]">{column.length}</span>
+                <span className="text-[var(--text-tertiary)]">{paging?.total(key) ?? column.length}</span>
                 <span className="flex-1" />
                 {onHideStatus && col.status !== undefined && (
                   <DropdownMenu>
@@ -899,6 +948,7 @@ export function IssueBoardView({
                 {hover?.status === key && hover.index === column.length && col.status !== undefined && (
                   <div className="h-0.5 rounded bg-[var(--accent-cta-bg)]" />
                 )}
+                <LoadMoreFooter paging={paging} groupKey={key} />
               </div>
             </section>
           );

@@ -37,7 +37,7 @@ import re
 import sys
 from collections import defaultdict
 from datetime import date
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, Request
@@ -1207,6 +1207,7 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     排序 ``sort`` = position（默认，升序）| priority | created_at | updated_at | due_date | start_date | title | status
     | ``property:<属性 id>``（没填的排最后；select 按选项顺序），``direction`` = asc|desc；
     分页 ``limit``（默认 100，最大 500）、``offset``。返回 ``{issues, total}``，每条多带 ``child_progress {total, done}``。
+    带 ``group_by`` 时按组分页，见 :func:`_grouped`。
     """
     I = tm.TeamIssue
     conds: list[Any] = [I.space_id == space_id]
@@ -1307,13 +1308,86 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
         offset = max(0, int(params.get("offset") or 0))
     except ValueError as error:
         raise _bad("limit and offset must be integers") from error
+    if params.get("group_by"):
+        return _grouped(session, space_id, conds, order_by, params, limit=limit, offset=offset)
     total = session.scalar(select(func.count()).select_from(I).where(*conds)) or 0
     rows = list(session.scalars(select(I).where(*conds).order_by(*order_by).limit(limit).offset(offset)))
+    return {"issues": _list_views(session, rows), "total": int(total)}
+
+
+def _list_views(session: Session, rows: list[tm.TeamIssue]) -> list[dict[str, Any]]:
     views = issue_views(session, rows)
     progress = _child_progress(session, rows)
     for view in views:
         view["child_progress"] = progress.get(view["id"], {"total": 0, "done": 0})
-    return {"issues": views, "total": int(total)}
+    return views
+
+
+def _group_of(session: Session, space_id: str, by: str) -> tuple[list[Any], Callable[[Any], str]]:
+    """分组用到的列和分组键（和看板 / 列表的列一致）：状态 key；负责人 ``<类型>:<id>`` / ``none``；项目 id / ``none``；
+    单选属性的选项 id / ``none``（值不在选项里也算 none）。"""
+    I = tm.TeamIssue
+    if by == "status":
+        return [], lambda r: r.status
+    if by == "assignee":
+        return [I.assignee_type, I.assignee_id], \
+            lambda r: f"{r.assignee_type}:{r.assignee_id}" if r.assignee_id else "none"
+    if by == "project":
+        return [I.project_id], lambda r: r.project_id or "none"
+    if by.startswith("property:"):
+        prop = session.get(tm.TeamProperty, by.removeprefix("property:"))
+        if prop is None or prop.space_id != space_id or prop.type != "select":
+            raise _bad("group_by property must be a select property of this team space", "team_property_not_found")
+        options = {o["id"] for o in (prop.config_json or {}).get("options", [])}
+
+        def key(r: Any) -> str:
+            v = (r.properties_json or {}).get(prop.id)
+            return v if isinstance(v, str) and v in options else "none"
+        return [I.properties_json], key
+    raise _bad("group_by must be status, assignee, project or property:<id>")
+
+
+def _grouped(session: Session, space_id: str, conds: list[Any], order_by: list[Any], params: Any, *,
+             limit: int, offset: int) -> dict[str, Any]:
+    """按组分页（照 Multica issue_table groups / rows）：计数按全量算。
+
+    - 不带 ``group``：每组按排序取前 ``per_group`` 条（默认 50，最大 500），返回 ``{issues, total,
+      groups: [{key, total}], hidden_total, hidden_statuses}``；``hidden_status`` 列的状态不进任何组，只计数
+    - 带 ``group=<键>``：只翻这一组，``offset`` / ``limit``，返回 ``{issues, total}``（total 是这一组的条数）
+
+    ponytail: 每次把命中的任务按排序扫一遍窄列再在 Python 里分组；任务量到数万再换成 SQL 分组计数 + 每组游标。
+    """
+    I = tm.TeamIssue
+    cols, key_of = _group_of(session, space_id, str(params.get("group_by")))
+    hidden = set(_csv(params.get("hidden_status")))
+    only = params.get("group")
+    try:
+        per_group = max(1, min(int(params.get("per_group") or 50), 500))
+    except ValueError as error:
+        raise _bad("per_group must be an integer") from error
+    members: dict[str, list[str]] = {}
+    hidden_total, hidden_keys = 0, []
+    for r in session.execute(select(I.id, I.status, *cols).where(*conds).order_by(*order_by)):
+        if r.status in hidden:
+            hidden_total += 1
+            if r.status not in hidden_keys:
+                hidden_keys.append(r.status)
+            continue
+        members.setdefault(key_of(r), []).append(r.id)
+    if only is not None:
+        ids = members.get(only, [])
+        return {"issues": _load_ordered(session, ids[offset:offset + limit]), "total": len(ids)}
+    picked = [i for ids in members.values() for i in ids[:per_group]]
+    return {
+        "issues": _load_ordered(session, picked), "total": sum(len(v) for v in members.values()),
+        "groups": [{"key": k, "total": len(v)} for k, v in members.items()],
+        "hidden_total": hidden_total, "hidden_statuses": hidden_keys,
+    }
+
+
+def _load_ordered(session: Session, ids: list[str]) -> list[dict[str, Any]]:
+    rows = {r.id: r for r in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.id.in_(ids)))} if ids else {}
+    return _list_views(session, [rows[i] for i in ids if i in rows])
 
 
 def assignee_frequency(session: Session, space_id: str, user_id: str) -> list[dict[str, Any]]:
