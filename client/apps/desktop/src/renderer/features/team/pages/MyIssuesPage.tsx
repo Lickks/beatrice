@@ -71,6 +71,7 @@ export function MyIssuesPage() {
             key={`${spaceId}.${scope}`}
             spaceId={spaceId}
             scope={scope}
+            storageKey={`team.issues.view.${spaceId}.my`}
             onTotal={onTotal}
             empty={
               <EmptyState

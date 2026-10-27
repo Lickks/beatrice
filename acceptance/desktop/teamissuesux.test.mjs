@@ -1,4 +1,4 @@
-// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-454（任务页默认看板）、D-277 ~ D-293、D-309 ~ D-313、D-324、D-337。
+// Team · 任务列表与看板体验（桌面）：D-268 ~ D-271、D-454（任务页默认看板）、D-455（我的任务换页签保持视图）、D-277 ~ D-293、D-309 ~ D-313、D-324、D-337。
 // 以及 D-341（看板两边的滚动按钮，一次一列）、D-342（新建任务两种模式共用一份草稿）、D-351（另一种模式写的草稿先问再恢复）。
 // D-355（运行状态胶囊点开列出谁在做哪条、哪条失败，计数跟着筛选走）、D-356（删个人视图的确认文案）、D-357（Esc 关新建任务提示已存草稿）。
 // 团队空间、数字员工、任务经控制面对外接口准备；收尾删团队空间和数字员工的 AI 账号。
@@ -131,6 +131,21 @@ test(acc.case('D-454', '第一次打开任务页默认是看板：视图按钮�
   await chooseMode('列表');
   await go(page, `#/team/${space.id}/my-issues`);
   await go(page, `#/team/${space.id}/issues`);
+  await page.getByRole('button', { name: '视图：列表', exact: true }).waitFor();
+});
+
+test(acc.case('D-455', '我的任务：切到看板后换「我创建的」「我的数字员工和小队」页签，视图仍是看板，换回来也是；换成列表同理'), async () => {
+  const space = await createSpace();
+  await createIssue(space, { status: 'todo' });
+  await go(page, `#/team/${space.id}/my-issues`);
+  await chooseMode('看板');
+  await page.getByRole('button', { name: '视图：看板', exact: true }).waitFor();
+  for (const tab of ['我创建的', '我的数字员工和小队', '分配给我']) {
+    await press(page.getByRole('tab', { name: tab, exact: true }));
+    await page.getByRole('button', { name: '视图：看板', exact: true }).waitFor();
+  }
+  await chooseMode('列表');
+  await press(page.getByRole('tab', { name: '我创建的', exact: true }));
   await page.getByRole('button', { name: '视图：列表', exact: true }).waitFor();
 });
 
