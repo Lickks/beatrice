@@ -231,7 +231,6 @@ describe('ProjectDetailPage', () => {
       fixed: { project: ['p1'] },
       storageKey: 'team.issues.view.s1.project.p1',
       defaultMode: 'board',
-      collapseEmptyDefault: true,
     });
     // 顶栏面包屑「项目 › 项目名」，正文里还有大号项目名
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('page.titleTapeout');

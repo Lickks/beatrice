@@ -2,7 +2,7 @@
 // D-299 项目详情顶栏面包屑「项目 › 项目名」、任务区是看板、列里新建归本项目；D-300 运行失败在项目层面露出；D-301 移除资源先确认；
 // D-302 行菜单与 Solo 同说法、就地重命名；D-303 工作流下拉只有一个 Default（中文界面叫「默认工作流」）；
 // D-304 拉取失败标在资源卡上、失败浮层写具体原因；D-305 属性栏收起给看板让宽度；D-306 没填名称的资源用仓库名当标题；
-// D-325 看板空列折叠成竖条；D-326 空项目「待办」列引导新建第一条任务；D-327 详情页头「置顶 + ⋮」菜单与列表行同一份；
+// D-325 看板空列默认展开、「显示」里可折叠成竖条；D-326 空项目「待办」列引导新建第一条任务；D-327 详情页头「置顶 + ⋮」菜单与列表行同一份；
 // D-328 编辑资源也有四种类型、跨 AWB / SSH 换类型；D-329 项目行标「运行失败 N」、编辑资源把出问题的字段标红；
 // D-338 新建项目时填好的资源不点「完成」也随「创建」提交，Git 地址格式不对时「创建」按不了；
 // D-339 属性栏收起时「属性」上标红点，点「N 条任务运行失败」打开属性栏并定位到出错的资源卡。
@@ -343,39 +343,39 @@ test(acc.case('D-306', '没填名称的 Git 资源：卡片标题是仓库名，
   assert.ok(text.replace(/\s+/g, '').includes(url), `卡片上没有完整地址：${text}`);
 });
 
-test(acc.case('D-325', '项目详情看板的空列收成竖条，点开展开；「显示」里关掉「折叠空列」就都展开'), async () => {
+test(acc.case('D-325', '项目详情看板的空列默认都展开；「显示」里打开「折叠空列」后空列收成竖条，点竖条展开，重新打开项目还是折叠'), async () => {
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: accName('issue'), status: 'todo', project_id: project.id } });
   await openProject(project);
   const todo = page.getByRole('region', { name: '待办', exact: true });
   await todo.locator(`[data-issue-id="${issue.id}"]`).waitFor();
-  const width = Math.round((await todo.boundingBox()).width);
-  assert.ok(width >= 220 && width <= 300, `有任务的列 ${width} 宽，不在 220～300 之间`);
+  const inProgress = page.getByRole('region', { name: '进行中', exact: true });
+  await inProgress.waitFor();
+  await page.getByRole('region', { name: '待验收', exact: true }).waitFor();
+  assert.equal(await page.locator('[data-collapsed]').count(), 0, '空列默认就折叠成了竖条');
+
+  await press(page.getByRole('button', { name: '显示', exact: true }));
+  await page.getByRole('switch', { name: '折叠空列', exact: true }).check();
+  await page.keyboard.press('Escape');
   const strip = page.getByRole('button', { name: '展开「进行中」列（没有任务）', exact: true });
   await strip.waitFor();
   assert.ok((await strip.boundingBox()).width <= 48, '空列没有收成竖条');
   assert.match(await strip.innerText(), /进行中[\s\S]*0/);
-  const inProgress = page.getByRole('region', { name: '进行中', exact: true });
   assert.equal(await inProgress.count(), 0);
   await press(strip);
   await inProgress.waitFor();
 
-  await press(page.getByRole('button', { name: '显示', exact: true }));
-  await page.getByRole('switch', { name: '折叠空列', exact: true }).uncheck();
-  await page.keyboard.press('Escape');
-  await page.getByRole('region', { name: '待验收', exact: true }).waitFor();
-  assert.equal(await page.locator('[data-collapsed]').count(), 0, '关掉「折叠空列」后还有竖条');
   await openProject(project);
   await todo.locator(`[data-issue-id="${issue.id}"]`).waitFor();
-  assert.equal(await page.locator('[data-collapsed]').count(), 0, '重新打开项目后空列又折叠了');
+  await page.getByRole('button', { name: '展开「待验收」列（没有任务）', exact: true }).waitFor();
 });
 
-test(acc.case('D-326', '空项目的「待办」列写着「在这里新建第一条任务」，带「新建任务」按钮'), async () => {
+test(acc.case('D-326', '空项目的「待办」列写着「在这里新建第一条任务」，带「新建任务」按钮，其余列也是展开的'), async () => {
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await openProject(project);
   const todo = page.getByRole('region', { name: '待办', exact: true });
   await todo.getByText('在这里新建第一条任务', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '展开「进行中」列（没有任务）', exact: true }).waitFor();
+  await page.getByRole('region', { name: '进行中', exact: true }).waitFor();
   await press(todo.getByRole('button', { name: '新建任务', exact: true }));
   const create = page.getByRole('dialog', { name: '新建任务' });
   await create.waitFor();

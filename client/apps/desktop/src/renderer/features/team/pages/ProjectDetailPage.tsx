@@ -503,7 +503,6 @@ export function ProjectDetailPage() {
               fixed={fixed}
               storageKey={`team.issues.view.${spaceId}.project.${projectId}`}
               defaultMode="board"
-              collapseEmptyDefault
               onCreate={(defaults) => setCreating(defaults as Partial<IssueDraft>)}
               highlightId={created}
             />
