@@ -179,7 +179,10 @@
   },
   "attachment": {
     "add": "Attach files",
-    "uploading": "Uploading…"
+    "uploading": "Uploading…",
+    "delete": "Delete attachment {{name}}",
+    "deleteTitle": "Delete this attachment?",
+    "deleteDescription": "\"{{name}}\" will be removed from here. This cannot be undone."
   },
   "detail": {
     "properties": "Properties",
@@ -201,7 +204,9 @@
     "deleted": "Deleted {{id}}",
     "askEmployee": "Ask",
     "askEmployeeHint": "Privately ask a digital employee about this issue",
-    "more": "More actions"
+    "more": "More actions",
+    "doneEditing": "Done",
+    "reactIssue": "React to issue"
   },
   "activity": {
     "system": "System",
@@ -407,5 +412,13 @@
     "tomorrow": "Tomorrow",
     "nextWeek": "Next week",
     "clearDate": "Clear date"
+  },
+  "revision": {
+    "compareTitle": "The title was changed concurrently. Compare both versions.",
+    "compareDescription": "The description was changed concurrently. Compare both versions.",
+    "serverVersion": "Latest server version",
+    "localVersion": "Your local version",
+    "keepLocal": "Keep my version",
+    "useServer": "Use the latest version"
   }
 }

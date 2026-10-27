@@ -3,8 +3,8 @@
  * - 头部：面包屑（[来处 ›] 项目 › 编号）、问员工、订阅、置顶、删除。从收件箱 / 我的任务点进来（路由 state.from）时
  *   面包屑前多一个「收件箱」/「我的任务」，点了后退回去（那边从地址恢复选中和页签）
  * - 主栏：「<数字员工> 在工作」状态条、标题（多行自动增高）、属性栏收起时的紧凑属性条（状态、优先级、负责人、最近一次运行）、
- *   最近一次运行失败的红条、描述编辑（和新建任务同一个所见即所得编辑器；revision 冲突时提示）、子任务（按阶段）、
- *   时间线、吸在底部的评论框
+ *   最近一次运行失败的红条、描述（issues/detail/IssueDescription：自动保存、冲突对比、表情回应、附件）、子任务（按阶段）、
+ *   时间线、吸在底部的评论框。标题照 Multica 失焦保存，别人同时改了标题时出「服务端版本 / 我的版本」对比（RevisionConflict）
  * - 右栏（Multica 顺序）：属性、快捷操作、唤醒、重复、合并请求、交付物、执行日志、用量、创建者与时间
  * - 「问员工」打开后，最右边再停靠一栏和数字员工的私下对话（chat/IssueChatDock），属性栏收进头部「属性」按钮，
  *   成「任务详情 + 对话」两栏；放不下「任务详情 480 + 对话 420」时对话改成浮在右侧的抽屉，任务详情不被挤
@@ -12,7 +12,7 @@
  *   订阅收成铃铛图标，任务编号和「问员工」一直看得见
  */
 import { ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 
@@ -23,7 +23,6 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { DOCK_WIDTH, IssueChatDock } from '../chat/IssueChatDock';
-import { AnnotatableDescription } from '../comments/AnnotatableDescription';
 import { useBackLink, type BackLink } from '../components/backLink';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { SubscribeButton } from '../inbox/SubscribeButton';
@@ -33,7 +32,9 @@ import { DeliverablesSection } from '../issues/detail/DeliverablesSection';
 import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
 import { ExecutionLog, FailedRunBanner, isActiveRun, latestFailedRun } from '../issues/detail/ExecutionLog';
 import { BlockedOnLine, UnblockDialog } from '../issues/detail/BlockedOn';
+import { IssueDescription } from '../issues/detail/IssueDescription';
 import { IssueProperties, PropertyStrip } from '../issues/detail/IssueProperties';
+import { RevisionConflictCompare, saveTextField } from '../issues/detail/RevisionConflict';
 import { SubIssues } from '../issues/detail/SubIssues';
 import { Timeline } from '../issues/detail/Timeline';
 import { useIssueDetail } from '../issues/detail/useIssueDetail';
@@ -49,8 +50,6 @@ import { IssueUsageSection } from '../usage/IssueUsageSection';
 import { PullRequestsSection } from '../vcs/PullRequestsSection';
 import { WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
 import { WAKEUPS_SECTION_ID, WakeupsSection } from '../wakeups/WakeupsSection';
-
-const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
 
 /** 任务详情最少留多宽，才和「问员工」并排停靠；不够就让对话浮成抽屉 */
 const DETAIL_MIN_WIDTH = 480;
@@ -106,8 +105,10 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
   const { pinned, toggle: togglePin } = useIssuePin(spaceId, issueId);
   const [parent, setParent] = useState<TeamIssue | null>(null);
   const [title, setTitle] = useState('');
-  const [editingDesc, setEditingDesc] = useState(false);
-  const [desc, setDesc] = useState('');
+  /** 标题冲突时留住的本地版本（对比视图开着） */
+  const [titleConflict, setTitleConflict] = useState<string | null>(null);
+  /** 开始改标题时服务端的标题；改着的时候实时推来的新标题不覆盖输入框 */
+  const titleBase = useRef<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   /** 正在填「等谁 / 做什么」：改成受阻的那次改动（只改等谁时是空改动） */
@@ -119,8 +120,8 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
   );
 
   useEffect(() => {
-    if (issue) setTitle(issue.title);
-  }, [issue?.title, issue?.revision]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (issue && titleBase.current === null && titleConflict === null) setTitle(issue.title);
+  }, [issue?.title, issue?.revision, titleConflict]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (issue) rememberIssue(spaceId, issue);
   }, [spaceId, issue?.id, issue?.title, issue?.status_category]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -159,14 +160,28 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
     void change(patch, handoff);
   };
 
-  const saveTitle = () => {
-    const next = title.trim();
-    if (!next || next === issue.title) return setTitle(issue.title);
-    void change({ title: next, expected_revision: issue.revision });
+  const mergeIssue = (next: TeamIssue) => setIssue((cur) => (cur ? { ...cur, ...next } : next));
+  /** 存标题：`base` 是开始改时的服务端标题；别人这期间改过标题就留住本地版本出对比（base 留着，再失焦仍按它判） */
+  const saveTitle = async (next: string, base: string) => {
+    try {
+      const r = await saveTextField(issue, 'title', next, base);
+      mergeIssue(r.issue);
+      setNotice(null);
+      if (r.conflict) return setTitleConflict(next);
+      titleBase.current = null;
+      setTitleConflict(null);
+      setTitle(r.issue.title);
+    } catch (e) {
+      setNotice(decodeTeamError(e).message);
+    }
   };
-  const saveDesc = async () => {
-    const saved = await change({ description: desc, expected_revision: issue.revision });
-    if (saved) setEditingDesc(false);
+  const blurTitle = () => {
+    const base = titleBase.current ?? issue.title;
+    const next = title.trim();
+    if (next && (next !== base || titleConflict !== null)) return void saveTitle(next, base);
+    // 没改（或清空了）：回到服务端最新标题，对比开着时回到本地版本
+    if (titleConflict === null) titleBase.current = null;
+    setTitle(titleConflict ?? issue.title);
   };
 
   const project = catalog.projects.find((p) => p.id === issue.project_id);
@@ -369,7 +384,10 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
             className="w-full resize-none bg-transparent text-xl font-semibold outline-none [field-sizing:content]"
             value={title}
             onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))}
-            onBlur={saveTitle}
+            onFocus={() => {
+              titleBase.current ??= issue.title;
+            }}
+            onBlur={blurTitle}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -377,80 +395,26 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
               }
             }}
           />
+          {titleConflict !== null && (
+            <RevisionConflictCompare
+              className="mt-2"
+              field="title"
+              serverValue={issue.title}
+              localValue={titleConflict}
+              onUseServer={() => {
+                titleBase.current = null;
+                setTitleConflict(null);
+                setTitle(issue.title);
+              }}
+              onKeepLocal={() => void saveTitle(titleConflict, issue.title)}
+            />
+          )}
           <WhenAsideHidden>
             <PropertyStrip issue={issue} runs={detail.runs} onChange={changeProps} onRunsChanged={detail.loadRuns} />
           </WhenAsideHidden>
           <BlockedOnLine issue={issue} />
           <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
-          <div className="mt-3">
-            {editingDesc ? (
-              <div className="flex flex-col gap-1">
-                {/* 和新建任务的描述同一个所见即所得编辑器；Ctrl/Cmd+Enter 保存，Esc 取消 */}
-                <div className="rounded-md border border-[var(--border-default)] bg-[var(--chat-input-bg)] focus-within:border-[var(--chat-input-border-focus)]">
-                  <Suspense fallback={<div className="min-h-[160px]" />}>
-                    <CommentEditor
-                      lists
-                      autoFocus
-                      initial={desc}
-                      label={t('field.description')}
-                      className="max-h-[60vh] min-h-[160px] overflow-y-auto p-2"
-                      onChange={setDesc}
-                      onTrigger={() => {}}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                          void saveDesc();
-                          return true;
-                        }
-                        if (e.key === 'Escape') {
-                          setEditingDesc(false);
-                          return true;
-                        }
-                        return false;
-                      }}
-                    />
-                  </Suspense>
-                </div>
-                <div className="flex justify-end gap-1">
-                  <button type="button" className="h-7 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]" onClick={() => setEditingDesc(false)}>
-                    {t('action.cancel')}
-                  </button>
-                  <button
-                    type="button"
-                    className="h-7 rounded-md bg-[var(--accent-cta-bg)] px-2 text-xs text-[var(--accent-pure-cta-fg)]"
-                    onClick={() => void saveDesc()}
-                  >
-                    {t('action.save')}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div
-                role="button"
-                tabIndex={0}
-                aria-label={t('detail.editDescription')}
-                // 正文和编辑器（richMarkdown）、Solo 消息正文同一档：15px / 1.6
-                className="block w-full cursor-text rounded-md p-1 text-left hover:bg-[var(--surface-hover-soft)] [&_[data-comment-content]>div]:text-15 [&_[data-comment-content]>div]:leading-[1.6]"
-                onClick={(e) => {
-                  // 点链接 / 提及，或刚拖选完文字（要批注）时不进编辑
-                  if ((e.target as HTMLElement).closest('a, [role="link"]') || window.getSelection()?.toString().trim()) return;
-                  setDesc(issue.description);
-                  setEditingDesc(true);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && e.target === e.currentTarget) {
-                    setDesc(issue.description);
-                    setEditingDesc(true);
-                  }
-                }}
-              >
-                {issue.description ? (
-                  <AnnotatableDescription issue={issue} />
-                ) : (
-                  <span className="text-sm text-[var(--text-tertiary)]">{t('create.descriptionPlaceholder')}</span>
-                )}
-              </div>
-            )}
-          </div>
+          <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={setNotice} />
           <SubIssues issue={issue} data={detail.children} />
           <section className="mt-8" aria-label={t('detail.activity')}>
             <h2 className="mb-2 text-sm font-medium">{t('detail.activity')}</h2>

@@ -179,7 +179,10 @@
   },
   "attachment": {
     "add": "Attach files",
-    "uploading": "Uploading…"
+    "uploading": "Uploading…",
+    "delete": "添付ファイル {{name}} を削除",
+    "deleteTitle": "この添付ファイルを削除しますか？",
+    "deleteDescription": "「{{name}}」をここから削除します。元に戻せません。"
   },
   "detail": {
     "properties": "Properties",
@@ -201,7 +204,9 @@
     "deleted": "Deleted {{id}}",
     "askEmployee": "社員に聞く",
     "askEmployeeHint": "このタスクについてデジタル社員に個別に聞く",
-    "more": "その他の操作"
+    "more": "その他の操作",
+    "doneEditing": "完了",
+    "reactIssue": "Issue にリアクション"
   },
   "activity": {
     "system": "System",
@@ -407,5 +412,13 @@
     "tomorrow": "明日",
     "nextWeek": "来週",
     "clearDate": "日付をクリア"
+  },
+  "revision": {
+    "compareTitle": "タイトルが同時に変更されました。両方の内容を比較してください。",
+    "compareDescription": "説明が同時に変更されました。両方の内容を比較してください。",
+    "serverVersion": "サーバー上の最新版",
+    "localVersion": "ローカル版",
+    "keepLocal": "自分の版を使用",
+    "useServer": "最新版を使用"
   }
 }

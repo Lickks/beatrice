@@ -1,6 +1,6 @@
 /**
  * 任务时间线：动态（一句话）与评论线程按时间排列。
- * 线程：回复、解决 / 重开、把回复设为结论（一条讨论一个结论）、表情、编辑删除、墓碑「评论已删除」、附件卡片。
+ * 线程：回复、解决 / 重开、把回复设为结论（一条讨论一个结论）、表情、编辑删除、墓碑「评论已删除」、附件卡片（上传者或 owner / admin 可删）。
  * 已解决的线程折叠成「首条 + 结论」，可展开。快捷操作发出的评论折叠成一行卡片。
  * 工作流交接和同一次写入里的改状态 / 改负责人合成一句「状态改为 X，交给 Y」。
  * 内容相同的「运行报错」（同一个失败重试几次各留一条）只留最新那条、标「×N」，报错原文默认收在「查看日志」里。
@@ -31,7 +31,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tip } from '@/components/ui/tooltip';
 import { formatRelative } from '@/hooks/useRelativeTime';
 import { cn } from '@/lib/utils';
@@ -42,15 +41,14 @@ import { useContextMenu } from '../../components/contextMenu';
 import { useCommentAnnotations } from '../../comments/useCommentAnnotations';
 import { QuickActionCommentCard } from '../../quick-actions/QuickActionCommentCard';
 import { describeTrigger, type Wakeup } from '../../wakeups/model';
-import { AttachmentCards } from '../attachments';
+import { AttachmentCards, useAttachmentRemoval } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import { PriorityIcon, StatusIcon } from '../icons';
 import { displayMentions, TeamMarkdown } from '../mentions';
 import { ActorAvatar, useStatusLabel } from '../pickers';
-import type { ActivityEntry, TeamComment, TeamIssue, TeamReaction, TeamRun, TeamSupplement, TimelineEntry } from '../types';
+import type { ActivityEntry, TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
 import { CommentComposer } from './CommentComposer';
-
-export const QUICK_EMOJI = ['👍', '❤️', '🎉', '😄', '👀', '🚀'];
+import { EmojiPicker, Reactions } from './Reactions';
 
 type CommentEntry = Extract<TimelineEntry, { type: 'comment' }>;
 
@@ -434,68 +432,6 @@ function ActivityBlock({
 // 评论
 // ---------------------------------------------------------------------------
 
-function Reactions({
-  reactions,
-  meId,
-  onToggle,
-}: {
-  reactions: TeamReaction[];
-  meId?: string;
-  onToggle: (emoji: string, mine: boolean) => void;
-}) {
-  const catalog = useIssueCatalog();
-  const groups = new Map<string, TeamReaction[]>();
-  for (const r of reactions) groups.set(r.emoji, [...(groups.get(r.emoji) ?? []), r]);
-  if (!groups.size) return null;
-  return (
-    <div className="mt-1 flex flex-wrap gap-1">
-      {[...groups].map(([emoji, list]) => {
-        const mine = list.some((r) => r.actor_type === 'member' && r.actor_id === meId);
-        return (
-          <button
-            key={emoji}
-            type="button"
-            aria-pressed={mine}
-            title={list.map((r) => catalog.actorName(r.actor_type, r.actor_id)).join(', ')}
-            className={cn(
-              'flex h-6 items-center gap-1 rounded-full border px-2 text-xs',
-              mine ? 'border-[var(--accent-cta-bg)] bg-[var(--surface-chip)]' : 'border-[var(--border-default)]',
-            )}
-            onClick={() => onToggle(emoji, mine)}
-          >
-            <span>{emoji}</span>
-            <span>{list.length}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-export function EmojiPicker({ onPick, trigger }: { onPick: (emoji: string) => void; trigger: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent className="z-[10001] flex w-auto gap-1 p-1">
-        {QUICK_EMOJI.map((e) => (
-          <button
-            key={e}
-            type="button"
-            className="h-7 w-7 rounded-md text-base hover:bg-[var(--surface-hover)]"
-            onClick={() => {
-              onPick(e);
-              setOpen(false);
-            }}
-          >
-            {e}
-          </button>
-        ))}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 /** 超过这么长的评论默认折叠成一行预览（作者名左边的箭头展开） */
 const LONG_COMMENT_CHARS = 1500;
 const LONG_COMMENT_LINES = 24;
@@ -569,6 +505,7 @@ function CommentCard({
       setError(decodeTeamError(e).message);
     }
   };
+  const removal = useAttachmentRemoval(onChanged, setError);
   const react = (emoji: string, mine: boolean) =>
     act(() =>
       mine
@@ -788,7 +725,7 @@ function CommentCard({
             )}
           </>
         )}
-        <AttachmentCards attachments={comment.attachments} />
+        <AttachmentCards attachments={comment.attachments} {...removal} />
         <Reactions reactions={comment.reactions} meId={me?.user_id} onToggle={(e, mine) => void react(e, mine)} />
         {supplement && (
           <div className={cn('mt-1 text-xs', SUPPLEMENT_TONE[supplement.status])} data-supplement={supplement.status}>
