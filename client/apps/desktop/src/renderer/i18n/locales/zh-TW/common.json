@@ -4962,12 +4962,21 @@
         "flat": "平鋪"
       },
       "awbImporting": "正在上傳工作區到 AWB…",
+      "automationArchiveAll": {
+        "description": "將歸檔此自動化產生的 {{count}} 個任務。自動化仍會按排程執行。",
+        "descriptionWithSkip": "將歸檔此自動化產生的 {{count}} 個任務，略過{{skip}}的任務。自動化仍會按排程執行。",
+        "allPinnedOrRunning": "此自動化的任務全部已置頂或正在執行，無可歸檔項目",
+        "allPinned": "此自動化的任務全部已置頂，不會歸檔",
+        "allRunning": "此自動化的任務全部正在執行，暫無可歸檔項目",
+        "empty": "此自動化沒有可歸檔的任務"
+      },
       "archiveAll": {
         "title": "歸檔全部任務",
         "allRunning": "該專案下所有任務都在執行中，請先停止後再歸檔",
         "cancel": "取消",
         "allPinnedOrRunning": "該專案下任務全部已置頂或在執行中，無可歸檔項",
         "skipSeparator": "、",
+        "skipped": "已略過{{skip}}的任務",
         "empty": "該專案下沒有可歸檔的任務",
         "skipPinned": "{{count}} 個已置頂",
         "descriptionWithSkip": "將歸檔該專案下 {{count}} 個任務，{{skip}}的任務會被跳過。歸檔後將從列表中移除。",

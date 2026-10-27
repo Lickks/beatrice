@@ -220,6 +220,8 @@ export const AutomationSessionGroupItem = memo(function AutomationSessionGroupIt
   const latestChatKind = useSessionAttentionKind(latestSessionId ?? '');
   const latestLiveActivity = useAgentIslandActivity(latestSessionId ?? '');
   const scheduleId = group.scheduleId;
+  /** 远程(device-link)分组的批量操作要发到任务所属电脑,本仓暂无该链路,先不露出。 */
+  const isRemoteGroup = Boolean(group.deviceLinkDeviceId);
   // 「已停止」= paused(用户主动暂停)+ expired(计划到期不再触发);两者对用户体验
   // 而言都是「不会再自动跑」,视觉上都在 Timer chip 上叠 Pause 徽标,并在 tooltip
   // 里显示「已停止」文案,避免用户误判为普通空闲态。
@@ -759,6 +761,17 @@ export const AutomationSessionGroupItem = memo(function AutomationSessionGroupIt
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuSeparator />
+                        {!isRemoteGroup && (
+                          <DropdownMenuItem
+                            onSelect={() => onScheduleAction(group, 'archive-all')}
+                            disabled={
+                              !group.sessions.some((session) => session.status === 'active')
+                            }
+                            className={MENU_ITEM_CLASS}
+                          >
+                            {t('ccAgent.sidebar.projectAction.archivedAll')}
+                          </DropdownMenuItem>
+                        )}
                         <DropdownMenuItem
                           onSelect={() => onScheduleAction(group, 'delete')}
                           disabled={
