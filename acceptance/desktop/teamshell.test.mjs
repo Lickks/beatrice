@@ -363,7 +363,7 @@ const box = async (locator) => {
   return b;
 };
 
-test(acc.case('D-466', '两种模式侧栏逐行对齐：新建 C、搜索 Ctrl+K，空一段接下一块；分组箭头悬停才出现'), async () => {
+test(acc.case('D-466', '两种模式侧栏逐行对齐：新建 C、搜索 Ctrl+K，下一行紧随其后；分组箭头悬停才出现'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   await freshSolo();
@@ -385,7 +385,8 @@ test(acc.case('D-466', '两种模式侧栏逐行对齐：新建 C、搜索 Ctrl+
   assert.ok(Math.abs(right(sNew) - right(sSearch)) <= 1 && Math.abs(right(sNew) - right(sAuto)) <= 1,
     `个人模式「新建」「搜索」「自动化」右边缘应对齐（行尾快捷键对齐）：${right(sNew)} / ${right(sSearch)} / ${right(sAuto)}`);
   const soloGap = sAuto.y - (sSearch.y + sSearch.height);
-  assert.ok(soloGap >= 6, `个人模式「搜索」和「自动化」之间应空一段：只有 ${soloGap}px`);
+  const soloRowGap = sSearch.y - (sNew.y + sNew.height);
+  assert.ok(Math.abs(soloGap - soloRowGap) <= 1, `个人模式「搜索」和「自动化」之间不该空一段：${soloGap}px，行距 ${soloRowGap}px`);
 
   await enterSpace(space);
   await page.mouse.move(900, 500);
