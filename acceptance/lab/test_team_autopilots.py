@@ -1,4 +1,4 @@
-"""Team · 自动化：W-61 ~ W-64、W-101。只经控制面 /team/v1 和公开 webhook 入口 /team/hooks/autopilots/<token>。
+"""Team · 自动化：W-61 ~ W-64、W-101、W-403。只经控制面 /team/v1 和公开 webhook 入口 /team/hooks/autopilots/<token>。
 
 自动化触发出来的运行断言完立刻停掉，不让数字员工在节点上真跑；W-101 等数字员工在对话里真跑完（[双]）。
 """
@@ -163,6 +163,49 @@ def test_webhook_trigger(cp: Cp, me: Node) -> None:
             rotated = must(team("POST", f"/autopilots/{ap['id']}/triggers/{trig['id']}/rotate-webhook-token", me), "轮换")
             assert hook(path, {"a": 1}).status == 404
             assert hook(rotated["webhook_path"], {"a": 1}).body["status"] == "ignored"
+        finally:
+            stop_runs(me, ap["id"])
+
+
+@pytest.mark.case("W-403")
+def test_webhook_delivery_detail(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space")["id"]
+        ap = new_autopilot(me, sid, emp)
+        try:
+            secret = "acc-signing-secret-0403"
+            trig = must(team("POST", f"/autopilots/{ap['id']}/triggers", me,
+                             {"kind": "webhook", "signing_secret": secret}), "加 webhook")
+            must(team("PATCH", f"/autopilots/{ap['id']}", me, {"status": "paused"}), "暂停")
+            raw = json.dumps({"event": "acc.ping", "eventPayload": {"n": 403}}).encode()
+            headers = {"X-Hub-Signature-256": "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest(),
+                       "Idempotency-Key": acc_name("idem"), "User-Agent": "acc-agent/1.0",
+                       "Authorization": "Bearer acc-should-not-be-kept"}
+            first = hook(trig["webhook_path"], raw=raw, headers=headers)
+            assert (first.status, first.body["status"]) == (200, "ignored"), first.body
+            assert hook(trig["webhook_path"], raw=raw, headers=headers).body["status"] == "duplicate"
+            rejected = hook(trig["webhook_path"], raw=raw)
+            assert rejected.status == 401, rejected.body
+            rows = {r["id"]: r for r in ap_runs(me, ap["id"])}
+            row = rows[first.body["delivery_id"]]
+            assert (row["signature_status"], row["response_status"], row["attempt_count"]) == ("valid", 200, 2), row
+            assert "raw_body" not in row and row["last_received_at"] >= row["triggered_at"]
+            base = f"/autopilots/{ap['id']}/runs"
+            detail = must(team("GET", f"{base}/{row['id']}", me), "读投递详情")
+            assert detail["raw_body"] == raw.decode()
+            assert detail["selected_headers"] == {"user-agent": "acc-agent/1.0", "idempotency-key": headers["Idempotency-Key"],
+                                                  "x-hub-signature-256-present": True}, detail["selected_headers"]
+            assert json.loads(detail["response_body"]) == first.body
+            bad = must(team("GET", f"{base}/{rejected.body['delivery_id']}", me), "读拒收的投递")
+            assert (bad["signature_status"], bad["response_status"]) == ("missing", 401)
+            assert json.loads(bad["response_body"])["reason"] == "missing_signature"
+            must(team("PATCH", f"/autopilots/{ap['id']}", me, {"status": "active"}), "恢复")
+            replayed = must(team("POST", f"{base}/{row['id']}/replay", me), "重放")
+            stop_runs(me, ap["id"])
+            again = must(team("GET", f"{base}/{replayed['id']}", me), "读重放的投递")
+            assert (again["signature_status"], again["response_status"], again["response_body"]) == ("not_required", None, None)
+            assert again["raw_body"] == detail["raw_body"] and again["selected_headers"] == detail["selected_headers"]
+            assert team("GET", f"{base}/acc-no-such-run", me).status == 404
         finally:
             stop_runs(me, ap["id"])
 

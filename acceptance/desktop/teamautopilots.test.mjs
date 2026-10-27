@@ -1,8 +1,10 @@
 // Team · 自动化：D-234 从模板建自动化（时间表预览、列表行、页签）；D-235 详情页的 Webhook、立即运行、暂停、协作者、删除；
 // D-361 新建弹窗里选模板、每年的时间表和人话预览、改过后 Esc 先确认、「添加 Webhook」先配置再生成；D-367 面包屑、暂停态、
-// 规则版本的暂停 / 恢复、默认时区和时区常用组、远期运行的「约 N 个月 / 年后」。
+// 规则版本的暂停 / 恢复、默认时区和时区常用组、远期运行的「约 N 个月 / 年后」；D-754 Webhook 投递详情弹窗、在弹窗里重放、
+// 运行历史里 Webhook 运行的事件预览。
 // 团队空间、数字员工、临时号经控制面对外接口准备；自动化触发出来的运行立刻经接口停掉，收尾删空间、删 AI 账号和临时号。
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
@@ -775,4 +777,58 @@ test(acc.case('D-400', '新建自动化弹窗填了名称后点「取消」/ × 
   await discard.waitFor();
   await press(discard.getByRole('button', { name: '放弃', exact: true }));
   await dialog.waitFor({ state: 'detached' });
+});
+
+test(acc.case('D-754', '点 Webhook 投递看详情：签名结果、收到次数、原始 Body、保留的请求头、响应 Body；弹窗里重放，运行历史能展开看事件内容'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
+    token: me.token,
+    body: { title: accName('ap'), description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee',
+      assignee_id: emp.id, execution_mode: 'run_only' },
+  });
+  cleanups.push(async () => {
+    await stopRuns(me.token, ap.id);
+    await api('DELETE', `/team/v1/autopilots/${ap.id}`, { token: me.token });
+  });
+  const secret = 'acc-signing-secret-0754';
+  const trig = await api('POST', `/team/v1/autopilots/${ap.id}/triggers`, { token: me.token, body: { kind: 'webhook', signing_secret: secret } });
+  // 暂停时进来的投递只记下、不起运行
+  await api('PATCH', `/team/v1/autopilots/${ap.id}`, { token: me.token, body: { status: 'paused' } });
+  const raw = JSON.stringify({ event: 'acc.ping', eventPayload: { acc_marker: 754 } });
+  const headers = {
+    'Content-Type': 'application/json', 'Idempotency-Key': accName('idem'), 'User-Agent': 'acc-agent/1.0',
+    'X-Hub-Signature-256': `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}`,
+    'X-Acc-Secret': 'acc-should-not-be-kept',
+  };
+  for (const expected of ['ignored', 'duplicate']) {
+    const res = await fetch(`${CP_URL}${trig.webhook_path}`, { method: 'POST', headers, body: raw });
+    const json = await res.json();
+    assert.equal(json.status, expected, `投递结果不对：${JSON.stringify(json)}`);
+  }
+  await api('PATCH', `/team/v1/autopilots/${ap.id}`, { token: me.token, body: { status: 'active' } });
+
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  const deliveries = page.getByRole('region', { name: 'Webhook 投递', exact: true });
+  const row = deliveries.getByRole('button', { name: /^查看投递详情 acc\.ping/ });
+  await seen(row.getByText('2 次尝试', { exact: true }), '投递行上没有「2 次尝试」');
+  await press(row);
+  const dialog = page.getByRole('dialog', { name: '投递详情' });
+  await seen(dialog.getByText('签名通过', { exact: true }), '投递详情没写「签名通过」');
+  const body = dialog.getByRole('region', { name: '原始 Body' });
+  await body.waitFor();
+  assert.ok((await body.innerText()).includes('"acc_marker":754'), '原始 Body 不是发出去的内容');
+  const kept = await dialog.getByRole('region', { name: '保留的请求头' }).innerText();
+  assert.ok(kept.includes('acc-agent/1.0') && kept.includes('x-hub-signature-256-present'), `保留的请求头不对：${kept}`);
+  assert.ok(!kept.includes('acc-should-not-be-kept') && !kept.includes('sha256='), `保留的请求头里有不该存的：${kept}`);
+  assert.ok((await dialog.getByRole('region', { name: '响应 Body' }).innerText()).includes('autopilot_paused'), '响应 Body 不是当时的回复');
+
+  await press(dialog.getByRole('button', { name: '重放', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+  const history = page.getByRole('region', { name: '运行历史', exact: true });
+  await until(async () => (await history.getByText('Webhook', { exact: true }).count()) === 1, '重放后运行历史没出现来源 Webhook 的运行');
+  await stopRuns(me.token, ap.id);
+  await press(history.getByText('Webhook', { exact: true }));
+  await press(history.getByRole('button', { name: /Webhook 事件：/ }));
+  await seen(history.getByText(/"acc_marker": 754/), '运行历史展开后看不到 Webhook 事件内容');
 });
