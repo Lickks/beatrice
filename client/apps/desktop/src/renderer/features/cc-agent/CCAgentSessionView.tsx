@@ -165,6 +165,7 @@ import {
 } from '@/features/cc-agent/hooks/useRemoteSessionConnection';
 import { useRemoteSessionLoading } from '@/features/cc-agent/hooks/useRemoteSessionLoading';
 import { RemoteSessionBanner } from './RemoteSessionBanner';
+import { WorkingDirectoryTip } from './WorkingDirectoryTip';
 import { decideRemoteSessionExit } from './remoteSessionExit';
 import { RemoteSessionLoading } from './RemoteSessionLoading';
 import {
@@ -5177,24 +5178,11 @@ export function CCAgentSessionView({
                     </div>
                   </Tip>
                 ) : (
-                  <Tip
-                    text={
-                      composerDir ? (
-                        session?.remoteHostId ? (
-                          // 远端 session: Tip 顶部加一行 "Host: <alias>" 让用户在
-                          // 同 workingDir 跨多 host 撞合场景下也能区分。hostId 即
-                          // SSH alias (HostConfig.id), 不需要额外 lookup。
-                          <>
-                            <div>Host: {session.remoteHostId}</div>
-                            <div>{composerDir}</div>
-                          </>
-                        ) : (
-                          composerDir
-                        )
-                      ) : null
-                    }
-                    mono
-                    side="top"
+                  <WorkingDirectoryTip
+                    path={composerDir}
+                    deviceId={remoteDeviceId ?? session?.deviceLinkDeviceId}
+                    deviceName={session?.deviceLinkDeviceName}
+                    remoteHostId={session?.remoteHostId}
                   >
                     {isRemoteWorktreeSession ? (
                       <div className="flex min-w-0 items-center gap-1.5">
@@ -5210,7 +5198,7 @@ export function CCAgentSessionView({
                         {workingDirChipContent}
                       </button>
                     )}
-                  </Tip>
+                  </WorkingDirectoryTip>
                 )}
 
                 {/* Right: Context capacity indicator */}
