@@ -934,6 +934,25 @@ def import_bundle(session: Session, *, space_id: str, user_id: str, bundle: Bund
     raise _taken(existing, user_id)
 
 
+def set_label(session: Session, row: tm.TeamSkill, label_id: str, attach: bool, *, actor_type: str,
+              actor_id: str) -> list[dict[str, Any]]:
+    """挂上 / 摘下一个 Skill 标签（``resource_type='skill'``），返回现有标签。摘下没挂的标签不报错。"""
+    link = session.get(tm.TeamSkillLabel, (row.id, label_id))
+    if attach:
+        label = session.get(tm.TeamLabel, label_id)
+        if label is None or label.space_id != row.space_id or label.resource_type != "skill":
+            raise TeamNotFound("skill label not found", "team_label_not_found")
+    if attach == (link is None):
+        if attach:
+            session.add(tm.TeamSkillLabel(skill_id=row.id, label_id=label_id))
+        else:
+            session.delete(link)
+        row.updated_at = iso()
+        session.flush()
+        _publish(session, "skill:updated", row, actor_type, actor_id)
+    return _labels(session, [row.id]).get(row.id, [])
+
+
 def delete_skill(session: Session, row: tm.TeamSkill, *, actor_type: str, actor_id: str) -> None:
     """永久删除，同时从所有数字员工上卸载。"""
     from awb_cp.team.employees import _publish as publish_employee
@@ -1219,27 +1238,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                            user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, skill_id, user["id"])
-            label = session.get(tm.TeamLabel, str(body.get("label_id") or ""))
-            if label is None or label.space_id != row.space_id or label.resource_type != "skill":
-                raise TeamNotFound("skill label not found", "team_label_not_found")
-            if session.get(tm.TeamSkillLabel, (row.id, label.id)) is None:
-                session.add(tm.TeamSkillLabel(skill_id=row.id, label_id=label.id))
-                row.updated_at = iso()
-                session.flush()
-                _publish(session, "skill:updated", row, ACTOR_MEMBER, user["id"])
-            return ok(_labels(session, [row.id]).get(row.id, []))
+            return ok(set_label(session, row, str(body.get("label_id") or ""), True, actor_type=ACTOR_MEMBER,
+                                actor_id=user["id"]))
 
     @router.delete("/v1/skills/{skill_id}/labels/{label_id}")
     def detach_skill_label(skill_id: str, label_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, skill_id, user["id"])
-            link = session.get(tm.TeamSkillLabel, (row.id, label_id))
-            if link is not None:
-                session.delete(link)
-                row.updated_at = iso()
-                session.flush()
-                _publish(session, "skill:updated", row, ACTOR_MEMBER, user["id"])
-            return ok(_labels(session, [row.id]).get(row.id, []))
+            return ok(set_label(session, row, label_id, False, actor_type=ACTOR_MEMBER, actor_id=user["id"]))
 
     # ------------------------------------------------------------------ 文件
 
@@ -1450,6 +1456,65 @@ def _register_tools(ctx: TeamContext) -> None:
                                      actor_id=ident.employee_id, expected_version=args["expected_version"],
                                      run_id=ident.run_id))
         return {**view, "version": row.version}
+
+    @tool("skill_files_delete", "skill", "Delete one supporting file; saved as a new skill version (multica skill "
+          "files delete). Creator or team-space owner/admin only.",
+          {"skill_id": skill_ref, "expected_version": expected_prop,
+           "file_id": _p("string", "File id (from skill_files_list)")}, ("skill_id", "expected_version", "file_id"))
+    def skill_files_delete(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        row = manageable(session, ident, args["skill_id"])
+        delete_file(session, row, args["file_id"], actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id,
+                    expected_version=args["expected_version"])
+        return {"deleted": args["file_id"], "version": row.version}
+
+    @tool("skill_delete", "skill", "Delete a skill for good and unmount it from every digital employee (multica skill "
+          "delete). Creator or team-space owner/admin only.", {"skill_id": skill_ref}, ("skill_id",))
+    def skill_delete(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        row = manageable(session, ident, args["skill_id"])
+        skill_id = row.id
+        delete_skill(session, row, actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id)
+        return {"deleted": skill_id}
+
+    @tool("skill_import", "skill", "Import a skill from a URL — github.com (a repo or a folder with SKILL.md), "
+          "skills.sh or clawhub.ai (multica skill import --url). The employee's owner becomes its creator. on_conflict "
+          "decides what happens when a skill with that name exists: fail (default), overwrite (only if your owner "
+          "created it), rename, skip.",
+          {"url": _p("string", "Skill URL"), "on_conflict": _p("string", "Same-name strategy", enum=list(ON_CONFLICT))},
+          ("url",))
+    def skill_import(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        user_id = owner(session, ident)
+        on_conflict = _on_conflict(args.get("on_conflict"))
+        session.commit()  # 外网下载最长几十秒，不占着事务（同 HTTP 导入）
+        bundle = fetch_url(args["url"])
+        return import_bundle(session, space_id=ident.space_id, user_id=user_id, bundle=bundle,
+                             on_conflict=on_conflict)
+
+    def skill_label(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamLabel:
+        return _by_id_or_name(session, tm.TeamLabel, ident, ref, "label", tm.TeamLabel.name, None,
+                              tm.TeamLabel.resource_type == "skill")
+
+    label_ref = _p("string", "Skill label id or name (a label whose resource type is skill)")
+
+    @tool("skill_label_list", "skill", "Labels on a skill (multica skill label list).", {"skill_id": skill_ref},
+          ("skill_id",))
+    def skill_label_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        row = skill_of(session, ident, args["skill_id"])
+        return {"labels": _labels(session, [row.id]).get(row.id, [])}
+
+    def relabel(attach: bool) -> Callable[..., Any]:
+        def handler(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+            row = manageable(session, ident, args["skill_id"])
+            label = skill_label(session, ident, args["label_id"])
+            return {"labels": set_label(session, row, label.id, attach, actor_type=ACTOR_EMPLOYEE,
+                                        actor_id=ident.employee_id)}
+
+        return handler
+
+    tool("skill_label_add", "skill", "Attach a skill label to a skill (multica skill label add). Creator or team-space "
+         "owner/admin only.", {"skill_id": skill_ref, "label_id": label_ref}, ("skill_id", "label_id"))(relabel(True))
+    tool("skill_label_remove", "skill", "Remove a label from a skill (multica skill label remove). Creator or "
+         "team-space owner/admin only.", {"skill_id": skill_ref, "label_id": label_ref},
+         ("skill_id", "label_id"))(relabel(False))
 
     def mount_tool(replace: bool) -> Callable[..., Any]:
         def handler(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:

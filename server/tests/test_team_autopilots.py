@@ -759,6 +759,46 @@ def test_employee_adds_trigger_to_existing_autopilot() -> None:
     assert e.call("GET", f"/autopilots/{ap['id']}")["triggers"][0]["cron_expression"] == "0 9 * * 1-5"
 
 
+def test_employee_manages_triggers_and_deletes_autopilot() -> None:
+    """照 multica autopilot trigger-update / trigger-delete / trigger-rotate-url / delete；按所有者的写权限判。"""
+    e = Env()
+    token = e.token()
+
+    def call(name: str, args: dict) -> Any:
+        r = e.tool(token, name, args)
+        assert r.status_code == 200, r.text
+        return r.json()["result"]
+
+    ap = e.autopilot()
+    sched = e.call("POST", f"/autopilots/{ap['id']}/triggers", json={"kind": "schedule", "cron_expression": "0 9 * * *"})
+    hook = e.webhook(ap["id"])
+    got = call("autopilot_trigger_update", {"autopilot_id": ap["id"], "trigger_id": sched["id"], "cron": "0 10 * * *",
+                                            "timezone": "UTC", "label": "早上"})
+    assert (got["cron_expression"], got["timezone"], got["label"]) == ("0 10 * * *", "UTC", "早上")
+    assert call("autopilot_trigger_update", {"autopilot_id": ap["id"], "trigger_id": sched["id"],
+                                             "enabled": False})["next_run_at"] is None
+    assert e.tool(token, "autopilot_trigger_update", {"autopilot_id": ap["id"], "trigger_id": sched["id"]}).status_code == 400
+    # 新地址只在这次返回一次，旧地址立刻作废、新地址能投递
+    rotated = call("autopilot_trigger_rotate_url", {"autopilot_id": ap["id"], "trigger_id": hook["id"]})
+    assert rotated["webhook_url"].endswith(rotated["webhook_path"]) and rotated["webhook_path"] != hook["webhook_path"]
+    assert e.hook(hook["webhook_path"], {}).status_code == 404
+    assert e.hook(rotated["webhook_path"], {}).status_code == 200
+    assert rotated["webhook_token"] not in json.dumps(call("autopilot_get", {"autopilot_id": ap["id"]}))
+    assert e.tool(token, "autopilot_trigger_rotate_url",
+                  {"autopilot_id": ap["id"], "trigger_id": sched["id"]}).status_code == 400
+    assert call("autopilot_trigger_delete", {"autopilot_id": ap["id"], "trigger_id": hook["id"]}) == {"deleted": True}
+    assert [t["id"] for t in e.call("GET", f"/autopilots/{ap['id']}")["triggers"]] == [sched["id"]]
+    # 所有者没有写权限（别人建的、没被加为协作者）→ 403
+    other = e.autopilot(e.bob)
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, e.emp).owner_id = e.carol["id"]
+    assert e.tool(token, "autopilot_delete", {"autopilot_id": other["id"]}).status_code == 403
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, e.emp).owner_id = e.alice["id"]
+    assert call("autopilot_delete", {"autopilot_id": ap["id"]})["status"] == "archived"
+    assert ap["id"] not in [a["id"] for a in call("autopilot_list", {})["autopilots"]]
+
+
 def test_tool_descriptions_route_automation_requests_to_autopilot_create() -> None:
     """说「自动化 / 定时 / 每年」又没指定已有任务时走建自动化；唤醒只挂在已有任务上，且回复说清它不是自动化。"""
     e = Env()

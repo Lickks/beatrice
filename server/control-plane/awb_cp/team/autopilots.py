@@ -1464,6 +1464,43 @@ def register_tools(ctx: TeamContext, svc: AutopilotService) -> None:
             body["subscriber_ids"] = []
         return svc.update(session, ap, _owner(session, ident), body)
 
+    @tool("autopilot_delete", "Delete (archive) an autopilot: it stops running and leaves the list; its run history "
+          "stays (multica autopilot delete). Allowed when your owner may edit it.", {"autopilot_id": ap_ref},
+          ("autopilot_id",))
+    def autopilot_delete(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        return svc.archive(session, svc.get(session, args["autopilot_id"], ident.space_id), _owner(session, ident))
+
+    trigger_ref = _p("string", "Trigger id (from autopilot_get triggers[].id)")
+
+    @tool("autopilot_trigger_update", "Change a trigger (multica autopilot trigger-update): enable / disable it, or "
+          "for a schedule trigger change its cron, timezone or label. Allowed when your owner may edit the autopilot.",
+          {"autopilot_id": ap_ref, "trigger_id": trigger_ref, "enabled": _p("boolean", "Enable or disable the trigger"),
+           "cron": trigger_schema["properties"]["cron"], "timezone": _p("string", "Schedule only: IANA timezone"),
+           "label": _p("string", "New label")}, ("autopilot_id", "trigger_id"))
+    def autopilot_trigger_update(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        body = {{"cron": "cron_expression"}.get(k, k): v for k, v in args.items() if k not in ("autopilot_id", "trigger_id")}
+        if not body:
+            raise TeamError("nothing to update; give enabled, cron, timezone or label", "INVALID_ARGS")
+        ap = svc.get(session, args["autopilot_id"], ident.space_id)
+        return svc.update_trigger(session, ap, args["trigger_id"], _owner(session, ident), body)
+
+    @tool("autopilot_trigger_delete", "Delete a trigger (multica autopilot trigger-delete). A webhook trigger's URL "
+          "stops working at once.", {"autopilot_id": ap_ref, "trigger_id": trigger_ref}, ("autopilot_id", "trigger_id"))
+    def autopilot_trigger_delete(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        ap = svc.get(session, args["autopilot_id"], ident.space_id)
+        svc.delete_trigger(session, ap, args["trigger_id"], _owner(session, ident))
+        return {"deleted": True}
+
+    @tool("autopilot_trigger_rotate_url", "Give a webhook trigger a new URL (multica autopilot trigger-rotate-url); the "
+          "old URL stops working at once. The new URL is returned only in this response (webhook_url) — the platform "
+          "keeps just a hash — so hand it to whoever needs it now.",
+          {"autopilot_id": ap_ref, "trigger_id": trigger_ref}, ("autopilot_id", "trigger_id"))
+    def autopilot_trigger_rotate_url(session: Session, _ctx: TeamContext, ident: RunIdentity,
+                                     args: dict[str, Any]) -> Any:
+        ap = svc.get(session, args["autopilot_id"], ident.space_id)
+        view = svc.rotate_token(session, ap, args["trigger_id"], _owner(session, ident))
+        return {**view, "webhook_url": webhook_url(view["webhook_path"])}
+
     @tool("autopilot_trigger", "Run an autopilot once now (multica autopilot trigger).", {"autopilot_id": ap_ref},
           ("autopilot_id",))
     def autopilot_trigger(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:

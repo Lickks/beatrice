@@ -1607,6 +1607,57 @@ def _property_config(prop_type: str, config: Any) -> dict[str, Any]:
     return {"options": out}
 
 
+def new_property(session: Session, space_id: str, body: dict[str, Any], *, actor_type: str,
+                 actor_id: str) -> tm.TeamProperty:
+    """建属性定义；权限（owner / admin）由调用方判。"""
+    prop_type = str(body.get("type") or "")
+    if prop_type not in PROPERTY_TYPES:
+        raise _bad(f"type must be one of {', '.join(PROPERTY_TYPES)}", "team_property_invalid")
+    active = session.scalar(select(func.count()).select_from(tm.TeamProperty).where(
+        tm.TeamProperty.space_id == space_id, tm.TeamProperty.archived_at.is_(None))) or 0
+    if active >= MAX_ACTIVE_PROPERTIES:
+        raise TeamConflict(f"a team space can have at most {MAX_ACTIVE_PROPERTIES} active properties",
+                           "team_property_limit")
+    top = session.scalar(select(func.max(tm.TeamProperty.position)).where(tm.TeamProperty.space_id == space_id))
+    row = tm.TeamProperty(
+        id=new_id("tprop"), space_id=space_id, name=_label_name(body.get("name"))[:32], type=prop_type,
+        description=str(body.get("description") or "").strip()[:256],
+        config_json=_property_config(prop_type, body.get("config")),
+        position=float(top or 0) + 1, created_at=iso(),
+    )
+    session.add(row)
+    publish(session, "property:created", {"property": property_view(row)}, space_id=space_id,
+            actor_type=actor_type, actor_id=actor_id)
+    return row
+
+
+def edit_property(session: Session, row: tm.TeamProperty, body: dict[str, Any], *, actor_type: str,
+                  actor_id: str) -> None:
+    """改名、描述、选项、位置、归档（``archived: true|false``）；类型不能改。权限由调用方判。"""
+    if "name" in body:
+        row.name = _label_name(body["name"])[:32]
+    if "description" in body:
+        row.description = str(body["description"] or "").strip()[:256]
+    if "config" in body:
+        config = _property_config(row.type, body["config"])
+        removed = {o["id"] for o in (row.config_json or {}).get("options", [])} - \
+            {o["id"] for o in config.get("options", [])}
+        if removed:
+            for props in session.scalars(select(tm.TeamIssue.properties_json).where(
+                    tm.TeamIssue.space_id == row.space_id)):
+                value = (props or {}).get(row.id)
+                if value in removed or (isinstance(value, list) and removed & set(value)):
+                    raise TeamConflict("an option being removed is still used by issues",
+                                       "team_property_option_in_use")
+        row.config_json = config
+    if "position" in body:
+        row.position = float(body["position"])
+    if "archived" in body:
+        row.archived_at = iso() if body["archived"] else None
+    publish(session, "property:updated", {"property": property_view(row)}, space_id=row.space_id,
+            actor_type=actor_type, actor_id=actor_id)
+
+
 # ---------------------------------------------------------------------------
 # 路由
 # ---------------------------------------------------------------------------
@@ -1844,25 +1895,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                         user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_admin(session, space_id, user["id"])
-            prop_type = str(body.get("type") or "")
-            if prop_type not in PROPERTY_TYPES:
-                raise _bad(f"type must be one of {', '.join(PROPERTY_TYPES)}", "team_property_invalid")
-            active = session.scalar(select(func.count()).select_from(tm.TeamProperty).where(
-                tm.TeamProperty.space_id == space_id, tm.TeamProperty.archived_at.is_(None))) or 0
-            if active >= MAX_ACTIVE_PROPERTIES:
-                raise TeamConflict(f"a team space can have at most {MAX_ACTIVE_PROPERTIES} active properties",
-                                   "team_property_limit")
-            top = session.scalar(select(func.max(tm.TeamProperty.position)).where(
-                tm.TeamProperty.space_id == space_id))
-            row = tm.TeamProperty(
-                id=new_id("tprop"), space_id=space_id, name=_label_name(body.get("name"))[:32], type=prop_type,
-                description=str(body.get("description") or "").strip()[:256],
-                config_json=_property_config(prop_type, body.get("config")),
-                position=float(top or 0) + 1, created_at=iso(),
-            )
-            session.add(row)
-            publish(session, "property:created", {"property": property_view(row)}, space_id=space_id,
-                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            row = new_property(session, space_id, body, actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(property_view(row))
 
     @router.patch("/v1/properties/{property_id}")
@@ -1874,28 +1907,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if row is None or row.deleted_at:
                 raise TeamNotFound("property not found", "team_property_not_found")
             require_admin(session, row.space_id, user["id"])
-            if "name" in body:
-                row.name = _label_name(body["name"])[:32]
-            if "description" in body:
-                row.description = str(body["description"] or "").strip()[:256]
-            if "config" in body:
-                config = _property_config(row.type, body["config"])
-                removed = {o["id"] for o in (row.config_json or {}).get("options", [])} - \
-                    {o["id"] for o in config.get("options", [])}
-                if removed:
-                    for props in session.scalars(select(tm.TeamIssue.properties_json).where(
-                            tm.TeamIssue.space_id == row.space_id)):
-                        value = (props or {}).get(row.id)
-                        if value in removed or (isinstance(value, list) and removed & set(value)):
-                            raise TeamConflict("an option being removed is still used by issues",
-                                               "team_property_option_in_use")
-                row.config_json = config
-            if "position" in body:
-                row.position = float(body["position"])
-            if "archived" in body:
-                row.archived_at = iso() if body["archived"] else None
-            publish(session, "property:updated", {"property": property_view(row)}, space_id=row.space_id,
-                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            edit_property(session, row, body, actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(property_view(row))
 
     @router.delete("/v1/properties/{property_id}")

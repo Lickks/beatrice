@@ -396,6 +396,55 @@ def test_tools_act_with_owner_permissions() -> None:
     assert e.tool(token, "skill_get", {"skill_id": "nope"}).status_code == 404
 
 
+def test_tools_import_delete_labels_and_file_delete(monkeypatch) -> None:
+    """照 multica skill import / delete / label list|add|remove / files delete；按所有者的权限判。"""
+    e = Env()
+    emp = e.employee(e.bob)  # 所有者 bob 是普通成员
+    token = e.token(emp["id"])
+
+    def ok(name: str, args: dict) -> Any:
+        r = e.tool(token, name, args)
+        assert r.status_code == 200, r.text
+        return r.json()["result"]
+
+    web = FakeWeb({
+        "https://api.github.com/repos/acme/kit": {"default_branch": "main"},
+        "https://api.github.com/repos/acme/kit/git/trees/main?recursive=1": GH_TREE,
+        RAW + "skills/lint/SKILL.md": "---\nname: lint\ndescription: Lint it\n---\nv1",
+        RAW + "skills/lint/rules/a.md": "rule",
+    })
+    monkeypatch.setattr(sk._Fetcher, "get", lambda self, url, limit=sk.MAX_FILE_BYTES: web(self, url, limit=limit))
+    url = "https://github.com/acme/kit/tree/main/skills/lint"
+    made = ok("skill_import", {"url": url})
+    assert (made["status"], made["skill"]["name"], made["skill"]["created_by"]) == ("created", "lint", e.bob["id"])
+    assert e.tool(token, "skill_import", {"url": url}).json()["code"] == "team_skill_name_taken"
+    assert ok("skill_import", {"url": url, "on_conflict": "skip"})["status"] == "skipped"
+
+    label = e.ok("POST", f"/team/v1/spaces/{e.space}/labels", e.bob,
+                 {"name": "infra", "color": "#112233", "resource_type": "skill"})
+    e.ok("POST", f"/team/v1/spaces/{e.space}/labels", e.bob, {"name": "bugs", "color": "#445566"})
+    assert [x["id"] for x in ok("skill_label_add", {"skill_id": "lint", "label_id": "infra"})["labels"]] == [label["id"]]
+    assert e.tool(token, "skill_label_add", {"skill_id": "lint", "label_id": "bugs"}).status_code == 404  # 任务标签
+    assert [x["name"] for x in ok("skill_label_list", {"skill_id": "lint"})["labels"]] == ["infra"]
+    assert ok("skill_label_remove", {"skill_id": "lint", "label_id": label["id"]})["labels"] == []
+
+    file_id = made["skill"]["files"][0]["id"]
+    assert e.tool(token, "skill_files_delete", {"skill_id": "lint", "expected_version": 9,
+                                                "file_id": file_id}).status_code == 409
+    gone = ok("skill_files_delete", {"skill_id": "lint", "expected_version": 1, "file_id": file_id})
+    assert gone == {"deleted": file_id, "version": 2}
+    assert ok("skill_files_list", {"skill_id": "lint"})["files"] == []
+
+    alice_skill = e.skill(e.alice, "alice-skill")
+    for name, args in (("skill_delete", {"skill_id": alice_skill["id"]}),
+                       ("skill_label_add", {"skill_id": "alice-skill", "label_id": "infra"})):
+        assert e.tool(token, name, args).status_code == 403, name
+    e.ok("POST", f"/team/v1/employees/{emp['id']}/skills/add", e.bob, {"skill_ids": [made["skill"]["id"]]})
+    assert ok("skill_delete", {"skill_id": "lint"}) == {"deleted": made["skill"]["id"]}
+    assert [x["name"] for x in ok("skill_list", {})["skills"]] == ["alice-skill"]
+    assert e.ok("GET", f"/team/v1/employees/{emp['id']}/skills", e.bob) == []
+
+
 @pytest.mark.parametrize("name", ["", "x" * 129])
 def test_name_validation(name: str) -> None:
     e = Env()

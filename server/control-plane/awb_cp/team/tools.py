@@ -42,6 +42,7 @@ from awb_cp.team.core import (
     display_name,
     member_role,
 )
+from awb_cp.team.issues import PROPERTY_TYPES
 from awb_cp.team.pricing import run_cost
 
 #: 附件经工具上下行的上限（MCP → 节点回环 → 控制面都是一个 JSON 请求）
@@ -541,6 +542,32 @@ def issue_usage(session: Session, ctx: TeamContext, ident: RunIdentity, args: di
             "cost_usd": round(sum(run_cost(r) for r in runs), 6)}
 
 
+@_tool("issue_timeline", "issue", "Chronological issue history, oldest first (multica issue timeline): activity "
+       "records (status / priority / assignee / title / date changes, task_completed / task_failed …) merged with "
+       "comments. Use it for 'when did this move to in_review', 'how long has it been stuck', 'what changed since "
+       "yesterday'; for the current state use issue_get. truncated names the kinds the server cap cut — then "
+       "durations and 'first entered <status>' cannot be concluded.", {
+           "issue_id": _ISSUE_REF,
+           "activity_only": _p("boolean", "Drop comments, keep every activity record"),
+           "action": _p("array", "Only activities with these actions (implies activity_only), e.g. status_changed, "
+                                 "assignee_changed, priority_changed, task_completed, task_failed",
+                        items={"type": "string"}),
+           "since": _p("string", "Only entries created after this RFC3339 timestamp"),
+           "tail": _p("integer", "Only the N most recent entries (after the other filters)", minimum=0),
+       }, required=("issue_id",))
+def issue_timeline(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    issue = _issue(session, ctx, ident, args["issue_id"])
+    entries, truncated = _svc(ctx, "comments", "timeline")(session, issue)
+    actions = set(args.get("action") or [])
+    if actions or args.get("activity_only"):
+        entries = [e for e in entries if e["type"] == "activity" and (not actions or e["action"] in actions)]
+    if args.get("since"):
+        entries = [e for e in entries if e["created_at"] > args["since"]]
+    if args.get("tail"):
+        entries = entries[-args["tail"]:]
+    return {"entries": entries, "truncated": truncated}
+
+
 @_tool("issue_rerun", "issue", "Queue a fresh run for the issue's current digital-employee assignee "
        "(multica issue rerun).", {"issue_id": _ISSUE_REF}, required=("issue_id",))
 def issue_rerun(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
@@ -854,8 +881,7 @@ def issue_metadata_delete(session: Session, ctx: TeamContext, ident: RunIdentity
     return _metadata(session, ctx, ident, args, delete=True)
 
 
-@_tool("property_list", "property", "Custom property definitions of this team space (multica property list). "
-       "Creating or changing definitions is left to human owners / admins.",
+@_tool("property_list", "property", "Custom property definitions of this team space (multica property list).",
        {"include_archived": _p("boolean", "Include archived properties")})
 def property_list(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     q = select(tm.TeamProperty).where(tm.TeamProperty.space_id == ident.space_id, tm.TeamProperty.deleted_at.is_(None))
@@ -871,6 +897,86 @@ _PROPERTY_REF = _p("string", "Property name or id")
        {"property_id": _PROPERTY_REF}, required=("property_id",))
 def property_get(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
     return _property_view(_property(session, ident, args["property_id"]))
+
+
+def _property_admin(session: Session, ident: RunIdentity) -> None:
+    if _owner_role(session, ident)[1] not in (ROLE_OWNER, ROLE_ADMIN):
+        raise TeamForbidden("only team-space owners or admins can manage custom properties", "team_admin_required")
+
+
+def _options(raw: list[str], existing: list[dict[str, Any]]) -> dict[str, Any]:
+    """``"Name"`` / ``"Name:#rrggbb"`` → 选项表；同名（不分大小写）的沿用原选项 id，任务上的值不丢（Multica parseOptionFlags）。"""
+    ids = {str(o.get("name", "")).lower(): o["id"] for o in existing}
+    out = []
+    for item in raw:
+        name, sep, color = item.rpartition(":#")
+        name, color = (name, "#" + color) if sep and name else (item, None)
+        opt: dict[str, Any] = {"name": name.strip(), "color": color}
+        if name.strip().lower() in ids:
+            opt["id"] = ids[name.strip().lower()]
+        out.append(opt)
+    return {"options": out}
+
+
+_OPTIONS = _p("array", "select / multi_select only: options as \"Name\" or \"Name:#rrggbb\"", items={"type": "string"})
+
+
+@_tool("property_create", "property", "Create a custom property definition (multica property create). Needs the "
+       "employee owner to be a team-space owner or admin.", {
+           "name": _p("string", "Property name (at most 32 characters)"),
+           "type": _p("string", "Property type; it cannot be changed later", enum=list(PROPERTY_TYPES)),
+           "description": _p("string", "Description"),
+           "options": _OPTIONS,
+       }, required=("name", "type"))
+def property_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    _property_admin(session, ident)
+    body = {k: args[k] for k in ("name", "type", "description") if k in args}
+    if "options" in args:
+        body["config"] = _options(args["options"], [])
+    return _property_view(_svc(ctx, "issues", "new_property")(session, ident.space_id, body, **_actor(ident)))
+
+
+def _live_property(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamProperty:
+    row = _property(session, ident, ref)
+    if row.deleted_at:
+        raise TeamNotFound(f"property not found: {ref}", "team_property_not_found")
+    return row
+
+
+@_tool("property_update", "property", "Change a property definition's name, description or options; the type is "
+       "fixed (multica property update). options REPLACES the whole option list; options are matched by name so "
+       "issue values keep pointing at them. Needs the employee owner to be a team-space owner or admin.", {
+           "property_id": _PROPERTY_REF, "name": _p("string", "New name"), "description": _p("string", "Description"),
+           "options": _OPTIONS,
+       }, required=("property_id",))
+def property_update(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+    _property_admin(session, ident)
+    row = _live_property(session, ident, args["property_id"])
+    body = {k: args[k] for k in ("name", "description") if k in args}
+    if "options" in args:
+        body["config"] = _options(args["options"], (row.config_json or {}).get("options", []))
+    if not body:
+        raise _bad("nothing to update; give name, description or options")
+    _svc(ctx, "issues", "edit_property")(session, row, body, **_actor(ident))
+    return _property_view(row)
+
+
+def _archive_property(archived: bool) -> Handler:
+    def handler(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        _property_admin(session, ident)
+        row = _live_property(session, ident, args["property_id"])
+        _svc(ctx, "issues", "edit_property")(session, row, {"archived": archived}, **_actor(ident))
+        return _property_view(row)
+
+    return handler
+
+
+_tool("property_archive", "property", "Archive a property definition: hidden from pickers, issue values kept "
+      "(multica property archive). Needs the employee owner to be a team-space owner or admin.",
+      {"property_id": _PROPERTY_REF}, required=("property_id",))(_archive_property(True))
+_tool("property_unarchive", "property", "Restore an archived property definition (multica property unarchive). "
+      "Needs the employee owner to be a team-space owner or admin.",
+      {"property_id": _PROPERTY_REF}, required=("property_id",))(_archive_property(False))
 
 
 @_tool("issue_property_list", "property", "Custom property values on an issue (multica issue property list).",
