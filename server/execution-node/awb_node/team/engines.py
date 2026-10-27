@@ -29,6 +29,14 @@ _CODEX_WS_MAX_SIZE = 64 * 1024 * 1024
 #: 一轮里发过插话后，result 之后再等这么久看有没有接着跑的事件（插话被排成下一轮时要接着收）
 STEER_TAIL_GRACE_SEC = 4.0
 TOOL_OUTPUT_MAX = 20000
+#: 照 Multica 守护进程的默认值（daemon/config.go）：Codex 语义停滞跟空闲看门狗同一个窗口，2 小时没有有效输出
+#: （任何 ``item/*`` 通知、报错通知）就停掉这一轮；``turn/started`` 之后 60 秒内一条都没有，按「首轮没进展」同样处理
+CODEX_SEMANTIC_INACTIVITY_SEC = 2 * 3600
+CODEX_FIRST_TURN_NO_PROGRESS_SEC = 60
+CODEX_SEMANTIC_INACTIVITY = "codex_semantic_inactivity"
+#: 照 Multica DefaultAgentIdleWatchdog：Claude 一轮里这么久一条事件都没有就停掉，原因 ``idle_watchdog``
+IDLE_WATCHDOG_SEC = 2 * 3600
+IDLE_WATCHDOG = "idle_watchdog"
 
 
 class TurnSink(Protocol):
@@ -327,9 +335,14 @@ class ClaudeTurn:
             self._turn_active = True
             self._send_user(self.req.prompt)
             while not self._done.wait(1.0):
+                idle = time.monotonic() - self._last_event_at
                 # 插话后 result 已到、宽限期内没再收到事件 → 这一轮真结束了
-                if self._result_seen_at is not None and time.monotonic() - self._last_event_at > STEER_TAIL_GRACE_SEC:
+                if self._result_seen_at is not None and idle > STEER_TAIL_GRACE_SEC:
                     self._finish()
+                elif idle > IDLE_WATCHDOG_SEC:
+                    self._fail(f"agent produced no new messages for {IDLE_WATCHDOG_SEC}s; force-stopped by idle "
+                               "watchdog", IDLE_WATCHDOG)
+                    self._interrupt_query()
         except EngineError as error:
             self._fail(str(error), error.reason)
         except OSError as error:
@@ -398,11 +411,14 @@ class ClaudeTurn:
         except Exception:  # noqa: BLE001
             return False
 
-    def interrupt(self) -> None:
+    def _interrupt_query(self) -> None:
         try:
             self._call("query/interrupt", {"sessionId": self.req.session_key}, 10)
         except Exception:  # noqa: BLE001
             pass
+
+    def interrupt(self) -> None:
+        self._interrupt_query()
         self._result.interrupted = True
         self._fail("stopped", "cancelled")
 
@@ -431,6 +447,11 @@ class CodexTurn:
         self._last_text = ""
         self._usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
                        "cache_creation_tokens": 0, "cost_usd": 0.0}
+        #: 语义停滞判定（Multica codex.go semanticActivityCh）：最近一次有效输出的时刻和内容
+        self._last_activity = time.monotonic()
+        self._last_activity_what = "turn/start"
+        self._turn_started_at: float | None = None
+        self._progress_seen = False
 
     def _send(self, payload: dict[str, Any]) -> None:
         with self._send_lock:
@@ -485,6 +506,7 @@ class CodexTurn:
         thread_id = params.get("threadId")
         if thread_id and self._thread_id and thread_id != self._thread_id:
             return
+        self._observe(str(method or ""), params)
         if method == "item/completed":
             self._handle_item(params.get("item") or {})
         elif method == "thread/tokenUsage/updated":
@@ -497,7 +519,7 @@ class CodexTurn:
                 self._usage["output_tokens"] += int(last.get("outputTokens") or 0)
         elif method == "turn/completed":
             turn = params.get("turn") or {}
-            if self._turn_id and turn.get("id") not in (None, self._turn_id):
+            if self._done.is_set() or (self._turn_id and turn.get("id") not in (None, self._turn_id)):
                 return
             status = turn.get("status")
             if status == "failed":
@@ -514,6 +536,34 @@ class CodexTurn:
             text = str(err.get("message") or "")
             if text and not params.get("willRetry"):
                 self.sink.message("error", content=text[:4000])
+
+    def _observe(self, method: str, params: dict[str, Any]) -> None:
+        """照 Multica：``item/*`` 通知和报错通知算有效输出；``turn/started`` 开始计「首轮没进展」，重试中的报错不算进展。"""
+        if method == "turn/started":
+            self._turn_started_at = self._turn_started_at or time.monotonic()
+            what = "status:running"
+        elif method.startswith("item/"):
+            # agentMessage/delta 是扁平结构，不带 item
+            kind = "agentMessage" if method == "item/agentMessage/delta" else (params.get("item") or {}).get("type")
+            what = f"{method}:{kind or 'unknown'}"
+        elif method == "error":
+            what = "error:retry" if params.get("willRetry") else "error:terminal"
+        else:
+            return
+        self._last_activity, self._last_activity_what = time.monotonic(), what
+        if what not in ("status:running", "error:retry"):
+            self._progress_seen = True
+
+    def _stalled(self) -> str | None:
+        now = time.monotonic()
+        if self._turn_started_at is not None and not self._progress_seen \
+                and now - self._turn_started_at > CODEX_FIRST_TURN_NO_PROGRESS_SEC:
+            return (f"codex app-server no progress timeout after {CODEX_FIRST_TURN_NO_PROGRESS_SEC}s: received turn "
+                    "start but no item, message, tool, turn/completed, or error event")
+        if now - self._last_activity > CODEX_SEMANTIC_INACTIVITY_SEC:
+            return (f"codex semantic inactivity timeout after {CODEX_SEMANTIC_INACTIVITY_SEC}s without agent progress "
+                    f"(last activity: {self._last_activity_what})")
+        return None
 
     def _handle_item(self, item: dict[str, Any]) -> None:
         itype = item.get("type")
@@ -622,7 +672,13 @@ class CodexTurn:
             turn_params["effort"] = self.req.effort
         started = self._call("turn/start", turn_params, 120)
         self._turn_id = str(((started or {}).get("turn") or {}).get("id") or "") or None
-        self._done.wait()
+        self._last_activity = time.monotonic()
+        while not self._done.wait(1.0):
+            stalled = self._stalled()
+            if stalled:
+                # 先记下停滞再打断：打断后回来的 turn/completed(interrupted) 不能把它改成「已停止」
+                self._fail(stalled, CODEX_SEMANTIC_INACTIVITY)
+                self._interrupt_turn()
 
     def run(self) -> TurnResult:
         from websockets.sync.client import unix_connect
@@ -657,12 +713,15 @@ class CodexTurn:
         except Exception:  # noqa: BLE001
             return False
 
-    def interrupt(self) -> None:
+    def _interrupt_turn(self) -> None:
         if self._thread_id and self._turn_id:
             try:
                 self._call("turn/interrupt", {"threadId": self._thread_id, "turnId": self._turn_id}, 10)
             except Exception:  # noqa: BLE001
                 pass
+
+    def interrupt(self) -> None:
+        self._interrupt_turn()
         self._result.interrupted = True
         self._fail("stopped", "cancelled")
 

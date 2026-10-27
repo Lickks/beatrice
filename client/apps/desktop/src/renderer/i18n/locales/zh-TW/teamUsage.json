@@ -147,6 +147,8 @@
     "unclassified": "未分類",
     "queued_expired": "排隊超時",
     "timeout": "超時",
+    "codex_semantic_inactivity": "長時間無輸出",
+    "idle_watchdog": "無回應被停下",
     "runtime_offline": "節點離線",
     "runtime_recovery": "節點重啟中斷",
     "environment_prepare_failed": "工位準備失敗",

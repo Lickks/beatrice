@@ -194,3 +194,101 @@ def test_classify_error() -> None:
     assert classify_error("403 余额不足") == "agent_error.provider_quota_limit"
     assert classify_error("API Error: 403 forbidden") == "agent_error.provider_auth_or_access"
     assert classify_error("401 invalid x-api-key") == "agent_error.provider_auth_or_access"
+
+
+def _codex_server(after_turn_start):  # noqa: ANN001, ANN202
+    """假 app-server：thread/start、turn/start 照常应答，之后按 ``after_turn_start(ws)`` 发通知；记下收到的请求。"""
+    from websockets.sync.server import unix_serve
+
+    path = os.path.join(tempfile.mkdtemp(), "codex.sock")
+    received: list[dict] = []
+
+    def handler(ws):  # noqa: ANN001
+        for raw in ws:
+            msg = json.loads(raw)
+            received.append(msg)
+            if "method" not in msg:
+                continue
+            result = {"thread/start": {"thread": {"id": "th-1"}}, "turn/start": {"turn": {"id": "turn-1"}}}.get(
+                msg["method"], {})
+            ws.send(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}))
+            if msg["method"] == "turn/start":
+                after_turn_start(ws)
+            if msg["method"] == "turn/interrupt":
+                ws.send(json.dumps({"method": "turn/completed", "params": {
+                    "threadId": "th-1", "turn": {"id": "turn-1", "status": "interrupted"}}}))
+
+    server = unix_serve(handler, path, compression=None)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    codex = SimpleNamespace(ensure_daemon=lambda op: None, control_socket=lambda op_id: Path(path))
+    return server, codex, received
+
+
+def _note(ws, method, **params):  # noqa: ANN001, ANN003, ANN202
+    ws.send(json.dumps({"method": method, "params": {"threadId": "th-1", **params}}))
+
+
+def test_codex_first_turn_without_progress_is_semantic_inactivity(monkeypatch) -> None:  # noqa: ANN001
+    """照 Multica：turn/started 之后一条 item / 报错都没有，到首轮时限就打断，报 codex_semantic_inactivity（不是已停止）。"""
+    from awb_node.team import engines
+
+    monkeypatch.setattr(engines, "CODEX_FIRST_TURN_NO_PROGRESS_SEC", 0.5)
+    server, codex, received = _codex_server(lambda ws: (_note(ws, "turn/started", turn={"id": "turn-1"}),
+                                                         _note(ws, "error", willRetry=True, error={"message": "retry"})))
+    sink = Sink()
+    result = CodexTurn(codex=codex, operator=SimpleNamespace(id="op"), req=req(), sink=sink, shell_env={}).run()
+    server.shutdown()
+    assert result.failure_reason == "codex_semantic_inactivity" and not result.interrupted
+    assert "no progress timeout" in result.error
+    assert any(m.get("method") == "turn/interrupt" for m in received)
+
+
+def test_codex_goes_quiet_after_progress_is_semantic_inactivity(monkeypatch) -> None:  # noqa: ANN001
+    """有过进展后长时间没有任何 item/* 通知 → 语义停滞；只有用量之类的非 item 通知不算有效输出。"""
+    from awb_node.team import engines
+
+    monkeypatch.setattr(engines, "CODEX_SEMANTIC_INACTIVITY_SEC", 1.5)
+
+    def chatter(ws):  # noqa: ANN001, ANN202
+        _note(ws, "turn/started", turn={"id": "turn-1"})
+        _note(ws, "item/started", item={"type": "commandExecution", "id": "c1"})
+        for _ in range(3):
+            time.sleep(0.6)
+            _note(ws, "thread/tokenUsage/updated", turnId="turn-1", tokenUsage={"last": {"inputTokens": 1}})
+
+    server, codex, _ = _codex_server(lambda ws: threading.Thread(target=chatter, args=(ws,), daemon=True).start())
+    result = CodexTurn(codex=codex, operator=SimpleNamespace(id="op"), req=req(), sink=Sink(), shell_env={}).run()
+    server.shutdown()
+    assert result.failure_reason == "codex_semantic_inactivity" and not result.interrupted
+    assert "last activity: item/started:commandExecution" in result.error
+
+
+def test_codex_steady_items_keep_the_turn_alive(monkeypatch) -> None:  # noqa: ANN001
+    from awb_node.team import engines
+
+    monkeypatch.setattr(engines, "CODEX_FIRST_TURN_NO_PROGRESS_SEC", 0.5)
+    monkeypatch.setattr(engines, "CODEX_SEMANTIC_INACTIVITY_SEC", 1.5)
+
+    def work(ws):  # noqa: ANN001, ANN202
+        _note(ws, "turn/started", turn={"id": "turn-1"})
+        for i in range(5):
+            time.sleep(0.5)
+            _note(ws, "item/agentMessage/delta", turnId="turn-1", itemId="m1", delta=str(i))
+        _note(ws, "item/completed", item={"type": "agentMessage", "id": "m1", "text": "done"})
+        _note(ws, "turn/completed", turn={"id": "turn-1", "status": "completed"})
+
+    server, codex, _ = _codex_server(lambda ws: threading.Thread(target=work, args=(ws,), daemon=True).start())
+    result = CodexTurn(codex=codex, operator=SimpleNamespace(id="op"), req=req(), sink=Sink(), shell_env={}).run()
+    server.shutdown()
+    assert result.failure_reason is None and result.output == "done"
+
+
+def test_claude_idle_watchdog_stops_a_silent_turn(monkeypatch) -> None:  # noqa: ANN001
+    """照 Multica 空闲看门狗：Claude 一轮里一直没有事件 → 打断，原因 idle_watchdog。"""
+    from awb_node.team import engines
+
+    monkeypatch.setattr(engines, "IDLE_WATCHDOG_SEC", 1.0)
+    fake = FakeCcMgr(steer_followup=True)  # 发完第一批事件就不再出声
+    result = ClaudeTurn(ccmgr=fake, operator=SimpleNamespace(id="op"), req=req(), sink=Sink()).run()
+    assert result.failure_reason == "idle_watchdog" and not result.interrupted
+    assert any(m.get("method") == "query/interrupt" for m in fake.received)

@@ -147,6 +147,8 @@
     "unclassified": "Unclassified",
     "queued_expired": "Expired in queue",
     "timeout": "Timed out",
+    "codex_semantic_inactivity": "No output for too long",
+    "idle_watchdog": "Stopped as unresponsive",
     "runtime_offline": "Node offline",
     "runtime_recovery": "Interrupted by node restart",
     "environment_prepare_failed": "Workspace preparation failed",

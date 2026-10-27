@@ -147,6 +147,8 @@
     "unclassified": "未分类",
     "queued_expired": "排队超时",
     "timeout": "超时",
+    "codex_semantic_inactivity": "长时间无输出",
+    "idle_watchdog": "无响应被停下",
     "runtime_offline": "节点离线",
     "runtime_recovery": "节点重启中断",
     "environment_prepare_failed": "工位准备失败",
