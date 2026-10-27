@@ -3,12 +3,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { get } = vi.hoisted(() => ({ get: vi.fn() }));
+const { get, auth } = vi.hoisted(() => ({
+  get: vi.fn(),
+  auth: { dataOwnerId: 'u1', user: null as { name: string; avatar: string | null } | null },
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
 }));
-vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ dataOwnerId: 'u1' }) }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => auth }));
 vi.mock('@/components/title-bar/MenuButton', () => ({ MenuButton: () => null }));
 vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => null }));
 vi.mock('@/components/sidebar/UserInfoSection', () => ({ UserInfoSection: () => <div data-testid="account-bar" /> }));
@@ -77,6 +80,7 @@ beforeEach(() => {
   })) as unknown as typeof window.matchMedia;
   localStorage.clear();
   get.mockReset();
+  auth.user = null;
 });
 
 afterEach(() => {
@@ -108,6 +112,26 @@ describe('ModeSwitcher', () => {
       'IInfra',
       'switcher.createSpace',
     ]);
+  });
+
+  it('Solo shows the signed-in name; the current space has only a check, its unread lives on the inbox row', async () => {
+    auth.user = { name: 'marcus', avatar: null };
+    const { container } = render(
+      <MemoryRouter>
+        <ModeSwitcher current="team:s1" state={state({ unread: { s1: 3, s2: 2 } })} />
+      </MemoryRouter>,
+    );
+    openMenu();
+    const items = await screen.findAllByRole('menuitem');
+    expect(items.map((el) => el.textContent)).toEqual(['Mmarcus', 'CChip', 'IInfra2', 'switcher.createSpace']);
+    expect(items[1].querySelector('svg')).not.toBeNull();
+    cleanup();
+    render(
+      <MemoryRouter>
+        <ModeSwitcher current="solo" state={state()} />
+      </MemoryRouter>,
+    );
+    expect(container.ownerDocument.querySelector('button[aria-label="switcher.label"]')!.textContent).toBe('Mmarcus3');
   });
 
   it('shows only Solo and create when the space list is unavailable', async () => {

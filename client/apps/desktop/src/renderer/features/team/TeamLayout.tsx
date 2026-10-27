@@ -348,10 +348,10 @@ export function TeamLayout() {
         >
           {/* 账号栏放在「团队导航」外面：它不是导航的一项 */}
           <aside aria-label={t('nav.ariaLabel')} className="flex min-h-0 flex-1 flex-col">
-            <div className="flex h-[46px] shrink-0 items-center pr-2" style={WINDOW_DRAG_STYLE}>
-              <div className="flex min-w-0 items-center" style={{ ...WINDOW_NO_DRAG_STYLE, marginLeft: chromeRight + 4 }}>
-                <ModeSwitcher current={teamMode(spaceId)} state={spaces} />
-              </div>
+            {/* 标题栏行只留给窗口按钮（ChromeActions 浮在上面）；切换器是侧栏抬头，独占下面一行 */}
+            <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />
+            <div className="shrink-0 px-3 pb-1">
+              <ModeSwitcher current={teamMode(spaceId)} state={spaces} />
             </div>
 
             <div className="shrink-0 space-y-0.5 px-3 pb-2 pt-1">

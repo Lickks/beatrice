@@ -67,7 +67,7 @@ interface SidebarProps {
   peekState?: SidebarPeekState | null;
   /** peek 期挂在 aside 上的 mouse enter/leave + data 标记(useSidebarPeek)。 */
   peekDrawerProps?: SidebarPeekDrawerProps;
-  /** 顶行按钮簇右侧的内容(Solo/Team 模式切换器),rail 态不渲染。 */
+  /** 顶行下面的侧栏抬头(Solo/Team 模式切换器),rail 态不渲染。 */
   topSlot?: React.ReactNode;
 }
 
@@ -211,15 +211,9 @@ export function Sidebar({
               } as React.CSSProperties
             }
           />
-          {topSlot && !isRail && (
-            <div
-              className="ml-1 mr-2 flex min-w-0 items-center"
-              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            >
-              {topSlot}
-            </div>
-          )}
         </div>
+        {/* 侧栏抬头(模式切换器):独占顶行下面一行,左右边距与下面的导航行对齐 */}
+        {topSlot && !isRail && <div className="shrink-0 px-3 pb-2.5">{topSlot}</div>}
 
         {/* ConversationSearchProvider:在顶部导航行(SidebarTopNav 的「搜索」行)与功能槽
           (CCAgentSidebarUpper 的结果 overlay)这两个兄弟子树的共同祖先处,只实例化一次
