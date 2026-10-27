@@ -128,5 +128,11 @@
     "expand": "在对话页打开",
     "close": "关闭",
     "resize": "拖动调整宽度"
+  },
+  "quickActions": {
+    "heading": "后续提问",
+    "aria": "后续提问建议",
+    "regenerate": "重新生成建议",
+    "regenerateFailed": "无法重新生成建议，请重试。"
   }
 }

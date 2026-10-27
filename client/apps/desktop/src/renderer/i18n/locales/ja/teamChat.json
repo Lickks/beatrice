@@ -128,5 +128,11 @@
     "expand": "チャットページで開く",
     "close": "閉じる",
     "resize": "ドラッグして幅を調整"
+  },
+  "quickActions": {
+    "heading": "フォローアップ質問",
+    "aria": "フォローアップの候補",
+    "regenerate": "候補を再生成",
+    "regenerateFailed": "候補を再生成できませんでした。もう一度お試しください。"
   }
 }

@@ -833,6 +833,8 @@ class TeamChatMessage(ControlBase):
     run_id: Mapped[str | None] = _id(nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     elapsed_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    #: 回复下面的追问建议 ``[{label, prompt, primary}]``（照 Multica chat_message.quick_actions）；没有为空
+    quick_actions_json: Mapped[Any] = mapped_column(JSON, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 

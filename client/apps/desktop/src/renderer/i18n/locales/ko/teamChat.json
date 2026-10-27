@@ -128,5 +128,11 @@
     "expand": "대화 페이지에서 열기",
     "close": "닫기",
     "resize": "드래그하여 너비 조정"
+  },
+  "quickActions": {
+    "heading": "후속 질문",
+    "aria": "추천 후속 질문",
+    "regenerate": "제안 다시 생성",
+    "regenerateFailed": "제안을 다시 생성하지 못했습니다. 다시 시도해 주세요."
   }
 }

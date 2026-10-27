@@ -8,10 +8,12 @@
  * 第一条消息前输入框右下的员工 pill 能换员工；带着任务问员工时第一条消息开头带上任务引用，气泡里画成任务 chip。
  * 失败的一轮是和任务页同一张失败卡片（RunFailureNotice）：原因人话 + 处理建议，报错原文收在「错误详情」里；最后一条失败时带「重试」，
  * 额度 / 模型这类重试没用的错误主按钮换成「换模型分组」（能改这个员工时）或「复制给管理员」。
+ * 每轮正常回复下面一行「后续提问」胶囊（照 Multica quick actions，服务端生成）：悬停看整句，点了直接以我的名义发出去；
+ * 生成中是三个灰色占位，最后一条回复后面的「↻」重新生成。
  * 对话页和任务页「问员工」分栏都用它。分栏（dock）里头部只有「新对话」、标题（单行省略）和右侧的「在对话页打开 / 关闭」，
  * 员工只在输入框的 pill 里出现（不带引擎名）。窄头部先截员工名（最多 30%），标题优先完整。
  */
-import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Bot, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Settings2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -41,17 +43,84 @@ import {
   withIssueRef,
   type ChatMessage,
   type ChatPending,
+  type ChatQuickAction,
   type ChatProject,
   type IssueRef,
   type TeamChat,
 } from './model';
 import { usableEmployees } from './useChatData';
 
+/** 占位最多等这么久（服务端在节点上调一次辅助模型，最长 60 秒），推送丢了也不会一直转（Multica 是 12 秒） */
+const QUICK_ACTIONS_PENDING_MS = 75_000;
+
+function QuickActionsRow({
+  actions,
+  pending,
+  disabled,
+  onSelect,
+  onRegenerate,
+}: {
+  actions: ChatQuickAction[];
+  /** 在等这条的建议：没有旧建议时画占位，有旧建议时置灰、「↻」转圈 */
+  pending: boolean;
+  disabled: boolean;
+  onSelect: (action: ChatQuickAction) => void;
+  /** 只给最后一条回复 */
+  onRegenerate?: () => void;
+}) {
+  const { t } = useTranslation('teamChat');
+  if (!actions.length && !pending) return null;
+  const blocked = disabled || pending;
+  return (
+    <div className="mt-1 border-t border-[var(--border-default)] pt-2" data-chat-quick-actions>
+      <div className="flex flex-wrap items-center gap-2" aria-label={t('quickActions.aria')}>
+        <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{t('quickActions.heading')}</span>
+        {actions.length === 0
+          ? [24, 32, 28].map((w) => (
+              <span key={w} aria-hidden className="h-7 animate-pulse rounded-full bg-[var(--surface-hover)]" style={{ width: `${w * 4}px` }} data-chat-quick-skeleton />
+            ))
+          : actions.slice(0, 3).map((a, i) => (
+              <button
+                key={`${a.label}-${i}`}
+                type="button"
+                title={a.prompt}
+                disabled={blocked}
+                onClick={() => onSelect(a)}
+                className={cn(
+                  'inline-flex h-7 max-w-full items-center gap-1 rounded-full border px-3 text-13 transition-colors disabled:opacity-50',
+                  a.primary
+                    ? 'border-transparent bg-[var(--surface-chip)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                    : 'border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
+                )}
+                data-chat-quick-action
+              >
+                <span className="truncate">{a.label}</span>
+                {a.primary && <ArrowUpRight size={13} aria-hidden className="shrink-0" />}
+              </button>
+            ))}
+        {onRegenerate && actions.length > 0 && (
+          <button
+            type="button"
+            aria-label={t('quickActions.regenerate')}
+            title={t('quickActions.regenerate')}
+            disabled={blocked}
+            onClick={onRegenerate}
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--text-tertiary)] hover:text-[var(--text-primary)] disabled:opacity-60"
+          >
+            <RotateCw size={13} aria-hidden className={pending ? 'animate-spin' : undefined} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function MessageBubble({
   m,
   who,
   onDetails,
   onRetry,
+  quick,
 }: {
   m: ChatMessage;
   /** 回这条的数字员工：失败卡片按能不能改它给「换模型分组」或「复制给管理员」 */
@@ -59,6 +128,8 @@ function MessageBubble({
   onDetails: (runId: string) => void;
   /** 最后一条是失败回复、没有在跑的一轮时给：重跑这一轮 */
   onRetry?: () => void;
+  /** 回复下面的追问建议行 */
+  quick?: ReactNode;
 }) {
   const { t } = useTranslation('teamChat');
   const failure = useFailure();
@@ -107,6 +178,7 @@ function MessageBubble({
       )}
       <AttachmentCards attachments={m.attachments} />
       {!stopped && !failed && <ReplyFooter elapsedMs={m.elapsed_ms} text={m.content} />}
+      {quick}
     </div>
   );
 }
@@ -168,6 +240,8 @@ export function ChatWindow({
   /** 刚发出、服务端还没回的那条（乐观气泡） */
   const [optimistic, setOptimistic] = useState<string | null>(null);
   const [ref, setRef] = useState<IssueRef | null>(issueRef ?? null);
+  /** 在等这条回复的追问建议（chat:done 说要来、或点了重新生成），chat:quick_actions 到了清掉 */
+  const [qaPending, setQaPending] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   /** 用户没往上翻：内容长高（新消息、实时步骤）时贴底 */
   const stuck = useRef(true);
@@ -217,11 +291,28 @@ export function ChatWindow({
     return () => follow.disconnect();
   }, [empty]);
 
+  useEffect(() => setQaPending(null), [chatId]);
+  useEffect(() => {
+    if (!qaPending) return;
+    const timer = setTimeout(() => setQaPending((cur) => (cur === qaPending ? null : cur)), QUICK_ACTIONS_PENDING_MS);
+    return () => clearTimeout(timer);
+  }, [qaPending]);
+
   useTeamEvents((e) => {
     if (!chatId) return;
     const p = (e.payload ?? {}) as Record<string, unknown>;
     if (e.type === 'reset') reload();
     else if (e.type.startsWith('chat:') && p.chat_id === chatId) {
+      if (e.type === 'chat:done' && p.quick_actions_pending && (p.message as ChatMessage | null)?.id) {
+        setQaPending((p.message as ChatMessage).id);
+      }
+      if (e.type === 'chat:quick_actions') {
+        const id = String(p.message_id ?? '');
+        const actions = (p.quick_actions as ChatQuickAction[] | undefined) ?? [];
+        setMessages((list) => list.map((m) => (m.id === id ? { ...m, quick_actions: actions } : m)));
+        setQaPending((cur) => (cur === id ? null : cur));
+        if (p.failed) toast.error(t('quickActions.regenerateFailed'));
+      }
       if (e.type === 'chat:message' || e.type === 'chat:done') reload();
     } else if (e.type === 'run:message' && p.run_id === headRun) {
       const m = p as unknown as TeamRunMessage;
@@ -257,14 +348,17 @@ export function ChatWindow({
     if (text) setInput((prev) => (prev.trim() ? `${text}\n\n${prev}` : text));
   };
 
-  const send = async () => {
-    const content = input.trim();
+  /** `text` 给了就发这句（追问建议），输入框里正在写的和附件不动 */
+  const send = async (text?: string) => {
+    const content = (text ?? input).trim();
     if (!content || sending || blocked) return;
     const body = firstRef ? withIssueRef(firstRef, content) : content;
-    const files = attachments;
+    const files = text === undefined ? attachments : [];
     setSending(true);
-    setInput('');
-    setAttachments([]);
+    if (text === undefined) {
+      setInput('');
+      setAttachments([]);
+    }
     setError(null);
     stuck.current = true;
     // 有一轮在跑时这条会进「排队中的消息」，不放气泡
@@ -277,8 +371,10 @@ export function ChatWindow({
       onSent(target);
     } catch (e) {
       setError(decodeTeamError(e).message);
-      restore([content]);
-      setAttachments((now) => [...files, ...now]);
+      if (text === undefined) {
+        restore([content]);
+        setAttachments((now) => [...files, ...now]);
+      }
     } finally {
       setOptimistic(null);
       setSending(false);
@@ -319,6 +415,18 @@ export function ChatWindow({
       setError(decodeTeamError(e).message);
     }
   };
+
+  const regenerate = async (messageId: string) => {
+    if (!chatId) return;
+    setQaPending(messageId);
+    try {
+      await chatApi.regenerateQuickActions(chatId, messageId);
+    } catch {
+      setQaPending((cur) => (cur === messageId ? null : cur));
+      toast.error(t('quickActions.regenerateFailed'));
+    }
+  };
+  const lastReplyId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
 
   const act = async (fn: () => Promise<unknown>) => {
     try {
@@ -538,6 +646,17 @@ export function ChatWindow({
                     i === messages.length - 1 && m.failure_reason && m.run_id && !headRun && !blocked
                       ? () => void retry(m.run_id!)
                       : undefined
+                  }
+                  quick={
+                    m.role === 'assistant' ? (
+                      <QuickActionsRow
+                        actions={m.quick_actions ?? []}
+                        pending={qaPending === m.id}
+                        disabled={Boolean(headRun) || Boolean(blocked) || sending}
+                        onSelect={(a) => void send(a.prompt)}
+                        onRegenerate={m.id === lastReplyId ? () => void regenerate(m.id) : undefined}
+                      />
+                    ) : undefined
                   }
                 />
               ))}

@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
+/** 每次渲染注册的实时事件回调；emit 时都叫一遍（状态更新都是函数式的，旧回调也安全） */
+const events = vi.hoisted(() => ({ handlers: new Set<(e: { type: string; payload?: unknown }) => void>() }));
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
@@ -14,9 +17,14 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useConfirmDialog: () => ({ confirm }),
   useOptionalConfirmDialog: () => ({ confirm }),
 }));
-vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: toasts }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
-vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../../events', () => ({
+  useTeamEvents: (h: (e: { type: string; payload?: unknown }) => void) => {
+    events.handlers.add(h);
+  },
+}));
+const emit = (type: string, payload: unknown) => act(() => events.handlers.forEach((h) => h({ type, payload })));
 vi.mock('../../nav', async (orig) => ({ ...(await orig<typeof import('../../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 
@@ -85,6 +93,8 @@ beforeEach(() => {
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
   confirm.mockClear();
+  events.handlers.clear();
+  toasts.error.mockClear();
 });
 
 afterEach(() => {
@@ -669,6 +679,63 @@ describe('ChatPage', () => {
     const bubble = container.querySelector('[data-role="user"]') as HTMLElement;
     expect(bubble.querySelector('[data-chat-issue-ref="i16"]')?.textContent).toBe('UX-16 Demo');
   });
+});
+
+describe('chat quick actions & quick employee bar', () => {
+  const qa = [
+    { label: '看测试', prompt: '帮我看看 test_x 为什么失败', primary: false },
+    { label: '改配置', prompt: '把超时改成 60 秒', primary: true },
+  ];
+  const openChat = () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': {
+        messages: [msg('m1', 'user', 'hi', 'r1'), msg('m2', 'assistant', 'final answer', 'r1', { quick_actions: [] })],
+        has_more: false,
+        next_cursor: null,
+      },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+      '/team/v1/spaces/s1/chat-pinned-employees': [],
+    });
+    return renderAt('/team/s1/chat?session=c1');
+  };
+
+  it('a finished turn shows placeholders, then follow-up pills that send their prompt; refresh regenerates the latest', async () => {
+    api.post.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/chats/c1/messages') return { message: msg('m3', 'user', 'x', 'r2'), run_id: 'r2', queued: false };
+      if (path === '/team/v1/chats/c1/quick-actions/regenerate') return { message_id: 'm2' };
+      throw new Error(`unexpected post ${path}`);
+    });
+    const { container } = openChat();
+    await screen.findByText('final answer');
+    expect(container.querySelector('[data-chat-quick-actions]')).toBeNull();
+    emit('chat:done', { chat_id: 'c1', run_id: 'r1', status: 'completed', message: { id: 'm2' }, quick_actions_pending: true });
+    await waitFor(() => expect(container.querySelectorAll('[data-chat-quick-skeleton]').length).toBe(3));
+    emit('chat:quick_actions', { chat_id: 'c1', message_id: 'm2', quick_actions: qa, failed: false });
+    const pill = await screen.findByRole('button', { name: '看测试' });
+    expect(pill.getAttribute('title')).toBe('帮我看看 test_x 为什么失败');
+    expect(container.querySelector('[data-chat-quick-skeleton]')).toBeNull();
+    // 服务端已经存下了（发送后重取消息时还在）
+    routes['/team/v1/chats/c1/messages?limit=50'] = {
+      messages: [msg('m1', 'user', 'hi', 'r1'), msg('m2', 'assistant', 'final answer', 'r1', { quick_actions: qa })],
+      has_more: false,
+      next_cursor: null,
+    };
+    // 输入框里正在写的不动，点胶囊发的是整句 prompt
+    fireEvent.change(screen.getByRole('textbox', { name: 'input.label' }), { target: { value: 'draft' } });
+    fireEvent.click(pill);
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: '帮我看看 test_x 为什么失败', attachment_ids: [] }),
+    );
+    expect((screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement).value).toBe('draft');
+    fireEvent.click(screen.getByRole('button', { name: 'quickActions.regenerate' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/quick-actions/regenerate', { message_id: 'm2' }));
+    // 重新生成失败：建议不变、提示一句
+    emit('chat:quick_actions', { chat_id: 'c1', message_id: 'm2', quick_actions: qa, failed: true });
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith('quickActions.regenerateFailed'));
+    expect(screen.getByRole('button', { name: '看测试' })).toBeTruthy();
+  });
+
 });
 
 describe('IssueChatDock', () => {

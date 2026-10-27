@@ -128,5 +128,11 @@
     "expand": "Open in Chat",
     "close": "Close",
     "resize": "Drag to resize"
+  },
+  "quickActions": {
+    "heading": "Follow-up questions",
+    "aria": "Suggested follow-ups",
+    "regenerate": "Regenerate suggestions",
+    "regenerateFailed": "Couldn't refresh suggestions. Please try again."
   }
 }

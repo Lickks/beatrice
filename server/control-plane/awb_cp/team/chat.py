@@ -17,6 +17,11 @@
 - ``POST   /team/v1/chats/{id}/read``                   标已读
 - ``GET    /team/v1/chats/{id}/pending``                当前一轮 + 排在后面的消息
 - ``DELETE /team/v1/chats/{id}/queued?run_id=``         取消排在后面的消息（不给 run_id 就全部），返回被取消的消息内容
+- ``POST   /team/v1/chats/{id}/quick-actions/regenerate`` ``{message_id}`` → 202 ``{message_id}``，重新生成最后一条回复的追问建议
+
+追问建议（照 Multica chat_quick_actions_generate.go）：一轮正常回复写下后 ``chat:done`` 带 ``quick_actions_pending``，
+提交后在后台用平台辅助模型（数字员工归属节点的 ``team_oneshot``，和起标题同一条路）按最近几条消息生成 3 个，
+写进回复的 ``quick_actions``、推 ``chat:quick_actions``；生成失败也推一次（空列表）让桌面收起占位，手动重新生成失败时带 ``failed``。
 
 停止走 ``POST /team/v1/runs/{id}/cancel``：发起人停掉一轮还没产出任何执行记录的运行时，那条用户消息
 删掉、内容由桌面放回输入框（Multica draft restore）；已经产出过内容的写一条「Stopped.」回复。
@@ -28,13 +33,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
@@ -56,6 +62,7 @@ from awb_cp.team.core import (
     require_member,
     user_dependency,
 )
+from awb_cp.team.delegation import redact
 from awb_cp.team.issues import attachment_view
 from awb_cp.team.runs import will_retry
 
@@ -115,6 +122,137 @@ _MENTION_RE = re.compile(r"\[@?([^\]]+)\]\(mention://[a-z]+/[0-9A-Za-z_\-]+\)")
 _LEADING_ISSUE_RE = re.compile(r"\[([^\]]+)\]\(mention://issue/([0-9A-Za-z_\-]+)\)")
 
 
+# ---------------------------------------------------------------------------
+# 追问建议（照 Multica chat_quick_actions*.go）
+# ---------------------------------------------------------------------------
+
+QUICK_ACTION_MAX = 3
+QUICK_ACTION_LABEL_MAX = 80
+QUICK_ACTION_PROMPT_MAX = 500
+QA_CONTEXT_MESSAGES = 6
+QA_LATEST_BUDGET, QA_HEAD_BUDGET, QA_TAIL_BUDGET, QA_OLDER_BUDGET = 3000, 2000, 1000, 800
+QA_PREVIOUS_MAX = 6
+#: 全进程同时在跑的生成数上限，超了直接放弃（迟到的建议没有用，照 Multica chatQuickActionsMaxConcurrent）
+QA_MAX_CONCURRENT = 16
+#: 节点上辅助模型一次调用的上限；Multica 直连模型 API 只给 8 秒，我们要在节点上起一次引擎（桌面占位等 75 秒）
+QA_TIMEOUT = 60
+
+#: Multica chatQuickActionsSystemPrompt，原文照抄（team_oneshot 只收一段提示词，和对话上下文拼在一起发）
+QUICK_ACTIONS_PROMPT = """You generate follow-up suggestions for a chat between a user and an AI agent.
+Your output is rendered as three clickable buttons under the agent's latest
+reply. Clicking one sends that suggestion's "prompt" to the same agent as the
+user's next message.
+
+You write FOR THE USER, not for the agent. Every suggestion must be something
+the user would plausibly want to ask or do next — never a task the agent should
+perform on its own, never a status report, never a question addressed to the user.
+
+Quality bar:
+- Return exactly 3 suggestions.
+- Every suggestion must be anchored in something concrete the latest agent reply
+  actually mentioned — a file, a name, an option it listed, a caveat it raised,
+  a next step it proposed. Never invent a topic the conversation did not touch.
+- Never suggest something the agent already did in this turn.
+- Never repeat or paraphrase anything under ALREADY SUGGESTED.
+- Make the three distinct from each other: different intents, not three
+  rewordings of the same request.
+
+Field rules:
+- "label": the button text. A short verb phrase — at most 6 words, or at most 12
+  characters in a script that does not put spaces between words. No trailing
+  punctuation, no quotes, no emoji. It is a button, not a sentence.
+- "prompt": the full message sent on the user's behalf. First person, the user's
+  own voice, and SELF-CONTAINED — the agent never sees the label, so the prompt
+  must carry every detail itself. One or two sentences.
+- "primary": true on exactly one suggestion, the single most likely next step.
+  false on all others.
+
+Language: the user message contains a LANGUAGE RULE line near the end. It is
+authoritative; follow it exactly.
+
+Output JSON only, exactly this shape:
+{"actions":[{"label":"...","prompt":"...","primary":true}]}
+No prose, no markdown, no code fences."""
+
+QUICK_ACTIONS_LANGUAGE_RULE = (
+    'LANGUAGE RULE: Write every "label" and "prompt" in the same language as the most recent [user] message above. '
+    "Ignore the agent's reply, older messages, the system instructions, and ALREADY SUGGESTED when choosing the "
+    "language. If there is no [user] message, use the latest [agent] message.")
+
+
+def _truncate(value: str, max_len: int) -> str:
+    return value if len(value) <= max_len else value[:max_len - 1] + "…"
+
+
+def sanitize_quick_actions(candidates: Any) -> list[dict[str, Any]]:
+    """Multica sanitizeChatQuickActions：最多 3 个、label 压空白去重、prompt 缺省用 label、截断、恰好一个 primary。"""
+    actions: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    primary_seen = False
+    for c in candidates if isinstance(candidates, list) else []:
+        if len(actions) == QUICK_ACTION_MAX:
+            break
+        if not isinstance(c, dict):
+            continue
+        label = _truncate(" ".join(str(c.get("label") or "").split()), QUICK_ACTION_LABEL_MAX)
+        if not label or label.lower() in seen:
+            continue
+        seen.add(label.lower())
+        prompt = _truncate(str(c.get("prompt") or "").strip() or label, QUICK_ACTION_PROMPT_MAX)
+        primary = bool(c.get("primary")) and not primary_seen
+        primary_seen = primary_seen or primary
+        actions.append({"label": redact(label), "prompt": redact(prompt), "primary": primary})
+    if actions and not primary_seen:
+        actions[0]["primary"] = True
+    return actions
+
+
+def _unmarshal_actions(raw: str) -> list[dict[str, Any]] | None:
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    if isinstance(data, dict) and isinstance(data.get("actions"), list):
+        return sanitize_quick_actions(data["actions"])
+    return sanitize_quick_actions(data) if isinstance(data, list) else None
+
+
+def parse_quick_actions(raw: str) -> list[dict[str, Any]]:
+    """Multica parseChatQuickActionsOutput：先整段，再代码块里面，最后最外层方括号；都不行就没有建议。"""
+    raw = (raw or "").strip()
+    if not raw:
+        return []
+    fence = re.search(r"```[^\n]*\n(.*?)```", raw, re.S)
+    for candidate in (raw, fence.group(1).strip() if fence else ""):
+        if candidate and (actions := _unmarshal_actions(candidate)) is not None:
+            return actions
+    start, end = raw.find("["), raw.rfind("]")
+    return (_unmarshal_actions(raw[start:end + 1]) or []) if 0 <= start < end else []
+
+
+def render_quick_actions_context(msgs: list[tm.TeamChatMessage], previous: list[str]) -> str:
+    """Multica renderChatQuickActionsContext：最后一条（要配建议的回复）留头尾，更早的只留开头。"""
+    lines = ["CONVERSATION (oldest first):"]
+    for i, msg in enumerate(msgs):
+        content = (msg.content or "").strip()
+        if i == len(msgs) - 1:
+            if len(content) > QA_LATEST_BUDGET:
+                content = content[:QA_HEAD_BUDGET] + "\n…[truncated]…\n" + content[-QA_TAIL_BUDGET:]
+        elif len(content) > QA_OLDER_BUDGET:
+            content = content[:QA_OLDER_BUDGET] + "…"
+        lines.append(f"[{'user' if msg.role == 'user' else 'agent'}]: {plain_mentions(content)}")
+    lines += ["", "ALREADY SUGGESTED (do not repeat or paraphrase):"]
+    lines += [f"- {label}" for label in previous] or ["(none)"]
+    lines += ["", QUICK_ACTIONS_LANGUAGE_RULE, "", "Produce the follow-up suggestions for the latest agent reply."]
+    return "\n".join(lines)
+
+
+def _is_plain_reply(msg: tm.TeamChatMessage | None) -> bool:
+    """能配建议的回复：正常结束、有正文（失败 / 停止的不配，照 Multica 只认 message_kind=message）。"""
+    return (msg is not None and msg.role == "assistant" and not msg.failure_reason and bool((msg.content or "").strip())
+            and msg.content != STOPPED)
+
+
 def plain_mentions(content: str) -> str:
     """提及换成名字（起标题用，不让 mention:// 链接进标题）。"""
     return _MENTION_RE.sub(r"\1", content)
@@ -155,7 +293,7 @@ def message_views(session: Session, rows: list[tm.TeamChatMessage]) -> list[dict
     return [{
         "id": r.id, "chat_id": r.chat_id, "role": r.role, "content": r.content, "run_id": r.run_id,
         "failure_reason": r.failure_reason, "elapsed_ms": r.elapsed_ms, "created_at": r.created_at,
-        "attachments": atts.get(r.id, []),
+        "attachments": atts.get(r.id, []), "quick_actions": r.quick_actions_json or [],
     } for r in rows]
 
 
@@ -315,6 +453,9 @@ def _bind_attachments(session: Session, chat: tm.TeamChat, message: tm.TeamChatM
 class ChatService:
     def __init__(self, ctx: TeamContext) -> None:
         self.ctx = ctx
+        self._qa_lock = threading.Lock()
+        #: 正在生成追问建议的对话（同一对话同时只跑一次，照 Multica quickActionsInFlight）
+        self._qa_chats: set[str] = set()
 
     def send(self, session: Session, chat: tm.TeamChat, user_id: str, content: str,
              attachment_ids: Any = None) -> dict[str, Any]:
@@ -388,6 +529,107 @@ class ChatService:
         thread.start()
         return thread
 
+    # ---------------- 追问建议 ----------------
+
+    def quick_actions_busy(self, chat_id: str) -> bool:
+        with self._qa_lock:
+            return chat_id in self._qa_chats
+
+    def generate_quick_actions(self, message_id: str, *, refresh: bool = False) -> bool:
+        """给一条回复生成追问建议（Multica GenerateChatQuickActionsForTask）。成败都推 ``chat:quick_actions``。"""
+        with self.ctx.session() as session:
+            target = session.get(tm.TeamChatMessage, message_id)
+            chat = session.get(tm.TeamChat, target.chat_id) if target else None
+            if target is None or chat is None:
+                return False
+            employee_id = chat.employee_id
+            employee = session.get(tm.TeamEmployee, employee_id)
+            prompt = None
+            if _is_plain_reply(target) and employee is not None:
+                older = list(session.scalars(select(tm.TeamChatMessage).where(
+                    tm.TeamChatMessage.chat_id == chat.id,
+                    (tm.TeamChatMessage.created_at < target.created_at)
+                    | ((tm.TeamChatMessage.created_at == target.created_at) & (tm.TeamChatMessage.id < target.id)))
+                    .order_by(tm.TeamChatMessage.created_at.desc(), tm.TeamChatMessage.id.desc())
+                    .limit(QA_CONTEXT_MESSAGES * 2)))
+                msgs = [m for m in reversed(older) if not m.failure_reason and (m.content or "").strip()
+                        and m.content != STOPPED][-(QA_CONTEXT_MESSAGES - 1):] + [target]
+                previous: list[str] = []
+                for m in reversed(msgs):
+                    for action in m.quick_actions_json or []:
+                        label = str(action.get("label") or "").strip()
+                        if label and label.lower() not in {p.lower() for p in previous}:
+                            previous.append(label)
+                prompt = QUICK_ACTIONS_PROMPT + "\n\n" + render_quick_actions_context(msgs, previous[:QA_PREVIOUS_MAX])
+            engine = employee.engine if employee else ""
+        actions: list[dict[str, Any]] = []
+        failed = prompt is None and refresh
+        assignment = self.ctx.store.get_user_assignment(employee_id) if prompt else None
+        if prompt and assignment is None:
+            failed = refresh
+        elif prompt:
+            try:
+                result = self.ctx.node_call(str(assignment["node_id"]), "team_oneshot",
+                                            {"engine": engine, "prompt": prompt, "user_id": employee_id},
+                                            timeout=QA_TIMEOUT)
+                actions = parse_quick_actions(str((result or {}).get("text") or ""))
+            except Exception as error:  # noqa: BLE001 - 建议是锦上添花，失败只收起占位
+                log.info("chat quick actions failed for %s: %s", message_id, error)
+                failed = refresh
+        with self.ctx.session() as session:
+            target = session.get(tm.TeamChatMessage, message_id)
+            chat = session.get(tm.TeamChat, target.chat_id) if target else None
+            if target is None or chat is None:
+                return False
+            if actions:
+                target.quick_actions_json = actions
+            _publish_chat(session, chat, "chat:quick_actions", {
+                "chat_id": chat.id, "run_id": target.run_id, "message_id": target.id,
+                "quick_actions": target.quick_actions_json or [], "failed": failed})
+        return bool(actions)
+
+    def generate_quick_actions_async(self, chat_id: str, message_id: str, *, refresh: bool = False) -> bool:
+        """后台生成；同一对话已有一次在跑、或全进程并发已满就不起（并收起占位）。"""
+        with self._qa_lock:
+            admitted = chat_id not in self._qa_chats and len(self._qa_chats) < QA_MAX_CONCURRENT
+            if admitted:
+                self._qa_chats.add(chat_id)
+        if not admitted:
+            log.info("chat quick actions skipped for %s: already running or at capacity", chat_id)
+            return False
+
+        def run() -> None:
+            try:
+                self.generate_quick_actions(message_id, refresh=refresh)
+            except Exception:  # noqa: BLE001
+                log.exception("chat quick actions crashed for %s", message_id)
+            finally:
+                with self._qa_lock:
+                    self._qa_chats.discard(chat_id)
+
+        threading.Thread(target=run, name="team-chat-quick-actions", daemon=True).start()
+        return True
+
+    def regenerate_quick_actions(self, session: Session, chat: tm.TeamChat, user_id: str, message_id: str) -> str:
+        """Multica RegenerateChatQuickActions：只能刷新最后一条回复，在跑 / 正在生成时 409。"""
+        if chat.status != "active":
+            raise TeamError("chat is archived", "team_chat_archived")
+        employee = session.get(tm.TeamEmployee, chat.employee_id)
+        if employee is None or employee.archived_at:
+            raise TeamConflict("this digital employee is archived", "team_chat_employee_archived")
+        if not can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user_id):
+            raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
+        latest = session.scalars(select(tm.TeamChatMessage).where(
+            tm.TeamChatMessage.chat_id == chat.id, tm.TeamChatMessage.role == "assistant")
+            .order_by(tm.TeamChatMessage.created_at.desc(), tm.TeamChatMessage.id.desc())).first()
+        if not _is_plain_reply(latest):
+            raise TeamConflict("no assistant reply to refresh yet", "team_chat_quick_actions_no_turn")
+        if latest.id != message_id:
+            raise TeamConflict("a newer reply arrived — refresh it instead", "team_chat_quick_actions_stale")
+        if chat_runs(session, chat.id, PENDING + ACTIVE) or self.quick_actions_busy(chat.id):
+            raise TeamConflict("still working — try refreshing in a moment", "team_chat_quick_actions_busy")
+        return latest.id
+
     # ---------------- 运行结束 → 回复 ----------------
 
     def on_run_status_changed(self, session: Session, run: tm.TeamRun, prev_status: str | None, **_: Any) -> None:
@@ -440,9 +682,16 @@ class ChatService:
             view = message_views(session, [reply])[0]
             _publish_chat(session, chat, "chat:message", {"chat_id": chat.id, "message": view})
         _touch(chat)
+        # 正常回复配追问建议：占位先告诉桌面，提交后再在后台生成（生成要读到这条回复）
+        suggest = _is_plain_reply(reply) and run.status == "completed"
         _publish_chat(session, chat, "chat:done", {"chat_id": chat.id, "run_id": run.id, "status": run.status,
-                                                    "message": view, "restored": restored})
+                                                    "message": view, "restored": restored,
+                                                    "quick_actions_pending": suggest})
         _publish_chat(session, chat, "chat:session_updated")
+        if suggest:
+            chat_id, message_id = chat.id, reply.id
+            event.listen(session, "after_commit",
+                         lambda _s: self.generate_quick_actions_async(chat_id, message_id), once=True)
 
     @staticmethod
     def _elapsed_ms(run: tm.TeamRun) -> int | None:
@@ -704,6 +953,17 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             chat.last_read_at = iso()
             _publish_chat(session, chat, "chat:session_updated")
             return ok(chat_view(session, chat))
+
+    @router.post("/v1/chats/{chat_id}/quick-actions/regenerate", status_code=202)
+    def regenerate_quick_actions(chat_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                                 user: dict = Depends(current_user)) -> Any:
+        message_id = _str(body.get("message_id"), "message_id", 64, required=True)
+        with ctx.session() as session:
+            chat = own_chat(session, chat_id, user["id"])
+            target = service.regenerate_quick_actions(session, chat, user["id"], message_id)
+        if not service.generate_quick_actions_async(chat_id, target, refresh=True):
+            raise TeamConflict("still working — try refreshing in a moment", "team_chat_quick_actions_busy")
+        return ok({"message_id": target})
 
     @router.get("/v1/chats/{chat_id}/pending")
     def get_pending(chat_id: str, user: dict = Depends(current_user)) -> Any:

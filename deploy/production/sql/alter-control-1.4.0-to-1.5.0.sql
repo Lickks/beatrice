@@ -149,6 +149,7 @@ CREATE TABLE IF NOT EXISTS team_chat_messages (
 	run_id VARCHAR(64), 
 	failure_reason VARCHAR(64), 
 	elapsed_ms BIGINT, 
+	quick_actions_json JSON, 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_chat_messages_chat (chat_id, created_at)
