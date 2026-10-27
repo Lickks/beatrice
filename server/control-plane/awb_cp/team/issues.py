@@ -1316,6 +1316,24 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     return {"issues": views, "total": int(total)}
 
 
+def assignee_frequency(session: Session, space_id: str, user_id: str) -> list[dict[str, Any]]:
+    """Multica GetAssigneeFrequency：我改负责人改成谁（assignee_changed 动态）+ 我建的任务派给谁，按次数降序。
+    负责人选择器按它排序。"""
+    freq: dict[tuple[str, str], int] = defaultdict(int)
+    A, I = tm.TeamActivity, tm.TeamIssue
+    for details in session.scalars(select(A.details_json).where(
+            A.space_id == space_id, A.actor_type == ACTOR_MEMBER, A.actor_id == user_id, A.action == "assignee_changed")):
+        details = details or {}
+        if details.get("to_type") and details.get("to_id"):
+            freq[(details["to_type"], details["to_id"])] += 1
+    for a_type, a_id, n in session.execute(select(I.assignee_type, I.assignee_id, func.count()).where(
+            I.space_id == space_id, I.creator_type == ACTOR_MEMBER, I.creator_id == user_id,
+            I.assignee_id.is_not(None)).group_by(I.assignee_type, I.assignee_id)):
+        freq[(a_type, a_id)] += int(n)
+    return [{"assignee_type": t, "assignee_id": i, "frequency": n}
+            for (t, i), n in sorted(freq.items(), key=lambda kv: -kv[1])]
+
+
 def _param_list(params: Any, name: str) -> list[str]:
     raw = params.getlist(name) if hasattr(params, "getlist") else params.get(name)
     return [raw] if isinstance(raw, str) else [str(x) for x in raw or []]
@@ -1687,6 +1705,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             require_member(session, space_id, user["id"])
             scope = request.query_params.get("scope") or "assigned"
             return ok(query_issues(session, space_id, request.query_params, user_id=user["id"], scope=scope))
+
+    @router.get("/v1/spaces/{space_id}/assignee-frequency")
+    def assignee_frequency_route(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(assignee_frequency(session, space_id, user["id"]))
 
     @router.post("/v1/spaces/{space_id}/issues")
     def create_issue_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),

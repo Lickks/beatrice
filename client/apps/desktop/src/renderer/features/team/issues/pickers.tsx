@@ -418,13 +418,16 @@ export function AssigneePicker({
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
+  // 照 Multica：成员、数字员工、小队各组内按我派活给它的次数排，常用的在前（次数相同保持原顺序）
+  const byUse = <T,>(rows: T[], key: (row: T) => string) =>
+    [...rows].sort((a, b) => (catalog.frequency?.get(key(b)) ?? 0) - (catalog.frequency?.get(key(a)) ?? 0));
   const options: PickerOption[] = [];
   if (allowNone) options.push({ value: 'none', label: t('assignee.none'), icon: <CircleUser className="h-4 w-4" /> });
-  for (const m of catalog.members) {
+  for (const m of byUse(catalog.members, (x) => `member:${x.user_id}`)) {
     const name = m.display_name || m.username;
     options.push({ value: `member:${m.user_id}`, label: name, group: t('assignee.members'), icon: <ActorAvatar name={name} /> });
   }
-  for (const e of catalog.employees.filter((x) => !x.archived_at)) {
+  for (const e of byUse(catalog.employees.filter((x) => !x.archived_at), (x) => `employee:${x.id}`)) {
     options.push({
       value: `employee:${e.id}`,
       label: e.name,
@@ -434,7 +437,7 @@ export function AssigneePicker({
       hint: e.can_invoke === false ? t('assignee.noAccess') : undefined,
     });
   }
-  for (const s of squads ? catalog.squads : []) {
+  for (const s of squads ? byUse(catalog.squads, (x) => `squad:${x.id}`) : []) {
     const blocked = squadBlocked(catalog.employees, s);
     options.push({
       value: `squad:${s.id}`,

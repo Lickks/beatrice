@@ -174,3 +174,21 @@ def test_saved_views_visibility_management_events_and_pins() -> None:
     assert e.req("DELETE", f"/issue-views/{mine['id']}", e.bob).json()["result"] == {"deleted": True}
     assert e.req("GET", f"/spaces/{e.space}/pins", e.bob).json()["result"] == []
     assert e.req("GET", f"/issue-views/{mine['id']}", e.bob).status_code in (404, 405)
+
+
+def test_assignee_frequency_counts_assignments_and_created_issues() -> None:
+    """照 Multica GetAssigneeFrequency：我改负责人改成谁 + 我建的任务派给谁，按次数降序。"""
+    e = Env()
+    bot = e.employee(e.alice, access="space")
+    e.create(assignee_type="member", assignee_id=e.bob["id"])
+    issue = e.create()
+    for who in (("employee", bot), ("member", e.alice["id"]), ("employee", bot)):
+        assert e.patch(issue["id"], assignee_type=who[0], assignee_id=who[1]).status_code == 200
+    e.create(e.bob, assignee_type="member", assignee_id=e.bob["id"])  # 别人建的不算
+    r = e.req("GET", f"/spaces/{e.space}/assignee-frequency")
+    assert r.status_code == 200, r.text
+    rows = r.json()["result"]
+    # bot：两次改派 + 我建的那条现在派给它
+    assert rows[0] == {"assignee_type": "employee", "assignee_id": bot, "frequency": 3}
+    assert {(x["assignee_id"], x["frequency"]) for x in rows[1:]} == {(e.bob["id"], 1), (e.alice["id"], 1)}
+    assert e.req("GET", f"/spaces/{e.space}/assignee-frequency", e.carol).status_code == 404
