@@ -15,14 +15,20 @@
     "engine": "Engine",
     "anyEngine": "Any engine",
     "access": "Access",
-    "anyAccess": "Any access"
+    "anyAccess": "Any access",
+    "owner": "Owner",
+    "model": "Model"
   },
   "columns": {
     "employee": "Digital employee",
     "workload": "Workload",
     "owner": "Owner",
     "engine": "Engine / model",
-    "access": "Access"
+    "access": "Access",
+    "lastActive": "Last active",
+    "runs": "Runs",
+    "activity": "Activity (7d)",
+    "created": "Created"
   },
   "workload": {
     "working": "Working {{n}}",
@@ -121,7 +127,9 @@
     "skills": "Skills",
     "skillsHint": "Pick team space skills for it. You can change them later on the Skills & MCP tab.",
     "skillsEmpty": "No skills in this team space yet. You can add them on the Skills & MCP tab later.",
-    "nameTaken": "このチームスペースには「{{name}}」というデジタル社員がすでにいます。別の名前にしてください。"
+    "nameTaken": "このチームスペースには「{{name}}」というデジタル社員がすでにいます。別の名前にしてください。",
+    "startersPreview": "New chat preview",
+    "startersPreviewDefaults": "These are the built-in defaults. Add a starter above to replace the whole set."
   },
   "tabs": {
     "overview": "Overview",
@@ -131,7 +139,8 @@
     "ssh": "SSH hosts",
     "settings": "Settings",
     "runs": "Runs",
-    "history": "Change history"
+    "history": "Change history",
+    "work": "Work"
   },
   "detail": {
     "back": "Back to digital employees",
@@ -298,5 +307,43 @@
     "warningHint": "Over 80% used. Once it runs out, new runs wait until the quota resets.",
     "exhausted": "Used up, resets at {{time}}",
     "exhaustedSoon": "Used up, resets soon"
+  },
+  "work": {
+    "assigned": "Assigned",
+    "assignedHint": "Issues assigned to this digital employee",
+    "created": "Created",
+    "createdHint": "Issues this digital employee created",
+    "empty": {
+      "assigned": "No assigned issues",
+      "created": "No created issues"
+    }
+  },
+  "lastActive": {
+    "today": "Today",
+    "daysAgo_one": "{{count}} day ago",
+    "daysAgo_other": "{{count}} days ago",
+    "none": "No activity in 30 days"
+  },
+  "display": {
+    "label": "Display",
+    "sortBy": "Sort by",
+    "asc": "Ascending",
+    "desc": "Descending",
+    "columns": "Columns"
+  },
+  "sort": {
+    "lastActive": "Last active",
+    "name": "Name",
+    "runs": "Runs",
+    "created": "Created"
+  },
+  "batch": {
+    "label": "Bulk actions",
+    "selected": "{{count}} selected",
+    "clear": "Clear selection",
+    "selectAll": "Select all",
+    "select": "Select {{name}}",
+    "archiveTitle": "Archive {{count}} digital employees?",
+    "partial": "{{ok}} succeeded, {{failed}} failed: {{reason}}"
   }
 }

@@ -19,6 +19,8 @@ export interface UsageTotals {
   cache_read_tokens: number;
   cache_creation_tokens: number;
   total_seconds: number;
+  /** 真跑过（开始、结束都有）的运行数，平均耗时 = total_seconds / duration_count */
+  duration_count: number;
   /** 已结束的运行数 */
   run_count: number;
   failed_count: number;
@@ -128,7 +130,7 @@ export function fmtDuration(t: TFunction, seconds: number): string {
 export function sumTotals(rows: UsageTotals[]): UsageTotals {
   const out: UsageTotals = {
     cost_usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
-    total_seconds: 0, run_count: 0, failed_count: 0, cancelled_count: 0, issue_count: 0,
+    total_seconds: 0, duration_count: 0, run_count: 0, failed_count: 0, cancelled_count: 0, issue_count: 0,
   };
   for (const r of rows) {
     for (const k of Object.keys(out) as (keyof UsageTotals)[]) out[k] += r[k];

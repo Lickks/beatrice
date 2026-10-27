@@ -397,4 +397,26 @@ describe('EmployeeUsageCard', () => {
       expect(document.querySelector('[data-testid="employee-quota"] [data-quota-state]')?.textContent).toBe('quota.unknown'),
     );
   });
+
+  it('shows success rate (stopped runs excluded) and average duration over runs that actually ran (Multica 近 30 天)', async () => {
+    // 5 次：3 成功、1 失败、1 已停止 → 3 / (3 + 1) = 75%；真跑过的 4 次共 240 秒 → 平均 60 秒
+    api.get.mockResolvedValue({
+      employee_id: 'e1', days: 30, daily: [],
+      totals: totals({ run_count: 5, failed_count: 1, cancelled_count: 1, total_seconds: 240, duration_count: 4 }),
+    });
+    render(<EmployeeUsageCard employeeId="e1" />);
+    const rate = (await screen.findByText('employee.successRate')).parentElement as HTMLElement;
+    expect(rate.textContent).toContain('75%');
+    expect(rate.getAttribute('title')).toBe('employee.successHint');
+    expect((screen.getByText('employee.avgDuration').parentElement as HTMLElement).textContent).not.toContain('—');
+  });
+
+  it('has no success rate when nothing completed or failed, and no average when nothing ran', async () => {
+    api.get.mockResolvedValue({ employee_id: 'e1', days: 30, daily: [], totals: totals({ run_count: 1, cancelled_count: 1, duration_count: 0 }) });
+    render(<EmployeeUsageCard employeeId="e1" />);
+    const rate = (await screen.findByText('employee.successRate')).parentElement as HTMLElement;
+    expect(rate.textContent).toContain('—');
+    expect(rate.getAttribute('title')).toBe('employee.successUnavailable');
+    expect((screen.getByText('employee.avgDuration').parentElement as HTMLElement).textContent).toContain('—');
+  });
 });

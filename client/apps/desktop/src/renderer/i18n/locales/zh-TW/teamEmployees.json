@@ -15,14 +15,20 @@
     "engine": "引擎",
     "anyEngine": "全部引擎",
     "access": "誰能用",
-    "anyAccess": "全部使用權限"
+    "anyAccess": "全部使用權限",
+    "owner": "所有者",
+    "model": "模型"
   },
   "columns": {
     "employee": "數字員工",
     "workload": "工作負載",
     "owner": "所有者",
     "engine": "引擎 / 模型",
-    "access": "誰能用"
+    "access": "誰能用",
+    "lastActive": "最近活躍",
+    "runs": "執行次數",
+    "activity": "活動（7 天）",
+    "created": "建立時間"
   },
   "workload": {
     "working": "工作中 {{n}}",
@@ -121,7 +127,9 @@
     "skills": "Skills",
     "skillsHint": "從團隊空間裡挑它要用的 Skill，建好後也能在「Skill 與 MCP」頁籤裡改。",
     "skillsEmpty": "團隊空間裡還沒有 Skill，建好後可以在「Skill 與 MCP」頁籤新增。",
-    "nameTaken": "這個團隊空間裡已經有叫「{{name}}」的數位員工了，換個名字吧。"
+    "nameTaken": "這個團隊空間裡已經有叫「{{name}}」的數位員工了，換個名字吧。",
+    "startersPreview": "新對話預覽",
+    "startersPreviewDefaults": "以上是內建的預設建議。在上方新增一條建議，就會整組換成你寫的。"
   },
   "tabs": {
     "overview": "概覽",
@@ -131,7 +139,8 @@
     "ssh": "SSH 主機",
     "settings": "設置",
     "runs": "執行",
-    "history": "改動記錄"
+    "history": "改動記錄",
+    "work": "工作"
   },
   "detail": {
     "back": "返回數字員工",
@@ -298,5 +307,42 @@
     "warningHint": "已用超過 80%。用完後，新的執行要等額度恢復才能開始。",
     "exhausted": "已用完，{{time}} 恢復",
     "exhaustedSoon": "已用完，稍後恢復"
+  },
+  "work": {
+    "assigned": "已分配",
+    "assignedHint": "分配給這名數字員工的任務",
+    "created": "已建立",
+    "createdHint": "這名數字員工建立的任務",
+    "empty": {
+      "assigned": "沒有已分配的任務",
+      "created": "沒有已建立的任務"
+    }
+  },
+  "lastActive": {
+    "today": "今天",
+    "daysAgo_other": "{{count}} 天前",
+    "none": "30 天內無活動"
+  },
+  "display": {
+    "label": "顯示",
+    "sortBy": "排序",
+    "asc": "升序",
+    "desc": "降序",
+    "columns": "欄"
+  },
+  "sort": {
+    "lastActive": "最近活躍",
+    "name": "名稱",
+    "runs": "執行次數",
+    "created": "建立時間"
+  },
+  "batch": {
+    "label": "批次操作",
+    "selected": "已選 {{count}} 項",
+    "clear": "清除選擇",
+    "selectAll": "全選",
+    "select": "選擇 {{name}}",
+    "archiveTitle": "歸檔 {{count}} 名數字員工？",
+    "partial": "成功 {{ok}} 個，失敗 {{failed}} 個：{{reason}}"
   }
 }

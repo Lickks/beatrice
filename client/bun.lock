@@ -124,6 +124,7 @@
         "node-machine-id": "^1.1.12",
         "node-pty": "^1.0.0",
         "pdfjs-dist": "^5.7.284",
+        "pinyin-pro": "3.26.0",
         "pptxgenjs": "^4.0.1",
         "qrcode": "^1.5.4",
         "react": "^19.0.0",
@@ -3242,6 +3243,8 @@
     "picomatch": ["picomatch@4.0.7", "http://10.0.9.226:4873/picomatch/-/picomatch-4.0.7.tgz", {}, "sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA=="],
 
     "pify": ["pify@2.3.0", "http://10.0.9.226:4873/pify/-/pify-2.3.0.tgz", {}, "sha512-udgsAY+fTnvv7kI7aaxbqwWNb0AHiB0qBO89PZKPkoTmGOgdbrHDKD+0B2X4uTfJ/FT1R09r9gTsjUjNJotuog=="],
+
+    "pinyin-pro": ["pinyin-pro@3.26.0", "http://10.0.9.226:4873/pinyin-pro/-/pinyin-pro-3.26.0.tgz", {}, "sha512-HcBZZb0pvm0/JkPhZHWA5Hqp2cWHXrrW/WrV+OtaYYM+kf35ffvZppIUuGmyuQ7gDr1JDJKMkbEE+GN0wfMoGg=="],
 
     "pirates": ["pirates@4.0.7", "http://10.0.9.226:4873/pirates/-/pirates-4.0.7.tgz", {}, "sha512-TfySrs/5nm8fQJDcBDuUng3VOUKsd7S+zqvbOTiGXHfxX4wK31ard+hoNuvkicM/2YFzlpDgABOevKSsB4G/FA=="],
 
