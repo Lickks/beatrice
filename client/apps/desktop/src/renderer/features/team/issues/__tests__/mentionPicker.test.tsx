@@ -76,6 +76,9 @@ describe('mentionOptions', () => {
     expect(matchesMention('张三', 'zhangs')).toBe(true);
     expect(matchesMention('张三', '张')).toBe(true);
     expect(matchesMention('张三', 'ls')).toBe(false);
+    // 验收用例 D-1260 的名字：英文前缀 + 汉字，前缀照打、汉字用拼音
+    expect(matchesMention('acc-proj-ab12cd张三', 'acc-proj-ab12cdzs')).toBe(true);
+    expect(matchesMention('acc-proj-ab12cd张三', 'acc-proj-ab12cdzhangs')).toBe(true);
   });
 
   it('demotes cancelled issues unless the query hits the identifier or title exactly', () => {
