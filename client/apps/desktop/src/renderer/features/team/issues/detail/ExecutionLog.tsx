@@ -57,27 +57,41 @@ export { isActiveRun, latestFailedRun };
 
 export { useFailure };
 
+/** 停止 / 重试这类一次性动作：点下去路径就锁住（照 Multica retrying / isSuccess，成功后也不放开，免得新运行出现前又点一次），
+ *  失败才放开并 toast；`failures` 每失败一次加一，给要在失败时复位自己状态的调用方（停止中的转圈）用。 */
 export function useRunAction(onChanged: () => void) {
-  const [error, setError] = useState<string | null>(null);
+  const { t } = useTranslation('teamRuns');
+  const sent = useRef(new Set<string>());
+  const [, rerender] = useState(0);
+  const [failures, setFailures] = useState(0);
   const call = async (path: string) => {
+    if (sent.current.has(path)) return false;
+    sent.current.add(path);
+    rerender((n) => n + 1);
     try {
       await teamApi.post(path);
-      setError(null);
       onChanged();
       return true;
     } catch (e) {
-      setError(decodeTeamError(e).message);
+      sent.current.delete(path);
+      rerender((n) => n + 1);
+      setFailures((n) => n + 1);
+      const err = decodeTeamError(e);
+      toast.error(err.code === 'unknown' ? t(path.endsWith('/retry') ? 'retryFailed' : 'stopFailed') : err.message);
       return false;
     }
   };
-  return { error, call };
+  const pending = (path: string) => sent.current.has(path);
+  return { failures, call, pending };
 }
+
+export const retryPath = (run: { id: string }) => `/team/v1/runs/${run.id}/retry`;
 
 /** 停止（任何成员都能按，先二次确认）和重试：执行日志的行、评论里的运行块共用 */
 export function useRunActions(onChanged: () => void) {
   const { t } = useTranslation('teamRuns');
   const dialog = useOptionalConfirmDialog();
-  const { error, call } = useRunAction(onChanged);
+  const { failures, call, pending } = useRunAction(onChanged);
   const stop = async (run: TeamRun) => {
     const ok = dialog
       ? await dialog.confirm({
@@ -90,8 +104,8 @@ export function useRunActions(onChanged: () => void) {
     if (ok) void call(`/team/v1/runs/${run.id}/cancel`);
     return ok;
   };
-  const retry = (run: TeamRun) => void call(`/team/v1/runs/${run.id}/retry`);
-  return { error, stop, retry };
+  const retry = (run: TeamRun) => void call(retryPath(run));
+  return { failures, stop, retry, retrying: (run: TeamRun) => pending(retryPath(run)) };
 }
 
 /** 运行耗时（还在跑的算到现在；没开始的不算） */
@@ -174,8 +188,15 @@ function RunRow({
               </button>
             )}
             {retryable && (
-              <button type="button" aria-label={t('retry')} title={t('retry')} className={ICON_BUTTON} onClick={() => actions.retry(run)}>
-                <RotateCcw className="h-3.5 w-3.5" />
+              <button
+                type="button"
+                aria-label={t('retry')}
+                title={t('retry')}
+                className={cn(ICON_BUTTON, 'disabled:opacity-60')}
+                disabled={actions.retrying(run)}
+                onClick={() => actions.retry(run)}
+              >
+                {actions.retrying(run) ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <RotateCcw className="h-3.5 w-3.5" />}
               </button>
             )}
           </span>
@@ -186,7 +207,6 @@ function RunRow({
         {failed && <span className="text-[var(--error-fg)]">{failed.label} · </span>}
         {detail.join(' · ')}
       </div>
-      {actions.error && <div className="pl-6 text-xs text-[var(--error-fg)]">{actions.error}</div>}
     </div>
   );
 }
@@ -304,7 +324,7 @@ export function FailedRunBanner({ runs, onChanged }: { runs: TeamRun[]; onChange
   const { t } = useTranslation('teamRuns');
   const failure = useFailure();
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
-  const { error, call } = useRunAction(onChanged);
+  const { call, pending } = useRunAction(onChanged);
   const run = latestFailedRun(runs);
   if (!run) return null;
   const f = failure(run.failure_reason, run.error);
@@ -318,19 +338,15 @@ export function FailedRunBanner({ runs, onChanged }: { runs: TeamRun[]; onChange
         runId={run.id}
         employee={{ id: run.employee_id, name: run.employee_name }}
         message={t('failedBanner', { name: run.employee_name, reason: f.label })}
-        description={
-          <>
-            {f.hint}
-            {error && <span className="ml-2 text-[var(--error-fg)]">{error}</span>}
-          </>
-        }
+        description={f.hint}
         extraActions={
           <Button size="sm" compact tone="quiet" onClick={() => setTranscript(run)}>
             <ScrollText size={12} />
             {t('transcript')}
           </Button>
         }
-        onRetry={() => void call(`/team/v1/runs/${run.id}/retry`)}
+        retrying={pending(retryPath(run))}
+        onRetry={() => void call(retryPath(run))}
       />
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onChanged} />
     </>
@@ -345,7 +361,7 @@ export function LatestRunChip({ runs, onChanged }: { runs: TeamRun[]; onChanged:
   const { t } = useTranslation('teamRuns');
   const { t: tc } = useTranslation();
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
-  const { error, call } = useRunAction(onChanged);
+  const { call, pending } = useRunAction(onChanged);
   const run = runs.filter(isActiveRun).sort(newestFirstOrder)[0] ?? [...runs].sort(newestFirstOrder)[0];
   if (!run) return null;
   const failed = run.status === 'failed';
@@ -359,7 +375,6 @@ export function LatestRunChip({ runs, onChanged }: { runs: TeamRun[]; onChanged:
           : 'border-[var(--border-default)] text-[var(--text-secondary)]',
       )}
       data-latest-run={run.status}
-      title={error ?? undefined}
     >
       <button
         type="button"
@@ -382,8 +397,9 @@ export function LatestRunChip({ runs, onChanged }: { runs: TeamRun[]; onChanged:
       {failed && (
         <button
           type="button"
-          className="flex shrink-0 items-center gap-0.5 rounded-full px-1 hover:underline"
-          onClick={() => void call(`/team/v1/runs/${run.id}/retry`)}
+          className="flex shrink-0 items-center gap-0.5 rounded-full px-1 hover:underline disabled:no-underline disabled:opacity-60"
+          disabled={pending(retryPath(run))}
+          onClick={() => void call(retryPath(run))}
         >
           · {t('retry')}
         </button>
@@ -653,7 +669,7 @@ export function RunTranscriptDialog({
   const [messages, setMessages] = useState<TeamRunMessage[]>([]);
   const [newestFirst, setNewestFirst] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
-  const { error: retryError, call } = useRunAction(() => onChanged?.());
+  const { call, pending } = useRunAction(() => onChanged?.());
   const listRef = useRef<HTMLUListElement>(null);
   const runId = run?.id;
   /** 每次打开换一个前缀：思考块、工具行的展开状态不跨打开保留，一律从折叠开始 */
@@ -814,11 +830,12 @@ export function RunTranscriptDialog({
                   size="sm"
                   compact
                   tone="quiet"
+                  disabled={pending(retryPath(view))}
                   onClick={async () => {
-                    if (await call(`/team/v1/runs/${view.id}/retry`)) onClose();
+                    if (await call(retryPath(view))) onClose();
                   }}
                 >
-                  <RotateCcw size={12} />
+                  {pending(retryPath(view)) ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RotateCcw size={12} />}
                   {t('retry')}
                 </Button>
               }
@@ -828,7 +845,6 @@ export function RunTranscriptDialog({
                   {view.error}
                 </pre>
               )}
-              {retryError && <div className="mt-1 text-xs text-[var(--error-fg)]">{retryError}</div>}
             </ErrorNotice>
           )}
           <ul ref={listRef} className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto empty:hidden" aria-label={t('transcript')}>

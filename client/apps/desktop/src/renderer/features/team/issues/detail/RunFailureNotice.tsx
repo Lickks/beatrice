@@ -4,7 +4,7 @@
  * 额度不足、模型不可用、凭证被拒这类重试也没用的错误，主按钮按权限给：能改这个员工的人「换模型分组」（打开员工设置），
  * 不能改的「复制给管理员」（员工名、原因码、运行 id、request id）；「重试」降成次要文字按钮。其余错误照常是「重试」。
  */
-import { Copy, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { Copy, Loader2, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -66,10 +66,12 @@ type Props = Omit<ComponentPropsWithoutRef<'div'>, 'children'> & {
   description?: ReactNode;
   /** 主按钮之后、重试之前的按钮（任务页的「查看记录」） */
   extraActions?: ReactNode;
+  /** 重试已发出、还没结果：按钮禁用并转圈 */
+  retrying?: boolean;
   onRetry?: () => void;
 };
 
-export function RunFailureNotice({ reason, raw, runId, employee, canManage, message, description, extraActions, onRetry, ...rest }: Props) {
+export function RunFailureNotice({ reason, raw, runId, employee, canManage, message, description, extraActions, retrying, onRetry, ...rest }: Props) {
   const { t } = useTranslation('teamRuns');
   const f = useFailure()(reason, raw);
   const key = reason ?? 'agent_error.unknown';
@@ -133,12 +135,12 @@ export function RunFailureNotice({ reason, raw, runId, employee, canManage, mess
           {onRetry &&
             (needsSettings ? (
               // 重试多半还是同样失败：降成次要文字按钮
-              <button type="button" className="px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline" onClick={onRetry}>
+              <button type="button" className="px-1 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:underline disabled:no-underline disabled:opacity-60" disabled={retrying} onClick={onRetry}>
                 {t('retry')}
               </button>
             ) : (
-              <Button size="sm" compact tone="quiet" onClick={onRetry}>
-                <RotateCcw size={12} />
+              <Button size="sm" compact tone="quiet" disabled={retrying} onClick={onRetry}>
+                {retrying ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RotateCcw size={12} />}
                 {t('retry')}
               </Button>
             ))}

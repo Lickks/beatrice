@@ -5,6 +5,8 @@
   "stopTitle": "停止这次运行？",
   "stopDescription": "{{name}} 会立即停下，团队空间里所有人都能看到是谁停止的。",
   "retry": "重试",
+  "retryFailed": "重试运行失败",
+  "stopFailed": "取消运行失败",
   "transcript": "查看记录",
   "transcriptTitle": "{{name}} · 执行记录",
   "newestFirst": "最新在前",

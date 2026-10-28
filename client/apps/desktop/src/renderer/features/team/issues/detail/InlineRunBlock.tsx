@@ -94,8 +94,8 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
     if (m?.run_id === run.id) setMessages((cur) => mergeMessages(cur, [m]));
   });
   useEffect(() => {
-    if (actions.error) setStopping(false);
-  }, [actions.error]);
+    if (actions.failures) setStopping(false);
+  }, [actions.failures]);
 
   const items = useMemo(() => buildTranscript(messages, run, t), [messages, run, t]);
   const failed = run.status === 'failed' ? failure(run.failure_reason, run.error) : null;
@@ -157,13 +157,12 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
           </button>
         )}
         {run.status === 'failed' && (
-          <button type="button" className={iconButton} onClick={() => actions.retry(run)}>
-            <RotateCcw className="h-3.5 w-3.5" />
+          <button type="button" className={iconButton} disabled={actions.retrying(run)} onClick={() => actions.retry(run)}>
+            {actions.retrying(run) ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <RotateCcw className="h-3.5 w-3.5" />}
             {t('retry')}
           </button>
         )}
       </div>
-      {actions.error && <div className="text-xs text-[var(--error-fg)]">{actions.error}</div>}
       <button
         type="button"
         className="mt-0.5 flex items-center gap-1 py-0.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"

@@ -110,6 +110,20 @@ describe('Timeline inline run block', () => {
     fireEvent.click(screen.getByRole('button', { name: 'retry' }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/team/v1/runs/rf/retry'));
   });
+
+  it('locks the retry button as soon as it is clicked and releases it only if the call fails', async () => {
+    let fail!: (e: Error) => void;
+    post.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    const runs = [makeRun({ id: 'rf', status: 'failed', trigger_comment_id: 'root', failure_reason: 'agent_error', error: 'boom' })];
+    render(<Timeline issue={ISSUE} entries={entries} runs={runs} supplements={{}} onChanged={() => {}} />);
+    const button = screen.getByRole('button', { name: 'retry' }) as HTMLButtonElement;
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(button.disabled).toBe(true));
+    expect(post).toHaveBeenCalledTimes(1);
+    await act(async () => fail(new Error('boom')));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'retry' }) as HTMLButtonElement).disabled).toBe(false));
+  });
 });
 
 describe('InlineRunBlock', () => {

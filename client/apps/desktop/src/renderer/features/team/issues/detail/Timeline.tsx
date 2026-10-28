@@ -19,6 +19,7 @@ import {
   ChevronRight,
   MessageSquareReply,
   MoreHorizontal,
+  Loader2,
   RotateCcw,
   SmilePlus,
   Star,
@@ -54,6 +55,7 @@ import type { ActivityEntry, TeamComment, TeamIssue, TeamRun, TeamSupplement, Ti
 import { CommentComposer } from './CommentComposer';
 import { useCommentFocus } from './commentFocus';
 import { useFindHit } from './IssueFind';
+import { retryPath, useRunAction } from './ExecutionLog';
 import { InlineRunBlock, inlineRunsOf } from './InlineRunBlock';
 import { EmojiPicker, Reactions } from './Reactions';
 
@@ -491,6 +493,7 @@ function CommentCard({
   const timeLabel = useTimeLabel();
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const runAction = useRunAction(onChanged);
   // 时间线里 `type` 是条目种类（comment），评论自己的类型在 comment_type
   const kind = (comment as Partial<CommentEntry>).comment_type ?? comment.type;
   const long = kind !== 'system' && isLongComment(comment.content);
@@ -702,10 +705,11 @@ function CommentCard({
                   {comment.source_run_id && (
                     <button
                       type="button"
-                      className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                      onClick={() => void act(() => teamApi.post(`/team/v1/runs/${comment.source_run_id}/retry`))}
+                      className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-60"
+                      disabled={runAction.pending(retryPath({ id: comment.source_run_id }))}
+                      onClick={() => void runAction.call(retryPath({ id: comment.source_run_id! }))}
                     >
-                      <RotateCcw className="h-3 w-3" />
+                      {runAction.pending(retryPath({ id: comment.source_run_id })) ? <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" /> : <RotateCcw className="h-3 w-3" />}
                       {t('comment.retryRun')}
                     </button>
                   )}

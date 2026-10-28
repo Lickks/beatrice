@@ -290,3 +290,20 @@ def test_rerun_issue_uses_current_assignee_fresh_session_and_replaces_pending() 
         s.get(tm.TeamIssue, "tis").assignee_type = None
         s.get(tm.TeamIssue, "tis").assignee_id = None
     assert h.client.post(path, headers=x.alice["headers"]).json()["code"] == "team_rerun_no_employee"
+
+
+def test_retry_same_run_twice_returns_the_first_retry_until_it_finishes() -> None:
+    """重试按钮连点 / 两个人同时点：同一条运行已经有一条没结束的重试，再点只返回它，不起第二个新运行。"""
+    h = TeamHarness()
+    x = setup(h)
+    first = enqueue(h, x)["run_id"]
+    h.client.post(f"/team/v1/runs/{first}/cancel", headers=x.alice["headers"])
+    path = f"/team/v1/runs/{first}/retry"
+    one = h.client.post(path, headers=x.alice["headers"]).json()["result"]
+    two = h.client.post(path, headers=x.bob["headers"]).json()["result"]
+    assert one["status"] == "queued" and two["run_id"] == one["run_id"] and two["reason"] == "already_retried"
+    with h.ctx.session() as s:
+        assert s.query(tm.TeamRun).filter(tm.TeamRun.rerun_of_run_id == first).count() == 1
+        s.get(tm.TeamRun, one["run_id"]).status = "failed"  # 这次重试也失败了：可以再重试一次
+    three = h.client.post(path, headers=x.alice["headers"]).json()["result"]
+    assert three["run_id"] != one["run_id"] and three["status"] == "queued"

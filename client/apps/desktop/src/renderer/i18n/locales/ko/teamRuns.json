@@ -5,6 +5,8 @@
   "stopTitle": "Stop this run?",
   "stopDescription": "{{name}} stops right away. Everyone in the team space can see who stopped it.",
   "retry": "Retry",
+  "retryFailed": "실행 재시도에 실패했습니다",
+  "stopFailed": "실행 취소에 실패했습니다",
   "transcript": "View log",
   "transcriptTitle": "{{name}} · run log",
   "newestFirst": "Newest first",

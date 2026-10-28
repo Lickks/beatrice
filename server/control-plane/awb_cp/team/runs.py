@@ -1266,6 +1266,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             employee = session.get(tm.TeamEmployee, run.employee_id)
             if employee is None or not can_invoke_employee(session, employee, actor_type=ACTOR_MEMBER, actor_id=user["id"]):
                 raise TeamForbidden("you cannot invoke this digital employee", "invocation_not_allowed")
+            # 同一条失败运行已经重试出一条没结束的：连点 / 两个人同时点都只认第一条，不再起第二个新运行
+            pending = session.scalars(select(tm.TeamRun).where(
+                tm.TeamRun.rerun_of_run_id == run.id, tm.TeamRun.status.in_(PENDING + ACTIVE),
+            ).order_by(tm.TeamRun.created_at)).first()
+            if pending is not None:
+                return ok({"status": "coalesced", "run_id": pending.id, "reason": "already_retried"})
             result = service.enqueue(
                 session, employee_id=run.employee_id, trigger_source="rerun", kind=run.kind, issue_id=run.issue_id,
                 chat_id=run.chat_id, trigger_comment_id=run.trigger_comment_id, handoff_note=run.handoff_note,
