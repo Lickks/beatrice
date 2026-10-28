@@ -273,7 +273,7 @@ describe('CodeSettings', () => {
     space.role = 'member';
     routeGet([]);
     render(<CodeSettings />);
-    await screen.findByText('code.readOnly');
+    await screen.findByText('code.hostingTitle');
     expect(screen.queryByRole('button', { name: 'code.connect' })).toBeNull();
   });
 

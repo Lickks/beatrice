@@ -151,7 +151,7 @@ export function EmployeeHoverCard({
   );
 }
 
-const ROLE_ICON: Record<Role, LucideIcon> = { owner: Crown, admin: Shield, member: User };
+export const ROLE_ICON: Record<Role, LucideIcon> = { owner: Crown, admin: Shield, member: User };
 
 /** 角色徽标：图标 + 名称（照 Multica members-tab 的 role badge） */
 export function RoleBadge({ role, className }: { role: Role; className?: string }) {

@@ -264,10 +264,7 @@ export function PropertiesSettings() {
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="-mt-2 text-13 text-[var(--text-secondary)]">
-        {t('properties.intro')}
-        {!canManage && space && ` ${t('properties.adminHint')}`}
-      </p>
+      <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('properties.intro')}</p>
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-0 flex-1">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />

@@ -5,7 +5,8 @@
     "range": "Time range",
     "project": "Project",
     "allProjects": "All projects",
-    "clearProject": "프로젝트 필터 지우기"
+    "clearProject": "프로젝트 필터 지우기",
+    "timezoneUpdated": "{{tz}} · {{time}} 업데이트"
   },
   "tabs": {
     "usage": "개요",

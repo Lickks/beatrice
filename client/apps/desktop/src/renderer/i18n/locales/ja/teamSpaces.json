@@ -46,7 +46,6 @@
   },
   "general": {
     "title": "General",
-    "readOnly": "Only owners and admins can change these settings.",
     "icon": "Icon",
     "iconHint": "アイコンをクリックして絵文字を選ぶか 1～2 文字を入力します。未設定なら名前の頭文字。左上のスペース切り替えに表示されます。",
     "name": "Name",
@@ -95,7 +94,6 @@
   },
   "members": {
     "title": "Members ({{count}})",
-    "readOnly": "Only owners and admins can manage members.",
     "addTitle": "Add member",
     "searchPlaceholder": "Search Beatrice users by name",
     "noCandidates": "No matching users who are not yet members.",
@@ -114,7 +112,13 @@
     "colJoined": "Joined",
     "roleLabel": "Role",
     "filterPlaceholder": "名前でメンバーを検索",
-    "noMatches": "一致するメンバーはいません。"
+    "noMatches": "一致するメンバーはいません。",
+    "changeRole": "ロールを変更",
+    "roleDesc": {
+      "owner": "フルアクセス、すべての設定を管理",
+      "admin": "メンバーと設定を管理",
+      "member": "Issue を作成して対応"
+    }
   },
   "labels": {
     "intro": "Labels categorize issues and skills. The two lists are managed separately; deleting a label removes it from everything that uses it.",

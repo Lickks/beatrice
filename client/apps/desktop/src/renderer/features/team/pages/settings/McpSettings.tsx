@@ -74,7 +74,6 @@ export function McpSettings() {
   return (
     <div className="flex flex-col gap-4">
       <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('mcp.library.intro')}</p>
-      {space && !canManage && <p className="text-13 text-muted-foreground">{t('mcp.library.readOnly')}</p>}
       <div className="flex items-start justify-between gap-3">
         <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">{t('mcp.library.writeOnly')}</p>
         {canManage && (

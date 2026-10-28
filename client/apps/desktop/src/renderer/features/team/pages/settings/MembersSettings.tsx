@@ -4,7 +4,7 @@
  * 改角色、移除；涉及 owner 的操作只有 owner 能做，自己那行不给菜单。
  * 没有邮件邀请：Beatrice 的用户都由管理员建好。
  */
-import { MoreHorizontal, Search } from 'lucide-react';
+import { Check, MoreHorizontal, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -19,6 +19,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -28,7 +29,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
 import { ActorAvatar } from '../../inbox/ActorAvatar';
-import { RoleBadge } from '../../members/MemberBits';
+import { ROLE_ICON, RoleBadge } from '../../members/MemberBits';
 import { useTeamSpaceId } from '../../nav';
 import { spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace, type SpaceMember, type SpaceRole } from '../../spaces/useSpace';
@@ -79,7 +80,7 @@ function AddMember({ spaceId, onAdded }: { spaceId: string; onAdded: () => void 
   };
 
   return (
-    <section className={cn(SETTINGS_CARD_CLASS, 'gap-3 p-4')} aria-label={t('members.addTitle')}>
+    <section data-settings-anchor="add" className={cn(SETTINGS_CARD_CLASS, 'gap-3 p-4')} aria-label={t('members.addTitle')}>
       <h3 className={SETTINGS_ROW_LABEL_CLASS}>{t('members.addTitle')}</h3>
       {/* 照 Multica 常驻邀请卡片：一行「搜索 + 角色 + 候选」；Beatrice 没有邮件邀请，候选直接列出来逐个添加 */}
       <div className="flex flex-wrap items-center gap-2">
@@ -94,8 +95,8 @@ function AddMember({ spaceId, onAdded }: { spaceId: string; onAdded: () => void 
           value={role}
           onValueChange={setRole}
           options={[
-            { value: 'member', label: t('roles.member') },
-            { value: 'admin', label: t('roles.admin') },
+            { value: 'member', label: t('roles.member'), icon: <ROLE_ICON.member size={14} strokeWidth={1.8} aria-hidden />, description: t('members.roleDesc.member') },
+            { value: 'admin', label: t('roles.admin'), icon: <ROLE_ICON.admin size={14} strokeWidth={1.8} aria-hidden />, description: t('members.roleDesc.admin') },
           ]}
         />
       </div>
@@ -134,7 +135,7 @@ function MemberRow({
   const { t, i18n } = useTranslation('teamSpaces');
   // members-roles：涉及 owner 的提升、降级、移除只有 owner；自己的角色不在这里改（离开在「通用」）
   const editable = canManage && !isSelf && (member.role !== 'owner' || isOwner);
-  const roles = ROLES.filter((r) => r !== member.role && (r !== 'owner' || isOwner));
+  const roles = ROLES.filter((r) => r === member.role || r !== 'owner' || isOwner);
   return (
     <tr className="border-b border-[var(--settings-theme-card-border)] last:border-0">
       <td className="py-2.5 pl-4 pr-2">
@@ -161,12 +162,24 @@ function MemberRow({
                 <MoreHorizontal size={14} />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {roles.map((r) => (
-                <DropdownMenuItem key={r} onSelect={() => onChange(member, r)}>
-                  {t('members.setRole', { role: t(`roles.${r}`) })}
-                </DropdownMenuItem>
-              ))}
+            <DropdownMenuContent align="end" className="w-64">
+              <DropdownMenuLabel>{t('members.changeRole')}</DropdownMenuLabel>
+              {roles.map((r) => {
+                const Icon = ROLE_ICON[r];
+                const current = r === member.role;
+                return (
+                  // 名字沿用「设为X」，当前角色只写角色名且点了不动作
+                  <DropdownMenuItem key={r} className="items-start gap-2" aria-label={current ? t(`roles.${r}`) : t('members.setRole', { role: t(`roles.${r}`) })}
+                    onSelect={() => !current && onChange(member, r)}>
+                    <Icon size={14} strokeWidth={1.8} aria-hidden className="mt-0.5 shrink-0" />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span>{t(`roles.${r}`)}</span>
+                      <span className="text-12 font-normal text-[var(--text-tertiary)]">{t(`members.roleDesc.${r}`)}</span>
+                    </span>
+                    {current && <Check size={14} aria-hidden className="mt-0.5 shrink-0" />}
+                  </DropdownMenuItem>
+                );
+              })}
               <DropdownMenuSeparator />
               <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => onChange(member, null)}>
                 {t('members.remove')}
@@ -220,7 +233,6 @@ export function MembersSettings() {
 
   return (
     <div className="flex flex-col gap-6">
-      {!canManage && <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('members.readOnly')}</p>}
       {canManage && <AddMember spaceId={spaceId} onAdded={refresh} />}
       <section className="flex flex-col gap-3" aria-label={t('members.title', { count: members.length })}>
         <div className="flex flex-wrap items-center justify-between gap-3">

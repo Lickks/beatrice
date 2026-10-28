@@ -5,7 +5,8 @@
     "range": "時間範圍",
     "project": "項目",
     "allProjects": "全部項目",
-    "clearProject": "清除專案篩選，看全部專案"
+    "clearProject": "清除專案篩選，看全部專案",
+    "timezoneUpdated": "{{tz}} · 更新於 {{time}}"
   },
   "tabs": {
     "usage": "概覽",

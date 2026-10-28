@@ -51,7 +51,18 @@
     },
     "resizeAside": "드래그해 사이드 패널 너비 조절, 더블클릭으로 초기화",
     "comments": "Comments",
-    "preferences": "환경설정"
+    "preferences": "환경설정",
+    "search": "설정 검색",
+    "searchClear": "검색 지우기",
+    "searchEmpty": "일치하는 설정이 없습니다",
+    "searchResults": "결과 {{count}}개",
+    "adminOnly": "소유자와 관리자만 변경할 수 있습니다",
+    "readOnly": {
+      "title": "보기 전용",
+      "description": "소유자와 관리자만 이 설정을 변경할 수 있습니다.",
+      "contact": "소유자와 관리자만 이 설정을 변경할 수 있습니다. 변경이 필요하면 {{names}}에게 문의하세요.",
+      "separator": ", "
+    }
   },
   "search": {
     "trigger": "Search",

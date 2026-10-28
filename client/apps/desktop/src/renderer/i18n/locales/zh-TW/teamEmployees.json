@@ -462,7 +462,6 @@
       "title": "共享 MCP Server",
       "intro": "團隊空間共享的 MCP。新增後不會給任何數位員工，要在數位員工的「Skill 與 MCP」分頁裡分配。",
       "writeOnly": "為保護令牌，設定儲存後不再顯示。要調整就填一份完整的新設定；只改名稱不影響設定和分配。",
-      "readOnly": "只有團隊空間 owner / admin 能新增或修改。",
       "empty": "還沒有共享的 MCP Server",
       "assignedCount": "已分配給 {{count}} 名數位員工",
       "unassigned": "未分配給任何數位員工",

@@ -5,7 +5,8 @@
     "range": "Time range",
     "project": "Project",
     "allProjects": "All projects",
-    "clearProject": "プロジェクトの絞り込みを解除"
+    "clearProject": "プロジェクトの絞り込みを解除",
+    "timezoneUpdated": "{{tz}} · {{time}} 更新"
   },
   "tabs": {
     "usage": "概要",

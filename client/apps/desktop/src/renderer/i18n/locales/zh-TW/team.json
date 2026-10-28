@@ -51,7 +51,18 @@
     },
     "resizeAside": "拖曳調整右欄寬度，按兩下還原",
     "comments": "評論",
-    "preferences": "偏好設定"
+    "preferences": "偏好設定",
+    "search": "搜尋設置",
+    "searchClear": "清除搜尋",
+    "searchEmpty": "沒有符合的設置",
+    "searchResults": "{{count}} 個結果",
+    "adminOnly": "只有所有者和管理員可以修改",
+    "readOnly": {
+      "title": "你只能檢視此頁",
+      "description": "只有所有者和管理員可以修改這些設置。",
+      "contact": "只有所有者和管理員可以修改這些設置。如需修改，請聯絡 {{names}}。",
+      "separator": "、"
+    }
   },
   "search": {
     "trigger": "搜尋",

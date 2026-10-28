@@ -46,7 +46,6 @@
   "code": {
     "hostingTitle": "代碼託管",
     "hostingDesc": "連接公司 GitLab，把合併請求（MR）鏡像到任務上：標題或分支名帶任務編號、或描述裡寫了「Closes 編號」的 MR 自動關聯，MR 合併後改任務狀態，並顯示流水線結果。",
-    "readOnly": "只有團隊空間 owner 和 admin 能修改這些設置。",
     "connectedAs": "已以 {{login}} 身份連接",
     "copyUrl": "復製 Webhook 地址",
     "copied": "已復製到剪貼板",

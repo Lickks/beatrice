@@ -214,7 +214,6 @@ export function CodeSettings() {
   return (
     <div className="flex flex-col gap-8">
       <Section title={t('code.hostingTitle')} description={t('code.hostingDesc')}>
-        {!canManage && <p className="text-13 text-muted-foreground">{t('code.readOnly')}</p>}
         {connections.length > 0 && (
           <ul className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
             {connections.map((conn) => (

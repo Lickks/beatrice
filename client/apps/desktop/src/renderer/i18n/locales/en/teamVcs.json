@@ -46,7 +46,6 @@
   "code": {
     "hostingTitle": "Code hosting",
     "hostingDesc": "Connect the company GitLab to mirror merge requests onto issues: merge requests whose title or branch contains an issue identifier, or whose description says \"Closes <identifier>\", link automatically; merging moves the issue, and pipeline results show on the card.",
-    "readOnly": "Only team space owners and admins can change these settings.",
     "connectedAs": "Connected as {{login}}",
     "copyUrl": "Copy webhook URL",
     "copied": "Copied to clipboard",

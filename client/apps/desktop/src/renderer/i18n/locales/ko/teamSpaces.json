@@ -46,7 +46,6 @@
   },
   "general": {
     "title": "General",
-    "readOnly": "Only owners and admins can change these settings.",
     "icon": "Icon",
     "iconHint": "아이콘을 클릭해 이모지를 고르거나 1~2자를 입력하세요. 없으면 이름 첫 글자를 씁니다. 왼쪽 위 공간 전환기에 표시됩니다.",
     "name": "Name",
@@ -95,7 +94,6 @@
   },
   "members": {
     "title": "Members ({{count}})",
-    "readOnly": "Only owners and admins can manage members.",
     "addTitle": "Add member",
     "searchPlaceholder": "Search Beatrice users by name",
     "noCandidates": "No matching users who are not yet members.",
@@ -114,7 +112,13 @@
     "colJoined": "Joined",
     "roleLabel": "Role",
     "filterPlaceholder": "이름으로 멤버 검색",
-    "noMatches": "일치하는 멤버가 없습니다."
+    "noMatches": "일치하는 멤버가 없습니다.",
+    "changeRole": "역할 변경",
+    "roleDesc": {
+      "owner": "전체 액세스, 모든 설정 관리",
+      "admin": "멤버 및 설정 관리",
+      "member": "Issue 생성 및 처리"
+    }
   },
   "labels": {
     "intro": "Labels categorize issues and skills. The two lists are managed separately; deleting a label removes it from everything that uses it.",

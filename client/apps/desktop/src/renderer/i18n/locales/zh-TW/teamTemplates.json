@@ -54,7 +54,6 @@
     "title": "模板庫",
     "empty": "模板庫裡還沒有模板。",
     "install": "安裝",
-    "installNeedsAdmin": "只有本團隊空間的所有者或管理員能把模板裝進來。",
     "withdraw": "撤回",
     "withdrawTitle": "撤回「{{name}}」？",
     "withdrawDesc": "撤回後它從模板庫消失，別人不能再安裝；已經裝好的不受影響。",

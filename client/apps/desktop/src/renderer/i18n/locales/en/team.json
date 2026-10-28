@@ -51,7 +51,18 @@
     },
     "resizeAside": "Drag to resize the side panel; double-click to reset",
     "comments": "Comments",
-    "preferences": "Preferences"
+    "preferences": "Preferences",
+    "search": "Search settings",
+    "searchClear": "Clear search",
+    "searchEmpty": "No matching settings",
+    "searchResults": "{{count}} results",
+    "adminOnly": "Only owners and admins can change this",
+    "readOnly": {
+      "title": "View only",
+      "description": "Only owners and admins can change these settings.",
+      "contact": "Only owners and admins can change these settings. Ask {{names}}.",
+      "separator": ", "
+    }
   },
   "search": {
     "trigger": "Search",

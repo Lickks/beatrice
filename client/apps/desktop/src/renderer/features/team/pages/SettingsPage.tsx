@@ -1,9 +1,12 @@
 /**
  * 团队空间设置：`?tab=` 分区，每个分区一个文件（pages/settings/*），各项只改自己的分区文件。
- * 左侧导航照 Multica 分组（工作区 / 任务与工作流 / 个人 / 连接），每项带 Solo 设置导航同款线性图标；
+ * 左侧导航照 Multica 分组，竖排时的顺序是 个人 → 团队空间 → 任务与工作流 → 连接：「个人」组头是你的头像和名字，
+ * 「团队空间」组头是空间头像和名字；每项带 Solo 设置导航同款线性图标；顶部有搜索框（settings/SettingsSearch），
+ * 选中结果切到对应分区，分区里带 `data-settings-anchor` 的那一行滚进视野并闪一下。
+ * 只有所有者 / 管理员能改的分区（ADMIN_ONLY_TABS），普通成员在左栏看到锁，页内顶部是「你只能查看此页」提示卡（ReadOnlyNotice）。
  * 切页签前先问当前分区能不能走（「通用」有没保存的修改时问保存 / 放弃，见 settings/leaveGuard）。
  * 断点照 Multica settings-page：窗口 ≥768 一直是左侧竖排导航（带分组小标题，当前项滚进可视区），
- * 窄于 768 时导航换成顶部一个按分组排的下拉。所有分区共用一个居中的内容宽度，顶部是分区大标题，
+ * 窄于 768 时导航换成搜索框下面一个按分组排的下拉（SETTINGS_GROUPS 的顺序）。所有分区共用一个居中的内容宽度，顶部是分区大标题，
  * 分区内的小节标题用 Solo 设置的分区标题样式（SETTINGS_SECTION_TITLE_CLASS）。
  */
 import {
@@ -12,6 +15,7 @@ import {
   Boxes,
   FolderGit2,
   ListPlus,
+  Lock,
   MessageSquare,
   MousePointerClick,
   Server,
@@ -23,15 +27,20 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useRef, type ComponentType } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
+import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 
-import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS } from '../NavBits';
+import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, SpaceAvatar, UserAvatar } from '../NavBits';
 import { TeamPage } from '../components/TeamPage';
+import { useTeamSpaceId } from '../nav';
+import { useSpace } from '../spaces/useSpace';
+import { canManageSpace } from '../templates/model';
 import { useNarrowWindow } from '../useNarrowWindow';
+import { useTeamMe } from '../useTeamMe';
 import { CodeSettings } from './settings/CodeSettings';
 import { CommentsSettings } from './settings/CommentsSettings';
 import { GeneralSettings } from './settings/GeneralSettings';
@@ -43,10 +52,13 @@ import { PreferencesSettings } from './settings/PreferencesSettings';
 import { ProfileSettings } from './settings/ProfileSettings';
 import { PropertiesSettings } from './settings/PropertiesSettings';
 import { QuickActionsSettings } from './settings/QuickActionsSettings';
+import { ReadOnlyNotice } from './settings/ReadOnlyNotice';
+import { SettingsSearch } from './settings/SettingsSearch';
 import { TemplatesSettings } from './settings/TemplatesSettings';
 import { WakeupsSettings } from './settings/WakeupsSettings';
 import { SettingsLeaveGuardContext, type LeaveGuard } from './settings/leaveGuard';
 import { WorkflowsSettings } from './settings/WorkflowsSettings';
+import type { SettingsSearchDoc } from './settings/searchIndex';
 
 interface SettingsTab {
   id: string;
@@ -92,6 +104,14 @@ export const SETTINGS_GROUPS: { id: string; tabs: SettingsTab[] }[] = [
 ];
 
 export const SETTINGS_TABS = SETTINGS_GROUPS.flatMap((g) => g.tabs);
+const TAB_IDS = SETTINGS_TABS.map((tab) => tab.id);
+
+/** 竖排导航里分组的显示顺序（照 Multica：个人在最上）；窄窗口下拉仍按 SETTINGS_GROUPS */
+const NAV_ORDER = ['personal', 'workspace', 'issues', 'connections'];
+const NAV_GROUPS = NAV_ORDER.map((id) => SETTINGS_GROUPS.find((g) => g.id === id)!);
+
+/** 只有所有者 / 管理员能改的分区：普通成员左栏打锁、页内顶部给「只读」提示卡 */
+const ADMIN_ONLY_TABS = new Set(['general', 'members', 'templates', 'properties', 'code', 'mcp']);
 
 export function SettingsPage() {
   const { t } = useTranslation('team');
@@ -99,13 +119,54 @@ export function SettingsPage() {
   // Multica 的 md 断点：窄于 768 才把导航换成下拉
   const narrow = useNarrowWindow('(max-width: 767px)');
   const navRef = useRef<HTMLElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const { user } = useAuth();
+  const me = useTeamMe();
+  const { space, members } = useSpace(useTeamSpaceId());
+  const myName = user?.name || me?.display_name || '';
+  // 角色没取到之前不打锁，免得管理员也闪一下
+  const readOnly = !!space && !canManageSpace(space.role);
+  const admins = members.filter((m) => canManageSpace(m.role)).map((m) => m.display_name || m.username);
+  // 搜索选中某一行：n 保证连选同一行也再闪一次
+  const [jump, setJump] = useState<{ anchor: string; n: number } | null>(null);
   const active = SETTINGS_TABS.find((tab) => tab.id === params.get('tab')) ?? SETTINGS_TABS[0];
   // 分区有没保存的修改时先问（「通用」登记的 leave guard），选了继续编辑就不切
   const guard = useRef<LeaveGuard | null>(null);
   const select = async (id: string) => {
-    if (id === active.id || (guard.current && !(await guard.current()))) return;
-    setParams({ tab: id }, { replace: true });
+    if (id !== active.id) {
+      if (guard.current && !(await guard.current())) return false;
+      setParams({ tab: id }, { replace: true });
+    }
+    return true;
   };
+  const selectResult = async (doc: SettingsSearchDoc) => {
+    if (await select(doc.tab)) setJump(doc.anchor ? { anchor: doc.anchor, n: Date.now() } : null);
+  };
+  // 目标分区刚切过来时行还没渲染（要等数据），最多等 1.5 秒；找到后滚到视野中间，闪 1.6 秒
+  useEffect(() => {
+    if (!jump) return;
+    let raf = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let row: HTMLElement | null | undefined;
+    const startedAt = Date.now();
+    const find = () => {
+      row = contentRef.current?.querySelector<HTMLElement>(`[data-settings-anchor="${jump.anchor}"]`);
+      if (row) {
+        row.scrollIntoView?.({ block: 'center' });
+        row.setAttribute('data-flash', 'true');
+        const flashed = row;
+        timer = setTimeout(() => flashed.removeAttribute('data-flash'), 1600);
+      } else if (Date.now() - startedAt < 1500) {
+        raf = requestAnimationFrame(find);
+      }
+    };
+    find();
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+      row?.removeAttribute('data-flash');
+    };
+  }, [jump]);
   // 从链接直接打开排在后面的分区（如「代码」）时，导航矮也让当前项露出来
   useEffect(() => {
     navRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' });
@@ -117,6 +178,7 @@ export function SettingsPage() {
         key={tab.id}
         type="button"
         aria-current={selected ? 'page' : undefined}
+        title={readOnly && ADMIN_ONLY_TABS.has(tab.id) ? t('settings.adminOnly') : undefined}
         onClick={() => void select(tab.id)}
         className={cn(
           // 和左侧主导航同一种行与选中态（选中项悬停不变浅，白字不会看不见）
@@ -126,50 +188,74 @@ export function SettingsPage() {
       >
         <tab.icon size={15} strokeWidth={1.8} aria-hidden className="shrink-0" />
         <span className="truncate">{t(`settings.${tab.id}`)}</span>
+        {readOnly && ADMIN_ONLY_TABS.has(tab.id) && <Lock size={12} strokeWidth={1.8} aria-hidden className="ml-auto shrink-0 opacity-70" />}
       </button>
     );
   };
+  // 「个人」「团队空间」的组头带头像和名字（名字没取到时退回组名）；aria-label 一直是组名
+  const groupHeader = (id: string) => {
+    const title = t(`settings.groups.${id}`);
+    const named = id === 'personal' ? myName : id === 'workspace' ? space?.name : '';
+    if (!named) return title;
+    return (
+      <>
+        {id === 'personal' ? <UserAvatar name={myName} avatar={user?.avatar} /> : <SpaceAvatar space={space!} />}
+        <span className="min-w-0 truncate text-[var(--text-secondary)]">{named}</span>
+        <span className="ml-auto shrink-0">{title}</span>
+      </>
+    );
+  };
+
+  const picker = (
+    <select
+      aria-label={t('nav.settings')}
+      value={active.id}
+      onChange={(e) => void select(e.target.value)}
+      className="h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-14 text-[var(--text-primary)]"
+    >
+      {SETTINGS_GROUPS.map((group) => (
+        <optgroup key={group.id} label={t(`settings.groups.${group.id}`)}>
+          {group.tabs.map((tab) => (
+            <option key={tab.id} value={tab.id}>
+              {t(`settings.${tab.id}`)}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </select>
+  );
 
   return (
     <TeamPage title={t('nav.settings')}>
       <div className={cn('flex h-full', narrow && 'flex-col')}>
         {narrow ? (
           <div className="shrink-0 border-b border-[var(--border-default)] px-4 py-3">
-            <select
-              aria-label={t('nav.settings')}
-              value={active.id}
-              onChange={(e) => void select(e.target.value)}
-              className="h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-14 text-[var(--text-primary)]"
-            >
-              {SETTINGS_GROUPS.map((group) => (
-                <optgroup key={group.id} label={t(`settings.groups.${group.id}`)}>
-                  {group.tabs.map((tab) => (
-                    <option key={tab.id} value={tab.id}>
-                      {t(`settings.${tab.id}`)}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
+            <SettingsSearch tabIds={TAB_IDS} onSelect={(doc) => void selectResult(doc)}>
+              {picker}
+            </SettingsSearch>
           </div>
         ) : (
           <nav ref={navRef} aria-label={t('nav.settings')}
             className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-default)] p-2">
-            {SETTINGS_GROUPS.map((group) => (
-              <div key={group.id} role="group" aria-label={t(`settings.groups.${group.id}`)} className="mb-3 last:mb-0">
-                <div className="px-3 pb-1 pt-2 text-12 font-medium text-[var(--text-tertiary)]">
-                  {t(`settings.groups.${group.id}`)}
+            <SettingsSearch tabIds={TAB_IDS} onSelect={(doc) => void selectResult(doc)}>
+              {NAV_GROUPS.map((group) => (
+                <div key={group.id} role="group" aria-label={t(`settings.groups.${group.id}`)} className="mb-3 last:mb-0">
+                  <div className="flex items-center gap-2 px-3 pb-1 pt-2 text-12 font-medium text-[var(--text-tertiary)]">
+                    {groupHeader(group.id)}
+                  </div>
+                  <div className="flex flex-col gap-0.5">{group.tabs.map((tab) => item(tab))}</div>
                 </div>
-                <div className="flex flex-col gap-0.5">{group.tabs.map((tab) => item(tab))}</div>
-              </div>
-            ))}
+              ))}
+            </SettingsSearch>
           </nav>
         )}
         <div className="min-h-0 min-w-0 flex-1 overflow-auto">
-          <div key={active.id} className="mx-auto w-full max-w-[880px] animate-fade-in px-6 pb-16 pt-6">
+          <div key={active.id} ref={contentRef}
+            className="mx-auto w-full max-w-[880px] animate-fade-in px-6 pb-16 pt-6 [&_[data-settings-anchor]]:transition-colors [&_[data-settings-anchor]]:duration-500 [&_[data-flash=true]]:bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)]">
             <h2 className="mb-5 text-20 font-semibold leading-[1.2] text-[var(--text-primary)]">
               {t(`settings.${active.id}`)}
             </h2>
+            {readOnly && ADMIN_ONLY_TABS.has(active.id) && <ReadOnlyNotice names={admins} />}
             <SettingsLeaveGuardContext.Provider value={guard}>
               <active.Component />
             </SettingsLeaveGuardContext.Provider>

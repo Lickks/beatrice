@@ -50,11 +50,14 @@ const draftOf = (s: SpaceDetail): Draft => ({
 
 /** 卡片里的一行：左边名称和说明，右边控件（照 Solo 设置卡片行和 Multica Workspace details）。 */
 function Row({
+  anchor,
   label,
   hint,
   align = 'stretch',
   children,
 }: {
+  /** 设置搜索跳转到这一行用的锚点（pages/settings/searchIndex） */
+  anchor: string;
   label: string;
   hint?: ReactNode;
   /** end：短控件（图标、前缀）靠右，不拉满 */
@@ -63,7 +66,7 @@ function Row({
 }) {
   const id = useId();
   return (
-    <div className="grid items-start gap-2 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6">
+    <div data-settings-anchor={anchor} className="grid items-start gap-2 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6">
       <div className="min-w-0 sm:pt-2">
         <label htmlFor={id} className={SETTINGS_ROW_LABEL_CLASS}>{label}</label>
         {hint && <p id={`${id}-hint`} className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>{hint}</p>}
@@ -361,37 +364,36 @@ export function GeneralSettings() {
             </>
           )}
         </div>
-        {!canManage && <p className="text-13 text-[var(--text-secondary)]">{t('general.readOnly')}</p>}
         <div className={SETTINGS_CARD_CLASS}>
-          <Row label={t('general.icon')} hint={canManage ? t('general.iconHint') : undefined} align="end">
+          <Row anchor="icon" label={t('general.icon')} hint={canManage ? t('general.iconHint') : undefined} align="end">
             {(control) => (
               <SpaceIconPicker id={control.id} spaceId={space.id} name={draft.name || space.name} value={draft.icon}
                 disabled={!canManage} onChange={(icon) => set({ icon })} />
             )}
           </Row>
           <Divider />
-          <Row label={t('general.name')}>
+          <Row anchor="name" label={t('general.name')}>
             {(control) => (
               <Input {...control} value={draft.name} maxLength={128} disabled={!canManage}
                 onChange={(name) => set({ name })} />
             )}
           </Row>
           <Divider />
-          <Row label={t('general.description')} hint={t('general.descriptionHint')}>
+          <Row anchor="description" label={t('general.description')} hint={t('general.descriptionHint')}>
             {(control) => (
               <Textarea {...control} rows={2} value={draft.description} disabled={!canManage}
                 placeholder={t('general.descriptionPlaceholder')} onChange={(description) => set({ description })} />
             )}
           </Row>
           <Divider />
-          <Row label={t('general.context')} hint={t('general.contextHint')}>
+          <Row anchor="context" label={t('general.context')} hint={t('general.contextHint')}>
             {(control) => (
               <Textarea {...control} rows={3} value={draft.context} disabled={!canManage}
                 placeholder={t('general.contextPlaceholder')} onChange={(context) => set({ context })} />
             )}
           </Row>
           <Divider />
-          <Row label={t('general.slug')} hint={t('general.slugHint')}>
+          <Row anchor="slug" label={t('general.slug')} hint={t('general.slugHint')}>
             {(control) => (
               <div className="flex items-center gap-1">
                 <Input {...control} className="min-w-0 flex-1" mono value={space.slug} readOnly disabled onChange={() => {}} />
@@ -403,7 +405,7 @@ export function GeneralSettings() {
             )}
           </Row>
           <Divider />
-          <Row label={t('general.prefix')} align="end" hint={t('general.prefixHint', { prefix: space.issue_prefix })}>
+          <Row anchor="prefix" label={t('general.prefix')} align="end" hint={t('general.prefixHint', { prefix: space.issue_prefix })}>
             {() => (
               <span className="flex items-center gap-3 sm:pt-1">
                 <code className="font-mono text-13 text-[var(--text-primary)]">

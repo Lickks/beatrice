@@ -51,7 +51,18 @@
     },
     "resizeAside": "拖动调整右栏宽度，双击还原",
     "comments": "评论",
-    "preferences": "偏好设置"
+    "preferences": "偏好设置",
+    "search": "搜索设置",
+    "searchClear": "清除搜索",
+    "searchEmpty": "没有匹配的设置",
+    "searchResults": "{{count}} 个结果",
+    "adminOnly": "只有所有者和管理员可以修改",
+    "readOnly": {
+      "title": "你只能查看此页",
+      "description": "只有所有者和管理员可以修改这些设置。",
+      "contact": "只有所有者和管理员可以修改这些设置。如需修改，请联系 {{names}}。",
+      "separator": "、"
+    }
   },
   "search": {
     "trigger": "搜索",

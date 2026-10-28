@@ -51,7 +51,18 @@
     },
     "resizeAside": "ドラッグでサイドパネルの幅を変更、ダブルクリックで元に戻す",
     "comments": "Comments",
-    "preferences": "環境設定"
+    "preferences": "環境設定",
+    "search": "設定を検索",
+    "searchClear": "検索をクリア",
+    "searchEmpty": "一致する設定はありません",
+    "searchResults": "{{count}} 件の結果",
+    "adminOnly": "オーナーと管理者のみ変更できます",
+    "readOnly": {
+      "title": "表示のみ",
+      "description": "オーナーと管理者のみがこれらの設定を変更できます。",
+      "contact": "オーナーと管理者のみがこれらの設定を変更できます。変更が必要な場合は {{names}} に連絡してください。",
+      "separator": "、"
+    }
   },
   "search": {
     "trigger": "Search",

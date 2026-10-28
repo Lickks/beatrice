@@ -463,7 +463,6 @@
       "title": "Shared MCP servers",
       "intro": "MCP servers shared by the team space. Adding one gives it to no digital employee; assign it on the employee’s “Skills & MCP” tab.",
       "writeOnly": "To protect tokens, a saved config is never shown again. To change it, enter a complete new config; renaming doesn’t affect the config or assignments.",
-      "readOnly": "Only team space owners / admins can add or change these.",
       "empty": "No shared MCP servers yet",
       "assignedCount": "Assigned to {{count}} digital employees",
       "unassigned": "Not assigned to any digital employee",

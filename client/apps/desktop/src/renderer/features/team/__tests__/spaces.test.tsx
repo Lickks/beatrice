@@ -147,8 +147,7 @@ describe('GeneralSettings', () => {
   it('is read-only for a member and hides delete', async () => {
     serve('member');
     renderIt();
-    expect(await screen.findByText('general.readOnly')).toBeTruthy();
-    expect(screen.getByLabelText('general.name')).toHaveProperty('disabled', true);
+    expect(await screen.findByLabelText('general.name')).toHaveProperty('disabled', true);
     expect(screen.queryByRole('button', { name: 'general.save' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'general.deleteButton' })).toBeNull();
     expect(screen.getByRole('button', { name: 'general.leaveButton' })).toHaveProperty('disabled', false);
@@ -294,9 +293,14 @@ describe('MembersSettings', () => {
     expect(screen.getAllByRole('button', { name: 'members.actions' })).toHaveLength(1);
     expect(screen.getByText('members.you')).toBeTruthy();
     openMenu('members.actions');
+    // 每个角色一项：图标 + 名字 + 说明，当前角色（成员）打勾；admin 菜单里没有「所有者」
     const items = (await screen.findAllByRole('menuitem')).map((el) => el.textContent);
-    expect(items).toEqual(['members.setRole', 'members.remove']);
-    fireEvent.click(screen.getAllByRole('menuitem')[0]);
+    expect(items).toEqual(['roles.adminmembers.roleDesc.admin', 'roles.membermembers.roleDesc.member', 'members.remove']);
+    expect(screen.getByText('members.changeRole')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('menuitem')[1]);
+    expect(api.patch).not.toHaveBeenCalled(); // 点当前角色只收起菜单
+    openMenu('members.actions');
+    fireEvent.click((await screen.findAllByRole('menuitem'))[0]);
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1/members/u-bob', { role: 'admin' }));
   });
 
@@ -328,7 +332,7 @@ describe('MembersSettings', () => {
   it('a member sees the roster read-only', async () => {
     serve('member', [member('owner1', 'owner'), member('alice', 'member')]);
     render(<MembersSettings />);
-    expect(await screen.findByText('members.readOnly')).toBeTruthy();
+    expect(await screen.findByText('ALICE')).toBeTruthy();
     expect(screen.queryByText(/@alice/)).toBeNull();
     expect(screen.queryByRole('region', { name: 'members.addTitle' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'members.actions' })).toBeNull();
@@ -438,7 +442,6 @@ describe('PropertiesSettings', () => {
     serveProps('member');
     render(<PropertiesSettings />);
     expect(await screen.findByText('Severity')).toBeTruthy();
-    await screen.findByText(/properties.adminHint/);
     expect(screen.queryByRole('button', { name: 'properties.new' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'properties.actions' })).toBeNull();
   });

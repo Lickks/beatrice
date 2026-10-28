@@ -65,7 +65,7 @@ export function ProfileSettings() {
   const name = user?.name || me.display_name;
   return (
     <div className={SETTINGS_CARD_CLASS}>
-      <div className="grid items-center gap-2 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6">
+      <div data-settings-anchor="identity" className="grid items-center gap-2 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6">
         <div className="min-w-0">
           <div className={SETTINGS_ROW_LABEL_CLASS}>{t('profile.identity')}</div>
           <p className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>{t('profile.identityHint')}</p>
@@ -80,7 +80,7 @@ export function ProfileSettings() {
         </div>
       </div>
       <div className={SETTINGS_ROW_DIVIDER_CLASS} />
-      <div className="grid items-start gap-2 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6">
+      <div data-settings-anchor="about" className="grid items-start gap-2 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6">
         <div className="min-w-0 sm:pt-2">
           <label htmlFor="team-profile-about" className={SETTINGS_ROW_LABEL_CLASS}>{t('profile.about')}</label>
           <p className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>{t('profile.aboutHint')}</p>
@@ -97,7 +97,7 @@ export function ProfileSettings() {
         </div>
       </div>
       <div className={SETTINGS_ROW_DIVIDER_CLASS} />
-      <div className="grid items-start gap-2 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6">
+      <div data-settings-anchor="timezone" className="grid items-start gap-2 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6">
         <div className="min-w-0 sm:pt-2">
           <div className={SETTINGS_ROW_LABEL_CLASS}>{t('profile.timezone')}</div>
           <p className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>{t('profile.timezoneHint')}</p>

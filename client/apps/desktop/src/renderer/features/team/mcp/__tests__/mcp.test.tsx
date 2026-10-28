@@ -182,7 +182,6 @@ describe('McpSettings', () => {
     routes({ '/team/v1/spaces/s1/mcp-servers': LIB });
     render(<McpSettings />);
     expect(await screen.findByText('gitlab')).toBeTruthy();
-    expect(screen.getByText('mcp.library.readOnly')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'mcp.add' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'mcp.remove gitlab' })).toBeNull();
   });

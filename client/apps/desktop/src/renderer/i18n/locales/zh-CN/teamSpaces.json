@@ -46,7 +46,6 @@
   },
   "general": {
     "title": "通用",
-    "readOnly": "只有所有者和管理员能修改这些设置。",
     "icon": "图标",
     "iconHint": "点图标换一个表情，或写 1～2 个字；不设就用名称首字。显示在左上角的空间切换器里。",
     "name": "名称",
@@ -95,7 +94,6 @@
   },
   "members": {
     "title": "成员（{{count}}）",
-    "readOnly": "只有所有者和管理员能管理成员。",
     "addTitle": "添加成员",
     "searchPlaceholder": "按名字搜索 Beatrice 用户",
     "noCandidates": "没有可添加的匹配用户。",
@@ -114,7 +112,13 @@
     "colJoined": "加入时间",
     "roleLabel": "角色",
     "filterPlaceholder": "按名字搜索成员",
-    "noMatches": "没有匹配的成员。"
+    "noMatches": "没有匹配的成员。",
+    "changeRole": "更改角色",
+    "roleDesc": {
+      "owner": "完全访问权限，可管理所有设置",
+      "admin": "管理成员与设置",
+      "member": "创建并处理任务"
+    }
   },
   "labels": {
     "intro": "给任务和 Skill 分类用的标签。两套标签分开管理，删除后会从用到它的任务或 Skill 上摘掉。",

@@ -46,7 +46,6 @@
   "code": {
     "hostingTitle": "代码托管",
     "hostingDesc": "连接公司 GitLab，把合并请求（MR）镜像到任务上：标题或分支名带任务编号、或描述里写了「Closes 编号」的 MR 自动关联，MR 合并后改任务状态，并显示流水线结果。",
-    "readOnly": "只有团队空间 owner 和 admin 能修改这些设置。",
     "connectedAs": "已以 {{login}} 身份连接",
     "copyUrl": "复制 Webhook 地址",
     "copied": "已复制到剪贴板",

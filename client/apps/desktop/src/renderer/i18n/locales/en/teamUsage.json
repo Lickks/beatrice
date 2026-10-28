@@ -5,7 +5,8 @@
     "range": "Time range",
     "project": "Project",
     "allProjects": "All projects",
-    "clearProject": "Clear the project filter"
+    "clearProject": "Clear the project filter",
+    "timezoneUpdated": "{{tz}} · updated {{time}}"
   },
   "tabs": {
     "usage": "Overview",
