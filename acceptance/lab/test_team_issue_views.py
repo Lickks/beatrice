@@ -1,4 +1,4 @@
-"""Team · 任务视图：W-76 ~ W-77、W-85 ~ W-86、W-501（按组分页）、W-502（负责人常用度）、W-750（任务拖到别处的位置）、W-751（管理视图拖动排序）。只经控制面 /team/v1 对外接口。"""
+"""Team · 任务视图：W-76 ~ W-77、W-85 ~ W-86、W-501（按组分页）、W-502（负责人常用度）、W-750（任务拖到别处的位置）、W-751（管理视图拖动排序）、W-890（泳道顺序存在视图配置里）。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 
@@ -215,3 +215,24 @@ def test_saved_view_reorder_by_position(me: Node) -> None:
         assert team("PATCH", f"/issue-views/{second['id']}", me, {"position": "x", "expected_revision": second["revision"]}).status == 400
         for v in views:
             must(team("DELETE", f"/issue-views/{v['id']}", me))
+
+
+@pytest.mark.case("W-890")
+def test_saved_view_keeps_swimlane_order(me: Node) -> None:
+    """泳道整条拖动改的顺序存在视图配置的 swimlane_order 里：服务端原样存、原样读，改顺序再存以新版本为准，旧版本号 409。"""
+    with new_space(me) as space:
+        sid = space["id"]
+        order = {"project": ["p-b", "p-a"], "assignee": ["member:u1", "employee:e1"]}
+        view = must(team("POST", f"/spaces/{sid}/issue-views", me, {
+            "name": "acc-lane", "config": {"scope": "issues", "mode": "swimlane", "swimlane": "project", "swimlane_order": order}}))
+        read = lambda: next(v for v in must(team("GET", f"/spaces/{sid}/issue-views", me)) if v["id"] == view["id"])
+        assert read()["config"]["swimlane_order"] == order
+        flipped = {**order, "project": ["p-a", "p-b"]}
+        moved = must(team("PATCH", f"/issue-views/{view['id']}", me, {
+            "expected_revision": view["revision"],
+            "config": {"scope": "issues", "mode": "swimlane", "swimlane": "project", "swimlane_order": flipped}}))
+        assert moved["revision"] == view["revision"] + 1
+        assert read()["config"]["swimlane_order"] == flipped
+        stale = team("PATCH", f"/issue-views/{view['id']}", me, {"expected_revision": view["revision"], "config": {"scope": "issues"}})
+        assert stale.status == 409
+        must(team("DELETE", f"/issue-views/{view['id']}", me))
