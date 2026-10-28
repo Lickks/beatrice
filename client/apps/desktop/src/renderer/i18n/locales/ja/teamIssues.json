@@ -227,9 +227,9 @@
     "linkApply": "リンクを適用",
     "linkRemove": "リンクを削除",
     "linkClose": "リンクエディターを閉じる",
-    "subIssue": "選択範囲からサブタスクを作成",
+    "subIssue": "選択範囲から子 Issue を作成",
     "subIssueCreated": "{{identifier}} を作成しました",
-    "subIssueFailed": "サブタスクを作成できませんでした"
+    "subIssueFailed": "子 Issue を作成できませんでした"
   },
   "detail": {
     "properties": "Properties",
