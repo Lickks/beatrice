@@ -560,6 +560,8 @@ export function IssuesView({
             onMove={(i, st, pos) => void move(i, st, pos)}
             ordered={viewColumns}
             display={display}
+            order={config.swimlane_order?.[config.swimlane]}
+            onReorder={(order) => patch({ swimlane_order: { ...config.swimlane_order, [config.swimlane]: order } })}
           />
         );
       case 'gantt':

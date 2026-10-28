@@ -103,6 +103,8 @@ export interface ViewConfig {
   /** 列表 / 看板的分组；和排序分开存，改分组不动排序（见 effectiveSort） */
   grouping: BoardGrouping;
   swimlane: SwimlaneGrouping;
+  /** 泳道拖过的顺序，按泳道分组方式分开存（assignee 存 `类型:id`，project / parent 存 id）；没拖过的不在里面 */
+  swimlane_order?: Partial<Record<SwimlaneGrouping, string[]>>;
   columns: TableColumn[];
   /** 拖过宽度的表格列（px）；没拖过的用默认宽度 */
   column_widths: Record<string, number>;
@@ -211,6 +213,16 @@ export function normalizeConfig(raw: unknown): ViewConfig {
       : DEFAULT_CONFIG.hidden_statuses,
     gantt_zoom: pick(c.gantt_zoom, GANTT_ZOOMS, DEFAULT_CONFIG.gantt_zoom),
     ...(typeof c.collapse_empty === 'boolean' ? { collapse_empty: c.collapse_empty } : {}),
+    ...(c.swimlane_order && typeof c.swimlane_order === 'object'
+      ? {
+          swimlane_order: Object.fromEntries(
+            SWIMLANE_GROUPINGS.map((g) => [g, c.swimlane_order?.[g]] as const).filter(
+              (e): e is [SwimlaneGrouping, string[]] =>
+                Array.isArray(e[1]) && e[1].every((k) => typeof k === 'string'),
+            ),
+          ),
+        }
+      : {}),
   };
 }
 
