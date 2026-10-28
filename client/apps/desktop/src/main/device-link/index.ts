@@ -41,6 +41,7 @@ import { getActiveDataOwnerPushStamp } from '../appSessionState.js';
 import { createLogger } from '../logger';
 import { onQuit } from '../lifecycle';
 import { tryGetDbClient } from '../localDb/client/current';
+import { isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry';
 import { createOutboundHttpAgent } from '../maker-host/outbound-fetch';
 import {
   DeviceLinkOwnershipArbiter,
@@ -1609,6 +1610,8 @@ export function sendMobileSessionNotify(payload: {
     );
     return false;
   }
+  // 「消息免打扰」任务推手机也一并静音（桌面 / 灵动岛 / IM 各有各的门，这里兜住手机通道）。
+  if (isSessionNotificationsMutedSync(payload.sessionId)) return false;
   const selfDeviceId = client.getSelfDeviceId();
   if (!selfDeviceId) return false;
   if (getControllersForTopic(`session:${payload.sessionId}`).length > 0) {

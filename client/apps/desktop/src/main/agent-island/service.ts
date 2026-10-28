@@ -22,6 +22,7 @@ import {
 } from '@cindy/maker-shared/turn-continuation';
 
 import { hasSessionAttention as hasAppBadgeSessionAttention } from '../appBadgeService.js';
+import { isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry';
 import { openMainWindowSession } from '../deepLink.js';
 import {
   AGENT_ISLAND_MAX_RESIZABLE_WIDTH,
@@ -94,6 +95,7 @@ import {
   requestAgentIslandSessionFocus,
   setAgentIslandAppFocused,
   setAgentIslandLayoutDragActive,
+  setAgentIslandSessionDisplaySuppressed,
   setAgentIslandMeasuredContentHeight,
   setAgentIslandPointerZones,
   setAgentIslandStrings,
@@ -1204,6 +1206,11 @@ export class AgentIslandService {
     this.publish();
   }
 
+  /** 「消息免打扰」变化后重绘展示面：抑制集合在 publish 开头按同步索引重算。 */
+  handleNotificationMuteChanged(): void {
+    this.publish();
+  }
+
   handleSessionMetadataPatch(
     sessionId: string,
     patch: { title?: string | null; workingDir?: string | null },
@@ -1495,7 +1502,24 @@ export class AgentIslandService {
     }
   }
 
+  /**
+   * 把「消息免打扰」从同步索引对齐到展示面抑制集合。放在每次 publish 的开头：账号
+   * 切换、索引重载、直接改库都能自愈，不靠某一条写库路径记得来登记。
+   */
+  private syncDisplaySuppression(): void {
+    for (const [sessionId, session] of this.state.sessions) {
+      // 静音标记属于本机那行任务：其它设备投影进来的条目（sourceDeviceId 非空）可能与它
+      // 同 id（还原/复制过的库），不能拿本机标记去压远端的卡片与提示音。
+      setAgentIslandSessionDisplaySuppressed(
+        this.state,
+        sessionId,
+        session.sourceDeviceId === null && isSessionNotificationsMutedSync(sessionId),
+      );
+    }
+  }
+
   private publish(): void {
+    this.syncDisplaySuppression();
     const now = Date.now();
     if (!this.enabledSynced) {
       this.mutedCompletionSoundSessionIds.clear();
