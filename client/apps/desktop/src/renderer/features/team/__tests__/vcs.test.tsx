@@ -94,6 +94,15 @@ describe('PullRequestsSection', () => {
     expect(window.electronAPI.openExternal).toHaveBeenCalledWith('http://g/grp/app/-/merge_requests/12');
   });
 
+  it('空间设置关了 MR 侧栏就整块不显示', async () => {
+    api.get.mockResolvedValue(PRS);
+    space.settings = { vcs_pr_sidebar: false };
+    renderSection();
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    expect(screen.queryByLabelText('pr.title')).toBeNull();
+    expect(screen.queryByText('Fix login')).toBeNull();
+  });
+
   it('⋯ 移除关联走 DELETE 并用返回结果刷新', async () => {
     api.get.mockResolvedValue(PRS);
     api.del.mockResolvedValue({ ...PRS, pull_requests: [PRS.pull_requests[1]] });
@@ -179,6 +188,18 @@ describe('CodeSettings', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { pr_merge_status: 'qa' } }));
     fireEvent.click(screen.getByRole('switch', { name: 'code.autoLink' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { vcs_auto_link: false } }));
+  });
+
+  it('MR 侧栏、Co-authored-by 开关缺省开，改值写空间设置', async () => {
+    routeGet([]);
+    api.patch.mockResolvedValue({});
+    render(<CodeSettings />);
+    for (const [name, key] of [['code.prSidebar', 'vcs_pr_sidebar'], ['code.coAuthor', 'vcs_co_author']]) {
+      const toggle = await screen.findByRole('switch', { name });
+      expect(toggle.getAttribute('aria-checked')).toBe('true');
+      fireEvent.click(toggle);
+      await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { settings: { [key]: false } }));
+    }
   });
 
   it('连不上时在实例地址下面写中文原因，原文收进详情，不弹 toast；未连接时自动关联旁有提示', async () => {
