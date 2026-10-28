@@ -1,0 +1,56 @@
+/* 模型与额度 / 平台设置：客户端设置页同款布局（左分区导航 + 右内容居中）。
+ * 复用 styles.css 的 .sec / .srow / .sw / .seg / .card；这里只补布局和这两页专用的件。 */
+
+.set { display: grid; grid-template-columns: 240px minmax(0, 1fr); margin: 0 -24px; min-height: 100%; }
+.set-nav { position: sticky; top: 0; align-self: start; padding: 28px 16px 0 24px; }
+.set-nav h1 { font-size: 24px; font-weight: 500; line-height: 1.1; margin: 0 0 18px; padding: 0 12px; }
+.set-nav .grp { margin-bottom: 0; }
+.set-nav .nav { height: 36px; }
+.set-nav .nav.on, .set-nav .nav.on:hover:not(:disabled) { background: var(--sel); color: var(--t1); }
+.set-c { padding: 28px 24px 120px 16px; min-width: 0; }
+.set-in { max-width: 760px; margin: 0 auto; }
+@media (max-width: 860px) {
+  .set { grid-template-columns: 1fr; margin: 0 -12px; }
+  .set-nav { position: static; padding: 16px 12px 0; }
+  .set-nav .grp { flex-direction: row; flex-wrap: wrap; }
+  .set-nav .nav { width: auto; }
+  .set-c { padding: 16px 12px 64px; }
+}
+
+/* 分区标题 + 右侧操作 */
+.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.sec-head-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sec-err { margin: 0 0 12px; }
+
+/* 卡片里非 srow 的内容块：行间同款 1px 线 */
+.card > .set-note, .card > .model-browser, .card > .set-foot, .card > .table-wrap, .card > .set-pad { border-top: 1px solid var(--line); }
+.card > :first-child { border-top: 0; }
+.set-note { display: flex; align-items: baseline; gap: 8px; padding: 10px 16px; font-size: 12px; line-height: 1.5; color: var(--t3); }
+.set-note .dot { flex: none; }
+.set-note.err { color: var(--bad-fg); }
+.set-pad { padding: 12px 16px; }
+.set-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 10px 16px; }
+.srow-ctl input[type='number'] { width: 120px; text-align: right; }
+.srow-ctl input.sinput { width: 300px; }
+.srow-ctl select { min-width: 200px; }
+.srow-val { font-size: 13px; color: var(--t1); text-align: right; max-width: 420px; overflow-wrap: anywhere; }
+.srow-secret { display: flex; align-items: center; gap: 8px; }
+.srow-secret input { width: 220px; }
+
+/* 卡片里的表格不再套一层边框 */
+.card > .table-wrap { margin: 0; border: 0; border-radius: 0; background: none; }
+
+/* 模型浏览器：贴进卡片，左列表右详情，中间一条线 */
+.card > .model-browser { margin: 0; gap: 0; align-items: stretch; }
+.card .model-browser-list { background: none; border: 0; border-right: 1px solid var(--line); border-radius: 0; padding: 12px; }
+.card .model-browser-detail { border: 0; border-radius: 0; min-height: 14rem; }
+.card .model-browser-item { color: var(--t1); font-weight: 400; }
+@media (max-width: 860px) {
+  .card .model-browser-list { border-right: 0; border-bottom: 1px solid var(--line); }
+}
+
+/* 额度批量操作行 */
+.bulk-row { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; padding: 12px 16px; }
+
+/* 非 srow 内容后面的 srow 也要有分隔线（srow 之间的线由 styles.css 画） */
+.card > :not(.srow) + .srow { border-top: 1px solid var(--line); }
