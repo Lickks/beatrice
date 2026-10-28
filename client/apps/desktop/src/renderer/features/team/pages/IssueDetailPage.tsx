@@ -49,6 +49,7 @@ import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
 import { AgentActivityChip } from '../issues/detail/AgentActivityChip';
 import { ExecutionLog, FailedRunBanner, latestFailedRun } from '../issues/detail/ExecutionLog';
 import { BlockedOnLine, UnblockDialog } from '../issues/detail/BlockedOn';
+import { ParentLine } from '../issues/detail/ParentLine';
 import { IssueAsideSkeleton, IssueBodySkeleton, TimelineSkeleton } from '../issues/detail/IssueDetailSkeleton';
 import { IssueDescription } from '../issues/detail/IssueDescription';
 import { FindMirror, FindQueryProvider, IssueFindBar, useIssueFind } from '../issues/detail/IssueFind';
@@ -557,6 +558,7 @@ export function IssueDetailBody({
               </WhenAsideHidden>
             )}
             {issue.source_context && <SourceContextBadge context={issue.source_context} parent={parent} />}
+            {parent && !issue.source_context && <ParentLine parent={parent} />}
             <BlockedOnLine issue={issue} />
             <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
             <PreviewSequenceProvider items={attachmentSequence}>
