@@ -26,7 +26,10 @@
     "stop": "Stop",
     "stopTitle": "Stop this run?",
     "stopKeep": "Keep running",
-    "stopConfirm": "Stop run"
+    "stopConfirm": "Stop run",
+    "deleteTitle": "대화 삭제",
+    "deleteCancel": "취소",
+    "deleting": "삭제 중…"
   },
   "menu": {
     "rename": "Rename",

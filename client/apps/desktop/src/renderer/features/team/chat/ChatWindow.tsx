@@ -153,6 +153,7 @@ export function ChatWindow({
   onCreate,
   onSent,
   onDeleted,
+  onArchived,
   onOpenEmployee,
   onBack,
   dock = false,
@@ -172,6 +173,8 @@ export function ChatWindow({
   onCreate: (projectId: string | null) => Promise<TeamChat>;
   onSent: (chat: TeamChat) => void;
   onDeleted: (chatId: string) => void;
+  /** 头部菜单归档了这个对话（归档后调用）；分栏里没有列表可切，不给 */
+  onArchived?: (chat: TeamChat) => void;
   onOpenEmployee: (employeeId: string) => void;
   /** 窄窗口里对话列表收起时，头部的「返回对话列表」 */
   onBack?: () => void;
@@ -205,6 +208,7 @@ export function ChatWindow({
     commentDrafts.setAttachments(key, typeof v === 'function' ? v(commentDrafts.get(key).attachments) : v);
   }, []);
   const [sending, setSending] = useState(false);
+  const [focusRequest, setFocusRequest] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [draftProject, setDraftProject] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
@@ -503,6 +507,7 @@ export function ChatWindow({
       spaceId={spaceId}
       value={input}
       onChange={setInput}
+      focusRequest={focusRequest}
       prediction={prediction}
       attachments={attachments}
       onAttachments={setAttachments}
@@ -632,6 +637,7 @@ export function ChatWindow({
                     chat={chat}
                     onRename={() => setRenaming(true)}
                     onDeleted={onDeleted}
+                    onArchived={onArchived}
                     trigger={
                       <button
                         type="button"
@@ -673,7 +679,13 @@ export function ChatWindow({
             {composer}
             {!blocked && (
               <div className="mt-4 flex flex-col items-start gap-1">
-                <StarterList starters={shownStarters} onPick={setInput} />
+                <StarterList
+                  starters={shownStarters}
+                  onPick={(prompt) => {
+                    setInput(prompt);
+                    setFocusRequest((n) => n + 1);
+                  }}
+                />
                 {employee?.can_manage && (
                   <button
                     type="button"

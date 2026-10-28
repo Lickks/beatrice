@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 import { commentDrafts, draftKeys } from '../comments/drafts';
 import { ChatThreadList, NewChatButton } from '../chat/ChatThreadList';
 import { ChatWindow } from '../chat/ChatWindow';
-import { chatApi } from '../chat/model';
+import { chatApi, groupChats, type TeamChat } from '../chat/model';
 import { lastEmployee, rememberEmployee, usableEmployees, useChatData } from '../chat/useChatData';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { useNarrowWindow } from '../useNarrowWindow';
@@ -56,6 +56,16 @@ export function ChatPage() {
     setParams(p);
   };
 
+  // 归档的是正在看的对话：右边切到列表里相邻的未归档对话（先往下、没有再往上），都没有回新对话页；窄窗口回列表（照 Multica handleArchive）
+  const onArchived = (c: TeamChat) => {
+    if (c.id !== sessionId) return;
+    const g = groupChats(chats.map((x) => (x.id === c.id ? c : x)));
+    const list = [...g.pinned, ...g.recent];
+    const i = list.findIndex((x) => x.id === c.id);
+    const next = narrow ? undefined : (list[i + 1] ?? list[i - 1]);
+    open(next ? { session: next.id, employee: next.employee_id } : {});
+  };
+
   const showWindow = Boolean(active || (draftEmployee && !sessionId));
   const createEmployee = () => navigate(`${teamPath(spaceId, 'employees')}?new=1`);
   const startNew = (id: string) => {
@@ -85,6 +95,7 @@ export function ChatPage() {
           running={running}
           onSelect={(c) => open({ session: c.id, employee: c.employee_id })}
           onNew={startNew}
+          onArchived={onArchived}
           onCreateEmployee={createEmployee}
           windowInset={narrow && window.electronAPI?.platform !== 'darwin'}
           onDeleted={(id) => {
@@ -120,6 +131,7 @@ export function ChatPage() {
             commentDrafts.clear(draftKeys.chat(spaceId, id));
             open({});
           }}
+          onArchived={onArchived}
           onOpenEmployee={(id) => navigate(teamPath(spaceId, `employees/${id}`))}
           onBack={narrow ? () => open({}) : undefined}
         />

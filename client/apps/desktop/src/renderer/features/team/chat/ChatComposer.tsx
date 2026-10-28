@@ -12,8 +12,16 @@
  * 不能发送时（归档、没权限…）原因写在输入框占位里，能解开的（取消归档）按钮放在右下角发送钮的位置。
  * Solo 的 ChatInput 和本机会话逻辑绑得太深，这里复用它的 token、class 和 SendButton，不复用整个组件。
  */
-import { ChevronDown, ChevronRight, FolderKanban, ListTodo, Paperclip, Plus, X } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  FolderKanban,
+  ListTodo,
+  Paperclip,
+  Plus,
+  X,
+} from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { SendButton } from '@/components/new-chat/SendButton';
@@ -121,6 +129,7 @@ export function ChatComposer({
   onSend,
   onStop,
   autoFocus,
+  focusRequest = 0,
 }: {
   spaceId: string;
   value: string;
@@ -161,6 +170,8 @@ export function ChatComposer({
   onSend: () => void;
   onStop: () => void;
   autoFocus?: boolean;
+  /** 每加一次就聚焦输入框并把光标放到末尾（点开场建议填好内容后用，照 Multica requestInputFocus） */
+  focusRequest?: number;
 }) {
   const { t } = useTranslation('teamChat');
   const catalog = useIssueCatalog();
@@ -171,6 +182,12 @@ export function ChatComposer({
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   useAutoResize(textarea, value, 240);
+  useEffect(() => {
+    const el = textarea.current;
+    if (!focusRequest || !el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [focusRequest]);
 
   const project = projects.find((p) => p.id === projectId);
   const shortName = name.slice(0, NAME_MAX);

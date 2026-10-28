@@ -29,6 +29,8 @@ export function ChatActionsMenu({
   ctx,
   onRename,
   onDeleted,
+  onArchived,
+  onDelete,
 }: {
   chat: TeamChat;
   /** 「…」按钮；右键时不给，传 ctx */
@@ -36,6 +38,10 @@ export function ChatActionsMenu({
   ctx?: ContextMenuState;
   onRename: () => void;
   onDeleted: (chatId: string) => void;
+  /** 归档成功后调用（页面据此把右边从被归档的对话上切走） */
+  onArchived?: (chat: TeamChat) => void;
+  /** 列表行用：删除改成行内确认；不给就弹窗确认（头部菜单没有「行」可替换） */
+  onDelete?: () => void;
 }) {
   const { t } = useTranslation('teamChat');
   const { confirm } = useConfirmDialog();
@@ -74,10 +80,22 @@ export function ChatActionsMenu({
         {t('menu.rename')}
       </DropdownMenuItem>
       <DropdownMenuSeparator />
-      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void run(() => chatApi.archive(chat.id, !archived))}>
+      <DropdownMenuItem
+        className={MENU_ITEM_CLASS}
+        onSelect={() =>
+          void run(async () => {
+            await chatApi.archive(chat.id, !archived);
+            if (!archived) onArchived?.(chat);
+          })
+        }
+      >
         {archived ? t('menu.unarchive') : t('menu.archive')}
       </DropdownMenuItem>
-      <DropdownMenuItem className={MENU_ITEM_CLASS} variant="danger" onSelect={() => void remove()}>
+      <DropdownMenuItem
+        className={MENU_ITEM_CLASS}
+        variant="danger"
+        onSelect={() => (onDelete ? onDelete() : void remove())}
+      >
         {t('menu.delete')}
       </DropdownMenuItem>
     </>

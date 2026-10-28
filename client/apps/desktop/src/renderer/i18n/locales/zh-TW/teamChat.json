@@ -26,7 +26,10 @@
     "stop": "停止",
     "stopTitle": "停止這次執行？",
     "stopKeep": "繼續執行",
-    "stopConfirm": "停止執行"
+    "stopConfirm": "停止執行",
+    "deleteTitle": "刪除對話",
+    "deleteCancel": "取消",
+    "deleting": "刪除中…"
   },
   "menu": {
     "rename": "重命名",

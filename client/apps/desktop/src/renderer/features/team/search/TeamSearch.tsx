@@ -380,7 +380,12 @@ export function TeamSearch({
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      if (items.length) setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length);
+      if (items.length) {
+        const next = (active + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
+        setActive(next);
+        // 键盘移动高亮时跟着滚进可视区（鼠标悬停改 active 不滚，免得列表抖）
+        document.getElementById(`team-search-${next}`)?.scrollIntoView?.({ block: 'nearest' });
+      }
     } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault();
       run(items[active]);

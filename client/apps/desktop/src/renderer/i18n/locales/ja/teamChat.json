@@ -26,7 +26,10 @@
     "stop": "Stop",
     "stopTitle": "Stop this run?",
     "stopKeep": "Keep running",
-    "stopConfirm": "Stop run"
+    "stopConfirm": "Stop run",
+    "deleteTitle": "チャットを削除",
+    "deleteCancel": "キャンセル",
+    "deleting": "削除中…"
   },
   "menu": {
     "rename": "Rename",

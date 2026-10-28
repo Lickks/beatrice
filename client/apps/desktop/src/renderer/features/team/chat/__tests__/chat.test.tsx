@@ -164,6 +164,7 @@ describe('ChatPage', () => {
     const starter = await screen.findByRole('button', { name: 'starters.capabilities.label' });
     fireEvent.click(starter);
     const input = screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(input); // 点开场建议后光标已在输入框里
     expect(input.value).toBe('starters.capabilities.prompt');
     expect(api.post).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'input.send' }));
@@ -534,6 +535,42 @@ describe('ChatPage', () => {
     fireEvent.click(row('c2').querySelector('[data-chat-stop]') as HTMLElement);
     fireEvent.click(within(row('c2')).getByRole('button', { name: 'list.stopConfirm' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r7/cancel'));
+  });
+
+  it('hovering a row offers pin and archive icons; archiving the open chat jumps to the next one', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [
+        chat('c1', { updated_at: '2026-10-03' }),
+        chat('c2', { updated_at: '2026-10-02' }),
+      ],
+    });
+    api.patch.mockResolvedValue({});
+    const { container } = renderAt('/team/s1/chat?session=c1&employee=e1');
+    const row = (id: string) => container.querySelector(`[data-chat-id="${id}"]`) as HTMLElement;
+    await waitFor(() => expect(row('c1')).toBeTruthy());
+    fireEvent.click(within(row('c2')).getByRole('button', { name: 'menu.pin' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/chats/c2/pin', { pinned: true }));
+    fireEvent.click(within(row('c1')).getByRole('button', { name: 'menu.archive' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/chats/c1/archive', { archived: true }));
+    await waitFor(() => expect(location).toBe('/team/s1/chat?session=c2&employee=e1'));
+  });
+
+  it('deleting a chat from the row asks inline (no dialog) and then deletes', async () => {
+    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c1', { status: 'archived' })] });
+    api.del.mockResolvedValue({});
+    const { container } = renderAt('/team/s1/chat');
+    const row = () => container.querySelector('[data-chat-id="c1"]') as HTMLElement;
+    fireEvent.click(await screen.findByRole('button', { name: /list\.archived/ })); // 已归档的在底部「已归档」视图里
+    await waitFor(() => expect(row()).toBeTruthy());
+    fireEvent.click(within(row()).getByRole('button', { name: 'menu.delete' }));
+    expect(row().querySelector('[data-chat-delete-confirm]')).toBeTruthy();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.del).not.toHaveBeenCalled();
+    fireEvent.click(within(row()).getByRole('button', { name: 'list.deleteCancel' }));
+    expect(row().querySelector('[data-chat-delete-confirm]')).toBeNull();
+    fireEvent.click(within(row()).getByRole('button', { name: 'menu.delete' }));
+    fireEvent.click(within(row()).getByRole('button', { name: 'delete.confirm' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1'));
   });
 
   it('a space without usable employees says so and links to creating one', async () => {

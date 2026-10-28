@@ -26,7 +26,10 @@
     "stop": "Stop",
     "stopTitle": "Stop this run?",
     "stopKeep": "Keep running",
-    "stopConfirm": "Stop run"
+    "stopConfirm": "Stop run",
+    "deleteTitle": "Delete chat",
+    "deleteCancel": "Cancel",
+    "deleting": "Deleting…"
   },
   "menu": {
     "rename": "Rename",

@@ -26,7 +26,10 @@
     "stop": "停止",
     "stopTitle": "停止这次运行？",
     "stopKeep": "继续运行",
-    "stopConfirm": "停止运行"
+    "stopConfirm": "停止运行",
+    "deleteTitle": "删除对话",
+    "deleteCancel": "取消",
+    "deleting": "删除中…"
   },
   "menu": {
     "rename": "重命名",

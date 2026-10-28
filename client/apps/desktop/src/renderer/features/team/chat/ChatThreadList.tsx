@@ -4,13 +4,27 @@
  * 最后一条消息预览（在跑时也留着），未读圆点；
  * 选中行和侧栏选中项一样加深底色，左边一条强调色竖条；
  * 悬停「…」菜单（ChatActionsMenu）：置顶、重命名、归档 / 取消归档、删除；菜单开着时行保持悬停底色，只显示「…」不显示时间。
- * 在跑的行悬停时「…」左边多一个「停止」图标（照 Multica row_stop_aria），点了第二行换成「停止这次运行？ 继续运行 / 停止运行」的行内确认条，不弹窗、不进菜单；只停头部那一轮，排在后面的消息不动。
+ * 悬停时「…」左边直接放图标（照 Multica rowActions）：普通行是置顶 / 归档（在跑的行归档换成「停止」，点了第二行换成「停止这次运行？ 继续运行 / 停止运行」的行内确认条，
+ * 不弹窗、不进菜单；只停头部那一轮，排在后面的消息不动），已归档行是取消归档 / 删除。删除（图标和「…」菜单里的都是）也在行内确认「删除对话 取消 / 删除」，对话头部的「…」菜单仍弹窗。
+ * 归档的是正在看的对话时（图标、「…」菜单、头部菜单都一样），右边切到列表里相邻的未归档对话，没有就回到新对话页（窄窗口回列表），不停在只读页上。
  * 列表头「对话」标题右边紧跟「新建对话 +」；列表单独占满窗口时标题行右侧给窗口控制区让位。
  * 标题行下面一排「常用员工」头像（照 Multica quick-agent-bar，每人每个空间存在服务端，最多 5 个）：点头像开新对话、
  * 悬停看名字、右键「移出常用」，「+」从能对话的员工里加；空间里没有能对话的员工时整排不出现。
  * 列表空着只写一行灰字「还没有对话」（照 Multica no_previous，不管有没有员工）；空间里还没有能对话的数字员工时「+」置灰（tooltip「先创建数字员工」），点开写明原因并给「去创建数字员工」。
  */
-import { Archive, ArrowLeft, Bot, ListTodo, MoreHorizontal, Pin, Plus, Square } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowLeft,
+  Bot,
+  ListTodo,
+  MoreHorizontal,
+  Pin,
+  PinOff,
+  Plus,
+  Square,
+  Trash2,
+} from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -18,6 +32,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Spinner } from '@/components/ui/spinner';
+import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
@@ -30,6 +45,90 @@ import { OptionsPicker } from '../issues/pickers';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
 import { chatApi, formatChatTime, groupChats, MAX_PINNED_EMPLOYEES, toPreview, type ChatPinnedEmployee, type TeamChat } from './model';
 import { usableEmployees } from './useChatData';
+
+/** 行内确认条（照 Multica ConfirmRow）：替换预览那一行，不遮挡别的行；停止和删除共用 */
+function ConfirmRow({
+  label,
+  cancelText,
+  confirmText,
+  pending = false,
+  onCancel,
+  onConfirm,
+  ...attrs
+}: {
+  label: string;
+  cancelText: string;
+  confirmText: string;
+  pending?: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+  [attr: `data-${string}`]: boolean | undefined;
+}) {
+  return (
+    <div
+      className="flex min-w-0 flex-1 items-center gap-2"
+      {...attrs}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <span className="min-w-0 flex-1 truncate text-[var(--error-fg)]">{label}</span>
+      <button
+        type="button"
+        disabled={pending}
+        className="shrink-0 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+        onClick={onCancel}
+      >
+        {cancelText}
+      </button>
+      <button
+        type="button"
+        disabled={pending}
+        className="shrink-0 text-[var(--error-fg)] hover:underline disabled:opacity-50"
+        onClick={onConfirm}
+      >
+        {confirmText}
+      </button>
+    </div>
+  );
+}
+
+/** 悬停时出现在行尾的图标钮（Tip 提示，不用原生 title） */
+function RowIcon({
+  label,
+  onClick,
+  danger,
+  children,
+  ...attrs
+}: {
+  label: string;
+  onClick: () => void;
+  danger?: boolean;
+  children: ReactNode;
+  [attr: `data-${string}`]: boolean | undefined;
+}) {
+  return (
+    <Tip text={label}>
+      <button
+        type="button"
+        aria-label={label}
+        {...attrs}
+        className={cn(
+          'flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--surface-chip)]',
+          danger
+            ? 'hover:text-[var(--error-fg)]'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+        )}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClick();
+        }}
+        onKeyDown={(e) => e.stopPropagation()}
+      >
+        {children}
+      </button>
+    </Tip>
+  );
+}
 
 /** 空间里没有能对话的数字员工：写明原因，给去创建的入口 */
 export function NoEmployees({ onCreateEmployee }: { onCreateEmployee: () => void }) {
@@ -192,6 +291,7 @@ export function ChatThreadList({
   onSelect,
   onNew,
   onDeleted,
+  onArchived,
   onCreateEmployee,
   windowInset = false,
 }: {
@@ -204,6 +304,8 @@ export function ChatThreadList({
   onSelect: (chat: TeamChat) => void;
   onNew: (employeeId: string) => void;
   onDeleted: (chatId: string) => void;
+  /** 归档了某个对话（归档后调用）：页面据此把右边从它身上切走 */
+  onArchived: (chat: TeamChat) => void;
   onCreateEmployee: () => void;
   /** 列表单独占满窗口（窄窗口）：标题行右侧给 Windows 的最小化 / 最大化 / 关闭让位 */
   windowInset?: boolean;
@@ -213,6 +315,9 @@ export function ChatThreadList({
   const [renaming, setRenaming] = useState<string | null>(null);
   /** 正在行内确认「停止这次运行？」的对话 */
   const [confirmStop, setConfirmStop] = useState<string | null>(null);
+  /** 正在行内确认「删除对话」的对话；删除请求在路上时 deleting 为真 */
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const groups = groupChats(chats);
   // 右键弹的是「…」那份菜单：整张列表一份，记住右键的是哪条
   const ctx = useContextMenu();
@@ -237,6 +342,21 @@ export function ChatThreadList({
     if (runId) void run(() => chatApi.stop(runId));
   };
 
+  const archive = (chat: TeamChat, archived: boolean) =>
+    void run(async () => {
+      await chatApi.archive(chat.id, archived);
+      if (archived) onArchived(chat);
+    });
+  const remove = async (chat: TeamChat) => {
+    setDeleting(true);
+    await run(async () => {
+      await chatApi.remove(chat.id);
+      onDeleted(chat.id);
+    });
+    setDeleting(false);
+    setConfirmDelete(null);
+  };
+
   const row = (chat: TeamChat) => {
     const archived = chat.status === 'archived';
     const title = chat.title || t('untitled');
@@ -244,6 +364,7 @@ export function ChatThreadList({
     const last = chat.last_message;
     const typing = running.has(chat.id);
     const stopping = typing && confirmStop === chat.id;
+    const deleteAsk = confirmDelete === chat.id;
     // 在跑时预览照旧留着最后一条消息，「回复中…」放在时间的位置（照 Multica 列表：预览和状态同时看得到）
     const preview = last?.failure_reason && !typing ? (
       <span className="block truncate text-[var(--error-fg)]">{t('list.failed')}</span>
@@ -308,42 +429,73 @@ export function ChatThreadList({
             )}
           </div>
           <div className="mt-0.5 flex items-center gap-1.5 text-xs">
-            {stopping ? (
-              <div className="flex min-w-0 flex-1 items-center gap-2" data-chat-stop-confirm onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">{t('list.stopTitle')}</span>
-                <button type="button" className="shrink-0 text-[var(--text-tertiary)] hover:text-[var(--text-primary)]" onClick={() => setConfirmStop(null)}>
-                  {t('list.stopKeep')}
-                </button>
-                <button type="button" className="shrink-0 text-[var(--error-fg)] hover:underline" onClick={() => stopRun(chat.id)}>
-                  {t('list.stopConfirm')}
-                </button>
-              </div>
+            {deleteAsk ? (
+              <ConfirmRow
+                data-chat-delete-confirm
+                label={t('list.deleteTitle')}
+                cancelText={t('list.deleteCancel')}
+                confirmText={deleting ? t('list.deleting') : t('delete.confirm')}
+                pending={deleting}
+                onCancel={() => setConfirmDelete(null)}
+                onConfirm={() => void remove(chat)}
+              />
+            ) : stopping ? (
+              <ConfirmRow
+                data-chat-stop-confirm
+                label={t('list.stopTitle')}
+                cancelText={t('list.stopKeep')}
+                confirmText={t('list.stopConfirm')}
+                onCancel={() => setConfirmStop(null)}
+                onConfirm={() => stopRun(chat.id)}
+              />
             ) : (
               <div className="min-w-0 flex-1">{preview}</div>
             )}
             {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-cta-bg)]" aria-label={t('list.unread')} />}
           </div>
         </div>
-        {typing && !stopping && (
-          <button
-            type="button"
-            aria-label={t('list.stopAria')}
-            title={t('list.stop')}
-            data-chat-stop
-            className="absolute right-8 top-1.5 flex h-6 w-6 items-center justify-center rounded opacity-0 hover:bg-[var(--surface-hover)] focus:opacity-100 group-hover:opacity-100"
-            onClick={(e) => {
-              e.stopPropagation();
-              setConfirmStop(chat.id);
-            }}
-            onKeyDown={(e) => e.stopPropagation()}
-          >
-            <Square size={11} fill="currentColor" />
-          </button>
+        {!stopping && !deleteAsk && (
+          <div className="absolute right-8 top-1.5 flex items-center rounded bg-inherit opacity-0 focus-within:opacity-100 group-hover:opacity-100">
+            {archived ? (
+              <>
+                <RowIcon label={t('menu.unarchive')} onClick={() => archive(chat, false)}>
+                  <ArchiveRestore size={13} />
+                </RowIcon>
+                <RowIcon label={t('menu.delete')} danger onClick={() => setConfirmDelete(chat.id)}>
+                  <Trash2 size={13} />
+                </RowIcon>
+              </>
+            ) : (
+              <>
+                <RowIcon
+                  label={chat.pinned ? t('menu.unpin') : t('menu.pin')}
+                  onClick={() => void run(() => chatApi.pin(chat.id, !chat.pinned))}
+                >
+                  {chat.pinned ? <PinOff size={13} /> : <Pin size={13} className="-rotate-45" />}
+                </RowIcon>
+                {typing ? (
+                  <RowIcon
+                    label={t('list.stopAria')}
+                    data-chat-stop
+                    onClick={() => setConfirmStop(chat.id)}
+                  >
+                    <Square size={11} fill="currentColor" />
+                  </RowIcon>
+                ) : (
+                  <RowIcon label={t('menu.archive')} onClick={() => archive(chat, true)}>
+                    <Archive size={13} />
+                  </RowIcon>
+                )}
+              </>
+            )}
+          </div>
         )}
         <ChatActionsMenu
           chat={chat}
           onRename={() => setRenaming(chat.id)}
           onDeleted={onDeleted}
+          onArchived={onArchived}
+          onDelete={() => setConfirmDelete(chat.id)}
           trigger={
             <button
               type="button"
@@ -410,7 +562,14 @@ export function ChatThreadList({
         </button>
       )}
       {menuChat && (
-        <ChatActionsMenu chat={menuChat} ctx={ctx} onRename={() => setRenaming(menuChat.id)} onDeleted={onDeleted} />
+        <ChatActionsMenu
+          chat={menuChat}
+          ctx={ctx}
+          onRename={() => setRenaming(menuChat.id)}
+          onDeleted={onDeleted}
+          onArchived={onArchived}
+          onDelete={() => setConfirmDelete(menuChat.id)}
+        />
       )}
     </div>
   );
