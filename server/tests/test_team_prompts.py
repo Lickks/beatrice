@@ -346,6 +346,24 @@ def test_chat_prompt_with_attachment_and_continuity() -> None:
     assert_no_multica(prompt)
 
 
+def test_chat_prompt_lists_selected_skills() -> None:
+    """对话里 `/` 选的技能（只认员工启用着的）列在消息前。"""
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        for sid, name, enabled in (("tsk1", "verilog-lint", True), ("tsk2", "off-skill", False), ("tsk3", "unmounted", True)):
+            s.add(tm.TeamSkill(id=sid, space_id="tsp", name=name, created_by=x.alice["id"], created_at=iso(), updated_at=iso()))
+            if sid != "tsk3":
+                s.add(tm.TeamEmployeeSkill(employee_id=x.emp, skill_id=sid, enabled=enabled, created_at=iso()))
+        s.add(tm.TeamChat(id="tch", space_id="tsp", employee_id=x.emp, user_id=x.alice["id"], created_at=iso(), updated_at=iso()))
+        content = ("[/verilog-lint](slash://skill/tsk1) [/off-skill](slash://skill/tsk2) [/unmounted](slash://skill/tsk3) "
+                   "看看")
+        s.add(tm.TeamChatMessage(id="tcm", chat_id="tch", role="user", content=content, created_at=T1))
+    prompt = build(h, x, add_run(h, x, kind="chat", issue_id=None, chat_id="tch", trigger_source="chat"))["prompt"]
+    assert "Explicitly selected skills:\n- verilog-lint\n\nUser message:\n[/verilog-lint](slash://skill/tsk1)" in prompt
+    assert "off-skill\n" not in prompt.split("User message:")[0] and "unmounted\n" not in prompt.split("User message:")[0]
+
+
 def test_autopilot_and_quick_create_prompts() -> None:
     h = TeamHarness()
     x = setup(h, project=True)

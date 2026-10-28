@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from awb_cp.team import models as tm
-from awb_cp.team.chat import fallback_title, sanitize_title
+from awb_cp.team.chat import fallback_title, plain_mentions, sanitize_title
 from awb_cp.team.core import iso
 from team_harness import TeamHarness
 
@@ -373,6 +373,16 @@ def test_issue_reference_marks_chat_and_titles_it() -> None:
     other = new_chat(h, x)
     api(h, "POST", f"/v1/chats/{other['id']}/messages", x.alice, {"content": "看看 [S-1](mention://issue/x1)"})
     assert api(h, "GET", f"/v1/chats/{other['id']}", x.alice)["issue_id"] is None
+
+
+def test_selected_skill_stays_out_of_the_title() -> None:
+    """标题不带 slash:// 链接，技能写成 `/名`。"""
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "用 [/lint](slash://skill/tsk) 看看"})
+    assert api(h, "GET", f"/v1/chats/{chat['id']}", x.alice)["title"] == "用 /lint 看看"
+    assert plain_mentions("[/lint](slash://skill/tsk) 和 [@Eve](mention://employee/e1)") == "/lint 和 Eve"
 
 
 def test_sanitize_title() -> None:

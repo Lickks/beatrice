@@ -71,6 +71,7 @@ from awb_cp.team.core import (
 )
 from awb_cp.team.delegation import redact
 from awb_cp.team.issues import attachment_view
+from awb_cp.team.prompts import SLASH_SKILL_RE
 from awb_cp.team.runs import will_retry
 
 log = logging.getLogger("awb.cp.team.chat")
@@ -259,7 +260,8 @@ def _is_plain_reply(msg: tm.TeamChatMessage | None) -> bool:
 
 
 def plain_mentions(content: str) -> str:
-    """提及换成名字（起标题用，不让 mention:// 链接进标题）。"""
+    """提及、选的技能换成名字（起标题用，不让 mention:// / slash:// 链接进标题）。"""
+    content = SLASH_SKILL_RE.sub(lambda m: "/" + m.group(1), content)
     return _MENTION_RE.sub(r"\1", content)
 
 

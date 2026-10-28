@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -864,6 +865,10 @@ def _wakeup_prompt(f: _Facts) -> str:
     return out
 
 
+#: 对话输入框里 `/` 选的技能 `[/名字](slash://skill/<id>)`（照 Multica slash_skill.go）
+SLASH_SKILL_RE = re.compile(r"\[/((?:[^\]\\]|\\.)+)\]\(slash://skill/([^)]+)\)")
+
+
 def _chat_prompt(f: _Facts) -> str:
     out = "You are running as a chat assistant for a Beatrice team space.\nAudience: direct room.\n\n"
     # 连发几条时每轮各答各的：先找挂在这次运行（或它重跑的那次）上的用户消息，找不到才用最新一条
@@ -876,7 +881,19 @@ def _chat_prompt(f: _Facts) -> str:
 
     msg = _user_msg(f.run.id) or (_user_msg(f.run.rerun_of_run_id) if f.run.rerun_of_run_id else None) \
         or _user_msg(None)
-    out += f"User message:\n{msg.content if msg else f.run.handoff_note}\n"
+    content = msg.content if msg else f.run.handoff_note
+    # 消息里点名的技能（只认这个员工启用着的）：先列出来，免得员工从 slash:// 链接里猜（照 Multica prompt.go 的 Explicitly selected skills）
+    wanted = {m.group(2) for m in SLASH_SKILL_RE.finditer(content or "")}
+    if wanted:
+        picked = [n for sid, n in f.session.execute(
+            select(tm.TeamSkill.id, tm.TeamSkill.name)
+            .join(tm.TeamEmployeeSkill, tm.TeamEmployeeSkill.skill_id == tm.TeamSkill.id)
+            .where(tm.TeamEmployeeSkill.employee_id == f.run.employee_id, tm.TeamEmployeeSkill.enabled.is_(True),
+                   tm.TeamSkill.id.in_(wanted))
+            .order_by(tm.TeamSkill.name)).all()]
+        if picked:
+            out += "Explicitly selected skills:\n" + "".join(f"- {n}\n" for n in picked) + "\n"
+    out += f"User message:\n{content}\n"
     attachments = list(f.session.scalars(
         select(tm.TeamAttachment).where(tm.TeamAttachment.chat_message_id == msg.id).order_by(tm.TeamAttachment.created_at)
     )) if msg else []
