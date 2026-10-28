@@ -487,17 +487,14 @@ describe('ProjectDetailPage', () => {
     expect(api.post.mock.invocationCallOrder[0]).toBeLessThan(api.del.mock.invocationCallOrder[0]);
   });
 
-  it('asks before removing a resource', async () => {
+  it('removes a resource at once, without asking', async () => {
     respond('member');
     api.del.mockResolvedValue({ deleted: true });
     renderAt('/team/s1/projects/p1');
     await waitFor(() => expect(screen.getAllByTestId('project-resource')).toHaveLength(2));
-    confirmFn.mockResolvedValueOnce(false);
-    fireEvent.click(screen.getAllByLabelText('resource.remove')[0]);
-    await waitFor(() => expect(confirmFn).toHaveBeenCalledTimes(1));
-    expect(api.del).not.toHaveBeenCalled();
     fireEvent.click(screen.getAllByLabelText('resource.remove')[0]);
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/project-resources/r1'));
+    expect(confirmFn).not.toHaveBeenCalled();
   });
 
   it('folds the properties sidebar (remembered), keeping progress and failed runs under the title', async () => {

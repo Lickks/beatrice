@@ -1,5 +1,5 @@
 /**
- * 项目详情右栏的资源区：列出资源（标题 = 名称或仓库名 / 目录名、类型、完整地址、模式徽标），添加、编辑、移除（移除先确认，和删除项目同款确认框）。
+ * 项目详情右栏的资源区：列出资源（标题 = 名称或仓库名 / 目录名、类型、完整地址、模式徽标），添加、编辑、移除（照 Multica 点了直接移除、不确认，提示「已移除资源」）。
  * 某个资源导致运行在准备工作环境时失败（近似判断见 resourceFailure），卡片标红并在底部写「最近一次拉取失败：原因」和「编辑」；
  * 编辑对话框里把出问题的字段标红。给了 focus 就把那张卡滚到可视区中间、描一圈边闪 2 秒（从「N 条任务运行失败」跳过来）。
  */
@@ -8,9 +8,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
-import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 
 import { teamApi } from '../api';
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import type { TeamRun } from '../issues/types';
@@ -38,7 +38,6 @@ export function ResourcesSection({
   onError: (message: string) => void;
 }) {
   const { t } = useTranslation('teamProjects');
-  const confirm = useOptionalConfirmDialog();
   const [editing, setEditing] = useState<TeamProjectResource | null>(null);
   const [adding, setAdding] = useState(false);
   const focusRef = useRef<HTMLLIElement>(null);
@@ -63,19 +62,13 @@ export function ResourcesSection({
     onChanged();
   };
 
-  const remove = async (res: TeamProjectResource, name: string) => {
-    const ok = confirm
-      ? await confirm.confirm({
-          title: t('resource.removeTitle', { name }),
-          description: t('resource.removeHint'),
-          confirmText: t('action.remove'),
-          confirmVariant: 'destructive',
-        })
-      : true;
-    if (!ok) return;
+  const remove = async (res: TeamProjectResource) => {
     await teamApi
       .del(`/team/v1/project-resources/${res.id}`)
-      .then(onChanged)
+      .then(() => {
+        toast.success(t('resource.removed'));
+        onChanged();
+      })
       .catch((e: Error) => onError(e.message));
   };
 
@@ -122,7 +115,7 @@ export function ResourcesSection({
                   aria-label={t('resource.remove')}
                   title={t('resource.remove')}
                   className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-                  onClick={() => void remove(res, title)}
+                  onClick={() => void remove(res)}
                 >
                   <Trash2 size={12} />
                 </button>

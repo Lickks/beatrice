@@ -105,8 +105,7 @@
       "ssh": "SSH folder"
     },
     "type": "Resource type",
-    "removeTitle": "Remove resource \"{{name}}\"?",
-    "removeHint": "Future runs no longer get this resource. This cannot be undone; add it again to use it.",
+    "removed": "Resource removed",
     "lastFailure": "Last fetch failed: {{reason}}",
     "discard": "Remove this resource",
     "done": "Done",

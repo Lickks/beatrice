@@ -105,8 +105,7 @@
       "ssh": "SSH 目录"
     },
     "type": "资源类型",
-    "removeTitle": "移除资源「{{name}}」？",
-    "removeHint": "之后的运行不再带上这个资源。移除后不能恢复，要用就重新添加。",
+    "removed": "已移除资源",
     "lastFailure": "最近一次拉取失败：{{reason}}",
     "discard": "移除此资源",
     "done": "完成",

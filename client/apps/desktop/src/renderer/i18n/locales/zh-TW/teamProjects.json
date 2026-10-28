@@ -105,8 +105,7 @@
       "ssh": "SSH 目錄"
     },
     "type": "資源類型",
-    "removeTitle": "移除資源「{{name}}」？",
-    "removeHint": "之後的執行不再帶上這個資源。移除後無法復原，要用就重新新增。",
+    "removed": "已移除資源",
     "lastFailure": "最近一次拉取失敗：{{reason}}",
     "discard": "移除此資源",
     "done": "完成",
