@@ -373,7 +373,7 @@ describe('CommentComposer steer', () => {
 });
 
 describe('ExecutionLog', () => {
-  it('lists active runs first with a stop button, folds history, and offers retry on failed runs', async () => {
+  it('lists active runs first with a stop button, then the latest ended runs, and offers retry on failed runs', async () => {
     post.mockResolvedValue({});
     const onChanged = vi.fn();
     render(
@@ -383,12 +383,11 @@ describe('ExecutionLog', () => {
       />,
     );
     expect(document.querySelector('[data-run-id="live"]')).toBeTruthy();
-    expect(document.querySelector('[data-run-id="old"]')).toBeNull();
+    expect(document.querySelector('[data-run-id="old"]')).toBeTruthy();
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'stop' }));
     });
     expect(post).toHaveBeenCalledWith('/team/v1/runs/live/cancel');
-    fireEvent.click(screen.getByText('history|1'));
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'retry' }));
     });
@@ -677,21 +676,59 @@ describe('label activity, run chip and system comments', () => {
 });
 
 describe('run log layout', () => {
-  it('shows the latest run flat, keeps older ones under the history toggle, and says "hide" once open', () => {
+  it('lists the latest 3 ended runs and points to the timeline for the rest; the header sums runs and cost', () => {
+    const ended = (id: string, at: string, cost = 0) =>
+      run({ id, status: 'completed', created_at: at, started_at: at, completed_at: at, usage: cost ? { input_tokens: 100, output_tokens: 50, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: cost } : undefined });
     render(
       <ExecutionLog
         runs={[
-          run({ id: 'old', status: 'completed', created_at: '2026-10-24T08:00:00Z' }),
-          run({ id: 'new', status: 'completed', created_at: '2026-10-24T09:00:00Z' }),
+          ended('r1', '2026-10-24T08:00:00Z', 0.5),
+          ended('r2', '2026-10-24T09:00:00Z', 1),
+          ended('r3', '2026-10-24T10:00:00Z'),
+          ended('r4', '2026-10-24T11:00:00Z', 0.25),
         ]}
         onChanged={() => {}}
       />,
     );
-    expect(document.querySelector('[data-run-id="new"]')).toBeTruthy();
-    expect(document.querySelector('[data-run-id="old"]')).toBeNull();
-    fireEvent.click(screen.getByText('history|1'));
-    expect(document.querySelector('[data-run-id="old"]')).toBeTruthy();
-    expect(screen.getByText('hideHistory')).toBeTruthy();
+    const ids = [...document.querySelectorAll('[data-run-id]')].map((el) => el.getAttribute('data-run-id'));
+    expect(ids).toEqual(['r4', 'r3', 'r2']);
+    expect(screen.getByText('openTimeline · moreRuns|1')).toBeTruthy();
+    // 头部合计：4 次运行 · 三次有用量记录的 $1.75；没有用量的那次行上写「—」
+    expect(document.querySelector('[data-runs-total]')?.textContent).toBe('summaryRuns|4 · $1.75');
+    expect(document.querySelector('[data-run-id="r3"]')?.textContent).toContain('—');
+    expect(document.querySelector('[data-run-id="r2"]')?.textContent).toContain('$1.00');
+    expect(document.querySelectorAll('[data-run-cost-bars] [data-bar-status]')).toHaveLength(4);
+  });
+
+  it('ticks the elapsed time of a running row and the header counts what is active', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-24T10:01:00Z'));
+    render(<ExecutionLog runs={[run({ id: 'live', started_at: '2026-10-24T10:00:00Z' })]} onChanged={() => {}} />);
+    const timer = () => document.querySelector('[data-run-id="live"] [data-run-timer]')?.textContent;
+    const before = timer();
+    act(() => void vi.advanceTimersByTime(5000));
+    expect(timer()).not.toBe(before);
+    expect(document.querySelector('[data-active-count]')?.textContent).toBe('1');
+    vi.useRealTimers();
+  });
+
+  it('opens the run history from the header total and from a cost bar', async () => {
+    get.mockResolvedValue({ unpriced_models: ['foo-model'] });
+    render(
+      <ExecutionLog
+        runs={[run({ id: 'a', status: 'completed', started_at: '2026-10-24T09:00:00Z', completed_at: '2026-10-24T09:05:00Z', model: 'anthropic/foo-model-20250101', usage: { input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 2 } })]}
+        onChanged={() => {}}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(document.querySelector('[data-runs-total]')!);
+    });
+    expect(screen.getByRole('dialog').textContent).toContain('timelineTitle');
+    expect(document.querySelector('[data-stat="spent"]')?.textContent).toContain('$2.00');
+    expect(document.querySelector('[data-timeline-run="a"]')?.textContent).toContain('foo-model');
+    expect(document.body.textContent).toContain('noteUnmapped|foo-model');
+    fireEvent.click(screen.getByText('viewCumulative'));
+    expect(document.querySelector('[data-view-panel="cumulative"] svg')).toBeTruthy();
   });
 
   it('turns a team tool result into one readable line', () => {

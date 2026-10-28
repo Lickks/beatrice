@@ -134,14 +134,6 @@
     "failed": "失敗",
     "cancelled": "已停止"
   },
-  "issue": {
-    "title": "用量",
-    "summary": "{{runs}} 次運行 · {{tokens}} tokens · {{time}}",
-    "runs": "這個任務上的運行",
-    "cumulative": "累計 {{cost}}",
-    "inFlight": "還有 {{count}} 次運行未結束",
-    "unpriced": "{{models}} 未設定單價，費用按 0 計"
-  },
   "employee": {
     "title": "用量",
     "cost": "費用",

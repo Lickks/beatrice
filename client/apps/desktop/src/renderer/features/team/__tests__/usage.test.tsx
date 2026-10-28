@@ -21,7 +21,6 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 import { UsagePage } from '../pages/UsagePage';
 import { TeamSelect } from '../pages/settings/TeamSelect';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
-import { IssueUsageSection } from '../usage/IssueUsageSection';
 import { bucketize, dayKeys, durationScale, failureClassOf, failureMix, fmtDuration, niceScale, RESTRICTED, sortFailures } from '../usage/model';
 
 class ResizeObserverStub {
@@ -388,45 +387,6 @@ describe('UsagePage trend', () => {
     expect(screen.queryByText(/kpi.tokensHint/)).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: 'trend.tokens' }));
     expect(screen.getByText('trend.empty.tokens')).toBeTruthy();
-  });
-});
-
-describe('IssueUsageSection', () => {
-  it('shows the total and each run with a running sum', async () => {
-    api.get.mockResolvedValue({
-      issue_id: 'i1',
-      totals: { ...totals({ cost_usd: 0.75, run_count: 2, input_tokens: 200 }), all_run_count: 3 },
-      runs: [
-        { id: 'r1', employee_name: 'Coder', status: 'completed', cost_usd: 0.5, input_tokens: 100, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, duration_seconds: 30, completed_at: '2026-10-01T00:00:00Z' },
-        { id: 'r2', employee_name: 'Coder', status: 'failed', cost_usd: 0.25, input_tokens: 100, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, duration_seconds: 90, completed_at: '2026-10-01T00:00:00Z' },
-        { id: 'r3', employee_name: 'Coder', status: 'running', cost_usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, duration_seconds: 0, completed_at: null },
-      ],
-      unpriced_models: [],
-    });
-    render(<IssueUsageSection issueId="i1" />);
-    expect(await screen.findByText('$0.75')).toBeTruthy();
-    expect(screen.getByText('$0.75').getAttribute('title')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /issue.title/ }));
-    const list = screen.getByRole('list', { name: 'issue.runs' });
-    expect(within(list).getAllByRole('listitem')).toHaveLength(3);
-    expect(list.textContent).toContain('issue.cumulative{"cost":"$0.75"}');
-    expect(list.textContent).toContain('issue.inFlight{"count":1}');
-  });
-});
-
-describe('IssueUsageSection unpriced models', () => {
-  it('says which models have no price on file in the cost tooltip', async () => {
-    api.get.mockResolvedValue({
-      issue_id: 'i1',
-      totals: { ...totals({ run_count: 1, input_tokens: 500 }), all_run_count: 1 },
-      runs: [
-        { id: 'r1', employee_name: 'Coder', status: 'completed', cost_usd: 0, input_tokens: 500, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, duration_seconds: 30, completed_at: '2026-10-01T00:00:00Z' },
-      ],
-      unpriced_models: ['gw-a', 'gw-b'],
-    });
-    render(<IssueUsageSection issueId="i1" />);
-    const cost = await screen.findByText('$0.00');
-    expect(cost.getAttribute('title')).toBe('issue.unpriced{"models":"gw-a, gw-b"}');
   });
 });
 

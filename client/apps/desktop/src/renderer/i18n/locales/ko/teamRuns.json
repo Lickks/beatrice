@@ -1,7 +1,6 @@
 {
   "title": "Execution log",
   "empty": "No runs yet",
-  "history": "Show past runs ({{count}})",
   "stop": "Stop",
   "stopTitle": "Stop this run?",
   "stopDescription": "{{name}} stops right away. Everyone in the team space can see who stopped it.",
@@ -73,7 +72,8 @@
   "meta": {
     "started": "Started {{time}}",
     "took": "took {{duration}}",
-    "events": "{{count}} events"
+    "events": "{{count}} events",
+    "tokens": "토큰 {{tokens}}"
   },
   "filter": {
     "label": "Filter",
@@ -170,7 +170,6 @@
       "failed": "Failed: {{error}}"
     }
   },
-  "hideHistory": "Hide past runs",
   "rawData": "Raw data",
   "eventIndex": "Event {{n}}",
   "failedTag": "Run failed",
@@ -192,5 +191,40 @@
     "reportCause": "Cause: {{cause}}",
     "reportRun": "Run id: {{id}}",
     "reportRequest": "Request id: {{id}}"
-  }
+  },
+  "summaryRuns": "실행 {{count}}회",
+  "summaryActive": "{{count}}개 진행 중",
+  "usageTotalTooltip": "실행 기록 열기",
+  "statSpent": "사용 비용",
+  "statTokens": "토큰",
+  "statAgentTime": "작업 시간",
+  "statElapsed": "경과 시간",
+  "statRuns": "실행 횟수",
+  "latest": "최근",
+  "openTimeline": "타임라인 열기",
+  "moreRuns": "{{count}}회 더",
+  "stripAria": "실행별 비용 — 실행 기록 열기",
+  "stripNoUsage": "사용량 기록 없음",
+  "sparklineNow": "지금",
+  "timelineTitle": "실행 기록",
+  "viewLabel": "보기",
+  "viewRuns": "실행별",
+  "viewCumulative": "누적",
+  "legendRun": "막대 하나가 실행 1회의 비용입니다. 클릭하면 실행 기록이 열립니다",
+  "legendCumulative": "누적 비용",
+  "chartAria": "작업 누적 비용 추이",
+  "tooltipTotal": "누적 {{cost}}",
+  "peak": "가장 큰 실행: {{name}} {{cost}} ({{percent}}%)",
+  "noUsage": "이 작업의 실행에는 아직 비용 기록이 없습니다",
+  "countFailed": "{{count}}회 실패",
+  "countCancelled": "{{count}}회 중지",
+  "countActive": "{{count}}회 진행 중",
+  "dayToday": "오늘",
+  "dayYesterday": "어제",
+  "tokensBreakdown": "입력 {{input}} · 출력 {{output}} · 캐시 {{cached}}",
+  "byEmployee": "디지털 직원별",
+  "byModel": "모델별",
+  "runList": "실행 목록",
+  "noteEstimate": "비용은 모델 가격표로 추정한 값입니다.",
+  "noteUnmapped": "{{models}}은(는) 단가가 설정되지 않아 비용을 0으로 계산합니다."
 }

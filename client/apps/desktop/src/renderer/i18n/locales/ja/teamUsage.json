@@ -134,14 +134,6 @@
     "failed": "Failed",
     "cancelled": "Cancelled"
   },
-  "issue": {
-    "title": "Usage",
-    "summary": "{{runs}} runs · {{tokens}} tokens · {{time}}",
-    "runs": "Runs on this issue",
-    "cumulative": "total {{cost}}",
-    "inFlight": "{{count}} run(s) still in progress",
-    "unpriced": "No price set for {{models}}; cost counted as 0"
-  },
   "employee": {
     "title": "Usage",
     "cost": "Cost",

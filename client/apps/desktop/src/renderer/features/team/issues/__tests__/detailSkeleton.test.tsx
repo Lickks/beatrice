@@ -19,7 +19,6 @@ vi.mock('../detail/IssueDescription', () => ({ IssueDescription: () => null }));
 vi.mock('../detail/IssueProperties', () => ({ IssueProperties: () => null, PropertyStrip: () => null }));
 vi.mock('../detail/SubIssues', () => ({ SubIssues: () => null }));
 vi.mock('../detail/ExecutionLog', async (orig) => ({ ...((await orig()) as object), ExecutionLog: () => null, FailedRunBanner: () => null }));
-vi.mock('../../usage/IssueUsageSection', () => ({ IssueUsageSection: () => null }));
 vi.mock('../../vcs/PullRequestsSection', () => ({ PullRequestsSection: () => null }));
 vi.mock('../../quick-actions/QuickActionsSection', () => ({ QuickActionsSection: () => null }));
 vi.mock('../../wakeups/WakeupsSection', () => ({ WAKEUPS_SECTION_ID: 'w', WakeupsSection: () => null }));

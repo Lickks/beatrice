@@ -50,3 +50,8 @@ export const hasUsage = (run: TeamRun) => Boolean(run.usage && runTokens(run.usa
 
 /** 右栏执行日志的锚点：头部「N 个数字员工工作中」点了滚过去 */
 export const EXECUTION_LOG_ID = 'team-issue-execution-log';
+
+/** 模型名去掉厂商前缀和日期后缀：anthropic/claude-sonnet-4-5-20250929 → claude-sonnet-4-5 */
+export function shortModel(model: string | undefined): string {
+  return (model ?? '').split('/').pop()!.replace(/-\d{8}$/, '');
+}

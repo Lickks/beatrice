@@ -1,7 +1,6 @@
 {
   "title": "Execution log",
   "empty": "No runs yet",
-  "history": "Show past runs ({{count}})",
   "stop": "Stop",
   "stopTitle": "Stop this run?",
   "stopDescription": "{{name}} stops right away. Everyone in the team space can see who stopped it.",
@@ -73,7 +72,8 @@
   "meta": {
     "started": "Started {{time}}",
     "took": "took {{duration}}",
-    "events": "{{count}} events"
+    "events": "{{count}} events",
+    "tokens": "{{tokens}} トークン"
   },
   "filter": {
     "label": "Filter",
@@ -170,7 +170,6 @@
       "failed": "Failed: {{error}}"
     }
   },
-  "hideHistory": "Hide past runs",
   "rawData": "Raw data",
   "eventIndex": "Event {{n}}",
   "failedTag": "Run failed",
@@ -192,5 +191,40 @@
     "reportCause": "Cause: {{cause}}",
     "reportRun": "Run id: {{id}}",
     "reportRequest": "Request id: {{id}}"
-  }
+  },
+  "summaryRuns": "{{count}} 回の実行",
+  "summaryActive": "{{count}} 件進行中",
+  "usageTotalTooltip": "実行履歴を開く",
+  "statSpent": "費用",
+  "statTokens": "トークン",
+  "statAgentTime": "作業時間",
+  "statElapsed": "経過時間",
+  "statRuns": "実行回数",
+  "latest": "最近",
+  "openTimeline": "タイムラインを開く",
+  "moreRuns": "他 {{count}} 回",
+  "stripAria": "各実行の費用 — 実行履歴を開く",
+  "stripNoUsage": "使用量の記録なし",
+  "sparklineNow": "現在",
+  "timelineTitle": "実行履歴",
+  "viewLabel": "表示",
+  "viewRuns": "実行ごと",
+  "viewCumulative": "累計",
+  "legendRun": "1 本が 1 回の実行の費用。クリックで実行記録を開く",
+  "legendCumulative": "累計費用",
+  "chartAria": "タスクの累計費用の推移",
+  "tooltipTotal": "累計 {{cost}}",
+  "peak": "最大の実行: {{name}} {{cost}}（{{percent}}%）",
+  "noUsage": "このタスクの実行にはまだ費用の記録がありません",
+  "countFailed": "{{count}} 回失敗",
+  "countCancelled": "{{count}} 回停止",
+  "countActive": "{{count}} 回進行中",
+  "dayToday": "今日",
+  "dayYesterday": "昨日",
+  "tokensBreakdown": "入力 {{input}} · 出力 {{output}} · キャッシュ {{cached}}",
+  "byEmployee": "デジタル社員別",
+  "byModel": "モデル別",
+  "runList": "実行一覧",
+  "noteEstimate": "費用はモデルの価格表からの概算です。",
+  "noteUnmapped": "{{models}} は単価が未設定のため、費用は 0 として計算されます。"
 }

@@ -1,7 +1,6 @@
 {
   "title": "执行日志",
   "empty": "还没有运行",
-  "history": "显示历史运行（{{count}}）",
   "stop": "停止",
   "stopTitle": "停止这次运行？",
   "stopDescription": "{{name}} 会立即停下，团队空间里所有人都能看到是谁停止的。",
@@ -73,7 +72,8 @@
   "meta": {
     "started": "开始于 {{time}}",
     "took": "耗时 {{duration}}",
-    "events": "{{count}} 个事件"
+    "events": "{{count}} 个事件",
+    "tokens": "{{tokens}} tokens"
   },
   "filter": {
     "label": "筛选",
@@ -170,7 +170,6 @@
       "failed": "失败：{{error}}"
     }
   },
-  "hideHistory": "收起历史运行",
   "rawData": "查看原始数据",
   "eventIndex": "第 {{n}} 个事件",
   "failedTag": "运行失败",
@@ -192,5 +191,40 @@
     "reportCause": "原因：{{cause}}",
     "reportRun": "运行 id：{{id}}",
     "reportRequest": "request id：{{id}}"
-  }
+  },
+  "summaryRuns": "{{count}} 次运行",
+  "summaryActive": "{{count}} 个进行中",
+  "usageTotalTooltip": "打开运行记录",
+  "statSpent": "已花费",
+  "statTokens": "Token",
+  "statAgentTime": "数字员工工作",
+  "statElapsed": "经过时间",
+  "statRuns": "运行次数",
+  "latest": "最近",
+  "openTimeline": "打开时间线",
+  "moreRuns": "还有 {{count}} 次",
+  "stripAria": "每次运行的费用——打开运行记录",
+  "stripNoUsage": "没有用量记录",
+  "sparklineNow": "现在",
+  "timelineTitle": "运行记录",
+  "viewLabel": "视图",
+  "viewRuns": "按次",
+  "viewCumulative": "累计",
+  "legendRun": "每根柱是一次运行的费用，点开看执行记录",
+  "legendCumulative": "累计费用",
+  "chartAria": "任务累计费用随时间的变化",
+  "tooltipTotal": "累计 {{cost}}",
+  "peak": "花得最多的一次：{{name}} {{cost}}（占 {{percent}}%）",
+  "noUsage": "这个任务的运行还没有费用记录",
+  "countFailed": "{{count}} 次失败",
+  "countCancelled": "{{count}} 次已停止",
+  "countActive": "{{count}} 次进行中",
+  "dayToday": "今天",
+  "dayYesterday": "昨天",
+  "tokensBreakdown": "输入 {{input}} · 输出 {{output}} · 缓存 {{cached}}",
+  "byEmployee": "按数字员工",
+  "byModel": "按模型",
+  "runList": "每次运行",
+  "noteEstimate": "费用是按模型价目表估算的。",
+  "noteUnmapped": "{{models}} 未配置单价，费用按 0 计。"
 }

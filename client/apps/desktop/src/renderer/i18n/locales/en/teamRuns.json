@@ -1,7 +1,6 @@
 {
   "title": "Execution log",
   "empty": "No runs yet",
-  "history": "Show past runs ({{count}})",
   "stop": "Stop",
   "stopTitle": "Stop this run?",
   "stopDescription": "{{name}} stops right away. Everyone in the team space can see who stopped it.",
@@ -73,7 +72,8 @@
   "meta": {
     "started": "Started {{time}}",
     "took": "took {{duration}}",
-    "events": "{{count}} events"
+    "events": "{{count}} events",
+    "tokens": "{{tokens}} tokens"
   },
   "filter": {
     "label": "Filter",
@@ -170,7 +170,6 @@
       "failed": "Failed: {{error}}"
     }
   },
-  "hideHistory": "Hide past runs",
   "rawData": "Raw data",
   "eventIndex": "Event {{n}}",
   "failedTag": "Run failed",
@@ -192,5 +191,40 @@
     "reportCause": "Cause: {{cause}}",
     "reportRun": "Run id: {{id}}",
     "reportRequest": "Request id: {{id}}"
-  }
+  },
+  "summaryRuns": "{{count}} runs",
+  "summaryActive": "{{count}} in progress",
+  "usageTotalTooltip": "Open run history",
+  "statSpent": "Spent",
+  "statTokens": "Tokens",
+  "statAgentTime": "Employee work time",
+  "statElapsed": "Elapsed",
+  "statRuns": "Runs",
+  "latest": "Latest",
+  "openTimeline": "Open timeline",
+  "moreRuns": "{{count}} more",
+  "stripAria": "Cost of each run — open run history",
+  "stripNoUsage": "No usage recorded",
+  "sparklineNow": "Now",
+  "timelineTitle": "Run history",
+  "viewLabel": "View",
+  "viewRuns": "Per run",
+  "viewCumulative": "Cumulative",
+  "legendRun": "Each bar is one run's cost; click to open its transcript",
+  "legendCumulative": "Cumulative cost",
+  "chartAria": "Cumulative cost of this task over time",
+  "tooltipTotal": "Total {{cost}}",
+  "peak": "Biggest run: {{name}} {{cost}} ({{percent}}%)",
+  "noUsage": "No cost recorded for this task's runs yet",
+  "countFailed": "{{count}} failed",
+  "countCancelled": "{{count}} stopped",
+  "countActive": "{{count}} in progress",
+  "dayToday": "Today",
+  "dayYesterday": "Yesterday",
+  "tokensBreakdown": "Input {{input}} · Output {{output}} · Cached {{cached}}",
+  "byEmployee": "By employee",
+  "byModel": "By model",
+  "runList": "Runs",
+  "noteEstimate": "Costs are estimated from the model price list.",
+  "noteUnmapped": "{{models}} has no price configured; its cost counts as 0."
 }
