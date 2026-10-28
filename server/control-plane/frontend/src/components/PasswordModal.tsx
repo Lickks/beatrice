@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { copyText } from "../copyText";
+import "../styles/accounts.css";
 import { IconCheck, IconClose, IconCopy } from "../icons";
 
 /**
@@ -35,32 +36,16 @@ export default function PasswordModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+      <div className="modal confirm-dialog" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <div className="confirm-head">
           <h3>发给用户的登录信息</h3>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
             <IconClose />
           </button>
         </div>
-        <p className="muted" style={{ margin: ".35rem 0 .75rem" }}>
-          密码只显示这一次，请复制整段发给用户。
-        </p>
-        <pre
-          className="mono"
-          style={{
-            background: "rgba(128,128,128,.12)",
-            padding: ".75rem 1rem",
-            borderRadius: 8,
-            fontSize: 15,
-            letterSpacing: ".5px",
-            userSelect: "all",
-            wordBreak: "break-all",
-            whiteSpace: "pre-wrap",
-          }}
-        >
-          {text}
-        </pre>
-        <div className="row" style={{ marginTop: ".85rem", justifyContent: "flex-end" }}>
+        <div className="confirm-body">密码只显示这一次，请复制整段发给用户。</div>
+        <pre className="mono pw-box">{text}</pre>
+        <div className="confirm-actions">
           <button type="button" className="secondary" onClick={onClose}>
             我已保存
           </button>
