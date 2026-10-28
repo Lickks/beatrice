@@ -221,6 +221,25 @@ describe('SourceContextBadge', () => {
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/i1?comment=c2');
   });
 
+  it('lists only attachments that are not embedded in the text; embedded ones show in the text where they were put', () => {
+    const att = (id: string, filename: string, embedded?: boolean) => ({
+      id, blob_id: `b-${id}`, owner_type: 'comment', owner_id: 'c2', filename, content_type: 'text/plain', size_bytes: 1, created_at: '', ...(embedded ? { embedded } : {}),
+    });
+    const snapshot = {
+      ...SNAP,
+      source_issue: { ...SNAP.source_issue, attachments: [att('a0', 'desc-pic.png', true), att('a1', 'desc-clip.txt')] },
+      comment_thread: [SNAP.comment_thread[0], { ...SNAP.comment_thread[1], attachments: [att('a2', 'shot.png', true), att('a3', 'clip.txt')] }],
+    };
+    render(
+      <MemoryRouter>
+        <SourceContextBadge context={context({ snapshot })} parent={null} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText('sourceContext.contextSnapshot'));
+    const listed = [...document.querySelectorAll('[data-source-context-content] [data-attachment-id]')].map((el) => el.getAttribute('data-attachment-id'));
+    expect(listed.sort()).toEqual(['a1', 'a3']);
+  });
+
   it('offers no jump when the source comment is gone', () => {
     render(
       <MemoryRouter>

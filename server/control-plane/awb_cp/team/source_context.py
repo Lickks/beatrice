@@ -70,9 +70,12 @@ def _dumps(value: Any) -> str:
 
 
 def _attachment(row: tm.TeamAttachment, owner_type: str, owner_id: str) -> dict[str, Any]:
-    return {"id": row.id, "blob_id": row.blob_id, "owner_type": owner_type, "owner_id": owner_id,
-            "filename": row.filename, "content_type": row.content_type, "size_bytes": int(row.size_bytes),
-            "created_at": row.created_at}
+    out = {"id": row.id, "blob_id": row.blob_id, "owner_type": owner_type, "owner_id": owner_id,
+           "filename": row.filename, "content_type": row.content_type, "size_bytes": int(row.size_bytes),
+           "created_at": row.created_at}
+    if row.embedded:  # 从正文嵌入的，来源上下文里只在正文原位显示、不单列；没嵌入的不带这个键，旧快照的摘要不变
+        out["embedded"] = True
+    return out
 
 
 def issue_snapshot(session: Session, issue: tm.TeamIssue) -> dict[str, Any]:

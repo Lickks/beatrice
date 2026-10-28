@@ -133,6 +133,8 @@ export interface SourceContextAttachment {
   content_type: string;
   size_bytes: number;
   created_at: string;
+  /** 从正文嵌入的（只有嵌入的才带）：来源上下文里在正文原位显示，不单列成卡片 */
+  embedded?: boolean;
 }
 
 export interface SourceContextIssueSnapshot {

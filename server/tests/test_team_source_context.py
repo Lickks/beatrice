@@ -56,6 +56,25 @@ def test_preview_captures_thread_up_to_anchor() -> None:
     assert (r.status_code, r.json()["code"]) == (409, "source_context_invalid_path")
 
 
+def test_snapshot_marks_embedded_attachments_and_leaves_others_unmarked() -> None:
+    """嵌进正文的附件在快照里带 embedded: true（客户端据此不单列），回形针加的不带这个键（旧快照的摘要不变）。"""
+    e = Env()
+
+    def upload(name: str) -> dict:
+        return e.h.client.post(f"/team/v1/spaces/{e.space}/blobs", content=b"x",
+                               headers={**e.alice["headers"], "X-Filename": name, "Content-Type": "text/plain"}
+                               ).json()["result"]
+
+    pasted, clip, shot, doc = upload("pasted.png"), upload("clip.txt"), upload("shot.png"), upload("doc.txt")
+    e.req("PATCH", f"/issues/{e.issue['id']}", json={"attachment_ids": [clip["id"]], "inline_attachment_ids": [pasted["id"]]})
+    anchor = e.comment("带图", attachment_ids=[doc["id"]], inline_attachment_ids=[shot["id"]])
+    p = e.preview(anchor["id"])
+    issue_files = {a["filename"]: a.get("embedded", "无此键") for a in p["source_issue"]["attachments"]}
+    assert issue_files == {"pasted.png": True, "clip.txt": "无此键"}
+    comment_files = {a["filename"]: a.get("embedded", "无此键") for a in p["comment_thread"][-1]["attachments"]}
+    assert comment_files == {"shot.png": True, "doc.txt": "无此键"}
+
+
 def test_manual_create_attaches_snapshot_and_reports_changes() -> None:
     e = Env()
     root = e.comment("根")

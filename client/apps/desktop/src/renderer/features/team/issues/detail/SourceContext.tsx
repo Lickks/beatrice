@@ -31,8 +31,9 @@ import type {
   TeamIssue,
 } from '../types';
 
+/** 单列成卡片的附件：从正文嵌入的已经在正文原位显示（Multica 的来源上下文只渲染正文，也不单列） */
 const asAttachments = (items: SourceContextAttachment[]): TeamAttachment[] =>
-  items.map((a) => ({ ...a, issue_id: null, comment_id: null, uploader_type: '', uploader_id: '' }));
+  items.filter((a) => !a.embedded).map((a) => ({ ...a, issue_id: null, comment_id: null, uploader_type: '', uploader_id: '' }));
 
 /** 预览失败的原因（照 Multica useSourceContextFailureMessage）；删了的来源不给「刷新」 */
 export function useSourceContextFailure(): (error: unknown) => { message: string; retry: boolean } {
