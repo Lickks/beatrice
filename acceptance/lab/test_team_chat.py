@@ -1,4 +1,4 @@
-"""Team · 对话：W-58 ~ W-60、W-401、W-402、W-601。只经控制面 /team/v1 对外接口；W-60、W-401 等数字员工在节点上真跑完（[双]）。"""
+"""Team · 对话：W-58 ~ W-60、W-401、W-402、W-601、W-720。只经控制面 /team/v1 对外接口；W-60、W-401 等数字员工在节点上真跑完（[双]）。"""
 
 from __future__ import annotations
 
@@ -241,3 +241,54 @@ def test_pinned_employees(cp: Cp, me: Node, tmp_account) -> None:
         assert must(team("GET", base, other), "临时号列常用员工") == []
         must(team("DELETE", f"{base}/{mine['id']}", me), "取消置顶")
         assert [p["employee_id"] for p in must(team("GET", base, me), "列常用员工")] == [emp["id"]]
+
+
+def wait_head_status(node: Node, chat_id: str, status: str, timeout: float = 120) -> dict[str, Any]:
+    deadline, pending = time.time() + timeout, {}
+    while time.time() < deadline:
+        pending = must(team("GET", f"/chats/{chat_id}/pending", node), "读排队")
+        if pending["status"] == status:
+            return pending
+        time.sleep(2)
+    raise AssertionError(f"{timeout:.0f}s 内这段对话没进入 {status}: {pending!r:.300}")
+
+
+@pytest.mark.case("W-720")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_steer_queued_message_to_the_front_and_stop_current_turn(cp: Cp, me: Node, engine: str) -> None:
+    code = acc_name("steer")
+    with team_space(cp, me, engine) as (sid, emp):
+        cid = new_chat(me, sid, emp)["id"]
+        first = send(me, cid, "acc 先运行 `sleep 60`，结束后只回复 OK")
+        try:
+            wait_head_status(me, cid, "running")
+            early = send(me, cid, "acc 排在前面的一条，只回复 EARLY")
+            late = send(me, cid, f"acc 只回复 {code}，不要别的")
+            assert early["queued"] and late["queued"]
+            assert order_ids(me, cid) == [early["run_id"], late["run_id"]]
+
+            # 只能提排队中的：正在跑的那一轮、不存在的运行都拒绝
+            assert team("POST", f"/chats/{cid}/queued/{first['run_id']}/prioritize", me).status == 409
+            assert team("POST", f"/chats/{cid}/queued/nope/prioritize", me).status in (404, 409)
+
+            # 引导后排最后的那条排到队首，并告诉调用方该停哪一轮
+            got = must(team("POST", f"/chats/{cid}/queued/{late['run_id']}/prioritize", me), "引导")
+            assert got == {"run_id": late["run_id"], "active_run_id": first["run_id"]}
+            assert order_ids(me, cid) == [late["run_id"], early["run_id"]]
+
+            # 停掉当前这一轮：被引导的先被领取并回复；另一条在它之后才跑
+            must(team("POST", f"/runs/{got['active_run_id']}/cancel", me), "停当前一轮")
+            assert must(team("GET", f"/runs/{first['run_id']}", me), "读运行")["status"] == "cancelled"
+            reply = wait_reply(me, cid, 1)
+            assert code in reply["content"] and reply["run_id"] == late["run_id"], reply
+            assert "EARLY" not in reply["content"]
+            wait_reply(me, cid, 2)
+        finally:
+            for run_id in (first["run_id"], *order_ids(me, cid)):
+                team("POST", f"/runs/{run_id}/cancel", me)
+
+
+def order_ids(node: Node, chat_id: str) -> list[str]:
+    return [q["run_id"] for q in must(team("GET", f"/chats/{chat_id}/pending", node), "读排队")["queued"]]
