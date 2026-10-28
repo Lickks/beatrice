@@ -1,0 +1,68 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => {} },
+  useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
+}));
+
+import { DatePicker, isOverdue, monthGrid, toDateOnly } from '../DatePicker';
+
+afterEach(cleanup);
+
+const q = (sel: string) => document.querySelector(sel) as HTMLElement | null;
+
+describe('isOverdue', () => {
+  it('早于今天才逾期；今天、将来、没填都不算', () => {
+    expect(isOverdue('2026-10-27', 'todo', '2026-10-28')).toBe(true);
+    expect(isOverdue('2026-10-28', 'todo', '2026-10-28')).toBe(false);
+    expect(isOverdue('2026-10-29', 'todo', '2026-10-28')).toBe(false);
+    expect(isOverdue(null, 'todo', '2026-10-28')).toBe(false);
+  });
+  it('已完成 / 已关闭的任务不标红', () => {
+    expect(isOverdue('2020-01-01', 'done', '2026-10-28')).toBe(false);
+    expect(isOverdue('2020-01-01', 'closed', '2026-10-28')).toBe(false);
+    expect(isOverdue('2020-01-01', 'in_progress', '2026-10-28')).toBe(true);
+  });
+});
+
+describe('monthGrid', () => {
+  it('6 周 42 天，周日起，包含整月', () => {
+    const g = monthGrid(2030, 2); // 2030-03，1 号是周五
+    expect(g).toHaveLength(42);
+    expect(g[0].getDay()).toBe(0);
+    expect(toDateOnly(g[0])).toBe('2030-02-24');
+    expect(g.filter((d) => d.getMonth() === 2)).toHaveLength(31);
+  });
+});
+
+describe('DatePicker', () => {
+  const open = (value: string | null, onChange = vi.fn()) => {
+    render(<DatePicker value={value} onChange={onChange} trigger={<button type="button">go</button>} />);
+    fireEvent.click(document.querySelector('button')!);
+    return onChange;
+  };
+
+  it('顶上「无日期」一行：没填时带勾，有值时勾隐藏；点它清空并关闭', () => {
+    const onChange = open('2030-03-01');
+    expect(q('[data-date-empty] svg')?.getAttribute('class')).toContain('invisible');
+    fireEvent.click(q('[data-date-empty]')!);
+    expect(onChange).toHaveBeenCalledWith(null);
+    expect(q('[data-date-picker]')).toBeNull();
+  });
+
+  it('没填时空值行的勾可见', () => {
+    open(null);
+    expect(q('[data-date-empty] svg')?.getAttribute('class')).not.toContain('invisible');
+  });
+
+  it('点某天选中它，选中那天标出；翻月后能选到别的月', () => {
+    const onChange = open('2030-03-01');
+    expect(q('[data-date="2030-03-01"]')?.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(document.querySelector('button[aria-label="datePicker.nextMonth"]')!);
+    expect(q('[data-date-month]')?.textContent).toContain('April');
+    fireEvent.click(q('[data-date="2030-04-15"]')!);
+    expect(onChange).toHaveBeenCalledWith('2030-04-15');
+  });
+});

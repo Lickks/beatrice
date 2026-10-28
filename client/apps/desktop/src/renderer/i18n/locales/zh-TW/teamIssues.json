@@ -598,5 +598,10 @@
       "objects": "物品",
       "symbols": "符號"
     }
+  },
+  "datePicker": {
+    "noDate": "無日期",
+    "prevMonth": "上個月",
+    "nextMonth": "下個月"
   }
 }

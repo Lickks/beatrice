@@ -29,6 +29,7 @@ import { EmployeeHoverCard, EmployeeLink, MemberHoverCard, MemberLink } from '..
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { useIssueCatalog } from './catalog';
+import { DatePicker } from './DatePicker';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import type {
   ActorType,
@@ -808,20 +809,22 @@ export function ProjectPicker({
 }
 
 // ---------------------------------------------------------------------------
-// 日期、阶段（原生控件）
+// 日期、阶段
 // ---------------------------------------------------------------------------
 
-/** 属性栏里的日期：没填显示灰字「未设置」，点开是日历浮层（和 DateChip 同一个控件）。 */
+/** 属性栏里的日期：没填显示灰字「未设置」，点开是自绘日历浮层（和 DateChip 同一个控件）。 */
 export function DateField({
   value,
   onChange,
   ariaLabel,
   defaultOpen,
+  overdue,
 }: {
   value: string | null;
   onChange: (v: string | null) => void;
   ariaLabel: string;
   defaultOpen?: boolean;
+  overdue?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   return (
@@ -831,21 +834,14 @@ export function DateField({
       label={ariaLabel}
       placeholder={t('field.notSet')}
       defaultOpen={defaultOpen}
+      overdue={overdue}
     />
   );
 }
 
-export function openCalendar(input: HTMLInputElement | null) {
-  try {
-    input?.showPicker();
-  } catch {
-    input?.focus();
-  }
-}
-
 /**
- * 日期 chip（和「无项目 / 无标签」同款）：没填时显示「开始日期」之类的名字，点开是系统日历浮层（原生 date 输入的 showPicker），
- * 填了显示日期，旁边的 × 清掉。
+ * 日期 chip（和「无项目 / 无标签」同款）：没填时显示「开始日期」之类的名字，填了显示日期（逾期标红）；
+ * 点开是自绘日历浮层，顶上一行「无日期」点一下清掉。
  */
 export function DateChip({
   value,
@@ -854,6 +850,7 @@ export function DateChip({
   placeholder,
   start = false,
   defaultOpen = false,
+  overdue = false,
 }: {
   value: string | null;
   onChange: (v: string | null) => void;
@@ -864,45 +861,27 @@ export function DateChip({
   start?: boolean;
   /** 挂上时就弹出日历（新建对话框从「⋯」菜单里露出日期时用） */
   defaultOpen?: boolean;
+  /** 已逾期：日期用红字 */
+  overdue?: boolean;
 }) {
-  const { t } = useTranslation('teamIssues');
-  const input = useRef<HTMLInputElement>(null);
   const Icon = start ? CalendarPlus : CalendarDays;
-  useEffect(() => {
-    if (defaultOpen) openCalendar(input.current);
-    // 只在挂上时弹一次
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   return (
-    <span className="relative inline-flex items-center">
-      <PropertyButton
-        aria-label={label}
-        title={label}
-        icon={<Icon className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />}
-        label={value ?? undefined}
-        placeholder={placeholder ?? label}
-        onClick={() => openCalendar(input.current)}
-      />
-      <input
-        ref={input}
-        type="date"
-        tabIndex={-1}
-        aria-hidden
-        className="pointer-events-none absolute inset-0 opacity-0"
-        value={value ?? ''}
-        onChange={(e) => onChange(e.target.value || null)}
-      />
-      {value && (
-        <button
-          type="button"
-          aria-label={t('action.clear')}
-          className="ml-0.5"
-          onClick={() => onChange(null)}
-        >
-          <X className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
-        </button>
-      )}
-    </span>
+    <DatePicker
+      value={value}
+      onChange={onChange}
+      defaultOpen={defaultOpen}
+      trigger={
+        <PropertyButton
+          aria-label={label}
+          title={label}
+          icon={<Icon className={cn('h-3.5 w-3.5', overdue ? 'text-[var(--error-fg)]' : 'text-[var(--text-tertiary)]')} />}
+          label={value ?? undefined}
+          placeholder={placeholder ?? label}
+          data-overdue={overdue || undefined}
+          className={overdue ? 'text-[var(--error-fg)]' : undefined}
+        />
+      }
+    />
   );
 }
 

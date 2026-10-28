@@ -23,6 +23,7 @@ import {
   resetEmployeeCardCacheForTest,
 } from '../employees/EmployeeProfileCard';
 import { useIssueCatalog } from '../issues/catalog';
+import { isOverdue } from '../issues/DatePicker';
 import { PriorityIcon, StatusIcon } from '../issues/icons';
 import { ActorAvatar, useStatusLabel } from '../issues/pickers';
 import type { TeamIssue } from '../issues/types';
@@ -148,7 +149,11 @@ function IssueCard({ id, label }: { id: string; label: string }) {
             <span className="truncate">{project.title}</span>
           </Row>
         )}
-        {issue.due_date && <Row label={t('field.dueDate')}>{issue.due_date}</Row>}
+        {issue.due_date && (
+          <Row label={t('field.dueDate')}>
+            <span className={isOverdue(issue.due_date, issue.status_category) ? 'text-[var(--error-fg)]' : undefined}>{issue.due_date}</span>
+          </Row>
+        )}
       </dl>
     </div>
   );

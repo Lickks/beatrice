@@ -25,7 +25,8 @@ import { useIssueCatalog } from './catalog';
 import { useFailure } from './detail/RunFailureNotice';
 import { IssueActionsMenu } from './IssueActionsMenu';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
-import { ActorAvatar, AssigneePicker, LabelChips, LabelDot, openCalendar, PriorityPicker, useStatusLabel } from './pickers';
+import { DatePicker, isOverdue } from './DatePicker';
+import { ActorAvatar, AssigneePicker, LabelChips, LabelDot, PriorityPicker, useStatusLabel } from './pickers';
 import type { TeamIssue, TeamProperty, TeamRun, TeamStatus } from './types';
 import { activityState, GROUP_PAGE, type GroupPaging, type RunningRun } from './useIssues';
 
@@ -58,11 +59,25 @@ export interface IssueMarks {
   highlightId?: string | null;
 }
 
-export function DueDate({ value, start = false, className }: { value: string | null; start?: boolean; className?: string }) {
+export function DueDate({
+  value,
+  start = false,
+  overdue = false,
+  className,
+}: {
+  value: string | null;
+  start?: boolean;
+  /** 已逾期：红字（照 Multica 的 highlightOverdue） */
+  overdue?: boolean;
+  className?: string;
+}) {
   if (!value) return null;
   const Icon = start ? CalendarPlus : CalendarDays;
   return (
-    <span className={cn('inline-flex min-w-0 shrink-0 items-center gap-1 text-xs text-[var(--text-tertiary)]', className)}>
+    <span
+      data-overdue={overdue || undefined}
+      className={cn('inline-flex min-w-0 shrink-0 items-center gap-1 text-xs', overdue ? 'text-[var(--error-fg)]' : 'text-[var(--text-tertiary)]', className)}
+    >
       <Icon className="h-3 w-3 shrink-0" />
       <span className="truncate">{value}</span>
     </span>
@@ -237,23 +252,30 @@ const CardAction = forwardRef<HTMLSpanElement, ComponentProps<'span'>>(function 
   );
 });
 
-/** 卡片上的日期：点开系统日历改日期（照 Multica 卡片，已有日期才显示，不在卡片上新加日期） */
-function CardDate({ value, start = false, label, onChange }: { value: string; start?: boolean; label: string; onChange: (v: string | null) => void }) {
-  const input = useRef<HTMLInputElement>(null);
+/** 卡片上的日期：点开日历浮层改日期或清空（照 Multica 卡片，已有日期才显示，不在卡片上新加日期） */
+export function CardDate({
+  value,
+  start = false,
+  overdue = false,
+  label,
+  onChange,
+}: {
+  value: string;
+  start?: boolean;
+  overdue?: boolean;
+  label: string;
+  onChange: (v: string | null) => void;
+}) {
   return (
-    <span className="relative inline-flex min-w-0 shrink">
-      <CardAction aria-label={label} title={label} className="inline-flex min-w-0 rounded hover:bg-[var(--surface-hover)]" onClick={() => openCalendar(input.current)}>
-        <DueDate value={value} start={start} className="shrink" />
-      </CardAction>
-      <input
-        ref={input}
-        type="date"
-        tabIndex={-1}
-        aria-hidden
-        className="pointer-events-none absolute inset-0 opacity-0"
+    <span className="inline-flex min-w-0 shrink">
+      <DatePicker
         value={value}
-        onClick={(e) => e.stopPropagation()}
-        onChange={(e) => onChange(e.target.value || null)}
+        onChange={onChange}
+        trigger={
+          <CardAction aria-label={label} title={label} className="inline-flex min-w-0 rounded hover:bg-[var(--surface-hover)]">
+            <DueDate value={value} start={start} overdue={overdue} className="shrink" />
+          </CardAction>
+        }
       />
     </span>
   );
@@ -654,7 +676,7 @@ export function IssueRow({
         )}
         {card.dueDate && (
           <span className="flex w-[88px] shrink-0 justify-end">
-            <DueDate value={issue.due_date} />
+            <DueDate value={issue.due_date} overdue={isOverdue(issue.due_date, issue.status_category)} />
           </span>
         )}
         {card.assignee && !hideAssignee && (
@@ -1410,9 +1432,9 @@ function IssueCard({
             ))}
           {due &&
             (onEdit ? (
-              <CardDate value={issue.due_date as string} label={t('card.dueDate')} onChange={(v) => onEdit(issue, { due_date: v })} />
+              <CardDate value={issue.due_date as string} overdue={isOverdue(issue.due_date, issue.status_category)} label={t('card.dueDate')} onChange={(v) => onEdit(issue, { due_date: v })} />
             ) : (
-              <DueDate value={issue.due_date} className="shrink" />
+              <DueDate value={issue.due_date} overdue={isOverdue(issue.due_date, issue.status_category)} className="shrink" />
             ))}
           {progress && <ChildProgress issue={issue} />}
         </span>

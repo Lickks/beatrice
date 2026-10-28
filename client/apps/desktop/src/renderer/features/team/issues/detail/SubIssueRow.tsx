@@ -10,9 +10,10 @@ import { cn } from '@/lib/utils';
 import { useContextMenu } from '../../components/contextMenu';
 import { ProgressRing } from '../../issue-views/display';
 import { useIssueCatalog } from '../catalog';
+import { isOverdue } from '../DatePicker';
 import { IssueActionsMenu } from '../IssueActionsMenu';
 import { PriorityIcon, StatusIcon } from '../icons';
-import { CustomProps, DueDate, SELECTED, WorkingBadge, type CardDisplay } from '../IssueViews';
+import { CardDate, CustomProps, SELECTED, WorkingBadge, type CardDisplay } from '../IssueViews';
 import { ActorAvatar, AssigneePicker, LabelChips, StatusPicker, type HandoffChoice } from '../pickers';
 import type { ActorType, TeamIssue } from '../types';
 
@@ -109,7 +110,14 @@ export function SubIssueRow({
       </button>
       {card.dueDate && (
         <span className="flex w-[88px] shrink-0 justify-end">
-          <DueDate value={issue.due_date} />
+          {issue.due_date ? (
+            <CardDate
+              value={issue.due_date}
+              overdue={isOverdue(issue.due_date, issue.status_category)}
+              label={t('card.dueDate')}
+              onChange={(due_date) => onEdit(issue, { due_date })}
+            />
+          ) : null}
         </span>
       )}
       {card.assignee && (

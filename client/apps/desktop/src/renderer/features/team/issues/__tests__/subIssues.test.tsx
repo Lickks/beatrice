@@ -122,6 +122,33 @@ describe('sub-issue rows edit in place', () => {
   });
 });
 
+describe('sub-issue row due date', () => {
+  const withDates = {
+    issues: [
+      child('c1', { due_date: '2020-01-01' }),
+      child('c2', { due_date: '2020-01-01', status: 'done', status_category: 'done' }),
+    ],
+    groups: [{ stage: null, total: 2, closed: 1, issue_ids: ['c1', 'c2'] }],
+  };
+
+  it('overdue and unfinished is red, a finished one is not', () => {
+    renderSub(vi.fn(), withDates);
+    expect(within(row('c1')).getByRole('button', { name: 'card.dueDate' }).querySelector('[data-overdue]')).toBeTruthy();
+    expect(within(row('c2')).getByRole('button', { name: 'card.dueDate' }).querySelector('[data-overdue]')).toBeNull();
+  });
+
+  it('click the date to open the calendar: pick a day, or clear it, without opening the sub-issue', async () => {
+    renderSub(vi.fn(), withDates);
+    fireEvent.click(within(row('c1')).getByRole('button', { name: 'card.dueDate' }));
+    fireEvent.click(document.querySelector('[data-date="2020-01-15"]')!);
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/c1', { due_date: '2020-01-15' }));
+    fireEvent.click(within(row('c1')).getByRole('button', { name: 'card.dueDate' }));
+    fireEvent.click(document.querySelector('[data-date-empty]')!);
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/c1', { due_date: null }));
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/p1');
+  });
+});
+
 describe('selection and the inline batch toolbar', () => {
   it('shows no toolbar until something is ticked, ticks one row, then all', () => {
     renderSub();

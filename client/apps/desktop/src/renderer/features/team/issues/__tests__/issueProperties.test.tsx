@@ -124,14 +124,12 @@ describe('IssueProperties progressive disclosure', () => {
   });
 
   it('picking a field adds its row and opens its editor right away', async () => {
-    const showPicker = vi.fn();
-    HTMLInputElement.prototype.showPicker = showPicker;
     mount(issue());
     await openAddField();
     fireEvent.click(screen.getByRole('menuitem', { name: 'field.dueDate' }));
     await waitFor(() => expect(screen.getByText('field.dueDate')).toBeTruthy());
     // 日历已经弹出来了（不用再点一次）
-    await waitFor(() => expect(showPicker).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(document.querySelector('[data-date-picker]')).toBeTruthy());
   });
 
   it('a row stays after its value is cleared, and goes away when another issue is opened', () => {

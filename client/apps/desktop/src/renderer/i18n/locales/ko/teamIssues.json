@@ -598,5 +598,10 @@
       "objects": "사물",
       "symbols": "기호"
     }
+  },
+  "datePicker": {
+    "noDate": "날짜 없음",
+    "prevMonth": "이전 달",
+    "nextMonth": "다음 달"
   }
 }

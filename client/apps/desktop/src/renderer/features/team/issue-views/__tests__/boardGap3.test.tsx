@@ -132,10 +132,11 @@ describe('看板卡片就地改', () => {
     const onPatch = vi.fn();
     const due = issue('a', { due_date: '2026-03-01' });
     const { rerender } = render(<IssueBoardView {...props} onPatch={onPatch} issues={[due]} />);
-    fireEvent.change(el('[data-testid="card-dates"] input[type="date"]'), { target: { value: '2026-03-09' } });
+    fireEvent.click(el('[data-testid="card-dates"] [role="button"]'));
+    fireEvent.click(el('[data-date="2026-03-09"]'));
     expect(onPatch).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }), { due_date: '2026-03-09' });
     rerender(<IssueBoardView {...props} issues={[due]} />);
-    expect(document.querySelector('[data-testid="card-dates"] input')).toBeNull();
+    expect(document.querySelector('[data-testid="card-dates"] [role="button"]')).toBeNull();
     expect(screen.queryByTestId('card-priority')).toBeNull();
   });
 

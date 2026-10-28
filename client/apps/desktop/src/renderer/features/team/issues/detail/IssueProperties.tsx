@@ -29,6 +29,7 @@ import { GoalPicker } from '../../goals/GoalBits';
 import { teamPath } from '../../nav';
 import { IssueFlowCard } from '../../workflows/IssueFlowCard';
 import { useIssueCatalog } from '../catalog';
+import { isOverdue } from '../DatePicker';
 import { PriorityIcon } from '../icons';
 import {
   ActorAvatar,
@@ -261,6 +262,7 @@ export function PropertyStrip({
             label={t('field.dueDate')}
             value={issue.due_date}
             onChange={(due_date) => onChange({ due_date })}
+            overdue={isOverdue(issue.due_date, issue.status_category)}
           />
           <LabelPicker
             value={issue.labels.map((l) => l.id)}
@@ -435,6 +437,7 @@ export function IssueProperties({
                 value={issue.due_date}
                 onChange={(due_date) => onChange({ due_date })}
                 defaultOpen={opens('due_date')}
+                overdue={isOverdue(issue.due_date, issue.status_category)}
               />
             </Row>
           )}
