@@ -150,6 +150,25 @@ def test_facet_counts_drop_own_dimension() -> None:
     assert e.req("GET", f"/spaces/{e.space}/issues/facets", e.carol).status_code == 404
 
 
+def test_project_status_filter_and_facets() -> None:
+    """筛选「项目状态」：按任务所属项目的状态命中，没有项目的任务不算；facets 里这一维去掉自己的条件。"""
+    e = Env()
+    with e.h.ctx.session() as s:
+        for pid, status in (("tprj_a", "in_progress"), ("tprj_b", "paused")):
+            s.add(tm.TeamProject(id=pid, space_id=e.space, title=pid, status=status,
+                                 created_by=e.alice["id"], created_at=iso(), updated_at=iso()))
+    a1, a2 = e.create(project_id="tprj_a"), e.create(project_id="tprj_a", priority="high")
+    b1, free = e.create(project_id="tprj_b"), e.create()
+    got = {i["id"] for i in e.list("project_status=in_progress")["issues"]}
+    assert got == {a1["id"], a2["id"]}
+    got = {i["id"] for i in e.list("project_status=in_progress,paused")["issues"]}
+    assert got == {a1["id"], a2["id"], b1["id"]} and free["id"] not in got
+    r = e.list("project_status=paused&priority=high", "issues/facets")
+    # 项目状态这一维不受自己限制：priority=high 只剩 a2，仍显示 in_progress:1
+    assert r["facets"]["project_status"] == {"in_progress": 1}
+    assert e.list("", "issues/facets")["facets"]["project_status"] == {"in_progress": 2, "paused": 1}
+
+
 def test_parent_cycle_stage_and_children_groups() -> None:
     e = Env()
     with e.h.ctx.session() as s:

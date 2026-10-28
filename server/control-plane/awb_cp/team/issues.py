@@ -1211,7 +1211,7 @@ def _involved(space_id: str, user_id: str) -> Any:
 def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
                   scope: str | None = None, skip: tuple[str, ...] = ()) -> list[Any]:
     """:func:`query_issues` 的筛选条件；``skip`` 里的维度（status / priority / assignee / creator / project /
-    label）不加，给 :func:`facet_counts` 算「去掉这一维之后每项有几条」用。"""
+    project_status / label）不加，给 :func:`facet_counts` 算「去掉这一维之后每项有几条」用。"""
     I = tm.TeamIssue
     conds: list[Any] = [I.space_id == space_id]
     statuses = status_map(session, space_id)
@@ -1247,6 +1247,9 @@ def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str 
         if "none" in projects:
             ors.append(I.project_id.is_(None))
         conds.append(or_(*ors))
+    if "project_status" not in skip and (v := _csv(params.get("project_status"))):
+        conds.append(I.project_id.in_(select(tm.TeamProject.id).where(
+            tm.TeamProject.space_id == space_id, tm.TeamProject.status.in_(v))))
     if "label" not in skip and (v := _csv(params.get("label"))):
         conds.append(I.id.in_(select(tm.TeamIssueLabel.issue_id).where(tm.TeamIssueLabel.label_id.in_(v))))
     goal_ids = _csv(params.get("goal_id"))
@@ -1293,7 +1296,8 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     - ``status`` / ``status_category`` / ``priority``：逗号分隔
     - ``assignee``：``member:<id>,employee:<id>,squad:<id>,none``；``assignee_types``：``member,employee,squad``
     - ``creator``：``member:<id>,employee:<id>``
-    - ``project``：项目 id 列表，含 ``none``；``label``：标签 id 列表（有任一即算）
+    - ``project``：项目 id 列表，含 ``none``；``project_status``：任务所属项目的状态
+      （planned / in_progress / paused / completed / cancelled，没有项目的任务不命中）；``label``：标签 id 列表（有任一即算）
     - ``parent_id``：父任务 id，``none`` = 只要顶层
     - ``goal_id``：所属目标 id 列表，含 ``none``
     - ``q``：标题（各词都包含）或编号（``12`` / ``#12`` / ``ABC-12``）
@@ -1351,7 +1355,7 @@ def facet_counts(session: Session, space_id: str, params: Any, *, user_id: str |
                  scope: str | None = None) -> dict[str, Any]:
     """筛选菜单每项的任务数（照 Multica issue_table_facets）：筛选参数同 :func:`query_issues`，
     每一维算数时去掉这一维自己的条件（已选「进行中」时「已完成」仍显示它的数），其余维度照常 AND。
-    → ``{total, facets: {status|priority|assignee|creator|project|label: {<项>: <条数>}}}``，
+    → ``{total, facets: {status|priority|assignee|creator|project|project_status|label: {<项>: <条数>}}}``，
     assignee / project 的 ``none`` = 没填；条数为 0 的项不出现。"""
     I = tm.TeamIssue
 
@@ -1367,6 +1371,10 @@ def facet_counts(session: Session, space_id: str, params: Any, *, user_id: str |
         "assignee": {"none" if not i else f"{t}:{i}": n for t, i, n in grouped("assignee", I.assignee_type, I.assignee_id)},
         "creator": {f"{t}:{i}": n for t, i, n in grouped("creator", I.creator_type, I.creator_id)},
         "project": {p or "none": n for p, n in grouped("project", I.project_id)},
+        "project_status": {k: n for k, n in session.execute(
+            select(tm.TeamProject.status, func.count()).select_from(I)
+            .join(tm.TeamProject, tm.TeamProject.id == I.project_id)
+            .where(*conds("project_status")).group_by(tm.TeamProject.status))},
         "label": {k: n for k, n in session.execute(
             select(tm.TeamIssueLabel.label_id, func.count(func.distinct(tm.TeamIssueLabel.issue_id)))
             .where(tm.TeamIssueLabel.issue_id.in_(select(I.id).where(*conds("label"))))
