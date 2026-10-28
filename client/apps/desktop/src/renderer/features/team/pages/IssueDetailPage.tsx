@@ -34,6 +34,7 @@ import { decodeTeamError, teamApi } from '../api';
 import { DOCK_WIDTH, IssueChatDock } from '../chat/IssueChatDock';
 import { useComposerPrefs } from '../comments/composerPrefs';
 import { useBackLink, type BackLink } from '../components/backLink';
+import { LoadFailed } from '../components/LoadStates';
 import { useScrollRestore } from '../components/scrollRestore';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { SubscribeButton } from '../inbox/SubscribeButton';
@@ -46,6 +47,7 @@ import { DeliverablesSection } from '../issues/detail/DeliverablesSection';
 import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
 import { ExecutionLog, FailedRunBanner, isActiveRun, latestFailedRun } from '../issues/detail/ExecutionLog';
 import { BlockedOnLine, UnblockDialog } from '../issues/detail/BlockedOn';
+import { IssueAsideSkeleton, IssueBodySkeleton, TimelineSkeleton } from '../issues/detail/IssueDetailSkeleton';
 import { IssueDescription } from '../issues/detail/IssueDescription';
 import { FindMirror, FindQueryProvider, IssueFindBar, useIssueFind } from '../issues/detail/IssueFind';
 import { IssueProperties, PropertyStrip } from '../issues/detail/IssueProperties';
@@ -208,7 +210,13 @@ export function IssueDetailBody({
       </TeamPage>
     );
   }
-  if (!issue) return <TeamPage title={t('page.issues')} />;
+  if (!issue) {
+    return (
+      <TeamPage title={t('page.issues')} embedded={Boolean(peek)} aside={peek ? undefined : <IssueAsideSkeleton />}>
+        {detail.loadFailed ? <LoadFailed onRetry={detail.loadIssue} /> : <IssueBodySkeleton />}
+      </TeamPage>
+    );
+  }
 
   /** 改属性：确认窗 → PATCH；冲突 / 失败提示并重取 */
   const change = async (patch: Record<string, unknown>, handoff?: HandoffChoice) => {
@@ -542,13 +550,17 @@ export function IssueDetailBody({
             <section className="mt-8" aria-label={t('detail.activity')}>
               <h2 className="mb-2 text-sm font-medium">{t('detail.activity')}</h2>
               <CommentFocusContext.Provider value={commentFocus}>
-                <Timeline
-                  issue={issue}
-                  entries={detail.entries}
-                  runs={detail.runs}
-                  supplements={detail.supplements}
-                  onChanged={detail.loadTimeline}
-                />
+                {detail.timelineLoaded ? (
+                  <Timeline
+                    issue={issue}
+                    entries={detail.entries}
+                    runs={detail.runs}
+                    supplements={detail.supplements}
+                    onChanged={detail.loadTimeline}
+                  />
+                ) : (
+                  <TimelineSkeleton />
+                )}
               </CommentFocusContext.Provider>
             </section>
             <CreateIssueDialog
