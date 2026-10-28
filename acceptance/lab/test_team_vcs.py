@@ -1,4 +1,4 @@
-"""Team · GitLab 集成：W-73 ~ W-75。只经控制面对外接口（/team/v1 与公开入口 /team/hooks/vcs）。
+"""Team · GitLab 集成：W-73 ~ W-75、W-622。只经控制面对外接口（/team/v1 与公开入口 /team/hooks/vcs）。
 
 不依赖真实 GitLab：连接校验打的 ``/api/v4/user`` 由 SSH 靶机容器里临时起的一个 node 小服务应答
 （靶机与控制面在同一 docker 网络），MR / 流水线事件用 GitLab 官方 webhook 样例构造后直接投给公开入口。
@@ -13,7 +13,7 @@ from typing import Any, Iterator
 
 import pytest
 
-from lab import CP_URL, SSHD_CONTAINER, Cp, Node, Resp, http, target_sh
+from lab import CP_URL, SSHD_CONTAINER, Cp, Node, Resp, acc_name, http, target_sh
 from test_team_employees import must, space_with_employees, team
 from test_team_triggers import new_issue, runs
 
@@ -169,3 +169,22 @@ def test_ci_and_merge_settings(cp: Cp, me: Node) -> None:
              secret)
         assert must(team("GET", f"/issues/{other['id']}", me), "读任务")["status"] == "in_progress"
         assert prs(me, other["id"])["auto_complete"]["state"] == "workspace_disabled"
+
+
+@pytest.mark.case("W-622")
+def test_pr_sidebar_and_co_author_settings_round_trip(cp: Cp, me: Node) -> None:
+    slug = acc_name("vcsset")
+    sid = must(team("POST", "/spaces", me, {"name": slug, "slug": slug}), "建团队空间")["id"]
+    try:
+        assert "vcs_pr_sidebar" not in must(team("GET", f"/spaces/{sid}", me), "取空间")["settings"]
+        got = must(team("PATCH", f"/spaces/{sid}", me, {"settings": {"vcs_pr_sidebar": False, "vcs_co_author": False}}),
+                   "关两个开关")["settings"]
+        assert got["vcs_pr_sidebar"] is False and got["vcs_co_author"] is False
+        again = must(team("GET", f"/spaces/{sid}", me), "取空间")["settings"]
+        assert again["vcs_pr_sidebar"] is False and again["vcs_co_author"] is False
+        # null 删掉开关，回到缺省（开）
+        back = must(team("PATCH", f"/spaces/{sid}", me, {"settings": {"vcs_pr_sidebar": None, "vcs_co_author": None}}),
+                    "恢复缺省")["settings"]
+        assert "vcs_pr_sidebar" not in back and "vcs_co_author" not in back
+    finally:
+        must(team("DELETE", f"/spaces/{sid}", me), "删团队空间")
