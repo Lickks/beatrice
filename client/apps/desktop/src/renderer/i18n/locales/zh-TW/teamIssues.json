@@ -222,7 +222,8 @@
     "subIssueDisplay": "子任務列顯示的屬性",
     "openInWindow": "在新視窗開啟",
     "markDone": "標記為已完成",
-    "archiveNotification": "歸檔"
+    "archiveNotification": "歸檔",
+    "selectAllSubIssues": "全選子任務"
   },
   "activity": {
     "system": "系統",

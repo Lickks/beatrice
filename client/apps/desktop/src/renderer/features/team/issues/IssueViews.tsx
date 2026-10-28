@@ -51,7 +51,7 @@ export interface IssueMarks {
   highlightId?: string | null;
 }
 
-function DueDate({ value, start = false, className }: { value: string | null; start?: boolean; className?: string }) {
+export function DueDate({ value, start = false, className }: { value: string | null; start?: boolean; className?: string }) {
   if (!value) return null;
   const Icon = start ? CalendarPlus : CalendarDays;
   return (
@@ -76,7 +76,7 @@ function ProjectBadge({ id, className }: { id: string | null; className?: string
   );
 }
 
-function CustomProps({ issue, display }: { issue: TeamIssue; display: CardDisplay }) {
+export function CustomProps({ issue, display }: { issue: TeamIssue; display: CardDisplay }) {
   const catalog = useIssueCatalog();
   const props = (display.propertyIds ?? [])
     .map((id) => catalog.properties.find((p) => p.id === id))
@@ -96,7 +96,7 @@ function CustomProps({ issue, display }: { issue: TeamIssue; display: CardDispla
  * 「工作中」标记（照 Multica issue-agent-activity-indicator）：有数字员工正在跑这条任务时显示执行者头像 + 「工作中」。
  * 做成和列头同一字号的浅橙底胶囊（Solo 侧栏「运行中」的 --warning-accent + 呼吸点），扫一眼就能认出来。
  */
-function WorkingBadge({ names }: { names?: string[] }) {
+export function WorkingBadge({ names }: { names?: string[] }) {
   const { t } = useTranslation('teamIssueViews');
   if (!names?.length) return null;
   return (

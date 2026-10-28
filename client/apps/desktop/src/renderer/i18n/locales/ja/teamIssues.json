@@ -222,7 +222,8 @@
     "subIssueDisplay": "サブ Issue の行に表示するプロパティ",
     "openInWindow": "新しいウィンドウで開く",
     "markDone": "完了にする",
-    "archiveNotification": "アーカイブ"
+    "archiveNotification": "アーカイブ",
+    "selectAllSubIssues": "サブ Issue をすべて選択"
   },
   "activity": {
     "system": "System",

@@ -222,7 +222,8 @@
     "subIssueDisplay": "Sub-issue row properties",
     "openInWindow": "Open in new window",
     "markDone": "Mark as done",
-    "archiveNotification": "Archive"
+    "archiveNotification": "Archive",
+    "selectAllSubIssues": "Select all sub-issues"
   },
   "activity": {
     "system": "System",

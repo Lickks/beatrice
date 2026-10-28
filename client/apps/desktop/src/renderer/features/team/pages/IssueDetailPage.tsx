@@ -538,7 +538,7 @@ export function IssueDetailBody({
             <BlockedOnLine issue={issue} />
             <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
             <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={setNotice} />
-            <SubIssues issue={issue} data={detail.children} />
+            <SubIssues issue={issue} data={detail.children} onChanged={detail.loadChildren} />
             <section className="mt-8" aria-label={t('detail.activity')}>
               <h2 className="mb-2 text-sm font-medium">{t('detail.activity')}</h2>
               <CommentFocusContext.Provider value={commentFocus}>

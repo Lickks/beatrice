@@ -222,7 +222,8 @@
     "subIssueDisplay": "하위 작업 행에 표시할 속성",
     "openInWindow": "새 창에서 열기",
     "markDone": "완료로 표시",
-    "archiveNotification": "보관"
+    "archiveNotification": "보관",
+    "selectAllSubIssues": "하위 작업 모두 선택"
   },
   "activity": {
     "system": "System",

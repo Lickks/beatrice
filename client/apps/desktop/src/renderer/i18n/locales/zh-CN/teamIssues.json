@@ -222,7 +222,8 @@
     "subIssueDisplay": "子任务行显示的属性",
     "openInWindow": "在新窗口打开",
     "markDone": "标记为已完成",
-    "archiveNotification": "归档"
+    "archiveNotification": "归档",
+    "selectAllSubIssues": "全选子任务"
   },
   "activity": {
     "system": "系统",

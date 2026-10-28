@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+// 任务详情的子任务区：行上直接改状态 / 负责人、勾选后出批量条、标题折叠、圆环进度。
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { post, get, patch } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), patch: vi.fn() }));
+
+vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => {} },
+  useTranslation: () => ({
+    t: (k: string, o?: Record<string, unknown>) => (o ? `${k}|${Object.values(o).filter((v) => typeof v !== 'object').join('|')}` : k),
+    i18n: { language: 'en' },
+  }),
+}));
+vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, get, patch, del: vi.fn() } }));
+vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
+vi.mock('../../workflows/useIssueStatuses', () => ({
+  useIssueStatuses: () => ({ loaded: false, statuses: [], workflow: null, handlerLabel: () => '', handlerLabelFor: () => '' }),
+}));
+
+const STATUSES = [
+  { id: '1', key: 'todo', name: 'Todo', category: 'unstarted', color: '#999', position: 1, is_system: true, archived_at: null },
+  { id: '2', key: 'in_progress', name: 'In Progress', category: 'started', color: '#f90', position: 2, is_system: true, archived_at: null },
+];
+vi.mock('../catalog', async (orig) => ({
+  ...((await orig()) as object),
+  useIssueCatalog: () => ({
+    spaceId: 's1',
+    statuses: STATUSES,
+    labels: [],
+    properties: [],
+    members: [
+      { user_id: 'u1', role: 'owner', username: 'alice', display_name: 'Alice' },
+      { user_id: 'u2', role: 'member', username: 'bob', display_name: 'Bob' },
+    ],
+    employees: [],
+    squads: [],
+    projects: [],
+    loaded: true,
+    me: { user_id: 'u1', role: 'owner', username: 'alice', display_name: 'Alice' },
+    refresh: () => {},
+    status: (k: string) => STATUSES.find((s) => s.key === k),
+    actorName: (t: string, id: string) => (t === 'member' ? ({ u1: 'Alice', u2: 'Bob' } as Record<string, string>)[id] ?? '' : ''),
+  }),
+}));
+
+import { SubIssues } from '../detail/SubIssues';
+import type { TeamIssue } from '../types';
+
+const ISSUE = { id: 'p1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
+const child = (id: string, over: Partial<TeamIssue> = {}) =>
+  ({
+    id,
+    space_id: 's1',
+    identifier: id.toUpperCase(),
+    title: `child ${id}`,
+    status: 'todo',
+    status_category: 'unstarted',
+    priority: 'high',
+    labels: [],
+    properties: {},
+    assignee_type: null,
+    assignee_id: null,
+    project_id: null,
+    ...over,
+  }) as TeamIssue;
+const DATA = {
+  issues: [child('c1'), child('c2', { status: 'in_progress', status_category: 'started' })],
+  groups: [{ stage: null, total: 2, closed: 0, issue_ids: ['c1', 'c2'] }],
+};
+
+function Where() {
+  return <div data-testid="where">{useLocation().pathname}</div>;
+}
+function renderSub(onChanged = vi.fn(), data = DATA) {
+  render(
+    <MemoryRouter initialEntries={['/team/s1/issues/p1']}>
+      <Routes>
+        <Route path="*" element={<><SubIssues issue={ISSUE} data={data as never} onChanged={onChanged} /><Where /></>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  return onChanged;
+}
+const row = (id: string) => document.querySelector(`[data-issue-id="${id}"]`) as HTMLElement;
+
+beforeEach(() => {
+  localStorage.clear();
+  post.mockReset();
+  patch.mockReset();
+  get.mockReset();
+  get.mockResolvedValue([]);
+  patch.mockResolvedValue({});
+});
+afterEach(cleanup);
+
+describe('sub-issue rows edit in place', () => {
+  it('changes the status from the row without opening the sub-issue', async () => {
+    const onChanged = renderSub();
+    fireEvent.click(within(row('c1')).getByRole('button', { name: 'field.status' }));
+    fireEvent.click(await screen.findByText(/^statusName.in_progress/));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/c1', { status: 'in_progress' }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/p1');
+  });
+
+  it('changes the assignee from the row', async () => {
+    renderSub();
+    fireEvent.click(within(row('c1')).getByRole('button', { name: 'field.assignee' }));
+    fireEvent.click(await screen.findByText('Bob'));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/team/v1/issues/c1', { assignee_type: 'member', assignee_id: 'u2' }));
+  });
+
+  it('opens the sub-issue when the title is clicked', () => {
+    renderSub();
+    fireEvent.click(within(row('c2')).getByText('child c2'));
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/issues/c2');
+  });
+});
+
+describe('selection and the inline batch toolbar', () => {
+  it('shows no toolbar until something is ticked, ticks one row, then all', () => {
+    renderSub();
+    expect(screen.queryByRole('toolbar')).toBeNull();
+    fireEvent.click(within(row('c1')).getByLabelText('selectIssue|C1'));
+    expect(screen.getByRole('toolbar').textContent).toContain('batch.selected|1');
+    expect(row('c1').getAttribute('data-selected')).toBe('true');
+    fireEvent.click(screen.getByLabelText('detail.selectAllSubIssues'));
+    expect(screen.getByRole('toolbar').textContent).toContain('batch.selected|2');
+    expect((screen.getByLabelText('detail.selectAllSubIssues') as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByLabelText('detail.selectAllSubIssues'));
+    expect(screen.queryByRole('toolbar')).toBeNull();
+  });
+
+  it('marks the select-all box indeterminate on a partial selection and pre-ticks the shared priority', async () => {
+    renderSub();
+    fireEvent.click(within(row('c1')).getByLabelText('selectIssue|C1'));
+    expect((screen.getByLabelText('detail.selectAllSubIssues') as HTMLInputElement).indeterminate).toBe(true);
+    fireEvent.click(within(row('c2')).getByLabelText('selectIssue|C2'));
+    fireEvent.click(screen.getByText('batch.priority'));
+    await screen.findAllByRole('option');
+    expect(screen.getAllByRole('option').filter((o) => o.getAttribute('aria-selected') === 'true').map((o) => o.textContent)).toEqual(['priority.high']);
+  });
+
+  it('batch-updates the selected sub-issues in one request', async () => {
+    post.mockResolvedValue({ updated: 2 });
+    const onChanged = renderSub();
+    fireEvent.click(screen.getByLabelText('detail.selectAllSubIssues'));
+    fireEvent.click(screen.getByText('batch.priority'));
+    fireEvent.click(await screen.findByText('priority.low'));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/team/v1/spaces/s1/issues/batch', { issue_ids: ['c1', 'c2'], fields: { priority: 'low' } }),
+    );
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  });
+});
+
+describe('header', () => {
+  it('shows a progress ring with the done count, and collapses the rows', () => {
+    renderSub(vi.fn(), { ...DATA, groups: [{ stage: null, total: 2, closed: 1, issue_ids: ['c1', 'c2'] }] });
+    const region = screen.getByRole('region', { name: 'detail.subIssues' });
+    expect(region.querySelector('svg circle')).toBeTruthy();
+    expect(within(region).getByTitle('detail.progress|1|2')).toBeTruthy();
+    const toggle = within(region).getByRole('button', { name: 'detail.subIssues' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(toggle);
+    expect(row('c1')).toBeNull();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
+    expect(row('c1')).toBeTruthy();
+  });
+});

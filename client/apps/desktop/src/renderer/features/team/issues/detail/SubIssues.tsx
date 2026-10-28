@@ -4,23 +4,35 @@
  * 照 Multica：标题旁有数字员工正在跑子任务时出「头像 N 个数字员工在工作」胶囊（sub-issues-agent-working-chip），行上带「工作中」；
  * 右边「显示」开关子任务行上的优先级、标签、子任务进度、截止日期、负责人和自定义属性（sub-issue-display-store），
  * 是个人阅读偏好：所有任务共用一份，存本机，默认全开。
+ * 照 Multica：标题可折叠（折叠状态本次运行内按任务记住），旁边是圆环进度；行上直接改状态 / 负责人（SubIssueRow）；
+ * 行首优先级图标悬停时换成勾选框，标题旁的勾选框一键全选，选了就在标题下露出批量操作条（改状态 / 优先级 / 负责人、删除）。
  */
-import { Plus, SlidersHorizontal } from 'lucide-react';
-import { useState } from 'react';
+import { ChevronDown, Plus, SlidersHorizontal } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
+import { cn } from '@/lib/utils';
+
+import { decodeTeamError } from '../../api';
+import { BatchToolbar } from '../../issue-views/BatchToolbar';
 import { Check } from '../../issue-views/DisplayMenu';
+import { ProgressRing } from '../../issue-views/display';
 import { teamPath } from '../../nav';
 import { useIssueCatalog } from '../catalog';
 import { CreateIssueDialog } from '../CreateIssueDialog';
-import { IssueRow, type CardDisplay } from '../IssueViews';
-import { ActorAvatar } from '../pickers';
+import type { CardDisplay } from '../IssueViews';
+import { ActorAvatar, type HandoffChoice } from '../pickers';
+import { useIssueWriter } from '../runConfirm';
 import type { TeamIssue } from '../types';
 import { useWorkingRuns } from '../useIssues';
+import { SubIssueRow } from './SubIssueRow';
 import type { ChildrenResult } from './useIssueDetail';
+
+/** 折叠了子任务区的任务（本次运行内记住，重开应用恢复展开，照 Multica 的组件内状态） */
+const collapsedIssues = new Set<string>();
 
 const DISPLAY_KEY = 'team.subIssueDisplay';
 export const SUB_ISSUE_PROPS = ['priority', 'labels', 'childProgress', 'dueDate', 'assignee'] as const;
@@ -116,17 +128,51 @@ function WorkingChip({ employees }: { employees: { id: string; name: string }[] 
   );
 }
 
-export function SubIssues({ issue, data }: { issue: TeamIssue; data: ChildrenResult }) {
+export function SubIssues({ issue, data, onChanged }: { issue: TeamIssue; data: ChildrenResult; onChanged?: () => void }) {
   const { t } = useTranslation('teamIssues');
   const navigate = useNavigate();
+  const write = useIssueWriter();
   const [creating, setCreating] = useState(false);
   const [display, setDisplay] = useSubIssueDisplay();
+  const [collapsed, setCollapsed] = useState(() => collapsedIssues.has(issue.id));
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [error, setError] = useState<string | null>(null);
+  /** 刚在行上改的字段先显示出来，服务端的新数据回来（data 变了）就以它为准 */
+  const [local, setLocal] = useState<Map<string, Partial<TeamIssue>>>(new Map());
   const working = useWorkingRuns(issue.space_id);
-  const byId = new Map(data.issues.map((i) => [i.id, i]));
+  useEffect(() => setLocal(new Map()), [data]);
+  useEffect(() => setCollapsed(collapsedIssues.has(issue.id)), [issue.id]);
+  const issues = data.issues.map((i) => (local.has(i.id) ? { ...i, ...local.get(i.id) } : i));
+  const byId = new Map(issues.map((i) => [i.id, i]));
+  const picked = [...selected].filter((id) => byId.has(id));
+  const allPicked = picked.length > 0 && picked.length === issues.length;
+  const selectAll = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAll.current) selectAll.current.indeterminate = picked.length > 0 && !allPicked;
+  });
+  const toggleCollapsed = () => {
+    const next = !collapsed;
+    if (next) collapsedIssues.add(issue.id);
+    else collapsedIssues.delete(issue.id);
+    setCollapsed(next);
+  };
+  const edit = async (child: TeamIssue, patch: Record<string, unknown>, handoff?: HandoffChoice) => {
+    setLocal((m) => new Map(m).set(child.id, { ...m.get(child.id), ...(patch as Partial<TeamIssue>) }));
+    try {
+      const saved = await write(child, patch, handoff);
+      setError(null);
+      if (!saved) setLocal(new Map());
+    } catch (e) {
+      setError(decodeTeamError(e).message);
+      setLocal(new Map());
+    }
+    onChanged?.();
+  };
   const employees = new Map<string, string>();
   for (const child of data.issues) for (const r of working.runsByIssue.get(child.id) ?? []) employees.set(r.employee_id, r.employee_name);
   const total = data.groups.reduce((n, g) => n + g.total, 0);
   const closed = data.groups.reduce((n, g) => n + g.closed, 0);
+  const progress = t('detail.progress', { closed, total });
   const lastStage = [...data.groups].reverse().find((g) => g.stage !== null)?.stage ?? null;
   const dialog = (
     <CreateIssueDialog
@@ -153,10 +199,37 @@ export function SubIssues({ issue, data }: { issue: TeamIssue; data: ChildrenRes
   }
   return (
     <section aria-label={t('detail.subIssues')} className="mt-6">
-      <header className="flex items-center gap-2 pb-1">
-        <h2 className="text-sm font-medium">{t('detail.subIssues')}</h2>
-        <span className="text-xs text-[var(--text-tertiary)]">{t('detail.progress', { closed, total })}</span>
+      <header className="group/header flex items-center gap-2 pb-1">
+        <h2 className="text-sm font-medium">
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            onClick={toggleCollapsed}
+            className="flex items-center gap-1.5 hover:opacity-80"
+          >
+            <ChevronDown className={cn('h-3.5 w-3.5 text-[var(--text-tertiary)] transition-transform', collapsed && '-rotate-90')} />
+            {t('detail.subIssues')}
+          </button>
+        </h2>
+        <span
+          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-hover)] px-2 py-0.5 text-xs tabular-nums text-[var(--text-tertiary)]"
+          title={progress}
+        >
+          <ProgressRing done={closed} total={total} size={11} />
+          {progress}
+        </span>
         <WorkingChip employees={[...employees].map(([id, name]) => ({ id, name }))} />
+        <input
+          ref={selectAll}
+          type="checkbox"
+          checked={allPicked}
+          onChange={() => setSelected(allPicked ? new Set() : new Set(issues.map((i) => i.id)))}
+          aria-label={t('detail.selectAllSubIssues')}
+          className={cn(
+            'ml-1 cursor-pointer transition-opacity',
+            picked.length ? 'opacity-100' : 'opacity-0 focus-visible:opacity-100 group-hover/header:opacity-100',
+          )}
+        />
         <span className="flex-1" />
         <DisplayPopover display={display} onChange={setDisplay} />
         <button
@@ -168,7 +241,20 @@ export function SubIssues({ issue, data }: { issue: TeamIssue; data: ChildrenRes
           {t('detail.addSubIssue')}
         </button>
       </header>
-      {data.groups.map((g) => (
+      {picked.length > 0 && (
+        <BatchToolbar
+          spaceId={issue.space_id}
+          selected={picked}
+          issues={issues}
+          placement="inline"
+          className="mb-2"
+          onClear={() => setSelected(new Set())}
+          onDone={() => onChanged?.()}
+        />
+      )}
+      {error && <p className="pb-1 text-xs text-[var(--error-fg)]">{error}</p>}
+      {!collapsed &&
+        data.groups.map((g) => (
         <div key={g.stage ?? 'none'} className="mb-2">
           {(data.groups.length > 1 || g.stage !== null) && (
             <div className="flex items-center gap-2 py-1 text-xs text-[var(--text-tertiary)]">
@@ -182,11 +268,21 @@ export function SubIssues({ issue, data }: { issue: TeamIssue; data: ChildrenRes
             {g.issue_ids.map((id) => {
               const child = byId.get(id);
               return child ? (
-                <IssueRow
+                <SubIssueRow
                   key={id}
                   issue={child}
                   display={display}
                   working={working.byIssue.get(id)}
+                  selected={selected.has(id)}
+                  onSelect={(on) =>
+                    setSelected((prev) => {
+                      const next = new Set(prev);
+                      if (on) next.add(id);
+                      else next.delete(id);
+                      return next;
+                    })
+                  }
+                  onEdit={edit}
                   onOpen={(c) => navigate(teamPath(issue.space_id, `issues/${c.id}`))}
                 />
               ) : null;

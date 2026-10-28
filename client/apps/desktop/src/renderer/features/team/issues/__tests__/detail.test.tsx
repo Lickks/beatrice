@@ -812,12 +812,11 @@ describe('SubIssues', () => {
     expect(chip.textContent).toContain('filter.workingCount|1');
     expect(chip.getAttribute('title')).toBe('Eve');
     expect(screen.getAllByTestId('working-badge')).toHaveLength(1);
-    // 优先级图标是行按钮里的第一个元素（关掉后第一个是编号）
-    const leading = () => [...document.querySelectorAll('[data-issue-id] > button')].map((b) => b.firstElementChild?.tagName.toLowerCase());
-    expect(leading()).toEqual(['svg', 'svg']);
+    // 行首优先级图标（悬停时让位给勾选框）；关掉「优先级」就不画
+    expect(screen.getAllByTestId('sub-row-priority')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'detail.subIssueDisplay' }));
     fireEvent.click(await screen.findByRole('switch', { name: 'card.priority' }));
-    expect(leading()).toEqual(['span', 'span']);
+    expect(screen.queryAllByTestId('sub-row-priority')).toHaveLength(0);
     expect(JSON.parse(localStorage.getItem('team.subIssueDisplay')!).card.priority).toBe(false);
   });
 });
