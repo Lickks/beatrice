@@ -42,6 +42,13 @@ vi.mock('../catalog', async (orig) => ({
 import { TeamApiError } from '../../api';
 import { CreateIssueDialog } from '../CreateIssueDialog';
 
+// 编辑器聚焦会量光标位置，jsdom 没有布局
+const rect = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
+for (const proto of [Range.prototype, Element.prototype] as unknown as Record<string, unknown>[]) {
+  proto.getClientRects ??= () => [];
+  proto.getBoundingClientRect ??= () => rect;
+}
+
 beforeEach(() => {
   post.mockReset();
   get.mockReset();
