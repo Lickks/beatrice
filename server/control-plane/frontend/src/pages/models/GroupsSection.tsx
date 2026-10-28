@@ -18,7 +18,7 @@ import {
 } from "../../api";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import Modal from "../../components/Modal";
-import { SettingsRow } from "../../components/ui";
+import { EmptyState, ErrorBar, SettingsRow } from "../../components/ui";
 import { Sec, engineCatalogMeta, engineCatalogModels, engineHasCatalog, engineOverrides, errorMessage, notifyErr, notifyOk, savedAuthModes } from "./common";
 
 export default function GroupsSection({ token, settings }: { token: string; settings: ControlSettings | null }) {
@@ -177,7 +177,7 @@ export default function GroupsSection({ token, settings }: { token: string; sett
 
   return (
     <>
-      {groupsError && <p className="err sec-err">{groupsError}</p>}
+      {groupsError && <ErrorBar onRetry={() => void Promise.all([loadGroups(), loadOperators()])}>{groupsError}</ErrorBar>}
       <Sec title="默认分组">
         <SettingsRow
           label="默认分组"
@@ -207,15 +207,15 @@ export default function GroupsSection({ token, settings }: { token: string; sett
         <div className="table-wrap">
           <table>
             <thead>
-              <tr><th style={{ width: "22%" }}>分组</th><th>允许的模型</th><th style={{ width: "16%" }}>账号</th><th style={{ width: "16%" }}>操作</th></tr>
+              <tr><th className="w-22">分组</th><th>允许的模型</th><th className="w-16">账号</th><th className="w-16">操作</th></tr>
             </thead>
             <tbody>
               {groups.map((group) => (
                 <tr key={group.id}>
                   <td>
                     <b>{group.name}</b>
-                    {group.id === defaultGroupId && <span className="badge strong" style={{ marginLeft: ".4rem" }}>默认</span>}
-                    {group.description && <p className="muted" style={{ margin: 0 }}>{group.description}</p>}
+                    {group.id === defaultGroupId && <span className="badge strong ml-6">默认</span>}
+                    {group.description && <p className="muted m-0">{group.description}</p>}
                   </td>
                   <td>
                     {MODEL_ENGINES.map((engine) => {
@@ -223,7 +223,7 @@ export default function GroupsSection({ token, settings }: { token: string; sett
                       const candidateSet = new Set(engineCandidateIds(engine));
                       const missingLabel = engineMissingLabel(engine);
                       return (
-                        <div key={engine} style={{ marginBottom: ".3rem" }}>
+                        <div key={engine} className="mb-4">
                           <span className="badge">{MODEL_ENGINE_LABELS[engine]}</span>{" "}
                           {ids.length ? (
                             ids.map((id) => (
@@ -249,7 +249,7 @@ export default function GroupsSection({ token, settings }: { token: string; sett
                   </td>
                 </tr>
               ))}
-              {!groups.length && <tr><td colSpan={4}><div className="empty">还没有分组，所有账号都能看到目录里的全部模型</div></td></tr>}
+              {!groups.length && <tr><td colSpan={4}><EmptyState>还没有分组，所有账号都能看到目录里的全部模型</EmptyState></td></tr>}
             </tbody>
           </table>
         </div>
@@ -271,7 +271,7 @@ export default function GroupsSection({ token, settings }: { token: string; sett
                   </tr>
                 );
               })}
-              {!operators.length && <tr><td colSpan={3}><div className="empty">还没有账号</div></td></tr>}
+              {!operators.length && <tr><td colSpan={3}><EmptyState>还没有账号</EmptyState></td></tr>}
             </tbody>
           </table>
         </div>
@@ -290,8 +290,8 @@ export default function GroupsSection({ token, settings }: { token: string; sett
       >
         <form id="model-group-form" onSubmit={saveGroup}>
           <div className="row">
-            <label style={{ flex: 1 }}>分组名<input autoFocus value={groupName} onChange={(event) => setGroupName(event.target.value)} /></label>
-            <label style={{ flex: 2 }}>说明<input value={groupDescription} onChange={(event) => setGroupDescription(event.target.value)} placeholder="可留空" /></label>
+            <label className="flex-1">分组名<input autoFocus value={groupName} onChange={(event) => setGroupName(event.target.value)} /></label>
+            <label className="flex-2">说明<input value={groupDescription} onChange={(event) => setGroupDescription(event.target.value)} placeholder="可留空" /></label>
           </div>
           {MODEL_ENGINES.map((engine) => {
             const ids = groupModels[engine] || [];
@@ -307,8 +307,8 @@ export default function GroupsSection({ token, settings }: { token: string; sett
                 return { ...current, [engine]: list.includes(id) ? list.filter((item) => item !== id) : [...list, id] };
               });
             return (
-              <div key={engine} style={{ marginTop: ".8rem" }}>
-                <label style={{ display: "block" }}>
+              <div key={engine} className="mt-12">
+                <label className="block">
                   {MODEL_ENGINE_LABELS[engine]} 能用的模型
                   <div className="model-group-picker">
                     {rows.map((id) => (
@@ -325,7 +325,7 @@ export default function GroupsSection({ token, settings }: { token: string; sett
                   </div>
                 </label>
                 {boundWithoutCatalog.length > 0 && (
-                  <p className="muted" style={{ margin: ".2rem 0 0" }}>
+                  <p className="muted mt-4">
                     {missingLabel === "已下架" ? "「已下架」的模型取消勾选即可移除。" : "上游目录没读到，无法判断标「目录不可用」的模型是否下架。"}
                   </p>
                 )}

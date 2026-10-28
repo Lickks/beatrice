@@ -18,7 +18,7 @@ import Modal from "../components/Modal";
 import NodeSelect from "../components/NodeSelect";
 import { time } from "../components/nodeResources";
 import PasswordModal from "../components/PasswordModal";
-import { PageBody, PageHeader, Segmented, SidePanel, StatusDot, toast } from "../components/ui";
+import { EmptyState, ErrorBar, PageBody, PageHeader, Segmented, SidePanel, StatusDot, toast } from "../components/ui";
 import { IconPlus, IconRefresh, IconSearch } from "../icons";
 import "../styles/accounts.css";
 import {
@@ -79,7 +79,6 @@ function sessionCountTotal(rows: OperatorRow[]): string {
 type KindFilter = "all" | "human" | "ai";
 type StatusFilter = "all" | "active" | "suspended" | "archived";
 const NONE = "__none";
-const COLS = "20px minmax(160px,1.6fr) 90px minmax(100px,1fr) minmax(100px,1fr) minmax(110px,1fr) 56px 56px 150px";
 
 const isAi = (row: OperatorRow) => row.kind === "ai";
 const fmtTime = (value: unknown) => (value ? time(value) : "-");
@@ -108,6 +107,7 @@ export default function OperatorsPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [openId, setOpenId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [editing, setEditing] = useState<"" | "node" | "group">("");
   const [panelNodeId, setPanelNodeId] = useState("");
@@ -130,6 +130,7 @@ export default function OperatorsPage() {
     setRows(operators);
     setNodes(nodeRows);
     setGroups(groupList.groups || []);
+    setLoaded(true);
     setSelected((cur) => new Set([...cur].filter((id) => operators.some((row) => row.id === id))));
   };
 
@@ -277,8 +278,8 @@ export default function OperatorsPage() {
       />
       <div className="split">
         <div className="split-main">
-          {err && <p className="err">{err}</p>}
           <PageBody>
+            {err && <ErrorBar onRetry={() => load().catch((e: Error) => setErr(e.message))}>{err}</ErrorBar>}
             <div className="acc-tools">
               <Segmented<KindFilter>
                 value={kindFilter}
@@ -312,7 +313,7 @@ export default function OperatorsPage() {
             </div>
 
             <div className="card grid">
-              <div className="gr th" style={{ gridTemplateColumns: COLS }}>
+              <div className="gr th g-acc">
                 <span
                   className={`ck${allPicked ? " on" : ""}`}
                   role="checkbox"
@@ -329,7 +330,7 @@ export default function OperatorsPage() {
                 const life = lifecycleOf(row);
                 const checked = selected.has(row.id);
                 return (
-                  <div key={row.id} className={`gr clickable${row.id === openId ? " on" : ""}`} style={{ gridTemplateColumns: COLS }} onClick={() => openRow(row.id)}>
+                  <div key={row.id} className={`gr g-acc clickable${row.id === openId ? " on" : ""}`} onClick={() => openRow(row.id)}>
                     <span
                       className={`ck${checked ? " on" : ""}`}
                       role="checkbox"
@@ -361,7 +362,7 @@ export default function OperatorsPage() {
                   </div>
                 );
               })}
-              {!shown.length && <div className="acc-empty">暂无账号。</div>}
+              {!shown.length && <EmptyState loading={!loaded}>暂无账号。</EmptyState>}
             </div>
             <div className="pager"><span>共 {shown.length} 个{shown.length !== rows.length ? `（总 ${rows.length}）` : ""}</span></div>
 
@@ -421,7 +422,6 @@ export default function OperatorsPage() {
                 <div className="pr-stack">
                   <NodeSelect nodes={nodes} value={panelNodeId} onChange={setPanelNodeId} required disabled={busy} />
                   <button
-                    style={{ marginTop: 8 }}
                     disabled={busy || !panelNodeId}
                     onClick={() => void act(async () => { await assignOperatorNode(token!, open.id, panelNodeId); setEditing(""); }, "归属节点已更新")}
                   >分配到该节点</button>
@@ -439,7 +439,6 @@ export default function OperatorsPage() {
                 <div className="pr-stack">
                   <select
                     className="fsel"
-                    style={{ width: "100%" }}
                     aria-label="模型分组"
                     disabled={busy}
                     value={open.model_group_id || ""}

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { listTokenQuotas, setOperatorNodeTokenQuota, type ControlSettings, type TokenQuotaRow } from "../../api";
-import { Meter, SettingsRow } from "../../components/ui";
+import { EmptyState, ErrorBar, Meter, SettingsRow } from "../../components/ui";
 import { IconRefresh } from "../../icons";
 import { Sec, SaveFoot, errorMessage, notifyErr, notifyOk, saveSettings, tokens } from "./common";
 
@@ -88,9 +88,9 @@ export default function QuotaSection({
 
   return (
     <>
-      {quotaError && <p className="err sec-err">{quotaError}</p>}
+      {quotaError && <ErrorBar onRetry={() => void loadQuotas()}>{quotaError}</ErrorBar>}
       {quotaNodeErrors.map((item) => (
-        <p className="muted sec-err" key={item.node_id}><i className="dot warn" />节点 {item.node_name || item.node_id} 读取失败：{item.error}</p>
+        <ErrorBar key={item.node_id} onRetry={() => void loadQuotas()}>节点 {item.node_name || item.node_id} 读取失败：{item.error}</ErrorBar>
       ))}
       <Sec title="平台默认上限">
         <SettingsRow
@@ -133,7 +133,7 @@ export default function QuotaSection({
           <table>
             <thead>
               <tr>
-                <th style={{ width: "3%" }}>
+                <th className="w-3">
                   <input
                     type="checkbox"
                     aria-label="全选"
@@ -141,7 +141,7 @@ export default function QuotaSection({
                     onChange={(event) => setQuotaSelection(event.target.checked ? selectable.map((row) => row.user_id) : [])}
                   />
                 </th>
-                <th style={{ width: "22%" }}>账号</th><th style={{ width: "20%" }}>生效上限</th><th style={{ width: "20%" }}>本档已用</th><th>占比</th>
+                <th className="w-22">账号</th><th className="w-20">生效上限</th><th className="w-20">本档已用</th><th>占比</th>
               </tr>
             </thead>
             <tbody>
@@ -159,7 +159,7 @@ export default function QuotaSection({
                     </td>
                     <td>
                       <Link className="link" to={`/operators/${encodeURIComponent(row.user_id)}`}>{row.username}</Link>
-                      {row.lifecycle && row.lifecycle !== "active" && <span className="badge" style={{ marginLeft: ".4rem" }}>{row.lifecycle === "archived" ? "已归档" : "已停用"}</span>}
+                      {row.lifecycle && row.lifecycle !== "active" && <span className="badge ml-6">{row.lifecycle === "archived" ? "已归档" : "已停用"}</span>}
                     </td>
                     <td>
                       {row.node_missing ? (
@@ -169,7 +169,7 @@ export default function QuotaSection({
                       ) : (
                         <>
                           {row.token_quota_5h === 0 ? "不限" : tokens(row.token_quota_5h)}
-                          <span className="badge" style={{ marginLeft: ".4rem" }}>单独设置</span>
+                          <span className="badge ml-6">单独设置</span>
                         </>
                       )}
                     </td>
@@ -178,7 +178,7 @@ export default function QuotaSection({
                   </tr>
                 );
               })}
-              {!quotaRows.length && <tr><td colSpan={5}><div className="empty">还没有账号</div></td></tr>}
+              {!quotaRows.length && <tr><td colSpan={5}><EmptyState>还没有账号</EmptyState></td></tr>}
             </tbody>
           </table>
         </div>

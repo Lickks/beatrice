@@ -8,7 +8,7 @@ import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { bytes, dotTone, time } from "../components/nodeResources";
 import { nodeStatus } from "../components/NodeSelect";
-import { PageBody, PageHeader, StatusDot, toast, type Tone } from "../components/ui";
+import { EmptyState, ErrorBar, PageBody, PageHeader, StatusDot, toast, type Tone } from "../components/ui";
 import { IconRefresh, IconUpload } from "../icons";
 import "../styles/nodes.css";
 
@@ -246,11 +246,11 @@ export default function NodeUpgradePage() {
       </>}
     />
     <PageBody>
-      {error && <p className="err">{error}</p>}
+      {error && <ErrorBar onRetry={refreshAll}>{error}</ErrorBar>}
 
       <div className="nd-sec-head">
         <div><h2>引擎版本</h2><p>各节点 Claude Code / Codex 的实测版本与更新进度</p></div>
-        <div className="nd-eng-head" style={{ padding: 0 }}>
+        <div className="nd-eng-head flat">
           <button type="button" className="secondary" onClick={() => void onEngineCheck()} disabled={!!engineBusy}>{engineBusy === "check" ? "检查中…" : "检查更新"}</button>
           <button type="button" onClick={() => askEngineStart()} disabled={!!engineBusy || upToDate}>{engineBusy === "start" ? "下发中…" : upToDate ? "已是最新" : "全部更新"}</button>
         </div>
@@ -286,7 +286,7 @@ export default function NodeUpgradePage() {
                   </span>
                 </div>;
               })}
-              {!results.length && <div className="empty">{engineBusy === "check" ? "检查中…" : "无在线节点"}</div>}
+              {!results.length && <EmptyState>{engineBusy === "check" ? "检查中…" : "无在线节点"}</EmptyState>}
             </div>
           </div>;
         })}
@@ -312,7 +312,7 @@ export default function NodeUpgradePage() {
               <span className="c">{time(node.last_heartbeat_at)}</span>
             </div>;
           })}
-          {!nodes.length && <div className="empty">还没有节点</div>}
+          {!nodes.length && <EmptyState>还没有节点</EmptyState>}
         </div>
       </section>
 
@@ -330,7 +330,7 @@ export default function NodeUpgradePage() {
               <button type="button" className="secondary sm" disabled={active && job?.version === image.version} onClick={() => void onDelete(image)}>删除</button>
             </span>
           </div>)}
-          {!overview?.images.length && <div className="empty">还没有上传节点镜像</div>}
+          {!overview?.images.length && <EmptyState>还没有上传节点镜像</EmptyState>}
         </div>
       </section>
 
@@ -341,7 +341,7 @@ export default function NodeUpgradePage() {
             <StatusDot tone={JOB_LABEL[job.status][1]}>{JOB_LABEL[job.status][0]}</StatusDot>
             <span className="nd-sub">{job.node_ids.map(nodeName).join("、")} → {job.version} · 发起于 {time(job.created_at)}{job.finished_at ? ` · 结束于 ${time(job.finished_at)}` : ""}</span>
           </div>
-          {job.error && <p className="err" style={{ margin: "4px 16px" }}>{job.error}</p>}
+          {job.error && <p className="err nd-pad">{job.error}</p>}
           {Object.keys(job.results).length > 0 && <div className="nd-eng-head">{Object.entries(job.results).map(([id, result]) => <StatusDot key={id} tone={result === "succeeded" ? "ok" : "bad"}>{nodeName(id)} {result === "succeeded" ? "已升级" : "失败"}</StatusDot>)}</div>}
           <pre className="mono nd-log">{log.jobId === job.id && log.text ? log.text : "暂无日志"}</pre>
         </div>

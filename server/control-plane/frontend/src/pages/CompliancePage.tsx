@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
-import { Card, PageBody, PageHeader, Segmented } from "../components/ui";
+import { Card, EmptyState, ErrorBar, PageBody, PageHeader, Segmented } from "../components/ui";
 import { IconRefresh } from "../icons";
 import "../styles/insights.css";
 
@@ -61,9 +61,6 @@ function time(value: string): string {
   if (Number.isNaN(parsed.getTime())) return value;
   return parsed.toLocaleString("zh-CN", { hour12: false });
 }
-
-const SUM_COLS = "1.4fr 100px 100px 1.4fr 1.4fr";
-const HIT_COLS = "150px 110px 110px 80px 1.2fr 1.4fr 110px 2fr";
 
 export default function CompliancePage() {
   const { token } = useAuth();
@@ -116,6 +113,7 @@ export default function CompliancePage() {
     <>
       <PageHeader
         title="合规审查"
+        busy={loading && !!data}
         actions={
           <button className="icon-btn" disabled={loading} onClick={() => void load(days)} title="刷新" type="button">
             <IconRefresh />
@@ -140,34 +138,31 @@ export default function CompliancePage() {
           />
         </div>
 
-        {error && <div className="err">{error}</div>}
+        {error && <ErrorBar onRetry={() => void load(days)}>{error}</ErrorBar>}
         {(data?.failures || []).map((item) => (
-          <div className="err" key={item.node_id}>
+          <ErrorBar key={item.node_id} onRetry={() => void load(days)}>
             节点 {item.name} 没查到：{item.error}（其余节点的记录仍在下面）
-          </div>
+          </ErrorBar>
         ))}
 
         <Card pad={false} className="grid ins-grid">
           <div className="sec-t">按账号汇总</div>
-          <div className="gr th" style={{ gridTemplateColumns: SUM_COLS }}>
+          <div className="gr th g-sum">
             <span>账号</span>
             <span className="r">{rangeLabel}</span>
             <span className="r">累计</span>
             <span>最近命中分类</span>
             <span>最近一次命中</span>
           </div>
-          {rows.length === 0 && (
-            <div className="ins-empty">{loading ? "加载中…" : "这段时间没有人触发官方分类器。"}</div>
-          )}
+          {rows.length === 0 && <EmptyState loading={loading && !data}>这段时间没有人触发官方分类器。</EmptyState>}
           {rows.map((row) => {
             const latest = (data?.hits || []).find(
               (hit) => hit.operator === row.operator && (!engine || hit.engine === engine)
             );
             return (
               <div
-                className={`gr clickable${open === row.operator ? " on" : ""}`}
+                className={`gr g-sum clickable${open === row.operator ? " on" : ""}`}
                 key={row.operator}
-                style={{ gridTemplateColumns: SUM_COLS }}
                 onClick={() => setOpen(open === row.operator ? "" : row.operator)}
                 title="点一下只看该账号的明细，再点取消"
                 role="button"
@@ -195,7 +190,7 @@ export default function CompliancePage() {
               </span>
             )}
           </div>
-          <div className="gr th" style={{ gridTemplateColumns: HIT_COLS }}>
+          <div className="gr th g-hit">
             <span>时间</span>
             <span>账号</span>
             <span>节点</span>
@@ -205,9 +200,9 @@ export default function CompliancePage() {
             <span>分类</span>
             <span>拒答说明</span>
           </div>
-          {shown.length === 0 && <div className="ins-empty">{loading ? "加载中…" : "这段时间内没有明细。"}</div>}
+          {shown.length === 0 && <EmptyState loading={loading && !data}>这段时间内没有明细。</EmptyState>}
           {shown.map((hit) => (
-            <div className="gr" key={hit.id} style={{ gridTemplateColumns: HIT_COLS }}>
+            <div className="gr g-hit" key={hit.id}>
               <span className="c num">{time(hit.created_at)}</span>
               <span className="c v">{hit.operator}</span>
               <span className="c">{hit.node}</span>

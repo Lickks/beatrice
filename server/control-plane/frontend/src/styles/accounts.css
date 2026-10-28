@@ -10,6 +10,9 @@
 .pr dd .lnk { white-space: nowrap; }
 .pr dd .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-stack { margin-bottom: 8px; padding: 0 0 4px; }
+.pr-stack > button { margin-top: 8px; }
+.pr-stack > .fsel { width: 100%; }
+.g-acc { grid-template-columns: 20px minmax(160px,1.6fr) 90px minmax(100px,1fr) minmax(100px,1fr) minmax(110px,1fr) 56px 56px 150px; }
 .pr-stack .node-select-warning { margin-top: 4px; }
 
 /* 列表行 */
@@ -18,7 +21,6 @@
 .gr .c.num, .gr .num { font-variant-numeric: tabular-nums; }
 .gr .c a { color: inherit; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
 .gr .c a:hover { text-decoration-color: var(--t1); }
-.acc-empty { padding: 40px 16px; text-align: center; font-size: 13px; color: var(--t4); }
 
 /* 批量操作条 */
 .bulk .sp { width: 1px; height: 16px; background: var(--line); margin: 0 2px; }
@@ -38,7 +40,7 @@
 .acc-body { display: flex; flex-direction: column; }
 .acc-body .tabs { margin-bottom: 0; }
 .acc-body .sec h2 { display: flex; align-items: center; gap: 8px; }
-.acc-body .sec h2 .r { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--t4); }
+.acc-body .sec h2 .r { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--t3); }
 .acc-body .sec.bare .table-wrap { margin: 0; }
 .acc-body .card .table-wrap { margin: 0; border: 0; border-radius: 0; background: none; }
 .acc-body .srow-ctl { flex-wrap: wrap; justify-content: flex-end; }
@@ -51,10 +53,9 @@
 .acc-block .cleanup-options { margin: 0; }
 .acc-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .acc-toolbar .grow { margin-left: auto; }
-.acc-pager { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--t4); }
+.acc-pager { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--t3); }
 .acc-stats + .acc-stats { border-top: 1px solid var(--line); }
 .acc-body .stat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.acc-body .usage-bars { padding-left: 16px; padding-right: 16px; }
 @media (max-width: 760px) { .acc-body .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .acc-tools .input { width: 100%; margin-left: 0; } }
 .acc-meter { display: inline-block; width: 260px; max-width: 100%; }
 .acc-body .acc-quota-inputs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }

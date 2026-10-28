@@ -8,12 +8,16 @@ export function PageHeader({
   desc,
   crumb,
   actions,
+  busy,
 }: {
   title: ReactNode;
   count?: ReactNode;
   desc?: ReactNode;
   crumb?: ReactNode;
+  /** 右侧操作区：次要操作 → 刷新 → 主操作（反相按钮放最右）。 */
   actions?: ReactNode;
+  /** 刷新中：保留旧数据，只在页头右侧显示灰字「刷新中…」。 */
+  busy?: boolean;
 }) {
   return (
     <header className="page-head">
@@ -27,7 +31,12 @@ export function PageHeader({
           {desc && <p className="page-desc">{desc}</p>}
         </div>
       </div>
-      {actions && <div className="page-actions">{actions}</div>}
+      {(actions || busy) && (
+        <div className="page-actions">
+          {busy && <span className="page-busy">刷新中…</span>}
+          {actions}
+        </div>
+      )}
     </header>
   );
 }
@@ -38,6 +47,30 @@ export function PageBody({ children }: { children: ReactNode }) {
 
 export function Card({ children, pad = true, className = "" }: { children: ReactNode; pad?: boolean; className?: string }) {
   return <div className={`card${pad ? " pad" : ""}${className ? " " + className : ""}`}>{children}</div>;
+}
+
+/** 加载中 / 空：卡片内居中灰字。loading 为真时固定显示「加载中…」，否则显示 children。 */
+export function EmptyState({ children, loading }: { children?: ReactNode; loading?: boolean }) {
+  return <div className="empty-state">{loading ? "加载中…" : children}</div>;
+}
+
+/** 出错：页头下方一条浅底细边的错误条，危险色文字，可带「重试」。 */
+export function ErrorBar({ children, onRetry }: { children: ReactNode; onRetry?: () => void }) {
+  return (
+    <div className="error-bar" role="alert">
+      <span>{children}</span>
+      {onRetry && (
+        <button type="button" className="secondary sm" onClick={onRetry}>
+          重试
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 柱状图 x 轴标签的间隔：最多显示约 10 个，保证不重叠。 */
+export function barLabelStep(count: number) {
+  return Math.max(1, Math.ceil(count / 10));
 }
 
 export type Tone = "ok" | "warn" | "bad" | "off";
@@ -160,18 +193,21 @@ export function SidePanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
-    <aside className="side-panel">
-      <div className="side-panel-head">
-        <div>
-          <h2>{title}</h2>
-          {sub && <p>{sub}</p>}
+    <>
+      <div className="side-panel-mask" onClick={onClose} />
+      <aside className="side-panel">
+        <div className="side-panel-head">
+          <div>
+            <h2>{title}</h2>
+            {sub && <p>{sub}</p>}
+          </div>
+          <button type="button" className="iconb" onClick={onClose} aria-label="关闭">
+            <IconClose />
+          </button>
         </div>
-        <button type="button" className="iconb" onClick={onClose} aria-label="关闭">
-          <IconClose />
-        </button>
-      </div>
-      {children}
-    </aside>
+        {children}
+      </aside>
+    </>
   );
 }
 

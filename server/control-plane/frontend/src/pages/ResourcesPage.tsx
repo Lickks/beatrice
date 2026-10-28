@@ -9,7 +9,7 @@ import Modal from "../components/Modal";
 import NodeCredentialModal from "../components/NodeCredentialModal";
 import { bytes, dotTone, list, normalizeUser, number, obj, pick, time } from "../components/nodeResources";
 import { nodeStatus } from "../components/NodeSelect";
-import { Meter, PageBody, PageHeader, StatusDot } from "../components/ui";
+import { EmptyState, ErrorBar, Meter, PageBody, PageHeader, StatusDot } from "../components/ui";
 import { IconPause, IconPlay, IconPlus, IconRefresh } from "../icons";
 import "../styles/nodes.css";
 
@@ -97,7 +97,7 @@ export default function ResourcesPage() {
       <button type="button" onClick={() => setCreateOpen(true)}><IconPlus />新建节点</button>
     </>} />
     <PageBody>
-      {error && <p className="err">资源更新失败：{error}</p>}
+      {error && <ErrorBar onRetry={() => { void load(true); void loadVersions(); }}>资源更新失败：{error}</ErrorBar>}
       {registrations.map((entry) => <div className="card nd-banner" key={entry.node_id}>
         <div className="nd-main">
           <StatusDot tone="warn" />
@@ -132,7 +132,7 @@ export default function ResourcesPage() {
           </div>;
         })}
       </div>}
-      {!rows.length && !loading && <div className="empty">尚未注册 Execution Node</div>}
+      {!rows.length && <div className="card"><EmptyState loading={loading}>尚未注册 Execution Node</EmptyState></div>}
       {rows.some((row) => row.error || nodeStatus(row.node).tone !== "ok") && <p className="nd-sub">部分节点离线或采集失败，见上表对应节点。</p>}
     </PageBody>
     {menu && <><div className="nd-menu-mask" onClick={() => setMenu(null)} /><div className="nd-menu" style={{ top: menu.top, right: menu.right }} onClick={() => setMenu(null)}><Link to={detail(menu.id)}>查看详情</Link><Link to={detail(menu.id, "sessions")}>会话</Link><Link to={detail(menu.id, "auth")}>认证与模型</Link><Link to={detail(menu.id, "config")}>节点配置</Link></div></>}

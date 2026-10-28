@@ -53,7 +53,7 @@ export default function LoginPage() {
             </button>
           </div>
           {err && (
-            <p className="err" style={{ marginTop: ".9rem" }}>
+            <p className="err mt-12">
               {err}
             </p>
           )}

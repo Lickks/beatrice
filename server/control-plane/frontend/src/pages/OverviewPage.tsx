@@ -19,7 +19,7 @@ import {
 } from "../api";
 import { useAuth } from "../auth";
 import { list, normalizeUser } from "../components/nodeResources";
-import { Card, Meter, PageBody, PageHeader, Segmented } from "../components/ui";
+import { barLabelStep, Card, EmptyState, ErrorBar, Meter, PageBody, PageHeader, Segmented } from "../components/ui";
 import { IconRefresh } from "../icons";
 import "../styles/insights.css";
 import { addDaysISO, fmt, fmtExact, fmtParts, todayISO } from "./UsagePage";
@@ -55,8 +55,6 @@ const RANGES = [
   { value: "7", label: "近 7 天" },
   { value: "30", label: "近 30 天" },
 ];
-
-const gray = (reason: string) => <div className="ins-block-err">读取失败：{reason}</div>;
 
 function Cell({ label, children, sub }: { label: string; children: ReactNode; sub?: ReactNode }) {
   return (
@@ -159,16 +157,22 @@ export default function OverviewPage() {
     if (drafts) rows.push({ key: "rel", text: `${drafts} 个客户端发版还是草稿`, to: "/client-releases", label: "去处理" });
     return rows;
   }, [regs.data, compliance.data, engines.data, releases.data]);
-  const todoErrs = [
+  const blockErrs = [
+    nodes.err && `节点：${nodes.err}`,
+    operators.err && `账号：${operators.err}`,
+    usage.err && `Token：${usage.err}`,
+    sessions.err && `会话：${sessions.err}`,
     regs.err && `节点注册：${regs.err}`,
     compliance.err && `合规命中：${compliance.err}`,
     engines.err && `引擎版本：${engines.err}`,
     releases.err && `客户端发版：${releases.err}`,
   ].filter(Boolean) as string[];
+  const todoErr = [regs, compliance, engines, releases].some((b) => b.err);
   const todoLoading = [regs, compliance, engines, releases].some((b) => !b.at);
 
   const daily = usage.data?.daily || [];
   const maxDay = Math.max(1, ...daily.map((d) => d.total_tokens || 0));
+  const labelStep = barLabelStep(daily.length);
   const top = [...(usage.data?.per_operator || [])]
     .sort((a, b) => (b.total_tokens || 0) - (a.total_tokens || 0))
     .slice(0, 5);
@@ -178,7 +182,8 @@ export default function OverviewPage() {
     <>
       <PageHeader
         title="概览"
-        desc={lastAt ? `${ago} 秒前更新` : "加载中…"}
+        desc={lastAt ? `${ago} 秒前更新` : undefined}
+        busy={!lastAt || blocks.some((b) => !b.at)}
         actions={
           <>
             <Segmented value={days} onChange={setDays} options={RANGES} />
@@ -189,6 +194,7 @@ export default function OverviewPage() {
         }
       />
       <PageBody>
+        {blockErrs.length > 0 && <ErrorBar onRetry={refresh}>读取失败：{blockErrs.join("；")}</ErrorBar>}
         <Card pad={false}>
           <div className="stat-grid">
             <Cell
@@ -236,18 +242,6 @@ export default function OverviewPage() {
               {sessions.data ? sessions.data.claude + sessions.data.codex : "—"}
             </Cell>
           </div>
-          {[nodes, operators, usage, sessions].some((b) => b.err) && (
-            <div className="ins-block-err">
-              {[
-                nodes.err && `节点：${nodes.err}`,
-                operators.err && `账号：${operators.err}`,
-                usage.err && `Token：${usage.err}`,
-                sessions.err && `会话：${sessions.err}`,
-              ]
-                .filter(Boolean)
-                .join("；")}
-            </div>
-          )}
         </Card>
 
         <div className="cols">
@@ -255,24 +249,26 @@ export default function OverviewPage() {
             <div className="sec-t">
               Token 趋势<span className="ins-sub">按日 · {start} 至 {end}</span>
             </div>
-            {usage.err ? (
-              gray(usage.err)
+            {usage.err && !usage.data ? (
+              <EmptyState>读取失败</EmptyState>
             ) : !usage.data ? (
-              <div className="ins-empty">加载中…</div>
+              <EmptyState loading />
             ) : daily.length ? (
-              <div className="ins-bars">
-                {daily.map((d) => (
-                  <div className="ins-bar-col" key={d.day} title={`${d.day}：${fmtExact(d.total_tokens || 0)} tokens`}>
-                    <div
-                      className="ins-bar-fill"
-                      style={{ height: `${Math.max(Math.round(((d.total_tokens || 0) / maxDay) * 100), d.total_tokens ? 2 : 0)}%` }}
-                    />
-                    <div className="ins-bar-label">{d.day.slice(5)}</div>
+              <div className="bars">
+                {daily.map((d, i) => (
+                  <div className="bar-col" key={d.day} title={`${d.day}：${fmtExact(d.total_tokens || 0)} tokens`}>
+                    <div className="bar-plot">
+                      <div
+                        className="bar-fill"
+                        style={{ height: `${Math.max(Math.round(((d.total_tokens || 0) / maxDay) * 100), d.total_tokens ? 2 : 0)}%` }}
+                      />
+                    </div>
+                    <div className="bar-label">{i % labelStep === 0 && <span>{d.day.slice(5)}</span>}</div>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="ins-empty">暂无趋势</div>
+              <EmptyState>暂无趋势</EmptyState>
             )}
           </Card>
 
@@ -284,11 +280,7 @@ export default function OverviewPage() {
                 <span className="m">{r.label}</span>
               </Link>
             ))}
-            {!todo.length && !todoLoading && !todoErrs.length && <div className="ins-empty">没有需要处理的事</div>}
-            {!todo.length && todoLoading && !todoErrs.length && <div className="ins-empty">加载中…</div>}
-            {todoErrs.map((e) => (
-              <div className="ins-block-err" key={e}>读取失败：{e}</div>
-            ))}
+            {!todo.length && (todoLoading && !todoErr ? <EmptyState loading /> : <EmptyState>{todoErr ? "部分数据读取失败" : "没有需要处理的事"}</EmptyState>)}
           </Card>
         </div>
 
@@ -299,10 +291,10 @@ export default function OverviewPage() {
               <Link className="link" to="/usage">全部用量</Link>
             </span>
           </div>
-          {usage.err ? (
-            gray(usage.err)
+          {usage.err && !usage.data ? (
+            <EmptyState>读取失败</EmptyState>
           ) : !usage.data ? (
-            <div className="ins-empty">加载中…</div>
+            <EmptyState loading />
           ) : top.length ? (
             top.map((r) => {
               const body = (
@@ -313,17 +305,16 @@ export default function OverviewPage() {
                   </span>
                 </>
               );
-              const cols = "1.4fr 2fr";
               return r.operator_id ? (
-                <Link key={r.operator} className="gr clickable" style={{ gridTemplateColumns: cols }} to={`/operators/${encodeURIComponent(r.operator_id)}`}>
+                <Link key={r.operator} className="gr g-top5 clickable" to={`/operators/${encodeURIComponent(r.operator_id)}`}>
                   {body}
                 </Link>
               ) : (
-                <div key={r.operator} className="gr" style={{ gridTemplateColumns: cols }}>{body}</div>
+                <div key={r.operator} className="gr g-top5">{body}</div>
               );
             })
           ) : (
-            <div className="ins-empty">所选范围内暂无用量</div>
+            <EmptyState>所选范围内暂无用量</EmptyState>
           )}
         </Card>
       </PageBody>

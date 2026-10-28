@@ -14,7 +14,7 @@ import {
   ENGINES, OperatorResourceDetails, bytes, count, daemonTone, diskText, dotTone, engineSplit, normalizeUser,
   number, obj, operatorSessionKeys, percent, pick, sum, time,
 } from "../components/nodeResources";
-import { Meter, PageBody, PageHeader, SettingsRow, SettingsSection, StatusDot, Switch, toast } from "../components/ui";
+import { Card, EmptyState, ErrorBar, Meter, PageBody, PageHeader, SettingsRow, SettingsSection, StatusDot, Switch, toast } from "../components/ui";
 import { IconBack, IconChevron, IconRefresh } from "../icons";
 import "../styles/nodes.css";
 
@@ -120,7 +120,7 @@ export default function NodeDetailPage() {
   // 账号的 display_name，翻成它再看。翻不到就原样显示，别把行做成空白。
   const operatorNames = useMemo(() => { const map = new Map<string, string>(); for (const user of users) map.set(user.id, user.name); for (const op of operators) { const display = pick(op, "display_name"); if (!display) continue; for (const key of [pick(op, "operator_id"), pick(op, "local_id"), pick(op, "name")]) if (key) map.set(String(key), String(display)); } return map; }, [users, operators]);
   const operatorLabel = useCallback((session: AdminData) => String(session.operator_name || operatorNames.get(String(session.operator || "")) || session.operator || "-"), [operatorNames]);
-  if (!node) return <p className={error ? "err" : "muted"}>{error || "加载中…"}</p>;
+  if (!node) return <><PageHeader title="节点" crumb={<Link className="link" to="/nodes"><IconBack /><span>节点</span></Link>} /><PageBody>{error ? <ErrorBar onRetry={() => void refresh()}>{error}</ErrorBar> : <Card pad={false}><EmptyState loading /></Card>}</PageBody></>;
   const status = nodeStatus(node);
   const usersCount = Number(node.users_count || 0);
   const deleteBlock = status.tone === "ok" ? "在线节点不能删除，先停掉节点服务" : usersCount > 0 ? `节点上还有 ${usersCount} 个账号，先迁走` : "";
@@ -145,16 +145,16 @@ export default function NodeDetailPage() {
 
   return <>
     <PageHeader
-      crumb={<Link className="link" to="/nodes"><IconBack /><span style={{ marginLeft: 4 }}>节点</span></Link>}
+      crumb={<Link className="link" to="/nodes"><IconBack /><span>节点</span></Link>}
       title={node.name}
       count={<StatusDot tone={dotTone(status.tone)}>{status.label}</StatusDot>}
       desc={<span className="mono">{node.public_url || "未配置公开地址"} · 最后心跳 {time(node.last_heartbeat_at)} · {Number(node.users_count || operators.length)} 个账号</span>}
       actions={<button type="button" className="secondary" onClick={() => void refresh()} disabled={busy}><IconRefresh />刷新</button>}
     />
     <PageBody>
-      {error && <p className="err">{error}</p>}
+      {error && <ErrorBar onRetry={() => void refresh()}>{error}</ErrorBar>}
       {status.warning && <div className="card"><Note value={status.warning} /></div>}
-      <nav className="tabs" role="tablist" style={{ marginBottom: 0 }}>{TABS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={`tab${tab === item.id ? " active" : ""}`} onClick={() => setTab(item.id)}>{item.label}</button>)}</nav>
+      <nav className="tabs flush" role="tablist">{TABS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={`tab${tab === item.id ? " active" : ""}`} onClick={() => setTab(item.id)}>{item.label}</button>)}</nav>
       {runtimeError && (tab === "overview" || tab === "accounts" || tab === "sessions") && <div className="card"><Note value={runtimeError} /></div>}
 
       {tab === "overview" && <SettingsSection title="运行状态">
@@ -185,7 +185,7 @@ export default function NodeDetailPage() {
             </div>,
             ...(open ? [<div className="gr detail" key={`${user.id}:detail`}><OperatorResourceDetails user={user} /></div>] : []),
           ]; })}
-          {!users.length && <div className="empty">快照中暂无账号资源数据</div>}
+          {!users.length && <EmptyState>快照中暂无账号资源数据</EmptyState>}
         </div>
       </section>}
 
@@ -230,7 +230,7 @@ export default function NodeDetailPage() {
                 <span className="c"><code>{id}</code></span><span className="c">{model.display_name || model.name || "-"}</span><span className="c">{number(model.context_window)?.toLocaleString("zh-CN") || "不可用"}</span><span className="c">{model.default_effort || "-"}</span>
                 <button type="button" className="secondary sm" disabled={busy || !id} onClick={() => void action(async () => { const result = await testNodeModelConnection(token!, nodeId, id); if (!result?.ok) throw new Error(String(result?.detail || result?.code || `${id} 连接测试失败`)); }, `${id} 连接测试通过`)}>测试</button>
               </div>; })}
-              {!bucket.models.length && <div className="empty">节点未返回 {item.label} 模型目录</div>}
+              {!bucket.models.length && <EmptyState>节点未返回 {item.label} 模型目录</EmptyState>}
             </div>
           </section>
         </Fragment>; })}

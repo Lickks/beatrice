@@ -10,17 +10,18 @@
 .set-c { padding: 28px 24px 120px 16px; min-width: 0; }
 .set-in { max-width: 760px; margin: 0 auto; }
 @media (max-width: 860px) {
-  .set { grid-template-columns: 1fr; margin: 0 -12px; }
-  .set-nav { position: static; padding: 16px 12px 0; }
+  .set { grid-template-columns: 1fr; }
+  .set-nav { position: static; padding: 16px 24px 0; }
   .set-nav .grp { flex-direction: row; flex-wrap: wrap; }
   .set-nav .nav { width: auto; }
-  .set-c { padding: 16px 12px 64px; }
+  .set-c { padding: 16px 24px 64px; }
 }
 
 /* 分区标题 + 右侧操作 */
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .sec-head-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sec-err { margin: 0 0 12px; }
+.set-in > .error-bar { margin-bottom: 12px; }
 
 /* 卡片里非 srow 的内容块：行间同款 1px 线 */
 .card > .set-note, .card > .model-browser, .card > .set-foot, .card > .table-wrap, .card > .set-pad { border-top: 1px solid var(--line); }

@@ -15,7 +15,7 @@ import SessionTable, { fromNodeSession } from "../components/SessionTable";
 import Modal from "../components/Modal";
 import NodeSelect, { nodeStatus } from "../components/NodeSelect";
 import PasswordModal from "../components/PasswordModal";
-import { Meter, PageHeader, SettingsRow, SettingsSection, StatusDot, Switch, type Tone } from "../components/ui";
+import { Card, EmptyState, ErrorBar, Meter, PageBody, PageHeader, SettingsRow, SettingsSection, StatusDot, Switch, barLabelStep, type Tone } from "../components/ui";
 import { IconBack, IconRefresh } from "../icons";
 import "../styles/accounts.css";
 import {
@@ -55,7 +55,7 @@ function MigrationProgress({ migration }: { migration: OperatorMigration }) {
   if (migration.state !== "running" || total <= 0) return null;
   const elapsed = (Date.now() - first.current.at) / 1000; const rate = elapsed >= 2 ? (done - first.current.done) / elapsed : 0;
   const percent = Math.floor(done / total * 100);
-  return <div className="quota-row" style={{ marginTop: ".5rem" }}><div className="row" style={{ justifyContent: "space-between" }}><span>{bytes(done)} / {bytes(total)}{rate > 0 ? ` · ${bytes(rate)}/s · 约剩 ${duration((total - done) / rate)}` : ""}</span><strong>{percent}%</strong></div><progress max={100} value={percent} /></div>;
+  return <div className="quota-row mt-8"><div className="row between"><span>{bytes(done)} / {bytes(total)}{rate > 0 ? ` · ${bytes(rate)}/s · 约剩 ${duration((total - done) / rate)}` : ""}</span><strong>{percent}%</strong></div><progress max={100} value={percent} /></div>;
 }
 
 // 节点状态色 → 圆点色
@@ -98,7 +98,7 @@ export default function OperatorDetailPage() {
   }, [tab, migration?.state, refreshMigration]);
   useEffect(() => { if (tab !== "overview" || !token) return; void listModelGroups(token).then((result) => setGroups(result.groups || [])).catch((e) => setError(message(e))); }, [tab, token]);
   const action = async (fn: () => Promise<any>, ok: string, reload: "control" | "node" | "usage" = "node") => { setBusy(true); setError(""); setNotice(""); try { await fn(); setNotice(ok); if (reload === "control") await loadControl(); else if (reload === "usage") await loadUsage(); else await loadNode(true); } catch (e) { setError(message(e)); } finally { setBusy(false); } };
-  if (!operator) return <p className={error ? "err" : "muted"}>{error || "加载中…"}</p>;
+  if (!operator) return <div className="acc-body"><PageHeader title="账号" crumb={<Link className="link" to="/operators"><IconBack /><span>账号列表</span></Link>} /><PageBody>{error ? <ErrorBar onRetry={() => void refresh()}>{error}</ErrorBar> : <Card pad={false}><EmptyState loading /></Card>}</PageBody></div>;
   const ai = operator.kind === "ai";
   const assignedNode = nodes.find((node) => node.id === operator.home_node_id); const workspaces = rows(detail, "workspaces", "workspace.items"); const sessions = rows(sessionData, "sessions"); const sessionTotal = Number(pick(sessionData, "total")) || sessions.length; const doctor = obj(pick(detail, "doctor")); const totals = obj(pick(usage, "totals")); const daily = rows(usage, "daily"); const recentTurns = rows(usage, "recent_turns"); const lifecycle = lifecycleOf(operator); const lastLogin = metric(operator as AdminData, "last_login_at", "login.last_login_at"); const maxDailyTokens = Math.max(1, ...daily.map((item) => Number(item.total_tokens || 0)));
   const nodeLabel = (id: string) => nodes.find((node) => node.id === id)?.name || id;
@@ -137,12 +137,12 @@ export default function OperatorDetailPage() {
 
   return <div className="acc-body">
     <PageHeader
-      crumb={<Link className="link" to="/operators"><IconBack /><span style={{ marginLeft: ".3rem" }}>账号列表</span></Link>}
+      crumb={<Link className="link" to="/operators"><IconBack /><span>账号列表</span></Link>}
       title={operator.username}
       desc={<>{ai ? "数字员工" : "真人"} · {lifecycleLabel(lifecycle)}</>}
       actions={<><Link className="btn secondary" to={`/logs?operator=${encodeURIComponent(operator.username)}`}>查看日志</Link><button className="secondary" onClick={() => void refresh()} disabled={busy}><IconRefresh />刷新</button></>}
     />
-    {error && <p className="err">{error}</p>}{notice && <p className="ok">{notice}</p>}
+    {error && <ErrorBar onRetry={() => void refresh()}>{error}</ErrorBar>}{notice && <p className="ok">{notice}</p>}
     {nodeError && <p className="resource-warning">{nodeError}</p>}
     <nav className="tabs" role="tablist">{TABS.map((item) => <button key={item.id} role="tab" aria-selected={tab === item.id} className={`tab${tab === item.id ? " active" : ""}`} onClick={() => setTab(item.id)}>{item.label}</button>)}</nav>
 
@@ -177,7 +177,7 @@ export default function OperatorDetailPage() {
       <SettingsSection title="模型分组">
         <SettingsRow
           label="当前分组"
-          desc={currentGroup && !groupEmpty(currentGroup) ? <>可用模型：{(["claude", "codex"] as const).map((engine) => groupCount(currentGroup, engine) ? <span key={engine} style={{ marginRight: ".6rem" }}><b>{engine}</b> {groupCount(currentGroup, engine)} 个</span> : null)}</> : undefined}
+          desc={currentGroup && !groupEmpty(currentGroup) ? <>可用模型：{(["claude", "codex"] as const).map((engine) => groupCount(currentGroup, engine) ? <span key={engine} className="mr-8"><b>{engine}</b> {groupCount(currentGroup, engine)} 个</span> : null)}</> : undefined}
         >
           {currentGroup ? currentGroup.name : "未挂分组（按平台默认分组）"}
           {currentGroup && groupEmpty(currentGroup) && <StatusDot tone="bad">该分组两个引擎都是空清单，此账号没有模型可用</StatusDot>}
@@ -194,7 +194,7 @@ export default function OperatorDetailPage() {
         <SettingsRow label="Unix 用户">{pick(detail, "unix_user", "isolation.unix_user") || "未绑定"}</SettingsRow>
         <SettingsRow label="UID / GID">{pick(detail, "unix_uid", "isolation.unix_uid") ?? "-"} / {pick(detail, "unix_gid", "isolation.unix_gid") ?? "-"}</SettingsRow>
         <SettingsRow label="HOME"><span className="mono">{pick(detail, "home_dir", "isolation.home_dir") || "-"}</span></SettingsRow>
-        {Object.keys(doctor).length > 0 && <div className="acc-block"><p className={doctor.ok ? "ok" : "err"} style={{ margin: 0 }}>Doctor：{doctor.ok ? "全部通过" : (doctor.checks || []).filter((c: any) => !c.ok).map((c: any) => `${c.name}: ${c.detail || "失败"}`).join("；")}</p></div>}
+        {Object.keys(doctor).length > 0 && <div className="acc-block"><p className={`m-0 ${doctor.ok ? "ok" : "err"}`}>Doctor：{doctor.ok ? "全部通过" : (doctor.checks || []).filter((c: any) => !c.ok).map((c: any) => `${c.name}: ${c.detail || "失败"}`).join("；")}</p></div>}
         <SettingsRow label="检查与修复" desc="Doctor 只读检查；修复目录权限会重设属主和 mode。"><button className="secondary" disabled={busy} onClick={() => void action(() => doctorOperatorNode(token!, operator.id), "Doctor 检查完成")}>运行 Doctor</button><button className="secondary" disabled={busy} onClick={() => void action(() => provisionOperatorNode(token!, operator.id), "目录权限修复完成")}>修复目录权限</button></SettingsRow>
       </SettingsSection>
     </>}
@@ -209,7 +209,7 @@ export default function OperatorDetailPage() {
             <button className="secondary" disabled={migrationBusy || !currentTarget || currentTarget === operator.home_node_id} onClick={() => void runMigrationPlan(currentTarget)}>预检</button>
             <button disabled={migrationBusy || !currentTarget || currentTarget === operator.home_node_id || (plan !== null && blockers.length > 0)} onClick={() => void startMigration(currentTarget)}>迁移到该节点</button>
           </div>
-          {plan && <div style={{ marginTop: ".6rem" }}>
+          {plan && <div className="mt-8">
             {blockers.length > 0
               ? <p className="err">预检未通过：{blockers.map((b) => MIGRATION_BLOCKERS[b] || b).join("；")}</p>
               : <p className="ok">预检通过，可以开始迁移。{typeof plan.user_bytes === "number" ? `账号数据约 ${bytes(plan.user_bytes)}。` : ""}</p>}
@@ -230,7 +230,7 @@ export default function OperatorDetailPage() {
           <MigrationProgress migration={migration} />
           {migration.error && <p className="err">失败原因：{migration.error}</p>}
           {migration.state === "failed" && !migration.flipped && <p className="muted">已传到目标节点的部分保留着，再点「迁移到该节点」会接着传；不打算再迁就放弃续传，释放目标节点磁盘。</p>}
-          <div className="row" style={{ marginTop: ".5rem" }}>
+          <div className="row mt-8">
             {migration.state === "running" && MIGRATION_CANCELLABLE.has(migration.phase) && !migration.cancel_requested && <button className="secondary" disabled={migrationBusy} onClick={() => void action(async () => { setMigration((await cancelOperatorMigration(token!, migration.id)).migration); }, "已请求取消，目标节点上已传的部分会删掉", "control")}>取消迁移</button>}
             {migration.state === "failed" && !migration.flipped && <button className="secondary" disabled={migrationBusy || busy} onClick={() => void action(async () => { await discardMigrationStaging(token!, migration.id); }, "已清理目标节点上的暂存", "control")}>放弃续传</button>}
             {migration.state === "succeeded" && <button className="danger" disabled={migrationBusy} onClick={() => void action(async () => { await cleanupMigratedSource(token!, { migrationId: migration.id }); }, "源节点数据已清理", "control")}>清理源节点数据</button>}
@@ -257,7 +257,7 @@ export default function OperatorDetailPage() {
     </section>}
 
     {tab === "usage" && <>
-      <section className="sec" style={{ paddingBottom: 0 }}>
+      <section className="sec pb-0">
         <div className="acc-toolbar"><label className="checkbox-inline">统计范围<select value={usageDays} onChange={(e) => setUsageDays(Number(e.target.value))}><option value={7}>近 7 天</option><option value={30}>近 30 天</option><option value={90}>近 90 天</option></select></label><button className="secondary" disabled={busy} onClick={() => void loadUsage()}><IconRefresh />刷新用量</button></div>
         {usageError && <p className="resource-warning">{usageError}</p>}
       </section>
@@ -265,10 +265,10 @@ export default function OperatorDetailPage() {
         {[[["总 tokens", tokens(totals.total_tokens)], ["input", tokens(totals.input_tokens)], ["output", tokens(totals.output_tokens)], ["缓存命中", tokens(totals.cache_read_tokens)]], [["缓存写入", tokens(totals.cache_creation_tokens)], ["cost (USD)", `$${Number(totals.total_cost_usd || 0).toFixed(4)}`], ["turns", String(totals.turns || 0)], ["有用量记录", String(totals.turns_with_usage || 0)]]].map((line, i) => <div className="stat-grid acc-stats" key={i}>{line.map(([label, value]) => <div className="stat-cell" key={label}><div className="l">{label}</div><div className="v">{value}</div></div>)}</div>)}
       </div></section>
       <section className="sec"><h2>按日趋势</h2><div className="card">
-        <div className="usage-bars">{daily.map((item, index) => { const dayTokens = Number(item.total_tokens || 0); const height = Math.round(dayTokens / maxDailyTokens * 100); const day = String(item.day || item.date || index); return <div className="usage-bar" key={day} title={`${day}: ${tokens(dayTokens)} tokens`}><div className="usage-bar-fill" style={{ height: `${Math.max(height, dayTokens ? 2 : 0)}%` }} /><div className="usage-bar-label">{day.length >= 5 ? day.slice(5) : day}</div></div>; })}</div>
-        {!daily.length && <div className="empty">节点未返回日趋势</div>}
+        <div className="bars">{daily.map((item, index) => { const dayTokens = Number(item.total_tokens || 0); const height = Math.round(dayTokens / maxDailyTokens * 100); const day = String(item.day || item.date || index); return <div className="bar-col" key={day} title={`${day}: ${tokens(dayTokens)} tokens`}><div className="bar-plot"><div className="bar-fill" style={{ height: `${Math.max(height, dayTokens ? 2 : 0)}%` }} /></div><div className="bar-label">{index % barLabelStep(daily.length) === 0 && <span>{day.length >= 5 ? day.slice(5) : day}</span>}</div></div>; })}</div>
+        {!daily.length && <EmptyState>节点未返回日趋势</EmptyState>}
       </div></section>
-      <section className="sec"><h2>最近 turns</h2><div className="card"><div className="table-wrap"><table><thead><tr><th>时间</th><th>状态</th><th>模型</th><th>input</th><th>output</th><th>缓存命中</th><th>缓存写入</th><th>cost</th></tr></thead><tbody>{recentTurns.map((r, i) => <tr key={String(r.id || i)}><td>{time(r.created_at)}</td><td>{r.status || "-"}</td><td className="mono">{r.model || "-"}</td><td>{r.input_tokens ?? "-"}</td><td>{r.output_tokens ?? "-"}</td><td>{r.cache_read_tokens ?? "-"}</td><td>{r.cache_creation_tokens ?? "-"}</td><td>{r.total_cost_usd != null ? `$${Number(r.total_cost_usd).toFixed(4)}` : "-"}</td></tr>)}{!recentTurns.length && <tr><td colSpan={8}><div className="empty">节点未返回 turn 记录</div></td></tr>}</tbody></table></div></div></section>
+      <section className="sec"><h2>最近 turns</h2><div className="card"><div className="table-wrap"><table><thead><tr><th>时间</th><th>状态</th><th>模型</th><th>input</th><th>output</th><th>缓存命中</th><th>缓存写入</th><th>cost</th></tr></thead><tbody>{recentTurns.map((r, i) => <tr key={String(r.id || i)}><td>{time(r.created_at)}</td><td>{r.status || "-"}</td><td className="mono">{r.model || "-"}</td><td>{r.input_tokens ?? "-"}</td><td>{r.output_tokens ?? "-"}</td><td>{r.cache_read_tokens ?? "-"}</td><td>{r.cache_creation_tokens ?? "-"}</td><td>{r.total_cost_usd != null ? `$${Number(r.total_cost_usd).toFixed(4)}` : "-"}</td></tr>)}{!recentTurns.length && <tr><td colSpan={8}><EmptyState>节点未返回 turn 记录</EmptyState></td></tr>}</tbody></table></div></div></section>
     </>}
 
     {tab === "workspace" && <>
@@ -284,7 +284,7 @@ export default function OperatorDetailPage() {
         <SettingsRow label="代建工作区" desc="替该账号在其归属节点上新建一个工作区。"><button className="secondary" onClick={() => setWorkspaceOpen(true)}>代建工作区</button></SettingsRow>
       </SettingsSection>
 
-      <section className="sec bare"><h2>工作区</h2><div className="table-wrap"><table><thead><tr><th>名称</th><th>路径</th><th>占用</th><th>创建时间</th></tr></thead><tbody>{workspaces.map((w, i) => <tr key={String(w.id || i)}><td>{w.name || "-"}</td><td className="mono muted">{w.path || "-"}</td><td>{bytes(w.usage_bytes)}</td><td>{time(w.created_at)}</td></tr>)}{!workspaces.length && <tr><td colSpan={4}><div className="empty">节点未返回工作区</div></td></tr>}</tbody></table></div></section>
+      <section className="sec bare"><h2>工作区</h2><div className="table-wrap"><table><thead><tr><th>名称</th><th>路径</th><th>占用</th><th>创建时间</th></tr></thead><tbody>{workspaces.map((w, i) => <tr key={String(w.id || i)}><td>{w.name || "-"}</td><td className="mono muted">{w.path || "-"}</td><td>{bytes(w.usage_bytes)}</td><td>{time(w.created_at)}</td></tr>)}{!workspaces.length && <tr><td colSpan={4}><EmptyState>节点未返回工作区</EmptyState></td></tr>}</tbody></table></div></section>
 
       <SettingsSection title="token 额度（每档 5 小时）">
         <SettingsRow label="本档已用">{tokens(pick(detail, "token_quota_used"))} / {pick(detail, "token_quota_limit") ? tokens(pick(detail, "token_quota_limit")) : "不限"}{pick(detail, "token_quota_used_percent") != null && `（${pick(detail, "token_quota_used_percent")}%）`}{pick(detail, "token_quota_resets_at") ? `，${new Date(Number(pick(detail, "token_quota_resets_at")) * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} 重置` : "，订阅窗口不可用，按最近 5 小时滚动统计"}</SettingsRow>

@@ -25,7 +25,7 @@ import {
   type LogOptions,
 } from "../api";
 import { useAuth } from "../auth";
-import { Card, PageBody, PageHeader, Segmented } from "../components/ui";
+import { Card, EmptyState, ErrorBar, PageBody, PageHeader, Segmented } from "../components/ui";
 import { IconDownload, IconRefresh } from "../icons";
 import "../styles/insights.css";
 
@@ -71,9 +71,6 @@ function saveBlob(blob: Blob, filename: string) {
   anchor.click();
   URL.revokeObjectURL(url);
 }
-
-const FILE_COLS = "2.2fr 1.2fr 110px 90px 170px 90px";
-const MATCH_COLS = "130px 100px 160px 110px 100px 140px 1fr 110px";
 
 export default function LogsPage() {
   const { token } = useAuth();
@@ -211,7 +208,8 @@ export default function LogsPage() {
     <>
       <PageHeader
         title="日志"
-        desc={busy ? "加载中…" : `${shown.length} 个文件 · 共 ${bytes(totalBytes)}`}
+        desc={`${shown.length} 个文件 · 共 ${bytes(totalBytes)}`}
+        busy={busy}
         actions={
           <>
             <button className="secondary" disabled={busy} onClick={() => void downloadDay()} type="button">
@@ -265,7 +263,7 @@ export default function LogsPage() {
           <button className="secondary" disabled={busy} type="submit">查编号</button>
         </form>
 
-        {error && <p className="err">{error}</p>}
+        {error && <ErrorBar onRetry={() => void load()}>{error}</ErrorBar>}
         {errors.map((item) => <p className="resource-warning" key={item}>{item}</p>)}
 
         {matches && (
@@ -276,13 +274,13 @@ export default function LogsPage() {
                 <button className="quiet sm" type="button" onClick={() => setMatches(null)}>收起</button>
               </span>
             </div>
-            <div className="gr th" style={{ gridTemplateColumns: MATCH_COLS }}>
+            <div className="gr th g-match">
               <span>编号</span><span>日期</span><span>上传时间</span><span>平台</span>
               <span>应用版本</span><span>系统</span><span>原因</span><span>节点</span>
             </div>
-            {matches.length === 0 && <div className="ins-empty">没有匹配</div>}
+            {matches.length === 0 && <EmptyState>没有匹配</EmptyState>}
             {matches.map((row) => (
-              <div className="gr" key={`${row.node_id}/${row.day}/${row.uploadCode}`} style={{ gridTemplateColumns: MATCH_COLS }}>
+              <div className="gr g-match" key={`${row.node_id}/${row.day}/${row.uploadCode}`}>
                 <span className="c mono"><strong>{row.uploadCode}</strong></span>
                 <span className="c num">{row.day}</span>
                 <span className="c num">{time(row.receivedAt)}</span>
@@ -297,14 +295,12 @@ export default function LogsPage() {
         )}
 
         <Card pad={false} className="grid ins-grid">
-          <div className="gr th" style={{ gridTemplateColumns: FILE_COLS }}>
+          <div className="gr th g-file">
             <span>文件</span><span>归属</span><span>类别</span><span className="r">大小</span><span>更新时间</span><span />
           </div>
-          {shown.length === 0 && (
-            <div className="ins-empty">{busy ? "加载中…" : "这一天没有日志文件。换一天，或换归属。"}</div>
-          )}
+          {shown.length === 0 && <EmptyState loading={busy}>这一天没有日志文件。换一天，或换归属。</EmptyState>}
           {shown.map((file) => (
-            <div className="gr" key={`${file.node_id}-${file.rel}`} style={{ gridTemplateColumns: FILE_COLS }}>
+            <div className="gr g-file" key={`${file.node_id}-${file.rel}`}>
               <span className="c mono" title={file.name}>{file.name}</span>
               <span className="c v">{file.kind === "service" ? (file.node_name || file.node_id) : file.owner}</span>
               <span className="c">{KIND_LABELS[file.kind] || file.group}</span>

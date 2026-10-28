@@ -492,7 +492,7 @@ export default function CatalogSection({
       >
         <form id="global-model-form" onSubmit={saveModelOverride}>
           <div className="row">
-            <label style={{ flex: 1 }}>
+            <label className="flex-1">
               模型 id
               <input
                 autoFocus
@@ -521,7 +521,7 @@ export default function CatalogSection({
               <input value={modelDisplayName} onChange={(event) => setModelDisplayName(event.target.value)} />
             </label>
           </div>
-          <label className="checkbox-inline" style={{ marginTop: ".6rem" }}>
+          <label className="checkbox-inline mt-8">
             <input type="checkbox" checked={modelManual} onChange={(event) => setModelManual(event.target.checked)} />
             <span>手工添加</span>
           </label>

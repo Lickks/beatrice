@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { listClientReleases, MODEL_ENGINE_LABELS, MODEL_ENGINES, type ClientRelease, type ControlSettings, type ControlSettingsPatch } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { SettingsRow, StatusDot, Switch } from "../components/ui";
+import { EmptyState, ErrorBar, SettingsRow, StatusDot, Switch } from "../components/ui";
 import { IconRefresh } from "../icons";
 import {
   AUTH_LABELS,
@@ -206,7 +206,7 @@ export default function SettingsPage() {
 
   return (
     <SetLayout title="平台设置" items={[...ITEMS]} section={section} onSection={setSection}>
-      {loadError && <p className="err sec-err">{loadError}</p>}
+      {loadError && <ErrorBar onRetry={() => void reload()}>{loadError}</ErrorBar>}
 
       {section === "overview" && (
         <>
@@ -219,7 +219,7 @@ export default function SettingsPage() {
             }
           >
             {!settings ? (
-              <Note>加载中...</Note>
+              <EmptyState loading />
             ) : (
               <>
                 <SettingsRow label="认证模式">
@@ -258,7 +258,7 @@ export default function SettingsPage() {
                 <SettingsRow label="中文公告" desc={releaseTopics.map((topic) => topic.text).filter(Boolean).join("；") || "未填写"} />
               </>
             ) : (
-              !releaseError && <div className="empty">当前没有已发布版本</div>
+              !releaseError && <EmptyState>当前没有已发布版本</EmptyState>
             )}
           </Sec>
         </>

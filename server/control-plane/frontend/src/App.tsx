@@ -235,20 +235,20 @@ function Shell({ children }: { children: ReactNode }) {
           <IconBrand />
           <span>Beatrice 管理端</span>
         </div>
-        <button type="button" className="find" onClick={() => setPalette(true)}>
+        <button type="button" className="find" title="搜索（Ctrl K）" aria-label="搜索" onClick={() => setPalette(true)}>
           <IconSearch />
-          搜索
+          <span className="find-l">搜索</span>
           <kbd>Ctrl K</kbd>
         </button>
         {NAV.map((g, gi) => (
           <nav className="grp" key={gi}>
             {g.title && <div className="grp-t">{g.title}</div>}
             {g.items.map((n) => (
-              <NavLink key={n.to} to={n.to} className={({ isActive }) => `nav${isActive ? " on" : ""}`}>
+              <NavLink key={n.to} to={n.to} title={n.label} className={({ isActive }) => `nav${isActive ? " on" : ""}`}>
                 {n.icon}
-                {n.label}
+                <span className="nav-l">{n.label}</span>
                 {n.badge === "nodes" && pending > 0 && <i className="pip" title={`${pending} 个节点等待批准`} />}
-                {n.badge === "compliance" && hits > 0 && <span className="n">{hits}</span>}
+                {n.badge === "compliance" && hits > 0 && <span className="n" title={`近 7 天 ${hits} 次合规命中`}>{hits}</span>}
               </NavLink>
             ))}
           </nav>

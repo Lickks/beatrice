@@ -3,7 +3,7 @@ import { rpc } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Modal from "../components/Modal";
-import { Card, PageBody, PageHeader, SettingsRow, SettingsSection, StatusDot, type Tone } from "../components/ui";
+import { Card, EmptyState, ErrorBar, PageBody, PageHeader, SettingsRow, SettingsSection, StatusDot, type Tone } from "../components/ui";
 import { IconDownload, IconPlus, IconRefresh, IconStop, IconUpload, IconX } from "../icons";
 import "../styles/insights.css";
 import {
@@ -252,7 +252,6 @@ function statusOf(release: Release): { label: string; tone: Tone } {
   return { label: "草稿", tone: "warn" };
 }
 
-const HISTORY_COLS = "1fr 110px 120px 2fr 90px 170px";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -551,6 +550,7 @@ export default function ClientReleasesPage() {
     <>
       <PageHeader
         title="客户端发版"
+        busy={loading && rows.length > 0}
         actions={
           <>
             <button className="icon-btn" onClick={() => void load()} disabled={loading} title="刷新" type="button">
@@ -564,11 +564,11 @@ export default function ClientReleasesPage() {
         }
       />
       <PageBody>
-        {err && !editorOpen && <p className="err">{err}</p>}
+        {err && !editorOpen && <ErrorBar onRetry={() => void load()}>{err}</ErrorBar>}
         {notice && <p className="ok">{notice}</p>}
 
         <Card pad={false} className="grid ins-grid">
-          <div className="gr th" style={{ gridTemplateColumns: HISTORY_COLS }}>
+          <div className="gr th g-rel">
             <span>版本</span>
             <span>状态</span>
             <span>发布日期</span>
@@ -580,7 +580,7 @@ export default function ClientReleasesPage() {
             const status = statusOf(release);
             const releaseAssets = assetsFrom(release.assets);
             return (
-              <div className="gr" key={release.version} style={{ gridTemplateColumns: HISTORY_COLS }}>
+              <div className="gr g-rel" key={release.version}>
                 <span className="c mono">
                   {release.status === "published" ? (
                     <strong>{release.version}</strong>
@@ -594,7 +594,7 @@ export default function ClientReleasesPage() {
                 <span className="c num">{release.date}</span>
                 <span className="c">{PLATFORMS.filter((platform) => releaseAssets[platform]).join("、") || "-"}</span>
                 <span className="c">{currentVersion === release.version ? "当前版本" : "-"}</span>
-                <div className="c r release-actions" style={{ display: "flex", justifyContent: "flex-end" }}>
+                <div className="c r release-actions">
                   {release.status !== "published" && (
                     <button className="secondary sm" onClick={() => void openExisting(release)} type="button">
                       编辑
@@ -609,7 +609,7 @@ export default function ClientReleasesPage() {
                       撤回
                     </button>
                   ) : status.label === "已发布" ? (
-                    <span className="faint">历史版本</span>
+                    <span className="muted">历史版本</span>
                   ) : (
                     <button
                       className="sm"
@@ -623,7 +623,7 @@ export default function ClientReleasesPage() {
               </div>
             );
           })}
-          {!rows.length && <div className="ins-empty">{loading ? "加载中…" : "暂无发版记录。"}</div>}
+          {!rows.length && <EmptyState loading={loading}>暂无发版记录。</EmptyState>}
         </Card>
 
         <div className="client-releases-page">
@@ -647,7 +647,7 @@ export default function ClientReleasesPage() {
             }
           >
             <form id="client-release-form" className="ins-form" onSubmit={save}>
-              {err && <p className="err">{err}</p>}
+              {err && <ErrorBar>{err}</ErrorBar>}
               <SettingsSection title="版本信息">
                 <SettingsRow
                   label="版本"
@@ -746,13 +746,13 @@ export default function ClientReleasesPage() {
                   </button>
                 </SettingsRow>
                 {(noticeImportMessage || noticeImportError) && (
-                  <div className="ins-pad" style={{ paddingBottom: 0 }}>
+                  <div className="ins-pad flat-b">
                     {noticeImportMessage && <p className="ok release-notice-feedback">{noticeImportMessage}</p>}
                     {noticeImportError && <p className="err release-notice-feedback">{noticeImportError}</p>}
                   </div>
                 )}
-                <div className="ins-pad" style={{ paddingBottom: 0 }}>
-                  <div className="release-notice-tabs" role="tablist" aria-label="公告语言" style={{ marginBottom: 0 }}>
+                <div className="ins-pad flat-b">
+                  <div className="release-notice-tabs" role="tablist" aria-label="公告语言">
                     {NOTICE_LOCALES.map((locale) => (
                       <button
                         type="button"

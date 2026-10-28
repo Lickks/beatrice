@@ -29,7 +29,7 @@ export default function NodeCredentialModal({
             <IconClose />
           </button>
         </div>
-        <p className="muted" style={{ margin: "8px 0 12px", fontSize: 13 }}>
+        <p className="muted nd-cred-note">
           凭证只显示这一次，请立即复制到执行节点。
         </p>
         <pre className="mono nd-cred">{credential}</pre>

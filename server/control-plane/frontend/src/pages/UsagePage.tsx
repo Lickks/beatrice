@@ -2,7 +2,7 @@ import { KeyboardEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
-import { Card, Meter, PageBody, PageHeader, Segmented, StatusDot, type Tone } from "../components/ui";
+import { barLabelStep, Card, EmptyState, ErrorBar, Meter, PageBody, PageHeader, Segmented, StatusDot, type Tone } from "../components/ui";
 import { IconRefresh } from "../icons";
 import "../styles/insights.css";
 
@@ -193,12 +193,12 @@ function engineTotals(models: ModelRow[]) {
 
 /** 网格表的一行；传 onClick 就整行可点（Enter 也行）。 */
 function GridRow({ cols, onClick, children }: { cols: string; onClick?: () => void; children: ReactNode }) {
-  if (!onClick) return <div className="gr" style={{ gridTemplateColumns: cols }}>{children}</div>;
+  if (!onClick) return <div className={`gr ${cols}`}>{children}</div>;
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Enter") onClick();
   };
   return (
-    <div className="gr clickable" style={{ gridTemplateColumns: cols }} onClick={onClick} onKeyDown={onKey} role="button" tabIndex={0}>
+    <div className={`gr clickable ${cols}`} onClick={onClick} onKeyDown={onKey} role="button" tabIndex={0}>
       {children}
     </div>
   );
@@ -226,7 +226,7 @@ function MiniTrend({ daily, granularity }: { daily: DailyRow[]; granularity: "da
 function TokenMeter({ value, max }: { value: number; max: number }) {
   const pct = max > 0 ? Math.max(2, Math.round((value / max) * 100)) : 0;
   return (
-    <span title={`${fmtExact(value)} tokens`} className="num" style={{ minWidth: 0 }}>
+    <span title={`${fmtExact(value)} tokens`} className="num">
       <Meter value={pct} label={fmt(value)} warnAt={101} badAt={101} />
     </span>
   );
@@ -243,6 +243,7 @@ function Title({ children, right }: { children: ReactNode; right?: ReactNode }) 
 
 function TrendCard({ data, daily }: { data: Overview; daily: DailyRow[] }) {
   const maxBar = Math.max(1, ...daily.map((row) => row.total_tokens || 0));
+  const labelStep = barLabelStep(daily.length);
   return (
     <Card pad={false}>
       <Title>
@@ -252,27 +253,29 @@ function TrendCard({ data, daily }: { data: Overview; daily: DailyRow[] }) {
         </span>
       </Title>
       {daily.length ? (
-        <div className="ins-bars">
-          {daily.map((row) => {
+        <div className="bars">
+          {daily.map((row, i) => {
             const h = Math.round(((row.total_tokens || 0) / maxBar) * 100);
             return (
               <div
-                className="ins-bar-col"
+                className="bar-col"
                 key={row.day}
                 title={`${row.day}：${fmtExact(row.total_tokens || 0)} tokens · $${Number(
                   row.total_cost_usd || 0,
                 ).toFixed(4)} · ${row.turns || 0} turns`}
               >
-                <div className="ins-bar-fill" style={{ height: `${Math.max(h, row.total_tokens ? 2 : 0)}%` }} />
-                <div className="ins-bar-label">
-                  {data.granularity === "hour" ? `${row.day.slice(11)}时` : row.day.slice(5)}
+                <div className="bar-plot">
+                  <div className="bar-fill" style={{ height: `${Math.max(h, row.total_tokens ? 2 : 0)}%` }} />
+                </div>
+                <div className="bar-label">
+                  {i % labelStep === 0 && <span>{data.granularity === "hour" ? `${row.day.slice(11)}时` : row.day.slice(5)}</span>}
                 </div>
               </div>
             );
           })}
         </div>
       ) : (
-        <div className="ins-empty">暂无趋势</div>
+        <EmptyState>暂无趋势</EmptyState>
       )}
     </Card>
   );
@@ -312,7 +315,7 @@ function StatCards({ totals }: { totals: Totals }) {
           <div className="v">{fmtCacheHitRate(totals)}</div>
         </div>
       </div>
-      <div style={{ padding: "0 20px 16px" }}>
+      <div className="ins-split">
         <div className="ins-split-bar">
           {parts.map((p) => (
             <div
@@ -337,7 +340,7 @@ function StatCards({ totals }: { totals: Totals }) {
   );
 }
 
-const MODEL_COLS = "1.6fr 80px 2fr 100px 80px";
+const MODEL_COLS = "g-model";
 
 function ModelList({ models }: { models: ModelRow[] }) {
   const maxModel = Math.max(1, ...models.map((row) => row.total_tokens || 0));
@@ -359,7 +362,7 @@ function ModelList({ models }: { models: ModelRow[] }) {
       </Title>
       {models.length ? (
         <>
-          <div className="gr th" style={{ gridTemplateColumns: MODEL_COLS }}>
+          <div className={`gr th ${MODEL_COLS}`}>
             <span>模型</span>
             <span>引擎</span>
             <span>Token</span>
@@ -377,16 +380,16 @@ function ModelList({ models }: { models: ModelRow[] }) {
           ))}
         </>
       ) : (
-        <div className="ins-empty">暂无模型用量</div>
+        <EmptyState>暂无模型用量</EmptyState>
       )}
     </Card>
   );
 }
 
-const NODE_COLS = "1.4fr 90px 2fr 120px 100px 80px 80px";
-const SPLIT_COLS = "1.4fr 2fr 120px 100px 80px";
-const OP_NODE_COLS = "1.4fr 2fr 100px 80px";
-const OP_ALL_COLS = "1.4fr 2fr 100px 80px 80px";
+const NODE_COLS = "g-node";
+const SPLIT_COLS = "g-split";
+const OP_NODE_COLS = "g-opnode";
+const OP_ALL_COLS = "g-opall";
 
 export default function UsagePage() {
   const { token } = useAuth();
@@ -398,6 +401,7 @@ export default function UsagePage() {
   const [end, setEnd] = useState(todayISO);
   const [data, setData] = useState<Overview | null>(null);
   const [err, setErr] = useState("");
+  const [loading, setLoading] = useState(false);
 
   const setScope = (next: { node?: string; op?: string }) => {
     const params = new URLSearchParams();
@@ -413,13 +417,19 @@ export default function UsagePage() {
       return;
     }
     setErr("");
-    const r = await rpc<Overview>(token, "admin_usage_overview", {
-      days,
-      start_date: start,
-      end_date: end,
-    });
-    setData(r);
+    setLoading(true);
+    try {
+      const r = await rpc<Overview>(token, "admin_usage_overview", {
+        days,
+        start_date: start,
+        end_date: end,
+      });
+      setData(r);
+    } finally {
+      setLoading(false);
+    }
   };
+  const retry = () => load().catch((e: any) => setErr(e.message || String(e)));
 
   useEffect(() => {
     load().catch((e: any) => setErr(e.message || String(e)));
@@ -542,12 +552,13 @@ export default function UsagePage() {
       <PageHeader
         title={nodeId || operatorName ? view?.title || "用量" : "用量"}
         crumb={crumb}
+        busy={loading && !!data}
         actions={
           <button
             type="button"
             className="icon-btn"
             title="刷新"
-            onClick={() => load().catch((e: any) => setErr(e.message || String(e)))}
+            onClick={retry}
           >
             <IconRefresh />
           </button>
@@ -594,21 +605,21 @@ export default function UsagePage() {
             </label>
           )}
         </div>
-        {err && <p className="err">{err}</p>}
+        {err && <ErrorBar onRetry={retry}>{err}</ErrorBar>}
 
         {!selectedNode && failedNodes.length > 0 && (
-          <p className="resource-warning" style={{ margin: 0 }}>
+          <p className="resource-warning">
             已计入 {nodes.length - failedNodes.length}/{nodes.length} 个节点。失败：
             {failedNodes.map((row) => row.name).join("、")}。
           </p>
         )}
 
         {!data || !view ? (
-          <p className="ins-note">加载用量…</p>
+          err ? null : <Card pad={false}><EmptyState loading /></Card>
         ) : view.error && view.primary === "operators" ? (
-          <div className="ins-empty">该节点用量不可用：{view.error}</div>
+          <Card pad={false}><EmptyState>该节点用量不可用：{view.error}</EmptyState></Card>
         ) : view.missing ? (
-          <div className="ins-empty">该节点没有此账号用量</div>
+          <Card pad={false}><EmptyState>该节点没有此账号用量</EmptyState></Card>
         ) : (
           <>
             <StatCards totals={view.totals} />
@@ -619,7 +630,7 @@ export default function UsagePage() {
                 <Title>节点对比</Title>
                 {view.nodeCards.length ? (
                   <>
-                    <div className="gr th" style={{ gridTemplateColumns: NODE_COLS }}>
+                    <div className={`gr th ${NODE_COLS}`}>
                       <span>节点</span>
                       <span>状态</span>
                       <span>Token</span>
@@ -635,7 +646,7 @@ export default function UsagePage() {
                           {node.error ? "失败" : nodeStatusLabel(node.status)}
                         </StatusDot>
                         {node.error ? (
-                          <span className="c" style={{ gridColumn: "3 / -1" }} title={node.error}>{node.error}</span>
+                          <span className="c g-span-rest" title={node.error}>{node.error}</span>
                         ) : (
                           <>
                             <TokenMeter value={node.totals?.total_tokens || 0} max={maxNode} />
@@ -649,7 +660,7 @@ export default function UsagePage() {
                     ))}
                   </>
                 ) : (
-                  <div className="ins-empty">尚未注册 Execution Node</div>
+                  <EmptyState>尚未注册 Execution Node</EmptyState>
                 )}
               </Card>
             )}
@@ -669,7 +680,7 @@ export default function UsagePage() {
                 >
                   节点拆分
                 </Title>
-                <div className="gr th" style={{ gridTemplateColumns: SPLIT_COLS }}>
+                <div className={`gr th ${SPLIT_COLS}`}>
                   <span>节点</span>
                   <span>Token</span>
                   <span>趋势</span>
@@ -680,7 +691,7 @@ export default function UsagePage() {
                   <GridRow key={node.node_id} cols={SPLIT_COLS} onClick={() => setScope({ node: node.node_id, op: operatorName })}>
                     <div className="name"><div className="t"><b>{node.name}</b></div></div>
                     {node.error ? (
-                      <span className="c" style={{ gridColumn: "2 / -1" }} title={node.error}>{node.error}</span>
+                      <span className="c g-span-rest-2" title={node.error}>{node.error}</span>
                     ) : (
                       <>
                         <TokenMeter value={node.totals?.total_tokens || 0} max={maxNode} />
@@ -752,7 +763,7 @@ function OperatorList({
       <Title>{title}</Title>
       {rows.length ? (
         <>
-          <div className="gr th" style={{ gridTemplateColumns: cols }}>
+          <div className={`gr th ${cols}`}>
             <span>账号</span>
             <span>Token</span>
             <span className="r">费用</span>
@@ -770,7 +781,7 @@ function OperatorList({
           ))}
         </>
       ) : (
-        <div className="ins-empty">{empty}</div>
+        <EmptyState>{empty}</EmptyState>
       )}
     </Card>
   );

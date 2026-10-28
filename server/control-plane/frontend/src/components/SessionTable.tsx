@@ -1,5 +1,6 @@
 import type { AdminData } from "../api";
 import { time } from "./nodeResources";
+import { EmptyState } from "./ui";
 
 /**
  * 管理端所有会话列表共用的一张表：节点会话、账号会话、活动会话都按这几列显示。
@@ -49,6 +50,6 @@ export default function SessionTable({ rows, empty, showOperator = false }: { ro
       <td><span className={`badge ${tone}`}>{label}</span></td>
       <td className="muted">{time(row.updatedAt)}</td>
     </tr>; })}
-    {!rows.length && <tr><td colSpan={headers.length}><div className="empty">{empty}</div></td></tr>}
+    {!rows.length && <tr><td colSpan={headers.length}><EmptyState>{empty}</EmptyState></td></tr>}
   </tbody></table></div>;
 }
