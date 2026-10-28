@@ -179,7 +179,7 @@ export function IssueDescription({
   const drop = useFileDropZone(attach);
 
   const reactions = issue.reactions ?? [];
-  // 从正文嵌入的（粘贴 / 拖入）永远不列；其余（回形针、附件区加的）正文里已经引用的也不重复
+  // 嵌入的永远不列；其余（员工传的、旧数据等非嵌入的）正文里已经引用的也不重复
   const cards = useMemo(
     () => (issue.attachments ?? []).filter((a) => !a.embedded && !draft.includes(`attachment://${a.blob_id}`)),
     [issue.attachments, draft],
