@@ -13,6 +13,7 @@ const { get, put, del, sortable, auth } = vi.hoisted(() => ({
 }));
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => {} },
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => auth }));

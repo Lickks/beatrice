@@ -1,25 +1,30 @@
 /**
  * 新建项目（照 Multica 建项目对话框，遮罩、宽度、标题区、底栏和「新建任务」一致）：图标按钮 + 大号名称、描述，
- * 一行属性按钮（状态、优先级、负责人、起止日期），资源直接在对话框里添加（不再叠第二层弹窗；
+ * 一行属性按钮（状态、优先级、负责人、起止日期），描述和项目详情的描述同一个所见即所得编辑器（`@`、任务编号、粘贴 / 拖入文件的上传占位都一样，
+ * 还有没传完的占位时「创建」不可点），资源直接在对话框里添加（不再叠第二层弹窗；
  * 内嵌表单的按钮叫「移除此资源 / 完成」，和底部「取消 / 创建」分开）。表单里填好、没点「完成」的资源也随「创建」一起提交，
  * 表单下面写明这一点；Git 地址格式不对时「创建」不可点。Ctrl/⌘ + 回车创建。
  */
 import * as Dialog from '@radix-ui/react-dialog';
 import { Plus, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/input';
 
 import { teamApi } from '../api';
+import { resolveIssueRef } from '../issues/detail/CommentComposer';
+import { useMentionPicker } from '../issues/detail/useMentionPicker';
 import { DialogHeader } from '../issues/DialogHeader';
 import { DateChip } from '../issues/pickers';
 import { WrapPath } from './controls';
 import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from './pickers';
 import { type Actor, type ProjectPriority, type ProjectStatus, type ResourceInput, type TeamProject, parseLeadKey, resourceTitle } from './model';
+import { embedProjectFile } from './ProjectDescription';
 import { ModeBadge, ResourceForm, resourceSummary } from './ResourceDialog';
+
+const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
 
 const SUBMIT_KEYS = window.electronAPI?.platform === 'darwin' ? '⌘ ↵' : 'Ctrl ↵';
 
@@ -40,6 +45,10 @@ export function CreateProjectDialog({
   const [title, setTitle] = useState('');
   const [icon, setIcon] = useState('');
   const [description, setDescription] = useState('');
+  /** 换一份描述（每次打开）时重建编辑器 */
+  const [editorKey, setEditorKey] = useState(0);
+  const [uploading, setUploading] = useState(false);
+  const picker = useMentionPicker({ spaceId, placement: 'below' });
   const [status, setStatus] = useState<ProjectStatus>('planned');
   const [priority, setPriority] = useState<ProjectPriority>('none');
   const [lead, setLead] = useState('');
@@ -57,6 +66,8 @@ export function CreateProjectDialog({
     setTitle('');
     setIcon('');
     setDescription('');
+    setEditorKey((k) => k + 1);
+    setUploading(false);
     setStatus('planned');
     setPriority('none');
     setLead('');
@@ -67,7 +78,7 @@ export function CreateProjectDialog({
     setError('');
   }, [open]);
   const pending = addingResource ? draft : { input: null, invalid: false };
-  const canCreate = !!title.trim() && !busy && !pending.invalid;
+  const canCreate = !!title.trim() && !busy && !pending.invalid && !uploading;
 
   const submit = async () => {
     if (!canCreate) return;
@@ -122,13 +133,23 @@ export function CreateProjectDialog({
                 }}
               />
             </div>
-            <Textarea
-              value={description}
-              onChange={setDescription}
-              rows={3}
-              aria-label={t('field.description')}
-              placeholder={t('create.descriptionPlaceholder')}
-            />
+            <Suspense fallback={<div className="min-h-[72px]" />}>
+              <CommentEditor
+                key={editorKey}
+                ref={picker.editor}
+                lists
+                initial=""
+                label={t('field.description')}
+                placeholder={t('create.descriptionPlaceholder')}
+                className="min-h-[72px] p-1 text-sm"
+                onChange={setDescription}
+                onTrigger={picker.onTrigger}
+                onKeyDown={(e) => picker.onKeyDown(e)}
+                onUploadFile={(file) => embedProjectFile(spaceId, file)}
+                onUploadingChange={setUploading}
+                resolveIssueRef={(ref) => resolveIssueRef(spaceId, ref)}
+              />
+            </Suspense>
             <p className="text-xs text-[var(--text-secondary)]">{t('detail.descriptionHint')}</p>
 
             <div className="mt-2 flex items-center justify-between">
@@ -181,6 +202,7 @@ export function CreateProjectDialog({
               </div>
             )}
           </div>
+          <div className="relative h-0">{picker.popup}</div>
           <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
             <ProjectStatusPicker value={status} onChange={setStatus} />
             <ProjectPriorityPicker value={priority} onChange={setPriority} />

@@ -102,6 +102,26 @@ describe('ProjectDescription', () => {
     );
   });
 
+  it('while a pasted file is still uploading the autosave never stores the placeholder; once uploaded the reference is saved', async () => {
+    let finish: (b: unknown) => void = () => {};
+    api.upload.mockReturnValueOnce(new Promise((r) => (finish = r)));
+    api.patch.mockImplementation(async (_u: string, body: { description: string }) => ({ id: 'p1', description: body.description }));
+    render(<ProjectDescription spaceId="s1" projectId="p1" value="spec" onSaved={() => {}} />);
+    const el = (await screen.findByLabelText('detail.descriptionPlaceholder')) as Ed;
+    act(() => el.editor.commands.focus('end'));
+    const paste = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
+    paste.clipboardData = { files: [new File(['y'], 'big.bin', { type: 'application/octet-stream' })], types: ['Files'], getData: () => '' };
+    act(() => {
+      el.dispatchEvent(paste);
+    });
+    await waitFor(() => expect(document.querySelector('[data-upload-placeholder]')).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 1800));
+    for (const call of api.patch.mock.calls) expect((call[1] as { description: string }).description).not.toMatch(/big\.bin|upload/);
+    await act(async () => finish({ id: 'b9', filename: 'big.bin', size_bytes: 1, content_type: 'application/octet-stream' }));
+    await waitFor(() => expect((api.patch.mock.calls.at(-1)?.[1] as { description: string }).description).toContain('[big.bin](attachment://b9)'), { timeout: 3500 });
+    expect(document.querySelector('[data-upload-placeholder]')).toBeNull();
+  });
+
   it('typing @ opens the mention candidates under the editor', async () => {
     api.get.mockResolvedValue({ issues: [] });
     render(<ProjectDescription spaceId="s1" projectId="p1" value="" onSaved={() => {}} />);

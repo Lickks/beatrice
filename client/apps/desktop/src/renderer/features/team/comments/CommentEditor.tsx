@@ -231,6 +231,8 @@ export const CommentEditor = forwardRef<
     initial: string;
     /** 无障碍名称兼占位文字 */
     label: string;
+    /** 占位文字和无障碍名称不同时才给 */
+    placeholder?: string;
     autoFocus?: boolean;
     onChange: (markdown: string) => void;
     onTrigger: (trigger: ComposerTrigger | null) => void;
@@ -254,7 +256,7 @@ export const CommentEditor = forwardRef<
     /** 在某个任务的描述 / 评论里才给：选中文字的浮条上出「用选中内容创建子任务」（见 RichBubbleMenu）；`lists` 时才有浮条 */
     onCreateSubIssue?: (title: string) => Promise<CreatedSubIssue>;
   }
->(function CommentEditor({ initial, label, autoFocus, onChange, onTrigger, onKeyDown, lists = false, className, onFiles, onUploadFile, onUploadingChange, resolveIssueRef, onCreateSubIssue }, ref) {
+>(function CommentEditor({ initial, label, placeholder, autoFocus, onChange, onTrigger, onKeyDown, lists = false, className, onFiles, onUploadFile, onUploadingChange, resolveIssueRef, onCreateSubIssue }, ref) {
   const { t } = useTranslation('teamIssues');
   const handlers = useRef({ onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, t });
   handlers.current = { onChange, onTrigger, onKeyDown, onFiles, onUploadFile, onUploadingChange, t };
@@ -294,7 +296,7 @@ export const CommentEditor = forwardRef<
       Text,
       HardBreak,
       History,
-      Placeholder.configure({ placeholder: label }),
+      Placeholder.configure({ placeholder: placeholder ?? label }),
       TeamMention,
       ...autolink,
       ...(lists ? LIST_EXTENSIONS : []),
