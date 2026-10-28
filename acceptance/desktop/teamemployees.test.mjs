@@ -7,6 +7,7 @@
 // D-693 批量归档 / 恢复；D-694 概览成功率、平均耗时；D-695 开场建议预览与对话里的「自定义开场建议」；D-600 停一次运行、停止全部运行。
 // D-1525 手填的新建表单离开再回来还在；D-1526 头像上传先裁剪；D-1527 选 Skill 的两处列表可搜索；D-1528 运行列表行自带任务编号和标题、可键盘打开；
 // D-1529 执行记录搜索与类型过滤多选并记住；D-1530 设置页自动存。
+// D-1675 新建时「指令」是富文本编辑器、Markdown 原样存。
 // 团队空间、临时账号经控制面对外接口准备；建出来的数字员工收尾时连 AI 账号一起删。
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
@@ -188,7 +189,7 @@ test(acc.case('D-208', '让 AI 起草数字员工配置，改完再保存'), asy
   await nameInput.waitFor({ timeout: 120_000 });
   assert.ok((await nameInput.inputValue()).trim(), 'AI 草稿没有填名称');
   assert.ok((await page.getByLabel('描述', { exact: true }).inputValue()).trim(), 'AI 草稿没有填描述');
-  assert.ok((await page.getByLabel('指令', { exact: true }).inputValue()).trim(), 'AI 草稿没有填指令');
+  assert.ok((await page.getByLabel('指令', { exact: true }).innerText()).trim(), 'AI 草稿没有填指令');
   await nameInput.fill(name);
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
@@ -220,10 +221,10 @@ test(acc.case('D-1090', '起草后在对话栏继续和 AI 调整，手改的内
   const nameInput = await startAiDraft('审查前端合并请求，只在评论里给结论，不改代码');
   const chat = page.getByRole('complementary', { name: '继续和 AI 调整' });
   await nameInput.fill(name);
-  const oldInstructions = await page.getByLabel('指令', { exact: true }).inputValue();
+  const oldInstructions = await page.getByLabel('指令', { exact: true }).innerText();
   await chat.getByLabel('对 AI 说', { exact: true }).fill('指令里再加一条：每次评论都先写一句话总结');
   await press(chat.getByRole('button', { name: '发送', exact: true }));
-  await waitFor(async () => (await page.getByLabel('指令', { exact: true }).inputValue()) !== oldInstructions, '对话后指令框内容没变', 120_000);
+  await waitFor(async () => (await page.getByLabel('指令', { exact: true }).innerText()) !== oldInstructions, '对话后指令框内容没变', 120_000);
   assert.equal(await nameInput.inputValue(), name, 'AI 把我手改的名称覆盖了');
   assert.ok((await chat.innerText()).includes('每次评论都先写一句话总结'), '对话栏里没有我说的话');
 
@@ -1023,7 +1024,7 @@ test(acc.case('D-1301', '员工详情「⋯」里点「复制」，进到预填�
   assert.equal(await page.getByText('从空白开始', { exact: true }).count(), 0, '复制还停在起点页');
   assert.equal(await page.getByLabel('名称', { exact: true }).inputValue(), `${emp.name}（副本）`, '名称没有加「（副本）」');
   assert.equal(await page.getByLabel('描述', { exact: true }).inputValue(), 'acc-复制描述', '描述没有带过来');
-  assert.equal(await page.getByLabel('指令', { exact: true }).inputValue(), 'acc-复制指令', '指令没有带过来');
+  assert.equal(await page.getByLabel('指令', { exact: true }).innerText(), 'acc-复制指令', '指令没有带过来');
 
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
@@ -1111,7 +1112,7 @@ test(acc.case('D-1525', '手填的新建表单：取消后再进还是刚才填�
   await press(page.getByRole('button', { name: '取消', exact: true }));
   await fresh();
   assert.equal(await page.getByLabel('名称', { exact: true }).inputValue(), name, '再进空白表单，名称没有恢复');
-  assert.equal(await page.getByLabel('指令', { exact: true }).inputValue(), 'acc 只审不改', '再进空白表单，指令没有恢复');
+  assert.equal(await page.getByLabel('指令', { exact: true }).innerText(), 'acc 只审不改', '再进空白表单，指令没有恢复');
   await press(page.getByRole('button', { name: '创建', exact: true }));
   const id = await employeeIdFromHash(space);
   aiUsers.push((await must('GET', `/team/v1/employees/${id}`, { token: me.token })).username);
@@ -1359,4 +1360,24 @@ test(acc.case('D-1530', '设置页自动存：没有「保存」按钮，停手�
   await press(page.getByRole('tab', { name: '概览', exact: true })); // 没等到停手就切走
   assert.equal(await page.getByRole('alertdialog').count(), 0, '改完马上切页签弹出了「放弃修改」');
   await waitFor(async () => (await serverEmp()).name === renamed, '切页签前的改动没有补存', 10_000);
+});
+
+test(acc.case('D-1675', '新建数字员工的「指令」是富文本编辑器，Markdown 原样存'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const name = accName('emp');
+  await openEmployees(space);
+  await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  await press(page.getByText('从空白开始', { exact: true }));
+  await page.getByLabel('名称', { exact: true }).fill(name);
+  await press(page.getByRole('radio', { name: 'Claude Code', exact: true }));
+  const box = page.getByLabel('指令', { exact: true });
+  await box.click();
+  await page.keyboard.type('**acc 加粗**');
+  await seen(box.locator('strong', { hasText: 'acc 加粗' }), '输入 **…** 后没有变成加粗字');
+  await press(page.getByRole('button', { name: '创建', exact: true }));
+  const id = await employeeIdFromHash(space);
+  const emp = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
+  aiUsers.push(emp.username);
+  assert.equal(emp.instructions, '**acc 加粗**', '创建后服务端的指令不是输入的 Markdown');
 });

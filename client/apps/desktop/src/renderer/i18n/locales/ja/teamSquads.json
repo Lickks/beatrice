@@ -85,9 +85,9 @@
     "createEmployee": "New digital employee",
     "menu": "Actions for {{name}}",
     "viewEmployee": "View digital employee",
-    "removeTitle": "Remove {{name}} from the squad?",
-    "removeDescription": "{{name}} will no longer get work from the leader of \"{{squad}}\". You can add them back later.",
-    "removeConfirm": "Remove"
+    "viewEmployeeOf": "View {{name}}",
+    "makeLeaderOf": "Make {{name}} the leader",
+    "removeOf": "Remove {{name}} from the squad"
   },
   "memberType": {
     "employee": "Digital employee",

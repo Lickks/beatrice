@@ -1,9 +1,10 @@
 /**
  * 小队详情·成员页签（照 Multica SquadMembersTab）：标题行右侧「新建数字员工」「添加成员」；每个成员一张卡片：
  * 第一行名字（数字员工点了进员工详情）、类型、队长徽标、状态点，第二行角色（能管理的人点了就地改，没填时是淡色「添加角色」），
- * 第三行在办任务（状态图标 + 编号 + 标题，整行点了进任务）/ 最近活跃。设为队长、移出小队、查看数字员工收在行内「⋯」菜单。
+ * 第三行在办任务（状态图标 + 编号 + 标题，整行点了进任务）/ 最近活跃。
+ * 查看数字员工、设为队长、移出小队：鼠标停在成员行上（或焦点在行内）就出三个图标按钮，一次点击（照 Multica）；同一份操作也在行内「⋯」菜单和右键菜单里。
  */
-import { Crown, MoreHorizontal, Plus, UserPlus } from 'lucide-react';
+import { ArrowUpRight, Crown, MoreHorizontal, Plus, Trash2, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -11,6 +12,7 @@ import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { Tip } from '@/components/ui/tooltip';
 import { formatRelative } from '@/hooks/useRelativeTime';
 import { cn } from '@/lib/utils';
 
@@ -148,7 +150,7 @@ export function SquadMembersTab({
                 setMenuKey(key);
                 ctx.onContextMenu(e);
               } : undefined}
-              className="flex items-start gap-3 rounded-lg border border-[var(--settings-theme-card-border)] p-3">
+              className="group flex items-start gap-3 rounded-lg border border-[var(--settings-theme-card-border)] p-3">
               <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} hoverCard working={st?.status === 'working'}
                 className="h-8 w-8 text-12" />
               <div className="min-w-0 flex-1">
@@ -194,6 +196,34 @@ export function SquadMembersTab({
                   </div>
                 )}
               </div>
+              {hasMenu && (
+                <div className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                  {isEmployee && (
+                    <Tip text={t('members.viewEmployee')}>
+                      <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.viewEmployeeOf', { name: m.name })}
+                        onClick={() => navigate(employeePath)}>
+                        <ArrowUpRight size={14} />
+                      </Button>
+                    </Tip>
+                  )}
+                  {canLead && (
+                    <Tip text={t('members.makeLeader')}>
+                      <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.makeLeaderOf', { name: m.name })}
+                        className="hover:text-[var(--warning-fg)]" onClick={() => onMakeLeader(m)}>
+                        <Crown size={14} />
+                      </Button>
+                    </Tip>
+                  )}
+                  {canRemove && (
+                    <Tip text={t('members.remove')}>
+                      <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('members.removeOf', { name: m.name })}
+                        className="hover:text-[var(--error-fg)]" onClick={() => onRemove(m)}>
+                        <Trash2 size={14} />
+                      </Button>
+                    </Tip>
+                  )}
+                </div>
+              )}
               {hasMenu && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>

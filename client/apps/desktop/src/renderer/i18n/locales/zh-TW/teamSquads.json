@@ -85,9 +85,9 @@
     "createEmployee": "新建數字員工",
     "menu": "{{name}} 的操作",
     "viewEmployee": "查看數字員工",
-    "removeTitle": "把 {{name}} 移出小隊？",
-    "removeDescription": "{{name}} 不再收到「{{squad}}」隊長派來的任務，之後可以重新添加。",
-    "removeConfirm": "移出"
+    "viewEmployeeOf": "查看 {{name}}",
+    "makeLeaderOf": "把 {{name}} 設為隊長",
+    "removeOf": "把 {{name}} 移出小隊"
   },
   "memberType": {
     "employee": "數字員工",

@@ -21,6 +21,7 @@ import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { InstructionsEditor } from '../components/InstructionsEditor';
 import { StarterList, useShownStarters } from '../chat/StarterList';
 import { filterSkills, useTeamResource, type TeamSkill } from '../skills/skills';
 import { ACCESS_ICON, ACCESS_LEVELS } from './EmployeeBits';
@@ -612,14 +613,8 @@ export function EmployeeForm({
       </FormSection>
       <FormSection title={t('form.sectionBehavior')} hint={t('form.sectionBehaviorHint')}>
         <Field label={t('form.instructions')} hint={t('form.instructionsHint')} stack>
-          <Textarea
-            value={value.instructions}
-            onChange={(v) => onChange({ instructions: v })}
-            aria-label={t('form.instructions')}
-            placeholder={t('form.instructionsPlaceholder')}
-            rows={10}
-            className={cn(FIELD_CLASS, 'text-15 leading-[1.6]')}
-          />
+          <InstructionsEditor value={value.instructions} onChange={(v) => onChange({ instructions: v })}
+            label={t('form.instructions')} placeholder={t('form.instructionsPlaceholder')} className="min-h-[240px]" />
         </Field>
         <Field label={t('form.skills')} hint={t('form.skillsHint')} stack>
           <SkillChecklist spaceId={spaceId} selected={value.skill_ids ?? []} onChange={(skill_ids) => onChange({ skill_ids })} />

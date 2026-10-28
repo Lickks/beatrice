@@ -85,9 +85,9 @@
     "createEmployee": "新建数字员工",
     "menu": "{{name}} 的操作",
     "viewEmployee": "查看数字员工",
-    "removeTitle": "把 {{name}} 移出小队？",
-    "removeDescription": "{{name}} 不再收到「{{squad}}」队长派来的任务，之后可以重新添加。",
-    "removeConfirm": "移出"
+    "viewEmployeeOf": "查看 {{name}}",
+    "makeLeaderOf": "把 {{name}} 设为队长",
+    "removeOf": "把 {{name}} 移出小队"
   },
   "memberType": {
     "employee": "数字员工",

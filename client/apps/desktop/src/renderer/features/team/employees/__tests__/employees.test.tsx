@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -58,6 +58,23 @@ import { plainSummary, splitRuns } from '../EmployeeRuns';
 import { EmployeesPage } from '../../pages/EmployeesPage';
 import { TeamApiError } from '../../api';
 import { employeeSshCall, workloadOf, type TeamEmployee } from '../types';
+
+// 指令框是所见即所得编辑器（Tiptap），jsdom 里没有版面：量位置的接口补空实现
+const noRect = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
+for (const proto of [Range.prototype, Element.prototype] as unknown as Record<string, unknown>[]) {
+  proto.getClientRects = () => [];
+  proto.getBoundingClientRect = () => noRect;
+}
+type InstructionsEd = HTMLElement & { editor: { commands: { insertContent: (t: string) => void; focus: (at: string) => void }; getText: () => string } };
+const instructionsBox = () => screen.getByLabelText('form.instructions') as InstructionsEd;
+const expectInstructions = (text: string) => waitFor(() => expect(instructionsBox().editor.getText()).toBe(text), { timeout: 8000 });
+async function typeInstructions(text: string) {
+  await waitFor(() => expect(instructionsBox().editor).toBeTruthy(), { timeout: 8000 });
+  act(() => {
+    instructionsBox().editor.commands.focus('end');
+    instructionsBox().editor.commands.insertContent(text);
+  });
+}
 
 class ResizeObserverStub {
   observe() {}
@@ -225,7 +242,7 @@ describe('EmployeesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'create.generate' }));
     const name = (await screen.findByLabelText('form.name')) as HTMLInputElement;
     expect(name.value).toBe('PR 审查');
-    expect((screen.getByLabelText('form.instructions') as HTMLTextAreaElement).value).toBe('只审不改');
+    await expectInstructions('只审不改');
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees/draft', { message: '帮我审 PR', engine: 'codex', turn_id: expect.any(String) });
     expect(screen.getByText('先给你一版')).toBeTruthy();
     fireEvent.change(name, { target: { value: 'PR 审查员' } });
@@ -287,7 +304,7 @@ describe('EmployeesPage', () => {
       '/team/v1/spaces/s1/employees/draft',
       expect.objectContaining({ message: '只审不改', engine: 'claude', session_id: 'd1', draft: expect.objectContaining({ name: '我改的名字' }) }),
     );
-    expect((screen.getByLabelText('form.instructions') as HTMLTextAreaElement).value).toBe('只审不改');
+    await expectInstructions('只审不改');
     expect((screen.getByLabelText('form.name') as HTMLInputElement).value).toBe('我改的名字');
     // 手改和 AI 改的都自动存到 Server
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/team/v1/employee-draft-sessions/d1/draft', { draft: expect.objectContaining({ name: '我改的名字', instructions: '只审不改' }) }));
@@ -317,7 +334,7 @@ describe('EmployeesPage', () => {
     // 只有一份：点一下直接接着做
     fireEvent.click(await screen.findByRole('button', { name: /create.drafts.banner/ }));
     expect(((await screen.findByLabelText('form.name')) as HTMLInputElement).value).toBe('审查员');
-    expect((screen.getByLabelText('form.instructions') as HTMLTextAreaElement).value).toBe('只审不改');
+    await expectInstructions('只审不改');
     expect(screen.getByRole('radio', { name: 'Codex' }).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByText('好，已改指令')).toBeTruthy();
   });
@@ -368,13 +385,13 @@ describe('EmployeesPage', () => {
     fireEvent.click(await screen.findByText('create.blank'));
     expect(localStorage.length).toBe(0);
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Draftie' } });
-    fireEvent.change(screen.getByLabelText('form.instructions'), { target: { value: '只审不改' } });
+    await typeInstructions('只审不改');
     expect(localStorage.getItem('team.employeeDraft.s1.awb%3Aalice')).toContain('Draftie');
     // 退回起点再进空白表单：刚才填的还在
     fireEvent.click(screen.getByRole('button', { name: 'create.back' }));
     fireEvent.click(await screen.findByText('create.blank'));
     expect((screen.getByLabelText('form.name') as HTMLInputElement).value).toBe('Draftie');
-    expect((screen.getByLabelText('form.instructions') as HTMLTextAreaElement).value).toBe('只审不改');
+    await expectInstructions('只审不改');
     fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
     await waitFor(() => expect(api.post).toHaveBeenCalled());
     expect(api.post.mock.calls[0][1].instructions).toBe('只审不改');

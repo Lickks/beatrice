@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -28,6 +28,14 @@ import { CreateSquadDialog } from '../squads/CreateSquadDialog';
 import { SquadDetailPage } from '../pages/SquadDetailPage';
 import { SquadsPage } from '../pages/SquadsPage';
 import type { SpaceMember } from '../spaces/useSpace';
+
+// 指令框是所见即所得编辑器（Tiptap），jsdom 里没有版面：量位置的接口补空实现
+const noRect = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
+for (const proto of [Range.prototype, Element.prototype] as unknown as Record<string, unknown>[]) {
+  proto.getClientRects = () => [];
+  proto.getBoundingClientRect = () => noRect;
+}
+type InstructionsEd = HTMLElement & { editor: { commands: { insertContent: (t: string) => void; focus: (at: string) => void }; getText: () => string } };
 
 class ResizeObserverStub {
   observe() {}
@@ -258,6 +266,10 @@ describe('SquadDetailPage', () => {
     expect(within(leader).getByText('members.leader')).toBeTruthy();
     // 队长没填角色时是「添加角色」链接，不是占位
     expect(within(leader).getByRole('button', { name: 'members.roleLabel' }).textContent).toBe('members.roleEmpty');
+    // 行内悬停图标：队长那行只有「查看数字员工」
+    expect(within(leader).getByRole('button', { name: 'members.viewEmployeeOf' })).toBeTruthy();
+    expect(within(leader).queryByRole('button', { name: 'members.makeLeaderOf' })).toBeNull();
+    expect(within(leader).queryByRole('button', { name: 'members.removeOf' })).toBeNull();
     openMenu('members.menu', within(leader));
     expect(await screen.findByRole('menuitem', { name: 'members.viewEmployee' })).toBeTruthy();
     expect(screen.queryByRole('menuitem', { name: 'members.remove' })).toBeNull();
@@ -279,15 +291,12 @@ describe('SquadDetailPage', () => {
     openMenu('members.menu', within(worker));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'members.makeLeader' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/squads/q1', { leader_id: 'e-w' }));
-    // 移出要先确认：取消就不删
-    confirm.mockResolvedValueOnce(false);
-    openMenu('members.menu', within(worker));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'members.remove' }));
-    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'members.removeTitle' })));
-    expect(api.del).not.toHaveBeenCalled();
-    openMenu('members.menu', within(worker));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'members.remove' }));
+    // 行内图标「移出」一次点击就移出，不再确认
+    expect(within(worker).getByRole('button', { name: 'members.viewEmployeeOf' })).toBeTruthy();
+    expect(within(worker).getByRole('button', { name: 'members.makeLeaderOf' })).toBeTruthy();
+    fireEvent.click(within(worker).getByRole('button', { name: 'members.removeOf' }));
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/squads/q1/members/employee/e-w'));
+    expect(confirm).not.toHaveBeenCalled();
 
     // 添加成员：已在队里的不出现，调用不了的私有员工不出现（普通成员）
     fireEvent.click(screen.getByRole('button', { name: 'members.add' }));
@@ -307,15 +316,29 @@ describe('SquadDetailPage', () => {
     renderIt();
     fireEvent.click(await screen.findByRole('tab', { name: 'tabs.instructions' }));
     expect(screen.getByText('instructions.description')).toBeTruthy();
-    const box = screen.getByLabelText('tabs.instructions');
-    expect(box).toHaveProperty('value', 'old');
-    fireEvent.change(box, { target: { value: 'DB → Worker' } });
+    const box = (await screen.findByLabelText('tabs.instructions')) as InstructionsEd;
+    // 旧的纯文本指令打开就原样显示，没动过不算有改动，也不存
+    await waitFor(() => expect(box.editor.getText()).toBe('old'));
+    expect(screen.getByRole('button', { name: 'common.save' }).hasAttribute('disabled')).toBe(true);
+    act(() => {
+      box.editor.commands.focus('end');
+      box.editor.commands.insertContent(' → Worker');
+    });
     confirm.mockResolvedValueOnce(false);
     fireEvent.click(screen.getByRole('tab', { name: 'tabs.members' }));
     await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'discard.title' })));
     expect(screen.getByLabelText('tabs.instructions')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/squads/q1', { instructions: 'DB → Worker' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/squads/q1', { instructions: 'old → Worker' }));
+  });
+
+  it('只读的小队（不能管理）指令框整块不可操作，也没有保存按钮', async () => {
+    serve('member', routes({ '/team/v1/squads/q1': squad('q1', 'Core', 'u-alice', { can_manage: false, instructions: 'old' }) }));
+    renderIt();
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.instructions' }));
+    const box = await screen.findByLabelText('tabs.instructions');
+    expect(box.closest('[inert]')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
   });
 
   it('archives from the header menu, edits the description inline and links members', async () => {

@@ -1,5 +1,6 @@
 // Team · 小队：D-224 小队列表新建与归档；D-225 小队详情的成员与指引；D-320 新建时多选成员；
-// D-321 移出成员要确认；D-322「已归档」筛选；D-323 在小队详情里新建数字员工并入队；
+// D-321 移出成员点了就移；D-322「已归档」筛选；D-323 在小队详情里新建数字员工并入队；
+// D-1670~1672 成员行悬停图标：设为队长 / 查看 / 移出；D-1673~1674 小队指引是富文本编辑器、没改不重写。
 // D-335 详情页头「⋯」里归档小队；D-336 成员名字进员工详情、描述 Esc 放弃 / 点别处保存；D-463 删除已归档的小队。
 // 团队空间、数字员工经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
@@ -167,7 +168,7 @@ test(acc.case('D-320', '新建小队时在弹窗里多选成员，建好就是�
   assert.ok(members.some((m) => m.member_id === worker.id), '服务端成员里没有勾选的数字员工');
 });
 
-test(acc.case('D-321', '移出小队成员要先确认，取消不删'), async () => {
+test(acc.case('D-321', '移出小队成员点了就移，不再确认'), async () => {
   const me = await login(USER, PASSWORD);
   const { space, emps: [lead, worker] } = await spaceWithEmployees(me.token, 2);
   const squad = await api('POST', `/team/v1/spaces/${space.id}/squads`, {
@@ -180,26 +181,13 @@ test(acc.case('D-321', '移出小队成员要先确认，取消不删'), async (
   const workerRow = page.getByRole('listitem', { name: worker.name });
   await workerRow.waitFor();
 
-  const removeVia = async () => {
-    await press(workerRow.getByRole('button', { name: `${worker.name} 的操作` }));
-    await press(page.getByRole('menuitem', { name: '移出小队', exact: true }));
-    const box = page.getByRole('alertdialog');
-    await box.getByText(`把 ${worker.name} 移出小队？`).first().waitFor({ timeout: 5_000 });
-    return box;
-  };
-  const inSquad = async () => (await api('GET', `/team/v1/squads/${squad.id}/members`, { token: me.token }))
-    .some((m) => m.member_id === worker.id);
-
-  let box = await removeVia();
-  await press(box.getByRole('button', { name: '取消', exact: true }));
-  await box.waitFor({ state: 'detached' });
-  await seen(workerRow, '取消后成员不见了');
-  assert.ok(await inSquad(), '取消后服务端把成员删了');
-
-  box = await removeVia();
-  await press(box.getByRole('button', { name: '移出', exact: true }));
+  await press(workerRow.getByRole('button', { name: `${worker.name} 的操作` }));
+  await press(page.getByRole('menuitem', { name: '移出小队', exact: true }));
   await workerRow.waitFor({ state: 'detached' });
-  assert.ok(!(await inSquad()), '确认后服务端成员里还有他');
+  assert.equal(await page.getByRole('alertdialog').count(), 0, '移出时还弹了确认框');
+  await seen(page.getByText('已移除成员', { exact: true }), '移出后没有「已移除成员」提示');
+  const left = await api('GET', `/team/v1/squads/${squad.id}/members`, { token: me.token });
+  assert.ok(!left.some((m) => m.member_id === worker.id), '移出后服务端成员里还有他');
 });
 
 test(acc.case('D-322', '归档的小队在「已归档」里找得回来，详情只读'), async () => {
@@ -316,4 +304,93 @@ test(acc.case('D-463', '已归档的小队行菜单只有「删除」，删掉�
   await row.waitFor({ state: 'detached' });
   const left = await api('GET', `/team/v1/spaces/${space.id}/squads?include_archived=true`, { token: me.token });
   assert.ok(!left.some((s) => s.id === squad.id), '服务端「已归档」列表里还有这个小队');
+});
+
+async function squadWithWorker(withWorker = true) {
+  const me = await login(USER, PASSWORD);
+  const { space, emps: [lead, worker] } = await spaceWithEmployees(me.token, 2);
+  const squad = await api('POST', `/team/v1/spaces/${space.id}/squads`, {
+    token: me.token, body: { name: accName('squad'), leader_id: lead.id },
+  });
+  if (withWorker) {
+    await api('POST', `/team/v1/squads/${squad.id}/members`, {
+      token: me.token, body: { member_type: 'employee', member_id: worker.id, role: '' },
+    });
+  }
+  return { me, space, squad, lead, worker };
+}
+
+test(acc.case('D-1670', '成员行悬停直接出图标：一下设为队长、一下进员工详情'), async () => {
+  const { me, space, squad, lead, worker } = await squadWithWorker();
+  await go(page, `#/team/${space.id}/squads/${squad.id}`);
+  const workerRow = page.getByRole('listitem', { name: worker.name });
+  await workerRow.waitFor();
+  await workerRow.hover();
+  await press(workerRow.getByRole('button', { name: `查看 ${worker.name}`, exact: true }));
+  await until(async () => (await hash()).endsWith(`/employees/${worker.id}`), '点「查看」图标没有进入数字员工详情');
+
+  await go(page, `#/team/${space.id}/squads/${squad.id}`);
+  await workerRow.waitFor();
+  await workerRow.hover();
+  await press(workerRow.getByRole('button', { name: `把 ${worker.name} 设为队长`, exact: true }));
+  await workerRow.getByText('队长', { exact: true }).waitFor();
+  const updated = await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token });
+  assert.equal(updated.leader_id, worker.id, '服务端队长没有换成点的那名成员');
+  assert.notEqual(updated.leader_id, lead.id);
+});
+
+test(acc.case('D-1671', '队长那行只有「查看」图标'), async () => {
+  const { space, squad, lead } = await squadWithWorker();
+  await go(page, `#/team/${space.id}/squads/${squad.id}`);
+  const leadRow = page.getByRole('listitem', { name: lead.name });
+  await leadRow.waitFor();
+  await leadRow.hover();
+  await seen(leadRow.getByRole('button', { name: `查看 ${lead.name}`, exact: true }), '队长那行没有「查看」图标');
+  assert.equal(await leadRow.getByRole('button', { name: `把 ${lead.name} 设为队长` }).count(), 0, '队长那行还有「设为队长」图标');
+  assert.equal(await leadRow.getByRole('button', { name: `把 ${lead.name} 移出小队` }).count(), 0, '队长那行有「移出」图标');
+});
+
+test(acc.case('D-1672', '悬停图标「移出」点了就移，没有确认框'), async () => {
+  const { me, space, squad, worker } = await squadWithWorker();
+  await go(page, `#/team/${space.id}/squads/${squad.id}`);
+  const workerRow = page.getByRole('listitem', { name: worker.name });
+  await workerRow.waitFor();
+  await workerRow.hover();
+  await press(workerRow.getByRole('button', { name: `把 ${worker.name} 移出小队`, exact: true }));
+  await workerRow.waitFor({ state: 'detached' });
+  assert.equal(await page.getByRole('alertdialog').count(), 0, '移出成员还弹了确认框');
+  await seen(page.getByText('已移除成员', { exact: true }), '移出后没有「已移除成员」提示');
+  const left = await api('GET', `/team/v1/squads/${squad.id}/members`, { token: me.token });
+  assert.ok(!left.some((m) => m.member_id === worker.id), '服务端成员里还有被移出的那名成员');
+});
+
+test(acc.case('D-1673', '小队指引是富文本编辑器，Markdown 原样存'), async () => {
+  const { me, space, squad } = await squadWithWorker(false);
+  await go(page, `#/team/${space.id}/squads/${squad.id}`);
+  await press(page.getByRole('tab', { name: '指引' }));
+  const box = page.getByLabel('指引', { exact: true });
+  await box.click();
+  await page.keyboard.type('**acc 加粗**');
+  await seen(box.locator('strong', { hasText: 'acc 加粗' }), '输入 **…** 后没有变成加粗字');
+  await press(page.getByRole('button', { name: '保存', exact: true }));
+  await until(async () => (await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token })).instructions
+    === '**acc 加粗**', '指引没有按 Markdown 原样存到服务端');
+});
+
+test(acc.case('D-1674', '已有的纯文本指引打开不改，保存按钮是灰的，服务端字节不变'), async () => {
+  const { me, space, squad } = await squadWithWorker(false);
+  const legacy = 'acc 旧指引第一行\n1) acc 第二行\n\n\nacc 隔了两个空行';
+  await api('PATCH', `/team/v1/squads/${squad.id}`, { token: me.token, body: { instructions: legacy } });
+  await go(page, `#/team/${space.id}/squads/${squad.id}`);
+  await press(page.getByRole('tab', { name: '指引' }));
+  const box = page.getByLabel('指引', { exact: true });
+  await seen(box.getByText('acc 旧指引第一行'), '指引页签没有显示已有指引');
+  assert.ok(await page.getByRole('button', { name: '保存', exact: true }).isDisabled(), '没改就能点「保存」');
+  await box.click();
+  await press(page.getByRole('tab', { name: '成员', exact: true }));
+  await press(page.getByRole('tab', { name: '指引' }));
+  await seen(page.getByLabel('指引', { exact: true }), '回到指引页签后编辑器没了');
+  await page.waitForTimeout(1_500);
+  const now = await api('GET', `/team/v1/squads/${squad.id}`, { token: me.token });
+  assert.equal(now.instructions, legacy, '没改动指引，服务端的字节却变了');
 });

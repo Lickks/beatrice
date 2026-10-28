@@ -19,6 +19,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
+import { InstructionsEditor } from '../components/InstructionsEditor';
 import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
@@ -212,15 +213,8 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
     if (ok && await run(() => teamApi.del(path), t(`${kind}.success`))) navigate(teamPath(spaceId, 'squads'));
   };
 
-  const remove = async (m: SquadMember) => {
-    const ok = await confirm({
-      title: t('members.removeTitle', { name: m.name }),
-      description: t('members.removeDescription', { name: m.name, squad: squad.name }),
-      confirmText: t('members.removeConfirm'),
-      confirmVariant: 'destructive',
-    });
-    if (ok) await run(() => teamApi.del(memberPath(m)), t('toasts.memberRemoved'));
-  };
+  /** 点了就移出（照 Multica）；之后重新添加即可，只丢「角色」文字 */
+  const remove = (m: SquadMember) => run(() => teamApi.del(memberPath(m)), t('toasts.memberRemoved'));
 
   const switchTab = async (next: Tab) => {
     if (next === tab) return;
@@ -366,9 +360,9 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
             ) : (
               <div className="flex max-w-3xl flex-col gap-3">
                 <p className="text-13 text-[var(--text-secondary)]">{t('instructions.description')}</p>
-                <Textarea rows={14} value={instructions ?? squad.instructions} disabled={!canManage}
-                  aria-label={t('tabs.instructions')} placeholder={t('instructions.placeholder')}
-                  onChange={setInstructions} />
+                <InstructionsEditor value={squad.instructions} readOnly={!canManage} resetKey={squad.id}
+                  label={t('tabs.instructions')} placeholder={t('instructions.placeholder')}
+                  className="min-h-[320px]" onChange={setInstructions} />
                 {canManage && (
                   <div className="flex items-center justify-end gap-3">
                     {dirty && <span className="text-12 text-[var(--text-secondary)]">{t('instructions.unsaved')}</span>}
