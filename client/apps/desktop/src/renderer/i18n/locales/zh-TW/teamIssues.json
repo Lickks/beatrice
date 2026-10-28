@@ -217,6 +217,7 @@
     "italic": "斜體",
     "strike": "刪除線",
     "code": "程式碼",
+    "highlight": "標示",
     "link": "連結",
     "bulletList": "無序清單",
     "orderedList": "有序清單",
@@ -225,7 +226,10 @@
     "url": "URL",
     "linkApply": "套用連結",
     "linkRemove": "移除連結",
-    "linkClose": "關閉連結編輯器"
+    "linkClose": "關閉連結編輯器",
+    "subIssue": "用選取內容建立子任務",
+    "subIssueCreated": "已建立 {{identifier}}",
+    "subIssueFailed": "建立子任務失敗"
   },
   "detail": {
     "properties": "屬性",

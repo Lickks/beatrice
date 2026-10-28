@@ -221,6 +221,7 @@
     "italic": "Italic",
     "strike": "Strikethrough",
     "code": "Code",
+    "highlight": "Highlight",
     "link": "Link",
     "bulletList": "Bullet list",
     "orderedList": "Numbered list",
@@ -229,7 +230,10 @@
     "url": "URL",
     "linkApply": "Apply link",
     "linkRemove": "Remove link",
-    "linkClose": "Close link editor"
+    "linkClose": "Close link editor",
+    "subIssue": "Create sub-issue from selection",
+    "subIssueCreated": "Created {{identifier}}",
+    "subIssueFailed": "Failed to create sub-issue"
   },
   "detail": {
     "properties": "Properties",

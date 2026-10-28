@@ -11,7 +11,8 @@
  * `lists` 打开后（任务描述、评论、新建任务用）：所见即所得，和详情页渲染同一套 Markdown 规则（见 richMarkdown / richNodes）：
  * 标题、加粗、斜体、删除线、链接、引用、列表（复用 Solo 输入框的列表节点，Enter 续下一项、空项 Enter / 退格退出）、任务清单、
  * ``` 代码块、`行内代码`、表格、图片，段落之间空一行；Cmd/Ctrl+B / I / Shift+S / E 加粗 / 斜体 / 删除线 / 代码，Cmd/Ctrl+K 加链接，
- * 选中文字出浮动工具栏（RichBubbleMenu）；Cmd/Ctrl 点链接在系统浏览器打开，鼠标停在链接上出地址卡片（复制 / 打开，见 useLinkHoverCard）。
+ * 选中文字出浮动工具栏（RichBubbleMenu，含 ==高亮== 和在任务里时的「创建子任务」）；Cmd/Ctrl 点链接在系统浏览器打开，鼠标停在链接上出地址卡片（复制 / 打开，见 useLinkHoverCard）。
+ * 智能符号（`->` 变 →、弯引号，Typography）在代码块和行内代码外生效。
  *
  *   <CommentEditor ref={editor} initial={md} label="写评论…" onChange={setMd} onTrigger={setTrigger} onKeyDown={keys} />
  *   editor.current?.replace(trigger.from, trigger.to, '[@Eve](mention://employee/e1) ');
@@ -47,7 +48,7 @@ import { useLinkHoverCard } from './MentionHoverCard';
 import { RICH_EDITOR_CLASS, RICH_EXTENSIONS, richKeyDown, richMarkdownToDoc, richToMarkdown } from './richMarkdown';
 import { attachmentRef } from './attachmentImage';
 import { taskItemEnter } from './richNodes';
-import { RichBubbleMenu } from './RichBubbleMenu';
+import { RichBubbleMenu, type CreatedSubIssue } from './RichBubbleMenu';
 
 const MENTION_NODE = 'teamMention';
 
@@ -216,8 +217,10 @@ export const CommentEditor = forwardRef<
     onFiles?: (files: File[]) => void;
     /** 边打边把任务编号转成 chip（见文件头）；挂载时给了才启用 */
     resolveIssueRef?: IssueRefResolver;
+    /** 在某个任务的描述 / 评论里才给：选中文字的浮条上出「用选中内容创建子任务」（见 RichBubbleMenu）；`lists` 时才有浮条 */
+    onCreateSubIssue?: (title: string) => Promise<CreatedSubIssue>;
   }
->(function CommentEditor({ initial, label, autoFocus, onChange, onTrigger, onKeyDown, lists = false, className, onFiles, resolveIssueRef }, ref) {
+>(function CommentEditor({ initial, label, autoFocus, onChange, onTrigger, onKeyDown, lists = false, className, onFiles, resolveIssueRef, onCreateSubIssue }, ref) {
   const handlers = useRef({ onChange, onTrigger, onKeyDown, onFiles });
   handlers.current = { onChange, onTrigger, onKeyDown, onFiles };
   const resolver = useRef(resolveIssueRef);
@@ -348,7 +351,7 @@ export const CommentEditor = forwardRef<
     <div ref={box} className="contents">
       {linkCard}
       <EditorContent editor={editor} />
-      {lists && editor && <RichBubbleMenu editor={editor} linkOpen={linkOpen} onLinkOpenChange={setLinkOpen} />}
+      {lists && editor && <RichBubbleMenu editor={editor} linkOpen={linkOpen} onLinkOpenChange={setLinkOpen} onCreateSubIssue={onCreateSubIssue} />}
     </div>
   );
 });

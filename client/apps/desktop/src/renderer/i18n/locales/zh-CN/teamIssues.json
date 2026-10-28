@@ -217,6 +217,7 @@
     "italic": "斜体",
     "strike": "删除线",
     "code": "代码",
+    "highlight": "高亮",
     "link": "链接",
     "bulletList": "无序列表",
     "orderedList": "有序列表",
@@ -225,7 +226,10 @@
     "url": "URL",
     "linkApply": "应用链接",
     "linkRemove": "移除链接",
-    "linkClose": "关闭链接编辑器"
+    "linkClose": "关闭链接编辑器",
+    "subIssue": "用选中内容创建子任务",
+    "subIssueCreated": "已创建 {{identifier}}",
+    "subIssueFailed": "创建子任务失败"
   },
   "detail": {
     "properties": "属性",

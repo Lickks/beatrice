@@ -217,6 +217,7 @@
     "italic": "기울임",
     "strike": "취소선",
     "code": "코드",
+    "highlight": "강조",
     "link": "링크",
     "bulletList": "글머리 기호 목록",
     "orderedList": "번호 매기기 목록",
@@ -225,7 +226,10 @@
     "url": "URL",
     "linkApply": "링크 적용",
     "linkRemove": "링크 제거",
-    "linkClose": "링크 편집기 닫기"
+    "linkClose": "링크 편집기 닫기",
+    "subIssue": "선택 영역으로 하위 작업 만들기",
+    "subIssueCreated": "{{identifier}} 생성됨",
+    "subIssueFailed": "하위 작업을 만들지 못했습니다"
   },
   "detail": {
     "properties": "Properties",

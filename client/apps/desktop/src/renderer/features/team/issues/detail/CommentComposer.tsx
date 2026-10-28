@@ -82,6 +82,16 @@ export async function resolveIssueRef(spaceId: string, ref: string): Promise<{ i
   }
 }
 
+/** 选中文字建子任务（编辑器浮条）：在 `parentId` 下建一个只有标题的任务；失败抛带原因的 Error */
+export async function createSubIssue(spaceId: string, parentId: string, title: string): Promise<{ id: string; identifier: string }> {
+  try {
+    const issue = await teamApi.post<TeamIssue>(`/team/v1/spaces/${spaceId}/issues`, { title, parent_id: parentId });
+    return { id: issue.id, identifier: issue.identifier };
+  } catch (e) {
+    throw new Error(decodeTeamError(e).message);
+  }
+}
+
 /** 把正文里的纯文本任务编号（如 ABC-12）换成任务提及；已在链接里的不动。 */
 export async function linkIssueRefs(content: string, prefix: string, spaceId: string): Promise<string> {
   if (!prefix) return content;
@@ -517,6 +527,7 @@ export function CommentComposer({
         onKeyDown={onKeyDown}
         onFiles={attach}
         resolveIssueRef={(ref) => (ref.startsWith(`${prefix}-`) ? resolveIssueRef(issue.space_id, ref) : Promise.resolve(null))}
+        onCreateSubIssue={(title) => createSubIssue(issue.space_id, issue.id, title)}
       />
       {mention && (options.length > 0 || mention.query) && (
         <div role="listbox" aria-label={t('mention.label')} className="absolute bottom-full left-2 z-[10001] mb-1 max-h-72 w-80 max-w-[calc(100%-16px)] overflow-y-auto rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">

@@ -217,6 +217,7 @@
     "italic": "斜体",
     "strike": "取り消し線",
     "code": "コード",
+    "highlight": "ハイライト",
     "link": "リンク",
     "bulletList": "箇条書き",
     "orderedList": "番号付きリスト",
@@ -225,7 +226,10 @@
     "url": "URL",
     "linkApply": "リンクを適用",
     "linkRemove": "リンクを削除",
-    "linkClose": "リンクエディターを閉じる"
+    "linkClose": "リンクエディターを閉じる",
+    "subIssue": "選択範囲からサブタスクを作成",
+    "subIssueCreated": "{{identifier}} を作成しました",
+    "subIssueFailed": "サブタスクを作成できませんでした"
   },
   "detail": {
     "properties": "Properties",

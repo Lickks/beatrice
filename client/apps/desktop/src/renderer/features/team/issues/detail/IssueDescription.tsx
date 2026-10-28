@@ -20,7 +20,7 @@ import { AttachmentCards, FileDropOverlay, uploadFiles, useAttachmentRemoval, us
 import { useIssueCatalog } from '../catalog';
 import type { TeamIssue } from '../types';
 import { EmojiPicker, Reactions } from './Reactions';
-import { resolveIssueRef } from './CommentComposer';
+import { createSubIssue, resolveIssueRef } from './CommentComposer';
 import { RevisionConflictCompare, saveTextField } from './RevisionConflict';
 import { useMentionPicker } from './useMentionPicker';
 
@@ -202,6 +202,7 @@ export function IssueDescription({
                 onFiles={(files) => void attachInline(files)}
                 onTrigger={picker.onTrigger}
                 resolveIssueRef={(ref) => (ref.startsWith(`${prefix}-`) ? resolveIssueRef(issue.space_id, ref) : Promise.resolve(null))}
+                onCreateSubIssue={(title) => createSubIssue(issue.space_id, issue.id, title)}
                 onKeyDown={(e) => {
                   if (picker.onKeyDown(e)) return true;
                   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {

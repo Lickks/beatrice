@@ -1,15 +1,17 @@
 /**
  * 选区浮动工具栏（照 Multica editor/bubble-menu）：选中文字后出现在选区上方——标题 1/2/3、加粗、斜体、删除线、代码、链接、
- * 无序 / 有序 / 待办列表、引用；点链接在工具栏里换成地址输入（Enter 应用，可移除）。Cmd/Ctrl+K 同样打开（见 CommentEditor）。
+ * 高亮、无序 / 有序 / 待办列表、引用；按钮提示带快捷键（Mac ⌘，其余 Ctrl）；点链接在工具栏里换成地址输入（Enter 应用，可移除）。
+ * Cmd/Ctrl+K 同样打开（见 CommentEditor）。编辑器在某个任务的描述 / 评论里（给了 onCreateSubIssue）时，最后多一个「用选中内容创建子任务」。
  * 代码块和原样保留块里不出。
  */
 import type { Editor } from '@tiptap/core';
 import { liftListItem, wrapInList } from '@tiptap/pm/schema-list';
 import { TextSelection } from '@tiptap/pm/state';
 import { BubbleMenu } from '@tiptap/react/menus';
-import { Bold, Check, Code, Heading1, Heading2, Heading3, Italic, Link2, List, ListOrdered, ListTodo, Quote, Strikethrough, Unlink, X } from 'lucide-react';
+import { Bold, Check, Code, FilePlus, Heading1, Heading2, Heading3, Highlighter, Italic, Link2, List, ListOrdered, ListTodo, Loader2, Quote, Strikethrough, Unlink, X } from 'lucide-react';
 import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { toast } from '@/lib/toast';
 
 import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -45,7 +47,20 @@ function toggleTaskList(editor: Editor) {
   }
 }
 
-const ACTIVE_MARKS = ['bold', 'italic', 'strike', 'code', 'link', 'bulletList', 'orderedList', 'blockquote'];
+/** 快捷键提示：Mac 写 ⌘（带 Shift 再加 ⇧），Windows / Linux 写 Ctrl+ */
+export function shortcutLabel(key: string, shift = false, platform = window.electronAPI?.platform): string {
+  return platform === 'darwin' ? `⌘${shift ? '⇧' : ''}${key}` : `Ctrl+${shift ? 'Shift+' : ''}${key}`;
+}
+
+/** 选区变成子任务的标题：折叠空白、取前 200 字（链接文字仍是整段选区） */
+export const subIssueTitle = (selected: string) => selected.replace(/\s+/g, ' ').trim().slice(0, 200);
+
+export interface CreatedSubIssue {
+  id: string;
+  identifier: string;
+}
+
+const ACTIVE_MARKS = ['bold', 'italic', 'strike', 'code', 'highlight', 'link', 'bulletList', 'orderedList', 'blockquote'];
 const activeSignature = (editor: Editor) =>
   [
     ...ACTIVE_MARKS.map((name) => editor.isActive(name)),
@@ -57,7 +72,18 @@ const BUBBLE_OPTIONS = { placement: 'top', offset: 8 } as const;
 const shouldShow = ({ editor: e, from, to }: { editor: Editor; from: number; to: number }) =>
   e.isEditable && from !== to && e.state.selection instanceof TextSelection && !e.isActive('codeBlock') && !e.isActive('rawBlock');
 
-export function RichBubbleMenu({ editor, linkOpen, onLinkOpenChange }: { editor: Editor; linkOpen: boolean; onLinkOpenChange: (open: boolean) => void }) {
+export function RichBubbleMenu({
+  editor,
+  linkOpen,
+  onLinkOpenChange,
+  onCreateSubIssue,
+}: {
+  editor: Editor;
+  linkOpen: boolean;
+  onLinkOpenChange: (open: boolean) => void;
+  /** 给了才出「用选中内容创建子任务」：参数是标题，成功返回新任务，失败抛错 */
+  onCreateSubIssue?: (title: string) => Promise<CreatedSubIssue>;
+}) {
   const { t } = useTranslation('teamIssues');
   const [href, setHref] = useState('');
   const input = useRef<HTMLInputElement>(null);
@@ -80,14 +106,52 @@ export function RichBubbleMenu({ editor, linkOpen, onLinkOpenChange }: { editor:
     requestAnimationFrame(() => input.current?.focus());
   }, [linkOpen, editor]);
 
+  const [creating, setCreating] = useState(false);
+  // 选区换成任务提及、后面补一个空格；标题取选区折叠空白后的前 200 字。失败 toast，原文不动（照 Multica CreateSubIssueButton）
+  const createSubIssue = async () => {
+    if (!onCreateSubIssue || creating) return;
+    const { from, to } = editor.state.selection;
+    const selected = editor.state.doc.textBetween(from, to, ' ', ' ');
+    const title = subIssueTitle(selected);
+    if (!title) return;
+    setCreating(true);
+    try {
+      const issue = await onCreateSubIssue(title);
+      // 创建期间选区那段被改过就不替换，免得盖掉别的字
+      if (editor.state.doc.textBetween(from, to, ' ', ' ') === selected) {
+        editor
+          .chain()
+          .focus()
+          .insertContentAt({ from, to }, [{ type: 'teamMention', attrs: { kind: 'issue', id: issue.id, label: issue.identifier } }, { type: 'text', text: ' ' }])
+          .run();
+      }
+      toast.success(t('editor.subIssueCreated', { identifier: issue.identifier }));
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : t('editor.subIssueFailed'));
+    } finally {
+      setCreating(false);
+    }
+  };
+
   const apply = () => {
     const value = href.trim();
     const chain = editor.chain().focus().extendMarkRange('link');
     (value ? chain.setLink({ href: /^[a-z][\w+.-]*:/i.test(value) ? value : `https://${value}` }) : chain.unsetLink()).run();
     onLinkOpenChange(false);
   };
-  const btn = (label: string, active: boolean, run: () => void, icon: ReactNode) => (
-    <Tip text={label}>
+  const btn = (label: string, active: boolean, run: () => void, icon: ReactNode, shortcut?: string) => (
+    <Tip
+      text={
+        shortcut ? (
+          <>
+            {label}
+            <span className="ml-1.5 opacity-70">{shortcut}</span>
+          </>
+        ) : (
+          label
+        )
+      }
+    >
       <button
         type="button"
         aria-label={label}
@@ -143,16 +207,23 @@ export function RichBubbleMenu({ editor, linkOpen, onLinkOpenChange }: { editor:
           {btn(t('editor.heading2'), editor.isActive('heading', { level: 2 }), () => chain().toggleHeading({ level: 2 }).run(), <Heading2 className="h-4 w-4" />)}
           {btn(t('editor.heading3'), editor.isActive('heading', { level: 3 }), () => chain().toggleHeading({ level: 3 }).run(), <Heading3 className="h-4 w-4" />)}
           {sep}
-          {btn(t('editor.bold'), editor.isActive('bold'), () => chain().toggleBold().run(), <Bold className="h-4 w-4" />)}
-          {btn(t('editor.italic'), editor.isActive('italic'), () => chain().toggleItalic().run(), <Italic className="h-4 w-4" />)}
-          {btn(t('editor.strike'), editor.isActive('strike'), () => chain().toggleStrike().run(), <Strikethrough className="h-4 w-4" />)}
-          {btn(t('editor.code'), editor.isActive('code'), () => chain().toggleCode().run(), <Code className="h-4 w-4" />)}
-          {btn(t('editor.link'), editor.isActive('link'), () => onLinkOpenChange(true), <Link2 className="h-4 w-4" />)}
+          {btn(t('editor.bold'), editor.isActive('bold'), () => chain().toggleBold().run(), <Bold className="h-4 w-4" />, shortcutLabel('B'))}
+          {btn(t('editor.italic'), editor.isActive('italic'), () => chain().toggleItalic().run(), <Italic className="h-4 w-4" />, shortcutLabel('I'))}
+          {btn(t('editor.strike'), editor.isActive('strike'), () => chain().toggleStrike().run(), <Strikethrough className="h-4 w-4" />, shortcutLabel('S', true))}
+          {btn(t('editor.code'), editor.isActive('code'), () => chain().toggleCode().run(), <Code className="h-4 w-4" />, shortcutLabel('E'))}
+          {btn(t('editor.highlight'), editor.isActive('highlight'), () => chain().toggleHighlight().run(), <Highlighter className="h-4 w-4" />, shortcutLabel('H', true))}
+          {btn(t('editor.link'), editor.isActive('link'), () => onLinkOpenChange(true), <Link2 className="h-4 w-4" />, shortcutLabel('K'))}
           {sep}
           {btn(t('editor.bulletList'), editor.isActive('bulletList'), () => toggleList(editor, 'bulletList'), <List className="h-4 w-4" />)}
           {btn(t('editor.orderedList'), editor.isActive('orderedList'), () => toggleList(editor, 'orderedList'), <ListOrdered className="h-4 w-4" />)}
           {btn(t('editor.taskList'), editor.isActive('listItem') && editor.getAttributes('listItem').checked != null, () => toggleTaskList(editor), <ListTodo className="h-4 w-4" />)}
           {btn(t('editor.quote'), editor.isActive('blockquote'), () => chain().toggleBlockquote().run(), <Quote className="h-4 w-4" />)}
+          {onCreateSubIssue && (
+            <>
+              {sep}
+              {btn(t('editor.subIssue'), false, () => void createSubIssue(), creating ? <Loader2 className="h-4 w-4 animate-spin" /> : <FilePlus className="h-4 w-4" />)}
+            </>
+          )}
         </>
       )}
     </BubbleMenu>
