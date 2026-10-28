@@ -167,6 +167,8 @@
   "conflict": "檢視已被他人修改，請重新開啟後再試",
   "table": {
     "toggleChildren": "展開 / 收合子任務",
+    "rename": "重新命名任務",
+    "addSubIssue": "新增子任務",
     "resize": "調整「{{column}}」欄寬"
   },
   "working": {
@@ -175,6 +177,7 @@
   },
   "group": {
     "add": "在「{{name}}」裡新建任務",
+    "selectAll": "全選「{{name}}」",
     "menu": "「{{name}}」欄操作",
     "hide": "隱藏此欄",
     "expand": "展開「{{name}}」欄（沒有任務）",

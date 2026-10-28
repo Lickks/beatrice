@@ -171,6 +171,8 @@
   "conflict": "このビューは他の人が編集しました。開き直してから再試行してください",
   "table": {
     "toggleChildren": "サブタスクを開閉",
+    "rename": "Issue名を変更",
+    "addSubIssue": "サブタスクを追加",
     "resize": "「{{column}}」列の幅を変更"
   },
   "working": {
@@ -179,6 +181,7 @@
   },
   "group": {
     "add": "New issue in “{{name}}”",
+    "selectAll": "「{{name}}」をすべて選択",
     "menu": "“{{name}}” column actions",
     "hide": "Hide column",
     "expand": "Expand “{{name}}” (no issues)",

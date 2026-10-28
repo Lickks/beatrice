@@ -1,13 +1,15 @@
 /**
  * 表格视图（照 Multica table-view）：列可选、表头点按排序、拖表头换列序（标题列固定在最前）、拖表头右缘改列宽、
- * 行首勾选、状态 / 优先级 / 负责人列内直接改；可按状态 / 负责人 / 项目 / 单选或勾选属性分组（组可折叠），
+ * 行首勾选（Shift+点击勾一整段）、状态 / 优先级 / 负责人 / 标签 / 项目 / 起止日期 / 自定义属性列内直接改，标题悬停出铅笔（原地改名）和「+」（加子任务），
+ * 整行点一下打开任务；可按状态 / 负责人 / 项目 / 单选或勾选属性分组（组可折叠），
  * 开「层级」时子任务缩进在父任务下面（父任务也在结果里才算，照 Multica 的 membership 规则），父任务可折叠。
  * 勾选列和标题列横向滚动时固定在左边（窄窗口标题列收到 240，没拖过的状态、优先级列收到 96）；右边还有列时和看板一样右缘渐隐 + 圆形「›」（useScrollEdges）。
  */
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Pencil, Plus } from 'lucide-react';
 import { useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 import { useIssueCatalog } from '../issues/catalog';
@@ -16,15 +18,19 @@ import { SELECTED, useScrollEdges } from '../issues/IssueViews';
 import {
   ActorAvatar,
   AssigneePicker,
+  DateChip,
   LabelChips,
+  LabelPicker,
   PriorityPicker,
+  ProjectPicker,
   PropertyButton,
+  PropertyEditor,
   StatusPicker,
   type HandoffChoice,
   useStatusLabel,
 } from '../issues/pickers';
 import type { ActorType, TeamIssue, TeamProperty, TeamStatus } from '../issues/types';
-import { ChildProgress, PropertyValue } from './display';
+import { ChildProgress } from './display';
 import { sortForColumn, type TableColumn, type TableGrouping, type ViewConfig } from './viewConfig';
 import { useNarrowWindow } from '../useNarrowWindow';
 
@@ -165,6 +171,96 @@ export function useColumnLabel(): (col: TableColumn) => string {
       : t(`column.${col}`);
 }
 
+/** Shift+点击勾选框：从锚点到这一条（含两端）在可见顺序里的一整段；没有锚点或不在可见行里返回 null（照 Multica getIssueTableSelectionRange） */
+export function selectionRange(order: string[], anchor: string | null, target: string): string[] | null {
+  const a = anchor ? order.indexOf(anchor) : -1;
+  const b = order.indexOf(target);
+  if (a < 0 || b < 0) return null;
+  return order.slice(Math.min(a, b), Math.max(a, b) + 1);
+}
+
+/** 点行上这些东西时由它们自己处理，不当成「点整行」；Popover 是 portal，里面的点击也会沿 React 树冒泡上来 */
+const ROW_CONTROLS = 'a, button, input, select, textarea, label, [role="button"], [role="checkbox"], [contenteditable="true"]';
+
+/** 标题行内改名（照 Multica InlineTitle）：悬停出铅笔，Enter / 失焦保存，Esc 取消；空标题和没改的不写 */
+function InlineTitle({
+  issue,
+  onOpen,
+  onRename,
+  onAddChild,
+}: {
+  issue: TeamIssue;
+  onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
+  onRename: (title: string) => void;
+  onAddChild?: () => void;
+}) {
+  const { t } = useTranslation('teamIssueViews');
+  const [draft, setDraft] = useState<string | null>(null);
+  // Enter / Esc 之后输入框卸载会跟着失焦，别再保存一次
+  const settled = useRef(true);
+  const finish = (save: boolean) => {
+    if (settled.current) return;
+    settled.current = true;
+    const title = draft?.trim();
+    setDraft(null);
+    if (save && title && title !== issue.title) onRename(title);
+  };
+  if (draft !== null)
+    return (
+      <input
+        autoFocus
+        aria-label={t('table.rename')}
+        className="h-7 min-w-0 flex-1 rounded-md border border-[var(--border-default)] bg-[var(--surface)] px-1.5 text-sm"
+        value={draft}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => finish(true)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Enter') finish(true);
+          else if (e.key === 'Escape') {
+            e.stopPropagation();
+            finish(false);
+          }
+        }}
+      />
+    );
+  const hover = 'flex h-6 w-6 shrink-0 items-center justify-center rounded-md opacity-0 hover:bg-[var(--surface-chip)] focus-visible:opacity-100 group-hover/row:opacity-100';
+  return (
+    <>
+      <button
+        type="button"
+        className="min-w-0 flex-1 truncate text-left hover:underline"
+        title={issue.title}
+        data-issue-open
+        onClick={(e) => onOpen(issue, e)}
+      >
+        {issue.title}
+      </button>
+      <Tip text={t('table.rename')}>
+        <button
+          type="button"
+          aria-label={t('table.rename')}
+          className={hover}
+          onClick={() => {
+            settled.current = false;
+            setDraft(issue.title);
+          }}
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
+      </Tip>
+      {onAddChild && (
+        <Tip text={t('table.addSubIssue')}>
+          <button type="button" aria-label={t('table.addSubIssue')} className={hover} onClick={onAddChild}>
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </Tip>
+      )}
+    </>
+  );
+}
+
 /** 窄窗口下标题列宽；状态、优先级没拖过宽度时收到 96，让负责人不用横向滚动就看得到 */
 const NARROW_TITLE = 240;
 const NARROW_COMPACT = 96;
@@ -183,6 +279,7 @@ export function IssueTableView({
   onConfig,
   onOpen,
   onEdit,
+  onCreate,
   selected,
   onSelect,
 }: {
@@ -191,6 +288,8 @@ export function IssueTableView({
   onConfig: (patch: Partial<ViewConfig>) => void;
   onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
   onEdit: IssueEdit;
+  /** 给了就在标题悬停出「+」：给这条任务加子任务（带上它的项目） */
+  onCreate?: (defaults: Record<string, unknown>) => void;
   selected: Set<string>;
   onSelect: (ids: string[], on: boolean) => void;
 }) {
@@ -279,6 +378,28 @@ export function IssueTableView({
       ? hierarchyRows(list, collapsedParents)
       : list.map((issue) => ({ issue, depth: 0, hasChildren: false }));
 
+  // Shift+点击勾选用：屏幕上看得到的行的顺序（折叠的组、折叠的子任务不算），锚点是上一次点的那条
+  const visibleIds = groups.flatMap((g) =>
+    g && collapsedGroups.has(g.key) ? [] : rowsOf(g ? g.issues : issues).map((r) => r.issue.id),
+  );
+  const anchor = useRef<string | null>(null);
+  if (selected.size === 0) anchor.current = null;
+  const pick = (id: string, on: boolean, shift: boolean) => {
+    const range = shift ? selectionRange(visibleIds, anchor.current, id) : null;
+    if (range) {
+      onSelect(range, on);
+      return;
+    }
+    onSelect([id], on);
+    anchor.current = id;
+  };
+  /** 点整行打开任务（Shift+点击预览 / 进页面照任务打开按钮的规则）；行里的控件和 Popover 里的点击不算 */
+  const rowClick = (issue: TeamIssue) => (e: MouseEvent<HTMLElement>) => {
+    const target = e.target as Element;
+    if (!e.currentTarget.contains(target) || target.closest(ROW_CONTROLS)) return;
+    onOpen(issue, e);
+  };
+
   const cell = (row: TableRow, col: TableColumn) => {
     const issue = row.issue;
     switch (col) {
@@ -303,15 +424,12 @@ export function IssueTableView({
               row.depth > 0 && <span className="w-[18px] shrink-0" />
             )}
             {inlineId && <span className="w-14 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>}
-            <button
-              type="button"
-              className="min-w-0 flex-1 truncate text-left hover:underline"
-              title={issue.title}
-              data-issue-open
-              onClick={(e) => onOpen(issue, e)}
-            >
-              {issue.title}
-            </button>
+            <InlineTitle
+              issue={issue}
+              onOpen={onOpen}
+              onRename={(title) => onEdit(issue, { title })}
+              onAddChild={onCreate && (() => onCreate({ parent_id: issue.id, project_id: issue.project_id ?? undefined }))}
+            />
           </span>
         );
       case 'identifier':
@@ -357,16 +475,44 @@ export function IssueTableView({
           />
         );
       case 'labels':
-        return <LabelChips labels={issue.labels} max={2} />;
+        return (
+          <LabelPicker
+            value={issue.labels.map((l) => l.id)}
+            onChange={(label_ids) => onEdit(issue, { label_ids })}
+            trigger={
+              <PropertyButton
+                aria-label={columnLabel(col)}
+                label={issue.labels.length ? <LabelChips labels={issue.labels} max={2} /> : undefined}
+                placeholder="—"
+              />
+            }
+          />
+        );
       case 'project':
         return (
-          <span className="truncate">
-            {catalog.projects.find((p) => p.id === issue.project_id)?.title ?? ''}
-          </span>
+          <ProjectPicker
+            value={issue.project_id}
+            onChange={(project_id) => onEdit(issue, { project_id })}
+            trigger={
+              <PropertyButton
+                aria-label={columnLabel(col)}
+                label={catalog.projects.find((p) => p.id === issue.project_id)?.title}
+                placeholder="—"
+              />
+            }
+          />
         );
       case 'start_date':
       case 'due_date':
-        return <span className="text-xs">{issue[col] ?? ''}</span>;
+        return (
+          <DateChip
+            value={issue[col]}
+            onChange={(v) => onEdit(issue, { [col]: v })}
+            label={columnLabel(col)}
+            placeholder="—"
+            start={col === 'start_date'}
+          />
+        );
       case 'created_at':
       case 'updated_at':
         return (
@@ -385,7 +531,13 @@ export function IssueTableView({
       }
       default: {
         const prop = props.get(col.slice('property:'.length));
-        return prop ? <PropertyValue property={prop} issue={issue} /> : null;
+        return prop ? (
+          <PropertyEditor
+            property={prop}
+            value={issue.properties?.[prop.id]}
+            onChange={(v) => onEdit(issue, { properties: { [prop.id]: v ?? null } })}
+          />
+        ) : null;
       }
     }
   };
@@ -497,7 +649,9 @@ export function IssueTableView({
                   <tr
                     key={`group:${group.key}`}
                     data-group={group.key}
-                    className="h-8 border-b border-[var(--border-default)] bg-[var(--surface-hover-soft)]"
+                    className="h-8 cursor-pointer border-b border-[var(--border-default)] bg-[var(--surface-hover-soft)]"
+                    // 整行都能点（折叠按钮的点击也冒泡到这里，只翻一次）
+                    onClick={() => setCollapsedGroups((c) => flip(c, group.key))}
                   >
                     <td colSpan={columns.length + 2} className="px-2">
                       <button
@@ -505,7 +659,6 @@ export function IssueTableView({
                         aria-expanded={!folded}
                         // 横向滚动时组名跟着标题列留在左边
                         className="sticky left-2 flex items-center gap-1.5 text-xs font-medium"
-                        onClick={() => setCollapsedGroups((c) => flip(c, group.key))}
                       >
                         {folded ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                         {group.label}
@@ -520,8 +673,9 @@ export function IssueTableView({
                     data-issue-id={row.issue.id}
                     data-depth={row.depth}
                     data-selected={selected.has(row.issue.id) || undefined}
+                    onClick={rowClick(row.issue)}
                     className={cn(
-                      'h-9 border-b border-[var(--border-default)]',
+                      'group/row h-9 cursor-pointer border-b border-[var(--border-default)]',
                       selected.has(row.issue.id)
                         ? cn(SELECTED, '[--row-bg:var(--chat-input-chip-bg)]')
                         : '[--row-bg:transparent] hover:bg-[var(--surface-hover)] hover:[--row-bg:var(--surface-hover)]',
@@ -532,7 +686,7 @@ export function IssueTableView({
                         type="checkbox"
                         aria-label={t('selectIssue', { id: row.issue.identifier })}
                         checked={selected.has(row.issue.id)}
-                        onChange={(e) => onSelect([row.issue.id], e.target.checked)}
+                        onChange={(e) => pick(row.issue.id, e.target.checked, (e.nativeEvent as globalThis.MouseEvent).shiftKey)}
                       />
                     </td>
                     {columns.map((col) => (

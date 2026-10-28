@@ -167,6 +167,8 @@
   "conflict": "视图已被他人修改，请重新打开后再试",
   "table": {
     "toggleChildren": "展开 / 收起子任务",
+    "rename": "重命名任务",
+    "addSubIssue": "添加子任务",
     "resize": "调整「{{column}}」列宽"
   },
   "working": {
@@ -175,6 +177,7 @@
   },
   "group": {
     "add": "在「{{name}}」里新建任务",
+    "selectAll": "全选「{{name}}」",
     "menu": "「{{name}}」列操作",
     "hide": "隐藏此列",
     "expand": "展开「{{name}}」列（没有任务）",

@@ -408,7 +408,9 @@ export function IssuesView({
   };
   const edit = async (issue: TeamIssue, p: Record<string, unknown>, handoff?: HandoffChoice) => {
     // properties 是合并补丁：本地也合并，别把其它属性冲掉
-    const local = p.properties ? { ...p, properties: { ...issue.properties, ...(p.properties as object) } } : p;
+    const local: Record<string, unknown> = p.properties ? { ...p, properties: { ...issue.properties, ...(p.properties as object) } } : { ...p };
+    // 表格里直接改标签：标签 chip 跟着 label_ids 立刻变
+    if (p.label_ids) local.labels = catalog.labels.filter((l) => (p.label_ids as string[]).includes(l.id));
     patchLocal(issue.id, local as Partial<TeamIssue>);
     try {
       const savedIssue = await write(issue, p, handoff);
@@ -536,6 +538,7 @@ export function IssuesView({
             onConfig={patch}
             onOpen={open}
             onEdit={(i, p, h) => void edit(i, p, h)}
+            onCreate={onCreate}
             selected={selected}
             onSelect={onSelect}
           />
@@ -565,6 +568,7 @@ export function IssuesView({
             marks={marks}
             onSelect={onSelect}
             onCreate={onCreate}
+            openKey={`${viewKey}.list_open`}
             paging={groupPaging}
             onMove={(i, st, pos) => void move(i, st, pos)}
             onPatch={(i, p) => void edit(i, p)}

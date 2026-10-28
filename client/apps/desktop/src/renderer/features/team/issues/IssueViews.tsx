@@ -337,6 +337,35 @@ function columnsFor(statuses: TeamStatus[], issues: TeamIssue[], ordered?: TeamS
 // 列表
 // ---------------------------------------------------------------------------
 
+const readOpen = (key?: string): Record<string, boolean> => {
+  try {
+    return key ? JSON.parse(localStorage.getItem(key) ?? '{}') : {};
+  } catch {
+    return {};
+  }
+};
+
+/** 列表各组的展开 / 收起（只记用户点过的）：按 key 存进 localStorage，下次进来还是上次的样子 */
+function useGroupOpen(key?: string) {
+  const [open, setOpen] = useState(() => readOpen(key));
+  const [loadedKey, setLoadedKey] = useState(key);
+  if (loadedKey !== key) {
+    setLoadedKey(key);
+    setOpen(readOpen(key));
+  }
+  const set = (group: string, value: boolean) => {
+    const next = { ...open, [group]: value };
+    setOpen(next);
+    if (!key) return;
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      /* 存不下就只在这次打开期间记着 */
+    }
+  };
+  return [open, set] as const;
+}
+
 export function IssueListView({
   issues,
   onOpen,
@@ -350,9 +379,12 @@ export function IssueListView({
   onMove,
   onPatch,
   blockedFor,
+  openKey,
 }: {
   issues: TeamIssue[];
   onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
+  /** 记住各组展开 / 收起的 localStorage key；不给就只在这次打开期间记着 */
+  openKey?: string;
   /** 分组顺序（工作流的列）；没给按状态库分类 */
   ordered?: TeamStatus[];
   display?: CardDisplay;
@@ -374,7 +406,7 @@ export function IssueListView({
   const { t } = useTranslation('teamIssueViews');
   const { columns, effective } = useGroups(issues, grouping, ordered);
   // 用户点过的组按点的来；没点过的：有任务展开、空组收起
-  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [open, setGroupOpen] = useGroupOpen(openKey);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overKey, setOverKey] = useState<string | null>(null);
   const dragged = dragId ? issues.find((i) => i.id === dragId) : undefined;
@@ -389,6 +421,7 @@ export function IssueListView({
       {columns.map((col) => {
         const rows = issues.filter(col.has);
         const count = paging?.total(col.key) ?? rows.length;
+        const picked = rows.filter((i) => marks.selected?.has(i.id)).length;
         const expanded = open[col.key] ?? count > 0;
         const defaults = createDefaults(col);
         const blocked = !!dragged && col.status !== undefined && col.status !== dragged.status && !!blockedFor?.(dragged, col.status);
@@ -412,11 +445,23 @@ export function IssueListView({
           >
             {blocked && <div className={HATCH} data-testid="drop-blocked" />}
             <header className="group/header sticky top-0 z-[1] flex h-8 items-center gap-1 bg-[var(--surface)] pl-2 pr-3 text-xs font-medium text-[var(--text-secondary)]">
+              {onSelect && rows.length > 0 && (
+                <input
+                  type="checkbox"
+                  aria-label={t('group.selectAll', { name: col.name })}
+                  className="mr-1 shrink-0"
+                  checked={picked === rows.length}
+                  ref={(el) => {
+                    if (el) el.indeterminate = picked > 0 && picked < rows.length;
+                  }}
+                  onChange={(e) => onSelect(rows.map((i) => i.id), e.target.checked)}
+                />
+              )}
               <button
                 type="button"
                 aria-expanded={expanded}
                 className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
-                onClick={() => setOpen((o) => ({ ...o, [col.key]: !expanded }))}
+                onClick={() => setGroupOpen(col.key, !expanded)}
               >
                 <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)] transition-transform', expanded && 'rotate-90')} />
                 {col.header}

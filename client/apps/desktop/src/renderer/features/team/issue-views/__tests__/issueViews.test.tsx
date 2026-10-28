@@ -107,7 +107,7 @@ import { FilterChipsBar, RunsChip, WorkingToggle } from '../FilterExtras';
 import { ganttBars, ticks, dayNumber } from '../IssueGanttView';
 import { buildLanes } from '../IssueSwimlaneView';
 import { descriptionPreview, groupColumns, IssueBoardView, IssueListView } from '../../issues/IssueViews';
-import { hierarchyRows, IssueTableView, moveColumn, tableGroups } from '../IssueTableView';
+import { hierarchyRows, IssueTableView, moveColumn, selectionRange, tableGroups } from '../IssueTableView';
 import {
   activeDimensions,
   clearDimension,
@@ -948,6 +948,139 @@ describe('IssueTableView', () => {
     expect(rows()).toEqual(['group:todo', 'p@0', 'group:in_progress', 'x@0']);
     fireEvent.click(document.querySelector('[data-group="todo"] button') as HTMLElement);
     expect(rows()).toEqual(['group:todo', 'group:in_progress', 'x@0']);
+  });
+});
+
+describe('IssueTableView in-place editing', () => {
+  const base = {
+    config: { ...DEFAULT_CONFIG, columns: ['title', 'labels', 'project', 'due_date', 'property:p1'] as typeof DEFAULT_CONFIG.columns },
+    onConfig: () => {},
+    selected: new Set<string>(),
+    onSelect: () => {},
+  };
+  const rowOf = (id: string) => document.querySelector(`tr[data-issue-id="${id}"]`) as HTMLElement;
+
+  it('clicking the row opens the issue, but controls inside the row and popover clicks do not', () => {
+    const onOpen = vi.fn();
+    render(<IssueTableView {...base} issues={[issue('a', { labels: [] })]} onOpen={onOpen} onEdit={() => {}} />);
+    fireEvent.click(rowOf('a').querySelectorAll('td')[1]);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByLabelText('selectIssue'));
+    fireEvent.click(screen.getByLabelText('column.labels'));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    // 弹层是 portal：里面的点击沿 React 树冒泡到行，也不能算点了这一行
+    fireEvent.click(screen.getByRole('dialog').querySelector('[role="option"]') ?? screen.getByRole('dialog'));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('edits labels, project, due date and a property from the cell', () => {
+    const onEdit = vi.fn();
+    const target = issue('a', { due_date: '2026-03-01' });
+    render(<IssueTableView {...base} issues={[target]} onOpen={() => {}} onEdit={onEdit} />);
+    fireEvent.click(screen.getByLabelText('column.labels'));
+    fireEvent.click(screen.getByText('bug'));
+    expect(onEdit).toHaveBeenLastCalledWith(target, { label_ids: ['l1'] });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    fireEvent.click(screen.getByLabelText('column.project'));
+    fireEvent.click(screen.getByText('Apollo'));
+    expect(onEdit).toHaveBeenLastCalledWith(target, { project_id: 'pr1' });
+    fireEvent.click(screen.getByLabelText('action.clear'));
+    expect(onEdit).toHaveBeenLastCalledWith(target, { due_date: null });
+  });
+
+  it('renames in place: Enter and blur save, Esc and an unchanged or empty title do not', () => {
+    const onEdit = vi.fn();
+    const target = issue('a');
+    render(<IssueTableView {...base} issues={[target]} onOpen={() => {}} onEdit={onEdit} />);
+    const edit = (value: string, finish: (el: HTMLElement) => void) => {
+      fireEvent.click(screen.getByLabelText('table.rename'));
+      const input = screen.getByLabelText('table.rename') as HTMLInputElement;
+      fireEvent.change(input, { target: { value } });
+      finish(input);
+    };
+    edit('new', (el) => fireEvent.keyDown(el, { key: 'Enter' }));
+    expect(onEdit).toHaveBeenLastCalledWith(target, { title: 'new' });
+    edit('other', (el) => fireEvent.blur(el));
+    expect(onEdit).toHaveBeenLastCalledWith(target, { title: 'other' });
+    onEdit.mockClear();
+    edit('dropped', (el) => fireEvent.keyDown(el, { key: 'Escape' }));
+    edit('   ', (el) => fireEvent.keyDown(el, { key: 'Enter' }));
+    edit(target.title, (el) => fireEvent.keyDown(el, { key: 'Enter' }));
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it('「+」beside the title adds a sub-issue under it, carrying the project', () => {
+    const onCreate = vi.fn();
+    render(<IssueTableView {...base} issues={[issue('a', { project_id: 'pr1' })]} onOpen={() => {}} onEdit={() => {}} onCreate={onCreate} />);
+    fireEvent.click(screen.getByLabelText('table.addSubIssue'));
+    expect(onCreate).toHaveBeenCalledWith({ parent_id: 'a', project_id: 'pr1' });
+  });
+
+  it('a group row folds on click anywhere in it, once', () => {
+    render(
+      <IssueTableView {...base} issues={[issue('a'), issue('b', { status: 'in_progress' })]} config={{ ...base.config, table_grouping: 'status' }} onOpen={() => {}} onEdit={() => {}} />,
+    );
+    const group = document.querySelector('[data-group="todo"]') as HTMLElement;
+    fireEvent.click(group.querySelector('td') as HTMLElement);
+    expect(rowOf('a')).toBeNull();
+    fireEvent.click(group.querySelector('button') as HTMLElement);
+    expect(rowOf('a')).not.toBeNull();
+  });
+
+  it('Shift+click on a checkbox selects the visible range from the last click, skipping folded groups', () => {
+    const onSelect = vi.fn();
+    const list = [issue('a'), issue('b'), issue('c'), issue('d')];
+    render(<IssueTableView {...base} issues={list} onOpen={() => {}} onEdit={() => {}} onSelect={onSelect} />);
+    const box = (id: string) => rowOf(id).querySelector('input[type="checkbox"]') as HTMLElement;
+    fireEvent.click(box('a'));
+    expect(onSelect).toHaveBeenLastCalledWith(['a'], true);
+    fireEvent.click(box('c'), { shiftKey: true });
+    expect(onSelect).toHaveBeenLastCalledWith(['a', 'b', 'c'], true);
+  });
+});
+
+describe('selectionRange', () => {
+  it('slices between anchor and target in either direction; unknown anchor or target gives null', () => {
+    const order = ['a', 'b', 'c', 'd'];
+    expect(selectionRange(order, 'b', 'd')).toEqual(['b', 'c', 'd']);
+    expect(selectionRange(order, 'd', 'b')).toEqual(['b', 'c', 'd']);
+    expect(selectionRange(order, 'b', 'b')).toEqual(['b']);
+    expect(selectionRange(order, null, 'b')).toBeNull();
+    expect(selectionRange(order, 'x', 'b')).toBeNull();
+    expect(selectionRange(order, 'a', 'x')).toBeNull();
+  });
+});
+
+describe('IssueListView group header', () => {
+  it('the group checkbox selects the whole group and shows a half state for a partial pick', () => {
+    const onSelect = vi.fn();
+    const { rerender, container } = render(
+      <IssueListView issues={[issue('a'), issue('b'), issue('c', { status: 'in_progress' })]} onOpen={() => {}} onSelect={onSelect} marks={{ selected: new Set() }} />,
+    );
+    const box = (status: string) => container.querySelector(`section[data-status="${status}"] header input[type="checkbox"]`) as HTMLInputElement;
+    fireEvent.click(box('todo'));
+    expect(onSelect).toHaveBeenLastCalledWith(['a', 'b'], true);
+    rerender(<IssueListView issues={[issue('a'), issue('b'), issue('c', { status: 'in_progress' })]} onOpen={() => {}} onSelect={onSelect} marks={{ selected: new Set(['a']) }} />);
+    expect(box('todo').indeterminate).toBe(true);
+    expect(box('todo').checked).toBe(false);
+    rerender(<IssueListView issues={[issue('a'), issue('b'), issue('c', { status: 'in_progress' })]} onOpen={() => {}} onSelect={onSelect} marks={{ selected: new Set(['a', 'b']) }} />);
+    expect(box('todo').checked).toBe(true);
+    fireEvent.click(box('todo'));
+    expect(onSelect).toHaveBeenLastCalledWith(['a', 'b'], false);
+  });
+
+  it('remembers which groups the user folded or opened under openKey', () => {
+    const list = [issue('a')];
+    const view = () => render(<IssueListView issues={list} onOpen={() => {}} openKey="k.list_open" />);
+    const first = view();
+    const toggles = () => [...document.querySelectorAll('section header button[aria-expanded]')].map((b) => b.getAttribute('aria-expanded'));
+    expect(toggles()).toEqual(['true', 'false', 'false']);
+    fireEvent.click(document.querySelectorAll('section header button[aria-expanded]')[0]);
+    fireEvent.click(document.querySelectorAll('section header button[aria-expanded]')[1]);
+    expect(toggles()).toEqual(['false', 'true', 'false']);
+    first.unmount();
+    view();
+    expect(toggles()).toEqual(['false', 'true', 'false']);
   });
 });
 

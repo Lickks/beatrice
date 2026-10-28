@@ -172,6 +172,8 @@
   "conflict": "Someone else edited this view — reopen it and try again",
   "table": {
     "toggleChildren": "Toggle sub-issues",
+    "rename": "Rename issue",
+    "addSubIssue": "Add sub-issue",
     "resize": "Resize the {{column}} column"
   },
   "working": {
@@ -180,6 +182,7 @@
   },
   "group": {
     "add": "New issue in “{{name}}”",
+    "selectAll": "Select all in “{{name}}”",
     "menu": "“{{name}}” column actions",
     "hide": "Hide column",
     "expand": "Expand “{{name}}” (no issues)",
