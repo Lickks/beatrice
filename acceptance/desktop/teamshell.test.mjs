@@ -2,7 +2,8 @@
 // D-259 导航收起、新建任务入口、分组折叠和账号栏；D-260 在团队空间之间切换时停在同类页面；
 // D-276 切模式回到各自上次的页面，记的任务被删了就回收件箱；D-287 切换按钮上的未读数，点有未读的空间进收件箱；
 // D-288 导航收起后顶栏的头像切换按钮；D-290 收起的分组标题标出当前页；D-465 切换器是侧栏抬头；
-// D-466 两种模式侧栏前几行逐行对齐；D-467 个人模式的 C / Ctrl+K 快捷键。
+// D-466 两种模式侧栏前几行逐行对齐；D-467 个人模式的 C / Ctrl+K 快捷键；
+// D-1360 ~ D-1363 置顶区折叠 / 取消置顶、新建任务草稿小圆点、没填标题的创建按钮提示。
 // 团队空间、成员、任务都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -469,4 +470,122 @@ test(acc.case('D-290', '收起「工作」分组时当前在「任务」页：�
     if ((await work.getAttribute('aria-expanded').catch(() => 'true')) === 'false') await press(work);
   }
   assert.equal((await work.innerText()).trim(), '工作', '展开后标题应恢复成「工作」');
+});
+
+async function until(pred, label, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await pred()) return;
+    await page.waitForTimeout(200);
+  }
+  assert.fail(label);
+}
+
+/** 登录的团队空间 + 进它的任务页，返回空间和接口调用器。 */
+async function spaceOnIssues() {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  await freshSolo();
+  await go(page, `#/team/${space.id}/issues`);
+  await teamNav().waitFor();
+  return { space, call: (method, path, body) => api(method, path, { token: me.token, body }) };
+}
+
+test(acc.case('D-1360', '团队空间置顶 6 个 acc- 项目 → 侧栏「置顶」只显示前 5 个，底下一行「再显示 1 项…」；点它 → 6 个都显示、变成「收起」；点「收起」→ 又只剩 5 个。每个项目行前面有图标'), async () => {
+  const { space, call } = await spaceOnIssues();
+  const base = accName('proj');
+  const titles = [];
+  for (let i = 1; i <= 6; i += 1) {
+    const project = await call('POST', `/team/v1/spaces/${space.id}/projects`, { title: `${base}-${i}` });
+    await call('POST', `/team/v1/spaces/${space.id}/pins`, { item_type: 'project', item_id: project.id });
+    titles.push(project.title);
+  }
+  await go(page, `#/team/${space.id}/projects`);
+  await go(page, `#/team/${space.id}/issues`);
+  const rows = () => teamNav().getByRole('link', { name: new RegExp(base) });
+  const more = teamNav().getByRole('button', { name: '再显示 1 项…', exact: true });
+  await seen(more, '置顶超过 5 个，侧栏没有「再显示 1 项…」');
+  assert.equal(await rows().count(), 5, '折叠时应只显示前 5 个置顶');
+  assert.equal(await rows().last().getByText(titles[4], { exact: true }).count(), 1, '折叠时显示的不是前 5 个');
+  assert.ok(await rows().first().locator('svg, img, span').count() > 1, '置顶行前面没有图标');
+
+  await press(more);
+  await until(async () => (await rows().count()) === 6, '点「再显示」后没有显示全部 6 个');
+  await press(teamNav().getByRole('button', { name: '收起', exact: true }));
+  await until(async () => (await rows().count()) === 5, '点「收起」后没有只剩 5 个');
+});
+
+test(acc.case('D-1361', '侧栏「置顶」里有一个 acc- 项目和一个 acc- 任务：鼠标移到项目行上 → 行尾出现 ✕「取消置顶」；点它 → 这行消失、页面没有跳进项目；服务端置顶只剩那个任务；任务那行前面是状态圈'), async () => {
+  const { space, call } = await spaceOnIssues();
+  const project = await call('POST', `/team/v1/spaces/${space.id}/projects`, { title: accName('proj') });
+  const issue = await call('POST', `/team/v1/spaces/${space.id}/issues`, { title: accName('issue'), status: 'in_progress' });
+  for (const [kind, item] of [['project', project], ['issue', issue]]) {
+    await call('POST', `/team/v1/spaces/${space.id}/pins`, { item_type: kind, item_id: item.id });
+  }
+  await go(page, `#/team/${space.id}/projects`);
+  await go(page, `#/team/${space.id}/issues`);
+  const projectRow = teamNav().getByRole('link', { name: project.title, exact: true });
+  await seen(projectRow, '侧栏置顶里没有项目');
+  await seen(teamNav().getByRole('link', { name: new RegExp(issue.title) }), '侧栏置顶里没有任务');
+  assert.ok(await teamNav().getByRole('link', { name: new RegExp(issue.title) }).locator('svg').count() >= 1, '任务置顶行前面没有状态圈');
+
+  await projectRow.hover();
+  const unpin = teamNav().getByRole('button', { name: '取消置顶', exact: true });
+  await seen(unpin, '悬停置顶行没有出现 ✕');
+  assert.ok(Number(await unpin.evaluate((el) => getComputedStyle(el).opacity)) > 0.9, '悬停时 ✕ 还是透明的');
+  await press(unpin);
+  await projectRow.waitFor({ state: 'detached' });
+  await until(async () => (await call('GET', `/team/v1/spaces/${space.id}/pins`)).map((p) => p.item_id).join() === issue.id, '服务端置顶没有只剩任务');
+  assert.ok((await page.evaluate(() => location.hash)).endsWith('/issues'), '点 ✕ 进了项目详情');
+});
+
+test(acc.case('D-1362', '侧栏「新建任务」：点开新建窗口写了标题再关掉 → 图标右上角亮一个小圆点；再打开，标题还在，点「创建任务」→ 小圆点灭了，服务端多了这条任务。没写任何字就关掉不亮点'), async () => {
+  const { space, call } = await spaceOnIssues();
+  const newButton = teamNav().getByRole('button', { name: '新建任务', exact: true });
+  const dot = newButton.locator('[data-draft-dot]');
+  const dialog = page.getByRole('dialog', { name: '新建任务' });
+  const title = accName('issue');
+
+  await press(newButton);
+  await seen(dialog, '点「新建任务」没有弹出窗口');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await dot.count(), 0, '什么都没写，「新建任务」不该亮点');
+
+  await press(newButton);
+  await dialog.getByPlaceholder('任务标题').fill(title);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  await seen(dot, '写了标题关掉窗口，「新建任务」没有亮小圆点');
+
+  await press(newButton);
+  await seen(dialog.getByPlaceholder('任务标题'), '再打开没有新建窗口');
+  assert.equal(await dialog.getByPlaceholder('任务标题').inputValue(), title, '草稿标题没有带回来');
+  await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+  await dot.waitFor({ state: 'detached' });
+  const found = async () => (await call('GET', `/team/v1/spaces/${space.id}/issues?q=${encodeURIComponent(title)}`)).issues;
+  await until(async () => (await found()).length === 1, '服务端没有建出这条任务');
+});
+
+test(acc.case('D-1363', '新建任务窗口没填标题：鼠标移到「创建任务」上 → 提示「请输入标题后再创建」；点它不会建任务，光标回到标题框；填了标题再移上去 → 没有这条提示'), async () => {
+  const { space, call } = await spaceOnIssues();
+  const dialog = page.getByRole('dialog', { name: '新建任务' });
+  await press(teamNav().getByRole('button', { name: '新建任务', exact: true }));
+  await seen(dialog, '点「新建任务」没有弹出窗口');
+  const submit = dialog.getByRole('button', { name: '创建任务', exact: true });
+  const hint = page.getByText('请输入标题后再创建', { exact: true });
+
+  await submit.hover();
+  await seen(hint.first(), '没填标题，悬停「创建任务」没有出现提示');
+  await submit.click({ force: true });
+  assert.equal(await dialog.getByPlaceholder('任务标题').evaluate((el) => el === document.activeElement), true, '点了没填标题的「创建任务」，光标没回到标题框');
+  assert.equal((await call('GET', `/team/v1/spaces/${space.id}/issues`)).issues.length, 0, '没填标题点创建，服务端建出了任务');
+
+  await dialog.getByPlaceholder('任务标题').fill(accName('issue'));
+  await page.mouse.move(0, 0);
+  await submit.hover();
+  await page.waitForTimeout(800);
+  assert.equal(await hint.count(), 0, '填了标题还在提示「请输入标题后再创建」');
+  await page.keyboard.press('Escape');
 });

@@ -10,6 +10,7 @@
 // D-752 回复后输入框里的下一句预测灰字（Tab 填入、不自动发送）；D-753 对话列表顶部的常用员工（点头像开新对话、「+」添加、右键移出）。
 // D-1320 排队消息的「引导」；D-1321 每个对话各存一份输入框草稿；D-1322 点标题就地改名、第二行「员工名 · 简介」；
 // D-1323 滚到顶自动补更早的消息；D-1324 对话列表行内「停止」和行内二次确认。
+// D-1364 侧栏「对话」行的未读数。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -825,4 +826,19 @@ test(acc.case('D-1324', '对话：列表里在跑的对话行内「停止」，�
   await stop.click();
   await row.getByRole('button', { name: '停止运行', exact: true }).click();
   await until(async () => (await status()) === 'cancelled', '点「停止运行」后服务端这一轮没有取消');
+});
+
+test(acc.case('D-1364', '经接口让 acc- 数字员工在一个对话里回复一条，我停在任务页 → 侧栏「对话」行尾有未读数 1；点「对话」行进这个对话 → 未读数消失，服务端这个对话未读数是 0'), weekly, async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const chat = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id } });
+  await api('POST', `/team/v1/chats/${chat.id}/messages`, { body: { content: 'acc：请只回复 OK' } });
+  await until(async () => (await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`)).messages.some((m) => m.role === 'assistant'), '数字员工没有回复', 240_000);
+  await go(page, `#/team/${space.id}/issues`);
+  const nav = page.getByRole('complementary', { name: '团队导航', exact: true });
+  const chatLink = nav.getByRole('link', { name: /^对话/ });
+  await until(async () => (await chatLink.innerText()).replace(/\s+/g, '') === '对话1', '侧栏「对话」行没有未读数 1');
+  await press(chatLink);
+  await page.locator(`[data-chat-id="${chat.id}"]`).waitFor();
+  await until(async () => (await chatLink.innerText()).replace(/\s+/g, '') === '对话', '进了对话，侧栏「对话」行的未读数没有消失');
+  await until(async () => (await api('GET', `/team/v1/spaces/${space.id}/chats/unread-count`)).count === 0, '服务端未读数没有归零');
 });

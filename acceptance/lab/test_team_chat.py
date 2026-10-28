@@ -1,4 +1,4 @@
-"""Team · 对话：W-58 ~ W-60、W-401、W-402、W-601、W-720。只经控制面 /team/v1 对外接口；W-60、W-401 等数字员工在节点上真跑完（[双]）。"""
+"""Team · 对话：W-58 ~ W-60、W-401、W-402、W-601、W-720、W-731。只经控制面 /team/v1 对外接口；W-60、W-401 等数字员工在节点上真跑完（[双]）。"""
 
 from __future__ import annotations
 
@@ -292,3 +292,25 @@ def test_steer_queued_message_to_the_front_and_stop_current_turn(cp: Cp, me: Nod
 
 def order_ids(node: Node, chat_id: str) -> list[str]:
     return [q["run_id"] for q in must(team("GET", f"/chats/{chat_id}/pending", node), "读排队")["queued"]]
+
+
+@pytest.mark.case("W-731")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_sidebar_unread_count_follows_replies_reads_and_archive(cp: Cp, me: Node, engine: str) -> None:
+    def unread(sid: str) -> dict[str, Any]:
+        return must(team("GET", f"/spaces/{sid}/chats/unread-count", me), "读对话未读数")
+
+    with team_space(cp, me, engine) as (sid, emp):
+        assert unread(sid) == {"count": 0, "by_chat": {}}
+        first, second = new_chat(me, sid, emp)["id"], new_chat(me, sid, emp)["id"]
+        send(me, first, "只回复 OK。")
+        wait_reply(me, first, 1)
+        send(me, second, "只回复 OK。")
+        wait_reply(me, second, 1)
+        assert unread(sid) == {"count": 2, "by_chat": {first: 1, second: 1}}
+        must(team("POST", f"/chats/{first}/read", me), "标已读")
+        assert unread(sid) == {"count": 1, "by_chat": {second: 1}}
+        must(team("PATCH", f"/chats/{second}/archive", me, {"archived": True}), "归档")
+        assert unread(sid) == {"count": 0, "by_chat": {}}

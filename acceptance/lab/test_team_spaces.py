@@ -1,4 +1,4 @@
-"""Team · 团队空间与成员：W-01 ~ W-04。只经控制面 /team/v1 对外接口。"""
+"""Team · 团队空间与成员：W-01 ~ W-04、W-730。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 
@@ -110,3 +110,24 @@ def test_member_gets_realtime_events(me: Node, tmp_account) -> None:
         removed = [e for e in events(other) if e["type"] == "member:removed"]
         assert removed and removed[-1]["payload"] == {"space_id": sid, "user_id": acct.user_id}
         assert team("GET", f"/spaces/{sid}", other).status == 404
+
+
+@pytest.mark.case("W-730")
+def test_pin_list_carries_status_and_icon_for_the_sidebar(me: Node) -> None:
+    with new_space(me) as space:
+        sid = space["id"]
+        issue = team("POST", f"/spaces/{sid}/issues", me, {"title": acc_name("issue"), "status": "in_progress"})
+        assert issue.ok, issue.body
+        project = team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj"), "icon": "🚀"})
+        assert project.ok, project.body
+        for kind, item in (("issue", issue.result), ("project", project.result)):
+            assert team("POST", f"/spaces/{sid}/pins", me, {"item_type": kind, "item_id": item["id"]}).ok
+        pins = {p["item_type"]: p for p in team("GET", f"/spaces/{sid}/pins", me).result}
+        # 侧栏据此画任务的状态圈、项目的图标
+        assert pins["issue"]["status"] == "in_progress" and pins["issue"]["status_category"] == "started"
+        assert pins["issue"]["status_color"]
+        assert pins["project"]["icon"] == "🚀"
+        # 任务改了状态，置顶列表跟着变
+        assert team("PATCH", f"/issues/{issue.result['id']}", me, {"status": "done"}).ok
+        done = {p["item_type"]: p for p in team("GET", f"/spaces/{sid}/pins", me).result}["issue"]
+        assert (done["status"], done["status_category"]) == ("done", "done")
