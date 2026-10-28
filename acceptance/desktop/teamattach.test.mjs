@@ -1,5 +1,5 @@
 // Team · 附件与 HTML 渲染（桌面）：D-660 ```html 代码块就地渲染（沙箱、脚本能跑、切源码）；D-661 评论框粘贴截图进草稿、刷新不丢、随评论发出；
-// D-662 文件拖到评论框 / 任务描述上上传；D-663 新建任务弹窗拖进来、描述里粘贴的文件随任务提交；D-664 附件应用内预览（文本、HTML、图片、PDF、
+// D-662 文件拖到评论框 / 任务描述上上传（描述里图片就地显示、其余是文件卡片）；D-663 新建任务弹窗拖进来、描述里粘贴的文件随任务提交；D-664 附件应用内预览（文本、HTML、图片、PDF、
 // 不支持的类型）和交付物点开也是预览；D-665 对话输入框粘贴超过 4000 字变成 pasted-text.txt 附件。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
 // 团队空间、任务、评论、附件、数字员工经控制面对外接口准备，收尾删空间（和数字员工的 AI 账号）。
@@ -182,7 +182,7 @@ test(acc.case('D-661', '评论框粘贴截图：传完进草稿，刷新后还�
   await card('acc-shot.png').waitFor();
 });
 
-test(acc.case('D-662', '拖文件：拖到评论框上出虚线框、放下进草稿；拖到任务描述上直接挂成任务附件'), async () => {
+test(acc.case('D-662', '拖文件：拖到评论框上出虚线框、放下进草稿；拖到任务描述里，文件卡片就地出现在正文、同时挂成任务附件'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, { description: 'acc 描述' });
   await openIssue(space, issue);
@@ -193,11 +193,11 @@ test(acc.case('D-662', '拖文件：拖到评论框上出虚线框、放下进�
   await composer().locator('[data-file-drop-overlay]').waitFor({ state: 'detached' });
   await draftChip('acc-drop.txt').waitFor();
 
-  const desc = page.getByRole('button', { name: '编辑描述', exact: true });
+  const desc = page.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
   await dispatchFiles(desc, 'drop', [txt('acc-desc.txt')]);
-  await card('acc-desc.txt').waitFor();
+  await desc.locator('[data-file-card]').filter({ hasText: 'acc-desc.txt' }).waitFor();
   await until(async () => (await getIssue(issue)).attachments.some((a) => a.filename === 'acc-desc.txt'), '服务端任务上没有拖进来的附件');
-  assert.equal(await page.getByRole('textbox', { name: '描述', exact: true }).count(), 0, '拖文件把描述切进了编辑');
+  await until(async () => /\[acc-desc\.txt\]\(attachment:\/\/[^)]+\)/.test((await getIssue(issue)).description), '描述里没有这个文件的链接');
 });
 
 test(acc.case('D-663', '新建任务：拖进弹窗、在描述里粘贴的文件都进待提交附件，创建后任务带着它们'), async () => {

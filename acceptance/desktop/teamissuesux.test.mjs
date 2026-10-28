@@ -400,7 +400,7 @@ test(acc.case('D-291', '新建任务的描述所见即所得：列表、段落�
     '存下来的描述 Markdown 不对',
   );
   await go(page, `#/team/${space.id}/issues/${created.id}`);
-  const description = page.getByRole('button', { name: '编辑描述', exact: true });
+  const description = page.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
   await description.locator('pre').waitFor();
   assert.deepEqual(await descriptionShape(description), expected, '详情页描述的结构和弹窗里不一样');
 });

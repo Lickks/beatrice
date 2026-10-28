@@ -1,4 +1,4 @@
-// Team · 任务详情的描述块（桌面）：D-630 描述附件（显示、加、编辑中也能加、删）；D-631 评论附件删除；D-632 任务本身的表情；
+// Team · 任务详情的描述块（桌面）：D-630 描述附件（显示、加、描述里有光标时也能加、删）；D-631 评论附件删除；D-632 任务本身的表情；
 // D-633 描述停笔自动保存、离开页面前补存；D-634 描述冲突对比、保留我的版本；D-635 标题冲突对比、使用最新版本。
 // 团队空间、任务、评论、附件经控制面对外接口准备，收尾删掉团队空间。
 import assert from 'node:assert/strict';
@@ -61,17 +61,16 @@ async function openIssue(space, issue) {
   await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
 }
 
-const descButton = () => page.getByRole('button', { name: '编辑描述', exact: true });
-const descEditor = () => page.getByRole('textbox', { name: '描述', exact: true });
+const descEditor = () => page.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
 const bar = () => page.locator('[data-issue-reactions]');
 const card = (name) => page.locator('[data-attachment-id]').filter({ hasText: name });
 const addFile = (name) => bar().locator('input[type="file"]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(name) });
 const confirmDelete = () => press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
 
-/** 点描述进编辑，光标放到末尾 */
+/** 描述是常驻编辑器：点进去，光标放到末尾 */
 async function editDescription() {
-  await press(descButton());
   await descEditor().waitFor();
+  await descEditor().click();
   await page.keyboard.press('Control+End');
 }
 
@@ -107,7 +106,7 @@ test(acc.case('D-630', '描述附件：建任务时带的附件显示在描述�
   await editDescription();
   await addFile('acc-c.txt');
   await card('acc-c.txt').waitFor();
-  assert.ok(await descEditor().isVisible(), '加附件把正在编辑的描述关掉了');
+  assert.ok(await descEditor().isVisible(), '加附件把描述编辑器弄没了');
   const names = async () => (await getIssue(issue)).attachments.map((a) => a.filename).sort();
   assert.deepEqual(await names(), ['acc-a.txt', 'acc-b.txt', 'acc-c.txt'], '服务端描述附件不对');
 
@@ -155,7 +154,7 @@ test(acc.case('D-633', '描述停笔 1.5 秒自动保存，不点保存；改完
   await editDescription();
   await page.keyboard.type(' 停笔');
   await until(async () => (await getIssue(issue)).description.includes('停笔'), '停笔后没有自动保存', 6_000);
-  assert.ok(await descEditor().isVisible(), '自动保存后编辑器收起了');
+  assert.ok(await descEditor().isVisible(), '自动保存后描述编辑器没了');
 
   await page.keyboard.type(' 离开前');
   await go(page, `#/team/${space.id}/issues`);
