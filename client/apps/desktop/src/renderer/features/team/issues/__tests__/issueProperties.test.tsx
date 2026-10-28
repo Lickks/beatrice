@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
+  initReactI18next: { type: '3rdParty', init: () => {} },
+}));
+vi.mock('../catalog', async (orig) => ({
+  ...((await orig()) as object),
+  useIssueCatalog: () => ({
+    spaceId: 's1',
+    statuses: [],
+    labels: [],
+    properties: [
+      { id: 'p1', space_id: 's1', name: 'Note', type: 'text', description: '', config: {}, position: 1, archived_at: null },
+    ],
+    members: [],
+    employees: [],
+    squads: [],
+    projects: [],
+    loaded: true,
+    me: null,
+    refresh: () => {},
+    status: () => undefined,
+    actorName: () => '',
+  }),
+}));
+// 这些行不是本测试关心的，换成占位
+vi.mock('../../workflows/IssueFlowCard', () => ({ IssueFlowCard: () => null }));
+vi.mock('../../goals/GoalBits', () => ({ GoalPicker: () => <button>goal-picker</button> }));
+vi.mock('../detail/BlockedOn', () => ({ BlockedOnField: () => null }));
+vi.mock('../detail/DuplicatesSection', () => ({ MarkDuplicateDialog: () => null }));
+vi.mock('../detail/ExecutionLog', () => ({ LatestRunChip: () => null }));
+vi.mock('../pickers', async (orig) => ({
+  ...((await orig()) as object),
+  StatusPicker: () => <button>status-picker</button>,
+  AssigneePicker: () => <button>assignee-picker</button>,
+  ProjectPicker: () => <button>project-picker</button>,
+}));
+
+import { IssueProperties } from '../detail/IssueProperties';
+import type { TeamIssue } from '../types';
+
+afterEach(cleanup);
+
+const issue = (over: Partial<TeamIssue> = {}): TeamIssue =>
+  ({
+    id: 'i1',
+    space_id: 's1',
+    identifier: 'ACM-1',
+    status: 'todo',
+    priority: 'none',
+    assignee_type: null,
+    assignee_id: null,
+    project_id: null,
+    parent_id: null,
+    stage: null,
+    start_date: null,
+    due_date: null,
+    labels: [],
+    properties: {},
+    goal: null,
+    ...over,
+  }) as unknown as TeamIssue;
+
+function mount(i: TeamIssue, onChange = vi.fn()) {
+  const view = (x: TeamIssue) => (
+    <MemoryRouter>
+      <IssueProperties issue={x} parent={null} onChange={onChange} />
+    </MemoryRouter>
+  );
+  const r = render(view(i));
+  return { ...r, update: (x: TeamIssue) => r.rerender(view(x)) };
+}
+
+const menuNames = () => screen.getAllByRole('menuitem').map((m) => m.textContent);
+async function openAddField() {
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'detail.addField' }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  await screen.findAllByRole('menuitem');
+}
+
+describe('IssueProperties progressive disclosure', () => {
+  it('an empty issue shows only the core rows; everything optional is under 添加字段', async () => {
+    mount(issue());
+    expect(screen.getByText('field.status')).toBeTruthy();
+    expect(screen.getByText('field.assignee')).toBeTruthy();
+    expect(screen.getByText('field.project')).toBeTruthy();
+    expect(screen.getByText('field.goal')).toBeTruthy();
+    for (const k of ['priority', 'startDate', 'dueDate', 'labels']) {
+      expect(screen.queryByText(`field.${k}`)).toBeNull();
+    }
+    expect(screen.queryByText('Note')).toBeNull();
+    await openAddField();
+    // 没有父任务就没有「阶段」
+    expect(menuNames()).toEqual(['field.priority', 'field.startDate', 'field.dueDate', 'field.labels', 'Note']);
+  });
+
+  it('fields that already have a value are shown and are not offered again; a sub-issue can add 阶段', async () => {
+    mount(issue({ due_date: '2026-11-01', priority: 'high', parent_id: 'p0' }));
+    expect(screen.getByText('field.dueDate')).toBeTruthy();
+    expect(screen.getByText('field.priority')).toBeTruthy();
+    await openAddField();
+    expect(menuNames()).toEqual(['field.stage', 'field.startDate', 'field.labels', 'Note']);
+  });
+
+  it('picking a field adds its row and opens its editor right away', async () => {
+    const showPicker = vi.fn();
+    HTMLInputElement.prototype.showPicker = showPicker;
+    mount(issue());
+    await openAddField();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'field.dueDate' }));
+    await waitFor(() => expect(screen.getByText('field.dueDate')).toBeTruthy());
+    // 日历已经弹出来了（不用再点一次）
+    await waitFor(() => expect(showPicker).toHaveBeenCalledTimes(1));
+  });
+
+  it('a row stays after its value is cleared, and goes away when another issue is opened', () => {
+    const { update } = mount(issue({ due_date: '2026-11-01' }));
+    expect(screen.getByText('field.dueDate')).toBeTruthy();
+    update(issue({ due_date: null }));
+    expect(screen.getByText('field.dueDate')).toBeTruthy();
+    update(issue({ id: 'i2', due_date: null }));
+    expect(screen.queryByText('field.dueDate')).toBeNull();
+  });
+
+  it('a value set elsewhere (e.g. by the agent) makes its row appear', () => {
+    const { update } = mount(issue());
+    expect(screen.queryByText('Note')).toBeNull();
+    update(issue({ properties: { p1: 'hello' } }));
+    expect(screen.getByText('Note')).toBeTruthy();
+  });
+
+  it('the 属性 header folds and unfolds the rows', () => {
+    mount(issue());
+    const head = screen.getByRole('button', { name: 'detail.properties' });
+    fireEvent.click(head);
+    expect(screen.queryByText('field.status')).toBeNull();
+    expect(head.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(head);
+    expect(screen.getByText('field.status')).toBeTruthy();
+  });
+});

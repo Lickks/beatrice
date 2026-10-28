@@ -196,6 +196,7 @@
   },
   "detail": {
     "properties": "Properties",
+    "addField": "プロパティを追加",
     "subIssues": "Sub-issues",
     "progress": "{{closed}}/{{total}} done",
     "addSubIssue": "Add sub-issue",

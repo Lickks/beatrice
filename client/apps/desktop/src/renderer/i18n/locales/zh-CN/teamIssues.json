@@ -196,6 +196,7 @@
   },
   "detail": {
     "properties": "属性",
+    "addField": "添加字段",
     "subIssues": "子任务",
     "progress": "已完成 {{closed}}/{{total}}",
     "addSubIssue": "新建子任务",

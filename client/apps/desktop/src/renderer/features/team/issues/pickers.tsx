@@ -2,7 +2,20 @@
  * 任务属性的选择器：状态、优先级、负责人、标签（可新建）、项目、日期、阶段、自定义属性。
  * 都是「按钮 + 弹出列表」，值由调用方持有；字典从 useIssueCatalog() 取。
  */
-import { CalendarDays, CalendarPlus, Check, CircleUser, Copy, CornerDownRight, ExternalLink, FolderKanban, Plus, Tag, Users, X } from 'lucide-react';
+import {
+  CalendarDays,
+  CalendarPlus,
+  Check,
+  CircleUser,
+  Copy,
+  CornerDownRight,
+  ExternalLink,
+  FolderKanban,
+  Plus,
+  Tag,
+  Users,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -10,17 +23,35 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
+import { matchesPinyin } from '../employees/activity';
 import { AVATAR_ICONS, avatarFallback } from '../employees/EmployeeAvatar';
 import { MemberHoverCard, MemberLink } from '../members/MemberBits';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { useIssueCatalog } from './catalog';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
-import type { ActorType, IssuePriority, TeamEmployeeLite, TeamLabel, TeamProperty, TeamSquadLite, TeamStatus } from './types';
+import type {
+  ActorType,
+  IssuePriority,
+  TeamEmployeeLite,
+  TeamLabel,
+  TeamProperty,
+  TeamSquadLite,
+  TeamStatus,
+} from './types';
 
 export const PRIORITIES: IssuePriority[] = ['urgent', 'high', 'medium', 'low', 'none'];
 /** 新建标签时轮流取的颜色（存进标签数据，不是界面样式） */
-export const LABEL_COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#8b5cf6', '#ec4899', '#14b8a6', '#6b7280'];
+export const LABEL_COLORS = [
+  '#ef4444',
+  '#f59e0b',
+  '#22c55e',
+  '#3b82f6',
+  '#8b5cf6',
+  '#ec4899',
+  '#14b8a6',
+  '#6b7280',
+];
 
 // ---------------------------------------------------------------------------
 // 通用弹出列表
@@ -35,7 +66,16 @@ export interface PickerOption {
   hint?: string;
   /** 右侧的附加说明（如状态菜单里「交给谁」） */
   trailing?: ReactNode;
+  /** 「无负责人」「无项目」这种清空值的行：搜索后回车不默认选它，免得没搜到时把字段清掉（方向键仍能走到） */
+  empty?: boolean;
 }
+
+/** 输入法正在组词时，回车和方向键归输入法（照 Multica isImeComposing） */
+const composing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
+
+/** 名字包含，或拼音（全拼、首字母、混拼）匹配，所以输入 zs / zhangsan 能找到「张三」 */
+const matches = (label: string, q: string) =>
+  label.toLowerCase().includes(q) || matchesPinyin(label, q);
 
 export function OptionsPicker({
   trigger,
@@ -85,11 +125,44 @@ export function OptionsPicker({
   const [query, setQuery] = useState('');
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
+    return q ? options.filter((o) => matches(o.label, q)) : options;
   }, [options, query]);
+  // 键盘高亮：下标对着「可选的行」（disabled 的跳过），-1 = 没有高亮
+  const live = shown.filter((o) => !o.disabled);
+  const [hi, setHi] = useState(-1);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    listRef.current?.querySelector('[data-highlighted]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [hi]);
   const close = () => {
     setOpen(false);
     setQuery('');
+    setHi(-1);
+  };
+  const choose = (o: PickerOption) => {
+    onSelect(o.value);
+    if (!multiple) close();
+  };
+  // 照 Multica PropertyPicker：↑↓ 循环移动高亮，回车选高亮项；没高亮但只剩一项时回车直接选它
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (composing(e) || live.length === 0) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHi((cur) =>
+        e.key === 'ArrowDown'
+          ? cur < live.length - 1
+            ? cur + 1
+            : 0
+          : cur > 0
+            ? cur - 1
+            : live.length - 1,
+      );
+    } else if (e.key === 'Enter') {
+      const pick = hi >= 0 ? live[hi] : live.length === 1 && !live[0].empty ? live[0] : undefined;
+      if (!pick) return;
+      e.preventDefault();
+      choose(pick);
+    }
   };
   let lastGroup: string | undefined;
   return (
@@ -97,7 +170,14 @@ export function OptionsPicker({
       <PopoverTrigger asChild aria-label={ariaLabel}>
         {trigger}
       </PopoverTrigger>
-      <PopoverContent align={align} side={side} collisionPadding={8} className={cn('z-[10001] p-1', width)} onClick={(e) => e.stopPropagation()}>
+      <PopoverContent
+        align={align}
+        side={side}
+        collisionPadding={8}
+        className={cn('z-[10001] p-1', width)}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={onKeyDown}
+      >
         {searchable && (
           <input
             autoFocus
@@ -107,18 +187,32 @@ export function OptionsPicker({
             onChange={(e) => {
               setQuery(e.target.value);
               onSearchChange?.(e.target.value);
+              // 打字后高亮第一个真正命中的行（清空值那行不算）
+              const q = e.target.value.trim().toLowerCase();
+              const next = (q ? options.filter((o) => matches(o.label, q)) : options).filter(
+                (o) => !o.disabled,
+              );
+              setHi(q ? next.findIndex((o) => !o.empty) : -1);
             }}
           />
         )}
-        <div role="listbox" aria-label={ariaLabel} className="max-h-[min(24rem,60vh,calc(var(--radix-popover-content-available-height,100vh)-3rem))] overflow-auto">
+        <div
+          ref={listRef}
+          role="listbox"
+          aria-label={ariaLabel}
+          className="max-h-[min(24rem,60vh,calc(var(--radix-popover-content-available-height,100vh)-3rem))] overflow-auto"
+        >
           {shown.map((o) => {
             const header = o.group && o.group !== lastGroup ? o.group : null;
             lastGroup = o.group;
             const isOn = selected.includes(o.value);
+            const lit = !o.disabled && live[hi] === o;
             return (
               <div key={`${o.group ?? ''}:${o.value}`}>
                 {header && (
-                  <div className="px-2 pb-0.5 pt-1.5 text-xs text-[var(--text-tertiary)]">{header}</div>
+                  <div className="px-2 pb-0.5 pt-1.5 text-xs text-[var(--text-tertiary)]">
+                    {header}
+                  </div>
                 )}
                 <button
                   type="button"
@@ -126,14 +220,16 @@ export function OptionsPicker({
                   aria-selected={isOn}
                   disabled={o.disabled}
                   title={o.hint}
+                  data-highlighted={lit ? '' : undefined}
                   className={cn(
                     'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm',
-                    o.disabled ? 'cursor-not-allowed opacity-50' : 'hover:bg-[var(--surface-hover)]',
+                    o.disabled
+                      ? 'cursor-not-allowed opacity-50'
+                      : 'hover:bg-[var(--surface-hover)]',
+                    lit && 'bg-[var(--surface-hover)]',
                   )}
-                  onClick={() => {
-                    onSelect(o.value);
-                    if (!multiple) close();
-                  }}
+                  onMouseEnter={() => !o.disabled && setHi(live.indexOf(o))}
+                  onClick={() => choose(o)}
                 >
                   {o.icon}
                   <span className="min-w-0 flex-1 truncate">{o.label}</span>
@@ -147,7 +243,9 @@ export function OptionsPicker({
             );
           })}
           {shown.length === 0 && (
-            <div className="px-2 py-1.5 text-sm text-[var(--text-tertiary)]">{t('picker.empty')}</div>
+            <div className="px-2 py-1.5 text-sm text-[var(--text-tertiary)]">
+              {t('picker.empty')}
+            </div>
           )}
         </div>
         {footer?.(query, close)}
@@ -230,11 +328,17 @@ export function ActorAvatar({
     type === 'employee'
       ? catalog.employees.find((e) => (id ? e.id === id : e.name === name))?.avatar || ''
       : human
-        ? catalog.members?.find((m) => (id ? m.user_id === id : (m.display_name || m.username) === name))?.avatar || ''
+        ? catalog.members?.find((m) =>
+            id ? m.user_id === id : (m.display_name || m.username) === name,
+          )?.avatar || ''
         : '';
   // 数字员工没设头像时和员工页同一个兜底（按名字取图标和底色），同一个员工到处长得一样
   const fallback = type === 'employee' && !avatar ? avatarFallback(name) : null;
-  const Icon = fallback ? AVATAR_ICONS[fallback.icon] : avatar.startsWith('icon:') ? AVATAR_ICONS[avatar.slice(5)] : undefined;
+  const Icon = fallback
+    ? AVATAR_ICONS[fallback.icon]
+    : avatar.startsWith('icon:')
+      ? AVATAR_ICONS[avatar.slice(5)]
+      : undefined;
   const face = (
     <span
       className={cn(
@@ -245,7 +349,14 @@ export function ActorAvatar({
       )}
       aria-hidden
       data-avatar={type || 'member'}
-      style={fallback ? { background: `hsl(${fallback.hue} 70% 55% / 0.18)`, color: `hsl(${fallback.hue} 55% 48%)` } : undefined}
+      style={
+        fallback
+          ? {
+              background: `hsl(${fallback.hue} 70% 55% / 0.18)`,
+              color: `hsl(${fallback.hue} 55% 48%)`,
+            }
+          : undefined
+      }
     >
       {type === 'squad' ? (
         <Users className="h-[62%] w-[62%]" />
@@ -312,7 +423,10 @@ export function StatusPicker({
   const hint = (key: string) => {
     const who = key === value ? '' : flow.handlerLabel(key);
     return who ? (
-      <span className="flex max-w-24 shrink-0 items-center gap-0.5 truncate text-xs text-[var(--text-tertiary)]" title={who}>
+      <span
+        className="flex max-w-24 shrink-0 items-center gap-0.5 truncate text-xs text-[var(--text-tertiary)]"
+        title={who}
+      >
         <CornerDownRight className="h-3 w-3 shrink-0" />
         <span className="truncate">{who}</span>
       </span>
@@ -348,7 +462,9 @@ export function StatusPicker({
           onChange(key);
         }}
         trigger={
-          trigger ?? <PropertyButton icon={<StatusIcon status={current} />} label={label(current, value)} />
+          trigger ?? (
+            <PropertyButton icon={<StatusIcon status={current} />} label={label(current, value)} />
+          )
         }
         footer={
           onMarkDuplicate &&
@@ -401,10 +517,18 @@ export function PriorityPicker({
       defaultOpen={defaultOpen}
       ariaLabel={t('field.priority')}
       searchable={false}
-      options={PRIORITIES.map((p) => ({ value: p, label: t(`priority.${p}`), icon: <PriorityIcon priority={p} /> }))}
+      options={PRIORITIES.map((p) => ({
+        value: p,
+        label: t(`priority.${p}`),
+        icon: <PriorityIcon priority={p} />,
+      }))}
       selected={[value]}
       onSelect={(v) => onChange(v as IssuePriority)}
-      trigger={trigger ?? <PropertyButton icon={<PriorityIcon priority={value} />} label={t(`priority.${value}`)} />}
+      trigger={
+        trigger ?? (
+          <PropertyButton icon={<PriorityIcon priority={value} />} label={t(`priority.${value}`)} />
+        )
+      }
     />
   );
 }
@@ -446,14 +570,30 @@ export function AssigneePicker({
   const catalog = useIssueCatalog();
   // 照 Multica：成员、数字员工、小队各组内按我派活给它的次数排，常用的在前（次数相同保持原顺序）
   const byUse = <T,>(rows: T[], key: (row: T) => string) =>
-    [...rows].sort((a, b) => (catalog.frequency?.get(key(b)) ?? 0) - (catalog.frequency?.get(key(a)) ?? 0));
+    [...rows].sort(
+      (a, b) => (catalog.frequency?.get(key(b)) ?? 0) - (catalog.frequency?.get(key(a)) ?? 0),
+    );
   const options: PickerOption[] = [];
-  if (allowNone) options.push({ value: 'none', label: t('assignee.none'), icon: <CircleUser className="h-4 w-4" /> });
+  if (allowNone)
+    options.push({
+      value: 'none',
+      label: t('assignee.none'),
+      icon: <CircleUser className="h-4 w-4" />,
+      empty: true,
+    });
   for (const m of byUse(catalog.members, (x) => `member:${x.user_id}`)) {
     const name = m.display_name || m.username;
-    options.push({ value: `member:${m.user_id}`, label: name, group: t('assignee.members'), icon: <ActorAvatar name={name} id={m.user_id} /> });
+    options.push({
+      value: `member:${m.user_id}`,
+      label: name,
+      group: t('assignee.members'),
+      icon: <ActorAvatar name={name} id={m.user_id} />,
+    });
   }
-  for (const e of byUse(catalog.employees.filter((x) => !x.archived_at), (x) => `employee:${x.id}`)) {
+  for (const e of byUse(
+    catalog.employees.filter((x) => !x.archived_at),
+    (x) => `employee:${x.id}`,
+  )) {
     options.push({
       value: `employee:${e.id}`,
       label: e.name,
@@ -491,7 +631,13 @@ export function AssigneePicker({
       trigger={
         trigger ?? (
           <PropertyButton
-            icon={type ? <ActorAvatar name={name} type={type} id={id} /> : <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" />}
+            icon={
+              type ? (
+                <ActorAvatar name={name} type={type} id={id} />
+              ) : (
+                <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" />
+              )
+            }
             label={name}
             placeholder={t('assignee.none')}
           />
@@ -506,7 +652,13 @@ export function AssigneePicker({
 // ---------------------------------------------------------------------------
 
 export function LabelDot({ color }: { color: string }) {
-  return <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />;
+  return (
+    <span
+      className="inline-block h-2 w-2 shrink-0 rounded-full"
+      style={{ backgroundColor: color }}
+      aria-hidden
+    />
+  );
 }
 
 /** 标签 chip；给了 `max` 就单行显示前 max 个，其余收成「+N」（悬停看全部） */
@@ -515,7 +667,10 @@ export function LabelChips({ labels, max }: { labels: TeamLabel[]; max?: number 
   const rest = labels.length - shown.length;
   return (
     <span
-      className={cn('flex min-w-0 items-center gap-1', max === undefined ? 'flex-wrap' : 'flex-nowrap overflow-hidden')}
+      className={cn(
+        'flex min-w-0 items-center gap-1',
+        max === undefined ? 'flex-wrap' : 'flex-nowrap overflow-hidden',
+      )}
       title={rest > 0 ? labels.map((l) => l.name).join('、') : undefined}
     >
       {shown.map((l) => (
@@ -550,27 +705,36 @@ export function LabelPicker({
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const chosen = catalog.labels.filter((l) => value.includes(l.id));
-  const toggle = (id: string) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
+  const toggle = (id: string) =>
+    onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
   return (
     <OptionsPicker
       multiple
       defaultOpen={defaultOpen}
       ariaLabel={t('field.labels')}
-      options={catalog.labels.map((l) => ({ value: l.id, label: l.name, icon: <LabelDot color={l.color} /> }))}
+      options={catalog.labels.map((l) => ({
+        value: l.id,
+        label: l.name,
+        icon: <LabelDot color={l.color} />,
+      }))}
       selected={value}
       onSelect={toggle}
       footer={(query) => {
         const name = query.trim();
-        if (!name || catalog.labels.some((l) => l.name.toLowerCase() === name.toLowerCase())) return null;
+        if (!name || catalog.labels.some((l) => l.name.toLowerCase() === name.toLowerCase()))
+          return null;
         return (
           <button
             type="button"
             className="mt-1 flex w-full items-center gap-2 rounded-md border-t border-[var(--border-default)] px-2 py-1.5 text-left text-sm hover:bg-[var(--surface-hover)]"
             onClick={async () => {
-              const label = await teamApi.post<TeamLabel>(`/team/v1/spaces/${catalog.spaceId}/labels`, {
-                name,
-                color: LABEL_COLORS[catalog.labels.length % LABEL_COLORS.length],
-              });
+              const label = await teamApi.post<TeamLabel>(
+                `/team/v1/spaces/${catalog.spaceId}/labels`,
+                {
+                  name,
+                  color: LABEL_COLORS[catalog.labels.length % LABEL_COLORS.length],
+                },
+              );
               catalog.refresh();
               onChange([...value, label.id]);
             }}
@@ -583,7 +747,11 @@ export function LabelPicker({
       trigger={
         trigger ?? (
           <PropertyButton
-            icon={chosen.length ? undefined : <Tag className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />}
+            icon={
+              chosen.length ? undefined : (
+                <Tag className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
+              )
+            }
             label={chosen.length ? <LabelChips labels={chosen} /> : undefined}
             placeholder={t('label.none')}
           />
@@ -617,12 +785,20 @@ export function ProjectPicker({
       defaultOpen={defaultOpen}
       ariaLabel={t('field.project')}
       options={[
-        { value: 'none', label: t('project.none'), icon },
-        ...catalog.projects.map((p) => ({ value: p.id, label: p.title, icon: p.icon ? <span>{p.icon}</span> : icon })),
+        { value: 'none', label: t('project.none'), icon, empty: true },
+        ...catalog.projects.map((p) => ({
+          value: p.id,
+          label: p.title,
+          icon: p.icon ? <span>{p.icon}</span> : icon,
+        })),
       ]}
       selected={[value ?? 'none']}
       onSelect={(v) => onChange(v === 'none' ? null : v)}
-      trigger={trigger ?? <PropertyButton icon={icon} label={current?.title} placeholder={t('project.none')} />}
+      trigger={
+        trigger ?? (
+          <PropertyButton icon={icon} label={current?.title} placeholder={t('project.none')} />
+        )
+      }
     />
   );
 }
@@ -636,13 +812,23 @@ export function DateField({
   value,
   onChange,
   ariaLabel,
+  defaultOpen,
 }: {
   value: string | null;
   onChange: (v: string | null) => void;
   ariaLabel: string;
+  defaultOpen?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
-  return <DateChip value={value} onChange={onChange} label={ariaLabel} placeholder={t('field.notSet')} />;
+  return (
+    <DateChip
+      value={value}
+      onChange={onChange}
+      label={ariaLabel}
+      placeholder={t('field.notSet')}
+      defaultOpen={defaultOpen}
+    />
+  );
 }
 
 function openCalendar(input: HTMLInputElement | null) {
@@ -703,7 +889,12 @@ export function DateChip({
         onChange={(e) => onChange(e.target.value || null)}
       />
       {value && (
-        <button type="button" aria-label={t('action.clear')} className="ml-0.5" onClick={() => onChange(null)}>
+        <button
+          type="button"
+          aria-label={t('action.clear')}
+          className="ml-0.5"
+          onClick={() => onChange(null)}
+        >
           <X className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
         </button>
       )}
@@ -711,10 +902,20 @@ export function DateChip({
   );
 }
 
-export function StageField({ value, onChange }: { value: number | null; onChange: (v: number | null) => void }) {
+export function StageField({
+  value,
+  onChange,
+  defaultOpen,
+}: {
+  value: number | null;
+  onChange: (v: number | null) => void;
+  /** 从「添加字段」点出来时直接聚焦输入框 */
+  defaultOpen?: boolean;
+}) {
   const { t } = useTranslation('teamIssues');
   return (
     <input
+      autoFocus={defaultOpen}
       type="number"
       min={1}
       aria-label={t('field.stage')}
@@ -741,10 +942,12 @@ function ListPropertyEditor({
   property,
   value,
   onChange,
+  defaultOpen,
 }: {
   property: TeamProperty;
   value: unknown;
   onChange: (value: unknown) => void;
+  defaultOpen?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const [draft, setDraft] = useState('');
@@ -761,15 +964,26 @@ function ListPropertyEditor({
     setError(null);
   };
   return (
-    <Popover>
+    <Popover defaultOpen={defaultOpen}>
       <PopoverTrigger asChild aria-label={property.name}>
-        <PropertyButton label={items.length ? items.join(', ') : undefined} placeholder={t('property.empty')} />
+        <PropertyButton
+          label={items.length ? items.join(', ') : undefined}
+          placeholder={t('property.empty')}
+        />
       </PopoverTrigger>
-      <PopoverContent align="start" collisionPadding={8} className="z-[10001] w-64 p-2" onClick={(e) => e.stopPropagation()}>
+      <PopoverContent
+        align="start"
+        collisionPadding={8}
+        className="z-[10001] w-64 p-2"
+        onClick={(e) => e.stopPropagation()}
+      >
         {items.length > 0 && (
           <ul className="mb-2 max-h-48 overflow-y-auto">
             {items.map((item) => (
-              <li key={item} className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 hover:bg-[var(--surface-hover)]">
+              <li
+                key={item}
+                className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 hover:bg-[var(--surface-hover)]"
+              >
                 <span className="min-w-0 flex-1 truncate text-sm">{item}</span>
                 {isUrl && (
                   <button
@@ -821,15 +1035,17 @@ function ListPropertyEditor({
   );
 }
 
-/** 按属性类型渲染编辑控件；onChange(null) 表示清除这个值。 */
+/** 按属性类型渲染编辑控件；onChange(null) 表示清除这个值。`defaultOpen`：从「添加字段」点出来时直接弹出选择器 / 聚焦输入框。 */
 export function PropertyEditor({
   property,
   value,
   onChange,
+  defaultOpen,
 }: {
   property: TeamProperty;
   value: unknown;
   onChange: (value: unknown) => void;
+  defaultOpen?: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
@@ -851,12 +1067,20 @@ export function PropertyEditor({
         <input
           type="checkbox"
           aria-label={property.name}
+          autoFocus={defaultOpen}
           checked={value === true}
           onChange={(e) => onChange(e.target.checked ? true : null)}
         />
       );
     case 'date':
-      return <DateField ariaLabel={property.name} value={(value as string) ?? null} onChange={onChange} />;
+      return (
+        <DateField
+          ariaLabel={property.name}
+          value={(value as string) ?? null}
+          onChange={onChange}
+          defaultOpen={defaultOpen}
+        />
+      );
     case 'select':
     case 'multi_select': {
       const multi = property.type === 'multi_select';
@@ -865,8 +1089,13 @@ export function PropertyEditor({
       return (
         <OptionsPicker
           multiple={multi}
+          defaultOpen={defaultOpen}
           ariaLabel={property.name}
-          options={options.map((o) => ({ value: o.id, label: o.name, icon: <LabelDot color={o.color} /> }))}
+          options={options.map((o) => ({
+            value: o.id,
+            label: o.name,
+            icon: <LabelDot color={o.color} />,
+          }))}
           selected={sel}
           onSelect={(id) => {
             if (!multi) return onChange(sel.includes(id) ? null : id);
@@ -889,6 +1118,7 @@ export function PropertyEditor({
       return (
         <OptionsPicker
           multiple={multi}
+          defaultOpen={defaultOpen}
           ariaLabel={property.name}
           options={catalog.members.map((m) => ({
             value: `member:${m.user_id}`,
@@ -903,7 +1133,11 @@ export function PropertyEditor({
           }}
           trigger={
             <PropertyButton
-              label={sel.length ? sel.map((r) => catalog.actorName('member', r.split(':')[1])).join(', ') : undefined}
+              label={
+                sel.length
+                  ? sel.map((r) => catalog.actorName('member', r.split(':')[1])).join(', ')
+                  : undefined
+              }
               placeholder={t('property.empty')}
             />
           }
@@ -912,13 +1146,21 @@ export function PropertyEditor({
     }
     case 'multi_text':
     case 'multi_url':
-      return <ListPropertyEditor property={property} value={value} onChange={onChange} />;
+      return (
+        <ListPropertyEditor
+          property={property}
+          value={value}
+          onChange={onChange}
+          defaultOpen={defaultOpen}
+        />
+      );
     default: {
       const shown = draft ?? (value == null ? '' : String(value));
       return (
         <input
           type={property.type === 'number' ? 'number' : property.type === 'url' ? 'url' : 'text'}
           aria-label={property.name}
+          autoFocus={defaultOpen}
           placeholder={t('property.empty')}
           className="h-7 w-full min-w-0 rounded-md bg-transparent px-1.5 text-sm hover:bg-[var(--surface-hover)]"
           value={shown}

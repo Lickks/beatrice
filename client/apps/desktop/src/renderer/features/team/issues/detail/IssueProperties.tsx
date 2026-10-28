@@ -1,19 +1,35 @@
 /**
- * 任务详情右侧「属性」区：状态、负责人、优先级、项目、所属目标、阶段、日期、标签、自定义属性、父任务。
+ * 任务详情右侧「属性」区：核心行常显（状态、负责人、项目、工作流、所属目标），可选行（优先级、阶段、开始 / 截止日期、标签、自定义属性）
+ * 有值或刚从「添加字段」点出来才显示，其余收进「添加字段」菜单（照 Multica）；最后是父任务。
  * 属性栏收起（窄窗口）时，标题下方改放一条紧凑属性条（PropertyStrip）：状态、优先级、负责人，最右是最近一次运行。
  * 侧边预览里（`full`）照 Multica IssuePropertyPills 再多项目、开始日期（有才出）、截止日期、标签。
  */
-import { Tag } from 'lucide-react';
+import {
+  CalendarClock,
+  CalendarDays,
+  ChevronRight,
+  Milestone,
+  Plus,
+  SlidersHorizontal,
+  Tag,
+} from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 
 import { GoalPicker } from '../../goals/GoalBits';
 import { teamPath } from '../../nav';
 import { IssueFlowCard } from '../../workflows/IssueFlowCard';
 import { useIssueCatalog } from '../catalog';
+import { PriorityIcon } from '../icons';
 import {
   ActorAvatar,
   AssigneePicker,
@@ -35,11 +51,38 @@ import { BlockedOnField } from './BlockedOn';
 import { MarkDuplicateDialog } from './DuplicatesSection';
 import { LatestRunChip } from './ExecutionLog';
 
+/** 可选属性（自定义属性的 key 是 `prop:<id>`） */
+const OPTIONAL_KEYS = ['priority', 'stage', 'start_date', 'due_date', 'labels'] as const;
+type OptionalKey = (typeof OPTIONAL_KEYS)[number];
+
+function isSet(issue: TeamIssue, key: string): boolean {
+  switch (key) {
+    case 'priority':
+      return issue.priority !== 'none';
+    case 'stage':
+      return issue.stage != null;
+    case 'start_date':
+      return !!issue.start_date;
+    case 'due_date':
+      return !!issue.due_date;
+    case 'labels':
+      return issue.labels.length > 0;
+    default: {
+      const v = issue.properties[key.slice(5)];
+      return v != null && !(Array.isArray(v) && v.length === 0);
+    }
+  }
+}
+
+const NO_KEYS: ReadonlySet<string> = new Set();
+
 function Row({ label, children, top }: { label: string; children: ReactNode; top?: boolean }) {
   return (
     // 值会换成多行时（标签）字段名和第一行对齐，不悬在中间
     <div className={cn('flex min-h-8 gap-2', top ? 'items-start' : 'items-center')}>
-      <span className={cn('w-20 shrink-0 text-xs text-[var(--text-secondary)]', top && 'pt-2')}>{label}</span>
+      <span className={cn('w-20 shrink-0 text-xs text-[var(--text-secondary)]', top && 'pt-2')}>
+        {label}
+      </span>
       <div className="flex min-w-0 flex-1 items-center">{children}</div>
     </div>
   );
@@ -70,7 +113,13 @@ function AssigneeField({
           className={className}
           icon={
             type ? (
-              <ActorAvatar name={catalog.actorName(type, id)} type={type} id={id} working={Boolean(id && working?.has(id))} hoverCard />
+              <ActorAvatar
+                name={catalog.actorName(type, id)}
+                type={type}
+                id={id}
+                working={Boolean(id && working?.has(id))}
+                hoverCard
+              />
             ) : undefined
           }
           label={type ? catalog.actorName(type, id) : undefined}
@@ -82,7 +131,15 @@ function AssigneeField({
 }
 
 /** 标签：横向换行，最多两行，放不下的折成「+N」（点了展开全部）；点标签区打开标签选择 */
-function LabelsField({ issue, onChange }: { issue: TeamIssue; onChange: (patch: Record<string, unknown>) => void }) {
+function LabelsField({
+  issue,
+  onChange,
+  defaultOpen,
+}: {
+  issue: TeamIssue;
+  onChange: (patch: Record<string, unknown>) => void;
+  defaultOpen?: boolean;
+}) {
   const { t } = useTranslation('teamIssues');
   const boxRef = useRef<HTMLSpanElement>(null);
   /** 超过两行时：两行的高度、第三行起藏了几个 */
@@ -95,7 +152,11 @@ function LabelsField({ issue, onChange }: { issue: TeamIssue; onChange: (patch: 
       const chips = [...(box.firstElementChild?.children ?? [])] as HTMLElement[];
       const tops = [...new Set(chips.map((c) => c.offsetTop))].sort((a, b) => a - b);
       const third = tops[2];
-      setClip(third === undefined ? null : { height: third - 4, hidden: chips.filter((c) => c.offsetTop >= third).length });
+      setClip(
+        third === undefined
+          ? null
+          : { height: third - 4, hidden: chips.filter((c) => c.offsetTop >= third).length },
+      );
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
@@ -108,6 +169,7 @@ function LabelsField({ issue, onChange }: { issue: TeamIssue; onChange: (patch: 
       <LabelPicker
         value={issue.labels.map((l) => l.id)}
         onChange={(label_ids) => onChange({ label_ids })}
+        defaultOpen={defaultOpen}
         trigger={
           <button
             type="button"
@@ -167,7 +229,11 @@ export function PropertyStrip({
   const { t } = useTranslation('teamIssues');
   const working = new Set(runs.filter((r) => r.status === 'running').map((r) => r.employee_id));
   return (
-    <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1" aria-label={t('detail.properties')} data-property-strip>
+    <div
+      className="mt-2 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1"
+      aria-label={t('detail.properties')}
+      data-property-strip
+    >
       <StatusPicker
         value={issue.status}
         projectId={issue.project_id}
@@ -179,12 +245,27 @@ export function PropertyStrip({
       <AssigneeField issue={issue} working={working} onChange={onChange} className="max-w-[12em]" />
       {full && (
         <>
-          <ProjectPicker value={issue.project_id} onChange={(project_id) => onChange({ project_id })} />
+          <ProjectPicker
+            value={issue.project_id}
+            onChange={(project_id) => onChange({ project_id })}
+          />
           {issue.start_date && (
-            <DateChip start label={t('field.startDate')} value={issue.start_date} onChange={(start_date) => onChange({ start_date })} />
+            <DateChip
+              start
+              label={t('field.startDate')}
+              value={issue.start_date}
+              onChange={(start_date) => onChange({ start_date })}
+            />
           )}
-          <DateChip label={t('field.dueDate')} value={issue.due_date} onChange={(due_date) => onChange({ due_date })} />
-          <LabelPicker value={issue.labels.map((l) => l.id)} onChange={(label_ids) => onChange({ label_ids })} />
+          <DateChip
+            label={t('field.dueDate')}
+            value={issue.due_date}
+            onChange={(due_date) => onChange({ due_date })}
+          />
+          <LabelPicker
+            value={issue.labels.map((l) => l.id)}
+            onChange={(label_ids) => onChange({ label_ids })}
+          />
         </>
       )}
       <span className="flex-1" />
@@ -220,79 +301,198 @@ export function IssueProperties({
   const navigate = useNavigate();
   const properties = catalog.properties.filter((p) => !p.archived_at);
   const [markingDuplicate, setMarkingDuplicate] = useState(false);
+  const [folded, setFolded] = useState(false);
+  // 本次打开这个任务期间露出过的可选行（照 Multica：有值的会补进来，清空值后行不消失，免得编辑时闪或把正开着的选择器带走）；换任务就重来
+  const [shown, setShown] = useState<{
+    id: string;
+    keys: ReadonlySet<string>;
+    opening: string | null;
+  }>({ id: issue.id, keys: NO_KEYS, opening: null });
+  const mine = shown.id === issue.id ? shown : { id: issue.id, keys: NO_KEYS, opening: null };
+  const allKeys = [...OPTIONAL_KEYS, ...properties.map((p) => `prop:${p.id}`)];
+  const visible = (key: string) => mine.keys.has(key) || isSet(issue, key);
+  const opens = (key: string) => mine.opening === key;
+  const reveal = (key: string) =>
+    setShown({ id: issue.id, keys: new Set([...mine.keys, key]), opening: key });
+  useEffect(() => {
+    const missing = allKeys.filter((k) => isSet(issue, k) && !mine.keys.has(k));
+    if (missing.length) setShown({ ...mine, keys: new Set([...mine.keys, ...missing]) });
+    // 刚挂上的那一行读 defaultOpen 弹出选择器，挂完就清掉，免得之后重挂又弹
+    else if (mine.opening) setShown({ ...mine, opening: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [issue, shown]);
+  const addable = allKeys.filter((k) => !visible(k) && (k !== 'stage' || issue.parent_id));
+  const addLabel = (key: string) =>
+    key.startsWith('prop:')
+      ? (properties.find((p) => `prop:${p.id}` === key)?.name ?? '')
+      : t(`field.${{ start_date: 'startDate', due_date: 'dueDate' }[key] ?? key}`);
+  const addIcon: Record<OptionalKey, ReactNode> = {
+    priority: <PriorityIcon priority="medium" />,
+    stage: <Milestone className="h-3.5 w-3.5" />,
+    start_date: <CalendarClock className="h-3.5 w-3.5" />,
+    due_date: <CalendarDays className="h-3.5 w-3.5" />,
+    labels: <Tag className="h-3.5 w-3.5" />,
+  };
   return (
     <section className="flex flex-col gap-0.5 px-4 py-3" aria-label={t('detail.properties')}>
-      <h2 className="mb-1 text-xs font-medium text-[var(--text-secondary)]">{t('detail.properties')}</h2>
-      <Row label={t('field.status')}>
-        <StatusPicker
-          value={issue.status}
-          projectId={issue.project_id}
-          issue={issue}
-          onChange={(status, handoff) => onChange({ status }, handoff)}
-          onMarkDuplicate={() => setMarkingDuplicate(true)}
-          isDuplicate={Boolean(issue.duplicate_of)}
+      <button
+        type="button"
+        aria-expanded={!folded}
+        className="-ml-1 mb-1 flex w-fit items-center gap-1 rounded-md px-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+        onClick={() => setFolded((v) => !v)}
+      >
+        {t('detail.properties')}
+        <ChevronRight
+          className={cn('h-3 w-3 transition-transform', !folded && 'rotate-90')}
+          aria-hidden
         />
-        {runFailed && (
-          <span className="ml-1 shrink-0 rounded bg-[var(--error-bg)] px-1.5 py-px text-xs text-[var(--error-fg)]" data-run-failed-tag>
-            {tr('failedTag')}
-          </span>
-        )}
-        <MarkDuplicateDialog
-          issue={issue}
-          open={markingDuplicate}
-          onOpenChange={setMarkingDuplicate}
-          onPick={(original) => onChange({ duplicate_of_issue_id: original.id })}
-        />
-      </Row>
-      {isBlocked(issue.status) && (
-        <Row label={t('field.waitingOn')}>
-          <BlockedOnField issue={issue} onEdit={() => onEditUnblock?.()} />
-        </Row>
-      )}
-      <Row label={t('field.assignee')}>
-        <AssigneeField issue={issue} working={working} onChange={onChange} />
-      </Row>
-      <Row label={t('field.priority')}>
-        <PriorityPicker value={issue.priority} onChange={(priority) => onChange({ priority })} />
-      </Row>
-      <Row label={t('field.project')}>
-        <ProjectPicker value={issue.project_id} onChange={(project_id) => onChange({ project_id })} />
-      </Row>
-      <IssueFlowCard spaceId={issue.space_id} projectId={issue.project_id} currentStatus={issue.status}
-        wrap={(card) => <Row label={tw('project.label')}>{card}</Row>} />
-      <Row label={tg('field.goal')}>
-        <GoalPicker spaceId={issue.space_id} value={issue.goal ?? null} onChange={(goal_id) => onChange({ goal_id })} />
-      </Row>
-      {issue.parent_id && (
-        <Row label={t('field.stage')}>
-          <StageField value={issue.stage} onChange={(stage) => onChange({ stage })} />
-        </Row>
-      )}
-      <Row label={t('field.startDate')}>
-        <DateField ariaLabel={t('field.startDate')} value={issue.start_date} onChange={(start_date) => onChange({ start_date })} />
-      </Row>
-      <Row label={t('field.dueDate')}>
-        <DateField ariaLabel={t('field.dueDate')} value={issue.due_date} onChange={(due_date) => onChange({ due_date })} />
-      </Row>
-      <Row label={t('field.labels')} top>
-        <LabelsField issue={issue} onChange={onChange} />
-      </Row>
-      {properties.map((p) => (
-        <Row key={p.id} label={p.name}>
-          <PropertyEditor
-            property={p}
-            value={issue.properties[p.id]}
-            onChange={(value) => onChange({ properties: { [p.id]: value ?? null } })}
+      </button>
+      {!folded && (
+        <>
+          <Row label={t('field.status')}>
+            <StatusPicker
+              value={issue.status}
+              projectId={issue.project_id}
+              issue={issue}
+              onChange={(status, handoff) => onChange({ status }, handoff)}
+              onMarkDuplicate={() => setMarkingDuplicate(true)}
+              isDuplicate={Boolean(issue.duplicate_of)}
+            />
+            {runFailed && (
+              <span
+                className="ml-1 shrink-0 rounded bg-[var(--error-bg)] px-1.5 py-px text-xs text-[var(--error-fg)]"
+                data-run-failed-tag
+              >
+                {tr('failedTag')}
+              </span>
+            )}
+            <MarkDuplicateDialog
+              issue={issue}
+              open={markingDuplicate}
+              onOpenChange={setMarkingDuplicate}
+              onPick={(original) => onChange({ duplicate_of_issue_id: original.id })}
+            />
+          </Row>
+          {isBlocked(issue.status) && (
+            <Row label={t('field.waitingOn')}>
+              <BlockedOnField issue={issue} onEdit={() => onEditUnblock?.()} />
+            </Row>
+          )}
+          <Row label={t('field.assignee')}>
+            <AssigneeField issue={issue} working={working} onChange={onChange} />
+          </Row>
+          <Row label={t('field.project')}>
+            <ProjectPicker
+              value={issue.project_id}
+              onChange={(project_id) => onChange({ project_id })}
+            />
+          </Row>
+          <IssueFlowCard
+            spaceId={issue.space_id}
+            projectId={issue.project_id}
+            currentStatus={issue.status}
+            wrap={(card) => <Row label={tw('project.label')}>{card}</Row>}
           />
-        </Row>
-      ))}
-      {issue.parent_id && (
-        <Row label={t('field.parent')}>
-          <PropertyButton
-            label={parent ? `${parent.identifier} ${parent.title}` : issue.parent_id}
-            onClick={() => navigate(teamPath(issue.space_id, `issues/${issue.parent_id}`))}
-          />
-        </Row>
+          <Row label={tg('field.goal')}>
+            <GoalPicker
+              spaceId={issue.space_id}
+              value={issue.goal ?? null}
+              onChange={(goal_id) => onChange({ goal_id })}
+            />
+          </Row>
+          {visible('priority') && (
+            <Row label={t('field.priority')}>
+              <PriorityPicker
+                value={issue.priority}
+                onChange={(priority) => onChange({ priority })}
+                defaultOpen={opens('priority')}
+              />
+            </Row>
+          )}
+          {issue.parent_id && visible('stage') && (
+            <Row label={t('field.stage')}>
+              <StageField
+                value={issue.stage}
+                onChange={(stage) => onChange({ stage })}
+                defaultOpen={opens('stage')}
+              />
+            </Row>
+          )}
+          {visible('start_date') && (
+            <Row label={t('field.startDate')}>
+              <DateField
+                ariaLabel={t('field.startDate')}
+                value={issue.start_date}
+                onChange={(start_date) => onChange({ start_date })}
+                defaultOpen={opens('start_date')}
+              />
+            </Row>
+          )}
+          {visible('due_date') && (
+            <Row label={t('field.dueDate')}>
+              <DateField
+                ariaLabel={t('field.dueDate')}
+                value={issue.due_date}
+                onChange={(due_date) => onChange({ due_date })}
+                defaultOpen={opens('due_date')}
+              />
+            </Row>
+          )}
+          {visible('labels') && (
+            <Row label={t('field.labels')} top>
+              <LabelsField issue={issue} onChange={onChange} defaultOpen={opens('labels')} />
+            </Row>
+          )}
+          {properties
+            .filter((p) => visible(`prop:${p.id}`))
+            .map((p) => (
+              <Row key={p.id} label={p.name}>
+                <PropertyEditor
+                  property={p}
+                  value={issue.properties[p.id]}
+                  onChange={(value) => onChange({ properties: { [p.id]: value ?? null } })}
+                  defaultOpen={opens(`prop:${p.id}`)}
+                />
+              </Row>
+            ))}
+          {addable.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="mt-1 flex w-fit items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <Plus className="h-3 w-3 shrink-0" />
+                  {t('detail.addField')}
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                className="z-[10001] min-w-44"
+                onCloseAutoFocus={(e) => e.preventDefault()}
+              >
+                {addable.map((k) => (
+                  <DropdownMenuItem key={k} onSelect={() => reveal(k)}>
+                    {k.startsWith('prop:') ? (
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                    ) : (
+                      addIcon[k as OptionalKey]
+                    )}
+                    <span className="truncate">{addLabel(k)}</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          {issue.parent_id && (
+            <Row label={t('field.parent')}>
+              <PropertyButton
+                label={parent ? `${parent.identifier} ${parent.title}` : issue.parent_id}
+                onClick={() => navigate(teamPath(issue.space_id, `issues/${issue.parent_id}`))}
+              />
+            </Row>
+          )}
+        </>
       )}
     </section>
   );

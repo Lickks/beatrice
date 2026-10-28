@@ -196,6 +196,7 @@
   },
   "detail": {
     "properties": "Properties",
+    "addField": "속성 추가",
     "subIssues": "Sub-issues",
     "progress": "{{closed}}/{{total}} done",
     "addSubIssue": "Add sub-issue",

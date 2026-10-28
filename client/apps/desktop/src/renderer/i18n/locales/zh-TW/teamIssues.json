@@ -196,6 +196,7 @@
   },
   "detail": {
     "properties": "屬性",
+    "addField": "新增欄位",
     "subIssues": "子任務",
     "progress": "已完成 {{closed}}/{{total}}",
     "addSubIssue": "新建子任務",
