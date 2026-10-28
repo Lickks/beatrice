@@ -237,8 +237,12 @@ def test_pins_personal() -> None:
     p2 = h.client.post(url, json={"item_type": "issue", "item_id": "tis_2"}, headers=alice["headers"]).json()["result"]
     assert p2["position"] > p1["position"]
     assert p1["title"] == "ACME-1 i1"
+    listed0 = {p["item_id"]: p for p in h.client.get(url, headers=alice["headers"]).json()["result"]}
+    assert (listed0["tis_1"]["status"], listed0["tis_1"]["status_category"]) == ("todo", "unstarted")
+    assert listed0["tis_1"]["status_color"]
     proj = h.client.post(url, json={"item_type": "project", "item_id": "tpj_1"}, headers=alice["headers"])
     assert proj.json()["result"]["title"] == "Website"
+    assert "icon" in proj.json()["result"]
     h.client.delete(f"/team/v1/pins/{proj.json()['result']['id']}", headers=alice["headers"])
     assert h.client.post(url, json={"item_type": "issue", "item_id": "tis_1"},
                          headers=alice["headers"]).status_code == 409

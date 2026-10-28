@@ -47,7 +47,7 @@ import threading
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import event, func, select
+from sqlalchemy import and_, event, func, or_, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
@@ -927,6 +927,27 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                        tm.TeamRun.status.in_(PENDING + ACTIVE))
                 .order_by(tm.TeamRun.created_at))
             return ok([{"run_id": r.id, "status": r.status, "chat_id": r.chat_id} for r in rows])
+
+    @router.get("/v1/spaces/{space_id}/chats/unread-count")
+    def unread_count(space_id: str, user: dict = Depends(current_user)) -> Any:
+        """侧栏「对话」未读数：我的进行中对话里未读的数字员工回复总数（口径同 chat_view 的 unread_count，照 Multica 按消息数算）。
+        ``by_chat`` 让客户端扣掉正在看的那个对话。"""
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            unread = and_(tm.TeamChatMessage.role == "assistant",
+                          or_(tm.TeamChat.last_read_at.is_(None), tm.TeamChatMessage.created_at > tm.TeamChat.last_read_at))
+            rows = session.execute(
+                select(tm.TeamChat.id, tm.TeamChat.employee_id, func.count())
+                .join(tm.TeamChatMessage, tm.TeamChatMessage.chat_id == tm.TeamChat.id)
+                .where(tm.TeamChat.space_id == space_id, tm.TeamChat.user_id == user["id"],
+                       tm.TeamChat.status == "active", unread)
+                .group_by(tm.TeamChat.id, tm.TeamChat.employee_id)).all()
+            by_chat: dict[str, int] = {}
+            for chat_id, employee_id, n in rows:
+                employee = session.get(tm.TeamEmployee, employee_id)
+                if employee is not None and can_view_employee(session, employee, user["id"]):  # 同 list_chats
+                    by_chat[chat_id] = int(n)
+            return ok({"count": sum(by_chat.values()), "by_chat": by_chat})
 
     @router.get("/v1/chats/{chat_id}")
     def get_chat(chat_id: str, user: dict = Depends(current_user)) -> Any:

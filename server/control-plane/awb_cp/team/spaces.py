@@ -209,27 +209,39 @@ def _profile_patch(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def pin_views(session: Session, rows: list[tm.TeamPin]) -> list[dict[str, Any]]:
-    """置顶视图带 ``title``：任务是「前缀-编号 标题」，项目是项目名，保存的视图是视图名；对象已删时为空串。"""
+    """置顶视图带 ``title``：任务是「前缀-编号 标题」，项目是项目名，保存的视图是视图名；对象已删时为空串。
+    侧栏按类型画图标：任务带 ``status`` / ``status_category`` / ``status_color``，项目带 ``icon``。"""
     issue_ids = [r.item_id for r in rows if r.item_type == "issue"]
     project_ids = [r.item_id for r in rows if r.item_type == "project"]
     view_ids = [r.item_id for r in rows if r.item_type == "view"]
     titles: dict[str, str] = {}
+    extra: dict[str, dict[str, Any]] = {}
     if issue_ids:
-        for issue_id, number, title, prefix in session.execute(
-            select(tm.TeamIssue.id, tm.TeamIssue.number, tm.TeamIssue.title, tm.TeamSpace.issue_prefix)
+        issues = session.execute(
+            select(tm.TeamIssue.id, tm.TeamIssue.number, tm.TeamIssue.title, tm.TeamIssue.status,
+                   tm.TeamIssue.space_id, tm.TeamSpace.issue_prefix)
             .join(tm.TeamSpace, tm.TeamSpace.id == tm.TeamIssue.space_id)
             .where(tm.TeamIssue.id.in_(issue_ids))
-        ):
+        ).all()
+        looks = {(sp, key): (category, color) for sp, key, category, color in session.execute(
+            select(tm.TeamStatus.space_id, tm.TeamStatus.key, tm.TeamStatus.category, tm.TeamStatus.color)
+            .where(tm.TeamStatus.space_id.in_({i.space_id for i in issues}), tm.TeamStatus.key.in_({i.status for i in issues}))
+        )}
+        for issue_id, number, title, status, space_id, prefix in issues:
             titles[issue_id] = f"{prefix}-{number} {title}"
+            category, color = looks.get((space_id, status), (None, ""))
+            extra[issue_id] = {"status": status, "status_category": category, "status_color": color}
     if project_ids:
-        titles.update(session.execute(
-            select(tm.TeamProject.id, tm.TeamProject.title).where(tm.TeamProject.id.in_(project_ids))
-        ).tuples().all())
+        for project_id, title, icon in session.execute(
+            select(tm.TeamProject.id, tm.TeamProject.title, tm.TeamProject.icon).where(tm.TeamProject.id.in_(project_ids))
+        ):
+            titles[project_id] = title
+            extra[project_id] = {"icon": icon}
     if view_ids:
         titles.update(session.execute(
             select(tm.TeamIssueView.id, tm.TeamIssueView.name).where(tm.TeamIssueView.id.in_(view_ids))
         ).tuples().all())
-    return [{**_pin_view(r), "title": titles.get(r.item_id, "")} for r in rows]
+    return [{**_pin_view(r), "title": titles.get(r.item_id, ""), **extra.get(r.item_id, {})} for r in rows]
 
 
 def _pin_view(row: tm.TeamPin) -> dict[str, Any]:

@@ -300,6 +300,25 @@ def test_rename_project_pin_archive_delete() -> None:
     assert any(p == {"chat_id": cid} for _, _, p in events(h, type_="chat:session_deleted"))
 
 
+def test_unread_count_sums_assistant_replies_across_own_active_chats() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    url = "/v1/spaces/tsp/chats/unread-count"
+    assert api(h, "GET", url, x.alice) == {"count": 0, "by_chat": {}}
+    c1, c2 = new_chat(h, x)["id"], new_chat(h, x)["id"]
+    _answer(h, x, {"id": c1}, "q1", "a1")
+    _answer(h, x, {"id": c1}, "q2", "a2")
+    _answer(h, x, {"id": c2}, "q3", "a3")
+    assert api(h, "GET", url, x.alice) == {"count": 3, "by_chat": {c1: 2, c2: 1}}
+    # 别人看不到我的对话未读
+    assert api(h, "GET", url, x.bob) == {"count": 0, "by_chat": {}}
+    api(h, "POST", f"/v1/chats/{c1}/read", x.alice)
+    assert api(h, "GET", url, x.alice) == {"count": 1, "by_chat": {c2: 1}}
+    # 归档的对话不计入
+    api(h, "PATCH", f"/v1/chats/{c2}/archive", x.alice, {"archived": True})
+    assert api(h, "GET", url, x.alice) == {"count": 0, "by_chat": {}}
+
+
 def test_messages_pagination() -> None:
     h = TeamHarness()
     x = setup(h)
