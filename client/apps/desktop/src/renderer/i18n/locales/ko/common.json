@@ -6751,6 +6751,18 @@
       "annotate": "주석",
       "renderFailed": "mermaid 렌더링 실패 — 소스 표시"
     },
+    "markdownTable": {
+      "title": "표",
+      "expand": "표 펼치기",
+      "filter": "행 필터",
+      "clearFilter": "필터 지우기",
+      "copyMarkdown": "Markdown으로 복사",
+      "copyCsv": "CSV로 복사",
+      "close": "닫기",
+      "noMatches": "일치하는 행이 없습니다",
+      "rows": "{{count}}행",
+      "columns": "{{count}}열"
+    },
     "mermaidLightbox": {
       "zoomOut": "축소",
       "zoomIn": "확대",

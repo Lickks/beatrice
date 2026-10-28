@@ -6777,6 +6777,18 @@
       "annotate": "標註",
       "renderFailed": "mermaid 渲染失敗 — 顯示原始碼"
     },
+    "markdownTable": {
+      "title": "表格",
+      "expand": "展開表格",
+      "filter": "篩選列",
+      "clearFilter": "清除篩選",
+      "copyMarkdown": "複製為 Markdown",
+      "copyCsv": "複製為 CSV",
+      "close": "關閉",
+      "noMatches": "沒有符合的列",
+      "rows": "{{count}} 列",
+      "columns": "{{count}} 欄"
+    },
     "mermaidLightbox": {
       "zoomOut": "縮小",
       "zoomIn": "放大",

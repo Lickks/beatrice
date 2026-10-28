@@ -49,6 +49,7 @@ import { splitStreamingMarkdownChunks } from './streamingMarkdownChunks';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { useStreamFadeEnabled } from '@/hooks/useStreamFadePreference';
 import { CopyAsImageBlock, mathBlockToLatex, tableToTsv } from './CopyAsImageBlock';
+import { TableExpand } from './MarkdownTable';
 import type { Components, UrlTransform } from 'react-markdown';
 import type { PluggableList } from 'unified';
 import { Check, Copy, FolderOpen, ArrowUpRight } from 'lucide-react';
@@ -595,6 +596,7 @@ const baseComponents: Components = {
         className="my-3"
         contentClassName="overflow-x-auto"
         extractPlainText={tableToTsv}
+        renderActions={(buttonClass) => <TableExpand buttonClass={buttonClass}>{children}</TableExpand>}
       >
         <table
           className={cn(

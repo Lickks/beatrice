@@ -6751,6 +6751,18 @@
       "annotate": "注釈",
       "renderFailed": "mermaid のレンダリングに失敗 — ソースを表示"
     },
+    "markdownTable": {
+      "title": "テーブル",
+      "expand": "テーブルを展開",
+      "filter": "行を絞り込む",
+      "clearFilter": "絞り込みを解除",
+      "copyMarkdown": "Markdown としてコピー",
+      "copyCsv": "CSV としてコピー",
+      "close": "閉じる",
+      "noMatches": "一致する行がありません",
+      "rows": "{{count}} 行",
+      "columns": "{{count}} 列"
+    },
     "mermaidLightbox": {
       "zoomOut": "縮小",
       "zoomIn": "拡大",

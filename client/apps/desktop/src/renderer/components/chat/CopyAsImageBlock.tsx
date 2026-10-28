@@ -30,6 +30,8 @@ interface CopyAsImageBlockProps {
    * 公式 → LaTeX)。粘贴目标自选格式:图片应用吃图,文本编辑器吃源码。
    */
   extractPlainText?: (node: HTMLElement) => string | undefined;
+  /** 可选:工具栏最前面的额外按钮(表格的「展开」);拿到统一的按钮样式 */
+  renderActions?: (buttonClass: string) => ReactNode;
 }
 
 /**
@@ -66,6 +68,7 @@ export function CopyAsImageBlock({
   className,
   contentClassName,
   extractPlainText,
+  renderActions,
 }: CopyAsImageBlockProps) {
   const { t } = useTranslation();
   const contentRef = useRef<HTMLDivElement>(null);
@@ -99,6 +102,7 @@ export function CopyAsImageBlock({
           'group-hover:opacity-100 focus-within:opacity-100',
         )}
       >
+        {renderActions?.(buttonClass)}
         <button
           type="button"
           onClick={copyAsImage}

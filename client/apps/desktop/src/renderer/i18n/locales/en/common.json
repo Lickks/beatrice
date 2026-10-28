@@ -6780,6 +6780,18 @@
       "annotate": "Annotate",
       "renderFailed": "mermaid render failed — showing source"
     },
+    "markdownTable": {
+      "title": "Table",
+      "expand": "Expand table",
+      "filter": "Filter rows",
+      "clearFilter": "Clear filter",
+      "copyMarkdown": "Copy as Markdown",
+      "copyCsv": "Copy as CSV",
+      "close": "Close",
+      "noMatches": "No matching rows",
+      "rows": "{{count}} rows",
+      "columns": "{{count}} columns"
+    },
     "mermaidLightbox": {
       "zoomOut": "Zoom out",
       "zoomIn": "Zoom in",

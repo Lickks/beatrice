@@ -6773,6 +6773,18 @@
       "annotate": "标注",
       "renderFailed": "mermaid 渲染失败 — 显示源码"
     },
+    "markdownTable": {
+      "title": "表格",
+      "expand": "展开表格",
+      "filter": "筛选行",
+      "clearFilter": "清除筛选",
+      "copyMarkdown": "复制为 Markdown",
+      "copyCsv": "复制为 CSV",
+      "close": "关闭",
+      "noMatches": "没有匹配的行",
+      "rows": "{{count}} 行",
+      "columns": "{{count}} 列"
+    },
     "mermaidLightbox": {
       "zoomOut": "缩小",
       "zoomIn": "放大",
