@@ -21,6 +21,7 @@
 ### 服务端 — 2026-10-27
 
 - 截止 commit：`1a6f4deeb6`（手册改成带 Node 库 ALTER 的版本也能一键升级；功能截止同主线 `56ed06c78e`）
+- 随包手册是 `1a6f4deeb6` 版；之后又改了三篇手册里「Node 库 ALTER 不要求 Node 先停服」的说明，没有重打，仓库里的手册比包里的新
 - 重打包：首次打包（截止 `1eceb76c24`，SHA256 `10725a2c6536789ac5b9af1f022aa6d422d8c56848ed7add1bcb8884dc844d3e`）未发版，旧包加 `-superseded-1eceb76c` 后缀留在 217 同目录，不要交付；复用镜像模式因 `client/apps/desktop/forge.config.ts` 变过被脚本拒绝，所以整包重打
 - 上一版：`967ae3287`（1.4.0 实际打包）
 - 产物：测试机 217 `~/beatrice-lab/release-1.5.0/release/1.5.0/server/beatrice-release-1.5.0.tar.gz`（744,580,559 字节；本机副本 `C:\bt-rel150\client\release\1.5.0\server\`）
