@@ -1,58 +1,24 @@
-import { KeyboardEvent, ReactNode, useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+/**
+ * 用量 —— 跨节点聚合的 Token / 费用。
+ * 查询条：时间 / 节点 / 账号。结果：四格汇总 → 趋势（按日 / 按小时）→ 按账号 / 按节点 / 按模型三张表。
+ * 一个节点读不到只让它自己那一行报错，不影响其余节点。
+ */
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
-import { barLabelStep, Card, EmptyState, ErrorBar, Meter, PageBody, PageHeader, Segmented, StatusDot, type Tone } from "../components/ui";
+import { Card, EmptyState, ErrorBar, PageBody, PageHeader, Segmented, StatusDot, type Tone } from "../components/ui";
 import { IconRefresh } from "../icons";
 import "../styles/insights.css";
+import { DataGrid, type Col } from "./insights/DataGrid";
+import { engineLabel, errText, fmt, fmtCacheHitRate, fmtCost, fmtExact, fmtParts, todayISO } from "./insights/format";
+import { MiniTrend, TokenMeter, TrendCard, type DailyRow } from "./insights/parts";
+import { Chip, OptionList, QueryBar, RangeChip, resolveRange, useRangeQuery, useUrlParams, type RangeKey } from "./insights/query";
 
-/** 总 token 用中文量级：万 / 亿（不用 k/M），与账号详情用量页一致 */
-export function fmt(n: number) {
-  const v = Number(n) || 0;
-  const abs = Math.abs(v);
-  if (abs >= 100_000_000) {
-    const s = (v / 100_000_000).toFixed(2).replace(/\.?0+$/, "");
-    return `${s}亿`;
-  }
-  const s = (v / 10_000).toFixed(2).replace(/\.?0+$/, "");
-  return `${s}万`;
-}
+// 其他页面历史上从这里取格式化函数，保留导出。
+export { addDaysISO, fmt, fmtExact, fmtParts, todayISO } from "./insights/format";
 
-/** 完整数字（tooltip / 排行副行用），带千分位 */
-export function fmtExact(n: number) {
-  const v = Number(n) || 0;
-  return Math.round(v).toLocaleString("en-US");
-}
-
-function fmtCost(n: number) {
-  return `$${Number(n || 0).toFixed(4)}`;
-}
-
-// 缓存命中率 = 缓存命中 /（缓存命中 + 缓存写入 + 未命中的 input）
-function fmtCacheHitRate(t: { input_tokens?: number; cache_read_tokens?: number; cache_creation_tokens?: number }) {
-  const read = Number(t.cache_read_tokens || 0);
-  const denom = read + Number(t.cache_creation_tokens || 0) + Number(t.input_tokens || 0);
-  return denom > 0 ? `${((read / denom) * 100).toFixed(1)}%` : "—";
-}
-
-type DailyRow = {
-  day: string;
-  total_tokens: number;
-  total_cost_usd?: number;
-  turns?: number;
-  sessions?: number;
-  input_tokens?: number;
-  output_tokens?: number;
-};
-
-type ModelRow = {
-  engine: string;
-  model: string;
-  total_tokens: number;
-  total_cost_usd: number;
-  turns: number;
-};
-
+type ModelRow = { engine: string; model: string; total_tokens: number; total_cost_usd: number; turns: number };
 type OpRow = {
   operator: string;
   operator_id?: string;
@@ -66,7 +32,6 @@ type OpRow = {
   node_count?: number;
   daily: DailyRow[];
 };
-
 type Totals = {
   input_tokens?: number;
   output_tokens?: number;
@@ -75,11 +40,8 @@ type Totals = {
   total_tokens?: number;
   total_cost_usd?: number;
   turns?: number;
-  turns_with_usage?: number;
-  sessions?: number;
   operators?: number;
 };
-
 type NodeRow = {
   node_id: string;
   name: string;
@@ -90,7 +52,6 @@ type NodeRow = {
   models: ModelRow[];
   per_operator: OpRow[];
 };
-
 type Overview = {
   days: number;
   start_date: string;
@@ -101,184 +62,21 @@ type Overview = {
   models: ModelRow[];
   per_operator: OpRow[];
   per_node: NodeRow[];
-  node_failures?: Array<{ node_id: string; error: string }>;
-  complete?: boolean;
 };
 
-const EMPTY_TOTALS: Totals = {
-  input_tokens: 0,
-  output_tokens: 0,
-  cache_read_tokens: 0,
-  cache_creation_tokens: 0,
-  total_tokens: 0,
-  total_cost_usd: 0,
-  turns: 0,
-  turns_with_usage: 0,
-  sessions: 0,
-  operators: 0,
-};
+type Tab = "account" | "node" | "model";
+const RANGES: RangeKey[] = ["today", "7", "30", "90", "custom"];
 
 function totalsFromOp(row?: OpRow | null): Totals {
-  if (!row) return { ...EMPTY_TOTALS };
-  return {
-    ...EMPTY_TOTALS,
-    input_tokens: row.input_tokens || 0,
-    output_tokens: row.output_tokens || 0,
-    cache_read_tokens: row.cache_read_tokens || 0,
-    cache_creation_tokens: row.cache_creation_tokens || 0,
-    total_tokens: row.total_tokens || 0,
-    total_cost_usd: row.total_cost_usd || 0,
-    turns: row.turns || 0,
-    operators: 1,
-  };
-}
-
-
-/** 把 "1.84亿" 拆成数字和量级，数字条里量级用小号灰字。 */
-export function fmtParts(n: number): { num: string; unit: string } {
-  const s = fmt(n);
-  return { num: s.slice(0, -1), unit: s.slice(-1) };
-}
-
-export function todayISO() {
-  const d = new Date();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${m}-${day}`;
-}
-
-export function addDaysISO(iso: string, n: number) {
-  const d = new Date(iso + "T00:00:00");
-  d.setDate(d.getDate() + n);
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${m}-${day}`;
+  if (!row) return {};
+  return { ...row, operators: 1 };
 }
 
 function nodeStatusLabel(status?: string) {
-  if (status === "online") return "在线";
-  if (status === "degraded") return "降级";
-  if (status === "offline") return "离线";
-  return status || "未知";
+  return status === "online" ? "在线" : status === "degraded" ? "降级" : status === "offline" ? "离线" : status || "未知";
 }
-
 function nodeStatusTone(status?: string, error?: string): Tone {
-  if (error) return "bad";
-  if (status === "online") return "ok";
-  if (status === "degraded") return "warn";
-  return "off";
-}
-
-const ENGINE_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex" };
-
-function engineLabel(engine: string): string {
-  return ENGINE_LABELS[engine] || engine || "未记录引擎";
-}
-
-/** 按引擎汇总模型行——「这笔钱烧在哪个引擎上」的直接答案。 */
-function engineTotals(models: ModelRow[]) {
-  const byEngine = new Map<string, { engine: string; total_tokens: number; total_cost_usd: number }>();
-  for (const row of models) {
-    const entry = byEngine.get(row.engine) || {
-      engine: row.engine,
-      total_tokens: 0,
-      total_cost_usd: 0,
-    };
-    entry.total_tokens += row.total_tokens || 0;
-    entry.total_cost_usd += row.total_cost_usd || 0;
-    byEngine.set(row.engine, entry);
-  }
-  return [...byEngine.values()].sort((a, b) => b.total_tokens - a.total_tokens);
-}
-
-/** 网格表的一行；传 onClick 就整行可点（Enter 也行）。 */
-function GridRow({ cols, onClick, children }: { cols: string; onClick?: () => void; children: ReactNode }) {
-  if (!onClick) return <div className={`gr ${cols}`}>{children}</div>;
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Enter") onClick();
-  };
-  return (
-    <div className={`gr clickable ${cols}`} onClick={onClick} onKeyDown={onKey} role="button" tabIndex={0}>
-      {children}
-    </div>
-  );
-}
-
-/** 行内灰阶细线趋势，数据即该行的 daily 序列。 */
-function MiniTrend({ daily, granularity }: { daily: DailyRow[]; granularity: "day" | "hour" }) {
-  const max = Math.max(1, ...daily.map((row) => row.total_tokens || 0));
-  const step = daily.length > 1 ? 100 / (daily.length - 1) : 0;
-  const points = daily
-    .map((row, i) => `${daily.length > 1 ? i * step : 50},${22 - ((row.total_tokens || 0) / max) * 20}`)
-    .join(" ");
-  return (
-    <svg className="ins-spark" viewBox="0 0 100 24" preserveAspectRatio="none" role="img" aria-label="趋势">
-      {daily.length > 0 && <polyline points={points} />}
-      {daily.map((row, i) => (
-        <rect key={row.day} x={Math.max(0, (daily.length > 1 ? i * step : 50) - step / 2)} y="0" width={Math.max(step, 4)} height="24">
-          <title>{`${row.day}${granularity === "hour" ? "时" : ""}：${fmtExact(row.total_tokens || 0)} tokens`}</title>
-        </rect>
-      ))}
-    </svg>
-  );
-}
-
-function TokenMeter({ value, max }: { value: number; max: number }) {
-  const pct = max > 0 ? Math.max(2, Math.round((value / max) * 100)) : 0;
-  return (
-    <span title={`${fmtExact(value)} tokens`} className="num">
-      <Meter value={pct} label={fmt(value)} warnAt={101} badAt={101} />
-    </span>
-  );
-}
-
-function Title({ children, right }: { children: ReactNode; right?: ReactNode }) {
-  return (
-    <div className="sec-t">
-      {children}
-      {right}
-    </div>
-  );
-}
-
-function TrendCard({ data, daily }: { data: Overview; daily: DailyRow[] }) {
-  const maxBar = Math.max(1, ...daily.map((row) => row.total_tokens || 0));
-  const labelStep = barLabelStep(daily.length);
-  return (
-    <Card pad={false}>
-      <Title>
-        {data.granularity === "hour" ? "按小时趋势" : "按日趋势"}
-        <span className="ins-sub">
-          {data.granularity === "hour" ? `${data.start_date} 每小时` : `${data.start_date} 至 ${data.end_date}`}
-        </span>
-      </Title>
-      {daily.length ? (
-        <div className="bars">
-          {daily.map((row, i) => {
-            const h = Math.round(((row.total_tokens || 0) / maxBar) * 100);
-            return (
-              <div
-                className="bar-col"
-                key={row.day}
-                title={`${row.day}：${fmtExact(row.total_tokens || 0)} tokens · $${Number(
-                  row.total_cost_usd || 0,
-                ).toFixed(4)} · ${row.turns || 0} turns`}
-              >
-                <div className="bar-plot">
-                  <div className="bar-fill" style={{ height: `${Math.max(h, row.total_tokens ? 2 : 0)}%` }} />
-                </div>
-                <div className="bar-label">
-                  {i % labelStep === 0 && <span>{data.granularity === "hour" ? `${row.day.slice(11)}时` : row.day.slice(5)}</span>}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <EmptyState>暂无趋势</EmptyState>
-      )}
-    </Card>
-  );
+  return error ? "bad" : status === "online" ? "ok" : status === "degraded" ? "warn" : "off";
 }
 
 function StatCards({ totals }: { totals: Totals }) {
@@ -318,11 +116,7 @@ function StatCards({ totals }: { totals: Totals }) {
       <div className="ins-split">
         <div className="ins-split-bar">
           {parts.map((p) => (
-            <div
-              key={p.key}
-              style={{ width: sum > 0 ? `${(p.value / sum) * 100}%` : "0%", background: p.shade }}
-              title={`${p.label} ${fmtExact(p.value)}`}
-            />
+            <div key={p.key} style={{ width: sum > 0 ? `${(p.value / sum) * 100}%` : "0%", background: p.shade }} title={`${p.label} ${fmtExact(p.value)}`} />
           ))}
         </div>
         <div className="ins-split-legend">
@@ -340,449 +134,314 @@ function StatCards({ totals }: { totals: Totals }) {
   );
 }
 
-const MODEL_COLS = "g-model";
-
-function ModelList({ models }: { models: ModelRow[] }) {
-  const maxModel = Math.max(1, ...models.map((row) => row.total_tokens || 0));
-  const engines = engineTotals(models);
-  return (
-    <Card pad={false} className="grid ins-grid">
-      <Title
-        right={
-          <span className="ins-legend">
-            {engines.map((row) => (
-              <span key={row.engine} title={fmtCost(row.total_cost_usd)}>
-                {engineLabel(row.engine)} <b>{fmt(row.total_tokens)}</b>
-              </span>
-            ))}
-          </span>
-        }
-      >
-        模型消耗
-      </Title>
-      {models.length ? (
-        <>
-          <div className={`gr th ${MODEL_COLS}`}>
-            <span>模型</span>
-            <span>引擎</span>
-            <span>Token</span>
-            <span className="r">费用</span>
-            <span className="r">turns</span>
-          </div>
-          {models.map((row) => (
-            <GridRow key={`${row.engine}:${row.model}`} cols={MODEL_COLS}>
-              <div className="name"><div className="t"><b>{row.model}</b></div></div>
-              <span className="c">{engineLabel(row.engine)}</span>
-              <TokenMeter value={row.total_tokens} max={maxModel} />
-              <span className="c r num">{fmtCost(row.total_cost_usd)}</span>
-              <span className="c r num">{row.turns || 0}</span>
-            </GridRow>
-          ))}
-        </>
-      ) : (
-        <EmptyState>暂无模型用量</EmptyState>
-      )}
-    </Card>
-  );
-}
-
-const NODE_COLS = "g-node";
-const SPLIT_COLS = "g-split";
-const OP_NODE_COLS = "g-opnode";
-const OP_ALL_COLS = "g-opall";
-
 export default function UsagePage() {
   const { token } = useAuth();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const nodeId = searchParams.get("node") || "";
-  const operatorName = searchParams.get("op") || "";
-  const [days, setDays] = useState(1);
-  const [start, setStart] = useState(todayISO);
-  const [end, setEnd] = useState(todayISO);
+  const [sp, patch] = useUrlParams();
+  const [rangeState, setRange] = useRangeQuery("usage", "7", RANGES);
+  const nodeId = sp.get("node") || "";
+  const op = sp.get("op") || "";
+  const tabParam = sp.get("tab") as Tab | null;
+
+  const { start, end, days } = resolveRange(rangeState);
   const [data, setData] = useState<Overview | null>(null);
   const [err, setErr] = useState("");
-  const [loading, setLoading] = useState(false);
-
-  const setScope = (next: { node?: string; op?: string }) => {
-    const params = new URLSearchParams();
-    if (next.node) params.set("node", next.node);
-    if (next.op) params.set("op", next.op);
-    setSearchParams(params, { replace: true });
-  };
+  const [loading, setLoading] = useState(true);
+  const seq = useRef(0);
 
   const load = async () => {
     if (!token) return;
-    if (start && end && start > end) {
-      setErr("开始日期不能晚于结束日期");
-      return;
-    }
-    setErr("");
+    const mine = ++seq.current;
     setLoading(true);
+    setErr("");
     try {
-      const r = await rpc<Overview>(token, "admin_usage_overview", {
-        days,
-        start_date: start,
-        end_date: end,
-      });
-      setData(r);
+      const r = await rpc<Overview>(token, "admin_usage_overview", { days, start_date: start, end_date: end });
+      if (mine === seq.current) setData(r);
+    } catch (e) {
+      if (mine === seq.current) setErr(errText(e));
     } finally {
-      setLoading(false);
+      if (mine === seq.current) setLoading(false);
     }
   };
-  const retry = () => load().catch((e: any) => setErr(e.message || String(e)));
-
   useEffect(() => {
-    load().catch((e: any) => setErr(e.message || String(e)));
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, days, start, end]);
 
-  useEffect(() => {
-    if (!data) return;
-    const knownNode = (data.per_node || []).some((row) => row.node_id === nodeId);
-    const knownOp = (data.per_operator || []).some((row) => row.operator === operatorName);
-    const nextNode = nodeId && knownNode ? nodeId : undefined;
-    const nextOp = operatorName && knownOp ? operatorName : undefined;
-    if (nextNode !== (nodeId || undefined) || nextOp !== (operatorName || undefined)) {
-      setScope({ node: nextNode, op: nextOp });
-    }
-  }, [data, nodeId, operatorName]);
-
   const nodes = data?.per_node || [];
-  const selectedNode = nodes.find((row) => row.node_id === nodeId) || null;
-  const selectedOp =
-    (selectedNode
-      ? selectedNode.per_operator.find((row) => row.operator === operatorName)
-      : data?.per_operator.find((row) => row.operator === operatorName)) || null;
-  const globalOp = data?.per_operator.find((row) => row.operator === operatorName) || null;
+  const selectedNode = nodes.find((n) => n.node_id === nodeId) || null;
+  const failedNodes = nodes.filter((n) => n.error);
+  const granularity = data?.granularity || "day";
 
   const view = useMemo(() => {
     if (!data) return null;
-    if (operatorName) {
-      const source = selectedNode ? selectedOp : globalOp;
-      const nodeCards = nodes.map((node) => {
-        const row = node.per_operator.find((item) => item.operator === operatorName);
-        return {
-          ...node,
-          totals: totalsFromOp(row),
-          daily: row?.daily || [],
-        };
-      });
+    const opRows = selectedNode ? selectedNode.per_operator : data.per_operator;
+    const opRow = op ? opRows.find((r) => r.operator === op) || null : null;
+    if (op) {
       return {
-        title: operatorName,
-        totals: totalsFromOp(source),
-        daily: source?.daily || [],
+        totals: totalsFromOp(opRow),
+        daily: opRow?.daily || [],
+        accounts: [] as OpRow[],
         models: [] as ModelRow[],
-        operators: [] as OpRow[],
-        nodeCards,
-        error: selectedNode?.error,
-        missing: Boolean(selectedNode && operatorName && !selectedOp && !selectedNode.error),
-        operatorId: source?.operator_id || globalOp?.operator_id || "",
-        primary: "operator-nodes" as const,
+        opMissing: !opRow,
       };
     }
-    if (selectedNode) {
-      return {
-        title: selectedNode.name,
-        totals: selectedNode.totals || EMPTY_TOTALS,
-        daily: selectedNode.daily || [],
-        models: selectedNode.models || [],
-        operators: selectedNode.per_operator || [],
-        nodeCards: [] as NodeRow[],
-        error: selectedNode.error,
-        missing: false,
-        operatorId: "",
-        primary: "operators" as const,
-      };
-    }
+    const src = selectedNode || data;
     return {
-      title: "全部节点",
-      totals: data.totals || EMPTY_TOTALS,
-      daily: data.daily || [],
-      models: data.models || [],
-      operators: data.per_operator || [],
-      nodeCards: nodes,
-      error: "",
-      missing: false,
-      operatorId: "",
-      primary: "nodes" as const,
+      totals: (selectedNode ? selectedNode.totals : data.totals) || {},
+      daily: src.daily || [],
+      accounts: opRows,
+      models: src.models || [],
+      opMissing: false,
     };
-  }, [data, globalOp, nodes, operatorName, selectedNode, selectedOp]);
+  }, [data, selectedNode, op]);
 
-  const failedNodes = nodes.filter((row) => row.error);
-  const maxOp = Math.max(1, ...(view?.operators || []).map((row) => row.total_tokens || 0));
-  const maxNode = Math.max(1, ...(view?.nodeCards || []).map((row) => row.totals?.total_tokens || 0));
-  const presetActive = (n: number) =>
-    days === n && start === addDaysISO(todayISO(), -(n - 1)) && end === todayISO();
-  const rangeKey = presetActive(1) ? "1" : presetActive(7) ? "7" : presetActive(30) ? "30" : presetActive(90) ? "90" : "custom";
-  const pickRange = (key: string) => {
-    const n = Number(key);
-    setDays(n);
-    setStart(addDaysISO(todayISO(), -(n - 1)));
-    setEnd(todayISO());
+  // 每个节点上「当前筛选」的用量：op 筛选时是该账号在各节点的用量，否则是节点整体
+  const nodeRows = useMemo(
+    () =>
+      nodes.map((n) => {
+        if (!op) return { ...n, shown: { totals: n.totals || {}, daily: n.daily || [] } };
+        const row = n.per_operator.find((r) => r.operator === op);
+        return { ...n, shown: { totals: totalsFromOp(row), daily: row?.daily || [] } };
+      }),
+    [nodes, op],
+  );
+  const maxNode = Math.max(1, ...nodeRows.map((n) => n.shown.totals.total_tokens || 0));
+  const maxAcc = Math.max(1, ...(view?.accounts || []).map((r) => r.total_tokens || 0));
+  const maxModel = Math.max(1, ...(view?.models || []).map((r) => r.total_tokens || 0));
+
+  const tabs: { key: Tab; label: string }[] = op
+    ? [{ key: "node", label: "按节点" }]
+    : selectedNode
+      ? [{ key: "account", label: "按账号" }, { key: "model", label: "按模型" }]
+      : [{ key: "account", label: "按账号" }, { key: "node", label: "按节点" }, { key: "model", label: "按模型" }];
+  const tab = tabs.find((t) => t.key === tabParam)?.key || tabs[0].key;
+
+  const opLink = (row: OpRow) => (
+    <div className="name">
+      <div className="t">
+        {row.operator_id ? (
+          <Link className="lk" to={`/operators/${encodeURIComponent(row.operator_id)}`} onClick={(e) => e.stopPropagation()}>
+            <b>{row.operator}</b>
+          </Link>
+        ) : (
+          <b>{row.operator}</b>
+        )}
+      </div>
+    </div>
+  );
+
+  const accountCols: Col<OpRow>[] = [
+    { key: "op", label: "账号", w: "1.4fr", sort: (r) => r.operator, render: opLink },
+    { key: "tok", label: "Token", w: "2fr", sort: (r) => r.total_tokens || 0, render: (r) => <TokenMeter value={r.total_tokens} max={maxAcc} /> },
+    { key: "cost", label: "费用", w: "100px", align: "r", sort: (r) => r.total_cost_usd || 0, render: (r) => <span className="c r num">{fmtCost(r.total_cost_usd)}</span> },
+    { key: "turns", label: "turns", w: "80px", align: "r", sort: (r) => r.turns || 0, render: (r) => <span className="c r num">{r.turns || 0}</span> },
+    ...(selectedNode
+      ? []
+      : [{ key: "nc", label: "节点数", w: "80px", align: "r" as const, sort: (r: OpRow) => r.node_count || 0, render: (r: OpRow) => <span className="c r num">{r.node_count || 0}</span> }]),
+    {
+      key: "drill",
+      label: "",
+      w: "90px",
+      align: "r",
+      render: (r) => (
+        <button type="button" className="quiet sm" onClick={() => patch({ op: r.operator, tab: undefined })}>
+          拆到节点
+        </button>
+      ),
+    },
+  ];
+
+  type NodeShown = (typeof nodeRows)[number];
+  const nodeCols: Col<NodeShown>[] = [
+    {
+      key: "name",
+      label: "节点",
+      w: "1.4fr",
+      sort: (n) => n.name,
+      render: (n) => (
+        <div className="name"><div className="t"><Link className="lk" to={`/nodes/${encodeURIComponent(n.node_id)}`}><b>{n.name}</b></Link></div></div>
+      ),
+    },
+    { key: "st", label: "状态", w: "90px", render: (n) => <StatusDot tone={nodeStatusTone(n.status, n.error)}>{n.error ? "失败" : nodeStatusLabel(n.status)}</StatusDot> },
+    { key: "tok", label: "Token", w: "2fr", sort: (n) => n.shown.totals.total_tokens || 0, render: (n) => <TokenMeter value={n.shown.totals.total_tokens || 0} max={maxNode} /> },
+    { key: "trend", label: "趋势", w: "120px", render: (n) => <MiniTrend daily={n.shown.daily} granularity={granularity} /> },
+    { key: "cost", label: "费用", w: "100px", align: "r", sort: (n) => n.shown.totals.total_cost_usd || 0, render: (n) => <span className="c r num">{fmtCost(n.shown.totals.total_cost_usd || 0)}</span> },
+    { key: "turns", label: "turns", w: "80px", align: "r", sort: (n) => n.shown.totals.turns || 0, render: (n) => <span className="c r num">{n.shown.totals.turns || 0}</span> },
+    ...(op ? [] : [{ key: "ops", label: "账号", w: "70px", align: "r" as const, sort: (n: NodeShown) => n.shown.totals.operators || 0, render: (n: NodeShown) => <span className="c r num">{n.shown.totals.operators || 0}</span> }]),
+    {
+      key: "only",
+      label: "",
+      w: "80px",
+      align: "r",
+      render: (n) =>
+        n.error ? null : (
+          <button type="button" className="quiet sm" onClick={() => patch({ node: n.node_id, tab: undefined })}>
+            仅看
+          </button>
+        ),
+    },
+  ];
+
+  const modelCols: Col<ModelRow>[] = [
+    { key: "m", label: "模型", w: "1.6fr", sort: (r) => r.model, render: (r) => <div className="name"><div className="t"><b>{r.model}</b></div></div> },
+    { key: "e", label: "引擎", w: "90px", sort: (r) => r.engine, render: (r) => <span className="c">{engineLabel(r.engine)}</span> },
+    { key: "tok", label: "Token", w: "2fr", sort: (r) => r.total_tokens || 0, render: (r) => <TokenMeter value={r.total_tokens} max={maxModel} /> },
+    { key: "cost", label: "费用", w: "100px", align: "r", sort: (r) => r.total_cost_usd || 0, render: (r) => <span className="c r num">{fmtCost(r.total_cost_usd)}</span> },
+    { key: "turns", label: "turns", w: "80px", align: "r", sort: (r) => r.turns || 0, render: (r) => <span className="c r num">{r.turns || 0}</span> },
+  ];
+
+  // 「这笔钱烧在哪个引擎上」：按引擎汇总模型行
+  const engineSummary = useMemo(() => {
+    const by = new Map<string, number>();
+    for (const m of view?.models || []) by.set(m.engine, (by.get(m.engine) || 0) + (m.total_tokens || 0));
+    return [...by.entries()].sort((a, b) => b[1] - a[1]).map(([e, t]) => `${engineLabel(e)} ${fmt(t)}`).join(" · ");
+  }, [view]);
+
+  const span = start === end ? start : `${start || "最早"} ~ ${end}`;
+  const fname = (what: string) => `usage-${what}-${span.replace(/ ~ /g, "_")}`;
+
+  // 按小时 / 按日：后端只在单日范围给小时数据
+  const setGranularity = (g: "day" | "hour") => {
+    if (g === granularity) return;
+    if (g === "hour") setRange(end === todayISO() ? { range: "today", from: "", to: "" } : { range: "custom", from: end, to: end });
+    else setRange({ range: "7", from: "", to: "" });
   };
 
-  const crumb =
-    nodeId || operatorName ? (
-      <span className="ins-crumb">
-        <button type="button" onClick={() => setScope({})}>
-          全部
-        </button>
-        {selectedNode && (
-          <>
-            <span className="sep">/</span>
-            {operatorName ? (
-              <button type="button" onClick={() => setScope({ node: selectedNode.node_id })}>
-                {selectedNode.name}
-              </button>
-            ) : (
-              <span>{selectedNode.name}</span>
-            )}
-          </>
-        )}
-        {operatorName && (
-          <>
-            <span className="sep">/</span>
-            <span>{operatorName}</span>
-          </>
-        )}
-      </span>
-    ) : undefined;
+  const accOptions = (selectedNode ? selectedNode.per_operator : data?.per_operator || []).map((r) => ({
+    value: r.operator,
+    label: r.operator,
+    hint: fmt(r.total_tokens || 0),
+  }));
+  const hasFilter = !!(nodeId || op);
 
   return (
     <>
       <PageHeader
-        title={nodeId || operatorName ? view?.title || "用量" : "用量"}
-        crumb={crumb}
+        title="用量"
         busy={loading && !!data}
         actions={
-          <button
-            type="button"
-            className="icon-btn"
-            title="刷新"
-            onClick={retry}
-          >
+          <button type="button" className="icon-btn" title="刷新" onClick={() => void load()}>
             <IconRefresh />
           </button>
         }
       />
       <PageBody>
-        <div className="ins-bar">
-          <Segmented
-            value={rangeKey}
-            onChange={pickRange}
-            options={[
-              { value: "1", label: "当天" },
-              { value: "7", label: "近 7 天" },
-              { value: "30", label: "近 30 天" },
-              { value: "90", label: "近 90 天" },
-            ]}
-          />
-          <label className="date-range">
-            <input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} />
-            <span>至</span>
-            <input type="date" value={end} min={start} max={todayISO()} onChange={(e) => setEnd(e.target.value)} />
-          </label>
-          {data && (
-            <label className="ins-field">
-              节点
-              <select
+        <QueryBar onClear={hasFilter ? () => patch({ node: undefined, op: undefined, tab: undefined }) : undefined}>
+          <RangeChip state={rangeState} onChange={setRange} ranges={RANGES} />
+          <Chip label="节点" value={nodeId ? selectedNode?.name || nodeId : undefined} onClear={() => patch({ node: undefined })}>
+            {(close) => (
+              <OptionList
                 value={nodeId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  const node = nodes.find((row) => row.node_id === id);
-                  setScope({
-                    node: id || undefined,
-                    op: operatorName && (!node || node.per_operator.some((row) => row.operator === operatorName)) ? operatorName : undefined,
-                  });
+                empty={data ? "没有节点" : "加载中…"}
+                options={nodes.map((n) => ({ value: n.node_id, label: n.name, text: n.name, hint: n.error ? "拉取失败" : fmt(n.totals?.total_tokens || 0) }))}
+                onPick={(v) => {
+                  patch({ node: v });
+                  close();
                 }}
-              >
-                <option value="">全部节点 · {fmt(data.totals?.total_tokens || 0)}</option>
-                {nodes.map((node) => (
-                  <option key={node.node_id} value={node.node_id}>
-                    {node.name} · {node.error ? "拉取失败" : fmt(node.totals?.total_tokens || 0)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-        {err && <ErrorBar onRetry={retry}>{err}</ErrorBar>}
+              />
+            )}
+          </Chip>
+          <Chip label="账号" value={op || undefined} onClear={() => patch({ op: undefined, tab: undefined })}>
+            {(close) => (
+              <OptionList
+                value={op}
+                empty={data ? "所选范围内没有账号用量" : "加载中…"}
+                options={accOptions}
+                onPick={(v) => {
+                  patch({ op: v, tab: undefined });
+                  close();
+                }}
+              />
+            )}
+          </Chip>
+        </QueryBar>
 
+        {err && <ErrorBar onRetry={() => void load()}>{err}</ErrorBar>}
         {!selectedNode && failedNodes.length > 0 && (
           <p className="resource-warning">
-            已计入 {nodes.length - failedNodes.length}/{nodes.length} 个节点。失败：
-            {failedNodes.map((row) => row.name).join("、")}。
+            已计入 {nodes.length - failedNodes.length}/{nodes.length} 个节点。读不到：{failedNodes.map((n) => n.name).join("、")}。
           </p>
         )}
 
         {!data || !view ? (
           err ? null : <Card pad={false}><EmptyState loading /></Card>
-        ) : view.error && view.primary === "operators" ? (
-          <Card pad={false}><EmptyState>该节点用量不可用：{view.error}</EmptyState></Card>
-        ) : view.missing ? (
-          <Card pad={false}><EmptyState>该节点没有此账号用量</EmptyState></Card>
+        ) : selectedNode?.error ? (
+          <Card pad={false}><EmptyState>该节点用量不可用：{selectedNode.error}</EmptyState></Card>
         ) : (
           <>
             <StatCards totals={view.totals} />
-            <TrendCard data={data} daily={view.daily} />
-
-            {view.primary === "nodes" && (
-              <Card pad={false} className="grid ins-grid">
-                <Title>节点对比</Title>
-                {view.nodeCards.length ? (
-                  <>
-                    <div className={`gr th ${NODE_COLS}`}>
-                      <span>节点</span>
-                      <span>状态</span>
-                      <span>Token</span>
-                      <span>趋势</span>
-                      <span className="r">费用</span>
-                      <span className="r">turns</span>
-                      <span className="r">账号</span>
-                    </div>
-                    {view.nodeCards.map((node) => (
-                      <GridRow key={node.node_id} cols={NODE_COLS} onClick={() => setScope({ node: node.node_id })}>
-                        <div className="name"><div className="t"><b>{node.name}</b></div></div>
-                        <StatusDot tone={nodeStatusTone(node.status, node.error)}>
-                          {node.error ? "失败" : nodeStatusLabel(node.status)}
-                        </StatusDot>
-                        {node.error ? (
-                          <span className="c g-span-rest" title={node.error}>{node.error}</span>
-                        ) : (
-                          <>
-                            <TokenMeter value={node.totals?.total_tokens || 0} max={maxNode} />
-                            <MiniTrend daily={node.daily || []} granularity={data.granularity} />
-                            <span className="c r num">{fmtCost(node.totals?.total_cost_usd || 0)}</span>
-                            <span className="c r num">{node.totals?.turns || 0}</span>
-                            <span className="c r num">{node.totals?.operators || 0}</span>
-                          </>
-                        )}
-                      </GridRow>
-                    ))}
-                  </>
-                ) : (
-                  <EmptyState>尚未注册 Execution Node</EmptyState>
-                )}
-              </Card>
+            {view.opMissing ? (
+              <Card pad={false}><EmptyState>所选范围内{selectedNode ? "该节点上" : ""}账号「{op}」没有用量</EmptyState></Card>
+            ) : (
+              <TrendCard
+                title={granularity === "hour" ? "按小时趋势" : "按日趋势"}
+                sub={granularity === "hour" ? `${data.start_date} 每小时` : `${data.start_date} 至 ${data.end_date}`}
+                right={
+                  <Segmented
+                    value={granularity}
+                    onChange={setGranularity}
+                    options={[{ value: "day", label: "按日" }, { value: "hour", label: "按小时" }]}
+                  />
+                }
+                daily={view.daily}
+                granularity={granularity}
+              />
             )}
 
-            {view.primary === "operator-nodes" && (
-              <Card pad={false} className="grid ins-grid">
-                <Title
-                  right={
-                    view.operatorId ? (
-                      <span className="r">
-                        <Link className="link" to={`/operators/${encodeURIComponent(view.operatorId)}`}>
-                          打开账号
-                        </Link>
-                      </span>
-                    ) : undefined
-                  }
-                >
-                  节点拆分
-                </Title>
-                <div className={`gr th ${SPLIT_COLS}`}>
-                  <span>节点</span>
-                  <span>Token</span>
-                  <span>趋势</span>
-                  <span className="r">费用</span>
-                  <span className="r">turns</span>
-                </div>
-                {view.nodeCards.map((node) => (
-                  <GridRow key={node.node_id} cols={SPLIT_COLS} onClick={() => setScope({ node: node.node_id, op: operatorName })}>
-                    <div className="name"><div className="t"><b>{node.name}</b></div></div>
-                    {node.error ? (
-                      <span className="c g-span-rest-2" title={node.error}>{node.error}</span>
-                    ) : (
-                      <>
-                        <TokenMeter value={node.totals?.total_tokens || 0} max={maxNode} />
-                        <MiniTrend daily={node.daily || []} granularity={data.granularity} />
-                        <span className="c r num">{fmtCost(node.totals?.total_cost_usd || 0)}</span>
-                        <span className="c r num">{node.totals?.turns || 0}</span>
-                      </>
-                    )}
-                  </GridRow>
-                ))}
-              </Card>
+            <div className="tabs flush">
+              {tabs.map((t) => (
+                <button key={t.key} type="button" className={`tab${t.key === tab ? " active" : ""}`} onClick={() => patch({ tab: t.key })}>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            {tab === "account" && (
+              <DataGrid
+                cols={accountCols}
+                rows={view.accounts}
+                rowKey={(r) => r.operator}
+                empty={selectedNode ? "该节点暂无账号用量" : "暂无账号用量"}
+                defaultSort={{ key: "tok", dir: "desc" }}
+                csv={{
+                  filename: fname("accounts"),
+                  header: ["账号", "input", "output", "缓存命中", "缓存写入", "总 tokens", "费用 USD", "turns", "节点数"],
+                  row: (r) => [r.operator, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_creation_tokens, r.total_tokens, r.total_cost_usd, r.turns, r.node_count],
+                }}
+              />
             )}
-
-            {view.primary === "operators" && (
-              <>
-                <OperatorList
-                  title="账号消耗"
-                  empty="该节点暂无账号用量"
-                  cols={OP_NODE_COLS}
-                  rows={view.operators}
-                  max={maxOp}
-                  showNodes={false}
-                  onPick={(row) => setScope({ node: selectedNode?.node_id, op: row.operator })}
-                />
-                <ModelList models={view.models} />
-              </>
+            {tab === "node" && (
+              <DataGrid
+                cols={nodeCols}
+                rows={nodeRows}
+                rowKey={(n) => n.node_id}
+                empty="尚未注册 Execution Node"
+                defaultSort={{ key: "tok", dir: "desc" }}
+                spanRest={{ from: 2, when: (n) => (n.error ? <span title={n.error}>{n.error}</span> : null) }}
+                csv={{
+                  filename: fname("nodes"),
+                  header: ["节点", "状态", "错误", "总 tokens", "费用 USD", "turns", "账号数"],
+                  row: (n) => [n.name, nodeStatusLabel(n.status), n.error, n.shown.totals.total_tokens, n.shown.totals.total_cost_usd, n.shown.totals.turns, n.shown.totals.operators],
+                }}
+              />
             )}
-
-            {view.primary === "nodes" && (
-              <>
-                <ModelList models={view.models} />
-                <OperatorList
-                  title="账号消耗"
-                  empty="暂无账号用量"
-                  cols={OP_ALL_COLS}
-                  rows={view.operators}
-                  max={maxOp}
-                  showNodes
-                  onPick={(row) => setScope({ op: row.operator })}
-                />
-              </>
+            {tab === "model" && (
+              <DataGrid
+                cols={modelCols}
+                rows={view.models}
+                sub={engineSummary}
+                rowKey={(r) => `${r.engine}:${r.model}`}
+                empty="暂无模型用量"
+                defaultSort={{ key: "tok", dir: "desc" }}
+                csv={{
+                  filename: fname("models"),
+                  header: ["模型", "引擎", "总 tokens", "费用 USD", "turns"],
+                  row: (r) => [r.model, engineLabel(r.engine), r.total_tokens, r.total_cost_usd, r.turns],
+                }}
+              />
             )}
           </>
         )}
       </PageBody>
     </>
-  );
-}
-
-function OperatorList({
-  title,
-  empty,
-  cols,
-  rows,
-  max,
-  showNodes,
-  onPick,
-}: {
-  title: string;
-  empty: string;
-  cols: string;
-  rows: OpRow[];
-  max: number;
-  showNodes: boolean;
-  onPick: (row: OpRow) => void;
-}) {
-  return (
-    <Card pad={false} className="grid ins-grid">
-      <Title>{title}</Title>
-      {rows.length ? (
-        <>
-          <div className={`gr th ${cols}`}>
-            <span>账号</span>
-            <span>Token</span>
-            <span className="r">费用</span>
-            <span className="r">turns</span>
-            {showNodes && <span className="r">节点数</span>}
-          </div>
-          {rows.map((row) => (
-            <GridRow key={row.operator} cols={cols} onClick={() => onPick(row)}>
-              <div className="name"><div className="t"><b>{row.operator}</b></div></div>
-              <TokenMeter value={row.total_tokens} max={max} />
-              <span className="c r num">{fmtCost(row.total_cost_usd)}</span>
-              <span className="c r num">{row.turns || 0}</span>
-              {showNodes && <span className="c r num">{row.node_count || 0}</span>}
-            </GridRow>
-          ))}
-        </>
-      ) : (
-        <EmptyState>{empty}</EmptyState>
-      )}
-    </Card>
   );
 }

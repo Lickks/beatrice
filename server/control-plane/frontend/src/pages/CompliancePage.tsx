@@ -2,18 +2,24 @@
  * 合规审查页 —— 谁被引擎侧的安全策略拦下过。
  *
  * 只观测，不做任何处置。上半是按人聚合的汇总，下半是命中明细：一个人连触发十几次的时候，
- * 流水账会把其他人挤出屏幕，所以先按人汇总；点汇总里的一行，明细只看该账号。
+ * 流水账会把其他人挤出屏幕，所以先按人汇总；点汇总里的一行，明细只看该账号（查询条的「账号」同步）。
  *
  * 命中来自两条下行流（cc-mgr 与 codex app-server），逐节点存在各自的库里，
  * 由控制面扇出汇总（某个节点离线只会在页面上提示，其余节点的记录照常显示）。明细必须显示引擎：两侧的分类取值空间不通用，codex 那侧
  * 协议还不带模型名，不标引擎就读不懂那一行。
+ *
+ * 服务端只认「最近 N 天」滚动窗口，自定义起止日期在前端按本地日期再筛一遍。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
-import { Card, EmptyState, ErrorBar, PageBody, PageHeader, Segmented } from "../components/ui";
+import { Copyable, ErrorBar, PageBody, PageHeader, RelTime } from "../components/ui";
 import { IconRefresh } from "../icons";
 import "../styles/insights.css";
+import { DataGrid, type Col } from "./insights/DataGrid";
+import { Expand } from "./insights/Expand";
+import { daysBetween, engineLabel, errText, todayISO } from "./insights/format";
+import { Chip, OptionList, QueryBar, RangeChip, resolveRange, useRangeQuery, useUrlParams, type RangeKey } from "./insights/query";
 
 type Hit = {
   id: string;
@@ -27,15 +33,7 @@ type Hit = {
   created_at: string;
 };
 
-const ENGINE_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex" };
-
-type Row = {
-  operator: string;
-  operator_id: string;
-  total_hits: number;
-  recent_hits: number;
-  last_hit_at: string;
-};
+type Row = { operator: string; operator_id: string; total_hits: number; recent_hits: number; last_hit_at: string };
 
 type Overview = {
   days: number;
@@ -44,70 +42,109 @@ type Overview = {
   failures: { node_id: string; name: string; error: string }[];
 };
 
-const RANGES = [
-  { days: 7, label: "近 7 天" },
-  { days: 30, label: "近 30 天" },
-  { days: 0, label: "全部" },
-];
+const RANGES: RangeKey[] = ["7", "30", "90", "all", "custom"];
 
-function engineLabel(engine: string): string {
-  // 空串 = 补 engine 列之前写进来的老行，那时确实没记，别硬猜成 Claude。
-  return ENGINE_LABELS[engine] || engine || "未记录";
-}
+const localDay = (iso: string) => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 
-function time(value: string): string {
-  if (!value) return "不可用";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString("zh-CN", { hour12: false });
-}
+const fullTime = (v: string) => {
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? v : d.toLocaleString("zh-CN", { hour12: false });
+};
 
 export default function CompliancePage() {
   const { token } = useAuth();
-  const [days, setDays] = useState(7);
-  const [engine, setEngine] = useState("");
+  const [sp, patch] = useUrlParams();
+  const [rangeState, setRange] = useRangeQuery("compliance", "7", RANGES);
+  const engine = sp.get("engine") || "";
+  const account = sp.get("op") || "";
+
+  const { start, end } = resolveRange(rangeState);
+  // 服务端窗口：全部 = 0；否则从起始日算到今天
+  const winDays = rangeState.range === "all" ? 0 : Math.max(1, daysBetween(start, todayISO()));
+  const serverSide = rangeState.range !== "custom" && !engine;
+
   const [data, setData] = useState<Overview | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [open, setOpen] = useState("");
 
-  const load = useCallback(
-    async (window: number) => {
-      if (!token) return;
-      setLoading(true);
-      try {
-        setData(await rpc<Overview>(token, "admin_compliance_overview", { days: window }));
-        setError("");
-      } catch (reason) {
-        setError(reason instanceof Error ? reason.message : String(reason));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [token]
-  );
-
+  const load = useCallback(async () => {
+    if (!token) return;
+    setLoading(true);
+    try {
+      setData(await rpc<Overview>(token, "admin_compliance_overview", { days: winDays }));
+      setError("");
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [token, winDays]);
   useEffect(() => {
-    void load(days);
-  }, [load, days]);
+    void load();
+  }, [load]);
 
-  const hits = useMemo(
-    () => (data?.hits || []).filter((hit) => !engine || hit.engine === engine),
-    [data, engine]
+  // 范围 + 引擎筛过的命中（不含账号条件：汇总表要靠它挑账号）
+  const scoped = useMemo(
+    () =>
+      (data?.hits || []).filter((h) => {
+        if (engine && h.engine !== engine) return false;
+        if (rangeState.range === "all") return true;
+        const day = localDay(h.created_at);
+        return !!day && day >= start && day <= end;
+      }),
+    [data, engine, rangeState.range, start, end],
   );
-  // 选了引擎就按该引擎的明细重算汇总；累计是全引擎口径，筛选时不显示。
+  const detail = account ? scoped.filter((h) => h.operator === account) : scoped;
+
+  // 汇总：预设范围且不筛引擎时直接用服务端数字；否则按筛后的明细重算，只留有命中的账号
   const rows = useMemo(() => {
     const base = data?.per_operator || [];
-    if (!engine) return base;
+    if (serverSide) return base;
     return base
-      .map((row) => {
-        const own = hits.filter((hit) => hit.operator === row.operator);
-        return { ...row, recent_hits: own.length, last_hit_at: own[0]?.created_at || "" };
+      .map((r) => {
+        const own = scoped.filter((h) => h.operator === r.operator);
+        return { ...r, recent_hits: own.length, last_hit_at: own[0]?.created_at || "" };
       })
-      .filter((row) => row.recent_hits > 0);
-  }, [data, engine, hits]);
-  const shown = open ? hits.filter((hit) => hit.operator === open) : hits;
-  const rangeLabel = RANGES.find((item) => item.days === days)?.label;
+      .filter((r) => r.recent_hits > 0);
+  }, [data, serverSide, scoped]);
+  const latestCategory = (op: string) => scoped.find((h) => h.operator === op)?.category || "不可用";
+  const accountNames = useMemo(() => [...new Set([...(data?.per_operator || []).map((r) => r.operator), ...(data?.hits || []).map((h) => h.operator)])].sort(), [data]);
+
+  const rangeHead = rangeState.range === "all" ? "全部" : rangeState.range === "custom" ? "范围内" : `近 ${rangeState.range} 天`;
+  const toggle = (op: string) => patch({ op: account === op ? undefined : op });
+
+  const sumCols: Col<Row>[] = [
+    { key: "op", label: "账号", w: "1.4fr", sort: (r) => r.operator, render: (r) => <div className="name"><div className="t"><b>{r.operator}</b></div></div> },
+    {
+      key: "recent",
+      label: rangeHead,
+      w: "100px",
+      align: "r",
+      sort: (r) => r.recent_hits,
+      render: (r) => <span className="c r"><span className={r.recent_hits > 3 ? "badge danger" : "badge warn"}>{r.recent_hits}</span></span>,
+    },
+    { key: "total", label: "累计", w: "100px", align: "r", sort: (r) => r.total_hits, render: (r) => <span className="c r num">{engine ? "—" : r.total_hits}</span> },
+    { key: "cat", label: "最近命中分类", w: "1.4fr", render: (r) => <span className="c">{latestCategory(r.operator)}</span> },
+    { key: "last", label: "最近一次命中", w: "1.4fr", sort: (r) => r.last_hit_at || "", render: (r) => <span className="c num"><RelTime value={r.last_hit_at} empty="不可用" /></span> },
+  ];
+
+  const hitCols: Col<Hit>[] = [
+    { key: "t", label: "时间", w: "130px", sort: (h) => h.created_at, render: (h) => <span className="c num"><RelTime value={h.created_at} empty="不可用" /></span> },
+    { key: "op", label: "账号", w: "110px", sort: (h) => h.operator, render: (h) => <span className="c v">{h.operator}</span> },
+    { key: "node", label: "节点", w: "110px", sort: (h) => h.node, render: (h) => <span className="c">{h.node}</span> },
+    { key: "eng", label: "引擎", w: "80px", sort: (h) => h.engine, render: (h) => <span className="c">{engineLabel(h.engine)}</span> },
+    { key: "model", label: "模型", w: "1.2fr", render: (h) => <span className="c">{h.model || (h.engine === "codex" ? "协议不提供" : "不可用")}</span> },
+    { key: "sid", label: "会话 ID", w: "1.4fr", render: (h) => <span className="c"><Copyable text={h.session_id} /></span> },
+    { key: "cat", label: "分类", w: "110px", sort: (h) => h.category, render: (h) => <span className="c">{h.category}</span> },
+    { key: "exp", label: "拒答说明", w: "2fr", render: (h) => <Expand text={h.explanation || "不可用"} /> },
+  ];
+
+  const hasFilter = !!(engine || account);
+  const fname = (what: string) => `compliance-${what}-${rangeState.range === "all" ? "all" : `${start}_${end}`}`;
 
   return (
     <>
@@ -115,105 +152,82 @@ export default function CompliancePage() {
         title="合规审查"
         busy={loading && !!data}
         actions={
-          <button className="icon-btn" disabled={loading} onClick={() => void load(days)} title="刷新" type="button">
+          <button className="icon-btn" disabled={loading} onClick={() => void load()} title="刷新" type="button">
             <IconRefresh />
           </button>
         }
       />
       <PageBody>
-        <div className="ins-bar">
-          <Segmented
-            value={String(days)}
-            onChange={(v) => setDays(Number(v))}
-            options={RANGES.map((item) => ({ value: String(item.days), label: item.label }))}
-          />
-          <Segmented
-            value={engine}
-            onChange={setEngine}
-            options={[
-              { value: "", label: "全部引擎" },
-              { value: "claude", label: "Claude" },
-              { value: "codex", label: "Codex" },
-            ]}
-          />
-        </div>
+        <QueryBar onClear={hasFilter ? () => patch({ engine: undefined, op: undefined }) : undefined}>
+          <RangeChip state={rangeState} onChange={setRange} ranges={RANGES} />
+          <Chip label="引擎" value={engine ? engineLabel(engine) : undefined} onClear={() => patch({ engine: undefined })}>
+            {(close) => (
+              <OptionList
+                value={engine}
+                options={[{ value: "claude", label: "Claude" }, { value: "codex", label: "Codex" }]}
+                onPick={(v) => {
+                  patch({ engine: v });
+                  close();
+                }}
+              />
+            )}
+          </Chip>
+          <Chip label="账号" value={account || undefined} onClear={() => patch({ op: undefined })}>
+            {(close) => (
+              <OptionList
+                value={account}
+                empty={data ? "没有账号触发过" : "加载中…"}
+                options={accountNames.map((n) => ({ value: n, label: n }))}
+                onPick={(v) => {
+                  patch({ op: v });
+                  close();
+                }}
+              />
+            )}
+          </Chip>
+        </QueryBar>
 
-        {error && <ErrorBar onRetry={() => void load(days)}>{error}</ErrorBar>}
-        {(data?.failures || []).map((item) => (
-          <ErrorBar key={item.node_id} onRetry={() => void load(days)}>
-            节点 {item.name} 没查到：{item.error}（其余节点的记录仍在下面）
+        {error && <ErrorBar onRetry={() => void load()}>{error}</ErrorBar>}
+        {(data?.failures || []).map((f) => (
+          <ErrorBar key={f.node_id} onRetry={() => void load()}>
+            节点 {f.name} 没查到：{f.error}（其余节点的记录仍在下面）
           </ErrorBar>
         ))}
 
-        <Card pad={false} className="grid ins-grid">
-          <div className="sec-t">按账号汇总</div>
-          <div className="gr th g-sum">
-            <span>账号</span>
-            <span className="r">{rangeLabel}</span>
-            <span className="r">累计</span>
-            <span>最近命中分类</span>
-            <span>最近一次命中</span>
-          </div>
-          {rows.length === 0 && <EmptyState loading={loading && !data}>这段时间没有人触发官方分类器。</EmptyState>}
-          {rows.map((row) => {
-            const latest = (data?.hits || []).find(
-              (hit) => hit.operator === row.operator && (!engine || hit.engine === engine)
-            );
-            return (
-              <div
-                className={`gr g-sum clickable${open === row.operator ? " on" : ""}`}
-                key={row.operator}
-                onClick={() => setOpen(open === row.operator ? "" : row.operator)}
-                title="点一下只看该账号的明细，再点取消"
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => e.key === "Enter" && setOpen(open === row.operator ? "" : row.operator)}
-              >
-                <div className="name"><div className="t"><b>{row.operator}</b></div></div>
-                <span className="c r">
-                  <span className={row.recent_hits > 3 ? "badge danger" : "badge warn"}>{row.recent_hits}</span>
-                </span>
-                <span className="c r num">{engine ? "—" : row.total_hits}</span>
-                <span className="c">{latest?.category || "不可用"}</span>
-                <span className="c num">{time(row.last_hit_at)}</span>
-              </div>
-            );
-          })}
-        </Card>
+        <DataGrid
+          title="按账号汇总"
+          sub="点一行只看该账号的明细，再点取消"
+          cols={sumCols}
+          rows={rows}
+          rowKey={(r) => r.operator}
+          onRowClick={(r) => toggle(r.operator)}
+          rowClass={(r) => (r.operator === account ? "on" : "")}
+          loading={loading && !data}
+          empty="这段时间没有人触发官方分类器。"
+          defaultSort={{ key: "recent", dir: "desc" }}
+          csv={{
+            filename: fname("summary"),
+            header: ["账号", rangeHead, "累计", "最近命中分类", "最近一次命中"],
+            row: (r) => [r.operator, r.recent_hits, engine ? "" : r.total_hits, latestCategory(r.operator), fullTime(r.last_hit_at)],
+          }}
+        />
 
-        <Card pad={false} className="grid ins-grid wide">
-          <div className="sec-t">
-            命中明细
-            {open && (
-              <span className="ins-sub">
-                只看 {open} · <a href="#all" onClick={(e) => { e.preventDefault(); setOpen(""); }}>显示全部</a>
-              </span>
-            )}
-          </div>
-          <div className="gr th g-hit">
-            <span>时间</span>
-            <span>账号</span>
-            <span>节点</span>
-            <span>引擎</span>
-            <span>模型</span>
-            <span>会话 ID</span>
-            <span>分类</span>
-            <span>拒答说明</span>
-          </div>
-          {shown.length === 0 && <EmptyState loading={loading && !data}>这段时间内没有明细。</EmptyState>}
-          {shown.map((hit) => (
-            <div className="gr g-hit" key={hit.id}>
-              <span className="c num">{time(hit.created_at)}</span>
-              <span className="c v">{hit.operator}</span>
-              <span className="c">{hit.node}</span>
-              <span className="c">{engineLabel(hit.engine)}</span>
-              <span className="c">{hit.model || (hit.engine === "codex" ? "协议不提供" : "不可用")}</span>
-              <span className="c mono" title={hit.session_id}>{hit.session_id}</span>
-              <span className="c">{hit.category}</span>
-              <span className="c wrap">{hit.explanation || "不可用"}</span>
-            </div>
-          ))}
-        </Card>
+        <DataGrid
+          title="命中明细"
+          sub={`${detail.length} 条${account ? ` · 只看 ${account}` : ""} · 每个节点最多取最近 200 条`}
+          cols={hitCols}
+          rows={detail}
+          rowKey={(h) => h.id}
+          loading={loading && !data}
+          empty="这段时间内没有明细。"
+          defaultSort={{ key: "t", dir: "desc" }}
+          minWidth={1080}
+          csv={{
+            filename: fname("hits"),
+            header: ["时间", "账号", "节点", "引擎", "模型", "会话 ID", "分类", "拒答说明"],
+            row: (h) => [fullTime(h.created_at), h.operator, h.node, engineLabel(h.engine), h.model, h.session_id, h.category, h.explanation],
+          }}
+        />
       </PageBody>
     </>
   );
