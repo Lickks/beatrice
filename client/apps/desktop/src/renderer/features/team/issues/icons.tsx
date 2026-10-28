@@ -5,17 +5,20 @@ import type { IssuePriority, StatusCategory, TeamStatus } from './types';
 
 export function StatusIcon({
   status,
+  statusKey,
   category,
   color,
   className,
 }: {
   status?: TeamStatus;
+  /** 手上没有整条状态记录、只有 key 时用（决定进行中 / 待检查 / 阻塞画几分之几） */
+  statusKey?: string;
   category?: StatusCategory | null;
   color?: string;
   className?: string;
 }) {
   const cat = status?.category ?? category ?? 'unstarted';
-  const key = status?.key;
+  const key = status?.key ?? statusKey;
   const stroke = status?.color ?? color ?? 'currentColor';
   const common = cn('h-3.5 w-3.5 shrink-0', className);
   if (cat === 'done' || cat === 'closed') {

@@ -163,7 +163,8 @@
     "restoreDraft": "恢复",
     "discard": "丢弃",
     "draftSaved": "已存为草稿，下次新建时带出来",
-    "moreFields": "更多字段"
+    "moreFields": "更多字段",
+    "titleRequired": "请输入标题后再创建"
   },
   "quick": {
     "title": "用数字员工创建",

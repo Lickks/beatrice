@@ -32,6 +32,7 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Switch } from '@/components/ui/switch';
+import { Tip } from '@/components/ui/tooltip';
 import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -43,6 +44,7 @@ import { SourceContextPreviewCard, useSourceContextFailure } from './detail/Sour
 import { isAgentAssignee, useIssueCatalog } from './catalog';
 import { MANUAL_CREATE_FIELDS, QUICK_CREATE_FIELDS, useCreateFields, type ManualCreateField } from './createFields';
 import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
+import { hasWords, issueDrafts, manualWords, type SpaceDraft } from './draftStore';
 import { PriorityIcon, StatusIcon } from './icons';
 import {
   ActorAvatar,
@@ -95,18 +97,6 @@ const EMPTY: IssueDraft = {
 const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
 
 const SUBMIT_KEYS = window.electronAPI?.platform === 'darwin' ? '⌘ ↵' : 'Ctrl ↵';
-
-/** 每个团队空间一份没提交的草稿，两种模式共用（只在内存里，重启客户端就没了）；savedAt 是最后一次改动的时间 */
-interface SpaceDraft {
-  manual: IssueDraft | null;
-  prompt: string;
-  savedAt: number;
-}
-const drafts = new Map<string, SpaceDraft>();
-const saveDraft = (spaceId: string, patch: Partial<Omit<SpaceDraft, 'savedAt'>>) =>
-  drafts.set(spaceId, { manual: null, prompt: '', ...drafts.get(spaceId), ...patch, savedAt: Date.now() });
-const manualWords = (d: IssueDraft | null | undefined) => !!(d?.title.trim() || d?.description.trim());
-const hasWords = (d: SpaceDraft | undefined) => !!(d && (manualWords(d.manual) || d.prompt.trim()));
 
 type CreateMode = 'manual' | 'agent';
 type QuickActor = { type: 'employee' | 'squad'; id: string };
@@ -374,10 +364,10 @@ export function CreateIssueDialog({
   useEffect(() => {
     if (open) {
       keepDraft.current = !defaults || Object.keys(defaults).length === 0;
-      const kept = keepDraft.current ? drafts.get(spaceId) : undefined;
+      const kept = keepDraft.current ? issueDrafts.get(spaceId) : undefined;
       // 没写字的草稿不恢复（也不留着）：只改过状态之类的不该带到下一次
       const restore = hasWords(kept) ? kept : undefined;
-      if (keepDraft.current && !restore) drafts.delete(spaceId);
+      if (keepDraft.current && !restore) issueDrafts.delete(spaceId);
       const saved = restore?.manual ?? undefined;
       // 从评论创建默认交给数字员工（照 Multica）；预填了状态（看板某列）的只能手动填；其余按上次切到的模式
       const startMode: CreateMode = anchorCommentId || (!defaults?.status && readStored(MODE_KEY) === 'agent') ? 'agent' : 'manual';
@@ -408,13 +398,13 @@ export function CreateIssueDialog({
   const update = (patch: Partial<IssueDraft>) =>
     setDraft((d) => {
       const next = { ...d, ...patch };
-      if (keepDraft.current) saveDraft(spaceId, { manual: next });
+      if (keepDraft.current) issueDrafts.save(spaceId, { manual: next });
       return next;
     });
   const set = <K extends keyof IssueDraft>(key: K, value: IssueDraft[K]) => update({ [key]: value } as Partial<IssueDraft>);
   /** 「丢弃草稿」：两种模式的一起清掉 */
   const discard = () => {
-    drafts.delete(spaceId);
+    issueDrafts.delete(spaceId);
     restoredRef.current = null;
     setPrompt('');
     setDraft({ ...EMPTY, ...defaults });
@@ -426,7 +416,7 @@ export function CreateIssueDialog({
 
   const editPrompt = (md: string) => {
     setPrompt(md);
-    if (keepDraft.current) saveDraft(spaceId, { prompt: md });
+    if (keepDraft.current) issueDrafts.save(spaceId, { prompt: md });
   };
 
   /** 把另一种模式里写的字带进 `into` 这边（这边已有内容就不覆盖） */
@@ -455,10 +445,10 @@ export function CreateIssueDialog({
     if (mode === 'agent') {
       const manual = { ...draft, title: '', description: '' };
       setDraft(manual);
-      if (keepDraft.current) saveDraft(spaceId, { manual });
+      if (keepDraft.current) issueDrafts.save(spaceId, { manual });
     } else {
       setPrompt('');
-      if (keepDraft.current) saveDraft(spaceId, { prompt: '' });
+      if (keepDraft.current) issueDrafts.save(spaceId, { prompt: '' });
     }
     // 只在开始写的那一下处理
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -509,7 +499,7 @@ export function CreateIssueDialog({
       }
       writeStored(actorKey(spaceId), JSON.stringify(actor));
       toast.success(t('quick.sent', { name: catalog.actorName(actor.type, actor.id) }), { duration: 5000 });
-      drafts.delete(spaceId);
+      issueDrafts.delete(spaceId);
       setRestoredAt(null);
       setPendingAt(null);
       if (another) {
@@ -548,7 +538,7 @@ export function CreateIssueDialog({
         ? await postSubIssue({ mode: 'manual', issue: body })
         : await teamApi.post<TeamIssue>(`/team/v1/spaces/${spaceId}/issues`, body);
       if (!issue) return;
-      drafts.delete(spaceId);
+      issueDrafts.delete(spaceId);
       setPrompt('');
       setRestoredAt(null);
       setPendingAt(null);
@@ -570,6 +560,7 @@ export function CreateIssueDialog({
   };
 
   const agent = mode === 'agent';
+  const titleMissing = !agent && !draft.title.trim();
   const listed = (agent ? createFields.quick : createFields.manual) as string[];
   const holds: Record<ManualCreateField, boolean> = {
     status: draft.status !== 'todo',
@@ -627,7 +618,7 @@ export function CreateIssueDialog({
       open={open}
       onOpenChange={(v) => {
         // Esc / × 关掉时写了字的内容留成草稿：提示一声，免得以为丢了或者不知道下次会带出来
-        if (!v && keepDraft.current && hasWords(drafts.get(spaceId))) toast.success(t('create.draftSaved'));
+        if (!v && keepDraft.current && hasWords(issueDrafts.get(spaceId))) toast.success(t('create.draftSaved'));
         onOpenChange(v);
       }}
     >
@@ -815,21 +806,24 @@ export function CreateIssueDialog({
               <Switch checked={another} onCheckedChange={setAnother} aria-label={t('create.another')} />
               {t('create.another')}
             </label>
-            <Button
-              variant="cta"
-              size="md"
-              aria-label={agent ? t('quick.submit') : t('create.submit')}
-              disabled={
-                uploads.busy || (!!anchorCommentId && !source.preview) || (agent ? !prompt.trim() || !actorUsable(actor) : !draft.title.trim())
-              }
-              loading={busy}
-              onClick={() => void submit()}
-            >
-              <span>{agent ? t('quick.submit') : t('create.submit')}</span>
-              <kbd aria-hidden className="rounded border border-current/50 px-1 font-sans text-[11px] opacity-90">
-                {SUBMIT_KEYS}
-              </kbd>
-            </Button>
+            <Tip text={titleMissing ? t('create.titleRequired') : null} delay={200}>
+              <Button
+                variant="cta"
+                size="md"
+                aria-label={agent ? t('quick.submit') : t('create.submit')}
+                // 缺标题时用 aria-disabled：按钮仍可悬停出提示，点一下把焦点送回标题框（照 Multica）；submit() 自己也会判空
+                aria-disabled={titleMissing || undefined}
+                disabled={uploads.busy || (!!anchorCommentId && !source.preview) || (agent && (!prompt.trim() || !actorUsable(actor)))}
+                className={cn(titleMissing && 'cursor-not-allowed opacity-60')}
+                loading={busy}
+                onClick={() => (titleMissing ? titleRef.current?.focus() : void submit())}
+              >
+                <span>{agent ? t('quick.submit') : t('create.submit')}</span>
+                <kbd aria-hidden className="rounded border border-current/50 px-1 font-sans text-[11px] opacity-90">
+                  {SUBMIT_KEYS}
+                </kbd>
+              </Button>
+            </Tip>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

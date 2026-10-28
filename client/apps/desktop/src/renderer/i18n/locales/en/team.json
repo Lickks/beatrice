@@ -21,6 +21,9 @@
     "skills": "Skills",
     "usage": "Usage",
     "settings": "Settings",
+    "unpin": "Unpin",
+    "showMorePins": "Show {{count}} more…",
+    "showFewerPins": "Show less",
     "groups": {
       "work": "Work",
       "aiTeam": "AI team",

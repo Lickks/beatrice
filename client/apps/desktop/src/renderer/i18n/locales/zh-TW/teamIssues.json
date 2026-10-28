@@ -163,7 +163,8 @@
     "restoreDraft": "還原",
     "discard": "捨棄",
     "draftSaved": "已存為草稿，下次新建時帶出來",
-    "moreFields": "更多欄位"
+    "moreFields": "更多欄位",
+    "titleRequired": "請輸入標題後再創建"
   },
   "quick": {
     "title": "用數位員工建立",

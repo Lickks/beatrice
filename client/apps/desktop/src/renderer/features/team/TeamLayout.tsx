@@ -7,7 +7,8 @@
  *
  * 窗口窄于 1100px 时导航最宽只占 240px（只在 Team 里：收件箱、任务详情是两栏，主区要留够）。
  *
- * 「置顶」区照 Multica app-sidebar 能拖着排序（和 Solo 侧栏同一个 SortableList），松手就按新顺序存（PUT /pins/reorder）。
+ * 「置顶」区在 PinnedNav.tsx：照 Multica app-sidebar 画类型图标、悬停取消置顶、超过 5 项折叠、能拖着排序，松手就按新顺序存（PUT /pins/reorder）。
+ * 「对话」行带未读数；「新建任务」有没提交的草稿时图标上亮小圆点；导航滚动区能滚的那一侧边缘渐隐。
  */
 import {
   BarChart3,
@@ -20,7 +21,6 @@ import {
   Inbox,
   ListTodo,
   MessageSquare,
-  Pin,
   Settings,
   SquarePen,
   Target,
@@ -28,14 +28,13 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
 import { ChromeActions } from '@/components/layout/ChromeActions';
 import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeometry';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
-import { SortableList } from '@/components/sidebar/SortableList';
 import { UserInfoSection } from '@/components/sidebar/UserInfoSection';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { SectionCollapse } from '@/features/cc-agent/sidebar/SectionCollapse';
@@ -47,19 +46,23 @@ import { readPanelCollapsed, writePanelCollapsed } from '@/layout/collapsePrefs'
 import { cn } from '@/lib/utils';
 
 import { teamApi } from './api';
+import { useChatUnread } from './chat/useChatUnread';
 import { commentDrafts } from './comments/drafts';
 import { useTeamEvents } from './events';
 import { useInboxBanner } from './inbox/useInboxBanner';
+import { issueDrafts, useHasIssueDraft } from './issues/draftStore';
 import { ModeSwitcher } from './ModeSwitcher';
 import { saveRoute, teamMode } from './modeStore';
 import { teamPath, useTeamSpaceId } from './nav';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
 import { needsOnboarding, ONBOARDING_PATH } from './onboarding/OnboardingStrip';
+import { pinPath, PinnedList, type TeamPinItem } from './PinnedNav';
 import { NewIssueDialog, TeamSearch } from './search/TeamSearch';
 import { loadTeamMe, useTeamMe } from './useTeamMe';
 import { useTeamGlobalShortcuts, useTeamShortcut } from './useTeamShortcut';
 import { useTeamSpaces } from './useTeamSpaces';
 import { useNarrowWindow } from './useNarrowWindow';
+import { useScrollFade } from './useScrollFade';
 
 interface NavItem {
   page: string;
@@ -99,13 +102,6 @@ export const TEAM_NAV_FOOTER: NavItem[] = [
   { page: 'usage', label: 'usage', icon: BarChart3 },
   { page: 'settings', label: 'settings', icon: Settings },
 ];
-
-interface TeamPinItem {
-  id: string;
-  item_type: 'issue' | 'project' | 'view';
-  item_id: string;
-  title?: string;
-}
 
 function NavRow({ to, icon: Icon, label, count = 0, draggable }: { to: string; icon: LucideIcon; label: string; count?: number; draggable?: boolean }) {
   return (
@@ -233,16 +229,7 @@ function NavGroup({
   );
 }
 
-/** 置顶项的页面：任务 / 项目详情；保存的视图打开任务页并选中它。 */
-function pinPath(pin: TeamPinItem): string {
-  const id = encodeURIComponent(pin.item_id);
-  if (pin.item_type === 'view') return `issues?view=${id}`;
-  return `${pin.item_type === 'project' ? 'projects' : 'issues'}/${id}`;
-}
-
-const pinId = (pin: TeamPinItem) => pin.id;
-
-function useTeamPins(spaceId: string): { pins: TeamPinItem[]; reorder: (ids: string[]) => void } {
+function useTeamPins(spaceId: string): { pins: TeamPinItem[]; reorder: (ids: string[]) => void; unpin: (id: string) => void } {
   const [pins, setPins] = useState<TeamPinItem[]>([]);
   const refresh = useCallback(() => {
     teamApi
@@ -254,6 +241,10 @@ function useTeamPins(spaceId: string): { pins: TeamPinItem[]; reorder: (ids: str
   useTeamEvents((e) => {
     // 保存的视图改名 / 删除也会改置顶的标题或把它摘掉
     if (e.type === 'reset' || ((e.type.startsWith('pin:') || e.type.startsWith('issue_view:')) && (!e.space_id || e.space_id === spaceId))) refresh();
+    // 置顶的任务改了状态、项目改了图标，行上的图标跟着变
+    const p = (e.payload ?? {}) as { issue?: { id?: string }; project?: { id?: string } };
+    const changed = e.type === 'issue:updated' ? p.issue?.id : e.type === 'project:updated' ? p.project?.id : undefined;
+    if (changed && pins.some((pin) => pin.item_id === changed)) refresh();
   });
   /** 拖完先按新顺序显示，再存（照 Multica useReorderPins：位置写成 1..n）；存不上就按服务端的重取 */
   const reorder = useCallback(
@@ -265,7 +256,15 @@ function useTeamPins(spaceId: string): { pins: TeamPinItem[]; reorder: (ids: str
     },
     [spaceId, refresh],
   );
-  return { pins, reorder };
+  /** 先从侧栏摘掉，再删（照 Multica useDeletePin）；删不掉就按服务端的重取 */
+  const unpin = useCallback(
+    (id: string) => {
+      setPins((prev) => prev.filter((p) => p.id !== id));
+      teamApi.del(`/team/v1/pins/${encodeURIComponent(id)}`).catch(refresh);
+    },
+    [refresh],
+  );
+  return { pins, reorder, unpin };
 }
 
 /** 别处删了团队空间、把我移出时清掉那个空间的评论草稿（照 Multica use-realtime-sync）；自己删 / 离开在设置页里清。 */
@@ -275,7 +274,10 @@ function useCommentDraftCleanup() {
     const p = (e.payload ?? {}) as { space_id?: string; user_id?: string };
     const spaceId = p.space_id || e.space_id;
     if (!spaceId) return;
-    if (e.type === 'space:deleted' || (e.type === 'member:removed' && meId && p.user_id === meId)) commentDrafts.clearSpace(spaceId);
+    if (e.type === 'space:deleted' || (e.type === 'member:removed' && meId && p.user_id === meId)) {
+      commentDrafts.clearSpace(spaceId);
+      issueDrafts.delete(spaceId);
+    }
   });
 }
 
@@ -286,7 +288,7 @@ export function TeamLayout() {
   const { dataOwnerId, user } = useAuth();
   const spaceId = useTeamSpaceId();
   const spaces = useTeamSpaces();
-  const { pins, reorder: reorderPins } = useTeamPins(spaceId);
+  const { pins, reorder: reorderPins, unpin: unpinPin } = useTeamPins(spaceId);
   const [collapsed, toggleCollapsed] = useNavCollapsed();
   // 宽度和 Solo 侧栏共用（同一个存档、同一套上下限），拖哪边两边一起变
   const { width: savedWidth, isDragging, handleDragStart, resetWidth } = useSidebarResize();
@@ -299,6 +301,7 @@ export function TeamLayout() {
   useTeamShortcut('team-new-issue', openCreateIssue);
   useTeamGlobalShortcuts(spaceId);
   const newIssueKey = useAppShortcutDisplay('team-new-issue');
+  const hasIssueDraft = useHasIssueDraft(spaceId);
   useInboxBanner();
   useCommentDraftCleanup();
   const isMac = window.electronAPI?.platform === 'darwin';
@@ -321,6 +324,11 @@ export function TeamLayout() {
     };
   }, [navigate, spaceId, spaces.loaded, spaces.spaces, user?.id]);
 
+  // 正在看的对话（对话页 ?session=）不计入侧栏未读
+  const viewingChat = pathname.startsWith(teamPath(spaceId, 'chat')) ? new URLSearchParams(search).get('session') : null;
+  const chatUnread = useChatUnread(spaceId, viewingChat);
+  const navRef = useRef<HTMLElement>(null);
+  const navFade = useScrollFade(navRef, 24);
   const navRows = (items: NavItem[]) =>
     items.map((item) => (
       <NavRow
@@ -328,7 +336,7 @@ export function TeamLayout() {
         to={teamPath(spaceId, item.page)}
         icon={item.icon}
         label={t(`nav.${item.label}`)}
-        count={item.page === 'inbox' ? spaces.unread[spaceId] : undefined}
+        count={item.page === 'inbox' ? spaces.unread[spaceId] : item.page === 'chat' ? chatUnread : undefined}
       />
     ));
   const currentIn = (items: NavItem[]) => {
@@ -370,7 +378,13 @@ export function TeamLayout() {
             {/* 顺序和行距跟 Solo 侧栏逐行对上：切换器下 14px →「新建」「搜索」，收件箱紧随其后，切模式时导航不跳 */}
             <div className="shrink-0 space-y-0.5 px-3 pb-0.5 pt-1">
               <button type="button" className={NAV_ROW_CLASS} onClick={openCreateIssue} aria-keyshortcuts={newIssueKey || undefined}>
-                <SquarePen size={15} strokeWidth={1.8} className="shrink-0" />
+                <span className="relative flex shrink-0">
+                  <SquarePen size={15} strokeWidth={1.8} />
+                  {/* 有没提交的草稿：图标右上角亮点（照 Multica DraftDot） */}
+                  {hasIssueDraft && (
+                    <span data-draft-dot aria-hidden className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[var(--accent-cta-bg-pure)]" />
+                  )}
+                </span>
                 <span className="min-w-0 flex-1 truncate text-left">{t('search.commands.newIssue')}</span>
                 {newIssueKey && <SessionOrdinalBadgeKbd label={newIssueKey} />}
               </button>
@@ -382,7 +396,7 @@ export function TeamLayout() {
               />
             </div>
 
-            <nav className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 pb-2">
+            <nav ref={navRef} style={navFade} className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 pb-2">
               {TEAM_NAV.map(({ group, items }, index) => (
                 <div key={group ?? 'personal'} className="flex flex-col gap-5">
                   {group ? (
@@ -404,17 +418,7 @@ export function TeamLayout() {
                       onToggle={() => toggleGroup('pinned')}
                       current={currentPin && (currentPin.title || currentPin.item_id)}
                     >
-                      <SortableList
-                        items={pins}
-                        getId={pinId}
-                        onReorder={reorderPins}
-                        // 默认的 filter 不让从链接起拖；置顶行整行就是链接
-                        filter="button, input, textarea, select, [data-no-drag]"
-                        className="space-y-0.5"
-                        renderItem={(pin) => (
-                          <NavRow to={teamPath(spaceId, pinPath(pin))} icon={Pin} label={pin.title || pin.item_id} draggable={false} />
-                        )}
-                      />
+                      <PinnedList spaceId={spaceId} pins={pins} onReorder={reorderPins} onUnpin={unpinPin} />
                     </NavGroup>
                   )}
                 </div>

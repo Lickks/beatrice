@@ -178,6 +178,22 @@ describe('CreateIssueDialog', () => {
 });
 
 
+describe('CreateIssueDialog submit without a title', () => {
+  it('keeps the button hoverable (aria-disabled) and sends focus to the title instead of creating', async () => {
+    render(<CreateIssueDialog spaceId="s-title" open onOpenChange={() => {}} />);
+    await screen.findByRole('textbox', { name: 'create.descriptionPlaceholder' }, { timeout: 5000 });
+    const submit = screen.getByRole('button', { name: 'create.submit' });
+    expect(submit.getAttribute('aria-disabled')).toBe('true');
+    expect((submit as HTMLButtonElement).disabled).toBe(false);
+    post.mockClear();
+    fireEvent.click(submit);
+    expect(post).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByLabelText('field.title'));
+    fireEvent.change(screen.getByLabelText('field.title'), { target: { value: 'Now with a title' } });
+    expect(screen.getByRole('button', { name: 'create.submit' }).getAttribute('aria-disabled')).toBeNull();
+  });
+});
+
 describe('CreateIssueDialog drafts', () => {
   it('keeps an unsent draft, lets it be discarded, and offers "create another"', async () => {
     const { rerender } = render(<CreateIssueDialog spaceId="s-draft" open onOpenChange={() => {}} />);

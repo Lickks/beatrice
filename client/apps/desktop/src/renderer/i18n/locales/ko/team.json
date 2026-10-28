@@ -21,6 +21,9 @@
     "skills": "Skills",
     "usage": "Usage",
     "settings": "Settings",
+    "unpin": "고정 해제",
+    "showMorePins": "{{count}}개 더 보기…",
+    "showFewerPins": "간략히 보기",
     "groups": {
       "work": "Work",
       "aiTeam": "AI team",

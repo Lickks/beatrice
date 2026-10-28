@@ -163,7 +163,8 @@
     "restoreDraft": "Restore",
     "discard": "Discard",
     "draftSaved": "Saved as a draft for next time",
-    "moreFields": "More fields"
+    "moreFields": "More fields",
+    "titleRequired": "Enter a title before creating"
   },
   "quick": {
     "title": "Create with a digital employee",

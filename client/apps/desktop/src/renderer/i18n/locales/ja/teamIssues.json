@@ -163,7 +163,8 @@
     "restoreDraft": "Restore",
     "discard": "Discard",
     "draftSaved": "Saved as a draft for next time",
-    "moreFields": "その他のフィールド"
+    "moreFields": "その他のフィールド",
+    "titleRequired": "作成する前にタイトルを入力してください"
   },
   "quick": {
     "title": "デジタル社員で作成",

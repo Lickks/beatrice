@@ -163,7 +163,8 @@
     "restoreDraft": "Restore",
     "discard": "Discard",
     "draftSaved": "Saved as a draft for next time",
-    "moreFields": "더 많은 필드"
+    "moreFields": "더 많은 필드",
+    "titleRequired": "만들기 전에 제목을 입력하세요"
   },
   "quick": {
     "title": "디지털 직원으로 생성",

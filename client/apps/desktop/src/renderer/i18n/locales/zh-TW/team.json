@@ -21,6 +21,9 @@
     "skills": "Skills",
     "usage": "用量",
     "settings": "設定",
+    "unpin": "取消置頂",
+    "showMorePins": "再顯示 {{count}} 項…",
+    "showFewerPins": "收起",
     "groups": {
       "work": "工作",
       "aiTeam": "AI 團隊",

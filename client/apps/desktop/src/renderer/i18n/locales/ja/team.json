@@ -21,6 +21,9 @@
     "skills": "Skills",
     "usage": "Usage",
     "settings": "Settings",
+    "unpin": "ピン留めを外す",
+    "showMorePins": "あと {{count}} 件を表示…",
+    "showFewerPins": "表示を減らす",
     "groups": {
       "work": "Work",
       "aiTeam": "AI team",
