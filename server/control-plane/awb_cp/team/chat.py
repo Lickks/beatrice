@@ -78,6 +78,8 @@ log = logging.getLogger("awb.cp.team.chat")
 PENDING = ("queued", "deferred")
 ACTIVE = ("dispatched", "running", "waiting_local_directory")
 TERMINAL = ("completed", "failed", "cancelled")
+#: 「引导」提上来的排队消息的优先级（聊天运行默认 2）
+STEER_PRIORITY = 4
 
 TITLE_MAX = 256
 TITLE_FALLBACK_LEN = 30
@@ -365,8 +367,9 @@ def own_chat(session: Session, chat_id: str, user_id: str) -> tm.TeamChat:
 
 
 def chat_runs(session: Session, chat_id: str, statuses: tuple[str, ...]) -> list[tm.TeamRun]:
-    return list(session.scalars(select(tm.TeamRun).where(tm.TeamRun.chat_id == chat_id, tm.TeamRun.status.in_(statuses))
-                                .order_by(tm.TeamRun.created_at, tm.TeamRun.id)))
+    """与领取同序：已领出去的在前，其余按优先级（「引导」提上来的）再按创建时间。"""
+    rows = session.scalars(select(tm.TeamRun).where(tm.TeamRun.chat_id == chat_id, tm.TeamRun.status.in_(statuses)))
+    return sorted(rows, key=lambda r: (r.status not in ACTIVE, -r.priority, r.created_at, r.id))
 
 
 def _user_messages_of(session: Session, run_id: str) -> list[tm.TeamChatMessage]:
@@ -746,6 +749,22 @@ class ChatService:
                     session.delete(row)
         return out
 
+    def prioritize_queued(self, session: Session, chat: tm.TeamChat, run_id: str) -> dict[str, Any]:
+        """Multica PrioritizeQueuedChatTask：把一条排队的消息提到队首，并告诉调用方现在该停哪一轮
+        （调用方再走普通的停止，保留停止的草稿恢复语义）。没有已领出的当前一轮时没东西可替换，409。"""
+        rows = chat_runs(session, chat.id, PENDING + ACTIVE)
+        active = next((r for r in rows if r.status in ACTIVE), None)
+        target = next((r for r in rows if r.id == run_id and r.status == "queued"), None)
+        if target is None:
+            raise TeamConflict("that message is no longer queued", "team_chat_not_queued")
+        if active is None:
+            raise TeamConflict("there is no active reply to replace", "team_chat_no_active_run")
+        for r in rows:  # 之前被提上来的降一档，保证只有这一条在最前
+            if r is not target and r.status == "queued" and r.priority >= STEER_PRIORITY:
+                r.priority = STEER_PRIORITY - 1
+        target.priority = STEER_PRIORITY
+        return {"run_id": target.id, "active_run_id": active.id}
+
     def delete(self, session: Session, chat: tm.TeamChat, user_id: str) -> None:
         runs = self.ctx.services.get("runs")
         alive = chat_runs(session, chat.id, PENDING + ACTIVE)
@@ -1062,6 +1081,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             if row is not None and row.chat_id == chat_id:
                 session.delete(row)
             return ok({"id": restore_id})
+
+    @router.post("/v1/chats/{chat_id}/queued/{run_id}/prioritize")
+    def prioritize_queued(chat_id: str, run_id: str, user: dict = Depends(current_user)) -> Any:
+        with ctx.session() as session:
+            chat = own_chat(session, chat_id, user["id"])
+            return ok(service.prioritize_queued(session, chat, run_id))
 
     @router.delete("/v1/chats/{chat_id}/queued")
     def clear_queued(chat_id: str, run_id: str = Query(default=""), user: dict = Depends(current_user)) -> Any:

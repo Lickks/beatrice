@@ -249,6 +249,33 @@ def test_cancel_queued_returns_contents_for_restore() -> None:
         assert s.get(tm.TeamRun, head).status == "queued" and s.get(tm.TeamRun, c).status == "cancelled"
 
 
+def test_prioritize_queued_moves_it_to_the_front_and_names_the_run_to_stop() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    head = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "a"})["run_id"]
+    b = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "b"})["run_id"]
+    c = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "c"})["run_id"]
+    # 当前一轮还没领出去：没有可替换的，409
+    api(h, "POST", f"/v1/chats/{chat['id']}/queued/{c}/prioritize", x.alice, status=409)
+    poll(h)
+    # 领出去的不是排队项；别人的对话 404
+    api(h, "POST", f"/v1/chats/{chat['id']}/queued/{head}/prioritize", x.alice, status=409)
+    api(h, "POST", f"/v1/chats/{chat['id']}/queued/{c}/prioritize", x.bob, status=404)
+    got = api(h, "POST", f"/v1/chats/{chat['id']}/queued/{c}/prioritize", x.alice)
+    assert got == {"run_id": c, "active_run_id": head}
+    pending = api(h, "GET", f"/v1/chats/{chat['id']}/pending", x.alice)
+    assert pending["run_id"] == head and [q["run_id"] for q in pending["queued"]] == [c, b]
+    # 再引导 b：b 到最前，c 退回普通优先级但仍排在 b 后面
+    api(h, "POST", f"/v1/chats/{chat['id']}/queued/{b}/prioritize", x.alice)
+    assert [q["run_id"] for q in api(h, "GET", f"/v1/chats/{chat['id']}/pending", x.alice)["queued"]] == [b, c]
+    # 停掉当前一轮后，被提前的 b 先被领取，c 继续排队
+    api(h, "POST", f"/v1/runs/{head}/cancel", x.alice)
+    assert [c_["run"]["run_id"] for c_ in poll(h)] == [b]
+    pending = api(h, "GET", f"/v1/chats/{chat['id']}/pending", x.alice)
+    assert pending["run_id"] == b and [q["run_id"] for q in pending["queued"]] == [c]
+
+
 def test_rename_project_pin_archive_delete() -> None:
     h = TeamHarness()
     x = setup(h)
