@@ -16,6 +16,7 @@
   "cancel": "Cancel",
   "saveSubmit": "Save",
   "manageTitle": "Manage views",
+  "reorder": "ドラッグで並べ替え：{{name}}",
   "pin": "Pin to sidebar",
   "unpin": "Unpin",
   "delete": "Delete",

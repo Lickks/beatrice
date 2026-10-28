@@ -1,24 +1,29 @@
 /**
  * 保存的视图（照 Multica view-bar / save-view-dialog / manage-views-dialog）：
- * 视图下拉里的视图列表（全部任务 + 个人视图 + 团队视图）、保存 / 保存当前视图、管理（改名、共享、置顶、删除）。
+ * 视图下拉里的视图列表（全部任务 + 个人视图 + 团队视图）、保存 / 保存当前视图、管理（拖抓手排序、改名、共享、置顶、删除）。
  * 个人视图只有自己看得见；共享视图成员都看得见，创建者或 owner/admin 能改。收到 `issue_view:*` / `pin:*` 重取。
  * 改视图带上读到的 `revision`（照 Multica）：别人先改了服务端回 409，提示重新打开再改。
  */
+import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Pin, PinOff, Trash2, Users } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { GripVertical, Pin, PinOff, Trash2, Users } from 'lucide-react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { useTeamEvents } from '../events';
 import { useIssueCatalog } from '../issues/catalog';
 import { DialogHeader } from '../issues/DialogHeader';
+import { positionAt } from '../issues/issueDnd';
 import type { ViewConfig } from './viewConfig';
 
 export interface SavedView {
@@ -300,6 +305,38 @@ export function SaveViewDialog({
 // 管理
 // ---------------------------------------------------------------------------
 
+/** 管理里的一行：抓手拖动排序；自己改不了的视图（别人共享的）不能拖，留一个同宽的空位 */
+function ViewRow({ id, sortable, label, children }: { id: string; sortable: boolean; label: string; children: ReactNode }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: !sortable });
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      role="listitem"
+      data-view-id={id}
+      className={cn(
+        'flex items-center gap-2 rounded-md bg-[var(--surface)] px-1 py-1 hover:bg-[var(--surface-hover)]',
+        isDragging && 'relative z-10 shadow-md',
+      )}
+    >
+      {sortable ? (
+        <button
+          type="button"
+          aria-label={label}
+          className="flex h-7 w-4 shrink-0 cursor-grab touch-none items-center justify-center rounded-sm text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] active:cursor-grabbing"
+          {...attributes}
+          {...listeners}
+        >
+          <GripVertical className="h-3.5 w-3.5" />
+        </button>
+      ) : (
+        <span className="h-7 w-4 shrink-0" />
+      )}
+      {children}
+    </div>
+  );
+}
+
 export function ManageViewsDialog({
   spaceId,
   open,
@@ -328,19 +365,36 @@ export function ManageViewsDialog({
       setError(viewError(e));
     }
   };
+  // 拖完先按新顺序画，保存的是被拖那一个视图的 position（夹在新邻居之间）；服务端列表变了（含失败）就按它重来
+  const [order, setOrder] = useState(views);
+  useEffect(() => setOrder(views), [views]);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    const from = order.findIndex((v) => v.id === active.id);
+    const to = over ? order.findIndex((v) => v.id === over.id) : -1;
+    const moved = order[from];
+    if (!moved || to < 0 || from === to || !canManage(moved)) return;
+    const next = arrayMove(order, from, to);
+    setOrder(next);
+    const position = positionAt(next.filter((v) => v.id !== moved.id), to);
+    void patchView(moved, { position }).then(
+      () => setError(null),
+      (e) => {
+        setOrder(views);
+        toast.error(viewError(e));
+      },
+    );
+  };
   return (
     <Modal open={open} onOpenChange={onOpenChange} title={t('manageTitle')}>
       <div className="flex max-h-[60vh] flex-col gap-1 overflow-auto" role="list">
-        {views.map((v) => {
+        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+        <SortableContext items={order.map((v) => v.id)} strategy={verticalListSortingStrategy}>
+        {order.map((v) => {
           const editable = canManage(v);
           const pin = pinOf(v.id);
           return (
-            <div
-              key={v.id}
-              role="listitem"
-              data-view-id={v.id}
-              className="flex items-center gap-2 rounded-md px-1 py-1 hover:bg-[var(--surface-hover)]"
-            >
+            <ViewRow key={v.id} id={v.id} sortable={editable} label={t('reorder', { name: v.name })}>
               <input
                 aria-label={t('name')}
                 defaultValue={v.name}
@@ -417,9 +471,11 @@ export function ManageViewsDialog({
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
-            </div>
+            </ViewRow>
           );
         })}
+        </SortableContext>
+        </DndContext>
         {views.length === 0 && <p className="text-sm text-[var(--text-tertiary)]">{t('empty')}</p>}
       </div>
       {error && <span className="text-xs text-[var(--error-fg)]">{error}</span>}

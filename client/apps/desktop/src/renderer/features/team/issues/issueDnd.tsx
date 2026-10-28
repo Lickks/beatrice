@@ -61,7 +61,7 @@ export type DropResult =
   | { kind: 'move'; status: string; position: number | undefined };
 
 /** 落到某列第 index 个位置时的新 position（夹在前后两张卡之间）。 */
-export function positionAt(column: TeamIssue[], index: number): number {
+export function positionAt(column: { position: number }[], index: number): number {
   const before = column[index - 1];
   const after = column[index];
   if (!before && !after) return 0;

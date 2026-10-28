@@ -16,6 +16,7 @@
   "cancel": "取消",
   "saveSubmit": "保存",
   "manageTitle": "管理視圖",
+  "reorder": "拖曳排序：{{name}}",
   "pin": "置頂到側欄",
   "unpin": "取消置頂",
   "delete": "刪除",
