@@ -7,7 +7,7 @@
  * 表格行首勾选后底部浮条「置顶」（有没置顶的才出）和「删除」（owner/admin，和单个删除同一个权限）。视图偏好按团队空间记在本机。
  */
 import { AlertTriangle, FolderKanban, LayoutGrid, Pin, Plus, Rows3, Search, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -37,11 +37,11 @@ import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { EmptyState } from '../inbox/EmptyState';
 import { PriorityIcon } from '../issues/icons';
-import { ActorAvatar, OptionsPicker } from '../issues/pickers';
+import { ActorAvatar, OptionsPicker, PropertyButton } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { ProgressBar } from '../projects/controls';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
-import { ProjectIcon, ProjectStatusIcon } from '../projects/pickers';
+import { LeadPicker, ProjectIcon, ProjectPriorityPicker, ProjectStatusIcon, ProjectStatusPicker } from '../projects/pickers';
 import { ProjectMenu } from '../projects/ProjectMenu';
 import {
   type ProjectRunSignal,
@@ -283,6 +283,63 @@ export function ProjectsPage() {
     refresh();
   };
 
+  /** 列表 / 卡片里直接改状态、优先级、负责人：先变，写失败就 toast 并按服务端重取回滚 */
+  const patchProject = async (project: TeamProject, patch: Record<string, unknown>) => {
+    setProjects((list) => list.map((p) => (p.id === project.id ? { ...p, ...patch } : p)));
+    await teamApi.patch(`/team/v1/projects/${project.id}`, patch).catch((e: Error) => toast.error(e.message));
+    refresh();
+  };
+  /** 选择器的点击和按键不当成「点了这一行」（Popover 是 portal，事件仍沿 React 树冒泡） */
+  const inline = (node: ReactNode) => (
+    <span className="flex min-w-0" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      {node}
+    </span>
+  );
+  const statusPicker = (p: TeamProject, compact?: boolean) => (
+    <ProjectStatusPicker
+      value={p.status}
+      onChange={(status) => void patchProject(p, { status })}
+      trigger={
+        <PropertyButton
+          aria-label={t('field.status')}
+          className={cn(compact && 'h-5 px-1 text-xs')}
+          icon={<ProjectStatusIcon status={p.status} />}
+          label={t(`status.${p.status}`)}
+        />
+      }
+    />
+  );
+  const priorityPicker = (p: TeamProject, compact?: boolean) => (
+    <ProjectPriorityPicker
+      value={p.priority}
+      onChange={(priority) => void patchProject(p, { priority })}
+      trigger={
+        <PropertyButton
+          aria-label={t('field.priority')}
+          className={cn(compact && 'h-6 px-1 text-xs')}
+          icon={<PriorityIcon priority={p.priority} />}
+          label={compact ? undefined : t(`priority.${p.priority}`)}
+        />
+      }
+    />
+  );
+  const leadPicker = (p: TeamProject, lead: string) => (
+    <LeadPicker
+      actors={actors}
+      value={leadKey(p.lead_type, p.lead_id)}
+      onChange={(k) => void patchProject(p, parseLeadKey(k))}
+      trigger={
+        <PropertyButton
+          aria-label={t('field.lead')}
+          className="h-6 px-1 text-xs"
+          icon={lead ? <ActorAvatar name={lead} type={p.lead_type} /> : undefined}
+          label={lead || undefined}
+          placeholder="—"
+        />
+      }
+    />
+  );
+
   const rowMenu = (p: TeamProject, ctxMenu?: typeof ctx) => (
     <ProjectMenu
       ctx={ctxMenu}
@@ -425,23 +482,13 @@ export function ProjectsPage() {
                         <span onClick={(e) => e.stopPropagation()}>{rowMenu(p)}</span>
                       </span>
                       <span className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <ProjectStatusIcon status={p.status} />
-                        {t(`status.${p.status}`)}
+                        {inline(statusPicker(p, true))}
                         <RunSignals signal={signals.get(p.id)} />
                       </span>
                       <ProgressBar done={p.done_count} total={p.issue_count} wide />
                       <span className="flex items-center gap-2 border-t border-[var(--border-default)] pt-2 text-xs text-[var(--text-secondary)]">
-                        <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                          {lead ? (
-                            <>
-                              <ActorAvatar name={lead} type={p.lead_type} />
-                              <span className="truncate">{lead}</span>
-                            </>
-                          ) : (
-                            <span className="text-[var(--text-tertiary)]">—</span>
-                          )}
-                        </span>
-                        <PriorityIcon priority={p.priority} />
+                        <span className="flex min-w-0 flex-1 items-center gap-1.5">{inline(leadPicker(p, lead))}</span>
+                        {inline(priorityPicker(p, true))}
                         <span>{new Date(p.created_at).toLocaleDateString()}</span>
                       </span>
                     </div>
@@ -497,16 +544,12 @@ export function ProjectsPage() {
                           </td>
                           {show('priority') && (
                             <td className={td}>
-                              <span className="flex items-center gap-1.5">
-                                <PriorityIcon priority={p.priority} />
-                                {t(`priority.${p.priority}`)}
-                              </span>
+                              {inline(priorityPicker(p))}
                             </td>
                           )}
                           <td className={td}>
                             <span className="flex items-center gap-1.5">
-                              <ProjectStatusIcon status={p.status} />
-                              {t(`status.${p.status}`)}
+                              {inline(statusPicker(p))}
                               <RunSignals signal={signals.get(p.id)} />
                             </span>
                           </td>
@@ -517,14 +560,7 @@ export function ProjectsPage() {
                           )}
                           {show('lead') && (
                             <td className={td}>
-                              {lead ? (
-                                <span className="flex max-w-40 items-center gap-1.5">
-                                  <ActorAvatar name={lead} type={p.lead_type} />
-                                  <span className="truncate">{lead}</span>
-                                </span>
-                              ) : (
-                                <span className="text-[var(--text-tertiary)]">—</span>
-                              )}
+                              <span className="flex max-w-40">{inline(leadPicker(p, lead))}</span>
                             </td>
                           )}
                           {show('issues') && <td className={`${td} tabular-nums`}>{p.issue_count}</td>}
