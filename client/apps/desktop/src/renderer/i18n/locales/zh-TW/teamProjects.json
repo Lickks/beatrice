@@ -66,7 +66,9 @@
   "detail": {
     "properties": "屬性",
     "descriptionHint": "會作為專案上下文提供給數位員工，專案內的每次執行都會帶上。",
-    "noDescription": "暫無描述",
+    "descriptionPlaceholder": "寫點專案背景、目標、約定……",
+    "descriptionSaveFailed": "描述沒存上：{{error}}",
+    "descriptionRetry": "重試",
     "notFound": "專案不存在或已被刪除。",
     "failedRuns_one": "{{count}} 個任務執行失敗",
     "failedRuns_other": "{{count}} 個任務執行失敗"

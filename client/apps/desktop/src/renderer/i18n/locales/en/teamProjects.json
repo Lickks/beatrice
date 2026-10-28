@@ -66,7 +66,9 @@
   "detail": {
     "properties": "Properties",
     "descriptionHint": "Provided to digital employees as project context on every run in this project.",
-    "noDescription": "No description",
+    "descriptionPlaceholder": "Write the project background, goals and conventions…",
+    "descriptionSaveFailed": "Description not saved: {{error}}",
+    "descriptionRetry": "Retry",
     "notFound": "This project does not exist or was deleted.",
     "failedRuns_one": "{{count}} issue failed to run",
     "failedRuns_other": "{{count}} issues failed to run"

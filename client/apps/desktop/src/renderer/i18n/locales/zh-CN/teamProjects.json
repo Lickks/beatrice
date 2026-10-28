@@ -66,7 +66,9 @@
   "detail": {
     "properties": "属性",
     "descriptionHint": "会作为项目上下文提供给数字员工，项目内的每次执行都会带上。",
-    "noDescription": "暂无描述",
+    "descriptionPlaceholder": "写点项目背景、目标、约定……",
+    "descriptionSaveFailed": "描述没存上：{{error}}",
+    "descriptionRetry": "重试",
     "notFound": "项目不存在或已被删除。",
     "failedRuns_one": "{{count}} 条任务运行失败",
     "failedRuns_other": "{{count}} 条任务运行失败"

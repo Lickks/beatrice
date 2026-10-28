@@ -66,7 +66,9 @@
   "detail": {
     "properties": "속성",
     "descriptionHint": "프로젝트 컨텍스트로서 이 프로젝트의 모든 실행에서 디지털 직원에게 전달됩니다.",
-    "noDescription": "설명 없음",
+    "descriptionPlaceholder": "프로젝트 배경, 목표, 규칙을 적어 보세요…",
+    "descriptionSaveFailed": "설명을 저장하지 못했습니다: {{error}}",
+    "descriptionRetry": "다시 시도",
     "notFound": "프로젝트가 없거나 삭제되었습니다.",
     "failedRuns_one": "작업 {{count}}개 실행 실패",
     "failedRuns_other": "작업 {{count}}개 실행 실패"

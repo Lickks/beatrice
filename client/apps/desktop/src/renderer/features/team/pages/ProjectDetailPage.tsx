@@ -13,11 +13,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
-import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { Textarea } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -48,6 +46,7 @@ import {
   useSpaceActors,
 } from '../projects/model';
 import { LeadPicker, ProjectIconPicker, ProjectPriorityPicker, ProjectStatusPicker } from '../projects/pickers';
+import { ProjectDescription } from '../projects/ProjectDescription';
 import { ProjectMenu } from '../projects/ProjectMenu';
 import { ResourcesSection } from '../projects/ResourcesSection';
 import { ProjectWorkflowRow } from '../workflows/ProjectWorkflowRow';
@@ -212,8 +211,6 @@ export function ProjectDetailPage() {
   const [issues, setIssues] = useState<ProjectIssue[]>([]);
   const [creating, setCreating] = useState<Partial<IssueDraft> | null>(null);
   const [created, setCreated] = useState<string | null>(null);
-  const [editingDescription, setEditingDescription] = useState(false);
-  const [description, setDescription] = useState('');
   const [missing, setMissing] = useState(false);
   /** 没拿到项目、又不是 404（断网 / 服务端出错）：给「重试」 */
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -404,44 +401,8 @@ export function ProjectDetailPage() {
         <FailedIssues issues={issues} runs={failedRuns} onOpen={openIssue} className="mt-2" />
       </Card>
       <ProjectGoals spaceId={spaceId} projectId={projectId} />
-      <Card
-        title={t('field.description')}
-        extra={
-          !editingDescription && (
-            <Button
-              variant="secondary"
-              tone="quiet"
-              size="xxs"
-              compact
-              onClick={() => {
-                setDescription(project.description);
-                setEditingDescription(true);
-              }}
-            >
-              {t('action.edit')}
-            </Button>
-          )
-        }
-      >
-        {editingDescription ? (
-          <>
-            <Textarea value={description} onChange={setDescription} rows={6} aria-label={t('field.description')} autoFocus />
-            <div className="mt-2 flex justify-end gap-2">
-              <Button variant="secondary" size="xs" onClick={() => setEditingDescription(false)}>
-                {t('action.cancel')}
-              </Button>
-              <Button variant="primary" size="xs" onClick={() => void update({ description }).then(() => setEditingDescription(false))}>
-                {t('action.save')}
-              </Button>
-            </div>
-          </>
-        ) : project.description ? (
-          <div className="text-sm">
-            <MarkdownRenderer content={project.description} workingDir="" />
-          </div>
-        ) : (
-          <p className="text-sm text-[var(--text-secondary)]">{t('detail.noDescription')}</p>
-        )}
+      <Card title={t('field.description')}>
+        <ProjectDescription projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
         <p className="mt-2 text-xs text-[var(--text-secondary)]">{t('detail.descriptionHint')}</p>
       </Card>
       <Card>
