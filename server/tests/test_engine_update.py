@@ -754,3 +754,73 @@ def test_control_plane_times_out_update_without_progress(tmp_path: Path) -> None
         rolled = rpc("admin_engine_update_rollback", {"engine": "claude"})
         assert "claude" not in rolled["targets"]
         assert rolled["nodes"][node_id]["codex"]["state"] == "pending", "回滚开了新一轮，计时从这一轮重新算"
+
+
+def test_control_plane_scopes_update_to_chosen_engine_and_nodes(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    def urlopen(request, timeout=None):  # noqa: ANN001
+        if "registry.npmjs.org" in request.full_url:
+            return _Response({"latest": "2.3.4" if "claude-code" in request.full_url else "0.9.1"})
+        calls.append(request.full_url)
+        return _Response({"result": {"ok": True}})
+
+    with _control_plane(tmp_path, urlopen) as (rpc, service):
+        ids = {}
+        for name in ("node-a", "node-b"):
+            created = service.create_node(name=name, public_url=f"https://{name}.example")
+            ids[name] = (created["node"]["id"], created["credential"])
+            service.heartbeat_node(node_id=ids[name][0], credential=ids[name][1], metadata={})
+        node_a, node_b = ids["node-a"][0], ids["node-b"][0]
+
+        with pytest.raises(AssertionError, match="unknown node"):
+            rpc("admin_engine_update_start", {"engines": ["codex"], "node_ids": ["node-nope"]})
+        with pytest.raises(AssertionError, match="engines must be"):
+            rpc("admin_engine_update_start", {"engines": ["gemini"]})
+
+        started = rpc("admin_engine_update_start", {"engines": ["codex"], "node_ids": [node_a]})
+        generation = started["generation"]
+        assert started["targets"] == {"codex": "0.9.1"}
+        assert list(started["nodes"][node_a]) == ["codex"]
+        assert started["nodes"][node_b] == {}, "范围外的节点不显示待更新"
+
+        def desired(name: str) -> dict:
+            return service.heartbeat_node(node_id=ids[name][0], credential=ids[name][1], metadata={})["engine_update"]
+
+        assert desired("node-a") == {**desired("node-a"), "targets": {"codex": "0.9.1"}}
+        assert desired("node-b")["targets"] == {}
+        assert "scope" not in desired("node-a")
+
+        with pytest.raises(AssertionError, match="still running"):
+            rpc("admin_engine_update_start")
+
+        service.heartbeat_node(node_id=node_a, credential=ids["node-a"][1], metadata={"engine_update": {
+            "codex": {"task_id": f"{generation}:codex", "state": "applied", "error": None},
+        }})
+        everything = rpc("admin_engine_update_start")
+        assert everything["targets"] == {"claude": "2.3.4", "codex": "0.9.1"}
+        assert "scope" not in everything
+        assert desired("node-b")["targets"] == {"claude": "2.3.4", "codex": "0.9.1"}
+
+
+def test_control_plane_rolls_back_only_chosen_nodes(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    def urlopen(request, timeout=None):  # noqa: ANN001
+        if "registry.npmjs.org" in request.full_url:
+            return _Response({"latest": "2.3.4" if "claude-code" in request.full_url else "0.9.1"})
+        calls.append(request.full_url)
+        return _Response({"result": {"ok": True}})
+
+    with _control_plane(tmp_path, urlopen) as (rpc, service):
+        ids = {}
+        for name in ("node-a", "node-b"):
+            created = service.create_node(name=name, public_url=f"https://{name}.example")
+            ids[name] = (created["node"]["id"], created["credential"])
+            service.heartbeat_node(node_id=ids[name][0], credential=ids[name][1], metadata={})
+        rolled = rpc("admin_engine_update_rollback", {"engine": "claude", "node_ids": [ids["node-b"][0]]})
+        assert "claude" not in rolled["targets"]
+        assert [url for url in calls if "node-a" in url] == []
+        assert [url for url in calls if "node-b" in url], calls
+        with pytest.raises(AssertionError, match="unknown node"):
+            rpc("admin_engine_update_rollback", {"engine": "claude", "node_ids": ["node-nope"]})

@@ -1324,6 +1324,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             node_id = str(node["id"])
             entries: dict[str, Any] = {}
             for engine, version in (state.get("targets") or {}).items():
+                if node_id not in (state.get("scope") or {}).get(engine, [node_id]):
+                    continue
                 progress = reported.get(node_id, {}).get(engine)
                 if isinstance(progress, dict) and progress.get("task_id") == f"{generation}:{engine}":
                     entries[engine] = {**progress, "target_version": version}
@@ -1353,11 +1355,43 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 raise ControlPlaneError(f"{engine} latest version unavailable: {error}") from error
         return {"versions": versions, "checked_at": iso_utc()}
 
+    def _engine_update_running(engine: str | None = None) -> bool:
+        return any(
+            str(entry.get("state") or "") in ENGINE_UPDATE_RUNNING
+            for entries in _engine_update_view()["nodes"].values()
+            for name, entry in entries.items()
+            if engine in (None, name)
+        )
+
+    def _string_list(params: dict[str, Any], key: str) -> list[str] | None:
+        value = params.get(key)
+        if value is None:
+            return None
+        if not isinstance(value, list) or not value or not all(isinstance(item, str) and item for item in value):
+            raise ControlPlaneError(f"{key} must be a non-empty list of strings")
+        return list(dict.fromkeys(value))
+
+    def _engine_update_node_ids(params: dict[str, Any]) -> list[str] | None:
+        node_ids = _string_list(params, "node_ids")
+        unknown = sorted(set(node_ids or []) - {str(node["id"]) for node in service.list_nodes()})
+        if unknown:
+            raise ControlPlaneError("unknown node: " + ", ".join(unknown))
+        return node_ids
+
     def _engine_update_start(params: dict[str, Any]) -> dict[str, Any]:
+        engines = _string_list(params, "engines")
+        if engines is not None and not set(engines) <= {"claude", "codex"}:
+            raise ControlPlaneError("engines must be claude or codex")
+        node_ids = _engine_update_node_ids(params)
         checked = _engine_update_check(params)
         with engine_update_lock:
+            if _engine_update_running():
+                raise ControlPlaneError("engine update still running; wait for completion before starting another")
             generation = int(_engine_update_state().get("generation") or 0) + 1
-            state = {"generation": generation, "targets": checked["versions"], "checked_at": checked["checked_at"], "started_at": iso_utc()}
+            targets = {engine: version for engine, version in checked["versions"].items() if engines is None or engine in engines}
+            state: dict[str, Any] = {"generation": generation, "targets": targets, "checked_at": checked["checked_at"], "started_at": iso_utc()}
+            if node_ids is not None:
+                state["scope"] = {engine: node_ids for engine in targets}
             service.store.set_platform_setting("engine.update", state, updated_by="admin")
         return _engine_update_view()
 
@@ -1379,21 +1413,20 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         engine = str(params.get("engine") or "").strip().lower()
         if engine not in {"claude", "codex"}:
             raise ControlPlaneError("engine must be claude or codex")
+        node_ids = _engine_update_node_ids(params)
         with engine_update_lock:
-            if any(
-                str((entries.get(engine) or {}).get("state") or "") in ENGINE_UPDATE_RUNNING
-                for entries in _engine_update_view()["nodes"].values()
-            ):
+            if _engine_update_running(engine):
                 raise ControlPlaneError("engine update still running; wait for completion before rollback")
             # 先撤掉该引擎的目标版本，免得节点下一次心跳又把它装回去。
             state = _engine_update_state()
             state["generation"] = int(state.get("generation") or 0) + 1
             state["started_at"] = iso_utc()
             state.setdefault("targets", {}).pop(engine, None)
+            (state.get("scope") or {}).pop(engine, None)
             service.store.set_platform_setting("engine.update", state, updated_by="admin")
         errors = []
         for node in service.list_nodes_with_user_counts():
-            if node.get("status") != "online":
+            if node.get("status") != "online" or (node_ids is not None and str(node["id"]) not in node_ids):
                 continue
             try:
                 _node_admin_call(str(node["id"]), "engine_update_rollback", {"engine": engine}, timeout=60)

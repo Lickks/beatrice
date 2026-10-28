@@ -21,6 +21,8 @@ export async function rpc<T = any>(
   return body.result as T;
 }
 
+export type EngineKey = "claude" | "codex";
+
 export type EngineUpdateState = {
   generation?: number;
   targets?: Record<string, string>;
@@ -41,8 +43,8 @@ export function checkEngineUpdates(token: string) {
   return rpc<{ versions: Record<string, string>; checked_at?: string }>(token, "admin_engine_update_check");
 }
 
-export function startEngineUpdates(token: string) {
-  return rpc<EngineUpdateState>(token, "admin_engine_update_start");
+export function startEngineUpdates(token: string, scope: { engines?: EngineKey[]; nodeIds?: string[] } = {}) {
+  return rpc<EngineUpdateState>(token, "admin_engine_update_start", { engines: scope.engines, node_ids: scope.nodeIds });
 }
 
 export function getEngineUpdateStatus(token: string) {
@@ -53,8 +55,8 @@ export function getEngineNodeVersions(token: string) {
   return rpc<{ nodes: Record<string, { claude?: string | null; codex?: string | null; error?: string }> }>(token, "admin_engine_node_versions");
 }
 
-export function rollbackEngineUpdates(token: string, engine: "claude" | "codex") {
-  return rpc<EngineUpdateState>(token, "admin_engine_update_rollback", { engine });
+export function rollbackEngineUpdates(token: string, engine: EngineKey, nodeId?: string) {
+  return rpc<EngineUpdateState>(token, "admin_engine_update_rollback", { engine, node_ids: nodeId ? [nodeId] : undefined });
 }
 
 

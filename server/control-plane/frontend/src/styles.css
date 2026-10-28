@@ -2781,3 +2781,16 @@ label.checkbox-inline.picker-row > span {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
+
+.engine-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 6px 4px 0;
+}
+
+.engine-node-action {
+  padding: 0 0.5rem;
+  font-size: 12px;
+  line-height: 1.6;
+}

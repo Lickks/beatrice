@@ -284,7 +284,7 @@ class ControlPlaneService:
                 "warnings": self._node_warnings(node),
                 "control_signing_public_key": self.signer.public_key_pem,
                 "user_projections": self.store.list_user_projections(clean_id),
-                "engine_update": self.store.get_platform_setting("engine.update") or {},
+                "engine_update": self._engine_update_for_node(clean_id),
             }
         registration = self._record_registration(
             clean_id,
@@ -380,6 +380,14 @@ class ControlPlaneService:
             source_ip=source_ip,
         )
 
+    def _engine_update_for_node(self, node_id: str) -> dict[str, Any]:
+        """节点只会收到轮到自己的目标版本；``scope`` 缺省表示该引擎对所有节点生效。"""
+        state = dict(self.store.get_platform_setting("engine.update") or {})
+        scope = state.pop("scope", None) or {}
+        targets = state.get("targets") or {}
+        state["targets"] = {engine: version for engine, version in targets.items() if node_id in scope.get(engine, [node_id])}
+        return state
+
     def heartbeat_node(
         self,
         *,
@@ -399,7 +407,7 @@ class ControlPlaneService:
             "node": node,
             "warnings": self._node_warnings(node),
             "user_projections": self.store.list_user_projections(node_id),
-            "engine_update": self.store.get_platform_setting("engine.update") or {},
+            "engine_update": self._engine_update_for_node(node_id),
         }
 
     def create_user(

@@ -1,4 +1,4 @@
-"""管理端：C-01 ~ C-15，以及模型目录 M-01。
+"""管理端：C-01 ~ C-15、C-23、C-24，以及模型目录 M-01。
 
 只经 CP 的对外 `/rpc`（管理员 token）与几个专用 HTTP 路由驱动，不 import 产品代码。
 """
@@ -538,6 +538,41 @@ def test_engine_update_rollback_blocked_while_in_progress(cp: Cp) -> None:
             time.sleep(5)
         if original_target:
             cp.admin("admin_engine_update_rollback", {"engine": engine})
+
+
+@pytest.mark.case("C-23")
+def test_engine_update_rejects_unknown_engine_or_node(cp: Cp) -> None:
+    before = cp.must("admin_engine_update_status")
+    assert not cp.admin("admin_engine_update_start", {"engines": ["gemini"]}).ok
+    assert not cp.admin("admin_engine_update_start", {"node_ids": ["acc-no-such-node"]}).ok
+    assert not cp.admin("admin_engine_update_rollback", {"engine": "codex", "node_ids": ["acc-no-such-node"]}).ok
+    after = cp.must("admin_engine_update_status")
+    assert (after.get("generation"), after.get("targets")) == (before.get("generation"), before.get("targets"))
+
+
+@pytest.mark.case("C-24")
+@pytest.mark.weekly
+@pytest.mark.slow(900)  # 目标节点没在最新版时会真的下载引擎包
+def test_engine_update_can_target_one_engine_on_one_node(cp: Cp) -> None:
+    online = sorted(_online_node_ids(cp))
+    if len(online) < 2:
+        pytest.skip("lab 在线节点不足两个，验证不了只升一个节点")
+    chosen, other = online[0], online[1]
+    started = cp.must("admin_engine_update_start", {"engines": ["codex"], "node_ids": [chosen]})
+    assert list(started["targets"]) == ["codex"]
+    assert list(started["nodes"][chosen]) == ["codex"]
+    assert started["nodes"][other] == {}, "范围外的节点不该出现待更新"
+    assert not cp.admin("admin_engine_update_start", {"engines": ["codex"], "node_ids": [chosen]}).ok, "上一轮没完成，不能再发起"
+
+    deadline = time.time() + 600
+    state = ""
+    while time.time() < deadline:
+        state = str(((cp.must("admin_engine_update_status")["nodes"].get(chosen) or {}).get("codex") or {}).get("state") or "")
+        if state == "applied":
+            break
+        time.sleep(5)
+    assert state == "applied", f"codex 更新没有在限定时间内收敛：{state}"
+    assert (cp.must("admin_engine_update_status")["nodes"].get(other) or {}) == {}
 
 
 # ---------------------------------------------------------------------------
