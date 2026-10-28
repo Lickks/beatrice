@@ -373,7 +373,7 @@ function ActivityLine({ row }: { row: ActivityRow }) {
       data-reverted={reverted || undefined}
     >
       <span className="flex w-4 shrink-0 justify-center">
-        {activityIcon(entry, catalog) ?? <ActorAvatar type={entry.actor_type} id={entry.actor_id} name={name} />}
+        {activityIcon(entry, catalog) ?? <ActorAvatar type={entry.actor_type} id={entry.actor_id} name={name} hoverCard />}
       </span>
       <span className="min-w-0 flex-1">{sentence(entry)}</span>
       {count > 1 && (

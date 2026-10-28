@@ -128,7 +128,7 @@ export function SubIssueRow({
           trigger={
             <button type="button" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full" title={assignee || undefined}>
               {issue.assignee_type ? (
-                <ActorAvatar name={assignee} type={issue.assignee_type} id={issue.assignee_id} className="h-5 w-5 text-[11px]" />
+                <ActorAvatar name={assignee} type={issue.assignee_type} id={issue.assignee_id} hoverCard className="h-5 w-5 text-[11px]" />
               ) : (
                 <span aria-hidden className="h-5 w-5 rounded-full border border-dashed border-[var(--text-tertiary)] opacity-60" />
               )}

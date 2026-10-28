@@ -121,7 +121,7 @@ export function InlineRunBlock({ run, onChanged }: { run: TeamRun; onChanged: ()
       data-inline-status={run.status}
     >
       <div className="flex min-h-7 min-w-0 items-center gap-2 text-xs">
-        <ActorAvatar name={run.employee_name} type="employee" id={run.employee_id} working={run.status === 'running'} className="h-5 w-5" />
+        <ActorAvatar name={run.employee_name} type="employee" id={run.employee_id} working={run.status === 'running'} hoverCard className="h-5 w-5" />
         <span className="max-w-[30%] shrink-0 truncate font-medium">{run.employee_name}</span>
         <span
           role="status"

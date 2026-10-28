@@ -38,6 +38,7 @@ import { AttachmentCards, PreviewSequenceProvider, type UploadedBlob } from '../
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { RunFailureNotice, useFailure } from '../issues/detail/RunFailureNotice';
 import type { TeamRun, TeamRunMessage } from '../issues/types';
+import { EmployeeHoverCard } from '../members/MemberBits';
 import { teamPath } from '../nav';
 import { ChatComposer } from './ChatComposer';
 import { ChatActionsMenu, RenameInput } from './ChatMenu';
@@ -576,7 +577,7 @@ export function ChatWindow({
           </>
         ) : (
           <>
-            {empId ? <EmployeeAvatar avatar={avatar} name={name} size={24} /> : <Bot size={18} />}
+            {empId ? <EmployeeHoverCard employeeId={empId}><EmployeeAvatar avatar={avatar} name={name} size={24} /></EmployeeHoverCard> : <Bot size={18} />}
             {/* 两行：标题（点一下原地改名）+「数字员工 · 简介」（点员工名去员工详情），「···」在右边 */}
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               <div className="flex min-w-0 flex-1 flex-col justify-center">
@@ -667,7 +668,7 @@ export function ChatWindow({
             <div className="mb-4 flex items-center gap-3">
               {/* 头像垫一层实底，深色壁纸上也看得见 */}
               <span className="shrink-0 rounded-[10px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] p-1">
-                <EmployeeAvatar avatar={avatar} name={name} size={40} />
+                <EmployeeHoverCard employeeId={empId}><EmployeeAvatar avatar={avatar} name={name} size={40} /></EmployeeHoverCard>
               </span>
               <div className="min-w-0">
                 <div className="truncate text-xl font-semibold" title={name}>

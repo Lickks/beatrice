@@ -82,7 +82,7 @@ export function LeadPicker({ actors, value, onChange, trigger }: { actors: Actor
         trigger ?? (
           <PropertyButton
             aria-label={t('field.lead')}
-            icon={current ? <ActorAvatar name={current.name} type={current.type} /> : <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" />}
+            icon={current ? <ActorAvatar name={current.name} type={current.type} id={current.id} hoverCard /> : <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" />}
             label={current?.name}
             placeholder={t('lead.none')}
           />

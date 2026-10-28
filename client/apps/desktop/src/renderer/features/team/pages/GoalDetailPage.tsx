@@ -247,7 +247,7 @@ function GoalDetailView({ spaceId, extraActions, back }: { spaceId: string; extr
         </PropRow>
         <PropRow label={t('field.owner')}>
           <span className="flex min-w-0 items-center gap-1.5">
-            <ActorAvatar name={goal.owner_name} type={goal.owner_type} id={goal.owner_id} />
+            <ActorAvatar name={goal.owner_name} type={goal.owner_type} id={goal.owner_id} hoverCard />
             <span className="truncate">{goal.owner_name}</span>
           </span>
         </PropRow>
@@ -495,7 +495,7 @@ function IssueTreeRow({ node, depth, onOpen }: { node: IssueNode; depth: number;
           <span className="flex w-32 shrink-0 items-center gap-1 truncate text-xs text-[var(--text-secondary)]" title={t('tree.assignee')}>
             {assignee ? (
               <>
-                <ActorAvatar name={assignee} type={i.assignee_type} id={i.assignee_id} />
+                <ActorAvatar name={assignee} type={i.assignee_type} id={i.assignee_id} hoverCard />
                 <span className="truncate">{assignee}</span>
               </>
             ) : (
@@ -558,7 +558,7 @@ function UpdateItem({ update: u }: { update: GoalUpdate }) {
   }
   const head = (label: string) => (
     <div className="mb-1.5 flex items-center gap-2 text-sm">
-      <ActorAvatar name={author} type={u.author_type} id={u.author_id} />
+      <ActorAvatar name={author} type={u.author_type} id={u.author_id} hoverCard />
       <span className="font-medium">{author}</span>
       <span className="text-xs text-[var(--text-secondary)]">{label}</span>
       <span className="flex-1" />

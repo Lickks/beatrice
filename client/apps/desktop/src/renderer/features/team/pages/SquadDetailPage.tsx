@@ -324,12 +324,12 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
             <div className="mb-1 text-11 font-medium text-[var(--text-tertiary)]">{t('detail.details')}</div>
             <dl className="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-2 text-13">
               <Prop label={t('detail.leader')}>
-                <ActorAvatar name={squad.leader_name} type="employee" id={squad.leader_id} className="h-5 w-5 text-10" />
+                <ActorAvatar name={squad.leader_name} type="employee" id={squad.leader_id} hoverCard className="h-5 w-5 text-10" />
                 <span className="truncate">{squad.leader_name}</span>
               </Prop>
               <Prop label={t('detail.members')}>{squad.member_count}</Prop>
               <Prop label={t('detail.creator')}>
-                <ActorAvatar name={squad.creator_name} className="h-5 w-5 text-10" />
+                <ActorAvatar name={squad.creator_name} type="member" id={squad.creator_id} hoverCard className="h-5 w-5 text-10" />
                 <span className="truncate">{squad.creator_name}</span>
               </Prop>
               <Prop label={t('detail.created')}>{formatDate(squad.created_at, i18n.language)}</Prop>

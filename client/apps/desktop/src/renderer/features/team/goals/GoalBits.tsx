@@ -74,7 +74,7 @@ export function OwnerPicker({ value, onChange }: { value: string; onChange: (key
       trigger={
         <PropertyButton
           aria-label={t('field.owner')}
-          icon={name ? <ActorAvatar name={name} type={value.slice(0, at)} id={value.slice(at + 1)} /> : <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" />}
+          icon={name ? <ActorAvatar name={name} type={value.slice(0, at)} id={value.slice(at + 1)} hoverCard /> : <CircleUser className="h-4 w-4 text-[var(--text-tertiary)]" />}
           label={name}
           placeholder={t('field.ownerNone')}
         />

@@ -77,7 +77,7 @@ function Goals({ spaceId }: { spaceId: string }) {
                         {g.stalled && <GoalStalledTag />}
                       </span>
                       <span className="flex w-36 shrink-0 items-center gap-1.5 truncate text-[var(--text-secondary)]">
-                        <ActorAvatar name={g.owner_name} type={g.owner_type} id={g.owner_id} />
+                        <ActorAvatar name={g.owner_name} type={g.owner_type} id={g.owner_id} hoverCard />
                         <span className="truncate">{g.owner_name}</span>
                       </span>
                       <span className="w-28 shrink-0" title={t('field.krProgressHint')}>

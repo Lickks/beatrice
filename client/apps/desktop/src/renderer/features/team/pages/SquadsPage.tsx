@@ -293,7 +293,7 @@ function SquadsList({ spaceId }: { spaceId: string }) {
                           </td>
                           <td className="whitespace-nowrap px-3">
                             <span className="flex max-w-44 items-center gap-1.5">
-                              <ActorAvatar name={s.leader_name} type="employee" id={s.leader_id} className="h-5 w-5 text-10" />
+                              <ActorAvatar name={s.leader_name} type="employee" id={s.leader_id} hoverCard className="h-5 w-5 text-10" />
                               <span className="truncate">{s.leader_name}</span>
                             </span>
                           </td>

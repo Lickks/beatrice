@@ -62,7 +62,7 @@ export function BlockedOnField({ issue, onEdit }: { issue: TeamIssue; onEdit: ()
   }
   return (
     <PropertyButton
-      icon={u?.owner_id ? <ActorAvatar name={u.owner_name ?? ''} type={u.owner_type} id={u.owner_id} /> : undefined}
+      icon={u?.owner_id ? <ActorAvatar name={u.owner_name ?? ''} type={u.owner_type} id={u.owner_id} hoverCard /> : undefined}
       label={u ? unblockText(t, u) : undefined}
       title={u ? unblockText(t, u) : undefined}
       placeholder={t('blocked.notSet')}

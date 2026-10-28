@@ -431,7 +431,7 @@ export function AutopilotDetailPage() {
             <Prop label={t('detail.assignee')}>
               <button type="button" className="inline-flex max-w-full items-center gap-1.5 text-left"
                 onClick={() => navigate(teamPath(spaceId, `${ap.assignee_type === 'squad' ? 'squads' : 'employees'}/${ap.assignee_id}`))}>
-                <ActorAvatar name={ap.assignee_name} type={ap.assignee_type} id={ap.assignee_id} />
+                <ActorAvatar name={ap.assignee_name} type={ap.assignee_type} id={ap.assignee_id} hoverCard />
                 <span className={cn('truncate', LINK)}>{ap.assignee_name}</span>
                 {ap.assignee_type === 'squad' && <span className="text-11 text-muted-foreground">{t('page.squadTag')}</span>}
               </button>

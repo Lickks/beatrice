@@ -38,6 +38,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
 import { useContextMenu } from '../components/contextMenu';
+import { EmployeeHoverCard } from '../members/MemberBits';
 import { useTeamSpaceId } from '../nav';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
@@ -245,7 +246,7 @@ export function QuickEmployeeBar({ employees, onStart }: { employees: TeamEmploy
           }}
           data-chat-quick-employee={e.id}
         >
-          <EmployeeAvatar avatar={e.avatar} name={e.name} size={32} />
+          <EmployeeHoverCard employeeId={e.id}><EmployeeAvatar avatar={e.avatar} name={e.name} size={32} /></EmployeeHoverCard>
         </button>
       ))}
       {canAdd && (
@@ -393,7 +394,7 @@ export function ChatThreadList({
           ctx.onContextMenu(e);
         }}
       >
-        <EmployeeAvatar avatar={chat.employee_avatar} name={chat.employee_name} size={28} />
+        <EmployeeHoverCard employeeId={chat.employee_id}><EmployeeAvatar avatar={chat.employee_avatar} name={chat.employee_name} size={28} /></EmployeeHoverCard>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             {renaming === chat.id ? (

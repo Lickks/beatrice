@@ -96,7 +96,7 @@ export function DuplicatesSection({
         </div>
       )}
       {duplicates.map((d) =>
-        row(d, <ActorAvatar name={catalog.actorName(d.creator_type, d.creator_id) || '?'} type={d.creator_type} />),
+        row(d, <ActorAvatar name={catalog.actorName(d.creator_type, d.creator_id) || '?'} type={d.creator_type} id={d.creator_id} hoverCard />),
       )}
     </section>
   );

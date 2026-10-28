@@ -457,7 +457,7 @@ export function AutopilotsPage() {
                         ),
                         assignee: (
                           <span className="flex min-w-0 items-center gap-1.5" title={a.assignee_name}>
-                            <ActorAvatar name={a.assignee_name} type={a.assignee_type} id={a.assignee_id} />
+                            <ActorAvatar name={a.assignee_name} type={a.assignee_type} id={a.assignee_id} hoverCard />
                             <span className="min-w-0 truncate">{assigneeText(a)}</span>
                           </span>
                         ),
