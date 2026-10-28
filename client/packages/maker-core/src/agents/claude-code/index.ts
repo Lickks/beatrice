@@ -5009,16 +5009,20 @@ export class ClaudeCodeAgent extends BaseAgent {
               }
               teardownDeadHandle('quota rejection');
             } else {
-              log.warn('event loop ended unexpectedly (likely remote daemon shutdown)');
-              eventQueue.push({
-                type: 'error',
-                data: {
-                  message: '[REMOTE_DAEMON_CLOSED] Remote connection interrupted (daemon may be upgrading/restarting). Turn ended — please resend.',
-                  reason: 'remote_daemon_closed',
-                },
-                source: 'claude-code',
-              });
-              eventQueue.push({ type: 'done', data: { reason: 'remote_daemon_closed' }, source: 'claude-code' });
+              log.warn('event loop ended unexpectedly (likely remote daemon shutdown)', { turnInFlight });
+              // 没有在途 turn(节点空闲回收杀掉的会话)时不补 error/done:done 会被当成
+              // 「刚回复完」写 sessions.updated_at,把闲置会话顶到侧栏最上面。
+              if (turnInFlight) {
+                eventQueue.push({
+                  type: 'error',
+                  data: {
+                    message: '[REMOTE_DAEMON_CLOSED] Remote connection interrupted (daemon may be upgrading/restarting). Turn ended — please resend.',
+                    reason: 'remote_daemon_closed',
+                  },
+                  source: 'claude-code',
+                });
+                eventQueue.push({ type: 'done', data: { reason: 'remote_daemon_closed' }, source: 'claude-code' });
+              }
               // 完整 close 副作用 — 跟 handle.close() 保持一致 (见 teardownDeadHandle 文档)。
               teardownDeadHandle('U2 fallback');
             }

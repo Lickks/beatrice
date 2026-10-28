@@ -174,3 +174,55 @@ describe('Claude remote send rejected by token quota', () => {
     expect(events.find((event) => event.type === 'error')?.data).toMatchObject({ reason: 'remote_daemon_closed' });
   });
 });
+
+async function startRemoteSessionWithOpenStream() {
+  const workingDir = await fs.mkdtemp(path.join(os.tmpdir(), 'maker-daemon-closed-'));
+  tempDirs.push(workingDir);
+  const stream = createControlledStream();
+  const query = { ...createFakeQuery(stream), send: vi.fn(async () => {}) };
+  const agent = new ClaudeCodeAgent(
+    createDeps({
+      runtimeConfig: { remoteEndpoint: 'https://gateway.example' },
+      remoteCcQueryFactory: vi.fn(async () => query as never),
+    }),
+  );
+  const handle = await agent.startSession({
+    sessionId: 'remote-daemon-closed-session',
+    remoteHostId: 'awb',
+    model: 'claude-opus-4-6',
+    workingDir,
+    permissionMode: 'acceptEdits',
+  });
+  const events: AgentEvent[] = [];
+  const collected = (async () => {
+    for await (const event of handle.events()) events.push(event);
+  })();
+  return { handle, stream, events, collected };
+}
+
+describe('Claude remote 事件流被节点断开', () => {
+  it('空闲时被回收 → 不补 error/done,避免闲置会话被当成刚回复完而顶到侧栏最上面', async () => {
+    const { handle, stream, events, collected } = await startRemoteSessionWithOpenStream();
+    await handle.send({ type: 'user', content: 'hello' });
+    stream.emit({ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: 's', duration_ms: 1, num_turns: 1 });
+    await vi.waitFor(() => expect(events.some((event) => event.type === 'done')).toBe(true));
+    const doneBefore = events.filter((event) => event.type === 'done').length;
+
+    stream.end();
+    await collected;
+
+    expect(events.filter((event) => event.type === 'done')).toHaveLength(doneBefore);
+    expect(events.some((event) => event.type === 'error')).toBe(false);
+  });
+
+  it('turn 进行中被断开 → 照旧补 remote_daemon_closed 的 error 和 done', async () => {
+    const { handle, stream, events, collected } = await startRemoteSessionWithOpenStream();
+    await handle.send({ type: 'user', content: 'hello' });
+
+    stream.end();
+    await collected;
+
+    expect(events.find((event) => event.type === 'error')?.data).toMatchObject({ reason: 'remote_daemon_closed' });
+    expect(events.find((event) => event.type === 'done')?.data).toMatchObject({ reason: 'remote_daemon_closed' });
+  });
+});
