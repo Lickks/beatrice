@@ -8,8 +8,8 @@ import type { TokenSpeedSnapshot } from '@cindy/maker-shared/usage-format';
  * - each text / thinking delta (and every tool argument delta) is
  *   counted with the word-boundary estimate `/\w+|[^\s\w]/g`;
  * - current speed = tokens in the last 1s window / time since the token
- *   before them, or since generation resumed (min 100ms); a window with
- *   fewer than 5 tokens keeps the previous reading;
+ *   before them, or since generation resumed; a window with fewer than 5
+ *   tokens, or one measured over less than 1s, keeps the previous reading;
  * - the clock pauses when a tool call ends and resumes when
  *   the next content block starts or the next counted delta arrives;
  * - at turn end the count is snapped to the provider's real output and the
@@ -18,7 +18,8 @@ import type { TokenSpeedSnapshot } from '@cindy/maker-shared/usage-format';
  * Display only: never feeds billing, cache or context accounting.
  */
 const WINDOW_MS = 1_000;
-const MIN_SPAN_MS = 100;
+/** A shorter span is a burst delivered at once (buffered gateway, network batching), not a speed. */
+const MIN_SPAN_MS = WINDOW_MS;
 /** A window with fewer tokens than this is noise (e.g. one stray token before a summary). */
 const MIN_WINDOW_TOKENS = 5;
 const COMPACTION_THRESHOLD = 5_000;
@@ -174,7 +175,9 @@ export class TokenSpeedMeter {
     // of tok/s.
     const previous = this.windowStartIndex > 0 ? this.events[this.windowStartIndex - 1].time : this.startTime;
     const spanStart = Math.max(previous, this.resumedAt);
-    return (1_000 * windowTokens) / Math.max(now - spanStart, MIN_SPAN_MS);
+    const span = now - spanStart;
+    if (span < MIN_SPAN_MS) return undefined;
+    return (1_000 * windowTokens) / span;
   }
 }
 

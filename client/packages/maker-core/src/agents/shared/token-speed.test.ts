@@ -102,7 +102,27 @@ describe('TokenSpeedMeter (pi-token-speed algorithm)', () => {
     meter.pause(1_000);
     meter.start(1_100);
     meter.recordDelta('a b c d e f g h i j', 1_200);
-    expect(meter.snapshot(1_200)!.rate).toBeCloseTo(100, 5);
+    meter.recordDelta('a b c d e f g h i j', 1_300);
+    // Pre-pause output is not in the window and 200ms is too short to measure: the old reading stays.
+    expect(meter.snapshot(1_300)!.rate).toBeCloseTo(100, 5);
+    meter.recordDelta('a b c d e f g h i j', 2_100);
+    // 30 tokens since resume at 1_100 over 1s.
+    expect(meter.snapshot(2_100)!.rate).toBeCloseTo(30, 5);
+  });
+
+  it('does not read a burst right after a tool pause as thousands of tok/s', () => {
+    const meter = new TokenSpeedMeter();
+    meter.start(0);
+    meter.recordDelta('a b c d e f g h i j', 1_000);
+    meter.recordDelta('a b c d e f g h i j', 2_000);
+    const reading = meter.snapshot(2_000)!.rate;
+    meter.pause(2_500);
+    // The tool ran for 57s; the next content block and 686 tokens arrive together.
+    meter.start(60_000);
+    const chunk = Array.from({ length: 343 }, () => 'w').join(' ');
+    meter.recordDelta(chunk, 60_020);
+    meter.recordDelta(chunk, 60_050);
+    expect(meter.snapshot(60_050)!.rate).toBe(reading);
   });
 
   it('keeps measuring from the token before the window across compaction', () => {
