@@ -214,14 +214,14 @@ describe('列表行拖到别的状态组', () => {
   it('行首一格：平时是优先级图标，悬停 / 已有选中时换成复选框，格子里始终有复选框', () => {
     const high = issue('a', { priority: 'high' });
     const { rerender } = render(<IssueListView {...base} issues={[high]} />);
-    const box = screen.getByRole('checkbox');
+    const box = screen.getByRole('checkbox', { name: 'selectIssue' });
     expect(box.className).toContain('opacity-0');
     expect(box.className).toContain('group-hover:opacity-100');
     expect(box.previousElementSibling?.className).toContain('group-hover:opacity-0');
     expect(el('[data-issue-open]').querySelectorAll('svg')).toHaveLength(1); // 只有状态图标，优先级图标在前面那一格
     rerender(<IssueListView {...base} issues={[high]} marks={{ selected: new Set(['b']) }} />);
-    expect(screen.getByRole('checkbox').className).toContain('opacity-100');
-    expect(screen.getByRole('checkbox').previousElementSibling?.className).toMatch(/(^| )opacity-0/);
+    expect(screen.getByRole('checkbox', { name: 'selectIssue' }).className).toContain('opacity-100');
+    expect(screen.getByRole('checkbox', { name: 'selectIssue' }).previousElementSibling?.className).toMatch(/(^| )opacity-0/);
   });
 });
 
