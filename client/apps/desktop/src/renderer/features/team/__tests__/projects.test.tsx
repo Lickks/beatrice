@@ -8,7 +8,8 @@ const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
 }));
-vi.mock('../api', () => ({
+vi.mock('../api', async (orig) => ({
+  ...(await orig<typeof import('../api')>()),
   teamApi: api,
   qs: (p: Record<string, string>) => {
     const parts = Object.entries(p).filter(([, v]) => v);
@@ -40,6 +41,7 @@ vi.mock('../issues/catalog', async (orig) => ({
   IssueCatalogProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
+import { TeamApiError } from '../api';
 import { ProjectDetailPage } from '../pages/ProjectDetailPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
@@ -318,6 +320,39 @@ describe('ProjectsPage', () => {
 });
 
 describe('ProjectDetailPage', () => {
+  it('draws a skeleton until the project arrives, says 「not found」 only on 404 and offers a retry on other failures', async () => {
+    respond('member');
+    const base = api.get.getMockImplementation()!;
+    let answer: (v: unknown) => void = () => {};
+    api.get.mockImplementation((path: string) => (path === '/team/v1/projects/p1' ? new Promise((r) => { answer = r; }) : base(path)));
+    renderAt('/team/s1/projects/p1');
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(screen.queryByText('detail.notFound')).toBeNull();
+    answer(PROJECT);
+    expect(await screen.findByTestId('issues-view')).toBeTruthy();
+    cleanup();
+
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/projects/p1') throw new TeamApiError('nf', 'not_found', 404);
+      return base(path);
+    });
+    renderAt('/team/s1/projects/p1');
+    expect(await screen.findByText('detail.notFound')).toBeTruthy();
+    cleanup();
+
+    let fail = true;
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/projects/p1' && fail) throw new Error('boom');
+      return base(path);
+    });
+    renderAt('/team/s1/projects/p1');
+    const retry = await screen.findByRole('button', { name: 'state.retry' });
+    expect(screen.queryByText('detail.notFound')).toBeNull();
+    fail = false;
+    fireEvent.click(retry);
+    expect(await screen.findByTestId('issues-view')).toBeTruthy();
+  });
+
   it('embeds the issues view for this project (board by default, its own saved display), resources and failed runs', async () => {
     respond('member');
     renderAt('/team/s1/projects/p1');
