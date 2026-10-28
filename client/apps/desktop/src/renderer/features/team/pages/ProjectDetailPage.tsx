@@ -6,6 +6,7 @@
  * 属性栏用 TeamPage 的「属性」开关收起（记住开合）；页面够宽（ASIDE_MIN_PAGE）时默认常驻、把看板往左挤（看板放不下的列靠右缘「›」和滚动条），
  * 不够宽时默认收起、点开浮在右侧（正文盖遮罩，点遮罩收回）；收起时标题下面留进度和「N 条任务运行失败」，有运行失败时「属性」开关上标红点；
  * 失败是某个资源拉不下来时，点「N 条任务运行失败」直接打开属性栏、滚到那张标红的资源卡（能看到原因和「编辑」）。
+ * 项目数据没回来前画标题 + 正文 + 属性栏骨架；请求失败（不是 404）是红字 + 「重试」，404 才写「未找到该项目」。
  */
 import { AlertCircle, ChevronRight, Pin } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -20,7 +21,8 @@ import { Textarea } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
+import { decodeTeamError, teamApi } from '../api';
+import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { ProjectGoals } from '../goals/ProjectGoals';
@@ -213,6 +215,8 @@ export function ProjectDetailPage() {
   const [description, setDescription] = useState('');
   const [error, setError] = useState('');
   const [missing, setMissing] = useState(false);
+  /** 没拿到项目、又不是 404（断网 / 服务端出错）：给「重试」 */
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const fixed = useMemo(() => ({ project: [projectId] }), [projectId]);
   const projectFailed = useMemo(() => issues.flatMap((i) => failedRuns.get(i.id) ?? []), [issues, failedRuns]);
@@ -237,8 +241,13 @@ export function ProjectDetailPage() {
       .then((p) => {
         setProject(p);
         setMissing(false);
+        setLoadError(null);
       })
-      .catch(() => setMissing(true));
+      .catch((error) => {
+        const e = decodeTeamError(error);
+        if (e.status === 404 || e.status === 403) setMissing(true);
+        else setLoadError(e.message);
+      });
   }, [projectId]);
   const loadResources = useCallback(() => {
     teamApi
@@ -343,7 +352,13 @@ export function ProjectDetailPage() {
       </TeamPage>
     );
   }
-  if (!project) return <TeamPage title={breadcrumb} />;
+  if (!project) {
+    return (
+      <TeamPage title={breadcrumb}>
+        {loadError ? <LoadFailed message={loadError} onRetry={() => { setLoadError(null); loadProject(); }} /> : <SkeletonDetail aside />}
+      </TeamPage>
+    );
+  }
 
   const isPinned = pinned.has(project.id);
   const openIssue = (id: string) => navigate(teamPath(spaceId, `issues/${id}`));
