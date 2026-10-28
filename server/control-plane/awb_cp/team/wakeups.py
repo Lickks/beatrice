@@ -1612,6 +1612,7 @@ class WakeupService:
                 runs_by_rule.setdefault(run.comment_thread_id, []).append(run)
         counts = {"active": 0, "paused": 0, "ended": 0}
         rows: list[dict[str, Any]] = []
+        targets: set[str] = set()  # 清单里出现过的被唤醒数字员工，给筛选下拉用（不受其它筛选影响）
         needle = search.strip().lower()
         for w in rules:
             issue = issues.get(w.issue_id)
@@ -1636,6 +1637,8 @@ class WakeupService:
                                                                        else w.kind)) != kind:
                 continue
             target = w.employee_id or (issue.assignee_id if w.system_rule else None)
+            if target:
+                targets.add(target)
             if employee_id and target != employee_id:
                 continue
             ident = f"{prefix}-{issue.number}"
@@ -1655,7 +1658,8 @@ class WakeupService:
                         "runs_7d": sum(1 for r in runs if _dt(r.created_at) and _dt(r.created_at) >= week_ago)})
             rows.append(row)
         rows.sort(key=lambda r: r["updated_at"] or "", reverse=True)
-        return {"wakeups": rows[offset:offset + limit], "total": len(rows), "counts": counts,
+        employees = sorted(({"id": i, "name": _employee_name(session, i)} for i in targets), key=lambda e: e["name"])
+        return {"wakeups": rows[offset:offset + limit], "total": len(rows), "counts": counts, "employees": employees,
                 "offset": offset, "limit": limit}
 
 

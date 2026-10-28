@@ -512,6 +512,25 @@ def _versions(e: Env, skill_id: str, user: dict) -> list[dict]:
     return e.ok("GET", f"/team/v1/skills/{skill_id}/versions", user)
 
 
+def test_rename_file_keeps_content_and_makes_a_version() -> None:
+    e = Env()
+    s = e.skill(e.bob, "review", files=[{"path": "a.md", "content": "A"}, {"path": "b.md", "content": "B"}])
+    base = f"/team/v1/skills/{s['id']}"
+    a = next(f for f in s["files"] if f["path"] == "a.md")
+    renamed = e.ok("PATCH", f"{base}/files/{a['id']}", e.carol, {"path": "docs/./c.md", "expected_version": 1})
+    assert (renamed["id"], renamed["path"], renamed["version"]) == (a["id"], "docs/c.md", 2)
+    assert sorted(f["path"] for f in e.ok("GET", f"{base}/files", e.alice)) == ["b.md", "docs/c.md"]
+    assert e.ok("GET", f"{base}/files", e.alice)[1]["id"] == a["id"]
+    # 换成同名不出新版本；撞上别的文件 409；SKILL.md 保留；旧版本号 409；不能管的人 403
+    assert e.ok("PATCH", f"{base}/files/{a['id']}", e.bob, {"path": "docs/c.md"})["version"] == 2
+    clash = e.req("PATCH", f"{base}/files/{a['id']}", e.bob, {"path": "b.md"})
+    assert clash.status_code == 409 and clash.json()["code"] == "team_skill_file_exists"
+    assert e.req("PATCH", f"{base}/files/{a['id']}", e.bob, {"path": "SKILL.md"}).status_code == 400
+    assert e.req("PATCH", f"{base}/files/{a['id']}", e.bob, {"path": "x.md", "expected_version": 1}).status_code == 409
+    assert e.req("PATCH", f"{base}/files/{a['id']}", e.h.add_user("dave"), {"path": "x.md"}).status_code in (403, 404)
+    assert e.req("PATCH", f"{base}/files/nope", e.bob, {"path": "x.md"}).status_code == 404
+
+
 def test_every_save_is_a_version_and_restore_makes_a_new_one() -> None:
     e = Env()
     s = e.skill(e.bob, "review", content="v1 body", files=[{"path": "a.md", "content": "A"}])

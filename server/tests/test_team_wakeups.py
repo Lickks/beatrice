@@ -433,6 +433,10 @@ def test_space_inventory_scopes() -> None:
     assert out["wakeups"][0]["issue_identifier"] == "ACM-1" and out["wakeups"][0]["runs_7d"] == 0
     assert [r["id"] for r in e.req("GET", f"/spaces/{e.space}/wakeups?scope=paused")["wakeups"]] == [paused["id"]]
     assert e.call("GET", f"/spaces/{e.space}/wakeups?scope=bogus").status_code == 400
+    # 筛选下拉的数字员工取清单里出现过的，不受其它筛选影响
+    assert [x["id"] for x in out["employees"]] == [e.emp]
+    none = e.req("GET", f"/spaces/{e.space}/wakeups?scope=active&search=nothing-matches")
+    assert none["wakeups"] == [] and [x["id"] for x in none["employees"]] == [e.emp]
 
 
 def test_system_child_done_override() -> None:

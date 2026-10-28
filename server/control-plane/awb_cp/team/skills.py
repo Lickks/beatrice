@@ -17,7 +17,8 @@
   （``resource_type=skill`` 的标签；挂 / 摘要能管这个 skill）
 - ``GET|PUT|DELETE /team/v1/skills/{id}``                    详情（带正文、文件、挂载的数字员工）/ 改 / 删（创建者、空间 owner/admin）
 - ``POST   /team/v1/skills/{id}/refresh``                    从来源更新（GitHub / Skills.sh / ClawHub 导入的）
-- ``GET    /team/v1/skills/{id}/files``、``PUT .../files`` ``{path, content}``、``DELETE .../files/{file_id}``
+- ``GET    /team/v1/skills/{id}/files``、``PUT .../files`` ``{path, content}``、``PATCH .../files/{file_id}`` ``{path}``（重命名，
+  目标路径已有文件回 409 ``team_skill_file_exists``）、``DELETE .../files/{file_id}``
 - ``GET    /team/v1/skills/{id}/versions``、``GET .../versions/{v}``、``POST .../versions/{v}/restore``  版本史（第 29 项，
   照 Paperclip company_skill_versions）：每次保存（人、工具、导入、从来源更新、文件增删改）存一份完整快照（正文 + 全部文件
   + config），``version += 1``；恢复 = 把 v 的内容存成新版本。改内容的写接口可带 ``expected_version``（工具必带），
@@ -877,6 +878,30 @@ def upsert_file(session: Session, row: tm.TeamSkill, path: Any, content: Any, *,
     return f
 
 
+def rename_file(session: Session, row: tm.TeamSkill, file_id: str, path: Any, *, actor_type: str, actor_id: str,
+                expected_version: Any = None) -> tm.TeamSkillFile:
+    ensure_history(session, row)
+    check_version(row, expected_version)
+    f = session.get(tm.TeamSkillFile, file_id)
+    if f is None or f.skill_id != row.id:
+        raise TeamNotFound("file not found", "team_skill_file_not_found")
+    clean = clean_path(path)
+    if clean is None:
+        raise TeamError(f"invalid file path: {path}", "team_skill_file_path_invalid")
+    if is_reserved(clean):
+        raise TeamError("SKILL.md is reserved for the skill content; edit the content instead",
+                        "team_skill_file_reserved")
+    if clean != f.path:
+        if session.scalar(select(tm.TeamSkillFile).where(tm.TeamSkillFile.skill_id == row.id,
+                                                          tm.TeamSkillFile.path == clean)) is not None:
+            raise TeamConflict(f"a file named {clean} already exists", "team_skill_file_exists")
+        f.path, f.updated_at = clean, iso()
+        row.updated_at = f.updated_at
+        _save_version(session, row, actor_type=actor_type, actor_id=actor_id)
+        _publish(session, "skill:updated", row, actor_type, actor_id)
+    return f
+
+
 def delete_file(session: Session, row: tm.TeamSkill, file_id: str, *, actor_type: str, actor_id: str,
                 expected_version: Any = None) -> None:
     ensure_history(session, row)
@@ -1260,6 +1285,15 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             row = _managed(session, skill_id, user["id"])
             view = file_view(upsert_file(session, row, body.get("path"), body.get("content"), actor_type=ACTOR_MEMBER,
+                                         actor_id=user["id"], expected_version=body.get("expected_version")))
+            return ok({**view, "version": row.version})
+
+    @router.patch("/v1/skills/{skill_id}/files/{file_id}")
+    def rename_skill_file(skill_id: str, file_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                          user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _managed(session, skill_id, user["id"])
+            view = file_view(rename_file(session, row, file_id, body.get("path"), actor_type=ACTOR_MEMBER,
                                          actor_id=user["id"], expected_version=body.get("expected_version")))
             return ok({**view, "version": row.version})
 
