@@ -82,6 +82,22 @@ class NodeBody(BaseModel):
     config_sync_error: str | None = None
 
 
+class NodeClientLogBody(BaseModel):
+    node_id: str
+    operator: str
+    params: dict[str, Any]
+
+
+class NodeClientLogImportBody(BaseModel):
+    node_id: str
+    day: str
+    code: str
+    meta: dict[str, Any]
+    text: str
+    seq: int
+    last: bool
+
+
 def _bearer(authorization: str | None) -> str:
     if not authorization:
         return ""
@@ -206,6 +222,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     if key_path is None:
         raise RuntimeError("control_signing_key_path is required")
     from awb_common import objectstore
+    from awb_common.admin import client_logs
 
     objects = objectstore.connect(settings)
     objectstore.set_default(objects)
@@ -280,6 +297,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             return JSONResponse(status_code=409, content={"error": str(e), "code": e.code})
         except (ClientReleaseError, NodeUpgradeError) as e:
             return JSONResponse(status_code=e.status, content={"error": e.message, "code": e.code})
+        except client_logs.ClientLogError as e:
+            return JSONResponse(status_code=400, content={"error": e.message, "code": e.code})
         except ControlStoreError as e:
             return JSONResponse(status_code=400, content={"error": str(e), "code": e.code})
         except ControlPlaneError as e:
@@ -386,6 +405,32 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             return result
 
         return _result(heartbeat)
+
+    @app.post("/node/client-logs")
+    def node_client_logs(body: NodeClientLogBody, authorization: str | None = Header(default=None)) -> Any:
+        """执行节点转来的客户端日志上报（节点没有对象存储凭证，只有控制面写）。"""
+
+        def store_one() -> dict[str, Any]:
+            service._require_node_credential(body.node_id, _bearer(authorization))
+            stored = client_logs.store_batch(objects, body.operator, body.params)
+            return {"uploadCode": stored.upload_code, "records": stored.records, "day": stored.day}
+
+        return _result(store_one)
+
+    @app.post("/node/client-logs/import")
+    def node_client_logs_import(
+        body: NodeClientLogImportBody, authorization: str | None = Header(default=None)
+    ) -> Any:
+        """执行节点把升级前落在自己磁盘上的客户端日志上报搬进对象存储（下个版本随节点侧搬迁一起删）。"""
+
+        def import_one() -> dict[str, Any]:
+            service._require_node_credential(body.node_id, _bearer(authorization))
+            wanted = client_logs.import_chunk(
+                objects, day=body.day, code=body.code, meta=body.meta, text=body.text, seq=body.seq, last=body.last
+            )
+            return {"needed": wanted}
+
+        return _result(import_one)
 
     def _push_user_projection(
         node_id: str, user: dict[str, Any], *, timeout: float = 45
@@ -873,36 +918,27 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         }
 
     def _client_log_list(params: dict[str, Any]) -> dict[str, Any]:
-        """跨节点汇总客户端日志上报的**清单**（编号 / 环境 / 时间）。
+        """客户端日志上报的**清单**（编号 / 环境 / 时间）。
 
-        上报落在**收到它的那个节点**上（桌面端连哪台就传哪台），管理员手里只有用户口述的
-        编号，不可能先知道是哪台。所以这里对所有节点扇出，逐台失败不影响其余（一台离线不该
-        让整页打不开——排障日志恰恰常在出事的那台上）。正文按天取，走「日志」页的文件下载。
+        管理员手里只有用户口述的编号。上报统一存在对象存储里，所以这里直接列，不用问各节点。
+        正文按天取，走「日志」页的文件下载。
         """
         limit = max(1, min(int(params.get("limit") or 200), 500))
-        rows: list[dict[str, Any]] = []
-        errors: list[dict[str, str]] = []
-        for node in service.list_nodes_with_user_counts():
-            node_id = str(node.get("id") or "")
-            if not node_id or node.get("status") == "disabled":
-                continue
-            try:
-                result = _node_admin_call(
-                    node_id,
-                    "client_log_list",
-                    {
-                        "limit": limit,
-                        "operator": params.get("operator"),
-                        "code": params.get("code"),
-                    },
-                )
-            except ControlPlaneError as error:
-                errors.append({"node_id": node_id, "error": str(error)})
-                continue
-            for row in (result or {}).get("uploads", []) or []:
-                rows.append({**row, "node_id": node_id, "node_name": node.get("name") or node_id})
-        rows.sort(key=lambda r: int(r.get("receivedAt") or 0), reverse=True)
-        return {"uploads": rows[:limit], "errors": errors}
+        rows = client_logs.list_uploads(
+            objects, limit=limit, operator=params.get("operator"), code=params.get("code")
+        )
+        return {
+            "uploads": [{**row, "node_id": "control-plane", "node_name": "控制面"} for row in rows],
+            "errors": [],
+        }
+
+    def _log_user(token: str, operator: str) -> dict[str, Any]:
+        """``operator:<用户名>`` 归属对应的账号；查不到就报错。"""
+        username = token.split(":", 1)[1] or str(operator or "")
+        try:
+            return service.operator_view(username)
+        except ControlPlaneError as error:
+            raise ControlPlaneError(f"user not found: {username}") from error
 
     def _log_targets(
         scope: str,
@@ -912,13 +948,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
         归属是**一个面**上的取值（这份日志归谁）：
 
-        - 空：这一天**所有归属** —— 各节点的进程日志 + 各账号的 daemon 与上报；
+        - 空：这一天**所有归属** —— 各节点的进程日志 + 各账号的 daemon；
         - ``service``：控制面自己（进程日志只在本地，不问节点）；
         - ``node:<id>``：某一台节点的进程日志；
-        - ``operator:<用户名>``：某个账号 —— daemon 只在归属节点上，所以那一台用
-          ``scope=operator``；客户端上报可能落在任意节点（账号迁移过就会不止一处），
-          其余节点各用 ``scope=client`` 按 user_id 找上报。
+        - ``operator:<用户名>``：某个账号 —— daemon 只在归属节点上，只问那一台。
 
+        客户端上报在对象存储里，不经节点，由 :func:`_client_log_scope` 另行筛选。
         节点侧的 name 列存的是 **user_id**，不是用户名——必须先在控制面解析。
         """
         nodes = [
@@ -935,21 +970,25 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             node_id = token.split(":", 1)[1]
             return [(node_id, {"scope": "service"})] if node_id in nodes else []
         if token.startswith("operator:"):
-            username = token.split(":", 1)[1] or str(operator or "")
-            try:
-                current = service.operator_view(username)
-            except ControlPlaneError as error:
-                raise ControlPlaneError(f"user not found: {username}") from error
-            user_id = str(current.get("id") or "")
+            current = _log_user(token, operator)
             home = str(current.get("home_node_id") or "")
-            targets: list[tuple[str, dict[str, Any]]] = []
-            for node_id in nodes:
-                if node_id == home:
-                    targets.append((node_id, {"scope": "operator", "user_id": user_id}))
-                else:
-                    targets.append((node_id, {"scope": "client", "user_id": user_id}))
-            return targets
+            return [(home, {"scope": "operator", "user_id": str(current.get("id") or "")})] if home in nodes else []
         raise ControlPlaneError(f"unknown log scope: {token}")
+
+    def _client_log_scope(scope: str, operator: str) -> frozenset[str] | None:
+        """客户端上报按哪些 user_id 筛：``None`` = 全收，空集 = 不收，集合 = 指定账号。"""
+        token = str(scope or "").strip()
+        if not token:
+            return None
+        if token.startswith("operator:"):
+            return frozenset({str(_log_user(token, operator).get("id") or "")})
+        return frozenset()
+
+    def _client_log_files(date: str, scope: str, operator: str) -> list[dict[str, Any]]:
+        names = {str(u["id"]): str(u["username"]) for u in service.store.list_users()}
+        return client_logs.day_files(
+            objects, date=date, operator_ids=_client_log_scope(scope, operator), user_names=names
+        )
 
     def _log_options(params: dict[str, Any]) -> dict[str, Any]:
         """「归属」选择器的候选项——同**一个面**上的取值。
@@ -1000,11 +1039,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         if want_cp:
             for item in diag_mod.list_day_files(settings, date=date, service=True):
                 rows.append({**item, "node_id": "control-plane", "node_name": "控制面"})
+        for item in _client_log_files(date, scope, operator):
+            rows.append({**{k: v for k, v in item.items() if k != "_code"}, "node_id": "control-plane", "node_name": "控制面"})
         node_names = {
             str(n.get("id") or ""): str(n.get("name") or n.get("id") or "")
             for n in service.list_nodes_with_user_counts()
         }
-        user_names = {str(u["id"]): str(u["username"]) for u in service.store.list_users()}
         for node_id, node_params in targets:
             body = {**node_params, "date": date}
             try:
@@ -1014,10 +1054,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 continue
             name = node_names.get(node_id) or node_id
             for item in (result or {}).get("files") or []:
-                owner = str(item.get("owner") or "")
-                # 节点只认得投影到自己身上的账号，别的账号的客户端上报 owner 是 user_id，这里换成用户名。
-                if item.get("kind") == "client" and owner in user_names:
-                    item = {**item, "owner": user_names[owner], "name": str(item.get("name") or "").replace(owner, user_names[owner], 1)}
                 rows.append({**item, "node_id": node_id, "node_name": name})
         return {"date": date, "scope": scope, "operator": operator, "files": rows, "errors": errors}
 
@@ -1035,7 +1071,13 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         rel = str(params.get("rel") or "")
         node_id = str(params.get("node_id") or "")
         if node_id == "control-plane":
-            result = diag_mod.read_day_file_bytes(settings, date=date, rel=rel, service=True)
+            if rel.startswith("client/"):
+                names = {str(u["id"]): str(u["username"]) for u in service.store.list_users()}
+                result = client_logs.read_day_file(
+                    objects, date=date, rel=rel, operator_ids=_client_log_scope(scope, operator), user_names=names
+                )
+            else:
+                result = diag_mod.read_day_file_bytes(settings, date=date, rel=rel, service=True)
             if result is None:
                 raise ControlPlaneError("log file not found or too large")
             return result
@@ -1733,6 +1775,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                         archive.writestr(f"control-plane/{blob['name']}", base64.b64decode(blob["b64"]))
                     except Exception:  # noqa: BLE001
                         continue
+            # 客户端上报在对象存储里，按归属用户名分目录（与账号的 daemon 日志放一起）。
+            for item in _client_log_files(date, scope, operator):
+                data = client_logs.read_body(objects, date, item)
+                if data is not None:
+                    archive.writestr(f"control-plane/{item['owner']}/{item['name']}", data)
             node_names = {
                 str(n.get("id") or ""): str(n.get("name") or n.get("id") or "")
                 for n in service.list_nodes_with_user_counts()

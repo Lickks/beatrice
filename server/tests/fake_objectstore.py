@@ -50,3 +50,54 @@ class FakeObjectStore:
 
     def list_keys(self, prefix: str) -> Iterator[str]:
         yield from sorted(key for key in self.objects if key.startswith(prefix))
+
+    def list_objects(self, prefix: str) -> Iterator[ObjectInfo]:
+        for key in self.list_keys(prefix):
+            yield ObjectInfo(key, len(self.objects[key][0]), "")
+
+    def list_dirs(self, prefix: str) -> list[str]:
+        return sorted({key[len(prefix):].split("/", 1)[0] for key in self.objects
+                       if key.startswith(prefix) and "/" in key[len(prefix):]})
+
+
+class LiveObjects:
+    """``FakeObjectStore.objects`` 的只读替身：把真对象存储里的内容按 ``{key: (数据, 类型, 元数据)}`` 的样子给出来。"""
+
+    def __init__(self, store) -> None:
+        self._store = store
+
+    def keys(self):
+        return list(self._store.list_keys(""))
+
+    __iter__ = lambda self: iter(self.keys())  # noqa: E731
+
+    def __len__(self) -> int:
+        return len(self.keys())
+
+    def __delitem__(self, key: str) -> None:
+        self._store.delete(key)
+
+    def __contains__(self, key: str) -> bool:
+        return self._store.exists(key)
+
+    def __getitem__(self, key: str):
+        info = self._store.stat(key)
+        return (self._store.get_bytes(key), info.content_type, info.metadata)
+
+    def items(self):
+        return [(key, self[key]) for key in self.keys()]
+
+
+class LiveStore:
+    """包一层真 ``ObjectStore``：多一个 ``objects`` 视图，并在用例结束时清空桶。"""
+
+    def __init__(self, store) -> None:
+        self._store = store
+        self.objects = LiveObjects(store)
+
+    def __getattr__(self, name):
+        return getattr(self._store, name)
+
+    def wipe(self) -> None:
+        for key in list(self._store.list_keys("")):
+            self._store.delete(key)

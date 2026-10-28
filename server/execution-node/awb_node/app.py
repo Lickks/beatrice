@@ -662,6 +662,19 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         asyncio.create_task(usage_meter_loop())
         if str(getattr(settings, "control_plane_url", "") or ""):
             await node_agent.start()
+
+            async def move_legacy_client_logs() -> None:
+                from awb_node import legacy_client_logs
+
+                for _ in range(12):  # 控制面没起来或节点还没批准时每 5 分钟再试，试到搬完
+                    try:
+                        if not (await asyncio.to_thread(legacy_client_logs.run, settings))["failed"]:
+                            return
+                    except Exception:  # noqa: BLE001
+                        logging.getLogger("awb.legacy-client-logs").exception("legacy client log move failed")
+                    await asyncio.sleep(300)
+
+            asyncio.create_task(move_legacy_client_logs())
             if os.environ.get("AWB_TEAM_RUNNER", "1") != "0":
                 from awb_node.node_credential import resolve_credential
                 from awb_node.team.runner import TeamRunner

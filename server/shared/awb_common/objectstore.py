@@ -125,6 +125,20 @@ class ObjectStore:
         for item in self._client.list_objects(self.bucket, prefix=prefix, recursive=True):
             yield item.object_name
 
+    def list_objects(self, prefix: str) -> Iterator[ObjectInfo]:
+        """``prefix`` 之下所有对象的键和大小（递归）。"""
+        for item in self._client.list_objects(self.bucket, prefix=prefix, recursive=True):
+            yield ObjectInfo(item.object_name, int(item.size or 0), "")
+
+    def list_dirs(self, prefix: str) -> list[str]:
+        """``prefix`` 之下一层的「目录」名（不含前后斜杠），升序。``prefix`` 以 ``/`` 结尾。"""
+        names = [
+            item.object_name[len(prefix):].strip("/")
+            for item in self._client.list_objects(self.bucket, prefix=prefix, recursive=False)
+            if item.is_dir
+        ]
+        return sorted(name for name in names if name)
+
 
 def _endpoint(raw: str, secure: bool) -> tuple[str, bool]:
     """运维可能填 ``host:9000``，也可能填带协议的 ``https://host``；带了协议以协议为准。"""

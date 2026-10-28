@@ -1,4 +1,4 @@
-"""对象存储：B-01、B-02。
+"""对象存储：B-01、B-02、B-04。
 
 附件和客户端安装包的内容存在对象存储里，这里只经控制面对外接口验证「传进去、取出来」逐字节一致：
 大文件要跨过分段上传的边界，文件名含中文要还原，Range 和 ETag 协商要对。
@@ -7,14 +7,19 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import json
+import random
 import secrets
+import time
 import urllib.parse
 import uuid
+import zipfile
 
 import pytest
 
-from lab import CP_URL, Cp, Node, http
-from test_admin import NOTICE, _header, _upload_release_asset
+from lab import ADMIN_TOKEN, CP_URL, USER, Cp, Node, http
+from test_admin import NOTICE, _beijing_today, _header, _raw, _upload_release_asset
 from test_team_spaces import new_space
 
 MIB = 1024 * 1024
@@ -82,3 +87,46 @@ def test_client_installer_download_range_and_etag(cp: Cp) -> None:
     finally:
         if published:
             cp.must("admin_client_release_withdraw", {"version": version})
+
+
+@pytest.mark.case("B-04")
+def test_client_log_upload_is_listed_downloaded_and_exported(cp: Cp, me: Node) -> None:
+    alphabet = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
+    code = "-".join("".join(random.choices(alphabet, k=4)) for _ in range(2))
+    marker = f"acc-b04-{uuid.uuid4().hex[:8]}"
+
+    def batch(*messages: str) -> dict:
+        return {
+            "meta": {"uploadCode": code, "appVersion": marker, "platform": "win32", "reason": "manual"},
+            "logs": [{"ts": "2026-10-28T10:00:00+08:00", "level": "info", "src": "main", "scope": "acc", "msg": m} for m in messages],
+        }
+
+    first = me.rpc("client_log_upload", batch(f"{marker}-one", f"{marker}-two"))
+    assert first.ok, first.body
+    assert first.result["uploadCode"] == code and first.result["records"] == 2
+    assert me.rpc("client_log_upload", batch(f"{marker}-three")).ok
+
+    bad = me.rpc("client_log_upload", {"meta": {"uploadCode": "../evil"}, "logs": batch("x")["logs"]})
+    assert not bad.ok and bad.code == "client_log_invalid", bad.body
+
+    rows = cp.must("admin_client_log_list", {"code": code.replace("-", "").lower()})["uploads"]
+    assert [r["uploadCode"] for r in rows] == [code] and rows[0]["appVersion"] == marker
+
+    today = _beijing_today()
+    scope = f"operator:{USER}"
+    files = cp.must("admin_log_day_list", {"date": today, "scope": scope})["files"]
+    row = next((f for f in files if f["kind"] == "client" and f"client-{code}" in f["name"]), None)
+    assert row, f"账号 {USER} 当天的清单里没有上报 {code}：{[f['name'] for f in files]}"
+    assert row["name"] == f"{USER}-client-{code}-{today}.jsonl"
+
+    query = f"date={today}&rel={row['rel']}&node_id={row['node_id']}&scope={urllib.parse.quote(scope)}"
+    body = _raw(http("GET", f"{CP_URL}/admin/logs/file?{query}", token=ADMIN_TOKEN, timeout=120)).decode()
+    assert [json.loads(line)["msg"] for line in body.strip().split("\n")] == [f"{marker}-one", f"{marker}-two", f"{marker}-three"]
+
+    other = cp.must("admin_log_day_list", {"date": today, "scope": "service"})["files"]
+    assert not [f for f in other if f["kind"] == "client"], "只看服务日志时不该带出客户端上报"
+
+    export = http("GET", f"{CP_URL}/admin/logs/export?date={today}&scope={urllib.parse.quote(scope)}", token=ADMIN_TOKEN, timeout=300)
+    archive = zipfile.ZipFile(io.BytesIO(_raw(export)))
+    entry = next((n for n in archive.namelist() if n.endswith(row["name"])), None)
+    assert entry and f"{marker}-three".encode() in archive.read(entry)

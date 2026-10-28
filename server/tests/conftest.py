@@ -71,15 +71,35 @@ def object_store(monkeypatch):
     """每个用例一个内存对象存储：``objectstore.connect`` 返回它，也是进程默认连接。
 
     要验 ``connect`` 自身的用例（test_objectstore）自己 ``monkeypatch`` 回真函数。
+    设了 ``AWB_TEST_S3_ENDPOINT``（形如 ``http://127.0.0.1:5555``，S3 协议服务，凭据 testing / testing-secret）
+    就改用真服务，用来在真协议下复核这些用例；每个用例用完清空桶。
     """
-    from awb_common import objectstore
-    from fake_objectstore import FakeObjectStore
+    import os
 
-    store = FakeObjectStore()
+    from awb_common import objectstore
+    from fake_objectstore import FakeObjectStore, LiveStore
+
+    endpoint = os.environ.get("AWB_TEST_S3_ENDPOINT")
+    if endpoint:
+        from awb_common.config import Settings
+
+        real = objectstore.connect(
+            Settings(
+                object_store_endpoint=endpoint, object_store_access_key="testing",
+                object_store_secret_key="testing-secret", object_store_bucket="beatrice-tests",
+                object_store_secure=False,
+            )
+        )
+        store = LiveStore(real)
+        store.wipe()
+    else:
+        store = FakeObjectStore()
     monkeypatch.setattr(objectstore, "connect", lambda settings: store)
     objectstore.set_default(store)
     yield store
     objectstore.set_default(None)
+    if endpoint:
+        store.wipe()
 
 
 @pytest.fixture(autouse=True)
