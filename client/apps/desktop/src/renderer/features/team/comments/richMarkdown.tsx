@@ -85,12 +85,13 @@ const STARTER_KIT = StarterKit.configure({
   link: { openOnClick: false, autolink: true, linkOnPaste: true },
 });
 
-// Highlight：`==文字==` 输入规则、⌘⇧H；Typography：`->` 变 →、弯引号等（代码块、行内代码里 tiptap 的输入规则本来就不跑）
+// Highlight：`==文字==` 输入规则、⌘⇧H；Typography：`->` 变 →、弯引号等（代码块、行内代码里 tiptap 的输入规则本来就不跑）；
+// `^2` 变 ²、`1/2` 变 ½ 关掉，否则 `$x^2$`、`$1/2$` 这类公式源码打出来就被改坏
 export const RICH_EXTENSIONS = [
   STARTER_KIT,
   TableKit.configure({ table: { resizable: false } }),
   Highlight.configure({ multicolor: false }),
-  Typography,
+  Typography.configure({ superscriptTwo: false, superscriptThree: false, oneHalf: false, oneQuarter: false, threeQuarters: false }),
   ...RICH_NODE_EXTENSIONS,
   CodeBlock,
   ...RICH_MATH_EXTENSIONS,
