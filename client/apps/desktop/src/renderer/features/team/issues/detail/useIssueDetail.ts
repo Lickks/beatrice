@@ -155,5 +155,6 @@ export function useIssueDetail(issueId: string) {
     loadIssue,
     loadTimeline,
     loadRuns,
+    loadChildren,
   };
 }
