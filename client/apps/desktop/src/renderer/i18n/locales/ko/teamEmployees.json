@@ -205,6 +205,9 @@
   },
   "settings": {
     "memoryHint": "Remember what it learns across runs in the same project.",
+    "manageEmployees": "직원 관리 허용",
+    "manageEmployeesHint": "켜면 도구로 디지털 직원을 새로 만들고 복사할 수 있습니다(새 직원은 소유자 소속, 기본 비공개, 이 스위치는 꺼짐). 보관, 복원, 아바타 변경은 이 스위치와 무관합니다.",
+    "manageEmployeesAdminOnly": "팀 스페이스의 owner / admin만 이 스위치를 바꿀 수 있습니다.",
     "concurrencyHint": "Runs beyond this limit wait in the queue (1–50).",
     "mcp": "MCP configuration",
     "mcpHint": "Advanced: edit this employee’s own MCP servers as one JSON document (the same data as the list above). May contain tokens; only the owner and team space owners/admins can see it.",
@@ -319,6 +322,7 @@
       "model": "Model",
       "effort": "Reasoning effort",
       "memory_enabled": "Memory",
+      "allow_manage_employees": "직원 관리 허용",
       "max_concurrent": "Concurrency limit",
       "mcp_config": "MCP",
       "access": "Who can use",

@@ -205,6 +205,9 @@
   },
   "settings": {
     "memoryHint": "Remember what it learns across runs in the same project.",
+    "manageEmployees": "Allow managing employees",
+    "manageEmployeesHint": "When on, it can create and copy digital employees with tools (the new employee belongs to its owner, starts private, and has this switch off). Archiving, restoring and changing avatars are not gated by this switch.",
+    "manageEmployeesAdminOnly": "Only team space owners and admins can change this switch.",
     "concurrencyHint": "Runs beyond this limit wait in the queue (1–50).",
     "mcp": "MCP configuration",
     "mcpHint": "Advanced: edit this employee’s own MCP servers as one JSON document (the same data as the list above). May contain tokens; only the owner and team space owners/admins can see it.",
@@ -319,6 +322,7 @@
       "model": "Model",
       "effort": "Reasoning effort",
       "memory_enabled": "Memory",
+      "allow_manage_employees": "Allow managing employees",
       "max_concurrent": "Concurrency limit",
       "mcp_config": "MCP",
       "access": "Who can use",

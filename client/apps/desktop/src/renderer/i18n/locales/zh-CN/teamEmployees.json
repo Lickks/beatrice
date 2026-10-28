@@ -205,6 +205,9 @@
   },
   "settings": {
     "memoryHint": "在同一项目的多次运行之间记住学到的东西。",
+    "manageEmployees": "允许管理员工",
+    "manageEmployeesHint": "打开后，它可以用工具新建、复制数字员工（新员工归它所属的人、默认私有、开关关闭）。归档、恢复、改头像不受这个开关限制。",
+    "manageEmployeesAdminOnly": "只有团队空间的 owner / admin 能改这个开关。",
     "concurrencyHint": "超出上限的运行排队等待（1–50）。",
     "mcp": "MCP 配置",
     "mcpHint": "高级：直接编辑它自己的 MCP 的整段 JSON（上面按条改的就是这一份）。可能含令牌，只有所有者和团队空间 owner / admin 能看到。",
@@ -319,6 +322,7 @@
       "model": "模型",
       "effort": "思考强度",
       "memory_enabled": "记忆",
+      "allow_manage_employees": "允许管理员工",
       "max_concurrent": "并发上限",
       "mcp_config": "MCP",
       "access": "谁能用",

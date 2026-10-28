@@ -713,6 +713,52 @@ describe('EmployeeDetailPage · runs and actions', () => {
     expect(api.patch.mock.calls[0][1]).not.toHaveProperty('access_members');
   });
 
+  it('空间 owner / admin 能打开「允许管理员工」，保存时带上它', async () => {
+    const open = async (over: Partial<TeamEmployee>) => {
+      routes({
+        '/team/v1/employees/e1': emp(over),
+        '/team/v1/spaces/s1/runs': [],
+        '/team/v1/spaces/s1/members': MEMBERS,
+        '/team/v1/spaces/s1/employees': [emp({})],
+        '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+      });
+      api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => emp({ ...over, ...body }));
+      at('/team/s1/employees/e1');
+      fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+      return screen.getByRole('switch', { name: 'settings.manageEmployees' }) as HTMLButtonElement;
+    };
+    const sw = await open({ is_space_admin: true });
+    expect(sw.disabled).toBe(false);
+    fireEvent.click(sw);
+    const save = screen.getByRole('button', { name: 'common.save' });
+    await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(save);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    expect(api.patch.mock.calls[0][1]).toMatchObject({ allow_manage_employees: true });
+  });
+
+  it('员工所有者不是空间管理员时「允许管理员工」不可改、保存也不带它', async () => {
+    routes({
+      '/team/v1/employees/e1': emp({ is_space_admin: false, allow_manage_employees: true }),
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/employees': [emp({})],
+      '/team/v1/employees/e1/usage': { employee_id: 'e1', days: 30, totals: null, daily: [] },
+    });
+    api.patch.mockImplementation(async (_path: string, body: Partial<TeamEmployee>) => emp({ allow_manage_employees: true, ...body }));
+    at('/team/s1/employees/e1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.settings' }));
+    const sw = screen.getByRole('switch', { name: 'settings.manageEmployees' }) as HTMLButtonElement;
+    expect(sw.disabled).toBe(true);
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Renamed' } });
+    const save = screen.getByRole('button', { name: 'common.save' });
+    await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(save);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    expect(api.patch.mock.calls[0][1]).not.toHaveProperty('allow_manage_employees');
+  });
+
   it('MCP config lives on the Skills & MCP tab with its own save', async () => {
     routes({
       '/team/v1/employees/e1/skills': [],

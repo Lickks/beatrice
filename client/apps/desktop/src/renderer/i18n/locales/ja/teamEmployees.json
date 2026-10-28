@@ -205,6 +205,9 @@
   },
   "settings": {
     "memoryHint": "Remember what it learns across runs in the same project.",
+    "manageEmployees": "従業員の管理を許可",
+    "manageEmployeesHint": "オンにすると、ツールでデジタル従業員を新規作成・複製できます（新しい従業員は所有者のもの、既定は非公開で、このスイッチはオフ）。アーカイブ・復元・アバター変更はこのスイッチの対象外です。",
+    "manageEmployeesAdminOnly": "このスイッチを変更できるのはチームスペースの owner / admin のみです。",
     "concurrencyHint": "Runs beyond this limit wait in the queue (1–50).",
     "mcp": "MCP configuration",
     "mcpHint": "Advanced: edit this employee’s own MCP servers as one JSON document (the same data as the list above). May contain tokens; only the owner and team space owners/admins can see it.",
@@ -319,6 +322,7 @@
       "model": "Model",
       "effort": "Reasoning effort",
       "memory_enabled": "Memory",
+      "allow_manage_employees": "従業員の管理を許可",
       "max_concurrent": "Concurrency limit",
       "mcp_config": "MCP",
       "access": "Who can use",

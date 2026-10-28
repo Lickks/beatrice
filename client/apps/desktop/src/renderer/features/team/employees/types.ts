@@ -41,6 +41,7 @@ export interface TeamEmployee {
   access_members: string[];
   memory_enabled: boolean;
   max_concurrent: number;
+  allow_manage_employees?: boolean;
   custom_env_count: number;
   mcp_config: Record<string, unknown> | null;
   mcp_config_redacted: boolean;
@@ -52,6 +53,8 @@ export interface TeamEmployee {
   can_manage?: boolean;
   can_invoke?: boolean;
   is_owner?: boolean;
+  /** 当前查看的人是否团队空间 owner / admin（只有他们能改「允许管理员工」） */
+  is_space_admin?: boolean;
   warnings?: string[];
 }
 
@@ -102,6 +105,8 @@ export interface EmployeeDraft {
   access_members: string[];
   memory_enabled: boolean;
   max_concurrent: number;
+  /** 只在设置页签里改；新建不带（新员工一律关） */
+  allow_manage_employees?: boolean;
   /** 只在新建时带：一起挂上的团队空间 skill */
   skill_ids?: string[];
 }
@@ -137,6 +142,7 @@ export function draftOf(employee: TeamEmployee): EmployeeDraft {
     access_members: employee.access_members ?? [],
     memory_enabled: employee.memory_enabled,
     max_concurrent: employee.max_concurrent,
+    allow_manage_employees: employee.allow_manage_employees ?? false,
   };
 }
 

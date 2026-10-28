@@ -15,6 +15,7 @@ import { AwbRemoteHostsSection } from '@/components/settings/AwbRemoteHostsSecti
 import { SETTINGS_CARD_CLASS, SETTINGS_ROW_HINT_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
 import { CardHead } from '../skills/EmployeeSkillsTab';
@@ -392,7 +393,7 @@ export function McpCard({
 /** 「谁能用」算一项（指定成员以外的档不看名单） */
 const accessKey = (d: EmployeeDraft) => JSON.stringify([d.access, d.access === 'members' ? [...d.access_members].sort() : []]);
 /** 设置页签里除「谁能用」以外各算一项的字段 */
-const SETTING_FIELDS = ['name', 'avatar', 'description', 'starters', 'engine', 'model', 'effort', 'max_concurrent', 'memory_enabled'] as const;
+const SETTING_FIELDS = ['name', 'avatar', 'description', 'starters', 'engine', 'model', 'effort', 'max_concurrent', 'memory_enabled', 'allow_manage_employees'] as const;
 
 /** 改了几项：每个字段算一项，「谁能用」（档 + 名单）合起来算一项 */
 function changedCount(draft: EmployeeDraft, base: EmployeeDraft, withAccess: boolean): number {
@@ -418,6 +419,7 @@ export function SettingsTab({
   const { t } = useTranslation('teamEmployees');
   const editable = Boolean(employee.can_manage) && !employee.archived_at;
   const accessEditable = editable && Boolean(employee.is_owner);
+  const manageEditable = editable && Boolean(employee.is_space_admin);
   const [draft, setDraft] = useState<EmployeeDraft>(() => draftOf(employee));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<EmployeeError | null>(null);
@@ -462,6 +464,7 @@ export function SettingsTab({
       delete body.access;
       delete body.access_members;
     }
+    if (!manageEditable) delete body.allow_manage_employees;
     setBusy(true);
     try {
       const next = await employeeApi.update(employee.id, body);
@@ -499,6 +502,17 @@ export function SettingsTab({
       </FormSection>
       <FormSection title={t('form.sectionRuntime')}>
         <RuntimeFields value={draft} disabled={!editable} onChange={patch} />
+        <Field
+          label={t('settings.manageEmployees')}
+          hint={employee.is_space_admin ? t('settings.manageEmployeesHint') : t('settings.manageEmployeesAdminOnly')}
+        >
+          <Switch
+            checked={Boolean(draft.allow_manage_employees)}
+            disabled={!manageEditable}
+            onCheckedChange={(allow_manage_employees: boolean) => patch({ allow_manage_employees })}
+            aria-label={t('settings.manageEmployees')}
+          />
+        </Field>
       </FormSection>
       <FormSection title={t('form.access')} hint={employee.is_owner ? t('access.sectionHint') : t('access.ownerOnly')}>
         <AccessPicker

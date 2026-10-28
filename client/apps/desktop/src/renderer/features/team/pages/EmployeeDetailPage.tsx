@@ -374,6 +374,7 @@ function Properties({ employee, onOpenSkills }: { employee: TeamEmployee; onOpen
         </Prop>
         <Prop label={t('form.concurrency')}>{employee.max_concurrent}</Prop>
         <Prop label={t('form.memory')}>{employee.memory_enabled ? t('common.on') : t('common.off')}</Prop>
+        <Prop label={t('settings.manageEmployees')}>{employee.allow_manage_employees ? t('common.on') : t('common.off')}</Prop>
         <Prop label={t('detail.account')}>
           <span className="break-all font-mono text-12">{employee.username}</span>
         </Prop>
