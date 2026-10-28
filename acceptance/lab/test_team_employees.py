@@ -360,3 +360,42 @@ def test_unfinished_draft_resumes_and_stays_private(cp: Cp, me: Node, tmp_accoun
         must(team("DELETE", f"/employee-draft-sessions/{did}", me), "丢弃草稿")
         assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "丢弃后列") == []
         assert team("GET", f"/employee-draft-sessions/{did}", me).status == 404
+
+
+@pytest.mark.case("W-710")
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_cancelled_draft_turn_is_dropped(cp: Cp, me: Node, tmp_account, engine: str) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with space_with_employees(cp, me) as (sid, _made):
+        # 非空间成员不能替别人标取消
+        r = team("POST", f"/spaces/{sid}/employees/draft/cancel", other, {"turn_id": "acc-turn-x"})
+        assert r.status == 404, f"非成员标取消应 404: {r.status} {r.body!r:.200}"
+
+        must(team("POST", f"/spaces/{sid}/employees/draft/cancel", me, {"turn_id": "acc-turn-1"}), "标取消")
+        r = team("POST", f"/spaces/{sid}/employees/draft", me, {"message": "整理每周站会纪要", "engine": engine, "turn_id": "acc-turn-1"})
+        assert (r.status, r.code) == (409, "team_employee_draft_cancelled"), f"{r.status} {r.body!r:.300}"
+        assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "被放弃的那一轮不该留下草稿") == []
+
+        # 取消只管那一个 turn_id：换一个照常起草并留下草稿
+        ok = draft_turn(me, sid, engine, "整理每周站会纪要", turn_id="acc-turn-2")
+        assert ok["session_id"] and ok["reply"].strip(), ok
+        assert [d["id"] for d in must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "列草稿")] == [ok["session_id"]]
+
+
+@pytest.mark.case("W-711")
+def test_missing_or_foreign_employee_and_squad_are_404(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        emp = must(team("POST", f"/spaces/{sid}/employees", me, {"name": acc_name("emp"), "engine": "claude", "model": TEAM_MODEL}), "建数字员工")
+        made.append(emp)
+        squad = must(team("POST", f"/spaces/{sid}/squads", me, {"name": acc_name("squad"), "leader_id": emp["id"]}), "建小队")
+        for path in ("/employees/acc-no-such-id", "/squads/acc-no-such-id"):
+            r = team("GET", path, me)
+            assert r.status == 404, f"不存在的 {path} 应 404: {r.status} {r.body!r:.200}"
+        # 不在空间里的人读真实存在的详情也是 404（桌面据此显示「未找到」，不暴露它存在）
+        for path in (f"/employees/{emp['id']}", f"/squads/{squad['id']}"):
+            r = team("GET", path, other)
+            assert r.status == 404, f"非成员读 {path} 应 404: {r.status} {r.body!r:.200}"
+            assert team("GET", path, me).ok

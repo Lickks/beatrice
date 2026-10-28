@@ -991,3 +991,103 @@ test(acc.case('D-1111', '不是空间管理员的人，在自己那名数字员�
   const saved = await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token });
   assert.equal(saved.allow_manage_employees, false, '普通成员的保存改动了开关');
 });
+
+test(acc.case('D-1300', '打开不存在的数字员工 / 小队详情，页面写「未找到」并给「返回列表」，不弹错误提示'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+
+  await go(page, `#/team/${space.id}/employees/acc-no-such-employee`);
+  await seen(page.getByText('未找到该数字员工', { exact: true }), '员工详情没写「未找到该数字员工」');
+  assert.equal(await page.getByRole('tab', { name: '概览', exact: true }).count(), 0, '不存在的员工还画出了详情页签');
+  await press(page.getByRole('button', { name: '返回数字员工列表', exact: true }));
+  await waitFor(async () => (await hash()) === `#/team/${space.id}/employees`, '点「返回数字员工列表」没回到列表');
+
+  await go(page, `#/team/${space.id}/squads/acc-no-such-squad`);
+  await seen(page.getByText('未找到该小队', { exact: true }), '小队详情没写「未找到该小队」');
+  await press(page.getByRole('button', { name: '返回小队列表', exact: true }));
+  await waitFor(async () => (await hash()) === `#/team/${space.id}/squads`, '点「返回小队列表」没回到列表');
+});
+
+test(acc.case('D-1301', '员工详情「⋯」里点「复制」，进到预填好的表单：标题「复制 X」、名称加「（副本）」、有说明；创建后原员工不变'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const emp = await createEmployee(me.token, space.id, { description: 'acc-复制描述', instructions: 'acc-复制指令' });
+
+  await openDetail(space, emp);
+  await press(page.locator('header').getByRole('button', { name: '更多操作', exact: true }));
+  await press(page.getByRole('menu').getByRole('menuitem', { name: '复制', exact: true }));
+  await seen(page.getByText(`复制 ${emp.name}`, { exact: true }), '没有进到「复制 X」表单');
+  await seen(page.getByText('指令、Skills 和访问设置会被复制。环境变量和 MCP 配置不会复制。', { exact: true }), '表单没有复制范围说明');
+  assert.equal(await page.getByText('从空白开始', { exact: true }).count(), 0, '复制还停在起点页');
+  assert.equal(await page.getByLabel('名称', { exact: true }).inputValue(), `${emp.name}（副本）`, '名称没有加「（副本）」');
+  assert.equal(await page.getByLabel('描述', { exact: true }).inputValue(), 'acc-复制描述', '描述没有带过来');
+  assert.equal(await page.getByLabel('指令', { exact: true }).inputValue(), 'acc-复制指令', '指令没有带过来');
+
+  await press(page.getByRole('button', { name: '创建', exact: true }));
+  const id = await employeeIdFromHash(space);
+  const copy = await must('GET', `/team/v1/employees/${id}`, { token: me.token });
+  aiUsers.push(copy.username);
+  assert.notEqual(id, emp.id, '创建出来的还是原员工');
+  assert.equal(copy.name, `${emp.name}（副本）`);
+  assert.equal(copy.instructions, 'acc-复制指令');
+  const origin = await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token });
+  assert.equal(origin.name, emp.name, '原员工被改了');
+});
+
+test(acc.case('D-1302', '员工列表搜不到时写出搜索词；已归档里搜不到、归档为空各有各的说法'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  await createEmployee(me.token, space.id);
+
+  await openEmployees(space);
+  const query = 'acc-不存在的员工';
+  await page.getByLabel('搜索数字员工', { exact: true }).fill(query);
+  await seen(page.getByText('无匹配项', { exact: true }), '搜不到时没有「无匹配项」');
+  await seen(page.getByText(`没有数字员工匹配“${query}”。`, { exact: true }), '没有回显搜索词');
+
+  await press(page.getByRole('tab', { name: /^已归档/ }));
+  await seen(page.getByText(`没有已归档的数字员工匹配“${query}”。`, { exact: true }), '已归档里搜不到没写搜索词');
+  await page.getByLabel('搜索数字员工', { exact: true }).fill('');
+  await seen(page.getByText('还没有已归档的数字员工。', { exact: true }), '已归档为空没写「还没有已归档的数字员工」');
+});
+
+test(acc.case('D-1303', '我没权限调用的数字员工：详情顶栏「对话」灰着、点了提示原因，没有「分配任务」'), async () => {
+  const me = await login(USER, PASSWORD);
+  const member = await tmpAccount();
+  const space = await createSpace(me.token);
+  await addMember(me.token, space.id, member.userId);
+  // 成员建的私有员工：我是空间所有者能看到，但不能调用
+  const emp = await createEmployee(member.token, space.id);
+  assert.equal((await must('GET', `/team/v1/employees/${emp.id}`, { token: me.token })).can_invoke, false, '前置：我不该能调用它');
+
+  await openDetail(space, emp);
+  const header = page.locator('header');
+  const chat = header.getByRole('button', { name: '对话', exact: true });
+  await chat.waitFor();
+  assert.equal(await chat.getAttribute('aria-disabled'), 'true', '「对话」没有标成不可用');
+  assert.equal(await header.getByRole('button', { name: '分配任务', exact: true }).count(), 0, '没权限还有「分配任务」');
+  await press(chat);
+  await seen(page.getByText('你没有权限与该数字员工对话。', { exact: true }), '点「对话」没有提示原因');
+  assert.ok(!(await hash()).includes('/chat'), '点灰着的「对话」还是跳走了');
+});
+
+test(acc.case('D-1304', '让 AI 起草页有三个示例，点示例直接起草；起草中点「停止」，这一轮被放弃、话回到输入框'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+
+  await openEmployees(space);
+  await press(page.getByRole('button', { name: '新建数字员工', exact: true }));
+  await press(page.getByText('让 AI 起草', { exact: true }));
+  const group = page.getByRole('group', { name: '试试这些示例' });
+  for (const text of ['审查前端 Pull Request', '研究竞品并整理结论', '帮助团队规划和撰写项目']) {
+    await seen(group.getByRole('button', { name: text, exact: true }), `示例里没有「${text}」`);
+  }
+
+  await press(group.getByRole('button', { name: '审查前端 Pull Request', exact: true }));
+  await seen(page.getByText(/已等待 \d+ 秒|正在更新草稿/), '起草中没有等待提示');
+  await press(page.getByRole('button', { name: '停止', exact: true }));
+  const idea = page.getByLabel('这名数字员工要做什么？', { exact: true });
+  await waitFor(async () => (await idea.inputValue()) === '审查前端 Pull Request', '停止后话没有回到输入框');
+  assert.equal(await page.getByLabel('名称', { exact: true }).count(), 0, '停止后还是进了表单');
+  assert.deepEqual(await must('GET', `/team/v1/spaces/${space.id}/employees/draft-sessions`, { token: me.token }), [], '被放弃的一轮留下了草稿');
+});
