@@ -106,3 +106,22 @@ def test_no_gateway_list_means_no_aliases(monkeypatch: pytest.MonkeyPatch) -> No
     """宁可不设别名,也不要把一个猜出来的模型名塞进每个 Claude 子进程。"""
     monkeypatch.setattr(models, "gateway_model_ids", lambda: [])
     assert models.alias_models() == {}
+
+
+def test_subscription_alias_models_pin_newest_of_each_family(monkeypatch: pytest.MonkeyPatch) -> None:
+    """订阅模式:别名钉到目录里同家族最新版本;目录没有的家族不设,交回 Claude 默认。"""
+    from awb_common.engine import engine_auth
+
+    monkeypatch.setattr(
+        engine_auth,
+        "subscription_model_catalog",
+        lambda **_: [
+            {"id": "claude-opus-5-5", "context_window": 1_000_000},
+            {"id": "claude-sonnet-4-6", "context_window": 200_000},
+            {"id": "claude-sonnet-5-5", "context_window": 200_000},
+        ],
+    )
+    assert models.subscription_alias_models() == {
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5[1m]",
+    }

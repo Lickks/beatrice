@@ -509,6 +509,33 @@ def alias_models() -> dict[str, str]:
     }
 
 
+def subscription_alias_models() -> dict[str, str]:
+    """订阅模式的别名路由:sonnet / opus / haiku 各指向订阅目录里同家族最新的模型。
+
+    Beatrice 给 Claude 的 ``availableModels`` 白名单只有完整 id。别名不钉死时 Claude
+    按自带默认解析(sonnet→4.6、haiku→4.5),落在白名单外就被回落成主线模型,子 agent
+    传 ``model: sonnet`` 在 Opus 主线下跑成 Opus。值带的 ``[1m]`` 后缀与客户端白名单同
+    一口径(目录条目的 ``context_window`` ≥ 1M),字符串对不上也会被拦。目录里没有某个
+    家族就不设,交回 Claude 自己的默认。
+    """
+    from awb_common.engine import engine_auth
+
+    entries = {str(m["id"]): m for m in engine_auth.subscription_model_catalog() if m.get("id")}
+    ids = list(entries)
+    out: dict[str, str] = {}
+    for key, family in (
+        ("ANTHROPIC_DEFAULT_SONNET_MODEL", "sonnet"),
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", "opus"),
+        ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "haiku"),
+    ):
+        newest = _newest_of_family(ids, family)
+        if newest:
+            window = entries[newest].get("context_window")
+            big = isinstance(window, (int, float)) and window >= 1_000_000
+            out[key] = f"{newest}[1m]" if big else newest
+    return out
+
+
 def _newest_of_family(ids: list[str], family: str) -> str | None:
     """id 里带 ``family`` 的模型中版本号最大的一个(claude-sonnet-5-5 > claude-sonnet-5)。"""
     matches = [mid for mid in ids if family in mid.lower()]
