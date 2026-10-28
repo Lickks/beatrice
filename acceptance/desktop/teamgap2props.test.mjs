@@ -97,7 +97,9 @@ test(acc.case('D-1040', '自定义属性「多行文本」「多个链接」：�
   await go(page, `#/team/${space.id}/issues/${issue.id}`);
   await page.getByRole('textbox', { name: '标题', exact: true }).waitFor();
 
-  await press(page.getByRole('button', { name: 'acc-备注', exact: true }));
+  // 没值的自定义属性不在属性栏里，从「添加字段」点出来后编辑框直接弹开
+  await press(page.getByRole('button', { name: '添加字段', exact: true }));
+  await press(page.getByRole('menuitem', { name: 'acc-备注', exact: true }));
   const note = page.getByRole('textbox', { name: 'acc-备注', exact: true });
   await note.fill('第一条');
   await note.press('Enter');
@@ -108,7 +110,8 @@ test(acc.case('D-1040', '自定义属性「多行文本」「多个链接」：�
   await until(async () => JSON.stringify(await value(noteId)) === JSON.stringify(['第二条']), '点 × 移除后服务端还是旧值');
   await page.keyboard.press('Escape');
 
-  await press(page.getByRole('button', { name: 'acc-链接', exact: true }));
+  await press(page.getByRole('button', { name: '添加字段', exact: true }));
+  await press(page.getByRole('menuitem', { name: 'acc-链接', exact: true }));
   const link = page.getByRole('textbox', { name: 'acc-链接', exact: true });
   await link.fill('ftp://acc.example.com');
   await link.press('Enter');

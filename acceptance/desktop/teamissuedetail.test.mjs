@@ -176,7 +176,7 @@ test(acc.case('D-274', '长标题自动换行、多标签不压到别的属性�
     labels.push(await api('POST', `/team/v1/spaces/${space.id}/labels`, { body: { name: accName(`label${i}`), color: '#3b82f6' } }));
   }
   const title = `acc-长标题 ${'这是一个很长很长的任务标题，用来检查详情页标题能不能整段换行显示。'.repeat(6)}`;
-  const issue = await createIssue(space, { title, label_ids: labels.map((l) => l.id) });
+  const issue = await createIssue(space, { title, due_date: '2026-12-31', label_ids: labels.map((l) => l.id) });
   const body = Array.from({ length: 40 }, (_, i) => `acc 长评论第 ${i + 1} 行`).join('\n');
   const long = await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: `/note ${body}` } });
   await openIssue(space, issue);
