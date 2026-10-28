@@ -196,7 +196,9 @@
     "team_employee_manage_forbidden": "Only the digital employee's owner or a team space owner/admin can change its skills.",
     "team_node_error": "The digital employee's execution node did not respond.",
     "skill_version_conflict": "Someone else just changed this skill. Reload and try again.",
-    "team_skill_version_not_found": "This version no longer exists."
+    "team_skill_version_not_found": "This version no longer exists.",
+    "team_skill_file_exists": "A file with that path already exists.",
+    "team_skill_file_not_found": "That file no longer exists."
   },
   "labels": {
     "title": "Labels",
@@ -274,5 +276,15 @@
     "unused": "Unused",
     "labels": "Labels"
   },
-  "loadFailedTitle": "Couldn't load skills"
+  "loadFailedTitle": "Couldn't load skills",
+  "tree": {
+    "actions": "Actions for {{path}}",
+    "edit": "Edit",
+    "rename": "Rename",
+    "delete": "Delete",
+    "renameLabel": "New path for {{path}}",
+    "errEmpty": "The path cannot be empty.",
+    "errInvalid": "The path cannot start or end with / or contain ..",
+    "errExists": "A file with that path already exists."
+  }
 }

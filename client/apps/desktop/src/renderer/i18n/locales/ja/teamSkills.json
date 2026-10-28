@@ -196,7 +196,9 @@
     "team_employee_manage_forbidden": "Only the digital employee's owner or a team space owner/admin can change its skills.",
     "team_node_error": "The digital employee's execution node did not respond.",
     "skill_version_conflict": "Someone else just changed this skill. Reload and try again.",
-    "team_skill_version_not_found": "This version no longer exists."
+    "team_skill_version_not_found": "This version no longer exists.",
+    "team_skill_file_exists": "同じパスのファイルが既にあります。",
+    "team_skill_file_not_found": "このファイルはもう存在しません。"
   },
   "labels": {
     "title": "Labels",
@@ -271,5 +273,15 @@
     "unused": "未使用",
     "labels": "ラベル"
   },
-  "loadFailedTitle": "スキル一覧を読み込めません"
+  "loadFailedTitle": "スキル一覧を読み込めません",
+  "tree": {
+    "actions": "{{path}} の操作",
+    "edit": "編集",
+    "rename": "名前を変更",
+    "delete": "削除",
+    "renameLabel": "{{path}} の新しいパス",
+    "errEmpty": "パスを空にできません。",
+    "errInvalid": "パスは / で始めたり終えたりできず、.. も含められません。",
+    "errExists": "同じパスのファイルが既にあります。"
+  }
 }

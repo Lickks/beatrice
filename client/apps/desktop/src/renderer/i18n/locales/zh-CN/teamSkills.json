@@ -196,7 +196,9 @@
     "team_employee_manage_forbidden": "只有数字员工的所有者和团队空间 owner/admin 能修改它的 Skill。",
     "team_node_error": "数字员工所在的执行节点没有响应。",
     "skill_version_conflict": "别人刚改过这个 Skill，重新载入后再试。",
-    "team_skill_version_not_found": "这个版本不存在。"
+    "team_skill_version_not_found": "这个版本不存在。",
+    "team_skill_file_exists": "已经有同名文件了。",
+    "team_skill_file_not_found": "这个文件已经不存在了。"
   },
   "labels": {
     "title": "标签",
@@ -271,5 +273,15 @@
     "unused": "未使用",
     "labels": "标签"
   },
-  "loadFailedTitle": "无法加载 Skill 列表"
+  "loadFailedTitle": "无法加载 Skill 列表",
+  "tree": {
+    "actions": "{{path}} 的操作",
+    "edit": "编辑",
+    "rename": "重命名",
+    "delete": "删除",
+    "renameLabel": "{{path}} 的新路径",
+    "errEmpty": "路径不能为空。",
+    "errInvalid": "路径不能以 / 开头或结尾，也不能含有 .. 。",
+    "errExists": "已经有同名文件了。"
+  }
 }

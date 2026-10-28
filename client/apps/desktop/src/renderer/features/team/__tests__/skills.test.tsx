@@ -437,6 +437,41 @@ describe('SkillDetailPage', () => {
     expect(await screen.findByRole('status')).toBeTruthy();  // 保存按钮旁的「✓ 已保存」
   });
 
+  it('file tree row menu: edit opens the raw editor, rename patches the path, delete asks first; SKILL.md only has edit', async () => {
+    let detail = { ...DETAIL, version: 3 };
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1' ? detail : []));
+    api.patch.mockImplementation(async () => {
+      detail = { ...detail, version: 4, files: [{ ...detail.files[0], path: 'refs/b.md' }] };
+      return { id: 'f1', path: 'refs/b.md', version: 4 };
+    });
+    api.del.mockResolvedValue({});
+    renderDetail();
+    const first = await screen.findAllByRole('button', { name: 'tree.actions' });
+    fireEvent.pointerDown(first[0], { button: 0, ctrlKey: false });
+    expect(await screen.findByRole('menuitem', { name: /tree.edit/ })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: /tree.rename/ })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    const triggers = await screen.findAllByRole('button', { name: 'tree.actions' });
+    const fileMenu = triggers[triggers.length - 1];
+    fireEvent.pointerDown(fileMenu, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /tree.rename/ }));
+    const input = await screen.findByLabelText('tree.renameLabel');
+    fireEvent.change(input, { target: { value: 'refs/a.md/../x' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await screen.findByText('tree.errInvalid')).toBeTruthy();
+    expect(api.patch).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: 'refs/b.md' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/skills/sk1/files/f1', { path: 'refs/b.md', expected_version: 3 }));
+    expect(await screen.findByTitle('refs/b.md')).toBeTruthy();
+
+    const again = await screen.findAllByRole('button', { name: 'tree.actions' });
+    fireEvent.pointerDown(again[again.length - 1], { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /tree.delete/ }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/skills/sk1/files/f1?expected_version=4'));
+  });
+
   it('is read-only for members who cannot manage it', async () => {
     api.get.mockImplementation(async (path: string) => (path === '/team/v1/skills/sk1'
       ? { ...DETAIL, can_manage: false, origin: null } : []));

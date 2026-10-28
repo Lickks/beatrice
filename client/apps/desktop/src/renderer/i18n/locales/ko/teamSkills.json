@@ -196,7 +196,9 @@
     "team_employee_manage_forbidden": "Only the digital employee's owner or a team space owner/admin can change its skills.",
     "team_node_error": "The digital employee's execution node did not respond.",
     "skill_version_conflict": "Someone else just changed this skill. Reload and try again.",
-    "team_skill_version_not_found": "This version no longer exists."
+    "team_skill_version_not_found": "This version no longer exists.",
+    "team_skill_file_exists": "같은 경로의 파일이 이미 있습니다.",
+    "team_skill_file_not_found": "이 파일은 더 이상 없습니다."
   },
   "labels": {
     "title": "Labels",
@@ -271,5 +273,15 @@
     "unused": "미사용",
     "labels": "라벨"
   },
-  "loadFailedTitle": "스킬 목록을 불러올 수 없습니다"
+  "loadFailedTitle": "스킬 목록을 불러올 수 없습니다",
+  "tree": {
+    "actions": "{{path}} 작업",
+    "edit": "편집",
+    "rename": "이름 바꾸기",
+    "delete": "삭제",
+    "renameLabel": "{{path}}의 새 경로",
+    "errEmpty": "경로를 비울 수 없습니다.",
+    "errInvalid": "경로는 /로 시작하거나 끝날 수 없고 ..를 포함할 수 없습니다.",
+    "errExists": "같은 경로의 파일이 이미 있습니다."
+  }
 }

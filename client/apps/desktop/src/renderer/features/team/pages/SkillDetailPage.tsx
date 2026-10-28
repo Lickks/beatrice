@@ -1,7 +1,7 @@
 /**
  * Skill 详情（照 Multica skill-detail-page）：标题行「Skills › 名称」；正文页头是名称（点一下就地改）、描述（点一下改，空着写「添加描述」）
  * 和元信息（N 个文件 · N 名数字员工 · 更新于…，点「N 名数字员工」定位到属性栏的员工列表），右边「从来源更新」「挂到数字员工」和删除图标。
- * 左边文件分「主文件 / 支持文件」，支持文件按目录折叠；中间默认看渲染好的 Markdown，右上「预览 / 原文」切到原文才能改
+ * 左边文件分「主文件 / 支持文件」，支持文件按目录折叠；每个文件悬停出「⋯」（右键同一份菜单）：编辑 / 重命名 / 删除，SKILL.md 只有编辑；中间默认看渲染好的 Markdown，右上「预览 / 原文」切到原文才能改
  * （非 .md 文件、空文件直接是原文），预览里指向本 Skill 文件的相对链接点了就打开那个文件。有没保存的修改时文件名后标「●」，
  * 原文里出现「保存」，Ctrl+S 也能存；切文件或离开页面先问「保存并离开 / 放弃修改 / 继续编辑」；存好后亮一下「✓ 已保存」。
  * 右侧栏是来源、标签、挂载它的数字员工（挂载 / 卸载 / 启用开关）。
@@ -9,7 +9,7 @@
  * 每次保存是一个新版本（元信息里「第 N 版」、页头「历史版本」看历史和恢复）。保存带开始编辑时的版本号，别人在这之间存过就不覆盖，
  * 编辑区上方提示「别人刚改过，已是第 N 版」，可以重新载入。
  */
-import { BookOpenText, Check, ChevronDown, ChevronRight, FilePlus, FileText, Folder, FolderOpen, History, RefreshCw, Trash2, UserPlus, X } from 'lucide-react';
+import { BookOpenText, Check, ChevronDown, ChevronRight, FilePlus, FileText, Folder, FolderOpen, History, MoreHorizontal, Pencil, RefreshCw, TextCursorInput, Trash2, UserPlus, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker, useNavigate, useParams } from 'react-router-dom';
@@ -19,6 +19,7 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { agentKindToVendor, VendorIcon } from '@/components/sidebar/VendorIcon';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input, Textarea } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Switch } from '@/components/ui/switch';
@@ -26,6 +27,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
+import { useContextMenu } from '../components/contextMenu';
 import { TeamPage } from '../components/TeamPage';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { Engine } from '../employees/types';
@@ -227,8 +229,35 @@ function SkillDetail({ skill, path, refresh, setData }: {
       setDraft(null);
       setMode(f ? modeFor(f) : 'raw');
     };
-    if (target === current.path) return;
-    void askLeave().then((ok) => ok && go());
+    if (target === current.path) return Promise.resolve(true);
+    return askLeave().then((ok) => {
+      if (ok) go();
+      return ok;
+    });
+  };
+
+  /** 文件树菜单「编辑」：打开这个文件、切到原文并把光标放进编辑区 */
+  const editorBox = useRef<HTMLDivElement>(null);
+  const editFile = async (target: string) => {
+    if (!(await openFile(target))) return;
+    setMode('raw');
+    requestAnimationFrame(() => editorBox.current?.querySelector('textarea')?.focus());
+  };
+
+  /** 文件树菜单「重命名」：服务端改路径、内容和历史版本都留着；当前文件有没存的修改先问 */
+  const renameFile = async (from: string, to: string): Promise<boolean> => {
+    const file = files.find((f) => f.path === from);
+    if (!file || !(from !== current.path || (await askLeave()))) return false;
+    try {
+      const { version } = await teamApi.patch<{ version: number }>(`${path}/files/${encodeURIComponent(file.id)}`, { path: to, expected_version: skill.version });
+      setData((prev) => prev && { ...prev, version, files: prev.files.map((f) => (f.path === from ? { ...f, path: to } : f)) });
+      if (current.path === from) setSelected(to);
+      refresh();
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    }
   };
 
   const addFile = async () => {
@@ -247,19 +276,21 @@ function SkillDetail({ skill, path, refresh, setData }: {
     }
   };
 
-  const removeFile = async () => {
+  const removeFile = async (file: FileEntry = current) => {
     const ok = await confirm({
-      title: t('detail.deleteFileTitle', { path: current.path }),
+      title: t('detail.deleteFileTitle', { path: file.path }),
       description: t('detail.deleteFileDesc'),
       confirmText: t('detail.delete'),
       confirmVariant: 'destructive',
     });
     if (!ok) return;
     try {
-      await teamApi.del(`${path}/files/${encodeURIComponent(current.id)}?expected_version=${skill.version}`);
-      setSelected(SKILL_MD);
-      setDraft(null);
-      setMode(modeFor(files[0]));
+      await teamApi.del(`${path}/files/${encodeURIComponent(file.id)}?expected_version=${skill.version}`);
+      if (file.path === current.path) {
+        setSelected(SKILL_MD);
+        setDraft(null);
+        setMode(modeFor(files[0]));
+      }
       refresh();
     } catch (e) {
       fail(e);
@@ -472,7 +503,12 @@ function SkillDetail({ skill, path, refresh, setData }: {
                 <p className="mt-1 px-1 text-11 text-[var(--text-tertiary)]">{t('detail.newFileHint')}</p>
               </div>
             )}
-            <FileTree files={files} current={current.path} dirty={dirty} onOpen={openFile} />
+            <FileTree files={files} current={current.path} dirty={dirty} onOpen={(p) => void openFile(p)}
+              manage={skill.can_manage ? {
+                onEdit: (p) => void editFile(p),
+                onRename: renameFile,
+                onDelete: (p) => { const f = files.find((x) => x.path === p); if (f) void removeFile(f); },
+              } : undefined} />
           </nav>
           <section className="flex min-w-0 flex-1 flex-col">
             <div className="flex h-10 shrink-0 items-center gap-2 border-b border-[var(--border-default)] px-4">
@@ -506,7 +542,7 @@ function SkillDetail({ skill, path, refresh, setData }: {
                 </Button>
               )}
             </div>
-            <div className="min-h-0 flex-1 overflow-auto">
+            <div ref={editorBox} className="min-h-0 flex-1 overflow-auto">
               {/* 预览和原文同一个内容列（同宽、同左边距），来回切正文不跳 */}
               <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-8 py-6">
                 {showPreview ? (
@@ -570,29 +606,105 @@ function buildTree(paths: string[]): TreeNode[] {
 }
 
 /** 文件树的行和 Solo 技能详情（SkillhubDetailView 的 FileTreeRow）同款：等宽 14px、选中是实心圆角块、文件行留出箭头位和目录名对齐 */
-function FileTree({ files, current, dirty, onOpen }: {
+interface FileActions {
+  onEdit: (path: string) => void;
+  /** 返回改成了没有 */
+  onRename: (from: string, to: string) => Promise<boolean>;
+  onDelete: (path: string) => void;
+}
+
+/** 重命名的新路径：返回错误文案的 key，合法返回 null（服务端同款规则，省一次往返） */
+function renameProblem(to: string, from: string, paths: readonly string[]): string | null {
+  if (!to) return 'tree.errEmpty';
+  if (to.startsWith('/') || to.endsWith('/') || to.split('/').some((seg) => seg === '..' || seg === '')) return 'tree.errInvalid';
+  if (to === SKILL_MD || (to !== from && paths.includes(to))) return 'tree.errExists';
+  return null;
+}
+
+function FileTree({ files, current, dirty, onOpen, manage }: {
   files: FileEntry[];
   current: string;
   dirty: boolean;
   onOpen: (path: string) => void;
+  /** 有管理权限才给：悬停「⋯」和右键菜单（编辑 / 重命名 / 删除），SKILL.md 只能编辑 */
+  manage?: FileActions;
 }) {
   const { t } = useTranslation('teamSkills');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const ctx = useContextMenu();
+  const [menuPath, setMenuPath] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ path: string; draft: string; error: string | null } | null>(null);
+  const submitRename = async () => {
+    if (!renaming || !manage) return;
+    const to = renaming.draft.trim();
+    if (to === renaming.path) return setRenaming(null);
+    const problem = renameProblem(to, renaming.path, files.map((f) => f.path));
+    if (problem) return setRenaming({ ...renaming, error: problem });
+    if (await manage.onRename(renaming.path, to)) setRenaming(null);
+  };
+  const items = (path: string) => manage && (
+    <>
+      <DropdownMenuItem onSelect={() => manage.onEdit(path)}><Pencil size={14} />{t('tree.edit')}</DropdownMenuItem>
+      {path !== SKILL_MD && (
+        <>
+          <DropdownMenuItem onSelect={() => setRenaming({ path, draft: path, error: null })}>
+            <TextCursorInput size={14} />{t('tree.rename')}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => manage.onDelete(path)}>
+            <Trash2 size={14} />{t('tree.delete')}
+          </DropdownMenuItem>
+        </>
+      )}
+    </>
+  );
   const support = useMemo(() => buildTree(files.filter((f) => f.path !== SKILL_MD).map((f) => f.path)), [files]);
   const row = (depth: number) => ({ paddingLeft: 4 + depth * 16 });
   const rowClass = 'flex w-full items-center gap-1.5 rounded-md px-1 py-1 text-left text-[var(--msg-assistant-text)] transition-colors';
 
-  const fileRow = (path: string, name: string, depth: number) => (
-    <li key={path}>
-      <button type="button" onClick={() => onOpen(path)} title={path} style={row(depth)} aria-current={path === current || undefined}
-        className={cn(rowClass, path === current ? 'bg-[var(--settings-btn-secondary-bg)]' : 'hover:bg-[var(--surface-hover)]')}>
-        <span aria-hidden className="inline-block w-[13px] shrink-0" />
-        <FileText size={13} className="shrink-0 text-[var(--settings-theme-icon)]" />
-        <span className="truncate font-mono text-sm">{name}</span>
-        {dirty && path === current && <span className="shrink-0 text-[var(--warning-accent)]" aria-hidden>●</span>}
-      </button>
-    </li>
-  );
+  const fileRow = (path: string, name: string, depth: number) => {
+    if (renaming?.path === path) {
+      return (
+        <li key={path} style={row(depth)}>
+          <Input size="sm" mono autoFocus ariaLabel={t('tree.renameLabel', { path })} value={renaming.draft}
+            onChange={(draft) => setRenaming({ ...renaming, draft, error: null })}
+            onBlur={() => setRenaming(null)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void submitRename();
+              if (e.key === 'Escape') setRenaming(null);
+            }} />
+          {renaming.error && <p role="alert" className="mt-1 px-1 text-11 text-[var(--error-fg)]">{t(renaming.error)}</p>}
+        </li>
+      );
+    }
+    return (
+      <li key={path} className="group relative"
+        onContextMenu={manage ? (e) => {
+          setMenuPath(path);
+          ctx.onContextMenu(e);
+        } : undefined}>
+        <button type="button" onClick={() => onOpen(path)} title={path} style={manage ? { ...row(depth), paddingRight: 28 } : row(depth)}
+          aria-current={path === current || undefined}
+          className={cn(rowClass, path === current ? 'bg-[var(--settings-btn-secondary-bg)]' : 'hover:bg-[var(--surface-hover)]')}>
+          <span aria-hidden className="inline-block w-[13px] shrink-0" />
+          <FileText size={13} className="shrink-0 text-[var(--settings-theme-icon)]" />
+          <span className="truncate font-mono text-sm">{name}</span>
+          {dirty && path === current && <span className="shrink-0 text-[var(--warning-accent)]" aria-hidden>●</span>}
+        </button>
+        {manage && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" aria-label={t('tree.actions', { path })}
+                className="absolute right-1 top-1/2 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-[var(--surface-hover)] group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100">
+                <MoreHorizontal size={14} />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-36" onCloseAutoFocus={(e) => e.preventDefault()}>{items(path)}</DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </li>
+    );
+  };
   const nodes = (list: TreeNode[], depth: number): ReactNode => list.map((n) => {
     if (!n.children) return fileRow(n.path, n.name, depth);
     const open = !collapsed.has(n.path);
@@ -627,6 +739,7 @@ function FileTree({ files, current, dirty, onOpen }: {
           <ul className="flex flex-col gap-[2px]">{nodes(support, 0)}</ul>
         </>
       )}
+      {menuPath && ctx.menu(items(menuPath))}
     </div>
   );
 }
