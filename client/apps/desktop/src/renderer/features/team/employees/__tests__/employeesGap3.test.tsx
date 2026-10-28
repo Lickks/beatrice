@@ -57,6 +57,13 @@ import { EmployeesPage } from '../../pages/EmployeesPage';
 import { TeamApiError } from '../../api';
 import type { TeamEmployee } from '../types';
 
+// 指令框是所见即所得编辑器（Tiptap），jsdom 里没有版面：量位置的接口补空实现
+const noRect = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
+for (const proto of [Range.prototype, Element.prototype] as unknown as Record<string, unknown>[]) {
+  proto.getClientRects = () => [];
+  proto.getBoundingClientRect = () => noRect;
+}
+
 class ResizeObserverStub {
   observe() {}
   unobserve() {}
@@ -138,7 +145,8 @@ describe('复制数字员工：先进预填好的新建表单', () => {
     expect(router.state.location.search).toBe('?new=1&duplicate=e1');
     expect(api.post).not.toHaveBeenCalled();
     expect(name.value).toBe('Reviewercreate.duplicateSuffix');
-    expect((screen.getByLabelText('form.instructions') as HTMLTextAreaElement).value).toBe('只审不改');
+    // 编辑器是懒加载的，等它挂上来
+    await waitFor(() => expect(screen.getByLabelText('form.instructions').textContent).toBe('只审不改'), { timeout: 8000 });
     expect(screen.getByText('create.duplicateNotice')).toBeTruthy();
     expect(screen.queryByText('create.chooseTitle')).toBeNull();
     expect(screen.queryByRole('button', { name: 'create.back' })).toBeNull();
