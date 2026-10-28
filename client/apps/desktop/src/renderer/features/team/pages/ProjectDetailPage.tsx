@@ -402,7 +402,7 @@ export function ProjectDetailPage() {
       </Card>
       <ProjectGoals spaceId={spaceId} projectId={projectId} />
       <Card title={t('field.description')}>
-        <ProjectDescription projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
+        <ProjectDescription spaceId={spaceId} projectId={projectId} value={project.description ?? ''} onSaved={setProject} />
         <p className="mt-2 text-xs text-[var(--text-secondary)]">{t('detail.descriptionHint')}</p>
       </Card>
       <Card>

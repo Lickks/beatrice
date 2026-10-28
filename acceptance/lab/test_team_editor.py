@@ -1,4 +1,4 @@
-"""Team · 体验对齐 Multica 第四轮 · 描述编辑器：W-740 ~ W-743。
+"""Team · 体验对齐 Multica 第四轮 · 描述编辑器：W-740 ~ W-743；第五轮 · 项目描述的附件和提及：W-826 ~ W-827。
 
 描述和项目描述存的是 Markdown，编辑器（所见即所得）只是它的另一种样子：这里只经控制面 /team/v1 验存取原样、
 附件引用 `attachment://<blob_id>` 和员工读嵌在描述里的文件（[双]：Claude、Codex 各跑）。
@@ -88,3 +88,37 @@ def test_project_description_roundtrips_markdown_and_clears(me: Node, space: str
     assert project_must(me, "GET", f"/projects/{pid}")["description"] == text + "\n\n补一段"
     project_must(me, "PATCH", f"/projects/{pid}", {"description": ""})
     assert not project_must(me, "GET", f"/projects/{pid}")["description"], "清空项目描述没生效"
+
+
+@pytest.mark.case("W-826")
+def test_project_description_keeps_attachment_and_mention_refs_and_files_stay_readable(me: Node, space: str) -> None:  # noqa: F811
+    blob = upload(me, space, "acc-spec.txt")
+    other = new_issue(me, space)
+    text = f"看图 ![acc-spec.txt](attachment://{blob})\n\n[acc-spec.txt](attachment://{blob})\n\n依赖 [{other['identifier']}](mention://issue/{other['id']})"
+    pid = project_must(me, "POST", f"/spaces/{space}/projects", {"title": acc_name("proj"), "description": text})["id"]
+    assert project_must(me, "GET", f"/projects/{pid}")["description"] == text, "附件引用和任务提及存下来变了样"
+    r = http("GET", f"{CP_URL}/team/v1/blobs/{blob}", token=me.token)
+    assert r.status == 200, f"项目描述里引用的文件取不到: {r.status}"
+    project_must(me, "PATCH", f"/projects/{pid}", {"description": text + "\n\n补一段"})
+    assert project_must(me, "GET", f"/projects/{pid}")["description"] == text + "\n\n补一段"
+
+
+@pytest.mark.case("W-827")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_reads_the_file_embedded_in_the_project_description(cp: Cp, me: Node, engine: str) -> None:
+    secret = acc_name("w827")
+    with team_space(cp, me, engine) as (sid, emp):
+        r = http("POST", f"{CP_URL}/team/v1/spaces/{sid}/blobs", data=secret.encode(), token=me.token,
+                 headers={"X-Filename": "acc-secret.txt", "Content-Type": "text/plain"})
+        blob = must(r)["id"]
+        pid = project_must(me, "POST", f"/spaces/{sid}/projects",
+                           {"title": acc_name("proj"), "description": f"[acc-secret.txt](attachment://{blob})"})["id"]
+        issue = tools_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], project_id=pid, description=(
+            "The project description links a file. Download it with the beatrice_team attachment_download tool, "
+            "then post a comment on this issue that contains the file's exact text. Do nothing else."))
+        run = wait_run(me, issue["id"])
+        assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+        assert any(secret in c["content"] for c in by_employee(me, issue["id"], emp)), \
+            f"员工没把项目描述里文件的内容发出来: {by_employee(me, issue['id'], emp)!r:.600}"

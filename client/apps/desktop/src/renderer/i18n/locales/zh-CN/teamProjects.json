@@ -69,6 +69,7 @@
     "descriptionPlaceholder": "写点项目背景、目标、约定……",
     "descriptionSaveFailed": "描述没存上：{{error}}",
     "descriptionRetry": "重试",
+    "descriptionUploading": "上传中…",
     "notFound": "项目不存在或已被删除。",
     "failedRuns_one": "{{count}} 条任务运行失败",
     "failedRuns_other": "{{count}} 条任务运行失败"

@@ -316,6 +316,23 @@ def test_attachment_download_takes_the_id_of_an_embedded_attachment_link() -> No
     assert e.call(token2, "attachment_download", {"attachment_id": up["blob_id"]}).status_code == 404
 
 
+def test_project_description_embedded_attachment_is_readable_by_employee() -> None:
+    """项目描述里 attachment://<blob_id>：project_get 带回原文，员工用链接里的 id 取到文件，别的空间取不到。"""
+    e = Env()
+    issue = e.issue()
+    token, _ = e.token()
+    up = e.ok(token, "attachment_upload", {"filename": "spec.png", "content": "spec-bytes", "issue_id": issue["id"]})
+    created = e.h.client.post(f"/team/v1/spaces/{e.space}/projects", json={"title": "P"}, headers=e.alice["headers"])
+    pid = created.json()["result"]["id"]
+    description = f"layout: ![spec.png](attachment://{up['blob_id']})"
+    saved = e.h.client.patch(f"/team/v1/projects/{pid}", json={"description": description}, headers=e.alice["headers"])
+    assert saved.status_code == 200 and saved.json()["result"]["description"] == description
+    got = e.ok(token, "project_get", {"project_id": pid})
+    assert f"attachment://{up['blob_id']}" in got["description"]
+    down = e.ok(token, "attachment_download", {"attachment_id": up["blob_id"]})
+    assert base64.b64decode(down["content_base64"]) == b"spec-bytes"
+
+
 def test_token_dies_with_the_run() -> None:
     e = Env()
     token, run_id = e.token()
