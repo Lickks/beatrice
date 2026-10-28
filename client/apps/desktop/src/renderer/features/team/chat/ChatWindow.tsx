@@ -1,7 +1,9 @@
 /**
- * 对话窗（照 Multica chat-window）：头部一行「标题 · 数字员工 ···」（员工描述在 tooltip 里）→ 消息列表（回复上方「已工作 Ns ›」就地展开步骤、
+ * 对话窗（照 Multica chat-window）：头部两行（第一行标题，点一下原地改名；第二行「数字员工 · 简介」）+「···」→ 消息列表（切到 / 打开一个对话先铺骨架，历史回来才画内容；滚到顶自动补更早的消息；回复上方「已工作 Ns ›」就地展开步骤、
  * 回复下方「回复用时 Ns」+ 复制；运行中是工作组实时预览 + 阶段（「查看详情」跑完后在「已工作」里），用户没往上翻就一直贴底）→ 排在后面的消息
  * → 输入框（ChatComposer：附件、项目上下文、发送 / 停止；不能发送的原因写在占位里）。发送时输入框立刻清空、先放上自己的气泡。
+ * 输入框的文字和附件按对话各存一份草稿（comments/drafts.ts，本机 localStorage），切走再回来还在，发出后清掉；服务端退回的文字另外拼在草稿前面。
+ * 排在后面的消息每行有「引导」：服务端把它提到队首，再取消当前这一轮，下一个领取的就是它（两个引擎同一条路，不往运行中的一轮里注入）。
  * 还没发过消息时照 Solo 新会话：头像和说明、居中的输入框、下面一列开场建议，点了只填进输入框；能改这个员工的人
  * 在建议下面多一个「自定义开场建议」，点了到员工「设置」页签的开场建议（照 Multica chat-empty-state）。
  * 取消一轮还没产出内容的运行（点停止、别处取消、排队时被取消），那条消息回到输入框（Multica draft restore）：服务端留着待恢复记录，
@@ -10,22 +12,25 @@
  * 失败的一轮是和任务页同一张失败卡片（RunFailureNotice）：原因人话 + 处理建议，报错原文收在「错误详情」里；最后一条失败时带「重试」，
  * 额度 / 模型这类重试没用的错误主按钮换成「换模型分组」（能改这个员工时）或「复制给管理员」。
  * 每轮正常回复之后，空输入框里用灰字显示服务端预测的下一句话（照 Solo 的输入框推荐，开关共用）：按 Tab 或点右侧「Tab」填进输入框，不自动发送。
- * 对话页和任务页「问员工」分栏都用它。分栏（dock）里头部只有「新对话」、标题（单行省略）和右侧的「在对话页打开 / 关闭」，
- * 员工只在输入框的 pill 里出现（不带引擎名）。窄头部先截员工名（最多 30%），标题优先完整。
+ * 对话页和任务页「问员工」分栏都用它。分栏（dock）里头部只有「新对话」、标题（单行省略、不能点着改名）和右侧的「在对话页打开 / 关闭」，
+ * 员工只在输入框的 pill 里出现（不带引擎名）。
  */
 import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import { usePromptRecommendationPreference } from '@/hooks/usePromptRecommendationPreference';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { commentDrafts, draftKeys, useCommentDraft } from '../comments/drafts';
 import { MentionChip } from '../comments/MentionChip';
+import { Skeleton } from '../components/LoadStates';
 import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { TeamEmployee } from '../employees/types';
@@ -115,6 +120,28 @@ function MessageBubble({
   );
 }
 
+/** 切到 / 打开一个对话、历史还没回来时的占位（照 Multica ChatMessageSkeleton：左边三行、右边一个气泡、再三行） */
+function ChatMessageSkeleton() {
+  const { t } = useTranslation('team');
+  return (
+    <div role="status" aria-label={t('state.loading')} data-chat-skeleton className="flex flex-col gap-5">
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-3.5 w-3/4" />
+        <Skeleton className="h-3.5 w-full" />
+        <Skeleton className="h-3.5 w-1/2" />
+      </div>
+      <div className="flex justify-end">
+        <Skeleton className="h-10 w-2/5 rounded-xl" />
+      </div>
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-3.5 w-2/3" />
+        <Skeleton className="h-3.5 w-5/6" />
+        <Skeleton className="h-3.5 w-1/3" />
+      </div>
+    </div>
+  );
+}
+
 export function ChatWindow({
   spaceId,
   chat,
@@ -162,8 +189,21 @@ export function ChatWindow({
   const [cursor, setCursor] = useState<string | null>(null);
   const [pending, setPending] = useState<ChatPending | null>(null);
   const [runMessages, setRunMessages] = useState<TeamRunMessage[]>([]);
-  const [input, setInput] = useState('');
-  const [attachments, setAttachments] = useState<UploadedBlob[]>([]);
+  // 输入框草稿按对话存（新对话一份、任务页分栏的新对话一份）；对话 id 在第一条消息发出时才有，所以写入始终跟着当前的 key
+  const draftKey = draftKeys.chat(spaceId, chatId ?? (dock ? 'new:dock' : 'new'));
+  const draftKeyRef = useRef(draftKey);
+  draftKeyRef.current = draftKey;
+  const draft = useCommentDraft(draftKey);
+  const input = draft.content;
+  const attachments = draft.attachments;
+  const setInput = useCallback((v: string | ((prev: string) => string)) => {
+    const key = draftKeyRef.current;
+    commentDrafts.setContent(key, typeof v === 'function' ? v(commentDrafts.get(key).content) : v);
+  }, []);
+  const setAttachments = useCallback((v: UploadedBlob[] | ((prev: UploadedBlob[]) => UploadedBlob[])) => {
+    const key = draftKeyRef.current;
+    commentDrafts.setAttachments(key, typeof v === 'function' ? v(commentDrafts.get(key).attachments) : v);
+  }, []);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draftProject, setDraftProject] = useState<string | null>(null);
@@ -176,18 +216,39 @@ export function ChatWindow({
   /** 用户没往上翻：内容长高（新消息、实时步骤）时贴底 */
   const stuck = useRef(true);
   const headRun = pending?.run_id ?? null;
+  /** 首次拉历史有结果（成功或失败）的对话；没回来前画骨架，别先画「新对话」的开场页 */
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const olderBusy = useRef(false);
+  /** 往上补更早的消息前的 scrollHeight，补完据此把滚动位置挪回原来看的那条 */
+  const olderAnchor = useRef<number | null>(null);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  messagesRef.current = messages;
 
   const loadMessages = useCallback(async () => {
     if (!chatId) return [];
-    const page = await chatApi.messages(chatId);
-    setMessages(page.messages);
-    setCursor(page.has_more ? page.next_cursor : null);
-    return page.messages;
+    try {
+      const page = await chatApi.messages(chatId);
+      // 刷新只换最新这一页；已经翻出来的更早消息和它的游标留着，不然新消息一到就跳回最近 50 条
+      const prev = messagesRef.current;
+      const at = page.messages.length ? prev.findIndex((m) => m.id === page.messages[0].id) : -1;
+      if (at > 0) setMessages([...prev.slice(0, at), ...page.messages]);
+      else {
+        setMessages(page.messages);
+        setCursor(page.has_more ? page.next_cursor : null);
+      }
+      return page.messages;
+    } finally {
+      setLoadedFor(chatId);
+    }
   }, [chatId]);
 
   const loadPending = useCallback(() => {
     if (!chatId) return;
-    chatApi.pending(chatId).then(setPending).catch(() => {});
+    chatApi
+      .pending(chatId)
+      .then(setPending)
+      .catch(() => {});
   }, [chatId]);
 
   const reload = useCallback(() => {
@@ -225,10 +286,15 @@ export function ChatWindow({
 
   useEffect(() => {
     setRunMessages([]);
-    if (headRun) chatApi.runMessages(headRun).then((list) => setRunMessages(Array.isArray(list) ? list : [])).catch(() => {});
+    if (headRun)
+      chatApi
+        .runMessages(headRun)
+        .then((list) => setRunMessages(Array.isArray(list) ? list : []))
+        .catch(() => {});
   }, [headRun]);
 
-  const empty = messages.length === 0 && !headRun && !optimistic;
+  const showSkeleton = Boolean(chatId) && loadedFor !== chatId && messages.length === 0 && !optimistic;
+  const empty = !showSkeleton && messages.length === 0 && !headRun && !optimistic;
   /** 任务引用只跟着第一条消息走 */
   const firstRef = empty ? ref : null;
   useEffect(() => {
@@ -242,7 +308,6 @@ export function ChatWindow({
     follow.observe(content);
     return () => follow.disconnect();
   }, [empty]);
-
 
   useTeamEvents((e) => {
     if (!chatId) return;
@@ -264,12 +329,37 @@ export function ChatWindow({
     } else if (e.type.startsWith('run:') && p.chat_id === chatId) loadPending();
   });
 
+  /** 滚到顶自动补更早的一页（照 Multica startReached）；同一时刻只补一页 */
   const loadOlder = async () => {
-    if (!chatId || !cursor) return;
-    const page = await chatApi.messages(chatId, cursor);
-    setMessages((list) => [...page.messages, ...list]);
-    setCursor(page.has_more ? page.next_cursor : null);
+    if (!chatId || !cursor || olderBusy.current) return;
+    olderBusy.current = true;
+    setLoadingOlder(true);
+    olderAnchor.current = scroller.current?.scrollHeight ?? null;
+    try {
+      const page = await chatApi.messages(chatId, cursor);
+      setMessages((list) => [...page.messages, ...list]);
+      setCursor(page.has_more ? page.next_cursor : null);
+    } catch (e) {
+      olderAnchor.current = null;
+      toast.error(decodeTeamError(e).message);
+    } finally {
+      olderBusy.current = false;
+      setLoadingOlder(false);
+    }
   };
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && olderAnchor.current !== null) {
+      el.scrollTop += el.scrollHeight - olderAnchor.current;
+      olderAnchor.current = null;
+    }
+  }, [messages]);
+  // 一页消息还撑不满窗口（不会触发滚动）时接着补，直到能滚动或补完
+  useEffect(() => {
+    const el = scroller.current;
+    if (cursor && !showSkeleton && el && el.scrollHeight > 0 && el.scrollHeight <= el.clientHeight) void loadOlder();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cursor, messages, showSkeleton]);
 
   const blocked = chat
     ? chat.status === 'archived'
@@ -306,7 +396,11 @@ export function ChatWindow({
     if (!headRun) setOptimistic(body);
     try {
       const target = chat ?? (await onCreate(draftProject));
-      const res = await chatApi.send(target.id, body, files.map((a) => a.id));
+      const res = await chatApi.send(
+        target.id,
+        body,
+        files.map((a) => a.id),
+      );
       if (!res.queued) setMessages((list) => (list.some((m) => m.id === res.message.id) ? list : [...list, res.message]));
       if (chat) reload();
       onSent(target);
@@ -340,6 +434,21 @@ export function ChatWindow({
       reload();
     } catch (e) {
       setError(decodeTeamError(e).message);
+    }
+  };
+
+  /** 「引导」：服务端把这条排队消息提到队首并告诉我当前该停哪一轮，停掉它，下一个领取的就是这条 */
+  const steer = async (runId: string) => {
+    if (!chatId) return;
+    try {
+      const { active_run_id } = await chatApi.prioritizeQueued(chatId, runId);
+      await chatApi.stop(active_run_id).catch(() => {}); // 那一轮刚好自己结束了也没关系，这条照样是下一个
+      await loadMessages();
+      loadPending();
+      setRestoreTick((n) => n + 1);
+    } catch {
+      toast.error(t('queue.steerFailed'));
+      reload();
     }
   };
 
@@ -379,7 +488,12 @@ export function ChatWindow({
   const empId = chat?.employee_id ?? employee?.id;
   const { starters: shownStarters } = useShownStarters(employee?.starters);
   const openDetails = (runId: string) =>
-    setTranscript({ id: runId, employee_name: name, status: 'running', created_at: '' } as unknown as TeamRun);
+    setTranscript({
+      id: runId,
+      employee_name: name,
+      status: 'running',
+      created_at: '',
+    } as unknown as TeamRun);
   const title = chat ? chat.title || t('untitled') : t('window.newChat');
 
   const composer = (
@@ -456,40 +570,60 @@ export function ChatWindow({
         ) : (
           <>
             {empId ? <EmployeeAvatar avatar={avatar} name={name} size={24} /> : <Bot size={18} />}
-            {/* 一行「标题 · 数字员工 ···」（Solo 会话头部也是一行，「···」紧跟在后面）；窄了先截员工名（最多 30%），描述放 tooltip，点它去员工详情 */}
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
-              {renaming && chat ? (
-                <RenameInput
-                  className="w-full flex-1"
-                  initial={chat.title}
-                  onDone={(next) => {
-                    setRenaming(false);
-                    if (next) void act(() => chatApi.update(chat.id, { title: next }));
-                  }}
-                />
-              ) : (
-                <span className="min-w-0 truncate font-medium" title={title} data-chat-title>
-                  {title}
-                </span>
-              )}
-              {name && !renaming && (
-                <>
-                  <span aria-hidden className="shrink-0 text-[var(--text-tertiary)]">
-                    ·
-                  </span>
+            {/* 两行：标题（点一下原地改名）+「数字员工 · 简介」（点员工名去员工详情），「···」在右边 */}
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <div className="flex min-w-0 flex-1 flex-col justify-center">
+                {renaming && chat ? (
+                  <RenameInput
+                    className="w-full"
+                    initial={chat.title}
+                    onDone={(next) => {
+                      setRenaming(false);
+                      if (next) void act(() => chatApi.update(chat.id, { title: next }));
+                    }}
+                  />
+                ) : chat ? (
                   <button
                     type="button"
-                    title={employee?.description ? `${name}\n${employee.description}` : name}
+                    title={`${title}\n${t('window.renameHint')}`}
                     style={WINDOW_NO_DRAG_STYLE}
-                    disabled={!empId}
-                    className="min-w-0 max-w-[30%] shrink-0 truncate text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] disabled:cursor-default"
-                    onClick={() => empId && onOpenEmployee(empId)}
-                    data-chat-employee
+                    className="min-w-0 max-w-full self-start truncate rounded text-left text-sm font-medium hover:bg-[var(--surface-hover)]"
+                    onClick={() => setRenaming(true)}
+                    data-chat-title
                   >
-                    {name}
+                    {title}
                   </button>
-                </>
-              )}
+                ) : (
+                  <span className="min-w-0 truncate text-sm font-medium" title={title} data-chat-title>
+                    {title}
+                  </span>
+                )}
+                {name && (
+                  <div className="flex min-w-0 items-center gap-1 text-12 text-[var(--text-tertiary)]">
+                    <button
+                      type="button"
+                      title={name}
+                      style={WINDOW_NO_DRAG_STYLE}
+                      disabled={!empId}
+                      className="min-w-0 max-w-[50%] shrink-0 truncate hover:text-[var(--text-secondary)] disabled:cursor-default"
+                      onClick={() => empId && onOpenEmployee(empId)}
+                      data-chat-employee
+                    >
+                      {name}
+                    </button>
+                    {employee?.description && (
+                      <>
+                        <span aria-hidden className="shrink-0">
+                          ·
+                        </span>
+                        <span className="min-w-0 truncate" title={employee.description} data-chat-description>
+                          {employee.description}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
               {chat && (
                 <div className="flex shrink-0 items-center gap-1" style={WINDOW_NO_DRAG_STYLE}>
                   <ChatActionsMenu
@@ -508,7 +642,6 @@ export function ChatWindow({
                   />
                 </div>
               )}
-              {!renaming && <div className="min-w-0 flex-1" />}
             </div>
           </>
         )}
@@ -555,48 +688,72 @@ export function ChatWindow({
         </div>
       ) : (
         <>
-          <div
-            ref={scroller}
-            className="min-h-0 flex-1 overflow-auto px-4 py-4"
-            aria-label={t('window.messages')}
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-            }}
-          >
-            <div className="mx-auto flex max-w-3xl flex-col gap-5">
-              {cursor && (
-                <button type="button" className="self-center text-xs text-[var(--text-tertiary)] hover:underline" onClick={() => void loadOlder()}>
-                  {t('window.loadOlder')}
-                </button>
-              )}
-              {messages.map((m, i) => (
-                <MessageBubble
-                  key={m.id}
-                  m={m}
-                  who={empId ? { id: empId, name, canManage: Boolean(employee?.can_manage) } : undefined}
-                  onDetails={openDetails}
-                  onRetry={
-                    i === messages.length - 1 && m.failure_reason && m.run_id && !headRun && !blocked
-                      ? () => void retry(m.run_id!)
-                      : undefined
-                  }
-                />
-              ))}
-              {optimistic && (
-                <MessageBubble
-                  m={{ id: 'optimistic', chat_id: chatId ?? '', role: 'user', content: optimistic, run_id: null, failure_reason: null, elapsed_ms: null, created_at: '', attachments: [] }}
-                  onDetails={openDetails}
-                />
-              )}
-              {pending?.run_id && <LiveSteps pending={pending} runMessages={runMessages} />}
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            {loadingOlder && (
+              <div
+                role="status"
+                data-chat-loading-older
+                className="pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-center text-xs text-[var(--text-tertiary)]"
+              >
+                <span className="flex items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--chat-input-bg)] px-3 py-1">
+                  <Spinner size={11} />
+                  {t('window.loadingOlder')}
+                </span>
+              </div>
+            )}
+            <div
+              ref={scroller}
+              className="min-h-0 flex-1 overflow-auto px-4 py-4"
+              aria-label={t('window.messages')}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+                if (el.scrollTop < 80 && cursor && !showSkeleton) void loadOlder();
+              }}
+            >
+              <div className="mx-auto flex max-w-3xl flex-col gap-5">
+                {showSkeleton && <ChatMessageSkeleton />}
+                {messages.map((m, i) => (
+                  <MessageBubble
+                    key={m.id}
+                    m={m}
+                    who={empId ? { id: empId, name, canManage: Boolean(employee?.can_manage) } : undefined}
+                    onDetails={openDetails}
+                    onRetry={
+                      i === messages.length - 1 && m.failure_reason && m.run_id && !headRun && !blocked
+                        ? () => void retry(m.run_id!)
+                        : undefined
+                    }
+                  />
+                ))}
+                {optimistic && (
+                  <MessageBubble
+                    m={{
+                      id: 'optimistic',
+                      chat_id: chatId ?? '',
+                      role: 'user',
+                      content: optimistic,
+                      run_id: null,
+                      failure_reason: null,
+                      elapsed_ms: null,
+                      created_at: '',
+                      attachments: [],
+                    }}
+                    onDetails={openDetails}
+                  />
+                )}
+                {pending?.run_id && <LiveSteps pending={pending} runMessages={runMessages} />}
+              </div>
             </div>
           </div>
 
           <div className="shrink-0 px-4 pb-4">
             <div className="mx-auto max-w-3xl">
               {pending && pending.queued.length > 0 && (
-                <div className="mb-2 rounded-md border border-[var(--border-default)] bg-[var(--chat-input-bg)]" aria-label={t('queue.title')}>
+                <div
+                  className="mb-2 rounded-md border border-[var(--border-default)] bg-[var(--chat-input-bg)]"
+                  aria-label={t('queue.title')}
+                >
                   <div className="flex items-center px-3 py-1.5 text-xs text-[var(--text-tertiary)]">
                     <span className="flex-1">{t('queue.title')}</span>
                     <button type="button" className="hover:text-[var(--text-secondary)]" onClick={() => void unqueue(undefined, false)}>
@@ -604,12 +761,35 @@ export function ChatWindow({
                     </button>
                   </div>
                   {pending.queued.map((q) => (
-                    <div key={q.run_id} className="flex items-center gap-2 border-t border-[var(--border-default)] px-3 py-1.5 text-sm" data-queued-run={q.run_id}>
+                    <div
+                      key={q.run_id}
+                      className="flex items-center gap-2 border-t border-[var(--border-default)] px-3 py-1.5 text-sm"
+                      data-queued-run={q.run_id}
+                    >
                       <span className="min-w-0 flex-1 truncate">{q.content}</span>
-                      <button type="button" aria-label={t('queue.edit')} title={t('queue.edit')} onClick={() => void unqueue(q.run_id, true)}>
+                      <button
+                        type="button"
+                        className="shrink-0 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                        disabled={pending.status !== 'running'}
+                        title={pending.status === 'running' ? t('queue.steerHint') : t('queue.steerWaiting')}
+                        onClick={() => void steer(q.run_id)}
+                      >
+                        {t('queue.steer')}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t('queue.edit')}
+                        title={t('queue.edit')}
+                        onClick={() => void unqueue(q.run_id, true)}
+                      >
                         <Pencil size={13} />
                       </button>
-                      <button type="button" aria-label={t('queue.remove')} title={t('queue.remove')} onClick={() => void unqueue(q.run_id, false)}>
+                      <button
+                        type="button"
+                        aria-label={t('queue.remove')}
+                        title={t('queue.remove')}
+                        onClick={() => void unqueue(q.run_id, false)}
+                      >
                         <X size={13} />
                       </button>
                     </div>

@@ -4,12 +4,13 @@
  * 最后一条消息预览（在跑时也留着），未读圆点；
  * 选中行和侧栏选中项一样加深底色，左边一条强调色竖条；
  * 悬停「…」菜单（ChatActionsMenu）：置顶、重命名、归档 / 取消归档、删除；菜单开着时行保持悬停底色，只显示「…」不显示时间。
+ * 在跑的行悬停时「…」左边多一个「停止」图标（照 Multica row_stop_aria），点了第二行换成「停止这次运行？ 继续运行 / 停止运行」的行内确认条，不弹窗、不进菜单；只停头部那一轮，排在后面的消息不动。
  * 列表头「对话」标题右边紧跟「新建对话 +」；列表单独占满窗口时标题行右侧给窗口控制区让位。
  * 标题行下面一排「常用员工」头像（照 Multica quick-agent-bar，每人每个空间存在服务端，最多 5 个）：点头像开新对话、
  * 悬停看名字、右键「移出常用」，「+」从能对话的员工里加；空间里没有能对话的员工时整排不出现。
  * 列表空着只写一行灰字「还没有对话」（照 Multica no_previous，不管有没有员工）；空间里还没有能对话的数字员工时「+」置灰（tooltip「先创建数字员工」），点开写明原因并给「去创建数字员工」。
  */
-import { Archive, ArrowLeft, Bot, ListTodo, MoreHorizontal, Pin, Plus } from 'lucide-react';
+import { Archive, ArrowLeft, Bot, ListTodo, MoreHorizontal, Pin, Plus, Square } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -198,8 +199,8 @@ export function ChatThreadList({
   activeId: string | null;
   employees: TeamEmployee[];
   employeesLoaded: boolean;
-  /** 有一轮还没结束的对话 */
-  running: ReadonlySet<string>;
+  /** 有一轮还没结束的对话 → 它当前这一轮（头部那条）的运行 id */
+  running: ReadonlyMap<string, string>;
   onSelect: (chat: TeamChat) => void;
   onNew: (employeeId: string) => void;
   onDeleted: (chatId: string) => void;
@@ -210,6 +211,8 @@ export function ChatThreadList({
   const { t, i18n } = useTranslation('teamChat');
   const [view, setView] = useState<'history' | 'archived'>('history');
   const [renaming, setRenaming] = useState<string | null>(null);
+  /** 正在行内确认「停止这次运行？」的对话 */
+  const [confirmStop, setConfirmStop] = useState<string | null>(null);
   const groups = groupChats(chats);
   // 右键弹的是「…」那份菜单：整张列表一份，记住右键的是哪条
   const ctx = useContextMenu();
@@ -228,12 +231,19 @@ export function ChatThreadList({
     }
   };
 
+  const stopRun = (chatId: string) => {
+    const runId = running.get(chatId);
+    setConfirmStop(null);
+    if (runId) void run(() => chatApi.stop(runId));
+  };
+
   const row = (chat: TeamChat) => {
     const archived = chat.status === 'archived';
     const title = chat.title || t('untitled');
     const unread = chat.has_unread && chat.id !== activeId;
     const last = chat.last_message;
     const typing = running.has(chat.id);
+    const stopping = typing && confirmStop === chat.id;
     // 在跑时预览照旧留着最后一条消息，「回复中…」放在时间的位置（照 Multica 列表：预览和状态同时看得到）
     const preview = last?.failure_reason && !typing ? (
       <span className="block truncate text-[var(--error-fg)]">{t('list.failed')}</span>
@@ -298,10 +308,38 @@ export function ChatThreadList({
             )}
           </div>
           <div className="mt-0.5 flex items-center gap-1.5 text-xs">
-            <div className="min-w-0 flex-1">{preview}</div>
+            {stopping ? (
+              <div className="flex min-w-0 flex-1 items-center gap-2" data-chat-stop-confirm onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">{t('list.stopTitle')}</span>
+                <button type="button" className="shrink-0 text-[var(--text-tertiary)] hover:text-[var(--text-primary)]" onClick={() => setConfirmStop(null)}>
+                  {t('list.stopKeep')}
+                </button>
+                <button type="button" className="shrink-0 text-[var(--error-fg)] hover:underline" onClick={() => stopRun(chat.id)}>
+                  {t('list.stopConfirm')}
+                </button>
+              </div>
+            ) : (
+              <div className="min-w-0 flex-1">{preview}</div>
+            )}
             {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-cta-bg)]" aria-label={t('list.unread')} />}
           </div>
         </div>
+        {typing && !stopping && (
+          <button
+            type="button"
+            aria-label={t('list.stopAria')}
+            title={t('list.stop')}
+            data-chat-stop
+            className="absolute right-8 top-1.5 flex h-6 w-6 items-center justify-center rounded opacity-0 hover:bg-[var(--surface-hover)] focus:opacity-100 group-hover:opacity-100"
+            onClick={(e) => {
+              e.stopPropagation();
+              setConfirmStop(chat.id);
+            }}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            <Square size={11} fill="currentColor" />
+          </button>
+        )}
         <ChatActionsMenu
           chat={chat}
           onRename={() => setRenaming(chat.id)}

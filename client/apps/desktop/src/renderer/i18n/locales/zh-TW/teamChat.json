@@ -21,7 +21,12 @@
     "issueChat": "關於任務的對話",
     "quickBar": "常用數位員工",
     "addPinned": "新增常用數位員工",
-    "unpinEmployee": "移出常用"
+    "unpinEmployee": "移出常用",
+    "stopAria": "停止目前執行",
+    "stop": "停止",
+    "stopTitle": "停止這次執行？",
+    "stopKeep": "繼續執行",
+    "stopConfirm": "停止執行"
   },
   "menu": {
     "rename": "重命名",
@@ -73,10 +78,11 @@
     "newChat": "新對話",
     "menu": "對話操作",
     "messages": "消息",
-    "loadOlder": "加載更早的消息",
     "notFound": "這個對話不存在或不屬於你。",
     "emptyHint": "私下對話，只有你能看到。",
-    "noEmployees": "先建立一個數字員工，才能開始對話。"
+    "noEmployees": "先建立一個數字員工，才能開始對話。",
+    "loadingOlder": "正在載入更早的訊息…",
+    "renameHint": "點擊重新命名"
   },
   "project": {
     "label": "項目上下文",
@@ -108,7 +114,11 @@
     "title": "排隊中的消息",
     "clear": "全部清除",
     "edit": "編輯（放回輸入框）",
-    "remove": "移除"
+    "remove": "移除",
+    "steer": "引導",
+    "steerHint": "打斷目前這一輪，先處理這則",
+    "steerWaiting": "目前回覆開始後才能引導",
+    "steerFailed": "暫時無法引導，正在重新整理佇列。"
   },
   "input": {
     "label": "消息",

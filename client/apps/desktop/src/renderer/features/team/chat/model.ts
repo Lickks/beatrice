@@ -107,6 +107,9 @@ export const chatApi = {
   pending: (id: string) => teamApi.get<ChatPending>(`/team/v1/chats/${id}/pending`),
   cancelQueued: (id: string, runId?: string) =>
     teamApi.del<{ cancelled: { run_id: string; content: string }[] }>(`/team/v1/chats/${id}/queued${qs({ run_id: runId })}`),
+  /** 「引导」：把这条排队消息提到队首，返回当前正在跑、要被打断的那一轮（调用方接着 stop 它） */
+  prioritizeQueued: (id: string, runId: string) =>
+    teamApi.post<{ run_id: string; active_run_id: string }>(`/team/v1/chats/${id}/queued/${encodeURIComponent(runId)}/prioritize`),
   /** 被取消、要退回输入框的输入（放进输入框后 consumeDraftRestore） */
   draftRestores: (id: string) =>
     teamApi.get<{ restores: { id: string; content: string }[] }>(`/team/v1/chats/${id}/draft-restores`),

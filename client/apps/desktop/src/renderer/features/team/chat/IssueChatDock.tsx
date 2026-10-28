@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { useHorizontalResize } from '@/hooks/useHorizontalResize';
 import { cn } from '@/lib/utils';
 
+import { commentDrafts, draftKeys } from '../comments/drafts';
 import type { TeamIssue } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { ChatWindow } from './ChatWindow';
@@ -135,6 +136,7 @@ export function IssueChatDock({
           }}
           onDeleted={(id) => {
             setChats((list) => list.filter((c) => c.id !== id));
+            commentDrafts.clear(draftKeys.chat(spaceId, id));
             startNew();
           }}
           onOpenEmployee={(id) => navigate(teamPath(spaceId, `employees/${id}`))}

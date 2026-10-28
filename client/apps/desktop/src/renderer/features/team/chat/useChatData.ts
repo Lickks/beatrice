@@ -28,11 +28,23 @@ export function rememberEmployee(spaceId: string, employeeId: string) {
   }
 }
 
+/** 每个对话取头部那一轮：已经领出去的在前，其余按创建先后（接口已按创建先后给）。排在后面的消息不是头部。 */
+export function headRuns(list: { run_id: string; status: string; chat_id: string }[]): Map<string, string> {
+  const out = new Map<string, { runId: string; active: boolean }>();
+  for (const r of list) {
+    const active = r.status !== 'queued' && r.status !== 'deferred';
+    const cur = out.get(r.chat_id);
+    if (!cur || (active && !cur.active)) out.set(r.chat_id, { runId: r.run_id, active });
+  }
+  return new Map([...out].map(([chatId, v]) => [chatId, v.runId]));
+}
+
 export function useChatData(spaceId: string) {
   const [chats, setChats] = useState<TeamChat[]>([]);
   const [employees, setEmployees] = useState<TeamEmployee[]>([]);
   const [employeesLoaded, setEmployeesLoaded] = useState(false);
-  const [running, setRunning] = useState<ReadonlySet<string>>(new Set());
+  /** 有一轮没结束的对话 → 它头部那一轮的运行 id（行上的「停止」停它） */
+  const [running, setRunning] = useState<ReadonlyMap<string, string>>(new Map());
   const [projects, setProjects] = useState<ChatProject[]>([]);
   const [loaded, setLoaded] = useState(false);
 
@@ -53,7 +65,7 @@ export function useChatData(spaceId: string) {
   const loadRunning = useCallback(() => {
     chatApi
       .pendingAll(spaceId)
-      .then((list) => setRunning(new Set((Array.isArray(list) ? list : []).map((r) => r.chat_id))))
+      .then((list) => setRunning(headRuns(Array.isArray(list) ? list : [])))
       .catch(() => {});
   }, [spaceId]);
   const loadProjects = useCallback(() => {

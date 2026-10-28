@@ -1,5 +1,5 @@
 /**
- * 评论草稿（照 Multica comment-draft-store）：正文 + 批注 + 回复目标 + 已传好的附件（照 Multica draft-upload），只存在本机 localStorage，
+ * 评论和对话输入框草稿（照 Multica comment-draft-store / chat-input）：正文 + 批注 + 回复目标 + 已传好的附件（照 Multica draft-upload），只存在本机 localStorage，
  * 按「团队空间 + 任务 + 回复目标 / 正在编辑的评论」分键，30 天没动的丢掉。退出登录清掉全部；团队空间删了、我被移出 / 离开时清掉那个空间的。
  *
  *   const key = draftKeys.reply(spaceId, issueId, rootId);
@@ -29,6 +29,8 @@ export const draftKeys = {
   reply: (spaceId: string, issueId: string, rootId: string) => `${spaceId}:reply:${issueId}:${rootId}`,
   /** 编辑某条已发的评论（照 Multica edit 草稿；内容和原文一样时不存） */
   edit: (spaceId: string, issueId: string, commentId: string) => `${spaceId}:edit:${issueId}:${commentId}`,
+  /** 对话输入框（照 Multica chat-input 按会话存草稿）：scope 是对话 id，新对话是 `new`，任务页分栏的新对话是 `new:dock` */
+  chat: (spaceId: string, scope: string) => `${spaceId}:chat:${scope}`,
 };
 
 const STORAGE_KEY = 'beatrice.team.commentDrafts.v1';
@@ -115,6 +117,11 @@ export const commentDrafts = {
     if (!blobs.length || generation !== this.generation(key)) return;
     const cur = this.get(key);
     write(key, { ...cur, attachments: [...cur.attachments, ...blobs] });
+  },
+  /** 整体换掉附件列表（输入框里增删附件都是给整份新列表） */
+  setAttachments(key: string, attachments: UploadedBlob[]) {
+    const cur = this.get(key);
+    write(key, { ...cur, attachments });
   },
   removeAttachment(key: string, id: string) {
     const cur = this.get(key);

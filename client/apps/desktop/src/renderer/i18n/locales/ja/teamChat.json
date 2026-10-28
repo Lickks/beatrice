@@ -21,7 +21,12 @@
     "issueChat": "タスクについてのチャット",
     "quickBar": "よく使うデジタル社員",
     "addPinned": "よく使うデジタル社員を追加",
-    "unpinEmployee": "よく使うから外す"
+    "unpinEmployee": "よく使うから外す",
+    "stopAria": "Stop the current run",
+    "stop": "Stop",
+    "stopTitle": "Stop this run?",
+    "stopKeep": "Keep running",
+    "stopConfirm": "Stop run"
   },
   "menu": {
     "rename": "Rename",
@@ -73,10 +78,11 @@
     "newChat": "New chat",
     "menu": "Chat actions",
     "messages": "Messages",
-    "loadOlder": "Load earlier messages",
     "notFound": "This chat does not exist or is not yours.",
     "emptyHint": "A private chat. Only you can see it.",
-    "noEmployees": "会話を始めるには、まずデジタル社員を作成してください。"
+    "noEmployees": "会話を始めるには、まずデジタル社員を作成してください。",
+    "loadingOlder": "Loading older messages…",
+    "renameHint": "Click to rename"
   },
   "project": {
     "label": "Project context",
@@ -108,7 +114,11 @@
     "title": "Queued messages",
     "clear": "Clear all",
     "edit": "Edit (move back to the input)",
-    "remove": "Remove"
+    "remove": "Remove",
+    "steer": "Steer",
+    "steerHint": "Interrupt the current turn and handle this one first",
+    "steerWaiting": "Steer is available after the current reply starts",
+    "steerFailed": "Steer is unavailable. Refreshing the queue."
   },
   "input": {
     "label": "Message",
