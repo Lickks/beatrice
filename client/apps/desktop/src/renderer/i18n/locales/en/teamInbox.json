@@ -12,6 +12,7 @@
   "filters": {
     "tooltip": "Filter inbox",
     "unread_only": "Unread only",
+    "no_agents_working": "No digital employees working",
     "status": "Status",
     "priority": "Priority",
     "from": "From",

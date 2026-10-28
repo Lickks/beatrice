@@ -12,6 +12,7 @@
   "filters": {
     "tooltip": "受信トレイを絞り込む",
     "unread_only": "未読のみ",
+    "no_agents_working": "作業中のデジタル社員なし",
     "status": "ステータス",
     "priority": "優先度",
     "from": "送信者",

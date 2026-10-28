@@ -57,7 +57,7 @@ vi.mock('../pages/GoalDetailPage', () => ({
   },
 }));
 
-import { groupByIssue, failureKind, filterItems, EMPTY_FILTERS, type InboxItem } from '../inbox/inboxModel';
+import { groupByIssue, failureKind, filterItems, archiveFilters, EMPTY_FILTERS, type InboxItem } from '../inbox/inboxModel';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { formatResetsAt } from '../employees/EmployeeQuota';
 import { InboxPage, detailLabel, failureLabel } from '../pages/InboxPage';
@@ -110,6 +110,16 @@ describe('inbox model', () => {
     expect(rows[0].details.comment_id).toBe('c1');
     expect(filterItems(rows, { ...EMPTY_FILTERS, statuses: ['done'] })).toEqual([]);
     expect(filterItems([{ ...rows[0], read: true }, rows[1]], { ...EMPTY_FILTERS, unreadOnly: true })).toHaveLength(1);
+  });
+
+  it('idleOnly hides issues an employee is running on, keeps the open one, and ignores goals', () => {
+    const rows = [item({ id: 'a', issue_id: 'i1' }), item({ id: 'b', issue_id: 'i2' }), item({ id: 'g', issue_id: null, goal_id: 'g1' })];
+    const idle = { ...EMPTY_FILTERS, idleOnly: true };
+    const active = new Set(['i1']);
+    expect(filterItems(rows, idle, { activeIssueIds: active }).map((r) => r.id)).toEqual(['b']);
+    expect(filterItems(rows, idle, { activeIssueIds: active, pinnedIdleKey: 'i1' }).map((r) => r.id)).toEqual(['a', 'b']);
+    expect(filterItems(rows, EMPTY_FILTERS, { activeIssueIds: active })).toHaveLength(3);
+    expect(archiveFilters(idle).idleOnly).toBe(false);
   });
 
   it('describes each notification type', () => {
@@ -292,6 +302,29 @@ describe('InboxPage', () => {
     await screen.findByText('Hotel');
     expect(api.get).toHaveBeenCalledWith(expect.stringContaining('/inbox/archived/page?limit=50&priorities=high'));
     expect(screen.queryByText('Alpha')).toBeNull();
+  });
+});
+
+describe('InboxPage idle filter', () => {
+  it('"no digital employees working" hides rows whose issue has an active run and counts the rest', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.includes('/runs?status=active')) return [{ issue_id: 'i1' }];
+      return [item({ id: 'n1', issue_id: 'i1', issue_title: 'Busy' }), item({ id: 'n2', issue_id: 'i2', issue_title: 'Quiet' })];
+    });
+    render(
+      <MemoryRouter initialEntries={['/team/s1/inbox']}>
+        <Routes>
+          <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText('Busy');
+    openMenu(screen.getByRole('button', { name: 'filters.tooltip' }));
+    const idle = await screen.findByRole('menuitemcheckbox', { name: /filters.no_agents_working/ });
+    fireEvent.click(idle);
+    await waitFor(() => expect(screen.queryByText('Busy')).toBeNull());
+    expect(screen.getByText('Quiet')).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith(expect.stringContaining('/spaces/s1/runs?status=active'));
   });
 });
 
