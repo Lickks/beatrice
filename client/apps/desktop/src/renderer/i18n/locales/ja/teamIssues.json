@@ -208,8 +208,6 @@
     "delete": "Delete issue",
     "deleteTitle": "Delete this issue?",
     "deleteDescription": "This cannot be undone. To just stop it, set the status to Cancelled.",
-    "working": "{{names}} is working",
-    "queued": "{{names}} is queued",
     "editDescription": "Edit description",
     "activity": "Activity",
     "addSubIssueInline": "Add sub-issue",
@@ -560,5 +558,14 @@
   },
   "window": {
     "mainOnly": "このウィンドウには Issue の詳細だけが表示されます。ほかのページはメインウィンドウで開いてください。"
+  },
+  "agentActivity": {
+    "workingOne": "{{name}} が作業中",
+    "queuedOne": "{{name}} が待機中",
+    "workingMany": "{{count}} 人のデジタル社員が作業中",
+    "queuedMany": "{{count}} 人のデジタル社員が待機中",
+    "running": "作業中",
+    "queued": "待機中",
+    "open": "実行ログを開く"
   }
 }

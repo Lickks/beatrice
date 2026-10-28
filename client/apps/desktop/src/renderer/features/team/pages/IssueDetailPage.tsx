@@ -1,8 +1,8 @@
 /**
  * 任务详情（照 Multica issue-detail）：
- * - 头部：面包屑（[来处 ›] 项目 › 编号）、问员工、订阅、置顶、删除。从收件箱 / 我的任务点进来（路由 state.from）时
+ * - 头部：面包屑（[来处 ›] 项目 › 编号）、问员工、「N 个数字员工工作中」（悬停看每个人，issues/detail/AgentActivityChip）、订阅、置顶、删除。从收件箱 / 我的任务点进来（路由 state.from）时
  *   面包屑前多一个「收件箱」/「我的任务」，点了后退回去（那边从地址恢复选中和页签）
- * - 主栏：「<数字员工> 在工作」状态条、标题（多行自动增高）、属性栏收起时的紧凑属性条（状态、优先级、负责人、最近一次运行）、
+ * - 主栏：标题（多行自动增高）、属性栏收起时的紧凑属性条（状态、优先级、负责人、最近一次运行）、
  *   最近一次运行失败的红条、描述（issues/detail/IssueDescription：自动保存、冲突对比、表情回应、附件）、子任务（按阶段）、
  *   时间线、吸在底部的评论框。标题照 Multica 失焦保存，别人同时改了标题时出「服务端版本 / 我的版本」对比（RevisionConflict）
  * - 右栏（Multica 顺序）：属性、快捷操作、唤醒、重复、合并请求、交付物、执行日志、用量、创建者与时间
@@ -45,7 +45,8 @@ import { CommentComposer } from '../issues/detail/CommentComposer';
 import { CommentFocusContext, commentLandingTarget, useCommentLanding } from '../issues/detail/commentFocus';
 import { DeliverablesSection } from '../issues/detail/DeliverablesSection';
 import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
-import { ExecutionLog, FailedRunBanner, isActiveRun, latestFailedRun } from '../issues/detail/ExecutionLog';
+import { AgentActivityChip } from '../issues/detail/AgentActivityChip';
+import { ExecutionLog, FailedRunBanner, latestFailedRun } from '../issues/detail/ExecutionLog';
 import { BlockedOnLine, UnblockDialog } from '../issues/detail/BlockedOn';
 import { IssueAsideSkeleton, IssueBodySkeleton, TimelineSkeleton } from '../issues/detail/IssueDetailSkeleton';
 import { IssueDescription } from '../issues/detail/IssueDescription';
@@ -264,8 +265,6 @@ export function IssueDetailBody({
   };
 
   const project = catalog.projects.find((p) => p.id === issue.project_id);
-  const working = detail.runs.filter((r) => r.status === 'running');
-  const queued = detail.runs.filter((r) => isActiveRun(r) && r.status !== 'running');
   const date = (iso: string) => new Date(iso).toLocaleString(i18n.language);
   const { docked: chatDocked, dockMaxWidth, tight: narrowHeader } = issueChatLayout(widths.box, widths.page);
   const tight = narrowHeader || Boolean(peek);
@@ -400,6 +399,7 @@ export function IssueDetailBody({
             {t('detail.askEmployee')}
           </button>
           )}
+          <AgentActivityChip runs={detail.runs} />
           <WakeupHeaderChip
             issueId={issue.id}
             onOpen={() => document.getElementById(WAKEUPS_SECTION_ID)?.scrollIntoView({ block: 'nearest' })}
@@ -487,18 +487,6 @@ export function IssueDetailBody({
       <FindQueryProvider find={find}>
         <div ref={setFindRoot} className="min-h-full">
           <div className="mx-auto max-w-3xl px-6 py-4">
-            {(working.length > 0 || queued.length > 0) && (
-              <div
-                className="mb-3 flex items-center gap-2 rounded-md bg-[var(--surface-chip)] px-3 py-1.5 text-xs"
-                role="status"
-                data-working={working.length > 0 || undefined}
-              >
-                <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--accent-cta-bg)]" aria-hidden />
-                {working.length > 0
-                  ? t('detail.working', { names: [...new Set(working.map((r) => r.employee_name))].join('、') })
-                  : t('detail.queued', { names: [...new Set(queued.map((r) => r.employee_name))].join('、') })}
-              </div>
-            )}
             {notice && <p className="mb-2 text-xs text-[var(--error-fg)]">{notice}</p>}
             {/* 标题随内容自动增高、整段换行（Enter 保存，不插换行）；查找时底下垫一层镜像画高亮 */}
             <div className="relative">

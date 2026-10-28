@@ -208,8 +208,6 @@
     "delete": "Delete issue",
     "deleteTitle": "Delete this issue?",
     "deleteDescription": "This cannot be undone. To just stop it, set the status to Cancelled.",
-    "working": "{{names}} is working",
-    "queued": "{{names}} is queued",
     "editDescription": "Edit description",
     "activity": "Activity",
     "addSubIssueInline": "Add sub-issue",
@@ -561,5 +559,14 @@
   },
   "window": {
     "mainOnly": "This window only shows the issue. Open other pages in the main window."
+  },
+  "agentActivity": {
+    "workingOne": "{{name}} is working",
+    "queuedOne": "{{name}} is queued",
+    "workingMany": "{{count}} employees working",
+    "queuedMany": "{{count}} employees queued",
+    "running": "Working",
+    "queued": "Queued",
+    "open": "Open execution log"
   }
 }

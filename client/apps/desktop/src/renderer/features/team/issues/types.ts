@@ -297,10 +297,24 @@ export interface TeamRun {
   created_at: string;
   started_at: string | null;
   completed_at: string | null;
+  /** 派发时间（排队的运行没有；执行日志的计时从 started_at ?? dispatched_at ?? created_at 起） */
+  dispatched_at?: string | null;
+  engine?: string;
+  model?: string;
+  /** 本次运行的用量；还在跑的运行费用是 0，结束后才有 */
+  usage?: TeamRunUsage;
   supplements?: TeamSupplement[];
   result_output?: string | null;
   /** 领取时挂载的 Skill 各用了第几版 {skill_id: version}（第 29 项） */
   skill_versions?: Record<string, number>;
+}
+
+export interface TeamRunUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+  cost_usd: number;
 }
 
 export interface TeamSupplement {

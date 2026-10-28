@@ -208,8 +208,6 @@
     "delete": "刪除任務",
     "deleteTitle": "刪除這個任務？",
     "deleteDescription": "刪除後無法恢復，只想停掉的話把狀態改為「已取消」。",
-    "working": "{{names}} 在工作",
-    "queued": "{{names}} 排隊中",
     "editDescription": "編輯描述",
     "activity": "動態",
     "addSubIssueInline": "新增子任務",
@@ -560,5 +558,14 @@
   },
   "window": {
     "mainOnly": "彈出視窗只顯示任務詳情，其他頁面請在主視窗開啟"
+  },
+  "agentActivity": {
+    "workingOne": "{{name}} 在工作",
+    "queuedOne": "{{name}} 排隊中",
+    "workingMany": "{{count}} 個數字員工工作中",
+    "queuedMany": "{{count}} 個數字員工排隊中",
+    "running": "正在工作",
+    "queued": "排隊中",
+    "open": "查看執行日誌"
   }
 }

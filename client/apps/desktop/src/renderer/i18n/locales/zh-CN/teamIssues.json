@@ -208,8 +208,6 @@
     "delete": "删除任务",
     "deleteTitle": "删除这个任务？",
     "deleteDescription": "删除后无法恢复，只想停掉的话把状态改为「已取消」。",
-    "working": "{{names}} 在工作",
-    "queued": "{{names}} 排队中",
     "editDescription": "编辑描述",
     "activity": "动态",
     "addSubIssueInline": "添加子任务",
@@ -560,5 +558,14 @@
   },
   "window": {
     "mainOnly": "弹出窗口只显示任务详情，其他页面请在主窗口打开"
+  },
+  "agentActivity": {
+    "workingOne": "{{name}} 在工作",
+    "queuedOne": "{{name}} 排队中",
+    "workingMany": "{{count}} 个数字员工工作中",
+    "queuedMany": "{{count}} 个数字员工排队中",
+    "running": "正在工作",
+    "queued": "排队中",
+    "open": "查看执行日志"
   }
 }
