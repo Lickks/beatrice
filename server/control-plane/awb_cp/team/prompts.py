@@ -571,6 +571,8 @@ def _attachments() -> str:
         "## Attachments\n\n"
         "Fetch issue/comment attachments with `attachment_download {attachment_id}`; never open Beatrice resource URLs "
         "directly.\n"
+        "Images and files embedded in a description or comment show up in its Markdown as `![name](attachment://<id>)` "
+        "or `[name](attachment://<id>)`; `attachment://` is not a web address, pass its `<id>` to `attachment_download`.\n"
         "An attachment you download lands in your own workdir: that local path is a private working copy, not "
         "something the reader can open — the link rules in `## Output` apply to it too.\n\n"
     )

@@ -299,6 +299,23 @@ def test_attachment_upload_and_download() -> None:
     assert e.call(token2, "attachment_download", {"attachment_id": att["id"]}).status_code == 404
 
 
+def test_attachment_download_takes_the_id_of_an_embedded_attachment_link() -> None:
+    """描述里的 ![x](attachment://<blob_id>)：员工拿链接里的 id（blob id）就能取到文件，别的空间取不到。"""
+    e = Env()
+    issue = e.issue()
+    token, _ = e.token()
+    up = e.ok(token, "attachment_upload", {"filename": "shot.png", "content": "png-bytes", "issue_id": issue["id"]})
+    description = f"see ![shot.png](attachment://{up['blob_id']})"
+    e.h.client.patch(f"/team/v1/issues/{issue['id']}", json={"description": description}, headers=e.alice["headers"])
+    got = e.ok(token, "issue_get", {"issue_id": issue["id"]})
+    assert f"attachment://{up['blob_id']}" in got["description"]
+    down = e.ok(token, "attachment_download", {"attachment_id": up["blob_id"]})
+    assert base64.b64decode(down["content_base64"]) == b"png-bytes" and down["filename"] == "shot.png"
+    other = e.new_space("Other", "other", "OTH")
+    token2, _ = e.token(employee=e.employee(other, "Mallory"), space=other)
+    assert e.call(token2, "attachment_download", {"attachment_id": up["blob_id"]}).status_code == 404
+
+
 def test_token_dies_with_the_run() -> None:
     e = Env()
     token, run_id = e.token()

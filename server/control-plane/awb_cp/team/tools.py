@@ -1403,8 +1403,10 @@ _tool("employee_env_set", "employee", "Environment variables are owner / admin o
 
 
 @_tool("attachment_download", "attachment", "Download an issue / comment attachment (multica attachment download). "
-       "The file is saved into output_dir (default: your working directory) and its path is returned.", {
-           "attachment_id": _p("string", "Attachment id (or blob id) from an issue or comment"),
+       "The file is saved into output_dir (default: your working directory) and its path is returned. "
+       "Images and files embedded in an issue description / comment appear in its Markdown as "
+       "`![name](attachment://<id>)` / `[name](attachment://<id>)`: pass that <id> as attachment_id to read them.", {
+           "attachment_id": _p("string", "Attachment id (or blob id) from an issue or comment; the <id> of an `attachment://<id>` link"),
            "output_dir": _p("string", "Directory to save into, relative to your working directory"),
        }, required=("attachment_id",))
 def attachment_download(session: Session, ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
