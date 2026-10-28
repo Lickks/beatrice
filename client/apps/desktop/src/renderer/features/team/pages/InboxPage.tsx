@@ -597,7 +597,7 @@ function InboxBody() {
   // 已归档按组分页、在服务端筛选（照 Multica archived/page）：筛选覆盖全部归档，不只已翻到的
   const archivedQuery = view === 'archived' ? archivedFilterQuery(filters) : '';
   const effectiveFilters = useMemo(() => (view === 'archived' ? archiveFilters(filters) : filters), [view, filters]);
-  const activeIssueIds = useActiveIssueIds(spaceId, effectiveFilters.idleOnly);
+  const activeIssueIds = useActiveIssueIds(spaceId, view !== 'archived');
   const fetchPage = useCallback(
     (after: string | null) =>
       teamApi.get<ArchivedPage>(
