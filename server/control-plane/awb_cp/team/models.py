@@ -429,6 +429,8 @@ class TeamAttachment(ControlBase):
     filename: Mapped[str] = mapped_column(String(512), nullable=False)
     content_type: Mapped[str] = mapped_column(String(256), nullable=False)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    #: 从正文里粘贴 / 拖入嵌进去的（正文引用 ``attachment://``）：附件列表不单列，删掉正文里的引用它也不冒出来
+    embedded: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 

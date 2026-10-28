@@ -181,6 +181,7 @@ CREATE TABLE IF NOT EXISTS team_attachments (
 	filename VARCHAR(512) NOT NULL, 
 	content_type VARCHAR(256) NOT NULL, 
 	size_bytes BIGINT NOT NULL, 
+	embedded BOOL NOT NULL DEFAULT 0, 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_attachments_comment (comment_id), 

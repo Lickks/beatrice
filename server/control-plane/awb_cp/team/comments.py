@@ -210,6 +210,7 @@ def _set_resolution(root: tm.TeamComment, actor_type: str | None, actor_id: str 
 def create_comment(
     session: Session, ctx: TeamContext, *, issue_id: str, actor_type: str, actor_id: str, content: str,
     type: str = "comment", parent_id: str | None = None, attachment_ids: list[str] | None = None,
+    inline_attachment_ids: list[str] | None = None,
     suppress_employee_ids: list[str] | None = None, steer_run_ids: list[str] | None = None,
     run_id: str | None = None, outcomes: list[Any] | None = None, quick_action_id: str | None = None,
 ) -> tm.TeamComment:
@@ -236,6 +237,9 @@ def create_comment(
     session.flush()
     linked = link_attachments(session, space_id=issue.space_id, issue_id=issue.id, comment_id=comment.id,
                               blob_ids=attachment_ids, uploader_type=actor_type, uploader_id=actor_id, run_id=run_id)
+    linked += link_attachments(session, space_id=issue.space_id, issue_id=issue.id, comment_id=comment.id,
+                               blob_ids=inline_attachment_ids, uploader_type=actor_type, uploader_id=actor_id,
+                               run_id=run_id, embedded=True)
     _touch_issue(issue)
     publish(session, "comment:created", _payload(session, comment, issue, issue_title=issue.title,
                                                  issue_status=issue.status, issue_assignee_type=issue.assignee_type,
@@ -256,8 +260,8 @@ def create_comment(
 
 def update_comment(
     session: Session, ctx: TeamContext, comment_id: str, *, actor_type: str, actor_id: str, content: str,
-    attachment_ids: list[str] | None = None, expected_revision: int | None = None,
-    outcomes: list[Any] | None = None, run_id: str | None = None, suppress_employee_ids: list[str] | None = None,
+    attachment_ids: list[str] | None = None, inline_attachment_ids: list[str] | None = None,
+    expected_revision: int | None = None, outcomes: list[Any] | None = None, run_id: str | None = None, suppress_employee_ids: list[str] | None = None,
 ) -> tm.TeamComment:
     """编辑：作者本人或 owner/admin；数字员工发的评论别人只能删不能改。改后发 comment.updated 让触发重算。"""
     comment = get_comment(session, comment_id)
@@ -273,6 +277,9 @@ def update_comment(
     prev_content = comment.content
     linked = link_attachments(session, space_id=issue.space_id, issue_id=issue.id, comment_id=comment.id,
                               blob_ids=attachment_ids, uploader_type=actor_type, uploader_id=actor_id, run_id=run_id)
+    linked += link_attachments(session, space_id=issue.space_id, issue_id=issue.id, comment_id=comment.id,
+                               blob_ids=inline_attachment_ids, uploader_type=actor_type, uploader_id=actor_id,
+                               run_id=run_id, embedded=True)
     if text == prev_content and not linked:
         return comment
     comment.content = text
@@ -467,6 +474,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 session, ctx, issue_id=issue_id, actor_type=ACTOR_MEMBER, actor_id=user["id"],
                 content=body.get("content"), type=ctype,
                 parent_id=body.get("parent_id") or None, attachment_ids=_str_list(body.get("attachment_ids")),
+                inline_attachment_ids=_str_list(body.get("inline_attachment_ids")),
                 suppress_employee_ids=_str_list(body.get("suppress_employee_ids")),
                 steer_run_ids=_str_list(body.get("steer_run_ids")), outcomes=outcomes,
             )
@@ -481,6 +489,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             comment = update_comment(
                 session, ctx, comment_id, actor_type=ACTOR_MEMBER, actor_id=user["id"], content=body.get("content"),
                 attachment_ids=_str_list(body.get("attachment_ids")),
+                inline_attachment_ids=_str_list(body.get("inline_attachment_ids")),
                 expected_revision=body.get("expected_revision"), outcomes=outcomes,
                 suppress_employee_ids=(_str_list(body.get("suppress_employee_ids"))
                                        if "suppress_employee_ids" in body else None),

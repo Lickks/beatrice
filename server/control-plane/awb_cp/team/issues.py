@@ -83,7 +83,7 @@ from awb_cp.team.statuses import (
 #: 写任务时能给的字段（``origin_*`` 只给内部调用方：自动化、快速创建）
 ISSUE_FIELDS = (
     "title", "description", "status", "priority", "assignee_type", "assignee_id", "parent_id", "stage",
-    "project_id", "start_date", "due_date", "position", "label_ids", "properties", "attachment_ids", "goal_id",
+    "project_id", "start_date", "due_date", "position", "label_ids", "properties", "attachment_ids", "inline_attachment_ids", "goal_id",
     "unblock",
 )
 INTERNAL_FIELDS = ("origin_type", "origin_id")
@@ -148,7 +148,8 @@ def attachment_view(row: tm.TeamAttachment) -> dict[str, Any]:
     """下载走 ``GET /team/v1/blobs/{blob_id}``。"""
     return {"id": row.id, "blob_id": row.blob_id, "issue_id": row.issue_id, "comment_id": row.comment_id,
             "filename": row.filename, "content_type": row.content_type, "size_bytes": int(row.size_bytes),
-            "uploader_type": row.uploader_type, "uploader_id": row.uploader_id, "created_at": row.created_at}
+            "uploader_type": row.uploader_type, "uploader_id": row.uploader_id, "embedded": bool(row.embedded),
+            "created_at": row.created_at}
 
 
 def reaction_view(row: tm.TeamReaction) -> dict[str, Any]:
@@ -672,9 +673,10 @@ def _set_labels(session: Session, issue: tm.TeamIssue, label_ids: Any) -> bool:
 
 def link_attachments(
     session: Session, *, space_id: str, issue_id: str, comment_id: str | None, blob_ids: Any,
-    uploader_type: str, uploader_id: str, run_id: str | None = None,
+    uploader_type: str, uploader_id: str, run_id: str | None = None, embedded: bool = False,
 ) -> list[tm.TeamAttachment]:
-    """把先上传好的 blob 挂到任务（``comment_id`` 为空）或评论上，重复挂同一个 blob 是空操作。"""
+    """把先上传好的 blob 挂到任务（``comment_id`` 为空）或评论上，重复挂同一个 blob 是空操作。
+    ``embedded`` 标记是从正文里粘贴 / 拖入嵌进去的（见 :attr:`TeamAttachment.embedded`）。"""
     if not blob_ids:
         return []
     if not isinstance(blob_ids, list):
@@ -692,7 +694,7 @@ def link_attachments(
         row = tm.TeamAttachment(
             id=new_id("tatt"), space_id=space_id, blob_id=blob_id, issue_id=issue_id, comment_id=comment_id,
             run_id=run_id, uploader_type=uploader_type, uploader_id=uploader_id, filename=blob.filename,
-            content_type=blob.content_type, size_bytes=blob.size_bytes, created_at=iso(),
+            content_type=blob.content_type, size_bytes=blob.size_bytes, embedded=embedded, created_at=iso(),
         )
         session.add(row)
         out.append(row)
@@ -839,6 +841,7 @@ def create_issue(
     )
     _workflow_hook(session, ctx, issue, f, is_create=True, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
     labels, attachments = f.pop("label_ids", None), f.pop("attachment_ids", None)
+    inline_attachments = f.pop("inline_attachment_ids", None)
     _goal_hook(session, ctx, issue, f, is_create=True, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
     _apply_fields(session, issue, f, actor_type=actor_type, actor_id=actor_id, run_id=run_id)
     if f.get("position") is None:
@@ -852,6 +855,8 @@ def create_issue(
         _set_labels(session, issue, labels)
     link_attachments(session, space_id=space_id, issue_id=issue.id, comment_id=None, blob_ids=attachments,
                      uploader_type=actor_type, uploader_id=actor_id, run_id=run_id)
+    link_attachments(session, space_id=space_id, issue_id=issue.id, comment_id=None, blob_ids=inline_attachments,
+                     uploader_type=actor_type, uploader_id=actor_id, run_id=run_id, embedded=True)
     record_activity(session, space_id=space_id, issue_id=issue.id, actor_type=actor_type, actor_id=actor_id,
                     action="created", details={})
     if issue.unblock_json:
@@ -950,6 +955,7 @@ def update_issue(
     _workflow_hook(session, ctx, issue, f, is_create=False, actor_type=actor_type, actor_id=actor_id, run_id=run_id,
                    stop_previous_assignee_runs=stop_previous_assignee_runs)
     labels, attachments = f.pop("label_ids", None), f.pop("attachment_ids", None)
+    inline_attachments = f.pop("inline_attachment_ids", None)
     prev = _snapshot(session, issue)
     goal_changed = _goal_hook(session, ctx, issue, f, is_create=False, actor_type=actor_type, actor_id=actor_id,
                               run_id=run_id)
@@ -963,6 +969,10 @@ def update_issue(
         changes.add("labels")
     if link_attachments(session, space_id=issue.space_id, issue_id=issue.id, comment_id=None, blob_ids=attachments,
                         uploader_type=actor_type, uploader_id=actor_id, run_id=run_id):
+        changes.add("attachments")
+    if link_attachments(session, space_id=issue.space_id, issue_id=issue.id, comment_id=None,
+                        blob_ids=inline_attachments, uploader_type=actor_type, uploader_id=actor_id, run_id=run_id,
+                        embedded=True):
         changes.add("attachments")
     if not changes:
         return issue

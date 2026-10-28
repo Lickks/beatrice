@@ -196,6 +196,28 @@ def test_attachments_link_to_comment_and_issue() -> None:
         assert len(s.scalars(select(tm.TeamAttachment)).all()) == 2
 
 
+def test_embedded_attachments_are_marked_and_kept() -> None:
+    """正文里粘贴 / 拖入嵌进去的附件带 embedded 标记（任务 / 评论都是），回形针加的不带；删掉正文引用不影响附件记录。"""
+    e = Env()
+
+    def upload(name: str) -> dict:
+        return e.h.client.post(f"/team/v1/spaces/{e.space}/blobs", content=b"png",
+                               headers={**e.alice["headers"], "X-Filename": name, "Content-Type": "image/png"}
+                               ).json()["result"]
+
+    pasted, clip = upload("pasted.png"), upload("clip.png")
+    r = e.req("PATCH", f"/issues/{e.issue['id']}", e.alice,
+              json={"attachment_ids": [clip["id"]], "inline_attachment_ids": [pasted["id"]]})
+    flags = {a["filename"]: a["embedded"] for a in r.json()["result"]["attachments"]}
+    assert flags == {"pasted.png": True, "clip.png": False}
+    c = e.post(content="![x](attachment://%s)" % pasted["id"], inline_attachment_ids=[pasted["id"]],
+               attachment_ids=[clip["id"]])
+    assert {a["filename"]: a["embedded"] for a in c["attachments"]} == {"pasted.png": True, "clip.png": False}
+    # 任务描述改成不含图：附件记录还在，仍是 embedded
+    r = e.req("PATCH", f"/issues/{e.issue['id']}", e.alice, json={"description": "no image now"})
+    assert {a["filename"]: a["embedded"] for a in r.json()["result"]["attachments"]}["pasted.png"] is True
+
+
 def test_timeline_merges_comments_and_activity() -> None:
     e = Env()
     root = e.post(content="first")
