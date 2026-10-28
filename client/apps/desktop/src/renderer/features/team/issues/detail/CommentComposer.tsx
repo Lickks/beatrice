@@ -210,6 +210,7 @@ export function CommentComposer({
   editing,
   autoFocus,
   focusToken,
+  typed,
   onSent,
   onCancel,
   canReplyTo,
@@ -223,6 +224,8 @@ export function CommentComposer({
   autoFocus?: boolean;
   /** 变了就把光标送进编辑器（常驻的回复框：点「回复」图标、加批注） */
   focusToken?: number;
+  /** 静态壳上敲的第一个字符（见 LazyReplyComposer），挂好后放进编辑器 */
+  typed?: string;
   onSent?: (comment: TeamComment) => void;
   onCancel?: () => void;
   canReplyTo?: (commentId: string) => boolean;
@@ -242,6 +245,9 @@ export function CommentComposer({
   useEffect(() => {
     if (focusToken) editor.current?.focus();
   }, [focusToken]);
+  useEffect(() => {
+    if (typed) editor.current?.insertText(typed);
+  }, []);
   const [initial] = useState(() => commentDrafts.get(draftKey).content || editing?.content || '');
   const [markdown, setMarkdown] = useState(initial);
   const annotations = draft.annotations;

@@ -1,6 +1,6 @@
 /**
  * 任务时间线：动态（一句话）与评论线程按时间排列。
- * 线程：回复框常驻在线程底部（点进去就能打，照 Multica ReplyInput）、解决 / 重开、把回复设为结论（一条讨论一个结论）、表情、编辑删除、墓碑「评论已删除」、附件卡片（上传者或 owner / admin 可删）。
+ * 线程：回复框常驻在线程底部（先是外观一样的静态壳，点进去就能打，照 Multica ReplyInput）、解决 / 重开、把回复设为结论（一条讨论一个结论）、表情、编辑删除、墓碑「评论已删除」、附件卡片（上传者或 owner / admin 可删）。
  * 编辑用和发评论同一个评论框（CommentComposer editing）：@ 候选、只算新加 @ 的触发预览、能再加附件。
  * 已解决的线程折叠成「首条 + 结论」，可展开。快捷操作发出的评论折叠成一行卡片。
  * 工作流交接和同一次写入里的改状态 / 改负责人合成一句「状态改为 X，交给 Y」。
@@ -53,6 +53,7 @@ import { displayMentions, TeamMarkdown } from '../mentions';
 import { ActorAvatar, useStatusLabel } from '../pickers';
 import type { ActivityEntry, TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
 import { CommentComposer } from './CommentComposer';
+import { LazyReplyComposer } from './LazyReplyComposer';
 import { useCommentFocus } from './commentFocus';
 import { useFindHit } from './IssueFind';
 import { retryPath, useRunAction } from './ExecutionLog';
@@ -871,7 +872,7 @@ function Thread({
   useEffect(() => {
     if (root.resolved_at && target && replies.some((r) => r.id === target)) setExpanded(true);
   }, [root.resolved_at, target, replies]);
-  // 回复框常驻（照 Multica ReplyInput）；点「回复」图标、加批注时只是把光标送进去
+  // 回复框常驻但懒挂载（LazyReplyComposer）；点「回复」图标、加批注时唤醒并把光标送进去
   const [focusToken, setFocusToken] = useState(0);
   const focusReply = () => setFocusToken((n) => n + 1);
   const sources = useMemo(
@@ -959,7 +960,7 @@ function Thread({
         <div className="flex items-start gap-2 pb-2">
           <ActorAvatar type="member" id={catalog.me?.user_id} name={catalog.me?.display_name || catalog.me?.username || ''} hoverCard className="mt-1 h-6 w-6 text-xs" />
           <div className="min-w-0 flex-1">
-            <CommentComposer
+            <LazyReplyComposer
               issue={issue}
               runs={runs}
               parentId={root.id}

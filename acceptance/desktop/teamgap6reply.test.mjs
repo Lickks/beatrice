@@ -1,5 +1,6 @@
-// Team · 体验对齐 Multica 第六轮 · 评论回复框常驻（桌面）：D-1640 线程底部直接是回复框、连续回复；D-1641 点评论上的「回复」图标光标进回复框、未发的回复刷新还在；
-// D-1642 已删除的首条下没有回复框；D-1643 收件箱里的任务详情同样常驻回复框。
+// Team · 体验对齐 Multica 第六轮 · 评论回复框常驻（桌面）：回复框先画静态壳（外观一样、没有「发送」按钮），点进去才挂编辑器、光标直接落进去。
+// D-1640 点一下壳就能打字发送、连续回复；D-1641 点评论上的「回复」图标光标进回复框、未发的回复刷新还在；D-1642 已删除的首条下没有回复框；
+// D-1643 收件箱里的任务详情同样如此；D-1644 在壳上敲的第一个字不丢。
 // 团队空间、任务、评论经控制面 /team/v1 对外接口准备，收尾删团队空间。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -53,6 +54,9 @@ async function openIssue(space, issue) {
 
 const thread = (root) => page.locator(`[data-thread="${root.id}"]`);
 const replyBox = (root) => thread(root).getByRole('textbox', { name: '回复…' });
+const replyShell = (root) => thread(root).getByRole('button', { name: '回复…', exact: true });
+const sendButtons = (root) => thread(root).getByRole('button', { name: '发送', exact: true });
+const focused = (box) => box.evaluate((el) => el === document.activeElement);
 
 before(async () => {
   ({ page } = await app());
@@ -75,20 +79,23 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-1640', '任务里有一条评论：不点任何东西，这条讨论底部就是「回复…」输入框（不是名叫「回复…」的按钮）；直接打字发送 → 回复缩进在同一条讨论里，输入框仍在且已清空，能接着再回一条'), async () => {
+test(acc.case('D-1640', '任务里有一条评论：不点任何东西，这条讨论底部是占位「回复…」的输入框外观，此时讨论里没有「发送」按钮；点一下这个框 → 光标直接落进去，不用再点就能打字；发送 → 回复缩进在同一条讨论里，输入框仍在且已清空，能接着再回一条'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space);
   const root = await postComment(issue, '/note acc-讨论首条');
   await openIssue(space, issue);
 
-  await seen(replyBox(root), '讨论底部没有直接可用的回复框');
-  assert.equal(await thread(root).getByRole('button', { name: '回复…', exact: true }).count(), 0, '回复入口还是要先点的按钮');
-  await replyBox(root).fill('/note acc-回复一');
-  await press(thread(root).getByRole('button', { name: '发送', exact: true }));
+  await seen(replyShell(root), '讨论底部没有回复框');
+  assert.equal(await sendButtons(root).count(), 0, '没碰回复框就已经有「发送」按钮');
+  await press(replyShell(root));
+  await seen(replyBox(root), '点一下回复框没变成可输入');
+  await until(() => focused(replyBox(root)), '点进去后光标没落进回复框');
+  await page.keyboard.type('/note acc-回复一');
+  await press(sendButtons(root));
   await seen(thread(root).getByText('acc-回复一', { exact: true }), '回复没显示在讨论里');
   assert.equal(((await replyBox(root).innerText()) || '').trim(), '', '发送后回复框没清空');
   await replyBox(root).fill('/note acc-回复二');
-  await press(thread(root).getByRole('button', { name: '发送', exact: true }));
+  await press(sendButtons(root));
   await seen(thread(root).getByText('acc-回复二', { exact: true }), '第二条回复没显示');
   const replies = (await getComments(issue)).filter((c) => c.parent_id === root.id).map((c) => c.content);
   assert.deepEqual(replies.sort(), ['/note acc-回复一', '/note acc-回复二'], `服务端回复不对：${replies}`);
@@ -122,11 +129,12 @@ test(acc.case('D-1642', '有回复的首条评论被删（留「评论已删除�
   await openIssue(space, issue);
 
   await page.locator(`[data-comment-id="${gone.id}"][data-deleted]`).waitFor();
-  await seen(replyBox(live), '正常讨论没有回复框');
+  await seen(replyShell(live), '正常讨论没有回复框');
+  assert.equal(await replyShell(gone).count(), 0, '已删除的首条下还有回复框');
   assert.equal(await replyBox(gone).count(), 0, '已删除的首条下还有回复框');
 });
 
-test(acc.case('D-1643', '收件箱里选中一条有评论通知的任务 → 右侧任务详情里每条讨论底部同样直接是回复框，直接打字发送，回复归在同一条讨论'), async () => {
+test(acc.case('D-1643', '收件箱里选中一条有评论通知的任务 → 右侧任务详情里每条讨论底部同样是回复框外观（没有「发送」按钮），点一下就能打字发送，回复归在同一条讨论'), async () => {
   const username = accName('tmp').replace(/-/g, '_');
   const created = await admin('admin_operator_create', { username, display_name: username, node_id: 'node_a' });
   cleanups.push(async () => {
@@ -145,9 +153,25 @@ test(acc.case('D-1643', '收件箱里选中一条有评论通知的任务 → �
   const root = await postComment(issue, '/note acc-收件箱里的首条', undefined, other.token);
 
   await go(page, `#/team/${space.id}/inbox?issue=${issue.id}`);
-  await seen(replyBox(root), '收件箱详情里讨论底部没有回复框');
+  await seen(replyShell(root), '收件箱详情里讨论底部没有回复框');
+  assert.equal(await sendButtons(root).count(), 0, '没碰回复框就已经有「发送」按钮');
+  await press(replyShell(root));
+  await seen(replyBox(root), '点一下回复框没变成可输入');
   await replyBox(root).fill('/note acc-收件箱里回复');
-  await press(thread(root).getByRole('button', { name: '发送', exact: true }));
+  await press(sendButtons(root));
   const reply = await until(async () => (await getComments(issue)).find((c) => c.content.includes('acc-收件箱里回复')), '回复没发出去');
   assert.equal(reply.parent_id, root.id, '回复没有归到同一条讨论');
+});
+
+test(acc.case('D-1644', '用键盘聚焦到讨论底部的回复框外壳后，第一下按键打的字不丢：连敲 abc → 回复框里是 abc，光标仍在里面'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space);
+  const root = await postComment(issue, '/note acc-讨论首条');
+  await openIssue(space, issue);
+
+  await replyShell(root).focus();
+  await page.keyboard.type('abc');
+  await seen(replyBox(root), '敲字后回复框没挂出来');
+  await until(async () => ((await replyBox(root).innerText()) || '').trim() === 'abc', `首字丢了，回复框里是：${await replyBox(root).innerText().catch(() => '')}`);
+  await until(() => focused(replyBox(root)), '敲字后光标不在回复框里');
 });

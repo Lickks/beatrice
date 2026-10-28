@@ -84,6 +84,8 @@ export interface CommentEditorHandle {
   replace(from: number, to: number, markdown: string): void;
   clear(): void;
   focus(): void;
+  /** 在光标处放一段纯文本（不当 Markdown 解析） */
+  insertText(text: string): void;
   /** 在光标处放上传好的文件：图片嵌进正文原位，其余文件是光标所在段落后面的一张文件卡片（见 richNodes） */
   insertAttachment(blob: { id: string; filename: string; content_type: string }): void;
   /** 光标在列表项、代码块、引用、表格里：回车是编辑器自己的换行 / 续项，发送框不要把它当发送键 */
@@ -409,6 +411,9 @@ export const CommentEditor = forwardRef<
       },
       focus() {
         editor?.commands.focus('end');
+      },
+      insertText(text) {
+        editor?.chain().focus('end').insertContent(text).run();
       },
       inBlock() {
         if (!editor) return false;

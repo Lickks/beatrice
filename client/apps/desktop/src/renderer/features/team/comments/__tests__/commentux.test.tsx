@@ -110,21 +110,53 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('thread reply box', () => {
-  it('is always mounted under a live thread, without clicking a placeholder first', () => {
+  const shell = () => document.querySelector('[data-reply-shell]') as HTMLElement | null;
+  const editorOf = (box: HTMLElement) => box as HTMLElement & { editor: { getText: () => string } };
+
+  it('starts as a static shell that looks like the box but exposes no editor and no send button', () => {
     render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
-    expect(screen.getByLabelText('comment.replyPlaceholder')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'comment.replyPlaceholder' })).toBeNull();
+    expect(shell()).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'comment.replyPlaceholder' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'comment.send' })).toBeNull();
+    expect(shell()!.textContent).toContain('comment.replyPlaceholder');
+  });
+
+  // tiptap 的 focus 命令在下一帧才真正聚焦，所以等一帧再看
+  it('mounts the real editor on click with the caret already in it', async () => {
+    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    fireEvent.click(shell()!);
+    const box = screen.getByRole('textbox', { name: 'comment.replyPlaceholder' });
+    expect(shell()).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect(screen.getByRole('button', { name: 'comment.send' })).toBeTruthy();
+  });
+
+  it('keeps the first character typed on the shell', async () => {
+    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    fireEvent.keyDown(shell()!, { key: 'h' });
+    const box = screen.getByRole('textbox', { name: 'comment.replyPlaceholder' });
+    expect(editorOf(box).editor.getText()).toBe('h');
+    await waitFor(() => expect(document.activeElement).toBe(box));
+  });
+
+  it('wakes on an unsent draft without taking the focus', () => {
+    commentDrafts.setContent(draftKeys.reply('s1', 'i1', 'c1'), 'half a thought');
+    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(shell()).toBeNull();
+    expect(editorOf(screen.getByRole('textbox', { name: 'comment.replyPlaceholder' })).editor.getText()).toBe('half a thought');
+    expect(document.activeElement).not.toBe(screen.getByRole('textbox', { name: 'comment.replyPlaceholder' }));
   });
 
   it('is not offered under a deleted thread root', () => {
     render(<Timeline issue={ISSUE} entries={[comment({ deleted_at: '2026-10-24T11:00:00Z', content: '' })]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(shell()).toBeNull();
     expect(screen.queryByLabelText('comment.replyPlaceholder')).toBeNull();
   });
 
-  it('the reply icon on a comment moves the caret into the box', async () => {
+  it('the reply icon on a comment wakes the box and moves the caret into it', async () => {
     render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'comment.reply' }));
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('comment.replyPlaceholder')));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'comment.replyPlaceholder' })));
   });
 });
 

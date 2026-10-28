@@ -278,6 +278,7 @@ test(acc.case('D-285', '评论框和回复框 @ 数字员工：显示「<名字>
   await page.keyboard.press('Escape');
 
   const thread = page.locator(`[data-thread="${root.id}"]`);
+  await press(thread.getByRole('button', { name: '回复…', exact: true }));
   const reply = thread.getByRole('textbox', { name: '回复…' });
   await reply.pressSequentially(`@${emp.name.slice(0, 8)}`);
   await pick(page.getByRole('listbox', { name: '提及' }).getByRole('option', { name: new RegExp(emp.name) }));
