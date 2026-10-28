@@ -37,7 +37,11 @@
       "passed": "CI 通过",
       "failed": "CI 失败",
       "pending": "CI 进行中"
-    }
+    },
+    "unlinked": "已移除 {{pr}}",
+    "unlinkedMoved": "已移除 {{pr}}。其余 MR 均已合并，任务已改为 {{status}}。",
+    "undo": "撤销",
+    "undoFailed": "撤销关联失败。"
   },
   "code": {
     "hostingTitle": "代码托管",

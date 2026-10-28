@@ -37,7 +37,11 @@
       "passed": "CI passed",
       "failed": "CI failed",
       "pending": "CI running"
-    }
+    },
+    "unlinked": "{{pr}} を外しました",
+    "unlinkedMoved": "{{pr}} を外しました。残りの MR はすべてマージ済みのため、Issue を {{status}} にしました。",
+    "undo": "元に戻す",
+    "undoFailed": "関連付けを戻せませんでした。"
   },
   "code": {
     "hostingTitle": "Code hosting",

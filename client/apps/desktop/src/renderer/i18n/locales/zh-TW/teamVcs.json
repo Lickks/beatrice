@@ -37,7 +37,11 @@
       "passed": "CI 通過",
       "failed": "CI 失敗",
       "pending": "CI 進行中"
-    }
+    },
+    "unlinked": "已移除 {{pr}}",
+    "unlinkedMoved": "已移除 {{pr}}。其餘 MR 均已合併，任務已改為 {{status}}。",
+    "undo": "復原",
+    "undoFailed": "復原關聯失敗。"
   },
   "code": {
     "hostingTitle": "代碼託管",

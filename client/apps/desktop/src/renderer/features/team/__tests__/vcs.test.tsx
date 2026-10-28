@@ -14,7 +14,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm: async () => true }) }));
-vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../spaces/useSpace', () => ({
@@ -62,6 +62,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Object.assign(window, { electronAPI: { openExternal: vi.fn() } });
   for (const fn of Object.values(api)) fn.mockReset();
+  vi.mocked(toast.info).mockClear();
   space.role = 'owner';
   space.settings = {};
 });
@@ -112,6 +113,39 @@ describe('PullRequestsSection', () => {
     fireEvent.click(await screen.findByText('pr.unlink'));
     await waitFor(() => expect(screen.queryByText('Fix login')).toBeNull());
     expect(api.del).toHaveBeenCalledWith('/team/v1/issues/i1/pull-requests/pr1');
+  });
+
+  it('移除关联后提示「已移除」并给撤销，撤销用 pull_request_id 重新关联', async () => {
+    api.get.mockResolvedValue(PRS);
+    api.del.mockResolvedValue({ ...PRS, pull_requests: [PRS.pull_requests[1]] });
+    api.post.mockResolvedValue(PRS);
+    renderSection();
+    await screen.findByText('Fix login');
+    openMenu(screen.getAllByRole('button', { name: 'pr.rowMenu' })[0]);
+    fireEvent.click(await screen.findByText('pr.unlink'));
+    await waitFor(() => expect(toast.info).toHaveBeenCalled());
+    const [message, options] = vi.mocked(toast.info).mock.calls[0];
+    expect(message).toBe('pr.unlinked:{"pr":"!12"}');
+    expect(options?.action?.label).toBe('pr.undo');
+    options?.action?.onClick();
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/issues/i1/pull-requests', { pull_request_id: 'pr1' }));
+    await screen.findByText('Fix login');
+  });
+
+  it('移除最后一个未合并的 MR 让任务被改了状态：只说明新状态，不给撤销', async () => {
+    api.get.mockResolvedValue(PRS);
+    api.del.mockResolvedValue({
+      pull_requests: [PRS.pull_requests[1]],
+      auto_complete: { ...PRS.auto_complete, state: 'terminal', pull_requests: '', pull_request_ids: [] },
+    });
+    renderSection();
+    await screen.findByText('Fix login');
+    openMenu(screen.getAllByRole('button', { name: 'pr.rowMenu' })[0]);
+    fireEvent.click(await screen.findByText('pr.unlink'));
+    await waitFor(() => expect(toast.info).toHaveBeenCalled());
+    const [message, options] = vi.mocked(toast.info).mock.calls[0];
+    expect(message).toBe('pr.unlinkedMoved:{"pr":"!12","status":"Done"}');
+    expect(options?.action).toBeUndefined();
   });
 
   it('粘贴链接关联；没镜像到时提示', async () => {

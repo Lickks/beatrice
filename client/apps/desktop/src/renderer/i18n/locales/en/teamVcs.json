@@ -37,7 +37,11 @@
       "passed": "CI passed",
       "failed": "CI failed",
       "pending": "CI running"
-    }
+    },
+    "unlinked": "Removed {{pr}}",
+    "unlinkedMoved": "Removed {{pr}}. The other MRs are all merged, so the issue moved to {{status}}.",
+    "undo": "Undo",
+    "undoFailed": "Failed to restore the link."
   },
   "code": {
     "hostingTitle": "Code hosting",
