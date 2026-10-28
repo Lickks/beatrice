@@ -11,6 +11,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { getAppShortcutDefinition, type AppShortcutId } from '../../../shared/appShortcuts';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
 
+import { pickerOwnsKey } from './components/pickerKeys';
 import { teamPath } from './nav';
 
 const LAYER = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper]';
@@ -27,7 +28,7 @@ export function useTeamShortcut(id: AppShortcutId, run: (() => void) | null): vo
   useAppShortcut(
     id,
     (e) => {
-      if (!run || (bare && shortcutBlocked(e.target))) return false;
+      if (!run || (bare && shortcutBlocked(e.target)) || pickerOwnsKey(e)) return false;
       run();
       return true;
     },

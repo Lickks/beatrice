@@ -7,7 +7,7 @@
  * ↑↓ 选择、回车执行、Esc 关闭。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Bot, Check, ChevronsDownUp, ChevronsUpDown, Clock, Copy, FileText, FolderKanban, MessageSquare, Monitor, Moon, Plus, Search, Sun, Users, type LucideIcon } from 'lucide-react';
+import { Bot, Check, ChevronsDownUp, ChevronsUpDown, Clock, Copy, FileText, FolderKanban, Link2, MessageSquare, Monitor, Moon, Plus, Search, Sun, Users, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -20,6 +20,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { qs, teamApi } from '../api';
+import { movePicker, pickerStep } from '../components/pickerKeys';
 import { matchesPinyin } from '../employees/activity';
 import { employeeApi, type SpaceMember } from '../employees/types';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
@@ -326,6 +327,16 @@ export function TeamSearch({
                 ?.writeText(current.identifier)
                 .then(() => toast.success(t('search.copied', { identifier: current.identifier })))
                 .catch(() => {}),
+          }, {
+            // 桌面端没有网页地址（ADR-0024 第 17 条）：「链接」就是任务提及，粘贴进评论、描述会变成任务卡片
+            key: 'copy-issue-link', label: t('search.commands.copyLink'),
+            keywords: ['copy', 'link', 'share', 'url', 'mention', '复制', '链接', current.identifier.toLowerCase()], icon: <Link2 className={ICON} />,
+            // 动态引入：mentions 连着整套 Markdown 渲染，不让命令面板的首屏背上它
+            run: () =>
+              void import('../issues/mentions')
+                .then(({ mentionMarkdown }) => navigator.clipboard.writeText(mentionMarkdown('issue', current.id, current.identifier)))
+                .then(() => toast.success(t('search.linkCopied')))
+                .catch(() => {}),
           }]
         : []),
       ...(issueId
@@ -380,14 +391,14 @@ export function TeamSearch({
     item.run();
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      if (items.length) {
-        const next = (active + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
-        setActive(next);
-        // 键盘移动高亮时跟着滚进可视区（鼠标悬停改 active 不滚，免得列表抖）
-        document.getElementById(`team-search-${next}`)?.scrollIntoView?.({ block: 'nearest' });
-      }
+    const next = movePicker(e, active, items.length);
+    if (next !== null) {
+      setActive(next);
+      // 键盘移动高亮时跟着滚进可视区（鼠标悬停改 active 不滚，免得列表抖）
+      document.getElementById(`team-search-${next}`)?.scrollIntoView?.({ block: 'nearest' });
+    } else if (pickerStep(e)) {
+      e.preventDefault(); // 没有候选时也别让 Ctrl+K 之类漏到全局
+      e.stopPropagation();
     } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault();
       run(items[active]);
@@ -428,7 +439,7 @@ export function TeamSearch({
                 onKeyDown={onKeyDown}
               />
             </div>
-            <div id="team-search-results" role="listbox" aria-label={t('search.placeholder')} className="min-h-0 flex-1 overflow-auto p-1">
+            <div id="team-search-results" role="listbox" data-picker-keys="" aria-label={t('search.placeholder')} className="min-h-0 flex-1 overflow-auto p-1">
               {items.map((item, index) => (
                 <div key={item.key}>
                   {(index === 0 || items[index - 1].group !== item.group) && (

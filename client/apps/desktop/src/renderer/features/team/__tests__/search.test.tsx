@@ -83,6 +83,23 @@ describe('TeamSearch', () => {
     await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull());
   });
 
+  it('Ctrl+N / Ctrl+J 往下、Ctrl+P / Ctrl+K 往上移动高亮（照 Multica 的 cmdk 键位）', async () => {
+    api.get.mockResolvedValue(RESULT);
+    const input = await open();
+    fireEvent.change(input, { target: { value: 'login' } });
+    await screen.findByRole('option', { name: /Login revamp/ });
+    const selected = () => screen.getAllByRole('option').findIndex((o) => o.getAttribute('aria-selected') === 'true');
+    fireEvent.keyDown(input, { key: 'n', ctrlKey: true });
+    expect(selected()).toBe(1);
+    fireEvent.keyDown(input, { key: 'j', ctrlKey: true });
+    expect(selected()).toBe(2);
+    fireEvent.keyDown(input, { key: 'p', ctrlKey: true });
+    fireEvent.keyDown(input, { key: 'k', ctrlKey: true });
+    expect(selected()).toBe(0);
+    fireEvent.keyDown(input, { key: 'p', ctrlKey: true });
+    expect(selected()).toBe(4);
+  });
+
   it('splits the hit words for highlighting, whole query first then each word', () => {
     expect(splitHighlight('abc', ' ')).toEqual([{ text: 'abc', hit: false }]);
     expect(splitHighlight('Fix Login page', 'login')).toEqual([
@@ -124,6 +141,19 @@ describe('TeamSearch', () => {
     fireEvent.click(screen.getByText('Seen before'));
     expect(nav).toHaveBeenCalledWith('/team/s1/issues/i9');
     expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it('在任务详情里命令面板有「复制任务链接」：复制的是任务提及，粘贴进评论会变成任务卡片', async () => {
+    rememberIssue('s1', { id: 'i9', identifier: 'ACM-9', title: 'Seen before', status_category: 'started' });
+    const writeText = vi.fn(async () => {});
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<MemoryRouter initialEntries={['/team/s1/issues/i9']}><TeamSearch spaceId="s1" pages={PAGES} /></MemoryRouter>);
+    act(() => {
+      fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
+    });
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'link' } });
+    fireEvent.click(await screen.findByRole('option', { name: /search.commands.copyLink/ }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('[ACM-9](mention://issue/i9)'));
   });
 });
 

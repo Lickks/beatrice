@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
+import { movePicker } from '../components/pickerKeys';
 import { matchesPinyin } from '../employees/activity';
 import { AVATAR_ICONS, avatarFallback } from '../employees/EmployeeAvatar';
 import { EmployeeHoverCard, EmployeeLink, MemberHoverCard, MemberLink } from '../members/MemberBits';
@@ -234,17 +235,9 @@ export function OptionsPicker({
       return onCommit(query);
     }
     if (live.length === 0) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      setHi((cur) =>
-        e.key === 'ArrowDown'
-          ? cur < live.length - 1
-            ? cur + 1
-            : 0
-          : cur > 0
-            ? cur - 1
-            : live.length - 1,
-      );
+    const moved = movePicker(e, hi, live.length);
+    if (moved !== null) {
+      setHi(moved);
     } else if (e.key === 'Enter') {
       const pick = hi >= 0 ? live[hi] : live.length === 1 && !live[0].empty ? live[0] : undefined;
       if (!pick) return;
@@ -287,6 +280,7 @@ export function OptionsPicker({
         <div
           ref={listRef}
           role="listbox"
+          data-picker-keys=""
           aria-label={ariaLabel}
           className="max-h-[min(24rem,60vh,calc(var(--radix-popover-content-available-height,100vh)-3rem))] overflow-auto"
         >

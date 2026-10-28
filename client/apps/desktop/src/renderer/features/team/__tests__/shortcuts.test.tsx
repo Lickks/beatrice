@@ -31,6 +31,13 @@ describe('useTeamShortcut', () => {
     fireEvent.keyDown(screen.getByLabelText('box'), { key: 'k', code: 'KeyK', ctrlKey: true });
     expect(run).toHaveBeenCalledTimes(1);
   });
+
+  it('候选列表开着时 Ctrl+K 让给列表移动高亮，不触发全局搜索', () => {
+    const run = vi.fn();
+    render(<><Probe id="team-search" run={run} /><div role="listbox" data-picker-keys="" /></>);
+    fireEvent.keyDown(screen.getByLabelText('box'), { key: 'k', code: 'KeyK', ctrlKey: true });
+    expect(run).not.toHaveBeenCalled();
+  });
 });
 
 function Shell({ ask }: { ask?: () => void }) {

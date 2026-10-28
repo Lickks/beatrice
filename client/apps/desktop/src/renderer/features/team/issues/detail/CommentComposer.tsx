@@ -31,6 +31,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
+import { movePicker } from '../../components/pickerKeys';
 import { composeAnnotatedReply, hasReplyIntent } from '../../comments/annotations';
 import { useComposerPrefs } from '../../comments/composerPrefs';
 import { commentDrafts, draftKeys, useCommentDraft } from '../../comments/drafts';
@@ -419,8 +420,9 @@ export function CommentComposer({
     if (isImeComposing(e)) return false;
     const items = mention ? options.length : slashAt ? slashItems.length : 0;
     if (items) {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : items - 1)) % items);
+      const moved = movePicker(e, active, items);
+      if (moved !== null) {
+        setActive(moved);
         return true;
       }
       if ((e.key === 'Enter' && !e.metaKey && !e.ctrlKey) || e.key === 'Tab') {
@@ -574,7 +576,7 @@ export function CommentComposer({
         onCreateSubIssue={(title) => createSubIssue(issue.space_id, issue.id, title)}
       />
       {mention && (options.length > 0 || mention.query) && (
-        <div role="listbox" aria-label={t('mention.label')} className="absolute bottom-full left-2 z-[10001] mb-1 max-h-72 w-80 max-w-[calc(100%-16px)] overflow-y-auto rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
+        <div role="listbox" data-picker-keys="" aria-label={t('mention.label')} className="absolute bottom-full left-2 z-[10001] mb-1 max-h-72 w-80 max-w-[calc(100%-16px)] overflow-y-auto rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
           {options.length === 0 && (
             <div className="px-2 py-1.5 text-xs text-[var(--text-tertiary)]">{t(searching ? 'mention.searching' : 'mention.noResults')}</div>
           )}
@@ -625,7 +627,7 @@ export function CommentComposer({
         </div>
       )}
       {slashAt && slashItems.length > 0 && (
-        <div role="listbox" aria-label={t('quickAction.label')} className="absolute bottom-full left-2 z-[10001] mb-1 w-72 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
+        <div role="listbox" data-picker-keys="" aria-label={t('quickAction.label')} className="absolute bottom-full left-2 z-[10001] mb-1 w-72 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]">
           {slashItems.map((a, i) => (
             <button
               key={a.id}

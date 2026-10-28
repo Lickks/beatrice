@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
+import { movePicker } from '../../components/pickerKeys';
 import type { CommentEditorHandle, ComposerTrigger } from '../../comments/CommentEditor';
 import { ProjectIcon } from '../../projects/pickers';
 import { recentIssues } from '../../search/recentIssues';
@@ -117,8 +118,9 @@ export function useMentionPicker({ spaceId, issueId, placement = 'above' }: { sp
   /** 弹层开着时吃掉上下 / Enter / Tab / Esc；返回 true 表示处理掉了 */
   const onKeyDown = (e: KeyboardEvent): boolean => {
     if (!mention || !options.length || isImeComposing(e)) return false;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length);
+    const moved = movePicker(e, active, options.length);
+    if (moved !== null) {
+      setActive(moved);
       return true;
     }
     if ((e.key === 'Enter' && !e.metaKey && !e.ctrlKey) || e.key === 'Tab') {
@@ -136,6 +138,7 @@ export function useMentionPicker({ spaceId, issueId, placement = 'above' }: { sp
     mention && (options.length > 0 || mention.query) ? (
       <div
         role="listbox"
+        data-picker-keys=""
         aria-label={t('mention.label')}
         className={cn(
           'absolute left-2 z-[10001] max-h-72 w-80 max-w-[calc(100%-16px)] overflow-y-auto rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 shadow-[var(--shadow-menu)]',

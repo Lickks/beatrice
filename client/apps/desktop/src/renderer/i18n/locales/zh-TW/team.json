@@ -88,9 +88,11 @@
       "light": "切換到淺色主題",
       "dark": "切換到深色主題",
       "system": "跟隨系統主題",
-      "currentTheme": "目前主題"
+      "currentTheme": "目前主題",
+      "copyLink": "複製任務連結"
     },
-    "copied": "已複製 {{identifier}}"
+    "copied": "已複製 {{identifier}}",
+    "linkCopied": "已複製任務連結，貼到評論或描述裡會變成任務卡片"
   },
   "list": {
     "filter": "篩選",

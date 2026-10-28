@@ -88,9 +88,11 @@
       "light": "Switch to light theme",
       "dark": "Switch to dark theme",
       "system": "Use system theme",
-      "currentTheme": "Current theme"
+      "currentTheme": "Current theme",
+      "copyLink": "Copy issue link"
     },
-    "copied": "Copied {{identifier}}"
+    "copied": "Copied {{identifier}}",
+    "linkCopied": "Issue link copied. Paste it into a comment or description to get an issue card."
   },
   "list": {
     "filter": "Filter",

@@ -88,9 +88,11 @@
       "light": "Switch to light theme",
       "dark": "Switch to dark theme",
       "system": "Use system theme",
-      "currentTheme": "Current theme"
+      "currentTheme": "Current theme",
+      "copyLink": "Issue リンクをコピー"
     },
-    "copied": "Copied {{identifier}}"
+    "copied": "Copied {{identifier}}",
+    "linkCopied": "Issue リンクをコピーしました。コメントや説明に貼り付けると Issue カードになります。"
   },
   "list": {
     "filter": "フィルター",

@@ -88,9 +88,11 @@
       "light": "切换到浅色主题",
       "dark": "切换到深色主题",
       "system": "跟随系统主题",
-      "currentTheme": "当前主题"
+      "currentTheme": "当前主题",
+      "copyLink": "复制任务链接"
     },
-    "copied": "已复制 {{identifier}}"
+    "copied": "已复制 {{identifier}}",
+    "linkCopied": "已复制任务链接，粘贴到评论或描述里会变成任务卡片"
   },
   "list": {
     "filter": "筛选",
