@@ -1,0 +1,37 @@
+/**
+ * 手动新建员工的表单草稿（照 Multica use-manual-draft-sync）：按「团队空间 + 当前用户」存在 localStorage，
+ * 填到一半切走、关掉窗口，回来点「从空白开始」还是刚才填的；创建成功才清掉。AI 起草的表单另存在 Server，不走这里。
+ */
+import { EMPTY_DRAFT, type EmployeeDraft } from './types';
+
+const key = (spaceId: string, ownerId: string) => `team.employeeDraft.${spaceId}.${encodeURIComponent(ownerId)}`;
+
+/** 除了随机头像以外一个字都没填 */
+const isBlank = (d: EmployeeDraft) => JSON.stringify({ ...d, avatar: '' }) === JSON.stringify({ ...EMPTY_DRAFT, avatar: '' });
+
+export function loadManualDraft(spaceId: string, ownerId: string): EmployeeDraft | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(key(spaceId, ownerId)) ?? 'null');
+    return raw && typeof raw === 'object' ? { ...EMPTY_DRAFT, ...raw } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 空白表单不存（顺手清掉旧的）；存不下就不存 */
+export function saveManualDraft(spaceId: string, ownerId: string, draft: EmployeeDraft): void {
+  try {
+    if (isBlank(draft)) localStorage.removeItem(key(spaceId, ownerId));
+    else localStorage.setItem(key(spaceId, ownerId), JSON.stringify(draft));
+  } catch {
+    // 存不下就不记
+  }
+}
+
+export function clearManualDraft(spaceId: string, ownerId: string): void {
+  try {
+    localStorage.removeItem(key(spaceId, ownerId));
+  } catch {
+    // ignore
+  }
+}

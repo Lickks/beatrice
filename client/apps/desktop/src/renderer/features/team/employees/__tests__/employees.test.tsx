@@ -17,6 +17,8 @@ vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api'
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('@/components/settings/AwbRemoteHostsSection', () => ({ AwbRemoteHostsSection: () => <div>ssh-hosts</div> }));
+// 新建员工页按用户存手填草稿（CreateEmployeePage → useAuth）
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ dataOwnerId: 'awb:alice', user: { id: 'awb:alice' } }) }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useOptionalConfirmDialog: () =>
@@ -90,6 +92,7 @@ function routes(table: Record<string, unknown>) {
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
+  localStorage.clear();
   for (const fn of Object.values(api)) fn.mockReset();
   dialog.confirm = null;
   dialog.confirmThree = null;
@@ -351,6 +354,31 @@ describe('EmployeesPage', () => {
     const body = api.post.mock.calls[0][1];
     expect(body.avatar).toBe(`icon:${picked[0].getAttribute('aria-label')}`);
     expect(body.skill_ids).toEqual(['sk1']);
+  });
+
+  it('手填的表单切走再回来还在，创建成功后清掉；空白表单不留草稿', async () => {
+    routes({
+      '/team/v1/spaces/s1/employees': [],
+      '/team/v1/spaces/s1/runs': [],
+      '/team/v1/spaces/s1/members': MEMBERS,
+      '/team/v1/spaces/s1/skills': [],
+    });
+    api.post.mockImplementation(async (_path: string, body: Record<string, unknown>) => emp({ ...(body as Partial<TeamEmployee>), id: 'e9' }));
+    at('/team/s1/employees?new');
+    fireEvent.click(await screen.findByText('create.blank'));
+    expect(localStorage.length).toBe(0);
+    fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Draftie' } });
+    fireEvent.change(screen.getByLabelText('form.instructions'), { target: { value: '只审不改' } });
+    expect(localStorage.getItem('team.employeeDraft.s1.awb%3Aalice')).toContain('Draftie');
+    // 退回起点再进空白表单：刚才填的还在
+    fireEvent.click(screen.getByRole('button', { name: 'create.back' }));
+    fireEvent.click(await screen.findByText('create.blank'));
+    expect((screen.getByLabelText('form.name') as HTMLInputElement).value).toBe('Draftie');
+    expect((screen.getByLabelText('form.instructions') as HTMLTextAreaElement).value).toBe('只审不改');
+    fireEvent.click(screen.getByRole('button', { name: 'create.submit' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    expect(api.post.mock.calls[0][1].instructions).toBe('只审不改');
+    await waitFor(() => expect(localStorage.getItem('team.employeeDraft.s1.awb%3Aalice')).toBeNull());
   });
 
   it('flags a name already used in the space (archived too), blocks create, and lands a server-side clash on the name field', async () => {

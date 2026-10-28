@@ -9,6 +9,7 @@
  * 环境变量和 MCP 配置不抄），人改完再创建；原员工不存在时给 404 页。
  * AI 起草是多轮的（照 Multica Agent Builder）：生成第一版后表单左边多一栏对话，接着聊，AI 每轮只改它认为该改的几项，
  * 表单里手改的内容下一句一起带给它；对话和草稿自动存在 Server（地址带 `?draft=`），没建完就离开，起点页会提示接着做。
+ * 手动填的表单随手存在本机（按团队空间 + 用户），切走再回来点「从空白开始」还是刚才填的，创建成功才清掉。
  * 等 AI 回话时可以点「停止」：客户端立刻放弃这一轮（话还回输入框），并告诉 Server 把这一轮作废；等待中显示已用秒数。
  */
 import { ArrowLeft, ChevronRight, FilePlus2, Sparkles, Square } from 'lucide-react';
@@ -20,6 +21,7 @@ import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Textarea } from '@/components/ui/input';
+import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
@@ -50,6 +52,7 @@ import {
   type Engine,
   type TeamEmployee,
 } from '../employees/types';
+import { clearManualDraft, loadManualDraft, saveManualDraft } from '../employees/manualDraft';
 import { UnfinishedDrafts } from '../employees/UnfinishedDrafts';
 import { sameName, useNameTaken, useSpaceMembers } from '../employees/useEmployees';
 import { teamPath, useTeamSpaceId } from '../nav';
@@ -78,6 +81,8 @@ export function CreateEmployeePage() {
   const navigate = useNavigate();
   const location = useLocation();
   const dialog = useOptionalConfirmDialog();
+  const { dataOwnerId, user } = useAuth();
+  const ownerId = dataOwnerId ?? user?.id ?? '';
   const members = useSpaceMembers(spaceId);
   // 地址里的 ?duplicate=<id>：复制模式，直接进表单
   const duplicateId = new URLSearchParams(location.search).get('duplicate');
@@ -132,6 +137,11 @@ export function CreateEmployeePage() {
       setMessages([]);
       setChatError('');
       setDraftParam(null);
+    }
+    // 从起点页进空白表单：接上上次没建完的手填内容
+    if (next === 'form' && !sessionId && !duplicateId) {
+      const saved = loadManualDraft(spaceId, ownerId);
+      if (saved) setDraft((d) => ({ ...saved, avatar: saved.avatar || d.avatar }));
     }
     setStep(next);
   };
@@ -215,6 +225,10 @@ export function CreateEmployeePage() {
     return () => clearTimeout(timer);
   }, [draft, sessionId, sending]);
   useEffect(() => () => saveDraftNow(pendingSave), []);
+  // 手填的表单（不是 AI 起草、不是复制）每改一下就存本机
+  useEffect(() => {
+    if (step === 'form' && !sessionId && !duplicateId) saveManualDraft(spaceId, ownerId, draft);
+  }, [draft, step, sessionId, duplicateId, spaceId, ownerId]);
 
   const sendChat = async (message: string) => {
     if (!sessionId) return false;
@@ -289,6 +303,7 @@ export function CreateEmployeePage() {
     setError(null);
     try {
       const saved = await employeeApi.create(spaceId, draftPayload(draft));
+      clearManualDraft(spaceId, ownerId);
       if (sessionId) {
         // 建好了，这段起草就不再算没建完
         pendingSave.current = null;
