@@ -25,7 +25,7 @@ import { cn } from '@/lib/utils';
 import { teamApi } from '../api';
 import { matchesPinyin } from '../employees/activity';
 import { AVATAR_ICONS, avatarFallback } from '../employees/EmployeeAvatar';
-import { MemberHoverCard, MemberLink } from '../members/MemberBits';
+import { EmployeeHoverCard, EmployeeLink, MemberHoverCard, MemberLink } from '../members/MemberBits';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { useIssueCatalog } from './catalog';
@@ -303,7 +303,7 @@ export function useStatusLabel(): (status: TeamStatus | undefined, key?: string)
  * 人 / 数字员工 / 小队的头像（整个 Team 统一用这一个，一眼分得开）：人是圆形，用本人在「个人资料」里设的头像，没设时首字；
  * 数字员工用员工页设的头像（预设图标或上传的图，没设时机器人图标），`working` 时右下角加绿点（正在这个任务上运行）；
  * 小队是人群图标。尺寸由 className 定（默认 16px）。
- * 给了成员 id 时照 Multica 点头像进成员详情（在按钮、菜单项里时让给外层控件），`hoverCard` 再加悬停资料卡。
+ * 给了成员 / 数字员工 id 时照 Multica 点头像进详情（在按钮、菜单项里时让给外层控件），`hoverCard` 再加悬停资料卡。
  */
 export function ActorAvatar({
   name,
@@ -318,7 +318,7 @@ export function ActorAvatar({
   /** 成员 / 数字员工 id（不给就按名字找头像） */
   id?: string | null;
   working?: boolean;
-  /** 成员头像悬停弹资料卡（照 Multica enableHoverCard：评论作者、负责人、列表行、收件箱） */
+  /** 成员 / 数字员工头像悬停弹资料卡（照 Multica enableHoverCard：评论作者、负责人、列表行、收件箱） */
   hoverCard?: boolean;
   className?: string;
 }) {
@@ -375,6 +375,10 @@ export function ActorAvatar({
       )}
     </span>
   );
+  if (type === 'employee' && id) {
+    const linked = <EmployeeLink employeeId={id}>{face}</EmployeeLink>;
+    return hoverCard ? <EmployeeHoverCard employeeId={id}>{linked}</EmployeeHoverCard> : linked;
+  }
   if (!human || !id) return face;
   const linked = <MemberLink userId={id}>{face}</MemberLink>;
   return hoverCard ? <MemberHoverCard userId={id}>{linked}</MemberHoverCard> : linked;

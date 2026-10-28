@@ -14,21 +14,37 @@ import { cn } from '@/lib/utils';
 
 import { HoverCard } from '../components/HoverCard';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import { EmployeeProfileCard } from '../employees/EmployeeProfileCard';
 import { useIssueCatalog } from '../issues/catalog';
 import type { TeamMember } from '../issues/types';
 import { teamPath, useTeamSpaceId } from '../nav';
 
 type Role = TeamMember['role'];
 
-export const memberPath = (spaceId: string, userId: string) => teamPath(spaceId, `members/${encodeURIComponent(userId)}`);
+export const memberPath = (spaceId: string, userId: string) =>
+  teamPath(spaceId, `members/${encodeURIComponent(userId)}`);
 
 /** 头像在这些控件里时，点击归外层控件（照 Multica PROFILE_LINK_CONTROL_SELECTOR） */
-const CONTROL_SELECTOR = 'button, [role^="menuitem"], [role="option"], [role="tab"], [role="link"], [role="combobox"]';
+const CONTROL_SELECTOR =
+  'button, [role^="menuitem"], [role="option"], [role="tab"], [role="link"], [role="combobox"]';
 
 /** 圆形头像：有 Server 上的头像就用图，没有用名字首字 */
-export function MemberFace({ avatar, name, className }: { avatar?: string; name: string; className?: string }) {
+export function MemberFace({
+  avatar,
+  name,
+  className,
+}: {
+  avatar?: string;
+  name: string;
+  className?: string;
+}) {
   return avatar?.startsWith('data:image/') ? (
-    <img src={avatar} alt="" aria-hidden className={cn('shrink-0 rounded-full object-cover', className)} />
+    <img
+      src={avatar}
+      alt=""
+      aria-hidden
+      className={cn('shrink-0 rounded-full object-cover', className)}
+    />
   ) : (
     <span
       aria-hidden
@@ -44,10 +60,41 @@ export function MemberFace({ avatar, name, className }: { avatar?: string; name:
 
 export function MemberLink({ userId, children }: { userId: string; children: ReactNode }) {
   // 没有路由（单测、路由外的弹层）就只是头像
-  return useInRouterContext() ? <MemberLinkIn userId={userId}>{children}</MemberLinkIn> : <>{children}</>;
+  return useInRouterContext() ? (
+    <ProfileLinkIn kind="member" id={userId}>
+      {children}
+    </ProfileLinkIn>
+  ) : (
+    <>{children}</>
+  );
 }
 
-function MemberLinkIn({ userId, children }: { userId: string; children: ReactNode }) {
+/** 数字员工头像点进员工页，规则同 MemberLink */
+export function EmployeeLink({
+  employeeId,
+  children,
+}: {
+  employeeId: string;
+  children: ReactNode;
+}) {
+  return useInRouterContext() ? (
+    <ProfileLinkIn kind="employee" id={employeeId}>
+      {children}
+    </ProfileLinkIn>
+  ) : (
+    <>{children}</>
+  );
+}
+
+function ProfileLinkIn({
+  kind,
+  id,
+  children,
+}: {
+  kind: 'member' | 'employee';
+  id: string;
+  children: ReactNode;
+}) {
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
   if (!spaceId) return <>{children}</>;
@@ -55,13 +102,17 @@ function MemberLinkIn({ userId, children }: { userId: string; children: ReactNod
     if (e.currentTarget.parentElement?.closest(CONTROL_SELECTOR)) return;
     e.preventDefault();
     e.stopPropagation();
-    navigate(memberPath(spaceId, userId));
+    navigate(
+      kind === 'member'
+        ? memberPath(spaceId, id)
+        : teamPath(spaceId, `employees/${encodeURIComponent(id)}`),
+    );
   };
   return (
     <span
       role="link"
       tabIndex={-1}
-      data-member-link={userId}
+      {...{ [`data-${kind}-link`]: id }}
       className="inline-flex shrink-0 cursor-pointer rounded-full"
       onClick={go}
       onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && go(e)}
@@ -76,6 +127,25 @@ export function MemberHoverCard({ userId, children }: { userId: string; children
   const { t } = useTranslation('teamSpaces');
   return (
     <HoverCard label={t('member.card')} card={<MemberProfileCard userId={userId} />}>
+      {children}
+    </HoverCard>
+  );
+}
+
+/** 数字员工头像的悬停资料卡：引擎 · 模型、负载、所有者，点「详情 →」进员工页 */
+export function EmployeeHoverCard({
+  employeeId,
+  children,
+}: {
+  employeeId: string;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation('teamEmployees');
+  return (
+    <HoverCard
+      label={t('profileCard.label')}
+      card={<EmployeeProfileCard employeeId={employeeId} />}
+    >
       {children}
     </HoverCard>
   );
@@ -116,7 +186,11 @@ export function MemberProfileCard({ userId }: { userId: string }) {
   const owned = useOwnedEmployees(userId);
   const inRouter = useInRouterContext();
   if (!member) {
-    return <p className="text-12 text-[var(--text-secondary)]">{catalog.loaded ? t('member.unavailable') : '…'}</p>;
+    return (
+      <p className="text-12 text-[var(--text-secondary)]">
+        {catalog.loaded ? t('member.unavailable') : '…'}
+      </p>
+    );
   }
   const name = member.display_name || member.username;
   const visible = owned.slice(0, 2);
@@ -131,7 +205,9 @@ export function MemberProfileCard({ userId }: { userId: string }) {
       </div>
       {owned.length > 0 && (
         <div className="flex flex-col gap-1.5 text-12">
-          <span className="text-[var(--text-secondary)]">{t('member.employees', { count: owned.length })}</span>
+          <span className="text-[var(--text-secondary)]">
+            {t('member.employees', { count: owned.length })}
+          </span>
           <div className="flex flex-col gap-0.5">
             {visible.map((e) =>
               inRouter ? (
@@ -143,7 +219,9 @@ export function MemberProfileCard({ userId }: { userId: string }) {
               ),
             )}
             {owned.length > visible.length && (
-              <span className="text-[var(--text-secondary)]">{t('member.moreEmployees', { count: owned.length - visible.length })}</span>
+              <span className="text-[var(--text-secondary)]">
+                {t('member.moreEmployees', { count: owned.length - visible.length })}
+              </span>
             )}
           </div>
         </div>
@@ -159,8 +237,14 @@ function OwnedEmployeeBody({ employee }: { employee: Owned }) {
     <>
       <EmployeeAvatar avatar={employee.avatar} name={employee.name} size={18} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium text-[var(--text-primary)]">{employee.name}</span>
-        {employee.description && <span className="block truncate text-[var(--text-secondary)]">{employee.description}</span>}
+        <span className="block truncate font-medium text-[var(--text-primary)]">
+          {employee.name}
+        </span>
+        {employee.description && (
+          <span className="block truncate text-[var(--text-secondary)]">
+            {employee.description}
+          </span>
+        )}
       </span>
     </>
   );
@@ -177,7 +261,10 @@ function OwnedEmployeeRow({ employee }: { employee: Owned }) {
       onClick={() => navigate(teamPath(spaceId, `employees/${encodeURIComponent(employee.id)}`))}
     >
       <OwnedEmployeeBody employee={employee} />
-      <span aria-hidden className="shrink-0 text-[var(--text-secondary)] opacity-0 group-hover:opacity-100">
+      <span
+        aria-hidden
+        className="shrink-0 text-[var(--text-secondary)] opacity-0 group-hover:opacity-100"
+      >
         {t('member.detailLink')}
       </span>
     </button>

@@ -14,7 +14,16 @@ vi.mock('../catalog', async (orig) => ({
     statuses: [],
     labels: [],
     properties: [
-      { id: 'p1', space_id: 's1', name: 'Note', type: 'text', description: '', config: {}, position: 1, archived_at: null },
+      {
+        id: 'p1',
+        space_id: 's1',
+        name: 'Note',
+        type: 'text',
+        description: '',
+        config: {},
+        position: 1,
+        archived_at: null,
+      },
     ],
     members: [],
     employees: [],
@@ -97,7 +106,13 @@ describe('IssueProperties progressive disclosure', () => {
     expect(screen.queryByText('Note')).toBeNull();
     await openAddField();
     // 没有父任务就没有「阶段」
-    expect(menuNames()).toEqual(['field.priority', 'field.startDate', 'field.dueDate', 'field.labels', 'Note']);
+    expect(menuNames()).toEqual([
+      'field.priority',
+      'field.startDate',
+      'field.dueDate',
+      'field.labels',
+      'Note',
+    ]);
   });
 
   it('fields that already have a value are shown and are not offered again; a sub-issue can add 阶段', async () => {

@@ -515,7 +515,6 @@
     "lead": "負責人",
     "issues": "任務",
     "issueProgress": "已完成 {{done}} / {{total}}",
-    "owner": "擁有者",
     "link": "連結",
     "copyLink": "複製連結",
     "linkCopied": "連結已複製",

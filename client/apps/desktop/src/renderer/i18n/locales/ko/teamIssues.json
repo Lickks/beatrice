@@ -515,7 +515,6 @@
     "lead": "Lead",
     "issues": "Issues",
     "issueProgress": "{{done}} / {{total}} done",
-    "owner": "Owner",
     "link": "Link",
     "copyLink": "Copy link",
     "linkCopied": "Link copied",

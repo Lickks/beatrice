@@ -149,7 +149,7 @@ export function SquadMembersTab({
                 ctx.onContextMenu(e);
               } : undefined}
               className="flex items-start gap-3 rounded-lg border border-[var(--settings-theme-card-border)] p-3">
-              <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} working={st?.status === 'working'}
+              <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} hoverCard working={st?.status === 'working'}
                 className="h-8 w-8 text-12" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">

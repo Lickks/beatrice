@@ -3,7 +3,7 @@
  *
  * - 任务：编号 · 状态、优先级、完整标题、描述前两行、负责人、项目、截止日期（Multica 还有父任务、子任务进度、PR、创建者，这里不取）
  * - 项目：图标 + 名称、状态、描述前三行、负责人
- * - 数字员工：头像 + 名称、描述、所有者；成员：和成员头像同一张资料卡（members/MemberBits MemberProfileCard）
+ * - 数字员工：和员工头像同一张资料卡（employees/EmployeeProfileCard）；成员：和成员头像同一张资料卡（members/MemberBits MemberProfileCard）
  * - 外链（TeamMarkdown 里的 http(s) 链接）：地址 + 复制 / 打开
  *
  * 卡片内容只在打开时才挂载，打开前不发请求。
@@ -18,6 +18,10 @@ import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
 import { useHoverOpen } from '../components/HoverCard';
+import {
+  EmployeeProfileCard,
+  resetEmployeeCardCacheForTest,
+} from '../employees/EmployeeProfileCard';
 import { useIssueCatalog } from '../issues/catalog';
 import { PriorityIcon, StatusIcon } from '../issues/icons';
 import { ActorAvatar, useStatusLabel } from '../issues/pickers';
@@ -41,14 +45,15 @@ function cached<T>(path: string): Promise<T | null> {
   return promise;
 }
 
-export const loadIssue = (id: string) => cached<TeamIssue>(`/team/v1/issues/${encodeURIComponent(id)}`);
-const loadProject = (id: string) => cached<TeamProject>(`/team/v1/projects/${encodeURIComponent(id)}`);
-const loadEmployee = (id: string) =>
-  cached<{ id: string; name: string; description?: string; owner_id: string }>(`/team/v1/employees/${encodeURIComponent(id)}`);
+export const loadIssue = (id: string) =>
+  cached<TeamIssue>(`/team/v1/issues/${encodeURIComponent(id)}`);
+const loadProject = (id: string) =>
+  cached<TeamProject>(`/team/v1/projects/${encodeURIComponent(id)}`);
 
 /** 测试用 */
 export function resetMentionCacheForTest() {
   cache.clear();
+  resetEmployeeCardCacheForTest();
 }
 
 function useLoaded<T>(load: () => Promise<T | null>, key: string): T | null | undefined {
@@ -90,7 +95,9 @@ function Missing({ label }: { label: string }) {
   );
 }
 
-const Loading = () => <div className="h-10 animate-pulse rounded bg-[var(--surface-chip)]" aria-busy />;
+const Loading = () => (
+  <div className="h-10 animate-pulse rounded bg-[var(--surface-chip)]" aria-busy />
+);
 
 function IssueCard({ id, label }: { id: string; label: string }) {
   const { t } = useTranslation('teamIssues');
@@ -100,7 +107,10 @@ function IssueCard({ id, label }: { id: string; label: string }) {
   if (issue === undefined) return <Loading />;
   if (!issue) return <Missing label={label} />;
   const status = catalog.status(issue.status);
-  const assignee = issue.assignee_type && issue.assignee_id ? catalog.actorName(issue.assignee_type, issue.assignee_id) : '';
+  const assignee =
+    issue.assignee_type && issue.assignee_id
+      ? catalog.actorName(issue.assignee_type, issue.assignee_id)
+      : '';
   const project = catalog.projects.find((p) => p.id === issue.project_id);
   const preview = plain(issue.description || '');
   return (
@@ -151,14 +161,21 @@ function ProjectCard({ id, label }: { id: string; label: string }) {
   const project = useLoaded(() => loadProject(id), id);
   if (project === undefined) return <Loading />;
   if (!project) return <Missing label={label} />;
-  const lead = project.lead_type && project.lead_id ? catalog.actorName(project.lead_type, project.lead_id) : '';
+  const lead =
+    project.lead_type && project.lead_id
+      ? catalog.actorName(project.lead_type, project.lead_id)
+      : '';
   const preview = plain(project.description || '');
   return (
     <div className="flex flex-col gap-2" data-hover-card="project">
       <div className="flex min-w-0 items-center gap-1.5">
         <ProjectIcon value={project.icon} size={14} />
-        <span className="truncate text-sm font-medium text-[var(--text-primary)]">{project.title}</span>
-        <span className="ml-auto shrink-0 text-[var(--text-secondary)]">{tp(`status.${project.status}`)}</span>
+        <span className="truncate text-sm font-medium text-[var(--text-primary)]">
+          {project.title}
+        </span>
+        <span className="ml-auto shrink-0 text-[var(--text-secondary)]">
+          {tp(`status.${project.status}`)}
+        </span>
       </div>
       {preview && <p className="line-clamp-3 text-[var(--text-secondary)]">{preview}</p>}
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5 border-t border-[var(--border-default)] pt-2">
@@ -180,33 +197,6 @@ function ProjectCard({ id, label }: { id: string; label: string }) {
   );
 }
 
-function EmployeeCard({ id, label }: { id: string; label: string }) {
-  const { t } = useTranslation('teamIssues');
-  const catalog = useIssueCatalog();
-  const emp = useLoaded(() => loadEmployee(id), id);
-  if (emp === undefined) return <Loading />;
-  if (!emp) return <Missing label={label} />;
-  const owner = catalog.actorName('member', emp.owner_id);
-  return (
-    <div className="flex flex-col gap-2" data-hover-card="employee">
-      <div className="flex min-w-0 items-center gap-2">
-        <ActorAvatar name={emp.name} type="employee" id={emp.id} className="h-6 w-6 text-xs" />
-        <span className="truncate text-sm font-medium text-[var(--text-primary)]">{emp.name}</span>
-        <span className="ml-auto shrink-0 text-[var(--text-secondary)]">{t('mention.kind.employee')}</span>
-      </div>
-      {emp.description && <p className="line-clamp-3 text-[var(--text-secondary)]">{emp.description}</p>}
-      {owner && (
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 border-t border-[var(--border-default)] pt-2">
-          <Row label={t('hoverCard.owner')}>
-            <ActorAvatar name={owner} type="member" />
-            <span className="truncate">{owner}</span>
-          </Row>
-        </dl>
-      )}
-    </div>
-  );
-}
-
 /** 有悬停卡片的提及种类；其余（小队、自动化、@all）只是 chip */
 export function mentionCard(kind: string, id: string, label: string): ReactNode | null {
   switch (kind) {
@@ -215,7 +205,7 @@ export function mentionCard(kind: string, id: string, label: string): ReactNode 
     case 'project':
       return <ProjectCard id={id} label={label} />;
     case 'employee':
-      return <EmployeeCard id={id} label={label} />;
+      return <EmployeeProfileCard employeeId={id} />;
     case 'member':
       return <MemberProfileCard userId={id} />;
     default:
@@ -258,7 +248,17 @@ export function useLinkHoverCard(container: RefObject<HTMLElement | null>): Reac
     <Popover open={hover.open} onOpenChange={hover.setOpen}>
       {createPortal(
         <PopoverAnchor asChild>
-          <span aria-hidden style={{ position: 'fixed', left: rect.left, top: rect.top, width: rect.width, height: rect.height, pointerEvents: 'none' }} />
+          <span
+            aria-hidden
+            style={{
+              position: 'fixed',
+              left: rect.left,
+              top: rect.top,
+              width: rect.width,
+              height: rect.height,
+              pointerEvents: 'none',
+            }}
+          />
         </PopoverAnchor>,
         document.body,
       )}

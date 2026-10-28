@@ -36,6 +36,15 @@
     "idle": "空闲",
     "runningOf": "运行中 {{n}} / {{max}}"
   },
+  "profileCard": {
+    "label": "数字员工资料卡",
+    "detailLink": "详情 →",
+    "engineModel": "引擎 · 模型",
+    "skills": "Skills",
+    "owner": "所有者",
+    "unavailable": "数字员工不可用",
+    "archived": "已归档"
+  },
   "access": {
     "private": "仅自己",
     "members": "指定成员",

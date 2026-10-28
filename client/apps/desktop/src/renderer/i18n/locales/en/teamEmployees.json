@@ -36,6 +36,15 @@
     "idle": "Idle",
     "runningOf": "Running {{n}} / {{max}}"
   },
+  "profileCard": {
+    "label": "Employee card",
+    "detailLink": "Details →",
+    "engineModel": "Engine · Model",
+    "skills": "Skills",
+    "owner": "Owner",
+    "unavailable": "Employee unavailable",
+    "archived": "Archived"
+  },
   "access": {
     "private": "Only me",
     "members": "Specific people",

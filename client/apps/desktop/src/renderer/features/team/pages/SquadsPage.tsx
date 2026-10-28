@@ -356,7 +356,7 @@ function MemberStack({ squad, label }: { squad: Squad; label: string }) {
         {squad.member_preview.map((m) => (
           <span key={`${m.member_type}:${m.member_id}`}
             className="inline-flex rounded-full bg-[var(--settings-theme-card-bg)] ring-2 ring-[var(--settings-theme-card-bg)]">
-            <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} className="h-6 w-6 rounded-full text-10" />
+            <ActorAvatar name={m.name} type={m.member_type} id={m.member_id} hoverCard className="h-6 w-6 rounded-full text-10" />
           </span>
         ))}
       </span>

@@ -42,11 +42,17 @@ describe('OptionsPicker keyboard and pinyin search', () => {
     const { onSelect, input } = open();
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     fireEvent.keyDown(input, { key: 'ArrowDown' });
-    expect(screen.getByRole('option', { name: /张三/ }).hasAttribute('data-highlighted')).toBe(true);
+    expect(screen.getByRole('option', { name: /张三/ }).hasAttribute('data-highlighted')).toBe(
+      true,
+    );
     fireEvent.keyDown(input, { key: 'ArrowDown' });
-    expect(screen.getByRole('option', { name: /Carol/ }).hasAttribute('data-highlighted')).toBe(true);
+    expect(screen.getByRole('option', { name: /Carol/ }).hasAttribute('data-highlighted')).toBe(
+      true,
+    );
     fireEvent.keyDown(input, { key: 'ArrowDown' });
-    expect(screen.getByRole('option', { name: /无负责人/ }).hasAttribute('data-highlighted')).toBe(true);
+    expect(screen.getByRole('option', { name: /无负责人/ }).hasAttribute('data-highlighted')).toBe(
+      true,
+    );
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onSelect).toHaveBeenCalledWith('c');

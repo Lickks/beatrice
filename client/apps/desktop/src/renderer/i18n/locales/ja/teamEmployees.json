@@ -36,6 +36,15 @@
     "idle": "Idle",
     "runningOf": "Running {{n}} / {{max}}"
   },
+  "profileCard": {
+    "label": "デジタル社員カード",
+    "detailLink": "詳細 →",
+    "engineModel": "エンジン · モデル",
+    "skills": "Skills",
+    "owner": "オーナー",
+    "unavailable": "デジタル社員を表示できません",
+    "archived": "アーカイブ済み"
+  },
   "access": {
     "private": "Only me",
     "members": "Specific people",
