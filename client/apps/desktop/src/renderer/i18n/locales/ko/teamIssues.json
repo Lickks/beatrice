@@ -54,7 +54,8 @@
   "label": {
     "create": "Create label “{{name}}”",
     "none": "No labels",
-    "showLess": "Show less"
+    "showLess": "Show less",
+    "createFailed": "라벨을 만들지 못했습니다"
   },
   "project": {
     "none": "No project"

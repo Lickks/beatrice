@@ -22,7 +22,9 @@ import { useTranslation } from 'react-i18next';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
+import { toast } from '@/lib/toast';
+
+import { decodeTeamError, teamApi } from '../api';
 import { matchesPinyin } from '../employees/activity';
 import { AVATAR_ICONS, avatarFallback } from '../employees/EmployeeAvatar';
 import { EmployeeHoverCard, EmployeeLink, MemberHoverCard, MemberLink } from '../members/MemberBits';
@@ -88,6 +90,7 @@ export function OptionsPicker({
   ariaLabel,
   footer,
   onSearchChange,
+  onCommit,
   align = 'start',
   side,
   width = 'w-64',
@@ -105,6 +108,8 @@ export function OptionsPicker({
   /** 列表下方的附加区（如「新建标签」），拿到当前搜索词 */
   footer?: (query: string, close: () => void) => ReactNode;
   onSearchChange?: (q: string) => void;
+  /** 搜索框有字、却没有可选的高亮行时按回车（如「新建标签」） */
+  onCommit?: (query: string) => void;
   align?: 'start' | 'end' | 'center';
   /** 嵌在别的菜单里当二级菜单时传 'right'，从父菜单侧边展开、不盖住父菜单（多选照 Multica 选完不关，方便连选） */
   side?: 'right' | 'bottom';
@@ -146,7 +151,12 @@ export function OptionsPicker({
   };
   // 照 Multica PropertyPicker：↑↓ 循环移动高亮，回车选高亮项；没高亮但只剩一项时回车直接选它
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (composing(e) || live.length === 0) return;
+    if (composing(e)) return;
+    if (e.key === 'Enter' && onCommit && query.trim() && hi < 0 && !(live.length === 1 && !live[0].empty)) {
+      e.preventDefault();
+      return onCommit(query);
+    }
+    if (live.length === 0) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       setHi((cur) =>
@@ -712,10 +722,30 @@ export function LabelPicker({
   const chosen = catalog.labels.filter((l) => value.includes(l.id));
   const toggle = (id: string) =>
     onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
+  // 同步锁（照 Multica creatingRef）：连按回车 / 连点时 state 还没刷新，两次都会过校验，第二个撞 409 弹出用户没造成的红字
+  const creating = useRef(false);
+  const createLabel = async (raw: string) => {
+    const name = raw.trim();
+    if (!name || creating.current || catalog.labels.some((l) => l.name.toLowerCase() === name.toLowerCase())) return;
+    creating.current = true;
+    try {
+      const label = await teamApi.post<TeamLabel>(`/team/v1/spaces/${catalog.spaceId}/labels`, {
+        name,
+        color: LABEL_COLORS[catalog.labels.length % LABEL_COLORS.length],
+      });
+      catalog.refresh();
+      onChange([...value, label.id]);
+    } catch (error) {
+      toast.error(decodeTeamError(error).message || t('label.createFailed'));
+    } finally {
+      creating.current = false;
+    }
+  };
   return (
     <OptionsPicker
       multiple
       defaultOpen={defaultOpen}
+      onCommit={(q) => void createLabel(q)}
       ariaLabel={t('field.labels')}
       options={catalog.labels.map((l) => ({
         value: l.id,
@@ -732,17 +762,7 @@ export function LabelPicker({
           <button
             type="button"
             className="mt-1 flex w-full items-center gap-2 rounded-md border-t border-[var(--border-default)] px-2 py-1.5 text-left text-sm hover:bg-[var(--surface-hover)]"
-            onClick={async () => {
-              const label = await teamApi.post<TeamLabel>(
-                `/team/v1/spaces/${catalog.spaceId}/labels`,
-                {
-                  name,
-                  color: LABEL_COLORS[catalog.labels.length % LABEL_COLORS.length],
-                },
-              );
-              catalog.refresh();
-              onChange([...value, label.id]);
-            }}
+            onClick={() => void createLabel(name)}
           >
             <Plus className="h-3.5 w-3.5" />
             {t('label.create', { name })}

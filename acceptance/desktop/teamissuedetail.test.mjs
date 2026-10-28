@@ -1,7 +1,7 @@
 // Team · 任务详情（桌面）：D-272 运行失败上浮（标题下红条只写中文原因、执行日志展开、执行记录只一个错误块、失败运行不算交付物）；
 // D-273 执行记录弹窗（状态胶囊、事件数、团队工具人话、只看工具）；D-274 长标题 / 多标签 / 长评论 / 评论框吸底；
 // D-275 @ 紧跟中文标点也弹候选、空 @ 列出最近看过的任务；D-294 标签增删记进动态；D-295 运行报错评论标成「运行报错」可重试；
-// D-397 同样的运行报错只留一条、标 ×N，原文收在「查看日志」里。
+// D-1547 现建标签回车就建、连按只建一个；D-397 同样的运行报错只留一条、标 ×N，原文收在「查看日志」里。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -340,6 +340,30 @@ test(acc.case('D-294', '标签增删记进动态：同一人连着加一个、�
     return rows.length === 2 && rows;
   }, '服务端没有记下两条标签动态');
   assert.deepEqual(changes[0].details.names, { [a.id]: a.name, [b.id]: b.name }, '标签动态没带当时的标签名');
+});
+
+
+test(acc.case('D-1547', '现建标签：搜索框里输入没有的名字按回车就建好并勾上；连按回车只建一个'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, {});
+  await openIssue(space, issue);
+  const name = accName('newlabel');
+
+  const props = page.getByRole('region', { name: '属性' });
+  await press(props.getByRole('button', { name: '标签', exact: true }));
+  const search = page.getByPlaceholder('搜索…').last();
+  await search.fill(name);
+  await search.press('Enter');
+  await search.press('Enter');
+  const list = page.getByRole('listbox', { name: '标签' });
+  await list.getByRole('option', { name, selected: true }).waitFor();
+  await page.keyboard.press('Escape');
+
+  const labels = await api('GET', `/team/v1/spaces/${space.id}/labels`);
+  assert.equal(labels.filter((l) => l.name === name).length, 1, '连按回车建了不止一个标签');
+  const got = await api('GET', `/team/v1/issues/${issue.id}`);
+  assert.deepEqual(got.labels.map((l) => l.name), [name]);
+  assert.equal(await page.getByText(/已存在|conflict/i).count(), 0, '连按回车弹出了不该有的错误提示');
 });
 
 test(acc.case('D-295', '运行失败留下的报错评论标成「运行报错」，可以重试这次运行'), weekly, async () => {

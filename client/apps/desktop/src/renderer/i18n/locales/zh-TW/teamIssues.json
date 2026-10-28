@@ -54,7 +54,8 @@
   "label": {
     "create": "新建標籤「{{name}}」",
     "none": "無標籤",
-    "showLess": "收起"
+    "showLess": "收起",
+    "createFailed": "建立標籤失敗"
   },
   "project": {
     "none": "無項目"
