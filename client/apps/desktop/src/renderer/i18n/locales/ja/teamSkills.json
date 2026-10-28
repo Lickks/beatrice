@@ -16,7 +16,8 @@
     "updated": "Updated",
     "select": "Select {{name}}",
     "selectAll": "Select all",
-    "created": "作成日時"
+    "created": "作成日時",
+    "rowMenu": "{{name}} の操作"
   },
   "origin": {
     "manual": "Created in Beatrice",

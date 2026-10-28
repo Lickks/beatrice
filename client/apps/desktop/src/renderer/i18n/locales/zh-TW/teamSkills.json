@@ -16,7 +16,8 @@
     "updated": "更新時間",
     "select": "選擇 {{name}}",
     "selectAll": "全選",
-    "created": "建立時間"
+    "created": "建立時間",
+    "rowMenu": "{{name}} 的操作"
   },
   "origin": {
     "manual": "在 Beatrice 中創建",

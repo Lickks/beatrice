@@ -5,8 +5,10 @@
  * 工具条照 Multica skill-list-toolbar：按使用状态（已使用 / 未使用）、来源、数字员工、创建者、标签筛选，「显示」里排序和列开关，表头也能点着排。
  * 多选后底部浮条照 Multica skill-list-actions：「挂到数字员工」（选一名你能管的员工，把选中的都挂上，已全挂上的不能选）、
  * 「从来源更新」（逐个重新下载能更新的：GitHub / Skills.sh / ClawHub 来源且有权限，单个失败不影响其余）、「删除」（选中的都能管才可点，逐个删）。
+ * 每行右端悬停出「⋯」（右键同一份菜单，照 Multica SkillRowActions）：挂到数字员工 ▸ 员工、从来源更新（能更新才有）、删除（能管才有），
+ * 跟浮条是同一套逻辑，只是对象换成这一行。
  */
-import { BookOpenText, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { BookOpenText, MoreHorizontal, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -14,6 +16,10 @@ import { useNavigate } from 'react-router-dom';
 import { agentKindToVendor, VendorIcon } from '@/components/sidebar/VendorIcon';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent,
+  DropdownMenuSubTrigger, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -33,6 +39,7 @@ import {
   useSelection,
   type ListView,
 } from '../components/ListToolbar';
+import { useContextMenu } from '../components/contextMenu';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { matchesPinyin } from '../employees/activity';
@@ -179,9 +186,9 @@ export function SkillsPage() {
   const open = (id: string) => navigate(teamPath(spaceId, `skills/${encodeURIComponent(id)}`));
 
   /** Multica UpdateSkillsDialog：逐个刷新、单个失败不中断；全部成功才清空选择，方便重试 */
-  const updateFromSource = async () => {
-    const targets = picked.filter(updatable);
-    const skipped = picked.length - targets.length;
+  const updateFromSource = async (chosen: TeamSkill[] = picked) => {
+    const targets = chosen.filter(updatable);
+    const skipped = chosen.length - targets.length;
     const ok = await confirm({
       title: t('batch.updateTitle', { count: targets.length }),
       description: [t('batch.updateDesc'), skipped ? t('batch.updateSkipped', { count: skipped }) : ''].filter(Boolean).join(' '),
@@ -201,7 +208,7 @@ export function SkillsPage() {
     refresh();
     if (failed === 0) {
       toast.success(t('batch.updated', { count: targets.length }));
-      sel.clear();
+      if (chosen === picked) sel.clear();
     } else {
       toast.error(t('batch.partial', { count: targets.length - failed, failed }));
     }
@@ -209,11 +216,11 @@ export function SkillsPage() {
 
   /** Multica AddToAgentDialog：只列能管的员工；接口是「确保挂上」，只补缺的那些 */
   const attachable = staff.filter((e) => e.can_manage && !e.archived_at);
-  const attachTo = async (id: string) => {
+  const attachTo = async (id: string, chosen: TeamSkill[] = picked) => {
     const emp = attachable.find((e) => e.id === id);
     if (!emp) return;
     const has = new Set((emp.skills ?? []).map((s) => s.id));
-    const missing = picked.filter((s) => !has.has(s.id)).map((s) => s.id);
+    const missing = chosen.filter((s) => !has.has(s.id)).map((s) => s.id);
     try {
       await teamApi.post(`/team/v1/employees/${encodeURIComponent(id)}/skills/add`, { skill_ids: missing });
       toast.success(t('batch.attached', { name: emp.name }));
@@ -226,8 +233,8 @@ export function SkillsPage() {
 
   const allDeletable = picked.every((s) => s.can_manage);
   /** Multica DeleteSkillsDialog：逐个删，单个失败不影响其余 */
-  const removePicked = async () => {
-    const count = picked.length;
+  const removePicked = async (chosen: TeamSkill[] = picked) => {
+    const count = chosen.length;
     const ok = await confirm({
       title: t('batch.deleteTitle', { count }),
       description: t('batch.deleteDesc', { count }),
@@ -236,12 +243,50 @@ export function SkillsPage() {
     });
     if (!ok) return;
     let failed = 0;
-    for (const s of picked) await teamApi.del(`/team/v1/skills/${encodeURIComponent(s.id)}`).catch(() => failed++);
+    for (const s of chosen) await teamApi.del(`/team/v1/skills/${encodeURIComponent(s.id)}`).catch(() => failed++);
     if (failed) toast.error(t('batch.deletePartial', { count: count - failed, failed }));
     else toast.success(t('batch.deleted', { count }));
-    sel.clear();
+    if (chosen === picked) sel.clear();
     refresh();
   };
+
+  /** 行菜单（悬停的「⋯」和右键共用）：和浮条同一套逻辑，对象是这一行 */
+  const ctx = useContextMenu();
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const rowItems = (s: TeamSkill) => (
+    <>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger disabled={attachable.length === 0}>
+          <Plus size={14} />{t('detail.attachTo')}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="max-h-72 min-w-48 overflow-auto">
+          {attachable.map((e) => {
+            const has = (e.skills ?? []).some((x) => x.id === s.id);
+            return (
+              <DropdownMenuItem key={e.id} disabled={has} onSelect={() => void attachTo(e.id, [s])}>
+                <EmployeeAvatar avatar={e.avatar ?? ''} name={e.name} size={18} />
+                <span className="min-w-0 flex-1 truncate">{e.name}</span>
+                {has && <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{t('batch.attachedAll')}</span>}
+              </DropdownMenuItem>
+            );
+          })}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      {updatable(s) && (
+        <DropdownMenuItem onSelect={() => void updateFromSource([s])}>
+          <RefreshCw size={14} />{t('batch.update')}
+        </DropdownMenuItem>
+      )}
+      {s.can_manage && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void removePicked([s])}>
+            <Trash2 size={14} />{t('detail.delete')}
+          </DropdownMenuItem>
+        </>
+      )}
+    </>
+  );
 
   const empty = !loading && !error && (data ?? []).length === 0;
   const createButton = (size: 'sm' | 'md') => (
@@ -320,12 +365,17 @@ export function SkillsPage() {
                       {show('createdBy') && <th className={cn(th, 'hidden lg:table-cell')}>{t('table.createdBy')}</th>}
                       {show('updated') && sortTh('updated', cn(th, 'pr-4'))}
                       {show('created') && sortTh('created', cn(th, 'pr-4'))}
+                      <th className="w-10 px-1" aria-hidden />
                     </tr>
                   </thead>
                   <tbody>
                     {rows.map((s) => (
                       <tr key={s.id} tabIndex={0} onClick={() => open(s.id)}
-                        onKeyDown={(e) => e.key === 'Enter' && open(s.id)}
+                        onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && open(s.id)}
+                        onContextMenu={(e) => {
+                          setMenuId(s.id);
+                          ctx.onContextMenu(e);
+                        }}
                         className={cn('group cursor-pointer border-b border-[var(--border-default)] last:border-b-0 hover:bg-[var(--surface-hover)]',
                           sel.selected.has(s.id) && 'bg-[var(--surface-hover)]')}>
                         <td className="py-2 pl-4 pr-1" onClick={(e) => e.stopPropagation()}>
@@ -359,6 +409,17 @@ export function SkillsPage() {
                             {new Date(s.created_at).toLocaleDateString(i18n.language)}
                           </td>
                         )}
+                        <td className="px-1 py-2" onClick={(e) => e.stopPropagation()}>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <button type="button" aria-label={t('table.rowMenu', { name: s.name })}
+                                className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-[var(--surface-hover)] group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:bg-[var(--surface-hover)] data-[state=open]:opacity-100">
+                                <MoreHorizontal size={16} />
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="min-w-44">{rowItems(s)}</DropdownMenuContent>
+                          </DropdownMenu>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -368,6 +429,10 @@ export function SkillsPage() {
           </>
         )}
       </div>
+      {(() => {
+        const menuSkill = skills.find((s) => s.id === menuId);
+        return menuSkill && ctx.menu(rowItems(menuSkill));
+      })()}
       <ListBatchBar count={picked.length} onClear={sel.clear}>
         <OptionsPicker
           align="center"

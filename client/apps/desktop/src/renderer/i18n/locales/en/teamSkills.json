@@ -16,7 +16,8 @@
     "updated": "Updated",
     "select": "Select {{name}}",
     "selectAll": "Select all",
-    "created": "Created"
+    "created": "Created",
+    "rowMenu": "Actions for {{name}}"
   },
   "origin": {
     "manual": "Created in Beatrice",

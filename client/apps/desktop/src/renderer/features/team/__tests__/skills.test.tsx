@@ -159,6 +159,26 @@ describe('SkillsPage', () => {
     expect(api.del.mock.calls.map((c) => c[0]).sort()).toEqual(['/team/v1/skills/sk1', '/team/v1/skills/sk2']);
   });
 
+  it('row menu (hover ⋯ and right-click): attach to an employee and delete this row only, without opening it or touching the selection', async () => {
+    serveList([...LIST, { ...SKILL, id: 'sk3', name: 'theirs', can_manage: false, labels: [] }]);
+    api.del.mockResolvedValue({});
+    api.post.mockResolvedValue({});
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    await screen.findByText('theirs');
+    // 不能管的那行没有删除
+    const menus = screen.getAllByRole('button', { name: 'table.rowMenu' });
+    fireEvent.pointerDown(menus[2], { button: 0, ctrlKey: false });
+    expect(await screen.findByRole('menuitem', { name: /detail.attachTo/ })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: /detail.delete/ })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    // 能管的那行：删除只删这一行
+    fireEvent.pointerDown(screen.getAllByRole('button', { name: 'table.rowMenu' })[1], { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /detail.delete/ }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(1));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'batch.deleteTitle', confirmVariant: 'destructive' }));
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it('来源名是外链：点它在系统浏览器打开、不触发整行跳转；不合格的地址只显示文字', async () => {
     const openExternal = vi.fn();
     Object.assign(window, { electronAPI: { openExternal } });

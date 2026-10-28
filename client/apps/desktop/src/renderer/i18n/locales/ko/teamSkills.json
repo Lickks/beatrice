@@ -16,7 +16,8 @@
     "updated": "Updated",
     "select": "Select {{name}}",
     "selectAll": "Select all",
-    "created": "생성 시간"
+    "created": "생성 시간",
+    "rowMenu": "{{name}} 작업"
   },
   "origin": {
     "manual": "Created in Beatrice",
