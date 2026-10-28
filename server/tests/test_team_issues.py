@@ -251,6 +251,19 @@ def test_labels_and_properties_validation() -> None:
         == ["Severity", "Owner", "Tags"]
 
 
+def test_label_list_reports_usage_count() -> None:
+    e = Env()
+    used = e.req("POST", f"/spaces/{e.space}/labels", json={"name": "used", "color": "#00ff00"}).json()["result"]
+    e.req("POST", f"/spaces/{e.space}/labels", json={"name": "idle", "color": "#00ff00"})
+    for _ in range(2):
+        issue = e.create()
+        e.req("POST", f"/issues/{issue['id']}/labels", json={"label_id": used["id"]})
+    counts = lambda: {x["name"]: x["usage_count"] for x in e.req("GET", f"/spaces/{e.space}/labels").json()["result"]}
+    assert counts() == {"used": 2, "idle": 0}
+    e.req("DELETE", f"/issues/{issue['id']}/labels/{used['id']}")
+    assert counts() == {"used": 1, "idle": 0}
+
+
 def test_list_property_types_multi_text_and_multi_url() -> None:
     """multi_text / multi_url（照 Multica）：非空字符串数组，去重保序，最多 20 项，逐项按 text / url 校验；筛选命中任一项。"""
     e = Env()

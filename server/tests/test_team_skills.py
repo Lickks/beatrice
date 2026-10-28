@@ -473,6 +473,8 @@ def test_skill_labels_are_separate_from_issue_labels() -> None:
     assert e.req("POST", base, e.alice, {"label_id": skill_label["id"]}).status_code == 200  # owner 能管
     assert e.req("DELETE", f"{base}/{skill_label['id']}", e.h.add_user("dave")).status_code == 404
     assert [x["name"] for x in e.ok("GET", base, e.bob)] == ["infra"]
+    listed = e.ok("GET", f"/team/v1/spaces/{e.space}/labels?resource_type=skill", e.bob)
+    assert [x["usage_count"] for x in listed] == [1]  # 管理页的「使用数」：Skill 标签数的是 skill，不数任务
     assert e.ok("GET", f"/team/v1/spaces/{e.space}/skills", e.bob)[0]["labels"][0]["id"] == skill_label["id"]
     issue = e.ok("POST", f"/team/v1/spaces/{e.space}/issues", e.bob, {"title": "T"})
     assert e.req("PATCH", f"/team/v1/issues/{issue['id']}", e.bob,

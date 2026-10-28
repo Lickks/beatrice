@@ -159,9 +159,17 @@
     "deleted": "Label deleted",
     "deleteConfirmTitle": "Delete label \"{{name}}\"?",
     "deleteConfirmDesc": {
-      "issue": "It will be removed from every issue that uses it. This can't be undone.",
-      "skill": "It will be removed from every skill that uses it. This can't be undone."
-    }
+      "issue_other": "Delete it? It will be removed from {{count}} issues. This can't be undone.",
+      "skill_other": "Delete it? It will be removed from {{count}} skills. This can't be undone.",
+      "issue_one": "Delete it? It will be removed from {{count}} issue. This can't be undone.",
+      "skill_one": "Delete it? It will be removed from {{count}} skill. This can't be undone."
+    },
+    "colUsage": "Usage",
+    "colorCustom": "Custom color",
+    "usageIssue_other": "{{count}} issues",
+    "usageSkill_other": "{{count}} skills",
+    "usageIssue_one": "{{count}} issue",
+    "usageSkill_one": "{{count}} skill"
   },
   "properties": {
     "intro": "Custom fields for issues, such as severity or environment. They show up in the issue sidebar and in filters.",

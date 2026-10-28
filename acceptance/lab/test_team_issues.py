@@ -1,4 +1,4 @@
-"""Team · 任务与评论：W-14 ~ W-19、W-91、W-610（多行文本 / 多个链接属性）、W-700（筛选项任务数）。只经控制面 /team/v1 对外接口。"""
+"""Team · 任务与评论：W-14 ~ W-19、W-91、W-610、W-812（多行文本 / 多个链接属性）、W-700（筛选项任务数）。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 
@@ -251,3 +251,21 @@ def test_timeline_returns_everything_in_one_request(me: Node) -> None:
             texts = [x["content"] for x in got["entries"] if x["type"] == "comment"]
             assert texts == ["/note acc-root", *[f"/note acc-{i}" for i in range(60)], "/note acc-reply"], query
             assert got["truncated"] is None and "next_before" not in got
+
+
+@pytest.mark.case("W-812")
+def test_label_list_reports_usage_count(me: Node) -> None:
+    with new_space(me) as space:
+        sid = space["id"]
+        used = must(team("POST", f"/spaces/{sid}/labels", me, {"name": "acc-used", "color": "#00ff00"}))
+        must(team("POST", f"/spaces/{sid}/labels", me, {"name": "acc-idle", "color": "#00ff00"}))
+        first, second = new_issue(me, sid, label_ids=[used["id"]]), new_issue(me, sid, label_ids=[used["id"]])
+
+        def counts() -> dict[str, int]:
+            return {x["name"]: x["usage_count"] for x in must(team("GET", f"/spaces/{sid}/labels", me))}
+
+        assert counts() == {"acc-used": 2, "acc-idle": 0}
+        must(team("DELETE", f"/issues/{first['id']}/labels/{used['id']}", me))
+        assert counts() == {"acc-used": 1, "acc-idle": 0}
+        must(team("DELETE", f"/issues/{second['id']}", me))
+        assert counts() == {"acc-used": 0, "acc-idle": 0}

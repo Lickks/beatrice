@@ -159,9 +159,13 @@
     "deleted": "標籤已刪除",
     "deleteConfirmTitle": "刪除標籤「{{name}}」？",
     "deleteConfirmDesc": {
-      "issue": "會從所有用到它的任務上摘掉，無法復原。",
-      "skill": "會從所有用到它的 Skill 上摘掉，無法復原。"
-    }
+      "issue_other": "確認刪除？它將從 {{count}} 個任務上摘掉。此操作無法復原。",
+      "skill_other": "確認刪除？它將從 {{count}} 個 Skill 上摘掉。此操作無法復原。"
+    },
+    "colUsage": "使用數",
+    "colorCustom": "自訂顏色",
+    "usageIssue_other": "{{count}} 個任務",
+    "usageSkill_other": "{{count}} 個 Skill"
   },
   "properties": {
     "intro": "給任務加自訂欄位，例如嚴重程度、環境。任務詳情的屬性欄和篩選裡都能用。",

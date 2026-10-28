@@ -2010,10 +2010,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             raise _bad("resource_type must be issue or skill", "team_label_invalid")
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            rows = session.scalars(select(tm.TeamLabel).where(tm.TeamLabel.space_id == space_id,
-                                                              tm.TeamLabel.resource_type == resource_type)
-                                   .order_by(tm.TeamLabel.name))
-            return ok([label_view(r) for r in rows])
+            rows = list(session.scalars(select(tm.TeamLabel).where(tm.TeamLabel.space_id == space_id,
+                                                                    tm.TeamLabel.resource_type == resource_type)
+                                        .order_by(tm.TeamLabel.name)))
+            # usage_count：这个标签现在挂在几个任务 / Skill 上（照 Multica ListLabels），删除确认和管理页都读它
+            join = tm.TeamIssueLabel if resource_type == "issue" else tm.TeamSkillLabel
+            used = dict(session.execute(select(join.label_id, func.count()).where(join.label_id.in_([r.id for r in rows]))
+                                        .group_by(join.label_id)).all()) if rows else {}
+            return ok([{**label_view(r), "usage_count": int(used.get(r.id, 0))} for r in rows])
 
     @router.post("/v1/spaces/{space_id}/labels")
     def create_label_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),

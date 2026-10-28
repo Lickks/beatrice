@@ -159,9 +159,13 @@
     "deleted": "Label deleted",
     "deleteConfirmTitle": "Delete label \"{{name}}\"?",
     "deleteConfirmDesc": {
-      "issue": "It will be removed from every issue that uses it. This can't be undone.",
-      "skill": "It will be removed from every skill that uses it. This can't be undone."
-    }
+      "issue_other": "삭제할까요? 이슈 {{count}}개에서 제거됩니다. 되돌릴 수 없습니다.",
+      "skill_other": "삭제할까요? Skill {{count}}개에서 제거됩니다. 되돌릴 수 없습니다."
+    },
+    "colUsage": "사용 수",
+    "colorCustom": "사용자 지정 색상",
+    "usageIssue_other": "이슈 {{count}}개",
+    "usageSkill_other": "Skill {{count}}개"
   },
   "properties": {
     "intro": "Custom fields for issues, such as severity or environment. They show up in the issue sidebar and in filters.",

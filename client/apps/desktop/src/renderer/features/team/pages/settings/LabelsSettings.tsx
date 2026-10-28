@@ -1,6 +1,7 @@
 /**
  * 设置·标签（照 Multica labels-tab + label-manager）：「任务标签 / Skill 标签」两套目录分开管；
- * 搜索、新建，表格每行色点 + 名称、说明、更新时间，行尾「…」编辑（名称、说明、颜色）/ 删除（确认后从所有任务或 Skill 上摘掉）。
+ * 搜索、新建，表格每行色点 + 名称、说明、使用数、更新时间，行尾「…」编辑（名称、说明、颜色，色板之外有取色器）/
+ * 删除（确认框写明会从几个任务或 Skill 上摘掉）。
  * 任何成员都能管（照 Multica，服务端同样只要求是成员）。
  */
 import * as Dialog from '@radix-ui/react-dialog';
@@ -40,6 +41,8 @@ interface Label {
   color: string;
   description: string;
   updated_at: string;
+  /** 现在挂在几个任务 / Skill 上（服务端数的） */
+  usage_count?: number;
 }
 
 interface Draft {
@@ -119,6 +122,14 @@ function LabelDialog({
                     {draft.color === c && <Check size={14} className="text-white" strokeWidth={2.5} />}
                   </button>
                 ))}
+                {/* 色板之外的颜色：原生取色器（照 Multica color-picker 的自定义色），值恒为 #rrggbb */}
+                <input
+                  type="color"
+                  aria-label={t('labels.colorCustom')}
+                  value={/^#[0-9a-f]{6}$/i.test(draft.color) ? draft.color : '#000000'}
+                  onChange={(e) => setDraft({ ...draft, color: e.target.value })}
+                  className="size-7 cursor-pointer rounded-full border border-[var(--border-default)] bg-transparent p-0"
+                />
               </div>
             </fieldset>
             <div className="mt-1 flex justify-end gap-2">
@@ -187,7 +198,7 @@ export function LabelsSettings() {
   const remove = async (label: Label) => {
     const ok = await confirm({
       title: t('labels.deleteConfirmTitle', { name: label.name }),
-      description: t(`labels.deleteConfirmDesc.${scope}`),
+      description: t(`labels.deleteConfirmDesc.${scope}`, { count: label.usage_count ?? 0 }),
       confirmText: t('labels.delete'),
       confirmVariant: 'destructive',
     });
@@ -243,6 +254,7 @@ export function LabelsSettings() {
               <tr className="border-b border-[var(--settings-theme-card-border)] text-left text-12 text-[var(--text-secondary)]">
                 <th className="w-[34%] px-4 py-2 font-medium">{t('labels.colName')}</th>
                 <th className="px-3 py-2 font-medium">{t('labels.colDescription')}</th>
+                <th className="w-24 px-3 py-2 font-medium">{t('labels.colUsage')}</th>
                 <th className="w-28 px-3 py-2 font-medium">{t('labels.colUpdated')}</th>
                 <th className="w-12" />
               </tr>
@@ -258,6 +270,9 @@ export function LabelsSettings() {
                   </td>
                   <td className="px-3 py-2.5 text-13 text-[var(--text-secondary)]">
                     <span className="block truncate" title={l.description || undefined}>{l.description || '—'}</span>
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5 text-12 text-[var(--text-secondary)]">
+                    {t(scope === 'issue' ? 'labels.usageIssue' : 'labels.usageSkill', { count: l.usage_count ?? 0 })}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5 text-12 text-[var(--text-tertiary)]">
                     {l.updated_at ? new Date(l.updated_at).toLocaleDateString(i18n.language) : ''}

@@ -159,9 +159,13 @@
     "deleted": "标签已删除",
     "deleteConfirmTitle": "删除标签「{{name}}」？",
     "deleteConfirmDesc": {
-      "issue": "会从所有用到它的任务上摘掉，无法恢复。",
-      "skill": "会从所有用到它的 Skill 上摘掉，无法恢复。"
-    }
+      "issue_other": "确认删除？它将从 {{count}} 个任务上摘掉。此操作无法撤销。",
+      "skill_other": "确认删除？它将从 {{count}} 个 Skill 上摘掉。此操作无法撤销。"
+    },
+    "colUsage": "使用数",
+    "colorCustom": "自定义颜色",
+    "usageIssue_other": "{{count}} 个任务",
+    "usageSkill_other": "{{count}} 个 Skill"
   },
   "properties": {
     "intro": "给任务加自定义字段，例如严重程度、环境。任务详情的属性栏和筛选里都能用。",

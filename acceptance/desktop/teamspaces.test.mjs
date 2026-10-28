@@ -1,5 +1,5 @@
 // Team · 团队空间与成员：D-204 新建团队空间后切进去；D-205 设置·成员；D-206 设置·通用改名称和任务前缀；
-// D-289 中文名称自动转拼音生成 URL、转不了的字符提示手动确认；D-369 设置·标签；D-370 设置·属性；D-464 设置·属性删除；D-371 设置导航分组（个人在最上、组头带头像名字）、900 宽仍竖排；
+// D-289 中文名称自动转拼音生成 URL、转不了的字符提示手动确认；D-369 设置·标签；D-1545 标签使用数、删除确认写影响数量、取色器；D-370 设置·属性；D-464 设置·属性删除；D-371 设置导航分组（个人在最上、组头带头像名字）、900 宽仍竖排；
 // D-379 通用页圆形图标与未保存提示；D-380 窄于 768 时导航是分组下拉；D-389 900 宽直接打开后面的分区时它在竖排导航里露出并高亮。
 // 临时号、任务经控制面对外接口准备，团队空间收尾经接口删掉。
 import assert from 'node:assert/strict';
@@ -231,6 +231,35 @@ test(acc.case('D-369', '设置·标签：新建、改名、删除任务标签；
 
   await press(page.getByRole('tab', { name: /^Skill 标签/ }));
   await seen(page.getByText('还没有 Skill 标签', { exact: true }), 'Skill 标签下没有显示空状态');
+});
+
+test(acc.case('D-1545', '设置·标签：表里写每个标签的使用数；删除确认写明会从几个任务上摘掉；颜色除了色板还能用取色器'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const name = accName('used');
+  const label = await api('POST', `/team/v1/spaces/${space.id}/labels`, { token: me.token, body: { name, color: '#3b82f6' } });
+  for (const n of ['a', 'b']) {
+    await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: accName(`issue${n}`), label_ids: [label.id] } });
+  }
+  await openSettings(space, 'labels');
+
+  const row = page.getByRole('row').filter({ hasText: name });
+  await row.getByText('2 个任务', { exact: true }).waitFor();
+
+  await press(row.getByRole('button', { name: `${name} 的操作`, exact: true }));
+  await press(page.getByRole('menuitem', { name: '删除', exact: true }));
+  const confirm = page.getByRole('alertdialog');
+  await confirm.getByText('它将从 2 个任务上摘掉', { exact: false }).waitFor();
+  await press(confirm.getByRole('button', { name: '取消', exact: true }));
+  await confirm.waitFor({ state: 'detached' });
+  assert.equal((await api('GET', `/team/v1/spaces/${space.id}/labels`, { token: me.token })).length, 1, '取消后标签被删了');
+
+  await press(page.getByRole('button', { name: '新建标签', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '新建标签' });
+  await dialog.getByLabel('名称', { exact: true }).fill(accName('picked'));
+  await dialog.getByLabel('自定义颜色', { exact: true }).fill('#123abc');
+  await press(dialog.getByRole('button', { name: '创建', exact: true }));
+  await until(async () => (await api('GET', `/team/v1/spaces/${space.id}/labels`, { token: me.token })).some((l) => l.color === '#123abc'), '取色器选的颜色没有存到服务端');
 });
 
 test(acc.case('D-370', '设置·属性：新建单选属性，归档后默认不显示、打开「显示已归档」能看到'), async () => {
