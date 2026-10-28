@@ -8,12 +8,12 @@
 // publish 侧脚本读 build-info.json 接手。
 //
 // 目标平台跟随宿主:Windows 上打 win32-x64(正式发版);Linux 上打 linux-x64
-// (1.4.0 一次性打包,产出 tar.gz + deb,无热更新)。不支持交叉打包。
+// (产出 tar.gz + deb,无热更新)。不支持交叉打包。
 //
 // 用法:
 //   node scripts/package-desktop.mjs [options]
 //
-//   --platform win32                唯一合法值(缺省即 win32)
+//   --platform win32|linux         只能等于宿主平台(缺省即宿主)
 //   --arch     x64                  唯一合法值(缺省即 x64)
 //   --region   cn|global|dev        版本无关包默认 global；传 --version 时必填，
 //                                   决定应用身份、端点清单与发布目标
@@ -497,7 +497,7 @@ async function main() {
 
   if (process.platform !== TARGET_PLATFORM) {
     console.error(
-      `ERROR: 桌面端只在 Windows 上打包(当前 ${process.platform});macOS / Linux 打包链路已移除。`,
+      `ERROR: 桌面端只在 Windows / Linux 上打包(当前 ${process.platform})。`,
     );
     process.exit(1);
   }

@@ -13,7 +13,7 @@
  *  manifest 拉去自更。 */
 export const VERSIONLESS_VERSION = '0.0.0';
 
-/** 打包目标跟随宿主:Windows 上 win32-x64,Linux 上 linux-x64(1.4.0 一次性打包)。 */
+/** 打包目标跟随宿主:Windows 上 win32-x64,Linux 上 linux-x64。 */
 export const TARGET_PLATFORM = process.platform === 'linux' ? 'linux' : 'win32';
 export const TARGET_ARCH = 'x64';
 export const TARGET_PLATFORM_KEY = `${TARGET_PLATFORM}-${TARGET_ARCH}`;
@@ -59,7 +59,7 @@ export function parsePackageArgs(argv) {
         const value = takeValue(a, i);
         i++;
         if (value !== TARGET_PLATFORM) {
-          throw new Error(`桌面端只支持 ${TARGET_PLATFORM}(收到 ${value});macOS / Linux 打包链路已移除`);
+          throw new Error(`桌面端只支持 ${TARGET_PLATFORM}(收到 ${value});不支持交叉打包`);
         }
         break;
       }

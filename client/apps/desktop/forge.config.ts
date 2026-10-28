@@ -33,7 +33,7 @@ import {
 const _require = createRequire(__filename);
 
 // ── 目标平台:Windows x64 / Linux x64 ────────────────────────────────────────
-// 正式发版只发 Windows x64;Linux x64 是 1.4.0 的一次性打包(task/linux-1.4.0 分支)。
+// 正式发版发 Windows x64;Linux x64 按需手动打包(tar.gz + deb,无热更新)。
 // 目标平台跟随宿主:Windows 上打 win32-x64,Linux 上打 linux-x64,不交叉打包。
 const targetPlatform = process.platform === 'linux' ? 'linux' : 'win32';
 const isLinuxTarget = targetPlatform === 'linux';
@@ -404,7 +404,7 @@ async function rebuildNativeDepsInPackage(
   console.log(
     `[forge:afterCopy] rebuilding native modules (better-sqlite3, node-pty) for Electron ${electronVersion} (${arch})...`,
   );
-  // Linux 打包机没有 C/C++ 工具链,改用随分支入库的预编译件:
+  // Linux 打包机没有 C/C++ 工具链,改用入库的预编译件:
   //   - better_sqlite3.node:官方 better-sqlite3-v12.11.1-electron-v146-linux-x64
   //   - pty.node:N-API 模块(与 Electron ABI 无关),Debian 12 容器里编译
   // 两者 glibc 要求均 <= 2.34。换 Electron 大版本或这两个包的版本要重新取。
