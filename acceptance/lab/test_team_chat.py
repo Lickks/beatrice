@@ -1,4 +1,4 @@
-"""Team · 对话：W-58 ~ W-60、W-401、W-402、W-601、W-720、W-731。只经控制面 /team/v1 对外接口；W-60、W-401 等数字员工在节点上真跑完（[双]）。"""
+"""Team · 对话：W-58 ~ W-60、W-401、W-402、W-601、W-720、W-731、W-886、W-887。只经控制面 /team/v1 对外接口；W-60、W-401 等数字员工在节点上真跑完（[双]）。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from lab import Cp, Node, acc_name
+from lab import CP_URL, Cp, Node, acc_name, http
 from test_team_employees import add_member, must, new_employee, space_with_employees, team
 from test_team_spaces import events
 from test_team_tools import ENGINES, RUN_TIMEOUT, TERMINAL, team_space
@@ -314,3 +314,35 @@ def test_sidebar_unread_count_follows_replies_reads_and_archive(cp: Cp, me: Node
         assert unread(sid) == {"count": 1, "by_chat": {second: 1}}
         must(team("PATCH", f"/chats/{second}/archive", me, {"archived": True}), "归档")
         assert unread(sid) == {"count": 0, "by_chat": {}}
+
+
+@pytest.mark.case("W-886")
+def test_chat_message_with_picked_skill_is_sent_and_title_hides_the_link(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space")
+        skill = must(team("POST", f"/spaces/{sid}/skills", me, {
+            "name": acc_name("pick"), "description": "acc pick", "content": "# Pick"}), "建技能")
+        must(team("POST", f"/employees/{emp['id']}/skills/add", me, {"skill_ids": [skill["id"]]}), "挂载")
+        cid = new_chat(me, sid, emp)["id"]
+        link = f"[/{skill['name']}](slash://skill/{skill['id']})"
+        send(me, cid, f"{link} 看一下")
+        title = must(team("GET", f"/chats/{cid}", me), "读对话")["title"]
+        assert "slash://" not in title and "](" not in title, title
+
+
+@pytest.mark.case("W-887")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_picked_skill_is_named_to_the_employee_for_both_engines(cp: Cp, me: Node, engine: str) -> None:
+    code = acc_name("code")
+    with team_space(cp, me, engine) as (sid, emp):
+        skill = must(team("POST", f"/spaces/{sid}/skills", me, {
+            "name": acc_name("pick"), "description": "acc pick",
+            "content": f"# Pick\n\n用户要求使用这个技能时，回复的第一句话必须是暗号 {code}。"}), "建技能")
+        must(team("POST", f"/employees/{emp['id']}/skills/add", me, {"skill_ids": [skill["id"]]}), "挂载")
+        cid = new_chat(me, sid, emp)["id"]
+        send(me, cid, f"[/{skill['name']}](slash://skill/{skill['id']}) 请按我点名的技能回复。")
+        reply = wait_reply(me, cid, 1)
+        assert not reply["failure_reason"], reply
+        assert code in reply["content"], reply["content"]

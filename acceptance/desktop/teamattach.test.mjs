@@ -306,5 +306,5 @@ test(acc.case('D-665', '对话输入框粘贴超过 4000 字：变成 pasted-tex
   await dispatchFiles(input, 'paste', [], 'x'.repeat(4001));
   const chip = page.locator('[data-chat-composer]').getByRole('button', { name: '移除 pasted-text.txt', exact: true });
   await chip.waitFor();
-  assert.equal(await input.inputValue(), '', '长文本还留在了输入框里');
+  assert.equal(await input.textContent(), '', '长文本还留在了输入框里');
 });

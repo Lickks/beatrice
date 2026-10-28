@@ -154,7 +154,7 @@ test(acc.case('D-230', '对话：新建选员工、开场建议只填输入框�
   const starters = ['你能帮我做什么？', '建议第一个任务', '推荐一个操作'];
   for (const label of starters) await page.getByRole('button', { name: label, exact: true }).waitFor();
   await press(page.getByRole('button', { name: starters[0], exact: true }));
-  assert.equal(await input().inputValue(), '你最擅长帮我做什么？请简要介绍。', '开场建议没有填进输入框');
+  assert.equal(await input().textContent(), '你最擅长帮我做什么？请简要介绍。', '开场建议没有填进输入框');
   assert.deepEqual(await chatsOf(space), [], '点开场建议不该建出对话');
 
   await sendText('acc-你好');
@@ -203,7 +203,7 @@ test(acc.case('D-231', '对话：运行状态条（跑着时没有「查看详�
   const queue = page.locator('[aria-label="排队中的消息"]');
   await queue.getByText('acc 第二条').waitFor();
   await press(queue.getByRole('button', { name: '编辑（放回输入框）', exact: true }));
-  await until(async () => (await input().inputValue()) === 'acc 第二条', '排队消息没有回到输入框');
+  await until(async () => (await input().textContent()) === 'acc 第二条', '排队消息没有回到输入框');
   await queue.waitFor({ state: 'detached' });
 
   await input().fill('');
@@ -383,7 +383,7 @@ test(acc.case('D-366', '对话：发送后输入框立刻清空、先出自己�
   const text = 'acc 依次运行 sleep 3、date、sleep 3、whoami，每个命令单独调用一次工具，最后只回复 acc-live-done';
   await input().fill(text);
   await press(page.getByRole('button', { name: '发送', exact: true }));
-  assert.equal(await input().inputValue(), '', '按下发送后输入框没有立刻清空');
+  assert.equal(await input().textContent(), '', '按下发送后输入框没有立刻清空');
   await page.locator('[data-role="user"]').getByText(text).waitFor({ timeout: 2_000 });
 
   const status = page.getByRole('status', { name: '运行状态' });
@@ -462,7 +462,7 @@ test(acc.case('D-374', '对话：新对话用员工 pill 换员工、草稿留�
   await press(page.getByRole('listbox', { name: '切换数字员工' }).getByRole('option', { name: new RegExp(b.name) }));
   await until(async () => (await pill.locator('[data-chat-identity]').textContent()).startsWith(b.name), 'pill 没有换成 B');
   assert.equal(await input().getAttribute('placeholder'), `给 ${b.name} 发消息…`);
-  assert.equal(await input().inputValue(), 'acc-保留', '换员工后输入框里的字没了');
+  assert.equal(await input().textContent(), 'acc-保留', '换员工后输入框里的字没了');
 
   await press(page.getByRole('button', { name: '发送', exact: true }));
   const status = page.getByRole('status', { name: '运行状态' });
@@ -645,11 +645,11 @@ test(acc.case('D-752', '对话：回复完空输入框里出预测的下一句�
   assert.ok(predicted, '输入框里的预测灰字是空的');
   assert.equal(await reply.locator('[data-chat-quick-actions]').count(), 0, '回复下面还有「后续提问」胶囊');
 
-  const box = page.locator('[data-chat-composer] textarea');
+  const box = page.getByRole('textbox', { name: '消息', exact: true });
   const before = (await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`)).messages.length;
   await box.focus();
   await page.keyboard.press('Tab');
-  assert.equal(await box.inputValue(), predicted, '按 Tab 没有把预测填进输入框');
+  assert.equal(await box.textContent(), predicted, '按 Tab 没有把预测填进输入框');
   assert.equal(await ghost.count(), 0, '填入后灰字还在');
   await new Promise((r) => setTimeout(r, 1500));
   const after = (await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`)).messages.length;
@@ -692,7 +692,7 @@ test(acc.case('D-1021', '对话：排队中的消息在别处被取消，输入�
   const second = await sendQueued('acc 迟到的草稿一');
   await page.locator('[aria-label="排队中的消息"]').getByText('acc 迟到的草稿一').waitFor();
   await api('POST', `/team/v1/runs/${second.run_id}/cancel`);
-  await until(async () => (await input().inputValue()).includes('acc 迟到的草稿一'), '别处取消后，输入框没有收回那句话');
+  await until(async () => (await input().textContent()).includes('acc 迟到的草稿一'), '别处取消后，输入框没有收回那句话');
   await until(async () => (await api('GET', `/team/v1/chats/${chat.id}/draft-restores`)).restores.length === 0, '放进输入框后服务端的待恢复记录没有消费掉');
 
   // 切走：窗口不在这段对话期间被取消 → 回来时收回
@@ -702,7 +702,7 @@ test(acc.case('D-1021', '对话：排队中的消息在别处被取消，输入�
   await api('POST', `/team/v1/runs/${third.run_id}/cancel`);
   await go(page, `#/team/${space.id}/chat?session=${chat.id}`);
   await page.locator(`[data-chat-id="${chat.id}"]`).waitFor();
-  await until(async () => (await input().inputValue()).includes('acc 迟到的草稿二'), '切走期间被取消的那句话，回来后输入框里没有');
+  await until(async () => (await input().textContent()).includes('acc 迟到的草稿二'), '切走期间被取消的那句话，回来后输入框里没有');
   await until(async () => (await api('GET', `/team/v1/chats/${chat.id}/draft-restores`)).restores.length === 0, '回来后待恢复记录没有消费掉');
 });
 
@@ -736,17 +736,17 @@ test(acc.case('D-1321', '对话：每个对话各存一份输入框草稿，切�
 
   await input().fill('acc-草稿甲');
   await open(b);
-  assert.equal(await input().inputValue(), '', '乙的输入框带着甲的草稿');
+  assert.equal(await input().textContent(), '', '乙的输入框带着甲的草稿');
   await input().fill('acc-草稿乙');
   await open(a);
-  await until(async () => (await input().inputValue()) === 'acc-草稿甲', '切回甲后草稿没了');
+  await until(async () => (await input().textContent()) === 'acc-草稿甲', '切回甲后草稿没了');
 
   await go(page, `#/team/${space.id}/employees`);
   await go(page, `#/team/${space.id}/chat?session=${a.id}`);
   await rowOf(a).waitFor();
-  await until(async () => (await input().inputValue()) === 'acc-草稿甲', '离开对话页再回来后甲的草稿没了');
+  await until(async () => (await input().textContent()) === 'acc-草稿甲', '离开对话页再回来后甲的草稿没了');
   await open(b);
-  await until(async () => (await input().inputValue()) === 'acc-草稿乙', '乙的草稿没了');
+  await until(async () => (await input().textContent()) === 'acc-草稿乙', '乙的草稿没了');
 });
 
 test(acc.case('D-1322', '对话：头部第二行「员工名 · 简介」，点标题就地改名'), async () => {
@@ -935,12 +935,12 @@ test(acc.case('D-1523', '点开场建议：输入框填上内容并聚焦，光�
   const { space, emp } = await spaceWithEmployee();
   await startChat(space, emp);
   await press(page.getByRole('button', { name: '你能帮我做什么？', exact: true }));
-  await until(async () => (await input().inputValue()) === '你最擅长帮我做什么？请简要介绍。', '开场建议没有填进输入框');
+  await until(async () => (await input().textContent()) === '你最擅长帮我做什么？请简要介绍。', '开场建议没有填进输入框');
   const state = await input().evaluate((el) => ({ focused: document.activeElement === el, end: el.selectionStart === el.value.length && el.selectionEnd === el.value.length }));
   assert.ok(state.focused, '点开场建议后输入框没有聚焦');
   assert.ok(state.end, '光标不在文字末尾');
   await page.keyboard.type('acc-接着写');
-  assert.equal(await input().inputValue(), '你最擅长帮我做什么？请简要介绍。acc-接着写', '打字没有接在建议后面');
+  assert.equal(await input().textContent(), '你最擅长帮我做什么？请简要介绍。acc-接着写', '打字没有接在建议后面');
 });
 
 test(acc.case('D-1524', '删除对话：行内就地确认，取消不删，确认才删'), async () => {
