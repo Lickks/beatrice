@@ -19,4 +19,14 @@ describe('TeamMarkdown (real MarkdownRenderer)', () => {
     expect(screen.getByText('[@Eve](mention://employee/e1)')).toBeTruthy();
     expect(document.querySelector('hr')).toBeTruthy();
   });
+
+  it('shows a single newline as a line break (old plain-text multi-line messages keep their lines); code is untouched', () => {
+    const { container } = render(<TeamMarkdown content={'第一行\n第二行\n\n```\na\nb\n```\n\n`x`'} />);
+    const p = container.querySelector('p') as HTMLElement;
+    expect(p.querySelectorAll('br')).toHaveLength(1);
+    expect(p.textContent?.replace(/\s/g, '')).toBe('第一行第二行');
+    const code = container.querySelector('pre');
+    expect(code?.querySelector('br')).toBeNull();
+    expect(code?.textContent).toContain('a\nb');
+  });
 });

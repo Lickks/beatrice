@@ -10,6 +10,7 @@ import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { fenceTitle, HtmlBlock } from '../comments/HtmlBlock';
 import { MentionChip } from '../comments/MentionChip';
 import { useLinkHoverCard } from '../comments/MentionHoverCard';
+import remarkBreaks from '../comments/remarkBreaks';
 import remarkHighlight from '../comments/remarkHighlight';
 import { AttachmentImage, attachmentRef, previewFile } from '../comments/attachmentImage';
 import { AttachmentPreviewLayer } from './attachments';
@@ -107,7 +108,8 @@ function renderTeamCodeBlock(language: string, code: string, meta: string | null
   return language.toLowerCase() === 'html' ? <HtmlBlock html={code} title={fenceTitle(meta)} /> : null;
 }
 
-const TEAM_REMARK_PLUGINS = [remarkHighlight];
+// 高亮靠 text 节点的源码位置，要排在拆换行的前面
+const TEAM_REMARK_PLUGINS = [remarkHighlight, remarkBreaks];
 
 /**
  * 团队空间里的 Markdown（描述、评论、对话）：复用聊天的 MarkdownRenderer，不开本地路径特权；```html 就地渲染（Solo 不开）；
