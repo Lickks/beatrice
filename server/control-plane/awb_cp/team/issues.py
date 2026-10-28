@@ -10,7 +10,7 @@
 - ``GET    /team/v1/spaces/{id}/issues/facets``  筛选菜单每项的任务数（筛选参数同列表，可带 ``scope``），见 :func:`facet_counts`
 - ``POST   /team/v1/spaces/{id}/issues``         新建 → issue 视图 + ``trigger_outcomes``
 - ``POST   /team/v1/spaces/{id}/issues/quick-create`` 用数字员工创建 ``{prompt, employee_id | squad_id, priority?,
-  due_date?, project_id?, parent_issue_id?, attachment_ids?}`` → 202 ``{run_id}``（见 :func:`quick_create`）
+  due_date?, project_id?, parent_issue_id?, attachment_ids?, inline_attachment_ids?}`` → 202 ``{run_id}``（见 :func:`quick_create`）
 - ``POST   /team/v1/spaces/{id}/issues/batch``   批量改 ``{issue_ids, fields, suppress_run}`` → ``{updated}``
 - ``POST   /team/v1/spaces/{id}/issues/batch-delete`` ``{issue_ids}`` → ``{deleted}``
 - ``GET    /team/v1/issues/{id}``                详情（多 ``attachments``、``reactions``，从评论创建的子任务多 ``source_context``）
@@ -918,17 +918,22 @@ def quick_create(session: Session, ctx: TeamContext, space_id: str, user_id: str
         parent = session.get(tm.TeamIssue, parent_id)
         if parent is None or parent.space_id != space_id:
             raise _bad("parent issue not found in this team space")
-    attachment_ids = body.get("attachment_ids") or []
-    if not isinstance(attachment_ids, list):
-        raise _bad("attachment_ids must be an array of blob ids")
-    for blob_id in attachment_ids:
-        blob = session.get(tm.TeamBlob, str(blob_id))
-        if blob is None or blob.space_id != space_id:
-            raise _bad(f"attachment {blob_id} not found in this team space", "team_attachment_not_found")
+    # attachment_ids：回形针 / 拖进来的；inline_attachment_ids：粘贴进正文的（正文里写着 ``attachment://<id>``），建出的任务上标「从正文嵌入」
+    picked: dict[str, list[str]] = {}
+    for key in ("attachment_ids", "inline_attachment_ids"):
+        ids = body.get(key) or []
+        if not isinstance(ids, list):
+            raise _bad(f"{key} must be an array of blob ids")
+        for blob_id in ids:
+            blob = session.get(tm.TeamBlob, str(blob_id))
+            if blob is None or blob.space_id != space_id:
+                raise _bad(f"attachment {blob_id} not found in this team space", "team_attachment_not_found")
+        picked[key] = [str(b) for b in ids]
     context = {k: v for k, v in {
         "quick_create_prompt": prompt, "requester_id": user_id, "priority": priority or None, "due_date": due_date,
         "project_id": project_id, "parent_issue_id": parent_id,
-        "attachment_ids": [str(b) for b in attachment_ids] or None, **(extra_context or {})}.items() if v}
+        "attachment_ids": picked["attachment_ids"] or None,
+        "inline_attachment_ids": picked["inline_attachment_ids"] or None, **(extra_context or {})}.items() if v}
     result = runs.enqueue(session, employee_id=employee.user_id, kind="quick_create", trigger_source="quick_create",
                           context={**context, "trigger_summary": prompt[:200]}, originator_user_id=user_id,
                           is_leader=squad is not None, squad_id=squad.id if squad else None)

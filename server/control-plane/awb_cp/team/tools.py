@@ -443,7 +443,15 @@ def issue_create(session: Session, ctx: TeamContext, ident: RunIdentity, args: d
         if made is not None:
             raise _bad(f"this quick-create run already created issue {made.id}; do not create another")
         fields["origin_type"], fields["origin_id"] = "quick_create", run.id
-        picked = (run.context_json or {}).get("attachment_ids") or []
+        ctx_json = run.context_json or {}
+        picked = ctx_json.get("attachment_ids") or []
+        # 粘贴进输入框的图：数字员工写的描述里还留着引用的才标「从正文嵌入」，被它删掉的按普通附件挂，不丢
+        inline = ctx_json.get("inline_attachment_ids") or []
+        desc = str(fields.get("description") or "")
+        kept = [b for b in inline if f"attachment://{b}" in desc]
+        picked = [*picked, *(b for b in inline if b not in kept)]
+        if kept:
+            fields["inline_attachment_ids"] = kept
         if picked:
             fields["attachment_ids"] = list(dict.fromkeys([*picked, *(fields.get("attachment_ids") or [])]))
     issue = _svc(ctx, "issues", "create_issue")(

@@ -1037,6 +1037,12 @@ def _quick_create_prompt(f: _Facts) -> str:
         "- **status**: omit (defaults to `todo`).\n"
         "- **attachment**: takes LOCAL file paths, never URLs. Image URLs in the user input are already markdown — keep "
         "them inline. Files you produced: see `## Output`.\n\n"
+        "- **pasted images and files**: the user input may contain `![name](attachment://<id>)` (image) or "
+        "`[name](attachment://<id>)` (file) lines. The platform binds those files to the new issue itself; keep each such "
+        "line verbatim in the description where it belongs (do not pass it as `attachment`), and call "
+        f"{call('attachment_download', attachment_id='<id>')} if you need to look at the file. "
+        "An `@` mention arrives as `[@Name](mention://member|employee|squad|project|issue/<id>)` — the id in the link is "
+        "exact, so when it is the assignee directive use that id as `assignee_id` instead of matching by name.\n\n"
     )
     return out
 

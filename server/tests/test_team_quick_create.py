@@ -99,6 +99,13 @@ def test_finished_without_issue_writes_failed_with_reason() -> None:
     assert len(items) == 1 and items[0]["issue_id"] is None
     assert items[0]["body"] == "Error: title is required" and items[0]["title"] == "建个任务"
     assert items[0]["details"]["original_prompt"] == "建个任务" and items[0]["severity"] == "action_required"
+    # 输入框里的 @ 提及 / 粘贴的图在标题里只留名字，原话原样保留
+    raw = "让 [@Eve](mention://employee/e1) 看 ![a.png](attachment://tb_1)"
+    run2 = e.quick({"employee_id": e.emp, "prompt": raw}).json()["result"]["run_id"]
+    e.claim()
+    e.node(f"runs/{run2}/complete", {"output": "Error: no"})
+    failed = [i for i in e.inbox() if i["type"] == "quick_create_failed" and i["details"]["run_id"] == run2][0]
+    assert failed["title"] == "让 @Eve 看 a.png" and failed["details"]["original_prompt"] == raw
 
 
 def test_run_failure_notifies_only_after_retries() -> None:
@@ -176,3 +183,29 @@ def test_unavailable_employee_returns_422() -> None:
     runs.node_seen[e.h.default_node["id"]] = -1e9  # 节点很久没来长轮询
     r = e.quick({"employee_id": e.emp, "prompt": "x"})
     assert (r.status_code, r.json()["data"]["reason_code"]) == (422, "runtime_offline")
+
+
+def test_pasted_images_become_embedded_attachments_of_the_created_issue() -> None:
+    """输入框里粘贴的图（inline_attachment_ids）：描述里还留着引用的建出来标「从正文嵌入」，被数字员工删掉引用的退回普通附件。"""
+    e = Env()
+    blobs = []
+    with e.h.ctx.session() as s:
+        for i, name in enumerate(("keep.png", "dropped.png", "clip.txt")):
+            blobs.append(f"tb_acc{i}")
+            s.add(tm.TeamBlob(id=blobs[-1], space_id=e.space, filename=name, content_type="image/png" if i < 2 else "text/plain",
+                              size_bytes=1, sha256="", created_by_type="member", created_by_id=e.alice["id"], created_at=iso()))
+    keep, dropped, clip = blobs
+    r = e.quick({"employee_id": e.emp, "prompt": f"看这张图 ![keep.png](attachment://{keep})",
+                 "inline_attachment_ids": [keep, dropped], "attachment_ids": [clip]})
+    assert r.status_code == 202, r.text
+    payload = e.claim()
+    assert "pasted images and files" in payload["prompt"]
+    made = e.tool(payload["run_token"], "issue_create", {
+        "title": "看图", "description": f"看这张图\n\n![keep.png](attachment://{keep})"})
+    assert made.status_code == 200, made.text
+    issue_id = made.json()["result"]["id"]
+    with e.h.ctx.session() as s:
+        rows = {a.blob_id: a.embedded for a in s.query(tm.TeamAttachment).filter_by(issue_id=issue_id)}
+    assert rows == {keep: True, dropped: False, clip: False}
+    bad = e.quick({"employee_id": e.emp, "prompt": "x", "inline_attachment_ids": ["nope"]})
+    assert (bad.status_code, bad.json()["code"]) == (400, "team_attachment_not_found")

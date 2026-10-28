@@ -25,6 +25,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import sys
 from typing import Any
 
@@ -507,6 +508,10 @@ def on_reaction_added(session: Session, reaction: tm.TeamReaction, target: Any, 
 QUICK_CREATE_DETAIL_MAX = 2000
 
 
+#: 输入框里的 @ 提及和粘贴的图 / 文件在 prompt 里是 ``[@名字](mention://…)``、``![名](attachment://…)``，标题只留名字
+_MD_REF = re.compile(r"!?\[([^\]]*)\]\((?:mention|attachment)://[^)]*\)")
+
+
 def _quick_create_outcome(session: Session, run: tm.TeamRun) -> None:
     """快速创建运行的最终结局写给发起人（Multica notifyQuickCreateCompleted / Failed）：
     数字员工建出了任务（``origin_type=quick_create, origin_id=运行 id``）→ ``quick_create_done`` 指向它；
@@ -534,7 +539,7 @@ def _quick_create_outcome(session: Session, run: tm.TeamRun) -> None:
     reason = reason or "数字员工没有建出任务。"
     details["error"] = reason
     notify(session, space_id=run.space_id, recipient_id=requester, type="quick_create_failed",
-           title=prompt.splitlines()[0][:200] if prompt else "用数字员工创建", body=reason,
+           title=_MD_REF.sub(r"\1", prompt.splitlines()[0])[:200] if prompt else "用数字员工创建", body=reason,
            severity="action_required", actor_type=ACTOR_EMPLOYEE, actor_id=run.employee_id, details=details)
 
 
