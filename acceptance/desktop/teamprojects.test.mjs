@@ -534,3 +534,32 @@ test(acc.case('D-339', '属性栏收起时「属性」上有红点；点「1 条
     if ((await props.getAttribute('aria-pressed')) === 'false') await press(props);
   }
 });
+
+test(acc.case('D-1546', '添加资源：地址框里按回车就保存；贴浏览器地址栏的 /tree/分支 链接自动拆成地址和 ref'), async () => {
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await openProject(project);
+  await press(page.getByRole('button', { name: '添加资源' }).last());
+  const d = dialog('添加资源');
+  await d.waitFor();
+  const url = d.getByLabel('Git 地址', { exact: true });
+  const ref = d.getByLabel('分支、tag 或 commit（可选）', { exact: true });
+
+  await url.fill('https://gitlab.example.com/acc/group/app/-/tree/release/2026-09?ref_type=heads');
+  assert.equal(await url.inputValue(), 'https://gitlab.example.com/acc/group/app', '链接里的 /-/tree/ 没拆掉');
+  assert.equal(await ref.inputValue(), 'release/2026-09', 'ref 没带过来');
+  await url.press('Enter');
+  await d.waitFor({ state: 'detached' });
+  await resourceCard('https://gitlab.example.com/acc/group/app @ release/2026-09').waitFor();
+  const [res] = await api('GET', `/team/v1/projects/${project.id}/resources`);
+  assert.equal(res.ref.git_url, 'https://gitlab.example.com/acc/group/app');
+  assert.equal(res.ref.ref, 'release/2026-09');
+
+  // 没填地址时回车不提交
+  await press(page.getByRole('button', { name: '添加资源' }).last());
+  const again = dialog('添加资源');
+  await again.waitFor();
+  await again.getByLabel('Git 地址', { exact: true }).press('Enter');
+  await again.waitFor();
+  assert.equal((await api('GET', `/team/v1/projects/${project.id}/resources`)).length, 1);
+  await page.keyboard.press('Escape');
+});

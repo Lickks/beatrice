@@ -7,8 +7,9 @@
  * 编辑也能换成四种里的任意一种（服务端不让改 AWB / SSH，跨这两类时由调用方用新资源替换旧的）；
  * 资源最近一次拉取失败过（failure）时，把出问题的字段标红、下面写原因，改了这个字段就不再标。
  * Git 地址格式不对（或带了令牌）时字段下面写红字，保存按钮不可点。
+ * 输入框里按回车 = 点保存；地址框里贴浏览器地址栏的 `…/tree/分支`（GitLab 是 `…/-/tree/分支`）会自动拆成仓库地址和 ref。
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -18,7 +19,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { teamApi } from '../api';
 import type { TeamRun } from '../issues/types';
 import { Field, ProjectDialog } from './controls';
-import { type ResourceInput, type TeamProjectResource, gitUrlProblem, resourceMode, runErrorDetail } from './model';
+import { type ResourceInput, type TeamProjectResource, gitUrlProblem, resourceMode, runErrorDetail, splitGitUrlRef } from './model';
 
 type Choice = 'git' | 'upload' | 'empty' | 'ssh';
 
@@ -177,6 +178,20 @@ export function ResourceForm({
     }
   };
 
+  // 回车提交（输入法选字的回车、Ctrl/⌘+Enter 不算：后者留给外层对话框的「创建」）
+  const enterSubmits = {
+    onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
+      if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || !input || busy) return;
+      e.preventDefault();
+      void submit();
+    },
+  };
+  const pasteGitUrl = (next: string) => {
+    const split = splitGitUrlRef(next);
+    setGitUrl(split.url);
+    if (split.ref) setGitRef(split.ref);
+  };
+
   const choices: Choice[] = ['git', 'upload', 'empty', 'ssh'];
   // 编辑时在 AWB / SSH 之间换：保存会用新资源替换原来的
   const replacing = !!initial && (choice === 'ssh') !== (initial.kind === 'ssh');
@@ -203,7 +218,8 @@ export function ResourceForm({
           >
             <Input
               value={gitUrl}
-              onChange={setGitUrl}
+              onChange={pasteGitUrl}
+              {...enterSubmits}
               size="md"
               placeholder="https://gitlab.example.com/team/app.git"
               ariaLabel={t('resource.gitUrl')}
@@ -211,7 +227,7 @@ export function ResourceForm({
             />
           </Field>
           <Field label={t('resource.gitRef')}>
-            <Input value={gitRef} onChange={setGitRef} size="md" placeholder="main" ariaLabel={t('resource.gitRef')} />
+            <Input value={gitRef} onChange={setGitRef} {...enterSubmits} size="md" placeholder="main" ariaLabel={t('resource.gitRef')} />
           </Field>
         </>
       )}
@@ -238,6 +254,7 @@ export function ResourceForm({
             <Input
               value={hostId}
               onChange={setHostId}
+              {...enterSubmits}
               size="md"
               mono
               ariaLabel={t('resource.host')}
@@ -253,13 +270,13 @@ export function ResourceForm({
             </datalist>
           </Field>
           <Field label={t('resource.dir')} hint={t('resource.dirHint')} error={problem('dir')}>
-            <Input value={dir} onChange={setDir} size="md" mono placeholder="/data/project" ariaLabel={t('resource.dir')} error={!!problem('dir')} />
+            <Input value={dir} onChange={setDir} {...enterSubmits} size="md" mono placeholder="/data/project" ariaLabel={t('resource.dir')} error={!!problem('dir')} />
           </Field>
         </>
       )}
 
       <Field label={t('resource.label')}>
-        <Input value={label} onChange={setLabel} size="md" ariaLabel={t('resource.label')} />
+        <Input value={label} onChange={setLabel} {...enterSubmits} size="md" ariaLabel={t('resource.label')} />
       </Field>
 
       {input && <ModeBadge input={input} withHint />}

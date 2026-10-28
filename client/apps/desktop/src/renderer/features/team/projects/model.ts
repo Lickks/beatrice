@@ -179,6 +179,18 @@ export function gitUrlProblem(raw: string): '' | 'invalid' | 'token' {
   return colon > 0 && colon < url.length - 1 && at < colon && colon > at + 1 ? '' : 'invalid';
 }
 
+/**
+ * 把贴进来的浏览器地址栏链接拆成仓库地址 + ref（照 Multica splitGithubUrlRef，不止 GitHub）：
+ * `https://host/组/仓库/tree/release/2026-09`、GitLab 的 `https://host/组/仓库/-/tree/release/2026-09` →
+ * 地址 `https://host/组/仓库`、ref `release/2026-09`。只认 `/tree/`（`/blob/`、PR 链接不是检出基线，原样留给格式校验）；
+ * ref 里多段按分支名整段留（`feat/x`）；带 `?` / `#` 的部分丢掉；没匹配时原样返回（含输入中的空格，不吃用户正在敲的字符）。
+ */
+export function splitGitUrlRef(input: string): { url: string; ref?: string } {
+  const m = input.trim().match(/^(https?:\/\/[^/\s?#]+\/[^/\s?#]+(?:\/[^/\s?#]+)+?)(?:\/-)?\/tree\/([^\s?#]+)(?:[?#]\S*)?$/i);
+  const ref = m?.[2].replace(/\/+$/, '');
+  return m && ref ? { url: m[1].replace(/\.git$/i, ''), ref } : { url: input };
+}
+
 /** 没填名称时的卡片标题：Git 取仓库名，SSH 取最后一级目录，上传 / 空目录没有（用类型名）。 */
 export function resourceTitle(res: ResourceInput): string {
   if (res.label) return res.label;

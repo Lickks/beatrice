@@ -47,7 +47,7 @@ import { TeamApiError } from '../api';
 import { ProjectDetailPage } from '../pages/ProjectDetailPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
-import { gitUrlProblem, resourceFailure, resourceTitle, runErrorDetail } from '../projects/model';
+import { gitUrlProblem, resourceFailure, resourceTitle, runErrorDetail, splitGitUrlRef } from '../projects/model';
 import { ResourceDialog } from '../projects/ResourceDialog';
 
 const PROJECT = {
@@ -689,6 +689,23 @@ describe('ResourceDialog', () => {
     );
   });
 
+  it('回车就提交；贴 /tree/分支 链接自动拆出 ref；输入法选字的回车和没填完的回车不提交', async () => {
+    const onSubmit = open();
+    const url = screen.getByLabelText('resource.gitUrl');
+    fireEvent.keyDown(url, { key: 'Enter' });
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.change(url, { target: { value: 'https://gitlab.x/team/app/-/tree/release/2026-09' } });
+    expect((url as HTMLInputElement).value).toBe('https://gitlab.x/team/app');
+    expect((screen.getByLabelText('resource.gitRef') as HTMLInputElement).value).toBe('release/2026-09');
+    fireEvent.keyDown(url, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(url, { key: 'Enter', ctrlKey: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByLabelText('resource.gitRef'), { key: 'Enter' });
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith({ kind: 'awb', ref: { source: 'git', git_url: 'https://gitlab.x/team/app', ref: 'release/2026-09' } }),
+    );
+  });
+
   it('uploads a local folder through main and uses the blob', async () => {
     const onSubmit = open();
     fireEvent.click(screen.getByRole('radio', { name: 'resource.choice.upload' }));
@@ -726,6 +743,16 @@ describe('project resource helpers', () => {
   const git = (git_url: string, label = '') => ({ kind: 'awb' as const, ref: { source: 'git' as const, git_url }, label });
   const run = (error: string, extra: Record<string, unknown> = {}) =>
     ({ id: 'r', issue_id: 'i', status: 'failed', failure_reason: 'environment_prepare_failed', error, created_at: '2026-10-01', ...extra }) as never;
+
+  it('拆 /tree/ 链接：GitHub、GitLab（/-/tree/）、带 .git / 查询串；blob 和普通地址原样', () => {
+    expect(splitGitUrlRef('https://github.com/o/r/tree/main')).toEqual({ url: 'https://github.com/o/r', ref: 'main' });
+    expect(splitGitUrlRef('https://github.com/o/r.git/tree/feat/x/')).toEqual({ url: 'https://github.com/o/r', ref: 'feat/x' });
+    expect(splitGitUrlRef('https://gl.x/g/sub/app/-/tree/dev?ref_type=heads')).toEqual({ url: 'https://gl.x/g/sub/app', ref: 'dev' });
+    expect(splitGitUrlRef('https://github.com/o/tree/tree/main')).toEqual({ url: 'https://github.com/o/tree', ref: 'main' });
+    for (const same of ['https://github.com/o/r', 'https://github.com/o/r/blob/main/a.ts', 'https://github.com/o/tree/main', 'git@gl.x:g/app.git', 'https://gl.x/a ']) {
+      expect(splitGitUrlRef(same), same).toEqual({ url: same });
+    }
+  });
 
   it('checks git url format like the server', () => {
     for (const ok of ['', 'https://gitlab.x/a.git', 'ssh://git@gitlab.x:22/a.git', 'git://h/a', 'git@gitlab.x:acc/a.git', 'h:a']) {
