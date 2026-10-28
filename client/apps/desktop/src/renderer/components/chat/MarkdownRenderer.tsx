@@ -387,6 +387,8 @@ interface MarkdownRendererProps {
    * href 是 urlTransform 之后的值。
    */
   renderLink?: (href: string, children: ReactNode) => ReactNode | null | undefined;
+  /** 调用方接管某些图片的渲染（Team 的附件图片）：返回 null / undefined 走默认图片。src 是 urlTransform 之后的值 */
+  renderImage?: (src: string, alt: string) => ReactNode | null | undefined;
   /**
    * 调用方接管某些代码块的渲染（Team 的 ```html 就地预览）：拿到语言、原文和围栏 info 串里语言后面的部分
    * （如 `title="…"`），返回 null / undefined 走默认代码块。不传时代码块渲染不变（Solo 不传）。
@@ -1740,6 +1742,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   allowPrivilegedLinks = true,
   emitSourceLines = false,
   renderLink,
+  renderImage,
   renderCodeBlock,
 }: MarkdownRendererProps) {
   // Cap markdown re-parse + syntax highlight cost during streaming.
@@ -1832,6 +1835,8 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
         : {}),
       img: ({ src, alt, node, ...props }) => {
         if (src === CODEX_GENERATED_IMAGE_PLACEHOLDER) return null;
+        const custom = src ? renderImage?.(src, alt ?? '') : null;
+        if (custom) return custom;
         const rawLocalSrc = node?.properties?.[RAW_LOCAL_IMAGE_SRC_PROP];
         const normalized = normalizeMarkdownImageSrc(
           typeof rawLocalSrc === 'string' ? rawLocalSrc : src,
@@ -1996,6 +2001,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       allowPrivilegedLinks,
       remoteMediaOrigin,
       renderLink,
+      renderImage,
       renderCodeBlock,
     ],
   );

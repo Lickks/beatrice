@@ -3,13 +3,15 @@
  * `[项目名](mention://project/<id>)`（服务端 mentions.py 同一格式）。
  * 纯文本 `@名字` 不算提及；TeamMarkdown 把提及渲染成可点的 chip（comments/MentionChip）。
  */
-import { memo, useRef, type ReactNode } from 'react';
+import { memo, useRef, useState, type ReactNode } from 'react';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 
 import { fenceTitle, HtmlBlock } from '../comments/HtmlBlock';
 import { MentionChip } from '../comments/MentionChip';
 import { useLinkHoverCard } from '../comments/MentionHoverCard';
+import { AttachmentImage, attachmentRef, previewFile } from '../comments/attachmentImage';
+import { AttachmentPreviewLayer } from './attachments';
 
 export type MentionKind = 'member' | 'employee' | 'squad' | 'issue' | 'project' | 'autopilot' | 'all';
 
@@ -58,9 +60,37 @@ export function chipMentions(content: string): string {
   );
 }
 
+/** 描述 / 评论里的 `attachment://<blob_id>`（图片、文件）：过不了 urlTransform，先换成这个前缀的 https 地址，再由 renderLink / renderImage 画出来。 */
+const ATTACHMENT_HREF = 'https://attachment.beatrice.invalid/';
+const ATTACHMENT_HREF_RE = /^https:\/\/attachment\.beatrice\.invalid\/([0-9A-Za-z_-]+)$/;
+
+export function attachmentLinks(content: string): string {
+  return content.replace(/\]\(attachment:\/\/([0-9A-Za-z_-]+)\)/g, `](${ATTACHMENT_HREF}$1)`);
+}
+
 function renderMentionLink(href: string, children: ReactNode): ReactNode {
+  const file = ATTACHMENT_HREF_RE.exec(href);
+  if (file) return <AttachmentFileLink blobId={file[1]} name={nodeText(children)} />;
   const m = CHIP_HREF_RE.exec(href);
   return m ? <MentionChip kind={m[1] as MentionKind} id={m[2]} label={nodeText(children)} /> : null;
+}
+
+function renderAttachmentImage(src: string, alt: string): ReactNode {
+  const m = ATTACHMENT_HREF_RE.exec(src);
+  return m ? <AttachmentImage src={attachmentRef(m[1])} alt={alt} /> : null;
+}
+
+/** 只读渲染里的附件文件链接：点开应用内预览 */
+function AttachmentFileLink({ blobId, name }: { blobId: string; name: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" data-file-link={blobId} className="text-[var(--accent-link,var(--text-primary))] underline" onClick={() => setOpen(true)}>
+        {name}
+      </button>
+      {open && <AttachmentPreviewLayer file={previewFile(blobId, name)} onClose={() => setOpen(false)} />}
+    </>
+  );
 }
 
 function nodeText(node: ReactNode): string {
@@ -87,9 +117,10 @@ export const TeamMarkdown = memo(function TeamMarkdown({ content }: { content: s
       {linkCard}
       <MarkdownRenderer
         workingDir=""
-        content={chipMentions(content)}
+        content={attachmentLinks(chipMentions(content))}
         allowPrivilegedLinks={false}
         renderLink={renderMentionLink}
+        renderImage={renderAttachmentImage}
         renderCodeBlock={renderTeamCodeBlock}
       />
     </div>

@@ -1,7 +1,7 @@
 /**
- * 任务描述（只读渲染）的选区批注：工具条「加入评论」，批注进任务底部新评论的草稿，发送后开一条新讨论。
+ * 任务描述（常驻编辑器，或只读渲染）的选区批注：工具条「加入评论」，批注进任务底部新评论的草稿，发送后开一条新讨论。
  */
-import { useMemo, type RefObject } from 'react';
+import { useMemo, type ReactNode, type RefObject } from 'react';
 
 import { useIssueCatalog } from '../issues/catalog';
 import { TeamMarkdown } from '../issues/mentions';
@@ -10,7 +10,7 @@ import { DESCRIPTION_SOURCE_PREFIX } from './annotations';
 import { draftKeys } from './drafts';
 import { useCommentAnnotations } from './useCommentAnnotations';
 
-export function AnnotatableDescription({ issue }: { issue: TeamIssue }) {
+export function AnnotatableDescription({ issue, children }: { issue: TeamIssue; /** 给了就渲染它（常驻的描述编辑器），不给渲染只读的 Markdown */ children?: ReactNode }) {
   const catalog = useIssueCatalog();
   const sourceId = `${DESCRIPTION_SOURCE_PREFIX}${issue.id}`;
   const sources = useMemo(
@@ -25,9 +25,9 @@ export function AnnotatableDescription({ issue }: { issue: TeamIssue }) {
         data-comment-content={sourceId}
         className="[&_input[type=checkbox]]:mr-1.5 [&_input[type=checkbox]]:size-4 [&_input[type=checkbox]]:align-[-3px] [&_input[type=checkbox]]:accent-[var(--text-primary)]"
       >
-        <TeamMarkdown content={issue.description} />
+        {children ?? <TeamMarkdown content={issue.description} />}
       </div>
-      {/* 浮层是 portal，但 React 事件仍会冒泡到外面「点击编辑描述」的容器 */}
+      {/* 浮层是 portal，但 React 事件仍会冒泡到外面的容器 */}
       <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
         {annotate.popup}
       </div>

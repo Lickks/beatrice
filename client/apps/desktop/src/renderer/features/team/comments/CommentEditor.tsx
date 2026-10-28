@@ -8,8 +8,10 @@
  *
  * `resolveIssueRef` 给了时（评论框）：打完任务编号再敲空格 / 标点、或粘贴进编号，就地换成任务 chip（见 issueAutolink）。
  *
- * `lists` 打开后（新建任务的描述用）：所见即所得，和详情页渲染同一套 Markdown 规则（见 richMarkdown）：行首「- 」「1. 」变成
- * 真正的列表（复用 Solo 输入框的列表节点，Enter 续下一项、空项 Enter / 退格退出），``` 代码块、`行内代码`，段落之间空一行。
+ * `lists` 打开后（任务描述、评论、新建任务用）：所见即所得，和详情页渲染同一套 Markdown 规则（见 richMarkdown / richNodes）：
+ * 标题、加粗、斜体、删除线、链接、引用、列表（复用 Solo 输入框的列表节点，Enter 续下一项、空项 Enter / 退格退出）、任务清单、
+ * ``` 代码块、`行内代码`、表格、图片，段落之间空一行；Cmd/Ctrl+B / I / Shift+S / E 加粗 / 斜体 / 删除线 / 代码，Cmd/Ctrl+K 加链接，
+ * 选中文字出浮动工具栏（RichBubbleMenu）；Cmd/Ctrl 点链接在系统浏览器打开。
  *
  *   <CommentEditor ref={editor} initial={md} label="写评论…" onChange={setMd} onTrigger={setTrigger} onKeyDown={keys} />
  *   editor.current?.replace(trigger.from, trigger.to, '[@Eve](mention://employee/e1) ');
@@ -42,6 +44,9 @@ import { detectSlash } from '../quick-actions/useQuickActionSlash';
 import { issueAutolink, type IssueRefResolver } from './issueAutolink';
 import { MentionChip } from './MentionChip';
 import { RICH_EDITOR_CLASS, RICH_EXTENSIONS, richKeyDown, richMarkdownToDoc, richToMarkdown } from './richMarkdown';
+import { attachmentRef } from './attachmentImage';
+import { taskItemEnter } from './richNodes';
+import { RichBubbleMenu } from './RichBubbleMenu';
 
 const MENTION_NODE = 'teamMention';
 
@@ -58,6 +63,8 @@ export interface CommentEditorHandle {
   replace(from: number, to: number, markdown: string): void;
   clear(): void;
   focus(): void;
+  /** 在光标处放上传好的文件：图片嵌进正文原位，其余文件是光标所在段落后面的一张文件卡片（见 richNodes） */
+  insertAttachment(blob: { id: string; filename: string; content_type: string }): void;
 }
 
 function MentionView({ node }: NodeViewProps) {
@@ -148,6 +155,10 @@ function triggerAt(view: EditorView): ComposerTrigger | null {
 
 const LIST_LINE = /^\s*([-+*]|\d+[.)])\s/;
 const FENCE_LINE = /^ {0,3}(```|~~~)/;
+const TABLE_LINE = /^\s*\|/;
+const QUOTE_LINE = /^\s*>/;
+/** 粘贴的纯文本里有 Markdown 结构（列表、围栏、行内代码、标题、引用、加粗、链接、图片、表格）时按 Markdown 插入 */
+const MARKDOWN_HINT = /^\s*([-+*]|\d+[.)])\s|^ {0,3}(```|~~~)|`[^`\n]+`|^#{1,6}\s|^>\s|\*\*[^*\n]+\*\*|!?\[[^\]\n]*\]\([^)\n]+\)|^\|.+\|/m;
 
 /**
  * 粘贴「一行一段」的纯文本（需求、清单）：代码围栏外，下一行既不是列表行也不缩进时补一个空行，
@@ -163,6 +174,8 @@ export function paragraphize(text: string): string {
     const next = lines[i + 1];
     if (fenced || next === undefined || !line.trim() || !next.trim()) return;
     if (LIST_LINE.test(next) || /^\s/.test(next)) return;
+    // 表格行、引用行挨着写才是一张表 / 一个引用
+    if ((TABLE_LINE.test(line) && TABLE_LINE.test(next)) || (QUOTE_LINE.test(line) && QUOTE_LINE.test(next))) return;
     out.push('');
   });
   return out.join('\n');
@@ -204,6 +217,7 @@ export const CommentEditor = forwardRef<
   handlers.current = { onChange, onTrigger, onKeyDown, onFiles };
   const resolver = useRef(resolveIssueRef);
   resolver.current = resolveIssueRef;
+  const [linkOpen, setLinkOpen] = useState(false);
   const [autolink] = useState(() => (resolveIssueRef ? [issueAutolink(MENTION_NODE, resolver)] : []));
 
   const editor = useEditor({
@@ -233,9 +247,14 @@ export const CommentEditor = forwardRef<
       },
       handleKeyDown: (view, event) => {
         if (handlers.current.onKeyDown(event)) return true;
+        if (lists && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+          event.preventDefault();
+          if (!view.state.selection.empty || view.state.selection.$from.marks().some((m) => m.type.name === 'link')) setLinkOpen(true);
+          return true;
+        }
         if (!lists || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return false;
         if (richKeyDown(view, event)) return true;
-        if (event.key === 'Enter' && !event.shiftKey) return handleStructuredListBreak(view);
+        if (event.key === 'Enter' && !event.shiftKey) return taskItemEnter(view) || handleStructuredListBreak(view);
         if (event.key === 'Backspace') return handleStructuredListBackspace(view);
         return false;
       },
@@ -249,15 +268,25 @@ export const CommentEditor = forwardRef<
         const text = event.clipboardData?.getData('text/plain') ?? '';
         // 带结构化提及的、或（lists 时）带列表行 / 代码的文本按 Markdown 插入；其余交给默认粘贴
         // 多行纯文本（lists 时）也按段落插入，见 paragraphize
-        const markdown = lists && (text.includes('\n') || /^\s*([-+*]|\d+[.)])\s|^ {0,3}(```|~~~)|`[^`\n]+`/m.test(text));
+        const markdown = lists && (text.includes('\n') || MARKDOWN_HINT.test(text));
         if (!markdown && !new RegExp(MENTION_RE.source).test(text)) return false;
         const { from, to } = view.state.selection;
         insertMarkdown(view, from, to, lists ? paragraphize(text) : text, lists);
         return true;
       },
-      handleDrop: (_view, event) => {
+      handleClick: (_view, _pos, event) => {
+        // Cmd / Ctrl 点链接在系统浏览器打开；直接点只是放光标
+        const a = (event.target as HTMLElement | null)?.closest?.('a[href]');
+        if (!lists || !a || !(event.metaKey || event.ctrlKey)) return false;
+        void window.electronAPI?.openExternal(a.getAttribute('href') ?? '');
+        return true;
+      },
+      handleDrop: (view, event) => {
         const files = (event as DragEvent).dataTransfer?.files;
         if (!files?.length || !handlers.current.onFiles) return false;
+        // 图片落在鼠标放开的位置
+        const at = lists ? view.posAtCoords({ left: (event as DragEvent).clientX, top: (event as DragEvent).clientY }) : null;
+        if (at) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(at.pos))));
         // 标记已处理，外层输入框的投放区（useFileDropZone）不再传一遍
         event.preventDefault();
         handlers.current.onFiles(dedupFiles(files));
@@ -286,10 +315,25 @@ export const CommentEditor = forwardRef<
       focus() {
         editor?.commands.focus('end');
       },
+      insertAttachment(blob) {
+        if (!editor) return;
+        const ref = attachmentRef(blob.id);
+        if (blob.content_type.startsWith('image/')) editor.chain().focus().setImage({ src: ref, alt: blob.filename }).run();
+        else {
+          // 文件卡片是块：放在光标所在段落后面
+          const { $to } = editor.state.selection;
+          editor.chain().focus().insertContentAt($to.after($to.depth > 0 ? 1 : 0), { type: 'fileCard', attrs: { id: blob.id, name: blob.filename } }).run();
+        }
+      },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [editor],
   );
 
-  return <EditorContent editor={editor} />;
+  return (
+    <>
+      <EditorContent editor={editor} />
+      {lists && editor && <RichBubbleMenu editor={editor} linkOpen={linkOpen} onLinkOpenChange={setLinkOpen} />}
+    </>
+  );
 });

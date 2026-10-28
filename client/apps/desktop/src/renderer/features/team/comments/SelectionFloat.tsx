@@ -68,7 +68,8 @@ export function SelectionFloat({
       } else {
         x = rect.left + rect.width / 2 - w / 2;
         y = rect.top - h - 8;
-        if (y < 8) y = rect.bottom + 8;
+        // 在可编辑的正文里，选区上方是编辑器自己的工具栏，这里放到下方
+        if (y < 8 || range.startContainer.parentElement?.isContentEditable) y = rect.bottom + 8;
       }
       el.style.left = `${Math.max(8, Math.min(x, window.innerWidth - w - 8))}px`;
       el.style.top = `${y}px`;

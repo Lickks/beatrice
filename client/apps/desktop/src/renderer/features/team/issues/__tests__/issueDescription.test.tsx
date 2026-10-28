@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { api, me } = vi.hoisted(() => ({
-  api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn(), upload: vi.fn(), openBlob: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn(), upload: vi.fn(), openBlob: vi.fn(), readBlob: vi.fn() },
   me: { current: { user_id: 'u1', role: 'member', username: 'alice', display_name: 'Alice' } as Record<string, string> },
 }));
 
@@ -14,7 +14,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: api }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
 vi.mock('../../comments/AnnotatableDescription', () => ({
-  AnnotatableDescription: ({ issue }: { issue: { description: string } }) => <div>{issue.description}</div>,
+  AnnotatableDescription: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 vi.mock('../catalog', async (orig) => ({
   ...((await orig()) as object),
@@ -41,10 +41,13 @@ function att(over: Partial<TeamAttachment> = {}): TeamAttachment {
 
 /** 往描述编辑器（Tiptap）末尾打字 */
 async function typeDescription(text: string) {
-  const el = (await screen.findByLabelText('field.description')) as HTMLElement & {
-    editor: { commands: { insertContent: (t: string) => void } };
+  const el = (await screen.findByLabelText('create.descriptionPlaceholder')) as HTMLElement & {
+    editor: { commands: { insertContent: (t: string) => void; focus: (at: string) => void } };
   };
-  act(() => el.editor.commands.insertContent(text));
+  act(() => {
+    el.editor.commands.focus('end');
+    el.editor.commands.insertContent(text);
+  });
 }
 
 // 编辑器自动聚焦会量光标位置，jsdom 没有布局
@@ -100,19 +103,40 @@ describe('IssueDescription', () => {
     api.patch.mockResolvedValue({ ...ISSUE, description: 'first more', revision: 4 });
     const p = props();
     render(<IssueDescription issue={ISSUE} {...p} />);
-    fireEvent.click(screen.getByRole('button', { name: 'detail.editDescription' }));
     await typeDescription(' more');
     expect(api.patch).not.toHaveBeenCalled();
     await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1), { timeout: 3000 });
     expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { description: 'first more', expected_revision: 3 });
     expect(p.onIssue).toHaveBeenCalledWith(expect.objectContaining({ revision: 4 }));
-    expect(screen.getByLabelText('field.description')).toBeTruthy();
+    expect(screen.getByLabelText('create.descriptionPlaceholder')).toBeTruthy();
+    // 没有「编辑」「完成」按钮：描述一直是编辑器
+    expect(screen.queryByRole('button', { name: 'detail.editDescription' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'detail.doneEditing' })).toBeNull();
+  });
+
+  it('shows the description as an editor right away, with no click needed', async () => {
+    render(<IssueDescription issue={ISSUE} {...props()} />);
+    const el = (await screen.findByLabelText('create.descriptionPlaceholder')) as HTMLElement & { editor: { getText: () => string } };
+    expect(el.getAttribute('contenteditable')).toBe('true');
+    expect(el.editor.getText()).toBe('first');
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it('replaces the editor with what someone else wrote when there is nothing unsaved', async () => {
+    const p = props();
+    const { rerender } = render(<IssueDescription issue={ISSUE} {...p} />);
+    await screen.findByLabelText('create.descriptionPlaceholder');
+    rerender(<IssueDescription issue={{ ...ISSUE, description: '员工改过了', revision: 4 }} {...p} />);
+    await waitFor(() => {
+      const el = screen.getByLabelText('create.descriptionPlaceholder') as HTMLElement & { editor: { getText: () => string } };
+      expect(el.editor.getText()).toBe('员工改过了');
+    });
+    expect(api.patch).not.toHaveBeenCalled();
   });
 
   it('saves what is pending when the page goes away', async () => {
     api.patch.mockResolvedValue({ ...ISSUE, description: 'first!', revision: 4 });
     const { unmount } = render(<IssueDescription issue={ISSUE} {...props()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'detail.editDescription' }));
     await typeDescription('!');
     unmount();
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { description: 'first!', expected_revision: 3 }));
@@ -121,17 +145,16 @@ describe('IssueDescription', () => {
   it('keeps the local version on conflict and resubmits it with the latest revision on "keep mine"', async () => {
     const p = props();
     const { rerender } = render(<IssueDescription issue={ISSUE} {...p} />);
-    fireEvent.click(screen.getByRole('button', { name: 'detail.editDescription' }));
     await typeDescription(' mine');
     // 别人这期间把描述改了（实时推来的新版本）
     const theirs = { ...ISSUE, description: 'theirs', revision: 4 };
     rerender(<IssueDescription issue={theirs} {...p} />);
-    fireEvent.click(screen.getByRole('button', { name: 'detail.doneEditing' }));
-    const compare = await screen.findByRole('alert');
+    // 停笔后自动保存：发现服务端版本变了，出对比
+    const compare = await screen.findByRole('alert', undefined, { timeout: 3000 });
     expect(compare.textContent).toContain('theirs');
     expect(compare.textContent).toContain('first mine');
     expect(api.patch).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('field.description')).toBeTruthy();
+    expect(screen.getByLabelText('create.descriptionPlaceholder')).toBeTruthy();
 
     api.patch.mockResolvedValue({ ...theirs, description: 'first mine', revision: 5 });
     fireEvent.click(screen.getByRole('button', { name: 'revision.keepLocal' }));
@@ -144,14 +167,14 @@ describe('IssueDescription', () => {
   it('drops the local version on "use latest"', async () => {
     const p = props();
     const { rerender } = render(<IssueDescription issue={ISSUE} {...p} />);
-    fireEvent.click(screen.getByRole('button', { name: 'detail.editDescription' }));
     await typeDescription(' mine');
     rerender(<IssueDescription issue={{ ...ISSUE, description: 'theirs', revision: 4 }} {...p} />);
-    fireEvent.click(screen.getByRole('button', { name: 'detail.doneEditing' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'revision.useServer' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'revision.useServer' }, { timeout: 3000 }));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: 'detail.doneEditing' }));
-    await waitFor(() => expect(screen.queryByLabelText('field.description')).toBeNull());
+    await waitFor(() => {
+      const el = screen.getByLabelText('create.descriptionPlaceholder') as HTMLElement & { editor: { getText: () => string } };
+      expect(el.editor.getText()).toBe('theirs');
+    });
     expect(api.patch).not.toHaveBeenCalled();
   });
 
@@ -184,26 +207,40 @@ describe('IssueDescription', () => {
     expect(p.onReload).toHaveBeenCalled();
   });
 
-  it('a file dropped on the description, or pasted while editing, is attached to the issue', async () => {
+  it('a file dropped on the description is attached as a card; one pasted into the editor is shown inline and not listed twice', async () => {
     api.upload.mockResolvedValueOnce({ id: 'b3', filename: 'drop.png', size_bytes: 1, content_type: 'image/png' });
     api.upload.mockResolvedValueOnce({ id: 'b4', filename: 'paste.png', size_bytes: 1, content_type: 'image/png' });
-    api.patch.mockResolvedValue({ ...ISSUE, revision: 4 });
-    render(<IssueDescription issue={ISSUE} {...props()} />);
-    const zone = screen.getByRole('button', { name: 'detail.editDescription' }).parentElement as HTMLElement;
+    api.patch.mockImplementation(async (_url: string, body: Record<string, unknown>) =>
+      body.description !== undefined
+        ? { ...ISSUE, description: body.description, revision: 5 }
+        : { ...ISSUE, revision: 4, attachments: [att({ id: 'a4', blob_id: 'b4', filename: 'paste.png', content_type: 'image/png' })] },
+    );
+    const { rerender } = render(<IssueDescription issue={ISSUE} {...props()} />);
+    const editor = (await screen.findByLabelText('create.descriptionPlaceholder')) as HTMLElement & {
+      editor: { getJSON: () => { content: { content?: { type: string; attrs?: { src: string } }[] }[] } };
+    };
+    const zone = editor.closest('.relative') as HTMLElement;
     const dataTransfer = { types: ['Files'], files: [new File(['x'], 'drop.png', { type: 'image/png' })] };
     fireEvent.dragEnter(zone, { dataTransfer });
     expect(zone.querySelector('[data-file-drop-overlay]')).toBeTruthy();
     fireEvent.drop(zone, { dataTransfer });
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { attachment_ids: ['b3'] }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'detail.editDescription' }));
-    const editor = await screen.findByLabelText('field.description');
     const paste = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
     paste.clipboardData = { files: [new File(['y'], 'paste.png', { type: 'image/png' })], types: ['Files'], getData: () => '' };
     act(() => {
       editor.dispatchEvent(paste);
     });
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { attachment_ids: ['b4'] }));
+    // 图片就地进了正文，随后自动存成 ![名字](attachment://blob_id)
+    await waitFor(() => expect(JSON.stringify(editor.editor.getJSON())).toContain('attachment://b4'));
+    await waitFor(
+      () => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { description: expect.stringContaining('![paste.png](attachment://b4)'), expected_revision: 3 }),
+      { timeout: 3000 },
+    );
+    // 正文里已经有的图片，下面的附件卡片行不再列
+    rerender(<IssueDescription issue={{ ...ISSUE, revision: 5, description: 'first![paste.png](attachment://b4)', attachments: [att({ id: 'a4', blob_id: 'b4', filename: 'paste.png' })] }} {...props()} />);
+    expect(screen.queryByText('paste.png', { selector: 'span.truncate' })).toBeNull();
   });
 });
 

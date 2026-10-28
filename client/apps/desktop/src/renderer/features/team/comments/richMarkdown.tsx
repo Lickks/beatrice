@@ -1,12 +1,14 @@
 /**
- * 任务描述编辑器（CommentEditor `lists`）的 Markdown 规则：编辑器里看到的块和详情页 TeamMarkdown 渲染出来的一一对应。
+ * 任务描述 / 评论 / 新建任务的所见即所得编辑器（CommentEditor `lists`）的 Markdown 规则：编辑器里看到的块和详情页 TeamMarkdown 渲染出来的一一对应。
  *
- * - 读：用 marked 按 CommonMark/GFM 切块（和详情页的 remark 同一套语法），段落、列表（可嵌套）、``` 代码块、`行内代码`、
- *   提及 chip 变成编辑器节点；标题、引用、表格这些编辑器没有的块原样留成文字，保存时不丢。
- * - 写：块和块之间空一行（段落、列表、代码块各自独立，不会被并进上一个列表项或上一段；段落下面紧跟的列表只换一行，
- *   渲染一样），Shift+Enter 是 `  \n` 硬换行。
+ * - 读：用 marked 按 CommonMark/GFM 切块（和详情页的 remark 同一套语法）。标题、段落、引用、列表（可嵌套、任务清单）、分隔线、
+ *   ``` 代码块、表格、图片、文件卡片是编辑器节点；加粗、斜体、删除线、链接、`行内代码` 是标记，提及是 chip；
+ *   编辑器不认识的块和行内片段（HTML、链接定义……）原样留成等宽文字（rawBlock / rawInline），保存时一字不差。
+ * - 写：块和块之间空一行（段落下面紧跟的列表只换一行，渲染一样），Shift+Enter 是 `  \n` 硬换行；文字里会被 Markdown 当成语法的
+ *   字符（`*` `` ` `` `[` 行首的 `#` `>` `-` 等）加反斜杠，中文和普通标点不动；加粗 / 斜体两侧的空格挪到记号外面。
  * - 输入：空段落里再回车不再多出空段（段落之间本来就空一行，存下来也是一行）；「```」回车或「```语言 」变代码块，代码块里回车换行、末尾连按两次回车或 ↓ 出来、开头退格变回段落；
- *   `文字` 打完右边的反引号就变行内代码；已经在列表项里再打「- 」「1. 」只吞掉标记，不会多出一层「• •」。
+ *   `文字` 打完右边的反引号就变行内代码；已经在列表项里再打「- 」「1. 」只吞掉标记，不会多出一层「• •」；
+ *   列表项开头打「[ ] 」变任务项（richNodes）；# 标题、> 引用、--- 分隔线、**加粗** *斜体* ~~删除线~~ 的输入规则来自 StarterKit。
  */
 import { Extension, InputRule, Mark, markInputRule, Node, textblockTypeInputRule, type JSONContent } from '@tiptap/core';
 import { exitCode } from '@tiptap/pm/commands';
@@ -14,6 +16,8 @@ import type { Fragment, Node as PMNode } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
+import { TableKit } from '@tiptap/extension-table';
+import StarterKit from '@tiptap/starter-kit';
 import { Check, Copy } from 'lucide-react';
 import { marked, type Token, type Tokens } from 'marked';
 import { useState } from 'react';
@@ -24,6 +28,8 @@ import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 import { MENTION_RE, mentionMarkdown } from '../issues/mentions';
+import { attachmentIdOf, attachmentRef } from './attachmentImage';
+import { RICH_NODE_EXTENSIONS } from './richNodes';
 
 const MENTION_NODE = 'teamMention';
 const FULL_MENTION = new RegExp(`^${MENTION_RE.source}$`);
@@ -83,7 +89,7 @@ export const CodeBlock = Node.create({
 /** 行内代码：样子照详情页的行内 code */
 export const InlineCode = Mark.create({
   name: 'code',
-  excludes: '_',
+  excludes: '',
   code: true,
   inclusive: false,
   exitable: true,
@@ -110,12 +116,40 @@ const SwallowListMarker = Extension.create({
   ],
 });
 
-export const RICH_EXTENSIONS = [CodeBlock, InlineCode, SwallowListMarker];
+/** 标题、加粗、斜体、删除线、链接、引用、分隔线用 StarterKit（文档、段落、列表、代码用我们自己的，见 CommentEditor / ComposerListNodes） */
+const STARTER_KIT = StarterKit.configure({
+  document: false,
+  paragraph: false,
+  text: false,
+  hardBreak: false,
+  undoRedo: false,
+  bulletList: false,
+  orderedList: false,
+  listItem: false,
+  listKeymap: false,
+  codeBlock: false,
+  code: false,
+  underline: false,
+  trailingNode: false,
+  link: { openOnClick: false, autolink: true, linkOnPaste: true },
+});
 
-/** 编辑器根节点上的字号、行高、块间距和列表样式，和 Solo 消息正文（15px / 1.6）、详情页渲染（MarkdownRenderer 的 p / ul / ol）同一档 */
+export const RICH_EXTENSIONS = [STARTER_KIT, TableKit.configure({ table: { resizable: false } }), ...RICH_NODE_EXTENSIONS, CodeBlock, InlineCode, SwallowListMarker];
+
+/** 编辑器根节点上的字号、行高、块间距和各种块的样式，和 Solo 消息正文（15px / 1.6）、详情页渲染（MarkdownRenderer）同一档 */
 export const RICH_EDITOR_CLASS =
   'text-15 leading-[1.6] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-2 [&_li>p]:my-0 [&_li+li]:mt-1 ' +
-  '[&_ul]:my-2 [&_ul]:ml-6 [&_ul]:list-disc [&_ol]:my-2 [&_ol]:ml-6 [&_ol]:list-decimal';
+  '[&_ul]:my-2 [&_ul]:ml-6 [&_ul]:list-disc [&_ol]:my-2 [&_ol]:ml-6 [&_ol]:list-decimal ' +
+  '[&_h1]:mb-2 [&_h1]:mt-4 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:text-lg [&_h2]:font-semibold ' +
+  '[&_h3]:mb-1.5 [&_h3]:mt-3 [&_h3]:text-base [&_h3]:font-semibold [&_h4]:mt-3 [&_h4]:font-semibold [&_h5]:mt-3 [&_h5]:font-semibold [&_h6]:mt-3 [&_h6]:font-semibold ' +
+  '[&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--border-default)] [&_blockquote]:pl-3 [&_blockquote]:text-[var(--text-secondary)] ' +
+  '[&_hr]:my-4 [&_hr]:border-[var(--border-default)] [&_a]:cursor-text [&_a]:underline [&_a]:underline-offset-2 ' +
+  '[&_li[data-checked]]:relative [&_li[data-checked]]:list-none [&_li[data-checked]>input]:absolute [&_li[data-checked]>input]:-left-5 [&_li[data-checked]>input]:top-[0.45em] ' +
+  '[&_li[data-checked]>input]:size-4 [&_li[data-checked]>input]:cursor-pointer [&_li[data-checked]>input]:accent-[var(--text-primary)] ' +
+  '[&_li[data-checked=true]>p]:text-[var(--text-tertiary)] [&_li[data-checked=true]>p]:line-through ' +
+  '[&_table]:my-2 [&_table]:border-collapse [&_td]:min-w-[3rem] [&_td]:border [&_td]:border-[var(--border-default)] [&_td]:px-2 [&_td]:py-1 ' +
+  '[&_th]:min-w-[3rem] [&_th]:border [&_th]:border-[var(--border-default)] [&_th]:bg-[var(--surface-chip)] [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-semibold ' +
+  '[&_.selectedCell]:bg-[var(--surface-hover)]';
 
 // ---------------------------------------------------------------- 按键
 
@@ -164,26 +198,43 @@ export function richKeyDown(view: EditorView, event: KeyboardEvent): boolean {
 
 // ---------------------------------------------------------------- Markdown → 文档
 
-function inline(tokens: Token[]): JSONContent[] {
+type Mk = { type: string; attrs?: Record<string, unknown> };
+
+function inline(tokens: Token[], marks: Mk[] = []): JSONContent[] {
   const out: JSONContent[] = [];
-  const text = (s: string) =>
+  const text = (s: string, extra: Mk[] = []) =>
     s.split('\n').forEach((part, i) => {
       if (i) out.push({ type: 'hardBreak' });
-      if (part) out.push({ type: 'text', text: part });
+      if (part) out.push({ type: 'text', text: part, ...(marks.length + extra.length ? { marks: [...marks, ...extra] } : {}) });
     });
   for (const tok of tokens) {
     const mention = tok.type === 'link' ? FULL_MENTION.exec(tok.raw) : null;
-    if (tok.type === 'codespan') {
-      if ((tok as Tokens.Codespan).text) out.push({ type: 'text', text: (tok as Tokens.Codespan).text, marks: [{ type: 'code' }] });
-    } else if (tok.type === 'br') out.push({ type: 'hardBreak' });
-    else if (mention) out.push({ type: MENTION_NODE, attrs: { kind: mention[2], id: mention[3], label: mention[1].replace(/^@/, '') } });
-    // 其余（加粗、链接、转义……）原样留成文字，保存时一字不差地写回去
-    else text(tok.raw);
+    if (mention) out.push({ type: MENTION_NODE, attrs: { kind: mention[2], id: mention[3], label: mention[1].replace(/^@/, '') } });
+    else if (tok.type === 'codespan') text((tok as Tokens.Codespan).text, [{ type: 'code' }]);
+    else if (tok.type === 'br') out.push({ type: 'hardBreak' });
+    else if (tok.type === 'escape') text((tok as Tokens.Escape).text);
+    else if (tok.type === 'strong') out.push(...inline((tok as Tokens.Strong).tokens, [...marks, { type: 'bold' }]));
+    else if (tok.type === 'em') out.push(...inline((tok as Tokens.Em).tokens, [...marks, { type: 'italic' }]));
+    else if (tok.type === 'del') out.push(...inline((tok as Tokens.Del).tokens, [...marks, { type: 'strike' }]));
+    else if (tok.type === 'link') {
+      const link = tok as Tokens.Link;
+      out.push(...inline(link.tokens, [...marks, { type: 'link', attrs: { href: link.href } }]));
+    } else if (tok.type === 'image') {
+      const img = tok as Tokens.Image;
+      out.push({ type: 'image', attrs: { src: img.href, alt: img.text, title: img.title } });
+    } else if (tok.type === 'html') {
+      const raw = (tok as Tokens.HTML).raw;
+      if (/^<br\s*\/?>$/i.test(raw)) out.push({ type: 'hardBreak' });
+      else out.push({ type: 'rawInline', attrs: { raw } });
+    } else if ('tokens' in tok && Array.isArray(tok.tokens) && tok.tokens.length) out.push(...inline(tok.tokens as Token[], marks));
+    else text('text' in tok && typeof tok.text === 'string' ? tok.text : tok.raw);
   }
   return out;
 }
 
 const paragraph = (content: JSONContent[]): JSONContent => (content.length ? { type: 'paragraph', content } : { type: 'paragraph' });
+const trimEnd = (s: string) => s.replace(/\n+$/, '');
+const rawBlock = (raw: string): JSONContent => ({ type: 'rawBlock', ...(trimEnd(raw) ? { content: [{ type: 'text', text: trimEnd(raw) }] } : {}) });
 
 function blocks(tokens: Token[]): JSONContent[] {
   const out: JSONContent[] = [];
@@ -191,8 +242,18 @@ function blocks(tokens: Token[]): JSONContent[] {
     if (tok.type === 'space') continue;
     if (tok.type === 'paragraph' || tok.type === 'text') {
       const t = tok as Tokens.Paragraph | Tokens.Text;
-      out.push(paragraph(inline(t.tokens ?? [{ type: 'text', raw: t.raw.replace(/\n+$/, '') } as Token])));
-    } else if (tok.type === 'code') {
+      const only = t.tokens?.length === 1 ? t.tokens[0] : null;
+      const file = only?.type === 'link' ? attachmentIdOf((only as Tokens.Link).href) : null;
+      if (file) out.push({ type: 'fileCard', attrs: { id: file, name: (only as Tokens.Link).text } });
+      else out.push(paragraph(inline(t.tokens ?? [{ type: 'text', raw: trimEnd(t.raw), text: trimEnd(t.raw) } as Token])));
+    } else if (tok.type === 'heading') {
+      const h = tok as Tokens.Heading;
+      out.push({ type: 'heading', attrs: { level: h.depth }, ...(h.tokens.length ? { content: inline(h.tokens) } : {}) });
+    } else if (tok.type === 'blockquote') {
+      const content = blocks((tok as Tokens.Blockquote).tokens);
+      out.push({ type: 'blockquote', content: content.length ? content : [{ type: 'paragraph' }] });
+    } else if (tok.type === 'hr') out.push({ type: 'horizontalRule' });
+    else if (tok.type === 'code') {
       const code = tok as Tokens.Code;
       out.push({ type: 'codeBlock', attrs: { language: code.lang || null }, ...(code.text ? { content: [{ type: 'text', text: code.text }] } : {}) });
     } else if (tok.type === 'list') {
@@ -203,14 +264,24 @@ function blocks(tokens: Token[]): JSONContent[] {
         content: list.items.map((item) => {
           const content = blocks(item.tokens);
           if (content[0]?.type !== 'paragraph') content.unshift({ type: 'paragraph' });
-          if (item.task) content[0].content = [{ type: 'text', text: item.checked ? '[x] ' : '[ ] ' }, ...(content[0].content ?? [])];
-          return { type: 'listItem', content };
+          return { type: 'listItem', ...(item.task ? { attrs: { checked: !!item.checked } } : {}), content };
         }),
       });
-    } else {
-      // 标题、引用、分隔线、表格、HTML：编辑器里没有对应的块，原样留成文字
-      out.push(paragraph(inline([{ type: 'text', raw: tok.raw.replace(/\n+$/, '') } as Token])));
-    }
+    } else if (tok.type === 'table') {
+      const table = tok as Tokens.Table;
+      const cell = (type: string, c: Tokens.TableCell): JSONContent => ({
+        type,
+        ...(c.align ? { attrs: { align: c.align } } : {}),
+        content: [paragraph(inline(c.tokens))],
+      });
+      out.push({
+        type: 'table',
+        content: [
+          { type: 'tableRow', content: table.header.map((c) => cell('tableHeader', c)) },
+          ...table.rows.map((row) => ({ type: 'tableRow', content: row.map((c) => cell('tableCell', c)) })),
+        ],
+      });
+    } else out.push(rawBlock(tok.raw)); // HTML、链接定义……：编辑器里没有对应的块，原样留着
   }
   return out;
 }
@@ -223,20 +294,97 @@ export function richMarkdownToDoc(md: string): JSONContent {
 // ---------------------------------------------------------------- 文档 → Markdown
 
 const longestRun = (s: string) => Math.max(0, ...(s.match(/`+/g) ?? []).map((r) => r.length));
+const PUNCT = /[!-/:-@[-`{-~]/;
+const WORD = /[\p{L}\p{N}]/u;
 
-function inlineMarkdown(node: PMNode): string {
-  const out: string[] = [];
-  node.forEach((child) => {
-    if (child.type.name === 'hardBreak') out.push('  \n');
-    else if (child.type.name === MENTION_NODE) out.push(mentionMarkdown(child.attrs.kind, child.attrs.id, child.attrs.label));
-    else if (child.isText && child.marks.some((m) => m.type.name === 'code')) {
-      const text = child.text ?? '';
-      const ticks = '`'.repeat(longestRun(text) + 1);
-      const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
-      out.push(ticks + pad + text + pad + ticks);
-    } else out.push(child.text ?? '');
+/** 文字里会被当成 Markdown 语法的字符加反斜杠；`lineStart` 时行首的 `#` `>` `-` `+` `1.` 一并处理 */
+export function escapeMarkdownText(s: string, lineStart = false): string {
+  let out = s.replace(/[\\`*[<_~]/g, (c, i: number) => {
+    const prev = s[i - 1] ?? '';
+    const next = s[i + 1] ?? '';
+    if (c === '\\') return !next || PUNCT.test(next) ? '\\\\' : c;
+    if (c === '<') return /[A-Za-z/!?]/.test(next) ? '\\<' : c;
+    if (c === '_') return WORD.test(prev) && WORD.test(next) ? c : '\\_';
+    if (c === '~') return prev === '~' || next === '~' ? '\\~' : c;
+    return `\\${c}`;
   });
-  return out.join('');
+  if (lineStart) out = out.replace(/^(\s*)(#{1,6}(?=\s|$)|>|[-+](?=\s|$)|-{3,}|={3,}|\d{1,9}(?=[.)](?:\s|$)))/, (_m, sp: string, tok: string) => (/^\d/.test(tok) ? `${sp}${tok}\\` : `${sp}\\${tok}`));
+  return out;
+}
+
+const ESCAPE_HREF: Record<string, string> = { ' ': '%20', '(': '%28', ')': '%29', '<': '%3C', '>': '%3E' };
+const escapeHref = (href: string) => href.replace(/[ ()<>]/g, (c) => ESCAPE_HREF[c]);
+
+const MARK_ORDER = ['link', 'bold', 'italic', 'strike'] as const;
+const MARK_DELIMITER: Record<string, string> = { bold: '**', italic: '*', strike: '~~' };
+
+function leaf(child: PMNode, lineStart: boolean, br: string): string {
+  const name = child.type.name;
+  if (name === 'hardBreak') return br;
+  if (name === MENTION_NODE) return mentionMarkdown(child.attrs.kind, child.attrs.id, child.attrs.label);
+  if (name === 'image') return `![${String(child.attrs.alt ?? '').replace(/[[\]]/g, '')}](${escapeHref(child.attrs.src ?? '')})`;
+  if (name === 'rawInline') return child.attrs.raw;
+  const text = child.text ?? '';
+  if (child.marks.some((m) => m.type.name === 'code')) {
+    const ticks = '`'.repeat(longestRun(text) + 1);
+    const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
+    return ticks + pad + text + pad + ticks;
+  }
+  return escapeMarkdownText(text, lineStart);
+}
+
+/** 把 nodes 按 MARK_ORDER[level] 起的标记一层层包起来；标记两侧的空白挪到记号外面（`** a**` 不成立） */
+function serializeInline(nodes: PMNode[], level: number, br: string): string {
+  if (level === MARK_ORDER.length) return nodes.map((n, i) => leaf(n, i === 0 || nodes[i - 1].type.name === 'hardBreak', br)).join('');
+  const name = MARK_ORDER[level];
+  const find = (n: PMNode) => n.marks.find((m) => m.type.name === name);
+  let out = '';
+  for (let i = 0; i < nodes.length; ) {
+    const mark = find(nodes[i]);
+    let j = i + 1;
+    while (j < nodes.length) {
+      const other = find(nodes[j]);
+      if (other ? !mark || !other.eq(mark) : mark) break;
+      j++;
+    }
+    const group = nodes.slice(i, j);
+    const inner = serializeInline(group, level + 1, br);
+    const [, lead = '', core = '', tail = ''] = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner) ?? [];
+    if (!mark || !core) out += inner;
+    else if (name === 'link') {
+      const href = String(mark.attrs.href ?? '');
+      out += group.map((n) => n.textContent).join('') === href ? inner : `${lead}[${core}](${escapeHref(href)})${tail}`;
+    } else out += `${lead}${MARK_DELIMITER[name]}${core}${MARK_DELIMITER[name]}${tail}`;
+    i = j;
+  }
+  return out;
+}
+
+function inlineMarkdown(node: PMNode, br = '  \n'): string {
+  const kids: PMNode[] = [];
+  node.forEach((c) => kids.push(c));
+  return serializeInline(kids, 0, br);
+}
+
+const isList = (n: PMNode) => n.type.name === 'bulletList' || n.type.name === 'orderedList';
+
+function tableMarkdown(table: PMNode): string {
+  const rows: string[][] = [];
+  const align: (string | null)[] = [];
+  table.forEach((row, _o, r) => {
+    const cells: string[] = [];
+    row.forEach((cell, _co, c) => {
+      const parts: string[] = [];
+      cell.forEach((p) => parts.push(inlineMarkdown(p, '<br>')));
+      cells.push(parts.filter(Boolean).join('<br>').replace(/\|/g, '\\|'));
+      if (r === 0) align[c] = cell.attrs.align ?? null;
+    });
+    rows.push(cells);
+  });
+  const width = Math.max(1, ...rows.map((r) => r.length));
+  const line = (cells: string[]) => `| ${Array.from({ length: width }, (_, i) => cells[i] ?? '').join(' | ')} |`;
+  const rule = Array.from({ length: width }, (_, i) => ({ left: ':---', center: ':---:', right: '---:' })[align[i] as 'left'] ?? '---');
+  return [line(rows[0] ?? []), line(rule), ...rows.slice(1).map(line)].join('\n');
 }
 
 function blockMarkdown(node: PMNode): string {
@@ -245,17 +393,26 @@ function blockMarkdown(node: PMNode): string {
     const fence = '`'.repeat(Math.max(3, longestRun(node.textContent) + 1));
     return `${fence}${node.attrs.language ?? ''}\n${node.textContent}\n${fence}`;
   }
-  if (name === 'bulletList' || name === 'orderedList') {
+  if (name === 'rawBlock') return node.textContent;
+  if (name === 'horizontalRule') return '---';
+  if (name === 'fileCard') return `[${String(node.attrs.name).replace(/[[\]]/g, '')}](${attachmentRef(node.attrs.id)})`;
+  if (name === 'table') return tableMarkdown(node);
+  if (name === 'heading') return node.content.size ? `${'#'.repeat(node.attrs.level)} ${inlineMarkdown(node)}` : '';
+  if (name === 'blockquote') {
+    const body = blocksMarkdown(node);
+    return body ? body.split('\n').map((line) => (line ? `> ${line}` : '>')).join('\n') : '';
+  }
+  if (isList(node)) {
     const start = Number(node.attrs.start) || 1;
     const items: string[] = [];
     node.forEach((item, _offset, index) => {
-      const marker = name === 'orderedList' ? `${start + index}. ` : '- ';
-      const pad = ' '.repeat(marker.length);
+      const marker = (name === 'orderedList' ? `${start + index}. ` : '- ') + (item.attrs.checked == null ? '' : item.attrs.checked ? '[x] ' : '[ ] ');
+      const pad = ' '.repeat(name === 'orderedList' ? `${start + index}. `.length : 2);
       let body = '';
       let prev: PMNode | null = null;
       item.forEach((child) => {
         // 项里的第二段要空一行才不会并进第一段；嵌套列表、代码块紧跟着写
-        if (prev) body += prev.type.name === 'paragraph' && child.type.name === 'paragraph' ? '\n\n' : '\n';
+        if (prev) body += (isList(child) || child.type.name === 'codeBlock') && prev.type.name !== 'blockquote' ? '\n' : '\n\n';
         body += blockMarkdown(child);
         prev = child;
       });
@@ -263,23 +420,28 @@ function blockMarkdown(node: PMNode): string {
     });
     return items.join('\n');
   }
-  return inlineMarkdown(node);
+  return node.content.size ? inlineMarkdown(node) : '';
 }
 
 /** 能直接接在段落下一行的列表（CommonMark：无序列表、从 1 开始的有序列表可以打断段落） */
 const interruptsParagraph = (node: PMNode) =>
   node.type.name === 'bulletList' || (node.type.name === 'orderedList' && (Number(node.attrs.start) || 1) === 1);
 
-/** 整篇或复制出去的一段 → Markdown：块之间空一行（段落下面紧跟的列表除外，渲染一样），空段落不写 */
-export function richToMarkdown(fragment: Fragment): string {
+function blocksMarkdown(parent: { forEach(f: (node: PMNode) => void): void }): string {
   let out = '';
   let prev: PMNode | null = null;
-  fragment.forEach((node) => {
+  const each = (node: PMNode) => {
     const md = blockMarkdown(node);
     if (!md.trim()) return;
     if (prev) out += prev.type.name === 'paragraph' && interruptsParagraph(node) ? '\n' : '\n\n';
     out += md;
     prev = node;
-  });
+  };
+  parent.forEach(each);
   return out;
+}
+
+/** 整篇或复制出去的一段 → Markdown：块之间空一行（段落下面紧跟的列表除外，渲染一样），空段落不写 */
+export function richToMarkdown(fragment: Fragment): string {
+  return blocksMarkdown(fragment);
 }
