@@ -213,7 +213,7 @@ describe('IssueDescription', () => {
     api.patch.mockImplementation(async (_url: string, body: Record<string, unknown>) =>
       body.description !== undefined
         ? { ...ISSUE, description: body.description, revision: 5 }
-        : { ...ISSUE, revision: 4, attachments: [att({ id: 'a4', blob_id: 'b4', filename: 'paste.png', content_type: 'image/png' })] },
+        : { ...ISSUE, revision: 4, attachments: [att({ id: 'a4', blob_id: 'b4', filename: 'paste.png', content_type: 'image/png', embedded: true })] },
     );
     const { rerender } = render(<IssueDescription issue={ISSUE} {...props()} />);
     const editor = (await screen.findByLabelText('create.descriptionPlaceholder')) as HTMLElement & {
@@ -231,16 +231,23 @@ describe('IssueDescription', () => {
     act(() => {
       editor.dispatchEvent(paste);
     });
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { attachment_ids: ['b4'] }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { inline_attachment_ids: ['b4'] }));
     // 图片就地进了正文，随后自动存成 ![名字](attachment://blob_id)
     await waitFor(() => expect(JSON.stringify(editor.editor.getJSON())).toContain('attachment://b4'));
     await waitFor(
       () => expect(api.patch).toHaveBeenCalledWith('/team/v1/issues/i1', { description: expect.stringContaining('![paste.png](attachment://b4)'), expected_revision: 3 }),
       { timeout: 3000 },
     );
-    // 正文里已经有的图片，下面的附件卡片行不再列
-    rerender(<IssueDescription issue={{ ...ISSUE, revision: 5, description: 'first![paste.png](attachment://b4)', attachments: [att({ id: 'a4', blob_id: 'b4', filename: 'paste.png' })] }} {...props()} />);
+    // 嵌进正文的图，下面的附件卡片行不列；把图从正文删掉后也不冒出来（附件记录留着，撤销能恢复）
+    const embedded = att({ id: 'a4', blob_id: 'b4', filename: 'paste.png', embedded: true });
+    rerender(<IssueDescription issue={{ ...ISSUE, revision: 5, description: 'first![paste.png](attachment://b4)', attachments: [embedded] }} {...props()} />);
     expect(screen.queryByText('paste.png', { selector: 'span.truncate' })).toBeNull();
+    rerender(<IssueDescription issue={{ ...ISSUE, revision: 6, description: 'first', attachments: [embedded] }} {...props()} />);
+    expect(screen.queryByText('paste.png', { selector: 'span.truncate' })).toBeNull();
+    expect(api.del).not.toHaveBeenCalled();
+    // 回形针加的附件即使正文没引用也照列
+    rerender(<IssueDescription issue={{ ...ISSUE, revision: 6, description: 'first', attachments: [embedded, att({ id: 'a5', blob_id: 'b5', filename: 'clip.pdf' })] }} {...props()} />);
+    expect(screen.getByText('clip.pdf')).toBeTruthy();
   });
 });
 

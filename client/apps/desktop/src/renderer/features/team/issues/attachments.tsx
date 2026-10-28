@@ -41,6 +41,8 @@ export interface UploadedBlob {
   filename: string;
   size_bytes: number;
   content_type: string;
+  /** 从正文粘贴 / 拖入嵌进去的（评论草稿里用来区分「正文里的」和「附件小条里的」） */
+  embedded?: boolean;
 }
 
 /**

@@ -230,6 +230,7 @@ describe('editing a comment', () => {
       content: 'old text more',
       expected_revision: 3,
       attachment_ids: [],
+      inline_attachment_ids: [],
       suppress_employee_ids: ['e1'],
     });
     expect(onSent).toHaveBeenCalled();

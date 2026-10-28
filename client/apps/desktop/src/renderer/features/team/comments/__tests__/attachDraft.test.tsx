@@ -87,27 +87,51 @@ describe('comment draft attachments', () => {
     expect(commentDrafts.get(KEY).attachments).toEqual([]);
   });
 
-  it('a pasted screenshot uploads into the draft, survives a remount, and goes out with the comment', async () => {
-    upload.mockResolvedValue(blob('b9', 'shot.png'));
+  it('a pasted screenshot is embedded in the comment body (not the strip), survives a remount, and goes out as an inline attachment', async () => {
+    let finish: (b: UploadedBlob) => void = () => {};
+    upload.mockReturnValue(new Promise<UploadedBlob>((r) => (finish = r)));
     const first = render(<CommentComposer issue={ISSUE} runs={[]} />);
-    const box = screen.getByLabelText(/^comment\.placeholder/);
+    const box = screen.getByLabelText(/^comment\.placeholder/) as HTMLElement & { editor: { getJSON: () => unknown } };
     const event = pasteFiles(box, [new File(['png'], 'shot.png', { type: 'image/png' })]);
     expect(event.defaultPrevented).toBe(true);
-    await waitFor(() => expect(commentDrafts.get(KEY).attachments.map((a) => a.id)).toEqual(['b9']));
+    // 还在传：原位一个占位，发送被挡住
+    await waitFor(() => expect(document.querySelector('[data-upload-placeholder]')).toBeTruthy());
+    expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('upload.blocked')).toBeTruthy();
+    await act(async () => finish(blob('b9', 'shot.png')));
+    await waitFor(() => expect(commentDrafts.get(KEY).attachments).toEqual([{ ...blob('b9', 'shot.png'), embedded: true }]));
     expect(upload).toHaveBeenCalledWith('s1', expect.objectContaining({ filename: 'shot.png', contentType: 'image/png' }));
-    expect(document.querySelector('[data-draft-attachment="shot.png"]')).toBeTruthy();
+    // 占位换成了正文里的图，附件小条里没有它
+    expect(document.querySelector('[data-upload-placeholder]')).toBeNull();
+    expect(JSON.stringify(box.editor.getJSON())).toContain('attachment://b9');
+    expect(document.querySelector('[data-draft-attachment="shot.png"]')).toBeNull();
 
     first.unmount();
     resetCommentDraftsForTest();
     render(<CommentComposer issue={ISSUE} runs={[]} />);
-    expect(document.querySelector('[data-draft-attachment="shot.png"]')).toBeTruthy();
-    const editor = screen.getByLabelText(/^comment\.placeholder/) as HTMLElement & { editor: { commands: { insertContent: (t: string) => void } } };
-    act(() => editor.editor.commands.insertContent('see'));
+    expect(commentDrafts.get(KEY).content).toContain('attachment://b9');
     fireEvent.click(await screen.findByRole('button', { name: 'comment.send' }));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith('/team/v1/issues/i1/comments', expect.objectContaining({ content: 'see', attachment_ids: ['b9'] })),
+      expect(post).toHaveBeenCalledWith(
+        '/team/v1/issues/i1/comments',
+        expect.objectContaining({ content: expect.stringContaining('![shot.png](attachment://b9)'), attachment_ids: [], inline_attachment_ids: ['b9'] }),
+      ),
     );
     await waitFor(() => expect(commentDrafts.get(KEY).attachments).toEqual([]));
+  });
+
+  it('a failed paste upload leaves a red removable placeholder that still blocks sending until removed', async () => {
+    upload.mockRejectedValue(new Error('boom'));
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    const box = screen.getByLabelText(/^comment\.placeholder/) as HTMLElement & { editor: { commands: { insertContent: (t: string) => void } } };
+    act(() => box.editor.commands.insertContent('see'));
+    pasteFiles(box, [new File(['png'], 'shot.png', { type: 'image/png' })]);
+    await waitFor(() => expect(document.querySelector('[data-upload-state="failed"]')).toBeTruthy());
+    expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'upload.remove' }));
+    expect(document.querySelector('[data-upload-placeholder]')).toBeNull();
+    await waitFor(() => expect((screen.getByRole('button', { name: 'comment.send' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(commentDrafts.get(KEY).attachments).toEqual([]);
   });
 
   it('a file dropped anywhere on the comment box uploads too, with a dashed overlay while dragging', async () => {

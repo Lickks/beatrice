@@ -66,6 +66,8 @@ export interface TeamAttachment {
   size_bytes: number;
   uploader_type: string;
   uploader_id: string;
+  /** 从正文粘贴 / 拖入嵌进去的：不进下面的附件列表（正文里的图删了也不冒出来） */
+  embedded?: boolean;
   created_at: string;
 }
 

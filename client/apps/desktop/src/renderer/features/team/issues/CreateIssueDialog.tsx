@@ -39,7 +39,7 @@ import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { CreateHandoffHint } from '../workflows/CreateHandoffHint';
-import { AttachmentDraft, FileDropOverlay, useFileDropZone, useUploads, type UploadedBlob } from './attachments';
+import { AttachmentDraft, FileDropOverlay, uploadFiles, useFileDropZone, useUploads, type UploadedBlob } from './attachments';
 import { resolveIssueRef } from './detail/CommentComposer';
 import { useMentionPicker } from './detail/useMentionPicker';
 import { SourceContextPreviewCard, useSourceContextFailure } from './detail/SourceContext';
@@ -275,10 +275,28 @@ export function CreateIssueDialog({
   };
   // 描述里的 @ 弹层和任务编号自动链接（和评论、详情页描述一样）
   const picker = useMentionPicker({ spaceId, placement: 'below' });
-  // 粘贴 / 拖进描述编辑器的图片就地显示；其他文件仍是底部的附件小条
-  const attachInline = async (picked: File[]) => {
-    for (const blob of await attach(picked)) if (blob.content_type.startsWith('image/')) picker.editor.current?.insertAttachment(blob);
+  /** 描述里有还没传完（或传失败还没移除）的粘贴文件：挡住创建 */
+  const [uploadingInline, setUploadingInline] = useState(false);
+  /**
+   * 粘贴 / 拖进描述编辑器的单个文件：编辑器先放上传占位，传完图片原位换成图片（标成「从正文嵌入」，创建时按 inline_attachment_ids 提交、不进附件小条）；
+   * 其他文件进底部的附件小条，占位直接去掉（返回 null）。
+   */
+  const embedFile = async (file: File) => {
+    let blob: UploadedBlob;
+    try {
+      [blob] = await uploadFiles(spaceId, [file]);
+    } catch (e) {
+      throw new Error(decodeTeamError(e).message);
+    }
+    const image = blob.content_type.startsWith('image/');
+    setFiles((cur) => [...cur, image ? { ...blob, embedded: true } : blob]);
+    return image ? blob : null;
   };
+  /** 提交的附件：小条里的 + 描述里还引用着的嵌入图片（嵌入后又从描述删掉的不带） */
+  const attachmentIds = () => ({
+    attachment_ids: files.filter((f) => !f.embedded).map((f) => f.id),
+    inline_attachment_ids: files.filter((f) => f.embedded && draft.description.includes(`attachment://${f.id}`)).map((f) => f.id),
+  });
   const drop = useFileDropZone((picked) => void attach(picked), open);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -312,6 +330,8 @@ export function CreateIssueDialog({
   /** 不带预填打开的才记草稿（子任务、看板某列这类带预填的不覆盖它） */
   const keepDraft = useRef(false);
   const [mode, setMode] = useState<CreateMode>('manual');
+  // 编辑器重挂（换模式、重置）时，旧编辑器里没传完的占位跟着没了
+  useEffect(() => setUploadingInline(false), [editorKey, mode]);
   // 工具栏上没勾常驻的字段收在「⋯」里：从那里点出来的字段留在工具栏（opening 是刚点的那个，挂上就打开它的选择器）
   const createFields = useCreateFields(spaceId);
   const [revealed, setRevealed] = useState<ReadonlySet<ManualCreateField>>(new Set());
@@ -502,7 +522,7 @@ export function CreateIssueDialog({
         project_id: draft.project_id ?? undefined,
         priority: draft.priority !== 'none' ? draft.priority : undefined,
         due_date: draft.due_date ?? undefined,
-        attachment_ids: files.length ? files.map((f) => f.id) : undefined,
+        attachment_ids: files.some((f) => !f.embedded) ? files.filter((f) => !f.embedded).map((f) => f.id) : undefined,
       };
       if (anchorCommentId) {
         if (!(await postSubIssue({ mode: 'agent', quick_create: quick }))) return;
@@ -538,13 +558,17 @@ export function CreateIssueDialog({
   const submit = async () => {
     if (mode === 'agent') return submitQuick();
     if (!draft.title.trim() || busy || uploads.busy) return;
+    if (uploadingInline || picker.editor.current?.hasActiveUploads()) {
+      setError(t('upload.blocked'));
+      return;
+    }
     setBusy(true);
     try {
       const body: Record<string, unknown> = {
         ...draft,
         title: draft.title.trim(),
         stage: draft.parent_id ? draft.stage : null,
-        attachment_ids: files.map((f) => f.id),
+        ...attachmentIds(),
       };
       const issue = anchorCommentId
         ? await postSubIssue({ mode: 'manual', issue: body })
@@ -741,7 +765,8 @@ export function CreateIssueDialog({
                   onChange={(md) => set('description', md)}
                   onTrigger={picker.onTrigger}
                   onKeyDown={(e) => picker.onKeyDown(e)}
-                  onFiles={(picked) => void attachInline(picked)}
+                  onUploadFile={embedFile}
+                  onUploadingChange={setUploadingInline}
                   resolveIssueRef={(ref) => resolveIssueRef(spaceId, ref)}
                 />
               </Suspense>
@@ -806,13 +831,14 @@ export function CreateIssueDialog({
           )}
           <div className="flex shrink-0 items-center gap-2 px-5 pb-4 pt-2">
             <AttachmentDraft
-              // 已经在描述里显示的图片不再在这里列一遍；描述里删掉图片后它会重新出现在这里
-              value={files.filter((f) => !draft.description.includes(`attachment://${f.id}`))}
-              onChange={(kept) => setFiles((cur) => [...cur.filter((f) => draft.description.includes(`attachment://${f.id}`)), ...kept])}
+              // 从描述里粘贴 / 拖入嵌进去的图片只在描述里显示，不进这个小条（描述里删掉也不冒出来）
+              value={files.filter((f) => !f.embedded)}
+              onChange={(kept) => setFiles((cur) => [...cur.filter((f) => f.embedded), ...kept])}
               uploads={uploads}
               onPick={(picked) => void attach(picked)}
             />
             <span className="flex-1" />
+            {!agent && uploadingInline && <span className="text-xs text-[var(--text-tertiary)]">{t('upload.blocked')}</span>}
             {error && <span className="text-xs text-[var(--error-fg)]">{error}</span>}
             <button
               type="button"
@@ -834,7 +860,7 @@ export function CreateIssueDialog({
                 aria-label={agent ? t('quick.submit') : t('create.submit')}
                 // 缺标题时用 aria-disabled：按钮仍可悬停出提示，点一下把焦点送回标题框（照 Multica）；submit() 自己也会判空
                 aria-disabled={titleMissing || undefined}
-                disabled={uploads.busy || (!!anchorCommentId && !source.preview) || (agent && (!prompt.trim() || !actorUsable(actor)))}
+                disabled={uploads.busy || (!agent && uploadingInline) || (!!anchorCommentId && !source.preview) || (agent && (!prompt.trim() || !actorUsable(actor)))}
                 className={cn(titleMissing && 'cursor-not-allowed opacity-60')}
                 loading={busy}
                 onClick={() => (titleMissing ? titleRef.current?.focus() : void submit())}

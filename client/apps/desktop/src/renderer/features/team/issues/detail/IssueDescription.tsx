@@ -5,8 +5,8 @@
  * - 你改的期间别人也改了描述：不覆盖、不丢你的版本，出「服务端版本 / 我的版本」对比二选一（RevisionConflict）；
  *   没改过时别人（员工、别的成员）改了描述，编辑器直接换成新内容
  * - 打 `@` 选成员 / 数字员工 / 小队 / 项目 / 任务，打完任务编号（如 ABC-12）再敲空格自动变任务提及（和评论一样）
- * - 粘贴 / 拖进编辑器的图片就地显示在光标处（`![名字](attachment://<blob_id>)`），其余文件是一张文件卡片，都同时挂成任务附件；
- *   图片和文件卡片在正文里显示，下面的附件卡片行不再重复列它们
+ * - 粘贴 / 拖进编辑器的文件当场在光标处放一个上传占位，传完原位换成图片（`![名字](attachment://<blob_id>)`）或文件卡片，同时挂成任务附件并标成「从正文嵌入」；
+ *   嵌入的附件不进下面的附件卡片行（正文里把图删了也不冒出来，记录留着，撤销能恢复）；回形针、附件区加的才列在下面
  * - 下方一行：任务本身的表情回应、加表情、加附件（Multica ReactionBar + FileUploadButton）；
  *   再下面是描述附件卡片，上传者或 owner / admin 可删，点开应用内预览；文件拖到描述区外圈、点回形针，只挂附件卡片
  */
@@ -174,16 +174,30 @@ export function IssueDescription({
       setUploading(false);
     }
   };
-  /** 粘贴 / 拖进编辑器的文件：挂成任务附件，图片就地显示，其余放文件卡片 */
-  const attachInline = async (files: File[]) => {
-    for (const blob of await attach(files)) editor.current?.insertAttachment(blob);
+  /**
+   * 粘贴 / 拖进编辑器的单个文件：传上去、挂成任务附件并标成「从正文嵌入」（inline_attachment_ids），编辑器把占位原位换成图片 / 文件卡片。
+   * 嵌入的附件永远不进下面的附件列表；正文里把图删了附件记录也留着，撤销能把图恢复出来。
+   */
+  const embedFile = async (file: File) => {
+    try {
+      const [blob] = await uploadFiles(issue.space_id, [file]);
+      // 不带 expected_revision，正在改的描述按内容判冲突，不受它影响
+      onIssue(await teamApi.patch<TeamIssue>(`/team/v1/issues/${issue.id}`, { inline_attachment_ids: [blob.id] }));
+      onError(null);
+      return blob;
+    } catch (e) {
+      throw new Error(decodeTeamError(e).message);
+    }
   };
 
   const drop = useFileDropZone((files) => void attach(files));
 
   const reactions = issue.reactions ?? [];
-  // 正文里已经显示的图片 / 文件卡片，下面的附件卡片行不再重复
-  const cards = useMemo(() => (issue.attachments ?? []).filter((a) => !draft.includes(`attachment://${a.blob_id}`)), [issue.attachments, draft]);
+  // 从正文嵌入的（粘贴 / 拖入）永远不列；其余（回形针、附件区加的）正文里已经引用的也不重复
+  const cards = useMemo(
+    () => (issue.attachments ?? []).filter((a) => !a.embedded && !draft.includes(`attachment://${a.blob_id}`)),
+    [issue.attachments, draft],
+  );
   return (
     <div className="relative mt-3 rounded-md" {...drop.dropZoneProps}>
       {drop.isDragOver && <FileDropOverlay />}
@@ -199,7 +213,7 @@ export function IssueDescription({
                 label={t('create.descriptionPlaceholder')}
                 className="min-h-[72px] p-1"
                 onChange={onChange}
-                onFiles={(files) => void attachInline(files)}
+                onUploadFile={embedFile}
                 onTrigger={picker.onTrigger}
                 resolveIssueRef={(ref) => (ref.startsWith(`${prefix}-`) ? resolveIssueRef(issue.space_id, ref) : Promise.resolve(null))}
                 onCreateSubIssue={(title) => createSubIssue(issue.space_id, issue.id, title)}

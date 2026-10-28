@@ -38,7 +38,7 @@ import { CommentEditor, type CommentEditorHandle, type ComposerTrigger } from '.
 import { ReplyAnnotations } from '../../comments/ReplyAnnotations';
 import { useQuickActionSlash } from '../../quick-actions/useQuickActionSlash';
 import { recentIssues } from '../../search/recentIssues';
-import { AttachmentDraft, FileDropOverlay, useFileDropZone, useUploads } from '../attachments';
+import { AttachmentDraft, FileDropOverlay, uploadFiles, useFileDropZone, useUploads } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import { isNote, mentionMarkdown, mentionText } from '../mentions';
 import { ProjectIcon } from '../../projects/pickers';
@@ -241,13 +241,29 @@ export function CommentComposer({
   const annotations = draft.annotations;
   const replyParent = draft.replyTarget?.commentId ?? parentId;
   const targetGone = Boolean(draft.replyTarget && canReplyTo && !canReplyTo(draft.replyTarget.commentId));
-  const files = draft.attachments;
+  /** 草稿里所有附件：附件小条里的（回形针、拖到框上）+ 从正文粘贴 / 拖入嵌进去的（embedded，不进小条） */
+  const draftFiles = draft.attachments;
+  const files = useMemo(() => draftFiles.filter((f) => !f.embedded), [draftFiles]);
   const uploads = useUploads(issue.space_id);
+  /** 正文里有还没传完（或传失败还没移除）的粘贴文件：挡住发送 */
+  const [uploadingInline, setUploadingInline] = useState(false);
   /** 上传期间草稿被发出 / 清空，传完的就不再落进来（drafts 代次） */
   const attach = (picked: File[]) => {
     const key = draftKey;
     const generation = commentDrafts.generation(key);
     void uploads.upload(picked).then((blobs) => commentDrafts.addAttachments(key, blobs, generation));
+  };
+  /** 粘贴 / 拖进编辑器的单个文件：传上去，进草稿并标成「从正文嵌入」，编辑器把占位原位换成图片 / 文件卡片 */
+  const embedFile = async (file: File) => {
+    const key = draftKey;
+    const generation = commentDrafts.generation(key);
+    try {
+      const [blob] = await uploadFiles(issue.space_id, [file]);
+      commentDrafts.addAttachments(key, [{ ...blob, embedded: true }], generation);
+      return blob;
+    } catch (e) {
+      throw new Error(decodeTeamError(e).message);
+    }
   };
   const drop = useFileDropZone(attach);
   const [busy, setBusy] = useState(false);
@@ -414,13 +430,16 @@ export function CommentComposer({
     return false;
   };
 
+  /** 发出去的嵌入附件：正文里还引用着的（嵌入后又从正文删掉的不带） */
+  const embeddedIds = draftFiles.filter((f) => f.embedded && markdown.includes(`attachment://${f.id}`)).map((f) => f.id);
+  const attachedCount = files.length + embeddedIds.length;
   const triggered = (preview?.employees ?? []).filter((e) => !suppressed.has(e.id));
-  const canSend = hasReplyIntent(markdown, annotations) && !busy && !uploads.busy && !targetGone;
+  const canSend = hasReplyIntent(markdown, annotations) && !busy && !uploads.busy && !uploadingInline && !targetGone;
   /** 这条评论会路由给、正在这个任务上跑（或刚领走）的运行；编辑不织进也不停止运行 */
   const activeRun = editing
     ? undefined
     : runs.find((r) => (r.status === 'running' || r.status === 'dispatched') && triggered.some((e) => e.id === r.employee_id));
-  const canSteer = activeRun?.status === 'running' && !files.length;
+  const canSteer = activeRun?.status === 'running' && !attachedCount;
   const steerHere = activeRun
     ? parentId
       ? Boolean(activeRun.trigger_comment_id && (activeRun.trigger_comment_id === parentId || canReplyTo?.(activeRun.trigger_comment_id)))
@@ -435,11 +454,16 @@ export function CommentComposer({
         ? 'steer'
         : 'after_run';
   /** 默认会织进，但带了附件只能等本轮结束（照 Multica SteerAttachmentNotice） */
-  const attachmentsBlockSteer = Boolean(files.length && steerByDefault && (choice ?? 'steer') === 'steer');
+  const attachmentsBlockSteer = Boolean(attachedCount && steerByDefault && (choice ?? 'steer') === 'steer');
   const activeName = activeRun ? activeRun.employee_name || catalog.actorName('employee', activeRun.employee_id) : '';
 
+  const sendIds = () => ({ attachment_ids: files.map((f) => f.id), inline_attachment_ids: embeddedIds });
   const send = async () => {
     if (!canSend) return;
+    if (editor.current?.hasActiveUploads()) {
+      setError(t('upload.blocked'));
+      return;
+    }
     setBusy(true);
     try {
       const linked = await linkIssueRefs(markdown, prefix, issue.space_id);
@@ -447,7 +471,7 @@ export function CommentComposer({
         const comment = await teamApi.patch<TeamComment>(`/team/v1/comments/${editing.id}`, {
           content: linked,
           expected_revision: editing.revision,
-          attachment_ids: files.map((f) => f.id),
+          ...sendIds(),
           suppress_employee_ids: [...suppressed],
         });
         commentDrafts.clear(draftKey);
@@ -467,7 +491,7 @@ export function CommentComposer({
       const comment = await teamApi.post<TeamComment>(`/team/v1/issues/${issue.id}/comments`, {
         content: body,
         parent_id: replyParent ?? null,
-        attachment_ids: files.map((f) => f.id),
+        ...sendIds(),
         suppress_employee_ids: [...suppressed],
         steer_run_ids: activeRun && action === 'steer' ? [activeRun.id] : [],
       });
@@ -526,6 +550,8 @@ export function CommentComposer({
         onTrigger={onTrigger}
         onKeyDown={onKeyDown}
         onFiles={attach}
+        onUploadFile={embedFile}
+        onUploadingChange={setUploadingInline}
         resolveIssueRef={(ref) => (ref.startsWith(`${prefix}-`) ? resolveIssueRef(issue.space_id, ref) : Promise.resolve(null))}
         onCreateSubIssue={(title) => createSubIssue(issue.space_id, issue.id, title)}
       />
@@ -651,6 +677,7 @@ export function CommentComposer({
         />
         {isNote(markdown) && <span className="text-xs text-[var(--text-tertiary)]">{t('comment.noteHint')}</span>}
         <span className="flex-1" />
+        {uploadingInline && <span className="text-xs text-[var(--text-tertiary)]">{t('upload.blocked')}</span>}
         {targetGone && <span className="text-xs text-[var(--error-fg)]">{t('annotation.targetDeleted')}</span>}
         {error && <span className="text-xs text-[var(--error-fg)]">{error}</span>}
         {cancel && (
