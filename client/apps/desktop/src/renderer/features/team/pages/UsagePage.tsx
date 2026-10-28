@@ -3,12 +3,15 @@
  * 概览：总计 KPI（费用、tokens、运行时长、运行数）、趋势卡（按天/按周 × 费用/tokens/时长/运行）、按数字员工排行；
  * 按数字员工的行点进员工详情。趋势默认看所选时间内第一个有数据的指标（Tokens → 费用 → 时长 → 运行），
  * 「运行」按成功 / 失败 / 已停止堆叠，指标全为 0 时图里写一句说明。
- * 错误页：失败 KPI、按天失败、按原因、按数字员工；点原因或员工那一行，下面列出对应的失败运行并滚到它
+ * 错误页：失败 KPI、按天失败、按原因（上面是失败构成条：原因码按 Multica 归成认证 / 限流 / 超时 / 模型服务 / 运行时 / 智能体 / 其他）、
+ * 按数字员工（可切按失败数 / 失败率排，失败率不足 10 次的样本沉底）；点原因或员工那一行，下面列出对应的失败运行并滚到它
  * （任务编号 + 标题；不在任务上的写「对话：名字」或「任务已删除」），点一条去任务 / 对话，「执行记录」直接打开那次运行的记录。
  * 列不出来的（私有数字员工、别人的私聊、已删除的对话）按缘由分别计数；失败数旁的提示写「可查看 N / 共 M」。
  * 看不见的私有数字员工合并成「受限」一行。
  * 卡片、KPI 小块、柱图、下拉都照 Solo 设置 → 用量历史的样式。费用为 0（没配单价）时一律写「未计价 / —」。
- * 选了项目时筛选器旁有「×」回到全部项目。收到运行结束事件或 `reset` 时重取。
+ * 选了项目时筛选器旁有「×」回到全部项目，项目下拉里每项带项目图标。收到运行结束事件或 `reset` 时重取。
+ * 头部右侧写「时区偏移 · 更新于 HH:MM」（按个人资料里的时区，时间是最近一次取数成功的时刻）；
+ * 第一次取数前画骨架块（不画 0 值 KPI 和空状态），取数失败给「加载失败 + 重试」，不把失败当成「没有用量」。
  */
 import { ArrowDown, ArrowUp, BarChart3, ChevronRight, Lock, RefreshCw, ScrollText, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
@@ -20,30 +23,38 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 
 import { qs, teamApi } from '../api';
+import { timezoneOffset } from '../autopilots/autopilotData';
+import { LoadFailed, Skeleton } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { EmployeeQuotaText } from '../employees/EmployeeQuota';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { ProjectIcon } from '../projects/pickers';
 import { BarChart } from '../usage/BarChart';
 import { TeamSelect } from './settings/TeamSelect';
 import {
   bucketize,
   dayKeys,
   durationScale,
+  FAILURE_CLASS_COLOR,
+  failureMix,
   fmtCost,
   fmtDuration,
   fmtTokens,
   HIDDEN_CAUSES,
+  MIN_RATE_SAMPLE,
   reasonLabel,
   RESTRICTED,
+  sortFailures,
   sumTotals,
   TIME_RANGES,
   totalTokens,
   viewerTz,
   type DailyUsage,
   type EmployeeUsage,
+  type FailureClass,
   type FailedRun,
   type FailedRunsPage,
   type FailureByEmployee,
@@ -77,10 +88,14 @@ function grainsFor(days: TimeRange): Grain[] {
 function useUsageData(spaceId: string, days: TimeRange, projectId: string) {
   const [data, setData] = useState<Data>(EMPTY);
   const [loading, setLoading] = useState(true);
+  // 取过一次数才算「有数据」：之前画骨架；失败了给重试，不当成没有用量
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const load = useCallback(() => {
     const base = `/team/v1/spaces/${encodeURIComponent(spaceId)}/usage`;
     const q = qs({ days, project_id: projectId || undefined, tz: viewerTz() });
-    const get = <T,>(p: string) => teamApi.get<T[]>(`${base}/${p}${q}`).then((r) => (Array.isArray(r) ? r : [])).catch(() => [] as T[]);
+    const get = <T,>(p: string) => teamApi.get<T[]>(`${base}/${p}${q}`).then((r) => (Array.isArray(r) ? r : []));
     setLoading(true);
     void Promise.all([
       get<DailyUsage>('daily'),
@@ -90,24 +105,30 @@ function useUsageData(spaceId: string, days: TimeRange, projectId: string) {
       teamApi
         .get<FailedRunsPage>(`${base}/failures/runs${q}`)
         .then((r) => (r && Array.isArray(r.runs) ? { runs: r.runs, hidden: Array.isArray(r.hidden) ? r.hidden : [] } : NO_RUNS))
+        // 失败运行明细是附带的列表，取不到只当没有，不拖垮整页
         .catch(() => NO_RUNS),
-    ]).then(([daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns]) => {
-      setData({ daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns });
-      setLoading(false);
-    });
+    ])
+      .then(([daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns]) => {
+        setData({ daily, byEmployee, failuresDaily, failuresByEmployee, failedRuns });
+        setFailed(false);
+        setLoaded(true);
+        setUpdatedAt(new Date());
+      })
+      .catch(() => setFailed(true))
+      .finally(() => setLoading(false));
   }, [spaceId, days, projectId]);
   useEffect(load, [load]);
   useTeamEvents((e) => {
     if (e.type === 'reset' || (REFRESH_EVENTS.has(e.type) && e.space_id === spaceId)) load();
   });
-  return { data, loading, reload: load };
+  return { data, loading, loaded, failed, updatedAt, reload: load };
 }
 
 function useProjects(spaceId: string) {
-  const [projects, setProjects] = useState<{ id: string; title: string }[]>([]);
+  const [projects, setProjects] = useState<{ id: string; title: string; icon: string }[]>([]);
   useEffect(() => {
     teamApi
-      .get<{ id: string; title: string }[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/projects`)
+      .get<{ id: string; title: string; icon: string }[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/projects`)
       .then((r) => setProjects(Array.isArray(r) ? r : []))
       .catch(() => setProjects([]));
   }, [spaceId]);
@@ -143,6 +164,29 @@ function Card({ title, subtitle, actions, children }: { title: string; subtitle?
 
 const ALL_PROJECTS = '__all__';
 
+/** 第一次取数前的占位：KPI 四块 + 趋势图 + 排行表（和取到数据后的版面同尺寸，不跳）。 */
+function UsageSkeleton() {
+  const { t } = useTranslation('team');
+  return (
+    <div role="status" aria-label={t('state.loading')} className="flex flex-col gap-3.5">
+      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4">
+        <Skeleton className="mb-3 h-4 w-32" />
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[74px]" />)}
+        </div>
+      </div>
+      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4">
+        <Skeleton className="mb-3 h-4 w-24" />
+        <Skeleton className="h-48 w-full" />
+      </div>
+      <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4">
+        <Skeleton className="h-4 w-28" />
+        {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-4 w-full" />)}
+      </div>
+    </div>
+  );
+}
+
 export function UsagePage() {
   const { t } = useTranslation('teamUsage');
   const spaceId = useTeamSpaceId();
@@ -151,7 +195,7 @@ export function UsagePage() {
   const [days, setDays] = useState<TimeRange>(30);
   const [projectId, setProjectId] = useState('');
   const projects = useProjects(spaceId);
-  const { data, loading, reload } = useUsageData(spaceId, days, projectId);
+  const { data, loading, loaded, failed, updatedAt, reload } = useUsageData(spaceId, days, projectId);
 
   const setTab = (next: Tab) => setParams(next === 'usage' ? {} : { tab: next }, { replace: true });
 
@@ -159,10 +203,20 @@ export function UsagePage() {
     <TeamPage
       title={t('page.title')}
       actions={
-        <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('page.refresh')} onClick={reload}
-          disabled={loading}>
-          <RefreshCw size={14} className={cn(loading && 'animate-spin')} />
-        </Button>
+        <>
+          {updatedAt && (
+            <span className="mr-2 text-12 tabular-nums text-[var(--text-tertiary)]">
+              {t('page.timezoneUpdated', {
+                tz: timezoneOffset(viewerTz()),
+                time: updatedAt.toLocaleTimeString('en-GB', { timeZone: viewerTz(), hour: '2-digit', minute: '2-digit' }),
+              })}
+            </span>
+          )}
+          <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('page.refresh')} onClick={reload}
+            disabled={loading}>
+            <RefreshCw size={14} className={cn(loading && 'animate-spin')} />
+          </Button>
+        </>
       }
     >
       <div className="flex h-11 items-center justify-between gap-2 overflow-x-auto border-b border-[var(--border-default)] px-4">
@@ -199,7 +253,7 @@ export function UsagePage() {
               ariaLabel={t('page.project')}
               value={projectId || ALL_PROJECTS}
               onValueChange={(v) => setProjectId(v === ALL_PROJECTS ? '' : v)}
-              options={[{ value: ALL_PROJECTS, label: t('page.allProjects') }, ...projects.map((p) => ({ value: p.id, label: p.title }))]}
+              options={[{ value: ALL_PROJECTS, label: t('page.allProjects') }, ...projects.map((p) => ({ value: p.id, label: p.title, icon: <ProjectIcon value={p.icon} size={14} /> }))]}
             />
             {projectId && (
               <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('page.clearProject')}
@@ -211,8 +265,12 @@ export function UsagePage() {
         </div>
       </div>
       <div className="mx-auto flex max-w-6xl flex-col gap-3.5 p-6">
-        {tab === 'usage' ? (
-          <UsageTab data={data} days={days} loading={loading} filtered={Boolean(projectId)} onShowAll={() => setProjectId('')} />
+        {failed ? (
+          <LoadFailed onRetry={reload} />
+        ) : !loaded ? (
+          <UsageSkeleton />
+        ) : tab === 'usage' ? (
+          <UsageTab data={data} days={days} filtered={Boolean(projectId)} onShowAll={() => setProjectId('')} />
         ) : (
           <ErrorsTab data={data} days={days} />
         )}
@@ -234,10 +292,9 @@ const RUN_SERIES = [
 const runParts = (u: UsageTotals | undefined) =>
   !u ? [0, 0, 0] : [Math.max(0, u.run_count - u.failed_count - u.cancelled_count), u.failed_count, u.cancelled_count];
 
-function UsageTab({ data, days, loading, filtered, onShowAll }: {
+function UsageTab({ data, days, filtered, onShowAll }: {
   data: Data;
   days: TimeRange;
-  loading: boolean;
   /** 筛了单个项目：空状态说「这个项目没有运行」，给回到全部项目的按钮 */
   filtered: boolean;
   onShowAll: () => void;
@@ -251,7 +308,7 @@ function UsageTab({ data, days, loading, filtered, onShowAll }: {
   const keys = useMemo(() => dayKeys(days), [days]);
   const byDate = useMemo(() => new Map(data.daily.map((d) => [d.date, d])), [data.daily]);
 
-  if (!loading && data.daily.length === 0 && data.byEmployee.length === 0) {
+  if (data.daily.length === 0 && data.byEmployee.length === 0) {
     return (
       <div className="flex flex-col items-center rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] py-12 text-center">
         <BarChart3 size={22} className="text-[var(--text-tertiary)]" />
@@ -479,6 +536,7 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
   const grains = grainsFor(days);
   const [grain, setGrain] = useState<Grain>(grains[0]);
   const [drill, setDrill] = useState<Drill | null>(null);
+  const [offenderSort, setOffenderSort] = useState<'failed' | 'rate'>('failed');
   const activeGrain = grains.includes(grain) ? grain : grains[0];
   const keys = useMemo(() => dayKeys(days), [days]);
 
@@ -513,6 +571,8 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
     };
   }, [data.failuresDaily, data.failuresByEmployee]);
   const avatarOf = useMemo(() => new Map(data.byEmployee.map((e) => [e.employee_id, e.avatar])), [data.byEmployee]);
+  const offenders = useMemo(() => sortFailures(byEmployee, offenderSort), [byEmployee, offenderSort]);
+  const mix = useMemo(() => failureMix(byReason), [byReason]);
 
   // 换了时间范围 / 项目后，点开的那组没了就收起
   const drillCount = !drill ? 0 : drill.kind === 'reason'
@@ -570,6 +630,7 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
       {failed > 0 && !drill && <p className="-mb-1.5 text-12 text-[var(--text-tertiary)]">{t('errors.pickHint')}</p>}
       <div className="grid gap-3.5 lg:grid-cols-2">
         <Card title={t('errors.byReason')}>
+          {mix.length > 0 && <FailureMix mix={mix} failed={failed} />}
           {byReason.length === 0 ? (
             <p className="text-12 text-[var(--text-tertiary)]">{t('errors.none')}</p>
           ) : (
@@ -602,7 +663,14 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
             </table>
           )}
         </Card>
-        <Card title={t('errors.byEmployee')}>
+        <Card
+          title={t('errors.byEmployee')}
+          actions={byEmployee.length > 0 && (
+            <SegmentedControl aria-label={t('errors.sortLabel')} value={offenderSort} onValueChange={setOffenderSort}
+              height={26} optionHeight={22}
+              options={[{ value: 'failed', label: t('errors.sortFailed') }, { value: 'rate', label: t('errors.sortRate') }]} />
+          )}
+        >
           {byEmployee.length === 0 ? (
             <p className="text-12 text-[var(--text-tertiary)]">{t('errors.none')}</p>
           ) : (
@@ -612,10 +680,11 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
                   <th className={cn(th, 'text-left')}>{t('leaderboard.employee')}</th>
                   <th className={cn(th, 'w-[56px] pl-3 text-right')}>{t('errors.colFailed')}</th>
                   <th className={cn(th, 'w-[56px] pl-3 text-right')} title={t('errors.colRunsHint')}>{t('errors.colRuns')}</th>
+                  <th className={cn(th, 'w-[64px] pl-3 text-right', offenderSort === 'rate' && 'text-[var(--text-primary)]')}>{t('errors.rate')}</th>
                 </tr>
               </thead>
               <tbody>
-                {byEmployee.map(([id, e]) => {
+                {offenders.map(([id, e]) => {
                   const top = [...e.reasons.entries()].sort((a, b) => b[1] - a[1])[0];
                   const name = id === RESTRICTED ? t('leaderboard.restricted') : e.name || t('leaderboard.deleted');
                   const props = rowProps({ kind: 'employee', key: id, name }, name);
@@ -632,6 +701,11 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
                         <span title={countTitle({ kind: 'employee', key: id, name }, e.failed)}>{e.failed}</span>
                       </td>
                       <td className={cn(td, 'pl-3 text-right tabular-nums')}>{e.total}</td>
+                      {/* 样本不足 10 次的失败率灰着写，按失败率排时沉在后面 */}
+                      <td className={cn(td, 'pl-3 text-right tabular-nums', e.total < MIN_RATE_SAMPLE && 'text-[var(--text-tertiary)]')}
+                        title={e.total < MIN_RATE_SAMPLE ? t('errors.smallSample', { count: MIN_RATE_SAMPLE }) : undefined}>
+                        {e.total ? `${((e.failed / e.total) * 100).toFixed(0)}%` : '—'}
+                      </td>
                     </tr>
                   );
                 })}
@@ -649,6 +723,29 @@ function ErrorsTab({ data, days }: { data: Data; days: TimeRange }) {
         />
       )}
     </>
+  );
+}
+
+/** 失败构成（照 Multica errors-tab ClassComposition）：一条按分类堆满 100% 的红色深浅条 + 图例，分类按次数从多到少 */
+function FailureMix({ mix, failed }: { mix: [FailureClass, number][]; failed: number }) {
+  const { t } = useTranslation('teamUsage');
+  return (
+    <div className="mb-3 flex flex-col gap-2">
+      <div className="flex h-2 w-full overflow-hidden rounded-full bg-[var(--surface-chip)]" aria-hidden>
+        {mix.map(([c, n]) => (
+          <div key={c} className="h-full" style={{ width: `${(n / failed) * 100}%`, backgroundColor: FAILURE_CLASS_COLOR[c] }} />
+        ))}
+      </div>
+      <ul aria-label={t('errors.mix')} className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        {mix.map(([c, n]) => (
+          <li key={c} className="flex items-center gap-1.5 text-12">
+            <span aria-hidden className="h-2 w-2 shrink-0 rounded-[2px]" style={{ backgroundColor: FAILURE_CLASS_COLOR[c] }} />
+            <span>{t(`errors.class.${c}`)}</span>
+            <span className="tabular-nums text-[var(--text-tertiary)]">{n}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

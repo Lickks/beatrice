@@ -2,7 +2,7 @@
 // D-417 数字员工经工具改的标出来并能回到那个任务 / 那次执行记录（周档，真跑一次）；D-418 页签开着时新改动实时出现。
 // 团队空间、数字员工经控制面对外接口准备；收尾删空间，再删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -38,15 +38,16 @@ async function createSpace(token) {
 
 async function createEmployee(token, spaceId, body = {}) {
   const emp = await must('POST', `/team/v1/spaces/${spaceId}/employees`, {
-    token, body: { name: accName('emp'), engine: 'claude', ...body },
+    token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, ...body },
   });
   aiUsers.push(emp.username);
   return emp;
 }
 
-/** 和 lab 用例同口径：优先 glm / flash 这类便宜模型 */
+/** 和 lab 用例同口径：优先 TEAM_MODEL，目录里没有再挑 glm / flash 这类便宜模型 */
 async function labModel(token, spaceId) {
   const ids = (await must('GET', `/team/v1/spaces/${spaceId}/models?engine=claude`, { token })).models.map((m) => m.id);
+  if (ids.includes(TEAM_MODEL)) return TEAM_MODEL;
   for (const hint of ['glm', 'flash', 'mini', 'haiku']) {
     const hit = ids.find((id) => id.toLowerCase().includes(hint));
     if (hit) return hit;

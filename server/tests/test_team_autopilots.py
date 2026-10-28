@@ -89,7 +89,7 @@ class Env:
         with self.h.ctx.session() as s:
             s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=(owner or self.alice)["id"],
                                   name=name, avatar="", engine="claude", access=access, access_members_json=[],
-                                  starters_json=[], custom_env_json={}, custom_args_json=[], mcp_config_json={},
+                                  starters_json=[], custom_env_json={}, mcp_config_json={},
                                   created_at=iso(), updated_at=iso()))
         return ai["id"]
 
@@ -609,6 +609,41 @@ def test_replay_delivery_bypasses_dedupe_and_refuses_rejected_or_queued() -> Non
     assert e.raw("POST", f"{base}/{replayed['id']}/replay").json()["code"] == "team_autopilot_trigger_disabled"
 
 
+def test_delivery_detail_keeps_request_response_and_attempts() -> None:
+    e = Env()
+    ap = e.autopilot(execution_mode="run_only")
+    trig = e.webhook(ap["id"], signing_secret="s3cret-s3cret-s3cret")
+    body = json.dumps({"event": "ping", "eventPayload": {"n": 1}}).encode()
+    sig = "sha256=" + hmac.new(b"s3cret-s3cret-s3cret", body, hashlib.sha256).hexdigest()
+    headers = {"X-Hub-Signature-256": sig, "Idempotency-Key": "k", "User-Agent": "acc-agent",
+               "Authorization": "Bearer secret", "X-GitHub-Event": "ping"}
+    first = e.hook(trig["webhook_path"], raw=body, headers=headers).json()
+    assert e.hook(trig["webhook_path"], raw=body, headers=headers).json()["status"] == "duplicate"
+    rejected = e.hook(trig["webhook_path"], raw=body, headers={"X-Hub-Signature-256": "sha256=00"}).json()
+    base = f"/autopilots/{ap['id']}/runs"
+    listed = {r["id"]: r for r in e.runs(ap["id"])}
+    row = listed[first["delivery_id"]]
+    assert (row["signature_status"], row["response_status"], row["attempt_count"]) == ("valid", 200, 2)
+    assert row["last_received_at"] >= row["triggered_at"] and "raw_body" not in row  # 请求体只在详情里
+    detail = e.call("GET", f"{base}/{first['delivery_id']}")
+    assert detail["raw_body"] == body.decode()
+    # 只留白名单里的头；签名头只记有没有，Authorization 不存
+    assert detail["selected_headers"] == {"user-agent": "acc-agent", "x-github-event": "ping", "idempotency-key": "k",
+                                          "x-hub-signature-256-present": True}
+    assert json.loads(detail["response_body"]) == first
+    bad = e.call("GET", f"{base}/{rejected['delivery_id']}")
+    assert (bad["signature_status"], bad["response_status"]) == ("invalid", 401)
+    assert json.loads(bad["response_body"])["reason"] == "invalid_signature"
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamRun, row["run_id"]).status = "completed"
+    again = e.call("POST", f"{base}/{first['delivery_id']}/replay")["id"]
+    replayed = e.call("GET", f"{base}/{again}")
+    assert (replayed["signature_status"], replayed["response_status"], replayed["response_body"]) == ("not_required", None, None)
+    assert replayed["raw_body"] == detail["raw_body"] and replayed["selected_headers"] == detail["selected_headers"]
+    assert e.raw("GET", f"{base}/{first['delivery_id']}", e.outsider).status_code in (403, 404)
+    assert e.raw("GET", f"{base}/nope").status_code == 404
+
+
 def test_rate_limiter_sliding_window_and_peek() -> None:
     svc = Env().h.ctx.services["autopilots"]
     assert all(svc.rate_limited("k", now=100.0 + i * 0.1) == 0 for i in range(60))
@@ -757,6 +792,46 @@ def test_employee_adds_trigger_to_existing_autopilot() -> None:
     assert r.status_code == 200, r.text
     assert r.json()["result"]["for_reply"]["schedules"][0]["schedule"] == "工作日 09:00（UTC）"
     assert e.call("GET", f"/autopilots/{ap['id']}")["triggers"][0]["cron_expression"] == "0 9 * * 1-5"
+
+
+def test_employee_manages_triggers_and_deletes_autopilot() -> None:
+    """照 multica autopilot trigger-update / trigger-delete / trigger-rotate-url / delete；按所有者的写权限判。"""
+    e = Env()
+    token = e.token()
+
+    def call(name: str, args: dict) -> Any:
+        r = e.tool(token, name, args)
+        assert r.status_code == 200, r.text
+        return r.json()["result"]
+
+    ap = e.autopilot()
+    sched = e.call("POST", f"/autopilots/{ap['id']}/triggers", json={"kind": "schedule", "cron_expression": "0 9 * * *"})
+    hook = e.webhook(ap["id"])
+    got = call("autopilot_trigger_update", {"autopilot_id": ap["id"], "trigger_id": sched["id"], "cron": "0 10 * * *",
+                                            "timezone": "UTC", "label": "早上"})
+    assert (got["cron_expression"], got["timezone"], got["label"]) == ("0 10 * * *", "UTC", "早上")
+    assert call("autopilot_trigger_update", {"autopilot_id": ap["id"], "trigger_id": sched["id"],
+                                             "enabled": False})["next_run_at"] is None
+    assert e.tool(token, "autopilot_trigger_update", {"autopilot_id": ap["id"], "trigger_id": sched["id"]}).status_code == 400
+    # 新地址只在这次返回一次，旧地址立刻作废、新地址能投递
+    rotated = call("autopilot_trigger_rotate_url", {"autopilot_id": ap["id"], "trigger_id": hook["id"]})
+    assert rotated["webhook_url"].endswith(rotated["webhook_path"]) and rotated["webhook_path"] != hook["webhook_path"]
+    assert e.hook(hook["webhook_path"], {}).status_code == 404
+    assert e.hook(rotated["webhook_path"], {}).status_code == 200
+    assert rotated["webhook_token"] not in json.dumps(call("autopilot_get", {"autopilot_id": ap["id"]}))
+    assert e.tool(token, "autopilot_trigger_rotate_url",
+                  {"autopilot_id": ap["id"], "trigger_id": sched["id"]}).status_code == 400
+    assert call("autopilot_trigger_delete", {"autopilot_id": ap["id"], "trigger_id": hook["id"]}) == {"deleted": True}
+    assert [t["id"] for t in e.call("GET", f"/autopilots/{ap['id']}")["triggers"]] == [sched["id"]]
+    # 所有者没有写权限（别人建的、没被加为协作者）→ 403
+    other = e.autopilot(e.bob)
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, e.emp).owner_id = e.carol["id"]
+    assert e.tool(token, "autopilot_delete", {"autopilot_id": other["id"]}).status_code == 403
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, e.emp).owner_id = e.alice["id"]
+    assert call("autopilot_delete", {"autopilot_id": ap["id"]})["status"] == "archived"
+    assert ap["id"] not in [a["id"] for a in call("autopilot_list", {})["autopilots"]]
 
 
 def test_tool_descriptions_route_automation_requests_to_autopilot_create() -> None:

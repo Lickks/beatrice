@@ -97,7 +97,7 @@ export function GoalPicker({
   const { goals } = useGoals(spaceId);
   const icon = <Target className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />;
   const options: PickerOption[] = [
-    { value: 'none', label: t('picker.none'), icon },
+    { value: 'none', label: t('picker.none'), icon, empty: true },
     ...goals
       .filter((g) => g.status !== 'achieved' && g.status !== 'cancelled')
       .map((g) => ({ value: g.id, label: g.title, icon: <GoalStatusIcon status={g.status} /> })),

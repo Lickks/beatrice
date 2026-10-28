@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from awb_cp import models as cm
 from awb_cp.team import models as tm
 from awb_cp.team.core import iso, new_id
+from awb_cp.team.runs import co_author_trailer
 from team_harness import TeamHarness
 
 
@@ -20,7 +22,7 @@ def setup(h: TeamHarness, *, access: str = "space") -> SimpleNamespace:
             s.add(tm.TeamMember(space_id="tsp", user_id=u["id"], role=role, created_at=iso()))
         s.add(tm.TeamEmployee(user_id=emp_user["id"], space_id="tsp", owner_id=alice["id"], name="Eve", engine="claude",
                               model="m", access=access, starters_json=[], access_members_json=[], custom_env_json={"K": "v"},
-                              custom_args_json=[], mcp_config_json={}, created_at=iso(), updated_at=iso()))
+                              mcp_config_json={}, created_at=iso(), updated_at=iso()))
         s.add(tm.TeamIssue(id="tis", space_id="tsp", number=1, title="T", status="in_progress", priority="high",
                            creator_type="member", creator_id=alice["id"], properties_json={}, last_activity_at=iso(),
                            created_at=iso(), updated_at=iso(), assignee_type="employee", assignee_id=emp_user["id"]))
@@ -221,3 +223,70 @@ def test_claim_payload_carries_disabled_runtime_skills() -> None:
         s.get(tm.TeamEmployee, x.emp).disabled_runtime_skills_json = ["notes"]
     enqueue(h, x)
     assert poll(h)[0]["run"]["disabled_skills"] == ["notes"]
+
+
+def test_claim_payload_coauthor_follows_space_setting_and_human_originator() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    with h.ctx.session() as s:
+        s.get(cm.User, x.alice["id"]).display_name = "Alice <Ops>"
+    enqueue(h, x, originator_user_id=x.alice["id"])
+    assert poll(h)[0]["run"]["coauthor"] == "Co-authored-by: Alice Ops <alice@beatrice.invalid>"
+    # 空间关了开关 / 没有真人触发（originator 是数字员工自己）→ 空
+    with h.ctx.session() as s:
+        s.get(tm.TeamSpace, "tsp").settings_json = {"vcs_co_author": False}
+    c = add_comment(h, x.alice["id"])
+    run = enqueue(h, x, trigger_source="mention", trigger_comment_id=c, originator_user_id=x.alice["id"])["run_id"]
+    with h.ctx.session() as s:
+        assert co_author_trailer(s, s.get(tm.TeamRun, run)) == ""
+        s.get(tm.TeamSpace, "tsp").settings_json = {}
+        s.get(tm.TeamRun, run).originator_user_id = x.emp
+        assert co_author_trailer(s, s.get(tm.TeamRun, run)) == ""
+        s.get(tm.TeamRun, run).originator_user_id = None
+        assert co_author_trailer(s, s.get(tm.TeamRun, run)) == ""
+
+
+def test_cancel_all_runs_of_an_employee_needs_manage_and_leaves_trail() -> None:
+    """照 Multica POST /agents/{id}/cancel-tasks：所有者或空间 owner/admin；排队、进行中的都停，各任务动态留痕。"""
+    h = TeamHarness()
+    x = setup(h)
+    running = enqueue(h, x)["run_id"]
+    poll(h)  # 领出去 → dispatched
+    c = add_comment(h, x.alice["id"])
+    queued = enqueue(h, x, trigger_source="mention", trigger_comment_id=c)["run_id"]
+    path = f"/team/v1/employees/{x.emp}/cancel-tasks"
+    assert h.client.post(path, headers=x.bob["headers"]).status_code == 403  # 普通成员管不了别人的员工
+    r = h.client.post(path, headers=x.alice["headers"])
+    assert r.status_code == 200 and r.json()["result"] == {"cancelled": 2}
+    with h.ctx.session() as s:
+        assert {s.get(tm.TeamRun, i).status for i in (running, queued)} == {"cancelled"}
+        acts = s.query(tm.TeamActivity).filter(tm.TeamActivity.action == "run_cancelled").all()
+        assert sorted(a.details_json["run_id"] for a in acts) == sorted([running, queued])
+        assert {a.actor_id for a in acts} == {x.alice["id"]}
+    assert any(cmd["type"] == "cancel" for cmd in poll(h, runs=[running]))
+    assert h.client.post(path, headers=x.alice["headers"]).json()["result"] == {"cancelled": 0}
+
+
+def test_rerun_issue_uses_current_assignee_fresh_session_and_replaces_pending() -> None:
+    """照 Multica POST /issues/{id}/rerun：不要求上次失败；现任负责人、新会话；撤掉它没开跑的，正在跑的不动。"""
+    h = TeamHarness()
+    x = setup(h, access="private")
+    pending = enqueue(h, x)["run_id"]
+    path = "/team/v1/issues/tis/rerun"
+    assert h.client.post(path, headers=x.bob["headers"]).json()["code"] == "invocation_not_allowed"  # 别人的私有员工
+    r = h.client.post(path, headers=x.alice["headers"])
+    assert r.status_code == 200, r.text
+    new = r.json()["result"]
+    assert new["status"] == "queued" and new["run_id"] != pending
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, pending).status == "cancelled"
+        run = s.get(tm.TeamRun, new["run_id"])
+        assert (run.trigger_source, run.force_fresh_session, run.originator_user_id) == ("rerun", True, x.alice["id"])
+    poll(h)  # 新运行领出去在跑：再重跑不停它，排在后面
+    again = h.client.post(path, headers=x.alice["headers"]).json()["result"]
+    with h.ctx.session() as s:
+        assert s.get(tm.TeamRun, new["run_id"]).status == "dispatched"
+        assert s.get(tm.TeamRun, again["run_id"]).status == "queued"
+        s.get(tm.TeamIssue, "tis").assignee_type = None
+        s.get(tm.TeamIssue, "tis").assignee_id = None
+    assert h.client.post(path, headers=x.alice["headers"]).json()["code"] == "team_rerun_no_employee"

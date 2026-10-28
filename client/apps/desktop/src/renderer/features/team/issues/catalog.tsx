@@ -1,5 +1,5 @@
 /**
- * 团队空间的「字典」：状态库、标签、自定义属性、成员、数字员工、小队、项目。
+ * 团队空间的「字典」：状态库、标签、自定义属性、成员、数字员工、小队、项目，外加我派活给谁的次数。
  * 任务相关的选择器都从这里取；页面用 <IssueCatalogProvider spaceId> 包一层即可。
  * 收到对应实时事件或 reset 时重取。小队 / 项目接口没上线（404）时当空。
  */
@@ -28,6 +28,8 @@ export interface IssueCatalog {
   employees: TeamEmployeeLite[];
   squads: TeamSquadLite[];
   projects: TeamProjectLite[];
+  /** 我把任务派给谁的次数（`<类型>:<id>` → 次数，照 Multica assignee-frequency），负责人选择器按它排序 */
+  frequency: Map<string, number>;
   loaded: boolean;
   /** 我在这个团队空间里的成员行（按 `GET /team/v1/me` 的 id 对上） */
   me: TeamMember | undefined;
@@ -45,6 +47,7 @@ const EMPTY: Omit<IssueCatalog, 'refresh' | 'status' | 'actorName' | 'me'> = {
   employees: [],
   squads: [],
   projects: [],
+  frequency: new Map(),
   loaded: false,
 };
 
@@ -76,7 +79,8 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
       list<TeamEmployeeLite>(`${base}/employees`),
       list<TeamSquadLite>(`${base}/squads`),
       list<TeamProjectLite>(`${base}/projects`),
-    ]).then(([statuses, labels, properties, members, employees, squads, projects]) =>
+      list<{ assignee_type: string; assignee_id: string; frequency: number }>(`${base}/assignee-frequency`),
+    ]).then(([statuses, labels, properties, members, employees, squads, projects, frequency]) =>
       setData({
         spaceId,
         statuses,
@@ -86,6 +90,7 @@ export function useLoadIssueCatalog(spaceId: string): IssueCatalog {
         employees,
         squads: squads.filter((s) => !s.archived_at),
         projects,
+        frequency: new Map(frequency.map((f) => [`${f.assignee_type}:${f.assignee_id}`, f.frequency])),
         loaded: true,
       }),
     );

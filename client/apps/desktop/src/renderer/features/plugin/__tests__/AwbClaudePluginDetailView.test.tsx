@@ -87,7 +87,7 @@ describe('AwbClaudePluginDetailView', () => {
     expect(screen.getByText('/plugin-cmd')).toBeTruthy();
     expect(screen.getByText('plugin-skill')).toBeTruthy();
     expect(screen.getByText('命令')).toBeTruthy();
-    expect(screen.getByText('技能')).toBeTruthy();
+    expect(screen.getByText('Skill')).toBeTruthy();
   });
 
   it('shows manifest declared tools and hooks in the surface section', () => {
@@ -103,14 +103,14 @@ describe('AwbClaudePluginDetailView', () => {
     const onToggle = vi.fn();
     renderDetail({ onToggle });
     fireEvent.click(screen.getByRole('button', { name: '停用 demo-plugin' }));
-    expect(onToggle).toHaveBeenCalledWith('demo-plugin', false);
+    expect(onToggle).toHaveBeenCalledWith('demo-plugin', false, undefined);
   });
 
   it('calls onUninstall from the hero action', () => {
     const onUninstall = vi.fn();
     renderDetail({ onUninstall });
     fireEvent.click(screen.getByRole('button', { name: '卸载' }));
-    expect(onUninstall).toHaveBeenCalledWith('demo-plugin');
+    expect(onUninstall).toHaveBeenCalledWith('demo-plugin', undefined);
   });
 
   it('copies the install path', () => {
@@ -123,7 +123,7 @@ describe('AwbClaudePluginDetailView', () => {
 
   it('shows a hint when the plugin exports no commands', () => {
     renderDetail({ cmds: [] });
-    expect(screen.getByText('该插件未导出命令或技能。')).toBeTruthy();
+    expect(screen.getByText('该插件未导出命令或 Skill。')).toBeTruthy();
   });
 
   it('shows a disabled-state hint for commands when the plugin is off', () => {

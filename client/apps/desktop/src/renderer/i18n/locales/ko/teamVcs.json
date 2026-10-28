@@ -37,12 +37,15 @@
       "passed": "CI passed",
       "failed": "CI failed",
       "pending": "CI running"
-    }
+    },
+    "unlinked": "{{pr}} 연결을 해제했습니다",
+    "unlinkedMoved": "{{pr}} 연결을 해제했습니다. 나머지 MR이 모두 병합되어 Issue를 {{status}}(으)로 변경했습니다.",
+    "undo": "실행 취소",
+    "undoFailed": "연결을 복구하지 못했습니다."
   },
   "code": {
     "hostingTitle": "Code hosting",
     "hostingDesc": "Connect the company GitLab to mirror merge requests onto issues: merge requests whose title or branch contains an issue identifier, or whose description says \"Closes <identifier>\", link automatically; merging moves the issue, and pipeline results show on the card.",
-    "readOnly": "Only team space owners and admins can change these settings.",
     "connectedAs": "Connected as {{login}}",
     "copyUrl": "Copy webhook URL",
     "copied": "Copied to clipboard",
@@ -71,6 +74,10 @@
     "linkingTitle": "Merge requests and issues",
     "autoLink": "Link merge requests automatically",
     "autoLinkDesc": "Merge requests whose branch or title contains an issue identifier, or whose description names it after a closing keyword, link to that issue.",
+    "prSidebar": "MR 사이드바",
+    "prSidebarDesc": "Issue 상세 사이드바에 연결된 MR을 표시합니다. 끄면 표시만 사라지며, 연결과 병합 후 상태 변경은 그대로 동작합니다.",
+    "coAuthor": "Co-authored-by",
+    "coAuthorDesc": "디지털 직원이 만든 commit 끝에 해당 실행을 일으킨 멤버의 Co-authored-by 줄(예: Co-authored-by: Alice <alice@beatrice.invalid>)을 추가합니다. 오토파일럿, 시스템 깨우기처럼 멤버가 일으키지 않은 실행에는 붙지 않습니다.",
     "mergeStatus": "When merge requests merge, move the issue to",
     "mergeStatusDesc": "Applies once every linked merge request is merged, and only to merges from now on.",
     "mergeNone": "Don't change",

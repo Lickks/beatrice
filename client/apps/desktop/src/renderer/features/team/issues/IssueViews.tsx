@@ -1,23 +1,33 @@
 /**
  * 任务的列表视图与看板视图（照 Multica list-view / board-view），两者共用「分组」：按状态（工作流的列）、负责人、
- * 项目或单选属性分组。列表的组可折叠，空组默认收起；看板拖到别的列就把这一项改成那一列的值，
- * 按状态分列且手动排序时列内拖拽改 position。看板用原生拖放：SortableList 只支持单列重排，跨列移动用不上。
+ * 项目或单选属性分组。列表的组可折叠，空组默认收起；列表行和看板卡片拖到别的组 / 列就把这一项改成那一组的值
+ * （任务的工作流不收的状态盖斜纹、落下给提示），按状态分列且手动排序时看板列内拖拽改 position，非手动排序时同列拖动提示切到手动排序。
+ * 看板卡片上的优先级 / 负责人 / 日期可就地改。看板用原生拖放：SortableList 只支持单列重排，跨列移动用不上。
+ * 给了 `paging`（按组分页）时组 / 列头的条数是服务端全量，每组 / 每列滚到底自动加载下一页（照 Multica ListLoadMoreFooter）。
  */
 import { AlertTriangle, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, FolderKanban, MoreHorizontal, Plus } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type ElementType, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, type ComponentProps } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Spinner } from '@/components/ui/spinner';
 import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
+import { formatSessionDuration } from '@/lib/sessionDurationFormat';
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
+import { useContextMenu } from '../components/contextMenu';
+import { HoverCard } from '../components/HoverCard';
 import { ChildProgress, PropertyValue } from '../issue-views/display';
 import { WakeupCardCue } from '../wakeups/WakeupCardCue';
 import { useIssueCatalog } from './catalog';
 import { useFailure } from './detail/RunFailureNotice';
+import { IssueActionsMenu } from './IssueActionsMenu';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
-import { ActorAvatar, LabelChips, LabelDot, useStatusLabel } from './pickers';
+import { ActorAvatar, AssigneePicker, LabelChips, LabelDot, openCalendar, PriorityPicker, useStatusLabel } from './pickers';
 import type { TeamIssue, TeamProperty, TeamRun, TeamStatus } from './types';
+import { activityState, GROUP_PAGE, type GroupPaging, type RunningRun } from './useIssues';
 
 /** 选中的行 / 卡片：和 Solo 自动化列表的选中项同一种浅色填充（悬停时保持选中色）；列表行另带圆角 */
 export const SELECTED = 'bg-[var(--chat-input-chip-bg)]';
@@ -38,6 +48,8 @@ const DEFAULT_DISPLAY: CardDisplay = { card: { priority: true, assignee: true, d
 export interface IssueMarks {
   /** 任务 id → 正在运行的数字员工名字 */
   working?: Map<string, string[]>;
+  /** 任务 id → 在跑 + 排队的运行（在跑的在前），「工作中」悬停卡和「排队中」标记用 */
+  activity?: Map<string, RunningRun[]>;
   /** 任务 id → 最近一次失败的运行（之后成功过或正在跑的不在里面） */
   failed?: Map<string, TeamRun>;
   /** 点「运行失败」标签：打开那次运行的执行记录 */
@@ -46,7 +58,7 @@ export interface IssueMarks {
   highlightId?: string | null;
 }
 
-function DueDate({ value, start = false, className }: { value: string | null; start?: boolean; className?: string }) {
+export function DueDate({ value, start = false, className }: { value: string | null; start?: boolean; className?: string }) {
   if (!value) return null;
   const Icon = start ? CalendarPlus : CalendarDays;
   return (
@@ -71,7 +83,7 @@ function ProjectBadge({ id, className }: { id: string | null; className?: string
   );
 }
 
-function CustomProps({ issue, display }: { issue: TeamIssue; display: CardDisplay }) {
+export function CustomProps({ issue, display }: { issue: TeamIssue; display: CardDisplay }) {
   const catalog = useIssueCatalog();
   const props = (display.propertyIds ?? [])
     .map((id) => catalog.properties.find((p) => p.id === id))
@@ -87,27 +99,81 @@ function CustomProps({ issue, display }: { issue: TeamIssue; display: CardDispla
   );
 }
 
+/** 悬停卡里一次运行已经跑了多久，每秒跳一下 */
+function Elapsed({ since }: { since?: string | null }) {
+  const tc = useTranslation().t;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => tick((n) => n + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const start = since ? Date.parse(since) : NaN;
+  if (Number.isNaN(start)) return null;
+  return <span className="shrink-0 tabular-nums text-[var(--text-tertiary)]">{formatSessionDuration(Math.max(0, Date.now() - start), tc)}</span>;
+}
+
 /**
- * 「工作中」标记（照 Multica issue-agent-activity-indicator）：有数字员工正在跑这条任务时显示执行者头像 + 「工作中」。
+ * 「工作中」标记（照 Multica issue-agent-activity-indicator）：有数字员工正在跑这条任务时显示执行者头像 + 「工作中」，
+ * 只有排队的运行时显示灰色的「排队中」。悬停 0.9 秒弹出卡片：每次运行一行（员工、正在工作 / 排队中、已跑多久）。
  * 做成和列头同一字号的浅橙底胶囊（Solo 侧栏「运行中」的 --warning-accent + 呼吸点），扫一眼就能认出来。
  */
-function WorkingBadge({ names }: { names?: string[] }) {
+export function WorkingBadge({ names, runs }: { names?: string[]; runs?: RunningRun[] }) {
   const { t } = useTranslation('teamIssueViews');
-  if (!names?.length) return null;
+  const working = !!names?.length;
+  const rows: Pick<RunningRun, 'employee_name' | 'status' | 'started_at' | 'created_at'>[] = runs?.length
+    ? runs
+    : (names ?? []).map((employee_name) => ({ employee_name, status: 'running' }));
+  if (!working && !rows.length) return null;
+  const shown = working ? names! : [...new Set(rows.map((r) => r.employee_name))];
+  const label = working ? t('working.badge') : t('activity.queued');
+  const running = rows.filter((r) => activityState(r) === 'running').length;
+  const header = running
+    ? t('activity.headerRuns', { count: rows.length })
+    : t('activity.headerQueued', { count: rows.length });
   return (
-    <span
-      className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)] pl-0.5 pr-2 text-xs font-medium text-[var(--warning-accent)]"
-      title={t('working.who', { names: names.join('、') })}
-      data-testid="working-badge"
+    <HoverCard
+      label={header}
+      delay={900}
+      card={
+        <div onClick={(e) => e.stopPropagation()} data-testid="working-hover">
+          <div className="mb-2 text-xs font-medium text-[var(--text-primary)]">{header}</div>
+          <ul className="flex flex-col gap-1.5">
+            {rows.map((r, i) => {
+              const state = activityState(r);
+              return (
+                <li key={i} className="flex items-center gap-2" data-run-state={state ?? undefined}>
+                  <ActorAvatar name={r.employee_name} type="employee" className="h-5 w-5 text-[11px]" />
+                  <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{r.employee_name}</span>
+                  <span className={state === 'running' ? 'text-[var(--warning-accent)]' : 'text-[var(--text-tertiary)]'}>
+                    {state === 'queued' ? t('activity.queued') : t('activity.running')}
+                  </span>
+                  {state === 'running' && <Elapsed since={r.started_at ?? r.created_at} />}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      }
     >
-      <span className="flex -space-x-1" aria-hidden>
-        {names.slice(0, 3).map((n) => (
-          <ActorAvatar key={n} name={n} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
-        ))}
+      <span
+        className={cn(
+          'inline-flex h-5 shrink-0 items-center gap-1 rounded-full pl-0.5 pr-2 text-xs font-medium',
+          working
+            ? 'bg-[color-mix(in_srgb,var(--warning-accent)_14%,transparent)] text-[var(--warning-accent)]'
+            : 'bg-[var(--surface-hover-soft)] text-[var(--text-tertiary)]',
+        )}
+        aria-label={t(working ? 'working.who' : 'activity.queuedWho', { names: shown.join('、') })}
+        data-testid={working ? 'working-badge' : 'queued-badge'}
+      >
+        <span className="flex -space-x-1" aria-hidden>
+          {shown.slice(0, 3).map((n) => (
+            <ActorAvatar key={n} name={n} type="employee" className="ring-1 ring-[var(--surface-elevated)]" />
+          ))}
+        </span>
+        {working && <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />}
+        {label}
       </span>
-      <span className="session-status-breathing h-1.5 w-1.5 rounded-full bg-[var(--warning-accent)]" aria-hidden />
-      {t('working.badge')}
-    </span>
+    </HoverCard>
   );
 }
 
@@ -142,6 +208,103 @@ export function FailedRunTag({ run, onOpen }: { run?: TeamRun; onOpen?: (run: Te
       {t('failedTag')}
     </span>
   );
+}
+
+/**
+ * 卡片（整张是个 button）里的可点区域（改优先级 / 负责人 / 日期）：role=button 的 span，点它或按回车 / 空格不触发外层的打开。
+ * 给 Radix 的 Trigger 当子元素用，所以转发 ref 和其余 props。
+ */
+const CardAction = forwardRef<HTMLSpanElement, ComponentProps<'span'>>(function CardAction({ onClick, onKeyDown, ...rest }, ref) {
+  return (
+    <span
+      ref={ref}
+      role="button"
+      tabIndex={0}
+      {...rest}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick?.(e);
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        onKeyDown?.(e);
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          e.currentTarget.click();
+        }
+      }}
+    />
+  );
+});
+
+/** 卡片上的日期：点开系统日历改日期（照 Multica 卡片，已有日期才显示，不在卡片上新加日期） */
+function CardDate({ value, start = false, label, onChange }: { value: string; start?: boolean; label: string; onChange: (v: string | null) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <span className="relative inline-flex min-w-0 shrink">
+      <CardAction aria-label={label} title={label} className="inline-flex min-w-0 rounded hover:bg-[var(--surface-hover)]" onClick={() => openCalendar(input.current)}>
+        <DueDate value={value} start={start} className="shrink" />
+      </CardAction>
+      <input
+        ref={input}
+        type="date"
+        tabIndex={-1}
+        aria-hidden
+        className="pointer-events-none absolute inset-0 opacity-0"
+        value={value}
+        onClick={(e) => e.stopPropagation()}
+        onChange={(e) => onChange(e.target.value || null)}
+      />
+    </span>
+  );
+}
+
+/** 工作流不收的列上盖的斜纹（拖着卡片时，照 Multica） */
+const HATCH =
+  'pointer-events-none absolute inset-0 z-[2] rounded-lg bg-[repeating-linear-gradient(135deg,transparent_0_6px,color-mix(in_srgb,var(--text-tertiary)_28%,transparent)_6px_8px)]';
+
+/** 落下后该做什么：什么都不做 / 同列提示 / 工作流不收 / 按列的值改 / 改状态（可带位置） */
+export type DropResult =
+  | { kind: 'ignore' }
+  | { kind: 'hint' }
+  | { kind: 'blocked'; status: string; workflow: string }
+  | { kind: 'patch'; patch: Record<string, unknown> }
+  | { kind: 'move'; status: string; position: number | undefined };
+
+/**
+ * 列表和看板共用的落点判断。`column` 是目标列 / 组里现有的任务（按显示顺序），`index` 是落在第几个位置前。
+ * 工作流（命名且没有目标状态）拒收的先拦下；同列落下时，手动排序才改 position，否则只在 `hintSame` 时提示「切到手动排序」。
+ */
+export function resolveDrop(
+  issue: TeamIssue,
+  col: BoardColumn,
+  column: TeamIssue[],
+  index: number,
+  o: { reorderable: boolean; blockedFor?: (issue: TeamIssue, status: string) => string | null; hintSame?: boolean },
+): DropResult {
+  if (col.status === undefined) return col.patch && !col.has(issue) ? { kind: 'patch', patch: col.patch } : { kind: 'ignore' };
+  const status = col.status;
+  const workflow = status !== issue.status ? o.blockedFor?.(issue, status) : null;
+  if (workflow) return { kind: 'blocked', status: col.name, workflow };
+  const own = column.findIndex((i) => i.id === issue.id);
+  if (status === issue.status && !o.reorderable) return o.hintSame && index !== own ? { kind: 'hint' } : { kind: 'ignore' };
+  const rest = column.filter((i) => i.id !== issue.id);
+  const at = Math.min(index - (column.slice(0, index).some((i) => i.id === issue.id) ? 1 : 0), rest.length);
+  const position = o.reorderable || status !== issue.status ? positionAt(rest, o.reorderable ? at : 0) : undefined;
+  if (status === issue.status && position === issue.position) return { kind: 'ignore' };
+  return { kind: 'move', status, position };
+}
+
+function runDrop(
+  r: DropResult,
+  issue: TeamIssue,
+  h: { onMove?: (issue: TeamIssue, status: string, position: number | undefined) => void; onPatch?: (issue: TeamIssue, patch: Record<string, unknown>) => void },
+  tv: TFunction,
+) {
+  if (r.kind === 'blocked') toast.info(tv('workflow.dropBlocked', { status: r.status, name: r.workflow }), { duration: 4000 });
+  else if (r.kind === 'hint') toast.info(tv('board.manualReorderHint'), { duration: 4000 });
+  else if (r.kind === 'patch') h.onPatch?.(issue, r.patch);
+  else if (r.kind === 'move') h.onMove?.(issue, r.status, r.position);
 }
 
 /**
@@ -183,9 +346,13 @@ export function IssueListView({
   marks = {},
   onSelect,
   onCreate,
+  paging,
+  onMove,
+  onPatch,
+  blockedFor,
 }: {
   issues: TeamIssue[];
-  onOpen: (issue: TeamIssue) => void;
+  onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
   /** 分组顺序（工作流的列）；没给按状态库分类 */
   ordered?: TeamStatus[];
   display?: CardDisplay;
@@ -195,20 +362,55 @@ export function IssueListView({
   onSelect?: (ids: string[], on: boolean) => void;
   /** 给了就在组标题上放「+」：在这一组里新建（带上这一组的状态 / 负责人 / 项目） */
   onCreate?: (defaults: Record<string, unknown>) => void;
+  /** 按组分页：组标题的条数、组尾的加载更多 */
+  paging?: GroupPaging | null;
+  /** 给了行就能拖到别的状态组：改成那一组的状态（会交接的状态由调用方弹确认） */
+  onMove?: (issue: TeamIssue, status: string, position: number | undefined) => void;
+  /** 非状态分组时拖到别的组：按那一组的值改（负责人 / 项目 / 属性） */
+  onPatch?: (issue: TeamIssue, patch: Record<string, unknown>) => void;
+  /** 任务进不了某状态（命名工作流里没有）时返回工作流名字，拖着行经过那一组盖斜纹、落下给提示 */
+  blockedFor?: (issue: TeamIssue, status: string) => string | null;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const { columns, effective } = useGroups(issues, grouping, ordered);
   // 用户点过的组按点的来；没点过的：有任务展开、空组收起
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const runColumn = issues.some((i) => marks.working?.has(i.id) || marks.failed?.has(i.id));
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overKey, setOverKey] = useState<string | null>(null);
+  const dragged = dragId ? issues.find((i) => i.id === dragId) : undefined;
+  const endDrag = () => {
+    setDragId(null);
+    setOverKey(null);
+  };
+  const runColumn = issues.some((i) => marks.working?.has(i.id) || marks.activity?.has(i.id) || marks.failed?.has(i.id));
+  const selecting = (marks.selected?.size ?? 0) > 0;
   return (
-    <div role="list" className="pb-6">
+    <div role="list" className="pb-6 pr-[var(--issue-peek-reserve,0px)]">
       {columns.map((col) => {
         const rows = issues.filter(col.has);
-        const expanded = open[col.key] ?? rows.length > 0;
+        const count = paging?.total(col.key) ?? rows.length;
+        const expanded = open[col.key] ?? count > 0;
         const defaults = createDefaults(col);
+        const blocked = !!dragged && col.status !== undefined && col.status !== dragged.status && !!blockedFor?.(dragged, col.status);
         return (
-          <section key={col.key} data-status={col.status} data-group={col.status === undefined ? col.key : undefined}>
+          <section
+            key={col.key}
+            data-status={col.status}
+            data-group={col.status === undefined ? col.key : undefined}
+            className={cn('relative', overKey === col.key && 'bg-[var(--surface-hover-soft)]')}
+            onDragOver={(e) => {
+              if (!dragged) return;
+              e.preventDefault();
+              if (overKey !== col.key) setOverKey(col.key);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const issue = dragged;
+              endDrag();
+              if (issue) runDrop(resolveDrop(issue, col, rows, rows.length, { reorderable: false, blockedFor }), issue, { onMove, onPatch }, t);
+            }}
+          >
+            {blocked && <div className={HATCH} data-testid="drop-blocked" />}
             <header className="group/header sticky top-0 z-[1] flex h-8 items-center gap-1 bg-[var(--surface)] pl-2 pr-3 text-xs font-medium text-[var(--text-secondary)]">
               <button
                 type="button"
@@ -218,7 +420,7 @@ export function IssueListView({
               >
                 <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)] transition-transform', expanded && 'rotate-90')} />
                 {col.header}
-                <span className="text-[var(--text-tertiary)]">{rows.length}</span>
+                <span className="text-[var(--text-tertiary)]">{count}</span>
               </button>
               {onCreate && defaults && (
                 <button
@@ -246,10 +448,16 @@ export function IssueListView({
                   failed={marks.failed?.get(issue.id)}
                   onOpenRun={marks.onOpenRun}
                   selected={marks.selected?.has(issue.id)}
+                  selecting={selecting}
                   highlight={marks.highlightId === issue.id}
                   onSelect={onSelect && ((on) => onSelect([issue.id], on))}
+                  activity={marks.activity?.get(issue.id)}
+                  dragging={dragId === issue.id}
+                  onDragStart={onMove || onPatch ? () => setDragId(issue.id) : undefined}
+                  onDragEnd={endDrag}
                 />
               ))}
+            {expanded && <LoadMoreFooter paging={paging} groupKey={col.key} />}
           </section>
         );
       })}
@@ -273,11 +481,16 @@ export function IssueRow({
   failed,
   onOpenRun,
   selected,
+  selecting = false,
   highlight,
   onSelect,
+  activity,
+  dragging = false,
+  onDragStart,
+  onDragEnd,
 }: {
   issue: TeamIssue;
-  onOpen: (issue: TeamIssue) => void;
+  onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
   display?: CardDisplay;
   /** 已经按项目分组时不再重复显示项目 */
   hideProject?: boolean;
@@ -289,14 +502,23 @@ export function IssueRow({
   failed?: TeamRun;
   onOpenRun?: (run: TeamRun) => void;
   selected?: boolean;
+  /** 列表里已经有选中的行：所有行的复选框都露出来 */
+  selecting?: boolean;
   highlight?: boolean;
   onSelect?: (on: boolean) => void;
+  /** 这条任务在跑 + 排队的运行（「工作中」悬停卡用） */
+  activity?: RunningRun[];
+  dragging?: boolean;
+  /** 给了行就能拖（拖到别的状态组） */
+  onDragStart?: () => void;
+  onDragEnd?: () => void;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const catalog = useIssueCatalog();
   const card = display.card;
   const assignee = issue.assignee_type ? catalog.actorName(issue.assignee_type, issue.assignee_id) : '';
   const ref = useRef<HTMLDivElement>(null);
+  const ctx = useContextMenu();
   useEffect(() => {
     if (highlight) ref.current?.scrollIntoView?.({ block: 'nearest' });
   }, [highlight]);
@@ -306,28 +528,52 @@ export function IssueRow({
       role="listitem"
       data-issue-id={issue.id}
       data-selected={selected || undefined}
+      draggable={onDragStart ? true : undefined}
+      onDragStart={
+        onDragStart &&
+        ((e) => {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', issue.id);
+          onDragStart();
+        })
+      }
+      onDragEnd={onDragEnd}
+      onContextMenu={ctx.onContextMenu}
       // 和 Solo 列表一样：行之间不画线，悬停 / 选中是圆角浅色填充
       className={cn(
         'group mx-1.5 flex h-9 items-center rounded-lg text-sm transition-colors duration-700',
         selected ? SELECTED : 'hover:bg-[var(--surface-hover)]',
         highlight && HIGHLIGHT,
+        dragging && 'opacity-40',
       )}
     >
       {onSelect && (
-        <input
-          type="checkbox"
-          aria-label={t('selectIssue', { id: issue.identifier })}
-          className={cn('ml-3 shrink-0', !selected && 'opacity-0 focus:opacity-100 group-hover:opacity-100')}
-          checked={!!selected}
-          onChange={(e) => onSelect(e.target.checked)}
-        />
+        // 照 Multica：行首固定一格，平时是优先级图标，悬停 / 选中 / 已有选中的行时换成复选框（只换透明度，格子宽度不变）
+        <span className="relative ml-3 flex h-4 w-4 shrink-0 items-center justify-center">
+          {card.priority && (
+            <span className={cn('flex group-hover:opacity-0 group-focus-within:opacity-0', (selected || selecting) && 'opacity-0')} aria-hidden>
+              <PriorityIcon priority={issue.priority} />
+            </span>
+          )}
+          <input
+            type="checkbox"
+            aria-label={t('selectIssue', { id: issue.identifier })}
+            className={cn(
+              'absolute inset-0 m-0 h-4 w-4 cursor-pointer focus:opacity-100 group-hover:opacity-100',
+              selected || selecting ? 'opacity-100' : 'opacity-0',
+            )}
+            checked={!!selected}
+            onChange={(e) => onSelect(e.target.checked)}
+          />
+        </span>
       )}
       <button
         type="button"
         className={cn('flex h-full min-w-0 flex-1 items-center gap-2 overflow-hidden pr-4 text-left', onSelect ? 'pl-2' : 'pl-4')}
-        onClick={() => onOpen(issue)}
+        data-issue-open
+        onClick={(e) => onOpen(issue, e)}
       >
-        {card.priority && <PriorityIcon priority={issue.priority} />}
+        {card.priority && !onSelect && <PriorityIcon priority={issue.priority} />}
         <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
         <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
         <span className="min-w-[120px] flex-1 truncate" title={issue.title}>
@@ -350,9 +596,9 @@ export function IssueRow({
             <DueDate value={issue.start_date} start />
           </span>
         )}
-        {(runColumn || !!working?.length || !!failed) && (
+        {(runColumn || !!working?.length || !!activity?.length || !!failed) && (
           <span className={cn('flex shrink-0 justify-end', runColumn && 'w-[104px]')} data-testid="row-run">
-            <WorkingBadge names={working} />
+            <WorkingBadge names={working} runs={activity} />
             <FailedRunTag run={failed} onOpen={onOpenRun} />
           </span>
         )}
@@ -368,10 +614,13 @@ export function IssueRow({
         )}
         {card.assignee && !hideAssignee && (
           <span className="flex w-5 shrink-0 justify-end" title={assignee || undefined}>
-            {issue.assignee_type && <ActorAvatar name={assignee} type={issue.assignee_type} className="h-5 w-5 text-[11px]" />}
+            {issue.assignee_type && (
+              <ActorAvatar name={assignee} type={issue.assignee_type} id={issue.assignee_id} hoverCard className="h-5 w-5 text-[11px]" />
+            )}
           </span>
         )}
       </button>
+      <IssueActionsMenu issue={issue} ctx={ctx} />
     </div>
   );
 }
@@ -677,6 +926,44 @@ export function useScrollEdges(
   };
 }
 
+/**
+ * 一组 / 一列的尾巴（照 Multica ListLoadMoreFooter + InfiniteScrollSentinel）：还有没加载的就放一个哨兵，滚到它
+ * （提前 100px）自动加载下一页，加载中写「加载中…」；翻过页的组到底写「没有更多了」；一页就装下的什么都不放。
+ * 一页加载完哨兵还露着（列很高）时接着加载。
+ */
+function LoadMoreFooter({ paging, groupKey }: { paging?: GroupPaging | null; groupKey: string }) {
+  const tv = useTranslation('teamIssueViews').t;
+  const ref = useRef<HTMLDivElement>(null);
+  const more = !!paging?.hasMore(groupKey);
+  const busy = !!paging?.loading(groupKey);
+  const load = useRef(() => {});
+  load.current = () => paging?.loadMore(groupKey);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !more || busy || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(([entry]) => entry?.isIntersecting && load.current(), { rootMargin: '100px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [more, busy]);
+  if (!paging) return null;
+  if (more) {
+    return (
+      <div ref={ref} data-testid="load-more" className="flex min-h-8 items-center justify-center gap-1.5 py-2 text-xs text-[var(--text-tertiary)]">
+        {busy && (
+          <>
+            <Spinner className="h-3 w-3" />
+            {tv('paging.loading')}
+          </>
+        )}
+      </div>
+    );
+  }
+  if ((paging.total(groupKey) ?? 0) > GROUP_PAGE) {
+    return <div className="py-2 text-center text-xs text-[var(--text-tertiary)]">{tv('paging.noMore')}</div>;
+  }
+  return null;
+}
+
 /** 在某一组里新建时预填的值；按属性分组的组新建对话框填不了，不给 */
 function createDefaults(col: BoardColumn): Record<string, unknown> | null {
   if (col.status !== undefined) return { status: col.status };
@@ -698,13 +985,17 @@ export function IssueBoardView({
   onHideStatus,
   collapseEmpty = false,
   firstTask = false,
+  paging,
+  columnExtra,
+  orderedBy,
+  blockedFor,
 }: {
   issues: TeamIssue[];
-  onOpen: (issue: TeamIssue) => void;
+  onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
   display?: CardDisplay;
   /** 拖到某列某处：status 变了就是改状态；reorderable 时带 position */
   onMove: (issue: TeamIssue, status: string, position: number | undefined) => void;
-  /** 非状态分组时拖到别的列：按那一列的值改（负责人 / 项目 / 属性） */
+  /** 给了：非状态分组时拖到别的列按那一列的值改（负责人 / 项目 / 属性），卡片上的优先级 / 负责人 / 日期也能直接改 */
   onPatch?: (issue: TeamIssue, patch: Record<string, unknown>) => void;
   grouping?: BoardGrouping;
   /** 列内能否拖拽排序（只在「手动排序」且按状态分列时） */
@@ -720,10 +1011,19 @@ export function IssueBoardView({
   collapseEmpty?: boolean;
   /** 一条任务都还没有（且没筛选）：「待办」列（没有就第一列）里放「在这里新建第一条任务」，这一列不折叠 */
   firstTask?: boolean;
+  /** 按组分页：列头的条数、列尾的加载更多 */
+  paging?: GroupPaging | null;
+  /** 状态列列头右边多放的东西（项目看板：这一列交给谁） */
+  columnExtra?: (status: string) => ReactNode;
+  /** 当前排序的名字（不是手动排序时给）：拖着卡片经过列时盖一层「按 X 排序」，同列落下提示切到手动排序 */
+  orderedBy?: string;
+  /** 任务进不了某状态（命名工作流里没有）时返回工作流名字，拖着卡片经过那一列盖斜纹、落下给提示 */
+  blockedFor?: (issue: TeamIssue, status: string) => string | null;
 }) {
   const { t } = useTranslation('teamIssues');
   const tv = useTranslation('teamIssueViews').t;
   const [dragId, setDragId] = useState<string | null>(null);
+  const dragged = dragId ? issues.find((i) => i.id === dragId) : undefined;
   const [hover, setHover] = useState<{ status: string; index: number } | null>(null);
   /** 折叠时手动展开过的空列 */
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -737,28 +1037,24 @@ export function IssueBoardView({
   const edges = useScrollEdges(boardRef, columns.map((c) => c.name), ':scope > *');
 
   const drop = (col: BoardColumn, column: TeamIssue[], index: number) => {
-    const issue = issues.find((i) => i.id === dragId);
+    const issue = dragged;
     setDragId(null);
     setHover(null);
     if (!issue) return;
-    if (col.status === undefined) {
-      if (!col.has(issue) && col.patch) onPatch?.(issue, col.patch);
-      return;
-    }
-    const status = col.status;
-    const rest = column.filter((i) => i.id !== issue.id);
-    const at = Math.min(index - (column.slice(0, index).some((i) => i.id === issue.id) ? 1 : 0), rest.length);
-    if (status === issue.status && !reorderable) return;
-    const position = reorderable || status !== issue.status ? positionAt(rest, reorderable ? at : 0) : undefined;
-    if (status === issue.status && position === issue.position) return;
-    onMove(issue, status, position);
+    runDrop(resolveDrop(issue, col, column, index, { reorderable, blockedFor, hintSame: true }), issue, { onMove, onPatch }, tv);
   };
 
   return (
     <div className="relative h-full">
       <div
         ref={boardRef}
-        className={cn('flex h-full gap-3 overflow-x-auto p-3', SCROLLBAR_CLASS)}
+        data-board-scroller=""
+        className={cn(
+          'flex h-full gap-3 overflow-x-auto p-3',
+          // 任务预览打开时末尾留出面板那么宽的空位（IssuePeekHost），每一列都能滚到面板左边
+          "group-data-[peek-reserve]/peek:after:w-[var(--issue-peek-reserve)] group-data-[peek-reserve]/peek:after:shrink-0 group-data-[peek-reserve]/peek:after:content-['']",
+          SCROLLBAR_CLASS,
+        )}
         style={edges.style}
         aria-label={t('view.board')}
       >
@@ -767,6 +1063,8 @@ export function IssueBoardView({
           if (col.status !== undefined) column.sort((a, b) => a.position - b.position);
           const key = col.key;
           const defaults = createDefaults(col);
+          const blocked = !!dragged && col.status !== undefined && col.status !== dragged.status && !!blockedFor?.(dragged, col.status);
+          const sorted = hover?.status === key && !reorderable && !blocked && !!orderedBy && !!dragged;
           const over = (index: number) => (e: DragEvent) => {
             if (!dragId) return;
             e.preventDefault();
@@ -807,7 +1105,7 @@ export function IssueBoardView({
               // 照 Multica：中性底上铺一层极淡的状态色（浅色 4%、深色 2%），一眼分出状态又不成色块；深色下加一圈细边
               style={col.tint ? ({ '--col-tint': col.tint } as CSSProperties) : undefined}
               className={cn(
-                'flex flex-col rounded-lg border border-transparent dark:border-[var(--border-default)]',
+                'relative flex flex-col rounded-lg border border-transparent dark:border-[var(--border-default)]',
                 COLUMN_CLASS,
                 col.tint
                   ? 'bg-[color-mix(in_srgb,var(--col-tint)_4%,var(--surface-hover-soft))] dark:bg-[color-mix(in_srgb,var(--col-tint)_2%,var(--surface-hover-soft))]'
@@ -820,10 +1118,19 @@ export function IssueBoardView({
                 drop(col, column, hover?.status === key ? hover.index : column.length);
               }}
             >
+              {blocked && <div className={HATCH} data-testid="drop-blocked" />}
+              {sorted && (
+                <div className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--surface)_40%,transparent)]" data-testid="ordered-by">
+                  <span className="rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2.5 py-1 text-xs font-medium shadow-sm">
+                    {tv('board.orderedBy', { field: orderedBy })}
+                  </span>
+                </div>
+              )}
               <header className="group/col flex h-9 items-center gap-2 pl-3 pr-1.5 text-xs font-medium text-[var(--text-secondary)]">
                 {col.header}
-                <span className="text-[var(--text-tertiary)]">{column.length}</span>
+                <span className="text-[var(--text-tertiary)]">{paging?.total(key) ?? column.length}</span>
                 <span className="flex-1" />
+                {col.status !== undefined && columnExtra?.(col.status)}
                 {onHideStatus && col.status !== undefined && (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -852,10 +1159,11 @@ export function IssueBoardView({
                   </button>
                 )}
               </header>
-              <div className="flex min-h-[60px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
+              {/* 侧边预览按列上下切换（issues/peek） */}
+              <div className="flex min-h-[60px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2" data-peek-column>
                 {key === firstKey && column.length === 0 && defaults && (
                   <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-[var(--text-secondary)]">
-                    {tv('group.firstTask')}
+                    <p>{tv('group.firstTask')}</p>
                     <button
                       type="button"
                       className="flex h-7 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
@@ -864,6 +1172,11 @@ export function IssueBoardView({
                       <Plus className="h-3.5 w-3.5" />
                       {t('create.button')}
                     </button>
+                  </div>
+                )}
+                {column.length === 0 && !paging?.total(key) && !(key === firstKey && defaults) && (
+                  <div className="pointer-events-none flex flex-1 items-center justify-center py-6 text-xs text-[var(--text-tertiary)]" data-testid="column-empty">
+                    {tv('board.emptyColumn')}
                   </div>
                 )}
                 {column.map((issue, index) => (
@@ -877,12 +1190,14 @@ export function IssueBoardView({
                       showProject={effective !== 'project'}
                       showAssignee={effective !== 'assignee'}
                       working={marks.working?.get(issue.id)}
+                      activity={marks.activity?.get(issue.id)}
                       failed={marks.failed?.get(issue.id)}
                       onOpenRun={marks.onOpenRun}
                       selected={marks.selected?.has(issue.id)}
                       highlight={marks.highlightId === issue.id}
                       dragging={dragId === issue.id}
                       onOpen={onOpen}
+                      onEdit={onPatch}
                       onDragStart={() => setDragId(issue.id)}
                       onDragEnd={() => {
                         setDragId(null);
@@ -894,6 +1209,7 @@ export function IssueBoardView({
                 {hover?.status === key && hover.index === column.length && col.status !== undefined && (
                   <div className="h-0.5 rounded bg-[var(--accent-cta-bg)]" />
                 )}
+                <LoadMoreFooter paging={paging} groupKey={key} />
               </div>
             </section>
           );
@@ -901,6 +1217,36 @@ export function IssueBoardView({
       </div>
       {edges.overlay}
     </div>
+  );
+}
+
+/** 卡片底栏左边的负责人（没有负责人是虚线圆圈 + 「未分配」）；能编辑时点它换人 */
+function AssigneeSlot({ issue, onEdit, children }: { issue: TeamIssue; onEdit?: (issue: TeamIssue, patch: Record<string, unknown>) => void; children: ReactNode }) {
+  const { t } = useTranslation('teamIssueViews');
+  const catalog = useIssueCatalog();
+  const named = issue.assignee_type && issue.assignee_id;
+  const Box: ElementType = onEdit ? CardAction : 'span';
+  const box = (
+    <Box
+      className={cn(
+        'flex h-5 min-w-0 flex-1 flex-wrap items-center gap-x-1.5 overflow-hidden',
+        named ? 'text-[var(--text-primary)]' : 'text-[var(--text-tertiary)]',
+        onEdit && 'rounded hover:bg-[var(--surface-hover)]',
+      )}
+      title={named ? catalog.actorName(issue.assignee_type, issue.assignee_id) : t('card.unassigned')}
+      data-testid={named ? 'card-assignee' : undefined}
+    >
+      {children}
+    </Box>
+  );
+  if (!onEdit) return box;
+  return (
+    <AssigneePicker
+      type={issue.assignee_type}
+      id={issue.assignee_id}
+      onChange={(type, id) => onEdit(issue, { assignee_type: type, assignee_id: id })}
+      trigger={box}
+    />
   );
 }
 
@@ -916,12 +1262,14 @@ function IssueCard({
   showProject,
   showAssignee,
   working,
+  activity,
   failed,
   onOpenRun,
   selected,
   highlight,
   dragging,
   onOpen,
+  onEdit,
   onDragStart,
   onDragEnd,
 }: {
@@ -930,12 +1278,15 @@ function IssueCard({
   showProject: boolean;
   showAssignee: boolean;
   working?: string[];
+  activity?: RunningRun[];
   failed?: TeamRun;
   onOpenRun?: (run: TeamRun) => void;
   selected?: boolean;
   highlight?: boolean;
   dragging: boolean;
-  onOpen: (issue: TeamIssue) => void;
+  onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
+  /** 给了卡片上的优先级 / 负责人 / 日期就能直接改（照 Multica board-card） */
+  onEdit?: (issue: TeamIssue, patch: Record<string, unknown>) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
 }) {
@@ -944,7 +1295,7 @@ function IssueCard({
   const catalog = useIssueCatalog();
   const card = display.card;
   const assignee = card.assignee && showAssignee && issue.assignee_type && issue.assignee_id
-    ? { type: issue.assignee_type, name: catalog.actorName(issue.assignee_type, issue.assignee_id) }
+    ? { type: issue.assignee_type, id: issue.assignee_id, name: catalog.actorName(issue.assignee_type, issue.assignee_id) }
     : null;
   const unassigned = card.assignee && showAssignee && !assignee;
   const preview = card.description && issue.description ? descriptionPreview(issue.description) : '';
@@ -954,10 +1305,13 @@ function IssueCard({
   const updated = Date.parse(issue.updated_at);
   const project = card.project && showProject && issue.project_id;
   const labels = card.labels && issue.labels.length > 0;
+  const ctx = useContextMenu();
   return (
+    <>
     <button
       type="button"
       draggable
+      onContextMenu={ctx.onContextMenu}
       data-issue-id={issue.id}
       data-selected={selected || undefined}
       data-failed={failed ? true : undefined}
@@ -967,21 +1321,35 @@ function IssueCard({
         onDragStart();
       }}
       onDragEnd={onDragEnd}
-      onClick={() => onOpen(issue)}
+      data-issue-open
+      onClick={(e) => onOpen(issue, e)}
       className={cn(
         'flex w-full flex-col gap-1.5 rounded-md border border-[var(--border-default)] p-2.5 text-left text-sm transition-colors duration-700',
         // 悬停底色用不透明的混色：--surface-hover 是半透明的，深色下盖在卡片上会透出列底和壁纸，看着像换了一张浅色卡
         selected ? SELECTED : 'bg-[var(--surface-elevated)] hover:bg-[color-mix(in_srgb,var(--text-primary)_6%,var(--surface-elevated))]',
-        failed && 'border-l-2 border-l-[var(--error-fg)]',
+        failed && 'border-[color-mix(in_srgb,var(--error-fg)_40%,transparent)]',
         highlight && HIGHLIGHT,
         dragging && 'opacity-40',
       )}
     >
       <span className="flex items-center gap-1.5 text-xs text-[var(--text-tertiary)]">
-        {card.priority && <PriorityIcon priority={issue.priority} />}
+        {card.priority &&
+          (onEdit ? (
+            <PriorityPicker
+              value={issue.priority}
+              onChange={(priority) => onEdit(issue, { priority })}
+              trigger={
+                <CardAction className="flex rounded hover:bg-[var(--surface-hover)]" data-testid="card-priority">
+                  <PriorityIcon priority={issue.priority} />
+                </CardAction>
+              }
+            />
+          ) : (
+            <PriorityIcon priority={issue.priority} />
+          ))}
         {issue.identifier}
         <span className="flex-1" />
-        <WorkingBadge names={working} />
+        <WorkingBadge names={working} runs={activity} />
       </span>
       <span className="line-clamp-3 break-words text-15 font-medium leading-snug" title={issue.title}>
         {issue.title}
@@ -989,8 +1357,18 @@ function IssueCard({
       {preview && <span className="truncate text-xs text-[var(--text-secondary)]">{preview}</span>}
       {(start || due || progress) && (
         <span className="flex min-w-0 items-center gap-2 text-xs text-[var(--text-tertiary)]" data-testid="card-dates">
-          {start && <DueDate value={issue.start_date} start className="shrink" />}
-          {due && <DueDate value={issue.due_date} className="shrink" />}
+          {start &&
+            (onEdit ? (
+              <CardDate value={issue.start_date as string} start label={t('card.startDate')} onChange={(v) => onEdit(issue, { start_date: v })} />
+            ) : (
+              <DueDate value={issue.start_date} start className="shrink" />
+            ))}
+          {due &&
+            (onEdit ? (
+              <CardDate value={issue.due_date as string} label={t('card.dueDate')} onChange={(v) => onEdit(issue, { due_date: v })} />
+            ) : (
+              <DueDate value={issue.due_date} className="shrink" />
+            ))}
           {progress && <ChildProgress issue={issue} />}
         </span>
       )}
@@ -1007,21 +1385,20 @@ function IssueCard({
           名字至少要 4 个字宽（min-w-[4em]）：放不下就折到第二行，被 h-5 + overflow-hidden 裁掉，只剩头像；
           名字一直在悬停提示里。右边的时间 / 运行失败只占自己那点。
         */}
-        {assignee && (
-          <span
-            className="flex h-5 min-w-0 flex-1 flex-wrap items-center gap-x-1.5 overflow-hidden text-[var(--text-primary)]"
-            title={assignee.name}
-            data-testid="card-assignee"
-          >
-            <ActorAvatar name={assignee.name} type={assignee.type} className="h-5 w-5 text-[11px]" />
-            <span className="min-w-[4em] flex-1 basis-0 truncate leading-5">{assignee.name}</span>
-          </span>
-        )}
-        {unassigned && (
-          <span className="flex h-5 min-w-0 flex-1 flex-wrap items-center gap-x-1.5 overflow-hidden text-[var(--text-tertiary)]" title={t('card.unassigned')}>
-            <span className="h-5 w-5 shrink-0 rounded-full border border-dashed border-[var(--text-tertiary)]" aria-hidden />
-            <span className="min-w-[4em] flex-1 basis-0 truncate leading-5">{t('card.unassigned')}</span>
-          </span>
+        {(assignee || unassigned) && (
+          <AssigneeSlot issue={issue} onEdit={onEdit}>
+            {assignee ? (
+              <>
+                <ActorAvatar name={assignee.name} type={assignee.type} id={assignee.id} hoverCard className="h-5 w-5 text-[11px]" />
+                <span className="min-w-[4em] flex-1 basis-0 truncate leading-5">{assignee.name}</span>
+              </>
+            ) : (
+              <>
+                <span className="h-5 w-5 shrink-0 rounded-full border border-dashed border-[var(--text-tertiary)]" aria-hidden />
+                <span className="min-w-[4em] flex-1 basis-0 truncate leading-5">{t('card.unassigned')}</span>
+              </>
+            )}
+          </AssigneeSlot>
         )}
         {!assignee && !unassigned && <span className="flex-1" />}
         <FailedRunTag run={failed} onOpen={onOpenRun} />
@@ -1032,5 +1409,7 @@ function IssueCard({
         )}
       </span>
     </button>
+    <IssueActionsMenu issue={issue} ctx={ctx} />
+    </>
   );
 }

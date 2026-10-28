@@ -1,21 +1,32 @@
 /**
- * 提及 chip：成员 / 数字员工 / 小队 / 任务 / 自动化 / @all。数字员工 → 员工详情，小队 → 小队详情，任务 → 任务详情，自动化 → 自动化详情；
- * 成员和 @all 只显示。已发评论（TeamMarkdown）和评论框里的提及都用它。
- * 照 Multica：人和小队显示写评论那一刻的名字（label）；任务实时取状态、编号和标题，取不到时显示 label。
+ * 提及 chip：成员 / 数字员工 / 小队 / 任务 / 项目 / 自动化 / @all。数字员工 → 员工详情，小队 → 小队详情，任务 → 任务详情，
+ * 项目 → 项目详情，自动化 → 自动化详情；成员和 @all 只显示。已发评论（TeamMarkdown）和评论框里的提及都用它。
+ * 照 Multica：人和小队显示写评论那一刻的名字（label）；任务实时取状态、编号和标题，项目实时取图标和名称，取不到时显示 label。
+ * 任务、项目、数字员工、成员停一会儿弹悬停卡片（MentionHoverCard）。
  */
 import { useEffect, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useInRouterContext, useNavigate, useParams } from 'react-router-dom';
 
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
+import { HoverCard } from '../components/HoverCard';
 import { useIssueCatalog } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import type { MentionKind } from '../issues/mentions';
 import type { TeamIssue } from '../issues/types';
 import { teamPath } from '../nav';
+import { ProjectIcon } from '../projects/pickers';
+import { loadIssue, mentionCard } from './MentionHoverCard';
 
-const PAGE: Partial<Record<MentionKind, string>> = { employee: 'employees', squad: 'squads', issue: 'issues', autopilot: 'autopilots' };
+export { resetMentionCacheForTest as resetIssueChipCacheForTest } from './MentionHoverCard';
+
+const PAGE: Partial<Record<MentionKind, string>> = {
+  employee: 'employees',
+  squad: 'squads',
+  issue: 'issues',
+  project: 'projects',
+  autopilot: 'autopilots',
+};
 
 const CHIP = 'inline rounded bg-[var(--surface-chip)] px-1 py-px font-medium text-[var(--text-primary)]';
 
@@ -25,21 +36,6 @@ export function mentionPath(spaceId: string, kind: MentionKind, id: string): str
 }
 
 type ChipProps = { kind: MentionKind; id: string; label: string; className?: string };
-
-// ponytail: 同一任务 30 秒内只取一次，不跟实时事件失效；要秒级跟上改名再接 issue:updated
-const ISSUE_TTL_MS = 30_000;
-const issueCache = new Map<string, { at: number; promise: Promise<TeamIssue | null> }>();
-
-function loadIssue(id: string): Promise<TeamIssue | null> {
-  const hit = issueCache.get(id);
-  if (hit && Date.now() - hit.at < ISSUE_TTL_MS) return hit.promise;
-  const promise = Promise.resolve()
-    .then(() => teamApi.get<TeamIssue>(`/team/v1/issues/${encodeURIComponent(id)}`))
-    .then((v) => (v?.id ? v : null))
-    .catch(() => null);
-  issueCache.set(id, { at: Date.now(), promise });
-  return promise;
-}
 
 function IssueChipContent({ id, label }: { id: string; label: string }) {
   const catalog = useIssueCatalog();
@@ -61,13 +57,31 @@ function IssueChipContent({ id, label }: { id: string; label: string }) {
   );
 }
 
-function chipText({ kind, id, label }: ChipProps): ReactNode {
-  return kind === 'issue' ? <IssueChipContent id={id} label={label} /> : label;
+function ProjectChipContent({ id, label }: { id: string; label: string }) {
+  const project = useIssueCatalog().projects.find((p) => p.id === id);
+  return (
+    <span className="inline-flex max-w-[18rem] items-center gap-1 align-bottom">
+      <ProjectIcon value={project?.icon ?? ''} size={13} />
+      <span className="min-w-0 truncate">{project?.title || label}</span>
+    </span>
+  );
 }
 
-/** 测试用 */
-export function resetIssueChipCacheForTest() {
-  issueCache.clear();
+function chipText({ kind, id, label }: ChipProps): ReactNode {
+  if (kind === 'issue') return <IssueChipContent id={id} label={label} />;
+  if (kind === 'project') return <ProjectChipContent id={id} label={label} />;
+  return label;
+}
+
+function withCard(props: ChipProps, chip: ReactNode) {
+  const card = mentionCard(props.kind, props.id, props.label);
+  return card ? (
+    <HoverCard label={props.label} card={card}>
+      {chip}
+    </HoverCard>
+  ) : (
+    <>{chip}</>
+  );
 }
 
 function RoutedChip({ kind, id, label, className }: ChipProps) {
@@ -80,7 +94,8 @@ function RoutedChip({ kind, id, label, className }: ChipProps) {
     e.stopPropagation();
     navigate(to);
   };
-  return (
+  return withCard(
+    { kind, id, label },
     <span
       role="link"
       tabIndex={0}
@@ -92,15 +107,16 @@ function RoutedChip({ kind, id, label, className }: ChipProps) {
       }}
     >
       {chipText({ kind, id, label })}
-    </span>
+    </span>,
   );
 }
 
 function PlainChip(props: ChipProps) {
-  return (
+  return withCard(
+    props,
     <span data-mention={props.kind} className={props.className ?? CHIP}>
       {chipText(props)}
-    </span>
+    </span>,
   );
 }
 

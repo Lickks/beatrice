@@ -1,9 +1,12 @@
 // Team · 自动化：D-234 从模板建自动化（时间表预览、列表行、页签）；D-235 详情页的 Webhook、立即运行、暂停、协作者、删除；
 // D-361 新建弹窗里选模板、每年的时间表和人话预览、改过后 Esc 先确认、「添加 Webhook」先配置再生成；D-367 面包屑、暂停态、
-// 规则版本的暂停 / 恢复、默认时区和时区常用组、远期运行的「约 N 个月 / 年后」。
+// 规则版本的暂停 / 恢复、默认时区和时区常用组、远期运行的「约 N 个月 / 年后」；D-754 Webhook 投递详情弹窗、在弹窗里重放、
+// 运行历史里 Webhook 运行的事件预览；D-1340 列表行「⋯」菜单和右键菜单；D-1341 仅运行的运行记录「查看执行日志」；
+// D-1342 运行历史里「已跳过」折叠成一行。
 // 团队空间、数字员工、临时号经控制面对外接口准备；自动化触发出来的运行立刻经接口停掉，收尾删空间、删 AI 账号和临时号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
+import { createHmac } from 'node:crypto';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -29,7 +32,7 @@ async function spaceWithEmployee(token) {
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { token, body: { name, slug: name } });
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    token, body: { name: accName('emp'), engine: 'claude', access: 'space' },
+    token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
   });
   cleanups.push(async () => {
     await api('DELETE', `/team/v1/spaces/${space.id}`, { token });
@@ -92,7 +95,8 @@ test(acc.case('D-234', '自动化：空状态 6 个模板，从「每日新闻�
   await press(page.getByText('每日新闻摘要', { exact: true }));
   const dialog = page.getByRole('dialog', { name: '新建自动化' });
   assert.equal(await dialog.getByLabel('名称', { exact: true }).inputValue(), '每日新闻摘要');
-  assert.ok((await dialog.getByRole('group', { name: 'Runbook', exact: true }).innerText()).length > 20, 'Runbook 没有预填');
+  // 编辑器内容比对话框晚一拍渲染
+  await until(async () => (await dialog.getByRole('group', { name: 'Runbook', exact: true }).innerText()).length > 20, 'Runbook 没有预填');
   await press(dialog.getByRole('button', { name: '执行者', exact: true }));
   await press(page.getByRole('option', { name: emp.name, exact: true }));
   await press(dialog.getByRole('radio', { name: '仅运行', exact: true }));
@@ -185,7 +189,8 @@ test(acc.case('D-361', '新建自动化弹窗：列表不空也能选模板，�
   await press(dialog.getByRole('radio', { name: '模板', exact: true }));
   await press(dialog.getByText('每周进度报告', { exact: true }));
   assert.equal(await dialog.getByLabel('名称', { exact: true }).inputValue(), '每周进度报告');
-  assert.ok((await dialog.getByRole('group', { name: 'Runbook', exact: true }).innerText()).length > 20, 'Runbook 没有预填');
+  // 编辑器内容比对话框晚一拍渲染
+  await until(async () => (await dialog.getByRole('group', { name: 'Runbook', exact: true }).innerText()).length > 20, 'Runbook 没有预填');
   await until(async () => (await dialog.getByRole('button', { name: '执行者', exact: true }).innerText()).includes(emp.name),
     '空间里只有一个数字员工，从模板进来没有直接选上');
 
@@ -773,4 +778,149 @@ test(acc.case('D-400', '新建自动化弹窗填了名称后点「取消」/ × 
   await discard.waitFor();
   await press(discard.getByRole('button', { name: '放弃', exact: true }));
   await dialog.waitFor({ state: 'detached' });
+});
+
+test(acc.case('D-754', '点 Webhook 投递看详情：签名结果、收到次数、原始 Body、保留的请求头、响应 Body；弹窗里重放，运行历史能展开看事件内容'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
+    token: me.token,
+    body: { title: accName('ap'), description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee',
+      assignee_id: emp.id, execution_mode: 'run_only' },
+  });
+  cleanups.push(async () => {
+    await stopRuns(me.token, ap.id);
+    await api('DELETE', `/team/v1/autopilots/${ap.id}`, { token: me.token });
+  });
+  const secret = 'acc-signing-secret-0754';
+  const trig = await api('POST', `/team/v1/autopilots/${ap.id}/triggers`, { token: me.token, body: { kind: 'webhook', signing_secret: secret } });
+  // 暂停时进来的投递只记下、不起运行
+  await api('PATCH', `/team/v1/autopilots/${ap.id}`, { token: me.token, body: { status: 'paused' } });
+  const raw = JSON.stringify({ event: 'acc.ping', eventPayload: { acc_marker: 754 } });
+  const headers = {
+    'Content-Type': 'application/json', 'Idempotency-Key': accName('idem'), 'User-Agent': 'acc-agent/1.0',
+    'X-Hub-Signature-256': `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}`,
+    'X-Acc-Secret': 'acc-should-not-be-kept',
+  };
+  for (const expected of ['ignored', 'duplicate']) {
+    const res = await fetch(`${CP_URL}${trig.webhook_path}`, { method: 'POST', headers, body: raw });
+    const json = await res.json();
+    assert.equal(json.status, expected, `投递结果不对：${JSON.stringify(json)}`);
+  }
+  await api('PATCH', `/team/v1/autopilots/${ap.id}`, { token: me.token, body: { status: 'active' } });
+
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  const deliveries = page.getByRole('region', { name: 'Webhook 投递', exact: true });
+  const row = deliveries.getByRole('button', { name: /^查看投递详情 acc\.ping/ });
+  await seen(row.getByText('2 次尝试', { exact: true }), '投递行上没有「2 次尝试」');
+  await press(row);
+  const dialog = page.getByRole('dialog', { name: '投递详情' });
+  await seen(dialog.getByText('签名通过', { exact: true }), '投递详情没写「签名通过」');
+  const body = dialog.getByRole('region', { name: '原始 Body' });
+  await body.waitFor();
+  assert.ok((await body.innerText()).includes('"acc_marker":754'), '原始 Body 不是发出去的内容');
+  const kept = await dialog.getByRole('region', { name: '保留的请求头' }).innerText();
+  assert.ok(kept.includes('acc-agent/1.0') && kept.includes('x-hub-signature-256-present'), `保留的请求头不对：${kept}`);
+  assert.ok(!kept.includes('acc-should-not-be-kept') && !kept.includes('sha256='), `保留的请求头里有不该存的：${kept}`);
+  assert.ok((await dialog.getByRole('region', { name: '响应 Body' }).innerText()).includes('autopilot_paused'), '响应 Body 不是当时的回复');
+
+  await press(dialog.getByRole('button', { name: '重放', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+  const history = page.getByRole('region', { name: '运行历史', exact: true });
+  await until(async () => (await history.getByText('Webhook', { exact: true }).count()) === 1, '重放后运行历史没出现来源 Webhook 的运行');
+  await stopRuns(me.token, ap.id);
+  await press(history.getByText('Webhook', { exact: true }));
+  await press(history.getByRole('button', { name: /Webhook 事件：/ }));
+  await seen(history.getByText(/"acc_marker": 754/), '运行历史展开后看不到 Webhook 事件内容');
+});
+
+async function plainAutopilot(token, space, emp, over = {}) {
+  const ap = await api('POST', `/team/v1/spaces/${space.id}/autopilots`, {
+    token,
+    body: { title: accName('ap'), description: 'acc：验收用例，什么都不用做。', assignee_type: 'employee', assignee_id: emp.id,
+      execution_mode: 'run_only', ...over },
+  });
+  cleanups.push(() => api('DELETE', `/team/v1/autopilots/${ap.id}`, { token }).catch(() => {}));
+  return ap;
+}
+
+const statusOf = async (token, id) => (await api('GET', `/team/v1/autopilots/${id}`, { token })).status;
+
+test(acc.case('D-1340', '自动化列表行悬停「⋯」菜单：暂停 / 恢复 / 删除（先确认），右键同一份菜单且不进详情'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const a = await plainAutopilot(me.token, space, emp);
+  const b = await plainAutopilot(me.token, space, emp);
+  await go(page, `#/team/${space.id}/autopilots`);
+  const rowA = page.getByRole('row').filter({ hasText: a.title });
+  const rowB = page.getByRole('row').filter({ hasText: b.title });
+  await rowA.waitFor();
+
+  await press(rowA.getByRole('button', { name: `「${a.title}」的操作`, exact: true }));
+  await press(page.getByRole('menuitem', { name: '暂停', exact: true }));
+  await until(async () => (await statusOf(me.token, a.id)) === 'paused', '菜单里点「暂停」后服务端没有暂停');
+  await press(rowA.getByRole('button', { name: `「${a.title}」的操作`, exact: true }));
+  await press(page.getByRole('menuitem', { name: '恢复', exact: true }));
+  await until(async () => (await statusOf(me.token, a.id)) === 'active', '菜单里点「恢复」后服务端没有启用');
+  assert.ok((await hash()).endsWith(`/team/${space.id}/autopilots`), '点菜单把这一行打开了');
+
+  await rowB.click({ button: 'right' });
+  const items = await page.getByRole('menuitem').allInnerTexts();
+  assert.deepEqual(items.map((x) => x.trim()), ['暂停', '删除'], `右键菜单不是「暂停 / 删除」：${items}`);
+  assert.ok((await hash()).endsWith(`/team/${space.id}/autopilots`), '右键进了详情');
+  await press(page.getByRole('menuitem', { name: '删除', exact: true }));
+  const confirm = page.getByRole('alertdialog');
+  await confirm.waitFor();
+  assert.equal((await api('GET', `/team/v1/autopilots/${b.id}`, { token: me.token })).status, 'active', '确认前就删了');
+  await press(confirm.getByRole('button', { name: '删除', exact: true }));
+  await rowB.waitFor({ state: 'detached' });
+  assert.equal(await statusOf(me.token, b.id), 'archived', '删除后服务端不是 archived');
+});
+
+test(acc.case('D-1341', '仅运行的自动化运行记录有「查看执行日志」，运行中也能打开，点它不展开这一行'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const ap = await plainAutopilot(me.token, space, emp);
+  cleanups.push(() => stopRuns(me.token, ap.id));
+  await api('POST', `/team/v1/autopilots/${ap.id}/trigger`, { token: me.token });
+
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  const history = page.getByRole('region', { name: '运行历史', exact: true });
+  const row = history.locator('tr[data-run-status]').first();
+  await row.waitFor();
+  await press(row.getByRole('button', { name: '查看执行日志', exact: true }));
+  const dialog = page.getByRole('dialog').filter({ hasText: emp.name });
+  await seen(dialog, '点「查看执行日志」没有打开这名数字员工的执行记录弹窗');
+  assert.notEqual(await row.getAttribute('aria-expanded'), 'true', '点「查看执行日志」顺带展开了这一行');
+  await press(dialog.getByRole('button', { name: '关闭', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+  await stopRuns(me.token, ap.id);
+});
+
+test(acc.case('D-1342', '运行历史里「已跳过」的运行折叠成最下面一行，点开逐条列出原因'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const ap = await plainAutopilot(me.token, space, emp, {
+    execution_mode: 'create_issue', issue_title_template: `${accName('日报')} {{date}}`,
+  });
+  cleanups.push(() => stopRuns(me.token, ap.id));
+  await api('POST', `/team/v1/autopilots/${ap.id}/trigger`, { token: me.token });
+  // 60 秒内同一标题的任务还没完成：再点两次都记为 skipped（recent duplicate）
+  for (let i = 0; i < 2; i += 1) {
+    const run = await api('POST', `/team/v1/autopilots/${ap.id}/trigger`, { token: me.token });
+    assert.equal(run.status, 'skipped', `第 ${i + 2} 次立即运行没有被跳过：${JSON.stringify(run)}`);
+  }
+  await stopRuns(me.token, ap.id);
+
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  const history = page.getByRole('region', { name: '运行历史', exact: true });
+  const group = history.getByRole('button', { name: /已跳过/ });
+  await seen(group, '运行历史里没有「已跳过」这一组');
+  assert.ok((await group.innerText()).includes('2 条跳过的运行'), `折叠行没写「2 条跳过的运行」：${await group.innerText()}`);
+  assert.equal(await history.locator('tr[data-run-status="skipped"]').count(), 0, '跳过的运行没有折叠起来');
+  const rows = history.locator('tbody tr');
+  assert.ok((await rows.last().innerText()).includes('已跳过'), '「已跳过」不在运行历史最下面');
+  await press(group);
+  await until(async () => (await history.locator('tr[data-run-status="skipped"]').count()) === 2, '点开「已跳过」后没有逐条列出 2 条');
+  assert.ok((await history.innerText()).includes('recent duplicate'), '展开的跳过运行没写原因');
 });

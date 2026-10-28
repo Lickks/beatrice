@@ -21,7 +21,11 @@ export interface ChildrenResult {
 export function useIssueDetail(issueId: string) {
   const [issue, setIssue] = useState<TeamIssue | null>(null);
   const [notFound, setNotFound] = useState(false);
+  /** 任务本身没取回来（不是 404）：页面显示「加载失败 · 重试」而不是一直画骨架 */
+  const [loadFailed, setLoadFailed] = useState(false);
   const [entries, setEntries] = useState<TimelineEntry[]>([]);
+  /** 时间线第一次取回来了（恢复滚动位置要等它） */
+  const [timelineLoaded, setTimelineLoaded] = useState(false);
   const [runs, setRuns] = useState<TeamRun[]>([]);
   const [children, setChildren] = useState<ChildrenResult>({ issues: [], groups: [] });
   /** comment_id → 插话回执（supplement:updated 实时更新） */
@@ -34,16 +38,19 @@ export function useIssueDetail(issueId: string) {
       .then((v) => {
         setIssue(v);
         setNotFound(false);
+        setLoadFailed(false);
       })
       .catch((e) => {
         if (decodeTeamError(e).status === 404) setNotFound(true);
+        else setLoadFailed(true);
       });
   }, [issueId]);
   const loadTimeline = useCallback(() => {
     teamApi
       .get<TimelineResult>(`/team/v1/issues/${issueId}/timeline`)
       .then((v) => setEntries(v.entries ?? []))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setTimelineLoaded(true));
   }, [issueId]);
   const loadRuns = useCallback(() => {
     teamApi
@@ -133,7 +140,9 @@ export function useIssueDetail(issueId: string) {
     issue,
     setIssue,
     notFound,
+    loadFailed,
     entries,
+    timelineLoaded,
     runs,
     children,
     supplements,

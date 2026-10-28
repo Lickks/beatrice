@@ -75,6 +75,7 @@ import { PublishDialog, type ScanResultPayload } from './PublishDialog';
 import { ScanResultDialog } from './ScanResultDialog';
 import { SkillhubDiffPanel } from './SkillhubDiffPanel';
 import { SkillEnabledSwitch } from './components/SkillEnabledSwitch';
+import { SkillRefreshFromSource } from './components/SkillRefreshFromSource';
 import { isAwbRemoteSkillPath } from './lib/pathDerivations';
 import { AWB_DEFAULT_WORKDIR, AWB_REMOTE_HOST_ID } from '../../../shared/awbProfile';
 import { awbHiddenVendors, awbRequireRemoteWorkspace } from '../../../shared/awbProductMode';
@@ -2042,6 +2043,7 @@ export function SkillhubDetailView() {
             )}
 
             {isSkill && <SkillEnabledSwitch skill={entry} />}
+            {isSkill && <SkillRefreshFromSource skill={entry} />}
             {/* skill 按钮组 — detailAction.status 保证市场状态/动作互斥 */}
             {isSkill && detailState && (
               <>

@@ -141,7 +141,11 @@ function unwrapWrittenScript(block: string): string | null {
  * the canned stdout plus the exit-code marker. The priming `:` has no `sh -c`
  * wrapper, so it is answered with the marker alone (its output is discarded).
  */
-function makeInternalShell(counters: Counters, cannedStdout: string): EventEmitter & {
+function makeInternalShell(
+  counters: Counters,
+  cannedStdout: string,
+  exitCode = 0,
+): EventEmitter & {
   stderr: EventEmitter;
   write: (data: string) => void;
 } {
@@ -161,7 +165,7 @@ function makeInternalShell(counters: Counters, cannedStdout: string): EventEmitt
     }
     queueMicrotask(() => {
       if (isCommand && cannedStdout) stream.emit('data', Buffer.from(cannedStdout, 'utf8'));
-      stream.emit('data', Buffer.from(`\n${id}0\n`));
+      stream.emit('data', Buffer.from(`\n${id}${isCommand ? exitCode : 0}\n`));
       stream.stderr.emit('data', Buffer.from(`\n${id}\n`));
     });
   };
@@ -928,25 +932,30 @@ describe('readFileChunk', () => {
  * Rename and delete — the mutations the file-tree context menu offers.
  *
  * The failure being guarded is destructive rather than cosmetic: SFTP's rename
- * may overwrite the target depending on the server, and a delete that walks
- * into a non-empty directory takes the user's files with it.
+ * may overwrite the target depending on the server, and a delete must not
+ * follow a symlink into what it points at.
  */
 describe('renameEntry / deleteEntry', () => {
   interface SftpCalls {
     renamed: Array<[string, string]>;
     unlinked: string[];
-    rmdir: string[];
+    /** Scripts run on the internal shell. */
+    shell: string[];
   }
 
   /** SFTP stand-in carrying just what a rename/delete decision reads. */
   function poolWithRemote(opts: {
     lstat?: Record<string, number | undefined>;
-    dirEntries?: string[];
-    rmdirError?: Error;
+    shellExitCode?: number;
   }) {
-    const calls: SftpCalls = { renamed: [], unlinked: [], rmdir: [] };
+    const counters = newCounters();
+    const calls: SftpCalls = { renamed: [], unlinked: [], shell: counters.commands };
     const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
     client.end = () => client.emit('close');
+    const shell = makeInternalShell(counters, '', opts.shellExitCode ?? 0);
+    client.exec = (command: string, _o: unknown, cb: (err: null, stream: unknown) => void) => {
+      cb(null, command === 'echo "$SHELL"' ? fakeShellProbe() : shell);
+    };
     client.sftp = (cb: (err: null, sftp: unknown) => void) => {
       const sftp = new EventEmitter() as EventEmitter & Record<string, unknown>;
       sftp.lstat = (p: string, done: (err: unknown, st: unknown) => void) => {
@@ -964,13 +973,6 @@ describe('renameEntry / deleteEntry', () => {
       sftp.unlink = (p: string, done: (err: unknown) => void) => {
         calls.unlinked.push(p);
         done(null);
-      };
-      sftp.rmdir = (p: string, done: (err: unknown) => void) => {
-        calls.rmdir.push(p);
-        done(opts.rmdirError ?? null);
-      };
-      sftp.readdir = (_p: string, done: (err: unknown, list: unknown) => void) => {
-        done(null, (opts.dirEntries ?? []).map((filename) => ({ filename, attrs: {} })));
       };
       cb(null, sftp);
     };
@@ -1034,7 +1036,7 @@ describe('renameEntry / deleteEntry', () => {
     const result = await deleteEntry(pool, HOST, '/srv/app/a.txt');
 
     expect(calls.unlinked).toEqual(['/srv/app/a.txt']);
-    expect(calls.rmdir).toEqual([]);
+    expect(calls.shell).toEqual([]);
     expect(result.type).toBe('file');
     pool.closeAll();
   });
@@ -1045,30 +1047,25 @@ describe('renameEntry / deleteEntry', () => {
     await deleteEntry(pool, HOST, '/srv/app/link');
 
     expect(calls.unlinked).toEqual(['/srv/app/link']);
-    expect(calls.rmdir).toEqual([]);
+    expect(calls.shell).toEqual([]);
     pool.closeAll();
   });
 
-  it('deletes an empty directory', async () => {
-    const { pool, calls } = poolWithRemote({ lstat: { '/srv/app/empty': DIR_MODE } });
+  it('deletes a directory tree with one rm -rf', async () => {
+    const { pool, calls } = poolWithRemote({ lstat: { "/srv/app/it's full": DIR_MODE } });
 
-    const result = await deleteEntry(pool, HOST, '/srv/app/empty');
+    const result = await deleteEntry(pool, HOST, "/srv/app/it's full");
 
-    expect(calls.rmdir).toEqual(['/srv/app/empty']);
+    expect(calls.shell).toEqual(["rm -rf -- '/srv/app/it'\\''s full'"]);
+    expect(calls.unlinked).toEqual([]);
     expect(result.type).toBe('dir');
     pool.closeAll();
   });
 
-  it('reports a non-empty directory as such instead of passing along a bare failure', async () => {
-    const { pool, calls } = poolWithRemote({
-      lstat: { '/srv/app/full': DIR_MODE },
-      dirEntries: ['a.txt'],
-      rmdirError: new Error('Failure'),
-    });
+  it('reports a failed rm -rf instead of claiming success', async () => {
+    const { pool } = poolWithRemote({ lstat: { '/srv/app/locked': DIR_MODE }, shellExitCode: 1 });
 
-    await expect(deleteEntry(pool, HOST, '/srv/app/full')).rejects.toThrow(/not empty/);
-
-    expect(calls.unlinked).toEqual([]);
+    await expect(deleteEntry(pool, HOST, '/srv/app/locked')).rejects.toThrow(/failed to delete/);
     pool.closeAll();
   });
 
@@ -1078,7 +1075,7 @@ describe('renameEntry / deleteEntry', () => {
     await expect(deleteEntry(pool, HOST, '/srv/app/gone')).rejects.toThrow(/not found/);
 
     expect(calls.unlinked).toEqual([]);
-    expect(calls.rmdir).toEqual([]);
+    expect(calls.shell).toEqual([]);
     pool.closeAll();
   });
 
@@ -1087,7 +1084,7 @@ describe('renameEntry / deleteEntry', () => {
 
     await expect(deleteEntry(pool, HOST, '/')).rejects.toThrow(/refusing to delete/);
 
-    expect(calls.rmdir).toEqual([]);
+    expect(calls.shell).toEqual([]);
     pool.closeAll();
   });
 });

@@ -1,4 +1,4 @@
-"""Team · 对话：W-58 ~ W-60。只经控制面 /team/v1 对外接口；W-60 等数字员工在节点上真跑完（[双]）。"""
+"""Team · 对话：W-58 ~ W-60、W-401、W-402、W-601、W-720、W-731。只经控制面 /team/v1 对外接口；W-60、W-401 等数字员工在节点上真跑完（[双]）。"""
 
 from __future__ import annotations
 
@@ -123,6 +123,35 @@ def test_queue_clear_and_stop_restores_draft(cp: Cp, me: Node) -> None:
             assert [r["content"] for r in done[-1]["restored"]] == [first["message"]["content"]]
 
 
+@pytest.mark.case("W-601")
+def test_cancelled_input_stays_restorable_until_consumed(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space")
+        cid = new_chat(me, sid, emp)["id"]
+        first = send(me, cid, "acc 先运行 `sleep 60`，结束后只回复 OK")
+        second = send(me, cid, "acc 迟到的草稿")
+        assert second["queued"] is True
+        try:
+            seq = head(me)
+            # 不走「取消排队」，直接停掉排在后面、还没开始的这一轮（等同在别处取消）
+            assert must(team("POST", f"/runs/{second['run_id']}/cancel", me), "停掉第二条")["status"] == "cancelled"
+            assert "acc 迟到的草稿" not in [m["content"] for m in messages(me, cid)]
+            done = [e["payload"] for e in events_after(me, seq)
+                    if e["type"] == "chat:done" and e["payload"].get("run_id") == second["run_id"]]
+            assert done and [r["content"] for r in done[-1]["restored"]] == ["acc 迟到的草稿"]
+            # 没来得及放进输入框：重新取，内容还在，取几次都在
+            for _ in range(2):
+                got = must(team("GET", f"/chats/{cid}/draft-restores", me), "读待恢复输入")["restores"]
+                assert [(r["id"], r["content"]) for r in got] == [(done[-1]["restored"][0]["id"], "acc 迟到的草稿")]
+            # 放进输入框后消费；重复消费不报错，之后是空的
+            rid = got[0]["id"]
+            must(team("DELETE", f"/chats/{cid}/draft-restores/{rid}", me), "消费")
+            must(team("DELETE", f"/chats/{cid}/draft-restores/{rid}", me), "重复消费")
+            assert must(team("GET", f"/chats/{cid}/draft-restores", me), "读待恢复输入")["restores"] == []
+        finally:
+            team("POST", f"/runs/{first['run_id']}/cancel", me)
+
+
 @pytest.mark.case("W-60")
 @pytest.mark.weekly
 @pytest.mark.slow(900)
@@ -146,3 +175,142 @@ def test_reply_resume_and_history_tool(cp: Cp, me: Node, engine: str) -> None:
         runs = [m["run_id"] for m in messages(me, cid) if m["role"] == "assistant"]
         for run_id in runs:
             assert must(team("GET", f"/runs/{run_id}", me), "读运行")["status"] in TERMINAL
+
+
+def wait_quick_actions(node: Node, chat_id: str, message_id: str, after: int, timeout: float = 120) -> dict[str, Any]:
+    """等这条回复的 chat:quick_actions 推送（after 之后的）。"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for e in events_after(node, after):
+            if e["type"] == "chat:quick_actions" and e["payload"].get("message_id") == message_id:
+                return e["payload"]
+        time.sleep(3)
+    raise AssertionError(f"{timeout:.0f}s 内没等到回复 {message_id} 的下一句预测推送")
+
+
+@pytest.mark.case("W-401")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_next_prompt_prediction_after_reply(cp: Cp, me: Node, engine: str) -> None:
+    with team_space(cp, me, engine) as (sid, emp):
+        cid = new_chat(me, sid, emp)["id"]
+        seq = head(me)
+        send(me, cid, "我想给一个 Python 项目加单元测试，用一两句话告诉我可以先从哪几步做起。")
+        reply = wait_reply(me, cid, 1)
+        assert not reply["failure_reason"], reply
+        done = [e["payload"] for e in events_after(me, seq)
+                if e["type"] == "chat:done" and e["payload"].get("run_id") == reply["run_id"]]
+        assert done and done[-1]["quick_actions_pending"] is True, done
+        pushed = wait_quick_actions(me, cid, reply["id"], seq)
+        actions = pushed["quick_actions"]
+        assert len(actions) == 1 and pushed["failed"] is False, pushed
+        assert actions[0]["prompt"].strip() and len(actions[0]["prompt"]) <= 140, actions
+        # 存在这条回复上，重开对话还在
+        assert messages(me, cid)[-1]["quick_actions"] == actions
+        # 重新预测（旧版桌面还在用的接口）：只能对最后一条回复，结果再推一次
+        assert team("POST", f"/chats/{cid}/quick-actions/regenerate", me, {"message_id": "nope"}).status == 409
+        seq = head(me)
+        r = team("POST", f"/chats/{cid}/quick-actions/regenerate", me, {"message_id": reply["id"]})
+        assert r.status == 202, f"{r.status} {r.body!r:.300}"
+        again = wait_quick_actions(me, cid, reply["id"], seq)
+        assert again["failed"] is False and len(again["quick_actions"]) == 1, again
+
+
+@pytest.mark.case("W-402")
+def test_pinned_employees(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space")
+        mine = new_employee(me, sid, made, access="private")
+        add_member(me, sid, acct.user_id)
+        base = f"/spaces/{sid}/chat-pinned-employees"
+        assert must(team("GET", base, me), "列常用员工") == []
+        must(team("POST", base, me, {"employee_id": emp["id"]}), "置顶")
+        must(team("POST", base, me, {"employee_id": mine["id"]}), "置顶")
+        must(team("POST", base, me, {"employee_id": emp["id"]}), "重复置顶")
+        assert [p["employee_id"] for p in must(team("GET", base, me), "列常用员工")] == [emp["id"], mine["id"]]
+        # 每人一组：临时号的是空的，也置顶不了调不动的「仅自己」员工
+        assert must(team("GET", base, other), "临时号列常用员工") == []
+        assert team("POST", base, other, {"employee_id": mine["id"]}).status == 404
+        must(team("POST", base, other, {"employee_id": emp["id"]}), "临时号置顶")
+        assert [p["employee_id"] for p in must(team("GET", base, other), "临时号列常用员工")] == [emp["id"]]
+        # 改成「仅自己」后，临时号的列表里不再出现；取消置顶
+        must(team("PATCH", f"/employees/{emp['id']}", me, {"access": "private"}), "改 Access")
+        assert must(team("GET", base, other), "临时号列常用员工") == []
+        must(team("DELETE", f"{base}/{mine['id']}", me), "取消置顶")
+        assert [p["employee_id"] for p in must(team("GET", base, me), "列常用员工")] == [emp["id"]]
+
+
+def wait_head_status(node: Node, chat_id: str, status: str, timeout: float = 120) -> dict[str, Any]:
+    deadline, pending = time.time() + timeout, {}
+    while time.time() < deadline:
+        pending = must(team("GET", f"/chats/{chat_id}/pending", node), "读排队")
+        if pending["status"] == status:
+            return pending
+        time.sleep(2)
+    raise AssertionError(f"{timeout:.0f}s 内这段对话没进入 {status}: {pending!r:.300}")
+
+
+@pytest.mark.case("W-720")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_steer_queued_message_to_the_front_and_stop_current_turn(cp: Cp, me: Node, engine: str) -> None:
+    code = acc_name("steer")
+    with team_space(cp, me, engine) as (sid, emp):
+        cid = new_chat(me, sid, emp)["id"]
+        first = send(me, cid, "acc 先运行 `sleep 60`，结束后只回复 OK")
+        try:
+            wait_head_status(me, cid, "running")
+            early = send(me, cid, "acc 排在前面的一条，只回复 EARLY")
+            late = send(me, cid, f"acc 只回复 {code}，不要别的")
+            assert early["queued"] and late["queued"]
+            assert order_ids(me, cid) == [early["run_id"], late["run_id"]]
+
+            # 只能提排队中的：正在跑的那一轮、不存在的运行都拒绝
+            assert team("POST", f"/chats/{cid}/queued/{first['run_id']}/prioritize", me).status == 409
+            assert team("POST", f"/chats/{cid}/queued/nope/prioritize", me).status in (404, 409)
+
+            # 引导后排最后的那条排到队首，并告诉调用方该停哪一轮
+            got = must(team("POST", f"/chats/{cid}/queued/{late['run_id']}/prioritize", me), "引导")
+            assert got == {"run_id": late["run_id"], "active_run_id": first["run_id"]}
+            assert order_ids(me, cid) == [late["run_id"], early["run_id"]]
+
+            # 停掉当前这一轮：被引导的先被领取并回复；另一条在它之后才跑
+            must(team("POST", f"/runs/{got['active_run_id']}/cancel", me), "停当前一轮")
+            assert must(team("GET", f"/runs/{first['run_id']}", me), "读运行")["status"] == "cancelled"
+            reply = wait_reply(me, cid, 1)
+            assert code in reply["content"] and reply["run_id"] == late["run_id"], reply
+            assert "EARLY" not in reply["content"]
+            wait_reply(me, cid, 2)
+        finally:
+            for run_id in (first["run_id"], *order_ids(me, cid)):
+                team("POST", f"/runs/{run_id}/cancel", me)
+
+
+def order_ids(node: Node, chat_id: str) -> list[str]:
+    return [q["run_id"] for q in must(team("GET", f"/chats/{chat_id}/pending", node), "读排队")["queued"]]
+
+
+@pytest.mark.case("W-731")
+@pytest.mark.weekly
+@pytest.mark.slow(900)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_sidebar_unread_count_follows_replies_reads_and_archive(cp: Cp, me: Node, engine: str) -> None:
+    def unread(sid: str) -> dict[str, Any]:
+        return must(team("GET", f"/spaces/{sid}/chats/unread-count", me), "读对话未读数")
+
+    with team_space(cp, me, engine) as (sid, emp):
+        assert unread(sid) == {"count": 0, "by_chat": {}}
+        first, second = new_chat(me, sid, emp)["id"], new_chat(me, sid, emp)["id"]
+        send(me, first, "只回复 OK。")
+        wait_reply(me, first, 1)
+        send(me, second, "只回复 OK。")
+        wait_reply(me, second, 1)
+        assert unread(sid) == {"count": 2, "by_chat": {first: 1, second: 1}}
+        must(team("POST", f"/chats/{first}/read", me), "标已读")
+        assert unread(sid) == {"count": 1, "by_chat": {second: 1}}
+        must(team("PATCH", f"/chats/{second}/archive", me, {"archived": True}), "归档")
+        assert unread(sid) == {"count": 0, "by_chat": {}}

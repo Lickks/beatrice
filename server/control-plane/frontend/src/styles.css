@@ -2469,7 +2469,6 @@ button.release-link:hover:not(:disabled) {
   flex-direction: row;
   align-items: center;
   gap: 0.4rem;
-  color: var(--text);
   font-size: 12px;
   cursor: pointer;
 }

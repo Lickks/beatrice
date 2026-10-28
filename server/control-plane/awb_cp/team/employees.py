@@ -5,11 +5,17 @@ Linux 用户和工位）+ ``team_employees`` 档案。``id`` 就是它的 ``user
 
 - ``GET    /team/v1/spaces/{id}/employees?include_archived=``  我看得见的数字员工
 - ``POST   /team/v1/spaces/{id}/employees``                    新建（任何成员）
-- ``POST   /team/v1/spaces/{id}/employees/draft``              AI 按一句话起草 ``{description, engine}``
+- ``POST   /team/v1/spaces/{id}/employees/draft``              AI 多轮起草 ``{message, engine, session_id?, draft?}``：
+  一句话开头、之后每句都带着当前表单草稿；回 ``{session_id, reply, patch, messages}``
+- ``GET    /team/v1/spaces/{id}/employees/draft-sessions``     我没建完的起草（新的在前）
+- ``GET|DELETE /team/v1/employee-draft-sessions/{id}``         接着起草 ``{engine, messages, draft}`` / 丢弃
+- ``PUT    /team/v1/employee-draft-sessions/{id}/draft``       自动保存表单里的整份草稿 ``{draft}``
 - ``GET    /team/v1/spaces/{id}/models?engine=&employee_id=``  可选模型（Server 模型目录，按模型分组）
 - ``GET    /team/v1/employees/{id}``                           详情
 - ``PATCH  /team/v1/employees/{id}``                           改配置（所有者 / 空间 owner/admin；Access 只有所有者）
 - ``POST   /team/v1/employees/{id}/archive`` | ``/restore``     归档 / 恢复
+- ``GET    /team/v1/employees/{id}/disk-usage``                节点上它的个人目录占多少字节 ``{bytes}``（节点连不上为 null）
+- ``DELETE /team/v1/employees/{id}``                           删除：清掉节点上的 Linux 用户和个人目录，不可恢复
 - ``POST   /team/v1/employees/{id}/transfer``                  转交所有者 ``{owner_id}``（ADR-0006）
 - ``POST   /team/v1/employees/{id}/copy``                      复制 ``{name?, with_skills?}``
 - ``GET|PUT /team/v1/employees/{id}/env``                      环境变量（所有者 / 空间 owner/admin）
@@ -24,10 +30,11 @@ import logging
 import re
 import secrets
 import sys
+import time
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import event, select
+from sqlalchemy import delete, event, select
 from sqlalchemy.orm import Session
 
 from awb_common.credentials import hash_password
@@ -36,6 +43,7 @@ from awb_cp.control_store import iso_utc, new_id as cp_new_id
 from awb_cp.team import models as tm
 from awb_cp.team import revisions
 from awb_cp.team.core import (
+    ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
     ACTOR_SYSTEM,
     USER_KIND_AI,
@@ -48,9 +56,12 @@ from awb_cp.team.core import (
     can_invoke_employee,
     can_manage_employee,
     can_view_employee,
+    ROLE_ADMIN,
+    ROLE_OWNER,
     display_name,
     iso,
     member_role,
+    new_id,
     ok,
     publish,
     record_activity,
@@ -167,14 +178,6 @@ def _env(raw: Any) -> dict[str, str]:
     return out
 
 
-def _args(raw: Any) -> list[str]:
-    if raw is None:
-        return []
-    if not isinstance(raw, list) or not all(isinstance(a, str) for a in raw):
-        raise TeamError("custom_args must be a list of strings", "team_employee_invalid")
-    return list(raw)
-
-
 def _mcp(raw: Any) -> dict[str, Any]:
     if raw is None:
         return {}
@@ -203,10 +206,11 @@ def _skill_ids(session: Session, space_id: str, raw: Any) -> list[str]:
 
 
 def _check_name_free(session: Session, space_id: str, name: str, exclude: str | None = None) -> None:
-    # 照 Multica：空间内唯一，已归档的也占着名字
+    # 照 Multica：空间内唯一，已归档的也占着名字；删掉的让出来
     # ponytail: 库里没有唯一约束，并发同名建会都成功；要严格就给 team_employees 加 (space_id, name) 唯一索引
     row = session.scalar(select(tm.TeamEmployee.user_id).where(tm.TeamEmployee.space_id == space_id,
-                                                              tm.TeamEmployee.name == name))
+                                                              tm.TeamEmployee.name == name,
+                                                              tm.TeamEmployee.deleted_at.is_(None)))
     if row is not None and row != exclude:
         raise TeamConflict(f"a digital employee named {name!r} already exists in this team space",
                            "team_employee_name_taken")
@@ -262,7 +266,7 @@ def employee_view(
         "access_members": list(row.access_members_json or []),
         "memory_enabled": bool(row.memory_enabled),
         "max_concurrent": int(row.max_concurrent),
-        "custom_args": list(row.custom_args_json or []),
+        "allow_manage_employees": bool(row.allow_manage_employees),
         "custom_env_count": len(row.custom_env_json or {}),
         "mcp_config": mcp if secrets_ok else None,
         "mcp_config_redacted": bool(mcp) and not secrets_ok,
@@ -276,6 +280,7 @@ def employee_view(
         view["can_manage"] = secrets_ok
         view["can_invoke"] = can_invoke_employee(session, row, actor_type=ACTOR_MEMBER, actor_id=viewer_id)
         view["is_owner"] = row.owner_id == viewer_id
+        view["is_space_admin"] = member_role(session, row.space_id, viewer_id) in (ROLE_OWNER, ROLE_ADMIN)
     return view
 
 
@@ -292,7 +297,7 @@ def _publish(session: Session, event_type: str, row: tm.TeamEmployee, actor_id: 
 def _visible(session: Session, employee_id: str, user_id: str) -> tm.TeamEmployee:
     """看不见的数字员工一律 404，看不出它存在。"""
     row = session.get(tm.TeamEmployee, employee_id)
-    if row is None:
+    if row is None or row.deleted_at:
         raise TeamNotFound("digital employee not found", "team_employee_not_found")
     require_member(session, row.space_id, user_id)
     if not can_view_employee(session, row, user_id):
@@ -352,7 +357,7 @@ def _push_projections(ctx: TeamContext, user_ids: list[str]) -> list[str]:
     return warnings
 
 
-def _push_after_commit(ctx: TeamContext, session: Session, user_ids: list[str]) -> None:
+def push_after_commit(ctx: TeamContext, session: Session, user_ids: list[str]) -> None:
     """总线订阅者在别人的事务里，提交后再推投影。"""
     event.listen(session, "after_commit", lambda _s: _push_projections(ctx, user_ids), once=True)
 
@@ -375,6 +380,49 @@ def _node(ctx: TeamContext, user_id: str, method: str, params: dict[str, Any], t
 # ---------------------------------------------------------------------------
 
 
+def _delete(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
+    """节点已清完之后：打删除标记，没做完的任务清空负责人、它负责的自动化暂停、移出小队，AI 用户停用并摘掉
+    节点归属（心跳就不会再把它投影回节点）。评论、运行、用量里的历史照旧按 AI 用户的名字显示。"""
+    from awb_cp.team.statuses import effective_status
+
+    now = iso()
+    row.deleted_at = row.updated_at = now
+    issues_svc = ctx.services.get("issues")
+    for issue in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.assignee_type == ACTOR_EMPLOYEE,
+                                                            tm.TeamIssue.assignee_id == row.user_id)):
+        if effective_status(session, issue.space_id, issue.status) in ("done", "cancelled"):
+            continue
+        prev = {"assignee_type": issue.assignee_type, "assignee_id": issue.assignee_id}
+        issue.assignee_type = issue.assignee_id = None
+        issue.revision = int(issue.revision) + 1
+        issue.updated_at = now
+        if issues_svc is not None:
+            publish(session, "issue:updated", {"issue": issues_svc.issue_view(session, issue),
+                                               "issue_revision": int(issue.revision),
+                                               "changes": ["assignee_id", "assignee_type"], "prev": prev},
+                    space_id=issue.space_id, actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    for autopilot in session.scalars(select(tm.TeamAutopilot).where(
+            tm.TeamAutopilot.assignee_type == ACTOR_EMPLOYEE, tm.TeamAutopilot.assignee_id == row.user_id,
+            tm.TeamAutopilot.status == "active")):
+        autopilot.status, autopilot.updated_at = "paused", now
+        publish(session, "autopilot:updated", {"autopilot_id": autopilot.id}, space_id=autopilot.space_id,
+                actor_type=ACTOR_MEMBER, actor_id=actor_id)
+    for member in session.scalars(select(tm.TeamSquadMember).where(
+            tm.TeamSquadMember.member_type == ACTOR_EMPLOYEE, tm.TeamSquadMember.member_id == row.user_id)):
+        squad = session.get(tm.TeamSquad, member.squad_id)
+        if squad is not None and squad.leader_id == row.user_id:
+            continue  # 已归档小队的队长：留着给历史显示
+        session.delete(member)
+    ai_user = session.get(cm.User, row.user_id)
+    if ai_user is not None and ai_user.kind == USER_KIND_AI:
+        ai_user.active, ai_user.lifecycle, ai_user.updated_at = False, "archived", iso_utc()
+    assignment = session.get(cm.UserNodeAssignment, row.user_id)
+    if assignment is not None:
+        session.delete(assignment)
+    publish(session, "employee:deleted", {"employee_id": row.user_id}, space_id=row.space_id,
+            actor_type=ACTOR_MEMBER, actor_id=actor_id)
+
+
 def _create(
     ctx: TeamContext, session: Session, *, space_id: str, owner_id: str, fields: dict[str, Any],
     skill_ids: list[str],
@@ -392,19 +440,77 @@ def _create(
     return row
 
 
-def _archive(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
+def create_from_body(ctx: TeamContext, session: Session, *, space_id: str, owner_id: str, body: dict[str, Any]
+                     ) -> tm.TeamEmployee:
+    """跨项服务：按新建接口的 body 校验并建数字员工，``owner_id`` 是所有者（也决定落哪个节点）。权限由调用方判。"""
+    access = _access(body.get("access", "private"))
+    fields = {
+        "name": _text(body.get("name"), "name", MAX_NAME, required=True),
+        "avatar": _text(body.get("avatar"), "avatar"),
+        "description": _text(body.get("description"), "description", MAX_DESCRIPTION),
+        "instructions": _text(body.get("instructions"), "instructions"),
+        "starters_json": _starters(body.get("starters")),
+        "engine": _engine(body.get("engine")),
+        "model": _text(body.get("model"), "model", 256),
+        "effort": _text(body.get("effort"), "effort", 32),
+        "access": access,
+        "access_members_json": (_access_members(session, space_id, body.get("access_members"))
+                                if access == "members" else []),
+        "memory_enabled": _bool(body.get("memory_enabled", True), "memory_enabled"),
+        "max_concurrent": _concurrency(body.get("max_concurrent")),
+        "custom_env_json": _env(body.get("custom_env")),
+        "mcp_config_json": _mcp(body.get("mcp_config")),
+    }
+    row = _create(ctx, session, space_id=space_id, owner_id=owner_id, fields=fields,
+                  skill_ids=_skill_ids(session, space_id, body.get("skill_ids")))
+    return row
+
+
+def archive_row(ctx: TeamContext, session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
+    """跨项服务：归档（取消它的运行）。已归档的原样返回。"""
+    if row.archived_at:
+        return
     row.archived_at = row.updated_at = iso()
     row.archived_by = actor_id
     _publish(session, "employee:archived", row, actor_id)
     ctx.bus.emit(session, "employee.archived", employee=row, actor_id=actor_id)
 
 
+def restore_row(session: Session, row: tm.TeamEmployee, actor_id: str) -> None:
+    """跨项服务：恢复归档。没归档的原样返回。"""
+    if not row.archived_at:
+        return
+    row.archived_at = row.archived_by = None
+    row.updated_at = iso()
+    _publish(session, "employee:restored", row, actor_id)
+
+
+def copy_row(ctx: TeamContext, session: Session, src: tm.TeamEmployee, *, owner_id: str, name: str | None,
+                  with_skills: bool) -> tm.TeamEmployee:
+    """跨项服务：在同一团队空间复制出一个新数字员工，``owner_id`` 是新员工的所有者（也决定它落在哪个节点）。
+    环境变量、MCP 配置、「允许管理员工」永不复制。权限由调用方判。"""
+    name = _text(name, "name", MAX_NAME, required=True) if name is not None else f"{src.name} (copy)"[:MAX_NAME]
+    skill_ids = []
+    if with_skills:
+        skill_ids = list(session.scalars(select(tm.TeamEmployeeSkill.skill_id)
+                                         .where(tm.TeamEmployeeSkill.employee_id == src.user_id)))
+    fields = {
+        "name": name, "avatar": src.avatar, "description": src.description,
+        "instructions": src.instructions, "starters_json": list(src.starters_json or []),
+        "engine": src.engine, "model": src.model, "effort": src.effort, "access": src.access,
+        "access_members_json": list(src.access_members_json or []),
+        "memory_enabled": bool(src.memory_enabled), "max_concurrent": int(src.max_concurrent),
+        "custom_env_json": {}, "mcp_config_json": {},
+    }
+    return _create(ctx, session, space_id=src.space_id, owner_id=owner_id, fields=fields, skill_ids=skill_ids)
+
+
 #: PATCH 能改的配置（Access 另行处理，只有所有者能改；环境变量走 /env）
 EDITABLE_FIELDS = ("name", "avatar", "description", "instructions", "starters", "engine", "model", "effort",
-                   "memory_enabled", "max_concurrent", "custom_args", "mcp_config")
+                   "memory_enabled", "max_concurrent", "allow_manage_employees", "mcp_config")
 #: 给 MCP 工具（第 7 项）的 update_employee 只放这几项：Access、环境变量、MCP 留给人
-SERVICE_FIELDS = frozenset({"name", "description", "instructions", "starters", "model", "effort", "max_concurrent"})
-_COLUMNS = {"starters": "starters_json", "custom_args": "custom_args_json", "mcp_config": "mcp_config_json"}
+SERVICE_FIELDS = frozenset({"name", "avatar", "description", "instructions", "starters", "model", "effort", "max_concurrent"})
+_COLUMNS = {"starters": "starters_json", "mcp_config": "mcp_config_json"}
 
 
 def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]) -> bool:
@@ -432,7 +538,7 @@ def _apply_fields(session: Session, row: tm.TeamEmployee, fields: dict[str, Any]
         "effort": lambda v: _text(v, "effort", 32),
         "memory_enabled": lambda v: _bool(v, "memory_enabled"),
         "max_concurrent": lambda v: _concurrency(v if v is not None else row.max_concurrent),
-        "custom_args": _args,
+        "allow_manage_employees": lambda v: _bool(v, "allow_manage_employees"),
         "mcp_config": _mcp,
     }
     for key, parse in parsers.items():
@@ -454,7 +560,7 @@ def update_employee(
         raise TeamError(f"cannot change {', '.join(unknown)} here", "team_employee_invalid")
     before = revisions.snapshot(row)
     if _apply_fields(session, row, fields):
-        _push_after_commit(ctx, session, [row.user_id])
+        push_after_commit(ctx, session, [row.user_id])
     revisions.record(session, row, actor_type=actor_type, actor_id=actor_id or actor_user_id, run_id=run_id,
                      changes=revisions.since(before, row))
     row.updated_at = iso()
@@ -465,22 +571,46 @@ def update_employee(
 DRAFT_PROMPT = """You are helping a team set up a "digital employee": an AI coding agent that teammates assign tasks to, \
 @mention in issue comments, or chat with. It runs {engine} on its own Linux account and reports back in the team space.
 
-Draft its configuration from the description below. Reply with ONLY one JSON object and nothing else:
-{{"name": "...", "description": "...", "instructions": "...", "starters": [{{"label": "...", "prompt": "..."}}]}}
+You talk with a teammate over several turns and keep their draft up to date. Reply with ONLY one JSON object and nothing else:
+{{"reply": "...", "name": "...", "description": "...", "instructions": "...", \
+"starters": [{{"label": "...", "prompt": "..."}}], "skill_ids": ["..."]}}
 
 Rules:
-- Write every value in the same language as the description.
+- Write every value in the same language as the teammate's messages.
+- reply: one to three short sentences saying what you set or changed. Ask at most two questions, and only ones that \
+change how the employee behaves; make a reasonable draft first rather than asking up front.
+- Include a draft field only when you set or change it; leave the others out. The teammate may have edited the current \
+draft by hand, so keep what is already good unless asked to change it.
 - name: a short role name, at most 40 characters.
 - description: one sentence telling teammates what it is good at, at most 100 characters.
 - instructions: what it is responsible for and what not, what to check first when it gets work, what it may change, \
 how to deliver results, when to ask a teammate. At most 500 characters.
 - starters: up to 3 example requests a teammate could send it; label at most 30 characters, prompt one sentence.
+- skill_ids: only ids listed under Available skills, and only skills that clearly fit.
+- Never put secrets, tokens or passwords in the draft.
 
-Description:
-{description}"""
+Current draft:
+{draft}
+
+Available skills:
+{skills}
+
+Conversation so far:
+{history}
+
+Teammate's new message:
+{message}"""
+
+#: 起草对话：一句话最长、对话最多留多少条、塞进提示词的历史最多多少字（节点提示词上限 24000）
+MAX_DRAFT_MESSAGES = 60
+DRAFT_HISTORY_CHARS = 8000
+MAX_DRAFT_BYTES = 1024 * 1024
+#: 草稿里 AI 会改的几项，别的（头像、模型、Access……）它碰不到
+DRAFT_AI_FIELDS = ("name", "description", "instructions", "starters", "skill_ids")
 
 
-def _parse_draft(text: str) -> dict[str, Any]:
+def _parse_draft(text: str, valid_skills: set[str]) -> dict[str, Any]:
+    """读 AI 的回复：``reply`` 加上它这次给出的那几项（没给的不在 ``patch`` 里）。"""
     start, end = text.find("{"), text.rfind("}")
     try:
         data = json.loads(text[start:end + 1]) if 0 <= start < end else None
@@ -489,17 +619,66 @@ def _parse_draft(text: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise TeamError("the AI draft could not be read; try again or fill in the form yourself",
                         "team_employee_draft_invalid", status=502)
-    starters = []
-    for item in data.get("starters") or []:
-        if isinstance(item, dict) and str(item.get("label") or "").strip() and str(item.get("prompt") or "").strip():
-            starters.append({"label": str(item["label"]).strip()[:MAX_STARTER_LABEL],
-                             "prompt": str(item["prompt"]).strip()[:MAX_STARTER_PROMPT]})
-    return {
-        "name": str(data.get("name") or "").strip()[:MAX_NAME],
-        "description": str(data.get("description") or "").strip()[:MAX_DESCRIPTION],
-        "instructions": str(data.get("instructions") or "").strip(),
-        "starters": starters[:MAX_STARTERS],
-    }
+    patch: dict[str, Any] = {}
+    for key, limit in (("name", MAX_NAME), ("description", MAX_DESCRIPTION), ("instructions", None)):
+        if isinstance(data.get(key), str):
+            patch[key] = data[key].strip()[:limit]
+    if isinstance(data.get("starters"), list):
+        patch["starters"] = [
+            {"label": str(i["label"]).strip()[:MAX_STARTER_LABEL], "prompt": str(i["prompt"]).strip()[:MAX_STARTER_PROMPT]}
+            for i in data["starters"]
+            if isinstance(i, dict) and str(i.get("label") or "").strip() and str(i.get("prompt") or "").strip()
+        ][:MAX_STARTERS]
+    if isinstance(data.get("skill_ids"), list):
+        patch["skill_ids"] = [s for s in dict.fromkeys(str(s) for s in data["skill_ids"]) if s in valid_skills]
+    if not patch and not str(data.get("reply") or "").strip():
+        raise TeamError("the AI draft could not be read; try again or fill in the form yourself",
+                        "team_employee_draft_invalid", status=502)
+    return {"reply": str(data.get("reply") or "").strip(), "patch": patch}
+
+
+def _draft_history(messages: list[dict[str, Any]]) -> str:
+    """最近的几句，从后往前装到字数用完为止。"""
+    lines: list[str] = []
+    used = 0
+    for m in reversed(messages):
+        line = f"{'Teammate' if m['role'] == 'user' else 'You'}: {m['text']}"
+        if used + len(line) > DRAFT_HISTORY_CHARS:
+            break
+        lines.append(line)
+        used += len(line)
+    return "\n".join(reversed(lines)) or "(none yet)"
+
+
+#: 用户点了「停止」的起草轮（(user_id, turn_id) → 过期时刻）。CP 是单进程，放内存即可；
+#: 多进程部署时取消不会互通，退化成只靠客户端丢弃这一轮的结果。
+_CANCELLED_TURNS: dict[tuple[str, str], float] = {}
+CANCELLED_TURN_TTL = 600.0
+
+
+def cancel_draft_turn(user_id: str, turn_id: str) -> None:
+    now = time.monotonic()
+    for key in [k for k, exp in _CANCELLED_TURNS.items() if exp <= now]:
+        del _CANCELLED_TURNS[key]
+    _CANCELLED_TURNS[(user_id, turn_id)] = now + CANCELLED_TURN_TTL
+
+
+def _draft_turn_cancelled(user_id: str, turn_id: str) -> bool:
+    return bool(turn_id) and _CANCELLED_TURNS.get((user_id, turn_id), 0.0) > time.monotonic()
+
+
+def _draft_session(session: Session, session_id: str, user_id: str) -> tm.TeamEmployeeDraftSession:
+    """别人的、不存在的、我已不在空间里的一律 404。"""
+    row = session.get(tm.TeamEmployeeDraftSession, session_id)
+    if row is None or row.user_id != user_id or member_role(session, row.space_id, user_id) is None:
+        raise TeamNotFound("draft not found", "team_employee_draft_not_found")
+    return row
+
+
+def _draft_blob(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict) or len(json.dumps(raw, ensure_ascii=False)) > MAX_DRAFT_BYTES:
+        raise TeamError("draft must be an object of at most 1MB", "team_employee_invalid")
+    return raw
 
 
 def register(router: APIRouter, ctx: TeamContext) -> None:
@@ -514,7 +693,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                        user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            q = select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id)
+            q = select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id,
+                                              tm.TeamEmployee.deleted_at.is_(None))
             if not include_archived:
                 q = q.where(tm.TeamEmployee.archived_at.is_(None))
             rows = [r for r in session.scalars(q.order_by(tm.TeamEmployee.created_at))
@@ -527,27 +707,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                         user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            access = _access(body.get("access", "private"))
-            fields = {
-                "name": _text(body.get("name"), "name", MAX_NAME, required=True),
-                "avatar": _text(body.get("avatar"), "avatar"),
-                "description": _text(body.get("description"), "description", MAX_DESCRIPTION),
-                "instructions": _text(body.get("instructions"), "instructions"),
-                "starters_json": _starters(body.get("starters")),
-                "engine": _engine(body.get("engine")),
-                "model": _text(body.get("model"), "model", 256),
-                "effort": _text(body.get("effort"), "effort", 32),
-                "access": access,
-                "access_members_json": (_access_members(session, space_id, body.get("access_members"))
-                                        if access == "members" else []),
-                "memory_enabled": _bool(body.get("memory_enabled", True), "memory_enabled"),
-                "max_concurrent": _concurrency(body.get("max_concurrent")),
-                "custom_env_json": _env(body.get("custom_env")),
-                "custom_args_json": _args(body.get("custom_args")),
-                "mcp_config_json": _mcp(body.get("mcp_config")),
-            }
-            row = _create(ctx, session, space_id=space_id, owner_id=user["id"], fields=fields,
-                          skill_ids=_skill_ids(session, space_id, body.get("skill_ids")))
+            row = create_from_body(ctx, session, space_id=space_id, owner_id=user["id"], body=body)
             employee_id = row.user_id
         warnings = _push_projections(ctx, [employee_id])
         with ctx.session() as session:
@@ -557,15 +717,90 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     @router.post("/v1/spaces/{space_id}/employees/draft")
     def draft_employee(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
                        user: dict = Depends(current_user)):
-        description = _text(body.get("description"), "description", MAX_DRAFT_INPUT, required=True)
+        message = _text(body.get("message"), "message", MAX_DRAFT_INPUT, required=True)
         engine = _engine(body.get("engine"))
+        session_id = _text(body.get("session_id"), "session_id", 64)
+        turn_id = _text(body.get("turn_id"), "turn_id", 64)
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
+            history, saved = [], {}
+            if session_id:
+                row = _draft_session(session, session_id, user["id"])
+                if row.space_id != space_id:
+                    raise TeamNotFound("draft not found", "team_employee_draft_not_found")
+                history, saved = list(row.messages_json or []), dict(row.draft_json or {})
+            skills = [{"id": s.id, "name": s.name, "description": (s.description or "")[:100]}
+                      for s in session.scalars(select(tm.TeamSkill).where(tm.TeamSkill.space_id == space_id)
+                                               .order_by(tm.TeamSkill.name).limit(50))]
+        draft = _draft_blob(body["draft"]) if isinstance(body.get("draft"), dict) else saved
+        shown = {k: draft.get(k) for k in DRAFT_AI_FIELDS if k != "skill_ids" and draft.get(k)}
+        shown["skill_ids"] = draft.get("skill_ids") or []
+        prompt = DRAFT_PROMPT.format(
+            engine=engine, draft=json.dumps(shown, ensure_ascii=False), skills=json.dumps(skills, ensure_ascii=False),
+            history=_draft_history(history), message=message)
         # 以创建者身份跑一次辅助模型：用量记在他名下，按他的模型分组选模型
-        result = _node(ctx, user["id"], "team_oneshot",
-                       {"engine": engine, "prompt": DRAFT_PROMPT.format(engine=engine, description=description)},
-                       timeout=120)
-        return ok(_parse_draft(str((result or {}).get("text") or "")))
+        result = _node(ctx, user["id"], "team_oneshot", {"engine": engine, "prompt": prompt}, timeout=120)
+        # 用户在等待期间点了「停止」：这一轮作废，不写会话，免得对话里留下用户没看到的一轮
+        if _draft_turn_cancelled(user["id"], turn_id):
+            raise TeamError("draft turn cancelled", "team_employee_draft_cancelled", status=409)
+        out = _parse_draft(str((result or {}).get("text") or ""), {s["id"] for s in skills})
+        now = iso()
+        history += [{"role": "user", "text": message, "at": now}, {"role": "assistant", "text": out["reply"], "at": now}]
+        with ctx.session() as session:
+            # 模型回来之前对话可能已被丢弃：当作新的一段重建，不让这一轮白费
+            row = session.get(tm.TeamEmployeeDraftSession, session_id) if session_id else None
+            if row is None:
+                row = tm.TeamEmployeeDraftSession(id=new_id("tds"), space_id=space_id, user_id=user["id"],
+                                                  engine=engine, created_at=now)
+                session.add(row)
+            row.engine, row.updated_at = engine, now
+            row.messages_json = history[-MAX_DRAFT_MESSAGES:]
+            row.draft_json = {**draft, **out["patch"]}
+            return ok({"session_id": row.id, "reply": out["reply"], "patch": out["patch"], "messages": row.messages_json})
+
+    @router.post("/v1/spaces/{space_id}/employees/draft/cancel")
+    def cancel_draft(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                     user: dict = Depends(current_user)):
+        turn_id = _text(body.get("turn_id"), "turn_id", 64, required=True)
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+        cancel_draft_turn(user["id"], turn_id)
+        return ok({"cancelled": True})
+
+    @router.get("/v1/spaces/{space_id}/employees/draft-sessions")
+    def list_draft_sessions(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            rows = session.scalars(select(tm.TeamEmployeeDraftSession).where(
+                tm.TeamEmployeeDraftSession.space_id == space_id, tm.TeamEmployeeDraftSession.user_id == user["id"])
+                .order_by(tm.TeamEmployeeDraftSession.updated_at.desc()))
+            return ok([{
+                "id": r.id, "engine": r.engine, "name": str((r.draft_json or {}).get("name") or ""),
+                "last_message": (r.messages_json or [{}])[-1].get("text", ""), "updated_at": r.updated_at,
+            } for r in rows])
+
+    @router.get("/v1/employee-draft-sessions/{session_id}")
+    def get_draft_session(session_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = _draft_session(session, session_id, user["id"])
+            return ok({"id": row.id, "space_id": row.space_id, "engine": row.engine,
+                       "messages": row.messages_json or [], "draft": row.draft_json or {}})
+
+    @router.put("/v1/employee-draft-sessions/{session_id}/draft")
+    def save_draft_session(session_id: str, body: dict[str, Any] = Body(default_factory=dict),
+                           user: dict = Depends(current_user)):
+        draft = _draft_blob(body.get("draft"))
+        with ctx.session() as session:
+            row = _draft_session(session, session_id, user["id"])
+            row.draft_json, row.updated_at = draft, iso()
+        return ok({"saved": True})
+
+    @router.delete("/v1/employee-draft-sessions/{session_id}")
+    def discard_draft_session(session_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            session.execute(delete(tm.TeamEmployeeDraftSession).where(
+                tm.TeamEmployeeDraftSession.id == session_id, tm.TeamEmployeeDraftSession.user_id == user["id"]))
+        return ok({"deleted": True})
 
     @router.get("/v1/spaces/{space_id}/models")
     def list_models(space_id: str, engine: str = Query(default=""), employee_id: str = Query(default=""),
@@ -593,9 +828,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                        user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
+            if ("allow_manage_employees" in body
+                    and _bool(body["allow_manage_employees"], "allow_manage_employees") != bool(row.allow_manage_employees)
+                    and member_role(session, row.space_id, user["id"]) not in (ROLE_OWNER, ROLE_ADMIN)):
+                raise TeamForbidden("only a team space owner/admin can change whether this employee may manage "
+                                    "employees", "team_employee_manage_employees_admin_only")
             before = revisions.snapshot(row)
             if _apply_fields(session, row, {k: v for k, v in body.items() if k in EDITABLE_FIELDS}):
-                _push_after_commit(ctx, session, [row.user_id])
+                push_after_commit(ctx, session, [row.user_id])
             if "access" in body or "access_members" in body:
                 access = _access(body.get("access", row.access))
                 members = (_access_members(session, row.space_id, body.get("access_members", row.access_members_json))
@@ -616,19 +856,52 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def archive_employee(employee_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
-            if not row.archived_at:
-                _archive(ctx, session, row, user["id"])
+            archive_row(ctx, session, row, user["id"])
             return ok(employee_view(session, row, user["id"]))
 
     @router.post("/v1/employees/{employee_id}/restore")
     def restore_employee(employee_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, employee_id, user["id"])
-            if row.archived_at:
-                row.archived_at = row.archived_by = None
-                row.updated_at = iso()
-                _publish(session, "employee:restored", row, user["id"])
+            restore_row(session, row, user["id"])
             return ok(employee_view(session, row, user["id"]))
+
+    @router.get("/v1/employees/{employee_id}/disk-usage")
+    def employee_disk_usage(employee_id: str, user: dict = Depends(current_user)):
+        """删除确认框里给「将释放约 X」。节点连不上、还没建过工位都回 null，不挡删除。"""
+        with ctx.session() as session:
+            _managed(session, employee_id, user["id"])
+        try:
+            size = _node(ctx, employee_id, "user_data_size", {}, timeout=15)
+        except TeamError:
+            return ok({"bytes": None})
+        return ok({"bytes": size.get("bytes") if isinstance(size, dict) else None})
+
+    @router.delete("/v1/employees/{employee_id}")
+    def delete_employee(employee_id: str, user: dict = Depends(current_user)):
+        """删除 = 归档（取消运行）→ 节点删 Linux 用户和个人目录 → 控制面打删除标记、清引用。
+
+        节点那步失败就停在「已归档」，磁盘没动，节点恢复后再删一次（同管理端删号的顺序）。
+        """
+        with ctx.session() as session:
+            row = _managed(session, employee_id, user["id"])
+            if leading := list(session.scalars(select(tm.TeamSquad.name).where(
+                    tm.TeamSquad.leader_id == row.user_id, tm.TeamSquad.archived_at.is_(None)))):
+                raise TeamConflict(f"this digital employee leads squad {', '.join(leading)}; "
+                                   "change the leader or delete the squad first", "team_employee_leads_squad")
+            archive_row(ctx, session, row, user["id"])
+            assignment = session.get(cm.UserNodeAssignment, row.user_id)
+            node_id = assignment.node_id if assignment else ""
+        if node_id:
+            try:
+                ctx.node_call(node_id, "user_delete", {"user_id": employee_id}, timeout=600)
+            except Exception as error:  # noqa: BLE001 - 节点错误转成可读的 5xx
+                raise TeamError(f"could not clean up the execution node, the employee stays archived: {error}",
+                                "team_employee_node_cleanup_failed", status=502) from error
+        with ctx.session() as session:
+            row = session.get(tm.TeamEmployee, employee_id)
+            _delete(ctx, session, row, user["id"])
+            return ok({"id": employee_id, "deleted": True})
 
     @router.post("/v1/employees/{employee_id}/transfer")
     def transfer_employee(employee_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -661,22 +934,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         环境变量和 MCP 配置永不复制。"""
         with ctx.session() as session:
             src = _visible(session, employee_id, user["id"])
-            name = (_text(body["name"], "name", MAX_NAME, required=True) if body.get("name") is not None
-                    else f"{src.name} (copy)"[:MAX_NAME])
-            skill_ids = []
-            if _bool(body.get("with_skills", True), "with_skills"):
-                skill_ids = list(session.scalars(select(tm.TeamEmployeeSkill.skill_id)
-                                                 .where(tm.TeamEmployeeSkill.employee_id == src.user_id)))
-            fields = {
-                "name": name, "avatar": src.avatar, "description": src.description,
-                "instructions": src.instructions, "starters_json": list(src.starters_json or []),
-                "engine": src.engine, "model": src.model, "effort": src.effort, "access": src.access,
-                "access_members_json": list(src.access_members_json or []),
-                "memory_enabled": bool(src.memory_enabled), "max_concurrent": int(src.max_concurrent),
-                "custom_env_json": {}, "custom_args_json": list(src.custom_args_json or []), "mcp_config_json": {},
-            }
-            row = _create(ctx, session, space_id=src.space_id, owner_id=user["id"], fields=fields,
-                          skill_ids=skill_ids)
+            row = copy_row(ctx, session, src, owner_id=user["id"], name=body.get("name"),
+                                with_skills=_bool(body.get("with_skills", True), "with_skills"))
             new_id = row.user_id
         warnings = _push_projections(ctx, [new_id])
         with ctx.session() as session:
@@ -759,14 +1018,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         Linux 用户和工位不删，和真人账号一样由管理员在管理端清理。"""
         user_ids = []
         for row in session.scalars(select(tm.TeamEmployee).where(tm.TeamEmployee.space_id == space_id)):
-            if not row.archived_at:
-                _archive(ctx, session, row, actor_id)
+            archive_row(ctx, session, row, actor_id)
             ai_user = session.get(cm.User, row.user_id)
             if ai_user is not None and ai_user.kind == USER_KIND_AI:
                 ai_user.active, ai_user.lifecycle, ai_user.updated_at = False, "archived", iso_utc()
                 user_ids.append(ai_user.id)
         if user_ids:
-            _push_after_commit(ctx, session, user_ids)
+            push_after_commit(ctx, session, user_ids)
 
     ctx.bus.on("member.removed", on_member_removed)
     ctx.bus.on("space.deleted", on_space_deleted)

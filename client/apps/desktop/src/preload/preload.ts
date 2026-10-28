@@ -980,6 +980,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         pluginId?: string;
         marketplace?: string;
         version?: string;
+        sourceUrl?: string;
       }>;
       commands: Array<{
         name: string;
@@ -995,6 +996,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
       mode?: 'file' | 'folder';
     }): Promise<{ canceled: boolean; name?: string; path?: string; installed?: boolean }> =>
       ipcRenderer.invoke('awb:plugin-import', params),
+    listLocalPackages: (params: {
+      kind: 'skill' | 'plugin';
+      agent?: 'claude-code' | 'codex';
+    }): Promise<Array<{ name: string; description: string; path: string; source: string }>> =>
+      ipcRenderer.invoke('awb:package-local-list', params),
+    addPackage: (params: {
+      kind: 'skill' | 'plugin';
+      agent?: 'claude-code' | 'codex';
+      source: 'manual' | 'url' | 'local';
+      url?: string;
+      path?: string;
+      name?: string;
+      description?: string;
+      content?: string;
+      overwrite?: boolean;
+    }): Promise<{ conflict: boolean; name: string }> => ipcRenderer.invoke('awb:package-add', params),
     uninstallPlugin: (
       name: string,
       agent: 'claude-code' | 'codex',
@@ -1104,7 +1121,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('team:uploadFolder', spaceId, folderPath),
     openBlob: (blobId: string, filename: string): Promise<{ path: string }> =>
       ipcRenderer.invoke('team:openBlob', blobId, filename),
+    readBlob: (blobId: string): Promise<Uint8Array> => ipcRenderer.invoke('team:readBlob', blobId),
+    mountHtmlPreview: (html: string): Promise<string> => ipcRenderer.invoke('team:htmlPreview:mount', html),
+    unmountHtmlPreview: (url: string): Promise<boolean> => ipcRenderer.invoke('team:htmlPreview:unmount', url),
     startEvents: (): Promise<boolean> => ipcRenderer.invoke('team:events:start'),
+    openIssueWindow: (spaceId: string, issueId: string): Promise<boolean> =>
+      ipcRenderer.invoke('team:openIssueWindow', spaceId, issueId),
     onEvent: fanOutTeamEvent,
     notify: (payload: { title: string; body: string; route: string }): Promise<boolean> =>
       ipcRenderer.invoke('team:notify', payload),
@@ -1965,7 +1987,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   authConsumeAccountDeletionRestoredNotice: (): Promise<boolean> =>
     ipcRenderer.invoke('auth:account-deletion:consume-restored-notice'),
 
-  // ── Profile 编辑(设置 → 用户卡片编辑名字 / 头像;直写服务端,跨设备生效) ──
+  // ── Profile 编辑(设置 → 用户卡片编辑名字 / 头像;直写服务端,跨设备生效。AWB 账号写 Beatrice Server) ──
   profileGetState: (): Promise<{
     name: string;
     avatarUrl: string | null;
@@ -1978,7 +2000,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   profileUpdate: (params: {
     name: string | null;
     avatar: { type: 'keep' } | { type: 'set'; filePath: string } | { type: 'reset' };
-  }): Promise<{ ok: true }> => ipcRenderer.invoke('profile:update', params),
+    // synced: false = Beatrice Server 账号的资料只存在了本机（Server 连不上），下次启动补写
+  }): Promise<{ ok: true; synced?: boolean }> => ipcRenderer.invoke('profile:update', params),
   onAuthStateChange: fanOutAuthStateChange,
   onAuthSessionExpired: fanOutAuthSessionExpired,
 
@@ -3515,6 +3538,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   notificationMarkSessionAttention: (sessionId: string): Promise<void> =>
     ipcRenderer.invoke('notification:mark-session-attention', sessionId),
+  // Team 收件箱未读合计，并进任务栏 / Dock 角标
+  notificationSetTeamUnread: (count: number): Promise<void> => ipcRenderer.invoke('notification:set-team-unread', count),
   // intent:'explicit' = 用户真实看到了内容(报错 banner 聚焦驻留 / 全部标为已读等);
   // 省略或 'passive' = 导航 / 聚焦类被动信号,main 侧对未读 error 免疫(fail-safe 默认)。
   notificationClearSessionAttention: (

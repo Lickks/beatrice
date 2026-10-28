@@ -447,7 +447,9 @@ def add_comment(session: Session, ctx: TeamContext, goal: tm.TeamGoal, content: 
         raise _bad("content is required")
     row = add_timeline(session, goal, kind="comment", author_type=ACTOR_MEMBER, author_id=user_id, content=text)
     ctx.bus.emit(session, "goal.commented", goal=goal, update=row, actor_type=ACTOR_MEMBER, actor_id=user_id)
-    clear_stall(session, ctx, goal, actor_type=ACTOR_MEMBER, actor_id=user_id)
+    # 只在已经停滞时解除；平时留言不清复盘计数——停滞数的是复盘次数，不管是谁叫醒的
+    if goal.stalled_at:
+        clear_stall(session, ctx, goal, actor_type=ACTOR_MEMBER, actor_id=user_id)
     if goal.status not in CLOSED:
         _wake(session, ctx, goal, "comment", actor_type=ACTOR_MEMBER, actor_id=user_id, note=text)
     return row

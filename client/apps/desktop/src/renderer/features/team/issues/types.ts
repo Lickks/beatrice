@@ -35,7 +35,9 @@ export type PropertyType =
   | 'checkbox'
   | 'url'
   | 'actor'
-  | 'multi_actor';
+  | 'multi_actor'
+  | 'multi_text'
+  | 'multi_url';
 
 export interface PropertyOption {
   id: string;
@@ -115,6 +117,76 @@ export interface TeamIssue {
   reactions?: TeamReaction[];
   /** 列表接口才带：子任务进度（done = 到达完成 / 关闭类状态的个数） */
   child_progress?: { total: number; done: number };
+  /** 详情接口才带：从评论创建的子任务挂着的来源快照（awb_cp/team/source_context.py） */
+  source_context?: IssueSourceContext;
+}
+
+/** 来源快照里的附件：直接引用 blob，附件摘掉、任务删掉后仍能打开 */
+export interface SourceContextAttachment {
+  id: string;
+  blob_id: string;
+  owner_type: 'issue' | 'comment';
+  owner_id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface SourceContextIssueSnapshot {
+  id: string;
+  identifier: string;
+  number: number;
+  title: string;
+  description: string | null;
+  created_at: string;
+  attachments: SourceContextAttachment[];
+}
+
+export interface SourceContextCommentSnapshot {
+  id: string;
+  parent_id: string | null;
+  type: string;
+  content: string;
+  author: { type: ActorType; id: string; name: string };
+  created_at: string;
+  attachments: SourceContextAttachment[];
+  /** 有回复时删掉的评论（墓碑） */
+  deleted?: boolean;
+}
+
+/** GET /comments/{id}/sub-issue-preview */
+export interface SourceContextPreview {
+  source_issue: SourceContextIssueSnapshot;
+  comment_thread: SourceContextCommentSnapshot[];
+  anchor_comment_id: string;
+  capture_token: string;
+}
+
+export interface IssueSourceContext {
+  id: string;
+  captured_at: string;
+  display_state: 'unchanged' | 'changed' | 'unavailable' | 'deleted';
+  source_issue_state: 'unchanged' | 'changed' | 'unavailable' | 'deleted';
+  comment_thread_state: 'unchanged' | 'changed' | 'unavailable';
+  anchor_comment_state: 'available' | 'deleted';
+  can_open_current_source: boolean;
+  change_reasons: ('issue_title' | 'issue_description' | 'issue_description_attachments' | 'comment_thread')[];
+  change_details: {
+    changed_comment_ids: string[];
+    added_comments: SourceContextCommentSnapshot[];
+    removed_comment_ids: string[];
+    description_attachment_changes: { kind: 'added' | 'removed'; attachment_id: string; filename: string }[];
+  };
+  snapshot: { source_issue: SourceContextIssueSnapshot; comment_thread: SourceContextCommentSnapshot[]; anchor_comment_id: string };
+  current_source: { issue_id: string; anchor_comment_id: string; identifier: string } | null;
+  source_author_state: {
+    type: string;
+    id: string;
+    captured_name: string;
+    current_name?: string;
+    state: 'unchanged' | 'renamed' | 'archived' | 'deleted_agent' | 'no_longer_in_workspace' | 'unavailable';
+  }[];
 }
 
 export interface TriggerOutcome {
@@ -168,12 +240,15 @@ export interface TeamMember {
   role: 'owner' | 'admin' | 'member';
   username: string;
   display_name: string;
+  /** 本人在「个人资料」里设的头像 data URL；空 / 旧版 Server 没有这个字段 = 显示首字母 */
+  avatar?: string;
 }
 
 export interface TeamEmployeeLite {
   id: string;
   name: string;
   avatar: string;
+  description?: string;
   owner_id: string;
   archived_at: string | null;
   can_invoke?: boolean;
@@ -222,10 +297,24 @@ export interface TeamRun {
   created_at: string;
   started_at: string | null;
   completed_at: string | null;
+  /** 派发时间（排队的运行没有；执行日志的计时从 started_at ?? dispatched_at ?? created_at 起） */
+  dispatched_at?: string | null;
+  engine?: string;
+  model?: string;
+  /** 本次运行的用量；还在跑的运行费用是 0，结束后才有 */
+  usage?: TeamRunUsage;
   supplements?: TeamSupplement[];
   result_output?: string | null;
   /** 领取时挂载的 Skill 各用了第几版 {skill_id: version}（第 29 项） */
   skill_versions?: Record<string, number>;
+}
+
+export interface TeamRunUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+  cost_usd: number;
 }
 
 export interface TeamSupplement {

@@ -26,14 +26,18 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: ()
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../issues/detail/ExecutionLog', () => ({
+  RunTranscriptDialog: ({ run }: { run: { id: string } | null }) => (run ? <div role="dialog" aria-label="transcript">{run.id}</div> : null),
+}));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
 import { toast } from '@/lib/toast';
 
 import {
-  countdown, describeSchedule, failureStreak, fromCron, isCloneFailure, localTimezone, rememberTokens, toCron, type AutopilotRun,
+  countdown, describeSchedule, failureStreak, fromCron, isCloneFailure, localTimezone, rememberTokens, splitSkipped, toCron, type AutopilotRun,
 } from '../autopilots/autopilotData';
+import { TeamApiError } from '../api';
 import { AutopilotDetailPage } from '../pages/AutopilotDetailPage';
 import { AutopilotsPage } from '../pages/AutopilotsPage';
 
@@ -72,6 +76,7 @@ function serve(routes: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   (window as unknown as { electronAPI: unknown }).electronAPI = { awb: { get: async () => ({ controlPlaneUrl: 'http://cp.test:8787/' }) } };
@@ -271,6 +276,65 @@ describe('AutopilotsPage', () => {
     render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
     const row = (await screen.findByText('Digest')).closest('tr')!;
     expect(row.querySelector('[data-last-run-active]')!.textContent).toMatch(/^runStatus\.running · /);
+  });
+
+  const LIST = [
+    autopilot(),
+    autopilot({ id: 'a2', title: 'Audit', status: 'paused', execution_mode: 'create_issue', assignee_type: 'squad', assignee_id: 'q1',
+      assignee_name: 'Crew', created_by: 'u-alice', creator_name: 'ALICE', last_run_at: '2026-10-20T00:00:00Z', next_run_at: null,
+      triggers: [trigger({ kind: 'webhook' })] }),
+    autopilot({ id: 'a3', title: 'Locked', can_write: false, last_run_at: '2026-10-22T00:00:00Z' }),
+  ];
+  const titles = () => screen.getAllByRole('row').slice(1).map((r) => r.querySelector('td span[title]')?.getAttribute('title'));
+
+  it('scopes all / active / paused, filters by assignee / creator / mode / trigger and sorts (Multica autopilot-list-toolbar)', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': LIST });
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    await screen.findByText('Audit');
+    // 默认按上次运行倒序，没跑过的最后
+    expect(titles()).toEqual(['Locked', 'Audit', 'Digest']);
+    // 下次运行：没有的不论方向都排最后
+    fireEvent.click(screen.getByRole('button', { name: 'table.nextRun' }));
+    expect(titles()[2]).toBe('Audit');
+    fireEvent.click(screen.getByRole('button', { name: 'table.nextRun' }));
+    expect(titles()[2]).toBe('Audit');
+    fireEvent.click(screen.getByRole('radio', { name: /page\.scopes\.paused/ }));
+    await waitFor(() => expect(titles()).toEqual(['Audit']));
+    fireEvent.click(screen.getByRole('radio', { name: /page\.scopes\.all/ }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'list.filter' }));
+    const panel = await screen.findByRole('dialog', { name: 'list.filter' });
+    expect(within(panel).getAllByRole('button').map((b) => b.textContent)).toEqual(['table.assignee', 'table.creator', 'table.mode', 'table.trigger']);
+    fireEvent.click(within(panel).getByRole('button', { name: 'table.trigger' }));
+    fireEvent.click(await screen.findByRole('option', { name: /triggerKind\.webhook/ }));
+    await waitFor(() => expect(titles()).toEqual(['Audit']));
+    fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+
+    fireEvent.click(screen.getByRole('button', { name: 'list.display' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'table.mode' }));
+    expect(screen.queryByRole('columnheader', { name: 'table.mode' })).toBeNull();
+    expect(within(screen.getAllByRole('row')[1]).getAllByRole('cell')).toHaveLength(8);
+  });
+
+  it('batch pauses / resumes / deletes the selected ones it can write, one by one', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': LIST });
+    api.patch.mockResolvedValue({});
+    api.del.mockResolvedValue({});
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    await screen.findByText('Audit');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'list.selectAll' }));
+    const bar = screen.getByRole('toolbar', { name: 'list.selected' });
+    fireEvent.click(within(bar).getByRole('button', { name: /batch\.pause/ }));
+    // 已暂停的和没写权限的不动
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    expect(api.patch).toHaveBeenCalledWith('/team/v1/autopilots/a1', { status: 'paused' });
+    fireEvent.click(within(bar).getByRole('button', { name: /batch\.resume/ }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/autopilots/a2', { status: 'active' }));
+    fireEvent.click(within(bar).getByRole('button', { name: /batch\.delete/ }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(2));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'batch.deleteTitle', confirmVariant: 'destructive' }));
+    expect(api.del.mock.calls.map((c) => c[0]).sort()).toEqual(['/team/v1/autopilots/a1', '/team/v1/autopilots/a2']);
   });
 });
 
@@ -533,6 +597,45 @@ describe('AutopilotDetailPage deliveries', () => {
   });
 });
 
+describe('AutopilotDetailPage delivery detail', () => {
+  it('opens a delivery with its raw body, kept headers and response, and previews the payload in run history', async () => {
+    const hook = trigger({ id: 'tr2', kind: 'webhook', cron_expression: null, timezone: null, has_webhook_token: true,
+      webhook_token_hint: 'WXYZ' });
+    const envelope = { event: 'push', eventPayload: { ref: 'main' }, request: { receivedAt: '2026-10-24T00:00:00Z', contentType: 'application/json' } };
+    const row = { id: 'd1', source: 'webhook', event: 'push', status: 'completed', run_id: 'x', run_status: 'completed',
+      triggered_at: '2026-10-24T00:00:00Z', issue_id: null, failure_reason: null, dedupe_key: 'k1', autopilot_id: 'a1',
+      trigger_payload: envelope, signature_status: 'valid', response_status: 200, attempt_count: 2,
+      last_received_at: '2026-10-24T00:01:00Z' };
+    serve({
+      '/team/v1/autopilots/a1': autopilot({ triggers: [hook] }),
+      '/team/v1/autopilots/a1/runs': [row],
+      '/team/v1/autopilots/a1/runs/d1': { ...row, raw_body: '{"ref":"main"}', response_body: '{"status":"accepted"}',
+        selected_headers: { 'user-agent': 'curl', 'x-hub-signature-256-present': true } },
+    });
+    renderDetail();
+    // 行上带「收到 2 次」
+    fireEvent.click(await screen.findByRole('button', { name: 'delivery.open' }));
+    expect(screen.getByText('delivery.attempts')).toBeTruthy();
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.querySelector('[data-signature="valid"]')).toBeTruthy();
+    expect((await within(dialog).findByRole('region', { name: 'delivery.rawBody' })).textContent).toContain('{"ref":"main"}');
+    expect(within(dialog).getByRole('region', { name: 'delivery.headers' }).textContent).toContain('x-hub-signature-256-present');
+    expect(within(dialog).getByRole('region', { name: 'delivery.responseBody' }).textContent).toContain('accepted');
+    expect(within(dialog).getByText('application/json')).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith('/team/v1/autopilots/a1/runs/d1');
+    api.post.mockImplementation(async () => ({ id: 'd2', status: 'running' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'detail.replay' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/autopilots/a1/runs/d1/replay'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // 运行历史：Webhook 运行能展开，展开后收起的事件预览点开是 eventPayload
+    const history = screen.getByRole('region', { name: 'detail.history' });
+    fireEvent.click(within(history).getByText('source.webhook'));
+    fireEvent.click(within(history).getByRole('button', { name: /delivery\.payload/ }));
+    expect(within(history).getByText(/"ref": "main"/)).toBeTruthy();
+    expect(within(history).queryByText(/receivedAt/)).toBeNull();
+  });
+});
+
 describe('AutopilotDetailPage webhook trigger', () => {
   it('configures filters and a signing secret before the URL is generated', async () => {
     serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [] });
@@ -548,5 +651,180 @@ describe('AutopilotDetailPage webhook trigger', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/autopilots/a1/triggers', {
       kind: 'webhook', event_filters: [{ event: 'push' }], signing_secret: 'a-very-long-secret',
     }));
+  });
+});
+
+describe('AutopilotsPage load states and row menu', () => {
+  const openMenu = (trigger: HTMLElement) => {
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+    if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.keyDown(trigger, { key: 'Enter' });
+  };
+
+  it('draws a skeleton while loading and says "no autopilots" only after a successful empty answer', async () => {
+    let answer: (v: unknown) => void = () => {};
+    serve({});
+    const base = api.get.getMockImplementation()!;
+    api.get.mockImplementation((path: string) => (path === '/team/v1/spaces/s1/autopilots' ? new Promise((r) => { answer = r; }) : base(path)));
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(screen.queryByText('templates.daily_news.title')).toBeNull();
+    answer([]);
+    expect(await screen.findByText('templates.daily_news.title')).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('shows the reason and a retry (not the empty state) when the list fails, and loads again on retry', async () => {
+    serve({});
+    const base = api.get.getMockImplementation()!;
+    let fail = true;
+    api.get.mockImplementation(async (path: string) => {
+      if (path !== '/team/v1/spaces/s1/autopilots') return base(path);
+      if (fail) throw new Error('boom');
+      return [autopilot()];
+    });
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    const retry = await screen.findByRole('button', { name: 'state.retry' });
+    expect(screen.queryByText('templates.daily_news.title')).toBeNull();
+    fail = false;
+    fireEvent.click(retry);
+    expect(await screen.findByText('Digest')).toBeTruthy();
+  });
+
+  it('pauses, resumes and deletes (after a confirm) from the row 「⋯」 menu without opening the row', async () => {
+    const paused = autopilot({ id: 'a2', title: 'Audit', status: 'paused' });
+    serve({ '/team/v1/spaces/s1/autopilots': [autopilot(), paused] });
+    api.patch.mockResolvedValue({});
+    api.del.mockResolvedValue({});
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    await screen.findByText('Audit');
+    const rowOf = (title: string) => screen.getByText(title).closest('tr')!;
+    openMenu(within(rowOf('Digest')).getByRole('button', { name: 'page.rowMenu' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'batch.pause' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/autopilots/a1', { status: 'paused' }));
+    openMenu(within(rowOf('Audit')).getByRole('button', { name: 'page.rowMenu' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'batch.resume' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/autopilots/a2', { status: 'active' }));
+    openMenu(within(rowOf('Audit')).getByRole('button', { name: 'page.rowMenu' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'batch.delete' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/autopilots/a2'));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ confirmVariant: 'destructive' }));
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('right-click opens the same menu: resume for a paused one, delete asks first; rows without write have none', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': [
+      autopilot({ id: 'a2', title: 'Audit', status: 'paused' }), autopilot({ id: 'a3', title: 'Locked', can_write: false })] });
+    api.patch.mockResolvedValue({});
+    api.del.mockResolvedValue({});
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    fireEvent.contextMenu(await screen.findByText('Audit'), { clientX: 5, clientY: 5 });
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['batch.resume', 'batch.delete']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'batch.resume' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/autopilots/a2', { status: 'active' }));
+
+    fireEvent.contextMenu(screen.getByText('Audit'), { clientX: 5, clientY: 5 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'batch.delete' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/autopilots/a2'));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ confirmVariant: 'destructive' }));
+
+    fireEvent.contextMenu(screen.getByText('Locked'), { clientX: 5, clientY: 5 });
+    expect(screen.queryByRole('menuitem')).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'page.rowMenu' })).toHaveLength(1);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the row when the delete confirm is declined', async () => {
+    serve({ '/team/v1/spaces/s1/autopilots': [autopilot()] });
+    render(<MemoryRouter><AutopilotsPage /></MemoryRouter>);
+    confirm.mockResolvedValueOnce(false);
+    fireEvent.contextMenu(await screen.findByText('Digest'), { clientX: 5, clientY: 5 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'batch.delete' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(api.del).not.toHaveBeenCalled();
+  });
+});
+
+describe('splitSkipped', () => {
+  const run = (id: string, status: string) => ({ id, status }) as unknown as AutopilotRun;
+  it('separates skipped runs from the rest, keeping order', () => {
+    const r = splitSkipped([run('1', 'skipped'), run('2', 'completed'), run('3', 'skipped'), run('4', 'failed')]);
+    expect(r.visible.map((x) => x.id)).toEqual(['2', '4']);
+    expect(r.skipped.map((x) => x.id)).toEqual(['1', '3']);
+    expect(splitSkipped([])).toEqual({ visible: [], skipped: [] });
+  });
+});
+
+describe('AutopilotDetailPage load states, execution log and skipped group', () => {
+  const runOnly = { id: 'r1', source: 'manual', status: 'running', run_id: 'run7', run_status: 'running', issue_id: null,
+    triggered_at: '2026-10-24T00:00:00Z' };
+  const skip = (n: number) => ({ id: `s${n}`, source: 'schedule', status: 'skipped', run_id: null, issue_id: null,
+    triggered_at: `2026-10-24T0${n}:00:00Z`, failure_reason: `reason${n}` });
+
+  it('draws a skeleton before data arrives and says "not found" only on 404', async () => {
+    let answer: (v: unknown) => void = () => {};
+    serve({ '/team/v1/autopilots/a1/runs': [] });
+    const base = api.get.getMockImplementation()!;
+    api.get.mockImplementation((path: string) => (path === '/team/v1/autopilots/a1' ? new Promise((r) => { answer = r; }) : base(path)));
+    renderDetail();
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(screen.queryByText('detail.notFound')).toBeNull();
+    answer(autopilot());
+    expect(await screen.findByText('Digest')).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('404 keeps 「not found」; any other failure gives a retry', async () => {
+    serve({ '/team/v1/autopilots/a1/runs': [] });
+    const base = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/autopilots/a1') throw new TeamApiError('nf', 'not_found', 404);
+      return base(path);
+    });
+    renderDetail();
+    expect(await screen.findByText('detail.notFound')).toBeTruthy();
+    cleanup();
+    let fail = true;
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/autopilots/a1') {
+        if (fail) throw new Error('boom');
+        return autopilot();
+      }
+      return base(path);
+    });
+    renderDetail();
+    const retry = await screen.findByRole('button', { name: 'state.retry' });
+    expect(screen.queryByText('detail.notFound')).toBeNull();
+    fail = false;
+    fireEvent.click(retry);
+    expect(await screen.findByText('Digest')).toBeTruthy();
+  });
+
+  it('opens the execution log of a run-only run (also while running) without expanding the row', async () => {
+    serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [runOnly] });
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: 'runs.viewLog' }));
+    expect((await screen.findByRole('dialog', { name: 'transcript' })).textContent).toBe('run7');
+  });
+
+  it('has no log button for a run that made an issue', async () => {
+    serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [{ ...runOnly, status: 'completed', issue_id: 'i1',
+      issue_identifier: 'UX-1', issue_title: 'T' }] });
+    renderDetail();
+    await screen.findByText(/UX-1/);
+    expect(screen.queryByRole('button', { name: 'runs.viewLog' })).toBeNull();
+  });
+
+  it('folds skipped runs into one row at the end that expands to list them', async () => {
+    serve({ '/team/v1/autopilots/a1': autopilot(), '/team/v1/autopilots/a1/runs': [skip(2), skip(1), { ...runOnly, status: 'completed' }] });
+    renderDetail();
+    const group = await screen.findByRole('button', { name: /runs\.skippedLabel/ });
+    expect(group.textContent).toContain('runs.skippedSummary');
+    expect(group.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('reason1')).toBeNull();
+    const rows = screen.getAllByRole('row');
+    expect(rows[rows.length - 1].contains(group)).toBe(true);
+    fireEvent.click(group);
+    expect(group.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getAllByRole('row').length).toBe(rows.length + 2);
   });
 });

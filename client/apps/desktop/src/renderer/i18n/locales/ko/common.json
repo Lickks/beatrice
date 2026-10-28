@@ -717,7 +717,8 @@
         "cancel": "취소",
         "syncHint": "이름과 아바타는 계정에 저장되어 모든 기기에서 동기화됩니다.",
         "avatarInvalid": "5MB 이하의 PNG / JPG / WebP 이미지를 선택해 주세요",
-        "saveFailed": "저장에 실패했습니다. 다시 시도해 주세요"
+        "saveFailed": "저장에 실패했습니다. 다시 시도해 주세요",
+        "savedLocally": "이 기기에 저장했습니다. Beatrice Server에 연결할 수 없어 다음에 Beatrice를 열 때 동기화합니다"
       }
     },
     "help": {
@@ -2522,7 +2523,7 @@
       "title": "메시지 입력",
       "sendShortcut": {
         "label": "{{shortcut}}로 보내기",
-        "hint": "켜면 {{shortcut}}로 메시지를 보냅니다. 끄면 Enter로 보내고 Shift+Enter로 줄을 바꿉니다.",
+        "hint": "켜면 {{shortcut}}로 메시지를 보냅니다. 끄면 Enter로 보내고 Shift+Enter로 줄을 바꿉니다. 팀 스페이스의 댓글, 답글, 대화에도 똑같이 적용됩니다.",
         "ariaLabel": "{{shortcut}}로 메시지 보내기"
       }
     },
@@ -3297,6 +3298,9 @@
       }
     },
     "shortcuts": {
+      "groups": {
+        "team": "팀"
+      },
       "title": "키보드 단축키",
       "resetAll": "모두 기본값으로 재설정",
       "reset": "기본값으로 재설정",
@@ -3419,6 +3423,94 @@
         "switch-session-9": {
           "label": "9번째 세션으로 이동",
           "description": "사이드바에 표시된 9번째 세션으로 이동합니다"
+        },
+        "team-search": {
+          "label": "검색",
+          "description": "팀 스페이스 명령 팔레트를 열어 이슈, 프로젝트, 페이지를 찾습니다"
+        },
+        "team-new-issue": {
+          "label": "새 이슈",
+          "description": "새 이슈 창을 엽니다"
+        },
+        "team-toggle-chat": {
+          "label": "대화 전환",
+          "description": "이슈 상세에서는 「직원에게 묻기」를 열고 닫고, 다른 곳에서는 대화로 이동하거나 나옵니다"
+        },
+        "team-toggle-right-sidebar": {
+          "label": "오른쪽 사이드바 전환",
+          "description": "이슈, 프로젝트 등 상세 페이지의 속성 패널"
+        },
+        "team-go-back": {
+          "label": "뒤로",
+          "description": "이전 페이지로 돌아갑니다"
+        },
+        "team-go-forward": {
+          "label": "앞으로",
+          "description": "뒤로 가기 전 페이지로 이동합니다"
+        },
+        "team-search-issues": {
+          "label": "이슈 검색",
+          "description": "이슈 목록의 검색창을 엽니다"
+        },
+        "team-archive-inbox": {
+          "label": "알림 보관",
+          "description": "받은편지함에서 선택한 알림을 보관합니다(보관됨에서는 복원)"
+        },
+        "team-inbox-prev": {
+          "label": "이전 알림",
+          "description": "받은편지함 목록에서 이전 항목을 선택합니다"
+        },
+        "team-inbox-next": {
+          "label": "다음 알림",
+          "description": "받은편지함 목록에서 다음 항목을 선택합니다"
+        },
+        "team-go-inbox": {
+          "label": "받은편지함(으)로 이동",
+          "description": "팀 스페이스의 「받은편지함」로 이동합니다(기본값 없음)"
+        },
+        "team-go-my-issues": {
+          "label": "내 이슈(으)로 이동",
+          "description": "팀 스페이스의 「내 이슈」로 이동합니다(기본값 없음)"
+        },
+        "team-go-chat": {
+          "label": "대화(으)로 이동",
+          "description": "팀 스페이스의 「대화」로 이동합니다(기본값 없음)"
+        },
+        "team-go-goals": {
+          "label": "목표(으)로 이동",
+          "description": "팀 스페이스의 「목표」로 이동합니다(기본값 없음)"
+        },
+        "team-go-issues": {
+          "label": "이슈(으)로 이동",
+          "description": "팀 스페이스의 「이슈」로 이동합니다(기본값 없음)"
+        },
+        "team-go-projects": {
+          "label": "프로젝트(으)로 이동",
+          "description": "팀 스페이스의 「프로젝트」로 이동합니다(기본값 없음)"
+        },
+        "team-go-autopilots": {
+          "label": "자동화(으)로 이동",
+          "description": "팀 스페이스의 「자동화」로 이동합니다(기본값 없음)"
+        },
+        "team-go-employees": {
+          "label": "디지털 직원(으)로 이동",
+          "description": "팀 스페이스의 「디지털 직원」로 이동합니다(기본값 없음)"
+        },
+        "team-go-squads": {
+          "label": "스쿼드(으)로 이동",
+          "description": "팀 스페이스의 「스쿼드」로 이동합니다(기본값 없음)"
+        },
+        "team-go-skills": {
+          "label": "스킬(으)로 이동",
+          "description": "팀 스페이스의 「스킬」로 이동합니다(기본값 없음)"
+        },
+        "team-go-usage": {
+          "label": "사용량(으)로 이동",
+          "description": "팀 스페이스의 「사용량」로 이동합니다(기본값 없음)"
+        },
+        "team-go-settings": {
+          "label": "설정(으)로 이동",
+          "description": "팀 스페이스의 「설정」로 이동합니다(기본값 없음)"
         }
       },
       "none": "설정 안 됨",
@@ -7911,6 +8003,10 @@
         "description": "「{{name}}」을(를) 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
         "confirm": "삭제",
         "cancel": "취소"
+      },
+      "deleteFolder": {
+        "title": "폴더 삭제",
+        "description": "「{{name}}」와(과) 그 안의 모든 내용을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다."
       },
       "deleteFailed": "삭제 실패: {{message}}",
       "revealFailed": "열기 실패: {{error}}",

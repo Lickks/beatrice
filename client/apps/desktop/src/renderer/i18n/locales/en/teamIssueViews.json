@@ -148,7 +148,9 @@
     "runsFailedSection": "Run failed",
     "runsOnly": "Only these",
     "runsLog": "Transcript",
-    "runsElapsed": "Running for {{time}}"
+    "runsElapsed": "Running for {{time}}",
+    "issueCount_other": "{{count}} issues",
+    "issueCount_one": "{{count}} issue"
   },
   "batch": {
     "label": "Bulk actions",
@@ -193,5 +195,26 @@
     "show": "Unhide"
   },
   "saveViewMenu": "Save current view…",
-  "manageMenu": "Manage views…"
+  "manageMenu": "Manage views…",
+  "paging": {
+    "loading": "Loading…",
+    "noMore": "No more"
+  },
+  "board": {
+    "emptyColumn": "No issues",
+    "orderedBy": "Board ordered by {{field}}",
+    "manualReorderHint": "Switch to Manual ordering to rearrange issues within a column."
+  },
+  "workflow": {
+    "dropBlocked": "{{status}} isn't part of the {{name}} workflow"
+  },
+  "activity": {
+    "headerRuns_one": "{{count}} active run",
+    "headerRuns_other": "{{count}} active runs",
+    "headerQueued_one": "{{count}} queued run",
+    "headerQueued_other": "{{count}} queued runs",
+    "running": "Working",
+    "queued": "Queued",
+    "queuedWho": "{{names}} queued"
+  }
 }

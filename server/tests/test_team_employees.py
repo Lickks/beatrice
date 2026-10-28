@@ -199,6 +199,86 @@ def test_archive_emits_bus_and_restore() -> None:
     assert _events(h, alice, "employee:restored")
 
 
+def test_delete_removes_node_account_and_clears_references() -> None:
+    """删除：先归档（取消运行），再让节点删 Linux 用户和个人目录，最后清引用、摘节点归属、名字让出来。"""
+    h = TeamHarness()
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    sid = _space(h, alice)
+    _add(h, alice, sid, bob)
+    emp = _emp(h, alice, sid, access="space")
+    lead = _emp(h, alice, sid, name="Lead", access="space")
+    hdr = alice["headers"]
+    squad = h.client.post(f"/team/v1/spaces/{sid}/squads", json={"name": "S", "leader_id": lead["id"]},
+                          headers=hdr).json()["result"]["id"]
+    assert h.client.post(f"/team/v1/squads/{squad}/members", json={"member_type": "employee", "member_id": emp["id"]},
+                         headers=hdr).status_code == 200
+    todo = h.client.post(f"/team/v1/spaces/{sid}/issues", json={"title": "todo", "assignee_type": "employee",
+                                                                "assignee_id": emp["id"]}, headers=hdr).json()["result"]
+    done = h.client.post(f"/team/v1/spaces/{sid}/issues", json={"title": "done", "status": "done",
+                                                                "assignee_type": "employee", "assignee_id": emp["id"]},
+                         headers=hdr).json()["result"]
+    with h.ctx.session() as session:
+        session.add(tm.TeamAutopilot(id="tap_1", space_id=sid, title="Nightly", assignee_type="employee",
+                                     assignee_id=emp["id"], created_by=alice["id"], created_at="t", updated_at="t"))
+    archived: list[str] = []
+    h.ctx.bus.on("employee.archived", lambda session, employee, **_: archived.append(employee.user_id))
+
+    assert h.client.delete(f"/team/v1/employees/{emp['id']}", headers=bob["headers"]).status_code == 403
+    r = h.client.delete(f"/team/v1/employees/{lead['id']}", headers=hdr)
+    assert (r.status_code, r.json()["code"]) == (409, "team_employee_leads_squad")
+
+    h.node_calls.clear()
+    r = h.client.delete(f"/team/v1/employees/{emp['id']}", headers=hdr)
+    assert r.status_code == 200, r.text
+    assert archived == [emp["id"]]
+    assert h.node_calls == [(h.default_node["id"], "user_delete", {"user_id": emp["id"]})]
+    assert h.store.get_user_assignment(emp["id"]) is None
+    user = h.store.get_user(emp["id"])
+    assert (user["active"], user["lifecycle"], user["display_name"]) == (False, "archived", "Reviewer")
+    get = lambda path: h.client.get(f"/team/v1{path}", headers=hdr)  # noqa: E731
+    assert [e["id"] for e in get(f"/spaces/{sid}/employees?include_archived=true").json()["result"]] == [lead["id"]]
+    assert get(f"/employees/{emp['id']}").status_code == 404
+    assert get(f"/issues/{todo['id']}").json()["result"]["assignee_id"] is None
+    assert get(f"/issues/{done['id']}").json()["result"]["assignee_id"] == emp["id"]
+    with h.ctx.session() as session:
+        assert session.get(tm.TeamAutopilot, "tap_1").status == "paused"
+        assert session.get(tm.TeamSquadMember, (squad, "employee", emp["id"])) is None
+    assert _events(h, alice, "employee:deleted")[0]["payload"] == {"employee_id": emp["id"]}
+    assert _create(h, alice, sid).status_code == 200  # 名字让出来了
+
+
+def test_delete_stops_at_archived_when_node_cleanup_fails() -> None:
+    def node(node_id: str, method: str, params: dict) -> Any:
+        if method == "user_delete":
+            raise RuntimeError("node offline")
+        return {"ok": True, "bytes": 2048}
+
+    h = TeamHarness(node_handler=node)
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    emp = _emp(h, alice, sid)
+    assert h.client.get(f"/team/v1/employees/{emp['id']}/disk-usage",
+                        headers=alice["headers"]).json()["result"] == {"bytes": 2048}
+    r = h.client.delete(f"/team/v1/employees/{emp['id']}", headers=alice["headers"])
+    assert (r.status_code, r.json()["code"]) == (502, "team_employee_node_cleanup_failed")
+    got = h.client.get(f"/team/v1/employees/{emp['id']}", headers=alice["headers"]).json()["result"]
+    assert got["archived_at"] and h.store.get_user_assignment(emp["id"]) is not None
+    h.node_handler = lambda *_: {"ok": True}
+    assert h.client.delete(f"/team/v1/employees/{emp['id']}", headers=alice["headers"]).status_code == 200
+
+
+def test_disk_usage_is_null_when_node_unreachable() -> None:
+    def node(node_id: str, method: str, params: dict) -> Any:
+        raise RuntimeError("node offline")
+
+    h = TeamHarness(node_handler=node)
+    alice = h.add_user("alice")
+    sid = _space(h, alice)
+    emp = _emp(h, alice, sid)
+    assert h.client.get(f"/team/v1/employees/{emp['id']}/disk-usage",
+                        headers=alice["headers"]).json()["result"] == {"bytes": None}
+
+
 def test_copy_creates_new_ai_user_without_secrets() -> None:
     h = TeamHarness()
     alice, bob = h.add_user("alice"), h.add_user("bob")
@@ -208,15 +288,15 @@ def test_copy_creates_new_ai_user_without_secrets() -> None:
         session.add(tm.TeamSkill(id="tsk_1", space_id=sid, name="review", description="", content="x",
                                  config_json={}, created_by=alice["id"], created_at="t", updated_at="t"))
     src = _emp(h, alice, sid, access="space", instructions="do", starters=[{"label": "a", "prompt": "b"}],
-               custom_env={"GITLAB_TOKEN": "t"}, mcp_config={"m": {}}, custom_args=["--x"], skill_ids=["tsk_1"],
+               custom_env={"GITLAB_TOKEN": "t"}, mcp_config={"m": {}}, skill_ids=["tsk_1"],
                model="m1", effort="high", max_concurrent=2)
     r = h.client.post(f"/team/v1/employees/{src['id']}/copy", json={}, headers=bob["headers"])
     assert r.status_code == 200, r.text
     cp = r.json()["result"]
     assert cp["id"] != src["id"] and cp["name"] == "Reviewer (copy)" and cp["owner_id"] == bob["id"]
     assert h.store.get_user(cp["id"])["kind"] == "ai"
-    assert (cp["instructions"], cp["starters"], cp["custom_args"], cp["model"], cp["effort"], cp["max_concurrent"],
-            cp["access"]) == ("do", [{"label": "a", "prompt": "b"}], ["--x"], "m1", "high", 2, "space")
+    assert (cp["instructions"], cp["starters"], cp["model"], cp["effort"], cp["max_concurrent"],
+            cp["access"]) == ("do", [{"label": "a", "prompt": "b"}], "m1", "high", 2, "space")
     assert cp["custom_env_count"] == 0 and cp["mcp_config"] == {}
     assert [s["id"] for s in cp["skills"]] == ["tsk_1"]
     nos = h.client.post(f"/team/v1/employees/{src['id']}/copy", json={"name": "Bare", "with_skills": False},
@@ -283,35 +363,122 @@ def test_env_read_write_only_for_owner_and_space_admins() -> None:
 
 
 def test_draft_goes_through_creators_node_oneshot() -> None:
-    reply = 'Sure:\n```json\n{"name": "PR 审查", "description": "审前端 PR", "instructions": "只审不改", ' \
+    reply = 'Sure:\n```json\n{"reply": "先给你一版", "name": "PR 审查", "description": "审前端 PR", "instructions": "只审不改", ' \
             '"starters": [{"label": "审查", "prompt": "审一下"}, {"label": "", "prompt": "x"}]}\n```'
     h = TeamHarness(node_handler=lambda node_id, method, params: {"text": reply, "model": "m"})
     alice = h.add_user("alice")
     sid = _space(h, alice)
-    r = h.client.post(f"/team/v1/spaces/{sid}/employees/draft", json={"description": "帮我审 PR", "engine": "codex"},
-                      headers=alice["headers"])
+    url = f"/team/v1/spaces/{sid}/employees/draft"
+    r = h.client.post(url, json={"message": "帮我审 PR", "engine": "codex"}, headers=alice["headers"])
     assert r.status_code == 200, r.text
-    assert r.json()["result"] == {"name": "PR 审查", "description": "审前端 PR", "instructions": "只审不改",
-                                  "starters": [{"label": "审查", "prompt": "审一下"}]}
+    out = r.json()["result"]
+    assert out["reply"] == "先给你一版" and out["session_id"]
+    assert out["patch"] == {"name": "PR 审查", "description": "审前端 PR", "instructions": "只审不改",
+                            "starters": [{"label": "审查", "prompt": "审一下"}]}
     node_id, method, params = h.node_calls[-1]
     assert (node_id, method, params["user_id"], params["engine"]) == \
         (h.default_node["id"], "team_oneshot", alice["id"], "codex")
     assert "帮我审 PR" in params["prompt"]
-    assert h.client.post(f"/team/v1/spaces/{sid}/employees/draft", json={"description": "x"},
-                         headers=alice["headers"]).status_code == 400
+    assert h.client.post(url, json={"message": "x"}, headers=alice["headers"]).status_code == 400
 
     h.node_handler = lambda *_: {"text": "no json here"}
-    r = h.client.post(f"/team/v1/spaces/{sid}/employees/draft", json={"description": "x", "engine": "claude"},
-                      headers=alice["headers"])
+    r = h.client.post(url, json={"message": "x", "engine": "claude"}, headers=alice["headers"])
     assert (r.status_code, r.json()["code"]) == (502, "team_employee_draft_invalid")
 
     def boom(*_: Any) -> Any:
         raise RuntimeError("execution node returned HTTP 400: oneshot quota exceeded")
 
     h.node_handler = boom
-    r = h.client.post(f"/team/v1/spaces/{sid}/employees/draft", json={"description": "x", "engine": "claude"},
-                      headers=alice["headers"])
+    r = h.client.post(url, json={"message": "x", "engine": "claude"}, headers=alice["headers"])
     assert r.status_code == 502 and "quota" in r.json()["error"]
+    # 失败的那一句不留下空对话
+    assert [r["id"] for r in h.client.get(f"{url}-sessions", headers=alice["headers"]).json()["result"]] == [out["session_id"]]
+
+
+def test_cancelled_draft_turn_is_dropped_without_touching_the_session() -> None:
+    h = TeamHarness(node_handler=lambda *_: {"text": '{"reply": "好", "name": "PR 审查"}'})
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    sid = _space(h, alice)
+    _add(h, alice, sid, bob)
+    url = f"/team/v1/spaces/{sid}/employees/draft"
+    first = h.client.post(url, json={"message": "审 PR", "engine": "claude"}, headers=alice["headers"]).json()["result"]
+
+    # 用户点了停止：这一轮跑完也作废，会话里不留这一轮
+    cancel = h.client.post(f"{url}/cancel", json={"turn_id": "t-stop"}, headers=alice["headers"])
+    assert cancel.status_code == 200 and cancel.json()["result"] == {"cancelled": True}
+    r = h.client.post(url, json={"message": "再加一条", "engine": "claude", "session_id": first["session_id"], "turn_id": "t-stop"},
+                      headers=alice["headers"])
+    assert (r.status_code, r.json()["code"]) == (409, "team_employee_draft_cancelled")
+    got = h.client.get(f"/team/v1/employee-draft-sessions/{first['session_id']}", headers=alice["headers"]).json()["result"]
+    assert len(got["messages"]) == 2
+
+    # 首轮被取消：不建会话，草稿列表里还是只有前面那一段
+    r = h.client.post(url, json={"message": "x", "engine": "claude", "turn_id": "t-stop"}, headers=alice["headers"])
+    assert r.status_code == 409
+    assert [x["id"] for x in h.client.get(f"{url}-sessions", headers=alice["headers"]).json()["result"]] == [first["session_id"]]
+
+    # 取消只对取消的人和那一轮生效：别人同名 turn_id、自己另一轮、不带 turn_id 都照常
+    assert h.client.post(url, json={"message": "x", "engine": "claude", "turn_id": "t-stop"}, headers=bob["headers"]).status_code == 200
+    assert h.client.post(url, json={"message": "x", "engine": "claude", "turn_id": "t-next"}, headers=alice["headers"]).status_code == 200
+    assert h.client.post(url, json={"message": "x", "engine": "claude"}, headers=alice["headers"]).status_code == 200
+    # 不是成员、没带 turn_id 的取消都被拒
+    carol = h.add_user("carol")
+    assert h.client.post(f"{url}/cancel", json={"turn_id": "t"}, headers=carol["headers"]).status_code == 404
+    assert h.client.post(f"{url}/cancel", json={}, headers=alice["headers"]).status_code == 400
+
+
+def test_draft_is_multi_turn_resumable_and_private() -> None:
+    replies = iter([])
+    h = TeamHarness(node_handler=lambda *_: {"text": next(replies)})
+    alice, bob = h.add_user("alice"), h.add_user("bob")
+    sid = _space(h, alice)
+    _add(h, alice, sid, bob)
+    skill = h.client.post(f"/team/v1/spaces/{sid}/skills", json={"name": "review", "description": "审代码"},
+                          headers=alice["headers"]).json()["result"]
+    replies = iter([
+        '{"reply": "先问一句：只审不改吗？", "name": "PR 审查", "instructions": "审 PR"}',
+        '{"reply": "好，加上 review 技能", "instructions": "只审不改", "skill_ids": ["nope", "%s"]}' % skill["id"],
+    ])
+    url = f"/team/v1/spaces/{sid}/employees/draft"
+    first = h.client.post(url, json={"message": "审 PR 的员工", "engine": "claude"}, headers=alice["headers"]).json()["result"]
+    assert first["patch"] == {"name": "PR 审查", "instructions": "审 PR"}
+    # 第二轮：带着用户手改过的草稿 + 历史；AI 只回它改的项，用户改的名字不被盖掉；不存在的 skill 被丢掉
+    second = h.client.post(url, json={"message": "只审不改，用上审代码的技能", "engine": "codex", "session_id": first["session_id"],
+                                      "draft": {"name": "我改的名字", "instructions": "审 PR", "avatar": "x"}},
+                           headers=alice["headers"]).json()["result"]
+    assert second["patch"] == {"instructions": "只审不改", "skill_ids": [skill["id"]]}
+    prompt = h.node_calls[-1][2]["prompt"]
+    assert "我改的名字" in prompt and "先问一句：只审不改吗？" in prompt and "审代码" in prompt
+    assert [m["role"] for m in second["messages"]] == ["user", "assistant", "user", "assistant"]
+
+    # 续接：列出来、取回整段对话和合并后的草稿（头像等 AI 不碰的字段原样在）
+    listed = h.client.get(f"{url}-sessions", headers=alice["headers"]).json()["result"]
+    assert [(r["id"], r["engine"], r["name"], r["last_message"]) for r in listed] == \
+        [(first["session_id"], "codex", "我改的名字", "好，加上 review 技能")]
+    got = h.client.get(f"/team/v1/employee-draft-sessions/{first['session_id']}", headers=alice["headers"]).json()["result"]
+    assert got["draft"] == {"name": "我改的名字", "instructions": "只审不改", "avatar": "x", "skill_ids": [skill["id"]]}
+    assert len(got["messages"]) == 4
+    # 表单里继续改的内容自动保存
+    saved = h.client.put(f"/team/v1/employee-draft-sessions/{first['session_id']}/draft",
+                         json={"draft": {**got["draft"], "description": "新描述"}}, headers=alice["headers"])
+    assert saved.status_code == 200
+    assert h.client.get(f"/team/v1/employee-draft-sessions/{first['session_id']}",
+                        headers=alice["headers"]).json()["result"]["draft"]["description"] == "新描述"
+
+    # 别人的草稿：看不见、改不了、丢不掉；列表里也没有
+    other = f"/team/v1/employee-draft-sessions/{first['session_id']}"
+    assert h.client.get(other, headers=bob["headers"]).status_code == 404
+    assert h.client.put(f"{other}/draft", json={"draft": {}}, headers=bob["headers"]).status_code == 404
+    assert h.client.post(url, json={"message": "x", "engine": "claude", "session_id": first["session_id"]},
+                         headers=bob["headers"]).status_code == 404
+    h.client.delete(other, headers=bob["headers"])
+    assert h.client.get(other, headers=alice["headers"]).status_code == 200
+    assert h.client.get(f"{url}-sessions", headers=bob["headers"]).json()["result"] == []
+
+    # 丢弃
+    assert h.client.delete(other, headers=alice["headers"]).status_code == 200
+    assert h.client.get(other, headers=alice["headers"]).status_code == 404
+    assert h.client.get(f"{url}-sessions", headers=alice["headers"]).json()["result"] == []
 
 
 def test_models_and_ssh_hosts_proxy_to_the_employee_node() -> None:

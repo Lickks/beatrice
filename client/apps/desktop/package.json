@@ -155,6 +155,7 @@
     "node-machine-id": "^1.1.12",
     "node-pty": "^1.0.0",
     "pdfjs-dist": "^5.7.284",
+    "pinyin-pro": "3.26.0",
     "pptxgenjs": "^4.0.1",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",

@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS users (
     active TINYINT(1) NOT NULL DEFAULT 1 COMMENT '1=可登录；与 lifecycle 同步',
     lifecycle VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT 'active / suspended / archived',
     kind VARCHAR(16) NOT NULL DEFAULT 'human' COMMENT 'human=真人；ai=数字员工（不可登录）',
+    avatar MEDIUMTEXT NULL COMMENT '头像 data URL，本人在个人资料里改；NULL=没设',
     model_group_id VARCHAR(64) NULL COMMENT '挂哪个模型分组；NULL=没挂组=目录全放行',
     session_epoch BIGINT NOT NULL DEFAULT 1 COMMENT '会话代数。登出/改密码/停用 +1，该用户此前签发的节点票全部作废',
     last_login_at VARCHAR(40) NULL COMMENT '最近一次成功登录时间',
@@ -200,6 +201,13 @@ CREATE TABLE IF NOT EXISTS team_autopilot_runs (
 	trigger_payload_json JSON, 
 	failure_reason VARCHAR(256), 
 	replayed_from_id VARCHAR(64), 
+	signature_status VARCHAR(16), 
+	selected_headers_json JSON, 
+	raw_body MEDIUMTEXT, 
+	response_status INTEGER, 
+	response_body TEXT, 
+	attempt_count INTEGER, 
+	last_received_at VARCHAR(40), 
 	triggered_at VARCHAR(40) NOT NULL, 
 	completed_at VARCHAR(40), 
 	created_at VARCHAR(40) NOT NULL, 
@@ -266,6 +274,16 @@ CREATE TABLE IF NOT EXISTS team_blobs (
 	KEY idx_team_blobs_space (space_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_chat_draft_restores (
+	id VARCHAR(64) NOT NULL, 
+	chat_id VARCHAR(64) NOT NULL, 
+	run_id VARCHAR(64) NOT NULL, 
+	content TEXT NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_chat_draft_restores_chat (chat_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_chat_messages (
 	id VARCHAR(64) NOT NULL, 
 	chat_id VARCHAR(64) NOT NULL, 
@@ -274,9 +292,19 @@ CREATE TABLE IF NOT EXISTS team_chat_messages (
 	run_id VARCHAR(64), 
 	failure_reason VARCHAR(64), 
 	elapsed_ms BIGINT, 
+	quick_actions_json JSON, 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_chat_messages_chat (chat_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_chat_pinned_employees (
+	space_id VARCHAR(64) NOT NULL, 
+	user_id VARCHAR(64) NOT NULL, 
+	employee_id VARCHAR(64) NOT NULL, 
+	position FLOAT NOT NULL DEFAULT 0, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (space_id, user_id, employee_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_chats (
@@ -323,6 +351,28 @@ CREATE TABLE IF NOT EXISTS team_comments (
 	KEY idx_team_comments_parent (parent_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_employee_draft_sessions (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	user_id VARCHAR(64) NOT NULL, 
+	engine VARCHAR(16) NOT NULL, 
+	messages_json JSON NOT NULL, 
+	draft_json JSON NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	KEY idx_team_employee_draft_sessions_user (space_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_employee_mcp_servers (
+	employee_id VARCHAR(64) NOT NULL, 
+	server_id VARCHAR(64) NOT NULL, 
+	enabled BOOL NOT NULL DEFAULT 1, 
+	created_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (employee_id, server_id), 
+	KEY idx_team_employee_mcp_servers_server (server_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_employee_revisions (
 	id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 
@@ -364,13 +414,14 @@ CREATE TABLE IF NOT EXISTS team_employees (
 	access_members_json JSON NOT NULL, 
 	memory_enabled BOOL NOT NULL DEFAULT 1, 
 	max_concurrent INTEGER NOT NULL DEFAULT 6, 
+	allow_manage_employees BOOL NOT NULL DEFAULT 0, 
 	custom_env_json JSON NOT NULL, 
-	custom_args_json JSON NOT NULL, 
 	mcp_config_json JSON NOT NULL, 
 	disabled_runtime_skills_json JSON NOT NULL, 
 	quota_alert_window VARCHAR(64), 
 	archived_at VARCHAR(40), 
 	archived_by VARCHAR(64), 
+	deleted_at VARCHAR(40), 
 	created_at VARCHAR(40) NOT NULL, 
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (user_id), 
@@ -524,6 +575,25 @@ CREATE TABLE IF NOT EXISTS team_issue_pull_requests (
 	KEY idx_team_issue_prs_pr (pull_request_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS team_issue_source_contexts (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	issue_id VARCHAR(64), 
+	origin_run_id VARCHAR(64), 
+	source_issue_id VARCHAR(64) NOT NULL, 
+	anchor_comment_id VARCHAR(64) NOT NULL, 
+	captured_by_user_id VARCHAR(64) NOT NULL, 
+	snapshot_version INTEGER NOT NULL DEFAULT 1, 
+	snapshot_json JSON NOT NULL, 
+	capture_digest VARCHAR(64) NOT NULL, 
+	state VARCHAR(16) NOT NULL, 
+	captured_at VARCHAR(40) NOT NULL, 
+	attached_at VARCHAR(40), 
+	PRIMARY KEY (id), 
+	KEY idx_team_isc_issue (issue_id), 
+	KEY idx_team_isc_origin_run (origin_run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS team_issue_views (
 	id VARCHAR(64) NOT NULL, 
 	space_id VARCHAR(64) NOT NULL, 
@@ -589,6 +659,18 @@ CREATE TABLE IF NOT EXISTS team_labels (
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_labels_space (space_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_mcp_servers (
+	id VARCHAR(64) NOT NULL, 
+	space_id VARCHAR(64) NOT NULL, 
+	name VARCHAR(128) NOT NULL, 
+	config_json JSON NOT NULL, 
+	created_by VARCHAR(64) NOT NULL, 
+	created_at VARCHAR(40) NOT NULL, 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_team_mcp_servers_name UNIQUE (space_id, name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_members (
@@ -663,6 +745,7 @@ CREATE TABLE IF NOT EXISTS team_properties (
 	config_json JSON NOT NULL, 
 	position FLOAT NOT NULL DEFAULT 0, 
 	archived_at VARCHAR(40), 
+	deleted_at VARCHAR(40), 
 	created_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_properties_space (space_id)
@@ -925,6 +1008,7 @@ CREATE TABLE IF NOT EXISTS team_squads (
 	creator_id VARCHAR(64) NOT NULL, 
 	archived_at VARCHAR(40), 
 	archived_by VARCHAR(64), 
+	deleted_at VARCHAR(40), 
 	created_at VARCHAR(40) NOT NULL, 
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
@@ -989,6 +1073,15 @@ CREATE TABLE IF NOT EXISTS team_templates (
 	updated_at VARCHAR(40) NOT NULL, 
 	PRIMARY KEY (id), 
 	KEY idx_team_templates_status (status, updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS team_user_profiles (
+	user_id VARCHAR(64) NOT NULL, 
+	profile_description TEXT NOT NULL, 
+	timezone VARCHAR(64) NOT NULL, 
+	onboarded_at VARCHAR(40), 
+	updated_at VARCHAR(40) NOT NULL, 
+	PRIMARY KEY (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS team_vcs_connections (

@@ -569,6 +569,12 @@ class TeamRunner:
         engine = payload["engine"]
         env = filter_custom_env(payload.get("env") or {})
         env["PATH"] = resolve_operator_path(self.settings, op, engine=engine)
+        # 两个引擎都走 req.env（Claude 进程环境 / Codex shell_environment_policy.set）；自定义环境变量里的同名键不算
+        from awb_node.team.repos import COAUTHOR_ENV
+
+        env.pop(COAUTHOR_ENV, None)
+        if payload.get("coauthor"):
+            env[COAUTHOR_ENV] = str(payload["coauthor"])
         python = str(_host_bin("python3") or _host_bin("python") or "python3")
         port = int(getattr(self.settings, "port", 8788) or 8788)
         mcp: dict[str, dict[str, Any]] = {
@@ -592,9 +598,17 @@ class TeamRunner:
             if index:
                 brief_parts.append(index)
         for name, cfg in (payload.get("mcp_servers") or {}).items():
-            if isinstance(cfg, dict) and cfg.get("command") and name not in mcp:
+            if not isinstance(cfg, dict) or name in mcp:
+                continue
+            if cfg.get("command"):
                 mcp[str(name)] = {"command": str(cfg["command"]), "args": [str(a) for a in cfg.get("args") or []],
                                   "env": {str(k): str(v) for k, v in (cfg.get("env") or {}).items()}}
+            elif cfg.get("url"):
+                # 远程（Streamable HTTP / SSE）：Codex 存成 http_headers，Multica 规范写法是 headers，两种都认
+                headers = cfg.get("headers") or cfg.get("http_headers") or {}
+                kind = str(cfg.get("type") or "").strip().lower()
+                mcp[str(name)] = {"type": "sse" if kind == "sse" else "http", "url": str(cfg["url"]),
+                                  "headers": {str(k): str(v) for k, v in headers.items()} if isinstance(headers, dict) else {}}
         if ssh and ssh.get("host_id"):
             self._bind_ssh_target(op, node_session_id, str(ssh["host_id"]), str(ssh.get("dir") or ""))
             brief_parts.append(
@@ -626,12 +640,21 @@ class TeamRunner:
         return {"pathToClaudeCodeExecutable": _resolve_absolute("AWB_CLAUDE_BIN", "claude") or "/usr/bin/claude"}
 
     def resolve_model(self, op: Any, engine: str, model: str) -> str:
-        """数字员工没选模型时用 Server 模型目录给这个引擎的默认（按它的模型分组过滤）。"""
+        """没选模型用 Server 模型目录给这个引擎的默认（按它的模型分组过滤）；选了但整份目录里都没有（下架、隐藏、
+        根本不存在）直接按模型不可用失败，不交给网关——网关对不认识的模型常回 500，会被当成供应商故障。
+        选了的只对整份目录、不按分组过滤：员工 AI 账号的分组和所有者选模型时看到的不是一份。目录读不出来时不拦。"""
+        from awb_common.engine.models import list_models
+
         if model:
+            try:
+                ids = {str((m or {}).get("id") or "") for m in list_models(engine=engine).get("models") or []}
+            except Exception:  # noqa: BLE001
+                ids = set()
+            if ids and model not in ids:
+                raise EngineError(f"model {model} is not available for {engine}",
+                                  "agent_error.model_not_found_or_unavailable")
             return model
         try:
-            from awb_common.engine.models import list_models
-
             catalog = list_models(operator=op, engine=engine)
         except Exception:  # noqa: BLE001
             catalog = {}
@@ -706,8 +729,10 @@ class TeamRunner:
             _, status = repos._git(self.settings, op, Path(cwd), "status", "--porcelain", check=False)  # noqa: SLF001
             if status.strip():
                 repos._git(self.settings, op, Path(cwd), "add", "-A")  # noqa: SLF001
-                repos._git(self.settings, op, Path(cwd), "commit", "-m",  # noqa: SLF001
-                           f"Beatrice: uncommitted changes from run {payload['run_id']}", config=identity)
+                message = f"Beatrice: uncommitted changes from run {payload['run_id']}"
+                if payload.get("coauthor"):
+                    message += f"\n\n{payload['coauthor']}"
+                repos._git(self.settings, op, Path(cwd), "commit", "-m", message, config=identity)  # noqa: SLF001
             elif repo:
                 repos.drop_empty_issue_branch(self.settings, op, repo, branch, base_ref=base_ref)
         except Exception:  # noqa: BLE001 - 提交不了就保留 worktree，下一轮还能看到

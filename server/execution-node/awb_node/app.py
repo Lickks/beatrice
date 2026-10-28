@@ -676,6 +676,19 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         asyncio.create_task(usage_meter_loop())
         if str(getattr(settings, "control_plane_url", "") or ""):
             await node_agent.start()
+
+            async def move_legacy_client_logs() -> None:
+                from awb_node import legacy_client_logs
+
+                for _ in range(12):  # 控制面没起来或节点还没批准时每 5 分钟再试，试到搬完
+                    try:
+                        if not (await asyncio.to_thread(legacy_client_logs.run, settings))["failed"]:
+                            return
+                    except Exception:  # noqa: BLE001
+                        logging.getLogger("awb.legacy-client-logs").exception("legacy client log move failed")
+                    await asyncio.sleep(300)
+
+            asyncio.create_task(move_legacy_client_logs())
             if os.environ.get("AWB_TEAM_RUNNER", "1") != "0":
                 from awb_node.node_credential import resolve_credential
                 from awb_node.team.runner import TeamRunner
@@ -1240,8 +1253,12 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     # 流式路由，鉴权仍是节点 admin token。协议见 awb_common/admin/operator_transfer.py。
     # 落位（user_data_commit）与清暂存（user_data_staging_clear）只回 JSON，走 /internal/admin。
 
-    def _transfer_error(error: Exception) -> JSONResponse:
+    def _transfer_error(error: Exception, user_id: str) -> JSONResponse:
+        # 迁移路由不记访问日志；失败原因得在节点日志里留一份，控制面那头未必收得到响应。
         code = getattr(error, "code", "transfer_failed")
+        logging.getLogger("awb.node-ops.transfer").warning(
+            "transfer failed: user=%s code=%s error=%s", user_id, code, error
+        )
         status = 404 if code == "not_found" else 400
         return JSONResponse(status_code=status, content={"error": str(error), "code": code})
 
@@ -1259,7 +1276,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             transfer, operator = _transfer_target(user_id)
             chunks = transfer.manifest_chunks(operator)
         except (NodeOpsError, TransferError) as error:
-            return _transfer_error(error)
+            return _transfer_error(error, user_id)
         return StreamingResponse(chunks, media_type="application/x-ndjson")
 
     @app.post("/internal/admin/transfer/plan")
@@ -1277,8 +1294,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
         try:
             return await asyncio.to_thread(work)
-        except (NodeOpsError, TransferError) as error:
-            return _transfer_error(error)
+        except (NodeOpsError, TransferError, OSError) as error:
+            return _transfer_error(error, user_id)
 
     @app.get("/internal/admin/transfer/need")
     def transfer_need(
@@ -1290,7 +1307,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         try:
             transfer, operator = _transfer_target(user_id)
         except NodeOpsError as error:
-            return _transfer_error(error)
+            return _transfer_error(error, user_id)
         path = transfer.need_path(operator)
         if not path.is_file():
             return JSONResponse(status_code=404, content={"error": "no transfer plan", "code": "transfer_no_plan"})
@@ -1317,7 +1334,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         try:
             transfer, operator = _transfer_target(user_id)
         except NodeOpsError as error:
-            return _transfer_error(error)
+            return _transfer_error(error, user_id)
         need = await asyncio.to_thread(spool)
 
         def chunks() -> Any:
@@ -1343,7 +1360,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
         try:
             return await asyncio.to_thread(work)
-        except (NodeOpsError, TransferError) as error:
-            return _transfer_error(error)
+        except (NodeOpsError, TransferError, OSError) as error:
+            return _transfer_error(error, user_id)
 
     return app

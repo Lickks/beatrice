@@ -7,8 +7,11 @@ import { Navigate, useNavigate, type RouteObject } from 'react-router-dom';
 
 import { RouteErrorFallback } from '@/components/error/RouteErrorFallback';
 import { useAuth } from '@/contexts/AuthContext';
+import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 
 import { loadMode, modeHomePath, resolveModePath } from './modeStore';
+import { ONBOARDING_PATH } from './onboarding/OnboardingStrip';
+import { TeamOnboarding } from './onboarding/TeamOnboarding';
 import { AutopilotDetailPage } from './pages/AutopilotDetailPage';
 import { AutopilotsPage } from './pages/AutopilotsPage';
 import { ChatPage } from './pages/ChatPage';
@@ -19,6 +22,7 @@ import { GoalsPage } from './pages/GoalsPage';
 import { InboxPage } from './pages/InboxPage';
 import { IssueDetailPage } from './pages/IssueDetailPage';
 import { IssuesPage } from './pages/IssuesPage';
+import { MemberDetailPage } from './pages/MemberDetailPage';
 import { MyIssuesPage } from './pages/MyIssuesPage';
 import { ProjectDetailPage } from './pages/ProjectDetailPage';
 import { ProjectsPage } from './pages/ProjectsPage';
@@ -28,11 +32,13 @@ import { SkillsPage } from './pages/SkillsPage';
 import { SquadDetailPage } from './pages/SquadDetailPage';
 import { SquadsPage } from './pages/SquadsPage';
 import { UsagePage } from './pages/UsagePage';
+import { TeamIssueWindowLayout } from './TeamIssueWindowLayout';
 import { TeamLayout } from './TeamLayout';
 
 export const teamRoute: RouteObject = {
   path: 'team/:spaceId',
-  element: <TeamLayout />,
+  // 任务详情弹出窗（?teamIssueWindow=1）只渲染任务详情，没有导航栏
+  element: isTeamIssueWindow() ? <TeamIssueWindowLayout /> : <TeamLayout />,
   children: [
     {
       // 页面崩溃只占中间区域，左侧导航还能用
@@ -57,6 +63,7 @@ export const teamRoute: RouteObject = {
         { path: 'squads/:squadId', element: <SquadDetailPage /> },
         { path: 'skills', element: <SkillsPage /> },
         { path: 'skills/:skillId', element: <SkillDetailPage /> },
+        { path: 'members/:userId', element: <MemberDetailPage /> },
         { path: 'usage', element: <UsagePage /> },
         { path: 'settings', element: <SettingsPage /> },
         // 不认识的页面（版本切换后恢复了新版本才有的页面）回收件箱，不整页崩
@@ -64,6 +71,13 @@ export const teamRoute: RouteObject = {
       ],
     },
   ],
+};
+
+/** Team 首次引导（还没有团队空间、不挂 TeamLayout）：`#/team-onboarding` */
+export const teamOnboardingRoute: RouteObject = {
+  path: ONBOARDING_PATH.slice(1),
+  element: <TeamOnboarding />,
+  errorElement: <RouteErrorFallback />,
 };
 
 /** `/`：回到上次所在的模式（打开桌面、退出全局设置都走这里）；团队空间回到上次看的页面。 */

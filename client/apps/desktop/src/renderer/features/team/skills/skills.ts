@@ -163,7 +163,8 @@ export function versionConflictOf(error: unknown): number | null {
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
-  return n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return n < 1024 ** 3 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(1)} GB`;
 }
 
 export const REFRESHABLE: SkillOriginType[] = ['github', 'skills_sh', 'clawhub'];
@@ -172,6 +173,25 @@ export const SKILL_MD = 'SKILL.md';
 /** 来源文案的 key：没有托管来源（手动、压缩包）一律算「手动」。 */
 export function originKey(origin: SkillOrigin | null | undefined): string {
   return `origin.${origin?.type ?? 'manual'}`;
+}
+
+/** 各托管来源的 source_url 允许指向的主机（照 Multica originSourceUrl）：不合格就不当链接，防止把任意地址伪装成 GitHub / Skills.sh / ClawHub */
+const ORIGIN_HOSTS: Partial<Record<SkillOriginType, readonly string[]>> = {
+  github: ['github.com', 'www.github.com'],
+  skills_sh: ['skills.sh', 'www.skills.sh'],
+  clawhub: ['clawhub.ai', 'www.clawhub.ai'],
+};
+
+/** 能当链接打开的来源地址：只收 http(s) 且主机和来源类型对得上，否则返回 null（当纯文字）。 */
+export function originSourceUrl(origin: SkillOrigin | null | undefined): string | null {
+  const hosts = origin && ORIGIN_HOSTS[origin.type];
+  if (!origin || !hosts || !origin.source_url) return null;
+  try {
+    const url = new URL(origin.source_url);
+    return (url.protocol === 'http:' || url.protocol === 'https:') && hosts.includes(url.hostname.toLowerCase()) ? origin.source_url : null;
+  } catch {
+    return null;
+  }
 }
 
 export function skillErrorText(t: TFunction, error: unknown): string {

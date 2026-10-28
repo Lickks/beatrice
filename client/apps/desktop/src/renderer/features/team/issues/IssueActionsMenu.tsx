@@ -1,0 +1,431 @@
+/**
+ * 任务的操作菜单（照 Multica issue-actions-menu-items）：列表行、看板卡片、甘特图的行、子任务行右键，
+ * 和任务详情头部的「…」是同一份。
+ *   重命名｜状态 ▸、优先级 ▸、负责人、开始日期 ▸、截止日期 ▸｜置顶｜关系 ▸｜删除任务
+ * Multica 的「在新标签页打开」「复制链接 / workdir 路径」、插件项我们没有对应能力，不放。
+ * 改状态遇到工作流交接先弹交接确认（同看板拖拽）；派给数字员工照常问「确认指派 / 暂不开始」（useIssueWriter）。
+ * 菜单关掉后才打开的东西（改名、负责人、选任务的弹窗）挂在这里，不随菜单卸载。
+ */
+import * as Dialog from '@radix-ui/react-dialog';
+import { ArrowDown, ArrowUp, Calendar, CalendarClock, Check, CircleEqual, Network, Pencil, Pin, PinOff, Plus, Trash2, Unlink, UserRound } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { Button } from '@/components/ui/button';
+import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { MENU_ITEM_CLASS, MENU_ROW_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
+import { toast } from '@/lib/toast';
+
+import { decodeTeamError, teamApi } from '../api';
+import { PointAnchor, type ContextMenuState, type MenuPoint } from '../components/contextMenu';
+import { useTeamEvents } from '../events';
+import { localDate } from '../wakeups/model';
+import { useIssueStatuses } from '../workflows/useIssueStatuses';
+import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
+import { useIssueCatalog } from './catalog';
+import { CreateIssueDialog } from './CreateIssueDialog';
+import { IssuePickDialog, MarkDuplicateDialog } from './detail/DuplicatesSection';
+import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
+import { AssigneePicker, PRIORITIES, useStatusLabel, type HandoffChoice } from './pickers';
+import { useIssueWriter } from './runConfirm';
+import type { TeamIssue } from './types';
+
+interface PinRow {
+  id: string;
+  item_type: string;
+  item_id: string;
+}
+
+/** 任务置顶（个人偏好）：别处置顶 / 取消时跟着变（pin:* 事件） */
+export function useIssuePin(spaceId: string, issueId: string) {
+  const [pin, setPin] = useState<PinRow | null>(null);
+  const load = useCallback(() => {
+    teamApi
+      .get<PinRow[]>(`/team/v1/spaces/${spaceId}/pins`)
+      .then((list) => setPin((list ?? []).find((p) => p.item_type === 'issue' && p.item_id === issueId) ?? null))
+      .catch(() => setPin(null));
+  }, [spaceId, issueId]);
+  useEffect(load, [load]);
+  useTeamEvents((e) => {
+    if (e.type === 'reset' || e.type.startsWith('pin:')) load();
+  });
+  const toggle = async () => {
+    if (pin) {
+      await teamApi.del(`/team/v1/pins/${pin.id}`);
+      setPin(null);
+    } else {
+      setPin(await teamApi.post<PinRow>(`/team/v1/spaces/${spaceId}/pins`, { item_type: 'issue', item_id: issueId }));
+    }
+  };
+  return { pinned: Boolean(pin), toggle };
+}
+
+const dayFromNow = (days: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return localDate(d);
+};
+
+type Pending =
+  | { kind: 'rename' | 'parent' | 'child' | 'duplicate' | 'create' }
+  | { kind: 'assignee'; at: MenuPoint }
+  | { kind: 'handoff'; status: string };
+
+/**
+ * 右键：传 `ctx`（行上的 useContextMenu），菜单在鼠标位置弹出；「…」：传 `trigger`。
+ * `onDeleted`：删掉后要离开当前页（任务详情）时给。
+ */
+export function IssueActionsMenu({
+  issue,
+  ctx,
+  trigger,
+  onDeleted,
+}: {
+  issue: TeamIssue;
+  ctx?: ContextMenuState;
+  trigger?: ReactNode;
+  onDeleted?: () => void;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const write = useIssueWriter();
+  const [pending, setPending] = useState<Pending | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const close = () => setPending(null);
+
+  const change = async (patch: Record<string, unknown>, handoff?: HandoffChoice, target: TeamIssue = issue) => {
+    try {
+      await write(target, patch, handoff);
+    } catch (e) {
+      toast.error(decodeTeamError(e).message);
+    }
+  };
+  /** 菜单关掉、焦点放下之后再打开下一步（不然弹窗刚出来就被菜单的收尾抢走焦点） */
+  const later = (next: Pending) => setTimeout(() => setPending(next));
+  const pointOf = (): MenuPoint => {
+    if (ctx?.at) return ctx.at;
+    const r = triggerRef.current?.getBoundingClientRect();
+    return r ? { x: r.left, y: r.bottom } : { x: 0, y: 0 };
+  };
+
+  const items = (
+    <IssueMenuItems
+      issue={issue}
+      change={change}
+      open={(kind) => (kind === 'assignee' ? later({ kind, at: pointOf() }) : later({ kind }))}
+      onStatus={(status) => later({ kind: 'handoff', status })}
+      onDeleted={onDeleted}
+    />
+  );
+
+  return (
+    <>
+      {ctx
+        ? ctx.menu(items, { className: 'min-w-48' })
+        : (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild ref={triggerRef}>
+              {trigger}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-48" onClick={(e) => e.stopPropagation()}>
+              {items}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      {pending?.kind === 'rename' && (
+        <RenameIssueDialog issue={issue} onClose={close} onSave={(title) => void change({ title, expected_revision: issue.revision })} />
+      )}
+      {pending?.kind === 'assignee' && (
+        <AssigneePicker
+          type={issue.assignee_type}
+          id={issue.assignee_id}
+          open
+          onOpenChange={(open) => !open && close()}
+          onChange={(type, id) => void change({ assignee_type: type, assignee_id: id })}
+          trigger={<PointAnchor at={pending.at} />}
+        />
+      )}
+      {pending?.kind === 'handoff' && (
+        <WorkflowHandoffConfirm
+          spaceId={catalog.spaceId}
+          issue={issue}
+          toStatus={pending.status}
+          onCancel={close}
+          onConfirm={(choice) => {
+            close();
+            void change({ status: pending.status }, choice);
+          }}
+        />
+      )}
+      {pending?.kind === 'parent' && (
+        <IssuePickDialog
+          issue={issue}
+          open
+          onOpenChange={(open) => !open && close()}
+          title={t('menu.setParent')}
+          hint={t('menu.setParentHint')}
+          onPick={(parent) => void change({ parent_id: parent.id })}
+        />
+      )}
+      {pending?.kind === 'child' && (
+        <IssuePickDialog
+          issue={issue}
+          open
+          onOpenChange={(open) => !open && close()}
+          title={t('menu.addSubIssue')}
+          hint={t('menu.addSubIssueHint')}
+          onPick={(child) => void change({ parent_id: issue.id }, undefined, child)}
+        />
+      )}
+      {pending?.kind === 'duplicate' && (
+        <MarkDuplicateDialog
+          issue={issue}
+          open
+          onOpenChange={(open) => !open && close()}
+          onPick={(original) => void change({ duplicate_of_issue_id: original.id })}
+        />
+      )}
+      {pending?.kind === 'create' && (
+        <CreateIssueDialog
+          spaceId={issue.space_id}
+          open
+          onOpenChange={(open) => !open && close()}
+          defaults={{ parent_id: issue.id, project_id: issue.project_id }}
+        />
+      )}
+    </>
+  );
+}
+
+/** 菜单项本身：只在菜单打开时挂上，取置顶状态、工作流的状态列表 */
+function IssueMenuItems({
+  issue,
+  change,
+  open,
+  onStatus,
+  onDeleted,
+}: {
+  issue: TeamIssue;
+  change: (patch: Record<string, unknown>) => Promise<void>;
+  open: (kind: 'rename' | 'assignee' | 'parent' | 'child' | 'duplicate' | 'create') => void;
+  /** 进入的状态会交接：先确认 */
+  onStatus: (status: string) => void;
+  onDeleted?: () => void;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const catalog = useIssueCatalog();
+  const statusLabel = useStatusLabel();
+  const dialog = useOptionalConfirmDialog();
+  const flow = useIssueStatuses(catalog.spaceId, issue.project_id);
+  const { pinned, toggle } = useIssuePin(issue.space_id, issue.id);
+  const named = flow.workflow && !flow.workflow.is_default;
+  const statuses = named ? flow.statuses : groupStatuses(catalog.statuses).flatMap((g) => g.statuses);
+  const mark = (on: boolean) => on && <Check className="ml-auto h-3.5 w-3.5" />;
+
+  const setStatus = (key: string) => {
+    if (key === issue.status) return;
+    if (flow.handlerLabel(key)) return onStatus(key);
+    void change({ status: key });
+  };
+  const remove = async () => {
+    const ok = dialog
+      ? await dialog.confirm({
+          title: t('detail.deleteTitle'),
+          description: t('detail.deleteDescription'),
+          confirmText: t('action.delete'),
+          confirmVariant: 'destructive',
+        })
+      : true;
+    if (!ok) return;
+    try {
+      await teamApi.del(`/team/v1/issues/${issue.id}`);
+      toast.success(t('detail.deleted', { id: issue.identifier }));
+      onDeleted?.();
+    } catch (e) {
+      toast.error(decodeTeamError(e).message);
+    }
+  };
+  const dates = (field: 'start_date' | 'due_date') => (
+    <>
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void change({ [field]: dayFromNow(0) })}>
+        {t('menu.today')}
+      </DropdownMenuItem>
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void change({ [field]: dayFromNow(1) })}>
+        {t('menu.tomorrow')}
+      </DropdownMenuItem>
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void change({ [field]: dayFromNow(7) })}>
+        {t('menu.nextWeek')}
+      </DropdownMenuItem>
+      {issue[field] && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void change({ [field]: null })}>
+            {t('menu.clearDate')}
+          </DropdownMenuItem>
+        </>
+      )}
+    </>
+  );
+
+  return (
+    <>
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('rename')}>
+        <Pencil size={14} />
+        {t('menu.rename')}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
+          <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
+          {t('field.status')}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="max-h-[60vh] min-w-44 overflow-y-auto">
+          {statuses.map((s) => (
+            <DropdownMenuItem key={s.key} className={MENU_ITEM_CLASS} onSelect={() => setStatus(s.key)}>
+              <StatusIcon status={s} />
+              {statusLabel(s)}
+              {mark(s.key === issue.status)}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
+          <PriorityIcon priority={issue.priority} />
+          {t('field.priority')}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="min-w-36">
+          {PRIORITIES.map((p) => (
+            <DropdownMenuItem key={p} className={MENU_ITEM_CLASS} onSelect={() => p !== issue.priority && void change({ priority: p })}>
+              <PriorityIcon priority={p} />
+              {t(`priority.${p}`)}
+              {mark(p === issue.priority)}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('assignee')}>
+        <UserRound size={14} />
+        {t('field.assignee')}
+      </DropdownMenuItem>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
+          <CalendarClock size={14} />
+          {t('field.startDate')}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="min-w-32">{dates('start_date')}</DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
+          <Calendar size={14} />
+          {t('field.dueDate')}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="min-w-32">{dates('due_date')}</DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        className={MENU_ITEM_CLASS}
+        onSelect={() => void toggle().catch((e) => toast.error(decodeTeamError(e).message))}
+      >
+        {pinned ? <PinOff size={14} /> : <Pin size={14} />}
+        {pinned ? t('detail.unpin') : t('detail.pin')}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
+          <Network size={14} />
+          {t('menu.relations')}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="min-w-40">
+          <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('create')}>
+            <Plus size={14} />
+            {t('menu.createSubIssue')}
+          </DropdownMenuItem>
+          <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('parent')}>
+            <ArrowUp size={14} />
+            {t('menu.setParent')}
+          </DropdownMenuItem>
+          {issue.parent_id && (
+            <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => void change({ parent_id: null })}>
+              <Unlink size={14} />
+              {t('menu.removeParent')}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('child')}>
+            <ArrowDown size={14} />
+            {t('menu.addSubIssue')}
+          </DropdownMenuItem>
+          {flow.isAllowed('cancelled') && (
+            <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => open('duplicate')}>
+              <CircleEqual size={14} />
+              {t('menu.markDuplicate')}
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem className={MENU_ITEM_CLASS} variant="danger" onSelect={() => void remove()}>
+        <Trash2 size={14} />
+        {t('detail.delete')}
+      </DropdownMenuItem>
+    </>
+  );
+}
+
+/** 重命名任务：一行输入框，回车保存，Esc 取消 */
+function RenameIssueDialog({ issue, onClose, onSave }: { issue: TeamIssue; onClose: () => void; onSave: (title: string) => void }) {
+  const { t } = useTranslation('teamIssues');
+  const [value, setValue] = useState(issue.title);
+  const save = () => {
+    const next = value.trim();
+    if (next && next !== issue.title) onSave(next);
+    onClose();
+  };
+  return (
+    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="modal-scrim fixed inset-0 z-[10000]" style={WINDOW_NO_DRAG_STYLE} />
+        <Dialog.Content
+          className="modal-panel fixed inset-x-0 top-[15vh] z-[10000] mx-auto h-fit w-[480px] max-w-[calc(100vw-32px)] p-3"
+          style={WINDOW_NO_DRAG_STYLE}
+          aria-describedby={undefined}
+        >
+          <Dialog.Title className="mb-2 text-sm font-medium">{t('menu.rename')}</Dialog.Title>
+          <input
+            autoFocus
+            aria-label={t('field.title')}
+            className="w-full rounded-md border border-[var(--border-default)] bg-transparent px-2 py-1.5 text-sm outline-none"
+            value={value}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                save();
+              }
+            }}
+          />
+          <div className="mt-3 flex justify-end gap-2">
+            <Button variant="secondary" size="sm" onClick={onClose}>
+              {t('action.cancel')}
+            </Button>
+            <Button size="sm" disabled={!value.trim()} onClick={save}>
+              {t('action.save')}
+            </Button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

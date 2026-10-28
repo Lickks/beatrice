@@ -77,7 +77,6 @@ export function TemplatesSettings() {
 
       <section className="flex flex-col gap-3" aria-label={t('library.title')}>
         <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{t('library.title')}</h3>
-        {!canManage && space && <p className="text-13 text-[var(--text-secondary)]">{t('library.installNeedsAdmin')}</p>}
         {loading ? (
           <p className="text-13 text-[var(--text-secondary)]">{t('loading')}</p>
         ) : templates.length === 0 ? (

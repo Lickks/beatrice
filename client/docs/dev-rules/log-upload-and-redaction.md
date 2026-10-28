@@ -24,7 +24,7 @@ override 语义见 [`configuration-and-overrides.md`](configuration-and-override
 | 体量上限 | `apps/desktop/src/main/log-upload/limits.ts` |
 | 上报目标（= 当前登录的 Server） | `apps/desktop/src/main/log-upload/logUploadTarget.ts` |
 | 服务端落盘 | `server/shared/awb_common/admin/client_logs.py`、RPC `client_log_upload`（`server/execution-node/awb_node/rpc.py`） |
-| 管理端取用 | `server/control-plane/frontend/src/pages/LogsPage.tsx`（统一「日志」页，按天 + 归属，只下载不预览）、控制面 `admin_client_log_list`（按编号定位）+ `admin_log_day_list` / `admin_log_file_download`（清单与下载）、节点侧 `client_log_list` + `log_day_list` / `log_file_download`（`node_ops.py`） |
+| 管理端取用 | `server/control-plane/frontend/src/pages/LogsPage.tsx`（统一「日志」页，按天 + 归属，只下载不预览）、控制面 `admin_client_log_list`（按编号定位）+ `admin_log_day_list` / `admin_log_file_download`（清单与下载，客户端上报由控制面直接从对象存储列出和读取） |
 | 待补传标记 | `apps/desktop/src/main/log-upload/pendingMarkers.ts` |
 | 崩溃判定 | `apps/desktop/src/main/lifecycle.ts`（`isFatalShutdownReason` / `onFatalShutdown`） |
 
@@ -207,7 +207,8 @@ main/log-upload/logUploadTarget.ts   ← 读当前 AWB 会话,取 nodeUrl + oper
   ↓
 main/log-upload/logSink.ts           ← 按批调注入的 sendBatch
   ↓ createAwbNodeClient().rpc('client_log_upload', { meta, logs })   ← 自带 401 刷 token
-server/shared/awb_common/admin/client_logs.py     ← 校验形状/体量后落 <data_dir>/client-logs/<日期>/<编号>/
+节点 client_log_upload                            ← 只转发，节点没有对象存储凭证
+server/shared/awb_common/admin/client_logs.py     ← 控制面校验形状/体量后存对象存储 client-logs/<日期>/<编号>/
 ```
 
 - **不经第三方**。Beatrice 是自建部署：账号由管理员发放、工作区在管理员的机器上，排障日志
@@ -220,13 +221,11 @@ server/shared/awb_common/admin/client_logs.py     ← 校验形状/体量后落 
   `BATCH_TIMEOUT_MS`。没有它时一个挂死的连接会把整次上报卡住——崩溃即时路径正跑在退出链上。
 - 服务端侧的约束：编号直接进路径，所以 `client_logs.py` **独立**校验编号形态（不信客户端）；
   meta 与每条记录都按白名单投影，未知字段丢弃；单批 / 单编号 / 保留天数三道体量闸；
-  落盘权限 `0o700` / `0o600`（排障物料，只有跑 Server 的身份该读得到）。
+  对象存储里的桶只有控制面能连（排障物料，节点和用户沙箱都读不到）。
 - 服务端**不再解析正文**：脱敏在客户端做（§2 的白名单，deny-by-default）。这意味着 §2 的
   「白名单方向」不变量仍是唯一的隐私防线，服务端不构成第二道。
-- **管理端按编号找、按天取**：上报落在收到它的那个节点上，管理员手里只有用户口述的编号、
-  不知道是哪台，所以 `admin_client_log_list` 对**所有节点扇出**并按接收时间归并。逐节点失败
-  单独返回（`errors`）而不是让整个查询失败——一台离线时最需要看的日志往往恰恰在那台上，
-  其余节点的记录不该跟着看不到。编号查询容忍大小写与缺失连字符：它是**口述**来的，要求
+- **管理端按编号找、按天取**：上报统一存在对象存储里，`admin_client_log_list` 由控制面直接列、
+  按接收时间倒序。编号查询容忍大小写与缺失连字符：它是**口述**来的，要求
   管理员一字不差地敲回来没有道理。找到之后正文走「日志」页的文件下载（``<归属>-<日期>.jsonl``），
   和进程日志、daemon 用同一套「按天、按归属」的取法。
 

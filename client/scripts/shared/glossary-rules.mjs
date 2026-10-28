@@ -147,9 +147,9 @@ export function sourceMentions(source, word) {
  *
  * 两条触发路径:
  *  - translations[locale] 就是英文原词(Agent 的 zh-CN 写 "Agent");
- *  - **alsoAllowed[locale] 里允许了英文原词**。这条原先漏了:Skill 的 zh-CN 首选译法是
- *    「技能」,但 alsoAllowed 允许技术语境保留英文 `Skill`——于是 translations 值不等于
- *    term.en,大小写检查被整条跳过,skillhub 里 10 处小写 `skill` 一路放行。既然允许
+ *  - **alsoAllowed[locale] 里允许了英文原词**。这条原先漏了:某术语的首选译法不是英文原词,
+ *    但 alsoAllowed 允许保留英文——于是 translations 值不等于 term.en,
+ *    大小写检查被整条跳过,小写写法一路放行。既然允许
  *    保留英文,保留的就该是规范形态,与 Agent / Worker 同一口径。
  *    只认**恰好等于 term.en** 的条目:thread 的 `thread`、credits 的 `credits` 是故意
  *    小写的外部系统叫法,大小写不受本产品约束,靠这个相等条件天然排除。

@@ -1,9 +1,10 @@
 // Team · 目标（桌面）：D-440 从导航进目标页、新建带两条关键结果的目标、详情看关键结果卡片与任务树；
 // D-441 停滞目标的警示与解除停滞（周档：要数字员工真跑一次复盘）；D-442 任务详情挂到目标 / 清除；
-// D-443 项目详情列出本项目任务挂着的目标；D-444 规划中的目标由提出人确认计划。
+// D-443 项目详情列出本项目任务挂着的目标；D-444 规划中的目标由提出人确认计划；
+// D-453 收件箱里的目标通知（目标标题、类型文案、右边嵌目标详情、在目标页打开再回来）。
 // 团队空间、数字员工、目标、任务经控制面对外接口准备，收尾先停运行，再删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -44,7 +45,7 @@ async function spaceWithEmployee(token) {
     }
   });
   emps.push(await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    token, body: { name: accName('emp'), engine: 'claude', access: 'space' },
+    token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
   }));
   return { space, emp: emps[0] };
 }
@@ -238,4 +239,40 @@ test(acc.case('D-444', '规划中的目标由提出人确认计划，变成进�
   assert.equal(saved.status, 'active');
   assert.ok(saved.plan_confirmed_at, '服务端没有记下确认计划的时间');
   await seen(page.getByRole('list', { name: '进展', exact: true }).getByText('计划已确认'), '时间线没有「计划已确认」');
+});
+
+test(acc.case('D-453', '收件箱里的目标通知写目标标题和类型，点开右边是目标详情，可在目标页打开再回来'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const goal = await newGoal(me.token, space.id, emp, { due_date: tomorrow });
+  // 新目标会唤醒负责人复盘一次，这条用例用不上，取消掉省得白跑
+  for (const run of await api('GET', `/team/v1/spaces/${space.id}/runs?limit=500`, { token: me.token })) {
+    if (ACTIVE_RUN.includes(run.status)) await api('POST', `/team/v1/runs/${run.id}/cancel`, { token: me.token });
+  }
+  // 截止提醒每分钟扫一次：截止前 3 天内、关键结果没达标就给提出人发一条
+  const deadline = Date.now() + 150_000;
+  let note;
+  while (!note && Date.now() < deadline) {
+    note = (await api('GET', `/team/v1/spaces/${space.id}/inbox`, { token: me.token })).find((i) => i.type === 'goal_due_soon');
+    if (!note) await page.waitForTimeout(3000);
+  }
+  assert.ok(note, '2 分半内收件箱没收到目标快到期的通知');
+
+  await go(page, `#/team/${space.id}/inbox`);
+  const row = page.getByTestId('inbox-row').filter({ hasText: goal.title });
+  await seen(row, '收件箱这一行没写目标标题');
+  await seen(row.getByText('目标快到期了'), '收件箱这一行第二行不是「目标快到期了」');
+  assert.equal(await row.getByText('goal_due_soon').count(), 0, '收件箱这一行露出了原始类型名');
+  await press(row);
+  const open = page.getByRole('button', { name: '在目标页打开', exact: true });
+  await seen(open, '点开后右边没有「在目标页打开」');
+  await seen(page.getByRole('region', { name: '关键结果', exact: true }).getByText('acc-完成数'), '右边没有嵌目标详情（关键结果卡片）');
+  assert.equal(await page.getByText('选择一条通知查看详情').count(), 0, '右边还是空态');
+
+  await press(open);
+  await until(async () => (await hash()).endsWith(`/goals/${goal.id}`), '「在目标页打开」没进到目标详情页');
+  await press(page.getByRole('button', { name: '收件箱', exact: true }));
+  await until(async () => (await hash()).includes('/inbox'), '目标页面包屑「收件箱」没回到收件箱');
+  await until(async () => (await row.getAttribute('aria-current')) === 'true', '回到收件箱后没有选中原来那条通知');
 });

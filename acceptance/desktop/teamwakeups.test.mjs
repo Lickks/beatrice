@@ -1,7 +1,7 @@
 // Team · 事件唤醒：D-236 任务侧栏「唤醒」区新建、关闭、历史；设置·唤醒的默认开关。D-258 标题旁 chip 显示子任务完成的系统规则。
 // 团队空间、数字员工、任务经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -60,7 +60,7 @@ test(acc.case('D-236', '任务侧栏「唤醒」：新建 1 小时后唤醒、�
     }
   });
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    token: me.token, body: { name: accName('emp'), engine: 'claude', access: 'space' },
+    token: me.token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
   });
   emps.push(emp);
   const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token: me.token, body: { title: accName('wake-issue') } });
@@ -114,7 +114,7 @@ test(acc.case('D-258', '父任务标题旁写着负责人在等第几阶段完�
     }
   });
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    token: me.token, body: { name: accName('emp'), engine: 'claude', access: 'space' },
+    token: me.token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
   });
   emps.push(emp);
   const issues = `/team/v1/spaces/${space.id}/issues`;

@@ -49,6 +49,28 @@ function timezones(): string[] {
   }
 }
 
+/**
+ * 时区下拉的选项：「当前选中」「常用」两组置顶（中文城市名 + IANA 名 + 偏移），下面是全部 IANA 时区；
+ * 全部时区里不再重复置顶的，搜城市名也只出一条。个人资料的时区也用它。
+ */
+export function useTimezoneOptions(current: string): PickerOption[] {
+  const { t } = useTranslation('teamAutopilots');
+  return useMemo(() => {
+    const option = (z: string, group: string): PickerOption => {
+      const city = timezoneCity(t, z);
+      const plain = city === (z.split('/').pop()?.replace(/_/g, ' ') ?? z);
+      return { value: z, group, label: plain ? z : `${city} ${z}`,
+        trailing: <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{timezoneOffset(z)}</span> };
+    };
+    const pinned = [current, ...COMMON_TIMEZONES.filter((z) => z !== current)];
+    return [
+      option(current, t('schedule.tzCurrent')),
+      ...pinned.slice(1).map((z) => option(z, t('schedule.tzCommon'))),
+      ...timezones().filter((z) => !pinned.includes(z)).map((z) => option(z, t('schedule.tzAll'))),
+    ];
+  }, [current, t]);
+}
+
 /** 弹窗右栏的底色（surface-hover-soft 叠在弹窗底上），吸顶标题用它盖住滚上去的内容 */
 const ASIDE_BG = '[background:linear-gradient(var(--surface-hover-soft),var(--surface-hover-soft)),var(--confirm-bg)]';
 
@@ -151,21 +173,7 @@ export function ScheduleEditor({ spaceId, value, onChange }: {
   const [parts, setParts] = useState<ScheduleParts>(() => fromCron(value.cron));
   const [editCron, setEditCron] = useState(false);
   const [preview, setPreview] = useState<{ runs: string[]; error: string }>({ runs: [], error: '' });
-  const zoneOptions = useMemo(() => {
-    const option = (z: string, group: string): PickerOption => {
-      const city = timezoneCity(t, z);
-      const plain = city === (z.split('/').pop()?.replace(/_/g, ' ') ?? z);
-      return { value: z, group, label: plain ? z : `${city} ${z}`,
-        trailing: <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{timezoneOffset(z)}</span> };
-    };
-    // 当前选中、常用两组置顶；全部时区里不再重复它们，搜城市名也只出一条
-    const pinned = [value.timezone, ...COMMON_TIMEZONES.filter((z) => z !== value.timezone)];
-    return [
-      option(value.timezone, t('schedule.tzCurrent')),
-      ...pinned.slice(1).map((z) => option(z, t('schedule.tzCommon'))),
-      ...timezones().filter((z) => !pinned.includes(z)).map((z) => option(z, t('schedule.tzAll'))),
-    ];
-  }, [value.timezone, t]);
+  const zoneOptions = useTimezoneOptions(value.timezone);
 
   const update = (patch: Partial<ScheduleParts>) => {
     const next = { ...parts, ...patch };

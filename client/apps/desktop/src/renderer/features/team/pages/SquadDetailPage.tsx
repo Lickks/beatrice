@@ -18,7 +18,8 @@ import { Textarea } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
+import { decodeTeamError, teamApi } from '../api';
+import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { IssueCatalogProvider } from '../issues/catalog';
@@ -58,7 +59,7 @@ function InlineName({ value, editable, label, onSave }: {
   label: string;
   onSave: (name: string) => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ error: unknown } | null>(null);
   const text = 'text-lg font-semibold leading-tight text-[var(--msg-assistant-text)]';
   if (!editable || draft === null) {
     return editable ? (
@@ -99,6 +100,8 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
   const employees = useEmployees(spaceId);
   const [squad, setSquad] = useState<Squad | null>(null);
   const [missing, setMissing] = useState(false);
+  /** 非 404 的失败（断网、500）：首次取不到时整页提示并可重试，不再冒充「不存在」 */
+  const [loadError, setLoadError] = useState<{ error: unknown } | null>(null);
   const [members, setMembers] = useState<SquadMember[]>([]);
   const [statuses, setStatuses] = useState<SquadMemberStatus[]>([]);
   const [tab, setTab] = useState<Tab>('members');
@@ -116,8 +119,13 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
       .then((value) => {
         setSquad(value);
         setMissing(false);
+        setLoadError(null);
       })
-      .catch(() => setMissing(true));
+      .catch((error) => {
+        const e = decodeTeamError(error);
+        if (e.status === 404) setMissing(true);
+        else setLoadError({ error });
+      });
     teamApi.get<SquadMember[]>(`${base}/members`).then(setMembers).catch(() => setMembers([]));
     loadStatus();
   }, [base, loadStatus]);
@@ -139,14 +147,35 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
     </span>
   );
 
-  if (missing) {
+  if (missing || !squad) {
+    const backToList = (
+      <Button size="sm" compact tone="quiet" onClick={() => navigate(teamPath(spaceId, 'squads'))}>
+        {t('detail.backToList')}
+      </Button>
+    );
     return (
       <TeamPage title={crumb()} icon={Users}>
-        <p className="p-6 text-13 text-[var(--text-secondary)]">{t('detail.notFound')}</p>
+        {missing ? (
+          <LoadFailed title={t('detail.notFoundTitle')} message={t('detail.notFound')}>
+            {backToList}
+          </LoadFailed>
+        ) : loadError !== null ? (
+          <LoadFailed
+            title={t('detail.loadFailedTitle')}
+            message={squadErrorText(t, loadError.error)}
+            onRetry={() => {
+              setLoadError(null);
+              load();
+            }}
+          >
+            {backToList}
+          </LoadFailed>
+        ) : (
+          <SkeletonDetail aside />
+        )}
       </TeamPage>
     );
   }
-  if (!squad) return <TeamPage title={crumb()} icon={Users} />;
 
   const canManage = Boolean(squad.can_manage) && !squad.archived_at;
   const dirty = instructions !== null && instructions !== squad.instructions;
@@ -172,14 +201,15 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
     else void patch({ description: descDraft }, t('detail.saved')).then((ok) => ok && setDescDraft(null));
   };
 
-  const archive = async () => {
+  const archive = async (kind: 'archive' | 'delete') => {
     const ok = await confirm({
-      title: t('archive.title'),
-      description: t('archive.description', { name: squad.name }),
-      confirmText: t('archive.confirm'),
+      title: t(`${kind}.title`),
+      description: t(`${kind}.description`, { name: squad.name }),
+      confirmText: t(`${kind}.confirm`),
       confirmVariant: 'destructive',
     });
-    if (ok && await run(() => teamApi.del(base), t('archive.success'))) navigate(teamPath(spaceId, 'squads'));
+    const path = kind === 'delete' ? `${base}?permanent=true` : base;
+    if (ok && await run(() => teamApi.del(path), t(`${kind}.success`))) navigate(teamPath(spaceId, 'squads'));
   };
 
   const remove = async (m: SquadMember) => {
@@ -215,7 +245,7 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
           )}
         </>,
       )}
-      actions={canManage && (
+      actions={squad.can_manage && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="sm" variant="secondary" tone="quiet" compact aria-label={t('detail.menu')}>
@@ -223,8 +253,13 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive()}>
-              {t('detail.archiveSquad')}
+            {!squad.archived_at && (
+              <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive('archive')}>
+                {t('detail.archiveSquad')}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive('delete')}>
+              {t('delete.action')}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

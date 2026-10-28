@@ -15,7 +15,8 @@
     "createdBy": "Created by",
     "updated": "Updated",
     "select": "Select {{name}}",
-    "selectAll": "Select all"
+    "selectAll": "Select all",
+    "created": "作成日時"
   },
   "origin": {
     "manual": "Created in Beatrice",
@@ -68,6 +69,14 @@
       "submit": "Import",
       "importing": "Importing…"
     },
+    "machine": {
+      "title": "このコンピューターからコピー",
+      "hint": "このコンピューターにインストール済みのスキルのスナップショットをチームスペースにコピーします。",
+      "body": "このコンピューターの ~/.claude/skills、~/.codex/skills、~/.agents/skills にあるスキルを一覧表示します。コピーされるのはその時点のスナップショットで、以後のローカルの変更は同期されません。",
+      "scanning": "スキャン中…",
+      "empty": "このコンピューターにスキルが見つかりません。",
+      "submit": "コピー"
+    },
     "employee": {
       "title": "Copy from a digital employee",
       "hint": "Snapshot a skill that already exists in a digital employee's workspace.",
@@ -90,6 +99,19 @@
     "rename": "Save as a new name",
     "skip": "Skip",
     "overwriteHint": "Only its creator can overwrite it by importing."
+  },
+  "copy": {
+    "selectAll": "すべて選択（{{count}} 件）",
+    "submitMany": "{{count}} 件をコピー",
+    "summary": "{{count}} 件のスキルをコピーしました",
+    "skipped": "{{count}} 件スキップ",
+    "failed": "{{count}} 件失敗",
+    "sep": "、",
+    "conflict": "このチームスペースには同名のスキルがあります：{{names}}。",
+    "overwriteAll": "すべて上書き",
+    "renameAll": "すべて新しい名前で保存",
+    "skipAll": "すべてスキップ",
+    "overwriteHint": "あなたが作成していないスキルが含まれています。インポートによる上書きは作成者のみ可能です。"
   },
   "detail": {
     "files": "Files",
@@ -182,15 +204,22 @@
     "none": "No labels yet"
   },
   "batch": {
-    "selected": "{{count}} selected",
-    "clear": "Clear selection",
     "update": "Update from source",
     "updateNone": "None of the selected skills came from GitHub, Skills.sh or ClawHub, or you can't manage them",
     "updateTitle": "Update {{count}} skills from source",
     "updateDesc": "Their SKILL.md and all files are downloaded again and replaced; digital employees keep them attached.",
     "updateSkipped": "{{count}} can't be updated (created by hand, copied from a workspace, or no permission) and will be skipped.",
     "updated": "Updated {{count}} skills",
-    "partial": "Updated {{count}}, {{failed}} failed"
+    "partial": "Updated {{count}}, {{failed}} failed",
+    "attached": "{{name}} に追加しました",
+    "attachedAll": "すべて追加済み",
+    "attachedSome": "{{has}}/{{total}} 追加済み",
+    "attachNone": "管理できるデジタル社員がいません",
+    "deleteNoPermission": "選択した Skill に削除権限のないものが含まれています",
+    "deleteTitle_other": "{{count}} 件の Skill を削除しますか？",
+    "deleteDesc_other": "選択した {{count}} 件の Skill は完全に削除され、すべてのデジタル社員から外されます。",
+    "deleted_other": "{{count}} 件の Skill を削除しました",
+    "deletePartial": "{{count}} 件を削除、{{failed}} 件は失敗しました"
   },
   "count_one": "{{count}}",
   "count_other": "{{count}}",
@@ -233,5 +262,12 @@
     "item": "{{name}} v{{version}}",
     "deleted": "Deleted skill",
     "separator": ", "
-  }
+  },
+  "filter": {
+    "usage": "使用有無",
+    "used": "使用中",
+    "unused": "未使用",
+    "labels": "ラベル"
+  },
+  "loadFailedTitle": "スキル一覧を読み込めません"
 }

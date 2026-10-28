@@ -65,7 +65,11 @@
     "unstaged": "未分階段"
   },
   "property": {
-    "empty": "未填寫"
+    "empty": "未填寫",
+    "addPlaceholder": "輸入內容後按 Enter 新增",
+    "urlScheme": "連結必須以 http:// 或 https:// 開頭。",
+    "openLink": "開啟連結",
+    "removeItem": "移除 {{value}}"
   },
   "action": {
     "clear": "清除",
@@ -158,7 +162,9 @@
     "pending": "有一份未送出的草稿（{{time}}）",
     "restoreDraft": "還原",
     "discard": "捨棄",
-    "draftSaved": "已存為草稿，下次新建時帶出來"
+    "draftSaved": "已存為草稿，下次新建時帶出來",
+    "moreFields": "更多欄位",
+    "titleRequired": "請輸入標題後再創建"
   },
   "quick": {
     "title": "用數位員工建立",
@@ -179,10 +185,19 @@
   },
   "attachment": {
     "add": "添加附件",
-    "uploading": "上傳中…"
+    "uploading": "上傳中…",
+    "delete": "刪除附件 {{name}}",
+    "deleteTitle": "刪除這個附件？",
+    "deleteDescription": "「{{name}}」會從這裡移除，無法復原。",
+    "openExternal": "用系統程式開啟",
+    "previewLoading": "正在載入預覽…",
+    "previewUnsupported": "這種檔案無法在應用程式內預覽",
+    "previewTooLarge": "檔案太大，無法在應用程式內預覽",
+    "previewFailed": "預覽載入失敗"
   },
   "detail": {
     "properties": "屬性",
+    "addField": "新增欄位",
     "subIssues": "子任務",
     "progress": "已完成 {{closed}}/{{total}}",
     "addSubIssue": "新建子任務",
@@ -193,15 +208,20 @@
     "delete": "刪除任務",
     "deleteTitle": "刪除這個任務？",
     "deleteDescription": "刪除後無法恢復，只想停掉的話把狀態改為「已取消」。",
-    "working": "{{names}} 在工作",
-    "queued": "{{names}} 排隊中",
     "editDescription": "編輯描述",
     "activity": "動態",
     "addSubIssueInline": "新增子任務",
     "deleted": "已刪除 {{id}}",
     "askEmployee": "問員工",
     "askEmployeeHint": "帶著這個任務私下問數位員工",
-    "more": "更多操作"
+    "more": "更多操作",
+    "doneEditing": "完成",
+    "reactIssue": "給任務加表情",
+    "subIssueDisplay": "子任務列顯示的屬性",
+    "openInWindow": "在新視窗開啟",
+    "markDone": "標記為已完成",
+    "archiveNotification": "歸檔",
+    "selectAllSubIssues": "全選子任務"
   },
   "activity": {
     "system": "系統",
@@ -263,7 +283,7 @@
     "blockedOnIssue": "{{who}} 標為受阻，等任務 {{identifier}}"
   },
   "comment": {
-    "placeholder": "寫評論…（@ 提及，Ctrl+Enter 發送）",
+    "placeholder": "寫評論…（@ 提及，{{shortcut}} 發送）",
     "replyPlaceholder": "回復…",
     "send": "發送",
     "noteHint": "/note：不會觸發任何數字員工",
@@ -289,7 +309,9 @@
     "retryRun": "重試這次執行",
     "repeated": "同樣的報錯出現了 {{count}} 次",
     "showLog": "查看日誌",
-    "hideLog": "收起日誌"
+    "hideLog": "收起日誌",
+    "copy": "複製",
+    "copied": "已複製評論內容"
   },
   "mention": {
     "label": "提及",
@@ -297,8 +319,16 @@
     "kind": {
       "member": "成員",
       "employee": "數位員工",
-      "squad": "小隊"
-    }
+      "squad": "小隊",
+      "project": "專案"
+    },
+    "group": {
+      "users": "使用者",
+      "issues": "任務",
+      "cancelled": "已取消"
+    },
+    "searching": "搜尋中...",
+    "noResults": "無結果"
   },
   "preview": {
     "label": "觸發預覽",
@@ -340,7 +370,12 @@
       "delivering": "插話：送達中…",
       "delivered": "插話：已送達",
       "failed": "插話：未送達"
-    }
+    },
+    "restartOption": "停止 {{name}} 當前這一輪，按這條重新開始",
+    "afterRunHint": "{{name}} 這一輪結束後再處理這條",
+    "attachmentNotice": "插話只支援文字，帶附件的評論會在這一輪結束後處理。",
+    "restartSend": "停止並發送",
+    "restartFailed": "沒能停止當前執行，評論還沒有發送。"
   },
   "quickAction": {
     "label": "快捷操作"
@@ -357,9 +392,60 @@
   "deliverables": {
     "title": "交付物",
     "version": "第 {{n}} 版",
-    "openFailed": "開啟檔案失敗",
     "copyBranch": "點擊複製分支名",
     "branchCopied": "已複製分支名"
+  },
+  "sourceContext": {
+    "createAction": "從這條評論建立子任務",
+    "previewLoading": "正在載入來源上下文預覽…",
+    "previewFailed": "來源預覽無法使用，請重新整理後再建立。",
+    "previewAnchorDeleted": "來源評論已被刪除，無法再根據這條評論建立子任務。",
+    "previewIssueDeleted": "來源任務已刪除，無法再根據它的評論建立子任務。",
+    "refresh": "重新整理",
+    "previewSummary_other": "來自 {{identifier}} 的上下文 · 任務描述 + {{count}} 條評論",
+    "threadHistory": "擷取時的討論",
+    "sourceComment": "來源評論",
+    "commentChange": {
+      "added": "擷取後新增",
+      "changed": "擷取後修改",
+      "deleted": "擷取後刪除"
+    },
+    "subIssueOf": "屬於父任務",
+    "createdFrom": "建立自",
+    "contextSnapshot": "上下文快照",
+    "summaryChanged": "來源有更新",
+    "summaryUnavailable": "來源無法使用",
+    "viewerTitle": "上下文快照",
+    "viewerExpand": "放大",
+    "viewerRestore": "還原大小",
+    "agentReceived": "建立時提供給數位員工",
+    "sourceChanged": "來源在擷取後發生了變化。",
+    "sourceCheckFailed": "暫時無法檢查目前的來源。",
+    "capturedStillAvailable": "擷取的上下文仍可查看。",
+    "issueDeleted": "來源任務已刪除",
+    "issueDeletedAfterCapture": "來源任務在擷取後被刪除。",
+    "changed": "變化項：",
+    "changeSubject": {
+      "issue_title": "任務標題",
+      "issue_description": "任務描述",
+      "issue_description_attachments": "任務附件",
+      "comment_thread": "討論"
+    },
+    "filesAdded": "新增附件：{{names}}",
+    "filesRemoved": "移除附件：{{names}}",
+    "openCurrent": "跳到來源評論",
+    "identifierNow": "擷取時的編號 · 現為 {{identifier}}",
+    "authorAtCapture": "擷取時為 {{name}}",
+    "authorRenamed": "擷取時為 {{captured}} · 現為 {{current}}",
+    "authorArchived": "已歸檔",
+    "authorDeletedAgent": "數位員工已刪除",
+    "authorLeft": "已不在團隊空間",
+    "errorSourceChanged": "來源已經變了，請看一下重新整理後的預覽再提交。",
+    "errorTooLarge": "要擷取的來源上下文超過了上限。",
+    "errorCommentLimit": "來源討論至少有 {{n}} 條評論，上限 256 條。",
+    "errorTextLimit": "來源文字 {{size}} 位元組，上限 1 MiB。",
+    "errorAttachmentCountLimit": "來源有 {{n}} 個附件，上限 100 個。",
+    "errorAttachmentSizeLimit": "來源附件合計 {{size}} 位元組，上限 500 MiB。"
   },
   "annotation": {
     "add": "加入回覆",
@@ -392,5 +478,94 @@
     "skip": "跳過",
     "clear": "清除",
     "confirm": "儲存並通知"
+  },
+  "menu": {
+    "rename": "重新命名任務",
+    "relations": "關係",
+    "createSubIssue": "建立子任務",
+    "setParent": "設定父任務…",
+    "setParentHint": "選擇父任務：本任務會移到它下面",
+    "removeParent": "移除父任務",
+    "addSubIssue": "新增子任務…",
+    "addSubIssueHint": "選擇一個任務，把它移到本任務下面",
+    "markDuplicate": "標為重複…",
+    "today": "今天",
+    "tomorrow": "明天",
+    "nextWeek": "下週",
+    "clearDate": "清除日期"
+  },
+  "revision": {
+    "compareTitle": "標題存在並發修改，請比較兩個版本。",
+    "compareDescription": "描述存在並發修改，請比較兩個版本。",
+    "serverVersion": "伺服器最新版本",
+    "localVersion": "你的本地版本",
+    "keepLocal": "保留我的版本",
+    "useServer": "使用最新版本"
+  },
+  "htmlBlock": {
+    "view": "檢視方式",
+    "preview": "預覽",
+    "source": "原始碼",
+    "fullscreen": "全螢幕檢視",
+    "copy": "複製原始碼",
+    "copied": "已複製",
+    "failed": "預覽載入失敗"
+  },
+  "threadNav": {
+    "label": "討論導覽",
+    "replyLabel": "{{author}} 的回覆：{{title}}",
+    "resolvedLabel": "已解決：{{title}}"
+  },
+  "hoverCard": {
+    "notFound": "找不到，或者你沒有權限查看",
+    "unassigned": "未分配",
+    "lead": "負責人",
+    "issues": "任務",
+    "issueProgress": "已完成 {{done}} / {{total}}",
+    "link": "連結",
+    "copyLink": "複製連結",
+    "linkCopied": "連結已複製",
+    "openLink": "在瀏覽器中開啟"
+  },
+  "prefs": {
+    "title": "評論",
+    "sticky": "評論欄固定在底部",
+    "runningReply": {
+      "title": "回覆正在執行的數位員工時",
+      "steer": "織進當前這一輪",
+      "after_run": "這一輪結束後開始",
+      "hint": "只決定預設選項，每條評論發送前仍可單獨修改。"
+    }
+  },
+  "peek": {
+    "panel": "任務預覽",
+    "previous": "上一個任務",
+    "next": "下一個任務",
+    "openFullPage": "開啟完整頁面",
+    "close": "關閉預覽",
+    "openMode": "點擊卡片或列時開啟",
+    "openModeHint": "按住 Shift 點擊會開啟另一種。滑鼠停在任務上按空白鍵也能預覽。",
+    "page": "詳情頁",
+    "peek": "懸浮預覽"
+  },
+  "createFields": {
+    "title": "建立任務時顯示的欄位",
+    "hint": "勾選的欄位常駐在新增任務對話框的工具列上；沒勾的收進「⋯」選單，已經有值時會自動顯示。",
+    "field": "欄位",
+    "manual": "手動建立",
+    "quick": "數位員工建立",
+    "unsupported": "數位員工建立不支援這個欄位"
+  },
+  "window": {
+    "mainOnly": "彈出視窗只顯示任務詳情，其他頁面請在主視窗開啟"
+  },
+  "agentActivity": {
+    "workingOne": "{{name}} 在工作",
+    "queuedOne": "{{name}} 排隊中",
+    "workingMany": "{{count}} 個數字員工工作中",
+    "queuedMany": "{{count}} 個數字員工排隊中",
+    "running": "正在工作",
+    "queued": "排隊中",
+    "open": "查看執行日誌"
   }
 }

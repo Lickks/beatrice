@@ -48,15 +48,50 @@ class Env:
         with self.h.ctx.session() as s:
             s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=self.alice["id"], name=name,
                                   engine="claude", access="space", access_members_json=[], starters_json=[],
-                                  custom_env_json={}, custom_args_json=[], mcp_config_json={},
+                                  custom_env_json={}, mcp_config_json={},
                                   created_at=iso(), updated_at=iso()))
         return ai["id"]
 
 
 def test_me() -> None:
     e = Env()
-    assert e.ok("GET", "/me", e.bob) == {"id": e.bob["id"], "username": "bob", "display_name": "Bob"}
+    assert e.ok("GET", "/me", e.bob) == {"id": e.bob["id"], "username": "bob", "display_name": "Bob",
+                                         "profile_description": "", "timezone": "", "onboarded_at": None}
     assert e.h.client.get("/team/v1/me").status_code == 401
+
+
+def test_onboarding_complete_is_per_user_and_idempotent() -> None:
+    e = Env()
+    e.ok("PATCH", "/me", e.bob, json={"profile_description": "Ops"})
+    first = e.ok("POST", "/me/onboarding/complete", e.bob)
+    assert first["onboarded_at"] and first["profile_description"] == "Ops"  # 不动资料
+    assert e.ok("POST", "/me/onboarding/complete", e.bob)["onboarded_at"] == first["onboarded_at"]  # 再调不改时间
+    assert e.ok("GET", "/me", e.bob)["onboarded_at"] == first["onboarded_at"]
+    assert e.ok("GET", "/me", e.carol)["onboarded_at"] is None  # 按人存；没有资料行的人也能完成
+    assert e.ok("POST", "/me/onboarding/complete", e.carol)["onboarded_at"]
+    assert e.h.client.post("/team/v1/me/onboarding/complete").status_code == 401
+
+
+def test_creating_a_team_space_counts_as_onboarded() -> None:
+    e = Env()  # alice 建了 Acme
+    assert e.ok("GET", "/me", e.alice)["onboarded_at"]
+    assert e.ok("GET", "/me", e.bob)["onboarded_at"] is None  # 只是被拉进来的不算
+
+
+def test_me_profile_patch_only_touches_given_keys_and_validates() -> None:
+    e = Env()
+    got = e.ok("PATCH", "/me", e.bob, json={"profile_description": "  Backend engineer (Go).  "})
+    assert got["profile_description"] == "Backend engineer (Go)." and got["timezone"] == ""
+    got = e.ok("PATCH", "/me", e.bob, json={"timezone": "Asia/Tokyo"})
+    assert got["profile_description"] == "Backend engineer (Go)." and got["timezone"] == "Asia/Tokyo"
+    assert e.ok("GET", "/me", e.bob)["timezone"] == "Asia/Tokyo"
+    assert e.ok("GET", "/me", e.alice)["profile_description"] == ""  # 按人存
+    assert e.ok("PATCH", "/me", e.bob, json={"timezone": ""})["timezone"] == ""  # 回到跟随系统
+    r = e.req("PATCH", "/me", e.bob, json={"timezone": "Mars/Olympus"})
+    assert r.status_code == 400 and r.json()["code"] == "team_invalid_timezone"
+    r = e.req("PATCH", "/me", e.bob, json={"profile_description": "x" * 2001})
+    assert r.status_code == 400 and r.json()["code"] == "team_profile_too_long"
+    assert e.ok("PATCH", "/me", e.bob, json={"profile_description": "x" * 2000})["profile_description"] == "x" * 2000
 
 
 def test_duplicate_mark_unmark_and_rules() -> None:

@@ -13,6 +13,7 @@ import asyncio
 import http.server
 import io
 import threading
+import urllib.error
 import urllib.request
 
 from awb_cp.app import _NODE_TRANSFER_OPENER, _TRANSFER_BLOCK, _ProgressReader
@@ -106,3 +107,65 @@ def test_transfer_opener_streams_a_readable_body_as_large_chunks() -> None:
     assert received["body"] == payload
     assert max(received["sizes"]) == _TRANSFER_BLOCK
     assert progress[-1] == len(payload)
+
+
+def _serve_once(handle) -> http.server.ThreadingHTTPServer:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self) -> None:
+            handle(self)
+            self.close_connection = True
+
+        def log_message(self, *_args) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def _post_endless_body(port: int) -> object:
+    # 远超 socket 缓冲区：节点拒收后这边一定还在发
+    body = io.BytesIO(bytes(256 * 1024 * 1024))
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/stage", data=body, method="POST")
+    return _NODE_TRANSFER_OPENER.open(request, timeout=10)
+
+
+def test_transfer_opener_reads_the_node_error_when_node_rejects_mid_body() -> None:
+    def reject(handler) -> None:
+        handler.rfile.read(64 * 1024)
+        payload = b'{"error": "[Errno 28] No space left on device", "code": "transfer_failed"}'
+        handler.send_response(400)
+        handler.send_header("Content-Length", str(len(payload)))
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+        handler.wfile.write(payload)
+        handler.wfile.flush()
+
+    server = _serve_once(reject)
+    try:
+        try:
+            _post_endless_body(server.server_port)
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400
+            assert b"No space left on device" in exc.read()
+        else:
+            raise AssertionError("node rejection was not surfaced")
+    finally:
+        server.shutdown()
+
+
+def test_transfer_opener_reports_disconnect_when_node_drops_without_reply() -> None:
+    server = _serve_once(lambda handler: handler.rfile.read(64 * 1024))
+    try:
+        try:
+            _post_endless_body(server.server_port)
+        except urllib.error.HTTPError:
+            raise
+        except OSError:
+            pass
+        else:
+            raise AssertionError("dropped connection was not surfaced")
+    finally:
+        server.shutdown()

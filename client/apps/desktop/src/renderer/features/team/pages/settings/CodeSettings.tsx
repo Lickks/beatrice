@@ -2,8 +2,9 @@
  * 设置·代码（照 Multica code-tab：code-vcs + pr-merge-status-row），只做 GitLab：
  * - 代码托管：连接表单（实例地址 + 需要 read_api 的令牌）、连接列表、Webhook 地址与只显示一次的密钥、轮换、断开。
  *   连不上时在出错的输入框下面写中文原因（域名解析失败 / 连接超时 / 令牌无效等，见 connectErrorText），原始报错收进「详情」
- * - PR 与任务联动：自动关联开关（vcs_auto_link）、「PR 合并后，任务状态改为」（pr_merge_status）；还没连 GitLab 时
- *   开关旁写「未连接 GitLab，连上后生效」
+ * - PR 与任务联动：MR 侧栏开关（vcs_pr_sidebar）、自动关联开关（vcs_auto_link）、数字员工提交带触发人的
+ *   Co-authored-by 开关（vcs_co_author）、「PR 合并后，任务状态改为」（pr_merge_status）；还没连 GitLab 时
+ *   自动关联开关旁写「未连接 GitLab，连上后生效」。三个开关缺省都开
  * owner/admin 可改，成员只读。数字员工推分支、开 MR 用它自己的 GitLab 账号（员工环境变量 GITLAB_URL + GITLAB_TOKEN）。
  */
 import type { TFunction } from 'i18next';
@@ -213,7 +214,6 @@ export function CodeSettings() {
   return (
     <div className="flex flex-col gap-8">
       <Section title={t('code.hostingTitle')} description={t('code.hostingDesc')}>
-        {!canManage && <p className="text-13 text-muted-foreground">{t('code.readOnly')}</p>}
         {connections.length > 0 && (
           <ul className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
             {connections.map((conn) => (
@@ -296,6 +296,18 @@ export function CodeSettings() {
         <div className={cn(SETTINGS_CARD_CLASS, 'divide-y divide-[var(--settings-theme-card-border)]')}>
           <div className="flex items-center gap-4 px-4 py-3">
             <div className="min-w-0 flex-1">
+              <div className="text-13 font-medium">{t('code.prSidebar')}</div>
+              <div className="mt-0.5 text-12 text-muted-foreground">{t('code.prSidebarDesc')}</div>
+            </div>
+            <Switch
+              checked={settings.vcs_pr_sidebar !== false}
+              disabled={!canManage || busy !== null}
+              aria-label={t('code.prSidebar')}
+              onCheckedChange={(checked) => void saveSettings({ vcs_pr_sidebar: checked })}
+            />
+          </div>
+          <div className="flex items-center gap-4 px-4 py-3">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <span className="text-13 font-medium">{t('code.autoLink')}</span>
                 {connections.length === 0 && (
@@ -311,6 +323,18 @@ export function CodeSettings() {
               disabled={!canManage || busy !== null}
               aria-label={t('code.autoLink')}
               onCheckedChange={(checked) => void saveSettings({ vcs_auto_link: checked })}
+            />
+          </div>
+          <div className="flex items-center gap-4 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-13 font-medium">{t('code.coAuthor')}</div>
+              <div className="mt-0.5 text-12 text-muted-foreground">{t('code.coAuthorDesc')}</div>
+            </div>
+            <Switch
+              checked={settings.vcs_co_author !== false}
+              disabled={!canManage || busy !== null}
+              aria-label={t('code.coAuthor')}
+              onCheckedChange={(checked) => void saveSettings({ vcs_co_author: checked })}
             />
           </div>
           <div className="flex items-center gap-4 px-4 py-3">

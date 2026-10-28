@@ -32,7 +32,7 @@ class Env:
         with self.h.ctx.session() as s:
             s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=self.alice["id"], name="Bot",
                                   avatar="", engine="claude", access="space", access_members_json=[],
-                                  starters_json=[], custom_env_json={}, custom_args_json=[], mcp_config_json={},
+                                  starters_json=[], custom_env_json={}, mcp_config_json={},
                                   created_at=iso(), updated_at=iso()))
         return ai["id"]
 
@@ -296,3 +296,43 @@ def test_subscriber_tools() -> None:
         e.h.ctx.tools.get("issue_subscriber_remove").handler(s, e.h.ctx, ident, {"issue_id": issue["id"]})
     assert {x["user_id"] for x in listed} == {e.alice["id"], emp, e.carol["id"]}
     assert emp not in e.subs(issue["id"])
+
+
+def test_archived_page_cursor_filters_and_facets() -> None:
+    e = Env()
+    issues = [e.issue(user=e.bob, title=f"I{n}", priority="high" if n % 2 else "low") for n in range(5)]
+    for issue in issues:
+        e.comment(issue["id"], "1")
+        e.comment(issue["id"], "2")
+    e.req("POST", f"/spaces/{e.space}/inbox/archive-all", e.bob)
+    base = f"/spaces/{e.space}/inbox/archived"
+    first = e.req("GET", f"{base}/page?limit=2", e.bob)
+    assert first["has_more"] is True and first["next_cursor"]
+    # 一组的全部归档通知都在同一页，按组翻页
+    assert len({i["issue_id"] for i in first["items"]}) == 2 and len(first["items"]) == 4
+    seen = {i["issue_id"] for i in first["items"]}
+    cursor = first["next_cursor"]
+    while cursor:
+        page = e.req("GET", f"{base}/page?limit=2&cursor={cursor}", e.bob)
+        assert not seen & {i["issue_id"] for i in page["items"]}
+        seen |= {i["issue_id"] for i in page["items"]}
+        cursor = page["next_cursor"]
+    assert seen == {i["id"] for i in issues}
+    # 服务端筛选覆盖全部归档；游标换了筛选不能接着用
+    high = e.req("GET", f"{base}/page?priorities=high", e.bob)
+    assert {i["issue_id"] for i in high["items"]} == {issues[1]["id"], issues[3]["id"]}
+    e.req("GET", f"{base}/page?priorities=high&cursor={first['next_cursor']}", e.bob, status=400)
+    e.req("GET", f"{base}/page?limit=101", e.bob, status=400)
+    # 只查一组（深链接到翻页外）
+    one = e.req("GET", f"{base}/page?group_id={issues[0]['id']}", e.bob)
+    assert {i["issue_id"] for i in one["items"]} == {issues[0]["id"]}
+    # 计数：每维按其他维的筛选算
+    facets = e.req("GET", f"{base}/facets?priorities=high", e.bob)
+    assert facets["priorities"] == {"high": 2, "low": 3}
+    assert facets["statuses"] == {"todo": 2}
+    assert facets["actors"] == {f"member:{e.alice['id']}": 2}
+    assert facets["unread_count"] == 2
+    assert facets["actor_names"] == {f"member:{e.alice['id']}": "Alice"}
+    # 任务又来了新通知（未归档）→ 整组不在归档里
+    e.comment(issues[0]["id"], "3")
+    assert issues[0]["id"] not in {i["issue_id"] for i in e.req("GET", f"{base}/page", e.bob)["items"]}

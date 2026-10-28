@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -147,29 +147,84 @@ describe('GeneralSettings', () => {
   it('is read-only for a member and hides delete', async () => {
     serve('member');
     renderIt();
-    expect(await screen.findByText('general.readOnly')).toBeTruthy();
-    expect(screen.getByLabelText('general.name')).toHaveProperty('disabled', true);
+    expect(await screen.findByLabelText('general.name')).toHaveProperty('disabled', true);
     expect(screen.queryByRole('button', { name: 'general.save' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'general.deleteButton' })).toBeNull();
     expect(screen.getByRole('button', { name: 'general.leaveButton' })).toHaveProperty('disabled', false);
   });
 
-  it('a sole owner cannot leave; a prefix change warns and saves', async () => {
+  it('a sole owner cannot leave', async () => {
     serve('owner');
-    api.patch.mockResolvedValue({});
     renderIt();
-    const prefix = await screen.findByLabelText('general.prefix');
-    expect(screen.getByText('general.leaveSoleOwner')).toBeTruthy();
+    expect(await screen.findByText('general.leaveSoleOwner')).toBeTruthy();
     const leave = screen.getByRole('button', { name: 'general.leaveButton' });
     expect(leave).toHaveProperty('disabled', true);
     // 灰底灰字，悬停写原因
     expect(leave.className).toContain('[--button-face-bg:var(--surface-chip)]');
     expect(leave.parentElement?.getAttribute('title')).toBe('general.leaveSoleOwner');
-    fireEvent.change(prefix, { target: { value: 'new' } });
-    expect(screen.getByText('general.prefixWarning')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'general.save' }));
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith(
-      '/team/v1/spaces/s1', expect.objectContaining({ issue_prefix: 'NEW', name: 'Chip' })));
+  });
+
+  it('the prefix is read-only and changes only after confirming in the dialog', async () => {
+    serve('owner');
+    let prefix = 'CHIP';
+    const base = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) =>
+      path === '/team/v1/spaces/s1' ? { ...SPACE, role: 'owner', issue_prefix: prefix } : base(path));
+    api.patch.mockImplementation(async (_path: string, body: { issue_prefix?: string }) => {
+      if (body.issue_prefix) prefix = body.issue_prefix;
+      return {};
+    });
+    renderIt();
+    // 平时只读：页面上没有前缀输入框
+    expect(await screen.findByText('CHIP')).toBeTruthy();
+    expect(screen.queryByLabelText('general.prefixNew')).toBeNull();
+    // 先改名称不保存，改完前缀后这份未保存的修改还在
+    fireEvent.change(screen.getByLabelText('general.name'), { target: { value: 'Chip 2' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'general.prefixChange' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('general.prefixDialogDesc')).toBeTruthy();
+    expect(within(dialog).getByText('general.prefixWarning')).toBeTruthy();
+    const input = within(dialog).getByLabelText('general.prefixNew') as HTMLInputElement;
+    // 没改不能确认
+    expect(within(dialog).getByRole('button', { name: 'general.prefixConfirm' })).toHaveProperty('disabled', true);
+    fireEvent.change(input, { target: { value: 'ne-w' } });
+    expect(input.value).toBe('NEW');
+    expect(within(dialog).getByText('CHIP-123')).toBeTruthy();
+    expect(within(dialog).getByText('NEW-123')).toBeTruthy();
+    expect(api.patch).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'general.prefixConfirm' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1', { issue_prefix: 'NEW' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await screen.findByText('NEW')).toBeTruthy();
+    expect((screen.getByLabelText('general.name') as HTMLInputElement).value).toBe('Chip 2');
+    expect(screen.getByRole('button', { name: 'general.save' })).toHaveProperty('disabled', false);
+  });
+
+  it('cancelling the prefix dialog changes nothing; a member gets no change button', async () => {
+    serve('owner');
+    renderIt();
+    fireEvent.click(await screen.findByRole('button', { name: 'general.prefixChange' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('general.prefixNew'), { target: { value: 'zz' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.patch).not.toHaveBeenCalled();
+    cleanup();
+    serve('member');
+    renderIt();
+    expect(await screen.findByText('CHIP')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'general.prefixChange' })).toBeNull();
+  });
+
+  it('copies the read-only URL slug', async () => {
+    serve('member');
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    renderIt();
+    fireEvent.click(await screen.findByRole('button', { name: 'general.copySlug' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('chip'));
   });
 
   it('picks an emoji icon from the round logo and saves it', async () => {
@@ -238,9 +293,14 @@ describe('MembersSettings', () => {
     expect(screen.getAllByRole('button', { name: 'members.actions' })).toHaveLength(1);
     expect(screen.getByText('members.you')).toBeTruthy();
     openMenu('members.actions');
+    // 每个角色一项：图标 + 名字 + 说明，当前角色（成员）打勾；admin 菜单里没有「所有者」
     const items = (await screen.findAllByRole('menuitem')).map((el) => el.textContent);
-    expect(items).toEqual(['members.setRole', 'members.remove']);
-    fireEvent.click(screen.getAllByRole('menuitem')[0]);
+    expect(items).toEqual(['roles.adminmembers.roleDesc.admin', 'roles.membermembers.roleDesc.member', 'members.remove']);
+    expect(screen.getByText('members.changeRole')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('menuitem')[1]);
+    expect(api.patch).not.toHaveBeenCalled(); // 点当前角色只收起菜单
+    openMenu('members.actions');
+    fireEvent.click((await screen.findAllByRole('menuitem'))[0]);
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1/members/u-bob', { role: 'admin' }));
   });
 
@@ -250,15 +310,30 @@ describe('MembersSettings', () => {
     render(<MembersSettings />);
     // 常驻的添加卡片：不用先点按钮展开
     expect(await screen.findByRole('region', { name: 'members.addTitle' })).toBeTruthy();
+    expect(screen.queryByText(/@carol/)).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: 'members.add' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(
       '/team/v1/spaces/s1/members', { user_id: 'u-carol', role: 'member' }));
   });
 
+  it('filters the roster by name or username', async () => {
+    serve('member', [member('owner1', 'owner'), member('alice', 'member'), member('bob', 'member')]);
+    render(<MembersSettings />);
+    expect(await screen.findByText('BOB')).toBeTruthy();
+    const search = screen.getByLabelText('members.filterPlaceholder');
+    fireEvent.change(search, { target: { value: ' Bo ' } });
+    expect(screen.queryByText('OWNER1')).toBeNull();
+    expect(screen.getByText('BOB')).toBeTruthy();
+    fireEvent.change(search, { target: { value: 'nobody' } });
+    expect(screen.getByText('members.noMatches')).toBeTruthy();
+    expect(screen.getByText('members.title')).toBeTruthy();
+  });
+
   it('a member sees the roster read-only', async () => {
     serve('member', [member('owner1', 'owner'), member('alice', 'member')]);
     render(<MembersSettings />);
-    expect(await screen.findByText('members.readOnly')).toBeTruthy();
+    expect(await screen.findByText('ALICE')).toBeTruthy();
+    expect(screen.queryByText(/@alice/)).toBeNull();
     expect(screen.queryByRole('region', { name: 'members.addTitle' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'members.actions' })).toBeNull();
   });
@@ -310,6 +385,12 @@ describe('LabelsSettings', () => {
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/labels/l1'));
     expect(confirm).toHaveBeenCalled();
   });
+
+  it('right-clicking a label row opens the same menu as 「…」', async () => {
+    render(<LabelsSettings />);
+    fireEvent.contextMenu(await screen.findByText('bug'), { clientX: 5, clientY: 5 });
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['labels.edit', 'labels.delete']);
+  });
 });
 
 describe('PropertiesSettings', () => {
@@ -346,11 +427,21 @@ describe('PropertiesSettings', () => {
     }));
   });
 
+  it('an admin deletes a property after confirming', async () => {
+    serveProps('admin');
+    api.del.mockResolvedValue({ id: 'p1', deleted: true });
+    render(<PropertiesSettings />);
+    expect(await screen.findByText('Severity')).toBeTruthy();
+    openMenu('properties.actions');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'properties.delete' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/properties/p1'));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'properties.deleteConfirmTitle' }));
+  });
+
   it('a member sees the list read-only', async () => {
     serveProps('member');
     render(<PropertiesSettings />);
     expect(await screen.findByText('Severity')).toBeTruthy();
-    await screen.findByText(/properties.adminHint/);
     expect(screen.queryByRole('button', { name: 'properties.new' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'properties.actions' })).toBeNull();
   });

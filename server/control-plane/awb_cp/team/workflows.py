@@ -15,6 +15,8 @@
   handler?{type: none|employee|member|project_lead, id?}, instructions?, next_status_key?, back_status_key?}]}``
 - ``GET|PATCH|DELETE /team/v1/workflows/{id}``       PATCH 多 ``status_mapping{被移除状态: 目标}``、``dry_run``；
   DELETE 要求没有项目在用
+- ``PUT    /team/v1/workflows/{id}/handoffs/{status}``  只改一列的交接（看板列头、完整流程面板用）；
+  ``copy_for_project_id`` 时改在给这个项目复制的副本上，项目随即改用副本
 - ``POST   /team/v1/workflows/{id}/brief``           预览某一步处理人收到的说明（步骤草稿 + ``project_id?``）
 - ``POST   /team/v1/projects/{id}/workflow``          项目切换工作流 ``{workflow_id|null, status_mapping?, dry_run?}``
   （owner/admin 或身为项目负责人的成员；管理操作，不交接、不起运行）
@@ -877,6 +879,25 @@ def _name_taken(session: Session, space_id: str, name: str, exclude: str | None 
     return session.scalar(q) is not None
 
 
+MAX_NAME = 64
+
+
+def copy_name(session: Session, source: tm.TeamWorkflow, project: str) -> str:
+    """Multica projectCopyName：「工作流 (项目)」，重名时编号「(项目 2)」，超长截掉工作流名。"""
+    taken = {n.lower() for n in session.scalars(select(tm.TeamWorkflow.name)
+                                                 .where(tm.TeamWorkflow.space_id == source.space_id))}
+    n = 1
+    while True:
+        suffix = f" ({project})" if n == 1 else f" ({project} {n})"
+        room = MAX_NAME - len(suffix)
+        if room < 1:
+            suffix, room = f" {n}", MAX_NAME - len(f" {n}")
+        name = source.name[:room].strip() + suffix
+        if name.lower() not in taken:
+            return name
+        n += 1
+
+
 def _load_workflow(session: Session, workflow_id: str, user_id: str, *, admin: bool = False) -> tm.TeamWorkflow:
     row = session.get(tm.TeamWorkflow, workflow_id)
     if row is None:
@@ -1119,6 +1140,42 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                          ident=f"{_prefix(session, row.space_id)}-123",
                          status_name=lambda k: catalog[k].name if k in catalog else k, handler_name=handler_name)
             return ok({"brief": text})
+
+    @router.put("/v1/workflows/{workflow_id}/handoffs/{status_key}")
+    def set_handoff(workflow_id: str, status_key: str, body: dict[str, Any] = Body(default_factory=dict),
+                    user: dict = Depends(current_user)):
+        """Multica SetIssueWorkflowHandoff：只改一列的交接，对所有用它的项目生效；带 ``copy_for_project_id`` 时
+        工作流不动，复制一份「名称 (项目)」改在副本上并让这个项目改用它（列一样，任务不搬）。"""
+        with ctx.session() as session:
+            row = _load_workflow(session, workflow_id, user["id"], admin=True)
+            flow = flow_of(row)
+            step = normalize_step({**body, "status_key": status_key})
+            validate_handoff(step, flow)
+            _check_handlers(session, row.space_id, [step], flow.steps, user["id"])
+            steps = encode_steps([step if s["status_key"] == status_key else s for s in flow.steps])
+            copy_for = body.get("copy_for_project_id") or None
+            if not copy_for:
+                row.steps_json, row.updated_at = steps, iso()
+                _workflow_changed(session, row.space_id, user["id"], "updated")
+                return ok(_view_one(session, row))
+            if row.is_default:
+                raise TeamError("the Default workflow cannot be copied for one project", "invalid_handoff")
+            project = session.get(tm.TeamProject, copy_for)
+            if project is None or project.space_id != row.space_id:
+                raise TeamNotFound("project not found", "team_project_not_found")
+            if project.workflow_id != row.id:
+                raise TeamConflict("the project does not use this workflow", "invalid_handoff")
+            now = iso()
+            copy = tm.TeamWorkflow(id=new_id("twf"), space_id=row.space_id, name=copy_name(session, row, project.title),
+                                   description=row.description, initial_status_key=START_STATUS, steps_json=steps,
+                                   is_default=False, created_at=now, updated_at=now)
+            session.add(copy)
+            project.workflow_id, project.updated_at = copy.id, now
+            session.flush()
+            _workflow_changed(session, row.space_id, user["id"], "created")
+            publish(session, "project:updated", {"project": ctx.services["projects"].project_view(session, project)},
+                    space_id=row.space_id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok(_view_one(session, copy))
 
     @router.post("/v1/projects/{project_id}/workflow")
     def set_project_workflow(project_id: str, body: dict[str, Any] = Body(default_factory=dict),

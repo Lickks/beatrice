@@ -21,7 +21,7 @@ def setup(h: TeamHarness, *, access: str = "space") -> SimpleNamespace:
             s.add(tm.TeamMember(space_id="tsp", user_id=u["id"], role=role, created_at=iso()))
         s.add(tm.TeamEmployee(user_id=emp_user["id"], space_id="tsp", owner_id=alice["id"], name="Eve", engine="claude",
                               model="m", access=access, starters_json=[], access_members_json=[], custom_env_json={},
-                              custom_args_json=[], mcp_config_json={}, created_at=iso(), updated_at=iso()))
+                              mcp_config_json={}, created_at=iso(), updated_at=iso()))
         s.add(tm.TeamProject(id="tpj", space_id="tsp", title="P", created_by=alice["id"], created_at=iso(),
                              updated_at=iso()))
     return SimpleNamespace(alice=alice, bob=bob, carol=carol, emp=emp_user["id"])
@@ -203,6 +203,35 @@ def test_stop_restores_unstarted_input_and_stopped_reply_when_output_exists() ->
     assert [(m["role"], m["content"]) for m in msgs] == [("user", "work"), ("assistant", "Stopped.")]
 
 
+def test_draft_restore_is_durable_until_consumed() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    run_id = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "late draft"})["run_id"]
+    api(h, "POST", f"/v1/runs/{run_id}/cancel", x.alice)
+    done = [p for _, _, p in events(h, type_="chat:done") if p["run_id"] == run_id][0]
+    rid = done["restored"][0]["id"]
+    # 桌面没来得及放进输入框：重新打开对话还能取到，取多少次都在
+    for _ in range(2):
+        got = api(h, "GET", f"/v1/chats/{chat['id']}/draft-restores", x.alice)["restores"]
+        assert [(r["id"], r["content"], r["run_id"]) for r in got] == [(rid, "late draft", run_id)]
+    # 别人的对话看不到
+    api(h, "GET", f"/v1/chats/{chat['id']}/draft-restores", x.bob, status=404)
+    # 放进输入框后消费掉，重复消费不报错
+    api(h, "DELETE", f"/v1/chats/{chat['id']}/draft-restores/{rid}", x.alice)
+    api(h, "DELETE", f"/v1/chats/{chat['id']}/draft-restores/{rid}", x.alice)
+    assert api(h, "GET", f"/v1/chats/{chat['id']}/draft-restores", x.alice)["restores"] == []
+    # 已有执行记录的取消不产生待恢复输入；排队中取消的内容已随响应返回，也不留记录
+    run2 = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "work"})["run_id"]
+    poll(h)
+    node(h, f"runs/{run2}/start", {})
+    node(h, f"runs/{run2}/messages", {"messages": [{"seq": 1, "type": "tool_use", "tool": "Read"}]})
+    queued = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "queued"})["run_id"]
+    api(h, "DELETE", f"/v1/chats/{chat['id']}/queued?run_id={queued}", x.alice)
+    api(h, "POST", f"/v1/runs/{run2}/cancel", x.alice)
+    assert api(h, "GET", f"/v1/chats/{chat['id']}/draft-restores", x.alice)["restores"] == []
+
+
 def test_cancel_queued_returns_contents_for_restore() -> None:
     h = TeamHarness()
     x = setup(h)
@@ -218,6 +247,33 @@ def test_cancel_queued_returns_contents_for_restore() -> None:
     assert [m["content"] for m in api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice)["messages"]] == ["a"]
     with h.ctx.session() as s:
         assert s.get(tm.TeamRun, head).status == "queued" and s.get(tm.TeamRun, c).status == "cancelled"
+
+
+def test_prioritize_queued_moves_it_to_the_front_and_names_the_run_to_stop() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    chat = new_chat(h, x)
+    head = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "a"})["run_id"]
+    b = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "b"})["run_id"]
+    c = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "c"})["run_id"]
+    # 当前一轮还没领出去：没有可替换的，409
+    api(h, "POST", f"/v1/chats/{chat['id']}/queued/{c}/prioritize", x.alice, status=409)
+    poll(h)
+    # 领出去的不是排队项；别人的对话 404
+    api(h, "POST", f"/v1/chats/{chat['id']}/queued/{head}/prioritize", x.alice, status=409)
+    api(h, "POST", f"/v1/chats/{chat['id']}/queued/{c}/prioritize", x.bob, status=404)
+    got = api(h, "POST", f"/v1/chats/{chat['id']}/queued/{c}/prioritize", x.alice)
+    assert got == {"run_id": c, "active_run_id": head}
+    pending = api(h, "GET", f"/v1/chats/{chat['id']}/pending", x.alice)
+    assert pending["run_id"] == head and [q["run_id"] for q in pending["queued"]] == [c, b]
+    # 再引导 b：b 到最前，c 退回普通优先级但仍排在 b 后面
+    api(h, "POST", f"/v1/chats/{chat['id']}/queued/{b}/prioritize", x.alice)
+    assert [q["run_id"] for q in api(h, "GET", f"/v1/chats/{chat['id']}/pending", x.alice)["queued"]] == [b, c]
+    # 停掉当前一轮后，被提前的 b 先被领取，c 继续排队
+    api(h, "POST", f"/v1/runs/{head}/cancel", x.alice)
+    assert [c_["run"]["run_id"] for c_ in poll(h)] == [b]
+    pending = api(h, "GET", f"/v1/chats/{chat['id']}/pending", x.alice)
+    assert pending["run_id"] == b and [q["run_id"] for q in pending["queued"]] == [c]
 
 
 def test_rename_project_pin_archive_delete() -> None:
@@ -242,6 +298,25 @@ def test_rename_project_pin_archive_delete() -> None:
         assert s.get(tm.TeamRun, run_id).status == "cancelled"
         assert s.query(tm.TeamChatMessage).filter(tm.TeamChatMessage.chat_id == cid).count() == 0
     assert any(p == {"chat_id": cid} for _, _, p in events(h, type_="chat:session_deleted"))
+
+
+def test_unread_count_sums_assistant_replies_across_own_active_chats() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    url = "/v1/spaces/tsp/chats/unread-count"
+    assert api(h, "GET", url, x.alice) == {"count": 0, "by_chat": {}}
+    c1, c2 = new_chat(h, x)["id"], new_chat(h, x)["id"]
+    _answer(h, x, {"id": c1}, "q1", "a1")
+    _answer(h, x, {"id": c1}, "q2", "a2")
+    _answer(h, x, {"id": c2}, "q3", "a3")
+    assert api(h, "GET", url, x.alice) == {"count": 3, "by_chat": {c1: 2, c2: 1}}
+    # 别人看不到我的对话未读
+    assert api(h, "GET", url, x.bob) == {"count": 0, "by_chat": {}}
+    api(h, "POST", f"/v1/chats/{c1}/read", x.alice)
+    assert api(h, "GET", url, x.alice) == {"count": 1, "by_chat": {c2: 1}}
+    # 归档的对话不计入
+    api(h, "PATCH", f"/v1/chats/{c2}/archive", x.alice, {"archived": True})
+    assert api(h, "GET", url, x.alice) == {"count": 0, "by_chat": {}}
 
 
 def test_messages_pagination() -> None:
@@ -348,3 +423,128 @@ def test_space_runs_include_only_own_chat_runs_when_asked() -> None:
     assert [r["id"] for r in api(h, "GET", f"{base}&include_chats=true", x.bob)] == [their_run]
     # 管理员也看不到别人的私聊运行
     assert api(h, "GET", f"{base}&include_chats=true", x.carol) == []
+
+
+def _join_quick_actions() -> None:
+    import threading
+    for t in threading.enumerate():
+        if t.name == "team-chat-quick-actions":
+            t.join(5)
+
+
+def _answer(h, x, chat, content="q", output="answer"):
+    run_id = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": content})["run_id"]
+    poll(h)
+    node(h, f"runs/{run_id}/start", {"work_dir": "/w"})
+    node(h, f"runs/{run_id}/complete", {"output": output, "session_id": "sdk-1", "work_dir": "/w"})
+    _join_quick_actions()
+    return run_id
+
+
+def test_next_prompt_prediction_after_reply_and_regenerate() -> None:
+    from awb_cp.team.chat import parse_quick_actions
+
+    replies = iter([
+        "```json\n" '{"actions":[{"label":"看测试","prompt":"帮我看看 test_x 为什么失败"},'
+        '{"label":"看测试","prompt":"重复"},{"label":"  改   配置 ","prompt":"","primary":true},'
+        '{"label":"再来","prompt":"p"},{"label":"第四个","prompt":"p"}]}' "\n```",
+        RuntimeError("node down"),
+    ])
+    prompts: list[str] = []
+
+    def handler(node_id, method, params):
+        if "predict what the user will type next" not in str(params.get("prompt")):
+            return {"text": "标题"}
+        prompts.append(params["prompt"])
+        reply = next(replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return {"text": reply}
+
+    h = TeamHarness(node_handler=handler)
+    x = setup(h)
+    chat = new_chat(h, x)
+    _answer(h, x, chat, "登录老是失败，帮我查查", "看了一下，是 test_x 在 CI 上超时")
+    (done,) = [p for _, _, p in events(h, type_="chat:done")]
+    assert done["quick_actions_pending"] is True
+    reply = api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice)["messages"][-1]
+    # 清洗：只留第一条、label 压空白、prompt 缺省用 label、primary 补上
+    assert reply["quick_actions"] == [{"label": "看测试", "prompt": "帮我看看 test_x 为什么失败", "primary": True}]
+    (qa,) = [p for _, _, p in events(h, type_="chat:quick_actions")]
+    assert qa["message_id"] == reply["id"] and qa["failed"] is False and len(qa["quick_actions"]) == 1
+    # 提示词带对话、语言规则；以数字员工身份、它的引擎调辅助模型
+    assert "[user]: 登录老是失败" in prompts[0] and "[agent]: 看了一下" in prompts[0] and "LANGUAGE RULE" in prompts[0]
+    call = [c for c in h.node_calls if "predict what the user will type next" in str(c[2].get("prompt"))][0]
+    assert call[1] == "team_oneshot" and call[2]["user_id"] == x.emp and call[2]["engine"] == "claude"
+    # 重新生成：只能是最后一条回复；生成失败时原建议不变、推 failed=true；上次的建议进「ALREADY SUGGESTED」
+    api(h, "POST", f"/v1/chats/{chat['id']}/quick-actions/regenerate", x.alice, {"message_id": "nope"}, status=409)
+    r = h.client.post(f"/team/v1/chats/{chat['id']}/quick-actions/regenerate", json={"message_id": reply["id"]},
+                      headers=x.alice["headers"])
+    assert r.status_code == 202 and r.json()["result"] == {"message_id": reply["id"]}
+    _join_quick_actions()
+    assert "- 看测试" in prompts[1]
+    last = [p for _, _, p in events(h, type_="chat:quick_actions")][-1]
+    assert last["failed"] is True and last["quick_actions"] == reply["quick_actions"]
+    # 别人的对话 404；在跑时 409
+    api(h, "POST", f"/v1/chats/{chat['id']}/quick-actions/regenerate", x.bob, {"message_id": reply["id"]}, status=404)
+    api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "next"})
+    body = api(h, "POST", f"/v1/chats/{chat['id']}/quick-actions/regenerate", x.alice, {"message_id": reply["id"]},
+               status=409)
+    assert body["code"] == "team_chat_quick_actions_busy"
+    # 解析宽松：裸数组、前面有话的方括号
+    assert [a["label"] for a in parse_quick_actions('好的：[{"label":"A"}]')] == ["A"]
+    assert parse_quick_actions("") == [] and parse_quick_actions("{}") == []
+
+
+def test_failed_reply_gets_no_quick_actions() -> None:
+    h = TeamHarness(node_handler=lambda node_id, method, params: {"text": '{"actions":[{"label":"x"}]}'})
+    x = setup(h)
+    chat = new_chat(h, x)
+    run_id = api(h, "POST", f"/v1/chats/{chat['id']}/messages", x.alice, {"content": "q"})["run_id"]
+    for _ in range(2):  # 第一次失败会自动重试
+        poll(h)
+        with h.ctx.session() as s:
+            run_id = s.query(tm.TeamRun).filter(tm.TeamRun.chat_id == chat["id"]).order_by(
+                tm.TeamRun.created_at.desc()).first().id
+        node(h, f"runs/{run_id}/start", {})
+        node(h, f"runs/{run_id}/fail", {"failure_reason": "timeout", "error": "slow"})
+    _join_quick_actions()
+    assert all(p.get("quick_actions_pending") is False for _, _, p in events(h, type_="chat:done"))
+    assert not [c for c in h.node_calls if "predict what the user will type next" in str(c[2].get("prompt"))]
+    reply = api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice)["messages"][-1]
+    assert reply["failure_reason"] == "timeout" and reply["quick_actions"] == []
+    api(h, "POST", f"/v1/chats/{chat['id']}/quick-actions/regenerate", x.alice, {"message_id": reply["id"]},
+        status=409)
+
+
+def test_pinned_employees_per_user_and_space() -> None:
+    h = TeamHarness()
+    x = setup(h)
+    base = "/v1/spaces/tsp/chat-pinned-employees"
+    assert api(h, "GET", base, x.alice) == []
+    assert api(h, "POST", base, x.alice, {"employee_id": x.emp})["employee_id"] == x.emp
+    api(h, "POST", base, x.alice, {"employee_id": x.emp})  # 幂等
+    assert [p["employee_id"] for p in api(h, "GET", base, x.alice)] == [x.emp]
+    assert api(h, "GET", base, x.bob) == []  # 每人一组
+    api(h, "POST", base, x.alice, {"employee_id": "nope"}, status=404)
+    # 最多 5 个
+    extra = []
+    for n in range(5):
+        u = h.store.create_user(username=f"emp-p{n}", password="x", kind="ai")
+        with h.ctx.session() as s:
+            s.add(tm.TeamEmployee(user_id=u["id"], space_id="tsp", owner_id=x.alice["id"], name=f"E{n}",
+                                  engine="codex", model="m", access="space", starters_json=[], access_members_json=[],
+                                  custom_env_json={}, mcp_config_json={}, created_at=iso(),
+                                  updated_at=iso()))
+        extra.append(u["id"])
+    for emp in extra[:4]:
+        api(h, "POST", base, x.alice, {"employee_id": emp})
+    assert api(h, "POST", base, x.alice, {"employee_id": extra[4]}, status=400)["code"] == "team_chat_pin_limit"
+    assert [p["employee_id"] for p in api(h, "GET", base, x.alice)] == [x.emp, *extra[:4]]
+    # 归档 / 调不动了：列表里不再出现
+    with h.ctx.session() as s:
+        s.get(tm.TeamEmployee, extra[0]).archived_at = iso()
+    assert extra[0] not in {p["employee_id"] for p in api(h, "GET", base, x.alice)}
+    api(h, "DELETE", f"{base}/{x.emp}", x.alice)
+    assert x.emp not in {p["employee_id"] for p in api(h, "GET", base, x.alice)}
+    api(h, "GET", "/v1/spaces/tsp/chat-pinned-employees", h.add_user("zed"), status=404)

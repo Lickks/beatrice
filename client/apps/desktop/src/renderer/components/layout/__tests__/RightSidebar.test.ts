@@ -24,7 +24,8 @@ function renderSidebar(
   return render(
     createElement(RightSidebar, {
       isCollapsed: false,
-      width: 320,      isMac: false,
+      width: 320,
+      isMac: false,
       onCloseSidebar: vi.fn(),
       onMaximize: vi.fn(),
       isMaximized: false,
@@ -109,7 +110,22 @@ describe('RightSidebar width guard', () => {
     expect(content.style.width).toBe('');
   });
 
-  it('pins content width only during the collapse animation and clears it afterwards', () => {
+  // 收起后内容层仍按展开宽排版、钉在视口内但透明：内置浏览器 webview 不被压成 0 宽、也不在视口外，agent 截图有内容。
+  it('keeps the content laid out at the expanded width, inside the viewport and transparent, while collapsed', () => {
+    renderSidebar({ width: 320, isCollapsed: true });
+
+    const sidebar = getSidebar();
+    expect(sidebar.className).toContain('w-0');
+    expect(sidebar.className).toContain('overflow-hidden');
+    expect(getContent(sidebar).style.width).toBe('320px');
+    expect(getContent(sidebar).style.position).toBe('fixed');
+    expect(getContent(sidebar).style.right).toBe('0px');
+    expect(getContent(sidebar).style.opacity).toBe('0');
+    expect(getContent(sidebar).style.pointerEvents).toBe('none');
+    expect(getContent(sidebar).className).toContain('invisible');
+  });
+
+  it('pins the snapshot width during the collapse animation, then the expanded width', () => {
     const ref = createRef<RightSidebarHandle>();
     const view = renderSidebar({ width: 320, isCollapsed: false }, ref);
     const sidebar = getSidebar();
@@ -130,7 +146,8 @@ describe('RightSidebar width guard', () => {
       view.rerender(
         createElement(RightSidebar, {
           isCollapsed: true,
-          width: 320,          isMac: false,
+          width: 320,
+          isMac: false,
           onCloseSidebar: vi.fn(),
           onMaximize: vi.fn(),
           isMaximized: false,
@@ -148,10 +165,13 @@ describe('RightSidebar width guard', () => {
       vi.advanceTimersByTime(0);
     });
     expect(getContent(sidebar).style.width).toBe('300px');
+    // 收起滑动期间内容照常可见。
+    expect(getContent(sidebar).className).not.toContain('invisible');
 
     act(() => {
       vi.advanceTimersByTime(280);
     });
-    expect(getContent(sidebar).style.width).toBe('');
+    expect(getContent(sidebar).style.width).toBe('320px');
+    expect(getContent(sidebar).className).toContain('invisible');
   });
 });

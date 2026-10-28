@@ -1,0 +1,60 @@
+"""Team 附件内容存对象存储：上传、两条下载、删空间清对象、对象丢失返回 404。"""
+
+from __future__ import annotations
+
+from urllib.parse import quote
+
+from awb_cp.team import models as tm
+from team_harness import TeamHarness
+
+
+def _space(h: TeamHarness, owner: dict) -> str:
+    with h.ctx.session() as session:
+        session.add(tm.TeamSpace(id="tsp_1", name="S", slug="s", issue_prefix="S", settings_json={},
+                                 created_by=owner["id"], created_at="t", updated_at="t"))
+        session.add(tm.TeamMember(space_id="tsp_1", user_id=owner["id"], role="owner", created_at="t"))
+    return "tsp_1"
+
+
+def test_blob_content_lives_in_object_store(object_store) -> None:
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    space = _space(h, alice)
+    name = "报告 1.txt"
+    r = h.client.post(f"/team/v1/spaces/{space}/blobs", content="你好".encode(),
+                      headers={**alice["headers"], "X-Filename": quote(name), "Content-Type": "text/plain"})
+    blob = r.json()["result"]
+    key = f"team-blobs/{blob['id']}"
+    assert object_store.objects[key][0] == "你好".encode()
+
+    got = h.client.get(f"/team/v1/blobs/{blob['id']}", headers=alice["headers"])
+    assert got.content == "你好".encode()
+    assert got.headers["content-length"] == str(len("你好".encode()))
+    assert got.headers["content-disposition"] == f"attachment; filename*=utf-8''{quote(name)}"
+    assert got.headers["content-type"].startswith("text/plain")
+
+    node = h.client.get(f"/team/node/v1/blobs/{blob['id']}", headers=h.default_node["headers"])
+    assert node.content == "你好".encode()
+
+    ascii_blob = h.client.post(f"/team/v1/spaces/{space}/blobs", content=b"x",
+                               headers={**alice["headers"], "X-Filename": "a.txt"}).json()["result"]
+    ascii_got = h.client.get(f"/team/v1/blobs/{ascii_blob['id']}", headers=alice["headers"])
+    assert ascii_got.headers["content-disposition"] == 'attachment; filename="a.txt"'
+
+    object_store.delete(key)
+    for url, headers in ((f"/team/v1/blobs/{blob['id']}", alice["headers"]),
+                         (f"/team/node/v1/blobs/{blob['id']}", h.default_node["headers"])):
+        missing = h.client.get(url, headers=headers)
+        assert missing.status_code == 404
+        assert "team_blob_not_found" in missing.text
+
+
+def test_delete_space_removes_blob_objects(object_store) -> None:
+    h = TeamHarness()
+    alice = h.add_user("alice")
+    space = _space(h, alice)
+    blob = h.client.post(f"/team/v1/spaces/{space}/blobs", content=b"zip",
+                         headers={**alice["headers"], "X-Filename": "p.zip"}).json()["result"]
+    assert f"team-blobs/{blob['id']}" in object_store.objects
+    assert h.client.delete(f"/team/v1/spaces/{space}", headers=alice["headers"]).status_code == 200
+    assert f"team-blobs/{blob['id']}" not in object_store.objects

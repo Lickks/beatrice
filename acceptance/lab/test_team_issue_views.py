@@ -1,4 +1,4 @@
-"""Team · 任务视图：W-76 ~ W-77、W-85 ~ W-86。只经控制面 /team/v1 对外接口。"""
+"""Team · 任务视图：W-76 ~ W-77、W-85 ~ W-86、W-501（按组分页）、W-502（负责人常用度）。只经控制面 /team/v1 对外接口。"""
 
 from __future__ import annotations
 
@@ -6,8 +6,9 @@ from datetime import datetime, timezone
 
 import pytest
 
-from lab import Node
-from test_team_issues import must, new_issue
+from lab import Cp, Node
+from test_team_employees import new_employee, space_with_employees
+from test_team_issues import must, new_issue, owner_id
 from test_team_spaces import events, new_space, team
 
 
@@ -130,3 +131,41 @@ def test_saved_view_revision_conflict(me: Node) -> None:
             assert [(v["name"], v["revision"]) for v in listed if v["id"] == view["id"]] == [("acc-rev2", 2)]
         finally:
             must(team("DELETE", f"/issue-views/{view['id']}", me))
+
+
+@pytest.mark.case("W-501")
+def test_grouped_listing_counts_all_and_pages_each_group(me: Node) -> None:
+    with new_space(me) as space:
+        sid = space["id"]
+        mine = owner_id(me, sid)
+        for n in range(55):
+            new_issue(me, sid, title=f"acc-todo-{n}")
+        for n in range(2):
+            new_issue(me, sid, title=f"acc-wip-{n}", status="in_progress", assignee_type="member", assignee_id=mine)
+        new_issue(me, sid, title="acc-gone", status="cancelled")
+        out = must(team("GET", f"/spaces/{sid}/issues?group_by=status&per_group=50&hidden_status=cancelled", me))
+        assert {g["key"]: g["total"] for g in out["groups"]} == {"todo": 55, "in_progress": 2}
+        assert (out["total"], len(out["issues"])) == (57, 52)
+        assert (out["hidden_total"], out["hidden_statuses"]) == (1, ["cancelled"])
+        page = must(team("GET", f"/spaces/{sid}/issues?group_by=status&hidden_status=cancelled&group=todo"
+                                f"&offset=50&limit=50", me))
+        assert (page["total"], len(page["issues"])) == (55, 5)
+        assert not {i["id"] for i in page["issues"]} & {i["id"] for i in out["issues"]}
+        by_assignee = must(team("GET", f"/spaces/{sid}/issues?group_by=assignee&per_group=1", me))
+        assert {g["key"]: g["total"] for g in by_assignee["groups"]} == {f"member:{mine}": 2, "none": 56}
+        only = must(team("GET", f"/spaces/{sid}/issues?group_by=status&status=in_progress", me))
+        assert only["groups"] == [{"key": "in_progress", "total": 2}]
+
+
+@pytest.mark.case("W-502")
+def test_assignee_frequency(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made), new_space(me) as other:
+        emp = new_employee(me, sid, made)
+        for _ in range(2):
+            new_issue(me, sid, title="acc-to-emp", status="backlog", assignee_type="employee", assignee_id=emp["id"])
+        mine = new_issue(me, sid, title="acc-to-me", status="backlog", assignee_type="member",
+                         assignee_id=owner_id(me, sid))
+        must(team("PATCH", f"/issues/{mine['id']}", me, {"assignee_type": "employee", "assignee_id": emp["id"]}))
+        freq = must(team("GET", f"/spaces/{sid}/assignee-frequency", me))
+        assert freq == [{"assignee_type": "employee", "assignee_id": emp["id"], "frequency": 4}]
+        assert must(team("GET", f"/spaces/{other['id']}/assignee-frequency", me)) == []

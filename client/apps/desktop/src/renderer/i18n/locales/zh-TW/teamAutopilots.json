@@ -12,7 +12,15 @@
     "squadTag": "（小隊）",
     "count": "共 {{count}} 條",
     "toggleStatus": "啟用「{{title}}」",
-    "wakeupsHint": "喚醒是數字員工在任務裡自己設的「到點 / 有人回覆時叫醒我」。這裡列出整個空間的喚醒規則；「等待觸發」表示還沒到點或還沒等到事件，沒有負責的數字員工的規則不會喚醒任何人。"
+    "wakeupsHint": "喚醒是數字員工在任務裡自己設的「到點 / 有人回覆時叫醒我」。這裡列出整個空間的喚醒規則；「等待觸發」表示還沒到點或還沒等到事件，沒有負責的數字員工的規則不會喚醒任何人。",
+    "scope": "範圍",
+    "scopes": {
+      "all": "全部",
+      "active": "啟用",
+      "paused": "已暫停"
+    },
+    "noMatch": "沒有符合的自動化",
+    "rowMenu": "「{{title}}」的操作"
   },
   "table": {
     "name": "名称",
@@ -329,7 +337,10 @@
     "actions": "操作",
     "viewIssue": "查看任務",
     "attempts": "各次嘗試",
-    "attempt": "嘗試 {{n}} / {{total}}"
+    "attempt": "嘗試 {{n}} / {{total}}",
+    "viewLog": "查看執行日誌",
+    "skippedLabel": "已跳過",
+    "skippedSummary_other": "{{count}} 筆跳過的運行"
   },
   "source": {
     "schedule": "時間表",
@@ -371,5 +382,50 @@
     "issueBlocked": "任務被標成「阻塞」",
     "issueCancelled": "任務被取消",
     "taskFailed": "任務運行失敗"
+  },
+  "batch": {
+    "pause": "暫停",
+    "resume": "恢復",
+    "delete": "刪除",
+    "noWrite": "選取的自動化你都沒有修改權限",
+    "paused": "已暫停選取的自動化",
+    "resumed": "已啟用選取的自動化",
+    "partial": "{{failed}} 條沒改成，可能沒有權限",
+    "deleteTitle_other": "刪除 {{count}} 條自動化？",
+    "deleteDescription": "它們會從自動化列表裡移除，不再觸發。建出的任務還在任務列表裡。",
+    "deleted_other": "已刪除 {{count}} 條自動化"
+  },
+  "delivery": {
+    "title": "投遞詳情",
+    "open": "查看投遞詳情 {{event}}",
+    "receivedAt": "接收時間",
+    "lastReceivedAt": "最近一次收到",
+    "attemptCount": "收到次數",
+    "responseStatus": "回應狀態碼",
+    "dedupeKey": "去重 Key",
+    "replayedFrom": "重放自",
+    "error": "錯誤資訊",
+    "rawBody": "原始 Body",
+    "headers": "保留的請求標頭",
+    "responseBody": "回應 Body",
+    "noBody": "這次投遞收到時還沒有保存請求內容。",
+    "payload": "Webhook 事件：",
+    "copy": "複製",
+    "copied": "已複製",
+    "copiedShort": "已複製",
+    "copyFailed": "複製失敗",
+    "truncated": "[已截斷——點擊「複製」取得完整內容]",
+    "attempts": "{{count}} 次嘗試",
+    "replayBadge": "重放",
+    "signature": {
+      "not_required": "無需簽名",
+      "valid": "簽名通過",
+      "invalid": "簽名無效",
+      "missing": "缺少簽名"
+    },
+    "replayBlocked": {
+      "rejected": "無法重放已拒絕的投遞",
+      "queued": "投遞仍在排隊，處理完成後再重放"
+    }
   }
 }

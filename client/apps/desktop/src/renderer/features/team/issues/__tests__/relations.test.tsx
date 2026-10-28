@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), del: vi.fn(), patch: vi.fn(), openBlob: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), del: vi.fn(), patch: vi.fn(), openBlob: vi.fn(), readBlob: vi.fn() }));
 const nav = vi.hoisted(() => vi.fn());
 
 vi.mock('react-i18next', () => ({
@@ -17,6 +17,8 @@ vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api'
 vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/components/chat/ImageLightbox', () => ({ ImageLightbox: () => null }));
+vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('../catalog', async (orig) => ({
   ...(await orig<typeof import('../catalog')>()),
   useIssueCatalog: () => ({
@@ -108,9 +110,15 @@ describe('DeliverablesSection', () => {
       branches: [{ branch_name: 'agent/eve/ACM-1', run_id: 'r1', status: 'completed', employee_id: 'e1', employee_name: 'Eve', at: '' }],
     });
     api.openBlob.mockResolvedValue(undefined);
+    api.readBlob.mockResolvedValue(new TextEncoder().encode('# acc'));
     wrap(<DeliverablesSection issueId="i1" />);
+    // 点文件是应用内预览最新版，右上角「用系统程序打开」才交给系统
     fireEvent.click(await screen.findByText('report.md'));
+    await waitFor(() => expect(api.readBlob).toHaveBeenCalledWith('b-a2'));
+    expect(api.openBlob).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'attachment.openExternal' }));
     expect(api.openBlob).toHaveBeenCalledWith('b-a2', 'report.md');
+    fireEvent.click(screen.getByRole('button', { name: 'action.close' }));
     expect(screen.getByText('deliverables.version|2')).toBeTruthy();
     expect(screen.getByText('agent/eve/ACM-1')).toBeTruthy();
     expect(screen.getByText('Eve')).toBeTruthy();

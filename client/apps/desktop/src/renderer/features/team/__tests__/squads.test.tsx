@@ -9,6 +9,7 @@ const navigate = vi.hoisted(() => vi.fn());
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
+  initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 vi.mock('react-router-dom', async (orig) => ({
   ...(await orig<typeof import('react-router-dom')>()),
@@ -22,6 +23,7 @@ vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
+import { TeamApiError } from '../api';
 import { CreateSquadDialog } from '../squads/CreateSquadDialog';
 import { SquadDetailPage } from '../pages/SquadDetailPage';
 import { SquadsPage } from '../pages/SquadsPage';
@@ -65,6 +67,7 @@ function openMenu(name: string, scope: Pick<typeof screen, 'getByRole'> = screen
 }
 
 beforeEach(() => {
+  localStorage.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of [...Object.values(api), navigate]) fn.mockReset();
@@ -77,7 +80,7 @@ afterEach(() => {
 });
 
 describe('SquadsPage', () => {
-  it('lists squads, filters mine / archived, and lets the creator archive after confirming', async () => {
+  it('lists squads, filters mine / archived, and lets the creator archive or delete after confirming', async () => {
     serve('member', {
       '/team/v1/spaces/s1/squads?include_archived=true': [squad('q1', 'Mine', 'u-bob'), squad('q2', 'Theirs', 'u-alice'),
         squad('q3', 'Old', 'u-bob', { archived_at: '2026-10-02T00:00:00Z' })],
@@ -92,7 +95,12 @@ describe('SquadsPage', () => {
     fireEvent.click(screen.getByRole('radio', { name: /scope.archived/ }));
     expect(await screen.findByText('Old')).toBeTruthy();
     expect(screen.queryByText('Mine')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'page.rowMenu' })).toBeNull();
+    // 已归档的只剩「删除」，删除带 permanent
+    openMenu('page.rowMenu');
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['delete.action']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'delete.action' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/squads/q3?permanent=true'));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ description: 'delete.description' }));
     fireEvent.click(screen.getByRole('radio', { name: /scope.mine/ }));
     await waitFor(() => expect(screen.queryByText('Theirs')).toBeNull());
     openMenu('page.rowMenu');
@@ -103,6 +111,38 @@ describe('SquadsPage', () => {
     expect(navigate).toHaveBeenCalledWith('/team/s1/squads/q1');
   });
 
+  it('filters by leader / creator, sorts by name / members / created, toggles columns (Multica squads toolbar)', async () => {
+    serve('owner', {
+      '/team/v1/spaces/s1/squads?include_archived=true': [
+        squad('q1', 'Beta', 'u-bob', { member_count: 1, created_at: '2026-10-03T00:00:00Z' }),
+        squad('q2', 'Alpha', 'u-alice', { member_count: 4, leader_id: 'e-2', leader_name: 'Zed', created_at: '2026-10-01T00:00:00Z' }),
+      ],
+      '/team/v1/spaces/s1/employees': [],
+    });
+    render(<MemoryRouter><SquadsPage /></MemoryRouter>);
+    await screen.findByText('Alpha');
+    const names = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[0].textContent);
+    // 默认按名称升序
+    expect(names()).toEqual(['Alpha', 'Beta']);
+    fireEvent.click(screen.getByRole('button', { name: 'table.members' }));
+    expect(names()).toEqual(['Alpha', 'Beta']);
+    expect(screen.getByRole('columnheader', { name: 'table.members' }).getAttribute('aria-sort')).toBe('descending');
+    fireEvent.click(screen.getByRole('button', { name: 'table.members' }));
+    expect(names()).toEqual(['Beta', 'Alpha']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'list.filter' }));
+    const panel = await screen.findByRole('dialog', { name: 'list.filter' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'table.leader' }));
+    fireEvent.click(await screen.findByRole('option', { name: /Zed/ }));
+    await waitFor(() => expect(names()).toEqual(['Alpha']));
+    fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));
+    await waitFor(() => expect(names()).toHaveLength(2));
+
+    fireEvent.click(screen.getByRole('button', { name: 'list.display' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'table.creator' }));
+    expect(screen.queryByRole('columnheader', { name: 'table.creator' })).toBeNull();
+  });
+
   it('shows an explained empty state with a create button when there are no squads', async () => {
     serve('member', { '/team/v1/spaces/s1/squads?include_archived=true': [], '/team/v1/spaces/s1/employees': [] });
     render(<MemoryRouter><SquadsPage /></MemoryRouter>);
@@ -110,6 +150,23 @@ describe('SquadsPage', () => {
     expect(screen.getAllByRole('button', { name: 'page.new' })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'page.new' }));
     expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('取失败：显示失败页和重试，不写「还没有小队」；重试成功后列出', async () => {
+    let fail = true;
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1') return { id: 's1', name: 'Chip', role: 'member' };
+      if (path === '/team/v1/spaces/s1/members') return [member('alice', 'owner'), member('bob', 'member')];
+      if (path === '/team/v1/spaces/s1/employees') return [];
+      if (fail) throw new TeamApiError('node busy', 'x', 500);
+      return [squad('q1', 'Core', 'u-bob')];
+    });
+    render(<MemoryRouter><SquadsPage /></MemoryRouter>);
+    expect(await screen.findByText('page.loadFailedTitle')).toBeTruthy();
+    expect(screen.queryByText('page.emptyHint')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'state.retry' }));
+    expect(await screen.findByText('Core')).toBeTruthy();
   });
 });
 
@@ -166,6 +223,30 @@ describe('SquadDetailPage', () => {
       <Routes><Route path="/team/:spaceId/squads/:squadId" element={<SquadDetailPage />} /></Routes>
     </MemoryRouter>,
   );
+
+  it('详情页：404 显示「未找到」页并能回列表；其他失败显示原因和重试', async () => {
+    const at = () => render(
+      <MemoryRouter initialEntries={['/team/s1/squads/q1']}>
+        <Routes><Route path="/team/:spaceId/squads/:squadId" element={<SquadDetailPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    let status = 404;
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1') return { id: 's1', name: 'Chip', role: 'member' };
+      if (path === '/team/v1/spaces/s1/members') return [member('alice', 'owner'), member('bob', 'member')];
+      if (path === '/team/v1/squads/q1') throw new TeamApiError('squad not found', 'team_squad_not_found', status);
+      return [];
+    });
+    at();
+    expect(await screen.findByText('detail.notFoundTitle')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'detail.backToList' }));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/squads');
+    cleanup();
+    status = 500;
+    at();
+    expect(await screen.findByText('detail.loadFailedTitle')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'state.retry' })).toBeTruthy();
+  });
 
   it('shows leader chip, live status and edits members', async () => {
     serve('member', routes());
@@ -282,13 +363,18 @@ describe('SquadDetailPage', () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/team/s1/squads'));
   });
 
-  it('archived squad is read-only', async () => {
+  it('archived squad is read-only; its header menu only offers delete', async () => {
     serve('member', routes({
       '/team/v1/squads/q1': squad('q1', 'Core', 'u-bob', { can_manage: true, archived_at: '2026-10-02T00:00:00Z' }),
     }));
+    api.del.mockResolvedValue({});
     renderIt();
     expect(await screen.findByText('detail.archived')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'members.add' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'detail.menu' })).toBeNull();
+    openMenu('detail.menu');
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['delete.action']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'delete.action' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/squads/q1?permanent=true'));
+    expect(navigate).toHaveBeenCalledWith('/team/s1/squads');
   });
 });

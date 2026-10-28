@@ -121,10 +121,23 @@ export function isWorkspaceRelativeAttachmentPath(p: string): boolean {
   return true;
 }
 
+/** 桌面托管目录标记：Linux 桌面的 userData 在 /home/<用户>/.config 下，不能被远端根白名单当成 Server 路径。 */
+function hasControllerStoreMarker(norm: string): boolean {
+  return (
+    norm.startsWith('/tmp/cindy-') ||
+    norm.includes('/cindy-attachments/') ||
+    norm.includes('/cindy-media/') ||
+    norm.includes('/AppData/') ||
+    norm.includes('/BeatriceGlobal/') ||
+    norm.includes('/Cindy/')
+  );
+}
+
 /** Known remote absolute roots (AWB / typical Linux remote workspaces). */
 export function isRemoteAbsoluteAttachmentPath(p: string): boolean {
   const s = p.trim().replace(/\\/g, '/');
   if (!s.startsWith('/')) return false;
+  if (hasControllerStoreMarker(s)) return false;
   return (
     s.startsWith('/data/operators/') ||
     s.startsWith('/data/') ||
@@ -153,19 +166,13 @@ export function isControllerLocalAttachmentRef(ref: string): boolean {
   const norm = s.replace(/\\/g, '/');
   if (/^[a-zA-Z]:\//.test(norm)) return true;
   if (norm.startsWith('//')) return true; // UNC
+  if (hasControllerStoreMarker(norm)) return true;
   // Already on the remote host — do not re-stage / re-read on the controller.
   if (isRemoteAbsoluteAttachmentPath(norm)) return false;
-  // Controller desktop temp / media store materializations.
   if (
     norm.startsWith('/Users/') ||
     norm.startsWith('/var/folders/') ||
-    norm.startsWith('/private/var/folders/') ||
-    norm.startsWith('/tmp/cindy-') ||
-    norm.includes('/cindy-attachments/') ||
-    norm.includes('/cindy-media/') ||
-    norm.includes('/AppData/') ||
-    norm.includes('/BeatriceGlobal/') ||
-    norm.includes('/Cindy/')
+    norm.startsWith('/private/var/folders/')
   ) {
     return true;
   }

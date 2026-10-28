@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -37,7 +37,7 @@ import { SkillDetailPage } from '../pages/SkillDetailPage';
 import { SkillsPage } from '../pages/SkillsPage';
 import { CreateSkillDialog } from '../skills/CreateSkillDialog';
 import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
-import { placeholderKey, skillLinkTarget } from '../skills/skills';
+import { originSourceUrl, placeholderKey, skillLinkTarget } from '../skills/skills';
 
 class ResizeObserverStub {
   observe() {}
@@ -57,6 +57,7 @@ const DETAIL = {
 };
 
 beforeEach(() => {
+  localStorage.clear();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
@@ -86,6 +87,119 @@ describe('SkillsPage', () => {
     expect(screen.queryByText('review')).toBeNull();
     fireEvent.click(screen.getByText('lint'));
     expect(navigate).toHaveBeenCalledWith('/team/s1/skills/sk2');
+  });
+
+  const LIST = [
+    { ...SKILL, labels: [{ id: 'l1', name: 'infra', color: '#111111' }] },
+    { ...SKILL, id: 'sk2', name: 'lint', description: '', employee_count: 0, origin: { type: 'github', source_url: 'x' },
+      updated_at: '2026-10-05T00:00:00Z', labels: [] },
+  ];
+  const STAFF = [
+    { id: 'e1', name: 'Eve', avatar: '', engine: 'claude-code', can_manage: true, archived_at: null, skills: [{ id: 'sk1' }] },
+    { id: 'e2', name: 'Bob', avatar: '', engine: 'codex', can_manage: true, archived_at: null, skills: [{ id: 'sk1' }, { id: 'sk2' }] },
+    { id: 'e3', name: 'Zoe', avatar: '', engine: 'codex', can_manage: false, archived_at: null, skills: [] },
+  ];
+  const serveList = (skills: unknown[] = LIST) =>
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/employees') ? STAFF : skills));
+  const names = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[1].querySelector('span')?.textContent);
+
+  it('filters by usage / source / employee / label and sorts (Multica skill-list-toolbar)', async () => {
+    serveList();
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    await screen.findByText('lint');
+    // 默认按更新时间倒序
+    expect(names()).toEqual(['lint', 'review']);
+    fireEvent.click(screen.getByRole('button', { name: 'table.name' }));
+    expect(names()).toEqual(['lint', 'review']);
+    fireEvent.click(screen.getByRole('button', { name: 'table.name' }));
+    expect(names()).toEqual(['review', 'lint']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'list.filter' }));
+    const panel = await screen.findByRole('dialog', { name: 'list.filter' });
+    expect(within(panel).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(
+      ['filter.usage', 'table.source', 'table.usedBy', 'table.createdBy', 'filter.labels']);
+    fireEvent.click(within(panel).getByRole('button', { name: 'filter.usage' }));
+    fireEvent.click(await screen.findByRole('option', { name: /filter\.unused/ }));
+    await waitFor(() => expect(names()).toEqual(['lint']));
+    fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));
+    await waitFor(() => expect(names()).toHaveLength(2));
+    fireEvent.click(within(panel).getByRole('button', { name: 'filter.labels' }));
+    fireEvent.click(await screen.findByRole('option', { name: /infra/ }));
+    await waitFor(() => expect(names()).toEqual(['review']));
+  });
+
+  it('batch attaches the selected skills to one employee (only the missing ones), skipping fully-attached employees', async () => {
+    serveList();
+    api.post.mockResolvedValue({});
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    await screen.findByText('lint');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'table.selectAll' }));
+    fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: 'detail.attachTo' }));
+    const options = await screen.findAllByRole('option');
+    // 只有能管的员工；Bob 两个都挂了不能选
+    expect(options.map((o) => o.textContent?.startsWith('Eve') || o.textContent?.startsWith('Bob'))).toEqual([true, true]);
+    expect((screen.getByRole('option', { name: /Bob/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('option', { name: /Eve/ }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/employees/e1/skills/add', { skill_ids: ['sk2'] }));
+  });
+
+  it('batch delete asks once and deletes one by one; disabled when any selected skill is not manageable', async () => {
+    serveList([...LIST, { ...SKILL, id: 'sk3', name: 'theirs', can_manage: false, labels: [] }]);
+    api.del.mockResolvedValue({});
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    await screen.findByText('theirs');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'table.selectAll' }));
+    const bar = screen.getByRole('toolbar');
+    expect((within(bar).getByRole('button', { name: /detail\.delete/ }) as HTMLButtonElement).disabled).toBe(true);
+    // 按更新时间倒序：lint、review、theirs
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'table.select' })[2]);
+    fireEvent.click(within(bar).getByRole('button', { name: /detail\.delete/ }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(2));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'batch.deleteTitle', confirmVariant: 'destructive' }));
+    expect(api.del.mock.calls.map((c) => c[0]).sort()).toEqual(['/team/v1/skills/sk1', '/team/v1/skills/sk2']);
+  });
+
+  it('来源名是外链：点它在系统浏览器打开、不触发整行跳转；不合格的地址只显示文字', async () => {
+    const openExternal = vi.fn();
+    Object.assign(window, { electronAPI: { openExternal } });
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/employees')
+      ? []
+      : [{ ...SKILL, origin: { type: 'github', source_url: 'https://github.com/a/b' } },
+         { ...SKILL, id: 'sk2', name: 'lint', origin: { type: 'github', source_url: 'https://evil.example/github.com' } }]));
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    await screen.findByText('review');
+    const links = screen.getAllByRole('link', { name: 'origin.github' });
+    expect(links).toHaveLength(1);
+    expect(links[0].getAttribute('title')).toBe('https://github.com/a/b');
+    fireEvent.click(links[0]);
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/a/b');
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('originSourceUrl 只认主机和来源类型对得上的 http(s) 地址', () => {
+    expect(originSourceUrl({ type: 'github', source_url: 'https://github.com/a/b' })).toBe('https://github.com/a/b');
+    expect(originSourceUrl({ type: 'skills_sh', source_url: 'https://skills.sh/x' })).toBe('https://skills.sh/x');
+    expect(originSourceUrl({ type: 'clawhub', source_url: 'https://clawhub.ai/x' })).toBe('https://clawhub.ai/x');
+    expect(originSourceUrl({ type: 'github', source_url: 'https://skills.sh/x' })).toBeNull();
+    expect(originSourceUrl({ type: 'github', source_url: 'javascript:alert(1)' })).toBeNull();
+    expect(originSourceUrl({ type: 'github', source_url: 'not a url' })).toBeNull();
+    expect(originSourceUrl({ type: 'manual', source_url: 'https://github.com/a/b' })).toBeNull();
+    expect(originSourceUrl(null)).toBeNull();
+  });
+
+  it('取失败：显示失败页和重试，不写空状态；重试成功后列出', async () => {
+    let fail = true;
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/employees')) return [];
+      if (fail) throw new TeamApiError('node busy', 'x', 500);
+      return [SKILL];
+    });
+    render(<MemoryRouter><SkillsPage /></MemoryRouter>);
+    expect(await screen.findByText('loadFailedTitle')).toBeTruthy();
+    expect(screen.queryByText('empty.title')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'state.retry' }));
+    expect(await screen.findByText('review')).toBeTruthy();
   });
 
   it('shows the empty state with a create button', async () => {
@@ -164,6 +278,65 @@ describe('CreateSkillDialog', () => {
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/skills/import', { blob_id: 'tblob_1', on_conflict: 'fail' });
   });
 
+  it('copies several skills from this computer, with select-all and one choice for all name conflicts', async () => {
+    const onCreated = vi.fn();
+    const onOpenChange = vi.fn();
+    const uploadFolder = vi.fn(async (_space: string, folder: string) => ({ id: `blob-${folder}` }));
+    vi.stubGlobal('electronAPI', {
+      awb: { listLocalPackages: vi.fn(async () => [
+        { name: 'alpha', description: 'A', path: 'a', source: '~/.agents/skills' },
+        { name: 'beta', description: '', path: 'b', source: '~/.claude/skills' },
+        { name: 'gamma', description: '', path: 'c', source: 'Codex skills' },
+      ]) },
+      team: { uploadFolder },
+    });
+    const taken = (name: string) => new TeamApiError('taken', 'team_skill_name_taken', 409,
+      { existing_skill: { id: `old-${name}`, name, can_overwrite: true } });
+    api.post
+      .mockResolvedValueOnce({ status: 'created', skill: { ...DETAIL, name: 'alpha' } })
+      .mockRejectedValueOnce(taken('beta'))
+      .mockRejectedValueOnce(taken('gamma'))
+      .mockResolvedValueOnce({ status: 'updated', skill: { ...DETAIL, name: 'beta' } })
+      .mockResolvedValueOnce({ status: 'updated', skill: { ...DETAIL, name: 'gamma' } });
+    render(<CreateSkillDialog open onOpenChange={onOpenChange} spaceId="s1" onCreated={onCreated} />);
+    fireEvent.click(screen.getByText('create.machine.title'));
+    await screen.findByText('alpha');
+    fireEvent.click(screen.getByText('copy.selectAll'));
+    expect(screen.getAllByRole('checkbox').every((c) => (c as HTMLInputElement).checked)).toBe(true);
+    fireEvent.click(screen.getByText('copy.submitMany'));
+    expect(await screen.findByText('copy.conflict')).toBeTruthy();
+    fireEvent.click(screen.getByText('copy.overwriteAll'));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(onCreated).not.toHaveBeenCalled();  // 一次复制了好几个就留在列表页
+    expect(uploadFolder).toHaveBeenCalledTimes(3);  // 覆盖时复用已上传的 blob
+    expect(api.post).toHaveBeenLastCalledWith('/team/v1/spaces/s1/skills/import', { blob_id: 'blob-c', on_conflict: 'overwrite' });
+  });
+
+  it('skips all conflicts at once and keeps going with the rest', async () => {
+    const onOpenChange = vi.fn();
+    vi.stubGlobal('electronAPI', {
+      awb: { listLocalPackages: vi.fn(async () => [
+        { name: 'alpha', description: '', path: 'a', source: '~/.agents/skills' },
+        { name: 'beta', description: '', path: 'b', source: '~/.agents/skills' },
+      ]) },
+      team: { uploadFolder: vi.fn(async () => ({ id: 'blob' })) },
+    });
+    api.post
+      .mockRejectedValueOnce(new TeamApiError('taken', 'team_skill_name_taken', 409,
+        { existing_skill: { id: 'x', name: 'alpha', can_overwrite: false } }))
+      .mockResolvedValueOnce({ status: 'created', skill: { ...DETAIL, name: 'beta' } });
+    render(<CreateSkillDialog open onOpenChange={onOpenChange} spaceId="s1" onCreated={() => {}} />);
+    fireEvent.click(screen.getByText('create.machine.title'));
+    fireEvent.click(await screen.findByText('alpha'));
+    fireEvent.click(screen.getByText('beta'));
+    fireEvent.click(screen.getByText('copy.submitMany'));
+    expect(await screen.findByText('copy.overwriteHint')).toBeTruthy();
+    expect(screen.queryByText('copy.overwriteAll')).toBeNull();  // 有不是自己建的就不给全部覆盖
+    fireEvent.click(screen.getByText('copy.skipAll'));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(api.post).toHaveBeenCalledTimes(2);
+  });
+
   it('copies from a workspace of an employee I own', async () => {
     const onCreated = vi.fn();
     api.get.mockImplementation(async (path: string) => {
@@ -183,7 +356,7 @@ describe('CreateSkillDialog', () => {
     expect(screen.queryByText('Theirs')).toBeNull();
     fireEvent.change(select, { target: { value: 'e1' } });
     await screen.findByText('notes');
-    fireEvent.click(screen.getByRole('radio'));
+    fireEvent.click(screen.getByText('notes'));
     fireEvent.click(screen.getByText('create.employee.submit'));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
     expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/skills/import-local',
@@ -443,7 +616,7 @@ describe('Skill labels, bulk update and workspace skills', () => {
     render(<MemoryRouter><SkillsPage /></MemoryRouter>);
     expect(await screen.findByText('infra')).toBeTruthy();
     fireEvent.click(screen.getByRole('checkbox', { name: 'table.selectAll' }));
-    expect(screen.getByRole('toolbar', { name: 'batch.selected' })).toBeTruthy();
+    expect(screen.getByRole('toolbar', { name: 'list.selected' })).toBeTruthy();
     fireEvent.click(screen.getByText('batch.update'));
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
     expect(api.post.mock.calls.map((c) => c[0])).toEqual(['/team/v1/skills/a/refresh', '/team/v1/skills/b/refresh']);

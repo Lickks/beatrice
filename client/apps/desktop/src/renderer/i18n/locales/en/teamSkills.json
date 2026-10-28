@@ -15,7 +15,8 @@
     "createdBy": "Created by",
     "updated": "Updated",
     "select": "Select {{name}}",
-    "selectAll": "Select all"
+    "selectAll": "Select all",
+    "created": "Created"
   },
   "origin": {
     "manual": "Created in Beatrice",
@@ -68,6 +69,14 @@
       "submit": "Import",
       "importing": "Importing…"
     },
+    "machine": {
+      "title": "Copy from this computer",
+      "hint": "Copy a snapshot of skills already installed on this computer into the team space.",
+      "body": "Lists skills under ~/.claude/skills, ~/.codex/skills and ~/.agents/skills on this computer. A snapshot is copied; later local edits won't sync.",
+      "scanning": "Scanning…",
+      "empty": "No skills found on this computer.",
+      "submit": "Copy"
+    },
     "employee": {
       "title": "Copy from a digital employee",
       "hint": "Snapshot a skill that already exists in a digital employee's workspace.",
@@ -90,6 +99,19 @@
     "rename": "Save as a new name",
     "skip": "Skip",
     "overwriteHint": "Only its creator can overwrite it by importing."
+  },
+  "copy": {
+    "selectAll": "Select all ({{count}})",
+    "submitMany": "Copy {{count}}",
+    "summary": "Copied {{count}} skills",
+    "skipped": "skipped {{count}}",
+    "failed": "{{count}} failed",
+    "sep": ", ",
+    "conflict": "This team space already has skills named {{names}}.",
+    "overwriteAll": "Overwrite all",
+    "renameAll": "Save all under new names",
+    "skipAll": "Skip all",
+    "overwriteHint": "Some of them weren't created by you; only the creator can overwrite by import."
   },
   "detail": {
     "files": "Files",
@@ -182,15 +204,25 @@
     "none": "No labels yet"
   },
   "batch": {
-    "selected": "{{count}} selected",
-    "clear": "Clear selection",
     "update": "Update from source",
     "updateNone": "None of the selected skills came from GitHub, Skills.sh or ClawHub, or you can't manage them",
     "updateTitle": "Update {{count}} skills from source",
     "updateDesc": "Their SKILL.md and all files are downloaded again and replaced; digital employees keep them attached.",
     "updateSkipped": "{{count}} can't be updated (created by hand, copied from a workspace, or no permission) and will be skipped.",
     "updated": "Updated {{count}} skills",
-    "partial": "Updated {{count}}, {{failed}} failed"
+    "partial": "Updated {{count}}, {{failed}} failed",
+    "attached": "Added to {{name}}",
+    "attachedAll": "Already has all",
+    "attachedSome": "Has {{has}}/{{total}}",
+    "attachNone": "No digital employees you can manage",
+    "deleteNoPermission": "Some selected skills can only be deleted by their creator or an admin",
+    "deleteTitle_one": "Delete {{count}} skill?",
+    "deleteTitle_other": "Delete {{count}} skills?",
+    "deleteDesc_one": "The selected skill will be permanently deleted and removed from every digital employee.",
+    "deleteDesc_other": "The {{count}} selected skills will be permanently deleted and removed from every digital employee.",
+    "deleted_one": "Deleted {{count}} skill",
+    "deleted_other": "Deleted {{count}} skills",
+    "deletePartial": "Deleted {{count}}, {{failed}} failed"
   },
   "count_one": "{{count}}",
   "count_other": "{{count}}",
@@ -233,5 +265,12 @@
     "item": "{{name}} v{{version}}",
     "deleted": "Deleted skill",
     "separator": ", "
-  }
+  },
+  "filter": {
+    "usage": "In use",
+    "used": "Used",
+    "unused": "Unused",
+    "labels": "Labels"
+  },
+  "loadFailedTitle": "Couldn't load skills"
 }

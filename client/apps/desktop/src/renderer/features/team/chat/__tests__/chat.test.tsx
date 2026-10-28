@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn(async () => true));
+/** 每次渲染注册的实时事件回调；emit 时都叫一遍（状态更新都是函数式的，旧回调也安全） */
+const events = vi.hoisted(() => ({ handlers: new Set<(e: { type: string; payload?: unknown }) => void>() }));
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
@@ -14,12 +17,19 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useConfirmDialog: () => ({ confirm }),
   useOptionalConfirmDialog: () => ({ confirm }),
 }));
-vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: toasts }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
-vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../../events', () => ({
+  useTeamEvents: (h: (e: { type: string; payload?: unknown }) => void) => {
+    events.handlers.add(h);
+  },
+}));
+const emit = (type: string, payload: unknown) => act(() => events.handlers.forEach((h) => h({ type, payload })));
 vi.mock('../../nav', async (orig) => ({ ...(await orig<typeof import('../../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../../api', async (orig) => ({ ...(await orig<typeof import('../../api')>()), teamApi: api }));
 
+import { __test_internals as expandedBlocks } from '@/hooks/useExpandedBlockMemory';
+import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../../comments/drafts';
 import { ChatPage } from '../../pages/ChatPage';
 import { issueChatLayout } from '../../pages/IssueDetailPage';
 import { IssueChatDock } from '../IssueChatDock';
@@ -85,6 +95,11 @@ beforeEach(() => {
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
   confirm.mockClear();
+  events.handlers.clear();
+  toasts.error.mockClear();
+  localStorage.clear();
+  resetCommentDraftsForTest();
+  expandedBlocks.reset(); // 「已工作」的展开记忆是模块级的，不能带到下一条用例
 });
 
 afterEach(() => {
@@ -162,6 +177,26 @@ describe('ChatPage', () => {
     await waitFor(() => expect(location).toBe('/team/s1/chat?session=c9&employee=e1'));
   });
 
+  it('shows only fully written starters; people who can edit the employee get 「自定义开场建议」 to its settings', async () => {
+    serve({
+      '/team/v1/spaces/s1/employees?include_archived=true': [
+        { ...emp, can_manage: true, starters: [{ label: 'Review', prompt: 'Review the PR' }, { label: '', prompt: 'half done' }] },
+      ],
+    });
+    renderAt('/team/s1/chat?employee=e1');
+    expect(await screen.findByRole('button', { name: 'Review' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'starters.capabilities.label' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'starters.customize' }));
+    await waitFor(() => expect(location).toBe('/team/s1/employees/e1?tab=settings&focus=starters'));
+  });
+
+  it('readers do not get 「自定义开场建议」', async () => {
+    serve({});
+    renderAt('/team/s1/chat?employee=e1');
+    await screen.findByRole('button', { name: 'starters.capabilities.label' });
+    expect(screen.queryByRole('button', { name: 'starters.customize' })).toBeNull();
+  });
+
   it('lists chats, opens one, and stopping an unstarted turn puts its text back in the input', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2', { pinned: true, pinned_at: '2026-10-01' }), chat('c3', { status: 'archived' })],
@@ -172,6 +207,7 @@ describe('ChatPage', () => {
       if (path === '/team/v1/runs/r1/cancel') {
         routes['/team/v1/chats/c1/messages?limit=50'] = { messages: [], has_more: false, next_cursor: null };
         routes['/team/v1/chats/c1/pending'] = { run_id: null, status: null, queued: [] };
+        routes['/team/v1/chats/c1/draft-restores'] = { restores: [{ id: 'd1', content: 'please do it' }] };
         return {};
       }
       throw new Error(`unexpected post ${path}`);
@@ -186,6 +222,31 @@ describe('ChatPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'input.stop' }));
     await waitFor(() => expect((screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement).value).toBe('please do it'));
     expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r1/cancel');
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1/draft-restores/d1'));
+  });
+
+  it('a cancelled input the server kept (cancelled elsewhere / while away) lands in the input on open and on chat:done, once, then is consumed', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m0', 'assistant', 'hello', 'r0')], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+      '/team/v1/chats/c1/draft-restores': { restores: [{ id: 'd1', content: 'late one' }] },
+    });
+    api.del.mockRejectedValueOnce(new Error('offline')); // 消费失败：下次再取到同一条也不能重复放
+    renderAt('/team/s1/chat?session=c1');
+    const box = () => screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
+    await waitFor(() => expect(box().value).toBe('late one'));
+    expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1/draft-restores/d1');
+
+    routes['/team/v1/chats/c1/draft-restores'] = { restores: [{ id: 'd1', content: 'late one' }, { id: 'd2', content: 'later one' }] };
+    emit('chat:done', { chat_id: 'c1', run_id: 'r9', status: 'cancelled', restored: [] });
+    await waitFor(() => expect(box().value).toBe('later one\n\nlate one'));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/chats/c1/draft-restores/d2'));
+
+    emit('chat:done', { chat_id: 'c2', run_id: 'r9', status: 'cancelled', restored: [] }); // 别的对话的事件不取
+    emit('chat:done', { chat_id: 'c1', run_id: 'r10', status: 'completed', restored: [] });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(box().value).toBe('later one\n\nlate one');
   });
 
   it('an archived chat says so in the disabled input, with unarchive in the send button spot', async () => {
@@ -204,7 +265,7 @@ describe('ChatPage', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/chats/c1/archive', { archived: false }));
   });
 
-  it('the header is one line: title · employee; its menu pins, renames with focus in the input, and deletes without archiving', async () => {
+  it('the header has two lines: the title (click to rename) over employee · description; its menu pins, renames with focus in the input, and deletes without archiving', async () => {
     serve({
       '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'hi', null)], has_more: false, next_cursor: null },
@@ -217,6 +278,7 @@ describe('ChatPage', () => {
     const header = container.querySelector('header') as HTMLElement;
     expect(header.querySelector('[data-chat-title]')?.textContent).toBe('Chat c1');
     expect(header.querySelector('[data-chat-employee]')?.textContent).toBe('Eve');
+    expect(header.querySelector('[data-chat-description]')).toBeNull(); // 员工没写简介时第二行只有员工名
     const openMenu = () => fireEvent.keyDown(screen.getByRole('button', { name: 'window.menu' }), { key: 'Enter' });
 
     openMenu();
@@ -249,6 +311,16 @@ describe('ChatPage', () => {
     fireEvent.keyDown(rename, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('textbox', { name: 'menu.rename' })).toBeNull());
     expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it('right-clicking a chat in the list opens the same menu as 「…」', async () => {
+    serve({ '/team/v1/spaces/s1/chats?status=all': [chat('c1')] });
+    renderAt('/team/s1/chat');
+    const row = (await screen.findByRole('button', { name: 'list.menu' })).closest('[data-chat-id]') as HTMLElement;
+    fireEvent.contextMenu(row, { clientX: 5, clientY: 5 });
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual(['menu.pin', 'menu.rename', 'menu.archive', 'menu.delete']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'menu.rename' }));
+    expect(await screen.findByRole('textbox', { name: 'menu.rename' })).toBeTruthy();
   });
 
   it('sending clears the input at once and shows the bubble before the server answers', async () => {
@@ -315,7 +387,9 @@ describe('ChatPage', () => {
     });
     api.post.mockResolvedValue({ message: msg('m1', 'user', 'hi', 'r1'), run_id: 'r1', queued: false });
     renderAt('/team/s1/chat?session=c1');
-    const input = (await screen.findByRole('textbox', { name: 'input.label' })) as HTMLTextAreaElement;
+    await screen.findByRole('textbox', { name: 'input.label' });
+    await waitFor(() => expect(document.querySelector('[data-skeleton]')).toBeNull()); // 历史回来后空对话换成开场页，输入框跟着换
+    const input = screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: 'hi' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: 'hi', attachment_ids: [] }));
@@ -339,6 +413,127 @@ describe('ChatPage', () => {
     expect(within(row('c2')).getByText('done')).toBeTruthy(); // 在跑时预览照旧留着，状态在时间的位置
     expect(within(row('c2')).getByLabelText('list.unread')).toBeTruthy();
     expect(within(row('c3')).getByText('list.failed')).toBeTruthy();
+  });
+
+  it('opening a chat paints a skeleton until its history arrives, not the empty starter page', async () => {
+    let release: (v: unknown) => void = () => {};
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    const history = { messages: [msg('m1', 'user', 'hi', null)], has_more: false, next_cursor: null };
+    const base = api.get.getMockImplementation() as (p: string) => Promise<unknown>;
+    api.get.mockImplementation((path: string) =>
+      path === '/team/v1/chats/c1/messages?limit=50' ? new Promise((r) => (release = r)) : base(path),
+    );
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    await waitFor(() => expect(container.querySelector('[data-chat-skeleton]')).toBeTruthy());
+    expect(screen.queryByText('hi')).toBeNull();
+    await act(async () => release(history));
+    expect(await screen.findByText('hi')).toBeTruthy();
+    expect(container.querySelector('[data-chat-skeleton]')).toBeNull();
+  });
+
+  it('"steer" on a queued message raises it on the server, then stops the turn the server names', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'first', 'r1')], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': {
+        run_id: 'r1', status: 'running',
+        queued: [{ run_id: 'r2', status: 'queued', created_at: '', message_id: 'm2', content: 'second' }],
+      },
+    });
+    api.post.mockImplementation(async (path: string) =>
+      path.endsWith('/prioritize') ? { run_id: 'r2', active_run_id: 'r1' } : {},
+    );
+    renderAt('/team/s1/chat?session=c1');
+    fireEvent.click(await screen.findByRole('button', { name: 'queue.steer' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r1/cancel'));
+    expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/queued/r2/prioritize');
+    expect(api.post.mock.calls.map((c) => c[0])).toEqual(['/team/v1/chats/c1/queued/r2/prioritize', '/team/v1/runs/r1/cancel']);
+  });
+
+  it('"steer" waits until the current turn has started (it is disabled while the head is only queued)', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'first', 'r1')], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': {
+        run_id: 'r1', status: 'queued',
+        queued: [{ run_id: 'r2', status: 'queued', created_at: '', message_id: 'm2', content: 'second' }],
+      },
+    });
+    renderAt('/team/s1/chat?session=c1');
+    const steer = (await screen.findByRole('button', { name: 'queue.steer' })) as HTMLButtonElement;
+    expect(steer.disabled).toBe(true);
+  });
+
+  it('keeps one input draft per chat: switching away and back restores it, sending clears it', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2', { employee_id: 'e1' })],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'one', null)], has_more: false, next_cursor: null },
+      '/team/v1/chats/c2/messages?limit=50': { messages: [{ ...msg('m2', 'user', 'two', null), chat_id: 'c2' }], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+      '/team/v1/chats/c2/pending': { run_id: null, status: null, queued: [] },
+    });
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    await screen.findByText('one');
+    const box = () => screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: 'half-written' } });
+    fireEvent.click(container.querySelector('[data-chat-id="c2"]') as HTMLElement);
+    await screen.findByText('two');
+    expect(box().value).toBe('');
+    fireEvent.change(box(), { target: { value: 'other draft' } });
+    fireEvent.click(container.querySelector('[data-chat-id="c1"]') as HTMLElement);
+    await screen.findByText('one');
+    expect(box().value).toBe('half-written');
+    expect(commentDrafts.get(draftKeys.chat('s1', 'c2')).content).toBe('other draft');
+
+    api.post.mockResolvedValue({ message: msg('m3', 'user', 'half-written', 'r1'), run_id: 'r1', queued: false });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: 'half-written', attachment_ids: [] }));
+    await waitFor(() => expect(commentDrafts.get(draftKeys.chat('s1', 'c1')).content).toBe(''));
+  });
+
+  it('scrolling to the top loads the earlier page once, without a button', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m9', 'user', 'newer', null)], has_more: true, next_cursor: 'cur1' },
+      '/team/v1/chats/c1/messages?before=cur1&limit=50': { messages: [msg('m1', 'user', 'older', null)], has_more: false, next_cursor: null },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+    });
+    const { container } = renderAt('/team/s1/chat?session=c1');
+    await screen.findByText('newer');
+    expect(screen.queryByText('older')).toBeNull();
+    const scroller = container.querySelector('[aria-label="window.messages"]') as HTMLElement;
+    scroller.scrollTop = 0;
+    fireEvent.scroll(scroller);
+    fireEvent.scroll(scroller); // 抖动的第二次滚动不重复请求
+    expect(await screen.findByText('older')).toBeTruthy();
+    const loads = api.get.mock.calls.filter((c) => String(c[0]).includes('before=cur1'));
+    expect(loads).toHaveLength(1);
+    fireEvent.scroll(scroller); // 补完了不再请求
+    expect(api.get.mock.calls.filter((c) => String(c[0]).includes('before='))).toHaveLength(1);
+  });
+
+  it('a running row has an inline stop: first click asks, "keep" backs out, "stop" cancels the head run', async () => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1'), chat('c2')],
+      '/team/v1/spaces/s1/chats/pending': [{ run_id: 'r7', status: 'running', chat_id: 'c2' }],
+    });
+    api.post.mockResolvedValue({});
+    const { container } = renderAt('/team/s1/chat');
+    const row = (id: string) => container.querySelector(`[data-chat-id="${id}"]`) as HTMLElement;
+    await waitFor(() => expect(row('c2').querySelector('[data-chat-stop]')).toBeTruthy());
+    expect(row('c1').querySelector('[data-chat-stop]')).toBeNull(); // 没在跑的行没有停止
+    fireEvent.click(row('c2').querySelector('[data-chat-stop]') as HTMLElement);
+    expect(row('c2').querySelector('[data-chat-stop-confirm]')).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(within(row('c2')).getByRole('button', { name: 'list.stopKeep' }));
+    expect(row('c2').querySelector('[data-chat-stop-confirm]')).toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(row('c2').querySelector('[data-chat-stop]') as HTMLElement);
+    fireEvent.click(within(row('c2')).getByRole('button', { name: 'list.stopConfirm' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/runs/r7/cancel'));
   });
 
   it('a space without usable employees says so and links to creating one', async () => {
@@ -473,6 +668,7 @@ describe('ChatPage', () => {
     expect(line.className).toContain('text-14'); // 和 Solo 工作组标题一样大，不再是 13px 灰字
     expect(line.querySelector('.animate-spinner')).toBeTruthy(); // 转圈一直在
     expect(line.querySelector('button')).toBeNull(); // 运行中状态行不放「查看详情」
+    expect(status.closest('[aria-label="window.messages"]')).toBeNull(); // 钉在输入框上方，不随消息流飘到顶上
   });
 
   it('the waited seconds start from now when the server clock runs ahead', async () => {
@@ -609,17 +805,32 @@ describe('ChatPage', () => {
     expect(copy.className).toContain('group-hover/reply:opacity-100');
   });
 
-  it('the header truncates the employee name first (at most 30%) so the title stays readable', async () => {
+  it('clicking the title renames it in place; the second line shows employee · description', async () => {
     serve({
+      '/team/v1/spaces/s1/employees?include_archived=true': [{ ...emp, description: 'Reviews pull requests' }],
       '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': { messages: [msg('m1', 'user', 'hi', null)], has_more: false, next_cursor: null },
       '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
     });
+    api.patch.mockResolvedValue(chat('c1'));
     const { container } = renderAt('/team/s1/chat?session=c1');
     await screen.findByText('hi');
-    const employee = container.querySelector('header [data-chat-employee]') as HTMLElement;
-    expect(employee.className).toContain('max-w-[30%]');
-    expect(employee.parentElement?.className).toContain('flex-1');
+    const header = container.querySelector('header') as HTMLElement;
+    const employee = header.querySelector('[data-chat-employee]') as HTMLElement;
+    expect(employee.textContent).toBe('Eve');
+    expect(header.querySelector('[data-chat-description]')?.textContent).toBe('Reviews pull requests');
+    // 标题和员工名不在同一行：员工名是标题元素后面的另一行
+    const title = header.querySelector('[data-chat-title]') as HTMLElement;
+    expect(title.parentElement).toBe(employee.parentElement?.parentElement);
+
+    fireEvent.click(title);
+    const rename = (await within(header).findByRole('textbox', { name: 'menu.rename' })) as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(rename));
+    expect([rename.selectionStart, rename.selectionEnd]).toEqual([0, 'Chat c1'.length]);
+    expect(header.querySelector('[data-chat-employee]')).toBeTruthy(); // 改名时第二行还在
+    fireEvent.change(rename, { target: { value: 'renamed in place' } });
+    fireEvent.keyDown(rename, { key: 'Enter' });
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/chats/c1', { title: 'renamed in place' }));
   });
 
   it('chats started from an issue show a task icon in the list and the issue chip above the first bubble', async () => {
@@ -637,6 +848,73 @@ describe('ChatPage', () => {
     expect(container.querySelector('[data-chat-id="c1"] [data-chat-issue]')).toBeTruthy();
     const bubble = container.querySelector('[data-role="user"]') as HTMLElement;
     expect(bubble.querySelector('[data-chat-issue-ref="i16"]')?.textContent).toBe('UX-16 Demo');
+  });
+});
+
+describe('chat next-prompt prediction & quick employee bar', () => {
+  const qa = [{ label: '把超时改成 60 秒', prompt: '把超时改成 60 秒', primary: true }];
+  const openChat = (replyQa: typeof qa | [] = []) => {
+    serve({
+      '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
+      '/team/v1/chats/c1/messages?limit=50': {
+        messages: [msg('m1', 'user', 'hi', 'r1'), msg('m2', 'assistant', 'final answer', 'r1', { quick_actions: replyQa })],
+        has_more: false,
+        next_cursor: null,
+      },
+      '/team/v1/chats/c1/pending': { run_id: null, status: null, queued: [] },
+      '/team/v1/spaces/s1/chat-pinned-employees': [],
+    });
+    return renderAt('/team/s1/chat?session=c1');
+  };
+
+  it('the predicted next prompt shows as grey text in the empty input; Tab fills it without sending; typing hides it', async () => {
+    const { container } = openChat();
+    await screen.findByText('final answer');
+    expect(container.querySelector('[data-chat-prediction]')).toBeNull();
+    emit('chat:quick_actions', { chat_id: 'c1', message_id: 'm2', quick_actions: qa, failed: false });
+    await waitFor(() => expect(container.querySelector('[data-chat-prediction]')?.textContent).toContain('把超时改成 60 秒'));
+    // 回复下面不再有「后续提问」胶囊行
+    expect(container.querySelector('[data-chat-quick-actions]')).toBeNull();
+    const box = screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
+    fireEvent.keyDown(box, { key: 'Tab' });
+    expect(box.value).toBe('把超时改成 60 秒');
+    expect(api.post).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-chat-prediction]')).toBeNull();
+    // 清空后又出现；点右侧徽标同样填入
+    fireEvent.change(box, { target: { value: '' } });
+    fireEvent.click(await screen.findByRole('button', { name: /把超时改成 60 秒/ }));
+    expect(box.value).toBe('把超时改成 60 秒');
+  });
+
+  it('no prediction while a turn is running', async () => {
+    const { container } = openChat(qa);
+    await waitFor(() => expect(container.querySelector('[data-chat-prediction]')).not.toBeNull());
+    routes['/team/v1/chats/c1/pending'] = { run_id: 'r2', status: 'running', queued: [] };
+    emit('run:status', { chat_id: 'c1', run_id: 'r2' });
+    await waitFor(() => expect(container.querySelector('[data-chat-prediction]')).toBeNull());
+  });
+
+  it('pinned employees sit above the list: click starts a new chat, + pins one, right-click unpins', async () => {
+    serve({
+      '/team/v1/spaces/s1/employees?include_archived=true': [emp, emp2],
+      '/team/v1/spaces/s1/chat-pinned-employees': [{ employee_id: 'e2', position: 1 }],
+    });
+    api.post.mockResolvedValue({ employee_id: 'e1', position: 2 });
+    api.del.mockResolvedValue({});
+    const { container } = renderAt('/team/s1/chat');
+    const bar = await waitFor(() => {
+      const el = container.querySelector('[data-chat-quick-bar]') as HTMLElement;
+      expect(within(el).getByRole('button', { name: 'Max' })).toBeTruthy();
+      return el;
+    });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Max' }));
+    await waitFor(() => expect(location).toContain('employee=e2'));
+    fireEvent.click(within(bar).getByRole('button', { name: 'list.addPinned' }));
+    fireEvent.click(within(await screen.findByRole('listbox', { name: 'list.addPinned' })).getByRole('option', { name: /Eve/ }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/chat-pinned-employees', { employee_id: 'e1' }));
+    fireEvent.contextMenu(within(bar).getByRole('button', { name: 'Max' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'list.unpinEmployee' }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith('/team/v1/spaces/s1/chat-pinned-employees/e2'));
   });
 });
 

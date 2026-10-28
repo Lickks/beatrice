@@ -6,6 +6,8 @@
 - ``GET    /team/v1/spaces/{id}/skills``                     列表（不带正文）
 - ``POST   /team/v1/spaces/{id}/skills``                     手动新建 ``{name, description?, content?, files?}``
 - ``POST   /team/v1/spaces/{id}/skills/import``              导入 ``{blob_id | url, on_conflict?}``（zip/.skill 包、GitHub / Skills.sh / ClawHub）
+- ``POST   /team/v1/skills/fetch-url``                       ``{url, kind: skill|plugin, agent?}`` 只下载打包成 zip 交回，不落库；
+  给 Solo「从 URL 导入」装进个人 HOME 用（插件只认 GitHub 上带 ``.claude-plugin`` / ``.codex-plugin`` 清单的目录）
 - ``POST   /team/v1/spaces/{id}/skills/import-local``        从数字员工工位复制 ``{employee_id, path, name?, description?, on_conflict?}``
 - ``GET    /team/v1/employees/{id}/local-skills``            数字员工工位里已有的 skill（~/.claude/skills、~/.codex/skills、~/.agents/skills），
   每项带 ``disabled``
@@ -28,6 +30,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -47,7 +50,7 @@ from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
 from awb_cp.team import revisions
-from awb_cp.team.blobs import blob_path
+from awb_cp.team.blobs import read_blob
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
@@ -433,14 +436,96 @@ def _from_clawhub(f: _Fetcher, url: str, parts: list[str]) -> Bundle:
     return bundle
 
 
-def fetch_url(url: str) -> Bundle:
+def _split_url(url: str) -> tuple[str, str, list[str]]:
     raw = str(url or "").strip()
     if not raw:
         raise TeamError("url required", "team_skill_import_invalid")
     normalized = raw if raw.startswith(("http://", "https://")) else f"https://{raw}"
     parsed = urllib.parse.urlsplit(normalized)
     host = (parsed.hostname or "").lower().removeprefix("www.")
-    parts = [p for p in parsed.path.split("/") if p]
+    return normalized, host, [p for p in parsed.path.split("/") if p]
+
+
+#: Solo 从 URL 装进个人目录的技能 / 插件根上带这个文件记来源，节点列表读它，桌面据此「从来源更新」
+ORIGIN_FILE = ".beatrice-origin.json"
+
+
+def bundle_zip(bundle: Bundle) -> bytes:
+    """Bundle → 根上就是 SKILL.md 的 zip，交给节点 ``skill_install_package`` 装进个人 HOME。"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(RESERVED_PATH, ensure_frontmatter(bundle.content, bundle.name, bundle.description))
+        if bundle.origin:
+            zf.writestr(ORIGIN_FILE, json.dumps(bundle.origin, ensure_ascii=False))
+        for path, content in bundle.files.items():
+            zf.writestr(path, content)
+    return buf.getvalue()
+
+
+#: Claude / Codex 原生插件的清单位置（相对插件根）
+PLUGIN_MANIFESTS = {"claude-code": ".claude-plugin/plugin.json", "codex": ".codex-plugin/plugin.json"}
+MAX_PLUGIN_FILES = 1024
+
+
+def fetch_plugin_url(url: str, agent: str) -> tuple[str, bytes]:
+    """GitHub 上的一个插件目录 → (插件名, 根上就是插件的 zip)。插件带脚本、图标，二进制也要，点文件也要。"""
+    manifest = PLUGIN_MANIFESTS.get(agent)
+    if manifest is None:
+        raise TeamError("agent must be claude-code or codex", "team_skill_invalid")
+    normalized, host, parts = _split_url(url)
+    if host != "github.com":
+        raise TeamError(f"unsupported source: {host} (plugins can only be imported from github.com)",
+                        "team_skill_import_unsupported")
+    if len(parts) < 2:
+        raise TeamError("expected github.com/<owner>/<repo>[/tree/<ref>/<path>]", "team_skill_import_invalid")
+    owner, repo = parts[0], parts[1].removesuffix(".git")
+    f = _Fetcher()
+    ref, plugin_dir = (parts[3], "/".join(parts[4:]).strip("/")) if len(parts) >= 4 and parts[2] in ("tree", "blob") \
+        else (_gh_default_branch(f, owner, repo), "")
+    tree = [e for e in _gh_tree(f, owner, repo, ref) if e.get("type") == "blob"]
+    roots = sorted(str(e["path"])[: -len(manifest)].rstrip("/") for e in tree
+                   if str(e.get("path")) == manifest or str(e.get("path")).endswith(f"/{manifest}"))
+    if plugin_dir not in roots:
+        under = [r for r in roots if not plugin_dir or r.startswith(f"{plugin_dir}/")]
+        if len(under) != 1:
+            where = f"{owner}/{repo}" + (f"/{plugin_dir}" if plugin_dir else "")
+            raise TeamError(f"{where} has {len(under)} plugins with {manifest}; paste the URL of one plugin folder",
+                            "team_skill_import_invalid")
+        plugin_dir = under[0]
+    prefix = f"{plugin_dir}/" if plugin_dir else ""
+    entries = [e for e in tree if str(e["path"]).startswith(prefix)]
+    if len(entries) > MAX_PLUGIN_FILES:
+        raise TeamError(f"a plugin can have at most {MAX_PLUGIN_FILES} files", "team_skill_too_large", status=413)
+    if sum(int(e.get("size") or 0) for e in entries) > MAX_ARCHIVE_BYTES:
+        raise TeamError(f"plugin exceeds {MAX_ARCHIVE_BYTES} bytes", "team_skill_too_large", status=413)
+    raw = (f"https://raw.githubusercontent.com/{urllib.parse.quote(owner)}/{urllib.parse.quote(repo)}/"
+           f"{urllib.parse.quote(ref)}/")
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(8) as pool:
+        bodies = list(pool.map(lambda e: f.get(raw + urllib.parse.quote(str(e["path"])), limit=MAX_ARCHIVE_BYTES),
+                               entries))
+    buf = io.BytesIO()
+    name = ""
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for entry, body in zip(entries, bodies):
+            rel = clean_path(str(entry["path"])[len(prefix):])
+            if rel is None:
+                continue
+            zf.writestr(rel, body)
+            if rel == manifest:
+                try:
+                    name = str(json.loads(body).get("name") or "").strip()
+                except (ValueError, AttributeError):
+                    name = ""
+        zf.writestr(ORIGIN_FILE, json.dumps({"type": "github", "source_url": normalized, "owner": owner, "repo": repo,
+                                             "ref": ref, "path": plugin_dir}, ensure_ascii=False))
+    return name or posixpath.basename(plugin_dir) or repo, buf.getvalue()
+
+
+def fetch_url(url: str) -> Bundle:
+    normalized, host, parts = _split_url(url)
+    raw = str(url or "").strip()
     f = _Fetcher()
     if host == "github.com":
         return _from_github(f, normalized, parts)
@@ -849,6 +934,25 @@ def import_bundle(session: Session, *, space_id: str, user_id: str, bundle: Bund
     raise _taken(existing, user_id)
 
 
+def set_label(session: Session, row: tm.TeamSkill, label_id: str, attach: bool, *, actor_type: str,
+              actor_id: str) -> list[dict[str, Any]]:
+    """挂上 / 摘下一个 Skill 标签（``resource_type='skill'``），返回现有标签。摘下没挂的标签不报错。"""
+    link = session.get(tm.TeamSkillLabel, (row.id, label_id))
+    if attach:
+        label = session.get(tm.TeamLabel, label_id)
+        if label is None or label.space_id != row.space_id or label.resource_type != "skill":
+            raise TeamNotFound("skill label not found", "team_label_not_found")
+    if attach == (link is None):
+        if attach:
+            session.add(tm.TeamSkillLabel(skill_id=row.id, label_id=label_id))
+        else:
+            session.delete(link)
+        row.updated_at = iso()
+        session.flush()
+        _publish(session, "skill:updated", row, actor_type, actor_id)
+    return _labels(session, [row.id]).get(row.id, [])
+
+
 def delete_skill(session: Session, row: tm.TeamSkill, *, actor_type: str, actor_id: str) -> None:
     """永久删除，同时从所有数字员工上卸载。"""
     from awb_cp.team.employees import _publish as publish_employee
@@ -1003,11 +1107,24 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                                     status=413)
                 filename = blob.filename
         # 读包、外网请求都在事务外
-        bundle = parse_archive(blob_path(ctx, blob_id).read_bytes(), filename) if blob_id else fetch_url(url)
+        bundle = parse_archive(read_blob(ctx, blob_id), filename) if blob_id else fetch_url(url)
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             return ok(import_bundle(session, space_id=space_id, user_id=user["id"], bundle=bundle,
                                     on_conflict=on_conflict))
+
+    @router.post("/v1/skills/fetch-url")
+    def fetch_package(body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
+        """Solo 个人 HOME 的「从 URL 导入」：控制面下载、打成 zip 交回桌面，桌面再交给节点安装。不落库。"""
+        kind = str(body.get("kind") or "skill")
+        if kind == "plugin":
+            name, data = fetch_plugin_url(str(body.get("url") or ""), str(body.get("agent") or ""))
+        elif kind == "skill":
+            bundle = fetch_url(str(body.get("url") or ""))
+            name, data = bundle.name, bundle_zip(bundle)
+        else:
+            raise TeamError("kind must be skill or plugin", "team_skill_invalid")
+        return ok({"name": name, "archive_base64": base64.b64encode(data).decode("ascii")})
 
     @router.get("/v1/employees/{employee_id}/local-skills")
     def local_skills(employee_id: str, user: dict = Depends(current_user)):
@@ -1121,27 +1238,14 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                            user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, skill_id, user["id"])
-            label = session.get(tm.TeamLabel, str(body.get("label_id") or ""))
-            if label is None or label.space_id != row.space_id or label.resource_type != "skill":
-                raise TeamNotFound("skill label not found", "team_label_not_found")
-            if session.get(tm.TeamSkillLabel, (row.id, label.id)) is None:
-                session.add(tm.TeamSkillLabel(skill_id=row.id, label_id=label.id))
-                row.updated_at = iso()
-                session.flush()
-                _publish(session, "skill:updated", row, ACTOR_MEMBER, user["id"])
-            return ok(_labels(session, [row.id]).get(row.id, []))
+            return ok(set_label(session, row, str(body.get("label_id") or ""), True, actor_type=ACTOR_MEMBER,
+                                actor_id=user["id"]))
 
     @router.delete("/v1/skills/{skill_id}/labels/{label_id}")
     def detach_skill_label(skill_id: str, label_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             row = _managed(session, skill_id, user["id"])
-            link = session.get(tm.TeamSkillLabel, (row.id, label_id))
-            if link is not None:
-                session.delete(link)
-                row.updated_at = iso()
-                session.flush()
-                _publish(session, "skill:updated", row, ACTOR_MEMBER, user["id"])
-            return ok(_labels(session, [row.id]).get(row.id, []))
+            return ok(set_label(session, row, label_id, False, actor_type=ACTOR_MEMBER, actor_id=user["id"]))
 
     # ------------------------------------------------------------------ 文件
 
@@ -1352,6 +1456,65 @@ def _register_tools(ctx: TeamContext) -> None:
                                      actor_id=ident.employee_id, expected_version=args["expected_version"],
                                      run_id=ident.run_id))
         return {**view, "version": row.version}
+
+    @tool("skill_files_delete", "skill", "Delete one supporting file; saved as a new skill version (multica skill "
+          "files delete). Creator or team-space owner/admin only.",
+          {"skill_id": skill_ref, "expected_version": expected_prop,
+           "file_id": _p("string", "File id (from skill_files_list)")}, ("skill_id", "expected_version", "file_id"))
+    def skill_files_delete(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        row = manageable(session, ident, args["skill_id"])
+        delete_file(session, row, args["file_id"], actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id,
+                    expected_version=args["expected_version"])
+        return {"deleted": args["file_id"], "version": row.version}
+
+    @tool("skill_delete", "skill", "Delete a skill for good and unmount it from every digital employee (multica skill "
+          "delete). Creator or team-space owner/admin only.", {"skill_id": skill_ref}, ("skill_id",))
+    def skill_delete(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        row = manageable(session, ident, args["skill_id"])
+        skill_id = row.id
+        delete_skill(session, row, actor_type=ACTOR_EMPLOYEE, actor_id=ident.employee_id)
+        return {"deleted": skill_id}
+
+    @tool("skill_import", "skill", "Import a skill from a URL — github.com (a repo or a folder with SKILL.md), "
+          "skills.sh or clawhub.ai (multica skill import --url). The employee's owner becomes its creator. on_conflict "
+          "decides what happens when a skill with that name exists: fail (default), overwrite (only if your owner "
+          "created it), rename, skip.",
+          {"url": _p("string", "Skill URL"), "on_conflict": _p("string", "Same-name strategy", enum=list(ON_CONFLICT))},
+          ("url",))
+    def skill_import(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        user_id = owner(session, ident)
+        on_conflict = _on_conflict(args.get("on_conflict"))
+        session.commit()  # 外网下载最长几十秒，不占着事务（同 HTTP 导入）
+        bundle = fetch_url(args["url"])
+        return import_bundle(session, space_id=ident.space_id, user_id=user_id, bundle=bundle,
+                             on_conflict=on_conflict)
+
+    def skill_label(session: Session, ident: RunIdentity, ref: Any) -> tm.TeamLabel:
+        return _by_id_or_name(session, tm.TeamLabel, ident, ref, "label", tm.TeamLabel.name, None,
+                              tm.TeamLabel.resource_type == "skill")
+
+    label_ref = _p("string", "Skill label id or name (a label whose resource type is skill)")
+
+    @tool("skill_label_list", "skill", "Labels on a skill (multica skill label list).", {"skill_id": skill_ref},
+          ("skill_id",))
+    def skill_label_list(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+        row = skill_of(session, ident, args["skill_id"])
+        return {"labels": _labels(session, [row.id]).get(row.id, [])}
+
+    def relabel(attach: bool) -> Callable[..., Any]:
+        def handler(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:
+            row = manageable(session, ident, args["skill_id"])
+            label = skill_label(session, ident, args["label_id"])
+            return {"labels": set_label(session, row, label.id, attach, actor_type=ACTOR_EMPLOYEE,
+                                        actor_id=ident.employee_id)}
+
+        return handler
+
+    tool("skill_label_add", "skill", "Attach a skill label to a skill (multica skill label add). Creator or team-space "
+         "owner/admin only.", {"skill_id": skill_ref, "label_id": label_ref}, ("skill_id", "label_id"))(relabel(True))
+    tool("skill_label_remove", "skill", "Remove a label from a skill (multica skill label remove). Creator or "
+         "team-space owner/admin only.", {"skill_id": skill_ref, "label_id": label_ref},
+         ("skill_id", "label_id"))(relabel(False))
 
     def mount_tool(replace: bool) -> Callable[..., Any]:
         def handler(session: Session, _ctx: TeamContext, ident: RunIdentity, args: dict[str, Any]) -> Any:

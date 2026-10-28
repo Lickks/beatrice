@@ -1,9 +1,12 @@
 /**
- * 左上角的模式切换器：Solo（个人）+ 我加入的团队空间 + 「新建团队空间」。
+ * 侧栏抬头的模式切换器：Solo（显示成登录账号的名字和头像）+ 我加入的团队空间 + 「新建团队空间」。
  * 切模式和切团队是同一个动作。它显示哪个模式，就把哪个模式记为「上次所在」。
+ * 展开的侧栏里它独占标题栏下面一整行；侧栏收起时缩成头像放在标题栏。
  *
  * 按钮上的数字是「别处」团队空间的未读总数（Solo 里是全部团队空间，Team 里不算当前空间——它的数在收件箱那行），
- * 悬停逐个空间列出。点有未读的空间直接进它的收件箱，没有未读才回上次所在的页面。
+ * 悬停逐个空间列出。菜单里当前空间只打对勾、不重复挂它的未读数。
+ * 点有未读的空间直接进它的收件箱，没有未读才回上次所在的页面。
+ * 还没走过 Team 首次引导、又没有团队空间的人点「新建团队空间」进首次引导（onboarding/TeamOnboarding），其余人直接弹建空间的窗口。
  */
 import { Check, ChevronDown, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -23,9 +26,11 @@ import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 
 import { modeSpaceId, resolveModePath, saveMode, saveRoute, teamMode, type AppMode } from './modeStore';
+import { needsOnboarding, ONBOARDING_PATH } from './onboarding/OnboardingStrip';
 import { teamPath } from './nav';
-import { SoloAvatar, SpaceAvatar, UnreadBadge } from './NavBits';
+import { SpaceAvatar, UnreadBadge, UserAvatar } from './NavBits';
 import { CreateSpaceDialog } from './pages/CreateSpaceDialog';
+import { loadTeamMe } from './useTeamMe';
 import { useTeamSpaces, type TeamSpacesState } from './useTeamSpaces';
 
 /** Team 里换到另一个团队空间时停在同类页面（任务页切过去还是任务页）；详情页回到对应列表。 */
@@ -41,20 +46,22 @@ export function ModeSwitcher({
 }: {
   current: AppMode;
   state: TeamSpacesState;
-  /** 侧栏收起时放在顶栏：只显示头像（28px 见方），名字挪进悬停提示 */
+  /** 侧栏收起时放在标题栏：只显示头像（28px 见方），名字挪进悬停提示 */
   compact?: boolean;
 }) {
   const { t } = useTranslation('team');
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
-  const { dataOwnerId } = useAuth();
+  const { dataOwnerId, user } = useAuth();
   const [createOpen, setCreateOpen] = useState(false);
 
   useEffect(() => saveMode(dataOwnerId, current), [dataOwnerId, current]);
 
   const currentSpaceId = modeSpaceId(current);
   const currentSpace = state.spaces.find((s) => s.id === currentSpaceId);
-  const currentName = currentSpaceId ? (currentSpace?.name ?? t('switcher.team')) : t('switcher.solo');
+  const soloName = t('switcher.solo');
+  const soloAvatar = <UserAvatar name={user?.name} avatar={user?.avatar} />;
+  const currentName = currentSpaceId ? (currentSpace?.name ?? t('switcher.team')) : soloName;
   const elsewhere = state.spaces.filter((s) => s.id !== currentSpaceId && (state.unread[s.id] ?? 0) > 0);
   const otherUnread = elsewhere.reduce((sum, s) => sum + state.unread[s.id], 0);
   const unreadLines = elsewhere.map((s) => t('switcher.unreadInSpace', { name: s.name, count: state.unread[s.id] }));
@@ -83,15 +90,17 @@ export function ModeSwitcher({
               type="button"
               aria-label={t('switcher.label')}
               className={cn(
-                'relative flex h-7 min-w-0 items-center rounded-md text-sm text-[var(--sidebar-nav-text)]',
-                'transition-colors hover:bg-titlebar-button-hover data-[state=open]:bg-titlebar-button-hover focus-visible:outline-none',
-                compact ? 'w-7 shrink-0 justify-center' : 'max-w-full gap-1.5 px-2',
+                'relative flex min-w-0 items-center rounded-md text-sm text-[var(--sidebar-nav-text)]',
+                'transition-colors focus-visible:outline-none',
+                compact
+                  ? 'h-7 w-7 shrink-0 justify-center hover:bg-titlebar-button-hover data-[state=open]:bg-titlebar-button-hover'
+                  : 'h-9 w-full gap-2 px-2 hover:bg-sidebar-item-hover data-[state=open]:bg-sidebar-item-hover',
               )}
             >
               {currentSpaceId ? (
                 <SpaceAvatar space={currentSpace ?? { id: currentSpaceId, name: '?', icon: null }} />
               ) : (
-                <SoloAvatar />
+                soloAvatar
               )}
               {compact ? (
                 otherUnread > 0 && (
@@ -101,7 +110,7 @@ export function ModeSwitcher({
                 )
               ) : (
                 <>
-                  <span className="truncate font-medium">{currentName}</span>
+                  <span className="min-w-0 flex-1 truncate text-left font-medium">{currentName}</span>
                   <UnreadBadge count={otherUnread} max={9} />
                   <ChevronDown size={13} className="shrink-0 text-muted-foreground" />
                 </>
@@ -111,8 +120,8 @@ export function ModeSwitcher({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-56">
           <DropdownMenuItem onSelect={() => go('solo')}>
-            <SoloAvatar />
-            <span className="ml-2 flex-1 truncate">{t('switcher.solo')}</span>
+            {soloAvatar}
+            <span className="ml-2 flex-1 truncate">{soloName}</span>
             {current === 'solo' && <Check size={14} className="ml-2 shrink-0" />}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
@@ -130,11 +139,23 @@ export function ModeSwitcher({
             >
               <SpaceAvatar space={space} />
               <span className="ml-2 flex-1 truncate">{space.name}</span>
-              <UnreadBadge count={state.unread[space.id] ?? 0} className="ml-2" />
-              {space.id === currentSpaceId && <Check size={14} className="ml-2 shrink-0" />}
+              {space.id === currentSpaceId ? (
+                <Check size={14} className="ml-2 shrink-0" />
+              ) : (
+                <UnreadBadge count={state.unread[space.id] ?? 0} className="ml-2" />
+              )}
             </DropdownMenuItem>
           ))}
-          <DropdownMenuItem onSelect={() => setCreateOpen(true)}>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onSelect={() => {
+              void loadTeamMe(user?.id ?? '', true).then((me) => {
+                if (!needsOnboarding(me, state.spaces.length)) return setCreateOpen(true);
+                saveRoute(dataOwnerId, current, `${pathname}${search}`);
+                navigate(ONBOARDING_PATH);
+              });
+            }}
+          >
             <Plus size={15} strokeWidth={1.8} className="mr-2 shrink-0" />
             {t('switcher.createSpace')}
           </DropdownMenuItem>

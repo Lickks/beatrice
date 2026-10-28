@@ -1,5 +1,5 @@
 // Team · GitLab 集成：D-238 设置·代码的合并后状态与自动关联开关；任务侧栏 Pull requests 区粘贴未镜像的 MR 链接；
-// D-390 连不上 GitLab 时的中文原因与详情、未连接提示。
+// D-390 连不上 GitLab 时的中文原因与详情、未连接提示；D-1060 设置·代码的「MR 侧栏」「Co-authored-by」开关。
 // 团队空间、任务经控制面对外接口准备，团队空间收尾经接口删掉（连同其中的任务）。
 // 不连真实 GitLab：本机起不了 lab 控制面够得着的假 GitLab，MR 行的渲染由 W-74 / W-75 与组件单测覆盖。
 import assert from 'node:assert/strict';
@@ -96,4 +96,42 @@ test(acc.case('D-390', '设置·代码：GitLab 连不上时在实例地址下�
   await press(page.getByText('详情', { exact: true }));
   await seen(raw, '点「详情」看不到服务端原文');
   assert.equal(await page.getByRole('button', { name: '断开' }).count(), 0, '连不上却建出了连接');
+});
+
+test(acc.case('D-1060', '设置·代码：「MR 侧栏」「Co-authored-by」缺省开；关掉 MR 侧栏 → 任务详情不再有「合并请求」区，刷新后开关仍是关的'), async () => {
+  const token = String((await api('POST', '/auth/login', { body: { username: USER, password: PASSWORD } })).node_token);
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { token, body: { name, slug: name } });
+  cleanups.push(() => api('DELETE', `/team/v1/spaces/${space.id}`, { token }));
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, { token, body: { title: 'acc-sidebar' } });
+
+  const openCode = async () => {
+    await go(page, `#/team/${space.id}/settings?tab=code`);
+    await page.getByRole('heading', { name: '代码托管', exact: true }).waitFor();
+  };
+  await openCode();
+  const sidebar = page.getByRole('switch', { name: 'MR 侧栏', exact: true });
+  const coAuthor = page.getByRole('switch', { name: 'Co-authored-by', exact: true });
+  assert.equal(await sidebar.getAttribute('aria-checked'), 'true', 'MR 侧栏缺省不是开的');
+  assert.equal(await coAuthor.getAttribute('aria-checked'), 'true', 'Co-authored-by 缺省不是开的');
+
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  await page.getByRole('region', { name: '合并请求', exact: true }).waitFor();
+
+  await openCode();
+  await press(sidebar);
+  await page.locator('[role="switch"][aria-checked="false"][aria-label="MR 侧栏"]').waitFor();
+  await press(coAuthor);
+  await page.locator('[role="switch"][aria-checked="false"][aria-label="Co-authored-by"]').waitFor();
+  await openCode();
+  assert.equal(await sidebar.getAttribute('aria-checked'), 'false', '刷新后 MR 侧栏不是关的');
+  assert.equal(await coAuthor.getAttribute('aria-checked'), 'false', '刷新后 Co-authored-by 不是关的');
+  const saved = await api('GET', `/team/v1/spaces/${space.id}`, { token });
+  assert.equal(saved.settings.vcs_pr_sidebar, false);
+  assert.equal(saved.settings.vcs_co_author, false);
+
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  await page.getByText('acc-sidebar').first().waitFor();
+  await page.waitForTimeout(1500);
+  assert.equal(await page.getByRole('region', { name: '合并请求', exact: true }).count(), 0, '关了 MR 侧栏，任务详情里还有「合并请求」区');
 });

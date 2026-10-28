@@ -41,7 +41,7 @@ import type { WorkflowData } from './useWorkflowData';
 import { WorkflowMappingDialog } from './WorkflowMappingDialog';
 
 type Column = { id: string; status_key: string } | { id: string; new_name: string; category?: 'unstarted' | 'started' };
-type Handoff = Pick<WorkflowStep, 'handler' | 'instructions' | 'next_status_key' | 'back_status_key'>;
+export type Handoff = Pick<WorkflowStep, 'handler' | 'instructions' | 'next_status_key' | 'back_status_key'>;
 
 const NO_HANDOFF: Handoff = { handler: { type: 'none' }, instructions: '' };
 const NEW_WORKFLOW_MIDDLE = ['in_progress', 'in_review'];
@@ -60,7 +60,7 @@ function hasHandoff(h: Handoff | undefined): h is Handoff {
 }
 
 /** 交给数字员工时才有步骤说明和下一步 / 退回（它们只进数字员工的说明）。 */
-function savedHandoff(h: Handoff): Handoff {
+export function savedHandoff(h: Handoff): Handoff {
   if (h.handler.type === 'employee') return h;
   return { handler: h.handler, instructions: '', next_status_key: undefined, back_status_key: undefined };
 }
@@ -497,18 +497,6 @@ function StepDetail({
   const nameOf = useNameOf(statusOf);
   const key = 'status_key' in column ? column.status_key : null;
   const label = key ? nameOf(key) : 'new_name' in column ? column.new_name : '';
-  const h = handoff ?? NO_HANDOFF;
-  const mode = modeOf(h.handler);
-  const others = targetKeys.filter((k) => k !== key);
-  const nextDefault = key ? nextStatus(targetKeys.map((k) => ({ status_key: k })), key) : '';
-  const choose = (m: Mode) => m !== mode && onPatch({ handler: m === 'none' ? { type: 'none' } : { type: m } });
-  const statusOption = (k: string) => ({ value: k, label: <StatusLabel statusKey={k} statusOf={statusOf} /> });
-
-  const handlerOptions = mode === 'employee'
-    ? data.employees.filter((e) => !e.archived_at).map((e) => ({ value: `employee:${e.id}`, label: e.name }))
-    : [{ value: 'project_lead:', label: t('handler.projectLead') },
-      ...data.members.map((m) => ({ value: `member:${m.user_id}`, label: m.display_name || m.username }))];
-  const handlerValue = h.handler.type === 'project_lead' ? 'project_lead:' : h.handler.id ? `${h.handler.type}:${h.handler.id}` : '';
 
   return (
     <section className="min-w-0 rounded-xl border border-[var(--border-default)]">
@@ -534,77 +522,8 @@ function StepDetail({
           ) : NEVER_HANDS_OFF.includes(key) ? (
             <p className="text-12 text-muted-foreground">{t('editor.noHandoffStep')}</p>
           ) : (
-            <>
-              <div role="radiogroup" aria-label={t('handoff.to')} className="flex flex-col gap-1.5">
-                {(['none', 'employee', 'member'] as Mode[]).map((m) => (
-                  <div key={m} className={cn('rounded-lg border', m === mode ? 'border-[var(--text-secondary)]' : 'border-[var(--border-default)]')}>
-                    <button type="button" role="radio" aria-checked={m === mode} disabled={!canEdit} onClick={() => choose(m)}
-                      className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left disabled:cursor-default">
-                      <span aria-hidden className={cn('mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border',
-                        m === mode ? 'border-[var(--text-primary)]' : 'border-[var(--border-default)]')}>
-                        {m === mode && <span className="size-2 rounded-full bg-[var(--text-primary)]" />}
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block text-13 font-medium">{t(`handoff.mode.${m}`)}</span>
-                        <span className="block text-12 text-muted-foreground">{t(`handoff.modeHint.${m}`)}</span>
-                      </span>
-                    </button>
-                    {m === mode && m !== 'none' && (
-                      <div className="px-3 pb-3 pl-9">
-                        <Picker
-                          ariaLabel={m === 'employee' ? t('handoff.pickEmployee') : t('handoff.pickMember')}
-                          placeholder={m === 'employee' ? t('handoff.pickEmployee') : t('handoff.pickMember')}
-                          value={handlerValue}
-                          disabled={!canEdit}
-                          options={handlerOptions}
-                          onChange={(v) => {
-                            const [type, id] = v.split(':');
-                            onPatch({ handler: id ? { type: type as StepHandler['type'], id } : { type: type as StepHandler['type'] } });
-                          }}
-                        />
-                        {h.handler.type === 'project_lead' && (
-                          <p className="mt-1.5 text-12 text-muted-foreground">{t('handoff.projectLeadHint')}</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-              {mode === 'employee' && (
-                <>
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-12 font-medium">{t('handoff.instructions')}</span>
-                    <Textarea rows={4} maxLength={8000} disabled={!canEdit} value={h.instructions}
-                      placeholder={t('handoff.instructionsPlaceholder')} onChange={(instructions) => onPatch({ instructions })} />
-                    <span className="text-12 text-muted-foreground">{t('handoff.instructionsHint')}</span>
-                  </label>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {(['next', 'back'] as const).map((kind) => {
-                      const field = kind === 'next' ? 'next_status_key' : 'back_status_key';
-                      const unset = kind === 'next' && nextDefault
-                        ? t('handoff.nextDefault', { status: nameOf(nextDefault) })
-                        : t('handoff.notSet');
-                      return (
-                        <div key={kind} className="flex min-w-0 flex-col gap-1.5">
-                          <span className="text-12 font-medium">{t(`handoff.${kind}`)}</span>
-                          <Picker ariaLabel={t(`handoff.${kind}`)} disabled={!canEdit} value={h[field] ?? NOT_SET}
-                            options={[{ value: NOT_SET, label: unset }, ...others.map(statusOption)]}
-                            onChange={(v) => onPatch({ [field]: v === NOT_SET ? undefined : v })} />
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <p className="text-12 text-muted-foreground">
-                    {t('handoff.nextHint')}
-                    {onPreview && (
-                      <button type="button" onClick={onPreview} className="ml-1 underline-offset-2 hover:underline">
-                        {t('handoff.previewBrief')}
-                      </button>
-                    )}
-                  </p>
-                </>
-              )}
-            </>
+            <HandoffFields statusKey={key} handoff={handoff} targetKeys={targetKeys} data={data} canEdit={canEdit}
+              onPatch={onPatch} onPreview={onPreview} />
           )}
         </div>
       </div>
@@ -612,14 +531,136 @@ function StepDetail({
   );
 }
 
+/**
+ * 一列的交接（照 Multica HandoffFields）：不交接 / 交给数字员工（步骤说明、完成后进入、需要修改时退回、预览说明）/
+ * 交给成员（含项目负责人）。编辑器右栏、看板列头、完整流程面板共用；保存归调用方。
+ */
+export function HandoffFields({
+  statusKey: key,
+  handoff,
+  targetKeys,
+  data,
+  canEdit,
+  onPatch,
+  onPreview,
+}: {
+  statusKey: string;
+  handoff: Handoff | undefined;
+  /** 工作流里所有列（完成后进入 / 退回从中选） */
+  targetKeys: string[];
+  data: WorkflowData;
+  canEdit: boolean;
+  onPatch: (patch: Partial<Handoff>) => void;
+  onPreview?: () => void;
+}) {
+  const { t } = useTranslation('teamWorkflows');
+  const { statusOf } = data;
+  const nameOf = useNameOf(statusOf);
+  const h = handoff ?? NO_HANDOFF;
+  const mode = modeOf(h.handler);
+  const others = targetKeys.filter((k) => k !== key);
+  const nextDefault = nextStatus(targetKeys.map((k) => ({ status_key: k })), key);
+  const choose = (m: Mode) => m !== mode && onPatch({ handler: m === 'none' ? { type: 'none' } : { type: m } });
+  const statusOption = (k: string) => ({ value: k, label: <StatusLabel statusKey={k} statusOf={statusOf} /> });
+
+  const handlerOptions = mode === 'employee'
+    ? data.employees.filter((e) => !e.archived_at).map((e) => ({ value: `employee:${e.id}`, label: e.name }))
+    : [{ value: 'project_lead:', label: t('handler.projectLead') },
+      ...data.members.map((m) => ({ value: `member:${m.user_id}`, label: m.display_name || m.username }))];
+  const handlerValue = h.handler.type === 'project_lead' ? 'project_lead:' : h.handler.id ? `${h.handler.type}:${h.handler.id}` : '';
+
+  return (
+    <>
+      <div role="radiogroup" aria-label={t('handoff.to')} className="flex flex-col gap-1.5">
+        {(['none', 'employee', 'member'] as Mode[]).map((m) => (
+          <div key={m} className={cn('rounded-lg border', m === mode ? 'border-[var(--text-secondary)]' : 'border-[var(--border-default)]')}>
+            <button type="button" role="radio" aria-checked={m === mode} disabled={!canEdit} onClick={() => choose(m)}
+              className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left disabled:cursor-default">
+              <RadioDot on={m === mode} />
+              <span className="min-w-0">
+                <span className="block text-13 font-medium">{t(`handoff.mode.${m}`)}</span>
+                <span className="block text-12 text-muted-foreground">{t(`handoff.modeHint.${m}`)}</span>
+              </span>
+            </button>
+            {m === mode && m !== 'none' && (
+              <div className="px-3 pb-3 pl-9">
+                <Picker
+                  ariaLabel={m === 'employee' ? t('handoff.pickEmployee') : t('handoff.pickMember')}
+                  placeholder={m === 'employee' ? t('handoff.pickEmployee') : t('handoff.pickMember')}
+                  value={handlerValue}
+                  disabled={!canEdit}
+                  options={handlerOptions}
+                  onChange={(v) => {
+                    const [type, id] = v.split(':');
+                    onPatch({ handler: id ? { type: type as StepHandler['type'], id } : { type: type as StepHandler['type'] } });
+                  }}
+                />
+                {h.handler.type === 'project_lead' && (
+                  <p className="mt-1.5 text-12 text-muted-foreground">{t('handoff.projectLeadHint')}</p>
+                )}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      {mode === 'employee' && (
+        <>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-12 font-medium">{t('handoff.instructions')}</span>
+            <Textarea rows={4} maxLength={8000} disabled={!canEdit} value={h.instructions}
+              placeholder={t('handoff.instructionsPlaceholder')} onChange={(instructions) => onPatch({ instructions })} />
+            <span className="text-12 text-muted-foreground">{t('handoff.instructionsHint')}</span>
+          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {(['next', 'back'] as const).map((kind) => {
+              const field = kind === 'next' ? 'next_status_key' : 'back_status_key';
+              const unset = kind === 'next' && nextDefault
+                ? t('handoff.nextDefault', { status: nameOf(nextDefault) })
+                : t('handoff.notSet');
+              return (
+                <div key={kind} className="flex min-w-0 flex-col gap-1.5">
+                  <span className="text-12 font-medium">{t(`handoff.${kind}`)}</span>
+                  <Picker ariaLabel={t(`handoff.${kind}`)} disabled={!canEdit} value={h[field] ?? NOT_SET}
+                    options={[{ value: NOT_SET, label: unset }, ...others.map(statusOption)]}
+                    onChange={(v) => onPatch({ [field]: v === NOT_SET ? undefined : v })} />
+                </div>
+              );
+            })}
+          </div>
+          <p className="text-12 text-muted-foreground">
+            {t('handoff.nextHint')}
+            {onPreview && (
+              <button type="button" onClick={onPreview} className="ml-1 underline-offset-2 hover:underline">
+                {t('handoff.previewBrief')}
+              </button>
+            )}
+          </p>
+        </>
+      )}
+    </>
+  );
+}
+
+export function RadioDot({ on }: { on: boolean }) {
+  return (
+    <span aria-hidden className={cn('mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border',
+      on ? 'border-[var(--text-primary)]' : 'border-[var(--border-default)]')}>
+      {on && <span className="size-2 rounded-full bg-[var(--text-primary)]" />}
+    </span>
+  );
+}
+
 /** 某一步处理人收到的说明（服务端按未保存的交接拼出）。 */
-function BriefDialog({
+export function BriefDialog({
   workflowId,
+  projectId,
   step,
   statusOf,
   onClose,
 }: {
   workflowId: string;
+  /** 从项目看板打开时：说明里带上这个项目 */
+  projectId?: string;
   step: WorkflowStep;
   statusOf: WorkflowData['statusOf'];
   onClose: () => void;
@@ -630,13 +671,14 @@ function BriefDialog({
   useEffect(() => {
     let live = true;
     teamApi
-      .post<{ brief: string }>(`/team/v1/workflows/${encodeURIComponent(workflowId)}/brief`, step)
+      .post<{ brief: string }>(`/team/v1/workflows/${encodeURIComponent(workflowId)}/brief`,
+        projectId ? { ...step, project_id: projectId } : step)
       .then((r) => live && setBrief(r.brief))
       .catch((err) => live && setBrief(errorText(t, err)));
     return () => {
       live = false;
     };
-  }, [workflowId, step, t]);
+  }, [workflowId, projectId, step, t]);
   return (
     <Modal open onOpenChange={(open) => !open && onClose()} width={640}
       title={t('handoff.previewTitle', { status: nameOf(step.status_key) })}

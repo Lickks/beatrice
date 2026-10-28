@@ -21,6 +21,9 @@
     "skills": "Skills",
     "usage": "Usage",
     "settings": "Settings",
+    "unpin": "고정 해제",
+    "showMorePins": "{{count}}개 더 보기…",
+    "showFewerPins": "간략히 보기",
     "groups": {
       "work": "Work",
       "aiTeam": "AI team",
@@ -36,13 +39,29 @@
     "workflows": "Statuses & workflows",
     "quick-actions": "Quick actions",
     "wakeups": "Wakeups",
+    "profile": "Profile",
     "notifications": "Notifications",
     "code": "Code",
+    "mcp": "MCP servers",
     "groups": {
       "workspace": "Team space",
       "issues": "Issues & workflows",
       "personal": "Personal",
       "connections": "Connections"
+    },
+    "resizeAside": "드래그해 사이드 패널 너비 조절, 더블클릭으로 초기화",
+    "comments": "Comments",
+    "preferences": "환경설정",
+    "search": "설정 검색",
+    "searchClear": "검색 지우기",
+    "searchEmpty": "일치하는 설정이 없습니다",
+    "searchResults": "결과 {{count}}개",
+    "adminOnly": "소유자와 관리자만 변경할 수 있습니다",
+    "readOnly": {
+      "title": "보기 전용",
+      "description": "소유자와 관리자만 이 설정을 변경할 수 있습니다.",
+      "contact": "소유자와 관리자만 이 설정을 변경할 수 있습니다. 변경이 필요하면 {{names}}에게 문의하세요.",
+      "separator": ", "
     }
   },
   "search": {
@@ -53,6 +72,7 @@
     "groups": {
       "pages": "Pages",
       "commands": "Commands",
+      "members": "멤버",
       "spaces": "Team spaces",
       "projects": "Projects",
       "issues": "Issues",
@@ -69,5 +89,30 @@
       "currentTheme": "Current theme"
     },
     "copied": "Copied {{identifier}}"
+  },
+  "list": {
+    "filter": "필터",
+    "filterCount_other": "필터 {{count}}개",
+    "clearFilters": "필터 지우기",
+    "display": "표시",
+    "sortBy": "정렬",
+    "direction": "정렬 방향",
+    "asc": "오름차순",
+    "desc": "내림차순",
+    "columns": "열",
+    "selected_other": "{{count}}개 선택됨",
+    "clearSelection": "선택 해제",
+    "selectAll": "모두 선택",
+    "select": "{{name}} 선택",
+    "resultCount": "{{shown}} / {{total}}",
+    "resultTitle": "현재 결과 / 전체",
+    "view": "보기",
+    "viewTable": "표",
+    "viewCards": "카드"
+  },
+  "state": {
+    "loading": "불러오는 중",
+    "loadFailed": "불러오지 못했습니다",
+    "retry": "다시 시도"
   }
 }

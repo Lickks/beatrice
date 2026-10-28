@@ -31,7 +31,7 @@ export function isAwbRemoteSkillTarget(): boolean {
 export function requireAwbRemoteSkillTarget(): void {
   if (isAwbRemoteSkillTarget()) return;
   if (isAwbProductModeEnabled()) {
-    throw new Error('需要先连接 AWB 才能安装技能（已取消本机安装）');
+    throw new Error('需要先连接 AWB 才能安装 Skill（已取消本机安装）');
   }
 }
 
@@ -77,6 +77,7 @@ export function mapAwbSkillsToSkillhub(remote: Awaited<ReturnType<typeof awbList
       ...(kind === 'skill' && scope === 'global' && typeof item.enabled === 'boolean'
         ? { cindyEnabled: item.enabled }
         : {}),
+      ...(kind === 'skill' && item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
     } satisfies Skill;
   });
 }

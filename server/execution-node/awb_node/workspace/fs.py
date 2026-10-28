@@ -1190,6 +1190,16 @@ def _scan_command_files(commands_dir: Path, scope: str) -> list[dict[str, Any]]:
     return out
 
 
+#: 桌面「从 URL 导入」装的技能 / 插件根上记来源的文件（控制面打包时写入）；列表带回 ``source_url`` 供「从来源更新」
+ORIGIN_FILE = ".beatrice-origin.json"
+
+
+def _origin_fields(root: Path) -> dict[str, Any]:
+    data = _load_json_object(root / ORIGIN_FILE)
+    url = data.get("source_url") if data else None
+    return {"source_url": url} if isinstance(url, str) and url.startswith("https://") else {}
+
+
 def _scan_skill_dirs(skills_dir: Path, scope: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     if not skills_dir.is_dir():
@@ -1224,6 +1234,7 @@ def _scan_skill_dirs(skills_dir: Path, scope: str) -> list[dict[str, Any]]:
                 "scope": scope,
                 "path": str(skill_file.as_posix()),
                 "kind": "skill",
+                **_origin_fields(sub),
             }
         )
     return out
@@ -2521,6 +2532,7 @@ def list_claude_plugins(
                 "marketplace": None,
                 "version": str(fields.get("version") or "").strip() or None,
                 "enabled": _plugin_enabled(settings, plugin_name=name),
+                **_origin_fields(sub),
             }
 
     for entry in _iter_installed_ledger(root):
@@ -3178,6 +3190,7 @@ def list_codex_plugins(
                         "marketplace": marketplace,
                         "version": version_name,
                         "enabled": enabled,
+                        **_origin_fields(version_dir),
                     }
                 )
     plugins.sort(key=lambda x: str(x["name"]).lower())
@@ -4105,14 +4118,18 @@ def fs_delete(
     if not target.exists():
         raise FsError("path not found", "fs_not_found")
     _reject_special_file(target, op="delete")
-    if target.is_dir():
-        # only empty dirs in MVP
-        try:
-            target.rmdir()
-        except OSError as e:
-            raise FsError("directory not empty", "fs_not_empty") from e
-    else:
-        target.unlink()
+    # resolve_under 已解析符号链接；删链接本身只删链接，不能把指向的目录整棵删掉。
+    clean = PurePosixPath(rel.replace("\\", "/").strip().strip("/"))
+    entry = resolve_under(root, str(clean.parent), personal_root=personal_root) / clean.name
+    try:
+        if entry.is_symlink():
+            entry.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+    except OSError as e:
+        raise FsError("failed to delete path", "fs_delete_failed") from e
     return {"path": rel, "deleted": True}
 
 

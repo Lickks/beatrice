@@ -3,6 +3,7 @@
  * 未读数徽标、空间头像。
  */
 import { User } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
 import { cn } from '@/lib/utils';
 
@@ -44,7 +45,7 @@ export function UnreadBadge({
   );
 }
 
-/** 空间头像底色：都压得够深，白字看得清。 */
+/** 空间设置页大头像的底色：都压得够深，白字看得清。 */
 const SPACE_COLORS = ['#c2410c', '#b45309', '#15803d', '#0f766e', '#1d4ed8', '#6d28d9', '#be185d', '#475569'];
 
 /** 按空间 id 稳定取色，同名首字母的空间也分得开。 */
@@ -54,23 +55,28 @@ export function spaceColor(id: string): string {
   return SPACE_COLORS[Math.abs(h) % SPACE_COLORS.length];
 }
 
+/** 切换器里的头像：圆形、中性底色加细描边，和账号栏头像同一套颜色；空间有自定义图标就显示图标，否则显示首字。 */
+const AVATAR_CLASS =
+  'flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[var(--sidebar-user-card-border)] bg-[var(--sidebar-user-card-bg)] text-11 font-semibold text-[var(--sidebar-user-card-text)]';
+
 export function SpaceAvatar({ space }: { space: Pick<TeamSpace, 'id' | 'name' | 'icon'> }) {
   return (
-    <span
-      aria-hidden
-      className="flex size-5 shrink-0 items-center justify-center rounded-md text-11 font-semibold text-white"
-      style={{ backgroundColor: spaceColor(space.id) }}
-    >
+    <span aria-hidden className={AVATAR_CLASS}>
       {space.icon || space.name.slice(0, 1).toUpperCase()}
     </span>
   );
 }
 
-/** 「个人」占同一个头像位：中性底色的人形图标，和空间头像一样大。 */
-export function SoloAvatar() {
+/** 「个人」那一项用登录账号的头像：有头像图用图，没有用名字首字，没登录用人形图标。 */
+export function UserAvatar({ name, avatar }: { name?: string; avatar?: string | null }) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [avatar]);
+  if (avatar && !broken) {
+    return <img aria-hidden alt="" src={avatar} className="size-5 shrink-0 rounded-full object-cover" onError={() => setBroken(true)} />;
+  }
   return (
-    <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-md bg-[var(--surface-chip)] text-[var(--sidebar-nav-text)]">
-      <User size={13} strokeWidth={2} />
+    <span aria-hidden className={AVATAR_CLASS}>
+      {name ? name.slice(0, 1).toUpperCase() : <User size={12} strokeWidth={2} />}
     </span>
   );
 }

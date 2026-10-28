@@ -141,6 +141,8 @@ def get_squad(session: Session, squad_id: str, space_id: str | None = None) -> t
 
 def _load_for_user(session: Session, squad_id: str, user_id: str) -> tm.TeamSquad:
     squad = get_squad(session, squad_id)
+    if squad.deleted_at:
+        raise TeamNotFound("squad not found", "team_squad_not_found")
     require_member(session, squad.space_id, user_id)
     return squad
 
@@ -167,7 +169,7 @@ def _touch(session: Session, squad: tm.TeamSquad, user_id: str, event: str = "sq
 
 
 def list_squads(session: Session, space_id: str, include_archived: bool = False) -> list[dict[str, Any]]:
-    query = select(tm.TeamSquad).where(tm.TeamSquad.space_id == space_id)
+    query = select(tm.TeamSquad).where(tm.TeamSquad.space_id == space_id, tm.TeamSquad.deleted_at.is_(None))
     if not include_archived:
         query = query.where(tm.TeamSquad.archived_at.is_(None))
     rows = session.scalars(query.order_by(tm.TeamSquad.created_at))
@@ -210,6 +212,17 @@ def update_squad(session: Session, squad: tm.TeamSquad, user_id: str, body: dict
                                            role=LEADER_ROLE, created_at=iso()))
         squad.leader_id = leader.user_id
     return _touch(session, squad, user_id)
+
+
+def delete_squad(session: Session, ctx: TeamContext, squad: tm.TeamSquad, user_id: str) -> dict[str, Any]:
+    """删除：没归档的先照归档交接，再打删除标记，从「已归档」里也去掉。成员和历史记录留着。"""
+    if not squad.archived_at:
+        archive_squad(session, ctx, squad, user_id)
+    elif not can_manage_squad(session, squad, user_id):
+        raise TeamForbidden("only the squad's creator or a team-space owner / admin can manage it",
+                            "team_squad_manage_forbidden")
+    squad.deleted_at = iso()
+    return _touch(session, squad, user_id, "squad:deleted")
 
 
 def archive_squad(session: Session, ctx: TeamContext, squad: tm.TeamSquad, user_id: str) -> dict[str, Any]:
@@ -812,9 +825,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             return ok(update_squad(session, _load_for_user(session, squad_id, user["id"]), user["id"], body))
 
     @router.delete("/v1/squads/{squad_id}")
-    def archive_route(squad_id: str, user: dict = Depends(current_user)) -> Any:
+    def archive_route(squad_id: str, permanent: bool = Query(default=False),
+                      user: dict = Depends(current_user)) -> Any:
+        """照 Multica 默认是归档；``?permanent=true`` 是真删除（Beatrice 加的，见 ADR-0025）。"""
         with ctx.session() as session:
-            return ok(archive_squad(session, ctx, _load_for_user(session, squad_id, user["id"]), user["id"]))
+            squad = _load_for_user(session, squad_id, user["id"])
+            return ok((delete_squad if permanent else archive_squad)(session, ctx, squad, user["id"]))
 
     @router.get("/v1/squads/{squad_id}/members")
     def members_route(squad_id: str, user: dict = Depends(current_user)) -> Any:

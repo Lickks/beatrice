@@ -14,7 +14,11 @@ log = logging.getLogger("awb.node-agent")
 
 
 class NodeAgentError(RuntimeError):
-    pass
+    """``status`` / ``code`` / ``detail`` 在控制面回了 HTTP 错误时才有，调用方据此转述原因。"""
+
+    status: int | None = None
+    code: str = ""
+    detail: str = ""
 
 
 def post_json(url: str, payload: dict[str, Any], credential: str, *, timeout: float = 10.0) -> dict[str, Any]:
@@ -32,7 +36,15 @@ def post_json(url: str, payload: dict[str, Any], credential: str, *, timeout: fl
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read()
     except urllib.error.HTTPError as e:
-        raise NodeAgentError(f"control plane returned HTTP {e.code}") from e
+        error = NodeAgentError(f"control plane returned HTTP {e.code}")
+        error.status = e.code
+        try:
+            detail = json.loads(e.read())
+            error.code = str(detail.get("code") or "")
+            error.detail = str(detail.get("error") or "")
+        except (ValueError, AttributeError, OSError):
+            pass
+        raise error from e
     except urllib.error.URLError as e:
         raise NodeAgentError(f"control plane unavailable: {e.reason}") from e
     if not raw:

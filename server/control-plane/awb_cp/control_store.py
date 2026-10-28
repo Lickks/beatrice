@@ -37,6 +37,9 @@ MIGRATION_UNFROZEN_PHASES = ("preflight", "provision", "precopy")
 #: rowcount，要么另开一个 Session 重新读，没有任何在途 ORM 实例需要保持一致。
 _NO_SYNC = {"synchronize_session": False}
 
+#: 已从 team_* ORM 删掉、启动时从旧库上删掉的列（表名, 列名, 一并删掉的改动记录字段）
+_RETIRED_TEAM_COLUMNS = (("team_employees", "custom_args_json", "custom_args"),)
+
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -295,6 +298,8 @@ class ControlStore:
             needs_drop_control_sessions = True
         # v14：users.kind（human / ai，数字员工）。按实际列判断，可重入。
         needs_user_kind_column = "kind" not in user_columns
+        # 同版本追加：users.avatar（本人改的头像 data URL），存量行为 NULL
+        needs_user_avatar_column = "avatar" not in user_columns
 
         if needs_override_import:
             self._import_legacy_model_overrides()
@@ -317,6 +322,12 @@ class ControlStore:
             with self._session() as session:
                 session.execute(
                     text(f"ALTER TABLE users ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT 'human'{after}")
+                )
+        if needs_user_avatar_column:
+            mysql = self.engine.dialect.name == "mysql"
+            with self._session() as session:
+                session.execute(
+                    text("ALTER TABLE users ADD COLUMN avatar " + ("MEDIUMTEXT NULL AFTER kind" if mysql else "TEXT NULL"))
                 )
         with self._session() as session:
             upsert(
@@ -348,6 +359,12 @@ class ControlStore:
                         # JSON 列在 MySQL 上不能带默认值：先按可空加，存量行由应用层的默认值兜底读
                         ddl = ddl.replace(" NOT NULL", "")
                     session.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {ddl}"))
+            # 已从 ORM 删掉的列：留着的 NOT NULL JSON 列会让 MySQL 插入失败
+            for table_name, column_name, revision_field in _RETIRED_TEAM_COLUMNS:
+                if table_name in tables and column_name in {c["name"] for c in inspector.get_columns(table_name)}:
+                    session.execute(text(f"ALTER TABLE {table_name} DROP COLUMN {column_name}"))
+                    session.execute(text("DELETE FROM team_employee_revisions WHERE field = :f"),
+                                    {"f": revision_field})
 
     def _upgrade_migration_progress(self, columns: set[str]) -> None:
         """v12→v13：迁移作业表换成按轮进度。只按实际列判断，可重入。

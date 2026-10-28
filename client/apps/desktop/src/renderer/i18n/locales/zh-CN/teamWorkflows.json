@@ -118,7 +118,20 @@
     "nextHint": "写进处理人收到的说明里，告诉它下一步该把状态改成什么。系统不会在运行结束后自动推进状态。",
     "previewBrief": "预览数字员工收到的说明",
     "previewTitle": "「{{status}}」这一步的说明",
-    "previewDescription": "任务进入这一步时，处理人的运行会收到这段说明。预览不需要先保存。"
+    "previewDescription": "任务进入这一步时，处理人的运行会收到这段说明。预览不需要先保存。",
+    "add": "交给…",
+    "title": "任务进入「{{status}}」时",
+    "saved": "交接已保存",
+    "readOnly": "交接属于工作流，由团队空间管理员修改。",
+    "scopeLine": "属于「{{workflow}}」工作流",
+    "scopeLineShared": "属于「{{workflow}}」，也用于 {{projects}}",
+    "scopeMore": "{{names}} 等 {{count}} 个项目",
+    "scopeQuestion": "这次修改用在哪？",
+    "scopeAll": "用于「{{workflow}}」的 {{count}} 个项目",
+    "scopeAllHint": "{{projects}} 都按新的交接执行",
+    "scopeProject": "只用于{{project}}",
+    "scopeProjectHint": "复制一份「{{copy}}」给{{project}}用，其他项目不变",
+    "savedCopy": "已保存到「{{workflow}}」，只有{{project}}使用"
   },
   "mapping": {
     "issues_other": "{{count}} 个任务",
@@ -213,5 +226,22 @@
         "waiting": "等待反馈"
       }
     }
+  },
+  "createHandoffHint": "创建后交给 {{name}}",
+  "handsOffTo": "交给 {{name}}",
+  "menu": {
+    "viewFlow": "查看完整流程",
+    "switch": "切换工作流"
+  },
+  "flow": {
+    "title": "「{{workflow}}」工作流",
+    "scopeOwn": "只有这个项目使用这个工作流。",
+    "scopeShared_other": "{{count}} 个项目使用这个工作流，它的交接对这些项目都生效。",
+    "noHandoffHere": "不交接"
+  },
+  "detail": {
+    "followsProject": "（跟随项目）",
+    "cardTitle": "「{{workflow}}」· 跟随项目「{{project}}」",
+    "cardHint": "这些列和交接由项目的工作流决定。"
   }
 }

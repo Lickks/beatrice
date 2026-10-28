@@ -2,6 +2,8 @@
  * 收件箱的数据形状与纯函数（照 Multica core/inbox）：同一任务的多条通知合并成一行、筛选。
  */
 
+import type { GoalStatus } from '../goals/model';
+
 export interface InboxItem {
   id: string;
   space_id: string;
@@ -23,6 +25,10 @@ export interface InboxItem {
   issue_status: string | null;
   issue_status_category: string | null;
   issue_priority: string | null;
+  /** 目标通知（没有任务）：通知指向的目标；目标已删时为 null */
+  goal_id?: string | null;
+  goal_title?: string | null;
+  goal_status?: GoalStatus | null;
   /** 合并时算出：这组里最近一次运行的结果是失败（见 groupByIssue） */
   failed?: boolean;
   /** 失败时的原始报错（运行失败后数字员工发的那条系统评论），用来归纳成一句人话 */
@@ -69,25 +75,41 @@ export function groupByIssue(items: InboxItem[]): InboxItem[] {
 
 export interface InboxFilters {
   unreadOnly: boolean;
+  /** 只看没有数字员工在跑（运行中或排队中）的任务的通知；已归档视图不看这一项 */
+  idleOnly: boolean;
   statuses: string[];
   priorities: string[];
   /** `actor_type:actor_id` */
   actors: string[];
 }
 
-export const EMPTY_FILTERS: InboxFilters = { unreadOnly: false, statuses: [], priorities: [], actors: [] };
+export const EMPTY_FILTERS: InboxFilters = { unreadOnly: false, idleOnly: false, statuses: [], priorities: [], actors: [] };
 
 export const actorKey = (item: InboxItem): string | null =>
   item.actor_id ? `${item.actor_type ?? 'member'}:${item.actor_id}` : null;
 
 export function filterCount(f: InboxFilters): number {
-  return (f.unreadOnly ? 1 : 0) + f.statuses.length + f.priorities.length + f.actors.length;
+  return (f.unreadOnly ? 1 : 0) + (f.idleOnly ? 1 : 0) + f.statuses.length + f.priorities.length + f.actors.length;
 }
 
-export function filterItems(items: InboxItem[], f: InboxFilters): InboxItem[] {
+/** 已归档在服务端筛选，没有「没人在跑」这一维：选择先留着，不生效 */
+export const archiveFilters = (f: InboxFilters): InboxFilters => (f.idleOnly ? { ...f, idleOnly: false } : f);
+
+/**
+ * `activeIssueIds`：有数字员工在跑（运行中或排队中）的任务（照 Multica idleOnly）。没有任务的通知（目标）不算「没人在跑」。
+ * `pinnedIdleKey`：正在看的那组，开着时不被这一项筛掉（在详情里回复会让数字员工跑起来，行不能从眼前消失）。
+ */
+export function filterItems(
+  items: InboxItem[],
+  f: InboxFilters,
+  { activeIssueIds, pinnedIdleKey }: { activeIssueIds?: { has(id: string): boolean }; pinnedIdleKey?: string | null } = {},
+): InboxItem[] {
   return items.filter(
     (i) =>
       (!f.unreadOnly || !i.read) &&
+      (!f.idleOnly ||
+        (i.issue_id != null && !activeIssueIds?.has(i.issue_id)) ||
+        (pinnedIdleKey != null && groupKey(i) === pinnedIdleKey)) &&
       (f.statuses.length === 0 || (i.issue_status != null && f.statuses.includes(i.issue_status))) &&
       (f.priorities.length === 0 || (i.issue_priority != null && f.priorities.includes(i.issue_priority))) &&
       (f.actors.length === 0 || f.actors.includes(actorKey(i) ?? '')),

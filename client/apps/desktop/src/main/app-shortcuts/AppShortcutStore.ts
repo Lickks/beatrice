@@ -98,7 +98,7 @@ export class AppShortcutStore {
     }
     const normalized = normalizeAppShortcutCombo(combo);
     if (!normalized) return 'invalid-combo';
-    if (!isAppShortcutComboBindable(normalized)) return 'not-bindable';
+    if (!isAppShortcutComboBindable(normalized, def)) return 'not-bindable';
     if (isSystemReservedShortcut(normalized, platformFamily(this.options.platform))) {
       return 'system-reserved';
     }

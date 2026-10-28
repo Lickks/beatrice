@@ -37,12 +37,15 @@
       "passed": "CI passed",
       "failed": "CI failed",
       "pending": "CI running"
-    }
+    },
+    "unlinked": "Removed {{pr}}",
+    "unlinkedMoved": "Removed {{pr}}. The other MRs are all merged, so the issue moved to {{status}}.",
+    "undo": "Undo",
+    "undoFailed": "Failed to restore the link."
   },
   "code": {
     "hostingTitle": "Code hosting",
     "hostingDesc": "Connect the company GitLab to mirror merge requests onto issues: merge requests whose title or branch contains an issue identifier, or whose description says \"Closes <identifier>\", link automatically; merging moves the issue, and pipeline results show on the card.",
-    "readOnly": "Only team space owners and admins can change these settings.",
     "connectedAs": "Connected as {{login}}",
     "copyUrl": "Copy webhook URL",
     "copied": "Copied to clipboard",
@@ -71,6 +74,10 @@
     "linkingTitle": "Merge requests and issues",
     "autoLink": "Link merge requests automatically",
     "autoLinkDesc": "Merge requests whose branch or title contains an issue identifier, or whose description names it after a closing keyword, link to that issue.",
+    "prSidebar": "Merge request sidebar",
+    "prSidebarDesc": "Show linked merge requests in the issue detail sidebar. Turning it off only hides them; linking and the status change on merge keep working.",
+    "coAuthor": "Co-authored-by",
+    "coAuthorDesc": "Append a Co-authored-by line for the member who triggered the run (for example Co-authored-by: Alice <alice@beatrice.invalid>) to commits made by digital employees. Runs with no member behind them, such as autopilots and system wake-ups, add none.",
     "mergeStatus": "When merge requests merge, move the issue to",
     "mergeStatusDesc": "Applies once every linked merge request is merged, and only to merges from now on.",
     "mergeNone": "Don't change",

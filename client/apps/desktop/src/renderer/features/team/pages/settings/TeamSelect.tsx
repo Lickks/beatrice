@@ -5,6 +5,7 @@
  */
 import * as Select from '@radix-ui/react-select';
 import { Check, ChevronDown } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
 
@@ -22,27 +23,34 @@ export function TeamSelect<V extends string>({
   value: V;
   onValueChange: (value: V) => void;
   /** 给了 group 的按出现顺序分组，组名做小标题（替原生 optgroup） */
-  options: { value: V; label: string; group?: string }[];
+  options: { value: V; label: string; group?: string; icon?: ReactNode; description?: string }[];
   ariaLabel: string;
   disabled?: boolean;
   className?: string;
   /** sm 跟 28px 高的分段控件并排用 */
   size?: 'sm' | 'md';
 }) {
-  const item = (o: { value: V; label: string }) => (
+  const item = (o: { value: V; label: string; icon?: ReactNode; description?: string }) => (
     <Select.Item
       key={o.value}
       value={o.value}
       title={o.label}
       data-value={o.value}
       className={cn(
-        'flex h-9 w-full cursor-pointer select-none items-center justify-between gap-3 rounded-[8px] px-3 text-left text-13 outline-none transition-colors',
+        'flex min-h-9 w-full cursor-pointer select-none items-center justify-between gap-3 rounded-[8px] px-3 text-left text-13 outline-none transition-colors',
         'text-[var(--settings-input-text)] data-[highlighted]:bg-[var(--settings-menu-bg-hover)]',
         'data-[state=checked]:bg-[var(--settings-menu-bg-selected)] data-[state=checked]:text-[var(--settings-menu-text-selected)]',
       )}
     >
-      <span className="min-w-0 flex-1 truncate">
-        <Select.ItemText>{o.label}</Select.ItemText>
+      <span className="flex min-w-0 flex-1 flex-col py-1">
+        {/* 图标和名称在 ItemText 里，触发器里的已选项也带图标；说明在外面，只出现在浮层 */}
+        <Select.ItemText>
+          <span className="inline-flex max-w-full items-center gap-2 align-middle">
+            {o.icon}
+            <span className="truncate">{o.label}</span>
+          </span>
+        </Select.ItemText>
+        {o.description && <span className="truncate text-12 text-[var(--text-tertiary)]">{o.description}</span>}
       </span>
       <Select.ItemIndicator className="shrink-0">
         <Check size={16} className="shrink-0 text-[var(--settings-theme-icon-active)]" />

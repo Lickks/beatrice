@@ -35,7 +35,7 @@ class Env:
         with self.h.ctx.session() as s:
             s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=(owner or self.alice)["id"],
                                   name=name, avatar="", engine="claude", access=access, access_members_json=[],
-                                  starters_json=[], custom_env_json={}, custom_args_json=[], mcp_config_json={},
+                                  starters_json=[], custom_env_json={}, mcp_config_json={},
                                   created_at=iso(), updated_at=iso()))
         return ai["id"]
 
@@ -188,6 +188,19 @@ def test_archive_transfers_issues_and_autopilots_to_leader() -> None:
     assert e.raw("POST", f"/spaces/{e.space}/issues", json={"title": "x", "assignee_type": "squad",
                                                             "assignee_id": sq}).status_code == 400
     assert "squad:deleted" in [x.type for x in e.events("squad:")]
+
+
+def test_permanent_delete_hides_squad_even_from_archived_list() -> None:
+    e = Env()
+    lead = e.employee(name="Lead")
+    live = e.squad(lead, e.bob)["id"]
+    old = e.squad(lead, e.bob, name="Old")["id"]
+    e.call("DELETE", f"/squads/{old}", e.bob)
+    assert e.raw("DELETE", f"/squads/{old}?permanent=true", e.carol).status_code == 403
+    for sq in (live, old):  # 没归档的先照归档交接再删；已归档的直接删
+        assert e.call("DELETE", f"/squads/{sq}?permanent=true", e.bob)["archived_at"]
+    assert e.call("GET", f"/spaces/{e.space}/squads?include_archived=true") == []
+    assert e.raw("GET", f"/squads/{live}").status_code == 404
 
 
 def test_assign_requires_leader_access() -> None:

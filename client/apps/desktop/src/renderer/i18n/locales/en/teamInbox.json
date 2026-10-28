@@ -12,6 +12,7 @@
   "filters": {
     "tooltip": "Filter inbox",
     "unread_only": "Unread only",
+    "no_agents_working": "No digital employees working",
     "status": "Status",
     "priority": "Priority",
     "from": "From",
@@ -19,6 +20,7 @@
     "empty": "No notifications match the filters"
   },
   "context_menu": {
+    "open": "Open",
     "mark_read": "Mark as read",
     "mark_unread": "Mark as unread",
     "archive": "Archive",
@@ -42,11 +44,18 @@
     "archived_hint": "Archived notifications live here; you can move them back any time.",
     "notification_settings": "Notification settings",
     "failed_badge": "Failed",
-    "unread": "Unread"
+    "unread": "Unread",
+    "load_more": "Load more",
+    "loading_more": "Loading…",
+    "retry": "Retry",
+    "activity_running": "Working",
+    "activity_queued": "Queued"
   },
   "detail": {
     "select_prompt": "Select a notification to view details",
-    "open_issue": "Open issue"
+    "open_issue": "Open issue",
+    "open_goal": "Open goal",
+    "retry_with_context": "Retry with context"
   },
   "types": {
     "issue_assigned": "Assigned",
@@ -73,7 +82,13 @@
     "children_done": "All sub-issues finished",
     "unblock_request": "Waiting on you",
     "quota_warning": "5-hour quota running low",
-    "quota_exhausted": "5-hour quota used up"
+    "quota_exhausted": "5-hour quota used up",
+    "goal_stalled": "Goal stalled",
+    "goal_decision": "Goal needs your decision",
+    "goal_plan_submitted": "Goal plan awaiting confirmation",
+    "goal_submitted": "Goal submitted as achieved",
+    "goal_due_soon": "Goal due soon",
+    "handoff_stalled": "Still stuck after handoff"
   },
   "labels": {
     "set_status_to": "Set status to",
@@ -110,7 +125,10 @@
     "mark_all_read_failed": "Failed to mark all as read",
     "archive_all_failed": "Failed to archive all",
     "archive_all_read_failed": "Failed to archive read notifications",
-    "archive_completed_failed": "Failed to archive completed"
+    "archive_completed_failed": "Failed to archive completed",
+    "archived_load_failed": "Failed to load archived notifications",
+    "source_context_retry_failed": "Couldn't retry with the original context",
+    "source_context_retry_unavailable": "This context can no longer be retried. Start again from the source comment."
   },
   "subscribe": {
     "subscribe": "Subscribe",
@@ -163,7 +181,8 @@
   },
   "toast": {
     "archived": "Archived — restore it from Archived",
-    "undo": "Undo"
+    "undo": "Undo",
+    "source_context_retry_started": "Retrying with the original context"
   },
   "failure": {
     "model_api": "Model service error",

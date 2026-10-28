@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const space = vi.hoisted(() => ({ role: 'owner', myId: 'u-alice' }));
 
 vi.mock('react-i18next', () => ({
@@ -33,6 +33,11 @@ import { StatusPicker } from '../issues/pickers';
 import { WorkflowsSettings } from '../pages/settings/WorkflowsSettings';
 import { nextStatus, type TeamStatus, type Workflow } from '../workflows/model';
 import { ProjectWorkflowRow } from '../workflows/ProjectWorkflowRow';
+import { ColumnHandoff } from '../workflows/ColumnHandoff';
+import { CreateHandoffHint } from '../workflows/CreateHandoffHint';
+import { IssueFlowCard } from '../workflows/IssueFlowCard';
+import { ProjectWorkflowMenu } from '../workflows/ProjectWorkflowMenu';
+import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { WorkflowHandoffConfirm } from '../workflows/WorkflowHandoffConfirm';
 import { draftFrom, stepsBody } from '../workflows/WorkflowEditor';
 
@@ -270,5 +275,115 @@ describe('StatusPicker with a project workflow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'field.status' }));
     fireEvent.click(await screen.findByRole('option', { name: 'statusName.done' }));
     expect(onChange).toHaveBeenLastCalledWith('done');
+  });
+});
+
+/** 项目看板的列头 / 工作流菜单：和 IssuesView 一样从 useIssueStatuses 拿数据 */
+function Board({ projectId, status, admin = true }: { projectId: string; status: string; admin?: boolean }) {
+  const flow = useIssueStatuses('s1', projectId);
+  if (!flow.workflow || !flow.project) return null;
+  return (
+    <MemoryRouter>
+      <ColumnHandoff data={flow.data} workflow={flow.workflow} project={flow.project} status={status} isAdmin={admin} />
+      <ProjectWorkflowMenu spaceId="s1" data={flow.data} workflow={flow.workflow} project={flow.project} isAdmin={admin}
+        canManage={admin} />
+    </MemoryRouter>
+  );
+}
+
+describe('ColumnHandoff', () => {
+  it('shows who a column hands to, and lets an admin keep a change of a shared workflow to this project', async () => {
+    // Delivery 同时给 Chip、Docs 用
+    const shared = { ...DELIVERY, project_ids: ['p1', 'p2'] };
+    const get = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) =>
+      (path === '/team/v1/spaces/s1/workflows' ? { workflows: [DEFAULT, shared], total: 2 } : get(path)));
+    api.put.mockResolvedValue({ ...shared, id: 'wf-2', name: 'Delivery (Chip)', project_ids: ['p1'] });
+    render(<Board projectId="p1" status="in_review" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'handsOffTo:Sentinel' }));
+    expect(screen.getByText('handoff.scopeLineShared')).toBeTruthy();
+    // 改成交给成员 → 项目负责人：问这次修改用在哪
+    fireEvent.click(screen.getByRole('radio', { name: /handoff.mode.member/ }));
+    openMenu('handoff.pickMember');
+    fireEvent.click(await screen.findByText('handler.projectLead'));
+    expect(screen.getByText('handoff.scopeQuestion')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /handoff.scopeProject/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalled());
+    expect(api.put.mock.calls[0]).toEqual(['/team/v1/workflows/wf-1/handoffs/in_review', {
+      handler: { type: 'project_lead' }, instructions: '', next_status_key: undefined, back_status_key: undefined,
+      copy_for_project_id: 'p1' }]);
+  });
+
+  it('offers "hand to" only to admins on a column without a handoff, and never on done', async () => {
+    const { unmount } = render(<Board projectId="p1" status="in_progress" />);
+    expect(await screen.findByText('handoff.add')).toBeTruthy();
+    unmount();
+    render(<Board projectId="p1" status="in_progress" admin={false} />);
+    await screen.findByRole('button', { name: /project.label/ });
+    expect(screen.queryByText('handoff.add')).toBeNull();
+    cleanup();
+    render(<Board projectId="p1" status="done" />);
+    await screen.findByRole('button', { name: /project.label/ });
+    expect(screen.queryByText('handoff.add')).toBeNull();
+  });
+
+  it('is read-only for members, and saves on the workflow itself when only this project uses it', async () => {
+    const { unmount } = render(<Board projectId="p1" status="in_review" admin={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'handsOffTo:Sentinel' }));
+    expect(screen.getByText('handoff.readOnly')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
+    unmount();
+    api.put.mockResolvedValue(DELIVERY);
+    render(<Board projectId="p1" status="in_progress" />);
+    fireEvent.click(await screen.findByText('handoff.add'));
+    fireEvent.click(screen.getByRole('radio', { name: /handoff.mode.employee/ }));
+    openMenu('handoff.pickEmployee');
+    fireEvent.click(await screen.findByText('Sentinel'));
+    expect(screen.queryByText('handoff.scopeQuestion')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalled());
+    expect(api.put.mock.calls[0]![1]).not.toHaveProperty('copy_for_project_id');
+    expect(api.put.mock.calls[0]![1]).toMatchObject({ handler: { type: 'employee', id: 'e1' } });
+  });
+});
+
+describe('ProjectWorkflowMenu', () => {
+  it('opens the full flow with who each column hands to', async () => {
+    render(<Board projectId="p1" status="todo" />);
+    await screen.findByRole('button', { name: 'project.label：Delivery' });
+    openMenu('project.label：Delivery');
+    fireEvent.click(await screen.findByText('menu.viewFlow'));
+    const panel = await screen.findByRole('dialog');
+    expect(panel.querySelectorAll('[data-flow-step]').length).toBe(5);
+    expect(panel.querySelector('[data-flow-step="in_review"]')?.textContent).toContain('Sentinel');
+    expect(panel.querySelector('[data-flow-step="done"]')?.textContent).toContain('flow.noHandoffHere');
+    // 点开一列就是交接表单
+    fireEvent.click(panel.querySelector('[data-flow-step="in_review"] button')!);
+    expect(await screen.findByRole('radiogroup', { name: 'handoff.to' })).toBeTruthy();
+  });
+});
+
+describe('CreateHandoffHint and IssueFlowCard', () => {
+  it('names who a new issue is handed to when its project starts it on a handoff column', async () => {
+    const leadTodo = { ...DELIVERY, steps: DELIVERY.steps.map((x) => (x.status_key === 'todo'
+      ? { ...x, handler: { type: 'project_lead' as const } } : x)) };
+    const get = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) =>
+      (path === '/team/v1/spaces/s1/workflows' ? { workflows: [DEFAULT, leadTodo], total: 2 } : get(path)));
+    const { rerender } = render(<CreateHandoffHint spaceId="s1" projectId="p1" status="todo" />);
+    expect(await screen.findByText('createHandoffHint:handler.projectLeadNamed:Bob')).toBeTruthy();
+    rerender(<CreateHandoffHint spaceId="s1" projectId="p1" status="in_progress" />);
+    expect(screen.queryByTestId('create-handoff-hint')).toBeNull();
+    rerender(<CreateHandoffHint spaceId="s1" projectId={null} status="todo" />);
+    expect(screen.queryByTestId('create-handoff-hint')).toBeNull();
+  });
+
+  it('shows the read-only flow the issue follows, marking where it is', async () => {
+    render(<IssueFlowCard spaceId="s1" projectId="p1" currentStatus="in_review" />);
+    fireEvent.click(await screen.findByRole('button', { name: /Delivery/ }));
+    const current = await screen.findByRole('listitem', { current: 'step' });
+    expect(current.textContent).toContain('Sentinel');
+    expect(screen.getByText('detail.cardHint')).toBeTruthy();
   });
 });

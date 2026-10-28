@@ -4,7 +4,7 @@
  * 服务端没有删除（照 Multica 只归档），启用中的最多 20 个。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
+import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -25,6 +25,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
+import { useContextMenu } from '../../components/contextMenu';
 import { DialogHeader } from '../../issues/DialogHeader';
 import { LABEL_COLORS, LabelDot } from '../../issues/pickers';
 import type { PropertyOption, PropertyType, TeamProperty } from '../../issues/types';
@@ -34,7 +35,7 @@ import { spaceErrorText } from '../../spaces/spaceForm';
 import { useSpace } from '../../spaces/useSpace';
 import { TeamSelect } from './TeamSelect';
 
-const TYPES: PropertyType[] = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'actor', 'multi_actor'];
+const TYPES: PropertyType[] = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'actor', 'multi_actor', 'multi_text', 'multi_url'];
 const MAX_ACTIVE = 20;
 const hasOptions = (type: PropertyType) => type === 'select' || type === 'multi_select';
 
@@ -178,6 +179,26 @@ export function PropertiesSettings() {
   const [query, setQuery] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [dialog, setDialog] = useState<{ property: TeamProperty | null } | null>(null);
+  // 行上右键弹「…」那份菜单，记住右键的是哪一行
+  const ctx = useContextMenu();
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const rowMenu = (p: TeamProperty) => (
+    <>
+      <DropdownMenuItem onSelect={() => setDialog({ property: p })}>
+        <Pencil size={14} className="mr-2" />
+        {t('properties.edit')}
+      </DropdownMenuItem>
+      <DropdownMenuItem disabled={Boolean(p.archived_at) && active >= MAX_ACTIVE}
+        onSelect={() => void setArchived(p, !p.archived_at)}>
+        {p.archived_at ? <ArchiveRestore size={14} className="mr-2" /> : <Archive size={14} className="mr-2" />}
+        {p.archived_at ? t('properties.restore') : t('properties.archive')}
+      </DropdownMenuItem>
+      <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void remove(p)}>
+        <Trash2 size={14} className="mr-2" />
+        {t('properties.delete')}
+      </DropdownMenuItem>
+    </>
+  );
   const res = useTeamResource<TeamProperty[]>(`/team/v1/spaces/${encodeURIComponent(spaceId)}/properties?include_archived=true`, [],
     (type) => type.startsWith('property:'));
   const all = Array.isArray(res.data) ? res.data : [];
@@ -224,12 +245,26 @@ export function PropertiesSettings() {
     }
   };
 
+  const remove = async (p: TeamProperty) => {
+    const ok = await confirm({
+      title: t('properties.deleteConfirmTitle'),
+      description: t('properties.deleteConfirmDesc', { name: p.name }),
+      confirmText: t('properties.delete'),
+      confirmVariant: 'destructive',
+    });
+    if (!ok) return;
+    try {
+      await teamApi.del(`/team/v1/properties/${encodeURIComponent(p.id)}`);
+      toast.success(t('properties.deleted'));
+      res.refresh();
+    } catch (error) {
+      toast.error(spaceErrorText(t, error));
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4">
-      <p className="-mt-2 text-13 text-[var(--text-secondary)]">
-        {t('properties.intro')}
-        {!canManage && space && ` ${t('properties.adminHint')}`}
-      </p>
+      <p className="-mt-2 text-13 text-[var(--text-secondary)]">{t('properties.intro')}</p>
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-0 flex-1">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--text-tertiary)]" />
@@ -261,7 +296,7 @@ export function PropertiesSettings() {
             </thead>
             <tbody>
               {rows.map((p) => (
-                <tr key={p.id} className={cn('border-b border-[var(--settings-theme-card-border)] last:border-0', p.archived_at && 'opacity-60')}>
+                <tr key={p.id} className={cn('border-b border-[var(--settings-theme-card-border)] last:border-0', p.archived_at && 'opacity-60')} onContextMenu={canManage ? (e) => { setMenuId(p.id); ctx.onContextMenu(e); } : undefined}>
                   <td className="px-4 py-2.5">
                     <div className="flex min-w-0 items-center gap-2 text-13 font-medium">
                       <span className="truncate" title={p.name}>{p.name}</span>
@@ -289,19 +324,10 @@ export function PropertiesSettings() {
                             <MoreHorizontal size={14} />
                           </Button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onSelect={() => setDialog({ property: p })}>
-                            <Pencil size={14} className="mr-2" />
-                            {t('properties.edit')}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem disabled={Boolean(p.archived_at) && active >= MAX_ACTIVE}
-                            onSelect={() => void setArchived(p, !p.archived_at)}>
-                            {p.archived_at ? <ArchiveRestore size={14} className="mr-2" /> : <Archive size={14} className="mr-2" />}
-                            {p.archived_at ? t('properties.restore') : t('properties.archive')}
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
+                        <DropdownMenuContent align="end">{rowMenu(p)}</DropdownMenuContent>
                       </DropdownMenu>
                     )}
+                    {menuId === p.id && ctx.menu(rowMenu(p))}
                   </td>
                 </tr>
               ))}

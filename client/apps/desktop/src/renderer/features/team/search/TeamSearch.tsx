@@ -1,31 +1,37 @@
 /**
  * Team 布局的命令面板（照 Multica search-trigger / search-command）：侧栏顶部的入口按钮 + Cmd/Ctrl-K 弹层。
- * 组的顺序：页面、命令、团队空间（切换）、项目、任务、已取消；空查询时只有「新建任务」和最近看过的任务。
- * 页面、命令、团队空间在本地匹配（显示名包含，或别名前缀命中）；项目和任务搜 `GET /team/v1/spaces/{id}/search?q=`。
+ * 组的顺序：页面、命令、成员、团队空间（切换）、项目、任务、已取消；空查询时只有「新建任务」和最近看过的任务。
+ * 页面、命令、成员、团队空间在本地匹配（显示名包含，或别名前缀命中；成员照 Multica matchesMember，选中进成员详情）；
+ * 项目和任务搜 `GET /team/v1/spaces/{id}/search?q=`。
+ * 结果里命中词标黄（照 Multica HighlightText）；任务行尾带负责人头像，命中描述 / 评论的片段前带文档 / 评论图标。
  * ↑↓ 选择、回车执行、Esc 关闭。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Check, Clock, Copy, FolderKanban, Monitor, Moon, Plus, Search, Sun, Users, type LucideIcon } from 'lucide-react';
+import { Bot, Check, Clock, Copy, FileText, FolderKanban, MessageSquare, Monitor, Moon, Plus, Search, Sun, Users, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { SessionOrdinalBadgeKbd } from '@/features/cc-agent/sidebar/sessionOrdinalBadges';
+import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { useTheme, type Theme } from '@/hooks/useTheme';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { qs, teamApi } from '../api';
+import { employeeApi, type SpaceMember } from '../employees/types';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
 import { IssueCatalogProvider } from '../issues/catalog';
 import { StatusIcon } from '../issues/icons';
 import type { StatusCategory } from '../issues/types';
+import { MemberFace } from '../members/MemberBits';
 import { teamPath } from '../nav';
 import { NAV_ROW_CLASS, UnreadBadge } from '../NavBits';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
 import { useSpaceActors } from '../projects/model';
+import { useTeamShortcut } from '../useTeamShortcut';
 import type { TeamSpace } from '../useTeamSpaces';
 import { recentIssues, type RecentIssue } from './recentIssues';
 
@@ -41,6 +47,8 @@ interface IssueHit {
   identifier: string;
   title: string;
   status_category?: string | null;
+  assignee_type?: string | null;
+  assignee_id?: string | null;
   matched_description_snippet?: string;
   matched_comment_snippet?: string;
 }
@@ -62,7 +70,8 @@ interface Item {
   group: string;
   label: string;
   hint?: string;
-  snippet?: string;
+  /** 命中描述 / 评论的片段，前面带各自的图标 */
+  snippets?: { kind: 'description' | 'comment'; text: string }[];
   icon?: ReactNode;
   trailing?: ReactNode;
   /** 上一次查询留下的结果：照画但不能选，免得回车跳到已经打过去的结果 */
@@ -85,10 +94,75 @@ const PAGE_KEYWORDS: Record<string, string[]> = {
   settings: ['settings', 'config', 'preferences', '设置', '配置'],
 };
 const SPACE_KEYWORDS = ['switch', 'workspace', 'space', '切换', '团队空间'];
+/** 照 Multica：至少 3 个字母、是这几个词的前缀时列出全部成员（另加中文「成员」） */
+const ALL_MEMBERS_KEYWORDS = ['members', 'people', 'users', 'team'];
+const MEMBER_LIMIT = 10;
+
+/** 照 Multica matchesMember：名字或用户名（Multica 是邮箱）包含，3 个字母起也认角色前缀 */
+export function matchesMember(m: SpaceMember, q: string): boolean {
+  return (
+    (m.display_name || m.username).toLowerCase().includes(q) ||
+    m.username.toLowerCase().includes(q) ||
+    (q.length >= 3 && m.role.startsWith(q))
+  );
+}
+
+export function filterMembers(members: SpaceMember[], query: string): SpaceMember[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const all = (q.length >= 3 && ALL_MEMBERS_KEYWORDS.some((k) => k.startsWith(q))) || '成员'.startsWith(q);
+  return members.filter((m) => m.kind !== 'ai' && (all || matchesMember(m, q))).slice(0, MEMBER_LIMIT);
+}
 
 /** 照 Multica matchesRow：显示名任意位置包含，别名只认前缀。 */
 export function matchesRow(label: string, keywords: string[], q: string): boolean {
   return label.toLowerCase().includes(q) || keywords.some((k) => k.startsWith(q));
+}
+
+/** 照 Multica HighlightText：整串查询命中标黄，多个词时每个词也各自标黄；大小写不敏感。 */
+export function splitHighlight(text: string, query: string): { text: string; hit: boolean }[] {
+  const q = query.trim();
+  if (!q) return [{ text, hit: false }];
+  const escape = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const patterns = [escape(q)];
+  const terms = q.split(/\s+/).filter(Boolean);
+  if (terms.length > 1) for (const term of terms) if (!patterns.includes(escape(term))) patterns.push(escape(term));
+  const regex = new RegExp(`(${patterns.join('|')})`, 'gi');
+  const parts: { text: string; hit: boolean }[] = [];
+  let last = 0;
+  for (const m of text.matchAll(regex)) {
+    if (m.index > last) parts.push({ text: text.slice(last, m.index), hit: false });
+    parts.push({ text: m[0], hit: true });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last), hit: false });
+  return parts.length ? parts : [{ text, hit: false }];
+}
+
+function Highlight({ text, query }: { text: string; query: string }) {
+  return (
+    <>
+      {splitHighlight(text, query).map((part, i) =>
+        part.hit ? (
+          <mark key={i} className="rounded-sm bg-yellow-200 text-inherit dark:bg-yellow-900/60">
+            {part.text}
+          </mark>
+        ) : (
+          part.text
+        ),
+      )}
+    </>
+  );
+}
+
+/** 负责人头像：成员取名册里的头像 / 首字，数字员工机器人，小队多人图标（搜索面板在任务目录之外，名字不额外取） */
+function AssigneeFace({ type, id, members }: { type?: string | null; id?: string | null; members: SpaceMember[] }) {
+  if (!type || !id) return null;
+  const box = 'flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]';
+  if (type === 'employee') return <span aria-hidden className={box}><Bot size={10} strokeWidth={1.8} /></span>;
+  if (type === 'squad') return <span aria-hidden className={box}><Users size={10} strokeWidth={1.8} /></span>;
+  const m = members.find((x) => x.user_id === id);
+  return <MemberFace avatar={m?.avatar} name={m?.display_name || m?.username || ''} className="h-4 w-4 text-[9px]" />;
 }
 
 const isCancelled = (category?: string | null) => category === 'closed';
@@ -155,18 +229,10 @@ export function TeamSearch({
   const [results, setResults] = useState<{ query: string } & SearchResult>({ query: '', issues: [], projects: [] });
   const [active, setActive] = useState(0);
   const [creating, setCreating] = useState<'issue' | 'project' | null>(null);
-  const isMac = window.electronAPI?.platform === 'darwin';
+  const [members, setMembers] = useState<SpaceMember[]>([]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setOpen((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  useTeamShortcut('team-search', () => setOpen((v) => !v));
+  const searchKey = useAppShortcutDisplay('team-search');
 
   useEffect(() => {
     const q = query.trim();
@@ -183,6 +249,25 @@ export function TeamSearch({
       clearTimeout(timer);
     };
   }, [open, query, spaceId]);
+
+  // 成员在本地匹配：开始输入时取一次名册（空查询不问服务端）
+  const wantMembers = open && query.trim() !== '';
+  useEffect(() => {
+    if (!wantMembers) return;
+    let alive = true;
+    void (async () => {
+      let list: unknown = [];
+      try {
+        list = await employeeApi.members(spaceId);
+      } catch {
+        // 取不到就不列成员
+      }
+      if (alive) setMembers(Array.isArray(list) ? list : []);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [wantMembers, spaceId]);
 
   const close = (next: boolean) => {
     setOpen(next);
@@ -201,8 +286,12 @@ export function TeamSearch({
       group,
       label: i.title,
       hint: i.identifier,
-      snippet: (i as IssueHit).matched_description_snippet ?? (i as IssueHit).matched_comment_snippet,
+      snippets: [
+        ...((i as IssueHit).matched_description_snippet ? [{ kind: 'description' as const, text: (i as IssueHit).matched_description_snippet! }] : []),
+        ...((i as IssueHit).matched_comment_snippet ? [{ kind: 'comment' as const, text: (i as IssueHit).matched_comment_snippet! }] : []),
+      ],
       icon: <StatusIcon category={(i.status_category ?? undefined) as StatusCategory | undefined} />,
+      trailing: <AssigneeFace type={(i as IssueHit).assignee_type} id={(i as IssueHit).assignee_id} members={members} />,
       disabled,
       run: go(`issues/${i.id}`),
     });
@@ -210,7 +299,7 @@ export function TeamSearch({
       key: `${group}:project:${p.id}`,
       group,
       label: p.title,
-      snippet: p.matched_snippet,
+      snippets: p.matched_snippet ? [{ kind: 'description' as const, text: p.matched_snippet }] : [],
       icon: <FolderKanban className={ICON} />,
       disabled,
       run: go(`projects/${p.id}`),
@@ -253,6 +342,11 @@ export function TeamSearch({
         .filter((p) => matchesRow(t(`nav.${p.label}`), PAGE_KEYWORDS[p.page] ?? [], q))
         .map((p) => ({ key: `page:${p.page}`, group: 'pages', label: t(`nav.${p.label}`), icon: <p.icon className={ICON} />, run: go(p.page) })),
       ...commands.filter((c) => matchesRow(c.label, c.keywords, q)).map((c) => ({ ...c, group: 'commands' })),
+      ...filterMembers(members, q).map((m) => ({
+        key: `member:${m.user_id}`, group: 'members', label: m.display_name || m.username,
+        icon: <MemberFace avatar={m.avatar} name={m.display_name || m.username} className="h-4 w-4 text-[9px]" />,
+        run: go(`members/${encodeURIComponent(m.user_id)}`),
+      })),
       ...spaces
         .filter((s) => s.id !== spaceId && (matchesRow(s.name, SPACE_KEYWORDS, q) || s.slug.toLowerCase().includes(q)))
         .map((s) => ({
@@ -265,7 +359,7 @@ export function TeamSearch({
       ...parts.cancelledProjects.map((p) => projectItem(p, 'cancelled', stale)),
       ...parts.cancelledIssues.map((i) => issueItem(i, 'cancelled', stale)),
     ];
-  }, [open, query, results, pages, spaces, unread, spaceId, pathname, theme, setTheme, navigate, t]);
+  }, [open, query, results, pages, members, spaces, unread, spaceId, pathname, theme, setTheme, navigate, t]);
 
   useEffect(() => setActive(0), [open, query, results]);
 
@@ -291,7 +385,7 @@ export function TeamSearch({
           <button type="button" className={NAV_ROW_CLASS}>
             <Search size={15} strokeWidth={1.8} className="shrink-0" />
             <span className="min-w-0 flex-1 truncate text-left">{t('search.trigger')}</span>
-            <SessionOrdinalBadgeKbd label={isMac ? '⌘K' : 'Ctrl+K'} />
+            {searchKey && <SessionOrdinalBadgeKbd label={searchKey} />}
           </button>
         </Dialog.Trigger>
         <Dialog.Portal>
@@ -343,10 +437,19 @@ export function TeamSearch({
                     <div className="flex min-w-0 items-center gap-2">
                       {item.icon}
                       {item.hint && <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{item.hint}</span>}
-                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      <span className="min-w-0 flex-1 truncate">
+                        <Highlight text={item.label} query={query} />
+                      </span>
                       {item.trailing}
                     </div>
-                    {item.snippet && <div className="truncate pl-6 text-xs text-[var(--text-tertiary)]">{item.snippet}</div>}
+                    {item.snippets?.map((sn) => (
+                      <div key={sn.kind} className="flex items-start gap-2 pl-6 text-xs text-[var(--text-tertiary)]">
+                        {sn.kind === 'comment' ? <MessageSquare className="mt-0.5 h-3 w-3 shrink-0" /> : <FileText className="mt-0.5 h-3 w-3 shrink-0" />}
+                        <span className="truncate">
+                          <Highlight text={sn.text} query={query} />
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               ))}

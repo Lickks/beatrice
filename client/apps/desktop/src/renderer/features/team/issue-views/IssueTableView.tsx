@@ -5,7 +5,7 @@
  * 勾选列和标题列横向滚动时固定在左边（窄窗口标题列收到 240，没拖过的状态、优先级列收到 96）；右边还有列时和看板一样右缘渐隐 + 圆形「›」（useScrollEdges）。
  */
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from 'lucide-react';
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -189,7 +189,7 @@ export function IssueTableView({
   issues: TeamIssue[];
   config: ViewConfig;
   onConfig: (patch: Partial<ViewConfig>) => void;
-  onOpen: (issue: TeamIssue) => void;
+  onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
   onEdit: IssueEdit;
   selected: Set<string>;
   onSelect: (ids: string[], on: boolean) => void;
@@ -307,7 +307,8 @@ export function IssueTableView({
               type="button"
               className="min-w-0 flex-1 truncate text-left hover:underline"
               title={issue.title}
-              onClick={() => onOpen(issue)}
+              data-issue-open
+              onClick={(e) => onOpen(issue, e)}
             >
               {issue.title}
             </button>
@@ -377,7 +378,7 @@ export function IssueTableView({
         const name = catalog.actorName(issue.creator_type, issue.creator_id);
         return (
           <span className="flex min-w-0 items-center gap-1.5">
-            <ActorAvatar name={name} type={issue.creator_type} />
+            <ActorAvatar name={name} type={issue.creator_type} id={issue.creator_id} />
             <span className="truncate">{name}</span>
           </span>
         );
@@ -394,7 +395,7 @@ export function IssueTableView({
       <div ref={scrollRef} className="h-full overflow-auto" style={edges.style}>
         <table
           className="min-w-full table-fixed border-collapse text-sm"
-          style={{ width: 32 + columns.reduce((sum, c) => sum + widthOf(c), 0) }}
+          style={{ width: `calc(${32 + columns.reduce((sum, c) => sum + widthOf(c), 0)}px + var(--issue-peek-reserve, 0px))` }}
           aria-label={t('mode.table')}
         >
           <colgroup>

@@ -12,6 +12,10 @@ Multica 在客户端算，我们在服务端算好下发），表里没有的模
 - ``GET /team/v1/spaces/{id}/usage/by-employee?…``        按数字员工排行
 - ``GET /team/v1/spaces/{id}/usage/failures/daily?…``     按天 × 结果（``status`` + ``failure_reason``）
 - ``GET /team/v1/spaces/{id}/usage/failures/by-employee?…`` 按数字员工 × 结果
+- ``GET /team/v1/spaces/{id}/usage/employee-activity?days=&tz=``  按数字员工 × 天（照 Multica ``agent-activity-30d``）：
+  数字员工列表的「最近活跃」「近 7 天」走势和详情概览的成功率、平均耗时都读它；查看者看不见的数字员工直接不出
+- ``GET /team/v1/spaces/{id}/usage/employee-run-counts``  按数字员工近 30 天建出的运行数（照 Multica ``agent-run-counts``：
+  按创建时间、含进行中的），列表「运行次数」列；看不见的数字员工同样不出
 - ``GET /team/v1/spaces/{id}/usage/failures/runs?…``        ``{runs, hidden}``：查看者看得到的失败运行（最新在前，
   最多 200 条；运行视图 + 任务编号、标题、对话名、归类后的 ``reason``，口径同上两张表），用量页「错误」点原因 /
   数字员工时列出来；没列出的（私有数字员工、别人的私聊、已删除的对话、超出上限）按缘由计数
@@ -28,7 +32,7 @@ from typing import Any, Iterable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from awb_cp.team import models as tm
@@ -94,7 +98,7 @@ def _seconds(run: tm.TeamRun) -> int:
 
 
 def _empty() -> dict[str, Any]:
-    return {"cost_usd": 0.0, **{f: 0 for f in TOKEN_FIELDS}, "total_seconds": 0, "run_count": 0,
+    return {"cost_usd": 0.0, **{f: 0 for f in TOKEN_FIELDS}, "total_seconds": 0, "duration_count": 0, "run_count": 0,
             "failed_count": 0, "cancelled_count": 0, "_issues": set()}
 
 
@@ -102,7 +106,10 @@ def _add(acc: dict[str, Any], run: tm.TeamRun) -> None:
     acc["cost_usd"] += run_cost(run)
     for f in TOKEN_FIELDS:
         acc[f] += int(getattr(run, f) or 0)
-    acc["total_seconds"] += _seconds(run)
+    seconds = _seconds(run)
+    acc["total_seconds"] += seconds
+    # 照 Multica：平均耗时只除以真跑过的（开始、结束都有且结束晚于开始）
+    acc["duration_count"] += seconds > 0
     acc["run_count"] += 1
     acc["failed_count"] += run.status == "failed"
     acc["cancelled_count"] += run.status == "cancelled"
@@ -180,6 +187,27 @@ def by_employee(session: Session, runs: list[tm.TeamRun], space_id: str, user_id
         rows.append({"employee_id": emp_id, "name": emp.name if emp else "", "avatar": emp.avatar if emp else "",
                      "archived": bool(emp and emp.archived_at), **_done(acc)})
     return sorted(rows, key=lambda r: (-r["cost_usd"], -r["run_count"], r["name"]))
+
+
+def employee_activity(session: Session, runs: list[tm.TeamRun], space_id: str, user_id: str,
+                      tz: ZoneInfo) -> list[dict[str, Any]]:
+    """按（数字员工, 自然日）汇总，只返回有数据的格子；看不见的数字员工不出（照 Multica 按 accessibleAgentIDs 过滤）。"""
+    hidden = restricted_ids(session, space_id, user_id, (r.employee_id for r in runs))
+    buckets: dict[tuple[str, str], dict[str, Any]] = defaultdict(_empty)
+    for run in runs:
+        if run.employee_id not in hidden:
+            _add(buckets[(run.employee_id, _day(run, tz))], run)
+    return [{"employee_id": e, "date": d, **_done(acc)} for (e, d), acc in sorted(buckets.items())]
+
+
+def employee_run_counts(session: Session, space_id: str, user_id: str) -> list[dict[str, Any]]:
+    """近 30 天建出的运行数（任何状态），按数字员工。"""
+    R = tm.TeamRun
+    cutoff = iso(now_dt() - timedelta(days=30))
+    rows = session.execute(select(R.employee_id, func.count()).where(R.space_id == space_id, R.created_at > cutoff)
+                           .group_by(R.employee_id)).all()
+    hidden = restricted_ids(session, space_id, user_id, (e for e, _ in rows))
+    return [{"employee_id": e, "run_count": int(n)} for e, n in sorted(rows) if e not in hidden]
 
 
 def failures_daily(runs: list[tm.TeamRun], tz: ZoneInfo) -> list[dict[str, Any]]:
@@ -297,6 +325,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             runs = ended_runs(session, employee_id=emp.user_id, cutoff=_cutoff(n, zone))
             return ok({"employee_id": emp.user_id, "days": n, "totals": totals(runs), "daily": daily(runs, zone)})
 
+    @router.get("/v1/spaces/{space_id}/usage/employee-run-counts")
+    def employee_run_counts_route(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(employee_run_counts(session, space_id, user["id"]))
+
     def space_route(path: str, build: Any) -> None:
         @router.get(f"/v1/spaces/{{space_id}}/usage/{path}")
         def route(space_id: str, days: int | None = None, project_id: str | None = None, tz: str | None = None,
@@ -311,6 +345,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
 
     space_route("daily", lambda s, runs, sid, uid, zone: daily(runs, zone))
     space_route("by-employee", lambda s, runs, sid, uid, zone: by_employee(s, runs, sid, uid))
+    space_route("employee-activity", lambda s, runs, sid, uid, zone: employee_activity(s, runs, sid, uid, zone))
     space_route("failures/daily", lambda s, runs, sid, uid, zone: failures_daily(runs, zone))
     space_route("failures/by-employee", lambda s, runs, sid, uid, zone: failures_by_employee(s, runs, sid, uid))
     space_route("failures/runs", lambda s, runs, sid, uid, zone: failed_runs(s, runs, sid, uid))

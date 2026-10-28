@@ -8,7 +8,8 @@ const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
 }));
-vi.mock('../api', () => ({
+vi.mock('../api', async (orig) => ({
+  ...(await orig<typeof import('../api')>()),
   teamApi: api,
   qs: (p: Record<string, string>) => {
     const parts = Object.entries(p).filter(([, v]) => v);
@@ -40,6 +41,7 @@ vi.mock('../issues/catalog', async (orig) => ({
   IssueCatalogProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
+import { TeamApiError } from '../api';
 import { ProjectDetailPage } from '../pages/ProjectDetailPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
@@ -109,6 +111,7 @@ function renderAt(path: string) {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   teamEvents.clear();
   for (const fn of Object.values(api)) fn.mockReset();
   confirmFn.mockReset();
@@ -131,7 +134,7 @@ describe('ProjectsPage', () => {
     expect(screen.getByText('1/3')).toBeTruthy();
     expect(await screen.findByText('Eve')).toBeTruthy();
     expect(screen.getByText('status.in_progress')).toBeTruthy();
-    expect(screen.getByText('field.createdAt')).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'field.createdAt' })).toBeTruthy();
 
     api.get.mockImplementation(async (path: string) => (path.includes('?q=chip') ? [] : []));
     fireEvent.change(screen.getByLabelText('page.search'), { target: { value: 'chip' } });
@@ -147,7 +150,7 @@ describe('ProjectsPage', () => {
           { id: 'i2', project_id: 'p1' },
         ],
       },
-      '/team/v1/spaces/s1/runs?status=running&limit=500': [{ issue_id: 'i2', employee_id: 'e1', employee_name: 'Eve' }],
+      '/team/v1/spaces/s1/runs?status=active&limit=500': [{ issue_id: 'i2', employee_id: 'e1', employee_name: 'Eve' }],
     });
     renderAt('/team/s1/projects');
     // i1 最近一次运行失败，i2 有 Eve 在跑
@@ -188,14 +191,14 @@ describe('ProjectsPage', () => {
       respond();
       const { unmount } = renderAt('/team/s1/projects');
       expect(await screen.findByText('Tapeout')).toBeTruthy();
-      expect(screen.queryByText('field.createdAt')).toBeNull();
-      expect(screen.queryByText('field.issues')).toBeNull();
-      expect(screen.getByText('field.lead')).toBeTruthy();
+      expect(screen.queryByRole('columnheader', { name: 'field.createdAt' })).toBeNull();
+      expect(screen.queryByRole('columnheader', { name: 'field.issues' })).toBeNull();
+      expect(screen.getByRole('columnheader', { name: 'field.lead' })).toBeTruthy();
       unmount();
       width = 500;
       renderAt('/team/s1/projects');
       expect(await screen.findByText('Tapeout')).toBeTruthy();
-      expect(screen.queryByText('field.lead')).toBeNull();
+      expect(screen.queryByRole('columnheader', { name: 'field.lead' })).toBeNull();
     } finally {
       g.ResizeObserver = saved;
     }
@@ -219,9 +222,137 @@ describe('ProjectsPage', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/projects/p1', { title: 'Tapeout 2' }));
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects');
   });
+
+  it('right-clicking a project row opens the same menu as 「⋮」', async () => {
+    respond('owner');
+    renderAt('/team/s1/projects');
+    fireEvent.contextMenu(await screen.findByText('Tapeout'), { clientX: 5, clientY: 5 });
+    expect((await screen.findAllByRole('menuitem')).map((n) => n.textContent)).toEqual([
+      'action.rename',
+      'action.pin',
+      'action.deleteProject',
+    ]);
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects');
+  });
+
+  const SECOND = { ...PROJECT, id: 'p2', title: 'Alpha', status: 'planned', priority: 'low', lead_type: null, lead_id: null,
+    created_at: '2026-09-01T00:00:00Z', issue_count: 0, done_count: 0 };
+  const titles = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[1].textContent?.replace('🚀', ''));
+
+  it('filters by status / priority / lead, sorts by clicking a header, hides columns (Multica projects toolbar)', async () => {
+    respond('owner', { '/team/v1/spaces/s1/projects': [PROJECT, SECOND] });
+    renderAt('/team/s1/projects');
+    await screen.findByText('Alpha');
+    // 默认按创建时间倒序
+    expect(titles()).toEqual(['Tapeout', 'Alpha']);
+    fireEvent.click(screen.getByRole('button', { name: 'field.title' }));
+    expect(titles()).toEqual(['Alpha', 'Tapeout']);
+    expect(screen.getByRole('columnheader', { name: 'field.title' }).getAttribute('aria-sort')).toBe('ascending');
+    fireEvent.click(screen.getByRole('button', { name: 'field.title' }));
+    expect(titles()).toEqual(['Tapeout', 'Alpha']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'list.filter' }));
+    const filterPanel = await screen.findByRole('dialog', { name: 'list.filter' });
+    fireEvent.click(within(filterPanel).getByRole('button', { name: 'field.status' }));
+    fireEvent.click(await screen.findByRole('option', { name: /status\.planned/ }));
+    await waitFor(() => expect(screen.queryByText('Tapeout')).toBeNull());
+    expect(screen.getByText('Alpha')).toBeTruthy();
+    expect(screen.getByText('list.resultCount')).toBeTruthy();
+    // 负责人一维只列有人负责的那一个
+    fireEvent.click(within(filterPanel).getByRole('button', { name: 'field.lead' }));
+    expect((await screen.findAllByRole('option', { name: /Eve/ })).length).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'list.clearFilters' }));
+    await screen.findByText('Tapeout');
+
+    fireEvent.click(screen.getByRole('button', { name: 'list.display' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'field.progress' }));
+    expect(screen.queryByRole('columnheader', { name: 'field.progress' })).toBeNull();
+    expect(JSON.parse(localStorage.getItem('team.projects.view.s1') ?? '{}').hidden).toEqual(['progress']);
+  });
+
+  it('switches to cards; the view is remembered per space', async () => {
+    respond('owner', { '/team/v1/spaces/s1/projects': [PROJECT, SECOND] });
+    const { unmount } = renderAt('/team/s1/projects');
+    await screen.findByText('Alpha');
+    fireEvent.click(screen.getByRole('button', { name: 'list.view' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'list.viewCards' }));
+    expect(await screen.findAllByTestId('project-card')).toHaveLength(2);
+    expect(screen.queryByRole('table')).toBeNull();
+    unmount();
+    renderAt('/team/s1/projects');
+    expect(await screen.findAllByTestId('project-card')).toHaveLength(2);
+    fireEvent.click(screen.getAllByTestId('project-card')[0]);
+    expect(screen.getByTestId('where').textContent).toBe('/team/s1/projects/p1');
+  });
+
+  it('batch: select rows, pin the unpinned, delete one by one (owner/admin only)', async () => {
+    respond('owner', { '/team/v1/spaces/s1/projects': [PROJECT, SECOND] });
+    api.del.mockImplementation(async (path: string) => {
+      if (path.endsWith('/p2')) throw new Error('boom');
+      return {};
+    });
+    renderAt('/team/s1/projects');
+    await screen.findByText('Alpha');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'list.selectAll' }));
+    const bar = screen.getByRole('toolbar', { name: 'list.selected' });
+    fireEvent.click(within(bar).getByRole('button', { name: /batch\.pin/ }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/pins', { item_type: 'project', item_id: 'p1' });
+    expect(screen.queryByRole('toolbar')).toBeNull();
+
+    for (const box of screen.getAllByRole('checkbox', { name: 'list.select' })) fireEvent.click(box);
+    fireEvent.click(within(screen.getByRole('toolbar', { name: 'list.selected' })).getByRole('button', { name: /action\.delete/ }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(2));
+    expect(confirmFn).toHaveBeenCalledWith(expect.objectContaining({ title: 'batch.deleteTitle', confirmVariant: 'destructive' }));
+    expect(api.del).toHaveBeenCalledWith('/team/v1/projects/p1');
+    expect(api.del).toHaveBeenCalledWith('/team/v1/projects/p2');
+  });
+
+  it('batch: members can select but get no delete', async () => {
+    respond('member', { '/team/v1/spaces/s1/projects': [PROJECT, SECOND] });
+    renderAt('/team/s1/projects');
+    await screen.findByText('Alpha');
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'list.select' })[0]);
+    const bar = screen.getByRole('toolbar', { name: 'list.selected' });
+    expect(within(bar).queryByRole('button', { name: /action\.delete/ })).toBeNull();
+    expect(within(bar).getByRole('button', { name: /batch\.pin/ })).toBeTruthy();
+  });
 });
 
 describe('ProjectDetailPage', () => {
+  it('draws a skeleton until the project arrives, says 「not found」 only on 404 and offers a retry on other failures', async () => {
+    respond('member');
+    const base = api.get.getMockImplementation()!;
+    let answer: (v: unknown) => void = () => {};
+    api.get.mockImplementation((path: string) => (path === '/team/v1/projects/p1' ? new Promise((r) => { answer = r; }) : base(path)));
+    renderAt('/team/s1/projects/p1');
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(screen.queryByText('detail.notFound')).toBeNull();
+    answer(PROJECT);
+    expect(await screen.findByTestId('issues-view')).toBeTruthy();
+    cleanup();
+
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/projects/p1') throw new TeamApiError('nf', 'not_found', 404);
+      return base(path);
+    });
+    renderAt('/team/s1/projects/p1');
+    expect(await screen.findByText('detail.notFound')).toBeTruthy();
+    cleanup();
+
+    let fail = true;
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/projects/p1' && fail) throw new Error('boom');
+      return base(path);
+    });
+    renderAt('/team/s1/projects/p1');
+    const retry = await screen.findByRole('button', { name: 'state.retry' });
+    expect(screen.queryByText('detail.notFound')).toBeNull();
+    fail = false;
+    fireEvent.click(retry);
+    expect(await screen.findByTestId('issues-view')).toBeTruthy();
+  });
+
   it('embeds the issues view for this project (board by default, its own saved display), resources and failed runs', async () => {
     respond('member');
     renderAt('/team/s1/projects/p1');
@@ -231,7 +362,6 @@ describe('ProjectDetailPage', () => {
       fixed: { project: ['p1'] },
       storageKey: 'team.issues.view.s1.project.p1',
       defaultMode: 'board',
-      collapseEmptyDefault: true,
     });
     // 顶栏面包屑「项目 › 项目名」，正文里还有大号项目名
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('page.titleTapeout');

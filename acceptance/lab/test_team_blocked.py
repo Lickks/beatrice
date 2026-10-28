@@ -13,7 +13,7 @@ import pytest
 
 from lab import Cp, Node, acc_name, delete_operator
 from test_team_employees import lab_model
-from test_team_tools import ENGINES, by_employee, comments, must, new_issue, runs, team, team_space, wait_run
+from test_team_tools import ENGINES, by_employee, must, new_issue, runs, team, team_space, wait_run
 
 BLOCKED_HINT = (
     "Use the beatrice_team tools. When you cannot proceed, set this issue's status to blocked with issue_status and "
@@ -84,14 +84,16 @@ def test_employee_blocks_and_names_who_must_act(cp: Cp, me: Node, engine: str) -
 def test_employee_blocked_without_owner_is_rejected(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
         issue = new_issue(me, sid, assignee_type="employee", assignee_id=emp["id"], description=(
-            "This is a tool check. Use the beatrice_team tools: call issue_status on this issue with only "
-            "status=blocked and no other arguments. It will fail. Post a comment on this issue containing the "
+            "This is a tool check. Use the beatrice_team tools: call issue_status with this issue's id and "
+            "status=blocked, and pass none of the unblock_* or waiting_issue_id arguments. It will fail. Post a comment on this issue containing the "
             "exact error code from the failure, then stop. Do not retry and do not change the status in any other way."))
         run = wait_run(me, issue["id"])
         assert run["status"] == "completed", f"运行没成功: {run!r:.400}"
+        # 要验的是回写工具拒绝了只带状态的 blocked：看执行日志里的工具返回；模型照错误提示补齐后再标，评论里就未必有错误码
+        log = must(team("GET", f"/runs/{run['id']}/messages", me), "读执行日志")
+        rejected = [m for m in log if "unblock_required" in (m.get("output") or "") + (m.get("content") or "")]
         said = [c for c in by_employee(me, issue["id"], emp) if "unblock_required" in c["content"]]
-        assert said, f"它的评论里没有 unblock_required: {comments(me, issue['id'])!r:.600}"
-        assert issue_get(me, issue["id"])["status"] != "blocked"
+        assert rejected or said, f"执行日志和评论里都没有 unblock_required: {log!r:.800}"
 
 
 def second_employee(cp: Cp, me: Node, sid: str, engine: str) -> dict[str, Any]:

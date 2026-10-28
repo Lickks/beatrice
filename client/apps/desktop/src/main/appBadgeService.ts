@@ -5,6 +5,8 @@ import { createLogger } from './logger';
 
 const log = createLogger('appBadgeService');
 const attentionSessionIds = new Set<string>();
+/** Team 收件箱未读（按任务算，所有团队空间合计；照 Multica 把收件箱未读挂到任务栏 / Dock 角标）。没有团队空间时恒为 0 */
+let teamUnreadCount = 0;
 
 // channel 常量与 intent 类型的正本在 shared/sessionAttention.ts(preload fan-out /
 // renderer store 同源引用);这里 re-export 维持 main 侧既有引用面。
@@ -28,6 +30,9 @@ export function initAppBadgeService(deps: AppBadgeServiceDeps): void {
     if (typeof sessionId !== 'string' || sessionId.length === 0) return;
     markSessionNeedsAttention(sessionId);
   });
+  ipcMain.handle('notification:set-team-unread', async (_event, count: unknown): Promise<void> => {
+    setTeamUnreadCount(typeof count === 'number' && Number.isFinite(count) ? count : 0);
+  });
   ipcMain.handle('notification:clear-session-attention', async (_event, sessionId: unknown, intent: unknown): Promise<void> => {
     if (typeof sessionId !== 'string' || sessionId.length === 0) return;
     clearSessionAttention(sessionId, intent === 'explicit' ? 'explicit' : 'passive');
@@ -43,6 +48,13 @@ export function markSessionNeedsAttention(sessionId: string): void {
     applyBadge();
     onSessionAttentionMarked?.(sessionId);
   }
+}
+
+export function setTeamUnreadCount(count: number): void {
+  const next = Math.max(0, Math.floor(count));
+  if (next === teamUnreadCount) return;
+  teamUnreadCount = next;
+  applyBadge();
 }
 
 export function clearSessionAttention(sessionId: string, intent: SessionAttentionClearIntent = 'passive'): void {
@@ -80,7 +92,7 @@ export function hasSessionAttention(sessionId: string): boolean {
 }
 
 function applyBadge(): void {
-  const count = attentionSessionIds.size;
+  const count = attentionSessionIds.size + teamUnreadCount;
   if (process.platform === 'win32') {
     applyWindowsBadge(count);
     return;

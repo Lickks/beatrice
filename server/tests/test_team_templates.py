@@ -43,8 +43,7 @@ class Env:
             "name": "Lead", "engine": "claude", "model": "claude-x", "effort": "high", "instructions": "Lead it",
             "access": "members", "access_members": [self.bob["id"]], "skill_ids": [skill],
             "custom_env": {"GITLAB_TOKEN": SECRETS[0]},
-            "mcp_config": {"srv": {"command": "x", "env": {"API_KEY": SECRETS[1]}}},
-            "custom_args": ["--token", "abc"]})["id"]
+            "mcp_config": {"srv": {"command": "x", "env": {"API_KEY": SECRETS[1]}}}})["id"]
         dev = self.req("POST", f"/spaces/{sid}/employees", json={"name": "Dev", "engine": "claude",
                                                                  "access": "space"})["id"]
         squad = self.req("POST", f"/spaces/{sid}/squads", json={"name": "Core", "leader_id": lead})["id"]
@@ -173,7 +172,7 @@ def test_install_creates_everything_owned_by_installer(env: Env) -> None:
     lead_id, dev_id = made["employees"]["e1"], made["employees"]["e2"]
     lead = env.req("GET", f"/employees/{lead_id}", env.carol)
     assert (lead["owner_id"], lead["engine"], lead["model"], lead["effort"]) == (env.carol["id"], "codex", "gpt-x", "")
-    assert lead["access_members"] == [] and lead["mcp_config"] == {} and lead["custom_args"] == []
+    assert lead["access_members"] == [] and lead["mcp_config"] == {} and "custom_args" not in lead
     assert [sk["id"] for sk in lead["skills"]] == [made["skills"]["s1"]]
     assert env.req("GET", f"/employees/{lead_id}/env", env.carol)["env"] == {"GITLAB_TOKEN": ""}
     skill = env.req("GET", f"/skills/{made['skills']['s1']}", env.carol)

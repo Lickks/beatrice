@@ -22,7 +22,7 @@ def setup() -> SimpleNamespace:
         s.add(tm.TeamMember(space_id="tsp", user_id=bob["id"], role="member", created_at=iso()))
         s.add(tm.TeamMember(space_id="tsp2", user_id=carol["id"], role="owner", created_at=iso()))
         s.add(tm.TeamEmployee(user_id=emp["id"], space_id="tsp", owner_id=alice["id"], name="Eve", engine="codex",
-                              starters_json=[], access_members_json=[], custom_env_json={}, custom_args_json=[],
+                              starters_json=[], access_members_json=[], custom_env_json={},
                               mcp_config_json={}, created_at=iso(), updated_at=iso()))
     return SimpleNamespace(h=h, alice=alice, bob=bob, carol=carol, emp=emp["id"])
 

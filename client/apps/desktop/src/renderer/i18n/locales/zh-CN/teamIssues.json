@@ -65,7 +65,11 @@
     "unstaged": "未分阶段"
   },
   "property": {
-    "empty": "未填写"
+    "empty": "未填写",
+    "addPlaceholder": "输入内容后回车添加",
+    "urlScheme": "链接必须以 http:// 或 https:// 开头。",
+    "openLink": "打开链接",
+    "removeItem": "移除 {{value}}"
   },
   "action": {
     "clear": "清除",
@@ -158,7 +162,9 @@
     "pending": "有一份未提交的草稿（{{time}}）",
     "restoreDraft": "恢复",
     "discard": "丢弃",
-    "draftSaved": "已存为草稿，下次新建时带出来"
+    "draftSaved": "已存为草稿，下次新建时带出来",
+    "moreFields": "更多字段",
+    "titleRequired": "请输入标题后再创建"
   },
   "quick": {
     "title": "用数字员工创建",
@@ -179,10 +185,19 @@
   },
   "attachment": {
     "add": "添加附件",
-    "uploading": "上传中…"
+    "uploading": "上传中…",
+    "delete": "删除附件 {{name}}",
+    "deleteTitle": "删除这个附件？",
+    "deleteDescription": "「{{name}}」会从这里移除，无法撤销。",
+    "openExternal": "用系统程序打开",
+    "previewLoading": "正在加载预览…",
+    "previewUnsupported": "这种文件不能在应用里预览",
+    "previewTooLarge": "文件太大，不能在应用里预览",
+    "previewFailed": "预览加载失败"
   },
   "detail": {
     "properties": "属性",
+    "addField": "添加字段",
     "subIssues": "子任务",
     "progress": "已完成 {{closed}}/{{total}}",
     "addSubIssue": "新建子任务",
@@ -193,15 +208,20 @@
     "delete": "删除任务",
     "deleteTitle": "删除这个任务？",
     "deleteDescription": "删除后无法恢复，只想停掉的话把状态改为「已取消」。",
-    "working": "{{names}} 在工作",
-    "queued": "{{names}} 排队中",
     "editDescription": "编辑描述",
     "activity": "动态",
     "addSubIssueInline": "添加子任务",
     "deleted": "已删除 {{id}}",
     "askEmployee": "问员工",
     "askEmployeeHint": "带着这个任务私下问数字员工",
-    "more": "更多操作"
+    "more": "更多操作",
+    "doneEditing": "完成",
+    "reactIssue": "给任务加表情",
+    "subIssueDisplay": "子任务行显示的属性",
+    "openInWindow": "在新窗口打开",
+    "markDone": "标记为已完成",
+    "archiveNotification": "归档",
+    "selectAllSubIssues": "全选子任务"
   },
   "activity": {
     "system": "系统",
@@ -263,7 +283,7 @@
     "blockedOnIssue": "{{who}} 标为受阻，等任务 {{identifier}}"
   },
   "comment": {
-    "placeholder": "写评论…（@ 提及，Ctrl+Enter 发送）",
+    "placeholder": "写评论…（@ 提及，{{shortcut}} 发送）",
     "replyPlaceholder": "回复…",
     "send": "发送",
     "noteHint": "/note：不会触发任何数字员工",
@@ -289,7 +309,9 @@
     "retryRun": "重试这次运行",
     "repeated": "同样的报错出现了 {{count}} 次",
     "showLog": "查看日志",
-    "hideLog": "收起日志"
+    "hideLog": "收起日志",
+    "copy": "复制",
+    "copied": "已复制评论内容"
   },
   "mention": {
     "label": "提及",
@@ -297,8 +319,16 @@
     "kind": {
       "member": "成员",
       "employee": "数字员工",
-      "squad": "小队"
-    }
+      "squad": "小队",
+      "project": "项目"
+    },
+    "group": {
+      "users": "用户",
+      "issues": "任务",
+      "cancelled": "已取消"
+    },
+    "searching": "搜索中...",
+    "noResults": "无结果"
   },
   "preview": {
     "label": "触发预览",
@@ -340,7 +370,12 @@
       "delivering": "插话：送达中…",
       "delivered": "插话：已送达",
       "failed": "插话：未送达"
-    }
+    },
+    "restartOption": "停止 {{name}} 当前这一轮，按这条重新开始",
+    "afterRunHint": "{{name}} 这一轮结束后再处理这条",
+    "attachmentNotice": "插话只支持文字，带附件的评论会在这一轮结束后处理。",
+    "restartSend": "停止并发送",
+    "restartFailed": "没能停止当前运行，评论还没有发送。"
   },
   "quickAction": {
     "label": "快捷操作"
@@ -357,9 +392,60 @@
   "deliverables": {
     "title": "交付物",
     "version": "第 {{n}} 版",
-    "openFailed": "打开文件失败",
     "copyBranch": "点击复制分支名",
     "branchCopied": "已复制分支名"
+  },
+  "sourceContext": {
+    "createAction": "从这条评论创建子任务",
+    "previewLoading": "正在加载来源上下文预览…",
+    "previewFailed": "来源预览不可用，请刷新后再创建。",
+    "previewAnchorDeleted": "来源评论已被删除，无法再基于这条评论创建子任务。",
+    "previewIssueDeleted": "来源任务已删除，无法再基于它的评论创建子任务。",
+    "refresh": "刷新",
+    "previewSummary_other": "来自 {{identifier}} 的上下文 · 任务描述 + {{count}} 条评论",
+    "threadHistory": "捕获时的讨论",
+    "sourceComment": "来源评论",
+    "commentChange": {
+      "added": "捕获后新增",
+      "changed": "捕获后修改",
+      "deleted": "捕获后删除"
+    },
+    "subIssueOf": "属于父任务",
+    "createdFrom": "创建自",
+    "contextSnapshot": "上下文快照",
+    "summaryChanged": "来源有更新",
+    "summaryUnavailable": "来源不可用",
+    "viewerTitle": "上下文快照",
+    "viewerExpand": "放大",
+    "viewerRestore": "还原大小",
+    "agentReceived": "创建时提供给数字员工",
+    "sourceChanged": "来源在捕获后发生了变化。",
+    "sourceCheckFailed": "暂时无法检查当前来源。",
+    "capturedStillAvailable": "捕获的上下文仍可查看。",
+    "issueDeleted": "来源任务已删除",
+    "issueDeletedAfterCapture": "来源任务在捕获后被删除。",
+    "changed": "变化项：",
+    "changeSubject": {
+      "issue_title": "任务标题",
+      "issue_description": "任务描述",
+      "issue_description_attachments": "任务附件",
+      "comment_thread": "讨论"
+    },
+    "filesAdded": "新增附件：{{names}}",
+    "filesRemoved": "移除附件：{{names}}",
+    "openCurrent": "跳转到来源评论",
+    "identifierNow": "捕获时的编号 · 现为 {{identifier}}",
+    "authorAtCapture": "捕获时为 {{name}}",
+    "authorRenamed": "捕获时为 {{captured}} · 现为 {{current}}",
+    "authorArchived": "已归档",
+    "authorDeletedAgent": "数字员工已删除",
+    "authorLeft": "已不在团队空间",
+    "errorSourceChanged": "来源已经变了，请看一眼刷新后的预览再提交。",
+    "errorTooLarge": "要捕获的来源上下文超过了上限。",
+    "errorCommentLimit": "来源讨论至少有 {{n}} 条评论，上限 256 条。",
+    "errorTextLimit": "来源文本 {{size}} 字节，上限 1 MiB。",
+    "errorAttachmentCountLimit": "来源有 {{n}} 个附件，上限 100 个。",
+    "errorAttachmentSizeLimit": "来源附件合计 {{size}} 字节，上限 500 MiB。"
   },
   "annotation": {
     "add": "加入回复",
@@ -392,5 +478,94 @@
     "skip": "跳过",
     "clear": "清除",
     "confirm": "保存并通知"
+  },
+  "menu": {
+    "rename": "重命名任务",
+    "relations": "关系",
+    "createSubIssue": "创建子任务",
+    "setParent": "设置父任务…",
+    "setParentHint": "选择父任务：本任务会挪到它下面",
+    "removeParent": "移除父任务",
+    "addSubIssue": "添加子任务…",
+    "addSubIssueHint": "选择一个任务，把它挪到本任务下面",
+    "markDuplicate": "标为重复…",
+    "today": "今天",
+    "tomorrow": "明天",
+    "nextWeek": "下周",
+    "clearDate": "清除日期"
+  },
+  "revision": {
+    "compareTitle": "标题存在并发修改，请比较两个版本。",
+    "compareDescription": "描述存在并发修改，请比较两个版本。",
+    "serverVersion": "服务端最新版本",
+    "localVersion": "你的本地版本",
+    "keepLocal": "保留我的版本",
+    "useServer": "使用最新版本"
+  },
+  "htmlBlock": {
+    "view": "查看方式",
+    "preview": "预览",
+    "source": "源码",
+    "fullscreen": "全屏查看",
+    "copy": "复制源码",
+    "copied": "已复制",
+    "failed": "预览加载失败"
+  },
+  "threadNav": {
+    "label": "讨论导航",
+    "replyLabel": "{{author}} 的回复：{{title}}",
+    "resolvedLabel": "已解决：{{title}}"
+  },
+  "hoverCard": {
+    "notFound": "找不到，或者你没有权限查看",
+    "unassigned": "未分配",
+    "lead": "负责人",
+    "issues": "任务",
+    "issueProgress": "已完成 {{done}} / {{total}}",
+    "link": "链接",
+    "copyLink": "复制链接",
+    "linkCopied": "链接已复制",
+    "openLink": "在浏览器中打开"
+  },
+  "prefs": {
+    "title": "评论",
+    "sticky": "评论栏固定在底部",
+    "runningReply": {
+      "title": "回复正在运行的数字员工时",
+      "steer": "织进当前这一轮",
+      "after_run": "这一轮结束后开始",
+      "hint": "只决定默认选项，每条评论发送前仍可单独修改。"
+    }
+  },
+  "peek": {
+    "panel": "任务预览",
+    "previous": "上一个任务",
+    "next": "下一个任务",
+    "openFullPage": "打开完整页面",
+    "close": "关闭预览",
+    "openMode": "点击卡片或行时打开",
+    "openModeHint": "按住 Shift 点击会打开另一种。鼠标停在任务上按空格也能预览。",
+    "page": "详情页",
+    "peek": "悬浮预览"
+  },
+  "createFields": {
+    "title": "创建任务时显示的字段",
+    "hint": "勾上的字段常驻在新建任务对话框的工具栏上；没勾的收进「⋯」菜单，已经有值时会自动显示。",
+    "field": "字段",
+    "manual": "手动创建",
+    "quick": "数字员工创建",
+    "unsupported": "数字员工创建不支持这个字段"
+  },
+  "window": {
+    "mainOnly": "弹出窗口只显示任务详情，其他页面请在主窗口打开"
+  },
+  "agentActivity": {
+    "workingOne": "{{name}} 在工作",
+    "queuedOne": "{{name}} 排队中",
+    "workingMany": "{{count}} 个数字员工工作中",
+    "queuedMany": "{{count}} 个数字员工排队中",
+    "running": "正在工作",
+    "queued": "排队中",
+    "open": "查看执行日志"
   }
 }

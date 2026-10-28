@@ -1074,6 +1074,7 @@ interface ElectronAPI {
         pluginId?: string;
         marketplace?: string;
         version?: string;
+        sourceUrl?: string;
       }>;
       commands: Array<{
         name: string;
@@ -1088,6 +1089,21 @@ interface ElectronAPI {
       agent: 'claude-code' | 'codex';
       mode?: 'file' | 'folder';
     }) => Promise<{ canceled: boolean; name?: string; path?: string; installed?: boolean }>;
+    listLocalPackages: (params: {
+      kind: 'skill' | 'plugin';
+      agent?: 'claude-code' | 'codex';
+    }) => Promise<Array<{ name: string; description: string; path: string; source: string }>>;
+    addPackage: (params: {
+      kind: 'skill' | 'plugin';
+      agent?: 'claude-code' | 'codex';
+      source: 'manual' | 'url' | 'local';
+      url?: string;
+      path?: string;
+      name?: string;
+      description?: string;
+      content?: string;
+      overwrite?: boolean;
+    }) => Promise<{ conflict: boolean; name: string }>;
     uninstallPlugin: (
       name: string,
       agent: 'claude-code' | 'codex',
@@ -1166,7 +1182,14 @@ interface ElectronAPI {
     /** 本机文件夹打成 zip 传成 blob（项目资源「从本机文件夹上传」），返回 blob 视图 */
     uploadFolder: (spaceId: string, folderPath: string) => Promise<unknown>;
     openBlob: (blobId: string, filename: string) => Promise<{ path: string }>;
+    /** 文件字节，应用内预览附件用（超过 30 MB 报 413） */
+    readBlob: (blobId: string) => Promise<Uint8Array>;
+    /** 把 HTML 交给隔离页托管，返回 iframe 地址（cindy-mcp-app:，自带 CSP）；用完 unmountHtmlPreview */
+    mountHtmlPreview: (html: string) => Promise<string>;
+    unmountHtmlPreview: (url: string) => Promise<boolean>;
     startEvents: () => Promise<boolean>;
+    /** 新开一个只显示该任务详情的窗口；id 不合法时返回 false */
+    openIssueWindow: (spaceId: string, issueId: string) => Promise<boolean>;
     onEvent: (callback: (frame: unknown) => void) => () => void;
     /** 系统通知横幅；点击后主窗口前台并收到 onNavigate(route)。系统不支持时返回 false */
     notify: (payload: { title: string; body: string; route: string }) => Promise<boolean>;
@@ -2067,7 +2090,7 @@ interface ElectronAPI {
   profileUpdate: (params: {
     name: string | null;
     avatar: { type: 'keep' } | { type: 'set'; filePath: string } | { type: 'reset' };
-  }) => Promise<{ ok: true }>;
+  }) => Promise<{ ok: true; synced?: boolean }>;
 
   // Slack 官方 MCP(slackOfficial)已于 2026-07-15 退役(能力迁入内置意识 cindy-slack);
   // github / gitlab bridge 已于 2026-07-14 退役(GitHub 能力迁入内置意识
@@ -2751,6 +2774,8 @@ interface ElectronAPI {
   };
   /** 将对应 session 标记为需要关注，显示 Dock/taskbar app badge。 */
   notificationMarkSessionAttention: (sessionId: string) => Promise<void>;
+  /** Team 收件箱未读合计（所有团队空间），并进 Dock/taskbar app badge。 */
+  notificationSetTeamUnread?: (count: number) => Promise<void>;
   /** 用户查看对应 session 后，清除系统级 Dock/taskbar attention badge。 */
   notificationClearSessionAttention: (
     sessionId: string,
@@ -6393,6 +6418,8 @@ interface SkillhubSkill {
   registryEntry: StoredInstall | null;
   /** 仅 AWB 个人目录里的 skill：是否开着。缺省 = 不支持开关（不显示）。 */
   cindyEnabled?: boolean;
+  /** 仅 AWB 个人目录里从 URL 导入的 skill：来源链接，详情页据此「从来源更新」。 */
+  sourceUrl?: string;
 }
 
 type SkillhubSourceStatus =

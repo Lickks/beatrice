@@ -4,9 +4,10 @@
 ``platform_settings`` 在执行节点库里是**另外两张表**，共用模型类会让两边的建表和
 查询互相串味。这里**不得** import ``awb_common.store`` 或 ``awb_node.*``。
 
-列类型一律用通用类型，测试才能在 SQLite 内存库上把同一套表建出来。唯一的例外是
-``platform_settings.value_json``：运行时配置整份 JSON 塞在这一列里，MySQL 上必须是
-MEDIUMTEXT。
+列类型一律用通用类型，测试才能在 SQLite 内存库上把同一套表建出来。例外是
+``platform_settings.value_json``（运行时配置整份 JSON 塞在这一列里），MySQL 上必须是
+MEDIUMTEXT。``users.avatar`` 是 :class:`AvatarText`（对象存储引用 / 存量 data URL），
+MySQL 上同样是 MEDIUMTEXT。
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from awb_cp.avatar_store import AvatarText
 
 
 class ControlBase(DeclarativeBase):
@@ -165,6 +168,8 @@ class User(ControlBase):
     )
     # human = 真人；ai = 数字员工（ADR-0006：不可登录的 User，档案在 team_employees）
     kind: Mapped[str] = mapped_column(String(16), nullable=False, server_default="human")
+    #: 头像 data URL（本人在「个人资料」里改；库里存对象存储引用）；NULL = 没设，显示首字母
+    avatar: Mapped[str | None] = mapped_column(AvatarText(medium=True), nullable=True)
     model_group_id: Mapped[str | None] = mapped_column(
         String(64),
         ForeignKey(

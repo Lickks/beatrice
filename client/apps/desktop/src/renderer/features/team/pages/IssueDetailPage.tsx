@@ -1,85 +1,81 @@
 /**
  * 任务详情（照 Multica issue-detail）：
- * - 头部：面包屑（[来处 ›] 项目 › 编号）、问员工、订阅、置顶、删除。从收件箱 / 我的任务点进来（路由 state.from）时
+ * - 头部：面包屑（[来处 ›] 项目 › 编号）、问员工、「N 个数字员工工作中」（悬停看每个人，issues/detail/AgentActivityChip）、订阅、置顶、删除。从收件箱 / 我的任务点进来（路由 state.from）时
  *   面包屑前多一个「收件箱」/「我的任务」，点了后退回去（那边从地址恢复选中和页签）
- * - 主栏：「<数字员工> 在工作」状态条、标题（多行自动增高）、属性栏收起时的紧凑属性条（状态、优先级、负责人、最近一次运行）、
- *   最近一次运行失败的红条、描述编辑（和新建任务同一个所见即所得编辑器；revision 冲突时提示）、子任务（按阶段）、
- *   时间线、吸在底部的评论框
- * - 右栏（Multica 顺序）：属性、快捷操作、唤醒、重复、合并请求、交付物、执行日志、用量、创建者与时间
+ * - 主栏：标题（多行自动增高）、属性栏收起时的紧凑属性条（状态、优先级、负责人、最近一次运行）、
+ *   最近一次运行失败的红条、描述（issues/detail/IssueDescription：自动保存、冲突对比、表情回应、附件）、子任务（按阶段）、
+ *   时间线、吸在底部的评论框。标题照 Multica 失焦保存，别人同时改了标题时出「服务端版本 / 我的版本」对比（RevisionConflict）
+ * - 右栏（Multica 顺序）：属性、快捷操作、唤醒、重复、合并请求、交付物、执行日志（含费用合计与运行记录弹窗）、创建者与时间
  * - 「问员工」打开后，最右边再停靠一栏和数字员工的私下对话（chat/IssueChatDock），属性栏收进头部「属性」按钮，
  *   成「任务详情 + 对话」两栏；放不下「任务详情 480 + 对话 420」时对话改成浮在右侧的抽屉，任务详情不被挤
- * - 头部放不下时（页面窄于 720），置顶 / 删除收进「…」菜单、订阅收成铃铛图标，任务编号和「问员工」一直看得见
+ * - 头部最右是「…」，和列表行右键同一份任务菜单（IssueActionsMenu）；放不下时（页面窄于 720）置顶 / 删除两个按钮只留在「…」里、
+ *   订阅收成铃铛图标，任务编号和「问员工」一直看得见
+ * - 「…」左边的「在新窗口打开」图标把这条任务弹成独立窗口（地址带 teamIssueWindow=1，TeamIssueWindowLayout 只留这一页）；预览和弹出窗口里不显示
+ * - 照 Multica：Ctrl/Cmd+F 在正文栏里查找（issues/detail/IssueFind）；正文栏右缘讨论导航小地图（ThreadMinimap）；
+ *   离开再回到这个任务时滚回上次的位置（components/scrollRestore）；右栏左缘可拖宽，宽度记在本机
+ * - 从评论创建的子任务：标题下一行来源条（issues/detail/SourceContext），点开看来源快照
+ * - 定位评论：收件箱传 `highlightCommentId`，地址带 `?comment=<id>`（来源快照「跳转到来源评论」），时间线加载好后滚过去高亮
+ *   （issues/detail/commentFocus），这时不滚回上次的位置；评论菜单「从这条评论创建子任务」打开带来源预览的新建对话框
+ * - `IssueDetailBody` 的 `peek` 版是任务列表里的侧边预览（issues/peek）：照 Multica variant="peek"，没有属性栏（标题下一排属性代替）、
+ *   小地图、滚动恢复和「问员工」，置顶 / 删除只在「…」里，头部左边是预览的上下切换、右边是「打开完整页面」和关闭
  */
-import { ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AppWindow, Archive, Check, ChevronLeft, MessageCircle, MoreHorizontal, Pin, PinOff, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { MENU_ITEM_CLASS } from '@/features/cc-agent/sidebar/menuStyles';
+import { isTeamIssueWindow } from '@/lib/secondaryWindow';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
 import { DOCK_WIDTH, IssueChatDock } from '../chat/IssueChatDock';
-import { AnnotatableDescription } from '../comments/AnnotatableDescription';
+import { useComposerPrefs } from '../comments/composerPrefs';
+import { useBackLink, type BackLink } from '../components/backLink';
+import { LoadFailed } from '../components/LoadStates';
+import { useScrollRestore } from '../components/scrollRestore';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
+import { CreateIssueDialog } from '../issues/CreateIssueDialog';
+import { useIssueCreatedToast } from '../issues/createdToast';
 import { CommentComposer } from '../issues/detail/CommentComposer';
+import { CommentFocusContext, commentLandingTarget, useCommentLanding } from '../issues/detail/commentFocus';
 import { DeliverablesSection } from '../issues/detail/DeliverablesSection';
 import { DuplicatesSection } from '../issues/detail/DuplicatesSection';
-import { ExecutionLog, FailedRunBanner, isActiveRun, latestFailedRun } from '../issues/detail/ExecutionLog';
+import { AgentActivityChip } from '../issues/detail/AgentActivityChip';
+import { ExecutionLog, FailedRunBanner, latestFailedRun } from '../issues/detail/ExecutionLog';
 import { BlockedOnLine, UnblockDialog } from '../issues/detail/BlockedOn';
+import { IssueAsideSkeleton, IssueBodySkeleton, TimelineSkeleton } from '../issues/detail/IssueDetailSkeleton';
+import { IssueDescription } from '../issues/detail/IssueDescription';
+import { FindMirror, FindQueryProvider, IssueFindBar, useIssueFind } from '../issues/detail/IssueFind';
 import { IssueProperties, PropertyStrip } from '../issues/detail/IssueProperties';
+import { RevisionConflictCompare, saveTextField } from '../issues/detail/RevisionConflict';
+import { SourceContextBadge } from '../issues/detail/SourceContext';
 import { SubIssues } from '../issues/detail/SubIssues';
-import { Timeline } from '../issues/detail/Timeline';
+import { ThreadMinimap, type MinimapThread } from '../issues/detail/ThreadMinimap';
+import { mergeRepeatedRunErrors, Timeline } from '../issues/detail/Timeline';
 import { useIssueDetail } from '../issues/detail/useIssueDetail';
 import type { HandoffChoice } from '../issues/pickers';
+import { IssueActionsMenu, useIssuePin } from '../issues/IssueActionsMenu';
 import { useIssueWriter } from '../issues/runConfirm';
-import type { TeamIssue } from '../issues/types';
+import type { TeamComment, TeamIssue } from '../issues/types';
 import { promptsUnblock } from '../issues/unblock';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { QuickActionsSection } from '../quick-actions/QuickActionsSection';
 import { rememberIssue } from '../search/recentIssues';
-import { IssueUsageSection } from '../usage/IssueUsageSection';
 import { PullRequestsSection } from '../vcs/PullRequestsSection';
 import { WakeupHeaderChip } from '../wakeups/WakeupHeaderChip';
 import { WAKEUPS_SECTION_ID, WakeupsSection } from '../wakeups/WakeupsSection';
 
-const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
-
-interface PinRow {
-  id: string;
-  item_type: string;
-  item_id: string;
-}
-
-function usePin(spaceId: string, issueId: string) {
-  const [pin, setPin] = useState<PinRow | null>(null);
-  useEffect(() => {
-    teamApi
-      .get<PinRow[]>(`/team/v1/spaces/${spaceId}/pins`)
-      .then((list) => setPin((list ?? []).find((p) => p.item_type === 'issue' && p.item_id === issueId) ?? null))
-      .catch(() => setPin(null));
-  }, [spaceId, issueId]);
-  const toggle = async () => {
-    if (pin) {
-      await teamApi.del(`/team/v1/pins/${pin.id}`);
-      setPin(null);
-    } else {
-      setPin(await teamApi.post<PinRow>(`/team/v1/spaces/${spaceId}/pins`, { item_type: 'issue', item_id: issueId }));
-    }
-  };
-  return { pinned: Boolean(pin), toggle };
-}
-
 /** 任务详情最少留多宽，才和「问员工」并排停靠；不够就让对话浮成抽屉 */
 const DETAIL_MIN_WIDTH = 480;
-/** 任务详情页面窄于它时，头部的置顶 / 删除收进「…」 */
+/** 任务详情页面窄于它时，头部不再平铺置顶 / 删除（「…」里有） */
 const HEADER_TIGHT_WIDTH = 720;
+/** 标题框的字体、行高；查找时底下垫的镜像要一模一样 */
+const TITLE_CLASS = 'text-xl font-semibold';
 
 /**
  * 「问员工」怎么摆：外层（任务详情 + 对话）放得下「任务详情 480 + 对话 420」就并排停靠，对话最宽到给任务详情留够 480；
@@ -117,39 +113,46 @@ function useWidths() {
   return { ref: setBox, ...widths };
 }
 
-interface BackLink {
-  label: string;
-  onClick: () => void;
+/** 侧边预览里用：`leading` 放在面包屑前（上一条 / 下一条），`trailing` 放在头部最右（打开完整页面、关闭），删掉任务后调 `onDeleted` */
+export interface IssuePeekChrome {
+  leading: ReactNode;
+  trailing: ReactNode;
+  onDeleted: () => void;
 }
 
-/** 从哪个列表页点进来的：收件箱 / 我的任务（路由 state.from 是那一页带选中的地址） */
-function useBackLink(back: BackLink | undefined): BackLink | undefined {
-  const { t } = useTranslation('teamIssues');
-  const { t: ti } = useTranslation('teamInbox');
-  const navigate = useNavigate();
-  const from = (useLocation().state as { from?: unknown } | null)?.from;
-  if (back) return back;
-  if (typeof from !== 'string') return undefined;
-  const page = from.split('?')[0];
-  const label = page.endsWith('/inbox') ? ti('page.title') : page.endsWith('/my-issues') ? t('page.myIssues') : '';
-  return label ? { label, onClick: () => navigate(-1) } : undefined;
-}
-
-function DetailBody({ issueId, extraActions, back }: { issueId: string; extraActions?: ReactNode; back?: BackLink }) {
+export function IssueDetailBody({
+  issueId,
+  extraActions,
+  onDone,
+  back,
+  highlightCommentId,
+  peek,
+}: {
+  issueId: string;
+  extraActions?: ReactNode;
+  /** 收件箱嵌入时给：头部「标记为已完成」（没完成时先改成已完成）/「归档」（已完成时），点完调它把这条通知归档 */
+  onDone?: () => void;
+  back?: BackLink;
+  highlightCommentId?: string;
+  peek?: IssuePeekChrome;
+}) {
   const { t, i18n } = useTranslation('teamIssues');
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
-  const backLink = useBackLink(back);
+  const backLink = useBackLink(peek ? undefined : back);
   const catalog = useIssueCatalog();
   const dialog = useOptionalConfirmDialog();
   const write = useIssueWriter();
   const detail = useIssueDetail(issueId);
+  const composerPrefs = useComposerPrefs();
   const { issue, setIssue } = detail;
-  const { pinned, toggle: togglePin } = usePin(spaceId, issueId);
+  const { pinned, toggle: togglePin } = useIssuePin(spaceId, issueId);
   const [parent, setParent] = useState<TeamIssue | null>(null);
   const [title, setTitle] = useState('');
-  const [editingDesc, setEditingDesc] = useState(false);
-  const [desc, setDesc] = useState('');
+  /** 标题冲突时留住的本地版本（对比视图开着） */
+  const [titleConflict, setTitleConflict] = useState<string | null>(null);
+  /** 开始改标题时服务端的标题；改着的时候实时推来的新标题不覆盖输入框 */
+  const titleBase = useRef<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   /** 正在填「等谁 / 做什么」：改成受阻的那次改动（只改等谁时是空改动） */
@@ -159,10 +162,39 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
     () => new Set(detail.runs.filter((r) => r.status === 'running').map((r) => r.employee_id)),
     [detail.runs],
   );
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const [findRoot, setFindRoot] = useState<HTMLDivElement | null>(null);
+  const find = useIssueFind(findRoot, scroller);
+  const [params] = useSearchParams();
+  const focusTarget = commentLandingTarget(highlightCommentId ?? params.get('comment'), detail.entries);
+  const highlighted = useCommentLanding(focusTarget, Boolean(issue) && detail.timelineLoaded);
+  // 要定位评论时不滚回上次的位置（照 Multica：新的定位优先）；预览总从顶上开始（照 Multica：一瞥，不是要回来的地方），也不给完整页留位置
+  useScrollRestore(`issue:${issueId}`, peek ? null : scroller, Boolean(issue) && detail.timelineLoaded, Boolean(focusTarget));
+  /** 正在从这条评论创建子任务 */
+  const [subIssueFrom, setSubIssueFrom] = useState<string | null>(null);
+  const createdToast = useIssueCreatedToast(spaceId);
+  const commentFocus = useMemo(
+    () => ({ target: focusTarget, highlighted, onCreateSubIssue: setSubIssueFrom }),
+    [focusTarget, highlighted],
+  );
+  /** 小地图的讨论：和时间线同样合并掉重复的运行报错，按时间排 */
+  const threads = useMemo(() => {
+    const roots: MinimapThread[] = [];
+    const byRoot = new Map<string, MinimapThread>();
+    const comments = mergeRepeatedRunErrors(detail.entries).entries.filter((e) => e.type === 'comment') as TeamComment[];
+    for (const c of comments) {
+      if (c.id !== c.thread_root_id) continue;
+      const th = { root: c, replies: [] };
+      roots.push(th);
+      byRoot.set(c.id, th);
+    }
+    for (const c of comments) if (c.id !== c.thread_root_id) byRoot.get(c.thread_root_id)?.replies.push(c);
+    return roots;
+  }, [detail.entries]);
 
   useEffect(() => {
-    if (issue) setTitle(issue.title);
-  }, [issue?.title, issue?.revision]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (issue && titleBase.current === null && titleConflict === null) setTitle(issue.title);
+  }, [issue?.title, issue?.revision, titleConflict]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (issue) rememberIssue(spaceId, issue);
   }, [spaceId, issue?.id, issue?.title, issue?.status_category]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -178,7 +210,13 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
       </TeamPage>
     );
   }
-  if (!issue) return <TeamPage title={t('page.issues')} />;
+  if (!issue) {
+    return (
+      <TeamPage title={t('page.issues')} embedded={Boolean(peek)} aside={peek ? undefined : <IssueAsideSkeleton />}>
+        {detail.loadFailed ? <LoadFailed onRetry={detail.loadIssue} /> : <IssueBodySkeleton />}
+      </TeamPage>
+    );
+  }
 
   /** 改属性：确认窗 → PATCH；冲突 / 失败提示并重取 */
   const change = async (patch: Record<string, unknown>, handoff?: HandoffChoice) => {
@@ -201,25 +239,40 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
     void change(patch, handoff);
   };
 
-  const saveTitle = () => {
-    const next = title.trim();
-    if (!next || next === issue.title) return setTitle(issue.title);
-    void change({ title: next, expected_revision: issue.revision });
+  const mergeIssue = (next: TeamIssue) => setIssue((cur) => (cur ? { ...cur, ...next } : next));
+  /** 存标题：`base` 是开始改时的服务端标题；别人这期间改过标题就留住本地版本出对比（base 留着，再失焦仍按它判） */
+  const saveTitle = async (next: string, base: string) => {
+    try {
+      const r = await saveTextField(issue, 'title', next, base);
+      mergeIssue(r.issue);
+      setNotice(null);
+      if (r.conflict) return setTitleConflict(next);
+      titleBase.current = null;
+      setTitleConflict(null);
+      setTitle(r.issue.title);
+    } catch (e) {
+      setNotice(decodeTeamError(e).message);
+    }
   };
-  const saveDesc = async () => {
-    const saved = await change({ description: desc, expected_revision: issue.revision });
-    if (saved) setEditingDesc(false);
+  const blurTitle = () => {
+    const base = titleBase.current ?? issue.title;
+    const next = title.trim();
+    if (next && (next !== base || titleConflict !== null)) return void saveTitle(next, base);
+    // 没改（或清空了）：回到服务端最新标题，对比开着时回到本地版本
+    if (titleConflict === null) titleBase.current = null;
+    setTitle(titleConflict ?? issue.title);
   };
 
   const project = catalog.projects.find((p) => p.id === issue.project_id);
-  const working = detail.runs.filter((r) => r.status === 'running');
-  const queued = detail.runs.filter((r) => isActiveRun(r) && r.status !== 'running');
   const date = (iso: string) => new Date(iso).toLocaleString(i18n.language);
-  const { docked: chatDocked, dockMaxWidth, tight } = issueChatLayout(widths.box, widths.page);
+  const { docked: chatDocked, dockMaxWidth, tight: narrowHeader } = issueChatLayout(widths.box, widths.page);
+  const tight = narrowHeader || Boolean(peek);
   const category = catalog.status(issue.status)?.category ?? issue.status_category;
+  const doneKey = catalog.statuses.find((s) => s.category === 'done')?.key;
 
   const breadcrumb = (
     <span className="flex min-w-0 items-center gap-1">
+      {peek?.leading}
       {backLink && (
         <>
           <button
@@ -284,17 +337,6 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
         onChange={changeProps}
         onEditUnblock={() => setBlocking({ patch: {} })}
       />
-      <UnblockDialog
-        issue={issue}
-        open={blocking !== null}
-        onOpenChange={(open) => !open && setBlocking(null)}
-        onConfirm={(unblock) => {
-          const { patch, handoff } = blocking ?? { patch: {} };
-          // 只改等谁：跳过 / 清空都发 unblock: null；改成受阻时跳过就只改状态
-          const next = unblock || !('status' in patch) ? { ...patch, unblock } : patch;
-          void change(next, handoff);
-        }}
-      />
       <QuickActionsSection spaceId={spaceId} issueId={issue.id} />
       <WakeupsSection
         issueId={issue.id}
@@ -305,7 +347,6 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
       <PullRequestsSection issueId={issue.id} identifier={issue.identifier} />
       <DeliverablesSection issueId={issue.id} />
       <ExecutionLog runs={detail.runs} onChanged={detail.loadRuns} />
-      <IssueUsageSection issueId={issue.id} />
       <section className="border-t border-[var(--border-default)] px-4 py-3 text-xs text-[var(--text-secondary)]">
         <div>
           {t('field.creator')}：{catalog.actorName(issue.creator_type, issue.creator_id) || '—'}
@@ -323,15 +364,27 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
   const page = (
     <TeamPage
       title={breadcrumb}
-      aside={aside}
+      aside={peek ? undefined : aside}
+      embedded={Boolean(peek)}
       // 对话开着时属性栏收进「属性」按钮（点了浮出来），任务详情 + 对话两栏
       asideMinPage={chatOpen ? Number.POSITIVE_INFINITY : undefined}
       // 对话停靠在右边时窗口按钮在对话栏头上，任务头部不用让位，工具栏多出 144px
       windowInset={!(chatOpen && chatDocked)}
+      asideResizeKey="team.issueAsideWidth"
+      scrollRef={setScroller}
+      overlay={
+        <>
+          <IssueFindBar find={find} />
+          {!peek && <ThreadMinimap threads={threads} scroller={scroller} />}
+        </>
+      }
       actions={
         <>
+          {/* Ctrl/⌘J（team-toggle-chat）点的就是它；预览里放不下对话，不出 */}
+          {!peek && (
           <button
             type="button"
+            data-team-ask-employee
             aria-pressed={chatOpen}
             title={t('detail.askEmployeeHint')}
             className={cn(
@@ -343,33 +396,14 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
             <MessageCircle size={14} strokeWidth={1.8} />
             {t('detail.askEmployee')}
           </button>
+          )}
+          <AgentActivityChip runs={detail.runs} />
           <WakeupHeaderChip
             issueId={issue.id}
             onOpen={() => document.getElementById(WAKEUPS_SECTION_ID)?.scrollIntoView({ block: 'nearest' })}
           />
           <SubscribeButton issueId={issue.id} working={workingIds} compact={tight} />
-          {tight ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={t('detail.more')}
-                  title={t('detail.more')}
-                  className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
-                >
-                  <MoreHorizontal className="h-4 w-4" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-32">
-                <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={pinAction}>
-                  {pinned ? t('detail.unpin') : t('detail.pin')}
-                </DropdownMenuItem>
-                <DropdownMenuItem className={MENU_ITEM_CLASS} variant="danger" onSelect={() => void remove()}>
-                  {t('detail.delete')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : (
+          {!tight && (
             <>
               <button
                 type="button"
@@ -391,131 +425,166 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
               </button>
             </>
           )}
+          {/* 在新窗口打开（对应 Multica 标签页右键的「Open as new window」）；预览里不出，弹出窗本身里再开没有意义 */}
+          {!peek && !isTeamIssueWindow() && (
+            <button
+              type="button"
+              aria-label={t('detail.openInWindow')}
+              title={t('detail.openInWindow')}
+              className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+              onClick={() => void window.electronAPI.team.openIssueWindow(issue.space_id, issue.id).catch((e) => toast.error(decodeTeamError(e).message))}
+            >
+              <AppWindow className="h-4 w-4" />
+            </button>
+          )}
+          {/* 和列表行右键同一份菜单（照 Multica）；窄了置顶 / 删除只在这里面 */}
+          <IssueActionsMenu
+            issue={issue}
+            onDeleted={() => (peek ? peek.onDeleted() : navigate(teamPath(spaceId, 'issues')))}
+            trigger={
+              <button
+                type="button"
+                aria-label={t('detail.more')}
+                title={t('detail.more')}
+                className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+            }
+          />
+          {onDone &&
+            (category === 'done' || category === 'closed' ? (
+              <button
+                type="button"
+                aria-label={t('detail.archiveNotification')}
+                title={t('detail.archiveNotification')}
+                className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+                onClick={onDone}
+              >
+                <Archive className="h-4 w-4" />
+              </button>
+            ) : (
+              doneKey && (
+                <button
+                  type="button"
+                  aria-label={t('detail.markDone')}
+                  title={t('detail.markDone')}
+                  className="rounded-md p-1.5 hover:bg-[var(--surface-hover)]"
+                  // 改失败 / 在确认窗里取消时（change 返回 null）不归档
+                  onClick={() => void change({ status: doneKey }).then((saved) => saved && onDone())}
+                >
+                  <Check className="h-4 w-4" />
+                </button>
+              )
+            ))}
           {extraActions}
+          {peek?.trailing}
         </>
       }
     >
-      <div className="min-h-full">
-        <div className="mx-auto max-w-3xl px-6 py-4">
-          {(working.length > 0 || queued.length > 0) && (
-            <div
-              className="mb-3 flex items-center gap-2 rounded-md bg-[var(--surface-chip)] px-3 py-1.5 text-xs"
-              role="status"
-              data-working={working.length > 0 || undefined}
-            >
-              <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--accent-cta-bg)]" aria-hidden />
-              {working.length > 0
-                ? t('detail.working', { names: [...new Set(working.map((r) => r.employee_name))].join('、') })
-                : t('detail.queued', { names: [...new Set(queued.map((r) => r.employee_name))].join('、') })}
-            </div>
-          )}
-          {notice && <p className="mb-2 text-xs text-[var(--error-fg)]">{notice}</p>}
-          {/* 标题随内容自动增高、整段换行（Enter 保存，不插换行） */}
-          <textarea
-            aria-label={t('field.title')}
-            rows={1}
-            className="w-full resize-none bg-transparent text-xl font-semibold outline-none [field-sizing:content]"
-            value={title}
-            onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))}
-            onBlur={saveTitle}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                (e.target as HTMLTextAreaElement).blur();
-              }
-            }}
-          />
-          <WhenAsideHidden>
-            <PropertyStrip issue={issue} runs={detail.runs} onChange={changeProps} onRunsChanged={detail.loadRuns} />
-          </WhenAsideHidden>
-          <BlockedOnLine issue={issue} />
-          <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
-          <div className="mt-3">
-            {editingDesc ? (
-              <div className="flex flex-col gap-1">
-                {/* 和新建任务的描述同一个所见即所得编辑器；Ctrl/Cmd+Enter 保存，Esc 取消 */}
-                <div className="rounded-md border border-[var(--border-default)] bg-[var(--chat-input-bg)] focus-within:border-[var(--chat-input-border-focus)]">
-                  <Suspense fallback={<div className="min-h-[160px]" />}>
-                    <CommentEditor
-                      lists
-                      autoFocus
-                      initial={desc}
-                      label={t('field.description')}
-                      className="max-h-[60vh] min-h-[160px] overflow-y-auto p-2"
-                      onChange={setDesc}
-                      onTrigger={() => {}}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                          void saveDesc();
-                          return true;
-                        }
-                        if (e.key === 'Escape') {
-                          setEditingDesc(false);
-                          return true;
-                        }
-                        return false;
-                      }}
-                    />
-                  </Suspense>
-                </div>
-                <div className="flex justify-end gap-1">
-                  <button type="button" className="h-7 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]" onClick={() => setEditingDesc(false)}>
-                    {t('action.cancel')}
-                  </button>
-                  <button
-                    type="button"
-                    className="h-7 rounded-md bg-[var(--accent-cta-bg)] px-2 text-xs text-[var(--accent-pure-cta-fg)]"
-                    onClick={() => void saveDesc()}
-                  >
-                    {t('action.save')}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div
-                role="button"
-                tabIndex={0}
-                aria-label={t('detail.editDescription')}
-                // 正文和编辑器（richMarkdown）、Solo 消息正文同一档：15px / 1.6
-                className="block w-full cursor-text rounded-md p-1 text-left hover:bg-[var(--surface-hover-soft)] [&_[data-comment-content]>div]:text-15 [&_[data-comment-content]>div]:leading-[1.6]"
-                onClick={(e) => {
-                  // 点链接 / 提及，或刚拖选完文字（要批注）时不进编辑
-                  if ((e.target as HTMLElement).closest('a, [role="link"]') || window.getSelection()?.toString().trim()) return;
-                  setDesc(issue.description);
-                  setEditingDesc(true);
+      <FindQueryProvider find={find}>
+        <div ref={setFindRoot} className="min-h-full">
+          <div className="mx-auto max-w-3xl px-6 py-4">
+            {notice && <p className="mb-2 text-xs text-[var(--error-fg)]">{notice}</p>}
+            {/* 标题随内容自动增高、整段换行（Enter 保存，不插换行）；查找时底下垫一层镜像画高亮 */}
+            <div className="relative">
+              <FindMirror text={title} className={TITLE_CLASS} />
+              <textarea
+                aria-label={t('field.title')}
+                rows={1}
+                className={cn('relative w-full resize-none bg-transparent outline-none [field-sizing:content]', TITLE_CLASS)}
+                value={title}
+                onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))}
+                onFocus={() => {
+                  titleBase.current ??= issue.title;
                 }}
+                onBlur={blurTitle}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && e.target === e.currentTarget) {
-                    setDesc(issue.description);
-                    setEditingDesc(true);
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    (e.target as HTMLTextAreaElement).blur();
                   }
                 }}
-              >
-                {issue.description ? (
-                  <AnnotatableDescription issue={issue} />
-                ) : (
-                  <span className="text-sm text-[var(--text-tertiary)]">{t('create.descriptionPlaceholder')}</span>
-                )}
-              </div>
+              />
+            </div>
+            {titleConflict !== null && (
+              <RevisionConflictCompare
+                className="mt-2"
+                field="title"
+                serverValue={issue.title}
+                localValue={titleConflict}
+                onUseServer={() => {
+                  titleBase.current = null;
+                  setTitleConflict(null);
+                  setTitle(issue.title);
+                }}
+                onKeepLocal={() => void saveTitle(titleConflict, issue.title)}
+              />
             )}
-          </div>
-          <SubIssues issue={issue} data={detail.children} />
-          <section className="mt-8" aria-label={t('detail.activity')}>
-            <h2 className="mb-2 text-sm font-medium">{t('detail.activity')}</h2>
-            <Timeline
-              issue={issue}
-              entries={detail.entries}
-              runs={detail.runs}
-              supplements={detail.supplements}
-              onChanged={detail.loadTimeline}
+            {peek ? (
+              <PropertyStrip issue={issue} runs={detail.runs} onChange={changeProps} onRunsChanged={detail.loadRuns} full />
+            ) : (
+              <WhenAsideHidden>
+                <PropertyStrip issue={issue} runs={detail.runs} onChange={changeProps} onRunsChanged={detail.loadRuns} />
+              </WhenAsideHidden>
+            )}
+            {issue.source_context && <SourceContextBadge context={issue.source_context} parent={parent} />}
+            <BlockedOnLine issue={issue} />
+            <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
+            <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={setNotice} />
+            <SubIssues issue={issue} data={detail.children} onChanged={detail.loadChildren} />
+            <section className="mt-8" aria-label={t('detail.activity')}>
+              <h2 className="mb-2 text-sm font-medium">{t('detail.activity')}</h2>
+              <CommentFocusContext.Provider value={commentFocus}>
+                {detail.timelineLoaded ? (
+                  <Timeline
+                    issue={issue}
+                    entries={detail.entries}
+                    runs={detail.runs}
+                    supplements={detail.supplements}
+                    onChanged={detail.loadTimeline}
+                  />
+                ) : (
+                  <TimelineSkeleton />
+                )}
+              </CommentFocusContext.Provider>
+            </section>
+            <CreateIssueDialog
+              spaceId={spaceId}
+              open={subIssueFrom !== null}
+              onOpenChange={(open) => !open && setSubIssueFrom(null)}
+              anchorCommentId={subIssueFrom ?? undefined}
+              // 照 Multica：父任务、项目、负责人取自来源任务
+              defaults={{
+                parent_id: issue.id,
+                project_id: issue.project_id,
+                assignee_type: issue.assignee_type,
+                assignee_id: issue.assignee_id,
+              }}
+              onCreated={createdToast}
             />
-          </section>
-          {/* 评论框吸在中栏底部（照 Multica），长时间线里不用先滚到底再写；垫底色（开壁纸时全局样式换成壁纸画布），下面滚过的评论不会从框底下露出来 */}
-          <div className="sticky bottom-0 z-10 bg-[var(--surface)] pb-4 pt-3">
-            <CommentComposer issue={issue} runs={detail.runs} onSent={detail.loadTimeline} />
+                        {/* 评论框吸在中栏底部（照 Multica，设置「个人 · 评论」可关），长时间线里不用先滚到底再写；垫底色（开壁纸时只留一层顶部渐隐的背后模糊，不带底色，见 globals.css .team-comment-dock），下面滚过的评论不会从框底下露出来 */}
+            <div
+              className={cn('pb-4 pt-3', composerPrefs.sticky && 'team-comment-dock sticky bottom-0 z-10')}
+              data-sticky={composerPrefs.sticky || undefined}
+              data-find-ignore
+            >
+              <CommentComposer issue={issue} runs={detail.runs} onSent={detail.loadTimeline} />
+            </div>
           </div>
         </div>
-      </div>
+      </FindQueryProvider>
+      <UnblockDialog
+        issue={issue}
+        open={blocking !== null}
+        onOpenChange={(open) => !open && setBlocking(null)}
+        onConfirm={(unblock) => {
+          const { patch, handoff } = blocking ?? { patch: {} };
+          // 只改等谁：跳过 / 清空都发 unblock: null；改成受阻时跳过就只改状态
+          const next = unblock || !('status' in patch) ? { ...patch, unblock } : patch;
+          void change(next, handoff);
+        }}
+      />
     </TeamPage>
   );
   // 一直包一层，开关「问员工」时任务页不重挂（滚动位置、正在编辑的描述都留着）；第一个子元素必须是任务页（量宽度用）
@@ -535,14 +604,20 @@ function DetailBody({ issueId, extraActions, back }: { issueId: string; extraAct
 }
 
 /**
- * 嵌在别处（收件箱）时：`extraActions` 追加到头部右侧；`back` 在面包屑最前放一个返回（窄窗口回到通知列表）。
+ * 嵌在别处（收件箱）时：`extraActions` 追加到头部右侧；`onDone` 给了头部出「标记为已完成」/「归档」；`back` 在面包屑最前放一个返回（窄窗口回到通知列表）；
+ * `highlightCommentId` 是这条通知的评论，打开后滚过去高亮。
  */
-export function IssueDetailPage({ extraActions, back }: { extraActions?: ReactNode; back?: BackLink } = {}) {
+export function IssueDetailPage({
+  extraActions,
+  onDone,
+  back,
+  highlightCommentId,
+}: { extraActions?: ReactNode; onDone?: () => void; back?: BackLink; highlightCommentId?: string } = {}) {
   const spaceId = useTeamSpaceId();
   const { issueId = '' } = useParams<{ issueId: string }>();
   return (
     <IssueCatalogProvider spaceId={spaceId}>
-      <DetailBody key={issueId} issueId={issueId} extraActions={extraActions} back={back} />
+      <IssueDetailBody key={issueId} issueId={issueId} extraActions={extraActions} onDone={onDone} back={back} highlightCommentId={highlightCommentId} />
     </IssueCatalogProvider>
   );
 }

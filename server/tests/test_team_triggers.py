@@ -36,7 +36,7 @@ class Env:
             s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=(owner or self.alice)["id"],
                                   name=name, avatar="", engine="claude", access=access,
                                   access_members_json=members or [], starters_json=[], custom_env_json={},
-                                  custom_args_json=[], mcp_config_json={}, created_at=iso(), updated_at=iso()))
+                                  mcp_config_json={}, created_at=iso(), updated_at=iso()))
         return ai["id"]
 
     def squad(self, leader: str) -> str:
@@ -283,6 +283,48 @@ def test_edit_only_triggers_newly_added_mentions() -> None:
     out = e.req("PATCH", f"/comments/{c['id']}", json={"content": f"{m('employee', a)} {m('employee', b)} please"})
     assert [o["target_id"] for o in out["trigger_outcomes"]] == [b]
     assert [r.employee_id for r in e.runs_of(issue["id"], status="queued")] == [b]
+
+
+def test_edit_suppress_replaces_the_comment_skip_list() -> None:
+    e = Env()
+    a, b = e.employee(), e.employee()
+    issue = e.issue()
+    c = e.comment(issue["id"], "draft")
+    out = e.req("PATCH", f"/comments/{c['id']}", json={
+        "content": f"{m('employee', a)} {m('employee', b)} draft", "suppress_employee_ids": [b]})
+    assert [o["target_id"] for o in out["trigger_outcomes"]] == [a]
+    assert out["suppressed_employee_ids"] == [b]
+    # 不传就沿用记着的名单
+    out = e.req("PATCH", f"/comments/{c['id']}", json={"content": f"{m('employee', a)} {m('employee', b)} final"})
+    assert out["trigger_outcomes"] == [] and out["suppressed_employee_ids"] == [b]
+
+
+def test_project_mention_is_a_link_not_a_trigger() -> None:
+    e = Env()
+    emp = e.employee()
+    project = e.req("POST", f"/spaces/{e.space}/projects", json={"title": "Apollo"})
+    ref = f"[Apollo](mention://project/{project['id']})"
+    loose = e.issue()
+    assert e.comment(loose["id"], f"see {ref}")["trigger_outcomes"] == [] and e.runs_of(loose["id"]) == []
+    preview = e.req("POST", f"/issues/{loose['id']}/comments/trigger-preview", json={"content": f"see {ref}"})
+    assert preview == {"employees": [], "blocked": []}
+    # 和任务提及一样不挡默认路由：负责人照常被叫醒
+    owned = e.issue(assignee_type="employee", assignee_id=emp, suppress_run=True)
+    out = e.comment(owned["id"], f"see {ref}")["trigger_outcomes"]
+    assert [(o["target_id"], o["status"]) for o in out] == [(emp, "queued")]
+
+
+def test_restart_is_stop_then_comment() -> None:
+    """「停止并重新开始」照 Multica 由客户端先停运行再发评论：停掉后这条评论直接起一次新运行，不排在旧的后面。"""
+    e = Env()
+    emp = e.employee()
+    issue = e.issue(assignee_type="employee", assignee_id=emp)
+    (run,) = e.runs_of(issue["id"])
+    e.set_run(run.id, status="running")
+    e.req("POST", f"/runs/{run.id}/cancel", e.bob)
+    out = e.comment(issue["id"], "start over with this", e.bob)["trigger_outcomes"]
+    assert out == [{"target_type": "employee", "target_id": emp, "status": "queued", "reason_code": "queued"}]
+    assert [r.status for r in e.runs_of(issue["id"])] == ["cancelled", "queued"]
 
 
 def test_steer_into_running_turn() -> None:

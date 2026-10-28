@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """清掉用例留在 lab 上的 acc- 数据：用例自己的收尾没走完时的兜底。
 
-流水线在 lab 用例开跑前、跑完后各扫一次（conftest 里，ACC_SWEEP=1 时）；跑完后还扫出东西，
+lab 用例开跑前、跑完后各扫一次（conftest 里，ACC_SWEEP=1 时）；跑完后还扫出东西，
 说明有用例没收拾干净，整轮判红。也可以手动跑：python sweep.py。
 桌面用例长期共用的项目不动（FIXTURES）。
 """

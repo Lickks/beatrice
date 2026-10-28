@@ -17,6 +17,12 @@
 - ``PATCH  /team/v1/spaces/{id}/members/{uid}``  ``{role}``
 - ``DELETE /team/v1/spaces/{id}/members/{uid}``
 
+个人资料（本人，照 Multica PATCH /api/me 的显示名、头像；Solo 的「个人资料」也写这里）：
+
+- ``GET    /team/v1/me/profile``                 ``{id, username, display_name, avatar}``
+- ``PATCH  /team/v1/me/profile``                 ``{display_name?, avatar?}``；avatar 传空串 = 清掉。
+  改完给我所在的每个团队空间推 ``member:updated``
+
 置顶（个人）：
 
 - ``GET    /team/v1/spaces/{id}/pins`` / ``POST`` ``{item_type: issue|project|view, item_id}``（view = 保存的任务视图）
@@ -38,8 +44,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from awb_cp import models as cm
+from awb_cp.control_store import iso_utc
 from awb_cp.team import models as tm
-from awb_cp.team.blobs import blob_path
+from awb_cp.team.blobs import delete_blob_object
 from awb_cp.team.core import (
     ACTOR_MEMBER,
     ROLE_ADMIN,
@@ -69,6 +76,10 @@ MAX_SLUG = 64
 MAX_NAME = 128
 MAX_ICON = 256
 CANDIDATE_LIMIT = 20
+MAX_DISPLAY_NAME = 100
+#: 头像解码后的上限，和数字员工头像的上传上限一样（256 KB）
+MAX_AVATAR_BYTES = 256 * 1024
+AVATAR_RE = re.compile(r"^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$")
 PIN_TYPES = ("issue", "project", "view")
 
 #: Multica server/internal/handler/reserved_slugs.json，品牌名换成 beatrice
@@ -92,12 +103,22 @@ _CHILD_TABLES = (
     (tm.TeamRunSupplement, "run_id", tm.TeamRun, "id"),
     (tm.TeamSkillFile, "skill_id", tm.TeamSkill, "id"),
     (tm.TeamEmployeeSkill, "employee_id", tm.TeamEmployee, "user_id"),
+    (tm.TeamEmployeeMcpServer, "server_id", tm.TeamMcpServer, "id"),
     (tm.TeamSquadMember, "squad_id", tm.TeamSquad, "id"),
     (tm.TeamChatMessage, "chat_id", tm.TeamChat, "id"),
     (tm.TeamAutopilotTrigger, "autopilot_id", tm.TeamAutopilot, "id"),
     (tm.TeamAutopilotRun, "autopilot_id", tm.TeamAutopilot, "id"),
     (tm.TeamWakeupReceipt, "wakeup_id", tm.TeamWakeup, "id"),
 )
+
+
+def mark_onboarded(session: Session, user_id: str, now: str) -> None:
+    """记下这个人进过 Team（照 Multica onboarded_at，可重入）：走完 / 跳过首次引导、或建了团队空间之后都不再出引导。"""
+    profile = session.get(tm.TeamUserProfile, user_id)
+    if profile is None:
+        session.add(tm.TeamUserProfile(user_id=user_id, profile_description="", timezone="", onboarded_at=now, updated_at=now))
+    elif profile.onboarded_at is None:
+        profile.onboarded_at = profile.updated_at = now
 
 
 def default_prefix(slug: str) -> str:
@@ -156,33 +177,71 @@ def member_view(member: tm.TeamMember, user: cm.User | None) -> dict[str, Any]:
         "role": member.role,
         "username": user.username if user else "",
         "display_name": (user.display_name or user.username) if user else "",
+        "avatar": (user.avatar or "") if user else "",
         "kind": user.kind if user else USER_KIND_HUMAN,
         "created_at": member.created_at,
     }
 
 
+def profile_view(user: cm.User) -> dict[str, Any]:
+    return {"id": user.id, "username": user.username, "display_name": user.display_name or user.username,
+            "avatar": user.avatar or ""}
+
+
+def _profile_patch(body: dict[str, Any]) -> dict[str, Any]:
+    patch: dict[str, Any] = {}
+    if "display_name" in body:
+        name = str(body.get("display_name") or "").strip()
+        if not name:
+            raise TeamError("display_name is required", "team_display_name_required")
+        if len(name) > MAX_DISPLAY_NAME:
+            raise TeamError(f"display_name exceeds {MAX_DISPLAY_NAME} characters", "team_display_name_too_long")
+        patch["display_name"] = name
+    if "avatar" in body:
+        avatar = str(body.get("avatar") or "").strip()
+        # 只收图片 data URL：不让 javascript: 或外链地址进别人的 <img>
+        if avatar and not AVATAR_RE.match(avatar):
+            raise TeamError("avatar must be an image data URL", "team_avatar_invalid")
+        if (len(avatar) - avatar.find(",") - 1) * 3 // 4 > MAX_AVATAR_BYTES:
+            raise TeamError("avatar exceeds 256 KB", "team_avatar_too_large")
+        patch["avatar"] = avatar or None
+    return patch
+
+
 def pin_views(session: Session, rows: list[tm.TeamPin]) -> list[dict[str, Any]]:
-    """置顶视图带 ``title``：任务是「前缀-编号 标题」，项目是项目名，保存的视图是视图名；对象已删时为空串。"""
+    """置顶视图带 ``title``：任务是「前缀-编号 标题」，项目是项目名，保存的视图是视图名；对象已删时为空串。
+    侧栏按类型画图标：任务带 ``status`` / ``status_category`` / ``status_color``，项目带 ``icon``。"""
     issue_ids = [r.item_id for r in rows if r.item_type == "issue"]
     project_ids = [r.item_id for r in rows if r.item_type == "project"]
     view_ids = [r.item_id for r in rows if r.item_type == "view"]
     titles: dict[str, str] = {}
+    extra: dict[str, dict[str, Any]] = {}
     if issue_ids:
-        for issue_id, number, title, prefix in session.execute(
-            select(tm.TeamIssue.id, tm.TeamIssue.number, tm.TeamIssue.title, tm.TeamSpace.issue_prefix)
+        issues = session.execute(
+            select(tm.TeamIssue.id, tm.TeamIssue.number, tm.TeamIssue.title, tm.TeamIssue.status,
+                   tm.TeamIssue.space_id, tm.TeamSpace.issue_prefix)
             .join(tm.TeamSpace, tm.TeamSpace.id == tm.TeamIssue.space_id)
             .where(tm.TeamIssue.id.in_(issue_ids))
-        ):
+        ).all()
+        looks = {(sp, key): (category, color) for sp, key, category, color in session.execute(
+            select(tm.TeamStatus.space_id, tm.TeamStatus.key, tm.TeamStatus.category, tm.TeamStatus.color)
+            .where(tm.TeamStatus.space_id.in_({i.space_id for i in issues}), tm.TeamStatus.key.in_({i.status for i in issues}))
+        )}
+        for issue_id, number, title, status, space_id, prefix in issues:
             titles[issue_id] = f"{prefix}-{number} {title}"
+            category, color = looks.get((space_id, status), (None, ""))
+            extra[issue_id] = {"status": status, "status_category": category, "status_color": color}
     if project_ids:
-        titles.update(session.execute(
-            select(tm.TeamProject.id, tm.TeamProject.title).where(tm.TeamProject.id.in_(project_ids))
-        ).tuples().all())
+        for project_id, title, icon in session.execute(
+            select(tm.TeamProject.id, tm.TeamProject.title, tm.TeamProject.icon).where(tm.TeamProject.id.in_(project_ids))
+        ):
+            titles[project_id] = title
+            extra[project_id] = {"icon": icon}
     if view_ids:
         titles.update(session.execute(
             select(tm.TeamIssueView.id, tm.TeamIssueView.name).where(tm.TeamIssueView.id.in_(view_ids))
         ).tuples().all())
-    return [{**_pin_view(r), "title": titles.get(r.item_id, "")} for r in rows]
+    return [{**_pin_view(r), "title": titles.get(r.item_id, ""), **extra.get(r.item_id, {})} for r in rows]
 
 
 def _pin_view(row: tm.TeamPin) -> dict[str, Any]:
@@ -264,6 +323,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 raise TeamConflict("team space slug already exists", "team_slug_taken") from error
             session.add(tm.TeamMember(space_id=space.id, user_id=user["id"], role=ROLE_OWNER, created_at=now))
             seed_builtin_statuses(session, space.id)
+            mark_onboarded(session, user["id"], now)
             # 创建者别的设备上的切换器也要出现它
             publish(session, "space:created", {"space": space_view(space, ROLE_OWNER)}, space_id=space.id,
                     user_id=user["id"], actor_type=ACTOR_MEMBER, actor_id=user["id"])
@@ -334,7 +394,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 publish(session, "space:deleted", {"space_id": space_id}, space_id=space_id, user_id=member_id,
                         actor_type=ACTOR_MEMBER, actor_id=user["id"])
         for blob_id in blob_ids:
-            blob_path(ctx, blob_id).unlink(missing_ok=True)
+            delete_blob_object(ctx, blob_id)
         return ok({"deleted": True})
 
     @router.post("/v1/spaces/{space_id}/leave")
@@ -373,8 +433,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 stmt = stmt.where(or_(func.lower(cm.User.username).like(like),
                                       func.lower(cm.User.display_name).like(like)))
             rows = session.scalars(stmt.order_by(cm.User.username).limit(CANDIDATE_LIMIT)).all()
-            return ok([{"user_id": u.id, "username": u.username, "display_name": u.display_name or u.username}
-                       for u in rows])
+            return ok([{"user_id": u.id, "username": u.username, "display_name": u.display_name or u.username,
+                        "avatar": u.avatar or ""} for u in rows])
 
     @router.post("/v1/spaces/{space_id}/members")
     def add_member(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -430,6 +490,34 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             _keep_an_owner(session, target)
             _remove_member(ctx, session, target, user["id"])
         return ok({"removed": True})
+
+    # ------------------------------------------------------------------ 个人资料
+
+    @router.get("/v1/me/profile")
+    def get_profile(user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            row = session.get(cm.User, user["id"])
+            if row is None:
+                raise TeamNotFound("user not found", "team_user_not_found")
+            return ok(profile_view(row))
+
+    @router.patch("/v1/me/profile")
+    def update_profile(body: dict[str, Any] = Body(default_factory=dict), user: dict = Depends(current_user)):
+        patch = _profile_patch(body)
+        with ctx.session() as session:
+            row = session.get(cm.User, user["id"])
+            if row is None:
+                raise TeamNotFound("user not found", "team_user_not_found")
+            changed = {k: v for k, v in patch.items() if getattr(row, k) != v}
+            if changed:
+                for key, value in changed.items():
+                    setattr(row, key, value)
+                row.updated_at = iso_utc()
+                # 照 Multica 成员资料变化：我所在的每个团队空间都推一条，名册、头像跟着刷新
+                for member in session.scalars(select(tm.TeamMember).where(tm.TeamMember.user_id == row.id)):
+                    publish(session, "member:updated", {"member": member_view(member, row)}, space_id=member.space_id,
+                            actor_type=ACTOR_MEMBER, actor_id=row.id)
+            return ok(profile_view(row))
 
     # ------------------------------------------------------------------ 置顶（个人）
 

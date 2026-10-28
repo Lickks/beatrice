@@ -4,7 +4,7 @@
 // D-397 同样的运行报错只留一条、标 ×N，原文收在「查看日志」里。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -36,7 +36,7 @@ async function createSpace() {
 
 async function createEmployee(space, instructions = '只回复 OK，不做别的。') {
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions },
   });
   cleanups.unshift(async () => {
     await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
@@ -142,7 +142,8 @@ test(acc.case('D-273', '执行记录：状态胶囊、事件数，团队工具�
     status: 'todo',
     assignee_type: 'employee',
     assignee_id: emp.id,
-    description: '先用团队工具查看这个任务（issue_get），然后在任务下回复 OK。不做别的。',
+    // 最后交给人验收：任务还停在待办会自动排一次「下一步检查」运行，这次运行就被收进历史里了
+    description: '先用团队工具查看这个任务（issue_get），然后在任务下回复 OK，最后把任务状态改成 in_review。不做别的。',
   });
   const run = await finishedRun(issue);
   assert.equal(run.status, 'completed', `运行没成功：${run.failure_reason} ${run.error ?? ''}`);
@@ -158,8 +159,13 @@ test(acc.case('D-273', '执行记录：状态胶囊、事件数，团队工具�
 
   await press(dialog.getByRole('button', { name: '筛选', exact: true }));
   await press(page.getByRole('menuitem', { name: '只看工具', exact: true }));
-  const types = await dialog.locator('[data-seq]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-type')));
-  assert.ok(types.length > 0 && types.every((t) => t === 'tool'), `只看工具后还有别的事件：${types.join(',')}`);
+  // 切筛选时列表先清空再重排，等它排出来再看
+  let shown = [];
+  const onlyTools = async () => {
+    shown = await dialog.locator('[data-seq]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-type')));
+    return shown.length > 0 && shown.every((t) => t === 'tool');
+  };
+  await until(onlyTools, `只看工具后还有别的事件：${shown.join(',')}`).catch(() => assert.fail(`只看工具后还有别的事件：${shown.join(',')}`));
   await press(dialog.getByRole('button', { name: '关闭', exact: true }));
 });
 
@@ -170,7 +176,7 @@ test(acc.case('D-274', '长标题自动换行、多标签不压到别的属性�
     labels.push(await api('POST', `/team/v1/spaces/${space.id}/labels`, { body: { name: accName(`label${i}`), color: '#3b82f6' } }));
   }
   const title = `acc-长标题 ${'这是一个很长很长的任务标题，用来检查详情页标题能不能整段换行显示。'.repeat(6)}`;
-  const issue = await createIssue(space, { title, label_ids: labels.map((l) => l.id) });
+  const issue = await createIssue(space, { title, due_date: '2026-12-31', label_ids: labels.map((l) => l.id) });
   const body = Array.from({ length: 40 }, (_, i) => `acc 长评论第 ${i + 1} 行`).join('\n');
   const long = await api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content: `/note ${body}` } });
   await openIssue(space, issue);
@@ -279,25 +285,32 @@ test(acc.case('D-285', '评论框和回复框 @ 数字员工：显示「<名字>
   await thread.getByRole('button', { name: `${emp.name} 发送后开始工作` }).waitFor();
 });
 
-test(acc.case('D-286', '执行日志：最近一次运行直接平铺，更早的收在「显示历史运行」，展开后按钮变「收起历史运行」'), weekly, async () => {
+test(acc.case('D-286', '执行日志：只直接列最近 3 次运行，更早的收在「打开时间线 · 还有 N 次」，点开是「运行记录」弹窗'), weekly, async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
   const issue = await createIssue(space, { status: 'todo', assignee_type: 'employee', assignee_id: emp.id });
+  // 派活起一次运行，之后每次「停掉 → 重试」多出一次，凑够 4 次
   const first = await until(async () => (await runsOf(issue))[0], '派活后没有运行', 60_000);
-  await api('POST', `/team/v1/runs/${first.id}/cancel`);
-  await until(async () => (await runsOf(issue)).find((r) => r.id === first.id && r.status === 'cancelled'), '第一次运行没停下', 60_000);
-  await api('POST', `/team/v1/runs/${first.id}/retry`);
-  const second = await until(async () => (await runsOf(issue)).find((r) => r.id !== first.id), '重试没有新运行', 60_000);
-  await api('POST', `/team/v1/runs/${second.id}/cancel`);
-  await until(async () => (await runsOf(issue)).every((r) => r.status === 'cancelled'), '第二次运行没停下', 60_000);
+  let latest = first;
+  for (let n = 1; n <= 4; n += 1) {
+    await api('POST', `/team/v1/runs/${latest.id}/cancel`);
+    await until(async () => (await runsOf(issue)).find((r) => r.id === latest.id && r.status === 'cancelled'), `第 ${n} 次运行没停下`, 60_000);
+    if (n === 4) break;
+    const seen = new Set((await runsOf(issue)).map((r) => r.id));
+    await api('POST', `/team/v1/runs/${latest.id}/retry`);
+    latest = await until(async () => (await runsOf(issue)).find((r) => !seen.has(r.id)), `第 ${n} 次重试没有新运行`, 60_000);
+  }
+  const runs = [...(await runsOf(issue))].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  assert.equal(runs.length, 4, `应有 4 次运行，实际 ${runs.length}`);
   await openIssue(space, issue);
 
   const log = page.getByRole('region', { name: '执行日志' });
-  await log.locator(`[data-run-id="${second.id}"]`).getByRole('button', { name: '查看记录', exact: true }).waitFor();
-  assert.equal(await log.locator(`[data-run-id="${first.id}"]`).count(), 0, '更早的运行没有收进历史');
-  await press(log.getByRole('button', { name: '显示历史运行（1）', exact: true }));
-  await log.locator(`[data-run-id="${first.id}"]`).waitFor();
-  await log.getByRole('button', { name: '收起历史运行', exact: true }).waitFor();
+  for (const r of runs.slice(1)) await log.locator(`[data-run-id="${r.id}"]`).getByRole('button', { name: '查看记录', exact: true }).waitFor();
+  assert.equal(await log.locator(`[data-run-id="${runs[0].id}"]`).count(), 0, '更早的运行没有收起来');
+  await press(log.getByRole('button', { name: '打开时间线 · 还有 1 次', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '运行记录', exact: true });
+  await dialog.locator(`[data-timeline-run="${runs[0].id}"]`).waitFor();
+  assert.equal(await dialog.locator('[data-timeline-run]').count(), 4, '运行记录里应列出全部 4 次运行');
 });
 
 test(acc.case('D-294', '标签增删记进动态：同一人连着加一个、去一个合成一行'), async () => {

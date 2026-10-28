@@ -1235,3 +1235,36 @@ def test_uninstall_codex_plugin_removes_cache_and_config(tmp_path: Path) -> None
     with pytest.raises(FsError) as ei:
         uninstall_codex_plugin(name="gone-soon", personal_root=personal, home_dir=home)
     assert ei.value.code == "plugin_not_found"
+
+
+def test_lists_carry_source_url_from_origin_file(tmp_path: Path) -> None:
+    """从 URL 导入的包根上带 .beatrice-origin.json：技能、两个引擎的插件列表都带回 source_url，没有的不带。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    origin = json.dumps({"type": "github", "source_url": "https://github.com/acme/kit/tree/main/x"})
+    install_claude_skill_package(
+        archive=_zip_bytes({"SKILL.md": "---\nname: fromurl\ndescription: d\n---\n", ".beatrice-origin.json": origin}),
+        personal_root=personal, home_dir=home)
+    install_claude_skill_package(archive=_zip_bytes({"SKILL.md": "---\nname: plain\ndescription: d\n---\n"}),
+                                 personal_root=personal, home_dir=home)
+    skills = {s["name"]: s for s in list_agent_skills(agent="claude-code", personal_root=personal,
+                                                       home_dir=home)["skills"]}
+    assert skills["fromurl"]["source_url"] == "https://github.com/acme/kit/tree/main/x"
+    assert "source_url" not in skills["plain"]
+    codex_skills = {s["name"]: s for s in list_agent_skills(agent="codex", personal_root=personal,
+                                                             home_dir=home)["skills"]}
+    assert codex_skills["fromurl"]["source_url"] == "https://github.com/acme/kit/tree/main/x"
+
+    install_claude_plugin_package(
+        archive=_zip_bytes({".claude-plugin/plugin.json": '{"name": "cp", "description": "d"}',
+                            ".beatrice-origin.json": origin}),
+        personal_root=personal, home_dir=home)
+    assert list_claude_plugins(personal_root=personal, home_dir=home)["plugins"][0]["source_url"] == \
+        "https://github.com/acme/kit/tree/main/x"
+    install_codex_plugin_package(
+        archive=_zip_bytes({".codex-plugin/plugin.json": '{"name": "xp", "description": "d"}',
+                            ".beatrice-origin.json": origin}),
+        personal_root=personal, home_dir=home)
+    assert list_codex_plugins(personal_root=personal, home_dir=home)["plugins"][0]["source_url"] == \
+        "https://github.com/acme/kit/tree/main/x"

@@ -153,6 +153,9 @@ const NATIVE_RUNTIME_DEPS = [
   '@protobufjs/pool',
   '@protobufjs/utf8',
   'long',
+  // turndown (浏览器配方 HTML→Markdown) 被 vite 内联，但它的 cjs 入口运行时 require domino，
+  // 解析不到时会在启动时报 Cannot find module。
+  '@mixmark-io/domino',
   // @parcel/watcher: file-browser 用的 OS 原生 watcher。N-API 模块, 无需
   // electron-rebuild, 但平台特定子包 @parcel/watcher-win32-x64 必须跟主包一起
   // 进包, 否则运行时 require('@parcel/watcher') 找不到 .node。

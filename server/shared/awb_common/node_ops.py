@@ -412,7 +412,6 @@ class NodeOperations:
             "subscription_status": self.claude_status,
             "ccmgr_status": self.ccmgr_status,
             "codex_status": self.codex_status,
-            "client_log_list": self.client_log_list,
             "log_export_day": self.log_export_day,
             "log_day_list": self.log_day_list,
             "log_file_download": self.log_file_download,
@@ -772,39 +771,16 @@ class NodeOperations:
     def codex_status(self, params: dict[str, Any]) -> Any:
         return self.codex.status()
 
-    def client_log_list(self, params: dict[str, Any]) -> dict[str, Any]:
-        """本节点收到的客户端日志上报（管理端「日志」页按编号找它）。
+    def _log_scope(self, params: dict[str, Any]) -> tuple[bool, list[Any]]:
+        """把 ``scope`` 解析成 ``(要服务日志吗, 要哪些账号的 daemon)``。
 
-        上报落在**收到它的那个节点**上,所以这里只报本节点的;跨节点汇总由控制面扇出。
-        正文按天取，走「日志」页的文件下载（``log_file_download``），不再有单独的读取接口。
-        """
-        from pathlib import Path as _Path
-
-        from awb_common.admin import client_logs
-
-        limit = max(1, min(int(params.get("limit") or 200), 500))
-        return {
-            "uploads": client_logs.list_uploads(
-                _Path(self.settings.data_dir),
-                limit=limit,
-                operator=params.get("operator"),
-                code=params.get("code"),
-            )
-        }
-
-    def _log_scope(self, params: dict[str, Any]) -> tuple[bool, list[Any], frozenset[str] | None]:
-        """把 ``scope`` 解析成 ``(要服务日志吗, 要哪些账号的 daemon, 客户端上报按哪些 id 筛)``。
-
-        ``scope`` 四选一（同一个面：都是「这份日志归谁」）：
+        ``scope`` 三选一（同一个面：都是「这份日志归谁」）：
 
         - ``service``：本节点的**进程日志**（节点自己写的那些）；
-        - ``all``：进程日志 + 本节点上**每个账号**的 daemon 与客户端上报；
-        - ``operator``：``user_id`` 那个账号的 daemon 与客户端上报（账号必须在本节点上）；
-        - ``client``：只要该账号的**客户端上报**。上报落在收到它的节点，账号不一定在本节点
-          注册——所以这一档只按 ``user_id`` 筛目录，不要求 operator 行存在。
+        - ``all``：进程日志 + 本节点上**每个账号**的 daemon；
+        - ``operator``：``user_id`` 那个账号的 daemon（账号必须在本节点上）。
 
-        账号的 daemon 只跑在归属节点上；客户端上报可能落在任意节点，控制面对两者用不同
-        scope 分别扇出（见 ``awb_cp._log_scope``）。
+        账号的 daemon 只跑在归属节点上。客户端上报不在节点上（在对象存储里，由控制面直接列）。
         """
         scope = str(params.get("scope") or "").strip().lower()
         if not scope:
@@ -813,20 +789,11 @@ class NodeOperations:
                 scope = "operator"
             else:
                 scope = "service"
-        if scope == "client":
-            client_id = str(params.get("user_id") or "").strip()
-            if not client_id:
-                raise NodeOpsError("user_id required", "bad_params")
-            return False, [], frozenset({client_id})
         if scope == "operator":
-            operator = self._operator(params)
-            # 客户端上报落盘时存的归属是 ``ctx.operator.name``（= 控制面 user_id），**不是**
-            # 节点侧主键 ``.id``（那是个 op_ 前缀的本地 id）。按 id 筛会一行都匹配不到。
-            return False, [operator], frozenset({str(operator.name)})
+            return False, [self._operator(params)]
         if scope == "all":
-            operators = list(self.store.list_operators())
-            return True, operators, None
-        return True, [], frozenset()
+            return True, list(self.store.list_operators())
+        return True, []
 
     def log_export_day(self, params: dict[str, Any]) -> dict[str, Any]:
         """收集本节点某一天的原始日志文件（base64），供控制面打包成 zip 下载。
@@ -839,13 +806,12 @@ class NodeOperations:
         date = str(params.get("date") or "").strip()
         if not date:
             raise NodeOpsError("date required", "bad_params")
-        service, operators, operator_ids = self._log_scope(params)
+        service, operators = self._log_scope(params)
         files = diag.collect_day_files(
             self.settings,
             date=date,
             service=service,
             operator_rows=operators,
-            operator_ids=operator_ids,
         )
         return {
             "date": date,
@@ -860,7 +826,7 @@ class NodeOperations:
         date = str(params.get("date") or "").strip()
         if not date:
             raise NodeOpsError("date required", "bad_params")
-        service, operators, operator_ids = self._log_scope(params)
+        service, operators = self._log_scope(params)
         return {
             "date": date,
             "node_id": str(getattr(self.settings, "node_id", "") or ""),
@@ -870,7 +836,6 @@ class NodeOperations:
                 date=date,
                 service=service,
                 operator_rows=operators,
-                operator_ids=operator_ids,
             ),
         }
 
@@ -887,14 +852,13 @@ class NodeOperations:
         rel = str(params.get("rel") or "").strip()
         if not date or not rel:
             raise NodeOpsError("date and rel required", "bad_params")
-        service, operators, operator_ids = self._log_scope(params)
+        service, operators = self._log_scope(params)
         result = diag.read_day_file_bytes(
             self.settings,
             date=date,
             rel=rel,
             service=service,
             operator_rows=operators,
-            operator_ids=operator_ids,
         )
         if result is None:
             raise NodeOpsError("log file not found or too large", "not_found")

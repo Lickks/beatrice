@@ -93,6 +93,7 @@ import type {
 } from '../../shared/ghost';
 import * as messageService from '@/lib/messageService';
 import { parseMcpAppHistory } from '@cindy/maker-shared/mcp-apps';
+import { readToolProcessMedia, withToolProcessMedia } from '@cindy/maker-shared/tool-process-media';
 import * as sessionService from '@/lib/sessionService';
 // device-link 透明传输:远程(被控设备)会话的操作/读取走隧道,本地会话零变化。
 import {
@@ -4868,7 +4869,10 @@ function hydratePersistedMessage(
   }
   const preservedExistingContent = shouldPreserveExistingContent(existing, persisted, options);
   if (preservedExistingContent) {
-    hydrated.content = existing.content;
+    hydrated.content =
+      existing.role === 'tool_result'
+        ? withPersistedToolProcessMedia(existing.content, persisted.content)
+        : existing.content;
     if (
       existing.role === 'tool_use' &&
       persisted.role === 'tool_use' &&
@@ -4888,6 +4892,17 @@ function hydratePersistedMessage(
   if (persisted.remoteRowsTrimmed !== true) delete hydrated.remoteRowsTrimmed;
   delete hydrated.isPendingPersist;
   return shallowEqualChatMessage(existing, hydrated) ? existing : hydrated;
+}
+
+/**
+ * 工具结果保留 live 全文时，Main 异步落媒体库后才补挂到这一行的截图 / 视频
+ * (cindy_process_media)只在 DB 回声里，必须挂回 live 文本，否则工作详情里看不到图。
+ */
+function withPersistedToolProcessMedia(live: string, persisted: string): string {
+  const media = readToolProcessMedia(persisted);
+  if (media.length === 0) return live;
+  if (JSON.stringify(readToolProcessMedia(live)) === JSON.stringify(media)) return live;
+  return withToolProcessMedia(live, media);
 }
 
 function shouldPreserveExistingContent(

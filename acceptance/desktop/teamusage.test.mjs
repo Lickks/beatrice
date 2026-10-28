@@ -1,9 +1,10 @@
 // Team · 用量（桌面）：D-237 用量页的数字卡、趋势、排行、筛选与错误页签；D-368 排行表的列、排序与趋势浮层；
 // D-377 项目筛选（长名字、清除、空项目）与排行点进员工；D-378 错误页签点原因列出失败运行、直达任务；
-// D-387 点数字员工列出全部能看的失败运行、没列出的按缘由计数；D-388 页签名、趋势默认指标与全 0 说明。
+// D-387 点数字员工列出全部能看的失败运行、没列出的按缘由计数；D-388 页签名、趋势默认指标与全 0 说明；
+// D-755 错误页签的失败构成条和「按数字员工」切按失败率排。
 // 团队空间、数字员工、项目、任务经控制面对外接口准备，派活后马上停掉运行（一次已结束的运行）；收尾删空间和 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -62,7 +63,7 @@ async function spaceWithEndedRun() {
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.push(async () => {
     await api('DELETE', `/team/v1/spaces/${space.id}`);
@@ -165,7 +166,7 @@ test(acc.case('D-378', '用量页错误页签：点原因列出失败的运行�
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.push(async () => {
     await api('DELETE', `/team/v1/spaces/${space.id}`);
@@ -203,7 +204,7 @@ test(acc.case('D-387', '用量页错误页签：点数字员工列出全部能�
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.push(async () => {
     await api('DELETE', `/team/v1/spaces/${space.id}`);
@@ -272,4 +273,41 @@ test(acc.case('D-388', '用量页：页签叫「概览 / 错误」；没有 Toke
   await seen(page.getByText('已停止', { exact: true }).first(), '「运行」趋势没有「已停止」图例');
   await press(metric('Tokens'));
   await seen(page.getByText('所选时间内没有 Tokens 记录（失败的运行不计 Tokens）', { exact: true }), 'Tokens 全是 0 时图里没有说明');
+});
+
+test(acc.case('D-755', '用量页错误页签：「按原因」顶上有失败构成条（工位准备失败归「运行时」），「按数字员工」能切按失败率排、样本不足的失败率灰显'), { skip: !WEEKLY && '每周档' }, async () => {
+  const name = accName('team');
+  const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
+  const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
+  });
+  cleanups.push(async () => {
+    await api('DELETE', `/team/v1/spaces/${space.id}`);
+    await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+    await admin('admin_operator_delete', { name: emp.username });
+  });
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
+  await api('POST', `/team/v1/projects/${project.id}/resources`, {
+    body: { kind: 'awb', ref: { source: 'git', git_url: 'https://acc-unreachable.invalid/acc/broken.git' } },
+  });
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    body: { title: accName('issue'), project_id: project.id, assignee_type: 'employee', assignee_id: emp.id },
+  });
+  await until(async () => {
+    const runs = await api('GET', `/team/v1/issues/${issue.id}/runs`);
+    return runs.some((r) => r.status === 'failed' && r.failure_reason === 'environment_prepare_failed');
+  }, '仓库拉不下来，运行却一直没有以「工位准备失败」结束', 300_000);
+
+  await go(page, `#/team/${space.id}/usage?tab=errors`);
+  const mix = page.getByRole('region', { name: '按原因', exact: true }).getByRole('list', { name: '失败构成', exact: true });
+  await mix.waitFor();
+  const items = (await mix.getByRole('listitem').allInnerTexts()).map((x) => x.replace(/\s+/g, ''));
+  assert.ok(items.length === 1 && /^运行时\d+$/.test(items[0]), `失败构成不对：${items.join(' / ')}`);
+  const card = page.getByRole('region', { name: '按数字员工', exact: true });
+  await press(card.getByRole('radio', { name: '失败率', exact: true }));
+  assert.equal(await card.getByRole('radio', { name: '失败率', exact: true }).getAttribute('aria-checked'), 'true', '没切到按失败率排');
+  const row = card.getByRole('row').filter({ hasText: emp.name });
+  const rate = row.getByRole('cell').last();
+  assert.match(await rate.innerText(), /^\d+%$/, '「按数字员工」这一行没有失败率');
+  assert.equal(await rate.getAttribute('title'), '运行不足 10 次，失败率仅供参考', '样本不足时失败率没有提示');
 });

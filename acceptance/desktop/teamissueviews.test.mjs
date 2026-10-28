@@ -1,7 +1,7 @@
-// Team · 任务视图（桌面）：D-239 ~ D-240、D-246 ~ D-248。
+// Team · 任务视图（桌面）：D-239 ~ D-240、D-246 ~ D-248、D-903（每组滚到底加载更多）、D-904（负责人按常用度排）。
 // 团队空间、任务经控制面对外接口准备；收尾删团队空间（视图、置顶随空间一起删）。
 import assert from 'node:assert/strict';
-import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 let me;
@@ -310,4 +310,58 @@ test(acc.case('D-248', '属性筛选：数字属性选「>」填 3 回车 → �
   await page.locator(`[data-filter-chip="property:${prop.id}"]`).getByText('> 3').waitFor();
   await press(page.locator(`[data-filter-chip="property:${prop.id}"]`).getByRole('button'));
   await page.locator(`[data-issue-id="${small.id}"]`).waitFor();
+});
+
+test(acc.case('D-903', '看板每列、列表每组先 50 条，条数按全量；滚到底加载更多，到底写「没有更多了」'), async () => {
+  const space = await createSpace();
+  for (let n = 0; n < 55; n += 1) await createIssue(space, { title: `acc-todo-${n}`, status: 'todo' });
+  const cards = (scope) => scope.locator('[data-issue-id]');
+  await go(page, `#/team/${space.id}/issues`);
+  await chooseMode('看板');
+  const column = page.getByRole('region', { name: '待办', exact: true });
+  await until(async () => (await cards(column).count()) === 50, '看板「待办」列没有先放 50 张卡片');
+  assert.match(await column.locator('header').innerText(), /\b55\b/, '「待办」列头不是全量 55');
+  await column.getByTestId('load-more').scrollIntoViewIfNeeded();
+  await until(async () => (await cards(column).count()) === 55, '看板滚到底没有补齐到 55 张');
+  await column.getByText('没有更多了', { exact: true }).waitFor();
+
+  await chooseMode('列表');
+  // 重新打开任务页：从第一页开始
+  await go(page, `#/team/${space.id}/projects`);
+  await go(page, `#/team/${space.id}/issues`);
+  const group = page.locator('section[data-status="todo"]');
+  await until(async () => (await cards(group).count()) === 50, '列表「待办」组没有先放 50 行');
+  assert.match(await group.locator('header').first().innerText(), /\b55\b/, '「待办」组标题不是全量 55');
+  await group.getByTestId('load-more').scrollIntoViewIfNeeded();
+  await until(async () => (await cards(group).count()) === 55, '列表滚到底没有补齐到 55 行');
+  await group.getByText('没有更多了', { exact: true }).waitFor();
+});
+
+test(acc.case('D-904', '新建任务的负责人选择器：常派的数字员工排在前面'), async () => {
+  const space = await createSpace();
+  const made = [];
+  for (const tag of ['a', 'b']) {
+    const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
+      body: { name: accName(`emp-${tag}`), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
+    });
+    cleanups.unshift(async () => {
+      await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
+      await admin('admin_operator_delete', { name: emp.username });
+    });
+    made.push(emp);
+  }
+  const [first, second] = made;
+  // 待规划不起运行
+  for (let n = 0; n < 2; n += 1) await createIssue(space, { status: 'backlog', assignee_type: 'employee', assignee_id: second.id });
+  await go(page, `#/team/${space.id}/issues`);
+  await press(page.getByRole('main').getByRole('button', { name: '新建任务', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '新建任务' });
+  await press(dialog.getByRole('button', { name: '负责人', exact: true }));
+  await page.getByRole('option', { name: new RegExp(first.name) }).waitFor();
+  const names = await page.getByRole('option').allInnerTexts();
+  const at = (emp) => names.findIndex((n) => n.includes(emp.name));
+  assert.ok(at(second) >= 0 && at(second) < at(first), `常派的数字员工没排在前面：${names.join(' / ')}`);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
 });

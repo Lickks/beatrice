@@ -5,7 +5,8 @@
     "range": "Time range",
     "project": "Project",
     "allProjects": "All projects",
-    "clearProject": "프로젝트 필터 지우기"
+    "clearProject": "프로젝트 필터 지우기",
+    "timezoneUpdated": "{{tz}} · {{time}} 업데이트"
   },
   "tabs": {
     "usage": "개요",
@@ -103,7 +104,21 @@
     "issueDeleted": "삭제된 작업",
     "chat": "대화: {{title}}",
     "untitledChat": "제목 없는 대화",
-    "openChat": "이 대화 열기"
+    "openChat": "이 대화 열기",
+    "sortLabel": "정렬 기준",
+    "sortFailed": "실패 수",
+    "sortRate": "실패율",
+    "mix": "실패 구성",
+    "smallSample": "실행이 {{count}}회 미만이라 실패율은 참고용입니다",
+    "class": {
+      "auth": "인증",
+      "rate_limit": "속도 제한",
+      "timeout": "시간 초과",
+      "provider": "프로바이더",
+      "runtime": "런타임",
+      "agent": "Agent",
+      "other": "기타"
+    }
   },
   "duration": {
     "lessThanMinute": "1분 미만",
@@ -120,14 +135,6 @@
     "failed": "Failed",
     "cancelled": "Cancelled"
   },
-  "issue": {
-    "title": "Usage",
-    "summary": "{{runs}} runs · {{tokens}} tokens · {{time}}",
-    "runs": "Runs on this issue",
-    "cumulative": "total {{cost}}",
-    "inFlight": "{{count}} run(s) still in progress",
-    "unpriced": "No price set for {{models}}; cost counted as 0"
-  },
   "employee": {
     "title": "Usage",
     "cost": "Cost",
@@ -136,13 +143,19 @@
     "time": "Run time",
     "failed": "{{count}} failed",
     "chart": "Daily cost",
-    "quota": "Beatrice 5-hour quota"
+    "quota": "Beatrice 5-hour quota",
+    "successRate": "Success rate",
+    "successHint": "Success rate counts completed and failed runs; stopped runs are excluded.",
+    "successUnavailable": "No completed or failed runs in this period, so there is no success rate.",
+    "avgDuration": "Avg. duration"
   },
   "reasons": {
     "cancelled": "Cancelled",
     "unclassified": "Unclassified",
     "queued_expired": "Expired in queue",
     "timeout": "Timed out",
+    "codex_semantic_inactivity": "오랫동안 출력 없음",
+    "idle_watchdog": "응답 없어 중지됨",
     "runtime_offline": "Node offline",
     "runtime_recovery": "Interrupted by node restart",
     "environment_prepare_failed": "Workspace preparation failed",

@@ -5,7 +5,8 @@
     "range": "Time range",
     "project": "Project",
     "allProjects": "All projects",
-    "clearProject": "Clear the project filter"
+    "clearProject": "Clear the project filter",
+    "timezoneUpdated": "{{tz}} · updated {{time}}"
   },
   "tabs": {
     "usage": "Overview",
@@ -103,7 +104,21 @@
     "issueDeleted": "Issue deleted",
     "chat": "Chat: {{title}}",
     "untitledChat": "Untitled chat",
-    "openChat": "Open this chat"
+    "openChat": "Open this chat",
+    "sortLabel": "Rank employees by",
+    "sortFailed": "Failures",
+    "sortRate": "Rate",
+    "mix": "Failure mix",
+    "smallSample": "Fewer than {{count}} runs — rate is indicative only",
+    "class": {
+      "auth": "Auth",
+      "rate_limit": "Rate limit",
+      "timeout": "Timeout",
+      "provider": "Provider",
+      "runtime": "Runtime",
+      "agent": "Agent",
+      "other": "Other"
+    }
   },
   "duration": {
     "lessThanMinute": "<1 min",
@@ -120,14 +135,6 @@
     "failed": "Failed",
     "cancelled": "Cancelled"
   },
-  "issue": {
-    "title": "Usage",
-    "summary": "{{runs}} runs · {{tokens}} tokens · {{time}}",
-    "runs": "Runs on this issue",
-    "cumulative": "total {{cost}}",
-    "inFlight": "{{count}} run(s) still in progress",
-    "unpriced": "No price set for {{models}}; cost counted as 0"
-  },
   "employee": {
     "title": "Usage",
     "cost": "Cost",
@@ -136,13 +143,19 @@
     "time": "Run time",
     "failed": "{{count}} failed",
     "chart": "Daily cost",
-    "quota": "Beatrice 5-hour quota"
+    "quota": "Beatrice 5-hour quota",
+    "successRate": "Success rate",
+    "successHint": "Success rate counts completed and failed runs; stopped runs are excluded.",
+    "successUnavailable": "No completed or failed runs in this period, so there is no success rate.",
+    "avgDuration": "Avg. duration"
   },
   "reasons": {
     "cancelled": "Cancelled",
     "unclassified": "Unclassified",
     "queued_expired": "Expired in queue",
     "timeout": "Timed out",
+    "codex_semantic_inactivity": "No output for too long",
+    "idle_watchdog": "Stopped as unresponsive",
     "runtime_offline": "Node offline",
     "runtime_recovery": "Interrupted by node restart",
     "environment_prepare_failed": "Workspace preparation failed",

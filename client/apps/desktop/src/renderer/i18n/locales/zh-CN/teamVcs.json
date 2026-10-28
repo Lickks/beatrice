@@ -37,12 +37,15 @@
       "passed": "CI 通过",
       "failed": "CI 失败",
       "pending": "CI 进行中"
-    }
+    },
+    "unlinked": "已移除 {{pr}}",
+    "unlinkedMoved": "已移除 {{pr}}。其余 MR 均已合并，任务已改为 {{status}}。",
+    "undo": "撤销",
+    "undoFailed": "撤销关联失败。"
   },
   "code": {
     "hostingTitle": "代码托管",
     "hostingDesc": "连接公司 GitLab，把合并请求（MR）镜像到任务上：标题或分支名带任务编号、或描述里写了「Closes 编号」的 MR 自动关联，MR 合并后改任务状态，并显示流水线结果。",
-    "readOnly": "只有团队空间 owner 和 admin 能修改这些设置。",
     "connectedAs": "已以 {{login}} 身份连接",
     "copyUrl": "复制 Webhook 地址",
     "copied": "已复制到剪贴板",
@@ -71,6 +74,10 @@
     "linkingTitle": "MR 与任务联动",
     "autoLink": "自动关联 MR",
     "autoLinkDesc": "分支名或标题含任务编号、或描述里关闭语句后写了任务编号的 MR，会关联到对应任务。",
+    "prSidebar": "MR 侧栏",
+    "prSidebarDesc": "在任务详情侧栏里显示关联的 MR。关掉只是不显示，关联关系和合并后改状态照常生效。",
+    "coAuthor": "Co-authored-by",
+    "coAuthorDesc": "数字员工提交的 commit 末尾加一行触发这次运行的成员的 Co-authored-by（如 Co-authored-by: Alice <alice@beatrice.invalid>）。自动驾驶、系统唤醒这类没有成员触发的运行不加。",
     "mergeStatus": "MR 合并后，任务状态改为",
     "mergeStatusDesc": "关联的 MR 全部合并后生效，只影响之后合并的 MR。",
     "mergeNone": "不改变",

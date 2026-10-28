@@ -71,7 +71,7 @@ describe('market management copy and errors', () => {
 
     expect(zhLocale).toContain('下架后变为私有');
     expect(zhLocale).toContain('已安装的用户不受影响');
-    expect(zhLocale).toContain('也不会删除你本机的技能文件');
+    expect(zhLocale).toContain('也不会删除你本机的 Skill 文件');
   });
 
   it('consolidates ownership transfer into the manage-visibility dialog', () => {

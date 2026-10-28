@@ -27,6 +27,7 @@ export interface SpaceMember {
   role: SpaceRole;
   username: string;
   display_name: string;
+  avatar?: string;
   kind: string;
   created_at: string;
 }

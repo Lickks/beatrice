@@ -46,7 +46,6 @@
   },
   "general": {
     "title": "通用",
-    "readOnly": "只有所有者和管理員能修改這些設置。",
     "icon": "圖標",
     "iconHint": "點圖示換一個表情，或寫 1～2 個字；不設就用名稱首字。顯示在左上角的空間切換器裡。",
     "name": "名稱",
@@ -59,7 +58,12 @@
     "slugHint": "創建團隊空間時設定，不可修改。",
     "prefix": "任務前綴",
     "prefixHint": "任務編號顯示為 {{prefix}}-1、{{prefix}}-2……",
-    "prefixWarning": "保存後所有任務立即換用新編號（{{old}}-5 變為 {{next}}-5），但 PR、分支名和聊天記錄裡的舊編號不會更新。",
+    "prefixChange": "修改前綴…",
+    "prefixDialogTitle": "修改任務前綴",
+    "prefixDialogDesc": "所有任務都會重新編號，包括已完成和已取消的任務。",
+    "prefixNew": "新前綴",
+    "prefixConfirm": "修改為 {{prefix}}",
+    "prefixWarning": "PR 標題、分支名、文件和聊天裡的舊編號（如 {{old}}-123）不會自動更新，這些連結會失效。",
     "save": "保存",
     "saved": "設置已保存",
     "dangerZone": "危險區",
@@ -83,11 +87,13 @@
     "unsavedTitle": "有未儲存的修改",
     "unsavedBody": "「空間資訊」裡的修改還沒儲存。儲存後再走，還是放棄這些修改？",
     "discard": "放棄",
-    "keepEditing": "繼續編輯"
+    "keepEditing": "繼續編輯",
+    "copySlug": "複製 URL",
+    "slugCopied": "已複製 URL",
+    "copyFailed": "複製失敗"
   },
   "members": {
     "title": "成員（{{count}}）",
-    "readOnly": "只有所有者和管理員能管理成員。",
     "addTitle": "添加成員",
     "searchPlaceholder": "按名字搜索 Beatrice 用戶",
     "noCandidates": "沒有可添加的匹配用戶。",
@@ -104,18 +110,26 @@
     "colName": "名字",
     "colRole": "角色",
     "colJoined": "加入時間",
-    "roleLabel": "角色"
+    "roleLabel": "角色",
+    "filterPlaceholder": "依名字搜尋成員",
+    "noMatches": "沒有符合的成員。",
+    "changeRole": "更改角色",
+    "roleDesc": {
+      "owner": "完整存取權限，可管理所有設置",
+      "admin": "管理成員與設置",
+      "member": "建立並處理任務"
+    }
   },
   "labels": {
-    "intro": "給任務和技能分類用的標籤。兩套標籤分開管理，刪除後會從用到它的任務或技能上摘掉。",
+    "intro": "給任務和 Skill 分類用的標籤。兩套標籤分開管理，刪除後會從用到它的任務或 Skill 上摘掉。",
     "scope": "標籤類型",
     "scopes": {
       "issue": "任務標籤",
-      "skill": "技能標籤"
+      "skill": "Skill 標籤"
     },
     "scopeHint": {
       "issue": "任務標籤，在任務的「標籤」裡選用。",
-      "skill": "技能標籤，在技能詳情裡選用。"
+      "skill": "Skill 標籤，在 Skill 詳情裡選用。"
     },
     "search": "搜尋標籤",
     "new": "新增標籤",
@@ -127,9 +141,9 @@
     "delete": "刪除",
     "empty": {
       "issue": "還沒有任務標籤",
-      "skill": "還沒有技能標籤"
+      "skill": "還沒有 Skill 標籤"
     },
-    "emptyHint": "點「新增標籤」建一個，或者在任務、技能上選標籤時直接新建。",
+    "emptyHint": "點「新增標籤」建一個，或者在任務、Skill 上選標籤時直接新建。",
     "noResults": "沒有符合的標籤",
     "createTitle": "新增標籤",
     "editTitle": "編輯標籤",
@@ -146,7 +160,7 @@
     "deleteConfirmTitle": "刪除標籤「{{name}}」？",
     "deleteConfirmDesc": {
       "issue": "會從所有用到它的任務上摘掉，無法復原。",
-      "skill": "會從所有用到它的技能上摘掉，無法復原。"
+      "skill": "會從所有用到它的 Skill 上摘掉，無法復原。"
     }
   },
   "properties": {
@@ -198,7 +212,108 @@
       "checkbox": "勾選",
       "url": "連結",
       "actor": "成員",
-      "multi_actor": "成員（多選）"
+      "multi_actor": "成員（多選）",
+      "multi_text": "多行文字",
+      "multi_url": "多個連結"
+    },
+    "delete": "刪除",
+    "deleted": "已刪除屬性",
+    "deleteConfirmTitle": "刪除屬性？",
+    "deleteConfirmDesc": "「{{name}}」將被永久刪除，任務詳情、篩選和欄位設定中都不再顯示。此操作無法復原。"
+  },
+  "profile": {
+    "about": "關於你",
+    "aboutHint": "你名下的數位員工每次執行都會帶上這段介紹。",
+    "aboutPlaceholder": "例如：後端工程師（Go + Postgres）。喜歡簡潔的 PR，改動同時附上測試。",
+    "tooLong": "資料過長（最多 {{max}} 字元，目前 {{count}}）。",
+    "timezone": "時區",
+    "timezoneHint": "用於 Team 裡的喚醒時間、用量按天統計，以及新建自動化和喚醒的預設時區。",
+    "timezoneSystem": "跟隨系統（{{city}}）",
+    "saved": "已儲存",
+    "failed": "儲存失敗，請重試。",
+    "identity": "名字和頭像",
+    "identityHint": "團隊空間裡的人看到的就是這個，和「應用程式設定 → 通用」頂部的資料卡是同一份。",
+    "edit": "編輯"
+  },
+  "member": {
+    "breadcrumb": "成員",
+    "unavailable": "成員資訊不可用",
+    "card": "成員資料卡",
+    "employees": "數位員工（{{count}}）",
+    "moreEmployees": "另有 {{count}} 個數位員工",
+    "detailLink": "詳情 →",
+    "notFound": "找不到該成員",
+    "notFoundHint": "該成員可能已經離開團隊空間。",
+    "work": {
+      "label": "他的任務",
+      "assigned": "已分配",
+      "assignedHint": "分配給這個成員的任務",
+      "created": "已建立",
+      "createdHint": "這個成員建立的任務",
+      "empty": {
+        "assigned": "沒有已分配的任務",
+        "created": "沒有已建立的任務"
+      }
+    }
+  },
+  "onboarding": {
+    "label": "Team 首次引導",
+    "progress": "第 {{n}} 步，共 {{total}} 步 · {{name}}",
+    "steps": {
+      "about": "關於你",
+      "space": "團隊空間",
+      "employee": "數位員工",
+      "issue": "第一條任務"
+    },
+    "hint": {
+      "employee": "建好後接著給它派第一條任務",
+      "issue": "負責人已選好剛建的數位員工，寫清楚要它做什麼"
+    },
+    "skipGuide": "跳過引導",
+    "skipStep": "跳過",
+    "back": "返回",
+    "continue": "繼續",
+    "welcome": {
+      "eyebrow": "團隊模式",
+      "title": "你的數位員工，在同一個團隊空間。",
+      "lede": "像給同事派工一樣把任務交給它們——它們會接手、更新狀態，做完還會留下評論。花一分鐘建好團隊空間和第一個數位員工。",
+      "start": "開始",
+      "skip": "跳過，回到個人模式"
+    },
+    "about": {
+      "title": "簡單介紹一下你自己。",
+      "hint": "可跳過。答案寫進「設定 → 個人資料 → 關於你」，你名下的數位員工工作時會看到，之後隨時能改。",
+      "roleQuestion": "哪一項最符合你？",
+      "useCaseQuestion": "你打算用團隊模式做什麼？"
+    },
+    "role": {
+      "engineer": "工程師 / 開發者",
+      "product": "產品經理",
+      "designer": "設計師",
+      "founder": "創辦人 / 高階主管",
+      "marketing": "行銷 / 成長",
+      "writer": "寫作 / 內容",
+      "research": "研究員 / 分析師",
+      "ops": "營運 / 專案管理",
+      "student": "學生 / 個人使用"
+    },
+    "useCase": {
+      "ship_code": "讓數位員工幫我寫程式",
+      "manage_team": "替團隊做任務管理",
+      "personal_tasks": "管理我自己的任務",
+      "plan_research": "計畫、腦力激盪、研究",
+      "write_publish": "寫作、編輯、發布",
+      "automate_ops": "自動化日常營運",
+      "evaluate": "只是隨便看看"
+    },
+    "profileRole": "我的角色：{{role}}。",
+    "profileUseCases": "我打算用團隊模式：{{items}}。",
+    "profileBoth": "我的角色：{{role}}。我打算用團隊模式：{{items}}。",
+    "listSeparator": "、",
+    "space": {
+      "title": "建一個團隊空間。",
+      "lede": "團隊空間是任務、數位員工和專案所在的地方。之後可以加成員，或再建一個團隊空間。",
+      "create": "新建團隊空間"
     }
   }
 }

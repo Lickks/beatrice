@@ -72,17 +72,16 @@ def test_rename_and_collision(me: Node, workspace: str) -> None:
 
 
 @pytest.mark.case("F-03")
-def test_delete_file_ok_nonempty_dir_denied(me: Node, workspace: str) -> None:
+def test_delete_file_and_nonempty_dir(me: Node, workspace: str) -> None:
     me.must("fs_write", {"workspace": workspace, "path": "gone.txt", "content": "x"})
     me.must("fs_delete", {"workspace": workspace, "path": "gone.txt"})
     listed = me.must("fs_list", {"workspace": workspace, "path": ""})
     assert "gone.txt" not in {e["name"] for e in listed["entries"]}
 
-    me.must("fs_write", {"workspace": workspace, "path": "nonempty/inside.txt", "content": "still here"})
-    r = me.rpc("fs_delete", {"workspace": workspace, "path": "nonempty"})
-    assert not r.ok, f"删除非空目录应被拒: {r.status} {r.body!r:.300}"
-    still = me.must("fs_read", {"workspace": workspace, "path": "nonempty/inside.txt"})
-    assert still["content"] == "still here"
+    me.must("fs_write", {"workspace": workspace, "path": "nonempty/sub/inside.txt", "content": "x"})
+    me.must("fs_delete", {"workspace": workspace, "path": "nonempty"})
+    listed2 = me.must("fs_list", {"workspace": workspace, "path": ""})
+    assert "nonempty" not in {e["name"] for e in listed2["entries"]}
 
 
 def _set_upload_limit_and_wait(cp: Cp, max_bytes: int) -> None:

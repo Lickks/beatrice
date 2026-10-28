@@ -23,6 +23,9 @@ export function propertyText(
       return actor(value);
     case 'multi_actor':
       return Array.isArray(value) ? value.map(actor).join(', ') : '';
+    case 'multi_text':
+    case 'multi_url':
+      return Array.isArray(value) ? value.join(', ') : '';
     case 'checkbox':
       return value === true ? '✓' : '';
     default:
@@ -56,5 +59,38 @@ export function ChildProgress({ issue }: { issue: TeamIssue }) {
       </span>
       {p.done}/{p.total}
     </span>
+  );
+}
+
+/** 圆环进度（照 Multica ProgressRing）：done/total 的弧，全部完成换成「就绪」绿；没有总数画空环。 */
+export function ProgressRing({ done, total, size = 12 }: { done: number; total: number; size?: number }) {
+  const stroke = 1.5;
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const ratio = total > 0 ? Math.min(done / total, 1) : 0;
+  const complete = total > 0 && done >= total;
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      className={complete ? 'text-[var(--remote-status-ready)]' : 'text-[var(--accent-cta-bg)]'}
+      data-complete={complete || undefined}
+      aria-hidden
+    >
+      <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth={stroke} />
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={stroke}
+        strokeDasharray={circumference}
+        strokeDashoffset={circumference * (1 - ratio)}
+        strokeLinecap="round"
+        transform={`rotate(-90 ${size / 2} ${size / 2})`}
+      />
+    </svg>
   );
 }

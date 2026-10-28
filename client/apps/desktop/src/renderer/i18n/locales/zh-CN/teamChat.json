@@ -18,7 +18,15 @@
     "createEmployee": "去创建数字员工",
     "back": "返回对话列表",
     "needEmployee": "先创建数字员工",
-    "issueChat": "关于任务的对话"
+    "issueChat": "关于任务的对话",
+    "quickBar": "常用数字员工",
+    "addPinned": "添加常用数字员工",
+    "unpinEmployee": "移出常用",
+    "stopAria": "停止当前运行",
+    "stop": "停止",
+    "stopTitle": "停止这次运行？",
+    "stopKeep": "继续运行",
+    "stopConfirm": "停止运行"
   },
   "menu": {
     "rename": "重命名",
@@ -70,10 +78,11 @@
     "newChat": "新对话",
     "menu": "对话操作",
     "messages": "消息",
-    "loadOlder": "加载更早的消息",
     "notFound": "这个对话不存在或不属于你。",
     "emptyHint": "私下对话，只有你能看到。",
-    "noEmployees": "先创建一个数字员工，才能开始对话。"
+    "noEmployees": "先创建一个数字员工，才能开始对话。",
+    "loadingOlder": "正在加载更早的消息…",
+    "renameHint": "点击重命名"
   },
   "project": {
     "label": "项目上下文",
@@ -92,7 +101,8 @@
     "recommend": {
       "label": "推荐一个操作",
       "prompt": "根据你对我的团队空间的了解，推荐一个有用的初始操作。"
-    }
+    },
+    "customize": "自定义开场建议"
   },
   "blocked": {
     "archived": "对话已归档，只读。取消归档后可以继续发送。",
@@ -104,7 +114,11 @@
     "title": "排队中的消息",
     "clear": "全部清除",
     "edit": "编辑（放回输入框）",
-    "remove": "移除"
+    "remove": "移除",
+    "steer": "引导",
+    "steerHint": "打断当前这一轮，先处理这条",
+    "steerWaiting": "当前回复开始后才能引导",
+    "steerFailed": "暂时无法引导，正在刷新队列。"
   },
   "input": {
     "label": "消息",

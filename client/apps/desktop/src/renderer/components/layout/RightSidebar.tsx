@@ -173,10 +173,25 @@ export const RightSidebar = forwardRef<RightSidebarHandle, RightSidebarProps>(fu
           maxWidth: `max(0px, calc(100% - ${CHAT_AREA_MIN_WIDTH}px))`,
         }
       : undefined;
+  // 收起稳态:内容层按展开宽排版,fixed 钉在视口右缘内、透明、垫在底下、不拦鼠标,并 visibility:hidden。
+  // 内置浏览器的 webview 保留真实尺寸(池 wrapper 自设 visible)且仍在视口内,agent 截图才拿得到帧
+  // (整块在视口外的 guest 不出帧,capturePage 永不返回);其余控件不可见、不可聚焦。动画期间不藏,收起滑动照常可见。
+  const collapsedAtRest = displayCollapsed && !animating;
   const contentStyle: CSSProperties | undefined =
     !isMaximized && animating && animationWidthSnapshot !== null
       ? { width: animationWidthSnapshot }
-      : undefined;
+      : collapsedAtRest
+        ? {
+            position: 'fixed',
+            top: 0,
+            right: 0,
+            height: '100%',
+            width: effectiveWidth,
+            opacity: 0,
+            zIndex: -1,
+            pointerEvents: 'none',
+          }
+        : undefined;
 
   return (
     <aside
@@ -206,9 +221,10 @@ export const RightSidebar = forwardRef<RightSidebarHandle, RightSidebarProps>(fu
       style={expandedSidebarStyle}
       aria-hidden={isCollapsed || undefined}
     >
-      {/* 内容容器。稳态跟随 aside 实际宽(w-full),只有折叠 / 展开动画期间钉住开始
+      {/* 内容容器。展开稳态跟随 aside 实际宽(w-full),折叠 / 展开动画期间钉住开始
           快照宽防 reflow —— aside 宽度 250ms 收到 0 时,本块保持展开宽度被
           overflow-hidden 裁切,TabBar / 内容区不会因瞬时变窄而抖动(规则 7)。
+          收起稳态钉展开宽并垫到视口右缘底下(见 contentStyle)。
 
           Mac 端布局(46px 顶 chrome,行高随 #650 全局 50→46):
             ├ Shell 内 46px unified topbar ── tab pills(chip 变体)+「+」垂直
@@ -223,7 +239,10 @@ export const RightSidebar = forwardRef<RightSidebarHandle, RightSidebarProps>(fu
       <div
         // 侧边分割线已移交布局引擎统一绘制(LayoutRoot 的 layout-divider)——
         // 本层不再自画 border,避免与引擎缝双线/漏缝;把手 hover 高亮线仍在下方。
-        className="flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden"
+        className={cn(
+          'flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden',
+          collapsedAtRest && 'invisible',
+        )}
         style={contentStyle}
       >
         {!isMac && (

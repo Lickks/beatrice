@@ -6,6 +6,7 @@ import type { TFunction } from 'i18next';
 import { useEffect, useState } from 'react';
 
 import { decodeTeamError } from '../api';
+import { preferredTimezone } from '../timezone';
 
 export type AutopilotStatus = 'active' | 'paused' | 'archived';
 export type ExecutionMode = 'create_issue' | 'run_only';
@@ -121,6 +122,20 @@ export interface AutopilotRun {
   last_attempt_at?: string;
   /** 还在跑（含刚点了「重试」） */
   active?: boolean;
+  /** Webhook 收到的信封 {event, eventPayload, request}；其余来源一般为空 */
+  trigger_payload?: unknown;
+  /** 以下是 Webhook 投递：签名结果、回给发送方的响应码、收到几次（同一去重键再来 +1）、最近一次收到 */
+  signature_status?: 'not_required' | 'valid' | 'invalid' | 'missing' | null;
+  response_status?: number | null;
+  attempt_count?: number | null;
+  last_received_at?: string | null;
+}
+
+/** 单条投递详情（GET /autopilots/{id}/runs/{run_id}）：再带上请求头、原始请求体、响应体；早先的投递没存，为空 */
+export interface AutopilotDelivery extends AutopilotRun {
+  selected_headers: Record<string, string | boolean> | null;
+  raw_body: string | null;
+  response_body: string | null;
 }
 
 export interface RunAttempt {
@@ -142,6 +157,11 @@ export const canReplay = (d: AutopilotRun) =>
 
 /** 投递记录里不算「运行」的两种 */
 export const DELIVERY_ONLY = new Set(['ignored', 'rejected']);
+
+/** 运行历史把「已跳过」拆出来折成一行（照 Multica RunHistoryList）；两边各保持原来的先后 */
+export function splitSkipped(history: AutopilotRun[]): { visible: AutopilotRun[]; skipped: AutopilotRun[] } {
+  return { visible: history.filter((r) => r.status !== 'skipped'), skipped: history.filter((r) => r.status === 'skipped') };
+}
 
 /** 空状态模板（Multica autopilots-page TEMPLATES），名称、简介、Runbook 在文案里 */
 export const TEMPLATES = [
@@ -171,7 +191,9 @@ export const COMMON_TIMEZONES = [
   'Asia/Seoul',
 ];
 
+/** 新建自动化的默认时区：「设置 → 个人资料」里选的，没选用系统时区 */
 export function localTimezone(): string {
+  if (preferredTimezone()) return preferredTimezone();
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_TIMEZONE;
     return SHANGHAI_ALIASES.has(tz) ? DEFAULT_TIMEZONE : tz;

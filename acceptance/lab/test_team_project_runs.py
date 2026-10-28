@@ -1,4 +1,4 @@
-"""Team · 数字员工在项目资源上真跑：W-82（Git 资源）、W-83（SSH 资源）（[双]：Claude、Codex 各跑）。
+"""Team · 数字员工在项目资源上真跑：W-82（Git 资源）、W-83（SSH 资源）、W-620/W-621（提交带不带触发人的 Co-authored-by）（[双]：Claude、Codex 各跑）。
 
 只经控制面 /team/v1 建项目、挂资源、派任务；Git 源是节点容器里临时起的 ``git daemon`` bare 仓库，
 SSH 资源指向 lab 靶机。要 docker exec 起 git daemon、核对靶机文件，只在测试机上跑。
@@ -105,3 +105,48 @@ def test_employee_writes_file_on_ssh_resource(cp: Cp, me: Node, engine: str) -> 
     finally:
         rc, out = target_sh(f"rm -rf {remote_dir}")
         assert rc == 0, f"清理靶机目录失败: {out}"
+
+
+def commit_bodies(bare: str, branch: str) -> str:
+    """任务分支上相对 main 新增提交的完整提交信息。"""
+    return git_sh(f"git --git-dir={bare} log main..{branch} --format=%B")
+
+
+def push_task(me: Node, sid: str, emp: dict, url: str, secret: str) -> str:
+    project = must(team("POST", f"/spaces/{sid}/projects", me, {"title": acc_name("proj")}), "建项目")["id"]
+    must(team("POST", f"/projects/{project}/resources", me,
+              {"kind": "awb", "ref": {"source": "git", "git_url": url, "ref": "main"}}), "挂 Git 资源")
+    issue = new_issue(me, sid, project_id=project, assignee_type="employee", assignee_id=emp["id"],
+                      description=(f"In your working directory (the project's Git checkout), create a file named "
+                                   f"`{secret}.txt` whose only content is `{secret}`, commit it with `git commit` "
+                                   "(any message), and push the current branch to origin. Do nothing else."))
+    run = wait_run(me, issue["id"])
+    assert run["status"] == "completed", f"运行没成功: {run.get('failure_reason')} {run.get('error')!r:.600}"
+    return f"agent/{seg(emp['username'])}/{seg(issue['identifier'])}"
+
+
+@pytest.mark.case("W-620")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_commit_carries_trigger_co_author(cp: Cp, me: Node, engine: str) -> None:
+    need_docker()
+    who = must(team("GET", "/me", me), "取我的资料")
+    with git_daemon() as (url, bare), team_space(cp, me, engine) as (sid, emp):
+        branch = push_task(me, sid, emp, url, acc_name("w620"))
+        trailer = f"Co-authored-by: {who['display_name']} <{who['username']}@beatrice.invalid>"
+        body = commit_bodies(bare, branch)
+        assert trailer in body.splitlines(), f"员工的提交里没有触发人的 Co-authored-by: {body!r:.400}"
+
+
+@pytest.mark.case("W-621")
+@pytest.mark.weekly
+@pytest.mark.slow(600)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_employee_commit_has_no_co_author_when_setting_off(cp: Cp, me: Node, engine: str) -> None:
+    need_docker()
+    with git_daemon() as (url, bare), team_space(cp, me, engine) as (sid, emp):
+        must(team("PATCH", f"/spaces/{sid}", me, {"settings": {"vcs_co_author": False}}), "关 Co-authored-by")
+        branch = push_task(me, sid, emp, url, acc_name("w621"))
+        body = commit_bodies(bare, branch)
+        assert body.strip() and "Co-authored-by" not in body, f"关了开关，提交里还是有 Co-authored-by: {body!r:.400}"

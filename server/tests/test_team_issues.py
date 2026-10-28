@@ -46,7 +46,7 @@ class Env:
         with self.h.ctx.session() as s:
             s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=owner["id"], name="Bot",
                                   engine="claude", access=access, access_members_json=[], starters_json=[],
-                                  custom_env_json={}, custom_args_json=[], mcp_config_json={},
+                                  custom_env_json={}, mcp_config_json={},
                                   archived_at=iso() if archived else None, created_at=iso(), updated_at=iso()))
         return ai["id"]
 
@@ -121,6 +121,35 @@ def test_filters_sort_pagination_and_my_issues() -> None:
     assert i2 and i3
 
 
+def test_facet_counts_drop_own_dimension() -> None:
+    """筛选菜单每项的任务数：每一维去掉自己的条件，其余维度照常 AND。"""
+    e = Env()
+    label = e.req("POST", f"/spaces/{e.space}/labels", json={"name": "bug", "color": "#FF0000"}).json()["result"]
+    e.create(priority="urgent", assignee_type="member", assignee_id=e.bob["id"], label_ids=[label["id"]])
+    e.create(priority="urgent", status="in_progress")
+    e.create(e.bob, priority="low", status="in_progress", label_ids=[label["id"]])
+
+    def facets(query: str = "", path: str = "issues/facets") -> dict:
+        return e.list(query, path)
+
+    r = facets()
+    assert r["total"] == 3
+    assert r["facets"]["status"] == {"todo": 1, "in_progress": 2}
+    assert r["facets"]["priority"] == {"urgent": 2, "low": 1}
+    assert r["facets"]["assignee"] == {f"member:{e.bob['id']}": 1, "none": 2}
+    assert r["facets"]["creator"] == {f"member:{e.alice['id']}": 2, f"member:{e.bob['id']}": 1}
+    assert r["facets"]["project"] == {"none": 3} and r["facets"]["label"] == {label["id"]: 2}
+    # 已选 priority=urgent：priority 这一维不受自己限制（low 仍有 1），其余维度只算 urgent 的
+    r = facets("priority=urgent")
+    assert r["total"] == 2 and r["facets"]["priority"] == {"urgent": 2, "low": 1}
+    assert r["facets"]["label"] == {label["id"]: 1}
+    assert sum(r["facets"]["status"].values()) == 2
+    # 我的任务口径：scope 跟列表一致
+    mine = facets("scope=created")
+    assert mine["total"] == 2
+    assert e.req("GET", f"/spaces/{e.space}/issues/facets", e.carol).status_code == 404
+
+
 def test_parent_cycle_stage_and_children_groups() -> None:
     e = Env()
     with e.h.ctx.session() as s:
@@ -148,6 +177,20 @@ def test_parent_cycle_stage_and_children_groups() -> None:
     other = Env()
     foreign = other.create(title="foreign")
     assert e.patch(c3["id"], parent_id=foreign["id"]).status_code == 400
+
+
+def test_delete_property_hides_it_everywhere() -> None:
+    e = Env()
+    prop = e.req("POST", f"/spaces/{e.space}/properties", json={"name": "Points", "type": "number"}).json()["result"]
+    issue = e.create()
+    assert e.patch(issue["id"], properties={prop["id"]: 3}).status_code == 200
+    assert e.req("DELETE", f"/properties/{prop['id']}", e.bob).status_code == 403
+    assert e.req("DELETE", f"/properties/{prop['id']}").json()["result"] == {"id": prop["id"], "deleted": True}
+    assert e.req("GET", f"/spaces/{e.space}/properties?include_archived=true").json()["result"] == []
+    assert e.req("PATCH", f"/properties/{prop['id']}", json={"name": "x"}).status_code == 404
+    assert e.req("DELETE", f"/properties/{prop['id']}").status_code == 404
+    assert e.patch(issue["id"], properties={prop["id"]: 4}).json()["code"] == "team_property_archived"
+    assert "property:deleted" in [ev["type"] for ev in e.events()]
 
 
 def test_labels_and_properties_validation() -> None:
@@ -206,6 +249,36 @@ def test_labels_and_properties_validation() -> None:
     assert code({pts["id"]: 1}) == 400
     assert [p["name"] for p in e.req("GET", f"/spaces/{e.space}/properties").json()["result"]] \
         == ["Severity", "Owner", "Tags"]
+
+
+def test_list_property_types_multi_text_and_multi_url() -> None:
+    """multi_text / multi_url（照 Multica）：非空字符串数组，去重保序，最多 20 项，逐项按 text / url 校验；筛选命中任一项。"""
+    e = Env()
+    issue = e.create()
+    other = e.create()
+    notes = e.req("POST", f"/spaces/{e.space}/properties", json={"name": "Notes", "type": "multi_text"}).json()["result"]
+    links = e.req("POST", f"/spaces/{e.space}/properties", json={"name": "Links", "type": "multi_url"}).json()["result"]
+    assert notes["type"] == "multi_text" and links["type"] == "multi_url"
+
+    def code(props: dict) -> int:
+        return e.patch(issue["id"], properties=props).status_code
+
+    for bad in ("a", [], [1], ["  "], ["x" * 2001], [str(i) for i in range(21)]):
+        assert code({notes["id"]: bad}) == 400, bad
+    for bad in ("https://a.com", [], ["ftp://a.com"], ["not a url"], ["https://a.com/" + "x" * 2048]):
+        assert code({links["id"]: bad}) == 400, bad
+    r = e.patch(issue["id"], properties={notes["id"]: ["b", "a", "b"], links["id"]: [" https://a.com ", "http://b.com", "https://a.com"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["result"]["properties"] == {notes["id"]: ["b", "a"], links["id"]: ["https://a.com", "http://b.com"]}
+    e.patch(other["id"], properties={notes["id"]: ["z"]})
+
+    def found(query: str) -> list[str]:
+        res = e.req("GET", f"/spaces/{e.space}/issues?{query}").json()["result"]["issues"]
+        return sorted(i["id"] for i in res)
+
+    assert found(f"property={notes['id']}:a") == [issue["id"]]
+    assert found(f"property={notes['id']}:a&property={notes['id']}:z") == sorted([issue["id"], other["id"]])
+    assert found(f"property={links['id']}:__none__") == [other["id"]]
 
 
 def test_revision_bus_events_activity_and_outcomes() -> None:

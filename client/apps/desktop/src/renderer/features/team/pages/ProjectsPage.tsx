@@ -3,22 +3,41 @@
  * 表格放在和 Solo 设置页同款的不透明卡片里（壁纸上也读得清），列为（名称 | 优先级 | 状态 | 进度 | 负责人 | 任务数 | 创建时间），窄了先收起创建时间、任务数，再窄收起负责人；
  * 状态后面标出运行信号：红色「运行失败 N」、「N 个在工作」（不用点进去就知道哪个项目出了问题、哪个有人在干活），名称列只放名字；
  * 搜索；行菜单（ProjectMenu，和详情页头同一份）和 Solo 侧栏项目菜单同一套说法；没有项目时是图标 + 「新建项目」。
+ * 工具条照 Multica projects-page：按状态 / 优先级 / 负责人筛选，「显示」里排序和列开关（表头也能点着排），表格 / 卡片两种视图；
+ * 表格行首勾选后底部浮条「置顶」（有没置顶的才出）和「删除」（owner/admin，和单个删除同一个权限）。视图偏好按团队空间记在本机。
  */
-import { AlertTriangle, FolderKanban, Pin, Plus, Search } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, FolderKanban, LayoutGrid, Pin, Plus, Rows3, Search, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Input } from '@/components/ui/input';
+import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 
 import { qs, teamApi } from '../api';
+import { useContextMenu } from '../components/contextMenu';
+import {
+  countBy,
+  countTrailing,
+  filterRows,
+  ListBatchBar,
+  ListDisplayMenu,
+  ListFilterMenu,
+  SelectBox,
+  sortRows,
+  SortTh,
+  useListView,
+  useSelection,
+  type ListView,
+} from '../components/ListToolbar';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { EmptyState } from '../inbox/EmptyState';
 import { PriorityIcon } from '../issues/icons';
-import { ActorAvatar } from '../issues/pickers';
+import { ActorAvatar, OptionsPicker } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { ProgressBar } from '../projects/controls';
 import { CreateProjectDialog } from '../projects/CreateProjectDialog';
@@ -29,6 +48,10 @@ import {
   type TeamProject,
   actorName,
   canDeleteProject,
+  leadKey,
+  parseLeadKey,
+  PROJECT_PRIORITIES,
+  PROJECT_STATUSES,
   usePinnedProjects,
   useProjectRunSignals,
   useSpaceActors,
@@ -63,6 +86,27 @@ function RunSignals({ signal }: { signal?: ProjectRunSignal }) {
     </>
   );
 }
+
+type SortField = 'name' | 'priority' | 'status' | 'progress' | 'created';
+type Column = 'priority' | 'progress' | 'lead' | 'issues' | 'created';
+type Mode = 'table' | 'cards';
+
+const SORTS: SortField[] = ['name', 'priority', 'status', 'progress', 'created'];
+const COLUMNS: Column[] = ['priority', 'progress', 'lead', 'issues', 'created'];
+/** 照 Multica PROJECT_SORT_DEFAULT_DIRECTION */
+const SORT_DIR = { name: 'asc', priority: 'desc', status: 'asc', progress: 'desc', created: 'desc' } as const;
+const PRIORITY_ORDER: Record<string, number> = { urgent: 4, high: 3, medium: 2, low: 1, none: 0 };
+const STATUS_ORDER: Record<string, number> = Object.fromEntries(PROJECT_STATUSES.map((s, i) => [s, i]));
+/** 默认显示的列沿用改版前的表格（Multica 默认藏起任务数） */
+const DEFAULT_VIEW: ListView<SortField, Column> & { mode: Mode } = { sort: 'created', dir: 'desc', hidden: [], filters: {}, mode: 'table' };
+
+const sortValue = (field: SortField) => (p: TeamProject): string | number => {
+  if (field === 'priority') return PRIORITY_ORDER[p.priority] ?? 0;
+  if (field === 'status') return STATUS_ORDER[p.status] ?? 0;
+  if (field === 'progress') return p.issue_count > 0 ? p.done_count / p.issue_count : -1;
+  if (field === 'created') return Date.parse(p.created_at);
+  return p.title;
+};
 
 /** 表格宽度不到这些值时收起次要列 */
 const SHOW_META_WIDTH = 760;
@@ -109,6 +153,7 @@ function RenameInput({ initial, label, onDone }: { initial: string; label: strin
 
 export function ProjectsPage() {
   const { t } = useTranslation('teamProjects');
+  const tl = useTranslation('team').t;
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
   const confirm = useOptionalConfirmDialog();
@@ -120,10 +165,18 @@ export function ProjectsPage() {
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
+  // 行上右键弹「⋮」那份菜单：整张表一份，记住右键的是哪个项目
+  const ctx = useContextMenu();
+  const [menuId, setMenuId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const { ref, width } = useWidth();
-  const showMeta = width >= SHOW_META_WIDTH;
-  const showLead = width >= SHOW_LEAD_WIDTH;
+  const list = useListView<SortField, Column, typeof DEFAULT_VIEW>(`team.projects.view.${spaceId}`, DEFAULT_VIEW, SORT_DIR);
+  const { view } = list;
+  const cards = view.mode === 'cards';
+  const canDelete = canDeleteProject(role);
+  /** 列开关打开、而且表格放得下 */
+  const show = (c: Column) =>
+    list.visible(c) && (c === 'issues' || c === 'created' ? width >= SHOW_META_WIDTH : c === 'lead' ? width >= SHOW_LEAD_WIDTH : true);
 
   const refresh = useCallback(() => {
     if (!spaceId) return;
@@ -141,6 +194,47 @@ export function ProjectsPage() {
     if (e.type === 'reset' || e.type.startsWith('project') || e.type.startsWith('issue:')) refresh();
   });
 
+  const dims = useMemo(
+    () => ({
+      status: (p: TeamProject) => p.status,
+      priority: (p: TeamProject) => p.priority,
+      lead: (p: TeamProject) => leadKey(p.lead_type, p.lead_id) || null,
+    }),
+    [],
+  );
+  const rows = useMemo(
+    () => sortRows(filterRows(projects, view.filters, dims), view.dir, sortValue(view.sort), (p) => p.title),
+    [projects, view.filters, view.sort, view.dir, dims],
+  );
+  const filterDims = useMemo(() => {
+    const leads = countBy(projects, dims.lead);
+    const statuses = countBy(projects, dims.status);
+    const priorities = countBy(projects, dims.priority);
+    return [
+      {
+        key: 'status',
+        label: t('field.status'),
+        options: PROJECT_STATUSES.map((s) => ({ value: s, label: t(`status.${s}`), icon: <ProjectStatusIcon status={s} />, trailing: countTrailing(statuses.get(s)) })),
+      },
+      {
+        key: 'priority',
+        label: t('field.priority'),
+        options: PROJECT_PRIORITIES.map((p) => ({ value: p, label: t(`priority.${p}`), icon: <PriorityIcon priority={p} />, trailing: countTrailing(priorities.get(p)) })),
+      },
+      {
+        key: 'lead',
+        label: t('field.lead'),
+        options: [...leads].map(([key, n]) => {
+          const { lead_type, lead_id } = parseLeadKey(key);
+          const name = actorName(actors, lead_type, lead_id) || key;
+          return { value: key, label: name, icon: <ActorAvatar name={name} type={lead_type} id={lead_id} />, trailing: countTrailing(n) };
+        }),
+      },
+    ];
+  }, [projects, dims, actors, t]);
+  const sel = useSelection(cards ? [] : rows.map((p) => p.id));
+  const picked = rows.filter((p) => sel.picked.includes(p.id));
+
   const remove = async (project: TeamProject) => {
     const ok = confirm
       ? await confirm.confirm({
@@ -155,6 +249,31 @@ export function ProjectsPage() {
     refresh();
   };
 
+  /** 批量删除：照 Multica 逐个调单个删除，单个失败不影响其余 */
+  const removePicked = async () => {
+    const count = picked.length;
+    const ok = confirm
+      ? await confirm.confirm({
+          title: t('batch.deleteTitle', { count }),
+          description: t('action.deleteHint'),
+          confirmText: t('action.delete'),
+          confirmVariant: 'destructive',
+        })
+      : true;
+    if (!ok) return;
+    let failed = 0;
+    for (const p of picked) await teamApi.del(`/team/v1/projects/${p.id}`).catch(() => failed++);
+    if (failed) toast.error(t('batch.deletePartial', { count: count - failed, failed }));
+    else toast.success(t('batch.deleted', { count }));
+    sel.clear();
+    refresh();
+  };
+
+  const pinPicked = async () => {
+    for (const p of picked) if (!pinned.has(p.id)) await toggle(p.id).catch((e: Error) => setError(e.message));
+    sel.clear();
+  };
+
   const rename = async (project: TeamProject, title: string | null) => {
     setRenaming(null);
     const next = title?.trim();
@@ -164,9 +283,39 @@ export function ProjectsPage() {
     refresh();
   };
 
+  const rowMenu = (p: TeamProject, ctxMenu?: typeof ctx) => (
+    <ProjectMenu
+      ctx={ctxMenu}
+      pinned={pinned.has(p.id)}
+      onRename={() => setRenaming(p.id)}
+      onTogglePin={() => void toggle(p.id).catch((e: Error) => setError(e.message))}
+      onDelete={canDelete ? () => void remove(p) : undefined}
+    />
+  );
+  const title = (p: TeamProject) =>
+    renaming === p.id ? (
+      <RenameInput initial={p.title} label={t('field.title')} onDone={(next) => void rename(p, next)} />
+    ) : (
+      <span className="truncate" title={p.title}>
+        {p.title}
+      </span>
+    );
+
   const empty = loaded && projects.length === 0 && !query;
+  const filtered = Object.values(view.filters).some((v) => v.length > 0);
   const th = 'whitespace-nowrap px-2 py-2 font-normal';
   const td = 'whitespace-nowrap px-2';
+  const sortTh = (field: SortField, label: string) => (
+    <SortTh className={th} label={label} active={view.sort === field} dir={view.dir} onSort={() => list.toggleSort(field)} />
+  );
+  const columnLabel: Record<Column, string> = {
+    priority: t('field.priority'),
+    progress: t('field.progress'),
+    lead: t('field.lead'),
+    issues: t('field.issues'),
+    created: t('field.createdAt'),
+  };
+  const ViewIcon = cards ? LayoutGrid : Rows3;
 
   return (
     <TeamPage
@@ -197,64 +346,163 @@ export function ProjectsPage() {
           />
         ) : (
           <>
-            <div className="mb-3 w-72 max-w-full">
-              <Input
-                value={query}
-                onChange={setQuery}
-                size="md"
-                placeholder={t('page.search')}
-                ariaLabel={t('page.search')}
-                trailing={<Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />}
-              />
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <div className="w-72 max-w-full">
+                <Input
+                  value={query}
+                  onChange={setQuery}
+                  size="md"
+                  placeholder={t('page.search')}
+                  ariaLabel={t('page.search')}
+                  trailing={<Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />}
+                />
+              </div>
+              {filtered && (
+                <span className="text-xs tabular-nums text-[var(--text-secondary)]" title={tl('list.resultTitle')}>
+                  {tl('list.resultCount', { shown: rows.length, total: projects.length })}
+                </span>
+              )}
+              <div className="ml-auto flex items-center gap-1">
+                <ListFilterMenu dims={filterDims} filters={view.filters} onToggle={list.toggleFilter} onClear={list.clearFilters} />
+                <ListDisplayMenu<SortField, Column>
+                  sorts={SORTS.map((s) => ({ value: s, label: s === 'name' ? t('field.title') : s === 'created' ? t('field.createdAt') : t(`field.${s}`) }))}
+                  sort={view.sort}
+                  dir={view.dir}
+                  onSort={list.setSort}
+                  onDir={list.setDir}
+                  columns={cards ? undefined : COLUMNS.map((c) => ({ value: c, label: columnLabel[c] }))}
+                  visible={list.visible}
+                  onToggleColumn={list.toggleColumn}
+                />
+                <OptionsPicker
+                  searchable={false}
+                  align="end"
+                  width="w-40"
+                  ariaLabel={tl('list.view')}
+                  options={(['table', 'cards'] as Mode[]).map((m) => ({
+                    value: m,
+                    label: tl(m === 'table' ? 'list.viewTable' : 'list.viewCards'),
+                    icon: m === 'table' ? <Rows3 size={14} /> : <LayoutGrid size={14} />,
+                  }))}
+                  selected={[view.mode]}
+                  onSelect={(m) => list.update((v) => ({ ...v, mode: m as Mode }))}
+                  trigger={
+                    <Button variant="secondary" size="sm" compact className="font-normal" title={tl('list.view')}>
+                      <ViewIcon size={13} />
+                      {tl(cards ? 'list.viewCards' : 'list.viewTable')}
+                    </Button>
+                  }
+                />
+              </div>
             </div>
             {error && <p className="mb-2 text-sm text-[var(--error-fg)]">{error}</p>}
-            {loaded && projects.length === 0 ? (
+            {loaded && rows.length === 0 ? (
               <p className="py-12 text-center text-sm text-[var(--text-secondary)]">{t('page.noMatch')}</p>
+            ) : cards ? (
+              <div className="grid min-h-0 grid-cols-[repeat(auto-fill,minmax(240px,1fr))] content-start gap-3 overflow-auto pb-4">
+                {rows.map((p) => {
+                  const lead = actorName(actors, p.lead_type, p.lead_id);
+                  return (
+                    <div
+                      key={p.id}
+                      data-testid="project-card"
+                      role="link"
+                      tabIndex={0}
+                      onClick={() => renaming !== p.id && navigate(teamPath(spaceId, `projects/${p.id}`))}
+                      onKeyDown={(e) => e.key === 'Enter' && renaming !== p.id && navigate(teamPath(spaceId, `projects/${p.id}`))}
+                      onContextMenu={(e) => {
+                        setMenuId(p.id);
+                        ctx.onContextMenu(e);
+                      }}
+                      className="flex cursor-pointer flex-col gap-2 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] p-3 text-sm hover:bg-[var(--surface-hover)]"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="flex w-5 shrink-0 justify-center">
+                          <ProjectIcon value={p.icon} />
+                        </span>
+                        <span className="flex min-w-0 flex-1 font-medium">{title(p)}</span>
+                        {pinned.has(p.id) && <Pin size={12} className="shrink-0 text-[var(--text-tertiary)]" fill="currentColor" />}
+                        <span onClick={(e) => e.stopPropagation()}>{rowMenu(p)}</span>
+                      </span>
+                      <span className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <ProjectStatusIcon status={p.status} />
+                        {t(`status.${p.status}`)}
+                        <RunSignals signal={signals.get(p.id)} />
+                      </span>
+                      <ProgressBar done={p.done_count} total={p.issue_count} wide />
+                      <span className="flex items-center gap-2 border-t border-[var(--border-default)] pt-2 text-xs text-[var(--text-secondary)]">
+                        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                          {lead ? (
+                            <>
+                              <ActorAvatar name={lead} type={p.lead_type} />
+                              <span className="truncate">{lead}</span>
+                            </>
+                          ) : (
+                            <span className="text-[var(--text-tertiary)]">—</span>
+                          )}
+                        </span>
+                        <PriorityIcon priority={p.priority} />
+                        <span>{new Date(p.created_at).toLocaleDateString()}</span>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             ) : (
               <div className="min-h-0 overflow-auto rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-[var(--border-default)] text-left text-xs text-[var(--text-secondary)]">
-                      <th className="py-2 pl-4 pr-2 font-normal">{t('field.title')}</th>
-                      <th className={th}>{t('field.priority')}</th>
-                      <th className={th}>{t('field.status')}</th>
-                      <th className={th}>{t('field.progress')}</th>
-                      {showLead && <th className={th}>{t('field.lead')}</th>}
-                      {showMeta && <th className={th}>{t('field.issues')}</th>}
-                      {showMeta && <th className={th}>{t('field.createdAt')}</th>}
+                    <tr className="group border-b border-[var(--border-default)] text-left text-xs text-[var(--text-secondary)]">
+                      <th className="w-8 py-2 pl-4 pr-0 font-normal">
+                        <SelectBox checked={sel.all} indeterminate={sel.some} label={tl('list.selectAll')} onChange={sel.toggleAll} />
+                      </th>
+                      {sortTh('name', t('field.title'))}
+                      {show('priority') && sortTh('priority', t('field.priority'))}
+                      {sortTh('status', t('field.status'))}
+                      {show('progress') && sortTh('progress', t('field.progress'))}
+                      {show('lead') && <th className={th}>{t('field.lead')}</th>}
+                      {show('issues') && <th className={th}>{t('field.issues')}</th>}
+                      {show('created') && sortTh('created', t('field.createdAt'))}
                       <th className="w-10" />
                     </tr>
                   </thead>
                   <tbody>
-                    {projects.map((p) => {
+                    {rows.map((p) => {
                       const lead = actorName(actors, p.lead_type, p.lead_id);
+                      const checked = sel.selected.has(p.id);
                       return (
                         <tr
                           key={p.id}
-                          className="group cursor-pointer border-b border-[var(--border-default)] last:border-b-0 hover:bg-[var(--surface-hover)]"
+                          className={cn(
+                            'group cursor-pointer border-b border-[var(--border-default)] last:border-b-0 hover:bg-[var(--surface-hover)]',
+                            checked && 'bg-[var(--surface-hover)]',
+                          )}
                           onClick={() => renaming !== p.id && navigate(teamPath(spaceId, `projects/${p.id}`))}
+                          onContextMenu={(e) => {
+                            setMenuId(p.id);
+                            ctx.onContextMenu(e);
+                          }}
                         >
-                          <td className="w-full max-w-0 py-2 pl-4 pr-2">
+                          <td className="py-2 pl-4 pr-0" onClick={(e) => e.stopPropagation()}>
+                            <SelectBox checked={checked} label={tl('list.select', { name: p.title })} onChange={() => sel.toggle(p.id)} />
+                          </td>
+                          <td className="w-full max-w-0 px-2 py-2">
                             <span className="flex min-w-0 items-center gap-2">
                               <span className="flex w-5 shrink-0 justify-center">
                                 <ProjectIcon value={p.icon} />
                               </span>
-                              {renaming === p.id ? (
-                                <RenameInput initial={p.title} label={t('field.title')} onDone={(title) => void rename(p, title)} />
-                              ) : (
-                                <span className="truncate" title={p.title}>
-                                  {p.title}
-                                </span>
-                              )}
+                              {title(p)}
                               {pinned.has(p.id) && <Pin size={12} className="shrink-0 text-[var(--text-tertiary)]" fill="currentColor" />}
                             </span>
                           </td>
-                          <td className={td}>
-                            <span className="flex items-center gap-1.5">
-                              <PriorityIcon priority={p.priority} />
-                              {t(`priority.${p.priority}`)}
-                            </span>
-                          </td>
+                          {show('priority') && (
+                            <td className={td}>
+                              <span className="flex items-center gap-1.5">
+                                <PriorityIcon priority={p.priority} />
+                                {t(`priority.${p.priority}`)}
+                              </span>
+                            </td>
+                          )}
                           <td className={td}>
                             <span className="flex items-center gap-1.5">
                               <ProjectStatusIcon status={p.status} />
@@ -262,10 +510,12 @@ export function ProjectsPage() {
                               <RunSignals signal={signals.get(p.id)} />
                             </span>
                           </td>
-                          <td className={td}>
-                            <ProgressBar done={p.done_count} total={p.issue_count} />
-                          </td>
-                          {showLead && (
+                          {show('progress') && (
+                            <td className={td}>
+                              <ProgressBar done={p.done_count} total={p.issue_count} />
+                            </td>
+                          )}
+                          {show('lead') && (
                             <td className={td}>
                               {lead ? (
                                 <span className="flex max-w-40 items-center gap-1.5">
@@ -277,15 +527,10 @@ export function ProjectsPage() {
                               )}
                             </td>
                           )}
-                          {showMeta && <td className={`${td} tabular-nums`}>{p.issue_count}</td>}
-                          {showMeta && <td className={`${td} text-[var(--text-secondary)]`}>{new Date(p.created_at).toLocaleDateString()}</td>}
+                          {show('issues') && <td className={`${td} tabular-nums`}>{p.issue_count}</td>}
+                          {show('created') && <td className={`${td} text-[var(--text-secondary)]`}>{new Date(p.created_at).toLocaleDateString()}</td>}
                           <td className="pr-2" onClick={(e) => e.stopPropagation()}>
-                            <ProjectMenu
-                              pinned={pinned.has(p.id)}
-                              onRename={() => setRenaming(p.id)}
-                              onTogglePin={() => void toggle(p.id).catch((e: Error) => setError(e.message))}
-                              onDelete={canDeleteProject(role) ? () => void remove(p) : undefined}
-                            />
+                            {rowMenu(p)}
                           </td>
                         </tr>
                       );
@@ -296,7 +541,25 @@ export function ProjectsPage() {
             )}
           </>
         )}
+        <ListBatchBar count={picked.length} onClear={sel.clear}>
+          {picked.some((p) => !pinned.has(p.id)) && (
+            <Button size="sm" variant="secondary" tone="quiet" onClick={() => void pinPicked()}>
+              <Pin size={14} />
+              {t('batch.pin')}
+            </Button>
+          )}
+          {canDelete && (
+            <Button size="sm" variant="secondary" tone="quiet" className="text-[var(--error-fg)]" onClick={() => void removePicked()}>
+              <Trash2 size={14} />
+              {t('action.delete')}
+            </Button>
+          )}
+        </ListBatchBar>
       </div>
+      {(() => {
+        const p = menuId ? projects.find((x) => x.id === menuId) : undefined;
+        return p && rowMenu(p, ctx);
+      })()}
       <CreateProjectDialog
         open={creating}
         onOpenChange={setCreating}

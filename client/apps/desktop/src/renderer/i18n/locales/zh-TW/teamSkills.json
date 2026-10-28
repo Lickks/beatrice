@@ -1,11 +1,11 @@
 {
-  "title": "技能",
-  "new": "新建技能",
-  "intro": "給數字員工複用的工作方法：一個 SKILL.md，可以附帶腳本、模板和參考資料。同一個技能可以掛給多名數字員工，只維護一份。",
-  "search": "搜索技能",
-  "noMatch": "沒有匹配的技能。",
+  "title": "Skills",
+  "new": "新建 Skill",
+  "intro": "給數字員工複用的工作方法：一個 SKILL.md，可以附帶腳本、模板和參考資料。同一個 Skill 可以掛給多名數字員工，只維護一份。",
+  "search": "搜索 Skill",
+  "noMatch": "沒有匹配的 Skill。",
   "empty": {
-    "title": "還沒有技能",
+    "title": "還沒有 Skill",
     "body": "可以手動編寫，導入 .zip / .skill 包或 GitHub 鏈接，也可以從數字員工的工位複製。"
   },
   "table": {
@@ -15,7 +15,8 @@
     "createdBy": "創建者",
     "updated": "更新時間",
     "select": "選擇 {{name}}",
-    "selectAll": "全選"
+    "selectAll": "全選",
+    "created": "建立時間"
   },
   "origin": {
     "manual": "在 Beatrice 中創建",
@@ -38,7 +39,7 @@
     "cancel": "取消"
   },
   "create": {
-    "title": "新建技能",
+    "title": "新建 Skill",
     "back": "返回",
     "manual": {
       "title": "手動創建",
@@ -46,14 +47,14 @@
       "nameHint": "在本團隊空間內唯一。",
       "contentPlaceholder": "適用場景、開始前檢查什麼、執行步驟、結果怎麼提交……",
       "submit": "創建",
-      "created": "已創建技能",
-      "template": "## 適用場景\n\n什麼時候用這個技能。\n\n## 開始前檢查\n\n- \n\n## 執行步驟\n\n1. \n\n## 交付形式\n\n結果以什麼形式提交。\n\n## 何時停下確認\n\n遇到哪些情況先停下來問人。\n",
+      "created": "已創建 Skill",
+      "template": "## 適用場景\n\n什麼時候用這個 Skill。\n\n## 開始前檢查\n\n- \n\n## 執行步驟\n\n1. \n\n## 交付形式\n\n結果以什麼形式提交。\n\n## 何時停下確認\n\n遇到哪些情況先停下來問人。\n",
       "contentRequired": "SKILL.md 不能為空"
     },
     "local": {
       "title": "從本機導入",
       "hint": "包含 SKILL.md 的資料夾，或 .skill / .zip 壓縮包。",
-      "body": "選擇包含 SKILL.md 的資料夾，或一個 .skill / .zip 壓縮包。以最淺一層 SKILL.md 所在的資料夾為技能，二進位資源會被跳過。",
+      "body": "選擇包含 SKILL.md 的資料夾，或一個 .skill / .zip 壓縮包。以最淺一層 SKILL.md 所在的資料夾為 Skill，二進位資源會被跳過。",
       "chooseFolder": "選擇資料夾…",
       "choose": "選擇 .zip / .skill…",
       "uploading": "上傳中…",
@@ -62,34 +63,55 @@
     },
     "url": {
       "title": "從 URL 導入",
-      "hint": "從 GitHub、Skills.sh 或 ClawHub 導入已發佈的技能。",
+      "hint": "從 GitHub、Skills.sh 或 ClawHub 導入已發佈的 Skill。",
       "label": "鏈接",
-      "supported": "支持 github.com（某個技能資料夾）、skills.sh、clawhub.ai。需要控制面能訪問外網。",
+      "supported": "支持 github.com（某個 Skill 資料夾）、skills.sh、clawhub.ai。需要控制面能訪問外網。",
       "submit": "導入",
       "importing": "導入中…"
     },
+    "machine": {
+      "title": "從本機複製",
+      "hint": "把這台電腦上已經裝好的 Skill 複製一份快照到團隊空間。",
+      "body": "列出這台電腦 ~/.claude/skills、~/.codex/skills、~/.agents/skills 下的 Skill。複製的是當時的快照，之後本機的修改不會同步。",
+      "scanning": "正在掃描…",
+      "empty": "這台電腦上沒有找到 Skill。",
+      "submit": "複製"
+    },
     "employee": {
       "title": "從數字員工工位複製",
-      "hint": "把數字員工工位裡已有的技能複製一份快照到團隊空間。",
-      "body": "列出你名下數字員工 ~/.claude/skills、~/.codex/skills、~/.agents/skills 下的技能。複製的是當時的快照，之後工位裡的修改不會同步。",
+      "hint": "把數字員工工位裡已有的 Skill 複製一份快照到團隊空間。",
+      "body": "列出你名下數字員工 ~/.claude/skills、~/.codex/skills、~/.agents/skills 下的 Skill。複製的是當時的快照，之後工位裡的修改不會同步。",
       "employee": "數字員工",
       "pick": "選擇數字員工",
       "noneOwned": "只能從你名下的數字員工複製。",
-      "empty": "這個工位裡沒有找到技能。",
+      "empty": "這個工位裡沒有找到 Skill。",
       "submit": "複製"
     },
-    "subtitle": "選擇新增技能的方式",
+    "subtitle": "選擇新增 Skill 的方式",
     "close": "關閉"
   },
   "import": {
     "created": "已導入 {{name}}",
     "updated": "已覆蓋 {{name}}",
-    "skipped": "已跳過：已存在同名技能",
-    "conflict": "本團隊空間已經有名為「{{name}}」的技能。",
+    "skipped": "已跳過：已存在同名 Skill",
+    "conflict": "本團隊空間已經有名為「{{name}}」的 Skill。",
     "overwrite": "覆蓋原內容",
     "rename": "使用新名稱保存",
     "skip": "跳過",
     "overwriteHint": "通過導入覆蓋僅限它的創建者本人。"
+  },
+  "copy": {
+    "selectAll": "全選（{{count}} 個）",
+    "submitMany": "複製 {{count}} 個",
+    "summary": "已複製 {{count}} 個 Skill",
+    "skipped": "略過 {{count}} 個",
+    "failed": "失敗 {{count}} 個",
+    "sep": "，",
+    "conflict": "本團隊空間已經有同名 Skill：{{names}}。",
+    "overwriteAll": "全部覆蓋",
+    "renameAll": "全部另存為新名稱",
+    "skipAll": "全部略過",
+    "overwriteHint": "其中有不是你建立的 Skill，透過匯入覆蓋僅限建立者本人。"
   },
   "detail": {
     "files": "檔案",
@@ -99,10 +121,10 @@
     "delete": "刪除",
     "deleteFile": "刪除檔案",
     "deleteFileTitle": "刪除 {{path}}？",
-    "deleteFileDesc": "檔案會從這個技能中移除，數字員工從下一次運行起生效。",
-    "deleteTitle": "刪除技能「{{name}}」？",
+    "deleteFileDesc": "檔案會從這個 Skill 中移除，數字員工從下一次運行起生效。",
+    "deleteTitle": "刪除 Skill「{{name}}」？",
     "deleteDesc": "刪除是永久操作，同時會從 {{count}} 名數字員工上移除。",
-    "deleted": "已刪除技能",
+    "deleted": "已刪除 Skill",
     "refresh": "從來源更新",
     "refreshTitle": "從來源更新？",
     "refreshDesc": "重新下載最新版本，替換名稱、描述、SKILL.md 和全部支持檔案。本地修改會被覆蓋；已掛載的數字員工保持不變。",
@@ -133,45 +155,45 @@
     "addDescription": "新增描述",
     "enabled": "啟用",
     "placeholder": {
-      "skill": "寫下這個技能的適用場景、開始前檢查、執行步驟、交付形式和何時停下確認……",
+      "skill": "寫下這個 Skill 的適用場景、開始前檢查、執行步驟、交付形式和何時停下確認……",
       "doc": "這份參考資料的內容……",
       "script": "腳本內容",
       "file": "檔案內容"
     }
   },
   "employeeTab": {
-    "intro": "這名數字員工使用的團隊空間技能。暫時不用可以停用，不必卸載。",
-    "add": "添加技能",
-    "addTitle": "添加技能",
+    "intro": "這名數字員工使用的團隊空間 Skill。暫時不用可以停用，不必卸載。",
+    "add": "添加 Skill",
+    "addTitle": "添加 Skill",
     "addSubmit": "添加（{{count}}）",
-    "noneLeft": "團隊空間裡的技能都已經掛上了。",
-    "empty": "還沒有掛載技能。",
+    "noneLeft": "團隊空間裡的 Skill 都已經掛上了。",
+    "empty": "還沒有掛載 Skill。",
     "enabled": "啟用 {{name}}",
     "remove": "卸載 {{name}}",
-    "localTitle": "工位內建的技能",
-    "localIntro": "這個數位員工工位裡原本就有的技能（~/.claude/skills、~/.codex/skills、~/.agents/skills）。關掉後從下一次執行起對它隱藏。",
-    "localEmpty": "工位裡沒有內建的技能",
+    "localTitle": "工位內建的 Skill",
+    "localIntro": "這個數位員工工位裡原本就有的 Skill（~/.claude/skills、~/.codex/skills、~/.agents/skills）。關掉後從下一次執行起對它隱藏。",
+    "localEmpty": "工位裡沒有內建的 Skill",
     "localEnabled": "啟用 {{name}}",
-    "title": "團隊空間技能"
+    "title": "團隊空間 Skill"
   },
   "errors": {
     "generic": "出了點問題，請重試。",
-    "team_skill_name_taken": "本團隊空間已經有同名技能。",
-    "team_skill_manage_forbidden": "只有技能的創建者和團隊空間 owner/admin 能修改它。",
-    "team_skill_overwrite_forbidden": "通過導入覆蓋僅限技能的創建者本人。",
-    "team_skill_local_forbidden": "只有數字員工的所有者能從它的工位複製技能。",
-    "team_skill_archive_invalid": "不是有效的技能壓縮包：.zip 或 .skill 裡需要有 SKILL.md。",
-    "team_skill_too_large": "技能太大了（單個檔案 1 MiB，合計 8 MiB、最多 256 個檔案）。",
+    "team_skill_name_taken": "本團隊空間已經有同名 Skill。",
+    "team_skill_manage_forbidden": "只有 Skill 的創建者和團隊空間 owner/admin 能修改它。",
+    "team_skill_overwrite_forbidden": "通過導入覆蓋僅限 Skill 的創建者本人。",
+    "team_skill_local_forbidden": "只有數字員工的所有者能從它的工位複製 Skill。",
+    "team_skill_archive_invalid": "不是有效的 Skill 壓縮包：.zip 或 .skill 裡需要有 SKILL.md。",
+    "team_skill_too_large": "Skill 太大了（單個檔案 1 MiB，合計 8 MiB、最多 256 個檔案）。",
     "team_skill_import_unsupported": "只支持 github.com、skills.sh、clawhub.ai 的鏈接。",
-    "team_skill_import_unavailable": "控制面下載不到這個技能（可能無法訪問外網）。可以先下載下來，再用 .zip 導入。",
+    "team_skill_import_unavailable": "控制面下載不到這個 Skill（可能無法訪問外網）。可以先下載下來，再用 .zip 導入。",
     "team_skill_import_not_found": "這個鏈接下沒有找到內容。",
-    "team_skill_import_invalid": "這個鏈接沒有指向單個技能。",
-    "team_skill_not_refreshable": "只有從 GitHub、Skills.sh 或 ClawHub 導入的技能能從來源更新。",
+    "team_skill_import_invalid": "這個鏈接沒有指向單個 Skill。",
+    "team_skill_not_refreshable": "只有從 GitHub、Skills.sh 或 ClawHub 導入的 Skill 能從來源更新。",
     "team_skill_file_reserved": "SKILL.md 是保留路徑，請直接編輯 SKILL.md。",
     "team_skill_file_path_invalid": "檔案路徑不合法。",
-    "team_employee_manage_forbidden": "只有數字員工的所有者和團隊空間 owner/admin 能修改它的技能。",
+    "team_employee_manage_forbidden": "只有數字員工的所有者和團隊空間 owner/admin 能修改它的 Skill。",
     "team_node_error": "數字員工所在的執行節點沒有響應。",
-    "skill_version_conflict": "別人剛改過這個技能，重新載入後再試。",
+    "skill_version_conflict": "別人剛改過這個 Skill，重新載入後再試。",
     "team_skill_version_not_found": "這個版本不存在。"
   },
   "labels": {
@@ -182,15 +204,22 @@
     "none": "還沒有標籤"
   },
   "batch": {
-    "selected": "已選 {{count}} 項",
-    "clear": "取消選擇",
     "update": "從來源更新",
-    "updateNone": "選中的技能都不是從 GitHub、Skills.sh 或 ClawHub 匯入的，或你沒有權限管理",
-    "updateTitle": "從來源更新 {{count}} 個技能",
+    "updateNone": "選中的 Skill 都不是從 GitHub、Skills.sh 或 ClawHub 匯入的，或你沒有權限管理",
+    "updateTitle": "從來源更新 {{count}} 個 Skill",
     "updateDesc": "重新下載並取代它們的 SKILL.md 和全部檔案，數位員工的掛載保持不變。",
     "updateSkipped": "{{count}} 個不能更新（手動建立、從工位複製或沒有權限），會略過。",
-    "updated": "已更新 {{count}} 個技能",
-    "partial": "已更新 {{count}} 個，{{failed}} 個失敗"
+    "updated": "已更新 {{count}} 個 Skill",
+    "partial": "已更新 {{count}} 個，{{failed}} 個失敗",
+    "attached": "已掛到 {{name}}",
+    "attachedAll": "已全部掛上",
+    "attachedSome": "已有 {{has}}/{{total}}",
+    "attachNone": "沒有你能管理的數位員工",
+    "deleteNoPermission": "選取的 Skill 裡有你沒有權限刪除的",
+    "deleteTitle_other": "刪除 {{count}} 個 Skill？",
+    "deleteDesc_other": "選取的 {{count}} 個 Skill 會被永久刪除，並從所有數位員工上移除。",
+    "deleted_other": "已刪除 {{count}} 個 Skill",
+    "deletePartial": "已刪除 {{count}} 個，{{failed}} 個失敗"
   },
   "count_one": "{{count}} 個",
   "count_other": "{{count}} 個",
@@ -224,14 +253,21 @@
       "removed": "之後刪除",
       "changed": "有改動"
     },
-    "conflict": "別人剛改過這個技能，已是第 {{version}} 版。",
+    "conflict": "別人剛改過這個 Skill，已是第 {{version}} 版。",
     "conflictDraft": "你的修改沒有儲存；重新載入會丟掉它，需要的話先複製出來。",
     "reload": "重新載入"
   },
   "runSkills": {
-    "label": "用到的技能：",
+    "label": "用到的 Skill：",
     "item": "{{name}} 第 {{version}} 版",
-    "deleted": "已刪除的技能",
+    "deleted": "已刪除的 Skill",
     "separator": "、"
-  }
+  },
+  "filter": {
+    "usage": "使用狀態",
+    "used": "已使用",
+    "unused": "未使用",
+    "labels": "標籤"
+  },
+  "loadFailedTitle": "無法載入 Skill 列表"
 }

@@ -1,5 +1,6 @@
 // 上游 v0.1.108 第二批的本仓修复：D-81 计划卡编辑后批准不弹「保存失败」[A/S]、D-82 文件夹标签下载成 zip [A/S]、
 // D-83 自动化任务不选模型用 Server 默认模型 [双][A]、D-84 前置检查语法错误存不进去 [A]、
+// D-450 Beatrice 项目的自动化用「AI 生成」前置检查，脚本写进 Server 工作区 [A]、
 // D-85 agent 回复中开启目标不被这一轮结束误暂停 [双][A]、D-90 目标进行中插话补充要求，目标不暂停并用上补充 [双][A]。
 // 结果核对：文件经 Server 对外接口读，模型目录经 agent_capabilities 读，其余看界面。
 import assert from 'node:assert/strict';
@@ -258,6 +259,43 @@ test(acc.case('D-84', '自动化任务的前置检查填一条有语法错误的
   await go(page, '#/cc-agent/scheduled');
   await page.waitForTimeout(2000);
   assert.equal(await automationCell(page, name).count(), 0, '有语法错误的自动化任务不应存进去');
+});
+
+test(acc.case('D-450', 'Beatrice 项目的自动化用「AI 生成」前置检查 → 脚本写进 Server 工作区，自测放行，能保存'), slow, async () => {
+  const name = accName('auto');
+  automations.push(name);
+  const rel = `scripts/schedule-checks/${name}.mjs`;
+  awbPaths.push(rel);
+  await closeMenus(page);
+  await go(page, '#/cc-agent/scheduled');
+  const create = page.getByRole('button', { name: '新建自动化', exact: true }).first();
+  await create.waitFor({ timeout: 30_000 });
+  await press(create);
+  const dialog = page.getByRole('dialog', { name: '创建自动化' });
+  await dialog.getByPlaceholder('为这个自动化命名').fill(name);
+  await press(dialog.locator('textarea').locator('xpath=following::button[1]'));
+  await press(page.getByRole('button', { name: new RegExp(`^${WS} `) }).first());
+  await dialog.locator('textarea').first().fill('acc：请只回复 OK');
+  await press(dialog.getByRole('checkbox', { name: '启用' }).first());
+  await press(dialog.getByRole('button', { name: 'AI 生成', exact: true }));
+  await dialog.getByPlaceholder(/描述什么情况才需要运行任务/).fill('总是放行：什么都不检查，直接以退出码 0 结束');
+  await press(dialog.getByRole('button', { name: '生成脚本', exact: true }));
+
+  await dialog.getByText(`脚本已写入 awb://${WS}/${rel}`).waitFor({ timeout: 240_000 });
+  assert.equal(
+    await dialog.getByPlaceholder('node scripts/schedule-checks/check.mjs').inputValue(),
+    `node ${rel}`,
+    '命令应是工作区相对路径',
+  );
+  await dialog.getByText(/本轮将放行/).first().waitFor({ timeout: 30_000 });
+  const file = await n.rpc('fs_read', { workspace: WS, path: rel });
+  assert.equal(file.status, 200, `Server 工作区里应有 ${rel}`);
+  assert.ok(file.body.result?.content?.length > 0, '脚本内容不应为空');
+
+  await press(dialog.getByRole('button', { name: '创建自动化' }));
+  await dialog.waitFor({ state: 'hidden', timeout: 30_000 });
+  await go(page, '#/cc-agent/scheduled');
+  await automationCell(page, name).first().waitFor({ timeout: 30_000 });
 });
 
 for (const engine of ['Claude', 'Codex']) {

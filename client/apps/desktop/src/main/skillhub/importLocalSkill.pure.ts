@@ -65,12 +65,12 @@ export function findZipSkillPackageRoot(
     if (rootLevel.length === 1) {
       return { packageRoot: '' };
     }
-    return { error: '压缩包根目录存在多个 SKILL.md，无法确定技能包' };
+    return { error: '压缩包根目录存在多个 SKILL.md，无法确定 Skill 包' };
   }
 
   const topDirs = new Set(skillMdPaths.map((p) => p.split('/')[0]!));
   if (topDirs.size !== 1) {
-    return { error: '压缩包中存在多个技能目录，请只包含一个含 SKILL.md 的包' };
+    return { error: '压缩包中存在多个 Skill 目录，请只包含一个含 SKILL.md 的包' };
   }
   const top = [...topDirs][0]!;
   const underTop = skillMdPaths.filter((p) => p.startsWith(`${top}/`));
@@ -160,7 +160,7 @@ export function classifyImportSourcePath(
   if (lower.endsWith('.md')) {
     return { error: '单独导入时文件名须为 SKILL.md' };
   }
-  return { error: '仅支持技能文件夹、.zip 压缩包或 SKILL.md 文件' };
+  return { error: '仅支持 Skill 文件夹、.zip 压缩包或 SKILL.md 文件' };
 }
 
 function pathNameEquals(actual: string, expected: string): boolean {

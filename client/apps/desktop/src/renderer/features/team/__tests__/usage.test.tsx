@@ -12,6 +12,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
+vi.mock('../projects/pickers', () => ({ ProjectIcon: ({ value }: { value: string }) => <span data-testid="project-icon">{value}</span> }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../issues/detail/ExecutionLog', () => ({
   RunTranscriptDialog: ({ run }: { run: { id: string } | null }) => (run ? <div role="dialog">transcript {run.id}</div> : null),
@@ -21,8 +22,7 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 import { UsagePage } from '../pages/UsagePage';
 import { TeamSelect } from '../pages/settings/TeamSelect';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
-import { IssueUsageSection } from '../usage/IssueUsageSection';
-import { bucketize, dayKeys, durationScale, fmtDuration, niceScale, RESTRICTED } from '../usage/model';
+import { bucketize, dayKeys, durationScale, failureClassOf, failureMix, fmtDuration, niceScale, RESTRICTED, sortFailures } from '../usage/model';
 
 class ResizeObserverStub {
   observe() {}
@@ -102,7 +102,7 @@ describe('TeamSelect', () => {
     expect(option.getAttribute('title')).toBe(long);
     // 选项文字套在单行截断的 span 里（Radix ItemText 自己不收 className）
     const text = within(option).getByText(long);
-    expect(text.parentElement?.className).toContain('truncate');
+    expect(text.className).toContain('truncate');
     expect(option.className).toContain('h-9');
     const panel = option.closest('[data-radix-popper-content-wrapper] > *') ?? option.closest('[role="listbox"]')?.parentElement;
     expect(panel?.className).toContain('w-[max(var(--radix-select-trigger-width),240px)]');
@@ -167,6 +167,52 @@ describe('UsagePage', () => {
   });
 });
 
+describe('UsagePage failure mix and offender sort', () => {
+  it('maps reason codes to Multica failure classes and demotes small samples when ranking by rate', () => {
+    expect(failureClassOf('agent_error.provider_auth_or_access')).toBe('auth');
+    expect(failureClassOf('quota.window_exhausted')).toBe('rate_limit');
+    expect(failureClassOf('environment_prepare_failed')).toBe('runtime');
+    expect(failureClassOf('agent_error.context_overflow')).toBe('agent');
+    expect(failureClassOf('something_new')).toBe('other');
+    expect(failureMix([['timeout', 1], ['agent_error.provider_network', 2], ['agent_error.provider_server_error', 2]]))
+      .toEqual([['provider', 4], ['timeout', 1]]);
+    const rows: [string, { failed: number; total: number }][] = [['a', { failed: 5, total: 50 }], ['b', { failed: 2, total: 2 }], ['c', { failed: 4, total: 10 }]];
+    expect(sortFailures(rows, 'failed').map(([id]) => id)).toEqual(['a', 'c', 'b']);
+    expect(sortFailures(rows, 'rate').map(([id]) => id)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('shows the class mix above the reasons and re-ranks employees by rate', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1/projects') return [];
+      if (path.startsWith('/team/v1/spaces/s1/usage/daily')) return [{ date: today, ...totals({ run_count: 22, failed_count: 7 }) }];
+      if (path.startsWith('/team/v1/spaces/s1/usage/by-employee')) return [];
+      if (path.startsWith('/team/v1/spaces/s1/usage/failures/daily')) return [
+        { date: today, status: 'completed', failure_reason: '', run_count: 15 },
+        { date: today, status: 'failed', failure_reason: 'agent_error.provider_network', run_count: 4 },
+        { date: today, status: 'failed', failure_reason: 'agent_error.provider_auth_or_access', run_count: 3 },
+      ];
+      if (path.startsWith('/team/v1/spaces/s1/usage/failures/by-employee')) return [
+        { employee_id: 'e1', name: 'Busy', status: 'failed', failure_reason: 'agent_error.provider_network', run_count: 4 },
+        { employee_id: 'e1', name: 'Busy', status: 'completed', failure_reason: '', run_count: 16 },
+        { employee_id: 'e2', name: 'Flaky', status: 'failed', failure_reason: 'agent_error.provider_auth_or_access', run_count: 3 },
+        { employee_id: 'e2', name: 'Flaky', status: 'completed', failure_reason: '', run_count: 7 },
+      ];
+      if (path.startsWith('/team/v1/spaces/s1/usage/failures/runs')) return { runs: [], hidden: [] };
+      throw new Error(`unexpected ${path}`);
+    });
+    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'tabs.errors' }));
+    const mix = await screen.findByRole('list', { name: 'errors.mix' });
+    expect(within(mix).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['errors.class.provider4', 'errors.class.auth3']);
+    const card = screen.getByRole('region', { name: 'errors.byEmployee' });
+    const order = () => within(card).getAllByRole('row').slice(1).map((r) => r.querySelector('td span[title]')?.textContent);
+    expect(order()).toEqual(['Busy', 'Flaky']);
+    expect(within(card).getByText('20%')).toBeTruthy();
+    fireEvent.click(within(card).getByRole('radio', { name: 'errors.sortRate' }));
+    expect(order()).toEqual(['Flaky', 'Busy']);
+  });
+});
+
 describe('UsagePage unpriced', () => {
   it('says the cost is not priced and defaults the trend to tokens', async () => {
     api.get.mockImplementation(async (path: string) => {
@@ -209,6 +255,50 @@ describe('UsagePage project filter', () => {
     await screen.findByText('Coder');
     expect(screen.queryByText('$0.00')).toBeNull();
     expect(screen.queryByText('kpi.unpriced')).toBeNull();
+  });
+});
+
+describe('UsagePage 加载态', () => {
+  it('第一次取数前画骨架，不画 0 值 KPI；取到后头部写「时区 · 更新于 HH:MM」', async () => {
+    const pending: (() => void)[] = [];
+    api.get.mockImplementation(
+      (path: string) =>
+        new Promise((resolve) => {
+          if (path === '/team/v1/spaces/s1/projects') return resolve([]);
+          pending.push(() => resolve([]));
+        }),
+    );
+    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    expect(screen.getByRole('status', { name: 'state.loading' })).toBeTruthy();
+    expect(screen.queryByText('page.timezoneUpdated', { exact: false })).toBeNull();
+    pending.forEach((r) => r());
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'state.loading' })).toBeNull());
+    expect(screen.getByText(/page\.timezoneUpdated\{"tz":"GMT[+-]\d/)).toBeTruthy();
+    expect(screen.getByText(/"time":"\d\d:\d\d"/)).toBeTruthy();
+  });
+
+  it('取数失败给「加载失败 + 重试」，不当成没有用量；重试成功后恢复', async () => {
+    let fail = true;
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/team/v1/spaces/s1/projects') return [];
+      if (fail && path.includes('/usage/daily')) throw new Error('boom');
+      return [];
+    });
+    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('page.timezoneUpdated', { exact: false })).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'state.retry' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('项目下拉里每项带项目图标', async () => {
+    api.get.mockImplementation(async (path: string) => (path === '/team/v1/spaces/s1/projects' ? [{ id: 'p1', title: 'Chip', icon: '🚀' }] : []));
+    render(<MemoryRouter><UsagePage /></MemoryRouter>);
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'state.loading' })).toBeNull());
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'page.project' }), { key: 'ArrowDown', code: 'ArrowDown' });
+    const option = await screen.findByRole('option', { name: /Chip/ });
+    expect(within(option).getByTestId('project-icon').textContent).toBe('🚀');
   });
 });
 
@@ -345,45 +435,6 @@ describe('UsagePage trend', () => {
   });
 });
 
-describe('IssueUsageSection', () => {
-  it('shows the total and each run with a running sum', async () => {
-    api.get.mockResolvedValue({
-      issue_id: 'i1',
-      totals: { ...totals({ cost_usd: 0.75, run_count: 2, input_tokens: 200 }), all_run_count: 3 },
-      runs: [
-        { id: 'r1', employee_name: 'Coder', status: 'completed', cost_usd: 0.5, input_tokens: 100, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, duration_seconds: 30, completed_at: '2026-10-01T00:00:00Z' },
-        { id: 'r2', employee_name: 'Coder', status: 'failed', cost_usd: 0.25, input_tokens: 100, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, duration_seconds: 90, completed_at: '2026-10-01T00:00:00Z' },
-        { id: 'r3', employee_name: 'Coder', status: 'running', cost_usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, duration_seconds: 0, completed_at: null },
-      ],
-      unpriced_models: [],
-    });
-    render(<IssueUsageSection issueId="i1" />);
-    expect(await screen.findByText('$0.75')).toBeTruthy();
-    expect(screen.getByText('$0.75').getAttribute('title')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /issue.title/ }));
-    const list = screen.getByRole('list', { name: 'issue.runs' });
-    expect(within(list).getAllByRole('listitem')).toHaveLength(3);
-    expect(list.textContent).toContain('issue.cumulative{"cost":"$0.75"}');
-    expect(list.textContent).toContain('issue.inFlight{"count":1}');
-  });
-});
-
-describe('IssueUsageSection unpriced models', () => {
-  it('says which models have no price on file in the cost tooltip', async () => {
-    api.get.mockResolvedValue({
-      issue_id: 'i1',
-      totals: { ...totals({ run_count: 1, input_tokens: 500 }), all_run_count: 1 },
-      runs: [
-        { id: 'r1', employee_name: 'Coder', status: 'completed', cost_usd: 0, input_tokens: 500, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, duration_seconds: 30, completed_at: '2026-10-01T00:00:00Z' },
-      ],
-      unpriced_models: ['gw-a', 'gw-b'],
-    });
-    render(<IssueUsageSection issueId="i1" />);
-    const cost = await screen.findByText('$0.00');
-    expect(cost.getAttribute('title')).toBe('issue.unpriced{"models":"gw-a, gw-b"}');
-  });
-});
-
 describe('EmployeeUsageCard', () => {
   it('loads the selected range', async () => {
     api.get.mockResolvedValue({ employee_id: 'e1', days: 30, totals: totals({ cost_usd: 12, run_count: 5, failed_count: 2 }), daily: [] });
@@ -396,5 +447,27 @@ describe('EmployeeUsageCard', () => {
     await waitFor(() =>
       expect(document.querySelector('[data-testid="employee-quota"] [data-quota-state]')?.textContent).toBe('quota.unknown'),
     );
+  });
+
+  it('shows success rate (stopped runs excluded) and average duration over runs that actually ran (Multica 近 30 天)', async () => {
+    // 5 次：3 成功、1 失败、1 已停止 → 3 / (3 + 1) = 75%；真跑过的 4 次共 240 秒 → 平均 60 秒
+    api.get.mockResolvedValue({
+      employee_id: 'e1', days: 30, daily: [],
+      totals: totals({ run_count: 5, failed_count: 1, cancelled_count: 1, total_seconds: 240, duration_count: 4 }),
+    });
+    render(<EmployeeUsageCard employeeId="e1" />);
+    const rate = (await screen.findByText('employee.successRate')).parentElement as HTMLElement;
+    expect(rate.textContent).toContain('75%');
+    expect(rate.getAttribute('title')).toBe('employee.successHint');
+    expect((screen.getByText('employee.avgDuration').parentElement as HTMLElement).textContent).not.toContain('—');
+  });
+
+  it('has no success rate when nothing completed or failed, and no average when nothing ran', async () => {
+    api.get.mockResolvedValue({ employee_id: 'e1', days: 30, daily: [], totals: totals({ run_count: 1, cancelled_count: 1, duration_count: 0 }) });
+    render(<EmployeeUsageCard employeeId="e1" />);
+    const rate = (await screen.findByText('employee.successRate')).parentElement as HTMLElement;
+    expect(rate.textContent).toContain('—');
+    expect(rate.getAttribute('title')).toBe('employee.successUnavailable');
+    expect((screen.getByText('employee.avgDuration').parentElement as HTMLElement).textContent).toContain('—');
   });
 });

@@ -12,7 +12,15 @@
     "squadTag": "(squad)",
     "count": "{{count}} total",
     "toggleStatus": "Enable “{{title}}”",
-    "wakeupsHint": "Wakeups are “wake me at a time / when someone replies” rules that digital employees set on their own issues. This lists every wakeup rule in the space; “Waiting” means the time or event hasn't come yet, and a rule with no responsible digital employee wakes no one."
+    "wakeupsHint": "Wakeups are “wake me at a time / when someone replies” rules that digital employees set on their own issues. This lists every wakeup rule in the space; “Waiting” means the time or event hasn't come yet, and a rule with no responsible digital employee wakes no one.",
+    "scope": "Scope",
+    "scopes": {
+      "all": "All",
+      "active": "Active",
+      "paused": "Paused"
+    },
+    "noMatch": "No matching autopilots",
+    "rowMenu": "Actions for {{title}}"
   },
   "table": {
     "name": "Name",
@@ -329,7 +337,11 @@
     "actions": "Actions",
     "viewIssue": "View issue",
     "attempts": "Attempts",
-    "attempt": "Attempt {{n}} / {{total}}"
+    "attempt": "Attempt {{n}} / {{total}}",
+    "viewLog": "View execution log",
+    "skippedLabel": "Skipped",
+    "skippedSummary_one": "{{count}} skipped run",
+    "skippedSummary_other": "{{count}} skipped runs"
   },
   "source": {
     "schedule": "Schedule",
@@ -361,5 +373,52 @@
     "issueBlocked": "The issue was marked blocked",
     "issueCancelled": "The issue was cancelled",
     "taskFailed": "The issue run failed"
+  },
+  "batch": {
+    "pause": "Pause",
+    "resume": "Resume",
+    "delete": "Delete",
+    "noWrite": "You can't edit any of the selected autopilots",
+    "paused": "Paused the selected autopilots",
+    "resumed": "Resumed the selected autopilots",
+    "partial": "{{failed}} could not be changed (maybe no permission)",
+    "deleteTitle_one": "Delete {{count}} autopilot?",
+    "deleteTitle_other": "Delete {{count}} autopilots?",
+    "deleteDescription": "They will be removed from the autopilot list and stop triggering. Issues they created stay in the issue list.",
+    "deleted_one": "Deleted {{count}} autopilot",
+    "deleted_other": "Deleted {{count}} autopilots"
+  },
+  "delivery": {
+    "title": "Delivery",
+    "open": "View delivery {{event}}",
+    "receivedAt": "Received",
+    "lastReceivedAt": "Last received",
+    "attemptCount": "Attempts",
+    "responseStatus": "Response",
+    "dedupeKey": "Dedupe key",
+    "replayedFrom": "Replayed from",
+    "error": "Error",
+    "rawBody": "Raw body",
+    "headers": "Headers",
+    "responseBody": "Response body",
+    "noBody": "This delivery arrived before request contents were kept.",
+    "payload": "Webhook event:",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copiedShort": "Copied",
+    "copyFailed": "Failed to copy",
+    "truncated": "[truncated — click Copy to get the full content]",
+    "attempts": "{{count}}× attempts",
+    "replayBadge": "Replay",
+    "signature": {
+      "not_required": "No signature",
+      "valid": "Signature valid",
+      "invalid": "Signature invalid",
+      "missing": "Signature missing"
+    },
+    "replayBlocked": {
+      "rejected": "Can't replay a rejected delivery",
+      "queued": "Still queued — replay once it settles"
+    }
   }
 }

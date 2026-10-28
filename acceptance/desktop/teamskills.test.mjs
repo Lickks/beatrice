@@ -1,10 +1,13 @@
 // Team · Skills：D-222 手动新建 skill、加支持文件、回列表；D-223 在 skill 详情里挂载 / 停用 / 卸载数字员工、删除 skill；
 // D-348 详情默认预览、「原文」里改、未保存提示与 Ctrl+S；D-349 列表写挂载员工名字、新建弹窗预填模板；D-350 挂载弹层搜索、点员工名字进员工详情；
 // D-352 详情页头就地改名称 / 描述、「挂到数字员工」、元信息定位员工列表、删除图标；D-353「保存并离开」、保存只在原文有改动时出现、预览里相对链接打开支持文件；
-// D-354 新建弹窗撞名报在名称框下、SKILL.md 清空写明原因。
+// D-354 新建弹窗撞名报在名称框下、SKILL.md 清空写明原因；D-460 从本机复制：全选、多选、同名全部覆盖。
 // 团队空间、数字员工、skill 经控制面对外接口准备，收尾经接口删团队空间（skill 随空间删）和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import nodePath from 'node:path';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -34,7 +37,7 @@ async function createSpace(token) {
 
 async function createEmployee(token, spaceId) {
   const emp = await api('POST', `/team/v1/spaces/${spaceId}/employees`, {
-    token, body: { name: accName('emp'), engine: 'claude', access: 'space' },
+    token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
   });
   cleanups.push(async () => {
     await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
@@ -75,7 +78,7 @@ test(acc.case('D-222', '手动新建 skill：进详情、加支持文件、列�
   const space = await createSpace(me.token);
   const name = accName('skill');
   await go(page, `#/team/${space.id}/skills`);
-  await press(page.getByRole('button', { name: '新建技能', exact: true }).first());
+  await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
   const dialog = page.getByRole('dialog');  // 选了方式后标题会换成方式名
   await press(dialog.getByText('手动创建', { exact: true }));
   await dialog.getByLabel('名称', { exact: true }).fill(name);
@@ -143,7 +146,7 @@ test(acc.case('D-223', 'skill 详情里挂载、停用、卸载数字员工，�
   await press(page.getByRole('button', { name: '删除', exact: true }));
   await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
   await until(async () => (await page.evaluate(() => location.hash)).endsWith('/skills'), '删除后没有回到列表');
-  await page.getByRole('button', { name: '新建技能', exact: true }).first().waitFor();
+  await page.getByRole('button', { name: '新建 Skill', exact: true }).first().waitFor();
   assert.equal(await page.getByRole('row').filter({ hasText: skill.name }).count(), 0, '删掉的 skill 还在列表里');
 });
 
@@ -182,7 +185,7 @@ test(acc.case('D-348', 'skill 详情默认看渲染好的 Markdown，「原文�
   await seen(page.getByText('acc 支持', { exact: true }), '没切到支持文件');
   await press(page.getByRole('radio', { name: '原文', exact: true }));
   await page.getByRole('textbox', { name: 'refs/a.md', exact: true }).fill('acc 不要了');
-  await press(page.getByRole('heading', { level: 1 }).getByRole('button', { name: '技能', exact: true }));  // 标题行的面包屑
+  await press(page.getByRole('heading', { level: 1 }).getByRole('button', { name: 'Skills', exact: true }));  // 标题行的面包屑
   await press(dialog.getByRole('button', { name: '放弃修改', exact: true }));
   await until(async () => (await page.evaluate(() => location.hash)).endsWith('/skills'), '放弃修改后没有回到列表');
   const fresh = await api('GET', `/team/v1/skills/${skill.id}`, { token: me.token });
@@ -200,9 +203,9 @@ test(acc.case('D-349', 'Skills 列表的「数字员工」列写挂载员工的�
   const row = page.getByRole('row').filter({ hasText: used.name });
   await seen(row.getByText(emp.name, { exact: true }), '「数字员工」列没有写挂载员工的名字');
 
-  await press(page.getByRole('button', { name: '新建技能', exact: true }).first());
+  await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
   const dialog = page.getByRole('dialog');
-  await seen(dialog.getByText('选择添加技能的方式', { exact: true }), '新建弹窗标题下没有说明');
+  await seen(dialog.getByText('选择添加 Skill 的方式', { exact: true }), '新建弹窗标题下没有说明');
   await press(dialog.getByText('手动创建', { exact: true }));
   const content = dialog.getByLabel('SKILL.md', { exact: true });
   const template = await content.inputValue();
@@ -316,7 +319,7 @@ test(acc.case('D-354', '新建 Skill 手动创建：撞名报在名称框下并�
   const space = await createSpace(me.token);
   const taken = await api('POST', `/team/v1/spaces/${space.id}/skills`, { token: me.token, body: { name: accName('skill'), content: '# acc' } });
   await go(page, `#/team/${space.id}/skills`);
-  await press(page.getByRole('button', { name: '新建技能', exact: true }).first());
+  await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
   const dialog = page.getByRole('dialog');
   await press(dialog.getByText('手动创建', { exact: true }));
   const name = dialog.getByLabel('名称', { exact: true });
@@ -325,10 +328,53 @@ test(acc.case('D-354', '新建 Skill 手动创建：撞名报在名称框下并�
   await until(async () => (await name.getAttribute('aria-invalid')) === 'true', '撞名后名称框没有标红');
   const describedBy = await name.getAttribute('aria-describedby');
   const errorText = await page.evaluate((ids) => ids.split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(''), describedBy);
-  assert.ok(errorText.includes('本团队空间已经有同名技能'), `名称框下没有撞名报错：${errorText}`);
+  assert.ok(errorText.includes('本团队空间已经有同名 Skill'), `名称框下没有撞名报错：${errorText}`);
 
   await dialog.getByLabel('SKILL.md', { exact: true }).fill('');
   await seen(dialog.getByText('SKILL.md 不能为空', { exact: true }), 'SKILL.md 清空后「创建」旁没写原因');
   assert.ok(await dialog.getByRole('button', { name: '创建', exact: true }).isDisabled(), 'SKILL.md 清空了还能创建');
   await press(dialog.getByRole('button', { name: '关闭', exact: true }));
+});
+
+test(acc.case('D-460', '新建 Skill「从本机复制」：全选勾上全部再取消；勾两个其中一个同名 →「全部覆盖」后两个都在、同名的换成本机内容'), async () => {
+  const me = await login();
+  const space = await createSpace(me.token);
+  const names = [accName('d460a'), accName('d460b')];
+  const locals = names.map((name) => nodePath.join(os.homedir(), '.agents', 'skills', name));
+  names.forEach((name, i) => {
+    fs.mkdirSync(locals[i], { recursive: true });
+    fs.writeFileSync(nodePath.join(locals[i], 'SKILL.md'), `---\nname: ${name}\ndescription: acc D-460 本机 Skill\n---\n\n# 本机版本\n`);
+  });
+  try {
+    const old = await api('POST', `/team/v1/spaces/${space.id}/skills`, {
+      token: me.token, body: { name: names[0], description: 'acc D-460', content: '# 团队旧内容' },
+    });
+    await go(page, `#/team/${space.id}/skills`);
+    await press(page.getByRole('button', { name: '新建 Skill', exact: true }).first());
+    const dialog = page.getByRole('dialog');
+    await press(dialog.getByText('从本机复制', { exact: true }));
+    for (const name of names) await dialog.getByText(name, { exact: true }).waitFor({ timeout: 30_000 });
+
+    const boxes = dialog.getByRole('list').getByRole('checkbox');
+    const total = await boxes.count();
+    const all = dialog.getByRole('checkbox', { name: `全选（${total} 个）` });
+    await press(all);
+    for (let i = 0; i < total; i += 1) assert.ok(await boxes.nth(i).isChecked(), '全选后每一项都应勾上');
+    await dialog.getByRole('button', { name: total > 1 ? `复制 ${total} 个` : '复制', exact: true }).waitFor();
+    await press(all);
+    for (let i = 0; i < total; i += 1) assert.ok(!(await boxes.nth(i).isChecked()), '再点全选应全部取消');
+
+    for (const name of names) await press(dialog.getByText(name, { exact: true }));
+    await press(dialog.getByRole('button', { name: '复制 2 个', exact: true }));
+    await dialog.getByText(`本团队空间已经有同名 Skill：「${names[0]}」。`).waitFor({ timeout: 60_000 });
+    await press(dialog.getByRole('button', { name: '全部覆盖', exact: true }));
+    await page.getByText('已复制 2 个 Skill').first().waitFor({ timeout: 60_000 });
+    await until(async () => !(await dialog.isVisible()), '复制完对话框应关掉');
+    assert.match(await page.evaluate(() => location.hash), /\/skills$/, '一次复制多个应留在 Skill 列表');
+    for (const name of names) await page.getByText(name, { exact: true }).first().waitFor({ timeout: 15_000 });
+    const updated = await api('GET', `/team/v1/skills/${old.id}`, { token: me.token });
+    assert.match(updated.content, /本机版本/, '同名的选了全部覆盖，正文应换成本机的');
+  } finally {
+    for (const dir of locals) fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

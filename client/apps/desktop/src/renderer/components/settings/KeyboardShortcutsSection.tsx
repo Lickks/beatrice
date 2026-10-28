@@ -2,8 +2,8 @@ import { Button } from '@/components/ui/button';
 /**
  * KeyboardShortcutsSection — Settings「键盘快捷键」tab 的主区块。
  *
- * 扁平列出 shared/appShortcuts registry 里当前平台可用的全部应用级快捷键
- * (scope 仅用于冲突检测域, 不做展示分组)。每行: 标题 + 说明 | 组合键展示 |
+ * 列出 shared/appShortcuts registry 里当前平台可用的全部应用级快捷键, 按 group
+ * 分卡片 (通用一张、Team 一张; scope 只管冲突检测域)。每行: 标题 + 说明 | 组合键展示 |
  * 编辑 / 删除按钮; 编辑 (录制) 中组合键位变为"按下新快捷键…", 旁边显示
  * 「取消」按钮。删除 = override 置 null (该快捷键禁用, 显示"未设置");
  * 已自定义 (改绑或删除) 的行显示单项恢复默认, 头部提供"恢复全部默认"。
@@ -48,6 +48,9 @@ import { createLogger } from '@/lib/logger';
 import { extractIpcError } from '@/utils/ipcError';
 
 const log = createLogger('settings:keyboard-shortcuts');
+
+/** 设置页的卡片顺序: 通用 (未分组) 在前, Team 一张单独的卡片。 */
+const SHORTCUT_GROUPS: ReadonlyArray<AppShortcutDefinition['group']> = [undefined, 'team'];
 
 interface RecordingError {
   id: AppShortcutId;
@@ -117,14 +120,14 @@ export function KeyboardShortcutsSection() {
   /** 录制到合法按键后的校验; 返回错误文案, null = 通过。 */
   const validateCombo = useCallback(
     (id: AppShortcutId, combo: AppShortcutCombo): string | null => {
-      if (!isAppShortcutComboBindable(combo)) {
+      const selfDef = getAppShortcutDefinition(id);
+      if (!isAppShortcutComboBindable(combo, selfDef)) {
         return t('settings.shortcuts.errors.notBindable');
       }
       const family = platform === 'darwin' ? 'mac' : platform === 'win32' ? 'windows' : 'other';
       if (isSystemReservedShortcut(combo, family)) {
         return t('settings.shortcuts.errors.systemReserved');
       }
-      const selfDef = APP_SHORTCUT_DEFINITIONS.find((d) => d.id === id)!;
       // darwin 上菜单专属 id (如 新对话) 只能绑可表达为菜单 accelerator 的
       // 组合, 否则绑定后按键永不生效 (与 main store 校验一致)。
       if (
@@ -255,112 +258,123 @@ export function KeyboardShortcutsSection() {
       </div>
       {globalError && <span className="text-12 text-[var(--error-fg)]">{globalError}</span>}
 
-      <div
-        className={cn(
-          'flex flex-col rounded-xl p-5 gap-1',
-          'bg-[var(--settings-theme-card-bg)]',
-          'border border-[var(--settings-theme-card-border)]',
-        )}
-      >
-        {visibleDefs.map((def) => {
-          const isRecording = recordingId === def.id;
-          const customized = def.id in overrides;
-          const combos = getAppShortcutCombos(def.id);
-          const rowError = error?.id === def.id ? error.message : null;
-          return (
-            <div key={def.id} className="flex items-center gap-2 py-2">
-              {/* 条目标题 + 说明双行: 标题主文字色 + 说明次级色,
-                  对齐 LinkOpenSection 卡片条目的用色规范 */}
-              <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
-                <p className="truncate text-13 font-medium text-[var(--text-primary)]">
-                  {itemLabel(def)}
-                </p>
-                <p className="truncate text-12 leading-[1.4] text-[var(--text-secondary)]">
-                  {t(def.descriptionKey, { defaultValue: '' })}
-                </p>
-              </div>
-              {rowError && !isRecording && (
-                <span className="text-12 text-[var(--error-fg)]">{rowError}</span>
-              )}
-
-              {/* 组合键展示位: 录制中显示提示, 无绑定显示"未设置" */}
-              <span
-                className={cn(
-                  'inline-flex min-w-[72px] items-center justify-center rounded-[4px] px-2 py-1',
-                  // 不用 font-mono: 项目的 mono 映射到 --app-font-code (代码字体),
-                  // 普遍缺 ⌘⇧⌥⌃ 字形, 会 fallback 渲染得又小又不协调。系统 UI
-                  // 字体自带这些符号的正确字形 (与 VoiceInputSection 显示一致)。
-                  'border text-12 font-medium',
-                  isRecording
-                    ? 'border-[var(--focus-ring)] text-[var(--text-primary)] bg-[var(--surface-chip)]'
-                    : 'border-[var(--settings-theme-card-border)] bg-[var(--surface-chip)]',
-                  !isRecording && combos.length === 0
-                    ? 'text-[var(--text-tertiary)]'
-                    : 'text-[var(--text-secondary)]',
-                )}
-              >
-                {isRecording
-                  ? t('settings.shortcuts.recording')
-                  : combos.length === 0
-                    ? t('settings.shortcuts.none')
-                    : combos.map((c) => formatAppShortcutCombo(c, platform)).join(' / ')}
-              </span>
-
-              {isRecording ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  compact
-                  tone="quiet"
-                  type="button"
-                  onClick={() => setRecordingId(null)}
-                >
-                  {t('settings.shortcuts.cancel')}
-                </Button>
-              ) : (
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={!def.rebindable}
-                    onClick={() => {
-                      beginShortcutAction();
-                      setRecordingId(def.id);
-                    }}
-                    className={cn(iconButtonClass, !def.rebindable && 'opacity-50 pointer-events-none')}
-                    aria-label={t('settings.shortcuts.editAria', { name: itemLabel(def) })}
-                    title={t('settings.shortcuts.edit')}
-                  >
-                    <Pencil size={13} />
-                  </button>
-                  {combos.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={!def.rebindable}
-                      onClick={() => handleDeleteOne(def.id)}
-                      className={cn(iconButtonClass, !def.rebindable && 'opacity-50 pointer-events-none')}
-                      aria-label={t('settings.shortcuts.deleteAria', { name: itemLabel(def) })}
-                      title={t('settings.shortcuts.delete')}
-                    >
-                      <Trash2 size={13} />
-                    </button>
+      {SHORTCUT_GROUPS.map((group) => (
+        <div key={group ?? 'general'} className="flex flex-col gap-2">
+          {group && (
+            <h3 className="text-13 font-medium text-[var(--settings-section-title)]">
+              {t(`settings.shortcuts.groups.${group}`)}
+            </h3>
+          )}
+          <div
+            role="group"
+            aria-label={group ? t(`settings.shortcuts.groups.${group}`) : undefined}
+            className={cn(
+              'flex flex-col rounded-xl p-5 gap-1',
+              'bg-[var(--settings-theme-card-bg)]',
+              'border border-[var(--settings-theme-card-border)]',
+            )}
+          >
+            {visibleDefs.filter((def) => def.group === group).map((def) => {
+              const isRecording = recordingId === def.id;
+              const customized = def.id in overrides;
+              const combos = getAppShortcutCombos(def.id);
+              const rowError = error?.id === def.id ? error.message : null;
+              return (
+                <div key={def.id} className="flex items-center gap-2 py-2">
+                  {/* 条目标题 + 说明双行: 标题主文字色 + 说明次级色,
+                      对齐 LinkOpenSection 卡片条目的用色规范 */}
+                  <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
+                    <p className="truncate text-13 font-medium text-[var(--text-primary)]">
+                      {itemLabel(def)}
+                    </p>
+                    <p className="truncate text-12 leading-[1.4] text-[var(--text-secondary)]">
+                      {t(def.descriptionKey, { defaultValue: '' })}
+                    </p>
+                  </div>
+                  {rowError && !isRecording && (
+                    <span className="text-12 text-[var(--error-fg)]">{rowError}</span>
                   )}
-                  {customized && (
-                    <button
+
+                  {/* 组合键展示位: 录制中显示提示, 无绑定显示"未设置" */}
+                  <span
+                    className={cn(
+                      'inline-flex min-w-[72px] items-center justify-center rounded-[4px] px-2 py-1',
+                      // 不用 font-mono: 项目的 mono 映射到 --app-font-code (代码字体),
+                      // 普遍缺 ⌘⇧⌥⌃ 字形, 会 fallback 渲染得又小又不协调。系统 UI
+                      // 字体自带这些符号的正确字形 (与 VoiceInputSection 显示一致)。
+                      'border text-12 font-medium',
+                      isRecording
+                        ? 'border-[var(--focus-ring)] text-[var(--text-primary)] bg-[var(--surface-chip)]'
+                        : 'border-[var(--settings-theme-card-border)] bg-[var(--surface-chip)]',
+                      !isRecording && combos.length === 0
+                        ? 'text-[var(--text-tertiary)]'
+                        : 'text-[var(--text-secondary)]',
+                    )}
+                  >
+                    {isRecording
+                      ? t('settings.shortcuts.recording')
+                      : combos.length === 0
+                        ? t('settings.shortcuts.none')
+                        : combos.map((c) => formatAppShortcutCombo(c, platform)).join(' / ')}
+                  </span>
+
+                  {isRecording ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      compact
+                      tone="quiet"
                       type="button"
-                      onClick={() => handleResetOne(def.id)}
-                      className={iconButtonClass}
-                      aria-label={t('settings.shortcuts.reset')}
-                      title={t('settings.shortcuts.reset')}
+                      onClick={() => setRecordingId(null)}
                     >
-                      <RotateCcw size={13} />
-                    </button>
+                      {t('settings.shortcuts.cancel')}
+                    </Button>
+                  ) : (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={!def.rebindable}
+                        onClick={() => {
+                          beginShortcutAction();
+                          setRecordingId(def.id);
+                        }}
+                        className={cn(iconButtonClass, !def.rebindable && 'opacity-50 pointer-events-none')}
+                        aria-label={t('settings.shortcuts.editAria', { name: itemLabel(def) })}
+                        title={t('settings.shortcuts.edit')}
+                      >
+                        <Pencil size={13} />
+                      </button>
+                      {combos.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={!def.rebindable}
+                          onClick={() => handleDeleteOne(def.id)}
+                          className={cn(iconButtonClass, !def.rebindable && 'opacity-50 pointer-events-none')}
+                          aria-label={t('settings.shortcuts.deleteAria', { name: itemLabel(def) })}
+                          title={t('settings.shortcuts.delete')}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                      {customized && (
+                        <button
+                          type="button"
+                          onClick={() => handleResetOne(def.id)}
+                          className={iconButtonClass}
+                          aria-label={t('settings.shortcuts.reset')}
+                          title={t('settings.shortcuts.reset')}
+                        >
+                          <RotateCcw size={13} />
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

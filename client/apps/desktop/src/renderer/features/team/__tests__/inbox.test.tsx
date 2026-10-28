@@ -5,7 +5,11 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
-const events = vi.hoisted(() => ({ handler: null as null | ((e: { type: string; space_id?: string; payload?: unknown }) => void) }));
+type TeamEvent = { type: string; space_id?: string; payload?: unknown };
+const events = vi.hoisted(() => {
+  const hs = new Set<(e: TeamEvent) => void>();
+  return { hs, handler: ((e: TeamEvent) => hs.forEach((h) => h(e))) as (e: TeamEvent) => void };
+});
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
 const resize = vi.hoisted(() => ({ width: 1600 }));
 
@@ -24,19 +28,26 @@ vi.mock('../issues/catalog', () => ({
         : key === 'in_review' ? { key, name: '待验收', category: 'started', color: '#0a0', is_system: false } : undefined,
   }),
 }));
-vi.mock('../events', () => ({
-  useTeamEvents: (h: (e: { type: string }) => void) => {
-    events.handler = h;
-  },
-}));
+vi.mock('../events', async () => {
+  const { useEffect } = await import('react');
+  return {
+    useTeamEvents: (h: (e: TeamEvent) => void) => {
+      useEffect(() => {
+        events.hs.add(h);
+        return () => void events.hs.delete(h);
+      }, [h]);
+    },
+  };
+});
 vi.mock('../nav', () => ({ useTeamSpaceId: () => 's1', teamPath: (s: string, p = 'inbox') => `/team/${s}/${p}` }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 vi.mock('../pages/IssueDetailPage', () => ({
-  IssueDetailPage: ({ back, extraActions }: { back?: { label: string; onClick: () => void }; extraActions?: ReactNode }) => {
+  IssueDetailPage: ({ back, extraActions, onDone }: { back?: { label: string; onClick: () => void }; extraActions?: ReactNode; onDone?: () => void }) => {
     const { issueId, spaceId } = useParams();
     return (
       <div>
         <div data-testid="issue-detail">{`${spaceId}/${issueId}`}</div>
+        {onDone && <button onClick={onDone}>detail-done</button>}
         {back && <button onClick={back.onClick}>{`back:${back.label}`}</button>}
         {extraActions}
       </div>
@@ -44,7 +55,20 @@ vi.mock('../pages/IssueDetailPage', () => ({
   },
 }));
 
-import { groupByIssue, failureKind, filterItems, EMPTY_FILTERS, type InboxItem } from '../inbox/inboxModel';
+vi.mock('../pages/GoalDetailPage', () => ({
+  GoalDetailPage: ({ back, extraActions }: { back?: { label: string; onClick: () => void }; extraActions?: ReactNode }) => {
+    const { goalId, spaceId } = useParams();
+    return (
+      <div>
+        <div data-testid="goal-detail">{`${spaceId}/${goalId}`}</div>
+        {back && <button onClick={back.onClick}>{`back:${back.label}`}</button>}
+        {extraActions}
+      </div>
+    );
+  },
+}));
+
+import { groupByIssue, failureKind, filterItems, archiveFilters, EMPTY_FILTERS, type InboxItem } from '../inbox/inboxModel';
 import { SubscribeButton } from '../inbox/SubscribeButton';
 import { formatResetsAt } from '../employees/EmployeeQuota';
 import { InboxPage, detailLabel, failureLabel } from '../pages/InboxPage';
@@ -97,6 +121,16 @@ describe('inbox model', () => {
     expect(rows[0].details.comment_id).toBe('c1');
     expect(filterItems(rows, { ...EMPTY_FILTERS, statuses: ['done'] })).toEqual([]);
     expect(filterItems([{ ...rows[0], read: true }, rows[1]], { ...EMPTY_FILTERS, unreadOnly: true })).toHaveLength(1);
+  });
+
+  it('idleOnly hides issues an employee is running on, keeps the open one, and ignores goals', () => {
+    const rows = [item({ id: 'a', issue_id: 'i1' }), item({ id: 'b', issue_id: 'i2' }), item({ id: 'g', issue_id: null, goal_id: 'g1' })];
+    const idle = { ...EMPTY_FILTERS, idleOnly: true };
+    const active = new Set(['i1']);
+    expect(filterItems(rows, idle, { activeIssueIds: active }).map((r) => r.id)).toEqual(['b']);
+    expect(filterItems(rows, idle, { activeIssueIds: active, pinnedIdleKey: 'i1' }).map((r) => r.id)).toEqual(['a', 'b']);
+    expect(filterItems(rows, EMPTY_FILTERS, { activeIssueIds: active })).toHaveLength(3);
+    expect(archiveFilters(idle).idleOnly).toBe(false);
   });
 
   it('describes each notification type', () => {
@@ -203,6 +237,15 @@ describe('InboxPage', () => {
     expect(screen.getAllByTestId('inbox-row').find((r) => r.getAttribute('aria-current'))?.textContent).toContain('Other');
   });
 
+  it('right-click menu opens the notification', async () => {
+    api.get.mockResolvedValue([item({ id: 'n1', read: true }), item({ id: 'n3', issue_id: 'i2', issue_title: 'Other', read: true })]);
+    renderPage();
+    const rows = await screen.findAllByTestId('inbox-row');
+    fireEvent.contextMenu(rows[1], { clientX: 10, clientY: 10 });
+    fireEvent.click(await screen.findByText('context_menu.open'));
+    await waitFor(() => expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2'));
+  });
+
   it('right-click menu marks unread and archives; header menu runs bulk actions', async () => {
     api.get.mockResolvedValue([item({ id: 'n1', read: true })]);
     renderPage();
@@ -219,7 +262,11 @@ describe('InboxPage', () => {
 
   it('archived view lists archived items and unarchives; inbox events refetch', async () => {
     api.get.mockImplementation(async (path: string) =>
-      path.endsWith('/archived') ? [item({ id: 'old', archived: true, read: false })] : [],
+      path.includes('/archived/page')
+        ? { items: [item({ id: 'old', archived: true, read: false })], next_cursor: null, has_more: false }
+        : path.includes('/archived/facets')
+          ? { statuses: {}, priorities: {}, actors: {}, actor_names: {}, unread_count: 0 }
+          : [],
     );
     renderPage();
     fireEvent.click(await screen.findByText('list.archived_title'));
@@ -230,7 +277,121 @@ describe('InboxPage', () => {
     const calls = api.get.mock.calls.length;
     events.handler?.({ type: 'inbox:new', space_id: 's1' });
     events.handler?.({ type: 'inbox:new', space_id: 'other' });
-    await waitFor(() => expect(api.get.mock.calls.length).toBe(calls + 1));
+    await waitFor(() => expect(api.get.mock.calls.length).toBe(calls + 2)); // 本页 + 筛选计数
+  });
+
+  it('archived view pages by cursor, filters on the server and counts from facets', async () => {
+    const pages: Record<string, InboxItem[]> = {
+      first: [item({ id: 'a1', issue_id: 'i-a', issue_title: 'Alpha', archived: true, read: true })],
+      c1: [item({ id: 'b1', issue_id: 'i-b', issue_title: 'Beta', archived: true, read: true })],
+    };
+    api.get.mockImplementation(async (path: string) => {
+      if (path.includes('/archived/facets')) {
+        return { statuses: { todo: 7 }, priorities: { high: 3 }, actors: { 'member:u-z': 2 }, actor_names: { 'member:u-z': 'Zed' }, unread_count: 0 };
+      }
+      if (path.includes('/archived/page')) {
+        if (path.includes('priorities=high')) return { items: [item({ id: 'h1', issue_id: 'i-h', issue_title: 'Hotel', archived: true })], next_cursor: null, has_more: false };
+        if (path.includes('cursor=c1')) return { items: pages.c1, next_cursor: null, has_more: false };
+        return { items: pages.first, next_cursor: 'c1', has_more: true };
+      }
+      return [];
+    });
+    renderPage();
+    fireEvent.click(await screen.findByText('list.archived_title'));
+    await screen.findByText('Alpha');
+    expect(screen.queryByText('Beta')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'list.load_more' }));
+    await screen.findByText('Beta');
+    expect(api.get).toHaveBeenCalledWith(expect.stringContaining('/inbox/archived/page?limit=50&cursor=c1'));
+    expect(screen.queryByRole('button', { name: 'list.load_more' })).toBeNull();
+    // 筛选菜单的计数来自服务端（全部归档），没翻到的演员也有名字
+    openMenu(screen.getByRole('button', { name: 'filters.tooltip' }));
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'filters.priority' }), { key: 'ArrowRight' });
+    const high = await screen.findByRole('menuitemcheckbox', { name: /high/ });
+    expect(high.textContent).toContain('3');
+    fireEvent.click(high);
+    await screen.findByText('Hotel');
+    expect(api.get).toHaveBeenCalledWith(expect.stringContaining('/inbox/archived/page?limit=50&priorities=high'));
+    expect(screen.queryByText('Alpha')).toBeNull();
+  });
+});
+
+describe('InboxPage idle filter', () => {
+  it('"no digital employees working" hides rows whose issue has an active run and counts the rest', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.includes('/runs?status=active')) return [{ issue_id: 'i1' }];
+      return [item({ id: 'n1', issue_id: 'i1', issue_title: 'Busy' }), item({ id: 'n2', issue_id: 'i2', issue_title: 'Quiet' })];
+    });
+    render(
+      <MemoryRouter initialEntries={['/team/s1/inbox']}>
+        <Routes>
+          <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText('Busy');
+    openMenu(screen.getByRole('button', { name: 'filters.tooltip' }));
+    const idle = await screen.findByRole('menuitemcheckbox', { name: /filters.no_agents_working/ });
+    fireEvent.click(idle);
+    await waitFor(() => expect(screen.queryByText('Busy')).toBeNull());
+    expect(screen.getByText('Quiet')).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith(expect.stringContaining('/spaces/s1/runs?status=active'));
+  });
+});
+
+describe('InboxPage activity badge & detail done', () => {
+  const renderAt = (url = '/team/s1/inbox') =>
+    render(
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+  it('shows 正在工作 / 排队中 beside the time, and run messages do not refetch the active runs', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.includes('/runs?status=active'))
+        return [{ issue_id: 'i1', status: 'queued' }, { issue_id: 'i1', status: 'running' }, { issue_id: 'i2', status: 'dispatched' }];
+      return [item({ id: 'n1', issue_id: 'i1', issue_title: 'Busy' }), item({ id: 'n2', issue_id: 'i2', issue_title: 'Waiting' }), item({ id: 'n3', issue_id: 'i3', issue_title: 'Quiet' })];
+    });
+    renderAt();
+    await screen.findByText('Busy');
+    const badge = (title: string) => within(screen.getByText(title).closest('[data-testid="inbox-row"]') as HTMLElement).queryByTestId('inbox-activity-badge');
+    await waitFor(() => expect(badge('Busy')?.textContent).toBe('list.activity_running'));
+    expect(badge('Waiting')?.textContent).toBe('list.activity_queued');
+    expect(badge('Quiet')).toBeNull();
+    const calls = () => api.get.mock.calls.filter(([p]) => String(p).includes('/runs?status=active')).length;
+    const before = calls();
+    events.handler?.({ type: 'run:message', space_id: 's1' });
+    expect(calls()).toBe(before);
+    events.handler?.({ type: 'run:completed', space_id: 's1' });
+    await waitFor(() => expect(calls()).toBe(before + 1));
+  });
+
+  it('the detail header done button archives the selected row and moves selection to the next', async () => {
+    api.get.mockResolvedValue([item({ id: 'n1', issue_id: 'i1', read: true }), item({ id: 'n2', issue_id: 'i2', issue_title: 'Other', read: true })]);
+    renderAt('/team/s1/inbox?issue=i1');
+    await screen.findByText('detail-done');
+    fireEvent.click(screen.getByText('detail-done'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/inbox/n1/archive'));
+    await waitFor(() => expect(screen.getByTestId('issue-detail').textContent).toBe('s1/i2'));
+  });
+
+  it('the archived view has no done button (it would unarchive)', async () => {
+    api.get.mockImplementation(async (path: string) =>
+      path.includes('/archived/page')
+        ? { items: [item({ id: 'old', archived: true, read: true })], next_cursor: null, has_more: false }
+        : path.includes('/archived/facets')
+          ? { statuses: {}, priorities: {}, actors: {}, actor_names: {}, unread_count: 0 }
+          : [item({ id: 'n1', read: true })],
+    );
+    renderAt('/team/s1/inbox?issue=i1');
+    await screen.findByText('detail-done'); // 收件箱里选中了任务
+    fireEvent.click(screen.getByText('list.archived_title'));
+    fireEvent.click(await screen.findByTestId('inbox-row'));
+    await screen.findByTestId('issue-detail');
+    expect(screen.queryByText('detail-done')).toBeNull();
   });
 });
 
@@ -245,12 +406,18 @@ describe('InboxPage layout & recovery', () => {
       </div>
     );
   }
+  function GoalRoute() {
+    const { goalId } = useParams();
+    const { state } = useLocation();
+    return <p data-testid="goal-page">{`${goalId} from ${(state as { from?: string } | null)?.from ?? ''}`}</p>;
+  }
   const renderAt = (url = '/team/s1/inbox') =>
     render(
       <MemoryRouter initialEntries={[url]}>
         <Routes>
           <Route path="/team/:spaceId/inbox/*" element={<InboxPage />} />
           <Route path="/team/:spaceId/issues/:issueId" element={<IssueRoute />} />
+          <Route path="/team/:spaceId/goals/:goalId" element={<GoalRoute />} />
         </Routes>
       </MemoryRouter>,
     );
@@ -314,6 +481,25 @@ describe('InboxPage layout & recovery', () => {
     fireEvent.click(screen.getByRole('button', { name: 'back:page.title' }));
     expect(screen.getByTestId('inbox-row').closest('.hidden')).toBeNull();
     expect(screen.queryByTestId('issue-detail')).toBeNull();
+  });
+
+  it('a goal notification (no issue) shows the goal title and type, and embeds the goal detail', async () => {
+    api.get.mockResolvedValue([
+      item({
+        id: 'g1', type: 'goal_stalled', issue_id: null, title: 'Goal "Site" has stalled', issue_identifier: null,
+        issue_title: null, issue_status: null, issue_status_category: null, issue_priority: null,
+        details: { goal_id: 'tgl1' }, goal_id: 'tgl1', goal_title: 'Site', goal_status: 'active', actor_id: null, actor_type: null,
+      }),
+    ]);
+    renderAt();
+    const row = await screen.findByTestId('inbox-row');
+    expect(row.textContent).toContain('Site');
+    expect(row.textContent).not.toContain('has stalled');
+    expect(row.textContent).toContain('goal_stalled'); // 桩 t 没译文时退回类型名
+    fireEvent.click(row);
+    expect(screen.getByTestId('goal-detail').textContent).toBe('s1/tgl1');
+    fireEvent.click(screen.getByRole('button', { name: 'detail.open_goal' }));
+    expect(screen.getByTestId('goal-page').textContent).toBe('tgl1 from /team/s1/inbox?issue=g1');
   });
 
   it('"open issue" remembers the selection so going back restores it', async () => {

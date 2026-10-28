@@ -214,3 +214,36 @@ describe('appBadgeService', () => {
     expect(dockSetBadge).toHaveBeenLastCalledWith('1');
   });
 });
+
+describe('appBadgeService · Team 收件箱未读', () => {
+  it('adds the Team inbox unread total to the session attention count', async () => {
+    const service = await freshService('darwin');
+    service.markSessionNeedsAttention('s1');
+    await registeredHandlers.get('notification:set-team-unread')?.({}, 3);
+    expect(setBadgeCount).toHaveBeenLastCalledWith(4);
+    expect(dockSetBadge).toHaveBeenLastCalledWith('4');
+    expect(service.getAttentionCount()).toBe(1); // 会话「需要关注」本身不变
+    await registeredHandlers.get('notification:set-team-unread')?.({}, 0);
+    expect(setBadgeCount).toHaveBeenLastCalledWith(1);
+  });
+
+  it('Windows flashes for Team unread and does not re-flash when the total is unchanged', async () => {
+    const service = await freshService('win32');
+    service.setTeamUnreadCount(2);
+    service.setTeamUnreadCount(2);
+    expect(flashFrame).toHaveBeenCalledTimes(1);
+    expect(flashFrame).toHaveBeenLastCalledWith(true);
+    service.setTeamUnreadCount(0);
+    expect(flashFrame).toHaveBeenLastCalledWith(false);
+  });
+
+  it('without Team spaces (total 0) the badge only counts Solo sessions', async () => {
+    const service = await freshService('darwin');
+    await registeredHandlers.get('notification:set-team-unread')?.({}, 0);
+    expect(setBadgeCount).not.toHaveBeenCalled();
+    await registeredHandlers.get('notification:set-team-unread')?.({}, 'bad');
+    expect(setBadgeCount).not.toHaveBeenCalled();
+    service.markSessionNeedsAttention('s1');
+    expect(setBadgeCount).toHaveBeenLastCalledWith(1);
+  });
+});

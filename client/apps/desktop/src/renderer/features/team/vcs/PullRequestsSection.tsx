@@ -1,7 +1,7 @@
 /**
  * 任务侧栏「合并请求」区（照 Multica pull-requests-section / pull-request-list）：关联的 GitLab MR，
  * 合并后会把任务改成什么，以及两个例外——粘贴 MR 链接手动关联、此任务合并后不改状态。
- * 行上 ⋯ 移除关联（之后不再自动关联回来）。收到本任务相关的 `pull_request:*`、本任务的 `issue:updated` 或
+ * 行上 ⋯ 移除关联（之后不再自动关联回来）：移除后提示「已移除 !N」带「撤销」（重新关联）；若因此其余 MR 都已合并、任务被改了状态，提示改成说明新状态、不给撤销（照 Multica）。空间设置·代码里关了「MR 侧栏」（vcs_pr_sidebar）整块不显示。收到本任务相关的 `pull_request:*`、本任务的 `issue:updated` 或
  * `reset` 时重取。
  */
 import { CircleSlash, MoreHorizontal, Plus, RotateCcw, Settings, Unlink } from 'lucide-react';
@@ -24,6 +24,7 @@ import { cn } from '@/lib/utils';
 import { TeamApiError, teamApi } from '../api';
 import { useTeamEvents } from '../events';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { useSpace } from '../spaces/useSpace';
 import type { AutoComplete, CiState, IssuePullRequests, PullRequestState, TeamPullRequest } from './types';
 
 const STATE_CLASS: Record<PullRequestState, string> = {
@@ -41,6 +42,9 @@ const CI_CLASS: Record<Exclude<CiState, ''>, string> = {
 
 const iconButton =
   'flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-sidebar-item-hover hover:text-[var(--text-primary)]';
+
+/** 合并后这个任务已经没有可改的了：移除 MR 让这两种状态出现，就说明任务被改成了目标状态 */
+const SETTLED = new Set(['terminal', 'at_target']);
 
 function openExternal(url: string) {
   if (url) void window.electronAPI.openExternal(url);
@@ -76,10 +80,31 @@ export function PullRequestsSection({ issueId, identifier }: { issueId: string; 
     }
   };
 
-  const unlink = (pr: TeamPullRequest) =>
-    act(() => teamApi.del<IssuePullRequests>(`${base}/pull-requests/${encodeURIComponent(pr.id)}`), t('pr.unlinkFailed'));
+  const unlink = async (pr: TeamPullRequest) => {
+    const before = data?.auto_complete.state;
+    let after: IssuePullRequests;
+    try {
+      after = await teamApi.del<IssuePullRequests>(`${base}/pull-requests/${encodeURIComponent(pr.id)}`);
+    } catch {
+      return toast.error(t('pr.unlinkFailed'));
+    }
+    setData(after);
+    const label = `!${pr.number}`;
+    if (before && !SETTLED.has(before) && SETTLED.has(after.auto_complete.state)) {
+      toast.info(t('pr.unlinkedMoved', { pr: label, status: after.auto_complete.target_status_name }), { duration: 5000 });
+      return;
+    }
+    toast.info(t('pr.unlinked', { pr: label }), {
+      duration: 5000,
+      action: { label: t('pr.undo'), onClick: () => void act(() => teamApi.post<IssuePullRequests>(`${base}/pull-requests`, { pull_request_id: pr.id }), t('pr.undoFailed')) },
+    });
+  };
   const setDisabled = (disabled: boolean) =>
     act(() => teamApi.put<IssuePullRequests>(`${base}/pr-auto-complete`, { disabled }), t('pr.updateFailed'));
+
+  // 空间设置·代码里关了「MR 侧栏」就整块不显示（关联和合并后改状态不受影响）；设置还没取到时先显示
+  const { space } = useSpace(useTeamSpaceId());
+  if (space?.settings?.vcs_pr_sidebar === false) return null;
 
   const prs = data?.pull_requests ?? [];
   const showRepo = new Set(prs.map((p) => p.repo)).size > 1;

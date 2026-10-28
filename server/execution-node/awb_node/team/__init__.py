@@ -10,7 +10,7 @@ import importlib
 from typing import Any
 
 #: 提供 team_* 管理操作的子模块
-ADMIN_MODULES: tuple[str, ...] = ("repos", "employee_ops", "skills_ops")
+ADMIN_MODULES: tuple[str, ...] = ("repos", "employee_ops", "skills_ops", "mcp_ops")
 
 
 def install_admin_handlers(node_ops: Any) -> None:

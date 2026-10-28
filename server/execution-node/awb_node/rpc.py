@@ -422,26 +422,32 @@ class RpcRouter:
     # --- 客户端日志上报 ---
 
     def client_log_upload(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """接收桌面端上报的一批**已脱敏**日志，按上传编号落盘。
+        """接收桌面端上报的一批**已脱敏**日志，转给控制面存进对象存储。
 
-        脱敏在客户端做（白名单，deny-by-default）；这里只校验形状与体量。
-        登录本身就是授权：能拿到 operator token 才能上报，落的也是本部署自己的磁盘。
+        脱敏在客户端做（白名单，deny-by-default）；形状与体量由控制面校验。
+        登录本身就是授权：能拿到 operator token 才能上报。节点不持有对象存储凭证，所以只做转发，
+        用节点自己的凭证认证；落的归属是 ``ctx.operator.name``（= 控制面 user_id）。
         """
         require_operator(ctx)
         assert ctx.operator is not None
-        from awb_common.admin import client_logs
+        from awb_node.agent import NodeAgentError, post_json
+        from awb_node.node_credential import resolve_credential
 
-        try:
-            stored = client_logs.store_batch(
-                Path(self.settings.data_dir), ctx.operator.name, params
-            )
-        except client_logs.ClientLogError as e:
-            raise RpcError(e.message, e.code, 400) from e
-        return {
-            "uploadCode": stored.upload_code,
-            "records": stored.records,
-            "day": stored.day,
+        base = str(getattr(self.settings, "control_plane_url", "") or "").rstrip("/")
+        if not base:
+            raise RpcError("client log upload needs a control plane", "client_log_unavailable", 503)
+        body = {
+            "node_id": str(getattr(self.settings, "node_id", "") or ""),
+            "operator": ctx.operator.name,
+            "params": params,
         }
+        try:
+            response = post_json(f"{base}/node/client-logs", body, resolve_credential(self.settings), timeout=30.0)
+        except NodeAgentError as e:
+            if e.status == 400 and e.code.startswith("client_log_"):
+                raise RpcError(e.detail or "client log rejected", e.code, 400) from e
+            raise RpcError(f"client log upload failed: {e}", "client_log_unavailable", 503) from e
+        return response.get("result") or {}
 
     # --- workspace ---
 
@@ -2140,7 +2146,7 @@ class RpcRouter:
         return self._ssh_fs(ctx, "fs_rename", params, ("path", "to"))
 
     def ssh_fs_delete(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Delete a remote file, symlink, or empty directory. Never recursive."""
+        """Delete a remote file, symlink, or whole directory tree."""
         self._require_ssh_upload()
         return self._ssh_fs(ctx, "fs_delete", params, ("path",))
 

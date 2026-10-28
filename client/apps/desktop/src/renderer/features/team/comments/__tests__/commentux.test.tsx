@@ -11,6 +11,7 @@ const { post, get, put, events } = vi.hoisted(() => ({
 }));
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => {} },
   useTranslation: () => ({
     t: (k: string, o?: Record<string, unknown>) => (o ? `${k}|${Object.values(o).filter((v) => typeof v !== 'object').join('|')}` : k),
     i18n: { language: 'en' },
@@ -54,6 +55,7 @@ import { useInboxBanner } from '../../inbox/useInboxBanner';
 import { NotificationsSettings } from '../../pages/settings/NotificationsSettings';
 import { commentDrafts, draftKeys, resetCommentDraftsForTest } from '../drafts';
 import { MentionChip, resetIssueChipCacheForTest } from '../MentionChip';
+import { commentLandingTarget } from '../../issues/detail/commentFocus';
 
 const ISSUE = { id: 'i1', space_id: 's1', identifier: 'ACM-1' } as TeamIssue;
 
@@ -143,12 +145,40 @@ describe('selection annotations on comments', () => {
   });
 });
 
+describe('deleted comments', () => {
+  const gone = { deleted_at: '2026-10-24T11:00:00Z', content: '' };
+  const root = comment({ id: 'c1' });
+  const r1 = comment({ id: 'c2', thread_root_id: 'c1', parent_id: 'c1', content: 'reply one' });
+  const r2 = comment({ id: 'c3', thread_root_id: 'c1', parent_id: 'c1', content: 'reply two', ...gone });
+
+  it('draws nothing for a deleted reply but keeps a placeholder for a deleted thread root (Multica)', () => {
+    const { container, rerender } = render(<Timeline issue={ISSUE} entries={[root, r1, r2]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(screen.getByText('reply one')).toBeTruthy();
+    expect(container.querySelectorAll('[data-deleted]').length).toBe(0);
+    expect(container.querySelector('[data-comment-id="c3"]')).toBeNull();
+    rerender(<Timeline issue={ISSUE} entries={[comment({ id: 'c1', ...gone }), r1]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(container.querySelectorAll('[data-deleted]').length).toBe(1);
+    expect(screen.getByText('reply one')).toBeTruthy();
+  });
+
+  it('lands a link to a deleted reply on the nearest earlier visible reply, else the thread root', () => {
+    const r3 = comment({ id: 'c4', thread_root_id: 'c1', parent_id: 'c1', ...gone });
+    const entries = [root, r1, r2, r3];
+    expect(commentLandingTarget('c4', entries)).toBe('c2');
+    expect(commentLandingTarget('c2', entries)).toBe('c2');
+    expect(commentLandingTarget('c3', [root, comment({ id: 'c3', thread_root_id: 'c1', ...gone })])).toBe('c1');
+    expect(commentLandingTarget('c1', [comment({ id: 'c1', ...gone })])).toBe('c1');
+    expect(commentLandingTarget('nope', entries)).toBe('nope');
+    expect(commentLandingTarget(null, entries)).toBeNull();
+  });
+});
+
 describe('comment draft', () => {
   it('restores the unsent comment after a remount (refresh)', async () => {
     commentDrafts.setContent(draftKeys.new('s1', 'i1'), 'half written [@Eve](mention://employee/e1)');
     resetCommentDraftsForTest();
     const first = render(<CommentComposer issue={ISSUE} runs={[]} />);
-    const box = screen.getByLabelText('comment.placeholder') as HTMLElement & { editor: { commands: { focus: (at: 'end') => void; insertContent: (t: string) => void } } };
+    const box = screen.getByLabelText('comment.placeholder|Enter') as HTMLElement & { editor: { commands: { focus: (at: 'end') => void; insertContent: (t: string) => void } } };
     await waitFor(() => expect(box.textContent).toBe('half written @Eve'));
     expect(box.querySelector('[data-mention="employee"]')).toBeTruthy();
     act(() => {
@@ -158,7 +188,7 @@ describe('comment draft', () => {
     first.unmount();
     resetCommentDraftsForTest();
     render(<CommentComposer issue={ISSUE} runs={[]} />);
-    await waitFor(() => expect(screen.getByLabelText('comment.placeholder').textContent).toBe('half written @Eve more'));
+    await waitFor(() => expect(screen.getByLabelText('comment.placeholder|Enter').textContent).toBe('half written @Eve more'));
     expect(commentDrafts.get(draftKeys.new('s1', 'i1')).content).toBe('half written [@Eve](mention://employee/e1) more');
   });
 });

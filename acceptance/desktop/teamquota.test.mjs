@@ -3,7 +3,7 @@
 // 团队空间、数字员工、任务、对话经控制面对外接口准备；压额度只压用例临时建的数字员工（管理端设它自己的 5 小时额度），
 // 不碰 marcus 和全局默认值。D-412 ~ D-414 要数字员工先真跑完一个任务记下用量（周档）。收尾删空间和 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -75,7 +75,7 @@ async function spaceWithEmployee() {
   const name = accName('team');
   const space = await api('POST', '/team/v1/spaces', { body: { name, slug: name } });
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.push(async () => {
     await setLimit(emp, null).catch(() => {});

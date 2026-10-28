@@ -132,8 +132,33 @@ function useWaitedSeconds(since: number): number {
   return Math.max(0, Math.floor((now - since) / 1000));
 }
 
-/** 正在跑的一轮：工作组实时预览 + 已经说出来的话 + 谁在回、当前阶段、已等秒数。 */
-export function LiveSteps({
+/** 正在跑的一轮在消息流里的部分：工作组实时预览 + 已经说出来的话（谁在回、阶段、秒数见 {@link LiveStatus}）。 */
+export function LiveSteps({ pending, runMessages }: { pending: ChatPending; runMessages: TeamRunMessage[] }) {
+  const { t } = useTranslation('teamRuns');
+  const runId = pending.run_id ?? '';
+  const items = useMemo(() => buildTranscript(runMessages, null, t), [runMessages, t]);
+  // 最后一个动作之后说的话就是正在写的回复，放在工作组下面
+  let cut = items.length;
+  while (cut > 0 && items[cut - 1].kind === 'text') cut -= 1;
+  const work = items.slice(0, cut);
+  const said = items.slice(cut);
+  const children = workChildren(work, runId, true, t);
+  const started = Date.parse(pending.started_at ?? pending.created_at ?? '');
+  if (!work.length && !said.length) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      {work.length > 0 && (
+        <WorkGroupBlock blockId={blockId(runId)} isStreaming startedAtMs={Number.isNaN(started) ? undefined : started} childItems={children} />
+      )}
+      {said.map((i) => (
+        <ReplyMarkdown key={i.seq} content={i.content ?? ''} />
+      ))}
+    </div>
+  );
+}
+
+/** 正在跑的一轮的状态行，钉在输入框正上方（消息再短也不飘到顶上）：转圈、员工名、当前阶段、实时秒数。 */
+export function LiveStatus({
   pending,
   runMessages,
   name,
@@ -144,30 +169,14 @@ export function LiveSteps({
   name: string;
   avatar: string;
 }) {
-  const { t } = useTranslation('teamRuns');
   const { t: tc } = useTranslation('teamChat');
-  const runId = pending.run_id ?? '';
   const { stage, tool, toolName } = pickStage(pending.status, runMessages);
-  const items = useMemo(() => buildTranscript(runMessages, null, t), [runMessages, t]);
-  // 最后一个动作之后说的话就是正在写的回复，放在工作组下面
-  let cut = items.length;
-  while (cut > 0 && items[cut - 1].kind === 'text') cut -= 1;
-  const work = items.slice(0, cut);
-  const said = items.slice(cut);
-  const children = workChildren(work, runId, true, t);
-  const started = Date.parse(pending.started_at ?? pending.created_at ?? '');
   const [mountedAt] = useState(() => Date.now());
   const queuedAt = Date.parse(pending.created_at ?? pending.started_at ?? '');
   // 服务端时钟比本机快时 created_at 在「未来」，秒数会一直停在 0：取不晚于打开时的那个
   const waited = useWaitedSeconds(Number.isNaN(queuedAt) ? mountedAt : Math.min(queuedAt, mountedAt));
   return (
-    <div className="flex flex-col gap-2" role="status" aria-label={tc('status.label')}>
-      {work.length > 0 && (
-        <WorkGroupBlock blockId={blockId(runId)} isStreaming startedAtMs={Number.isNaN(started) ? undefined : started} childItems={children} />
-      )}
-      {said.map((i) => (
-        <ReplyMarkdown key={i.seq} content={i.content ?? ''} />
-      ))}
+    <div role="status" aria-label={tc('status.label')} className="mb-2">
       {/* 和 Solo 工作组标题同为 14px 次要文字：转圈一直在，员工名、阶段、实时秒数 */}
       <div className="flex min-w-0 items-center gap-1.5 text-14 text-[var(--text-secondary)]">
         {name && (

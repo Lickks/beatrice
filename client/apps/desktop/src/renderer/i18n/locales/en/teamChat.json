@@ -18,7 +18,15 @@
     "createEmployee": "Create an AI employee",
     "back": "Back to chats",
     "needEmployee": "Create a digital employee first",
-    "issueChat": "Chat about an issue"
+    "issueChat": "Chat about an issue",
+    "quickBar": "Frequent digital employees",
+    "addPinned": "Add a frequent digital employee",
+    "unpinEmployee": "Remove from frequent",
+    "stopAria": "Stop the current run",
+    "stop": "Stop",
+    "stopTitle": "Stop this run?",
+    "stopKeep": "Keep running",
+    "stopConfirm": "Stop run"
   },
   "menu": {
     "rename": "Rename",
@@ -70,10 +78,11 @@
     "newChat": "New chat",
     "menu": "Chat actions",
     "messages": "Messages",
-    "loadOlder": "Load earlier messages",
     "notFound": "This chat does not exist or is not yours.",
     "emptyHint": "A private chat. Only you can see it.",
-    "noEmployees": "Create a digital employee first to start chatting."
+    "noEmployees": "Create a digital employee first to start chatting.",
+    "loadingOlder": "Loading older messages…",
+    "renameHint": "Click to rename"
   },
   "project": {
     "label": "Project context",
@@ -92,7 +101,8 @@
     "recommend": {
       "label": "Recommend an action",
       "prompt": "Review what you know about my team space and recommend a useful first action."
-    }
+    },
+    "customize": "Customize conversation starters"
   },
   "blocked": {
     "archived": "This chat is archived and read-only. Unarchive it to keep chatting.",
@@ -104,7 +114,11 @@
     "title": "Queued messages",
     "clear": "Clear all",
     "edit": "Edit (move back to the input)",
-    "remove": "Remove"
+    "remove": "Remove",
+    "steer": "Steer",
+    "steerHint": "Interrupt the current turn and handle this one first",
+    "steerWaiting": "Steer is available after the current reply starts",
+    "steerFailed": "Steer is unavailable. Refreshing the queue."
   },
   "input": {
     "label": "Message",

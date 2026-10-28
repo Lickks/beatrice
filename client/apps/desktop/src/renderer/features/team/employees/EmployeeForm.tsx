@@ -21,6 +21,7 @@ import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { StarterList, useShownStarters } from '../chat/StarterList';
 import { useTeamResource, type TeamSkill } from '../skills/skills';
 import { ACCESS_ICON, ACCESS_LEVELS } from './EmployeeBits';
 import { AVATAR_ICONS, EmployeeAvatar } from './EmployeeAvatar';
@@ -145,8 +146,10 @@ export function AvatarPicker({ value, name, onChange }: { value: string; name: s
   );
 }
 
+/** 开场建议编辑器，下面照 Multica 预览新对话里实际显示的建议（和对话空状态同一个组件；没配时是内置默认值） */
 export function StartersEditor({ value, onChange }: { value: Starter[]; onChange: (v: Starter[]) => void }) {
   const { t } = useTranslation('teamEmployees');
+  const preview = useShownStarters(value);
   const set = (i: number, patch: Partial<Starter>) => onChange(value.map((s, j) => (i === j ? { ...s, ...patch } : s)));
   return (
     <div className="flex flex-col gap-2">
@@ -196,6 +199,13 @@ export function StartersEditor({ value, onChange }: { value: Starter[]; onChange
           {t('form.starterAdd')}
         </Button>
       )}
+      <div className="mt-1 rounded-lg border border-dashed border-[var(--border-default)] px-3 py-2.5" role="group" aria-label={t('form.startersPreview')}>
+        <p className="text-12 font-medium text-[var(--text-secondary)]">{t('form.startersPreview')}</p>
+        <div className="mt-1.5">
+          <StarterList starters={preview.starters} />
+        </div>
+        {preview.isFallback && <p className="mt-1.5 text-12 text-[var(--text-secondary)]">{t('form.startersPreviewDefaults')}</p>}
+      </div>
     </div>
   );
 }

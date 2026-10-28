@@ -12,7 +12,15 @@
     "squadTag": "(squad)",
     "count": "{{count}} total",
     "toggleStatus": "Enable “{{title}}”",
-    "wakeupsHint": "Wakeups are “wake me at a time / when someone replies” rules that digital employees set on their own issues. This lists every wakeup rule in the space; “Waiting” means the time or event hasn't come yet, and a rule with no responsible digital employee wakes no one."
+    "wakeupsHint": "Wakeups are “wake me at a time / when someone replies” rules that digital employees set on their own issues. This lists every wakeup rule in the space; “Waiting” means the time or event hasn't come yet, and a rule with no responsible digital employee wakes no one.",
+    "scope": "範囲",
+    "scopes": {
+      "all": "すべて",
+      "active": "有効",
+      "paused": "一時停止中"
+    },
+    "noMatch": "一致する自動化はありません",
+    "rowMenu": "「{{title}}」の操作"
   },
   "table": {
     "name": "Name",
@@ -329,7 +337,10 @@
     "actions": "Actions",
     "viewIssue": "View issue",
     "attempts": "Attempts",
-    "attempt": "Attempt {{n}} / {{total}}"
+    "attempt": "Attempt {{n}} / {{total}}",
+    "viewLog": "実行ログを表示",
+    "skippedLabel": "スキップ済み",
+    "skippedSummary_other": "スキップされた実行 {{count}} 件"
   },
   "source": {
     "schedule": "Schedule",
@@ -361,5 +372,50 @@
     "issueBlocked": "The issue was marked blocked",
     "issueCancelled": "The issue was cancelled",
     "taskFailed": "The issue run failed"
+  },
+  "batch": {
+    "pause": "一時停止",
+    "resume": "再開",
+    "delete": "削除",
+    "noWrite": "選択した自動化を編集する権限がありません",
+    "paused": "選択した自動化を一時停止しました",
+    "resumed": "選択した自動化を有効にしました",
+    "partial": "{{failed}} 件は変更できませんでした（権限がない可能性があります）",
+    "deleteTitle_other": "{{count}} 件の自動化を削除しますか？",
+    "deleteDescription": "自動化一覧から削除され、今後は実行されません。作成済みの Issue は Issue 一覧に残ります。",
+    "deleted_other": "{{count}} 件の自動化を削除しました"
+  },
+  "delivery": {
+    "title": "配信",
+    "open": "配信の詳細 {{event}}",
+    "receivedAt": "受信",
+    "lastReceivedAt": "最終受信",
+    "attemptCount": "試行回数",
+    "responseStatus": "レスポンス",
+    "dedupeKey": "重複排除キー",
+    "replayedFrom": "再実行元",
+    "error": "エラー",
+    "rawBody": "生の本文",
+    "headers": "ヘッダー",
+    "responseBody": "レスポンス本文",
+    "noBody": "この配信は受信時にリクエスト内容を保存していません。",
+    "payload": "Webhook イベント:",
+    "copy": "コピー",
+    "copied": "コピーしました",
+    "copiedShort": "コピーしました",
+    "copyFailed": "コピーできませんでした",
+    "truncated": "[切り詰め — 全体を取得するにはコピーをクリック]",
+    "attempts": "{{count}} 回の試行",
+    "replayBadge": "再実行",
+    "signature": {
+      "not_required": "署名なし",
+      "valid": "署名は有効",
+      "invalid": "署名が無効",
+      "missing": "署名がありません"
+    },
+    "replayBlocked": {
+      "rejected": "拒否された配信は再実行できません",
+      "queued": "まだキュー待ちです。処理が落ち着いてから再実行してください"
+    }
   }
 }

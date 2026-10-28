@@ -46,7 +46,6 @@
   },
   "general": {
     "title": "通用",
-    "readOnly": "只有所有者和管理员能修改这些设置。",
     "icon": "图标",
     "iconHint": "点图标换一个表情，或写 1～2 个字；不设就用名称首字。显示在左上角的空间切换器里。",
     "name": "名称",
@@ -59,7 +58,12 @@
     "slugHint": "创建团队空间时设定，不可修改。",
     "prefix": "任务前缀",
     "prefixHint": "任务编号显示为 {{prefix}}-1、{{prefix}}-2……",
-    "prefixWarning": "保存后所有任务立即换用新编号（{{old}}-5 变为 {{next}}-5），但 PR、分支名和聊天记录里的旧编号不会更新。",
+    "prefixChange": "修改前缀…",
+    "prefixDialogTitle": "修改任务前缀",
+    "prefixDialogDesc": "所有任务都会重新编号，包括已完成和已取消的任务。",
+    "prefixNew": "新前缀",
+    "prefixConfirm": "修改为 {{prefix}}",
+    "prefixWarning": "PR 标题、分支名、文档和聊天里的旧编号（如 {{old}}-123）不会自动更新，这些链接会失效。",
     "save": "保存",
     "saved": "设置已保存",
     "dangerZone": "危险区",
@@ -83,11 +87,13 @@
     "unsavedTitle": "有未保存的修改",
     "unsavedBody": "「空间信息」里的修改还没保存。保存后再走，还是放弃这些修改？",
     "discard": "放弃",
-    "keepEditing": "继续编辑"
+    "keepEditing": "继续编辑",
+    "copySlug": "复制 URL",
+    "slugCopied": "已复制 URL",
+    "copyFailed": "复制失败"
   },
   "members": {
     "title": "成员（{{count}}）",
-    "readOnly": "只有所有者和管理员能管理成员。",
     "addTitle": "添加成员",
     "searchPlaceholder": "按名字搜索 Beatrice 用户",
     "noCandidates": "没有可添加的匹配用户。",
@@ -104,18 +110,26 @@
     "colName": "名字",
     "colRole": "角色",
     "colJoined": "加入时间",
-    "roleLabel": "角色"
+    "roleLabel": "角色",
+    "filterPlaceholder": "按名字搜索成员",
+    "noMatches": "没有匹配的成员。",
+    "changeRole": "更改角色",
+    "roleDesc": {
+      "owner": "完全访问权限，可管理所有设置",
+      "admin": "管理成员与设置",
+      "member": "创建并处理任务"
+    }
   },
   "labels": {
-    "intro": "给任务和技能分类用的标签。两套标签分开管理，删除后会从用到它的任务或技能上摘掉。",
+    "intro": "给任务和 Skill 分类用的标签。两套标签分开管理，删除后会从用到它的任务或 Skill 上摘掉。",
     "scope": "标签类型",
     "scopes": {
       "issue": "任务标签",
-      "skill": "技能标签"
+      "skill": "Skill 标签"
     },
     "scopeHint": {
       "issue": "任务标签，在任务的「标签」里选用。",
-      "skill": "技能标签，在技能详情里选用。"
+      "skill": "Skill 标签，在 Skill 详情里选用。"
     },
     "search": "搜索标签",
     "new": "新建标签",
@@ -127,9 +141,9 @@
     "delete": "删除",
     "empty": {
       "issue": "还没有任务标签",
-      "skill": "还没有技能标签"
+      "skill": "还没有 Skill 标签"
     },
-    "emptyHint": "点「新建标签」建一个，或者在任务、技能上选标签时直接新建。",
+    "emptyHint": "点「新建标签」建一个，或者在任务、Skill 上选标签时直接新建。",
     "noResults": "没有匹配的标签",
     "createTitle": "新建标签",
     "editTitle": "编辑标签",
@@ -146,7 +160,7 @@
     "deleteConfirmTitle": "删除标签「{{name}}」？",
     "deleteConfirmDesc": {
       "issue": "会从所有用到它的任务上摘掉，无法恢复。",
-      "skill": "会从所有用到它的技能上摘掉，无法恢复。"
+      "skill": "会从所有用到它的 Skill 上摘掉，无法恢复。"
     }
   },
   "properties": {
@@ -198,7 +212,108 @@
       "checkbox": "勾选",
       "url": "链接",
       "actor": "成员",
-      "multi_actor": "成员（多选）"
+      "multi_actor": "成员（多选）",
+      "multi_text": "多行文本",
+      "multi_url": "多个链接"
+    },
+    "delete": "删除",
+    "deleted": "已删除属性",
+    "deleteConfirmTitle": "删除属性？",
+    "deleteConfirmDesc": "“{{name}}” 将被永久删除，任务详情、筛选和列设置里都不再显示它。此操作无法撤销。"
+  },
+  "profile": {
+    "about": "关于你",
+    "aboutHint": "你名下的数字员工每次运行都会带上这段介绍。",
+    "aboutPlaceholder": "例如：后端工程师（Go + Postgres）。喜欢简洁的 PR，改动同时附上测试。",
+    "tooLong": "资料过长（最多 {{max}} 字符，当前 {{count}}）。",
+    "timezone": "时区",
+    "timezoneHint": "用于 Team 里的唤醒时间、用量按天统计，以及新建自动化和唤醒的默认时区。",
+    "timezoneSystem": "跟随系统（{{city}}）",
+    "saved": "已保存",
+    "failed": "保存失败，请重试。",
+    "identity": "名字和头像",
+    "identityHint": "团队空间里的人看到的就是这个，和「应用设置 → 通用」顶部的资料卡是同一份。",
+    "edit": "编辑"
+  },
+  "member": {
+    "breadcrumb": "成员",
+    "unavailable": "成员信息不可用",
+    "card": "成员资料卡",
+    "employees": "数字员工（{{count}}）",
+    "moreEmployees": "另有 {{count}} 个数字员工",
+    "detailLink": "详情 →",
+    "notFound": "未找到该成员",
+    "notFoundHint": "该成员可能已经离开团队空间。",
+    "work": {
+      "label": "他的任务",
+      "assigned": "已分配",
+      "assignedHint": "分配给这个成员的任务",
+      "created": "已创建",
+      "createdHint": "这个成员创建的任务",
+      "empty": {
+        "assigned": "没有已分配的任务",
+        "created": "没有已创建的任务"
+      }
+    }
+  },
+  "onboarding": {
+    "label": "Team 首次引导",
+    "progress": "第 {{n}} 步，共 {{total}} 步 · {{name}}",
+    "steps": {
+      "about": "关于你",
+      "space": "团队空间",
+      "employee": "数字员工",
+      "issue": "第一条任务"
+    },
+    "hint": {
+      "employee": "建好后接着给它派第一条任务",
+      "issue": "负责人已选好刚建的数字员工，写清要它做什么"
+    },
+    "skipGuide": "跳过引导",
+    "skipStep": "跳过",
+    "back": "返回",
+    "continue": "继续",
+    "welcome": {
+      "eyebrow": "团队模式",
+      "title": "你的数字员工，在同一个团队空间。",
+      "lede": "像给同事派活一样把任务交给它们——它们会接手、更新状态，做完还会留下评论。花一分钟建好团队空间和第一个数字员工。",
+      "start": "开始",
+      "skip": "跳过，回到个人模式"
+    },
+    "about": {
+      "title": "简单介绍一下你自己。",
+      "hint": "可跳过。答案写进「设置 → 个人资料 → 关于你」，你名下的数字员工干活时会看到，之后随时能改。",
+      "roleQuestion": "哪一项最符合你？",
+      "useCaseQuestion": "你打算用团队模式做什么？"
+    },
+    "role": {
+      "engineer": "工程师 / 开发者",
+      "product": "产品经理",
+      "designer": "设计师",
+      "founder": "创始人 / 高管",
+      "marketing": "市场 / 增长",
+      "writer": "写作 / 内容",
+      "research": "研究员 / 分析师",
+      "ops": "运营 / 项目管理",
+      "student": "学生 / 个人使用"
+    },
+    "useCase": {
+      "ship_code": "让数字员工帮我写代码",
+      "manage_team": "给团队做任务管理",
+      "personal_tasks": "管理我自己的任务",
+      "plan_research": "计划、头脑风暴、调研",
+      "write_publish": "写作、编辑、发布",
+      "automate_ops": "自动化日常运营",
+      "evaluate": "只是随便看看"
+    },
+    "profileRole": "我的角色：{{role}}。",
+    "profileUseCases": "我打算用团队模式：{{items}}。",
+    "profileBoth": "我的角色：{{role}}。我打算用团队模式：{{items}}。",
+    "listSeparator": "、",
+    "space": {
+      "title": "建一个团队空间。",
+      "lede": "团队空间是任务、数字员工和项目所在的地方。之后可以加成员，或再建一个团队空间。",
+      "create": "新建团队空间"
     }
   }
 }

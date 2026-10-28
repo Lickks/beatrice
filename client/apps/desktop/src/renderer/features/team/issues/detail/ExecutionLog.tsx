@@ -1,7 +1,9 @@
 /**
  * 执行日志（照 Multica execution-log-section + issue-runs-dialog）：
- * 进行中的运行在上，历史收在「显示历史运行（N）」下（最近一次运行失败时默认展开）；每行：数字员工、触发来源、状态、时间、失败原因。
- * 停止任何成员都能按（ADR-0007，公开留痕）；失败 / 取消的可重试；「查看记录」打开执行记录弹窗。
+ * 头部是「执行日志」（点了收起）、进行中的运行数、「N 次运行 · $费用」（点了打开「运行记录」弹窗：RunsDialog）；
+ * 正文先列进行中的运行（用时每秒走），再是已花费 / Token / 数字员工工作三项合计、每次运行的迷你费用柱（RunCostBars）、
+ * 最近 3 次已结束的运行，更早的写「打开时间线 · 还有 N 次」。每行两行字，悬停时右侧换成 查看记录 / 停止 / 重试 三个图标。
+ * 停止任何成员都能按（ADR-0007，公开留痕），先二次确认；失败 / 已停止的可重试；「查看记录」打开执行记录弹窗。
  * 最近一次运行失败时，任务标题下方显示红色状态条（FailedRunBanner）。
  *
  * 执行记录弹窗（照 Multica task-transcript）：头部状态胶囊 + 员工 · 触发来源，开始时间 · 耗时 · 事件数，
@@ -10,7 +12,7 @@
  * 文字走 TeamMarkdown。失败运行顶部只放一个错误块（原因、处理建议、重试），事件里同一段报错不再重复。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { AlertCircle, ArrowDownUp, Check, ChevronDown, ChevronRight, Copy, ListFilter, RotateCcw, ScrollText, Square, X } from 'lucide-react';
+import { AlertCircle, ArrowDownUp, Ban, Check, ChevronDown, ChevronRight, Clock, Copy, ListFilter, Loader2, RotateCcw, ScrollText, Square, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -38,7 +40,12 @@ import { TeamMarkdown } from '../mentions';
 import { ActorAvatar } from '../pickers';
 import { isActiveRun, latestFailedRun, type TeamRun, type TeamRunMessage } from '../types';
 import { RunSkillVersions } from '../../skills/RunSkillVersions';
+import { fmtCost, fmtTokens } from '../../usage/model';
 import { RunFailureNotice, useFailure } from './RunFailureNotice';
+import { RunCostBars } from './RunCostBars';
+import { RunsDialog } from './RunsDialog';
+import { buildRunTimeline } from './runTimeline';
+import { EXECUTION_LOG_ID, hasUsage, runElapsedMs, runTokens, shortModel, useNow } from './runTime';
 
 function when(run: TeamRun, locale: string): string {
   const iso = run.completed_at ?? run.started_at ?? run.created_at;
@@ -50,7 +57,7 @@ export { isActiveRun, latestFailedRun };
 
 export { useFailure };
 
-function useRunAction(onChanged: () => void) {
+export function useRunAction(onChanged: () => void) {
   const [error, setError] = useState<string | null>(null);
   const call = async (path: string) => {
     try {
@@ -66,7 +73,26 @@ function useRunAction(onChanged: () => void) {
   return { error, call };
 }
 
-const LINK_BUTTON = 'flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 hover:bg-[var(--surface-hover)]';
+/** 停止（任何成员都能按，先二次确认）和重试：执行日志的行、评论里的运行块共用 */
+export function useRunActions(onChanged: () => void) {
+  const { t } = useTranslation('teamRuns');
+  const dialog = useOptionalConfirmDialog();
+  const { error, call } = useRunAction(onChanged);
+  const stop = async (run: TeamRun) => {
+    const ok = dialog
+      ? await dialog.confirm({
+          title: t('stopTitle'),
+          description: t('stopDescription', { name: run.employee_name }),
+          confirmText: t('stop'),
+          confirmVariant: 'destructive',
+        })
+      : true;
+    if (ok) void call(`/team/v1/runs/${run.id}/cancel`);
+    return ok;
+  };
+  const retry = (run: TeamRun) => void call(`/team/v1/runs/${run.id}/retry`);
+  return { error, stop, retry };
+}
 
 /** 运行耗时（还在跑的算到现在；没开始的不算） */
 function runDuration(run: TeamRun): number | null {
@@ -76,24 +102,46 @@ function runDuration(run: TeamRun): number | null {
   return Number.isNaN(end) ? null : Math.max(0, end - start);
 }
 
+function RunStatusIcon({ status }: { status: TeamRun['status'] }) {
+  const cls = 'h-3.5 w-3.5 shrink-0';
+  if (status === 'running') return <Loader2 className={cn(cls, 'animate-spin text-[var(--diff-add-fg)]')} aria-hidden />;
+  if (status === 'completed') return <Check className={cn(cls, 'text-[var(--diff-add-fg)]')} aria-hidden />;
+  if (status === 'failed') return <AlertCircle className={cn(cls, 'text-[var(--error-fg)]')} aria-hidden />;
+  if (status === 'cancelled') return <Ban className={cn(cls, 'text-[var(--text-tertiary)]')} aria-hidden />;
+  return <Clock className={cn(cls, 'text-[var(--text-secondary)]')} aria-hidden />;
+}
+
+const ICON_BUTTON = 'flex h-5 w-5 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
+
+/** 一次运行一行（照 Multica 执行日志）：第一行 数字员工 · 触发来源 + 右侧状态（进行中的是跳动的用时，结束的是状态图标 + 费用），
+ *  第二行微字 时间 · 用时 · tokens · 模型 / 失败原因。悬停（或键盘聚焦）时右侧换成 查看记录 / 停止 / 重试 三个图标。 */
 function RunRow({
   run,
+  now,
   onTranscript,
-  onChanged,
+  actions,
 }: {
   run: TeamRun;
+  now: number;
   onTranscript: (run: TeamRun) => void;
-  onChanged: () => void;
+  actions: ReturnType<typeof useRunActions>;
 }) {
   const { t, i18n } = useTranslation('teamRuns');
   const { t: tc } = useTranslation();
-  const dialog = useOptionalConfirmDialog();
   const failure = useFailure();
-  const { error, call } = useRunAction(onChanged);
   const active = isActiveRun(run);
   const retryable = run.status === 'failed' || run.status === 'cancelled';
   const failed = run.status === 'failed' ? failure(run.failure_reason, run.error) : null;
-  const took = runDuration(run);
+  const elapsed = active ? runElapsedMs(run, now) : null;
+  const took = active ? null : runDuration(run);
+  const priced = hasUsage(run);
+  const detail = [
+    active ? t(`status.${run.status}`, { defaultValue: run.status }) : when(run, i18n.language),
+    took != null && t('meta.took', { duration: formatSessionDuration(took, tc) }),
+    run.status === 'cancelled' && run.cancelled_by_name && t('cancelledBy', { name: run.cancelled_by_name }),
+    priced && run.usage && t('meta.tokens', { tokens: fmtTokens(runTokens(run.usage)) }),
+    shortModel(run.model),
+  ].filter(Boolean);
   return (
     <div className="group py-1.5" data-run-id={run.id} data-run-status={run.status}>
       <div className="flex items-center gap-2 text-xs">
@@ -102,99 +150,147 @@ function RunRow({
           <span className="font-medium">{run.employee_name}</span>
           <span className="text-[var(--text-secondary)]"> · {t(`trigger.${run.trigger_source}`, { defaultValue: run.trigger_source })}</span>
         </span>
-        <span
-          className={cn(
-            'shrink-0',
-            run.status === 'failed' ? 'text-[var(--error-fg)]' : active ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]',
-          )}
-        >
-          {t(`status.${run.status}`, { defaultValue: run.status })}
+        <span className="relative flex h-5 shrink-0 items-center justify-end">
+          <span className="flex items-center gap-1.5 tabular-nums group-focus-within:opacity-0 group-hover:opacity-0" data-run-state>
+            {active ? (
+              <>
+                <RunStatusIcon status={run.status} />
+                {elapsed != null && <span data-run-timer>{formatSessionDuration(elapsed, tc)}</span>}
+              </>
+            ) : (
+              <>
+                <RunStatusIcon status={run.status} />
+                <span className="text-[var(--text-secondary)]">{priced ? fmtCost(run.usage!.cost_usd) : '—'}</span>
+              </>
+            )}
+          </span>
+          <span className="absolute inset-y-0 right-0 flex items-center gap-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+            <button type="button" aria-label={t('transcript')} title={t('transcript')} className={ICON_BUTTON} onClick={() => onTranscript(run)}>
+              <ScrollText className="h-3.5 w-3.5" />
+            </button>
+            {active && (
+              <button type="button" aria-label={t('stop')} title={t('stop')} className={ICON_BUTTON} onClick={() => void actions.stop(run)}>
+                <Square className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {retryable && (
+              <button type="button" aria-label={t('retry')} title={t('retry')} className={ICON_BUTTON} onClick={() => actions.retry(run)}>
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </span>
         </span>
       </div>
-      {/* 时间、失败原因、操作各占一行，窄栏里也不在词中间折行 */}
-      <div className="truncate pl-6 text-xs text-[var(--text-secondary)]">
-        {when(run, i18n.language)}
-        {took != null && ` · ${t('meta.took', { duration: formatSessionDuration(took, tc) })}`}
-        {run.status === 'cancelled' && run.cancelled_by_name ? ` · ${t('cancelledBy', { name: run.cancelled_by_name })}` : ''}
+      {/* 第二行微字，一行放不下就截断，不在词中间折行 */}
+      <div className="truncate pl-6 text-[11px] text-[var(--text-tertiary)]" title={detail.join(' · ')}>
+        {failed && <span className="text-[var(--error-fg)]">{failed.label} · </span>}
+        {detail.join(' · ')}
       </div>
-      {failed && (
-        <div className="pl-6 text-xs text-[var(--error-fg)]">
-          {failed.label}
-        </div>
-      )}
-      <div className="-ml-1 flex flex-wrap items-center gap-x-1 pl-6 text-xs text-[var(--text-secondary)]">
-        {active && (
-          <button
-            type="button"
-            aria-label={t('stop')}
-            title={t('stop')}
-            className={LINK_BUTTON}
-            onClick={async () => {
-              const ok = dialog
-                ? await dialog.confirm({
-                    title: t('stopTitle'),
-                    description: t('stopDescription', { name: run.employee_name }),
-                    confirmText: t('stop'),
-                    confirmVariant: 'destructive',
-                  })
-                : true;
-              if (ok) void call(`/team/v1/runs/${run.id}/cancel`);
-            }}
-          >
-            <Square className="h-3 w-3" />
-            {t('stop')}
-          </button>
-        )}
-        <button type="button" aria-label={t('transcript')} className={LINK_BUTTON} onClick={() => onTranscript(run)}>
-          <ScrollText className="h-3 w-3" />
-          {t('transcript')}
-        </button>
-        {retryable && (
-          <button type="button" aria-label={t('retry')} className={LINK_BUTTON} onClick={() => void call(`/team/v1/runs/${run.id}/retry`)}>
-            <RotateCcw className="h-3 w-3" />
-            {t('retry')}
-          </button>
-        )}
-      </div>
-      {error && <div className="pl-6 text-xs text-[var(--error-fg)]">{error}</div>}
+      {actions.error && <div className="pl-6 text-xs text-[var(--error-fg)]">{actions.error}</div>}
     </div>
   );
 }
 
-const newestFirstOrder = (a: TeamRun, b: TeamRun) => b.created_at.localeCompare(a.created_at);
+export const newestFirstOrder = (a: TeamRun, b: TeamRun) => b.created_at.localeCompare(a.created_at);
+
+/** 执行日志里直接列出的已结束运行条数，更早的进「运行记录」（照 Multica LATEST_PAST_RUNS） */
+export const LATEST_PAST_RUNS = 3;
+
+function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <div className="min-w-0" title={hint}>
+      <dt className="truncate text-[10px] text-[var(--text-tertiary)]">{label}</dt>
+      <dd className="truncate text-xs font-medium tabular-nums">{value}</dd>
+    </div>
+  );
+}
 
 /**
- * 进行中的运行和最近一次运行直接平铺（看日志不用先点开），更早的收在「显示历史运行（N）」下，展开后变「收起历史运行」。
+ * 头部：「执行日志」（点了收起 / 展开）、进行中的运行数（跳动）、「N 次运行 · $费用」（点了打开运行记录）。
+ * 正文：进行中的运行在上；下面 已花费 / Token / 数字员工工作 三项合计、每次运行的迷你费用柱、最近 3 次已结束的运行，
+ * 还有更早的写「打开时间线 · 还有 N 次」。最近一次运行失败时它就在最上面，不用再点开。
  */
 export function ExecutionLog({ runs, onChanged }: { runs: TeamRun[]; onChanged: () => void }) {
   const { t } = useTranslation('teamRuns');
-  const [showHistory, setShowHistory] = useState(false);
+  const { t: tc } = useTranslation();
+  const [collapsed, setCollapsed] = useState(false);
+  const [runsOpen, setRunsOpen] = useState(false);
   const [transcript, setTranscript] = useState<TeamRun | null>(null);
+  const actions = useRunActions(onChanged);
   const active = runs.filter(isActiveRun).sort(newestFirstOrder);
   const ended = runs.filter((r) => !isActiveRun(r)).sort(newestFirstOrder);
-  const shown = active.length ? active : ended.slice(0, 1);
-  const past = active.length ? ended : ended.slice(1);
+  const now = useNow(active.length > 0);
+  const timeline = useMemo(() => buildRunTimeline(runs, now), [runs, now]);
+  const latest = ended.slice(0, LATEST_PAST_RUNS);
+  const more = ended.length - latest.length;
+  const summary = [t('summaryRuns', { count: runs.length }), timeline.pricedCount > 0 && fmtCost(timeline.totalCost)].filter(Boolean).join(' · ');
   return (
-    <section className="border-t border-[var(--border-default)] px-4 py-3" aria-label={t('title')}>
-      <h2 className="mb-1 text-xs font-medium text-[var(--text-secondary)]">{t('title')}</h2>
-      {runs.length === 0 && <p className="text-xs text-[var(--text-secondary)]">{t('empty')}</p>}
-      {shown.map((r) => (
-        <RunRow key={r.id} run={r} onTranscript={setTranscript} onChanged={onChanged} />
-      ))}
-      {past.length > 0 && (
-        <>
+    <section id={EXECUTION_LOG_ID} className="border-t border-[var(--border-default)] px-4 py-3" aria-label={t('title')}>
+      <div className="mb-1 flex items-center gap-2">
+        <h2 className="min-w-0 text-xs font-medium text-[var(--text-secondary)]">
           <button
             type="button"
-            aria-expanded={showHistory}
-            className="flex items-center gap-1 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            onClick={() => setShowHistory((v) => !v)}
+            aria-expanded={!collapsed}
+            className="flex items-center gap-1 hover:text-[var(--text-primary)]"
+            onClick={() => setCollapsed((v) => !v)}
           >
-            {showHistory ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-            {showHistory ? t('hideHistory') : t('history', { count: past.length })}
+            {t('title')}
+            {collapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
           </button>
-          {showHistory && past.map((r) => <RunRow key={r.id} run={r} onTranscript={setTranscript} onChanged={onChanged} />)}
+        </h2>
+        {active.length > 0 && (
+          <span className="flex items-center gap-1 text-xs tabular-nums text-[var(--text-secondary)]" aria-label={t('summaryActive', { count: active.length })} data-active-count>
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--info-700)]" aria-hidden />
+            {active.length}
+          </span>
+        )}
+        <span className="flex-1" />
+        {runs.length > 0 && (
+          <button
+            type="button"
+            data-runs-total
+            aria-label={`${summary} · ${t('usageTotalTooltip')}`}
+            title={t('usageTotalTooltip')}
+            className="truncate rounded px-1 text-xs tabular-nums text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            onClick={() => setRunsOpen(true)}
+          >
+            {summary}
+          </button>
+        )}
+      </div>
+      {!collapsed && (
+        <>
+          {runs.length === 0 && <p className="text-xs text-[var(--text-secondary)]">{t('empty')}</p>}
+          {active.map((r) => (
+            <RunRow key={r.id} run={r} now={now} onTranscript={setTranscript} actions={actions} />
+          ))}
+          {active.length > 0 && ended.length > 0 && <hr className="my-1 border-[var(--border-default)]" />}
+          {ended.length > 0 && (
+            <>
+              <dl className="grid grid-cols-3 gap-2 py-1" data-run-totals>
+                <Stat label={t('statSpent')} value={timeline.pricedCount > 0 ? fmtCost(timeline.totalCost) : '—'} />
+                <Stat label={t('statTokens')} value={timeline.tokens.total > 0 ? fmtTokens(timeline.tokens.total) : '—'} />
+                <Stat label={t('statAgentTime')} value={timeline.agentMs > 0 ? formatSessionDuration(timeline.agentMs, tc) : '—'} />
+              </dl>
+              <RunCostBars timeline={timeline} onOpen={() => setRunsOpen(true)} />
+              <p className="mt-2 text-[10px] text-[var(--text-tertiary)]">{t('latest')}</p>
+              {latest.map((r) => (
+                <RunRow key={r.id} run={r} now={now} onTranscript={setTranscript} actions={actions} />
+              ))}
+              {more > 0 && (
+                <button
+                  type="button"
+                  className="mt-1 flex items-center gap-1 rounded px-1 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                  onClick={() => setRunsOpen(true)}
+                >
+                  {t('openTimeline')} · {t('moreRuns', { count: more })}
+                </button>
+              )}
+            </>
+          )}
         </>
       )}
+      <RunsDialog open={runsOpen} runs={runs} onClose={() => setRunsOpen(false)} onTranscript={setTranscript} />
       <RunTranscriptDialog run={transcript} onClose={() => setTranscript(null)} onChanged={onChanged} />
     </section>
   );
@@ -464,7 +560,7 @@ const KIND_BADGE: Record<TranscriptKind, string> = {
 
 type Filter = 'all' | 'tools' | 'errors';
 
-function TranscriptRow({
+export function TranscriptRow({
   item,
   index,
   blockKey,

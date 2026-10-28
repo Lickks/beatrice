@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GHOST_SETUP_MAX_INTERACTION_STEPS, GHOST_SETUP_MAX_STEPS } from '../../shared/ghost';
 import type { AgentInputProjection, AgentInputQueuedMessage } from '../../shared/agentInputQueue';
 import type { Message, Session } from '@/lib/ccAgent.types';
+import { readToolProcessMedia, readToolProcessText } from '@cindy/maker-shared/tool-process-media';
 import type { AttachedFile, MentionedResource } from '@/lib/fileTypes';
 
 vi.mock('@/lib/messageService', () => ({
@@ -7077,6 +7078,37 @@ describe('makerChatStore text delta batching', () => {
         createdAt: '2026-06-15T00:00:04.000Z',
       }),
     ]);
+  });
+
+  it('keeps the live tool_result text but picks up process media attached by a later DB echo', () => {
+    // Main 先推 tool_result_full 的 live 文本，媒体落库后才发带 cindy_process_media 的 DB 回声。
+    onEvent?.({
+      sessionId: SESSION_ID,
+      event: {
+        type: 'tool_result_full',
+        source: 'claude-code',
+        data: { toolUseId: 'tool-shot' },
+      },
+      persistId: 'tool-result-shot',
+      resolvedContent: 'Screenshot captured',
+    });
+    const media = [{ kind: 'image', url: `cindy-media://blobs/${'a'.repeat(64)}.png` }];
+    onDbMessageCreated?.({
+      sessionId: SESSION_ID,
+      message: {
+        clientId: 'tool-result-shot',
+        role: 'tool_result',
+        content: JSON.stringify({ text: 'Screenshot captured', cindy_process_media: media }),
+        toolUseId: 'tool-shot',
+        createdAt: '2026-06-15T00:00:04.000Z',
+      },
+    });
+
+    const row = makerChatStore
+      .getSnapshot(SESSION_ID)
+      .messages.find((m) => m.clientId === 'tool-result-shot');
+    expect(readToolProcessMedia(row?.content)).toEqual(media);
+    expect(readToolProcessText(row?.content)).toBe('Screenshot captured');
   });
 
   it('rejects fallback direct UI trigger sends when maker.send returns accepted:false', async () => {

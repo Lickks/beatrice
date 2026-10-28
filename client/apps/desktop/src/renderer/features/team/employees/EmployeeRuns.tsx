@@ -1,11 +1,12 @@
 /**
  * 数字员工在干什么、干过什么（照 Multica agent 详情的 Now / Recent work + Work 页签）：
  * 概览顶上「进行中」「最近完成」两张卡片；「运行」页签列出全部运行，可按状态筛。
+ * 「进行中」每行行尾一个停止按钮（照 Multica activity 页签 cancel_task；任何成员都能停，ADR-0007）。
  * 每行：任务编号 + 标题（私聊运行用对话标题；都拿不到时用触发摘要，提及换成名字）、状态标签、触发方式、耗时、时间；
  * 整行点开是这次运行的执行记录（复用任务详情的执行记录弹窗）；标题本身是链接，去任务页或那段对话。
  * 私聊运行只列当前用户自己的（接口 include_chats）。
  */
-import { ArrowUpRight, ScrollText } from 'lucide-react';
+import { ArrowUpRight, ScrollText, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -14,14 +15,15 @@ import { useNavigate } from 'react-router-dom';
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
-import { MENTION_RE } from '../issues/mentions';
+import { decodeTeamError, teamApi } from '../api';
+import { MENTION_RE, mentionText } from '../issues/mentions';
 import { ACTIVE_RUN_STATUSES } from '../issues/types';
 import { teamPath } from '../nav';
 import { fmtTokens, totalTokens } from '../usage/model';
-import type { EmployeeRun } from './types';
+import { employeeApi, type EmployeeRun } from './types';
 
 /** 概览「最近完成」最多列几条，更多去「运行」页签 */
 const RECENT_LIMIT = 8;
@@ -41,7 +43,7 @@ export function splitRuns(runs: EmployeeRun[]): { active: EmployeeRun[]; done: E
 /** 提及链接换成「@名字」，换行压成空格：一行能看懂 */
 export function plainSummary(text: string): string {
   return text
-    .replace(MENTION_RE, (_all, label: string, kind: string) => (kind === 'issue' ? label : `@${label.replace(/^@/, '')}`))
+    .replace(MENTION_RE, (_all, label: string, kind: string) => mentionText(kind, label))
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -159,16 +161,44 @@ function TargetArrow({ spaceId, run }: { spaceId: string; run: EmployeeRun }) {
   );
 }
 
+/** 停一次运行；停掉后 `run:cancelled` 推过来，列表自己刷新。 */
+function StopRunButton({ run }: { run: EmployeeRun }) {
+  const { t } = useTranslation('teamEmployees');
+  const [stopping, setStopping] = useState(false);
+  const label = stopping ? t('runs.stopping') : t('runs.stop');
+  return (
+    <button
+      type="button"
+      aria-label={t('runs.stop')}
+      title={label}
+      disabled={stopping}
+      onClick={(e) => {
+        e.stopPropagation();
+        setStopping(true);
+        employeeApi.cancelRun(run.id).catch((err) => {
+          toast.error(decodeTeamError(err).message);
+          setStopping(false);
+        });
+      }}
+      className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--error-fg)] disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <X size={14} />
+    </button>
+  );
+}
+
 function RunListRow({
   run,
   issue,
   spaceId,
   onOpen,
+  stoppable = false,
 }: {
   run: EmployeeRun;
   issue: IssueBrief | undefined;
   spaceId: string;
   onOpen: (run: EmployeeRun) => void;
+  stoppable?: boolean;
 }) {
   const { t } = useTranslation('teamEmployees');
   const fmt = useRunFormat();
@@ -197,6 +227,7 @@ function RunListRow({
         </span>
       </button>
       <TargetArrow spaceId={spaceId} run={run} />
+      {stoppable && <StopRunButton run={run} />}
     </li>
   );
 }
@@ -235,17 +266,24 @@ export function RunsOverview({
   const { active, done } = useMemo(() => splitRuns(runs), [runs]);
   const recent = done.slice(0, RECENT_LIMIT);
   const briefs = useIssueBriefs(useMemo(() => [...active, ...recent], [active, recent]));
-  const list = (items: EmployeeRun[]) => (
+  const list = (items: EmployeeRun[], stoppable = false) => (
     <ul className="divide-y divide-[var(--settings-theme-card-border)] border-t border-[var(--settings-theme-card-border)]">
       {items.map((run) => (
-        <RunListRow key={run.id} run={run} issue={run.issue_id ? briefs.get(run.issue_id) : undefined} spaceId={spaceId} onOpen={onOpen} />
+        <RunListRow
+          key={run.id}
+          run={run}
+          issue={run.issue_id ? briefs.get(run.issue_id) : undefined}
+          spaceId={spaceId}
+          onOpen={onOpen}
+          stoppable={stoppable}
+        />
       ))}
     </ul>
   );
   return (
     <>
       <RunCard title={t('runs.now')} subtitle={active.length ? t('runs.nowCount', { count: active.length }) : undefined}>
-        {active.length ? list(active) : <EmptyLine>{loaded ? t('runs.nowEmpty') : t('common.loading')}</EmptyLine>}
+        {active.length ? list(active, true) : <EmptyLine>{loaded ? t('runs.nowEmpty') : t('common.loading')}</EmptyLine>}
       </RunCard>
       <RunCard title={t('runs.recent')}>
         {recent.length ? (

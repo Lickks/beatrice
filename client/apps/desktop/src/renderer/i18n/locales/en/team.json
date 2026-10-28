@@ -21,6 +21,9 @@
     "skills": "Skills",
     "usage": "Usage",
     "settings": "Settings",
+    "unpin": "Unpin",
+    "showMorePins": "Show {{count}} more…",
+    "showFewerPins": "Show less",
     "groups": {
       "work": "Work",
       "aiTeam": "AI team",
@@ -36,13 +39,29 @@
     "workflows": "Statuses & workflows",
     "quick-actions": "Quick actions",
     "wakeups": "Wakeups",
+    "profile": "Profile",
     "notifications": "Notifications",
     "code": "Code",
+    "mcp": "MCP servers",
     "groups": {
       "workspace": "Team space",
       "issues": "Issues & workflows",
       "personal": "Personal",
       "connections": "Connections"
+    },
+    "resizeAside": "Drag to resize the side panel; double-click to reset",
+    "comments": "Comments",
+    "preferences": "Preferences",
+    "search": "Search settings",
+    "searchClear": "Clear search",
+    "searchEmpty": "No matching settings",
+    "searchResults": "{{count}} results",
+    "adminOnly": "Only owners and admins can change this",
+    "readOnly": {
+      "title": "View only",
+      "description": "Only owners and admins can change these settings.",
+      "contact": "Only owners and admins can change these settings. Ask {{names}}.",
+      "separator": ", "
     }
   },
   "search": {
@@ -53,6 +72,7 @@
     "groups": {
       "pages": "Pages",
       "commands": "Commands",
+      "members": "Members",
       "spaces": "Team spaces",
       "projects": "Projects",
       "issues": "Issues",
@@ -69,5 +89,32 @@
       "currentTheme": "Current theme"
     },
     "copied": "Copied {{identifier}}"
+  },
+  "list": {
+    "filter": "Filter",
+    "filterCount_one": "{{count}} filter",
+    "filterCount_other": "{{count}} filters",
+    "clearFilters": "Clear filters",
+    "display": "Display",
+    "sortBy": "Sort by",
+    "direction": "Sort direction",
+    "asc": "Ascending",
+    "desc": "Descending",
+    "columns": "Columns",
+    "selected_one": "{{count}} selected",
+    "selected_other": "{{count}} selected",
+    "clearSelection": "Clear selection",
+    "selectAll": "Select all",
+    "select": "Select {{name}}",
+    "resultCount": "{{shown}} / {{total}}",
+    "resultTitle": "Results / total",
+    "view": "View",
+    "viewTable": "Table",
+    "viewCards": "Cards"
+  },
+  "state": {
+    "loading": "Loading",
+    "loadFailed": "Failed to load",
+    "retry": "Retry"
   }
 }

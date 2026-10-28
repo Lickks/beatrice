@@ -109,7 +109,7 @@ export function formatValue(rev: EmployeeRevision, value: unknown, label: (key: 
     }
     default:
       if (typeof value === 'boolean') return label(value ? 'on' : 'off');
-      if (Array.isArray(value)) return value.length ? value.join(rev.field === 'custom_args' ? ' ' : ', ') : label('unset');
+      if (Array.isArray(value)) return value.length ? value.join(', ') : label('unset');
       return String(value);
   }
 }

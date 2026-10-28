@@ -214,7 +214,18 @@ class EngineAuthTests(unittest.TestCase):
                 "PATH": "/usr/bin",
             }
             env.update(_SubProxy().child_env_overrides())
-            out = engine_auth.finalize_child_env(dict(env))
+            catalog = [
+                {"id": mid, "context_window": 1_000_000 if "5-5" in mid else 200_000}
+                for mid in (
+                    "claude-opus-5-5",
+                    "claude-sonnet-4-6",
+                    "claude-sonnet-5-5",
+                    "claude-haiku-4-5",
+                    "claude-haiku-5-5",
+                )
+            ]
+            with patch.object(engine_auth, "subscription_model_catalog", return_value=catalog):
+                out = engine_auth.finalize_child_env(dict(env))
             self.assertEqual(out.get("CLAUDE_CODE_OAUTH_TOKEN"), "at-live")
             self.assertNotIn("ANTHROPIC_API_KEY", out)
             self.assertNotIn("ANTHROPIC_AUTH_TOKEN", out)
@@ -224,8 +235,17 @@ class EngineAuthTests(unittest.TestCase):
             self.assertIn("user:inference", out.get("CLAUDE_CODE_OAUTH_SCOPES", ""))
             self.assertEqual(out.get("CLAUDE_CODE_SUBSCRIPTION_TYPE"), "max")
             self.assertTrue(out.get("ANTHROPIC_MODEL"))
-            # 网关算出来的别名路由不带给订阅:sonnet / opus / haiku 由 Claude 自己解析。
-            self.assertFalse([k for k in out if k.startswith("ANTHROPIC_DEFAULT_")])
+            # 网关算出来的别名路由不带给订阅;三个别名按订阅目录钉到同家族最新版本,
+            # 落在 availableModels 白名单内,子 agent 传 sonnet 才不会被回落成主线模型。
+            aliases = {k: v for k, v in out.items() if k.startswith("ANTHROPIC_DEFAULT_")}
+            self.assertEqual(
+                aliases,
+                {
+                    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5[1m]",
+                    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5[1m]",
+                    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5[1m]",
+                },
+            )
         finally:
             set_gateway_proxy(None)
 

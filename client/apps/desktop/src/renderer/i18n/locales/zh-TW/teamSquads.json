@@ -9,7 +9,9 @@
     "count_one": "共 {{count}} 個",
     "count_other": "共 {{count}} 個",
     "archivedEmpty": "沒有已歸檔的小隊",
-    "mineEmpty": "你還沒有創建小隊。"
+    "mineEmpty": "你還沒有創建小隊。",
+    "noMatch": "沒有符合的小隊",
+    "loadFailedTitle": "無法載入小隊列表"
   },
   "scope": {
     "mine": "我的",
@@ -112,7 +114,10 @@
     "descriptionPlaceholder": "這個小隊負責什麼？",
     "changeAvatar": "更換頭像",
     "menu": "小隊操作",
-    "archiveSquad": "歸檔小隊"
+    "archiveSquad": "歸檔小隊",
+    "notFoundTitle": "找不到該小隊",
+    "loadFailedTitle": "無法載入該小隊",
+    "backToList": "返回小隊列表"
   },
   "tabs": {
     "members": "成員",
@@ -149,5 +154,12 @@
     "team_squad_member_invalid": "這個成員不在本團隊空間。",
     "team_squad_remove_leader": "不能移除隊長，請先把別人設為隊長。",
     "team_squad_not_found": "小隊不存在。"
+  },
+  "delete": {
+    "action": "刪除",
+    "title": "刪除這個小隊？",
+    "description": "「{{name}}」將被永久刪除，「已歸檔」中也不再顯示。尚未歸檔的會先把承接的任務轉交給隊長。此操作無法復原。",
+    "confirm": "刪除",
+    "success": "已刪除小隊"
   }
 }

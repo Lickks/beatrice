@@ -12,6 +12,7 @@
   "filters": {
     "tooltip": "篩選收件箱",
     "unread_only": "只看未讀",
+    "no_agents_working": "沒有數位員工在工作",
     "status": "狀態",
     "priority": "優先級",
     "from": "來自",
@@ -19,6 +20,7 @@
     "empty": "沒有符合篩選條件的通知"
   },
   "context_menu": {
+    "open": "開啟",
     "mark_read": "標為已讀",
     "mark_unread": "標為未讀",
     "archive": "歸檔",
@@ -42,11 +44,18 @@
     "archived_hint": "歸檔的通知會放在這裡，可以隨時移回收件箱。",
     "notification_settings": "通知設定",
     "failed_badge": "執行失敗",
-    "unread": "未讀"
+    "unread": "未讀",
+    "load_more": "載入更多",
+    "loading_more": "載入中…",
+    "retry": "重試",
+    "activity_running": "正在工作",
+    "activity_queued": "排隊中"
   },
   "detail": {
     "select_prompt": "選擇一條通知查看詳情",
-    "open_issue": "在任務頁打開"
+    "open_issue": "在任務頁打開",
+    "open_goal": "在目標頁開啟",
+    "retry_with_context": "保留上下文重試"
   },
   "types": {
     "issue_assigned": "已分配",
@@ -73,7 +82,13 @@
     "children_done": "子任務已全部結束",
     "unblock_request": "在等你處理",
     "quota_warning": "5 小時額度快用完了",
-    "quota_exhausted": "5 小時額度已用完"
+    "quota_exhausted": "5 小時額度已用完",
+    "goal_stalled": "目標已停滯",
+    "goal_decision": "目標在等你決定",
+    "goal_plan_submitted": "目標計畫待確認",
+    "goal_submitted": "目標已提交達成，待確認",
+    "goal_due_soon": "目標快到期了",
+    "handoff_stalled": "交接後仍沒人推進"
   },
   "labels": {
     "set_status_to": "狀態設為",
@@ -110,7 +125,10 @@
     "mark_all_read_failed": "全部標為已讀失敗",
     "archive_all_failed": "歸檔全部失敗",
     "archive_all_read_failed": "歸檔已讀失敗",
-    "archive_completed_failed": "歸檔已完成失敗"
+    "archive_completed_failed": "歸檔已完成失敗",
+    "archived_load_failed": "無法載入已歸檔通知",
+    "source_context_retry_failed": "無法用原本的上下文重試",
+    "source_context_retry_unavailable": "這份上下文已經不能重試了，請回到來源評論重新發起。"
   },
   "subscribe": {
     "subscribe": "訂閱",
@@ -163,7 +181,8 @@
   },
   "toast": {
     "archived": "已歸檔，可在「已歸檔」中恢復",
-    "undo": "復原"
+    "undo": "復原",
+    "source_context_retry_started": "已用原本的上下文開始重試"
   },
   "failure": {
     "model_api": "模型服務出錯",

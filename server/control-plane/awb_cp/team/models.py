@@ -33,6 +33,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
+from awb_cp.avatar_store import AvatarText
 from awb_cp.models import _TABLE_ARGS, ControlBase
 
 ID = String(64)
@@ -64,7 +65,7 @@ class TeamSpace(ControlBase):
     issue_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
     issue_counter: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     #: system_wakeup_child_done(bool) / system_wakeup_child_done_instruction /
-    #: pr_merge_status("done"|状态 key|"none") / vcs_auto_link(bool) / notification 默认等
+    #: pr_merge_status("done"|状态 key|"none") / vcs_auto_link(bool) / vcs_pr_sidebar(bool) / vcs_co_author(bool) / notification 默认等
     settings_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     created_by: Mapped[str] = _id()
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
@@ -100,7 +101,7 @@ class TeamEmployee(ControlBase):
     space_id: Mapped[str] = _id()
     owner_id: Mapped[str] = _id()
     name: Mapped[str] = mapped_column(String(128), nullable=False)
-    avatar: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    avatar: Mapped[str] = mapped_column(AvatarText(), nullable=False, default="")
     #: 只展示，不进提示词
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: 每次执行都带上
@@ -116,9 +117,10 @@ class TeamEmployee(ControlBase):
     access_members_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     memory_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
     max_concurrent: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("6"))
+    #: 允许它经工具新建、复制数字员工（占节点磁盘和额度）；默认关，只有团队空间 owner/admin 能改
+    allow_manage_employees: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     #: 环境变量（如 GITLAB_TOKEN）；只有所有者和团队空间 owner/admin 能读写
     custom_env_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
-    custom_args_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
     #: 额外 MCP（{name: {command,args,env}}），非所有者读到的是脱敏版
     mcp_config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     #: 在它工位里自带、但本员工停用的 skill 目录名（Multica disabled_runtime_skills）
@@ -127,6 +129,8 @@ class TeamEmployee(ControlBase):
     quota_alert_window: Mapped[str | None] = mapped_column(String(64), nullable=True)
     archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     archived_by: Mapped[str | None] = _id(nullable=True)
+    #: 删除 = 不可恢复，所有列表都不再出现（同时打上 archived_at，归档的拦截照样生效）；行留着给历史记录取名字
+    deleted_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
@@ -184,7 +188,7 @@ class TeamProjectResource(ControlBase):
 
 
 class TeamBlob(ControlBase):
-    """控制面数据卷里的文件（附件、上传的项目 zip）。内容在 ``<data_dir>/team-blobs/<id>``。"""
+    """附件、上传的项目 zip 的元数据。内容在对象存储 ``team-blobs/<id>``。"""
 
     __tablename__ = "team_blobs"
     __table_args__ = (Index("idx_team_blobs_space", "space_id"), {**_TABLE_ARGS})
@@ -337,13 +341,15 @@ class TeamProperty(ControlBase):
     id: Mapped[str] = _id(primary=True)
     space_id: Mapped[str] = _id()
     name: Mapped[str] = mapped_column(String(64), nullable=False)
-    #: text / number / select / multi_select / date / checkbox / url / actor / multi_actor
+    #: text / number / select / multi_select / date / checkbox / url / actor / multi_actor / multi_text / multi_url
     type: Mapped[str] = mapped_column(String(16), nullable=False)
     description: Mapped[str] = mapped_column(String(256), nullable=False, default="")
     #: select 的选项 {"options": [{"id","name","color"}]}
     config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
     archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
+    #: 删除 = 不可恢复，所有列表都不再出现（同时打上 archived_at，归档的拦截照样生效）；行留着给历史记录取名字
+    deleted_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
@@ -441,6 +447,35 @@ class TeamActivity(ControlBase):
     action: Mapped[str] = mapped_column(String(64), nullable=False)
     details_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamIssueSourceContext(ControlBase):
+    """从评论创建子任务时捕获的来源上下文（Multica issue_source_context）：来源任务 + 锚点评论所在讨论到它为止的
+    只读快照。手动创建直接 attached；用数字员工创建先 pending（挂在 quick_create 运行上），它建出任务时 attached。"""
+
+    __tablename__ = "team_issue_source_contexts"
+    __table_args__ = (
+        Index("idx_team_isc_issue", "issue_id"),
+        Index("idx_team_isc_origin_run", "origin_run_id"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    issue_id: Mapped[str | None] = _id(nullable=True)
+    #: 用数字员工创建时的那次 quick_create 运行（自动 / 手动重试沿用同一条上下文）
+    origin_run_id: Mapped[str | None] = _id(nullable=True)
+    source_issue_id: Mapped[str] = _id()
+    anchor_comment_id: Mapped[str] = _id()
+    captured_by_user_id: Mapped[str] = _id()
+    snapshot_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    #: {source_issue, comment_thread, anchor_comment_id, version, captured_by_user_id, captured_at}
+    snapshot_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    capture_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: pending / attached
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    captured_at: Mapped[str] = mapped_column(TS, nullable=False)
+    attached_at: Mapped[str | None] = mapped_column(TS, nullable=True)
 
 
 class TeamSubscriber(ControlBase):
@@ -694,12 +729,58 @@ class TeamSkillLabel(ControlBase):
     label_id: Mapped[str] = _id(primary=True)
 
 
+class TeamEmployeeDraftSession(ControlBase):
+    """AI 起草数字员工的一段对话和草稿（照 Multica agent_builder_draft）：发起人自己的，建好或丢弃就删。"""
+
+    __tablename__ = "team_employee_draft_sessions"
+    __table_args__ = (Index("idx_team_employee_draft_sessions_user", "space_id", "user_id"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    user_id: Mapped[str] = _id()
+    engine: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: ``[{role: user|assistant, text, at}]``
+    messages_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    #: 表单里的整份草稿，服务端不认字段（桌面自动保存，AI 回复时合并它改的那几项）
+    draft_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
 class TeamEmployeeSkill(ControlBase):
     __tablename__ = "team_employee_skills"
     __table_args__ = (Index("idx_team_employee_skills_skill", "skill_id"), {**_TABLE_ARGS})
 
     employee_id: Mapped[str] = _id(primary=True)
     skill_id: Mapped[str] = _id(primary=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamMcpServer(ControlBase):
+    """空间级 MCP 库（Multica workspace_mcp_server）：建了不给任何数字员工，要逐个分配。"""
+
+    __tablename__ = "team_mcp_servers"
+    __table_args__ = (UniqueConstraint("space_id", "name", name="uq_team_mcp_servers_name"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    space_id: Mapped[str] = _id()
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    #: 一条 MCP server 配置（{command,args,env} / {type,url,headers}），带令牌，接口只写不回读
+    config_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    created_by: Mapped[str] = _id()
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamEmployeeMcpServer(ControlBase):
+    """库条目分配给数字员工（Multica agent_mcp_server）；停用保留分配。"""
+
+    __tablename__ = "team_employee_mcp_servers"
+    __table_args__ = (Index("idx_team_employee_mcp_servers_server", "server_id"), {**_TABLE_ARGS})
+
+    employee_id: Mapped[str] = _id(primary=True)
+    server_id: Mapped[str] = _id(primary=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
@@ -720,10 +801,12 @@ class TeamSquad(ControlBase):
     #: leader 必须是数字员工
     leader_id: Mapped[str] = _id()
     instructions: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    avatar: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    avatar: Mapped[str] = mapped_column(AvatarText(), nullable=False, default="")
     creator_id: Mapped[str] = _id()
     archived_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     archived_by: Mapped[str | None] = _id(nullable=True)
+    #: 删除 = 不可恢复，所有列表都不再出现（同时打上 archived_at，归档的拦截照样生效）；行留着给历史记录取名字
+    deleted_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
@@ -828,6 +911,35 @@ class TeamChatMessage(ControlBase):
     run_id: Mapped[str | None] = _id(nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     elapsed_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    #: 回复下面的追问建议 ``[{label, prompt, primary}]``（照 Multica chat_message.quick_actions）；没有为空
+    quick_actions_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamChatDraftRestore(ControlBase):
+    """被取消的那轮还没产出内容时，退回输入框的那条输入（照 Multica 的 chat draft restore）：
+    桌面应用到输入框后删除；离线 / 切走对话时先留在这，下次打开对话再还。"""
+
+    __tablename__ = "team_chat_draft_restores"
+    __table_args__ = (Index("idx_team_chat_draft_restores_chat", "chat_id", "created_at"), {**_TABLE_ARGS})
+
+    id: Mapped[str] = _id(primary=True)
+    chat_id: Mapped[str] = _id()
+    run_id: Mapped[str] = _id()
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamChatPinnedEmployee(ControlBase):
+    """对话页顶部的「常用员工」（照 Multica chat_pinned_agent）：每人每个团队空间一组，最多 5 个，点一下开新对话。"""
+
+    __tablename__ = "team_chat_pinned_employees"
+    __table_args__ = {**_TABLE_ARGS}
+
+    space_id: Mapped[str] = _id(primary=True)
+    user_id: Mapped[str] = _id(primary=True)
+    employee_id: Mapped[str] = _id(primary=True)
+    position: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 
@@ -914,6 +1026,19 @@ class TeamAutopilotRun(ControlBase):
     failure_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
     #: 重放出来的投递指向原投递（Multica webhook_delivery.replayed_from_delivery_id）
     replayed_from_id: Mapped[str | None] = _id(nullable=True)
+    #: 以下是 Webhook 投递详情（照 Multica webhook_delivery），只有 source='webhook' 的行有：
+    #: 签名结果 not_required / valid / invalid / missing（重放的记 not_required）
+    signature_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    #: 挑出来的几个请求头；签名头只记有没有、不记值（Multica selectedHeadersJSON）
+    selected_headers_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+    #: 原始请求体（上限 256 KiB）
+    raw_body: Mapped[str | None] = mapped_column(_LONG_TEXT, nullable=True)
+    #: 回给发送方的响应码和响应体；重放的没有
+    response_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    response_body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: 收到几次：同一去重键再来一次 +1，同时刷新最近一次收到的时间
+    attempt_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_received_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     triggered_at: Mapped[str] = mapped_column(TS, nullable=False)
     completed_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[str] = mapped_column(TS, nullable=False)
@@ -1028,6 +1153,22 @@ class TeamNotificationPreference(ControlBase):
     user_id: Mapped[str] = _id(primary=True)
     #: {assignments|status_changes|comments|mentions|updates|agent_activity: all|muted}
     prefs_json: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    updated_at: Mapped[str] = mapped_column(TS, nullable=False)
+
+
+class TeamUserProfile(ControlBase):
+    """个人资料（照 Multica user.profile_description / timezone / onboarded_at）：按人存，所有团队空间共用。"""
+
+    __tablename__ = "team_user_profiles"
+    __table_args__ = {**_TABLE_ARGS}
+
+    user_id: Mapped[str] = _id(primary=True)
+    #: 「关于你」，每次为他工作的数字员工运行时带上（prompts ``## Requesting User``）
+    profile_description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: IANA 时区；空 = 跟随系统
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    #: 走完（或跳过）Team 首次引导的时间（照 Multica user.onboarded_at）；空 = 还没走过
+    onboarded_at: Mapped[str | None] = mapped_column(TS, nullable=True)
     updated_at: Mapped[str] = mapped_column(TS, nullable=False)
 
 

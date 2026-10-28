@@ -41,7 +41,7 @@ export interface TeamEmployee {
   access_members: string[];
   memory_enabled: boolean;
   max_concurrent: number;
-  custom_args: string[];
+  allow_manage_employees?: boolean;
   custom_env_count: number;
   mcp_config: Record<string, unknown> | null;
   mcp_config_redacted: boolean;
@@ -53,6 +53,8 @@ export interface TeamEmployee {
   can_manage?: boolean;
   can_invoke?: boolean;
   is_owner?: boolean;
+  /** 当前查看的人是否团队空间 owner / admin（只有他们能改「允许管理员工」） */
+  is_space_admin?: boolean;
   warnings?: string[];
 }
 
@@ -61,6 +63,7 @@ export interface SpaceMember {
   role: 'owner' | 'admin' | 'member';
   username: string;
   display_name: string;
+  avatar?: string;
   kind: 'human' | 'ai';
 }
 
@@ -102,6 +105,8 @@ export interface EmployeeDraft {
   access_members: string[];
   memory_enabled: boolean;
   max_concurrent: number;
+  /** 只在设置页签里改；新建不带（新员工一律关） */
+  allow_manage_employees?: boolean;
   /** 只在新建时带：一起挂上的团队空间 skill */
   skill_ids?: string[];
 }
@@ -137,6 +142,7 @@ export function draftOf(employee: TeamEmployee): EmployeeDraft {
     access_members: employee.access_members ?? [],
     memory_enabled: employee.memory_enabled,
     max_concurrent: employee.max_concurrent,
+    allow_manage_employees: employee.allow_manage_employees ?? false,
   };
 }
 
@@ -152,6 +158,36 @@ export function draftPayload(draft: EmployeeDraft): Record<string, unknown> {
   };
 }
 
+export interface DraftMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  at: string;
+}
+
+export interface DraftTurn {
+  session_id: string;
+  reply: string;
+  patch: Partial<Pick<EmployeeDraft, 'name' | 'description' | 'instructions' | 'starters' | 'skill_ids'>>;
+  messages: DraftMessage[];
+}
+
+/** 没建完的起草（只自己看得见） */
+export interface DraftSessionSummary {
+  id: string;
+  engine: Engine;
+  name: string;
+  last_message: string;
+  updated_at: string;
+}
+
+export interface DraftSession {
+  id: string;
+  space_id: string;
+  engine: Engine;
+  messages: DraftMessage[];
+  draft: Partial<EmployeeDraft>;
+}
+
 export const employeeApi = {
   list: (spaceId: string, includeArchived = true) =>
     teamApi.get<TeamEmployee[]>(
@@ -163,14 +199,24 @@ export const employeeApi = {
   update: (id: string, body: Record<string, unknown>) => teamApi.patch<TeamEmployee>(`/team/v1/employees/${id}`, body),
   archive: (id: string) => teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/archive`),
   restore: (id: string) => teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/restore`),
-  copy: (id: string) => teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/copy`, {}),
+  remove: (id: string) => teamApi.del<{ id: string; deleted: boolean }>(`/team/v1/employees/${id}`),
+  diskUsage: (id: string) => teamApi.get<{ bytes: number | null }>(`/team/v1/employees/${id}/disk-usage`),
+  cancelRuns: (id: string) => teamApi.post<{ cancelled: number }>(`/team/v1/employees/${id}/cancel-tasks`),
+  cancelRun: (runId: string) => teamApi.post<EmployeeRun>(`/team/v1/runs/${runId}/cancel`),
   transfer: (id: string, ownerId: string) =>
     teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/transfer`, { owner_id: ownerId }),
-  draft: (spaceId: string, description: string, engine: Engine) =>
-    teamApi.post<{ name: string; description: string; instructions: string; starters: Starter[] }>(
-      `/team/v1/spaces/${spaceId}/employees/draft`,
-      { description, engine },
-    ),
+  /** AI 多轮起草：一句话开头，之后带 session_id 和当前表单草稿继续；patch 只有 AI 这轮改了的项 */
+  draft: (
+    spaceId: string,
+    body: { message: string; engine: Engine; session_id?: string; draft?: Partial<EmployeeDraft>; turn_id?: string },
+  ) => teamApi.post<DraftTurn>(`/team/v1/spaces/${spaceId}/employees/draft`, body),
+  /** 点「停止」：让 Server 把这一轮作废（不写进对话）；模型那边照跑完，结果丢掉 */
+  cancelDraft: (spaceId: string, turnId: string) =>
+    teamApi.post<{ cancelled: boolean }>(`/team/v1/spaces/${spaceId}/employees/draft/cancel`, { turn_id: turnId }),
+  draftSessions: (spaceId: string) => teamApi.get<DraftSessionSummary[]>(`/team/v1/spaces/${spaceId}/employees/draft-sessions`),
+  getDraftSession: (id: string) => teamApi.get<DraftSession>(`/team/v1/employee-draft-sessions/${id}`),
+  saveDraftSession: (id: string, draft: EmployeeDraft) => teamApi.put<{ saved: boolean }>(`/team/v1/employee-draft-sessions/${id}/draft`, { draft }),
+  discardDraftSession: (id: string) => teamApi.del<{ deleted: boolean }>(`/team/v1/employee-draft-sessions/${id}`),
   members: (spaceId: string) => teamApi.get<SpaceMember[]>(`/team/v1/spaces/${spaceId}/members`),
   activeRuns: (spaceId: string) => teamApi.get<EmployeeRun[]>(`/team/v1/spaces/${spaceId}/runs?status=active&limit=500`),
   /** 这名员工最近的运行，最新在前；私聊只带当前用户自己的 */

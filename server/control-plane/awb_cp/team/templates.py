@@ -360,7 +360,7 @@ def install(ctx: TeamContext, session: Session, tpl: tm.TeamTemplate, *, space_i
             "access": e["access"], "access_members_json": [], "memory_enabled": bool(e.get("memory_enabled", True)),
             "max_concurrent": int(e["max_concurrent"]),
             "custom_env_json": {k: "" for k in e.get("env_keys") or []},
-            "custom_args_json": [], "mcp_config_json": {},
+            "mcp_config_json": {},
         }
         row = employees._create(ctx, session, space_id=space_id, owner_id=user_id, fields=fields,
                                 skill_ids=[ids[k] for k in e.get("skill_keys") or [] if k in ids])

@@ -9,7 +9,9 @@
     "count_one": "{{count}} squad",
     "count_other": "{{count}} squads",
     "archivedEmpty": "No archived squads",
-    "mineEmpty": "You haven't created a squad yet."
+    "mineEmpty": "You haven't created a squad yet.",
+    "noMatch": "No matching squads",
+    "loadFailedTitle": "Couldn't load squads"
   },
   "scope": {
     "mine": "Mine",
@@ -113,7 +115,10 @@
     "descriptionPlaceholder": "What is this squad responsible for?",
     "changeAvatar": "Change avatar",
     "menu": "Squad actions",
-    "archiveSquad": "Archive squad"
+    "archiveSquad": "Archive squad",
+    "notFoundTitle": "Squad not found",
+    "loadFailedTitle": "Couldn't load this squad",
+    "backToList": "Back to squads"
   },
   "tabs": {
     "members": "Members",
@@ -150,5 +155,12 @@
     "team_squad_member_invalid": "That member isn't in this team space.",
     "team_squad_remove_leader": "The leader can't be removed. Make someone else the leader first.",
     "team_squad_not_found": "Squad not found."
+  },
+  "delete": {
+    "action": "Delete",
+    "title": "Delete this squad?",
+    "description": "\"{{name}}\" will be permanently deleted and no longer shown under Archived. If it isn't archived yet, its issues are handed to the leader first. This can't be undone.",
+    "confirm": "Delete",
+    "success": "Squad deleted"
   }
 }

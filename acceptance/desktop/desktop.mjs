@@ -15,6 +15,8 @@ export const CP_URL = (process.env.ACC_CP_URL ?? 'http://10.0.9.217:8787').repla
 export const ADMIN_TOKEN = process.env.ACC_ADMIN_TOKEN ?? 'admin-docker-token';
 export const USER = process.env.ACC_USER ?? 'marcus';
 export const PASSWORD = process.env.ACC_PASSWORD ?? 'Z8fzqZy5GYxNN5GY';
+/** Team 用例建 Claude 数字员工用的模型：不填会落到网关目录第一个 deepseek-flash，lab 上常 500 */
+export const TEAM_MODEL = process.env.ACC_TEAM_MODEL ?? 'gpt-6-sol';
 export const WEEKLY = process.env.ACC_WEEKLY === '1';
 /** 单条用例的时限：到点判失败、接着跑下一条，不让一条卡住拖垮整轮。 */
 export const CASE_TIMEOUT = Number(process.env.ACC_CASE_TIMEOUT ?? (WEEKLY ? 600_000 : 180_000));
@@ -282,20 +284,30 @@ export async function sidebarStatus(page, label) {
   throw lastError;
 }
 
+/** 右侧栏外框的宽度。量外框不量页签行：收起后里面的内容仍按展开宽排版、只是被外框裁掉。 */
+export const rightPanelWidth = (page) => page.evaluate(() =>
+  document.querySelector('[data-panel-drag-root="right-tabs"]')?.getBoundingClientRect().width ?? 0);
+
 /** 展开右侧栏（会话页右上角「展开」）。切会话后右侧栏会按该会话记住的开关状态收起 / 展开一次
  * （新会话默认收起），先等它定下来再判断。 */
 export async function expandRightPanel(page) {
-  const width = () => page.evaluate(() => document.querySelector('[data-testid="right-sidebar-tab-bar"]')?.getBoundingClientRect().width ?? 0);
   let prev = -1;
   for (let i = 0; i < 10; i += 1) {
-    const w = await width();
+    const w = await rightPanelWidth(page);
     if (w === prev) break;
     prev = w;
     await page.waitForTimeout(400);
   }
   if (prev < 100) await press(page.locator('button[aria-label="展开"]').first());
-  await page.waitForFunction(() => (document.querySelector('[data-testid="right-sidebar-tab-bar"]')?.getBoundingClientRect().width ?? 0) > 200);
+  await page.waitForFunction(() => (document.querySelector('[data-panel-drag-root="right-tabs"]')?.getBoundingClientRect().width ?? 0) > 200);
   await page.waitForTimeout(300); // 展开有 250ms 动画
+}
+
+/** 收起右侧栏（会话页右上角「收起」），等外框收到 0。 */
+export async function collapseRightPanel(page) {
+  if ((await rightPanelWidth(page)) > 0) await press(page.locator('button[aria-label="收起"][aria-expanded="true"]').first());
+  await page.waitForFunction(() => (document.querySelector('[data-panel-drag-root="right-tabs"]')?.getBoundingClientRect().width ?? 0) < 1);
+  await page.waitForTimeout(300); // 收起有 250ms 动画
 }
 
 /** 打开右侧栏的某个页签（'审查' | '文件' | ...）：已有就点它，没有就从「添加标签」菜单开。 */
@@ -348,6 +360,18 @@ export async function chooseModel(page, model) {
   await page.getByRole('button', { name: new RegExp(`^选择模型。当前：.*${model}`) }).waitFor();
 }
 
+/** Codex 选一个声明了异步提问（目录里带 send_user_message_async）的 gpt-6 模型。lab 的 Codex 两种认证都可能处在：
+ * 订阅目录里有 gpt-6-luna（显示名 GPT-6-Luna），网关目录里没有 luna、有 gpt-6-sol。经 agent_capabilities 读当前
+ * Codex 目录，有 gpt-6-luna 就选它，没有就选 gpt-6-sol；两个都没有让用例失败。返回选中的目录条目。 */
+export async function chooseCodexGpt6Model(page) {
+  const n = await node();
+  const models = (await n.must('agent_capabilities', { agent: 'codex' })).availableModels ?? [];
+  const pick = models.find((m) => m.id === 'gpt-6-luna') ?? models.find((m) => m.id === 'gpt-6-sol');
+  assert.ok(pick, `Codex 模型目录里既没有 gpt-6-luna 也没有 gpt-6-sol，实际：${models.map((m) => m.id).join(', ')}`);
+  await chooseModel(page, pick.displayName || pick.id);
+  return pick;
+}
+
 /** 文件树里名字恰为 name 的那一行。项目是 git 仓库时行尾还带状态字母（U / M），不能按整行文字匹配。 */
 export function fileRow(page, name) {
   return page.locator('[class*="group/file-row"]').filter({ has: page.getByText(name, { exact: true }), visible: true }).first();
@@ -358,10 +382,17 @@ export function sessionRow(page, id) {
   return page.locator(`[data-sidebar-session-row="true"][data-session-id="${id}"]`);
 }
 
-/** 删除会话（清理用）：右键 → 删除 → 确认。行不在侧栏时什么都不做。 */
+/** 删除会话（清理用）：右键 → 删除 → 确认。行收在「显示更多」里会先展开；展开后仍不在侧栏时什么都不做。 */
 export async function deleteSession(page, id) {
   await closeMenus(page);
   const row = sessionRow(page, id);
+  // 侧栏每组只显示前几条，其余收在「显示更多」里：先逐个展开再找，找不到才当作已删除。
+  for (let i = 0; i < 20 && !(await row.count()); i++) {
+    const more = page.getByRole('button', { name: '显示更多', exact: true });
+    if (!(await more.count())) break;
+    await more.first().click();
+    await page.waitForTimeout(200);
+  }
   if (!(await row.count())) return;
   await row.click({ button: 'right' });
   await page.getByRole('menuitem', { name: /^删除/ }).first().click();

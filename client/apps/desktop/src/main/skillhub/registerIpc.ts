@@ -798,11 +798,11 @@ export function registerSkillhubIpc(options: RegisterSkillhubIpcOptions): void {
       const pickFolder = raw && typeof raw === 'object' && raw.mode === 'folder';
       const picked = await showOpenDialog(owner, pickFolder
         ? {
-            title: '选择技能文件夹',
+            title: '选择 Skill 文件夹',
             properties: ['openDirectory'],
           }
         : {
-            title: '选择技能压缩包或 SKILL.md',
+            title: '选择 Skill 压缩包或 SKILL.md',
             properties: ['openFile'],
             filters: [{ name: 'Skill package', extensions: ['zip', 'md'] }],
           });

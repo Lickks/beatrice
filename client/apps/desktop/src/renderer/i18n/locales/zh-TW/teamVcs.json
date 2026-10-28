@@ -37,12 +37,15 @@
       "passed": "CI 通過",
       "failed": "CI 失敗",
       "pending": "CI 進行中"
-    }
+    },
+    "unlinked": "已移除 {{pr}}",
+    "unlinkedMoved": "已移除 {{pr}}。其餘 MR 均已合併，任務已改為 {{status}}。",
+    "undo": "復原",
+    "undoFailed": "復原關聯失敗。"
   },
   "code": {
     "hostingTitle": "代碼託管",
     "hostingDesc": "連接公司 GitLab，把合併請求（MR）鏡像到任務上：標題或分支名帶任務編號、或描述裡寫了「Closes 編號」的 MR 自動關聯，MR 合併後改任務狀態，並顯示流水線結果。",
-    "readOnly": "只有團隊空間 owner 和 admin 能修改這些設置。",
     "connectedAs": "已以 {{login}} 身份連接",
     "copyUrl": "復製 Webhook 地址",
     "copied": "已復製到剪貼板",
@@ -71,6 +74,10 @@
     "linkingTitle": "MR 與任務聯動",
     "autoLink": "自動關聯 MR",
     "autoLinkDesc": "分支名或標題含任務編號、或描述裡關閉語句後寫了任務編號的 MR，會關聯到對應任務。",
+    "prSidebar": "MR 側欄",
+    "prSidebarDesc": "在任務詳情側欄裡顯示關聯的 MR。關掉只是不顯示，關聯關係和合併後改狀態照常生效。",
+    "coAuthor": "Co-authored-by",
+    "coAuthorDesc": "數字員工提交的 commit 末尾加一行觸發這次運行的成員的 Co-authored-by（如 Co-authored-by: Alice <alice@beatrice.invalid>）。自動駕駛、系統喚醒這類沒有成員觸發的運行不加。",
     "mergeStatus": "MR 合併後，任務狀態改為",
     "mergeStatusDesc": "關聯的 MR 全部合併後生效，只影響之後合併的 MR。",
     "mergeNone": "不改變",

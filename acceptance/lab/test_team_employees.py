@@ -1,10 +1,12 @@
-"""Team · 数字员工：W-05 ~ W-09。只经控制面 /team/v1、管理端 RPC；节点上的结果 docker exec 进节点容器独立核对。
+"""Team · 数字员工：W-05 ~ W-09、W-161（删除后节点上的 Linux 用户和个人目录清掉）、W-300（没有自定义参数）、
+W-304（停止某员工的全部运行）、W-305（按现任负责人重跑）、W-640 / W-641（AI 多轮起草、未建完草稿的续接与私有）。只经控制面 /team/v1、管理端 RPC；节点上的结果 docker exec 进节点容器独立核对。
 
-W-05、W-08 要 docker exec，只在测试机上跑。
+W-05、W-08、W-161 要 docker exec，只在测试机上跑。
 """
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import time
@@ -22,6 +24,8 @@ def operators(cp: Cp) -> list[dict[str, Any]]:
     res = cp.must("admin_operator_list")
     return res.get("operators", []) if isinstance(res, dict) else res
 
+# Team 用例建 Claude 数字员工用的模型：不填会落到网关目录第一个 deepseek-flash，lab 上常 500
+TEAM_MODEL = os.environ.get("ACC_TEAM_MODEL", "gpt-6-sol")
 TARGET_HOST = "beatrice-sshd-lab"
 TARGET_USER = "sshtest"
 TARGET_PASSWORD = "sshtest123"
@@ -52,10 +56,12 @@ def space_with_employees(cp: Cp, owner: Node) -> Iterator[tuple[str, list[dict[s
 
 
 def lab_model(owner: Node, sid: str, engine: str) -> str:
-    """和 bridge.pick_cheap_model 同口径：lab 网关上 deepseek 常 500，优先 glm / flash。"""
+    """lab 网关上 deepseek-flash 常 500：优先 TEAM_MODEL，目录里没有再挑 glm / flash。"""
     ids = [m["id"] for m in must(team("GET", f"/spaces/{sid}/models?engine={engine}", owner), "列模型")["models"]]
     if not ids:  # marcus 的模型分组可能没绑这个引擎在当前认证模式下的模型；网关两引擎同一份清单
         ids = [m["id"] for m in must(team("GET", f"/spaces/{sid}/models?engine=claude", owner), "列模型")["models"]]
+    if TEAM_MODEL in ids:
+        return TEAM_MODEL
     for hint in ("glm", "flash", "mini", "haiku"):
         for mid in ids:
             if hint in mid.lower():
@@ -199,3 +205,197 @@ def test_admin_operator_list_marks_ai_users(cp: Cp, me: Node) -> None:
         kinds = {u["id"]: u.get("kind") for u in operators(cp)}
         assert kinds[emp["id"]] == "ai"
         assert kinds[me.login["user"]["id"]] == "human"
+
+
+@pytest.mark.case("W-161")
+def test_delete_employee_frees_its_disk_on_the_node(cp: Cp, me: Node) -> None:
+    need_docker()
+    node_id = str(me.login["node"]["id"])
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made)
+        root = f"/data/operators/{emp['username']}"
+        owner = wait_owner(node_id, f"{root}/home")
+        on_node(node_id, f"head -c 2097152 /dev/zero > {root}/home/acc-blob", user=owner)
+        size = must(team("GET", f"/employees/{emp['id']}/disk-usage", me), "查磁盘占用")["bytes"]
+        assert size is not None and size >= 2 * 1024 * 1024, f"磁盘占用没算上写进去的 2 MB: {size}"
+        issue = must(team("POST", f"/spaces/{sid}/issues", me, {"title": acc_name("issue"), "assignee_type": "employee",
+                                                               "assignee_id": emp["id"]}), "建任务派给它")
+        try:
+            must(team("DELETE", f"/employees/{emp['id']}", me, timeout=600), "删数字员工")
+            made.remove(emp)  # 节点上已经删了，收尾只删控制面的 AI 账号
+            assert on_node(node_id, f"test -e {root} && echo left || echo gone") == "gone", "个人目录还在"
+            assert not on_node(node_id, f"id -u {owner} 2>/dev/null"), "Linux 用户还在"
+            assert view(me, emp).status == 404
+            listed = must(team("GET", f"/spaces/{sid}/employees?include_archived=true", me), "列员工")
+            assert emp["id"] not in [e["id"] for e in listed], "已删除的员工还在「已归档」里"
+            assert must(team("GET", f"/issues/{issue['id']}", me), "读任务")["assignee_id"] is None
+            again = new_employee(me, sid, made, name=emp["name"])
+            assert again["name"] == emp["name"], "删掉后名字没让出来"
+        finally:
+            if emp not in made:
+                cp.admin("admin_operator_delete", {"name": emp["username"]})
+
+
+@pytest.mark.case("W-300")
+def test_employee_has_no_custom_args(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, custom_args=["--dangerously-skip-permissions"])
+        assert "custom_args" not in emp, f"新建的员工还带自定义参数: {emp!r:.400}"
+        must(team("PATCH", f"/employees/{emp['id']}", me, {"custom_args": ["--x"], "description": "acc"}), "改配置")
+        got = must(view(me, emp), "读详情")
+        assert "custom_args" not in got and got["description"] == "acc"
+        fields = [r["field"] for r in must(team("GET", f"/employees/{emp['id']}/revisions", me), "读改动记录")["revisions"]]
+        assert "description" in fields and "custom_args" not in fields, fields
+
+
+def active_runs(node: Node, sid: str, emp: dict[str, Any]) -> list[dict[str, Any]]:
+    return must(team("GET", f"/spaces/{sid}/runs?employee_id={emp['id']}&status=active", node), "列进行中的运行")
+
+
+@pytest.mark.case("W-304")
+def test_cancel_all_runs_of_an_employee(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    member = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        emp = new_employee(me, sid, made, access="space", max_concurrent=1,
+                           instructions="Run the shell command `sleep 600` first, then reply OK.")
+        issues = [must(team("POST", f"/spaces/{sid}/issues", me, {
+            "title": acc_name("issue"), "assignee_type": "employee", "assignee_id": emp["id"]}), "建任务派给它")
+            for _ in range(2)]
+        assert len(active_runs(me, sid, emp)) == 2, "两条运行没有都在排队或进行中"
+        r = team("POST", f"/employees/{emp['id']}/cancel-tasks", member)
+        assert (r.status, r.code) == (403, "team_employee_manage_forbidden"), f"普通成员停了别人的员工: {r.body!r:.300}"
+        out = must(team("POST", f"/employees/{emp['id']}/cancel-tasks", me), "停止全部运行")
+        assert out == {"cancelled": 2}, out
+        assert active_runs(me, sid, emp) == []
+        for issue in issues:
+            statuses = [x["status"] for x in must(team("GET", f"/issues/{issue['id']}/runs", me), "列运行")]
+            assert statuses == ["cancelled"], f"{issue['identifier']}: {statuses}"
+            entries = must(team("GET", f"/issues/{issue['id']}/timeline", me), "读时间线")["entries"]
+            stops = [e for e in entries if e["type"] == "activity" and e["action"] == "run_cancelled"]
+            assert stops and stops[-1]["actor_id"] == me.login["user"]["id"], f"{issue['identifier']} 动态里没有停止留痕"
+        assert must(team("POST", f"/employees/{emp['id']}/cancel-tasks", me), "再停一次") == {"cancelled": 0}
+
+
+@pytest.mark.case("W-305")
+def test_rerun_issue_with_current_assignee(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    member = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        emp = new_employee(me, sid, made)  # 仅自己
+        # backlog 里分配不起运行，也从没失败过：照样能重跑
+        issue = must(team("POST", f"/spaces/{sid}/issues", me, {
+            "title": acc_name("issue"), "status": "backlog", "assignee_type": "employee", "assignee_id": emp["id"]}),
+            "建任务")
+        assert must(team("GET", f"/issues/{issue['id']}/runs", me), "列运行") == []
+        r = team("POST", f"/issues/{issue['id']}/rerun", member)
+        assert (r.status, r.code) == (403, "invocation_not_allowed"), f"别人的私有员工被重跑了: {r.body!r:.300}"
+        out = must(team("POST", f"/issues/{issue['id']}/rerun", me), "重跑")
+        try:
+            assert out["status"] == "queued" and out["run_id"], out
+            runs = must(team("GET", f"/issues/{issue['id']}/runs", me), "列运行")
+            assert [(x["id"], x["trigger_source"], x["employee_id"]) for x in runs] == [(out["run_id"], "rerun", emp["id"])]
+        finally:
+            must(team("POST", f"/runs/{out['run_id']}/cancel", me), "停掉这次运行")
+        must(team("PATCH", f"/issues/{issue['id']}", me, {"assignee_type": None, "assignee_id": None}), "清空负责人")
+        r = team("POST", f"/issues/{issue['id']}/rerun", me)
+        assert (r.status, r.code) == (409, "team_rerun_no_employee"), f"{r.status} {r.body!r:.300}"
+
+
+def draft_turn(owner: Node, sid: str, engine: str, message: str, **extra: Any) -> dict[str, Any]:
+    return must(team("POST", f"/spaces/{sid}/employees/draft", owner, {"message": message, "engine": engine, **extra}), "AI 起草")
+
+
+@pytest.mark.case("W-640")
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_draft_chat_keeps_hand_edits_and_changes_what_was_asked(cp: Cp, me: Node, engine: str) -> None:
+    with space_with_employees(cp, me) as (sid, _made):
+        first = draft_turn(me, sid, engine, "审查前端合并请求，只在评论里给结论，不改代码")
+        assert first["session_id"] and first["reply"].strip(), first
+        assert first["patch"].get("name") and first["patch"].get("instructions"), f"第一轮没有起草出名称和指令: {first!r:.400}"
+        assert [m["role"] for m in first["messages"]] == ["user", "assistant"], first["messages"]
+
+        mine = {**first["patch"], "name": acc_name("hand")}
+        second = draft_turn(me, sid, engine, "指令里再加一条：每次评论都先写一句话总结", session_id=first["session_id"], draft=mine)
+        assert second["session_id"] == first["session_id"], "第二轮开了新的草稿"
+        assert [m["role"] for m in second["messages"]] == ["user", "assistant", "user", "assistant"], second["messages"]
+        assert second["patch"].get("instructions"), f"没有按要求改指令: {second!r:.400}"
+        # 只回改动的字段：没让它改名，就不该把我手改的名称改掉
+        assert second["patch"].get("name", mine["name"]) == mine["name"], second["patch"]
+
+        saved = must(team("GET", f"/employee-draft-sessions/{first['session_id']}", me), "读草稿")
+        assert saved["engine"] == engine and len(saved["messages"]) == 4
+        assert saved["draft"]["name"] == mine["name"], "手改的名称没有存进草稿"
+        assert saved["draft"]["instructions"] == second["patch"]["instructions"]
+
+
+@pytest.mark.case("W-641")
+def test_unfinished_draft_resumes_and_stays_private(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with space_with_employees(cp, me) as (sid, _made):
+        add_member(me, sid, acct.user_id)
+        turn = draft_turn(me, sid, "claude", "整理每周站会纪要并发到任务评论里")
+        did = turn["session_id"]
+        assert [d["id"] for d in must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "列未完成草稿")] == [did]
+
+        edited = {**turn["patch"], "name": acc_name("keep")}
+        must(team("PUT", f"/employee-draft-sessions/{did}/draft", me, {"draft": edited}), "存草稿")
+        listed = must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "再列")
+        assert listed[0]["name"] == edited["name"] and listed[0]["last_message"].strip(), listed
+        got = must(team("GET", f"/employee-draft-sessions/{did}", me), "读草稿")
+        assert got["draft"]["name"] == edited["name"] and len(got["messages"]) == 2
+
+        # 草稿是个人的：同空间的其他成员看不到、读不到、改不了、删不掉
+        assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", other), "他人列草稿") == []
+        for method, path, body in [("GET", f"/employee-draft-sessions/{did}", None),
+                                   ("PUT", f"/employee-draft-sessions/{did}/draft", {"draft": {"name": "x"}}),
+                                   ("DELETE", f"/employee-draft-sessions/{did}", None)]:
+            r = team(method, path, other, body)
+            assert r.status == 404, f"{method} 他人的草稿应该 404: {r.status} {r.body!r:.200}"
+        assert must(team("GET", f"/employee-draft-sessions/{did}", me), "他人删除后我的草稿还在")["draft"]["name"] == edited["name"]
+
+        must(team("DELETE", f"/employee-draft-sessions/{did}", me), "丢弃草稿")
+        assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "丢弃后列") == []
+        assert team("GET", f"/employee-draft-sessions/{did}", me).status == 404
+
+
+@pytest.mark.case("W-710")
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_cancelled_draft_turn_is_dropped(cp: Cp, me: Node, tmp_account, engine: str) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with space_with_employees(cp, me) as (sid, _made):
+        # 非空间成员不能替别人标取消
+        r = team("POST", f"/spaces/{sid}/employees/draft/cancel", other, {"turn_id": "acc-turn-x"})
+        assert r.status == 404, f"非成员标取消应 404: {r.status} {r.body!r:.200}"
+
+        must(team("POST", f"/spaces/{sid}/employees/draft/cancel", me, {"turn_id": "acc-turn-1"}), "标取消")
+        r = team("POST", f"/spaces/{sid}/employees/draft", me, {"message": "整理每周站会纪要", "engine": engine, "turn_id": "acc-turn-1"})
+        assert (r.status, r.code) == (409, "team_employee_draft_cancelled"), f"{r.status} {r.body!r:.300}"
+        assert must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "被放弃的那一轮不该留下草稿") == []
+
+        # 取消只管那一个 turn_id：换一个照常起草并留下草稿
+        ok = draft_turn(me, sid, engine, "整理每周站会纪要", turn_id="acc-turn-2")
+        assert ok["session_id"] and ok["reply"].strip(), ok
+        assert [d["id"] for d in must(team("GET", f"/spaces/{sid}/employees/draft-sessions", me), "列草稿")] == [ok["session_id"]]
+
+
+@pytest.mark.case("W-711")
+def test_missing_or_foreign_employee_and_squad_are_404(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    other = acct.login()
+    with space_with_employees(cp, me) as (sid, made):
+        emp = must(team("POST", f"/spaces/{sid}/employees", me, {"name": acc_name("emp"), "engine": "claude", "model": TEAM_MODEL}), "建数字员工")
+        made.append(emp)
+        squad = must(team("POST", f"/spaces/{sid}/squads", me, {"name": acc_name("squad"), "leader_id": emp["id"]}), "建小队")
+        for path in ("/employees/acc-no-such-id", "/squads/acc-no-such-id"):
+            r = team("GET", path, me)
+            assert r.status == 404, f"不存在的 {path} 应 404: {r.status} {r.body!r:.200}"
+        # 不在空间里的人读真实存在的详情也是 404（桌面据此显示「未找到」，不暴露它存在）
+        for path in (f"/employees/{emp['id']}", f"/squads/{squad['id']}"):
+            r = team("GET", path, other)
+            assert r.status == 404, f"非成员读 {path} 应 404: {r.status} {r.body!r:.200}"
+            assert team("GET", path, me).ok

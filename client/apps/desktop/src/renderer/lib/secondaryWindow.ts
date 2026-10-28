@@ -48,3 +48,12 @@ export function getBootDeviceId(): string | null {
 export function getBootMessageClientId(): string | null {
   return new URLSearchParams(window.location.search).get('bootMessage') || null;
 }
+
+/** Team 任务详情弹出窗（main/secondary-windows.ts openTeamIssueInNewWindow）：Team 路由只渲染任务详情，不带导航栏。 */
+export function isTeamIssueWindow(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get('teamIssueWindow') === '1';
+  } catch {
+    return false;
+  }
+}

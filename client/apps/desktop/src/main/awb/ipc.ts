@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from 'electron';
+import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { showOpenDialog } from '../openDialog.js';
 import fs from 'node:fs';
 
@@ -30,6 +30,7 @@ import { recordAwbModelCatalog, resetAwbModelCatalogSnapshot } from './modelCata
 import { applyModelChoiceReconcile } from './applyModelChoiceReconcile.js';
 import { findPluginPackageRoot, zipDirectoryContents } from '../skillhub/zipDirectory.js';
 import { validatePluginDirectory, validatePluginZip } from '../skillhub/validatePluginPackage.js';
+import { addPackage, listLocalPackages, type AddPackageRequest } from './packageAdd.js';
 import {
   awbInstallPluginPackage,
   awbListPlugins,
@@ -261,6 +262,9 @@ export function registerAwbIpc(): void {
     // 产品身份（账号卡上的 operator 名字）随登出一并清掉，回到未登录卡片。
     const { clearAwbOperatorIdentity } = await import('../authManager.js');
     clearAwbOperatorIdentity();
+    // 上一个账号的 Team 收件箱未读不留在角标上（登录后外壳会重新同步）
+    const { setTeamUnreadCount } = await import('../appBadgeService.js');
+    setTeamUnreadCount(0);
     return { revoked, snapshot: snap };
   });
 
@@ -528,8 +532,59 @@ export function registerAwbIpc(): void {
       zipBytes = await fs.promises.readFile(selected);
       await validatePluginZip(zipBytes, agent);
     }
-    const installed = await awbInstallPluginPackage({ agent, zipBytes, overwrite: true });
-    return { canceled: false, ...installed };
+    try {
+      return { canceled: false, ...(await awbInstallPluginPackage({ agent, zipBytes })) };
+    } catch (err) {
+      if ((err as { code?: unknown })?.code !== 'package_exists') throw err;
+    }
+    const manifest = await validatePluginZip(zipBytes, agent).catch(() => null);
+    const opts: Electron.MessageBoxOptions = {
+      type: 'question',
+      buttons: ['覆盖', '取消'],
+      defaultId: 1,
+      cancelId: 1,
+      message: `个人目录里已有同名插件${manifest ? `「${manifest.name}」` : ''}，覆盖吗？`,
+      detail: '覆盖后原来的内容会被替换。',
+    };
+    const answer = await (win ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts));
+    if (answer.response !== 0) return { canceled: true };
+    return { canceled: false, ...(await awbInstallPluginPackage({ agent, zipBytes, overwrite: true })) };
+  });
+
+  function readPackageKind(raw: unknown): 'skill' | 'plugin' {
+    if (raw === 'skill' || raw === 'plugin') return raw;
+    throwIpcError('INVALID_PARAMS', 'kind must be skill or plugin');
+  }
+
+  ipcMain.handle('awb:package-local-list', async (event, raw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    const params = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+    const kind = readPackageKind(params.kind);
+    return listLocalPackages(kind, kind === 'plugin' ? requirePluginAgent(params.agent) : undefined);
+  });
+
+  ipcMain.handle('awb:package-add', async (event, raw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    if (!readAwbSessionCredentials()) throwIpcError('PRECONDITION_FAILED', 'AWB session not configured');
+    const params = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+    const kind = readPackageKind(params.kind);
+    const source = params.source;
+    if (source !== 'manual' && source !== 'url' && source !== 'local') {
+      throwIpcError('INVALID_PARAMS', 'source must be manual, url or local');
+    }
+    const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+    const req: AddPackageRequest = {
+      kind,
+      source,
+      ...(kind === 'plugin' ? { agent: requirePluginAgent(params.agent) } : {}),
+      url: text(params.url),
+      path: text(params.path),
+      name: text(params.name),
+      description: text(params.description),
+      content: text(params.content),
+      overwrite: params.overwrite === true,
+    };
+    return addPackage(req);
   });
 
   ipcMain.handle(

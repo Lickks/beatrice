@@ -1204,6 +1204,8 @@ export interface AwbRemoteSkill {
   kind?: 'skill' | 'command' | string;
   /** Server 只给 kind=skill 的条目；`false` = 用户在技能中心关掉了。 */
   enabled?: boolean;
+  /** 从 URL 导入的才有：「从来源更新」重新拉这个链接 */
+  sourceUrl?: string;
 }
 
 /** 服务端 skill_list / transcript_* 的引擎取值。RPC 侧必填,没有默认值。 */
@@ -1265,6 +1267,7 @@ export async function awbListSkills(
         ...(path ? { path } : {}),
         ...(kind ? { kind } : {}),
         ...(typeof item.enabled === 'boolean' ? { enabled: item.enabled } : {}),
+        ...(typeof item.source_url === 'string' ? { sourceUrl: item.source_url } : {}),
       } satisfies AwbRemoteSkill;
     })
     .filter((x): x is AwbRemoteSkill => !!x);
@@ -1385,6 +1388,8 @@ export interface AwbRemotePlugin {
   pluginId?: string;
   marketplace?: string;
   version?: string;
+  /** 从 URL 导入的才有：「从来源更新」重新拉这个链接 */
+  sourceUrl?: string;
 }
 
 export interface AwbRemotePluginCommand {
@@ -1420,6 +1425,7 @@ function mapRemotePlugin(item: Record<string, unknown>): AwbRemotePlugin | null 
     ...(typeof item.plugin_id === 'string' ? { pluginId: item.plugin_id } : {}),
     ...(typeof item.marketplace === 'string' ? { marketplace: item.marketplace } : {}),
     ...(typeof item.version === 'string' ? { version: item.version } : {}),
+    ...(typeof item.source_url === 'string' ? { sourceUrl: item.source_url } : {}),
   };
 }
 

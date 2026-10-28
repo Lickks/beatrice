@@ -19,9 +19,9 @@ export PYTHONPATH="/opt/awb/server/shared:/opt/awb/server/control-plane:/opt/awb
 case "$AWB_ROLE" in
   control-plane)
     AWB_ENTRY_MODULE=awb_cp
-    mkdir -p "$AWB_DATA_DIR/client-releases" "$AWB_DATA_DIR/signing"
+    mkdir -p "$AWB_DATA_DIR/signing"
     chown -R awb:awb "$AWB_DATA_DIR"
-    chmod 0750 "$AWB_DATA_DIR/client-releases" "$AWB_DATA_DIR/signing"
+    chmod 0750 "$AWB_DATA_DIR/signing"
     ;;
   execution-node)
     AWB_ENTRY_MODULE=awb_node

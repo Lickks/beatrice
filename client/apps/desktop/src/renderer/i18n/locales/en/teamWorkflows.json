@@ -123,7 +123,20 @@
     "nextHint": "Written into the handler's brief so it knows which status comes next. The system never advances the status when a run ends.",
     "previewBrief": "Preview the digital employee's brief",
     "previewTitle": "Brief for the “{{status}}” step",
-    "previewDescription": "What the handler's run receives when an issue enters this step. Saved changes are not required to preview."
+    "previewDescription": "What the handler's run receives when an issue enters this step. Saved changes are not required to preview.",
+    "add": "Hand to…",
+    "title": "When an issue enters “{{status}}”",
+    "saved": "Handoff saved",
+    "readOnly": "Handoffs belong to the workflow; team space admins change them.",
+    "scopeLine": "Part of the {{workflow}} workflow",
+    "scopeLineShared": "Part of {{workflow}}, also used by {{projects}}",
+    "scopeMore": "{{names}} and others ({{count}} projects)",
+    "scopeQuestion": "Where should this change apply?",
+    "scopeAll": "All {{count}} projects using {{workflow}}",
+    "scopeAllHint": "{{projects}} all use the new handoff",
+    "scopeProject": "Only {{project}}",
+    "scopeProjectHint": "Copies the workflow as “{{copy}}” for {{project}}; other projects stay as they are",
+    "savedCopy": "Saved to “{{workflow}}”, used only by {{project}}"
   },
   "mapping": {
     "issues_one": "{{count}} issue",
@@ -228,5 +241,23 @@
         "waiting": "Waiting on reporter"
       }
     }
+  },
+  "createHandoffHint": "Will be handed to {{name}}",
+  "handsOffTo": "Hands off to {{name}}",
+  "menu": {
+    "viewFlow": "View full flow",
+    "switch": "Switch workflow"
+  },
+  "flow": {
+    "title": "{{workflow}} workflow",
+    "scopeOwn": "Only this project uses this workflow.",
+    "scopeShared_one": "{{count}} project uses this workflow. Its handoffs apply to every project using it.",
+    "scopeShared_other": "{{count}} projects use this workflow. Its handoffs apply to all of them.",
+    "noHandoffHere": "No handoff"
+  },
+  "detail": {
+    "followsProject": "(from project)",
+    "cardTitle": "{{workflow}} · from {{project}}",
+    "cardHint": "The project’s workflow decides these columns and handoffs."
   }
 }

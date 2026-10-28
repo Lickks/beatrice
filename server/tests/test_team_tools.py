@@ -30,7 +30,7 @@ class Env:
         with self.h.ctx.session() as s:
             s.add(tm.TeamEmployee(user_id=ai["id"], space_id=space, owner_id=self.alice["id"], name=name,
                                   engine="claude", access="space", access_members_json=[], starters_json=[],
-                                  custom_env_json={"SECRET": "x"}, custom_args_json=[], mcp_config_json={},
+                                  custom_env_json={"SECRET": "x"}, mcp_config_json={},
                                   created_at=iso(), updated_at=iso()))
         return ai["id"]
 
@@ -232,6 +232,57 @@ def test_labels_properties_and_space_reads() -> None:
     assert [x["id"] for x in emps] == [e.emp] and "SECRET" not in str(emps)
     r = e.call(token, "employee_env_get", {"employee_id": e.emp})
     assert r.status_code == 403
+
+
+def test_property_definition_tools_need_owner_admin() -> None:
+    """照 multica property create / update / archive / unarchive：员工的所有者是空间 owner / admin 才能管定义。"""
+    e = Env()
+    token, _ = e.token()
+    made = e.ok(token, "property_create", {"name": "Severity", "type": "select",
+                                           "options": ["Critical:#ef4444", "Minor"]})
+    critical = made["config"]["options"][0]
+    assert (made["type"], critical["name"], critical["color"]) == ("select", "Critical", "#ef4444")
+    issue = e.issue()
+    e.ok(token, "issue_property_set", {"issue_id": issue["id"], "name": "Severity", "value": critical["id"]})
+    # 选项按名字对上原 id：任务上的值不丢；删掉还在用的选项被拒
+    upd = e.ok(token, "property_update", {"property_id": "severity", "name": "Sev",
+                                          "options": ["critical:#000000", "Major"]})
+    assert upd["name"] == "Sev" and upd["config"]["options"][0]["id"] == critical["id"]
+    assert e.call(token, "property_update", {"property_id": "Sev", "options": ["Major"]}).status_code == 409
+    assert e.call(token, "property_update", {"property_id": "Sev"}).status_code == 400
+    assert e.ok(token, "property_archive", {"property_id": "Sev"})["archived_at"]
+    assert e.ok(token, "property_list")["properties"] == []
+    assert e.ok(token, "property_unarchive", {"property_id": "Sev"})["archived_at"] is None
+    # 所有者降为普通成员 → 403，读照常
+    e.h.client.post(f"/team/v1/spaces/{e.space}/members", json={"user_id": e.bob["id"], "role": "member"},
+                    headers=e.alice["headers"])
+    with e.h.ctx.session() as s:
+        s.get(tm.TeamEmployee, e.emp).owner_id = e.bob["id"]
+    for name, args in (("property_create", {"name": "X", "type": "text"}), ("property_archive", {"property_id": "Sev"}),
+                       ("property_update", {"property_id": "Sev", "name": "Y"})):
+        assert e.call(token, name, args).status_code == 403, name
+    assert [p["name"] for p in e.ok(token, "property_list")["properties"]] == ["Sev"]
+
+
+def test_issue_timeline_filters() -> None:
+    """照 multica issue timeline：动态与评论按时间合并，activity_only / action / since / tail 在取回后筛。"""
+    e = Env()
+    issue = e.issue()
+    for status in ("in_progress", "in_review"):
+        e.h.client.patch(f"/team/v1/issues/{issue['id']}", json={"status": status}, headers=e.alice["headers"])
+    comment = e.comment(issue["id"], "note")
+    token, _ = e.token()
+    full = e.ok(token, "issue_timeline", {"issue_id": issue["identifier"]})
+    assert full["truncated"] is None
+    assert [x["type"] for x in full["entries"]][-1] == "comment" and full["entries"][-1]["id"] == comment
+    acts = e.ok(token, "issue_timeline", {"issue_id": issue["id"], "activity_only": True})["entries"]
+    assert acts and all(x["type"] == "activity" for x in acts)
+    moves = e.ok(token, "issue_timeline", {"issue_id": issue["id"], "action": ["status_changed"]})["entries"]
+    assert [x["details"]["to"] for x in moves] == ["in_progress", "in_review"]
+    assert len(e.ok(token, "issue_timeline", {"issue_id": issue["id"], "action": ["status_changed"],
+                                              "tail": 1})["entries"]) == 1
+    assert e.ok(token, "issue_timeline", {"issue_id": issue["id"], "since": full["entries"][-1]["created_at"]})[
+        "entries"] == []
 
 
 def test_attachment_upload_and_download() -> None:

@@ -48,7 +48,7 @@ class Env:
         with self.h.ctx.session() as s:
             s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=(owner or self.alice)["id"],
                                   name=name, engine="claude", access=access, access_members_json=[],
-                                  starters_json=[], custom_env_json={}, custom_args_json=[], mcp_config_json={},
+                                  starters_json=[], custom_env_json={}, mcp_config_json={},
                                   created_at=iso(), updated_at=iso()))
         return ai["id"]
 
@@ -203,6 +203,9 @@ def test_comment_and_unstall_clear_stall_and_wake() -> None:
     e.post(f"/goals/{gid}/comments", {"content": "focus on coverage"}, e.bob)
     assert e.reviews.calls[-1] == (gid, "comment", "member", "focus on coverage")
     assert [u["event"] for u in e.req("GET", f"/goals/{gid}").json()["result"]["updates"]] == [""]
+    e.set_goal(gid, unchanged_reviews=2)  # 没停滞时留言不清复盘计数
+    e.post(f"/goals/{gid}/comments", {"content": "keep going"}, e.bob)
+    assert e.req("GET", f"/goals/{gid}").json()["result"]["unchanged_reviews"] == 2
     e.set_goal(gid, stalled_at=iso(), unchanged_reviews=3)
     assert e.req("GET", f"/goals/{gid}").json()["result"]["stalled"] is True
     e.post(f"/goals/{gid}/comments", {"content": "try a different approach"}, e.bob)

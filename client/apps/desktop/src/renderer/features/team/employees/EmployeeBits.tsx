@@ -1,5 +1,5 @@
-/** 列表与详情共用的小块：工作负载、Access 标签、筛选胶囊、行菜单与详情「⋯」菜单（编辑 / 复制 / 转交 / 归档 / 恢复）。 */
-import { Archive, ArchiveRestore, Check, ChevronDown, Copy, Globe, Lock, MoreHorizontal, Pencil, UserRoundCog, Users } from 'lucide-react';
+/** 列表与详情共用的小块：工作负载、Access 标签、筛选胶囊、行菜单与详情「⋯」菜单（编辑 / 复制 / 转交 / 停止全部运行 / 归档 / 恢复 / 删除）。 */
+import { Archive, ArchiveRestore, Check, ChevronDown, Copy, Globe, Lock, MoreHorizontal, Pencil, Square, Trash2, UserRoundCog, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -17,7 +17,9 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import type { ContextMenuState } from '../components/contextMenu';
 import { teamPath } from '../nav';
+import { formatBytes } from '../skills/skills';
 import { employeeApi, type Access, type TeamEmployee, type Workload } from './types';
 
 const WORKLOAD_DOT: Record<Workload, string> = {
@@ -120,7 +122,7 @@ export function FilterMenu<T extends string>({
   );
 }
 
-/** 复制（任何看得见的人）与归档 / 恢复（所有者、空间 owner/admin）。 */
+/** 复制（任何看得见的人，进预填好的新建表单）与归档 / 恢复 / 删除（所有者、空间 owner/admin）。 */
 export function useEmployeeActions(spaceId: string, onChanged?: () => void) {
   const { t } = useTranslation('teamEmployees');
   const navigate = useNavigate();
@@ -135,11 +137,8 @@ export function useEmployeeActions(spaceId: string, onChanged?: () => void) {
     }
   };
   return {
-    copy: (emp: TeamEmployee) =>
-      run(async () => {
-        const created = await employeeApi.copy(emp.id);
-        navigate(teamPath(spaceId, `employees/${created.id}`));
-      }, t('actions.copied')),
+    /** 照 Multica：不直接建，先进新建表单预填源员工的配置，确认后再创建 */
+    copy: (emp: TeamEmployee) => navigate(`${teamPath(spaceId, 'employees')}?new=1&duplicate=${encodeURIComponent(emp.id)}`),
     archive: async (emp: TeamEmployee) => {
       const yes = confirm
         ? await confirm.confirm({
@@ -152,29 +151,87 @@ export function useEmployeeActions(spaceId: string, onChanged?: () => void) {
       if (yes) await run(() => employeeApi.archive(emp.id), t('actions.archived'));
     },
     restore: (emp: TeamEmployee) => run(() => employeeApi.restore(emp.id), t('actions.restored')),
+    /** 照 Multica「Cancel all runs」：确认框写明停几个进行中、几个排队中。 */
+    stopAll: async (emp: TeamEmployee, running: number, queued: number) => {
+      const parts = [
+        running > 0 && t('actions.stopAllRunning', { count: running }),
+        queued > 0 && t('actions.stopAllQueued', { count: queued }),
+      ].filter(Boolean);
+      const yes = confirm
+        ? await confirm.confirm({
+            title: t('actions.stopAllConfirmTitle', { name: emp.name }),
+            description: [
+              t('actions.stopAllConfirmBody', { summary: parts.join(t('actions.stopAllJoiner')) }),
+              running > 0 && t('actions.stopAllRunningNote'),
+              t('actions.stopAllIrreversible'),
+            ].filter(Boolean).join(''),
+            confirmText: t('actions.stopAll'),
+            cancelText: t('actions.stopAllKeep'),
+            confirmVariant: 'destructive',
+          })
+        : true;
+      if (!yes) return;
+      try {
+        const { cancelled } = await employeeApi.cancelRuns(emp.id);
+        toast.success(cancelled ? t('actions.stoppedAll', { count: cancelled }) : t('actions.nothingToStop'));
+        onChanged?.();
+      } catch (e) {
+        toast.error(decodeTeamError(e).message);
+      }
+    },
+    /** 删除会清掉服务器上它的个人目录；确认框先问节点占了多少，问不到就不写大小。 */
+    remove: async (emp: TeamEmployee) => {
+      const bytes = await employeeApi.diskUsage(emp.id).then((r) => r.bytes, () => null);
+      const yes = confirm
+        ? await confirm.confirm({
+            title: t('actions.deleteConfirmTitle', { name: emp.name }),
+            description: [
+              t('actions.deleteConfirmBody'),
+              bytes != null && t('actions.deleteFrees', { size: formatBytes(bytes) }),
+            ].filter(Boolean).join(' '),
+            confirmText: t('actions.delete'),
+            confirmVariant: 'destructive',
+          })
+        : true;
+      if (!yes) return;
+      try {
+        await employeeApi.remove(emp.id);
+        toast.success(t('actions.deleted'));
+        navigate(teamPath(spaceId, 'employees'));
+        onChanged?.();
+      } catch (e) {
+        const err = decodeTeamError(e);
+        toast.error(t(`actions.deleteErrors.${err.code}`, { defaultValue: err.message }));
+      }
+    },
   };
 }
 
 /**
- * 「⋯」菜单。列表行：复制、归档 / 恢复；详情顶栏另有编辑、转交所有者（给了回调才出现）。
- * 归档放最后、红字。
+ * 「⋯」菜单。列表行：复制、归档 / 恢复，行上右键弹出的也是它（传 `ctx`）；详情顶栏另有编辑、转交所有者（给了回调才出现）。
+ * 「停止全部运行」照 Multica：能管它、没归档、有进行中或排队中的运行（`workload`）时才出现。归档、删除放最后、红字。
  */
 export function EmployeeMenu({
   employee,
   actions,
+  workload,
   onEdit,
   onTransfer,
   triggerClassName,
+  ctx,
 }: {
   employee: TeamEmployee;
   actions: ReturnType<typeof useEmployeeActions>;
+  workload?: { running: number; queued: number };
   onEdit?: () => void;
   onTransfer?: () => void;
   triggerClassName?: string;
+  ctx?: ContextMenuState;
 }) {
   const { t } = useTranslation('teamEmployees');
   const archived = Boolean(employee.archived_at);
   const manage = Boolean(employee.can_manage);
+  const { running = 0, queued = 0 } = workload ?? {};
   const items = [
     manage && !archived && onEdit && (
       <DropdownMenuItem key="edit" className={MENU_ITEM_CLASS} onSelect={onEdit}>
@@ -194,6 +251,12 @@ export function EmployeeMenu({
         {t('actions.transfer')}
       </DropdownMenuItem>
     ),
+    manage && !archived && running + queued > 0 && (
+      <DropdownMenuItem key="stop-all" className={MENU_ITEM_CLASS} onSelect={() => void actions.stopAll(employee, running, queued)}>
+        <Square size={14} />
+        {t('actions.stopAll')}
+      </DropdownMenuItem>
+    ),
     manage && archived && (
       <DropdownMenuItem key="restore" className={MENU_ITEM_CLASS} onSelect={() => void actions.restore(employee)}>
         <ArchiveRestore size={14} />
@@ -201,13 +264,27 @@ export function EmployeeMenu({
       </DropdownMenuItem>
     ),
   ].filter(Boolean);
-  const archiveItem = manage && !archived && (
-    <DropdownMenuItem variant="danger" className={MENU_ITEM_CLASS} onSelect={() => void actions.archive(employee)}>
-      <Archive size={14} />
-      {t('actions.archive')}
-    </DropdownMenuItem>
+  const danger = manage && [
+    !archived && (
+      <DropdownMenuItem key="archive" variant="danger" className={MENU_ITEM_CLASS} onSelect={() => void actions.archive(employee)}>
+        <Archive size={14} />
+        {t('actions.archive')}
+      </DropdownMenuItem>
+    ),
+    <DropdownMenuItem key="delete" variant="danger" className={MENU_ITEM_CLASS} onSelect={() => void actions.remove(employee)}>
+      <Trash2 size={14} />
+      {t('actions.delete')}
+    </DropdownMenuItem>,
+  ];
+  if (items.length === 0 && !danger) return null;
+  const content = (
+    <>
+      {items}
+      {danger && items.length > 0 && <DropdownMenuSeparator />}
+      {danger}
+    </>
   );
-  if (items.length === 0 && !archiveItem) return null;
+  if (ctx) return ctx.menu(content, { className: 'min-w-[160px]' });
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -224,9 +301,7 @@ export function EmployeeMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-[160px]" onClick={(e) => e.stopPropagation()}>
-        {items}
-        {archiveItem && items.length > 0 && <DropdownMenuSeparator />}
-        {archiveItem}
+        {content}
       </DropdownMenuContent>
     </DropdownMenu>
   );

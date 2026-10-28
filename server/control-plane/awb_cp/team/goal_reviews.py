@@ -205,6 +205,10 @@ class GoalReviewService:
 
     def on_reported(self, session: Session, goal: tm.TeamGoal, update: tm.TeamGoalUpdate, **_: Any) -> None:
         goal.last_review_at = iso()
+        # 同一次运行里写了几份汇报，只算一次复盘：之后的那几份不再给「没动」计数加一（动了照样清零）
+        repeat = bool(update.run_id) and bool(session.scalar(select(func.count()).select_from(tm.TeamGoalUpdate).where(
+            tm.TeamGoalUpdate.goal_id == goal.id, tm.TeamGoalUpdate.kind == "report",
+            tm.TeamGoalUpdate.run_id == update.run_id, tm.TeamGoalUpdate.id != update.id)))
         if update.decisions_json:
             self._notify(session, goal, [goal.proposer_id], type="goal_decision", severity="action_required",
                          title=f"Goal \"{goal.title}\" needs your decision",
@@ -218,7 +222,10 @@ class GoalReviewService:
         changed = {c.get("key_result_id") for c in update.kr_changes_json or []}
         stuck: list[tm.TeamGoalKeyResult] = []
         for kr in key_results(session, goal.id):
-            kr.unchanged_reviews = 0 if (kr_met(kr) or kr.id in changed) else int(kr.unchanged_reviews or 0) + 1
+            if kr_met(kr) or kr.id in changed:
+                kr.unchanged_reviews = 0
+            elif not repeat:
+                kr.unchanged_reviews = int(kr.unchanged_reviews or 0) + 1
             if kr.unchanged_reviews:
                 stuck.append(kr)
         goal.unchanged_reviews = max((kr.unchanged_reviews for kr in stuck), default=0)

@@ -1,0 +1,76 @@
+/**
+ * 任务详情属性栏「工作流」一行（照 Multica issue-flow-card）：任务跟随项目的工作流，点开是只读的流程卡，
+ * 每一列交给谁、任务当前在哪一列。要改去项目看板，这里不改。没有项目的任务不显示。
+ *
+ *   <IssueFlowCard spaceId={spaceId} projectId={issue.project_id} currentStatus={issue.status} wrap={(card) => <Row>{card}</Row>} />
+ */
+import { Workflow as WorkflowIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
+
+import { ActorAvatar } from '../issues/pickers';
+import { useHandlerName } from './ColumnHandoff';
+import { stepHandlerActor } from './model';
+import { StatusLabel } from './parts';
+import { useIssueStatuses } from './useIssueStatuses';
+
+export function IssueFlowCard({
+  spaceId,
+  projectId,
+  currentStatus,
+  wrap = (card) => card,
+}: {
+  spaceId: string;
+  projectId: string | null;
+  currentStatus: string;
+  /** 套在外面的属性行（工作流还没取到时整行不出） */
+  wrap?: (card: ReactNode) => ReactNode;
+}) {
+  const { t } = useTranslation('teamWorkflows');
+  const flow = useIssueStatuses(projectId ? spaceId : '', projectId);
+  const { workflow, project, data } = flow;
+  const handlerName = useHandlerName(data, project);
+  if (!workflow || !project) return null;
+  const name = workflow.is_default ? t('defaultName') : workflow.name;
+
+  return <>{wrap(
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="-ml-1 inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-xs hover:bg-[var(--surface-hover)] data-[state=open]:bg-[var(--surface-hover)]"
+        >
+          <WorkflowIcon aria-hidden className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
+          <span className="truncate">{name}</span>
+          <span className="shrink-0 text-[var(--text-tertiary)]">{t('detail.followsProject')}</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="z-[10001] w-72 p-3" aria-label={name}>
+        <p className="mb-2 text-12 text-muted-foreground">{t('detail.cardTitle', { workflow: name, project: project.title })}</p>
+        <ol className="flex flex-col gap-0.5">
+          {workflow.steps.map((step) => {
+            const label = handlerName(step);
+            const actor = stepHandlerActor(step, project);
+            const current = step.status_key === currentStatus;
+            return (
+              <li key={step.status_key} aria-current={current ? 'step' : undefined}
+                className={cn('flex items-center gap-2 rounded-md px-2 py-1.5 text-13', current && 'bg-[var(--surface-hover)] font-medium')}>
+                <span className="min-w-0 flex-1"><StatusLabel statusKey={step.status_key} statusOf={data.statusOf} /></span>
+                {label && (
+                  <span className="flex min-w-0 items-center gap-1 text-12 font-normal text-muted-foreground">
+                    {actor && <ActorAvatar name={data.actorName(actor.type, actor.id)} type={actor.type} id={actor.id} className="h-4 w-4 text-[10px]" />}
+                    <span className="truncate">{label}</span>
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+        <p className="mt-2 text-12 text-muted-foreground">{t('detail.cardHint')}</p>
+      </PopoverContent>
+    </Popover>,
+  )}</>;
+}

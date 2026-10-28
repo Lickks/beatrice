@@ -1,22 +1,27 @@
-// 文件：D-16 文件树（展开、刷新、新建、改名、删除）、D-17 打开文件编辑保存。
+// 文件：D-16 文件树（展开、刷新、新建、改名、删除）、D-17 打开文件编辑保存、D-445 拖本机文件到文件夹行上传。
 // 每一步都经 Server 接口独立核对，不只看界面。
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import {
-  acc, accName, after, app, before, closeMenus, detach, ensureFixtureProject, fileRow as row, go, node, press,
-  projectMenu, test,
+  acc, accName, after, app, before, closeMenus, detach, ensureFixtureProject, fileRow as row, go, node,
+  openNewDraftForProject, press, projectMenu, test, waitFileInRightPanel,
 } from './desktop.mjs';
 
 let page;
 let n;
 let WS;
 const DIR = accName('dir');
+const DROP_DIR = accName('drop');
+const localDirs = [];
 
 before(async () => {
   ({ page } = await app());
   n = await node();
   WS = await ensureFixtureProject(page);
   // 文件树是虚拟列表：先清掉以前留下的 acc- 文件，免得新建的行排到可视区外渲染不出来。
-  await n.shell(WS, 'rm -rf acc-dir-* acc-mention-* acc-probe acc-top.txt');
+  await n.shell(WS, 'rm -rf acc-dir-* acc-drop-* acc-mention-* acc-probe acc-top.txt');
 });
 
 after(async () => {
@@ -24,6 +29,8 @@ after(async () => {
     const list = await n.rpc('fs_list', { workspace: WS, path: DIR });
     for (const e of list.body.result?.entries ?? []) await n.rpc('fs_delete', { workspace: WS, path: `${DIR}/${e.name}` });
     await n.rpc('fs_delete', { workspace: WS, path: DIR });
+    await n.shell(WS, `rm -rf ${DROP_DIR}`);
+    for (const d of localDirs) rmSync(d, { recursive: true, force: true });
   } finally {
     await detach();
   }
@@ -127,4 +134,50 @@ test(acc.case('D-17', '打开文件编辑保存，关掉重开内容已保存'),
   await press(page.getByRole('button', { name: '关闭 edit.txt' }).last());
   await fileRow('edit.txt').click();
   await page.locator('.cm-content').first().getByText(text).waitFor();
+});
+
+test(acc.case('D-445', '拖本机文件到文件夹行上松手：上传进该文件夹，拖入遮罩和落点高亮都消失'), async () => {
+  await n.must('fs_mkdir', { workspace: WS, path: DROP_DIR });
+  const local = mkdtempSync(path.join(tmpdir(), 'acc-drop-'));
+  localDirs.push(local);
+  const name = `${accName('dropped')}.txt`;
+  writeFileSync(path.join(local, name), 'dropped');
+  // 拖入遮罩只在右侧栏的文件浏览器里有，「查看文件」页没有。
+  await openNewDraftForProject(page, WS);
+  await waitFileInRightPanel(page, DROP_DIR);
+  const target = fileRow(DROP_DIR);
+
+  // 系统拖拽 Playwright 造不出来：用文件框塞一个带磁盘路径的 File，再对行派发拖拽事件。
+  await page.evaluate(() => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.id = 'acc-drop-input';
+    input.hidden = true;
+    document.body.append(input);
+  });
+  await page.setInputFiles('#acc-drop-input', path.join(local, name));
+  const fire = (type) => target.evaluate((el, type) => {
+    const input = document.getElementById('acc-drop-input');
+    window.__accDropDt ??= new DataTransfer();
+    if (!window.__accDropDt.files.length) window.__accDropDt.items.add(input.files[0]);
+    el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: window.__accDropDt }));
+  }, type);
+  const overlay = page.getByTestId('file-browser-drop-overlay');
+  try {
+    await fire('dragenter');
+    await fire('dragover');
+    await overlay.waitFor({ timeout: 5000 });
+    await page.waitForFunction((el) => el.className.includes('ring-inset'), await target.elementHandle(), { timeout: 5000 });
+    await fire('drop');
+  } finally {
+    await page.evaluate(() => {
+      document.getElementById('acc-drop-input')?.remove();
+      delete window.__accDropDt;
+    });
+  }
+
+  await eventually(async () => (await serverNames(DROP_DIR)).includes(name), `Server 上 ${DROP_DIR} 里应出现拖入的 ${name}`, 30_000);
+  await overlay.waitFor({ state: 'detached', timeout: 5000 })
+    .catch(() => assert.fail('松手后虚线拖入遮罩应消失'));
+  assert.ok(!(await target.getAttribute('class')).includes('ring-inset'), '松手后文件夹行的落点高亮应消失');
 });

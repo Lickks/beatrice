@@ -31,7 +31,7 @@ export type DaemonOp =
   | 'fs_mkdir'
   /** Rename or move one entry; refuses to overwrite an existing target. */
   | 'fs_rename'
-  /** Delete a file, symlink, or empty directory. Never recursive. */
+  /** Delete a file, a symlink, or a whole directory tree. */
   | 'fs_delete'
   /** Content search, using the remote's ripgrep when present. */
   | 'fs_grep'

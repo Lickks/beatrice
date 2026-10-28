@@ -5,7 +5,8 @@
 - ``GET    /team/v1/issues/{id}/comments``       全部评论（时间正序，含线程字段、表情、附件）
 - ``POST   /team/v1/issues/{id}/comments``       ``{content, type?, parent_id?, attachment_ids?, suppress_employee_ids?,
   steer_run_ids?}`` → 评论视图 + ``trigger_outcomes``
-- ``PATCH  /team/v1/comments/{id}``              ``{content, attachment_ids?, expected_revision?}`` → 评论视图 + ``trigger_outcomes``
+- ``PATCH  /team/v1/comments/{id}``              ``{content, attachment_ids?, expected_revision?, suppress_employee_ids?}`` → 评论视图 +
+  ``trigger_outcomes``；给了 ``suppress_employee_ids`` 就换掉这条评论记着的「这次不叫醒」名单（照 Multica UpdateComment）
 - ``DELETE /team/v1/comments/{id}``              有回复的留墓碑（``deleted_at`` 有值、``content`` 为空），否则真删
 - ``POST   /team/v1/comments/{id}/resolve``      线程根 → 整条讨论已解决；回复 → 设为结论并解决
 - ``DELETE /team/v1/comments/{id}/resolve``      重开该评论所在的讨论
@@ -256,7 +257,7 @@ def create_comment(
 def update_comment(
     session: Session, ctx: TeamContext, comment_id: str, *, actor_type: str, actor_id: str, content: str,
     attachment_ids: list[str] | None = None, expected_revision: int | None = None,
-    outcomes: list[Any] | None = None, run_id: str | None = None,
+    outcomes: list[Any] | None = None, run_id: str | None = None, suppress_employee_ids: list[str] | None = None,
 ) -> tm.TeamComment:
     """编辑：作者本人或 owner/admin；数字员工发的评论别人只能删不能改。改后发 comment.updated 让触发重算。"""
     comment = get_comment(session, comment_id)
@@ -275,6 +276,8 @@ def update_comment(
     if text == prev_content and not linked:
         return comment
     comment.content = text
+    if suppress_employee_ids is not None:
+        comment.suppressed_employee_ids_json = list(suppress_employee_ids)
     comment.revision = int(comment.revision) + 1
     comment.updated_at = iso()
     _touch_issue(issue)
@@ -479,6 +482,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                 session, ctx, comment_id, actor_type=ACTOR_MEMBER, actor_id=user["id"], content=body.get("content"),
                 attachment_ids=_str_list(body.get("attachment_ids")),
                 expected_revision=body.get("expected_revision"), outcomes=outcomes,
+                suppress_employee_ids=(_str_list(body.get("suppress_employee_ids"))
+                                       if "suppress_employee_ids" in body else None),
             )
             return ok({**comment_view(session, comment), "trigger_outcomes": outcomes})
 

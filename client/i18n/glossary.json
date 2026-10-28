@@ -1192,26 +1192,18 @@
       "status": "decided",
       "en": "Skill",
       "translations": {
-        "zh-CN": "技能",
-        "zh-TW": "技能",
+        "zh-CN": "Skill",
+        "zh-TW": "Skill",
         "ja": "スキル",
         "ko": "스킬"
       },
-      "alsoAllowed": {
+      "forbidden": {
         "zh-CN": [
-          {
-            "text": "Skill",
-            "when": "技术语境下指代具体的 skill 文件 / 目录结构时，可保留英文"
-          }
+          "技能"
         ],
         "zh-TW": [
-          {
-            "text": "Skill",
-            "when": "技術語境下指代具體的 skill 檔案 / 目錄結構時，可保留英文"
-          }
-        ]
-      },
-      "forbidden": {
+          "技能"
+        ],
         "ja": [
           "技能"
         ],
@@ -1219,10 +1211,11 @@
           "기술"
         ]
       },
-      "note": "中文用「技能」（现状 32:26 领先），偶尔保留英文 Skill 也允许，故 zh-CN 不设 forbidden——硬性禁用会逼出别扭的中文。ja / ko 则禁用 技能 / 기술：那是与 スキル / 스킬 并存的同义漂移，且只出现在 skillhub 内部（3 / 3 处）。ko 的 기술 是多义词（技术 / 记述 / 技能），两处非 Skill 义已按 key 豁免。SkillHub 作为产品名单独登记在 skillhub 条目。(2026-07 补充:alsoAllowed 允许保留英文,那就必须是规范形态 Skill——caseStandardFor 会把这类条目一并纳入大小写检查,skillhub 里原有 10 处小写 skill 已统一。)",
+      "note": "中文保留英文 Skill，与 Multica 中文界面和文档一致（Skill 详情、Skill 标签、Skills 列表标题），中英之间加空格，列表 / 导航标题用复数 Skills；禁用「技能」。ja / ko 禁用 技能 / 기술：那是与 スキル / 스킬 并存的同义漂移，且只出现在 skillhub 内部。ko 的 기술 是多义词（技术 / 记述 / 技能），两处非 Skill 义已按 key 豁免。SkillHub 作为产品名单独登记在 skillhub 条目。",
       "exempt": [
         "desktop:localDbFatal.details",
-        "desktop:issueTracker.create.descriptionPlaceholder"
+        "desktop:issueTracker.create.descriptionPlaceholder",
+        "desktop:skillhub.installPicker.remotePersonalPath"
       ]
     },
     {
@@ -1243,7 +1236,7 @@
           "스킬 허브"
         ]
       },
-      "note": "产品名，五语一律保留英文原样（暂定保留，未来若做中文名再改）。注意与 skill 条目区分：侧边栏 tab 现在叫「技能」但实际指 SkillHub，创建面板的「技能」指 Skills——这是既有 bug，两者不是一个东西不该同名，清理存量时需一并处理。"
+      "note": "产品名，五语一律保留英文原样（暂定保留，未来若做中文名再改）。注意与 skill 条目区分：SkillHub 是产品名，skill 是单个 Skill，两者不是一个东西不该同名。"
     },
     {
       "id": "subagent",

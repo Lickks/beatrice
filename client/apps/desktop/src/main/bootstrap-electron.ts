@@ -1531,10 +1531,10 @@ if (!app.isPackaged) {
   app.commandLine.appendSwitch('remote-allow-origins', '*');
 }
 
-// 验收流水线附着 dev 跑用例时，dev 窗口常被用户正在用的别的窗口盖住：Windows 把被遮挡的窗口
-// 当成隐藏，Chromium 随之暂停出帧、压低定时器，用例会偶发卡住。流水线重启 dev 时带
+// 桌面用例附着 dev 跑时，dev 窗口常被用户正在用的别的窗口盖住：Windows 把被遮挡的窗口
+// 当成隐藏，Chromium 随之暂停出帧、压低定时器，用例会偶发卡住。按 AGENTS.md 的标准命令重启 dev 时带
 // AWB_ACC_NO_BACKGROUND_THROTTLE=1 关掉这几项降速（启动开关，不在运行中切 backgroundThrottling，
-// 不走下方 surface recovery 说的那条白屏路径）；手动起的 dev 和打包版都不受影响。
+// 不走下方 surface recovery 说的那条白屏路径）；打包版不受影响。
 if (!app.isPackaged && process.env.AWB_ACC_NO_BACKGROUND_THROTTLE === '1') {
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -4575,7 +4575,7 @@ const registerIpcHandlers = () => {
   );
 
   // ── Profile 编辑 IPC(设置 → 用户卡片编辑;业务体在 profileEdit.ts,
-  //    资料直写 auth-server,头像经 oss-server 预签名直传) ──
+  //    云账号资料直写 auth-server,头像经 oss-server 预签名直传;AWB 账号见下方 isAwbIdentity) ──
 
   const profileEditLog = createLogger('profileEdit');
   const publicUploadLog = createLogger('serverApiClient:public-upload');
@@ -4609,8 +4609,11 @@ const registerIpcHandlers = () => {
     logWarn: (message, err) => profileEditLog.warn(message, err),
   };
 
+  // Beatrice Server 账号（产品模式的 awb: 身份）：资料存 Server（awb/profile.ts），头像缩小后以 data URL 存，
+  // Server 连不上时先存本机（返回 synced: false，界面提示）。
+  const isAwbIdentity = (): boolean => Boolean(authManager.getCurrentUserId()?.startsWith('awb:'));
   const requireCloudProfile = (): void => {
-    if (!getAppCapabilities().canUseBeatriceAccountServices) {
+    if (!isAwbIdentity() && !getAppCapabilities().canUseBeatriceAccountServices) {
       throwIpcError('PERMISSION_DENIED', 'Profile editing requires a Beatrice account.');
     }
   };
@@ -4627,7 +4630,27 @@ const registerIpcHandlers = () => {
 
   ipcMain.handle('profile:update', async (_event, params: unknown) => {
     requireCloudProfile();
-    return profileEdit.updateProfile(profileEditDeps, params);
+    if (!isAwbIdentity()) return profileEdit.updateProfile(profileEditDeps, params);
+    const { avatarDataUrl, saveAwbProfile } = await import('./awb/profile.js');
+    let synced = true;
+    await profileEdit.updateProfile(
+      {
+        ...profileEditDeps,
+        uploadAvatar: async ({ buffer, mimeType }) => ({ ok: true, publicUrl: avatarDataUrl(buffer, mimeType) }),
+        patchProfile: async ({ displayName, avatarUrl }) => {
+          try {
+            ({ synced } = await saveAwbProfile({ displayName, avatar: avatarUrl }));
+            authManager.refreshAwbOperatorProfile();
+            return { ok: true };
+          } catch (error) {
+            const e = error as { status?: number; code?: string };
+            return { ok: false, status: e.status ?? 0, ...(e.code ? { code: e.code } : {}) };
+          }
+        },
+      },
+      params,
+    );
+    return { ok: true, synced };
   });
 
   // Google OAuth 集成已于 2026-07-13 随 lizi_google 退役——Google 能力整体

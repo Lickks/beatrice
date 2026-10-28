@@ -27,6 +27,7 @@ vi.mock('../catalog', async (orig) => {
         { id: 'sq2', name: 'Locked', leader_id: 'e2' },
       ],
       projects: [],
+      frequency: new Map([['employee:e2', 3], ['squad:sq2', 1]]),
       loaded: true,
       refresh: () => {},
       status: () => undefined,
@@ -86,5 +87,15 @@ describe('AssigneePicker', () => {
     expect(screen.getByRole('option', { name: /Core/ })).toHaveProperty('disabled', false);
     fireEvent.click(screen.getByRole('option', { name: /Eve/ }));
     expect(onChange).toHaveBeenCalledWith('employee', 'e1');
+  });
+
+  it('puts the actors I assign to most often first within each group', () => {
+    render(<AssigneePicker type={null} id={null} onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'field.assignee' }));
+    const names = screen.getAllByRole('option').map((o) => o.textContent);
+    expect(names.findIndex((n) => n?.includes('Private Bot'))).toBeLessThan(names.findIndex((n) => n?.includes('Eve')));
+    expect(names.findIndex((n) => n?.includes('Locked'))).toBeLessThan(names.findIndex((n) => n?.includes('Core')));
+    // 组的顺序不变：成员在数字员工前面
+    expect(names.findIndex((n) => n?.includes('Alice'))).toBeLessThan(names.findIndex((n) => n?.includes('Private Bot')));
   });
 });

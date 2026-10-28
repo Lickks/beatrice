@@ -40,20 +40,23 @@ async def chunks(content: bytes):
 
 
 @pytest.fixture
-def service(tmp_path: Path) -> NodeUpgradeService:
+def service(tmp_path: Path, object_store) -> NodeUpgradeService:
     pub = tmp_path / "release.pub"
     pub.write_bytes(KEY.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
-    return NodeUpgradeService(MemoryStore(), tmp_path / "data", pub)
+    return NodeUpgradeService(MemoryStore(), object_store, pub)
 
 
 def upload(service: NodeUpgradeService, version: str, signature: str | None = None, content: bytes = IMAGE) -> dict:
     return asyncio.run(service.upload(version, signature or sign(version, content), chunks(content)))
 
 
-def test_signed_image_is_stored_and_listed(service):
+def test_signed_image_is_stored_and_listed(service, object_store):
     image = upload(service, "1.5.0")
     assert image["sha256"] == hashlib.sha256(IMAGE).hexdigest()
-    assert service.image_path("1.5.0").read_bytes() == IMAGE
+    key = service.image_object("1.5.0")
+    assert key == image["object"] and key.startswith("node-images/beatrice-execution-node-1.5.0-")
+    assert object_store.get_bytes(key) == IMAGE
+    assert service.image_object("9.9.9") is None
     assert [item["version"] for item in service.overview()["images"]] == ["1.5.0"]
 
 
@@ -63,12 +66,12 @@ def test_signed_image_is_stored_and_listed(service):
     sign("1.5.0", key=Ed25519PrivateKey.generate()),  # 别的私钥
     "not base64!",
 ])
-def test_unsigned_or_mis_signed_image_is_rejected_and_not_kept(service, signature):
+def test_unsigned_or_mis_signed_image_is_rejected_and_not_kept(service, object_store, signature):
     with pytest.raises(NodeUpgradeError) as error:
         upload(service, "1.5.0", signature)
     assert error.value.code == "signature_invalid"
     assert service.overview()["images"] == []
-    assert list(service.root.glob("*.tar*")) == []
+    assert list(object_store.list_keys("node-images/")) == []
 
 
 def test_version_is_immutable_and_must_be_docker_tag_safe(service):
@@ -94,6 +97,55 @@ def test_job_lifecycle_claim_log_finish(service):
     claimed = service.claim()
     assert claimed["id"] == job["id"] and claimed["status"] == "running"
     assert claimed["signature"] == sign("1.5.0") and claimed["sha256"] == hashlib.sha256(IMAGE).hexdigest()
+
+
+def test_delete_image_removes_object(service, object_store):
+    upload(service, "1.5.0")
+    key = service.image_object("1.5.0")
+    assert object_store.exists(key)
+    service.delete_image("1.5.0")
+    assert not object_store.exists(key)
+    assert service.overview()["images"] == []
+
+
+def test_empty_and_oversized_image_leave_no_object(service, object_store, monkeypatch):
+    with pytest.raises(NodeUpgradeError) as error:
+        upload(service, "1.5.0", content=b"")
+    assert error.value.code == "invalid_file"
+    monkeypatch.setattr("awb_cp.node_upgrade.MAX_IMAGE_BYTES", 8)
+    with pytest.raises(NodeUpgradeError) as error:
+        upload(service, "1.5.0", content=b"x" * 9)
+    assert error.value.code == "file_too_large"
+    assert list(object_store.list_keys("node-images/")) == []
+
+
+def test_log_appends_and_reads_by_offset(service, object_store):
+    upload(service, "1.5.0")
+    job = service.start("1.5.0", ["node-01"])
+    key = service.job_log_key(job["id"])
+    assert object_store.get_bytes(key) == b""
+    service.claim()
+    service.append_log(job["id"], "第一段\n")
+    service.append_log(job["id"], "second\n")
+    first = service.log(job["id"])
+    assert first["text"] == "第一段\nsecond\n"
+    assert first["offset"] == len("第一段\nsecond\n".encode())
+    service.append_log(job["id"], "third\n")
+    assert service.log(job["id"], first["offset"])["text"] == "third\n"
+    object_store.delete(key)
+    assert service.log(job["id"])["text"] == ""
+
+
+def test_old_jobs_drop_their_logs(service, object_store):
+    from awb_cp.node_upgrade import KEEP_JOBS
+
+    upload(service, "1.5.0")
+    first = service.start("1.5.0", ["node-01"])
+    for _ in range(KEEP_JOBS):
+        service.claim()
+        service.finish(service.overview()["jobs"][0]["id"], "succeeded", {}, None)
+        service.start("1.5.0", ["node-01"])
+    assert not object_store.exists(service.job_log_key(first["id"]))
 
 
 def test_finished_job_keeps_log_and_results(service):

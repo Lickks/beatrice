@@ -1,11 +1,14 @@
 /**
  * 任务时间线：动态（一句话）与评论线程按时间排列。
- * 线程：回复、解决 / 重开、把回复设为结论（一条讨论一个结论）、表情、编辑删除、墓碑「评论已删除」、附件卡片。
+ * 线程：回复、解决 / 重开、把回复设为结论（一条讨论一个结论）、表情、编辑删除、墓碑「评论已删除」、附件卡片（上传者或 owner / admin 可删）。
+ * 编辑用和发评论同一个评论框（CommentComposer editing）：@ 候选、只算新加 @ 的触发预览、能再加附件。
  * 已解决的线程折叠成「首条 + 结论」，可展开。快捷操作发出的评论折叠成一行卡片。
  * 工作流交接和同一次写入里的改状态 / 改负责人合成一句「状态改为 X，交给 Y」。
  * 内容相同的「运行报错」（同一个失败重试几次各留一条）只留最新那条、标「×N」，报错原文默认收在「查看日志」里。
  * 评论文字可选中批注（comments/useCommentAnnotations），批注进这条讨论的回复草稿。
+ * 评论菜单有「从这条评论创建子任务」；从通知 / 来源快照定位到某条评论时展开它所在的折叠、高亮它（commentFocus）。
  * 时间线一次全取（照 Multica 不分页）。
+ * 任务内查找（IssueFind）开着时，收起的长评论、已解决讨论里的回复、折起来的动态、运行报错原文里有查找词的跟着展开。
  */
 import {
   AlarmClock,
@@ -21,7 +24,7 @@ import {
   Star,
   Tag,
 } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -31,25 +34,28 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tip } from '@/components/ui/tooltip';
 import { formatRelative } from '@/hooks/useRelativeTime';
+import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
 import { draftKeys, useCommentDraft } from '../../comments/drafts';
+import { useContextMenu } from '../../components/contextMenu';
 import { useCommentAnnotations } from '../../comments/useCommentAnnotations';
 import { QuickActionCommentCard } from '../../quick-actions/QuickActionCommentCard';
 import { describeTrigger, type Wakeup } from '../../wakeups/model';
-import { AttachmentCards } from '../attachments';
+import { AttachmentCards, useAttachmentRemoval } from '../attachments';
 import { useIssueCatalog } from '../catalog';
 import { PriorityIcon, StatusIcon } from '../icons';
 import { displayMentions, TeamMarkdown } from '../mentions';
 import { ActorAvatar, useStatusLabel } from '../pickers';
-import type { ActivityEntry, TeamComment, TeamIssue, TeamReaction, TeamRun, TeamSupplement, TimelineEntry } from '../types';
+import type { ActivityEntry, TeamComment, TeamIssue, TeamRun, TeamSupplement, TimelineEntry } from '../types';
 import { CommentComposer } from './CommentComposer';
-
-export const QUICK_EMOJI = ['👍', '❤️', '🎉', '😄', '👀', '🚀'];
+import { useCommentFocus } from './commentFocus';
+import { useFindHit } from './IssueFind';
+import { InlineRunBlock, inlineRunsOf } from './InlineRunBlock';
+import { EmojiPicker, Reactions } from './Reactions';
 
 type CommentEntry = Extract<TimelineEntry, { type: 'comment' }>;
 
@@ -397,10 +403,12 @@ function ActivityBlock({
   trailing: boolean;
 }) {
   const { t } = useTranslation('teamIssues');
+  const sentence = useActivitySentence();
   const [showOlder, setShowOlder] = useState(false);
+  const found = useFindHit(() => rows.map((r) => sentence(r.entry)));
   const toggleClass = 'flex items-center gap-1.5 py-1 text-13 text-[var(--text-secondary)] hover:text-[var(--text-primary)]';
   if (rows.length === 1) return <ActivityLine row={rows[0]} />;
-  if (!expanded) {
+  if (!expanded && !found) {
     return (
       <button type="button" aria-expanded={false} className={toggleClass} onClick={onToggle} data-activity-block>
         <ChevronRight className="h-3.5 w-3.5 shrink-0" />
@@ -408,7 +416,7 @@ function ActivityBlock({
       </button>
     );
   }
-  const hidden = trailing && !showOlder ? Math.max(0, rows.length - LAST_BLOCK_VISIBLE) : 0;
+  const hidden = trailing && !showOlder && !found ? Math.max(0, rows.length - LAST_BLOCK_VISIBLE) : 0;
   return (
     <div data-activity-block>
       {hidden > 0 ? (
@@ -432,68 +440,6 @@ function ActivityBlock({
 // ---------------------------------------------------------------------------
 // 评论
 // ---------------------------------------------------------------------------
-
-function Reactions({
-  reactions,
-  meId,
-  onToggle,
-}: {
-  reactions: TeamReaction[];
-  meId?: string;
-  onToggle: (emoji: string, mine: boolean) => void;
-}) {
-  const catalog = useIssueCatalog();
-  const groups = new Map<string, TeamReaction[]>();
-  for (const r of reactions) groups.set(r.emoji, [...(groups.get(r.emoji) ?? []), r]);
-  if (!groups.size) return null;
-  return (
-    <div className="mt-1 flex flex-wrap gap-1">
-      {[...groups].map(([emoji, list]) => {
-        const mine = list.some((r) => r.actor_type === 'member' && r.actor_id === meId);
-        return (
-          <button
-            key={emoji}
-            type="button"
-            aria-pressed={mine}
-            title={list.map((r) => catalog.actorName(r.actor_type, r.actor_id)).join(', ')}
-            className={cn(
-              'flex h-6 items-center gap-1 rounded-full border px-2 text-xs',
-              mine ? 'border-[var(--accent-cta-bg)] bg-[var(--surface-chip)]' : 'border-[var(--border-default)]',
-            )}
-            onClick={() => onToggle(emoji, mine)}
-          >
-            <span>{emoji}</span>
-            <span>{list.length}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-export function EmojiPicker({ onPick, trigger }: { onPick: (emoji: string) => void; trigger: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent className="z-[10001] flex w-auto gap-1 p-1">
-        {QUICK_EMOJI.map((e) => (
-          <button
-            key={e}
-            type="button"
-            className="h-7 w-7 rounded-md text-base hover:bg-[var(--surface-hover)]"
-            onClick={() => {
-              onPick(e);
-              setOpen(false);
-            }}
-          >
-            {e}
-          </button>
-        ))}
-      </PopoverContent>
-    </Popover>
-  );
-}
 
 /** 超过这么长的评论默认折叠成一行预览（作者名左边的箭头展开） */
 const LONG_COMMENT_CHARS = 1500;
@@ -519,6 +465,8 @@ const SUPPLEMENT_TONE: Record<TeamSupplement['status'], string> = {
 function CommentCard({
   comment,
   root,
+  issue,
+  runs,
   supplement,
   working,
   repeat,
@@ -527,6 +475,8 @@ function CommentCard({
 }: {
   comment: TeamComment;
   root: TeamComment;
+  issue: TeamIssue;
+  runs: TeamRun[];
   supplement?: TeamSupplement;
   /** 同样的运行报错一共几次（合并后只显示这一条） */
   repeat?: number;
@@ -540,13 +490,23 @@ function CommentCard({
   const dialog = useOptionalConfirmDialog();
   const timeLabel = useTimeLabel();
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(comment.content);
   const [error, setError] = useState<string | null>(null);
   // 时间线里 `type` 是条目种类（comment），评论自己的类型在 comment_type
   const kind = (comment as Partial<CommentEntry>).comment_type ?? comment.type;
   const long = kind !== 'system' && isLongComment(comment.content);
-  const [open, setOpen] = useState(!long);
-  const [showLog, setShowLog] = useState(false);
+  const [expanded, setOpen] = useState(!long);
+  const [logShown, setShowLog] = useState(false);
+  // 查找词在收起的正文 / 报错原文里时跟着展开
+  const found = useFindHit(() => [displayMentions(comment.content)]);
+  const open = expanded || found;
+  const showLog = logShown || found;
+  const ctx = useContextMenu();
+  const focus = useCommentFocus();
+  useEffect(() => {
+    if (focus.target === comment.id) setOpen(true);
+  }, [focus.target, comment.id]);
+  const highlight = focus.highlighted === comment.id && 'rounded-md bg-[color-mix(in_srgb,var(--accent-cta-bg)_10%,transparent)]';
+  const subIssue = focus.onCreateSubIssue && kind === 'comment' ? focus.onCreateSubIssue : undefined;
   const me = catalog.me;
   const isMine = comment.author_type === 'member' && comment.author_id === me?.user_id;
   const isAdmin = me?.role === 'owner' || me?.role === 'admin';
@@ -567,6 +527,7 @@ function CommentCard({
       setError(decodeTeamError(e).message);
     }
   };
+  const removal = useAttachmentRemoval(onChanged, setError);
   const react = (emoji: string, mine: boolean) =>
     act(() =>
       mine
@@ -574,15 +535,70 @@ function CommentCard({
         : teamApi.post(`/team/v1/comments/${comment.id}/reactions`, { emoji }),
     );
 
+  const menuItems = (
+    <>
+      {isRoot ? (
+        root.resolved_at ? (
+          <DropdownMenuItem onSelect={() => void act(() => teamApi.del(`/team/v1/comments/${root.id}/resolve`))}>
+            {t('comment.reopen')}
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem onSelect={() => void act(() => teamApi.post(`/team/v1/comments/${root.id}/resolve`))}>
+            {t('comment.resolve')}
+          </DropdownMenuItem>
+        )
+      ) : (
+        !isConclusion && (
+          <DropdownMenuItem onSelect={() => void act(() => teamApi.post(`/team/v1/comments/${comment.id}/resolve`))}>
+            {t('comment.markConclusion')}
+          </DropdownMenuItem>
+        )
+      )}
+      {canEdit && (
+        <DropdownMenuItem onSelect={() => setEditing(true)}>{t('action.edit')}</DropdownMenuItem>
+      )}
+      {/* 照 Multica 每条评论都能复制原文（Markdown）；复制链接没有：桌面端没有网页地址（ADR-0024 第 17 条） */}
+      <DropdownMenuItem
+        onSelect={() => void navigator.clipboard.writeText(comment.content).then(() => toast.success(t('comment.copied')))}
+      >
+        {t('comment.copy')}
+      </DropdownMenuItem>
+      {subIssue && <DropdownMenuItem onSelect={() => subIssue(comment.id)}>{t('sourceContext.createAction')}</DropdownMenuItem>}
+      {canDelete && (
+        <DropdownMenuItem
+          onSelect={async () => {
+            const ok = dialog
+              ? await dialog.confirm({
+                  title: t('comment.deleteTitle'),
+                  description: t('comment.deleteDescription'),
+                  confirmText: t('action.delete'),
+                  confirmVariant: 'destructive',
+                })
+              : true;
+            if (ok) void act(() => teamApi.del(`/team/v1/comments/${comment.id}`));
+          }}
+        >
+          {t('action.delete')}
+        </DropdownMenuItem>
+      )}
+    </>
+  );
+
   if (comment.deleted_at) {
     return (
-      <div className="py-1.5 text-sm italic text-[var(--text-tertiary)]" data-comment-id={comment.id} data-deleted>
+      <div className={cn('py-1.5 text-sm italic text-[var(--text-tertiary)] transition-colors', highlight)} data-comment-id={comment.id} data-deleted>
         {t('comment.deleted')}
       </div>
     );
   }
   return (
-    <div className="group py-2" data-comment-id={comment.id}>
+    <div
+      className={cn('group py-2 transition-colors', highlight)}
+      data-comment-id={comment.id}
+      data-highlighted={highlight ? true : undefined}
+      onContextMenu={ctx.onContextMenu}
+    >
+      {ctx.menu(menuItems, { className: 'z-[10001]' })}
       {/* 头部照 Multica：头像 + 作者 + 时间，右边「…」常驻，回复 / 表情悬停出现 */}
       <div className="flex min-w-0 items-center gap-2 text-xs">
         {long && (
@@ -592,12 +608,12 @@ function CommentCard({
             aria-label={open ? t('comment.collapseComment') : t('comment.expandComment')}
             title={open ? t('comment.collapseComment') : t('comment.expandComment')}
             className="-ml-1 rounded p-0.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-            onClick={() => setOpen((v) => !v)}
+            onClick={() => setOpen(!open)}
           >
             <ChevronRight className={cn('h-4 w-4 transition-transform', open && 'rotate-90')} />
           </button>
         )}
-        <ActorAvatar type={comment.author_type} id={comment.author_id} name={name} working={working} className="h-6 w-6 text-xs" />
+        <ActorAvatar type={comment.author_type} id={comment.author_id} name={name} working={working} hoverCard className="h-6 w-6 text-xs" />
         <span className="min-w-0 truncate text-sm font-medium text-[var(--text-primary)]">{name}</span>
         {kind === 'progress_update' && (
           <span className="shrink-0 rounded bg-[var(--surface-chip)] px-1 text-[var(--text-secondary)]">{t('comment.progress')}</span>
@@ -648,81 +664,25 @@ function CommentCard({
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="z-[10001]">
-              {isRoot ? (
-                root.resolved_at ? (
-                  <DropdownMenuItem onSelect={() => void act(() => teamApi.del(`/team/v1/comments/${root.id}/resolve`))}>
-                    {t('comment.reopen')}
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem onSelect={() => void act(() => teamApi.post(`/team/v1/comments/${root.id}/resolve`))}>
-                    {t('comment.resolve')}
-                  </DropdownMenuItem>
-                )
-              ) : (
-                !isConclusion && (
-                  <DropdownMenuItem onSelect={() => void act(() => teamApi.post(`/team/v1/comments/${comment.id}/resolve`))}>
-                    {t('comment.markConclusion')}
-                  </DropdownMenuItem>
-                )
-              )}
-              {canEdit && (
-                <DropdownMenuItem
-                  onSelect={() => {
-                    setDraft(comment.content);
-                    setEditing(true);
-                  }}
-                >
-                  {t('action.edit')}
-                </DropdownMenuItem>
-              )}
-              {canDelete && (
-                <DropdownMenuItem
-                  onSelect={async () => {
-                    const ok = dialog
-                      ? await dialog.confirm({
-                          title: t('comment.deleteTitle'),
-                          description: t('comment.deleteDescription'),
-                          confirmText: t('action.delete'),
-                          confirmVariant: 'destructive',
-                        })
-                      : true;
-                    if (ok) void act(() => teamApi.del(`/team/v1/comments/${comment.id}`));
-                  }}
-                >
-                  {t('action.delete')}
-                </DropdownMenuItem>
-              )}
+              {menuItems}
             </DropdownMenuContent>
           </DropdownMenu>
         </span>
       </div>
       <div className="pl-8">
         {editing ? (
-          <div className="mt-1 flex flex-col gap-1">
-            <textarea
-              aria-label={t('action.edit')}
-              className="min-h-[80px] w-full rounded-md border border-[var(--border-default)] bg-transparent p-2 text-sm outline-none"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+          <div className="mt-1">
+            <CommentComposer
+              issue={issue}
+              runs={runs}
+              editing={comment}
+              autoFocus
+              onSent={() => {
+                setEditing(false);
+                onChanged();
+              }}
+              onCancel={() => setEditing(false)}
             />
-            <div className="flex justify-end gap-1">
-              <button type="button" className="h-7 rounded-md px-2 text-xs hover:bg-[var(--surface-hover)]" onClick={() => setEditing(false)}>
-                {t('action.cancel')}
-              </button>
-              <button
-                type="button"
-                className="h-7 rounded-md bg-[var(--accent-cta-bg)] px-2 text-xs text-[var(--accent-pure-cta-fg)]"
-                disabled={!draft.trim()}
-                onClick={() =>
-                  void act(async () => {
-                    await teamApi.patch(`/team/v1/comments/${comment.id}`, { content: draft, expected_revision: comment.revision });
-                    setEditing(false);
-                  })
-                }
-              >
-                {t('action.save')}
-              </button>
-            </div>
           </div>
         ) : (
           <>
@@ -734,7 +694,7 @@ function CommentCard({
                     type="button"
                     aria-expanded={showLog}
                     className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                    onClick={() => setShowLog((v) => !v)}
+                    onClick={() => setShowLog(!showLog)}
                   >
                     <ChevronRight className={cn('h-3 w-3 transition-transform', showLog && 'rotate-90')} />
                     {showLog ? t('comment.hideLog') : t('comment.showLog')}
@@ -778,7 +738,7 @@ function CommentCard({
             )}
           </>
         )}
-        <AttachmentCards attachments={comment.attachments} />
+        <AttachmentCards attachments={comment.attachments} {...removal} />
         <Reactions reactions={comment.reactions} meId={me?.user_id} onToggle={(e, mine) => void react(e, mine)} />
         {supplement && (
           <div className={cn('mt-1 text-xs', SUPPLEMENT_TONE[supplement.status])} data-supplement={supplement.status}>
@@ -800,12 +760,15 @@ function Thread({
   working,
   supplements,
   repeat,
+  liveRuns,
   onChanged,
 }: {
   root: TeamComment;
   replies: TeamComment[];
   issue: TeamIssue;
   runs: TeamRun[];
+  /** 由这一串里某条评论叫起来、该在回复框上方画运行块的运行 */
+  liveRuns: TeamRun[];
   /** 正在这个任务上运行的数字员工 id */
   working: Set<string>;
   supplements: Record<string, TeamSupplement>;
@@ -818,8 +781,13 @@ function Thread({
   const draftKey = draftKeys.reply(issue.space_id, issue.id, root.id);
   const draft = useCommentDraft(draftKey);
   const [expanded, setExpanded] = useState(false);
+  const { target } = useCommentFocus();
+  // 要定位的回复收在已解决的讨论里：展开
+  useEffect(() => {
+    if (root.resolved_at && target && replies.some((r) => r.id === target)) setExpanded(true);
+  }, [root.resolved_at, target, replies]);
   // 刷新后有草稿就把回复框直接打开
-  const [replying, setReplying] = useState(() => Boolean(draft.content.trim() || draft.annotations.length));
+  const [replying, setReplying] = useState(() => Boolean(draft.content.trim() || draft.annotations.length || draft.attachments.length));
   const sources = useMemo(
     () =>
       [root, ...replies]
@@ -831,7 +799,9 @@ function Thread({
   const canReplyTo = (id: string) => sources.some((s) => s.id === id);
   const resolved = Boolean(root.resolved_at);
   const conclusion = replies.find((r) => r.id === root.conclusion_comment_id);
-  const shown = resolved && !expanded ? (conclusion ? [conclusion] : []) : replies;
+  // 查找词在收起的回复里时整条讨论展开
+  const found = useFindHit(() => replies.filter((r) => !r.deleted_at).map((r) => displayMentions(r.content)));
+  const shown = resolved && !expanded && !found ? (conclusion ? [conclusion] : []) : replies;
   const hidden = replies.length - shown.length;
   const card = (c: TeamComment) =>
     c.quick_action_id && !c.deleted_at ? (
@@ -843,6 +813,8 @@ function Thread({
         key={c.id}
         comment={c}
         root={root}
+        issue={issue}
+        runs={runs}
         supplement={supplements[c.id]}
         working={c.author_type === 'employee' && working.has(c.author_id)}
         repeat={c.id === root.id ? repeat : undefined}
@@ -889,6 +861,9 @@ function Thread({
           {t('comment.collapse')}
         </button>
       )}
+      {liveRuns.map((r) => (
+        <InlineRunBlock key={r.id} run={r} onChanged={onChanged} />
+      ))}
       {replying ? (
         <div className="ml-8 pb-2">
           <CommentComposer
@@ -959,12 +934,32 @@ export function Timeline({
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const replies = new Map<string, TeamComment[]>();
   for (const c of entries) {
-    if (c.type === 'comment' && c.id !== c.thread_root_id) replies.set(c.thread_root_id, [...(replies.get(c.thread_root_id) ?? []), c]);
+    // 删掉的回复不画（照 Multica：只有讨论首条留「已删除」占位），它的子回复平铺在原处
+    if (c.type === 'comment' && c.id !== c.thread_root_id && !c.deleted_at) replies.set(c.thread_root_id, [...(replies.get(c.thread_root_id) ?? []), c]);
   }
   const merged = useMemo(() => mergeRepeatedRunErrors(entries), [entries]);
   const blocks = useMemo(() => timelineBlocks(merged.entries), [merged]);
   const lastActivities = blocks.findLast((b) => b.kind === 'activities')?.id;
   const working = useMemo(() => new Set(runs.filter((r) => r.status === 'running').map((r) => r.employee_id)), [runs]);
+  // 运行块按触发它的评论落到那一串；没有触发评论（指派、唤醒、定时）或那条评论不在时间线里的，放在时间线末尾
+  const { byThread, loose } = useMemo(() => {
+    const roots = new Set(blocks.flatMap((b) => (b.kind === 'thread' ? [b.root.id] : [])));
+    const rootOf = new Map<string, string>();
+    const sourceRunIds = new Set<string>();
+    for (const e of entries) {
+      if (e.type !== 'comment') continue;
+      rootOf.set(e.id, e.thread_root_id);
+      if (e.source_run_id) sourceRunIds.add(e.source_run_id);
+    }
+    const byThread = new Map<string, TeamRun[]>();
+    const loose: TeamRun[] = [];
+    for (const r of inlineRunsOf(runs, sourceRunIds)) {
+      const root = r.trigger_comment_id ? rootOf.get(r.trigger_comment_id) : undefined;
+      if (root && roots.has(root)) byThread.set(root, [...(byThread.get(root) ?? []), r]);
+      else loose.push(r);
+    }
+    return { byThread, loose };
+  }, [entries, runs, blocks]);
   return (
     <div role="feed">
       {blocks.map((b) => {
@@ -990,10 +985,18 @@ export function Timeline({
             working={working}
             supplements={supplements}
             repeat={merged.repeats.get(b.root.id)}
+            liveRuns={byThread.get(b.root.id) ?? []}
             onChanged={onChanged}
           />
         );
       })}
+      {loose.length > 0 && (
+        <div className="my-3" data-inline-runs-loose>
+          {loose.map((r) => (
+            <InlineRunBlock key={r.id} run={r} onChanged={onChanged} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

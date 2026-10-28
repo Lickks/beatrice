@@ -2,7 +2,7 @@
 // D-421 保存时别人刚改过 → 提示「已是第 N 版」、重新载入；D-422 执行记录里写着运行用的 Skill 版本（周档，真跑运行）。
 // 团队空间、数字员工、skill、任务经控制面对外接口准备，收尾经接口删团队空间（skill 随空间删）和数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER, WEEKLY } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
 
 let page;
 let me;
@@ -34,7 +34,7 @@ async function createSpace() {
 
 async function createEmployee(space) {
   const emp = await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-    body: { name: accName('emp'), engine: 'claude', access: 'space', instructions: '只回复 OK，不做别的。' },
+    body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space', instructions: '只回复 OK，不做别的。' },
   });
   cleanups.unshift(async () => {
     await admin('admin_operator_node_data_cleanup', { name: emp.username, scopes: ['runtime', 'sessions', 'workspaces', 'isolation'] });
@@ -112,7 +112,7 @@ test(acc.case('D-421', '保存时别人刚改过：提示「已是第 N 版」�
   await api('PUT', `/team/v1/skills/${skill.id}`, { body: { content: '# acc 别人的修改' } });
   await press(page.getByRole('button', { name: '保存', exact: true }).first());
 
-  const banner = page.getByRole('alert').filter({ hasText: '别人刚改过这个技能，已是第 2 版' });
+  const banner = page.getByRole('alert').filter({ hasText: '别人刚改过这个 Skill，已是第 2 版' });
   await seen(banner, '没有提示别人刚改过');
   assert.equal((await api('GET', `/team/v1/skills/${skill.id}`)).content, '# acc 别人的修改', '别人的修改被盖掉了');
   assert.equal(await editor.inputValue(), '# acc 我的修改', '自己的草稿没了');
@@ -141,8 +141,8 @@ test(acc.case('D-422', '执行记录写着运行用的 Skill 版本'), weekly, a
   await press(log.locator(`[data-run-id="${run.id}"]`).getByRole('button', { name: '查看记录', exact: true }));
   const dialog = page.getByRole('dialog', { name: new RegExp(`${emp.name} · 执行记录`) });
   const line = dialog.getByTestId('run-skill-versions');
-  await seen(line, '执行记录里没有用到的技能');
+  await seen(line, '执行记录里没有用到的 Skill');
   const text = await line.innerText();
-  assert.ok(text.includes('用到的技能') && text.includes(`${skill.name} 第 2 版`), `写的不对：${text}`);
+  assert.ok(text.includes('用到的 Skill') && text.includes(`${skill.name} 第 2 版`), `写的不对：${text}`);
   await press(dialog.getByRole('button', { name: '关闭', exact: true }));
 });

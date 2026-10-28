@@ -7,12 +7,13 @@ import copy
 import hashlib
 import json
 import mimetypes
-import os
 import re
 import threading
 from datetime import date as calendar_date
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterator
+from typing import Any
+
+from awb_common.objectstore import ObjectNotFound
 
 SETTINGS_KEY = "client.releases"
 SUPPORTED_PLATFORMS = frozenset(
@@ -106,21 +107,39 @@ def validate_platform(value: Any) -> str:
     return platform
 
 
-def file_etag(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(CHUNK_SIZE):
-            digest.update(chunk)
-    return f'"{digest.hexdigest()}"'
+class _UploadReader:
+    """把异步上传流喂给同步的 ``put_stream``：在 worker 线程里读，每块回事件循环 await。"""
+
+    def __init__(self, stream: Any, loop: asyncio.AbstractEventLoop, max_bytes: int):
+        self._stream, self._loop, self._max = stream, loop, max_bytes
+        self.digest, self.size = hashlib.sha256(), 0
+        self._rest = b""
+
+    def read(self, n: int = -1) -> bytes:
+        if not self._rest:
+            chunk = ClientReleaseService._read_stream_chunk(
+                self._stream, self._loop, CHUNK_SIZE if n < 0 else min(n, CHUNK_SIZE)
+            )
+            if not chunk:
+                if not self.size:
+                    raise ClientReleaseError("empty asset", "invalid_file")
+                return b""
+            self.size += len(chunk)
+            if self.size > self._max:
+                raise ClientReleaseError("file exceeds upload size limit", "file_too_large", 413)
+            self.digest.update(chunk)
+            self._rest = chunk
+        take = len(self._rest) if n < 0 else n
+        out, self._rest = self._rest[:take], self._rest[take:]
+        return out
 
 
 class ClientReleaseService:
-    def __init__(self, store: Any, data_dir: Path, max_upload_bytes: int):
+    def __init__(self, store: Any, objects: Any, max_upload_bytes: int):
         self.store = store
-        self.root = Path(data_dir).resolve() / "client-releases"
+        self.objects = objects
         self.max_upload_bytes = int(max_upload_bytes)
         self._lock = threading.RLock()
-        self.root.mkdir(parents=True, exist_ok=True)
 
     def _load(self) -> dict[str, Any]:
         raw = self.store.get_platform_setting(SETTINGS_KEY)
@@ -204,13 +223,17 @@ class ClientReleaseService:
         relative = str(raw.get("file") or "").replace("\\", "/").lstrip("/")
         if not relative.startswith(f"files/{platform}/{version}/") or ".." in PurePosixPath(relative).parts:
             raise ClientReleaseError("asset path does not match release", "invalid_asset")
-        target = self.resolve_file(relative.removeprefix("files/"))
+        key = self.asset_key(relative)
         sha256 = str(raw.get("sha256") or "").lower()
-        size = target.stat().st_size
+        try:
+            size = self.objects.stat(key).size
+            stored_sha256 = self.objects.get_bytes(self.digest_key(relative)).decode().strip()
+        except ObjectNotFound as exc:
+            raise ClientReleaseError("file not found", "not_found", 404) from exc
         if (
             not re.fullmatch(r"[0-9a-f]{64}", sha256)
             or int(raw.get("size") or -1) != size
-            or file_etag(target) != f'"{sha256}"'
+            or stored_sha256 != sha256
         ):
             raise ClientReleaseError("asset digest or size mismatch", "invalid_asset")
         return {"file": relative, "sha256": sha256, "size": size}
@@ -268,58 +291,35 @@ class ClientReleaseService:
             r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}", filename
         ):
             raise ClientReleaseError("release asset must be a ZIP", "invalid_file")
-        directory = self.root / "files" / platform / version
-        directory.mkdir(parents=True, exist_ok=True)
-        target = directory / filename
-        temporary = directory / f".{filename}.{os.getpid()}.{threading.get_ident()}.tmp"
-        upload_loop = asyncio.get_running_loop()
-        try:
-            asset = await asyncio.to_thread(
-                self._write_upload_stream, temporary, stream, upload_loop
-            )
-            os.replace(temporary, target)
-        finally:
-            temporary.unlink(missing_ok=True)
-        return {
-            "platform": platform,
-            "file": f"files/{platform}/{version}/{filename}",
-            "sha256": asset["sha256"],
-            "size": asset["size"],
-        }
+        relative = f"files/{platform}/{version}/{filename}"
+        asset = await asyncio.to_thread(
+            self._store_upload, relative, stream, asyncio.get_running_loop()
+        )
+        return {"platform": platform, "file": relative, **asset}
 
-    def _write_upload_stream(
-        self, temporary: Path, stream: Any, upload_loop: asyncio.AbstractEventLoop
+    def _store_upload(
+        self, relative: str, stream: Any, upload_loop: asyncio.AbstractEventLoop
     ) -> dict[str, Any]:
-        """把上传流顺序落盘到 ``temporary``，在有界 worker 线程里跑（B1b-CP）。
+        """在 worker 线程里把上传流写进对象存储。
 
-        写盘与 fsync 是同步阻塞操作，搬进 ``asyncio.to_thread`` 的默认线程池
-        （CP 场景并发上传只有管理员手动触发，天然有界）之后，慢盘不再卡事件
-        循环。``stream.read`` 必须在事件循环里 await（multipart backpressure
-        不能丢），所以 worker 每读完一块就通过 ``_read_stream_chunk`` 的
-        future 向事件循环要下一块——节奏与旧实现 ``await stream.read(CHUNK_SIZE)``
-        一致，只是 write/fsync 不再占着事件循环。size 上限、sha256、失败清理
-        语义与旧实现一致。
+        ``stream.read`` 必须在事件循环里 await（multipart backpressure 不能丢），
+        所以 worker 每要一块就通过 ``_read_stream_chunk`` 向事件循环取。sha256 要读完
+        才知道，存成旁路对象 ``<key>.sha256``，登记资产时据此校验，不必再读整包。
         """
-        digest, size = hashlib.sha256(), 0
-        with temporary.open("xb") as output:
-            while True:
-                chunk = self._read_stream_chunk(stream, upload_loop)
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > self.max_upload_bytes:
-                    raise ClientReleaseError("file exceeds upload size limit", "file_too_large", 413)
-                digest.update(chunk)
-                output.write(chunk)
-            output.flush()
-            os.fsync(output.fileno())
-        if not size:
-            raise ClientReleaseError("empty asset", "invalid_file")
-        return {"sha256": digest.hexdigest(), "size": size}
+        key = self.asset_key(relative)
+        reader = _UploadReader(stream, upload_loop, self.max_upload_bytes)
+        self.objects.put_stream(key, reader, content_type="application/zip")
+        sha256 = reader.digest.hexdigest()
+        try:
+            self.objects.put_bytes(self.digest_key(relative), sha256.encode(), "text/plain")
+        except Exception:
+            self.objects.delete(key)
+            raise
+        return {"sha256": sha256, "size": reader.size}
 
     @staticmethod
     def _read_stream_chunk(
-        stream: Any, upload_loop: asyncio.AbstractEventLoop
+        stream: Any, upload_loop: asyncio.AbstractEventLoop, size: int
     ) -> bytes:
         """跨线程要下一块：事件循环 await ``stream.read``，worker 同步等结果。
 
@@ -328,7 +328,7 @@ class ClientReleaseService:
         才会要下一块。
         """
         read_future = asyncio.run_coroutine_threadsafe(
-            stream.read(CHUNK_SIZE), upload_loop
+            stream.read(size), upload_loop
         )
         return read_future.result()
 
@@ -376,22 +376,18 @@ class ClientReleaseService:
             key=semver_key,
         )
 
-    def resolve_file(self, relative: str) -> Path:
-        parts = PurePosixPath(str(relative or "").replace("\\", "/")).parts
-        if not parts or any(part in {"", ".", ".."} for part in parts):
+    @staticmethod
+    def asset_key(relative_file: str) -> str:
+        parts = str(relative_file or "").replace("\\", "/").split("/")
+        if len(parts) < 2 or parts[0] != "files" or any(part in {"", ".", ".."} for part in parts):
             raise ClientReleaseError("file not found", "not_found", 404)
-        files_root = (self.root / "files").resolve()
-        target = (files_root / Path(*parts)).resolve()
-        try:
-            target.relative_to(files_root)
-        except ValueError as exc:
-            raise ClientReleaseError("file not found", "not_found", 404) from exc
-        if not target.is_file():
-            raise ClientReleaseError("file not found", "not_found", 404)
-        return target
+        return "client-releases/" + "/".join(parts)
 
-    def asset_for_download(self, relative: str) -> tuple[dict[str, Any], Path]:
-        """下载端点专用：返回「注册资产元数据 + 本地路径」（C2）。
+    def digest_key(self, relative_file: str) -> str:
+        return self.asset_key(relative_file) + ".sha256"
+
+    def asset_for_download(self, relative: str) -> tuple[dict[str, Any], str]:
+        """下载端点专用：返回「注册资产元数据 + 对象键」（C2）。
 
         发布元数据是唯一 ETag 权威：sha256 与 size 在上传/登记时已算好入库，
         下载路径零读盘算哈希。未登记（路径不对应任何 release 资产）、未发布
@@ -411,11 +407,14 @@ class ClientReleaseService:
         asset = (release.get("assets") or {}).get(platform)
         if not isinstance(asset, dict) or asset.get("file") != expected_file:
             raise ClientReleaseError("file not found", "not_found", 404)
-        # resolve_file 的入参是去掉 ``files/`` 前缀的相对路径。
-        target = self.resolve_file(str(asset.get("file") or "").removeprefix("files/"))
-        if target.stat().st_size != int(asset.get("size") or -1):
+        key = self.asset_key(expected_file)
+        try:
+            size = self.objects.stat(key).size
+        except ObjectNotFound as exc:
+            raise ClientReleaseError("file not found", "not_found", 404) from exc
+        if size != int(asset.get("size") or -1):
             raise ClientReleaseError("file not found", "not_found", 404)
-        return asset, target
+        return asset, key
 
 
 def parse_single_range(value: str, size: int) -> tuple[int, int]:
@@ -439,21 +438,8 @@ def parse_single_range(value: str, size: int) -> tuple[int, int]:
     return start, end
 
 
-def iter_file(path: Path, start: int = 0, end: int | None = None) -> Iterator[bytes]:
-    with path.open("rb") as stream:
-        stream.seek(start)
-        remaining = None if end is None else end - start + 1
-        while remaining is None or remaining > 0:
-            chunk = stream.read(CHUNK_SIZE if remaining is None else min(CHUNK_SIZE, remaining))
-            if not chunk:
-                break
-            yield chunk
-            if remaining is not None:
-                remaining -= len(chunk)
-
-
-def content_type(path: Path) -> str:
-    return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+def content_type(filename: str) -> str:
+    return mimetypes.guess_type(filename)[0] or "application/octet-stream"
 
 
 def json_etag(payload: Any) -> str:

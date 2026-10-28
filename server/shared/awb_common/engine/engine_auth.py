@@ -1445,11 +1445,18 @@ def finalize_child_env(env: dict[str, str], engine: str = ENGINE_CLAUDE) -> dict
     oauth = load_oauth(refresh_if_needed=True)
     # Drop gateway credentials / proxy rewrites; subscription talks to Anthropic
     # via Claude Code's native OAuth path (no ANTHROPIC_BASE_URL).
-    # ANTHROPIC_DEFAULT_* 是按网关清单算的别名路由，订阅直连官方时 Claude 自己认
-    # sonnet / opus / haiku；留着会把子 agent 要的 sonnet 改写成网关里排第一的模型。
+    # ANTHROPIC_DEFAULT_* 是按网关清单算的别名路由，先清掉；再按订阅目录重新钉死
+    # sonnet / opus / haiku，不钉的话 Claude 的默认版本落在白名单外，子 agent 的
+    # 模型被回落成主线模型。
     for k in list(env.keys()):
         if k.startswith("ANTHROPIC_") and k != "ANTHROPIC_MODEL":
             del env[k]
+    try:
+        from awb_common.engine.models import subscription_alias_models
+
+        env.update(subscription_alias_models())
+    except Exception:
+        log.warning("subscription alias routing unavailable", exc_info=True)
     if oauth:
         env.update(oauth_spawn_env(oauth))
     else:

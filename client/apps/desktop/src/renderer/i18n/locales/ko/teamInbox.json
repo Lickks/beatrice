@@ -12,6 +12,7 @@
   "filters": {
     "tooltip": "받은편지함 필터",
     "unread_only": "읽지 않은 항목만",
+    "no_agents_working": "작업 중인 디지털 직원 없음",
     "status": "상태",
     "priority": "우선순위",
     "from": "보낸 사람",
@@ -19,6 +20,7 @@
     "empty": "필터에 맞는 알림이 없습니다"
   },
   "context_menu": {
+    "open": "열기",
     "mark_read": "읽음으로 표시",
     "mark_unread": "읽지 않음으로 표시",
     "archive": "보관",
@@ -42,11 +44,18 @@
     "archived_hint": "보관한 알림은 여기에 있으며 언제든 받은편지함으로 되돌릴 수 있습니다.",
     "notification_settings": "알림 설정",
     "failed_badge": "실행 실패",
-    "unread": "읽지 않음"
+    "unread": "읽지 않음",
+    "load_more": "더 불러오기",
+    "loading_more": "불러오는 중…",
+    "retry": "다시 시도",
+    "activity_running": "작업 중",
+    "activity_queued": "대기 중"
   },
   "detail": {
     "select_prompt": "알림을 선택하면 자세히 볼 수 있습니다",
-    "open_issue": "작업 열기"
+    "open_issue": "작업 열기",
+    "open_goal": "목표 페이지에서 열기",
+    "retry_with_context": "컨텍스트를 유지하고 다시 시도"
   },
   "types": {
     "issue_assigned": "할당됨",
@@ -73,7 +82,13 @@
     "children_done": "하위 작업 모두 종료",
     "unblock_request": "Waiting on you",
     "quota_warning": "5-hour quota running low",
-    "quota_exhausted": "5-hour quota used up"
+    "quota_exhausted": "5-hour quota used up",
+    "goal_stalled": "목표가 정체됨",
+    "goal_decision": "목표가 결정을 기다리는 중",
+    "goal_plan_submitted": "목표 계획 확인 대기",
+    "goal_submitted": "목표 달성 제출됨",
+    "goal_due_soon": "목표 마감 임박",
+    "handoff_stalled": "인계 후에도 진행되지 않음"
   },
   "labels": {
     "set_status_to": "상태 변경:",
@@ -110,7 +125,10 @@
     "mark_all_read_failed": "모두 읽음으로 표시하지 못했습니다",
     "archive_all_failed": "모두 보관하지 못했습니다",
     "archive_all_read_failed": "읽은 항목을 보관하지 못했습니다",
-    "archive_completed_failed": "완료된 항목을 보관하지 못했습니다"
+    "archive_completed_failed": "완료된 항목을 보관하지 못했습니다",
+    "archived_load_failed": "보관된 알림을 불러오지 못했습니다",
+    "source_context_retry_failed": "원래 컨텍스트로 다시 시도하지 못했습니다",
+    "source_context_retry_unavailable": "이 컨텍스트는 더 이상 다시 시도할 수 없습니다. 출처 댓글에서 다시 시작해 주세요."
   },
   "subscribe": {
     "subscribe": "구독",
@@ -163,7 +181,8 @@
   },
   "toast": {
     "archived": "보관됨 — 보관함에서 되돌릴 수 있습니다",
-    "undo": "실행 취소"
+    "undo": "실행 취소",
+    "source_context_retry_started": "원래 컨텍스트로 다시 시도를 시작했습니다"
   },
   "failure": {
     "model_api": "모델 서비스 오류",

@@ -1,4 +1,4 @@
-// 技能中心文件树：D-103 切回窗口触发重扫的同时展开技能里的子文件夹 → 照常列出内容，不报「latest SkillHub scan」。
+// Skill 中心文件树：D-103 切回窗口触发重扫的同时展开 Skill 里的子文件夹 → 照常列出内容，不报「latest SkillHub scan」。
 import assert from 'node:assert/strict';
 import { crc32 } from 'node:zlib';
 import { acc, after, app, before, detach, go, node, test } from './desktop.mjs';
@@ -48,11 +48,11 @@ function storedZip(files) {
   return Buffer.concat([...locals, centralBuf, end]);
 }
 
-test(acc.case('D-103', '技能详情页切回窗口的同时展开子文件夹 → 列出里面的文件，不报「latest SkillHub scan」'), async () => {
+test(acc.case('D-103', 'Skill 详情页切回窗口的同时展开子文件夹 → 列出里面的文件，不报「latest SkillHub scan」'), async () => {
   const n = await node();
   const name = `acc-d103-${Date.now().toString(36)}`;
   const zip = storedZip({
-    'SKILL.md': `---\nname: ${name}\ndescription: acc D-103 占位技能\n---\n\n# ${name}\n`,
+    'SKILL.md': `---\nname: ${name}\ndescription: acc D-103 占位 Skill\n---\n\n# ${name}\n`,
     'references/acc-guide.md': '# acc guide\n',
   });
   await n.must('skill_install_package', { archive_base64: zip.toString('base64'), name });
@@ -60,7 +60,7 @@ test(acc.case('D-103', '技能详情页切回窗口的同时展开子文件夹 �
     await go(page, `#/skillhub/local/skill/global/${name}`);
     const folder = page.getByRole('button', { name: 'references/', exact: true });
     await folder.waitFor({ timeout: 30_000 });
-    // 同一段脚本里先触发窗口重新聚焦（技能中心会重扫），再点开文件夹：
+    // 同一段脚本里先触发窗口重新聚焦（Skill 中心会重扫），再点开文件夹：
     // 主进程按顺序先收到重扫、再收到展开，展开正好落在重扫进行中。
     await page.evaluate(() => {
       const row = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'references/');

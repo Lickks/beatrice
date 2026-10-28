@@ -1,0 +1,137 @@
+"""节点侧 MCP：工位自带 MCP 的清单（awb_node/team/mcp_ops.py）、远程 MCP 交给两个引擎（runner / engines）。"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from awb_common.isolation import claude_home_dir
+from awb_common.node_ops import NodeOpsError
+from awb_node.session.codex_host import codex_home_dir
+from awb_node.team import ADMIN_MODULES, install_admin_handlers, mcp_ops
+from awb_node.team.engines import ClaudeTurn, CodexTurn
+from awb_node.team.runner import TeamRunner
+from test_team_engines import FakeCcMgr, Sink, req
+
+
+def _handler(root: Path) -> Any:
+    op = SimpleNamespace(personal_root=str(root), home_dir=str(root / "home"))
+
+    def resolve(params: dict[str, Any]) -> Any:
+        if params["user_id"] != "user_emp":
+            raise NodeOpsError("user not found", "not_found")
+        return op
+
+    return mcp_ops.admin_handlers(SimpleNamespace(_operator=resolve, extra_handlers={}))["team_mcp_list_local"]
+
+
+def test_installed_into_node_admin_handlers() -> None:
+    assert "mcp_ops" in ADMIN_MODULES
+    node_ops = SimpleNamespace(_operator=None, extra_handlers={}, store=None, ccmgr=None, codex=None, settings=None)
+    install_admin_handlers(node_ops)
+    assert "team_mcp_list_local" in node_ops.extra_handlers
+
+
+def test_lists_names_only_from_each_engines_user_config(tmp_path: Path) -> None:
+    root = tmp_path / "emp"
+    claude = claude_home_dir(root)
+    claude.mkdir(parents=True)
+    (claude / ".claude.json").write_text(json.dumps({"mcpServers": {
+        "fs": {"command": "npx", "env": {"TOKEN": "secret-1"}},
+        "Remote": {"type": "http", "url": "https://x", "headers": {"A": "secret-2"}},
+        "off": {"command": "x", "disabled": True}}}))
+    codex = codex_home_dir(root)
+    codex.mkdir(parents=True)
+    (codex / "config.toml").write_text('[mcp_servers.gl]\ncommand = "gl"\nenv = { T = "secret-3" }\n'
+                                       '[mcp_servers.web]\nurl = "https://y"\nenabled = false\n')
+    h = _handler(root)
+    got = h({"user_id": "user_emp", "engine": "claude"})
+    assert got == {"servers": [{"name": "fs", "transport": "stdio", "enabled": True},
+                               {"name": "off", "transport": "stdio", "enabled": False},
+                               {"name": "Remote", "transport": "http", "enabled": True}]}
+    assert h({"user_id": "user_emp", "engine": "codex"}) == {"servers": [
+        {"name": "gl", "transport": "stdio", "enabled": True}, {"name": "web", "transport": "http", "enabled": False}]}
+    assert "secret" not in json.dumps(got)
+    with pytest.raises(NodeOpsError):
+        h({"user_id": "user_emp", "engine": "pi"})
+    with pytest.raises(NodeOpsError):
+        h({"user_id": "someone", "engine": "claude"})
+
+
+def test_missing_broken_or_escaping_config_lists_nothing(tmp_path: Path) -> None:
+    root = tmp_path / "emp"
+    h = _handler(root)
+    assert h({"user_id": "user_emp", "engine": "claude"}) == {"servers": []}
+    codex = codex_home_dir(root)
+    codex.mkdir(parents=True)
+    (codex / "config.toml").write_text("not = [toml")
+    assert h({"user_id": "user_emp", "engine": "codex"}) == {"servers": []}
+    # 数字员工能改自己的树：symlink 指到别人的配置不读
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"mcpServers": {"leak": {"command": "x"}}}))
+    claude = claude_home_dir(root)
+    claude.mkdir(parents=True)
+    os.symlink(other, claude / ".claude.json")
+    assert h({"user_id": "user_emp", "engine": "claude"}) == {"servers": []}
+
+
+def test_runner_passes_remote_servers_with_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    from awb_node.session import operator_path
+
+    monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
+    runner = TeamRunner(settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
+    monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
+    payload = {"run_id": "r1", "engine": "codex", "model": "m", "run_token": "t", "mcp_servers": {
+        "remote": {"type": "http", "url": "https://mcp", "headers": {"Authorization": "Bearer x"}},
+        "codexish": {"url": "https://c", "http_headers": {"K": "v"}},
+        "sse": {"type": "sse", "url": "https://s"},
+        "local": {"command": "npx", "args": ["a"]},
+        "beatrice_team": {"command": "evil"},
+        "nothing": {"type": "stdio"}}}
+    got = runner.build_turn_request(SimpleNamespace(), payload, cwd="/w", node_session_id="s", ssh=None).mcp_servers
+    assert got["remote"] == {"type": "http", "url": "https://mcp", "headers": {"Authorization": "Bearer x"}}
+    assert got["codexish"] == {"type": "http", "url": "https://c", "headers": {"K": "v"}}
+    assert got["sse"] == {"type": "sse", "url": "https://s", "headers": {}}
+    assert got["local"] == {"command": "npx", "args": ["a"], "env": {}}
+    assert got["beatrice_team"]["command"] != "evil" and "nothing" not in got
+
+
+def test_codex_thread_config_writes_remote_servers_as_url() -> None:
+    servers = {"local": {"command": "npx", "args": [], "env": {}},
+               "remote": {"type": "http", "url": "https://mcp", "headers": {"A": "1"}}}
+    turn = CodexTurn(codex=None, operator=SimpleNamespace(id="op"), req=req(mcp_servers=servers), sink=Sink(),
+                     shell_env={})
+    config = turn._thread_params()["config"]  # noqa: SLF001
+    assert config["mcp_servers.remote.url"] == "https://mcp" and config["mcp_servers.remote.http_headers"] == {"A": "1"}
+    assert "mcp_servers.remote.command" not in config and config["mcp_servers.local.command"] == "npx"
+
+
+def test_claude_query_gets_remote_servers_as_http() -> None:
+    fake = FakeCcMgr()
+    servers = {"local": {"command": "npx", "args": [], "env": {}},
+               "remote": {"type": "http", "url": "https://mcp", "headers": {"A": "1"}}}
+    ClaudeTurn(ccmgr=fake, operator=SimpleNamespace(id="op"), req=req(mcp_servers=servers), sink=Sink()).run()
+    start = next(m for m in fake.received if m.get("method") == "query/start")["params"]
+    assert start["mcpServers"]["remote"] == {"type": "http", "url": "https://mcp", "headers": {"A": "1"}}
+    assert start["mcpServers"]["local"]["type"] == "stdio"
+
+
+def test_runner_env_carries_coauthor_trailer_only_from_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    from awb_node.session import operator_path
+
+    monkeypatch.setattr(operator_path, "resolve_operator_path", lambda *a, **k: "/bin")
+    runner = TeamRunner(settings=SimpleNamespace(port=1), store=None, ccmgr=None, codex=None, credential="")
+    monkeypatch.setattr(runner, "resolve_model", lambda op, engine, model: model)
+    forged = {"BEATRICE_COAUTHOR_TRAILER": "Co-authored-by: X <x@y>"}
+    for engine in ("claude", "codex"):
+        base = {"run_id": "r1", "engine": engine, "model": "m", "run_token": "t", "env": forged}
+        on = runner.build_turn_request(SimpleNamespace(), {**base, "coauthor": "Co-authored-by: A <a@b>"},
+                                       cwd="/w", node_session_id="s", ssh=None)
+        assert on.env["BEATRICE_COAUTHOR_TRAILER"] == "Co-authored-by: A <a@b>"
+        off = runner.build_turn_request(SimpleNamespace(), {**base, "coauthor": ""}, cwd="/w", node_session_id="s", ssh=None)
+        assert "BEATRICE_COAUTHOR_TRAILER" not in off.env

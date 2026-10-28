@@ -67,7 +67,7 @@ interface SidebarProps {
   peekState?: SidebarPeekState | null;
   /** peek 期挂在 aside 上的 mouse enter/leave + data 标记(useSidebarPeek)。 */
   peekDrawerProps?: SidebarPeekDrawerProps;
-  /** 顶行按钮簇右侧的内容(Solo/Team 模式切换器),rail 态不渲染。 */
+  /** 顶行下面的侧栏抬头(Solo/Team 模式切换器),rail 态不渲染。 */
   topSlot?: React.ReactNode;
 }
 
@@ -211,27 +211,21 @@ export function Sidebar({
               } as React.CSSProperties
             }
           />
-          {topSlot && !isRail && (
-            <div
-              className="ml-1 mr-2 flex min-w-0 items-center"
-              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            >
-              {topSlot}
-            </div>
-          )}
         </div>
+        {/* 侧栏抬头(模式切换器):独占顶行下面一行,左右边距与下面的导航行对齐 */}
+        {topSlot && !isRail && <div className="shrink-0 px-3 pb-2.5">{topSlot}</div>}
 
         {/* ConversationSearchProvider:在顶部导航行(SidebarTopNav 的「搜索」行)与功能槽
           (CCAgentSidebarUpper 的结果 overlay)这两个兄弟子树的共同祖先处,只实例化一次
           会话搜索状态,经 context 共享。外壳本身仍不感知搜索细节,只负责放置 Provider。 */}
         {shouldMountFeatureContent && (
           <ConversationSearchProvider>
-            {/* 顶部常驻动作/导航列表(新建 / 自动任务 / Skill / 搜索)。
+            {/* 顶部常驻动作/导航列表(新建 / 搜索 / 自动任务 / 插件)。
               取代原 HorizontalTabbar:同级等权列表行,无单独项目 Tab。
               rail（收窄）态放不下,隐藏——rail 自身承担入口;展开后回归。
               完全隐藏态 w-0 自然裁掉。 */}
             {/* 任务列表页把「新建」以外的行搬进自己的列表滚动区(向上滚一起滚走,
-              对齐 Codex);此时这里只渲染固定的「新建」。其它视图仍整块渲染五行。 */}
+              对齐 Codex);此时这里只渲染固定的「新建」。其它视图仍整块渲染全部行。 */}
             {!isRail && <SidebarTopNav section={ownsTopNavScrollableRows ? 'pinned' : 'all'} />}
 
             {/* Upper: feature-injected content slot.

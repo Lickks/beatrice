@@ -3,7 +3,8 @@
  * 列表、代码块、行内代码，存下来的 Markdown 和详情页渲染一致，见 comments/richMarkdown）、状态、优先级、负责人、项目、父任务、阶段、日期、标签、附件。
  * 标题和描述在同一个滚动区，弹窗随内容长高，到视口 80% 后整体滚；属性行和按钮固定在底部。
  * 右上角展开 / 关闭；底部「继续创建」开关、Ctrl+Enter 创建。负责人选了数字员工 / 小队时，属性行上方一行小字说建好后会不会马上开始
- * （照 Multica CreateRunHint：按服务端触发预览说，不弹确认、不拦提交；想先不开始就把状态放到待规划）。
+ * （照 Multica CreateRunHint：按服务端触发预览说，不弹确认、不拦提交；想先不开始就把状态放到待规划）；没选负责人、项目工作流的
+ * 起始列会交给某人时，这一行写「创建后交给 X」（照 Multica WorkflowHandoffHint）。
  * `defaults` 预填（看板某列、子任务的父任务、项目详情的项目）；不带预填打开时恢复上次没提交的草稿：照 Multica 没有「取消」，
  * 右上角 × / Esc 关掉就是存草稿；再打开时顶部写「已恢复上次没提交的草稿 · 40 分钟前保存」、旁边「丢弃草稿」，标题全选，接着打字不会接在旧草稿后面。
  * 两种模式是同一份草稿（照 Multica draft-store：手动的标题 / 描述 / 属性和数字员工模式的那段话存在一起）：「丢弃草稿」和建好都两边一起清掉。
@@ -17,23 +18,34 @@
  * 提交给 `issues/quick-create`，由它起标题、填属性；结果进收件箱。默认手动，记住上次切到的模式；
  * 两种模式互切时带过去已写的内容、项目、优先级、截止日期；手动选的负责人带去当「由谁创建」，反过来不带：手动模式的负责人
  * 只能是手动选的（默认无负责人），不会因为在数字员工模式里转了一圈就悄悄派给数字员工。从看板某列打开（预填了状态）总是手动。
+ *
+ * 从评论创建子任务（`anchorCommentId`，照 Multica 从评论菜单打开 quick-create）：默认「用数字员工创建」，父任务固定是来源任务；
+ * 打开时取来源预览（detail/SourceContext 的预览卡片），两种模式都提交到 `comments/{id}/sub-issues`，带上预览的 token；
+ * 来源在预览后变了服务端回 409，这里重取预览、提示再提交一次。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowLeftRight, GitBranch, History, Maximize2, Minimize2 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowLeftRight, CalendarDays, CalendarPlus, CircleUser, FolderKanban, GitBranch, History, Maximize2, MoreHorizontal, Minimize2, Tag } from 'lucide-react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Switch } from '@/components/ui/switch';
+import { Tip } from '@/components/ui/tooltip';
 import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../api';
-import { AttachmentDraft, type UploadedBlob } from './attachments';
+import { CreateHandoffHint } from '../workflows/CreateHandoffHint';
+import { AttachmentDraft, FileDropOverlay, useFileDropZone, useUploads, type UploadedBlob } from './attachments';
+import { SourceContextPreviewCard, useSourceContextFailure } from './detail/SourceContext';
 import { isAgentAssignee, useIssueCatalog } from './catalog';
+import { MANUAL_CREATE_FIELDS, QUICK_CREATE_FIELDS, useCreateFields, type ManualCreateField } from './createFields';
 import { DIALOG_ICON_BUTTON, DialogHeader } from './DialogHeader';
+import { hasWords, issueDrafts, manualWords, type SpaceDraft } from './draftStore';
+import { PriorityIcon, StatusIcon } from './icons';
 import {
   ActorAvatar,
   AssigneePicker,
@@ -48,7 +60,7 @@ import {
   StatusPicker,
   useStatusLabel,
 } from './pickers';
-import type { ActorType, IssuePriority, TeamIssue } from './types';
+import type { ActorType, IssuePriority, SourceContextPreview, TeamIssue } from './types';
 import { useIssues } from './useIssues';
 
 export interface IssueDraft {
@@ -85,18 +97,6 @@ const EMPTY: IssueDraft = {
 const CommentEditor = lazy(() => import('../comments/CommentEditor').then((m) => ({ default: m.CommentEditor })));
 
 const SUBMIT_KEYS = window.electronAPI?.platform === 'darwin' ? '⌘ ↵' : 'Ctrl ↵';
-
-/** 每个团队空间一份没提交的草稿，两种模式共用（只在内存里，重启客户端就没了）；savedAt 是最后一次改动的时间 */
-interface SpaceDraft {
-  manual: IssueDraft | null;
-  prompt: string;
-  savedAt: number;
-}
-const drafts = new Map<string, SpaceDraft>();
-const saveDraft = (spaceId: string, patch: Partial<Omit<SpaceDraft, 'savedAt'>>) =>
-  drafts.set(spaceId, { manual: null, prompt: '', ...drafts.get(spaceId), ...patch, savedAt: Date.now() });
-const manualWords = (d: IssueDraft | null | undefined) => !!(d?.title.trim() || d?.description.trim());
-const hasWords = (d: SpaceDraft | undefined) => !!(d && (manualWords(d.manual) || d.prompt.trim()));
 
 type CreateMode = 'manual' | 'agent';
 type QuickActor = { type: 'employee' | 'squad'; id: string };
@@ -249,18 +249,25 @@ export function CreateIssueDialog({
   onOpenChange,
   defaults,
   onCreated,
+  anchorCommentId,
 }: {
   spaceId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   defaults?: Partial<IssueDraft>;
   onCreated?: (issue: TeamIssue) => void;
+  /** 从这条评论创建子任务（带来源快照） */
+  anchorCommentId?: string;
 }) {
   const { t } = useTranslation('teamIssues');
   const common = useTranslation().t;
   const catalog = useIssueCatalog();
   const [draft, setDraft] = useState<IssueDraft>({ ...EMPTY, ...defaults });
   const [files, setFiles] = useState<UploadedBlob[]>([]);
+  // 选、拖进弹窗、在描述里粘贴的文件都传成附件，随任务一起提交
+  const uploads = useUploads(spaceId);
+  const attach = (picked: File[]) => void uploads.upload(picked).then((blobs) => blobs.length && setFiles((cur) => [...cur, ...blobs]));
+  const drop = useFileDropZone(attach, open);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -293,8 +300,41 @@ export function CreateIssueDialog({
   /** 不带预填打开的才记草稿（子任务、看板某列这类带预填的不覆盖它） */
   const keepDraft = useRef(false);
   const [mode, setMode] = useState<CreateMode>('manual');
+  // 工具栏上没勾常驻的字段收在「⋯」里：从那里点出来的字段留在工具栏（opening 是刚点的那个，挂上就打开它的选择器）
+  const createFields = useCreateFields(spaceId);
+  const [revealed, setRevealed] = useState<ReadonlySet<ManualCreateField>>(new Set());
+  const [opening, setOpening] = useState<ManualCreateField | null>(null);
   const [prompt, setPrompt] = useState('');
   const [actor, setActor] = useState<QuickActor | null>(null);
+  const [source, setSource] = useState<{ preview: SourceContextPreview | null; loading: boolean; error: unknown }>({
+    preview: null,
+    loading: false,
+    error: null,
+  });
+  const sourceFailure = useSourceContextFailure();
+  const loadSource = () => {
+    if (!anchorCommentId) return;
+    setSource({ preview: null, loading: true, error: null });
+    teamApi
+      .get<SourceContextPreview>(`/team/v1/comments/${anchorCommentId}/sub-issue-preview`)
+      .then((preview) => setSource({ preview, loading: false, error: null }))
+      .catch((error) => setSource({ preview: null, loading: false, error }));
+  };
+  /** 两种模式的提交：从评论创建时都走 sub-issues，返回 null 表示没有建（错误已提示） */
+  const postSubIssue = async (body: Record<string, unknown>) => {
+    try {
+      return await teamApi.post<TeamIssue & { run_id?: string }>(`/team/v1/comments/${anchorCommentId}/sub-issues`, {
+        ...body,
+        capture_token: source.preview?.capture_token,
+      });
+    } catch (e) {
+      const err = decodeTeamError(e);
+      if (!err.code.startsWith('source_') && err.code !== 'anchor_comment_deleted') throw e;
+      if (err.code === 'source_context_changed') loadSource();
+      setError(sourceFailure(e).message);
+      return null;
+    }
+  };
 
   /** 能用的选择：没归档、自己能让它干活（小队看 leader） */
   const actorUsable = (a: QuickActor | null): a is QuickActor => {
@@ -324,13 +364,14 @@ export function CreateIssueDialog({
   useEffect(() => {
     if (open) {
       keepDraft.current = !defaults || Object.keys(defaults).length === 0;
-      const kept = keepDraft.current ? drafts.get(spaceId) : undefined;
+      const kept = keepDraft.current ? issueDrafts.get(spaceId) : undefined;
       // 没写字的草稿不恢复（也不留着）：只改过状态之类的不该带到下一次
       const restore = hasWords(kept) ? kept : undefined;
-      if (keepDraft.current && !restore) drafts.delete(spaceId);
+      if (keepDraft.current && !restore) issueDrafts.delete(spaceId);
       const saved = restore?.manual ?? undefined;
-      // 预填了状态（看板某列）的只能手动填；其余按上次切到的模式
-      const startMode: CreateMode = !defaults?.status && readStored(MODE_KEY) === 'agent' ? 'agent' : 'manual';
+      // 从评论创建默认交给数字员工（照 Multica）；预填了状态（看板某列）的只能手动填；其余按上次切到的模式
+      const startMode: CreateMode = anchorCommentId || (!defaults?.status && readStored(MODE_KEY) === 'agent') ? 'agent' : 'manual';
+      loadSource();
       // 字都写在另一种模式里：先不带过来，顶部问一句
       const elsewhere = !!restore && !(startMode === 'agent' ? restore.prompt.trim() : manualWords(saved));
       restoredRef.current = restore ?? null;
@@ -343,6 +384,8 @@ export function CreateIssueDialog({
       // 恢复了草稿就全选标题：直接打字是换掉它，不是接在后面
       selectTitle.current = !!saved?.title && !elsewhere;
       setMode(startMode);
+      setRevealed(new Set());
+      setOpening(null);
       setPrompt(restore?.prompt ?? '');
       const a = (saved ?? defaults)?.assignee_type;
       const aid = (saved ?? defaults)?.assignee_id;
@@ -355,13 +398,13 @@ export function CreateIssueDialog({
   const update = (patch: Partial<IssueDraft>) =>
     setDraft((d) => {
       const next = { ...d, ...patch };
-      if (keepDraft.current) saveDraft(spaceId, { manual: next });
+      if (keepDraft.current) issueDrafts.save(spaceId, { manual: next });
       return next;
     });
   const set = <K extends keyof IssueDraft>(key: K, value: IssueDraft[K]) => update({ [key]: value } as Partial<IssueDraft>);
   /** 「丢弃草稿」：两种模式的一起清掉 */
   const discard = () => {
-    drafts.delete(spaceId);
+    issueDrafts.delete(spaceId);
     restoredRef.current = null;
     setPrompt('');
     setDraft({ ...EMPTY, ...defaults });
@@ -373,7 +416,7 @@ export function CreateIssueDialog({
 
   const editPrompt = (md: string) => {
     setPrompt(md);
-    if (keepDraft.current) saveDraft(spaceId, { prompt: md });
+    if (keepDraft.current) issueDrafts.save(spaceId, { prompt: md });
   };
 
   /** 把另一种模式里写的字带进 `into` 这边（这边已有内容就不覆盖） */
@@ -402,10 +445,10 @@ export function CreateIssueDialog({
     if (mode === 'agent') {
       const manual = { ...draft, title: '', description: '' };
       setDraft(manual);
-      if (keepDraft.current) saveDraft(spaceId, { manual });
+      if (keepDraft.current) issueDrafts.save(spaceId, { manual });
     } else {
       setPrompt('');
-      if (keepDraft.current) saveDraft(spaceId, { prompt: '' });
+      if (keepDraft.current) issueDrafts.save(spaceId, { prompt: '' });
     }
     // 只在开始写的那一下处理
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -431,27 +474,32 @@ export function CreateIssueDialog({
       setActor({ type: draft.assignee_type, id: draft.assignee_id });
     }
     writeStored(MODE_KEY, next);
+    setOpening(null);
     setError(null);
     setEditorKey((k) => k + 1);
     setMode(next);
   };
 
   const submitQuick = async () => {
-    if (!prompt.trim() || !actorUsable(actor) || busy) return;
+    if (!prompt.trim() || !actorUsable(actor) || busy || uploads.busy) return;
     setBusy(true);
     try {
-      await teamApi.post(`/team/v1/spaces/${spaceId}/issues/quick-create`, {
+      const quick = {
         [actor.type === 'employee' ? 'employee_id' : 'squad_id']: actor.id,
         prompt: prompt.trim(),
         project_id: draft.project_id ?? undefined,
         priority: draft.priority !== 'none' ? draft.priority : undefined,
         due_date: draft.due_date ?? undefined,
-        parent_issue_id: draft.parent_id ?? undefined,
         attachment_ids: files.length ? files.map((f) => f.id) : undefined,
-      });
+      };
+      if (anchorCommentId) {
+        if (!(await postSubIssue({ mode: 'agent', quick_create: quick }))) return;
+      } else {
+        await teamApi.post(`/team/v1/spaces/${spaceId}/issues/quick-create`, { ...quick, parent_issue_id: draft.parent_id ?? undefined });
+      }
       writeStored(actorKey(spaceId), JSON.stringify(actor));
       toast.success(t('quick.sent', { name: catalog.actorName(actor.type, actor.id) }), { duration: 5000 });
-      drafts.delete(spaceId);
+      issueDrafts.delete(spaceId);
       setRestoredAt(null);
       setPendingAt(null);
       if (another) {
@@ -477,7 +525,7 @@ export function CreateIssueDialog({
 
   const submit = async () => {
     if (mode === 'agent') return submitQuick();
-    if (!draft.title.trim() || busy) return;
+    if (!draft.title.trim() || busy || uploads.busy) return;
     setBusy(true);
     try {
       const body: Record<string, unknown> = {
@@ -486,8 +534,11 @@ export function CreateIssueDialog({
         stage: draft.parent_id ? draft.stage : null,
         attachment_ids: files.map((f) => f.id),
       };
-      const issue = await teamApi.post<TeamIssue>(`/team/v1/spaces/${spaceId}/issues`, body);
-      drafts.delete(spaceId);
+      const issue = anchorCommentId
+        ? await postSubIssue({ mode: 'manual', issue: body })
+        : await teamApi.post<TeamIssue>(`/team/v1/spaces/${spaceId}/issues`, body);
+      if (!issue) return;
+      issueDrafts.delete(spaceId);
       setPrompt('');
       setRestoredAt(null);
       setPendingAt(null);
@@ -509,13 +560,65 @@ export function CreateIssueDialog({
   };
 
   const agent = mode === 'agent';
+  const titleMissing = !agent && !draft.title.trim();
+  const listed = (agent ? createFields.quick : createFields.manual) as string[];
+  const holds: Record<ManualCreateField, boolean> = {
+    status: draft.status !== 'todo',
+    priority: draft.priority !== 'none',
+    assignee: !!draft.assignee_id,
+    labels: draft.label_ids.length > 0,
+    project: !!draft.project_id,
+    due_date: !!draft.due_date,
+    start_date: !!draft.start_date,
+  };
+  /** 常驻、已经有值、或刚从「⋯」点出来的字段才摆在工具栏上，隐藏不会让已填的值看不见 */
+  const shown = (f: ManualCreateField) => listed.includes(f) || holds[f] || revealed.has(f);
+  const defaultOpen = (f: ManualCreateField) => opening === f;
+  const hiddenFields = (agent ? QUICK_CREATE_FIELDS : MANUAL_CREATE_FIELDS).filter((f) => !shown(f));
+  const menuIcon: Record<ManualCreateField, ReactNode> = {
+    status: <StatusIcon status={catalog.status(draft.status)} />,
+    priority: <PriorityIcon priority="none" />,
+    assignee: <CircleUser className="h-3.5 w-3.5" />,
+    labels: <Tag className="h-3.5 w-3.5" />,
+    project: <FolderKanban className="h-3.5 w-3.5" />,
+    due_date: <CalendarDays className="h-3.5 w-3.5" />,
+    start_date: <CalendarPlus className="h-3.5 w-3.5" />,
+  };
+  const moreFields = hiddenFields.length > 0 && (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={t('create.moreFields')}
+          title={t('create.moreFields')}
+          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]"
+        >
+          <MoreHorizontal className="h-3.5 w-3.5" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="z-[10001] min-w-40" onCloseAutoFocus={(e) => e.preventDefault()}>
+        {hiddenFields.map((f) => (
+          <DropdownMenuItem
+            key={f}
+            onSelect={() => {
+              setRevealed((cur) => new Set(cur).add(f));
+              setOpening(f);
+            }}
+          >
+            {menuIcon[f]}
+            {t(`field.${f === 'due_date' ? 'dueDate' : f === 'start_date' ? 'startDate' : f}`)}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 
   return (
     <Dialog.Root
       open={open}
       onOpenChange={(v) => {
         // Esc / × 关掉时写了字的内容留成草稿：提示一声，免得以为丢了或者不知道下次会带出来
-        if (!v && keepDraft.current && hasWords(drafts.get(spaceId))) toast.success(t('create.draftSaved'));
+        if (!v && keepDraft.current && hasWords(issueDrafts.get(spaceId))) toast.success(t('create.draftSaved'));
         onOpenChange(v);
       }}
     >
@@ -531,7 +634,9 @@ export function CreateIssueDialog({
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit();
           }}
+          {...drop.dropZoneProps}
         >
+          {drop.isDragOver && <FileDropOverlay />}
           <DialogHeader
             title={agent ? t('quick.title') : t('create.title')}
             subtitle={agent ? t('quick.subtitle') : t('create.subtitle')}
@@ -595,6 +700,7 @@ export function CreateIssueDialog({
                   onChange={editPrompt}
                   onTrigger={() => {}}
                   onKeyDown={() => false}
+                  onFiles={attach}
                 />
               </Suspense>
             </div>
@@ -622,11 +728,18 @@ export function CreateIssueDialog({
                   onChange={(md) => set('description', md)}
                   onTrigger={() => {}}
                   onKeyDown={() => false}
+                  onFiles={attach}
                 />
               </Suspense>
             </div>
           )}
-          {!agent && <CreateRunHint spaceId={spaceId} draft={draft} />}
+          {anchorCommentId && <SourceContextPreviewCard {...source} onRetry={loadSource} />}
+          {!agent &&
+            (draft.assignee_id ? (
+              <CreateRunHint spaceId={spaceId} draft={draft} />
+            ) : (
+              <CreateHandoffHint spaceId={spaceId} projectId={draft.project_id} status={draft.status} />
+            ))}
           {agent ? (
             <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
               <QuickActorPicker
@@ -636,32 +749,48 @@ export function CreateIssueDialog({
                   setError(null);
                 }}
               />
-              <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} />
-              <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} />
-              <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} />
-              {draft.parent_id && (
+              {shown('project') && <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} defaultOpen={defaultOpen('project')} />}
+              {shown('priority') && <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} defaultOpen={defaultOpen('priority')} />}
+              {shown('due_date') && (
+                <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} defaultOpen={defaultOpen('due_date')} />
+              )}
+              {draft.parent_id && !anchorCommentId && (
                 <ParentPicker spaceId={spaceId} value={draft.parent_id} onChange={(v) => set('parent_id', v)} enabled={open} />
               )}
+              {moreFields}
             </div>
           ) : (
             <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-default)] px-5 py-2">
-              <StatusPicker value={draft.status} projectId={draft.project_id} onChange={(v) => set('status', v)} />
-              <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} />
-              <AssigneePicker
-                type={draft.assignee_type}
-                id={draft.assignee_id}
-                onChange={(type, id) => update({ assignee_type: type, assignee_id: id })}
-              />
-              <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} />
-              <ParentPicker spaceId={spaceId} value={draft.parent_id} onChange={(v) => set('parent_id', v)} enabled={open} />
+              {shown('status') && (
+                <StatusPicker value={draft.status} projectId={draft.project_id} onChange={(v) => set('status', v)} defaultOpen={defaultOpen('status')} />
+              )}
+              {shown('priority') && <PriorityPicker value={draft.priority} onChange={(v) => set('priority', v)} defaultOpen={defaultOpen('priority')} />}
+              {shown('assignee') && (
+                <AssigneePicker
+                  type={draft.assignee_type}
+                  id={draft.assignee_id}
+                  onChange={(type, id) => update({ assignee_type: type, assignee_id: id })}
+                  defaultOpen={defaultOpen('assignee')}
+                />
+              )}
+              {shown('project') && <ProjectPicker value={draft.project_id} onChange={(v) => set('project_id', v)} defaultOpen={defaultOpen('project')} />}
+              {/* 从评论创建时父任务固定是来源任务 */}
+              {!anchorCommentId && (
+                <ParentPicker spaceId={spaceId} value={draft.parent_id} onChange={(v) => set('parent_id', v)} enabled={open} />
+              )}
               {draft.parent_id && <StageField value={draft.stage} onChange={(v) => set('stage', v)} />}
-              <LabelPicker value={draft.label_ids} onChange={(v) => set('label_ids', v)} />
-              <DateChip start label={t('field.startDate')} value={draft.start_date} onChange={(v) => set('start_date', v)} />
-              <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} />
+              {shown('labels') && <LabelPicker value={draft.label_ids} onChange={(v) => set('label_ids', v)} defaultOpen={defaultOpen('labels')} />}
+              {shown('start_date') && (
+                <DateChip start label={t('field.startDate')} value={draft.start_date} onChange={(v) => set('start_date', v)} defaultOpen={defaultOpen('start_date')} />
+              )}
+              {shown('due_date') && (
+                <DateChip label={t('field.dueDate')} value={draft.due_date} onChange={(v) => set('due_date', v)} defaultOpen={defaultOpen('due_date')} />
+              )}
+              {moreFields}
             </div>
           )}
           <div className="flex shrink-0 items-center gap-2 px-5 pb-4 pt-2">
-            <AttachmentDraft spaceId={spaceId} value={files} onChange={setFiles} />
+            <AttachmentDraft value={files} onChange={setFiles} uploads={uploads} onPick={attach} />
             <span className="flex-1" />
             {error && <span className="text-xs text-[var(--error-fg)]">{error}</span>}
             <button
@@ -677,19 +806,24 @@ export function CreateIssueDialog({
               <Switch checked={another} onCheckedChange={setAnother} aria-label={t('create.another')} />
               {t('create.another')}
             </label>
-            <Button
-              variant="cta"
-              size="md"
-              aria-label={agent ? t('quick.submit') : t('create.submit')}
-              disabled={agent ? !prompt.trim() || !actorUsable(actor) : !draft.title.trim()}
-              loading={busy}
-              onClick={() => void submit()}
-            >
-              <span>{agent ? t('quick.submit') : t('create.submit')}</span>
-              <kbd aria-hidden className="rounded border border-current/50 px-1 font-sans text-[11px] opacity-90">
-                {SUBMIT_KEYS}
-              </kbd>
-            </Button>
+            <Tip text={titleMissing ? t('create.titleRequired') : null} delay={200}>
+              <Button
+                variant="cta"
+                size="md"
+                aria-label={agent ? t('quick.submit') : t('create.submit')}
+                // 缺标题时用 aria-disabled：按钮仍可悬停出提示，点一下把焦点送回标题框（照 Multica）；submit() 自己也会判空
+                aria-disabled={titleMissing || undefined}
+                disabled={uploads.busy || (!!anchorCommentId && !source.preview) || (agent && (!prompt.trim() || !actorUsable(actor)))}
+                className={cn(titleMissing && 'cursor-not-allowed opacity-60')}
+                loading={busy}
+                onClick={() => (titleMissing ? titleRef.current?.focus() : void submit())}
+              >
+                <span>{agent ? t('quick.submit') : t('create.submit')}</span>
+                <kbd aria-hidden className="rounded border border-current/50 px-1 font-sans text-[11px] opacity-90">
+                  {SUBMIT_KEYS}
+                </kbd>
+              </Button>
+            </Tip>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

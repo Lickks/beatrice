@@ -2,7 +2,6 @@
 
 锁住的判据：
 - **规范名** ``<归属>-<日期>.<扩展名>``：daemon 当前文件不带日期也要补上；
-- 客户端上报按 **user_id** 筛（可能落在别的节点的账号上）；
 - 越界/猜测的 ``rel`` 查不到（白名单派生，不拼路径）。
 """
 
@@ -234,47 +233,6 @@ class FileListAndDownloadTests(unittest.TestCase):
                 bad,
             )
 
-    def test_client_uploads_listed_with_canonical_name(self) -> None:
-        day = self.data / "client-logs" / "2026-09-14"
-        (day / "AB23-CD45").mkdir(parents=True)
-        (day / "AB23-CD45" / "logs.jsonl").write_text("{}\n", encoding="utf-8")
-        (day / "AB23-CD45" / "meta.json").write_text('{"operator": "op-1"}', encoding="utf-8")
-        (day / "ZZ99-ZZ99").mkdir(parents=True)
-        (day / "ZZ99-ZZ99" / "logs.jsonl").write_text("{}\n", encoding="utf-8")
-        (day / "ZZ99-ZZ99" / "meta.json").write_text('{"operator": "op-2"}', encoding="utf-8")
-
-        op = _FakeOperator("op-1", "alice", home_dir=str(self.data / "operators" / "alice" / "home"))
-        rows = diag.list_day_files(
-            self.data, date="2026-09-14", operator_rows=[op], operator_ids=frozenset({"op-1"})
-        )
-        # 只该看到 op-1 的那份；op-2 的不进来。名字是规范名，归属段是用户名。
-        self.assertEqual([r["rel"] for r in rows], ["client/AB23-CD45/logs.jsonl"])
-        self.assertEqual(rows[0]["name"], "alice-client-AB23-CD45-2026-09-14.jsonl")
-        self.assertEqual(rows[0]["owner"], "alice")
-        self.assertEqual(rows[0]["kind"], "client")
-
-    def test_no_filter_collects_every_upload(self) -> None:
-        """``operator_ids=None`` 是全收（「全部归属」用），不是「本节点账号」。"""
-        day = self.data / "client-logs" / "2026-09-14"
-        for code, op_id in (("AB23-CD45", "op-1"), ("ZZ99-ZZ99", "op-away")):
-            (day / code).mkdir(parents=True)
-            (day / code / "logs.jsonl").write_text("{}\n", encoding="utf-8")
-            (day / code / "meta.json").write_text('{"operator": "%s"}' % op_id, encoding="utf-8")
-        rows = diag.list_day_files(self.data, date="2026-09-14")
-        self.assertEqual(sorted(r["rel"] for r in rows), [
-            "client/AB23-CD45/logs.jsonl", "client/ZZ99-ZZ99/logs.jsonl",
-        ])
-
-    def test_empty_id_set_collects_no_upload(self) -> None:
-        """空集 = 不收上报（只看服务日志时用）。"""
-        day = self.data / "client-logs" / "2026-09-14"
-        (day / "AB23-CD45").mkdir(parents=True)
-        (day / "AB23-CD45" / "logs.jsonl").write_text("{}\n", encoding="utf-8")
-        (day / "AB23-CD45" / "meta.json").write_text('{"operator": "op-1"}', encoding="utf-8")
-        self.assertEqual(
-            diag.list_day_files(self.data, date="2026-09-14", operator_ids=frozenset()), []
-        )
-
     def test_legacy_current_file_does_not_duplicate_canonical_name(self) -> None:
         """升级前进来的 ``<operator_id>.log`` 与现行 ``<子系统>.log`` 只能出现一次。
 
@@ -306,23 +264,6 @@ class FileListAndDownloadTests(unittest.TestCase):
         rows = diag.list_day_files(self.data, date=_today(), operator_rows=[op])
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["name"], "alice-ccmgr-%s.log" % _today())
-
-    def test_client_upload_on_another_node_still_downloadable(self) -> None:
-        """上报落在账号归属之外的节点（用户换过机器）：仍要能被找到并下载。
-
-        这时本节点没有该账号的 operator 行，``_username`` 拿不到用户名，归属退回 **user_id**
-        —— 名字不完美，但文件不能因此消失。
-        """
-        day = self.data / "client-logs" / "2026-09-14"
-        (day / "AB23-CD45").mkdir(parents=True)
-        (day / "AB23-CD45" / "logs.jsonl").write_text("{}\n", encoding="utf-8")
-        (day / "AB23-CD45" / "meta.json").write_text('{"operator": "op-away"}', encoding="utf-8")
-
-        rows = diag.list_day_files(
-            self.data, date="2026-09-14", operator_ids=frozenset({"op-away"})
-        )
-        self.assertEqual([r["rel"] for r in rows], ["client/AB23-CD45/logs.jsonl"])
-        self.assertEqual(rows[0]["name"], "op-away-client-AB23-CD45-2026-09-14.jsonl")
 
 
 class _FakeOperator:

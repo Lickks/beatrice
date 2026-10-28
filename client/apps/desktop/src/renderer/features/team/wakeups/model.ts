@@ -5,6 +5,7 @@
 import type { TFunction } from 'i18next';
 
 import { describeSchedule, scheduleSummary } from '../autopilots/autopilotData';
+import { teamTimezone } from '../timezone';
 
 export type WakeupKind = 'event' | 'at' | 'every' | 'cron';
 export type WakeupSource = 'member' | 'employee' | 'system';
@@ -191,12 +192,16 @@ export function controlKind(w: Wakeup, closed: boolean): 'switch' | 'withdraw' |
   return w.kind === 'at' ? 'reschedule' : 'resubscribe';
 }
 
+/** 按 Team 时区（个人资料里选的，没选是系统时区）显示，照 Multica wakeup-presentation */
 export function formatTime(value: string, locale?: string): string {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return value;
   const now = new Date();
-  const sameDay = date.toDateString() === now.toDateString();
+  const timeZone = teamTimezone();
+  const day = (d: Date) => d.toLocaleDateString('en-CA', { timeZone });
+  const sameDay = day(date) === day(now);
   return new Intl.DateTimeFormat(locale, {
+    timeZone,
     hour: '2-digit',
     minute: '2-digit',
     ...(sameDay ? {} : { month: 'short', day: 'numeric' }),

@@ -7,7 +7,8 @@ deferred → queued → dispatched → (waiting_local_directory) → running →
   受员工并发上限和 in_place 资源串行锁约束
 - 完成：任务运行一条评论都没发就用最终输出补一条；失败按原因自动重试，用完重试且该任务没有别的活动
   运行时 ``in_progress`` 退回 ``todo``；运行本身不改任务状态（状态靠说明让数字员工自己改）
-- 停止：团队空间任何成员都能停，动态里公开留痕（ADR-0007）
+- 停止：团队空间任何成员都能停，动态里公开留痕（ADR-0007）；停某个员工的全部运行照 Multica 要能管这个员工
+- 重跑：照 Multica RerunIssue，按任务现任负责人（小队就是队长）新开会话再跑一次，人和数字员工工具共用 :meth:`RunService.rerun_issue`
 - 插话：运行中的人类评论织进当前这一轮，有送达回执
 """
 
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from typing import Any
@@ -29,8 +31,10 @@ from awb_cp.team import models as tm
 from awb_cp.team.core import (
     ACTOR_EMPLOYEE,
     ACTOR_MEMBER,
+    ACTOR_SQUAD,
     ACTOR_SYSTEM,
     RunIdentity,
+    TeamConflict,
     TeamContext,
     TeamError,
     TeamForbidden,
@@ -51,6 +55,7 @@ from awb_cp.team.core import (
     sha256_hex,
     user_dependency,
 )
+from awb_cp.team.mcp import employee_mcp_servers
 from awb_cp.team.pricing import run_cost
 from awb_cp.team.statuses import PRIORITY_INT, effective_status
 
@@ -228,6 +233,19 @@ def _publish_run(session: Session, event: str, payload: dict[str, Any], run: tm.
         publish(session, event, payload, space_id=None, user_id=chat.user_id if chat else None)
         return
     publish(session, event, payload, space_id=run.space_id)
+
+
+def co_author_trailer(session: Session, run: tm.TeamRun) -> str:
+    """提交里的 ``Co-authored-by`` 行：触发这条链的真人。空间设置 ``vcs_co_author`` 关了、没有真人触发
+    （自动驾驶、系统唤醒）时给空串。作者已经是数字员工自己，所以 trailer 署名的是人（Multica 署固定的 multica-agent）。"""
+    space = session.get(tm.TeamSpace, run.space_id)
+    if space is None or (space.settings_json or {}).get("vcs_co_author") is False:
+        return ""
+    human = session.get(cm.User, run.originator_user_id) if run.originator_user_id else None
+    if human is None or human.kind != "human":
+        return ""
+    name = " ".join(re.sub(r"[<>\r\n]", " ", human.display_name or human.username).split()) or human.username
+    return f"Co-authored-by: {name} <{human.username}@beatrice.invalid>"
 
 
 class RunService:
@@ -435,7 +453,9 @@ class RunService:
         return True
 
     def cancel_for(self, session: Session, *, issue_id: str | None = None, employee_id: str | None = None,
-                   trigger_comment_id: str | None = None, actor_type: str = ACTOR_SYSTEM, actor_id: str = "") -> int:
+                   trigger_comment_id: str | None = None, actor_type: str = ACTOR_SYSTEM, actor_id: str = "",
+                   trail: bool = False) -> int:
+        """批量停止。``trail``：人手动停的，像 :meth:`cancel` 一样在各任务动态里留痕（ADR-0007）。"""
         q = select(tm.TeamRun).where(tm.TeamRun.status.in_(PENDING + ACTIVE))
         if issue_id:
             q = q.where(tm.TeamRun.issue_id == issue_id)
@@ -447,8 +467,38 @@ class RunService:
         for run in list(session.scalars(q)):
             self._set_status(session, run, "cancelled", failure_reason="cancelled", completed_at=iso(),
                              cancelled_by_type=actor_type, cancelled_by_id=actor_id or None)
+            if trail and run.issue_id:
+                record_activity(
+                    session, space_id=run.space_id, issue_id=run.issue_id, actor_type=actor_type, actor_id=actor_id,
+                    action="run_cancelled", details={"run_id": run.id, "employee_id": run.employee_id},
+                )
             count += 1
         return count
+
+    def rerun_issue(self, session: Session, issue: tm.TeamIssue, *, actor_type: str, actor_id: str,
+                    originator_user_id: str | None) -> dict[str, Any]:
+        """照 Multica RerunIssue：不要求上次失败；目标是任务现任负责人（小队就是队长），新开会话。
+        先撤掉它在这个任务上还没开跑的运行（正在跑的不动，新运行排在它后面）。"""
+        squad = None
+        if issue.assignee_type == ACTOR_SQUAD and issue.assignee_id:
+            squad = session.get(tm.TeamSquad, issue.assignee_id)
+            employee_id = squad.leader_id if squad is not None and not squad.archived_at else ""
+        else:
+            employee_id = issue.assignee_id if issue.assignee_type == ACTOR_EMPLOYEE else ""
+        employee = session.get(tm.TeamEmployee, employee_id) if employee_id else None
+        if employee is None:
+            raise TeamConflict("the issue is not assigned to a digital employee or squad", "team_rerun_no_employee")
+        if not can_invoke_employee(session, employee, actor_type=actor_type, actor_id=actor_id,
+                                   originator_user_id=originator_user_id):
+            raise TeamForbidden("you do not have permission to start this digital employee", "invocation_not_allowed")
+        for run in session.scalars(select(tm.TeamRun).where(
+                tm.TeamRun.issue_id == issue.id, tm.TeamRun.employee_id == employee.user_id,
+                tm.TeamRun.comment_thread_id == "", tm.TeamRun.status.in_(PENDING))):
+            self._set_status(session, run, "cancelled", failure_reason="cancelled", completed_at=iso(),
+                             cancelled_by_type=actor_type, cancelled_by_id=actor_id or None)
+        return self.enqueue(session, employee_id=employee.user_id, trigger_source="rerun", issue_id=issue.id,
+                            is_leader=squad is not None, squad_id=squad.id if squad else None,
+                            originator_user_id=originator_user_id, force_fresh_session=True)
 
     def steer(self, session: Session, run: tm.TeamRun, comment: tm.TeamComment, author_id: str) -> tm.TeamRunSupplement | None:
         """把人类评论绑成运行中这一轮的插话；运行不在跑就返回 None（调用方走普通触发）。"""
@@ -600,8 +650,11 @@ class RunService:
             "skills": skill_payload,
             # 工位里自带、但这个数字员工停用的 skill 目录名（Multica disabled_runtime_skills），节点运行前关掉
             "disabled_skills": [str(n) for n in employee.disabled_runtime_skills_json or []],
+            # 空间设置 vcs_co_author 开着时，员工提交末尾加这个 trailer（节点装 prepare-commit-msg hook，按运行环境变量生效）
+            "coauthor": co_author_trailer(session, run),
             "memory": {"enabled": bool(employee.memory_enabled), "scope_key": spec.get("memory_scope", "")},
-            "mcp_servers": dict(employee.mcp_config_json or {}),
+            # 分配且启用的空间库条目 + 它自己的配置（同名以自己的为准）
+            "mcp_servers": employee_mcp_servers(session, employee),
         }
 
     def _prior_session(self, session: Session, run: tm.TeamRun) -> dict[str, Any] | None:
@@ -1182,6 +1235,27 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             service.cancel(session, run.id, actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(run_view(session, run))
 
+    @router.post("/v1/employees/{employee_id}/cancel-tasks")
+    def cancel_employee_runs(employee_id: str, user: dict = Depends(current_user)) -> Any:
+        """停止某员工的全部排队 / 进行中运行（Multica CancelAgentTasks）：照 Multica 要能管这个员工；各任务动态里留痕。"""
+        from awb_cp.team.employees import _managed
+
+        with ctx.session() as session:
+            employee = _managed(session, employee_id, user["id"])
+            return ok({"cancelled": service.cancel_for(session, employee_id=employee.user_id, actor_type=ACTOR_MEMBER,
+                                                       actor_id=user["id"], trail=True)})
+
+    @router.post("/v1/issues/{issue_id}/rerun")
+    def rerun_issue(issue_id: str, user: dict = Depends(current_user)) -> Any:
+        """按现任负责人重跑（Multica POST /api/issues/{id}/rerun）：不要求上次失败，新会话；要能调用这个员工。"""
+        with ctx.session() as session:
+            issue = session.get(tm.TeamIssue, issue_id)
+            if issue is None:
+                raise TeamNotFound("issue not found", "team_issue_not_found")
+            require_member(session, issue.space_id, user["id"])
+            return ok(service.rerun_issue(session, issue, actor_type=ACTOR_MEMBER, actor_id=user["id"],
+                                          originator_user_id=user["id"]))
+
     @router.post("/v1/runs/{run_id}/retry")
     def retry_run(run_id: str, user: dict = Depends(current_user)) -> Any:
         """手动重试：再次调用当时负责这次运行的数字员工（不是现任负责人），要有 Access。"""
@@ -1245,9 +1319,9 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             ident = service.resolve_token(session, str((body or {}).get("token") or ""))
             spec = ctx.tools.get(name)
-            if spec is None:
+            if spec is None or (spec.visible and not spec.visible(session, ident)):
                 raise TeamNotFound(f"unknown tool: {name}", "UNKNOWN_TOOL",
-                                   data={"available": [t.name for t in ctx.tools.all()]})
+                                   data={"available": [t.name for t in ctx.tools.visible_to(session, ident)]})
             return ok(spec.handler(session, ctx, ident, args))
 
     @router.post("/node/v1/tools/list")
@@ -1255,8 +1329,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         _node(request, authorization)
         category = (body or {}).get("category")
         with ctx.session() as session:
-            service.resolve_token(session, str((body or {}).get("token") or ""))
-        tools = ctx.tools.all()
+            ident = service.resolve_token(session, str((body or {}).get("token") or ""))
+            tools = ctx.tools.visible_to(session, ident)
         if not category:
             counts: dict[str, int] = {}
             for tool in tools:

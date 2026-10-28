@@ -162,7 +162,6 @@ describe('TemplatesSettings', () => {
     await screen.findByRole('group', { name: 'Mine' });
     expect(screen.queryByRole('button', { name: 'publish.open' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'library.install' })).toBeNull();
-    expect(screen.getByText('library.installNeedsAdmin')).toBeTruthy();
   });
 
   it('withdraw asks first and only calls the API when confirmed', async () => {

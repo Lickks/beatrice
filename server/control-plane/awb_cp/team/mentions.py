@@ -1,6 +1,7 @@
 """结构化提及（Multica util/mention.go），全模块共用。
 
-格式 ``[@名字](mention://<employee|member|squad|issue|all>/<id>)``；纯文本 ``@名字`` 不算提及。
+格式 ``[@名字](mention://<employee|member|squad|issue|project|all>/<id>)``（任务、项目不带 @）；纯文本 ``@名字`` 不算提及。
+任务、项目提及只是链接：不通知、不触发数字员工，评论照常按「回复谁 → 讨论里有谁 → 负责人」路由（照 Multica）。
 引用块里的提及由客户端转义成 ``mention&#58;//``，不会被这里匹配。
 """
 
@@ -9,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-MENTION_RE = re.compile(r"\[@?(.+?)\]\(mention://(member|employee|squad|issue|all)/([0-9A-Za-z_\-]+)\)")
+MENTION_RE = re.compile(r"\[@?(.+?)\]\(mention://(member|employee|squad|issue|project|all)/([0-9A-Za-z_\-]+)\)")
 NOTE_RE = re.compile(r"^\s*/note(\s|$)", re.IGNORECASE)
 
 

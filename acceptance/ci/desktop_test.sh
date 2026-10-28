@@ -3,7 +3,7 @@
 # 只跑本次改动的用例：参数给用例文件，ACC_CASE 给编号（按用例名前缀过滤）；不给参数跑全部文件。
 # ACC_FILE_TIMEOUT：单个用例文件的总时限（毫秒），超了整个文件判失败、进程被杀，接着跑下一个文件。
 set -u
-# 先抢 Beatrice-dev 的锁，免得跑到一半被别的会话的流水线重启。
+# 先抢 Beatrice-dev 的锁，免得跑到一半被别的会话重启。
 [ -n "${ACC_DEV_LOCK_HELD:-}" ] || exec sh "$(dirname "$0")/dev_lock.sh" sh "$0" "$@"
 cd "$(dirname "$0")/../.."
 [ $# -gt 0 ] || set -- acceptance/desktop/*.test.mjs

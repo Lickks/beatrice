@@ -1,11 +1,13 @@
 """客户端日志上报的落盘端。
 
-桌面端把**已脱敏**的日志按上传编号分批送上来，落到
-``<data_dir>/client-logs/<YYYY-MM-DD>/<编号>/``（日期按北京时间）：一份 ``meta.json`` 记环境信息，
-一份 ``logs.jsonl`` 按到达顺序追加。用户报障时口述编号，管理员在服务器上按编号直接取。
+桌面端把**已脱敏**的日志按上传编号分批送上来，经收到它的执行节点转给控制面，控制面写进对象存储
+``client-logs/<YYYY-MM-DD>/<编号>/``（日期按北京时间）：一份 ``meta.json`` 记环境信息，每一批
+一个 ``logs-<毫秒时间戳>-<随机>.jsonl``（按名字排序即到达顺序）。用户报障时口述编号，管理员在
+管理端「日志」页按编号取，下载时各批拼成一份 ``logs.jsonl``。
 
 不进 MySQL：这是排障物料——体量大、只按编号取一次、过期即删。塞进数据库只会让备份
-和迁移跟着变重，而检索需求就只有「按编号找」这一种，目录名已经满足。
+和迁移跟着变重，而检索需求就只有「按编号找」这一种，目录名已经满足。每批单独成对象，
+追加就不用把整份重写一遍。
 
 信任边界：脱敏在**客户端**做（`main/log-upload/redact.ts` 的白名单），服务端不再解析
 正文，只做体量与形状校验后原样落盘。所以这里的校验目标不是「内容安全」，而是
@@ -15,15 +17,19 @@
 from __future__ import annotations
 
 import json
-import os
+import logging
 import re
-import shutil
 import time
+import uuid
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-from awb_common.logging_setup import log_date
+from awb_common.logging_setup import log_date, log_file_name
+from awb_common.objectstore import ObjectNotFound, ObjectStore
+
+log = logging.getLogger("awb.client-logs")
+
+ROOT = "client-logs/"
 
 
 # 与客户端 `shared/logUpload.ts` 的 UPLOAD_CODE_ALPHABET 逐字对应（去掉了 0/1/I/L/O/U）。
@@ -74,6 +80,13 @@ class ClientLogError(Exception):
         self.code = code
 
 
+#: 单个日志文件下载的字节上限：控制面要把它 base64 过 JSON，太大不划算，管理端也吃不消。
+EXPORT_MAX_BYTES_PER_FILE = 64 * 1024 * 1024
+
+_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_PART_RE = re.compile(r"^logs-(\d+)-[0-9a-f]{8}\.jsonl$")
+
+
 @dataclass
 class StoredBatch:
     upload_code: str
@@ -83,8 +96,8 @@ class StoredBatch:
     path: str
 
 
-def _root(data_dir: Path) -> Path:
-    return Path(data_dir) / "client-logs"
+def _prefix(day: str, code: str) -> str:
+    return f"{ROOT}{day}/{code}/"
 
 
 def _require_upload_code(raw: Any) -> str:
@@ -131,45 +144,44 @@ def _clean_logs(raw: Any) -> list[dict[str, str]]:
     return out
 
 
-def _dir_size(path: Path) -> int:
-    total = 0
-    for entry in path.glob("*"):
-        try:
-            total += entry.stat().st_size
-        except OSError:
-            continue
-    return total
+def prune(objects: ObjectStore, *, now: float | None = None, retention_days: int = RETENTION_DAYS) -> int:
+    """删掉超过保留期的整天。返回删除的天数。
 
-
-def prune(data_dir: Path, *, now: float | None = None, retention_days: int = RETENTION_DAYS) -> int:
-    """删掉超过保留期的整天目录。返回删除的天数。
-
-    按目录名（``YYYY-MM-DD``）判断而不是 mtime：追加写会不断刷新 mtime，
-    按 mtime 判会让一个持续被写的旧日期永远留着。
+    按目录名（``YYYY-MM-DD``）判断，不看对象时间：与「这一天的日志」的口径一致。
     """
-    root = _root(data_dir)
-    if not root.is_dir():
-        return 0
     cutoff = log_date((now or time.time()) - retention_days * 86400)
     removed = 0
-    for child in root.iterdir():
-        if not child.is_dir() or not re.match(r"^\d{4}-\d{2}-\d{2}$", child.name):
+    for day in objects.list_dirs(ROOT):
+        if not _DAY_RE.match(day) or day >= cutoff:
             continue
-        if child.name >= cutoff:
-            continue
-        shutil.rmtree(child, ignore_errors=True)
+        for key in list(objects.list_keys(f"{ROOT}{day}/")):
+            objects.delete(key)
         removed += 1
     return removed
 
 
+def _parts(objects: ObjectStore, day: str, code: str) -> tuple[list[tuple[str, int]], bool]:
+    """``(按到达顺序排好的 (键, 大小), meta.json 是否已存在)``。"""
+    parts: list[tuple[str, int]] = []
+    has_meta = False
+    for info in objects.list_objects(_prefix(day, code)):
+        name = info.key.rsplit("/", 1)[-1]
+        if name == "meta.json":
+            has_meta = True
+        elif _PART_RE.match(name):
+            parts.append((info.key, info.size))
+    parts.sort()
+    return parts, has_meta
+
+
 def store_batch(
-    data_dir: Path,
+    objects: ObjectStore,
     operator: str,
     params: dict[str, Any],
     *,
     now: float | None = None,
 ) -> StoredBatch:
-    """落盘一批客户端日志。同一个上传编号的多批会追加进同一份 ``logs.jsonl``。"""
+    """存一批客户端日志。同一个上传编号的多批按到达顺序拼成一份正文。"""
     meta = _clean_meta(params.get("meta"))
     upload_code = _require_upload_code(meta.get("uploadCode") or params.get("uploadCode"))
     logs = _clean_logs(params.get("logs"))
@@ -183,52 +195,100 @@ def store_batch(
 
     stamp = now or time.time()
     day = log_date(stamp)
-    target = _root(data_dir) / day / upload_code
-    is_new = not target.exists()
-    # 0o700：这是排障物料，只有跑 Server 的身份该读得到。operator 进程不需要访问。
-    target.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if is_new:
-        # 新编号才做一次清理：追加批次时再扫一遍目录纯属浪费。
+    prefix = _prefix(day, upload_code)
+    parts, has_meta = _parts(objects, day, upload_code)
+    if not parts and not has_meta:
+        # 新编号才做一次清理：追加批次时再扫一遍纯属浪费；清理失败不拦上报。
         try:
-            prune(data_dir, now=stamp)
-        except OSError:
-            pass
+            prune(objects, now=stamp)
+        except Exception:  # noqa: BLE001
+            log.warning("client log prune failed", exc_info=True)
 
-    if _dir_size(target) + len(encoded) > MAX_BYTES_PER_UPLOAD:
+    if sum(size for _, size in parts) + len(encoded) > MAX_BYTES_PER_UPLOAD:
         raise ClientLogError(f"upload {upload_code} exceeds {MAX_BYTES_PER_UPLOAD} bytes", "client_log_too_large")
 
-    meta_path = target / "meta.json"
-    if not meta_path.exists():
+    if not has_meta:
         record = {
             **meta,
             "uploadCode": upload_code,
             "operator": operator,
             "receivedAt": int(stamp * 1000),
         }
-        _write_private(meta_path, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+        objects.put_bytes(
+            prefix + "meta.json",
+            (json.dumps(record, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+            "application/json",
+        )
 
-    logs_path = target / "logs.jsonl"
-    existed = logs_path.exists()
-    with open(logs_path, "a", encoding="utf-8") as fh:
-        fh.write(body)
-    if not existed:
-        os.chmod(logs_path, 0o600)
+    part = f"{prefix}logs-{int(stamp * 1000):013d}-{uuid.uuid4().hex[:8]}.jsonl"
+    objects.put_bytes(part, encoded, "application/x-ndjson")
 
     return StoredBatch(
         upload_code=upload_code,
         day=day,
         records=len(logs),
         bytes_written=len(encoded),
-        path=str(target),
+        path=prefix,
     )
 
 
-#: 一次 list 最多扫多少个上传目录。管理端按时间倒序看最近的，扫全量没有意义。
+def import_chunk(
+    objects: ObjectStore,
+    *,
+    day: str,
+    code: str,
+    meta: dict[str, Any],
+    text: str,
+    seq: int,
+    last: bool,
+) -> bool:
+    """搬迁升级前落在节点磁盘上的上报：节点按序一块块送来。返回 False = 这个编号早已在库里，不必再送。
+
+    第一块（``seq == 0``）先看 meta.json：已有就跳过，没有就清掉半截残留重来；meta.json 在
+    最后一块之后才写，所以「有 meta」就等于「搬完了」。
+    """
+    if not _DAY_RE.match(day or "") or not _UPLOAD_CODE_RE.match(code or ""):
+        raise ClientLogError("bad day or uploadCode")
+    prefix = _prefix(day, code)
+    if seq == 0:
+        existing = list(objects.list_keys(prefix))
+        if prefix + "meta.json" in existing:
+            return False
+        for key in existing:
+            objects.delete(key)
+    received = int(meta.get("receivedAt") or 0)
+    if text:
+        objects.put_bytes(
+            f"{prefix}logs-{received + seq:013d}-{uuid.uuid4().hex[:8]}.jsonl",
+            text.encode("utf-8"),
+            "application/x-ndjson",
+        )
+    if last:
+        record = {**_clean_meta(meta), "uploadCode": code, "operator": str(meta.get("operator") or ""), "receivedAt": received}
+        objects.put_bytes(prefix + "meta.json", (json.dumps(record, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), "application/json")
+    return True
+
+
+#: 一次 list 最多扫多少个上传。管理端按时间倒序看最近的，扫全量没有意义。
 MAX_LIST_SCAN = 2000
 
 
+def _normalize_code_query(code: str | None) -> str | None:
+    raw = (code or "").strip().upper().replace("-", "")
+    return raw or None
+
+
+def _read_meta(objects: ObjectStore, day: str, code: str) -> dict[str, Any]:
+    try:
+        meta = json.loads(objects.get_bytes(_prefix(day, code) + "meta.json").decode("utf-8"))
+    except (ObjectNotFound, ValueError):
+        # meta 坏了不该让整条记录消失 —— 正文才是排障要的东西。
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
 def list_uploads(
-    data_dir: Path,
+    objects: ObjectStore,
     *,
     limit: int = 200,
     operator: str | None = None,
@@ -239,62 +299,111 @@ def list_uploads(
     `code` 支持大小写与缺失连字符的输入：用户是**口述**编号给管理员的，
     要求管理员一字不差地敲回来没有道理。
     """
-    root = _root(data_dir)
-    if not root.is_dir():
-        return []
     wanted_operator = (operator or "").strip().lower() or None
     wanted_code = _normalize_code_query(code)
 
     rows: list[dict[str, Any]] = []
     scanned = 0
     # 目录名是 YYYY-MM-DD,倒序遍历即时间倒序,不用先全量读再排。
-    for day_dir in sorted((d for d in root.iterdir() if d.is_dir()), reverse=True):
-        for upload_dir in sorted(day_dir.iterdir(), reverse=True):
+    for day in sorted((d for d in objects.list_dirs(ROOT) if _DAY_RE.match(d)), reverse=True):
+        for upload_code in sorted(objects.list_dirs(f"{ROOT}{day}/"), reverse=True):
             if scanned >= MAX_LIST_SCAN or len(rows) >= limit:
                 return rows
-            if not upload_dir.is_dir():
-                continue
             scanned += 1
-            if wanted_code and wanted_code not in upload_dir.name.replace("-", ""):
+            if wanted_code and wanted_code not in upload_code.replace("-", ""):
                 continue
-            row = _read_meta(day_dir.name, upload_dir)
-            if row is None:
+            parts, _ = _parts(objects, day, upload_code)
+            if not parts:
+                # 没有正文的目录不是一条可用记录(半截写入 / 被手工删过)。
                 continue
+            meta = _read_meta(objects, day, upload_code)
+            row = {
+                **{k: v for k, v in meta.items() if k in (*_META_FIELDS, "operator", "receivedAt")},
+                "uploadCode": meta.get("uploadCode") or upload_code,
+                "day": day,
+                "bytes": sum(size for _, size in parts),
+            }
             if wanted_operator and wanted_operator not in str(row.get("operator", "")).lower():
                 continue
             rows.append(row)
     return rows
 
 
-def _normalize_code_query(code: str | None) -> str | None:
-    raw = (code or "").strip().upper().replace("-", "")
-    return raw or None
+def day_files(
+    objects: ObjectStore,
+    *,
+    date: str,
+    operator_ids: frozenset[str] | None = None,
+    user_names: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """这一天的客户端上报，按「日志」页的文件清单口径给出（不含正文）。
+
+    ``operator_ids``：``None`` = 全收；集合 = 只收这些 **user_id** 的上报（空集 = 不收）。
+    ``rel`` 是 ``client/<编号>/logs.jsonl``，``name`` 是规范下载名；``user_names`` 把 user_id
+    换成用户名，查不到（账号已删）就退回 user_id，文件仍要能下载。
+    """
+    if not _DAY_RE.match(date or "") or operator_ids is not None and not operator_ids:
+        return []
+    names = user_names or {}
+    out: list[dict[str, Any]] = []
+    for code in sorted(objects.list_dirs(f"{ROOT}{date}/")):
+        if not _UPLOAD_CODE_RE.match(code):
+            continue
+        parts, _ = _parts(objects, date, code)
+        size = sum(size for _, size in parts)
+        if size <= 0:
+            continue
+        uploader = str(_read_meta(objects, date, code).get("operator") or "")
+        if operator_ids is not None and uploader not in operator_ids:
+            continue
+        owner = names.get(uploader) or uploader or "client"
+        last = _PART_RE.match(parts[-1][0].rsplit("/", 1)[-1])
+        out.append(
+            {
+                "rel": f"client/{code}/logs.jsonl",
+                "name": log_file_name(owner, date, subsystem=f"client-{code}", ext="jsonl"),
+                "group": "client",
+                "owner": owner,
+                "kind": "client",
+                "bytes": size,
+                "mtimeMs": int(last.group(1)) if last else 0,
+                "_code": code,
+            }
+        )
+    return out
 
 
-def _read_meta(day: str, upload_dir: Path) -> dict[str, Any] | None:
-    logs_path = upload_dir / "logs.jsonl"
-    try:
-        size = logs_path.stat().st_size
-    except OSError:
-        # 没有正文的目录不是一条可用记录(半截写入 / 被手工删过)。
+def read_body(objects: ObjectStore, date: str, item: dict[str, Any]) -> bytes | None:
+    """:func:`day_files` 里某一项的正文（各批拼成一份）。超 ``EXPORT_MAX_BYTES_PER_FILE`` 或读不到返回 None。"""
+    if item["bytes"] > EXPORT_MAX_BYTES_PER_FILE:
         return None
-    meta: dict[str, Any] = {}
+    parts, _ = _parts(objects, date, item["_code"])
     try:
-        meta = json.loads((upload_dir / "meta.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        # meta 坏了不该让整条记录消失 —— 正文才是排障要的东西。
-        meta = {}
-    if not isinstance(meta, dict):
-        meta = {}
-    return {
-        **{k: v for k, v in meta.items() if k in (*_META_FIELDS, "operator", "receivedAt")},
-        "uploadCode": meta.get("uploadCode") or upload_dir.name,
-        "day": day,
-        "bytes": size,
-    }
+        return b"".join(objects.get_bytes(key) for key, _ in parts)
+    except ObjectNotFound:
+        return None
 
 
-def _write_private(path: Path, text: str) -> None:
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    os.chmod(path, 0o600)
+def read_day_file(
+    objects: ObjectStore,
+    *,
+    date: str,
+    rel: str,
+    operator_ids: frozenset[str] | None = None,
+    user_names: dict[str, str] | None = None,
+) -> dict[str, Any] | None:
+    """取 :func:`day_files` 清单里某个文件的**原始字节**（base64）。
+
+    ``rel`` 只当查表的键：不在清单里（越界 / 猜的编号 / 超上限）返回 None。
+    """
+    import base64
+
+    for item in day_files(objects, date=date, operator_ids=operator_ids, user_names=user_names):
+        if item["rel"] != rel:
+            continue
+        data = read_body(objects, date, item)
+        if data is None:
+            return None
+        public = {k: v for k, v in item.items() if k not in ("_code", "mtimeMs")}
+        return {**public, "bytes": len(data), "b64": base64.b64encode(data).decode("ascii")}
+    return None

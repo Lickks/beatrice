@@ -34,6 +34,7 @@ import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
+import { useContextMenu } from '../../components/contextMenu';
 import { useTeamEvents } from '../../events';
 import { useTeamSpaceId } from '../../nav';
 import {
@@ -99,6 +100,26 @@ export function QuickActionsSettings() {
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<QuickAction | null>(null);
   const [creating, setCreating] = useState(false);
+  // 行上右键弹「…」那份菜单，记住右键的是哪一行
+  const ctx = useContextMenu();
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const rowMenu = (a: QuickAction) => (
+    <>
+      <DropdownMenuItem onSelect={() => setEditing(a)}>
+        <Pencil size={14} className="mr-2" />
+        {t('table.edit')}
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => void toggleArchive(a)}>
+        {a.status === 'active' ? <Archive size={14} className="mr-2" /> : <ArchiveRestore size={14} className="mr-2" />}
+        {a.status === 'active' ? t('table.archive') : t('table.restore')}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void remove(a)}>
+        <Trash2 size={14} className="mr-2" />
+        {t('table.delete')}
+      </DropdownMenuItem>
+    </>
+  );
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -170,7 +191,7 @@ export function QuickActionsSettings() {
           </thead>
           <tbody>
             {rows.map((a) => (
-              <tr key={a.id} className={cn('border-b border-[var(--border-default)] last:border-0', a.status !== 'active' && 'opacity-60')}>
+              <tr key={a.id} className={cn('border-b border-[var(--border-default)] last:border-0', a.status !== 'active' && 'opacity-60')} onContextMenu={canManage(a) ? (e) => { setMenuId(a.id); ctx.onContextMenu(e); } : undefined}>
                 <td className="px-3 py-2">
                   <div className="flex min-w-0 items-center gap-2 text-13">
                     <Zap size={14} className="shrink-0 text-muted-foreground" />
@@ -206,23 +227,10 @@ export function QuickActionsSettings() {
                           <MoreHorizontal size={14} />
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onSelect={() => setEditing(a)}>
-                          <Pencil size={14} className="mr-2" />
-                          {t('table.edit')}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => void toggleArchive(a)}>
-                          {a.status === 'active' ? <Archive size={14} className="mr-2" /> : <ArchiveRestore size={14} className="mr-2" />}
-                          {a.status === 'active' ? t('table.archive') : t('table.restore')}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void remove(a)}>
-                          <Trash2 size={14} className="mr-2" />
-                          {t('table.delete')}
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
+                      <DropdownMenuContent align="end">{rowMenu(a)}</DropdownMenuContent>
                     </DropdownMenu>
                   )}
+                  {menuId === a.id && ctx.menu(rowMenu(a))}
                 </td>
               </tr>
             ))}

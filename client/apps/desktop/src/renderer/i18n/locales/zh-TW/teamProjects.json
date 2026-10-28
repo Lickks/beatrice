@@ -129,5 +129,11 @@
     "auth": "沒有存取權限",
     "notFound": "倉庫不存在或沒有權限",
     "timeout": "連線逾時"
+  },
+  "batch": {
+    "pin": "置頂",
+    "deleteTitle_other": "刪除 {{count}} 個專案？",
+    "deleted_other": "已刪除 {{count}} 個專案",
+    "deletePartial": "已刪除 {{count}} 個，{{failed}} 個失敗"
   }
 }

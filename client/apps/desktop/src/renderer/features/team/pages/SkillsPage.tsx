@@ -2,13 +2,16 @@
  * Skills 列表（照 Multica skills-page）：页头图标 + 标题 + 个数，表格垫卡片底（同项目列表）；
  * 名称列吃剩下的宽度（至少 240px），挂了它的数字员工写头像 + 名字，来源、创建者在窄窗口收起；
  * 按名称搜索，点一行进详情，右上角「新建 Skill」打开四种方式的新建对话框。
- * 多选后底部浮条「从来源更新」：逐个重新下载能更新的（GitHub / Skills.sh / ClawHub 来源且有权限），单个失败不影响其余。
+ * 工具条照 Multica skill-list-toolbar：按使用状态（已使用 / 未使用）、来源、数字员工、创建者、标签筛选，「显示」里排序和列开关，表头也能点着排。
+ * 多选后底部浮条照 Multica skill-list-actions：「挂到数字员工」（选一名你能管的员工，把选中的都挂上，已全挂上的不能选）、
+ * 「从来源更新」（逐个重新下载能更新的：GitHub / Skills.sh / ClawHub 来源且有权限，单个失败不影响其余）、「删除」（选中的都能管才可点，逐个删）。
  */
-import { BookOpenText, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { BookOpenText, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
+import { agentKindToVendor, VendorIcon } from '@/components/sidebar/VendorIcon';
 import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Input } from '@/components/ui/input';
@@ -16,20 +19,51 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
+import {
+  countBy,
+  countTrailing,
+  filterRows,
+  ListBatchBar,
+  ListDisplayMenu,
+  ListFilterMenu,
+  SelectBox,
+  sortRows,
+  SortTh,
+  useListView,
+  useSelection,
+  type ListView,
+} from '../components/ListToolbar';
+import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
+import type { Engine } from '../employees/types';
 import { EmptyState } from '../inbox/EmptyState';
-import { LabelChips } from '../issues/pickers';
+import { LabelChips, OptionsPicker } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { CreateSkillDialog } from '../skills/CreateSkillDialog';
-import { originKey, REFRESHABLE, skillErrorText, useTeamResource, type TeamSkill } from '../skills/skills';
+import { OriginLabel } from '../skills/OriginLabel';
+import { REFRESHABLE, skillErrorText, useTeamResource, type TeamSkill } from '../skills/skills';
 
 interface SkillEmployeeLite {
   id: string;
   name: string;
   avatar: string;
+  engine?: Engine;
+  can_manage?: boolean;
+  archived_at?: string | null;
   skills?: { id: string }[];
 }
+
+type SortField = 'name' | 'usedBy' | 'updated' | 'created';
+type Column = 'usedBy' | 'source' | 'createdBy' | 'updated' | 'created';
+/** 照 Multica SKILL_SORT_DEFAULT_DIRECTION；默认显示的列沿用改版前的表格（Multica 默认还藏起来源） */
+const SORT_DIR = { name: 'asc', usedBy: 'desc', updated: 'desc', created: 'desc' } as const;
+const DEFAULT_VIEW: ListView<SortField, Column> = { sort: 'updated', dir: 'desc', hidden: ['created'], filters: {} };
+const COLUMNS: Column[] = ['usedBy', 'source', 'createdBy', 'updated', 'created'];
+const ORIGINS = ['manual', 'github', 'skills_sh', 'clawhub', 'runtime_local'];
+
+const sortValue = (field: SortField) => (s: TeamSkill): string | number =>
+  field === 'usedBy' ? s.employee_count : field === 'updated' ? Date.parse(s.updated_at) : field === 'created' ? Date.parse(s.created_at) : s.name;
 
 /** 挂了它的数字员工：一名写头像 + 名字，多名头像叠起来、超过 3 名补「+N」；没挂写 0 */
 function UsedBy({ employees, count }: { employees: SkillEmployeeLite[]; count: number }) {
@@ -64,11 +98,11 @@ const updatable = (s: TeamSkill) => s.can_manage && !!s.origin && REFRESHABLE.in
 
 export function SkillsPage() {
   const { t, i18n } = useTranslation('teamSkills');
+  const tl = useTranslation('team').t;
   const spaceId = useTeamSpaceId();
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   const [q, setQ] = useState('');
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [updating, setUpdating] = useState(false);
   const { confirm } = useConfirmDialog();
   const { data, error, loading, refresh } = useTeamResource<TeamSkill[]>(
@@ -76,30 +110,72 @@ export function SkillsPage() {
     (type) => type.startsWith('skill:') || type === 'employee:updated' || type === 'employee:archived',
   );
   // 「数字员工」列要头像和名字：员工列表里带着各自挂的 skill，反过来按 skill 归组
-  const { data: employees } = useTeamResource<SkillEmployeeLite[]>(
+  const { data: employees, refresh: refreshEmployees } = useTeamResource<SkillEmployeeLite[]>(
     `/team/v1/spaces/${encodeURIComponent(spaceId)}/employees`, [],
     (type) => type.startsWith('employee:') || type.startsWith('skill:'),
   );
+  const staff = useMemo(() => (Array.isArray(employees) ? employees : []), [employees]);
   const usedBy = useMemo(() => {
     const map = new Map<string, SkillEmployeeLite[]>();
-    for (const e of Array.isArray(employees) ? employees : []) {
+    for (const e of staff) {
       for (const s of e.skills ?? []) map.set(s.id, [...(map.get(s.id) ?? []), e]);
     }
     return map;
-  }, [employees]);
+  }, [staff]);
+  const list = useListView<SortField, Column>(`team.skills.view.${spaceId}`, DEFAULT_VIEW, SORT_DIR);
+  const { view } = list;
+  const skills = useMemo(() => (Array.isArray(data) ? data : []), [data]);
+  const dims = useMemo(
+    () => ({
+      usage: (s: TeamSkill) => (s.employee_count > 0 ? 'used' : 'unused'),
+      origin: (s: TeamSkill) => s.origin?.type ?? 'manual',
+      employee: (s: TeamSkill) => (usedBy.get(s.id) ?? []).map((e) => e.id),
+      creator: (s: TeamSkill) => s.created_by,
+      label: (s: TeamSkill) => (s.labels ?? []).map((l) => l.id),
+    }),
+    [usedBy],
+  );
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return (Array.isArray(data) ? data : []).filter(
+    const searched = skills.filter(
       (s) => !needle || s.name.toLowerCase().includes(needle) || s.description.toLowerCase().includes(needle));
-  }, [data, q]);
+    return sortRows(filterRows(searched, view.filters, dims), view.dir, sortValue(view.sort), (s) => s.name);
+  }, [skills, q, view.filters, view.sort, view.dir, dims]);
+  const filterDims = useMemo(() => {
+    const counts = (dim: keyof typeof dims) => countBy(skills, dims[dim]);
+    const usage = counts('usage');
+    const origin = counts('origin');
+    const employee = counts('employee');
+    const creator = counts('creator');
+    const label = counts('label');
+    const labels = new Map(skills.flatMap((s) => s.labels ?? []).map((l) => [l.id, l]));
+    return [
+      { key: 'usage', label: t('filter.usage'), options: (['used', 'unused'] as const).map((u) => ({ value: u, label: t(`filter.${u}`), trailing: countTrailing(usage.get(u)) })) },
+      { key: 'origin', label: t('table.source'), options: ORIGINS.filter((o) => origin.has(o)).map((o) => ({ value: o, label: t(`origin.${o}`), trailing: countTrailing(origin.get(o)) })) },
+      {
+        key: 'employee',
+        label: t('table.usedBy'),
+        options: staff.filter((e) => employee.has(e.id)).map((e) => ({
+          value: e.id, label: e.name, icon: <EmployeeAvatar avatar={e.avatar} name={e.name} size={18} />, trailing: countTrailing(employee.get(e.id)),
+        })),
+      },
+      {
+        key: 'creator',
+        label: t('table.createdBy'),
+        options: [...creator].map(([id, n]) => ({ value: id, label: skills.find((s) => s.created_by === id)?.created_by_name || id, trailing: countTrailing(n) })),
+      },
+      {
+        key: 'label',
+        label: t('filter.labels'),
+        options: [...labels.values()].map((l) => ({
+          value: l.id, label: l.name, icon: <span className="size-2 shrink-0 rounded-full" style={{ background: l.color }} />, trailing: countTrailing(label.get(l.id)),
+        })),
+      },
+    ].filter((d) => d.options.length > 0);
+  }, [skills, staff, dims, t]);
+  const sel = useSelection(rows.map((s) => s.id));
+  const picked = rows.filter((s) => sel.selected.has(s.id));
   const open = (id: string) => navigate(teamPath(spaceId, `skills/${encodeURIComponent(id)}`));
-  const picked = rows.filter((s) => selected.has(s.id));
-  const allPicked = rows.length > 0 && picked.length === rows.length;
-  const toggle = (id: string) => setSelected((prev) => {
-    const next = new Set(prev);
-    if (!next.delete(id)) next.add(id);
-    return next;
-  });
 
   /** Multica UpdateSkillsDialog：逐个刷新、单个失败不中断；全部成功才清空选择，方便重试 */
   const updateFromSource = async () => {
@@ -124,10 +200,46 @@ export function SkillsPage() {
     refresh();
     if (failed === 0) {
       toast.success(t('batch.updated', { count: targets.length }));
-      setSelected(new Set());
+      sel.clear();
     } else {
       toast.error(t('batch.partial', { count: targets.length - failed, failed }));
     }
+  };
+
+  /** Multica AddToAgentDialog：只列能管的员工；接口是「确保挂上」，只补缺的那些 */
+  const attachable = staff.filter((e) => e.can_manage && !e.archived_at);
+  const attachTo = async (id: string) => {
+    const emp = attachable.find((e) => e.id === id);
+    if (!emp) return;
+    const has = new Set((emp.skills ?? []).map((s) => s.id));
+    const missing = picked.filter((s) => !has.has(s.id)).map((s) => s.id);
+    try {
+      await teamApi.post(`/team/v1/employees/${encodeURIComponent(id)}/skills/add`, { skill_ids: missing });
+      toast.success(t('batch.attached', { name: emp.name }));
+      refresh();
+      refreshEmployees();
+    } catch (e) {
+      toast.error(skillErrorText(t, e));
+    }
+  };
+
+  const allDeletable = picked.every((s) => s.can_manage);
+  /** Multica DeleteSkillsDialog：逐个删，单个失败不影响其余 */
+  const removePicked = async () => {
+    const count = picked.length;
+    const ok = await confirm({
+      title: t('batch.deleteTitle', { count }),
+      description: t('batch.deleteDesc', { count }),
+      confirmText: t('detail.delete'),
+      confirmVariant: 'destructive',
+    });
+    if (!ok) return;
+    let failed = 0;
+    for (const s of picked) await teamApi.del(`/team/v1/skills/${encodeURIComponent(s.id)}`).catch(() => failed++);
+    if (failed) toast.error(t('batch.deletePartial', { count: count - failed, failed }));
+    else toast.success(t('batch.deleted', { count }));
+    sel.clear();
+    refresh();
   };
 
   const empty = !loading && !error && (data ?? []).length === 0;
@@ -139,6 +251,15 @@ export function SkillsPage() {
   );
   const th = 'whitespace-nowrap px-2 py-2 font-normal';
   const td = 'whitespace-nowrap px-2 py-2';
+  const show = list.visible;
+  const columnLabel: Record<Column, string> = {
+    usedBy: t('table.usedBy'), source: t('table.source'), createdBy: t('table.createdBy'), updated: t('table.updated'), created: t('table.created'),
+  };
+  const sortTh = (field: SortField, className: string) => (
+    <SortTh className={className} label={field === 'name' ? t('table.name') : columnLabel[field]} active={view.sort === field}
+      dir={view.dir} onSort={() => list.toggleSort(field)} />
+  );
+  const filtered = Object.values(view.filters).some((v) => v.length > 0);
 
   return (
     <TeamPage
@@ -148,16 +269,38 @@ export function SkillsPage() {
       actions={!empty && createButton('md')}
     >
       <div className="flex h-full flex-col px-6 py-4">
-        {error ? (
-          <p className="text-13 text-[var(--error-fg)]" role="alert">{skillErrorText(t, error)}</p>
+        {loading ? (
+          <SkeletonRows rows={6} />
+        ) : error && skills.length === 0 ? (
+          <LoadFailed title={t('loadFailedTitle')} message={skillErrorText(t, error)} onRetry={refresh} />
         ) : empty ? (
           <EmptyState icon={BookOpenText} title={t('empty.title')} hint={t('empty.body')} action={createButton('sm')} />
         ) : (
           <>
             <p className="mb-3 text-13 text-[var(--text-secondary)]">{t('intro')}</p>
-            <div className="mb-3 w-72 max-w-full">
-              <Input size="md" value={q} onChange={setQ} placeholder={t('search')} ariaLabel={t('search')}
-                trailing={<Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />} />
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <div className="w-72 max-w-full">
+                <Input size="md" value={q} onChange={setQ} placeholder={t('search')} ariaLabel={t('search')}
+                  trailing={<Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />} />
+              </div>
+              {(filtered || q.trim()) && (
+                <span className="text-xs tabular-nums text-[var(--text-secondary)]" title={tl('list.resultTitle')}>
+                  {tl('list.resultCount', { shown: rows.length, total: skills.length })}
+                </span>
+              )}
+              <div className="ml-auto flex items-center gap-1">
+                <ListFilterMenu dims={filterDims} filters={view.filters} onToggle={list.toggleFilter} onClear={list.clearFilters} />
+                <ListDisplayMenu<SortField, Column>
+                  sorts={(['name', 'usedBy', 'updated', 'created'] as SortField[]).map((f) => ({ value: f, label: f === 'name' ? t('table.name') : columnLabel[f] }))}
+                  sort={view.sort}
+                  dir={view.dir}
+                  onSort={list.setSort}
+                  onDir={list.setDir}
+                  columns={COLUMNS.map((c) => ({ value: c, label: columnLabel[c] }))}
+                  visible={list.visible}
+                  onToggleColumn={list.toggleColumn}
+                />
+              </div>
             </div>
             {rows.length === 0 ? (
               <p className="py-12 text-center text-sm text-[var(--text-secondary)]">{t('noMatch')}</p>
@@ -165,30 +308,27 @@ export function SkillsPage() {
               <div className="min-h-0 overflow-auto rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
                 <table className="w-full text-left text-sm">
                   <thead>
-                    <tr className="border-b border-[var(--border-default)] text-xs text-[var(--text-secondary)]">
+                    <tr className="group border-b border-[var(--border-default)] text-xs text-[var(--text-secondary)]">
                       <th className="w-8 py-2 pl-4 pr-1 font-normal">
-                        <input type="checkbox" aria-label={t('table.selectAll')} checked={allPicked}
-                          ref={(el) => {
-                            if (el) el.indeterminate = picked.length > 0 && !allPicked;
-                          }}
-                          onChange={() => setSelected(allPicked ? new Set() : new Set(rows.map((s) => s.id)))} />
+                        <SelectBox checked={sel.all} indeterminate={sel.some} label={t('table.selectAll')} onChange={sel.toggleAll} />
                       </th>
-                      <th className={th}>{t('table.name')}</th>
-                      <th className={th}>{t('table.usedBy')}</th>
+                      {sortTh('name', th)}
+                      {show('usedBy') && sortTh('usedBy', th)}
                       {/* 窄窗口先收起来源、创建者，名称不被挤 */}
-                      <th className={cn(th, 'hidden lg:table-cell')}>{t('table.source')}</th>
-                      <th className={cn(th, 'hidden lg:table-cell')}>{t('table.createdBy')}</th>
-                      <th className={cn(th, 'pr-4')}>{t('table.updated')}</th>
+                      {show('source') && <th className={cn(th, 'hidden lg:table-cell')}>{t('table.source')}</th>}
+                      {show('createdBy') && <th className={cn(th, 'hidden lg:table-cell')}>{t('table.createdBy')}</th>}
+                      {show('updated') && sortTh('updated', cn(th, 'pr-4'))}
+                      {show('created') && sortTh('created', cn(th, 'pr-4'))}
                     </tr>
                   </thead>
                   <tbody>
                     {rows.map((s) => (
                       <tr key={s.id} tabIndex={0} onClick={() => open(s.id)}
                         onKeyDown={(e) => e.key === 'Enter' && open(s.id)}
-                        className="cursor-pointer border-b border-[var(--border-default)] last:border-b-0 hover:bg-[var(--surface-hover)]">
+                        className={cn('group cursor-pointer border-b border-[var(--border-default)] last:border-b-0 hover:bg-[var(--surface-hover)]',
+                          sel.selected.has(s.id) && 'bg-[var(--surface-hover)]')}>
                         <td className="py-2 pl-4 pr-1" onClick={(e) => e.stopPropagation()}>
-                          <input type="checkbox" aria-label={t('table.select', { name: s.name })} checked={selected.has(s.id)}
-                            onChange={() => toggle(s.id)} />
+                          <SelectBox checked={sel.selected.has(s.id)} label={t('table.select', { name: s.name })} onChange={() => sel.toggle(s.id)} />
                         </td>
                         <td className="w-full max-w-0 px-2 py-2">
                           <div className="min-w-[240px]">
@@ -201,14 +341,23 @@ export function SkillsPage() {
                             )}
                           </div>
                         </td>
-                        <td className={td}>
-                          <UsedBy employees={usedBy.get(s.id) ?? []} count={s.employee_count} />
-                        </td>
-                        <td className={cn(td, 'hidden text-12 text-[var(--text-secondary)] lg:table-cell')}>{t(originKey(s.origin))}</td>
-                        <td className={cn(td, 'hidden text-12 text-[var(--text-secondary)] lg:table-cell')}>{s.created_by_name}</td>
-                        <td className={cn(td, 'pr-4 text-12 text-[var(--text-secondary)]')}>
-                          {new Date(s.updated_at).toLocaleDateString(i18n.language)}
-                        </td>
+                        {show('usedBy') && (
+                          <td className={td}>
+                            <UsedBy employees={usedBy.get(s.id) ?? []} count={s.employee_count} />
+                          </td>
+                        )}
+                        {show('source') && <td className={cn(td, 'hidden text-12 text-[var(--text-secondary)] lg:table-cell')}><OriginLabel origin={s.origin} /></td>}
+                        {show('createdBy') && <td className={cn(td, 'hidden text-12 text-[var(--text-secondary)] lg:table-cell')}>{s.created_by_name}</td>}
+                        {show('updated') && (
+                          <td className={cn(td, 'pr-4 text-12 text-[var(--text-secondary)]')}>
+                            {new Date(s.updated_at).toLocaleDateString(i18n.language)}
+                          </td>
+                        )}
+                        {show('created') && (
+                          <td className={cn(td, 'pr-4 text-12 text-[var(--text-secondary)]')}>
+                            {new Date(s.created_at).toLocaleDateString(i18n.language)}
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -218,24 +367,50 @@ export function SkillsPage() {
           </>
         )}
       </div>
-      {picked.length > 0 && (
-        <div role="toolbar" aria-label={t('batch.selected', { count: picked.length })}
-          className="sticky bottom-4 z-50 mx-auto flex w-fit items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1.5 shadow-lg">
-          <span className="flex items-center gap-1.5 border-r border-[var(--border-default)] pl-1 pr-2 text-13 font-medium">
-            {t('batch.selected', { count: picked.length })}
-            <button type="button" aria-label={t('batch.clear')} onClick={() => setSelected(new Set())}
-              className="rounded p-0.5 hover:bg-[var(--surface-hover)]">
-              <X size={13} className="text-muted-foreground" />
-            </button>
-          </span>
-          <Button size="sm" variant="secondary" tone="quiet" loading={updating}
-            disabled={!picked.some(updatable)} title={picked.some(updatable) ? undefined : t('batch.updateNone')}
-            onClick={() => void updateFromSource()}>
-            <RefreshCw size={14} />
-            {t('batch.update')}
-          </Button>
-        </div>
-      )}
+      <ListBatchBar count={picked.length} onClear={sel.clear}>
+        <OptionsPicker
+          align="center"
+          width="w-80"
+          selected={[]}
+          ariaLabel={t('detail.attachTo')}
+          options={attachable.map((e) => {
+            const has = picked.filter((s) => (e.skills ?? []).some((x) => x.id === s.id)).length;
+            const all = has === picked.length;
+            return {
+              value: e.id,
+              label: e.name,
+              disabled: all,
+              hint: all ? t('batch.attachedAll') : undefined,
+              icon: <EmployeeAvatar avatar={e.avatar ?? ''} name={e.name} size={18} />,
+              trailing: (
+                <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--text-tertiary)]">
+                  {has > 0 && !all && t('batch.attachedSome', { has, total: picked.length })}
+                  {e.engine && <VendorIcon vendor={agentKindToVendor(e.engine)} size={12} />}
+                </span>
+              ),
+            };
+          })}
+          onSelect={(id) => void attachTo(id)}
+          trigger={
+            <Button size="sm" variant="secondary" tone="quiet" disabled={attachable.length === 0}
+              title={attachable.length === 0 ? t('batch.attachNone') : undefined}>
+              <Plus size={14} />
+              {t('detail.attachTo')}
+            </Button>
+          }
+        />
+        <Button size="sm" variant="secondary" tone="quiet" loading={updating}
+          disabled={!picked.some(updatable)} title={picked.some(updatable) ? undefined : t('batch.updateNone')}
+          onClick={() => void updateFromSource()}>
+          <RefreshCw size={14} />
+          {t('batch.update')}
+        </Button>
+        <Button size="sm" variant="secondary" tone="quiet" className="text-[var(--error-fg)]" disabled={!allDeletable}
+          title={allDeletable ? undefined : t('batch.deleteNoPermission')} onClick={() => void removePicked()}>
+          <Trash2 size={14} />
+          {t('detail.delete')}
+        </Button>
+      </ListBatchBar>
       <CreateSkillDialog open={creating} onOpenChange={setCreating} spaceId={spaceId}
         onCreated={(skill) => open(skill.id)} />
     </TeamPage>

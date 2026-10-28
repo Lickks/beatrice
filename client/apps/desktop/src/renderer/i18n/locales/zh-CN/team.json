@@ -18,9 +18,12 @@
     "autopilots": "自动化",
     "employees": "数字员工",
     "squads": "小队",
-    "skills": "技能",
+    "skills": "Skills",
     "usage": "用量",
     "settings": "设置",
+    "unpin": "取消置顶",
+    "showMorePins": "再显示 {{count}} 项…",
+    "showFewerPins": "收起",
     "groups": {
       "work": "工作",
       "aiTeam": "AI 团队",
@@ -36,13 +39,29 @@
     "workflows": "状态与工作流",
     "quick-actions": "快捷操作",
     "wakeups": "唤醒",
+    "profile": "个人资料",
     "notifications": "通知",
     "code": "代码",
+    "mcp": "MCP 服务器",
     "groups": {
       "workspace": "团队空间",
       "issues": "任务与工作流",
       "personal": "个人",
       "connections": "连接"
+    },
+    "resizeAside": "拖动调整右栏宽度，双击还原",
+    "comments": "评论",
+    "preferences": "偏好设置",
+    "search": "搜索设置",
+    "searchClear": "清除搜索",
+    "searchEmpty": "没有匹配的设置",
+    "searchResults": "{{count}} 个结果",
+    "adminOnly": "只有所有者和管理员可以修改",
+    "readOnly": {
+      "title": "你只能查看此页",
+      "description": "只有所有者和管理员可以修改这些设置。",
+      "contact": "只有所有者和管理员可以修改这些设置。如需修改，请联系 {{names}}。",
+      "separator": "、"
     }
   },
   "search": {
@@ -53,6 +72,7 @@
     "groups": {
       "pages": "页面",
       "commands": "命令",
+      "members": "成员",
       "spaces": "团队空间",
       "projects": "项目",
       "issues": "任务",
@@ -69,5 +89,30 @@
       "currentTheme": "当前主题"
     },
     "copied": "已复制 {{identifier}}"
+  },
+  "list": {
+    "filter": "筛选",
+    "filterCount_other": "{{count}} 项筛选",
+    "clearFilters": "清除筛选",
+    "display": "显示",
+    "sortBy": "排序",
+    "direction": "排序方向",
+    "asc": "升序",
+    "desc": "降序",
+    "columns": "列",
+    "selected_other": "已选 {{count}} 项",
+    "clearSelection": "取消选择",
+    "selectAll": "全选",
+    "select": "选中 {{name}}",
+    "resultCount": "{{shown}} / {{total}}",
+    "resultTitle": "当前结果 / 全部",
+    "view": "视图",
+    "viewTable": "表格",
+    "viewCards": "卡片"
+  },
+  "state": {
+    "loading": "加载中",
+    "loadFailed": "加载失败",
+    "retry": "重试"
   }
 }

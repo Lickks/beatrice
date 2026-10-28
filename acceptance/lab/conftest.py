@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from lab import CP_URL, Cp, Node, TmpAccount, acc_name, http  # noqa: E402
 from sweep import sweep  # noqa: E402
 
-#: 单条用例（不含收尾）的时限，秒。流水线快档设 180、每周档 600；标了 slow(秒数) 的用例按自己的。
+#: 单条用例（不含收尾）的时限，秒。快档 180、每周档 600；标了 slow(秒数) 的用例按自己的。
 CASE_TIMEOUT = int(os.environ.get("ACC_CASE_TIMEOUT", "600"))
 #: 收尾（fixture teardown）的时限，秒。
 TEARDOWN_TIMEOUT = 120

@@ -18,7 +18,7 @@ import { Tip } from '@/components/ui/tooltip';
 import { ChatLoadingImage } from './ChatLoadingImage';
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
 import { CHAT_CODE_CLASS, CHAT_CODE_SURFACE_CLASS, CHAT_ICON_BUTTON_CLASS } from './chatChrome';
-import { createElement, memo, useId, useCallback, useEffect, useRef, useState, useMemo, isValidElement, type HTMLAttributes, type ReactNode } from 'react';
+import { createElement, memo, useId, useCallback, useEffect, useRef, useState, useMemo, isValidElement, type ComponentProps, type HTMLAttributes, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkCjkFriendly from 'remark-cjk-friendly';
@@ -177,6 +177,20 @@ function isMermaidCodeChild(child: ReactNode): boolean {
   if (!isValidElement(child)) return false;
   const className = (child.props as { className?: string })?.className ?? '';
   return /\b(language-)?mermaid\b/.test(className);
+}
+
+/** `pre > code.language-x` 交给调用方的 renderCodeBlock；meta 是 mdast-util-to-hast 放在 code 节点 data 上的 info 串余下部分。 */
+function fencedCodeBlock(
+  children: ReactNode,
+  render: NonNullable<MarkdownRendererProps['renderCodeBlock']>,
+): ReactNode | null | undefined {
+  const child = Array.isArray(children) ? children[0] : children;
+  if (!isValidElement(child)) return null;
+  const props = child.props as { className?: string; children?: ReactNode; node?: { data?: { meta?: unknown } } };
+  const language = /\blanguage-(\S+)/.exec(props.className ?? '')?.[1];
+  if (!language) return null;
+  const meta = props.node?.data?.meta;
+  return render(language, nodeToText(props.children).replace(/\n$/, ''), typeof meta === 'string' ? meta : null);
 }
 
 // Module-level constants — defined once, never recreated across renders.
@@ -373,6 +387,11 @@ interface MarkdownRendererProps {
    * href 是 urlTransform 之后的值。
    */
   renderLink?: (href: string, children: ReactNode) => ReactNode | null | undefined;
+  /**
+   * 调用方接管某些代码块的渲染（Team 的 ```html 就地预览）：拿到语言、原文和围栏 info 串里语言后面的部分
+   * （如 `title="…"`），返回 null / undefined 走默认代码块。不传时代码块渲染不变（Solo 不传）。
+   */
+  renderCodeBlock?: (language: string, code: string, meta: string | null) => ReactNode | null | undefined;
 }
 
 function parseSessionCardHref(href: string): {
@@ -1721,6 +1740,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   allowPrivilegedLinks = true,
   emitSourceLines = false,
   renderLink,
+  renderCodeBlock,
 }: MarkdownRendererProps) {
   // Cap markdown re-parse + syntax highlight cost during streaming.
   // Static callers (TextLightbox) leave isStreaming undefined → false,
@@ -1802,6 +1822,14 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       // renderer 整体替换成带 data-source-line 注入的版本。chat 调用方不传 prop
       // → 默认 false → 整段是 falsy 短路, components 对象与之前完全一致。
       ...(emitSourceLines ? makeSourceLineWrappers() : {}),
+      ...(renderCodeBlock
+        ? {
+            pre: (props: ComponentProps<'pre'> & { node?: unknown }) => {
+              const custom = fencedCodeBlock(props.children, renderCodeBlock);
+              return custom ?? (baseComponents.pre as (p: typeof props) => ReactNode)(props);
+            },
+          }
+        : {}),
       img: ({ src, alt, node, ...props }) => {
         if (src === CODEX_GENERATED_IMAGE_PLACEHOLDER) return null;
         const rawLocalSrc = node?.properties?.[RAW_LOCAL_IMAGE_SRC_PROP];
@@ -1968,6 +1996,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       allowPrivilegedLinks,
       remoteMediaOrigin,
       renderLink,
+      renderCodeBlock,
     ],
   );
 

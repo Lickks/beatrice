@@ -397,3 +397,48 @@ describe('switch-session slots (mod+1..9)', () => {
     expect(effective.get('save-file')).toEqual([sCombo]);
   });
 });
+
+describe('Team shortcuts', () => {
+  it('defaults follow Multica and page jumps start unbound', () => {
+    const effective = getEffectiveAppShortcuts({}, 'win32');
+    expect(effective.get('team-search')).toEqual([combo('KeyK', { ctrl: true })]);
+    expect(effective.get('team-toggle-chat')).toEqual([combo('KeyJ', { ctrl: true })]);
+    expect(effective.get('team-toggle-right-sidebar')).toEqual([combo('Slash', { ctrl: true })]);
+    expect(effective.get('team-go-back')).toEqual([combo('BracketLeft', { ctrl: true })]);
+    expect(effective.get('team-go-forward')).toEqual([combo('BracketRight', { ctrl: true })]);
+    expect(effective.get('team-new-issue')).toEqual([combo('KeyC')]);
+    expect(effective.get('team-archive-inbox')).toEqual([combo('KeyE')]);
+    expect(getEffectiveAppShortcuts({}, 'darwin').get('team-search')).toEqual([combo('KeyK', { meta: true })]);
+    expect(effective.get('team-go-inbox')).toEqual([]);
+    expect(getAppShortcutDefinition('team-go-settings').group).toBe('team');
+  });
+
+  it('bare keys are bindable only for entries that yield to inputs', () => {
+    const newIssue = getAppShortcutDefinition('team-new-issue');
+    expect(isAppShortcutComboBindable(combo('KeyG'), newIssue)).toBe(true);
+    expect(isAppShortcutComboBindable(combo('KeyG', { shift: true }), newIssue)).toBe(true);
+    expect(isAppShortcutComboBindable(combo('Enter'), newIssue)).toBe(false);
+    expect(isAppShortcutComboBindable(combo('Tab', { shift: true }), newIssue)).toBe(false);
+    expect(isAppShortcutComboBindable(combo('KeyG'), getAppShortcutDefinition('team-search'))).toBe(false);
+    expect(isAppShortcutComboBindable(combo('KeyG'), getAppShortcutDefinition('toggle-sidebar'))).toBe(false);
+  });
+
+  it('team scope conflicts with app shortcuts but not with browser / composer ones', () => {
+    expect(appShortcutScopesOverlap('team', 'app')).toBe(true);
+    expect(appShortcutScopesOverlap('team', 'browser')).toBe(false);
+    expect(appShortcutScopesOverlap('team', 'composer')).toBe(false);
+    expect(findAppShortcutConflict('team-go-back', combo('KeyB', { ctrl: true }), {}, 'win32')).toBe('toggle-sidebar');
+    expect(findAppShortcutConflict('team-go-back', combo('KeyL', { ctrl: true }), {}, 'win32')).toBeNull();
+    expect(findAppShortcutConflict('browser-focus-url', combo('KeyJ', { ctrl: true }), {}, 'win32')).toBeNull();
+  });
+
+  it('Team defaults yield to bindings users made before upgrading', () => {
+    const stale = { 'toggle-sidebar': combo('KeyJ', { ctrl: true }) };
+    const effective = getEffectiveAppShortcuts(stale, 'win32');
+    expect(effective.get('toggle-sidebar')).toEqual([combo('KeyJ', { ctrl: true })]);
+    expect(effective.get('team-toggle-chat')).toEqual([]);
+    expect(findAppShortcutConflict('toggle-sidebar', combo('KeyK', { ctrl: true }), {}, 'win32')).toBeNull();
+    expect(getEffectiveAppShortcuts({ 'team-toggle-chat': combo('KeyJ', { ctrl: true, shift: true }) }, 'win32').get('team-toggle-chat'))
+      .toEqual([combo('KeyJ', { ctrl: true, shift: true })]);
+  });
+});

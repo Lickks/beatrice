@@ -23,12 +23,16 @@ vi.mock('@/lib/toast', () => ({
 }));
 
 const listPlugins = vi.fn();
+const addPackage = vi.fn();
+const importPlugin = vi.fn();
 
 beforeAll(() => {
   (globalThis as unknown as { window: Record<string, unknown> }).window.electronAPI = {
     awb: {
       listPlugins,
-      importPlugin: vi.fn(),
+      addPackage,
+      listLocalPackages: vi.fn(async () => []),
+      importPlugin,
       uninstallPlugin: vi.fn(),
       setPluginEnabled: vi.fn(),
     },
@@ -37,6 +41,8 @@ beforeAll(() => {
 
 afterEach(() => {
   listPlugins.mockReset();
+  addPackage.mockReset();
+  importPlugin.mockReset();
 });
 
 describe('AwbClaudePluginPage', () => {
@@ -105,4 +111,119 @@ describe('AwbClaudePluginPage', () => {
       expect(toast.success).toHaveBeenCalledWith('已启用 pony');
     });
   });
+
+  it('「添加插件」按当前引擎从 URL 导入；同名时问一句，点覆盖才带 overwrite 重发', async () => {
+    listPlugins.mockResolvedValue({ plugins: [], commands: [] });
+    addPackage
+      .mockResolvedValueOnce({ conflict: true, name: 'fmt' })
+      .mockResolvedValueOnce({ conflict: false, name: 'fmt' });
+
+    render(<AwbClaudePluginPage />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Codex' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加插件' }));
+    expect(screen.queryByText('手动创建')).toBeNull(); // 插件没有手动创建
+    fireEvent.click(screen.getByText('从 URL 导入'));
+    fireEvent.change(screen.getByLabelText('链接'), { target: { value: ' https://github.com/a/b ' } });
+    fireEvent.click(screen.getByRole('button', { name: '导入' }));
+
+    await waitFor(() => expect(screen.getByText(/已有同名插件「fmt」/)).toBeTruthy());
+    expect(addPackage).toHaveBeenLastCalledWith({
+      source: 'url', url: 'https://github.com/a/b', kind: 'plugin', agent: 'codex', overwrite: false,
+    });
+    fireEvent.click(screen.getByRole('button', { name: '覆盖' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('已安装插件 fmt'));
+    expect(addPackage).toHaveBeenLastCalledWith(expect.objectContaining({ agent: 'codex', overwrite: true }));
+  });
+
+  it('「从本地导入」沿用原来的选文件夹 / 压缩包流程', async () => {
+    listPlugins.mockResolvedValue({ plugins: [], commands: [] });
+    importPlugin.mockResolvedValue({ canceled: true });
+    render(<AwbClaudePluginPage />);
+    fireEvent.click(screen.getByRole('button', { name: '添加插件' }));
+    fireEvent.click(screen.getByText('从本地导入'));
+    fireEvent.click(screen.getByRole('button', { name: '选择 .zip…' }));
+    await waitFor(() => expect(importPlugin).toHaveBeenCalledWith({ agent: 'claude-code', mode: 'file' }));
+  });
+
+  it('从 URL 导入的插件详情里有「从来源更新」：覆盖重装，原来停用的再停回去', async () => {
+    listPlugins.mockResolvedValue({
+      plugins: [{ name: 'fmt', enabled: false, sourceUrl: 'https://github.com/a/b/tree/main/fmt' }, { name: 'plain' }],
+      commands: [],
+    });
+    addPackage.mockResolvedValue({ conflict: false, name: 'fmt' });
+    const setPluginEnabled = (
+      (globalThis as unknown as { window: { electronAPI: { awb: Record<string, unknown> } } }).window
+        .electronAPI.awb as { setPluginEnabled: ReturnType<typeof vi.fn> }
+    ).setPluginEnabled;
+    setPluginEnabled.mockClear();
+
+    render(<AwbClaudePluginPage />);
+    await waitFor(() => expect(screen.getByLabelText('查看 plain 详情')).toBeTruthy());
+    fireEvent.click(screen.getByLabelText('查看 plain 详情'));
+    expect(screen.queryByRole('button', { name: '从来源更新' })).toBeNull(); // 没有来源的不显示
+    fireEvent.click(screen.getByRole('button', { name: /返回插件列表/ }));
+    fireEvent.click(screen.getByLabelText('查看 fmt 详情'));
+    fireEvent.click(screen.getByRole('button', { name: '从来源更新' }));
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('已从来源更新 fmt'));
+    expect(addPackage).toHaveBeenCalledWith({
+      kind: 'plugin', agent: 'claude-code', source: 'url', url: 'https://github.com/a/b/tree/main/fmt', overwrite: true,
+    });
+    expect(setPluginEnabled).toHaveBeenCalledWith('fmt', false, 'claude-code', undefined);
+  });
+
+  it('「从本机复制」能多选；同名的汇总后选「全部跳过」只装不同名的，选「全部覆盖」带 overwrite 再装', async () => {
+    listPlugins.mockResolvedValue({ plugins: [], commands: [] });
+    const awb = (globalThis as unknown as { window: { electronAPI: { awb: Record<string, ReturnType<typeof vi.fn>> } } })
+      .window.electronAPI.awb;
+    awb.listLocalPackages.mockResolvedValue([
+      { name: 'a', description: '', path: '/p/a', source: 'm' },
+      { name: 'b', description: '', path: '/p/b', source: 'm' },
+      { name: 'c', description: '', path: '/p/c', source: 'm' },
+    ]);
+    addPackage.mockImplementation(async (p: { path: string; overwrite: boolean }) =>
+      p.path === '/p/a' && !p.overwrite ? { conflict: true, name: 'a' } : { conflict: false, name: p.path.slice(3) });
+
+    render(<AwbClaudePluginPage />);
+    const pick = async () => {
+      fireEvent.click(screen.getByRole('button', { name: '添加插件' }));
+      fireEvent.click(screen.getByText('从本机复制'));
+      await waitFor(() => expect(screen.getByLabelText(/^a/)).toBeTruthy());
+      fireEvent.click(screen.getByLabelText(/^a/));
+      fireEvent.click(screen.getByLabelText(/^b/));
+      fireEvent.click(screen.getByRole('button', { name: '复制 2 个' }));
+      await waitFor(() => expect(screen.getByText(/已有同名插件：「a」/)).toBeTruthy());
+    };
+
+    await pick();
+    fireEvent.click(screen.getByRole('button', { name: '全部跳过' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('已复制 1 个插件，跳过 1 个'));
+    expect(addPackage.mock.calls.map(([p]) => [p.path, p.overwrite])).toEqual([['/p/a', false], ['/p/b', false]]);
+
+    addPackage.mockClear();
+    await pick();
+    fireEvent.click(screen.getByRole('button', { name: '全部覆盖' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('已复制 2 个插件'));
+    expect(addPackage.mock.calls.map(([p]) => [p.path, p.overwrite])).toEqual([
+      ['/p/a', false], ['/p/b', false], ['/p/a', true],
+    ]);
+  });
+
+  it('「从本机复制」能一键全选，再点一次全部取消', async () => {
+    listPlugins.mockResolvedValue({ plugins: [], commands: [] });
+    const awb = (globalThis as unknown as { window: { electronAPI: { awb: Record<string, ReturnType<typeof vi.fn>> } } })
+      .window.electronAPI.awb;
+    awb.listLocalPackages.mockResolvedValue([
+      { name: 'a', description: '', path: '/p/a', source: 'm' },
+      { name: 'b', description: '', path: '/p/b', source: 'm' },
+    ]);
+    render(<AwbClaudePluginPage />);
+    fireEvent.click(screen.getByRole('button', { name: '添加插件' }));
+    fireEvent.click(screen.getByText('从本机复制'));
+    fireEvent.click(await screen.findByLabelText('全选（2 个）'));
+    expect(screen.getByRole('button', { name: '复制 2 个' })).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('全选（2 个）'));
+    expect((screen.getByLabelText(/^a/) as HTMLInputElement).checked).toBe(false);
+  });
 });
+

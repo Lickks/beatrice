@@ -6,6 +6,9 @@
  * 切换器浮在页面标题行左端，`<main>` 上的 `--team-chrome-inset` 给出这段占的宽度，页面标题行据此让位。
  *
  * 窗口窄于 1100px 时导航最宽只占 240px（只在 Team 里：收件箱、任务详情是两栏，主区要留够）。
+ *
+ * 「置顶」区在 PinnedNav.tsx：照 Multica app-sidebar 画类型图标、悬停取消置顶、超过 5 项折叠、能拖着排序，松手就按新顺序存（PUT /pins/reorder）。
+ * 「对话」行带未读数；「新建任务」有没提交的草稿时图标上亮小圆点；导航滚动区能滚的那一侧边缘渐隐。
  */
 import {
   BarChart3,
@@ -18,7 +21,6 @@ import {
   Inbox,
   ListTodo,
   MessageSquare,
-  Pin,
   Settings,
   SquarePen,
   Target,
@@ -26,7 +28,7 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
@@ -38,23 +40,29 @@ import { WindowControls } from '@/components/title-bar/WindowControls';
 import { SectionCollapse } from '@/features/cc-agent/sidebar/SectionCollapse';
 import { SessionOrdinalBadgeKbd } from '@/features/cc-agent/sidebar/sessionOrdinalBadges';
 import { useAuth } from '@/contexts/AuthContext';
-import { useAppShortcut } from '@/hooks/useAppShortcut';
+import { useAppShortcut, useAppShortcutDisplay } from '@/hooks/useAppShortcut';
 import { useSidebarResize } from '@/hooks/useSidebarResize';
 import { readPanelCollapsed, writePanelCollapsed } from '@/layout/collapsePrefs';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from './api';
+import { useChatUnread } from './chat/useChatUnread';
 import { commentDrafts } from './comments/drafts';
 import { useTeamEvents } from './events';
 import { useInboxBanner } from './inbox/useInboxBanner';
+import { issueDrafts, useHasIssueDraft } from './issues/draftStore';
 import { ModeSwitcher } from './ModeSwitcher';
 import { saveRoute, teamMode } from './modeStore';
 import { teamPath, useTeamSpaceId } from './nav';
 import { NAV_ROW_ACTIVE_CLASS, NAV_ROW_CLASS, UnreadBadge } from './NavBits';
+import { needsOnboarding, ONBOARDING_PATH } from './onboarding/OnboardingStrip';
+import { pinPath, PinnedList, type TeamPinItem } from './PinnedNav';
 import { NewIssueDialog, TeamSearch } from './search/TeamSearch';
-import { useTeamMe } from './useTeamMe';
+import { loadTeamMe, useTeamMe } from './useTeamMe';
+import { useTeamGlobalShortcuts, useTeamShortcut } from './useTeamShortcut';
 import { useTeamSpaces } from './useTeamSpaces';
 import { useNarrowWindow } from './useNarrowWindow';
+import { useScrollFade } from './useScrollFade';
 
 interface NavItem {
   page: string;
@@ -95,16 +103,9 @@ export const TEAM_NAV_FOOTER: NavItem[] = [
   { page: 'settings', label: 'settings', icon: Settings },
 ];
 
-interface TeamPinItem {
-  id: string;
-  item_type: 'issue' | 'project' | 'view';
-  item_id: string;
-  title?: string;
-}
-
-function NavRow({ to, icon: Icon, label, count = 0 }: { to: string; icon: LucideIcon; label: string; count?: number }) {
+function NavRow({ to, icon: Icon, label, count = 0, draggable }: { to: string; icon: LucideIcon; label: string; count?: number; draggable?: boolean }) {
   return (
-    <NavLink to={to} className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS)}>
+    <NavLink to={to} draggable={draggable} className={({ isActive }) => cn(NAV_ROW_CLASS, isActive && NAV_ROW_ACTIVE_CLASS)}>
       {({ isActive }) => (
         <>
           <Icon size={15} strokeWidth={1.8} className="shrink-0" />
@@ -200,14 +201,20 @@ function NavGroup({
         onClick={onToggle}
         aria-expanded={!closed}
         className={cn(
-          'flex h-6 w-full items-center gap-1 rounded-full px-3 text-sm font-medium leading-5 transition-colors',
+          'group/nav-group flex h-6 w-full items-center gap-1 rounded-full px-3 text-sm font-medium leading-5 transition-colors',
           marked
             ? NAV_ROW_ACTIVE_CLASS
             : 'text-[var(--sidebar-list-muted)] hover:text-[var(--sidebar-nav-text)]',
         )}
       >
         {label}
-        <Chevron size={13} strokeWidth={2} aria-hidden className="shrink-0" />
+        {/* 箭头和 Solo 侧栏的段头一样，鼠标移上去 / 键盘聚焦才出现 */}
+        <Chevron
+          size={13}
+          strokeWidth={2}
+          aria-hidden
+          className="shrink-0 opacity-0 transition-opacity group-hover/nav-group:opacity-100 group-focus-visible/nav-group:opacity-100"
+        />
         {/* 名字不进按钮的可访问名，「工作」按钮叫什么不随当前页变 */}
         {marked && (
           <span aria-hidden className="ml-auto min-w-0 truncate font-normal">
@@ -222,31 +229,7 @@ function NavGroup({
   );
 }
 
-const isTyping = (el: EventTarget | null) =>
-  el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
-
-/** 照 Multica：不在输入框里时按 C 新建任务；有弹窗、菜单开着时不抢。 */
-function useCreateIssueKey(open: () => void) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 'c' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.isComposing) return;
-      if (isTyping(e.target) || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
-      e.preventDefault();
-      open();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
-}
-
-/** 置顶项的页面：任务 / 项目详情；保存的视图打开任务页并选中它。 */
-function pinPath(pin: TeamPinItem): string {
-  const id = encodeURIComponent(pin.item_id);
-  if (pin.item_type === 'view') return `issues?view=${id}`;
-  return `${pin.item_type === 'project' ? 'projects' : 'issues'}/${id}`;
-}
-
-function useTeamPins(spaceId: string): TeamPinItem[] {
+function useTeamPins(spaceId: string): { pins: TeamPinItem[]; reorder: (ids: string[]) => void; unpin: (id: string) => void } {
   const [pins, setPins] = useState<TeamPinItem[]>([]);
   const refresh = useCallback(() => {
     teamApi
@@ -258,8 +241,30 @@ function useTeamPins(spaceId: string): TeamPinItem[] {
   useTeamEvents((e) => {
     // 保存的视图改名 / 删除也会改置顶的标题或把它摘掉
     if (e.type === 'reset' || ((e.type.startsWith('pin:') || e.type.startsWith('issue_view:')) && (!e.space_id || e.space_id === spaceId))) refresh();
+    // 置顶的任务改了状态、项目改了图标，行上的图标跟着变
+    const p = (e.payload ?? {}) as { issue?: { id?: string }; project?: { id?: string } };
+    const changed = e.type === 'issue:updated' ? p.issue?.id : e.type === 'project:updated' ? p.project?.id : undefined;
+    if (changed && pins.some((pin) => pin.item_id === changed)) refresh();
   });
-  return pins;
+  /** 拖完先按新顺序显示，再存（照 Multica useReorderPins：位置写成 1..n）；存不上就按服务端的重取 */
+  const reorder = useCallback(
+    (ids: string[]) => {
+      setPins((prev) => ids.map((id) => prev.find((p) => p.id === id)).filter((p): p is TeamPinItem => !!p));
+      teamApi
+        .put(`/team/v1/spaces/${encodeURIComponent(spaceId)}/pins/reorder`, { items: ids.map((id, i) => ({ id, position: i + 1 })) })
+        .catch(refresh);
+    },
+    [spaceId, refresh],
+  );
+  /** 先从侧栏摘掉，再删（照 Multica useDeletePin）；删不掉就按服务端的重取 */
+  const unpin = useCallback(
+    (id: string) => {
+      setPins((prev) => prev.filter((p) => p.id !== id));
+      teamApi.del(`/team/v1/pins/${encodeURIComponent(id)}`).catch(refresh);
+    },
+    [refresh],
+  );
+  return { pins, reorder, unpin };
 }
 
 /** 别处删了团队空间、把我移出时清掉那个空间的评论草稿（照 Multica use-realtime-sync）；自己删 / 离开在设置页里清。 */
@@ -269,7 +274,10 @@ function useCommentDraftCleanup() {
     const p = (e.payload ?? {}) as { space_id?: string; user_id?: string };
     const spaceId = p.space_id || e.space_id;
     if (!spaceId) return;
-    if (e.type === 'space:deleted' || (e.type === 'member:removed' && meId && p.user_id === meId)) commentDrafts.clearSpace(spaceId);
+    if (e.type === 'space:deleted' || (e.type === 'member:removed' && meId && p.user_id === meId)) {
+      commentDrafts.clearSpace(spaceId);
+      issueDrafts.delete(spaceId);
+    }
   });
 }
 
@@ -277,10 +285,10 @@ export function TeamLayout() {
   const { t } = useTranslation('team');
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
-  const { dataOwnerId } = useAuth();
+  const { dataOwnerId, user } = useAuth();
   const spaceId = useTeamSpaceId();
   const spaces = useTeamSpaces();
-  const pins = useTeamPins(spaceId);
+  const { pins, reorder: reorderPins, unpin: unpinPin } = useTeamPins(spaceId);
   const [collapsed, toggleCollapsed] = useNavCollapsed();
   // 宽度和 Solo 侧栏共用（同一个存档、同一套上下限），拖哪边两边一起变
   const { width: savedWidth, isDragging, handleDragStart, resetWidth } = useSidebarResize();
@@ -290,7 +298,10 @@ export function TeamLayout() {
   const [closedGroups, toggleGroup] = useClosedGroups();
   const [creatingIssue, setCreatingIssue] = useState(false);
   const openCreateIssue = useCallback(() => setCreatingIssue(true), []);
-  useCreateIssueKey(openCreateIssue);
+  useTeamShortcut('team-new-issue', openCreateIssue);
+  useTeamGlobalShortcuts(spaceId);
+  const newIssueKey = useAppShortcutDisplay('team-new-issue');
+  const hasIssueDraft = useHasIssueDraft(spaceId);
   useInboxBanner();
   useCommentDraftCleanup();
   const isMac = window.electronAPI?.platform === 'darwin';
@@ -301,13 +312,23 @@ export function TeamLayout() {
   // 记住在这个团队空间里看到哪了，切走再切回、重开桌面都回到这里
   useEffect(() => saveRoute(dataOwnerId, teamMode(spaceId), `${pathname}${search}`), [dataOwnerId, spaceId, pathname, search]);
 
-  // 已不在这个团队空间（被移出 / 空间删除）就回 Solo；取列表失败时不动。
+  // 已不在这个团队空间（被移出 / 空间删除）就回 Solo；一个空间都不剩、又没走过首次引导的进引导。取列表失败时不动。
   useEffect(() => {
-    if (spaces.loaded && !spaces.spaces.some((s) => s.id === spaceId)) {
-      navigate('/cc-agent', { replace: true });
-    }
-  }, [navigate, spaceId, spaces.loaded, spaces.spaces]);
+    if (!spaces.loaded || spaces.spaces.some((s) => s.id === spaceId)) return;
+    let alive = true;
+    void loadTeamMe(user?.id ?? '', true).then(
+      (me) => alive && navigate(needsOnboarding(me, spaces.spaces.length) ? ONBOARDING_PATH : '/cc-agent', { replace: true }),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [navigate, spaceId, spaces.loaded, spaces.spaces, user?.id]);
 
+  // 正在看的对话（对话页 ?session=）不计入侧栏未读
+  const viewingChat = pathname.startsWith(teamPath(spaceId, 'chat')) ? new URLSearchParams(search).get('session') : null;
+  const chatUnread = useChatUnread(spaceId, viewingChat);
+  const navRef = useRef<HTMLElement>(null);
+  const navFade = useScrollFade(navRef, 24);
   const navRows = (items: NavItem[]) =>
     items.map((item) => (
       <NavRow
@@ -315,7 +336,7 @@ export function TeamLayout() {
         to={teamPath(spaceId, item.page)}
         icon={item.icon}
         label={t(`nav.${item.label}`)}
-        count={item.page === 'inbox' ? spaces.unread[spaceId] : undefined}
+        count={item.page === 'inbox' ? spaces.unread[spaceId] : item.page === 'chat' ? chatUnread : undefined}
       />
     ));
   const currentIn = (items: NavItem[]) => {
@@ -348,29 +369,36 @@ export function TeamLayout() {
         >
           {/* 账号栏放在「团队导航」外面：它不是导航的一项 */}
           <aside aria-label={t('nav.ariaLabel')} className="flex min-h-0 flex-1 flex-col">
-            <div className="flex h-[46px] shrink-0 items-center pr-2" style={WINDOW_DRAG_STYLE}>
-              <div className="flex min-w-0 items-center" style={{ ...WINDOW_NO_DRAG_STYLE, marginLeft: chromeRight + 4 }}>
-                <ModeSwitcher current={teamMode(spaceId)} state={spaces} />
-              </div>
+            {/* 标题栏行只留给窗口按钮（ChromeActions 浮在上面）；切换器是侧栏抬头，独占下面一行 */}
+            <div className="h-[46px] shrink-0" style={WINDOW_DRAG_STYLE} />
+            <div className="shrink-0 px-3 pb-2.5">
+              <ModeSwitcher current={teamMode(spaceId)} state={spaces} />
             </div>
 
-            <div className="shrink-0 space-y-0.5 px-3 pb-2 pt-1">
+            {/* 顺序和行距跟 Solo 侧栏逐行对上：切换器下 14px →「新建」「搜索」，收件箱紧随其后，切模式时导航不跳 */}
+            <div className="shrink-0 space-y-0.5 px-3 pb-0.5 pt-1">
+              <button type="button" className={NAV_ROW_CLASS} onClick={openCreateIssue} aria-keyshortcuts={newIssueKey || undefined}>
+                <span className="relative flex shrink-0">
+                  <SquarePen size={15} strokeWidth={1.8} />
+                  {/* 有没提交的草稿：图标右上角亮点（照 Multica DraftDot） */}
+                  {hasIssueDraft && (
+                    <span data-draft-dot aria-hidden className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[var(--accent-cta-bg-pure)]" />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-left">{t('search.commands.newIssue')}</span>
+                {newIssueKey && <SessionOrdinalBadgeKbd label={newIssueKey} />}
+              </button>
               <TeamSearch
                 spaceId={spaceId}
                 pages={[...TEAM_NAV.flatMap((g) => g.items), ...TEAM_NAV_FOOTER]}
                 spaces={spaces.spaces}
                 unread={spaces.unread}
               />
-              <button type="button" className={NAV_ROW_CLASS} onClick={openCreateIssue} aria-keyshortcuts="C">
-                <SquarePen size={15} strokeWidth={1.8} className="shrink-0" />
-                <span className="min-w-0 flex-1 truncate text-left">{t('search.commands.newIssue')}</span>
-                <SessionOrdinalBadgeKbd label="C" />
-              </button>
             </div>
 
-            <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pb-2">
+            <nav ref={navRef} style={navFade} className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 pb-2">
               {TEAM_NAV.map(({ group, items }, index) => (
-                <div key={group ?? 'personal'} className="flex flex-col gap-4">
+                <div key={group ?? 'personal'} className="flex flex-col gap-5">
                   {group ? (
                     <NavGroup
                       label={t(`nav.groups.${group}`)}
@@ -390,9 +418,7 @@ export function TeamLayout() {
                       onToggle={() => toggleGroup('pinned')}
                       current={currentPin && (currentPin.title || currentPin.item_id)}
                     >
-                      {pins.map((pin) => (
-                        <NavRow key={pin.id} to={teamPath(spaceId, pinPath(pin))} icon={Pin} label={pin.title || pin.item_id} />
-                      ))}
+                      <PinnedList spaceId={spaceId} pins={pins} onReorder={reorderPins} onUnpin={unpinPin} />
                     </NavGroup>
                   )}
                 </div>

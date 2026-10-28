@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
 import { CATEGORIES, type StatusCategory, type TeamStatus, type Workflow } from './model';
+import { useContextMenu } from '../components/contextMenu';
 import { useStatusLabel } from '../issues/pickers';
 import { Modal, StatusDot, errorText } from './parts';
 
@@ -144,6 +145,21 @@ export function StatusLibrary({
   // 内置状态显示中文名（同任务页），旁边等宽小字是系统 key
   const statusLabel = useStatusLabel();
   const [draft, setDraft] = useState<Draft | null>(null);
+  // 行上右键弹「…」那份菜单，记住右键的是哪一行
+  const ctx = useContextMenu();
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const rowMenu = (s: TeamStatus) => (
+    <>
+      <DropdownMenuItem onSelect={() => setDraft({ ...s, description: s.description })}>
+        <Pencil size={14} className="mr-2" />
+        {t('statuses.edit')}
+      </DropdownMenuItem>
+      <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive(s)}>
+        <Archive size={14} className="mr-2" />
+        {t('statuses.archive')}
+      </DropdownMenuItem>
+    </>
+  );
   const usage = (key: string) => workflows.filter((w) => !w.is_default && w.steps.some((s) => s.status_key === key)).length;
 
   const archive = async (s: TeamStatus) => {
@@ -187,7 +203,7 @@ export function StatusLibrary({
               {rows.map((s) => {
                 const used = usage(s.key);
                 return (
-                  <li key={s.id} className="flex items-center gap-2.5 border-b border-[var(--settings-theme-card-border)] px-3 py-2 last:border-0">
+                  <li key={s.id} className="flex items-center gap-2.5 border-b border-[var(--settings-theme-card-border)] px-3 py-2 last:border-0" onContextMenu={canEdit && !s.is_system ? (e) => { setMenuId(s.id); ctx.onContextMenu(e); } : undefined}>
                     <StatusDot status={s} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 text-13">
@@ -216,18 +232,10 @@ export function StatusLibrary({
                             <MoreHorizontal size={14} />
                           </Button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onSelect={() => setDraft({ ...s, description: s.description })}>
-                            <Pencil size={14} className="mr-2" />
-                            {t('statuses.edit')}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive(s)}>
-                            <Archive size={14} className="mr-2" />
-                            {t('statuses.archive')}
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
+                        <DropdownMenuContent align="end">{rowMenu(s)}</DropdownMenuContent>
                       </DropdownMenu>
                     )}
+                    {menuId === s.id && ctx.menu(rowMenu(s))}
                   </li>
                 );
               })}

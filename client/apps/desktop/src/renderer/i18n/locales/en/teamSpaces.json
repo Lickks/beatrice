@@ -46,7 +46,6 @@
   },
   "general": {
     "title": "General",
-    "readOnly": "Only owners and admins can change these settings.",
     "icon": "Icon",
     "iconHint": "Click the icon to pick an emoji or type 1–2 characters; otherwise the first letter of the name is used. Shown in the workspace switcher.",
     "name": "Name",
@@ -59,7 +58,12 @@
     "slugHint": "Set when the team space was created and cannot be changed.",
     "prefix": "Issue prefix",
     "prefixHint": "Issues are numbered {{prefix}}-1, {{prefix}}-2, …",
-    "prefixWarning": "After saving, every issue switches to the new prefix immediately ({{old}}-5 becomes {{next}}-5). Old identifiers in PRs, branch names and chat history are not updated.",
+    "prefixChange": "Change prefix…",
+    "prefixDialogTitle": "Change issue prefix",
+    "prefixDialogDesc": "Every issue is renumbered, including done and cancelled ones.",
+    "prefixNew": "New prefix",
+    "prefixConfirm": "Change to {{prefix}}",
+    "prefixWarning": "Old identifiers (like {{old}}-123) in PR titles, branch names, docs and chats are not updated, and those links will break.",
     "save": "Save",
     "saved": "Settings saved",
     "dangerZone": "Danger zone",
@@ -83,11 +87,13 @@
     "unsavedTitle": "You have unsaved changes",
     "unsavedBody": "Changes to the workspace details aren't saved yet. Save them first, or discard them?",
     "discard": "Discard",
-    "keepEditing": "Keep editing"
+    "keepEditing": "Keep editing",
+    "copySlug": "Copy URL",
+    "slugCopied": "URL copied",
+    "copyFailed": "Copy failed"
   },
   "members": {
     "title": "Members ({{count}})",
-    "readOnly": "Only owners and admins can manage members.",
     "addTitle": "Add member",
     "searchPlaceholder": "Search Beatrice users by name",
     "noCandidates": "No matching users who are not yet members.",
@@ -104,7 +110,15 @@
     "colName": "Name",
     "colRole": "Role",
     "colJoined": "Joined",
-    "roleLabel": "Role"
+    "roleLabel": "Role",
+    "filterPlaceholder": "Search members by name",
+    "noMatches": "No members match this search.",
+    "changeRole": "Change role",
+    "roleDesc": {
+      "owner": "Full access, manage all settings",
+      "admin": "Manage members and settings",
+      "member": "Create and work on issues"
+    }
   },
   "labels": {
     "intro": "Labels categorize issues and skills. The two lists are managed separately; deleting a label removes it from everything that uses it.",
@@ -198,7 +212,108 @@
       "checkbox": "Checkbox",
       "url": "URL",
       "actor": "Person",
-      "multi_actor": "People"
+      "multi_actor": "People",
+      "multi_text": "Text list",
+      "multi_url": "URL list"
+    },
+    "delete": "Delete",
+    "deleted": "Property deleted",
+    "deleteConfirmTitle": "Delete property?",
+    "deleteConfirmDesc": "\"{{name}}\" will be permanently deleted and no longer shown in issue details, filters or columns. This can't be undone."
+  },
+  "profile": {
+    "about": "About you",
+    "aboutHint": "Included in every run of the digital employees you own.",
+    "aboutPlaceholder": "e.g. Backend engineer (Go + Postgres). Prefer terse PRs and tests alongside the change.",
+    "tooLong": "Profile is too long (max {{max}} characters; currently {{count}}).",
+    "timezone": "Time zone",
+    "timezoneHint": "Used for wakeup times and daily usage in Team, and as the default time zone for new autopilots and wakeups.",
+    "timezoneSystem": "System ({{city}})",
+    "saved": "Saved",
+    "failed": "Failed to save. Please try again.",
+    "identity": "Name and avatar",
+    "identityHint": "This is what people in your team spaces see. Same as the profile card at the top of App settings → General.",
+    "edit": "Edit"
+  },
+  "member": {
+    "breadcrumb": "Members",
+    "unavailable": "Member info unavailable",
+    "card": "Member card",
+    "employees": "Digital employees ({{count}})",
+    "moreEmployees": "{{count}} more digital employees",
+    "detailLink": "Details →",
+    "notFound": "Member not found",
+    "notFoundHint": "This member may have left the team space.",
+    "work": {
+      "label": "Their issues",
+      "assigned": "Assigned",
+      "assignedHint": "Issues assigned to this member",
+      "created": "Created",
+      "createdHint": "Issues this member created",
+      "empty": {
+        "assigned": "No assigned issues",
+        "created": "No created issues"
+      }
+    }
+  },
+  "onboarding": {
+    "label": "Team onboarding",
+    "progress": "Step {{n}} of {{total}} · {{name}}",
+    "steps": {
+      "about": "About you",
+      "space": "Team space",
+      "employee": "Digital employee",
+      "issue": "First issue"
+    },
+    "hint": {
+      "employee": "Next you'll give it its first issue",
+      "issue": "The new digital employee is already the assignee — say what you want done"
+    },
+    "skipGuide": "Skip guide",
+    "skipStep": "Skip",
+    "back": "Back",
+    "continue": "Continue",
+    "welcome": {
+      "eyebrow": "Team mode",
+      "title": "Your digital employees, in one team space.",
+      "lede": "Hand them issues the way you would a teammate — they pick them up, update the status and leave a comment when done. Take a minute to set up a team space and your first digital employee.",
+      "start": "Get started",
+      "skip": "Skip, back to Solo"
+    },
+    "about": {
+      "title": "Tell us a bit about yourself.",
+      "hint": "Optional. Your answers go into Settings → Profile → About you, which the digital employees you own see when they work. You can change it any time.",
+      "roleQuestion": "Which best describes you?",
+      "useCaseQuestion": "What will you use Team mode for?"
+    },
+    "role": {
+      "engineer": "Engineer / developer",
+      "product": "Product manager",
+      "designer": "Designer",
+      "founder": "Founder / executive",
+      "marketing": "Marketing / growth",
+      "writer": "Writing / content",
+      "research": "Researcher / analyst",
+      "ops": "Operations / project management",
+      "student": "Student / personal use"
+    },
+    "useCase": {
+      "ship_code": "Have digital employees write code",
+      "manage_team": "Manage my team's work",
+      "personal_tasks": "Manage my own tasks",
+      "plan_research": "Plan, brainstorm and research",
+      "write_publish": "Write, edit and publish",
+      "automate_ops": "Automate routine operations",
+      "evaluate": "Just looking around"
+    },
+    "profileRole": "My role: {{role}}.",
+    "profileUseCases": "I plan to use Team mode to: {{items}}.",
+    "profileBoth": "My role: {{role}}. I plan to use Team mode to: {{items}}.",
+    "listSeparator": "; ",
+    "space": {
+      "title": "Create a team space.",
+      "lede": "A team space is where issues, digital employees and projects live. You can add members or create another team space later.",
+      "create": "New team space"
     }
   }
 }

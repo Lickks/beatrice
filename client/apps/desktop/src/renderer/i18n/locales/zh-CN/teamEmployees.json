@@ -4,7 +4,14 @@
   "search": "搜索数字员工",
   "archived": "已归档",
   "empty": "新建一个，就能给它分配任务、在评论里 @它，或直接和它对话。",
-  "noMatches": "没有符合当前筛选的数字员工。",
+  "noMatches": {
+    "title": "无匹配项",
+    "archivedQuery": "没有已归档的数字员工匹配“{{query}}”。",
+    "archivedNone": "还没有已归档的数字员工。",
+    "query": "没有数字员工匹配“{{query}}”。",
+    "queryFiltered": "在该筛选下没有数字员工匹配“{{query}}”。",
+    "filtered": "该筛选下没有匹配的数字员工。"
+  },
   "scope": {
     "label": "范围",
     "mine": "我的",
@@ -15,20 +22,35 @@
     "engine": "引擎",
     "anyEngine": "全部引擎",
     "access": "谁能用",
-    "anyAccess": "全部使用权限"
+    "anyAccess": "全部使用权限",
+    "owner": "所有者",
+    "model": "模型"
   },
   "columns": {
     "employee": "数字员工",
     "workload": "工作负载",
     "owner": "所有者",
     "engine": "引擎 / 模型",
-    "access": "谁能用"
+    "access": "谁能用",
+    "lastActive": "最近活跃",
+    "runs": "运行次数",
+    "activity": "活动（7 天）",
+    "created": "创建时间"
   },
   "workload": {
     "working": "工作中 {{n}}",
     "queued": "排队中 {{n}}",
     "idle": "空闲",
     "runningOf": "运行中 {{n}} / {{max}}"
+  },
+  "profileCard": {
+    "label": "数字员工资料卡",
+    "detailLink": "详情 →",
+    "engineModel": "引擎 · 模型",
+    "skills": "Skills",
+    "owner": "所有者",
+    "unavailable": "数字员工不可用",
+    "archived": "已归档"
   },
   "access": {
     "private": "仅自己",
@@ -48,20 +70,39 @@
     "transfer": "转交所有者",
     "archive": "归档",
     "restore": "恢复",
-    "copied": "已复制",
     "archived": "已归档",
     "restored": "已恢复",
+    "stopAll": "停止全部运行",
+    "stopAllConfirmTitle": "停止 {{name}} 的全部运行？",
+    "stopAllConfirmBody": "将停止 {{summary}}的运行。",
+    "stopAllRunning": "{{count}} 个进行中",
+    "stopAllQueued": "{{count}} 个排队中",
+    "stopAllJoiner": "、",
+    "stopAllRunningNote": "进行中的运行可能要几秒才完全停下。",
+    "stopAllIrreversible": "停止的运行不能接着跑。",
+    "stopAllKeep": "保留",
+    "stoppedAll": "已停止 {{count}} 次运行",
+    "nothingToStop": "没有可停止的运行",
     "archiveConfirmTitle": "归档 {{name}}？",
     "archiveConfirmBody": "归档后不能再被分配或 @，排队中和进行中的运行都会取消。历史记录保留，之后可以恢复。",
     "chat": "对话",
-    "assign": "分配任务"
+    "assign": "分配任务",
+    "delete": "删除",
+    "deleted": "已删除",
+    "deleteConfirmTitle": "删除 {{name}}？",
+    "deleteConfirmBody": "删除后不可恢复：服务器上它的会话记录、记忆、工作区和项目代码会全部清掉，没做完的任务负责人清空，它负责的自动化暂停。评论和运行记录里的历史保留。",
+    "deleteFrees": "将释放约 {{size}} 磁盘空间。",
+    "deleteErrors": {
+      "team_employee_leads_squad": "它还是某个小队的队长，先给小队换队长或删除小队。",
+      "team_employee_node_cleanup_failed": "执行节点暂时连不上，数字员工已归档，磁盘还没清，稍后再删一次。"
+    }
   },
   "create": {
     "title": "新建数字员工",
     "blank": "从空白开始",
     "blankHint": "已经清楚它的职责，想自己填写每一项。",
     "ai": "让 AI 起草",
-    "aiHint": "用一句话描述，AI 起草名称、描述、指令和开场建议，你检查修改后再保存。",
+    "aiHint": "先用一句话描述，AI 起草名称、描述、指令、开场建议和技能；之后可以接着和它聊着改，没建完也会留着。",
     "aiDescribe": "这名数字员工要做什么？",
     "aiPlaceholder": "例如：审查前端合并请求，只看 React 正确性和可访问性，只在评论里给结论，不改代码。",
     "generate": "生成草稿",
@@ -72,7 +113,33 @@
     "recommended": "推荐",
     "continue": "继续",
     "needName": "填写名称后才能创建",
-    "nameTaken": "名称重复，改一下才能创建"
+    "nameTaken": "名称重复，改一下才能创建",
+    "chat": {
+      "title": "继续和 AI 调整",
+      "input": "对 AI 说",
+      "placeholder": "例如：只审不改；再加一条开场建议；换个更正式的名字",
+      "send": "发送",
+      "thinking": "正在更新草稿…",
+      "discard": "丢弃草稿",
+      "discardTitle": "丢弃这份草稿？",
+      "discardBody": "对话和已填的内容都会删掉，不可恢复。"
+    },
+    "drafts": {
+      "banner_one": "你有 1 份没建完的 AI 草稿，点这里接着做",
+      "banner_other": "你有 {{count}} 份没建完的 AI 草稿，点这里挑一份接着做",
+      "untitled": "未命名草稿"
+    },
+    "duplicateTitle": "复制 {{name}}",
+    "duplicateSuffix": "（副本）",
+    "duplicateNotice": "指令、Skills 和访问设置会被复制。环境变量和 MCP 配置不会复制。",
+    "elapsed": "已等待 {{seconds}} 秒",
+    "stop": "停止",
+    "examples": {
+      "title": "试试这些示例",
+      "review": "审查前端 Pull Request",
+      "research": "研究竞品并整理结论",
+      "assistant": "帮助团队规划和撰写项目"
+    }
   },
   "form": {
     "name": "名称",
@@ -109,20 +176,23 @@
     "modelHint": "和 Solo 新建会话同一份模型目录。",
     "modelLoadFailed": "模型目录读取失败，稍后再试。",
     "effortNeedsModel": "先选模型。",
-    "skills": "技能",
-    "skillsHint": "从团队空间里挑它要用的技能，建好后也能在「技能与 MCP」页签里改。",
-    "skillsEmpty": "团队空间里还没有技能，建好后可以在「技能与 MCP」页签添加。",
-    "nameTaken": "这个团队空间里已经有叫「{{name}}」的数字员工了，换个名字吧。"
+    "skills": "Skills",
+    "skillsHint": "从团队空间里挑它要用的 Skill，建好后也能在「Skill 与 MCP」页签里改。",
+    "skillsEmpty": "团队空间里还没有 Skill，建好后可以在「Skill 与 MCP」页签添加。",
+    "nameTaken": "这个团队空间里已经有叫「{{name}}」的数字员工了，换个名字吧。",
+    "startersPreview": "新对话预览",
+    "startersPreviewDefaults": "以上是内置的默认建议。在上方添加一条建议，就会整组换成你写的。"
   },
   "tabs": {
     "overview": "概览",
     "instructions": "指令",
-    "skills": "技能与 MCP",
+    "skills": "Skill 与 MCP",
     "env": "环境变量",
     "ssh": "SSH 主机",
     "settings": "设置",
     "runs": "运行",
-    "history": "改动记录"
+    "history": "改动记录",
+    "work": "工作"
   },
   "detail": {
     "back": "返回数字员工",
@@ -136,9 +206,14 @@
     "noDescription": "没有描述",
     "properties": "属性",
     "updated": "更新于 {{when}}",
-    "noSkills": "还没有挂技能。",
+    "noSkills": "还没有挂 Skill。",
     "skillOff": "（已停用）",
-    "archivedBanner": "已归档：不能被分配或 @，历史记录保留。"
+    "archivedBanner": "已归档：不能被分配或 @，历史记录保留。",
+    "notFoundTitle": "未找到该数字员工",
+    "loadFailedTitle": "无法加载该数字员工",
+    "loadFailedDefault": "获取该数字员工时出错。",
+    "backToList": "返回数字员工列表",
+    "noInvokeToast": "你没有权限与该数字员工对话。"
   },
   "runKind": {
     "issue": "任务",
@@ -161,9 +236,12 @@
   },
   "settings": {
     "memoryHint": "在同一项目的多次运行之间记住学到的东西。",
+    "manageEmployees": "允许管理员工",
+    "manageEmployeesHint": "打开后，它可以用工具新建、复制数字员工（新员工归它所属的人、默认私有、开关关闭）。归档、恢复、改头像不受这个开关限制。",
+    "manageEmployeesAdminOnly": "只有团队空间的 owner / admin 能改这个开关。",
     "concurrencyHint": "超出上限的运行排队等待（1–50）。",
     "mcp": "MCP 配置",
-    "mcpHint": "额外 MCP server 的 JSON 对象。可能含令牌，只有所有者和团队空间 owner / admin 能看到。",
+    "mcpHint": "高级：直接编辑它自己的 MCP 的整段 JSON（上面按条改的就是这一份）。可能含令牌，只有所有者和团队空间 owner / admin 能看到。",
     "mcpRedacted": "已配置（仅所有者和团队空间 owner / admin 可见）。",
     "mcpInvalid": "MCP 配置必须是 JSON 对象。",
     "nameTaken": "名称重复，改一下才能保存",
@@ -196,6 +274,8 @@
     "showAll": "查看全部 {{count}} 次",
     "openIssue": "打开任务",
     "openTranscript": "查看执行记录",
+    "stop": "停止运行",
+    "stopping": "正在停止…",
     "filter": "按状态筛选",
     "filters": {
       "all": "全部",
@@ -240,8 +320,13 @@
     "team_employee_engine_invalid": "引擎只能选 Claude Code 或 Codex。",
     "team_employee_env_invalid": "环境变量名只能用字母、数字和下划线，值必须是文本。",
     "team_employee_env_reserved": "这个环境变量由系统设置，不能覆盖。",
-    "team_skill_not_found": "勾选的技能已经不在团队空间里了，刷新后再选。",
-    "team_employee_not_found": "这名数字员工不存在，或你看不到它。"
+    "team_skill_not_found": "勾选的 Skill 已经不在团队空间里了，刷新后再选。",
+    "team_employee_not_found": "这名数字员工不存在，或你看不到它。",
+    "team_mcp_invalid": "MCP Server 填得不对：名称只能用字母、数字、连字符和下划线，配置不能为空。",
+    "team_mcp_name_taken": "团队空间里已经有同名的 MCP Server 了。",
+    "team_mcp_not_found": "这个 MCP Server 已经不在团队空间里了，刷新后再试。",
+    "team_mcp_not_assigned": "这个 MCP Server 没有分配给这名数字员工，刷新后再试。",
+    "team_admin_required": "只有团队空间 owner / admin 能做这件事。"
   },
   "revisions": {
     "hint": "谁在什么时候改了哪项配置，新的在上。环境变量和 MCP 从不显示值，只显示名字。",
@@ -268,15 +353,15 @@
       "model": "模型",
       "effort": "思考强度",
       "memory_enabled": "记忆",
+      "allow_manage_employees": "允许管理员工",
       "max_concurrent": "并发上限",
-      "custom_args": "自定义参数",
       "mcp_config": "MCP",
       "access": "谁能用",
       "access_members": "指定成员名单",
       "owner": "所有者",
       "custom_env": "环境变量",
-      "skills": "技能",
-      "runtime_skills": "停用的工位技能"
+      "skills": "Skills",
+      "runtime_skills": "停用的工位 Skill"
     },
     "unset": "（未设置）"
   },
@@ -289,5 +374,153 @@
     "warningHint": "已用超过 80%。用完后，新的运行要等额度恢复才能开始。",
     "exhausted": "已用完，{{time}} 恢复",
     "exhaustedSoon": "已用完，稍后恢复"
+  },
+  "work": {
+    "assigned": "已分配",
+    "assignedHint": "分配给这名数字员工的任务",
+    "created": "已创建",
+    "createdHint": "这名数字员工创建的任务",
+    "empty": {
+      "assigned": "没有已分配的任务",
+      "created": "没有已创建的任务"
+    }
+  },
+  "lastActive": {
+    "today": "今天",
+    "daysAgo_other": "{{count}} 天前",
+    "none": "30 天内无活动"
+  },
+  "display": {
+    "label": "显示",
+    "sortBy": "排序",
+    "asc": "升序",
+    "desc": "降序",
+    "columns": "列"
+  },
+  "sort": {
+    "lastActive": "最近活跃",
+    "name": "名称",
+    "runs": "运行次数",
+    "created": "创建时间"
+  },
+  "batch": {
+    "label": "批量操作",
+    "selected": "已选 {{count}} 项",
+    "clear": "清除选择",
+    "selectAll": "全选",
+    "select": "选择 {{name}}",
+    "archiveTitle": "归档 {{count}} 名数字员工？",
+    "partial": "成功 {{ok}} 个，失败 {{failed}} 个：{{reason}}"
+  },
+  "mcp": {
+    "add": "添加 MCP Server",
+    "rename": "重命名",
+    "renameSave": "保存名称",
+    "editConfig": "编辑配置",
+    "remove": "删除",
+    "disabled": "已停用",
+    "nextRun": "改动从下一次运行生效。",
+    "transport": {
+      "stdio": "STDIO",
+      "http": "Streamable HTTP",
+      "sse": "SSE",
+      "unknown": "未知"
+    },
+    "own": {
+      "title": "MCP Server",
+      "hint": "这名数字员工自己的 MCP。可能含令牌，只有所有者和团队空间 owner / admin 能看到。",
+      "empty": "还没有 MCP Server。",
+      "added": "已添加 MCP Server",
+      "updated": "已更新 MCP Server",
+      "renamed": "已重命名",
+      "deleted": "已删除 MCP Server",
+      "deleteTitle": "删除 MCP Server「{{name}}」？",
+      "deleteDesc": "从这名数字员工的配置里删掉；团队空间分配的和工位自带的不受影响。"
+    },
+    "space": {
+      "title": "团队空间 MCP Server",
+      "hint": "团队空间设置里共享的 MCP，分配给它后可以单独停用，停用保留分配。",
+      "add": "从团队空间添加",
+      "added": "已分配给这名数字员工",
+      "removed": "已从这名数字员工移除",
+      "toggle": "为这名数字员工启用 {{name}}",
+      "remove": "从这名数字员工移除 {{name}}",
+      "overridden": "已覆盖",
+      "libraryEmpty": "团队空间里还没有可分配的 MCP Server，请先到「设置 → MCP 服务器」添加。",
+      "noneAssigned": "还没有给它分配团队空间的 MCP Server。"
+    },
+    "local": {
+      "title": "工位自带",
+      "hint": "它工位用户级配置里已有的 MCP（Claude Code 的 .claude.json、Codex 的 config.toml），只读；和上面同名的以上面为准。",
+      "refresh": "刷新",
+      "failed": "没读到工位里的 MCP，请稍后刷新。",
+      "empty": "工位的用户配置里没有 MCP Server。",
+      "overridden": "已覆盖",
+      "disabled": "已在工位里关闭"
+    },
+    "library": {
+      "title": "共享 MCP Server",
+      "intro": "团队空间共享的 MCP。添加后不会给任何数字员工，要在数字员工的「Skill 与 MCP」页签里分配。",
+      "writeOnly": "为保护令牌，配置保存后不再显示。要调整就填一份完整的新配置；只改名称不影响配置和分配。",
+      "empty": "还没有共享的 MCP Server",
+      "assignedCount": "已分配给 {{count}} 名数字员工",
+      "unassigned": "未分配给任何数字员工",
+      "replace": "替换配置",
+      "added": "已添加共享 MCP Server",
+      "updated": "已替换配置",
+      "renamed": "已重命名",
+      "deleted": "已删除共享 MCP Server",
+      "deleteTitle": "删除共享 MCP Server？",
+      "deleteDesc": "{{name}} 会从团队空间和所有分配了它的数字员工那里删掉，从各自下一次运行起生效。"
+    },
+    "dialog": {
+      "addTitle": "添加 MCP Server",
+      "editTitle": "编辑 {{name}} 的配置",
+      "replaceTitle": "替换 {{name}} 的配置",
+      "replaceHint": "为保护令牌，已保存的内容不会再显示。请填一份完整的新配置；替换后分配不变。",
+      "name": "名称",
+      "nameHint": "可用字母、数字、连字符和下划线。",
+      "nameRequired": "请输入名称。",
+      "nameInvalid": "名称只能包含字母、数字、连字符和下划线。",
+      "nameDuplicate": "已经有同名的 MCP Server 了。",
+      "mode": "配置方式",
+      "formTab": "可视化配置",
+      "jsonTab": "JSON",
+      "transport": "连接方式",
+      "stdioHint": "在工位里启动一个命令行进程",
+      "httpHint": "连接远程 HTTP 服务",
+      "command": "启动命令",
+      "commandRequired": "请输入启动命令。",
+      "args": "启动参数",
+      "argsHint": "启动时按顺序追加到命令后。",
+      "addArg": "添加参数",
+      "removeArg": "移除参数",
+      "env": "环境变量",
+      "envHint": "启动进程时注入这些环境变量。",
+      "envKey": "变量名",
+      "value": "值",
+      "addEnv": "添加环境变量",
+      "removeEnv": "移除环境变量",
+      "url": "服务地址",
+      "urlRequired": "请输入服务地址。",
+      "headers": "HTTP 请求头",
+      "headersHint": "每个 HTTP 请求都带上这些请求头。",
+      "headerKey": "请求头名称",
+      "addHeader": "添加请求头",
+      "removeHeader": "移除请求头",
+      "json": "配置 JSON",
+      "jsonHint": "以 JSON 编辑这一条的完整配置。",
+      "jsonOnly": "这条的连接方式可视化表达不了，只能用 JSON 改。",
+      "json_object": "配置必须是 JSON 对象。",
+      "json_target": "配置里必须有 command 或 url。",
+      "json_syntax": "JSON 格式不对。",
+      "add": "添加",
+      "save": "保存",
+      "replace": "替换配置"
+    }
+  },
+  "list": {
+    "loadFailedTitle": "无法加载数字员工列表",
+    "loadFailedDefault": "获取数字员工列表时出错。"
   }
 }

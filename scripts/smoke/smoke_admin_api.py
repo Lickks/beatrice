@@ -19,6 +19,7 @@ for _p in (_SERVER / "shared", _SERVER / "control-plane", _SERVER / "execution-n
 
 from awb_cp.app import create_control_plane_app
 from awb_common.config import Settings
+from fake_objectstore import FakeObjectStore
 from test_control_plane import sqlite_control_store
 
 
@@ -47,7 +48,9 @@ def main() -> int:
             control_signing_key_path=tmp / "signing.key",
         )
         admin = "admin-api-token"
-        with patch("awb_cp.control_store.ControlStore", return_value=store), TestClient(
+        with patch("awb_cp.control_store.ControlStore", return_value=store), patch(
+            "awb_common.objectstore.connect", return_value=FakeObjectStore()
+        ), TestClient(
             create_control_plane_app(settings)
         ) as client:
             node = _rpc(

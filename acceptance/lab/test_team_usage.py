@@ -1,6 +1,6 @@
-"""Team · 用量：W-71、W-72、W-98。只经控制面 /team/v1 对外接口。
+"""Team · 用量：W-71、W-72、W-98、W-360。只经控制面 /team/v1 对外接口。
 
-W-71 用一次马上停掉的运行（已结束、不花钱）看接口口径与可见性；W-72、W-98 要数字员工在节点上真跑完（[双]）。
+W-71、W-360 用一次马上停掉的运行（已结束、不花钱）看接口口径与可见性；W-72、W-98 要数字员工在节点上真跑完（[双]）。
 """
 
 from __future__ import annotations
@@ -62,6 +62,28 @@ def test_usage_counts_ended_runs_and_folds_hidden_employees(cp: Cp, me: Node, tm
         assert team("GET", f"/spaces/{sid}/usage/daily", outsider).status == 404
         for days in (0, 366):
             assert team("GET", f"/spaces/{sid}/usage/daily?days={days}", me).status == 400
+
+
+@pytest.mark.case("W-360")
+def test_employee_activity_and_run_counts_hide_unseen_employees(cp: Cp, me: Node, tmp_account) -> None:
+    acct = tmp_account()
+    member, outsider = acct.login(), tmp_account().login()
+    with space_with_employees(cp, me) as (sid, made):
+        add_member(me, sid, acct.user_id)
+        secret = new_employee(me, sid, made, access="private")
+        issue = must(team("POST", f"/spaces/{sid}/issues", me, {"title": acc_name("activity"), "assignee_type": "employee",
+                                                                "assignee_id": secret["id"]}), "建任务")
+        stop_all(me, issue["id"])
+        wait_ended(me, issue["id"], timeout=60)
+        activity = usage(me, f"/spaces/{sid}/usage/employee-activity?days=30")
+        assert [(r["employee_id"], r["run_count"], r["cancelled_count"]) for r in activity] == [(secret["id"], 1, 1)], activity
+        assert usage(me, f"/spaces/{sid}/usage/employee-run-counts") == [{"employee_id": secret["id"], "run_count": 1}]
+        assert usage(member, f"/spaces/{sid}/usage/employee-activity?days=30") == []
+        assert usage(member, f"/spaces/{sid}/usage/employee-run-counts") == []
+        for path in ("employee-activity", "employee-run-counts"):
+            assert team("GET", f"/spaces/{sid}/usage/{path}", outsider).status == 404
+        totals = usage(me, f"/employees/{secret['id']}/usage")["totals"]
+        assert 0 <= totals["duration_count"] <= totals["run_count"] == 1, totals
 
 
 @contextmanager

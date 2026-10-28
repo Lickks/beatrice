@@ -3,12 +3,19 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { get } = vi.hoisted(() => ({ get: vi.fn() }));
+const { get, put, del, sortable, auth } = vi.hoisted(() => ({
+  get: vi.fn(),
+  del: vi.fn(async () => ({})),
+  put: vi.fn(async () => []),
+  /** 侧栏置顶区的 SortableList：拖拽在 jsdom 里模拟不了，记下 onReorder 直接调（真组件另有 SortableList.test） */
+  sortable: { onReorder: null as null | ((ids: string[]) => void) },
+  auth: { dataOwnerId: 'u1', user: null as { name: string; avatar: string | null } | null },
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'zh-CN' } }),
 }));
-vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ dataOwnerId: 'u1' }) }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => auth }));
 vi.mock('@/components/title-bar/MenuButton', () => ({ MenuButton: () => null }));
 vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => null }));
 vi.mock('@/components/sidebar/UserInfoSection', () => ({ UserInfoSection: () => <div data-testid="account-bar" /> }));
@@ -17,13 +24,23 @@ vi.mock('../issues/CreateIssueDialog', () => ({
   CreateIssueDialog: ({ open }: { open: boolean }) => (open ? <div role="dialog" aria-label="create-issue" /> : null),
 }));
 vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'system', setTheme: () => {} }) }));
-vi.mock('../api', () => ({ teamApi: { get } }));
+vi.mock('../api', () => ({ teamApi: { get, put, del } }));
+vi.mock('@/components/sidebar/SortableList', () => ({
+  SortableList: <T,>({ items, getId, renderItem, onReorder }: {
+    items: T[]; getId: (t: T) => string; renderItem: (t: T, i: number) => React.ReactNode; onReorder: (ids: string[]) => void;
+  }) => {
+    sortable.onReorder = onReorder;
+    return <div>{items.map((it, i) => <div key={getId(it)}>{renderItem(it, i)}</div>)}</div>;
+  },
+}));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 
 import { ModeSwitcher } from '../ModeSwitcher';
 import { loadMode, loadRoute, saveRoute, teamMode } from '../modeStore';
+import { issueDrafts } from '../issues/draftStore';
 import { spaceColor, UnreadBadge } from '../NavBits';
 import { TeamLayout } from '../TeamLayout';
+import { scrollFadeStyle } from '../useScrollFade';
 import type { TeamSpacesState } from '../useTeamSpaces';
 
 class ResizeObserverStub {
@@ -77,6 +94,8 @@ beforeEach(() => {
   })) as unknown as typeof window.matchMedia;
   localStorage.clear();
   get.mockReset();
+  del.mockClear();
+  auth.user = null;
 });
 
 afterEach(() => {
@@ -108,6 +127,26 @@ describe('ModeSwitcher', () => {
       'IInfra',
       'switcher.createSpace',
     ]);
+  });
+
+  it('Solo is labelled with its own name, not the signed-in user; the current space has only a check, its unread lives on the inbox row', async () => {
+    auth.user = { name: 'marcus', avatar: null };
+    const { container } = render(
+      <MemoryRouter>
+        <ModeSwitcher current="team:s1" state={state({ unread: { s1: 3, s2: 2 } })} />
+      </MemoryRouter>,
+    );
+    openMenu();
+    const items = await screen.findAllByRole('menuitem');
+    expect(items.map((el) => el.textContent)).toEqual(['Mswitcher.solo', 'CChip', 'IInfra2', 'switcher.createSpace']);
+    expect(items[1].querySelector('svg')).not.toBeNull();
+    cleanup();
+    render(
+      <MemoryRouter>
+        <ModeSwitcher current="solo" state={state()} />
+      </MemoryRouter>,
+    );
+    expect(container.ownerDocument.querySelector('button[aria-label="switcher.label"]')!.textContent).toBe('Mswitcher.solo3');
   });
 
   it('shows only Solo and create when the space list is unavailable', async () => {
@@ -288,6 +327,112 @@ describe('TeamLayout', () => {
     expect(loadMode('u1')).toBe('team:s1');
   });
 
+  it('reorders pins by dragging: shows the new order at once and saves positions 1..n (Multica useReorderPins)', async () => {
+    respond({
+      '/team/v1/spaces': SPACES,
+      '/team/v1/inbox/unread-summary': {},
+      '/team/v1/spaces/s1/pins': [
+        { id: 'p1', item_type: 'issue', item_id: 'i9', title: 'Tape-out' },
+        { id: 'p2', item_type: 'project', item_id: 'pj', title: 'Wafer' },
+      ],
+    });
+    renderAt('/team/s1/issues');
+    await screen.findByText('Wafer');
+    const pinned = () => Array.from(document.querySelectorAll('a')).map((a) => a.textContent).filter((t) => t === 'Tape-out' || t === 'Wafer');
+    expect(pinned()).toEqual(['Tape-out', 'Wafer']);
+    // 置顶行是链接：不走浏览器自带的链接拖拽
+    expect(screen.getByText('Wafer').closest('a')?.getAttribute('draggable')).toBe('false');
+    act(() => sortable.onReorder!(['p2', 'p1']));
+    expect(pinned()).toEqual(['Wafer', 'Tape-out']);
+    expect(put).toHaveBeenCalledWith('/team/v1/spaces/s1/pins/reorder', { items: [{ id: 'p2', position: 1 }, { id: 'p1', position: 2 }] });
+  });
+
+  it('draws pins by type, shows the first 5 with a fold, and unpins from the row (Multica PinRow)', async () => {
+    const pin = (n: number, extra: Record<string, unknown> = {}) => ({ id: `p${n}`, item_type: 'issue', item_id: `i${n}`, title: `Pin ${n}`, ...extra });
+    respond({
+      '/team/v1/spaces': SPACES,
+      '/team/v1/inbox/unread-summary': {},
+      '/team/v1/spaces/s1/pins': [
+        pin(1, { status: 'done', status_category: 'done', status_color: '#3b82f6' }),
+        pin(2, { item_type: 'project', item_id: 'pj', icon: '🚀' }),
+        pin(3, { item_type: 'view', item_id: 'v1' }),
+        pin(4),
+        pin(5),
+        pin(6),
+      ],
+    });
+    renderAt('/team/s1/issues');
+    await screen.findByText('Pin 5');
+    const titles = () => Array.from(document.querySelectorAll('a')).map((a) => a.textContent?.replace('🚀', '')).filter((t) => t?.startsWith('Pin '));
+    expect(titles()).toEqual(['Pin 1', 'Pin 2', 'Pin 3', 'Pin 4', 'Pin 5']);
+    // 图标按类型：任务 = 状态圈（done 是实心勾）、项目 = 项目 emoji、视图 = 图层，不再是同一个图钉
+    const row = (name: string) => screen.getByText(name).closest('a')!;
+    expect(row('Pin 1').querySelector('svg circle[fill="#3b82f6"]')).not.toBeNull();
+    expect(row('Pin 2').textContent).toContain('🚀');
+    expect(row('Pin 3').querySelector('svg.lucide-layers')).not.toBeNull();
+    const more = screen.getByRole('button', { name: 'nav.showMorePins' });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(more);
+    expect(titles()).toHaveLength(6);
+    fireEvent.click(screen.getByRole('button', { name: 'nav.showFewerPins' }));
+    expect(titles()).toHaveLength(5);
+    // 拖动只重排前 5 个时，藏起来的第 6 个接在后面，不丢
+    act(() => sortable.onReorder!(['p5', 'p4', 'p3', 'p2', 'p1']));
+    expect(put).toHaveBeenCalledWith('/team/v1/spaces/s1/pins/reorder', {
+      items: ['p5', 'p4', 'p3', 'p2', 'p1', 'p6'].map((id, i) => ({ id, position: i + 1 })),
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: 'nav.unpin' })[0]);
+    expect(del).toHaveBeenCalledWith('/team/v1/pins/p5');
+    await waitFor(() => expect(screen.queryByText('Pin 5')).toBeNull());
+  });
+
+  it('puts the unread chat message total on the 对话 row, not counting the chat I am looking at', async () => {
+    const routes = {
+      '/team/v1/spaces': SPACES,
+      '/team/v1/inbox/unread-summary': {},
+      '/team/v1/spaces/s1/pins': [],
+      '/team/v1/spaces/s1/chats/unread-count': { count: 4, by_chat: { c1: 3, c2: 1 } },
+    };
+    respond(routes);
+    renderAt('/team/s1/issues');
+    await screen.findByRole('link', { name: 'nav.chat4' });
+    cleanup();
+    renderAt('/team/s1/chat?session=c1');
+    await screen.findByRole('link', { name: 'nav.chat1' });
+    cleanup();
+    respond({ ...routes, '/team/v1/spaces/s1/chats/unread-count': new Error('down') });
+    renderAt('/team/s1/issues');
+    await screen.findByRole('link', { name: 'nav.chat' });
+  });
+
+  it('lights a dot on 新建任务 while there is an unsent draft, and drops it when the draft goes', async () => {
+    respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': {}, '/team/v1/spaces/s1/pins': [] });
+    const { container } = renderAt('/team/s1/issues');
+    await screen.findByRole('link', { name: 'nav.chat' });
+    const dot = () => container.querySelector('[data-draft-dot]');
+    expect(dot()).toBeNull();
+    // 只改过状态之类、没写字的不算草稿
+    await act(async () => issueDrafts.save('s1', { manual: { title: ' ', description: '' } as never }));
+    expect(dot()).toBeNull();
+    await act(async () => issueDrafts.save('s1', { prompt: '修一下登录' }));
+    expect(dot()).not.toBeNull();
+    // 别的空间的草稿不亮这个空间
+    await act(async () => issueDrafts.delete('s1'));
+    expect(dot()).toBeNull();
+    await act(async () => issueDrafts.save('s2', { prompt: 'x' }));
+    expect(dot()).toBeNull();
+    await act(async () => issueDrafts.delete('s2'));
+  });
+
+  it('mirrors the unread total of all spaces onto the taskbar badge, only once it is fetched', async () => {
+    const setTeamUnread = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('electronAPI', { notificationSetTeamUnread: setTeamUnread });
+    respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': { s1: 2, s2: 5 }, '/team/v1/spaces/s1/pins': [] });
+    renderAt('/team/s1/issues');
+    await waitFor(() => expect(setTeamUnread).toHaveBeenCalledWith(7));
+    expect(setTeamUnread).not.toHaveBeenCalledWith(0); // 挂载时的空初值不清角标
+  });
+
   it('collapses with Ctrl+B, opens new issue with C, and folds groups', async () => {
     respond({ '/team/v1/spaces': SPACES, '/team/v1/inbox/unread-summary': {}, '/team/v1/spaces/s1/pins': [] });
     renderAt('/team/s1/issues');
@@ -306,7 +451,7 @@ describe('TeamLayout', () => {
     fireEvent.click(screen.getByRole('button', { name: 'contentHeader.toggleSidebar' }));
     expect(nav()).toBeTruthy();
 
-    fireEvent.keyDown(window, { key: 'c' });
+    fireEvent.keyDown(window, { key: 'c', code: 'KeyC' });
     expect(await screen.findByRole('dialog', { name: 'create-issue' })).toBeTruthy();
 
     const work = screen.getByRole('button', { name: 'nav.groups.work' });
@@ -354,11 +499,33 @@ describe('TeamLayout', () => {
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/cc-agent'));
   });
 
+  it('opens the first-run guide instead when no space is left and I never went through it', async () => {
+    respond({
+      '/team/v1/spaces': [],
+      '/team/v1/inbox/unread-summary': {},
+      '/team/v1/spaces/s1/pins': [],
+      '/team/v1/me': { id: 'u1', username: 'u1', display_name: 'u1', onboarded_at: null },
+    });
+    renderAt('/team/s1/inbox');
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/team-onboarding'));
+  });
+
   it('stays put when the space list cannot be fetched', async () => {
     respond({});
     renderAt('/team/s1/inbox');
     await act(async () => {});
     expect(screen.getByTestId('where').textContent).toBe('/team/s1/inbox');
     expect(screen.queryByText('nav.groups.pinned')).toBeNull();
+  });
+});
+
+describe('scrollFadeStyle', () => {
+  it('fades only the side that can still scroll, and nothing when it does not overflow', () => {
+    expect(scrollFadeStyle('none', 24)).toBeUndefined();
+    expect(scrollFadeStyle('end', 24)?.maskImage).toBe('linear-gradient(to bottom, black 0%, black calc(100% - 24px), transparent 100%)');
+    expect(scrollFadeStyle('start', 24)?.maskImage).toBe('linear-gradient(to bottom, transparent 0%, black 24px, black 100%)');
+    expect(scrollFadeStyle('both', 24)?.maskImage).toBe(
+      'linear-gradient(to bottom, transparent 0%, black 24px, black calc(100% - 24px), transparent 100%)',
+    );
   });
 });

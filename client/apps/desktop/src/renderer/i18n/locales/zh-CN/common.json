@@ -726,7 +726,8 @@
         "cancel": "取消",
         "syncHint": "名字和头像保存在你的账号中，所有设备同步生效。",
         "avatarInvalid": "请选择 5MB 以内的 PNG / JPG / WebP 图片",
-        "saveFailed": "保存失败，请重试"
+        "saveFailed": "保存失败，请重试",
+        "savedLocally": "已保存在本机。Beatrice Server 暂时连不上，下次打开 Beatrice 时自动同步"
       }
     },
     "help": {
@@ -2496,7 +2497,7 @@
       "title": "消息输入",
       "sendShortcut": {
         "label": "使用 {{shortcut}} 发送",
-        "hint": "开启后按 {{shortcut}} 发送消息；关闭后按 Enter 发送消息，按 Shift+Enter 换行。",
+        "hint": "开启后按 {{shortcut}} 发送消息；关闭后按 Enter 发送消息，按 Shift+Enter 换行。团队空间里的评论、回复和对话也一样。",
         "ariaLabel": "使用 {{shortcut}} 发送消息"
       }
     },
@@ -3306,6 +3307,9 @@
       }
     },
     "shortcuts": {
+      "groups": {
+        "team": "团队"
+      },
       "title": "键盘快捷键",
       "resetAll": "恢复全部默认",
       "reset": "恢复默认",
@@ -3428,6 +3432,94 @@
         "switch-session-9": {
           "label": "切换到第 9 个任务",
           "description": "跳转到侧边栏第 9 个可见任务"
+        },
+        "team-search": {
+          "label": "搜索",
+          "description": "打开团队空间的命令面板，搜任务、项目和页面"
+        },
+        "team-new-issue": {
+          "label": "新建任务",
+          "description": "打开新建任务窗口"
+        },
+        "team-toggle-chat": {
+          "label": "打开或关闭对话",
+          "description": "任务详情里开关「问员工」，其他页面进出「对话」"
+        },
+        "team-toggle-right-sidebar": {
+          "label": "打开或关闭右侧栏",
+          "description": "任务、项目等详情页的属性栏"
+        },
+        "team-go-back": {
+          "label": "后退",
+          "description": "回到上一个页面"
+        },
+        "team-go-forward": {
+          "label": "前进",
+          "description": "回到后退前的页面"
+        },
+        "team-search-issues": {
+          "label": "搜索任务",
+          "description": "任务列表里打开搜索框"
+        },
+        "team-archive-inbox": {
+          "label": "归档通知",
+          "description": "归档收件箱里选中的通知（在「已归档」里是恢复）"
+        },
+        "team-inbox-prev": {
+          "label": "收件箱上一条",
+          "description": "收件箱列表里选上一条"
+        },
+        "team-inbox-next": {
+          "label": "收件箱下一条",
+          "description": "收件箱列表里选下一条"
+        },
+        "team-go-inbox": {
+          "label": "前往收件箱",
+          "description": "跳到团队空间的「收件箱」页，默认不绑键"
+        },
+        "team-go-my-issues": {
+          "label": "前往我的任务",
+          "description": "跳到团队空间的「我的任务」页，默认不绑键"
+        },
+        "team-go-chat": {
+          "label": "前往对话",
+          "description": "跳到团队空间的「对话」页，默认不绑键"
+        },
+        "team-go-goals": {
+          "label": "前往目标",
+          "description": "跳到团队空间的「目标」页，默认不绑键"
+        },
+        "team-go-issues": {
+          "label": "前往任务",
+          "description": "跳到团队空间的「任务」页，默认不绑键"
+        },
+        "team-go-projects": {
+          "label": "前往项目",
+          "description": "跳到团队空间的「项目」页，默认不绑键"
+        },
+        "team-go-autopilots": {
+          "label": "前往自动化",
+          "description": "跳到团队空间的「自动化」页，默认不绑键"
+        },
+        "team-go-employees": {
+          "label": "前往数字员工",
+          "description": "跳到团队空间的「数字员工」页，默认不绑键"
+        },
+        "team-go-squads": {
+          "label": "前往小队",
+          "description": "跳到团队空间的「小队」页，默认不绑键"
+        },
+        "team-go-skills": {
+          "label": "前往 Skills",
+          "description": "跳到团队空间的「Skills」页，默认不绑键"
+        },
+        "team-go-usage": {
+          "label": "前往用量",
+          "description": "跳到团队空间的「用量」页，默认不绑键"
+        },
+        "team-go-settings": {
+          "label": "前往设置",
+          "description": "跳到团队空间的「设置」页，默认不绑键"
         }
       },
       "none": "未设置",
@@ -3774,8 +3866,8 @@
         "previewDetail": "只能打开下方列出的网站；每次打开都会提示是哪个插件打开的。",
         "nodeChildSpawn": "Node 程序可请宿主再启动包内申报过的子进程",
         "nodeChildSpawnDetail": "只能启动它自己包里申报过的 JS 文件(与主程序同样的本机权限)，不能执行任意命令；插件停用或退出时子进程一并关闭。",
-        "skill": "为 AI 助手添加技能「{{name}}」",
-        "skillDetail": "技能是一份指令文件，AI 会把它当作自己的指令加载执行，拥有你的全部权限，对 Claude Code 与 Codex、所有项目都生效——不受本插件沙箱约束。插件启用期间持续可用，停用或卸载即移除；仅对某个文件夹关闭本插件不会隐藏它。此处无法预览技能全文——请只安装你信任的插件。"
+        "skill": "为 AI 助手添加 Skill「{{name}}」",
+        "skillDetail": "Skill 是一份指令文件，AI 会把它当作自己的指令加载执行，拥有你的全部权限，对 Claude Code 与 Codex、所有项目都生效——不受本插件沙箱约束。插件启用期间持续可用，停用或卸载即移除；仅对某个文件夹关闭本插件不会隐藏它。此处无法预览 Skill 全文——请只安装你信任的插件。"
       },
       "connections": {
         "confirmTitle": "添加连接地址",
@@ -3890,7 +3982,7 @@
         "slotNotify": "系统提示",
         "slotBadge": "未读角标",
         "slotFs": "写文件",
-        "slotSkill": "Agent 技能",
+        "slotSkill": "Agent Skill",
         "slotWorkspace": "工作区任务"
       },
       "commandPaletteTag": "插件指令",
@@ -5497,7 +5589,7 @@
     "horizontalTabbarAria": "主区域视图切换",
     "tabs": {
       "projects": "项目",
-      "skillhub": "技能",
+      "skillhub": "Skills",
       "plugins": "插件",
       "issues": "Issue"
     },
@@ -5762,7 +5854,7 @@
       "sidebar": {
         "new": "新建",
         "automation": "自动化",
-        "skills": "技能",
+        "skills": "Skills",
         "search": "搜索",
         "local": "本机",
         "projects": "项目",
@@ -6891,7 +6983,7 @@
         "messageBreakdown": "消息拆分",
         "apiUsage": "API 用量",
         "mcpTools": "MCP 工具",
-        "skills": "技能",
+        "skills": "Skills",
         "memoryFiles": "记忆文件",
         "customAgents": "自定义 Agent",
         "slashCommands": "Slash 命令",
@@ -6913,7 +7005,7 @@
           "systemToolsDeferred": "系统工具（延迟加载）",
           "customAgents": "自定义 Agent",
           "memoryFiles": "记忆文件",
-          "skills": "技能",
+          "skills": "Skills",
           "messages": "消息",
           "autocompactBuffer": "自动压缩缓冲",
           "compactBuffer": "压缩缓冲",
@@ -7944,6 +8036,10 @@
         "description": "确认删除「{{name}}」？此操作不可撤销。",
         "confirm": "删除",
         "cancel": "取消"
+      },
+      "deleteFolder": {
+        "title": "删除文件夹",
+        "description": "确认删除「{{name}}」及其中的所有内容？此操作不可撤销。"
       },
       "deleteFailed": "删除失败：{{message}}",
       "revealFailed": "打开失败：{{error}}",
@@ -8979,8 +9075,8 @@
     }
   },
   "commandPalette": {
-    "projectSkillNotLoaded": "当前 Pi 任务尚未加载此项目技能，新任务会自动尝试加载",
-    "groupSkills": "技能",
+    "projectSkillNotLoaded": "当前 Pi 任务尚未加载此项目 Skill，新任务会自动尝试加载",
+    "groupSkills": "Skills",
     "groupPlugins": "插件",
     "groupApp": "应用",
     "groupAgent": "Agent",
@@ -8994,7 +9090,7 @@
       "issue": "向 {{appName}} 团队提交反馈。Agent 先帮你理清细节，经你确认后再提交到 GitLab。用法：/issue [初始描述]",
       "review": "另开一个无记忆、只读的评审任务，审阅当前任务。支持代码改动、文件、文档和图片。用法：/review [焦点或路径]",
       "goal": "设置自主目标。Agent 会跨多轮持续工作，直到达成、受阻或预算用尽。用法：/goal <条件>。用 /goal clear 清除。",
-      "learn": "从你描述的内容蒸馏出可复用技能，保存前会以 diff 供你审阅。单独 /learn 蒸馏当前对话；/learn hub:<slug> 从 SkillHub 学习。用法：/learn [hub:<slug>] [要学什么]",
+      "learn": "从你描述的内容蒸馏出可复用 Skill，保存前会以 diff 供你审阅。单独 /learn 蒸馏当前对话；/learn hub:<slug> 从 SkillHub 学习。用法：/learn [hub:<slug>] [要学什么]",
       "workflows": "显示本任务中正在运行的 workflow 进度（状态、tokens），并打开最近一张进度卡。",
       "jump-session": "输入 sessionId 后直接跳转到该任务。",
       "compact": "清空对话历史，但在上下文中保留一份摘要。可选：/compact [说明]。",
@@ -9003,42 +9099,42 @@
   },
   "skillhub": {
     "management": {
-      "enabledLabel": "启用技能「{{name}}」",
-      "enabledToast": "已启用技能「{{name}}」，新开会话后生效",
-      "disabledToast": "已禁用技能「{{name}}」，新开会话后生效",
-      "toggleFailed": "无法保存技能开关，请重试",
+      "enabledLabel": "启用 Skill「{{name}}」",
+      "enabledToast": "已启用 Skill「{{name}}」，新开会话后生效",
+      "disabledToast": "已禁用 Skill「{{name}}」，新开会话后生效",
+      "toggleFailed": "无法保存 Skill 开关，请重试",
       "activationHint": "对 Claude 和 Codex 都生效，新开会话后生效"
     },
     "home": {
-      "title": "技能",
-      "description": "管理本地技能，或从 Skill Hub 发现并安装更多技能。",
-      "descriptionLocalOnly": "管理本机安装的本地技能。",
-      "descriptionRemotePersonal": "管理当前账号远程个人目录的技能。",
-      "search": "搜索技能",
-      "clearSearch": "清除技能搜索",
-      "noSearchResults": "没有找到匹配的技能",
+      "title": "Skills",
+      "description": "管理本地 Skill，或从 Skill Hub 发现并安装更多 Skill。",
+      "descriptionLocalOnly": "管理本机安装的本地 Skill。",
+      "descriptionRemotePersonal": "管理当前账号远程个人目录的 Skill。",
+      "search": "搜索 Skill",
+      "clearSearch": "清除 Skill 搜索",
+      "noSearchResults": "没有找到匹配的 Skill",
       "browseTitle": "浏览 Skill Hub",
-      "browseDesc": "发现并安装更多技能",
+      "browseDesc": "发现并安装更多 Skill",
       "recommended": "推荐安装",
       "recommendedEmpty": "暂无推荐",
-      "local": "本地技能",
-      "localEmpty": "还没有本地技能",
-      "remotePersonal": "远程个人技能",
-      "remotePersonalEmpty": "还没有远程个人技能",
+      "local": "本地 Skill",
+      "localEmpty": "还没有本地 Skill",
+      "remotePersonal": "远程个人 Skill",
+      "remotePersonalEmpty": "还没有远程个人 Skill",
       "installed": "已安装",
       "globalScope": "全局",
       "sourceSkillhub": "SkillHub",
       "sourceLocal": "本地",
       "sourceRemotePersonal": "远程个人",
-      "import": "导入技能",
-      "importAria": "从本地压缩包或 SKILL.md 导入技能",
+      "import": "导入 Skill",
+      "importAria": "从本地压缩包或 SKILL.md 导入 Skill",
       "importPickerTitle": "选择导入位置",
       "importPickerSubtitle": "{{name}} · {{description}}",
       "importSuccess": "{{name}} 已导入{{suffix}}",
-      "importFailed": "导入技能失败",
+      "importFailed": "导入 Skill 失败",
       "importFolder": "导入文件夹",
       "importZip": "导入压缩包",
-      "importFolderAria": "从本地文件夹导入技能"
+      "importFolderAria": "从本地文件夹导入 Skill"
     },
     "common": {
       "openFolderFailed": "打开文件夹失败",
@@ -9050,8 +9146,8 @@
       "statusUnknown": "未知"
     },
     "welcome": {
-      "scanning": "正在扫描本地技能…",
-      "emptyTitle": "本机暂无技能 / command / Agent",
+      "scanning": "正在扫描本地 Skill…",
+      "emptyTitle": "本机暂无 Skill / command / Agent",
       "emptyHint": "在 <code>~/.claude/{{dirs}}/</code> 下创建相应文件即可在此处看到",
       "selectPrompt": "从左侧选一个开始浏览",
       "totalCount_one": "共 {{count}} 项",
@@ -9064,9 +9160,9 @@
       "openInExplorer": "在文件管理器中打开",
       "nameTakenAria": "名字已被占用",
       "badgeAvailableAria": "{{count}} 项可用",
-      "localSkills": "本地技能",
+      "localSkills": "本地 Skill",
       "scopeGlobal": "全局",
-      "marketSelectPrompt": "请在右侧选择一个技能",
+      "marketSelectPrompt": "请在右侧选择一个 Skill",
       "marketNotInstalled": "本地未安装 <strong>{{name}}</strong>",
       "marketInstalledHeading": "已安装位置",
       "marketUpdatable": "可更新",
@@ -9084,7 +9180,7 @@
       "usageLoading": "统计中…",
       "usageFailed": "统计失败：{{message}}",
       "usageEmpty": "最近 30 天还没有本机使用记录",
-      "usageDiagnose": "诊断这个技能",
+      "usageDiagnose": "诊断这个 Skill",
       "usageDiagnosisStarting": "创建诊断任务…",
       "usageDiagnosisFailed": "创建诊断任务失败：{{message}}",
       "usageDiagnosisCreateSessionFailed": "创建诊断任务失败，请重试",
@@ -9134,7 +9230,7 @@
       "showMore": "展开",
       "showLess": "收起",
       "notFound": "未找到该项",
-      "scanning": "正在扫描本地技能…",
+      "scanning": "正在扫描本地 Skill…",
       "backToSkillhub": "返回 SkillHub",
       "openDirAria": "打开目录",
       "showInFolderAria": "在文件管理器中显示",
@@ -9175,7 +9271,7 @@
       "updateToVersion": "更新到 v{{version}}",
       "updateDirtyDialog": {
         "title": "丢弃本地改动并更新？",
-        "description": "将用市场 v{{version}} 替换当前本地文件夹。本地未发布改动会保留在 {{appName}} 备份目录中，但当前技能会切到远端版本。",
+        "description": "将用市场 v{{version}} 替换当前本地文件夹。本地未发布改动会保留在 {{appName}} 备份目录中，但当前 Skill 会切到远端版本。",
         "confirm": "更新并保留备份",
         "cancel": "取消"
       },
@@ -9203,7 +9299,7 @@
       "diffPanelTitleZh": "本地变更"
     },
     "market": {
-      "searchPlaceholder": "搜索技能 / 作者 / 描述",
+      "searchPlaceholder": "搜索 Skill / 作者 / 描述",
       "sortTrending": "趋势",
       "sortDownloads": "下载量",
       "sortLatest": "最近更新",
@@ -9212,12 +9308,12 @@
       "chipAll": "全部",
       "chipMine": "我的管理",
       "ownerGroupPersonal": "个人",
-      "noManagePermission": "你在该团队是只读成员，无法修改此技能。如需变更请联系团队管理员。",
+      "noManagePermission": "你在该团队是只读成员，无法修改此 Skill。如需变更请联系团队管理员。",
       "categoryAll": "全部",
       "categoryLabel": "分类：{{name}}",
       "loadFailed": "加载失败：{{error}}",
       "loading": "加载中…",
-      "noResults": "没有找到匹配的技能",
+      "noResults": "没有找到匹配的 Skill",
       "installFailedToast": "{{name}} 安装失败：{{message}}",
       "installError": "未知错误"
     },
@@ -9252,10 +9348,10 @@
       "rejected": "审核未通过"
     },
     "marketPreview": {
-      "ariaLabel": "技能预览",
+      "ariaLabel": "Skill 预览",
       "errorTitle": "无法读取预览",
       "emptyTitle": "暂无可预览内容",
-      "emptyHint": "这个云端技能没有返回可预览文件"
+      "emptyHint": "这个云端 Skill 没有返回可预览文件"
     },
     "marketDetail": {
       "visibilityPublic": "XD.Inc 可见",
@@ -9266,8 +9362,8 @@
       "selectFilePrompt": "选择左侧文件查看内容"
     },
     "marketErrors": {
-      "forbidden": "没有权限操作这个技能",
-      "notFound": "这个技能已不存在，请返回列表刷新",
+      "forbidden": "没有权限操作这个 Skill",
+      "notFound": "这个 Skill 已不存在，请返回列表刷新",
       "managementApiUnavailable": "Hub 管理接口暂未就绪，请稍后再试",
       "default": "操作失败，请稍后重试"
     },
@@ -9278,7 +9374,7 @@
       "installSuccess": "{{name}} 已安装{{suffix}}",
       "installFailed": "安装失败",
       "conflictDialog": {
-        "title": "目标目录已存在同名技能",
+        "title": "目标目录已存在同名 Skill",
         "description": "会覆盖 {{path}}/{{name}} 下已有内容，旧版本会移到 {{appName}} 备份目录，原文件不会丢失。\n\n是否继续？",
         "confirm": "覆盖安装",
         "cancel": "取消"
@@ -9306,13 +9402,13 @@
       "renameFailed": "本地改名失败：{{error}}",
       "skillNameLabel": "SkillName",
       "skillNamePlaceholder": "my-skill",
-      "skillNameRequired": "技能名必填",
+      "skillNameRequired": "Skill 名必填",
       "skillNameFormat": "格式：[a-z0-9-]+",
       "displayNameLabel": "显示名",
-      "displayNamePlaceholder": "我的技能",
+      "displayNamePlaceholder": "我的 Skill",
       "displayNameLimit": "最多 64 字符",
       "descriptionLabel": "描述",
-      "descriptionPlaceholder": "简要描述该技能的用途",
+      "descriptionPlaceholder": "简要描述该 Skill 的用途",
       "visibilityLabel": "可见性",
       "visibilityPublicTitle": "公开",
       "visibilityPublicDesc": "全公司可见 · 默认",
@@ -9371,7 +9467,7 @@
       "publisherTeamNote": "该团队的管理员和发布者可编辑、调整共享、发版本。",
       "publisherTeamRequired": "请选择发布团队",
       "audienceLabel": "谁可以使用",
-      "audienceHint": "选中的团队和部门成员可以看到并使用此技能",
+      "audienceHint": "选中的团队和部门成员可以看到并使用此 Skill",
       "audienceOwnerTag": "发布团队",
       "audienceRequired": "请选择至少一个可见团队或部门",
       "noTeamsHint": "你不在任何团队或部门中，仅支持以个人身份公开发布",
@@ -9425,11 +9521,11 @@
       },
       "NOT_AUTHOR": {
         "title": "无权限",
-        "message": "你不是该技能的作者，无法发布新版本"
+        "message": "你不是该 Skill 的作者，无法发布新版本"
       },
       "PACK_FAILED": {
         "title": "打包失败",
-        "message": "未能完成技能打包，请重试"
+        "message": "未能完成 Skill 打包，请重试"
       },
       "OSS_OBJECT_NOT_FOUND": {
         "title": "上传文件丢失",
@@ -9480,12 +9576,12 @@
     },
     "diffPanel": {
       "title": "本地变更",
-      "ariaLabel": "技能变更",
+      "ariaLabel": "Skill 变更",
       "filesCount_one": "{{count}} 个文件 · ",
       "filesCount_other": "{{count}} 个文件 · ",
       "loading": "正在比对…",
       "noSnapshotTitle": "本地没有上次发布的快照",
-      "noSnapshotHint": "本功能上线前发布的技能，或者你换了机器，都会缺这份本地快照。下次发布成功后即可看到 diff。",
+      "noSnapshotHint": "本功能上线前发布的 Skill，或者你换了机器，都会缺这份本地快照。下次发布成功后即可看到 diff。",
       "errorTitle": "比对失败",
       "cleanTitle": "没有发现差异",
       "cleanHint": "本地文件跟上次发布完全一致。如果状态仍显示 dirty，可能是行尾差异导致的 hash 偏移。",
@@ -9517,10 +9613,10 @@
       "viewScanResult": "查看审核结果"
     },
     "marketConfirm": {
-      "publishDesc": "上架后，具备访问权限的用户可以在市场中看到并 Clone 这个技能。",
+      "publishDesc": "上架后，具备访问权限的用户可以在市场中看到并 Clone 这个 Skill。",
       "delistDesc": "下架后变为私有(仅自己可见)，不再出现在公开市场；云端发布物仍保留，可再次上架。",
       "deleteTitle": "删除 {{name}}？",
-      "deleteDesc": "删除后，{{name}} 会从市场和团队访问中消失，操作不可撤销；已安装的用户不受影响，也不会删除你本机的技能文件。",
+      "deleteDesc": "删除后，{{name}} 会从市场和团队访问中消失，操作不可撤销；已安装的用户不受影响，也不会删除你本机的 Skill 文件。",
       "deleteConfirm": "确认删除"
     },
     "visibilityEditor": {
@@ -9537,8 +9633,8 @@
       "saved": "管理可见性已保存",
       "impactPrivate": "保存后，仅你可见。",
       "impactPrivateLeavingMarket": "保存后会从公开市场下架，并转为自己可见；已通过审核的版本会保留审核通过状态。",
-      "impactPrivateTeam": "保存后转为自己可见；团队将看不到这个技能，也无法管理。",
-      "impactPrivateTeamLeavingMarket": "保存后会从公开市场下架，并转为自己可见；团队将看不到这个技能，也无法管理。已通过审核的版本会保留审核通过状态。",
+      "impactPrivateTeam": "保存后转为自己可见；团队将看不到这个 Skill，也无法管理。",
+      "impactPrivateTeamLeavingMarket": "保存后会从公开市场下架，并转为自己可见；团队将看不到这个 Skill，也无法管理。已通过审核的版本会保留审核通过状态。",
       "impactTeam": "保存后，选中的团队或部门可以看到并下载。",
       "impactTeamLeavingMarket": "保存后会从公开市场下架，只有选中的团队或部门可以看到并下载；已通过审核的版本会保留审核通过状态。",
       "impactPublic": "保存后进入公开市场；若当前已审核通过，会立即对外可见，审核状态会保留。"
@@ -9905,12 +10001,12 @@
     },
     "card": {
       "collecting": "正在收集学习素材…",
-      "distilling": "正在蒸馏技能…",
-      "awaitingReview": "技能提案已就绪：{{name}}",
-      "applied": "已应用技能：{{name}}",
-      "discarded": "已放弃技能提案",
+      "distilling": "正在蒸馏 Skill…",
+      "awaitingReview": "Skill 提案已就绪：{{name}}",
+      "applied": "已应用 Skill：{{name}}",
+      "discarded": "已放弃 Skill 提案",
       "cancelled": "学习已取消",
-      "expired": "技能提案已过期",
+      "expired": "Skill 提案已过期",
       "failed": "学习失败",
       "cancel": "取消",
       "review": "查看提案",
@@ -9919,19 +10015,19 @@
       "continueHint": "在本任务中继续发消息即可修改提案，满意后点「查看提案」应用"
     },
     "review": {
-      "ariaLabel": "技能提案审查面板",
-      "title": "技能提案：{{name}}",
+      "ariaLabel": "Skill 提案审查面板",
+      "title": "Skill 提案：{{name}}",
       "errorTitle": "提案加载失败",
       "redactionWarning": "产物中检测到疑似敏感内容（{{categories}}），请在应用前仔细检查 diff。",
-      "overwriteWarning": "个人技能中已存在同名技能，应用后将覆盖现有版本（旧版本会自动备份）。",
-      "apply": "应用到个人技能",
+      "overwriteWarning": "个人 Skill 中已存在同名 Skill，应用后将覆盖现有版本（旧版本会自动备份）。",
+      "apply": "应用到个人 Skill",
       "applying": "应用中…",
       "applyFailed": "应用失败，请重试",
-      "appliedToast": "技能 {{name}} 已保存到个人技能",
+      "appliedToast": "Skill {{name}} 已保存到个人 Skill",
       "discard": "放弃",
       "discarding": "放弃中…",
       "discardFailed": "放弃失败，请重试",
-      "discardedToast": "已放弃该技能提案",
+      "discardedToast": "已放弃该 Skill 提案",
       "reviseHint": "想修改？直接在学习任务里说即可"
     },
     "ipcError": {
@@ -9942,7 +10038,7 @@
       "INTERNAL": "内部错误，请稍后重试"
     },
     "hub": {
-      "learnButton": "学习此技能"
+      "learnButton": "学习此 Skill"
     }
   },
   "planMode": {

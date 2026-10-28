@@ -7,12 +7,13 @@
 
 - ``GET    /team/v1/spaces/{id}/issues``         列表（筛选、排序、分页，见 :func:`query_issues`）→ ``{issues, total}``
 - ``GET    /team/v1/spaces/{id}/my-issues?scope=assigned|created|involved`` 同上，限定「我的」
+- ``GET    /team/v1/spaces/{id}/issues/facets``  筛选菜单每项的任务数（筛选参数同列表，可带 ``scope``），见 :func:`facet_counts`
 - ``POST   /team/v1/spaces/{id}/issues``         新建 → issue 视图 + ``trigger_outcomes``
 - ``POST   /team/v1/spaces/{id}/issues/quick-create`` 用数字员工创建 ``{prompt, employee_id | squad_id, priority?,
   due_date?, project_id?, parent_issue_id?, attachment_ids?}`` → 202 ``{run_id}``（见 :func:`quick_create`）
 - ``POST   /team/v1/spaces/{id}/issues/batch``   批量改 ``{issue_ids, fields, suppress_run}`` → ``{updated}``
 - ``POST   /team/v1/spaces/{id}/issues/batch-delete`` ``{issue_ids}`` → ``{deleted}``
-- ``GET    /team/v1/issues/{id}``                详情（多 ``attachments``、``reactions``）
+- ``GET    /team/v1/issues/{id}``                详情（多 ``attachments``、``reactions``，从评论创建的子任务多 ``source_context``）
 - ``PATCH  /team/v1/issues/{id}``                改（只改给出的字段，``null`` 清空）→ issue 视图 + ``trigger_outcomes``；
   ``duplicate_of_issue_id`` 标为重复（状态同时改 cancelled，见 :func:`_prepare_duplicate_mark`）
 - ``DELETE /team/v1/issues/{id}``                删（任何成员）
@@ -37,7 +38,7 @@ import re
 import sys
 from collections import defaultdict
 from datetime import date
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, Request
@@ -92,7 +93,8 @@ TRACKED = (
     "project_id", "start_date", "due_date", "position", "properties_json", "metadata_json", "duplicate_of_issue_id",
     "goal_id", "unblock_json",
 )
-PROPERTY_TYPES = ("text", "number", "select", "multi_select", "date", "checkbox", "url", "actor", "multi_actor")
+PROPERTY_TYPES = ("text", "number", "select", "multi_select", "date", "checkbox", "url", "actor", "multi_actor",
+                  "multi_text", "multi_url")
 MAX_ACTIVE_PROPERTIES = 20
 MAX_LIST_VALUES = 20
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -409,14 +411,21 @@ def validate_property_value(session: Session, prop: tm.TeamProperty, value: Any)
             raise fail(f"value cannot list more than {MAX_LIST_VALUES} entries")
         return list(dict.fromkeys(item(x) for x in v))
 
-    if t == "text":
-        return text(value, 2000)
-    if t == "url":
-        url = text(value, 2048).strip()
+    def url_item(v: Any) -> str:
+        url = text(v, 2048).strip()
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise fail("value must be an http(s) URL")
         return url
+
+    if t == "text":
+        return text(value, 2000)
+    if t == "multi_text":
+        return unique_list(value, lambda v: text(v, 2000))
+    if t == "url":
+        return url_item(value)
+    if t == "multi_url":
+        return unique_list(value, url_item)
     if t == "number":
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise fail("value must be a number")
@@ -855,9 +864,11 @@ def create_issue(
     return issue
 
 
-def quick_create(session: Session, ctx: TeamContext, space_id: str, user_id: str, body: dict[str, Any]) -> str:
+def quick_create(session: Session, ctx: TeamContext, space_id: str, user_id: str, body: dict[str, Any],
+                 extra_context: dict[str, Any] | None = None) -> str:
     """用数字员工创建（Multica QuickCreateIssue）：校验后排一次 ``quick_create`` 运行，返回运行 id。
-    数字员工用一次 ``issue_create`` 把 ``prompt`` 变成任务；结果由 inbox 写成 ``quick_create_done`` / ``_failed``。"""
+    数字员工用一次 ``issue_create`` 把 ``prompt`` 变成任务；结果由 inbox 写成 ``quick_create_done`` / ``_failed``。
+    ``extra_context``：从评论创建子任务时带上 ``source_context`` / ``source_context_id``（见 source_context）。"""
     prompt = str(body.get("prompt") or "").strip()
     if not prompt:
         raise _bad("prompt is required")
@@ -912,7 +923,7 @@ def quick_create(session: Session, ctx: TeamContext, space_id: str, user_id: str
     context = {k: v for k, v in {
         "quick_create_prompt": prompt, "requester_id": user_id, "priority": priority or None, "due_date": due_date,
         "project_id": project_id, "parent_issue_id": parent_id,
-        "attachment_ids": [str(b) for b in attachment_ids] or None}.items() if v}
+        "attachment_ids": [str(b) for b in attachment_ids] or None, **(extra_context or {})}.items() if v}
     result = runs.enqueue(session, employee_id=employee.user_id, kind="quick_create", trigger_source="quick_create",
                           context={**context, "trigger_summary": prompt[:200]}, originator_user_id=user_id,
                           is_leader=squad is not None, squad_id=squad.id if squad else None)
@@ -1187,27 +1198,10 @@ def _involved(space_id: str, user_id: str) -> Any:
                (I.assignee_type == ACTOR_SQUAD) & I.assignee_id.in_(squads))
 
 
-def query_issues(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
-                 scope: str | None = None) -> dict[str, Any]:
-    """筛选（同一项内 OR、不同项 AND）：
-
-    - ``status`` / ``status_category`` / ``priority``：逗号分隔
-    - ``assignee``：``member:<id>,employee:<id>,squad:<id>,none``；``assignee_types``：``member,employee,squad``
-    - ``creator``：``member:<id>,employee:<id>``
-    - ``project``：项目 id 列表，含 ``none``；``label``：标签 id 列表（有任一即算）
-    - ``parent_id``：父任务 id，``none`` = 只要顶层
-    - ``goal_id``：所属目标 id 列表，含 ``none``
-    - ``q``：标题（各词都包含）或编号（``12`` / ``#12`` / ``ABC-12``）
-    - ``property``：可重复，``<属性 id>:<值>``；同一属性多值 OR、不同属性 AND；值 ``__none__`` = 没填
-      （照 Multica：select 比 option id，multi_select 含任一即算，checkbox 比 ``true``/``false``，数字按数值比）
-    - ``property_op``：可重复，``<属性 id>:<运算符>:<值>``，和同一属性的 ``property`` 一起 OR（见 :data:`PROPERTY_OPS`）
-    - ``created_from`` / ``created_to`` / ``updated_from`` / ``updated_to``：``YYYY-MM-DD``（UTC 日期，含两端）
-    - ``working=true``：只要有数字员工正在运行的（照 Multica：只算 running，排队 / 已派发不算）
-
-    排序 ``sort`` = position（默认，升序）| priority | created_at | updated_at | due_date | start_date | title | status
-    | ``property:<属性 id>``（没填的排最后；select 按选项顺序），``direction`` = asc|desc；
-    分页 ``limit``（默认 100，最大 500）、``offset``。返回 ``{issues, total}``，每条多带 ``child_progress {total, done}``。
-    """
+def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
+                  scope: str | None = None, skip: tuple[str, ...] = ()) -> list[Any]:
+    """:func:`query_issues` 的筛选条件；``skip`` 里的维度（status / priority / assignee / creator / project /
+    label）不加，给 :func:`facet_counts` 算「去掉这一维之后每项有几条」用。"""
     I = tm.TeamIssue
     conds: list[Any] = [I.space_id == space_id]
     statuses = status_map(session, space_id)
@@ -1219,13 +1213,14 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
         conds.append(_involved(space_id, user_id or ""))
     elif scope is not None:
         raise _bad("scope must be assigned, created or involved")
-    if v := _csv(params.get("status")):
-        conds.append(I.status.in_(v))
-    if v := _csv(params.get("status_category")):
-        conds.append(I.status.in_([k for k, s in statuses.items() if s.category in v]))
-    if v := _csv(params.get("priority")):
+    if "status" not in skip:
+        if v := _csv(params.get("status")):
+            conds.append(I.status.in_(v))
+        if v := _csv(params.get("status_category")):
+            conds.append(I.status.in_([k for k, s in statuses.items() if s.category in v]))
+    if "priority" not in skip and (v := _csv(params.get("priority"))):
         conds.append(I.priority.in_(v))
-    assignees = _csv(params.get("assignee"))
+    assignees = [] if "assignee" in skip else _csv(params.get("assignee"))
     if assignees:
         ors = [(I.assignee_type == t) & (I.assignee_id == i)
                for t, i in _actor_pairs(",".join(a for a in assignees if a != "none"), "assignee")]
@@ -1234,15 +1229,15 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
         conds.append(or_(*ors))
     if v := _csv(params.get("assignee_types")):
         conds.append(I.assignee_type.in_(v))
-    if pairs := _actor_pairs(params.get("creator"), "creator"):
+    if "creator" not in skip and (pairs := _actor_pairs(params.get("creator"), "creator")):
         conds.append(or_(*[(I.creator_type == t) & (I.creator_id == i) for t, i in pairs]))
-    projects = _csv(params.get("project"))
+    projects = [] if "project" in skip else _csv(params.get("project"))
     if projects:
         ors = [I.project_id.in_([p for p in projects if p != "none"])]
         if "none" in projects:
             ors.append(I.project_id.is_(None))
         conds.append(or_(*ors))
-    if v := _csv(params.get("label")):
+    if "label" not in skip and (v := _csv(params.get("label"))):
         conds.append(I.id.in_(select(tm.TeamIssueLabel.issue_id).where(tm.TeamIssueLabel.label_id.in_(v))))
     goal_ids = _csv(params.get("goal_id"))
     if goal_ids:
@@ -1278,6 +1273,34 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     if str(params.get("working") or "").lower() in ("1", "true"):
         conds.append(I.id.in_(select(tm.TeamRun.issue_id).where(
             tm.TeamRun.space_id == space_id, tm.TeamRun.status == "running")))
+    return conds
+
+
+def query_issues(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
+                 scope: str | None = None) -> dict[str, Any]:
+    """筛选（同一项内 OR、不同项 AND）：
+
+    - ``status`` / ``status_category`` / ``priority``：逗号分隔
+    - ``assignee``：``member:<id>,employee:<id>,squad:<id>,none``；``assignee_types``：``member,employee,squad``
+    - ``creator``：``member:<id>,employee:<id>``
+    - ``project``：项目 id 列表，含 ``none``；``label``：标签 id 列表（有任一即算）
+    - ``parent_id``：父任务 id，``none`` = 只要顶层
+    - ``goal_id``：所属目标 id 列表，含 ``none``
+    - ``q``：标题（各词都包含）或编号（``12`` / ``#12`` / ``ABC-12``）
+    - ``property``：可重复，``<属性 id>:<值>``；同一属性多值 OR、不同属性 AND；值 ``__none__`` = 没填
+      （照 Multica：select 比 option id，multi_select 含任一即算，checkbox 比 ``true``/``false``，数字按数值比）
+    - ``property_op``：可重复，``<属性 id>:<运算符>:<值>``，和同一属性的 ``property`` 一起 OR（见 :data:`PROPERTY_OPS`）
+    - ``created_from`` / ``created_to`` / ``updated_from`` / ``updated_to``：``YYYY-MM-DD``（UTC 日期，含两端）
+    - ``working=true``：只要有数字员工正在运行的（照 Multica：只算 running，排队 / 已派发不算）
+
+    排序 ``sort`` = position（默认，升序）| priority | created_at | updated_at | due_date | start_date | title | status
+    | ``property:<属性 id>``（没填的排最后；select 按选项顺序），``direction`` = asc|desc；
+    分页 ``limit``（默认 100，最大 500）、``offset``。返回 ``{issues, total}``，每条多带 ``child_progress {total, done}``。
+    带 ``group_by`` 时按组分页，见 :func:`_grouped`。
+    """
+    conds = _filter_conds(session, space_id, params, user_id=user_id, scope=scope)
+    statuses = status_map(session, space_id)
+    I = tm.TeamIssue
 
     sort = params.get("sort") or "position"
     prop_sort = _sort_property(session, space_id, sort)
@@ -1307,13 +1330,134 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
         offset = max(0, int(params.get("offset") or 0))
     except ValueError as error:
         raise _bad("limit and offset must be integers") from error
+    if params.get("group_by"):
+        return _grouped(session, space_id, conds, order_by, params, limit=limit, offset=offset)
     total = session.scalar(select(func.count()).select_from(I).where(*conds)) or 0
     rows = list(session.scalars(select(I).where(*conds).order_by(*order_by).limit(limit).offset(offset)))
+    return {"issues": _list_views(session, rows), "total": int(total)}
+
+
+def facet_counts(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
+                 scope: str | None = None) -> dict[str, Any]:
+    """筛选菜单每项的任务数（照 Multica issue_table_facets）：筛选参数同 :func:`query_issues`，
+    每一维算数时去掉这一维自己的条件（已选「进行中」时「已完成」仍显示它的数），其余维度照常 AND。
+    → ``{total, facets: {status|priority|assignee|creator|project|label: {<项>: <条数>}}}``，
+    assignee / project 的 ``none`` = 没填；条数为 0 的项不出现。"""
+    I = tm.TeamIssue
+
+    def conds(skip: str) -> list[Any]:
+        return _filter_conds(session, space_id, params, user_id=user_id, scope=scope, skip=(skip,))
+
+    def grouped(skip: str, *cols: Any) -> list[tuple[Any, ...]]:
+        return [tuple(r) for r in session.execute(select(*cols, func.count()).where(*conds(skip)).group_by(*cols))]
+
+    facets: dict[str, dict[str, int]] = {
+        "status": {k: n for k, n in grouped("status", I.status)},
+        "priority": {k: n for k, n in grouped("priority", I.priority)},
+        "assignee": {"none" if not i else f"{t}:{i}": n for t, i, n in grouped("assignee", I.assignee_type, I.assignee_id)},
+        "creator": {f"{t}:{i}": n for t, i, n in grouped("creator", I.creator_type, I.creator_id)},
+        "project": {p or "none": n for p, n in grouped("project", I.project_id)},
+        "label": {k: n for k, n in session.execute(
+            select(tm.TeamIssueLabel.label_id, func.count(func.distinct(tm.TeamIssueLabel.issue_id)))
+            .where(tm.TeamIssueLabel.issue_id.in_(select(I.id).where(*conds("label"))))
+            .group_by(tm.TeamIssueLabel.label_id))},
+    }
+    total = session.scalar(select(func.count()).select_from(I).where(*_filter_conds(
+        session, space_id, params, user_id=user_id, scope=scope))) or 0
+    return {"total": int(total), "facets": {d: {k: int(n) for k, n in v.items()} for d, v in facets.items()}}
+
+
+def _list_views(session: Session, rows: list[tm.TeamIssue]) -> list[dict[str, Any]]:
     views = issue_views(session, rows)
     progress = _child_progress(session, rows)
     for view in views:
         view["child_progress"] = progress.get(view["id"], {"total": 0, "done": 0})
-    return {"issues": views, "total": int(total)}
+    return views
+
+
+def _group_of(session: Session, space_id: str, by: str) -> tuple[list[Any], Callable[[Any], str]]:
+    """分组用到的列和分组键（和看板 / 列表的列一致）：状态 key；负责人 ``<类型>:<id>`` / ``none``；项目 id / ``none``；
+    单选属性的选项 id / ``none``（值不在选项里也算 none）。"""
+    I = tm.TeamIssue
+    if by == "status":
+        return [], lambda r: r.status
+    if by == "assignee":
+        return [I.assignee_type, I.assignee_id], \
+            lambda r: f"{r.assignee_type}:{r.assignee_id}" if r.assignee_id else "none"
+    if by == "project":
+        return [I.project_id], lambda r: r.project_id or "none"
+    if by.startswith("property:"):
+        prop = session.get(tm.TeamProperty, by.removeprefix("property:"))
+        if prop is None or prop.space_id != space_id or prop.type != "select":
+            raise _bad("group_by property must be a select property of this team space", "team_property_not_found")
+        options = {o["id"] for o in (prop.config_json or {}).get("options", [])}
+
+        def key(r: Any) -> str:
+            v = (r.properties_json or {}).get(prop.id)
+            return v if isinstance(v, str) and v in options else "none"
+        return [I.properties_json], key
+    raise _bad("group_by must be status, assignee, project or property:<id>")
+
+
+def _grouped(session: Session, space_id: str, conds: list[Any], order_by: list[Any], params: Any, *,
+             limit: int, offset: int) -> dict[str, Any]:
+    """按组分页（照 Multica issue_table groups / rows）：计数按全量算。
+
+    - 不带 ``group``：每组按排序取前 ``per_group`` 条（默认 50，最大 500），返回 ``{issues, total,
+      groups: [{key, total}], hidden_total, hidden_statuses}``；``hidden_status`` 列的状态不进任何组，只计数
+    - 带 ``group=<键>``：只翻这一组，``offset`` / ``limit``，返回 ``{issues, total}``（total 是这一组的条数）
+
+    ponytail: 每次把命中的任务按排序扫一遍窄列再在 Python 里分组；任务量到数万再换成 SQL 分组计数 + 每组游标。
+    """
+    I = tm.TeamIssue
+    cols, key_of = _group_of(session, space_id, str(params.get("group_by")))
+    hidden = set(_csv(params.get("hidden_status")))
+    only = params.get("group")
+    try:
+        per_group = max(1, min(int(params.get("per_group") or 50), 500))
+    except ValueError as error:
+        raise _bad("per_group must be an integer") from error
+    members: dict[str, list[str]] = {}
+    hidden_total, hidden_keys = 0, []
+    for r in session.execute(select(I.id, I.status, *cols).where(*conds).order_by(*order_by)):
+        if r.status in hidden:
+            hidden_total += 1
+            if r.status not in hidden_keys:
+                hidden_keys.append(r.status)
+            continue
+        members.setdefault(key_of(r), []).append(r.id)
+    if only is not None:
+        ids = members.get(only, [])
+        return {"issues": _load_ordered(session, ids[offset:offset + limit]), "total": len(ids)}
+    picked = [i for ids in members.values() for i in ids[:per_group]]
+    return {
+        "issues": _load_ordered(session, picked), "total": sum(len(v) for v in members.values()),
+        "groups": [{"key": k, "total": len(v)} for k, v in members.items()],
+        "hidden_total": hidden_total, "hidden_statuses": hidden_keys,
+    }
+
+
+def _load_ordered(session: Session, ids: list[str]) -> list[dict[str, Any]]:
+    rows = {r.id: r for r in session.scalars(select(tm.TeamIssue).where(tm.TeamIssue.id.in_(ids)))} if ids else {}
+    return _list_views(session, [rows[i] for i in ids if i in rows])
+
+
+def assignee_frequency(session: Session, space_id: str, user_id: str) -> list[dict[str, Any]]:
+    """Multica GetAssigneeFrequency：我改负责人改成谁（assignee_changed 动态）+ 我建的任务派给谁，按次数降序。
+    负责人选择器按它排序。"""
+    freq: dict[tuple[str, str], int] = defaultdict(int)
+    A, I = tm.TeamActivity, tm.TeamIssue
+    for details in session.scalars(select(A.details_json).where(
+            A.space_id == space_id, A.actor_type == ACTOR_MEMBER, A.actor_id == user_id, A.action == "assignee_changed")):
+        details = details or {}
+        if details.get("to_type") and details.get("to_id"):
+            freq[(details["to_type"], details["to_id"])] += 1
+    for a_type, a_id, n in session.execute(select(I.assignee_type, I.assignee_id, func.count()).where(
+            I.space_id == space_id, I.creator_type == ACTOR_MEMBER, I.creator_id == user_id,
+            I.assignee_id.is_not(None)).group_by(I.assignee_type, I.assignee_id)):
+        freq[(a_type, a_id)] += int(n)
+    return [{"assignee_type": t, "assignee_id": i, "frequency": n}
+            for (t, i), n in sorted(freq.items(), key=lambda kv: -kv[1])]
 
 
 def _param_list(params: Any, name: str) -> list[str]:
@@ -1607,6 +1751,57 @@ def _property_config(prop_type: str, config: Any) -> dict[str, Any]:
     return {"options": out}
 
 
+def new_property(session: Session, space_id: str, body: dict[str, Any], *, actor_type: str,
+                 actor_id: str) -> tm.TeamProperty:
+    """建属性定义；权限（owner / admin）由调用方判。"""
+    prop_type = str(body.get("type") or "")
+    if prop_type not in PROPERTY_TYPES:
+        raise _bad(f"type must be one of {', '.join(PROPERTY_TYPES)}", "team_property_invalid")
+    active = session.scalar(select(func.count()).select_from(tm.TeamProperty).where(
+        tm.TeamProperty.space_id == space_id, tm.TeamProperty.archived_at.is_(None))) or 0
+    if active >= MAX_ACTIVE_PROPERTIES:
+        raise TeamConflict(f"a team space can have at most {MAX_ACTIVE_PROPERTIES} active properties",
+                           "team_property_limit")
+    top = session.scalar(select(func.max(tm.TeamProperty.position)).where(tm.TeamProperty.space_id == space_id))
+    row = tm.TeamProperty(
+        id=new_id("tprop"), space_id=space_id, name=_label_name(body.get("name"))[:32], type=prop_type,
+        description=str(body.get("description") or "").strip()[:256],
+        config_json=_property_config(prop_type, body.get("config")),
+        position=float(top or 0) + 1, created_at=iso(),
+    )
+    session.add(row)
+    publish(session, "property:created", {"property": property_view(row)}, space_id=space_id,
+            actor_type=actor_type, actor_id=actor_id)
+    return row
+
+
+def edit_property(session: Session, row: tm.TeamProperty, body: dict[str, Any], *, actor_type: str,
+                  actor_id: str) -> None:
+    """改名、描述、选项、位置、归档（``archived: true|false``）；类型不能改。权限由调用方判。"""
+    if "name" in body:
+        row.name = _label_name(body["name"])[:32]
+    if "description" in body:
+        row.description = str(body["description"] or "").strip()[:256]
+    if "config" in body:
+        config = _property_config(row.type, body["config"])
+        removed = {o["id"] for o in (row.config_json or {}).get("options", [])} - \
+            {o["id"] for o in config.get("options", [])}
+        if removed:
+            for props in session.scalars(select(tm.TeamIssue.properties_json).where(
+                    tm.TeamIssue.space_id == row.space_id)):
+                value = (props or {}).get(row.id)
+                if value in removed or (isinstance(value, list) and removed & set(value)):
+                    raise TeamConflict("an option being removed is still used by issues",
+                                       "team_property_option_in_use")
+        row.config_json = config
+    if "position" in body:
+        row.position = float(body["position"])
+    if "archived" in body:
+        row.archived_at = iso() if body["archived"] else None
+    publish(session, "property:updated", {"property": property_view(row)}, space_id=row.space_id,
+            actor_type=actor_type, actor_id=actor_id)
+
+
 # ---------------------------------------------------------------------------
 # 路由
 # ---------------------------------------------------------------------------
@@ -1630,12 +1825,25 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
             require_member(session, space_id, user["id"])
             return ok(query_issues(session, space_id, request.query_params))
 
+    @router.get("/v1/spaces/{space_id}/issues/facets")
+    def issue_facets(space_id: str, request: Request, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(facet_counts(session, space_id, request.query_params, user_id=user["id"],
+                                   scope=request.query_params.get("scope")))
+
     @router.get("/v1/spaces/{space_id}/my-issues")
     def my_issues(space_id: str, request: Request, user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             scope = request.query_params.get("scope") or "assigned"
             return ok(query_issues(session, space_id, request.query_params, user_id=user["id"], scope=scope))
+
+    @router.get("/v1/spaces/{space_id}/assignee-frequency")
+    def assignee_frequency_route(space_id: str, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(assignee_frequency(session, space_id, user["id"]))
 
     @router.post("/v1/spaces/{space_id}/issues")
     def create_issue_route(space_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -1676,7 +1884,12 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def get_issue_route(issue_id: str, user: dict = Depends(current_user)):
         with ctx.session() as session:
             issue, _ = load_issue_for_user(session, issue_id, user["id"])
-            return ok(issue_detail(session, issue))
+            view = issue_detail(session, issue)
+            # 从评论创建的子任务：来源快照和捕获后的变化（Multica 只在详情里给）
+            source_context = ctx.services["source_context"].detail(session, issue)
+            if source_context:
+                view["source_context"] = source_context
+            return ok(view)
 
     @router.patch("/v1/issues/{issue_id}")
     def update_issue_route(issue_id: str, body: dict[str, Any] = Body(default_factory=dict),
@@ -1832,7 +2045,8 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
     def list_properties(space_id: str, request: Request, user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
-            q = select(tm.TeamProperty).where(tm.TeamProperty.space_id == space_id)
+            q = select(tm.TeamProperty).where(tm.TeamProperty.space_id == space_id,
+                                              tm.TeamProperty.deleted_at.is_(None))
             if request.query_params.get("include_archived") != "true":
                 q = q.where(tm.TeamProperty.archived_at.is_(None))
             rows = session.scalars(q.order_by(tm.TeamProperty.position, tm.TeamProperty.created_at))
@@ -1843,25 +2057,7 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
                         user: dict = Depends(current_user)):
         with ctx.session() as session:
             require_admin(session, space_id, user["id"])
-            prop_type = str(body.get("type") or "")
-            if prop_type not in PROPERTY_TYPES:
-                raise _bad(f"type must be one of {', '.join(PROPERTY_TYPES)}", "team_property_invalid")
-            active = session.scalar(select(func.count()).select_from(tm.TeamProperty).where(
-                tm.TeamProperty.space_id == space_id, tm.TeamProperty.archived_at.is_(None))) or 0
-            if active >= MAX_ACTIVE_PROPERTIES:
-                raise TeamConflict(f"a team space can have at most {MAX_ACTIVE_PROPERTIES} active properties",
-                                   "team_property_limit")
-            top = session.scalar(select(func.max(tm.TeamProperty.position)).where(
-                tm.TeamProperty.space_id == space_id))
-            row = tm.TeamProperty(
-                id=new_id("tprop"), space_id=space_id, name=_label_name(body.get("name"))[:32], type=prop_type,
-                description=str(body.get("description") or "").strip()[:256],
-                config_json=_property_config(prop_type, body.get("config")),
-                position=float(top or 0) + 1, created_at=iso(),
-            )
-            session.add(row)
-            publish(session, "property:created", {"property": property_view(row)}, space_id=space_id,
-                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            row = new_property(session, space_id, body, actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(property_view(row))
 
     @router.patch("/v1/properties/{property_id}")
@@ -1870,29 +2066,22 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         """改名、描述、选项、位置、归档（``archived: true|false``）；类型不能改。"""
         with ctx.session() as session:
             row = session.get(tm.TeamProperty, property_id)
-            if row is None:
+            if row is None or row.deleted_at:
                 raise TeamNotFound("property not found", "team_property_not_found")
             require_admin(session, row.space_id, user["id"])
-            if "name" in body:
-                row.name = _label_name(body["name"])[:32]
-            if "description" in body:
-                row.description = str(body["description"] or "").strip()[:256]
-            if "config" in body:
-                config = _property_config(row.type, body["config"])
-                removed = {o["id"] for o in (row.config_json or {}).get("options", [])} - \
-                    {o["id"] for o in config.get("options", [])}
-                if removed:
-                    for props in session.scalars(select(tm.TeamIssue.properties_json).where(
-                            tm.TeamIssue.space_id == row.space_id)):
-                        value = (props or {}).get(row.id)
-                        if value in removed or (isinstance(value, list) and removed & set(value)):
-                            raise TeamConflict("an option being removed is still used by issues",
-                                               "team_property_option_in_use")
-                row.config_json = config
-            if "position" in body:
-                row.position = float(body["position"])
-            if "archived" in body:
-                row.archived_at = iso() if body["archived"] else None
-            publish(session, "property:updated", {"property": property_view(row)}, space_id=row.space_id,
-                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            edit_property(session, row, body, actor_type=ACTOR_MEMBER, actor_id=user["id"])
             return ok(property_view(row))
+
+    @router.delete("/v1/properties/{property_id}")
+    def delete_property(property_id: str, user: dict = Depends(current_user)):
+        """删除定义（Beatrice 加的，Multica 只有归档）：打删除标记，任务上存的值不动，界面不再显示。"""
+        with ctx.session() as session:
+            row = session.get(tm.TeamProperty, property_id)
+            if row is None or row.deleted_at:
+                raise TeamNotFound("property not found", "team_property_not_found")
+            require_admin(session, row.space_id, user["id"])
+            row.deleted_at = iso()
+            row.archived_at = row.archived_at or row.deleted_at
+            publish(session, "property:deleted", {"property": property_view(row)}, space_id=row.space_id,
+                    actor_type=ACTOR_MEMBER, actor_id=user["id"])
+            return ok({"id": row.id, "deleted": True})

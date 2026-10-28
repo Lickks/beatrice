@@ -174,3 +174,52 @@ def test_saved_views_visibility_management_events_and_pins() -> None:
     assert e.req("DELETE", f"/issue-views/{mine['id']}", e.bob).json()["result"] == {"deleted": True}
     assert e.req("GET", f"/spaces/{e.space}/pins", e.bob).json()["result"] == []
     assert e.req("GET", f"/issue-views/{mine['id']}", e.bob).status_code in (404, 405)
+
+
+def test_grouped_listing_counts_all_and_pages_each_group() -> None:
+    """照 Multica issue_table groups / rows：每组计数按全量、每组各自往后翻；隐藏的状态只计数不进组。"""
+    e = Env()
+    for n in range(7):
+        e.create(title=f"todo{n}")
+    for n in range(3):
+        e.create(title=f"wip{n}", status="in_progress", assignee_type="member", assignee_id=e.bob["id"])
+    e.create(title="gone", status="cancelled")
+    out = e.list("group_by=status&per_group=5&hidden_status=cancelled")
+    assert {g["key"]: g["total"] for g in out["groups"]} == {"todo": 7, "in_progress": 3}
+    assert out["total"] == 10 and out["hidden_total"] == 1 and out["hidden_statuses"] == ["cancelled"]
+    assert len(out["issues"]) == 8  # todo 前 5 条 + in_progress 3 条
+    page = e.list("group_by=status&group=todo&offset=5&limit=5")
+    assert page["total"] == 7 and len(page["issues"]) == 2
+    first = [i["id"] for i in out["issues"] if i["status"] == "todo"]
+    assert not {i["id"] for i in page["issues"]} & set(first)
+    by_assignee = e.list("group_by=assignee&per_group=1")
+    assert {g["key"]: g["total"] for g in by_assignee["groups"]} == {"none": 8, f"member:{e.bob['id']}": 3}
+    assert e.list("group_by=project")["groups"] == [{"key": "none", "total": 11}]
+    sel = _prop(e, name="Env", type="select", config={"options": [{"name": "prod", "color": "#ff0000"}]})
+    prod = sel["config"]["options"][0]["id"]
+    e.patch(first[0], properties={sel["id"]: prod})
+    grouped = {g["key"]: g["total"] for g in e.list(f"group_by=property:{sel['id']}")["groups"]}
+    assert grouped == {prod: 1, "none": 10}
+    assert e.req("GET", f"/spaces/{e.space}/issues?group_by=nope").status_code == 400
+    # 筛选照常生效；「我的任务」同样能分组
+    assert e.list("group_by=status&status=in_progress")["groups"] == [{"key": "in_progress", "total": 3}]
+    mine = e.req("GET", f"/spaces/{e.space}/my-issues?scope=assigned&group_by=status", e.bob).json()["result"]
+    assert mine["groups"] == [{"key": "in_progress", "total": 3}]
+
+
+def test_assignee_frequency_counts_assignments_and_created_issues() -> None:
+    """照 Multica GetAssigneeFrequency：我改负责人改成谁 + 我建的任务派给谁，按次数降序。"""
+    e = Env()
+    bot = e.employee(e.alice, access="space")
+    e.create(assignee_type="member", assignee_id=e.bob["id"])
+    issue = e.create()
+    for who in (("employee", bot), ("member", e.alice["id"]), ("employee", bot)):
+        assert e.patch(issue["id"], assignee_type=who[0], assignee_id=who[1]).status_code == 200
+    e.create(e.bob, assignee_type="member", assignee_id=e.bob["id"])  # 别人建的不算
+    r = e.req("GET", f"/spaces/{e.space}/assignee-frequency")
+    assert r.status_code == 200, r.text
+    rows = r.json()["result"]
+    # bot：两次改派 + 我建的那条现在派给它
+    assert rows[0] == {"assignee_type": "employee", "assignee_id": bot, "frequency": 3}
+    assert {(x["assignee_id"], x["frequency"]) for x in rows[1:]} == {(e.bob["id"], 1), (e.alice["id"], 1)}
+    assert e.req("GET", f"/spaces/{e.space}/assignee-frequency", e.carol).status_code == 404

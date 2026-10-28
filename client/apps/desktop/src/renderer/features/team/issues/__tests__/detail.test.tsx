@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { post, get, del } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), del: vi.fn() }));
@@ -36,6 +37,7 @@ vi.mock('../catalog', async (orig) => ({
   }),
 }));
 
+import { _resetComposerSendShortcutPreferenceForTests } from '@/hooks/useComposerSendShortcutPreference';
 import { TeamApiError } from '../../api';
 import { resetCommentDraftsForTest } from '../../comments/drafts';
 import { mentionQueryAt } from '../../comments/CommentEditor';
@@ -49,7 +51,10 @@ import {
   RunTranscriptDialog,
   summarizeTeamResult,
 } from '../detail/ExecutionLog';
+import { collectTextMatches, FindQueryProvider, type IssueFind } from '../detail/IssueFind';
 import { PropertyStrip } from '../detail/IssueProperties';
+import { loadSubIssueDisplay, SubIssues } from '../detail/SubIssues';
+import { commentTitle, minimapItems, ThreadMinimap } from '../detail/ThreadMinimap';
 import { coalesceActivities, mergeHandoffs, Timeline } from '../detail/Timeline';
 import { displayMentions, parseMentions } from '../mentions';
 import type { TeamComment, TeamIssue, TeamRun, TeamRunMessage, TimelineEntry } from '../types';
@@ -176,6 +181,14 @@ describe('Timeline', () => {
     );
     expect(document.querySelector('[data-supplement="delivered"]')?.textContent).toBe('steer.status.delivered');
   });
+
+  it('right-clicking a comment opens its 「…」 menu', async () => {
+    post.mockResolvedValue({});
+    render(<Timeline issue={ISSUE} entries={[comment({ id: 'c1', thread_root_id: 'c1', content: 'hello' })]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    fireEvent.contextMenu(screen.getByText('hello'), { clientX: 5, clientY: 5 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'comment.resolve' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/team/v1/comments/c1/resolve'));
+  });
 });
 
 describe('Timeline workflow & quick actions', () => {
@@ -251,7 +264,7 @@ describe('CommentComposer', () => {
       return { id: 'c9', trigger_outcomes: [{ target_type: 'employee', target_id: 'e1', status: 'queued', reason_code: 'queued' }] };
     });
     render(<CommentComposer issue={ISSUE} runs={[]} />);
-    const box = typeInto('comment.placeholder', 'hey @Ev');
+    const box = typeInto('comment.placeholder|Enter', 'hey @Ev');
     fireEvent.mouseDown(screen.getByRole('option', { name: /@Eve/ }));
     // 框里是整块的 chip，发出去是结构化提及
     await waitFor(() => expect(box.textContent).toBe('hey @Eve '));
@@ -262,6 +275,41 @@ describe('CommentComposer', () => {
     await waitFor(() => expect(document.querySelector('[data-outcome="queued"]')).toBeTruthy());
     const send = post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments');
     expect(send?.[1]).toMatchObject({ content: 'hey [@Eve](mention://employee/e1)', suppress_employee_ids: [] });
+  });
+});
+
+describe('CommentComposer 发送键跟随应用设置', () => {
+  afterEach(() => {
+    localStorage.removeItem('chat.sendShortcutPreference');
+    _resetComposerSendShortcutPreferenceForTests();
+  });
+  const sent = () => post.mock.calls.filter(([p]) => p === '/team/v1/issues/i1/comments').length;
+  const preview = async (path: string) => (path.endsWith('/trigger-preview') ? { employees: [], blocked: [] } : { id: 'c12' });
+
+  it('默认 Enter 发送，Shift+Enter 不发', async () => {
+    post.mockImplementation(preview);
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    const box = typeInto('comment.placeholder|Enter', 'hello');
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+    expect(sent()).toBe(0);
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter' });
+    });
+    await waitFor(() => expect(sent()).toBe(1));
+  });
+
+  it('设成 Ctrl+Enter 发送后，Enter 只换行', async () => {
+    localStorage.setItem('chat.sendShortcutPreference', 'modifier-enter');
+    _resetComposerSendShortcutPreferenceForTests();
+    post.mockImplementation(preview);
+    render(<CommentComposer issue={ISSUE} runs={[]} />);
+    const box = typeInto('comment.placeholder|Ctrl+Enter', 'hello');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(sent()).toBe(0);
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    });
+    await waitFor(() => expect(sent()).toBe(1));
   });
 });
 
@@ -279,7 +327,7 @@ describe('CommentComposer quick actions', () => {
     });
     render(<CommentComposer issue={ISSUE} runs={[]} />);
     await waitFor(() => expect(get).toHaveBeenCalledWith(expect.stringContaining('/quick-actions')));
-    const box = typeInto('comment.placeholder', 'note /rev');
+    const box = typeInto('comment.placeholder|Enter', 'note /rev');
     const option = await screen.findByRole('option', { name: /Review/ });
     await act(async () => {
       fireEvent.mouseDown(option);
@@ -297,7 +345,7 @@ describe('CommentComposer steer', () => {
       return { id: 'c10', trigger_outcomes: [{ target_type: 'employee', target_id: 'e1', status: 'steered', reason_code: 'steered' }] };
     });
     render(<CommentComposer issue={ISSUE} runs={[run({ id: 'live', status: 'running' })]} />);
-    typeInto('comment.placeholder', '[@Eve](mention://employee/e1) also check X');
+    typeInto('comment.placeholder|Enter', '[@Eve](mention://employee/e1) also check X');
     const steer = await screen.findByLabelText('steer.option|Eve', {}, { timeout: 2000 });
     expect((steer as HTMLInputElement).checked).toBe(true);
     await act(async () => {
@@ -313,7 +361,7 @@ describe('CommentComposer steer', () => {
       path.endsWith('/trigger-preview') ? { employees: [{ id: 'e1', name: 'Eve', source: 'mention', reason: '' }], blocked: [] } : { id: 'c11' },
     );
     render(<CommentComposer issue={ISSUE} runs={[run({ id: 'q', status: 'queued' })]} />);
-    typeInto('comment.placeholder', 'go [@Eve](mention://employee/e1)');
+    typeInto('comment.placeholder|Enter', 'go [@Eve](mention://employee/e1)');
     await screen.findByText('preview.willStartOne|Eve', {}, { timeout: 2000 });
     expect(screen.queryByLabelText('steer.option|Eve')).toBeNull();
     await act(async () => {
@@ -325,7 +373,7 @@ describe('CommentComposer steer', () => {
 });
 
 describe('ExecutionLog', () => {
-  it('lists active runs first with a stop button, folds history, and offers retry on failed runs', async () => {
+  it('lists active runs first with a stop button, then the latest ended runs, and offers retry on failed runs', async () => {
     post.mockResolvedValue({});
     const onChanged = vi.fn();
     render(
@@ -335,12 +383,11 @@ describe('ExecutionLog', () => {
       />,
     );
     expect(document.querySelector('[data-run-id="live"]')).toBeTruthy();
-    expect(document.querySelector('[data-run-id="old"]')).toBeNull();
+    expect(document.querySelector('[data-run-id="old"]')).toBeTruthy();
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'stop' }));
     });
     expect(post).toHaveBeenCalledWith('/team/v1/runs/live/cancel');
-    fireEvent.click(screen.getByText('history|1'));
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'retry' }));
     });
@@ -629,21 +676,59 @@ describe('label activity, run chip and system comments', () => {
 });
 
 describe('run log layout', () => {
-  it('shows the latest run flat, keeps older ones under the history toggle, and says "hide" once open', () => {
+  it('lists the latest 3 ended runs and points to the timeline for the rest; the header sums runs and cost', () => {
+    const ended = (id: string, at: string, cost = 0) =>
+      run({ id, status: 'completed', created_at: at, started_at: at, completed_at: at, usage: cost ? { input_tokens: 100, output_tokens: 50, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: cost } : undefined });
     render(
       <ExecutionLog
         runs={[
-          run({ id: 'old', status: 'completed', created_at: '2026-10-24T08:00:00Z' }),
-          run({ id: 'new', status: 'completed', created_at: '2026-10-24T09:00:00Z' }),
+          ended('r1', '2026-10-24T08:00:00Z', 0.5),
+          ended('r2', '2026-10-24T09:00:00Z', 1),
+          ended('r3', '2026-10-24T10:00:00Z'),
+          ended('r4', '2026-10-24T11:00:00Z', 0.25),
         ]}
         onChanged={() => {}}
       />,
     );
-    expect(document.querySelector('[data-run-id="new"]')).toBeTruthy();
-    expect(document.querySelector('[data-run-id="old"]')).toBeNull();
-    fireEvent.click(screen.getByText('history|1'));
-    expect(document.querySelector('[data-run-id="old"]')).toBeTruthy();
-    expect(screen.getByText('hideHistory')).toBeTruthy();
+    const ids = [...document.querySelectorAll('[data-run-id]')].map((el) => el.getAttribute('data-run-id'));
+    expect(ids).toEqual(['r4', 'r3', 'r2']);
+    expect(screen.getByText('openTimeline · moreRuns|1')).toBeTruthy();
+    // 头部合计：4 次运行 · 三次有用量记录的 $1.75；没有用量的那次行上写「—」
+    expect(document.querySelector('[data-runs-total]')?.textContent).toBe('summaryRuns|4 · $1.75');
+    expect(document.querySelector('[data-run-id="r3"]')?.textContent).toContain('—');
+    expect(document.querySelector('[data-run-id="r2"]')?.textContent).toContain('$1.00');
+    expect(document.querySelectorAll('[data-run-cost-bars] [data-bar-status]')).toHaveLength(4);
+  });
+
+  it('ticks the elapsed time of a running row and the header counts what is active', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-24T10:01:00Z'));
+    render(<ExecutionLog runs={[run({ id: 'live', started_at: '2026-10-24T10:00:00Z' })]} onChanged={() => {}} />);
+    const timer = () => document.querySelector('[data-run-id="live"] [data-run-timer]')?.textContent;
+    const before = timer();
+    act(() => void vi.advanceTimersByTime(5000));
+    expect(timer()).not.toBe(before);
+    expect(document.querySelector('[data-active-count]')?.textContent).toBe('1');
+    vi.useRealTimers();
+  });
+
+  it('opens the run history from the header total and from a cost bar', async () => {
+    get.mockResolvedValue({ unpriced_models: ['foo-model'] });
+    render(
+      <ExecutionLog
+        runs={[run({ id: 'a', status: 'completed', started_at: '2026-10-24T09:00:00Z', completed_at: '2026-10-24T09:05:00Z', model: 'anthropic/foo-model-20250101', usage: { input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 2 } })]}
+        onChanged={() => {}}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(document.querySelector('[data-runs-total]')!);
+    });
+    expect(screen.getByRole('dialog').textContent).toContain('timelineTitle');
+    expect(document.querySelector('[data-stat="spent"]')?.textContent).toContain('$2.00');
+    expect(document.querySelector('[data-timeline-run="a"]')?.textContent).toContain('foo-model');
+    expect(document.body.textContent).toContain('noteUnmapped|foo-model');
+    fireEvent.click(screen.getByText('viewCumulative'));
+    expect(document.querySelector('[data-view-panel="cumulative"] svg')).toBeTruthy();
   });
 
   it('turns a team tool result into one readable line', () => {
@@ -670,5 +755,105 @@ describe('trigger preview chip', () => {
     });
     const send = post.mock.calls.find(([p]) => p === '/team/v1/issues/i1/comments');
     expect(send?.[1]).toMatchObject({ parent_id: 'root1', suppress_employee_ids: ['e1'] });
+  });
+});
+
+describe('in-issue find', () => {
+  const findOn = (q: string) => ({ hitQuery: q }) as IssueFind;
+
+  it('collects case-insensitive matches in text nodes, skipping inputs and [data-find-ignore]', () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<p>Needle and needle</p><textarea>needle</textarea><div data-find-ignore><span>needle</span></div><b>NEEDLE</b>';
+    const matches = collectTextMatches(root, 'needle');
+    expect(matches.map((m) => [m.node.nodeValue, m.start])).toEqual([
+      ['Needle and needle', 0],
+      ['Needle and needle', 11],
+      ['NEEDLE', 0],
+    ]);
+    expect(collectTextMatches(root, '')).toEqual([]);
+  });
+
+  it('expands a folded long comment and a resolved thread when the hidden text matches the query', () => {
+    const long = Array.from({ length: 40 }, (_, i) => (i === 30 ? 'the Needle line' : `line ${i}`)).join('\n');
+    const entries = [
+      comment({ id: 'big', thread_root_id: 'big', content: long }),
+      comment({ id: 'root', thread_root_id: 'root', content: 'question', resolved_at: '2026-10-24T11:00:00Z', created_at: '2026-10-24T10:01:00Z' }),
+      comment({ id: 'reply', thread_root_id: 'root', parent_id: 'root', content: 'hidden needle reply', created_at: '2026-10-24T10:02:00Z' }),
+    ];
+    const ui = (q: string) => (
+      <FindQueryProvider find={findOn(q)}>
+        <Timeline issue={ISSUE} entries={entries} runs={[]} supplements={{}} onChanged={() => {}} />
+      </FindQueryProvider>
+    );
+    const { rerender } = render(ui(''));
+    expect(document.querySelector('[data-comment-content="big"]')).toBeNull();
+    expect(document.querySelector('[data-comment-id="reply"]')).toBeNull();
+    rerender(ui('needle'));
+    expect(document.querySelector('[data-comment-content="big"]')).toBeTruthy();
+    expect(document.querySelector('[data-comment-id="reply"]')).toBeTruthy();
+    // 关掉查找恢复收起
+    rerender(ui(''));
+    expect(document.querySelector('[data-comment-content="big"]')).toBeNull();
+  });
+});
+
+describe('ThreadMinimap', () => {
+  const c = (over: Partial<TeamComment>) => comment(over) as unknown as TeamComment;
+
+  it('flattens markdown to a one-line title', () => {
+    expect(commentTitle('```\ncode\n```\n\n- **Fix** the [login](http://x) bug\nmore')).toBe('Fix the login bug');
+  });
+
+  it('draws a long tick per thread and a short one per reply; resolved threads keep only the root; under 2 threads nothing', () => {
+    const open = { root: c({ id: 'a', thread_root_id: 'a', content: 'first' }), replies: [c({ id: 'a1', thread_root_id: 'a', content: 'r1' })] };
+    const resolved = {
+      root: c({ id: 'b', thread_root_id: 'b', content: 'second', resolved_at: '2026-10-24T11:00:00Z' }),
+      replies: [c({ id: 'b1', thread_root_id: 'b', content: 'r2' })],
+    };
+    expect(minimapItems([open, resolved]).map((i) => `${i.kind}:${i.comment.id}`)).toEqual(['thread:a', 'reply:a1', 'thread:b']);
+    const scroller = document.createElement('div');
+    const { rerender } = render(<ThreadMinimap threads={[open]} scroller={scroller} />);
+    expect(document.querySelector('[data-thread-minimap]')).toBeNull();
+    rerender(<ThreadMinimap threads={[open, resolved]} scroller={scroller} />);
+    expect([...document.querySelectorAll('[data-tick]')].map((e) => e.getAttribute('data-tick'))).toEqual(['thread', 'reply', 'thread']);
+    expect(screen.getByRole('button', { name: 'threadNav.resolvedLabel|second' })).toBeTruthy();
+  });
+});
+
+describe('SubIssues', () => {
+  const child = (id: string, over: Partial<TeamIssue> = {}) =>
+    ({ id, space_id: 's1', identifier: id.toUpperCase(), title: `child ${id}`, status: 'todo', status_category: 'unstarted', priority: 'high', labels: [], properties: {}, ...over }) as TeamIssue;
+  const data = { issues: [child('c1'), child('c2')], groups: [{ stage: null, total: 2, closed: 0, issue_ids: ['c1', 'c2'] }] };
+
+  it('defaults every row property on and merges new keys into a stored preference', () => {
+    expect(loadSubIssueDisplay().card).toEqual({ priority: true, labels: true, childProgress: true, dueDate: true, assignee: true });
+    localStorage.setItem('team.subIssueDisplay', JSON.stringify({ card: { priority: false }, propertyIds: ['p1', 3] }));
+    expect(loadSubIssueDisplay()).toEqual({
+      card: { priority: false, labels: true, childProgress: true, dueDate: true, assignee: true },
+      propertyIds: ['p1'],
+    });
+  });
+
+  it('shows how many employees work on the children, and the display switches hide row properties and persist', async () => {
+    get.mockImplementation(async (path: string) =>
+      path.includes('/runs?status=active')
+        ? [run({ id: 'r1', issue_id: 'c1', employee_id: 'e1', employee_name: 'Eve' }), run({ id: 'r2', issue_id: 'other', employee_id: 'e2', employee_name: 'Zed' })]
+        : [],
+    );
+    render(
+      <MemoryRouter>
+        <SubIssues issue={ISSUE} data={data as never} />
+      </MemoryRouter>,
+    );
+    const chip = await screen.findByTestId('sub-issues-working');
+    expect(chip.textContent).toContain('filter.workingCount|1');
+    expect(chip.getAttribute('title')).toBe('Eve');
+    expect(screen.getAllByTestId('working-badge')).toHaveLength(1);
+    // 行首优先级图标（悬停时让位给勾选框）；关掉「优先级」就不画
+    expect(screen.getAllByTestId('sub-row-priority')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'detail.subIssueDisplay' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'card.priority' }));
+    expect(screen.queryAllByTestId('sub-row-priority')).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem('team.subIssueDisplay')!).card.priority).toBe(false);
   });
 });

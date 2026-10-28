@@ -5,7 +5,7 @@
  * 不合并成一份列表。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Upload, Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
@@ -15,6 +15,7 @@ import {
   PluginManagementLayout,
   PluginManagementPage,
 } from '@/features/plugin/PluginManagementLayout';
+import { AddPackageDialog } from '@/features/plugin/AddPackageDialog';
 import {
   AwbClaudePluginDetailView,
   type AwbDetailPlugin,
@@ -29,10 +30,12 @@ interface AwbPluginEngineState {
   commands: AwbDetailPluginCommand[];
   loading: boolean;
   busy: boolean;
+  reload: () => Promise<void>;
   handleImport: (mode: 'file' | 'folder') => Promise<void>;
   // marketplace 用来消歧同名插件（平台 zip 装的 vs AI 自己装的），由列表项带下来。
   handleUninstall: (name: string, marketplace?: string) => Promise<void>;
   handleToggleEnabled: (name: string, enabled: boolean, marketplace?: string) => Promise<void>;
+  handleRefreshFromSource: (plugin: AwbDetailPlugin) => Promise<void>;
 }
 
 function useAwbPluginEngineSection(
@@ -127,7 +130,45 @@ function useAwbPluginEngineSection(
     [agent, busy, reload],
   );
 
-  return { agent, plugins, commands, loading, busy, handleImport, handleUninstall, handleToggleEnabled };
+  // 重新拉来源链接覆盖安装；重装会把插件设回启用，原来停用的再停回去
+  const handleRefreshFromSource = useCallback(
+    async (plugin: AwbDetailPlugin) => {
+      if (busy || !plugin.sourceUrl) return;
+      setBusy(true);
+      try {
+        const res = await window.electronAPI.awb.addPackage({
+          kind: 'plugin',
+          agent,
+          source: 'url',
+          url: plugin.sourceUrl,
+          overwrite: true,
+        });
+        if (plugin.enabled === false) {
+          await window.electronAPI.awb.setPluginEnabled(res.name || plugin.name, false, agent, plugin.marketplace);
+        }
+        toast.success(`已从来源更新 ${res.name || plugin.name}`);
+        await reload();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : '更新失败');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [agent, busy, reload],
+  );
+
+  return {
+    agent,
+    plugins,
+    commands,
+    loading,
+    busy,
+    reload,
+    handleImport,
+    handleUninstall,
+    handleToggleEnabled,
+    handleRefreshFromSource,
+  };
 }
 
 function AwbPluginEngineSection({
@@ -141,7 +182,8 @@ function AwbPluginEngineSection({
   state: AwbPluginEngineState;
   onSelect: (name: string) => void;
 }) {
-  const { plugins, loading, busy, handleImport, handleUninstall } = state;
+  const { agent, plugins, loading, busy, reload, handleImport, handleUninstall } = state;
+  const [adding, setAdding] = useState(false);
   const visible = query
     ? plugins.filter(
         (p) =>
@@ -155,34 +197,28 @@ function AwbPluginEngineSection({
         <div className="text-13 font-medium text-[var(--text-secondary)]">
           已安装 {visible.length}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleImport('folder')}
-            disabled={busy}
-            className={cn(
-              'inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-default)]',
-              'bg-[var(--surface-elevated)] px-3 text-12 font-medium text-[var(--text-primary)] shadow-[var(--plugin-card-shadow)]',
-              'hover:border-[var(--text-tertiary)] hover:bg-[var(--surface-hover-soft)] active:scale-[0.98]',
-              'disabled:cursor-not-allowed disabled:opacity-50',
-            )}
-          >
-            <Upload size={13} strokeWidth={1.8} aria-hidden="true" />
-            <span>导入文件夹</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleImport('file')}
-            disabled={busy}
-            className={cn(
-              'inline-flex h-8 items-center rounded-full border border-[var(--border-default)]',
-              'bg-[var(--surface-elevated)] px-3 text-12 font-medium text-[var(--text-secondary)]',
-              'hover:border-[var(--text-tertiary)] disabled:opacity-50',
-            )}
-          >
-            导入压缩包
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setAdding(true)}
+          disabled={busy}
+          className={cn(
+            'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-default)]',
+            'bg-[var(--surface-elevated)] px-3 text-12 font-medium text-[var(--text-primary)] shadow-[var(--plugin-card-shadow)]',
+            'hover:border-[var(--text-tertiary)] hover:bg-[var(--surface-hover-soft)] active:scale-[0.98]',
+            'disabled:cursor-not-allowed disabled:opacity-50',
+          )}
+        >
+          <Plus size={13} strokeWidth={1.8} aria-hidden="true" />
+          <span>添加插件</span>
+        </button>
+        <AddPackageDialog
+          open={adding}
+          onOpenChange={setAdding}
+          kind="plugin"
+          agent={agent}
+          onLocalImport={(mode) => void handleImport(mode)}
+          onAdded={() => void reload()}
+        />
       </div>
       {loading ? (
         <div className="rounded-[12px] border-[0.5px] border-[var(--border-default)] px-4 py-5 text-13 text-[var(--text-secondary)]">
@@ -286,6 +322,7 @@ export function AwbClaudePluginPage() {
         onBack={() => setSelected(null)}
         onToggleEnabled={activeSection.handleToggleEnabled}
         onUninstall={activeSection.handleUninstall}
+        onRefreshFromSource={activeSection.handleRefreshFromSource}
       />
     );
   }
@@ -349,8 +386,8 @@ export function AwbClaudePluginPage() {
           <AwbPluginEngineSection
             emptyHint={
               activeEngine === 'codex'
-                ? '还没有安装 Codex 插件。导入包含 .codex-plugin/plugin.json 的文件夹或 zip。'
-                : '还没有安装 Claude Code 插件。导入包含 .claude-plugin/plugin.json 的文件夹或 zip。'
+                ? '还没有安装 Codex 插件。点「添加插件」从本地、GitHub 或这台电脑导入。'
+                : '还没有安装 Claude Code 插件。点「添加插件」从本地、GitHub 或这台电脑导入。'
             }
             query={q}
             state={activeState}

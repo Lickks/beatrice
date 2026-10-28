@@ -1,9 +1,9 @@
 // Team · 小队：D-224 小队列表新建与归档；D-225 小队详情的成员与指引；D-320 新建时多选成员；
 // D-321 移出成员要确认；D-322「已归档」筛选；D-323 在小队详情里新建数字员工并入队；
-// D-335 详情页头「⋯」里归档小队；D-336 成员名字进员工详情、描述 Esc 放弃 / 点别处保存。
+// D-335 详情页头「⋯」里归档小队；D-336 成员名字进员工详情、描述 Esc 放弃 / 点别处保存；D-463 删除已归档的小队。
 // 团队空间、数字员工经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
-import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
+import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, TEAM_MODEL, test, USER } from './desktop.mjs';
 
 let page;
 const cleanups = [];
@@ -38,7 +38,7 @@ async function spaceWithEmployees(token, count) {
   });
   for (let i = 0; i < count; i += 1) {
     emps.push(await api('POST', `/team/v1/spaces/${space.id}/employees`, {
-      token, body: { name: accName('emp'), engine: 'claude', access: 'space' },
+      token, body: { name: accName('emp'), engine: 'claude', model: TEAM_MODEL, access: 'space' },
     }));
   }
   return { space, emps };
@@ -294,4 +294,26 @@ test(acc.case('D-336', '小队成员名字点了进数字员工详情；描述�
 
   await press(page.getByRole('listitem', { name: lead.name }).getByRole('button', { name: lead.name, exact: true }));
   await until(async () => (await hash()).endsWith(`/employees/${lead.id}`), '点成员名字没有进入数字员工详情');
+});
+
+test(acc.case('D-463', '已归档的小队行菜单只有「删除」，删掉后「已归档」里也没有'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emps: [lead] } = await spaceWithEmployees(me.token, 1);
+  const name = accName('squad');
+  const squad = await api('POST', `/team/v1/spaces/${space.id}/squads`, { token: me.token, body: { name, leader_id: lead.id } });
+  await api('DELETE', `/team/v1/squads/${squad.id}`, { token: me.token });
+
+  await go(page, `#/team/${space.id}/squads`);
+  await press(page.getByRole('radio', { name: /已归档/ }));
+  const row = page.getByRole('row').filter({ hasText: name });
+  await press(row.getByRole('button', { name: `${name} 的操作` }));
+  const items = (await page.getByRole('menu').getByRole('menuitem').allInnerTexts()).map((t) => t.trim());
+  assert.deepEqual(items, ['删除'], `已归档小队的行菜单不对，实际：${items.join(' / ')}`);
+  await press(page.getByRole('menuitem', { name: '删除', exact: true }));
+  const confirmBox = page.getByRole('alertdialog');
+  await confirmBox.getByText('将被永久删除，「已归档」里也不再显示').first().waitFor({ timeout: 5_000 });
+  await press(confirmBox.getByRole('button', { name: '删除', exact: true }));
+  await row.waitFor({ state: 'detached' });
+  const left = await api('GET', `/team/v1/spaces/${space.id}/squads?include_archived=true`, { token: me.token });
+  assert.ok(!left.some((s) => s.id === squad.id), '服务端「已归档」列表里还有这个小队');
 });

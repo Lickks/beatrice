@@ -14,6 +14,7 @@ import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/win
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
+import { commentDrafts, draftKeys } from '../comments/drafts';
 import { ChatThreadList, NewChatButton } from '../chat/ChatThreadList';
 import { ChatWindow } from '../chat/ChatWindow';
 import { chatApi } from '../chat/model';
@@ -88,6 +89,7 @@ export function ChatPage() {
           windowInset={narrow && window.electronAPI?.platform !== 'darwin'}
           onDeleted={(id) => {
             setChats((list) => list.filter((c) => c.id !== id));
+            commentDrafts.clear(draftKeys.chat(spaceId, id));
             if (id === sessionId) open({});
           }}
         />
@@ -115,6 +117,7 @@ export function ChatPage() {
           }}
           onDeleted={(id) => {
             setChats((list) => list.filter((c) => c.id !== id));
+            commentDrafts.clear(draftKeys.chat(spaceId, id));
             open({});
           }}
           onOpenEmployee={(id) => navigate(teamPath(spaceId, `employees/${id}`))}

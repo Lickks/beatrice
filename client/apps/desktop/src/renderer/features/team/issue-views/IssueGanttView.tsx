@@ -2,12 +2,16 @@
  * 甘特视图（照 Multica gantt-view 的简化版）：有开始 / 截止日期的任务画成横条，日 / 周 / 月三档缩放；
  * 只有一个日期的画成一天；两个日期都没有的放在底部列表。
  */
+import { useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
+import { useContextMenu } from '../components/contextMenu';
+
 import { StatusIcon } from '../issues/icons';
 import { useIssueCatalog } from '../issues/catalog';
+import { IssueActionsMenu } from '../issues/IssueActionsMenu';
 import { IssueRow } from '../issues/IssueViews';
 import type { TeamIssue } from '../issues/types';
 import { GANTT_ZOOMS, type GanttZoom } from './viewConfig';
@@ -75,7 +79,7 @@ export function IssueGanttView({
   issues: TeamIssue[];
   zoom: GanttZoom;
   onZoom: (zoom: GanttZoom) => void;
-  onOpen: (issue: TeamIssue) => void;
+  onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const catalog = useIssueCatalog();
@@ -85,6 +89,10 @@ export function IssueGanttView({
   const from = Math.min(today, ...bars.map((b) => b.start)) - PAD_DAYS[zoom];
   const to = Math.max(today, ...bars.map((b) => b.end)) + PAD_DAYS[zoom];
   const width = (to - from + 1) * dw;
+  // 一张图一份右键菜单：记住右键的是哪条，取列表里最新的那份
+  const ctx = useContextMenu();
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const menuIssue = menuId ? issues.find((i) => i.id === menuId) : undefined;
 
   return (
     <div className="flex h-full flex-col" aria-label={t('mode.gantt')}>
@@ -113,7 +121,7 @@ export function IssueGanttView({
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {bars.length > 0 && (
-          <div className="relative" style={{ width: width + 260 }}>
+          <div className="relative" style={{ width: `calc(${width + 260}px + var(--issue-peek-reserve, 0px))` }}>
             <div className="sticky top-0 z-[2] flex h-7 border-b border-[var(--border-default)] bg-[var(--surface)] text-xs text-[var(--text-tertiary)]">
               <div className="sticky left-0 z-[3] w-[260px] shrink-0 bg-[var(--surface)] px-4 leading-7">
                 {t('gantt.issue')}
@@ -139,12 +147,17 @@ export function IssueGanttView({
               <div
                 key={issue.id}
                 data-issue-id={issue.id}
+                onContextMenu={(e) => {
+                  setMenuId(issue.id);
+                  ctx.onContextMenu(e);
+                }}
                 className="flex h-8 items-center border-b border-[var(--border-default)] hover:bg-[var(--surface-hover)]"
               >
                 <button
                   type="button"
                   className="sticky left-0 z-[1] flex h-full w-[260px] shrink-0 items-center gap-2 bg-[var(--surface)] px-4 text-left text-sm"
-                  onClick={() => onOpen(issue)}
+                  data-issue-open
+                  onClick={(e) => onOpen(issue, e)}
                 >
                   <StatusIcon
                     status={catalog.status(issue.status)}
@@ -169,7 +182,8 @@ export function IssueGanttView({
                       left: (start - from) * dw,
                       width: Math.max((end - start + 1) * dw, 4),
                     }}
-                    onClick={() => onOpen(issue)}
+                    data-issue-open
+                    onClick={(e) => onOpen(issue, e)}
                   />
                 </div>
               </div>
@@ -188,6 +202,7 @@ export function IssueGanttView({
           </section>
         )}
       </div>
+      {menuIssue && <IssueActionsMenu issue={menuIssue} ctx={ctx} />}
     </div>
   );
 }

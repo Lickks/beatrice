@@ -5,7 +5,8 @@
     "range": "時間範圍",
     "project": "項目",
     "allProjects": "全部項目",
-    "clearProject": "清除專案篩選，看全部專案"
+    "clearProject": "清除專案篩選，看全部專案",
+    "timezoneUpdated": "{{tz}} · 更新於 {{time}}"
   },
   "tabs": {
     "usage": "概覽",
@@ -103,7 +104,21 @@
     "issueDeleted": "任務已刪除",
     "chat": "對話：{{title}}",
     "untitledChat": "未命名對話",
-    "openChat": "開啟這段對話"
+    "openChat": "開啟這段對話",
+    "sortLabel": "按數字員工排序依據",
+    "sortFailed": "失敗數",
+    "sortRate": "失敗率",
+    "mix": "失敗構成",
+    "smallSample": "執行不足 {{count}} 次，失敗率僅供參考",
+    "class": {
+      "auth": "認證",
+      "rate_limit": "限流",
+      "timeout": "逾時",
+      "provider": "模型服務",
+      "runtime": "執行環境",
+      "agent": "數字員工",
+      "other": "其他"
+    }
   },
   "duration": {
     "lessThanMinute": "<1 分鐘",
@@ -120,14 +135,6 @@
     "failed": "失敗",
     "cancelled": "已停止"
   },
-  "issue": {
-    "title": "用量",
-    "summary": "{{runs}} 次運行 · {{tokens}} tokens · {{time}}",
-    "runs": "這個任務上的運行",
-    "cumulative": "累計 {{cost}}",
-    "inFlight": "還有 {{count}} 次運行未結束",
-    "unpriced": "{{models}} 未設定單價，費用按 0 計"
-  },
   "employee": {
     "title": "用量",
     "cost": "費用",
@@ -136,13 +143,19 @@
     "time": "運行時長",
     "failed": "失敗 {{count}}",
     "chart": "每日費用",
-    "quota": "Beatrice 5 小時額度"
+    "quota": "Beatrice 5 小時額度",
+    "successRate": "成功率",
+    "successHint": "成功率按成功和失敗的運行計算，不包含已停止的運行。",
+    "successUnavailable": "這段時間沒有成功或失敗的運行，算不出成功率。",
+    "avgDuration": "平均耗時"
   },
   "reasons": {
     "cancelled": "已停止",
     "unclassified": "未分類",
     "queued_expired": "排隊超時",
     "timeout": "超時",
+    "codex_semantic_inactivity": "長時間無輸出",
+    "idle_watchdog": "無回應被停下",
     "runtime_offline": "節點離線",
     "runtime_recovery": "節點重啟中斷",
     "environment_prepare_failed": "工位準備失敗",

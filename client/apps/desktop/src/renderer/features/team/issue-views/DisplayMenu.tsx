@@ -32,7 +32,7 @@ import type { BoardGrouping } from '../issues/IssueViews';
 
 const SORTS: IssueSort[] = ['position', 'priority', 'status', 'created_at', 'updated_at', 'due_date', 'start_date', 'title'];
 
-function Check({
+export function Check({
   checked,
   onChange,
   children,
@@ -88,7 +88,7 @@ function Radios<T extends string>({
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="pb-1">
       <div className="px-2 pb-0.5 pt-1.5 text-xs text-[var(--text-tertiary)]">{title}</div>

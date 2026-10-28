@@ -1,7 +1,9 @@
 // Team 外壳：D-201 切换器与团队布局；D-202 回到上次所在模式；D-203 个人模式下看得到各团队空间待处理数量；
 // D-259 导航收起、新建任务入口、分组折叠和账号栏；D-260 在团队空间之间切换时停在同类页面；
 // D-276 切模式回到各自上次的页面，记的任务被删了就回收件箱；D-287 切换按钮上的未读数，点有未读的空间进收件箱；
-// D-288 导航收起后顶栏的头像切换按钮；D-290 收起的分组标题标出当前页。
+// D-288 导航收起后顶栏的头像切换按钮；D-290 收起的分组标题标出当前页；D-465 切换器是侧栏抬头；
+// D-466 两种模式侧栏前几行逐行对齐；D-467 个人模式的 C / Ctrl+K 快捷键；
+// D-1360 ~ D-1363 置顶区折叠 / 取消置顶、新建任务草稿小圆点、没填标题的创建按钮提示。
 // 团队空间、成员、任务都经控制面 /team/v1 对外接口准备，收尾删掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -22,7 +24,7 @@ async function api(method, path, { token, body } = {}) {
 
 async function login(username, password) {
   const r = await api('POST', '/auth/login', { body: { username, password } });
-  return { token: String(r.node_token), userId: String(r.user.id) };
+  return { token: String(r.node_token), userId: String(r.user.id), name: String(r.user.display_name || r.user.username) };
 }
 
 /** 临时号：建好、登录，收尾清掉。 */
@@ -61,6 +63,7 @@ after(async () => {
 
 const switcher = () => page.getByRole('button', { name: '切换模式', exact: true });
 const teamNav = () => page.getByRole('complementary', { name: '团队导航', exact: true });
+const soloNav = () => page.getByRole('complementary', { name: '侧边栏导航', exact: true });
 const hash = () => page.evaluate(() => location.hash);
 
 async function waitHash(pred, label) {
@@ -91,6 +94,9 @@ async function openSwitcher() {
   await page.getByRole('menuitem').first().waitFor();
 }
 
+/** 菜单第一项就是个人模式，显示「个人」 */
+const soloItem = () => page.getByRole('menuitem').first();
+
 async function enterSpace(space) {
   await openSwitcher();
   await press(page.getByRole('menuitem', { name: new RegExp(space.name) }));
@@ -98,7 +104,7 @@ async function enterSpace(space) {
   await teamNav().waitFor();
 }
 
-test(acc.case('D-201', '切换器列出个人、团队空间和新建；进团队空间换成团队布局，切回个人复原'), async () => {
+test(acc.case('D-201', '切换器列出「个人」、团队空间和新建；进团队空间换成团队布局，切回个人复原'), async () => {
   const me = await login(USER, PASSWORD);
   const space = await createSpace(me.token);
   await freshSolo();
@@ -112,14 +118,14 @@ test(acc.case('D-201', '切换器列出个人、团队空间和新建；进团�
 
   await enterSpace(space);
   const links = (await teamNav().getByRole('link').allInnerTexts()).map((t) => t.trim());
-  assert.deepEqual(links, ['收件箱', '我的任务', '对话', '任务', '项目', '自动化', '数字员工', '小队', '技能', '用量', '设置']);
+  assert.deepEqual(links, ['收件箱', '我的任务', '对话', '目标', '任务', '项目', '自动化', '数字员工', '小队', 'Skill', '用量', '设置']);
   for (const group of ['工作', 'AI 团队']) {
     await seen(teamNav().getByText(group, { exact: true }), `导航里没有分组「${group}」`);
   }
   await seen(page.getByRole('heading', { name: '收件箱', exact: true }), '中间不是收件箱');
 
   await openSwitcher();
-  await press(page.getByRole('menuitem', { name: '个人', exact: true }));
+  await press(soloItem());
   await waitHash((h) => h.startsWith('#/cc-agent'), '点了「个人」没有回到个人界面');
   await teamNav().waitFor({ state: 'detached' });
 });
@@ -137,7 +143,7 @@ test(acc.case('D-202', '回到上次所在的模式'), async () => {
   await waitHash((h) => h.startsWith(`#/team/${space.id}/`), '没有回到上次所在的团队空间');
 
   await openSwitcher();
-  await press(page.getByRole('menuitem', { name: '个人', exact: true }));
+  await press(soloItem());
   await waitHash((h) => h.startsWith('#/cc-agent'), '点了「个人」没有回到个人界面');
   await go(page, '#/settings?tab=general');
   await go(page, '#/');
@@ -235,7 +241,7 @@ test(acc.case('D-276', '切模式回到各自上次的页面：Solo 自动化页
   cleanups.push(() => (issueGone ? undefined : api('DELETE', `/team/v1/issues/${issue.id}`, { token: me.token })));
   const switchTo = async (name) => {
     await openSwitcher();
-    await press(page.getByRole('menuitem', name === '个人' ? { name, exact: true } : { name: new RegExp(name) }));
+    await press(name === '个人' ? soloItem() : page.getByRole('menuitem', { name: new RegExp(name) }));
   };
 
   await freshSolo();
@@ -269,7 +275,7 @@ test(acc.case('D-287', '个人模式切换按钮上显示团队空间未读数�
   await press(teamNav().getByRole('link', { name: '项目', exact: true }));
   await waitHash((h) => h === `#/team/${space.id}/projects`, '点「项目」没有进项目页');
   await openSwitcher();
-  await press(page.getByRole('menuitem', { name: '个人', exact: true }));
+  await press(soloItem());
   await waitHash((h) => h.startsWith('#/cc-agent'), '点了「个人」没有回到个人界面');
 
   // 公用账号在别的团队空间可能本来就有未读：按钮上的数是总数，比派任务前多 1
@@ -315,12 +321,134 @@ test(acc.case('D-288', '团队导航收起后，左上角仍有只显示头像�
     const text = (await switcher().innerText()).trim();
     assert.ok(!text.includes(space.name), `收起后的切换按钮应只显示头像：${text}`);
     await openSwitcher();
-    await press(page.getByRole('menuitem', { name: '个人', exact: true }));
+    await press(soloItem());
     await waitHash((h) => h.startsWith('#/cc-agent'), '从收起后的切换按钮点「个人」没有回到个人界面');
   } finally {
     // 收起状态个人和团队共用、记在本机，放回展开
     if ((await toggle.getAttribute('aria-expanded').catch(() => 'true')) === 'false') await press(toggle);
   }
+});
+
+test(acc.case('D-465', '切换器是侧栏抬头：标题栏下面单独一行、和导航同宽；当前空间只打对勾不挂未读；个人模式显示「个人」'), async () => {
+  const me = await login(USER, PASSWORD);
+  const other = await tempUser();
+  const space = await createSpace(other.token);
+  await api('POST', `/team/v1/spaces/${space.id}/members`, { token: other.token, body: { user_id: me.userId, role: 'member' } });
+  await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    token: other.token,
+    body: { title: 'acc-待我处理', assignee_type: 'member', assignee_id: me.userId },
+  });
+
+  await freshSolo();
+  await seen(switcher().filter({ hasText: '个人' }), '个人模式的切换按钮应显示「个人」');
+  await enterSpace(space);
+  const btn = await switcher().boundingBox();
+  const toggle = await page.getByRole('button', { name: '切换侧边栏', exact: true }).boundingBox();
+  const inbox = await teamNav().getByRole('link', { name: /收件箱/ }).boundingBox();
+  assert.ok(btn.y >= toggle.y + toggle.height, `切换器应在标题栏按钮下面一行：切换器 y=${btn.y}，标题栏按钮底 ${toggle.y + toggle.height}`);
+  assert.ok(Math.abs(btn.x - inbox.x) <= 2 && Math.abs(btn.width - inbox.width) <= 12, `切换器应和导航行同宽对齐：切换器 ${btn.x}/${btn.width}，收件箱 ${inbox.x}/${inbox.width}`);
+
+  await openSwitcher();
+  const row = page.getByRole('menuitem', { name: new RegExp(space.name) });
+  const rowText = (await row.innerText()).replace(/\s+/g, '');
+  assert.equal(rowText, `${space.name[0].toUpperCase()}${space.name}`, `当前空间那一行只该有头像和名字，不挂未读数：${rowText}`);
+  assert.equal(await row.locator('svg').count(), 1, '当前空间那一行应有对勾');
+  await page.keyboard.press('Escape');
+});
+
+/** 行的文字（含行尾快捷键徽标），去掉空白 */
+const rowText = async (locator) => (await locator.innerText()).replace(/\s+/g, '');
+const box = async (locator) => {
+  const b = await locator.boundingBox();
+  assert.ok(b, '要量的行不在界面上');
+  return b;
+};
+
+test(acc.case('D-466', '两种模式侧栏逐行对齐：新建 C、搜索 Ctrl+K，下一行紧随其后；分组箭头悬停才出现'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  await freshSolo();
+  // 鼠标别停在搜索行上，否则它会展开成输入框
+  await page.mouse.move(900, 500);
+
+  const solo = soloNav();
+  const soloNew = solo.getByRole('button', { name: '新建', exact: true });
+  const soloSearch = solo.getByRole('button', { name: '搜索', exact: true });
+  const soloAuto = solo.getByRole('button', { name: '自动化', exact: true });
+  assert.equal(await rowText(soloNew), '新建C', '个人模式「新建」行尾应标着 C');
+  assert.equal(await rowText(soloSearch.locator('..')), '搜索Ctrl+K', '个人模式「搜索」行尾应标着 Ctrl+K');
+  const sSwitch = await box(switcher());
+  const sNew = await box(soloNew);
+  const sSearch = await box(soloSearch.locator('..'));
+  const sAuto = await box(soloAuto);
+  assert.ok(sNew.y < sSearch.y && sSearch.y < sAuto.y, `个人模式应依次是新建、搜索、自动化：${sNew.y} / ${sSearch.y} / ${sAuto.y}`);
+  const right = (b) => b.x + b.width;
+  assert.ok(Math.abs(right(sNew) - right(sSearch)) <= 1 && Math.abs(right(sNew) - right(sAuto)) <= 1,
+    `个人模式「新建」「搜索」「自动化」右边缘应对齐（行尾快捷键对齐）：${right(sNew)} / ${right(sSearch)} / ${right(sAuto)}`);
+  const soloGap = sAuto.y - (sSearch.y + sSearch.height);
+  const soloRowGap = sSearch.y - (sNew.y + sNew.height);
+  assert.ok(Math.abs(soloGap - soloRowGap) <= 1, `个人模式「搜索」和「自动化」之间不该空一段：${soloGap}px，行距 ${soloRowGap}px`);
+
+  await enterSpace(space);
+  await page.mouse.move(900, 500);
+  const nav = teamNav();
+  const teamNew = nav.getByRole('button', { name: '新建任务', exact: true });
+  const teamSearch = nav.getByRole('button', { name: '搜索', exact: true });
+  const inbox = nav.getByRole('link', { name: /收件箱/ });
+  assert.equal(await rowText(teamNew), '新建任务C', '团队模式「新建任务」行尾应标着 C');
+  assert.equal(await rowText(teamSearch), '搜索Ctrl+K', '团队模式「搜索」行尾应标着 Ctrl+K');
+  const tSwitch = await box(switcher());
+  const tNew = await box(teamNew);
+  const tSearch = await box(teamSearch);
+  const tInbox = await box(inbox);
+  assert.ok(Math.abs(right(tNew) - right(tSearch)) <= 1, `团队模式「新建任务」「搜索」右边缘应对齐：${right(tNew)} / ${right(tSearch)}`);
+  assert.ok(tNew.y < tSearch.y && tSearch.y < tInbox.y, `团队模式应依次是新建任务、搜索、收件箱：${tNew.y} / ${tSearch.y} / ${tInbox.y}`);
+
+  const near = (a, b) => Math.abs(a - b) <= 1;
+  assert.ok(near(sSwitch.y + sSwitch.height, tSwitch.y + tSwitch.height), `两种模式的切换器应在同一高度：个人 ${sSwitch.y}，团队 ${tSwitch.y}`);
+  assert.ok(near(sNew.y - (sSwitch.y + sSwitch.height), tNew.y - (tSwitch.y + tSwitch.height)), `「新建」到切换器的距离应一样：个人 ${sNew.y}，团队 ${tNew.y}`);
+  assert.ok(near(sSearch.y, tSearch.y), `「搜索」应在同一高度：个人 ${sSearch.y}，团队 ${tSearch.y}`);
+  assert.ok(near(sAuto.y, tInbox.y), `「自动化」和「收件箱」应在同一高度：个人 ${sAuto.y}，团队 ${tInbox.y}`);
+
+  const work = nav.getByRole('button', { name: '工作', exact: true });
+  const arrowOpacity = () => work.locator('svg').evaluate((el) => getComputedStyle(el).opacity);
+  assert.equal(await arrowOpacity(), '0', '「工作」旁的折叠箭头平时应看不见');
+  await work.hover();
+  const deadline = Date.now() + 2_000;
+  while ((await arrowOpacity()) !== '1' && Date.now() < deadline) await page.waitForTimeout(100);
+  assert.equal(await arrowOpacity(), '1', '鼠标移到「工作」上，折叠箭头应出现');
+  await page.mouse.move(900, 500);
+});
+
+test(acc.case('D-467', '个人模式：按 C 新建，Ctrl+K 打开侧栏搜索，有查询时自动化和插件收起'), async () => {
+  await freshSolo();
+  await page.mouse.move(900, 500);
+  const solo = soloNav();
+  const blur = () => page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+
+  await blur();
+  await page.keyboard.press('c');
+  await waitHash((h) => h.startsWith('#/cc-agent/new'), '按 C 没有进新建页');
+
+  await go(page, '#/cc-agent');
+  await blur();
+  await page.keyboard.press('Control+k');
+  const input = solo.getByRole('textbox', { name: '搜索标题或内容…' });
+  await seen(input, '按 Ctrl+K 侧栏搜索框没有展开');
+  assert.equal(await input.evaluate((el) => el === document.activeElement), true, '按 Ctrl+K 后光标应在搜索框里');
+
+  const auto = solo.getByRole('button', { name: '自动化', exact: true });
+  const plugins = solo.getByRole('button', { name: '插件', exact: true });
+  try {
+    await input.fill('acc-不存在的任务');
+    await auto.waitFor({ state: 'detached', timeout: 5_000 });
+    assert.equal(await plugins.count(), 0, '有查询时「插件」应收起');
+  } finally {
+    await input.fill('');
+  }
+  await seen(auto, '清空搜索后「自动化」没有回来');
+  await seen(plugins, '清空搜索后「插件」没有回来');
+  await blur();
 });
 
 test(acc.case('D-290', '收起「工作」分组时当前在「任务」页：标题变成选中样式并写出「任务」'), async () => {
@@ -342,4 +470,122 @@ test(acc.case('D-290', '收起「工作」分组时当前在「任务」页：�
     if ((await work.getAttribute('aria-expanded').catch(() => 'true')) === 'false') await press(work);
   }
   assert.equal((await work.innerText()).trim(), '工作', '展开后标题应恢复成「工作」');
+});
+
+async function until(pred, label, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await pred()) return;
+    await page.waitForTimeout(200);
+  }
+  assert.fail(label);
+}
+
+/** 登录的团队空间 + 进它的任务页，返回空间和接口调用器。 */
+async function spaceOnIssues() {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  await freshSolo();
+  await go(page, `#/team/${space.id}/issues`);
+  await teamNav().waitFor();
+  return { space, call: (method, path, body) => api(method, path, { token: me.token, body }) };
+}
+
+test(acc.case('D-1360', '团队空间置顶 6 个 acc- 项目 → 侧栏「置顶」只显示前 5 个，底下一行「再显示 1 项…」；点它 → 6 个都显示、变成「收起」；点「收起」→ 又只剩 5 个。每个项目行前面有图标'), async () => {
+  const { space, call } = await spaceOnIssues();
+  const base = accName('proj');
+  const titles = [];
+  for (let i = 1; i <= 6; i += 1) {
+    const project = await call('POST', `/team/v1/spaces/${space.id}/projects`, { title: `${base}-${i}` });
+    await call('POST', `/team/v1/spaces/${space.id}/pins`, { item_type: 'project', item_id: project.id });
+    titles.push(project.title);
+  }
+  await go(page, `#/team/${space.id}/projects`);
+  await go(page, `#/team/${space.id}/issues`);
+  const rows = () => teamNav().getByRole('link', { name: new RegExp(base) });
+  const more = teamNav().getByRole('button', { name: '再显示 1 项…', exact: true });
+  await seen(more, '置顶超过 5 个，侧栏没有「再显示 1 项…」');
+  assert.equal(await rows().count(), 5, '折叠时应只显示前 5 个置顶');
+  assert.equal(await rows().last().getByText(titles[4], { exact: true }).count(), 1, '折叠时显示的不是前 5 个');
+  assert.ok(await rows().first().locator('svg, img, span').count() > 1, '置顶行前面没有图标');
+
+  await press(more);
+  await until(async () => (await rows().count()) === 6, '点「再显示」后没有显示全部 6 个');
+  await press(teamNav().getByRole('button', { name: '收起', exact: true }));
+  await until(async () => (await rows().count()) === 5, '点「收起」后没有只剩 5 个');
+});
+
+test(acc.case('D-1361', '侧栏「置顶」里有一个 acc- 项目和一个 acc- 任务：鼠标移到项目行上 → 行尾出现 ✕「取消置顶」；点它 → 这行消失、页面没有跳进项目；服务端置顶只剩那个任务；任务那行前面是状态圈'), async () => {
+  const { space, call } = await spaceOnIssues();
+  const project = await call('POST', `/team/v1/spaces/${space.id}/projects`, { title: accName('proj') });
+  const issue = await call('POST', `/team/v1/spaces/${space.id}/issues`, { title: accName('issue'), status: 'in_progress' });
+  for (const [kind, item] of [['project', project], ['issue', issue]]) {
+    await call('POST', `/team/v1/spaces/${space.id}/pins`, { item_type: kind, item_id: item.id });
+  }
+  await go(page, `#/team/${space.id}/projects`);
+  await go(page, `#/team/${space.id}/issues`);
+  const projectRow = teamNav().getByRole('link', { name: project.title, exact: true });
+  await seen(projectRow, '侧栏置顶里没有项目');
+  await seen(teamNav().getByRole('link', { name: new RegExp(issue.title) }), '侧栏置顶里没有任务');
+  assert.ok(await teamNav().getByRole('link', { name: new RegExp(issue.title) }).locator('svg').count() >= 1, '任务置顶行前面没有状态圈');
+
+  await projectRow.hover();
+  const unpin = teamNav().getByRole('button', { name: '取消置顶', exact: true });
+  await seen(unpin, '悬停置顶行没有出现 ✕');
+  assert.ok(Number(await unpin.evaluate((el) => getComputedStyle(el).opacity)) > 0.9, '悬停时 ✕ 还是透明的');
+  await press(unpin);
+  await projectRow.waitFor({ state: 'detached' });
+  await until(async () => (await call('GET', `/team/v1/spaces/${space.id}/pins`)).map((p) => p.item_id).join() === issue.id, '服务端置顶没有只剩任务');
+  assert.ok((await page.evaluate(() => location.hash)).endsWith('/issues'), '点 ✕ 进了项目详情');
+});
+
+test(acc.case('D-1362', '侧栏「新建任务」：点开新建窗口写了标题再关掉 → 图标右上角亮一个小圆点；再打开，标题还在，点「创建任务」→ 小圆点灭了，服务端多了这条任务。没写任何字就关掉不亮点'), async () => {
+  const { space, call } = await spaceOnIssues();
+  const newButton = teamNav().getByRole('button', { name: '新建任务', exact: true });
+  const dot = newButton.locator('[data-draft-dot]');
+  const dialog = page.getByRole('dialog', { name: '新建任务' });
+  const title = accName('issue');
+
+  await press(newButton);
+  await seen(dialog, '点「新建任务」没有弹出窗口');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await dot.count(), 0, '什么都没写，「新建任务」不该亮点');
+
+  await press(newButton);
+  await dialog.getByPlaceholder('任务标题').fill(title);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  await seen(dot, '写了标题关掉窗口，「新建任务」没有亮小圆点');
+
+  await press(newButton);
+  await seen(dialog.getByPlaceholder('任务标题'), '再打开没有新建窗口');
+  assert.equal(await dialog.getByPlaceholder('任务标题').inputValue(), title, '草稿标题没有带回来');
+  await press(dialog.getByRole('button', { name: '创建任务', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+  await dot.waitFor({ state: 'detached' });
+  const found = async () => (await call('GET', `/team/v1/spaces/${space.id}/issues?q=${encodeURIComponent(title)}`)).issues;
+  await until(async () => (await found()).length === 1, '服务端没有建出这条任务');
+});
+
+test(acc.case('D-1363', '新建任务窗口没填标题：鼠标移到「创建任务」上 → 提示「请输入标题后再创建」；点它不会建任务，光标回到标题框；填了标题再移上去 → 没有这条提示'), async () => {
+  const { space, call } = await spaceOnIssues();
+  const dialog = page.getByRole('dialog', { name: '新建任务' });
+  await press(teamNav().getByRole('button', { name: '新建任务', exact: true }));
+  await seen(dialog, '点「新建任务」没有弹出窗口');
+  const submit = dialog.getByRole('button', { name: '创建任务', exact: true });
+  const hint = page.getByText('请输入标题后再创建', { exact: true });
+
+  await submit.hover();
+  await seen(hint.first(), '没填标题，悬停「创建任务」没有出现提示');
+  await submit.click({ force: true });
+  assert.equal(await dialog.getByPlaceholder('任务标题').evaluate((el) => el === document.activeElement), true, '点了没填标题的「创建任务」，光标没回到标题框');
+  assert.equal((await call('GET', `/team/v1/spaces/${space.id}/issues`)).issues.length, 0, '没填标题点创建，服务端建出了任务');
+
+  await dialog.getByPlaceholder('任务标题').fill(accName('issue'));
+  await page.mouse.move(0, 0);
+  await submit.hover();
+  await page.waitForTimeout(800);
+  assert.equal(await hint.count(), 0, '填了标题还在提示「请输入标题后再创建」');
+  await page.keyboard.press('Escape');
 });

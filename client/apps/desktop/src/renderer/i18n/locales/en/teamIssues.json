@@ -65,7 +65,11 @@
     "unstaged": "No stage"
   },
   "property": {
-    "empty": "Empty"
+    "empty": "Empty",
+    "addPlaceholder": "Type a value and press Enter",
+    "urlScheme": "URL must start with http:// or https://.",
+    "openLink": "Open link",
+    "removeItem": "Remove {{value}}"
   },
   "action": {
     "clear": "Clear",
@@ -158,7 +162,9 @@
     "pending": "You have an unsubmitted draft ({{time}})",
     "restoreDraft": "Restore",
     "discard": "Discard",
-    "draftSaved": "Saved as a draft for next time"
+    "draftSaved": "Saved as a draft for next time",
+    "moreFields": "More fields",
+    "titleRequired": "Enter a title before creating"
   },
   "quick": {
     "title": "Create with a digital employee",
@@ -179,10 +185,19 @@
   },
   "attachment": {
     "add": "Attach files",
-    "uploading": "Uploading…"
+    "uploading": "Uploading…",
+    "delete": "Delete attachment {{name}}",
+    "deleteTitle": "Delete this attachment?",
+    "deleteDescription": "\"{{name}}\" will be removed from here. This cannot be undone.",
+    "openExternal": "Open with system app",
+    "previewLoading": "Loading preview…",
+    "previewUnsupported": "This file type can't be previewed in the app",
+    "previewTooLarge": "This file is too large to preview in the app",
+    "previewFailed": "Couldn't load the preview"
   },
   "detail": {
     "properties": "Properties",
+    "addField": "Add property",
     "subIssues": "Sub-issues",
     "progress": "{{closed}}/{{total}} done",
     "addSubIssue": "Add sub-issue",
@@ -193,15 +208,20 @@
     "delete": "Delete issue",
     "deleteTitle": "Delete this issue?",
     "deleteDescription": "This cannot be undone. To just stop it, set the status to Cancelled.",
-    "working": "{{names}} is working",
-    "queued": "{{names}} is queued",
     "editDescription": "Edit description",
     "activity": "Activity",
     "addSubIssueInline": "Add sub-issue",
     "deleted": "Deleted {{id}}",
     "askEmployee": "Ask",
     "askEmployeeHint": "Privately ask a digital employee about this issue",
-    "more": "More actions"
+    "more": "More actions",
+    "doneEditing": "Done",
+    "reactIssue": "React to issue",
+    "subIssueDisplay": "Sub-issue row properties",
+    "openInWindow": "Open in new window",
+    "markDone": "Mark as done",
+    "archiveNotification": "Archive",
+    "selectAllSubIssues": "Select all sub-issues"
   },
   "activity": {
     "system": "System",
@@ -263,7 +283,7 @@
     "blockedOnIssue": "{{who}} marked this blocked, waiting on {{identifier}}"
   },
   "comment": {
-    "placeholder": "Leave a comment… (@ to mention, Ctrl+Enter to send)",
+    "placeholder": "Leave a comment… (@ to mention, {{shortcut}} to send)",
     "replyPlaceholder": "Reply…",
     "send": "Send",
     "noteHint": "/note: will not trigger any digital employee",
@@ -289,7 +309,9 @@
     "retryRun": "Retry run",
     "repeated": "The same error {{count}} times",
     "showLog": "View log",
-    "hideLog": "Hide log"
+    "hideLog": "Hide log",
+    "copy": "Copy",
+    "copied": "Comment copied"
   },
   "mention": {
     "label": "Mention",
@@ -297,8 +319,16 @@
     "kind": {
       "member": "Member",
       "employee": "Employee",
-      "squad": "Squad"
-    }
+      "squad": "Squad",
+      "project": "Project"
+    },
+    "group": {
+      "users": "Users",
+      "issues": "Issues",
+      "cancelled": "Cancelled"
+    },
+    "searching": "Searching...",
+    "noResults": "No results"
   },
   "preview": {
     "label": "Trigger preview",
@@ -340,7 +370,12 @@
       "delivering": "Steer: delivering…",
       "delivered": "Steer: delivered",
       "failed": "Steer: not delivered"
-    }
+    },
+    "restartOption": "Stop {{name}}’s current turn and start over with this",
+    "afterRunHint": "{{name}} handles this after the current turn",
+    "attachmentNotice": "Steering takes text only; a comment with attachments is handled after this turn.",
+    "restartSend": "Stop and send",
+    "restartFailed": "Couldn’t stop the current run; the comment wasn’t sent."
   },
   "quickAction": {
     "label": "Quick actions"
@@ -357,9 +392,61 @@
   "deliverables": {
     "title": "Deliverables",
     "version": "v{{n}}",
-    "openFailed": "Couldn't open the file",
     "copyBranch": "Click to copy the branch name",
     "branchCopied": "Branch name copied"
+  },
+  "sourceContext": {
+    "createAction": "Create sub-issue from comment",
+    "previewLoading": "Loading source context preview…",
+    "previewFailed": "Source preview is unavailable. Refresh and try again.",
+    "previewAnchorDeleted": "The source comment was deleted, so a sub-issue can no longer be created from it.",
+    "previewIssueDeleted": "The source issue was deleted, so a sub-issue can no longer be created from its comments.",
+    "refresh": "Refresh",
+    "previewSummary_one": "Context from {{identifier}} · description + {{count}} comment",
+    "previewSummary_other": "Context from {{identifier}} · description + {{count}} comments",
+    "threadHistory": "Captured discussion",
+    "sourceComment": "Source comment",
+    "commentChange": {
+      "added": "Added after capture",
+      "changed": "Edited after capture",
+      "deleted": "Deleted after capture"
+    },
+    "subIssueOf": "Sub-issue of",
+    "createdFrom": "Created from",
+    "contextSnapshot": "Context snapshot",
+    "summaryChanged": "Source updated",
+    "summaryUnavailable": "Source unavailable",
+    "viewerTitle": "Context snapshot",
+    "viewerExpand": "Expand",
+    "viewerRestore": "Restore size",
+    "agentReceived": "Given to the digital employee at creation",
+    "sourceChanged": "The source changed after capture.",
+    "sourceCheckFailed": "The current source can't be checked right now.",
+    "capturedStillAvailable": "The captured context is still available.",
+    "issueDeleted": "Source issue deleted",
+    "issueDeletedAfterCapture": "The source issue was deleted after capture.",
+    "changed": "Changed: ",
+    "changeSubject": {
+      "issue_title": "issue title",
+      "issue_description": "issue description",
+      "issue_description_attachments": "issue attachments",
+      "comment_thread": "discussion"
+    },
+    "filesAdded": "Attachments added: {{names}}",
+    "filesRemoved": "Attachments removed: {{names}}",
+    "openCurrent": "Go to source comment",
+    "identifierNow": "identifier at capture · now {{identifier}}",
+    "authorAtCapture": "{{name}} at capture",
+    "authorRenamed": "{{captured}} at capture · now {{current}}",
+    "authorArchived": "archived",
+    "authorDeletedAgent": "digital employee deleted",
+    "authorLeft": "no longer in this team space",
+    "errorSourceChanged": "The source changed. Check the refreshed preview and submit again.",
+    "errorTooLarge": "The source context is too large to capture.",
+    "errorCommentLimit": "The source discussion has at least {{n}} comments; the limit is 256.",
+    "errorTextLimit": "The source text is {{size}} bytes; the limit is 1 MiB.",
+    "errorAttachmentCountLimit": "The source has {{n}} attachments; the limit is 100.",
+    "errorAttachmentSizeLimit": "The source attachments total {{size}} bytes; the limit is 500 MiB."
   },
   "annotation": {
     "add": "Add to reply",
@@ -392,5 +479,94 @@
     "skip": "Skip",
     "clear": "Clear",
     "confirm": "Save and notify"
+  },
+  "menu": {
+    "rename": "Rename issue",
+    "relations": "Relations",
+    "createSubIssue": "Create sub-issue",
+    "setParent": "Set parent issue…",
+    "setParentHint": "Pick the parent: this issue moves under it",
+    "removeParent": "Remove parent issue",
+    "addSubIssue": "Add sub-issue…",
+    "addSubIssueHint": "Pick an issue to move under this one",
+    "markDuplicate": "Mark as duplicate…",
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "nextWeek": "Next week",
+    "clearDate": "Clear date"
+  },
+  "revision": {
+    "compareTitle": "The title was changed concurrently. Compare both versions.",
+    "compareDescription": "The description was changed concurrently. Compare both versions.",
+    "serverVersion": "Latest server version",
+    "localVersion": "Your local version",
+    "keepLocal": "Keep my version",
+    "useServer": "Use the latest version"
+  },
+  "htmlBlock": {
+    "view": "View",
+    "preview": "Preview",
+    "source": "Source",
+    "fullscreen": "Full screen",
+    "copy": "Copy source",
+    "copied": "Copied",
+    "failed": "Couldn't load the preview"
+  },
+  "threadNav": {
+    "label": "Thread navigation",
+    "replyLabel": "Reply from {{author}}: {{title}}",
+    "resolvedLabel": "Resolved: {{title}}"
+  },
+  "hoverCard": {
+    "notFound": "Not found, or you don’t have access",
+    "unassigned": "Unassigned",
+    "lead": "Lead",
+    "issues": "Issues",
+    "issueProgress": "{{done}} / {{total}} done",
+    "link": "Link",
+    "copyLink": "Copy link",
+    "linkCopied": "Link copied",
+    "openLink": "Open in browser"
+  },
+  "prefs": {
+    "title": "Comments",
+    "sticky": "Pin the comment bar to the bottom",
+    "runningReply": {
+      "title": "When replying to a running digital employee",
+      "steer": "Weave into the current turn",
+      "after_run": "Start after this turn",
+      "hint": "Only sets the default; you can still change it for each comment before sending."
+    }
+  },
+  "peek": {
+    "panel": "Issue preview",
+    "previous": "Previous issue",
+    "next": "Next issue",
+    "openFullPage": "Open full page",
+    "close": "Close preview",
+    "openMode": "Clicking a card or row opens",
+    "openModeHint": "Shift-click opens the other one. Press Space over an issue to preview it.",
+    "page": "Full page",
+    "peek": "Side peek"
+  },
+  "createFields": {
+    "title": "Fields shown when creating an issue",
+    "hint": "Checked fields stay on the New issue toolbar; unchecked ones live in the \"...\" menu and show up automatically once they hold a value.",
+    "field": "Field",
+    "manual": "Manual",
+    "quick": "Digital employee",
+    "unsupported": "Not supported when a digital employee creates the issue"
+  },
+  "window": {
+    "mainOnly": "This window only shows the issue. Open other pages in the main window."
+  },
+  "agentActivity": {
+    "workingOne": "{{name}} is working",
+    "queuedOne": "{{name}} is queued",
+    "workingMany": "{{count}} employees working",
+    "queuedMany": "{{count}} employees queued",
+    "running": "Working",
+    "queued": "Queued",
+    "open": "Open execution log"
   }
 }

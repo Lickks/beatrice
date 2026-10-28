@@ -9,6 +9,7 @@ const auth = vi.hoisted(() => ({ user: { id: 'awb:alice' } as { id: string } | n
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
+  initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 vi.mock('react-router-dom', async (orig) => ({ ...(await orig<typeof import('react-router-dom')>()), useNavigate: () => nav }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
@@ -19,7 +20,7 @@ vi.mock('@/hooks/useTheme', () => ({ useTheme: () => theme }));
 import { Settings } from 'lucide-react';
 
 import { rememberIssue } from '../search/recentIssues';
-import { matchesRow, partitionResults, TeamSearch } from '../search/TeamSearch';
+import { matchesRow, partitionResults, splitHighlight, TeamSearch } from '../search/TeamSearch';
 import { useTeamMe } from '../useTeamMe';
 
 const RESULT = {
@@ -46,7 +47,7 @@ afterEach(cleanup);
 const open = async () => {
   render(<MemoryRouter><TeamSearch spaceId="s1" pages={PAGES} /></MemoryRouter>);
   act(() => {
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
   });
   return screen.findByRole('combobox');
 };
@@ -72,7 +73,7 @@ describe('TeamSearch', () => {
     const input = await open();
     fireEvent.change(input, { target: { value: 'login' } });
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/search?q=login'));
-    await screen.findByText('Login revamp');
+    await screen.findByRole('option', { name: /Login revamp/ });
     expect(options()).toEqual(['Login revamp', 'ACM-2login newthe login page', 'ACM-1login old', 'Login v0', 'ACM-3login dup']);
     expect(screen.getByText('search.groups.cancelled')).toBeTruthy();
     expect(screen.getAllByRole('option')[0].getAttribute('aria-selected')).toBe('true');
@@ -82,14 +83,37 @@ describe('TeamSearch', () => {
     await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull());
   });
 
+  it('splits the hit words for highlighting, whole query first then each word', () => {
+    expect(splitHighlight('abc', ' ')).toEqual([{ text: 'abc', hit: false }]);
+    expect(splitHighlight('Fix Login page', 'login')).toEqual([
+      { text: 'Fix ', hit: false }, { text: 'Login', hit: true }, { text: ' page', hit: false },
+    ]);
+    expect(splitHighlight('fix the page', 'page fix').filter((p) => p.hit).map((p) => p.text)).toEqual(['fix', 'page']);
+    expect(splitHighlight('a.b (c)', 'a.b').filter((p) => p.hit).map((p) => p.text)).toEqual(['a.b']);
+  });
+
+  it('marks hit words, shows snippet icons and the assignee face on issue rows', async () => {
+    api.get.mockResolvedValue({
+      issues: [{ id: 'i2', identifier: 'ACM-2', title: 'login new', status_category: 'started', assignee_type: 'employee', assignee_id: 'e1',
+        matched_description_snippet: 'the login page', matched_comment_snippet: 'a login comment' }],
+      projects: [],
+    });
+    const input = await open();
+    fireEvent.change(input, { target: { value: 'login' } });
+    const row = await screen.findByRole('option', { name: /ACM-2/ });
+    expect([...row.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['login', 'login', 'login']);
+    expect(row.querySelectorAll('svg.lucide-file-text, svg.lucide-message-square')).toHaveLength(2);
+    expect(row.querySelector('svg.lucide-bot')).toBeTruthy();
+  });
+
   it('jumps to a page and runs commands without asking the server', async () => {
     const input = await open();
     fireEvent.change(input, { target: { value: 'sett' } });
-    fireEvent.click(await screen.findByText('nav.settings'));
+    fireEvent.click(await screen.findByRole('option', { name: /nav.settings/ }));
     expect(nav).toHaveBeenCalledWith('/team/s1/settings');
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
     fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'dark' } });
-    fireEvent.click(await screen.findByText('search.commands.dark'));
+    fireEvent.click(await screen.findByRole('option', { name: /search.commands.dark/ }));
     expect(theme.setTheme).toHaveBeenCalledWith('dark');
   });
 

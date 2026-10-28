@@ -1,19 +1,21 @@
 /**
  * 数字员工详情页各页签：概览（开场建议）、指令、MCP 配置、环境变量、SSH 主机、设置（「运行」在 EmployeeRuns，Skills 在 skills/EmployeeSkillsTab）。
  * 都放在 Solo 设置页那种卡片里，卡片头放标题、说明和「添加」，「保存」在卡片底部右侧；没改动时按不了，存好后按钮旁写 2 秒「已保存」。
- * 设置页签整页一个吸底保存条；MCP 配置在「Skills 与 MCP」页签（McpCard）。
+ * 设置页签整页一个吸底保存条；「Skills 与 MCP」页签里按条管 MCP 的在 mcp/EmployeeMcpTab，McpCard 是它下面整段 JSON 的高级入口。
  * 报错只显示中文，服务端原文放 title。
  * 指令、MCP、设置有没保存的修改时通过 `onDirtyChange` 告诉详情页，离开前由详情页问「放弃修改 / 继续编辑」。
  */
 import { Check, Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router-dom';
 
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { AwbRemoteHostsSection } from '@/components/settings/AwbRemoteHostsSection';
 import { SETTINGS_CARD_CLASS, SETTINGS_ROW_HINT_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
 import { CardHead } from '../skills/EmployeeSkillsTab';
@@ -40,7 +42,7 @@ import {
 } from './types';
 import { sameName, useNameTaken } from './useEmployees';
 
-export type DetailTab = 'overview' | 'runs' | 'instructions' | 'skills' | 'env' | 'ssh' | 'settings' | 'history';
+export type DetailTab = 'overview' | 'work' | 'runs' | 'instructions' | 'skills' | 'env' | 'ssh' | 'settings' | 'history';
 
 /** 页签正文：各页签同一个最大宽度（详情页外层再套一次，「运行」「Skills」也一样宽） */
 export const TAB_BODY = 'flex w-full max-w-5xl flex-col gap-5';
@@ -323,7 +325,7 @@ export function SshTab({ employee }: { employee: TeamEmployee }) {
 
 const mcpText = (e: TeamEmployee) => (e.mcp_config ? JSON.stringify(e.mcp_config, null, 2) : '{}');
 
-/** MCP 配置（放在「Skills 与 MCP」页签 Skills 下面）：一张卡片、底部一个「保存」。看不到的人只显示「已配置」。 */
+/** 整段 JSON 的 MCP 配置（「Skills 与 MCP」页签最下面，按条增删改的列表之外的高级入口）：一张卡片、底部一个「保存」。看不到的人只显示「已配置」。 */
 export function McpCard({
   employee,
   onSaved,
@@ -391,7 +393,7 @@ export function McpCard({
 /** 「谁能用」算一项（指定成员以外的档不看名单） */
 const accessKey = (d: EmployeeDraft) => JSON.stringify([d.access, d.access === 'members' ? [...d.access_members].sort() : []]);
 /** 设置页签里除「谁能用」以外各算一项的字段 */
-const SETTING_FIELDS = ['name', 'avatar', 'description', 'starters', 'engine', 'model', 'effort', 'max_concurrent', 'memory_enabled'] as const;
+const SETTING_FIELDS = ['name', 'avatar', 'description', 'starters', 'engine', 'model', 'effort', 'max_concurrent', 'memory_enabled', 'allow_manage_employees'] as const;
 
 /** 改了几项：每个字段算一项，「谁能用」（档 + 名单）合起来算一项 */
 function changedCount(draft: EmployeeDraft, base: EmployeeDraft, withAccess: boolean): number {
@@ -417,11 +419,19 @@ export function SettingsTab({
   const { t } = useTranslation('teamEmployees');
   const editable = Boolean(employee.can_manage) && !employee.archived_at;
   const accessEditable = editable && Boolean(employee.is_owner);
+  const manageEditable = editable && Boolean(employee.is_space_admin);
   const [draft, setDraft] = useState<EmployeeDraft>(() => draftOf(employee));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<EmployeeError | null>(null);
   const [serverTaken, setServerTaken] = useState('');
   const nameRef = useRef<HTMLInputElement>(null);
+  // 对话空状态「自定义开场建议」带 `?focus=starters` 过来：滚到开场建议
+  const startersRef = useRef<HTMLDivElement>(null);
+  const [params] = useSearchParams();
+  const focusStarters = params.get('focus') === 'starters';
+  useEffect(() => {
+    if (focusStarters) startersRef.current?.scrollIntoView({ block: 'center' });
+  }, [focusStarters]);
   const nameTaken =
     useNameTaken(employee.space_id, draft.name, employee.id) || (!!serverTaken && sameName(serverTaken, draft.name));
 
@@ -454,6 +464,7 @@ export function SettingsTab({
       delete body.access;
       delete body.access_members;
     }
+    if (!manageEditable) delete body.allow_manage_employees;
     setBusy(true);
     try {
       const next = await employeeApi.update(employee.id, body);
@@ -477,18 +488,31 @@ export function SettingsTab({
     <div className={TAB_BODY}>
       <FormSection title={t('form.sectionIdentity')}>
         <IdentityFields value={draft} disabled={!editable} nameTaken={editable && nameTaken} nameRef={nameRef} onChange={patch} />
-        <Field label={t('form.starters')} hint={t('form.startersHint')} stack>
-          {editable ? (
-            <StartersEditor value={draft.starters} onChange={(starters) => patch({ starters })} />
-          ) : (
-            <p className="text-13 text-[var(--text-secondary)]">
-              {draft.starters.length ? draft.starters.map((s) => s.label).join(' · ') : t('detail.noStarters')}
-            </p>
-          )}
-        </Field>
+        <div ref={startersRef}>
+          <Field label={t('form.starters')} hint={t('form.startersHint')} stack>
+            {editable ? (
+              <StartersEditor value={draft.starters} onChange={(starters) => patch({ starters })} />
+            ) : (
+              <p className="text-13 text-[var(--text-secondary)]">
+                {draft.starters.length ? draft.starters.map((s) => s.label).join(' · ') : t('detail.noStarters')}
+              </p>
+            )}
+          </Field>
+        </div>
       </FormSection>
       <FormSection title={t('form.sectionRuntime')}>
         <RuntimeFields value={draft} disabled={!editable} onChange={patch} />
+        <Field
+          label={t('settings.manageEmployees')}
+          hint={employee.is_space_admin ? t('settings.manageEmployeesHint') : t('settings.manageEmployeesAdminOnly')}
+        >
+          <Switch
+            checked={Boolean(draft.allow_manage_employees)}
+            disabled={!manageEditable}
+            onCheckedChange={(allow_manage_employees: boolean) => patch({ allow_manage_employees })}
+            aria-label={t('settings.manageEmployees')}
+          />
+        </Field>
       </FormSection>
       <FormSection title={t('form.access')} hint={employee.is_owner ? t('access.sectionHint') : t('access.ownerOnly')}>
         <AccessPicker

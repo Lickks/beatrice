@@ -65,7 +65,11 @@
     "unstaged": "No stage"
   },
   "property": {
-    "empty": "Empty"
+    "empty": "Empty",
+    "addPlaceholder": "入力して Enter で追加",
+    "urlScheme": "URL は http:// または https:// で始めてください。",
+    "openLink": "リンクを開く",
+    "removeItem": "{{value}} を削除"
   },
   "action": {
     "clear": "Clear",
@@ -158,7 +162,9 @@
     "pending": "You have an unsubmitted draft ({{time}})",
     "restoreDraft": "Restore",
     "discard": "Discard",
-    "draftSaved": "Saved as a draft for next time"
+    "draftSaved": "Saved as a draft for next time",
+    "moreFields": "その他のフィールド",
+    "titleRequired": "作成する前にタイトルを入力してください"
   },
   "quick": {
     "title": "デジタル社員で作成",
@@ -179,10 +185,19 @@
   },
   "attachment": {
     "add": "Attach files",
-    "uploading": "Uploading…"
+    "uploading": "Uploading…",
+    "delete": "添付ファイル {{name}} を削除",
+    "deleteTitle": "この添付ファイルを削除しますか？",
+    "deleteDescription": "「{{name}}」をここから削除します。元に戻せません。",
+    "openExternal": "システムのアプリで開く",
+    "previewLoading": "プレビューを読み込み中…",
+    "previewUnsupported": "この種類のファイルはアプリ内でプレビューできません",
+    "previewTooLarge": "ファイルが大きすぎるため、アプリ内でプレビューできません",
+    "previewFailed": "プレビューを読み込めませんでした"
   },
   "detail": {
     "properties": "Properties",
+    "addField": "プロパティを追加",
     "subIssues": "Sub-issues",
     "progress": "{{closed}}/{{total}} done",
     "addSubIssue": "Add sub-issue",
@@ -193,15 +208,20 @@
     "delete": "Delete issue",
     "deleteTitle": "Delete this issue?",
     "deleteDescription": "This cannot be undone. To just stop it, set the status to Cancelled.",
-    "working": "{{names}} is working",
-    "queued": "{{names}} is queued",
     "editDescription": "Edit description",
     "activity": "Activity",
     "addSubIssueInline": "Add sub-issue",
     "deleted": "Deleted {{id}}",
     "askEmployee": "社員に聞く",
     "askEmployeeHint": "このタスクについてデジタル社員に個別に聞く",
-    "more": "その他の操作"
+    "more": "その他の操作",
+    "doneEditing": "完了",
+    "reactIssue": "Issue にリアクション",
+    "subIssueDisplay": "サブ Issue の行に表示するプロパティ",
+    "openInWindow": "新しいウィンドウで開く",
+    "markDone": "完了にする",
+    "archiveNotification": "アーカイブ",
+    "selectAllSubIssues": "サブ Issue をすべて選択"
   },
   "activity": {
     "system": "System",
@@ -263,7 +283,7 @@
     "blockedOnIssue": "{{who}} marked this blocked, waiting on {{identifier}}"
   },
   "comment": {
-    "placeholder": "Leave a comment… (@ to mention, Ctrl+Enter to send)",
+    "placeholder": "Leave a comment… (@ to mention, {{shortcut}} to send)",
     "replyPlaceholder": "Reply…",
     "send": "Send",
     "noteHint": "/note: will not trigger any digital employee",
@@ -289,7 +309,9 @@
     "retryRun": "Retry run",
     "repeated": "The same error {{count}} times",
     "showLog": "View log",
-    "hideLog": "Hide log"
+    "hideLog": "Hide log",
+    "copy": "コピー",
+    "copied": "コメントをコピーしました"
   },
   "mention": {
     "label": "Mention",
@@ -297,8 +319,16 @@
     "kind": {
       "member": "Member",
       "employee": "Employee",
-      "squad": "Squad"
-    }
+      "squad": "Squad",
+      "project": "Project"
+    },
+    "group": {
+      "users": "ユーザー",
+      "issues": "Issue",
+      "cancelled": "キャンセル済み"
+    },
+    "searching": "検索中...",
+    "noResults": "結果なし"
   },
   "preview": {
     "label": "Trigger preview",
@@ -340,7 +370,12 @@
       "delivering": "Steer: delivering…",
       "delivered": "Steer: delivered",
       "failed": "Steer: not delivered"
-    }
+    },
+    "restartOption": "Stop {{name}}’s current turn and start over with this",
+    "afterRunHint": "{{name}} handles this after the current turn",
+    "attachmentNotice": "Steering takes text only; a comment with attachments is handled after this turn.",
+    "restartSend": "Stop and send",
+    "restartFailed": "Couldn’t stop the current run; the comment wasn’t sent."
   },
   "quickAction": {
     "label": "Quick actions"
@@ -357,9 +392,60 @@
   "deliverables": {
     "title": "Deliverables",
     "version": "v{{n}}",
-    "openFailed": "Couldn't open the file",
     "copyBranch": "Click to copy the branch name",
     "branchCopied": "Branch name copied"
+  },
+  "sourceContext": {
+    "createAction": "このコメントからサブ Issue を作成",
+    "previewLoading": "ソースコンテキストのプレビューを読み込み中…",
+    "previewFailed": "ソースのプレビューを表示できません。再読み込みしてから作成してください。",
+    "previewAnchorDeleted": "ソースのコメントが削除されたため、このコメントからサブ Issue を作成できません。",
+    "previewIssueDeleted": "ソースの Issue が削除されたため、そのコメントからサブ Issue を作成できません。",
+    "refresh": "再読み込み",
+    "previewSummary_other": "{{identifier}} のコンテキスト · 説明 + コメント {{count}} 件",
+    "threadHistory": "取得時のディスカッション",
+    "sourceComment": "ソースのコメント",
+    "commentChange": {
+      "added": "取得後に追加",
+      "changed": "取得後に編集",
+      "deleted": "取得後に削除"
+    },
+    "subIssueOf": "親 Issue",
+    "createdFrom": "作成元",
+    "contextSnapshot": "コンテキストのスナップショット",
+    "summaryChanged": "ソースが更新されました",
+    "summaryUnavailable": "ソースを利用できません",
+    "viewerTitle": "コンテキストのスナップショット",
+    "viewerExpand": "拡大",
+    "viewerRestore": "元のサイズに戻す",
+    "agentReceived": "作成時にデジタル社員へ渡した内容",
+    "sourceChanged": "取得後にソースが変更されました。",
+    "sourceCheckFailed": "現在のソースを確認できません。",
+    "capturedStillAvailable": "取得したコンテキストは引き続き閲覧できます。",
+    "issueDeleted": "ソースの Issue は削除されました",
+    "issueDeletedAfterCapture": "取得後にソースの Issue が削除されました。",
+    "changed": "変更点：",
+    "changeSubject": {
+      "issue_title": "Issue のタイトル",
+      "issue_description": "Issue の説明",
+      "issue_description_attachments": "Issue の添付ファイル",
+      "comment_thread": "ディスカッション"
+    },
+    "filesAdded": "追加された添付ファイル：{{names}}",
+    "filesRemoved": "削除された添付ファイル：{{names}}",
+    "openCurrent": "ソースのコメントへ移動",
+    "identifierNow": "取得時の番号 · 現在は {{identifier}}",
+    "authorAtCapture": "取得時は {{name}}",
+    "authorRenamed": "取得時は {{captured}} · 現在は {{current}}",
+    "authorArchived": "アーカイブ済み",
+    "authorDeletedAgent": "デジタル社員は削除済み",
+    "authorLeft": "チームスペースから離脱",
+    "errorSourceChanged": "ソースが変更されました。更新されたプレビューを確認してから、もう一度送信してください。",
+    "errorTooLarge": "取得するソースコンテキストが上限を超えています。",
+    "errorCommentLimit": "ソースのディスカッションには少なくとも {{n}} 件のコメントがあります（上限 256 件）。",
+    "errorTextLimit": "ソースのテキストは {{size}} バイトです（上限 1 MiB）。",
+    "errorAttachmentCountLimit": "ソースには添付ファイルが {{n}} 件あります（上限 100 件）。",
+    "errorAttachmentSizeLimit": "ソースの添付ファイルは合計 {{size}} バイトです（上限 500 MiB）。"
   },
   "annotation": {
     "add": "Add to reply",
@@ -392,5 +478,94 @@
     "skip": "Skip",
     "clear": "Clear",
     "confirm": "Save and notify"
+  },
+  "menu": {
+    "rename": "タスク名を変更",
+    "relations": "関係",
+    "createSubIssue": "サブタスクを作成",
+    "setParent": "親タスクを設定…",
+    "setParentHint": "親タスクを選択：このタスクがその下に移ります",
+    "removeParent": "親タスクを外す",
+    "addSubIssue": "サブタスクを追加…",
+    "addSubIssueHint": "このタスクの下に移すタスクを選択",
+    "markDuplicate": "重複としてマーク…",
+    "today": "今日",
+    "tomorrow": "明日",
+    "nextWeek": "来週",
+    "clearDate": "日付をクリア"
+  },
+  "revision": {
+    "compareTitle": "タイトルが同時に変更されました。両方の内容を比較してください。",
+    "compareDescription": "説明が同時に変更されました。両方の内容を比較してください。",
+    "serverVersion": "サーバー上の最新版",
+    "localVersion": "ローカル版",
+    "keepLocal": "自分の版を使用",
+    "useServer": "最新版を使用"
+  },
+  "htmlBlock": {
+    "view": "表示",
+    "preview": "プレビュー",
+    "source": "ソース",
+    "fullscreen": "全画面表示",
+    "copy": "ソースをコピー",
+    "copied": "コピーしました",
+    "failed": "プレビューを読み込めませんでした"
+  },
+  "threadNav": {
+    "label": "スレッドナビゲーション",
+    "replyLabel": "{{author}} の返信：{{title}}",
+    "resolvedLabel": "解決済み：{{title}}"
+  },
+  "hoverCard": {
+    "notFound": "Not found, or you don’t have access",
+    "unassigned": "Unassigned",
+    "lead": "Lead",
+    "issues": "Issues",
+    "issueProgress": "{{done}} / {{total}} done",
+    "link": "Link",
+    "copyLink": "Copy link",
+    "linkCopied": "Link copied",
+    "openLink": "Open in browser"
+  },
+  "prefs": {
+    "title": "Comments",
+    "sticky": "Pin the comment bar to the bottom",
+    "runningReply": {
+      "title": "When replying to a running digital employee",
+      "steer": "Weave into the current turn",
+      "after_run": "Start after this turn",
+      "hint": "Only sets the default; you can still change it for each comment before sending."
+    }
+  },
+  "peek": {
+    "panel": "Issue のプレビュー",
+    "previous": "前の Issue",
+    "next": "次の Issue",
+    "openFullPage": "全画面で開く",
+    "close": "プレビューを閉じる",
+    "openMode": "カードや行をクリックしたときに開く",
+    "openModeHint": "Shift を押しながらクリックするともう一方で開きます。Issue の上でスペースキーを押してもプレビューできます。",
+    "page": "詳細ページ",
+    "peek": "サイドプレビュー"
+  },
+  "createFields": {
+    "title": "Issue 作成時に表示するフィールド",
+    "hint": "チェックしたフィールドは新規 Issue のツールバーに常に表示されます。チェックしていないものは「…」メニューにあり、値が入ると自動で表示されます。",
+    "field": "フィールド",
+    "manual": "手動作成",
+    "quick": "デジタル社員で作成",
+    "unsupported": "デジタル社員での作成ではこのフィールドは使えません"
+  },
+  "window": {
+    "mainOnly": "このウィンドウには Issue の詳細だけが表示されます。ほかのページはメインウィンドウで開いてください。"
+  },
+  "agentActivity": {
+    "workingOne": "{{name}} が作業中",
+    "queuedOne": "{{name}} が待機中",
+    "workingMany": "{{count}} 人のデジタル社員が作業中",
+    "queuedMany": "{{count}} 人のデジタル社員が待機中",
+    "running": "作業中",
+    "queued": "待機中",
+    "open": "実行ログを開く"
   }
 }

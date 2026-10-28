@@ -1,14 +1,15 @@
 /**
  * 数字员工详情（照 Multica agent-detail-page）：标题区左边头像、名字 + 带底色的工作状态（运行中 n / 并发上限）、描述、
  * 元信息一行（引擎 · 模型 · 谁能用 · 所有者 · 更新时间），右边「对话」+ 实心「分配任务」+「⋯」（编辑 / 复制 / 转交所有者 / 归档）；
- * 页签（概览、运行、指令、Skills 与 MCP、环境变量、SSH 主机、设置、改动记录）同一个最大宽度；右侧属性栏只放标题区没有的字段、可以收起，
+ * 页签（概览、工作、运行、指令、Skills 与 MCP、环境变量、SSH 主机、设置、改动记录）同一个最大宽度；「工作」照 Multica ActorIssuesPanel：
+ * 「已分配 / 已创建」两档，下面是任务页同一个列表（只有列表视图，按负责人 / 创建者定死这名员工）；右侧属性栏只放标题区没有的字段、可以收起，
  * 下面照 Multica Agent 卡列出挂了几个 Skill、叫什么，点了去「Skills 与 MCP」页签。
  * 已归档时标题区下面一条横幅说明归档意味着什么，右侧「恢复」。
  * 指令、MCP、设置有没保存的修改时，切页签或离开页面先问：主按钮（Ctrl+Enter）是「继续编辑」，「放弃修改」是次要按钮。按 can_manage 控制可编辑。
  */
 import * as Dialog from '@radix-ui/react-dialog';
-import { Archive, Bot, Clock3, MessageSquare, Plus, UserRound } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Archive, Bot, Clock3, ListTodo, MessageSquare, Plus, UserRound } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
@@ -16,10 +17,12 @@ import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { SETTINGS_CARD_CLASS } from '@/components/settings/settingsRowClasses';
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
@@ -30,9 +33,12 @@ import { EnvTab, InstructionsTab, McpCard, SettingsTab, SshTab, StartersCard, TA
 import { ENGINE_LABEL, employeeApi, workloadOf, type EmployeeRun, type SpaceMember, type TeamEmployee } from '../employees/types';
 import { isEmployeeEvent, useSpaceMembers } from '../employees/useEmployees';
 import { isSkillOrEmployeeEvent } from '../skills/skills';
+import { EmptyState } from '../inbox/EmptyState';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
 import { IssueCatalogProvider } from '../issues/catalog';
+import { IssuesView } from '../issues/IssuesView';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
+import { EmployeeMcpTab } from '../mcp/EmployeeMcpTab';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { EmployeeSkillsTab } from '../skills/EmployeeSkillsTab';
 import { EmployeeUsageCard } from '../usage/EmployeeUsageCard';
@@ -88,6 +94,8 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const [runs, setRuns] = useState<EmployeeRun[]>([]);
   const [runsLoaded, setRunsLoaded] = useState(false);
   const [missing, setMissing] = useState(false);
+  /** 非 404 的失败原因；已经有数据时（事件触发的重取失败）不换页，只在首次取不到时整页提示 */
+  const [loadError, setLoadError] = useState<string | null>(null);
   // `?tab=settings`：失败卡片「换模型分组」直接打开设置页签
   const [params] = useSearchParams();
   const landingTab: DetailTab = params.get('tab') === 'settings' ? 'settings' : 'overview';
@@ -104,10 +112,12 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
       .then((e) => {
         setEmployee(e);
         setMissing(false);
+        setLoadError(null);
       })
       .catch((e) => {
-        if (decodeTeamError(e).status === 404) setMissing(true);
-        else toast.error(decodeTeamError(e).message);
+        const err = decodeTeamError(e);
+        if (err.status === 404) setMissing(true);
+        else setLoadError(err.message);
       });
     employeeApi
       .runs(spaceId, employeeId)
@@ -133,9 +143,31 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   };
 
   if (missing || !employee) {
+    const backToList = (
+      <Button size="sm" compact tone="quiet" onClick={back}>
+        {t('detail.backToList')}
+      </Button>
+    );
     return (
       <TeamPage title={t('title')}>
-        {missing && <p className="p-6 text-sm text-[var(--text-secondary)]">{t('detail.notFound')}</p>}
+        {missing ? (
+          <LoadFailed title={t('detail.notFoundTitle')} message={t('detail.notFound')}>
+            {backToList}
+          </LoadFailed>
+        ) : loadError !== null ? (
+          <LoadFailed
+            title={t('detail.loadFailedTitle')}
+            message={loadError || t('detail.loadFailedDefault')}
+            onRetry={() => {
+              setLoadError(null);
+              load();
+            }}
+          >
+            {backToList}
+          </LoadFailed>
+        ) : (
+          <SkeletonDetail aside />
+        )}
       </TeamPage>
     );
   }
@@ -143,7 +175,7 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const manage = Boolean(employee.can_manage);
   const archived = Boolean(employee.archived_at);
   const invocable = Boolean(employee.can_invoke) && !archived;
-  const tabs: DetailTab[] = ['overview', 'runs', 'instructions', 'skills', ...(manage ? (['env', 'ssh'] as DetailTab[]) : []), 'settings', 'history'];
+  const tabs: DetailTab[] = ['overview', 'work', 'runs', 'instructions', 'skills', ...(manage ? (['env', 'ssh'] as DetailTab[]) : []), 'settings', 'history'];
   const updated = new Date(employee.updated_at);
 
   return (
@@ -207,26 +239,34 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {/* 没权限也留着「对话」，点了说明原因（照 Multica：不默默缺一个入口）；「分配任务」只在有权限时出现 */}
+          {!archived && (
+            <Button
+              variant="secondary"
+              size="md"
+              compact
+              aria-disabled={!invocable || undefined}
+              className={cn(!invocable && 'opacity-60')}
+              onClick={() =>
+                invocable
+                  ? navigate(teamPath(spaceId, `chat?employee=${encodeURIComponent(employee.id)}`))
+                  : toast.error(t('detail.noInvokeToast'))
+              }
+            >
+              <MessageSquare size={14} />
+              {t('actions.chat')}
+            </Button>
+          )}
           {invocable && (
-            <>
-              <Button
-                variant="secondary"
-                size="md"
-                compact
-                onClick={() => navigate(teamPath(spaceId, `chat?employee=${encodeURIComponent(employee.id)}`))}
-              >
-                <MessageSquare size={14} />
-                {t('actions.chat')}
-              </Button>
-              <Button variant="cta" size="md" compact onClick={() => setAssigning(true)}>
-                <Plus size={14} />
-                {t('actions.assign')}
-              </Button>
-            </>
+            <Button variant="cta" size="md" compact onClick={() => setAssigning(true)}>
+              <Plus size={14} />
+              {t('actions.assign')}
+            </Button>
           )}
           <EmployeeMenu
             employee={employee}
             actions={actions}
+            workload={workloadOf(runs, employee.id)}
             onEdit={() => switchTab('settings')}
             onTransfer={() => setTransferring(true)}
           />
@@ -269,12 +309,15 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
               <EmployeeUsageCard employeeId={employee.id} />
             </>
           )}
+          {tab === 'work' && <WorkTab spaceId={spaceId} employeeId={employee.id} />}
           {tab === 'runs' && <RunsTab runs={runs} loaded={runsLoaded} spaceId={spaceId} onOpen={setTranscript} />}
           {tab === 'instructions' && <InstructionsTab employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />}
           {tab === 'skills' && (
             <>
               <EmployeeSkillsTab spaceId={spaceId} employeeId={employee.id} canManage={manage} />
-              <McpCard employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />
+              <EmployeeMcpTab employee={employee} onSaved={setEmployee} />
+              {/* 看不到配置的人在上面的卡片里已经看到「已配置」，整段 JSON 的高级入口不再重复一遍 */}
+              {employee.mcp_config !== null && <McpCard employee={employee} onSaved={setEmployee} onDirtyChange={setDirty} />}
             </>
           )}
           {tab === 'env' && manage && <EnvTab employee={employee} />}
@@ -305,6 +348,42 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   );
 }
 
+type WorkScope = 'assigned' | 'created';
+
+/** 「工作」：分配给它的 / 它建的任务（照 Multica ActorIssuesPanel），列表、筛选、多选批量都和任务页同一套 */
+function WorkTab({ spaceId, employeeId }: { spaceId: string; employeeId: string }) {
+  const { t } = useTranslation('teamEmployees');
+  const [scope, setScope] = useState<WorkScope>('assigned');
+  const fixed = useMemo(
+    () => (scope === 'assigned' ? { assignee: [`employee:${employeeId}`] } : { creator: [`employee:${employeeId}`] }),
+    [scope, employeeId],
+  );
+  return (
+    <div className="flex flex-col gap-3">
+      <SegmentedControl<WorkScope>
+        role="tablist"
+        aria-label={t('tabs.work')}
+        value={scope}
+        options={(['assigned', 'created'] as WorkScope[]).map((s) => ({ value: s, label: t(`work.${s}`), title: t(`work.${s}Hint`) }))}
+        onValueChange={setScope}
+        height={30}
+        optionHeight={26}
+        className="self-start"
+      />
+      <div className={cn(SETTINGS_CARD_CLASS, 'h-[620px] overflow-hidden')}>
+        <IssuesView
+          key={`${employeeId}.${scope}`}
+          spaceId={spaceId}
+          fixed={fixed}
+          listOnly
+          storageKey={`team.issues.view.${spaceId}.employee`}
+          empty={<EmptyState icon={ListTodo} title={t(`work.empty.${scope}`)} />}
+        />
+      </div>
+    </div>
+  );
+}
+
 function Prop({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-start gap-3 py-1.5 text-13">
@@ -329,6 +408,7 @@ function Properties({ employee, onOpenSkills }: { employee: TeamEmployee; onOpen
         </Prop>
         <Prop label={t('form.concurrency')}>{employee.max_concurrent}</Prop>
         <Prop label={t('form.memory')}>{employee.memory_enabled ? t('common.on') : t('common.off')}</Prop>
+        <Prop label={t('settings.manageEmployees')}>{employee.allow_manage_employees ? t('common.on') : t('common.off')}</Prop>
         <Prop label={t('detail.account')}>
           <span className="break-all font-mono text-12">{employee.username}</span>
         </Prop>

@@ -4,7 +4,14 @@
   "search": "Search digital employees",
   "archived": "Archived",
   "empty": "Create one to assign it tasks, @mention it, or chat with it.",
-  "noMatches": "No digital employees match the current filters.",
+  "noMatches": {
+    "title": "일치하는 항목 없음",
+    "archivedQuery": "\"{{query}}\"에 일치하는 보관된 디지털 직원이 없습니다.",
+    "archivedNone": "보관된 디지털 직원이 아직 없습니다.",
+    "query": "\"{{query}}\"에 일치하는 디지털 직원이 없습니다.",
+    "queryFiltered": "이 필터에서 \"{{query}}\"에 일치하는 디지털 직원이 없습니다.",
+    "filtered": "이 필터에 일치하는 디지털 직원이 없습니다."
+  },
   "scope": {
     "label": "Scope",
     "mine": "Mine",
@@ -15,20 +22,35 @@
     "engine": "Engine",
     "anyEngine": "Any engine",
     "access": "Access",
-    "anyAccess": "Any access"
+    "anyAccess": "Any access",
+    "owner": "Owner",
+    "model": "Model"
   },
   "columns": {
     "employee": "Digital employee",
     "workload": "Workload",
     "owner": "Owner",
     "engine": "Engine / model",
-    "access": "Access"
+    "access": "Access",
+    "lastActive": "Last active",
+    "runs": "Runs",
+    "activity": "Activity (7d)",
+    "created": "Created"
   },
   "workload": {
     "working": "Working {{n}}",
     "queued": "Queued {{n}}",
     "idle": "Idle",
     "runningOf": "Running {{n}} / {{max}}"
+  },
+  "profileCard": {
+    "label": "디지털 직원 카드",
+    "detailLink": "상세 →",
+    "engineModel": "엔진 · 모델",
+    "skills": "Skills",
+    "owner": "소유자",
+    "unavailable": "디지털 직원을 표시할 수 없습니다",
+    "archived": "보관됨"
   },
   "access": {
     "private": "Only me",
@@ -48,20 +70,39 @@
     "transfer": "Transfer ownership",
     "archive": "Archive",
     "restore": "Restore",
-    "copied": "Duplicated",
     "archived": "Archived",
     "restored": "Restored",
+    "stopAll": "모든 실행 중지",
+    "stopAllConfirmTitle": "{{name}}의 모든 실행을 중지할까요?",
+    "stopAllConfirmBody": "{{summary}} 실행을 중지합니다. ",
+    "stopAllRunning": "실행 중 {{count}}개",
+    "stopAllQueued": "대기 중 {{count}}개",
+    "stopAllJoiner": ", ",
+    "stopAllRunningNote": "진행 중인 실행이 완전히 멈추기까지 몇 초 걸릴 수 있습니다. ",
+    "stopAllIrreversible": "중지한 실행은 이어서 할 수 없습니다.",
+    "stopAllKeep": "계속 실행",
+    "stoppedAll": "실행 {{count}}개를 중지했습니다",
+    "nothingToStop": "중지할 실행이 없습니다",
     "archiveConfirmTitle": "Archive {{name}}?",
     "archiveConfirmBody": "It can no longer be assigned or @mentioned, and its queued and running runs are cancelled. History is kept and you can restore it later.",
     "chat": "Chat",
-    "assign": "Assign work"
+    "assign": "Assign work",
+    "delete": "삭제",
+    "deleted": "삭제됨",
+    "deleteConfirmTitle": "{{name}}을(를) 삭제할까요?",
+    "deleteConfirmBody": "되돌릴 수 없습니다. 서버에 있는 세션 기록, 메모리, 작업 공간, 프로젝트 코드가 모두 지워지고, 완료되지 않은 이슈는 담당자가 비워지며, 담당 자동화는 일시 중지됩니다. 댓글과 실행 기록의 이력은 유지됩니다.",
+    "deleteFrees": "약 {{size}}의 디스크 공간이 확보됩니다.",
+    "deleteErrors": {
+      "team_employee_leads_squad": "아직 스쿼드의 리더입니다. 먼저 스쿼드 리더를 바꾸거나 스쿼드를 삭제하세요.",
+      "team_employee_node_cleanup_failed": "실행 노드에 연결할 수 없습니다. 디지털 직원은 보관되었지만 디스크는 아직 정리되지 않았습니다. 나중에 다시 삭제하세요."
+    }
   },
   "create": {
     "title": "New digital employee",
     "blank": "Start blank",
     "blankHint": "You already know what it should do and want to fill in every field yourself.",
     "ai": "Draft with AI",
-    "aiHint": "Describe it in a sentence; AI drafts the name, description, instructions and starters for you to review.",
+    "aiHint": "Describe it in a sentence; AI drafts the name, description, instructions, starters and skills. Keep chatting to refine it — unfinished drafts are kept.",
     "aiDescribe": "What should this digital employee do?",
     "aiPlaceholder": "e.g. Review front-end merge requests for React and accessibility issues, comment only, never push code.",
     "generate": "Generate draft",
@@ -72,7 +113,33 @@
     "recommended": "Recommended",
     "continue": "Continue",
     "needName": "Enter a name to create it",
-    "nameTaken": "이름이 중복됩니다. 바꿔야 만들 수 있습니다"
+    "nameTaken": "이름이 중복됩니다. 바꿔야 만들 수 있습니다",
+    "chat": {
+      "title": "Keep refining with AI",
+      "input": "Message to AI",
+      "placeholder": "e.g. Review only, never change code; add one more starter; pick a more formal name",
+      "send": "Send",
+      "thinking": "초안을 업데이트하는 중…",
+      "discard": "Discard draft",
+      "discardTitle": "Discard this draft?",
+      "discardBody": "The conversation and everything filled in so far will be deleted."
+    },
+    "drafts": {
+      "banner_one": "You have 1 unfinished AI draft — click to pick it up",
+      "banner_other": "You have {{count}} unfinished AI drafts — click to pick one",
+      "untitled": "Untitled draft"
+    },
+    "duplicateTitle": "{{name}} 복제",
+    "duplicateSuffix": " (복사본)",
+    "duplicateNotice": "지침, 스킬, 접근 설정이 복사됩니다. 환경 변수와 MCP 구성은 복사되지 않습니다.",
+    "elapsed": "{{seconds}}초 경과",
+    "stop": "중지",
+    "examples": {
+      "title": "예시로 시작하기",
+      "review": "프런트엔드 풀 리퀘스트 검토",
+      "research": "경쟁사를 조사하고 결론 정리",
+      "assistant": "팀의 프로젝트 기획과 작성 지원"
+    }
   },
   "form": {
     "name": "Name",
@@ -112,7 +179,9 @@
     "skills": "Skills",
     "skillsHint": "Pick team space skills for it. You can change them later on the Skills & MCP tab.",
     "skillsEmpty": "No skills in this team space yet. You can add them on the Skills & MCP tab later.",
-    "nameTaken": "이 팀 스페이스에 이미 「{{name}}」(이)라는 디지털 직원이 있습니다. 다른 이름을 쓰세요."
+    "nameTaken": "이 팀 스페이스에 이미 「{{name}}」(이)라는 디지털 직원이 있습니다. 다른 이름을 쓰세요.",
+    "startersPreview": "New chat preview",
+    "startersPreviewDefaults": "These are the built-in defaults. Add a starter above to replace the whole set."
   },
   "tabs": {
     "overview": "Overview",
@@ -122,7 +191,8 @@
     "ssh": "SSH hosts",
     "settings": "Settings",
     "runs": "Runs",
-    "history": "Change history"
+    "history": "Change history",
+    "work": "Work"
   },
   "detail": {
     "back": "Back to digital employees",
@@ -138,7 +208,12 @@
     "updated": "Updated {{when}}",
     "noSkills": "아직 연결된 Skill이 없습니다.",
     "skillOff": "(꺼짐)",
-    "archivedBanner": "보관됨: 할당하거나 @할 수 없으며, 기록은 유지됩니다."
+    "archivedBanner": "보관됨: 할당하거나 @할 수 없으며, 기록은 유지됩니다.",
+    "notFoundTitle": "디지털 직원을 찾을 수 없습니다",
+    "loadFailedTitle": "디지털 직원을 불러올 수 없습니다",
+    "loadFailedDefault": "디지털 직원을 가져오는 중 오류가 발생했습니다.",
+    "backToList": "디지털 직원 목록으로 돌아가기",
+    "noInvokeToast": "이 디지털 직원과 대화할 권한이 없습니다."
   },
   "runKind": {
     "issue": "Task",
@@ -161,9 +236,12 @@
   },
   "settings": {
     "memoryHint": "Remember what it learns across runs in the same project.",
+    "manageEmployees": "직원 관리 허용",
+    "manageEmployeesHint": "켜면 도구로 디지털 직원을 새로 만들고 복사할 수 있습니다(새 직원은 소유자 소속, 기본 비공개, 이 스위치는 꺼짐). 보관, 복원, 아바타 변경은 이 스위치와 무관합니다.",
+    "manageEmployeesAdminOnly": "팀 스페이스의 owner / admin만 이 스위치를 바꿀 수 있습니다.",
     "concurrencyHint": "Runs beyond this limit wait in the queue (1–50).",
     "mcp": "MCP configuration",
-    "mcpHint": "JSON object of extra MCP servers. May contain tokens; only the owner and team space owners/admins can see it.",
+    "mcpHint": "Advanced: edit this employee’s own MCP servers as one JSON document (the same data as the list above). May contain tokens; only the owner and team space owners/admins can see it.",
     "mcpRedacted": "Configured (visible to the owner and team space owners/admins only).",
     "mcpInvalid": "MCP configuration must be a JSON object.",
     "nameTaken": "이름이 중복됩니다. 바꿔야 저장할 수 있습니다",
@@ -196,6 +274,8 @@
     "showAll": "View all {{count}}",
     "openIssue": "Open issue",
     "openTranscript": "View transcript",
+    "stop": "실행 중지",
+    "stopping": "중지하는 중…",
     "filter": "Filter by status",
     "filters": {
       "all": "All",
@@ -241,7 +321,12 @@
     "team_employee_env_invalid": "변수 이름에는 영문자, 숫자, 밑줄만 쓸 수 있고 값은 텍스트여야 합니다.",
     "team_employee_env_reserved": "이 변수는 시스템이 설정하므로 덮어쓸 수 없습니다.",
     "team_skill_not_found": "고른 skill이 더 이상 팀 스페이스에 없습니다. 새로고침 후 다시 고르세요.",
-    "team_employee_not_found": "이 디지털 직원이 없거나 볼 권한이 없습니다."
+    "team_employee_not_found": "이 디지털 직원이 없거나 볼 권한이 없습니다.",
+    "team_mcp_invalid": "MCP 서버 입력이 잘못되었습니다. 이름에는 영문자, 숫자, 하이픈, 밑줄만 쓸 수 있고 설정은 비울 수 없습니다.",
+    "team_mcp_name_taken": "이 팀 스페이스에 같은 이름의 MCP 서버가 이미 있습니다.",
+    "team_mcp_not_found": "이 MCP 서버가 더 이상 팀 스페이스에 없습니다. 새로고침 후 다시 시도하세요.",
+    "team_mcp_not_assigned": "이 MCP 서버는 이 디지털 직원에게 배정되지 않았습니다. 새로고침 후 다시 시도하세요.",
+    "team_admin_required": "팀 스페이스 owner / admin만 할 수 있습니다."
   },
   "revisions": {
     "hint": "Who changed which setting and when, newest first. Environment variable and MCP values are never shown, only their names.",
@@ -268,8 +353,8 @@
       "model": "Model",
       "effort": "Reasoning effort",
       "memory_enabled": "Memory",
+      "allow_manage_employees": "직원 관리 허용",
       "max_concurrent": "Concurrency limit",
-      "custom_args": "Custom arguments",
       "mcp_config": "MCP",
       "access": "Who can use",
       "access_members": "Selected members",
@@ -289,5 +374,154 @@
     "warningHint": "Over 80% used. Once it runs out, new runs wait until the quota resets.",
     "exhausted": "Used up, resets at {{time}}",
     "exhaustedSoon": "Used up, resets soon"
+  },
+  "work": {
+    "assigned": "Assigned",
+    "assignedHint": "Issues assigned to this digital employee",
+    "created": "Created",
+    "createdHint": "Issues this digital employee created",
+    "empty": {
+      "assigned": "No assigned issues",
+      "created": "No created issues"
+    }
+  },
+  "lastActive": {
+    "today": "Today",
+    "daysAgo_one": "{{count}} day ago",
+    "daysAgo_other": "{{count}} days ago",
+    "none": "No activity in 30 days"
+  },
+  "display": {
+    "label": "Display",
+    "sortBy": "Sort by",
+    "asc": "Ascending",
+    "desc": "Descending",
+    "columns": "Columns"
+  },
+  "sort": {
+    "lastActive": "Last active",
+    "name": "Name",
+    "runs": "Runs",
+    "created": "Created"
+  },
+  "batch": {
+    "label": "Bulk actions",
+    "selected": "{{count}} selected",
+    "clear": "Clear selection",
+    "selectAll": "Select all",
+    "select": "Select {{name}}",
+    "archiveTitle": "Archive {{count}} digital employees?",
+    "partial": "{{ok}} succeeded, {{failed}} failed: {{reason}}"
+  },
+  "mcp": {
+    "add": "Add MCP server",
+    "rename": "Rename",
+    "renameSave": "Save name",
+    "editConfig": "Edit config",
+    "remove": "Delete",
+    "disabled": "Off",
+    "nextRun": "Changes apply from the next run.",
+    "transport": {
+      "stdio": "STDIO",
+      "http": "Streamable HTTP",
+      "sse": "SSE",
+      "unknown": "Unknown"
+    },
+    "own": {
+      "title": "MCP servers",
+      "hint": "This digital employee’s own MCP servers. May contain tokens; only the owner and team space owners/admins can see them.",
+      "empty": "No MCP servers yet.",
+      "added": "MCP server added",
+      "updated": "MCP server updated",
+      "renamed": "Renamed",
+      "deleted": "MCP server deleted",
+      "deleteTitle": "Delete MCP server “{{name}}”?",
+      "deleteDesc": "It is removed from this employee’s config. Team space servers and ones from its workspace aren’t affected."
+    },
+    "space": {
+      "title": "Team space MCP servers",
+      "hint": "MCP servers shared in team space settings. Once assigned, you can turn one off for this employee and keep the assignment.",
+      "add": "Add from team space",
+      "added": "Assigned to this digital employee",
+      "removed": "Removed from this digital employee",
+      "toggle": "Enable {{name}} for this digital employee",
+      "remove": "Remove {{name}} from this digital employee",
+      "overridden": "Overridden",
+      "libraryEmpty": "The team space has no MCP servers to assign yet. Add one in Settings → MCP servers first.",
+      "noneAssigned": "No team space MCP servers are assigned to it yet."
+    },
+    "local": {
+      "title": "From its workspace",
+      "hint": "MCP servers already in its workspace’s user config (Claude Code .claude.json, Codex config.toml). Read-only; a same-named server above wins.",
+      "refresh": "Refresh",
+      "failed": "Couldn’t read the MCP servers in its workspace. Refresh later.",
+      "empty": "No MCP servers in its workspace’s user config.",
+      "overridden": "Overridden",
+      "disabled": "Off in its workspace"
+    },
+    "library": {
+      "title": "Shared MCP servers",
+      "intro": "MCP servers shared by the team space. Adding one gives it to no digital employee; assign it on the employee’s “Skills & MCP” tab.",
+      "writeOnly": "To protect tokens, a saved config is never shown again. To change it, enter a complete new config; renaming doesn’t affect the config or assignments.",
+      "empty": "No shared MCP servers yet",
+      "assignedCount": "Assigned to {{count}} digital employees",
+      "unassigned": "Not assigned to any digital employee",
+      "replace": "Replace config",
+      "added": "Shared MCP server added",
+      "updated": "Config replaced",
+      "renamed": "Renamed",
+      "deleted": "Shared MCP server deleted",
+      "deleteTitle": "Delete shared MCP server?",
+      "deleteDesc": "{{name}} is removed from the team space and from every digital employee it’s assigned to, from their next run."
+    },
+    "dialog": {
+      "addTitle": "Add MCP server",
+      "editTitle": "Edit config of {{name}}",
+      "replaceTitle": "Replace config of {{name}}",
+      "replaceHint": "To protect tokens, the saved config isn’t shown. Enter a complete new config; assignments stay the same.",
+      "name": "Name",
+      "nameHint": "Letters, digits, hyphens and underscores.",
+      "nameRequired": "Enter a name.",
+      "nameInvalid": "Names may only contain letters, digits, hyphens and underscores.",
+      "nameDuplicate": "An MCP server with this name already exists.",
+      "mode": "Editor",
+      "formTab": "Form",
+      "jsonTab": "JSON",
+      "transport": "Transport",
+      "stdioHint": "Start a command-line process in its workspace",
+      "httpHint": "Connect to a remote HTTP service",
+      "command": "Command",
+      "commandRequired": "Enter a command.",
+      "args": "Arguments",
+      "argsHint": "Appended to the command in order.",
+      "addArg": "Add argument",
+      "removeArg": "Remove argument",
+      "env": "Environment variables",
+      "envHint": "Set on the process when it starts.",
+      "envKey": "Name",
+      "value": "Value",
+      "addEnv": "Add variable",
+      "removeEnv": "Remove variable",
+      "url": "URL",
+      "urlRequired": "Enter a URL.",
+      "headers": "HTTP headers",
+      "headersHint": "Sent with every HTTP request.",
+      "headerKey": "Header name",
+      "addHeader": "Add header",
+      "removeHeader": "Remove header",
+      "json": "Config JSON",
+      "jsonHint": "Edit this server’s full config as JSON.",
+      "jsonOnly": "The form can’t express this transport; edit it as JSON.",
+      "json_object": "The config must be a JSON object.",
+      "json_target": "The config needs a command or url.",
+      "json_syntax": "This isn’t valid JSON.",
+      "add": "Add",
+      "save": "Save",
+      "replace": "Replace config"
+    }
+  },
+  "list": {
+    "loadFailedTitle": "디지털 직원 목록을 불러올 수 없습니다",
+    "loadFailedDefault": "디지털 직원 목록을 가져오는 중 오류가 발생했습니다."
   }
 }

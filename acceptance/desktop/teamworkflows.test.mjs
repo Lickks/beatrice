@@ -1,4 +1,5 @@
-// Team · 工作流与自定义状态：D-226 设置里新建状态、从模板建工作流；D-227 编辑器设交接、去掉在用的列时映射任务。
+// Team · 工作流与自定义状态：D-226 设置里新建状态、从模板建工作流；D-227 编辑器设交接、去掉在用的列时映射任务；
+// D-900 项目看板列头改交接、只用于本项目；D-901 完整流程面板与任务详情的流程卡；D-902 新建任务「创建后交给 X」。
 // 团队空间、项目、任务经控制面对外接口准备，团队空间收尾经接口删掉（连同其中的工作流、状态、任务）。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -20,6 +21,23 @@ async function api(method, path, { token, body } = {}) {
 async function login() {
   const r = await api('POST', '/auth/login', { body: { username: USER, password: PASSWORD } });
   return String(r.node_token);
+}
+
+/** 我在这个团队空间里的成员行：id 和显示名 */
+async function myself(token, space) {
+  const m = (await api('GET', `/team/v1/spaces/${space.id}/members`, { token })).find((x) => x.role === 'owner');
+  return { id: m.user_id, name: m.display_name || m.username };
+}
+
+async function until(pred, label, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    last = await pred();
+    if (last) return last;
+    await page.waitForTimeout(250);
+  }
+  assert.fail(label);
 }
 
 async function createSpace(token) {
@@ -44,6 +62,20 @@ after(async () => {
   }
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
+
+async function openProject(space, project) {
+  await go(page, `#/team/${space.id}/projects/${project.id}`);
+  await page.getByRole('heading', { level: 2, name: new RegExp(project.title) }).waitFor();
+}
+
+/** 建 acc- 工作流（进行中、待验收，`handoffs` 给某几列设交接），让这些项目都用它 */
+async function sharedFlow(token, space, projects, handoffs = {}) {
+  const steps = ['in_progress', 'in_review'].map((k) => ({ status_key: k, ...(handoffs[k] ? { handler: handoffs[k] } : {}) }));
+  if (handoffs.todo) steps.unshift({ status_key: 'todo', handler: handoffs.todo });
+  const flow = await api('POST', `/team/v1/spaces/${space.id}/workflows`, { token, body: { name: accName('flow'), steps } });
+  for (const p of projects) await api('POST', `/team/v1/projects/${p.id}/workflow`, { token, body: { workflow_id: flow.id } });
+  return flow;
+}
 
 async function openWorkflows(space, query = '') {
   await go(page, `#/team/${space.id}/settings?tab=workflows${query}`);
@@ -114,4 +146,101 @@ test(acc.case('D-227', '工作流编辑器：设交接给项目负责人；去�
   assert.equal(saved.steps.find((s) => s.status_key === 'todo').handler.type, 'project_lead', 'todo 没有交给项目负责人');
   const moved = await api('GET', `/team/v1/issues/${issue.id}`, { token });
   assert.equal(moved.status, 'in_progress', '任务没有按映射移到 in_progress');
+});
+
+test(acc.case('D-900', '项目看板列头「交给…」：改共用工作流的一列时问用在哪，选只用于本项目 → 复制一份给本项目'), async () => {
+  const token = await login();
+  const space = await createSpace(token);
+  const first = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token, body: { title: accName('proj') } });
+  const second = await api('POST', `/team/v1/spaces/${space.id}/projects`, { token, body: { title: accName('proj') } });
+  const flow = await sharedFlow(token, space, [first, second]);
+  await openProject(space, first);
+
+  const column = page.getByRole('region', { name: '进行中', exact: true });
+  await column.locator('header').hover();
+  await press(column.getByRole('button', { name: '交给…', exact: true }));
+  await page.getByText('任务进入「进行中」时', { exact: true }).waitFor();
+  await page.getByText(`属于「${flow.name}」，也用于 ${second.title}`, { exact: true }).waitFor();
+  await press(page.getByRole('radio', { name: /^交给成员/ }));
+  await press(page.getByRole('button', { name: '选择成员', exact: true }));
+  await press(page.getByRole('menuitem', { name: '项目负责人', exact: true }));
+  await page.getByText('这次修改用在哪？', { exact: true }).waitFor();
+  await press(page.getByRole('radio', { name: new RegExp(`^只用于${first.title}`) }));
+  await press(page.getByRole('button', { name: '保存', exact: true }));
+  await page.getByText(`已保存到「${flow.name} (${first.title})」，只有${first.title}使用`).first().waitFor();
+  await column.getByRole('button', { name: '交给 项目负责人', exact: true }).waitFor();
+
+  const flows = (await api('GET', `/team/v1/spaces/${space.id}/workflows`, { token })).workflows;
+  const copy = flows.find((w) => w.name === `${flow.name} (${first.title})`);
+  assert.ok(copy, '没有复制出「工作流 (项目)」');
+  assert.deepEqual(copy.project_ids, [first.id], '副本不是只给第一个项目用');
+  assert.equal(copy.steps.find((s) => s.status_key === 'in_progress').handler.type, 'project_lead', '副本的进行中没有交给项目负责人');
+  const original = flows.find((w) => w.id === flow.id);
+  assert.deepEqual(original.project_ids, [second.id], '原工作流不再只给第二个项目用');
+  assert.equal(original.steps.find((s) => s.status_key === 'in_progress').handler.type, 'none', '原工作流的进行中被改了');
+});
+
+test(acc.case('D-901', '项目看板「工作流 → 查看完整流程」列出每列交给谁、点开一列是交接表单；任务详情的流程卡标出当前列'), async () => {
+  const token = await login();
+  const space = await createSpace(token);
+  const me = await myself(token, space);
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, {
+    token, body: { title: accName('proj'), lead_type: 'member', lead_id: me.id },
+  });
+  const flow = await sharedFlow(token, space, [project], { in_review: { type: 'project_lead' } });
+  const issue = await api('POST', `/team/v1/spaces/${space.id}/issues`, {
+    token, body: { title: accName('issue'), project_id: project.id, status: 'in_review' },
+  });
+  await openProject(space, project);
+
+  await page.getByRole('button', { name: `工作流：${flow.name}`, exact: true }).click(); // radix 菜单用真实点击打开
+  await press(page.getByRole('menuitem', { name: '查看完整流程' }));
+  const panel = page.getByRole('dialog', { name: `「${flow.name}」工作流` });
+  await panel.waitFor();
+  const step = (key) => panel.locator(`[data-flow-step="${key}"]`);
+  await step('in_review').getByText(`${me.name}（项目负责人）`, { exact: true }).waitFor();
+  await step('done').getByText('不交接', { exact: true }).waitFor();
+  await press(step('in_review').getByRole('button').first());
+  const member = panel.getByRole('radio', { name: /^交给成员/ });
+  await member.waitFor();
+  assert.equal(await member.getAttribute('aria-checked'), 'true', '展开的交接表单没有选中「交给成员」');
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'detached' });
+
+  await go(page, `#/team/${space.id}/issues/${issue.id}`);
+  const card = page.getByRole('button', { name: new RegExp(`${flow.name}\\s*（跟随项目）`) });
+  await card.waitFor();
+  await press(card);
+  const current = page.locator('li[aria-current="step"]');
+  await current.waitFor();
+  assert.ok((await current.innerText()).includes(`${me.name}（项目负责人）`), `流程卡的当前行不对：${await current.innerText()}`);
+  await page.keyboard.press('Escape');
+});
+
+test(acc.case('D-902', '新建任务：项目工作流的待办交给项目负责人时写「创建后交给 X」，选了负责人或换到不交接的状态就不写'), async () => {
+  const token = await login();
+  const space = await createSpace(token);
+  const me = await myself(token, space);
+  const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, {
+    token, body: { title: accName('proj'), lead_type: 'member', lead_id: me.id },
+  });
+  await sharedFlow(token, space, [project], { todo: { type: 'project_lead' } });
+  await openProject(space, project);
+
+  const todo = page.getByRole('region', { name: '待办', exact: true });
+  await press(todo.getByRole('button', { name: '在「待办」里新建任务', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '新建任务' });
+  const hint = dialog.getByTestId('create-handoff-hint');
+  await dialog.getByText(`创建后交给 ${me.name}（项目负责人）`, { exact: true }).waitFor();
+  await press(dialog.getByRole('button', { name: '负责人', exact: true }));
+  await press(page.getByRole('option', { name: new RegExp(me.name) }).first());
+  await until(async () => (await hint.count()) === 0, '选了负责人后还写着「创建后交给」');
+  await press(dialog.getByRole('button', { name: '负责人', exact: true }));
+  await press(page.getByRole('option', { name: /^无负责人/ }));
+  await dialog.getByText(`创建后交给 ${me.name}（项目负责人）`, { exact: true }).waitFor();
+  await press(dialog.getByRole('button', { name: '状态', exact: true }));
+  await press(page.getByRole('option', { name: /^进行中/ }));
+  await until(async () => (await hint.count()) === 0, '状态改成进行中后还写着「创建后交给」');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
 });

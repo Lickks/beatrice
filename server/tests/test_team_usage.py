@@ -44,7 +44,7 @@ class Env:
         with self.h.ctx.session() as s:
             s.add(tm.TeamEmployee(user_id=ai["id"], space_id=self.space, owner_id=(owner or self.alice)["id"],
                                   name=name, avatar="", engine="claude", access=access, access_members_json=[],
-                                  starters_json=[], custom_env_json={}, custom_args_json=[], mcp_config_json={},
+                                  starters_json=[], custom_env_json={}, mcp_config_json={},
                                   created_at=iso(), updated_at=iso()))
         return ai["id"]
 
@@ -261,3 +261,32 @@ def test_price_lookup_tolerances_follow_multica() -> None:
     assert pricing.price("kimi/k3") == pricing.MODEL_PRICING["kimi/k3"]
     for model in ("gpt-5.5-mini", "gpt-5-4", "claude-opus", "", None):  # 不做前缀匹配；OpenAI 的点不换
         assert pricing.price(model) is None, model
+
+
+def test_employee_activity_and_run_counts_follow_multica() -> None:
+    """照 Multica agent-activity-30d / agent-run-counts：按（员工, 天）汇总已结束的运行，平均耗时只除真跑过的；
+    运行数按建出时间、含进行中的；看不见的员工两张表里都不出。"""
+    e = Env()
+    emp, secret = e.employee(), e.employee(access="private", name="Secret")
+    issue = e.issue()
+    e.run(emp, issue, seconds=60)
+    e.run(emp, issue, status="failed", seconds=30, reason="agent_error.timeout")
+    e.run(emp, issue, status="cancelled", seconds=0)  # 没开始就停：不计耗时
+    e.run(emp, issue, ago=timedelta(days=3), seconds=10)
+    e.run(emp, issue, status="running")
+    e.run(emp, issue, ago=timedelta(days=40))  # 窗口外
+    e.run(secret, issue)
+    rows = e.call("GET", f"/spaces/{e.space}/usage/employee-activity", e.bob)
+    assert {r["employee_id"] for r in rows} == {emp}
+    today = rows[-1]
+    assert (today["run_count"], today["failed_count"], today["cancelled_count"], today["total_seconds"],
+            today["duration_count"]) == (3, 1, 1, 90, 2)
+    assert [r["run_count"] for r in rows] == [1, 3] and rows[0]["date"] < today["date"]
+    assert {r["employee_id"] for r in e.call("GET", f"/spaces/{e.space}/usage/employee-activity")} == {emp, secret}
+    counts = e.call("GET", f"/spaces/{e.space}/usage/employee-run-counts", e.bob)
+    assert counts == [{"employee_id": emp, "run_count": 5}]
+    mine = {r["employee_id"]: r["run_count"] for r in e.call("GET", f"/spaces/{e.space}/usage/employee-run-counts")}
+    assert mine == {emp: 5, secret: 1}
+    assert e.raw("GET", f"/spaces/{e.space}/usage/employee-run-counts", e.outsider).status_code == 404
+    assert e.raw("GET", f"/spaces/{e.space}/usage/employee-activity", e.outsider).status_code == 404
+    assert e.call("GET", f"/employees/{emp}/usage")["totals"]["duration_count"] == 3
