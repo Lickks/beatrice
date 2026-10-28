@@ -207,8 +207,13 @@ export const employeeApi = {
   transfer: (id: string, ownerId: string) =>
     teamApi.post<TeamEmployee>(`/team/v1/employees/${id}/transfer`, { owner_id: ownerId }),
   /** AI 多轮起草：一句话开头，之后带 session_id 和当前表单草稿继续；patch 只有 AI 这轮改了的项 */
-  draft: (spaceId: string, body: { message: string; engine: Engine; session_id?: string; draft?: Partial<EmployeeDraft> }) =>
-    teamApi.post<DraftTurn>(`/team/v1/spaces/${spaceId}/employees/draft`, body),
+  draft: (
+    spaceId: string,
+    body: { message: string; engine: Engine; session_id?: string; draft?: Partial<EmployeeDraft>; turn_id?: string },
+  ) => teamApi.post<DraftTurn>(`/team/v1/spaces/${spaceId}/employees/draft`, body),
+  /** 点「停止」：让 Server 把这一轮作废（不写进对话）；模型那边照跑完，结果丢掉 */
+  cancelDraft: (spaceId: string, turnId: string) =>
+    teamApi.post<{ cancelled: boolean }>(`/team/v1/spaces/${spaceId}/employees/draft/cancel`, { turn_id: turnId }),
   draftSessions: (spaceId: string) => teamApi.get<DraftSessionSummary[]>(`/team/v1/spaces/${spaceId}/employees/draft-sessions`),
   getDraftSession: (id: string) => teamApi.get<DraftSession>(`/team/v1/employee-draft-sessions/${id}`),
   saveDraftSession: (id: string, draft: EmployeeDraft) => teamApi.put<{ saved: boolean }>(`/team/v1/employee-draft-sessions/${id}/draft`, { draft }),

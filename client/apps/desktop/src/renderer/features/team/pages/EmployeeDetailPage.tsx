@@ -22,6 +22,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError } from '../api';
+import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
@@ -93,6 +94,8 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   const [runs, setRuns] = useState<EmployeeRun[]>([]);
   const [runsLoaded, setRunsLoaded] = useState(false);
   const [missing, setMissing] = useState(false);
+  /** 非 404 的失败原因；已经有数据时（事件触发的重取失败）不换页，只在首次取不到时整页提示 */
+  const [loadError, setLoadError] = useState<string | null>(null);
   // `?tab=settings`：失败卡片「换模型分组」直接打开设置页签
   const [params] = useSearchParams();
   const landingTab: DetailTab = params.get('tab') === 'settings' ? 'settings' : 'overview';
@@ -109,10 +112,12 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
       .then((e) => {
         setEmployee(e);
         setMissing(false);
+        setLoadError(null);
       })
       .catch((e) => {
-        if (decodeTeamError(e).status === 404) setMissing(true);
-        else toast.error(decodeTeamError(e).message);
+        const err = decodeTeamError(e);
+        if (err.status === 404) setMissing(true);
+        else setLoadError(err.message);
       });
     employeeApi
       .runs(spaceId, employeeId)
@@ -138,9 +143,31 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
   };
 
   if (missing || !employee) {
+    const backToList = (
+      <Button size="sm" compact tone="quiet" onClick={back}>
+        {t('detail.backToList')}
+      </Button>
+    );
     return (
       <TeamPage title={t('title')}>
-        {missing && <p className="p-6 text-sm text-[var(--text-secondary)]">{t('detail.notFound')}</p>}
+        {missing ? (
+          <LoadFailed title={t('detail.notFoundTitle')} message={t('detail.notFound')}>
+            {backToList}
+          </LoadFailed>
+        ) : loadError !== null ? (
+          <LoadFailed
+            title={t('detail.loadFailedTitle')}
+            message={loadError || t('detail.loadFailedDefault')}
+            onRetry={() => {
+              setLoadError(null);
+              load();
+            }}
+          >
+            {backToList}
+          </LoadFailed>
+        ) : (
+          <SkeletonDetail aside />
+        )}
       </TeamPage>
     );
   }
@@ -212,22 +239,29 @@ function EmployeeDetail({ spaceId }: { spaceId: string }) {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {/* 没权限也留着「对话」，点了说明原因（照 Multica：不默默缺一个入口）；「分配任务」只在有权限时出现 */}
+          {!archived && (
+            <Button
+              variant="secondary"
+              size="md"
+              compact
+              aria-disabled={!invocable || undefined}
+              className={cn(!invocable && 'opacity-60')}
+              onClick={() =>
+                invocable
+                  ? navigate(teamPath(spaceId, `chat?employee=${encodeURIComponent(employee.id)}`))
+                  : toast.error(t('detail.noInvokeToast'))
+              }
+            >
+              <MessageSquare size={14} />
+              {t('actions.chat')}
+            </Button>
+          )}
           {invocable && (
-            <>
-              <Button
-                variant="secondary"
-                size="md"
-                compact
-                onClick={() => navigate(teamPath(spaceId, `chat?employee=${encodeURIComponent(employee.id)}`))}
-              >
-                <MessageSquare size={14} />
-                {t('actions.chat')}
-              </Button>
-              <Button variant="cta" size="md" compact onClick={() => setAssigning(true)}>
-                <Plus size={14} />
-                {t('actions.assign')}
-              </Button>
-            </>
+            <Button variant="cta" size="md" compact onClick={() => setAssigning(true)}>
+              <Plus size={14} />
+              {t('actions.assign')}
+            </Button>
           )}
           <EmployeeMenu
             employee={employee}

@@ -268,5 +268,6 @@
     "used": "已使用",
     "unused": "未使用",
     "labels": "标签"
-  }
+  },
+  "loadFailedTitle": "无法加载 Skill 列表"
 }

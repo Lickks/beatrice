@@ -33,6 +33,7 @@ import {
   useSelection,
   type ListView,
 } from '../components/ListToolbar';
+import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { Engine } from '../employees/types';
@@ -40,7 +41,8 @@ import { EmptyState } from '../inbox/EmptyState';
 import { LabelChips, OptionsPicker } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
 import { CreateSkillDialog } from '../skills/CreateSkillDialog';
-import { originKey, REFRESHABLE, skillErrorText, useTeamResource, type TeamSkill } from '../skills/skills';
+import { OriginLabel } from '../skills/OriginLabel';
+import { REFRESHABLE, skillErrorText, useTeamResource, type TeamSkill } from '../skills/skills';
 
 interface SkillEmployeeLite {
   id: string;
@@ -267,8 +269,10 @@ export function SkillsPage() {
       actions={!empty && createButton('md')}
     >
       <div className="flex h-full flex-col px-6 py-4">
-        {error ? (
-          <p className="text-13 text-[var(--error-fg)]" role="alert">{skillErrorText(t, error)}</p>
+        {loading ? (
+          <SkeletonRows rows={6} />
+        ) : error && skills.length === 0 ? (
+          <LoadFailed title={t('loadFailedTitle')} message={skillErrorText(t, error)} onRetry={refresh} />
         ) : empty ? (
           <EmptyState icon={BookOpenText} title={t('empty.title')} hint={t('empty.body')} action={createButton('sm')} />
         ) : (
@@ -342,7 +346,7 @@ export function SkillsPage() {
                             <UsedBy employees={usedBy.get(s.id) ?? []} count={s.employee_count} />
                           </td>
                         )}
-                        {show('source') && <td className={cn(td, 'hidden text-12 text-[var(--text-secondary)] lg:table-cell')}>{t(originKey(s.origin))}</td>}
+                        {show('source') && <td className={cn(td, 'hidden text-12 text-[var(--text-secondary)] lg:table-cell')}><OriginLabel origin={s.origin} /></td>}
                         {show('createdBy') && <td className={cn(td, 'hidden text-12 text-[var(--text-secondary)] lg:table-cell')}>{s.created_by_name}</td>}
                         {show('updated') && (
                           <td className={cn(td, 'pr-4 text-12 text-[var(--text-secondary)]')}>

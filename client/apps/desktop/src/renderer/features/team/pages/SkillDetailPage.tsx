@@ -31,10 +31,11 @@ import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { Engine } from '../employees/types';
 import { OptionsPicker } from '../issues/pickers';
 import { teamPath, useTeamSpaceId } from '../nav';
+import { ExternalLink, OriginLabel } from '../skills/OriginLabel';
 import {
   REFRESHABLE,
   SKILL_MD,
-  originKey,
+  originSourceUrl,
   placeholderKey,
   skillErrorText,
   skillLinkTarget,
@@ -762,8 +763,17 @@ function SkillAside({ skill, spaceId, attachable, onAttach, onChanged, employees
     <div className="flex flex-col gap-5 p-4">
       <section className="flex flex-col gap-1 text-12">
         <div className="text-[var(--text-secondary)]">{t('detail.source')}</div>
-        <div className="text-13">{t(originKey(origin))}</div>
-        {origin?.source_url && <div className="break-all font-mono text-[var(--text-secondary)]">{origin.source_url}</div>}
+        <div className="text-13">
+          <OriginLabel origin={origin} />
+        </div>
+        {origin?.source_url &&
+          (originSourceUrl(origin) ? (
+            <ExternalLink url={origin.source_url} className="break-all font-mono text-[var(--text-secondary)] hover:underline">
+              {origin.source_url}
+            </ExternalLink>
+          ) : (
+            <div className="break-all font-mono text-[var(--text-secondary)]">{origin.source_url}</div>
+          ))}
         {origin?.source_path && <div className="break-all font-mono text-[var(--text-secondary)]">{origin.source_path}</div>}
         <div className="mt-2 text-[var(--text-secondary)]">
           {t('detail.createdBy', {

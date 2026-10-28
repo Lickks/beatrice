@@ -10,7 +10,8 @@
     "count_other": "{{count}} squads",
     "archivedEmpty": "No archived squads",
     "mineEmpty": "You haven't created a squad yet.",
-    "noMatch": "일치하는 스쿼드가 없습니다"
+    "noMatch": "일치하는 스쿼드가 없습니다",
+    "loadFailedTitle": "스쿼드 목록을 불러올 수 없습니다"
   },
   "scope": {
     "mine": "Mine",
@@ -113,7 +114,10 @@
     "descriptionPlaceholder": "What is this squad responsible for?",
     "changeAvatar": "Change avatar",
     "menu": "Squad actions",
-    "archiveSquad": "Archive squad"
+    "archiveSquad": "Archive squad",
+    "notFoundTitle": "스쿼드를 찾을 수 없습니다",
+    "loadFailedTitle": "스쿼드를 불러올 수 없습니다",
+    "backToList": "스쿼드 목록으로 돌아가기"
   },
   "tabs": {
     "members": "Members",

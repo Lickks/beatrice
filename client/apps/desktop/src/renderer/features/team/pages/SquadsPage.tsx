@@ -19,6 +19,7 @@ import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
 import { useContextMenu } from '../components/contextMenu';
+import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import {
   countBy,
   countTrailing,
@@ -81,18 +82,20 @@ function SquadsList({ spaceId }: { spaceId: string }) {
   const { myId, isAdmin, members } = useSquadViewer(spaceId);
   const employees = useEmployees(spaceId);
   const [squads, setSquads] = useState<Squad[] | null>(null);
+  /** 取失败时 squads 保持 null（不冒充「还没有小队」），页面显示失败态和「重试」 */
+  const [loadError, setLoadError] = useState<{ error: unknown } | null>(null);
   const [scope, setScope] = useState<Scope>('all');
   const [creating, setCreating] = useState(false);
 
   const load = useCallback(() => {
     teamApi
       .get<Squad[]>(`${squadsPath(spaceId)}?include_archived=true`)
-      .then((rows) => setSquads(Array.isArray(rows) ? rows : []))
-      .catch((error) => {
-        setSquads([]);
-        toast.error(squadErrorText(t, error));
-      });
-  }, [spaceId, t]);
+      .then((rows) => {
+        setSquads(Array.isArray(rows) ? rows : []);
+        setLoadError(null);
+      })
+      .catch((error) => setLoadError({ error }));
+  }, [spaceId]);
   useEffect(load, [load]);
   useTeamEvents((e) => {
     if (e.type === 'reset' || (e.type.startsWith('squad:') && e.space_id === spaceId)) load();
@@ -323,6 +326,19 @@ function SquadsList({ spaceId }: { spaceId: string }) {
                     })}
                   </tbody>
                 </table>
+                {squads === null &&
+                  (loadError ? (
+                    <LoadFailed
+                      title={t('page.loadFailedTitle')}
+                      message={squadErrorText(t, loadError.error)}
+                      onRetry={() => {
+                        setLoadError(null);
+                        load();
+                      }}
+                    />
+                  ) : (
+                    <SkeletonRows rows={5} />
+                  ))}
               </div>
             )}
           </div>

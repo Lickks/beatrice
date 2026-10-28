@@ -271,5 +271,6 @@
     "used": "Used",
     "unused": "Unused",
     "labels": "Labels"
-  }
+  },
+  "loadFailedTitle": "Couldn't load skills"
 }

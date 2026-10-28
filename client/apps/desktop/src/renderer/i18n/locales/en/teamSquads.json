@@ -10,7 +10,8 @@
     "count_other": "{{count}} squads",
     "archivedEmpty": "No archived squads",
     "mineEmpty": "You haven't created a squad yet.",
-    "noMatch": "No matching squads"
+    "noMatch": "No matching squads",
+    "loadFailedTitle": "Couldn't load squads"
   },
   "scope": {
     "mine": "Mine",
@@ -114,7 +115,10 @@
     "descriptionPlaceholder": "What is this squad responsible for?",
     "changeAvatar": "Change avatar",
     "menu": "Squad actions",
-    "archiveSquad": "Archive squad"
+    "archiveSquad": "Archive squad",
+    "notFoundTitle": "Squad not found",
+    "loadFailedTitle": "Couldn't load this squad",
+    "backToList": "Back to squads"
   },
   "tabs": {
     "members": "Members",

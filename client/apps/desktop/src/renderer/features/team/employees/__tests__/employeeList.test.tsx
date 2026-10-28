@@ -244,7 +244,7 @@ describe('EmployeesPage · filters, pinyin, batch', () => {
     expect(opus.textContent).toContain('1');
     fireEvent.click(opus);
     // Alice 且模型 opus：一个都没有
-    expect(screen.getByText('noMatches')).toBeTruthy();
+    expect(screen.getByText('noMatches.filtered')).toBeTruthy();
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /gpt-x/ }));
     expect(screen.getByText('Mine')).toBeTruthy();
     // 回到「我的」清空筛选

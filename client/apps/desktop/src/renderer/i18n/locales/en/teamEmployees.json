@@ -4,7 +4,14 @@
   "search": "Search digital employees",
   "archived": "Archived",
   "empty": "Create one to assign it tasks, @mention it, or chat with it.",
-  "noMatches": "No digital employees match the current filters.",
+  "noMatches": {
+    "title": "No matches",
+    "archivedQuery": "No archived digital employees match \"{{query}}\".",
+    "archivedNone": "No archived digital employees yet.",
+    "query": "No digital employees match \"{{query}}\".",
+    "queryFiltered": "No digital employees match \"{{query}}\" under this filter.",
+    "filtered": "No digital employees match this filter."
+  },
   "scope": {
     "label": "Scope",
     "mine": "Mine",
@@ -63,7 +70,6 @@
     "transfer": "Transfer ownership",
     "archive": "Archive",
     "restore": "Restore",
-    "copied": "Duplicated",
     "archived": "Archived",
     "restored": "Restored",
     "stopAll": "Stop all runs",
@@ -113,7 +119,7 @@
       "input": "Message to AI",
       "placeholder": "e.g. Review only, never change code; add one more starter; pick a more formal name",
       "send": "Send",
-      "thinking": "AI is updating the draft…",
+      "thinking": "Updating the draft…",
       "discard": "Discard draft",
       "discardTitle": "Discard this draft?",
       "discardBody": "The conversation and everything filled in so far will be deleted."
@@ -122,6 +128,17 @@
       "banner_one": "You have 1 unfinished AI draft — click to pick it up",
       "banner_other": "You have {{count}} unfinished AI drafts — click to pick one",
       "untitled": "Untitled draft"
+    },
+    "duplicateTitle": "Duplicate {{name}}",
+    "duplicateSuffix": " (copy)",
+    "duplicateNotice": "Instructions, skills and access settings will be copied. Environment variables and MCP configuration will not.",
+    "elapsed": "{{seconds}}s elapsed",
+    "stop": "Stop",
+    "examples": {
+      "title": "Try an example",
+      "review": "Review frontend pull requests",
+      "research": "Research competitors and summarize findings",
+      "assistant": "Help the team plan and write up projects"
     }
   },
   "form": {
@@ -191,7 +208,12 @@
     "updated": "Updated {{when}}",
     "noSkills": "No skills assigned.",
     "skillOff": "(off)",
-    "archivedBanner": "Archived: it can't be assigned or @mentioned. History is kept."
+    "archivedBanner": "Archived: it can't be assigned or @mentioned. History is kept.",
+    "notFoundTitle": "Digital employee not found",
+    "loadFailedTitle": "Couldn't load this digital employee",
+    "loadFailedDefault": "Something went wrong while fetching this digital employee.",
+    "backToList": "Back to digital employees",
+    "noInvokeToast": "You don't have permission to chat with this digital employee."
   },
   "runKind": {
     "issue": "Task",
@@ -498,5 +520,9 @@
       "save": "Save",
       "replace": "Replace config"
     }
+  },
+  "list": {
+    "loadFailedTitle": "Couldn't load digital employees",
+    "loadFailedDefault": "Something went wrong while fetching the digital employee list."
   }
 }

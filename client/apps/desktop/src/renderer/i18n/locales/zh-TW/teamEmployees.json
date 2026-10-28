@@ -4,7 +4,14 @@
   "search": "搜索數字員工",
   "archived": "已歸檔",
   "empty": "新建一個，就能給它分配任務、在評論裡 @它，或直接和它對話。",
-  "noMatches": "沒有符合当前篩選的數字員工。",
+  "noMatches": {
+    "title": "無符合項目",
+    "archivedQuery": "沒有已歸檔的數字員工符合「{{query}}」。",
+    "archivedNone": "還沒有已歸檔的數字員工。",
+    "query": "沒有數字員工符合「{{query}}」。",
+    "queryFiltered": "在該篩選下沒有數字員工符合「{{query}}」。",
+    "filtered": "該篩選下沒有符合的數字員工。"
+  },
   "scope": {
     "label": "范围",
     "mine": "我的",
@@ -63,7 +70,6 @@
     "transfer": "轉交所有者",
     "archive": "歸檔",
     "restore": "恢復",
-    "copied": "已復制",
     "archived": "已歸檔",
     "restored": "已恢復",
     "stopAll": "停止全部運行",
@@ -113,7 +119,7 @@
       "input": "對 AI 說",
       "placeholder": "例如：只審不改；再加一條開場建議；換個更正式的名字",
       "send": "傳送",
-      "thinking": "AI 正在改草稿…",
+      "thinking": "正在更新草稿…",
       "discard": "丟棄草稿",
       "discardTitle": "丟棄這份草稿？",
       "discardBody": "對話和已填的內容都會刪掉，無法復原。"
@@ -122,6 +128,17 @@
       "banner_one": "你有 1 份沒建完的 AI 草稿，點這裡接著做",
       "banner_other": "你有 {{count}} 份沒建完的 AI 草稿，點這裡挑一份接著做",
       "untitled": "未命名草稿"
+    },
+    "duplicateTitle": "複製 {{name}}",
+    "duplicateSuffix": "（副本）",
+    "duplicateNotice": "指令、Skills 和存取設定會被複製。環境變數和 MCP 設定不會複製。",
+    "elapsed": "已等待 {{seconds}} 秒",
+    "stop": "停止",
+    "examples": {
+      "title": "試試這些範例",
+      "review": "審查前端 Pull Request",
+      "research": "研究競品並整理結論",
+      "assistant": "協助團隊規劃和撰寫專案"
     }
   },
   "form": {
@@ -191,7 +208,12 @@
     "updated": "更新於 {{when}}",
     "noSkills": "還沒有掛 Skill。",
     "skillOff": "（已停用）",
-    "archivedBanner": "已封存：不能被指派或 @，歷史紀錄保留。"
+    "archivedBanner": "已封存：不能被指派或 @，歷史紀錄保留。",
+    "notFoundTitle": "找不到該數字員工",
+    "loadFailedTitle": "無法載入該數字員工",
+    "loadFailedDefault": "取得該數字員工時發生錯誤。",
+    "backToList": "返回數字員工列表",
+    "noInvokeToast": "你沒有權限與該數字員工對話。"
   },
   "runKind": {
     "issue": "任務",
@@ -497,5 +519,9 @@
       "save": "儲存",
       "replace": "替換設定"
     }
+  },
+  "list": {
+    "loadFailedTitle": "無法載入數字員工列表",
+    "loadFailedDefault": "取得數字員工列表時發生錯誤。"
   }
 }

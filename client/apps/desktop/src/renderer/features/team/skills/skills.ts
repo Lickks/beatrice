@@ -175,6 +175,25 @@ export function originKey(origin: SkillOrigin | null | undefined): string {
   return `origin.${origin?.type ?? 'manual'}`;
 }
 
+/** 各托管来源的 source_url 允许指向的主机（照 Multica originSourceUrl）：不合格就不当链接，防止把任意地址伪装成 GitHub / Skills.sh / ClawHub */
+const ORIGIN_HOSTS: Partial<Record<SkillOriginType, readonly string[]>> = {
+  github: ['github.com', 'www.github.com'],
+  skills_sh: ['skills.sh', 'www.skills.sh'],
+  clawhub: ['clawhub.ai', 'www.clawhub.ai'],
+};
+
+/** 能当链接打开的来源地址：只收 http(s) 且主机和来源类型对得上，否则返回 null（当纯文字）。 */
+export function originSourceUrl(origin: SkillOrigin | null | undefined): string | null {
+  const hosts = origin && ORIGIN_HOSTS[origin.type];
+  if (!origin || !hosts || !origin.source_url) return null;
+  try {
+    const url = new URL(origin.source_url);
+    return (url.protocol === 'http:' || url.protocol === 'https:') && hosts.includes(url.hostname.toLowerCase()) ? origin.source_url : null;
+  } catch {
+    return null;
+  }
+}
+
 export function skillErrorText(t: TFunction, error: unknown): string {
   const e = decodeTeamError(error);
   return t(`errors.${e.code}`, { defaultValue: e.message || t('errors.generic') });

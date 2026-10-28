@@ -4,7 +4,14 @@
   "search": "搜索数字员工",
   "archived": "已归档",
   "empty": "新建一个，就能给它分配任务、在评论里 @它，或直接和它对话。",
-  "noMatches": "没有符合当前筛选的数字员工。",
+  "noMatches": {
+    "title": "无匹配项",
+    "archivedQuery": "没有已归档的数字员工匹配“{{query}}”。",
+    "archivedNone": "还没有已归档的数字员工。",
+    "query": "没有数字员工匹配“{{query}}”。",
+    "queryFiltered": "在该筛选下没有数字员工匹配“{{query}}”。",
+    "filtered": "该筛选下没有匹配的数字员工。"
+  },
   "scope": {
     "label": "范围",
     "mine": "我的",
@@ -63,7 +70,6 @@
     "transfer": "转交所有者",
     "archive": "归档",
     "restore": "恢复",
-    "copied": "已复制",
     "archived": "已归档",
     "restored": "已恢复",
     "stopAll": "停止全部运行",
@@ -113,7 +119,7 @@
       "input": "对 AI 说",
       "placeholder": "例如：只审不改；再加一条开场建议；换个更正式的名字",
       "send": "发送",
-      "thinking": "AI 正在改草稿…",
+      "thinking": "正在更新草稿…",
       "discard": "丢弃草稿",
       "discardTitle": "丢弃这份草稿？",
       "discardBody": "对话和已填的内容都会删掉，不可恢复。"
@@ -122,6 +128,17 @@
       "banner_one": "你有 1 份没建完的 AI 草稿，点这里接着做",
       "banner_other": "你有 {{count}} 份没建完的 AI 草稿，点这里挑一份接着做",
       "untitled": "未命名草稿"
+    },
+    "duplicateTitle": "复制 {{name}}",
+    "duplicateSuffix": "（副本）",
+    "duplicateNotice": "指令、Skills 和访问设置会被复制。环境变量和 MCP 配置不会复制。",
+    "elapsed": "已等待 {{seconds}} 秒",
+    "stop": "停止",
+    "examples": {
+      "title": "试试这些示例",
+      "review": "审查前端 Pull Request",
+      "research": "研究竞品并整理结论",
+      "assistant": "帮助团队规划和撰写项目"
     }
   },
   "form": {
@@ -191,7 +208,12 @@
     "updated": "更新于 {{when}}",
     "noSkills": "还没有挂 Skill。",
     "skillOff": "（已停用）",
-    "archivedBanner": "已归档：不能被分配或 @，历史记录保留。"
+    "archivedBanner": "已归档：不能被分配或 @，历史记录保留。",
+    "notFoundTitle": "未找到该数字员工",
+    "loadFailedTitle": "无法加载该数字员工",
+    "loadFailedDefault": "获取该数字员工时出错。",
+    "backToList": "返回数字员工列表",
+    "noInvokeToast": "你没有权限与该数字员工对话。"
   },
   "runKind": {
     "issue": "任务",
@@ -497,5 +519,9 @@
       "save": "保存",
       "replace": "替换配置"
     }
+  },
+  "list": {
+    "loadFailedTitle": "无法加载数字员工列表",
+    "loadFailedDefault": "获取数字员工列表时出错。"
   }
 }

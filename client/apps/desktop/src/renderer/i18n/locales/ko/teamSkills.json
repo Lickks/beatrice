@@ -268,5 +268,6 @@
     "used": "사용 중",
     "unused": "미사용",
     "labels": "라벨"
-  }
+  },
+  "loadFailedTitle": "스킬 목록을 불러올 수 없습니다"
 }

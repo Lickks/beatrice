@@ -19,6 +19,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 
 import { useContextMenu } from '../components/contextMenu';
+import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { ACCESS_LEVELS, AccessBadge, EmployeeMenu, FilterMenu, WorkloadBadge, useEmployeeActions } from '../employees/EmployeeBits';
@@ -159,7 +160,15 @@ function EmployeeList() {
 
   const open = (id: string) => navigate(teamPath(spaceId, `employees/${id}`));
   const create = () => navigate(`${teamPath(spaceId, 'employees')}?new=1`);
-  const empty = loaded && employees.length === 0;
+  // 取失败时 employees 也是空的：别当成「还没有数字员工」，整张表换成失败态和「重试」
+  const failed = Boolean(error) && employees.length === 0;
+  const empty = loaded && !failed && employees.length === 0;
+  const query = search.trim();
+  const hasFilters = Boolean(filters.engine || filters.access || filters.owners.length || filters.models.length);
+  /** 照 Multica no_matches：按「已归档 × 搜索词 × 筛选」选文案，搜索词原样回显；「我的」本身也算筛选 */
+  const noMatchText = scope === 'archived'
+    ? query ? t('noMatches.archivedQuery', { query }) : t('noMatches.archivedNone')
+    : query ? t(hasFilters ? 'noMatches.queryFiltered' : 'noMatches.query', { query }) : t('noMatches.filtered');
   const columns = (wide ? COLUMN_KEYS : NARROW_COLUMNS).filter((k) => !view.hidden.includes(k));
   // 左右内边距 32 + 勾选框 16 + 名称 200 + 「⋯」32 + 各列 + 列间距 12
   const grid: CSSProperties = {
@@ -309,8 +318,6 @@ function EmployeeList() {
               </div>
             </div>
 
-            {error && <p className="text-sm text-[var(--error-fg)]">{error}</p>}
-
             <div role="table" aria-label={t('title')} className={cn(SETTINGS_CARD_CLASS, 'overflow-x-auto')}>
               <div
                 role="row"
@@ -332,6 +339,11 @@ function EmployeeList() {
                 {columns.map((k) => header(k, t(`columns.${k}`), k === 'runs'))}
                 <span />
               </div>
+              {failed ? (
+                <LoadFailed title={t('list.loadFailedTitle')} message={error || t('list.loadFailedDefault')} onRetry={refresh} />
+              ) : (
+                !loaded && <SkeletonRows rows={5} />
+              )}
               {rows.map((row) => {
                 const e = row.employee;
                 const on = selected.has(e.id);
@@ -394,8 +406,11 @@ function EmployeeList() {
                   </div>
                 );
               })}
-              {loaded && rows.length === 0 && (
-                <p className="px-4 py-10 text-center text-sm text-[var(--text-secondary)]">{t('noMatches')}</p>
+              {loaded && !failed && rows.length === 0 && (
+                <div className="flex flex-col items-center gap-1 px-4 py-10 text-center text-sm text-[var(--text-secondary)]">
+                  <span className="font-medium text-[var(--text-primary)]">{t('noMatches.title')}</span>
+                  <span>{noMatchText}</span>
+                </div>
               )}
             </div>
             {(() => {

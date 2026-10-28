@@ -4,7 +4,14 @@
   "search": "Search digital employees",
   "archived": "Archived",
   "empty": "Create one to assign it tasks, @mention it, or chat with it.",
-  "noMatches": "No digital employees match the current filters.",
+  "noMatches": {
+    "title": "一致する項目はありません",
+    "archivedQuery": "「{{query}}」に一致するアーカイブ済みデジタル社員はいません。",
+    "archivedNone": "アーカイブ済みのデジタル社員はまだいません。",
+    "query": "「{{query}}」に一致するデジタル社員はいません。",
+    "queryFiltered": "このフィルターでは「{{query}}」に一致するデジタル社員はいません。",
+    "filtered": "このフィルターに一致するデジタル社員はいません。"
+  },
   "scope": {
     "label": "Scope",
     "mine": "Mine",
@@ -63,7 +70,6 @@
     "transfer": "Transfer ownership",
     "archive": "Archive",
     "restore": "Restore",
-    "copied": "Duplicated",
     "archived": "Archived",
     "restored": "Restored",
     "stopAll": "すべての実行を停止",
@@ -113,7 +119,7 @@
       "input": "Message to AI",
       "placeholder": "e.g. Review only, never change code; add one more starter; pick a more formal name",
       "send": "Send",
-      "thinking": "AI is updating the draft…",
+      "thinking": "下書きを更新中…",
       "discard": "Discard draft",
       "discardTitle": "Discard this draft?",
       "discardBody": "The conversation and everything filled in so far will be deleted."
@@ -122,6 +128,17 @@
       "banner_one": "You have 1 unfinished AI draft — click to pick it up",
       "banner_other": "You have {{count}} unfinished AI drafts — click to pick one",
       "untitled": "Untitled draft"
+    },
+    "duplicateTitle": "{{name}} を複製",
+    "duplicateSuffix": "（コピー）",
+    "duplicateNotice": "指示、スキル、アクセス設定はコピーされます。環境変数と MCP 設定はコピーされません。",
+    "elapsed": "{{seconds}} 秒経過",
+    "stop": "停止",
+    "examples": {
+      "title": "例を試す",
+      "review": "フロントエンドのプルリクエストをレビューする",
+      "research": "競合を調査して結論をまとめる",
+      "assistant": "チームのプロジェクト計画と文書作成を支援する"
     }
   },
   "form": {
@@ -191,7 +208,12 @@
     "updated": "Updated {{when}}",
     "noSkills": "Skill はまだありません。",
     "skillOff": "（無効）",
-    "archivedBanner": "アーカイブ済み：割り当てや @ はできません。履歴は残ります。"
+    "archivedBanner": "アーカイブ済み：割り当てや @ はできません。履歴は残ります。",
+    "notFoundTitle": "デジタル社員が見つかりません",
+    "loadFailedTitle": "デジタル社員を読み込めません",
+    "loadFailedDefault": "デジタル社員の取得中にエラーが発生しました。",
+    "backToList": "デジタル社員一覧に戻る",
+    "noInvokeToast": "このデジタル社員とチャットする権限がありません。"
   },
   "runKind": {
     "issue": "Task",
@@ -498,5 +520,9 @@
       "save": "Save",
       "replace": "Replace config"
     }
+  },
+  "list": {
+    "loadFailedTitle": "デジタル社員一覧を読み込めません",
+    "loadFailedDefault": "デジタル社員一覧の取得中にエラーが発生しました。"
   }
 }

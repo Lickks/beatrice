@@ -18,7 +18,8 @@ import { Textarea } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
+import { decodeTeamError, teamApi } from '../api';
+import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { useTeamEvents } from '../events';
 import { IssueCatalogProvider } from '../issues/catalog';
@@ -58,7 +59,7 @@ function InlineName({ value, editable, label, onSave }: {
   label: string;
   onSave: (name: string) => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ error: unknown } | null>(null);
   const text = 'text-lg font-semibold leading-tight text-[var(--msg-assistant-text)]';
   if (!editable || draft === null) {
     return editable ? (
@@ -99,6 +100,8 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
   const employees = useEmployees(spaceId);
   const [squad, setSquad] = useState<Squad | null>(null);
   const [missing, setMissing] = useState(false);
+  /** 非 404 的失败（断网、500）：首次取不到时整页提示并可重试，不再冒充「不存在」 */
+  const [loadError, setLoadError] = useState<{ error: unknown } | null>(null);
   const [members, setMembers] = useState<SquadMember[]>([]);
   const [statuses, setStatuses] = useState<SquadMemberStatus[]>([]);
   const [tab, setTab] = useState<Tab>('members');
@@ -116,8 +119,13 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
       .then((value) => {
         setSquad(value);
         setMissing(false);
+        setLoadError(null);
       })
-      .catch(() => setMissing(true));
+      .catch((error) => {
+        const e = decodeTeamError(error);
+        if (e.status === 404) setMissing(true);
+        else setLoadError({ error });
+      });
     teamApi.get<SquadMember[]>(`${base}/members`).then(setMembers).catch(() => setMembers([]));
     loadStatus();
   }, [base, loadStatus]);
@@ -139,14 +147,35 @@ function SquadDetail({ spaceId }: { spaceId: string }) {
     </span>
   );
 
-  if (missing) {
+  if (missing || !squad) {
+    const backToList = (
+      <Button size="sm" compact tone="quiet" onClick={() => navigate(teamPath(spaceId, 'squads'))}>
+        {t('detail.backToList')}
+      </Button>
+    );
     return (
       <TeamPage title={crumb()} icon={Users}>
-        <p className="p-6 text-13 text-[var(--text-secondary)]">{t('detail.notFound')}</p>
+        {missing ? (
+          <LoadFailed title={t('detail.notFoundTitle')} message={t('detail.notFound')}>
+            {backToList}
+          </LoadFailed>
+        ) : loadError !== null ? (
+          <LoadFailed
+            title={t('detail.loadFailedTitle')}
+            message={squadErrorText(t, loadError.error)}
+            onRetry={() => {
+              setLoadError(null);
+              load();
+            }}
+          >
+            {backToList}
+          </LoadFailed>
+        ) : (
+          <SkeletonDetail aside />
+        )}
       </TeamPage>
     );
   }
-  if (!squad) return <TeamPage title={crumb()} icon={Users} />;
 
   const canManage = Boolean(squad.can_manage) && !squad.archived_at;
   const dirty = instructions !== null && instructions !== squad.instructions;

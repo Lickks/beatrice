@@ -268,5 +268,6 @@
     "used": "使用中",
     "unused": "未使用",
     "labels": "ラベル"
-  }
+  },
+  "loadFailedTitle": "スキル一覧を読み込めません"
 }

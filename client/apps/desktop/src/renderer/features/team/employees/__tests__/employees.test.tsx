@@ -223,7 +223,7 @@ describe('EmployeesPage', () => {
     const name = (await screen.findByLabelText('form.name')) as HTMLInputElement;
     expect(name.value).toBe('PR 审查');
     expect((screen.getByLabelText('form.instructions') as HTMLTextAreaElement).value).toBe('只审不改');
-    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees/draft', { message: '帮我审 PR', engine: 'codex' });
+    expect(api.post).toHaveBeenCalledWith('/team/v1/spaces/s1/employees/draft', { message: '帮我审 PR', engine: 'codex', turn_id: expect.any(String) });
     expect(screen.getByText('先给你一版')).toBeTruthy();
     fireEvent.change(name, { target: { value: 'PR 审查员' } });
     fireEvent.click(screen.getByRole('radio', { name: 'access.space' }));

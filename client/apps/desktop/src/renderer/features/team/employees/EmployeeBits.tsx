@@ -122,7 +122,7 @@ export function FilterMenu<T extends string>({
   );
 }
 
-/** 复制（任何看得见的人）与归档 / 恢复 / 删除（所有者、空间 owner/admin）。 */
+/** 复制（任何看得见的人，进预填好的新建表单）与归档 / 恢复 / 删除（所有者、空间 owner/admin）。 */
 export function useEmployeeActions(spaceId: string, onChanged?: () => void) {
   const { t } = useTranslation('teamEmployees');
   const navigate = useNavigate();
@@ -137,11 +137,8 @@ export function useEmployeeActions(spaceId: string, onChanged?: () => void) {
     }
   };
   return {
-    copy: (emp: TeamEmployee) =>
-      run(async () => {
-        const created = await employeeApi.copy(emp.id);
-        navigate(teamPath(spaceId, `employees/${created.id}`));
-      }, t('actions.copied')),
+    /** 照 Multica：不直接建，先进新建表单预填源员工的配置，确认后再创建 */
+    copy: (emp: TeamEmployee) => navigate(`${teamPath(spaceId, 'employees')}?new=1&duplicate=${encodeURIComponent(emp.id)}`),
     archive: async (emp: TeamEmployee) => {
       const yes = confirm
         ? await confirm.confirm({

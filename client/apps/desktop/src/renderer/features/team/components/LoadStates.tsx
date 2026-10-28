@@ -6,8 +6,8 @@
  *
  * 数据还没回来时画骨架，别先画空状态（「还没有 X」）或 0：那会让用户以为真的没有。
  */
-import { RotateCcw } from 'lucide-react';
-import type { ComponentProps } from 'react';
+import { RotateCcw, TriangleAlert } from 'lucide-react';
+import type { ComponentProps, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -56,17 +56,43 @@ export function SkeletonDetail({ aside = false, className }: { aside?: boolean; 
   );
 }
 
-/** 加载失败：一句原因 + 「重试」。message 不给就用通用的「加载失败」。 */
-export function LoadFailed({ message, onRetry, className }: { message?: string; onRetry?: () => void; className?: string }) {
+/**
+ * 加载失败 / 找不到：一句原因 + 「重试」。message 不给就用通用的「加载失败」。
+ * 给了 title 就是 Multica 详情页那种整页状态（警告图标 + 标题 + 原因）；children 是「返回列表」这类额外按钮。
+ */
+export function LoadFailed({
+  title,
+  message,
+  onRetry,
+  children,
+  className,
+}: {
+  title?: string;
+  message?: string;
+  onRetry?: () => void;
+  children?: ReactNode;
+  className?: string;
+}) {
   const { t } = useTranslation('team');
   return (
     <div role="alert" className={cn('flex flex-col items-center justify-center gap-3 p-10 text-sm text-[var(--text-secondary)]', className)}>
+      {title && (
+        <>
+          <TriangleAlert size={28} className="text-[var(--text-tertiary)]" aria-hidden />
+          <span className="text-base font-medium text-[var(--text-primary)]">{title}</span>
+        </>
+      )}
       <span>{message ?? t('state.loadFailed')}</span>
-      {onRetry && (
-        <Button size="sm" compact tone="quiet" onClick={onRetry}>
-          <RotateCcw size={12} />
-          {t('state.retry')}
-        </Button>
+      {(onRetry || children) && (
+        <div className="flex items-center gap-2">
+          {onRetry && (
+            <Button size="sm" compact tone="quiet" onClick={onRetry}>
+              <RotateCcw size={12} />
+              {t('state.retry')}
+            </Button>
+          )}
+          {children}
+        </div>
       )}
     </div>
   );

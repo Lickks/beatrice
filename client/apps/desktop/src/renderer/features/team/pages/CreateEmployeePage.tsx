@@ -5,10 +5,13 @@
  * 底栏只放中文报错，服务端原文放在 title 里。
  * 一打开就随机定一个预设头像，表单里预览的就是建好后的头像。
  * 首次引导的第 3 步（`?onboarding`）：顶上一条引导进度，建好后去任务页派第一条任务给它。
+ * 列表和详情里的「复制」带 `?duplicate=<id>` 进来：跳过起点页，表单按原员工预填（名称加「（副本）」，指令、Skills、访问设置照抄，
+ * 环境变量和 MCP 配置不抄），人改完再创建；原员工不存在时给 404 页。
  * AI 起草是多轮的（照 Multica Agent Builder）：生成第一版后表单左边多一栏对话，接着聊，AI 每轮只改它认为该改的几项，
  * 表单里手改的内容下一句一起带给它；对话和草稿自动存在 Server（地址带 `?draft=`），没建完就离开，起点页会提示接着做。
+ * 等 AI 回话时可以点「停止」：客户端立刻放弃这一轮（话还回输入框），并告诉 Server 把这一轮作废；等待中显示已用秒数。
  */
-import { ArrowLeft, ChevronRight, FilePlus2, Sparkles } from 'lucide-react';
+import { ArrowLeft, ChevronRight, FilePlus2, Sparkles, Square } from 'lucide-react';
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -19,9 +22,11 @@ import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provide
 import { Textarea } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
-import { teamApi } from '../api';
+import { decodeTeamError, teamApi } from '../api';
+import { LoadFailed, SkeletonDetail } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
 import { DraftChat } from '../employees/DraftChat';
+import { DraftExamples, useElapsedSeconds } from '../employees/DraftExamples';
 import { randomAvatar } from '../employees/EmployeeAvatar';
 import {
   EmployeeForm,
@@ -35,6 +40,7 @@ import {
 } from '../employees/EmployeeForm';
 import {
   EMPTY_DRAFT,
+  draftOf,
   draftPayload,
   employeeApi,
   type DraftMessage,
@@ -42,6 +48,7 @@ import {
   type DraftSessionSummary,
   type EmployeeDraft,
   type Engine,
+  type TeamEmployee,
 } from '../employees/types';
 import { UnfinishedDrafts } from '../employees/UnfinishedDrafts';
 import { sameName, useNameTaken, useSpaceMembers } from '../employees/useEmployees';
@@ -57,6 +64,14 @@ function saveDraftNow(pending: MutableRefObject<{ id: string; draft: EmployeeDra
   if (p) employeeApi.saveDraftSession(p.id, p.draft).catch(() => undefined);
 }
 
+/** 一轮起草的编号：Server 靠它认出「用户已经点了停止」的那一轮 */
+const newTurnId = () => `turn-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+
+/** 复制：按原员工预填。环境变量、MCP 配置本来就不在 draftOf 里；「允许管理员工」新员工一律关 */
+function duplicateDraft(src: TeamEmployee, suffix: string): EmployeeDraft {
+  return { ...draftOf(src), name: `${src.name}${suffix}`, allow_manage_employees: undefined, skill_ids: src.skills.map((x) => x.id) };
+}
+
 export function CreateEmployeePage() {
   const { t } = useTranslation('teamEmployees');
   const spaceId = useTeamSpaceId();
@@ -64,7 +79,9 @@ export function CreateEmployeePage() {
   const location = useLocation();
   const dialog = useOptionalConfirmDialog();
   const members = useSpaceMembers(spaceId);
-  const [step, setStep] = useState<Step>('choose');
+  // 地址里的 ?duplicate=<id>：复制模式，直接进表单
+  const duplicateId = new URLSearchParams(location.search).get('duplicate');
+  const [step, setStep] = useState<Step>(duplicateId ? 'form' : 'choose');
   const [draft, setDraft] = useState<EmployeeDraft>(() => ({ ...EMPTY_DRAFT, avatar: randomAvatar() }));
   const [idea, setIdea] = useState('');
   const [ideaEngine, setIdeaEngine] = useState<Engine>('claude');
@@ -73,6 +90,15 @@ export function CreateEmployeePage() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<DraftMessage[]>([]);
   const [sending, setSending] = useState(false);
+  /** 正在等回复的那句话：先显示在对话里 */
+  const [pendingText, setPendingText] = useState('');
+  /** 正在跑的那一轮起草：停止时按它放弃、通知 Server */
+  const turnRef = useRef<{ id: string; stop: () => void } | null>(null);
+  const [duplicate, setDuplicate] = useState<{
+    source: TeamEmployee | null;
+    state: 'loading' | 'ready' | 'missing' | 'failed';
+    message: string;
+  }>({ source: null, state: duplicateId ? 'loading' : 'ready', message: '' });
   const [chatError, setChatError] = useState('');
   const [unfinished, setUnfinished] = useState<DraftSessionSummary[]>([]);
   const pendingSave = useRef<{ id: string; draft: EmployeeDraft } | null>(null);
@@ -118,6 +144,51 @@ export function CreateEmployeePage() {
     setStep('form');
   };
 
+  const loadDuplicate = () => {
+    if (!duplicateId) return () => undefined;
+    let live = true;
+    setDuplicate({ source: null, state: 'loading', message: '' });
+    employeeApi.get(duplicateId).then(
+      (src) => {
+        if (!live) return;
+        setDraft((d) => ({ ...duplicateDraft(src, t('create.duplicateSuffix')), avatar: d.avatar }));
+        setDuplicate({ source: src, state: 'ready', message: '' });
+      },
+      (e) => {
+        if (!live) return;
+        const err = decodeTeamError(e);
+        setDuplicate({ source: null, state: err.status === 404 ? 'missing' : 'failed', message: err.message });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在要复制的员工 id 变时取
+  useEffect(loadDuplicate, [duplicateId]);
+
+  /** 跑一轮起草：返回 null 表示用户点了停止（这一轮的结果丢掉，也不报错） */
+  const runTurn = async <T,>(call: (turnId: string) => Promise<T>): Promise<T | null> => {
+    const id = newTurnId();
+    let stop: () => void = () => undefined;
+    const stopped = new Promise<null>((resolve) => {
+      stop = () => resolve(null);
+    });
+    turnRef.current = { id, stop };
+    try {
+      return await Promise.race([call(id), stopped]);
+    } finally {
+      if (turnRef.current?.id === id) turnRef.current = null;
+    }
+  };
+  const stopTurn = () => {
+    const turn = turnRef.current;
+    if (!turn) return;
+    turnRef.current = null;
+    turn.stop();
+    employeeApi.cancelDraft(spaceId, turn.id).catch(() => undefined);
+  };
+
   // 起点页列出没建完的起草；地址带 ?draft= 时直接接上那一段
   useEffect(() => {
     if (step !== 'choose') return;
@@ -148,9 +219,13 @@ export function CreateEmployeePage() {
   const sendChat = async (message: string) => {
     if (!sessionId) return false;
     setSending(true);
+    setPendingText(message);
     setChatError('');
     try {
-      const out = await employeeApi.draft(spaceId, { message, engine: draft.engine, session_id: sessionId, draft });
+      const out = await runTurn((turn_id) =>
+        employeeApi.draft(spaceId, { message, engine: draft.engine, session_id: sessionId, draft, turn_id }),
+      );
+      if (!out) return false;
       setMessages(out.messages);
       setDraft((d) => ({ ...d, ...out.patch }));
       return true;
@@ -159,6 +234,7 @@ export function CreateEmployeePage() {
       return false;
     } finally {
       setSending(false);
+      setPendingText('');
     }
   };
 
@@ -183,11 +259,12 @@ export function CreateEmployeePage() {
     setStep('choose');
   };
 
-  const generate = async () => {
+  const generate = async (text = idea) => {
     setBusy(true);
     setError(null);
     try {
-      const out = await employeeApi.draft(spaceId, { message: idea.trim(), engine: ideaEngine });
+      const out = await runTurn((turn_id) => employeeApi.draft(spaceId, { message: text.trim(), engine: ideaEngine, turn_id }));
+      if (!out) return;
       setDraft((d) => ({
         ...EMPTY_DRAFT,
         avatar: d.avatar,
@@ -235,25 +312,59 @@ export function CreateEmployeePage() {
     }
   };
 
+  const elapsed = useElapsedSeconds(busy && step === 'ai');
+  const duplicating = !!duplicateId;
   const missingName = !draft.name.trim();
   const blocked = step === 'form' && (missingName || nameTaken);
 
+  const pageTitle = (
+    <span className="flex min-w-0 items-center gap-2">
+      <Button variant="secondary" tone="quiet" size="xs" aria-label={t('detail.back')} onClick={back}>
+        <ArrowLeft size={14} />
+      </Button>
+      <span className="truncate">{duplicate.source ? t('create.duplicateTitle', { name: duplicate.source.name }) : t('create.title')}</span>
+    </span>
+  );
+
+  // 复制：原员工还没取回来 / 不存在 / 取失败，先不画表单
+  if (duplicating && duplicate.state !== 'ready') {
+    const backToList = (
+      <Button size="sm" compact tone="quiet" onClick={back}>
+        {t('detail.backToList')}
+      </Button>
+    );
+    return (
+      <TeamPage title={pageTitle}>
+        {duplicate.state === 'loading' ? (
+          <SkeletonDetail />
+        ) : duplicate.state === 'missing' ? (
+          <LoadFailed title={t('detail.notFoundTitle')} message={t('detail.notFound')}>
+            {backToList}
+          </LoadFailed>
+        ) : (
+          <LoadFailed title={t('detail.loadFailedTitle')} message={duplicate.message || t('detail.loadFailedDefault')} onRetry={loadDuplicate}>
+            {backToList}
+          </LoadFailed>
+        )}
+      </TeamPage>
+    );
+  }
+
   return (
-    <TeamPage
-      title={
-        <span className="flex min-w-0 items-center gap-2">
-          <Button variant="secondary" tone="quiet" size="xs" aria-label={t('detail.back')} onClick={back}>
-            <ArrowLeft size={14} />
-          </Button>
-          <span className="truncate">{t('create.title')}</span>
-        </span>
-      }
-    >
+    <TeamPage title={pageTitle}>
       <div className="flex h-full flex-col">
         {onboarding && <OnboardingStrip step="employee" onSkip={() => navigate(teamPath(spaceId, 'employees?new'), { replace: true })} />}
         <div className="flex min-h-0 flex-1">
           {step === 'form' && sessionId && (
-            <DraftChat messages={messages} sending={sending} error={chatError} onSend={sendChat} onDiscard={() => void discard()} />
+            <DraftChat
+              messages={messages}
+              sending={sending}
+              pending={pendingText}
+              error={chatError}
+              onSend={sendChat}
+              onStop={stopTurn}
+              onDiscard={() => void discard()}
+            />
           )}
           <div className="min-h-0 flex-1 overflow-auto">
             {step === 'choose' && (
@@ -296,6 +407,14 @@ export function CreateEmployeePage() {
                       className={FIELD_CLASS}
                     />
                   </Field>
+                  {!idea.trim() && !busy && (
+                    <DraftExamples
+                      onPick={(text) => {
+                        setIdea(text);
+                        void generate(text);
+                      }}
+                    />
+                  )}
                   <Field label={t('form.engine')}>
                     <EngineSwitch value={ideaEngine} onChange={setIdeaEngine} />
                   </Field>
@@ -304,6 +423,11 @@ export function CreateEmployeePage() {
             )}
             {step === 'form' && (
               <div className="mx-auto max-w-3xl px-6 py-6">
+                {duplicating && (
+                  <p role="note" className="mb-4 rounded-lg bg-[var(--surface-chip)] px-3 py-2 text-13 text-[var(--text-secondary)]">
+                    {t('create.duplicateNotice')}
+                  </p>
+                )}
                 <EmployeeForm spaceId={spaceId} value={draft} members={members} nameTaken={nameTaken} nameRef={nameRef} onChange={patch} />
               </div>
             )}
@@ -311,9 +435,11 @@ export function CreateEmployeePage() {
         </div>
         {step !== 'choose' && (
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-6 py-3">
-            <Button variant="secondary" size="md" compact className="mr-auto" onClick={() => go('choose')} disabled={busy}>
-              {t('create.back')}
-            </Button>
+            {!duplicating && (
+              <Button variant="secondary" size="md" compact className="mr-auto" onClick={() => go('choose')} disabled={busy}>
+                {t('create.back')}
+              </Button>
+            )}
             {error && (
               <p role="alert" className="min-w-0 flex-1 truncate text-right text-sm text-[var(--error-fg)]" title={error.raw}>
                 {error.text}
@@ -327,8 +453,19 @@ export function CreateEmployeePage() {
             <Button variant="secondary" size="md" compact onClick={back} disabled={busy}>
               {t('common.cancel')}
             </Button>
-            {step === 'ai' ? (
-              <Button variant="cta" size="md" compact onClick={() => void generate()} disabled={!idea.trim() || busy} loading={busy}>
+            {step === 'ai' && busy ? (
+              <>
+                <span className="text-12 text-[var(--text-secondary)]">
+                  {t('create.chat.thinking')}
+                  {elapsed > 0 && ` ${t('create.elapsed', { seconds: elapsed })}`}
+                </span>
+                <Button variant="cta" size="md" compact onClick={stopTurn}>
+                  <Square size={13} />
+                  {t('create.stop')}
+                </Button>
+              </>
+            ) : step === 'ai' ? (
+              <Button variant="cta" size="md" compact onClick={() => void generate()} disabled={!idea.trim()}>
                 {t('create.generate')}
               </Button>
             ) : (
