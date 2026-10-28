@@ -226,5 +226,25 @@
   "byModel": "按模型",
   "runList": "每次运行",
   "noteEstimate": "费用是按模型价目表估算的。",
-  "noteUnmapped": "{{models}} 未配置单价，费用按 0 计。"
+  "noteUnmapped": "{{models}} 未配置单价，费用按 0 计。",
+  "inline": {
+    "label": "{{name}} 的运行",
+    "queued": "等待可用的数字员工。",
+    "starting": "正在准备数字员工会话。",
+    "waitingDirectory": "等待工作区就绪。",
+    "waitingResponse": "等待数字员工响应。",
+    "thinking": "思考中",
+    "message": "消息",
+    "error": "出错",
+    "tool": "调用工具",
+    "stopping": "正在停止...",
+    "viewActivity": "查看执行过程",
+    "steps": "{{count}} 个步骤",
+    "loading": "加载中…",
+    "loadFailed": "执行记录加载失败。",
+    "tryAgain": "再试一次",
+    "empty": "暂无执行记录。",
+    "showEarlier": "显示更早的 {{count}} 步",
+    "fullLog": "打开完整日志"
+  }
 }

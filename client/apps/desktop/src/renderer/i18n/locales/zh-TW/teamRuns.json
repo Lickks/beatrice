@@ -226,5 +226,25 @@
   "byModel": "按模型",
   "runList": "每次執行",
   "noteEstimate": "費用是按模型價目表估算的。",
-  "noteUnmapped": "{{models}} 未設定單價，費用按 0 計。"
+  "noteUnmapped": "{{models}} 未設定單價，費用按 0 計。",
+  "inline": {
+    "label": "{{name}} 的執行",
+    "queued": "等待可用的數位員工。",
+    "starting": "正在準備數位員工工作階段。",
+    "waitingDirectory": "等待工作區就緒。",
+    "waitingResponse": "等待數位員工回應。",
+    "thinking": "思考中",
+    "message": "訊息",
+    "error": "出錯",
+    "tool": "呼叫工具",
+    "stopping": "正在停止...",
+    "viewActivity": "查看執行過程",
+    "steps": "{{count}} 個步驟",
+    "loading": "載入中…",
+    "loadFailed": "執行記錄載入失敗。",
+    "tryAgain": "再試一次",
+    "empty": "暫無執行記錄。",
+    "showEarlier": "顯示更早的 {{count}} 步",
+    "fullLog": "開啟完整日誌"
+  }
 }

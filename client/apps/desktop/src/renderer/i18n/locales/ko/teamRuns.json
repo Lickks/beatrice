@@ -226,5 +226,25 @@
   "byModel": "모델별",
   "runList": "실행 목록",
   "noteEstimate": "비용은 모델 가격표로 추정한 값입니다.",
-  "noteUnmapped": "{{models}}은(는) 단가가 설정되지 않아 비용을 0으로 계산합니다."
+  "noteUnmapped": "{{models}}은(는) 단가가 설정되지 않아 비용을 0으로 계산합니다.",
+  "inline": {
+    "label": "{{name}}의 실행",
+    "queued": "사용 가능한 디지털 직원을 기다리는 중입니다.",
+    "starting": "디지털 직원 세션을 준비하는 중입니다.",
+    "waitingDirectory": "작업 공간이 준비되기를 기다리는 중입니다.",
+    "waitingResponse": "디지털 직원의 응답을 기다리는 중입니다.",
+    "thinking": "생각 중",
+    "message": "메시지",
+    "error": "오류",
+    "tool": "도구 호출",
+    "stopping": "중지하는 중...",
+    "viewActivity": "실행 과정 보기",
+    "steps": "{{count}}단계",
+    "loading": "불러오는 중…",
+    "loadFailed": "실행 기록을 불러오지 못했습니다.",
+    "tryAgain": "다시 시도",
+    "empty": "아직 실행 기록이 없습니다.",
+    "showEarlier": "이전 {{count}}단계 보기",
+    "fullLog": "전체 로그 열기"
+  }
 }

@@ -54,6 +54,7 @@ import type { ActivityEntry, TeamComment, TeamIssue, TeamRun, TeamSupplement, Ti
 import { CommentComposer } from './CommentComposer';
 import { useCommentFocus } from './commentFocus';
 import { useFindHit } from './IssueFind';
+import { InlineRunBlock, inlineRunsOf } from './InlineRunBlock';
 import { EmojiPicker, Reactions } from './Reactions';
 
 type CommentEntry = Extract<TimelineEntry, { type: 'comment' }>;
@@ -759,12 +760,15 @@ function Thread({
   working,
   supplements,
   repeat,
+  liveRuns,
   onChanged,
 }: {
   root: TeamComment;
   replies: TeamComment[];
   issue: TeamIssue;
   runs: TeamRun[];
+  /** 由这一串里某条评论叫起来、该在回复框上方画运行块的运行 */
+  liveRuns: TeamRun[];
   /** 正在这个任务上运行的数字员工 id */
   working: Set<string>;
   supplements: Record<string, TeamSupplement>;
@@ -857,6 +861,9 @@ function Thread({
           {t('comment.collapse')}
         </button>
       )}
+      {liveRuns.map((r) => (
+        <InlineRunBlock key={r.id} run={r} onChanged={onChanged} />
+      ))}
       {replying ? (
         <div className="ml-8 pb-2">
           <CommentComposer
@@ -934,6 +941,25 @@ export function Timeline({
   const blocks = useMemo(() => timelineBlocks(merged.entries), [merged]);
   const lastActivities = blocks.findLast((b) => b.kind === 'activities')?.id;
   const working = useMemo(() => new Set(runs.filter((r) => r.status === 'running').map((r) => r.employee_id)), [runs]);
+  // 运行块按触发它的评论落到那一串；没有触发评论（指派、唤醒、定时）或那条评论不在时间线里的，放在时间线末尾
+  const { byThread, loose } = useMemo(() => {
+    const roots = new Set(blocks.flatMap((b) => (b.kind === 'thread' ? [b.root.id] : [])));
+    const rootOf = new Map<string, string>();
+    const sourceRunIds = new Set<string>();
+    for (const e of entries) {
+      if (e.type !== 'comment') continue;
+      rootOf.set(e.id, e.thread_root_id);
+      if (e.source_run_id) sourceRunIds.add(e.source_run_id);
+    }
+    const byThread = new Map<string, TeamRun[]>();
+    const loose: TeamRun[] = [];
+    for (const r of inlineRunsOf(runs, sourceRunIds)) {
+      const root = r.trigger_comment_id ? rootOf.get(r.trigger_comment_id) : undefined;
+      if (root && roots.has(root)) byThread.set(root, [...(byThread.get(root) ?? []), r]);
+      else loose.push(r);
+    }
+    return { byThread, loose };
+  }, [entries, runs, blocks]);
   return (
     <div role="feed">
       {blocks.map((b) => {
@@ -959,10 +985,18 @@ export function Timeline({
             working={working}
             supplements={supplements}
             repeat={merged.repeats.get(b.root.id)}
+            liveRuns={byThread.get(b.root.id) ?? []}
             onChanged={onChanged}
           />
         );
       })}
+      {loose.length > 0 && (
+        <div className="my-3" data-inline-runs-loose>
+          {loose.map((r) => (
+            <InlineRunBlock key={r.id} run={r} onChanged={onChanged} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

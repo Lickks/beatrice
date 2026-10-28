@@ -88,6 +88,7 @@ export function useRunActions(onChanged: () => void) {
         })
       : true;
     if (ok) void call(`/team/v1/runs/${run.id}/cancel`);
+    return ok;
   };
   const retry = (run: TeamRun) => void call(`/team/v1/runs/${run.id}/retry`);
   return { error, stop, retry };
@@ -559,7 +560,7 @@ const KIND_BADGE: Record<TranscriptKind, string> = {
 
 type Filter = 'all' | 'tools' | 'errors';
 
-function TranscriptRow({
+export function TranscriptRow({
   item,
   index,
   blockKey,
