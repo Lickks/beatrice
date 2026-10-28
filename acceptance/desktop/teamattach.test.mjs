@@ -1,4 +1,4 @@
-// Team · 附件与 HTML 渲染（桌面）：D-660 ```html 代码块就地渲染（沙箱、脚本能跑、切源码）；D-661 评论框粘贴截图进草稿、刷新不丢、随评论发出；
+// Team · 附件与 HTML 渲染（桌面）：D-660 ```html 代码块就地渲染（沙箱、脚本能跑、切源码）；D-661 评论框粘贴截图嵌进评论正文、刷新不丢、随评论发出；
 // D-662 文件拖到评论框 / 任务描述上上传（描述里图片就地显示、其余是文件卡片）；D-663 新建任务弹窗拖进来、描述里粘贴的文件随任务提交；D-664 附件应用内预览（文本、HTML、图片、PDF、
 // 不支持的类型）和交付物点开也是预览；D-665 对话输入框粘贴超过 4000 字变成 pasted-text.txt 附件。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
@@ -163,23 +163,26 @@ test(acc.case('D-660', '```html 代码块：评论里就地渲染成带标题的
   assert.ok(await frame.isVisible(), '切回预览后看不到渲染框');
 });
 
-test(acc.case('D-661', '评论框粘贴截图：传完进草稿，刷新后还在，发送时随评论发出、草稿清空'), async () => {
+test(acc.case('D-661', '评论框粘贴截图：当场在光标处嵌进评论正文，刷新后还在，发送时随评论发出、评论里直接显示这张图'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, {});
   await openIssue(space, issue);
   await dispatchFiles(commentBox(), 'paste', [{ name: 'acc-shot.png', type: 'image/png', text: 'png' }]);
-  await draftChip('acc-shot.png').waitFor();
+  await commentBox().locator('img').first().waitFor();
+  assert.equal(await draftChip('acc-shot.png').count(), 0, '截图不该进待发附件条，应该嵌在正文里');
 
   await page.reload();
   await commentBox().waitFor();
-  await draftChip('acc-shot.png').waitFor();
+  await commentBox().locator('img').first().waitFor();
   await commentBox().click();
+  await page.keyboard.press('Control+End');
   await page.keyboard.type('acc 看截图');
   await press(page.getByRole('button', { name: '发送', exact: true }));
   const sent = await until(async () => (await commentsOf(issue)).find((c) => c.content.includes('acc 看截图')), '评论没发出去');
   assert.deepEqual(sent.attachments.map((a) => a.filename), ['acc-shot.png'], '截图没有随评论发出');
-  await draftChip('acc-shot.png').waitFor({ state: 'detached' });
-  await card('acc-shot.png').waitFor();
+  assert.match(sent.content, /!\[acc-shot\.png\]\(attachment:\/\/[^)]+\)/, '评论正文里没有图片引用');
+  await page.locator(`[data-comment-id="${sent.id}"] img`).first().waitFor();
+  assert.equal(await commentBox().locator('img').count(), 0, '发送后输入框里还留着图');
 });
 
 test(acc.case('D-662', '拖文件：拖到评论框上出虚线框、放下进草稿；拖到任务描述里，文件卡片就地出现在正文、同时挂成任务附件'), async () => {
