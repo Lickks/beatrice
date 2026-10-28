@@ -18,6 +18,22 @@ export const CommentFocusContext = createContext<CommentFocus>({ target: null, h
 
 export const useCommentFocus = () => useContext(CommentFocusContext);
 
+/**
+ * 定位评论落在哪条：被删的回复不画（留着的墓碑只为让子回复有父级），落到它上面最近一条没删的回复，
+ * 没有就落讨论首条（照 Multica commentLandingTarget）。被删的首条仍画占位，落在它自己上。`entries` 按时间序。
+ */
+export function commentLandingTarget(
+  commentId: string | null | undefined,
+  entries: readonly { id: string; type: string; thread_root_id?: string; deleted_at?: string | null }[],
+): string | null {
+  if (!commentId) return null;
+  const hit = entries.find((e) => e.type === 'comment' && e.id === commentId);
+  if (!hit?.deleted_at || !hit.thread_root_id || hit.id === hit.thread_root_id) return commentId;
+  const replies = entries.filter((e) => e.type === 'comment' && e.thread_root_id === hit.thread_root_id && e.id !== e.thread_root_id);
+  for (let i = replies.findIndex((r) => r.id === commentId) - 1; i >= 0; i--) if (!replies[i].deleted_at) return replies[i].id;
+  return hit.thread_root_id;
+}
+
 /** 高亮多久（照 Multica 2500ms） */
 const HIGHLIGHT_MS = 2500;
 /** 等元素出现 / 高度稳定最多这么多帧（约 0.5 秒） */

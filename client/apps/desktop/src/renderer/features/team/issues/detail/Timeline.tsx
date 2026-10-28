@@ -927,7 +927,8 @@ export function Timeline({
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const replies = new Map<string, TeamComment[]>();
   for (const c of entries) {
-    if (c.type === 'comment' && c.id !== c.thread_root_id) replies.set(c.thread_root_id, [...(replies.get(c.thread_root_id) ?? []), c]);
+    // 删掉的回复不画（照 Multica：只有讨论首条留「已删除」占位），它的子回复平铺在原处
+    if (c.type === 'comment' && c.id !== c.thread_root_id && !c.deleted_at) replies.set(c.thread_root_id, [...(replies.get(c.thread_root_id) ?? []), c]);
   }
   const merged = useMemo(() => mergeRepeatedRunErrors(entries), [entries]);
   const blocks = useMemo(() => timelineBlocks(merged.entries), [merged]);

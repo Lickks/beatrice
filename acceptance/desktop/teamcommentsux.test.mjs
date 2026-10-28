@@ -1,6 +1,6 @@
 // Team · 评论框补齐 Multica（桌面）：D-780 编辑评论用同一个评论框（@、触发预览、加附件）；D-781 回复运行中的员工「停止并重新开始」；
 // D-782 设置·评论「评论栏固定在底部」；D-783 回复运行中员工的默认方式改成「这一轮结束后开始」；D-784 @项目；
-// D-785 任务编号边打边变 chip；D-786 提及与外链的悬停卡片。
+// D-785 任务编号边打边变 chip；D-786 提及与外链的悬停卡片；D-1020 删评论：回复不留痕、有回复的首条留「评论已删除」。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉；改过的本机评论偏好在 finally 里清掉。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -315,4 +315,29 @@ test(acc.case('D-786', '悬停卡片：评论里的任务、项目、数字员�
   await card.getByRole('button', { name: '复制链接', exact: true }).waitFor();
   await card.getByRole('button', { name: '在浏览器中打开', exact: true }).waitFor();
   await page.mouse.move(0, 0);
+});
+
+test(acc.case('D-1020', '删评论：被删的回复不留痕（后面的回复照常显示），有回复的首条留「评论已删除」占位'), async () => {
+  const space = await createSpace();
+  const issue = await createIssue(space, {});
+  const reply = (content, parent) => api('POST', `/team/v1/issues/${issue.id}/comments`, { body: { content, parent_id: parent.id } });
+  const root = await postComment(issue, 'acc 首条');
+  const a = await reply('acc 回复甲', root);
+  await reply('acc 回复乙', a); // 乙回复甲：删甲时甲有回复，服务端留墓碑
+  const c = await reply('acc 回复丙', root);
+  await api('DELETE', `/team/v1/comments/${a.id}`);
+  await api('DELETE', `/team/v1/comments/${c.id}`);
+
+  await openIssue(space, issue);
+  await page.getByText('acc 回复乙', { exact: true }).waitFor();
+  assert.equal(await page.locator(`[data-comment-id="${a.id}"]`).count(), 0, '被删（留墓碑）的回复甲还在画');
+  assert.equal(await page.getByText('acc 回复丙').count(), 0, '被删的回复丙还在');
+  assert.equal(await page.locator('[data-deleted]').count(), 0, '回复被删后页面上不该有「评论已删除」占位');
+
+  // 删首条（还有乙）：首条留占位，乙照常
+  await api('DELETE', `/team/v1/comments/${root.id}`);
+  await page.reload();
+  await page.locator(`[data-comment-id="${root.id}"][data-deleted]`).waitFor();
+  await page.getByText('acc 回复乙', { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-deleted]').count(), 1, '页面上应只有首条这一个「评论已删除」占位');
 });
