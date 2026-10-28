@@ -126,7 +126,7 @@ Beatrice 的形态不同（没有运行时、没有网页、数字员工是独�
       Multica 认的旧容器是 `mcp`。
 29. **名字和头像**：照 Multica PATCH /api/me 由本人改，存 Server，团队空间里所有真人头像都用它、没设才用首字母。差别：
     - 头像存成 `users.avatar` 里的 data URL（客户端裁成 128 像素正方形，Server 限 256 KB、只收图片），Multica 先传文件存储、存 URL。接口是 `PATCH /team/v1/me/profile`，和「关于你」/ 时区的 `/team/v1/me` 分开：Solo 也用它。
-    - 入口是应用设置「通用」顶部的资料卡（Solo、Team 共用，Multica 在账号设置），Team 设置「个人 → 个人资料」第一行点「编辑」打开同一个对话框。
+    - 入口是应用设置「通用」顶部的资料卡（Solo、Team 共用，Multica 在账号设置），Team 设置「个人 → 个人资料」第一行照 Multica 原地改：名字输入框失焦 / 回车就存，点头像选图就存，有自定义头像时旁边有「恢复默认头像」，写的是同一份资料。
     - Server 连不上时先存本机、提示一句，下次打开 Beatrice 自动补写；每次启动 / 登录和 Server 对一次账（Multica 是网页，没有本机这份）。
     - 改了给本人所在的每个团队空间推 `member:updated`，名册和头像跟着刷新（Multica 改资料不推，只在改角色时推）。
     - 管理端照旧能改显示名；本人这边下次启动 / 登录时跟过来。

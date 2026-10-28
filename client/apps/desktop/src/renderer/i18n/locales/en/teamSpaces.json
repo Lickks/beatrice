@@ -233,7 +233,7 @@
     "failed": "Failed to save. Please try again.",
     "identity": "Name and avatar",
     "identityHint": "This is what people in your team spaces see. Same as the profile card at the top of App settings → General.",
-    "edit": "Edit"
+    "changeAvatar": "Click to change avatar"
   },
   "member": {
     "breadcrumb": "Members",

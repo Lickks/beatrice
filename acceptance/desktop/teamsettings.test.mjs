@@ -1,5 +1,5 @@
 // Team · 设置与快捷键（补齐 Multica）：D-930 Team 快捷键在应用设置里能看能改；D-931 评论框跟随应用设置的发送键；
-// D-932 个人资料的「关于你」和时区；D-933 复制空间 URL、成员名册按名字搜。
+// D-932 个人资料的「关于你」和时区；D-1544 个人资料行内改名字；D-933 复制空间 URL、成员名册按名字搜。
 // 团队空间、任务经控制面 /team/v1 对外接口准备，收尾删掉；改过的快捷键、发送键、个人资料都按原值放回。
 import assert from 'node:assert/strict';
 import { acc, accName, after, app, before, CP_URL, detach, go, PASSWORD, press, seen, test, USER } from './desktop.mjs';
@@ -185,6 +185,33 @@ test(acc.case('D-932', '个人资料：写「关于你」失焦保存，选时�
       const now = await api('GET', '/team/v1/me', { token: me.token });
       return now.timezone === (original.timezone ?? '') && now.profile_description === (original.profile_description ?? '');
     }, '个人资料没放回原值');
+  }
+});
+
+test(acc.case('D-1544', '个人资料页名字原地改：输入框里改名字回车就存，不开对话框；清空失焦不存、放回原样'), async () => {
+  const me = await login(USER, PASSWORD);
+  const space = await createSpace(me.token);
+  const profile = () => api('GET', '/team/v1/me/profile', { token: me.token });
+  const original = (await profile()).display_name;
+  const box = page.getByRole('textbox', { name: '名字和头像', exact: true });
+  const name = accName('name');
+  await go(page, `#/team/${space.id}/settings?tab=profile`);
+  await page.getByRole('heading', { name: '个人资料', exact: true }).waitFor();
+  try {
+    assert.equal(await page.getByRole('button', { name: '编辑', exact: true }).count(), 0, '个人资料页还有「编辑」按钮');
+    assert.equal(await box.inputValue(), original, '名字输入框里不是当前名字');
+    await box.fill(name);
+    await box.press('Enter');
+    await until(async () => (await profile()).display_name === name, '回车后新名字没存到服务端');
+    assert.equal(await page.getByRole('dialog').count(), 0, '改名字弹出了对话框');
+    await box.fill('');
+    await blur();
+    await until(async () => (await box.inputValue()) === name, '清空失焦后输入框没回到原名字');
+    assert.equal((await profile()).display_name, name, '清空失焦把名字改成了空');
+  } finally {
+    await box.fill(original);
+    await box.press('Enter');
+    await until(async () => (await profile()).display_name === original, '名字没放回原来的');
   }
 });
 

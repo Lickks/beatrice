@@ -233,7 +233,7 @@
     "failed": "儲存失敗，請重試。",
     "identity": "名字和頭像",
     "identityHint": "團隊空間裡的人看到的就是這個，和「應用程式設定 → 通用」頂部的資料卡是同一份。",
-    "edit": "編輯"
+    "changeAvatar": "點擊更換頭像"
   },
   "member": {
     "breadcrumb": "成員",

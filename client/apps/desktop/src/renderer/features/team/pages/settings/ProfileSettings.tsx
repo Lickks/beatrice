@@ -1,10 +1,11 @@
 /**
  * 设置·个人资料（照 Multica account-tab 名字头像、「关于你」+ preferences-tab「时区」）：按人存，所有团队空间共用。
- * 名字和头像和应用设置的资料卡是同一份（存 Server），这里点「编辑」打开同一个对话框。
+ * 名字和头像和应用设置的资料卡是同一份（存 Server）：这里原地改，名字失焦 / 回车就存，点头像选图就存，
+ * 不开对话框（共用的 ProfileEditDialog 只给 Solo 应用设置用）。
  * 「关于你」在你是所有者的数字员工每次运行时带给它（最多 2000 字），失焦自动保存。
  * 时区用于 Team 里的唤醒时间、用量按天统计，以及新建自动化 / 唤醒的默认时区；「跟随系统」就用这台电脑的时区。
  */
-import { Globe } from 'lucide-react';
+import { Globe, RotateCcw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -14,9 +15,8 @@ import {
   SETTINGS_ROW_HINT_CLASS,
   SETTINGS_ROW_LABEL_CLASS,
 } from '@/components/settings/settingsRowClasses';
-import { ProfileEditDialog } from '@/components/settings/ProfileEditDialog';
-import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
+import { Tip } from '@/components/ui/tooltip';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -35,14 +35,18 @@ const MAX_DESCRIPTION = 2000;
 export function ProfileSettings() {
   const { t } = useTranslation('teamSpaces');
   const { t: ta } = useTranslation('teamAutopilots');
+  const { t: tc } = useTranslation();
   const me = useTeamMe();
   const { user } = useAuth();
-  const [editing, setEditing] = useState(false);
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [desc, setDesc] = useState<string | null>(null);
   // 拿到资料后填一次；之后以本地编辑为准，保存成功由 useTeamMe 带回同样的值
   useEffect(() => {
     if (me && desc === null) setDesc(me.profile_description ?? '');
   }, [me, desc]);
+  const name = user?.name || me?.display_name || '';
+  // 头像 / 名字由主进程广播回来后以最新值为准
+  useEffect(() => setNameDraft(null), [name]);
   const tz = me?.timezone ?? '';
   const system = systemTimezone();
   const zones = useTimezoneOptions(tz || system);
@@ -62,7 +66,30 @@ export function ProfileSettings() {
   };
   const systemLabel = t('profile.timezoneSystem', { city: timezoneCity(ta, system) });
 
-  const name = user?.name || me.display_name;
+  // 名字和头像走和应用设置资料卡同一个 IPC（直写 Server）；name: null = 不改名
+  const saveIdentity = async (params: Parameters<typeof window.electronAPI.profileUpdate>[0]) => {
+    try {
+      const result = await window.electronAPI.profileUpdate(params);
+      if (result?.synced === false) toast.warning(tc('settings.userProfile.edit.savedLocally'));
+      else toast.success(t('profile.saved'));
+    } catch {
+      toast.error(tc('settings.userProfile.edit.saveFailed'));
+    }
+  };
+  const saveName = () => {
+    const next = (nameDraft ?? name).trim();
+    setNameDraft(null);
+    if (next && next !== name) void saveIdentity({ name: next, avatar: { type: 'keep' } });
+  };
+  const chooseAvatar = async () => {
+    try {
+      const picked = await window.electronAPI.profileChooseAvatar();
+      if (picked.canceled || !picked.filePath) return;
+      await saveIdentity({ name: null, avatar: { type: 'set', filePath: picked.filePath } });
+    } catch {
+      toast.error(tc('settings.userProfile.edit.avatarInvalid'));
+    }
+  };
   return (
     <div className={SETTINGS_CARD_CLASS}>
       <div data-settings-anchor="identity" className="grid items-center gap-2 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6">
@@ -71,12 +98,24 @@ export function ProfileSettings() {
           <p className={cn(SETTINGS_ROW_HINT_CLASS, 'mt-1')}>{t('profile.identityHint')}</p>
         </div>
         <div className="flex min-w-0 items-center gap-3">
-          <MemberFace avatar={user?.avatar ?? undefined} name={name} className="h-9 w-9 text-14" />
-          <span className="min-w-0 flex-1 truncate text-13 font-medium">{name}</span>
-          <Button variant="secondary" size="sm" compact onClick={() => setEditing(true)}>
-            {t('profile.edit')}
-          </Button>
-          <ProfileEditDialog open={editing} onOpenChange={setEditing} />
+          <Tip text={t('profile.changeAvatar')}>
+            <button type="button" aria-label={t('profile.changeAvatar')} onClick={() => void chooseAvatar()}
+              className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
+              <MemberFace avatar={user?.avatar ?? undefined} name={name} className="h-9 w-9 text-14" />
+            </button>
+          </Tip>
+          <Input className="min-w-0 flex-1" size="sm" ariaLabel={t('profile.identity')} maxLength={40}
+            value={nameDraft ?? name} onChange={setNameDraft} onBlur={saveName}
+            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+          {user?.avatar && (
+            <Tip text={tc('settings.userProfile.edit.resetAvatar')}>
+              <button type="button" aria-label={tc('settings.userProfile.edit.resetAvatar')}
+                onClick={() => void saveIdentity({ name: null, avatar: { type: 'reset' } })}
+                className="shrink-0 rounded-full p-1 text-[var(--text-tertiary)] hover:text-[var(--text-primary)]">
+                <RotateCcw size={14} />
+              </button>
+            </Tip>
+          )}
         </div>
       </div>
       <div className={SETTINGS_ROW_DIVIDER_CLASS} />

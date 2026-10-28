@@ -10,10 +10,11 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:bob' } }) }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:bob', name: 'Bob', avatar: 'data:image/png;base64,AA' } }) }));
 vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()), teamApi: api }));
 
+import { toast } from '@/lib/toast';
 import { localTimezone } from '../autopilots/autopilotData';
 import { ProfileSettings } from '../pages/settings/ProfileSettings';
 import { setPreferredTimezone, systemTimezone, teamTimezone } from '../timezone';
@@ -67,5 +68,37 @@ describe('ProfileSettings', () => {
     fireEvent.click(await screen.findByText(/Asia\/Tokyo/));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/team/v1/me', { timezone: 'Asia/Tokyo' }));
     expect(teamTimezone()).toBe('Asia/Tokyo');
+  });
+
+  it('名字失焦 / 回车就存，没改或清空不存；点头像选图就存，恢复默认头像直接存；Server 连不上给黄色提示', async () => {
+    api.get.mockResolvedValue({ id: 'u-bob', username: 'bob', display_name: 'Bob', profile_description: '', timezone: '' });
+    const profileUpdate = vi.fn().mockResolvedValue({ ok: true });
+    const profileChooseAvatar = vi.fn().mockResolvedValue({ canceled: false, filePath: '/tmp/a.png', previewDataUrl: 'data:' });
+    vi.stubGlobal('window', Object.assign(window, { electronAPI: { profileUpdate, profileChooseAvatar } }));
+    render(<ProfileSettings />);
+    const name = (await screen.findByLabelText('profile.identity')) as HTMLInputElement;
+    expect(name.value).toBe('Bob');
+    fireEvent.blur(name);
+    fireEvent.change(name, { target: { value: '  ' } });
+    fireEvent.blur(name);
+    expect(profileUpdate).not.toHaveBeenCalled();
+    expect(name.value).toBe('Bob');
+    fireEvent.change(name, { target: { value: ' Bobby ' } });
+    fireEvent.keyDown(name, { key: 'Enter' });
+    fireEvent.blur(name);
+    await waitFor(() => expect(profileUpdate).toHaveBeenCalledWith({ name: 'Bobby', avatar: { type: 'keep' } }));
+    expect(profileUpdate).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('profile.saved'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'profile.changeAvatar' }));
+    await waitFor(() => expect(profileUpdate).toHaveBeenLastCalledWith({ name: null, avatar: { type: 'set', filePath: '/tmp/a.png' } }));
+    profileUpdate.mockResolvedValueOnce({ ok: true, synced: false });
+    fireEvent.click(screen.getByRole('button', { name: 'settings.userProfile.edit.resetAvatar' }));
+    await waitFor(() => expect(profileUpdate).toHaveBeenLastCalledWith({ name: null, avatar: { type: 'reset' } }));
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('settings.userProfile.edit.savedLocally'));
+    profileUpdate.mockRejectedValueOnce(new Error('x'));
+    fireEvent.change(name, { target: { value: 'Z' } });
+    fireEvent.blur(name);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.userProfile.edit.saveFailed'));
   });
 });

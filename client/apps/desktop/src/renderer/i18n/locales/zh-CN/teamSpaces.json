@@ -233,7 +233,7 @@
     "failed": "保存失败，请重试。",
     "identity": "名字和头像",
     "identityHint": "团队空间里的人看到的就是这个，和「应用设置 → 通用」顶部的资料卡是同一份。",
-    "edit": "编辑"
+    "changeAvatar": "点击更换头像"
   },
   "member": {
     "breadcrumb": "成员",
