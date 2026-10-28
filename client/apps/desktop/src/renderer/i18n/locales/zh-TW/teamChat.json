@@ -131,11 +131,5 @@
     "expand": "在對話頁開啟",
     "close": "關閉",
     "resize": "拖曳調整寬度"
-  },
-  "quickActions": {
-    "heading": "後續提問",
-    "aria": "後續提問建議",
-    "regenerate": "重新產生建議",
-    "regenerateFailed": "無法重新產生建議，請重試。"
   }
 }

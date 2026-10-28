@@ -41,11 +41,11 @@ export interface ChatMessage {
   elapsed_ms: number | null;
   created_at: string;
   attachments: TeamAttachment[];
-  /** 回复下面的追问建议（服务端生成，照 Multica quick_actions）；旧服务端没有这个字段 */
+  /** 这条回复之后用户可能说的下一句（服务端预测，只有 1 条，`prompt` 就是那句话）；旧服务端没有这个字段 */
   quick_actions?: ChatQuickAction[];
 }
 
-/** 一个追问建议：label 是胶囊上的字，prompt 是点了以我的名义发出去的整句话 */
+/** 预测的下一句：prompt 是填进输入框的整句话，label 与它同文（旧版桌面的胶囊字） */
 export interface ChatQuickAction {
   label: string;
   prompt: string;
@@ -111,9 +111,6 @@ export const chatApi = {
   /** 重跑失败的一轮（同任务页的「重试」）：同一个员工、同一条消息 */
   retry: (runId: string) => teamApi.post(`/team/v1/runs/${runId}/retry`),
   runMessages: (runId: string) => teamApi.get<TeamRunMessage[]>(`/team/v1/runs/${runId}/messages?after=0`),
-  /** 重新生成最后一条回复的追问建议；结果经 `chat:quick_actions` 推回来 */
-  regenerateQuickActions: (id: string, messageId: string) =>
-    teamApi.post<{ message_id: string }>(`/team/v1/chats/${id}/quick-actions/regenerate`, { message_id: messageId }),
   pinnedEmployees: (spaceId: string) => teamApi.get<ChatPinnedEmployee[]>(`/team/v1/spaces/${spaceId}/chat-pinned-employees`),
   pinEmployee: (spaceId: string, employeeId: string) =>
     teamApi.post<ChatPinnedEmployee>(`/team/v1/spaces/${spaceId}/chat-pinned-employees`, { employee_id: employeeId }),

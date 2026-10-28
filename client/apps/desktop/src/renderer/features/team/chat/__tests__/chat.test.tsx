@@ -681,16 +681,13 @@ describe('ChatPage', () => {
   });
 });
 
-describe('chat quick actions & quick employee bar', () => {
-  const qa = [
-    { label: '看测试', prompt: '帮我看看 test_x 为什么失败', primary: false },
-    { label: '改配置', prompt: '把超时改成 60 秒', primary: true },
-  ];
-  const openChat = () => {
+describe('chat next-prompt prediction & quick employee bar', () => {
+  const qa = [{ label: '把超时改成 60 秒', prompt: '把超时改成 60 秒', primary: true }];
+  const openChat = (replyQa: typeof qa | [] = []) => {
     serve({
       '/team/v1/spaces/s1/chats?status=all': [chat('c1')],
       '/team/v1/chats/c1/messages?limit=50': {
-        messages: [msg('m1', 'user', 'hi', 'r1'), msg('m2', 'assistant', 'final answer', 'r1', { quick_actions: [] })],
+        messages: [msg('m1', 'user', 'hi', 'r1'), msg('m2', 'assistant', 'final answer', 'r1', { quick_actions: replyQa })],
         has_more: false,
         next_cursor: null,
       },
@@ -700,40 +697,31 @@ describe('chat quick actions & quick employee bar', () => {
     return renderAt('/team/s1/chat?session=c1');
   };
 
-  it('a finished turn shows placeholders, then follow-up pills that send their prompt; refresh regenerates the latest', async () => {
-    api.post.mockImplementation(async (path: string) => {
-      if (path === '/team/v1/chats/c1/messages') return { message: msg('m3', 'user', 'x', 'r2'), run_id: 'r2', queued: false };
-      if (path === '/team/v1/chats/c1/quick-actions/regenerate') return { message_id: 'm2' };
-      throw new Error(`unexpected post ${path}`);
-    });
+  it('the predicted next prompt shows as grey text in the empty input; Tab fills it without sending; typing hides it', async () => {
     const { container } = openChat();
     await screen.findByText('final answer');
-    expect(container.querySelector('[data-chat-quick-actions]')).toBeNull();
-    emit('chat:done', { chat_id: 'c1', run_id: 'r1', status: 'completed', message: { id: 'm2' }, quick_actions_pending: true });
-    await waitFor(() => expect(container.querySelectorAll('[data-chat-quick-skeleton]').length).toBe(3));
+    expect(container.querySelector('[data-chat-prediction]')).toBeNull();
     emit('chat:quick_actions', { chat_id: 'c1', message_id: 'm2', quick_actions: qa, failed: false });
-    const pill = await screen.findByRole('button', { name: '看测试' });
-    expect(pill.getAttribute('title')).toBe('帮我看看 test_x 为什么失败');
-    expect(container.querySelector('[data-chat-quick-skeleton]')).toBeNull();
-    // 服务端已经存下了（发送后重取消息时还在）
-    routes['/team/v1/chats/c1/messages?limit=50'] = {
-      messages: [msg('m1', 'user', 'hi', 'r1'), msg('m2', 'assistant', 'final answer', 'r1', { quick_actions: qa })],
-      has_more: false,
-      next_cursor: null,
-    };
-    // 输入框里正在写的不动，点胶囊发的是整句 prompt
-    fireEvent.change(screen.getByRole('textbox', { name: 'input.label' }), { target: { value: 'draft' } });
-    fireEvent.click(pill);
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/messages', { content: '帮我看看 test_x 为什么失败', attachment_ids: [] }),
-    );
-    expect((screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement).value).toBe('draft');
-    fireEvent.click(screen.getByRole('button', { name: 'quickActions.regenerate' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/team/v1/chats/c1/quick-actions/regenerate', { message_id: 'm2' }));
-    // 重新生成失败：建议不变、提示一句
-    emit('chat:quick_actions', { chat_id: 'c1', message_id: 'm2', quick_actions: qa, failed: true });
-    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith('quickActions.regenerateFailed'));
-    expect(screen.getByRole('button', { name: '看测试' })).toBeTruthy();
+    await waitFor(() => expect(container.querySelector('[data-chat-prediction]')?.textContent).toContain('把超时改成 60 秒'));
+    // 回复下面不再有「后续提问」胶囊行
+    expect(container.querySelector('[data-chat-quick-actions]')).toBeNull();
+    const box = screen.getByRole('textbox', { name: 'input.label' }) as HTMLTextAreaElement;
+    fireEvent.keyDown(box, { key: 'Tab' });
+    expect(box.value).toBe('把超时改成 60 秒');
+    expect(api.post).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-chat-prediction]')).toBeNull();
+    // 清空后又出现；点右侧徽标同样填入
+    fireEvent.change(box, { target: { value: '' } });
+    fireEvent.click(await screen.findByRole('button', { name: /把超时改成 60 秒/ }));
+    expect(box.value).toBe('把超时改成 60 秒');
+  });
+
+  it('no prediction while a turn is running', async () => {
+    const { container } = openChat(qa);
+    await waitFor(() => expect(container.querySelector('[data-chat-prediction]')).not.toBeNull());
+    routes['/team/v1/chats/c1/pending'] = { run_id: 'r2', status: 'running', queued: [] };
+    emit('run:status', { chat_id: 'c1', run_id: 'r2' });
+    await waitFor(() => expect(container.querySelector('[data-chat-prediction]')).toBeNull());
   });
 
   it('pinned employees sit above the list: click starts a new chat, + pins one, right-click unpins', async () => {

@@ -156,14 +156,14 @@ def wait_quick_actions(node: Node, chat_id: str, message_id: str, after: int, ti
             if e["type"] == "chat:quick_actions" and e["payload"].get("message_id") == message_id:
                 return e["payload"]
         time.sleep(3)
-    raise AssertionError(f"{timeout:.0f}s 内没等到回复 {message_id} 的追问建议推送")
+    raise AssertionError(f"{timeout:.0f}s 内没等到回复 {message_id} 的下一句预测推送")
 
 
 @pytest.mark.case("W-401")
 @pytest.mark.weekly
 @pytest.mark.slow(900)
 @pytest.mark.parametrize("engine", ENGINES)
-def test_quick_actions_after_reply(cp: Cp, me: Node, engine: str) -> None:
+def test_next_prompt_prediction_after_reply(cp: Cp, me: Node, engine: str) -> None:
     with team_space(cp, me, engine) as (sid, emp):
         cid = new_chat(me, sid, emp)["id"]
         seq = head(me)
@@ -175,18 +175,17 @@ def test_quick_actions_after_reply(cp: Cp, me: Node, engine: str) -> None:
         assert done and done[-1]["quick_actions_pending"] is True, done
         pushed = wait_quick_actions(me, cid, reply["id"], seq)
         actions = pushed["quick_actions"]
-        assert 1 <= len(actions) <= 3 and pushed["failed"] is False, pushed
-        assert all(a["label"].strip() and a["prompt"].strip() for a in actions), actions
-        assert sum(1 for a in actions if a["primary"]) == 1, actions
+        assert len(actions) == 1 and pushed["failed"] is False, pushed
+        assert actions[0]["prompt"].strip() and len(actions[0]["prompt"]) <= 140, actions
         # 存在这条回复上，重开对话还在
         assert messages(me, cid)[-1]["quick_actions"] == actions
-        # 重新生成：只能对最后一条回复，结果再推一次
+        # 重新预测（旧版桌面还在用的接口）：只能对最后一条回复，结果再推一次
         assert team("POST", f"/chats/{cid}/quick-actions/regenerate", me, {"message_id": "nope"}).status == 409
         seq = head(me)
         r = team("POST", f"/chats/{cid}/quick-actions/regenerate", me, {"message_id": reply["id"]})
         assert r.status == 202, f"{r.status} {r.body!r:.300}"
         again = wait_quick_actions(me, cid, reply["id"], seq)
-        assert again["failed"] is False and 1 <= len(again["quick_actions"]) <= 3, again
+        assert again["failed"] is False and len(again["quick_actions"]) == 1, again
 
 
 @pytest.mark.case("W-402")

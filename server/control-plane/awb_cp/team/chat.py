@@ -17,14 +17,15 @@
 - ``POST   /team/v1/chats/{id}/read``                   标已读
 - ``GET    /team/v1/chats/{id}/pending``                当前一轮 + 排在后面的消息
 - ``DELETE /team/v1/chats/{id}/queued?run_id=``         取消排在后面的消息（不给 run_id 就全部），返回被取消的消息内容
-- ``POST   /team/v1/chats/{id}/quick-actions/regenerate`` ``{message_id}`` → 202 ``{message_id}``，重新生成最后一条回复的追问建议
+- ``POST   /team/v1/chats/{id}/quick-actions/regenerate`` ``{message_id}`` → 202 ``{message_id}``，重新预测最后一条回复后的下一句
 - ``GET    /team/v1/spaces/{id}/chat-pinned-employees``  我在这个空间置顶的常用员工 ``[{employee_id, position}]``
 - ``POST   /team/v1/spaces/{id}/chat-pinned-employees``  ``{employee_id}`` 置顶（追加到末尾，最多 5 个，重复置顶幂等）
 - ``DELETE /team/v1/spaces/{id}/chat-pinned-employees/{employee_id}`` 取消置顶
 
-追问建议（照 Multica chat_quick_actions_generate.go）：一轮正常回复写下后 ``chat:done`` 带 ``quick_actions_pending``，
-提交后在后台用平台辅助模型（数字员工归属节点的 ``team_oneshot``，和起标题同一条路）按最近几条消息生成 3 个，
-写进回复的 ``quick_actions``、推 ``chat:quick_actions``；生成失败也推一次（空列表）让桌面收起占位，手动重新生成失败时带 ``failed``。
+下一句预测（输入框灰字提示，照 Solo 的输入框推荐；事件和字段沿用 Multica 追问建议的名字 ``quick_actions``）：一轮正常回复写下后
+``chat:done`` 带 ``quick_actions_pending``，提交后在后台用平台辅助模型（数字员工归属节点的 ``team_oneshot``，和起标题同一条路）
+按最近几条消息预测用户的下一句话，只留 1 条，写进回复的 ``quick_actions``（``prompt`` 就是那句话）、推 ``chat:quick_actions``；
+生成失败也推一次（空列表）让桌面收起占位，手动重新生成失败时带 ``failed``。
 
 停止走 ``POST /team/v1/runs/{id}/cancel``：发起人停掉一轮还没产出任何执行记录的运行时，那条用户消息
 删掉、内容由桌面放回输入框（Multica draft restore）；已经产出过内容的写一条「Stopped.」回复。
@@ -126,12 +127,12 @@ _LEADING_ISSUE_RE = re.compile(r"\[([^\]]+)\]\(mention://issue/([0-9A-Za-z_\-]+)
 
 
 # ---------------------------------------------------------------------------
-# 追问建议（照 Multica chat_quick_actions*.go）
+# 下一句预测（沿用 Multica chat_quick_actions*.go 的流程和字段名）
 # ---------------------------------------------------------------------------
 
-QUICK_ACTION_MAX = 3
+QUICK_ACTION_MAX = 1
 QUICK_ACTION_LABEL_MAX = 80
-QUICK_ACTION_PROMPT_MAX = 500
+QUICK_ACTION_PROMPT_MAX = 140
 QA_CONTEXT_MESSAGES = 6
 QA_LATEST_BUDGET, QA_HEAD_BUDGET, QA_TAIL_BUDGET, QA_OLDER_BUDGET = 3000, 2000, 1000, 800
 QA_PREVIOUS_MAX = 6
@@ -141,34 +142,29 @@ QA_MAX_CONCURRENT = 16
 QA_TIMEOUT = 60
 
 #: Multica chatQuickActionsSystemPrompt，原文照抄（team_oneshot 只收一段提示词，和对话上下文拼在一起发）
-QUICK_ACTIONS_PROMPT = """You generate follow-up suggestions for a chat between a user and an AI agent.
-Your output is rendered as three clickable buttons under the agent's latest
-reply. Clicking one sends that suggestion's "prompt" to the same agent as the
-user's next message.
+QUICK_ACTIONS_PROMPT = """You predict what the user will type next in a chat with an AI agent.
+Your output is shown as grey ghost text in the user's empty input box under the
+agent's latest reply. The user presses Tab to fill it in, may edit it, then sends it
+to the same agent as their next message.
 
-You write FOR THE USER, not for the agent. Every suggestion must be something
-the user would plausibly want to ask or do next — never a task the agent should
-perform on its own, never a status report, never a question addressed to the user.
+You write FOR THE USER, not for the agent. The prediction must be something the user
+would plausibly say next — never a task the agent should perform on its own, never a
+status report, never a question addressed to the user.
 
 Quality bar:
-- Return exactly 3 suggestions.
-- Every suggestion must be anchored in something concrete the latest agent reply
-  actually mentioned — a file, a name, an option it listed, a caveat it raised,
-  a next step it proposed. Never invent a topic the conversation did not touch.
-- Never suggest something the agent already did in this turn.
+- Return exactly 1 prediction.
+- Anchor it in something concrete the latest agent reply actually mentioned — a file,
+  a name, an option it listed, a caveat it raised, a next step it proposed. Never
+  invent a topic the conversation did not touch.
+- Never predict something the agent already did in this turn.
 - Never repeat or paraphrase anything under ALREADY SUGGESTED.
-- Make the three distinct from each other: different intents, not three
-  rewordings of the same request.
 
 Field rules:
-- "label": the button text. A short verb phrase — at most 6 words, or at most 12
-  characters in a script that does not put spaces between words. No trailing
-  punctuation, no quotes, no emoji. It is a button, not a sentence.
-- "prompt": the full message sent on the user's behalf. First person, the user's
-  own voice, and SELF-CONTAINED — the agent never sees the label, so the prompt
-  must carry every detail itself. One or two sentences.
-- "primary": true on exactly one suggestion, the single most likely next step.
-  false on all others.
+- "label": the same text as "prompt". At most 80 characters.
+- "prompt": the full message the user would send. First person, the user's own voice,
+  SELF-CONTAINED — the agent only sees this text. One short sentence, at most 140
+  characters.
+- "primary": always true.
 
 Language: the user message contains a LANGUAGE RULE line near the end. It is
 authoritative; follow it exactly.
@@ -188,7 +184,7 @@ def _truncate(value: str, max_len: int) -> str:
 
 
 def sanitize_quick_actions(candidates: Any) -> list[dict[str, Any]]:
-    """Multica sanitizeChatQuickActions：最多 3 个、label 压空白去重、prompt 缺省用 label、截断、恰好一个 primary。"""
+    """Multica sanitizeChatQuickActions：最多 1 个、label 压空白去重、prompt 缺省用 label、截断、恰好一个 primary。"""
     actions: list[dict[str, Any]] = []
     seen: set[str] = set()
     primary_seen = False
@@ -246,7 +242,7 @@ def render_quick_actions_context(msgs: list[tm.TeamChatMessage], previous: list[
         lines.append(f"[{'user' if msg.role == 'user' else 'agent'}]: {plain_mentions(content)}")
     lines += ["", "ALREADY SUGGESTED (do not repeat or paraphrase):"]
     lines += [f"- {label}" for label in previous] or ["(none)"]
-    lines += ["", QUICK_ACTIONS_LANGUAGE_RULE, "", "Produce the follow-up suggestions for the latest agent reply."]
+    lines += ["", QUICK_ACTIONS_LANGUAGE_RULE, "", "Predict the user's next message after the latest agent reply."]
     return "\n".join(lines)
 
 
@@ -457,7 +453,7 @@ class ChatService:
     def __init__(self, ctx: TeamContext) -> None:
         self.ctx = ctx
         self._qa_lock = threading.Lock()
-        #: 正在生成追问建议的对话（同一对话同时只跑一次，照 Multica quickActionsInFlight）
+        #: 正在预测下一句的对话（同一对话同时只跑一次，照 Multica quickActionsInFlight）
         self._qa_chats: set[str] = set()
 
     def send(self, session: Session, chat: tm.TeamChat, user_id: str, content: str,
@@ -532,14 +528,14 @@ class ChatService:
         thread.start()
         return thread
 
-    # ---------------- 追问建议 ----------------
+    # ---------------- 下一句预测 ----------------
 
     def quick_actions_busy(self, chat_id: str) -> bool:
         with self._qa_lock:
             return chat_id in self._qa_chats
 
     def generate_quick_actions(self, message_id: str, *, refresh: bool = False) -> bool:
-        """给一条回复生成追问建议（Multica GenerateChatQuickActionsForTask）。成败都推 ``chat:quick_actions``。"""
+        """给一条回复预测用户的下一句（Multica GenerateChatQuickActionsForTask 的流程）。成败都推 ``chat:quick_actions``。"""
         with self.ctx.session() as session:
             target = session.get(tm.TeamChatMessage, message_id)
             chat = session.get(tm.TeamChat, target.chat_id) if target else None
@@ -614,7 +610,7 @@ class ChatService:
         return True
 
     def regenerate_quick_actions(self, session: Session, chat: tm.TeamChat, user_id: str, message_id: str) -> str:
-        """Multica RegenerateChatQuickActions：只能刷新最后一条回复，在跑 / 正在生成时 409。"""
+        """Multica RegenerateChatQuickActions：只能刷新最后一条回复，在跑 / 正在生成时 409（桌面已不再调用，旧版桌面还在用）。"""
         if chat.status != "active":
             raise TeamError("chat is archived", "team_chat_archived")
         employee = session.get(tm.TeamEmployee, chat.employee_id)
@@ -685,7 +681,7 @@ class ChatService:
             view = message_views(session, [reply])[0]
             _publish_chat(session, chat, "chat:message", {"chat_id": chat.id, "message": view})
         _touch(chat)
-        # 正常回复配追问建议：占位先告诉桌面，提交后再在后台生成（生成要读到这条回复）
+        # 正常回复配下一句预测：占位先告诉桌面，提交后再在后台生成（生成要读到这条回复）
         suggest = _is_plain_reply(reply) and run.status == "completed"
         _publish_chat(session, chat, "chat:done", {"chat_id": chat.id, "run_id": run.id, "status": run.status,
                                                     "message": view, "restored": restored,

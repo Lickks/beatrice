@@ -366,7 +366,7 @@ def _answer(h, x, chat, content="q", output="answer"):
     return run_id
 
 
-def test_quick_actions_after_reply_and_regenerate() -> None:
+def test_next_prompt_prediction_after_reply_and_regenerate() -> None:
     from awb_cp.team.chat import parse_quick_actions
 
     replies = iter([
@@ -378,7 +378,7 @@ def test_quick_actions_after_reply_and_regenerate() -> None:
     prompts: list[str] = []
 
     def handler(node_id, method, params):
-        if "follow-up suggestions" not in str(params.get("prompt")):
+        if "predict what the user will type next" not in str(params.get("prompt")):
             return {"text": "标题"}
         prompts.append(params["prompt"])
         reply = next(replies)
@@ -393,17 +393,13 @@ def test_quick_actions_after_reply_and_regenerate() -> None:
     (done,) = [p for _, _, p in events(h, type_="chat:done")]
     assert done["quick_actions_pending"] is True
     reply = api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice)["messages"][-1]
-    # 照 Multica 清洗：去重、label 压空白、prompt 缺省用 label、最多 3 个、恰好一个 primary
-    assert reply["quick_actions"] == [
-        {"label": "看测试", "prompt": "帮我看看 test_x 为什么失败", "primary": False},
-        {"label": "改 配置", "prompt": "改 配置", "primary": True},
-        {"label": "再来", "prompt": "p", "primary": False},
-    ]
+    # 清洗：只留第一条、label 压空白、prompt 缺省用 label、primary 补上
+    assert reply["quick_actions"] == [{"label": "看测试", "prompt": "帮我看看 test_x 为什么失败", "primary": True}]
     (qa,) = [p for _, _, p in events(h, type_="chat:quick_actions")]
-    assert qa["message_id"] == reply["id"] and qa["failed"] is False and len(qa["quick_actions"]) == 3
+    assert qa["message_id"] == reply["id"] and qa["failed"] is False and len(qa["quick_actions"]) == 1
     # 提示词带对话、语言规则；以数字员工身份、它的引擎调辅助模型
     assert "[user]: 登录老是失败" in prompts[0] and "[agent]: 看了一下" in prompts[0] and "LANGUAGE RULE" in prompts[0]
-    call = [c for c in h.node_calls if "follow-up" in str(c[2].get("prompt"))][0]
+    call = [c for c in h.node_calls if "predict what the user will type next" in str(c[2].get("prompt"))][0]
     assert call[1] == "team_oneshot" and call[2]["user_id"] == x.emp and call[2]["engine"] == "claude"
     # 重新生成：只能是最后一条回复；生成失败时原建议不变、推 failed=true；上次的建议进「ALREADY SUGGESTED」
     api(h, "POST", f"/v1/chats/{chat['id']}/quick-actions/regenerate", x.alice, {"message_id": "nope"}, status=409)
@@ -439,7 +435,7 @@ def test_failed_reply_gets_no_quick_actions() -> None:
         node(h, f"runs/{run_id}/fail", {"failure_reason": "timeout", "error": "slow"})
     _join_quick_actions()
     assert all(p.get("quick_actions_pending") is False for _, _, p in events(h, type_="chat:done"))
-    assert not [c for c in h.node_calls if "follow-up" in str(c[2].get("prompt"))]
+    assert not [c for c in h.node_calls if "predict what the user will type next" in str(c[2].get("prompt"))]
     reply = api(h, "GET", f"/v1/chats/{chat['id']}/messages", x.alice)["messages"][-1]
     assert reply["failure_reason"] == "timeout" and reply["quick_actions"] == []
     api(h, "POST", f"/v1/chats/{chat['id']}/quick-actions/regenerate", x.alice, {"message_id": reply["id"]},

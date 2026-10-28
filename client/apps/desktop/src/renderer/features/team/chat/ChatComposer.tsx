@@ -8,6 +8,7 @@
  * 再右边是同一个圆形发送钮（SendButton），运行中且输入框空着时原位变停止。
  * 文件可以拖到框上或直接粘贴；粘贴超过 4000 字的纯文本变成 pasted-text.txt 附件（照 Multica chat-input 的 pasteAsFileThreshold），
  * 上传失败时这段字放回输入框。
+ * 空输入框里可以显示一句预测的下一句话（灰字 + 右侧「Tab」徽标，照 Solo 的输入框推荐）：按 Tab 或点徽标填进输入框，不自动发送。
  * 不能发送时（归档、没权限…）原因写在输入框占位里，能解开的（取消归档）按钮放在右下角发送钮的位置。
  * Solo 的 ChatInput 和本机会话逻辑绑得太深，这里复用它的 token、class 和 SendButton，不复用整个组件。
  */
@@ -55,6 +56,7 @@ export function ChatComposer({
   spaceId,
   value,
   onChange,
+  prediction,
   attachments,
   onAttachments,
   name,
@@ -83,6 +85,8 @@ export function ChatComposer({
   spaceId: string;
   value: string;
   onChange: (v: string) => void;
+  /** 预测的下一句话；输入框空着、能发送时显示成灰字 */
+  prediction?: string | null;
   attachments: UploadedBlob[];
   onAttachments: (v: UploadedBlob[]) => void;
   name: string;
@@ -133,6 +137,13 @@ export function ChatComposer({
   const empty = !value.trim();
   // 运行中输入框空着 = 停止；有字 = 发出去排队（照 Multica SubmitButton）
   const stopMode = running && empty;
+  const shownPrediction = prediction && !value && !disabled ? prediction : null;
+  const acceptPrediction = () => {
+    if (!shownPrediction) return;
+    onChange(shownPrediction);
+    textarea.current?.focus();
+  };
+  const tabLabel = t('newChat.chatInput.recommendationShortcut', { ns: 'common' });
   const shownError = error ?? uploadError;
 
   // 上传期间输入框、附件可能又变了，传完以最新的为准
@@ -188,45 +199,71 @@ export function ChatComposer({
           ))}
         </div>
       )}
-      <textarea
-        ref={textarea}
-        rows={1}
-        autoFocus={autoFocus}
-        aria-label={t('input.label')}
-        className="block min-h-[22px] w-full flex-1 resize-none bg-transparent text-15 leading-[1.467] text-[var(--chat-input-text)] outline-none placeholder:text-[var(--chat-input-placeholder)] disabled:cursor-not-allowed"
-        placeholder={disabled ? (disabledText ?? t('input.disabled')) : t('input.placeholder', { name: shortName })}
-        disabled={disabled}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onPaste={(e) => {
-          const files = e.clipboardData?.files;
-          if (files?.length) {
+      <div className="relative flex w-full flex-1 flex-col">
+        <textarea
+          ref={textarea}
+          rows={1}
+          autoFocus={autoFocus}
+          aria-label={t('input.label')}
+          className="block min-h-[22px] w-full flex-1 resize-none bg-transparent text-15 leading-[1.467] text-[var(--chat-input-text)] outline-none placeholder:text-[var(--chat-input-placeholder)] disabled:cursor-not-allowed"
+          placeholder={shownPrediction ? '' : disabled ? (disabledText ?? t('input.disabled')) : t('input.placeholder', { name: shortName })}
+          disabled={disabled}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onPaste={(e) => {
+            const files = e.clipboardData?.files;
+            if (files?.length) {
+              e.preventDefault();
+              void pickFiles(dedupFiles(files));
+              return;
+            }
+            const text = e.clipboardData?.getData('text/plain') ?? '';
+            if (text.length <= PASTE_AS_FILE_THRESHOLD) return;
             e.preventDefault();
-            void pickFiles(dedupFiles(files));
-            return;
-          }
-          const text = e.clipboardData?.getData('text/plain') ?? '';
-          if (text.length <= PASTE_AS_FILE_THRESHOLD) return;
-          e.preventDefault();
-          void pickFiles([pastedTextFile(text)]).then((ok) => {
-            // 这段字别处没有副本，传不上去就放回输入框（照 Multica pastedTextSource）
-            if (!ok) onChange(latest.current.value + text);
-          });
-        }}
-        onCompositionStart={() => (composing.current = true)}
-        onCompositionEnd={() => (composing.current = false)}
-        onKeyDown={(e) => {
-          // 发送键跟随「应用设置」的发送快捷键（Enter 或 Ctrl/Cmd+Enter），和 Solo 输入框一致
-          if (composing.current) return;
-          const intent = resolveComposerEnterIntent(e.nativeEvent, getComposerSendShortcutPreference(), {
-            turnRunning: false,
-            platform: window.electronAPI?.platform,
-          });
-          if (intent !== 'queue' && intent !== 'steer' && intent !== 'ignore') return;
-          e.preventDefault();
-          if (intent !== 'ignore' && !empty) onSend();
-        }}
-      />
+            void pickFiles([pastedTextFile(text)]).then((ok) => {
+              // 这段字别处没有副本，传不上去就放回输入框（照 Multica pastedTextSource）
+              if (!ok) onChange(latest.current.value + text);
+            });
+          }}
+          onCompositionStart={() => (composing.current = true)}
+          onCompositionEnd={() => (composing.current = false)}
+          onKeyDown={(e) => {
+            // 发送键跟随「应用设置」的发送快捷键（Enter 或 Ctrl/Cmd+Enter），和 Solo 输入框一致
+            if (composing.current) return;
+            if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && shownPrediction) {
+              e.preventDefault();
+              acceptPrediction();
+              return;
+            }
+            const intent = resolveComposerEnterIntent(e.nativeEvent, getComposerSendShortcutPreference(), {
+              turnRunning: false,
+              platform: window.electronAPI?.platform,
+            });
+            if (intent !== 'queue' && intent !== 'steer' && intent !== 'ignore') return;
+            e.preventDefault();
+            if (intent !== 'ignore' && !empty) onSend();
+          }}
+        />
+        {shownPrediction && (
+          <div
+            className="pointer-events-none absolute left-0 top-0 inline-flex max-w-full min-w-0 items-center py-[3px] text-15 leading-[1.467] font-normal text-[var(--chat-input-placeholder-subtle)]"
+            data-chat-prediction
+          >
+            <span className="min-w-0 truncate" aria-hidden="true">
+              {shownPrediction}
+            </span>
+            <button
+              type="button"
+              aria-label={`${tabLabel}: ${shownPrediction}`}
+              className="pointer-events-auto ml-1 inline-flex h-4 min-w-[22px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-current bg-transparent px-0.5 text-11 font-normal leading-none text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={acceptPrediction}
+            >
+              {tabLabel}
+            </button>
+          </div>
+        )}
+      </div>
       <div className="mt-[2px] flex min-w-0 select-none items-center gap-1">
         <input
           ref={fileInput}

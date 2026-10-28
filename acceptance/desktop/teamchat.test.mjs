@@ -6,7 +6,7 @@
 // D-381 「问员工」宽视口停靠两栏（属性栏收进「属性」）、窄视口浮成抽屉；D-382 从任务发起的对话标题是「编号 任务标题」；
 // D-383 对话页没选对话时直接是新对话页。
 // D-391 模型类失败的卡片主按钮「换模型分组」；D-392 回复中列表行保留预览、运行行转圈计秒；D-393 「问员工」任务 chip 只写编号、停靠和抽屉同一种底色。
-// D-752 回复下面的「后续提问」胶囊（点了发整句、重新生成）；D-753 对话列表顶部的常用员工（点头像开新对话、「+」添加、右键移出）。
+// D-752 回复后输入框里的下一句预测灰字（Tab 填入、不自动发送）；D-753 对话列表顶部的常用员工（点头像开新对话、「+」添加、右键移出）。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -619,33 +619,28 @@ test(acc.case('D-393', '对话：「问员工」任务 chip 只写编号、悬�
   });
 });
 
-test(acc.case('D-752', '对话：回复下面出「后续提问」胶囊，悬停是整句，点了以我的名义发出去；↻ 重新生成'), weekly, async () => {
+test(acc.case('D-752', '对话：回复完空输入框里出预测的下一句（灰字 + Tab），按 Tab 填进输入框、不自动发送；回复下面没有「后续提问」'), weekly, async () => {
   const { space, emp } = await spaceWithEmployee();
   await startChat(space, emp);
   await sendText('我想给一个 Python 项目加单元测试，用两三句话告诉我可以先从哪几步做起。');
   const chat = await until(async () => (await chatsOf(space))[0], '发送后服务端没有建出对话');
   const reply = page.locator('[data-role="assistant"]').first();
   await reply.waitFor({ timeout: 300_000 });
-  const row = reply.locator('[data-chat-quick-actions]');
-  await row.getByText('后续提问', { exact: true }).waitFor({ timeout: 120_000 });
-  const pills = row.locator('[data-chat-quick-action]');
-  await until(async () => (await pills.count()) >= 1, '回复下面没有出后续提问胶囊', 120_000);
-  assert.ok((await pills.count()) <= 3, '后续提问胶囊多于 3 个');
-  const first = pills.first();
-  const prompt = await first.getAttribute('title');
-  assert.ok(prompt && prompt.trim(), '胶囊悬停提示不是要发出去的整句话');
+  const ghost = page.locator('[data-chat-composer] [data-chat-prediction]');
+  await ghost.waitFor({ timeout: 120_000 });
+  const predicted = (await ghost.locator('span').first().textContent())?.trim();
+  assert.ok(predicted, '输入框里的预测灰字是空的');
+  assert.equal(await reply.locator('[data-chat-quick-actions]').count(), 0, '回复下面还有「后续提问」胶囊');
 
-  await press(row.getByRole('button', { name: '重新生成建议', exact: true }));
-  await until(async () => (await pills.count()) >= 1 && (await row.locator('.animate-spin').count()) === 0,
-    '重新生成后胶囊没回来', 120_000);
-
+  const box = page.locator('[data-chat-composer] textarea');
   const before = (await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`)).messages.length;
-  const sent = await row.locator('[data-chat-quick-action]').first().getAttribute('title');
-  await press(row.locator('[data-chat-quick-action]').first());
-  await until(async () => {
-    const list = (await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`)).messages;
-    return list.length > before && list.some((m) => m.role === 'user' && m.content === sent);
-  }, '点胶囊没有把它的整句话作为我的消息发出去', 30_000);
+  await box.focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await box.inputValue(), predicted, '按 Tab 没有把预测填进输入框');
+  assert.equal(await ghost.count(), 0, '填入后灰字还在');
+  await new Promise((r) => setTimeout(r, 1500));
+  const after = (await api('GET', `/team/v1/chats/${chat.id}/messages?limit=50`)).messages.length;
+  assert.equal(after, before, '按 Tab 不该自动发送');
 });
 
 test(acc.case('D-753', '对话：列表顶部常用员工，「+」添加，点头像开新对话，右键「移出常用」'), async () => {
