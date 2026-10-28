@@ -193,7 +193,20 @@
     "previewLoading": "正在加载预览…",
     "previewUnsupported": "这种文件不能在应用里预览",
     "previewTooLarge": "文件太大，不能在应用里预览",
-    "previewFailed": "预览加载失败"
+    "previewFailed": "预览加载失败",
+    "download": "下载",
+    "downloaded": "已保存",
+    "previous": "上一个",
+    "next": "下一个",
+    "position": "{{index}} / {{total}}",
+    "viewRaw": "原文",
+    "tableEmpty": "没有数据行",
+    "tableRows_other": "{{count}} 行",
+    "tableColumns_other": "{{count}} 列",
+    "treeItems_other": "{{count}} 项",
+    "treeKeys_other": "{{count}} 个键",
+    "showMore": "显示更多（还有 {{count}} 项）",
+    "structuredParseFailed": "无法解析这个文件，已按原文显示。"
   },
   "detail": {
     "properties": "属性",

@@ -26,6 +26,7 @@ import { decodeTeamError } from '../api';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import { ENGINE_LABEL, type TeamEmployee } from '../employees/types';
 import {
+  AttachmentPreviewLayer,
   dedupFiles,
   FileDropOverlay,
   PASTE_AS_FILE_THRESHOLD,
@@ -34,7 +35,10 @@ import {
   useFileDropZone,
   type UploadedBlob,
 } from '../issues/attachments';
+import { useImageThumb } from '../issues/attachmentMedia';
+import { ImageThumb } from '../issues/attachmentThumb';
 import { useIssueCatalog } from '../issues/catalog';
+import { isThumbnailable, type PreviewFile } from '../issues/previewKind';
 import { StatusIcon } from '../issues/icons';
 import { OptionsPicker } from '../issues/pickers';
 import type { ChatProject, IssueRef } from './model';
@@ -51,6 +55,42 @@ const EMPLOYEE_PILL =
   'flex h-[30px] min-w-0 max-w-[50%] items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--composer-pill-bg,#FCFCFC)] pl-1.5 pr-2 text-13 dark:bg-[var(--composer-pill-bg,#393838)]';
 /** 占位符里的名字太长就截断（不加省略号，句尾已经有一个），占位符保持一行 */
 const NAME_MAX = 16;
+
+/** 待发条上的一个附件：图片显示缩略图（点开看大图），其余是文件名胶囊；都能移除 */
+function ComposerAttachment({ blob, onRemove }: { blob: UploadedBlob; onRemove: () => void }) {
+  const { t } = useTranslation('teamChat');
+  const file: PreviewFile = { blob_id: blob.id, filename: blob.filename, content_type: blob.content_type, size_bytes: blob.size_bytes };
+  const image = isThumbnailable(file);
+  const { ref, thumb } = useImageThumb(blob.id, blob.content_type, image);
+  const [open, setOpen] = useState(false);
+  const remove = (
+    <button
+      type="button"
+      aria-label={t('input.removeAttachment', { name: blob.filename })}
+      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-hover)]"
+      onClick={onRemove}
+    >
+      <X size={11} />
+    </button>
+  );
+  if (image && thumb.state !== 'failed')
+    return (
+      <span className="relative inline-flex" data-chat-attachment-thumb={blob.filename}>
+        <ImageThumb file={file} thumb={thumb} innerRef={ref} variant="chip" onOpen={() => setOpen(true)} />
+        <span className="absolute -right-1 -top-1 flex rounded-full border border-[var(--chat-input-chip-border)] bg-[var(--chat-input-chip-bg)] text-[var(--chat-input-chip-text)]">{remove}</span>
+        {open && <AttachmentPreviewLayer file={file} onClose={() => setOpen(false)} />}
+      </span>
+    );
+  return (
+    <span className="inline-flex max-w-[240px] items-center gap-1 rounded-full border border-[var(--chat-input-chip-border)] bg-[var(--chat-input-chip-bg)] py-0.5 pl-2 pr-1 text-12 text-[var(--chat-input-chip-text)]">
+      <Paperclip size={12} className="shrink-0 text-[var(--chat-input-chip-icon)]" />
+      <span className="min-w-0 truncate" title={blob.filename}>
+        {blob.filename}
+      </span>
+      {remove}
+    </span>
+  );
+}
 
 export function ChatComposer({
   spaceId,
@@ -179,23 +219,7 @@ export function ChatComposer({
       {attachments.length > 0 && (
         <div className="mb-1.5 flex flex-wrap gap-1.5">
           {attachments.map((b) => (
-            <span
-              key={b.id}
-              className="inline-flex max-w-[240px] items-center gap-1 rounded-full border border-[var(--chat-input-chip-border)] bg-[var(--chat-input-chip-bg)] py-0.5 pl-2 pr-1 text-12 text-[var(--chat-input-chip-text)]"
-            >
-              <Paperclip size={12} className="shrink-0 text-[var(--chat-input-chip-icon)]" />
-              <span className="min-w-0 truncate" title={b.filename}>
-                {b.filename}
-              </span>
-              <button
-                type="button"
-                aria-label={t('input.removeAttachment', { name: b.filename })}
-                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-hover)]"
-                onClick={() => onAttachments(attachments.filter((x) => x.id !== b.id))}
-              >
-                <X size={11} />
-              </button>
-            </span>
+            <ComposerAttachment key={b.id} blob={b} onRemove={() => onAttachments(attachments.filter((x) => x.id !== b.id))} />
           ))}
         </div>
       )}

@@ -193,7 +193,20 @@
     "previewLoading": "正在載入預覽…",
     "previewUnsupported": "這種檔案無法在應用程式內預覽",
     "previewTooLarge": "檔案太大，無法在應用程式內預覽",
-    "previewFailed": "預覽載入失敗"
+    "previewFailed": "預覽載入失敗",
+    "download": "下載",
+    "downloaded": "已儲存",
+    "previous": "上一個",
+    "next": "下一個",
+    "position": "{{index}} / {{total}}",
+    "viewRaw": "原文",
+    "tableEmpty": "沒有資料列",
+    "tableRows_other": "{{count}} 列",
+    "tableColumns_other": "{{count}} 欄",
+    "treeItems_other": "{{count}} 項",
+    "treeKeys_other": "{{count}} 個鍵",
+    "showMore": "顯示更多（還有 {{count}} 項）",
+    "structuredParseFailed": "無法解析這個檔案，已按原文顯示。"
   },
   "detail": {
     "properties": "屬性",

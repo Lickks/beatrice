@@ -6,11 +6,14 @@
  *   主窗口 CSP 的 frame-src / object-src 不放行 blob:，这里不开这个口子（ADR-0025）
  * - HTML：隔离页（preview HtmlFrame），右上角切「源码」
  * - Markdown：按团队空间的 Markdown 渲染；其余文本 / 代码：等宽原文
+ * - CSV / TSV：表格（点表头排序）；JSON：可折叠的树；右上角「原文」切回文本（照 Multica table / structured 两类）
  * - 视频、音频：自带播放控件
  * - 其他类型、太大、读不到：一句说明 +「用系统程序打开」（原来的点开行为，右上角始终有这个按钮）
+ * - 右上角「下载」弹另存为（图片用看图层自带的另存为）；有 `sequence` 时（任务页 / 对话里的一串附件）左右翻上一个 / 下一个
  */
-import { ExternalLink, FileText, Loader2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Loader2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { ImageLightbox } from '@/components/chat/ImageLightbox';
@@ -20,58 +23,89 @@ import { cn } from '@/lib/utils';
 import { decodeTeamError, teamApi } from '../api';
 import { TeamMarkdown } from './mentions';
 import { HtmlFrame, PreviewDialog } from './preview';
+import { PREVIEW_MAX_BYTES, previewKind, structuredKind, TEXT_PREVIEW_MAX_BYTES, type PreviewFile, type PreviewKind } from './previewKind';
+import { CsvTable, JsonTree } from './StructuredViews';
+
+export { previewKind, PREVIEW_MAX_BYTES, TEXT_PREVIEW_MAX_BYTES };
+export type { PreviewFile, PreviewKind } from './previewKind';
 
 // pdf.js 只在打开 PDF 时才加载（模块顶层就要 DOMMatrix，也不该拖进每个用到附件卡片的页面）
 const PdfPreview = lazy(() => import('@/features/cc-agent/workdir-browse/PdfPreview').then((m) => ({ default: m.PdfPreview })));
 
-export interface PreviewFile {
-  blob_id: string;
-  filename: string;
-  content_type: string;
-  size_bytes: number;
-}
-
-export type PreviewKind = 'image' | 'pdf' | 'html' | 'markdown' | 'text' | 'video' | 'audio';
-
-/** 读字节的上限和 main 的 TEAM_PREVIEW_MAX_BYTES 一致；文本另限 2 MB（再长渲染不动，也没人在弹窗里读） */
-export const PREVIEW_MAX_BYTES = 30 * 1024 * 1024;
-export const TEXT_PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
-
-const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'avif', 'ico']);
-const VIDEO_EXT = new Set(['mp4', 'webm', 'mov', 'm4v', 'ogv']);
-const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'opus']);
-// 照 Multica utils/preview TEXT_EXTENSIONS（md / html 单独成类）
-const TEXT_EXT = new Set([
-  'txt', 'log', 'csv', 'tsv', 'json', 'jsonl', 'ndjson', 'xml', 'yml', 'yaml', 'toml', 'ini', 'conf',
-  'dockerfile', 'makefile', 'gitignore', 'sh', 'bash', 'zsh', 'py', 'rb', 'go', 'rs', 'ts', 'tsx', 'js', 'jsx',
-  'mjs', 'cjs', 'css', 'scss', 'sass', 'less', 'sql', 'java', 'kt', 'swift', 'c', 'cc', 'cpp', 'h', 'hpp', 'cs',
-  'php', 'lua', 'vim', 'env', 'diff', 'patch',
-]);
-const TEXT_TYPES = new Set([
-  'application/json', 'application/x-ndjson', 'application/javascript', 'application/xml', 'application/x-yaml',
-  'application/yaml', 'application/toml', 'application/x-sh',
-]);
-
-export function previewKind(filename: string, contentType: string): PreviewKind | null {
-  const base = filename.toLowerCase().split('/').pop() ?? '';
-  const ext = base.includes('.') ? base.slice(base.lastIndexOf('.') + 1) : base;
-  const type = (contentType || '').toLowerCase().split(';')[0].trim();
-  if (IMAGE_EXT.has(ext) || type.startsWith('image/')) return 'image';
-  if (ext === 'pdf' || type === 'application/pdf') return 'pdf';
-  if (ext === 'html' || ext === 'htm' || type === 'text/html') return 'html';
-  if (ext === 'md' || ext === 'markdown' || type === 'text/markdown') return 'markdown';
-  if (VIDEO_EXT.has(ext) || type.startsWith('video/')) return 'video';
-  if (AUDIO_EXT.has(ext) || type.startsWith('audio/')) return 'audio';
-  if (TEXT_EXT.has(ext) || type.startsWith('text/') || TEXT_TYPES.has(type)) return 'text';
-  return null;
-}
-
 const TEXT_KINDS = new Set<PreviewKind>(['html', 'markdown', 'text']);
 const BUTTON = 'flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
 
+/** 一串附件里的位置；到头 / 到尾的方向给 undefined（禁用，不绕回，照 Multica） */
+export interface PreviewSequence {
+  index: number;
+  total: number;
+  onPrev?: () => void;
+  onNext?: () => void;
+}
+
+const NAV_BUTTON = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-30 disabled:hover:bg-transparent';
+
+function SequenceNav({ sequence, floating }: { sequence: PreviewSequence; floating?: boolean }) {
+  const { t } = useTranslation('teamIssues');
+  const prev = (
+    <button type="button" aria-label={t('attachment.previous')} title={t('attachment.previous')} disabled={!sequence.onPrev} className={floating ? FLOAT_BUTTON : NAV_BUTTON} onClick={sequence.onPrev}>
+      <ChevronLeft className="h-4 w-4" />
+    </button>
+  );
+  const next = (
+    <button type="button" aria-label={t('attachment.next')} title={t('attachment.next')} disabled={!sequence.onNext} className={floating ? FLOAT_BUTTON : NAV_BUTTON} onClick={sequence.onNext}>
+      <ChevronRight className="h-4 w-4" />
+    </button>
+  );
+  const position = (
+    <span className={floating ? 'rounded-full bg-black/60 px-3 py-1 text-xs text-white' : 'shrink-0 px-1 text-xs tabular-nums text-[var(--text-tertiary)]'} data-preview-position>
+      {t('attachment.position', { index: sequence.index + 1, total: sequence.total })}
+    </span>
+  );
+  if (!floating)
+    return (
+      <>
+        {prev}
+        {position}
+        {next}
+      </>
+    );
+  // 图片走看图层（整屏黑底），上一个 / 下一个浮在它上面
+  return createPortal(
+    <>
+      <div className="pointer-events-none fixed inset-x-0 top-1/2 z-[10001] flex -translate-y-1/2 justify-between px-4">
+        <span className="pointer-events-auto">{prev}</span>
+        <span className="pointer-events-auto">{next}</span>
+      </div>
+      <div className="pointer-events-none fixed bottom-6 left-1/2 z-[10001] -translate-x-1/2">{position}</div>
+    </>,
+    document.body,
+  );
+}
+const FLOAT_BUTTON = 'flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 disabled:hidden';
+
+/** ←/→ 翻页（输入框里、已被别处处理的按键不接） */
+function useSequenceKeys(sequence: PreviewSequence | undefined) {
+  const prev = sequence?.onPrev;
+  const next = sequence?.onNext;
+  const on = Boolean(sequence);
+  useEffect(() => {
+    if (!on) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+      if (e.key === 'ArrowLeft' && prev) prev();
+      else if (e.key === 'ArrowRight' && next) next();
+    };
+    document.addEventListener('keydown', handler);
+    return () => document.removeEventListener('keydown', handler);
+  }, [on, prev, next]);
+}
+
 type Loaded = { state: 'loading' } | { state: 'ready'; bytes: Uint8Array } | { state: 'error'; reason: 'tooLarge' | 'failed' };
 
-export function AttachmentPreview({ file, onClose }: { file: PreviewFile; onClose: () => void }) {
+export function AttachmentPreview({ file, onClose, sequence }: { file: PreviewFile; onClose: () => void; sequence?: PreviewSequence }) {
   const { t } = useTranslation('teamIssues');
   const kind = previewKind(file.filename, file.content_type);
   const limit = kind && TEXT_KINDS.has(kind) ? TEXT_PREVIEW_MAX_BYTES : PREVIEW_MAX_BYTES;
@@ -79,7 +113,10 @@ export function AttachmentPreview({ file, onClose }: { file: PreviewFile; onClos
   // PDF 由 PdfPreview 自己读字节
   const fetchHere = kind !== null && kind !== 'pdf' && !tooLarge;
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
+  // 表格 / 树 ↔ 原文；html 的「源码」同一个开关
   const [source, setSource] = useState(false);
+  const structured = structuredKind(file.filename, file.content_type);
+  useSequenceKeys(sequence);
 
   useEffect(() => {
     if (!fetchHere) return;
@@ -113,7 +150,29 @@ export function AttachmentPreview({ file, onClose }: { file: PreviewFile; onClos
     </button>
   );
 
-  if (kind === 'image' && mediaUrl) return <ImageLightbox src={mediaUrl} onClose={onClose} />;
+  const download = (
+    <button
+      type="button"
+      className={BUTTON}
+      onClick={() =>
+        void teamApi.saveBlob(file.blob_id, file.filename).then(
+          (saved) => saved && toast.success(t('attachment.downloaded')),
+          (e) => toast.error(decodeTeamError(e).message),
+        )
+      }
+    >
+      <Download className="h-3.5 w-3.5" />
+      {t('attachment.download')}
+    </button>
+  );
+
+  if (kind === 'image' && mediaUrl)
+    return (
+      <>
+        <ImageLightbox src={mediaUrl} onClose={onClose} />
+        {sequence && <SequenceNav sequence={sequence} floating />}
+      </>
+    );
 
   const notice = (message: string) => (
     <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center" data-preview-fallback>
@@ -148,6 +207,7 @@ export function AttachmentPreview({ file, onClose }: { file: PreviewFile; onClos
       </div>
     );
   else if (kind === 'html' && !source) body = <HtmlFrame html={text ?? ''} title={file.filename} />;
+  else if (structured && text !== null && !source) body = structured === 'json' ? <JsonTree text={text} /> : <CsvTable text={text} delimiter={structured === 'tsv' ? '\t' : ','} />;
   else if (kind === 'markdown')
     body = (
       <div className="mx-auto max-w-3xl px-10 py-8">
@@ -174,11 +234,18 @@ export function AttachmentPreview({ file, onClose }: { file: PreviewFile; onClos
       onClose={onClose}
       actions={
         <>
+          {sequence && <SequenceNav sequence={sequence} />}
           {kind === 'html' && bytes && (
             <button type="button" className={cn(BUTTON, source && 'bg-[var(--surface-hover)] text-[var(--text-primary)]')} aria-pressed={source} onClick={() => setSource((v) => !v)}>
               {t('htmlBlock.source')}
             </button>
           )}
+          {structured && bytes && (
+            <button type="button" className={cn(BUTTON, source && 'bg-[var(--surface-hover)] text-[var(--text-primary)]')} aria-pressed={source} onClick={() => setSource((v) => !v)}>
+              {t('attachment.viewRaw')}
+            </button>
+          )}
+          {download}
           {external}
         </>
       }

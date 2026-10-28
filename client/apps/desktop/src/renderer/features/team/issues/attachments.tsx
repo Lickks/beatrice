@@ -2,16 +2,35 @@
  * 附件：选文件 / 拖进来 / 粘贴 → 上传成控制面 blob（拿 blob_id 再随任务 / 评论 / 对话消息提交）；附件卡片点开是应用内预览（AttachmentPreview）。
  * 拖放和粘贴照 Multica use-file-drop-zone、extensions/file-upload：整个输入框都是投放区，拖着文件进来时描一圈虚线框。
  * 任务描述和评论上的附件卡片带删除（照 Multica DeleteAttachment：上传者本人或 owner / admin），只摘掉附件、不删文件本身。
+ * 图片附件原位显示成缩略图（点开是看图层），其余是文件卡片；两种都带「下载」（弹另存为）。
+ * 任务页 / 对话用 PreviewSequenceProvider 把一页里的附件排成一串，打开任意一个都能翻上一个 / 下一个（照 Multica PreviewSequenceProvider）。
+ * 待发条（评论草稿、新建任务弹窗）上传好的图片同样显示缩略图。
  */
-import { Paperclip, X } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type SyntheticEvent } from 'react';
+import { Download, Paperclip, X } from 'lucide-react';
+import {
+  createContext,
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type ReactNode,
+  type SyntheticEvent,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { toast } from '@/lib/toast';
 
 import { decodeTeamError, teamApi } from '../api';
-import type { PreviewFile } from './AttachmentPreview';
+import type { PreviewSequence } from './AttachmentPreview';
+import { rememberLocalBlob, useImageThumb } from './attachmentMedia';
+import { ImageThumb } from './attachmentThumb';
 import { useIssueCatalog } from './catalog';
+import { isThumbnailable, previewKind, type PreviewFile } from './previewKind';
 import type { TeamAttachment, TeamMember } from './types';
 
 // 预览（看图层、pdf.js、隔离页）点开时才加载
@@ -47,13 +66,14 @@ function toBase64(file: File): Promise<string> {
 export async function uploadFiles(spaceId: string, files: File[]): Promise<UploadedBlob[]> {
   const out: UploadedBlob[] = [];
   for (const file of files) {
-    out.push(
-      await teamApi.upload<UploadedBlob>(spaceId, {
-        filename: file.name,
-        contentType: file.type || 'application/octet-stream',
-        base64: await toBase64(file),
-      }),
-    );
+    const blob = await teamApi.upload<UploadedBlob>(spaceId, {
+      filename: file.name,
+      contentType: file.type || 'application/octet-stream',
+      base64: await toBase64(file),
+    });
+    // 刚传的图直接拿本机文件做缩略图，不从服务端读回来
+    rememberLocalBlob(blob.id, file);
+    out.push(blob);
   }
   return out;
 }
@@ -184,25 +204,47 @@ export function AttachmentDraft({
         {uploads.busy ? t('attachment.uploading') : null}
       </button>
       {value.map((b) => (
-        <span key={b.id} className="inline-flex items-center gap-1 rounded-md bg-[var(--surface-chip)] px-1.5 py-0.5 text-xs" data-draft-attachment={b.filename}>
-          {b.filename}
-          <button type="button" aria-label={t('action.delete')} onClick={() => onChange(value.filter((x) => x.id !== b.id))}>
-            <X className="h-3 w-3" />
-          </button>
-        </span>
+        <DraftItem key={b.id} blob={b} onRemove={() => onChange(value.filter((x) => x.id !== b.id))} />
       ))}
       {uploads.error && <span className="text-xs text-[var(--error-fg)]">{uploads.error}</span>}
     </div>
   );
 }
 
+function DraftItem({ blob, onRemove }: { blob: UploadedBlob; onRemove: () => void }) {
+  const { t } = useTranslation('teamIssues');
+  const file: PreviewFile = { blob_id: blob.id, filename: blob.filename, content_type: blob.content_type, size_bytes: blob.size_bytes };
+  const image = isThumbnailable(file);
+  const { ref, thumb } = useImageThumb(blob.id, blob.content_type, image);
+  const [open, setOpen] = useState(false);
+  const remove = (
+    <button type="button" aria-label={t('action.delete')} onClick={onRemove}>
+      <X className="h-3 w-3" />
+    </button>
+  );
+  if (image && thumb.state !== 'failed')
+    return (
+      <span className="group/draft relative inline-flex" data-draft-attachment={blob.filename}>
+        <ImageThumb file={file} thumb={thumb} innerRef={ref} variant="chip" onOpen={() => setOpen(true)} />
+        <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--surface-chip)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]">{remove}</span>
+        {open && <AttachmentPreviewLayer file={file} onClose={() => setOpen(false)} />}
+      </span>
+    );
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md bg-[var(--surface-chip)] px-1.5 py-0.5 text-xs" data-draft-attachment={blob.filename}>
+      {blob.filename}
+      {remove}
+    </span>
+  );
+}
+
 /** 附件预览弹窗。弹窗是 portal，React 事件仍沿组件树冒泡到评论卡片（右键菜单、点击编辑描述），在这里截住 */
-export function AttachmentPreviewLayer({ file, onClose }: { file: PreviewFile; onClose: () => void }) {
+export function AttachmentPreviewLayer({ file, onClose, sequence }: { file: PreviewFile; onClose: () => void; sequence?: PreviewSequence }) {
   const stop = (e: SyntheticEvent) => e.stopPropagation();
   return (
     <div className="contents" onClick={stop} onContextMenu={stop} onKeyDown={stop} onPointerUp={stop} onMouseDown={stop}>
       <Suspense fallback={null}>
-        <AttachmentPreview file={file} onClose={onClose} />
+        <AttachmentPreview file={file} onClose={onClose} sequence={sequence} />
       </Suspense>
     </div>
   );
@@ -241,6 +283,102 @@ export function useAttachmentRemoval(onDeleted: () => void, onError: (message: s
   };
 }
 
+export interface SequenceFile extends PreviewFile {
+  id: string;
+}
+
+const OpenAtContext = createContext<((id: string) => boolean) | null>(null);
+
+/**
+ * 一页里的附件排成一串（任务页：描述 + 每条评论；对话：每条消息）。串里能预览的附件点开后用同一个预览弹窗，可翻上一个 / 下一个，
+ * 到头 / 到尾禁用不绕回。打开时冻结这一串——新评论、流式回复不断进来，翻页中的「3 / 7」不能跟着变。
+ */
+export function PreviewSequenceProvider({ items, children }: { items: SequenceFile[]; children: ReactNode }) {
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const [open, setOpen] = useState<{ list: SequenceFile[]; index: number } | null>(null);
+  const openAt = useCallback((id: string) => {
+    const list = itemsRef.current.filter((f) => previewKind(f.filename, f.content_type) !== null);
+    const index = list.findIndex((f) => f.id === id);
+    if (index < 0) return false;
+    setOpen({ list, index });
+    return true;
+  }, []);
+  const current = open?.list[open.index];
+  const sequence: PreviewSequence | undefined = open && {
+    index: open.index,
+    total: open.list.length,
+    onPrev: open.index > 0 ? () => setOpen({ ...open, index: open.index - 1 }) : undefined,
+    onNext: open.index < open.list.length - 1 ? () => setOpen({ ...open, index: open.index + 1 }) : undefined,
+  };
+  return (
+    <OpenAtContext.Provider value={openAt}>
+      {children}
+      {current && <AttachmentPreviewLayer key={current.id} file={current} sequence={sequence} onClose={() => setOpen(null)} />}
+    </OpenAtContext.Provider>
+  );
+}
+
+/** 附件卡片上的「下载」：弹另存为，存好提示一下，取消不提示 */
+function useDownload() {
+  const { t } = useTranslation('teamIssues');
+  return (file: Pick<PreviewFile, 'blob_id' | 'filename'>) =>
+    void teamApi.saveBlob(file.blob_id, file.filename).then(
+      (saved) => saved && toast.success(t('attachment.downloaded')),
+      (e) => toast.error(decodeTeamError(e).message),
+    );
+}
+
+const CARD_ICON_BUTTON = 'shrink-0 rounded p-0.5 text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
+
+function AttachmentItem({
+  a,
+  onOpen,
+  canDelete,
+  onDelete,
+}: {
+  a: TeamAttachment;
+  onOpen: () => void;
+  canDelete: boolean;
+  onDelete?: (a: TeamAttachment) => void;
+}) {
+  const { t } = useTranslation('teamIssues');
+  const download = useDownload();
+  const image = isThumbnailable(a);
+  const { ref, thumb } = useImageThumb(a.blob_id, a.content_type, image);
+  const buttons = (
+    <>
+      <button type="button" aria-label={t('attachment.download')} title={t('attachment.download')} className={CARD_ICON_BUTTON} onClick={() => download(a)}>
+        <Download className="h-3 w-3" />
+      </button>
+      {canDelete && onDelete && (
+        <button type="button" aria-label={t('attachment.delete', { name: a.filename })} title={t('attachment.delete', { name: a.filename })} className={CARD_ICON_BUTTON} onClick={() => onDelete(a)}>
+          <X className="h-3 w-3" />
+        </button>
+      )}
+    </>
+  );
+  // 图片：缩略图原位铺开，文件名在下面一行，下载 / 删除悬停时浮在右上角
+  if (image && thumb.state !== 'failed')
+    return (
+      <span className="group/att relative inline-flex max-w-[320px] flex-col gap-1 text-xs" data-attachment-id={a.id}>
+        <ImageThumb file={a} thumb={thumb} innerRef={ref} variant="inline" onOpen={onOpen} />
+        <span className="truncate text-[var(--text-tertiary)]">{a.filename}</span>
+        <span className="absolute right-1 top-1 flex gap-0.5 rounded bg-[var(--surface-chip)] opacity-0 shadow-sm focus-within:opacity-100 group-hover/att:opacity-100">{buttons}</span>
+      </span>
+    );
+  return (
+    <span className="group/att flex max-w-[260px] items-center gap-0.5 rounded-md border border-[var(--border-default)] pr-1 text-xs" data-attachment-id={a.id}>
+      <button type="button" className="flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 hover:bg-[var(--surface-hover)]" onClick={onOpen} title={a.filename}>
+        <Paperclip className="h-3.5 w-3.5 shrink-0" />
+        <span className="min-w-0 truncate">{a.filename}</span>
+        <span className="shrink-0 text-[var(--text-tertiary)]">{formatSize(a.size_bytes)}</span>
+      </button>
+      {buttons}
+    </span>
+  );
+}
+
 export function AttachmentCards({
   attachments,
   canDelete,
@@ -250,35 +388,13 @@ export function AttachmentCards({
   canDelete?: (a: TeamAttachment) => boolean;
   onDelete?: (a: TeamAttachment) => void;
 }) {
-  const { t } = useTranslation('teamIssues');
+  const openAt = useContext(OpenAtContext);
   const [preview, setPreview] = useState<PreviewFile | null>(null);
   if (!attachments.length) return null;
   return (
-    <div className="mt-1.5 flex flex-wrap gap-1.5">
+    <div className="mt-1.5 flex flex-wrap items-start gap-1.5">
       {attachments.map((a) => (
-        <span key={a.id} className="group/att flex max-w-[240px] items-center rounded-md border border-[var(--border-default)] text-xs" data-attachment-id={a.id}>
-          <button
-            type="button"
-            className="flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 hover:bg-[var(--surface-hover)]"
-            onClick={() => setPreview(a)}
-            title={a.filename}
-          >
-            <Paperclip className="h-3.5 w-3.5 shrink-0" />
-            <span className="min-w-0 truncate">{a.filename}</span>
-            <span className="shrink-0 text-[var(--text-tertiary)]">{formatSize(a.size_bytes)}</span>
-          </button>
-          {onDelete && canDelete?.(a) && (
-            <button
-              type="button"
-              aria-label={t('attachment.delete', { name: a.filename })}
-              title={t('attachment.delete', { name: a.filename })}
-              className="mr-1 shrink-0 rounded p-0.5 text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              onClick={() => onDelete(a)}
-            >
-              <X className="h-3 w-3" />
-            </button>
-          )}
-        </span>
+        <AttachmentItem key={a.id} a={a} onOpen={() => openAt?.(a.id) || setPreview(a)} canDelete={Boolean(canDelete?.(a))} onDelete={onDelete} />
       ))}
       {preview && <AttachmentPreviewLayer file={preview} onClose={() => setPreview(null)} />}
     </div>

@@ -193,7 +193,20 @@
     "previewLoading": "プレビューを読み込み中…",
     "previewUnsupported": "この種類のファイルはアプリ内でプレビューできません",
     "previewTooLarge": "ファイルが大きすぎるため、アプリ内でプレビューできません",
-    "previewFailed": "プレビューを読み込めませんでした"
+    "previewFailed": "プレビューを読み込めませんでした",
+    "download": "ダウンロード",
+    "downloaded": "保存しました",
+    "previous": "前へ",
+    "next": "次へ",
+    "position": "{{index}} / {{total}}",
+    "viewRaw": "原文",
+    "tableEmpty": "データ行がありません",
+    "tableRows_other": "{{count}} 行",
+    "tableColumns_other": "{{count}} 列",
+    "treeItems_other": "{{count}} 件",
+    "treeKeys_other": "{{count}} 個のキー",
+    "showMore": "さらに表示（残り {{count}} 件）",
+    "structuredParseFailed": "このファイルを解析できないため、原文を表示しています。"
   },
   "detail": {
     "properties": "Properties",

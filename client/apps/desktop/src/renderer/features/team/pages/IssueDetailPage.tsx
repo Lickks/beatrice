@@ -38,6 +38,7 @@ import { LoadFailed } from '../components/LoadStates';
 import { useScrollRestore } from '../components/scrollRestore';
 import { TeamPage, WhenAsideHidden } from '../components/TeamPage';
 import { SubscribeButton } from '../inbox/SubscribeButton';
+import { PreviewSequenceProvider } from '../issues/attachments';
 import { IssueCatalogProvider, useIssueCatalog } from '../issues/catalog';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
@@ -193,6 +194,11 @@ export function IssueDetailBody({
     for (const c of comments) if (c.id !== c.thread_root_id) byRoot.get(c.thread_root_id)?.replies.push(c);
     return roots;
   }, [detail.entries]);
+  /** 翻附件的顺序：任务描述的附件，再是每条评论的附件（照 Multica：一个任务页是一串） */
+  const attachmentSequence = useMemo(
+    () => [...(issue?.attachments ?? []), ...detail.entries.flatMap((e) => (e.type === 'comment' ? e.attachments : []))],
+    [issue?.attachments, detail.entries],
+  );
 
   useEffect(() => {
     if (issue && titleBase.current === null && titleConflict === null) setTitle(issue.title);
@@ -553,6 +559,7 @@ export function IssueDetailBody({
             {issue.source_context && <SourceContextBadge context={issue.source_context} parent={parent} />}
             <BlockedOnLine issue={issue} />
             <FailedRunBanner runs={detail.runs} onChanged={detail.loadRuns} />
+            <PreviewSequenceProvider items={attachmentSequence}>
             <IssueDescription issue={issue} onIssue={mergeIssue} onReload={detail.loadIssue} onError={(m) => m && toast.error(m)} />
             <SubIssues issue={issue} data={detail.children} onChanged={detail.loadChildren} />
             <section className="mt-8" aria-label={t('detail.activity')}>
@@ -571,6 +578,7 @@ export function IssueDetailBody({
                 )}
               </CommentFocusContext.Provider>
             </section>
+            </PreviewSequenceProvider>
             <CreateIssueDialog
               spaceId={spaceId}
               open={subIssueFrom !== null}

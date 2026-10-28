@@ -16,7 +16,7 @@
  * 员工只在输入框的 pill 里出现（不带引擎名）。
  */
 import { ArrowLeft, Bot, MoreHorizontal, Pencil, Settings2, X } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -34,7 +34,7 @@ import { Skeleton } from '../components/LoadStates';
 import { useTeamEvents } from '../events';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { TeamEmployee } from '../employees/types';
-import { AttachmentCards, type UploadedBlob } from '../issues/attachments';
+import { AttachmentCards, PreviewSequenceProvider, type UploadedBlob } from '../issues/attachments';
 import { RunTranscriptDialog } from '../issues/detail/ExecutionLog';
 import { RunFailureNotice, useFailure } from '../issues/detail/RunFailureNotice';
 import type { TeamRun, TeamRunMessage } from '../issues/types';
@@ -293,6 +293,8 @@ export function ChatWindow({
         .catch(() => {});
   }, [headRun]);
 
+  // 翻附件的顺序：对话里每条消息的附件，按消息先后
+  const attachmentSequence = useMemo(() => messages.flatMap((m) => m.attachments), [messages]);
   const showSkeleton = Boolean(chatId) && loadedFor !== chatId && messages.length === 0 && !optimistic;
   const empty = !showSkeleton && messages.length === 0 && !headRun && !optimistic;
   /** 任务引用只跟着第一条消息走 */
@@ -711,6 +713,7 @@ export function ChatWindow({
                 if (el.scrollTop < 80 && cursor && !showSkeleton) void loadOlder();
               }}
             >
+              <PreviewSequenceProvider items={attachmentSequence}>
               <div className="mx-auto flex max-w-3xl flex-col gap-5">
                 {showSkeleton && <ChatMessageSkeleton />}
                 {messages.map((m, i) => (
@@ -744,6 +747,7 @@ export function ChatWindow({
                 )}
                 {pending?.run_id && <LiveSteps pending={pending} runMessages={runMessages} />}
               </div>
+              </PreviewSequenceProvider>
             </div>
           </div>
 
