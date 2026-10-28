@@ -1,5 +1,5 @@
 """Team · 数字员工：W-05 ~ W-09、W-161（删除后节点上的 Linux 用户和个人目录清掉）、W-300（没有自定义参数）、
-W-304（停止某员工的全部运行）、W-305（按现任负责人重跑）、W-640 / W-641（AI 多轮起草、未建完草稿的续接与私有）。只经控制面 /team/v1、管理端 RPC；节点上的结果 docker exec 进节点容器独立核对。
+W-304（停止某员工的全部运行）、W-305（按现任负责人重跑）、W-800（运行列表每行直接带任务编号和标题）、W-640 / W-641（AI 多轮起草、未建完草稿的续接与私有）。只经控制面 /team/v1、管理端 RPC；节点上的结果 docker exec 进节点容器独立核对。
 
 W-05、W-08、W-161 要 docker exec，只在测试机上跑。
 """
@@ -276,6 +276,26 @@ def test_cancel_all_runs_of_an_employee(cp: Cp, me: Node, tmp_account) -> None:
             stops = [e for e in entries if e["type"] == "activity" and e["action"] == "run_cancelled"]
             assert stops and stops[-1]["actor_id"] == me.login["user"]["id"], f"{issue['identifier']} 动态里没有停止留痕"
         assert must(team("POST", f"/employees/{emp['id']}/cancel-tasks", me), "再停一次") == {"cancelled": 0}
+
+
+@pytest.mark.case("W-800")
+def test_space_runs_carry_issue_identifier_and_title(cp: Cp, me: Node) -> None:
+    with space_with_employees(cp, me) as (sid, made):
+        emp = new_employee(me, sid, made, access="space", max_concurrent=1,
+                           instructions="Run the shell command `sleep 600` first, then reply OK.")
+        issues = [must(team("POST", f"/spaces/{sid}/issues", me, {
+            "title": acc_name("issue"), "assignee_type": "employee", "assignee_id": emp["id"]}), "建任务派给它")
+            for _ in range(2)]
+        try:
+            runs = active_runs(me, sid, emp)
+            assert len(runs) == 2, "两条运行没有都在排队或进行中"
+            by_issue = {r["issue_id"]: r for r in runs}
+            for issue in issues:
+                row = by_issue[issue["id"]]
+                assert (row["issue_identifier"], row["issue_title"]) == (issue["identifier"], issue["title"]), \
+                    f"运行行的任务编号 / 标题不对: {row!r:.300}"
+        finally:
+            must(team("POST", f"/employees/{emp['id']}/cancel-tasks", me), "停止全部运行")
 
 
 @pytest.mark.case("W-305")

@@ -11,6 +11,7 @@
 // D-1320 排队消息的「引导」；D-1321 每个对话各存一份输入框草稿；D-1322 点标题就地改名、第二行「员工名 · 简介」；
 // D-1323 滚到顶自动补更早的消息；D-1324 对话列表行内「停止」和行内二次确认。
 // D-1364 侧栏「对话」行的未读数。
+// D-1520 搜索面板 ↑↓ 列表跟着滚；D-1521 对话行悬停置顶 / 归档图标；D-1522 归档当前对话后跳到相邻的；D-1523 点开场建议后聚焦输入框；D-1524 删除对话行内确认。
 // 团队空间、数字员工、项目经控制面对外接口准备，收尾经接口删空间、删数字员工的 AI 账号。
 import assert from 'node:assert/strict';
 import { acc, accName, admin, after, app, before, CP_URL, detach, go, PASSWORD, press, TEAM_MODEL, test, USER, WEEKLY } from './desktop.mjs';
@@ -174,13 +175,17 @@ test(acc.case('D-230', '对话：新建选员工、开场建议只填输入框�
 
   await page.getByRole('button', { name: '对话操作', exact: true }).click(); // radix 菜单在 pointerdown 时打开并把页面其余部分设为 aria-hidden，用真实点击
   await press(page.getByRole('menuitem', { name: '归档', exact: true }));
-  await until(async () => (await input().getAttribute('placeholder')) === ARCHIVED_TEXT, '归档后没有显示「对话已归档，只读」');
-  assert.ok(await input().isDisabled(), '归档后输入框应不可用');
+  await row.waitFor({ state: 'detached' }); // 归档的是正在看的对话：右边切走，它也离开「最近」
+  assert.notEqual(await input().getAttribute('placeholder'), ARCHIVED_TEXT, '归档当前对话后右边还停在只读页上');
 
   await press(page.getByRole('button', { name: /^已归档/ }));
+  await page.locator(`[data-chat-id="${chat.id}"]`).click();
+  await until(async () => (await input().getAttribute('placeholder')) === ARCHIVED_TEXT, '打开已归档对话没有显示「对话已归档，只读」');
+  assert.ok(await input().isDisabled(), '已归档对话的输入框应不可用');
   await page.locator(`[data-chat-id="${chat.id}"]`).getByRole('button', { name: /的更多操作$/ }).click(); // radix 菜单在 pointerdown 时打开并把页面其余部分设为 aria-hidden，用真实点击
   await press(page.getByRole('menuitem', { name: '删除', exact: true }));
-  await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
+  assert.equal(await page.getByRole('alertdialog').count(), 0, '删除对话不该再弹窗');
+  await press(page.locator(`[data-chat-id="${chat.id}"] [data-chat-delete-confirm]`).getByRole('button', { name: '删除', exact: true }));
   await page.locator(`[data-chat-id="${chat.id}"]`).waitFor({ state: 'detached' });
   assert.deepEqual(await chatsOf(space), [], '服务端还留着删掉的对话');
 });
@@ -336,20 +341,24 @@ test(acc.case('D-363', '对话：头部标题在上、员工名在下一行；�
   await page.getByRole('menuitem').first().waitFor();
   assert.deepEqual(await menuItems(), MENU_ITEMS, '列表行菜单应是置顶 / 重命名 / 归档 / 删除');
   await press(page.getByRole('menuitem', { name: '删除', exact: true }));
-  await press(page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }));
+  await press(row.locator('[data-chat-delete-confirm]').getByRole('button', { name: '删除', exact: true }));
   await row.waitFor({ state: 'detached' });
   assert.deepEqual(await chatsOf(space), [], '服务端还留着删掉的对话');
 });
 
-test(acc.case('D-364', '对话：归档后原因写在输入框里，输入框右下「取消归档」恢复发送'), async () => {
+test(acc.case('D-364', '对话：归档当前对话后右边切走；在「已归档」里打开它，原因写在输入框里，右下「取消归档」恢复发送'), async () => {
   const { space, emp } = await spaceWithEmployee();
   const chat = await openChat(space, emp, 'acc-归档');
   await page.getByRole('button', { name: '对话操作', exact: true }).click(); // radix 菜单在 pointerdown 时打开，用真实点击
   await press(page.getByRole('menuitem', { name: '归档', exact: true }));
-  await until(async () => (await input().getAttribute('placeholder')) === ARCHIVED_TEXT, '归档后输入框占位没写「对话已归档，只读」');
-  assert.ok(await input().isDisabled(), '归档后输入框应不可用');
+  await page.locator(`[data-chat-id="${chat.id}"]`).waitFor({ state: 'detached' });
+  assert.notEqual(await input().getAttribute('placeholder'), ARCHIVED_TEXT, '归档当前对话后右边还停在只读页上');
+  await press(page.getByRole('button', { name: /^已归档/ }));
+  await page.locator(`[data-chat-id="${chat.id}"]`).click();
+  await until(async () => (await input().getAttribute('placeholder')) === ARCHIVED_TEXT, '打开已归档对话，输入框占位没写「对话已归档，只读」');
+  assert.ok(await input().isDisabled(), '已归档对话的输入框应不可用');
   const composer = page.locator('[data-chat-composer]');
-  assert.equal(await composer.getByRole('button', { name: '发送', exact: true }).count(), 0, '归档后不该还有发送钮');
+  assert.equal(await composer.getByRole('button', { name: '发送', exact: true }).count(), 0, '已归档对话不该还有发送钮');
   await press(composer.getByRole('button', { name: '取消归档', exact: true }));
   await until(async () => !(await input().isDisabled()), '取消归档后输入框没有恢复');
   assert.match(await input().getAttribute('placeholder'), /^给 .+ 发消息…$/);
@@ -841,4 +850,116 @@ test(acc.case('D-1364', '经接口让 acc- 数字员工在一个对话里回复�
   await page.locator(`[data-chat-id="${chat.id}"]`).waitFor();
   await until(async () => (await chatLink.innerText()).replace(/\s+/g, '') === '对话', '进了对话，侧栏「对话」行的未读数没有消失');
   await until(async () => (await api('GET', `/team/v1/spaces/${space.id}/chats/unread-count`)).count === 0, '服务端未读数没有归零');
+});
+
+test(acc.case('D-1520', '搜索面板：连按 ↓ / ↑，高亮的那一行始终在结果列表的可视范围内'), async () => {
+  const space = await emptySpace();
+  const word = accName('find');
+  for (let i = 0; i < 25; i += 1) await api('POST', `/team/v1/spaces/${space.id}/issues`, { body: { title: `${word} ${i}` } });
+  await go(page, `#/team/${space.id}/issues`);
+  await page.getByRole('button', { name: /^搜索/ }).waitFor();
+  await page.keyboard.press('Control+K');
+  const box = page.getByRole('combobox', { name: '输入命令或关键词搜索…' });
+  await box.fill(word);
+  const options = page.getByRole('option');
+  await until(async () => (await options.count()) >= 20, '搜索结果不够多，撑不满列表');
+  const list = page.getByRole('listbox');
+  assert.ok(await list.evaluate((el) => el.scrollHeight > el.clientHeight), '结果列表没有溢出，测不出滚动');
+  const activeInView = () => list.evaluate((el) => {
+    const row = el.querySelector('[role="option"][aria-selected="true"]');
+    if (!row) return false;
+    const [a, b] = [el.getBoundingClientRect(), row.getBoundingClientRect()];
+    return b.top >= a.top - 1 && b.bottom <= a.bottom + 1;
+  });
+  for (let i = 0; i < 12; i += 1) {
+    await box.press('ArrowDown');
+    assert.ok(await activeInView(), `连按 ↓ 第 ${i + 1} 次后高亮行滑出了列表`);
+  }
+  for (let i = 0; i < 14; i += 1) await box.press('ArrowUp'); // 12 → 0 → 回绕到最后一条
+  assert.ok(await activeInView(), '回绕到最后一条后它不在列表可视范围内');
+});
+
+test(acc.case('D-1521', '对话列表行悬停：置顶 / 归档图标直接点，已归档行是取消归档 / 删除'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const other = await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id, title: 'acc-行-另一个' } });
+  const current = await openChat(space, emp, 'acc-行-当前');
+  const row = page.locator(`[data-chat-id="${other.id}"]`);
+  await row.waitFor();
+  await row.hover();
+  await row.getByRole('button', { name: '置顶', exact: true }).waitFor();
+  await row.getByRole('button', { name: '归档', exact: true }).waitFor();
+  await press(row.getByRole('button', { name: '置顶', exact: true }));
+  await until(async () => (await api('GET', `/team/v1/chats/${other.id}`)).pinned, '点行上的「置顶」后服务端没有置顶');
+  await row.hover();
+  await row.getByRole('button', { name: '取消置顶', exact: true }).waitFor();
+
+  await press(row.getByRole('button', { name: '归档', exact: true }));
+  await row.waitFor({ state: 'detached' });
+  await until(async () => (await api('GET', `/team/v1/chats/${other.id}`)).status === 'archived', '点行上的「归档」后服务端没有归档');
+  assert.ok((await page.evaluate(() => location.hash)).includes(current.id), '归档的不是正在看的对话，右边却切走了');
+
+  await press(page.getByRole('button', { name: /^已归档/ }));
+  await row.hover();
+  await row.getByRole('button', { name: '取消归档', exact: true }).waitFor();
+  await row.getByRole('button', { name: '删除', exact: true }).waitFor();
+  assert.equal(await row.getByRole('button', { name: '置顶', exact: true }).count(), 0, '已归档的行不该有「置顶」');
+});
+
+test(acc.case('D-1522', '归档当前对话后，右边切到相邻的对话；都没有了回到新对话页'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  for (const t of ['acc-甲', 'acc-乙', 'acc-丙']) await api('POST', `/team/v1/spaces/${space.id}/chats`, { body: { employee_id: emp.id, title: t } });
+  await go(page, `#/team/${space.id}/chat`);
+  const rows = page.locator('[data-chat-id]');
+  await until(async () => (await rows.count()) === 3, '列表里不是三个对话');
+  const ids = async () => rows.evaluateAll((els) => els.map((e) => e.getAttribute('data-chat-id')));
+  const session = async () => new URLSearchParams((await page.evaluate(() => location.hash)).split('?')[1] ?? '').get('session');
+  const archiveCurrent = async () => {
+    await page.getByRole('button', { name: '对话操作', exact: true }).click(); // radix 菜单在 pointerdown 时打开，用真实点击
+    await press(page.getByRole('menuitem', { name: '归档', exact: true }));
+  };
+
+  let order = await ids(); // 列表从上到下
+  await press(rows.nth(1));
+  await until(async () => (await session()) === order[1], '没有打开中间那个对话');
+  await archiveCurrent();
+  await until(async () => (await session()) === order[2], '归档中间那个后，右边没有切到它下面相邻的');
+  await archiveCurrent();
+  await until(async () => (await session()) === order[0], '下面没有了，右边没有切到它上面的');
+  await archiveCurrent();
+  await until(async () => (await session()) === null, '全归档完没有回到新对话页');
+  assert.notEqual(await input().getAttribute('placeholder'), ARCHIVED_TEXT, '回到的是只读的已归档页');
+  assert.equal((await chatsOf(space)).filter((c) => c.status === 'active').length, 0, '服务端还有没归档的对话');
+});
+
+test(acc.case('D-1523', '点开场建议：输入框填上内容并聚焦，光标在末尾'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  await startChat(space, emp);
+  await press(page.getByRole('button', { name: '你能帮我做什么？', exact: true }));
+  await until(async () => (await input().inputValue()) === '你最擅长帮我做什么？请简要介绍。', '开场建议没有填进输入框');
+  const state = await input().evaluate((el) => ({ focused: document.activeElement === el, end: el.selectionStart === el.value.length && el.selectionEnd === el.value.length }));
+  assert.ok(state.focused, '点开场建议后输入框没有聚焦');
+  assert.ok(state.end, '光标不在文字末尾');
+  await page.keyboard.type('acc-接着写');
+  assert.equal(await input().inputValue(), '你最擅长帮我做什么？请简要介绍。acc-接着写', '打字没有接在建议后面');
+});
+
+test(acc.case('D-1524', '删除对话：行内就地确认，取消不删，确认才删'), async () => {
+  const { space, emp } = await spaceWithEmployee();
+  const chat = await openChat(space, emp, 'acc-行内删');
+  const row = page.locator(`[data-chat-id="${chat.id}"]`);
+  const confirmBar = row.locator('[data-chat-delete-confirm]');
+  const askDelete = async () => {
+    await row.getByRole('button', { name: /的更多操作$/ }).click(); // radix 菜单在 pointerdown 时打开，用真实点击
+    await press(page.getByRole('menuitem', { name: '删除', exact: true }));
+    await confirmBar.getByText('删除对话', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('alertdialog').count(), 0, '删除对话不该再弹窗');
+  };
+  await askDelete();
+  await press(confirmBar.getByRole('button', { name: '取消', exact: true }));
+  await confirmBar.waitFor({ state: 'detached' });
+  assert.equal((await api('GET', `/team/v1/chats/${chat.id}`)).id, chat.id, '点「取消」却把对话删了');
+  await askDelete();
+  await press(confirmBar.getByRole('button', { name: '删除', exact: true }));
+  await row.waitFor({ state: 'detached' });
+  assert.deepEqual(await chatsOf(space), [], '服务端还留着删掉的对话');
 });
