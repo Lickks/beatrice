@@ -45,6 +45,7 @@ import {
   applyCodexPlanSnapshotOnDone,
   getLatestMessageTodoState,
   isAgentPlanToolName,
+  isSubagentAgentMeta,
   isSubagentParentToolUseId,
   markCodexPlanTurnFailed,
 } from '@cindy/maker-shared/message-render';
@@ -5697,8 +5698,9 @@ export function handleStreamEvent(
       // F1-a: 在飞 assistant 文本 + tool_use 的落库都已收口 main(messagePersistBroadcaster
       // 在 tool_use 边界先 flushAssistantBlock 再落 tool_use),renderer 这里只做 UI:
       // finalize 在飞气泡 + 用 main 下发的 persistId 建 tool_use 气泡(onCreated 同 id dedup)。
-      // Finalize any in-flight assistant message first
-      const finalized = finalizeStreamingInState(state);
+      // Finalize any in-flight assistant message first。子代理的 tool_use 与主 agent 正在流的
+      // 文本交错,不是主消息的边界,不收口,否则主 agent 的一句话会被切成两个气泡。
+      const finalized = isSubagentAgentMeta(incomingMeta) ? state : finalizeStreamingInState(state);
       const clientId = event.persistId ?? crypto.randomUUID();
 
       const existingUpdatableToolIdx =

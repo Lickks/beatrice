@@ -425,6 +425,17 @@ describe('maker:event hot path ordering', () => {
     expect(abortContext).toContain('isTerminalTurnErrorEvent(event)');
   });
 
+  it('does not flush the in-flight main assistant text on a subagent tool_use', () => {
+    const wireSessionSource = extractWireSessionSource();
+    const toolUseStart = wireSessionSource.indexOf("} else if (event.type === 'tool_use') {");
+    const flushIndex = wireSessionSource.indexOf('flushAssistantBlock(session.id, eventAgentMeta);', toolUseStart);
+    const guardBlock = wireSessionSource.slice(toolUseStart, flushIndex);
+
+    expect(toolUseStart).toBeGreaterThanOrEqual(0);
+    expect(flushIndex).toBeGreaterThan(toolUseStart);
+    expect(guardBlock).toContain('!isSubagentAgentMeta(eventAgentMeta)');
+  });
+
   it('writes one durable Assistant boundary for both success and terminal error', () => {
     const wireSessionSource = extractWireSessionSource();
     const boundaryStart = wireSessionSource.indexOf('let turnAssistantPersistId: string | undefined;');

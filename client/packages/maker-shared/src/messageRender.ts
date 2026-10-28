@@ -586,6 +586,17 @@ export function isSubagentParentToolUseId(value: string): boolean {
   return isSubagentParentId(value);
 }
 
+/**
+ * 事件 / 消息的 agentMeta 是否属于子代理那条流。子代理的 tool_use / text 与主 agent
+ * 交错进同一条事件流,不能当作主 agent 当前消息的边界。
+ */
+export function isSubagentAgentMeta(
+  meta: { parentUuid?: unknown } | null | undefined,
+): boolean {
+  const parent = meta?.parentUuid;
+  return typeof parent === 'string' && parent.length > 0 && isSubagentParentId(parent);
+}
+
 function isSubagentParentId(value: string): boolean {
   const trimmed = value.trim();
   return SUBAGENT_PARENT_ID_RE.test(trimmed) || COMPAT_TOOL_USE_ID_RE.test(trimmed);

@@ -39,6 +39,7 @@ import {
 } from '@cindy/maker-core';
 import { createId } from '@paralleldrive/cuid2';
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
+import { isSubagentAgentMeta } from '@cindy/maker-shared/message-render';
 import { permissionModeOrAsk } from '@cindy/maker-shared/permission-mode';
 import { DEFAULT_DRAFT_SESSION_TITLE } from '@cindy/maker-shared/session-title';
 import {
@@ -4538,7 +4539,11 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
       } else if (event.type === 'tool_use') {
         // tool_use 边界:先 flush 在飞 assistant(保证 assistant 行先于其 tool_use 入队
         // 落库),再落 tool_use 本身,拿回 persistId 盖进 payload。两者都只入队、不阻塞。
-        if (event.turnScope !== 'background') flushAssistantBlock(session.id, eventAgentMeta);
+        // 子代理的 tool_use 与主 agent 正在流的文本交错进同一条事件流,不是主消息的边界:
+        // flush 会把主 agent 一句话从中间切成两行。
+        if (event.turnScope !== 'background' && !isSubagentAgentMeta(eventAgentMeta)) {
+          flushAssistantBlock(session.id, eventAgentMeta);
+        }
         persistId = onToolUseEvent(
           session.id,
           event.data as { toolUseId?: unknown; toolName?: unknown; input?: unknown },

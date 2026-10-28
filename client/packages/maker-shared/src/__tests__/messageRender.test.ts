@@ -8,6 +8,7 @@ import {
   findMessageTodoInsertions,
   formatDuration,
   getLatestMessageTodoState,
+  isSubagentAgentMeta,
   isSubagentParentToolUseId,
   type MessageRenderItem,
   type MessageRenderNormalizedMessage,
@@ -1016,6 +1017,15 @@ describe('message render todo grouping', () => {
         agentMeta: { parentUuid: 'Task_x1' },
       };
       expect(findLatestMessageTodoInsertion([compatSubagentPlan])).toBeNull();
+    });
+
+    it('isSubagentAgentMeta only accepts a tool-parent shaped parentUuid', () => {
+      expect(isSubagentAgentMeta({ parentUuid: 'toolu_01ABCDEF' })).toBe(true);
+      expect(isSubagentAgentMeta({ parentUuid: 'preceding-user-uuid' })).toBe(false);
+      expect(isSubagentAgentMeta({ parentUuid: '' })).toBe(false);
+      expect(isSubagentAgentMeta({})).toBe(false);
+      expect(isSubagentAgentMeta(null)).toBe(false);
+      expect(isSubagentAgentMeta(undefined)).toBe(false);
     });
 
     it('exports the same tool-parent shape check that projection sites must use', () => {
