@@ -7,6 +7,7 @@
 
 - ``GET    /team/v1/spaces/{id}/issues``         列表（筛选、排序、分页，见 :func:`query_issues`）→ ``{issues, total}``
 - ``GET    /team/v1/spaces/{id}/my-issues?scope=assigned|created|involved`` 同上，限定「我的」
+- ``GET    /team/v1/spaces/{id}/issues/facets``  筛选菜单每项的任务数（筛选参数同列表，可带 ``scope``），见 :func:`facet_counts`
 - ``POST   /team/v1/spaces/{id}/issues``         新建 → issue 视图 + ``trigger_outcomes``
 - ``POST   /team/v1/spaces/{id}/issues/quick-create`` 用数字员工创建 ``{prompt, employee_id | squad_id, priority?,
   due_date?, project_id?, parent_issue_id?, attachment_ids?}`` → 202 ``{run_id}``（见 :func:`quick_create`）
@@ -1197,28 +1198,10 @@ def _involved(space_id: str, user_id: str) -> Any:
                (I.assignee_type == ACTOR_SQUAD) & I.assignee_id.in_(squads))
 
 
-def query_issues(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
-                 scope: str | None = None) -> dict[str, Any]:
-    """筛选（同一项内 OR、不同项 AND）：
-
-    - ``status`` / ``status_category`` / ``priority``：逗号分隔
-    - ``assignee``：``member:<id>,employee:<id>,squad:<id>,none``；``assignee_types``：``member,employee,squad``
-    - ``creator``：``member:<id>,employee:<id>``
-    - ``project``：项目 id 列表，含 ``none``；``label``：标签 id 列表（有任一即算）
-    - ``parent_id``：父任务 id，``none`` = 只要顶层
-    - ``goal_id``：所属目标 id 列表，含 ``none``
-    - ``q``：标题（各词都包含）或编号（``12`` / ``#12`` / ``ABC-12``）
-    - ``property``：可重复，``<属性 id>:<值>``；同一属性多值 OR、不同属性 AND；值 ``__none__`` = 没填
-      （照 Multica：select 比 option id，multi_select 含任一即算，checkbox 比 ``true``/``false``，数字按数值比）
-    - ``property_op``：可重复，``<属性 id>:<运算符>:<值>``，和同一属性的 ``property`` 一起 OR（见 :data:`PROPERTY_OPS`）
-    - ``created_from`` / ``created_to`` / ``updated_from`` / ``updated_to``：``YYYY-MM-DD``（UTC 日期，含两端）
-    - ``working=true``：只要有数字员工正在运行的（照 Multica：只算 running，排队 / 已派发不算）
-
-    排序 ``sort`` = position（默认，升序）| priority | created_at | updated_at | due_date | start_date | title | status
-    | ``property:<属性 id>``（没填的排最后；select 按选项顺序），``direction`` = asc|desc；
-    分页 ``limit``（默认 100，最大 500）、``offset``。返回 ``{issues, total}``，每条多带 ``child_progress {total, done}``。
-    带 ``group_by`` 时按组分页，见 :func:`_grouped`。
-    """
+def _filter_conds(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
+                  scope: str | None = None, skip: tuple[str, ...] = ()) -> list[Any]:
+    """:func:`query_issues` 的筛选条件；``skip`` 里的维度（status / priority / assignee / creator / project /
+    label）不加，给 :func:`facet_counts` 算「去掉这一维之后每项有几条」用。"""
     I = tm.TeamIssue
     conds: list[Any] = [I.space_id == space_id]
     statuses = status_map(session, space_id)
@@ -1230,13 +1213,14 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
         conds.append(_involved(space_id, user_id or ""))
     elif scope is not None:
         raise _bad("scope must be assigned, created or involved")
-    if v := _csv(params.get("status")):
-        conds.append(I.status.in_(v))
-    if v := _csv(params.get("status_category")):
-        conds.append(I.status.in_([k for k, s in statuses.items() if s.category in v]))
-    if v := _csv(params.get("priority")):
+    if "status" not in skip:
+        if v := _csv(params.get("status")):
+            conds.append(I.status.in_(v))
+        if v := _csv(params.get("status_category")):
+            conds.append(I.status.in_([k for k, s in statuses.items() if s.category in v]))
+    if "priority" not in skip and (v := _csv(params.get("priority"))):
         conds.append(I.priority.in_(v))
-    assignees = _csv(params.get("assignee"))
+    assignees = [] if "assignee" in skip else _csv(params.get("assignee"))
     if assignees:
         ors = [(I.assignee_type == t) & (I.assignee_id == i)
                for t, i in _actor_pairs(",".join(a for a in assignees if a != "none"), "assignee")]
@@ -1245,15 +1229,15 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
         conds.append(or_(*ors))
     if v := _csv(params.get("assignee_types")):
         conds.append(I.assignee_type.in_(v))
-    if pairs := _actor_pairs(params.get("creator"), "creator"):
+    if "creator" not in skip and (pairs := _actor_pairs(params.get("creator"), "creator")):
         conds.append(or_(*[(I.creator_type == t) & (I.creator_id == i) for t, i in pairs]))
-    projects = _csv(params.get("project"))
+    projects = [] if "project" in skip else _csv(params.get("project"))
     if projects:
         ors = [I.project_id.in_([p for p in projects if p != "none"])]
         if "none" in projects:
             ors.append(I.project_id.is_(None))
         conds.append(or_(*ors))
-    if v := _csv(params.get("label")):
+    if "label" not in skip and (v := _csv(params.get("label"))):
         conds.append(I.id.in_(select(tm.TeamIssueLabel.issue_id).where(tm.TeamIssueLabel.label_id.in_(v))))
     goal_ids = _csv(params.get("goal_id"))
     if goal_ids:
@@ -1289,6 +1273,34 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     if str(params.get("working") or "").lower() in ("1", "true"):
         conds.append(I.id.in_(select(tm.TeamRun.issue_id).where(
             tm.TeamRun.space_id == space_id, tm.TeamRun.status == "running")))
+    return conds
+
+
+def query_issues(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
+                 scope: str | None = None) -> dict[str, Any]:
+    """筛选（同一项内 OR、不同项 AND）：
+
+    - ``status`` / ``status_category`` / ``priority``：逗号分隔
+    - ``assignee``：``member:<id>,employee:<id>,squad:<id>,none``；``assignee_types``：``member,employee,squad``
+    - ``creator``：``member:<id>,employee:<id>``
+    - ``project``：项目 id 列表，含 ``none``；``label``：标签 id 列表（有任一即算）
+    - ``parent_id``：父任务 id，``none`` = 只要顶层
+    - ``goal_id``：所属目标 id 列表，含 ``none``
+    - ``q``：标题（各词都包含）或编号（``12`` / ``#12`` / ``ABC-12``）
+    - ``property``：可重复，``<属性 id>:<值>``；同一属性多值 OR、不同属性 AND；值 ``__none__`` = 没填
+      （照 Multica：select 比 option id，multi_select 含任一即算，checkbox 比 ``true``/``false``，数字按数值比）
+    - ``property_op``：可重复，``<属性 id>:<运算符>:<值>``，和同一属性的 ``property`` 一起 OR（见 :data:`PROPERTY_OPS`）
+    - ``created_from`` / ``created_to`` / ``updated_from`` / ``updated_to``：``YYYY-MM-DD``（UTC 日期，含两端）
+    - ``working=true``：只要有数字员工正在运行的（照 Multica：只算 running，排队 / 已派发不算）
+
+    排序 ``sort`` = position（默认，升序）| priority | created_at | updated_at | due_date | start_date | title | status
+    | ``property:<属性 id>``（没填的排最后；select 按选项顺序），``direction`` = asc|desc；
+    分页 ``limit``（默认 100，最大 500）、``offset``。返回 ``{issues, total}``，每条多带 ``child_progress {total, done}``。
+    带 ``group_by`` 时按组分页，见 :func:`_grouped`。
+    """
+    conds = _filter_conds(session, space_id, params, user_id=user_id, scope=scope)
+    statuses = status_map(session, space_id)
+    I = tm.TeamIssue
 
     sort = params.get("sort") or "position"
     prop_sort = _sort_property(session, space_id, sort)
@@ -1323,6 +1335,36 @@ def query_issues(session: Session, space_id: str, params: Any, *, user_id: str |
     total = session.scalar(select(func.count()).select_from(I).where(*conds)) or 0
     rows = list(session.scalars(select(I).where(*conds).order_by(*order_by).limit(limit).offset(offset)))
     return {"issues": _list_views(session, rows), "total": int(total)}
+
+
+def facet_counts(session: Session, space_id: str, params: Any, *, user_id: str | None = None,
+                 scope: str | None = None) -> dict[str, Any]:
+    """筛选菜单每项的任务数（照 Multica issue_table_facets）：筛选参数同 :func:`query_issues`，
+    每一维算数时去掉这一维自己的条件（已选「进行中」时「已完成」仍显示它的数），其余维度照常 AND。
+    → ``{total, facets: {status|priority|assignee|creator|project|label: {<项>: <条数>}}}``，
+    assignee / project 的 ``none`` = 没填；条数为 0 的项不出现。"""
+    I = tm.TeamIssue
+
+    def conds(skip: str) -> list[Any]:
+        return _filter_conds(session, space_id, params, user_id=user_id, scope=scope, skip=(skip,))
+
+    def grouped(skip: str, *cols: Any) -> list[tuple[Any, ...]]:
+        return [tuple(r) for r in session.execute(select(*cols, func.count()).where(*conds(skip)).group_by(*cols))]
+
+    facets: dict[str, dict[str, int]] = {
+        "status": {k: n for k, n in grouped("status", I.status)},
+        "priority": {k: n for k, n in grouped("priority", I.priority)},
+        "assignee": {"none" if not i else f"{t}:{i}": n for t, i, n in grouped("assignee", I.assignee_type, I.assignee_id)},
+        "creator": {f"{t}:{i}": n for t, i, n in grouped("creator", I.creator_type, I.creator_id)},
+        "project": {p or "none": n for p, n in grouped("project", I.project_id)},
+        "label": {k: n for k, n in session.execute(
+            select(tm.TeamIssueLabel.label_id, func.count(func.distinct(tm.TeamIssueLabel.issue_id)))
+            .where(tm.TeamIssueLabel.issue_id.in_(select(I.id).where(*conds("label"))))
+            .group_by(tm.TeamIssueLabel.label_id))},
+    }
+    total = session.scalar(select(func.count()).select_from(I).where(*_filter_conds(
+        session, space_id, params, user_id=user_id, scope=scope))) or 0
+    return {"total": int(total), "facets": {d: {k: int(n) for k, n in v.items()} for d, v in facets.items()}}
 
 
 def _list_views(session: Session, rows: list[tm.TeamIssue]) -> list[dict[str, Any]]:
@@ -1782,6 +1824,13 @@ def register(router: APIRouter, ctx: TeamContext) -> None:
         with ctx.session() as session:
             require_member(session, space_id, user["id"])
             return ok(query_issues(session, space_id, request.query_params))
+
+    @router.get("/v1/spaces/{space_id}/issues/facets")
+    def issue_facets(space_id: str, request: Request, user: dict = Depends(current_user)):
+        with ctx.session() as session:
+            require_member(session, space_id, user["id"])
+            return ok(facet_counts(session, space_id, request.query_params, user_id=user["id"],
+                                   scope=request.query_params.get("scope")))
 
     @router.get("/v1/spaces/{space_id}/my-issues")
     def my_issues(space_id: str, request: Request, user: dict = Depends(current_user)):

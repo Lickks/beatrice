@@ -121,6 +121,35 @@ def test_filters_sort_pagination_and_my_issues() -> None:
     assert i2 and i3
 
 
+def test_facet_counts_drop_own_dimension() -> None:
+    """筛选菜单每项的任务数：每一维去掉自己的条件，其余维度照常 AND。"""
+    e = Env()
+    label = e.req("POST", f"/spaces/{e.space}/labels", json={"name": "bug", "color": "#FF0000"}).json()["result"]
+    e.create(priority="urgent", assignee_type="member", assignee_id=e.bob["id"], label_ids=[label["id"]])
+    e.create(priority="urgent", status="in_progress")
+    e.create(e.bob, priority="low", status="in_progress", label_ids=[label["id"]])
+
+    def facets(query: str = "", path: str = "issues/facets") -> dict:
+        return e.list(query, path)
+
+    r = facets()
+    assert r["total"] == 3
+    assert r["facets"]["status"] == {"todo": 1, "in_progress": 2}
+    assert r["facets"]["priority"] == {"urgent": 2, "low": 1}
+    assert r["facets"]["assignee"] == {f"member:{e.bob['id']}": 1, "none": 2}
+    assert r["facets"]["creator"] == {f"member:{e.alice['id']}": 2, f"member:{e.bob['id']}": 1}
+    assert r["facets"]["project"] == {"none": 3} and r["facets"]["label"] == {label["id"]: 2}
+    # 已选 priority=urgent：priority 这一维不受自己限制（low 仍有 1），其余维度只算 urgent 的
+    r = facets("priority=urgent")
+    assert r["total"] == 2 and r["facets"]["priority"] == {"urgent": 2, "low": 1}
+    assert r["facets"]["label"] == {label["id"]: 1}
+    assert sum(r["facets"]["status"].values()) == 2
+    # 我的任务口径：scope 跟列表一致
+    mine = facets("scope=created")
+    assert mine["total"] == 2
+    assert e.req("GET", f"/spaces/{e.space}/issues/facets", e.carol).status_code == 404
+
+
 def test_parent_cycle_stage_and_children_groups() -> None:
     e = Env()
     with e.h.ctx.session() as s:
