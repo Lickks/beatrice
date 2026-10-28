@@ -1,4 +1,4 @@
-// Team · 评论框补齐 Multica（桌面）：D-780 编辑评论用同一个评论框（@、触发预览、加附件）；D-781 回复运行中的员工「停止并重新开始」；
+// Team · 评论框补齐 Multica（桌面）：D-780 编辑评论用同一个评论框（@、触发预览、回形针加的文件嵌在正文里）；D-781 回复运行中的员工「停止并重新开始」；
 // D-782 设置·评论「评论栏固定在底部」；D-783 回复运行中员工的默认方式改成「这一轮结束后开始」；D-784 @项目；
 // D-785 任务编号边打边变 chip；D-786 提及与外链的悬停卡片；D-1020 删评论：回复不留痕、有回复的首条留「评论已删除」。
 // 团队空间、数字员工、项目、任务、评论经控制面对外接口准备，收尾删掉；改过的本机评论偏好在 finally 里清掉。
@@ -104,7 +104,7 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, '收尾失败');
 });
 
-test(acc.case('D-780', '编辑评论：同一个评论框，@ 数字员工出触发预览，能加附件，保存后带结构化提及和新附件'), async () => {
+test(acc.case('D-780', '编辑评论：同一个评论框，@ 数字员工出触发预览，回形针选的文件嵌成编辑框里的文件卡片，保存后带结构化提及和这个嵌入的附件'), async () => {
   const space = await createSpace();
   const emp = await createEmployee(space);
   const issue = await createIssue(space, {});
@@ -125,14 +125,17 @@ test(acc.case('D-780', '编辑评论：同一个评论框，@ 数字员工出触
     const draft = page.locator(`[data-comment-draft="${space.id}:edit:${issue.id}:${original.id}"]`);
     await draft.getByRole('button', { name: `${emp.name} 发送后开始工作` }).waitFor();
     await draft.locator('input[type="file"]').setInputFiles({ name: 'acc-edit.txt', mimeType: 'text/plain', buffer: Buffer.from('acc') });
-    await draft.locator('[data-draft-attachment="acc-edit.txt"]').waitFor();
+    await box.locator('[data-file-card]').filter({ hasText: 'acc-edit.txt' }).waitFor();
+    assert.equal(await draft.locator('[data-draft-attachment]').count(), 0, '回形针选的文件不该进待发附件条，应该嵌在编辑框正文里');
     await press(draft.getByRole('button', { name: '保存', exact: true }));
 
     await draft.waitFor({ state: 'detached' });
     const saved = await until(async () => (await commentsOf(issue)).find((c) => c.id === original.id && c.revision > 1), '编辑没存到服务端');
     assert.ok(saved.content.includes(`(mention://employee/${emp.id})`), `保存的内容没有结构化提及：${saved.content}`);
-    assert.deepEqual(saved.attachments.map((a) => a.filename), ['acc-edit.txt'], '编辑时加的附件没挂到评论上');
-    await card.locator('[data-attachment-id]').filter({ hasText: 'acc-edit.txt' }).waitFor();
+    assert.deepEqual(saved.attachments.map((a) => [a.filename, a.embedded]), [['acc-edit.txt', true]], '编辑时加的文件没作为嵌入附件挂到评论上');
+    assert.match(saved.content, /\[acc-edit\.txt\]\(attachment:\/\/[^)]+\)/, '保存的内容里没有文件链接');
+    await card.getByText('acc-edit.txt').first().waitFor();
+    assert.equal(await card.locator('[data-attachment-id]').count(), 0, '嵌在正文里的文件又在评论下面的附件区重复列了一遍');
     await until(async () => (await runsOf(issue)).some((r) => r.employee_id === emp.id), '编辑新加的 @ 没有叫醒数字员工', 30_000);
   } finally {
     await stopRuns(issue);

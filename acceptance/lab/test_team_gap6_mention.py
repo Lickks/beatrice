@@ -42,7 +42,7 @@ def test_quick_create_validates_inline_and_tray_attachments(cp: Cp, me: Node, en
             assert quick(me, sid, emp, prompt="x", **{key: pasted}).status == 400, f"{key} 不是数组却收下了"
             r = quick(me, sid, emp, prompt="x", **{key: ["acc-no-such-blob"]})
             assert r.status == 400 and "team_attachment_not_found" in str(r.body), f"{key} 带不存在的文件: {r.status} {r.body!r:.300}"
-        # 一个在输入框里粘的、一个用回形针挂的 → 202
+        # 一个嵌入的（inline_attachment_ids）、一个非嵌入的（attachment_ids）→ 202
         r = quick(me, sid, emp, prompt=f"看图 ![acc-pasted.png](attachment://{pasted})", inline_attachment_ids=[pasted], attachment_ids=[clip])
         assert r.status == 202, f"{r.status} {r.body!r:.400}"
         stop(me, r.result["run_id"])
@@ -64,7 +64,7 @@ def test_quick_create_binds_pasted_image_and_tray_file_to_the_new_issue(cp: Cp, 
         issue = must(team("GET", f"/issues/{item['issue_id']}", me), "读任务")
         got = {a["filename"]: a["embedded"] for a in issue["attachments"]}
         assert set(got) == {"acc-pasted.png", "acc-clip.txt"}, f"新任务的附件不对: {got}"
-        assert got["acc-clip.txt"] is False, "回形针挂的文件被标成了嵌入"
+        assert got["acc-clip.txt"] is False, "非嵌入的文件被标成了嵌入"
         # 图是否嵌入看数字员工有没有把引用留在描述里；留了就必须是嵌入，没留就退回普通附件，文件都不丢
         assert got["acc-pasted.png"] is (f"attachment://{pasted}" in issue["description"]), f"嵌入标记和描述不一致: {got} / {issue['description']!r:.300}"
 

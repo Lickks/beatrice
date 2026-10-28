@@ -1,4 +1,4 @@
-// Team · 附件与图片原位显示（体验对齐 Multica 第四轮 · 桌面）：D-1440 评论里的图片显示缩略图、点开大图；D-1441 评论框粘贴的图嵌在正文里、新建任务弹窗里待提交的图显示缩略图；
+// Team · 附件与图片原位显示（体验对齐 Multica 第四轮 · 桌面）：D-1440 评论里的图片显示缩略图、点开大图；D-1441 评论框粘贴的图、新建任务弹窗里拖进来的图都嵌在正文里（不进待发 / 待提交附件条）；
 // D-1442 附件卡片和预览里有「下载」；D-1443 预览里上一个 / 下一个（到头禁用、方向键）；D-1444 CSV 表格；D-1445 JSON 可折叠树；
 // D-1446 对话消息里的图片和文件原位铺开；D-1447 对话输入框里待发的图片显示缩略图。
 // 「下载」会弹系统的「另存为」对话框，驱动不了，只验按钮在、不点。
@@ -151,7 +151,7 @@ test(acc.case('D-1440', '评论里的图片附件：直接显示缩略图（不�
   await bigImage().waitFor({ state: 'detached' });
 });
 
-test(acc.case('D-1441', '图片的显示：评论框粘贴一张图，图嵌在评论正文里（不进待发条）；新建任务弹窗拖进一张图，待提交附件条上是缩略图，点它看大图，移除后消失'), async () => {
+test(acc.case('D-1441', '图片的显示：评论框粘贴一张图，图嵌在评论正文里（不进待发条）；新建任务弹窗拖进一张图，图嵌在描述里、不进待提交附件条'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, {});
   await openIssue(space, issue);
@@ -165,14 +165,8 @@ test(acc.case('D-1441', '图片的显示：评论框粘贴一张图，图嵌在�
   const dialog = page.getByRole('dialog', { name: '新建任务' });
   await dialog.getByLabel('标题', { exact: true }).fill(accName('issue'));
   await dispatchPng(dialog, 'drop', 'acc-new.png');
-  await draftChip('acc-new.png').waitFor();
-  await thumbReady(draftChip('acc-new.png')).waitFor();
-  await press(draftChip('acc-new.png').getByRole('button', { name: 'acc-new.png', exact: true }));
-  await bigImage().waitFor();
-  await page.keyboard.press('Escape');
-  await bigImage().waitFor({ state: 'detached' });
-  await press(draftChip('acc-new.png').getByRole('button', { name: '删除', exact: true }));
-  await draftChip('acc-new.png').waitFor({ state: 'detached' });
+  await dialog.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true }).locator('img').first().waitFor();
+  assert.equal(await draftChip('acc-new.png').count(), 0, '拖进弹窗的图不该进待提交附件条，应该嵌在描述里');
 });
 
 test(acc.case('D-1442', '附件下载：评论里的附件卡片和附件预览的右上角都有「下载」按钮（点了弹系统另存为，这里不点）'), async () => {

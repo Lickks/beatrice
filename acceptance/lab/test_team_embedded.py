@@ -28,7 +28,7 @@ def test_description_inline_attachments_are_marked_embedded_and_survive_the_imag
         sid = sp["id"]
         pasted, clip = upload(me, sid, "acc-pasted.png"), upload(me, sid, "acc-clip.txt")
         issue = new_issue(me, sid, description="看图")
-        # 粘贴：inline_attachment_ids；回形针：attachment_ids
+        # 粘贴 / 拖入 / 回形针：inline_attachment_ids（嵌入）；attachment_ids：非嵌入（员工传的、旧数据）
         must(team("PATCH", f"/issues/{issue['id']}", me, {"inline_attachment_ids": [pasted]}))
         got = must(team("PATCH", f"/issues/{issue['id']}", me, {"attachment_ids": [clip]}))
         assert embedded_of(got["attachments"]) == {"acc-pasted.png": True, "acc-clip.txt": False}
@@ -38,7 +38,7 @@ def test_description_inline_attachments_are_marked_embedded_and_survive_the_imag
         got = must(team("PATCH", f"/issues/{issue['id']}", me, {"description": "看图", "expected_revision": got["revision"]}))
         assert embedded_of(got["attachments"]) == {"acc-pasted.png": True, "acc-clip.txt": False}
         assert blob_bytes(me, pasted) == b"acc-pasted.png", "删掉正文里的图后文件不该没了"
-        # 同一个附件再按回形针挂一次，不会变成重复记录
+        # 同一个附件再按非嵌入挂一次，不会变成重复记录
         again = must(team("PATCH", f"/issues/{issue['id']}", me, {"attachment_ids": [pasted]}))
         assert [a["filename"] for a in again["attachments"]].count("acc-pasted.png") == 1
 

@@ -179,7 +179,7 @@ test(acc.case('D-1644', '用键盘聚焦到讨论底部的回复框外壳后，�
   await until(() => focused(replyBox(root)), '敲字后光标不在回复框里');
 });
 
-test(acc.case('D-1645', '讨论底部的回复框外壳上点回形针 → 不用先点回复框，直接弹出选文件；选一个文件 → 回复框挂出来、文件进待发附件条，发送 → 回复带着这个附件'), async () => {
+test(acc.case('D-1645', '讨论底部的回复框外壳上点回形针 → 不用先点回复框，直接弹出选文件；选一个文件 → 回复框挂出来、文件嵌成回复框里的文件卡片（不进待发附件条），发送 → 回复正文里有这个文件、回复带着这个附件'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space);
   const root = await postComment(issue, '/note acc-讨论首条');
@@ -195,10 +195,15 @@ test(acc.case('D-1645', '讨论底部的回复框外壳上点回形针 → 不�
   assert.equal(await replyBox(root).count(), 0, '选文件之前就把回复框挂出来了');
   await chooser.setFiles(file);
   await seen(replyBox(root), '选完文件回复框没挂出来');
-  await seen(thread(root).locator('[data-draft-attachment="acc-reply.txt"]'), '选的文件没进待发附件条');
-  await replyBox(root).fill('/note acc-带附件的回复');
+  await seen(replyBox(root).locator('[data-file-card]').filter({ hasText: 'acc-reply.txt' }), '选的文件没嵌成回复框里的文件卡片');
+  assert.equal(await thread(root).locator('[data-draft-attachment]').count(), 0, '选的文件不该进待发附件条');
+  await replyBox(root).click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('acc-带附件的回复');
   await press(sendButtons(root));
   const reply = await until(async () => (await getComments(issue)).find((c) => c.parent_id === root.id), '回复没发出去');
   assert.equal(reply.attachments?.length, 1, `回复没带上附件：${JSON.stringify(reply.attachments)}`);
   assert.equal(reply.attachments[0].filename, 'acc-reply.txt');
+  assert.equal(reply.attachments[0].embedded, true, '回复里的文件没有标成嵌入');
+  assert.match(reply.content, /\[acc-reply\.txt\]\(attachment:\/\/[^)]+\)/, '回复正文里没有文件链接');
 });

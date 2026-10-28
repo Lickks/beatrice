@@ -1,5 +1,5 @@
 // Team · 体验对齐 Multica 第六轮 · 新建入口（桌面）：D-1690 ~ D-1697。
-// D-1690 新建任务草稿恢复后，描述里粘贴的图照样绑到新任务；D-1691 回形针 / 拖进弹窗的附件也跟着草稿恢复；
+// D-1690 新建任务草稿恢复后，描述里粘贴的图照样绑到新任务；D-1691 拖进弹窗、回形针选的文件嵌在描述里，也跟着草稿恢复；
 // D-1692 项目详情描述粘贴 / 拖入走上传占位，占位不被自动保存存出去；D-1693 新建项目弹窗的描述是富文本（列表、@ 任务）；
 // D-1694 新建项目弹窗里粘贴文件走上传占位，传完才能创建；D-1695 新建任务描述里拖入的文件成文件卡片、不进待提交附件条；
 // D-1696 新建任务描述里文件还在上传时不能创建；D-1697 来源上下文卡片 / 快照查看器不把嵌入的附件单列。
@@ -110,6 +110,8 @@ const seenPlaceholders = () => page.evaluate(() => [...window.__accSeen]);
 
 const placeholder = () => page.locator('[data-upload-placeholder]');
 const draftChip = (name) => page.locator(`[data-draft-attachment="${name}"]`);
+/** 编辑器里这个文件的文件卡片 */
+const fileCard = (editor, name) => editor.locator('[data-file-card]').filter({ hasText: name });
 const listed = (name) => page.locator('[data-attachment-id]').filter({ hasText: name });
 const issueDialog = () => page.getByRole('dialog', { name: '新建任务' });
 const issueDesc = () => issueDialog().getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
@@ -176,15 +178,15 @@ test(acc.case('D-1690', '新建任务：描述里粘贴一张图，关掉弹窗�
   assert.equal(await listed('acc-draft.png').count(), 0, '描述里有图，下面的附件列表又列了一遍');
 });
 
-test(acc.case('D-1691', '新建任务：拖进弹窗、回形针选的附件和描述里粘贴的图，关掉再打开（草稿恢复）→ 待提交附件条里的两个还在；点「创建任务」→ 任务带着三个附件'), async () => {
+test(acc.case('D-1691', '新建任务：拖进弹窗、回形针选的文件和描述里粘贴的图，都嵌在描述里；关掉再打开（草稿恢复）→ 两个文件卡片和图还在、没有待提交附件条；点「创建任务」→ 任务带着三个附件、都是嵌入的'), async () => {
   const space = await createSpace();
   await openIssueDialog(space);
   const title = accName('issue');
   await issueDialog().getByLabel('标题', { exact: true }).fill(title);
   await dispatch(issueDialog(), 'drop', [txt('acc-keep-drop.txt')]);
-  await draftChip('acc-keep-drop.txt').waitFor();
+  await fileCard(issueDesc(), 'acc-keep-drop.txt').waitFor();
   await issueDialog().locator('input[type="file"]').setInputFiles({ name: 'acc-keep-clip.txt', mimeType: 'text/plain', buffer: Buffer.from('acc-keep-clip') });
-  await draftChip('acc-keep-clip.txt').waitFor();
+  await fileCard(issueDesc(), 'acc-keep-clip.txt').waitFor();
   await issueDesc().click();
   await dispatch(issueDesc(), 'paste', [png('acc-keep.png')]);
   await issueDesc().locator('img').first().waitFor();
@@ -193,16 +195,17 @@ test(acc.case('D-1691', '新建任务：拖进弹窗、回形针选的附件和�
   await issueDialog().waitFor({ state: 'detached' });
   await press(page.getByRole('main').getByRole('button', { name: '新建任务', exact: true }));
   await issueDialog().getByText('已恢复上次没提交的草稿', { exact: true }).waitFor();
-  await draftChip('acc-keep-drop.txt').waitFor();
-  await draftChip('acc-keep-clip.txt').waitFor();
-  assert.equal(await draftChip('acc-keep.png').count(), 0, '描述里的图不该冒进待提交附件条');
+  await fileCard(issueDesc(), 'acc-keep-drop.txt').waitFor();
+  await fileCard(issueDesc(), 'acc-keep-clip.txt').waitFor();
+  await issueDesc().locator('img').first().waitFor();
+  assert.equal(await issueDialog().locator('[data-draft-attachment]').count(), 0, '文件都嵌在描述里，不该有待提交附件条');
 
   await press(issueDialog().getByRole('button', { name: '创建任务', exact: true }));
   const created = await createdIssue(space, title);
   const got = await getIssue(created);
   assert.deepEqual(
     got.attachments.map((a) => [a.filename, a.embedded]).sort(),
-    [['acc-keep-clip.txt', false], ['acc-keep-drop.txt', false], ['acc-keep.png', true]],
+    [['acc-keep-clip.txt', true], ['acc-keep-drop.txt', true], ['acc-keep.png', true]],
     '恢复草稿后创建，任务的附件不对',
   );
 });

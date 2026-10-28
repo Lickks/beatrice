@@ -1,5 +1,5 @@
 // Team · 附件与 HTML 渲染（桌面）：D-660 ```html 代码块就地渲染（沙箱、脚本能跑、切源码）；D-661 评论框粘贴截图嵌进评论正文、刷新不丢、随评论发出；
-// D-662 文件拖到评论框 / 任务描述上上传（描述里图片就地显示、其余是文件卡片）；D-663 新建任务弹窗拖进来、回形针选的文件进待提交附件，描述里粘贴的是描述里的文件卡片，都随任务提交；D-664 附件应用内预览（文本、HTML、图片、PDF、
+// D-662 文件拖到评论框 / 任务描述上上传（评论框和描述里图片就地显示、其余是文件卡片）；D-663 新建任务弹窗拖进来、回形针选的、描述里粘贴的文件都成描述里的文件卡片（不进待提交附件条），都随任务提交；D-664 附件应用内预览（文本、HTML、图片、PDF、
 // 不支持的类型）和交付物点开也是预览；D-665 对话输入框粘贴超过 4000 字变成 pasted-text.txt 附件。
 // 粘贴 / 拖放用页面里构造的 ClipboardEvent / DragEvent（带 DataTransfer 里的 File）派发，和系统剪贴板、真拖动走同一段处理。
 // 团队空间、任务、评论、附件、数字员工经控制面对外接口准备，收尾删空间（和数字员工的 AI 账号）。
@@ -185,7 +185,7 @@ test(acc.case('D-661', '评论框粘贴截图：当场在光标处嵌进评论�
   assert.equal(await commentBox().locator('img').count(), 0, '发送后输入框里还留着图');
 });
 
-test(acc.case('D-662', '拖文件：拖到评论框上出虚线框、放下进草稿；拖到任务描述里，文件卡片就地出现在正文、同时挂成任务附件'), async () => {
+test(acc.case('D-662', '拖文件：拖到评论框上出虚线框、放下后文件卡片嵌在评论正文里（不进待发附件条）；拖到任务描述里，文件卡片就地出现在正文、同时挂成任务附件'), async () => {
   const space = await createSpace();
   const issue = await createIssue(space, { description: 'acc 描述' });
   await openIssue(space, issue);
@@ -194,7 +194,8 @@ test(acc.case('D-662', '拖文件：拖到评论框上出虚线框、放下进�
   await composer().locator('[data-file-drop-overlay]').waitFor();
   await dispatchFiles(composer(), 'drop', [txt('acc-drop.txt')]);
   await composer().locator('[data-file-drop-overlay]').waitFor({ state: 'detached' });
-  await draftChip('acc-drop.txt').waitFor();
+  await commentBox().locator('[data-file-card]').filter({ hasText: 'acc-drop.txt' }).waitFor();
+  assert.equal(await draftChip('acc-drop.txt').count(), 0, '拖进评论框的文件不该进待发附件条，应该嵌在正文里');
 
   const desc = page.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
   await dispatchFiles(desc, 'drop', [txt('acc-desc.txt')]);
@@ -203,7 +204,7 @@ test(acc.case('D-662', '拖文件：拖到评论框上出虚线框、放下进�
   await until(async () => /\[acc-desc\.txt\]\(attachment:\/\/[^)]+\)/.test((await getIssue(issue)).description), '描述里没有这个文件的链接');
 });
 
-test(acc.case('D-663', '新建任务：拖进弹窗、回形针选的文件进待提交附件；在描述里粘贴的文件是描述里的文件卡片，不进待提交附件；创建后任务带着它们，粘贴的那个是嵌入的'), async () => {
+test(acc.case('D-663', '新建任务：拖进弹窗、回形针选的、在描述里粘贴的文件都是描述里的文件卡片，不进待提交附件条；创建后任务带着它们，三个都是嵌入的、描述里有各自的链接'), async () => {
   const space = await createSpace();
   await go(page, `#/team/${space.id}/issues`);
   await press(page.getByRole('main').getByRole('button', { name: '新建任务', exact: true }));
@@ -212,10 +213,12 @@ test(acc.case('D-663', '新建任务：拖进弹窗、回形针选的文件进�
   await dialog.getByLabel('标题', { exact: true }).fill(title);
 
   await dispatchFiles(dialog, 'drop', [txt('acc-new-drop.txt')]);
-  await draftChip('acc-new-drop.txt').waitFor();
-  await dialog.locator('input[type="file"]').setInputFiles({ name: 'acc-new-clip.txt', mimeType: 'text/plain', buffer: Buffer.from('acc-new-clip') });
-  await draftChip('acc-new-clip.txt').waitFor();
   const desc = dialog.getByRole('textbox', { name: '添加描述（支持 Markdown）…', exact: true });
+  await desc.locator('[data-file-card]').filter({ hasText: 'acc-new-drop.txt' }).waitFor();
+  assert.equal(await draftChip('acc-new-drop.txt').count(), 0, '拖进弹窗的文件不该进待提交附件条');
+  await dialog.locator('input[type="file"]').setInputFiles({ name: 'acc-new-clip.txt', mimeType: 'text/plain', buffer: Buffer.from('acc-new-clip') });
+  await desc.locator('[data-file-card]').filter({ hasText: 'acc-new-clip.txt' }).waitFor();
+  assert.equal(await draftChip('acc-new-clip.txt').count(), 0, '回形针选的文件不该进待提交附件条');
   await dispatchFiles(desc, 'paste', [txt('acc-new-paste.txt')]);
   await desc.locator('[data-file-card]').filter({ hasText: 'acc-new-paste.txt' }).waitFor();
   assert.equal(await draftChip('acc-new-paste.txt').count(), 0, '描述里粘贴的文件不该进待提交附件条');
@@ -227,10 +230,10 @@ test(acc.case('D-663', '新建任务：拖进弹窗、回形针选的文件进�
   }, `任务「${title}」没建出来`);
   const got = await getIssue(created);
   assert.deepEqual(got.attachments.map((a) => a.filename).sort(), ['acc-new-clip.txt', 'acc-new-drop.txt', 'acc-new-paste.txt'], '新建任务的附件不对');
-  const pasted = got.attachments.find((a) => a.filename === 'acc-new-paste.txt');
-  assert.equal(pasted.embedded, true, '描述里粘贴的文件没有标成嵌入');
-  assert.equal(got.attachments.filter((a) => a.filename !== 'acc-new-paste.txt').some((a) => a.embedded), false, '拖进来、回形针选的附件不该是嵌入的');
-  assert.match(got.description, /\[acc-new-paste\.txt\]\(attachment:\/\/[^)]+\)/, '描述里没有粘贴文件的链接');
+  assert.equal(got.attachments.every((a) => a.embedded === true), true, '三个文件都该是嵌入的');
+  for (const name of ['acc-new-drop', 'acc-new-clip', 'acc-new-paste']) {
+    assert.match(got.description, new RegExp(`\\[${name}\\.txt\\]\\(attachment://[^)]+\\)`), `描述里没有 ${name}.txt 的链接`);
+  }
 });
 
 test(acc.case('D-664', '附件应用内预览：文本、HTML、图片、PDF 在应用里打开，不支持的类型给「用系统程序打开」；交付物点开也是预览'), async () => {

@@ -259,10 +259,18 @@ test(acc.case('D-1564', '评论框里粘贴文件：非图片在光标处成文�
   assert.equal(await entry.locator('[data-attachment-id]').count(), 0, '嵌在正文里的文件又在评论下面的附件区重复列了一遍');
 });
 
-test(acc.case('D-1565', '描述里粘贴图片后把图从正文删掉：下面的附件列表里不会冒出它；撤销图回来，列表仍没有；回形针加的附件照常列出；附件记录和文件没有被真删'), async () => {
+test(acc.case('D-1565', '描述里粘贴图片后把图从正文删掉：下面的附件列表里不会冒出它；撤销图回来，列表仍没有；回形针选的文件嵌成描述里的文件卡片、不进列表；非嵌入的附件（建任务时直接挂的）照常列出；附件记录和文件没有被真删'), async () => {
   const space = await createSpace();
-  const issue = await createIssue(space, { description: '看图' });
+  // 非嵌入的附件（员工用工具传的 / 旧数据）：建任务时直接挂上
+  const up = await fetch(`${CP_URL}/team/v1/spaces/${space.id}/blobs`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${me.token}`, 'X-Filename': 'acc-plain.txt', 'Content-Type': 'text/plain' },
+    body: Buffer.from('acc-plain'),
+  });
+  const plain = (await up.json()).result;
+  const issue = await createIssue(space, { description: '看图', attachment_ids: [plain.id] });
   await openIssue(space, issue);
+  await listed('acc-plain.txt').waitFor();
   await focusDescription();
   await dispatch(descEditor(), 'paste', { files: [png('acc-gone.png')] });
   await descEditor().locator('img').first().waitFor();
@@ -275,9 +283,10 @@ test(acc.case('D-1565', '描述里粘贴图片后把图从正文删掉：下面�
   assert.equal(att.embedded, true, '正文里粘贴的图没有标成嵌入');
   assert.equal(await listed('acc-gone.png').count(), 0, '正文里有图，下面的附件列表里又列了一遍');
 
-  // 用回形针单独加一个附件：照常列在下面
+  // 用回形针再加一个文件：和粘贴一样嵌成描述里的文件卡片，下面的列表不列它
   await page.locator('[data-issue-reactions] input[type="file"]').setInputFiles({ name: 'acc-clip.txt', mimeType: 'text/plain', buffer: Buffer.from('acc-clip') });
-  await listed('acc-clip.txt').waitFor();
+  await descEditor().locator('[data-file-card]').filter({ hasText: 'acc-clip.txt' }).waitFor();
+  assert.equal(await listed('acc-clip.txt').count(), 0, '回形针选的文件该嵌在正文里，不该又在附件列表里列一遍');
 
   // 删掉正文里的图：附件列表里不出现它
   await descEditor().locator('img').first().click();
@@ -286,7 +295,7 @@ test(acc.case('D-1565', '描述里粘贴图片后把图从正文删掉：下面�
   await until(async () => !/attachment:\/\//.test((await getIssue(issue)).description), '服务端描述里还留着图片引用', 8_000);
   await page.waitForTimeout(500);
   assert.equal(await listed('acc-gone.png').count(), 0, '图从正文删掉后冒到了附件列表里');
-  await listed('acc-clip.txt').waitFor();
+  await listed('acc-plain.txt').waitFor();
   // 附件记录和文件还在（没有真删）
   const afterDel = await getIssue(issue);
   assert.ok(afterDel.attachments.some((a) => a.filename === 'acc-gone.png' && a.embedded), '删图把附件记录删掉了');
