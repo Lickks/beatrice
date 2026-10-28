@@ -213,7 +213,11 @@
     "archiveDesc": "It leaves the board and status menus. Archiving is refused while issues (done and cancelled included) still use it or a workflow lists it.",
     "usedBy_one": "· used by {{count}} workflow",
     "usedBy_other": "· used by {{count}} workflows",
-    "unused": "· not used by any workflow"
+    "unused": "· not used by any workflow",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "reorder": "Reorder {{name}}",
+    "reorderHint": "Drag within a category to reorder boards, lists, and menus."
   },
   "templates": {
     "delivery": {

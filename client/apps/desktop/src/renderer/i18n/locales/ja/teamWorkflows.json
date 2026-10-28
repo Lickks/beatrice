@@ -213,7 +213,11 @@
     "archiveDesc": "It leaves the board and status menus. Archiving is refused while issues (done and cancelled included) still use it or a workflow lists it.",
     "usedBy_one": "· used by {{count}} workflow",
     "usedBy_other": "· used by {{count}} workflows",
-    "unused": "· not used by any workflow"
+    "unused": "· not used by any workflow",
+    "moveUp": "上に移動",
+    "moveDown": "下に移動",
+    "reorder": "{{name}} を並べ替え",
+    "reorderHint": "カテゴリ内でドラッグすると、ボード・一覧・メニューの順序が変わります。"
   },
   "templates": {
     "delivery": {

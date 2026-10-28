@@ -198,7 +198,11 @@
     "archiveTitle": "归档「{{name}}」？",
     "archiveDesc": "归档后从看板和状态选项中移除。还有任务（包括已完成和已取消的）在用、或有工作流列着它时会被拒绝。",
     "usedBy_other": "· {{count}} 个工作流在用",
-    "unused": "· 未被工作流使用"
+    "unused": "· 未被工作流使用",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "reorder": "拖动排序 {{name}}",
+    "reorderHint": "在分类内拖动排序，同步用于看板、列表和菜单。"
   },
   "templates": {
     "delivery": {

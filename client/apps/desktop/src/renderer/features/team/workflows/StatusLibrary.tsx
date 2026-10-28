@@ -1,9 +1,21 @@
 /**
- * 状态库（照 Multica issue-statuses-tab，嵌在设置·工作流下方）：按分类列出状态，内置状态只读；
- * owner/admin 新建（名称 / 分类 / 颜色 / 描述）、改名改色、归档（有任务在用或命名工作流列着时被拒，原因照服务端）。
+ * 状态库（照 Multica issue-statuses-tab，嵌在设置·工作流下方）：按分类列出状态，内置状态不能改名改色；
+ * owner/admin 新建（名称 / 分类 / 颜色 / 描述）、改名改色、归档（有任务在用或命名工作流列着时被拒，原因照服务端），
+ * 分类内拖抓手排序（含内置状态；「⋯」里的上移 / 下移是同一件事的键盘路径），顺序同步到看板、列表和菜单。
  */
-import { Archive, MoreHorizontal, Pencil, Plus } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { Archive, ArrowDown, ArrowUp, GripVertical, MoreHorizontal, Pencil, Plus } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -129,6 +141,198 @@ function StatusDialog({
   );
 }
 
+/** 一分类里的状态：本地先按新顺序画（拖完立刻到位），保存失败回滚；服务端列表变了就按它重来 */
+function CategoryCard({
+  category,
+  rows,
+  canEdit,
+  usage,
+  spaceId,
+  onEdit,
+  onArchive,
+}: {
+  category: StatusCategory;
+  rows: TeamStatus[];
+  canEdit: boolean;
+  usage: (key: string) => number;
+  spaceId: string;
+  onEdit: (s: TeamStatus) => void;
+  onArchive: (s: TeamStatus) => void;
+}) {
+  const { t } = useTranslation('teamWorkflows');
+  const [order, setOrder] = useState(rows);
+  useEffect(() => setOrder(rows), [rows]);
+  const saving = useRef(false);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const canReorder = canEdit && order.length > 1;
+
+  const move = async (from: number, to: number) => {
+    if (!canReorder || saving.current || from < 0 || to < 0 || from === to || !order[from] || !order[to]) return;
+    const next = arrayMove(order, from, to);
+    saving.current = true;
+    setOrder(next);
+    try {
+      await teamApi.patch(`/team/v1/spaces/${encodeURIComponent(spaceId)}/statuses/reorder`, {
+        category,
+        ids: next.map((x) => x.id),
+        include_system: true,
+      });
+    } catch (err) {
+      setOrder(rows);
+      toast.error(errorText(t, err));
+    } finally {
+      saving.current = false;
+    }
+  };
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    if (over) void move(order.findIndex((x) => x.id === active.id), order.findIndex((x) => x.id === over.id));
+  };
+
+  return (
+    <div className={cn(SETTINGS_CARD_CLASS, 'overflow-hidden')}>
+      <div className="border-b border-[var(--settings-theme-card-border)] px-3 py-2">
+        <div className="text-13 font-medium">{t(`categories.${category}`)}</div>
+        <div className="text-12 text-muted-foreground">{t(`categoryHints.${category}`)}</div>
+      </div>
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+        <SortableContext items={order.map((x) => x.id)} strategy={verticalListSortingStrategy}>
+          <ul>
+            {order.map((s, index) => (
+              <StatusRow
+                key={s.id}
+                status={s}
+                used={usage(s.key)}
+                canEdit={canEdit}
+                canReorder={canReorder}
+                onEdit={() => onEdit(s)}
+                onArchive={() => onArchive(s)}
+                onMoveUp={canReorder && index > 0 ? () => void move(index, index - 1) : undefined}
+                onMoveDown={canReorder && index < order.length - 1 ? () => void move(index, index + 1) : undefined}
+              />
+            ))}
+          </ul>
+        </SortableContext>
+      </DndContext>
+    </div>
+  );
+}
+
+function StatusRow({
+  status: s,
+  used,
+  canEdit,
+  canReorder,
+  onEdit,
+  onArchive,
+  onMoveUp,
+  onMoveDown,
+}: {
+  status: TeamStatus;
+  used: number;
+  canEdit: boolean;
+  canReorder: boolean;
+  onEdit: () => void;
+  onArchive: () => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
+}) {
+  const { t } = useTranslation('teamWorkflows');
+  // 内置状态显示中文名（同任务页），旁边等宽小字是系统 key
+  const statusLabel = useStatusLabel();
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: s.id, disabled: !canReorder });
+  // 行上右键弹「…」那份菜单
+  const ctx = useContextMenu();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const manageable = canEdit && !s.is_system;
+  const hasMenu = manageable || canReorder;
+  const rowMenu = (
+    <>
+      {manageable && (
+        <DropdownMenuItem onSelect={onEdit}>
+          <Pencil size={14} className="mr-2" />
+          {t('statuses.edit')}
+        </DropdownMenuItem>
+      )}
+      {canReorder && (
+        <>
+          <DropdownMenuItem disabled={!onMoveUp} onSelect={onMoveUp}>
+            <ArrowUp size={14} className="mr-2" />
+            {t('statuses.moveUp')}
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={!onMoveDown} onSelect={onMoveDown}>
+            <ArrowDown size={14} className="mr-2" />
+            {t('statuses.moveDown')}
+          </DropdownMenuItem>
+        </>
+      )}
+      {manageable && (
+        <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={onArchive}>
+          <Archive size={14} className="mr-2" />
+          {t('statuses.archive')}
+        </DropdownMenuItem>
+      )}
+    </>
+  );
+  return (
+    <li
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      data-status-key={s.key}
+      className={cn(
+        'flex items-center gap-2.5 border-b border-[var(--settings-theme-card-border)] bg-[var(--surface)] px-3 py-2 last:border-0',
+        isDragging && 'relative z-10 shadow-md',
+      )}
+      onContextMenu={hasMenu ? (e) => { setMenuOpen(true); ctx.onContextMenu(e); } : undefined}
+    >
+      {canReorder ? (
+        <button
+          type="button"
+          aria-label={t('statuses.reorder', { name: statusLabel(s) })}
+          className="-ml-1 flex h-5 w-4 shrink-0 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground active:cursor-grabbing"
+          {...attributes}
+          {...listeners}
+        >
+          <GripVertical size={14} />
+        </button>
+      ) : canEdit ? <span className="-ml-1 h-5 w-4 shrink-0" /> : null}
+      <StatusDot status={s} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2 text-13">
+          <span className="truncate">{statusLabel(s)}</span>
+          <code className="font-mono text-11 text-muted-foreground">{s.key}</code>
+          {s.is_system && (
+            <span className="rounded bg-[var(--surface-chip)] px-1.5 text-11 text-muted-foreground">
+              {t('statuses.builtin')}
+            </span>
+          )}
+        </div>
+        <div className="truncate text-12 text-muted-foreground">
+          {s.is_system ? t(`builtinDescriptions.${s.key}`, { defaultValue: s.description }) : s.description}
+          {!s.is_system && (
+            <span className="ml-1">
+              {used ? t('statuses.usedBy', { count: used }) : t('statuses.unused')}
+            </span>
+          )}
+        </div>
+      </div>
+      {hasMenu && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="xs" variant="secondary" tone="quiet" compact aria-label={t('statuses.actions', { name: s.name })}>
+              <MoreHorizontal size={14} />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">{rowMenu}</DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {menuOpen && ctx.menu(rowMenu)}
+    </li>
+  );
+}
+
 export function StatusLibrary({
   spaceId,
   statuses,
@@ -142,24 +346,7 @@ export function StatusLibrary({
 }) {
   const { t } = useTranslation('teamWorkflows');
   const { confirm } = useConfirmDialog();
-  // 内置状态显示中文名（同任务页），旁边等宽小字是系统 key
-  const statusLabel = useStatusLabel();
   const [draft, setDraft] = useState<Draft | null>(null);
-  // 行上右键弹「…」那份菜单，记住右键的是哪一行
-  const ctx = useContextMenu();
-  const [menuId, setMenuId] = useState<string | null>(null);
-  const rowMenu = (s: TeamStatus) => (
-    <>
-      <DropdownMenuItem onSelect={() => setDraft({ ...s, description: s.description })}>
-        <Pencil size={14} className="mr-2" />
-        {t('statuses.edit')}
-      </DropdownMenuItem>
-      <DropdownMenuItem className="text-[var(--error-fg)]" onSelect={() => void archive(s)}>
-        <Archive size={14} className="mr-2" />
-        {t('statuses.archive')}
-      </DropdownMenuItem>
-    </>
-  );
   const usage = (key: string) => workflows.filter((w) => !w.is_default && w.steps.some((s) => s.status_key === key)).length;
 
   const archive = async (s: TeamStatus) => {
@@ -190,57 +377,21 @@ export function StatusLibrary({
           </Button>
         )}
       </div>
+      {canEdit && <p className="-mt-1 text-12 text-muted-foreground">{t('statuses.reorderHint')}</p>}
       {CATEGORIES.map((category) => {
         const rows = statuses.filter((s) => s.category === category);
         if (!rows.length) return null;
         return (
-          <div key={category} className={cn(SETTINGS_CARD_CLASS, 'overflow-hidden')}>
-            <div className="border-b border-[var(--settings-theme-card-border)] px-3 py-2">
-              <div className="text-13 font-medium">{t(`categories.${category}`)}</div>
-              <div className="text-12 text-muted-foreground">{t(`categoryHints.${category}`)}</div>
-            </div>
-            <ul>
-              {rows.map((s) => {
-                const used = usage(s.key);
-                return (
-                  <li key={s.id} className="flex items-center gap-2.5 border-b border-[var(--settings-theme-card-border)] px-3 py-2 last:border-0" onContextMenu={canEdit && !s.is_system ? (e) => { setMenuId(s.id); ctx.onContextMenu(e); } : undefined}>
-                    <StatusDot status={s} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 text-13">
-                        <span className="truncate">{statusLabel(s)}</span>
-                        <code className="font-mono text-11 text-muted-foreground">{s.key}</code>
-                        {s.is_system && (
-                          <span className="rounded bg-[var(--surface-chip)] px-1.5 text-11 text-muted-foreground">
-                            {t('statuses.builtin')}
-                          </span>
-                        )}
-                      </div>
-                      <div className="truncate text-12 text-muted-foreground">
-                        {s.is_system ? t(`builtinDescriptions.${s.key}`, { defaultValue: s.description }) : s.description}
-                        {!s.is_system && (
-                          <span className="ml-1">
-                            {used ? t('statuses.usedBy', { count: used }) : t('statuses.unused')}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    {canEdit && !s.is_system && (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button size="xs" variant="secondary" tone="quiet" compact
-                            aria-label={t('statuses.actions', { name: s.name })}>
-                            <MoreHorizontal size={14} />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">{rowMenu(s)}</DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
-                    {menuId === s.id && ctx.menu(rowMenu(s))}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+          <CategoryCard
+            key={category}
+            category={category}
+            rows={rows}
+            canEdit={canEdit}
+            usage={usage}
+            spaceId={spaceId}
+            onEdit={(s) => setDraft({ ...s, description: s.description })}
+            onArchive={(s) => void archive(s)}
+          />
         );
       })}
       {canEdit && <p className="text-12 text-muted-foreground">{t('statuses.builtinLocked')}</p>}

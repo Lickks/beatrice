@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useId, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
 const space = vi.hoisted(() => ({ role: 'owner', myId: 'u-alice' }));
+const toastError = vi.hoisted(() => vi.fn());
+/** 每个 DndContext 实例最近一次渲染拿到的 onDragEnd（jsdom 没有拖拽几何，用合成事件驱动） */
+const dragEnds = vi.hoisted(() => new Map<string, (e: unknown) => void>());
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -13,7 +17,14 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm: async () => true }) }));
-vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: toastError } }));
+vi.mock('@dnd-kit/core', async (orig) => ({
+  ...((await orig()) as object),
+  DndContext: ({ children, onDragEnd }: { children: ReactNode; onDragEnd: (e: unknown) => void }) => {
+    dragEnds.set(useId(), onDragEnd);
+    return <>{children}</>;
+  },
+}));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../nav', async (orig) => ({ ...(await orig<typeof import('../nav')>()), useTeamSpaceId: () => 's1' }));
 vi.mock('../spaces/useSpace', () => ({
@@ -97,6 +108,8 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   Element.prototype.scrollIntoView ??= () => {};
   for (const fn of Object.values(api)) fn.mockReset();
+  dragEnds.clear();
+  toastError.mockClear();
   space.role = 'owner';
   space.myId = 'u-alice';
   serve();
@@ -176,6 +189,63 @@ describe('WorkflowsSettings', () => {
     await screen.findByText('Delivery');
     expect(screen.queryByRole('button', { name: /settings.new/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'statuses.add' })).toBeNull();
+  });
+});
+
+/** 把 `id` 拖到 `over` 上：所有 DndContext 都收到，不认识这个 id 的自己忽略 */
+const dragOnto = (id: string, over: string) => act(() => dragEnds.forEach((end) => end({ active: { id }, over: { id: over } })));
+
+describe('拖动排序', () => {
+  const keys = () => Array.from(document.querySelectorAll('#status-library li[data-status-key]')).map((li) => li.getAttribute('data-status-key'));
+
+  it('状态库：分类内拖抓手，立刻换序并把整分类的顺序存给服务端', async () => {
+    api.patch.mockResolvedValue([]);
+    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows']}><WorkflowsSettings /></MemoryRouter>);
+    await screen.findByText('Delivery');
+    expect(keys()).toEqual(['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'qa', 'done', 'cancelled']);
+    dragOnto('st-qa', 'st-in_progress');
+    expect(keys()).toEqual(['backlog', 'todo', 'qa', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled']);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    expect(api.patch).toHaveBeenCalledWith('/team/v1/spaces/s1/statuses/reorder', {
+      category: 'started',
+      ids: ['st-qa', 'st-in_progress', 'st-in_review', 'st-blocked'],
+      include_system: true,
+    });
+  });
+
+  it('状态库：保存失败时顺序回到原样并弹错误', async () => {
+    api.patch.mockRejectedValue(new TeamApiError('stale', 'team_status_reorder_stale', 409));
+    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows']}><WorkflowsSettings /></MemoryRouter>);
+    await screen.findByText('Delivery');
+    dragOnto('st-qa', 'st-in_progress');
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    expect(keys()).toEqual(['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'qa', 'done', 'cancelled']);
+  });
+
+  it('状态库：「⋯」里的上移 / 下移走同一个保存；成员没有抓手', async () => {
+    api.patch.mockResolvedValue([]);
+    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows']}><WorkflowsSettings /></MemoryRouter>);
+    await screen.findByText('Delivery');
+    openMenu('statuses.actions:QA');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'statuses.moveUp' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    expect(api.patch.mock.calls[0]![1].ids).toEqual(['st-in_progress', 'st-in_review', 'st-qa', 'st-blocked']);
+    cleanup();
+    space.role = 'member';
+    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows']}><WorkflowsSettings /></MemoryRouter>);
+    await screen.findByText('Delivery');
+    expect(screen.queryByRole('button', { name: /^statuses.reorder/ })).toBeNull();
+  });
+
+  it('工作流编辑器：拖中间步骤换序，保存时按新顺序提交', async () => {
+    api.patch.mockResolvedValue(DELIVERY);
+    render(<MemoryRouter initialEntries={['/team/s1/settings?tab=workflows&workflow=wf-1']}><WorkflowsSettings /></MemoryRouter>);
+    await screen.findByRole('button', { name: 'common.save' });
+    expect(screen.getAllByRole('button', { name: /^editor.reorder/ }).length).toBe(2);
+    dragOnto('in_review', 'in_progress');
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalled());
+    expect(api.patch.mock.calls[0]![1].steps.map((x: Record<string, unknown>) => x.status_key)).toEqual(['todo', 'in_review', 'in_progress', 'done', 'cancelled']);
   });
 });
 

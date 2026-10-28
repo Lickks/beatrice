@@ -4,8 +4,19 @@
  * 不交接 / 交给数字员工（步骤说明、完成后进入、需要修改时退回、预览说明）/ 交给成员（含项目负责人）。
  * 保存时去掉了在用的状态，服务端给出映射计划，弹映射对话框。
  */
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { ChevronRight, Copy, CornerDownRight, GripVertical, Plus, Trash2, UserRound } from 'lucide-react';
-import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type HTMLAttributes, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -172,7 +183,6 @@ export function WorkflowEditor({
   const [plan, setPlan] = useState<MappingPlan | null>(null);
   const [pending, setPending] = useState(false);
   const [preview, setPreview] = useState<WorkflowStep | null>(null);
-  const [dragId, setDragId] = useState<string | null>(null);
 
   const dirty = !workflowId || JSON.stringify(draft) !== JSON.stringify(baseline);
   const columns = columnsOf(draft);
@@ -233,16 +243,17 @@ export function WorkflowEditor({
     }
   };
 
-  const onDrop = (overId: string) => {
-    if (!dragId || dragId === overId) return;
+  // 照 Multica：抓手拖动，卡片跟手走，别的卡让位；键盘聚焦抓手后空格 + 方向键也能排
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
     setDraft((d) => {
       const ids = d.middle.map((c) => c.id);
-      const next = [...d.middle];
-      const [moved] = next.splice(ids.indexOf(dragId), 1);
-      next.splice(ids.indexOf(overId), 0, moved!);
-      return { ...d, middle: next };
+      return { ...d, middle: arrayMove(d.middle, ids.indexOf(String(active.id)), ids.indexOf(String(over.id))) };
     });
-    setDragId(null);
   };
 
   const addNew = () => {
@@ -268,27 +279,26 @@ export function WorkflowEditor({
       : '';
     const next = key && !off ? (h?.next_status_key ?? nextStatus(flow, key)) : '';
     return (
-      <li
+      <StepRow
         key={c.id}
-        onDragOver={draggable ? (e: DragEvent) => e.preventDefault() : undefined}
-        onDrop={draggable ? () => onDrop(c.id) : undefined}
+        id={c.id}
+        sortable={draggable}
         className={cn(
-          'flex items-start gap-1 rounded-lg border px-2 py-2.5 transition-colors',
+          'flex items-start gap-1 rounded-lg border bg-[var(--surface)] px-2 py-2.5 transition-colors',
           current.id === c.id ? 'border-[var(--text-secondary)] bg-[var(--surface-hover)]' : 'border-[var(--border-default)] hover:bg-[var(--surface-hover)]',
           off && current.id !== c.id && 'border-dashed',
-          dragId === c.id && 'opacity-50',
         )}
       >
-        {draggable ? (
-          <span
-            draggable
-            onDragStart={() => setDragId(c.id)}
-            onDragEnd={() => setDragId(null)}
+        {(handle) => (<>
+        {handle ? (
+          <button
+            type="button"
             aria-label={t('editor.reorder', { name: labelOf(c) })}
-            className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center text-muted-foreground"
+            className="flex h-5 w-4 shrink-0 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground active:cursor-grabbing"
+            {...handle}
           >
             <GripVertical size={14} />
-          </span>
+          </button>
         ) : <span className="h-5 w-4 shrink-0" />}
         <button type="button" onClick={() => setSelected(c.id)} aria-pressed={current.id === c.id}
           className={cn('min-w-0 flex-1 text-left', off && 'opacity-60')}>
@@ -321,7 +331,8 @@ export function WorkflowEditor({
           <Switch checked={!off} disabled={!canEdit} aria-label={t('editor.includeStatus', { status: labelOf(c) })}
             onCheckedChange={(on) => setDraft((d) => ({ ...d, [key]: on }))} />
         )}
-      </li>
+        </>)}
+      </StepRow>
     );
   };
 
@@ -373,7 +384,11 @@ export function WorkflowEditor({
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
         <div className="min-w-0">
-          <ol className="flex flex-col gap-2">{listed.map(card)}</ol>
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+            <SortableContext items={draft.middle.map((c) => c.id)} strategy={verticalListSortingStrategy}>
+              <ol className="flex flex-col gap-2">{listed.map(card)}</ol>
+            </SortableContext>
+          </DndContext>
           {canEdit && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <DropdownMenu>
@@ -451,6 +466,35 @@ export function WorkflowEditor({
 }
 
 /** 状态显示名：内置状态用中文名（同任务页的 useStatusLabel），自建状态照原名；系统 key 另用等宽小字写在旁边。 */
+/** 步骤列表里的一行：中间列可拖（`handle` 是抓手的属性），固定列没有 */
+function StepRow({
+  id,
+  sortable,
+  className,
+  children,
+}: {
+  id: string;
+  sortable: boolean;
+  className: string;
+  children: (handle: HTMLAttributes<HTMLButtonElement> | undefined) => ReactNode;
+}) {
+  if (!sortable) return <li className={className}>{children(undefined)}</li>;
+  return <SortableLi id={id} className={className}>{children}</SortableLi>;
+}
+
+function SortableLi({ id, className, children }: { id: string; className: string; children: (handle: HTMLAttributes<HTMLButtonElement>) => ReactNode }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  return (
+    <li
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      className={cn(className, isDragging && 'relative z-10 shadow-md')}
+    >
+      {children({ ...attributes, ...listeners })}
+    </li>
+  );
+}
+
 function useNameOf(statusOf: WorkflowData['statusOf']): (key: string) => string {
   const label = useStatusLabel();
   return (key) => label(statusOf.get(key), key);
