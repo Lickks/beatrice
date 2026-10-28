@@ -51,7 +51,8 @@ describe('设置·标签', () => {
     fireEvent.click(screen.getByRole('button', { name: /labels\.new/ }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('labels.name'), { target: { value: 'acc-x' } });
-    fireEvent.change(within(dialog).getByLabelText('labels.colorCustom'), { target: { value: '#123abc' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'labels.colorCustom' }));
+    fireEvent.change(await screen.findByLabelText('labels.colorHex'), { target: { value: '#123ABC' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'labels.create' }));
     await waitFor(() => expect(api.post).toHaveBeenCalled());
     expect(api.post.mock.calls[0][1]).toMatchObject({ name: 'acc-x', color: '#123abc', resource_type: 'issue' });

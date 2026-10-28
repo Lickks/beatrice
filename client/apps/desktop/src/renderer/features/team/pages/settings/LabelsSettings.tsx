@@ -1,6 +1,6 @@
 /**
  * 设置·标签（照 Multica labels-tab + label-manager）：「任务标签 / Skill 标签」两套目录分开管；
- * 搜索、新建，表格每行色点 + 名称、说明、使用数、更新时间，行尾「…」编辑（名称、说明、颜色，色板之外有取色器）/
+ * 搜索、新建，表格每行色点 + 名称、说明、使用数、更新时间，行尾「…」编辑（名称、说明、颜色，色板之外有自绘取色器）/
  * 删除（确认框写明会从几个任务或 Skill 上摘掉）。
  * 任何成员都能管（照 Multica，服务端同样只要求是成员）。
  */
@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
 import { LABEL_COLORS, LabelDot } from '../../issues/pickers';
+import { ColorPicker } from '../../components/ColorPicker';
 import { useContextMenu } from '../../components/contextMenu';
 import { DialogHeader } from '../../issues/DialogHeader';
 import { useTeamSpaceId } from '../../nav';
@@ -122,13 +123,11 @@ function LabelDialog({
                     {draft.color === c && <Check size={14} className="text-white" strokeWidth={2.5} />}
                   </button>
                 ))}
-                {/* 色板之外的颜色：原生取色器（照 Multica color-picker 的自定义色），值恒为 #rrggbb */}
-                <input
-                  type="color"
-                  aria-label={t('labels.colorCustom')}
-                  value={/^#[0-9a-f]{6}$/i.test(draft.color) ? draft.color : '#000000'}
-                  onChange={(e) => setDraft({ ...draft, color: e.target.value })}
-                  className="size-7 cursor-pointer rounded-full border border-[var(--border-default)] bg-transparent p-0"
+                {/* 色板之外的颜色：自绘取色器（照 Multica color-picker），值恒为 #rrggbb */}
+                <ColorPicker
+                  value={draft.color}
+                  onChange={(color) => setDraft({ ...draft, color })}
+                  labels={{ trigger: t('labels.colorCustom'), area: t('labels.colorArea'), hue: t('labels.colorHue'), hex: t('labels.colorHex') }}
                 />
               </div>
             </fieldset>

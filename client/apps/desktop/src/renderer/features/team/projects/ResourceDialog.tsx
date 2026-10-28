@@ -7,9 +7,10 @@
  * 编辑也能换成四种里的任意一种（服务端不让改 AWB / SSH，跨这两类时由调用方用新资源替换旧的）；
  * 资源最近一次拉取失败过（failure）时，把出问题的字段标红、下面写原因，改了这个字段就不再标。
  * Git 地址格式不对（或带了令牌）时字段下面写红字，保存按钮不可点。
- * 输入框里按回车 = 点保存；地址框里贴浏览器地址栏的 `…/tree/分支`（GitLab 是 `…/-/tree/分支`）会自动拆成仓库地址和 ref。
+ * 输入框里按回车 = 点保存；地址框里贴浏览器地址栏的 `…/tree/分支`（GitLab 是 `…/-/tree/分支`）、或敲完离开输入框时，会自动拆成仓库地址和 ref
+ * （手敲过程中不拆，免得敲到 `/tree/m` 就被截断）。
  */
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -186,10 +187,24 @@ export function ResourceForm({
       void submit();
     },
   };
-  const pasteGitUrl = (next: string) => {
-    const split = splitGitUrlRef(next);
+  /** 地址是 `…/tree/分支` 就拆成地址 + ref，拆了返回 true */
+  const splitGitUrl = (raw: string) => {
+    const split = splitGitUrlRef(raw);
+    if (!split.ref) return false;
     setGitUrl(split.url);
-    if (split.ref) setGitRef(split.ref);
+    setGitRef(split.ref);
+    return true;
+  };
+  const gitUrlKeys = {
+    // 敲完直接回车：先拆开，让用户看一眼地址和 ref 再回车保存
+    onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === 'Enter' && !e.nativeEvent.isComposing && splitGitUrl(gitUrl)) return e.preventDefault();
+      enterSubmits.onKeyDown(e);
+    },
+    onPaste: (e: ClipboardEvent<HTMLInputElement>) => {
+      if (splitGitUrl(e.clipboardData.getData('text'))) e.preventDefault();
+    },
+    onBlur: () => void splitGitUrl(gitUrl),
   };
 
   const choices: Choice[] = ['git', 'upload', 'empty', 'ssh'];
@@ -218,8 +233,8 @@ export function ResourceForm({
           >
             <Input
               value={gitUrl}
-              onChange={pasteGitUrl}
-              {...enterSubmits}
+              onChange={setGitUrl}
+              {...gitUrlKeys}
               size="md"
               placeholder="https://gitlab.example.com/team/app.git"
               ariaLabel={t('resource.gitUrl')}

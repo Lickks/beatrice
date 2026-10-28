@@ -64,7 +64,6 @@
     "prefixNew": "新前綴",
     "prefixConfirm": "修改為 {{prefix}}",
     "prefixWarning": "PR 標題、分支名、文件和聊天裡的舊編號（如 {{old}}-123）不會自動更新，這些連結會失效。",
-    "save": "保存",
     "saved": "設置已保存",
     "dangerZone": "危險區",
     "leaveTitle": "離開團隊空間",
@@ -84,13 +83,14 @@
     "iconDefault": "用名稱首字",
     "iconCustom": "或寫 1～2 個字",
     "descriptionHint": "給成員看的一句話簡介，只顯示在這裡，不會發給數位員工；要讓數位員工知道的寫進下面的「上下文」。",
-    "unsavedTitle": "有未儲存的修改",
-    "unsavedBody": "「空間資訊」裡的修改還沒儲存。儲存後再走，還是放棄這些修改？",
-    "discard": "放棄",
-    "keepEditing": "繼續編輯",
     "copySlug": "複製 URL",
     "slugCopied": "已複製 URL",
-    "copyFailed": "複製失敗"
+    "copyFailed": "複製失敗",
+    "save": "保存",
+    "discard": "放棄",
+    "keepEditing": "繼續編輯",
+    "unsavedTitle": "有未儲存的修改",
+    "unsavedBody": "「空間資訊」裡的修改還沒儲存。儲存後再走，還是放棄這些修改？"
   },
   "members": {
     "title": "成員（{{count}}）",
@@ -165,7 +165,10 @@
     "colUsage": "使用數",
     "colorCustom": "自訂顏色",
     "usageIssue_other": "{{count}} 個任務",
-    "usageSkill_other": "{{count}} 個 Skill"
+    "usageSkill_other": "{{count}} 個 Skill",
+    "colorArea": "飽和度和明度",
+    "colorHue": "色相",
+    "colorHex": "十六進位色碼"
   },
   "properties": {
     "intro": "給任務加自訂欄位，例如嚴重程度、環境。任務詳情的屬性欄和篩選裡都能用。",

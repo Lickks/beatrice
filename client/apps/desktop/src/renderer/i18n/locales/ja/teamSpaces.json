@@ -64,7 +64,6 @@
     "prefixNew": "新しいプレフィックス",
     "prefixConfirm": "{{prefix}} に変更",
     "prefixWarning": "PR タイトル、ブランチ名、ドキュメント、チャット内の旧番号（例: {{old}}-123）は自動更新されず、それらのリンクは無効になります。",
-    "save": "Save",
     "saved": "Settings saved",
     "dangerZone": "Danger zone",
     "leaveTitle": "Leave team space",
@@ -84,13 +83,14 @@
     "iconDefault": "名前の頭文字を使う",
     "iconCustom": "または 1～2 文字を入力",
     "descriptionHint": "メンバー向けの一行紹介で、ここにだけ表示され AI 社員には送られません。AI 社員に伝えたいことは下の「コンテキスト」に。",
-    "unsavedTitle": "保存していない変更があります",
-    "unsavedBody": "「スペース情報」の変更はまだ保存されていません。保存してから移動しますか、それとも破棄しますか？",
-    "discard": "破棄",
-    "keepEditing": "編集を続ける",
     "copySlug": "URL をコピー",
     "slugCopied": "URL をコピーしました",
-    "copyFailed": "コピーできませんでした"
+    "copyFailed": "コピーできませんでした",
+    "save": "Save",
+    "discard": "破棄",
+    "keepEditing": "編集を続ける",
+    "unsavedTitle": "保存していない変更があります",
+    "unsavedBody": "「スペース情報」の変更はまだ保存されていません。保存してから移動しますか、それとも破棄しますか？"
   },
   "members": {
     "title": "Members ({{count}})",
@@ -165,7 +165,10 @@
     "colUsage": "使用数",
     "colorCustom": "カスタムカラー",
     "usageIssue_other": "{{count}} 件の Issue",
-    "usageSkill_other": "{{count}} 件の Skill"
+    "usageSkill_other": "{{count}} 件の Skill",
+    "colorArea": "彩度と明度",
+    "colorHue": "色相",
+    "colorHex": "16進カラーコード"
   },
   "properties": {
     "intro": "Custom fields for issues, such as severity or environment. They show up in the issue sidebar and in filters.",

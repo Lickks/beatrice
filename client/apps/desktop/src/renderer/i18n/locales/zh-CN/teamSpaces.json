@@ -64,7 +64,6 @@
     "prefixNew": "新前缀",
     "prefixConfirm": "修改为 {{prefix}}",
     "prefixWarning": "PR 标题、分支名、文档和聊天里的旧编号（如 {{old}}-123）不会自动更新，这些链接会失效。",
-    "save": "保存",
     "saved": "设置已保存",
     "dangerZone": "危险区",
     "leaveTitle": "离开团队空间",
@@ -84,13 +83,14 @@
     "iconDefault": "用名称首字",
     "iconCustom": "或写 1～2 个字",
     "descriptionHint": "给成员看的一句话简介，只显示在这里，不会发给数字员工；要让数字员工知道的写进下面的「上下文」。",
-    "unsavedTitle": "有未保存的修改",
-    "unsavedBody": "「空间信息」里的修改还没保存。保存后再走，还是放弃这些修改？",
-    "discard": "放弃",
-    "keepEditing": "继续编辑",
     "copySlug": "复制 URL",
     "slugCopied": "已复制 URL",
-    "copyFailed": "复制失败"
+    "copyFailed": "复制失败",
+    "save": "保存",
+    "discard": "放弃",
+    "keepEditing": "继续编辑",
+    "unsavedTitle": "有未保存的修改",
+    "unsavedBody": "「空间信息」里的修改还没保存。保存后再走，还是放弃这些修改？"
   },
   "members": {
     "title": "成员（{{count}}）",
@@ -165,7 +165,10 @@
     "colUsage": "使用数",
     "colorCustom": "自定义颜色",
     "usageIssue_other": "{{count}} 个任务",
-    "usageSkill_other": "{{count}} 个 Skill"
+    "usageSkill_other": "{{count}} 个 Skill",
+    "colorArea": "饱和度和明度",
+    "colorHue": "色相",
+    "colorHex": "十六进制色值"
   },
   "properties": {
     "intro": "给任务加自定义字段，例如严重程度、环境。任务详情的属性栏和筛选里都能用。",

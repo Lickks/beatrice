@@ -535,7 +535,7 @@ test(acc.case('D-339', '属性栏收起时「属性」上有红点；点「1 条
   }
 });
 
-test(acc.case('D-1546', '添加资源：地址框里按回车就保存；贴浏览器地址栏的 /tree/分支 链接自动拆成地址和 ref'), async () => {
+test(acc.case('D-1546', '添加资源：地址框里按回车就保存；浏览器地址栏的 /tree/分支 链接敲完离开输入框才拆成地址和 ref'), async () => {
   const project = await api('POST', `/team/v1/spaces/${space.id}/projects`, { body: { title: accName('proj') } });
   await openProject(project);
   await press(page.getByRole('button', { name: '添加资源' }).last());
@@ -544,7 +544,11 @@ test(acc.case('D-1546', '添加资源：地址框里按回车就保存；贴浏�
   const url = d.getByLabel('Git 地址', { exact: true });
   const ref = d.getByLabel('分支、tag 或 commit（可选）', { exact: true });
 
-  await url.fill('https://gitlab.example.com/acc/group/app/-/tree/release/2026-09?ref_type=heads');
+  const full = 'https://gitlab.example.com/acc/group/app/-/tree/release/2026-09?ref_type=heads';
+  await url.fill(full);
+  assert.equal(await url.inputValue(), full, '敲的过程中就被拆了');
+  assert.equal(await ref.inputValue(), '', '敲的过程中 ref 就被填了');
+  await ref.focus(); // 离开地址框
   assert.equal(await url.inputValue(), 'https://gitlab.example.com/acc/group/app', '链接里的 /-/tree/ 没拆掉');
   assert.equal(await ref.inputValue(), 'release/2026-09', 'ref 没带过来');
   await url.press('Enter');

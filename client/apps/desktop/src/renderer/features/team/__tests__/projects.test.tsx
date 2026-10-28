@@ -694,9 +694,24 @@ describe('ResourceDialog', () => {
     const url = screen.getByLabelText('resource.gitUrl');
     fireEvent.keyDown(url, { key: 'Enter' });
     expect(onSubmit).not.toHaveBeenCalled();
-    fireEvent.change(url, { target: { value: 'https://gitlab.x/team/app/-/tree/release/2026-09' } });
+    // 手敲到一半不拆
+    fireEvent.change(url, { target: { value: 'https://gitlab.x/team/app/-/tree/r' } });
+    expect((url as HTMLInputElement).value).toBe('https://gitlab.x/team/app/-/tree/r');
+    expect((screen.getByLabelText('resource.gitRef') as HTMLInputElement).value).toBe('');
+    // 贴整条链接：拆开
+    fireEvent.paste(url, { clipboardData: { getData: () => 'https://gitlab.x/team/app/-/tree/release/2026-09' } });
     expect((url as HTMLInputElement).value).toBe('https://gitlab.x/team/app');
     expect((screen.getByLabelText('resource.gitRef') as HTMLInputElement).value).toBe('release/2026-09');
+    // 敲完离开输入框：拆开
+    fireEvent.change(url, { target: { value: 'https://gitlab.x/team/app/tree/dev' } });
+    fireEvent.blur(url);
+    expect((url as HTMLInputElement).value).toBe('https://gitlab.x/team/app');
+    expect((screen.getByLabelText('resource.gitRef') as HTMLInputElement).value).toBe('dev');
+    // 敲完直接回车：只拆不提交
+    fireEvent.change(url, { target: { value: 'https://gitlab.x/team/app/tree/release/2026-09' } });
+    fireEvent.keyDown(url, { key: 'Enter' });
+    expect((url as HTMLInputElement).value).toBe('https://gitlab.x/team/app');
+    expect(onSubmit).not.toHaveBeenCalled();
     fireEvent.keyDown(url, { key: 'Enter', isComposing: true });
     fireEvent.keyDown(url, { key: 'Enter', ctrlKey: true });
     expect(onSubmit).not.toHaveBeenCalled();

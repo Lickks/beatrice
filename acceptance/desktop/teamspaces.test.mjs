@@ -257,7 +257,9 @@ test(acc.case('D-1545', '设置·标签：表里写每个标签的使用数；�
   await press(page.getByRole('button', { name: '新建标签', exact: true }));
   const dialog = page.getByRole('dialog', { name: '新建标签' });
   await dialog.getByLabel('名称', { exact: true }).fill(accName('picked'));
-  await dialog.getByLabel('自定义颜色', { exact: true }).fill('#123abc');
+  await press(dialog.getByRole('button', { name: '自定义颜色', exact: true }));
+  await page.getByLabel('十六进制色值', { exact: true }).fill('#123abc');
+  await page.keyboard.press('Escape'); // 收起取色面板，弹窗还在
   await press(dialog.getByRole('button', { name: '创建', exact: true }));
   await until(async () => (await api('GET', `/team/v1/spaces/${space.id}/labels`, { token: me.token })).some((l) => l.color === '#123abc'), '取色器选的颜色没有存到服务端');
 });
