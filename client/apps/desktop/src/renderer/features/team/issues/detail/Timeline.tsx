@@ -1,6 +1,6 @@
 /**
  * 任务时间线：动态（一句话）与评论线程按时间排列。
- * 线程：回复、解决 / 重开、把回复设为结论（一条讨论一个结论）、表情、编辑删除、墓碑「评论已删除」、附件卡片（上传者或 owner / admin 可删）。
+ * 线程：回复框常驻在线程底部（点进去就能打，照 Multica ReplyInput）、解决 / 重开、把回复设为结论（一条讨论一个结论）、表情、编辑删除、墓碑「评论已删除」、附件卡片（上传者或 owner / admin 可删）。
  * 编辑用和发评论同一个评论框（CommentComposer editing）：@ 候选、只算新加 @ 的触发预览、能再加附件。
  * 已解决的线程折叠成「首条 + 结论」，可展开。快捷操作发出的评论折叠成一行卡片。
  * 工作流交接和同一次写入里的改状态 / 改负责人合成一句「状态改为 X，交给 Y」。
@@ -41,7 +41,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { decodeTeamError, teamApi } from '../../api';
-import { draftKeys, useCommentDraft } from '../../comments/drafts';
+import { draftKeys } from '../../comments/drafts';
 import { useContextMenu } from '../../components/contextMenu';
 import { useCommentAnnotations } from '../../comments/useCommentAnnotations';
 import { QuickActionCommentCard } from '../../quick-actions/QuickActionCommentCard';
@@ -863,7 +863,6 @@ function Thread({
   const { t } = useTranslation('teamIssues');
   const catalog = useIssueCatalog();
   const draftKey = draftKeys.reply(issue.space_id, issue.id, root.id);
-  const draft = useCommentDraft(draftKey);
   const [expanded, setExpanded] = useResolvedExpanded(issue.id, root.id);
   const edits = useContext(TimelineEditsContext);
   const [threadFolded, toggleThread] = useThreadFold(issue.id, root.id);
@@ -872,8 +871,9 @@ function Thread({
   useEffect(() => {
     if (root.resolved_at && target && replies.some((r) => r.id === target)) setExpanded(true);
   }, [root.resolved_at, target, replies]);
-  // 刷新后有草稿就把回复框直接打开
-  const [replying, setReplying] = useState(() => Boolean(draft.content.trim() || draft.annotations.length || draft.attachments.length));
+  // 回复框常驻（照 Multica ReplyInput）；点「回复」图标、加批注时只是把光标送进去
+  const [focusToken, setFocusToken] = useState(0);
+  const focusReply = () => setFocusToken((n) => n + 1);
   const sources = useMemo(
     () =>
       [root, ...replies]
@@ -881,7 +881,7 @@ function Thread({
         .map((c) => ({ id: c.id, name: catalog.actorName(c.author_type, c.author_id), revision: c.revision })),
     [root, replies, catalog],
   );
-  const annotate = useCommentAnnotations({ draftKey, sources, onAdded: () => setReplying(true) });
+  const annotate = useCommentAnnotations({ draftKey, sources, onAdded: focusReply });
   const canReplyTo = (id: string) => sources.some((s) => s.id === id);
   const resolved = Boolean(root.resolved_at);
   const conclusion = replies.find((r) => r.id === root.conclusion_comment_id);
@@ -907,7 +907,7 @@ function Thread({
         working={c.author_type === 'employee' && working.has(c.author_id)}
         repeat={c.id === root.id ? repeat : undefined}
         fold={c.id === root.id ? { folded, replyCount: replies.length, onToggle: toggleThread } : undefined}
-        onReply={() => setReplying(true)}
+        onReply={focusReply}
         onChanged={onChanged}
       />
     );
@@ -955,32 +955,23 @@ function Thread({
       {liveRuns.map((r) => (
         <InlineRunBlock key={r.id} run={r} onChanged={onChanged} />
       ))}
-      {replying ? (
-        <div className="ml-8 pb-2">
-          <CommentComposer
-            issue={issue}
-            runs={runs}
-            parentId={root.id}
-            autoFocus
-            canReplyTo={canReplyTo}
-            onSent={(c) => {
-              setReplying(false);
-              if (edits.upsert) edits.upsert(c);
-              else onChanged();
-            }}
-            onCancel={() => setReplying(false)}
-          />
+      {!root.deleted_at && (
+        <div className="flex items-start gap-2 pb-2">
+          <ActorAvatar type="member" id={catalog.me?.user_id} name={catalog.me?.display_name || catalog.me?.username || ''} hoverCard className="mt-1 h-6 w-6 text-xs" />
+          <div className="min-w-0 flex-1">
+            <CommentComposer
+              issue={issue}
+              runs={runs}
+              parentId={root.id}
+              focusToken={focusToken}
+              canReplyTo={canReplyTo}
+              onSent={(c) => {
+                if (edits.upsert) edits.upsert(c);
+                else onChanged();
+              }}
+            />
+          </div>
         </div>
-      ) : (
-        !root.deleted_at && (
-          <button
-            type="button"
-            className="ml-8 py-1.5 text-13 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            onClick={() => setReplying(true)}
-          >
-            {t('comment.replyPlaceholder')}
-          </button>
-        )
       )}
         </>
       )}

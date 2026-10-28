@@ -160,7 +160,6 @@ test(acc.case('D-216', '评论里 @数字员工：插入结构化提及、显示
 
   const thread = page.locator('[data-thread]').first();
   await thread.getByText(`@${emp.name}`).waitFor();
-  await press(thread.getByRole('button', { name: '回复…', exact: true }));
   await thread.getByRole('textbox', { name: '回复…' }).fill('/note acc 回复');
   await press(thread.getByRole('button', { name: '发送', exact: true }));
   await thread.getByText('acc 回复').waitFor();

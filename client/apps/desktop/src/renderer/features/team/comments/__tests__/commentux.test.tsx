@@ -109,6 +109,25 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+describe('thread reply box', () => {
+  it('is always mounted under a live thread, without clicking a placeholder first', () => {
+    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(screen.getByLabelText('comment.replyPlaceholder')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'comment.replyPlaceholder' })).toBeNull();
+  });
+
+  it('is not offered under a deleted thread root', () => {
+    render(<Timeline issue={ISSUE} entries={[comment({ deleted_at: '2026-10-24T11:00:00Z', content: '' })]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    expect(screen.queryByLabelText('comment.replyPlaceholder')).toBeNull();
+  });
+
+  it('the reply icon on a comment moves the caret into the box', async () => {
+    render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'comment.reply' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('comment.replyPlaceholder')));
+  });
+});
+
 describe('selection annotations on comments', () => {
   it('adds an annotation from the selection toolbar into the thread reply draft and sends it as quote + note + reply', async () => {
     render(<Timeline issue={ISSUE} entries={[comment({})]} runs={[]} supplements={{}} onChanged={() => {}} />);

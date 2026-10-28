@@ -90,6 +90,8 @@ const renderTimeline = (entries: TimelineEntry[], focus: CommentFocus) =>
 beforeEach(() => {
   post.mockReset();
   get.mockReset();
+  // 常驻的回复框会取快捷操作列表
+  get.mockResolvedValue([]);
   localStorage.clear();
 });
 afterEach(cleanup);

@@ -209,6 +209,7 @@ export function CommentComposer({
   parentId,
   editing,
   autoFocus,
+  focusToken,
   onSent,
   onCancel,
   canReplyTo,
@@ -220,6 +221,8 @@ export function CommentComposer({
   /** 正在编辑的评论（见文件头） */
   editing?: TeamComment;
   autoFocus?: boolean;
+  /** 变了就把光标送进编辑器（常驻的回复框：点「回复」图标、加批注） */
+  focusToken?: number;
   onSent?: (comment: TeamComment) => void;
   onCancel?: () => void;
   canReplyTo?: (commentId: string) => boolean;
@@ -236,6 +239,9 @@ export function CommentComposer({
       ? draftKeys.reply(issue.space_id, issue.id, parentId)
       : draftKeys.new(issue.space_id, issue.id);
   const draft = useCommentDraft(draftKey);
+  useEffect(() => {
+    if (focusToken) editor.current?.focus();
+  }, [focusToken]);
   const [initial] = useState(() => commentDrafts.get(draftKey).content || editing?.content || '');
   const [markdown, setMarkdown] = useState(initial);
   const annotations = draft.annotations;

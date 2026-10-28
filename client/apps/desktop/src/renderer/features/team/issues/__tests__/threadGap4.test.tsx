@@ -13,6 +13,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post, del, get: vi.fn().mockResolvedValue([]), put: vi.fn(), patch: vi.fn() } }));
+vi.mock('../../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => null }));
 vi.mock('@/lib/toast', () => ({ toast: { error: toastError, success: vi.fn() } }));
