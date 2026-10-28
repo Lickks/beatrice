@@ -68,15 +68,7 @@
 
 ## 分支
 
-| 分支 | 放什么 |
-|---|---|
-| `Beatrice` | 主开发分支：两种模式共用的部分（Server、引擎、共用组件、设置）和发版 |
-| `team` | Team 模式开发 |
-| `solo` | Solo 模式开发 |
-
-- 只改某一种模式的任务从对应分支开 worktree、合回对应分支；共用部分从 `Beatrice` 开
-- 在 `team` / `solo` 上做完一块可验收的改动，默认合回 `Beatrice`（`git merge`，不 squash），push 后交给验收轮
-- 在 `team` / `solo` 上开新任务前，先把最新的 `Beatrice` 合进来
+所有开发和发版都在 `Beatrice` 上，不再按 Solo / Team 分。任务分支 `task/<name>` 从 `Beatrice` 开、合回 `Beatrice`，合完即删。
 
 ## 两种模式都要考虑
 
@@ -84,15 +76,15 @@
 
 ## 任务走 worktree
 
-代码在 Linux 开发工作区写。主检出停在 `Beatrice` 只做集成，任何会产生 diff 的任务先开 worktree（`<base>` 按上文「分支」选 `Beatrice` / `team` / `solo`）：
+代码在 Linux 开发工作区写。主检出停在 `Beatrice` 只做集成，任何会产生 diff 的任务先开 worktree（从 `Beatrice` 开）：
 
 ```bash
-git worktree add -b task/<name> .task-worktrees/<name> <base>
+git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 ```
 
 - 不要用 `.beatrice-worktrees/`、`.cindy-worktrees/` 和 `beatrice/*`：那是产品托管 worktree 的目录和分支前缀，混用就分不清哪些归产品回收
 - 新 worktree 自己跑 `cd client && bun run install:deps`，不要软链主检出的 `node_modules`。依赖走内网源 `http://10.0.9.226:4873`（`~/.npmrc`），几秒装完；Linux 上装本机平台的包、跳过 node-pty 编译和 Electron 下载，只能跑类型检查和单测；会加载 `electron` 的单测借主检出的：`ELECTRON_OVERRIDE_DIST_PATH=<主检出>/client/node_modules/electron/dist`
-- 收尾：相关单测 + 涉及 package 的 `bun run --filter <包名> --if-present typecheck` → rebase 到最新的 `<base>` → 验证 → `git merge --ff-only` 合回 → `git worktree remove` + `git branch -d task/<name>`
+- 收尾：相关单测 + 涉及 package 的 `bun run --filter <包名> --if-present typecheck` → rebase 到最新的 `Beatrice` → 验证 → `git merge --ff-only` 合回 → `git worktree remove` + `git branch -d task/<name>`
 - 不用 `merge --squash`；已推到远端的任务分支不 rebase，改用 `git merge`
 - 运行验证不在 worktree 里：推到 GitLab 后，本机 / 远程测试机那份检出 pull 再验；lab 和桌面 dev 都只有一套，靠上面「行为验收用例」里的锁排队
 - 交互式桌面 UI 走查用 Playwright `connectOverCDP` 附着 dev 实例，不用裸 CDP / `cdp-eval.mjs`（见 [ADR-0017](docs/adr/0017-桌面UI走查使用Playwright.md)）
