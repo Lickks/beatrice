@@ -2,7 +2,7 @@
 // D-361 新建弹窗里选模板、每年的时间表和人话预览、改过后 Esc 先确认、「添加 Webhook」先配置再生成；D-367 面包屑、暂停态、
 // 规则版本的暂停 / 恢复、默认时区和时区常用组、远期运行的「约 N 个月 / 年后」；D-754 Webhook 投递详情弹窗、在弹窗里重放、
 // 运行历史里 Webhook 运行的事件预览；D-1340 列表行「⋯」菜单和右键菜单；D-1341 仅运行的运行记录「查看执行日志」；
-// D-1342 运行历史里「已跳过」折叠成一行。
+// D-1342 运行历史里「已跳过」折叠成一行；D-1540 立即运行被跳过弹黄色中文提醒；D-1541 间隔加时间窗口；D-1542 数字框 ↑↓ 步进和边界。
 // 团队空间、数字员工、临时号经控制面对外接口准备；自动化触发出来的运行立刻经接口停掉，收尾删空间、删 AI 账号和临时号。
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
@@ -922,5 +922,87 @@ test(acc.case('D-1342', '运行历史里「已跳过」的运行折叠成最下�
   assert.ok((await rows.last().innerText()).includes('已跳过'), '「已跳过」不在运行历史最下面');
   await press(group);
   await until(async () => (await history.locator('tr[data-run-status="skipped"]').count()) === 2, '点开「已跳过」后没有逐条列出 2 条');
-  assert.ok((await history.innerText()).includes('recent duplicate'), '展开的跳过运行没写原因');
+  assert.ok((await history.innerText()).includes('最近已有一次运行覆盖了本次'), '展开的跳过运行没写中文原因');
 });
+
+test(acc.case('D-1540', '点「立即运行」被跳过时弹黄色提醒写中文原因，不弹绿色「已触发」'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space, emp } = await spaceWithEmployee(me.token);
+  const ap = await plainAutopilot(me.token, space, emp, {
+    execution_mode: 'create_issue', issue_title_template: `${accName('日报')} {{date}}`,
+  });
+  cleanups.push(() => stopRuns(me.token, ap.id));
+  await api('POST', `/team/v1/autopilots/${ap.id}/trigger`, { token: me.token });
+  await go(page, `#/team/${space.id}/autopilots/${ap.id}`);
+  await press(page.getByRole('button', { name: '立即运行', exact: true }));
+  const toast = page.getByRole('status').filter({ hasText: '未触发——最近已有一次运行覆盖了本次' });
+  await seen(toast, '被跳过的立即运行没有弹中文原因的提醒');
+  const color = await toast.locator('svg').first().evaluate((el) => getComputedStyle(el).color);
+  assert.equal(color, 'rgb(243, 161, 21)', `提醒图标不是黄色：${color}`);
+  assert.equal(await page.getByText('已触发', { exact: false }).count(), 0, '被跳过还弹了「已触发」');
+  assert.ok(!(await page.locator('body').innerText()).includes('recent duplicate'), '页面上露出了英文原因');
+  await stopRuns(me.token, ap.id);
+});
+
+test(acc.case('D-1541', '定时规则选「间隔」可再设「仅在 9 点至 18 点之间」，预览写人话、cron 是 0 9-18/2 * * *'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space } = await spaceWithEmployee(me.token);
+  await go(page, `#/team/${space.id}/autopilots`);
+  await page.getByText('还没有自动化', { exact: true }).waitFor();
+  await press(page.getByRole('button', { name: '新建自动化', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '新建自动化' });
+  await press(dialog.getByRole('radio', { name: '间隔', exact: true }));
+  const win = dialog.getByRole('group', { name: '时间窗口', exact: true });
+  await seen(win, '选了「间隔」没有出现时间窗口');
+  assert.equal(await win.getByRole('textbox', { name: '窗口开始（时）', exact: true }).inputValue(), '0', '默认窗口开始不是 0 点');
+  assert.equal(await win.getByRole('textbox', { name: '窗口结束（时）', exact: true }).inputValue(), '23', '默认窗口结束不是 23 点（全天）');
+  await dialog.getByRole('textbox', { name: '间隔', exact: true }).fill('2');
+  await win.getByRole('textbox', { name: '窗口开始（时）', exact: true }).fill('9');
+  await win.getByRole('textbox', { name: '窗口结束（时）', exact: true }).fill('18');
+  await dialog.getByText('每 2 小时，09:00–18:00', { exact: true }).waitFor();
+  await seen(dialog.getByRole('button', { name: '编辑 cron', exact: true }).getByText('0 9-18/2 * * *'), '预览里的 cron 不是 0 9-18/2 * * *');
+  const upcoming = dialog.getByLabel('接下来', { exact: true }).getByRole('listitem');
+  await until(async () => (await upcoming.count()) === 3, '「接下来」没有列出 3 个时间');
+  await press(dialog.getByRole('button', { name: '关闭', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+});
+
+test(acc.case('D-1542', '时间表数字框按 ↑ ↓ 步进、到边界绕回，输入超范围的数失焦夹回边界；时间框 ↑ ↓ 加减一分钟'), async () => {
+  const me = await login(USER, PASSWORD);
+  const { space } = await spaceWithEmployee(me.token);
+  await go(page, `#/team/${space.id}/autopilots`);
+  await page.getByText('还没有自动化', { exact: true }).waitFor();
+  await press(page.getByRole('button', { name: '新建自动化', exact: true }));
+  const dialog = page.getByRole('dialog', { name: '新建自动化' });
+  const time = dialog.getByLabel('时间', { exact: true });
+  await time.fill('23:59');
+  await time.press('ArrowUp');
+  assert.equal(await time.inputValue(), '00:00', '23:59 按 ↑ 没有跨天绕回 00:00');
+  await time.press('ArrowDown');
+  assert.equal(await time.inputValue(), '23:59', '00:00 按 ↓ 没有回到 23:59');
+
+  await press(dialog.getByRole('radio', { name: '间隔', exact: true }));
+  const interval = dialog.getByRole('textbox', { name: '间隔', exact: true });
+  const step = async (box, key, want, label) => {
+    await box.press(key);
+    assert.equal(await box.inputValue(), want, label);
+  };
+  await box_fill(interval, '5');
+  await step(interval, 'ArrowUp', '6', '间隔 5 按 ↑ 不是 6');
+  await box_fill(interval, '23');
+  await step(interval, 'ArrowUp', '1', '间隔 23 按 ↑ 没有绕回 1');
+  await step(interval, 'ArrowDown', '23', '间隔 1 按 ↓ 没有绕回 23');
+  await interval.fill('99');
+  await interval.blur();
+  assert.equal(await interval.inputValue(), '23', '输入 99 失焦后没有夹回上限 23');
+  const minute = dialog.getByRole('textbox', { name: '分钟', exact: true });
+  await step(minute, 'ArrowDown', '59', '第 0 分按 ↓ 没有绕回 59');
+  await press(dialog.getByRole('button', { name: '关闭', exact: true }));
+  await dialog.waitFor({ state: 'detached' });
+});
+
+async function box_fill(box, value) {
+  await box.fill(value);
+  await page.waitForTimeout(100);
+}
+

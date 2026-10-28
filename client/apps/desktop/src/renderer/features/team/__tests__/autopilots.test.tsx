@@ -23,7 +23,7 @@ vi.mock('react-router-dom', async (orig) => ({
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'awb:bob' } }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm }) }));
-vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 vi.mock('@/components/chat/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock('../events', () => ({ useTeamEvents: () => {} }));
 vi.mock('../issues/detail/ExecutionLog', () => ({
@@ -35,7 +35,7 @@ vi.mock('../api', async (orig) => ({ ...(await orig<typeof import('../api')>()),
 import { toast } from '@/lib/toast';
 
 import {
-  countdown, describeSchedule, failureStreak, fromCron, isCloneFailure, localTimezone, rememberTokens, splitSkipped, toCron, type AutopilotRun,
+  countdown, describeSchedule, failureStreak, fromCron, isCloneFailure, localTimezone, rememberTokens, skipText, splitSkipped, stepNumber, toCron, type AutopilotRun,
 } from '../autopilots/autopilotData';
 import { TeamApiError } from '../api';
 import { AutopilotDetailPage } from '../pages/AutopilotDetailPage';
@@ -111,6 +111,36 @@ describe('schedule mapping', () => {
     expect(describeSchedule(t, '0 9 * * 1-3')).toContain('schedule.describe.range');
     expect(describeSchedule(t, '*/15 * * * *')).toBe('schedule.describe.everyMinutes{"n":15}');
     expect(describeSchedule(t, '0 9 1-7 * 1')).toBeNull();
+  });
+
+  it('every N hours within a time window round-trips; minutes windows are hour-granular', () => {
+    for (const cron of ['0 9-18/2 * * *', '30 9-18 * * *', '*/15 9-17 * * *', '*/10 22 * * *', '0 9-18 * * 1-5']) {
+      expect(toCron(fromCron(cron))).toBe(cron);
+    }
+    expect(fromCron('0 9-18/2 * * *')).toMatchObject({ timeKind: 'every', unit: 'hours', interval: 2, minute: 0, winFrom: 9, winTo: 18 });
+    expect(fromCron('*/15 9-17 * * *')).toMatchObject({ timeKind: 'every', unit: 'minutes', interval: 15, winFrom: 9, winTo: 17 });
+    // 窗口倒挂、分钟档带步长的窗口：不是结构化规则，留给自定义 cron
+    expect(fromCron('0 18-9 * * *').repeat).toBe('custom');
+    expect(fromCron('*/15 9-17/2 * * *').repeat).toBe('custom');
+    const t = ((k: string, o?: Record<string, unknown>) => `${k}${o ? JSON.stringify(o) : ''}`) as never;
+    expect(describeSchedule(t, '0 9-18/2 * * *')).toContain('schedule.describe.everyHoursWindow');
+  });
+
+  it('arrow stepping wraps at the bounds and a typed out-of-range value lands on the overshot bound', () => {
+    expect(stepNumber(5, 5, 1, 23, 1)).toBe(6);
+    expect(stepNumber(23, 23, 1, 23, 1)).toBe(1);
+    expect(stepNumber(1, 1, 1, 23, -1)).toBe(23);
+    expect(stepNumber(99, 5, 1, 23, 1)).toBe(23);
+    expect(stepNumber(0, 5, 1, 23, -1)).toBe(1);
+    expect(stepNumber(Number.NaN, 7, 1, 23, 1)).toBe(8);
+  });
+});
+
+describe('skip reason text', () => {
+  it('follows the server reason_code and falls back to the generic line', () => {
+    const t = ((k: string) => k) as never;
+    expect(skipText(t, { reason_code: 'already_active' })).toBe('skipReason.already_active');
+    expect(skipText(t, { reason_code: null })).toBe('skipReason.generic');
   });
 });
 

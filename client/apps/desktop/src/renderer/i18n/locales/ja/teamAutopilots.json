@@ -179,7 +179,11 @@
       "everyHour": "Every hour at :{{minute}}",
       "everyHours": "Every {{n}} hours at :{{minute}}",
       "range": "{{from}}–{{to}}",
-      "join": ", "
+      "join": ", ",
+      "window": "{{from}}–{{to}}",
+      "everyHourWindow": "毎時",
+      "everyHoursWindow": "{{n}} 時間ごと",
+      "everyIn": "{{every}}、{{window}}"
     },
     "timeKind": "At a time or at an interval",
     "at": "At a time",
@@ -218,7 +222,13 @@
     "tzCurrent": "Selected",
     "tzCommon": "Common",
     "tzAll": "All time zones",
-    "preview": "Preview"
+    "preview": "Preview",
+    "window": "実行時間帯",
+    "windowPrefix": "実行時間帯",
+    "windowMid": "時〜",
+    "windowSuffix": "時",
+    "windowFrom": "開始（時）",
+    "windowTo": "終了（時）"
   },
   "webhook": {
     "url": "Webhook URL",
@@ -270,7 +280,6 @@
   "detail": {
     "triggers": "Triggers",
     "notFound": "Autopilot not found",
-    "runSkipped": "Not run: {{reason}}",
     "triggered": "Autopilot triggered",
     "deleteTitle": "Delete autopilot",
     "deleteDescription": "\"{{title}}\" will be removed from the autopilot list and stop running. Issues it created stay in the issue list.",
@@ -417,5 +426,13 @@
       "rejected": "拒否された配信は再実行できません",
       "queued": "まだキュー待ちです。処理が落ち着いてから再実行してください"
     }
+  },
+  "skipReason": {
+    "invocation_not_allowed": "未トリガー — この自動化で使うデジタル従業員の利用権限がありません",
+    "target_unavailable": "未トリガー — 担当のデジタル従業員は利用できません",
+    "attribution_blocked": "未トリガー — この実行の責任メンバーを特定できません",
+    "already_active": "未トリガー — 直近の実行がこの実行をカバーしています",
+    "autopilot_not_active": "未トリガー — この自動化は有効ではありません",
+    "generic": "未トリガー — この実行はブロックされました"
   }
 }

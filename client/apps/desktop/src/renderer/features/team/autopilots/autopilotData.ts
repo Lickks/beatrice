@@ -110,6 +110,8 @@ export interface AutopilotRun {
   dedupe_key: string | null;
   event: string;
   failure_reason: string | null;
+  /** 「已跳过」的稳定原因编码（invocation_not_allowed …），认不出或不是跳过的是 null */
+  reason_code?: string | null;
   /** 失败的任务运行的失败分类（environment_prepare_failed …），没有就是 null */
   failure_code?: string | null;
   /** 能重试时是任务上最后失败的那次运行（走任务页同一个 /runs/{id}/retry） */
@@ -259,6 +261,11 @@ export function failureText(
   return hint ? `${label}：${hint}` : label;
 }
 
+/** 「已跳过」原因的人话：按服务端给的 reason_code 翻，认不出的写通用一句（原文是英文，不直接给用户看）。 */
+export function skipText(t: TFunction, run: Pick<AutopilotRun, 'reason_code'>): string {
+  return t(`skipReason.${run.reason_code ?? 'generic'}`, { defaultValue: t('skipReason.generic') });
+}
+
 export function autopilotErrorText(t: TFunction, error: unknown): string {
   const e = decodeTeamError(error);
   return t(`errors.${e.code}`, { defaultValue: e.message || t('errors.generic') });
@@ -327,13 +334,15 @@ export interface ScheduleParts {
   interval: number; // 小时 1-23 / 分钟 1-59
   unit: 'hours' | 'minutes';
   minute: number; // 每 N 小时的第几分
+  winFrom: number; // 间隔的时间窗口：起止小时 0-23，0~23 = 全天（小时档窗口两端都落在 minute 分，分钟档按整点）
+  winTo: number;
   weekdays: number[]; // 0=周日，升序去重
   monthDay: number;
   month: number; // 1-12
 }
 
 export const DEFAULT_PARTS: ScheduleParts = {
-  repeat: 'daily', timeKind: 'at', time: '09:00', interval: 1, unit: 'hours', minute: 0, weekdays: [1], monthDay: 1, month: 1,
+  repeat: 'daily', timeKind: 'at', time: '09:00', interval: 1, unit: 'hours', minute: 0, winFrom: 0, winTo: 23, weekdays: [1], monthDay: 1, month: 1,
 };
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -364,12 +373,26 @@ function parseDow(field: string): number[] | null {
   return [...days].sort((a, b) => a - b);
 }
 
+/**
+ * 数字框按 ↑ ↓ 的下一个值（照 Multica NumberField）：到边界再按绕回另一头；框里是范围外的数，
+ * 按键先落到它越过的那个边界（不是从边界再走一步）；框里不是数就从已提交的值走。
+ */
+export function stepNumber(typed: number, committed: number, min: number, max: number, dir: 1 | -1): number {
+  const inRange = Number.isNaN(typed) || (typed >= min && typed <= max);
+  if (!inRange) return Math.min(max, Math.max(min, typed));
+  const next = (Number.isNaN(typed) ? committed : typed) + dir;
+  return next > max ? min : next < min ? max : next;
+}
+
 export function toCron(p: ScheduleParts): string {
   if (p.repeat === 'custom') return '';
   const [h, m] = p.time.split(':').map((x) => Number.parseInt(x, 10) || 0);
   const every = (n: number) => (n === 1 ? '*' : `*/${n}`);
+  const windowed = p.winFrom !== 0 || p.winTo !== 23;
+  const span = p.winFrom === p.winTo ? String(p.winFrom) : `${p.winFrom}-${p.winTo}`;
+  const hours = !windowed ? every(p.interval) : `${p.winFrom}-${p.winTo}${p.interval === 1 ? '' : `/${p.interval}`}`;
   const clock = p.timeKind === 'at' ? `${m} ${h}`
-    : p.unit === 'minutes' ? `${every(p.interval)} *` : `${p.minute} ${every(p.interval)}`;
+    : p.unit === 'minutes' ? `${every(p.interval)} ${windowed ? span : '*'}` : `${p.minute} ${hours}`;
   const days = {
     daily: '* * *',
     weekdays: '* * 1-5',
@@ -391,13 +414,24 @@ export function fromCron(cron: string): ScheduleParts {
   const out: ScheduleParts = { ...DEFAULT_PARTS };
   const minute = int(mi, 0, 59);
   const hour = int(ho, 0, 23);
+  // 小时段：`*`、`*/N`（全天）、`H1-H2`、`H1-H2/N`（窗口）
+  const win = /^(\d+)-(\d+)(?:\/(\d+))?$/.exec(ho);
+  const lo = win ? int(win[1], 0, 23) : null;
+  const hi = win ? int(win[2], 0, 23) : null;
+  const winStep = win?.[3] === undefined ? 1 : int(win[3], 1, 23);
+  const windowed = lo !== null && hi !== null && lo <= hi && winStep !== null;
   if (minute !== null && hour !== null) {
     out.time = `${pad(hour)}:${pad(minute)}`;
     out.minute = minute;
   } else if (minute !== null && step(ho, 23) !== null) {
     Object.assign(out, { timeKind: 'every', unit: 'hours', interval: step(ho, 23), minute });
-  } else if (ho === '*' && step(mi, 59) !== null) {
+  } else if (minute !== null && windowed) {
+    Object.assign(out, { timeKind: 'every', unit: 'hours', interval: winStep, minute, winFrom: lo, winTo: hi });
+  } else if (step(mi, 59) !== null && ho === '*') {
     Object.assign(out, { timeKind: 'every', unit: 'minutes', interval: step(mi, 59) });
+  } else if (step(mi, 59) !== null && (hour !== null || (windowed && winStep === 1))) {
+    // 分钟档的窗口只到整点（一个小时也算窗口）
+    Object.assign(out, { timeKind: 'every', unit: 'minutes', interval: step(mi, 59), winFrom: lo ?? hour, winTo: hi ?? hour });
   } else {
     return custom;
   }
@@ -440,9 +474,16 @@ export function describeSchedule(t: TFunction, cron: string | null): string | nu
     yearly: t('schedule.describe.yearly', { month: p.month, day: p.monthDay }),
   }[p.repeat];
   if (p.timeKind === 'at') return t('schedule.describe.at', { days, time: p.time });
-  const every = p.unit === 'minutes'
+  const windowed = p.winFrom !== 0 || p.winTo !== 23;
+  // 带窗口时起止时刻已经写了第几分，不再另写
+  const window = windowed ? t('schedule.describe.window', {
+    from: `${pad(p.winFrom)}:${pad(p.unit === 'hours' ? p.minute : 0)}`, to: `${pad(p.winTo)}:${pad(p.unit === 'hours' ? p.minute : 59)}`,
+  }) : '';
+  let every = p.unit === 'minutes'
     ? t(p.interval === 1 ? 'schedule.describe.everyMinute' : 'schedule.describe.everyMinutes', { n: p.interval })
-    : t(p.interval === 1 ? 'schedule.describe.everyHour' : 'schedule.describe.everyHours', { n: p.interval, minute: pad(p.minute) });
+    : windowed ? t(p.interval === 1 ? 'schedule.describe.everyHourWindow' : 'schedule.describe.everyHoursWindow', { n: p.interval })
+      : t(p.interval === 1 ? 'schedule.describe.everyHour' : 'schedule.describe.everyHours', { n: p.interval, minute: pad(p.minute) });
+  if (window) every = t('schedule.describe.everyIn', { every, window });
   return p.repeat === 'daily' ? every : t('schedule.describe.every', { days, every });
 }
 

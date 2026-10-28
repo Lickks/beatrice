@@ -179,7 +179,11 @@
       "everyHour": "Every hour at :{{minute}}",
       "everyHours": "Every {{n}} hours at :{{minute}}",
       "range": "{{from}}–{{to}}",
-      "join": ", "
+      "join": ", ",
+      "window": "{{from}}–{{to}}",
+      "everyHourWindow": "Every hour",
+      "everyHoursWindow": "Every {{n}} hours",
+      "everyIn": "{{every}}, {{window}}"
     },
     "timeKind": "At a time or at an interval",
     "at": "At a time",
@@ -218,7 +222,13 @@
     "tzCurrent": "Selected",
     "tzCommon": "Common",
     "tzAll": "All time zones",
-    "preview": "Preview"
+    "preview": "Preview",
+    "window": "Time window",
+    "windowPrefix": "Only from hour",
+    "windowMid": "to hour",
+    "windowSuffix": "",
+    "windowFrom": "Window start hour",
+    "windowTo": "Window end hour"
   },
   "webhook": {
     "url": "Webhook URL",
@@ -270,7 +280,6 @@
   "detail": {
     "triggers": "Triggers",
     "notFound": "Autopilot not found",
-    "runSkipped": "Not run: {{reason}}",
     "triggered": "Autopilot triggered",
     "deleteTitle": "Delete autopilot",
     "deleteDescription": "\"{{title}}\" will be removed from the autopilot list and stop running. Issues it created stay in the issue list.",
@@ -420,5 +429,13 @@
       "rejected": "Can't replay a rejected delivery",
       "queued": "Still queued — replay once it settles"
     }
+  },
+  "skipReason": {
+    "invocation_not_allowed": "Not triggered — you don't have permission to use this autopilot's employee",
+    "target_unavailable": "Not triggered — the assignee is unavailable",
+    "attribution_blocked": "Not triggered — couldn't determine who this run belongs to",
+    "already_active": "Not triggered — a recent run already covers this one",
+    "autopilot_not_active": "Not triggered — this autopilot is not active",
+    "generic": "Not triggered — this run was blocked"
   }
 }

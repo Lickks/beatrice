@@ -199,6 +199,7 @@ def test_create_issue_mode_builds_issue_and_enqueues() -> None:
     # 60 秒内同标题：跳过
     again = e.call("POST", f"/autopilots/{ap['id']}/trigger")
     assert again["status"] == "skipped" and again["failure_reason"].startswith("recent duplicate autopilot issue")
+    assert again["reason_code"] == "already_active" and run["reason_code"] is None
 
 
 def test_create_issue_for_private_employee_and_squad() -> None:
@@ -250,6 +251,7 @@ def test_unavailable_executor_is_skipped() -> None:
         s.get(tm.TeamEmployee, e.emp).archived_at = iso()
     run = e.call("POST", f"/autopilots/{ap['id']}/trigger")
     assert run["status"] == "skipped" and run["failure_reason"] == "assignee employee is archived"
+    assert run["reason_code"] == "target_unavailable"
     e.call("PATCH", f"/autopilots/{ap['id']}", json={"status": "paused"})
     assert e.raw("POST", f"/autopilots/{ap['id']}/trigger").status_code == 400
 

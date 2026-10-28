@@ -492,6 +492,22 @@ def attempt_view(task: tm.TeamRun) -> dict[str, Any]:
             "failure_reason": ((task.error or "").strip() or None) if failed else None}
 
 
+# 「已跳过」原因 → 稳定的 reason_code（原因原文是英文，历史记录也按它归类，不需要迁移）
+_SKIP_CODES = (
+    ("autopilot is not active", "autopilot_not_active"),
+    ("you are not allowed", "invocation_not_allowed"),
+    ("this dispatch resolved no authorizing", "attribution_blocked"),
+    ("this trigger's owner lacks", "attribution_blocked"),
+    ("recent duplicate", "already_active"),
+    ("assignee ", "target_unavailable"),
+)
+
+
+def skip_code(reason: str | None) -> str | None:
+    """跳过原因的稳定编码，客户端按它显示人话；认不出的是 None。"""
+    return next((code for prefix, code in _SKIP_CODES if (reason or "").startswith(prefix)), None)
+
+
 def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> dict[str, Any]:
     issue = session.get(tm.TeamIssue, row.issue_id) if row.issue_id else None
     issues = ctx.services.get("issues")
@@ -515,6 +531,7 @@ def run_view(session: Session, ctx: TeamContext, row: tm.TeamAutopilotRun) -> di
         "event": row.event,
         "trigger_payload": row.trigger_payload_json,
         "failure_reason": row.failure_reason,
+        "reason_code": skip_code(row.failure_reason) if row.status == "skipped" else None,
         "failure_code": failed.failure_reason if failed is not None else None,
         # 仅运行的重试不带回这条运行记录，只给创建任务的（重试落在同一个任务上）
         "retry_run_id": failed.id if failed is not None and row.issue_id else None,
@@ -1276,7 +1293,7 @@ class AutopilotService:
             trigger.last_fired_at = iso()
             if row.status == "skipped":
                 return answer(row, 200, {"status": "skipped", "delivery_id": row.id, "run_id": row.id,
-                                         "reason": row.failure_reason})
+                                         "reason": row.failure_reason, "reason_code": skip_code(row.failure_reason)})
             return answer(row, 200, {"status": "accepted", "delivery_id": row.id, "run_id": row.id,
                                      "autopilot_id": ap.id, "trigger_id": trigger.id})
 

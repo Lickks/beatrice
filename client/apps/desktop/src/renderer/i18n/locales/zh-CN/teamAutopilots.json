@@ -179,7 +179,11 @@
       "everyHour": "每小时第 {{minute}} 分",
       "everyHours": "每 {{n}} 小时（第 {{minute}} 分）",
       "range": "{{from}}至{{to}}",
-      "join": "、"
+      "join": "、",
+      "window": "{{from}}–{{to}}",
+      "everyHourWindow": "每小时",
+      "everyHoursWindow": "每 {{n}} 小时",
+      "everyIn": "{{every}}，{{window}}"
     },
     "timeKind": "定时或间隔",
     "at": "定时",
@@ -218,7 +222,13 @@
     "tzCurrent": "当前选中",
     "tzCommon": "常用",
     "tzAll": "全部时区",
-    "preview": "预览"
+    "preview": "预览",
+    "window": "时间窗口",
+    "windowPrefix": "仅在",
+    "windowMid": "点至",
+    "windowSuffix": "点之间",
+    "windowFrom": "窗口开始（时）",
+    "windowTo": "窗口结束（时）"
   },
   "webhook": {
     "url": "Webhook URL",
@@ -270,7 +280,6 @@
   "detail": {
     "triggers": "触发器",
     "notFound": "未找到该自动化",
-    "runSkipped": "未运行：{{reason}}",
     "triggered": "已触发自动化",
     "deleteTitle": "删除自动化",
     "deleteDescription": "「{{title}}」会从自动化列表里移除，不再触发。它建出的任务还在任务列表里。",
@@ -427,5 +436,13 @@
       "rejected": "无法重放已拒绝的投递",
       "queued": "投递仍在排队，处理完成后再重放"
     }
+  },
+  "skipReason": {
+    "invocation_not_allowed": "未触发——你没有该自动化所用数字员工的使用权限",
+    "target_unavailable": "未触发——该数字员工不可用",
+    "attribution_blocked": "未触发——无法确定本次运行的负责成员",
+    "already_active": "未触发——最近已有一次运行覆盖了本次",
+    "autopilot_not_active": "未触发——该自动化未启用",
+    "generic": "未触发——本次运行已被拦截"
   }
 }

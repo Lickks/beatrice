@@ -50,6 +50,7 @@ import {
   GROUP_TITLE,
   isCloneFailure,
   RUN_DOT,
+  skipText,
   splitSkipped,
   STATUS_TEXT,
   type Autopilot,
@@ -309,7 +310,7 @@ export function AutopilotDetailPage() {
     setBusy(true);
     try {
       const run = await teamApi.post<AutopilotRun>(`${base}/trigger`);
-      if (run.status === 'skipped') toast.error(t('detail.runSkipped', { reason: run.failure_reason ?? '' }));
+      if (run.status === 'skipped') toast.warning(skipText(t, run));
       else toast.success(t('detail.triggered'));
       load();
     } catch (error) {
@@ -333,7 +334,8 @@ export function AutopilotDetailPage() {
   const viewLog = (r: AutopilotRun) => setTranscript({
     id: r.run_id!, employee_name: ap.assignee_name, status: r.run_status ?? 'running', created_at: r.triggered_at,
   } as unknown as TeamRun);
-  const reasonText = (r: AutopilotRun) => failureText(t, tRuns, r.failure_code, r.failure_reason);
+  const reasonText = (r: AutopilotRun) => (r.status === 'skipped'
+    ? skipText(t, r) : failureText(t, tRuns, r.failure_code, r.failure_reason));
   const pendingRetry = Object.keys(retrying).length > 0;
   const streak = failureStreak(history);
   const failedLabel = streak >= 2 ? t('detail.failedInARow', { count: streak }) : t('detail.lastRunFailed');
@@ -637,7 +639,7 @@ export function AutopilotDetailPage() {
                       <span className="font-mono">{d.event}</span>
                       <span className={STATUS_TONE[d.status]}>{t(`runStatus.${d.status}`)}</span>
                       {d.dedupe_key && <span className="text-muted-foreground">{t('detail.dedupeKey', { key: d.dedupe_key })}</span>}
-                      {d.failure_reason && <span className="text-muted-foreground">{d.failure_reason}</span>}
+                      {d.failure_reason && <span className="text-muted-foreground">{d.status === 'skipped' ? skipText(t, d) : d.failure_reason}</span>}
                       {d.replayed_from && <span className={BADGE}>{t('delivery.replayBadge')}</span>}
                       {(d.attempt_count ?? 1) > 1 && <span className={BADGE}>{t('delivery.attempts', { count: d.attempt_count! })}</span>}
                     </button>

@@ -23,6 +23,7 @@ import {
   formatDateTime,
   fromCron,
   GROUP_TITLE,
+  stepNumber,
   timezoneCity,
   timezoneOffset,
   toCron,
@@ -112,7 +113,7 @@ export const FieldButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRe
   );
 });
 
-/** HH:MM 文本框（不用系统时间控件），数字比其他控件大一号：输入合法才生效，失焦时回到当前值。 */
+/** HH:MM 文本框（不用系统时间控件），数字比其他控件大一号：输入合法才生效，失焦时回到当前值；↑ ↓ 加减一分钟（跨时、跨天绕回）。 */
 function TimeField({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
@@ -125,25 +126,47 @@ function TimeField({ value, onChange, label }: { value: string; onChange: (v: st
           const m = TIME_RE.exec(v.trim());
           if (m) onChange(`${pad(Number(m[1]))}:${m[2]}`);
         }}
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+          e.preventDefault();
+          const m = TIME_RE.exec(draft.trim()) ?? TIME_RE.exec(value);
+          const total = (Number(m?.[1] ?? 0) * 60 + Number(m?.[2] ?? 0) + (e.key === 'ArrowUp' ? 1 : -1) + 1440) % 1440;
+          const next = `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
+          setDraft(next);
+          onChange(next);
+        }}
         onBlur={() => setDraft(value)} />
     </div>
   );
 }
 
-/** 小数字框（间隔、第几分），超出范围不生效 */
+/** 小数字框（间隔、第几分、窗口起止小时）：↑ ↓ 加减并在边界绕回，超范围的数失焦时夹回边界（不再悄悄退回旧值） */
 function NumberField({ value, min, max, label, onChange }: {
   value: number; min: number; max: number; label: string; onChange: (n: number) => void;
 }) {
   const [draft, setDraft] = useState(String(value));
   useEffect(() => setDraft(String(value)), [value]);
+  const commit = (n: number) => {
+    setDraft(String(n));
+    if (n !== value) onChange(n);
+  };
   return (
     <Input size="md" className="w-16 shrink-0" inputClassName="text-14 tabular-nums" inputMode="numeric" aria-label={label} value={draft}
       onChange={(v) => {
         setDraft(v);
-        const n = Number(v);
-        if (/^\d+$/.test(v) && n >= min && n <= max) onChange(n);
+        const n = parseInt(v, 10);
+        if (!Number.isNaN(n) && n >= min && n <= max) onChange(n);
       }}
-      onBlur={() => setDraft(String(value))} />
+      onKeyDown={(e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        commit(stepNumber(parseInt(draft, 10), value, min, max, e.key === 'ArrowUp' ? 1 : -1));
+      }}
+      onBlur={() => {
+        const n = parseInt(draft, 10);
+        if (Number.isNaN(n)) setDraft(String(value));
+        else commit(Math.min(max, Math.max(min, n)));
+      }} />
   );
 }
 
@@ -237,6 +260,18 @@ export function ScheduleEditor({ spaceId, value, onChange }: {
               </>
             )}
           </div>
+          {parts.timeKind === 'every' && (
+            // 时间窗口（Multica 的「每 2 小时，9:00–18:00」）：全天就是 0 到 23，不另设开关
+            <div role="group" aria-label={t('schedule.window')} className="mt-2 flex items-center gap-2 text-14">
+              <span className="shrink-0">{t('schedule.windowPrefix')}</span>
+              <NumberField label={t('schedule.windowFrom')} value={parts.winFrom} min={0} max={23}
+                onChange={(winFrom) => update({ winFrom, winTo: Math.max(parts.winTo, winFrom) })} />
+              <span className="shrink-0">{t('schedule.windowMid')}</span>
+              <NumberField label={t('schedule.windowTo')} value={parts.winTo} min={parts.winFrom} max={23}
+                onChange={(winTo) => update({ winTo })} />
+              {t('schedule.windowSuffix') && <span className="shrink-0">{t('schedule.windowSuffix')}</span>}
+            </div>
+          )}
         </div>
       )}
       <div>
