@@ -881,7 +881,7 @@ const config: ForgeConfig = {
     afterCopyExtraResources: [
       (buildPath, _electronVersion, platform, arch, callback) => {
         try {
-          assertWindowsX64Target(platform, arch);
+          assertPackageTarget(platform, arch);
           prunePackagedMigrationSnapshots(packagedResourcesPath(buildPath));
           callback();
         } catch (err) {
