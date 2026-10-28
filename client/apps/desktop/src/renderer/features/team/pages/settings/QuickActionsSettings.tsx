@@ -35,6 +35,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
 import { useContextMenu } from '../../components/contextMenu';
+import { matchesPinyin } from '../../employees/activity';
 import { useTeamEvents } from '../../events';
 import { useTeamSpaceId } from '../../nav';
 import {
@@ -125,7 +126,7 @@ export function QuickActionsSettings() {
     const q = query.trim().toLowerCase();
     return [...actions]
       .sort((a, b) => (a.status === b.status ? 0 : a.status === 'active' ? -1 : 1))
-      .filter((a) => !q || a.name.toLowerCase().includes(q) || a.target_name.toLowerCase().includes(q));
+      .filter((a) => !q || a.name.toLowerCase().includes(q) || matchesPinyin(a.name, q) || a.target_name.toLowerCase().includes(q));
   }, [actions, query]);
 
   const canManage = (a: QuickAction) => (a.visibility === 'public' ? isAdmin : a.created_by === myId);

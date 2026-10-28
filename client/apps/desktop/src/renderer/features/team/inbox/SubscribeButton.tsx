@@ -17,6 +17,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../api';
+import { matchesPinyin } from '../employees/activity';
 import { useTeamEvents } from '../events';
 import { useTeamSpaceId } from '../nav';
 import { useSpace } from '../spaces/useSpace';
@@ -134,8 +135,8 @@ export function SubscribeButton({
   };
 
   const q = search.trim().toLowerCase();
-  const humans = members.filter((m) => m.kind !== 'ai' && (m.display_name || m.username).toLowerCase().includes(q));
-  const bots = employees.filter((e) => e.name.toLowerCase().includes(q));
+  const humans = members.filter((m) => m.kind !== 'ai' && [m.display_name || m.username].some((n) => n.toLowerCase().includes(q) || matchesPinyin(n, q)));
+  const bots = employees.filter((e) => e.name.toLowerCase().includes(q) || matchesPinyin(e.name, q));
   const subbed = (id: string) => !!subscribers?.some((s) => s.user_id === id);
 
   const row = (id: string, type: 'member' | 'employee', name: string) => {

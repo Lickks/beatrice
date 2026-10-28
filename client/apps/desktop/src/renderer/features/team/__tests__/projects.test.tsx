@@ -129,7 +129,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('ProjectsPage', () => {
-  it('lists projects with progress, lead and issue count; search queries the server', async () => {
+  it('lists projects with progress, lead and issue count; search filters locally (title or pinyin)', async () => {
     respond();
     renderAt('/team/s1/projects');
     expect(await screen.findByText('Tapeout')).toBeTruthy();
@@ -138,10 +138,10 @@ describe('ProjectsPage', () => {
     expect(screen.getByText('status.in_progress')).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: 'field.createdAt' })).toBeTruthy();
 
-    api.get.mockImplementation(async (path: string) => (path.includes('?q=chip') ? [] : []));
+    api.get.mockClear();
     fireEvent.change(screen.getByLabelText('page.search'), { target: { value: 'chip' } });
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/team/v1/spaces/s1/projects?q=chip'));
     expect(await screen.findByText('page.noMatch')).toBeTruthy();
+    expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('?q='));
   });
 
   it('marks rows with failed runs and digital employees at work', async () => {

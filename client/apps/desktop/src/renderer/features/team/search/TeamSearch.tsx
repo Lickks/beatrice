@@ -20,6 +20,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { qs, teamApi } from '../api';
+import { matchesPinyin } from '../employees/activity';
 import { employeeApi, type SpaceMember } from '../employees/types';
 import { CreateIssueDialog } from '../issues/CreateIssueDialog';
 import { useIssueCreatedToast } from '../issues/createdToast';
@@ -103,6 +104,7 @@ const MEMBER_LIMIT = 10;
 export function matchesMember(m: SpaceMember, q: string): boolean {
   return (
     (m.display_name || m.username).toLowerCase().includes(q) ||
+    matchesPinyin(m.display_name || m.username, q) ||
     m.username.toLowerCase().includes(q) ||
     (q.length >= 3 && m.role.startsWith(q))
   );
@@ -117,7 +119,7 @@ export function filterMembers(members: SpaceMember[], query: string): SpaceMembe
 
 /** 照 Multica matchesRow：显示名任意位置包含，别名只认前缀。 */
 export function matchesRow(label: string, keywords: string[], q: string): boolean {
-  return label.toLowerCase().includes(q) || keywords.some((k) => k.startsWith(q));
+  return label.toLowerCase().includes(q) || keywords.some((k) => k.startsWith(q)) || matchesPinyin(label, q);
 }
 
 /** 照 Multica HighlightText：整串查询命中标黄，多个词时每个词也各自标黄；大小写不敏感。 */

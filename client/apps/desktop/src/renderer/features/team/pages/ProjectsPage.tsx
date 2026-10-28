@@ -17,7 +17,7 @@ import { Input } from '@/components/ui/input';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
-import { qs, teamApi } from '../api';
+import { teamApi } from '../api';
 import { useContextMenu } from '../components/contextMenu';
 import {
   countBy,
@@ -34,6 +34,7 @@ import {
   type ListView,
 } from '../components/ListToolbar';
 import { TeamPage } from '../components/TeamPage';
+import { matchesPinyin } from '../employees/activity';
 import { useTeamEvents } from '../events';
 import { EmptyState } from '../inbox/EmptyState';
 import { PriorityIcon } from '../issues/icons';
@@ -160,7 +161,7 @@ export function ProjectsPage() {
   const { actors, role } = useSpaceActors(spaceId);
   const { pinned, toggle } = usePinnedProjects(spaceId);
   const signals = useProjectRunSignals(spaceId);
-  const [projects, setProjects] = useState<TeamProject[]>([]);
+  const [all, setProjects] = useState<TeamProject[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
@@ -178,17 +179,23 @@ export function ProjectsPage() {
   const show = (c: Column) =>
     list.visible(c) && (c === 'issues' || c === 'created' ? width >= SHOW_META_WIDTH : c === 'lead' ? width >= SHOW_LEAD_WIDTH : true);
 
+  // 搜索在本地筛（标题包含或拼音前缀，照 Multica projects-page），服务端的 q 只认原文
+  const projects = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? all.filter((p) => p.title.toLowerCase().includes(q) || matchesPinyin(p.title, q)) : all;
+  }, [all, query]);
+
   const refresh = useCallback(() => {
     if (!spaceId) return;
     teamApi
-      .get<TeamProject[]>(`/team/v1/spaces/${spaceId}/projects${qs({ q: query.trim() })}`)
+      .get<TeamProject[]>(`/team/v1/spaces/${spaceId}/projects`)
       .then((list) => {
         setProjects(Array.isArray(list) ? list : []);
         setError('');
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoaded(true));
-  }, [spaceId, query]);
+  }, [spaceId]);
   useEffect(refresh, [refresh]);
   useTeamEvents((e) => {
     if (e.type === 'reset' || e.type.startsWith('project') || e.type.startsWith('issue:')) refresh();
@@ -332,7 +339,7 @@ export function ProjectsPage() {
         <PropertyButton
           aria-label={t('field.lead')}
           className="h-6 px-1 text-xs"
-          icon={lead ? <ActorAvatar name={lead} type={p.lead_type} /> : undefined}
+          icon={lead ? <ActorAvatar name={lead} type={p.lead_type} id={p.lead_id} hoverCard /> : undefined}
           label={lead || undefined}
           placeholder="—"
         />

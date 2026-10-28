@@ -35,6 +35,7 @@ import {
 } from '../components/ListToolbar';
 import { LoadFailed, SkeletonRows } from '../components/LoadStates';
 import { TeamPage } from '../components/TeamPage';
+import { matchesPinyin } from '../employees/activity';
 import { EmployeeAvatar } from '../employees/EmployeeAvatar';
 import type { Engine } from '../employees/types';
 import { EmptyState } from '../inbox/EmptyState';
@@ -138,7 +139,7 @@ export function SkillsPage() {
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const searched = skills.filter(
-      (s) => !needle || s.name.toLowerCase().includes(needle) || s.description.toLowerCase().includes(needle));
+      (s) => !needle || s.name.toLowerCase().includes(needle) || matchesPinyin(s.name, needle) || s.description.toLowerCase().includes(needle));
     return sortRows(filterRows(searched, view.filters, dims), view.dir, sortValue(view.sort), (s) => s.name);
   }, [skills, q, view.filters, view.sort, view.dir, dims]);
   const filterDims = useMemo(() => {

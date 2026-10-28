@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
+import { matchesPinyin } from '../employees/activity';
 import { DialogHeader } from '../issues/DialogHeader';
 import { ActorAvatar } from '../issues/pickers';
 import type { SpaceMember } from '../spaces/useSpace';
@@ -50,7 +51,7 @@ export function AddSquadMemberDialog({
     setRole('');
   };
   const needle = q.trim().toLowerCase();
-  const match = (c: Candidate) => !existing.has(`${c.type}:${c.id}`) && c.name.toLowerCase().includes(needle);
+  const match = (c: Candidate) => !existing.has(`${c.type}:${c.id}`) && (c.name.toLowerCase().includes(needle) || matchesPinyin(c.name, needle));
   const humans = members.filter((m) => m.kind !== 'ai')
     .map((m): Candidate => ({ type: 'member', id: m.user_id, name: m.display_name || m.username, avatar: '' }))
     .filter(match);

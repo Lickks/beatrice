@@ -26,6 +26,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
+import { matchesPinyin } from '../../employees/activity';
 import { LABEL_COLORS, LabelDot } from '../../issues/pickers';
 import { ColorPicker } from '../../components/ColorPicker';
 import { useContextMenu } from '../../components/contextMenu';
@@ -177,7 +178,7 @@ export function LabelsSettings() {
   const labels = Array.isArray(current.data) ? current.data : [];
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? labels.filter((l) => l.name.toLowerCase().includes(q) || (l.description ?? '').toLowerCase().includes(q)) : labels;
+    return q ? labels.filter((l) => l.name.toLowerCase().includes(q) || matchesPinyin(l.name, q) || (l.description ?? '').toLowerCase().includes(q)) : labels;
   }, [labels, query]);
   const count = (r: { data: Label[] }) => (Array.isArray(r.data) ? r.data.length : 0);
 

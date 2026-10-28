@@ -28,6 +28,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
+import { matchesPinyin } from '../../employees/activity';
 import { ActorAvatar } from '../../inbox/ActorAvatar';
 import { ROLE_ICON, RoleBadge } from '../../members/MemberBits';
 import { useTeamSpaceId } from '../../nav';
@@ -206,7 +207,7 @@ export function MembersSettings() {
   // 照 Multica 名册搜索：名字或用户名包含即可（Beatrice 没有邮箱）
   const needle = query.trim().toLocaleLowerCase();
   const visible = needle
-    ? members.filter((m) => m.display_name.toLocaleLowerCase().includes(needle) || m.username.toLocaleLowerCase().includes(needle))
+    ? members.filter((m) => m.display_name.toLocaleLowerCase().includes(needle) || matchesPinyin(m.display_name, needle) || m.username.toLocaleLowerCase().includes(needle))
     : members;
 
   /** role 为 null 表示移除。 */

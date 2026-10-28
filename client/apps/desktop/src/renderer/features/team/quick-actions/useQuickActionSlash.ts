@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from '@/lib/toast';
 
 import { teamApi } from '../api';
+import { matchesPinyin } from '../employees/activity';
 import { quickActionErrorText, runPath, useQuickActions, type QuickAction } from './model';
 
 export interface SlashMatch {
@@ -34,7 +35,7 @@ export function detectSlash(text: string, caret: number): SlashMatch | null {
 export function filterActions(actions: QuickAction[], query: string): QuickAction[] {
   const q = query.trim().toLowerCase();
   const active = actions.filter((a) => a.status === 'active');
-  return q ? active.filter((a) => a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q)) : active;
+  return q ? active.filter((a) => a.name.toLowerCase().includes(q) || matchesPinyin(a.name, q) || a.description.toLowerCase().includes(q)) : active;
 }
 
 export function useQuickActionSlash(spaceId: string, issueId: string) {

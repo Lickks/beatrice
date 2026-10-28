@@ -26,6 +26,7 @@ import { cn } from '@/lib/utils';
 
 import { teamApi } from '../../api';
 import { useContextMenu } from '../../components/contextMenu';
+import { matchesPinyin } from '../../employees/activity';
 import { DialogHeader } from '../../issues/DialogHeader';
 import { LABEL_COLORS, LabelDot } from '../../issues/pickers';
 import type { PropertyOption, PropertyType, TeamProperty } from '../../issues/types';
@@ -205,7 +206,7 @@ export function PropertiesSettings() {
   const active = all.filter((p) => !p.archived_at).length;
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return all.filter((p) => (showArchived || !p.archived_at) && (!q || p.name.toLowerCase().includes(q)));
+    return all.filter((p) => (showArchived || !p.archived_at) && (!q || p.name.toLowerCase().includes(q) || matchesPinyin(p.name, q)));
   }, [all, query, showArchived]);
   const canManage = space?.role === 'owner' || space?.role === 'admin';
 
