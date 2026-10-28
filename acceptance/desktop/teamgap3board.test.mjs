@@ -101,7 +101,8 @@ test(acc.case('D-1200', '看板卡片上直接改优先级 / 负责人 / 截止�
   await press(page.getByRole('listbox', { name: '负责人' }).getByRole('option').nth(1)); // 第 0 项是「未分配」，这个空间里第 1 项就是我
   await until(async () => (await getIssue(card)).assignee_id === me.userId, '在卡片上选负责人后服务端负责人没变成我');
 
-  await el.getByTestId('card-dates').locator('input[type="date"]').fill('2030-04-02');
+  await press(el.getByTestId('card-dates').getByRole('button', { name: '截止日期', exact: true }));
+  await press(page.locator('[data-date="2030-04-02"]'));
   await until(async () => (await getIssue(card)).due_date === '2030-04-02', '在卡片上改截止日期后服务端日期没变');
 
   assert.ok(!page.url().includes(`/issues/${card.id}`), '在卡片上改属性时打开了任务详情');

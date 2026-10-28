@@ -107,8 +107,12 @@ test(acc.case('D-1240', '任务详情属性栏只摆有值的属性，没值的�
   await props.getByRole('button', { name: '截止日期', exact: true }).waitFor();
   assert.equal(await props.getByText('开始日期', { exact: true }).count(), 0, '没点的「开始日期」也跟着出来了');
 
-  const date = props.locator('input[type="date"]');
-  await date.fill('2026-12-31');
+  // 日历浮层已直接弹开，从当前月翻到 2026-12 再点 31 号
+  await page.locator('[data-date-picker]').waitFor();
+  const now = new Date();
+  const gap = (2026 - now.getFullYear()) * 12 + (11 - now.getMonth());
+  for (let i = 0; i < Math.abs(gap); i += 1) await press(page.getByRole('button', { name: gap > 0 ? '下个月' : '上个月', exact: true }));
+  await press(page.locator('[data-date="2026-12-31"]'));
   await until(async () => (await getIssue(issue)).due_date?.startsWith('2026-12-31'), '填的截止日期没存到服务端');
   // 有值了，重新打开任务它还在，「添加字段」里不再列它
   await openIssue(space, issue);
