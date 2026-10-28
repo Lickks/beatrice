@@ -24,6 +24,7 @@
     "assignee": "负责人",
     "labels": "标签",
     "project": "项目",
+    "projectStatus": "项目状态",
     "stage": "阶段",
     "startDate": "开始日期",
     "dueDate": "截止日期",

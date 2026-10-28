@@ -24,6 +24,8 @@ export interface IssueFilters {
   creator?: string[];
   /** 项目 id，可含 `none` */
   project?: string[];
+  /** 任务所属项目的状态（planned / in_progress / paused / completed / cancelled） */
+  project_status?: string[];
   label?: string[];
   /** 父任务 id；`none` 只要顶层 */
   parent_id?: string;
@@ -74,6 +76,7 @@ export function issueQuery(filters: IssueFilters, scope?: MyIssuesScope): string
     assignee_types: join(filters.assignee_types),
     creator: join(filters.creator),
     project: join(filters.project),
+    project_status: join(filters.project_status),
     label: join(filters.label),
     parent_id: filters.parent_id,
     q: filters.q?.trim() || undefined,
@@ -91,7 +94,7 @@ export function issueQuery(filters: IssueFilters, scope?: MyIssuesScope): string
 }
 
 /** 筛选菜单每项的任务数：维度 → 选项值 → 条数（没有条数的选项不在里面，按 0 算） */
-export type IssueFacets = Record<'status' | 'priority' | 'assignee' | 'creator' | 'project' | 'label', Record<string, number>>;
+export type IssueFacets = Record<'status' | 'priority' | 'assignee' | 'creator' | 'project' | 'project_status' | 'label', Record<string, number>>;
 
 /**
  * 筛选菜单每项的任务数（服务端 `issues/facets`：每一维去掉自己的条件，其余条件照常）。

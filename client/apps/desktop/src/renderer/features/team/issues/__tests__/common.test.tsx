@@ -72,6 +72,7 @@ describe('issueQuery', () => {
     expect(issueQuery({ status: ['todo', 'done'], assignee: ['none'], q: '  ', sort: 'priority' }, 'created')).toBe(
       '?scope=created&status=todo%2Cdone&assignee=none&sort=priority&limit=500',
     );
+    expect(issueQuery({ project_status: ['planned', 'paused'] })).toContain('project_status=planned%2Cpaused');
   });
 });
 

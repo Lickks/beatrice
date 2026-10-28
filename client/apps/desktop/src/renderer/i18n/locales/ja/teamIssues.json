@@ -24,6 +24,7 @@
     "assignee": "Assignee",
     "labels": "Labels",
     "project": "Project",
+    "projectStatus": "プロジェクトのステータス",
     "stage": "Stage",
     "startDate": "Start date",
     "dueDate": "Due date",

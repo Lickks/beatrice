@@ -24,6 +24,7 @@
     "assignee": "負責人",
     "labels": "標籤",
     "project": "項目",
+    "projectStatus": "項目狀態",
     "stage": "階段",
     "startDate": "開始日期",
     "dueDate": "截止日期",

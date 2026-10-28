@@ -88,6 +88,7 @@ export interface ViewFilters {
   assignee?: string[];
   creator?: string[];
   project?: string[];
+  project_status?: string[];
   label?: string[];
   property?: Record<string, PropertyFilterValue[]>;
   date?: DateFilter | null;
@@ -223,6 +224,7 @@ export function configToFilters(c: ViewConfig): IssueFilters {
     assignee: f.assignee,
     creator: f.creator,
     project: f.project,
+    project_status: f.project_status,
     label: f.label,
     property: f.property,
     ...(date?.from ? { [`${date.field}_from`]: date.from } : {}),
@@ -240,6 +242,7 @@ export type FilterDimension =
   | 'assignee'
   | 'creator'
   | 'project'
+  | 'project_status'
   | 'label'
   | 'date'
   | `property:${string}`;
@@ -247,7 +250,7 @@ export type FilterDimension =
 /** 有值的筛选维度（筛选条一维一个 chip）。 */
 export function activeDimensions(f: ViewFilters): FilterDimension[] {
   const out: FilterDimension[] = [];
-  for (const k of ['status', 'priority', 'assignee', 'creator', 'project', 'label'] as const) {
+  for (const k of ['status', 'priority', 'assignee', 'creator', 'project', 'project_status', 'label'] as const) {
     if (f[k]?.length) out.push(k);
   }
   for (const [id, values] of Object.entries(f.property ?? {}))

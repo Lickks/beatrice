@@ -57,6 +57,8 @@ import {
   type ViewMode,
 } from '../issue-views/viewConfig';
 import { teamPath } from '../nav';
+import { PROJECT_STATUSES } from '../projects/model';
+import { ProjectStatusIcon } from '../projects/pickers';
 import { useTeamShortcut } from '../useTeamShortcut';
 import { useIssueStatuses } from '../workflows/useIssueStatuses';
 import { ColumnHandoff } from '../workflows/ColumnHandoff';
@@ -243,6 +245,7 @@ export function IssuesView({
 }) {
   const { t } = useTranslation('teamIssues');
   const tv = useTranslation('teamIssueViews').t;
+  const tProject = useTranslation('teamProjects').t;
   const navigate = useNavigate();
   const location = useLocation();
   const catalog = useIssueCatalog();
@@ -618,6 +621,15 @@ export function IssuesView({
           onChange={(v) => setFilter('project', v)}
           counts={facets?.project}
           options={[{ value: 'none', label: t('project.none') }, ...catalog.projects.map((p) => ({ value: p.id, label: p.title }))]}
+        />
+      )}
+      {!fixed?.project && (
+        <MultiFilter
+          label={t('field.projectStatus')}
+          value={filters.project_status ?? []}
+          onChange={(v) => setFilter('project_status', v)}
+          counts={facets?.project_status}
+          options={PROJECT_STATUSES.map((s) => ({ value: s, label: tProject(`status.${s}`), icon: <ProjectStatusIcon status={s} /> }))}
         />
       )}
       <MultiFilter

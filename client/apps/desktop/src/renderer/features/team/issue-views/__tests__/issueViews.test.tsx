@@ -240,6 +240,13 @@ describe('viewConfig', () => {
     expect(clearDimension(filters, 'date').date).toBeNull();
   });
 
+  it('filters by project status like any other dimension', () => {
+    const filters = { project_status: ['in_progress'] };
+    expect(activeDimensions(filters)).toEqual(['project_status']);
+    expect(activeDimensions(clearDimension(filters, 'project_status'))).toEqual([]);
+    expect(configToFilters({ ...DEFAULT_CONFIG, filters })).toMatchObject({ project_status: ['in_progress'] });
+  });
+
   it('header sort toggles direction on the same column and starts dates descending', () => {
     expect(sortForColumn({ ...DEFAULT_CONFIG, sort: 'title', direction: 'asc' }, 'title')).toEqual({
       sort: 'title',
