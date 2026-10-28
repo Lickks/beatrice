@@ -1,20 +1,20 @@
 /**
  * 任务的列表视图与看板视图（照 Multica list-view / board-view），两者共用「分组」：按状态（工作流的列）、负责人、
  * 项目或单选属性分组。列表的组可折叠，空组默认收起；列表行和看板卡片拖到别的组 / 列就把这一项改成那一组的值
- * （任务的工作流不收的状态盖斜纹、落下给提示），按状态分列且手动排序时看板列内拖拽改 position，非手动排序时同列拖动提示切到手动排序。
- * 看板卡片上的优先级 / 负责人 / 日期可就地改。看板用原生拖放：SortableList 只支持单列重排，跨列移动用不上。
+ * （任务的工作流不收的状态盖斜纹、落下给提示），按状态分列且手动排序时列内、组内拖拽改 position，非手动排序时同列拖动提示切到手动排序。
+ * 拖拽用 @dnd-kit（issueDnd.tsx，照 Multica）：卡片 / 行跟手走、经过的列让出位置；会交接的状态列在拖着经过时写「松开后交给 X」。
+ * 看板空白处按住可左右平移（useBoardDragPan）。看板卡片上的优先级 / 负责人 / 日期可就地改。
  * 给了 `paging`（按组分页）时组 / 列头的条数是服务端全量，每组 / 每列滚到底自动加载下一页（照 Multica ListLoadMoreFooter）。
  */
 import { AlertTriangle, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, FolderKanban, MoreHorizontal, Plus } from 'lucide-react';
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type ElementType, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, type ComponentProps } from 'react';
-import type { TFunction } from 'i18next';
+import { SortableContext } from '@dnd-kit/sortable';
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ElementType, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
 import { formatAbsolute, formatRelative } from '@/hooks/useRelativeTime';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
-import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import { useContextMenu } from '../components/contextMenu';
@@ -26,9 +26,27 @@ import { useFailure } from './detail/RunFailureNotice';
 import { IssueActionsMenu } from './IssueActionsMenu';
 import { groupStatuses, PriorityIcon, StatusIcon } from './icons';
 import { DatePicker, isOverdue } from './DatePicker';
+import {
+  DropZone,
+  IssueDndContext,
+  justDragged,
+  positionAt,
+  resolveDrop,
+  shiftStrategy,
+  SortableItem,
+  useDragBinding,
+  useIssueDnd,
+  type BoardColumn,
+  type DragBinding,
+  type DropResult,
+  type DndGroup,
+} from './issueDnd';
 import { ActorAvatar, AssigneePicker, LabelChips, LabelDot, PriorityPicker, useStatusLabel } from './pickers';
 import type { TeamIssue, TeamProperty, TeamRun, TeamStatus } from './types';
 import { activityState, GROUP_PAGE, type GroupPaging, type RunningRun } from './useIssues';
+import { useBoardDragPan } from './useBoardDragPan';
+
+export { positionAt, resolveDrop, type DropResult };
 
 /** 选中的行 / 卡片：和 Solo 自动化列表的选中项同一种浅色填充（悬停时保持选中色）；列表行另带圆角 */
 export const SELECTED = 'bg-[var(--chat-input-chip-bg)]';
@@ -285,48 +303,22 @@ export function CardDate({
 const HATCH =
   'pointer-events-none absolute inset-0 z-[2] rounded-lg bg-[repeating-linear-gradient(135deg,transparent_0_6px,color-mix(in_srgb,var(--text-tertiary)_28%,transparent)_6px_8px)]';
 
-/** 落下后该做什么：什么都不做 / 同列提示 / 工作流不收 / 按列的值改 / 改状态（可带位置） */
-export type DropResult =
-  | { kind: 'ignore' }
-  | { kind: 'hint' }
-  | { kind: 'blocked'; status: string; workflow: string }
-  | { kind: 'patch'; patch: Record<string, unknown> }
-  | { kind: 'move'; status: string; position: number | undefined };
+/** 拖着卡片经过会交接的状态时给的提示：交给谁、会不会开始运行（照 Multica board.drop_hint） */
+export type HandoffHint = { name: string; run: boolean };
 
-/**
- * 列表和看板共用的落点判断。`column` 是目标列 / 组里现有的任务（按显示顺序），`index` 是落在第几个位置前。
- * 工作流（命名且没有目标状态）拒收的先拦下；同列落下时，手动排序才改 position，否则只在 `hintSame` 时提示「切到手动排序」。
- */
-export function resolveDrop(
-  issue: TeamIssue,
-  col: BoardColumn,
-  column: TeamIssue[],
-  index: number,
-  o: { reorderable: boolean; blockedFor?: (issue: TeamIssue, status: string) => string | null; hintSame?: boolean },
-): DropResult {
-  if (col.status === undefined) return col.patch && !col.has(issue) ? { kind: 'patch', patch: col.patch } : { kind: 'ignore' };
-  const status = col.status;
-  const workflow = status !== issue.status ? o.blockedFor?.(issue, status) : null;
-  if (workflow) return { kind: 'blocked', status: col.name, workflow };
-  const own = column.findIndex((i) => i.id === issue.id);
-  if (status === issue.status && !o.reorderable) return o.hintSame && index !== own ? { kind: 'hint' } : { kind: 'ignore' };
-  const rest = column.filter((i) => i.id !== issue.id);
-  const at = Math.min(index - (column.slice(0, index).some((i) => i.id === issue.id) ? 1 : 0), rest.length);
-  const position = o.reorderable || status !== issue.status ? positionAt(rest, o.reorderable ? at : 0) : undefined;
-  if (status === issue.status && position === issue.position) return { kind: 'ignore' };
-  return { kind: 'move', status, position };
-}
-
-function runDrop(
-  r: DropResult,
-  issue: TeamIssue,
-  h: { onMove?: (issue: TeamIssue, status: string, position: number | undefined) => void; onPatch?: (issue: TeamIssue, patch: Record<string, unknown>) => void },
-  tv: TFunction,
-) {
-  if (r.kind === 'blocked') toast.info(tv('workflow.dropBlocked', { status: r.status, name: r.workflow }), { duration: 4000 });
-  else if (r.kind === 'hint') toast.info(tv('board.manualReorderHint'), { duration: 4000 });
-  else if (r.kind === 'patch') h.onPatch?.(issue, r.patch);
-  else if (r.kind === 'move') h.onMove?.(issue, r.status, r.position);
+function DropHint({ hint, className }: { hint: HandoffHint; className?: string }) {
+  const { t } = useTranslation('teamIssueViews');
+  return (
+    <div
+      data-testid="drop-hint"
+      className={cn(
+        'pointer-events-none rounded-md border border-dashed border-[var(--text-tertiary)] bg-[var(--surface-elevated)] px-2.5 py-1.5 text-center text-xs text-[var(--text-secondary)]',
+        className,
+      )}
+    >
+      {t(hint.run ? 'board.dropHintRun' : 'board.dropHint', { name: hint.name })}
+    </div>
+  );
 }
 
 /**
@@ -402,6 +394,8 @@ export function IssueListView({
   onPatch,
   blockedFor,
   openKey,
+  reorderable = false,
+  handoffFor,
 }: {
   issues: TeamIssue[];
   onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
@@ -424,46 +418,45 @@ export function IssueListView({
   onPatch?: (issue: TeamIssue, patch: Record<string, unknown>) => void;
   /** 任务进不了某状态（命名工作流里没有）时返回工作流名字，拖着行经过那一组盖斜纹、落下给提示 */
   blockedFor?: (issue: TeamIssue, status: string) => string | null;
+  /** 手动排序（且按状态分组）：同一组内、跨组都能拖拽排序，别的行让位；否则同组拖动提示切到手动排序 */
+  reorderable?: boolean;
+  /** 拖着行经过会交接的状态组时的提示（交给谁、会不会开始运行） */
+  handoffFor?: (issue: TeamIssue, status: string) => HandoffHint | null;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const { columns, effective } = useGroups(issues, grouping, ordered);
   // 用户点过的组按点的来；没点过的：有任务展开、空组收起
   const [open, setGroupOpen] = useGroupOpen(openKey);
-  const [dragId, setDragId] = useState<string | null>(null);
-  const [overKey, setOverKey] = useState<string | null>(null);
-  const dragged = dragId ? issues.find((i) => i.id === dragId) : undefined;
-  const endDrag = () => {
-    setDragId(null);
-    setOverKey(null);
-  };
+  const groups: DndGroup[] = columns.map((col) => {
+    const items = issues.filter(col.has);
+    return { key: col.key, col, items, fixed: !(open[col.key] ?? (paging?.total(col.key) ?? items.length) > 0) };
+  });
+  const dnd = useIssueDnd({ groups, reorderable, blockedFor, onMove, onPatch, tv: t });
+  const draggable = !!(onMove || onPatch);
+  const dragged = dnd.active;
   const runColumn = issues.some((i) => marks.working?.has(i.id) || marks.activity?.has(i.id) || marks.failed?.has(i.id));
   const selecting = (marks.selected?.size ?? 0) > 0;
   return (
+    <IssueDndContext dnd={dnd} overlay={(issue) => <RowOverlay issue={issue} />}>
     <div role="list" className="pb-6 pr-[var(--issue-peek-reserve,0px)]">
-      {columns.map((col) => {
-        const rows = issues.filter(col.has);
-        const count = paging?.total(col.key) ?? rows.length;
+      {groups.map((g) => {
+        const { col } = g;
+        const rows = dnd.itemsOf(g);
+        const count = paging?.total(col.key) ?? g.items.length;
+        const expanded = !g.fixed;
         const picked = rows.filter((i) => marks.selected?.has(i.id)).length;
-        const expanded = open[col.key] ?? count > 0;
         const defaults = createDefaults(col);
         const blocked = !!dragged && col.status !== undefined && col.status !== dragged.status && !!blockedFor?.(dragged, col.status);
+        const hint = dragged && dnd.overKey === col.key && col.status !== undefined && col.status !== dragged.status && !blocked
+          ? handoffFor?.(dragged, col.status)
+          : null;
         return (
-          <section
+          <DropZone
             key={col.key}
+            groupKey={col.key}
             data-status={col.status}
             data-group={col.status === undefined ? col.key : undefined}
-            className={cn('relative', overKey === col.key && 'bg-[var(--surface-hover-soft)]')}
-            onDragOver={(e) => {
-              if (!dragged) return;
-              e.preventDefault();
-              if (overKey !== col.key) setOverKey(col.key);
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              const issue = dragged;
-              endDrag();
-              if (issue) runDrop(resolveDrop(issue, col, rows, rows.length, { reorderable: false, blockedFor }), issue, { onMove, onPatch }, t);
-            }}
+            className={cn('relative', dragged && dnd.overKey === col.key && 'bg-[var(--surface-hover-soft)]')}
           >
             {blocked && <div className={HATCH} data-testid="drop-blocked" />}
             <header className="group/header sticky top-0 z-[1] flex h-8 items-center gap-1 bg-[var(--surface)] pl-2 pr-3 text-xs font-medium text-[var(--text-secondary)]">
@@ -489,6 +482,7 @@ export function IssueListView({
                 {col.header}
                 <span className="text-[var(--text-tertiary)]">{count}</span>
               </button>
+              {hint && <DropHint hint={hint} className="py-0.5" />}
               {onCreate && defaults && (
                 <button
                   type="button"
@@ -501,33 +495,53 @@ export function IssueListView({
                 </button>
               )}
             </header>
-            {expanded &&
-              rows.map((issue) => (
-                <IssueRow
-                  key={issue.id}
-                  issue={issue}
-                  onOpen={onOpen}
-                  display={display}
-                  hideProject={effective === 'project'}
-                  hideAssignee={effective === 'assignee'}
-                  runColumn={runColumn}
-                  working={marks.working?.get(issue.id)}
-                  failed={marks.failed?.get(issue.id)}
-                  onOpenRun={marks.onOpenRun}
-                  selected={marks.selected?.has(issue.id)}
-                  selecting={selecting}
-                  highlight={marks.highlightId === issue.id}
-                  onSelect={onSelect && ((on) => onSelect([issue.id], on))}
-                  activity={marks.activity?.get(issue.id)}
-                  dragging={dragId === issue.id}
-                  onDragStart={onMove || onPatch ? () => setDragId(issue.id) : undefined}
-                  onDragEnd={endDrag}
-                />
-              ))}
+            <SortableContext items={dnd.idsOf(g)} strategy={shiftStrategy(reorderable && col.status !== undefined)}>
+              {expanded &&
+                rows.map((issue) => (
+                  <SortableRow
+                    key={issue.id}
+                    groupKey={col.key}
+                    disabled={!draggable}
+                    issue={issue}
+                    onOpen={onOpen}
+                    display={display}
+                    hideProject={effective === 'project'}
+                    hideAssignee={effective === 'assignee'}
+                    runColumn={runColumn}
+                    working={marks.working?.get(issue.id)}
+                    failed={marks.failed?.get(issue.id)}
+                    onOpenRun={marks.onOpenRun}
+                    selected={marks.selected?.has(issue.id)}
+                    selecting={selecting}
+                    highlight={marks.highlightId === issue.id}
+                    onSelect={onSelect && ((on) => onSelect([issue.id], on))}
+                    activity={marks.activity?.get(issue.id)}
+                  />
+                ))}
+            </SortableContext>
             {expanded && <LoadMoreFooter paging={paging} groupKey={col.key} />}
-          </section>
+          </DropZone>
         );
       })}
+    </div>
+    </IssueDndContext>
+  );
+}
+
+/** 列表里的一行：可拖、让位 */
+function SortableRow({ groupKey, disabled, ...props }: ComponentProps<typeof IssueRow> & { groupKey: string; disabled: boolean }) {
+  const drag = useDragBinding(props.issue.id, groupKey, disabled);
+  return <IssueRow {...props} drag={drag} />;
+}
+
+/** 拖着走的那一行（DragOverlay）：编号 + 标题的小条 */
+function RowOverlay({ issue }: { issue: TeamIssue }) {
+  const catalog = useIssueCatalog();
+  return (
+    <div className="flex h-9 max-w-2xl rotate-1 cursor-grabbing items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-4 text-sm opacity-90 shadow-lg">
+      <StatusIcon status={catalog.status(issue.status)} category={issue.status_category} />
+      <span className="shrink-0 text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
+      <span className="truncate">{issue.title}</span>
     </div>
   );
 }
@@ -552,9 +566,7 @@ export function IssueRow({
   highlight,
   onSelect,
   activity,
-  dragging = false,
-  onDragStart,
-  onDragEnd,
+  drag,
 }: {
   issue: TeamIssue;
   onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
@@ -575,10 +587,8 @@ export function IssueRow({
   onSelect?: (on: boolean) => void;
   /** 这条任务在跑 + 排队的运行（「工作中」悬停卡用） */
   activity?: RunningRun[];
-  dragging?: boolean;
-  /** 给了行就能拖（拖到别的状态组） */
-  onDragStart?: () => void;
-  onDragEnd?: () => void;
+  /** 给了行就能拖（拖拽排序 / 拖到别的组，见 `SortableRow`） */
+  drag?: DragBinding;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const catalog = useIssueCatalog();
@@ -591,27 +601,22 @@ export function IssueRow({
   }, [highlight]);
   return (
     <div
-      ref={ref}
+      ref={(el) => {
+        ref.current = el;
+        drag?.ref(el);
+      }}
       role="listitem"
       data-issue-id={issue.id}
       data-selected={selected || undefined}
-      draggable={onDragStart ? true : undefined}
-      onDragStart={
-        onDragStart &&
-        ((e) => {
-          e.dataTransfer.effectAllowed = 'move';
-          e.dataTransfer.setData('text/plain', issue.id);
-          onDragStart();
-        })
-      }
-      onDragEnd={onDragEnd}
+      style={drag?.style}
+      {...drag?.listeners}
       onContextMenu={ctx.onContextMenu}
       // 和 Solo 列表一样：行之间不画线，悬停 / 选中是圆角浅色填充
       className={cn(
         'group mx-1.5 flex h-9 items-center rounded-lg text-sm transition-colors duration-700',
         selected ? SELECTED : 'hover:bg-[var(--surface-hover)]',
         highlight && HIGHLIGHT,
-        dragging && 'opacity-40',
+        drag?.dragging && 'opacity-40',
       )}
     >
       {onSelect && (
@@ -638,7 +643,7 @@ export function IssueRow({
         type="button"
         className={cn('flex h-full min-w-0 flex-1 items-center gap-2 overflow-hidden pr-4 text-left', onSelect ? 'pl-2' : 'pl-4')}
         data-issue-open
-        onClick={(e) => onOpen(issue, e)}
+        onClick={(e) => !justDragged() && onOpen(issue, e)}
       >
         {card.priority && !onSelect && <PriorityIcon priority={issue.priority} />}
         <span className="w-16 shrink-0 truncate text-xs text-[var(--text-tertiary)]">{issue.identifier}</span>
@@ -711,30 +716,8 @@ export function descriptionPreview(md: string): string {
     .trim();
 }
 
-/** 落到某列第 index 个位置时的新 position（夹在前后两张卡之间）。 */
-export function positionAt(column: TeamIssue[], index: number): number {
-  const before = column[index - 1];
-  const after = column[index];
-  if (!before && !after) return 0;
-  if (!before) return after.position - 1;
-  if (!after) return before.position + 1;
-  return (before.position + after.position) / 2;
-}
-
 /** 看板分列方式（照 Multica IssueGrouping）：状态、负责人、项目，或某个单选属性 `property:<id>` */
 export type BoardGrouping = 'status' | 'assignee' | 'project' | `property:${string}`;
-
-interface BoardColumn {
-  key: string;
-  name: string;
-  header: ReactNode;
-  /** 状态列：拖进来改状态（可列内排序）；其它列：拖进来按 patch 改 */
-  status?: string;
-  /** 状态列的颜色：列底铺一层极淡的它（照 Multica）；计数和 Multica、Solo 一样是中性灰 */
-  tint?: string;
-  patch?: Record<string, unknown>;
-  has: (issue: TeamIssue) => boolean;
-}
 
 const ASSIGNEE_ORDER: Record<string, number> = { member: 0, employee: 1, squad: 2 };
 
@@ -1056,6 +1039,7 @@ export function IssueBoardView({
   columnExtra,
   orderedBy,
   blockedFor,
+  handoffFor,
 }: {
   issues: TeamIssue[];
   onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
@@ -1086,12 +1070,11 @@ export function IssueBoardView({
   orderedBy?: string;
   /** 任务进不了某状态（命名工作流里没有）时返回工作流名字，拖着卡片经过那一列盖斜纹、落下给提示 */
   blockedFor?: (issue: TeamIssue, status: string) => string | null;
+  /** 拖着卡片经过会交接的状态列时的提示（交给谁、会不会开始运行） */
+  handoffFor?: (issue: TeamIssue, status: string) => HandoffHint | null;
 }) {
   const { t } = useTranslation('teamIssues');
   const tv = useTranslation('teamIssueViews').t;
-  const [dragId, setDragId] = useState<string | null>(null);
-  const dragged = dragId ? issues.find((i) => i.id === dragId) : undefined;
-  const [hover, setHover] = useState<{ status: string; index: number } | null>(null);
   /** 折叠时手动展开过的空列 */
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const { columns, effective } = useGroups(issues, grouping, ordered);
@@ -1102,20 +1085,35 @@ export function IssueBoardView({
   const expand = (key: string) => setExpanded((s) => new Set(s).add(key));
   const boardRef = useRef<HTMLDivElement>(null);
   const edges = useScrollEdges(boardRef, columns.map((c) => c.name), ':scope > *');
-
-  const drop = (col: BoardColumn, column: TeamIssue[], index: number) => {
-    const issue = dragged;
-    setDragId(null);
-    setHover(null);
-    if (!issue) return;
-    runDrop(resolveDrop(issue, col, column, index, { reorderable, blockedFor, hintSame: true }), issue, { onMove, onPatch }, tv);
-  };
+  const pan = useBoardDragPan(boardRef);
+  const groups: DndGroup[] = columns.map((col) => {
+    const items = issues.filter(col.has);
+    if (col.status !== undefined) items.sort((a, b) => a.position - b.position);
+    return { key: col.key, col, items, fixed: collapsed.has(col.key) };
+  });
+  const dnd = useIssueDnd({
+    groups,
+    reorderable,
+    blockedFor,
+    onMove,
+    onPatch,
+    tv,
+    // 拖着卡片经过折叠的空列就展开它，好放进去
+    onOverGroup: (key) => collapsed.has(key) && expand(key),
+  });
+  const dragged = dnd.active;
 
   return (
+    <IssueDndContext dnd={dnd} overlay={(issue) => <IssueCard overlay issue={issue} display={display} showProject={effective !== 'project'} showAssignee={effective !== 'assignee'} dragging={false} onOpen={onOpen} />}>
     <div className="relative h-full">
       <div
         ref={boardRef}
         data-board-scroller=""
+        onPointerDown={pan.onPointerDown}
+        onPointerMove={pan.onPointerMove}
+        onPointerUp={pan.onPointerUp}
+        onPointerCancel={pan.onPointerCancel}
+        onLostPointerCapture={pan.onLostPointerCapture}
         className={cn(
           'flex h-full gap-3 overflow-x-auto p-3',
           // 任务预览打开时末尾留出面板那么宽的空位（IssuePeekHost），每一列都能滚到面板左边
@@ -1125,23 +1123,22 @@ export function IssueBoardView({
         style={edges.style}
         aria-label={t('view.board')}
       >
-        {columns.map((col) => {
-          const column = issues.filter(col.has);
-          if (col.status !== undefined) column.sort((a, b) => a.position - b.position);
+        {groups.map((g) => {
+          const { col } = g;
+          const column = g.items;
+          const shown = dnd.itemsOf(g);
           const key = col.key;
           const defaults = createDefaults(col);
           const blocked = !!dragged && col.status !== undefined && col.status !== dragged.status && !!blockedFor?.(dragged, col.status);
-          const sorted = hover?.status === key && !reorderable && !blocked && !!orderedBy && !!dragged;
-          const over = (index: number) => (e: DragEvent) => {
-            if (!dragId) return;
-            e.preventDefault();
-            e.stopPropagation();
-            if (hover?.status !== key || hover.index !== index) setHover({ status: key, index });
-          };
+          const over = dnd.overKey === key && !!dragged;
+          const sorted = over && !reorderable && !blocked && !!orderedBy;
+          const hint = over && col.status !== undefined && col.status !== dragged.status && !blocked ? handoffFor?.(dragged, col.status) : null;
           if (collapsed.has(key)) {
             return (
-              <button
+              <DropZone
                 key={key}
+                as="button"
+                groupKey={key}
                 type="button"
                 data-status={col.status}
                 data-group={col.status === undefined ? key : undefined}
@@ -1151,21 +1148,16 @@ export function IssueBoardView({
                 style={{ width: STRIP_WIDTH }}
                 className="flex shrink-0 flex-col items-center gap-2 rounded-lg border border-transparent bg-[var(--surface-hover-soft)] py-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] dark:border-[var(--border-default)]"
                 onClick={() => expand(key)}
-                // 拖着卡片经过就展开，好放进去
-                onDragOver={(e) => {
-                  if (!dragId) return;
-                  e.preventDefault();
-                  expand(key);
-                }}
               >
                 <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)] [writing-mode:vertical-rl]">{col.header}</span>
                 <span className="text-[var(--text-tertiary)]">0</span>
-              </button>
+              </DropZone>
             );
           }
           return (
-            <section
+            <DropZone
               key={key}
+              groupKey={key}
               data-status={col.status}
               data-group={col.status === undefined ? key : undefined}
               aria-label={col.name}
@@ -1177,15 +1169,11 @@ export function IssueBoardView({
                 col.tint
                   ? 'bg-[color-mix(in_srgb,var(--col-tint)_4%,var(--surface-hover-soft))] dark:bg-[color-mix(in_srgb,var(--col-tint)_2%,var(--surface-hover-soft))]'
                   : 'bg-[var(--surface-hover-soft)]',
-                hover?.status === key && 'ring-1 ring-[var(--border-default)]',
+                over && 'ring-1 ring-[var(--border-default)]',
               )}
-              onDragOver={over(column.length)}
-              onDrop={(e) => {
-                e.preventDefault();
-                drop(col, column, hover?.status === key ? hover.index : column.length);
-              }}
             >
               {blocked && <div className={HATCH} data-testid="drop-blocked" />}
+              {hint && <DropHint hint={hint} className="absolute inset-x-2 top-10 z-[3] shadow-sm" />}
               {sorted && (
                 <div className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--surface)_40%,transparent)]" data-testid="ordered-by">
                   <span className="rounded-md border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2.5 py-1 text-xs font-medium shadow-sm">
@@ -1241,49 +1229,43 @@ export function IssueBoardView({
                     </button>
                   </div>
                 )}
-                {column.length === 0 && !paging?.total(key) && !(key === firstKey && defaults) && (
+                {shown.length === 0 && !paging?.total(key) && !(key === firstKey && defaults) && (
                   <div className="pointer-events-none flex flex-1 items-center justify-center py-6 text-xs text-[var(--text-tertiary)]" data-testid="column-empty">
                     {tv('board.emptyColumn')}
                   </div>
                 )}
-                {column.map((issue, index) => (
-                  <div key={issue.id} onDragOver={over(index)}>
-                    {hover?.status === key && hover.index === index && dragId !== issue.id && col.status !== undefined && (
-                      <div className="mb-2 h-0.5 rounded bg-[var(--accent-cta-bg)]" />
-                    )}
-                    <IssueCard
-                      issue={issue}
-                      display={display}
-                      showProject={effective !== 'project'}
-                      showAssignee={effective !== 'assignee'}
-                      working={marks.working?.get(issue.id)}
-                      activity={marks.activity?.get(issue.id)}
-                      failed={marks.failed?.get(issue.id)}
-                      onOpenRun={marks.onOpenRun}
-                      selected={marks.selected?.has(issue.id)}
-                      highlight={marks.highlightId === issue.id}
-                      dragging={dragId === issue.id}
-                      onOpen={onOpen}
-                      onEdit={onPatch}
-                      onDragStart={() => setDragId(issue.id)}
-                      onDragEnd={() => {
-                        setDragId(null);
-                        setHover(null);
-                      }}
-                    />
-                  </div>
-                ))}
-                {hover?.status === key && hover.index === column.length && col.status !== undefined && (
-                  <div className="h-0.5 rounded bg-[var(--accent-cta-bg)]" />
-                )}
+                <SortableContext items={dnd.idsOf(g)} strategy={shiftStrategy(reorderable && col.status !== undefined)}>
+                  {shown.map((issue) => (
+                    <SortableItem key={issue.id} id={issue.id} groupKey={key} disabled={false}>
+                      {(dragging) => (
+                        <IssueCard
+                          issue={issue}
+                          display={display}
+                          showProject={effective !== 'project'}
+                          showAssignee={effective !== 'assignee'}
+                          working={marks.working?.get(issue.id)}
+                          activity={marks.activity?.get(issue.id)}
+                          failed={marks.failed?.get(issue.id)}
+                          onOpenRun={marks.onOpenRun}
+                          selected={marks.selected?.has(issue.id)}
+                          highlight={marks.highlightId === issue.id}
+                          dragging={dragging}
+                          onOpen={onOpen}
+                          onEdit={onPatch}
+                        />
+                      )}
+                    </SortableItem>
+                  ))}
+                </SortableContext>
                 <LoadMoreFooter paging={paging} groupKey={key} />
               </div>
-            </section>
+            </DropZone>
           );
         })}
       </div>
       {edges.overlay}
     </div>
+    </IssueDndContext>
   );
 }
 
@@ -1335,10 +1317,9 @@ function IssueCard({
   selected,
   highlight,
   dragging,
+  overlay = false,
   onOpen,
   onEdit,
-  onDragStart,
-  onDragEnd,
 }: {
   issue: TeamIssue;
   display?: CardDisplay;
@@ -1351,11 +1332,11 @@ function IssueCard({
   selected?: boolean;
   highlight?: boolean;
   dragging: boolean;
+  /** 拖着走的那张（DragOverlay）：只画外观，不带 id / 菜单 / 点击 */
+  overlay?: boolean;
   onOpen: (issue: TeamIssue, e?: MouseEvent) => void;
   /** 给了卡片上的优先级 / 负责人 / 日期就能直接改（照 Multica board-card） */
   onEdit?: (issue: TeamIssue, patch: Record<string, unknown>) => void;
-  onDragStart: () => void;
-  onDragEnd: () => void;
 }) {
   const { t } = useTranslation('teamIssueViews');
   const common = useTranslation().t;
@@ -1377,20 +1358,15 @@ function IssueCard({
     <>
     <button
       type="button"
-      draggable
       onContextMenu={ctx.onContextMenu}
-      data-issue-id={issue.id}
+      data-issue-id={overlay ? undefined : issue.id}
       data-selected={selected || undefined}
       data-failed={failed ? true : undefined}
-      onDragStart={(e) => {
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', issue.id);
-        onDragStart();
-      }}
-      onDragEnd={onDragEnd}
-      data-issue-open
-      onClick={(e) => onOpen(issue, e)}
+      data-issue-open={overlay ? undefined : ''}
+      tabIndex={overlay ? -1 : undefined}
+      onClick={(e) => !justDragged() && onOpen(issue, e)}
       className={cn(
+        overlay && 'rotate-1 cursor-grabbing opacity-95 shadow-lg shadow-black/10',
         'flex w-full flex-col gap-1.5 rounded-md border border-[var(--border-default)] p-2.5 text-left text-sm transition-colors duration-700',
         // 悬停底色用不透明的混色：--surface-hover 是半透明的，深色下盖在卡片上会透出列底和壁纸，看着像换了一张浅色卡
         selected ? SELECTED : 'bg-[var(--surface-elevated)] hover:bg-[color-mix(in_srgb,var(--text-primary)_6%,var(--surface-elevated))]',
@@ -1476,7 +1452,7 @@ function IssueCard({
         )}
       </span>
     </button>
-    <IssueActionsMenu issue={issue} ctx={ctx} />
+    {!overlay && <IssueActionsMenu issue={issue} ctx={ctx} />}
     </>
   );
 }

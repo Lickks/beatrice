@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,16 @@ const { post, get, patch, confirm } = vi.hoisted(() => ({
   get: vi.fn(),
   patch: vi.fn(),
   confirm: vi.fn(),
+}));
+const dndProps = vi.hoisted(() => ({ current: {} as Record<string, (e: unknown) => void> }));
+
+// jsdom 里没有拖拽所需的几何：DndContext 换成只收下处理函数的壳，用合成事件驱动
+vi.mock('@dnd-kit/core', async (orig) => ({
+  ...((await orig()) as object),
+  DndContext: ({ children, ...p }: { children: ReactNode } & Record<string, never>) => {
+    dndProps.current = p;
+    return <>{children}</>;
+  },
 }));
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }), initReactI18next: { type: '3rdParty', init: () => {} } }));
@@ -28,7 +38,7 @@ vi.mock('../../workflows/useIssueStatuses', () => ({
     statuses: [],
     workflow: null,
     handlerLabel: () => '',
-    handlerLabelFor: () => '',
+    handlerLabelFor: () => '', handoffFor: () => null,
   }),
 }));
 
@@ -411,12 +421,9 @@ describe('IssueBoardView grouped by assignee', () => {
         reorderable={false}
       />,
     );
-    const card = document.querySelector('[data-issue-id="a"]') as HTMLElement;
-    const target = document.querySelector('[data-group="member:u1"]') as HTMLElement;
-    const dataTransfer = { setData: () => {}, effectAllowed: '' };
-    fireEvent.dragStart(card, { dataTransfer });
-    fireEvent.dragOver(target, { dataTransfer });
-    fireEvent.drop(target, { dataTransfer });
+    act(() => dndProps.current.onDragStart({ active: { id: 'a' } }));
+    act(() => dndProps.current.onDragOver({ active: { id: 'a' }, over: { id: 'group:member:u1', data: { current: { groupKey: 'member:u1' } } } }));
+    act(() => dndProps.current.onDragEnd({ active: { id: 'a' }, over: { id: 'group:member:u1', data: { current: { groupKey: 'member:u1' } } } }));
     expect(onPatch).toHaveBeenCalledWith(a, { assignee_type: 'member', assignee_id: 'u1' });
   });
 });

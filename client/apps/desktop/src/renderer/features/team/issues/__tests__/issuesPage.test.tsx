@@ -1,10 +1,20 @@
 // @vitest-environment jsdom
-import type { ReactElement } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactElement, ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { post, get, confirmThree } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), confirmThree: vi.fn() }));
+const dndProps = vi.hoisted(() => ({ current: {} as Record<string, (e: unknown) => void> }));
+
+// jsdom 里没有拖拽所需的几何：DndContext 换成只收下处理函数的壳，用合成事件驱动
+vi.mock('@dnd-kit/core', async (orig) => ({
+  ...((await orig()) as object),
+  DndContext: ({ children, ...p }: { children: ReactNode } & Record<string, never>) => {
+    dndProps.current = p;
+    return <>{children}</>;
+  },
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
@@ -18,7 +28,7 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useOptionalConfirmDialog: () => ({ confirmThree }) }));
 vi.mock('../../useTeamMe', () => ({ useTeamMe: () => ({ id: 'u1', username: 'alice', display_name: 'Alice' }) }));
 vi.mock('../../workflows/useIssueStatuses', () => ({
-  useIssueStatuses: () => ({ loaded: false, statuses: [], workflow: null, handlerLabel: () => '', handlerLabelFor: () => '' }),
+  useIssueStatuses: () => ({ loaded: false, statuses: [], workflow: null, handlerLabel: () => '', handlerLabelFor: () => '', handoffFor: () => null }),
 }));
 
 const STATUSES = [
@@ -107,12 +117,9 @@ describe('IssueBoardView', () => {
     render(
       <IssueBoardView issues={[a, issue('b', 'in_progress', 5)]} onOpen={() => {}} onMove={onMove} reorderable />,
     );
-    const card = document.querySelector('[data-issue-id="a"]') as HTMLElement;
-    const target = document.querySelector('[data-status="in_progress"]') as HTMLElement;
-    const dataTransfer = { setData: () => {}, effectAllowed: '' };
-    fireEvent.dragStart(card, { dataTransfer });
-    fireEvent.dragOver(target, { dataTransfer });
-    fireEvent.drop(target, { dataTransfer });
+    act(() => dndProps.current.onDragStart({ active: { id: 'a' } }));
+    act(() => dndProps.current.onDragOver({ active: { id: 'a' }, over: { id: 'group:in_progress', data: { current: { groupKey: 'in_progress' } } } }));
+    act(() => dndProps.current.onDragEnd({ active: { id: 'a' }, over: { id: 'group:in_progress', data: { current: { groupKey: 'in_progress' } } } }));
     expect(onMove).toHaveBeenCalledWith(a, 'in_progress', 6);
   });
 });

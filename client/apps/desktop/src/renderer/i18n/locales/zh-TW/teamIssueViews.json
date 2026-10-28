@@ -199,7 +199,9 @@
   "board": {
     "emptyColumn": "無任務",
     "orderedBy": "依{{field}}排序",
-    "manualReorderHint": "切換到「手動」排序後，才能調整同一列內的順序。"
+    "manualReorderHint": "切換到「手動」排序後，才能調整同一列內的順序。",
+    "dropHint": "放開後交給 {{name}}",
+    "dropHintRun": "放開後交給 {{name}}，並開始執行"
   },
   "workflow": {
     "dropBlocked": "「{{status}}」不在「{{name}}」工作流程中"

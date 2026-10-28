@@ -205,7 +205,9 @@
   "board": {
     "emptyColumn": "Issue なし",
     "orderedBy": "{{field}} 順に並べたボード",
-    "manualReorderHint": "列内の順序を変更するには、並び順を「手動」に切り替えてください。"
+    "manualReorderHint": "列内の順序を変更するには、並び順を「手動」に切り替えてください。",
+    "dropHint": "ドロップすると {{name}} に引き継ぎ",
+    "dropHintRun": "ドロップすると {{name}} に引き継いで実行を開始"
   },
   "workflow": {
     "dropBlocked": "「{{status}}」はワークフロー「{{name}}」に含まれていません"

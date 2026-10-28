@@ -493,6 +493,7 @@ export function IssuesView({
     : undefined;
   const manual = effectiveSort(config).sort === 'position';
   const blockedFor = (issue: TeamIssue, status: string) => flow.blockedFor(issue.project_id, status);
+  const handoffFor = (issue: TeamIssue, status: string) => flow.handoffFor(issue.project_id, status);
   const sortField = effectiveSort(config).sort;
   const orderedBy = manual
     ? undefined
@@ -530,6 +531,7 @@ export function IssuesView({
             columnExtra={columnHandoff}
             orderedBy={orderedBy}
             blockedFor={blockedFor}
+            handoffFor={handoffFor}
           />
         );
       case 'table':
@@ -575,6 +577,8 @@ export function IssuesView({
             onMove={(i, st, pos) => void move(i, st, pos)}
             onPatch={(i, p) => void edit(i, p)}
             blockedFor={blockedFor}
+            reorderable={manual && config.grouping === 'status'}
+            handoffFor={handoffFor}
           />
         );
     }

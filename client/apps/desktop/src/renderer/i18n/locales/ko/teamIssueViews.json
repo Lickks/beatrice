@@ -205,7 +205,9 @@
   "board": {
     "emptyColumn": "이슈 없음",
     "orderedBy": "{{field}} 기준으로 정렬된 보드",
-    "manualReorderHint": "열 안의 순서를 바꾸려면 정렬을 '수동'으로 전환하세요."
+    "manualReorderHint": "열 안의 순서를 바꾸려면 정렬을 '수동'으로 전환하세요.",
+    "dropHint": "놓으면 {{name}}에게 인계합니다",
+    "dropHintRun": "놓으면 {{name}}에게 인계하고 실행을 시작합니다"
   },
   "workflow": {
     "dropBlocked": "{{status}}은(는) {{name}} 워크플로에 없습니다"

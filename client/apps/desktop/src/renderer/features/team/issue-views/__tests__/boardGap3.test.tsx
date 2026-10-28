@@ -1,8 +1,22 @@
 // @vitest-environment jsdom
+import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { info, get } = vi.hoisted(() => ({ info: vi.fn(), get: vi.fn() }));
+const { info, get, dndProps } = vi.hoisted(() => ({
+  info: vi.fn(),
+  get: vi.fn(),
+  dndProps: { current: {} as Record<string, (e: unknown) => void> },
+}));
+
+// jsdom 里没有拖拽所需的几何：把 DndContext 换成只收下处理函数的壳，测试里用合成事件驱动 onDragStart / onDragOver / onDragEnd
+vi.mock('@dnd-kit/core', async (orig) => ({
+  ...((await orig()) as object),
+  DndContext: ({ children, ...p }: { children: ReactNode } & Record<string, never>) => {
+    dndProps.current = p;
+    return <>{children}</>;
+  },
+}));
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }), initReactI18next: { type: '3rdParty', init: () => {} } }));
 vi.mock('../../api', async (orig) => ({ ...((await orig()) as object), teamApi: { post: vi.fn(), get, patch: vi.fn(), del: vi.fn() } }));
@@ -72,7 +86,13 @@ function issue(id: string, extra: Partial<TeamIssue> = {}): TeamIssue {
   };
 }
 
-const dt = () => ({ dataTransfer: { setData: () => {}, effectAllowed: '' } });
+/** 合成拖拽事件：从任务 `id` 出发，经过 / 落在 `groupKey` 这一组（可指定落在哪张卡上） */
+const over = (groupKey: string, cardId?: string) => ({ id: cardId ?? `group:${groupKey}`, data: { current: { groupKey } } });
+const drag = {
+  start: (id: string) => act(() => dndProps.current.onDragStart({ active: { id } })),
+  over: (id: string, groupKey: string, cardId?: string) => act(() => dndProps.current.onDragOver({ active: { id }, over: over(groupKey, cardId) })),
+  end: (id: string, groupKey: string, cardId?: string) => act(() => dndProps.current.onDragEnd({ active: { id }, over: over(groupKey, cardId) })),
+};
 const col = (status: string) => ({ key: status, name: status, header: status, status, has: (i: TeamIssue) => i.status === status });
 const el = (sel: string) => document.querySelector(sel) as HTMLElement;
 
@@ -155,11 +175,10 @@ describe('看板拖放提示', () => {
 
   it('非手动排序：经过列盖「按 X 排序」，同列落到别的位置提示切到手动，不改位置', () => {
     render(<IssueBoardView {...props} orderedBy="创建时间" issues={[issue('a', { position: 1 }), issue('b', { position: 2 })]} />);
-    fireEvent.dragStart(el('[data-issue-id="a"]'), dt());
-    const todo = el('section[data-status="todo"]');
-    fireEvent.dragOver(todo);
+    drag.start('a');
+    drag.over('a', 'todo');
     expect(screen.getByTestId('ordered-by').textContent).toBe('board.orderedBy');
-    fireEvent.drop(todo);
+    drag.end('a', 'todo', 'b');
     expect(info).toHaveBeenCalledWith('board.manualReorderHint', expect.anything());
     expect(onMove).not.toHaveBeenCalled();
   });
@@ -167,12 +186,12 @@ describe('看板拖放提示', () => {
   it('目标状态不在任务的工作流里：那一列盖斜纹，落下提示且不改', () => {
     const blockedFor = (_i: TeamIssue, status: string) => (status === 'done' ? 'Dev flow' : null);
     render(<IssueBoardView {...props} reorderable blockedFor={blockedFor} issues={[issue('a')]} />);
-    fireEvent.dragStart(el('[data-issue-id="a"]'), dt());
+    drag.start('a');
     const done = el('section[data-status="done"]');
     expect(done.querySelector('[data-testid="drop-blocked"]')).not.toBeNull();
     expect(document.querySelector('section[data-status="in_progress"] [data-testid="drop-blocked"]')).toBeNull();
-    fireEvent.dragOver(done);
-    fireEvent.drop(done);
+    drag.over('a', 'done');
+    drag.end('a', 'done');
     expect(info).toHaveBeenCalledWith('workflow.dropBlocked', expect.anything());
     expect(onMove).not.toHaveBeenCalled();
   });
@@ -185,16 +204,14 @@ describe('列表行拖到别的状态组', () => {
   it('拖到别的状态组：onMove 带那一组的状态；同组落下什么都不做', () => {
     const onMove = vi.fn();
     render(<IssueListView {...base} onMove={onMove} issues={[issue('a'), inProgress()]} />);
-    fireEvent.dragStart(el('[data-issue-id="a"]'), dt());
-    const progress = el('section[data-status="in_progress"]');
-    fireEvent.dragOver(progress);
-    fireEvent.drop(progress);
+    drag.start('a');
+    drag.over('a', 'in_progress');
+    drag.end('a', 'in_progress');
     expect(onMove).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }), 'in_progress', expect.anything());
     onMove.mockClear();
-    fireEvent.dragStart(el('[data-issue-id="a"]'), dt());
-    const todo = el('section[data-status="todo"]');
-    fireEvent.dragOver(todo);
-    fireEvent.drop(todo);
+    drag.start('a');
+    drag.over('a', 'todo', 'a');
+    drag.end('a', 'todo', 'a');
     expect(onMove).not.toHaveBeenCalled();
     expect(info).not.toHaveBeenCalled();
   });
@@ -202,14 +219,18 @@ describe('列表行拖到别的状态组', () => {
   it('工作流不收的组：盖斜纹，落下提示且不改；没给 onMove / onPatch 时行不可拖', () => {
     const onMove = vi.fn();
     const { rerender } = render(<IssueListView {...base} onMove={onMove} blockedFor={(_i, s) => (s === 'done' ? 'Dev flow' : null)} issues={[issue('a')]} />);
-    fireEvent.dragStart(el('[data-issue-id="a"]'), dt());
+    drag.start('a');
     const done = el('section[data-status="done"]');
     expect(done.querySelector('[data-testid="drop-blocked"]')).not.toBeNull();
-    fireEvent.drop(done);
+    drag.end('a', 'done');
     expect(info).toHaveBeenCalledWith('workflow.dropBlocked', expect.anything());
     expect(onMove).not.toHaveBeenCalled();
+    // 没给 onMove / onPatch：行不可拖，落下什么都不发生
+    info.mockClear();
     rerender(<IssueListView {...base} issues={[issue('a')]} />);
-    expect(el('[data-issue-id="a"]').getAttribute('draggable')).toBeNull();
+    drag.start('a');
+    drag.end('a', 'in_progress');
+    expect(info).not.toHaveBeenCalled();
   });
 
   it('行首一格：平时是优先级图标，悬停 / 已有选中时换成复选框，格子里始终有复选框', () => {

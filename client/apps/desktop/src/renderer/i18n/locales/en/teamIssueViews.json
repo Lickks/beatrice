@@ -206,7 +206,9 @@
   "board": {
     "emptyColumn": "No issues",
     "orderedBy": "Board ordered by {{field}}",
-    "manualReorderHint": "Switch to Manual ordering to rearrange issues within a column."
+    "manualReorderHint": "Switch to Manual ordering to rearrange issues within a column.",
+    "dropHint": "Drop to hand to {{name}}",
+    "dropHintRun": "Drop to hand to {{name}} and start the run"
   },
   "workflow": {
     "dropBlocked": "{{status}} isn't part of the {{name}} workflow"
